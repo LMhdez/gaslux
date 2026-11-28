@@ -494,5 +494,64 @@ class ReconcileTests(unittest.TestCase):
                 api.assert_not_called()
 
 
+
+class OfflineReplayTests(unittest.TestCase):
+    def test_real_git_replay_preserves_target_and_source(self):
+        import base64
+        import hashlib
+        import os
+        import subprocess
+        import tempfile
+        import gaslux_historical_replay as replay
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            def git(*args):
+                return subprocess.check_output(["/usr/bin/git", "-C", folder, *args],
+                                               stderr=subprocess.DEVNULL).decode().strip()
+            git("init", "-q")
+            git("config", "user.name", "Test")
+            git("config", "user.email", "test@example.invalid")
+            (root / "original").write_text("base")
+            git("add", ".")
+            git("commit", "-qm", "base")
+            base = git("rev-parse", "HEAD")
+            (root / "original").write_text("source")
+            git("commit", "-qam", "source")
+            source = git("rev-parse", "HEAD")
+            git("checkout", "-q", "--detach", base)
+            (root / "target").write_text("keep")
+            git("add", ".")
+            git("commit", "-qm", "target")
+            target = git("rev-parse", "HEAD")
+            def tree(s):
+                return git("rev-parse", s + "^{tree}")
+            hint = {"pr": 1, "target": "dev", "status": "ISOLATED_REPLAY_REQUIRED",
+                    "source_base": base, "source_head": source, "target_head": target,
+                    "source_base_tree": tree(base), "source_head_tree": tree(source),
+                    "target_tree": tree(target), "merge_authorized": False,
+                    "close_authorized": False, "fresh_ci_and_safety_required": True}
+            with patch.dict(os.environ, {"GH_TOKEN": "must-not-inherit"}):
+                result = replay.replay(root, hint)
+            self.assertEqual(result["status"], "REPLAY_PREPARED")
+            data = base64.b64decode(result["patch_b64"])
+            self.assertEqual(hashlib.sha256(data).hexdigest(), result["patch_sha256"])
+            self.assertIn(b"source", data)
+            self.assertNotIn(b"target", data)
+            self.assertFalse(result["merge_authorized"])
+            self.assertEqual(git("rev-parse", "HEAD"), target)
+            self.assertEqual(git("status", "--porcelain"), "")
+            self.assertEqual(replay.replay(root, {**hint, "source_head_tree": "f"*40})["status"],
+                             "REPLAY_DENIED")
+            self.assertEqual(replay.replay(root, {**hint, "merge_authorized": True})["status"],
+                             "REPLAY_DENIED")
+            (root / "original").write_text("conflicting")
+            git("commit", "-qam", "conflict")
+            conflict = git("rev-parse", "HEAD")
+            self.assertEqual(replay.replay(root, {**hint, "target_head": conflict,
+                             "target_tree": tree(conflict)})["status"], "REPLAY_CONFLICT")
+            self.assertEqual(replay.replay(root, {**hint, "target_head": source,
+                             "target_tree": tree(source)})["status"], "REPLAY_EMPTY_REVIEW_REQUIRED")
+
+
 if __name__ == "__main__":
     unittest.main()
