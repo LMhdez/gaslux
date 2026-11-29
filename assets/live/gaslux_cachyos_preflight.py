@@ -22,7 +22,12 @@ def probe_cachyos(
     target_disk_gib: int,
 ) -> dict:
     """Inspect a candidate, never authorize pacstrap or target disk writes."""
-    if type(ram_mib) is not int or ram_mib < 2048 or type(target_disk_gib) is not int or target_disk_gib < 20:
+    if (
+        type(ram_mib) is not int
+        or ram_mib < 2048
+        or type(target_disk_gib) is not int
+        or target_disk_gib < 20
+    ):
         raise ProbeRefusal("CachyOS laboratory RAM or disk minimum not met")
     result = diagnostic(
         iso_path=iso_path,
