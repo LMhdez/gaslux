@@ -129,6 +129,16 @@ def select_task(tree, key):
     return task
 
 
+def _diagnostic_error(error: Exception) -> str:
+    if isinstance(error, SyntaxError):
+        return "CANDIDATE_REJECTED:SyntaxError"
+    if type(error) is ValueError and error.args and type(error.args[0]) is str:
+        code = error.args[0]
+        if re.fullmatch(r"DYNAMIC_[A-Z0-9_]{1,48}|REPAIR_[A-Z0-9_]{1,48}", code):
+            return "CANDIDATE_REJECTED:" + code
+    return "CANDIDATE_REJECTED"
+
+
 def evaluate(repo, base, key, dependencies, evidence):
     if (not factory.SHA.fullmatch(base) or not re.fullmatch(r"[0-9a-f]{64}", key)
             or factory.git(repo, "rev-parse", "HEAD") != base
@@ -181,7 +191,10 @@ def evaluate(repo, base, key, dependencies, evidence):
                 os.replace(temporary, target)
                 entry["style"] = shadow.style_check(tree, dependencies, role, work)
                 if not entry["style"]["accepted"]:
-                    feedback = "STYLE_REJECTED"
+                    feedback = (
+                        f"STYLE_REJECTED:lint={entry['style'].get('lint')},"
+                        f"format={entry['style'].get('format')}"
+                    )
                 else:
                     entry["regression"] = shadow.regression(tree, dependencies, role, work)
                     if entry["regression"]["accepted"]:
@@ -197,9 +210,14 @@ def evaluate(repo, base, key, dependencies, evidence):
                         broker.write_new(evidence / "report.json",
                                          json.dumps(report, sort_keys=True).encode())
                         return report
-                    feedback = "REGRESSION_REJECTED"
-            except (ValueError, SyntaxError, TypeError, OSError):
-                feedback = "CANDIDATE_REJECTED"
+                    reg = entry["regression"]
+                    feedback = (
+                        f"REGRESSION_REJECTED:passed={reg.get('passed', 0)},"
+                        f"failed={reg.get('failed', 0)},errors={reg.get('errors', 0)},"
+                        f"exit={reg.get('exit_code', -1)}"
+                    )
+            except (ValueError, SyntaxError, TypeError, OSError) as exc:
+                feedback = _diagnostic_error(exc)
             entry["accepted"] = False
             entry["failure"] = feedback
             report["rounds"].append(entry)

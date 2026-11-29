@@ -245,20 +245,31 @@ def run(repo, base, key, deps, evidence, *, replay=False):
                     raise ValueError("Multifile artifact substitution")
                 apply(tree, files)
                 if not style(tree, deps, work, files):
-                    raise ValueError("Multifile style rejected")
+                    feedback = "STYLE_REJECTED: enforce Ruff rules and <=100 columns"
+                    continue
                 green = shadow.regression(tree, deps, role, work)
                 if not green["accepted"]:
-                    raise ValueError("Multifile regression rejected")
+                    feedback = (
+                        f"REGRESSION_REJECTED:passed={green.get('passed', 0)},"
+                        f"failed={green.get('failed', 0)},errors={green.get('errors', 0)},"
+                        f"exit={green.get('exit_code', -1)}"
+                    )
+                    continue
                 if replay:
                     return dict(expected, replayed=True, red=red, green=green)
                 evidence.mkdir(parents=True, exist_ok=False)
                 broker.write_new(evidence / "bundle.json", json.dumps(proposal, sort_keys=True).encode())
                 broker.write_new(evidence / "report.json", json.dumps(expected, sort_keys=True).encode())
                 return expected
-            except (ValueError, TypeError, SyntaxError, OSError):
+            except (ValueError, TypeError, SyntaxError, OSError) as exc:
                 if replay:
                     raise
-                feedback = "Prior bundle rejected; re-evaluate exact test contract"
+                if isinstance(exc, SyntaxError):
+                    feedback = "CANDIDATE_REJECTED:SyntaxError"
+                elif type(exc) is ValueError and exc.args and type(exc.args[0]) is str and re.fullmatch(r"DYNAMIC_[A-Z0-9_]{1,48}", exc.args[0]):
+                    feedback = "CANDIDATE_REJECTED:" + exc.args[0]
+                else:
+                    feedback = "Prior bundle rejected; re-evaluate exact test contract"
         return {"status": "BOUNDED_ATTEMPTS_EXHAUSTED", "accepted": False}
 
 

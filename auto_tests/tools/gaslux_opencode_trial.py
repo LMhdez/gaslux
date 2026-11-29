@@ -394,6 +394,7 @@ def run_cli(binary: Path, work: Path, observations=None, correction=None):
            "OPENCODE_DISABLE_AUTOUPDATE": "true", "OPENCODE_DISABLE_DEFAULT_PLUGINS": "true",
            "OPENCODE_DISABLE_CLAUDE_CODE": "true",
            "OPENCODE_DISABLE_EXTERNAL_SKILLS": "true",
+           "OPENCODE_DISABLE_MODELS_FETCH": "true",
            "OPENCODE_CONFIG": str(work / "opencode.json"), "CI": "true", "TERM": "dumb"}
     if correction is not None and correction not in RETRYABLE | {"AST_FUNCTIONAL_REJECTED"}:
         raise ValueError("Unreviewed repair reason")
