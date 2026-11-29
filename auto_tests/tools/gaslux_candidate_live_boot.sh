@@ -157,7 +157,7 @@ dd if="$work/efi-part.img" of="$work/efi-disk.img" bs=512 seek=2048 conv=notrunc
 # Present Mint/Zorin pinned ISO as a second, strictly read-only virtio device
 # while leaving the older Pop/Q4OS lab media modes unchanged.
 iso_drive=(-cdrom "$iso")
-if [[ "$distro" == zorin || "$distro" == mint ]]; then
+if [[ "$distro" == zorin || "$distro" == mint || "$distro" == q4os ]]; then
   iso_drive=(
     -drive "if=none,id=labiso,format=raw,readonly=on,file=$iso"
     -device virtio-blk-pci,drive=labiso,bootindex=2
