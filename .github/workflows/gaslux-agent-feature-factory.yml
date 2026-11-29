@@ -511,7 +511,7 @@ jobs:
             OLLAMA_MODELS="$GASLUX_PILOT_MODELS" \
             GASLUX_PILOT_BIN="$GASLUX_PILOT_BIN" GASLUX_PILOT_DEPS="$GASLUX_PILOT_DEPS" \
             GASLUX_OLLAMA_BIN="$GASLUX_OLLAMA_BIN" GASLUX_OLLAMA_SHA_FILE="$GASLUX_OLLAMA_SHA_FILE" \
-            WORK="$work" setpriv --no-new-privs bash -s <<'PILOT'
+            WORK="$work" setpriv --no-new-privs bash --noprofile --norc -s <<'PILOT'
           set -euo pipefail
           test "$(id -u)" != 0
           test "$(ip -o link show | cut -d: -f2 | tr -d ' ')" = lo
@@ -524,7 +524,8 @@ jobs:
                      "OLLAMA_CONTEXT_LENGTH", "OLLAMA_MODELS", "GASLUX_PILOT_BIN",
                      "GASLUX_PILOT_DEPS", "GASLUX_OLLAMA_BIN", "GASLUX_OLLAMA_SHA_FILE",
                      "WORK", "PWD", "SHLVL", "_"}
-          assert set(os.environ) <= allowed
+          extra = sorted(set(os.environ) - allowed)
+          assert not extra, f"Unexpected env vars: {extra}"
           assert os.getresuid() == (os.getuid(),) * 3 and os.getuid() > 0
           status = dict(line.split(":", 1) for line in open("/proc/self/status") if ":" in line)
           assert int(status["CapEff"], 16) == 0 and int(status["NoNewPrivs"]) == 1
