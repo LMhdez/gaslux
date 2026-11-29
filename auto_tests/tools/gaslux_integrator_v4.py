@@ -33,7 +33,9 @@ def app_id():
     raw=os.getenv("GASLUX_INTEGRATOR_APP_ID","")
     need(re.fullmatch(r"[1-9][0-9]{0,15}",raw),"Dedicated App ID required")
     value=int(raw)
-    need(value not in (15368,5950119,5938492,5938509,*v.APPS.values(),*v.ACTORS.values()),
+    # The separate main-only merge App must never be repurposed for dev.
+    need(value not in (15368,5950119,5938492,5938509,5955361,362039583,
+                       *v.APPS.values(),*v.ACTORS.values()),
          "Lab or role identity forbidden")
     return value
 
@@ -254,8 +256,10 @@ def execution_context(base):
          and os.getenv("GASLUX_APP_STATUS_GATES_ENABLED")=="false"
          and os.getenv("GASLUX_V4_OPERATIONAL_APPROVAL_SHA")==os.getenv("GITHUB_SHA"),
          "No approved V4 activation; legacy merge routes must stay disabled")
-    credential()
-    return policy(base,integrator=True)
+    identity=credential()
+    rules=policy(base,integrator=True)
+    need(rules["app_id"]==identity["app_id"],"Integrator identity/policy mismatch")
+    return {"identity":identity,"rules":rules}
 
 
 def integrate_one(number,role,scope,head,base):
@@ -278,8 +282,13 @@ def integrate_one(number,role,scope,head,base):
     closed=a.api("GET",f"/pulls/{number}")
     need([x["sha"] for x in c["parents"]]==[base] and c["tree"]["sha"]==tree
          and closed["merged"] is True and closed["state"]=="closed"
-         and closed["merge_commit_sha"]==merged and closed["head"]["sha"]==head
-         and closed["base"]["ref"]=="dev"
+         and closed["number"]==number and closed["merge_commit_sha"]==merged
+         and closed["head"]["sha"]==head and closed["base"]["ref"]=="dev"
+         and closed["head"]["repo"]["id"]==closed["base"]["repo"]["id"]==a.REPOSITORY_ID
+         and type(closed.get("merged_by")) is dict
+         and closed["merged_by"]["id"]==rules["identity"]["actor"]
+         and closed["merged_by"]["login"]==rules["identity"]["slug"]+"[bot]"
+         and closed["merged_by"]["type"]=="Bot"
          and a.api("GET","/git/ref/heads/dev")["object"]["sha"]==merged,
          "Post-merge receipt mismatch; stop and investigate")
     return {"status":"merged","pr":number,"head":head,"base":base,"merge_sha":merged,
