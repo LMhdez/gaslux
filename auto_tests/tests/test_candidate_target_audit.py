@@ -38,7 +38,12 @@ def make_fixture(tmp_path, distro):
     loader = root / "boot/efi/EFI/Microsoft/Boot/bootmgfw.efi"
     loader.parent.mkdir(parents=True)
     loader.write_bytes(WINDOWS_BYTES)
-    if distro == "popos":
+    if distro == "cachyos":
+        file("etc/os-release", "ID=cachyos\n")
+        (root / "var/lib/pacman/local").mkdir(parents=True)
+        file("boot/vmlinuz-linux-cachyos", "kernel-placeholder\n")
+        file("boot/grub/grub.cfg", "menuentry 'CachyOS' { linux /boot/vmlinuz-linux-cachyos }\n")
+    elif distro == "popos":
         file("etc/os-release", "ID=pop\n")
         file(
             "var/lib/dpkg/status",
@@ -56,7 +61,12 @@ def make_fixture(tmp_path, distro):
         file("etc/os-release", 'ID=fedora\nPRETTY_NAME="Fedora Linux (Bazzite)"\n')
         (root / "ostree/deploy").mkdir(parents=True)
         file("boot/loader/entries/ostree.conf", "title Bazzite\noptions ostree=/ostree\n")
-    backend = {"popos": "system76", "q4os": "q4os-native", "bazzite": "fedora-atomic"}[distro]
+    backend = {
+        "cachyos": "archiso-cachyos",
+        "popos": "system76",
+        "q4os": "q4os-native",
+        "bazzite": "fedora-atomic",
+    }[distro]
     args = {
         "root": root,
         "distribution_id": distro,
@@ -70,7 +80,7 @@ def make_fixture(tmp_path, distro):
     return args
 
 
-@pytest.mark.parametrize("distro", ["popos", "q4os", "bazzite"])
+@pytest.mark.parametrize("distro", ["cachyos", "popos", "q4os", "bazzite"])
 def test_target_evidence_never_claims_boot_or_rollback(tmp_path, distro):
     args = make_fixture(tmp_path, distro)
     result = audit_candidate_target(**args)
@@ -101,7 +111,7 @@ def test_foreign_or_changed_target_rejected(tmp_path, change):
         audit_candidate_target(**args)
 
 
-@pytest.mark.parametrize("distro", ["popos", "q4os", "bazzite"])
+@pytest.mark.parametrize("distro", ["cachyos", "popos", "q4os", "bazzite"])
 def test_windows_loader_tampering_rejected(tmp_path, distro):
     args = make_fixture(tmp_path, distro)
     path = args["root"] / "boot/efi/EFI/Microsoft/Boot/bootmgfw.efi"
@@ -128,6 +138,10 @@ def test_missing_pop_package_and_q4os_version_refused(tmp_path):
     (q4["root"] / "etc/q4os_version").write_text("7.0")
     with pytest.raises(ProbeRefusal, match="Q4OS"):
         audit_candidate_target(**q4)
+    cachy = make_fixture(tmp_path, "cachyos")
+    (cachy["root"] / "boot/vmlinuz-linux-cachyos").unlink()
+    with pytest.raises(ProbeRefusal, match="vmlinuz-linux-cachyos"):
+        audit_candidate_target(**cachy)
 
 
 def test_atomic_bios_is_rejected_before_target_read(tmp_path):

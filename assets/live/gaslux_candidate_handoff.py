@@ -22,6 +22,7 @@ _FAT_UUID = re.compile(r"[0-9A-F]{4}-[0-9A-F]{4}\Z")
 _RUN = re.compile(r"[A-Za-z0-9_-]{12,100}\Z")
 _LAYOUTS = {"bios/mbr", "uefi/gpt"}
 _PROFILES = {
+    "cachyos": ("archiso-cachyos", {"bios/mbr", "uefi/gpt"}, "ext4"),
     "popos": ("system76", {"bios/mbr", "uefi/gpt"}, "ext4"),
     "q4os": ("q4os-native", {"bios/mbr", "uefi/gpt"}, "ext4"),
     "bazzite": ("fedora-atomic", {"uefi/gpt"}, "btrfs"),
