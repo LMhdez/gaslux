@@ -171,7 +171,7 @@ class DynamicDevelopmentTests(unittest.TestCase):
             source, suite, _ = dynamic.factory.TASKS[role]
             raw = b"def existing(x):\n    return x\n"
             good = "def missing(x):\n    return x + 1\n"
-            bad = "import os\ndef missing(x):\n    return x\n"
+            bad = "def missing(x):\n    while True:\n        return x\n"
 
             def archive(repo, base, tree):
                 target = tree / source
