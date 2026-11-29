@@ -56,7 +56,7 @@ class WorkspaceTests(unittest.TestCase):
                                             "arguments": {"expected_sha256": sha, "source": source}}})["result"]
             stale = replace("0" * 64, correct())
             self.assertTrue(stale["isError"])
-            self.assertIn("EDIT_LIMIT_OR_STALE_SHA", stale["content"][0]["text"])
+            self.assertIn("STALE_SHA", stale["content"][0]["text"])
             bad = replace(before, "private-model-text; import os")
             self.assertTrue(bad["isError"])
             self.assertNotIn("private-model-text", json.dumps(bad))

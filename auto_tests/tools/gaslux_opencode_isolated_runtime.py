@@ -236,6 +236,7 @@ def run(binary, root, role, context, prompt, report, *, product=None, timeout=TI
         raise ValueError("BOUNDARY_TIMEOUT_SCOPE")
     if os.geteuid() == 0:
         raise ValueError("UNPRIVILEGED_RUNNER_REQUIRED")
+    report["proxy_host_uid"] = os.geteuid()
     boundary.namespace_preflight()
     state, control, scratch = (root / name for name in ("state", "control", "scratch"))
     for path in (state, control, scratch):
@@ -280,6 +281,13 @@ def run(binary, root, role, context, prompt, report, *, product=None, timeout=TI
                                 cwd=control, close_fds=True, start_new_session=True,
                             ) as child:
                                 broker_process.append(child)
+                                broker_uid = os.stat("/proc/" + str(child.pid)).st_uid
+                                report["broker_host_uid"] = broker_uid
+                                if broker_uid != os.geteuid():
+                                    child.kill()
+                                    child.wait()
+                                    outcome.append(False)
+                                    return
                                 outcome.append(child.wait(timeout=timeout) == 0)
                         return
                 except (OSError, ValueError, subprocess.TimeoutExpired):

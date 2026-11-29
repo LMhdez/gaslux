@@ -302,8 +302,10 @@ class Workspace:
                     "diagnosis": "Every absent, false or non-boolean gate must be missing; protected flags false."}
         if not self.red or self.tested_sha != self.sha:
             raise ValueError("TEST_CURRENT_REVISION_FIRST")
-        if self.edits >= MAX_EDITS or args["expected_sha256"] != self.sha:
-            raise ValueError("EDIT_LIMIT_OR_STALE_SHA")
+        if self.edits >= MAX_EDITS:
+            raise ValueError("EDIT_LIMIT")
+        if args["expected_sha256"] != self.sha:
+            raise ValueError("STALE_SHA")
         source = args["source"]
         try:
             validate_source(self.role, source)
@@ -326,7 +328,7 @@ class Workspace:
 REJECTION_CODES = frozenset({
     "RPC_TOOL_PARAMS", "CALL_LIMIT", "UNKNOWN_TOOL", "ARGUMENTS",
     "INSPECT_FIRST", "READ_FIRST", "TEST_CURRENT_REVISION_FIRST",
-    "EDIT_LIMIT_OR_STALE_SHA", "UNCHANGED_CANDIDATE", "SOURCE_SIZE",
+    "EDIT_LIMIT", "STALE_SHA", "UNCHANGED_CANDIDATE", "SOURCE_SIZE",
     "SOURCE_CONTRACT", "SYNTAX", "IO_FAILURE", "CONTRACT_REJECTED",
 })
 
