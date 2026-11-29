@@ -553,5 +553,62 @@ class OfflineReplayTests(unittest.TestCase):
                              "target_tree": tree(source)})["status"], "REPLAY_EMPTY_REVIEW_REQUIRED")
 
 
+    def test_binary_delete_rename_mode_and_unsupported_entries(self):
+        import os
+        import subprocess
+        import tempfile
+        import gaslux_historical_replay as replay
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            def git(*args):
+                return subprocess.check_output(["/usr/bin/git", "-C", folder, *args],
+                                               stderr=subprocess.DEVNULL).decode().strip()
+            git("init", "-q")
+            git("config", "user.name", "Test")
+            git("config", "user.email", "test@example.invalid")
+            (root / "rename").write_bytes(b"original")
+            (root / "remove").write_bytes(b"remove")
+            (root / "mode").write_bytes(b"executable")
+            (root / "binary").write_bytes(b"\x00\x01old")
+            git("add", ".")
+            git("commit", "-qm", "base")
+            base = git("rev-parse", "HEAD")
+            (root / "rename").rename(root / "renamed")
+            (root / "remove").unlink()
+            os.chmod(root / "mode", 0o755)
+            (root / "binary").write_bytes(b"\x00\x02new")
+            git("add", "-A")
+            git("commit", "-qm", "source")
+            source = git("rev-parse", "HEAD")
+            git("checkout", "-q", "--detach", base)
+            (root / "preserve").write_text("target")
+            git("add", ".")
+            git("commit", "-qm", "target")
+            target = git("rev-parse", "HEAD")
+            def hint(head):
+                return {"pr": 1, "target": "dev", "status": "ISOLATED_REPLAY_REQUIRED",
+                        "source_base": base, "source_head": head, "target_head": target,
+                        "source_base_tree": git("rev-parse", base+"^{tree}"),
+                        "source_head_tree": git("rev-parse", head+"^{tree}"),
+                        "target_tree": git("rev-parse", target+"^{tree}"),
+                        "merge_authorized": False, "close_authorized": False,
+                        "fresh_ci_and_safety_required": True}
+            result = replay.replay(root, hint(source))
+            self.assertEqual(result["status"], "REPLAY_PREPARED")
+            self.assertTrue(result["patch_tree_verified"])
+            self.assertEqual(git("status", "--porcelain"), "")
+            git("checkout", "-q", "--detach", source)
+            (root / "link").symlink_to("mode")
+            git("add", "link")
+            git("commit", "-qm", "symlink")
+            self.assertEqual(replay.replay(root, hint(git("rev-parse", "HEAD")))["status"],
+                             "REPLAY_UNSUPPORTED_CHANGE")
+            git("reset", "--hard", source)
+            git("update-index", "--add", "--cacheinfo", "160000,"+base+",submodule")
+            git("commit", "-qm", "gitlink")
+            self.assertEqual(replay.replay(root, hint(git("rev-parse", "HEAD")))["status"],
+                             "REPLAY_UNSUPPORTED_CHANGE")
+
+
 if __name__ == "__main__":
     unittest.main()
