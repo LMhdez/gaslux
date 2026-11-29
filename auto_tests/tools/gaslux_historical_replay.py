@@ -101,8 +101,10 @@ def replay(repository, hint):
                     return result
             # Exact source range must be ancestral; never silently replay a different diff.
             git(isolated, "merge-base", "--is-ancestor", hint["source_base"], hint["source_head"])
-            # Three-tree index merge, deliberately no content auto-resolution or checkout.
-            git(isolated, "read-tree", "-m", hint["source_base_tree"],
+            # Resolve only trivial tree-level identities (unilateral deletion
+            # of an otherwise unchanged file, or identical additions/deletions).
+            # True content and path conflicts still leave unmerged index entries.
+            git(isolated, "read-tree", "-m", "--aggressive", hint["source_base_tree"],
                 hint["target_tree"], hint["source_head_tree"])
             if git(isolated, "ls-files", "--unmerged"):
                 return {**result, "status": "REPLAY_CONFLICT"}
