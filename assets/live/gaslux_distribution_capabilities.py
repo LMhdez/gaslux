@@ -152,6 +152,6 @@ def match_zorin_181_iso_descriptor(candidate: dict) -> dict:
         expected_url=(
             "https://mirrors.univ-reims.fr/IMAGES/zorinos/18/Zorin-OS-18.1-Core-64-bit.iso"
         ),
-        expected_sha256="44649b97bd307fc4c8575a1e1ba2ee7d7005b697af1721d5",
+        expected_sha256="44649b97bd307fc4c8529205d098ebbf98575a1e1ba2ee7d7005b697af1721d5",
         expected_size_bytes=3909091328,
     )
