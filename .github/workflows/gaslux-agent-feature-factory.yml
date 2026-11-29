@@ -6,6 +6,10 @@ on:
     - cron: '6,21,36,51 * * * *' # staggered scheduler registration refresh
   workflow_dispatch:
     inputs:
+      isolated_pilot:
+        description: 'One independently reviewed isolated pilot only; requires exact SHA and run-number pins'
+        type: boolean
+        default: false
       opencode_trial:
         description: 'Run isolated OpenCode comparison and dev shadow only (no publishing)'
         type: boolean
@@ -353,9 +357,13 @@ jobs:
     # never publishes, and enforces kernel-level egress denial during inference.
     if: >-
       github.repository == 'LMhdez/gaslux' &&
-      github.event_name == 'pull_request' &&
-      github.event.pull_request.number == 445 &&
-      github.event.pull_request.head.repo.full_name == github.repository
+      github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/feat/ollama-iterative-diagnostics' &&
+      inputs.isolated_pilot == true && inputs.opencode_trial == false &&
+      vars.GASLUX_AUTONOMY_PAUSED == 'true' &&
+      github.run_attempt == 1 &&
+      vars.GASLUX_OLLAMA_PILOT_REVIEWED_SHA == github.sha &&
+      vars.GASLUX_OLLAMA_PILOT_RUN_NUMBER == format('{0}', github.run_number)
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     permissions:
@@ -363,7 +371,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: ${{ github.event.pull_request.head.sha }}
+          ref: ${{ github.sha }}
           persist-credentials: false
       - name: Checkout pinned dev source for read-only shadow evaluation
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
@@ -459,13 +467,38 @@ jobs:
           if sudo -u gaslux-pilot env -i PATH=/usr/bin:/bin curl -fsS --max-time 3 https://1.1.1.1 >/dev/null 2>&1; then
             echo "ERROR: external egress was not denied"; exit 1
           fi
-          sudo -u gaslux-pilot env -i \
+          # Fresh outer network namespace: all inference processes share only
+          # its private loopback, not the host's services or external interfaces.
+          sudo unshare --net -- bash -c 'ip link set lo up; exec "$@"' gaslux-net \
+            sudo -u gaslux-pilot env -i \
             PATH=/usr/local/bin:/usr/bin:/bin HOME=/home/gaslux-pilot \
             OLLAMA_HOST=127.0.0.1:11434 OLLAMA_NUM_PARALLEL=1 OLLAMA_CONTEXT_LENGTH=16384 \
             OLLAMA_MODELS="$GASLUX_PILOT_MODELS" \
             GASLUX_PILOT_BIN="$GASLUX_PILOT_BIN" GASLUX_PILOT_DEPS="$GASLUX_PILOT_DEPS" \
             WORK="$work" bash -s <<'PILOT'
           set -euo pipefail
+          test "$(id -u)" != 0
+          test "$(ls /sys/class/net)" = lo
+          test -z "$(ip -4 route show default)"
+          test -z "$(ip -6 route show default)"
+          test -z "$(ss -H -ltn)"
+          python3 - <<'PY'
+          import os, socket
+          allowed = {"PATH", "HOME", "OLLAMA_HOST", "OLLAMA_NUM_PARALLEL",
+                     "OLLAMA_CONTEXT_LENGTH", "OLLAMA_MODELS", "GASLUX_PILOT_BIN",
+                     "GASLUX_PILOT_DEPS", "WORK", "PWD", "SHLVL", "_"}
+          assert set(os.environ) <= allowed
+          for family, target in ((socket.AF_INET, ("1.1.1.1", 443)),
+                                 (socket.AF_INET6, ("2606:4700:4700::1111", 443, 0, 0))):
+              with socket.socket(family, socket.SOCK_STREAM) as sock:
+                  sock.settimeout(3)
+                  try:
+                      sock.connect(target)
+                  except OSError:
+                      pass
+                  else:
+                      raise RuntimeError("EXTERNAL_EGRESS")
+          PY
           ollama serve >"$WORK/ollama.log" 2>&1 &
           srv=$!
           trap 'kill "$srv" 2>/dev/null || true; wait "$srv" 2>/dev/null || true' EXIT
@@ -475,6 +508,17 @@ jobs:
             fi
             sleep 1
           done
+          test "$(ps -o uid= -p "$srv" | tr -d ' ')" = "$(id -u)"
+          python3 - <<'PY'
+          import json, urllib.request
+          def read(path):
+              with urllib.request.urlopen("http://127.0.0.1:11434" + path, timeout=3) as response:
+                  return json.load(response)
+          assert read("/api/version")["version"] == "0.40.17"
+          assert any(row.get("name") == "qwen3.5:9b" and
+                     row.get("digest") == "56671c2ab9385f9cfcb404638e32cd62d88e3501d44822208363c010179a3c90"
+                     for row in read("/api/tags")["models"])
+          PY
           cd "$WORK/repo"
           python3 -B auto_tests/tools/gaslux_opencode_parent_boundary.py \
             --report "$WORK/evidence/parent-boundary.json"
@@ -484,8 +528,44 @@ jobs:
             --dependencies "$GASLUX_PILOT_DEPS" --role zorin \
             --report "$WORK/evidence/report.json"
           PILOT
+      - name: Collect bounded pilot evidence even on failure
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
           mkdir -p evidence/opencode-pilot
-          sudo cp "$work/evidence/parent-boundary.json" "$work/evidence/report.json" evidence/opencode-pilot/
+          # Only fixed report paths, no symlinks, raw logs or candidate source.
+          # A missing report is recorded as missing, never a successful pilot.
+          sudo python3 - <<'PY'
+          import hashlib, json, os, pathlib, stat
+          root = pathlib.Path("/tmp/gaslux-pilot-work/evidence")
+          out = pathlib.Path("evidence/opencode-pilot")
+          receipt = {"run_id": os.environ.get("GITHUB_RUN_ID"), "head": os.environ.get("GITHUB_SHA"),
+                     "base": "d89f1547c50787e4640164e34bfd1863134e2908", "reports": {}}
+          # sudo may discard GitHub variables: bind them below as runner user.
+          for name in ("parent-boundary.json", "report.json"):
+              try:
+                  fd = os.open(root / name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+                  with os.fdopen(fd, "rb") as f:
+                      assert stat.S_ISREG(os.fstat(f.fileno()).st_mode)
+                      data = f.read(262145)
+                  assert 0 < len(data) <= 262144 and type(json.loads(data)) is dict
+                  (out / name).write_bytes(data)
+                  receipt["reports"][name] = hashlib.sha256(data).hexdigest()
+              except (OSError, ValueError, AssertionError):
+                  receipt["reports"][name] = None
+          (out / "receipt.json").write_text(json.dumps(receipt, sort_keys=True))
+          PY
+          sudo chown -R "$(id -u):$(id -g)" evidence/opencode-pilot
+          python3 - <<'PY'
+          import json, os, pathlib
+          path = pathlib.Path("evidence/opencode-pilot/receipt.json")
+          row = json.loads(path.read_text())
+          row.update(run_id=os.environ["GITHUB_RUN_ID"], head=os.environ["GITHUB_SHA"],
+                     attempt=os.environ["GITHUB_RUN_ATTEMPT"])
+          path.write_text(json.dumps(row, sort_keys=True) + "\n")
+          assert all(row["reports"].values()), "PILOT_REPORT_MISSING"
+          PY
       - name: Retain isolated pilot evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -494,7 +574,8 @@ jobs:
           path: |
             evidence/opencode-pilot/parent-boundary.json
             evidence/opencode-pilot/report.json
-          if-no-files-found: ignore
+            evidence/opencode-pilot/receipt.json
+          if-no-files-found: error
           retention-days: 14
 
   repair_live_probe:

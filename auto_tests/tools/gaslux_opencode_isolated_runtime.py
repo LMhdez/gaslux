@@ -337,6 +337,7 @@ def run(binary, root, role, context, prompt, report, *, product=None, timeout=TI
                 report["broker_journal_files"] = min(len(list(state.glob("event-*.json"))), broker.MAX_CALLS + 3)
                 if any(thread.is_alive() for thread in threads):
                     raise ValueError("BOUNDARY_CLEANUP_FAILED")
+                report["broker_rejections"] = broker.read_rejections(state)
             code, raw, stderr = result
             report["namespace_launcher_admitted"] = b"GASLUX_REAL_NAMESPACE_ADMITTED\n" in stderr.splitlines(keepends=True)
             report["native_skill_preflight"] = b"GASLUX_NATIVE_SKILL_PREFLIGHT_PASS\n" in stderr.splitlines(keepends=True)

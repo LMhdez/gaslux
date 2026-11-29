@@ -43,6 +43,34 @@ class WorkspaceTests(unittest.TestCase):
             self.assertEqual(w.call("run_tests", {})["status"], "PASS")
             self.assertEqual((Path(tmp) / "candidate-1.py").read_text(), correct())
 
+    def test_rpc_rejection_is_sanitized_and_revision_bound(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            w = self.workspace(root)
+            for name in ("inspect_task", "read_candidate", "run_tests"):
+                w.call(name, {})
+            before = w.sha
+            def replace(sha, source):
+                return b.rpc(w, {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                                 "params": {"name": "replace_candidate",
+                                            "arguments": {"expected_sha256": sha, "source": source}}})["result"]
+            stale = replace("0" * 64, correct())
+            self.assertTrue(stale["isError"])
+            self.assertIn("EDIT_LIMIT_OR_STALE_SHA", stale["content"][0]["text"])
+            bad = replace(before, "private-model-text; import os")
+            self.assertTrue(bad["isError"])
+            self.assertNotIn("private-model-text", json.dumps(bad))
+            self.assertEqual(w.sha, before)
+            self.assertEqual(w.edits, 0)
+            rows = b.read_rejections(root)
+            self.assertEqual(len(rows), 2)
+            self.assertEqual(rows[0]["revision"], before)
+            self.assertEqual(rows[0]["operation"], "replace_candidate")
+            self.assertFalse(replace(before, correct())["isError"])
+            self.assertEqual(w.call("run_tests", {})["status"], "PASS")
+            with self.assertRaisesRegex(ValueError, "BROKER_REJECTION_PRESENT"):
+                i.verify_journal(root, [], "mint")
+
     def test_no_paths_shell_or_imports(self):
         with tempfile.TemporaryDirectory() as tmp:
             w = self.workspace(Path(tmp))

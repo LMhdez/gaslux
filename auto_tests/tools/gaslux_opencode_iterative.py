@@ -29,6 +29,7 @@ JOURNAL_FAILURES = frozenset({
     "UNEXPECTED_TOOL", "TOOL_FAILURE", "SKILL_WITNESS", "NATIVE_SKILL_REQUIRED",
     "UNPRIVILEGED_RUNNER_REQUIRED", "BOUNDARY_CLEANUP_FAILED", "NAMESPACE_WITNESS_MISSING",
     "PROXY_COMPLETION_REQUIRED", "EXTERNAL_BROKER_EXIT_FAILED",
+    "BROKER_REJECTION_PRESENT", "REJECTION_JOURNAL",
 })
 
 
@@ -159,6 +160,9 @@ def native_events(raw, observations=None):
 
 
 def verify_journal(state, events, role):
+    # A rejected tool call never becomes accepted through missing CLI events.
+    if broker.read_rejections(state):
+        raise ValueError("BROKER_REJECTION_PRESENT")
     files = sorted(state.glob("event-*.json"))
     if not 7 <= len(files) <= broker.MAX_CALLS + 2:
         raise ValueError("JOURNAL_COUNT")

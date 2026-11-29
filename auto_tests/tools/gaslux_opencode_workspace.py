@@ -305,7 +305,12 @@ class Workspace:
         if self.edits >= MAX_EDITS or args["expected_sha256"] != self.sha:
             raise ValueError("EDIT_LIMIT_OR_STALE_SHA")
         source = args["source"]
-        validate_source(self.role, source)
+        try:
+            validate_source(self.role, source)
+        except (ValueError, TypeError, SyntaxError, KeyError) as error:
+            # Do not pass through arbitrary AST or model text.
+            code = rejection_category(error)
+            raise ValueError(code if code in ("SOURCE_SIZE", "SYNTAX") else "SOURCE_CONTRACT") from None
         new_sha = factory.sha256(source.encode())
         if new_sha == self.sha:
             raise ValueError("UNCHANGED_CANDIDATE")
@@ -316,6 +321,58 @@ class Workspace:
         self.tested_sha = None
         self.log({"event": name, "before": before, "sha256": new_sha})
         return {"status": "EDITED", "sha256": new_sha}
+
+
+REJECTION_CODES = frozenset({
+    "RPC_TOOL_PARAMS", "CALL_LIMIT", "UNKNOWN_TOOL", "ARGUMENTS",
+    "INSPECT_FIRST", "READ_FIRST", "TEST_CURRENT_REVISION_FIRST",
+    "EDIT_LIMIT_OR_STALE_SHA", "UNCHANGED_CANDIDATE", "SOURCE_SIZE",
+    "SOURCE_CONTRACT", "SYNTAX", "IO_FAILURE", "CONTRACT_REJECTED",
+})
+
+
+def rejection_category(error):
+    if isinstance(error, SyntaxError):
+        return "SYNTAX"
+    if isinstance(error, OSError):
+        return "IO_FAILURE"
+    if type(error) is ValueError and len(error.args) == 1 and type(error.args[0]) is str:
+        if error.args[0] in REJECTION_CODES:
+            return error.args[0]
+    return "CONTRACT_REJECTED"
+
+
+def record_rejection(workspace, name, error):
+    # Separate diagnostic journal, never an accepted operation or source.
+    index = len(list(workspace.work.glob("rejection-*.json")))
+    if index >= MAX_CALLS:
+        raise ValueError("CALL_LIMIT")
+    row = {"operation": name if type(name) is str and name in TOOLS else "UNKNOWN",
+           "revision": workspace.sha, "category": rejection_category(error),
+           "call": workspace.calls}
+    write_new(workspace.work / f"rejection-{index:02}.json",
+              json.dumps(row, sort_keys=True).encode())
+    return row
+
+
+def read_rejections(work):
+    files = sorted(work.glob("rejection-*.json"))
+    if len(files) > MAX_CALLS:
+        raise ValueError("REJECTION_JOURNAL")
+    rows = []
+    for index, path in enumerate(files):
+        if path.name != f"rejection-{index:02}.json":
+            raise ValueError("REJECTION_JOURNAL")
+        row = json.loads(read_bounded(path, 512))
+        if not (type(row) is dict and set(row) == {"operation", "revision", "category", "call"}
+                and row["operation"] in (*TOOLS, "UNKNOWN")
+                and row["category"] in REJECTION_CODES
+                and type(row["revision"]) is str and len(row["revision"]) == 64
+                and all(c in "0123456789abcdef" for c in row["revision"])
+                and type(row["call"]) is int and 0 <= row["call"] <= MAX_CALLS + 1):
+            raise ValueError("REJECTION_JOURNAL")
+        rows.append(row)
+    return rows
 
 
 def rpc(workspace, msg):
@@ -349,9 +406,10 @@ def rpc(workspace, msg):
             value = workspace.call(params.get("name"), params.get("arguments", {}))
             result = {"content": [{"type": "text", "text": json.dumps(value, sort_keys=True)}],
                       "isError": False}
-        except (ValueError, TypeError, SyntaxError, KeyError, OSError):
-            # Never return untrusted exception text or filesystem paths.
-            result = {"content": [{"type": "text", "text": "Rejected by bounded workspace contract."}],
+        except (ValueError, TypeError, SyntaxError, KeyError, OSError) as error:
+            row = record_rejection(workspace, params.get("name"), error)
+            result = {"content": [{"type": "text", "text":
+                                  "Rejected by bounded workspace contract: " + row["category"]}],
                       "isError": True}
     else:
         response["error"] = {"code": -32601, "message": "Unsupported method"}
