@@ -142,6 +142,8 @@ class MultiFileTests(unittest.TestCase):
             good = {e["path"]: f"def {e['symbol']}(x):\n    return x\n" for e in task["entries"]}
             sha = "a" * 40
             evidence = root / "evidence"
+            evidence.mkdir()
+            (evidence / "bundle.json").write_text(json.dumps(good))
 
             def archive(repo, base, tree):
                 self.fixture(tree)
@@ -151,19 +153,17 @@ class MultiFileTests(unittest.TestCase):
             with patch.object(multi.factory, "git", return_value=sha), \
                  patch.object(multi.shadow, "read_tree", side_effect=archive), \
                  patch.object(multi.shadow, "regression", return_value=red), \
-                 patch.object(multi, "style", return_value=False), \
-                 patch.object(multi, "generate", return_value=good):
+                 patch.object(multi, "style", return_value=False):
                 with self.assertRaisesRegex(ValueError, "Multifile style rejected"):
                     multi.run(root, sha, task["key"], root, evidence, replay=True)
-            self.assertFalse(evidence.exists())
+            self.assertFalse((evidence / "report.json").exists())
             with patch.object(multi.factory, "git", return_value=sha), \
                  patch.object(multi.shadow, "read_tree", side_effect=archive), \
                  patch.object(multi.shadow, "regression", side_effect=[red, green_fail]), \
-                 patch.object(multi, "style", return_value=True), \
-                 patch.object(multi, "generate", return_value=good):
+                 patch.object(multi, "style", return_value=True):
                 with self.assertRaisesRegex(ValueError, "Multifile regression rejected"):
                     multi.run(root, sha, task["key"], root, evidence, replay=True)
-            self.assertFalse(evidence.exists())
+            self.assertFalse((evidence / "report.json").exists())
 
 
 if __name__ == "__main__":
