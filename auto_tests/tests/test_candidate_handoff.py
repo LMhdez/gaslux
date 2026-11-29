@@ -107,6 +107,8 @@ def test_valid_lab_signed_context_is_explicitly_non_installable(bound):
 @pytest.mark.parametrize(
     "distro,backend,layout,root,esp",
     [
+        ("cachyos", "archiso-cachyos", "uefi/gpt", "ext4", "ABCD-1234"),
+        ("cachyos", "archiso-cachyos", "bios/mbr", "ext4", "none"),
         ("popos", "system76", "uefi/gpt", "ext4", "ABCD-1234"),
         ("q4os", "q4os-native", "bios/mbr", "ext4", "none"),
         ("bazzite", "fedora-atomic", "uefi/gpt", "btrfs", "ABCD-1234"),

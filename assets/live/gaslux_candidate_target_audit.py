@@ -15,6 +15,7 @@ _UUID = re.compile(r"[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\Z")
 _FAT_UUID = re.compile(r"[0-9A-F]{4}-[0-9A-F]{4}\Z")
 _RUN = re.compile(r"[A-Za-z0-9_-]{12,100}\Z")
 _TARGETS = {
+    "cachyos": ("ext4", "archiso-cachyos"),
     "popos": ("ext4", "system76"),
     "q4os": ("ext4", "q4os-native"),
     "bazzite": ("btrfs", "fedora-atomic"),
@@ -61,6 +62,15 @@ def _fstab_entries(raw: str) -> dict[str, tuple[str, str]]:
 
 def _check_specific(root: Path, distro: str, boot: str, root_uuid: str) -> dict:
     identity = read_os_release_evidence(str(_safe(root, "etc/os-release")))
+    if distro == "cachyos":
+        if identity["ID"] != "cachyos":
+            raise ProbeRefusal("Not a native CachyOS target")
+        _safe(root, "var/lib/pacman/local", directory=True)
+        _safe(root, "boot/vmlinuz-linux-cachyos")
+        grub = _safe(root, "boot/grub/grub.cfg").read_text(encoding="utf-8")
+        if not all(word in grub for word in ("CachyOS", "linux")):
+            raise ProbeRefusal("Missing CachyOS GRUB entry")
+        return {"osReleaseId": "cachyos", "pacmanDbPresent": True}
     if distro == "popos":
         if identity["ID"] != "pop":
             raise ProbeRefusal("Not a native Pop!_OS target")
