@@ -245,14 +245,18 @@ def run(repo, base, key, deps, evidence, *, replay=False):
                     raise ValueError("Multifile artifact substitution")
                 apply(tree, files)
                 if not style(tree, deps, work, files):
+                    if replay:
+                        raise ValueError("Multifile style rejected")
                     feedback = "STYLE_REJECTED: enforce Ruff rules and <=100 columns"
                     continue
                 green = shadow.regression(tree, deps, role, work)
                 if not green["accepted"]:
+                    if replay:
+                        raise ValueError("Multifile regression rejected")
                     feedback = (
-                        f"REGRESSION_REJECTED:passed={green.get('passed', 0)},"
-                        f"failed={green.get('failed', 0)},errors={green.get('errors', 0)},"
-                        f"exit={green.get('exit_code', -1)}"
+                        f"REGRESSION_REJECTED:passed={dynamic._int_stat(green, 'passed', 0)},"
+                        f"failed={dynamic._int_stat(green, 'failed', 0)},errors={dynamic._int_stat(green, 'errors', 0)},"
+                        f"exit={dynamic._int_stat(green, 'exit_code', -1)}"
                     )
                     continue
                 if replay:

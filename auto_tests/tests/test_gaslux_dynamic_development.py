@@ -201,6 +201,11 @@ class DynamicDevelopmentTests(unittest.TestCase):
             self.assertEqual(len(prompts), 2)
             self.assertIn("Previous round: CANDIDATE_REJECTED:DYNAMIC_AST_SCOPE", prompts[1])
 
+    def test_sanitized_integer_only_diagnostics_drop_raw_tool_output(self):
+        self.assertEqual(dynamic._int_stat({"passed": "RAW_TOOL_OUTPUT"}, "passed", 0), 0)
+        self.assertEqual(dynamic._int_stat({"lint": True}, "lint", -1), 1)
+        self.assertEqual(dynamic._int_stat({"failed": 3}, "failed", 0), 3)
+
 
 if __name__ == "__main__":
     unittest.main()

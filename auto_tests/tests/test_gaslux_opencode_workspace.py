@@ -408,7 +408,8 @@ class WorkspaceTests(unittest.TestCase):
             fake_rg.__str__.return_value = "/usr/bin/rg"
             def fixed_path(value):
                 return fake_rg if value == "/usr/bin/rg" else real_path(value)
-            for scenario in ("valid", "missing_rg", "wrong_location", "wrong_body",
+            for scenario in ("valid", "missing_rg", "opencode_version_mismatch",
+                             "wrong_location", "wrong_body",
                              "extra_skill", "duplicate", "rg_listing_missing"):
                 fake_rg.is_file.return_value = scenario != "missing_rg"
                 rows = [dict(native)]
@@ -420,7 +421,8 @@ class WorkspaceTests(unittest.TestCase):
                     rows.append({"name": "unexpected"})
                 if scenario == "duplicate":
                     rows.append(dict(rows[0]))
-                replies = [b"ripgrep 14.1.0\n", json.dumps(rows).encode(),
+                opencode_ver = b"0.0.0\n" if scenario == "opencode_version_mismatch" else b"1.19.6\n"
+                replies = [b"ripgrep 14.1.0\n", opencode_ver, json.dumps(rows).encode(),
                            b"" if scenario == "rg_listing_missing" else b"SKILL.md\n"]
                 with patch.object(runtime, "Path", side_effect=fixed_path), \
                      patch.object(runtime, "SKILL_PATH", str(skill)), \
@@ -429,7 +431,7 @@ class WorkspaceTests(unittest.TestCase):
                      patch.object(runtime, "preflight_command", side_effect=replies) as command:
                     if scenario == "valid":
                         self.assertTrue(runtime.skill_preflight())
-                        self.assertEqual(command.call_count, 3)
+                        self.assertEqual(command.call_count, 4)
                         self.assertEqual(command.call_args.kwargs["cwd"], tmp)
                     else:
                         with self.assertRaisesRegex(RuntimeError, "SKILL_"):
@@ -447,6 +449,7 @@ class WorkspaceTests(unittest.TestCase):
                              b"SKILL.md\n")
             cfg = json.loads(proc.call_args.kwargs["env"]["OPENCODE_CONFIG_CONTENT"])
             self.assertIs(cfg["mcp"]["gaslux_workspace"]["enabled"], False)
+            self.assertEqual(proc.call_args.kwargs["env"]["OPENCODE_DISABLE_MODELS_FETCH"], "true")
             self.assertNotIn("OPENCODE_CONFIG_CONTENT", runtime.os.environ)
             self.assertEqual(proc.call_args.kwargs["timeout"], runtime.SKILL_PREFLIGHT_TIMEOUT)
         self.assertEqual(parent.classify_failure(b"RuntimeError: SKILL_RIPGREP_MISSING"),

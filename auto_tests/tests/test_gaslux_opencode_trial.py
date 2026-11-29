@@ -274,6 +274,18 @@ class OpenCodeTrialTests(unittest.TestCase):
         self.assertNotIn("Return exactly one JSON object", trial.AGENT_PROMPT)
         self.assertIn("Return exactly one JSON object", trial.PROMPT)
 
+    def test_verify_binary_version_requires_pinned_version(self):
+        from unittest.mock import patch
+        with patch.object(trial.subprocess, "run", return_value=trial.subprocess.CompletedProcess(
+                [], 0, b"1.19.6\n", b"")):
+            self.assertEqual(trial.verify_binary_version(Path("/opt/opencode")), trial.VERSION)
+        for bad_out, code in ((b"1.19.5\n", 0), (b"", 0), (b"1.19.6\n", 1)):
+            with patch.object(trial.subprocess, "run", return_value=trial.subprocess.CompletedProcess(
+                    [], code, bad_out, b"")):
+                with self.assertRaises(trial.TrialFailure) as ctx:
+                    trial.verify_binary_version(Path("/opt/opencode"))
+                self.assertEqual(ctx.exception.category, "CLI_VERSION_MISMATCH")
+
 
 if __name__ == "__main__":
     unittest.main()

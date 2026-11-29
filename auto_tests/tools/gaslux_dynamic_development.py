@@ -129,6 +129,15 @@ def select_task(tree, key):
     return task
 
 
+def _int_stat(mapping, key, default=0) -> int:
+    value = mapping.get(key) if isinstance(mapping, dict) else None
+    if type(value) is bool:
+        return int(value)
+    if type(value) is int:
+        return value
+    return default
+
+
 def _diagnostic_error(error: Exception) -> str:
     if isinstance(error, SyntaxError):
         return "CANDIDATE_REJECTED:SyntaxError"
@@ -192,8 +201,8 @@ def evaluate(repo, base, key, dependencies, evidence):
                 entry["style"] = shadow.style_check(tree, dependencies, role, work)
                 if not entry["style"]["accepted"]:
                     feedback = (
-                        f"STYLE_REJECTED:lint={entry['style'].get('lint')},"
-                        f"format={entry['style'].get('format')}"
+                        f"STYLE_REJECTED:lint={_int_stat(entry['style'], 'lint', -1)},"
+                        f"format={_int_stat(entry['style'], 'format', -1)}"
                     )
                 else:
                     entry["regression"] = shadow.regression(tree, dependencies, role, work)
@@ -212,9 +221,9 @@ def evaluate(repo, base, key, dependencies, evidence):
                         return report
                     reg = entry["regression"]
                     feedback = (
-                        f"REGRESSION_REJECTED:passed={reg.get('passed', 0)},"
-                        f"failed={reg.get('failed', 0)},errors={reg.get('errors', 0)},"
-                        f"exit={reg.get('exit_code', -1)}"
+                        f"REGRESSION_REJECTED:passed={_int_stat(reg, 'passed', 0)},"
+                        f"failed={_int_stat(reg, 'failed', 0)},errors={_int_stat(reg, 'errors', 0)},"
+                        f"exit={_int_stat(reg, 'exit_code', -1)}"
                     )
             except (ValueError, SyntaxError, TypeError, OSError) as exc:
                 feedback = _diagnostic_error(exc)
@@ -381,6 +390,9 @@ def main():
         else:
             result = multi.run(args.repo, args.base, args.key, args.dependencies,
                                args.evidence, replay=args.mode == "replay")
+            if args.mode == "replay" and (
+                    result.get("replayed") is not True or result.get("accepted") is False):
+                raise ValueError("MULTIFILE_REPLAY_REJECTED")
     elif args.mode == "develop":
         result = evaluate(args.repo, args.base, args.key, args.dependencies, args.evidence)
     elif args.mode == "replay":
