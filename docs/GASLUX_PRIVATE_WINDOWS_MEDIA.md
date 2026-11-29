@@ -87,3 +87,8 @@ lifecycle branches with bounded pagination instead of hardcoded PR numbers.
 Branch names are observational only; no review, merge or writer authority.
 Original media source and tests unchanged. Fresh exact-head CI and independent
 Safety remain required. No activation or media provisioning is asserted.
+
+
+### Independent read-only development pause (staged)
+
+Only the existing six-backend research matrix may run while integration is paused, and only from trusted main on schedule or explicit dispatch when repository variable `GASLUX_DEVELOPMENT_PAUSED=false`. If the development flag is absent, research requires the existing autonomy pause to be explicitly false; any other development flag value blocks research. The research job has contents:read, no protected environment or secrets, and no persisted checkout credentials. It cannot publish candidate branches, approve PRs, merge, or authorize installations. The private Windows media, VM, readiness and live boot jobs retain their existing global pause. No variable or production configuration is changed by this PR. Broader isolated Feature Factory execution, publication, and independent integration authority require separate validation.

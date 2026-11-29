@@ -67,7 +67,8 @@ def api(method: str, route: str, body: dict | None = None):
     safe_compare = re.fullmatch(
         r"/compare/[0-9a-f]{40}\.\.\.[0-9a-f]{40}", route
     ) is not None
-    if not route.startswith("/") or "://" in route or (".." in route and not safe_compare):
+    root_read = route == "" and method == "GET" and body is None
+    if not root_read and (not route.startswith("/") or "://" in route or (".." in route and not safe_compare)):
         raise ValueError("Untrusted GitHub API route")
     token = os.environ.get("GH_TOKEN")
     if not token:
@@ -225,7 +226,12 @@ def shared_admission():
 
 
 def strict_merge_policy(base: str) -> bool:
-    return shared_admission().strict_dev_protected(base)
+    gate = shared_admission()
+    # The staged App publisher does not recognize legacy keyboard proposals.
+    # Keep this route closed under production migration until it has its own
+    # exact independently reviewed status adapter.
+    return (os.getenv("GASLUX_APP_STATUS_GATES_ENABLED") != "true"
+            and gate.strict_dev_protected(base) and gate.production_merge_policy(base))
 
 
 def server_role_protection(checked: dict) -> bool:

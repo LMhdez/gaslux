@@ -17,6 +17,7 @@ assert SPEC and SPEC.loader
 integ = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(integ)
 REAL_REVIEWS = integ.independent_merge_reviews
+REAL_POLICY = integ.strict_merge_policy
 
 
 class IntegratorContractTests(unittest.TestCase):
@@ -96,6 +97,14 @@ class IntegratorContractTests(unittest.TestCase):
             return {"merged": True, "sha": self.merged}
         raise AssertionError((method, path))
 
+    def test_legacy_merge_policy_requires_confinement(self):
+        with patch.object(integ, "strict_merge_policy", wraps=REAL_POLICY), \
+             patch.object(integ, "shared_admission") as shared:
+            shared.return_value.strict_dev_protected.return_value = True
+            shared.return_value.production_merge_policy.return_value = False
+            self.assertFalse(integ.strict_merge_policy(self.dev))
+            shared.return_value.production_merge_policy.assert_called_once_with(self.dev)
+
     def test_live_compare_api_path_is_allowed_but_traversal_is_not(self):
         with patch.dict(os.environ, {"GH_TOKEN": "test"}):
             with patch.object(integ.urllib.request, "urlopen") as opener:
@@ -111,6 +120,17 @@ class IntegratorContractTests(unittest.TestCase):
                     integ.api("GET", "/compare/../../secrets")
                 with self.assertRaisesRegex(ValueError, "Untrusted"):
                     integ.api("GET", "/compare/" + self.dev + "...." + self.head)
+
+    def test_repository_root_is_read_only_and_exact(self):
+        with patch.dict(os.environ, {"GH_TOKEN": "test"}), \
+             patch.object(integ.urllib.request, "urlopen") as opener:
+            opener.return_value.__enter__.return_value.read.return_value = b"{}"
+            self.assertEqual(integ.api("GET", ""), {})
+            self.assertEqual(opener.call_args.args[0].full_url, integ.API)
+            for method, body in (("POST", {}), ("PATCH", {}), ("DELETE", None), ("GET", {})):
+                with self.assertRaisesRegex(ValueError, "Untrusted"):
+                    integ.api(method, "", body)
+            self.assertEqual(opener.call_count, 1)
 
     def test_exact_curated_mapping_allowed(self):
         self.assertTrue(integ.exact_insert(self.old, self.new, "mint"))
