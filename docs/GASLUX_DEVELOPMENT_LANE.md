@@ -35,8 +35,14 @@ github-actions[bot] (41898282), not the human dispatch actor. Send one exact
 squash PUT; on ambiguous response, GET-only reconciliation. Only confirmed
 exact closed PR with correct actor, parent, tree and dev ancestry counts.
 An unresolved response raises DEV_MERGE_OUTCOME_UNRESOLVED; stop and
-reconcile before a later attempt. No in-call retry. No persistent cross-run
-incident latch is introduced; operators must stop the lane if unresolved.
+reconcile before a later attempt. No in-call retry. Before any send the existing Integrator uploads a durable
+reservation artifact binding PR/HEAD/base. The next serialized run checks
+previous workflow/job identity and reservation/outcome metadata; missing or
+incomplete evidence after a possible send requires exact closed-state,
+actor, parent, tree and dev ancestry before another attempt. Unresolved open
+PRs block all later sends. No retry on rerun. A successful no-send receipt
+allows progression. Missing/expired history or bounded-scan overflow fails
+closed; manual reconciliation/review is required. No extra service or credential.
 External comment/review withdrawal is not atomic with the provider's
 separate status update. The residual race is accepted only conditionally for
 canonical tests; final readbacks do not eliminate it.

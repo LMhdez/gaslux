@@ -66,7 +66,7 @@ class DevLaneTests(unittest.TestCase):
         self.assertFalse(lane.native_target_policy(BASE,api=api,trusted_sha=MAIN))
     def test_actual_dev_merge_route_requires_app_role_proof(self):
         with patch.dict(os.environ,ENV,clear=True),patch.object(gate,"configured_reviewers",return_value=(11,{"mint":22})),patch.object(gate,"discover",return_value={1:("mint",gate.factory.SUPERVISED_TEST_SCOPE,"c"*40)}),patch.object(gate,"inspect",return_value={"base":BASE}),patch.object(gate,"eligible_test",return_value=True),patch.object(lane,"merge_policy",return_value=True),patch.object(gate,"strict_dev_protected",return_value=True),patch.object(lane,"test_role_policy",return_value=False),patch.object(gate.admission,"api") as api:
-            self.assertEqual(gate.integrate_one()["status"],"dev_app_role_proof_required")
+            self.assertEqual(gate.integrate_one(reserve_only=True)["status"],"dev_app_role_proof_required")
             api.assert_not_called()
 
     def test_product_never_uses_test_only_lane(self):
@@ -143,7 +143,9 @@ class DevLaneTests(unittest.TestCase):
                 stack.enter_context(patch.dict(os.environ,ENV,clear=True))
                 stack.enter_context(patch.object(lane,"test_role_policy",side_effect=[True,True,not revoked]))
                 stack.enter_context(patch.object(gate.admission,"api",side_effect=api))
-                result=gate.integrate_one()
+                import gaslux_dev_attempt as attempt
+                stack.enter_context(patch.object(attempt,"require_current_reservation"))
+                result=gate.integrate_one(reservation={"pr":1,"head":head,"base":BASE})
                 self.assertEqual(result["status"],"dev_app_role_proof_required" if revoked else "merged")
                 self.assertEqual(writes,[] if revoked else [("/pulls/1/merge",{"sha":head,"merge_method":"squash"})])
                 if not revoked:

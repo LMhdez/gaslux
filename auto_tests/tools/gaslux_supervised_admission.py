@@ -1029,7 +1029,7 @@ def independent_status_receipts_verified(number, role, head, base):
         return False
 
 
-def integrate_one(*, product=False):
+def integrate_one(*, product=False, reserve_only=False, reservation=None):
     """Trusted-main-only bounded integration, never executes candidate code."""
     lane = dev_merge_enabled()
     if lane:
@@ -1038,6 +1038,11 @@ def integrate_one(*, product=False):
             return {"status": "separate_product_authority_required", "release_eligible": False}
     else:
         active_policy = production_merge_policy
+    if reserve_only or reservation is not None:
+        if not lane or product:
+            raise ValueError("Reservation is exclusive to canonical dev tests")
+    if lane and not reserve_only and reservation is None:
+        raise ValueError("Durable dev merge reservation required")
     if (os.getenv("GITHUB_REPOSITORY") != admission.REPO
             or os.getenv("GITHUB_REF") != "refs/heads/main"
             or os.getenv("GITHUB_EVENT_NAME") not in ("schedule", "workflow_dispatch", "push")
@@ -1047,12 +1052,16 @@ def integrate_one(*, product=False):
     expected_scopes = PRODUCT_SCOPES if product else (factory.SUPERVISED_TEST_SCOPE,)
     eligible = eligible_product if product else eligible_test
     for number, (role, scope, head) in sorted(discover().items()):
+        if reservation is not None and (number,head) != (reservation["pr"],reservation["head"]):
+            continue
         if scope not in expected_scopes:
             continue
         row = inspect(number, role, scope, head, reviewer, owners.get(role), allow_ready=True)
         if not eligible(row):
             continue
         base = row["base"]
+        if reservation is not None and base != reservation["base"]:
+            return {"status":"reservation_base_drift"}
         if not active_policy(base):
             return {"status": "dev_lane_policy_required" if lane else "production_merge_policy_required", "pr": number, "head": head}
         if not strict_dev_protected(base):
@@ -1067,6 +1076,8 @@ def integrate_one(*, product=False):
         pr = admission.api("GET", f"/pulls/{number}")
         if pr["head"]["sha"] != head or pr["base"]["sha"] != base or (lane and pr["base"]["ref"] != "dev"):
             raise ValueError("Candidate drift before ready")
+        if reserve_only:
+            return {"status":"reserved","pr":number,"head":head,"base":base}
         if pr.get("draft") is True:
             # No candidate code, no shell interpolation, fixed repository.
             subprocess.run(["gh", "pr", "ready", str(number), "--repo", admission.REPO],
@@ -1098,6 +1109,8 @@ def integrate_one(*, product=False):
                 return {"status":"dev_app_role_proof_required","pr":number,"head":head}
             import gaslux_app_status_gate as statuses
             statuses.frozen(number,head,base)
+            from gaslux_dev_attempt import require_current_reservation
+            require_current_reservation(reservation)
         # Do not retry with an updated base or bypass protection. A concurrent
         # dev advance makes the exact single-parent head out of date; GitHub's
         # strict rule must reject this request at merge time.

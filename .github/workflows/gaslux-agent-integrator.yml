@@ -100,7 +100,9 @@ jobs:
       - name: Paused inert confinement probe contracts
         run: python3 -B -m unittest discover -s auto_tests/tests -p test_gaslux_publisher_confinement_probe.py -v
       - name: Separate dev lane and target confinement contracts
-        run: python3 -B -m unittest discover -s auto_tests/tests -p test_gaslux_dev_lane.py -v
+        run: |
+          python3 -B -m unittest discover -s auto_tests/tests -p test_gaslux_dev_lane.py -v
+          python3 -B -m unittest discover -s auto_tests/tests -p test_gaslux_dev_attempt.py -v
       - name: Probe effective dev protection with read-only workflow token
         env:
           GH_TOKEN: ${{ github.token }}
@@ -610,7 +612,7 @@ jobs:
       needs.app_status_owner.result == 'success' &&
       vars.GASLUX_APP_STATUS_GATES_ENABLED == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 8
+    timeout-minutes: 12
     permissions:
       contents: write
       pull-requests: write
@@ -678,6 +680,7 @@ jobs:
           print("GASLUX_DEV_PROTECTION_PROBE " + json.dumps(report, sort_keys=True))
           PY
       - name: Integrate at most one canonical independently approved test append into dev
+        if: vars.GASLUX_AUTONOMY_PAUSED == 'false'
         env:
           GH_TOKEN: ${{ github.token }}
           GASLUX_AUTONOMY_PAUSED: ${{ vars.GASLUX_AUTONOMY_PAUSED }}
@@ -700,8 +703,62 @@ jobs:
           cat evidence/supervised-integration.json
           python3 -I auto_tests/tools/gaslux_supervised_admission.py --integrate-product > evidence/supervised-product-integration.json
           cat evidence/supervised-product-integration.json
+      - name: Prepare dev merge reservation
+        id: reserve_dev
+        if: vars.GASLUX_AUTONOMY_PAUSED == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GASLUX_AUTONOMY_PAUSED: ${{ vars.GASLUX_AUTONOMY_PAUSED }}
+          GASLUX_DEVELOPMENT_ENABLED: ${{ vars.GASLUX_DEVELOPMENT_ENABLED }}
+          GASLUX_DEV_DRAFT_ENABLED: ${{ vars.GASLUX_DEV_DRAFT_ENABLED }}
+          GASLUX_DEV_MERGE_ENABLED: ${{ vars.GASLUX_DEV_MERGE_ENABLED }}
+          GASLUX_PRODUCTION_MERGE_ENABLED: ${{ vars.GASLUX_PRODUCTION_MERGE_ENABLED }}
+          GASLUX_APP_STATUS_GATES_ENABLED: ${{ vars.GASLUX_APP_STATUS_GATES_ENABLED }}
+          GASLUX_SAFETY_APP_ID: ${{ vars.GASLUX_SAFETY_APP_ID }}
+          GASLUX_OWNER_APP_ID: ${{ vars.GASLUX_OWNER_APP_ID }}
+          GASLUX_SAFETY_REVIEWER_ID: ${{ vars.GASLUX_SAFETY_REVIEWER_ID }}
+          GASLUX_BACKEND_OWNER_IDS: ${{ vars.GASLUX_BACKEND_OWNER_IDS }}
+          GASLUX_SUPERVISED_OWNER_IDS: ${{ vars.GASLUX_SUPERVISED_OWNER_IDS }}
+          GASLUX_VM_OBSERVER_ID: ${{ vars.GASLUX_VM_OBSERVER_ID }}
+          GASLUX_VM_ACCEPTANCE_WORKFLOW_ID: ${{ vars.GASLUX_VM_ACCEPTANCE_WORKFLOW_ID }}
+        run: python3 -I auto_tests/tools/gaslux_dev_attempt.py prepare
+      - name: Persist dev merge reservation
+        if: steps.reserve_dev.outputs.ready == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: ${{ steps.reserve_dev.outputs.reservation }}
+          path: evidence/dev-reservation.json
+          if-no-files-found: error
+          retention-days: 90
+      - name: Execute reserved dev merge
+        id: execute_dev
+        if: steps.reserve_dev.outputs.ready == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GASLUX_AUTONOMY_PAUSED: ${{ vars.GASLUX_AUTONOMY_PAUSED }}
+          GASLUX_DEVELOPMENT_ENABLED: ${{ vars.GASLUX_DEVELOPMENT_ENABLED }}
+          GASLUX_DEV_DRAFT_ENABLED: ${{ vars.GASLUX_DEV_DRAFT_ENABLED }}
+          GASLUX_DEV_MERGE_ENABLED: ${{ vars.GASLUX_DEV_MERGE_ENABLED }}
+          GASLUX_PRODUCTION_MERGE_ENABLED: ${{ vars.GASLUX_PRODUCTION_MERGE_ENABLED }}
+          GASLUX_APP_STATUS_GATES_ENABLED: ${{ vars.GASLUX_APP_STATUS_GATES_ENABLED }}
+          GASLUX_SAFETY_APP_ID: ${{ vars.GASLUX_SAFETY_APP_ID }}
+          GASLUX_OWNER_APP_ID: ${{ vars.GASLUX_OWNER_APP_ID }}
+          GASLUX_SAFETY_REVIEWER_ID: ${{ vars.GASLUX_SAFETY_REVIEWER_ID }}
+          GASLUX_BACKEND_OWNER_IDS: ${{ vars.GASLUX_BACKEND_OWNER_IDS }}
+          GASLUX_SUPERVISED_OWNER_IDS: ${{ vars.GASLUX_SUPERVISED_OWNER_IDS }}
+          GASLUX_VM_OBSERVER_ID: ${{ vars.GASLUX_VM_OBSERVER_ID }}
+          GASLUX_VM_ACCEPTANCE_WORKFLOW_ID: ${{ vars.GASLUX_VM_ACCEPTANCE_WORKFLOW_ID }}
+        run: python3 -I auto_tests/tools/gaslux_dev_attempt.py execute
+      - name: Persist dev merge outcome
+        if: steps.execute_dev.outcome == 'success' && steps.reserve_dev.outputs.ready == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: ${{ steps.execute_dev.outputs.outcome }}
+          path: evidence/dev-outcome.json
+          if-no-files-found: error
+          retention-days: 90
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        if: always()
+        if: always() && vars.GASLUX_AUTONOMY_PAUSED == 'false'
         with:
           name: gaslux-supervised-integration
           path: |
