@@ -62,3 +62,28 @@ Historical reconciliation remains read-only. CLOCK legacy keyboard publisher
 remains paused (create-then-update is incompatible with current rules).
 #445's exact inference pilot does not transfer to this HEAD.
 Success metric: verified integrated PRs, not workflow or Draft counts.
+
+## Lab preflight readback (2026-11-30)
+No current protected target in gaslux-merge-lab implements the full native
+dev test contract. Rulesets 28171885 (v2), 28221944 (v3) and 28224606 (v4)
+pin the lab Safety/Owner Apps 5938492/5938509 but require zero approvals and
+allow only merge commits. Ruleset 28170397 (lab main) requires two approvals
+but does not pin the two App statuses and allows only merge commits.
+Confinement 28195442 denies updates outside the two historical bootstrap
+branches. Those branches use different authority; do not reuse them.
+
+A fresh disposable target must have the equivalent of the current production
+dev rules: zero bypass, deletion/non-fast-forward protection, two approvals,
+stale-review dismissal, last-push approval, thread resolution, strict CI,
+both lab-specific source-pinned statuses and squash allowed. The target must
+be excluded from the lab-only update-confinement rule while all unrelated
+refs remain confined. This requires an explicitly authorized lab-only
+configuration change, not any production setting change or additional App.
+Keep the existing eight rulesets/negative fixtures otherwise intact.
+Use the existing .github/workflows/lab.yml dispatch variant (no new workflow
+path), pinned independent lab role credentials and exact candidate/head/base/
+tree. The existing v3 workflow grants statuses but not PR review writes; the
+lab App installations must actually permit reviews before minting the scoped
+review tokens. Do not silently substitute human review/merge credentials.
+The operator must approve the resulting exact variant and dispatch once.
+This is a blocked preflight, not a prepared or executed positive pilot.

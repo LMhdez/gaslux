@@ -1103,14 +1103,15 @@ def integrate_one(*, product=False, reserve_only=False, reservation=None):
         if not active_policy(base):
             return {"status": "dev_lane_policy_required" if lane else "production_merge_policy_required", "pr": number, "head": head}
         if lane:
-            # Final live role/status reread after policy observation. Native
-            # strict checks and two source-pinned states still enforce at PUT.
+            # Reconcile the persistent journal before the final live role
+            # proof; a history scan must not age that final proof.
+            from gaslux_dev_attempt import require_current_reservation
+            require_current_reservation(reservation)
+            # Native strict checks and two source-pinned states enforce at PUT.
             if not test_role_policy(number,role,scope,head,base):
                 return {"status":"dev_app_role_proof_required","pr":number,"head":head}
             import gaslux_app_status_gate as statuses
             statuses.frozen(number,head,base)
-            from gaslux_dev_attempt import require_current_reservation
-            require_current_reservation(reservation)
         # Do not retry with an updated base or bypass protection. A concurrent
         # dev advance makes the exact single-parent head out of date; GitHub's
         # strict rule must reject this request at merge time.
