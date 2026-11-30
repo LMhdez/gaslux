@@ -125,7 +125,7 @@ class DevLaneTests(unittest.TestCase):
             self.assertEqual(method,"GET")
             if route=="/pulls/1":
                 return ready if not writes else {"state":"closed","merged":True,"merge_commit_sha":merged,
-                                                 "head":{"sha":head},"base":{"ref":"dev"}}
+                                                 "head":{"sha":head},"base":{"ref":"dev"},"merged_by":dict(lane.MERGE_ACTOR)}
             if route=="/git/ref/heads/dev":
                 return {"object":{"sha":merged if writes else BASE}}
             if route.startswith("/git/commits/"):
@@ -150,3 +150,72 @@ class DevLaneTests(unittest.TestCase):
                     self.assertTrue(result["pr_closure_verified"])
                     self.assertTrue(result["reviewed_tree_verified"])
                     self.assertFalse(result["release_eligible"])
+
+    def test_review_entrypoints_exclude_all_product_scopes(self):
+        import gaslux_app_status_gate as v
+        items={i:("mint",scope,"c"*40) for i,scope in enumerate(gate.PRODUCT_SCOPES,1)}
+        env={**ENV,"GH_TOKEN":"synthetic"}
+        for k,fn in (("owner",gate.independent_owner_review),("safety",gate.independent_safety_review)):
+            with patch.dict(os.environ,env,clear=True),patch.object(gate,"configured_reviewers",return_value=(v.ACTORS["safety"],{"mint":v.ACTORS["owner"]})),patch.object(gate,"review_app_actor",return_value=v.ACTORS[k]),patch.object(gate,"configured_status_sources",return_value=lane.ROLE_APPS),patch.object(v,"identities"),patch.object(gate,"discover",return_value=items),patch.object(gate,"inspect") as inspect,patch.object(gate,"independent_dynamic_assessment") as dynamic,patch.object(gate.admission,"api") as api:
+                self.assertEqual(fn()["status"],"idle")
+                inspect.assert_not_called()
+                dynamic.assert_not_called()
+                api.assert_not_called()
+
+    def test_status_publish_skips_product_for_both_roles(self):
+        import gaslux_app_status_gate as v
+        for k in v.ROLES:
+            items=[{"pr":i,"role":"mint","scope":scope,"head":"c"*40,"base":BASE}
+                   for i,scope in enumerate(gate.PRODUCT_SCOPES,1)]
+            with patch.dict(os.environ,ENV,clear=True),patch.object(v,"context"),patch.object(v,"app_registration",return_value={"app_id":lane.ROLE_APPS[v.CONTEXTS[k]]}),patch.object(gate,"configured_status_sources",return_value=lane.ROLE_APPS),patch.object(v,"identities",return_value=(v.ACTORS["safety"],{"mint":v.ACTORS["owner"]})),patch.object(v,"plan",return_value={"candidates":items}),patch.object(v,"frozen") as frozen,patch.object(v.a,"api") as api:
+                self.assertEqual(v.publish(k)["receipts"],[])
+                frozen.assert_not_called()
+                api.assert_not_called()
+
+    def test_revocation_invalidates_product_for_both_roles(self):
+        import gaslux_app_status_gate as v
+        for k in v.ROLES:
+            head="c"*40
+            old={"id":1,"actor":v.ACTORS[k],"type":"Bot","login":"gaslux-independent-"+k+"[bot]",
+                 "state":"success","description":v.marker(1,"mint",BASE)}
+            repo={"id":v.a.REPOSITORY_ID}
+            pr={"number":1,"state":"open","user":{"id":360620437,"login":"gaslux-autonomous-publisher[bot]"},
+                "head":{"sha":head,"repo":repo},"base":{"sha":BASE,"repo":repo,"ref":"dev"}}
+            posts=[]
+            def api(method,path,body=None):
+                if method=="POST":
+                    posts.append(body)
+                    return {"id":2,"creator":{"id":v.ACTORS[k]},**body}
+                if path=="/git/ref/heads/dev": return {"object":{"sha":BASE}}
+                if path=="/pulls?state=open&per_page=100": return [pr]
+                if path=="/pulls/1": return pr
+                self.fail(path)
+            with patch.dict(os.environ,ENV,clear=True),patch.object(v,"context"),patch.object(v,"app_registration",return_value={"app_id":lane.ROLE_APPS[v.CONTEXTS[k]]}),patch.object(gate,"configured_status_sources",return_value=lane.ROLE_APPS),patch.object(v,"identities",return_value=(v.ACTORS["safety"],{"mint":v.ACTORS["owner"]})),patch.object(gate,"discover",return_value={1:("mint",gate.factory.SUPERVISED_MEDIA_SCOPE,head)}),patch.object(gate,"inspect") as inspect,patch.object(v.a,"api",side_effect=api),patch.object(v,"status_receipts",side_effect=[{k:old},{k:old},{k:{"id":2,"actor":v.ACTORS[k],"state":"failure"}}]):
+                report=v.revocation_scan(k)
+                self.assertEqual(len(report["invalidated"]),1)
+                self.assertEqual(posts,[{"context":v.CONTEXTS[k],"state":"failure","description":"GASLUX dev authorization revoked"}])
+                inspect.assert_not_called()
+
+    def test_ambiguous_merge_readback_never_retries(self):
+        head,merged="c"*40,"d"*40
+        repo={"id":lane.RID}
+        good={"number":1,"state":"closed","merged":True,"merge_commit_sha":merged,
+              "head":{"sha":head,"repo":repo},"base":{"ref":"dev","repo":repo},
+              "merged_by":dict(lane.MERGE_ACTOR)}
+        for pr,ok in ((good,True),({**good,"state":"open"},False),
+                      ({**good,"merged_by":{"id":1,"login":"other","type":"User"}},False),
+                      ({**good,"base":{"ref":"main","repo":repo}},False)):
+            with patch.dict(os.environ,ENV,clear=True),patch.object(gate.admission,"api",side_effect=[TimeoutError(),pr]) as api:
+                if ok:
+                    self.assertTrue(lane.send_merge_once(1,head,BASE)["response_reconciled"])
+                else:
+                    with self.assertRaisesRegex(RuntimeError,"DEV_MERGE_OUTCOME_UNRESOLVED"):
+                        lane.send_merge_once(1,head,BASE)
+                self.assertEqual([x.args[0] for x in api.call_args_list],["PUT","GET"])
+
+    def test_merge_actor_alias_is_rejected(self):
+        lane.verify_merge_actor({"merged_by":dict(lane.MERGE_ACTOR)})
+        for actor in ({**lane.MERGE_ACTOR,"id":1},{**lane.MERGE_ACTOR,"login":"other[bot]"},
+                      {**lane.MERGE_ACTOR,"type":"User"},{}):
+            with self.assertRaises(ValueError):
+                lane.verify_merge_actor({"merged_by":actor})

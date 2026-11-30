@@ -288,9 +288,12 @@ def revocation_scan(kind):
         keep = False
         if (active and pr["base"]["ref"] == "dev"
                 and pr["base"]["sha"] == base == issued_base
-                and found is not None and found[0] == role and found[2] == head):
+                and found is not None and found[0] == role and found[2] == head
+                and (not dev_merge_enabled() or found[1] == gate.factory.SUPERVISED_TEST_SCOPE)):
             row = gate.inspect(n, role, found[1], head, safety, owners[role], allow_ready=True)
             keep = row["base"] == base and decision(row, kind) == "success"
+            if keep and dev_merge_enabled():
+                keep = dev_test_history(n,role,head,base,kind=kind)
         if keep:
             continue
         context()

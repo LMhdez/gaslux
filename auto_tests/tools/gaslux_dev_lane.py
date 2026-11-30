@@ -144,3 +144,43 @@ def test_role_policy(number, role, scope, head, base):
                 and gate.independent_status_receipts_verified(number,role,head,base))
     except (OSError,RuntimeError,ValueError,TypeError,KeyError,AttributeError,subprocess.SubprocessError):
         return False
+
+# The existing integration job uses its repository-scoped GITHUB_TOKEN.
+# This is the provider's Actions bot, not the human dispatch actor.
+MERGE_ACTOR = {"id":41898282,"login":"github-actions[bot]","type":"Bot"}
+
+def verify_merge_actor(closed):
+    actor = closed.get("merged_by") or {}
+    require(all(actor.get(k)==v for k,v in MERGE_ACTOR.items()),
+            "Unexpected dev merge actor; incident requires reconciliation")
+
+def send_merge_once(number,head,base):
+    """Single exact PUT, reconcile an ambiguous response by readback only.
+
+    No retry even on a timeout or transport failure; only accept a confirmed
+    exact closed PR. The caller still verifies parent/tree/ancestry.
+    """
+    import gaslux_supervised_admission as gate
+    a = gate.admission
+    require(dev_merge_enabled() and type(number) is int and number>0
+            and a.valid_sha(head) and a.valid_sha(base),"Invalid dev merge tuple")
+    route=f"/pulls/{number}"
+    try:
+        result=a.api("PUT",route+"/merge",{"sha":head,"merge_method":"squash"})
+        if result.get("merged") is True and a.valid_sha(result.get("sha")):
+            return result
+    except (OSError,RuntimeError,ValueError,TypeError,AttributeError):
+        pass
+    try:
+        closed=a.api("GET",route)
+        require(closed.get("number")==number and closed.get("state")=="closed"
+                and closed.get("merged") is True
+                and closed.get("head",{}).get("sha")==head
+                and closed.get("base",{}).get("ref")=="dev"
+                and all((closed.get(k,{}).get("repo") or {}).get("id")==RID for k in ("head","base"))
+                and a.valid_sha(closed.get("merge_commit_sha")),
+                "Ambiguous merge outcome: not confirmed closed")
+        verify_merge_actor(closed)
+        return {"merged":True,"sha":closed["merge_commit_sha"],"response_reconciled":True}
+    except (OSError,RuntimeError,ValueError,TypeError,KeyError,AttributeError) as exc:
+        raise RuntimeError("DEV_MERGE_OUTCOME_UNRESOLVED: stop; reconcile before another attempt") from exc
