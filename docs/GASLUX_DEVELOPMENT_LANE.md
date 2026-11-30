@@ -37,7 +37,9 @@ exact closed PR with correct actor, parent, tree and dev ancestry counts.
 An unresolved response raises DEV_MERGE_OUTCOME_UNRESOLVED; stop and
 reconcile before a later attempt. No in-call retry. Before any send the existing Integrator uploads a durable
 reservation artifact binding PR/HEAD/base. The next serialized run checks
-previous workflow/job identity and reservation/outcome metadata; missing or
+previous workflow/job identity and reservation/outcome metadata, with contiguous
+workflow run numbers across all branches/events and a reviewed initial anchor;
+missing or
 incomplete evidence after a possible send requires exact closed-state,
 actor, parent, tree and dev ancestry before another attempt. Unresolved open
 PRs block all later sends. No retry on rerun. A successful no-send receipt

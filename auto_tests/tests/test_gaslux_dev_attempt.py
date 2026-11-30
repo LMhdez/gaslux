@@ -24,7 +24,7 @@ class AttemptTests(unittest.TestCase):
              {"name":d.SEND,"conclusion":"cancelled"},
              {"name":d.DONE,"conclusion":"skipped"}]}
         def get(path):
-            if "/runs?branch=" in path: return {"workflow_runs":[now,prior],"total_count":2}
+            if "/runs?per_page=" in path: return {"workflow_runs":[now,prior],"total_count":2}
             if "/jobs?" in path: return {"jobs":[job],"total_count":1}
             self.fail(path)
         for evidence,closed in (({},False),({d.name(R):{}},False),({d.name(R):{}},True)):
@@ -57,3 +57,35 @@ class AttemptTests(unittest.TestCase):
         with patch.object(d,"listing") as listing:
             with self.assertRaises(ValueError): d.prior_attempt(row)
             listing.assert_not_called()
+
+    def test_missing_run_number_cannot_hide_failed_attempt(self):
+        now=self.runrow(3,1373,"in_progress")
+        old=self.runrow(1,1371)
+        with patch.object(d,"get",return_value={"workflow_runs":[now,old],"total_count":2}),patch.object(d,"prior_attempt") as prior:
+            with self.assertRaisesRegex(ValueError,"Missing or unstable"):
+                d.reconcile_previous(now)
+            prior.assert_not_called()
+
+    def test_first_run_requires_exact_reviewed_anchor(self):
+        now=self.runrow(2,1365,"in_progress")
+        anchor={**self.runrow(d.BASELINE_ID,d.BASELINE),"head_sha":d.BASELINE_HEAD,"event":"workflow_run"}
+        for row,ok in ((anchor,True),({**anchor,"id":2_000_000},False)):
+            with patch.object(d,"get",return_value={"workflow_runs":[now,row],"total_count":2}):
+                if ok:
+                    d.reconcile_previous(now)
+                else:
+                    with self.assertRaises(ValueError): d.reconcile_previous(now)
+        with patch.object(d,"get",return_value={"workflow_runs":[now],"total_count":1}):
+            with self.assertRaises(ValueError): d.reconcile_previous(now)
+
+    def test_skipped_send_is_not_attempt_but_legacy_send_blocks(self):
+        row=self.runrow(1,1371)
+        job={"name":d.JOB,"status":"completed","steps":[
+             {"name":d.UPLOAD,"conclusion":"skipped"},
+             {"name":d.SEND,"conclusion":"skipped","started_at":"2026-11-30T00:00:00Z"},
+             {"name":d.DONE,"conclusion":"skipped"}]}
+        with patch.object(d,"listing",return_value=[job]),patch.object(d,"artifacts") as artifacts:
+            self.assertFalse(d.prior_attempt(row))
+            artifacts.assert_not_called()
+            job["steps"].append({"name":"Integrate at most one canonical independently approved test append into dev","conclusion":"success"})
+            with self.assertRaises(ValueError): d.prior_attempt(row)

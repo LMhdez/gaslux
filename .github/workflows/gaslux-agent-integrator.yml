@@ -129,6 +129,10 @@ jobs:
               report["dev_target_confinement_observed"] = lane.native_target_policy(base,trusted_sha=main)
               report["dev_role_sources_match"] = gate.configured_status_sources() == lane.ROLE_APPS
               report["test_lane_merge_authorized"] = False
+              import gaslux_dev_attempt as attempt
+              hist = a.api("GET", f"/actions/workflows/{attempt.WORKFLOW}/runs?per_page=100&page=1")
+              numbers = [r["run_number"] for r in hist["workflow_runs"]]
+              report["attempt_history_api_observed"] = bool(numbers) and all(x==y+1 for x,y in zip(numbers,numbers[1:]))
               rows = a.complete_page(a.api("GET", "/rules/branches/dev?per_page=100"))
               groups = {}
               for row in rows:

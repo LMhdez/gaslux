@@ -11,6 +11,7 @@ import os
 from pathlib import Path
 import re
 import sys
+sys.path.insert(0,str(Path(__file__).resolve().parent))
 import gaslux_dev_lane as lane
 import gaslux_supervised_admission as gate
 from gaslux_development_policy import dev_merge_enabled
@@ -19,7 +20,9 @@ A = gate.admission
 WORKFLOW=427077540
 PATH=".github/workflows/gaslux-agent-integrator.yml"
 # Last reviewed baseline, before this reservation protocol was introduced.
-BASELINE=1370
+BASELINE=1364
+BASELINE_ID=46399849937
+BASELINE_HEAD="d465194770361986a83f3f1c1c19178a6eb58cd8"
 JOB="integrate_supervised_tests"
 SEND="Execute reserved dev merge"
 UPLOAD="Persist dev merge reservation"
@@ -140,7 +143,10 @@ def prior_attempt(row):
     need(len(steps)==len(job["steps"]) and SEND in steps and UPLOAD in steps and DONE in steps,
          "Prior integration send boundary unknown")
     send=steps[SEND]
-    if send.get("conclusion")=="skipped" and not send.get("started_at"):
+    legacy=steps.get("Integrate at most one canonical independently approved test append into dev")
+    if legacy is not None:
+        need(legacy.get("conclusion")=="skipped","Prior legacy merge path requires independent reconciliation")
+    if send.get("conclusion")=="skipped":
         return False
     need(steps[UPLOAD].get("conclusion")=="success",
          "Prior send without durable reservation")
@@ -163,21 +169,21 @@ def prior_attempt(row):
 def reconcile_previous(now):
     """Walk previous trusted workflow runs until the latest reconciled boundary.
 
-    Workflow concurrency serializes them. No assumption of continuous run
-    numbers (PR runs share the workflow). Missing page/current run fails.
+    Workflow concurrency serializes them. List all branches/events so that
+    missing run numbers cannot be concealed by filtering out PR runs.
     """
     seen=set()
     found_current=False
     last=None
     for page in range(1,11):
-        data=get(f"/actions/workflows/{WORKFLOW}/runs?branch=main&per_page=100&page={page}")
+        data=get(f"/actions/workflows/{WORKFLOW}/runs?per_page=100&page={page}")
         rows=data.get("workflow_runs")
         need(type(rows) is list and len(rows)<=100 and type(data.get("total_count")) is int,
              "Incomplete Integrator run history")
         for r in rows:
             need(type(r.get("id")) is int and r["id"] not in seen
                  and type(r.get("run_number")) is int
-                 and (last is None or r["run_number"]<last),"Unstable Integrator run history")
+                 and (last is None or r["run_number"]==last-1),"Missing or unstable Integrator run history")
             seen.add(r["id"])
             last=r["run_number"]
             if r["id"]==now["id"]:
@@ -185,10 +191,18 @@ def reconcile_previous(now):
                 found_current=True
                 continue
             if r["run_number"]<=BASELINE:
-                need(found_current,"Current run missing from history")
+                need(found_current and r["run_number"]==BASELINE and r["id"]==BASELINE_ID
+                     and r.get("head_sha")==BASELINE_HEAD and r.get("head_branch")=="main"
+                     and r.get("event")=="workflow_run" and r.get("status")=="completed"
+                     and r.get("workflow_id")==WORKFLOW and r.get("path")==PATH
+                     and r.get("repository",{}).get("id")==lane.RID,
+                     "Reviewed baseline missing or changed")
                 return
             # PR validation and workflow_run cannot reach this mutation job.
-            if r.get("event") not in EVENTS:
+            if r.get("event") in ("pull_request","workflow_run"):
+                continue
+            need(r.get("event") in EVENTS,"Unknown Integrator event")
+            if r.get("head_branch")!="main":
                 continue
             if r["run_number"]>now["run_number"]:
                 # Concurrency permits pending newer runs, not a completed or
@@ -200,9 +214,7 @@ def reconcile_previous(now):
             if prior_attempt(r):
                 return
         if len(rows)<100:
-            need(found_current and len(seen)==data["total_count"],
-                 "Truncated Integrator history")
-            return
+            raise ValueError("Reviewed baseline or prior reconciled attempt missing")
     raise ValueError("Integrator reconciliation history exceeds bounded scan")
 
 def require_current_reservation(row):
