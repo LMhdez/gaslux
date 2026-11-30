@@ -272,6 +272,8 @@ class TrustedPublisherTests(unittest.TestCase):
             "github.ref": "refs/heads/main",
             "github.event_name": "workflow_dispatch",
             "vars.GASLUX_AUTONOMY_PAUSED": "false",
+            "vars.GASLUX_DEVELOPMENT_ENABLED": "",
+            "vars.GASLUX_PRODUCTION_MERGE_ENABLED": "false",
             "needs.backend_developer.outputs.candidate_ready": "true",
             "needs.safety_review.result": "success",
             "needs.windows_wpf_acceptance.result": "success",
@@ -280,6 +282,15 @@ class TrustedPublisherTests(unittest.TestCase):
             main = dict(trusted, **{"github.event_name": event})
             self.assertTrue(self._job_allowed(workflow, "supervisor", main), event)
             self.assertTrue(self._job_allowed(workflow, "integrator_publisher", main), event)
+        paused = dict(trusted, **{"vars.GASLUX_AUTONOMY_PAUSED": "true",
+                                  "vars.GASLUX_DEVELOPMENT_ENABLED": "true"})
+        self.assertTrue(self._job_allowed(workflow, "supervisor", paused))
+        self.assertFalse(self._job_allowed(workflow, "integrator_publisher", paused))
+        for flag, merge in (("", "false"), ("false", "false"), ("true", "true"), ("true", "")):
+            attempt = dict(paused, **{"vars.GASLUX_DEVELOPMENT_ENABLED": flag,
+                                      "vars.GASLUX_PRODUCTION_MERGE_ENABLED": merge})
+            self.assertFalse(self._job_allowed(workflow, "supervisor", attempt))
+            self.assertFalse(self._job_allowed(workflow, "integrator_publisher", attempt))
         for untrusted_ref in ("refs/heads/attacker-controlled", "refs/heads/dev",
                               "refs/tags/attacker"):
             attempt = dict(trusted, **{"github.ref": untrusted_ref})
