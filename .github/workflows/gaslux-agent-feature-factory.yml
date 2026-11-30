@@ -963,7 +963,7 @@ jobs:
     if: >-
       github.repository == 'LMhdez/gaslux' &&
       github.ref == 'refs/heads/main' &&
-      vars.GASLUX_AUTONOMY_PAUSED != 'true' &&
+      (vars.GASLUX_AUTONOMY_PAUSED != 'true' || (vars.GASLUX_AUTONOMY_PAUSED == 'true' && vars.GASLUX_DEVELOPMENT_ENABLED == 'true' && vars.GASLUX_PRODUCTION_MERGE_ENABLED == 'false' && vars.GASLUX_DEV_DRAFT_ENABLED == 'true' && vars.GASLUX_PUBLISH_APP_CLIENT_ID != '')) &&
       needs.model.result == 'success' &&
       needs.safety.result == 'success'
     environment: gaslux-main-publisher
@@ -1009,7 +1009,13 @@ jobs:
         env:
           GH_TOKEN: ${{ steps.publish_identity.outputs.token || secrets.GITHUB_TOKEN }}
           GASLUX_REPAIR_READ_TOKEN: ${{ github.token }}
+          GASLUX_MINTED_APP_SLUG: ${{ steps.publish_identity.outputs.app-slug }}
+          GASLUX_MINTED_INSTALLATION_ID: ${{ steps.publish_identity.outputs.installation-id }}
+          GASLUX_PUBLISH_APP_CLIENT_ID: ${{ vars.GASLUX_PUBLISH_APP_CLIENT_ID }}
           GASLUX_AUTONOMY_PAUSED: ${{ vars.GASLUX_AUTONOMY_PAUSED }}
+          GASLUX_DEVELOPMENT_ENABLED: ${{ vars.GASLUX_DEVELOPMENT_ENABLED }}
+          GASLUX_PRODUCTION_MERGE_ENABLED: ${{ vars.GASLUX_PRODUCTION_MERGE_ENABLED }}
+          GASLUX_DEV_DRAFT_ENABLED: ${{ vars.GASLUX_DEV_DRAFT_ENABLED }}
           ROLE: ${{ needs.select.outputs.role }}
           BASE: ${{ needs.select.outputs.base }}
           SCOPE: ${{ needs.select.outputs.scope }}
@@ -1233,7 +1239,7 @@ jobs:
 
   dynamic_publish:
     needs: [select, dynamic_replay]
-    if: needs.dynamic_replay.result == 'success' && github.ref == 'refs/heads/main' && vars.GASLUX_AUTONOMY_PAUSED != 'true'
+    if: needs.dynamic_replay.result == 'success' && github.ref == 'refs/heads/main' && (vars.GASLUX_AUTONOMY_PAUSED != 'true' || (vars.GASLUX_AUTONOMY_PAUSED == 'true' && vars.GASLUX_DEVELOPMENT_ENABLED == 'true' && vars.GASLUX_PRODUCTION_MERGE_ENABLED == 'false' && vars.GASLUX_DEV_DRAFT_ENABLED == 'true' && vars.GASLUX_PUBLISH_APP_CLIENT_ID != ''))
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     environment: gaslux-main-publisher
@@ -1275,7 +1281,13 @@ jobs:
         env:
           GH_TOKEN: ${{ steps.publish_identity.outputs.token }}
           GASLUX_REPAIR_READ_TOKEN: ${{ github.token }}
+          GASLUX_MINTED_APP_SLUG: ${{ steps.publish_identity.outputs.app-slug }}
+          GASLUX_MINTED_INSTALLATION_ID: ${{ steps.publish_identity.outputs.installation-id }}
+          GASLUX_PUBLISH_APP_CLIENT_ID: ${{ vars.GASLUX_PUBLISH_APP_CLIENT_ID }}
           GASLUX_AUTONOMY_PAUSED: ${{ vars.GASLUX_AUTONOMY_PAUSED }}
+          GASLUX_DEVELOPMENT_ENABLED: ${{ vars.GASLUX_DEVELOPMENT_ENABLED }}
+          GASLUX_PRODUCTION_MERGE_ENABLED: ${{ vars.GASLUX_PRODUCTION_MERGE_ENABLED }}
+          GASLUX_DEV_DRAFT_ENABLED: ${{ vars.GASLUX_DEV_DRAFT_ENABLED }}
           BASE: ${{ needs.select.outputs.base }}
           DYNAMIC_KEY: ${{ needs.select.outputs.dynamic_key }}
           GASLUX_DYNAMIC_REPAIR: ${{ needs.select.outputs.dynamic_repair }}

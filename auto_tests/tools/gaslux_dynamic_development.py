@@ -20,7 +20,7 @@ import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import gaslux_agent_feature_factory as factory
-from gaslux_development_policy import development_allowed
+from gaslux_development_policy import development_allowed, draft_lane_enabled
 import gaslux_agent_task_triage as triage
 import gaslux_opencode_product_shadow as shadow
 import gaslux_opencode_workspace as broker
@@ -268,8 +268,11 @@ def publish_draft(repo, base, key, evidence, replay):
     if (os.getenv("GITHUB_REPOSITORY") != factory.REPO
             or os.getenv("GITHUB_REF") != "refs/heads/main"
             or os.getenv("GITHUB_EVENT_NAME") not in ("schedule", "workflow_dispatch", "push")
-            or os.getenv("GASLUX_AUTONOMY_PAUSED", "").strip().lower() == "true"):
+            or (os.getenv("GASLUX_AUTONOMY_PAUSED", "").strip().lower() == "true" and not draft_lane_enabled())):
         raise ValueError("DYNAMIC_UNTRUSTED_PUBLISHER")
+    if draft_lane_enabled():
+        from gaslux_dev_lane import require_publisher
+        require_publisher(base)
     task, candidate, expected = verify_artifact(repo, base, key, evidence)
     actual = json.loads(broker.read_bounded(replay, 32768))
     if (any(actual.get(k) != v or type(actual.get(k)) is not type(v) for k, v in expected.items())
@@ -320,6 +323,8 @@ def publish_draft(repo, base, key, evidence, replay):
     head = factory.git(repo, "rev-parse", "HEAD")
     if factory.git(repo, "rev-parse", "HEAD^") != base:
         raise ValueError("DYNAMIC_COMMIT_PARENT")
+    if draft_lane_enabled():
+        require_publisher(base)
     result = subprocess.run(["git", "-C", str(repo), "push", "--porcelain",
                              f"--force-with-lease={ref}:", "origin", f"HEAD:{ref}"],
                             check=True, capture_output=True, text=True, timeout=60)
@@ -352,7 +357,7 @@ def main():
     args = p.parse_args()
     if (os.getenv("GITHUB_REPOSITORY") != factory.REPO
             or os.getenv("GITHUB_REF") != "refs/heads/main"
-            or (args.mode == "publish" and os.getenv("GASLUX_AUTONOMY_PAUSED", "").strip().lower() == "true")
+            or (args.mode == "publish" and os.getenv("GASLUX_AUTONOMY_PAUSED", "").strip().lower() == "true" and not draft_lane_enabled())
             or (args.mode != "publish" and not development_allowed())
             or (args.mode != "publish" and (os.getenv("GH_TOKEN") or os.getenv("GITHUB_TOKEN")))):
         raise ValueError("DYNAMIC_TRUSTED_TOKENLESS_WORKER_REQUIRED")

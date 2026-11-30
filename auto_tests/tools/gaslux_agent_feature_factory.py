@@ -1274,6 +1274,12 @@ def create_successor_ref(root: Path, role: str, base: str, *, scope="lifecycle")
     """Create an absent ref only; an existing ref is never overwritten."""
     branch = (supervised_branch(role, base, scope) if scope in SUPERVISED_SCOPES
               else origin_branch(role, base))
+    create_new_candidate_ref(root, branch)
+
+
+def create_new_candidate_ref(root, branch):
+    if not re.fullmatch(r"bot/gaslux-(?:feature|test|pins)-(?:mint|zorin|cachyos|popos|q4os|bazzite)-[0-9a-f]{12}|bot/gaslux-scope2b-mint-pins-[0-9a-f]{12}", branch):
+        raise ValueError("Invalid candidate branch")
     ref = "refs/heads/" + branch
     # Empty expected value is a compare-and-create lease, NOT permission
     # to replace an existing ref, even if that update is fast-forward.
@@ -1295,8 +1301,14 @@ def create_successor_ref(root: Path, role: str, base: str, *, scope="lifecycle")
 
 def publish(root: Path, evidence_dir: Path, role: str, base: str, *, scope: str = "lifecycle",
             repair_pr=None, repair_head=None) -> None:
-    if os.getenv("GASLUX_AUTONOMY_PAUSED", "").strip().lower() == "true":
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from gaslux_development_policy import draft_lane_enabled
+    lane = draft_lane_enabled()
+    if os.getenv("GASLUX_AUTONOMY_PAUSED", "").strip().lower() == "true" and not lane:
         raise RuntimeError("GASLUX_AUTONOMY_PAUSED: model Draft publisher blocked")
+    if lane:
+        from gaslux_dev_lane import require_publisher
+        require_publisher(base)
     if os.getenv("GITHUB_REPOSITORY") != REPO or os.getenv("GITHUB_REF") != "refs/heads/main":
         raise ValueError("Only trusted default-branch Actions may publish")
     # Static-only checks: never execute model text in a token-bearing job.
@@ -1321,7 +1333,7 @@ def publish(root: Path, evidence_dir: Path, role: str, base: str, *, scope: str 
             raise RuntimeError("Repair candidate no longer eligible")
     git(root, "fetch", "origin", "refs/heads/dev:refs/remotes/origin/dev")
     live = git(root, "rev-parse", "refs/remotes/origin/dev")
-    if ((is_repair or is_supervised or is_opencode) and live != base) or not safe_forward_draft_base(root, role, base, live):
+    if ((lane or is_repair or is_supervised or is_opencode) and live != base) or not safe_forward_draft_base(root, role, base, live):
         print(json.dumps({"status": "stale_or_relevant_dev_change", "role": role}))
         return
     if scope == SCOPE2B_ID:
@@ -1369,7 +1381,10 @@ def publish(root: Path, evidence_dir: Path, role: str, base: str, *, scope: str 
     subprocess.run(["git", "-C", str(root), "commit", "-m", commit_subject], check=True)
     # No implicit token is available in any model-inference or test runner.
     subprocess.run(["gh", "auth", "setup-git"], check=True)
-    if is_repair or is_supervised or is_opencode:
+    if lane:
+        require_publisher(base)
+        create_new_candidate_ref(root, branch)
+    elif is_repair or is_supervised or is_opencode:
         create_successor_ref(root, role, base, scope=scope)
     else:
         subprocess.run(["git", "-C", str(root), "push", "origin", f"HEAD:refs/heads/{branch}"], check=True)

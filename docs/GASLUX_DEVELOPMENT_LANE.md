@@ -40,3 +40,11 @@ it is not a production unpause or model run.
 Success metric: verified closed/merged PR with integrated tree in dev, not
 workflow success or new Draft count. Historical inventory remains read-only;
 no closure solely on ancestry, overlap, or stale evidence.
+
+## Staged dev-only publication
+GASLUX_DEV_DRAFT_ENABLED=true is a separate explicit opt-in, not a global
+unpause. Factory publication uses only the existing dedicated repository App,
+current main/dev, actual-caller non-bypass target policy, and exclusive new
+candidate refs. No update of existing candidate refs or fallback credential
+in this lane. CLOCK's legacy keyboard publisher stays paused (it creates a
+branch then updates it). The dev merge opt-in is separate and not activated.

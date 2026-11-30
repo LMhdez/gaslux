@@ -43,7 +43,7 @@ class DevelopmentPolicyTests(unittest.TestCase):
     def test_all_mutation_jobs_keep_legacy_pause(self):
         targets={
             "gaslux-agent-clock.yml":("integrator_publisher",),
-            "gaslux-agent-feature-factory.yml":("publish_draft","dynamic_publish","triage_missing_gates"),
+            "gaslux-agent-feature-factory.yml":("triage_missing_gates",),
             "gaslux-agent-integrator.yml":("trusted_integrator","reconcile_duplicates","integrate_supervised_tests"),
         }
         for f,names in targets.items():
@@ -51,6 +51,19 @@ class DevelopmentPolicyTests(unittest.TestCase):
                 s=jobs(f)[n]
                 self.assertIn("GASLUX_AUTONOMY_PAUSED",s)
                 self.assertNotIn("GASLUX_DEVELOPMENT_ENABLED",s)
+    def test_draft_flag_does_not_implicitly_enable_merge(self):
+        from gaslux_development_policy import draft_lane_enabled, dev_merge_enabled
+        env={"GASLUX_AUTONOMY_PAUSED":"true","GASLUX_DEVELOPMENT_ENABLED":"true",
+             "GASLUX_PRODUCTION_MERGE_ENABLED":"false","GASLUX_DEV_DRAFT_ENABLED":"true"}
+        self.assertTrue(draft_lane_enabled(env))
+        self.assertFalse(dev_merge_enabled(env))
+        self.assertFalse(draft_lane_enabled({**env,"GASLUX_PRODUCTION_MERGE_ENABLED":"true"}))
+        import gaslux_dev_lane as lane
+        with patch.dict("os.environ",env,clear=True),patch.object(lane,"gh") as gh:
+            with self.assertRaises(ValueError):
+                lane.require_publisher("a"*40)
+            gh.assert_not_called()
+
     def test_dynamic_discovery_dry_run_does_not_authorize_issue_write(self):
         import gaslux_agent_task_triage as t
         env={"GITHUB_REPOSITORY":t.REPO,"GITHUB_REF":"refs/heads/main",
