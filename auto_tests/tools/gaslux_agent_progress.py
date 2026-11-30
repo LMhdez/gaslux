@@ -131,7 +131,8 @@ def progress_bar(passed: int, total: int) -> str:
 def render(report: dict) -> str:
     release = report["release"]
     lines = ["## GASLUX — desenvolvimento autónomo: checkpoints", "",
-             f"**Interruptor:** {'PAUSED' if report['paused'] else 'ACTIVE (roles limited)'}  ",
+             f"**Publicação/merge:** {'PAUSED' if report['paused'] else 'ACTIVE (roles limited)'}  ",
+             f"**Desenvolvimento isolado:** {'ACTIVE' if report.get('development_allowed', not report['paused']) else 'PAUSED'}  ",
              f"**Aceitação real do produto:** {release['externally_attested']}/{release['required']} "
              f"atestados externamente; {release['registered_claims']} registos declarados ainda não "
              "validados por esta ferramenta.  ",
@@ -151,7 +152,7 @@ def render(report: dict) -> str:
                   "não a percentagem de funcionalidades concluídas. Skipped/idle/unknown "
                   "não provam execução. O painel tem apenas permissões de leitura.", "",
                   "**Pausa de emergência:** definir a variável de Actions "
-                  "`GASLUX_AUTONOMY_PAUSED=true` e cancelar também as execuções já iniciadas.", ""])
+                  "`GASLUX_AUTONOMY_PAUSED=true`, `GASLUX_DEVELOPMENT_ENABLED=false` e cancelar também as execuções já iniciadas.", ""])
     return "\n".join(lines)
 
 
@@ -203,6 +204,11 @@ def main() -> int:
     args = cli.parse_args()
     report = collect(os.getenv("GH_TOKEN", ""), args.source,
                      os.getenv("GASLUX_AUTONOMY_PAUSED", "").strip().lower() == "true")
+    import sys
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from gaslux_development_policy import development_allowed
+    report["development_allowed"] = development_allowed()
+    report["write_pause_preserved"] = report["paused"]
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(report, sort_keys=True, indent=2) + "\n",
                            encoding="utf-8")

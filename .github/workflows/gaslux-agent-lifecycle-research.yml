@@ -83,7 +83,7 @@ jobs:
           bash -n auto_tests/tools/gaslux_candidate_live_boot.sh
 
   backend_research:
-    if: vars.GASLUX_AUTONOMY_PAUSED != 'true' && github.repository == 'LMhdez/gaslux' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+    if: (vars.GASLUX_AUTONOMY_PAUSED == 'false' || (vars.GASLUX_AUTONOMY_PAUSED == 'true' && vars.GASLUX_DEVELOPMENT_ENABLED == 'true' && vars.GASLUX_PRODUCTION_MERGE_ENABLED == 'false')) && (vars.GASLUX_DEVELOPMENT_ENABLED == '' || vars.GASLUX_DEVELOPMENT_ENABLED == 'true') && github.repository == 'LMhdez/gaslux' && github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     strategy:
@@ -209,7 +209,7 @@ jobs:
           retention-days: 14
 
   compact_vm_admission:
-    if: vars.GASLUX_AUTONOMY_PAUSED != 'true' && github.repository == 'LMhdez/gaslux' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+    if: (vars.GASLUX_AUTONOMY_PAUSED == 'false' || (vars.GASLUX_AUTONOMY_PAUSED == 'true' && vars.GASLUX_DEVELOPMENT_ENABLED == 'true' && vars.GASLUX_PRODUCTION_MERGE_ENABLED == 'false')) && (vars.GASLUX_DEVELOPMENT_ENABLED == '' || vars.GASLUX_DEVELOPMENT_ENABLED == 'true') && github.repository == 'LMhdez/gaslux' && github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-24.04
     timeout-minutes: 8
     steps:
@@ -243,8 +243,9 @@ jobs:
 
   official_mint_live_guest:
     if: >-
-      vars.GASLUX_AUTONOMY_PAUSED != 'true' &&
+      (vars.GASLUX_AUTONOMY_PAUSED == 'false' || (vars.GASLUX_AUTONOMY_PAUSED == 'true' && vars.GASLUX_DEVELOPMENT_ENABLED == 'true' && vars.GASLUX_PRODUCTION_MERGE_ENABLED == 'false')) && (vars.GASLUX_DEVELOPMENT_ENABLED == '' || vars.GASLUX_DEVELOPMENT_ENABLED == 'true') &&
       github.repository == 'LMhdez/gaslux' &&
+      github.ref == 'refs/heads/main' &&
       ((github.event_name == 'schedule' && github.event.schedule == '31 3 * * *') ||
        (github.event_name == 'workflow_dispatch' && inputs.mint_live_boot == true))
     runs-on: ubuntu-24.04

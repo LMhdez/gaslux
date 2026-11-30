@@ -99,6 +99,10 @@ jobs:
         run: python3 -B -m unittest discover -s auto_tests/tests -p test_gaslux_authority_v3.py -v
       - name: Paused inert confinement probe contracts
         run: python3 -B -m unittest discover -s auto_tests/tests -p test_gaslux_publisher_confinement_probe.py -v
+      - name: Separate dev lane and target confinement contracts
+        run: |
+          python3 -B -m unittest discover -s auto_tests/tests -p test_gaslux_dev_lane.py -v
+          python3 -B -m unittest discover -s auto_tests/tests -p test_gaslux_dev_attempt.py -v
       - name: Probe effective dev protection with read-only workflow token
         env:
           GH_TOKEN: ${{ github.token }}
@@ -111,6 +115,7 @@ jobs:
           from pathlib import Path
           sys.path.insert(0, str(Path("auto_tests/tools").resolve()))
           import gaslux_supervised_admission as gate
+          import gaslux_dev_lane as lane
           a = gate.admission
           report = {"read_only": True, "merge_authorized": False,
                     "strict_dev_verified": False, "rulesets": []}
@@ -120,6 +125,14 @@ jobs:
                   raise ValueError("Invalid dev ref")
               report["base"] = base
               report["strict_dev_verified"] = gate.strict_dev_protected(base)
+              main = a.api("GET","/git/ref/heads/main")["object"]["sha"]
+              report["dev_target_confinement_observed"] = lane.native_target_policy(base,trusted_sha=main)
+              report["dev_role_sources_match"] = gate.configured_status_sources() == lane.ROLE_APPS
+              report["test_lane_merge_authorized"] = False
+              import gaslux_dev_attempt as attempt
+              hist = a.api("GET", f"/actions/workflows/{attempt.WORKFLOW}/runs?per_page=100&page=1")
+              numbers = [r["run_number"] for r in hist["workflow_runs"]]
+              report["attempt_history_api_observed"] = bool(numbers) and all(x==y+1 for x,y in zip(numbers,numbers[1:]))
               rows = a.complete_page(a.api("GET", "/rules/branches/dev?per_page=100"))
               groups = {}
               for row in rows:
@@ -157,7 +170,8 @@ jobs:
   select:
     if: >-
       github.repository == 'LMhdez/gaslux' &&
-      vars.GASLUX_AUTONOMY_PAUSED != 'true' &&
+      github.ref == 'refs/heads/main' &&
+      (vars.GASLUX_AUTONOMY_PAUSED == 'false' || (vars.GASLUX_AUTONOMY_PAUSED == 'true' && vars.GASLUX_DEVELOPMENT_ENABLED == 'true' && vars.GASLUX_PRODUCTION_MERGE_ENABLED == 'false')) && (vars.GASLUX_DEVELOPMENT_ENABLED == '' || vars.GASLUX_DEVELOPMENT_ENABLED == 'true') &&
       (github.event_name == 'schedule' ||
        github.event_name == 'workflow_dispatch' ||
        (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
@@ -449,7 +463,7 @@ jobs:
     if: >-
       github.repository == 'LMhdez/gaslux' &&
       github.ref == 'refs/heads/main' &&
-      vars.GASLUX_AUTONOMY_PAUSED != 'true' &&
+      (vars.GASLUX_AUTONOMY_PAUSED != 'true' || (vars.GASLUX_AUTONOMY_PAUSED == 'true' && vars.GASLUX_DEVELOPMENT_ENABLED == 'true' && vars.GASLUX_PRODUCTION_MERGE_ENABLED == 'false' && vars.GASLUX_DEV_DRAFT_ENABLED == 'true' && vars.GASLUX_DEV_MERGE_ENABLED == 'true' && vars.GASLUX_APP_STATUS_GATES_ENABLED == 'true')) &&
       vars.GASLUX_INDEPENDENT_OWNER_ENABLED == 'true' &&
       (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' ||
        github.event_name == 'push')
@@ -491,6 +505,10 @@ jobs:
           GASLUX_OWNER_APP_CLIENT_ID: ${{ vars.GASLUX_OWNER_APP_CLIENT_ID }}
           GASLUX_PUBLISH_APP_CLIENT_ID: ${{ vars.GASLUX_PUBLISH_APP_CLIENT_ID }}
           GASLUX_AUTONOMY_PAUSED: ${{ vars.GASLUX_AUTONOMY_PAUSED }}
+          GASLUX_DEVELOPMENT_ENABLED: ${{ vars.GASLUX_DEVELOPMENT_ENABLED }}
+          GASLUX_PRODUCTION_MERGE_ENABLED: ${{ vars.GASLUX_PRODUCTION_MERGE_ENABLED }}
+          GASLUX_DEV_DRAFT_ENABLED: ${{ vars.GASLUX_DEV_DRAFT_ENABLED }}
+          GASLUX_DEV_MERGE_ENABLED: ${{ vars.GASLUX_DEV_MERGE_ENABLED }}
           GASLUX_SAFETY_REVIEWER_ID: ${{ vars.GASLUX_SAFETY_REVIEWER_ID }}
           GASLUX_BACKEND_OWNER_IDS: ${{ vars.GASLUX_BACKEND_OWNER_IDS }}
           GASLUX_SUPERVISED_OWNER_IDS: ${{ vars.GASLUX_SUPERVISED_OWNER_IDS }}
@@ -516,7 +534,7 @@ jobs:
       (needs.independent_supervised_owner.result == 'success' || needs.independent_supervised_owner.result == 'skipped') &&
       github.repository == 'LMhdez/gaslux' &&
       github.ref == 'refs/heads/main' &&
-      vars.GASLUX_AUTONOMY_PAUSED != 'true' &&
+      (vars.GASLUX_AUTONOMY_PAUSED != 'true' || (vars.GASLUX_AUTONOMY_PAUSED == 'true' && vars.GASLUX_DEVELOPMENT_ENABLED == 'true' && vars.GASLUX_PRODUCTION_MERGE_ENABLED == 'false' && vars.GASLUX_DEV_DRAFT_ENABLED == 'true' && vars.GASLUX_DEV_MERGE_ENABLED == 'true' && vars.GASLUX_APP_STATUS_GATES_ENABLED == 'true')) &&
       vars.GASLUX_INDEPENDENT_SAFETY_ENABLED == 'true' &&
       (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' ||
        github.event_name == 'push')
@@ -558,6 +576,10 @@ jobs:
           GASLUX_OWNER_APP_CLIENT_ID: ${{ vars.GASLUX_OWNER_APP_CLIENT_ID }}
           GASLUX_PUBLISH_APP_CLIENT_ID: ${{ vars.GASLUX_PUBLISH_APP_CLIENT_ID }}
           GASLUX_AUTONOMY_PAUSED: ${{ vars.GASLUX_AUTONOMY_PAUSED }}
+          GASLUX_DEVELOPMENT_ENABLED: ${{ vars.GASLUX_DEVELOPMENT_ENABLED }}
+          GASLUX_PRODUCTION_MERGE_ENABLED: ${{ vars.GASLUX_PRODUCTION_MERGE_ENABLED }}
+          GASLUX_DEV_DRAFT_ENABLED: ${{ vars.GASLUX_DEV_DRAFT_ENABLED }}
+          GASLUX_DEV_MERGE_ENABLED: ${{ vars.GASLUX_DEV_MERGE_ENABLED }}
           GASLUX_SAFETY_REVIEWER_ID: ${{ vars.GASLUX_SAFETY_REVIEWER_ID }}
           GASLUX_BACKEND_OWNER_IDS: ${{ vars.GASLUX_BACKEND_OWNER_IDS }}
           GASLUX_SUPERVISED_OWNER_IDS: ${{ vars.GASLUX_SUPERVISED_OWNER_IDS }}
@@ -582,21 +604,19 @@ jobs:
     if: >-
       always() && !cancelled() &&
       github.repository == 'LMhdez/gaslux' &&
-      vars.GASLUX_PRODUCTION_MERGE_ENABLED == 'true' &&
-      vars.GASLUX_AUTONOMY_PAUSED == 'false' &&
+      ((vars.GASLUX_PRODUCTION_MERGE_ENABLED == 'true' && vars.GASLUX_AUTONOMY_PAUSED == 'false' && needs.reconcile_duplicates.result == 'success') ||
+       ((vars.GASLUX_AUTONOMY_PAUSED == 'true' && vars.GASLUX_DEVELOPMENT_ENABLED == 'true' && vars.GASLUX_PRODUCTION_MERGE_ENABLED == 'false' && vars.GASLUX_DEV_DRAFT_ENABLED == 'true' && vars.GASLUX_DEV_MERGE_ENABLED == 'true' && vars.GASLUX_APP_STATUS_GATES_ENABLED == 'true') && needs.reconcile_duplicates.result == 'skipped')) &&
       github.ref == 'refs/heads/main' &&
-      vars.GASLUX_AUTONOMY_PAUSED != 'true' &&
       (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' ||
        github.event_name == 'push') &&
       (needs.trusted_integrator.result == 'success' || needs.trusted_integrator.result == 'skipped') &&
-      needs.reconcile_duplicates.result == 'success' &&
       needs.independent_supervised_owner.result == 'success' &&
       needs.independent_supervised_safety.result == 'success' &&
       needs.app_status_safety.result == 'success' &&
       needs.app_status_owner.result == 'success' &&
       vars.GASLUX_APP_STATUS_GATES_ENABLED == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 8
+    timeout-minutes: 12
     permissions:
       contents: write
       pull-requests: write
@@ -664,9 +684,13 @@ jobs:
           print("GASLUX_DEV_PROTECTION_PROBE " + json.dumps(report, sort_keys=True))
           PY
       - name: Integrate at most one canonical independently approved test append into dev
+        if: vars.GASLUX_AUTONOMY_PAUSED == 'false'
         env:
           GH_TOKEN: ${{ github.token }}
           GASLUX_AUTONOMY_PAUSED: ${{ vars.GASLUX_AUTONOMY_PAUSED }}
+          GASLUX_DEVELOPMENT_ENABLED: ${{ vars.GASLUX_DEVELOPMENT_ENABLED }}
+          GASLUX_DEV_DRAFT_ENABLED: ${{ vars.GASLUX_DEV_DRAFT_ENABLED }}
+          GASLUX_DEV_MERGE_ENABLED: ${{ vars.GASLUX_DEV_MERGE_ENABLED }}
           GASLUX_PRODUCTION_MERGE_ENABLED: ${{ vars.GASLUX_PRODUCTION_MERGE_ENABLED }}
           GASLUX_APP_STATUS_GATES_ENABLED: ${{ vars.GASLUX_APP_STATUS_GATES_ENABLED }}
           GASLUX_SAFETY_APP_ID: ${{ vars.GASLUX_SAFETY_APP_ID }}
@@ -683,8 +707,62 @@ jobs:
           cat evidence/supervised-integration.json
           python3 -I auto_tests/tools/gaslux_supervised_admission.py --integrate-product > evidence/supervised-product-integration.json
           cat evidence/supervised-product-integration.json
+      - name: Prepare dev merge reservation
+        id: reserve_dev
+        if: vars.GASLUX_AUTONOMY_PAUSED == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GASLUX_AUTONOMY_PAUSED: ${{ vars.GASLUX_AUTONOMY_PAUSED }}
+          GASLUX_DEVELOPMENT_ENABLED: ${{ vars.GASLUX_DEVELOPMENT_ENABLED }}
+          GASLUX_DEV_DRAFT_ENABLED: ${{ vars.GASLUX_DEV_DRAFT_ENABLED }}
+          GASLUX_DEV_MERGE_ENABLED: ${{ vars.GASLUX_DEV_MERGE_ENABLED }}
+          GASLUX_PRODUCTION_MERGE_ENABLED: ${{ vars.GASLUX_PRODUCTION_MERGE_ENABLED }}
+          GASLUX_APP_STATUS_GATES_ENABLED: ${{ vars.GASLUX_APP_STATUS_GATES_ENABLED }}
+          GASLUX_SAFETY_APP_ID: ${{ vars.GASLUX_SAFETY_APP_ID }}
+          GASLUX_OWNER_APP_ID: ${{ vars.GASLUX_OWNER_APP_ID }}
+          GASLUX_SAFETY_REVIEWER_ID: ${{ vars.GASLUX_SAFETY_REVIEWER_ID }}
+          GASLUX_BACKEND_OWNER_IDS: ${{ vars.GASLUX_BACKEND_OWNER_IDS }}
+          GASLUX_SUPERVISED_OWNER_IDS: ${{ vars.GASLUX_SUPERVISED_OWNER_IDS }}
+          GASLUX_VM_OBSERVER_ID: ${{ vars.GASLUX_VM_OBSERVER_ID }}
+          GASLUX_VM_ACCEPTANCE_WORKFLOW_ID: ${{ vars.GASLUX_VM_ACCEPTANCE_WORKFLOW_ID }}
+        run: python3 -I auto_tests/tools/gaslux_dev_attempt.py prepare
+      - name: Persist dev merge reservation
+        if: steps.reserve_dev.outputs.ready == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: ${{ steps.reserve_dev.outputs.reservation }}
+          path: evidence/dev-reservation.json
+          if-no-files-found: error
+          retention-days: 90
+      - name: Execute reserved dev merge
+        id: execute_dev
+        if: steps.reserve_dev.outputs.ready == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GASLUX_AUTONOMY_PAUSED: ${{ vars.GASLUX_AUTONOMY_PAUSED }}
+          GASLUX_DEVELOPMENT_ENABLED: ${{ vars.GASLUX_DEVELOPMENT_ENABLED }}
+          GASLUX_DEV_DRAFT_ENABLED: ${{ vars.GASLUX_DEV_DRAFT_ENABLED }}
+          GASLUX_DEV_MERGE_ENABLED: ${{ vars.GASLUX_DEV_MERGE_ENABLED }}
+          GASLUX_PRODUCTION_MERGE_ENABLED: ${{ vars.GASLUX_PRODUCTION_MERGE_ENABLED }}
+          GASLUX_APP_STATUS_GATES_ENABLED: ${{ vars.GASLUX_APP_STATUS_GATES_ENABLED }}
+          GASLUX_SAFETY_APP_ID: ${{ vars.GASLUX_SAFETY_APP_ID }}
+          GASLUX_OWNER_APP_ID: ${{ vars.GASLUX_OWNER_APP_ID }}
+          GASLUX_SAFETY_REVIEWER_ID: ${{ vars.GASLUX_SAFETY_REVIEWER_ID }}
+          GASLUX_BACKEND_OWNER_IDS: ${{ vars.GASLUX_BACKEND_OWNER_IDS }}
+          GASLUX_SUPERVISED_OWNER_IDS: ${{ vars.GASLUX_SUPERVISED_OWNER_IDS }}
+          GASLUX_VM_OBSERVER_ID: ${{ vars.GASLUX_VM_OBSERVER_ID }}
+          GASLUX_VM_ACCEPTANCE_WORKFLOW_ID: ${{ vars.GASLUX_VM_ACCEPTANCE_WORKFLOW_ID }}
+        run: python3 -I auto_tests/tools/gaslux_dev_attempt.py execute
+      - name: Persist dev merge outcome
+        if: steps.execute_dev.outcome == 'success' && steps.reserve_dev.outputs.ready == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: ${{ steps.execute_dev.outputs.outcome }}
+          path: evidence/dev-outcome.json
+          if-no-files-found: error
+          retention-days: 90
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        if: always()
+        if: always() && vars.GASLUX_AUTONOMY_PAUSED == 'false'
         with:
           name: gaslux-supervised-integration
           path: |
@@ -798,6 +876,10 @@ jobs:
           GASLUX_OWNER_APP_CLIENT_ID: ${{ vars.GASLUX_OWNER_APP_CLIENT_ID }}
           GASLUX_PUBLISH_APP_CLIENT_ID: ${{ vars.GASLUX_PUBLISH_APP_CLIENT_ID }}
           GASLUX_AUTONOMY_PAUSED: ${{ vars.GASLUX_AUTONOMY_PAUSED }}
+          GASLUX_DEVELOPMENT_ENABLED: ${{ vars.GASLUX_DEVELOPMENT_ENABLED }}
+          GASLUX_PRODUCTION_MERGE_ENABLED: ${{ vars.GASLUX_PRODUCTION_MERGE_ENABLED }}
+          GASLUX_DEV_DRAFT_ENABLED: ${{ vars.GASLUX_DEV_DRAFT_ENABLED }}
+          GASLUX_DEV_MERGE_ENABLED: ${{ vars.GASLUX_DEV_MERGE_ENABLED }}
           GASLUX_APP_STATUS_GATES_ENABLED: ${{ vars.GASLUX_APP_STATUS_GATES_ENABLED }}
           GASLUX_SAFETY_APP_ID: ${{ vars.GASLUX_SAFETY_APP_ID }}
           GASLUX_OWNER_APP_ID: ${{ vars.GASLUX_OWNER_APP_ID }}
@@ -810,7 +892,7 @@ jobs:
         run: |
           set -euo pipefail
           python3 -I auto_tests/tools/gaslux_app_status_gate.py --revoke-stale owner
-          if [[ "$GASLUX_AUTONOMY_PAUSED" == "false" && "$GASLUX_REVIEW_JOBS_OK" == "true" ]]; then
+          if [[ "$GASLUX_REVIEW_JOBS_OK" == "true" ]] && { [[ "$GASLUX_AUTONOMY_PAUSED" == "false" ]] || python3 -c 'import sys; sys.path.insert(0,"auto_tests/tools"); from gaslux_development_policy import dev_merge_enabled; sys.exit(not dev_merge_enabled())'; }; then
             python3 -I auto_tests/tools/gaslux_app_status_gate.py --publish owner
           elif [[ "$GASLUX_AUTONOMY_PAUSED" != "true" ]]; then
             echo "::error::Both independent review jobs must succeed before publication"
@@ -860,6 +942,10 @@ jobs:
           GASLUX_OWNER_APP_CLIENT_ID: ${{ vars.GASLUX_OWNER_APP_CLIENT_ID }}
           GASLUX_PUBLISH_APP_CLIENT_ID: ${{ vars.GASLUX_PUBLISH_APP_CLIENT_ID }}
           GASLUX_AUTONOMY_PAUSED: ${{ vars.GASLUX_AUTONOMY_PAUSED }}
+          GASLUX_DEVELOPMENT_ENABLED: ${{ vars.GASLUX_DEVELOPMENT_ENABLED }}
+          GASLUX_PRODUCTION_MERGE_ENABLED: ${{ vars.GASLUX_PRODUCTION_MERGE_ENABLED }}
+          GASLUX_DEV_DRAFT_ENABLED: ${{ vars.GASLUX_DEV_DRAFT_ENABLED }}
+          GASLUX_DEV_MERGE_ENABLED: ${{ vars.GASLUX_DEV_MERGE_ENABLED }}
           GASLUX_APP_STATUS_GATES_ENABLED: ${{ vars.GASLUX_APP_STATUS_GATES_ENABLED }}
           GASLUX_SAFETY_APP_ID: ${{ vars.GASLUX_SAFETY_APP_ID }}
           GASLUX_OWNER_APP_ID: ${{ vars.GASLUX_OWNER_APP_ID }}
@@ -872,7 +958,7 @@ jobs:
         run: |
           set -euo pipefail
           python3 -I auto_tests/tools/gaslux_app_status_gate.py --revoke-stale safety
-          if [[ "$GASLUX_AUTONOMY_PAUSED" == "false" && "$GASLUX_REVIEW_JOBS_OK" == "true" ]]; then
+          if [[ "$GASLUX_REVIEW_JOBS_OK" == "true" ]] && { [[ "$GASLUX_AUTONOMY_PAUSED" == "false" ]] || python3 -c 'import sys; sys.path.insert(0,"auto_tests/tools"); from gaslux_development_policy import dev_merge_enabled; sys.exit(not dev_merge_enabled())'; }; then
             python3 -I auto_tests/tools/gaslux_app_status_gate.py --publish safety
           elif [[ "$GASLUX_AUTONOMY_PAUSED" != "true" ]]; then
             echo "::error::Both independent review jobs must succeed before publication"

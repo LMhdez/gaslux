@@ -11,6 +11,7 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import gaslux_supervised_admission as gate
 import gaslux_lab_review_probe as lab
+from gaslux_development_policy import dev_merge_enabled
 
 a = gate.admission
 ROLES = ("safety", "owner")
@@ -31,7 +32,7 @@ def context(*, publish=False):
             "Trusted main only")
     if publish:
         require(os.getenv("GASLUX_APP_STATUS_GATES_ENABLED") == "true"
-                and os.getenv("GASLUX_AUTONOMY_PAUSED") == "false",
+                and (os.getenv("GASLUX_AUTONOMY_PAUSED") == "false" or dev_merge_enabled()),
                 "Explicit migration flag and explicit unpause required")
     require(a.api("GET", "/git/ref/heads/main")["object"]["sha"] == os.getenv("GITHUB_SHA"),
             "Trusted main checkout stale")
@@ -145,6 +146,40 @@ def plan():
     return {"schema": "gaslux-app-status-plan-v1", "base": base, "candidates": findings,
             "merge_authorized": False, "release_eligible": False}
 
+def dev_test_history(number, role, head, base, *, require_success=False, kind=None):
+    """Stable exact issuer history; a denial is terminal for this dev HEAD."""
+    require(a.valid_sha(head), "Invalid dev HEAD")
+    kinds = ROLES if kind is None else (kind,)
+    require(all(k in ROLES for k in kinds), "Invalid role")
+    path = "/commits/" + head + "/statuses?per_page=100"
+    first = a.complete_page(a.api("GET",path))
+    effective = status_receipts(head)
+    require(a.complete_page(a.api("GET",path)) == first, "Dev status history drift")
+    ids = [r.get("id") for r in first]
+    require(all(type(i) is int and i > 0 for i in ids) and len(ids) == len(set(ids)),
+            "Invalid dev status history")
+    for k in kinds:
+        rows = [r for r in first if str(r.get("context","")).casefold() == CONTEXTS[k].casefold()]
+        for r in rows:
+            actor = r.get("creator") or {}
+            require(r.get("context") == CONTEXTS[k] and actor.get("id") == ACTORS[k]
+                    and actor.get("type") == "Bot" and actor.get("login") == "gaslux-independent-" + k + "[bot]",
+                    "Unexpected dev status issuer")
+            if r.get("state") in ("failure","error"):
+                return False
+            require((r.get("state"),r.get("description")) in
+                    (("pending","GASLUX dev pending"),("success",marker(number,role,base))),
+                    "Wrong dev decision binding")
+        live = effective.get(k)
+        require((not rows and live is None) or
+                (rows and live and live.get("id") == rows[0]["id"]
+                 and live.get("state") == rows[0]["state"] and live.get("description") == rows[0]["description"]),
+                "Dev effective decision mismatch")
+        if require_success and not receipt_ok(live,k,number,role,base):
+            return False
+    return True
+
+
 def publish(kind):
     context(publish=True)
     registration = app_registration(kind)
@@ -155,10 +190,19 @@ def publish(kind):
     receipts = []
     for item in report["candidates"]:
         n, role, scope, head, base = (item[k] for k in ("pr", "role", "scope", "head", "base"))
+        if dev_merge_enabled() and scope != gate.factory.SUPERVISED_TEST_SCOPE:
+            continue  # Product scope still requires the separate full authority.
         frozen(n, head, base)
         checked = gate.inspect(n, role, scope, head, safety, owners[role], allow_ready=True)
         require(checked == item["assessment"], "Assessment changed")
         state = decision(checked, kind)
+        if dev_merge_enabled():
+            from gaslux_dev_lane import ROLE_APPS
+            require(gate.configured_status_sources() == ROLE_APPS
+                    and gate.strict_ruleset_protected(base,require_app_statuses=True),
+                    "Exact native dev App sources required")
+            if state == "success" and not dev_test_history(n,role,head,base,kind=kind):
+                continue  # Never resurrect a denied HEAD.
         description = marker(n, role, base) if state == "success" else "GASLUX dev " + state
         old = status_receipts(head).get(kind)
         if old and old.get("actor") == ACTORS[kind] and old.get("type") == "Bot" and (
@@ -167,6 +211,10 @@ def publish(kind):
             continue
         context(publish=True)
         frozen(n, head, base)
+        if dev_merge_enabled() and state == "success":
+            require(dev_test_history(n,role,head,base,kind=kind), "Revoked dev HEAD")
+            require(gate.inspect(n,role,scope,head,safety,owners[role],allow_ready=True) == checked,
+                    "Dev assessment changed before status publication")
         result = a.api("POST", "/statuses/" + head,
                        {"context": CONTEXTS[kind], "state": state, "description": description})
         require(result.get("creator", {}).get("id") == ACTORS[kind]
@@ -216,7 +264,8 @@ def revocation_scan(kind):
     require(a.valid_sha(base), "Invalid revocation base")
     rows = a.complete_page(a.api("GET", "/pulls?state=open&per_page=100"))
     require(len(rows) < 100, "Incomplete revocation inventory")
-    discovered = gate.discover() if paused == "false" else {}
+    active = paused == "false" or dev_merge_enabled()
+    discovered = gate.discover() if active else {}
     seen = set()
     invalidated = []
     for pr in rows:
@@ -237,11 +286,14 @@ def revocation_scan(kind):
         role, issued_base = issued
         found = discovered.get(n)
         keep = False
-        if (paused == "false" and pr["base"]["ref"] == "dev"
+        if (active and pr["base"]["ref"] == "dev"
                 and pr["base"]["sha"] == base == issued_base
-                and found is not None and found[0] == role and found[2] == head):
+                and found is not None and found[0] == role and found[2] == head
+                and (not dev_merge_enabled() or found[1] == gate.factory.SUPERVISED_TEST_SCOPE)):
             row = gate.inspect(n, role, found[1], head, safety, owners[role], allow_ready=True)
             keep = row["base"] == base and decision(row, kind) == "success"
+            if keep and dev_merge_enabled():
+                keep = dev_test_history(n,role,head,base,kind=kind)
         if keep:
             continue
         context()
