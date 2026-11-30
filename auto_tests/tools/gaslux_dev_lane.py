@@ -116,3 +116,31 @@ def merge_policy(base):
     import gaslux_supervised_admission as gate
     return (native_target_policy(base)
             and gate.strict_ruleset_protected(base,require_app_statuses=True))
+
+# Reviewed alternative for low-risk dev tests only: GitHub's required
+# status source pins identify both Apps, while exact named reviews are
+# independently rechecked in the trusted integrator. Not a claim of
+# atomic external review/comment revocation. No production use.
+ROLE_APPS = {"gaslux-dev/safety-v1":5936904,"gaslux-dev/owner-v1":5936940}
+
+def test_role_policy(number, role, scope, head, base):
+    import gaslux_supervised_admission as gate
+    import gaslux_app_status_gate as statuses
+    if not dev_merge_enabled() or scope != gate.factory.SUPERVISED_TEST_SCOPE:
+        return False
+    try:
+        if gate.configured_status_sources() != ROLE_APPS:
+            return False
+        safety, owners = statuses.identities()
+        if not gate.strict_ruleset_protected(base,require_app_statuses=True):
+            return False
+        pr = statuses.frozen(number,head,base)
+        if pr["head"]["ref"] != gate.factory.supervised_branch(role,base,scope):
+            return False
+        row = gate.inspect(number,role,scope,head,safety,owners[role],allow_ready=True)
+        if row.get("base") != base or not gate.eligible_test(row):
+            return False
+        return (statuses.dev_test_history(number,role,head,base,require_success=True)
+                and gate.independent_status_receipts_verified(number,role,head,base))
+    except (OSError,RuntimeError,ValueError,TypeError,KeyError,AttributeError,subprocess.SubprocessError):
+        return False

@@ -64,7 +64,89 @@ class DevLaneTests(unittest.TestCase):
             rules[i]["current_user_can_bypass"]="never"
         rules[lane.CONFINEMENT]["conditions"]["ref_name"]["exclude"].append("refs/heads/other")
         self.assertFalse(lane.native_target_policy(BASE,api=api,trusted_sha=MAIN))
-    def test_actual_dev_merge_route_preserves_named_role_and_exact_status(self):
-        with patch.dict(os.environ,ENV,clear=True),patch.object(gate,"configured_reviewers",return_value=(11,{"mint":22})),patch.object(gate,"discover",return_value={1:("mint",gate.factory.SUPERVISED_TEST_SCOPE,"c"*40)}),patch.object(gate,"inspect",return_value={"base":BASE}),patch.object(gate,"eligible_test",return_value=True),patch.object(lane,"merge_policy",return_value=True),patch.object(gate,"strict_dev_protected",return_value=True),patch.object(gate,"role_review_protected",return_value=False),patch.object(gate.admission,"api") as api:
-            self.assertEqual(gate.integrate_one()["status"],"server_role_review_protection_required")
+    def test_actual_dev_merge_route_requires_app_role_proof(self):
+        with patch.dict(os.environ,ENV,clear=True),patch.object(gate,"configured_reviewers",return_value=(11,{"mint":22})),patch.object(gate,"discover",return_value={1:("mint",gate.factory.SUPERVISED_TEST_SCOPE,"c"*40)}),patch.object(gate,"inspect",return_value={"base":BASE}),patch.object(gate,"eligible_test",return_value=True),patch.object(lane,"merge_policy",return_value=True),patch.object(gate,"strict_dev_protected",return_value=True),patch.object(lane,"test_role_policy",return_value=False),patch.object(gate.admission,"api") as api:
+            self.assertEqual(gate.integrate_one()["status"],"dev_app_role_proof_required")
             api.assert_not_called()
+
+    def test_product_never_uses_test_only_lane(self):
+        with patch.dict(os.environ,ENV,clear=True),patch.object(gate.admission,"api") as api:
+            self.assertEqual(gate.integrate_one(product=True)["status"],"separate_product_authority_required")
+            api.assert_not_called()
+
+    def test_terminal_status_history_and_exact_issuer(self):
+        import gaslux_app_status_gate as v
+        head="c"*40
+        def row(k,id,state="success"):
+            return {"id":id,"context":v.CONTEXTS[k],"state":state,
+                    "description":v.marker(1,"mint",BASE) if state=="success" else "GASLUX dev authorization revoked",
+                    "creator":{"id":v.ACTORS[k],"type":"Bot","login":"gaslux-independent-"+k+"[bot]"}}
+        good=[row("safety",2),row("owner",1)]
+        def effective(rows):
+            result={}
+            for r in rows:
+                k=next(k for k in v.ROLES if v.CONTEXTS[k]==r["context"])
+                result.setdefault(k,{"id":r["id"],"state":r["state"],"description":r["description"],
+                                   "actor":r["creator"]["id"],"login":r["creator"]["login"],"type":r["creator"]["type"]})
+            return result
+        for rows,expected in ((good,True),(good+[row("safety",3,"failure")],False),
+                              (good[:1],False)):
+            with patch.object(v.a,"api",return_value=rows),patch.object(v,"status_receipts",return_value=effective(rows)):
+                self.assertEqual(v.dev_test_history(1,"mint",head,BASE,require_success=True),expected)
+        wrong=copy.deepcopy(good)
+        wrong[0]["creator"]["id"]=1
+        with patch.object(v.a,"api",return_value=wrong),patch.object(v,"status_receipts",return_value=effective(wrong)):
+            with self.assertRaisesRegex(ValueError,"Unexpected dev status issuer"):
+                v.dev_test_history(1,"mint",head,BASE,require_success=True)
+
+    def test_source_pins_and_exact_test_scope_are_required(self):
+        import gaslux_app_status_gate as v
+        scope=gate.factory.SUPERVISED_TEST_SCOPE
+        head="c"*40
+        with patch.dict(os.environ,ENV,clear=True),patch.object(gate,"configured_status_sources",return_value={}),patch.object(v,"frozen") as frozen:
+            self.assertFalse(lane.test_role_policy(1,"mint",scope,head,BASE))
+            frozen.assert_not_called()
+        with patch.dict(os.environ,ENV,clear=True),patch.object(gate,"configured_status_sources",return_value=lane.ROLE_APPS),patch.object(v,"identities",return_value=(v.ACTORS["safety"],{"mint":v.ACTORS["owner"]})),patch.object(gate,"strict_ruleset_protected",return_value=True),patch.object(v,"frozen",return_value={"head":{"ref":gate.factory.supervised_branch("mint",BASE,scope)}}),patch.object(gate,"inspect",return_value={"base":BASE}),patch.object(gate,"eligible_test",return_value=True),patch.object(v,"dev_test_history",return_value=True),patch.object(gate,"independent_status_receipts_verified",return_value=True):
+            self.assertTrue(lane.test_role_policy(1,"mint",scope,head,BASE))
+            self.assertFalse(lane.test_role_policy(1,"mint",gate.factory.SUPERVISED_MEDIA_SCOPE,head,BASE))
+
+    def test_test_only_lane_closes_exact_pr_once(self):
+        from contextlib import ExitStack
+        import gaslux_app_status_gate as v
+        head="c"*40
+        merged="d"*40
+        writes=[]
+        ready={"draft":False,"mergeable_state":"clean","head":{"sha":head},"base":{"sha":BASE,"ref":"dev"}}
+        scope=gate.factory.SUPERVISED_TEST_SCOPE
+        def api(method,route,body=None):
+            if method=="PUT":
+                writes.append((route,body))
+                return {"merged":True,"sha":merged}
+            self.assertEqual(method,"GET")
+            if route=="/pulls/1":
+                return ready if not writes else {"state":"closed","merged":True,"merge_commit_sha":merged,
+                                                 "head":{"sha":head},"base":{"ref":"dev"}}
+            if route=="/git/ref/heads/dev":
+                return {"object":{"sha":merged if writes else BASE}}
+            if route.startswith("/git/commits/"):
+                return {"tree":{"sha":"e"*40}}
+            self.fail(route)
+        for revoked in (False,True):
+            writes.clear()
+            with ExitStack() as stack:
+                for target,attr,value in ((gate,"configured_reviewers",(11,{"mint":22})),
+                     (gate,"discover",{1:("mint",scope,head)}),(gate,"inspect",{"base":BASE}),
+                     (gate,"eligible_test",True),(lane,"merge_policy",True),(gate,"strict_dev_protected",True),
+                     (gate,"independent_status_receipts_verified",True),(gate.admission,"single_parent",BASE),
+                     (v,"frozen",ready)):
+                    stack.enter_context(patch.object(target,attr,return_value=value))
+                stack.enter_context(patch.dict(os.environ,ENV,clear=True))
+                stack.enter_context(patch.object(lane,"test_role_policy",side_effect=[True,True,not revoked]))
+                stack.enter_context(patch.object(gate.admission,"api",side_effect=api))
+                result=gate.integrate_one()
+                self.assertEqual(result["status"],"dev_app_role_proof_required" if revoked else "merged")
+                self.assertEqual(writes,[] if revoked else [("/pulls/1/merge",{"sha":head,"merge_method":"squash"})])
+                if not revoked:
+                    self.assertTrue(result["pr_closure_verified"])
+                    self.assertTrue(result["reviewed_tree_verified"])
+                    self.assertFalse(result["release_eligible"])

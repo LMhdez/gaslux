@@ -1,8 +1,8 @@
-"""Read-only development admission, never an authorization for a GitHub write.
+"""Explicit separated development, Draft and dev-test lane switches.
 
-The legacy pause continues to block every existing publication/merge/status
-entrypoint. An explicit repository-level opt-in may admit only isolated
-research, candidate generation and replay while that pause remains true.
+The legacy pause blocks legacy production writers. Separate opt-ins are
+necessary but never sufficient for bounded dev actions. Actual native rules,
+exact evidence and distinct roles must be verified by each trusted caller.
 Do not pass a fabricated unpaused value to a writer.
 """
 from __future__ import annotations

@@ -61,3 +61,22 @@ stay paused. Native role enforcement is currently unproven: the dev ruleset has
 no required reviewer roles/codeowners requirement. The existing gate still
 denies merge until this is demonstrated. No variables, rules or credentials are
 changed by this PR. No operational authority is claimed.
+
+## Proposed proportional test-only authority (requires independent Safety review)
+GitHub required_reviewers accepts teams; the existing individual App bots
+cannot be made required teams by CODEOWNERS. For the canonical, byte-checked
+regression-test append only, the proposed dev lane uses the existing native
+two-review rule AND the two source-pinned required App decisions as the
+named-role enforcement mechanism. Both exact named PR reviews are still
+independently revalidated against live HEAD/base, both status issuers and
+the entire bounded status history must match, and a failure/error is terminal
+for that HEAD. Re-read roles immediately before the single squash PUT; verify
+closed state, parent, tree and dev ancestry. All existing server rules remain.
+Do not enable until Safety accepts this scope-specific substitution and the
+real credential/merge path is demonstrated. External review/comment withdrawal
+is not atomic with the separate App status; residual race remains, which is why
+this proposal is limited to canonical regression tests and is not production
+authority. The legacy integrator retains its native named-review requirement.
+Product candidates remain Draft in this lane; their existing full VM and
+native named-role authority are unchanged. No settings/protection changes,
+no admin observer, and no new service needed for this proposal.

@@ -113,6 +113,7 @@ jobs:
           from pathlib import Path
           sys.path.insert(0, str(Path("auto_tests/tools").resolve()))
           import gaslux_supervised_admission as gate
+          import gaslux_dev_lane as lane
           a = gate.admission
           report = {"read_only": True, "merge_authorized": False,
                     "strict_dev_verified": False, "rulesets": []}
@@ -122,6 +123,10 @@ jobs:
                   raise ValueError("Invalid dev ref")
               report["base"] = base
               report["strict_dev_verified"] = gate.strict_dev_protected(base)
+              main = a.api("GET","/git/ref/heads/main")["object"]["sha"]
+              report["dev_target_confinement_observed"] = lane.native_target_policy(base,trusted_sha=main)
+              report["dev_role_sources_match"] = gate.configured_status_sources() == lane.ROLE_APPS
+              report["test_lane_merge_authorized"] = False
               rows = a.complete_page(a.api("GET", "/rules/branches/dev?per_page=100"))
               groups = {}
               for row in rows:

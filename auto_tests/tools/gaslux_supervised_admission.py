@@ -1033,7 +1033,9 @@ def integrate_one(*, product=False):
     """Trusted-main-only bounded integration, never executes candidate code."""
     lane = dev_merge_enabled()
     if lane:
-        from gaslux_dev_lane import merge_policy as active_policy
+        from gaslux_dev_lane import merge_policy as active_policy, test_role_policy
+        if product:
+            return {"status": "separate_product_authority_required", "release_eligible": False}
     else:
         active_policy = production_merge_policy
     if (os.getenv("GITHUB_REPOSITORY") != admission.REPO
@@ -1055,8 +1057,11 @@ def integrate_one(*, product=False):
             return {"status": "dev_lane_policy_required" if lane else "production_merge_policy_required", "pr": number, "head": head}
         if not strict_dev_protected(base):
             return {"status": "strict_base_protection_required", "pr": number, "head": head}
-        if not role_review_protected(base, reviewer, owners.get(role), head=head):
-            return {"status": "server_role_review_protection_required", "pr": number, "head": head}
+        roles_ok = (test_role_policy(number, role, scope, head, base) if lane else
+                    role_review_protected(base, reviewer, owners.get(role), head=head))
+        if not roles_ok:
+            return {"status": "dev_app_role_proof_required" if lane else "server_role_review_protection_required",
+                    "pr": number, "head": head}
         if not independent_status_receipts_verified(number, role, head, base):
             return {"status": "independent_status_receipts_required", "pr": number, "head": head}
         pr = admission.api("GET", f"/pulls/{number}")
@@ -1077,12 +1082,22 @@ def integrate_one(*, product=False):
             return {"status": "waiting_for_github", "pr": number, "head": head}
         if not strict_dev_protected(base):
             return {"status": "strict_base_protection_required", "pr": number, "head": head}
-        if not role_review_protected(base, reviewer, owners.get(role), head=head):
-            return {"status": "server_role_review_protection_required", "pr": number, "head": head}
+        roles_ok = (test_role_policy(number, role, scope, head, base) if lane else
+                    role_review_protected(base, reviewer, owners.get(role), head=head))
+        if not roles_ok:
+            return {"status": "dev_app_role_proof_required" if lane else "server_role_review_protection_required",
+                    "pr": number, "head": head}
         if not independent_status_receipts_verified(number, role, head, base):
             return {"status": "independent_status_receipts_required", "pr": number, "head": head}
         if not active_policy(base):
             return {"status": "dev_lane_policy_required" if lane else "production_merge_policy_required", "pr": number, "head": head}
+        if lane:
+            # Final live role/status reread after policy observation. Native
+            # strict checks and two source-pinned states still enforce at PUT.
+            if not test_role_policy(number,role,scope,head,base):
+                return {"status":"dev_app_role_proof_required","pr":number,"head":head}
+            import gaslux_app_status_gate as statuses
+            statuses.frozen(number,head,base)
         # Do not retry with an updated base or bypass protection. A concurrent
         # dev advance makes the exact single-parent head out of date; GitHub's
         # strict rule must reject this request at merge time.
