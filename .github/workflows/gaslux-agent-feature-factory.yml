@@ -129,6 +129,11 @@ jobs:
           python3 -B -m unittest discover -s auto_tests/tests -p test_gaslux_multifile_development.py -v
           python3 -B -m unittest discover -s auto_tests/tests -p test_gaslux_candidate_repair.py -v
 
+      - name: Offline disposable Linux pilot environment preflight
+        if: github.event_name == 'pull_request' && github.event.pull_request.number == 445 && github.event.pull_request.head.repo.full_name == github.repository
+        shell: bash
+        run: bash auto_tests/tools/gaslux_opencode_pilot_preflight.sh
+
       - name: Verify historical Python AST and reviewed witness differential
         if: github.event_name == 'pull_request' && (github.event.pull_request.number == 419 || github.event.pull_request.number == 426) && github.event.pull_request.head.repo.full_name == github.repository
         env:
@@ -379,6 +384,9 @@ jobs:
           ref: d89f1547c50787e4640164e34bfd1863134e2908
           path: shadow-source
           persist-credentials: false
+      - name: Validate disposable Linux environment before model staging
+        shell: bash
+        run: bash auto_tests/tools/gaslux_opencode_pilot_preflight.sh
       - name: Stage pinned OpenCode, Ollama, model, sandbox packages, and Python deps
         id: stage
         shell: bash
@@ -458,7 +466,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          sudo useradd -r -m -s /usr/sbin/nologin gaslux-pilot || true
+          # UID was created and validated by the mandatory preflight.
           uid=$(id -u gaslux-pilot)
           sudo chown -R gaslux-pilot:gaslux-pilot "$GASLUX_PILOT_MODELS"
           work=/tmp/gaslux-pilot-work
@@ -506,7 +514,7 @@ jobs:
             exit "$result"
           ' gaslux-net \
             sudo -u gaslux-pilot env -i \
-            PATH=/usr/sbin:/usr/bin:/sbin:/bin HOME=/home/gaslux-pilot \
+            PATH=/usr/sbin:/usr/bin:/sbin:/bin HOME=/home/gaslux-pilot LC_ALL=C.UTF-8 \
             OLLAMA_HOST=127.0.0.1:11434 OLLAMA_NUM_PARALLEL=1 OLLAMA_CONTEXT_LENGTH=16384 \
             OLLAMA_MODELS="$GASLUX_PILOT_MODELS" \
             GASLUX_PILOT_BIN="$GASLUX_PILOT_BIN" GASLUX_PILOT_DEPS="$GASLUX_PILOT_DEPS" \
@@ -518,17 +526,9 @@ jobs:
           test -z "$(ip -4 route show default)"
           test -z "$(ip -6 route show default)"
           test -z "$(ss -H -ltn)"
+          python3 - < "$WORK/repo/auto_tests/tools/gaslux_opencode_pilot_environment.py"
           python3 - <<'PY'
-          import os, socket
-          allowed = {"PATH", "HOME", "OLLAMA_HOST", "OLLAMA_NUM_PARALLEL",
-                     "OLLAMA_CONTEXT_LENGTH", "OLLAMA_MODELS", "GASLUX_PILOT_BIN",
-                     "GASLUX_PILOT_DEPS", "GASLUX_OLLAMA_BIN", "GASLUX_OLLAMA_SHA_FILE",
-                     "WORK", "PWD", "SHLVL", "_"}
-          extra = sorted(set(os.environ) - allowed)
-          assert not extra, f"Unexpected env vars: {extra}"
-          assert os.getresuid() == (os.getuid(),) * 3 and os.getuid() > 0
-          status = dict(line.split(":", 1) for line in open("/proc/self/status") if ":" in line)
-          assert int(status["CapEff"], 16) == 0 and int(status["NoNewPrivs"]) == 1
+          import socket
           for family, target in ((socket.AF_INET, ("1.1.1.1", 443)),
                                  (socket.AF_INET6, ("2606:4700:4700::1111", 443, 0, 0))):
               with socket.socket(family, socket.SOCK_STREAM) as sock:
