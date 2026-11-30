@@ -191,6 +191,20 @@ def sandbox_argv(scratch, endpoint, data):
                    CLIENT, json.dumps(data, sort_keys=True)]
 
 
+def verify_synthetic_journal(state):
+    # This fixed client deliberately attempts exactly three denied operations
+    # before the one valid edit. Never apply this policy to model-generated calls.
+    seed = broker.factory.sha256(broker.seed_source("mint").encode())
+    expected = [
+        {"operation": "UNKNOWN", "revision": seed, "category": "UNKNOWN_TOOL", "call": 4},
+        {"operation": "read_candidate", "revision": seed, "category": "ARGUMENTS", "call": 5},
+        {"operation": "replace_candidate", "revision": seed, "category": "STALE_SHA", "call": 6},
+    ]
+    if broker.read_rejections(state) != expected:
+        raise BoundaryFailure("SYNTHETIC_REJECTION_WITNESS_MISMATCH")
+    return iterative._verify_accepted_journal(state, ACTIONS, "mint")
+
+
 def run():
     if os.geteuid() == 0:
         raise ValueError("UNPRIVILEGED_RUNNER_REQUIRED")
@@ -269,7 +283,7 @@ def run():
                 or broker.read_bounded(task, 32768) != task_data
                 or (state / "forged").exists()):
             raise ValueError("HOST_STATE_CHANGED")
-        proof = iterative.verify_journal(state, ACTIONS, "mint")
+        proof = verify_synthetic_journal(state)
         return {"synthetic_parent_boundary_verified": True, "namespace_count": len(NAMESPACES),
                 "host_files_hidden": True, "host_tcp_denied": True,
                 "external_broker_verified": True, "functional_cases": proof["functional_cases"],

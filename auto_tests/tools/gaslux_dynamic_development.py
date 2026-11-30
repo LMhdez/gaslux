@@ -129,6 +129,25 @@ def select_task(tree, key):
     return task
 
 
+def _int_stat(mapping, key, default=0) -> int:
+    value = mapping.get(key) if isinstance(mapping, dict) else None
+    if type(value) is bool:
+        return int(value)
+    if type(value) is int:
+        return value
+    return default
+
+
+def _diagnostic_error(error: Exception) -> str:
+    if isinstance(error, SyntaxError):
+        return "CANDIDATE_REJECTED:SyntaxError"
+    if type(error) is ValueError and error.args and type(error.args[0]) is str:
+        code = error.args[0]
+        if re.fullmatch(r"DYNAMIC_[A-Z0-9_]{1,48}|REPAIR_[A-Z0-9_]{1,48}", code):
+            return "CANDIDATE_REJECTED:" + code
+    return "CANDIDATE_REJECTED"
+
+
 def evaluate(repo, base, key, dependencies, evidence):
     if (not factory.SHA.fullmatch(base) or not re.fullmatch(r"[0-9a-f]{64}", key)
             or factory.git(repo, "rev-parse", "HEAD") != base
@@ -181,7 +200,10 @@ def evaluate(repo, base, key, dependencies, evidence):
                 os.replace(temporary, target)
                 entry["style"] = shadow.style_check(tree, dependencies, role, work)
                 if not entry["style"]["accepted"]:
-                    feedback = "STYLE_REJECTED"
+                    feedback = (
+                        f"STYLE_REJECTED:lint={_int_stat(entry['style'], 'lint', -1)},"
+                        f"format={_int_stat(entry['style'], 'format', -1)}"
+                    )
                 else:
                     entry["regression"] = shadow.regression(tree, dependencies, role, work)
                     if entry["regression"]["accepted"]:
@@ -197,9 +219,14 @@ def evaluate(repo, base, key, dependencies, evidence):
                         broker.write_new(evidence / "report.json",
                                          json.dumps(report, sort_keys=True).encode())
                         return report
-                    feedback = "REGRESSION_REJECTED"
-            except (ValueError, SyntaxError, TypeError, OSError):
-                feedback = "CANDIDATE_REJECTED"
+                    reg = entry["regression"]
+                    feedback = (
+                        f"REGRESSION_REJECTED:passed={_int_stat(reg, 'passed', 0)},"
+                        f"failed={_int_stat(reg, 'failed', 0)},errors={_int_stat(reg, 'errors', 0)},"
+                        f"exit={_int_stat(reg, 'exit_code', -1)}"
+                    )
+            except (ValueError, SyntaxError, TypeError, OSError) as exc:
+                feedback = _diagnostic_error(exc)
             entry["accepted"] = False
             entry["failure"] = feedback
             report["rounds"].append(entry)
@@ -363,6 +390,9 @@ def main():
         else:
             result = multi.run(args.repo, args.base, args.key, args.dependencies,
                                args.evidence, replay=args.mode == "replay")
+            if args.mode == "replay" and (
+                    result.get("replayed") is not True or result.get("accepted") is False):
+                raise ValueError("MULTIFILE_REPLAY_REJECTED")
     elif args.mode == "develop":
         result = evaluate(args.repo, args.base, args.key, args.dependencies, args.evidence)
     elif args.mode == "replay":

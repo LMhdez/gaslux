@@ -6,6 +6,7 @@ import argparse
 import json
 import os
 from pathlib import Path
+import re
 import selectors
 import shutil
 import socket
@@ -27,6 +28,7 @@ SKILL_DIR = "/scratch/.opencode/skills/" + SKILL_NAME
 SKILL_PATH = SKILL_DIR + "/SKILL.md"
 SKILL_PREFLIGHT_LIMIT = 128 * 1024
 SKILL_PREFLIGHT_TIMEOUT = 45
+OPENCODE_VERSION = "1.19.6"
 
 
 def relay(source, sink, peer, *, timeout=TIMEOUT):
@@ -91,6 +93,7 @@ def preflight_command(argv, *, cwd="/scratch"):
     # Fixed debug invocations, not agent commands. Disable MCP for these
     # processes only so discovery cannot consume the real broker session.
     env = dict(os.environ)
+    env["OPENCODE_DISABLE_MODELS_FETCH"] = "true"
     env["OPENCODE_CONFIG_CONTENT"] = json.dumps({
         "mcp": {"gaslux_workspace": {"type": "local",
             "command": ["/usr/bin/python3", "-I", "-B", "/opt/relay.py", "mcp"],
@@ -117,6 +120,10 @@ def skill_preflight():
     version = preflight_command([str(binary), "--version"])
     if not version.startswith(b"ripgrep "):
         raise RuntimeError("SKILL_RIPGREP_INVALID")
+    opencode_version = preflight_command(["/opt/opencode", "--version"]).strip()
+    if not re.fullmatch(rb"(?:opencode\s+)?v?" + re.escape(OPENCODE_VERSION.encode()),
+                        opencode_version, re.IGNORECASE):
+        raise RuntimeError("SKILL_OPENCODE_VERSION_INVALID")
     path = Path(SKILL_PATH)
     if not path.is_file() or path.is_symlink() or path.stat().st_size > 16384:
         raise RuntimeError("SKILL_LOCAL_FILE_INVALID")
@@ -229,6 +236,7 @@ def run(binary, root, role, context, prompt, report, *, product=None, timeout=TI
         raise ValueError("BOUNDARY_TIMEOUT_SCOPE")
     if os.geteuid() == 0:
         raise ValueError("UNPRIVILEGED_RUNNER_REQUIRED")
+    report["proxy_host_uid"] = os.geteuid()
     boundary.namespace_preflight()
     state, control, scratch = (root / name for name in ("state", "control", "scratch"))
     for path in (state, control, scratch):
@@ -273,6 +281,13 @@ def run(binary, root, role, context, prompt, report, *, product=None, timeout=TI
                                 cwd=control, close_fds=True, start_new_session=True,
                             ) as child:
                                 broker_process.append(child)
+                                broker_uid = os.stat("/proc/" + str(child.pid)).st_uid
+                                report["broker_host_uid"] = broker_uid
+                                if broker_uid != os.geteuid():
+                                    child.kill()
+                                    child.wait()
+                                    outcome.append(False)
+                                    return
                                 outcome.append(child.wait(timeout=timeout) == 0)
                         return
                 except (OSError, ValueError, subprocess.TimeoutExpired):
@@ -306,6 +321,7 @@ def run(binary, root, role, context, prompt, report, *, product=None, timeout=TI
                 "--setenv", "OPENCODE_DISABLE_DEFAULT_PLUGINS", "true",
                 "--setenv", "OPENCODE_DISABLE_CLAUDE_CODE", "true",
                 "--setenv", "OPENCODE_DISABLE_EXTERNAL_SKILLS", "true",
+                "--setenv", "OPENCODE_DISABLE_MODELS_FETCH", "true",
                 "--setenv", "CI", "true", "--setenv", "TERM", "dumb",
                 "--chdir", "/scratch", "/usr/bin/python3", "-I", "-B", "/opt/relay.py",
                 "launch", json.dumps(data, sort_keys=True), prompt]
@@ -329,6 +345,7 @@ def run(binary, root, role, context, prompt, report, *, product=None, timeout=TI
                 report["broker_journal_files"] = min(len(list(state.glob("event-*.json"))), broker.MAX_CALLS + 3)
                 if any(thread.is_alive() for thread in threads):
                     raise ValueError("BOUNDARY_CLEANUP_FAILED")
+                report["broker_rejections"] = broker.read_rejections(state)
             code, raw, stderr = result
             report["namespace_launcher_admitted"] = b"GASLUX_REAL_NAMESPACE_ADMITTED\n" in stderr.splitlines(keepends=True)
             report["native_skill_preflight"] = b"GASLUX_NATIVE_SKILL_PREFLIGHT_PASS\n" in stderr.splitlines(keepends=True)

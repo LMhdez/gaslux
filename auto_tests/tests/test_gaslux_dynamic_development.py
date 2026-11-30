@@ -163,6 +163,49 @@ class DynamicDevelopmentTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "DYNAMIC_SHADOWED_BUILTIN"):
                 dynamic.candidate_bytes(before, "missing", generated)
 
+    def test_sanitized_diagnostic_feedback_drives_retry_to_green(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            evidence = root / "evidence"
+            role = "zorin"
+            source, suite, _ = dynamic.factory.TASKS[role]
+            raw = b"def existing(x):\n    return x\n"
+            good = "def missing(x):\n    return x + 1\n"
+            bad = "def missing(x):\n    while True:\n        return x\n"
+
+            def archive(repo, base, tree):
+                target = tree / source
+                target.parent.mkdir(parents=True)
+                target.write_bytes(raw)
+                test = tree / "auto_tests/tests" / suite
+                test.parent.mkdir(parents=True)
+                test.write_text(f"from {target.stem} import missing\n\ndef test_required():\n    assert missing(1) == 2\n")
+
+            key = dynamic.triage.hashlib.sha256(f"{source}:missing".encode()).hexdigest()
+            sha = "a" * 40
+            prompts = []
+
+            def fake_model(prompt):
+                prompts.append(prompt)
+                return bad if len(prompts) == 1 else good
+
+            red = {"accepted": False, "exit_code": 2, "failed": 0, "errors": 1}
+            green = {"accepted": True, "exit_code": 0, "failed": 0, "errors": 0}
+            with patch.object(dynamic.factory, "git", return_value=sha), \
+                 patch.object(dynamic.shadow, "read_tree", side_effect=archive), \
+                 patch.object(dynamic.shadow, "regression", side_effect=[red, green]), \
+                 patch.object(dynamic.shadow, "style_check", return_value={"accepted": True, "lint": 0, "format": 0}), \
+                 patch.object(dynamic.factory, "call_model", side_effect=fake_model):
+                report = dynamic.evaluate(root, sha, key, root, evidence)
+            self.assertTrue(report["accepted"])
+            self.assertEqual(len(prompts), 2)
+            self.assertIn("Previous round: CANDIDATE_REJECTED:DYNAMIC_AST_SCOPE", prompts[1])
+
+    def test_sanitized_integer_only_diagnostics_drop_raw_tool_output(self):
+        self.assertEqual(dynamic._int_stat({"passed": "RAW_TOOL_OUTPUT"}, "passed", 0), 0)
+        self.assertEqual(dynamic._int_stat({"lint": True}, "lint", -1), 1)
+        self.assertEqual(dynamic._int_stat({"failed": 3}, "failed", 0), 3)
+
 
 if __name__ == "__main__":
     unittest.main()
