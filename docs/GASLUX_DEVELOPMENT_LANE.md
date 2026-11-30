@@ -48,3 +48,16 @@ current main/dev, actual-caller non-bypass target policy, and exclusive new
 candidate refs. No update of existing candidate refs or fallback credential
 in this lane. CLOCK's legacy keyboard publisher stays paused (it creates a
 branch then updates it). The dev merge opt-in is separate and not activated.
+
+## Staged dev-only integration
+GASLUX_DEV_MERGE_ENABLED=true requires the paused development and Draft lane,
+source-pinned App gates, and existing independent review jobs. Existing canonical
+candidate verification, exact CI, VM evidence, status receipts, native named
+roles and verified squash closure remain mandatory. The target policy recognizes
+the migrated main-exclusive rule and non-main/dev update confinement for the
+actual caller, without administrative identity inventory. It cannot certify
+unrelated hidden actor identities. Existing production/legacy mutation paths
+stay paused. Native role enforcement is currently unproven: the dev ruleset has
+no required reviewer roles/codeowners requirement. The existing gate still
+denies merge until this is demonstrated. No variables, rules or credentials are
+changed by this PR. No operational authority is claimed.

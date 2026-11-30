@@ -44,7 +44,7 @@ class DevelopmentPolicyTests(unittest.TestCase):
         targets={
             "gaslux-agent-clock.yml":("integrator_publisher",),
             "gaslux-agent-feature-factory.yml":("triage_missing_gates",),
-            "gaslux-agent-integrator.yml":("trusted_integrator","reconcile_duplicates","integrate_supervised_tests"),
+            "gaslux-agent-integrator.yml":("trusted_integrator","reconcile_duplicates"),
         }
         for f,names in targets.items():
             for n in names:

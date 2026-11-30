@@ -18,6 +18,7 @@ import gaslux_distro_admission as admission
 import gaslux_dynamic_development as dynamic
 import gaslux_multifile_development as multi
 import gaslux_candidate_repair as repair
+from gaslux_development_policy import dev_merge_enabled
 
 DYNAMIC_SCOPE = "dynamic-test-demanded-api-v1"
 MULTIFILE_SCOPE = "dynamic-multifile-api-v1"
@@ -1030,10 +1031,15 @@ def independent_status_receipts_verified(number, role, head, base):
 
 def integrate_one(*, product=False):
     """Trusted-main-only bounded integration, never executes candidate code."""
+    lane = dev_merge_enabled()
+    if lane:
+        from gaslux_dev_lane import merge_policy as active_policy
+    else:
+        active_policy = production_merge_policy
     if (os.getenv("GITHUB_REPOSITORY") != admission.REPO
             or os.getenv("GITHUB_REF") != "refs/heads/main"
             or os.getenv("GITHUB_EVENT_NAME") not in ("schedule", "workflow_dispatch", "push")
-            or os.getenv("GASLUX_AUTONOMY_PAUSED", "").lower() == "true"):
+            or (os.getenv("GASLUX_AUTONOMY_PAUSED", "").lower() == "true" and not lane)):
         raise ValueError("Untrusted integration context")
     reviewer, owners = configured_reviewers()
     expected_scopes = PRODUCT_SCOPES if product else (factory.SUPERVISED_TEST_SCOPE,)
@@ -1045,8 +1051,8 @@ def integrate_one(*, product=False):
         if not eligible(row):
             continue
         base = row["base"]
-        if not production_merge_policy(base):
-            return {"status": "production_merge_policy_required", "pr": number, "head": head}
+        if not active_policy(base):
+            return {"status": "dev_lane_policy_required" if lane else "production_merge_policy_required", "pr": number, "head": head}
         if not strict_dev_protected(base):
             return {"status": "strict_base_protection_required", "pr": number, "head": head}
         if not role_review_protected(base, reviewer, owners.get(role), head=head):
@@ -1054,7 +1060,7 @@ def integrate_one(*, product=False):
         if not independent_status_receipts_verified(number, role, head, base):
             return {"status": "independent_status_receipts_required", "pr": number, "head": head}
         pr = admission.api("GET", f"/pulls/{number}")
-        if pr["head"]["sha"] != head or pr["base"]["sha"] != base:
+        if pr["head"]["sha"] != head or pr["base"]["sha"] != base or (lane and pr["base"]["ref"] != "dev"):
             raise ValueError("Candidate drift before ready")
         if pr.get("draft") is True:
             # No candidate code, no shell interpolation, fixed repository.
@@ -1065,6 +1071,7 @@ def integrate_one(*, product=False):
             return {"status": "drift_before_merge", "pr": number, "head": head}
         pr = admission.api("GET", f"/pulls/{number}")
         if (pr.get("draft") is not False or pr.get("mergeable_state") != "clean"
+                or (lane and pr["base"]["ref"] != "dev")
                 or pr["head"]["sha"] != head or pr["base"]["sha"] != base
                 or admission.api("GET", "/git/ref/heads/dev")["object"]["sha"] != base):
             return {"status": "waiting_for_github", "pr": number, "head": head}
@@ -1074,8 +1081,8 @@ def integrate_one(*, product=False):
             return {"status": "server_role_review_protection_required", "pr": number, "head": head}
         if not independent_status_receipts_verified(number, role, head, base):
             return {"status": "independent_status_receipts_required", "pr": number, "head": head}
-        if not production_merge_policy(base):
-            return {"status": "production_merge_policy_required", "pr": number, "head": head}
+        if not active_policy(base):
+            return {"status": "dev_lane_policy_required" if lane else "production_merge_policy_required", "pr": number, "head": head}
         # Do not retry with an updated base or bypass protection. A concurrent
         # dev advance makes the exact single-parent head out of date; GitHub's
         # strict rule must reject this request at merge time.
@@ -1212,7 +1219,7 @@ def independent_safety_review():
     if (os.getenv("GITHUB_REPOSITORY") != admission.REPO
             or os.getenv("GITHUB_REF") != "refs/heads/main"
             or os.getenv("GITHUB_EVENT_NAME") not in ("schedule", "workflow_dispatch", "push")
-            or os.getenv("GASLUX_AUTONOMY_PAUSED", "").strip().lower() == "true"):
+            or (os.getenv("GASLUX_AUTONOMY_PAUSED", "").strip().lower() == "true" and not dev_merge_enabled())):
         raise ValueError("Untrusted Safety execution context")
     reviewer, owners = configured_reviewers()
     if reviewer is None or reviewer in admission.BOTS.values() or reviewer in owners.values():
@@ -1273,7 +1280,7 @@ def independent_owner_review():
     if (os.getenv("GITHUB_REPOSITORY") != admission.REPO
             or os.getenv("GITHUB_REF") != "refs/heads/main"
             or os.getenv("GITHUB_EVENT_NAME") not in ("schedule", "workflow_dispatch", "push")
-            or os.getenv("GASLUX_AUTONOMY_PAUSED", "").strip().lower() == "true"):
+            or (os.getenv("GASLUX_AUTONOMY_PAUSED", "").strip().lower() == "true" and not dev_merge_enabled())):
         raise ValueError("Untrusted backend review context")
     safety, owners = configured_reviewers()
     if safety is None or not os.getenv("GH_TOKEN"):
