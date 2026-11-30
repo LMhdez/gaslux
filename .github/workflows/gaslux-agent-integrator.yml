@@ -157,7 +157,8 @@ jobs:
   select:
     if: >-
       github.repository == 'LMhdez/gaslux' &&
-      vars.GASLUX_AUTONOMY_PAUSED != 'true' &&
+      github.ref == 'refs/heads/main' &&
+      (vars.GASLUX_AUTONOMY_PAUSED == 'false' || (vars.GASLUX_AUTONOMY_PAUSED == 'true' && vars.GASLUX_DEVELOPMENT_ENABLED == 'true' && vars.GASLUX_PRODUCTION_MERGE_ENABLED == 'false')) && (vars.GASLUX_DEVELOPMENT_ENABLED == '' || vars.GASLUX_DEVELOPMENT_ENABLED == 'true') &&
       (github.event_name == 'schedule' ||
        github.event_name == 'workflow_dispatch' ||
        (github.event_name == 'push' && github.ref == 'refs/heads/main') ||

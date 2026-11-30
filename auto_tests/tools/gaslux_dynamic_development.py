@@ -20,6 +20,7 @@ import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import gaslux_agent_feature_factory as factory
+from gaslux_development_policy import development_allowed
 import gaslux_agent_task_triage as triage
 import gaslux_opencode_product_shadow as shadow
 import gaslux_opencode_workspace as broker
@@ -351,7 +352,8 @@ def main():
     args = p.parse_args()
     if (os.getenv("GITHUB_REPOSITORY") != factory.REPO
             or os.getenv("GITHUB_REF") != "refs/heads/main"
-            or os.getenv("GASLUX_AUTONOMY_PAUSED", "").strip().lower() == "true"
+            or (args.mode == "publish" and os.getenv("GASLUX_AUTONOMY_PAUSED", "").strip().lower() == "true")
+            or (args.mode != "publish" and not development_allowed())
             or (args.mode != "publish" and (os.getenv("GH_TOKEN") or os.getenv("GITHUB_TOKEN")))):
         raise ValueError("DYNAMIC_TRUSTED_TOKENLESS_WORKER_REQUIRED")
     if args.key.startswith("multi-"):

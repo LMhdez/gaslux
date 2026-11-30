@@ -1,0 +1,42 @@
+# Separate development from production authority
+
+The existing global pause prevented even no-write work. This change splits
+**isolated development execution** from **publication/merge authorization**.
+No new scheduler, workflow or credential. No rule change. No physical-disk
+or stable-release authorization.
+
+## Controls (staged, not enabled by this PR)
+- Existing GASLUX_AUTONOMY_PAUSED=true continues to block all existing writers,
+  including Draft publication, issue creation, readiness, dev merges and role
+  statuses. Never set it to false in a job to simulate permission.
+- GASLUX_DEVELOPMENT_ENABLED=true may explicitly admit read-only jobs while the
+  legacy pause is true AND GASLUX_PRODUCTION_MERGE_ENABLED=false. Absent or
+  invalid opt-in denies the paused lane. Explicit false stops development.
+- To stop all work set development enabled=false, legacy pause=true, production
+  merge=false, and cancel running jobs. The old pause still stops writes.
+- Trusted main schedule/dispatch only for runtime; candidate PR CI remains
+  read-only. Same Factory, CLOCK, Lifecycle and Integrator read-only select.
+  Dynamic dry-run selection uses the opt-in; actual issue creation does not.
+  No model code or candidate execution is added to a credential-bearing job.
+- Existing one-shot pilot gates and all app/owner/Safety/CI/server rules remain.
+  PR #445 is the separate exact tested inference correction; do not change its
+  reviewed HEAD or claim its pilot transfers to this branch.
+
+## Remaining real integration boundary
+The current target-confinement rule 28200894 excludes main and dev, but allows
+updates to other refs only for the two named human actors. Do not impersonate
+these actors to certify automated publication. Existing dev ruleset 28107915
+requires two independent reviews, strict CI and two source-pinned App statuses.
+Existing dev integrator's policy also expects an earlier main/confinement shape.
+These are real provider and policy blockers, not just pause flags. Preserve
+native guards. A separately reviewed dev-only publication/merge design must
+establish permitted candidate-ref creation and strict target confinement,
+with independent exact-HEAD reviews and native CI; do not grant broad bypass.
+The protected default-branch deployment of this patch itself still requires
+normal main admission. No claim that #26 is resolved or the full cycle is live.
+The existing PR contracts run a read-only route probe on this exact branch;
+it is not a production unpause or model run.
+
+Success metric: verified closed/merged PR with integrated tree in dev, not
+workflow success or new Draft count. Historical inventory remains read-only;
+no closure solely on ancestry, overlap, or stale evidence.
