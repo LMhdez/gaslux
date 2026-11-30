@@ -803,6 +803,46 @@ class WorkspaceTests(unittest.TestCase):
                 i.verify_journal(state, events[:-1], "mint")
 
 
+class SyntheticParentJournalTests(unittest.TestCase):
+    def test_exact_negative_controls_required_and_real_agent_still_denied(self):
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as tmp:
+            state = Path(tmp)
+            proof = {key: True for key in i.PROOF_KEYS}
+            proof["landlock_abi"] = 4
+            w = b.Workspace(state, {"role": "mint"}, sandbox=proof,
+                            tester=lambda role, source: "RED" if source == b.seed_source(role) else "PASS")
+            def call(name, args=None):
+                return b.rpc(w, {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                                 "params": {"name": name, "arguments": args or {}}})["result"]
+            for name in ("inspect_task", "read_candidate", "run_tests"):
+                self.assertFalse(call(name)["isError"])
+            self.assertTrue(call("bash", {"command": "true"})["isError"])
+            self.assertTrue(call("read_candidate", {"path": "/outside"})["isError"])
+            self.assertTrue(call("replace_candidate", {"expected_sha256": "0"*64,
+                                                       "source": correct()})["isError"])
+            self.assertFalse(call("replace_candidate", {"expected_sha256": w.sha,
+                                                        "source": correct()})["isError"])
+            self.assertFalse(call("run_tests")["isError"])
+            with patch.object(b, "isolated_test", return_value="PASS"):
+                self.assertEqual(parent.verify_synthetic_journal(state)["functional_cases"], 259)
+                with self.assertRaisesRegex(ValueError, "BROKER_REJECTION_PRESENT"):
+                    i.verify_journal(state, parent.ACTIONS, "mint")
+                path = state / "rejection-01.json"
+                original = path.read_bytes()
+                row = json.loads(original)
+                for change in ({"call": 6}, {"category": "STALE_SHA"},
+                               {"revision": "0"*64}, {"operation": "UNKNOWN"}):
+                    path.write_text(json.dumps({**row, **change}))
+                    with self.assertRaisesRegex(parent.BoundaryFailure, "SYNTHETIC_REJECTION_WITNESS_MISMATCH"):
+                        parent.verify_synthetic_journal(state)
+                path.write_bytes(original)
+                path = state / "rejection-02.json"
+                path.unlink()
+                with self.assertRaisesRegex(parent.BoundaryFailure, "SYNTHETIC_REJECTION_WITNESS_MISMATCH"):
+                    parent.verify_synthetic_journal(state)
+
+
 class ComposedWorkerRouteTests(unittest.TestCase):
     def test_supervisor_scopes_use_canonical_worker_not_model(self):
         import gaslux_opencode_factory_worker as worker

@@ -163,6 +163,11 @@ def verify_journal(state, events, role):
     # A rejected tool call never becomes accepted through missing CLI events.
     if broker.read_rejections(state):
         raise ValueError("BROKER_REJECTION_PRESENT")
+    return _verify_accepted_journal(state, events, role)
+
+
+def _verify_accepted_journal(state, events, role):
+    """Replay accepted operations; callers must separately enforce rejection policy."""
     files = sorted(state.glob("event-*.json"))
     if not 7 <= len(files) <= broker.MAX_CALLS + 2:
         raise ValueError("JOURNAL_COUNT")
