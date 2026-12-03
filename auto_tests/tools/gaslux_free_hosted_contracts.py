@@ -113,7 +113,7 @@ def fetch(dest,token):
     # Private Git metadata and auth configuration are never mounted in sandbox.
 
 def sandbox_args(source,home):
-    cmd=["/usr/bin/bwrap","--unshare-all","--die-with-parent","--new-session",
+    cmd=["/usr/bin/bwrap","--unshare-all","--unshare-user","--die-with-parent","--new-session",
          "--disable-userns","--cap-drop","ALL","--clearenv","--ro-bind","/usr","/usr",
          "--symlink","usr/bin","/bin","--symlink","usr/sbin","/sbin",
          "--symlink","usr/lib","/lib","--symlink","usr/lib64","/lib64",

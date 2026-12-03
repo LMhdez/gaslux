@@ -34,7 +34,7 @@ class FreeHostedContracts(unittest.TestCase):
             self.assertNotIn("ACTIONS_RUNTIME_TOKEN",C.clean_env("/tmp"))
     def test_sandbox_mount_and_namespace_contract(self):
         args=C.sandbox_args("/tmp/source","/tmp/home")
-        for flag in ("--unshare-all","--clearenv","--disable-userns","--cap-drop","--ro-bind"):
+        for flag in ("--unshare-all","--unshare-user","--clearenv","--disable-userns","--cap-drop","--ro-bind"):
             self.assertIn(flag,args)
         self.assertNotIn("/home/runner",args)
         self.assertNotIn("--share-net",args)
