@@ -20,8 +20,8 @@ PUBLIC="LMhdez/gaslux"
 PUBLIC_ID="1460159259"
 BRANCH="lab/free-hosted-controller-ci-v1"
 PRIVATE="LMhdez/gaslux-safety-control"
-PRIVATE_HEAD="64317f5cb2b2b8e8e3ebd3b246d2a11650ce4c7b"
-PRIVATE_TREE="8d8960e4ec278989f15e9b8330e4290d4b2b3d20"
+PRIVATE_HEAD="5d737ce4e4b02be377ed38b5bab1b3326e6fdde1"
+PRIVATE_TREE="2ebf402ea7adbe091698457b8856402db090b6af"
 WORKFLOW="LMhdez/gaslux/.github/workflows/gaslux-agent-integrator.yml@refs/heads/"+BRANCH
 TESTDIR=".github/main-bootstrap"
 MAX_BYTES=4*1024*1024
@@ -199,7 +199,7 @@ def main(mode):
         context(os.environ,private=True)
         need(root.is_dir() and not root.is_symlink() and "PRIVATE_CONTRACT_READ_TOKEN" not in os.environ)
         try:
-            report=test_source(root,400)
+            report=test_source(root,440)
             print(json.dumps({"private_offline_contracts":report,"merge_authorized":False}))
         finally:
             shutil.rmtree(root,ignore_errors=True)

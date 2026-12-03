@@ -31,9 +31,8 @@ two must be repository variables for job admission, third may be protected
 environment variable. No pins exist by default. Dispatch the existing Integrator
 path at this exact verifier ref with matching inputs only after review.
 
-The private controller tree is pinned to HEAD 64317f5cb2b2b8e8e3ebd3b246d2a11650ce4c7b
-(tree 8d8960e4ec278989f15e9b8330e4290d4b2b3d20), identical to the last #26
-pre-selfhosted source. Fetch uses read-only Git, no persisted credentials,
+The private controller tree is pinned to HEAD 5d737ce4e4b02be377ed38b5bab1b3326e6fdde1
+(tree 2ebf402ea7adbe091698457b8856402db090b6af), the revised #26 validation candidate. Fetch uses read-only Git, no persisted credentials,
 then exports bounded regular files from verified tree. Sandbox denies network,
 host workspace, tokens and source writes; only test count/pass is reported.
 Never upload raw private logs/source. The private code is still trusted reviewed
@@ -43,3 +42,6 @@ native private repository CI, private status origin or cross-repository merge
 authority. Do not change required checks or transfer privileged credentials on
 the strength of this probe; a public check cannot satisfy native private CI
 by itself. The public runner is not an independent production observer.
+
+## Revised contract validation
+The previous #1875 authorization is consumed. This revision requires fresh exact-SHA review and a new one-shot run authorization. The private suite must report at least 440 successful test executions; the isolated runner has no operational authority. The historical #1905 readback is preserved in Git history. Do not revive its GET-only workflow or the old private test pins. No paid private dispatch.
