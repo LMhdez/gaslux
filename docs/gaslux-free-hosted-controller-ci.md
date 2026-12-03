@@ -45,3 +45,21 @@ by itself. The public runner is not an independent production observer.
 
 ## Revised contract validation
 The previous #1875 authorization is consumed. This revision requires fresh exact-SHA review and a new one-shot run authorization. The private suite must report at least 440 successful test executions; the isolated runner has no operational authority. The historical #1905 readback is preserved in Git history. Do not revive its GET-only workflow or the old private test pins. No paid private dispatch.
+
+## Numeric failure diagnosis (proposed, fresh review required)
+Run #1927 fetched the exact pinned tree, then failed the private offline
+gate; private output was suppressed as designed and no artifacts were
+published. The consumed authorization cannot be reused. This revision
+does not change the pinned controller tree or the minimum 440 requirement.
+It adds a bounded fixed-schema numeric result: discovered/started count,
+failure/error/skip/expected-failure/unexpected-success counts and at most
+32 unique sorted discovery ordinals per failure category (0 means setup
+or other error outside a discovered case). No test identifiers, paths,
+messages, tracebacks, private code, environment or raw logs are emitted.
+An invalid result, timeout or abnormal sandbox exit remains a generic
+denial. A valid failing result remains a failed job; it is not acceptance.
+The numeric ordinals can be mapped to the pinned source privately by an
+authorized maintainer; the mapping must not be published. This is a new
+limited disclosure requiring independent review before another private
+dispatch. The public push tests success and failure with inert fixtures.
+The previous authorization is exhausted; no automatic retry.

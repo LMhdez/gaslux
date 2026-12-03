@@ -152,10 +152,64 @@ except OSError:
 else:
     raise RuntimeError("writable source")
 with open(os.devnull,"w") as sink, contextlib.redirect_stdout(sink), contextlib.redirect_stderr(sink):
-    result=unittest.TextTestRunner(stream=sink,verbosity=0).run(
-        unittest.defaultTestLoader.discover(".github/main-bootstrap",pattern="test_*.py"))
-print(json.dumps({"tests":result.testsRun,"passed":result.wasSuccessful()},separators=(",",":")))
+    suite=unittest.defaultTestLoader.discover(".github/main-bootstrap",pattern="test_*.py")
+    def leaves(node):
+        if isinstance(node,unittest.TestSuite):
+            for item in node:
+                yield from leaves(item)
+        else:
+            yield node
+    cases=list(leaves(suite))
+    positions={id(case):i for i,case in enumerate(cases,1)}
+    result=unittest.TextTestRunner(stream=sink,verbosity=0).run(suite)
+    def ordinal(case):
+        # 0 denotes an error outside a discovered test (e.g. class setup).
+        return positions.get(id(getattr(case,"test_case",case)),0)
+    def ordinals(cases):
+        return sorted({ordinal(case) for case in cases})[:32]
+    report={"tests":result.testsRun,"discovered":len(positions),
+            "passed":result.wasSuccessful(),"failures":len(result.failures),
+            "errors":len(result.errors),"skipped":len(result.skipped),
+            "expected_failures":len(result.expectedFailures),
+            "unexpected_successes":len(result.unexpectedSuccesses),
+            "failure_ordinals":ordinals(case for case,_ in result.failures),
+            "error_ordinals":ordinals(case for case,_ in result.errors),
+            "unexpected_success_ordinals":ordinals(result.unexpectedSuccesses)}
+print(json.dumps(report,separators=(",",":")))
 """
+
+MAX_REPORT_BYTES=4096
+MAX_TESTS=10000
+MAX_ORDINALS=32
+REPORT_COUNTS=("tests","discovered","failures","errors","skipped","expected_failures","unexpected_successes")
+REPORT_ORDINALS=(("failure_ordinals","failures"),("error_ordinals","errors"),
+                 ("unexpected_success_ordinals","unexpected_successes"))
+
+def parse_report(raw):
+    """Allow only fixed numeric metadata, never test IDs, messages or paths."""
+    need(type(raw) is bytes and 0<len(raw)<=MAX_REPORT_BYTES)
+    def pairs(items):
+        out={}
+        for key,value in items:
+            need(key not in out)
+            out[key]=value
+        return out
+    report=json.loads(raw,object_pairs_hook=pairs)
+    need(type(report) is dict and set(report)==set(REPORT_COUNTS)|{"passed"}|
+         {key for key,_ in REPORT_ORDINALS})
+    need(all(type(report[k]) is int and 0<=report[k]<=MAX_TESTS for k in REPORT_COUNTS))
+    need(1<=report["discovered"] and report["tests"]<=report["discovered"]
+         and type(report["passed"]) is bool
+         and report["passed"]==(report["failures"]==report["errors"]==report["unexpected_successes"]==0))
+    for key,count in REPORT_ORDINALS:
+        values=report[key]
+        need(type(values) is list and len(values)<=min(MAX_ORDINALS,report[count])
+             and all(type(x) is int and 0<=x<=report["discovered"] for x in values)
+             and values==sorted(set(values)) and bool(values)==bool(report[count]))
+    return report
+
+def report_passes(report,minimum):
+    return report["passed"] is True and minimum<=report["tests"]<=MAX_TESTS
 
 def test_source(source,minimum,*,synthetic=False):
     # All raw output, even on failure, stays in a temporary private file.
@@ -173,11 +227,8 @@ def test_source(source,minimum,*,synthetic=False):
                     stderr=None if synthetic else subprocess.DEVNULL,timeout=420,check=False)
             if synthetic:
                 print("GASLUX_SYNTHETIC_SANDBOX_RC",result.returncode, "output_bytes",out.stat().st_size)
-            need(result.returncode==0 and out.stat().st_size<=512)
-            report=json.loads(out.read_text())
-            need(set(report)=={"tests","passed"} and type(report["tests"]) is int
-                 and minimum<=report["tests"]<=10000 and report["passed"] is True)
-            return report
+            need(result.returncode==0 and out.stat().st_size<=MAX_REPORT_BYTES)
+            return parse_report(out.read_bytes())
     finally:
         sentinel.unlink(missing_ok=True)
 
@@ -200,7 +251,10 @@ def main(mode):
         need(root.is_dir() and not root.is_symlink() and "PRIVATE_CONTRACT_READ_TOKEN" not in os.environ)
         try:
             report=test_source(root,440)
-            print(json.dumps({"private_offline_contracts":report,"merge_authorized":False}))
+            accepted=report_passes(report,440)
+            print(json.dumps({"private_offline_contracts":report,"minimum_met":report["tests"]>=440,
+                              "accepted":accepted,"merge_authorized":False}))
+            need(accepted)
         finally:
             shutil.rmtree(root,ignore_errors=True)
         return
@@ -211,7 +265,20 @@ def main(mode):
         (source/TESTDIR/"test_inert.py").write_text(
             "import unittest\nclass Inert(unittest.TestCase):\n def test_contract(self): self.assertEqual(2+2,4)\n")
         report=test_source(source,1,synthetic=True)
-        print(json.dumps({"synthetic_only":True,"sandbox":report,"merge_authorized":False}))
+        need(report_passes(report,1))
+        print(json.dumps({"synthetic_only":True,"sandbox":{"tests":report["tests"],"passed":True},
+                          "merge_authorized":False}))
+        # Exercise the numeric failure channel in the real sandbox using
+        # only public inert tests. Never return their names or messages.
+        (source/TESTDIR/"test_inert.py").write_text(
+            "import unittest\nclass Inert(unittest.TestCase):\n"
+            " def test_a(self): self.fail('inert marker')\n"
+            " def test_b(self): raise ValueError('inert marker')\n")
+        failed=test_source(source,2,synthetic=True)
+        need(failed["tests"]==2 and failed["failures"]==1 and failed["errors"]==1
+             and failed["failure_ordinals"]==[1] and failed["error_ordinals"]==[2]
+             and not report_passes(failed,2))
+        print("GASLUX_SYNTHETIC_NUMERIC_DIAGNOSTIC_PASS")
 
 if __name__=="__main__":
     try:

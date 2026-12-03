@@ -1,4 +1,5 @@
 import io
+import json
 import os
 from pathlib import Path
 import sys
@@ -67,3 +68,36 @@ class FreeHostedContracts(unittest.TestCase):
         with patch.object(C,"run_git") as git:
             with self.assertRaises(ValueError): C.fetch(Path("/tmp"),"invalid token")
             git.assert_not_called()
+
+    def numeric_report(self):
+        return {"tests":440,"discovered":440,"passed":True,"failures":0,"errors":0,
+                "skipped":0,"expected_failures":0,"unexpected_successes":0,
+                "failure_ordinals":[],"error_ordinals":[],"unexpected_success_ordinals":[]}
+
+    def parse(self,row):
+        return C.parse_report(json.dumps(row).encode())
+
+    def test_numeric_report_pass_requires_minimum(self):
+        row=self.numeric_report()
+        self.assertTrue(C.report_passes(self.parse(row),440))
+        self.assertFalse(C.report_passes(self.parse({**row,"tests":439}),440))
+
+    def test_numeric_report_failure_retains_bounded_ordinals(self):
+        row={**self.numeric_report(),"passed":False,"failures":1,"errors":2,
+             "failure_ordinals":[5],"error_ordinals":[0,8]}
+        self.assertEqual(self.parse(row),row)
+        self.assertFalse(C.report_passes(self.parse(row),440))
+
+    def test_numeric_report_rejects_non_numeric_or_unbounded_data(self):
+        base=self.numeric_report()
+        for delta in ({"message":"private"}, {"tests":True}, {"discovered":10001},
+                      {"tests":441}, {"passed":False}, {"error_ordinals":[1]},
+                      {"passed":False,"errors":1,"error_ordinals":["private"]},
+                      {"passed":False,"errors":1,"error_ordinals":[441]},
+                      {"passed":False,"errors":2,"error_ordinals":[1,1]},
+                      {"passed":False,"errors":1,"error_ordinals":[]},
+                      {"passed":False,"errors":33,"error_ordinals":list(range(33))}):
+            with self.subTest(delta=delta):
+                with self.assertRaises(ValueError): self.parse({**base,**delta})
+        with self.assertRaises(ValueError): C.parse_report(b"x"*4097)
+        with self.assertRaises(ValueError): C.parse_report(b'{"tests":1,"tests":2}')
