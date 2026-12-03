@@ -1,102 +1,30 @@
 name: GASLUX-INTEGRATOR - scheduled exact-HEAD dev merge
-run-name: GASLUX-INTEGRATOR/free-hosted-contract-probe
+run-name: GASLUX-INTEGRATOR/public-lab-admission-readonly
 on:
   push:
     branches: [lab/free-hosted-controller-ci-v1]
-  workflow_dispatch:
-    inputs:
-      expected_verifier:
-        description: Independently reviewed public verifier SHA
-        type: string
-        required: true
-      expected_run:
-        description: Exact newly authorized run number
-        type: string
-        required: true
-      expected_private_head:
-        description: Independently reviewed private controller HEAD
-        type: string
-        required: true
 permissions: {}
 concurrency:
-  group: gaslux-free-hosted-controller-contracts
+  group: gaslux-public-lab-admission-readonly
   cancel-in-progress: false
 jobs:
-  public_contracts:
+  public_lab_admission:
     if: github.repository == 'LMhdez/gaslux' && github.ref == 'refs/heads/lab/free-hosted-controller-ci-v1' && github.run_attempt == 1
     runs-on: ubuntu-24.04
-    timeout-minutes: 8
+    timeout-minutes: 5
     permissions:
       contents: read
+      pull-requests: read
+      checks: read
+      statuses: read
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
-      - name: Public offline contract tests
-        run: python3 -B -m unittest discover -s auto_tests/tests -p test_gaslux_free_hosted_contracts.py -v
-      - name: Install existing Ubuntu sandbox dependency
-        shell: bash
-        run: |
-          set -euo pipefail
-          if [ ! -x /usr/bin/bwrap ] || [ ! -f /usr/share/apparmor/extra-profiles/bwrap-userns-restrict ]; then
-            sudo timeout 180 apt-get update
-            sudo timeout 180 apt-get install -y --no-install-recommends bubblewrap apparmor-profiles
-          fi
-          profile=/usr/share/apparmor/extra-profiles/bwrap-userns-restrict
-          if [ "$(cat /sys/module/apparmor/parameters/enabled)" = Y ]; then
-            test -f "$profile"
-            dpkg-query -S "$profile" | grep -q '^apparmor-profiles:'
-            loaded=$(sudo cat /sys/kernel/security/apparmor/profiles)
-            if ! printf '%s\n' "$loaded" | grep -Eq '^(bwrap-userns-restrict|bwrap|/usr/bin/bwrap) \('; then
-              sudo apparmor_parser -a "$profile"
-            fi
-          fi
-      - name: Real isolated execution of inert public fixture
-        run: python3 -I auto_tests/tools/gaslux_free_hosted_contracts.py synthetic
-  private_controller_contracts:
-    needs: public_contracts
-    if: github.repository == 'LMhdez/gaslux' && github.ref == 'refs/heads/lab/free-hosted-controller-ci-v1' && github.event_name == 'workflow_dispatch' && github.run_attempt == 1 && inputs.expected_verifier == github.sha && inputs.expected_run == format('{0}', github.run_number) && inputs.expected_private_head == '64317f5cb2b2b8e8e3ebd3b246d2a11650ce4c7b' && vars.GASLUX_FREE_HOSTED_PRIVATE_REVIEWED_SHA == github.sha && vars.GASLUX_FREE_HOSTED_PRIVATE_REVIEWED_RUN == format('{0}', github.run_number)
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    environment: gaslux-private-contract-readonly
-    permissions:
-      contents: read
-    env:
-      EXPECTED_VERIFIER: ${{ inputs.expected_verifier }}
-      EXPECTED_RUN: ${{ inputs.expected_run }}
-      EXPECTED_PRIVATE_HEAD: ${{ inputs.expected_private_head }}
-      REVIEWED_VERIFIER: ${{ vars.GASLUX_FREE_HOSTED_PRIVATE_REVIEWED_SHA }}
-      REVIEWED_RUN: ${{ vars.GASLUX_FREE_HOSTED_PRIVATE_REVIEWED_RUN }}
-      REVIEWED_PRIVATE_HEAD: ${{ vars.GASLUX_FREE_HOSTED_PRIVATE_CONTROLLER_SHA }}
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        with:
-          ref: ${{ github.sha }}
-          persist-credentials: false
-      - name: Install existing Ubuntu sandbox dependency
-        shell: bash
-        run: |
-          set -euo pipefail
-          if [ ! -x /usr/bin/bwrap ] || [ ! -f /usr/share/apparmor/extra-profiles/bwrap-userns-restrict ]; then
-            sudo timeout 180 apt-get update
-            sudo timeout 180 apt-get install -y --no-install-recommends bubblewrap apparmor-profiles
-          fi
-          profile=/usr/share/apparmor/extra-profiles/bwrap-userns-restrict
-          if [ "$(cat /sys/module/apparmor/parameters/enabled)" = Y ]; then
-            test -f "$profile"
-            dpkg-query -S "$profile" | grep -q '^apparmor-profiles:'
-            loaded=$(sudo cat /sys/kernel/security/apparmor/profiles)
-            if ! printf '%s\n' "$loaded" | grep -Eq '^(bwrap-userns-restrict|bwrap|/usr/bin/bwrap) \('; then
-              sudo apparmor_parser -a "$profile"
-            fi
-          fi
-      - name: Fetch exact private tree using dedicated read-only access
+      - name: Public laboratory admission contracts
+        run: python3 -B -m unittest discover -s auto_tests/tests -p test_gaslux_public_lab_admission.py -v
+      - name: Read exact candidate, rules and native CI without mutation
         env:
-          PRIVATE_CONTRACT_READ_TOKEN: ${{ secrets.GASLUX_PRIVATE_CONTRACT_READ_TOKEN }}
-        run: python3 -I auto_tests/tools/gaslux_free_hosted_contracts.py fetch
-      - name: Run private offline contracts without credentials or network
-        run: python3 -I auto_tests/tools/gaslux_free_hosted_contracts.py private-tests
-      - name: Remove private source
-        if: always()
-        run: rm -rf -- "${RUNNER_TEMP}/gaslux-private-controller-source"
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I auto_tests/tools/gaslux_public_lab_admission.py
