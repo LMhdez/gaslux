@@ -1,6 +1,7 @@
 import copy
 import sys
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 import gaslux_public_lab_admission as a
@@ -67,3 +68,8 @@ class PolicyTests(unittest.TestCase):
             self.assertFalse(a.segregated(dev,main,altered))
         conf["conditions"]["ref_name"]["exclude"].pop()
         self.assertFalse(a.segregated(dev,main,conf))
+
+    def test_root_api_path(self):
+        with patch.object(a.subprocess, "check_output", return_value=b'{"id":1460159259}') as cli:
+            self.assertEqual(a.get(""), {"id":1460159259})
+            self.assertEqual(cli.call_args.args[0], ["gh", "api", "--method", "GET", "repos/LMhdez/gaslux"])

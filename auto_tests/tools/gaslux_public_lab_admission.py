@@ -24,7 +24,7 @@ DEV_CHECKS = {"gaslux-dev/safety-v1": 5936904,
               "gaslux-dev/owner-v1": 5936940}
 
 def get(path):
-    if not path.startswith("/") or path.startswith("//"):
+    if path and (not path.startswith("/") or path.startswith("//")):
         raise ValueError("Invalid API path")
     return json.loads(subprocess.check_output(
         ["gh", "api", "--method", "GET", "repos/" + REPO + path],
@@ -118,7 +118,7 @@ def native_ci(rows):
         and x.get("app", {}).get("id") == 15368 for x in rows)
 
 def audit(api=get):
-    repo = api("/")
+    repo = api("")
     if repo.get("id") != RID or repo.get("private") is not False:
         raise ValueError("Wrong public repository")
     def refs():
