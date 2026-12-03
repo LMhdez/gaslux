@@ -157,7 +157,7 @@ with open(os.devnull,"w") as sink, contextlib.redirect_stdout(sink), contextlib.
 print(json.dumps({"tests":result.testsRun,"passed":result.wasSuccessful()},separators=(",",":")))
 """
 
-def test_source(source,minimum):
+def test_source(source,minimum,*,synthetic=False):
     # All raw output, even on failure, stays in a temporary private file.
     # No public artifacts, command annotations, exception strings or path dumps.
     sentinel=Path("/tmp/gaslux-public-host-sentinel")
@@ -170,7 +170,9 @@ def test_source(source,minimum):
             with out.open("xb") as stream:
                 result=subprocess.run(sandbox_args(source,root)+["/usr/bin/python3","-B","-c",WRAPPER],
                     env=clean_env(root),stdin=subprocess.DEVNULL,stdout=stream,
-                    stderr=subprocess.DEVNULL,timeout=420,check=False)
+                    stderr=None if synthetic else subprocess.DEVNULL,timeout=420,check=False)
+            if synthetic:
+                print("GASLUX_SYNTHETIC_SANDBOX_RC",result.returncode, "output_bytes",out.stat().st_size)
             need(result.returncode==0 and out.stat().st_size<=512)
             report=json.loads(out.read_text())
             need(set(report)=={"tests","passed"} and type(report["tests"]) is int
@@ -208,14 +210,18 @@ def main(mode):
         (source/TESTDIR).mkdir(parents=True)
         (source/TESTDIR/"test_inert.py").write_text(
             "import unittest\nclass Inert(unittest.TestCase):\n def test_contract(self): self.assertEqual(2+2,4)\n")
-        report=test_source(source,1)
+        report=test_source(source,1,synthetic=True)
         print(json.dumps({"synthetic_only":True,"sandbox":report,"merge_authorized":False}))
 
 if __name__=="__main__":
     try:
         need(len(sys.argv)==2 and sys.argv[1] in ("fetch","private-tests","synthetic"))
         main(sys.argv[1])
-    except BaseException:
+    except BaseException as exc:
+        if sys.argv[1:]==["synthetic"]:
+            print("GASLUX_SYNTHETIC_FAILURE",type(exc).__name__)
+            for k in ("GITHUB_ACTIONS","RUNNER_ENVIRONMENT","GITHUB_REPOSITORY","GITHUB_REPOSITORY_ID","GITHUB_REF","GITHUB_WORKFLOW_REF","GITHUB_RUN_ATTEMPT","GITHUB_SHA","RUNNER_OS","RUNNER_ARCH","GITHUB_EVENT_NAME"):
+                print(k,os.environ.get(k,""))
         # Never publish an exception with private paths, source, URL or token.
         print("GASLUX_PRIVATE_CONTRACT_EXECUTION_DENIED",file=sys.stderr)
         raise SystemExit(1) from None
