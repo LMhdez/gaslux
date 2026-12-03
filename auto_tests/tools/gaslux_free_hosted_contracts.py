@@ -20,8 +20,8 @@ PUBLIC="LMhdez/gaslux"
 PUBLIC_ID="1460159259"
 BRANCH="lab/free-hosted-controller-ci-v1"
 PRIVATE="LMhdez/gaslux-safety-control"
-PRIVATE_HEAD="5d737ce4e4b02be377ed38b5bab1b3326e6fdde1"
-PRIVATE_TREE="2ebf402ea7adbe091698457b8856402db090b6af"
+PRIVATE_HEAD="6310fbde60097be573664d18a2db8c07370582e5"
+PRIVATE_TREE="3204668bcb7358193bceb4450fa8da9f7458f01f"
 WORKFLOW="LMhdez/gaslux/.github/workflows/gaslux-agent-integrator.yml@refs/heads/"+BRANCH
 TESTDIR=".github/main-bootstrap"
 MAX_BYTES=4*1024*1024
@@ -209,7 +209,11 @@ def parse_report(raw):
     return report
 
 def report_passes(report,minimum):
-    return report["passed"] is True and minimum<=report["tests"]<=MAX_TESTS
+    # All discovered tests must complete successfully. Skips and expected
+    # failures cannot certify mandatory regressions or count toward minimum.
+    return (report["passed"] is True
+            and minimum<=report["tests"]==report["discovered"]<=MAX_TESTS
+            and report["skipped"]==report["expected_failures"]==0)
 
 def test_source(source,minimum,*,synthetic=False):
     # All raw output, even on failure, stays in a temporary private file.
@@ -252,7 +256,8 @@ def main(mode):
         try:
             report=test_source(root,440)
             accepted=report_passes(report,440)
-            print(json.dumps({"private_offline_contracts":report,"minimum_met":report["tests"]>=440,
+            print(json.dumps({"private_offline_contracts":report,"minimum_met":(report["passed"] is True
+                                             and report["tests"]-report["skipped"]-report["expected_failures"]>=440),
                               "accepted":accepted,"merge_authorized":False}))
             need(accepted)
         finally:

@@ -31,8 +31,8 @@ two must be repository variables for job admission, third may be protected
 environment variable. No pins exist by default. Dispatch the existing Integrator
 path at this exact verifier ref with matching inputs only after review.
 
-The private controller tree is pinned to HEAD 5d737ce4e4b02be377ed38b5bab1b3326e6fdde1
-(tree 2ebf402ea7adbe091698457b8856402db090b6af), the revised #26 validation candidate. Fetch uses read-only Git, no persisted credentials,
+The private controller tree is pinned to HEAD 6310fbde60097be573664d18a2db8c07370582e5
+(tree 3204668bcb7358193bceb4450fa8da9f7458f01f), the revised #26 validation candidate. Fetch uses read-only Git, no persisted credentials,
 then exports bounded regular files from verified tree. Sandbox denies network,
 host workspace, tokens and source writes; only test count/pass is reported.
 Never upload raw private logs/source. The private code is still trusted reviewed
@@ -63,3 +63,14 @@ authorized maintainer; the mapping must not be published. This is a new
 limited disclosure requiring independent review before another private
 dispatch. The public push tests success and failure with inert fixtures.
 The previous authorization is exhausted; no automatic retry.
+
+## Post-diagnostic revision
+After #1961 (440 discovered/executed, 2 failures and 1 error, no skips
+or artifacts), the previous one-shot authorization is consumed. The
+private tree pins now point to the targeted policy-binding correction
+and regression tests. Final acceptance requires all discovered tests
+actually executed, no failures/errors/unexpected successes, no skipped
+or expected failures, and at least 440 successes. Numeric diagnostic
+limits and private source/network/credential isolation remain unchanged.
+A fresh exact-tree Safety review and new dispatch authorization are
+required. Do not retry #1961.

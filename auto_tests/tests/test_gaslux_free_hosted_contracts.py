@@ -101,3 +101,12 @@ class FreeHostedContracts(unittest.TestCase):
                 with self.assertRaises(ValueError): self.parse({**base,**delta})
         with self.assertRaises(ValueError): C.parse_report(b"x"*4097)
         with self.assertRaises(ValueError): C.parse_report(b'{"tests":1,"tests":2}')
+
+    def test_numeric_report_full_execution_required(self):
+        base=self.numeric_report()
+        for delta in ({"discovered":441}, {"skipped":1}, {"expected_failures":1},
+                      {"tests":441,"discovered":441,"skipped":1},
+                      {"tests":441,"discovered":441,"expected_failures":1}):
+            with self.subTest(delta=delta):
+                self.assertFalse(C.report_passes(self.parse({**base,**delta}),440))
+        self.assertTrue(C.report_passes(self.parse({**base,"tests":441,"discovered":441}),440))
