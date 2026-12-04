@@ -110,3 +110,10 @@ class FreeHostedContracts(unittest.TestCase):
             with self.subTest(delta=delta):
                 self.assertFalse(C.report_passes(self.parse({**base,**delta}),440))
         self.assertTrue(C.report_passes(self.parse({**base,"tests":441,"discovered":441}),440))
+
+    def test_exact_affected_suite_acceptance_is_not_full_baseline(self):
+        row={**self.numeric_report(),"tests":C.AFFECTED_COUNT,"discovered":C.AFFECTED_COUNT}
+        self.assertTrue(C.affected_report_passes(self.parse(row)))
+        for delta in ({"tests":136,"discovered":136},{"tests":138,"discovered":138},
+                      {"skipped":1},{"expected_failures":1},{"discovered":138}):
+            self.assertFalse(C.affected_report_passes(self.parse({**row,**delta})))

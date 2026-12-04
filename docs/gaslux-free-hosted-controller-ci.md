@@ -74,3 +74,6 @@ or expected failures, and at least 440 successes. Numeric diagnostic
 limits and private source/network/credential isolation remain unchanged.
 A fresh exact-tree Safety review and new dispatch authorization are
 required. Do not retry #1961.
+
+## Public authority affected-contract revision
+The prior #1972 full baseline (441/441) is accepted for its previous exact tree. This revision separately validates only the affected suite on the new pinned tree, with exactly 137 discovered and successful cases, no skip, expected failure, failure, error, unexpected success or artifact. It does not claim another full-suite certification. Public inert sandbox remains unchanged. Fresh independent review and single read-only authorization required; no dispatch or operational authority granted.

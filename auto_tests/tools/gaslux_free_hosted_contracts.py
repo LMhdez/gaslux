@@ -20,8 +20,8 @@ PUBLIC="LMhdez/gaslux"
 PUBLIC_ID="1460159259"
 BRANCH="lab/free-hosted-controller-ci-v1"
 PRIVATE="LMhdez/gaslux-safety-control"
-PRIVATE_HEAD="6310fbde60097be573664d18a2db8c07370582e5"
-PRIVATE_TREE="3204668bcb7358193bceb4450fa8da9f7458f01f"
+PRIVATE_HEAD="0c855ef00f589c259a740b57409f1a923a9ca975"
+PRIVATE_TREE="97ac8de417053dcc9a2de842e23974d1701d8a21"
 WORKFLOW="LMhdez/gaslux/.github/workflows/gaslux-agent-integrator.yml@refs/heads/"+BRANCH
 TESTDIR=".github/main-bootstrap"
 MAX_BYTES=4*1024*1024
@@ -152,7 +152,13 @@ except OSError:
 else:
     raise RuntimeError("writable source")
 with open(os.devnull,"w") as sink, contextlib.redirect_stdout(sink), contextlib.redirect_stderr(sink):
-    suite=unittest.defaultTestLoader.discover(".github/main-bootstrap",pattern="test_*.py")
+    if sys.argv[1]=="affected":
+        sys.path.insert(0,".github/main-bootstrap")
+        import public_authority_affected_suite as affected
+        suite=affected.suite()
+    else:
+        assert sys.argv[1]=="synthetic"
+        suite=unittest.defaultTestLoader.discover(".github/main-bootstrap",pattern="test_*.py")
     def leaves(node):
         if isinstance(node,unittest.TestSuite):
             for item in node:
@@ -215,6 +221,11 @@ def report_passes(report,minimum):
             and minimum<=report["tests"]==report["discovered"]<=MAX_TESTS
             and report["skipped"]==report["expected_failures"]==0)
 
+AFFECTED_COUNT=137
+
+def affected_report_passes(report):
+    return report_passes(report,AFFECTED_COUNT) and report["tests"]==AFFECTED_COUNT
+
 def test_source(source,minimum,*,synthetic=False):
     # All raw output, even on failure, stays in a temporary private file.
     # No public artifacts, command annotations, exception strings or path dumps.
@@ -226,7 +237,8 @@ def test_source(source,minimum,*,synthetic=False):
             root=Path(raw)
             out=root/"result"
             with out.open("xb") as stream:
-                result=subprocess.run(sandbox_args(source,root)+["/usr/bin/python3","-B","-c",WRAPPER],
+                result=subprocess.run(sandbox_args(source,root)+["/usr/bin/python3","-B","-c",WRAPPER,
+                     "synthetic" if synthetic else "affected"],
                     env=clean_env(root),stdin=subprocess.DEVNULL,stdout=stream,
                     stderr=None if synthetic else subprocess.DEVNULL,timeout=420,check=False)
             if synthetic:
@@ -254,10 +266,9 @@ def main(mode):
         context(os.environ,private=True)
         need(root.is_dir() and not root.is_symlink() and "PRIVATE_CONTRACT_READ_TOKEN" not in os.environ)
         try:
-            report=test_source(root,440)
-            accepted=report_passes(report,440)
-            print(json.dumps({"private_offline_contracts":report,"minimum_met":(report["passed"] is True
-                                             and report["tests"]-report["skipped"]-report["expected_failures"]>=440),
+            report=test_source(root,AFFECTED_COUNT)
+            accepted=affected_report_passes(report)
+            print(json.dumps({"private_affected_contracts":report,"expected_count":AFFECTED_COUNT,
                               "accepted":accepted,"merge_authorized":False}))
             need(accepted)
         finally:

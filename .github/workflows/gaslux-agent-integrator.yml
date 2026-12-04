@@ -56,7 +56,7 @@ jobs:
         run: python3 -I auto_tests/tools/gaslux_free_hosted_contracts.py synthetic
   private_controller_contracts:
     needs: public_contracts
-    if: github.repository == 'LMhdez/gaslux' && github.ref == 'refs/heads/lab/free-hosted-controller-ci-v1' && github.event_name == 'workflow_dispatch' && github.run_attempt == 1 && inputs.expected_verifier == github.sha && inputs.expected_run == format('{0}', github.run_number) && inputs.expected_private_head == '6310fbde60097be573664d18a2db8c07370582e5' && vars.GASLUX_FREE_HOSTED_PRIVATE_REVIEWED_SHA == github.sha && vars.GASLUX_FREE_HOSTED_PRIVATE_REVIEWED_RUN == format('{0}', github.run_number)
+    if: github.repository == 'LMhdez/gaslux' && github.ref == 'refs/heads/lab/free-hosted-controller-ci-v1' && github.event_name == 'workflow_dispatch' && github.run_attempt == 1 && inputs.expected_verifier == github.sha && inputs.expected_run == format('{0}', github.run_number) && inputs.expected_private_head == '0c855ef00f589c259a740b57409f1a923a9ca975' && vars.GASLUX_FREE_HOSTED_PRIVATE_REVIEWED_SHA == github.sha && vars.GASLUX_FREE_HOSTED_PRIVATE_REVIEWED_RUN == format('{0}', github.run_number)
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     environment: gaslux-private-contract-readonly
