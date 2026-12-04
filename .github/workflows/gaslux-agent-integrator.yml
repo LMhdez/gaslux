@@ -2,6 +2,8 @@
 name: GASLUX-INTEGRATOR - scheduled exact-HEAD dev merge
 run-name: GASLUX-INTEGRATOR/public-authority
 on:
+  push:
+    branches: [authority/public-controller-v1]
   workflow_dispatch:
     inputs:
       expected_public:
@@ -21,7 +23,21 @@ concurrency:
   group: gaslux-sole-hosted-authority
   cancel-in-progress: false
 jobs:
+  public_contracts:
+    if: github.repository == 'LMhdez/gaslux' && github.ref == 'refs/heads/authority/public-controller-v1' && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Public authority bootstrap contracts (no credentials)
+        run: python3 -B -m unittest discover -s auto_tests/tests -p test_gaslux_public_authority.py -v
   public_hosted_authority:
+    needs: public_contracts
     # Intentional source gate; cannot be enabled by any input or secret.
     if: ${{ false }}
     runs-on: ubuntu-24.04
