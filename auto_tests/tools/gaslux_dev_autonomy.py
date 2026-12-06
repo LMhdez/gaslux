@@ -1,0 +1,307 @@
+#!/usr/bin/env python3
+"""Replay reviewed historical non-writer changes and integrate into dev after CI."""
+
+import argparse
+import json
+import os
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from gaslux_agent_integrate import REPO, SHA, api  # noqa: E402
+
+HISTORICAL_BASE = "d89f1547c50787e4640164e34bfd1863134e2908"
+TASKS = (
+    ("q4os-rootfs", 444, "5a182fe8c34abd139847ba36b4f357db1b7cb2de"),
+    ("cachyos-preflight", 440, "938189d09db5ffd6443f1e6d90e6e1fc75f74b5a"),
+)
+WORKFLOWS = {
+    "windows-guest-recovery-evidence.yml": {"evidence-python", "evidence-powershell"},
+    "cachyos-windows-recovery-evidence.yml": {
+        "Windows recovery evidence rules (fixtures only)",
+    },
+    "gaslux-dev-autonomy-ci.yml": {"gaslux-dev-offline"},
+    "core-source-provenance-offline.yml": {"windows-wpf-build"},
+}
+CHECKS = set.union(*WORKFLOWS.values())
+PREFIX = "bot/gaslux-reuse-"
+
+
+def tree(commit):
+    if not SHA.fullmatch(commit):
+        raise ValueError("Invalid tree ref")
+    result = api("GET", f"/git/trees/{commit}?recursive=1")
+    if result["truncated"]:
+        raise RuntimeError("Incomplete tree")
+    return {
+        item["path"]: (item["mode"], item["type"], item["sha"])
+        for item in result["tree"]
+        if item["type"] != "tree"
+    }
+
+
+def delta(before, after):
+    return {
+        path: after.get(path)
+        for path in before.keys() | after.keys()
+        if before.get(path) != after.get(path)
+    }
+
+
+def recipe(task, original):
+    changes = delta(original, tree(task[2]))
+    if not changes or any(
+        item is None
+        or item[:2] != ("100644", "blob")
+        or not path.startswith(("assets/live/", "auto_tests/tests/"))
+        for path, item in changes.items()
+    ):
+        raise RuntimeError(f"Unexpected historical scope for #{task[1]}")
+    return changes
+
+
+def state(changes, original, live):
+    if all(live.get(path) == blob for path, blob in changes.items()):
+        return "present"
+    if all(live.get(path) == original.get(path) for path in changes):
+        return "ready"
+    return "diverged"
+
+
+def candidate_branch(task, base):
+    return f"{PREFIX}{task[0]}-{base}"
+
+
+def pull_requests(base=None):
+    query = "/pulls?state=open&per_page=100"
+    if base:
+        query += f"&base={base}"
+    for page in range(1, 21):
+        rows = api("GET", f"{query}&page={page}")
+        yield from rows
+        if len(rows) < 100:
+            return
+    raise RuntimeError("Cannot establish complete PR inventory")
+
+
+def same_repo(pr):
+    return (pr["head"].get("repo") or {}).get("full_name") == REPO
+
+
+def policy_ready():
+    rules = api("GET", "/rules/branches/dev")
+    review = [r["parameters"] for r in rules if r["type"] == "pull_request"]
+    checks = [r["parameters"] for r in rules if r["type"] == "required_status_checks"]
+    if len(review) != 1 or len(checks) != 1:
+        return False
+    review, checks = review[0], checks[0]
+    return (
+        {"deletion", "non_fast_forward"} <= {r["type"] for r in rules}
+        and review["required_approving_review_count"] == 0
+        and not review["require_last_push_approval"]
+        and not review["require_code_owner_review"]
+        and not review["required_reviewers"]
+        and "merge" in review["allowed_merge_methods"]
+        and checks["strict_required_status_checks_policy"]
+        and not checks["do_not_enforce_on_create"]
+        and {(row["context"], row["integration_id"]) for row in checks["required_status_checks"]}
+        == {(name, 15368) for name in CHECKS}
+    )
+
+
+def current_base():
+    return api("GET", "/git/ref/heads/dev")["object"]["sha"]
+
+
+def report(**info):
+    print(json.dumps(info, sort_keys=True))
+
+
+def publish(task, base, changes):
+    branch = candidate_branch(task, base)
+    # Reuse an orphan ref if publishing the PR previously failed after creating it.
+    refs = api("GET", f"/git/matching-refs/heads/{branch}")
+    head = next((r["object"]["sha"] for r in refs if r["ref"] == f"refs/heads/{branch}"), None)
+    if head is not None:
+        if not exact_candidate(head, base, changes):
+            raise RuntimeError("Existing ref does not contain the exact reviewed recipe")
+    else:
+        candidate_tree = api(
+            "POST",
+            "/git/trees",
+            {
+                "base_tree": api("GET", f"/git/commits/{base}")["tree"]["sha"],
+                "tree": [
+                    {"path": path, "mode": blob[0], "type": blob[1], "sha": blob[2]}
+                    for path, blob in sorted(changes.items())
+                ],
+            },
+        )["sha"]
+        head = api(
+            "POST", "/git/commits",
+            {"message": f"Reuse reviewed Gaslux change from #{task[1]}", "tree": candidate_tree,
+             "parents": [base]},
+        )["sha"]
+        if current_base() != base:
+            return
+        api("POST", "/git/refs", {"ref": f"refs/heads/{branch}", "sha": head})
+
+    if current_base() != base:
+        return
+    previous = api("GET", f"/pulls?state=all&head=LMhdez:{branch}&base=dev&per_page=1")
+    if previous:
+        report(status="existing_pr", pr=previous[0]["number"], head=head)
+        return
+    pr = api("POST", "/pulls", {
+        "head": branch, "base": "dev", "draft": False,
+        "title": f"dev: reuse {task[0]} from #{task[1]}",
+        "body": (
+            f"Factory replay of the exact reviewed delta in #{task[1]} at `{task[2]}` "
+            f"onto `dev@{base}`. All affected paths still match the historical preimage. "
+            "Experimental offline validation only. The existing stable catalog and installer "
+            "authorization are outside the scope of this PR."
+        ),
+    })
+    report(status="published", pr=pr["number"], head=head, base=base, source=task[2])
+
+
+def exact_candidate(head, base, changes):
+    if not SHA.fullmatch(head) or not SHA.fullmatch(base):
+        return False
+    commit = api("GET", f"/git/commits/{head}")
+    return (
+        [p["sha"] for p in commit["parents"]] == [base]
+        and delta(tree(base), tree(head)) == changes
+    )
+
+
+def ci_state(pr):
+    head = pr["head"]["sha"]
+    branch = pr["head"]["ref"]
+    for workflow, required in WORKFLOWS.items():
+        runs = api("GET", f"/actions/workflows/{workflow}/runs"
+                   f"?head_sha={head}&branch={branch}&event=pull_request&per_page=30")
+        exact = [
+            run for run in runs["workflow_runs"]
+            if run["head_sha"] == head and run["head_branch"] == branch
+            and any(
+                p["number"] == pr["number"] and p["base"]["ref"] == "dev"
+                and p["base"]["sha"] == pr["base"]["sha"]
+                for p in run["pull_requests"]
+            )
+        ]
+        if not exact:
+            return "waiting"
+        run = max(exact, key=lambda row: row["id"])
+        if run["status"] != "completed":
+            return "waiting"
+        if run["conclusion"] != "success":
+            return "failed"
+        jobs = api("GET", f"/actions/runs/{run['id']}/attempts/{run['run_attempt']}/jobs?per_page=100")
+        if jobs["total_count"] > len(jobs["jobs"]):
+            raise RuntimeError("Incomplete CI jobs")
+        for name in required:
+            verdicts = [job["conclusion"] for job in jobs["jobs"] if job["name"] == name]
+            if verdicts != ["success"]:
+                return "failed"
+    return "passed"
+
+
+def integrate(pr, base):
+    verdict = ci_state(pr)
+    if verdict != "passed":
+        report(status=verdict, pr=pr["number"], head=pr["head"]["sha"])
+        return False
+
+    head = pr["head"]["sha"]
+    pr = api("GET", f"/pulls/{pr['number']}")
+    if pr["head"]["sha"] != head:
+        return False
+    if not same_repo(pr) or pr["state"] != "open" or pr["draft"] or pr["base"]["ref"] != "dev":
+        return False
+    if pr["base"]["sha"] != base or current_base() != base:
+        return False
+    if pr["mergeable_state"] != "clean" or ci_state(pr) != "passed":
+        return False
+    if not policy_ready():
+        return False
+    result = api("PUT", f"/pulls/{pr['number']}/merge", {"sha": head, "merge_method": "merge"})
+    if not result["merged"]:
+        raise RuntimeError(f"GitHub rejected merge of #{pr['number']}")
+    report(status="merged", pr=pr["number"], head=head, base=base, merge=result["sha"])
+    return True
+
+
+def close_superseded(prs, task, changes):
+    """Only close exact replays whose entire diff is already in dev."""
+    prefix = f"{PREFIX}{task[0]}-"
+    for pr in prs:
+        branch = pr["head"]["ref"]
+        if not branch.startswith(prefix):
+            continue
+        base = branch.removeprefix(prefix)
+        head = pr["head"]["sha"]
+        if not SHA.fullmatch(base) or not exact_candidate(head, base, changes):
+            continue
+        current = api("GET", f"/pulls/{pr['number']}")
+        live = tree(current_base())
+        if (
+            current["state"] == "open" and same_repo(current)
+            and current["base"]["ref"] == "dev"
+            and current["head"]["sha"] == head
+            and not current["review_comments"]
+            and not current["comments"]
+            and not api("GET", f"/pulls/{pr['number']}/reviews?per_page=1")
+            and all(live.get(path) == blob for path, blob in changes.items())
+        ):
+            api("PATCH", f"/pulls/{pr['number']}", {"state": "closed"})
+            report(status="redundant_replay_closed", pr=pr["number"], head=head)
+
+
+def tick(role):
+    base = current_base()
+    original, live = tree(HISTORICAL_BASE), tree(base)
+    if role == "lifecycle":
+        for task in TASKS:
+            report(task=task[0], base=base, source=task[2],
+                   state=state(recipe(task, original), original, live))
+        return
+    if not policy_ready():
+        raise RuntimeError("dev does not have the authorized technical-check-only ruleset")
+    prs = [pr for pr in pull_requests("dev") if same_repo(pr)]
+    for task in TASKS:
+        changes = recipe(task, original)
+        status = state(changes, original, live)
+        if status != "ready":
+            if status == "present" and role == "integrator":
+                close_superseded(prs, task, changes)
+            report(task=task[0], status=status, base=base, source=task[2])
+            continue
+        branch = candidate_branch(task, base)
+        current = next((pr for pr in prs if pr["head"]["ref"] == branch), None)
+        if current:
+            if role == "integrator" and exact_candidate(current["head"]["sha"], base, changes):
+                if integrate(current, base):
+                    return
+            continue
+        if role == "factory":
+            publish(task, base, changes)
+        return
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("role", choices=("lifecycle", "factory", "integrator"))
+    role = parser.parse_args().role
+    if (
+        os.environ.get("GITHUB_REPOSITORY") != REPO
+        or os.environ.get("GITHUB_REF") != "refs/heads/main"
+        or os.environ.get("GASLUX_DEV_AUTONOMY_ENABLED") != "true"
+        or os.environ.get("GASLUX_PRODUCTION_MERGE_ENABLED") != "false"
+    ):
+        parser.error("Experimental autonomy requires trusted main and a disabled production merge flag")
+    tick(role)
+
+
+if __name__ == "__main__":
+    main()
