@@ -4,6 +4,16 @@ run-name: "GASLUX-CLOCK/${{ github.event_name == 'schedule' && 'auto' || (inputs
 on:
   schedule:
     - cron: '3,18,33,48 * * * *' # staggered 15-minute registration refresh; dedupe and no-model idle gate
+  workflow_run:
+    workflows:
+      - Gaslux experimental dev contracts
+      - Core Gaslux source provenance (offline)
+      - Windows 10/11 VM recovery evidence tests
+      - CachyOS Windows recovery evidence (read-only contract)
+      - Multidistro legacy backend contract tests
+      - Zorin 18.1 official ISO legacy prewrite proof (read-only)
+    types: [completed]
+    branches: ['bot/gaslux-reuse-**']
   workflow_dispatch:
     inputs:
       role:
@@ -345,7 +355,10 @@ jobs:
     if: >-
       github.repository == 'LMhdez/gaslux' && github.ref == 'refs/heads/main' &&
       vars.GASLUX_DEV_AUTONOMY_ENABLED == 'true' && vars.GASLUX_PRODUCTION_MERGE_ENABLED == 'false' &&
-      (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.role == 'auto'))
+      (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.role == 'auto') ||
+       (github.event_name == 'workflow_run' && github.event.workflow_run.event == 'pull_request' &&
+        github.event.workflow_run.head_repository.full_name == 'LMhdez/gaslux' &&
+        startsWith(github.event.workflow_run.head_branch, 'bot/gaslux-reuse-')))
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:

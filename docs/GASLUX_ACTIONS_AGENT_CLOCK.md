@@ -88,6 +88,11 @@ uses the existing Publisher App to open its dev PR. New PRs receive native
 `pull_request` checks. Native strict branch protection and the exact head
 passed to the merge API govern the merge. GitHub closes a merged PR.
 
+When a candidate's named CI workflow finishes, the same CLOCK can wake
+immediately. It runs the trusted `main` checkout and re-reads the candidate
+and required jobs from GitHub. It takes no code or artifacts from the
+triggering workflow. The scheduled run remains available if an event is delayed.
+
 The Integrator reads runs from the four expected Actions workflows. It
 matches the PR event, repository, branch and head SHA and requires the run
 to have started after the PR was created. GitHub's `pull_requests` list
