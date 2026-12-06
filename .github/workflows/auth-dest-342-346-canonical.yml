@@ -20,6 +20,7 @@ on:
   pull_request:
     branches:
       - fix/auth-dest-128g-readonly-20261122
+      - dev
     paths:
       - '.github/workflows/auth-dest-342-346-canonical.yml'
       - 'auto_tests/installer_observer/qemu_local_disk_witness.py'
