@@ -165,3 +165,13 @@ inventories, alongside commit-pinned public Libertix, Hop, fork and native
 upstream references in `GASLUX_BACKEND_REUSE_INVENTORY.json`. These reports
 identify sources for review. Factory submits only paths whose historical
 preimages and reviewed postimages meet the replay contract.
+
+Lifecycle also discovers existing same-repository PRs by the repository
+owner that contain only capability diagnostics and their tests. It checks
+the exact merge base, Git blob identities and unchanged license. The code
+that decides installer capability remains identical. The diagnostic scope
+accepts local calculations and read-only results. A candidate is eligible
+for publication once the capability suite runs in the mandatory offline
+workflow on `dev`. The source PR, exact head and base are reflected in the
+replay branch, so the existing PR records carry the retry state across runs.
+External and broader changes remain available as discovery leads.

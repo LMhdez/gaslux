@@ -11,6 +11,8 @@ from urllib.parse import urlencode
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from gaslux_agent_integrate import REPO, SHA, api  # noqa: E402
 from gaslux_agent_history import ROLES, task_context  # noqa: E402
+from gaslux_history_ast import blob_bytes  # noqa: E402
+from gaslux_dev_reuse_queue import CAPABILITY_TESTS, discover  # noqa: E402
 
 HISTORICAL_BASE = "d89f1547c50787e4640164e34bfd1863134e2908"
 TASKS = (
@@ -27,6 +29,7 @@ WORKFLOWS = {
 }
 CHECKS = set.union(*WORKFLOWS.values())
 PREFIX = "bot/gaslux-reuse-"
+DEV_CI = ".github/workflows/gaslux-dev-autonomy-ci.yml"
 
 
 def tree(commit):
@@ -146,15 +149,15 @@ def publish(task, base, changes):
              "parents": [base]},
         )["sha"]
         if current_base() != base:
-            return
+            return False
         api("POST", "/git/refs", {"ref": f"refs/heads/{branch}", "sha": head})
 
     if current_base() != base:
-        return
+        return False
     previous = api("GET", f"/pulls?state=all&head=LMhdez:{branch}&base=dev&per_page=1")
     if previous:
         report(status="existing_pr", pr=previous[0]["number"], head=head)
-        return
+        return previous[0]["state"] == "open"
     pr = api("POST", "/pulls", {
         "head": branch, "base": "dev", "draft": False,
         "title": f"dev: reuse {task[0]} from #{task[1]}",
@@ -166,6 +169,7 @@ def publish(task, base, changes):
         ),
     })
     report(status="published", pr=pr["number"], head=head, base=base, source=task[2])
+    return True
 
 
 def exact_candidate(head, base, changes):
@@ -267,35 +271,54 @@ def close_superseded(prs, task, changes, original):
             report(status="redundant_replay_closed", pr=pr["number"], head=head)
 
 
+def discovery_test_covered(live):
+    fixture = live.get(DEV_CI)
+    if not fixture or fixture[:2] != ("100644", "blob") or not SHA.fullmatch(fixture[2]):
+        return False
+    sha = fixture[2]
+    contents = blob_bytes(sha, api("GET", f"/git/blobs/{sha}"))
+    _, found, tail = contents.partition(b"tests=(\n")
+    fixtures, closed, runner = tail.partition(b"\n          )")
+    return bool(found and closed
+                and CAPABILITY_TESTS.encode() in {line.strip() for line in fixtures.splitlines()}
+                and b' -m pytest ' in runner and b'"${tests[@]}"' in runner)
+
+
+def available_tasks(base, original, live, prs):
+    for task in TASKS:
+        yield task, original, recipe(task, original)
+    yield from discover(base, live, prs, api, tree)
+
+
 def tick(role):
     base = current_base()
     original, live = tree(HISTORICAL_BASE), tree(base)
-    if role == "lifecycle":
-        queue_complete = True
-        for task in TASKS:
-            status, pending = remaining_changes(recipe(task, original), original, live)
-            report(task=task[0], base=base, source=task[2],
-                   state=status, remaining_paths=len(pending))
-            queue_complete = queue_complete and status == "present"
-        if queue_complete:
-            for distro in ROLES:
-                leads = task_context(distro)
-                inventory = leads["reuse_inventory"]
-                report(status="reuse_leads", distro=distro, inventory_base=inventory["snapshot_dev"],
-                       backend_source=inventory["backend_source"], external_sources=inventory["external_sources"],
-                       historical_prs=leads["role_pr_leads"],
-                       dependency_leads=leads["historical_comparisons"])
-        return
-    if not policy_ready():
+    if role != "lifecycle" and not policy_ready():
         raise RuntimeError("dev does not have the authorized technical-check-only ruleset")
     prs = [pr for pr in pull_requests("dev") if same_repo(pr)]
-    for task in TASKS:
-        changes = recipe(task, original)
-        status, pending = remaining_changes(changes, original, live)
+    tasks = available_tasks(base, original, live, prs)
+    if role == "lifecycle":
+        for task, preimages, changes in tasks:
+            status, pending = remaining_changes(changes, preimages, live)
+            report(task=task[0], base=base, source=task[2],
+                   state=status, remaining_paths=len(pending))
+        for distro in ROLES:
+            leads = task_context(distro)
+            inventory = leads["reuse_inventory"]
+            report(status="reuse_leads", distro=distro, inventory_base=inventory["snapshot_dev"],
+                   backend_source=inventory["backend_source"], external_sources=inventory["external_sources"],
+                   historical_prs=leads["role_pr_leads"],
+                   dependency_leads=leads["historical_comparisons"])
+        return
+    for task, preimages, changes in tasks:
+        status, pending = remaining_changes(changes, preimages, live)
         if status != "ready":
             if status == "present" and role == "integrator":
-                close_superseded(prs, task, changes, original)
+                close_superseded(prs, task, changes, preimages)
             report(task=task[0], status=status, base=base, source=task[2])
+            continue
+        if task not in TASKS and not discovery_test_covered(live):
+            report(task=task[0], status="required_fixture_missing", base=base, source=task[2])
             continue
         branch = candidate_branch(task, base)
         current = next((pr for pr in prs if pr["head"]["ref"] == branch), None)
@@ -304,9 +327,8 @@ def tick(role):
                 if integrate(current, base):
                     return
             continue
-        if role == "factory":
-            publish(task, base, pending)
-        return
+        if role == "factory" and publish(task, base, pending):
+            return
 
 
 def main():

@@ -5,6 +5,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 import gaslux_dev_autonomy as autonomy  # noqa: E402
+from gaslux_dev_reuse_queue import diagnostics_only  # noqa: E402
 
 
 class DevAutonomyTests(unittest.TestCase):
@@ -159,6 +160,7 @@ class DevAutonomyTests(unittest.TestCase):
             patch.object(autonomy, "current_base", return_value=self.base),
             patch.object(autonomy, "tree", return_value=present),
             patch.object(autonomy, "recipe", return_value=present),
+            patch.object(autonomy, "pull_requests", return_value=[]),
             patch.object(autonomy, "report") as report,
         ):
             autonomy.tick("lifecycle")
@@ -166,6 +168,39 @@ class DevAutonomyTests(unittest.TestCase):
                  if call.kwargs.get("status") == "reuse_leads"}
         self.assertEqual(set(leads), set(autonomy.ROLES))
         self.assertTrue(all(row["external_sources"] and row["historical_prs"] for row in leads.values()))
+
+    def test_dynamic_queue_requires_the_mandatory_fixture_before_publication(self):
+        candidate = ("pr-99-" + self.head, 99, self.head)
+        patchset = {"test": "after"}
+        for covered in (False, True):
+            with (
+                self.subTest(covered=covered),
+                patch.object(autonomy, "current_base", return_value=self.base),
+                patch.object(autonomy, "tree", return_value={}),
+                patch.object(autonomy, "available_tasks", return_value=[(candidate, {}, patchset)]),
+                patch.object(autonomy, "pull_requests", return_value=[]),
+                patch.object(autonomy, "policy_ready", return_value=True),
+                patch.object(autonomy, "discovery_test_covered", return_value=covered),
+                patch.object(autonomy, "publish") as publish,
+            ):
+                autonomy.tick("factory")
+            if covered:
+                publish.assert_called_once_with(candidate, self.base, patchset)
+            else:
+                publish.assert_not_called()
+
+    def test_dynamic_scope_preserves_dispatch_and_rejects_privilege_changes(self):
+        protected = b"def validate_capabilities():\n    return False\n\n"
+        diagnostics = (
+            b"\ndef assess_mint_lifecycle(evidence):\n"
+            b"    return {'installationAuthorized': False}\n\n"
+            b"def match_mint_223_iso_descriptor(candidate):\n    return False\n"
+        )
+        source = protected + diagnostics
+        self.assertTrue(diagnostics_only(source, source))
+        self.assertFalse(diagnostics_only(source, source.replace(b"return False", b"return True", 1)))
+        self.assertFalse(diagnostics_only(source, source.replace(b"Authorized': False", b"Authorized': True")))
+        self.assertFalse(diagnostics_only(source, source + b"\nimport subprocess\n"))
 
 
 if __name__ == "__main__":

@@ -26,6 +26,7 @@ on:
     paths:
       - .github/workflows/gaslux-agent-clock.yml
       - auto_tests/tools/gaslux_dev_autonomy.py
+      - auto_tests/tools/gaslux_dev_reuse_queue.py
       - auto_tests/tests/test_gaslux_dev_autonomy.py
       - auto_tests/tools/gaslux_agent_trusted_publish.py
       - auto_tests/tests/test_gaslux_agent_trusted_publish.py
@@ -41,6 +42,7 @@ on:
     paths:
       - .github/workflows/gaslux-agent-clock.yml
       - auto_tests/tools/gaslux_dev_autonomy.py
+      - auto_tests/tools/gaslux_dev_reuse_queue.py
       - auto_tests/tests/test_gaslux_dev_autonomy.py
       - auto_tests/tools/gaslux_agent_trusted_publish.py
       - auto_tests/tests/test_gaslux_agent_trusted_publish.py
@@ -361,6 +363,9 @@ jobs:
         startsWith(github.event.workflow_run.head_branch, 'bot/gaslux-reuse-')))
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
