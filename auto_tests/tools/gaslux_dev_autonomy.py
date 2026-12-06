@@ -61,12 +61,13 @@ def recipe(task, original):
     return changes
 
 
-def state(changes, original, live):
-    if all(live.get(path) == blob for path, blob in changes.items()):
-        return "present"
-    if all(live.get(path) == original.get(path) for path in changes):
-        return "ready"
-    return "diverged"
+def remaining_changes(changes, original, live):
+    pending = {path: blob for path, blob in changes.items() if live.get(path) != blob}
+    if not pending:
+        return "present", pending
+    if all(live.get(path) == original.get(path) for path in pending):
+        return "ready", pending
+    return "diverged", {}
 
 
 def candidate_branch(task, base):
@@ -157,8 +158,8 @@ def publish(task, base, changes):
         "head": branch, "base": "dev", "draft": False,
         "title": f"dev: reuse {task[0]} from #{task[1]}",
         "body": (
-            f"Factory replay of the exact reviewed delta in #{task[1]} at `{task[2]}` "
-            f"onto `dev@{base}`. All affected paths still match the historical preimage. "
+            f"Factory replay of the remaining reviewed changes in #{task[1]} at `{task[2]}` "
+            f"onto `dev@{base}`. Each changed path still matches its historical preimage. "
             "Experimental offline validation only. The existing stable catalog and installer "
             "authorization are outside the scope of this PR."
         ),
@@ -236,7 +237,7 @@ def integrate(pr, base):
     return True
 
 
-def close_superseded(prs, task, changes):
+def close_superseded(prs, task, changes, original):
     """Only close exact replays whose entire diff is already in dev."""
     prefix = f"{PREFIX}{task[0]}-"
     for pr in prs:
@@ -245,7 +246,10 @@ def close_superseded(prs, task, changes):
             continue
         base = branch.removeprefix(prefix)
         head = pr["head"]["sha"]
-        if not SHA.fullmatch(base) or not exact_candidate(head, base, changes):
+        if not SHA.fullmatch(base) or not SHA.fullmatch(head):
+            continue
+        status, pending = remaining_changes(changes, original, tree(base))
+        if status != "ready" or not exact_candidate(head, base, pending):
             continue
         current = api("GET", f"/pulls/{pr['number']}")
         live = tree(current_base())
@@ -267,29 +271,30 @@ def tick(role):
     original, live = tree(HISTORICAL_BASE), tree(base)
     if role == "lifecycle":
         for task in TASKS:
+            status, pending = remaining_changes(recipe(task, original), original, live)
             report(task=task[0], base=base, source=task[2],
-                   state=state(recipe(task, original), original, live))
+                   state=status, remaining_paths=len(pending))
         return
     if not policy_ready():
         raise RuntimeError("dev does not have the authorized technical-check-only ruleset")
     prs = [pr for pr in pull_requests("dev") if same_repo(pr)]
     for task in TASKS:
         changes = recipe(task, original)
-        status = state(changes, original, live)
+        status, pending = remaining_changes(changes, original, live)
         if status != "ready":
             if status == "present" and role == "integrator":
-                close_superseded(prs, task, changes)
+                close_superseded(prs, task, changes, original)
             report(task=task[0], status=status, base=base, source=task[2])
             continue
         branch = candidate_branch(task, base)
         current = next((pr for pr in prs if pr["head"]["ref"] == branch), None)
         if current:
-            if role == "integrator" and exact_candidate(current["head"]["sha"], base, changes):
+            if role == "integrator" and exact_candidate(current["head"]["sha"], base, pending):
                 if integrate(current, base):
                     return
             continue
         if role == "factory":
-            publish(task, base, changes)
+            publish(task, base, pending)
         return
 
 
