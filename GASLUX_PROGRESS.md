@@ -142,3 +142,67 @@ A API reportou `mergeable_state=blocked` nas cinco PRs prioritárias.
 - A branch contém a correção documental e o reforço TRX, com teste de contrato.
   Permanecem pendentes o runner Windows, a aceitação real em VMs e a revisão
   independente de Safety. As próximas ações técnicas estão acima.
+
+## GASLUX-AUTONOMY-UNLOCK-01 · 2026-12-06
+
+Retoma confirmada em `b918da9bcf8a1864ebddf600bc433e1f0911e5be`.
+Os inventários anteriores foram reaproveitados. Os refs de produção e de dev
+continuavam em `d4651947` e `d89f1547` na verificação final.
+
+- [PR #447](https://github.com/LMhdez/gaslux/pull/447), HEAD `91df6f62`,
+  prepara a integração experimental em dev. Os seis jobs passaram, incluindo
+  [WPF, TRX de C# e Pester](https://github.com/LMhdez/gaslux/actions/runs/47699837031),
+  os três checks atuais de recuperação Windows e o
+  [novo gate offline](https://github.com/LMhdez/gaslux/actions/runs/47699837146).
+  A API confirma `mergeStateStatus=BLOCKED`.
+- [PR #449](https://github.com/LMhdez/gaslux/pull/449), HEAD `a2f2b80e`,
+  propõe apenas o controlo de infraestrutura CLOCK na branch predefinida.
+  `publisher_contracts` e `adversarial_contracts` passaram. A PR permanece
+  em draft. Lifecycle compara as árvores reais e Factory aplica deltas
+  históricos verificados antes de o Publisher App abrir a PR. Integrator
+  usa o token Actions, revê checks do HEAD e base exatos e só aceita o ruleset
+  técnico de dev. Os jobs operacionais ainda não correram no GitHub.
+- O ensaio negativo [#448](https://github.com/LMhdez/gaslux/pull/448),
+  HEAD `ef475468`, introduziu uma recusa deliberada no fixture Q4OS. O
+  [gate offline](https://github.com/LMhdez/gaslux/actions/runs/47700044703)
+  devolveu 1 falha e 397 testes aprovados. A PR foi encerrada pelo agente
+  sem merge. O teste unitário do Integrator confirma que CI falhada não gera
+  chamada de merge. O ensaio ainda não demonstra uma rejeição autónoma
+  pelo workflow ativo.
+- Aplicados em cópia descartável os deltas exatos de #444 (`5a182fe8`) e
+  #440 (`938189d0`), sem ISO Windows ou escrita em discos físicos. 412 testes
+  passaram. Lifecycle consultou a API real de GitHub e encontrou ambos
+  aplicáveis a `dev@d89f1547`. Passaram 172 regressões anteriores dos agentes
+  e 5 testes da autonomia experimental. YAML verificado com actionlint.
+- O ruleset ativo [28107915](https://github.com/LMhdez/gaslux/settings/rules/28107915)
+  aplica-se exclusivamente a dev. Ainda exige duas aprovações, aprovação do
+  último push e `gaslux-dev/safety-v1` e `gaslux-dev/owner-v1`. O GitHub exige
+  permissão de repositório Administration write para a edição. O terminal
+  autenticado como Dinisiho recebe 403 nos endpoints administrativos.
+  A ligação de LMhdez só expõe leitura de rulesets. O navegador Cloud
+  devolveu erro de inicialização. As opções de produção não foram alteradas.
+- O ambiente Publisher existente permite exatamente `main`. Os três
+  repositórios auxiliares continuam privados e foram consultados apenas
+  pela ligação GitHub autorizada quando disponível. Permanecem em vigor as
+  dependências da rotina antiga de produção. Nenhuma credencial, publicação
+  de imagem privada ou mudança de proteção de produção foi necessária.
+
+### Retoma P0
+
+Aplicar apenas ao ruleset 28107915 os ajustes documentados na
+[PR #449](https://github.com/LMhdez/gaslux/pull/449). Manter PR obrigatória,
+proibição de exclusão e force-push e atualização estrita da base. Trocar
+os dois checks de autoridade pelos checks `gaslux-dev-offline` e
+`windows-wpf-build`, ambos da GitHub Actions (app 15368), preservando os
+três checks atuais. Configurar zero aprovações e retirar a exigência de
+aprovação do último push. Integrar #447 e instalar a definição CLOCK de
+#449 pelo processo de infraestrutura protegido em main. Confirmar
+`GASLUX_PRODUCTION_MERGE_ENABLED=false`, habilitar
+`GASLUX_DEV_AUTONOMY_ENABLED=true`, verificar App Publisher e observar
+as duas PRs funcionais geradas, os seus checks e o merge/encerramento
+automático. Repetir o controlo negativo com o Integrator ativo.
+
+O P0 ainda não foi demonstrado. A fila inicial implementa replay
+determinístico de dois patches. A reparação genérica de falhas, a
+reconciliação histórica ampla e a aceitação funcional das seis distribuições
+continuam pendentes.
