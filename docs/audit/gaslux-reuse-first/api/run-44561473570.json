@@ -1,0 +1,11 @@
+{
+  "id": 44561473570,
+  "head_sha": "85c9ea30b75c763314e775d4daddf10d5357109e",
+  "path": ".github/workflows/windows10-popos-signed-live-same-cow.yml",
+  "event": "push",
+  "status": "completed",
+  "conclusion": "failure",
+  "created_at": "2026-11-19T16:01:57Z",
+  "updated_at": "2026-11-19T16:17:37Z",
+  "html_url": "https://github.com/LMhdez/gaslux/actions/runs/44561473570"
+}

@@ -1,0 +1,1609 @@
+mode	type	sha	size	path
+100644	blob	0965e5724a3b3d141bcd3578a3ca05a6ad304316	1034	.clang-format
+100644	blob	44e191e5c8a0082d2fe1c24a11918ad5d12f4b91	447	.editorconfig
+100644	blob	8459e681bded62a9d901ae22ba9ef8713e89653b	205	.gersemirc
+100644	blob	9fc9f1940fc2c9341de8dc18d5c40f4b1cab01a9	152	.git-blame-ignore-revs
+100644	blob	6a8126fad432b129b2e908fa8d7e28b65856559d	476	.gitattributes
+040000	tree	8c74e532dd3099ed884b4d75a5c4ccc620a33612		.github
+040000	tree	bd10aa53189e7a35a217b28564ac33d48c0ddaa1		.github/ISSUE_TEMPLATE
+100644	blob	9a2204613b0862244259b5ee18e12316f54632cc	1112	.github/ISSUE_TEMPLATE/bug_report.md
+100644	blob	066b2d920a28db73b4ba3a0b35e6905eeeef5772	560	.github/ISSUE_TEMPLATE/feature_request.md
+100644	blob	b41303637d72cc66990ead0c760297d9fd6a31c0	2969	.github/ISSUE_TEMPLATE/usability_test.md
+040000	tree	686c7d0bc5df6259910acabaf0a9bb33e702307d		.github/workflows
+100644	blob	ae2670f2fe42aec4bd6cea0eff4d0dc2f79909f4	1210	.github/workflows/issues.yml
+100644	blob	d24df05a093d454454835494b4e4284a9f21232b	2684	.github/workflows/nightly-debian.yml
+100644	blob	daa04a215cbf5e6a475f0968560d4f4d12ddb84c	1824	.github/workflows/nightly-neon.yml
+100644	blob	0ad5d058ebf833a85fecb0d83928a9d787f6cf0c	2744	.github/workflows/nightly-opensuse.yml
+100644	blob	5026a444479e75756c6e6fb64a79466c8b485cf6	842	.github/workflows/pullrequest.yml
+100644	blob	798ee4edc1be2bf7fd595a346c5b9443adb9689a	1756	.github/workflows/push.yml
+100644	blob	4023c2c49f5934172aa3e57d178bfba0e6a42ada	480	.gitignore
+100644	blob	e69de29bb2d1d6434b8b29ae775ad8c2e48c5391	0	.gitmodules
+040000	tree	182a323e2b6ac4d49953d935a911e40164f95678		.reuse
+100644	blob	8d1ebfd6e4723f6630cd563e2d6bc1c36cd062d4	2541	.reuse/dep5
+040000	tree	42227185f17e5f98378324a4d13dc3b2c8c4ba98		.tx
+100644	blob	65a8521b541589fbda5bf3e0aabacdde12dd1f1d	489	.tx/config
+040000	tree	e5cb22d073ce88ca106e8f5f853b430315aef113		3rdparty
+040000	tree	dccf2c8d706a6b3178612566de36e97475bf6978		3rdparty/kdsingleapplication
+100644	blob	6c0b8e9c0ea2a1c026275b1149d23d759a40c5c9	1201	3rdparty/kdsingleapplication/CMakeLists.txt
+100644	blob	0bfc1646b6d9aca2a9b110948e162654ce5e498c	203	3rdparty/kdsingleapplication/KDSingleApplicationConfig.cmake.in
+100644	blob	de636926c85a7ce0e3db9180339f626a7d986477	1129	3rdparty/kdsingleapplication/LICENSE.MIT.txt
+100644	blob	bd876c6e25fe943a1b653ac928cf417bdfd8bcf9	3594	3rdparty/kdsingleapplication/kdsingleapplication.cpp
+100644	blob	c2ef5e495eb41025fb5ac6f91e11171e9778b9a3	2258	3rdparty/kdsingleapplication/kdsingleapplication.h
+100644	blob	5749b22ce1f5b1a16dba22e2d6b45203e06a2b71	1576	3rdparty/kdsingleapplication/kdsingleapplication_lib.h
+100644	blob	32492db231944f4c940b2f6b84357e04e35de5c7	10312	3rdparty/kdsingleapplication/kdsingleapplication_localsocket.cpp
+100644	blob	1dd47cabd3d367ac6347ef7160cb019090b8d299	4090	3rdparty/kdsingleapplication/kdsingleapplication_localsocket_p.h
+100644	blob	28883fa560005bbf9051b235eeace1e7a238a002	375	3rdparty/kdsingleapplication/src.pro
+100644	blob	4a66ebe0be8e777995e85fc61ce467cba0ca2549	1524	AUTHORS
+100644	blob	37300169eb8c90f220bb331ecd11c78e2263b830	87323	CHANGES-3.2
+100644	blob	74bb0718c3b662aeb5c494d8ea31c923c10f5e3a	5218	CHANGES-3.3
+100644	blob	04fbf687a1fff5bf4b930ade12ea22b229c27b74	24491	CMakeLists.txt
+040000	tree	3e6c72b01c70ae10f1729e4bdb623b57e2cf9b3d		CMakeModules
+100644	blob	073c24de6f664d31a7e512d0448764e87c13930d	1301	CMakeModules/CMakeColors.cmake
+100644	blob	062ad6706ebe12a45fac47d3f30efceab5dc501c	6794	CMakeModules/CalamaresAddBrandingSubdirectory.cmake
+100644	blob	0cbad7424538362674f0b48058f77c38b23f5d71	4469	CMakeModules/CalamaresAddLibrary.cmake
+100644	blob	e0eed223e741f2cb1b0bfc8defd6aa237d292a42	12650	CMakeModules/CalamaresAddModuleSubdirectory.cmake
+100644	blob	7e2a3f583f35430ec3f5ecaf720ffed26efefaaf	9004	CMakeModules/CalamaresAddPlugin.cmake
+100644	blob	b40e92939330169362032d27b9541b301fd3294a	1681	CMakeModules/CalamaresAddTest.cmake
+100644	blob	56953187c849269935039de6280a70395036a3e4	4252	CMakeModules/CalamaresAddTranslations.cmake
+100644	blob	c7dbd72bfd0a8b5d450873fb2271af43c870fcc0	1998	CMakeModules/CalamaresAutomoc.cmake
+100644	blob	5eeb0e9700da5961309a1b22b1ca7cb49532047e	4637	CMakeModules/CalamaresCheckModuleSelection.cmake
+100644	blob	87bf892e1e1f0c9b98e0023ecaf2b730b554fc25	2697	CMakeModules/ExtendedVersion.cmake
+100644	blob	94f8a451068af9542b7f0af5d92bf09ca0493753	1172	CMakeModules/FindCrypt.cmake
+100644	blob	4942710036cacb5b2a031c6358667dd79234cf1e	2666	CMakeModules/FindLIBPARTED.cmake
+100644	blob	2a9943f3dc6f9a0e376bfc864aa0f246c8db3df9	1438	CMakeModules/FindLibPWQuality.cmake
+100644	blob	f8ea4394c6a5fae906163864dbaf1a1e1867509d	2553	CMakeModules/FindYAMLCPP.cmake
+100644	blob	ceef32dab0eb85caf3b583dfe2dba092c4a7c236	2081	CMakeModules/KPMcoreHelper.cmake
+100644	blob	0eaf4d00fec6445a1cd1f509a7f8e5ba91caebbe	4498	CONTRIBUTING.md
+100644	blob	7b7f5aff954567a7d174758324a2574e0079d3f2	3080	CalamaresConfig.cmake.in
+040000	tree	ae4bc869c58a677cb18145bcb26949c5dc3ad360		LICENSES
+100644	blob	919d22d1cd28443a0f042e4852025f8eac939146	1324	LICENSES/BSD-2-Clause.txt
+100644	blob	3f92dfc5fdda05635f28da16a47fa1a5c99c0dc6	16814	LICENSES/CC-BY-4.0.txt
+100644	blob	a343ccd4335f66ace3f9a83dfff02212a84ef4f2	6916	LICENSES/CC0-1.0.txt
+100644	blob	94a9ed024d3859793618152ea559a168bbcbb5e2	35147	LICENSES/GPL-3.0-or-later.txt
+100644	blob	130dffb311585f3f65054857009624e8ccd7a7d4	25911	LICENSES/LGPL-2.1-only.txt
+100644	blob	bd405afbefe8ca71580437a5deedb48f1084f420	7431	LICENSES/LGPL-3.0-or-later.txt
+100644	blob	204b93da48d02900098ced21c54062ffbff36b9c	1108	LICENSES/MIT.txt
+100644	blob	570adf5751115700639fb135abc152a7f5ca523c	3754	README.md
+100644	blob	29a32663eb9bcff2d8707af80cbb3401fbc4c3a4	9310	calamares.desktop
+100644	blob	ed1d4def8681642b2cb98deaf774a021de03df96	314	calamares.desktop.in
+040000	tree	fcb5bed7a7398c1904c08a0e4d3a6e741a179f8b		ci
+100755	blob	116023c53fc4a871fe06bf2baa4af9ca8fa19d83	9992	ci/AppImage.sh
+100644	blob	28e97e4a69ae591294c73605743463e1d1885cf2	6034	ci/RELEASE.md
+100755	blob	fe2bc173be2ff355a6136f257e4114655ebbb450	5830	ci/RELEASE.sh
+100755	blob	5ce509905c480eecd3dde2cf3a00f06aa3e6a19f	2241	ci/abicheck.sh
+100644	blob	01eda2522fc78e3efaac4c7eb0b68840c7958e85	327	ci/astylerc
+100755	blob	058468b91eafb071a5a8ff6124fbca03558d8c6c	2435	ci/calamaresstyle
+100755	blob	efd488fbf7ec8bd790e8c636191bc0f74b333ba1	4030	ci/configvalidator.py
+100644	blob	1d63453353810f91d24bd04a93901284e6a5b5c5	271	ci/coverity-model.c
+040000	tree	4aab61bb2ac36da5dae5af0c920efd732793b51e		ci/libcalamares
+100644	blob	1f7a0943075140a8ddf2c449568a8935981548c9	304	ci/libcalamares/__init__.py
+100644	blob	d40a2820485a787a0e65060f1fb71b87094153ae	545	ci/libcalamares/globalstorage.py
+100644	blob	9ea38b878653afaf0c29321752b2f807336fc344	394	ci/libcalamares/job.py
+100644	blob	b3676be0fde055ee1f5bd4fdfd9b10abde546be2	634	ci/libcalamares/utils.py
+100755	blob	78b7f00b18d4ee3e653ffce216a897bef11abc19	4532	ci/txcheck.sh
+100755	blob	0f4a2aa47eb9b66e3146ced16825f0ff6f18db18	5803	ci/txpull.sh
+100755	blob	1a0a7249b6e619323f79a8a9e115a908a7b1a972	4973	ci/txpush.sh
+100755	blob	a556d78fbc961ee9c6de19e2ffd2b6c090e77b8c	1505	ci/txreduce.py
+100755	blob	5fddc6bd6e75b010306679a13a73acaf528cd595	9469	ci/txstats.py
+100755	blob	a895e374fa5a0175783332e7297c2f3899bd1e09	1077	ci/umount.sh
+100644	blob	d223136a9f5d85e04fbf13dc475fbbbdf3c10883	1043	cmake_uninstall.cmake.in
+100644	blob	976ec0f1ac0bfd17f80a055bfc377da9953c29db	937	com.github.calamares.calamares.policy
+040000	tree	3710e97090d9f18ca66155888731c0d4c715231b		data
+040000	tree	d85fbf868de33dc54deda6947e96df66c50eee52		data/completion
+040000	tree	05e559a25660de9f59a33320eaefef703e344664		data/completion/bash
+100644	blob	a73ca38a97c1787104a2262d0dd1c0e1000b853a	725	data/completion/bash/calamares
+040000	tree	c365bcdba3b7d8ec714b8357268089b8061199cb		data/config-appimage
+040000	tree	ce8f677ddfe7cb8c726d9ddd0c53939fd2b66258		data/config-appimage/branding
+040000	tree	92c7f1564a042da16d0b026e9ce4fe38623a2717		data/config-appimage/branding/default
+100644	blob	dbe615c18a3c5e55837fb5fb35ab04cb5180cd37	10796	data/config-appimage/branding/default/squid.png
+100644	blob	cc08e1f9f15fa851c00e957ec51de6dd34497b0a	98	data/config-appimage/branding/default/squid.png.license
+040000	tree	ad80f7d2f894b925e1c4270a15fe63a24e0b7831		data/config-appimage/modules
+100644	blob	5c95546023563ab50f1c61f4d986512a8ea8c06d	1115	data/config-appimage/modules/displaymanager.conf
+100644	blob	f0280ef58acf0c86b82dd63b9fa0e5ac4c17b310	1461	data/config-appimage/modules/finished.conf
+100644	blob	d122f30d78208ea201d92c59c6c76f411383d799	787	data/config-appimage/modules/keyboard.conf
+100644	blob	5e8aa3ab5f3a4bd634c07d763f65b54c946f91e2	1082	data/config-appimage/modules/locale.conf
+100644	blob	4d9cc4394f6c982138cbfc244dbb6ef7e3958c17	2283	data/config-appimage/modules/users.conf
+100644	blob	2978010b74213e5bd479193c6084f5112c211380	1793	data/config-appimage/modules/welcome.conf
+100644	blob	defef0b44b792884868882aa3bbb8eb0c4d618d4	730	data/config-appimage/settings.conf
+040000	tree	1033bcfa7d4f1eb01bf5099c44f1c343db1500ff		data/example-root
+100644	blob	9d8987286997471c5cafeed5a01c2e52158fd641	496	data/example-root/README.md
+040000	tree	ebbfe33c356dff947bbc0bd375057fbd61b2e64e		data/example-root/etc
+100644	blob	7de2a283dfa42a12ac454e38b66d90954ebe357e	128	data/example-root/etc/bash.bashrc
+100644	blob	3130ae3e80a791521c735669c5cbd3c93de8af59	80	data/example-root/etc/group
+100644	blob	22cce578e3d2e582b10497bdc2eca95839354939	106	data/example-root/etc/issue
+100644	blob	e2df1eaef13f2c2ab8e083239cadeb03e8b7d8cc	373	data/example-root/etc/locale.gen
+100644	blob	7de2a283dfa42a12ac454e38b66d90954ebe357e	128	data/example-root/etc/profile
+040000	tree	688b6c7959909dab2411b45708e9efb88db08865		data/example-root/etc/sudoers.d
+100644	blob	e69de29bb2d1d6434b8b29ae775ad8c2e48c5391	0	data/example-root/etc/sudoers.d/10-installer
+040000	tree	6746ab04338f1d591fb44d2c2eb149875daaae2a		data/example-root/usr
+040000	tree	fdc6d6f1d5b401468d802448aed52ef184f17fc1		data/example-root/usr/share
+040000	tree	c6dea50790dfe203211ad655e626a5436839827a		data/example-root/usr/share/zoneinfo
+100644	blob	e69de29bb2d1d6434b8b29ae775ad8c2e48c5391	0	data/example-root/usr/share/zoneinfo/.dummy
+040000	tree	c3686ce0892f6a540e02dadd219fe1ead757701e		data/example-root/usr/share/zoneinfo/America
+100644	blob	7553fee37a5d03e9163ee19b1ced730a02345cfb	3545	data/example-root/usr/share/zoneinfo/America/New_York
+100644	blob	c3b97f1a199421d6d9625b280316d99b85a4a4e8	127	data/example-root/usr/share/zoneinfo/UTC
+100644	blob	c3b97f1a199421d6d9625b280316d99b85a4a4e8	127	data/example-root/usr/share/zoneinfo/Zulu
+040000	tree	be6f01b40551311cd81f7487606ff454c3ba4115		data/example-root/var
+040000	tree	72702b50aa46ae287fbd848fb93d35536e31a970		data/example-root/var/lib
+040000	tree	75d12f7f12d701059c42f1b81f927ddb1f5c9b0f		data/example-root/var/lib/dbus
+100644	blob	e69de29bb2d1d6434b8b29ae775ad8c2e48c5391	0	data/example-root/var/lib/dbus/.dummy
+100644	blob	e69de29bb2d1d6434b8b29ae775ad8c2e48c5391	0	data/example-root/var/lib/initramfs-tools
+040000	tree	9b5c68e74c11ae5c740069012f81077136499954		data/example-root/xbin
+100755	blob	87b040d3482d70bce191566b226a72ab62c59c0a	85	data/example-root/xbin/linux-version
+100755	blob	87b040d3482d70bce191566b226a72ab62c59c0a	85	data/example-root/xbin/useradd
+040000	tree	c3c621394d3889cdca29c420684dd21d11b55121		data/images
+100644	blob	08aa441ddc31c6fc9495ce76141050cd5ad83309	6407	data/images/boot-environment.svg
+100644	blob	ea826457137d46989bfc61aa51c8c9a02acbb111	98	data/images/boot-environment.svg.license
+100644	blob	88d1385859b670b801a9a4151da14a7223148df7	3816	data/images/bugs.svg
+100644	blob	ea826457137d46989bfc61aa51c8c9a02acbb111	98	data/images/bugs.svg.license
+100644	blob	feca389f5ef8544147d359c69a19a202e8d982e4	1279	data/images/fail.svgz
+100644	blob	cc08e1f9f15fa851c00e957ec51de6dd34497b0a	98	data/images/fail.svgz.license
+100644	blob	2370c127e02349fc47d45b68e81541c0cb254a03	675	data/images/help-donate.svg
+100644	blob	ef0e9d7cdc61c6c300938175af89ef2e80fed422	120	data/images/help-donate.svg.license
+100644	blob	122dccd9dcc88c012663a58ecb1737b9e12796b2	8178	data/images/help.svg
+100644	blob	ea826457137d46989bfc61aa51c8c9a02acbb111	98	data/images/help.svg.license
+100644	blob	2d84c1cb0d7b076eb3202dbeb51309d1a10757b6	1122	data/images/information.svgz
+100644	blob	cc08e1f9f15fa851c00e957ec51de6dd34497b0a	98	data/images/information.svgz.license
+100644	blob	423fdaca7fddc8afc7e2b69a18fefbc2963bc1d5	1082	data/images/no.svgz
+100644	blob	cc08e1f9f15fa851c00e957ec51de6dd34497b0a	98	data/images/no.svgz.license
+100644	blob	fbfae4fb78f02f8089d6cbba9009cd6ae48fe4ac	17234	data/images/partition-alongside.svg
+100644	blob	ea826457137d46989bfc61aa51c8c9a02acbb111	98	data/images/partition-alongside.svg.license
+100644	blob	9d193cbb87832718ca516c92cad80a1712f34aea	10547	data/images/partition-disk.svg
+100644	blob	ea826457137d46989bfc61aa51c8c9a02acbb111	98	data/images/partition-disk.svg.license
+100644	blob	c331a9a4fd879b0572dc519abe3680f854e0fa47	13677	data/images/partition-erase-auto.svg
+100644	blob	ea826457137d46989bfc61aa51c8c9a02acbb111	98	data/images/partition-erase-auto.svg.license
+100644	blob	dd9ec3372f61d2da07d141928a9a3a62f68f5684	13213	data/images/partition-manual.svg
+100644	blob	ea826457137d46989bfc61aa51c8c9a02acbb111	98	data/images/partition-manual.svg.license
+100644	blob	37ff967152ad3721a0d493f46ad7dfa025aeac0b	12377	data/images/partition-partition.svg
+100644	blob	ea826457137d46989bfc61aa51c8c9a02acbb111	98	data/images/partition-partition.svg.license
+100644	blob	c507a674047c737ace383b9e0532c68751a3a770	16945	data/images/partition-replace-os.svg
+100644	blob	ea826457137d46989bfc61aa51c8c9a02acbb111	98	data/images/partition-replace-os.svg.license
+100644	blob	a242b4b5cedbe850985d7b2d78e38877a2686587	5757	data/images/partition-table.svg
+100644	blob	ea826457137d46989bfc61aa51c8c9a02acbb111	98	data/images/partition-table.svg.license
+100644	blob	54f2602a1e2345e89a4c2688faba6c67c7d01c25	3073	data/images/release.svg
+100644	blob	ea826457137d46989bfc61aa51c8c9a02acbb111	98	data/images/release.svg.license
+100644	blob	452e4450c56c10cda33dcc9c5d03753ace458862	8313	data/images/squid.png
+100644	blob	cc08e1f9f15fa851c00e957ec51de6dd34497b0a	98	data/images/squid.png.license
+100644	blob	908205080bccd5d94c722161f0cefd3393a3cb2e	11270	data/images/squid.svg
+100644	blob	cc08e1f9f15fa851c00e957ec51de6dd34497b0a	98	data/images/squid.svg.license
+100644	blob	c198b420bed935c76191e7101e90b95450054f69	661	data/images/state-error.svg
+100644	blob	ef0e9d7cdc61c6c300938175af89ef2e80fed422	120	data/images/state-error.svg.license
+100644	blob	b1d2ad129cb347fd4d97b692ff315a7511821fae	591	data/images/state-ok.svg
+100644	blob	ef0e9d7cdc61c6c300938175af89ef2e80fed422	120	data/images/state-ok.svg.license
+100644	blob	f4f4cf4feaeac420bd5e69427fd295345d3f07f8	924	data/images/state-warning.svg
+100644	blob	ef0e9d7cdc61c6c300938175af89ef2e80fed422	120	data/images/state-warning.svg.license
+100644	blob	a4a8f6c8460700aa47e0c980d2534d8439c024a1	1138	data/images/yes.svgz
+100644	blob	cc08e1f9f15fa851c00e957ec51de6dd34497b0a	98	data/images/yes.svgz.license
+100644	blob	9b1f883bd7dac19e35f7fd5381616cf6c3ffba21	1265	io.calamares.calamares.appdata.xml
+040000	tree	49c944ee78a80bbf8a781ba02652d79775f22e16		lang
+100644	blob	7494692c65de97f8068e59b73f0837df98281c67	2050	lang/CMakeLists.txt
+100644	blob	dddf401e6464a775873be221bdc887c59c01431a	209328	lang/calamares_ar.ts
+100644	blob	522894af46c2341e38c522887724baeca2eb8190	258582	lang/calamares_as.ts
+100644	blob	86ced11f3992e8f136608723ed2e3572a7694d2e	219020	lang/calamares_ast.ts
+100644	blob	45e5d6c9050fdf088875d84b4916b2538433105f	237069	lang/calamares_az.ts
+100644	blob	7949ea4a8a6de82ace54e8c8894da890a6530f33	237075	lang/calamares_az_AZ.ts
+100644	blob	6eaa90eca8d1c062b8ebfe284b4c977c6199aae7	250596	lang/calamares_be.ts
+100644	blob	a3a4804c5f6f83f0313d54aeb41de5136f8a3962	221121	lang/calamares_bg.ts
+100644	blob	9f08c3813d013f6b387c301a2cfdef57084825ac	218348	lang/calamares_bn.ts
+100644	blob	a569aee9084fdb8568d17cfebc3fd0632736ddf8	236978	lang/calamares_ca.ts
+100644	blob	890995de7a774782be80d67756fc8c5753fc2cb9	229929	lang/calamares_ca@valencia.ts
+100644	blob	8e03b527ae7a7dec544fb06d185e4d94f57fba1d	237110	lang/calamares_cs_CZ.ts
+100644	blob	926fca66f0e8d838d409003da637eaae23dc9731	226111	lang/calamares_da.ts
+100644	blob	a6b385bd33e1af321e80f7e2fa35dd371f538040	235310	lang/calamares_de.ts
+100644	blob	c3b08c5d8d0b6f6a64f4cdbc1f90375711aa150f	211332	lang/calamares_el.ts
+100644	blob	19c979644c7a955e6a2caf3e101844f4093aef2d	229366	lang/calamares_en.ts
+100644	blob	bada0d3fd41f1d3e786fffc6451f5daec9002119	209640	lang/calamares_en_GB.ts
+100644	blob	5c8d8574b5a5726722d7c88cc8e6f6c592068c18	196559	lang/calamares_eo.ts
+100644	blob	60959b887c3ce135ed0b7ed244f2805d792b824e	238294	lang/calamares_es.ts
+100644	blob	0dd159f414d82ed41e46877252e8dac1ba412815	215559	lang/calamares_es_MX.ts
+100644	blob	7114d184f19126ca9f446ee2dac74d162adbf01b	193613	lang/calamares_es_PR.ts
+100644	blob	8a510d374155e33f8d7b4944e91ac58c7ab15fca	211431	lang/calamares_et.ts
+100644	blob	f694415d46c98922429513b52ee4fcb44e6e1870	203787	lang/calamares_eu.ts
+100644	blob	3cb8b1b11dd072d6e8f94a9dedf7052e2275f67c	248232	lang/calamares_fa.ts
+100644	blob	43a97f6eddcebed8a360c35e5114026cd086a93c	231088	lang/calamares_fi_FI.ts
+100644	blob	4b33133af6a7f30345430127d6bb3aaa6d56da3f	240207	lang/calamares_fr.ts
+100644	blob	8cb96ec3278c1fb0cd2fcb621c414b27ee69735b	229895	lang/calamares_fur.ts
+100644	blob	d3e9af666be66f5a405851235c380627171e83b6	214660	lang/calamares_gl.ts
+100644	blob	f793c18e96a1929618bcf8bad180582a9d98272b	192850	lang/calamares_gu.ts
+100644	blob	e0a741b5b2be10de71703cd58fb4d5078f6327cf	246507	lang/calamares_he.ts
+100644	blob	2e61ae44364fc6225ee13d2c3bc2da0fc314acf8	278637	lang/calamares_hi.ts
+100644	blob	905f95d1563a200bebc51f0ee52d25bcd399b6b0	232864	lang/calamares_hr.ts
+100644	blob	835df7d784b86398efa5108bc8d26f1cb2537003	218962	lang/calamares_hu.ts
+100644	blob	dd7931e09db34f78063d70ca726224be4348543a	198	lang/calamares_i18n.qrc.in
+100644	blob	676de374edd36c26b14f2db7bb5a3f410393bad0	215091	lang/calamares_id.ts
+100644	blob	b7d08ce7e1c7e34239de8ead316b96391b6faeaa	196821	lang/calamares_ie.ts
+100644	blob	451cb1a0484e4b7aa31f62403cc8f18de0917fe7	202460	lang/calamares_is.ts
+100644	blob	f49e78b43312bdc519c4d90fafd5ac464cd09af9	226781	lang/calamares_it_IT.ts
+100644	blob	50326192be80a5c495c45acebcf2b07d9a7c71e5	192602	lang/calamares_ja-Hira.ts
+100644	blob	21034d5f09a50b83e715d9d674b327978efec1e4	247324	lang/calamares_ja.ts
+100644	blob	31382cb8ea038f56b7ce403f912b7f9b501b759e	193157	lang/calamares_kk.ts
+100644	blob	0e2621e895a36c3d3f994ccf852f9f176205d41d	193276	lang/calamares_kn.ts
+100644	blob	1c341d9418cea989cac20395314af1e978eeade6	238727	lang/calamares_ko.ts
+100644	blob	f50a5a36fdcd4df787bc9e993259f62dc9e24c3f	192597	lang/calamares_lo.ts
+100644	blob	b8f7557831cf68060d3620f1d0d3e5ff4e0ea1f2	237669	lang/calamares_lt.ts
+100644	blob	d228e56bfb24121d769a71104e016e50e5aac857	193103	lang/calamares_lv.ts
+100644	blob	1b304f41beb156a826495bfb2b35362d6ce51e40	192983	lang/calamares_mk.ts
+100644	blob	cab3a0840fb2411de2ed9a85f7f5f39bc35ef585	272508	lang/calamares_ml.ts
+100644	blob	fed837c18fda170771b5497546782e7bb19b6f3d	195845	lang/calamares_mr.ts
+100644	blob	cf9f7cc2032946fb04803d9c19094e49d93d9a0f	195492	lang/calamares_nb.ts
+100644	blob	8eb7baa1070ca552ef3931e3dda8f0df5b89da2b	193892	lang/calamares_ne_NP.ts
+100644	blob	0b3307ab189a5b3d1e12dbc524b0732f27f0856f	228728	lang/calamares_nl.ts
+100644	blob	9a931e4c213f45ef8e4c40e56f6e14e99cb3ce01	197621	lang/calamares_oc.ts
+100644	blob	2441b16fcb8f4384b95065267a1c9a69af83d374	216142	lang/calamares_pl.ts
+100644	blob	14a8b197c227d8e6e8faff471b92ca1b43c2dde5	236823	lang/calamares_pt_BR.ts
+100644	blob	7556313b9405aee1c51fec94a677ec66cd74852a	237487	lang/calamares_pt_PT.ts
+100644	blob	a5d15bdf235023bd80f5bd582bdc8d4a0d89bae9	212058	lang/calamares_ro.ts
+100644	blob	a5b16898b863be30a3478ffad25d7039830dac40	245977	lang/calamares_ru.ts
+100644	blob	067afae9afeb11970e20a74081d1e9d85217ae3f	277344	lang/calamares_si.ts
+100644	blob	c11b2b050af27c36da27302ec9aae60bddaa341b	234100	lang/calamares_sk.ts
+100644	blob	3f4d2adb0cb889c10533a7ceac3690b7f202929c	196015	lang/calamares_sl.ts
+100644	blob	1c8ac3f474dbdb29370fb63c9ae9e67083e87353	235376	lang/calamares_sq.ts
+100644	blob	f81e621f3bd231856ff6206608a36449df083c90	197174	lang/calamares_sr.ts
+100644	blob	d588941c1ee1b238de9932c1cc9fd197019b1db5	195497	lang/calamares_sr@latin.ts
+100644	blob	181d2a5c05e8ae202bc14d6a493d304e08b310bb	232732	lang/calamares_sv.ts
+100644	blob	0fd9c5d3dbacbbe161f2417fd18d9511ba17dc06	192916	lang/calamares_ta_IN.ts
+100644	blob	4b00ab35523ddef2f567c112dcd2f908c18aa41b	197224	lang/calamares_te.ts
+100644	blob	404053a438613c25825784862b3a857bb8a9f3a7	253986	lang/calamares_tg.ts
+100644	blob	305b8b176ab858031aa887f64d8435af4a39ab03	215536	lang/calamares_th.ts
+100644	blob	4024fa8c1c091a097946bee697848a2fc7d4e1c4	233552	lang/calamares_tr_TR.ts
+100644	blob	fd6264aeaf5ab62a465861e946bcf1354dd3264c	268997	lang/calamares_uk.ts
+100644	blob	d473add2ae41a30a01a6cd72ce8c2cc019149243	193249	lang/calamares_ur.ts
+100644	blob	6ee4801112231bc21a27e456d95157196722c4d6	192597	lang/calamares_uz.ts
+100644	blob	ff92501fcea8b4cec41ed13ba0203277e21417be	232922	lang/calamares_vi.ts
+100644	blob	71d060fd8efb61b48594feed543b99c7bc59a544	192597	lang/calamares_zh.ts
+100644	blob	f5b7a575db3252aec1a92aefb6aec860c7664351	223728	lang/calamares_zh_CN.ts
+100644	blob	57e63b41928ed5927f2a8e64ebb47ff8b887f6de	193285	lang/calamares_zh_HK.ts
+100644	blob	e6d8a27f4a3a4be622ac7a8fdf5d5d387dc78c92	226564	lang/calamares_zh_TW.ts
+100644	blob	08dc549050eb1645b2396722a0f7d9a175e00f52	196540	lang/kb_en.ts
+100644	blob	893bed9ae77a98c5a83fdc49cf52fb92a2a46caf	201016	lang/kb_tg.ts
+100644	blob	7321113a2bba20ef760e75130299de47c0db100b	14406	lang/python.pot
+040000	tree	57df832d33935586ea07115111bff78215fb00fe		lang/python
+040000	tree	b2f799aaaa9ebfdb146e3232d665a0a672d3787f		lang/python/ar
+040000	tree	cf957cca2d7148db15454217ea3c1de6a760298e		lang/python/ar/LC_MESSAGES
+100644	blob	552481820abb035b382d392814ccf5e3f47ff95e	12029	lang/python/ar/LC_MESSAGES/python.po
+040000	tree	ed63acafc338666e98e13c39e2f6619b1e4df2db		lang/python/as
+040000	tree	4a8f09b252b6febc8694a187f884929d0e172e7a		lang/python/as/LC_MESSAGES
+100644	blob	e66d7b52da48b0d8e7ccf217bc823993b892c69a	15917	lang/python/as/LC_MESSAGES/python.po
+040000	tree	ac690805684de5c6c0be4c8f04a3909802c41c67		lang/python/ast
+040000	tree	a2e3f80aec6cdcb5a96b2a516565722ddeb32267		lang/python/ast/LC_MESSAGES
+100644	blob	44961d9097b68ad2169a223b39e62ce8fd97084e	12480	lang/python/ast/LC_MESSAGES/python.po
+040000	tree	3b617360d4d22f10102f1cf4b56b2cee3933720a		lang/python/az
+040000	tree	7f682f8ea1b2f7312010fa26bb3121f5ed75d575		lang/python/az/LC_MESSAGES
+100644	blob	cc41fb5a644259f18404a002ebbef80f2f2cfb05	15198	lang/python/az/LC_MESSAGES/python.po
+040000	tree	3ccec22662643b747779e965c2f0831c0115359f		lang/python/az_AZ
+040000	tree	18ee1aa41dabc7a0ed4534b89a028220191eb0ba		lang/python/az_AZ/LC_MESSAGES
+100644	blob	1b344df5f12ade314c2d696c89fc4ef74c9ebd5f	15217	lang/python/az_AZ/LC_MESSAGES/python.po
+040000	tree	4328021e50f6b902d7028de8836c6c48dcb48914		lang/python/be
+040000	tree	2d85944f6002ee92b052aafc81ae518f08709bfe		lang/python/be/LC_MESSAGES
+100644	blob	1c079d708fd7178eaaefb44a70a4dd9200049ff2	15506	lang/python/be/LC_MESSAGES/python.po
+040000	tree	06b91ded2186b80266345c2cdcc47e2a3c63ac81		lang/python/bg
+040000	tree	8ce4d50b1aafe09f9ae2ae2731a26738d3450c34		lang/python/bg/LC_MESSAGES
+100644	blob	1816f8f389067adddf642ceba3d30272ed951ca1	12925	lang/python/bg/LC_MESSAGES/python.po
+040000	tree	a1b6457b156d5cf2ddf1a94961a62fbffcee15b3		lang/python/bn
+040000	tree	2aaae510f5b62a0494191a8ee02c2d4749c39140		lang/python/bn/LC_MESSAGES
+100644	blob	e9b56c0686d8476135b1e7b8016ccff3370d46f4	12007	lang/python/bn/LC_MESSAGES/python.po
+040000	tree	909c0db3e1c8db48ea99d6261ccae821cea000cc		lang/python/ca
+040000	tree	bc40f5ca645ad986c2aa0b54096b6d4e66e61d27		lang/python/ca/LC_MESSAGES
+100644	blob	2e75cdc45eb93527efbf2ec4559767ba1f268c6f	15417	lang/python/ca/LC_MESSAGES/python.po
+040000	tree	08060106af7dc6c865ae66de11572a4d6ad3f0ee		lang/python/ca@valencia
+040000	tree	e3aef998e68b5136c855f9a3debfc654016b78f6		lang/python/ca@valencia/LC_MESSAGES
+100644	blob	f32fa68f55784fd1f3228ba8d6b9cf13f7a0303f	14326	lang/python/ca@valencia/LC_MESSAGES/python.po
+040000	tree	29982880696487cb98563f0e306c46b04c401baa		lang/python/cs_CZ
+040000	tree	d05bdec24a23d05b70100d15f55c3c69f1a6d3cd		lang/python/cs_CZ/LC_MESSAGES
+100644	blob	6788e436b8a851a85651a6f8d5c2a4fceffb97b8	15706	lang/python/cs_CZ/LC_MESSAGES/python.po
+040000	tree	d9e3e85ffd17935c9932ce01637bdc117fee1584		lang/python/da
+040000	tree	587bca64e48c4434a8fe72f7848d573cb9f3578f		lang/python/da/LC_MESSAGES
+100644	blob	0a3c67a1b3d5ba7925252a8bb0bcde1bf153c714	13611	lang/python/da/LC_MESSAGES/python.po
+040000	tree	c6b90c9002ad1e5c30a6d451610d98a7a09e62ce		lang/python/de
+040000	tree	c6f706c39ac9429830a197d83fb840f362840fd9		lang/python/de/LC_MESSAGES
+100644	blob	c4da5054ff8307de9a50e0f9e38240bd2f4f4bc9	15302	lang/python/de/LC_MESSAGES/python.po
+040000	tree	06501e0cfd2e51253fdddaa403a8d946d4861df6		lang/python/el
+040000	tree	cb3d6dbd78b0e2f45d2a7aceb962216f81b108db		lang/python/el/LC_MESSAGES
+100644	blob	37fdd6641fe9cc628569ecc623c4db5fc2daba7e	11103	lang/python/el/LC_MESSAGES/python.po
+040000	tree	477a8df5d977ece09cc7569fea0b5ddb6c41d51a		lang/python/en_GB
+040000	tree	2f7309dff2127e0e9df5bdc460b980793e8c7dd8		lang/python/en_GB/LC_MESSAGES
+100644	blob	911555c2c0d3283342f0fa471f7e6f3dff9a9e85	11248	lang/python/en_GB/LC_MESSAGES/python.po
+040000	tree	d8a6f8dbadafb1e5bf1d3ca76223d04da83dceea		lang/python/eo
+040000	tree	6141a9a3ef45c3c9641ab8b0f01a32b3abecfd71		lang/python/eo/LC_MESSAGES
+100644	blob	f7a6c9c4759e7f05e87281f82b74a9f5607745db	11048	lang/python/eo/LC_MESSAGES/python.po
+040000	tree	7f302ded7c098a43c64a54092906640dec577d35		lang/python/es
+040000	tree	209074de98f8c3f6e5620012d2bfcce30710adc8		lang/python/es/LC_MESSAGES
+100644	blob	c29588f9bb49420455b3a4e46b4d86f0ab13cecc	16219	lang/python/es/LC_MESSAGES/python.po
+040000	tree	670aba7928b31c1c56f8e7f95c27dfc2d6433f36		lang/python/es_MX
+040000	tree	0d2d04a7cdb2905d9b20ec56eb63a19d7901e0f8		lang/python/es_MX/LC_MESSAGES
+100644	blob	f67f07e39fbfb6229e4c9c0b5e4a4a7651fec437	13735	lang/python/es_MX/LC_MESSAGES/python.po
+040000	tree	7d1483e7a735c327062321ad4e2adf13a0f4feb5		lang/python/es_PR
+040000	tree	ed12b9a381ac6aa6427cb86d02f300fb4f617088		lang/python/es_PR/LC_MESSAGES
+100644	blob	a1b120382664b8b518e12ea649d3b34ae70d5115	10791	lang/python/es_PR/LC_MESSAGES/python.po
+040000	tree	a417c91e3a01654f7dc69f6daf3ffd7068c54b5e		lang/python/et
+040000	tree	cd6240b3ef2814f599e75cdfc660645599daaca6		lang/python/et/LC_MESSAGES
+100644	blob	634cf4230673d280f3fa9231adf0887141edaa6b	11345	lang/python/et/LC_MESSAGES/python.po
+040000	tree	6fb8a4621c02fd7efc69eeec061cc3c7548389b6		lang/python/eu
+040000	tree	e856222ac3cca6163770bf78e4added3f4736fef		lang/python/eu/LC_MESSAGES
+100644	blob	750b0465fb62676551238053a426e3dd87094d78	11540	lang/python/eu/LC_MESSAGES/python.po
+040000	tree	aacc52e3724b4e9d050098e7ca69da0784442c54		lang/python/fa
+040000	tree	f0de95ff044345570ae795bafd719e6f270dd10a		lang/python/fa/LC_MESSAGES
+100644	blob	a76d6d1aba51ebfb4681f238b68d5503a76d4af2	16144	lang/python/fa/LC_MESSAGES/python.po
+040000	tree	dbe64632797a30df37abee92c7fc95afc343c426		lang/python/fi_FI
+040000	tree	f77bce6e475919fc5f560ee4408ce2d101d41e7c		lang/python/fi_FI/LC_MESSAGES
+100644	blob	8cf356fdaa1c9b86632acaea458e71c33c09665e	14977	lang/python/fi_FI/LC_MESSAGES/python.po
+040000	tree	775023c6d3ec932c9545a3c1c494d153dc10090d		lang/python/fr
+040000	tree	ae828384a3801c91c0b28ceb149318c0b95abb56		lang/python/fr/LC_MESSAGES
+100644	blob	0bc8c1e1bb22c49de11737113615a2f1a864c46c	16009	lang/python/fr/LC_MESSAGES/python.po
+040000	tree	79704a45bb2670afb0fa7482f9ae77f9982ce267		lang/python/fur
+040000	tree	cbda0e4fd5b7d7de6a2aa68fa4edfb8ff9b85278		lang/python/fur/LC_MESSAGES
+100644	blob	efd03caf960cf33d7aa103cef22ded3a447d2799	14084	lang/python/fur/LC_MESSAGES/python.po
+040000	tree	1179cc75801de2a5ef3abc3bb2b0b7d560cf695f		lang/python/gl
+040000	tree	61a4254ce8fa1a6cd6c833f1294d961811c069e7		lang/python/gl/LC_MESSAGES
+100644	blob	3d5404e9d4db334d967e3c7e45b45be50e524e56	11633	lang/python/gl/LC_MESSAGES/python.po
+040000	tree	f89d72742830d66cb0a64ce5cdc81a9ed54a160d		lang/python/gu
+040000	tree	5b6213bdfc95bb886d2769d14024b387ac7a3d2a		lang/python/gu/LC_MESSAGES
+100644	blob	37573ac561c4d2c9ade91a5226f3514ddb739624	10707	lang/python/gu/LC_MESSAGES/python.po
+040000	tree	e91c036bf794b828881446c319cf554c988b822b		lang/python/he
+040000	tree	498bbcb33d11d82c30dd5ac4d8548dcd4fe4a945		lang/python/he/LC_MESSAGES
+100644	blob	eb896294907e077aedb8bc93e7179278ff700793	16601	lang/python/he/LC_MESSAGES/python.po
+040000	tree	424eb42e17ed079e650e40ac354662719d1dce5c		lang/python/hi
+040000	tree	10cfe868b2ba3a454a7292632c8f2e979b4fdde1		lang/python/hi/LC_MESSAGES
+100644	blob	7f14e243e9d84d4c8bfdd740ac69e2570b94500c	19108	lang/python/hi/LC_MESSAGES/python.po
+040000	tree	7191d2074eaee6a3ade1a83275469a4e5441eef7		lang/python/hr
+040000	tree	c1edb5551f0f57bf39c7aaa01affaef4e6f08336		lang/python/hr/LC_MESSAGES
+100644	blob	3e5309798109be9b156fdfc7c3f95a381d02ffc5	15087	lang/python/hr/LC_MESSAGES/python.po
+040000	tree	93f8f43a37cb1cbfd0965c430af2386e46d420bb		lang/python/hu
+040000	tree	fad19359ea8f1059f8b1494bcc3770b0339216f5		lang/python/hu/LC_MESSAGES
+100644	blob	f6cfa4b29438f0132b287c8b320ef3357868e019	13726	lang/python/hu/LC_MESSAGES/python.po
+040000	tree	73aefa7d3453f1d7734725fd7d2e3207e16188aa		lang/python/id
+040000	tree	5c56fe31a99e32d006e2627e4337b5d10f1c94db		lang/python/id/LC_MESSAGES
+100644	blob	7e96cff3a4db67a7d5fd5519ee68644f4838cc70	11485	lang/python/id/LC_MESSAGES/python.po
+040000	tree	62849ef7cd204d814202cacf2b9888303ca68db6		lang/python/ie
+040000	tree	0a359cd3c50d8dad3ee2a3db60ed52a8dd37e6a3		lang/python/ie/LC_MESSAGES
+100644	blob	542aa39f2741f30e5501591b7331fe7d8b80d3aa	11785	lang/python/ie/LC_MESSAGES/python.po
+040000	tree	f3f646ecca1c97241da67087b672ff10afd044ca		lang/python/is
+040000	tree	156bc34caf0472d9d5b2eaa31158e06ef0a917b2		lang/python/is/LC_MESSAGES
+100644	blob	159832f795af4bcde88d8bc76d9969e8e1cafee3	10968	lang/python/is/LC_MESSAGES/python.po
+040000	tree	dc12cb58877cc3ca52d13acfdbf2f2f4197d8f9e		lang/python/it_IT
+040000	tree	f3751ed1af87f85e5ac3817c5855278ef3cd562d		lang/python/it_IT/LC_MESSAGES
+100644	blob	b5187ea77c1169764a57c79fd83f248eaf0a16b9	14688	lang/python/it_IT/LC_MESSAGES/python.po
+040000	tree	d15926c04238ab2cc1edf3a23cd9854f41fe0962		lang/python/ja-Hira
+040000	tree	6295b50a1cc43c2e1cabe534da0b7b0c30ed87c9		lang/python/ja-Hira/LC_MESSAGES
+100644	blob	5dd940672077a478a4274bba8ffd7d473039e1db	10695	lang/python/ja-Hira/LC_MESSAGES/python.po
+040000	tree	ea0f8d8d8d2cbd67a12a1e87f2ea7247699a51eb		lang/python/ja
+040000	tree	492bc7280d37d4c80d43c1fe58c083e7f91bd74f		lang/python/ja/LC_MESSAGES
+100644	blob	10f7f4310da3fb056c6ab3de021656116b935faa	16513	lang/python/ja/LC_MESSAGES/python.po
+040000	tree	f8504185503c643616656b0b57fd37669b111290		lang/python/kk
+040000	tree	df02bed816f3bb274b965e524a49452e002726a2		lang/python/kk/LC_MESSAGES
+100644	blob	e6f2bb036aa199ee5f24d819f07589488205d299	10703	lang/python/kk/LC_MESSAGES/python.po
+040000	tree	e49f1d81ca6f582621567696c8e96300fdf70203		lang/python/kn
+040000	tree	82b8a0aeee5f8b159398ebdd176fb8be2b7ccfed		lang/python/kn/LC_MESSAGES
+100644	blob	3c1265d64c1387197368abf574d175d76737d372	10705	lang/python/kn/LC_MESSAGES/python.po
+040000	tree	a4e9e70a4e7483f99117459fccccb24392c4b3c0		lang/python/ko
+040000	tree	2c5156310ae3bcb10057d9b7bf0484908d65e3c1		lang/python/ko/LC_MESSAGES
+100644	blob	dc2f27b8cf1b1a77b24e6a5c6e225468e3621657	15533	lang/python/ko/LC_MESSAGES/python.po
+040000	tree	aa1cb49552e2afc0d60874623e112467510dca27		lang/python/lo
+040000	tree	42170c5bde5a19299d4aa49a298ed7c003fb5491		lang/python/lo/LC_MESSAGES
+100644	blob	d039427662b0fc948fa31157581cc5dc1b125d09	10669	lang/python/lo/LC_MESSAGES/python.po
+040000	tree	1537ffa39e856a7c808ee0d512973739c966ddba		lang/python/lt
+040000	tree	1aaa3771fc05532bcf2b50fc0bf9886e1316e500		lang/python/lt/LC_MESSAGES
+100644	blob	86ab5a5042d685e196343d7b45814c1a80a48359	15490	lang/python/lt/LC_MESSAGES/python.po
+040000	tree	e4664ec3a23ad5abb917a2b6680594758cfa54f7		lang/python/lv
+040000	tree	0bbe33686885b07ae71b2438fd63636de1b4df57		lang/python/lv/LC_MESSAGES
+100644	blob	359fc75edd7f27ee251628a890db38c6e7d29093	10767	lang/python/lv/LC_MESSAGES/python.po
+040000	tree	d0bafe81076e9eafed3c65a274bab333926daa8f		lang/python/mk
+040000	tree	70eeaecece9eb5c9f5cfe1b3451c816bbd56eb9a		lang/python/mk/LC_MESSAGES
+100644	blob	b60863411b00534e3720137453926fd9a910d062	11712	lang/python/mk/LC_MESSAGES/python.po
+040000	tree	331000b53d0ac69f947424fb67acc58b84bedb4d		lang/python/ml
+040000	tree	a3cd142fb8890396dbd0056f0f5e7b1491c28fc2		lang/python/ml/LC_MESSAGES
+100644	blob	8c8538c79e787c70e04d1b20ebf28b06dde47027	11033	lang/python/ml/LC_MESSAGES/python.po
+040000	tree	a754d46d416d8cbd86da33980a2e223ab2625593		lang/python/mr
+040000	tree	97a344e474ce8282ac4a7452280df6932cc0b098		lang/python/mr/LC_MESSAGES
+100644	blob	c58ce5feb744028da2f8234b940f6990228113e3	10706	lang/python/mr/LC_MESSAGES/python.po
+040000	tree	d1473ed236abcd856da2842595872d7e2163ba53		lang/python/nb
+040000	tree	9d0c1dd66d15b062a9822d38b78f52a097f05bf3		lang/python/nb/LC_MESSAGES
+100644	blob	432ee6a288a17c971802583952d6297e70e4d70f	10952	lang/python/nb/LC_MESSAGES/python.po
+040000	tree	17e7d1868ec187df42676edc34260fc5967dbf22		lang/python/ne_NP
+040000	tree	93325d4f42b4133dee3f5e2761b6b35257e3d715		lang/python/ne_NP/LC_MESSAGES
+100644	blob	0352f312892ac83d6112f0a46454514e10aa1fc5	10719	lang/python/ne_NP/LC_MESSAGES/python.po
+040000	tree	adb8311c620c233f7ade6be278af6bac88386e8f		lang/python/nl
+040000	tree	f69b6b3139463cbb8bb766a11ae21de6a29a6973		lang/python/nl/LC_MESSAGES
+100644	blob	cb4f2301a357461d9beaef625d79bd454e50a27a	13896	lang/python/nl/LC_MESSAGES/python.po
+040000	tree	306c114db8ed08e7a5ac6bb1519024bb0f682175		lang/python/oc
+040000	tree	17db41b16e83c536a104801fc981ff181954e901		lang/python/oc/LC_MESSAGES
+100644	blob	7082f30999ccebe12ee29817fd69df2af8b88b9d	10822	lang/python/oc/LC_MESSAGES/python.po
+040000	tree	defbb575d4b8a78b327e6af98e6c629b2b8a82e8		lang/python/pl
+040000	tree	ba828c8a5cdab047e9fbbd34ecbaff163f7fc030		lang/python/pl/LC_MESSAGES
+100644	blob	aab2d9603ba0d9c71b3aa9bc8b6011ff6af1c9cc	14291	lang/python/pl/LC_MESSAGES/python.po
+040000	tree	37f5443ccbd6dd1c7faacce3afbe1cc2dbcae2fa		lang/python/pt_BR
+040000	tree	d1f8645150011e172ecf0c623ea284d39c7307ef		lang/python/pt_BR/LC_MESSAGES
+100644	blob	122da0e9bd4a0cfb72477923c2cd94e7615d26c2	15611	lang/python/pt_BR/LC_MESSAGES/python.po
+040000	tree	3e0b20a49662fbee1bb14d2c3300b14ba1befb50		lang/python/pt_PT
+040000	tree	e4717b5728a334514740710d29b3d112460721a5		lang/python/pt_PT/LC_MESSAGES
+100644	blob	1a4dd86c851a57d0cf946319f06a2e9293880ac5	15636	lang/python/pt_PT/LC_MESSAGES/python.po
+040000	tree	7f491c7200ac91c1c4919b518ff3c8c64aafdb2f		lang/python/ro
+040000	tree	7d96734a4e4af1aff6cd61d2c0ec96a83fc947fa		lang/python/ro/LC_MESSAGES
+100644	blob	c4d4a8c0eeb7ed3d2b36dcd10acb029b518abcda	11400	lang/python/ro/LC_MESSAGES/python.po
+040000	tree	9bbe8b33f2092eed8d0499af5b24f5236edc0372		lang/python/ru
+040000	tree	1dd990e66a9c1e817640ca0ae5c55651818feb02		lang/python/ru/LC_MESSAGES
+100644	blob	c7ad0047018a541e6422ed6dd2190bcc0bf3ba41	12407	lang/python/ru/LC_MESSAGES/python.po
+040000	tree	f03ba9b5fb543414613a4246eecd9a66382b3039		lang/python/si
+040000	tree	ba3d727cb29733977ba6ad4de3b51922b4aba440		lang/python/si/LC_MESSAGES
+100644	blob	267e2359797d9d64ab0db42a89db87e76fac0d80	18767	lang/python/si/LC_MESSAGES/python.po
+040000	tree	b1e69201fdaca2271850998c2439f913ffa4d280		lang/python/sk
+040000	tree	6e521c35cf707bf54255639812250f87359e4b71		lang/python/sk/LC_MESSAGES
+100644	blob	d9d113213a1d744d340f076805e1c18ed0b4c282	13641	lang/python/sk/LC_MESSAGES/python.po
+040000	tree	deb06914b02aee1fb5a2cdef90c4e8913b7db275		lang/python/sl
+040000	tree	5bce2f229c9c94819d8219ec57bff986e0f8d11d		lang/python/sl/LC_MESSAGES
+100644	blob	f9402c8bc8216cf01084290756af070403dbfcef	10812	lang/python/sl/LC_MESSAGES/python.po
+040000	tree	96b3462830e8e2b77693eaf2b2fb43700e2f67d5		lang/python/sq
+040000	tree	744012bfbdfcaf2920a48e6c3cd255bdee26b423		lang/python/sq/LC_MESSAGES
+100644	blob	bb458ca6a3db14158040a6bcb2c9443cc1003bba	15115	lang/python/sq/LC_MESSAGES/python.po
+040000	tree	84b7570440df803ed7e1c837f1dc6682a348e4be		lang/python/sr
+040000	tree	f83edb99870b7c6baac199db50375874889d5082		lang/python/sr/LC_MESSAGES
+100644	blob	c4d4480e05700c32dbd670224b8e676f06050d29	11543	lang/python/sr/LC_MESSAGES/python.po
+040000	tree	8396b8812af7490e21777f29c35e39961cc3fde8		lang/python/sr@latin
+040000	tree	cd2108664e28b159dcb0d6fc4b91e7c807f1fb97		lang/python/sr@latin/LC_MESSAGES
+100644	blob	9dad5fcc879ba476b730ffc6184ad5186ec0eab1	10826	lang/python/sr@latin/LC_MESSAGES/python.po
+040000	tree	d5a9beb2753d4702c0c8939227311e73ccbd2d5f		lang/python/sv
+040000	tree	14068a2631834b5024e22f69a68f5602ac8b1e4a		lang/python/sv/LC_MESSAGES
+100644	blob	2756d98be889515924c1439cffb6ec94e82dc7b9	14940	lang/python/sv/LC_MESSAGES/python.po
+040000	tree	15227e72b8d90ec5cdbf7114fee2fe6d45351388		lang/python/ta_IN
+040000	tree	adf72ddb1ed8f40c2e32646215481da48013b1c0		lang/python/ta_IN/LC_MESSAGES
+100644	blob	a2533ed346f0176234f6354b969688ed6513ed5d	10718	lang/python/ta_IN/LC_MESSAGES/python.po
+040000	tree	9cfd243216db0de01108f8042e6d339a682e6c92		lang/python/te
+040000	tree	66241a592cb0bd8fa4aa973cc7ba5ccf07a0a5b1		lang/python/te/LC_MESSAGES
+100644	blob	c77fc0462d07d9a242548f9ca73a43e0ac9ece2b	10705	lang/python/te/LC_MESSAGES/python.po
+040000	tree	da5e86eb15f7c1c04620d00031a26cacf64ea0ed		lang/python/tg
+040000	tree	c5f864b6002cb0c3a89c0f060cef892fd6458f9b		lang/python/tg/LC_MESSAGES
+100644	blob	04912fcd8efb8fc8f3266cdbad3707e99db709cb	15515	lang/python/tg/LC_MESSAGES/python.po
+040000	tree	8c08f531c6d78f03e6e352b73e92fcb8bbbc38b9		lang/python/th
+040000	tree	cbbfc44ce0625e4f66a4a7b06113075722bfac93		lang/python/th/LC_MESSAGES
+100644	blob	395c481f21230a0a8dfd88c86fd3819bd642e117	10670	lang/python/th/LC_MESSAGES/python.po
+040000	tree	ba9f6d0d94b730fd0a28f8b80ef6fd148971f9f0		lang/python/tr_TR
+040000	tree	a490ed45497afe71e4787bb2a874129bc6fd8748		lang/python/tr_TR/LC_MESSAGES
+100644	blob	6470301c1fad2ca5e29a263e3de2e665358a3915	15046	lang/python/tr_TR/LC_MESSAGES/python.po
+040000	tree	88cd95db6968166aab890820a140cd20e666013a		lang/python/uk
+040000	tree	661363a7624f6f91ada50e707c4f13903e10709a		lang/python/uk/LC_MESSAGES
+100644	blob	255c33a488c2f5b82f20e7ddac95172584d1b880	18332	lang/python/uk/LC_MESSAGES/python.po
+040000	tree	8f0d317e07817044fe44f7bffeb78bb1b685f6a3		lang/python/ur
+040000	tree	505dc0c976ca7aa00e7c76503affa39d8cba7ad6		lang/python/ur/LC_MESSAGES
+100644	blob	26e3db7fb6bb7255436b8824bdecc9add0294f5d	10703	lang/python/ur/LC_MESSAGES/python.po
+040000	tree	5f50f9c58b509b292c029d7d3b1478660d755934		lang/python/uz
+040000	tree	c1618d22fea3948ee5510611c664425e90522863		lang/python/uz/LC_MESSAGES
+100644	blob	8ab5489f91b74392a3a4b8c679fb2e71eda248b6	10671	lang/python/uz/LC_MESSAGES/python.po
+040000	tree	8ab57928baacc6ed182ba01011745aaee7a4a002		lang/python/vi
+040000	tree	a75c54d143cf3307f88fcfefa7dfc92d8ec686af		lang/python/vi/LC_MESSAGES
+100644	blob	7f32565c908ded51d129d4e5180c1bca5b34ea67	14458	lang/python/vi/LC_MESSAGES/python.po
+040000	tree	fa1d0711855c4a19c52cf29b5a72180cdb2ace7c		lang/python/zh
+040000	tree	76b5c30a6937370206fbdfaf58fe1a7608d5d2dd		lang/python/zh/LC_MESSAGES
+100644	blob	51492fb249da1378b01a92890099fe372b6c6b4e	10673	lang/python/zh/LC_MESSAGES/python.po
+040000	tree	4964ceb8f75478f5da06c4015dc0fb91d99be215		lang/python/zh_CN
+040000	tree	184a888ea3cc6256130d3a3f093884cf93ffdf9c		lang/python/zh_CN/LC_MESSAGES
+100644	blob	49e6323b2ea2c906f508dea7a9340266861a7ce3	14316	lang/python/zh_CN/LC_MESSAGES/python.po
+040000	tree	789929595128b739c50730982d539daf36708dae		lang/python/zh_HK
+040000	tree	269ca6a39409cc8376b6d9d3a64687ae9905e1bf		lang/python/zh_HK/LC_MESSAGES
+100644	blob	767ebd4c0141cd0f722e485f7004e6983cf69cc1	10691	lang/python/zh_HK/LC_MESSAGES/python.po
+040000	tree	475a381de8782c3c1bb53b442020753d99448b2b		lang/python/zh_TW
+040000	tree	96a3df4ebf84b0eecb05d099fb462c42d178be3d		lang/python/zh_TW/LC_MESSAGES
+100644	blob	23bb0864979c80b4e5dd029c2c8a6b5eec561fb0	14264	lang/python/zh_TW/LC_MESSAGES/python.po
+100644	blob	b7d14c8bf957ac72cd83fe783b382895538a253c	6812	lang/txload.cpp
+100644	blob	3272cc87668ed8749d2032d1f8d247a19228eadd	104204	lang/tz_en.ts
+100644	blob	ed501dd674dd87cc8920651023a20a00f80e8cb4	104131	lang/tz_nl.ts
+100644	blob	4c60096b51ddb9465a320421ea3e5b5b827ddbce	103370	lang/tz_ru.ts
+100644	blob	c871dbac56ec04b2eb666971f3ad8596bfcff81c	2912	lang/tz_sv.ts
+100644	blob	a5888fb9482bf4b308fc127203c3e2b1957571d4	103159	lang/tz_tg.ts
+100644	blob	3e06226c80f89a76cd2d16cc63930a180956eb91	104213	lang/tz_uk.ts
+100644	blob	b7149efa9d140f8c08a7cfdf42bb65565de94415	108182	lang/tz_vi.ts
+040000	tree	3631a48d40c35cded6390621ef1d8b504a546ea6		man
+100644	blob	2e55b3c8fec761edae6a9a88b8eda0ec26b26d35	2492	man/calamares.8
+100644	blob	8f4d6021330836eca35a6c4e6c278a1c595217ad	9374	settings.conf
+040000	tree	8886e1c9517ab78e2aee1dae6ea2b2f24bc92af1		src
+100644	blob	b1a536f91c5d46d5e8a7739303d9cb416c0daf4d	633	src/CMakeLists.txt
+040000	tree	8e9f91b2018a56ae86ff2d805ae9bf0a9a48e746		src/branding
+100644	blob	09d60118e25ca00db861e4cddacc3adfb0ef9da5	398	src/branding/CMakeLists.txt
+100644	blob	318e2b6d92fcd29efb37427b93474bc022dd7897	9465	src/branding/README.md
+040000	tree	5dbc8b0d4044772248da96518a7576fdebd3bbb0		src/branding/default
+100644	blob	d1baeee85569fac787067c199f2dcb93738597da	5937	src/branding/default/banner.png
+100644	blob	38aa3617effe7956083d749ea95add431b9914f8	104	src/branding/default/banner.png.license
+100644	blob	b29e000b8ff8ae59fef7347643b856ea65cb0062	10489	src/branding/default/branding.desc
+040000	tree	dce325cdd6e3bba5c1208b17380c599a2c696ed3		src/branding/default/lang
+100644	blob	3c4fe0933e44c769680eea2f13620e2ecadaa554	522	src/branding/default/lang/calamares-default_ar.ts
+100644	blob	b02dbd5b10eb51caeae48aa01a3e1ae33db4d954	520	src/branding/default/lang/calamares-default_en.ts
+100644	blob	7d1ef4e82b309ed71fa3a3f03cc4dc97a6350e5c	543	src/branding/default/lang/calamares-default_eo.ts
+100644	blob	ec5e0411a0f94ecb19c41925f7e4f6f0d80fc9aa	548	src/branding/default/lang/calamares-default_fr.ts
+100644	blob	19fd5836176782e2867c3726722e9f994c07ac14	543	src/branding/default/lang/calamares-default_nl.ts
+100644	blob	53316526bc8039e4e05d2860ae5767ccbde9eb4f	86002	src/branding/default/languages.png
+100644	blob	ea826457137d46989bfc61aa51c8c9a02acbb111	98	src/branding/default/languages.png.license
+100644	blob	f4c50e629f629ee2784032ae9b4c5dcc5d60bc4c	2314	src/branding/default/show.qml
+100644	blob	452e4450c56c10cda33dcc9c5d03753ace458862	8313	src/branding/default/squid.png
+100644	blob	cc08e1f9f15fa851c00e957ec51de6dd34497b0a	98	src/branding/default/squid.png.license
+100644	blob	5c367384777a2399518fb17e038cfca8f4050759	2435	src/branding/default/stylesheet.qss
+040000	tree	44c886b97eb80e6d797b1af55906579f7b0a362f		src/calamares
+100644	blob	2912974943a5ac735b6b814cae4781e12ccb180f	2165	src/calamares/CMakeLists.txt
+100644	blob	88e8e2919d232d947f00c62de52be46be514a890	9277	src/calamares/CalamaresApplication.cpp
+100644	blob	77cf3a00bd04f532df04aa6224662c64e99d9abb	1622	src/calamares/CalamaresApplication.h
+100644	blob	e00615bf2d618f6a7358a5950532204e766eb790	21441	src/calamares/CalamaresWindow.cpp
+100644	blob	f5dd7fe3d3544fbe2823ebe031723d98566f2938	1229	src/calamares/CalamaresWindow.h
+100644	blob	826696b4f69224ce621ce43c184bd113b4b2994e	7543	src/calamares/DebugWindow.cpp
+100644	blob	83bfb085e30047dbc74067aade2fa249341fb805	2178	src/calamares/DebugWindow.h
+100644	blob	44ecf04abb407ce5a3c63bb3b0c2778e2b8f8949	4721	src/calamares/DebugWindow.ui
+100644	blob	c29c27fcf6ce3be1c511867f0167623200b21ec1	5557	src/calamares/VariantModel.cpp
+100644	blob	9d332314506472ef3c6f584ab03f3f954b096338	3902	src/calamares/VariantModel.h
+100644	blob	becc1b47a1174518160cb9b3e9e7c0bda70bfaed	2709	src/calamares/calamares-navigation.qml
+100644	blob	4780823cd9b2f4e861c26c4590024a733e65a3ec	4235	src/calamares/calamares-sidebar.qml
+100644	blob	5733ea065f09f776275bec62c2fed19e5b527844	306	src/calamares/calamares.qrc
+100644	blob	80a2b3a62cc3883843db67216a394fa369c436c7	4919	src/calamares/main.cpp
+040000	tree	7396c6f1996e43a232ad93c4e2affea734ca13da		src/calamares/progresstree
+100644	blob	2117a28ae6eacb84d6d0c9ca9dddfddb65fa0884	3813	src/calamares/progresstree/ProgressTreeDelegate.cpp
+100644	blob	d5a5abcbc6bbfa88e14ec0d65154096817931fce	944	src/calamares/progresstree/ProgressTreeDelegate.h
+100644	blob	900dd5028d8326de278c4e4414610badd499bd31	1382	src/calamares/progresstree/ProgressTreeView.cpp
+100644	blob	00decb6c3db365d604d98d1ce3d63603cec77775	1002	src/calamares/progresstree/ProgressTreeView.h
+100644	blob	73b19aa261f75a9674e941928158e53368e36f0d	2463	src/calamares/test_conf.cpp
+100644	blob	87d90c882fe747a1d69a247971d98f20a96eafd7	18032	src/calamares/testmain.cpp
+040000	tree	a4ba6ee6f3a55c925e0df1d7a0addf0aa9527622		src/libcalamares
+100644	blob	767c2ab398b5b2c75743bab618eed8fd385dd8c3	8753	src/libcalamares/CMakeLists.txt
+100644	blob	86e597b4b863a377b249ababfbd6f35ba650a609	2563	src/libcalamares/CalamaresAbout.cpp
+100644	blob	88d499953ce15d7dcdbb22afaa53c537bad83ed4	917	src/libcalamares/CalamaresAbout.h
+100644	blob	23d4ebfd0bb722446fae594c97250362f9ee3a17	1102	src/libcalamares/CalamaresConfig.h.in
+100644	blob	5a83d467f9eba6d9716b6f5823332ca8bab9221a	764	src/libcalamares/CalamaresVersion.h.in
+100644	blob	89b1beee845bf95ec4b1efdda567bad814be9db1	470	src/libcalamares/CalamaresVersionX.h.in
+100644	blob	45a321cc237e9092574ee5813c482cb447e6d318	723	src/libcalamares/CppJob.cpp
+100644	blob	f906a0dca0c7ad6341c41bfae39516e7eff435b2	1121	src/libcalamares/CppJob.h
+100644	blob	662ace44d4fa4766b29a2aaf4d38baefc1d5e850	1548	src/libcalamares/DllMacro.h
+100644	blob	9f394e2454e378716153f43b3212262560971455	3874	src/libcalamares/GlobalStorage.cpp
+100644	blob	a0a1940f24c34c7e1105642308ad09c3d6ddb1d1	5731	src/libcalamares/GlobalStorage.h
+100644	blob	902bb2b648d939e02131c0a23dbc72bc20c2d502	1684	src/libcalamares/Job.cpp
+100644	blob	dc89f1c495a607383f38c0cccc06ce027adf627e	4854	src/libcalamares/Job.h
+100644	blob	4852d3ae4e71302e9cc7bdd4234f8dd0d570921f	675	src/libcalamares/JobExample.cpp
+100644	blob	e3506fec1478280d80e05b77c2ef9e1d1b4b8b22	1446	src/libcalamares/JobExample.h
+100644	blob	e15df345e4cc60afecb5041ce2f9bb1c1a98ac5c	8622	src/libcalamares/JobQueue.cpp
+100644	blob	699f52e42809eef3a20c95f7bc22cf34098f08f1	3269	src/libcalamares/JobQueue.h
+100644	blob	da4edd7c258335e090b4da9c35b63187b3fab5d8	1878	src/libcalamares/ProcessJob.cpp
+100644	blob	ab47f30dd11947190bb91bf1e08948e400b27675	1141	src/libcalamares/ProcessJob.h
+100644	blob	ca004ab5fd0b2ee256c7352028fc357a18295168	11817	src/libcalamares/PythonHelper.cpp
+100644	blob	1218068620baf561d9f1fd1d04860dccf2da1fa2	2401	src/libcalamares/PythonHelper.h
+100644	blob	ec17c31f3e78e82a3e034e045f390553482e6639	16754	src/libcalamares/PythonJob.cpp
+100644	blob	af77d741d09edf2057c94eec27ea6ebd7f717c5e	1954	src/libcalamares/PythonJob.h
+100644	blob	ee2c2a70bae75d85148922d67d5f2ff743433625	10970	src/libcalamares/PythonJobApi.cpp
+100644	blob	373812187908935770d314e2e9bc1ae5dc308462	2785	src/libcalamares/PythonJobApi.h
+100644	blob	2ce85ec8d425cd650dcb3bc9e2b7b44752212f00	14203	src/libcalamares/Settings.cpp
+100644	blob	99f4667e9c4827f782dc8880f64c4c512040b26f	6766	src/libcalamares/Settings.h
+100644	blob	51fd92a2f90a5109d22e1304691a08de7f4615ec	20289	src/libcalamares/Tests.cpp
+040000	tree	4796036bf22d9a9a15e8e7237b15e82f07fdc211		src/libcalamares/geoip
+100644	blob	7e5efbd6c55ba3b5bb32840044aff9017c79baf7	733	src/libcalamares/geoip/GeoIPFixed.cpp
+100644	blob	d6e9b0e4196ab8842854b0fc230d6cc965c093e8	1172	src/libcalamares/geoip/GeoIPFixed.h
+100644	blob	9869d7a25ece768c11ab1b7fafb76bb2a2b610e5	2208	src/libcalamares/geoip/GeoIPJSON.cpp
+100644	blob	e9be1410218d5164de1352580354d56c24bbad66	1174	src/libcalamares/geoip/GeoIPJSON.h
+100644	blob	6af857b361eedbe897fc157f1666eeb9960375b2	8035	src/libcalamares/geoip/GeoIPTests.cpp
+100644	blob	4d36edbb0a523619ec9b8d98d0a974af177ebc89	705	src/libcalamares/geoip/GeoIPTests.h
+100644	blob	7f2c30090f4c7a83581f018fec997a640fc834b5	2047	src/libcalamares/geoip/GeoIPXML.cpp
+100644	blob	fb3167b24bee274d18c5e1c184191a6a8d67fcea	1186	src/libcalamares/geoip/GeoIPXML.h
+100644	blob	14de9f39c06df6b485797631bd3222f4bfd4b907	4273	src/libcalamares/geoip/Handler.cpp
+100644	blob	e13198b94965999d945034fdfe10660d6befafbc	2539	src/libcalamares/geoip/Handler.h
+100644	blob	8ebe652088a66e4327389d025374020e4bcb3838	1006	src/libcalamares/geoip/Interface.cpp
+100644	blob	2edf62155f1260d4a4e466f57423117429b2a57a	2908	src/libcalamares/geoip/Interface.h
+100644	blob	0e14dcf91e71193147c98b273d5d864fb611b49d	2028	src/libcalamares/geoip/test_geoip.cpp
+040000	tree	f8ab5e7e4c1ace2ba92ea619789ff653164a3b74		src/libcalamares/locale
+100644	blob	455027ef8c0d7a2375d1c6d2a186ff0afbfd0266	16026	src/libcalamares/locale/CountryData_p.cpp
+100644	blob	c9fb27fbce5dffd7e815f6cf0e3261827323524f	2208	src/libcalamares/locale/Global.cpp
+100644	blob	326fef109dcc118e4d568cfe1e7a23a6d7a41e7b	2641	src/libcalamares/locale/Global.h
+100644	blob	60c36fdf6a49a67511998d7b9eb1243e00380441	2301	src/libcalamares/locale/Lookup.cpp
+100644	blob	d026f9343347f1425a2bc59aef023dcbb4c55663	1512	src/libcalamares/locale/Lookup.h
+100644	blob	80ae195c6f3ea2e70f7a2fd757ffeedc963cac04	17583	src/libcalamares/locale/Tests.cpp
+100644	blob	c0804ebd60481666f34a953a5a43d5bcf0a16307	13314	src/libcalamares/locale/TimeZone.cpp
+100644	blob	e02612f5e28fef9d949596e0f07284065ae58db8	6460	src/libcalamares/locale/TimeZone.h
+100644	blob	3a95722d18bec7ee4e082f6b2a1dd1bfcec570aa	3029	src/libcalamares/locale/TranslatableConfiguration.cpp
+100644	blob	04897c0a411aa8f88428a484cbc8ad4edbced73b	3503	src/libcalamares/locale/TranslatableConfiguration.h
+100644	blob	8f42a4e41a2bd30c497acd39bf34ed297fe303f6	1556	src/libcalamares/locale/TranslatableString.cpp
+100644	blob	663f6a2c231be15ce949d62e481dd2ec61f06738	1651	src/libcalamares/locale/TranslatableString.h
+100644	blob	9d2beafb862e51dc0093ee44b2d9997650e774e6	6221	src/libcalamares/locale/Translation.cpp
+100644	blob	e7f066475d76d060596f991da2f21c241f5d5632	3905	src/libcalamares/locale/Translation.h
+100644	blob	a222a02d450f4d78a22475394d749238b1c7ff91	3505	src/libcalamares/locale/TranslationsModel.cpp
+100644	blob	c755f6dcab8586bb15bc48e365eba356a0fd392d	2845	src/libcalamares/locale/TranslationsModel.h
+100644	blob	c59c60dbb3dfbb8ae038baf893d855691610173d	18303	src/libcalamares/locale/ZoneData_p.cxxtr
+100644	blob	7aff85be10990abde551cbc4bb8adc9dcf095ef6	8845	src/libcalamares/locale/cldr-extractor.py
+100644	blob	b3d9e196dd21f1e38ace1162cdc61e37bbac21fd	2682	src/libcalamares/locale/zone-extractor.py
+040000	tree	a3526270e8fd2f68ef41c54fa113ed34cbd8d2d0		src/libcalamares/modulesystem
+100644	blob	f4bbe7e09fc90f2129f628fe914cbc6f4e03aedb	550	src/libcalamares/modulesystem/Actions.h
+100644	blob	68d7b6514cd6641dde5df10eebf86fe2214e1f94	3319	src/libcalamares/modulesystem/Config.cpp
+100644	blob	5facae3cd643e133c7658a00129eb6973e81904c	4922	src/libcalamares/modulesystem/Config.h
+100644	blob	14fee037144299008e104c560292710bd217a184	5001	src/libcalamares/modulesystem/Descriptor.cpp
+100644	blob	061d178907f87f5e0dd524bc24eb6773e1e9b142	4304	src/libcalamares/modulesystem/Descriptor.h
+100644	blob	948716f6910b53c61cc3f04f362eb5132f68e12c	919	src/libcalamares/modulesystem/InstanceKey.cpp
+100644	blob	e85aa18a4a45a070f9943014409dae8d51ca2401	2555	src/libcalamares/modulesystem/InstanceKey.h
+100644	blob	8fbb0530045a3aad114a68d668cb532d6ee09b7f	4250	src/libcalamares/modulesystem/Module.cpp
+100644	blob	88632cbf5037ed679bfb3493601fd5af631f0343	5301	src/libcalamares/modulesystem/Module.h
+100644	blob	1c5779afebfd5baf5d7fb3212516494e224d166e	2210	src/libcalamares/modulesystem/Preset.cpp
+100644	blob	b768a31c9a4ad722d64a221861ba72be3f196cd2	2723	src/libcalamares/modulesystem/Preset.h
+100644	blob	dc9fe1d77c222d4b6780096748bc4fe8b73f91a7	1653	src/libcalamares/modulesystem/Requirement.h
+100644	blob	4e4a40ec4dc0c6ee00afe8ac2a5ba1f49bb05ad7	4125	src/libcalamares/modulesystem/RequirementsChecker.cpp
+100644	blob	b933a29a8c7a18a9efc54ebc7aebe5bd231dc223	1731	src/libcalamares/modulesystem/RequirementsChecker.h
+100644	blob	b9a09101437a973941963364fdd4fa323016a1b2	3407	src/libcalamares/modulesystem/RequirementsModel.cpp
+100644	blob	bd71ce81f7ab910e912663f5b4a560847118848a	3091	src/libcalamares/modulesystem/RequirementsModel.h
+100644	blob	13a9c864d5aa4db9ad98ac3d91fbc3ebeb282ce2	4709	src/libcalamares/modulesystem/Tests.cpp
+040000	tree	e2035b1d14b79b17e7bbe6fb1be777821894360d		src/libcalamares/network
+100644	blob	536474b2bc4ff9b928015d2878b6a613c6c805de	9791	src/libcalamares/network/Manager.cpp
+100644	blob	6a906c8838ac5cd4ae0a1959faf8ebc6811623a8	4857	src/libcalamares/network/Manager.h
+100644	blob	e5bd34c23e4918b18d926504b39c123c88e219d4	4714	src/libcalamares/network/Tests.cpp
+100644	blob	d72da574af3716e64f835ab4552a0c74c210a8e9	623	src/libcalamares/network/Tests.h
+040000	tree	d5f3b7c6d2fde149306898bddcf3e27d13e82267		src/libcalamares/packages
+100644	blob	aedbc21193f9be6648780cc6a947c4c635c89979	3242	src/libcalamares/packages/Globals.cpp
+100644	blob	a83152ff277501010ea852eb8221934f71485b93	1566	src/libcalamares/packages/Globals.h
+100644	blob	a0422cb36554e081616f16c05ec4dca3479fe6b6	8420	src/libcalamares/packages/Tests.cpp
+040000	tree	6de03fe77a1934dbb0d9188bf4b94fc759ec0d7c		src/libcalamares/partition
+100644	blob	3ac39b36a8b4bc9bf7303ba5384c3fffd569b2b4	4783	src/libcalamares/partition/AutoMount.cpp
+100644	blob	c792eeb99e81646c2634eeb4da97e2c344541eae	1482	src/libcalamares/partition/AutoMount.h
+100644	blob	c6bfc5aba97224c7b411f8ddbc444630984cb0bd	2374	src/libcalamares/partition/FileSystem.cpp
+100644	blob	0f16c2979fd8d02fc920b815b7ce528d1ddba7da	2743	src/libcalamares/partition/FileSystem.h
+100644	blob	a4d2ee9794abcd99605761160dd73018467b2966	1385	src/libcalamares/partition/Global.cpp
+100644	blob	efdec5bd0416b6b08762c803b0f1c20b6398f27b	2421	src/libcalamares/partition/Global.h
+100644	blob	e61c31956ee8de46357c587835a7b833ac22bf19	1335	src/libcalamares/partition/KPMHelper.h
+100644	blob	7220b6151349af36269f7f133fae0f5630919c2a	2384	src/libcalamares/partition/KPMManager.cpp
+100644	blob	871deb8663c45f9e362ba97b97ab89ee2a0ba9a5	1505	src/libcalamares/partition/KPMManager.h
+100644	blob	2f828f7729a346ab10d676c28b09a6ea5a1ca3c9	3154	src/libcalamares/partition/KPMTests.cpp
+100644	blob	c22ba942b5e00c48b902cd6bb091e7b40b44aa50	4196	src/libcalamares/partition/Mount.cpp
+100644	blob	f772c33a4c18ada76dcfac96e1fabff6356c6559	3809	src/libcalamares/partition/Mount.h
+100644	blob	8b4556f7f983e9e8d8185538e35b4709327efd5a	3179	src/libcalamares/partition/PartitionIterator.cpp
+100644	blob	b6207f9434e89f03a752754293e8068e4dbe7f72	1801	src/libcalamares/partition/PartitionIterator.h
+100644	blob	4d54215f3b70013ed241029cadb612a9d5441df7	2576	src/libcalamares/partition/PartitionQuery.cpp
+100644	blob	364c747fee5761c8f0e9038d47b297230431cada	2269	src/libcalamares/partition/PartitionQuery.h
+100644	blob	ddd3be2ef5f40a7844736e820ec6be7b2454b5dc	6703	src/libcalamares/partition/PartitionSize.cpp
+100644	blob	b4808e36e025604656e786c151ee8d11ab0b1e3e	3428	src/libcalamares/partition/PartitionSize.h
+100644	blob	bcdf0cd7fda443ebe5da4cbb2411836dba7cbac0	1136	src/libcalamares/partition/Sync.cpp
+100644	blob	bcb2832edebee995f976fa2c70009dcc3e8cb2a3	940	src/libcalamares/partition/Sync.h
+100644	blob	16f7d78c25d33aadbd20f83e56ab74807dff989e	7454	src/libcalamares/partition/Tests.cpp
+100644	blob	a91fc3ddab5b1dd416c8bbbe4355cebac3198855	1635	src/libcalamares/partition/calautomount.cpp
+040000	tree	a68a7196e648dec8aa459447ad8dd27a832f9a2e		src/libcalamares/testdata
+100644	blob	65a3a284b4c4841f2118304f81c6db9a68a0c560	368	src/libcalamares/testdata/localetest_nl.ts
+100644	blob	d8d2178d190667b22e5f5994a4ecdeca000a2eb4	158	src/libcalamares/testdata/yaml-list.conf
+040000	tree	0a022c35031f22e715998d628412f72c87fc4f32		src/libcalamares/utils
+100644	blob	f39abe7cf031271b5d6ab2aab4c591610ad14d4f	2376	src/libcalamares/utils/BoostPython.h
+100644	blob	7622b006dec12a779451032f7e7a38db8fa43e1c	9507	src/libcalamares/utils/CalamaresUtilsSystem.cpp
+100644	blob	f4f5257c4ff735c57f53a7221f5cc0ef8841a725	13980	src/libcalamares/utils/CalamaresUtilsSystem.h
+100644	blob	7e1f42d2232a8cdff82b1a0a2bc089d02a484428	6330	src/libcalamares/utils/CommandList.cpp
+100644	blob	586b04ed370c58c361aa0b25cb030a17ffa78e9f	3502	src/libcalamares/utils/CommandList.h
+100644	blob	f333d6e645656db16ad92b7838ed17eb708752c2	4010	src/libcalamares/utils/Dirs.cpp
+100644	blob	445cbe1f1574a2bcbd99515610d3c1afb3c6882d	1835	src/libcalamares/utils/Dirs.h
+100644	blob	67a0718f5e8a364e43e43a8ab7851a6748475987	3096	src/libcalamares/utils/Entropy.cpp
+100644	blob	1ca40a68f71e0f0fb0ba7cfcdf9d02f0f2a09082	1292	src/libcalamares/utils/Entropy.h
+100644	blob	10f7cad8cbaa7845421b7ac5ad46b11dc2ad7b1b	7093	src/libcalamares/utils/Logger.cpp
+100644	blob	3c7de2e6796be583cb58b43c744384941c9c9d5a	9656	src/libcalamares/utils/Logger.h
+100644	blob	1462cc0ff1cfa55a8641d1fd417f97a1062740bb	9070	src/libcalamares/utils/NamedEnum.h
+100644	blob	84094e90c22fca6879ffae8487ba97fc4262fe2b	2729	src/libcalamares/utils/NamedSuffix.h
+100644	blob	789746843d01924a376f60156938f9ee34a81731	2990	src/libcalamares/utils/Permissions.cpp
+100644	blob	11d1d4bab8f3df47611a3bb2c2b70c06af2ec341	3350	src/libcalamares/utils/Permissions.h
+100644	blob	9f26a8a1c92195c34b2ad653f53addd1911991d6	346	src/libcalamares/utils/PluginFactory.cpp
+100644	blob	8e841f5e74035f9add173c4a59c80da6a5fb9b01	3168	src/libcalamares/utils/PluginFactory.h
+100644	blob	8d4a9073b72df9aaeee4b2e9fb4552482ccf2c8b	2689	src/libcalamares/utils/RAII.h
+100644	blob	5af97500257dcde60ad2bce4573e6c5f27790f59	6700	src/libcalamares/utils/Retranslator.cpp
+100644	blob	33106d4c870e706a7a10a5731b8b6c96ed75717a	5355	src/libcalamares/utils/Retranslator.h
+100644	blob	d458363343445bd8a142aaff2283890724f72919	7464	src/libcalamares/utils/Runner.cpp
+100644	blob	155375bbe94d115e772f83d410db9d86114b1ca4	3412	src/libcalamares/utils/Runner.h
+100644	blob	f1708d5a3e13d9409b05d0f560059b2debe77add	8057	src/libcalamares/utils/String.cpp
+100644	blob	30fca66d2cabef3a023923006bfe0c8a0bd6c269	3877	src/libcalamares/utils/String.h
+100644	blob	38093869d16ee86095f6c6b1c63739b6a9420e53	1574	src/libcalamares/utils/StringExpander.cpp
+100644	blob	e0b21bee8aa6c0bb8bb85ef41e7e4f49ce111f8a	1934	src/libcalamares/utils/StringExpander.h
+100644	blob	54c5fa859e8133af59e3faece186415a8a250817	7533	src/libcalamares/utils/TestPaths.cpp
+100644	blob	e94c104db68cd6fd1c298a6666d4e227e4efe4c7	39608	src/libcalamares/utils/Tests.cpp
+100644	blob	8d7eda4a9b20ec27284c4759289072a281d9cf60	2360	src/libcalamares/utils/Traits.h
+100644	blob	3dd7e84f096c612cfb8660f2506b9847314ac8c3	669	src/libcalamares/utils/UMask.cpp
+100644	blob	aea79fbc3d4b76de20391efc7535efaf2d51dc8b	1137	src/libcalamares/utils/UMask.h
+100644	blob	3b909dc02ad98c03e673d95d18d1efb8d5ccc31d	3297	src/libcalamares/utils/Units.h
+100644	blob	0aba07f335ac316faa2e661b8807255e8c5c859d	3055	src/libcalamares/utils/Variant.cpp
+100644	blob	6bd7b8def6868327d79292c90c4a2d304b013238	2698	src/libcalamares/utils/Variant.h
+100644	blob	dd7523ae4cac310f024a3750caa99d518efc4188	8247	src/libcalamares/utils/Yaml.cpp
+100644	blob	fa2121b7578097bfccd7b2c3fc29d56fd6d59f3c	2890	src/libcalamares/utils/Yaml.h
+100644	blob	7d54c26b51b72732f01c1e6577e83727aadc3f88	1019	src/libcalamares/utils/moc-warnings.h
+040000	tree	90ce649322c38d3d1980792370233cd54e3799ed		src/libcalamaresui
+100644	blob	8549183fe4f00c7d9434ce111b688f65f56ca589	20824	src/libcalamaresui/Branding.cpp
+100644	blob	a5a2e535df43133a9bf8a3e4415a553f98698bdb	10492	src/libcalamaresui/Branding.h
+100644	blob	20af93a5659b72331b962acfbe68941e9b8cc202	2800	src/libcalamaresui/CMakeLists.txt
+100644	blob	44afafb15a15f30d3ad64b796c7d5841ca09969c	17922	src/libcalamaresui/ViewManager.cpp
+100644	blob	5a449a1536a67dac3f20be9a908ae286d8085a49	9604	src/libcalamaresui/ViewManager.h
+100644	blob	62a7df271ca9a0f84143e710185cc565d4563a82	1896	src/libcalamaresui/libcalamaresui.qrc
+040000	tree	db6d2fe0df1d2bf2a3135682e54c701332204792		src/libcalamaresui/modulesystem
+100644	blob	c2110061c5c9f893af9e9915d8d7aab9bb470d82	2855	src/libcalamaresui/modulesystem/CppJobModule.cpp
+100644	blob	b999fd0a3bdc9fa837813ce9e537d96903301dc2	1388	src/libcalamaresui/modulesystem/CppJobModule.h
+100644	blob	7f44a0052af445fb88189a521af035255ace32ab	3953	src/libcalamaresui/modulesystem/ModuleFactory.cpp
+100644	blob	170e27e8eb0c8eb112ec8af1b5783804a48afc3b	1343	src/libcalamaresui/modulesystem/ModuleFactory.h
+100644	blob	beca304a5d3287a735771acc3ba8ba53f27d7438	15566	src/libcalamaresui/modulesystem/ModuleManager.cpp
+100644	blob	7f7ead05e1e36b4e63335a9007b2af776395577d	5973	src/libcalamaresui/modulesystem/ModuleManager.h
+100644	blob	2671d08992044f568f47b0145968bf9d2bbcc01d	1364	src/libcalamaresui/modulesystem/ProcessJobModule.cpp
+100644	blob	645127d471650d16cd3dbb9d3c03b78e057ead7c	1425	src/libcalamaresui/modulesystem/ProcessJobModule.h
+100644	blob	42acc0c6983d34e5237e5aceac884f5fdb64befe	1158	src/libcalamaresui/modulesystem/PythonJobModule.cpp
+100644	blob	4424cc7d46956daf855ab57aee2c24dcc4d8b79e	1273	src/libcalamaresui/modulesystem/PythonJobModule.h
+100644	blob	32c05bdba1848d4d5f72d15a8c62366684a18d41	2813	src/libcalamaresui/modulesystem/ViewModule.cpp
+100644	blob	217611b03975b49249c2498452d2a9571d3856fe	1390	src/libcalamaresui/modulesystem/ViewModule.h
+040000	tree	351d445fb183628f03e72276dedda51c6dd673c5		src/libcalamaresui/utils
+100644	blob	a1030d03e541dc09484ade590b8bb3e49e404927	4790	src/libcalamaresui/utils/CalamaresUtilsGui.cpp
+100644	blob	5a0ee336f0f9e91dd38a3f3603c812e720a3a3b7	2604	src/libcalamaresui/utils/CalamaresUtilsGui.h
+100644	blob	96dd79e78040024ada40838bea9f4fffdcbf8656	3416	src/libcalamaresui/utils/ImageRegistry.cpp
+100644	blob	513fd254ca6244993f6a9f8288db941da032ce10	949	src/libcalamaresui/utils/ImageRegistry.h
+100644	blob	d782d138e8ce4bfad9ab6807c381f619e4843f24	5850	src/libcalamaresui/utils/Paste.cpp
+100644	blob	c776254156c6c0d5a7eda51c7e12988e01b01886	905	src/libcalamaresui/utils/Paste.h
+100644	blob	b73bf7172e68ce0a76ef2dc2b8adb7dee9d3328e	7994	src/libcalamaresui/utils/Qml.cpp
+100644	blob	2d6655e9e9ae589a000aecb45cae78fa6eb70311	2994	src/libcalamaresui/utils/Qml.h
+100644	blob	d53c01e0b6dd4fa322fae0f915bfe66041a025cd	1159	src/libcalamaresui/utils/QtCompat.h
+100644	blob	2245c76c4c9dbe3725fe05cfeae6e915ada81cfc	2227	src/libcalamaresui/utils/TestPaste.cpp
+040000	tree	f0b07fb6cc575643144224ca1d75adee6fc0ad16		src/libcalamaresui/viewpages
+100644	blob	ea51e3f0298ff3c9eb86b1d48ce7f4aae407fd90	2066	src/libcalamaresui/viewpages/BlankViewStep.cpp
+100644	blob	1845fcda919476ca425f6458d6866cdc228e0422	1334	src/libcalamaresui/viewpages/BlankViewStep.h
+100644	blob	998d9f38b9dcb432fb7a01f7fccc6d6a26b290d3	6315	src/libcalamaresui/viewpages/ExecutionViewStep.cpp
+100644	blob	f545a8d43b4e3016bb507189eb3ab4bbd540e4f9	1602	src/libcalamaresui/viewpages/ExecutionViewStep.h
+100644	blob	b0392e40415d4c263bdefee649d400219421bf47	7114	src/libcalamaresui/viewpages/QmlViewStep.cpp
+100644	blob	9817851b687e1acb3f0a25fb3d3f035c9ae9dfc2	3622	src/libcalamaresui/viewpages/QmlViewStep.h
+100644	blob	6ae5618dbb41bec25edff05ebfd5eb1267c327e7	7976	src/libcalamaresui/viewpages/Slideshow.cpp
+100644	blob	41dacd46e587f3b1b025773d5e06491b965ae0c6	3761	src/libcalamaresui/viewpages/Slideshow.h
+100644	blob	26c7ee778963daf35f2e201054e120eca1c6985e	1405	src/libcalamaresui/viewpages/ViewStep.cpp
+100644	blob	22e72e5fd53ef17d874d6595fa156d981c42ef30	6989	src/libcalamaresui/viewpages/ViewStep.h
+040000	tree	b70198e3b04df7c3e9d1540fac7ae1f592d492e1		src/libcalamaresui/widgets
+100644	blob	8475a5aeabef0d56665958dd44b467b9824aafe1	979	src/libcalamaresui/widgets/ClickableLabel.cpp
+100644	blob	259f4a71f9b144f1c1f294fdd7cdf234e5e63f2d	1428	src/libcalamaresui/widgets/ClickableLabel.h
+100644	blob	8c682f964d7324d0188eb84a18d9cb628c1f09c3	2476	src/libcalamaresui/widgets/ErrorDialog.cpp
+100644	blob	28ca70f65b2d85f98be61bb142697fd1010742d1	2490	src/libcalamaresui/widgets/ErrorDialog.h
+100644	blob	edc9eb1a00b7dfc1b6c4ae0563a4a326accc915f	3607	src/libcalamaresui/widgets/ErrorDialog.ui
+100644	blob	195aad67e1ae29b941a99f0bcc2bcf03959a1384	913	src/libcalamaresui/widgets/FixedAspectRatioLabel.cpp
+100644	blob	7dd058775f0cf33cd3d76fdcc85a70692dc802a5	782	src/libcalamaresui/widgets/FixedAspectRatioLabel.h
+100644	blob	fb57720236bff15e8dd631a2d1dc51319de4a985	2410	src/libcalamaresui/widgets/LogWidget.cpp
+100644	blob	5b3ef17a9be353d7502930f53575b86e74b0ff5a	1135	src/libcalamaresui/widgets/LogWidget.h
+100644	blob	62e462a58840757d37f3e1d28589dd66945f50f5	2633	src/libcalamaresui/widgets/PrettyRadioButton.cpp
+100644	blob	fd00911e1af273ae31f9a3c6c1f399e8d51414e9	2247	src/libcalamaresui/widgets/PrettyRadioButton.h
+100644	blob	dbfd0bd83a8d180b6492bd0683d8c4d12212dc17	1642	src/libcalamaresui/widgets/TranslationFix.cpp
+100644	blob	89ee9a51ad26a66e68cd1c5ea5fe40a16e39a4b2	917	src/libcalamaresui/widgets/TranslationFix.h
+100644	blob	18acc11b7204f7ca7164d6e2e43c2f8ed4907d7a	3051	src/libcalamaresui/widgets/WaitingWidget.cpp
+100644	blob	4f256259e2613e36b3c90415f8b80a9e685d96e4	1877	src/libcalamaresui/widgets/WaitingWidget.h
+100644	blob	2ee5a5ea4c425786d8d08852c490be331507e270	9594	src/libcalamaresui/widgets/waitingspinnerwidget.cpp
+100644	blob	29385566eb737087c67dc026106a43f5e3377d51	5758	src/libcalamaresui/widgets/waitingspinnerwidget.h
+040000	tree	27e5220c7594cc958ed09b0141020ee41233642c		src/modules
+100644	blob	bb7335316a4be7320b5b420de8ab1434350fead3	2547	src/modules/CMakeLists.txt
+100644	blob	e654177c715ae920f103b116e2fc1a72f7c92865	24711	src/modules/README.md
+040000	tree	aaad7e3d6637acf85895626cabc4d41d931e7f82		src/modules/bootloader
+100644	blob	c5b94bbc77fcdaf6ad9c198051067c9386f51e5a	3220	src/modules/bootloader/bootloader.conf
+100644	blob	ef61721c05f073d82b597a00f7c2d05ac7248d6e	1022	src/modules/bootloader/bootloader.schema.yaml
+100644	blob	c10d8bf2eae954fd9f7e7bcd4edaf1e129c6b3fe	31170	src/modules/bootloader/main.py
+100644	blob	44a1c0ee56c530f92e258cc434041293b8b5ece5	294	src/modules/bootloader/module.desc
+100644	blob	4623b55f7d5e62a54a175e42697de43b7b7e0343	178	src/modules/bootloader/test.yaml
+040000	tree	c0b92be6d3505c34cd2df81f3e0808f90a1f134f		src/modules/bootloader/tests
+100644	blob	e13529258d3cad9666d54a25f65a498ca5bd42cd	392	src/modules/bootloader/tests/CMakeTests.txt
+100644	blob	4756fd7fd9717ab3f3f890a49f79ead384887803	1961	src/modules/bootloader/tests/test-bootloader-efiname.py
+040000	tree	7684281f6277eba37cc3c6a6c94f451c04e6f9f7		src/modules/contextualprocess
+100644	blob	77a966cafe7d54411f98f9ef216a417d50a3e41f	2409	src/modules/contextualprocess/Binding.h
+100644	blob	9520515ce8f88b7eba26f7e009a233c45d5ba046	498	src/modules/contextualprocess/CMakeLists.txt
+100644	blob	8bc011127169f07e6ddfecc4a3697c72dd36395b	5275	src/modules/contextualprocess/ContextualProcessJob.cpp
+100644	blob	8d58a3cbe5f67d5cb0853c1bc8e0de20a20a6705	1193	src/modules/contextualprocess/ContextualProcessJob.h
+100644	blob	aa51e11920eb0f8e5aa4869719141e792a8b39e5	5510	src/modules/contextualprocess/Tests.cpp
+100644	blob	0aed1f4a53fb2928c5f56906885379ab97ea16ec	661	src/modules/contextualprocess/Tests.h
+100644	blob	b86fd922ceadabf1f90ab3ccbbd38770bd912065	2713	src/modules/contextualprocess/contextualprocess.conf
+040000	tree	e11439bb15cee2893e594769dfd2a32d2fff8800		src/modules/displaymanager
+100644	blob	c5c0e0b78fcddb2b64e4e8796e6b8e2a1c4134a4	2206	src/modules/displaymanager/displaymanager.conf
+100644	blob	7e4c5f54cb336e1e5c485864477f211f09d837aa	765	src/modules/displaymanager/displaymanager.schema.yaml
+100644	blob	f908bc4416d0daa4933fb932b9e14e2f34d4df89	37175	src/modules/displaymanager/main.py
+100644	blob	a589418792944dacec10e0cd4efa02d707e23029	158	src/modules/displaymanager/module.desc
+040000	tree	17e3690ed74ffee0e639343bab2fc1bf2d13cd59		src/modules/displaymanager/tests
+100644	blob	ee06ccfe1e7b3f04f046ac7d2bdc0baa09624a4b	85	src/modules/displaymanager/tests/1.global
+100644	blob	70e3d580d53d2973cf7c29b4ee5e5f485cd353a8	499	src/modules/displaymanager/tests/CMakeTests.txt
+100644	blob	e2682afc7c54fc74f45aa800042d243217cca3a8	968	src/modules/displaymanager/tests/test-dm-greetd.py
+100644	blob	b5c334948e48299ac90d37aac2fe7f7adf9191b8	642	src/modules/displaymanager/tests/test-dm-sddm.py
+040000	tree	1a36a747144c81849190041ea344cc6e41545fb0		src/modules/dracut
+100644	blob	98d847d9e2443278874321bd8aec2089e4742733	331	src/modules/dracut/dracut.conf
+100644	blob	503b1a4f096610384ad8ba591ccd15328a22b10f	276	src/modules/dracut/dracut.schema.yaml
+100644	blob	071406580ad57d3b4af2bf432cc93958e1566ec2	1599	src/modules/dracut/main.py
+100644	blob	9029bf66b1c6fafcb25a97477cb4fd2dba4c4380	150	src/modules/dracut/module.desc
+040000	tree	a0ac362998f9027323729a0f39208f62494318c0		src/modules/dracutlukscfg
+100644	blob	85efccc0ce6a1a979bb94221df96a59860ec7b19	335	src/modules/dracutlukscfg/CMakeLists.txt
+100644	blob	8a61420cad0fd065fbdd67a1dc34c33cceb76aaa	5219	src/modules/dracutlukscfg/DracutLuksCfgJob.cpp
+100644	blob	33029f93a02a49c456efc7c27ad3b57c21604bd3	888	src/modules/dracutlukscfg/DracutLuksCfgJob.h
+040000	tree	918d176a94cfd71c1f4116ca528969c5f7cdbe9c		src/modules/dummycpp
+100644	blob	b822a03be1b8a7da96e609f8e03b6b5d5cbea66c	311	src/modules/dummycpp/CMakeLists.txt
+100644	blob	afccdc7d5bacb4abe0ac5d287c75a2e4da858bdf	4758	src/modules/dummycpp/DummyCppJob.cpp
+100644	blob	5271a73a5087f6bdb5f6be949edffae5a4644936	968	src/modules/dummycpp/DummyCppJob.h
+100644	blob	b00a4282538137e8cd9254c37c6482f9c237964c	534	src/modules/dummycpp/dummycpp.conf
+100644	blob	bc768a17ad83d6d72d5f9737de04bae82fe88775	872	src/modules/dummycpp/module.desc
+040000	tree	0e9919ccde65b64d6100cc2cd6b0031c153e5fd8		src/modules/dummyprocess
+100644	blob	a329b77256bcdcf360e5bb1512683abe27d51d2b	309	src/modules/dummyprocess/module.desc
+040000	tree	c4c12bce062a47c1664150b0cb42d83e4d363198		src/modules/dummypython
+100644	blob	6ea50c5d12d17d69b1dcf6e994e0a13aeb9c9e19	548	src/modules/dummypython/dummypython.conf
+100644	blob	aa748006d5bfd00c958fd9ebac2115047f747083	3546	src/modules/dummypython/main.py
+100644	blob	52c1d09d281966038c2a1e8a1b9aa0b6469dd026	226	src/modules/dummypython/module.desc
+040000	tree	0e77667007a6e8ae7321bb5ab56c2b54c97b6f79		src/modules/finished
+100644	blob	ab435a9eb5bef6e8853b8f66f6c54044a6ac99f0	568	src/modules/finished/CMakeLists.txt
+100644	blob	d6d602db09e0b1d57e1fb7456108aa079b0757b2	7327	src/modules/finished/Config.cpp
+100644	blob	1349b744592d905c8085dbabf7c09246dbdeb3d3	4598	src/modules/finished/Config.h
+100644	blob	949c5f64c3bc85b5a0a762c542e070319ed8c924	4640	src/modules/finished/FinishedPage.cpp
+100644	blob	7661afa75d9b8786c8f8c402c65525a3222ebefb	942	src/modules/finished/FinishedPage.h
+100644	blob	c02952b63d6f6990b9234e4621188edbe094678e	3722	src/modules/finished/FinishedPage.ui
+100644	blob	5ba9c18974350f5f0f47b1dc73d053167ee8804e	2035	src/modules/finished/FinishedViewStep.cpp
+100644	blob	c0f64153d42c0c363067a69be6626d38877d8862	1222	src/modules/finished/FinishedViewStep.h
+100644	blob	7abfb36f15ca0255f8ab02091e4194b3377b730b	1817	src/modules/finished/finished.conf
+100644	blob	380292d1b2f7da09061a4f62ac33f6d6af273fb8	573	src/modules/finished/finished.schema.yaml
+040000	tree	4ad13745e00182cfd9fcdfd6f64c5b31b450df21		src/modules/finishedq
+100644	blob	2e688c45d02a964290df4124155c4ad64f9dd7d8	847	src/modules/finishedq/CMakeLists.txt
+100644	blob	531d7380e5ae196020bdd57f82eb6fdc47b9cd13	1931	src/modules/finishedq/FinishedQmlViewStep.cpp
+100644	blob	7bcf0e67f1e235b9908c13c4ff9f2c1bf2a62276	1362	src/modules/finishedq/FinishedQmlViewStep.h
+100644	blob	ee226c356510d30e60fd47b4956dcfcd8a5b5990	1504	src/modules/finishedq/finishedq.conf
+100644	blob	789ac4cfbd04ce494369f171d8a5ee068e579970	2701	src/modules/finishedq/finishedq.qml
+100644	blob	e0918eb7f362b71159dfd176e068bf45fe5f4d41	115	src/modules/finishedq/finishedq.qrc
+100644	blob	d1ed7d1b021fba7d5210cd40eb5571e4baa8bdf6	3473	src/modules/finishedq/finishedq@mobile.qml
+100644	blob	8f3501b170f27b22043057c46d39f9136c198ae6	384	src/modules/finishedq/seedling.svg
+100644	blob	0604e8da9c8e63713228549f05397309d3cf2c73	100	src/modules/finishedq/seedling.svg.license
+040000	tree	5a32577bb2ae0f59738ae4ef1d9374a18279a329		src/modules/fsresizer
+100644	blob	f4c94bc8b2c2bf51f81d1e09b7648d6d80e3a476	1281	src/modules/fsresizer/CMakeLists.txt
+100644	blob	562644594eda0f24504190cf72fbb470792a5717	9154	src/modules/fsresizer/ResizeFSJob.cpp
+100644	blob	52c4692e6623b2ed1c769f1f60280d63e3d395d2	1919	src/modules/fsresizer/ResizeFSJob.h
+100644	blob	7cd60ee9ef630b4dd48f4879f217cba86a847e71	3294	src/modules/fsresizer/Tests.cpp
+100644	blob	f3d2308ec93e8e00f71c5eda5274005066798590	623	src/modules/fsresizer/Tests.h
+100644	blob	e58c39822ffc12a104de459bebbcadecddcd49cc	1935	src/modules/fsresizer/fsresizer.conf
+040000	tree	f891a73d8c8fbec1c697aff6b0c71aba30704f03		src/modules/fstab
+100644	blob	5c5c5662dcfe2f31e06668d3c9cfbfc8a5546e82	1058	src/modules/fstab/fstab.conf
+100644	blob	e298a9d040b0418cd04fd6aae07ec84466d7ed71	860	src/modules/fstab/fstab.schema.yaml
+100755	blob	97e7e7486ad7e9e342c1f60abba8de726679aebb	16601	src/modules/fstab/main.py
+100644	blob	77cb7adbca0407cb8b54bc83d41032c92a15e61c	149	src/modules/fstab/module.desc
+100644	blob	cd2034571395228c5589722f8437e93aaa907b1e	430	src/modules/fstab/test.yaml
+100644	blob	0e91bf649114b69d281e9d40739e010ae3fe596f	641	src/modules/fstab/test2.yaml
+040000	tree	d89985609ac2487c85ad8affcc7c3a5a51cffa99		src/modules/grubcfg
+100644	blob	2d58e5dc2c34a18f8fd9acf86eb391963e0be656	1812	src/modules/grubcfg/grubcfg.conf
+100644	blob	d4d8b5ddb669ad50d2069670236613c38836af53	931	src/modules/grubcfg/grubcfg.schema.yaml
+100644	blob	c9a863ffd127fcbbccdf2823ec11f6f42da92775	11081	src/modules/grubcfg/main.py
+100644	blob	293e75ba7d172defe86a2e8ae41dd709faaf9a20	151	src/modules/grubcfg/module.desc
+040000	tree	61d1be50bafc85cd8a1f241c9a78f9461e6aab9f		src/modules/grubcfg/tests
+100644	blob	504931063d8034ee4167a4bfe5c36509a31a102a	109	src/modules/grubcfg/tests/1.global
+100644	blob	1e01c6b955549613cfe79b2d577c4f82700a63ec	208	src/modules/grubcfg/tests/2.global
+100644	blob	5265ef5c86272fc9ad5e6fc42c93e4cbb4a5798e	263	src/modules/grubcfg/tests/2.job
+100644	blob	3eda6d5a18949e22411a0b8f6bc06d21b91fab7a	208	src/modules/grubcfg/tests/3.global
+100644	blob	94f3943730dc53d4b8d9e1260d98f57346244fce	307	src/modules/grubcfg/tests/3.job
+100644	blob	7d4579543bb49dc93377a902a053601143a7cac5	208	src/modules/grubcfg/tests/4.global
+100644	blob	4fdc2e25cc8c5849da7a85bf4553022f59f2672a	283	src/modules/grubcfg/tests/4.job
+100644	blob	7ecfffcebb81314db04b86cd09eaba8c9a00eed7	737	src/modules/grubcfg/tests/CMakeTests.txt
+040000	tree	d7e0291c214241e90716df17aed186a9bb8524a3		src/modules/hostinfo
+100644	blob	af1b3ff45e592416e9ed79faa06cc459e2c40090	1386	src/modules/hostinfo/CMakeLists.txt
+100644	blob	0be4199780848bc4cc074a1ca6d73f1f2a08c8bf	4459	src/modules/hostinfo/HostInfoJob.cpp
+100644	blob	b252da7e056ef2c0cc5c2a6764919d2bbbd6bb92	1241	src/modules/hostinfo/HostInfoJob.h
+100644	blob	f3863d98bceb69fc2b8ca5d8900f5d7338f5d728	2169	src/modules/hostinfo/Tests.cpp
+040000	tree	7ca1998bcb5030de42507e8c2827037334819df0		src/modules/hwclock
+100644	blob	be9fabf5f0662c8818847b7afb0f7f49e67ad6ef	1993	src/modules/hwclock/main.py
+100644	blob	d13435b3c78397e2e39728f3c50d4743251a5849	168	src/modules/hwclock/module.desc
+040000	tree	3e8bdb26e6dc24b5d8e0e5bc3cb60c99a49b3204		src/modules/initcpio
+100644	blob	1bbb9fdd966ebdaec10eedce5094cc2a658a897a	456	src/modules/initcpio/CMakeLists.txt
+100644	blob	df995ccbf6df49e9379ccbc766c739475418038f	2654	src/modules/initcpio/InitcpioJob.cpp
+100644	blob	6e7f2b5857d812fedde49cdf7652b35e8eb10a39	907	src/modules/initcpio/InitcpioJob.h
+100644	blob	bff163b5f8b073f87f87a44f8d39ea488940a868	957	src/modules/initcpio/Tests.cpp
+100644	blob	aac48d0c4c19186da8c7ad50c08fa7bf66e7a47d	512	src/modules/initcpio/Tests.h
+100644	blob	d2a126864714fe16205df2acbea2e0fd7103d629	870	src/modules/initcpio/initcpio.conf
+100644	blob	2024182bfaf3b41f6481b4e0ab631121f863ca14	348	src/modules/initcpio/initcpio.schema.yaml
+040000	tree	fe037b86d102431e590074dc2e56aea1ac56c647		src/modules/initcpiocfg
+100644	blob	fb557a479228a32dd29df4a3d2968ddfb3ba3ff6	7891	src/modules/initcpiocfg/main.py
+100644	blob	a64fdf173a4a8a499e4f490db1264459ee292391	401	src/modules/initcpiocfg/module.desc
+040000	tree	0ed533663d4c4e93de1401ea0e791d2b9d243d7f		src/modules/initramfs
+100644	blob	45f29c387541a835a933a2cb1c58d0d6328589b1	460	src/modules/initramfs/CMakeLists.txt
+100644	blob	d83b4673cfe482671281f64bd1d295a81023e1ae	2999	src/modules/initramfs/InitramfsJob.cpp
+100644	blob	c09c9eba2b9e4c56527488a503915e052c249eef	914	src/modules/initramfs/InitramfsJob.h
+100644	blob	f1c9b5e2487eda9d903eb60d21d910ac2ca8259d	1916	src/modules/initramfs/Tests.cpp
+100644	blob	37742458995380d96111742ddfb8c214a9b628e1	615	src/modules/initramfs/Tests.h
+100644	blob	c9dcf16971661e2d0d5c82adcbda381e72927644	1525	src/modules/initramfs/initramfs.conf
+040000	tree	c6363881f8312660913a6c8b9f66b18668b32f91		src/modules/initramfscfg
+100755	blob	70d661a984b65ebf1dcb4e0b58ac19a8ec08f225	490	src/modules/initramfscfg/encrypt_hook
+100755	blob	8ee669c30014dfd80770e111514e656356bff9a5	409	src/modules/initramfscfg/encrypt_hook_nokey
+100644	blob	974e2634dc9f4cf74327ebe5966ae1a6e72a831d	3047	src/modules/initramfscfg/main.py
+100644	blob	17db29465aef8c215baddbd3f71311d82c11c7db	173	src/modules/initramfscfg/module.desc
+040000	tree	5f6d302591b45f3149d51d3795615f770b3ae266		src/modules/interactiveterminal
+100644	blob	8ade23dbd63e5af05e58a672d3d69843f1102cc7	935	src/modules/interactiveterminal/CMakeLists.txt
+100644	blob	ea30c21ef6435ee1185fbe0bc868799a0a24ce6c	3231	src/modules/interactiveterminal/InteractiveTerminalPage.cpp
+100644	blob	86ba075adb364fef49e74e5db620b80178c86658	790	src/modules/interactiveterminal/InteractiveTerminalPage.h
+100644	blob	b01321c183bd7e9c8b2eecfb7032f3c73e86a521	2067	src/modules/interactiveterminal/InteractiveTerminalViewStep.cpp
+100644	blob	8e0e6508f49483c386863c366b5264b21cc74e99	1355	src/modules/interactiveterminal/InteractiveTerminalViewStep.h
+100644	blob	9354f8f4a9194d4da18e028df91884538ab77187	668	src/modules/interactiveterminal/interactiveterminal.conf
+040000	tree	4a2ea5f8ebedf67957b49244330ee4e88709f5ae		src/modules/keyboard
+100644	blob	61e854d3b9ad2ea35430d9918827d6a9232b591c	528	src/modules/keyboard/AdditionalLayoutInfo.h
+100644	blob	a2e09dc41c1408f2040ac991b3975979e81594d5	683	src/modules/keyboard/CMakeLists.txt
+100644	blob	e7ffc65554a571ae3c38e7dc70c63f4934dd49ef	19092	src/modules/keyboard/Config.cpp
+100644	blob	436ead4b514c6108f186e8965f06d1e8077975c2	4361	src/modules/keyboard/Config.h
+100644	blob	39783035adccfc06423cdf002c0bdc202b65d1b4	36106	src/modules/keyboard/KeyboardData_p.cxxtr
+100644	blob	ed171a476ea6080a5566db2eb7aa61a5446da118	6396	src/modules/keyboard/KeyboardLayoutModel.cpp
+100644	blob	c2306c001ff05fc544aa9031f68d63e16309b847	4534	src/modules/keyboard/KeyboardLayoutModel.h
+100644	blob	c821c463349c739bd952396ab93188c3f62ec902	4223	src/modules/keyboard/KeyboardPage.cpp
+100644	blob	f9870e1c1dd4ea119cf5c6c684eed540bd2d5744	1087	src/modules/keyboard/KeyboardPage.h
+100644	blob	f7592fc6a83fb17d313a4e709981f9713d547b4a	3879	src/modules/keyboard/KeyboardPage.ui
+100644	blob	029e1ae8563f0dd33e7d472b90121c0e01879116	1785	src/modules/keyboard/KeyboardViewStep.cpp
+100644	blob	902b888fd3785e12ea9cc35046c4b4b9cb24b2c5	1337	src/modules/keyboard/KeyboardViewStep.h
+100644	blob	c80d84e7de1709380d44ecec30ce17d9064d1405	13228	src/modules/keyboard/SetKeyboardLayoutJob.cpp
+100644	blob	15fadfb525caae3b1fdf9721718881a8d4fa6d22	1646	src/modules/keyboard/SetKeyboardLayoutJob.h
+100644	blob	4c6d0cebba305a9887b10d5b54aad30b8e312b04	1816	src/modules/keyboard/Tests.cpp
+040000	tree	7418ecb6965e5a684b76b253ab6ff7aae415fe84		src/modules/keyboard/images
+100644	blob	094c2c174bde620936e6258e4af1f237a97efc31	876	src/modules/keyboard/images/restore.png
+100644	blob	cc08e1f9f15fa851c00e957ec51de6dd34497b0a	98	src/modules/keyboard/images/restore.png.license
+100644	blob	6ec00c81b6c65d58cb9d6f608799cfa1a2eeb277	4580	src/modules/keyboard/kbd-model-map
+100644	blob	3b2f3a3129243942bd92f376c99d33012f68510f	879	src/modules/keyboard/keyboard.conf
+100644	blob	4283d81907788485a11dd7a57391b44e7032c1e1	171	src/modules/keyboard/keyboard.qrc
+100644	blob	08a2ababe9dbda77b4776935e17a8942dfa4efd6	444	src/modules/keyboard/keyboard.schema.yaml
+040000	tree	6be0a1a0f7f04e3e3335c954f32156edaebf922c		src/modules/keyboard/keyboardwidget
+100644	blob	d01c8b591673e3e9d4092e2b2fa838217fc8f8fa	5026	src/modules/keyboard/keyboardwidget/keyboardglobal.cpp
+100644	blob	07c6e5ea2e447efce8511f6db321cdc2a126a96a	1150	src/modules/keyboard/keyboardwidget/keyboardglobal.h
+100644	blob	04ca5f20fc06f6a5959d4a141b4b7599ff3c0c85	10673	src/modules/keyboard/keyboardwidget/keyboardpreview.cpp
+100644	blob	f094a5ec7fa7eb765348fc511cfc112b31f2f7d2	1715	src/modules/keyboard/keyboardwidget/keyboardpreview.h
+100644	blob	44b0d6b50a45cfea62bef6e73de6c313040b5944	3090	src/modules/keyboard/layout-extractor.py
+100644	blob	ef2e42787df077aa0725e232d2a1723c35c04d82	516	src/modules/keyboard/non-ascii-layouts
+040000	tree	4c5cf3cf13e1e89523e1a0885f66d82b7f8d5a13		src/modules/keyboardq
+100644	blob	9c7922d867c2d1d42707b10dc2259fe9932da3b5	749	src/modules/keyboardq/CMakeLists.txt
+100644	blob	231d2a0902740d6709456ce5f6ceeec213e3a001	1802	src/modules/keyboardq/KeyboardQmlViewStep.cpp
+100644	blob	eb31c3d595c09204304f7d6da872a488ce33838c	1287	src/modules/keyboardq/KeyboardQmlViewStep.h
+040000	tree	dbcdf427065231115c35da32a82d39151c573027		src/modules/keyboardq/data
+100644	blob	e5c766e4145ce36a623bcf2e164008e70317485c	5390	src/modules/keyboardq/data/Key.qml
+100644	blob	5d1356a826e48b361e5f2982ce1e8f17862fc566	8617	src/modules/keyboardq/data/Keyboard.qml
+100644	blob	8b445b2eb679675c7f315340cae209a4290ae0a7	2607	src/modules/keyboardq/data/afgani.xml
+100644	blob	a0e5ad0c6281a190e47c3418e25165202058ab9a	2610	src/modules/keyboardq/data/ar.xml
+100755	blob	4d29e246cdc8c5081fa8a6d5e6bc91feba3bb2db	1593	src/modules/keyboardq/data/backspace.svg
+100644	blob	36158c6040e2bb7aa54fbf2dc13a56808bb01881	108	src/modules/keyboardq/data/backspace.svg.license
+100755	blob	d17e1698e0b6a10ecdf25905f34ff88760536a95	4289	src/modules/keyboardq/data/button_bkg_center.png
+100644	blob	d36c167bbd64246209b11c675926e72a8e26e731	108	src/modules/keyboardq/data/button_bkg_center.png.license
+100755	blob	0a674af6c1a014846efe6cb3531deb7d75b5eb4d	5549	src/modules/keyboardq/data/button_bkg_left.png
+100644	blob	d36c167bbd64246209b11c675926e72a8e26e731	108	src/modules/keyboardq/data/button_bkg_left.png.license
+100755	blob	ce7c4ad7146a5fe93dffe60cd90024de6b2ff6d7	5955	src/modules/keyboardq/data/button_bkg_right.png
+100644	blob	d36c167bbd64246209b11c675926e72a8e26e731	108	src/modules/keyboardq/data/button_bkg_right.png.license
+100644	blob	883d4dddfd7fd185805721c4ba2698496b57f6da	2623	src/modules/keyboardq/data/de.xml
+100644	blob	a8afccb1152341f74af61f2180f423a3263c4bff	2535	src/modules/keyboardq/data/empty.xml
+100644	blob	3602f1d94d169499b317401630681fe29c69d6da	2535	src/modules/keyboardq/data/en.xml
+100755	blob	c66a7492134cc11c378d1031e6e7698b37291ab9	897	src/modules/keyboardq/data/enter.svg
+100644	blob	36158c6040e2bb7aa54fbf2dc13a56808bb01881	108	src/modules/keyboardq/data/enter.svg.license
+100644	blob	3cac9be1ce128a1f8f224f0351221af62d6f2747	2535	src/modules/keyboardq/data/es.xml
+100644	blob	5328c49a7fcbc3de3b52882fb7e2c2d82ab49472	2622	src/modules/keyboardq/data/fr.xml
+100644	blob	1be4ec4c8957685be4459ac8dc660dd87e705083	2535	src/modules/keyboardq/data/generic.xml
+100644	blob	b8e36cd79704e1247d51db7deba467ded60c8977	2621	src/modules/keyboardq/data/generic_qz.xml
+100644	blob	0a398fc032e3be68dfd451627f3c49ff76659a77	896	src/modules/keyboardq/data/pan-end-symbolic.svg
+100644	blob	ab91fa292abb72492c8afad2dfbec73ad1b87fae	96	src/modules/keyboardq/data/pan-end-symbolic.svg.license
+100644	blob	fa883f04d38e16d014b914d4a14ec09f95f15628	2537	src/modules/keyboardq/data/pt.xml
+100644	blob	729ff6971a0358bf7c715556e51b12b5f0f321f0	2567	src/modules/keyboardq/data/ru.xml
+100644	blob	efdb01de0412868851d357bbf5d56ec97cf5b3e9	2536	src/modules/keyboardq/data/scan.xml
+100755	blob	825ba649b1b56a7aac65e3b7f809cf9d58116e56	1015	src/modules/keyboardq/data/shift.svg
+100644	blob	36158c6040e2bb7aa54fbf2dc13a56808bb01881	108	src/modules/keyboardq/data/shift.svg.license
+100644	blob	d122f30d78208ea201d92c59c6c76f411383d799	787	src/modules/keyboardq/keyboardq.conf
+100644	blob	70ddeed251842866946c3565868d806ca0fa54f9	13034	src/modules/keyboardq/keyboardq.qml
+100644	blob	ad777fd1c2181760e4212c014cae29ef4bcc0fa9	1097	src/modules/keyboardq/keyboardq.qrc
+040000	tree	8d8b7287d8eb772bea4fe2479e42e988536e80a0		src/modules/license
+100644	blob	d214d6ca74fa74e89e167cd3fb787991800d53ba	464	src/modules/license/CMakeLists.txt
+100644	blob	eb609b2dabc2ca88b1b67b94ad3ecba95207b015	6219	src/modules/license/LicensePage.cpp
+100644	blob	cfd991e7386e66c9f8a8b0411b18a8c5bae175ad	2552	src/modules/license/LicensePage.h
+100644	blob	817775c38ca22d5227f04759600627146aa36bd2	4855	src/modules/license/LicensePage.ui
+100644	blob	aca04a1b30261908b4381709416d38e26c71d736	2208	src/modules/license/LicenseViewStep.cpp
+100644	blob	0e028f8c183168e05e29857ba1580c8b7a195a78	1232	src/modules/license/LicenseViewStep.h
+100644	blob	a8d581ab5e58d84626b84467a3d1d24f32b71263	6431	src/modules/license/LicenseWidget.cpp
+100644	blob	eb7d8edd8772feccf3ab5fffbe54897c770ee695	1220	src/modules/license/LicenseWidget.h
+100644	blob	0ad7a636e7c845c344c80f5484eb4435d32e7e5f	1116	src/modules/license/README.md
+100644	blob	e32d49984f995ab802fe5b1c380e09e5885bafbd	2601	src/modules/license/license.conf
+100644	blob	d933ac15a02eb93df873199aedabba919e751952	697	src/modules/license/license.schema.yaml
+040000	tree	9e4dc7a5b3086e9ef812549f10f540be5df3e653		src/modules/locale
+100644	blob	94cae214454fbed738b5e10fb20094152ab0dc2e	1408	src/modules/locale/CMakeLists.txt
+100644	blob	8167aaec2ce6f6264015762bea7aba1d7da2146f	18961	src/modules/locale/Config.cpp
+100644	blob	bcdaf0bbfe302b7e25fe56411ba7a6fe3e0616be	8107	src/modules/locale/Config.h
+100644	blob	afdceb2a141f882fb8dbf85a67d98775e6413824	2956	src/modules/locale/LCLocaleDialog.cpp
+100644	blob	2d1869a62215fbd8e96cfb9eabd09c4e2f5bac9b	700	src/modules/locale/LCLocaleDialog.h
+100644	blob	c62b1ab0816f000112cc6844e2283105412f0d0f	13295	src/modules/locale/LocaleConfiguration.cpp
+100644	blob	acd80953cfcb0288dc845d11d0122b3159cb7e06	3158	src/modules/locale/LocaleConfiguration.h
+100644	blob	401aa4809f6307de74ad6538c67f8ec7b4625139	2438	src/modules/locale/LocaleNames.cpp
+100644	blob	8498aa28a4967f6769f3240c74a649a3cd178cfe	1382	src/modules/locale/LocaleNames.h
+100644	blob	236f63ec3399dde47d203bd7747d0930c7cee346	7301	src/modules/locale/LocalePage.cpp
+100644	blob	3b76b77b74abd2ed23356d91c5d32a0321c72346	1439	src/modules/locale/LocalePage.h
+100644	blob	03d1d4f5e1b3bdc047c433c63b1a30d74928441c	2630	src/modules/locale/LocaleViewStep.cpp
+100644	blob	12b05f9f8b0462fc9b1a12c51dc6d08a3fb2e54d	1436	src/modules/locale/LocaleViewStep.h
+100644	blob	675cca8af36883e6de16d8145f8aaec70d2ba3cf	2913	src/modules/locale/SetTimezoneJob.cpp
+100644	blob	d51171256dd49eead7fae4419551191a16d9f6c0	630	src/modules/locale/SetTimezoneJob.h
+100644	blob	56327154a8a646502493df57a0f5e66488cc05dd	19634	src/modules/locale/Tests.cpp
+040000	tree	b813d90e250ab078de845f806f76d0df7999fbcf		src/modules/locale/images
+100644	blob	4bf391ae66e75647b3e3d966cb4813a19eb9cc1b	175122	src/modules/locale/images/bg.png
+100644	blob	cc08e1f9f15fa851c00e957ec51de6dd34497b0a	98	src/modules/locale/images/bg.png.license
+100644	blob	842fa80516c054dc8a430208cd3546df7d5f1121	6191	src/modules/locale/images/pin.png
+100644	blob	cc08e1f9f15fa851c00e957ec51de6dd34497b0a	98	src/modules/locale/images/pin.png.license
+100644	blob	4fdbd0e3fef0ca2aa4834b053be3b8133f7f106c	12010	src/modules/locale/images/timezone_-1.0.png
+100644	blob	5feb49e2b1be6f9ddb1831ea06f2c5a6092b2ad7	10414	src/modules/locale/images/timezone_-10.0.png
+100644	blob	43436e2adb7863c40ce6fb3502eef5a5bdac9c64	17019	src/modules/locale/images/timezone_-11.0.png
+100644	blob	439ce31eb6d143be0f0cde487ac75cd50f0fe342	5496	src/modules/locale/images/timezone_-2.0.png
+100644	blob	dc64644fcd17b5e8f0bc6039f8dcff700293f923	15999	src/modules/locale/images/timezone_-3.0.png
+100644	blob	327ad65aab534f08b67e5c5d99a090f8019cc764	1176	src/modules/locale/images/timezone_-3.5.png
+100644	blob	da1e73735a3ec08d13659cc69ca04b356a109650	17925	src/modules/locale/images/timezone_-4.0.png
+100644	blob	8a86b67a859416cc30c1858eba919b972dbb42e9	2823	src/modules/locale/images/timezone_-4.5.png
+100644	blob	1ab1a6713841f2a9a7e982ca7727563622b46235	22353	src/modules/locale/images/timezone_-5.0.png
+100644	blob	72ec453119f8d64e8a740c53d1dec89316ce65bf	864	src/modules/locale/images/timezone_-5.5.png
+100644	blob	78d8dd7b5cc2f303d8fbf62e22c410963ab3dfb6	16804	src/modules/locale/images/timezone_-6.0.png
+100644	blob	c3f98ecbc11c6435070130e0f72025421d34f5b8	15126	src/modules/locale/images/timezone_-7.0.png
+100644	blob	81b518e30f46431b9ac45818a17c25e18fd67b20	8291	src/modules/locale/images/timezone_-8.0.png
+100644	blob	ac2ee78746c1063ca6ed17dce03af39bcf73b65e	9735	src/modules/locale/images/timezone_-9.0.png
+100644	blob	72ec453119f8d64e8a740c53d1dec89316ce65bf	864	src/modules/locale/images/timezone_-9.5.png
+100644	blob	f098b9c67e3701d81751523d2be9ec79911c9099	16289	src/modules/locale/images/timezone_0.0.png
+100644	blob	94f05e750b17b0e3845a2929a61269445980e6ea	26634	src/modules/locale/images/timezone_1.0.png
+100644	blob	9304fa4ad9e1fab49575e0c98223e0e843c67551	18305	src/modules/locale/images/timezone_10.0.png
+100644	blob	8d560bc7ea05777f72558cae6768c9e0ec41861a	775	src/modules/locale/images/timezone_10.5.png
+100644	blob	b5395bad1869cb8d8466da11e6c83e89f1bbed2b	13590	src/modules/locale/images/timezone_11.0.png
+100644	blob	04902676030220b0be436197b54b2115ea89127e	8116	src/modules/locale/images/timezone_12.0.png
+100644	blob	921d590333c01e3369c97ef98ba4c62586b84dbf	867	src/modules/locale/images/timezone_12.75.png
+100644	blob	87e0e4353e2492731c09e267b959abe3a88d771a	911	src/modules/locale/images/timezone_13.0.png
+100644	blob	1bae9510ee8a4f34528311f7ff7172165b7a0891	18803	src/modules/locale/images/timezone_2.0.png
+100644	blob	d5c003b4e778e618a5d82b23a31bbcc1f5fe7abd	23982	src/modules/locale/images/timezone_3.0.png
+100644	blob	f803c691f8bf4eca545d5a77bff0b13c7b715a30	3294	src/modules/locale/images/timezone_3.5.png
+100644	blob	674ce4e6e5a9a0703139cfbf25fc7c30149acd30	5009	src/modules/locale/images/timezone_4.0.png
+100644	blob	391c14a0a23f3ce95cc016809c1cd3c9f898bd27	2690	src/modules/locale/images/timezone_4.5.png
+100644	blob	a15aaccc09ddb9fdd6491ac3aab70342d72da645	15043	src/modules/locale/images/timezone_5.0.png
+100644	blob	172ad8127ba74bf08c5c5f7f92b42edf779da249	5413	src/modules/locale/images/timezone_5.5.png
+100644	blob	1bc2c70507bf9a1ebda72f6b96d968cea48e214c	1387	src/modules/locale/images/timezone_5.75.png
+100644	blob	aa149a5023a87908298f0425a0a05aea0aa9fe04	8921	src/modules/locale/images/timezone_6.0.png
+100644	blob	878659506658e06f851ad41f5a4fa9ed45414807	2958	src/modules/locale/images/timezone_6.5.png
+100644	blob	bc2c8f1cecc28db38af2e1f4f0d94c6ee65cc8c8	15203	src/modules/locale/images/timezone_7.0.png
+100644	blob	6db98f18f2b57c38b81bfe637c9dffee143b8524	17644	src/modules/locale/images/timezone_8.0.png
+100644	blob	f104d2ba61075b0078b26aea5a003297bf09bb23	16374	src/modules/locale/images/timezone_9.0.png
+100644	blob	bfc9637ac0762e15efd2ef9a78fdc701e12274ff	2964	src/modules/locale/images/timezone_9.5.png
+100644	blob	4463f7a9455e71bd3f175b2778f323f65a5a5c32	4905	src/modules/locale/locale.conf
+100644	blob	713943ae7c919cbd0b8ae256344b02adec3cec0f	1818	src/modules/locale/locale.qrc
+100644	blob	7aa781127515c0cc06b0064f4e0c6c44ccf1d309	1053	src/modules/locale/locale.schema.yaml
+040000	tree	fea141421fe860665ae44326a3f5d6e8bbcaad26		src/modules/locale/tests
+100644	blob	281839a90c6efe9e93bbeb0e50f369a70176ac09	950	src/modules/locale/tests/locale-data-freebsd
+100644	blob	0f0254d013b2499f401129dd3b7b380468bde5d2	2975	src/modules/locale/tests/locale-data-neon
+040000	tree	ac0c4d5a95835a16e1f200911cb407765e873866		src/modules/locale/timezonewidget
+100644	blob	ad772ef63624e069b0bdc8826a74c81b04a0f7da	5151	src/modules/locale/timezonewidget/TimeZoneImage.cpp
+100644	blob	c36f4e2f7a8ecf198f43b20c0cca206c8443292c	2409	src/modules/locale/timezonewidget/TimeZoneImage.h
+100644	blob	724bc59f778e0bbda4976b257f3410aa0c37db98	5587	src/modules/locale/timezonewidget/timezonewidget.cpp
+100644	blob	7ccfb2b806757ae26ea0d450ce344f3f99668631	2374	src/modules/locale/timezonewidget/timezonewidget.h
+040000	tree	e7c8ab19e423aa63f55134ecaf5fb241aaf565d3		src/modules/localecfg
+100644	blob	9cf593017e6126a946dc6be7c46ba26253e305fb	6346	src/modules/localecfg/main.py
+100644	blob	030846a3e3ff9a33a46454573ad9fcb06a104f94	311	src/modules/localecfg/module.desc
+040000	tree	8073de08cb64e0dc46c8a42f1e94b1e8281a5206		src/modules/localeq
+100644	blob	b8ae6a9333b0a708e20633efc0edd3a333b3d8cb	1417	src/modules/localeq/CMakeLists.txt
+100644	blob	6139d3a450dbcc134cc28ec01de93d408d16b4d0	1699	src/modules/localeq/LocaleQmlViewStep.cpp
+100644	blob	ca70ca5d95308b3d76983c5ba05c33d6033e7710	1225	src/modules/localeq/LocaleQmlViewStep.h
+100644	blob	ab0a01a5854bbfd5862b6731fdf77ef791ad030f	8636	src/modules/localeq/Map.qml
+100644	blob	4683dfbc349e27787626f45a630488861b938092	7823	src/modules/localeq/Offline.qml
+040000	tree	2e22846ca126b7a536a0d18c734e632a62ce8fa3		src/modules/localeq/img
+100755	blob	20c21e5622c17c9b48681fce4a06f16eeecf9c21	153080	src/modules/localeq/img/locale.svg
+100644	blob	5f43e650d3b317fabcc45c53dd8dc3f6262b384a	96	src/modules/localeq/img/locale.svg.license
+100644	blob	be122dff24d8f51868e75d1249794d9073fcc1e4	177	src/modules/localeq/img/minus.png
+100644	blob	5f43e650d3b317fabcc45c53dd8dc3f6262b384a	96	src/modules/localeq/img/minus.png.license
+100644	blob	b4185d1afb0c019fb5dd76240af43e54ed3144db	3650	src/modules/localeq/img/pin.svg
+100644	blob	5f43e650d3b317fabcc45c53dd8dc3f6262b384a	96	src/modules/localeq/img/pin.svg.license
+100644	blob	3bd5d832c21a5dddebf6c0d2a3df7281259dc388	483	src/modules/localeq/img/plus.png
+100644	blob	5f43e650d3b317fabcc45c53dd8dc3f6262b384a	96	src/modules/localeq/img/plus.png.license
+100644	blob	bb2a7e8167a2aa4b2539b360b37765546afc59a3	3643	src/modules/localeq/localeq.conf
+100644	blob	c109adbb70aa242fae4dae4cea15edc8caa73e84	9614	src/modules/localeq/localeq.qml
+100644	blob	af6f7e911ba6f5ec1f61258f7f7c1ca88b4cad7d	279	src/modules/localeq/localeq.qrc
+040000	tree	b4556cc07413fdb0aa9ab5284c0e3e51d599658f		src/modules/luksbootkeyfile
+100644	blob	a2b52ad94a938837f3db59b1276c3fbb1e9ccb73	421	src/modules/luksbootkeyfile/CMakeLists.txt
+100644	blob	5b09145959a771a080270aff38228670d6620860	9879	src/modules/luksbootkeyfile/LuksBootKeyFileJob.cpp
+100644	blob	9681228bdcefb9adb8e9c4b5596e3e550ff1bbdb	940	src/modules/luksbootkeyfile/LuksBootKeyFileJob.h
+100644	blob	6b6c7be81f23b93e363b3ccc31e14ef349734b80	4859	src/modules/luksbootkeyfile/Tests.cpp
+040000	tree	abee3cb33fa0e7a886b4913947d19cacfcef24e1		src/modules/luksopenswaphookcfg
+100644	blob	f186fbdc68766325204caa569e916041aed42738	499	src/modules/luksopenswaphookcfg/CMakeLists.txt
+100644	blob	1a87f4e612396694e0ec77ec5f82cc2d278fad10	1967	src/modules/luksopenswaphookcfg/LOSHInfo.h
+100644	blob	219c89b4908821cde96c6e4c7c919441aff79626	5678	src/modules/luksopenswaphookcfg/LOSHJob.cpp
+100644	blob	4a435a9357ef51b31fe9d180b91e44c92b05ffa9	813	src/modules/luksopenswaphookcfg/LOSHJob.h
+100644	blob	840bd93553ed8a2f520350915af1c146eea425b5	8808	src/modules/luksopenswaphookcfg/Tests.cpp
+100644	blob	f1f03bbe4996a4bb9d094964ff44cd34caa8b7e3	242	src/modules/luksopenswaphookcfg/luksopenswaphookcfg.conf
+100644	blob	ed2ae797197eb64962679f03c4d3e525d3c56d9a	326	src/modules/luksopenswaphookcfg/luksopenswaphookcfg.schema.yaml
+040000	tree	3a856ab3ae3c4b4a9563fb8f34de182bcb08cdc7		src/modules/machineid
+100644	blob	869d11387886958d209eb0c10533cb93fec7bdca	415	src/modules/machineid/CMakeLists.txt
+100644	blob	fef63828aa53c2a2dace0d3bd95f7c9fe85f4834	5229	src/modules/machineid/MachineIdJob.cpp
+100644	blob	7f406fc5537ac30a1b98f254142a99fae025b437	1556	src/modules/machineid/MachineIdJob.h
+100644	blob	0ad3e9e8b9ff994d7f6707801cacf064640d3d78	7545	src/modules/machineid/Tests.cpp
+100644	blob	79d075c867c75b5a3de821e5c96cd6abe54846c5	5299	src/modules/machineid/Workers.cpp
+100644	blob	51c9d526de95f5fffe5bd3b0b56c84c8c86ef1ba	2099	src/modules/machineid/Workers.h
+100644	blob	15e190299c5c595ec1cafc10a21d54d309a6a91a	1705	src/modules/machineid/machineid.conf
+100644	blob	59bb5f81b7e65094a68c85f8f9e30ac5e6daaafc	633	src/modules/machineid/machineid.schema.yaml
+040000	tree	0010cc00e2d7b43bf26baaeb0be9a1c5710c1c0b		src/modules/mkinitfs
+100644	blob	e3e6e176ab78186703fcebec8d229add265d24f2	1352	src/modules/mkinitfs/main.py
+100644	blob	decc3259f1fd35ef0bf47b5648e549bba611bb9d	138	src/modules/mkinitfs/module.desc
+040000	tree	14da6aaf7035e752c85ec6b71fe4734f93f700bc		src/modules/mount
+100644	blob	32da36dd03b85562d5dc93d80b7ec6b00990ca62	14934	src/modules/mount/main.py
+100644	blob	e4486cf12d1fbf68e42c20fbeec79e002a924ca5	149	src/modules/mount/module.desc
+100644	blob	97e512846b72d9fd6dcdebc4cd016d29161969c0	4308	src/modules/mount/mount.conf
+100644	blob	a083ed75aae5f53fe091c537ca563c07806ed045	1426	src/modules/mount/mount.schema.yaml
+040000	tree	4d19e461369f59e7c346b6b1ec8fd51847085662		src/modules/mount/tests
+100644	blob	ce3e12e4e6a0b82389b552c94e578b207583793a	279	src/modules/mount/tests/1.global
+100644	blob	5d2365cc614b625b167d62eaf52f7f717def898b	190	src/modules/mount/tests/1.job
+100644	blob	20aba89ec0b8612f42e9bb60d79af35ac2740f63	191	src/modules/mount/tests/2.global
+100644	blob	54ff59d4a2234e8d74cbe82a56c182db44c81fe4	168	src/modules/mount/tests/2.job
+100644	blob	9dae421dfb5049e294504e12e250464a1ac162f6	175	src/modules/mount/tests/3.global
+100644	blob	5d2365cc614b625b167d62eaf52f7f717def898b	190	src/modules/mount/tests/3.job
+100644	blob	1856c9dc39f99f29acef1d5a3be4b95352648e14	244	src/modules/mount/tests/4.global
+100644	blob	dac75822787648ce0e2189da3a47b58d629dffa8	274	src/modules/mount/tests/4.job
+040000	tree	d1b36171195380e9b2a5539582c2de12b72eafe6		src/modules/netinstall
+100644	blob	e605905c4d25b634495722353efe76a016a6650a	788	src/modules/netinstall/CMakeLists.txt
+100644	blob	c163d72a066c64d851ad32778d9347261c798761	5114	src/modules/netinstall/Config.cpp
+100644	blob	58931c6361e5bc3a46d04d437fdaaed47cc8e14a	2983	src/modules/netinstall/Config.h
+100644	blob	50b3354ba5456abb4ce992c08ec45747e53c148a	5510	src/modules/netinstall/LoaderQueue.cpp
+100644	blob	d7baf58d460a343197744d3b037ae3217323bfe8	2053	src/modules/netinstall/LoaderQueue.h
+100644	blob	9c70e97ebfaf1d972a6aa6c790290fa11631067c	2662	src/modules/netinstall/NetInstallPage.cpp
+100644	blob	5b10b5ca703eb4a1a81f5aa655224068941631a1	1312	src/modules/netinstall/NetInstallPage.h
+100644	blob	194b1fd2bee1653bce6c2e0821b8d74df2030b2b	3318	src/modules/netinstall/NetInstallViewStep.cpp
+100644	blob	8949632c1a4b16e87ddbe4bf5f086c37ea82e6f6	1481	src/modules/netinstall/NetInstallViewStep.h
+100644	blob	4e48d3d099717dbd638f470b3068f425c66fe12f	10480	src/modules/netinstall/PackageModel.cpp
+100644	blob	01334fea86f1939941992aec4dafc2180dd1a15e	3049	src/modules/netinstall/PackageModel.h
+100644	blob	d5b680ea0b1cdd16f522c35c3704baaced4dca3b	8121	src/modules/netinstall/PackageTreeItem.cpp
+100644	blob	074bc3dc289e8e7ec6980ac62a012bd765e253a0	5882	src/modules/netinstall/PackageTreeItem.h
+100644	blob	6b1db020c132daa1b2f57eec20a3fb7615e21e5c	12804	src/modules/netinstall/Tests.cpp
+100644	blob	4e5ab8c8d3c13746b8f6f42ff5cbe9c01ddc2d33	1040	src/modules/netinstall/groupstreeview.cpp
+100644	blob	82f8bc03129d5428e2466b89e8d028d3df62e3b4	492	src/modules/netinstall/groupstreeview.h
+100644	blob	f185fc1b09663f859558e97756d00c7deb3f14f1	14488	src/modules/netinstall/netinstall.conf
+100644	blob	abc7ae11778bb6d59c46240c119f8210a63929f7	3386	src/modules/netinstall/netinstall.schema.yaml
+100644	blob	e55bc1b24419a01bdf83b09bf11a1965d7979b50	5029	src/modules/netinstall/netinstall.yaml
+100644	blob	dd87ef7c44b8858c6875d20e8cdf10abe59d3a57	1772	src/modules/netinstall/page_netinst.ui
+040000	tree	d461cdafb52cb5a4ed1f930a3e5943c002c150f7		src/modules/netinstall/tests
+100644	blob	c08d3870cd4c125ca18769454ef75bf72eb97352	127	src/modules/netinstall/tests/1a-single-bad.conf
+100644	blob	2444a0435a8fa9716a9c3244938f66df5a90281c	134	src/modules/netinstall/tests/1a-single-empty.conf
+100644	blob	a602b17e18084eb31d01060fe22a0e47a4d87f71	134	src/modules/netinstall/tests/1a-single-error.conf
+100644	blob	eee67e664a9a30d355a110eb6781a03cf93e7895	134	src/modules/netinstall/tests/1b-single-large.conf
+100644	blob	2de9b4db22a0648e7e8a5aa16bfa42b07da5113c	134	src/modules/netinstall/tests/1b-single-small.conf
+100644	blob	e0f097dcf290f506a75a982769907f7cbfa59d4e	99	src/modules/netinstall/tests/1c-none.conf
+100644	blob	b25dbb6ea3d38adb7d2ced834d66e6a7c99e9f33	85	src/modules/netinstall/tests/1c-unset.conf
+100644	blob	1a36f7854ee659396e64398316171a80f47eb350	252	src/modules/netinstall/tests/1d-fallback-bad.conf
+100644	blob	5abb05ca89f09e946fb6db807124c404e915fb08	252	src/modules/netinstall/tests/1d-fallback-large.conf
+100644	blob	79cf677f9ff54f4381e8705995831826fc9d8e28	364	src/modules/netinstall/tests/1d-fallback-mixed.conf
+100644	blob	e38a7d65f30259348ff28ba8350a520da177b8c9	252	src/modules/netinstall/tests/1d-fallback-small.conf
+100644	blob	065a0a067868fd83c5cebc5ff73ed4fcd23b8ef0	83	src/modules/netinstall/tests/data-empty.yaml
+100644	blob	1445f8923a8678192bc4a32059fc4c8385623bce	124	src/modules/netinstall/tests/data-error.yaml
+100644	blob	7b47aa3b6e4029954701b19ca026454aa5d506a7	693	src/modules/netinstall/tests/data-large.yaml
+100644	blob	6554cf738a47613fd23c84e8d80a11f5fe396d47	322	src/modules/netinstall/tests/data-small.yaml
+040000	tree	520df7368a736059dda2559ca7aee017c228c28c		src/modules/networkcfg
+100644	blob	807fdf6136ea0bfac97b0a0bcae37a540e068033	5482	src/modules/networkcfg/main.py
+100644	blob	cbafe8cd5afd5729202724f4af3fdaee4fb07e5a	171	src/modules/networkcfg/module.desc
+040000	tree	541625790c56a82f2f4cbdbdfa7cc1615c06dca8		src/modules/notesqml
+100644	blob	c76ab5179eb286d39e901c0c566f0a34a68ac91d	474	src/modules/notesqml/CMakeLists.txt
+100644	blob	9f57eb61507804a53d1e8ee7b92a3e1e00dcb081	1117	src/modules/notesqml/NotesQmlViewStep.cpp
+100644	blob	485a7969e32c365a3ed02123d8b817e7a07bfbf7	993	src/modules/notesqml/NotesQmlViewStep.h
+040000	tree	769fc0cba74577dd35e4d670b6f7791b7983b0cc		src/modules/notesqml/examples
+100644	blob	782ae404ea80d94a8455bcd0fea4c22f5f2a45c1	2254	src/modules/notesqml/examples/notesqml.qml.example
+100644	blob	c65f988791dc6026f6a62abbefd48b6d8ed5618c	1664	src/modules/notesqml/notesqml.conf
+100644	blob	7805f27fab78425b2c514cad1055ed7d30859200	1503	src/modules/notesqml/notesqml.qml
+100644	blob	a4aa1909f9aa0afaacc5c94285c46ed8eb1601c7	115	src/modules/notesqml/notesqml.qrc
+040000	tree	cdccdf71b90275d23af9c0bacabd4fa916342e19		src/modules/oemid
+100644	blob	45825c85ead1386de958f8dad5ac9b3e3ced5d79	407	src/modules/oemid/CMakeLists.txt
+100644	blob	ccda86057a0da626d4945e7ec9c76d46c48701f1	2986	src/modules/oemid/IDJob.cpp
+100644	blob	17d97b4ee4f6089fdd264eccb6858969f5cf0798	698	src/modules/oemid/IDJob.h
+100644	blob	2194ac24c4c7c8c43c790a075c016e4771609373	3048	src/modules/oemid/OEMPage.ui
+100644	blob	0663efdbdeada4228435deae2bc4d1e88d237474	2727	src/modules/oemid/OEMViewStep.cpp
+100644	blob	a0b07c6fd23dddd883d77e5c967d642fedd20dfe	1269	src/modules/oemid/OEMViewStep.h
+100644	blob	4fb14d931704dd4d687a25a9d4173ab7701a4040	639	src/modules/oemid/oemid.conf
+040000	tree	fb909d85c814ab425c9604befe85a3d48962ce84		src/modules/openrcdmcryptcfg
+100644	blob	06f21da4bf88d09ca39fef0938b3a10a8ef662dc	3296	src/modules/openrcdmcryptcfg/main.py
+100644	blob	e63339573aed3e08a6b8bace3036f9de18594682	160	src/modules/openrcdmcryptcfg/module.desc
+100644	blob	911a4eff398ab7ce9dd28d6367617fa487de91b1	106	src/modules/openrcdmcryptcfg/openrcdmcryptcfg.conf
+040000	tree	d48f4ef6354f005ba89b2308d562d4385d266f96		src/modules/packagechooser
+100644	blob	e565fd05eec3029497fa76c782fa4632dba1a09b	1886	src/modules/packagechooser/CMakeLists.txt
+100644	blob	6676215978a73e662ffa9824a894e69a518ae4e5	11598	src/modules/packagechooser/Config.cpp
+100644	blob	d1b783a8d0299783e73cb49e6f0355a925daf0bc	4419	src/modules/packagechooser/Config.h
+100644	blob	dd1eb1fb762f92c6dad4828feaaedb71ddd50446	6237	src/modules/packagechooser/ItemAppData.cpp
+100644	blob	92d81220d25017381a057ada295b7338afc9f12c	883	src/modules/packagechooser/ItemAppData.h
+100644	blob	e286bd1ff2948e1957f2197dfc846aef37449a14	4274	src/modules/packagechooser/ItemAppStream.cpp
+100644	blob	5d92ab44307c6c6a1c2ec0a6d2c67c8d34690bc6	977	src/modules/packagechooser/ItemAppStream.h
+100644	blob	721329c1b0d9b4db2b82904e89cca6efb6194df7	4201	src/modules/packagechooser/PackageChooserPage.cpp
+100644	blob	1889ef5005ce90a3c4944dc20f91d67369766f4d	1407	src/modules/packagechooser/PackageChooserPage.h
+100644	blob	e3b27df5c70620ab7a12449e9b19c5c3b2b30557	3246	src/modules/packagechooser/PackageChooserViewStep.cpp
+100644	blob	76b35aed8d240aafb61cf4a9e18af95e615649ab	1357	src/modules/packagechooser/PackageChooserViewStep.h
+100644	blob	f1d1184ad25f908ba7bd1471c908b6af7139ac7a	4801	src/modules/packagechooser/PackageModel.cpp
+100644	blob	18682a12176aed9217a4b3d125285a264496e7b9	4493	src/modules/packagechooser/PackageModel.h
+100644	blob	1365b14524118ccd5d6895f84a35878425028293	2553	src/modules/packagechooser/Tests.cpp
+100644	blob	34ac2f682c227b80400e2733b22b1d53870e754e	573	src/modules/packagechooser/Tests.h
+040000	tree	2b13a215084806e94b982f51ebe8c6e64575ac38		src/modules/packagechooser/images
+100644	blob	452e4450c56c10cda33dcc9c5d03753ace458862	8313	src/modules/packagechooser/images/calamares.png
+100644	blob	cc08e1f9f15fa851c00e957ec51de6dd34497b0a	98	src/modules/packagechooser/images/calamares.png.license
+100644	blob	437c97051cb9d0d16049ebff1bdc6cffe1ddb8a1	1709	src/modules/packagechooser/images/no-selection.png
+100644	blob	ef0e9d7cdc61c6c300938175af89ef2e80fed422	120	src/modules/packagechooser/images/no-selection.png.license
+100644	blob	ca458042b4877cb3eb43070379da0b542b7f5041	7815	src/modules/packagechooser/packagechooser.conf
+100644	blob	3b9c96a5b1e0efc5faea1e6ab3ed9249aff8bd69	144	src/modules/packagechooser/packagechooser.qrc
+100644	blob	d021b08b3cb7fd7f1b079d1d3ba707e85691ee7c	3089	src/modules/packagechooser/page_package.ui
+040000	tree	01e025e87445d58cd7da5b633cc6ba916df1b896		src/modules/packagechooserq
+100644	blob	0b2c4b23a618c336986d67035262e5ea89d0e7ae	2148	src/modules/packagechooserq/CMakeLists.txt
+100644	blob	ae4aa3c4878cbc6a777bf9fb7b285445c5ce9668	1934	src/modules/packagechooserq/PackageChooserQmlViewStep.cpp
+100644	blob	1ac2451c21cf3dbb06cb88f8b15580954072d9ce	1471	src/modules/packagechooserq/PackageChooserQmlViewStep.h
+040000	tree	6a0beef3882584681017d6da0efbc652821ae60d		src/modules/packagechooserq/images
+100644	blob	e216cc77a3e2df33f37679daea382e1a827f640b	47916	src/modules/packagechooserq/images/libreoffice.jpg
+100644	blob	5f43e650d3b317fabcc45c53dd8dc3f6262b384a	96	src/modules/packagechooserq/images/libreoffice.jpg.license
+100644	blob	b32d2170215e9337a31614c26a6b60b5f11426f9	188248	src/modules/packagechooserq/images/no-selection.png
+100644	blob	5f43e650d3b317fabcc45c53dd8dc3f6262b384a	96	src/modules/packagechooserq/images/no-selection.png.license
+100644	blob	e9e35a5285e7a6b421ac0693181c957794c2b587	35256	src/modules/packagechooserq/images/plasma.png
+100644	blob	16c11f0719ad816bb84bbcbecc492f25723ec5ce	104	src/modules/packagechooserq/images/plasma.png.license
+100644	blob	9c1878f34b06dc7d7288602196a24065508e1e28	2629	src/modules/packagechooserq/packagechooserq.conf
+100644	blob	7d1613582b613a8898ec54e3fe1b49f68659a69a	8614	src/modules/packagechooserq/packagechooserq.qml
+100644	blob	1b892dce1b13541c90e74546067457e08b5bc99f	215	src/modules/packagechooserq/packagechooserq.qrc
+040000	tree	ff5c55771ae20568926cd027e6412ef52e721754		src/modules/packages
+100644	blob	e373a3443a8c834c4a318b122ab41cdb05a4e2a7	26222	src/modules/packages/main.py
+100644	blob	3e3053bfaba0e359ab1255c7a4c1c96376d434a9	152	src/modules/packages/module.desc
+100644	blob	6e62f4b5f6cc815035e63a549000a0e8de087f94	8749	src/modules/packages/packages.conf
+100644	blob	d12f0507e660d88cc7227fd069199dbb2268be61	1515	src/modules/packages/packages.schema.yaml
+040000	tree	40242d7b0d948cc7bfc8780e309f9cd83459d7ad		src/modules/packages/tests
+100644	blob	ee06ccfe1e7b3f04f046ac7d2bdc0baa09624a4b	85	src/modules/packages/tests/1.global
+100644	blob	ba205ed442716f809eb3cc4a1b4e1cd249c1e350	244	src/modules/packages/tests/2.job
+100644	blob	66da86b5a7a6de7caf57f773baa615e7358fbaa8	1739	src/modules/packages/tests/CMakeTests.txt
+100644	blob	aeb5b862517b9c2344c0f0ed65e163922213d9a4	181	src/modules/packages/tests/pm-pacman-1.yaml
+100644	blob	8b0bda39765cbc238a159b14bff467d278265aef	156	src/modules/packages/tests/pm-pacman-2.yaml
+100644	blob	ee814b6203d712169698550acfec464fbacdf5e0	1213	src/modules/packages/tests/test-pm-pacman.py
+040000	tree	1db5562e9ae8f038f4e36aa01cbec57eb89e2752		src/modules/partition
+100644	blob	743d906bda8169b16d03d877635c28dedcef0ae5	4744	src/modules/partition/CMakeLists.txt
+100644	blob	d1a53cfc4983fa8edff5872eff3c15f42b0b8b1e	15271	src/modules/partition/Config.cpp
+100644	blob	c6b344d0dd26c91deb15c4fa7a5812fbc61afc50	7283	src/modules/partition/Config.h
+100644	blob	51294c8bc36bfeefd128a73ed732010dac6f84f6	26909	src/modules/partition/PartitionViewStep.cpp
+100644	blob	ecba73f45eb3d22ccceebfacdf7e703131685cbb	2227	src/modules/partition/PartitionViewStep.h
+100644	blob	cbebd589e3d73eb19cb2115ab1c4526011b11c55	3915	src/modules/partition/README.md
+040000	tree	aea3a62d70dc9404102608d457f789e2958e204d		src/modules/partition/core
+100644	blob	f659fc593921148b92a43f97bf1637b2a734d289	5331	src/modules/partition/core/BootLoaderModel.cpp
+100644	blob	e640d4d7c75be2a71a97f958589f9436035294b4	2042	src/modules/partition/core/BootLoaderModel.h
+100644	blob	5368c2f86ad554472de9a233801266759cad5e0d	5646	src/modules/partition/core/ColorUtils.cpp
+100644	blob	9ebce580b3168864ef73ff50dcccfd85fb4dbd3d	1242	src/modules/partition/core/ColorUtils.h
+100644	blob	3218278762804661c30b4e6c95b22f07208ea1ea	5935	src/modules/partition/core/DeviceList.cpp
+100644	blob	b76a31a6bc6988adffca133c3d47c3b6cb8e7f18	1008	src/modules/partition/core/DeviceList.h
+100644	blob	6959ac9c22c449c47f4803e06a80e53040323a54	3686	src/modules/partition/core/DeviceModel.cpp
+100644	blob	71918f64ddc9553d13256e4f6ac9c33d9a3a5a9a	1334	src/modules/partition/core/DeviceModel.h
+100644	blob	eba4a41b6e3c9543b4565206d2e512de62a625da	9764	src/modules/partition/core/KPMHelpers.cpp
+100644	blob	7e3316cd68c90806fe4d07f8e0ea3348b01121a3	4836	src/modules/partition/core/KPMHelpers.h
+100644	blob	86b7691b8917f34e75e581eaf7d63d9884945cf4	1396	src/modules/partition/core/OsproberEntry.h
+100644	blob	3d5e1e76278c035f587a17406dfd882bd695af6e	18885	src/modules/partition/core/PartUtils.cpp
+100644	blob	0ed388ff55ac6e5546056c4badf7989ee887d2fa	4307	src/modules/partition/core/PartUtils.h
+100644	blob	80f86427c5bb5a27fc6e1f94bc99f9355ad70fe2	10195	src/modules/partition/core/PartitionActions.cpp
+100644	blob	d8663c754c7a568427f22c2eac87d92e47f65dfb	3048	src/modules/partition/core/PartitionActions.h
+100644	blob	56d4353e89faa3360672520f5d8b565ba62e96a0	34354	src/modules/partition/core/PartitionCoreModule.cpp
+100644	blob	2cc46d1c0ac61fa0a155b618f85a78d17bfd1944	8985	src/modules/partition/core/PartitionCoreModule.h
+100644	blob	2b0b4fd7a427008b836c6efa4c81bf00dfe3eec7	2470	src/modules/partition/core/PartitionInfo.cpp
+100644	blob	387576c106b3b79ace7b617a24bbf8472a1278aa	1650	src/modules/partition/core/PartitionInfo.h
+100644	blob	3ff67de7a135b3927f4e469433b6eb729145f110	13809	src/modules/partition/core/PartitionLayout.cpp
+100644	blob	2af696b9f49fc3cc03df184c099e2a51cdbeedf5	4422	src/modules/partition/core/PartitionLayout.h
+100644	blob	19dbcd0763879ffa651a64465180d61e9a59a086	9829	src/modules/partition/core/PartitionModel.cpp
+100644	blob	ba5e258a31741d111f4797c0a29080ba74e56fc3	3466	src/modules/partition/core/PartitionModel.h
+100644	blob	155cbd92397b1c74dd57752720e97f512a3c450a	884	src/modules/partition/core/SizeUtils.h
+040000	tree	cd16cffd9cd2bca23fa9546e862affc76cf8949a		src/modules/partition/gui
+100644	blob	4bfa6f8f4b8531c8038de8e0f34b6cbd6ef005c3	3760	src/modules/partition/gui/BootInfoWidget.cpp
+100644	blob	6be3f6e7b1da282c2111f09c0854a64566528077	599	src/modules/partition/gui/BootInfoWidget.h
+100644	blob	a6c2831af54ca6c91a3431faa5501acb559885b5	63392	src/modules/partition/gui/ChoicePage.cpp
+100644	blob	6d77629d46ff63c83662248697760624d8f1f9e9	5385	src/modules/partition/gui/ChoicePage.h
+100644	blob	95b8d145aeb85b4535bd8e5da9a2413e16983201	6525	src/modules/partition/gui/ChoicePage.ui
+100644	blob	067da2c1dc3fd705de93a659355b3dcad104874c	14046	src/modules/partition/gui/CreatePartitionDialog.cpp
+100644	blob	38c65aaf6edb237418d456f3544c2b9e20e37fd0	2813	src/modules/partition/gui/CreatePartitionDialog.h
+100644	blob	0ee715fe05dc0a3d495f6252bd18f26f87dc6aa3	9258	src/modules/partition/gui/CreatePartitionDialog.ui
+100644	blob	4f9fe5917705ec05a1a39fcfd5168567aed9e1e7	3564	src/modules/partition/gui/CreatePartitionTableDialog.ui
+100644	blob	d0eacb725ec38154392f660308d20c22ac5726dd	1290	src/modules/partition/gui/CreateVolumeGroupDialog.cpp
+100644	blob	4712a9106a3b8d513f5ecbf1c02e6c8c852396cd	895	src/modules/partition/gui/CreateVolumeGroupDialog.h
+100644	blob	05a8c4b6383cc6a25b3c8baee92d3397634dd5bd	6034	src/modules/partition/gui/DeviceInfoWidget.cpp
+100644	blob	a69251be1adf8a87e6046668fa0d3519cf5c43a6	757	src/modules/partition/gui/DeviceInfoWidget.h
+100644	blob	f02c5607d2a5f62c355e2986be9da06dc04a01b1	14861	src/modules/partition/gui/EditExistingPartitionDialog.cpp
+100644	blob	5d1e7fd65020ec15109787c4b5fdf3c9977aa9f2	1793	src/modules/partition/gui/EditExistingPartitionDialog.h
+100644	blob	ff9cc33c5480dd35f0c2f11f698ddb601ebaaadd	8104	src/modules/partition/gui/EditExistingPartitionDialog.ui
+100644	blob	7c17de7afbecb51e0ed6f577b09f9cb73f316e99	5585	src/modules/partition/gui/EncryptWidget.cpp
+100644	blob	9a3b8ab1fda5176eee1fc78677d13a7b07c6dd87	1105	src/modules/partition/gui/EncryptWidget.h
+100644	blob	a629163d39b2f9c1c2107cfa304f85b511549c3b	2598	src/modules/partition/gui/EncryptWidget.ui
+100644	blob	8eeafcbf4b97d146d82dc87c298561577abcc0fd	903	src/modules/partition/gui/ListPhysicalVolumeWidgetItem.cpp
+100644	blob	5d7fdcb764268d45bba4306258153880e994d89f	746	src/modules/partition/gui/ListPhysicalVolumeWidgetItem.h
+100644	blob	305184b13c25becf523a9f7481d6097fb78ff3b5	16409	src/modules/partition/gui/PartitionBarsView.cpp
+100644	blob	39c3bafe1d7f953f3260b17df2be8668bd7fb9d1	3153	src/modules/partition/gui/PartitionBarsView.h
+100644	blob	1ba110338ea49288d990f70561cec0e98eae41e0	3633	src/modules/partition/gui/PartitionDialogHelpers.cpp
+100644	blob	eea0998c4bde4b0f561cd30333c1c0116635fb25	2450	src/modules/partition/gui/PartitionDialogHelpers.h
+100644	blob	66b1ba62a72d321149075a7dd2a34d9e3338a641	17143	src/modules/partition/gui/PartitionLabelsView.cpp
+100644	blob	9b5a277ab21df0b9a25db178e4e9c0dfe84750f9	3018	src/modules/partition/gui/PartitionLabelsView.h
+100644	blob	25e6a27ab6543ca69641185b96954325d6057757	23820	src/modules/partition/gui/PartitionPage.cpp
+100644	blob	4628223467a51027620055543369a699234100bf	2513	src/modules/partition/gui/PartitionPage.h
+100644	blob	556c2289d5ed348c4d16816de4b1210b425b5b5b	6444	src/modules/partition/gui/PartitionPage.ui
+100644	blob	b7757c32d9b8538167c95f3c98ade97db4760d64	6294	src/modules/partition/gui/PartitionSizeController.cpp
+100644	blob	69cf2ef2168d4c5a6472d68ef59e83468f15b5d9	1902	src/modules/partition/gui/PartitionSizeController.h
+100644	blob	139eef1688c9f5229c546d2116f7dba60dbd28aa	20707	src/modules/partition/gui/PartitionSplitterWidget.cpp
+100644	blob	53f5b0b37256e819d1a428d4d1af01f1ead3bb7b	2633	src/modules/partition/gui/PartitionSplitterWidget.h
+100644	blob	fc2f5bcb30e5a7c69f912869f2330d44dc0b8522	494	src/modules/partition/gui/PartitionViewSelectionFilter.h
+100644	blob	ec20921a314d5dac1c92e9d3d46a5de1d0b6635d	14473	src/modules/partition/gui/ReplaceWidget.cpp
+100644	blob	fbd19b429094b782eeb9774cada94770a5983b7f	1425	src/modules/partition/gui/ReplaceWidget.h
+100644	blob	14f520f49ec363dc7ff7d922435c8616877ce10a	3716	src/modules/partition/gui/ReplaceWidget.ui
+100644	blob	d0103954dd4979df02b54cf4af92e1a2c2ee3024	1810	src/modules/partition/gui/ResizeVolumeGroupDialog.cpp
+100644	blob	7b8ecf6d6b850a9dd1cff5dc3226d496e2404f7a	950	src/modules/partition/gui/ResizeVolumeGroupDialog.h
+100644	blob	7dd85ff8685e15caf6e3cf2a8b93fd4ca33cdd56	2137	src/modules/partition/gui/ScanningDialog.cpp
+100644	blob	757b94eb633a4565c99087063e6f882774b40324	1045	src/modules/partition/gui/ScanningDialog.h
+100644	blob	818a60483f07358ae77e98282c22530e31bfefed	4320	src/modules/partition/gui/VolumeGroupBaseDialog.cpp
+100644	blob	56379e75fb3b789a91f0cd4327ad615be77e875e	1417	src/modules/partition/gui/VolumeGroupBaseDialog.h
+100644	blob	f1bb6b25106b51b3a58ab6504bec35b16492f268	5688	src/modules/partition/gui/VolumeGroupBaseDialog.ui
+040000	tree	f2020156a367ff4bbd0d10e387c048b509f26293		src/modules/partition/jobs
+100644	blob	71d3f32ffa95f78ac87cfa58c5d5d4751ed48c64	970	src/modules/partition/jobs/AutoMountManagementJob.cpp
+100644	blob	e1dcf16dc953b425d0e8a77337a95312de15b71a	1191	src/modules/partition/jobs/AutoMountManagementJob.h
+100644	blob	4cdb2532ee10fcd1bb03326e321fb1244305e1fa	2245	src/modules/partition/jobs/ChangeFilesystemLabelJob.cpp
+100644	blob	ac396053802e76513c8c904d71e0684100724a8f	977	src/modules/partition/jobs/ChangeFilesystemLabelJob.h
+100644	blob	3d7b9d0de10a0398373c1ad75f05fd118f6f1898	12348	src/modules/partition/jobs/ClearMountsJob.cpp
+100644	blob	fb3aca1e440ff15a59ecf02331c4ba70bd0407e7	1771	src/modules/partition/jobs/ClearMountsJob.h
+100644	blob	6219de004a4698a8098ea1397c14d3ba0d1a60e3	1964	src/modules/partition/jobs/ClearTempMountsJob.cpp
+100644	blob	0726975c7702a9da7e340e92fe0377b856f8af3c	746	src/modules/partition/jobs/ClearTempMountsJob.h
+100644	blob	19a04a2de1d025a94c019c179b97c9345999ca77	10970	src/modules/partition/jobs/CreatePartitionJob.cpp
+100644	blob	3d6199804a96bbe74e98325d42181697ef7c9fb5	1070	src/modules/partition/jobs/CreatePartitionJob.h
+100644	blob	3b9415d1a1cfc15262ce21a16ae7e24149eeee29	3657	src/modules/partition/jobs/CreatePartitionTableJob.cpp
+100644	blob	ee1ba0a38d8c8671da27863a64fb49f63a36983e	1270	src/modules/partition/jobs/CreatePartitionTableJob.h
+100644	blob	683913b7f3487bc9a8ac612e275543854b124231	1816	src/modules/partition/jobs/CreateVolumeGroupJob.cpp
+100644	blob	987c937c65ec3792dd73a5adedbe4e856b722192	1048	src/modules/partition/jobs/CreateVolumeGroupJob.h
+100644	blob	65920a84ea8e7e9a29a0adae24c620cb0ab07a83	1327	src/modules/partition/jobs/DeactivateVolumeGroupJob.cpp
+100644	blob	a6bdd4ddbadee287c8793f55e5ca3c5c24bb4afc	859	src/modules/partition/jobs/DeactivateVolumeGroupJob.h
+100644	blob	d61bb955e1d84231e27076de4f7d4ca8ec626b8d	3899	src/modules/partition/jobs/DeletePartitionJob.cpp
+100644	blob	6d5ff1377e6cce6a90423bd944eb6e8271d29e8c	1144	src/modules/partition/jobs/DeletePartitionJob.h
+100644	blob	eb1c027cbfda6700c55d432eb3f0ace2842ca62f	13765	src/modules/partition/jobs/FillGlobalStorageJob.cpp
+100644	blob	039fb18d8278aaa667d8c3fb9e7e9770fc558180	1319	src/modules/partition/jobs/FillGlobalStorageJob.h
+100644	blob	599e2976928518375c6af35bc7561e74cfde9995	3082	src/modules/partition/jobs/FormatPartitionJob.cpp
+100644	blob	38b2ee1a95ad5b4acd8a42cc2e55db029bbbeea0	1063	src/modules/partition/jobs/FormatPartitionJob.h
+100644	blob	ca9b00944c80ddc8ff42c67b716d378cce931f8b	592	src/modules/partition/jobs/PartitionJob.cpp
+100644	blob	5222cf4d35c8b68fb0a10deda30c25968f1db81e	1068	src/modules/partition/jobs/PartitionJob.h
+100644	blob	2273510640283181908bc49c3095ee14bc7a3978	1220	src/modules/partition/jobs/RemoveVolumeGroupJob.cpp
+100644	blob	8582e36350255d554db15a73788dfad3e8ef884f	862	src/modules/partition/jobs/RemoveVolumeGroupJob.h
+100644	blob	fe1ceca4cfa0f0705434a44bbbba002b570f946e	3299	src/modules/partition/jobs/ResizePartitionJob.cpp
+100644	blob	9e24b2d04f512b9033faf694bfc0cde86b516ae2	1187	src/modules/partition/jobs/ResizePartitionJob.h
+100644	blob	f7a21d80dc904f142e6ba517a698a7421016eb96	2139	src/modules/partition/jobs/ResizeVolumeGroupJob.cpp
+100644	blob	bb3e09d7528d10049a7fc20f1765566bc207a1c8	1079	src/modules/partition/jobs/ResizeVolumeGroupJob.h
+100644	blob	50777328822b35a20b3c36346edea8c006087c1d	5120	src/modules/partition/jobs/SetPartitionFlagsJob.cpp
+100644	blob	eb6d9586c58608b135e918e862b82d358ead1de3	1093	src/modules/partition/jobs/SetPartitionFlagsJob.h
+100644	blob	9973df8e822f7764edf6bddfabb733f1e0bf2539	11000	src/modules/partition/partition.conf
+100644	blob	5ffaa11d429cdf1561f61600cb486ef4c94190e5	1416	src/modules/partition/partition.schema.yaml
+040000	tree	1d960be39b30bb8aaf34f9b698d6689932578877		src/modules/partition/tests
+100644	blob	103fe6f828f030ae2356721fb3e17009c239b7d8	2378	src/modules/partition/tests/AutoMountTests.cpp
+100644	blob	9c5dd32575204d19d8bfc755158993ae917c5271	2079	src/modules/partition/tests/CMakeLists.txt
+100644	blob	17565e756cea9825353da11d31907c3c4fbdaddf	2035	src/modules/partition/tests/ClearMountsJobTests.cpp
+100644	blob	4b13fdc3d1518d02de32e6dada4a636c99b4ba92	496	src/modules/partition/tests/ClearMountsJobTests.h
+100644	blob	1245867592be36dffbac9f8f5908bfc7988c4ecc	4369	src/modules/partition/tests/CreateLayoutsTests.cpp
+100644	blob	5953b06a7854aa7c509be0a5eae6b7e61f6edb24	879	src/modules/partition/tests/CreateLayoutsTests.h
+100644	blob	ec6bdadffe9e18db3ec9ff3527e78e87efa92f48	1952	src/modules/partition/tests/DevicesTests.cpp
+100644	blob	4dddf43776bd4870b038b37c539363e52c30ba00	14859	src/modules/partition/tests/PartitionJobTests.cpp
+100644	blob	9e4455ddc73875e56832348ff1d045e68343d413	1538	src/modules/partition/tests/PartitionJobTests.h
+040000	tree	4a5b70b40abdbdf84fbfeab2846e6d36553d1b52		src/modules/plasmalnf
+100644	blob	9e87b5fec55adcff8346baafeac00abbb3dca559	1511	src/modules/plasmalnf/CMakeLists.txt
+100644	blob	e022109b482c69db6a9d5816e9dbc7328f361ff8	4521	src/modules/plasmalnf/Config.cpp
+100644	blob	aafdf64180d004f827ff6e78879f74d52856827f	2153	src/modules/plasmalnf/Config.h
+100644	blob	3b550d50aeec523570c35c8fcd8c9161d4d9ac8a	2129	src/modules/plasmalnf/PlasmaLnfJob.cpp
+100644	blob	4eaf81014014b07fe05cd90f1919a8b8cf5e3a75	705	src/modules/plasmalnf/PlasmaLnfJob.h
+100644	blob	7a5f2bab42429069dc3e8bfce5aa62305dec4578	4683	src/modules/plasmalnf/PlasmaLnfPage.cpp
+100644	blob	24813239a7360e8d0709bb92f038dc95a6e6d301	878	src/modules/plasmalnf/PlasmaLnfPage.h
+100644	blob	fd38bfab3065cf6af095fc8f67f45de2926a038e	1610	src/modules/plasmalnf/PlasmaLnfViewStep.cpp
+100644	blob	48f03cdad193c8dbfe23018d6f25c2cd42cab16f	1190	src/modules/plasmalnf/PlasmaLnfViewStep.h
+100644	blob	8e7aa13b914396ead0bb4f70c4bfe58edd72abf4	7989	src/modules/plasmalnf/ThemeInfo.cpp
+100644	blob	c859bcd2d51b3513c58b0f52b3cf39c67e8b429f	2159	src/modules/plasmalnf/ThemeInfo.h
+100644	blob	c63ecc03b935e53f564cf65550b7db50baf356a0	70	src/modules/plasmalnf/page_plasmalnf.qrc
+100644	blob	b079013d61a725cc9e384b418dae36c400d7464a	911	src/modules/plasmalnf/page_plasmalnf.ui
+100644	blob	105f247efd406f591401f74ded98e7370ba1ab0f	3643	src/modules/plasmalnf/plasmalnf.conf
+100644	blob	8e5f07ba9018e2708d9825b2446ea3ae5cc98d91	560	src/modules/plasmalnf/view-preview.png
+100644	blob	ef0e9d7cdc61c6c300938175af89ef2e80fed422	120	src/modules/plasmalnf/view-preview.png.license
+100644	blob	90e5beec525af8d85ce76c2114792f76cabd0e6e	570	src/modules/plasmalnf/view-preview.svg
+100644	blob	ef0e9d7cdc61c6c300938175af89ef2e80fed422	120	src/modules/plasmalnf/view-preview.svg.license
+040000	tree	921d195f500bafa6f91d868aa8265af6f1636417		src/modules/plymouthcfg
+100644	blob	5e66fce67b3f3a3fd81fcbb4f9a3831ae398e2aa	1980	src/modules/plymouthcfg/main.py
+100644	blob	660aa71b2fbe6e9be1eda8a446fe259e8d38fc0a	155	src/modules/plymouthcfg/module.desc
+100644	blob	ebe51d1ed8cfe17380be6d04774c605a46d25084	989	src/modules/plymouthcfg/plymouthcfg.conf
+100644	blob	27925ec02631555271c29003bc28e90b52a63771	289	src/modules/plymouthcfg/plymouthcfg.schema.yaml
+040000	tree	248f207f3dfc12bdcd1edba50aaf3bc86d4bf0a6		src/modules/preservefiles
+100644	blob	b11b1310cec12eed025a72344069436d3f9f71a5	465	src/modules/preservefiles/CMakeLists.txt
+100644	blob	2ae929e67ade8bc2eeb4603a74b55fe8dcc91d04	4328	src/modules/preservefiles/Item.cpp
+100644	blob	896b9471f7bb07df7a247e279b4bdc9834fccb92	1931	src/modules/preservefiles/Item.h
+100644	blob	8cbeee75f20f41ba3370887b00e7c2b289c58b93	3110	src/modules/preservefiles/PreserveFiles.cpp
+100644	blob	dfd2804e3fec478421f0360c2a92ec851b98092e	829	src/modules/preservefiles/PreserveFiles.h
+100644	blob	57cefcf9d1d65dfbcd3cc12322092190e1c7ab1a	2675	src/modules/preservefiles/Tests.cpp
+100644	blob	75584f566d80ff94b33a381eaa2efaf9748de316	3129	src/modules/preservefiles/preservefiles.conf
+100644	blob	65067ea9724300568cdc3662c39b6d52d9838d85	1368	src/modules/preservefiles/preservefiles.schema.yaml
+040000	tree	f20631b7e60990573b411a1e87c104d56f2ded65		src/modules/preservefiles/tests
+100644	blob	d589d4dfbdf8bde2a4b4b9a2835d21f1df879f01	144	src/modules/preservefiles/tests/1a-log.conf
+100644	blob	409dc89d9e2c698437e09292787899b6281d2745	154	src/modules/preservefiles/tests/1b-config.conf
+100644	blob	130ddd06fe25f4425393443a0097ebc82a74abcf	172	src/modules/preservefiles/tests/1c-src.conf
+100644	blob	130ddd06fe25f4425393443a0097ebc82a74abcf	172	src/modules/preservefiles/tests/1d-filename.conf
+100644	blob	183d4e456ea7da14512d3bf074ce40d60674da95	73	src/modules/preservefiles/tests/1e-empty.conf
+100644	blob	b2c008955022a4d29759afdb14a8bcd636812829	81	src/modules/preservefiles/tests/1f-bad.conf
+040000	tree	50142249cc5e76c673f74bc91510ae665b46d854		src/modules/rawfs
+100644	blob	a72ffe19d209be766ca2ba6fb2f3dfb7d04d90c7	6488	src/modules/rawfs/main.py
+100644	blob	0c4f21f925750ffce03085d5f2cb7a537d10d4c8	218	src/modules/rawfs/module.desc
+100644	blob	bbc36906bb3c892b2153afa442158ccc97d7eae2	1172	src/modules/rawfs/rawfs.conf
+040000	tree	3f895eed8493991379ea076c54cd3ffa78512dc7		src/modules/rawfs/tests
+100644	blob	089557d992c552493e3b16ff86234d02548d3e1f	239	src/modules/rawfs/tests/1.global
+100644	blob	c87a4a70c362a4a3eb31aa645c48ea059b369cf4	292	src/modules/rawfs/tests/1.job
+100644	blob	ed4c3748537fd9cbe325473c43bb15f9ac48a05c	341	src/modules/rawfs/tests/CMakeTests.txt
+040000	tree	93cd492edd1594cd35b88525d9007fde3c594d29		src/modules/removeuser
+100644	blob	eaaf20157a63fdaab5ee4277a2cf60c6adb41ca9	315	src/modules/removeuser/CMakeLists.txt
+100644	blob	9475b9beae992761d9dabfde2bb63321fcf40fba	1757	src/modules/removeuser/RemoveUserJob.cpp
+100644	blob	c8a4df15d6ed32d88cf25a0dc779cb83cdc7f653	896	src/modules/removeuser/RemoveUserJob.h
+100644	blob	cc086e7234e7a3f6b9e89caaa0c8d8e612093ab9	428	src/modules/removeuser/removeuser.conf
+100644	blob	c282717164fed2d8387c4cc289e4bbe3478ffd19	305	src/modules/removeuser/removeuser.schema.yaml
+040000	tree	df681b1e695db49a0a88a3980fed39c3a848a8d0		src/modules/services-openrc
+100644	blob	cb1ae8020238c479a9f57a1ec0b6aef1ce65d094	5165	src/modules/services-openrc/main.py
+100644	blob	c60872bc1485e6e5270dc81d35216d67add2acf6	159	src/modules/services-openrc/module.desc
+100644	blob	6042b53050dff9595521bee30c3c2fb725d71fa7	1613	src/modules/services-openrc/services-openrc.conf
+040000	tree	270851ab04bf0b2a49fcf2a0b5643d8d7cfdbe43		src/modules/services-systemd
+100644	blob	19c5974d645aa7028860aba9747452884c276091	2861	src/modules/services-systemd/main.py
+100644	blob	e016c6dcb008743b8750a3e5e026c3f302c9f9d3	160	src/modules/services-systemd/module.desc
+100644	blob	6e7f344514a0100ddd8af8b24c7da8486eddfb54	2105	src/modules/services-systemd/services-systemd.conf
+100644	blob	7e1fe052e4a3520f58af9cd15831bf710faf1bc3	719	src/modules/services-systemd/services-systemd.schema.yaml
+040000	tree	bd1753bbfac95f22fa13bf488cd884b50b490867		src/modules/shellprocess
+100644	blob	8ac444fb650c570d85eca40d20ee77085deae071	402	src/modules/shellprocess/CMakeLists.txt
+100644	blob	0f9a150d2c19e22a548aff53d89dd411b4755561	2282	src/modules/shellprocess/ShellProcessJob.cpp
+100644	blob	a931d1e1a2da7eb85e54194892c49ac752cb66fd	1118	src/modules/shellprocess/ShellProcessJob.h
+100644	blob	f8727ab362677269ad0bbead6d16430d4e8db5e4	6014	src/modules/shellprocess/Tests.cpp
+100644	blob	c44fa853b47130a63e6be181d522a238cbf68ed7	957	src/modules/shellprocess/Tests.h
+100644	blob	9ff83221e821a24a82fee1a1e71a671cafcda014	3779	src/modules/shellprocess/shellprocess.conf
+100644	blob	af56707b74c21a0222f3f22df53914c085d545e8	1974	src/modules/shellprocess/shellprocess.schema.yaml
+040000	tree	bcd75ac466f220777b432ea27612bac6c118914f		src/modules/summary
+100644	blob	16f98ebb49887817664e643661cdb16b29e7ec3a	447	src/modules/summary/CMakeLists.txt
+100644	blob	6eddfa3f7c3ac403568e12e7fc8f7c66961c4361	3884	src/modules/summary/Config.cpp
+100644	blob	f0732f4488106169e66bfa78e44eb313fdda3d63	3116	src/modules/summary/Config.h
+100644	blob	e156d473e874a0c1f5b937974cd062e5f73ebf8e	5627	src/modules/summary/SummaryPage.cpp
+100644	blob	9976020f7ec13caf2e0e1e9965cf38ae43ef8d3b	1778	src/modules/summary/SummaryPage.h
+100644	blob	9d63d0d3747855a7adfa6ed07f51cc8cc3388d62	1512	src/modules/summary/SummaryViewStep.cpp
+100644	blob	e2ee0566e998f595a7a4c27d4033ae71546d9463	1152	src/modules/summary/SummaryViewStep.h
+040000	tree	69e347054a45310476d7b5c8f3094fba3bdb9d23		src/modules/summaryq
+100644	blob	071c344ef3b417943b80cec064c71fe2ae90e78a	644	src/modules/summaryq/CMakeLists.txt
+100644	blob	a5acdfddda4f403729403b73e1596fe09a61ddcf	1340	src/modules/summaryq/SummaryQmlViewStep.cpp
+100644	blob	8668d0afef3ffc3339d824259c82f1bba50cdd1a	1177	src/modules/summaryq/SummaryQmlViewStep.h
+040000	tree	c79344448e120eec93a88175fe2c53b290f8efdf		src/modules/summaryq/img
+100644	blob	6227b788b43f71552676458520eb9f70cb862030	5665	src/modules/summaryq/img/keyboard.svg
+100644	blob	e59dc6f9ccb1e095df03edf5c8ddcb26128be116	119	src/modules/summaryq/img/keyboard.svg.license
+100644	blob	83a7c9dcf82e51ab6e0f573798347f3c96f22a49	3845	src/modules/summaryq/img/lokalize.svg
+100644	blob	e59dc6f9ccb1e095df03edf5c8ddcb26128be116	119	src/modules/summaryq/img/lokalize.svg.license
+100644	blob	626a42c406d57200814e8cc48baa5c9e42b57318	3880	src/modules/summaryq/summaryq.qml
+100644	blob	62bfe78995236693c700946c5b72f57032865a9b	156	src/modules/summaryq/summaryq.qrc
+040000	tree	caebbbb868fc0a3d2f9e9d874250e008d26b8a57		src/modules/tracking
+100644	blob	0dbbeb9422271a198f6e06406b69682f89c65cf2	578	src/modules/tracking/CMakeLists.txt
+100644	blob	0d9778c6a9f79d64d9833697650fe838e1d0b1ad	6983	src/modules/tracking/Config.cpp
+100644	blob	c91d430f5691d40bc7283addbdd06ec6f828650d	6229	src/modules/tracking/Config.h
+100644	blob	c3fe90ad16dbb2a02e6c7af93c1b72f611ff6322	1125	src/modules/tracking/Tests.cpp
+100644	blob	7430bd57b8d4f5f8667b943dbcce270ecdc717e5	9855	src/modules/tracking/TrackingJobs.cpp
+100644	blob	4a6e90c31676d42c48abf9ac78579efaf19c8c5c	1263	src/modules/tracking/TrackingJobs.h
+100644	blob	a5fb3ccc63a568445b54beeccb78129a36e96fec	5166	src/modules/tracking/TrackingPage.cpp
+100644	blob	d9c5a3ec1748aa546e986b39e2f73e98bdc88cbf	1691	src/modules/tracking/TrackingPage.h
+100644	blob	81af3468873af8d0c4d462e67517b94f2dfd4d64	690	src/modules/tracking/TrackingType.h
+100644	blob	7955846c3109803423f8317920bd7ed00d2c8e1f	2235	src/modules/tracking/TrackingViewStep.cpp
+100644	blob	0601dde5703e00401c7939913cc743cf28c04284	1262	src/modules/tracking/TrackingViewStep.h
+100644	blob	ffa62ce65f0db4db9a3d9b153f6fc74ba54bbaaf	7309	src/modules/tracking/level-install.svg
+100644	blob	ef0e9d7cdc61c6c300938175af89ef2e80fed422	120	src/modules/tracking/level-install.svg.license
+100644	blob	f9df4d56e397a2e20ae9e3b8a63bafbb5a0ac011	12238	src/modules/tracking/level-machine.svg
+100644	blob	ef0e9d7cdc61c6c300938175af89ef2e80fed422	120	src/modules/tracking/level-machine.svg.license
+100644	blob	9cf85ff41002f80f1c688db633ae51c821d3bdef	7612	src/modules/tracking/level-none.svg
+100644	blob	ef0e9d7cdc61c6c300938175af89ef2e80fed422	120	src/modules/tracking/level-none.svg.license
+100644	blob	5d9f03ae88b1d2baeb96cc91939e7ff171760765	8905	src/modules/tracking/level-user.svg
+100644	blob	ef0e9d7cdc61c6c300938175af89ef2e80fed422	120	src/modules/tracking/level-user.svg.license
+100644	blob	e0147a8a560959e06943b8cc2ea4cb92c70e3458	249	src/modules/tracking/page_trackingstep.qrc
+100644	blob	f66f159f733fe6ccf23ca557063ff7fbedd8dfb6	9328	src/modules/tracking/page_trackingstep.ui
+100644	blob	6f726226d85042baadef42323e4595c1fbad937f	4844	src/modules/tracking/tracking.conf
+040000	tree	3ac3748d5dacd7c50e85a8d42531d5006b00a51d		src/modules/umount
+100644	blob	09e6a085d226278c8458f1c680d25000171ddc2d	371	src/modules/umount/CMakeLists.txt
+100644	blob	dc0198619cfc19e420964fc0ddab29e0a440ddba	915	src/modules/umount/Tests.cpp
+100644	blob	fa8f28e1109cb4632f56dfdad57e673525c7fa76	5153	src/modules/umount/UmountJob.cpp
+100644	blob	6ca5428bc9a6dce48a1f7dc4424e5859ee23d12c	923	src/modules/umount/UmountJob.h
+100644	blob	9fb9227406e95c5b0583f8143b1cadecf3d73e49	396	src/modules/umount/umount.conf
+100644	blob	37771e5f622c9b96852965196bae8d37ae01955a	280	src/modules/umount/umount.schema.yaml
+040000	tree	3ea46526573f3e561045d715c9975cfa30fd0824		src/modules/unpackfs
+100644	blob	0330738818c995abcdd24e072ed493f43474c428	18370	src/modules/unpackfs/main.py
+100644	blob	2723c3c46127c0f984062dfb91a3cb272b942c0d	215	src/modules/unpackfs/module.desc
+100644	blob	2269b078a7f4ab2ab16328d5f428f1a357e6db9e	968	src/modules/unpackfs/runtests.sh
+040000	tree	01b48682319e988ff128f99cfe4b2bb21ab244a9		src/modules/unpackfs/tests
+100644	blob	7dedc15274a82318134cd1051e3c41902d94799e	80	src/modules/unpackfs/tests/1.global
+100644	blob	d1e61caf3a6d916cd8fdcbd8e2cc4444715c007b	116	src/modules/unpackfs/tests/2.global
+100644	blob	1c25cbe208679e1dc7417721a165bb30fa920400	117	src/modules/unpackfs/tests/3.global
+100644	blob	82d353108de0adfe52b04a519aa33f0386c6b94b	79	src/modules/unpackfs/tests/3.job
+100644	blob	1c25cbe208679e1dc7417721a165bb30fa920400	117	src/modules/unpackfs/tests/4.global
+100644	blob	e6b067ddb7808c8ea41fa4b10aa2990da96c3806	225	src/modules/unpackfs/tests/4.job
+100644	blob	1c25cbe208679e1dc7417721a165bb30fa920400	117	src/modules/unpackfs/tests/5.global
+100644	blob	268ee7ce347e0acf488d866ac8bb8a2420c17317	149	src/modules/unpackfs/tests/5.job
+100644	blob	1c25cbe208679e1dc7417721a165bb30fa920400	117	src/modules/unpackfs/tests/6.global
+100644	blob	1ec0840cac9cd9def97615fa9d3c794ad920398e	138	src/modules/unpackfs/tests/6.job
+100644	blob	1c25cbe208679e1dc7417721a165bb30fa920400	117	src/modules/unpackfs/tests/7.global
+100644	blob	ffd898f1b1d4fb20a14dc4d1edc4804592b2b1b9	138	src/modules/unpackfs/tests/7.job
+100644	blob	15c3085458328b8afc020a883ea29e0fed15476f	142	src/modules/unpackfs/tests/8.global
+100644	blob	ffd898f1b1d4fb20a14dc4d1edc4804592b2b1b9	138	src/modules/unpackfs/tests/8.job
+100644	blob	e7a2cd989f13d540bca2000bc03a429658507aff	177	src/modules/unpackfs/tests/9.global
+100644	blob	b896334719fe40ba5b31623ba7859bb0da90c56f	199	src/modules/unpackfs/tests/9.job
+100644	blob	d12110b60325fd91c2a6326e9872cebad6987b14	4030	src/modules/unpackfs/unpackfs.conf
+100644	blob	0d96fe9cb65427f00fd7c64a478b74ed1beb9b5d	747	src/modules/unpackfs/unpackfs.schema.yaml
+040000	tree	d05b380e4cf68e8ba09aaefa37822865eb310ca6		src/modules/users
+100644	blob	060c9b691b75cd5b9f6c73415df8f4a3aa10a524	2735	src/modules/users/CMakeLists.txt
+100644	blob	fc692d246ddc1269781a7ad6fa40c3ca3f9c7c0d	15792	src/modules/users/CheckPWQuality.cpp
+100644	blob	db2cba0af2499de419d5fef9784b11ea9219bcd2	2606	src/modules/users/CheckPWQuality.h
+100644	blob	20c9dea6f87b6a136a638f756cfd9524f376e5de	29298	src/modules/users/Config.cpp
+100644	blob	599fcd6bd78458f1dad8885a25387c815c7b714e	13229	src/modules/users/Config.h
+100644	blob	b7b0f2f4b8be4c1a0dc5a4c92020e0a1afba86d8	5292	src/modules/users/CreateUserJob.cpp
+100644	blob	28a48c8861389105489ae236b781e72ff62f6ecb	727	src/modules/users/CreateUserJob.h
+100644	blob	fec546d9601d8631959197b5439ffabf32054010	6335	src/modules/users/MiscJobs.cpp
+100644	blob	57272aa9521431cf24bc47c042193df8bb5b830e	1100	src/modules/users/MiscJobs.h
+100644	blob	452f6a962e40eed779d1568f90179dd97fd7278d	4791	src/modules/users/SetHostNameJob.cpp
+100644	blob	b32b1d7bbe3f8552082176276957f12e88d46c3d	844	src/modules/users/SetHostNameJob.h
+100644	blob	dd2fdc244092ea78282481ad2b1e9f8f6f4776df	3156	src/modules/users/SetPasswordJob.cpp
+100644	blob	aa75a86e11fad6ba110529afaea4031d858822a8	814	src/modules/users/SetPasswordJob.h
+100644	blob	31ca032c7eb0d1d8ca6c76a72ed41b0ad014bc84	4883	src/modules/users/TestGroupInformation.cpp
+100644	blob	1409e37b69f67fe43803aed4b2cd9b881899d9b9	1170	src/modules/users/TestPasswordJob.cpp
+100644	blob	8ddc0ade900a4bdcda790c97dfc51c63a973f176	4873	src/modules/users/TestSetHostNameJob.cpp
+100644	blob	ac27570cac08417517ad4f2df341615a2ad3ebf3	17666	src/modules/users/Tests.cpp
+100644	blob	7936e9fc0d5a9e41856de11f8928970133ef3861	11097	src/modules/users/UsersPage.cpp
+100644	blob	2d48f1fa39e9804e642ae8693ebbd37185275b5d	1321	src/modules/users/UsersPage.h
+100644	blob	6836734594d2eab8faca2a5b03d29bd7958517a3	2027	src/modules/users/UsersViewStep.cpp
+100644	blob	8d5abe48ffad69d8a120927571b1f43a5b5c125b	1293	src/modules/users/UsersViewStep.h
+040000	tree	1ece0e33aae380c958c29d15babac4ec714339fc		src/modules/users/images
+100644	blob	2cb032501794f419f9f2a052d9d4218c91b289fc	7822	src/modules/users/images/invalid.png
+100644	blob	cc08e1f9f15fa851c00e957ec51de6dd34497b0a	98	src/modules/users/images/invalid.png.license
+100644	blob	3ccfc5596894dc3b535de01ce6422064d0b144e7	7284	src/modules/users/images/valid.png
+100644	blob	cc08e1f9f15fa851c00e957ec51de6dd34497b0a	98	src/modules/users/images/valid.png.license
+100644	blob	daad9817446f898815241b0a1a4fbb752f8fe8cb	17609	src/modules/users/page_usersetup.ui
+040000	tree	78a41f0451a1767dbe72173a4b7b2ebfeecff2d4		src/modules/users/tests
+100644	blob	4fc760fa8c8d41f82e3234a4656fabd3a6fd4092	108	src/modules/users/tests/3-wing.conf
+100644	blob	1280bc207d4f39afe9fb488abb7f6dcd54dc1b39	130	src/modules/users/tests/4-audio.conf
+100644	blob	a0c5e49baa94cbb8fb96f2f94f219e66691f08f4	254	src/modules/users/tests/5-issue-1523.conf
+100644	blob	b8ba24266dce2d6e351105d335e565ce27ed2283	115	src/modules/users/tests/6a-issue-1672.conf
+100644	blob	a54e71e010304d49ae952b84b8d3ef4ec0a54807	115	src/modules/users/tests/6b-issue-1672.conf
+100644	blob	5d12bd71e3fb304e7d9aaf3874f60b9d5f42b711	115	src/modules/users/tests/6c-issue-1672.conf
+100644	blob	80976bf64de7a492a4c651260d1499d4b998aed7	115	src/modules/users/tests/6d-issue-1672.conf
+100644	blob	df299b48013cfa4aa1fe656d2057ca60bf95f6c9	111	src/modules/users/tests/6e-issue-1672.conf
+100644	blob	772ea52368bdcd349f8d76e28b9e1ab076bb67ec	160	src/modules/users/tests/7an-shell.conf
+100644	blob	e2b49dc79b4b716d03fb1f6ad18f8e990678d058	154	src/modules/users/tests/7ao-shell.conf
+100644	blob	7e568eefdab4800657ccbb899f048ab4db65a0fa	108	src/modules/users/tests/7bn-shell.conf
+100644	blob	1ecaf192b807eb2ad7bb3320e5b88d5bdf841612	104	src/modules/users/tests/7bo-shell.conf
+100644	blob	a13e44933733326adf1400c07ec906dd0f16fcca	122	src/modules/users/tests/7cn-shell.conf
+100644	blob	b3e2d58d4e76904232f198a0d5b6e687ca3bef7e	118	src/modules/users/tests/7co-shell.conf
+100644	blob	ddca7f40c9af27ac887bd9c53026f2b9ba05d3ed	150	src/modules/users/tests/7dn-shell.conf
+100644	blob	18871495c43814d9310b2e2dc7315cd9db540675	146	src/modules/users/tests/7do-shell.conf
+100644	blob	d0a28a7e411775f60b532c061cc28ee4fa2b2bb8	132	src/modules/users/tests/7en-shell.conf
+100644	blob	e8fbbf75620938b26c455924fab47ce85e6c2381	128	src/modules/users/tests/7eo-shell.conf
+100644	blob	cd660e897f16bf3b25a1fe2d77700c7e7de00f3e	169	src/modules/users/tests/7fb-shell.conf
+100644	blob	13dca6da43d28154b6e0235568deb21be0aefba2	171	src/modules/users/tests/7fn-shell.conf
+100644	blob	c15db233da8dc1f45355c5e367c6d7212e18c581	171	src/modules/users/tests/7fo-shell.conf
+100644	blob	00a98ee7fc200ff0bccb993ab62642c72711576c	8899	src/modules/users/users.conf
+100644	blob	70392c32b8a1a6a50f5fb23b492a0ea9e3ceeef4	135	src/modules/users/users.qrc
+100644	blob	972306b800f9c79fcb35b016928467ca38697cb4	2680	src/modules/users/users.schema.yaml
+040000	tree	18cd6cf32389a4cc6e83b6e9b398fbebd13e8d60		src/modules/usersq
+100644	blob	33133f4397192c273bdd4afadce319555aecaa92	1448	src/modules/usersq/CMakeLists.txt
+100644	blob	cc35c0b0fda9304403e3c78441fa140dbaa3741b	1772	src/modules/usersq/UsersQmlViewStep.cpp
+100644	blob	e98df9d032e5a7591fe1322ff0a1ded206b3080e	1329	src/modules/usersq/UsersQmlViewStep.h
+100644	blob	19a30bd02b1e81184e938111dec4471fc7032983	788	src/modules/usersq/usersq.conf
+100644	blob	febdb5be54ca0a2d5a361a0ae59c578c989b8f8d	16255	src/modules/usersq/usersq.qml
+100644	blob	8c1c4f986247238883320dcb413f0864aaa659e9	78	src/modules/usersq/usersq.qrc
+040000	tree	f0153dfb7c67781b338a147308f54d1aeec3b401		src/modules/welcome
+100644	blob	0a8353084f05a49488c9d3c29f3ba4bb387be033	1208	src/modules/welcome/CMakeLists.txt
+100644	blob	ca907d38457cdbbe67a39589aaa857e30f950e73	13747	src/modules/welcome/Config.cpp
+100644	blob	276f0cc33f6619f13268d6b6ff16c50fbb370359	5223	src/modules/welcome/Config.h
+100644	blob	1e1d07c4be470391a2cd56ba3b45880b4454a6c2	5000	src/modules/welcome/Tests.cpp
+100644	blob	96675261bb1c93b9de23724d57e1486bce164dd8	6789	src/modules/welcome/WelcomePage.cpp
+100644	blob	163d13eb1d9c405c359d2fe2e8c9df4e0686dd04	1990	src/modules/welcome/WelcomePage.h
+100644	blob	edd14c172c888a088a8a68bd6d253b7c2aa1a136	6654	src/modules/welcome/WelcomePage.ui
+100644	blob	df42271fc2d097bef767f97819e1c79ef9a76d48	2045	src/modules/welcome/WelcomeViewStep.cpp
+100644	blob	effaafcf8d17f8b855f995f0ea73e39e912bc631	1766	src/modules/welcome/WelcomeViewStep.h
+040000	tree	3ab46ddc258c5d708cbbbfebeff03ebc160d3220		src/modules/welcome/checker
+100644	blob	99b0f6375d4fc0fa55faeac90a4bf3893e450eea	2886	src/modules/welcome/checker/CheckerContainer.cpp
+100644	blob	7846f7010e9c34cf34c6b7512d1f21098a66e8f5	1414	src/modules/welcome/checker/CheckerContainer.h
+100644	blob	cebfc1a4bf7efe0adfc141399d2f9a6b5052afb9	17560	src/modules/welcome/checker/GeneralRequirements.cpp
+100644	blob	b6646da116897c2fc0978db16331bc530fd7471e	1113	src/modules/welcome/checker/GeneralRequirements.h
+100644	blob	420ece81268cb21003bf8c2cd5ae7b4a73f2403a	3118	src/modules/welcome/checker/ResultDelegate.cpp
+100644	blob	db770502ebc7a8ce68f8102e179f0242e9c15e5a	1081	src/modules/welcome/checker/ResultDelegate.h
+100644	blob	b3371cee137b75b77aaed626297a52102e0545f0	4519	src/modules/welcome/checker/ResultsListWidget.cpp
+100644	blob	1f2f630fb307c9644e700eb30abaae8b7f6305af	1290	src/modules/welcome/checker/ResultsListWidget.h
+100644	blob	7cde7a86d63808d1fef8491da97f255d88d8d4c7	3154	src/modules/welcome/checker/partman_devices.c
+100644	blob	c894f6534c4c784fc6f5af982715d2f225fe1129	477	src/modules/welcome/checker/partman_devices.h
+100644	blob	9f4bf21477c314cdc5e459fe3beb457abda077a8	4634	src/modules/welcome/language-icon-128px.png
+100644	blob	bc39975aea8397dc96b10eeca2aa6f43a2420fcd	138	src/modules/welcome/language-icon-128px.png.license
+100644	blob	4012a4bee05f8f3e38a6f9efe0ff705361b094a7	2315	src/modules/welcome/language-icon-48px.png
+100644	blob	bc39975aea8397dc96b10eeca2aa6f43a2420fcd	138	src/modules/welcome/language-icon-48px.png.license
+040000	tree	786e0f0b85af2468b97a1d3cb6ee35beef2eb5be		src/modules/welcome/tests
+100644	blob	d10a97d2a9e875ef086a969859dd7c65145e237f	129	src/modules/welcome/tests/1a-checkinternet.conf
+100644	blob	7cb9b4206ca89447cbf3c3c6d25c4509cbd8b5fd	102	src/modules/welcome/tests/1b-checkinternet.conf
+100644	blob	6dbfb8f37ccdbc65689a16097e5b7a04d00c0cc7	130	src/modules/welcome/tests/1c-checkinternet.conf
+100644	blob	0f5896ce1f6d5cbe80a74be8f3b4973f81fc5084	144	src/modules/welcome/tests/1d-checkinternet.conf
+100644	blob	98ff62695a56924d61c350b62c5a405d308c3808	128	src/modules/welcome/tests/1e-checkinternet.conf
+100644	blob	158025c628e95eddf29a119a61b0b89f705b9dd9	237	src/modules/welcome/tests/1f-checkinternet.conf
+100644	blob	1f4477f9f3dde789da90b433ba745d982a02e37c	233	src/modules/welcome/tests/1g-checkinternet.conf
+100644	blob	4984cf12b6d5e59f3a41a221736175053ae2e3d6	244	src/modules/welcome/tests/1h-checkinternet.conf
+100644	blob	b988eb2ff0f14ef714c669363b25a1627c6f535b	5486	src/modules/welcome/welcome.conf
+100644	blob	f270ee591116e6ebffdb0c43474149e121208d5d	152	src/modules/welcome/welcome.qrc
+100644	blob	30b3e48663078f31b016f44836735336b128442d	1751	src/modules/welcome/welcome.schema.yaml
+040000	tree	43bef04cabae3feff17f5aef5703bb25ddd0c142		src/modules/welcomeq
+100644	blob	7afdf638c99fbc5895444a22a7fcaba57e63463f	1252	src/modules/welcomeq/CMakeLists.txt
+100644	blob	1afc60950c80c22dd54c194bc9eba17ac02290b1	2802	src/modules/welcomeq/Recommended.qml
+100644	blob	949ac32c0ada79310f08f4e55cade8f7772e21d6	4015	src/modules/welcomeq/Requirements.qml
+100644	blob	a13911b185e99307663bc79aee0142783663f9a2	2063	src/modules/welcomeq/WelcomeQmlViewStep.cpp
+100644	blob	12beb4dde5b3632775faa8ca4a01eef2e36b86a3	1762	src/modules/welcomeq/WelcomeQmlViewStep.h
+040000	tree	01dfc267154ac28c212841b61a02e34ccd0f552f		src/modules/welcomeq/img
+100644	blob	41061c287fbad5b838a305abf3d36bda5aa71c83	482	src/modules/welcomeq/img/chevron-left-solid.svg
+100644	blob	5f43e650d3b317fabcc45c53dd8dc3f6262b384a	96	src/modules/welcomeq/img/chevron-left-solid.svg.license
+100644	blob	4012a4bee05f8f3e38a6f9efe0ff705361b094a7	2315	src/modules/welcomeq/img/language-icon-48px.png
+100644	blob	bc39975aea8397dc96b10eeca2aa6f43a2420fcd	138	src/modules/welcomeq/img/language-icon-48px.png.license
+100644	blob	452e4450c56c10cda33dcc9c5d03753ace458862	8313	src/modules/welcomeq/img/squid.png
+100644	blob	cc08e1f9f15fa851c00e957ec51de6dd34497b0a	98	src/modules/welcomeq/img/squid.png.license
+100644	blob	6da5bc7c97e4710fa7dd4c73960b98b66ef3d936	2290	src/modules/welcomeq/release_notes.qml
+100644	blob	2efc5147322013878afa3229a949b0ffcd349e02	1052	src/modules/welcomeq/welcomeq.conf
+100644	blob	7c1187c7de50ea1e77018081adaf487ba61c8036	5916	src/modules/welcomeq/welcomeq.qml
+100644	blob	6f7a9c5df1dbe5a387f3226f0d108c4c66ea2c72	399	src/modules/welcomeq/welcomeq.qrc
+040000	tree	e645d53c4d2870908c293c0992990b26e7d800d4		src/modules/zfs
+100644	blob	07764a36093af89d79a26e0f45d3833c3b1629d4	301	src/modules/zfs/CMakeLists.txt
+100644	blob	992fa5cb3b49a4002106b2f643308a4cb4da31c5	1312	src/modules/zfs/README.md
+100644	blob	921645f0ae6d581bda24261495078729c2c2783e	12333	src/modules/zfs/ZfsJob.cpp
+100644	blob	58a6450ee4ef6d2ae282cf691c8133c6b1707dc8	2618	src/modules/zfs/ZfsJob.h
+100644	blob	e5a0aa3484b2e8c5d30454def02c94c0ac0cc9df	1483	src/modules/zfs/zfs.conf
+100644	blob	ddad6d77b3b6b603af160638e6314ee0f70ee7d8	873	src/modules/zfs/zfs.schema.yaml
+040000	tree	b725a0fa09c88c1453674a50c698558c5f2bfaff		src/qml
+040000	tree	83d2204c9a9e1a8b24e41a68a89d88520727d6d1		src/qml/calamares
+100644	blob	07e376bfaaa68c0ee82991f9e88d6dbf3eb0c261	1840	src/qml/calamares/CMakeLists.txt
+040000	tree	ebfe9179f33ba095588be2820f873d1910bf165f		src/qml/calamares/slideshow
+100644	blob	4e420e064a7f1b6a2669ba01b9df5ef7a7030dd2	383	src/qml/calamares/slideshow/BackButton.qml
+100644	blob	7838fab3b66df331a00bf5de4e21722e45dd0ef4	391	src/qml/calamares/slideshow/ForwardButton.qml
+100644	blob	bdb2f402e4dc225ef9c8554efcebd9d963d36ef9	1474	src/qml/calamares/slideshow/NavButton.qml
+100644	blob	1eed2e8422b9ee0cb8758b301a5f1b9e150d51dc	8899	src/qml/calamares/slideshow/Presentation.qml
+100644	blob	9cb9e7381cc9476599373a0323cfbb190e24caa5	6866	src/qml/calamares/slideshow/Slide.qml
+100644	blob	d5b2de7be633f204d3d4003bb524ef66b82c83a4	759	src/qml/calamares/slideshow/SlideCounter.qml
+100644	blob	7b964b831adc6db5081c4761ab47608c703b38bf	212	src/qml/calamares/slideshow/qmldir
+100644	blob	d2da9cf5bed635cacd583e0ce2b7a13fbe3a90cb	60	src/qml/calamares/slideshow/qmldir.license

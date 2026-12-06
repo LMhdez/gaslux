@@ -165,6 +165,11 @@ For the detailed inherited transaction contract, see [Architecture](docs/ARCHITE
 
 ## Compatibility and releases
 
+Reusing local ISO files does not remove the catalogue requirement. Libertix first downloads
+`catalog.json` and its detached signature, verifies that signature, and only then looks beside
+`Libertix.exe` for the exact filenames selected by the catalogue. A matching local file is used
+after its SHA-256 is verified; otherwise Libertix downloads the artifact from the configured URL.
+
 The eventual Gaslux release catalogue will explicitly bind each eligible distribution to a versioned, signed capability contract: backend, image identity, firmware/partition support, Secure Boot policy, bootloader, package/update model, requirements and release status. An experimental backend must never be selected by the production installer merely because it appears in documentation or metadata.
 
 A configuration is not ready for a stable release until disposable, snapshot-backed test systems have demonstrated:

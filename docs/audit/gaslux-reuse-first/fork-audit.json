@@ -1,0 +1,2969 @@
+{
+  "fetch_failures": [],
+  "forks": [
+    {
+      "repo": "hajipour963/libertix",
+      "family": "libertix",
+      "candidates": []
+    },
+    {
+      "repo": "AlbertEinstein1990/libertix",
+      "family": "libertix",
+      "candidates": []
+    },
+    {
+      "repo": "hassanxs/libertix",
+      "family": "libertix",
+      "candidates": []
+    },
+    {
+      "repo": "nixopsec/libertix",
+      "family": "libertix",
+      "candidates": [
+        {
+          "branch": "refs/heads/cachyos-support",
+          "sha": "970449339c2f9e62a89049cc46fcfcb4d3b732b9",
+          "commits": [
+            "970449339c2f9e62a89049cc46fcfcb4d3b732b9"
+          ],
+          "relation": "forked",
+          "paths": [
+            "Installation/DistributionCatalogLoader.cs",
+            "Installation/DistributionFamily.cs",
+            "Installation/InstallationEngine.Uefi.cs",
+            "Installation/InstallationPlan.cs",
+            "Installation/InstallationPlanFactory.cs",
+            "Installation/InstallationPlanValidator.cs",
+            "Installation/UnattendedInstallationConfigurator.cs",
+            "Libertix.Tests/InstallationContractsTests.cs",
+            "Libertix.csproj",
+            "Models/DistroInfo.cs",
+            "Models/DistroInfoJson.cs",
+            "Pages/ChooseDistro.xaml",
+            "Pages/ChooseDistro.xaml.cs",
+            "Pages/SharingOptionsPage.xaml.cs",
+            "PowerShell.Tests/InstallationContracts.Tests.ps1",
+            "PowerShell.Tests/PostInstallVerification.Tests.ps1",
+            "README.md",
+            "Resources/Libertix.Translations.json",
+            "Scripts/libertix-uefi-recovery-agent.ps1",
+            "Scripts/modules/Libertix.BootGuardian.psm1",
+            "Scripts/modules/Libertix.InstallationPlan.psm1",
+            "Scripts/modules/Libertix.PostInstallVerification.psm1",
+            "Scripts/modules/Libertix.PreferredBootPath.psm1",
+            "Scripts/uefi/Libertix.Uefi.Firmware.ps1",
+            "assets/live/configure-target-arch.sh",
+            "assets/live/configure-target-main.sh",
+            "assets/live/first-boot-resize.sh",
+            "assets/live/libertix-arch-family.sh",
+            "assets/live/libertix-bios-adapter.sh",
+            "assets/live/libertix-development-ssh-first-boot.sh",
+            "assets/live/libertix-distribution-common.sh",
+            "assets/live/libertix-first-boot-verify.py",
+            "assets/live/libertix-grub-maintenance.sh",
+            "assets/live/libertix-install-main.sh",
+            "assets/live/libertix-installation-plan.py",
+            "assets/live/libertix-installation-plan.sh",
+            "assets/live/libertix-rollback-common.sh",
+            "assets/live/libertix-stages.tsv",
+            "assets/live/libertix-sync-efi.sh",
+            "assets/live/libertix-target-common.sh",
+            "assets/live/libertix-uefi-adapter.sh",
+            "assets/live/setup-live-rootfs.sh",
+            "auto_tests/README.md",
+            "auto_tests/app/models.py",
+            "auto_tests/app/web/index.html",
+            "auto_tests/tests/test_boot_maintenance.py",
+            "auto_tests/tests/test_filepool_checksums.py",
+            "auto_tests/tests/test_first_boot_verifier.py",
+            "auto_tests/tests/test_installation_contracts.py",
+            "auto_tests/tests/test_installation_guards.py",
+            "auto_tests/tests/test_release_metadata.py",
+            "docker/iso-builder/verify-built-iso.sh",
+            "docs/ARCHITECTURE.md",
+            "iso-tools/build-iso.sh",
+            "iso-tools/generate-release-metadata.py",
+            "release-config.json",
+            "schemas/installation-plan.schema.json",
+            "schemas/release-config.schema.json"
+          ],
+          "code": 31,
+          "tests": 9
+        }
+      ]
+    },
+    {
+      "repo": "swiftness427/libertix",
+      "family": "libertix",
+      "candidates": []
+    },
+    {
+      "repo": "moneya/libertix",
+      "family": "libertix",
+      "candidates": []
+    },
+    {
+      "repo": "karanpatel863/libertix",
+      "family": "libertix",
+      "candidates": []
+    },
+    {
+      "repo": "ttracx/libertix",
+      "family": "libertix",
+      "candidates": [
+        {
+          "branch": "refs/heads/gh-pages",
+          "sha": "23e4413c6b4c6be7236f2bbf9878f3b1599963dc",
+          "commits": [
+            "aefdc33148f08ea455102baa2717a5ab974569b6",
+            "2749688525fe2529a14cfef598dbba7e657691c8",
+            "02d73d7156260595ca932e69008250c086eb3441",
+            "730631da49dbd9daa1b9264f7b0f58179152da62",
+            "64cf644a8144f07a2fb5823647d68493ea74ff95",
+            "be760e7a900e12d4efce36946ef09c9f16316181",
+            "45995a82b02a00a063331537a60da2294537ce15",
+            "6e7351cf11b2d0ef9a2c0274c33f205c962347e1",
+            "1689c9de5b842a010e933aada4fa68b5576a370b",
+            "d6a647ec1175135d520c84e6801c61de67e1a367",
+            "33378f4242c50389f64a13fd5e1cc11e48dfec79",
+            "1444fcb5a6197b8db6ebaf83f80afb8c1acbfe40",
+            "3f2206d2c2d6bcbb33a42e5503a4ae4fd3e42c70",
+            "506351de138d68c7c77131692da2c91d35731f73",
+            "862dd2a41365d824e279a45790b230e2003129bd",
+            "9461a9a0cc0b7f9a719dc28e7a8234013bf71320",
+            "b16a926fe0bd9213a6299a2fdda99f12c2609b16",
+            "d20e0a19a44421525f92669d04159ddd2881d3cc",
+            "7e4c819168be8dbce21de5ba1ab4420b7e149653",
+            "819c606e509e15edb2398a9332086e44e71c4f1d",
+            "1c0143e71f868c6e228ae8454f71c624058753c6",
+            "c37c4ede10beb941302dc12b9754ccc817c34d71",
+            "7bc58275d031f787526835412d3b3c2f6c072db4",
+            "097441a7e69e8533b2d2dc8b15756ddeb7077e60",
+            "b8b57a455bcab80d80fc406b02550386e9d753c1",
+            "fd15605ea3ff62347e4b487e58d1f51e579a7f91",
+            "236e8ab98689d5d83ef43b98922757eb1cad3d3b",
+            "4a347ec7f38cd47fc4cd4879a2eac16d3ed7996c",
+            "2cd8e728fdce9e588ea6ec381d8893cd9ad0e820",
+            "ded4c462ae983ae2bd4fd1678e0977005579e235",
+            "a98b0884f8dab04e2fa87f6a62ecf87d4ed868fc",
+            "a508e70b8003bb74089b13fd21c0f42f761fafa5",
+            "bc5a5c7e1b7ba28a9e110d24f0a9c7279467b37e",
+            "bf0968641a157c2a9591d1ae1932061467fa16bc",
+            "70edb20ff420741bf9cb8091be7e48952d11f8e3",
+            "aad36e2398451f2732fcc9a52c57a98bb58f1acd",
+            "e79678ab2c854cc33f770bdf99080a11026976be",
+            "a8faa5dace154c6aa7495382adddfd222010cbb5",
+            "36f9601a8cb3d7426027e8aa1a6cc45a4db8acd5",
+            "2c20e2d6d3cfcc82417260607b2a7dc6df4ee782",
+            "9dcb32039c6e7b194b06d3a7090dc8efd1a9addd",
+            "8be8d6b48413eb302ad9b6f0dc89c66f4d42da5c",
+            "ea755d5f18cec560f49fbf0a19bf9b2d8b9fda40",
+            "67225988960d5a1ebfbbaeadbef3bae0751f83fc",
+            "81aa9b6ca9e3fb179a3f134e9a9bfbe66a9bc76b",
+            "b879cc1a84cf8175e59915120599091012a7b34c",
+            "23e4413c6b4c6be7236f2bbf9878f3b1599963dc"
+          ],
+          "relation": "no common ancestor",
+          "paths": [
+            ".nojekyll",
+            "assets/css/fonts.css",
+            "assets/css/scene.css",
+            "assets/css/site.css",
+            "assets/fonts/Archivo-OFL.txt",
+            "assets/fonts/IBMPlexMono-OFL.txt",
+            "assets/fonts/archivo-var-latin-ext.woff2",
+            "assets/fonts/archivo-var-latin.woff2",
+            "assets/fonts/plex-mono-400-latin-ext.woff2",
+            "assets/fonts/plex-mono-400-latin.woff2",
+            "assets/fonts/plex-mono-500-latin-ext.woff2",
+            "assets/fonts/plex-mono-500-latin.woff2",
+            "assets/img/cursor-arrow.png",
+            "assets/img/icons.svg",
+            "assets/img/libertix-welcome-en.svg",
+            "assets/img/libertix-welcome-fr.svg",
+            "assets/js/scene.js",
+            "assets/js/site.js",
+            "assets/vendor/gsap.min.js",
+            "dev/.gitkeep",
+            "dev/aria2-64.zip",
+            "dev/catalog.json",
+            "dev/catalog.json.sig",
+            "dev/ext4-win-driver.exe",
+            "dev/grldr",
+            "dev/grldr.mbr",
+            "dev/releases.json",
+            "dev/releases.json.sig",
+            "index.html",
+            "main/.gitkeep",
+            "main/aria2-64.zip",
+            "main/catalog.json",
+            "main/catalog.json.sig",
+            "main/ext4-win-driver.exe",
+            "main/grldr",
+            "main/grldr.mbr",
+            "main/releases.json",
+            "main/releases.json.sig"
+          ],
+          "code": 0,
+          "tests": 0
+        },
+        {
+          "branch": "refs/heads/main",
+          "sha": "8cf1769cee73399e1ec36490e4b26f76a596d217",
+          "commits": [
+            "8cf1769cee73399e1ec36490e4b26f76a596d217"
+          ],
+          "relation": "forked",
+          "paths": [
+            "assets/grub-theme/background.png",
+            "assets/grub-theme/icons/anonymous.png",
+            "assets/grub-theme/icons/cancel.png",
+            "assets/grub-theme/icons/devuan.png",
+            "assets/grub-theme/icons/driver.png",
+            "assets/grub-theme/icons/efi.png",
+            "assets/grub-theme/icons/find.efi.png",
+            "assets/grub-theme/icons/find.none.png",
+            "assets/grub-theme/icons/gameros.png",
+            "assets/grub-theme/icons/help.png",
+            "assets/grub-theme/icons/kbd.png",
+            "assets/grub-theme/icons/lang.png",
+            "assets/grub-theme/icons/macosx.png",
+            "assets/grub-theme/icons/memtest.png",
+            "assets/grub-theme/icons/mx-linux.png",
+            "assets/grub-theme/icons/submenu.png",
+            "assets/grub-theme/icons/tz.png",
+            "assets/grub-theme/icons/unset.png",
+            "assets/grub-theme/left_down_border.png",
+            "assets/grub-theme/right_down_border.png"
+          ],
+          "code": 0,
+          "tests": 0
+        }
+      ]
+    },
+    {
+      "repo": "ypuete10-cmd/libertix",
+      "family": "libertix",
+      "candidates": []
+    },
+    {
+      "repo": "johnlocke2/libertix",
+      "family": "libertix",
+      "candidates": []
+    },
+    {
+      "repo": "mwendaboniface/libertix",
+      "family": "libertix",
+      "candidates": [
+        {
+          "branch": "refs/heads/gh-pages",
+          "sha": "4a347ec7f38cd47fc4cd4879a2eac16d3ed7996c",
+          "commits": [
+            "aefdc33148f08ea455102baa2717a5ab974569b6",
+            "2749688525fe2529a14cfef598dbba7e657691c8",
+            "02d73d7156260595ca932e69008250c086eb3441",
+            "730631da49dbd9daa1b9264f7b0f58179152da62",
+            "64cf644a8144f07a2fb5823647d68493ea74ff95",
+            "be760e7a900e12d4efce36946ef09c9f16316181",
+            "45995a82b02a00a063331537a60da2294537ce15",
+            "6e7351cf11b2d0ef9a2c0274c33f205c962347e1",
+            "1689c9de5b842a010e933aada4fa68b5576a370b",
+            "d6a647ec1175135d520c84e6801c61de67e1a367",
+            "33378f4242c50389f64a13fd5e1cc11e48dfec79",
+            "1444fcb5a6197b8db6ebaf83f80afb8c1acbfe40",
+            "3f2206d2c2d6bcbb33a42e5503a4ae4fd3e42c70",
+            "506351de138d68c7c77131692da2c91d35731f73",
+            "862dd2a41365d824e279a45790b230e2003129bd",
+            "9461a9a0cc0b7f9a719dc28e7a8234013bf71320",
+            "b16a926fe0bd9213a6299a2fdda99f12c2609b16",
+            "d20e0a19a44421525f92669d04159ddd2881d3cc",
+            "7e4c819168be8dbce21de5ba1ab4420b7e149653",
+            "819c606e509e15edb2398a9332086e44e71c4f1d",
+            "1c0143e71f868c6e228ae8454f71c624058753c6",
+            "c37c4ede10beb941302dc12b9754ccc817c34d71",
+            "7bc58275d031f787526835412d3b3c2f6c072db4",
+            "097441a7e69e8533b2d2dc8b15756ddeb7077e60",
+            "b8b57a455bcab80d80fc406b02550386e9d753c1",
+            "fd15605ea3ff62347e4b487e58d1f51e579a7f91",
+            "236e8ab98689d5d83ef43b98922757eb1cad3d3b",
+            "4a347ec7f38cd47fc4cd4879a2eac16d3ed7996c"
+          ],
+          "relation": "no common ancestor",
+          "paths": [
+            ".nojekyll",
+            "dev/.gitkeep",
+            "dev/aria2-64.zip",
+            "dev/catalog.json",
+            "dev/catalog.json.sig",
+            "dev/ext4-win-driver.exe",
+            "dev/grldr",
+            "dev/grldr.mbr",
+            "dev/releases.json",
+            "dev/releases.json.sig",
+            "main/.gitkeep",
+            "main/aria2-64.zip",
+            "main/catalog.json",
+            "main/catalog.json.sig",
+            "main/ext4-win-driver.exe",
+            "main/grldr",
+            "main/grldr.mbr",
+            "main/releases.json",
+            "main/releases.json.sig"
+          ],
+          "code": 0,
+          "tests": 0
+        }
+      ]
+    },
+    {
+      "repo": "VectorSophie/libertix",
+      "family": "libertix",
+      "candidates": [
+        {
+          "branch": "refs/heads/ci/fork-validation",
+          "sha": "56c956c85cc27b653cdecb727e971f3c20f5e474",
+          "commits": [
+            "56c956c85cc27b653cdecb727e971f3c20f5e474"
+          ],
+          "relation": "no common ancestor",
+          "paths": [
+            ".github/workflows/fork-validation.yml",
+            "README.md"
+          ],
+          "code": 0,
+          "tests": 0
+        },
+        {
+          "branch": "refs/heads/evidence/ui-and-grub-icons",
+          "sha": "3154233cddc3a71f3aa910eff6538ab1a65b9ab3",
+          "commits": [
+            "4a6a6d02880b6c79e09e8f0104b455822fab083a",
+            "3154233cddc3a71f3aa910eff6538ab1a65b9ab3"
+          ],
+          "relation": "no common ancestor",
+          "paths": [
+            "README.md",
+            "allocation/before-resize-maximum-fr.png",
+            "allocation/before-resize-secondary-en.png",
+            "allocation/before-resize-single-en.png",
+            "allocation/before-resize-single-ko-banner.png",
+            "allocation/real-input-record.txt",
+            "allocation/workB-resize-drag-en.png",
+            "allocation/workB-resize-drag-en.txt",
+            "allocation/workB-resize-maximum-fr.png",
+            "allocation/workB-resize-secondary-en.png",
+            "allocation/workB-resize-single-en.png",
+            "allocation/workB-resize-single-ko-banner.png",
+            "distribution/before-choose-mint-en.png",
+            "distribution/before-choose-none-fr.png",
+            "distribution/before-choose-zorin-ko-banner.png",
+            "distribution/workC-choose-mint-en.png",
+            "distribution/workC-choose-none-fr.png",
+            "distribution/workC-choose-zorin-ko-banner.png",
+            "grub/grub-bios-comparison.png",
+            "grub/grub-script-check.txt",
+            "grub/grub-uefi-comparison.png",
+            "tools/RealInput.cs",
+            "tools/RealInput.manifest",
+            "tools/RenderPage.cs",
+            "tools/build-renderer.ps1",
+            "tools/drive.py",
+            "tools/grub-vm.sh",
+            "tools/run-real-input.ps1",
+            "tools/script-check.sh"
+          ],
+          "code": 0,
+          "tests": 0
+        },
+        {
+          "branch": "refs/heads/feature/allocation-screen",
+          "sha": "7578ea2cd4e938717b79493409682728f31a5c6c",
+          "commits": [
+            "b18279ab4a6068caa81de504a142894378031f09",
+            "7578ea2cd4e938717b79493409682728f31a5c6c"
+          ],
+          "relation": "forked",
+          "paths": [
+            "Libertix.Tests/FallbackLifecycleTests.cs",
+            "Pages/ResizeDisk.xaml",
+            "Pages/ResizeDisk.xaml.cs",
+            "Resources/Libertix.Translations.json",
+            "auto_tests/tests/test_localization.py"
+          ],
+          "code": 0,
+          "tests": 2
+        },
+        {
+          "branch": "refs/heads/feature/distribution-cards",
+          "sha": "9a3aca145dd19f665d3079bb3da35a1c0d93dd44",
+          "commits": [
+            "9a3aca145dd19f665d3079bb3da35a1c0d93dd44"
+          ],
+          "relation": "forked",
+          "paths": [
+            "Libertix.Tests/FallbackLifecycleTests.cs",
+            "Pages/ChooseDistro.xaml",
+            "auto_tests/tests/test_core.py"
+          ],
+          "code": 0,
+          "tests": 2
+        },
+        {
+          "branch": "refs/heads/fix/grub-menu-icons",
+          "sha": "42d6dd8c9e618ebc0b3fd452cfa17fde9060029e",
+          "commits": [
+            "9e33ebd9a239e027e8962ae1e2deb918e5363fb7",
+            "3ceb8bf9a4dc73cfccc70d448310ed713a648f95",
+            "42d6dd8c9e618ebc0b3fd452cfa17fde9060029e"
+          ],
+          "relation": "forked",
+          "paths": [
+            "THIRD_PARTY.md",
+            "assets/grub-theme/generate-theme.sh",
+            "assets/grub-theme/icons/efi.png",
+            "assets/grub-theme/icons/find.none.png",
+            "assets/grub-theme/icons/firmware.png",
+            "assets/grub-theme/icons/memtest.png",
+            "assets/grub-theme/icons/recovery-mode.png",
+            "assets/grub-theme/icons/shutdown.png",
+            "assets/grub-theme/icons/source/LICENSE.MingCute.txt",
+            "assets/grub-theme/icons/source/README.md",
+            "assets/grub-theme/icons/source/mingcute/chip.svg",
+            "assets/grub-theme/icons/source/mingcute/first_aid_kit.svg",
+            "assets/grub-theme/icons/source/mingcute/list_expansion.svg",
+            "assets/grub-theme/icons/source/mingcute/memory_stick.svg",
+            "assets/grub-theme/icons/source/mingcute/power.svg",
+            "assets/grub-theme/icons/source/mingcute/settings_5.svg",
+            "assets/grub-theme/icons/source/render-functional-icons.sh",
+            "assets/grub-theme/icons/submenu.png",
+            "auto_tests/tests/test_installation_guards.py",
+            "grub/render-libertix-menu.py"
+          ],
+          "code": 0,
+          "tests": 1
+        }
+      ]
+    },
+    {
+      "repo": "Sileec/Fork-hop",
+      "family": "hop",
+      "candidates": []
+    },
+    {
+      "repo": "Hamidou-Anne/hop",
+      "family": "hop",
+      "candidates": []
+    },
+    {
+      "repo": "mehdiBYahya/hop",
+      "family": "hop",
+      "candidates": []
+    },
+    {
+      "repo": "naserhajipour/hop",
+      "family": "hop",
+      "candidates": []
+    },
+    {
+      "repo": "MuhammadMusaab-UlHaq/hop-fork",
+      "family": "hop",
+      "candidates": []
+    },
+    {
+      "repo": "nicegoodx/hop",
+      "family": "hop",
+      "candidates": []
+    },
+    {
+      "repo": "Bah-traore/hop",
+      "family": "hop",
+      "candidates": []
+    },
+    {
+      "repo": "abbasdalhatu/hop",
+      "family": "hop",
+      "candidates": []
+    },
+    {
+      "repo": "chesterche/hop",
+      "family": "hop",
+      "candidates": []
+    },
+    {
+      "repo": "Abdulprogrammer/hop",
+      "family": "hop",
+      "candidates": []
+    },
+    {
+      "repo": "ano2073/hop",
+      "family": "hop",
+      "candidates": []
+    },
+    {
+      "repo": "menoc61/hop",
+      "family": "hop",
+      "candidates": []
+    },
+    {
+      "repo": "ngrassa/hop-linux",
+      "family": "hop",
+      "candidates": []
+    },
+    {
+      "repo": "thesharmavikash/hop",
+      "family": "hop",
+      "candidates": [
+        {
+          "branch": "refs/heads/probe/calamares-2",
+          "sha": "d9478a4aff7d3203a6565d2048a1c76f085b87c1",
+          "commits": [
+            "6cbe857675860ecbcce673adb9934ab52d505f55"
+          ],
+          "relation": "forked",
+          "paths": [
+            ".github/workflows/calamares-vm.yml",
+            ".github/workflows/ci.yml",
+            "docs/TESTING.md",
+            "engine/Catalog.ps1",
+            "engine/Steps.ps1",
+            "tests/Engine.Tests.ps1",
+            "tools/vm/calamares/calamaresvm.py",
+            "tools/vm/calamares/prepare.ps1",
+            "tools/vm/omarchy/omarchyvm.py"
+          ],
+          "code": 2,
+          "tests": 1
+        },
+        {
+          "branch": "refs/heads/probe/omarchy45-1",
+          "sha": "02b1646ca1d24ff8a50e838e91e403d8faf39f3c",
+          "commits": [
+            "02b1646ca1d24ff8a50e838e91e403d8faf39f3c"
+          ],
+          "relation": "forked",
+          "paths": [
+            ".github/workflows/omarchy-inspect.yml"
+          ],
+          "code": 0,
+          "tests": 0
+        },
+        {
+          "branch": "refs/heads/probe/omarchy45-2",
+          "sha": "c6c5c0aef8cd294417450357cb8b2a3f4d0e2fdb",
+          "commits": [
+            "02b1646ca1d24ff8a50e838e91e403d8faf39f3c",
+            "7c470b54e8447e9f1bb5998ad53c71a11b1a32a1",
+            "f533354598f77c5266456f60e98090865d79152c",
+            "97ec9ceca2bc7260cf9b01865ade42eba5704989",
+            "4816319be17caee584d956dca9059455b91c5538",
+            "8d4538f163831d131fdd1024f5a90ef897bbc5ab",
+            "1342cfc4838b55750046eb0954dd158d5f090049",
+            "c6c5c0aef8cd294417450357cb8b2a3f4d0e2fdb"
+          ],
+          "relation": "forked",
+          "paths": [
+            ".github/workflows/omarchy-inspect.yml",
+            ".github/workflows/omarchy-vm.yml",
+            "docs/ARCHITECTURE.md",
+            "engine/Catalog.ps1",
+            "engine/Download.ps1",
+            "engine/Install.ps1",
+            "engine/Iso.ps1",
+            "tests/Engine.Tests.ps1",
+            "tests/FullDisk.Tests.ps1",
+            "tests/Probe-VirtualDisks.ps1",
+            "tools/vm/omarchy/omarchyvm.py",
+            "tools/vm/omarchy/prepare.ps1"
+          ],
+          "code": 4,
+          "tests": 3
+        },
+        {
+          "branch": "refs/heads/probe/omarchy45-3",
+          "sha": "1789e66f0d813c88ddf82165158e24f4feb91051",
+          "commits": [
+            "02b1646ca1d24ff8a50e838e91e403d8faf39f3c",
+            "7c470b54e8447e9f1bb5998ad53c71a11b1a32a1",
+            "f533354598f77c5266456f60e98090865d79152c",
+            "97ec9ceca2bc7260cf9b01865ade42eba5704989",
+            "4816319be17caee584d956dca9059455b91c5538",
+            "8d4538f163831d131fdd1024f5a90ef897bbc5ab",
+            "c3380b8856d4f121c763defe00766c4a2d280aee",
+            "1789e66f0d813c88ddf82165158e24f4feb91051"
+          ],
+          "relation": "forked",
+          "paths": [
+            ".github/workflows/ci.yml",
+            ".github/workflows/omarchy-inspect.yml",
+            ".github/workflows/omarchy-vm.yml",
+            "docs/ARCHITECTURE.md",
+            "engine/Catalog.ps1",
+            "engine/Download.ps1",
+            "engine/Install.ps1",
+            "engine/Iso.ps1",
+            "tests/Engine.Tests.ps1",
+            "tests/FullDisk.Tests.ps1",
+            "tests/Probe-VirtualDisks.ps1",
+            "tools/vm/omarchy/omarchyvm.py",
+            "tools/vm/omarchy/prepare.ps1"
+          ],
+          "code": 4,
+          "tests": 3
+        },
+        {
+          "branch": "refs/heads/probe/omarchy45-4",
+          "sha": "bc244ba44bda2c57aaadddae87c87fcdbfc933ec",
+          "commits": [
+            "72d74f72d05cd9c1b7ce95586140f7d860bed9e6",
+            "62aa36f720c27dace9ff350a3e97c31b43c76fba",
+            "bc244ba44bda2c57aaadddae87c87fcdbfc933ec"
+          ],
+          "relation": "forked",
+          "paths": [
+            ".github/workflows/ci.yml",
+            ".github/workflows/omarchy-vm.yml",
+            "engine/Catalog.ps1",
+            "engine/Download.ps1",
+            "engine/Install.ps1",
+            "engine/Iso.ps1",
+            "tests/Engine.Tests.ps1",
+            "tests/FullDisk.Tests.ps1",
+            "tests/Probe-VirtualDisks.ps1",
+            "tools/vm/omarchy/omarchyvm.py",
+            "tools/vm/omarchy/prepare.ps1"
+          ],
+          "code": 4,
+          "tests": 3
+        },
+        {
+          "branch": "refs/heads/probe/omarchy45-5",
+          "sha": "6c5298b941c26933d5d3a8844383de8659ee92e7",
+          "commits": [
+            "72d74f72d05cd9c1b7ce95586140f7d860bed9e6",
+            "e4657fa654838e86f3b4c27b325236ad59ae77aa",
+            "6c5298b941c26933d5d3a8844383de8659ee92e7"
+          ],
+          "relation": "forked",
+          "paths": [
+            ".github/workflows/omarchy-vm.yml",
+            "engine/Catalog.ps1",
+            "engine/Download.ps1",
+            "engine/Install.ps1",
+            "engine/Iso.ps1",
+            "tests/Engine.Tests.ps1",
+            "tests/FullDisk.Tests.ps1",
+            "tests/Probe-VirtualDisks.ps1",
+            "tools/vm/omarchy/omarchyvm.py",
+            "tools/vm/omarchy/prepare.ps1"
+          ],
+          "code": 4,
+          "tests": 3
+        },
+        {
+          "branch": "refs/heads/probe/omarchy45-6",
+          "sha": "c2dc02bbd84f6b033648da732e997a3687fd2419",
+          "commits": [
+            "72d74f72d05cd9c1b7ce95586140f7d860bed9e6",
+            "e4657fa654838e86f3b4c27b325236ad59ae77aa",
+            "4a028e0f75259dea777ec20745f437573c2e653e",
+            "c2dc02bbd84f6b033648da732e997a3687fd2419"
+          ],
+          "relation": "forked",
+          "paths": [
+            ".github/workflows/ci.yml",
+            ".github/workflows/omarchy-vm.yml",
+            "docs/ARCHITECTURE.md",
+            "docs/TESTING.md",
+            "engine/Catalog.ps1",
+            "engine/Download.ps1",
+            "engine/Install.ps1",
+            "engine/Iso.ps1",
+            "engine/SecureBoot.ps1",
+            "tests/Engine.Tests.ps1",
+            "tests/FullDisk.Tests.ps1",
+            "tests/Probe-VirtualDisks.ps1",
+            "tools/vm/omarchy/omarchyvm.py",
+            "tools/vm/omarchy/prepare.ps1"
+          ],
+          "code": 5,
+          "tests": 3
+        },
+        {
+          "branch": "refs/heads/probe/omarchy45-7",
+          "sha": "93cd4ed5221ee02d0048bfa27f1c39d4bbd25e6f",
+          "commits": [
+            "72d74f72d05cd9c1b7ce95586140f7d860bed9e6",
+            "e4657fa654838e86f3b4c27b325236ad59ae77aa",
+            "4a028e0f75259dea777ec20745f437573c2e653e",
+            "8612589dcf0aaaf1aa9b2c2a6653821ab222dc90",
+            "93cd4ed5221ee02d0048bfa27f1c39d4bbd25e6f"
+          ],
+          "relation": "forked",
+          "paths": [
+            ".github/workflows/omarchy-vm.yml",
+            "docs/ARCHITECTURE.md",
+            "docs/TESTING.md",
+            "engine/Catalog.ps1",
+            "engine/Download.ps1",
+            "engine/Install.ps1",
+            "engine/Iso.ps1",
+            "engine/SecureBoot.ps1",
+            "tests/Engine.Tests.ps1",
+            "tests/FullDisk.Tests.ps1",
+            "tests/Probe-VirtualDisks.ps1",
+            "tools/vm/omarchy/omarchyvm.py",
+            "tools/vm/omarchy/prepare.ps1"
+          ],
+          "code": 5,
+          "tests": 3
+        },
+        {
+          "branch": "refs/heads/probe/omarchy450-1",
+          "sha": "2e04a8f82d00b64581ea82cbe64b9e081abc7301",
+          "commits": [
+            "2e04a8f82d00b64581ea82cbe64b9e081abc7301"
+          ],
+          "relation": "forked",
+          "paths": [
+            ".github/workflows/omarchy-vm.yml"
+          ],
+          "code": 0,
+          "tests": 0
+        }
+      ]
+    },
+    {
+      "repo": "Christandoh/hop",
+      "family": "hop",
+      "candidates": []
+    },
+    {
+      "repo": "ahmedkuhail2010-svg/hop",
+      "family": "hop",
+      "candidates": []
+    },
+    {
+      "repo": "dung997tb/hop",
+      "family": "hop",
+      "candidates": [
+        {
+          "branch": "refs/heads/probe/calamares-2",
+          "sha": "d9478a4aff7d3203a6565d2048a1c76f085b87c1",
+          "commits": [
+            "6cbe857675860ecbcce673adb9934ab52d505f55"
+          ],
+          "relation": "forked",
+          "paths": [
+            ".github/workflows/calamares-vm.yml",
+            ".github/workflows/ci.yml",
+            "docs/TESTING.md",
+            "engine/Catalog.ps1",
+            "engine/Steps.ps1",
+            "tests/Engine.Tests.ps1",
+            "tools/vm/calamares/calamaresvm.py",
+            "tools/vm/calamares/prepare.ps1",
+            "tools/vm/omarchy/omarchyvm.py"
+          ],
+          "code": 2,
+          "tests": 1
+        },
+        {
+          "branch": "refs/heads/probe/omarchy45-1",
+          "sha": "02b1646ca1d24ff8a50e838e91e403d8faf39f3c",
+          "commits": [
+            "02b1646ca1d24ff8a50e838e91e403d8faf39f3c"
+          ],
+          "relation": "forked",
+          "paths": [
+            ".github/workflows/omarchy-inspect.yml"
+          ],
+          "code": 0,
+          "tests": 0
+        },
+        {
+          "branch": "refs/heads/probe/omarchy45-2",
+          "sha": "c6c5c0aef8cd294417450357cb8b2a3f4d0e2fdb",
+          "commits": [
+            "02b1646ca1d24ff8a50e838e91e403d8faf39f3c",
+            "7c470b54e8447e9f1bb5998ad53c71a11b1a32a1",
+            "f533354598f77c5266456f60e98090865d79152c",
+            "97ec9ceca2bc7260cf9b01865ade42eba5704989",
+            "4816319be17caee584d956dca9059455b91c5538",
+            "8d4538f163831d131fdd1024f5a90ef897bbc5ab",
+            "1342cfc4838b55750046eb0954dd158d5f090049",
+            "c6c5c0aef8cd294417450357cb8b2a3f4d0e2fdb"
+          ],
+          "relation": "forked",
+          "paths": [
+            ".github/workflows/omarchy-inspect.yml",
+            ".github/workflows/omarchy-vm.yml",
+            "docs/ARCHITECTURE.md",
+            "engine/Catalog.ps1",
+            "engine/Download.ps1",
+            "engine/Install.ps1",
+            "engine/Iso.ps1",
+            "tests/Engine.Tests.ps1",
+            "tests/FullDisk.Tests.ps1",
+            "tests/Probe-VirtualDisks.ps1",
+            "tools/vm/omarchy/omarchyvm.py",
+            "tools/vm/omarchy/prepare.ps1"
+          ],
+          "code": 4,
+          "tests": 3
+        },
+        {
+          "branch": "refs/heads/probe/omarchy45-3",
+          "sha": "1789e66f0d813c88ddf82165158e24f4feb91051",
+          "commits": [
+            "02b1646ca1d24ff8a50e838e91e403d8faf39f3c",
+            "7c470b54e8447e9f1bb5998ad53c71a11b1a32a1",
+            "f533354598f77c5266456f60e98090865d79152c",
+            "97ec9ceca2bc7260cf9b01865ade42eba5704989",
+            "4816319be17caee584d956dca9059455b91c5538",
+            "8d4538f163831d131fdd1024f5a90ef897bbc5ab",
+            "c3380b8856d4f121c763defe00766c4a2d280aee",
+            "1789e66f0d813c88ddf82165158e24f4feb91051"
+          ],
+          "relation": "forked",
+          "paths": [
+            ".github/workflows/ci.yml",
+            ".github/workflows/omarchy-inspect.yml",
+            ".github/workflows/omarchy-vm.yml",
+            "docs/ARCHITECTURE.md",
+            "engine/Catalog.ps1",
+            "engine/Download.ps1",
+            "engine/Install.ps1",
+            "engine/Iso.ps1",
+            "tests/Engine.Tests.ps1",
+            "tests/FullDisk.Tests.ps1",
+            "tests/Probe-VirtualDisks.ps1",
+            "tools/vm/omarchy/omarchyvm.py",
+            "tools/vm/omarchy/prepare.ps1"
+          ],
+          "code": 4,
+          "tests": 3
+        },
+        {
+          "branch": "refs/heads/probe/omarchy45-4",
+          "sha": "bc244ba44bda2c57aaadddae87c87fcdbfc933ec",
+          "commits": [
+            "72d74f72d05cd9c1b7ce95586140f7d860bed9e6",
+            "62aa36f720c27dace9ff350a3e97c31b43c76fba",
+            "bc244ba44bda2c57aaadddae87c87fcdbfc933ec"
+          ],
+          "relation": "forked",
+          "paths": [
+            ".github/workflows/ci.yml",
+            ".github/workflows/omarchy-vm.yml",
+            "engine/Catalog.ps1",
+            "engine/Download.ps1",
+            "engine/Install.ps1",
+            "engine/Iso.ps1",
+            "tests/Engine.Tests.ps1",
+            "tests/FullDisk.Tests.ps1",
+            "tests/Probe-VirtualDisks.ps1",
+            "tools/vm/omarchy/omarchyvm.py",
+            "tools/vm/omarchy/prepare.ps1"
+          ],
+          "code": 4,
+          "tests": 3
+        },
+        {
+          "branch": "refs/heads/probe/omarchy45-5",
+          "sha": "6c5298b941c26933d5d3a8844383de8659ee92e7",
+          "commits": [
+            "72d74f72d05cd9c1b7ce95586140f7d860bed9e6",
+            "e4657fa654838e86f3b4c27b325236ad59ae77aa",
+            "6c5298b941c26933d5d3a8844383de8659ee92e7"
+          ],
+          "relation": "forked",
+          "paths": [
+            ".github/workflows/omarchy-vm.yml",
+            "engine/Catalog.ps1",
+            "engine/Download.ps1",
+            "engine/Install.ps1",
+            "engine/Iso.ps1",
+            "tests/Engine.Tests.ps1",
+            "tests/FullDisk.Tests.ps1",
+            "tests/Probe-VirtualDisks.ps1",
+            "tools/vm/omarchy/omarchyvm.py",
+            "tools/vm/omarchy/prepare.ps1"
+          ],
+          "code": 4,
+          "tests": 3
+        },
+        {
+          "branch": "refs/heads/probe/omarchy45-6",
+          "sha": "c2dc02bbd84f6b033648da732e997a3687fd2419",
+          "commits": [
+            "72d74f72d05cd9c1b7ce95586140f7d860bed9e6",
+            "e4657fa654838e86f3b4c27b325236ad59ae77aa",
+            "4a028e0f75259dea777ec20745f437573c2e653e",
+            "c2dc02bbd84f6b033648da732e997a3687fd2419"
+          ],
+          "relation": "forked",
+          "paths": [
+            ".github/workflows/ci.yml",
+            ".github/workflows/omarchy-vm.yml",
+            "docs/ARCHITECTURE.md",
+            "docs/TESTING.md",
+            "engine/Catalog.ps1",
+            "engine/Download.ps1",
+            "engine/Install.ps1",
+            "engine/Iso.ps1",
+            "engine/SecureBoot.ps1",
+            "tests/Engine.Tests.ps1",
+            "tests/FullDisk.Tests.ps1",
+            "tests/Probe-VirtualDisks.ps1",
+            "tools/vm/omarchy/omarchyvm.py",
+            "tools/vm/omarchy/prepare.ps1"
+          ],
+          "code": 5,
+          "tests": 3
+        },
+        {
+          "branch": "refs/heads/probe/omarchy45-7",
+          "sha": "93cd4ed5221ee02d0048bfa27f1c39d4bbd25e6f",
+          "commits": [
+            "72d74f72d05cd9c1b7ce95586140f7d860bed9e6",
+            "e4657fa654838e86f3b4c27b325236ad59ae77aa",
+            "4a028e0f75259dea777ec20745f437573c2e653e",
+            "8612589dcf0aaaf1aa9b2c2a6653821ab222dc90",
+            "93cd4ed5221ee02d0048bfa27f1c39d4bbd25e6f"
+          ],
+          "relation": "forked",
+          "paths": [
+            ".github/workflows/omarchy-vm.yml",
+            "docs/ARCHITECTURE.md",
+            "docs/TESTING.md",
+            "engine/Catalog.ps1",
+            "engine/Download.ps1",
+            "engine/Install.ps1",
+            "engine/Iso.ps1",
+            "engine/SecureBoot.ps1",
+            "tests/Engine.Tests.ps1",
+            "tests/FullDisk.Tests.ps1",
+            "tests/Probe-VirtualDisks.ps1",
+            "tools/vm/omarchy/omarchyvm.py",
+            "tools/vm/omarchy/prepare.ps1"
+          ],
+          "code": 5,
+          "tests": 3
+        },
+        {
+          "branch": "refs/heads/probe/omarchy450-1",
+          "sha": "2e04a8f82d00b64581ea82cbe64b9e081abc7301",
+          "commits": [
+            "2e04a8f82d00b64581ea82cbe64b9e081abc7301"
+          ],
+          "relation": "forked",
+          "paths": [
+            ".github/workflows/omarchy-vm.yml"
+          ],
+          "code": 0,
+          "tests": 0
+        },
+        {
+          "branch": "refs/heads/vi-translation",
+          "sha": "4d49ae97d227607a78e14f90f1d6edf3c6835c70",
+          "commits": [
+            "4d49ae97d227607a78e14f90f1d6edf3c6835c70"
+          ],
+          "relation": "forked",
+          "paths": [
+            "CHANGELOG.md",
+            "README.md",
+            "README.vi.md"
+          ],
+          "code": 0,
+          "tests": 0
+        }
+      ]
+    },
+    {
+      "repo": "44510/hop",
+      "family": "hop",
+      "candidates": [
+        {
+          "branch": "refs/heads/probe/calamares-2",
+          "sha": "d9478a4aff7d3203a6565d2048a1c76f085b87c1",
+          "commits": [
+            "6cbe857675860ecbcce673adb9934ab52d505f55"
+          ],
+          "relation": "forked",
+          "paths": [
+            ".github/workflows/calamares-vm.yml",
+            ".github/workflows/ci.yml",
+            "docs/TESTING.md",
+            "engine/Catalog.ps1",
+            "engine/Steps.ps1",
+            "tests/Engine.Tests.ps1",
+            "tools/vm/calamares/calamaresvm.py",
+            "tools/vm/calamares/prepare.ps1",
+            "tools/vm/omarchy/omarchyvm.py"
+          ],
+          "code": 2,
+          "tests": 1
+        },
+        {
+          "branch": "refs/heads/probe/omarchy45-1",
+          "sha": "02b1646ca1d24ff8a50e838e91e403d8faf39f3c",
+          "commits": [
+            "02b1646ca1d24ff8a50e838e91e403d8faf39f3c"
+          ],
+          "relation": "forked",
+          "paths": [
+            ".github/workflows/omarchy-inspect.yml"
+          ],
+          "code": 0,
+          "tests": 0
+        },
+        {
+          "branch": "refs/heads/probe/omarchy45-2",
+          "sha": "c6c5c0aef8cd294417450357cb8b2a3f4d0e2fdb",
+          "commits": [
+            "02b1646ca1d24ff8a50e838e91e403d8faf39f3c",
+            "7c470b54e8447e9f1bb5998ad53c71a11b1a32a1",
+            "f533354598f77c5266456f60e98090865d79152c",
+            "97ec9ceca2bc7260cf9b01865ade42eba5704989",
+            "4816319be17caee584d956dca9059455b91c5538",
+            "8d4538f163831d131fdd1024f5a90ef897bbc5ab",
+            "1342cfc4838b55750046eb0954dd158d5f090049",
+            "c6c5c0aef8cd294417450357cb8b2a3f4d0e2fdb"
+          ],
+          "relation": "forked",
+          "paths": [
+            ".github/workflows/omarchy-inspect.yml",
+            ".github/workflows/omarchy-vm.yml",
+            "docs/ARCHITECTURE.md",
+            "engine/Catalog.ps1",
+            "engine/Download.ps1",
+            "engine/Install.ps1",
+            "engine/Iso.ps1",
+            "tests/Engine.Tests.ps1",
+            "tests/FullDisk.Tests.ps1",
+            "tests/Probe-VirtualDisks.ps1",
+            "tools/vm/omarchy/omarchyvm.py",
+            "tools/vm/omarchy/prepare.ps1"
+          ],
+          "code": 4,
+          "tests": 3
+        },
+        {
+          "branch": "refs/heads/probe/omarchy45-3",
+          "sha": "1789e66f0d813c88ddf82165158e24f4feb91051",
+          "commits": [
+            "02b1646ca1d24ff8a50e838e91e403d8faf39f3c",
+            "7c470b54e8447e9f1bb5998ad53c71a11b1a32a1",
+            "f533354598f77c5266456f60e98090865d79152c",
+            "97ec9ceca2bc7260cf9b01865ade42eba5704989",
+            "4816319be17caee584d956dca9059455b91c5538",
+            "8d4538f163831d131fdd1024f5a90ef897bbc5ab",
+            "c3380b8856d4f121c763defe00766c4a2d280aee",
+            "1789e66f0d813c88ddf82165158e24f4feb91051"
+          ],
+          "relation": "forked",
+          "paths": [
+            ".github/workflows/ci.yml",
+            ".github/workflows/omarchy-inspect.yml",
+            ".github/workflows/omarchy-vm.yml",
+            "docs/ARCHITECTURE.md",
+            "engine/Catalog.ps1",
+            "engine/Download.ps1",
+            "engine/Install.ps1",
+            "engine/Iso.ps1",
+            "tests/Engine.Tests.ps1",
+            "tests/FullDisk.Tests.ps1",
+            "tests/Probe-VirtualDisks.ps1",
+            "tools/vm/omarchy/omarchyvm.py",
+            "tools/vm/omarchy/prepare.ps1"
+          ],
+          "code": 4,
+          "tests": 3
+        },
+        {
+          "branch": "refs/heads/probe/omarchy45-4",
+          "sha": "bc244ba44bda2c57aaadddae87c87fcdbfc933ec",
+          "commits": [
+            "72d74f72d05cd9c1b7ce95586140f7d860bed9e6",
+            "62aa36f720c27dace9ff350a3e97c31b43c76fba",
+            "bc244ba44bda2c57aaadddae87c87fcdbfc933ec"
+          ],
+          "relation": "forked",
+          "paths": [
+            ".github/workflows/ci.yml",
+            ".github/workflows/omarchy-vm.yml",
+            "engine/Catalog.ps1",
+            "engine/Download.ps1",
+            "engine/Install.ps1",
+            "engine/Iso.ps1",
+            "tests/Engine.Tests.ps1",
+            "tests/FullDisk.Tests.ps1",
+            "tests/Probe-VirtualDisks.ps1",
+            "tools/vm/omarchy/omarchyvm.py",
+            "tools/vm/omarchy/prepare.ps1"
+          ],
+          "code": 4,
+          "tests": 3
+        },
+        {
+          "branch": "refs/heads/probe/omarchy45-5",
+          "sha": "6c5298b941c26933d5d3a8844383de8659ee92e7",
+          "commits": [
+            "72d74f72d05cd9c1b7ce95586140f7d860bed9e6",
+            "e4657fa654838e86f3b4c27b325236ad59ae77aa",
+            "6c5298b941c26933d5d3a8844383de8659ee92e7"
+          ],
+          "relation": "forked",
+          "paths": [
+            ".github/workflows/omarchy-vm.yml",
+            "engine/Catalog.ps1",
+            "engine/Download.ps1",
+            "engine/Install.ps1",
+            "engine/Iso.ps1",
+            "tests/Engine.Tests.ps1",
+            "tests/FullDisk.Tests.ps1",
+            "tests/Probe-VirtualDisks.ps1",
+            "tools/vm/omarchy/omarchyvm.py",
+            "tools/vm/omarchy/prepare.ps1"
+          ],
+          "code": 4,
+          "tests": 3
+        },
+        {
+          "branch": "refs/heads/probe/omarchy45-6",
+          "sha": "c2dc02bbd84f6b033648da732e997a3687fd2419",
+          "commits": [
+            "72d74f72d05cd9c1b7ce95586140f7d860bed9e6",
+            "e4657fa654838e86f3b4c27b325236ad59ae77aa",
+            "4a028e0f75259dea777ec20745f437573c2e653e",
+            "c2dc02bbd84f6b033648da732e997a3687fd2419"
+          ],
+          "relation": "forked",
+          "paths": [
+            ".github/workflows/ci.yml",
+            ".github/workflows/omarchy-vm.yml",
+            "docs/ARCHITECTURE.md",
+            "docs/TESTING.md",
+            "engine/Catalog.ps1",
+            "engine/Download.ps1",
+            "engine/Install.ps1",
+            "engine/Iso.ps1",
+            "engine/SecureBoot.ps1",
+            "tests/Engine.Tests.ps1",
+            "tests/FullDisk.Tests.ps1",
+            "tests/Probe-VirtualDisks.ps1",
+            "tools/vm/omarchy/omarchyvm.py",
+            "tools/vm/omarchy/prepare.ps1"
+          ],
+          "code": 5,
+          "tests": 3
+        },
+        {
+          "branch": "refs/heads/probe/omarchy45-7",
+          "sha": "93cd4ed5221ee02d0048bfa27f1c39d4bbd25e6f",
+          "commits": [
+            "72d74f72d05cd9c1b7ce95586140f7d860bed9e6",
+            "e4657fa654838e86f3b4c27b325236ad59ae77aa",
+            "4a028e0f75259dea777ec20745f437573c2e653e",
+            "8612589dcf0aaaf1aa9b2c2a6653821ab222dc90",
+            "93cd4ed5221ee02d0048bfa27f1c39d4bbd25e6f"
+          ],
+          "relation": "forked",
+          "paths": [
+            ".github/workflows/omarchy-vm.yml",
+            "docs/ARCHITECTURE.md",
+            "docs/TESTING.md",
+            "engine/Catalog.ps1",
+            "engine/Download.ps1",
+            "engine/Install.ps1",
+            "engine/Iso.ps1",
+            "engine/SecureBoot.ps1",
+            "tests/Engine.Tests.ps1",
+            "tests/FullDisk.Tests.ps1",
+            "tests/Probe-VirtualDisks.ps1",
+            "tools/vm/omarchy/omarchyvm.py",
+            "tools/vm/omarchy/prepare.ps1"
+          ],
+          "code": 5,
+          "tests": 3
+        },
+        {
+          "branch": "refs/heads/probe/omarchy450-1",
+          "sha": "2e04a8f82d00b64581ea82cbe64b9e081abc7301",
+          "commits": [
+            "2e04a8f82d00b64581ea82cbe64b9e081abc7301"
+          ],
+          "relation": "forked",
+          "paths": [
+            ".github/workflows/omarchy-vm.yml"
+          ],
+          "code": 0,
+          "tests": 0
+        }
+      ]
+    },
+    {
+      "repo": "NockiDevTech/hop",
+      "family": "hop",
+      "candidates": []
+    },
+    {
+      "repo": "ibcolla/hop",
+      "family": "hop",
+      "candidates": []
+    },
+    {
+      "repo": "Lowarex/hop",
+      "family": "hop",
+      "candidates": []
+    },
+    {
+      "repo": "HamdyFouad/hop",
+      "family": "hop",
+      "candidates": []
+    },
+    {
+      "repo": "Rust101/hop",
+      "family": "hop",
+      "candidates": []
+    },
+    {
+      "repo": "Leon-Swains/hop",
+      "family": "hop",
+      "candidates": [
+        {
+          "branch": "refs/heads/main",
+          "sha": "b503aa7b09a0385b25a02d22b7a43ace5f3a7053",
+          "commits": [
+            "d43f3389fe14acd33f6581d0b39cb5070cfabe0b",
+            "b503aa7b09a0385b25a02d22b7a43ace5f3a7053"
+          ],
+          "relation": "forked",
+          "paths": [
+            "Hop.csproj",
+            "engine/Download.ps1"
+          ],
+          "code": 1,
+          "tests": 0
+        }
+      ]
+    },
+    {
+      "repo": "wtfdelphia/hop",
+      "family": "hop",
+      "candidates": [
+        {
+          "branch": "refs/heads/probe/calamares-2",
+          "sha": "d9478a4aff7d3203a6565d2048a1c76f085b87c1",
+          "commits": [
+            "6cbe857675860ecbcce673adb9934ab52d505f55"
+          ],
+          "relation": "forked",
+          "paths": [
+            ".github/workflows/calamares-vm.yml",
+            ".github/workflows/ci.yml",
+            "docs/TESTING.md",
+            "engine/Catalog.ps1",
+            "engine/Steps.ps1",
+            "tests/Engine.Tests.ps1",
+            "tools/vm/calamares/calamaresvm.py",
+            "tools/vm/calamares/prepare.ps1",
+            "tools/vm/omarchy/omarchyvm.py"
+          ],
+          "code": 2,
+          "tests": 1
+        },
+        {
+          "branch": "refs/heads/probe/omarchy45-1",
+          "sha": "02b1646ca1d24ff8a50e838e91e403d8faf39f3c",
+          "commits": [
+            "02b1646ca1d24ff8a50e838e91e403d8faf39f3c"
+          ],
+          "relation": "forked",
+          "paths": [
+            ".github/workflows/omarchy-inspect.yml"
+          ],
+          "code": 0,
+          "tests": 0
+        },
+        {
+          "branch": "refs/heads/probe/omarchy45-2",
+          "sha": "c6c5c0aef8cd294417450357cb8b2a3f4d0e2fdb",
+          "commits": [
+            "02b1646ca1d24ff8a50e838e91e403d8faf39f3c",
+            "7c470b54e8447e9f1bb5998ad53c71a11b1a32a1",
+            "f533354598f77c5266456f60e98090865d79152c",
+            "97ec9ceca2bc7260cf9b01865ade42eba5704989",
+            "4816319be17caee584d956dca9059455b91c5538",
+            "8d4538f163831d131fdd1024f5a90ef897bbc5ab",
+            "1342cfc4838b55750046eb0954dd158d5f090049",
+            "c6c5c0aef8cd294417450357cb8b2a3f4d0e2fdb"
+          ],
+          "relation": "forked",
+          "paths": [
+            ".github/workflows/omarchy-inspect.yml",
+            ".github/workflows/omarchy-vm.yml",
+            "docs/ARCHITECTURE.md",
+            "engine/Catalog.ps1",
+            "engine/Download.ps1",
+            "engine/Install.ps1",
+            "engine/Iso.ps1",
+            "tests/Engine.Tests.ps1",
+            "tests/FullDisk.Tests.ps1",
+            "tests/Probe-VirtualDisks.ps1",
+            "tools/vm/omarchy/omarchyvm.py",
+            "tools/vm/omarchy/prepare.ps1"
+          ],
+          "code": 4,
+          "tests": 3
+        },
+        {
+          "branch": "refs/heads/probe/omarchy45-3",
+          "sha": "1789e66f0d813c88ddf82165158e24f4feb91051",
+          "commits": [
+            "02b1646ca1d24ff8a50e838e91e403d8faf39f3c",
+            "7c470b54e8447e9f1bb5998ad53c71a11b1a32a1",
+            "f533354598f77c5266456f60e98090865d79152c",
+            "97ec9ceca2bc7260cf9b01865ade42eba5704989",
+            "4816319be17caee584d956dca9059455b91c5538",
+            "8d4538f163831d131fdd1024f5a90ef897bbc5ab",
+            "c3380b8856d4f121c763defe00766c4a2d280aee",
+            "1789e66f0d813c88ddf82165158e24f4feb91051"
+          ],
+          "relation": "forked",
+          "paths": [
+            ".github/workflows/ci.yml",
+            ".github/workflows/omarchy-inspect.yml",
+            ".github/workflows/omarchy-vm.yml",
+            "docs/ARCHITECTURE.md",
+            "engine/Catalog.ps1",
+            "engine/Download.ps1",
+            "engine/Install.ps1",
+            "engine/Iso.ps1",
+            "tests/Engine.Tests.ps1",
+            "tests/FullDisk.Tests.ps1",
+            "tests/Probe-VirtualDisks.ps1",
+            "tools/vm/omarchy/omarchyvm.py",
+            "tools/vm/omarchy/prepare.ps1"
+          ],
+          "code": 4,
+          "tests": 3
+        },
+        {
+          "branch": "refs/heads/probe/omarchy45-4",
+          "sha": "bc244ba44bda2c57aaadddae87c87fcdbfc933ec",
+          "commits": [
+            "72d74f72d05cd9c1b7ce95586140f7d860bed9e6",
+            "62aa36f720c27dace9ff350a3e97c31b43c76fba",
+            "bc244ba44bda2c57aaadddae87c87fcdbfc933ec"
+          ],
+          "relation": "forked",
+          "paths": [
+            ".github/workflows/ci.yml",
+            ".github/workflows/omarchy-vm.yml",
+            "engine/Catalog.ps1",
+            "engine/Download.ps1",
+            "engine/Install.ps1",
+            "engine/Iso.ps1",
+            "tests/Engine.Tests.ps1",
+            "tests/FullDisk.Tests.ps1",
+            "tests/Probe-VirtualDisks.ps1",
+            "tools/vm/omarchy/omarchyvm.py",
+            "tools/vm/omarchy/prepare.ps1"
+          ],
+          "code": 4,
+          "tests": 3
+        },
+        {
+          "branch": "refs/heads/probe/omarchy45-5",
+          "sha": "6c5298b941c26933d5d3a8844383de8659ee92e7",
+          "commits": [
+            "72d74f72d05cd9c1b7ce95586140f7d860bed9e6",
+            "e4657fa654838e86f3b4c27b325236ad59ae77aa",
+            "6c5298b941c26933d5d3a8844383de8659ee92e7"
+          ],
+          "relation": "forked",
+          "paths": [
+            ".github/workflows/omarchy-vm.yml",
+            "engine/Catalog.ps1",
+            "engine/Download.ps1",
+            "engine/Install.ps1",
+            "engine/Iso.ps1",
+            "tests/Engine.Tests.ps1",
+            "tests/FullDisk.Tests.ps1",
+            "tests/Probe-VirtualDisks.ps1",
+            "tools/vm/omarchy/omarchyvm.py",
+            "tools/vm/omarchy/prepare.ps1"
+          ],
+          "code": 4,
+          "tests": 3
+        },
+        {
+          "branch": "refs/heads/probe/omarchy45-6",
+          "sha": "c2dc02bbd84f6b033648da732e997a3687fd2419",
+          "commits": [
+            "72d74f72d05cd9c1b7ce95586140f7d860bed9e6",
+            "e4657fa654838e86f3b4c27b325236ad59ae77aa",
+            "4a028e0f75259dea777ec20745f437573c2e653e",
+            "c2dc02bbd84f6b033648da732e997a3687fd2419"
+          ],
+          "relation": "forked",
+          "paths": [
+            ".github/workflows/ci.yml",
+            ".github/workflows/omarchy-vm.yml",
+            "docs/ARCHITECTURE.md",
+            "docs/TESTING.md",
+            "engine/Catalog.ps1",
+            "engine/Download.ps1",
+            "engine/Install.ps1",
+            "engine/Iso.ps1",
+            "engine/SecureBoot.ps1",
+            "tests/Engine.Tests.ps1",
+            "tests/FullDisk.Tests.ps1",
+            "tests/Probe-VirtualDisks.ps1",
+            "tools/vm/omarchy/omarchyvm.py",
+            "tools/vm/omarchy/prepare.ps1"
+          ],
+          "code": 5,
+          "tests": 3
+        },
+        {
+          "branch": "refs/heads/probe/omarchy45-7",
+          "sha": "93cd4ed5221ee02d0048bfa27f1c39d4bbd25e6f",
+          "commits": [
+            "72d74f72d05cd9c1b7ce95586140f7d860bed9e6",
+            "e4657fa654838e86f3b4c27b325236ad59ae77aa",
+            "4a028e0f75259dea777ec20745f437573c2e653e",
+            "8612589dcf0aaaf1aa9b2c2a6653821ab222dc90",
+            "93cd4ed5221ee02d0048bfa27f1c39d4bbd25e6f"
+          ],
+          "relation": "forked",
+          "paths": [
+            ".github/workflows/omarchy-vm.yml",
+            "docs/ARCHITECTURE.md",
+            "docs/TESTING.md",
+            "engine/Catalog.ps1",
+            "engine/Download.ps1",
+            "engine/Install.ps1",
+            "engine/Iso.ps1",
+            "engine/SecureBoot.ps1",
+            "tests/Engine.Tests.ps1",
+            "tests/FullDisk.Tests.ps1",
+            "tests/Probe-VirtualDisks.ps1",
+            "tools/vm/omarchy/omarchyvm.py",
+            "tools/vm/omarchy/prepare.ps1"
+          ],
+          "code": 5,
+          "tests": 3
+        },
+        {
+          "branch": "refs/heads/probe/omarchy450-1",
+          "sha": "2e04a8f82d00b64581ea82cbe64b9e081abc7301",
+          "commits": [
+            "2e04a8f82d00b64581ea82cbe64b9e081abc7301"
+          ],
+          "relation": "forked",
+          "paths": [
+            ".github/workflows/omarchy-vm.yml"
+          ],
+          "code": 0,
+          "tests": 0
+        }
+      ]
+    },
+    {
+      "repo": "HmkSenpai/hop",
+      "family": "hop",
+      "candidates": []
+    },
+    {
+      "repo": "Satham666/hop",
+      "family": "hop",
+      "candidates": [
+        {
+          "branch": "refs/heads/probe/calamares-2",
+          "sha": "d9478a4aff7d3203a6565d2048a1c76f085b87c1",
+          "commits": [
+            "6cbe857675860ecbcce673adb9934ab52d505f55"
+          ],
+          "relation": "forked",
+          "paths": [
+            ".github/workflows/calamares-vm.yml",
+            ".github/workflows/ci.yml",
+            "docs/TESTING.md",
+            "engine/Catalog.ps1",
+            "engine/Steps.ps1",
+            "tests/Engine.Tests.ps1",
+            "tools/vm/calamares/calamaresvm.py",
+            "tools/vm/calamares/prepare.ps1",
+            "tools/vm/omarchy/omarchyvm.py"
+          ],
+          "code": 2,
+          "tests": 1
+        },
+        {
+          "branch": "refs/heads/probe/omarchy45-1",
+          "sha": "02b1646ca1d24ff8a50e838e91e403d8faf39f3c",
+          "commits": [
+            "02b1646ca1d24ff8a50e838e91e403d8faf39f3c"
+          ],
+          "relation": "forked",
+          "paths": [
+            ".github/workflows/omarchy-inspect.yml"
+          ],
+          "code": 0,
+          "tests": 0
+        },
+        {
+          "branch": "refs/heads/probe/omarchy45-2",
+          "sha": "c6c5c0aef8cd294417450357cb8b2a3f4d0e2fdb",
+          "commits": [
+            "02b1646ca1d24ff8a50e838e91e403d8faf39f3c",
+            "7c470b54e8447e9f1bb5998ad53c71a11b1a32a1",
+            "f533354598f77c5266456f60e98090865d79152c",
+            "97ec9ceca2bc7260cf9b01865ade42eba5704989",
+            "4816319be17caee584d956dca9059455b91c5538",
+            "8d4538f163831d131fdd1024f5a90ef897bbc5ab",
+            "1342cfc4838b55750046eb0954dd158d5f090049",
+            "c6c5c0aef8cd294417450357cb8b2a3f4d0e2fdb"
+          ],
+          "relation": "forked",
+          "paths": [
+            ".github/workflows/omarchy-inspect.yml",
+            ".github/workflows/omarchy-vm.yml",
+            "docs/ARCHITECTURE.md",
+            "engine/Catalog.ps1",
+            "engine/Download.ps1",
+            "engine/Install.ps1",
+            "engine/Iso.ps1",
+            "tests/Engine.Tests.ps1",
+            "tests/FullDisk.Tests.ps1",
+            "tests/Probe-VirtualDisks.ps1",
+            "tools/vm/omarchy/omarchyvm.py",
+            "tools/vm/omarchy/prepare.ps1"
+          ],
+          "code": 4,
+          "tests": 3
+        },
+        {
+          "branch": "refs/heads/probe/omarchy45-3",
+          "sha": "1789e66f0d813c88ddf82165158e24f4feb91051",
+          "commits": [
+            "02b1646ca1d24ff8a50e838e91e403d8faf39f3c",
+            "7c470b54e8447e9f1bb5998ad53c71a11b1a32a1",
+            "f533354598f77c5266456f60e98090865d79152c",
+            "97ec9ceca2bc7260cf9b01865ade42eba5704989",
+            "4816319be17caee584d956dca9059455b91c5538",
+            "8d4538f163831d131fdd1024f5a90ef897bbc5ab",
+            "c3380b8856d4f121c763defe00766c4a2d280aee",
+            "1789e66f0d813c88ddf82165158e24f4feb91051"
+          ],
+          "relation": "forked",
+          "paths": [
+            ".github/workflows/ci.yml",
+            ".github/workflows/omarchy-inspect.yml",
+            ".github/workflows/omarchy-vm.yml",
+            "docs/ARCHITECTURE.md",
+            "engine/Catalog.ps1",
+            "engine/Download.ps1",
+            "engine/Install.ps1",
+            "engine/Iso.ps1",
+            "tests/Engine.Tests.ps1",
+            "tests/FullDisk.Tests.ps1",
+            "tests/Probe-VirtualDisks.ps1",
+            "tools/vm/omarchy/omarchyvm.py",
+            "tools/vm/omarchy/prepare.ps1"
+          ],
+          "code": 4,
+          "tests": 3
+        },
+        {
+          "branch": "refs/heads/probe/omarchy45-4",
+          "sha": "bc244ba44bda2c57aaadddae87c87fcdbfc933ec",
+          "commits": [
+            "72d74f72d05cd9c1b7ce95586140f7d860bed9e6",
+            "62aa36f720c27dace9ff350a3e97c31b43c76fba",
+            "bc244ba44bda2c57aaadddae87c87fcdbfc933ec"
+          ],
+          "relation": "forked",
+          "paths": [
+            ".github/workflows/ci.yml",
+            ".github/workflows/omarchy-vm.yml",
+            "engine/Catalog.ps1",
+            "engine/Download.ps1",
+            "engine/Install.ps1",
+            "engine/Iso.ps1",
+            "tests/Engine.Tests.ps1",
+            "tests/FullDisk.Tests.ps1",
+            "tests/Probe-VirtualDisks.ps1",
+            "tools/vm/omarchy/omarchyvm.py",
+            "tools/vm/omarchy/prepare.ps1"
+          ],
+          "code": 4,
+          "tests": 3
+        },
+        {
+          "branch": "refs/heads/probe/omarchy45-5",
+          "sha": "6c5298b941c26933d5d3a8844383de8659ee92e7",
+          "commits": [
+            "72d74f72d05cd9c1b7ce95586140f7d860bed9e6",
+            "e4657fa654838e86f3b4c27b325236ad59ae77aa",
+            "6c5298b941c26933d5d3a8844383de8659ee92e7"
+          ],
+          "relation": "forked",
+          "paths": [
+            ".github/workflows/omarchy-vm.yml",
+            "engine/Catalog.ps1",
+            "engine/Download.ps1",
+            "engine/Install.ps1",
+            "engine/Iso.ps1",
+            "tests/Engine.Tests.ps1",
+            "tests/FullDisk.Tests.ps1",
+            "tests/Probe-VirtualDisks.ps1",
+            "tools/vm/omarchy/omarchyvm.py",
+            "tools/vm/omarchy/prepare.ps1"
+          ],
+          "code": 4,
+          "tests": 3
+        },
+        {
+          "branch": "refs/heads/probe/omarchy45-6",
+          "sha": "c2dc02bbd84f6b033648da732e997a3687fd2419",
+          "commits": [
+            "72d74f72d05cd9c1b7ce95586140f7d860bed9e6",
+            "e4657fa654838e86f3b4c27b325236ad59ae77aa",
+            "4a028e0f75259dea777ec20745f437573c2e653e",
+            "c2dc02bbd84f6b033648da732e997a3687fd2419"
+          ],
+          "relation": "forked",
+          "paths": [
+            ".github/workflows/ci.yml",
+            ".github/workflows/omarchy-vm.yml",
+            "docs/ARCHITECTURE.md",
+            "docs/TESTING.md",
+            "engine/Catalog.ps1",
+            "engine/Download.ps1",
+            "engine/Install.ps1",
+            "engine/Iso.ps1",
+            "engine/SecureBoot.ps1",
+            "tests/Engine.Tests.ps1",
+            "tests/FullDisk.Tests.ps1",
+            "tests/Probe-VirtualDisks.ps1",
+            "tools/vm/omarchy/omarchyvm.py",
+            "tools/vm/omarchy/prepare.ps1"
+          ],
+          "code": 5,
+          "tests": 3
+        },
+        {
+          "branch": "refs/heads/probe/omarchy45-7",
+          "sha": "93cd4ed5221ee02d0048bfa27f1c39d4bbd25e6f",
+          "commits": [
+            "72d74f72d05cd9c1b7ce95586140f7d860bed9e6",
+            "e4657fa654838e86f3b4c27b325236ad59ae77aa",
+            "4a028e0f75259dea777ec20745f437573c2e653e",
+            "8612589dcf0aaaf1aa9b2c2a6653821ab222dc90",
+            "93cd4ed5221ee02d0048bfa27f1c39d4bbd25e6f"
+          ],
+          "relation": "forked",
+          "paths": [
+            ".github/workflows/omarchy-vm.yml",
+            "docs/ARCHITECTURE.md",
+            "docs/TESTING.md",
+            "engine/Catalog.ps1",
+            "engine/Download.ps1",
+            "engine/Install.ps1",
+            "engine/Iso.ps1",
+            "engine/SecureBoot.ps1",
+            "tests/Engine.Tests.ps1",
+            "tests/FullDisk.Tests.ps1",
+            "tests/Probe-VirtualDisks.ps1",
+            "tools/vm/omarchy/omarchyvm.py",
+            "tools/vm/omarchy/prepare.ps1"
+          ],
+          "code": 5,
+          "tests": 3
+        },
+        {
+          "branch": "refs/heads/probe/omarchy450-1",
+          "sha": "2e04a8f82d00b64581ea82cbe64b9e081abc7301",
+          "commits": [
+            "2e04a8f82d00b64581ea82cbe64b9e081abc7301"
+          ],
+          "relation": "forked",
+          "paths": [
+            ".github/workflows/omarchy-vm.yml"
+          ],
+          "code": 0,
+          "tests": 0
+        }
+      ]
+    },
+    {
+      "repo": "Salimmak12/hop",
+      "family": "hop",
+      "candidates": []
+    },
+    {
+      "repo": "lajennylove/hop",
+      "family": "hop",
+      "candidates": []
+    },
+    {
+      "repo": "Ramtinhoss/hop",
+      "family": "hop",
+      "candidates": [
+        {
+          "branch": "refs/heads/probe/calamares-2",
+          "sha": "d9478a4aff7d3203a6565d2048a1c76f085b87c1",
+          "commits": [
+            "6cbe857675860ecbcce673adb9934ab52d505f55"
+          ],
+          "relation": "forked",
+          "paths": [
+            ".github/workflows/calamares-vm.yml",
+            ".github/workflows/ci.yml",
+            "docs/TESTING.md",
+            "engine/Catalog.ps1",
+            "engine/Steps.ps1",
+            "tests/Engine.Tests.ps1",
+            "tools/vm/calamares/calamaresvm.py",
+            "tools/vm/calamares/prepare.ps1",
+            "tools/vm/omarchy/omarchyvm.py"
+          ],
+          "code": 2,
+          "tests": 1
+        },
+        {
+          "branch": "refs/heads/probe/omarchy45-1",
+          "sha": "02b1646ca1d24ff8a50e838e91e403d8faf39f3c",
+          "commits": [
+            "02b1646ca1d24ff8a50e838e91e403d8faf39f3c"
+          ],
+          "relation": "forked",
+          "paths": [
+            ".github/workflows/omarchy-inspect.yml"
+          ],
+          "code": 0,
+          "tests": 0
+        },
+        {
+          "branch": "refs/heads/probe/omarchy45-2",
+          "sha": "c6c5c0aef8cd294417450357cb8b2a3f4d0e2fdb",
+          "commits": [
+            "02b1646ca1d24ff8a50e838e91e403d8faf39f3c",
+            "7c470b54e8447e9f1bb5998ad53c71a11b1a32a1",
+            "f533354598f77c5266456f60e98090865d79152c",
+            "97ec9ceca2bc7260cf9b01865ade42eba5704989",
+            "4816319be17caee584d956dca9059455b91c5538",
+            "8d4538f163831d131fdd1024f5a90ef897bbc5ab",
+            "1342cfc4838b55750046eb0954dd158d5f090049",
+            "c6c5c0aef8cd294417450357cb8b2a3f4d0e2fdb"
+          ],
+          "relation": "forked",
+          "paths": [
+            ".github/workflows/omarchy-inspect.yml",
+            ".github/workflows/omarchy-vm.yml",
+            "docs/ARCHITECTURE.md",
+            "engine/Catalog.ps1",
+            "engine/Download.ps1",
+            "engine/Install.ps1",
+            "engine/Iso.ps1",
+            "tests/Engine.Tests.ps1",
+            "tests/FullDisk.Tests.ps1",
+            "tests/Probe-VirtualDisks.ps1",
+            "tools/vm/omarchy/omarchyvm.py",
+            "tools/vm/omarchy/prepare.ps1"
+          ],
+          "code": 4,
+          "tests": 3
+        },
+        {
+          "branch": "refs/heads/probe/omarchy45-3",
+          "sha": "1789e66f0d813c88ddf82165158e24f4feb91051",
+          "commits": [
+            "02b1646ca1d24ff8a50e838e91e403d8faf39f3c",
+            "7c470b54e8447e9f1bb5998ad53c71a11b1a32a1",
+            "f533354598f77c5266456f60e98090865d79152c",
+            "97ec9ceca2bc7260cf9b01865ade42eba5704989",
+            "4816319be17caee584d956dca9059455b91c5538",
+            "8d4538f163831d131fdd1024f5a90ef897bbc5ab",
+            "c3380b8856d4f121c763defe00766c4a2d280aee",
+            "1789e66f0d813c88ddf82165158e24f4feb91051"
+          ],
+          "relation": "forked",
+          "paths": [
+            ".github/workflows/ci.yml",
+            ".github/workflows/omarchy-inspect.yml",
+            ".github/workflows/omarchy-vm.yml",
+            "docs/ARCHITECTURE.md",
+            "engine/Catalog.ps1",
+            "engine/Download.ps1",
+            "engine/Install.ps1",
+            "engine/Iso.ps1",
+            "tests/Engine.Tests.ps1",
+            "tests/FullDisk.Tests.ps1",
+            "tests/Probe-VirtualDisks.ps1",
+            "tools/vm/omarchy/omarchyvm.py",
+            "tools/vm/omarchy/prepare.ps1"
+          ],
+          "code": 4,
+          "tests": 3
+        },
+        {
+          "branch": "refs/heads/probe/omarchy45-4",
+          "sha": "bc244ba44bda2c57aaadddae87c87fcdbfc933ec",
+          "commits": [
+            "72d74f72d05cd9c1b7ce95586140f7d860bed9e6",
+            "62aa36f720c27dace9ff350a3e97c31b43c76fba",
+            "bc244ba44bda2c57aaadddae87c87fcdbfc933ec"
+          ],
+          "relation": "forked",
+          "paths": [
+            ".github/workflows/ci.yml",
+            ".github/workflows/omarchy-vm.yml",
+            "engine/Catalog.ps1",
+            "engine/Download.ps1",
+            "engine/Install.ps1",
+            "engine/Iso.ps1",
+            "tests/Engine.Tests.ps1",
+            "tests/FullDisk.Tests.ps1",
+            "tests/Probe-VirtualDisks.ps1",
+            "tools/vm/omarchy/omarchyvm.py",
+            "tools/vm/omarchy/prepare.ps1"
+          ],
+          "code": 4,
+          "tests": 3
+        },
+        {
+          "branch": "refs/heads/probe/omarchy45-5",
+          "sha": "6c5298b941c26933d5d3a8844383de8659ee92e7",
+          "commits": [
+            "72d74f72d05cd9c1b7ce95586140f7d860bed9e6",
+            "e4657fa654838e86f3b4c27b325236ad59ae77aa",
+            "6c5298b941c26933d5d3a8844383de8659ee92e7"
+          ],
+          "relation": "forked",
+          "paths": [
+            ".github/workflows/omarchy-vm.yml",
+            "engine/Catalog.ps1",
+            "engine/Download.ps1",
+            "engine/Install.ps1",
+            "engine/Iso.ps1",
+            "tests/Engine.Tests.ps1",
+            "tests/FullDisk.Tests.ps1",
+            "tests/Probe-VirtualDisks.ps1",
+            "tools/vm/omarchy/omarchyvm.py",
+            "tools/vm/omarchy/prepare.ps1"
+          ],
+          "code": 4,
+          "tests": 3
+        },
+        {
+          "branch": "refs/heads/probe/omarchy45-6",
+          "sha": "c2dc02bbd84f6b033648da732e997a3687fd2419",
+          "commits": [
+            "72d74f72d05cd9c1b7ce95586140f7d860bed9e6",
+            "e4657fa654838e86f3b4c27b325236ad59ae77aa",
+            "4a028e0f75259dea777ec20745f437573c2e653e",
+            "c2dc02bbd84f6b033648da732e997a3687fd2419"
+          ],
+          "relation": "forked",
+          "paths": [
+            ".github/workflows/ci.yml",
+            ".github/workflows/omarchy-vm.yml",
+            "docs/ARCHITECTURE.md",
+            "docs/TESTING.md",
+            "engine/Catalog.ps1",
+            "engine/Download.ps1",
+            "engine/Install.ps1",
+            "engine/Iso.ps1",
+            "engine/SecureBoot.ps1",
+            "tests/Engine.Tests.ps1",
+            "tests/FullDisk.Tests.ps1",
+            "tests/Probe-VirtualDisks.ps1",
+            "tools/vm/omarchy/omarchyvm.py",
+            "tools/vm/omarchy/prepare.ps1"
+          ],
+          "code": 5,
+          "tests": 3
+        },
+        {
+          "branch": "refs/heads/probe/omarchy45-7",
+          "sha": "93cd4ed5221ee02d0048bfa27f1c39d4bbd25e6f",
+          "commits": [
+            "72d74f72d05cd9c1b7ce95586140f7d860bed9e6",
+            "e4657fa654838e86f3b4c27b325236ad59ae77aa",
+            "4a028e0f75259dea777ec20745f437573c2e653e",
+            "8612589dcf0aaaf1aa9b2c2a6653821ab222dc90",
+            "93cd4ed5221ee02d0048bfa27f1c39d4bbd25e6f"
+          ],
+          "relation": "forked",
+          "paths": [
+            ".github/workflows/omarchy-vm.yml",
+            "docs/ARCHITECTURE.md",
+            "docs/TESTING.md",
+            "engine/Catalog.ps1",
+            "engine/Download.ps1",
+            "engine/Install.ps1",
+            "engine/Iso.ps1",
+            "engine/SecureBoot.ps1",
+            "tests/Engine.Tests.ps1",
+            "tests/FullDisk.Tests.ps1",
+            "tests/Probe-VirtualDisks.ps1",
+            "tools/vm/omarchy/omarchyvm.py",
+            "tools/vm/omarchy/prepare.ps1"
+          ],
+          "code": 5,
+          "tests": 3
+        },
+        {
+          "branch": "refs/heads/probe/omarchy450-1",
+          "sha": "2e04a8f82d00b64581ea82cbe64b9e081abc7301",
+          "commits": [
+            "2e04a8f82d00b64581ea82cbe64b9e081abc7301"
+          ],
+          "relation": "forked",
+          "paths": [
+            ".github/workflows/omarchy-vm.yml"
+          ],
+          "code": 0,
+          "tests": 0
+        }
+      ]
+    },
+    {
+      "repo": "gleisononofretecnologia/hop",
+      "family": "hop",
+      "candidates": []
+    },
+    {
+      "repo": "0xBEEBAD/hop",
+      "family": "hop",
+      "candidates": [
+        {
+          "branch": "refs/heads/probe/calamares-2",
+          "sha": "d9478a4aff7d3203a6565d2048a1c76f085b87c1",
+          "commits": [
+            "6cbe857675860ecbcce673adb9934ab52d505f55"
+          ],
+          "relation": "forked",
+          "paths": [
+            ".github/workflows/calamares-vm.yml",
+            ".github/workflows/ci.yml",
+            "docs/TESTING.md",
+            "engine/Catalog.ps1",
+            "engine/Steps.ps1",
+            "tests/Engine.Tests.ps1",
+            "tools/vm/calamares/calamaresvm.py",
+            "tools/vm/calamares/prepare.ps1",
+            "tools/vm/omarchy/omarchyvm.py"
+          ],
+          "code": 2,
+          "tests": 1
+        },
+        {
+          "branch": "refs/heads/probe/omarchy45-1",
+          "sha": "02b1646ca1d24ff8a50e838e91e403d8faf39f3c",
+          "commits": [
+            "02b1646ca1d24ff8a50e838e91e403d8faf39f3c"
+          ],
+          "relation": "forked",
+          "paths": [
+            ".github/workflows/omarchy-inspect.yml"
+          ],
+          "code": 0,
+          "tests": 0
+        },
+        {
+          "branch": "refs/heads/probe/omarchy45-2",
+          "sha": "c6c5c0aef8cd294417450357cb8b2a3f4d0e2fdb",
+          "commits": [
+            "02b1646ca1d24ff8a50e838e91e403d8faf39f3c",
+            "7c470b54e8447e9f1bb5998ad53c71a11b1a32a1",
+            "f533354598f77c5266456f60e98090865d79152c",
+            "97ec9ceca2bc7260cf9b01865ade42eba5704989",
+            "4816319be17caee584d956dca9059455b91c5538",
+            "8d4538f163831d131fdd1024f5a90ef897bbc5ab",
+            "1342cfc4838b55750046eb0954dd158d5f090049",
+            "c6c5c0aef8cd294417450357cb8b2a3f4d0e2fdb"
+          ],
+          "relation": "forked",
+          "paths": [
+            ".github/workflows/omarchy-inspect.yml",
+            ".github/workflows/omarchy-vm.yml",
+            "docs/ARCHITECTURE.md",
+            "engine/Catalog.ps1",
+            "engine/Download.ps1",
+            "engine/Install.ps1",
+            "engine/Iso.ps1",
+            "tests/Engine.Tests.ps1",
+            "tests/FullDisk.Tests.ps1",
+            "tests/Probe-VirtualDisks.ps1",
+            "tools/vm/omarchy/omarchyvm.py",
+            "tools/vm/omarchy/prepare.ps1"
+          ],
+          "code": 4,
+          "tests": 3
+        },
+        {
+          "branch": "refs/heads/probe/omarchy45-3",
+          "sha": "1789e66f0d813c88ddf82165158e24f4feb91051",
+          "commits": [
+            "02b1646ca1d24ff8a50e838e91e403d8faf39f3c",
+            "7c470b54e8447e9f1bb5998ad53c71a11b1a32a1",
+            "f533354598f77c5266456f60e98090865d79152c",
+            "97ec9ceca2bc7260cf9b01865ade42eba5704989",
+            "4816319be17caee584d956dca9059455b91c5538",
+            "8d4538f163831d131fdd1024f5a90ef897bbc5ab",
+            "c3380b8856d4f121c763defe00766c4a2d280aee",
+            "1789e66f0d813c88ddf82165158e24f4feb91051"
+          ],
+          "relation": "forked",
+          "paths": [
+            ".github/workflows/ci.yml",
+            ".github/workflows/omarchy-inspect.yml",
+            ".github/workflows/omarchy-vm.yml",
+            "docs/ARCHITECTURE.md",
+            "engine/Catalog.ps1",
+            "engine/Download.ps1",
+            "engine/Install.ps1",
+            "engine/Iso.ps1",
+            "tests/Engine.Tests.ps1",
+            "tests/FullDisk.Tests.ps1",
+            "tests/Probe-VirtualDisks.ps1",
+            "tools/vm/omarchy/omarchyvm.py",
+            "tools/vm/omarchy/prepare.ps1"
+          ],
+          "code": 4,
+          "tests": 3
+        },
+        {
+          "branch": "refs/heads/probe/omarchy45-4",
+          "sha": "bc244ba44bda2c57aaadddae87c87fcdbfc933ec",
+          "commits": [
+            "72d74f72d05cd9c1b7ce95586140f7d860bed9e6",
+            "62aa36f720c27dace9ff350a3e97c31b43c76fba",
+            "bc244ba44bda2c57aaadddae87c87fcdbfc933ec"
+          ],
+          "relation": "forked",
+          "paths": [
+            ".github/workflows/ci.yml",
+            ".github/workflows/omarchy-vm.yml",
+            "engine/Catalog.ps1",
+            "engine/Download.ps1",
+            "engine/Install.ps1",
+            "engine/Iso.ps1",
+            "tests/Engine.Tests.ps1",
+            "tests/FullDisk.Tests.ps1",
+            "tests/Probe-VirtualDisks.ps1",
+            "tools/vm/omarchy/omarchyvm.py",
+            "tools/vm/omarchy/prepare.ps1"
+          ],
+          "code": 4,
+          "tests": 3
+        },
+        {
+          "branch": "refs/heads/probe/omarchy45-5",
+          "sha": "6c5298b941c26933d5d3a8844383de8659ee92e7",
+          "commits": [
+            "72d74f72d05cd9c1b7ce95586140f7d860bed9e6",
+            "e4657fa654838e86f3b4c27b325236ad59ae77aa",
+            "6c5298b941c26933d5d3a8844383de8659ee92e7"
+          ],
+          "relation": "forked",
+          "paths": [
+            ".github/workflows/omarchy-vm.yml",
+            "engine/Catalog.ps1",
+            "engine/Download.ps1",
+            "engine/Install.ps1",
+            "engine/Iso.ps1",
+            "tests/Engine.Tests.ps1",
+            "tests/FullDisk.Tests.ps1",
+            "tests/Probe-VirtualDisks.ps1",
+            "tools/vm/omarchy/omarchyvm.py",
+            "tools/vm/omarchy/prepare.ps1"
+          ],
+          "code": 4,
+          "tests": 3
+        },
+        {
+          "branch": "refs/heads/probe/omarchy45-6",
+          "sha": "c2dc02bbd84f6b033648da732e997a3687fd2419",
+          "commits": [
+            "72d74f72d05cd9c1b7ce95586140f7d860bed9e6",
+            "e4657fa654838e86f3b4c27b325236ad59ae77aa",
+            "4a028e0f75259dea777ec20745f437573c2e653e",
+            "c2dc02bbd84f6b033648da732e997a3687fd2419"
+          ],
+          "relation": "forked",
+          "paths": [
+            ".github/workflows/ci.yml",
+            ".github/workflows/omarchy-vm.yml",
+            "docs/ARCHITECTURE.md",
+            "docs/TESTING.md",
+            "engine/Catalog.ps1",
+            "engine/Download.ps1",
+            "engine/Install.ps1",
+            "engine/Iso.ps1",
+            "engine/SecureBoot.ps1",
+            "tests/Engine.Tests.ps1",
+            "tests/FullDisk.Tests.ps1",
+            "tests/Probe-VirtualDisks.ps1",
+            "tools/vm/omarchy/omarchyvm.py",
+            "tools/vm/omarchy/prepare.ps1"
+          ],
+          "code": 5,
+          "tests": 3
+        },
+        {
+          "branch": "refs/heads/probe/omarchy45-7",
+          "sha": "93cd4ed5221ee02d0048bfa27f1c39d4bbd25e6f",
+          "commits": [
+            "72d74f72d05cd9c1b7ce95586140f7d860bed9e6",
+            "e4657fa654838e86f3b4c27b325236ad59ae77aa",
+            "4a028e0f75259dea777ec20745f437573c2e653e",
+            "8612589dcf0aaaf1aa9b2c2a6653821ab222dc90",
+            "93cd4ed5221ee02d0048bfa27f1c39d4bbd25e6f"
+          ],
+          "relation": "forked",
+          "paths": [
+            ".github/workflows/omarchy-vm.yml",
+            "docs/ARCHITECTURE.md",
+            "docs/TESTING.md",
+            "engine/Catalog.ps1",
+            "engine/Download.ps1",
+            "engine/Install.ps1",
+            "engine/Iso.ps1",
+            "engine/SecureBoot.ps1",
+            "tests/Engine.Tests.ps1",
+            "tests/FullDisk.Tests.ps1",
+            "tests/Probe-VirtualDisks.ps1",
+            "tools/vm/omarchy/omarchyvm.py",
+            "tools/vm/omarchy/prepare.ps1"
+          ],
+          "code": 5,
+          "tests": 3
+        },
+        {
+          "branch": "refs/heads/probe/omarchy450-1",
+          "sha": "2e04a8f82d00b64581ea82cbe64b9e081abc7301",
+          "commits": [
+            "2e04a8f82d00b64581ea82cbe64b9e081abc7301"
+          ],
+          "relation": "forked",
+          "paths": [
+            ".github/workflows/omarchy-vm.yml"
+          ],
+          "code": 0,
+          "tests": 0
+        }
+      ]
+    },
+    {
+      "repo": "Tks2k4/hop",
+      "family": "hop",
+      "candidates": []
+    },
+    {
+      "repo": "hamgor/hop",
+      "family": "hop",
+      "candidates": []
+    },
+    {
+      "repo": "ByronScottJones/hop",
+      "family": "hop",
+      "candidates": []
+    },
+    {
+      "repo": "stalker-7610/hop",
+      "family": "hop",
+      "candidates": []
+    },
+    {
+      "repo": "AyoLaww/hop",
+      "family": "hop",
+      "candidates": []
+    },
+    {
+      "repo": "vaimalaviya1233/hop",
+      "family": "hop",
+      "candidates": [
+        {
+          "branch": "refs/heads/probe/calamares-2",
+          "sha": "d9478a4aff7d3203a6565d2048a1c76f085b87c1",
+          "commits": [
+            "6cbe857675860ecbcce673adb9934ab52d505f55"
+          ],
+          "relation": "forked",
+          "paths": [
+            ".github/workflows/calamares-vm.yml",
+            ".github/workflows/ci.yml",
+            "docs/TESTING.md",
+            "engine/Catalog.ps1",
+            "engine/Steps.ps1",
+            "tests/Engine.Tests.ps1",
+            "tools/vm/calamares/calamaresvm.py",
+            "tools/vm/calamares/prepare.ps1",
+            "tools/vm/omarchy/omarchyvm.py"
+          ],
+          "code": 2,
+          "tests": 1
+        },
+        {
+          "branch": "refs/heads/probe/omarchy45-1",
+          "sha": "02b1646ca1d24ff8a50e838e91e403d8faf39f3c",
+          "commits": [
+            "02b1646ca1d24ff8a50e838e91e403d8faf39f3c"
+          ],
+          "relation": "forked",
+          "paths": [
+            ".github/workflows/omarchy-inspect.yml"
+          ],
+          "code": 0,
+          "tests": 0
+        },
+        {
+          "branch": "refs/heads/probe/omarchy45-2",
+          "sha": "c6c5c0aef8cd294417450357cb8b2a3f4d0e2fdb",
+          "commits": [
+            "02b1646ca1d24ff8a50e838e91e403d8faf39f3c",
+            "7c470b54e8447e9f1bb5998ad53c71a11b1a32a1",
+            "f533354598f77c5266456f60e98090865d79152c",
+            "97ec9ceca2bc7260cf9b01865ade42eba5704989",
+            "4816319be17caee584d956dca9059455b91c5538",
+            "8d4538f163831d131fdd1024f5a90ef897bbc5ab",
+            "1342cfc4838b55750046eb0954dd158d5f090049",
+            "c6c5c0aef8cd294417450357cb8b2a3f4d0e2fdb"
+          ],
+          "relation": "forked",
+          "paths": [
+            ".github/workflows/omarchy-inspect.yml",
+            ".github/workflows/omarchy-vm.yml",
+            "docs/ARCHITECTURE.md",
+            "engine/Catalog.ps1",
+            "engine/Download.ps1",
+            "engine/Install.ps1",
+            "engine/Iso.ps1",
+            "tests/Engine.Tests.ps1",
+            "tests/FullDisk.Tests.ps1",
+            "tests/Probe-VirtualDisks.ps1",
+            "tools/vm/omarchy/omarchyvm.py",
+            "tools/vm/omarchy/prepare.ps1"
+          ],
+          "code": 4,
+          "tests": 3
+        },
+        {
+          "branch": "refs/heads/probe/omarchy45-3",
+          "sha": "1789e66f0d813c88ddf82165158e24f4feb91051",
+          "commits": [
+            "02b1646ca1d24ff8a50e838e91e403d8faf39f3c",
+            "7c470b54e8447e9f1bb5998ad53c71a11b1a32a1",
+            "f533354598f77c5266456f60e98090865d79152c",
+            "97ec9ceca2bc7260cf9b01865ade42eba5704989",
+            "4816319be17caee584d956dca9059455b91c5538",
+            "8d4538f163831d131fdd1024f5a90ef897bbc5ab",
+            "c3380b8856d4f121c763defe00766c4a2d280aee",
+            "1789e66f0d813c88ddf82165158e24f4feb91051"
+          ],
+          "relation": "forked",
+          "paths": [
+            ".github/workflows/ci.yml",
+            ".github/workflows/omarchy-inspect.yml",
+            ".github/workflows/omarchy-vm.yml",
+            "docs/ARCHITECTURE.md",
+            "engine/Catalog.ps1",
+            "engine/Download.ps1",
+            "engine/Install.ps1",
+            "engine/Iso.ps1",
+            "tests/Engine.Tests.ps1",
+            "tests/FullDisk.Tests.ps1",
+            "tests/Probe-VirtualDisks.ps1",
+            "tools/vm/omarchy/omarchyvm.py",
+            "tools/vm/omarchy/prepare.ps1"
+          ],
+          "code": 4,
+          "tests": 3
+        },
+        {
+          "branch": "refs/heads/probe/omarchy45-4",
+          "sha": "bc244ba44bda2c57aaadddae87c87fcdbfc933ec",
+          "commits": [
+            "72d74f72d05cd9c1b7ce95586140f7d860bed9e6",
+            "62aa36f720c27dace9ff350a3e97c31b43c76fba",
+            "bc244ba44bda2c57aaadddae87c87fcdbfc933ec"
+          ],
+          "relation": "forked",
+          "paths": [
+            ".github/workflows/ci.yml",
+            ".github/workflows/omarchy-vm.yml",
+            "engine/Catalog.ps1",
+            "engine/Download.ps1",
+            "engine/Install.ps1",
+            "engine/Iso.ps1",
+            "tests/Engine.Tests.ps1",
+            "tests/FullDisk.Tests.ps1",
+            "tests/Probe-VirtualDisks.ps1",
+            "tools/vm/omarchy/omarchyvm.py",
+            "tools/vm/omarchy/prepare.ps1"
+          ],
+          "code": 4,
+          "tests": 3
+        },
+        {
+          "branch": "refs/heads/probe/omarchy45-5",
+          "sha": "6c5298b941c26933d5d3a8844383de8659ee92e7",
+          "commits": [
+            "72d74f72d05cd9c1b7ce95586140f7d860bed9e6",
+            "e4657fa654838e86f3b4c27b325236ad59ae77aa",
+            "6c5298b941c26933d5d3a8844383de8659ee92e7"
+          ],
+          "relation": "forked",
+          "paths": [
+            ".github/workflows/omarchy-vm.yml",
+            "engine/Catalog.ps1",
+            "engine/Download.ps1",
+            "engine/Install.ps1",
+            "engine/Iso.ps1",
+            "tests/Engine.Tests.ps1",
+            "tests/FullDisk.Tests.ps1",
+            "tests/Probe-VirtualDisks.ps1",
+            "tools/vm/omarchy/omarchyvm.py",
+            "tools/vm/omarchy/prepare.ps1"
+          ],
+          "code": 4,
+          "tests": 3
+        },
+        {
+          "branch": "refs/heads/probe/omarchy45-6",
+          "sha": "c2dc02bbd84f6b033648da732e997a3687fd2419",
+          "commits": [
+            "72d74f72d05cd9c1b7ce95586140f7d860bed9e6",
+            "e4657fa654838e86f3b4c27b325236ad59ae77aa",
+            "4a028e0f75259dea777ec20745f437573c2e653e",
+            "c2dc02bbd84f6b033648da732e997a3687fd2419"
+          ],
+          "relation": "forked",
+          "paths": [
+            ".github/workflows/ci.yml",
+            ".github/workflows/omarchy-vm.yml",
+            "docs/ARCHITECTURE.md",
+            "docs/TESTING.md",
+            "engine/Catalog.ps1",
+            "engine/Download.ps1",
+            "engine/Install.ps1",
+            "engine/Iso.ps1",
+            "engine/SecureBoot.ps1",
+            "tests/Engine.Tests.ps1",
+            "tests/FullDisk.Tests.ps1",
+            "tests/Probe-VirtualDisks.ps1",
+            "tools/vm/omarchy/omarchyvm.py",
+            "tools/vm/omarchy/prepare.ps1"
+          ],
+          "code": 5,
+          "tests": 3
+        },
+        {
+          "branch": "refs/heads/probe/omarchy45-7",
+          "sha": "93cd4ed5221ee02d0048bfa27f1c39d4bbd25e6f",
+          "commits": [
+            "72d74f72d05cd9c1b7ce95586140f7d860bed9e6",
+            "e4657fa654838e86f3b4c27b325236ad59ae77aa",
+            "4a028e0f75259dea777ec20745f437573c2e653e",
+            "8612589dcf0aaaf1aa9b2c2a6653821ab222dc90",
+            "93cd4ed5221ee02d0048bfa27f1c39d4bbd25e6f"
+          ],
+          "relation": "forked",
+          "paths": [
+            ".github/workflows/omarchy-vm.yml",
+            "docs/ARCHITECTURE.md",
+            "docs/TESTING.md",
+            "engine/Catalog.ps1",
+            "engine/Download.ps1",
+            "engine/Install.ps1",
+            "engine/Iso.ps1",
+            "engine/SecureBoot.ps1",
+            "tests/Engine.Tests.ps1",
+            "tests/FullDisk.Tests.ps1",
+            "tests/Probe-VirtualDisks.ps1",
+            "tools/vm/omarchy/omarchyvm.py",
+            "tools/vm/omarchy/prepare.ps1"
+          ],
+          "code": 5,
+          "tests": 3
+        }
+      ]
+    },
+    {
+      "repo": "stephenrjr/hop",
+      "family": "hop",
+      "candidates": []
+    },
+    {
+      "repo": "Darwesh098/hop",
+      "family": "hop",
+      "candidates": []
+    },
+    {
+      "repo": "gokulcoder7/hop",
+      "family": "hop",
+      "candidates": []
+    },
+    {
+      "repo": "simonwisd/hop",
+      "family": "hop",
+      "candidates": []
+    },
+    {
+      "repo": "LAYTHJABBAR/hop",
+      "family": "hop",
+      "candidates": []
+    },
+    {
+      "repo": "andyholst/hop",
+      "family": "hop",
+      "candidates": []
+    },
+    {
+      "repo": "midoroidmo-007/hop",
+      "family": "hop",
+      "candidates": []
+    },
+    {
+      "repo": "dawood333/hop",
+      "family": "hop",
+      "candidates": []
+    },
+    {
+      "repo": "marcostolosa/hop",
+      "family": "hop",
+      "candidates": []
+    },
+    {
+      "repo": "z3r010gic/hop",
+      "family": "hop",
+      "candidates": []
+    },
+    {
+      "repo": "iwillcodeu/hop",
+      "family": "hop",
+      "candidates": []
+    },
+    {
+      "repo": "seocorp/hop",
+      "family": "hop",
+      "candidates": []
+    },
+    {
+      "repo": "arun-boro/hop",
+      "family": "hop",
+      "candidates": []
+    },
+    {
+      "repo": "yilmazke/hop",
+      "family": "hop",
+      "candidates": []
+    },
+    {
+      "repo": "realsirgeorge/hop",
+      "family": "hop",
+      "candidates": []
+    },
+    {
+      "repo": "venkatasai449/hop",
+      "family": "hop",
+      "candidates": []
+    },
+    {
+      "repo": "phanquocviet8x/hop",
+      "family": "hop",
+      "candidates": [
+        {
+          "branch": "refs/heads/harden-engine",
+          "sha": "9e758f8f1e4aee35e5325fcca35d4c43991e2cce",
+          "commits": [
+            "b716918f3b90343e0bd9723aac04c5b70da9ec4e",
+            "3dcf35912009147af0a4b748cb8fd326580a3740",
+            "c850c3c8576f4f1a1734450a896e4277681087fb",
+            "c0ec1a9b4898ed1a3a5d4bd4a7ef43e809e64792"
+          ],
+          "relation": "forked",
+          "paths": [
+            ".github/workflows/windows-vm.yml",
+            "CHANGELOG.md",
+            "README.md",
+            "SECURITY.md",
+            "docs/ARCHITECTURE.md",
+            "docs/TESTING.md",
+            "docs/TROUBLESHOOTING.md",
+            "engine/Boot.ps1",
+            "engine/Catalog.ps1",
+            "engine/Common.ps1",
+            "engine/Disk.ps1",
+            "engine/Drives.ps1",
+            "engine/FullDisk.ps1",
+            "engine/Install.ps1",
+            "engine/MakeRoom.ps1",
+            "engine/OtherLinux.ps1",
+            "engine/State.ps1",
+            "src/DriveBar.cs",
+            "src/Engine.cs",
+            "src/Firmware.cs",
+            "src/MainForm.Choose.cs",
+            "src/MainForm.OtherLinux.cs",
+            "src/MainForm.Ready.cs",
+            "src/MainForm.Start.cs",
+            "src/MainForm.cs",
+            "src/Program.cs",
+            "src/RestartCopy.cs",
+            "src/StateFolder.cs",
+            "src/Text.cs",
+            "src/Theme.cs",
+            "tests/DiskAttachment.Tests.ps1",
+            "tests/Drives.Tests.ps1",
+            "tests/Engine.Tests.ps1",
+            "tests/FullDisk.Tests.ps1",
+            "tests/Hardening.Tests.ps1",
+            "tests/Load-Engine.ps1",
+            "tools/vm/agent.ps1",
+            "tools/vm/autounattend.xml",
+            "tools/vm/boot.ps1",
+            "tools/vm/firstlogon.ps1",
+            "tools/vm/hopvm.py",
+            "tools/vm/live-report.sh",
+            "tools/vm/prepare-runner.sh",
+            "tools/vm/scenarios.py"
+          ],
+          "code": 23,
+          "tests": 6
+        },
+        {
+          "branch": "refs/heads/probe/harden-ci",
+          "sha": "fe562e3c685f58621b3f6fe1c245027a90bc94c0",
+          "commits": [
+            "fe562e3c685f58621b3f6fe1c245027a90bc94c0"
+          ],
+          "relation": "forked",
+          "paths": [
+            ".github/workflows/ci.yml",
+            ".github/workflows/windows-vm.yml",
+            "CHANGELOG.md",
+            "CONTRIBUTING.md",
+            "README.md",
+            "SECURITY.md",
+            "docs/ARCHITECTURE.md",
+            "docs/TESTING.md",
+            "docs/TROUBLESHOOTING.md",
+            "engine/Catalog.ps1",
+            "engine/Download.ps1",
+            "engine/FullDisk.ps1",
+            "engine/Install.ps1",
+            "engine/MakeRoom.ps1",
+            "src/Controls.cs",
+            "src/DriveBar.cs",
+            "src/Engine.cs",
+            "src/MainForm.Choose.cs",
+            "src/MainForm.OtherLinux.cs",
+            "src/MainForm.Preparing.cs",
+            "src/MainForm.Ready.cs",
+            "src/MainForm.Start.cs",
+            "src/MainForm.cs",
+            "src/Program.cs",
+            "src/RestartCopy.cs",
+            "src/Sentence.cs",
+            "src/Text.cs",
+            "src/Theme.cs",
+            "tests/Drives.Tests.ps1",
+            "tests/Engine.Tests.ps1",
+            "tests/FullDisk.Tests.ps1",
+            "tools/vm/agent.ps1",
+            "tools/vm/autounattend.xml",
+            "tools/vm/boot.ps1",
+            "tools/vm/firstlogon.ps1",
+            "tools/vm/hopvm.py",
+            "tools/vm/live-report.sh",
+            "tools/vm/prepare-runner.sh",
+            "tools/vm/scenarios.py"
+          ],
+          "code": 19,
+          "tests": 3
+        },
+        {
+          "branch": "refs/heads/probe/harden-engine-ci",
+          "sha": "df1c871bb7b2a98cef19dc70de82b6dcaa34bb2b",
+          "commits": [
+            "b716918f3b90343e0bd9723aac04c5b70da9ec4e",
+            "3dcf35912009147af0a4b748cb8fd326580a3740",
+            "c850c3c8576f4f1a1734450a896e4277681087fb",
+            "c0ec1a9b4898ed1a3a5d4bd4a7ef43e809e64792",
+            "df1c871bb7b2a98cef19dc70de82b6dcaa34bb2b"
+          ],
+          "relation": "forked",
+          "paths": [
+            ".github/workflows/ci.yml",
+            ".github/workflows/windows-vm.yml",
+            "CHANGELOG.md",
+            "README.md",
+            "SECURITY.md",
+            "docs/ARCHITECTURE.md",
+            "docs/TESTING.md",
+            "docs/TROUBLESHOOTING.md",
+            "engine/Boot.ps1",
+            "engine/Catalog.ps1",
+            "engine/Common.ps1",
+            "engine/Disk.ps1",
+            "engine/Drives.ps1",
+            "engine/FullDisk.ps1",
+            "engine/Install.ps1",
+            "engine/MakeRoom.ps1",
+            "engine/OtherLinux.ps1",
+            "engine/State.ps1",
+            "src/DriveBar.cs",
+            "src/Engine.cs",
+            "src/Firmware.cs",
+            "src/MainForm.Choose.cs",
+            "src/MainForm.OtherLinux.cs",
+            "src/MainForm.Ready.cs",
+            "src/MainForm.Start.cs",
+            "src/MainForm.cs",
+            "src/Program.cs",
+            "src/RestartCopy.cs",
+            "src/StateFolder.cs",
+            "src/Text.cs",
+            "src/Theme.cs",
+            "tests/DiskAttachment.Tests.ps1",
+            "tests/Drives.Tests.ps1",
+            "tests/Engine.Tests.ps1",
+            "tests/FullDisk.Tests.ps1",
+            "tests/Hardening.Tests.ps1",
+            "tests/Load-Engine.ps1",
+            "tools/vm/agent.ps1",
+            "tools/vm/autounattend.xml",
+            "tools/vm/boot.ps1",
+            "tools/vm/firstlogon.ps1",
+            "tools/vm/hopvm.py",
+            "tools/vm/live-report.sh",
+            "tools/vm/prepare-runner.sh",
+            "tools/vm/scenarios.py"
+          ],
+          "code": 23,
+          "tests": 6
+        },
+        {
+          "branch": "refs/heads/probe/mint-5",
+          "sha": "ede8c112c8da8e457a45e6a1bb9ff9f665c24d49",
+          "commits": [
+            "54270bd79e9900ebef4718c32bc1a0d6f1a6eb7c",
+            "d8d77f04e75a1e9b11c09a12075a1e0c1454f467",
+            "5a743af748367d8d6c2dfe917d7d686749e38418",
+            "f4854b7cf3ce29ed4ed21b5b5be11cd4a4c8cb09",
+            "7cf5b38d95703b046d0fc21f8d621daf14031f33",
+            "47778c2c287062f9cf9d86e62a30838cddb70b92",
+            "12be17e1262d8ec6ae7d632367e33accfc442809",
+            "62bfad00394426b94e2cc9c5cdccc07b5f290411",
+            "10c20575f90883c98f4b692ea325b878d859c4ec",
+            "df7315165ff9c5ee8c1199d6c4fb8ebedead59d6",
+            "ede8c112c8da8e457a45e6a1bb9ff9f665c24d49"
+          ],
+          "relation": "forked",
+          "paths": [
+            ".github/workflows/probe-seconddisk.yml",
+            "tools/probe/adapt.ps1",
+            "tools/probe/drive.py",
+            "tools/probe/guest/anaconda.sh",
+            "tools/probe/guest/arch.sh",
+            "tools/probe/guest/calamares.sh",
+            "tools/probe/guest/common.sh",
+            "tools/probe/guest/ocr.py",
+            "tools/probe/guest/screen.sh",
+            "tools/probe/guest/ubiquity-gui.sh",
+            "tools/probe/guest/ubiquity.sh",
+            "tools/probe/omarchy-drive.py",
+            "tools/probe/plan.ps1",
+            "tools/probe/run.sh",
+            "tools/probe/vars.py"
+          ],
+          "code": 0,
+          "tests": 0
+        }
+      ]
+    },
+    {
+      "repo": "Project516/hop",
+      "family": "hop",
+      "candidates": [
+        {
+          "branch": "refs/heads/ci/update-actions",
+          "sha": "fdf6db1f105ac1eb58d15823f29ef375ce9df8e0",
+          "commits": [
+            "fdf6db1f105ac1eb58d15823f29ef375ce9df8e0"
+          ],
+          "relation": "forked",
+          "paths": [
+            ".github/workflows/catalog.yml",
+            ".github/workflows/ci.yml",
+            ".github/workflows/release.yml",
+            ".github/workflows/windows-vm.yml"
+          ],
+          "code": 0,
+          "tests": 0
+        },
+        {
+          "branch": "refs/heads/imgbot",
+          "sha": "6fda5ba5ad252113efb0e927e011d288a7e6d480",
+          "commits": [
+            "6fda5ba5ad252113efb0e927e011d288a7e6d480"
+          ],
+          "relation": "forked",
+          "paths": [
+            "assets/brand/hop-icon-256.png",
+            "assets/logos/arch.png",
+            "assets/logos/cachyos.png",
+            "assets/logos/debian.png",
+            "assets/logos/edubuntu.png",
+            "assets/logos/elementary.png",
+            "assets/logos/fedora.png",
+            "assets/logos/lubuntu.png",
+            "assets/logos/mint.png",
+            "assets/logos/omarchy.png",
+            "assets/logos/pop.png",
+            "assets/logos/ubuntu-budgie.png",
+            "assets/logos/ubuntu-unity.png",
+            "assets/logos/ubuntu.png",
+            "assets/logos/ubuntucinnamon.png",
+            "assets/logos/ubuntustudio.png",
+            "assets/logos/ultramarine.png",
+            "assets/logos/xubuntu.png",
+            "assets/logos/zorin.png",
+            "docs/screenshot.png"
+          ],
+          "code": 0,
+          "tests": 0
+        }
+      ]
+    },
+    {
+      "repo": "karanpatel863/hop",
+      "family": "hop",
+      "candidates": []
+    },
+    {
+      "repo": "Leike-Dev/hop",
+      "family": "hop",
+      "candidates": []
+    },
+    {
+      "repo": "il-figlio/hop",
+      "family": "hop",
+      "candidates": []
+    },
+    {
+      "repo": "musaib-ch/hop-copy",
+      "family": "hop",
+      "candidates": []
+    },
+    {
+      "repo": "ScrapenX/hop",
+      "family": "hop",
+      "candidates": [
+        {
+          "branch": "refs/heads/probe/distros-install",
+          "sha": "d29b436623780be41acb4d3a1d4231db0ee1d47c",
+          "commits": [
+            "0a3987aedffabd6ea3023d0e4d7196f835dd6ac7",
+            "362e34c31bfe12dd7dd889380a1e60cc8ab770f7",
+            "e7dfe7aefd0dd571c9d3c6d16e229233d397aaa9",
+            "b0e0402e3622cbd18b4db7a243a7826879a44790",
+            "d29b436623780be41acb4d3a1d4231db0ee1d47c"
+          ],
+          "relation": "forked",
+          "paths": [
+            ".github/workflows/probe-install.yml",
+            "CHANGELOG.md",
+            "CONTRIBUTING.md",
+            "README.md",
+            "assets/logos/SOURCES.md",
+            "assets/logos/arch.png",
+            "assets/logos/arch.svg",
+            "assets/logos/cachyos.png",
+            "assets/logos/cachyos.svg",
+            "assets/logos/debian.png",
+            "assets/logos/debian.svg",
+            "assets/logos/fedora.png",
+            "assets/logos/fedora.svg",
+            "assets/logos/ultramarine.png",
+            "assets/logos/ultramarine.svg",
+            "assets/logos/zorin.png",
+            "assets/logos/zorin.svg",
+            "docs/ARCHITECTURE.md",
+            "docs/TESTING.md",
+            "engine/Boot.ps1",
+            "engine/Catalog.ps1",
+            "engine/Common.ps1",
+            "engine/Download.ps1",
+            "engine/Install.ps1",
+            "engine/Iso.ps1",
+            "engine/SecureBoot.ps1",
+            "engine/Steps.ps1",
+            "tests/Engine.Tests.ps1",
+            "tools/probe/adapt.ps1",
+            "tools/probe/boot.sh",
+            "tools/probe/drive.py",
+            "tools/probe/vars.py"
+          ],
+          "code": 8,
+          "tests": 1
+        }
+      ]
+    },
+    {
+      "repo": "malcomkamau/hop",
+      "family": "hop",
+      "candidates": []
+    },
+    {
+      "repo": "JLG1995/hop",
+      "family": "hop",
+      "candidates": []
+    },
+    {
+      "repo": "AkshayPratapSingh09/hop",
+      "family": "hop",
+      "candidates": []
+    },
+    {
+      "repo": "Tanay2920003/hop-windows-linux",
+      "family": "hop",
+      "candidates": []
+    },
+    {
+      "repo": "moneya/hop",
+      "family": "hop",
+      "candidates": []
+    },
+    {
+      "repo": "chaoRookie/hop",
+      "family": "hop",
+      "candidates": [
+        {
+          "branch": "refs/heads/main",
+          "sha": "f7a1c9632fc40db9745da2c176cd8fccb9a8e6fc",
+          "commits": [
+            "f7a1c9632fc40db9745da2c176cd8fccb9a8e6fc"
+          ],
+          "relation": "forked",
+          "paths": [
+            ".claude/settings.json"
+          ],
+          "code": 0,
+          "tests": 0
+        }
+      ]
+    },
+    {
+      "repo": "FrankOdey/hop",
+      "family": "hop",
+      "candidates": []
+    },
+    {
+      "repo": "kamidehlvi1/hop",
+      "family": "hop",
+      "candidates": []
+    },
+    {
+      "repo": "maiosx/hop",
+      "family": "hop",
+      "candidates": []
+    },
+    {
+      "repo": "0xNN/hop",
+      "family": "hop",
+      "candidates": []
+    },
+    {
+      "repo": "sakabuilds/hop",
+      "family": "hop",
+      "candidates": []
+    },
+    {
+      "repo": "snehasishroy/hop",
+      "family": "hop",
+      "candidates": []
+    },
+    {
+      "repo": "ijlaal1610/hop",
+      "family": "hop",
+      "candidates": []
+    },
+    {
+      "repo": "sayan-netizen/hop",
+      "family": "hop",
+      "candidates": []
+    },
+    {
+      "repo": "DeonHolo/hop",
+      "family": "hop",
+      "candidates": [
+        {
+          "branch": "refs/heads/imgbot",
+          "sha": "f4943dd7253d55af3701b1104758c146ba62fd96",
+          "commits": [
+            "f4943dd7253d55af3701b1104758c146ba62fd96"
+          ],
+          "relation": "forked",
+          "paths": [
+            "assets/brand/hop-icon.svg",
+            "assets/brand/hop-lockup-dark.svg",
+            "assets/brand/hop-lockup-light.svg",
+            "assets/brand/hop-mark.svg",
+            "assets/logos/edubuntu.svg",
+            "assets/logos/elementary.svg",
+            "assets/logos/lubuntu.svg",
+            "assets/logos/mint.svg",
+            "assets/logos/pop.svg",
+            "assets/logos/ubuntu-budgie.svg",
+            "assets/logos/ubuntu-unity.svg",
+            "assets/logos/ubuntu.svg",
+            "assets/logos/ubuntucinnamon.svg",
+            "assets/logos/ubuntustudio.svg",
+            "assets/logos/xubuntu.svg"
+          ],
+          "code": 0,
+          "tests": 0
+        }
+      ]
+    },
+    {
+      "repo": "vaibhavjnf/hop",
+      "family": "hop",
+      "candidates": []
+    },
+    {
+      "repo": "Spexxl/hop",
+      "family": "hop",
+      "candidates": []
+    },
+    {
+      "repo": "UtkarshChandel/hop",
+      "family": "hop",
+      "candidates": []
+    },
+    {
+      "repo": "hearingcountry/hop",
+      "family": "hop",
+      "candidates": []
+    },
+    {
+      "repo": "nasa03/hop",
+      "family": "hop",
+      "candidates": []
+    },
+    {
+      "repo": "AnmolMahajan-sys/hop",
+      "family": "hop",
+      "candidates": []
+    }
+  ]
+}

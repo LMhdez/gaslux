@@ -1,0 +1,11 @@
+{
+  "id": 44576081171,
+  "head_sha": "ad26cb10ee2c72277605e28085e410c47a538490",
+  "path": ".github/workflows/gaslux-bazzite-legacy-readonly-gpt.yml",
+  "event": "push",
+  "status": "completed",
+  "conclusion": "failure",
+  "created_at": "2026-11-19T17:20:18Z",
+  "updated_at": "2026-11-19T17:35:04Z",
+  "html_url": "https://github.com/LMhdez/gaslux/actions/runs/44576081171"
+}

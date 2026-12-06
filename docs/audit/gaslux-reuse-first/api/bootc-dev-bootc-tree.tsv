@@ -1,0 +1,711 @@
+mode	type	sha	size	path
+100644	blob	4a51c413b83d54515d8a6736e49f9059a7f46ed8	41	.bootc-dev-infra-commit.txt
+040000	tree	0c4075fefb8e5cf974a5fdd2614125de1331ee58		.cargo
+100644	blob	35049cbcb13c204648d1f7897162492f05123199	41	.cargo/config.toml
+040000	tree	ea3212ee37b79e5ad335f63163d2f6a79656f088		.claude
+120000	blob	be77ac83a1895cfa9e271961ba1e565c273c717c	12	.claude/CLAUDE.md
+120000	blob	47dc3e3d863cfb5727b87d785d09abf9743c0a72	9	.cursorrules
+040000	tree	7366b5eb48a5cfe7af7ede008b2f1ca64f33de39		.devcontainer
+040000	tree	b29bbbfc529a693a7d867d7ca1f34f0eb7e1635e		.devcontainer/debian
+100644	blob	f1b43a85c1a0d4951a810e32941abd1467c5dc82	891	.devcontainer/debian/devcontainer.json
+100644	blob	f1b43a85c1a0d4951a810e32941abd1467c5dc82	891	.devcontainer/devcontainer.json
+040000	tree	ffc1c080e599ecf6d8590cfa26e2cc304fc9da19		.devcontainer/ubuntu
+100644	blob	8a6167ace99bac53a2af9dbfbadf28e929dc815e	891	.devcontainer/ubuntu/devcontainer.json
+100644	blob	f615709d62ac42b2264c5de026177440d466f1ea	841	.dockerignore
+040000	tree	e97abb5ad3383c11a4e9a42971c117ed6ae4ebd6		.fmf
+100644	blob	d00491fd7e5bb6fa28c517a0bb32b8b506539d4d	2	.fmf/version
+040000	tree	e74adbff6981febb684371fcd5c9a26add88638f		.gemini
+100644	blob	080ba110c4fa07bbe5a29b8c2beea813c3222dfa	598	.gemini/config.yaml
+100644	blob	1f7549b5c661c1786050fae051c53833611dd012	52	.gitattributes
+040000	tree	e4e9a7e273a5ae24d1fcd8572884a3829858bfc3		.github
+040000	tree	d184e9d01da8fa1b6c730a61131e863269bbfebb		.github/actions
+040000	tree	55efa8d4b93c3e707055956a167c0e218ef6a0d9		.github/actions/install-tmt
+100644	blob	9bf9a0d89e1d50fda64ddad66ac70081c07b85c9	669	.github/actions/install-tmt/action.yml
+040000	tree	6bbb2d214ab5c0dded74153f51268425e029088b		.github/agents
+100644	blob	08c6d9a24f466b691812c0f218cafb2e57f184fd	12662	.github/agents/agentic-workflows.md
+100644	blob	c1c5aafa6a403cfea8b984a68e74e8aa797c16c9	162	.github/auto-review-config.yml
+040000	tree	2ad669004b5da52a8d4b9b60f2f2bfaf7a084158		.github/aw
+100644	blob	c3f5465b6513e234d0fc60ccba963a58da6b2804	201	.github/aw/actions-lock.json
+040000	tree	a05b13789e8ac39f14dfdd9fbc7e3afca75b7fad		.github/aw/packages
+100644	blob	fec201a107957bc15accf96efd49b4b0c18a4ff2	1460	.github/aw/packages/bootc-dev-gh-agentic-workflows-5ee70eab2ffd.json
+100644	blob	b4365da590e66e553b4c760c9dafc199fc75865d	541	.github/labeler.yml
+040000	tree	1c9315d08847cf332e8d78c8edc366a81511835a		.github/scripts
+100755	blob	9a3b7a85537f07eb68075b0f04bb48b55c2a5b78	11218	.github/scripts/assign_reviewer.py
+040000	tree	21c45551f246b1907ad2339c61e69b8e56cea126		.github/skills
+040000	tree	33dcff32a7191880b316e9e703110ea9a6fd434c		.github/skills/agentic-workflows
+100644	blob	4c983cc5ac53e0ba91df8c86749d638b67d9c675	4881	.github/skills/agentic-workflows/SKILL.md
+040000	tree	1a76f92d790bac5bb7f678ea1cb90b10152343d8		.github/workflows
+100644	blob	a5e504850e49570b8a364fee68d4d9ccb8649bae	1000	.github/workflows/auto-review.yml
+100644	blob	7aaeacdee019459379a265c606c8700697542936	649	.github/workflows/autovendor.yml
+100644	blob	f9a48f84f659b76c6fe0740cf7910c4193c7a97d	2212	.github/workflows/build-and-publish.yml
+100644	blob	825cc7f6199132e028cf1e6dc33ef4ef3a91dd4d	30124	.github/workflows/ci.yml
+100644	blob	6193f2963ef081bef6dd0bec35c5408f1ff7f610	1319	.github/workflows/crates-release.yml
+100644	blob	b0327daf0bca91783edd4842b25e48034a05eb3a	1122	.github/workflows/docs.yml
+100644	blob	6cf98d8d9681fd3a83b4e44e41e02a29d2182278	131823	.github/workflows/drafter.lock.yml
+100644	blob	534d080b2c1bb464329c4dc3354d87c0dbe12aeb	8305	.github/workflows/drafter.md
+100644	blob	94ae60716761658a03974c118ef51167aefe7c7d	134680	.github/workflows/fix.lock.yml
+100644	blob	f912eac7acb8c5c50c1308c90d552f472cc82bbe	11985	.github/workflows/fix.md
+100644	blob	7ff9d299741d743da07ce1fe95f37832b0d5a01b	3162	.github/workflows/install-labels.yml
+100644	blob	6268105552c99d31dd45d0db16f55eb699488fd9	242	.github/workflows/labeler.yml
+100644	blob	70eea83635cfc7211f15a8695c9d6c864ba66b27	7740	.github/workflows/merge.yml
+100644	blob	dd83f8cfbdbcf89bcc05f84857e96e28c0739c83	4621	.github/workflows/release.yml
+100644	blob	28a3bc268f19476ec159136872705d9c2c5fa634	130318	.github/workflows/review.lock.yml
+100644	blob	caacd56aca4786acbb2f4a994abb320c1840f402	6281	.github/workflows/review.md
+100644	blob	55cd2616916dd1ad246b8239a6a7fa68fdb59091	3232	.github/workflows/scheduled-release.yml
+100644	blob	cba87b74995040b053114d00eccac291106968f0	4516	.github/workflows/upgrade.yml
+100644	blob	e2ada6385edf83084f63bae7c46f8263959c589a	94	.gitignore
+100644	blob	16dd716d26b7839c122b113bef964026d0ab8fb1	4252	.packit.yaml
+040000	tree	6ad8f87fa8a61f11095bd47993d8a66e1d2094b4		.vscode
+100644	blob	dbd4bd793f4bc3e79a101187467c4691f81a665f	65	.vscode/settings.json
+100644	blob	1083429791fdb69ebd729192a5156f2adc8ad980	3168	ADOPTERS.md
+100644	blob	61261301421a394b167c737939dc27a3ce7f382a	2662	AGENTS.md
+100644	blob	62a5861815eb4e5a267bd54a0354bab5f3f0af2c	380	CODE_OF_CONDUCT.md
+100644	blob	dd09f77ea3e8a8c06acad3dbb18fa5fe37942600	12454	CONTRIBUTING.md
+100644	blob	e27d46e2b6a0c631dba0e0721c6ed04fd79c5193	111181	Cargo.lock
+100644	blob	8459d98e322f2f4b33687e26593ba94101533d62	4957	Cargo.toml
+100644	blob	b7097934d59413b8f8640be5d92301744636f151	17547	Dockerfile
+100644	blob	13e8ab007ade5e6b7f5412d12360d4f0f9b4707c	7275	GOVERNANCE.md
+100644	blob	c23f160d332d6ebdccb3dde0feb77ae432a77acd	26198	Justfile
+100644	blob	221ae03a6c752e697191673f6bf17281b18baff3	273	LICENSE
+100644	blob	8f71f43fee3f78649d238238cbde51e6d7055c82	11358	LICENSE-APACHE
+100644	blob	31aa79387f27e730e33d871925e152e35e428031	1023	LICENSE-MIT
+100644	blob	f5d501065ae8845e3ff8b13236303c8d2e612c13	2295	MAINTAINERS.md
+100644	blob	17bb57b790b4e7a79235ad95cc9317b0a41e8dfa	9836	Makefile
+100644	blob	35bf37ab81386d16e146322bad485d609dbf72de	3946	README.md
+100644	blob	68df40559202df2dfd2e3fba0e40343ccb1ea679	10779	RELEASES.md
+100644	blob	3068dd57b2c3ef45cb1c3147442e8d63505bb643	8845	REVIEW.md
+100644	blob	11993395d60a99bd907bb42ef4e8ba69a83080d5	3989	REVIEW_GOLANG.md
+100644	blob	ac7983b541797fe01d8d2eb8427a0aac5fa4e6bd	1564	REVIEW_RUST.md
+100644	blob	568944d9c8428d38d33edd75f9c9b4375b3ec3e7	2738	ROADMAP.md
+100644	blob	04944bb6565f77012476876cf66f68f8f04234f0	1079	SECURITY.md
+040000	tree	f5db47f461793599384c9934de99396cfd5fb631		baseimage
+100644	blob	51dc2de6d24fa7f178c70c457059553a71252553	729	baseimage/README.md
+040000	tree	f089d407cd37219567084aca0564899aafe7e95e		baseimage/base
+120000	blob	99bd5a25e184461c5a618db0c0790f8684cbf5af	14	baseimage/base/ostree
+040000	tree	24ba02a70512e36be536e422d8bb0cec8730924c		baseimage/base/sysroot
+100644	blob	ffead3ebbef73eef20fd2ae7ff0034be0768d362	58	baseimage/base/sysroot/.gitignore
+040000	tree	5a27dc12027655d3166849715e70f2350caabcf6		baseimage/base/usr
+040000	tree	e78503ca5d1af59f28be9cfb8450859ae8b51f79		baseimage/base/usr/lib
+040000	tree	e9796e3ce038d9ea69f299cfe64785b0541929d8		baseimage/base/usr/lib/ostree
+100644	blob	2faae22bc98328ca871f437d16ecfb325e038a54	27	baseimage/base/usr/lib/ostree/prepare-root.conf
+040000	tree	62464bf69db5d1f2e662a300c19a20ab40e98544		baseimage/dracut
+040000	tree	fe20b56a9400fe1bb761bf5e4bc51d6b4ff03ce3		baseimage/dracut/usr
+040000	tree	43f0e3f7c92d5760b51fad959f31091465f0f0bc		baseimage/dracut/usr/lib
+040000	tree	1ac2e1f58dd08a3234b31318ca3865a5b9cb1a20		baseimage/dracut/usr/lib/dracut.conf.d
+100644	blob	5352cb209a10aafaba334fb4c64290e2359a208f	304	baseimage/dracut/usr/lib/dracut.conf.d/10-bootc-base.conf
+040000	tree	a1d020f699cd7c1d82f221b958bbc4e19877fa52		baseimage/systemd
+040000	tree	51c7c5239c8ea53a5a466bc1dbcadaaae89fdfea		baseimage/systemd/usr
+040000	tree	9f1b823519f4155c1c5a4c9fbb295ef10435179b		baseimage/systemd/usr/lib
+040000	tree	eb35cfd5300bce3492c8b89cc0f30beb17013f1d		baseimage/systemd/usr/lib/kernel
+100644	blob	4acaefb07d1fe6495d0f691ad9d1cfc526ddcae7	222	baseimage/systemd/usr/lib/kernel/install.conf
+100644	blob	ca20603d4860a08707890707860dd99730ad688c	2025	bcvk.just
+040000	tree	787b872c24b15a298adde11bfa7ee848fc95a611		ci
+100644	blob	de585773ce7a7c913e863bfb10922675f1f77f12	385	ci/Containerfile.install-fsverity
+100644	blob	6cdc89a78ab01b92db271f4be304b027df703cfd	432	ci/Dockerfile.ci
+100755	blob	5b4ef2391c783b5813baac86f6fc6ded434a2a8c	1211	ci/installdeps.sh
+100755	blob	66df2bf5d4b5801e92503ccd825c6b2a15519621	1327	ci/run-kola.sh
+100644	blob	c4b8878697f9169d9c7a6e4af58d0669549fb2f9	178	clippy.toml
+040000	tree	2564c2dcdcfd42edfc0b4fdcb501af26151fd1fa		contrib
+040000	tree	80934eed9d20b7e34cb2c902f458b7ee516480b9		contrib/packaging
+100644	blob	81805fffa8fc7160772e37f227971f5c79af14dd	223	contrib/packaging/README-usr-extras.md
+100644	blob	291607e833e2f4103e0e64d1233c4a4f5ff99bf9	632	contrib/packaging/bootc.rpmlintrc
+100644	blob	a2a758b3e060a0c135669d433520a6aa060479fc	8179	contrib/packaging/bootc.spec
+100755	blob	750eb6e13101137350454b27cd89c0b2a85fbae8	1635	contrib/packaging/build-container-stage
+100755	blob	ed569ac7d1201270b61858bb760901b82d59c74e	1621	contrib/packaging/build-rpm
+100755	blob	091261a909a44b07f749781ef6c4ee73ee868420	155	contrib/packaging/cleanup
+100755	blob	94fda6e8df3e8f81a059abb030922f75da1dccaa	1484	contrib/packaging/configure-rootfs
+100755	blob	dbabe8fd22bb65e5a748a3d0ec9dd6ac09aaaedb	1869	contrib/packaging/enable-compose-repos
+100644	blob	72597cf21e2e27b26fa60d2f74d71fe8a8000d4d	325	contrib/packaging/fedora-extra-optional.txt
+100644	blob	a9f66c01539a8cb76a09957f13522ddcc3a0a234	266	contrib/packaging/fedora-extra.txt
+100644	blob	0ae59bc14e8564fb862c291a8ac7cc52c5666030	76	contrib/packaging/fedora-systemd-boot.txt
+100755	blob	b6774bf9420283d4e059bc6bfd47ab44469bd0f9	2079	contrib/packaging/finalize-uki
+100755	blob	b1e037bed00c86266dae2d8458fd13f0a35400d4	375	contrib/packaging/initialize-sealing-tools
+100755	blob	ac6c9ca805e5891e38d7f01f7b700bdf60a50987	2209	contrib/packaging/inject-baseconfig
+100755	blob	38095acbc272515e1ef4f65cfdc2594c1c24d96c	1223	contrib/packaging/install-buildroot
+100755	blob	696a3c15cf5564d709dbda6f0fb582088e4f39ec	1357	contrib/packaging/install-rpm-and-setup
+100755	blob	7a2ca27bda19e088a8c702053dd56a52f0c5cf20	2453	contrib/packaging/seal-uki
+100755	blob	d4d13eb469366ec1d7605779fe912ba5961a476c	1397	contrib/packaging/switch-to-sdboot
+040000	tree	db3cb214e0af68fe48ab2d0ba9e1a367d2545f9a		contrib/packaging/usr-extras
+040000	tree	e5062dc62487b5854e83f42689801e16cd49f6fb		contrib/packaging/usr-extras/lib
+040000	tree	137835b63c49712d292fc4eac4e9a8b2333a83e6		contrib/packaging/usr-extras/lib/bootc
+040000	tree	169ad329d8cd9fbf991911df31bd0f70a6cc996f		contrib/packaging/usr-extras/lib/bootc/kargs.d
+100644	blob	76162303edf0bfa39ee84ca02e258bb08afcc99b	54	contrib/packaging/usr-extras/lib/bootc/kargs.d/10-rootfs-rw.toml
+100644	blob	00aee77b260d09b50f62b4c5a4d76aae93e9a938	174	contrib/packaging/usr-extras/lib/bootc/kargs.d/21-console-hvc0.toml
+040000	tree	468df9fd128fdc32ba02416afff2d2d967a8095d		contrib/scripts
+100644	blob	bf3dc99e812e12df31b946ded6c6297aae15753e	616	contrib/scripts/fedora-bootc-destructive-cleanup
+040000	tree	ae76bd183fe06e0dd7f9d5a6ad13676c0982b14c		crates
+040000	tree	e252029ab8ee7e87740b0dab0b230c7b1590fc2d		crates/blockdev
+100644	blob	cba6d3b9b03d1f53ce816cbca0fb3d399db566a1	1077	crates/blockdev/Cargo.toml
+040000	tree	ad6e6aea8f3ea1881fd38ba82887354e9ffdd141		crates/blockdev/src
+100644	blob	431e6197f6f5de58e2abebd7faa6849e7cadec2c	44501	crates/blockdev/src/blockdev.rs
+100644	blob	7d66f119faa14eb7932a127f6dd07571d4435e7d	37549	crates/blockdev/src/dps.rs
+040000	tree	3566a119a579a66822f5af48c9b83de867e0f2dd		crates/blockdev/src/fixtures
+100644	blob	337b4acb5bbd8cf51ddce883b794e59cdca678fc	38907	crates/blockdev/src/fixtures/discoverable_partitions_specification.md
+040000	tree	69d59b94754f7504f9045baba823f349cd2fba93		crates/blockdev/tests
+040000	tree	42e185f28d4e82f2e43e870dea6d121b428ea416		crates/blockdev/tests/fixtures
+100644	blob	f184707291287e0d939b29e76a68e61fbc6b11c2	8998	crates/blockdev/tests/fixtures/lsblk-mbr.json
+100644	blob	10c9e0498e30f73893191f024d48e4cc3ec0b39b	9290	crates/blockdev/tests/fixtures/lsblk-no-udev.json
+100644	blob	7b3d5b616e73c8dfcb3059b46a096e4a668d0d2e	24666	crates/blockdev/tests/fixtures/lsblk-swraid.json
+100644	blob	c4149728c1680cb36c5ef9b2563020915cdb004f	42644	crates/blockdev/tests/fixtures/lsblk-vroc.json
+100644	blob	e8be201cc39522cb257418ab6a68494099cffcf3	9623	crates/blockdev/tests/fixtures/lsblk.json
+040000	tree	ec96e3def729bd0d604b2545c86e90123d502b5c		crates/cli
+100644	blob	0f721d77d46675b2834d30ff6cdb62af634b7048	1158	crates/cli/Cargo.toml
+100755	blob	713283415306a07ea9556fdcc7b74b262c55600e	208	crates/cli/bootc-generator-stub
+040000	tree	aad3a520a6797791ae016891c0f4e2a08cbd4ba2		crates/cli/src
+100644	blob	5b82151b3cb3d7bc3f89c7737ef7bd27a2971aaa	1537	crates/cli/src/main.rs
+040000	tree	91b6742f669b2f289663a320c8a998a3cb199f48		crates/etc-merge
+100644	blob	13eba0ef4d360e0a6264ffc93c129f53d092572d	508	crates/etc-merge/Cargo.toml
+040000	tree	7f77c6083b8907fa9f066e123e2a200b661db198		crates/etc-merge/src
+100644	blob	ecefd490bde8197dd23afa5b994b8f0df1189a74	48336	crates/etc-merge/src/lib.rs
+040000	tree	4df63491022a7c0ea5c9cfddc971ee08f0e3544b		crates/initramfs
+100644	blob	2ea8f956936dbe4638c596e1f5e58ae475edaf09	699	crates/initramfs/Cargo.toml
+100644	blob	1f226afc3ee66328ebf1778e592567fcdb7a4c07	706	crates/initramfs/bootc-root-setup.service
+040000	tree	19760029b7065a45ee72bf1e3a795c7e58b5b5d4		crates/initramfs/dracut
+100755	blob	f6b8e9b6943101391c66ba1f4a19ea07c994fa60	1533	crates/initramfs/dracut/module-setup.sh
+040000	tree	0c2209b4c41799ff27fb2a06204463311c2853fd		crates/initramfs/src
+100644	blob	e22fb9a161f1ddc401b4909a2b86c3b15b667966	36187	crates/initramfs/src/lib.rs
+100644	blob	bd2b79fe4bf8a82abafb83738300dbe00546c9a0	301	crates/initramfs/src/main.rs
+040000	tree	f4baeae2372b78e8da29993768259d4fa55998b2		crates/lib
+100644	blob	e35ba983432047ad10a969222fdfad031b6f597b	3757	crates/lib/Cargo.toml
+120000	blob	965b606f331b51d566b46025f9ff311a7aad0c12	17	crates/lib/LICENSE-APACHE
+120000	blob	76219eb72e8524f15c21ec93b9b2592da49b5460	14	crates/lib/LICENSE-MIT
+120000	blob	32d46ee883b58d6a383eed06eb98f33aa6530ded	12	crates/lib/README.md
+100644	blob	6c4c219d7c754bc0df1f5e97394d29dbd166bb45	726	crates/lib/build.rs
+040000	tree	d6e604cc294619d1bb9d333275321e6112db7adc		crates/lib/src
+100644	blob	81237942718347417f2ea4df8eadbc504d866035	3658	crates/lib/src/aboot.rs
+100644	blob	56639a08befb8d674dbaac9976f2f3f9459a48a1	7881	crates/lib/src/boot_artifact.rs
+100644	blob	f3f8ed443ca7afd7a8796f69b93bd771b076fbbd	6781	crates/lib/src/boot_journal.rs
+040000	tree	18bef78f49aa1f4087bcb6ba3974149644be704b		crates/lib/src/bootc_composefs
+100644	blob	f4b5fdb5bf4c0126dc45270c72c950f7a9ea9fca	36834	crates/lib/src/bootc_composefs/aboot.rs
+040000	tree	a5f36f107b60aa6afec6e2476d7e37a1fdeee50a		crates/lib/src/bootc_composefs/backwards_compat
+100644	blob	fca87ea20bc210199557be25de58d15de1dbadb7	13686	crates/lib/src/bootc_composefs/backwards_compat/bcompat_boot.rs
+100644	blob	38fa9968389af84894c724005cc854d09a740b4e	29	crates/lib/src/bootc_composefs/backwards_compat/mod.rs
+100644	blob	23879b8e54350eec5e75386aeb12020403af0368	143916	crates/lib/src/bootc_composefs/boot.rs
+100644	blob	f8b86ad44db98ba86854001825a8ea7e52d9148b	5565	crates/lib/src/bootc_composefs/boot_partition.rs
+100644	blob	b3be3932b136fc8442055df1fd8150fd56cf4762	9466	crates/lib/src/bootc_composefs/delete.rs
+100644	blob	961cc2d169d3f0001121d232ad85dc8f3b49f0dc	6785	crates/lib/src/bootc_composefs/digest.rs
+100644	blob	745519a8048e42f47c83ffaa4bc4ead57e90c15a	6960	crates/lib/src/bootc_composefs/export.rs
+100644	blob	ac7ae1fb54d3f2c36e674a360351eaa3ae60560d	10812	crates/lib/src/bootc_composefs/finalize.rs
+100644	blob	7d3771b8da30f57543c2d6b6dd7fb1eba0fe0d62	54070	crates/lib/src/bootc_composefs/gc.rs
+100644	blob	f6691f75e307cbd33a4911f814bf71ccaa2363aa	2803	crates/lib/src/bootc_composefs/image.rs
+100644	blob	68b40ae03776a9e7b215e6d164a0fbaf03b44a77	559	crates/lib/src/bootc_composefs/mod.rs
+100644	blob	daf33c3613d84736a359eaf2af9263bc569cdb6f	20002	crates/lib/src/bootc_composefs/progress.rs
+100644	blob	9f7750911fe093cf4431f92c5e808ebdcdf0960d	35505	crates/lib/src/bootc_composefs/repo.rs
+100644	blob	7c26fb396eae6ddac9782372779648ee58bbd7d1	11439	crates/lib/src/bootc_composefs/rollback.rs
+100644	blob	3ea43487f05601d2aaa2928289b075629db8304e	10147	crates/lib/src/bootc_composefs/selinux.rs
+100644	blob	a63e81ae528f16ac1a2e3db584db35f6104c0d69	728	crates/lib/src/bootc_composefs/service.rs
+100644	blob	2bfd3317c1a42b0b5fa9aa4f13baf94be0f37356	5205	crates/lib/src/bootc_composefs/soft_reboot.rs
+100644	blob	26843542fbbf1995114c610580f913e52fcb47ff	14321	crates/lib/src/bootc_composefs/state.rs
+100644	blob	730cef0d19746249103c13ef31e120a85d76e2bf	86880	crates/lib/src/bootc_composefs/status.rs
+100644	blob	90b430859c76c52901175a376774bd32f45971bf	6949	crates/lib/src/bootc_composefs/switch.rs
+100644	blob	57feb00dad52dcbc1a9cbd407c4ab6ef97ce34a1	12762	crates/lib/src/bootc_composefs/uki_addon.rs
+100644	blob	133f540afaa5c82e350fd7146354474f7270db4b	18379	crates/lib/src/bootc_composefs/uki_addons_cli.rs
+100644	blob	f673592e7c11353eac1b498e20edf44effd6646e	28894	crates/lib/src/bootc_composefs/update.rs
+100644	blob	59425471eef6ffacb18a7fd667e4ac23244cae72	1560	crates/lib/src/bootc_composefs/utils.rs
+100644	blob	6d1883576fb01d28a40b5adefebf449d9f2230ec	16149	crates/lib/src/bootc_kargs.rs
+100644	blob	a081c520ede891b64a31409d2c4be296d72ca5ee	21149	crates/lib/src/bootloader.rs
+100644	blob	7cb4b321c1e9705f5ab62aeac0ae88e9e2b55033	15528	crates/lib/src/boundimage.rs
+100644	blob	088202cb97a9768a60aa806c72551f67eb4f4b65	139122	crates/lib/src/cli.rs
+100644	blob	0b34725402128a5d65a55f96b20fdb2bf107767f	4154	crates/lib/src/cli_json.rs
+100644	blob	e31291aab7523f40e0b4d1f20cc95086d53e3f15	3359	crates/lib/src/composefs_consts.rs
+100644	blob	36f4271be32c091c8bc003a8e657e6d753e34567	20813	crates/lib/src/container_export.rs
+100644	blob	2ed8a153431a757059fd54e00dba49d59f5c0b62	1820	crates/lib/src/containerenv.rs
+100644	blob	b718ee1ed8536a2409a12df8698716186c59a177	22383	crates/lib/src/delta.rs
+100644	blob	fcff49f09feb39bcbaae750542f76105057a7054	33859	crates/lib/src/delta_ostree.rs
+100644	blob	f3d0df41d04ab6cbd2752996000c6d0226010e20	75795	crates/lib/src/deploy.rs
+040000	tree	a281c16d3d0f8654bee870521242a5d238baa52e		crates/lib/src/fixtures
+100644	blob	7d8a6946f1e3377a7f6c8bc70fcf6c0d9480be52	1345	crates/lib/src/fixtures/repart-dry-run-v262.json
+100644	blob	3043946624cf4c9c278a477f5185c14d5ea50822	1326	crates/lib/src/fixtures/spec-booted-pinned.yaml
+100644	blob	3b3b5eaeff0e6685cdb901b0cdfa7ac69143e62e	1063	crates/lib/src/fixtures/spec-booted-update-same-digest.yaml
+100644	blob	5e8a68ae18bca1628762b16d8d81ba192fe424cd	795	crates/lib/src/fixtures/spec-booted-usroverlay.yaml
+100644	blob	b76624be5dd701e655137f39a9aebf8f51a16679	1049	crates/lib/src/fixtures/spec-booted-with-update-no-version.yaml
+100644	blob	66d056255a2dbf9f27a750f720bcaf2db7f56036	1099	crates/lib/src/fixtures/spec-booted-with-update.yaml
+100644	blob	212250e4d28b126cc85d04783d341fc192b6f3ee	796	crates/lib/src/fixtures/spec-only-booted.yaml
+100644	blob	49185940d019c62cd230e1910ef5542d009ca0b5	805	crates/lib/src/fixtures/spec-ostree-remote.yaml
+100644	blob	e37a05586a21129a18128afd6096a6586d4c6b32	1075	crates/lib/src/fixtures/spec-ostree-to-bootc.yaml
+100644	blob	89a0d51076da4767c64dba795776f3896c32bee3	725	crates/lib/src/fixtures/spec-rfe-ostree-deployment.yaml
+100644	blob	2982c2b1df8288db45e06fa94f15b10cafa93611	1361	crates/lib/src/fixtures/spec-staged-booted.yaml
+100644	blob	6c71d15e1af716936ce5cdd69fc8702b810833d4	1256	crates/lib/src/fixtures/spec-staged-download-only.yaml
+100644	blob	12322b593aa081ae5f34fb46e11cce9adf91336a	1278	crates/lib/src/fixtures/spec-staged-rollback.yaml
+100644	blob	afd801a9e9aee7967cc9eb3a68a6a4236b3911f4	220	crates/lib/src/fixtures/spec-v1-null.json
+100644	blob	c936dccd3bfddf349534195f7747ede3a218d58c	1278	crates/lib/src/fixtures/spec-v1a1-orig.yaml
+100644	blob	47a93922b443d7f6a9217673f62bacaaecffef01	770	crates/lib/src/fixtures/spec-v1a1.yaml
+100644	blob	f972c851562ccdfe9637010c639a913949354a36	745	crates/lib/src/fixtures/spec-via-local-oci.yaml
+100644	blob	5457d126de23184ba8caa89bcb497a9cd9e8659c	14686	crates/lib/src/fsck.rs
+100644	blob	aeed7225ef7973f41397a96e434ec5dc0a2b6aad	30363	crates/lib/src/generator.rs
+100644	blob	2f60953b39701a7a9d3ec777256f640bc1b77a43	856	crates/lib/src/glyph.rs
+100644	blob	659c8c1464dfb33d5bf44690102183665735a991	20481	crates/lib/src/image.rs
+100644	blob	10ab7473ac057400420149b6e31b78292e95540d	140343	crates/lib/src/install.rs
+040000	tree	522dbe1001a2adbb5ee401e78ab64db92bc82e34		crates/lib/src/install
+100644	blob	4352e1dd36c18a022982cdadddc4f7045029663e	3709	crates/lib/src/install/aleph.rs
+100644	blob	ab5384b358ec5bff2f517ac5d4d3f9145ef3132e	59478	crates/lib/src/install/baseline.rs
+100644	blob	047d2632d2a6d455aef8cae86649b1ae477b5eab	12285	crates/lib/src/install/completion.rs
+100644	blob	55fdd42f981bdd4cd736ab1703cd24df4b61efd4	32891	crates/lib/src/install/config.rs
+100644	blob	d81d16965a9b94638f1fb3f836cec3ca5cbf7e56	2827	crates/lib/src/install/osbuild.rs
+100644	blob	c5117f6039b85a2a012da7a1d325953091245a24	5375	crates/lib/src/install/osconfig.rs
+100644	blob	bed50ec62fd9c9ce61eb533b308403fe28f90d62	1233	crates/lib/src/journal.rs
+100644	blob	8bc8a956616f6d7e7c478b8257df896c2f796ba7	997	crates/lib/src/k8sapitypes.rs
+100644	blob	3fde7e24a1791cbb454e1f7a8132ca6e65b9dc22	30797	crates/lib/src/kernel.rs
+100644	blob	e59eae56063dbb18af2420ff57ee017f00f33896	3484	crates/lib/src/lib.rs
+100644	blob	fc1cac11282df2692d6c158b13f38dd31f2f9df2	80512	crates/lib/src/lints.rs
+100644	blob	92d0ecf669b57c361e2f4f7d38c32accd753138e	23262	crates/lib/src/loader_entries.rs
+100644	blob	028a64faf1066387a4a15b1d8578f3e7031dd4f8	27736	crates/lib/src/lsm.rs
+100644	blob	4db5758bf3f53a8ebc3f6f40da1dab101d8ea1b3	233	crates/lib/src/metadata.rs
+100644	blob	56d3870a1c0fab89be4fd0c9077cad546e517910	14052	crates/lib/src/mount.rs
+040000	tree	1de17c48a4ab680afc93a2a9ef8c3ddef016916f		crates/lib/src/parsers
+100644	blob	c299a7b663be96870a8bfa106fbac8a9ea0a30bb	29915	crates/lib/src/parsers/bls_config.rs
+100644	blob	a452d57c9edb1c08fbb08bd68628a0fe8c643da8	23790	crates/lib/src/parsers/grub_menuconfig.rs
+100644	blob	e3640c8ef3d4229662fcdcf4ce5e4980d436bc58	59	crates/lib/src/parsers/mod.rs
+100644	blob	e8cd583febb77253b9c3e4f01b4abe919465ace1	1874	crates/lib/src/podman.rs
+100644	blob	2e9e9924bbeebe0a8ca7f3226fbd7694262c710c	20287	crates/lib/src/podman_client.rs
+100644	blob	70e569753b089d1085fecd1faa5ae06002390e87	27259	crates/lib/src/podstorage.rs
+100644	blob	4b9341d81266a8a0505ce73dae9a669d2a8c8a3c	11840	crates/lib/src/progress_jsonl.rs
+100644	blob	63d7a5fe5fc692705f68237041dc3990e8ee2122	989	crates/lib/src/reboot.rs
+100644	blob	cd9937207e5d440c8560274b13e49b399c548bf0	4610	crates/lib/src/rhsm.rs
+100644	blob	ad991314c0919eaaf711eb6cc0702f85da01fb9f	34534	crates/lib/src/spec.rs
+100644	blob	b82d2ed7b00784d3810c91fb6366e3284e46ee5b	56617	crates/lib/src/status.rs
+040000	tree	6be82619917c73d85438f25e32400c352e64f026		crates/lib/src/store
+100644	blob	8308110b9c349240cb246ccfa8ed2ef836e01609	51624	crates/lib/src/store/mod.rs
+040000	tree	f476b801b31beaf77338465cafc19210b327bd0a		crates/lib/src/systemglue
+100644	blob	abd9b55a4a1d3f0f2a540727107043f63314ce6f	26	crates/lib/src/systemglue/mod.rs
+100644	blob	7858060836c3912e38a231323adc834686ba809f	19274	crates/lib/src/sysusers_cleanup.rs
+100644	blob	8af8196f7ee4fc5c17b66b2f047cdcfd88e1602c	6295	crates/lib/src/task.rs
+100644	blob	9b682d3d4d0ac75df38db53700717c2dcf9a91fa	28653	crates/lib/src/testutils.rs
+100644	blob	144271d9ee6756e5900a30b20b6b4c0a627695af	2189	crates/lib/src/ukify.rs
+040000	tree	f1f0cfe9e506ed79f71ec18939ca30c97fec171b		crates/lib/src/units
+100644	blob	3369d9e481e2d34c9bb3f83e28dfcfd4da9b62ef	290	crates/lib/src/units/bootc-early-overlay-relabel.service
+100644	blob	072a04bcdefec21966a6bc4fd15a918834cd17d9	871	crates/lib/src/units/bootc-early-tmpfiles.service
+100644	blob	7941606a1c3f36e01255aa226c8c4ea9b4daa93c	17397	crates/lib/src/utils.rs
+040000	tree	fa4eb5716f92af5d5c85297db8c9fa3cd32b07b0		crates/mount
+100644	blob	97d628cfc693a7e01ba8752d1e72779be936eafb	812	crates/mount/Cargo.toml
+040000	tree	ad851cd6d9eb735acc4fbd6fd3c22c7123731ce8		crates/mount/src
+100644	blob	1122089b5275525d99d37befff85438811226f7a	15641	crates/mount/src/mount.rs
+100644	blob	d8933b16e70a0dea6e95a3ee62885a39cc27292e	6468	crates/mount/src/tempmount.rs
+040000	tree	9122197d358f0c9639e717ee4cdc945743770f65		crates/ostree-ext
+040000	tree	8eed0f5ae7da40e231dc72c0b742ddbbc78ee5c3		crates/ostree-ext/.github
+040000	tree	fd52e43a3ba51f4f688c60532f151df6e1b4517f		crates/ostree-ext/.github/workflows
+100644	blob	9918d4836ec3891ea1a841c4f9c360edfdefec65	5202	crates/ostree-ext/.github/workflows/rust.yml
+100644	blob	b59902fddaf4151196efc3e04d873da414805bee	47	crates/ostree-ext/.gitignore
+100644	blob	224202e912c6b1836dcf6b4a09f62876c4468f93	2407	crates/ostree-ext/Cargo.toml
+100644	blob	8f71f43fee3f78649d238238cbde51e6d7055c82	11358	crates/ostree-ext/LICENSE-APACHE
+100644	blob	dbd7f6572e5f83b0418f07e66483a713b36ca02d	1065	crates/ostree-ext/LICENSE-MIT
+100644	blob	0e2fc1f08009f2193e2f072f625e772ae13e7fd0	8635	crates/ostree-ext/README.md
+040000	tree	7a3c3ab94689063be85e265cbc5c1b9f91a40739		crates/ostree-ext/ci
+100755	blob	4f10dac9ee890156fca28a67b1416c6c4f5d3fdd	965	crates/ostree-ext/ci/container-build-integration.sh
+100755	blob	6be4dc611edb4b6bf26c69e823d0445335cdc03f	382	crates/ostree-ext/ci/ima.sh
+100755	blob	cc79b8f924b8bcd2fdab28ca921eb8b21984bcbe	684	crates/ostree-ext/ci/installdeps.sh
+100755	blob	342207cdfef7cc361225007fc23a4ecc3784b4fa	522	crates/ostree-ext/ci/integration.sh
+100755	blob	4a07f66934aae14c4b0679887fe0a67e96b90992	178	crates/ostree-ext/ci/lints.sh
+100755	blob	9c3dc0bbf6e62aff11c19d1c01f8acd0328f0cbd	11489	crates/ostree-ext/ci/priv-integration.sh
+100755	blob	2d71038de8780042795b8e477705c1651315d311	1136	crates/ostree-ext/ci/priv-test-cockpit-selinux.sh
+100644	blob	24802969c914b51856c4d5d05cfeb84f3644aaed	228	crates/ostree-ext/deny.toml
+040000	tree	16e165974aab69613c14532ead9d2b69187b62d0		crates/ostree-ext/docs
+100644	blob	43545d52ddfa83a6dc367ab7a98c54824b0d60a1	4799	crates/ostree-ext/docs/container-image-import.dot
+100644	blob	9cb697cd0d4fedb83f3c92ba2f866b3aa0da35e7	30416	crates/ostree-ext/docs/container-image-import.svg
+100644	blob	2c7abb32a5abdf01828396e5ccd37ac0ccbc1b43	4074	crates/ostree-ext/docs/questions-and-answers.md
+040000	tree	68b5491bc2468efc97b32efddaca13034efb6d65		crates/ostree-ext/man
+100644	blob	73fd7f46adc4872ebd8c0d35eaf176c1611cca3c	985	crates/ostree-ext/man/ostree-container-auth.md
+100644	blob	8e4b9c6e44c852017b18d37ee7895106f711ea33	4052	crates/ostree-ext/ostree-and-containers.md
+040000	tree	452c9102317b2f01d29de78651f04f119c98eed8		crates/ostree-ext/src
+100644	blob	0b9d2c04a0e84abbf2f3579c1abf1ca283d1a11f	3986	crates/ostree-ext/src/bootabletree.rs
+100644	blob	dea0086aeff1cab221415922224e34f81b045494	63734	crates/ostree-ext/src/chunking.rs
+100644	blob	778ea331e23317b0b41b7fd3e99813ab60aaeb58	51217	crates/ostree-ext/src/cli.rs
+100644	blob	d4860d84d0323c50e6b1b458e2649eb9e81a5527	7287	crates/ostree-ext/src/commit.rs
+040000	tree	33fcc2d3c842acfe19310437603516e09796477f		crates/ostree-ext/src/container
+100644	blob	ec266e340f698a4cc68ce0920e337094a5bdb4f2	9425	crates/ostree-ext/src/container/deploy.rs
+100644	blob	c012797abc984b0201880538ed202f96d44f6ddc	16437	crates/ostree-ext/src/container/encapsulate.rs
+100644	blob	d89967a620edd871efdc568f5655a138c81cfd37	3496	crates/ostree-ext/src/container/layer_source.rs
+100644	blob	edfa39d1f298971ee9492c3b21d7846b8aa2df92	27120	crates/ostree-ext/src/container/mod.rs
+100644	blob	df28af68098390d1812f252ddeb705a73ff9a7bf	13576	crates/ostree-ext/src/container/skopeo.rs
+100644	blob	0c586283dc6f53ff55a92edbaa1fac3d3ad66bca	103778	crates/ostree-ext/src/container/store.rs
+040000	tree	70126c2c8e7dade941f3ae222c92475da203e588		crates/ostree-ext/src/container/tests
+040000	tree	a92284adff4c52f8a8300e8663bb56a429a34760		crates/ostree-ext/src/container/tests/it
+040000	tree	4bb4e8a9204da57e08dc04be907e63d01ab0564f		crates/ostree-ext/src/container/tests/it/fixtures
+100644	blob	8e8969d838ae96e1575fc2c9d3773325bed2bfc0	1052	crates/ostree-ext/src/container/tests/it/fixtures/exampleos.tar.zst
+100644	blob	9c67f97291988542d24a6e9c32ad0fae79a2a4ad	11805	crates/ostree-ext/src/container/unencapsulate.rs
+100644	blob	d822aff78c055865222fd3aa03e39e5bacdcdb1c	5897	crates/ostree-ext/src/container/update_detachedmeta.rs
+100644	blob	7737e986cbdf2387bf37886ffc8c1493588fbb79	4043	crates/ostree-ext/src/container_utils.rs
+100644	blob	aafdb2e705cc13056529ea1f425420b297e8d221	6519	crates/ostree-ext/src/diff.rs
+100644	blob	0e2d12df0855d6e3d5d5f3dfd958b6ea93aec70e	1580	crates/ostree-ext/src/docgen.rs
+100644	blob	aa53ee12367af0a4f9a432ace036d6216507ec40	37925	crates/ostree-ext/src/fixture.rs
+040000	tree	8891bb67b5d9852705a8a7268d9966d6210e1123		crates/ostree-ext/src/fixtures
+100644	blob	285d587a7c52bb3725c14a104e522af0a6d9e8be	11361	crates/ostree-ext/src/fixtures/fedora-coreos-contentmeta.json.gz
+100644	blob	1160f474f89d331c55819b1b3f8405c8c2e701e4	13515	crates/ostree-ext/src/fixtures/ostree-gpg-test-home.tar.gz
+100644	blob	c168decdf2720657f5c0c118aad2568efd1674ea	5052	crates/ostree-ext/src/fsverity.rs
+100644	blob	df0fb05ddf112ec88c60f069e1d654d98f5bcbe3	7961	crates/ostree-ext/src/generic_decompress.rs
+100644	blob	4b852f65944870ef0abbcf28b7000f9a64a987e0	7385	crates/ostree-ext/src/globals.rs
+100644	blob	34c71642e21a289d86035bb826da5fc16b109723	10310	crates/ostree-ext/src/ima.rs
+100644	blob	28d7234197b01ad506973fae96326eff2c0c1082	7225	crates/ostree-ext/src/integrationtest.rs
+100644	blob	8d6e3a6eacc0cb713eef720e100043fa679717f4	2087	crates/ostree-ext/src/keyfileext.rs
+100644	blob	1a30554e21150a2d62c4fbc4369916b222761c5d	2837	crates/ostree-ext/src/lib.rs
+100644	blob	b80f30ebd0094a82a29544e17f7076e1384cc8eb	1271	crates/ostree-ext/src/logging.rs
+100644	blob	489ea6177ca861df01b1e35f4099f8040b2e0173	2907	crates/ostree-ext/src/objectsource.rs
+100644	blob	8ff454000771d37ec96909ff421abbe8057bf2fb	649	crates/ostree-ext/src/objgv.rs
+100644	blob	6c8110388336206dab138bb403f55dc38b543831	1065	crates/ostree-ext/src/ostree_manual.rs
+100644	blob	dd096e80830277bd30d5b0efa7d502441f76b1b1	11594	crates/ostree-ext/src/ostree_prepareroot.rs
+100644	blob	dd83dc072ab11a38ffc1b164d43f90445c72752f	6605	crates/ostree-ext/src/refescape.rs
+100644	blob	b481f0b42edf5aeda6684eba823a1c138b305e26	9125	crates/ostree-ext/src/repair.rs
+100644	blob	6def00f1a4cc3539d472f26bce0a17fb02fde759	1185	crates/ostree-ext/src/repo_options.rs
+100644	blob	6982f02852f3e97e0f0d16714b8325cc230cce0c	1286	crates/ostree-ext/src/selinux.rs
+100644	blob	f527b5a8792c6e37ce705e0e794250fe1e8073d8	3557	crates/ostree-ext/src/statistics.rs
+100644	blob	42c398eea4752384b8bde1f0ca476b03d41bf8ac	9268	crates/ostree-ext/src/sysroot.rs
+040000	tree	e6cd87758cac4d0c43a58dd965c321485cf8b67d		crates/ostree-ext/src/tar
+100644	blob	375554e641cbe3e644c4b58591e5aae6215a8e2e	39653	crates/ostree-ext/src/tar/export.rs
+100644	blob	622eb02166563760d662762e95689f877980ccfe	34882	crates/ostree-ext/src/tar/import.rs
+100644	blob	2e1bbc7227b9c962a86239b9e1b48e24a6aad042	2245	crates/ostree-ext/src/tar/mod.rs
+100644	blob	13e970860d530414a4cff90f9195e9568915e1e6	28126	crates/ostree-ext/src/tar/write.rs
+100644	blob	ebf3f75304b1bde8d90bafa05f478a71c6aea697	3534	crates/ostree-ext/src/tokio_util.rs
+100644	blob	a70cac053b2e45b37132dbd89924a9a7931ce2d9	919	crates/ostree-ext/src/utils.rs
+040000	tree	8492eeb0de027ace10eedde9ce052a83a738cd80		crates/ostree-ext/tests
+040000	tree	c67f55cda259b71952ed8fa976b02e3fe8cfef5c		crates/ostree-ext/tests/it
+040000	tree	a4383a32cfc06b58316600c2e668546bf69e27d3		crates/ostree-ext/tests/it/fixtures
+100644	blob	0bbc06d4960d198f2639e6bafc815ffc186b115f	9981	crates/ostree-ext/tests/it/fixtures/hlinks.tar.gz
+100644	blob	52f09f286dd85f24356da06f524a5fbcbdfb23e0	8261	crates/ostree-ext/tests/it/fixtures/manifest1.json
+100644	blob	102c401706ccbc710ea9df27d15089c72def9857	8261	crates/ostree-ext/tests/it/fixtures/manifest2.json
+100644	blob	bb1705b40884c656d9e6d2e8d959bffecabaf9bf	93504	crates/ostree-ext/tests/it/main.rs
+040000	tree	847d89de8eeb67bc2b12b62eea3ec06cd4205916		crates/system-reinstall-bootc
+100644	blob	9c3411941dcfef7fab6deb31d6d4c5bfe4077102	1392	crates/system-reinstall-bootc/Cargo.toml
+100644	blob	1d40e88ff0258d67b31c3a4c3abfc2be36e06354	83	crates/system-reinstall-bootc/sample_config.yaml
+040000	tree	7a7df3cb485367372a83f6625da5ff89c9d8fb43		crates/system-reinstall-bootc/src
+100644	blob	cfaa6eccba431d66de91922baed5ea8775c95f80	859	crates/system-reinstall-bootc/src/btrfs.rs
+040000	tree	75e272e6f431674e60bbd920f2e9c7ce76f6f591		crates/system-reinstall-bootc/src/config
+100644	blob	7d7524881c583c5c0b7c8f770996e290001796e9	181	crates/system-reinstall-bootc/src/config/cli.rs
+100644	blob	4a1b4ecf82dcfd114c5451de386987842b6d3ced	1057	crates/system-reinstall-bootc/src/config/mod.rs
+100644	blob	3022ed6f76599a98f42e36be84a24861a7f78627	2450	crates/system-reinstall-bootc/src/lvm.rs
+100644	blob	d4626456cec72caacad5e08a0fd77a632c2f1caf	3896	crates/system-reinstall-bootc/src/main.rs
+100644	blob	7a9e104f8e26bf4235b2eec920f2679569551009	5872	crates/system-reinstall-bootc/src/podman.rs
+100644	blob	ae7f5b8758509b408c5f4a03b98bc51b2242fd82	5903	crates/system-reinstall-bootc/src/prompt.rs
+100644	blob	f7d49af000cc937a7abd54d5865ac577b5405134	9151	crates/system-reinstall-bootc/src/users.rs
+040000	tree	927fdbefbcf7e8a4cb1eda37e3707896899d6948		crates/system-reinstall-bootc/tests
+040000	tree	f76fb80b8d9ce7c70a2297dfba6f7f25c5083f20		crates/system-reinstall-bootc/tests/fixtures
+100644	blob	75fe80b15169fdf55c9a845e4e97dc6fe9c9ccda	254	crates/system-reinstall-bootc/tests/fixtures/loginctl.json
+040000	tree	7641d4a0b38ca0d3fc3297e06fbc9bbf1f734dc8		crates/sysusers
+100644	blob	1624cfb2b74eb6ccf02a965f040a4a7c8825596a	689	crates/sysusers/Cargo.toml
+040000	tree	10ba8585ccd73eb57a40b4d3e85ac8b3c43df818		crates/sysusers/src
+100644	blob	0da5faf2ba726ea93cfd2b8706728cd2b89ac855	23284	crates/sysusers/src/lib.rs
+040000	tree	acf52bb8c28846e4a692341eb6744a5ad5e73040		crates/sysusers/src/nameservice
+100644	blob	f59662428a82041a252e50990ec6b58fca93d703	3403	crates/sysusers/src/nameservice/group.rs
+100644	blob	9f4ca93d07221e8b8cd1be4628fd37d2114fb5cd	3490	crates/sysusers/src/nameservice/gshadow.rs
+100644	blob	13f89b203870668d7e0dc16b991efa63d284eae7	210	crates/sysusers/src/nameservice/mod.rs
+100644	blob	2b41bd609407a3e2a727e63be569d82fa5daa1d4	3940	crates/sysusers/src/nameservice/passwd.rs
+100644	blob	f5293a0d9ca583041633149bea51e4def0d03e49	5220	crates/sysusers/src/nameservice/shadow.rs
+040000	tree	9b4828753e43e0695dc0eb367487c0b73eee7f29		crates/tests-integration
+100644	blob	3adf498ec65df79d1e079cb6f3f5c9358254df37	1379	crates/tests-integration/Cargo.toml
+100644	blob	02dce1344ce37243b32ad4ac8d9fe8c61ba466bc	1809	crates/tests-integration/README.md
+040000	tree	ac87f5471b65c44b40d297d58ed1a4ff25966e44		crates/tests-integration/src
+100644	blob	b056a2313178bad40806ff9ac90afebafcd052f8	25465	crates/tests-integration/src/anaconda.rs
+100644	blob	8b377d558b7a4aa45e5b839c4ef60607445f5bc9	7746	crates/tests-integration/src/booted.rs
+040000	tree	85b6dccb9bbd2b2333ee5c40e35189adfa8690b6		crates/tests-integration/src/booted
+100644	blob	1f3714ae1e4ff8af9065ea1245271910aacf003e	13262	crates/tests-integration/src/booted/composefs_verity.rs
+100644	blob	7e7b2e006538c52a78ffbd9630fcb449794eac18	6736	crates/tests-integration/src/booted/switch_zstd_chunked.rs
+100644	blob	5c291d1ac65df4520efd08f3914eb4645c8bd673	23514	crates/tests-integration/src/container.rs
+100644	blob	1ad420993e1122c1b64da151cba61140981abec5	1563	crates/tests-integration/src/hostpriv.rs
+100644	blob	93cc74664895c0baa153588971ad4949a0a87347	7700	crates/tests-integration/src/install.rs
+100644	blob	be3acb164598bbbeaf80d259d9225c37cdb003c8	5531	crates/tests-integration/src/runvm.rs
+100644	blob	7fef494f354c869e69670ea9a5bd4fc3ec1d7d40	1344	crates/tests-integration/src/selinux.rs
+100644	blob	13ae7dec6c2e73f3c6ef360180c6772dfa4d8d09	7048	crates/tests-integration/src/system_reinstall.rs
+100644	blob	70798c25697898c525407813b8e77ab0a020a4c1	2399	crates/tests-integration/src/tests-integration.rs
+040000	tree	600ffd6a6e7973a45907c9739af5ed0eba32614c		crates/tmpfiles
+100644	blob	8a1386a472e39080c4785f38293cbbb81639380e	638	crates/tmpfiles/Cargo.toml
+040000	tree	1c41f5e91fa2fe2a5ddab95f41d4c14d447a67f2		crates/tmpfiles/src
+100644	blob	eaa9f1628b2d0a9851e44845f980f4c0876f8208	30326	crates/tmpfiles/src/lib.rs
+100644	blob	897e082cbdc39e85a9e116552b4f7db07d787ff6	13816	crates/tmpfiles/src/path_resolution.rs
+040000	tree	585de615fe469e2d346e2c5ba670f39faba0a79f		crates/utils
+100644	blob	dadcc4214d04e1496be146858ff4075b2413a639	957	crates/utils/Cargo.toml
+040000	tree	92d9ea396e650d1ce0d48c5e5718d434c518adbf		crates/utils/src
+100644	blob	6609de954cfa3f070801b010b0b7bb4fabf25198	10742	crates/utils/src/chroot.rs
+100644	blob	97eba549e5b429965242cdfa3dd839b31e08dbfe	14672	crates/utils/src/command.rs
+100644	blob	ccecee599ca42252189955854a79ae939bae7489	2779	crates/utils/src/iterators.rs
+100644	blob	ebe4c79b5602fd71ab3d34aee9fa991f04454ec3	2082	crates/utils/src/lib.rs
+100644	blob	7e9f03fc57af588a723f9f3ded9252eaa50858fe	3326	crates/utils/src/path.rs
+100644	blob	01faad1c0e0c96895142a83dc91319c2c6fddccb	2197	crates/utils/src/reexec.rs
+100644	blob	998b6b039ec67e1bf7e39e4956ec59155afa8653	966	crates/utils/src/result_ext.rs
+100644	blob	8ec8f2e1970937599e8ff216f243cb35d06fd0b4	388	crates/utils/src/timestamp.rs
+100644	blob	0f9f4ed94716def80718bb30714bdfb80eb26c29	1383	crates/utils/src/tracing_util.rs
+100644	blob	dd8c17e3682a29c3938a4b4681589ccae74fe65d	2180	crates/utils/src/uki.rs
+040000	tree	cd4a3d66c237be0a5db09f1330df3f4d07acefdc		crates/xtask
+100644	blob	0317a58360923def425099125e026845b6feb388	975	crates/xtask/Cargo.toml
+040000	tree	c1cee66521952a4950619385e9167832124403ac		crates/xtask/src
+100644	blob	f78e8b542fd658d781232edd23fb6efbe4ca9999	6739	crates/xtask/src/bcvk.rs
+100644	blob	c1dc50e4631237626c4b0344b525e8dc79dcc6b6	9465	crates/xtask/src/buildsys.rs
+100644	blob	5ca400fbd70c8dc8d8c1f13d33250b928be9e402	48986	crates/xtask/src/man.rs
+040000	tree	782ab2ae0cec7e50dbbebb1e9d1c280f7add8d27		crates/xtask/src/man
+100644	blob	d56911d700194345e0542ae5ee09c366a9ad91f9	6439	crates/xtask/src/man/guides.rs
+100644	blob	0c373b08d95489e9b2b09a2aaaa2d1c8b333a218	11392	crates/xtask/src/sysext.rs
+100644	blob	cc608ce3b4dea2e0721faa8d4a9e7e69abae20ef	66405	crates/xtask/src/tmt.rs
+100644	blob	d06b56c86049f4c63f6edf2b7be71476b8b5d561	35236	crates/xtask/src/xtask.rs
+100644	blob	e132f8e29318c0a06002555c6e4d08fec983a9a1	496	deny.toml
+040000	tree	8e16c05a68bf28b0ccf26507badd74566b74cad9		docs
+100644	blob	45284546953d336e58e1268583bb9fc15ce1b0eb	17	docs/.gitignore
+100644	blob	f3896b0b5da1ba067914de8676cc35a677a3ac1f	1442	docs/Dockerfile.mdbook
+100644	blob	d880795b63932397daa8c90dcc9fba02438f3323	1433	docs/_config.yml
+040000	tree	9517022418ce9deb5ed47b8d672ca0a32c177e36		docs/_sass
+040000	tree	46fb5a0f9c239cf526047baf3c65b8f3e711316a		docs/_sass/color_schemes
+100644	blob	a4554be881de8563810430345130eb0484fb6f92	22	docs/_sass/color_schemes/coreos.scss
+100644	blob	5de3a0ab607f3b443dc337472e5735f9fee280f8	4123	docs/book.toml
+040000	tree	9fd4a6a27215031b48db0b40a5387a2296201ee9		docs/src
+100644	blob	2c027e869e67451196bd2965457692f6128309cf	5296	docs/src/SUMMARY.md
+100644	blob	c2a5ea779ff33a1b124fdc2797c7c42ecf707682	1213	docs/src/bootc-api.7.md
+100644	blob	41521526309d9f0af4cf67b004e98917a26b645e	1101	docs/src/bootc-base-images.7.md
+100644	blob	647ea2e3ae4fb120ac70b04fcb1ff197b0c8482c	2596	docs/src/bootc-boot-failure-detection.7.md
+100644	blob	19e5a49552b5064e639e1e0d81ba90b29139d9e1	3989	docs/src/bootc-bootloaders.7.md
+100644	blob	833d5b6bad0f83609548758c4d0e5935db4217ce	5665	docs/src/bootc-compatible-images.7.md
+100644	blob	b2649cc1e6ddc3b5ef05aba79007998b212d48bc	15335	docs/src/bootc-composefs.7.md
+100644	blob	4f703c8bd15e2aac55f93f61999bd95fbf3256d6	3105	docs/src/bootc-container-storage.7.md
+100644	blob	ca0b1156a19aecad2c160c58726e032116f03e26	6041	docs/src/bootc-experimental-composefs-aboot.7.md
+100644	blob	95e025ca8c0ca65caf26638aeee042b5920fcebe	3543	docs/src/bootc-experimental-container-export.7.md
+100644	blob	2e0efdea76db2c246bf69649446fb511b5f7fd72	244	docs/src/bootc-experimental-fsck.7.md
+100644	blob	e86a7c8e394826d6ae1e12e4b5f84daed23f8090	859	docs/src/bootc-experimental-image.7.md
+100644	blob	fc5c0a2ac21776e60a46e01c69da0f5b268b01e3	4758	docs/src/bootc-experimental-install-reset.7.md
+100644	blob	597b86a38aa441e8b6b39235b29381924afd0426	1608	docs/src/bootc-experimental-progress-fd.7.md
+100644	blob	4cc8579b27720ee35542ef1f49a5984083063980	7964	docs/src/bootc-experimental-unified-storage.7.md
+100644	blob	7d471a94abe16f1bd77f3b14bf0bad28da4d0559	4867	docs/src/bootc-filesystem-encryption.7.md
+100644	blob	343a8eda7bd1f9ff653593b76a67f7226402d143	19326	docs/src/bootc-filesystem.7.md
+100644	blob	8cd15c8043dfe7440a358c2ba981107c0a77e36d	920	docs/src/bootc-in-container.7.md
+100644	blob	01eddb6e6179dc5a9f93043ac044f8c60b668da5	5366	docs/src/bootc-initramfs.7.md
+100644	blob	07caf0b6e14813f7a4310bb00da3206d5f8aafb3	32380	docs/src/bootc-installation.7.md
+100644	blob	52413429575bde50db0a9453faea532e893af9d4	4460	docs/src/bootc-internals.7.md
+100644	blob	9b7970deb6f28ab55f05cdc4f5c42b920147ce5c	3024	docs/src/bootc-local-builds.7.md
+100644	blob	b6d41e7a491f456b7df404faee6beba0d861f043	7220	docs/src/bootc-logically-bound-images.7.md
+100644	blob	5c1ec7f5bfdb69c582c3563c447e4fbca78f7e38	875	docs/src/bootc-oci-artifacts.7.md
+100644	blob	9f6435eeb13983887a5eb2c9930f37720dde0a75	1301	docs/src/bootc-overview.7.md
+100644	blob	7ada6554fab5f9df64a73d47b1bfd4e2b4785fac	4967	docs/src/bootc-package-managers.7.md
+100644	blob	0e5d6b577583040d4caf2b44d5339ee0fe46553a	5194	docs/src/bootc-packaging-and-integration.7.md
+100644	blob	880fcf8e2bd20629fe4cbd449be90bb09938d8c4	2579	docs/src/bootc-registries-and-offline.7.md
+100644	blob	8cc60c2345c99831b968c76a5f1adc875a9ecdda	6027	docs/src/bootc-relationships.7.md
+100644	blob	592a39952f3ee272a954a3e9984e0a772a1d703d	1533	docs/src/bootc-security.7.md
+100644	blob	52b1d089263bc8849ada56bdf9a597ede70e0419	8580	docs/src/bootc-sysroot.7.md
+100644	blob	bcd540178b4fd3a0686227590142e79a0aca9628	25208	docs/src/bootc-systemd-particles.7.md
+100644	blob	de6f8f18f14ed47235b601c53594fdd509adb45e	6310	docs/src/bootc-upgrades.7.md
+040000	tree	2b0c495b92ffc93996aba9a3aeaeae66dc61d1c9		docs/src/building
+100644	blob	8a226b76c0c4d2aeb8f388524db25b0de5adffc1	7131	docs/src/building/bootc-building-images.7.md
+100644	blob	eb44ae208f09ff90d68fe0b253249895b8ef0c67	4649	docs/src/building/bootc-container-runtime.7.md
+100644	blob	8d8f243518e94fc203e5885d723c19b5291c4c68	10909	docs/src/building/bootc-dns.7.md
+100644	blob	2d619fc491eca231818f743f371c907b77991f53	3733	docs/src/building/bootc-kernel-arguments.7.md
+100644	blob	b5635aae37d130667a545f06771a0482322d93bb	2555	docs/src/building/bootc-management-services.7.md
+100644	blob	202357974e191a61010326925501da880947c2a2	7508	docs/src/building/bootc-sealed-images.7.md
+100644	blob	1e0b330cfa0cd6698a8b93b7ce653514a39ffe32	4289	docs/src/building/bootc-secrets.7.md
+100644	blob	6dd68a731b6b7eb4a6c23cd9070b78d0a1f824fd	17310	docs/src/building/bootc-users-and-groups.7.md
+100644	blob	80bda0e8f6dbc4f1613e68f4c75b09d5d493f0d7	14385	docs/src/host-v1.schema.json
+040000	tree	21ed341c3e593906403c7820d78d65a3f6adebec		docs/src/man
+100644	blob	1736e673fcbc326c7deb8c877a081dbd26c3bec8	1543	docs/src/man/bootc-composefs-finalize-staged.8.md
+100644	blob	8748183a3c18dfc176dc8d69ebc30ec63c6f9e70	1478	docs/src/man/bootc-config-diff.8.md
+100644	blob	07bdfbdf8696cd73198d493df13f4b80fccdf12e	945	docs/src/man/bootc-config.5.md
+100644	blob	a9f20b482eddda840f1b7eb612dfa2fa5a6cc177	1845	docs/src/man/bootc-container-aboot.8.md
+100644	blob	3f5237a5bb3f9a48d7ce6b6b7ede02bcc33feb79	1534	docs/src/man/bootc-container-compute-composefs-digest.8.md
+100644	blob	19041486119ccb0ae3814aa45733e9b8ee1fc569	1650	docs/src/man/bootc-container-inspect.8.md
+100644	blob	d72ab58d3aa99ae95257a5a0bcb0aa8b34d32c1c	1206	docs/src/man/bootc-container-lint.8.md
+100644	blob	273b649d9abccf6099449c60b36e0b0e141f9735	1763	docs/src/man/bootc-container-split-kernel-and-rootfs.8.md
+100644	blob	b56ca2a75645ae4f91972c9c794db8a14f42e191	1834	docs/src/man/bootc-container-ukify.8.md
+100644	blob	f5372f4aaa2b4ffcedf419d2ed03d00f3b177c4b	1041	docs/src/man/bootc-container.8.md
+100644	blob	275002463d1116e33e21d6799cab27661a827e4c	2264	docs/src/man/bootc-destructive-cleanup.service.5.md
+100644	blob	48bd00d4605fe90bffd7340c123b72aa2c0efa22	743	docs/src/man/bootc-edit.8.md
+100644	blob	de5a1bb413106fd5dd19c747503ce875a9213373	738	docs/src/man/bootc-fetch-apply-updates.service.5.md
+100644	blob	7211c4aab75680440192a25ed5e3c0f2c1a54375	4410	docs/src/man/bootc-install-config.5.md
+100644	blob	2b66c4930cc2172f3514311f0345d6942de1ba93	833	docs/src/man/bootc-install-ensure-completion.8.md
+100644	blob	c15b4ec6604a009c436cf4c3d73cdd5025d5c7be	569	docs/src/man/bootc-install-finalize.8.md
+100644	blob	b562fe9d33fd6308f7fe798a03e162d460eec83e	3617	docs/src/man/bootc-install-mount.8.md
+100644	blob	67928c9f196df01c7eb0d306520382a582b5b79f	909	docs/src/man/bootc-install-print-configuration.8.md
+100644	blob	0d59dc4244b5e086f68ee7f39b082411c4114063	8433	docs/src/man/bootc-install-to-disk.8.md
+100644	blob	ff7059422187a1d985f05a4d82ab589beb11517a	8675	docs/src/man/bootc-install-to-existing-root.8.md
+100644	blob	e476808a17a7ff79d54cf2ecbfea7e56ca9786ce	5130	docs/src/man/bootc-install-to-filesystem.8.md
+100644	blob	9b747f2f96d2a7f65542fb3945b87e6abfb4bc23	2334	docs/src/man/bootc-install.8.md
+100644	blob	618ae17fb37e4683c6fda02fe6169f263a849d23	2819	docs/src/man/bootc-loader-entries-set-options-for-source.8.md
+100644	blob	623cc40b4fbab541445be585ed19cd8b49918153	794	docs/src/man/bootc-loader-entries.8.md
+100644	blob	239b535997c7a08a3b48609ef826890b125bced7	1853	docs/src/man/bootc-log-boot.service.5.md
+100644	blob	e5f22e173fa15af766b0fe960f76401895a8df7b	1863	docs/src/man/bootc-rollback.8.md
+100644	blob	220b66bef425b0eb1679a13711576abecdf35ea8	2834	docs/src/man/bootc-root-setup.service.5.md
+100644	blob	908373c7312b4e9a6d0f62b74b976113fc09ae32	5103	docs/src/man/bootc-setup-root-conf.5.md
+100644	blob	8404b46f18171b40a58a3e6fb2123a292a5bb983	473	docs/src/man/bootc-status-updated.path.5.md
+100644	blob	b9bc71833392be5dcce4cd5fef141e74ea312189	494	docs/src/man/bootc-status-updated.target.5.md
+100644	blob	71be313b75a648d248a6c6ba37c8132132aeb43e	2171	docs/src/man/bootc-status.8.md
+100644	blob	7dd7d4e766a0698a0c1d7f98bc250d8a1d4bc889	5053	docs/src/man/bootc-switch.8.md
+100644	blob	05f6e1ef40774b3d0734c7e7242d7c00cba73bf7	765	docs/src/man/bootc-sysusers-shadow-sync.service.5.md
+100644	blob	a4ca4ed14321be39571a7f57fc9395a97c7325fe	1652	docs/src/man/bootc-uki-addon-add.8.md
+100644	blob	9939325db870dd4c4ee1b227998b680863eed08d	1305	docs/src/man/bootc-uki-addon-list-referenced.8.md
+100644	blob	8c642c5cf27010c1e4c7ac5fec795e5c20a90f11	1070	docs/src/man/bootc-uki-addon-list.8.md
+100644	blob	3c6e6843e546b527deda6cbe2e94e6e77cc66e5a	2429	docs/src/man/bootc-uki-addon-remove.8.md
+100644	blob	f6ca4b1eeea340dd5b8210f333e060e7cb18ad39	1831	docs/src/man/bootc-uki-addon.8.md
+100644	blob	99a7f6a75addeb6f87a3b20272817f654597a544	3182	docs/src/man/bootc-upgrade.8.md
+100644	blob	ac48fe3911e5b0935bfd7c49d787f918f1d038fb	2059	docs/src/man/bootc-usr-overlay.8.md
+100644	blob	87affcaa070d4696e4ea5da0090184017ca4d66b	1776	docs/src/man/bootc.8.md
+100644	blob	434e5c6d530dfc5cb1040e30e1f510fd76128c42	1515	docs/src/man/system-reinstall-bootc.8.md
+100644	blob	dc5fef217886b0e7e4de82f85e490ef12c35fda1	7243	docs/src/progress-v0.schema.json
+100644	blob	99cb2a1922df54904955684eb6f7df395a333381	19	docs/src/related.md
+040000	tree	0efd5fe2416b4f5d489bc10d1786b2ccd8e24efd		docs/theme
+100644	blob	a8f5ce19cea038322d3d9604220cc0927b4e095f	123595	docs/theme/favicon.png
+100644	blob	f99b93d893223fb8c2ae09d3de3e5607a81ad929	17284	docs/theme/favicon.svg
+040000	tree	f219004ab0cf0d60ef91bbe777b008923014d6d9		hack
+100644	blob	ecf2a84fe92f4b78837f66490bef407c7dc36edb	128	hack/Containerfile.drop-lbis
+100644	blob	66fb37bc4df3414aa46d6559e91b2969d6d05115	2094	hack/Containerfile.packit
+100755	blob	43e2c16f43d8e4d66e47d1806148b8cad0b241a0	624	hack/compute-composefs-digest
+100755	blob	5267f8b501a76310ade725d3ab2641ed64db9d61	1405	hack/downgrade-kernel.sh
+100755	blob	0bb97abff084ef51d1da395aeca691ee5b30cf6b	877	hack/generate-secureboot-keys
+040000	tree	50ca9a1c1806653e50fffa0954a49a635163f7eb		hack/install-test-configs
+100644	blob	9eedae0cbf14b948888dd0c2593958e818794677	67	hack/install-test-configs/50-test-kargs.toml
+040000	tree	a1b63dda26cd3d5a6b6cfbddc7724f101df66d21		hack/lbi
+100644	blob	5c818c0fb8dfbda5f4fdff30396d69d5f84de0c1	44	hack/lbi/curl-base.image
+100644	blob	b3788916c8475490112a9eb0d8d66d60ec96f09e	112	hack/lbi/curl.container
+100644	blob	6b04d82dc75933551c2c1051433153452c09c3c5	270	hack/lbi/jboss-webserver-5.image
+100644	blob	87f22f93642be64d5e2dab8ca8c870de367e6b2a	292	hack/lbi/podman.image
+040000	tree	99b8d61f8c77f4a0b06dc8ac38942226040e3564		hack/lldb
+100644	blob	8d541510353289e70a6223c46bbb7ac016c46237	703	hack/lldb/Containerfile
+100644	blob	6bd95e83394c72f5225bde77a6d676ae5b4d7a89	3843	hack/lldb/dap-example-vim.lua
+100755	blob	1cffeb0bff4f8c90f48be99b2e577eaabfb504a1	871	hack/lldb/deploy.sh
+040000	tree	8010329b7cf7679c31ca23bd5ce6e9c2cbc104b7		hack/lldb/etc
+040000	tree	fad7454ae8f754dbfcd6653300cbf4571f07be95		hack/lldb/etc/sudoers.d
+100644	blob	bc5308c61bae47890e89c718727eb3f66e1677e7	91	hack/lldb/etc/sudoers.d/wheel-nopasswd
+100644	blob	5baef18b53ff8c11c06bb28b0f599febd3598b3f	74	hack/lldb/etc/sysctl.conf
+040000	tree	1c04ed57b041e3038f87ed2c7c39866294c0d8d3		hack/lldb/etc/systemd
+040000	tree	5ebb49809e6313fe812932992561dad3e037f111		hack/lldb/etc/systemd/system
+100644	blob	fe10a90d8aca5b43bc054693d4998ffd33b6bb98	277	hack/lldb/etc/systemd/system/lldb-server.service
+100644	blob	a0f3808620dc41d78ca663e0bdcf05d7bac6a733	1130	hack/os-image-map.json
+100644	blob	cbec4a75bffd698a4f373e81b0c2284de4a532a1	314	hack/packages.txt
+100644	blob	431b83c79ba7550c8374b1751288663df29df44c	426	hack/packit-reboot.yml
+100755	blob	65745484ae24d3186cf8526699c700e14e158e04	4834	hack/provision-configure.sh
+100755	blob	90e3c4b07551552225c6e5d3a5f9732be5da73ab	446	hack/provision-derived.sh
+100755	blob	5ecd78af7227554e10f7a8c10d26baf68a132873	3449	hack/provision-fetch.sh
+100755	blob	a12a1a674e79906c54eb92407db7fb5c5b86b014	3302	hack/provision-packit.sh
+100755	blob	54effbd745b33be16c37bfb29400a90c3e4fa794	837	hack/system-reinstall-bootc.exp
+040000	tree	063a525d608b94e292894514038ebccf571db84c		hack/test-kargs
+100644	blob	a03b697799024a98b6181a8808aca10358d4ffef	48	hack/test-kargs/10-test.toml
+100644	blob	ccf4f13ce9b0c402beb407faad78d7b156c8f71e	29	hack/test-kargs/20-test2.toml
+040000	tree	2a32bf5f05fac3357554f927415de29c2e3e3146		meetings
+100644	blob	1541e5e24b8c6e07a1354c337e932f5330ec1902	1974	meetings/README.md
+100644	blob	7190a60b6422152e768da3a34747a17d956739be	69	renovate.json
+040000	tree	41e6ff542d5c317c1826b729943f9489158e86ef		systemd
+100644	blob	bc23864f1e7d72948af80478af03a95a8b447cdc	266	systemd/bootc-aboot-reconcile.service
+100644	blob	ad66f933191d15bad2d35182b6c48143b94fb6cb	268	systemd/bootc-destructive-cleanup.service
+100644	blob	ce627a5908aab5b48c59b3f9efce170ac24af5e3	178	systemd/bootc-fetch-apply-updates.service
+100644	blob	4ebb66362f1e2632bd824ff063b61fd294846570	411	systemd/bootc-fetch-apply-updates.timer
+100644	blob	86cf225ada103183b8b26ffdfd01482869fbff3f	1013	systemd/bootc-finalize-staged-hold.service
+100644	blob	57366a63f153151745dec684e8506c286a91ac47	1988	systemd/bootc-finalize-staged.service
+100644	blob	7172d6cd152abf4a440b1327ea7763aa6d16c47b	688	systemd/bootc-log-boot.service
+100644	blob	4dd8550e1fc3755b55d520209c5273601850ab21	304	systemd/bootc-publish-rhsm-facts.service
+100644	blob	2e7678ccd41852202737dea8b1f40632bb77f613	176	systemd/bootc-status-updated-onboot.target
+100644	blob	d9d071915177b64e0c47537a02e1f6f88504a2ed	221	systemd/bootc-status-updated.path
+100644	blob	afeb556863ac1cc637747273e4b22e1805dc5c89	161	systemd/bootc-status-updated.target
+100644	blob	6c8453187bce131401e48be5f3ec71288d9e0ed3	391	systemd/bootc-sysusers-shadow-sync.service
+040000	tree	61277dd84fa657f6184ee8bf05684854949b6ee1		tests
+040000	tree	bf379af3ab8c633bbbe15fd8c7b75106bffd0a4d		tests/container
+040000	tree	e2d2a53acda6a0131fbeab12bfb01a59b10b2998		tests/container/reboot
+100644	blob	392a1f8da13ffa3a4039a0f174aa135c1b79f490	268	tests/container/reboot/bootc-finish-test-reboot.service
+100644	blob	53c887d4a5743863b9804991bd5d0124903b4b88	245	tests/container/reboot/bootc-test-reboot.service
+100755	blob	41c52460137d4d292e07bf9c98a300478bb95654	727	tests/container/reboot/run
+100755	blob	3e5e9266ad156d977c5045acf9f84fe795a70860	242	tests/container/run
+040000	tree	ceea910a8f6e8a28142dcc7eb4b63d7d2f5df277		tests/container/status-outside-container
+100755	blob	06e98fe9b9d57b05e090fc3a2f1294a16814f108	1063	tests/container/status-outside-container/run
+040000	tree	08cbcb726b5feb15bc30ba73fa3aa7a7a4b33426		tmt
+100644	blob	6744b1726940705f4a8190ce249e198da1d27ada	220	tmt/README.md
+100644	blob	eaef1df30f63ecba1abee079191ad977ed7b23d3	1407	tmt/bug-soft-reboot.md
+040000	tree	29fcd47ef56ffb27a7e1f8020d57926e7808f88e		tmt/plans
+100644	blob	e38e73c65e15c79230318e5dc33ec31e7cb69ca8	15566	tmt/plans/integration.fmf
+100644	blob	6ec65086093c653845afde37ec97a9eb9847c423	745	tmt/plans/tests-install.fmf
+040000	tree	26aa97df3fe82ecc1721808a7af902f723aa62fc		tmt/tests
+100644	blob	9601583bd87b97115f8607fca44b8e5d6f29e8e7	2033	tmt/tests/Dockerfile.ukiboot
+100644	blob	e7898478f36141d95e3941aa1e5fef3ee1a2fea7	22	tmt/tests/Dockerfile.ukiboot.dockerignore
+100644	blob	2af2c2da0d901e326ff9b459ab72c4333864de6c	3544	tmt/tests/Dockerfile.upgrade
+100644	blob	53bee87d95906b1e978309cf9c3f342f6ae90952	2034	tmt/tests/Dockerfile.upgrade-source
+040000	tree	362dd4eefe726864e81cdab7ec812e3b3b924447		tmt/tests/booted
+100644	blob	bee8a64b79a99590d5303307144172cfe824fbf7	12	tmt/tests/booted/.gitignore
+100644	blob	bc545135206fb87717cdfad46af7b50d31b0e560	4587	tmt/tests/booted/README.md
+100644	blob	c38db873a76d119c3273c29ebfb4646047424a4e	1849	tmt/tests/booted/aboot_testlib.py
+100644	blob	2560d9b13b666c4fc6e8e0f18cbee4190ccf02d3	2941	tmt/tests/booted/bootc_testlib.nu
+040000	tree	f6fb680f72f068423eab81bd2112571e3193d677		tmt/tests/booted/readonly
+100644	blob	7a6a66b843b42b29ac79e58b783bd2fb451557fb	662	tmt/tests/booted/readonly/000-test-selinux-enforcing.nu
+100644	blob	f239a54859b8504d7dd761a269332c389e50f82b	1822	tmt/tests/booted/readonly/001-test-status.nu
+100644	blob	3957533e19ec5880cd99ed686bf4313917357af4	224	tmt/tests/booted/readonly/002-test-cli.nu
+100644	blob	30ca279f399c544bb899e08e4824d9b83d619123	279	tmt/tests/booted/readonly/003-test-nonroot-cli.nu
+100644	blob	4786754695954626e81b614122963c80bcdec27a	2592	tmt/tests/booted/readonly/010-test-bootc-container-store.nu
+100644	blob	5cf48b8b8f68f380eaa04e1a6c6309887d476a26	199	tmt/tests/booted/readonly/011-hostname.nu
+100644	blob	817bc60039fdbd0f24ba0f236b193dc039ddee55	841	tmt/tests/booted/readonly/011-test-ostree-ext-cli.nu
+100644	blob	fa61a46be0e070ac347fa97e7803ef9907a23191	1060	tmt/tests/booted/readonly/011-test-resolvconf.nu
+100644	blob	4271a9653f18eeb9e9a3ca67dda712d8cf60063b	733	tmt/tests/booted/readonly/012-test-unit-status.nu
+100644	blob	5251be3e755ceace1eead3b3214e42aa2da9d453	4087	tmt/tests/booted/readonly/013-test-aleph.nu
+100644	blob	50a905ab5f010d915bc180b9d068c3380dfbd416	2948	tmt/tests/booted/readonly/014-test-no-failed-units.nu
+100644	blob	8700a5f661455279ccf852d5d9ee7de9b2206355	400	tmt/tests/booted/readonly/015-test-fsck.nu
+100644	blob	e6876f288f74a667c7172671b02ef54b1251d165	714	tmt/tests/booted/readonly/016-test-blockdev-no-udev.nu
+100644	blob	56aaea7ea9a090805cace62e0cac27b7fab1f901	778	tmt/tests/booted/readonly/017-test-bound-storage.nu
+100644	blob	ce8456cd83ba56a8a1990914832ef72b1a55b632	503	tmt/tests/booted/readonly/020-test-relabel.nu
+100644	blob	4bdc80cc943537021058d68c28fb563c89cda6ed	286	tmt/tests/booted/readonly/021-test-rhsm-facts.nu
+100644	blob	8592ce36a6975ad30178a9aa6d649e8ab50ad522	3418	tmt/tests/booted/readonly/030-test-composefs.nu
+100644	blob	012ff0c1f615ac9114c9fb763c7a91cfcf745b78	1667	tmt/tests/booted/readonly/030-test-locking-read.nu
+100644	blob	31b3fd412090d46da67316eb5c65d508ded9a0c4	1629	tmt/tests/booted/readonly/031-test-upgrade-check.nu
+100644	blob	29ee0e3f1ca1230fb30403b81351cf7281f6f18a	3710	tmt/tests/booted/readonly/040-test-baseconfigs.nu
+100644	blob	a5af0f763dfcaae7b565d410315bf2a30d87358e	2772	tmt/tests/booted/readonly/046-test-erofs-version.nu
+100644	blob	06bb46fb6ee19dcbcf0d13be33c3f26cfb45fbb5	599	tmt/tests/booted/readonly/051-test-initramfs.nu
+100644	blob	12d4878dbbb2a994aae3e3c844162ba4e8018cfd	1705	tmt/tests/booted/readonly/052-test-bli-detection.nu
+100644	blob	36173ff2323771ca9096e0877ef6fe78af38c037	1068	tmt/tests/booted/readonly/053-test-efi-uki-key.nu
+100644	blob	593c5303d7593aaf6b2bbf889e2302e715ee4e5d	731	tmt/tests/booted/readonly/054-test-boot-automount.nu
+100644	blob	73b26ee61648a009cec4b1672d361ac28477d26d	1507	tmt/tests/booted/readonly/055-test-root-dirmeta.nu
+100644	blob	14e020a3ff25a70a99404511bc24da076453d94f	2101	tmt/tests/booted/readonly/056-test-boot-journal.nu
+120000	blob	56a69a5db34fa706182adc381c0b24c6be571c34	9	tmt/tests/booted/readonly/tap.nu
+100644	blob	e51f8f86330484ffc4d93f624e54374905e88e53	5346	tmt/tests/booted/tap.nu
+100644	blob	d7662bddfcd217e43462f283c1f422d8a9b2033d	678	tmt/tests/booted/test-01-readonly.nu
+100644	blob	34d088ec3d078ea6e716bc32e887f8887a933408	5148	tmt/tests/booted/test-44-shadow-fixup.nu
+100644	blob	0f209313c2e3ca70689f368e22486a567a2c3e14	8400	tmt/tests/booted/test-49-composefs-1-16-bridge.nu
+100644	blob	cfccd91f962b8bf3844287ff0243c6338a08bf8f	1964	tmt/tests/booted/test-aboot-install.py
+100644	blob	4dbe76648151bfdf341140d4ea82ad2239ca0e8f	6205	tmt/tests/booted/test-aboot-update-rollback.py
+100644	blob	765698204f3338d831e7716a01e4909eb7986cc8	4766	tmt/tests/booted/test-bib-build.nu
+100644	blob	01d4d8424b5be4205a1243bf2eac566b6bcf162e	3774	tmt/tests/booted/test-composefs-corrupted-state-resilience.nu
+100644	blob	150b8212b4396387cc5aa45b1ca63c0c34c817c0	8500	tmt/tests/booted/test-composefs-gc-uki.nu
+100644	blob	659597c200fef2ee97f589f39d8698bf56959f6c	5843	tmt/tests/booted/test-composefs-gc.nu
+100644	blob	7bbe26f337c4e9960728509dda6acd78fb9046fb	11491	tmt/tests/booted/test-composefs-separate-boot.nu
+100644	blob	a87db250f5c769217b8bcfedbb9818e06d8b9ffb	11663	tmt/tests/booted/test-composefs-uki-addons.nu
+100644	blob	9d95e931c2d4fac90617ff8ee9a6c833c074d791	1869	tmt/tests/booted/test-composefs-uki-dumpfile.nu
+100644	blob	46c36b37328b688d49f99a9a79a424df263e00fb	11174	tmt/tests/booted/test-composefs-xbootldr.nu
+100644	blob	80f34be30d7ba96e49fdad23f10fdef38e3b5588	2509	tmt/tests/booted/test-custom-selinux-policy.nu
+100644	blob	ca7aa2be2c4f7ab0cb922645a571d5e3b7da265d	5979	tmt/tests/booted/test-download-only-switch.nu
+100644	blob	59dcdc3f5b7ea0581a367a6f0ec443eafd0be389	5718	tmt/tests/booted/test-download-only-upgrade.nu
+100644	blob	611ecbcaf777e06fe476ae5a26515c848591c404	3088	tmt/tests/booted/test-encrypted-swap-ordering.nu
+100644	blob	6209e34bb2cfd7d403800287e563cd8e843571b8	4423	tmt/tests/booted/test-etc-merge-conflict.nu
+100644	blob	234d55ea7e3f33709f8a790c8de0ae735b65471b	2916	tmt/tests/booted/test-factory-reset.nu
+100644	blob	237cb3c3f18ed33cebc0b70765ee809f6ebafb0f	8172	tmt/tests/booted/test-image-pushpull-upgrade.nu
+100644	blob	94bb59f91c1819581a9ce51949cbc1fbcd027fbb	5688	tmt/tests/booted/test-image-upgrade-reboot.nu
+100644	blob	ab36260e66831c7768e2cc8dced2907370997e86	685	tmt/tests/booted/test-install-bootloader-none.nu
+100644	blob	cace92bb687126c52f639aec42a8c09dd49148b6	4393	tmt/tests/booted/test-install-composefs-native.nu
+100644	blob	9829c7fe29c9dbc59fab0e5bc331129672c1d308	1512	tmt/tests/booted/test-install-karg-delete.nu
+100644	blob	01b4b70f0dc233c07e8eacb0a715914f50b36357	921	tmt/tests/booted/test-install-no-boot-dir.nu
+100644	blob	af1565bea8008b97097898216a0db3a8c04e3626	13255	tmt/tests/booted/test-install-outside-container.nu
+100644	blob	87b7f358fe7beb0289267142bc63ca9dc0cd5be1	10934	tmt/tests/booted/test-install-repart.nu
+100644	blob	69e6eb9dc13f94a438b0b41a84c0ad4b9b802665	1322	tmt/tests/booted/test-install-shared-propagation.nu
+100644	blob	347d1d3b1dc7352014f63a9e7d26164c76f9a8dc	7125	tmt/tests/booted/test-install-to-filesystem-var-mount.sh
+100644	blob	e00ecb01acef73857ac13afeb7f985e51391eaca	1043	tmt/tests/booted/test-install-unified-flag.nu
+100644	blob	423f80a97cf44e91d65c55aebb33997460037516	11897	tmt/tests/booted/test-loader-entries-source.nu
+100644	blob	78af9abf750fdc0a23387a96a23572fa4c6a7be8	2760	tmt/tests/booted/test-logically-bound-install.nu
+100644	blob	11bfc8aaeca05e99a043dd8480200d79beda0027	7086	tmt/tests/booted/test-logically-bound-switch.nu
+100644	blob	91c2ba034537b772d8ff837b89433f84a3d8af7c	15894	tmt/tests/booted/test-multi-device-esp.nu
+100644	blob	86ae8537804531fe486eeac2e8ea221baca0a728	6277	tmt/tests/booted/test-rollback.nu
+100644	blob	2fc2b18c6c7d934ed4fa46ceb6982233ec6f5467	2018	tmt/tests/booted/test-selinux-install-t-error.nu
+100644	blob	1ebb11f17741dedb7cd46d9b823bb26a32aa3ca3	5829	tmt/tests/booted/test-soft-reboot-selinux-policy.nu
+100644	blob	9be3fbcd5accdea48a3d2ad55cfafdeff1fa2e75	2970	tmt/tests/booted/test-soft-reboot.nu
+100644	blob	680fbd19c067ff9f9ff105c7023b29bcb4767d56	3770	tmt/tests/booted/test-switch-from-delta.nu
+100644	blob	6740bd23818a474811e71485b92fd713e7ce725c	648	tmt/tests/booted/test-switch-mutate-in-place.nu
+100644	blob	012f247a7a4b6b48e112091d39167eb1362768c8	1095	tmt/tests/booted/test-switch-same-digest.nu
+100644	blob	e4420a7b5cd25fcfb4350976f9512795cbaf4b1b	7521	tmt/tests/booted/test-switch-target-imgref.nu
+100644	blob	0741aeb65b38d47800a90083c12369d9de7f99d5	4546	tmt/tests/booted/test-switch-to-unified.nu
+100644	blob	bde2813c2916944a874bd077f0adec8a819e1fc6	4642	tmt/tests/booted/test-upgrade-check-status.nu
+100644	blob	0a084529d8f91c7a60b6766aadee50bd9c33b01c	3546	tmt/tests/booted/test-upgrade-preflight-disk-check.nu
+100644	blob	2125762c83d6e8f1243091bfa4937d293097d47c	3624	tmt/tests/booted/test-upgrade-tag.nu
+100644	blob	3eedd9d4b5498c630c048920fc412595f98f19c8	7623	tmt/tests/booted/test-user-agent.py
+100644	blob	ed406e3c3a2f5bcbbd973e35876952699adeb554	1877	tmt/tests/booted/test-usroverlay.nu
+040000	tree	c64523a26aeb36a1de59565ff67f72d8114f2698		tmt/tests/install
+040000	tree	f82d79ac27515cd180250435c249830ef96c2727		tmt/tests/install/test-on-ostree
+100644	blob	cf0f9fbed60c024d36bef4f68ad175a9b0d511e6	1664	tmt/tests/install/test-on-ostree/test-install-on-ostree.sh
+040000	tree	64421355e984eae5230e446d62a19ec3bf4cbff5		tmt/tests/lbi
+040000	tree	a5fc05cfadb02485162d31bcca05291c6d59f3f6		tmt/tests/lbi/usr
+040000	tree	5fbae0f25323acebb8dc21b5a1f1fa6f5af04542		tmt/tests/lbi/usr/share
+040000	tree	1a422c4796bd821150df6ca377db7db81ac4a90e		tmt/tests/lbi/usr/share/containers
+040000	tree	a1b63dda26cd3d5a6b6cfbddc7724f101df66d21		tmt/tests/lbi/usr/share/containers/systemd
+100644	blob	5c818c0fb8dfbda5f4fdff30396d69d5f84de0c1	44	tmt/tests/lbi/usr/share/containers/systemd/curl-base.image
+100644	blob	b3788916c8475490112a9eb0d8d66d60ec96f09e	112	tmt/tests/lbi/usr/share/containers/systemd/curl.container
+100644	blob	6b04d82dc75933551c2c1051433153452c09c3c5	270	tmt/tests/lbi/usr/share/containers/systemd/jboss-webserver-5.image
+100644	blob	87f22f93642be64d5e2dab8ca8c870de367e6b2a	292	tmt/tests/lbi/usr/share/containers/systemd/podman.image
+100644	blob	ff9faa85bc3b86f96c9f3491ea680fcad380e9b3	126	tmt/tests/test-30-install-unified-flag.fmf
+100644	blob	c3a480927030b504cd78c0acfdd99c007c888e39	131	tmt/tests/test-31-switch-to-unified.fmf
+100644	blob	415a2a5374e5dafe1f3f6a6a6b1f3fe485da83d3	164	tmt/tests/test-32-multi-device-esp.fmf
+100644	blob	79394426e71b1e804a79046c7ba910f55d7fa514	263	tmt/tests/test-install.fmf
+100644	blob	fd9cd48f81a81484feb60c518f5f64dc29ed7506	9909	tmt/tests/tests.fmf
+040000	tree	804ad056fff7d92d749f418a02c7f59be03f5ee2		tmt/tests/ukiboot
+100644	blob	6188e4ca1a2885e6c2c3f3d64b223e0dcaff1279	18	tmt/tests/ukiboot/aboot.cfg
+100644	blob	babd0be25653d6a1faed229d053b307d3ba6da64	32	tmt/tests/ukiboot/kargs.toml

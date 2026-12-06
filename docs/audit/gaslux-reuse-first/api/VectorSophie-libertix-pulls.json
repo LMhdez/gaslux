@@ -1,0 +1,263 @@
+[
+  {
+    "number": 9,
+    "state": "open",
+    "draft": false,
+    "merged_at": null,
+    "merge_commit_sha": "6d7f97d69f71016100d6866284a69904df22f0d8",
+    "head": {
+      "ref": "feature/distribution-cards",
+      "sha": "9a3aca145dd19f665d3079bb3da35a1c0d93dd44",
+      "repo": {
+        "full_name": "VectorSophie/libertix",
+        "private": false,
+        "default_branch": "main",
+        "fork": true,
+        "forks_count": 0
+      }
+    },
+    "base": {
+      "ref": "base/upstream-dev-91bd684",
+      "sha": "91bd68483ed89a783cb18c7b7900eaa5834e1175",
+      "repo": {
+        "full_name": "VectorSophie/libertix",
+        "private": false,
+        "default_branch": "main",
+        "fork": true,
+        "forks_count": 0
+      }
+    }
+  },
+  {
+    "number": 8,
+    "state": "open",
+    "draft": false,
+    "merged_at": null,
+    "merge_commit_sha": "745a707efbc8b96d11783e7cbd44dd3bca87c5c1",
+    "head": {
+      "ref": "feature/allocation-screen",
+      "sha": "7578ea2cd4e938717b79493409682728f31a5c6c",
+      "repo": {
+        "full_name": "VectorSophie/libertix",
+        "private": false,
+        "default_branch": "main",
+        "fork": true,
+        "forks_count": 0
+      }
+    },
+    "base": {
+      "ref": "base/upstream-dev-91bd684",
+      "sha": "91bd68483ed89a783cb18c7b7900eaa5834e1175",
+      "repo": {
+        "full_name": "VectorSophie/libertix",
+        "private": false,
+        "default_branch": "main",
+        "fork": true,
+        "forks_count": 0
+      }
+    }
+  },
+  {
+    "number": 7,
+    "state": "open",
+    "draft": false,
+    "merged_at": null,
+    "merge_commit_sha": "0ed88e37cf612b15668871696d3361a6bae5ba52",
+    "head": {
+      "ref": "fix/grub-menu-icons",
+      "sha": "42d6dd8c9e618ebc0b3fd452cfa17fde9060029e",
+      "repo": {
+        "full_name": "VectorSophie/libertix",
+        "private": false,
+        "default_branch": "main",
+        "fork": true,
+        "forks_count": 0
+      }
+    },
+    "base": {
+      "ref": "base/upstream-dev-91bd684",
+      "sha": "91bd68483ed89a783cb18c7b7900eaa5834e1175",
+      "repo": {
+        "full_name": "VectorSophie/libertix",
+        "private": false,
+        "default_branch": "main",
+        "fork": true,
+        "forks_count": 0
+      }
+    }
+  },
+  {
+    "number": 6,
+    "state": "open",
+    "draft": false,
+    "merged_at": null,
+    "merge_commit_sha": "c974e78b677fdb839734c8543f195db2eabf27db",
+    "head": {
+      "ref": "feature/reuse-downloaded-iso",
+      "sha": "13ed7c9a1dfc95bb4ac7ec402f5f6aa39bf6d861",
+      "repo": {
+        "full_name": "VectorSophie/libertix",
+        "private": false,
+        "default_branch": "main",
+        "fork": true,
+        "forks_count": 0
+      }
+    },
+    "base": {
+      "ref": "dev",
+      "sha": "38d94fa1d20c02e1eeadf2b525e4f42d885006bd",
+      "repo": {
+        "full_name": "VectorSophie/libertix",
+        "private": false,
+        "default_branch": "main",
+        "fork": true,
+        "forks_count": 0
+      }
+    }
+  },
+  {
+    "number": 5,
+    "state": "open",
+    "draft": false,
+    "merged_at": null,
+    "merge_commit_sha": "13f75dba651ef55f81d85a49f389534926a1149a",
+    "head": {
+      "ref": "feature/campaign-worker-dispatch",
+      "sha": "2cc825a75a579cbcab0bc4f141b271542be20366",
+      "repo": {
+        "full_name": "VectorSophie/libertix",
+        "private": false,
+        "default_branch": "main",
+        "fork": true,
+        "forks_count": 0
+      }
+    },
+    "base": {
+      "ref": "dev",
+      "sha": "38d94fa1d20c02e1eeadf2b525e4f42d885006bd",
+      "repo": {
+        "full_name": "VectorSophie/libertix",
+        "private": false,
+        "default_branch": "main",
+        "fork": true,
+        "forks_count": 0
+      }
+    }
+  },
+  {
+    "number": 4,
+    "state": "open",
+    "draft": false,
+    "merged_at": null,
+    "merge_commit_sha": "2f22540c4ae6cf30b0f4abec1cd68a24367a4c7f",
+    "head": {
+      "ref": "fix/rollback-disk-settle",
+      "sha": "4deb31ade93e41c52a09dacf804bf8ce1ba93679",
+      "repo": {
+        "full_name": "VectorSophie/libertix",
+        "private": false,
+        "default_branch": "main",
+        "fork": true,
+        "forks_count": 0
+      }
+    },
+    "base": {
+      "ref": "main",
+      "sha": "a98007dd06bc1157e584820aea61197cc025f963",
+      "repo": {
+        "full_name": "VectorSophie/libertix",
+        "private": false,
+        "default_branch": "main",
+        "fork": true,
+        "forks_count": 0
+      }
+    }
+  },
+  {
+    "number": 3,
+    "state": "open",
+    "draft": false,
+    "merged_at": null,
+    "merge_commit_sha": "c2ab98eecf02547b9d8f9cde17105eb819488c62",
+    "head": {
+      "ref": "feature/korean-locale",
+      "sha": "61335336d3e3668c15a0c88e3e53b101914aa9dc",
+      "repo": {
+        "full_name": "VectorSophie/libertix",
+        "private": false,
+        "default_branch": "main",
+        "fork": true,
+        "forks_count": 0
+      }
+    },
+    "base": {
+      "ref": "main",
+      "sha": "a98007dd06bc1157e584820aea61197cc025f963",
+      "repo": {
+        "full_name": "VectorSophie/libertix",
+        "private": false,
+        "default_branch": "main",
+        "fork": true,
+        "forks_count": 0
+      }
+    }
+  },
+  {
+    "number": 2,
+    "state": "open",
+    "draft": false,
+    "merged_at": null,
+    "merge_commit_sha": "42eddb40c4ed1e677ea598e55849988d06c7f8fc",
+    "head": {
+      "ref": "chore/code-cleanup",
+      "sha": "4290e0f97620fd4881175f2ba9a6d83d69ef0408",
+      "repo": {
+        "full_name": "VectorSophie/libertix",
+        "private": false,
+        "default_branch": "main",
+        "fork": true,
+        "forks_count": 0
+      }
+    },
+    "base": {
+      "ref": "main",
+      "sha": "a98007dd06bc1157e584820aea61197cc025f963",
+      "repo": {
+        "full_name": "VectorSophie/libertix",
+        "private": false,
+        "default_branch": "main",
+        "fork": true,
+        "forks_count": 0
+      }
+    }
+  },
+  {
+    "number": 1,
+    "state": "closed",
+    "draft": false,
+    "merged_at": "2026-08-19T15:30:19Z",
+    "merge_commit_sha": "a98007dd06bc1157e584820aea61197cc025f963",
+    "head": {
+      "ref": "chore/contributor-hygiene",
+      "sha": "5642b92ec47d09d28292a00bc3fa64214db040b1",
+      "repo": {
+        "full_name": "VectorSophie/libertix",
+        "private": false,
+        "default_branch": "main",
+        "fork": true,
+        "forks_count": 0
+      }
+    },
+    "base": {
+      "ref": "main",
+      "sha": "e8962e1010a54740ff67c25c4f885f1fcf7bc224",
+      "repo": {
+        "full_name": "VectorSophie/libertix",
+        "private": false,
+        "default_branch": "main",
+        "fork": true,
+        "forks_count": 0
+      }
+    }
+  }
+]

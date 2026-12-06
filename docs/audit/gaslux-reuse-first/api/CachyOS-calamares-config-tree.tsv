@@ -1,0 +1,100 @@
+mode	type	sha	size	path
+100644	blob	f288702d2fa16d3cdf0035b15a9fcbc552cd88e7	35149	LICENSE
+040000	tree	7108870ff03896ccf9327a3d72e9c41c34bc5840		etc
+040000	tree	fe63379f304c049402339de7bc788b99dbab8ba7		etc/calamares
+040000	tree	c76a330cc092053eb49dbe8fb0e99c557c16f8f2		etc/calamares/branding
+040000	tree	210b255e02e3d71f21c8f586e62b32e29d5b8a41		etc/calamares/branding/cachyos
+100644	blob	bf6ebbe9599e4e3ba8671087470789eb7fd1bded	9194	etc/calamares/branding/cachyos/branding.desc
+100644	blob	9f05454317cd97e77548dc8c8e6cce6e09be2a9b	3620	etc/calamares/branding/cachyos/calamares-sidebar.qml
+100644	blob	dd54b222c38e24401cd5ee28ab2c84ebed793526	6431	etc/calamares/branding/cachyos/icon.png
+040000	tree	dce325cdd6e3bba5c1208b17380c599a2c696ed3		etc/calamares/branding/cachyos/lang
+100644	blob	3c4fe0933e44c769680eea2f13620e2ecadaa554	522	etc/calamares/branding/cachyos/lang/calamares-default_ar.ts
+100644	blob	b02dbd5b10eb51caeae48aa01a3e1ae33db4d954	520	etc/calamares/branding/cachyos/lang/calamares-default_en.ts
+100644	blob	7d1ef4e82b309ed71fa3a3f03cc4dc97a6350e5c	543	etc/calamares/branding/cachyos/lang/calamares-default_eo.ts
+100644	blob	ec5e0411a0f94ecb19c41925f7e4f6f0d80fc9aa	548	etc/calamares/branding/cachyos/lang/calamares-default_fr.ts
+100644	blob	19fd5836176782e2867c3726722e9f994c07ac14	543	etc/calamares/branding/cachyos/lang/calamares-default_nl.ts
+100644	blob	2e73ec1cde3d1a78b970d130193ac365aefc7f6f	2893	etc/calamares/branding/cachyos/logo.png
+100644	blob	a6af7d313c587ad68dab67f728e23f870e82b149	3660	etc/calamares/branding/cachyos/show.qml
+100644	blob	5552513f449b3e1946e8e376f94a56a71815e4ef	982948	etc/calamares/branding/cachyos/slide1.png
+100644	blob	fb593d39a8b8eeb5c829b6500e9089b40595be0b	1026503	etc/calamares/branding/cachyos/slide2.png
+100644	blob	8fa881f019ba99c1113f441a994f54f276a73fbe	1035172	etc/calamares/branding/cachyos/slide3.png
+100644	blob	fef533874a555196020d49077b392a84f5fbf57b	1039031	etc/calamares/branding/cachyos/slide4.png
+100644	blob	dcc73728da132a7b11e7fb703a7d703d0a1b9075	1037755	etc/calamares/branding/cachyos/slide5.png
+100644	blob	005861fbafd239fa1209872cc5d6bba18810d6f9	998789	etc/calamares/branding/cachyos/slide6.png
+100644	blob	c268c111da868001605c682eca8e8bace170daa6	2749	etc/calamares/branding/cachyos/stylesheet.qss
+100644	blob	68f310704b24a29aebcd3f19bd78e702e4a7263e	10213	etc/calamares/branding/cachyos/welcome.png
+040000	tree	35a60d5aeb7d0c9df0d56103c129df3b71ad7879		etc/calamares/images
+100644	blob	512b685a71cea3dd5ea5c53d37a25d5785579f6d	737278	etc/calamares/images/cutefish.png
+100644	blob	af71ccb292a2535daa6b0779c2f14c16c17efc85	264071	etc/calamares/images/gnome.png
+100644	blob	95807d90a0e74bbd8690353e7365e0cfc58bc437	507226	etc/calamares/images/i3.png
+100644	blob	e3f5bca114affc71fbbbcb3baaa7c7ee1a49a6b5	419648	etc/calamares/images/kde.png
+100644	blob	618b8650bf78cd6eb87f793a0cbe86ab58e59a51	376381	etc/calamares/images/lxqt.png
+100644	blob	4dcea30f57ffc5a5dfa4c40400b5082d576be6b6	1453631	etc/calamares/images/openbox.png
+100644	blob	f0d8b3b01075ca0462a15cbfd8714bb42ab6392a	9346	etc/calamares/images/sway.png
+100644	blob	97da0240ccd5d309562227963417a47c8cd08108	14170	etc/calamares/images/wayfire.png
+100644	blob	0f8555a5874e226cd3e0f78de6299f7491ef1efa	365188	etc/calamares/images/xfce.png
+040000	tree	8fd7eee5f7ef5ba6a29335b538fd95ed459da326		etc/calamares/modules
+100644	blob	cd8c14342d6c82b895bc3ad1dd503e1d55845cd7	832	etc/calamares/modules/bootloader.conf
+100644	blob	cd2f7094206511a4f317b4c39e74c7c26a7e3c87	362	etc/calamares/modules/displaymanager.conf
+100644	blob	a14acd76224fd4feec9b0668df439efd67f55320	291	etc/calamares/modules/finished.conf
+100644	blob	8cb2f9f164ea438e1610f9b883f49d0a99ef139b	1512	etc/calamares/modules/fsresizer.conf
+100644	blob	7e9062a6a3fb01f8e2fe2e3dbaa4dbc7c7368d3e	469	etc/calamares/modules/fstab.conf
+100644	blob	2b130a91f34ff2f2b043dcafc0e18054c4c3d346	896	etc/calamares/modules/grubcfg.conf
+100644	blob	37f4c06636e9a3277a240b89288217356dbda260	148	etc/calamares/modules/initcpio.conf
+100644	blob	6c9d263e8c198ce5ade6c2562ce6ee11b11ca4d2	545	etc/calamares/modules/machineid.conf
+100644	blob	d3b1bf0a95388018a4f239e976fcd1ed2efdfc5e	130	etc/calamares/modules/mhwdcfg.conf
+100644	blob	42bcc36f9aaea42d2eb499ff1d115091d7ca6263	1764	etc/calamares/modules/mount.conf
+100644	blob	a0441b04e2424c0e0f18e0a344188ea3b7573da5	746	etc/calamares/modules/netinstall.conf
+100644	blob	1f63fed7ee8bb17a81bc2c5b53d95ede6e9b991a	16770	etc/calamares/modules/netinstall.yaml
+100644	blob	3321cd912ae9caf2a86c2ab8e74fe320677a0098	21423	etc/calamares/modules/packagechooser.conf
+100644	blob	cca1944db92852aef0088b94853b445947d4ee25	195	etc/calamares/modules/packages_offline.conf
+100644	blob	c4122ce1642bad41d50d21b98cb256d34e20b260	279	etc/calamares/modules/packages_online.conf
+100644	blob	6e4812927e3952ed2a965bb28c5b3ffc8aef0487	1638	etc/calamares/modules/pacstrap.conf
+100644	blob	87470c905219f1e65dedde3f7a99cec353cebb4e	1066	etc/calamares/modules/partition.conf
+100644	blob	9b47a708e1f64e3d98bcb7bbc84e94540f948ad4	3061	etc/calamares/modules/preservefiles.conf
+100644	blob	14755f53c36a9c19e9ec80cab1c6ab88543d74d1	432	etc/calamares/modules/removeuser.conf
+100644	blob	251a119e80eabd92c89c4435f347550775048ed0	1330	etc/calamares/modules/services-systemd.conf
+100644	blob	a73cc1cc379766f5d3b554cbbc577b6b09c4e50a	1996	etc/calamares/modules/shellprocess-before-online.conf
+100644	blob	22ee202dc00f4bb02cf41e22913129bf1dd43a6b	2025	etc/calamares/modules/shellprocess-before.conf
+100644	blob	d8b2a75ba230bda7cee66d6f1fec9b68e011a07b	1885	etc/calamares/modules/shellprocess-drivers.conf
+100644	blob	23f1a1f93d02b3c32b79dbf96cb92386da004841	3806	etc/calamares/modules/shellprocess.conf
+100644	blob	bf2e1b2570b622225718e49779143066ffb09bd3	218	etc/calamares/modules/shellprocess_enable_sdboot.conf
+100644	blob	a30ade177f02130230dfd2304851559c835decb0	2051	etc/calamares/modules/shellprocess_initialize_pacman.conf
+100644	blob	4a212a9295348e4771a049a9b15130cbaeaeb6c7	1148	etc/calamares/modules/shellprocess_modify_mk_hook.conf
+100644	blob	bed8f0353e69796fcc65464643ca7455eb4a7145	333	etc/calamares/modules/shellprocess_reset_mk_hook.conf
+100644	blob	7f4f6450963d6d3708e90a22ff6512a46fdd22c7	3925	etc/calamares/modules/unpackfs.conf
+100644	blob	8977259b9b86a990a53d23794d9b4210ccf60a46	2270	etc/calamares/modules/users.conf
+100644	blob	b9dd78967feeeb197736572f94290d72869242cd	4063	etc/calamares/modules/welcome.conf
+100644	blob	8a6e3829c08f0276ef6ac3b7f4b86bf9a091e0c7	3433	etc/calamares/modules/welcome_online.conf
+100644	blob	82dcf21f83feb0e947ab356f5e9d8ee8849e091b	792	etc/calamares/modules/zfs.conf
+040000	tree	61c5539b2584e3dbf7777cabfc38349b01bc7eb5		etc/calamares/scripts
+100644	blob	aeb707b0f4fb78fac0ee324301eee32fac14a17e	276	etc/calamares/scripts/90-mkinitcpio-install.hook
+100755	blob	9248dd7b74776104d55edc2e526f7b3831f2e4f7	186	etc/calamares/scripts/create-pacman-keyring
+100755	blob	9be6a2d5c50f092ba00a7a508095c8c0605a2c08	1056	etc/calamares/scripts/mkinitcpio-install-calamares
+100755	blob	21081e67c94e9ae0193a293aee2b3d589e2429cc	8159	etc/calamares/scripts/pacstrap_calamares
+100755	blob	3a0339a1bd86655473d47a30a3c2e15f6e71d2dd	717	etc/calamares/scripts/try-v3
+100755	blob	c166aad6e01518a1fe1dfa73b492c39b0de1c3f0	2122	etc/calamares/scripts/update-mirrorlist
+100644	blob	f0ed659738c17108da0d4d636894f2231a7dc7aa	4430	etc/calamares/settings.conf
+100755	blob	f98666b9294f97c64b7a956d142ba44f8b020b77	858	git-v1.sh
+040000	tree	df286cb5eb3a004918813e98fe898dad1a25bac7		usr
+040000	tree	8fc3f9e5a31320085f04349f8c8b90882dd2e5fa		usr/lib
+040000	tree	42f40948fa7e9c190c3f70e71dadd2996f5c4198		usr/lib/calamares
+040000	tree	b4428489bfd15462d789f54c9b5cb6356699d2b3		usr/lib/calamares/modules
+040000	tree	add442155ade71103685def96f3a4089d80c8030		usr/lib/calamares/modules/mhwdcfg
+100644	blob	a12a1e20eec3637a3754f871136614ce983b4924	3086	usr/lib/calamares/modules/mhwdcfg/main.py
+100644	blob	1233ab9bb1f4f527faf34a6a21570cc13aa0902e	184	usr/lib/calamares/modules/mhwdcfg/mhwdcfg.conf
+100644	blob	1e719bb0bdcab6cc665ade18fa920937a552d9ec	153	usr/lib/calamares/modules/mhwdcfg/module.desc
+040000	tree	4dc53dc411ef105119b473a7e0e51a9687c1d145		usr/lib/calamares/modules/mount
+100644	blob	32da36dd03b85562d5dc93d80b7ec6b00990ca62	14934	usr/lib/calamares/modules/mount/main.py
+100644	blob	e4486cf12d1fbf68e42c20fbeec79e002a924ca5	149	usr/lib/calamares/modules/mount/module.desc
+100644	blob	84f891f3db4633dc2fc7a0e739e36494aea9d427	1768	usr/lib/calamares/modules/mount/mount.conf
+100644	blob	0392c1120d76449fc9b72bb3d028ff4ee0a0a059	1327	usr/lib/calamares/modules/mount/mount.schema.yaml
+040000	tree	b11ff867dbe8ee6a1fe7f860321caf4af12c241c		usr/lib/calamares/modules/packages
+100644	blob	d0e0cbe58b03dca4c23acf424950f32fb4565356	26430	usr/lib/calamares/modules/packages/main.py
+100644	blob	3e3053bfaba0e359ab1255c7a4c1c96376d434a9	152	usr/lib/calamares/modules/packages/module.desc
+100644	blob	6e62f4b5f6cc815035e63a549000a0e8de087f94	8749	usr/lib/calamares/modules/packages/packages.conf
+100644	blob	d12f0507e660d88cc7227fd069199dbb2268be61	1515	usr/lib/calamares/modules/packages/packages.schema.yaml
+040000	tree	aece7cda6ef3b29d4fcd34dcfa852f4d894c84d6		usr/lib/calamares/modules/pacstrap
+100755	blob	e08509b920a85df92f5928afd8f74561ed038824	4362	usr/lib/calamares/modules/pacstrap/main.py
+100644	blob	bfe390d444ca7da7e5941e8ecc04e0c451a9f96f	152	usr/lib/calamares/modules/pacstrap/module.desc
+100644	blob	efa9e06d4fbabefdc260b9e00266012df0fa4a93	211	usr/lib/calamares/modules/pacstrap/pacstrap.schema.yaml

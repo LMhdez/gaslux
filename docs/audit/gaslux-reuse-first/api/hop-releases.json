@@ -1,0 +1,82 @@
+[
+  {
+    "id": 461353578,
+    "tag_name": "v0.3.5",
+    "draft": false,
+    "prerelease": false,
+    "published_at": "2026-11-28T06:28:49Z",
+    "html_url": "https://github.com/Arjun-Ingole/hop/releases/tag/v0.3.5"
+  },
+  {
+    "id": 445844646,
+    "tag_name": "v0.3.4",
+    "draft": false,
+    "prerelease": false,
+    "published_at": "2026-11-15T05:56:32Z",
+    "html_url": "https://github.com/Arjun-Ingole/hop/releases/tag/v0.3.4"
+  },
+  {
+    "id": 438938513,
+    "tag_name": "v0.3.3",
+    "draft": false,
+    "prerelease": false,
+    "published_at": "2026-11-09T09:29:01Z",
+    "html_url": "https://github.com/Arjun-Ingole/hop/releases/tag/v0.3.3"
+  },
+  {
+    "id": 438907326,
+    "tag_name": "shrink-1",
+    "draft": false,
+    "prerelease": true,
+    "published_at": "2026-11-09T08:56:56Z",
+    "html_url": "https://github.com/Arjun-Ingole/hop/releases/tag/shrink-1"
+  },
+  {
+    "id": 431622060,
+    "tag_name": "v0.3.2",
+    "draft": false,
+    "prerelease": false,
+    "published_at": "2026-11-02T15:21:46Z",
+    "html_url": "https://github.com/Arjun-Ingole/hop/releases/tag/v0.3.2"
+  },
+  {
+    "id": 431095122,
+    "tag_name": "v0.3.1",
+    "draft": false,
+    "prerelease": false,
+    "published_at": "2026-11-02T05:16:43Z",
+    "html_url": "https://github.com/Arjun-Ingole/hop/releases/tag/v0.3.1"
+  },
+  {
+    "id": 430484577,
+    "tag_name": "v0.3.0",
+    "draft": false,
+    "prerelease": false,
+    "published_at": "2026-11-01T09:41:31Z",
+    "html_url": "https://github.com/Arjun-Ingole/hop/releases/tag/v0.3.0"
+  },
+  {
+    "id": 430089108,
+    "tag_name": "v0.2.0",
+    "draft": false,
+    "prerelease": true,
+    "published_at": "2026-10-31T17:45:13Z",
+    "html_url": "https://github.com/Arjun-Ingole/hop/releases/tag/v0.2.0"
+  },
+  {
+    "id": 429848338,
+    "tag_name": "v0.1.1",
+    "draft": false,
+    "prerelease": true,
+    "published_at": "2026-10-31T09:48:46Z",
+    "html_url": "https://github.com/Arjun-Ingole/hop/releases/tag/v0.1.1"
+  },
+  {
+    "id": 429781880,
+    "tag_name": "v0.1.0",
+    "draft": false,
+    "prerelease": true,
+    "published_at": "2026-10-31T07:16:14Z",
+    "html_url": "https://github.com/Arjun-Ingole/hop/releases/tag/v0.1.0"
+  }
+]

@@ -1,0 +1,205 @@
+mode	type	sha	size	path
+100644	blob	cbb5538817e07f7fbc7561365f40169c725e106b	826	.editorconfig
+100644	blob	596615322fb3e97de6b2ce208e3557e4b416a972	54	.gitattributes
+100644	blob	492163321b5cafa144a4d98a5091ba4003bc133a	128	.gitignore
+100644	blob	0e7f70963293e3d6968e84a11f3e80a5de060619	1707	.gitlab-ci.yml
+040000	tree	3184557252961298e8d9d74d25c7dec655ba44b1		.gitlab
+040000	tree	cd6c7ef4257bb35826ddb30c6d6912ea82746ee5		.gitlab/ci
+100755	blob	24112b6acac47f6e9e2e2227763ba3b8d022c4af	10463	.gitlab/ci/build_archiso.sh
+100644	blob	485d1607e62fcaf318abfcf8c2563353b0f3f1d8	1376	.mailmap
+100644	blob	75aca74a93581497ae4d7fbebca47f18d48b933f	296	.shellcheckrc
+100644	blob	db081619cc9276a6209fe923788ef5fda217220d	2643	AUTHORS.rst
+100644	blob	e8d68130a4467e29e66154fe66bfa6ec33440505	34154	CHANGELOG.rst
+100644	blob	ba8bf4a654cc26872585c22800b7c320efc87473	1691	CONTRIBUTING.rst
+100644	blob	f288702d2fa16d3cdf0035b15a9fcbc552cd88e7	35149	LICENSE
+100644	blob	1a6bf6fb14d7baa084de2eabc62ea796a035c0cb	1282	Makefile
+100644	blob	973b96fae9edce4f1d5900ab992d8ab409b586d9	5280	README.rst
+040000	tree	2bdcd8cb6a8d71dfa18e499dc623eb2669da16b5		archiso
+100755	blob	c5ca4b5214ac1f604d7c577450b6677fe1f1cdd7	83179	archiso/mkarchiso
+040000	tree	437c73aa8204c08c13fd98ce3b5e940671447038		configs
+040000	tree	893a29700b95992c7ab5d8f31990a13d83cc52af		configs/baseline
+040000	tree	b6a70e08eee8834cc7fa390b637edc55a255f25b		configs/baseline/airootfs
+040000	tree	2d1660e2ffea1d9ad6e849d45fe03ed186f37bc9		configs/baseline/airootfs/etc
+100644	blob	f9c983cc4d7246f708f0882e4a5acbe8a999d57f	13	configs/baseline/airootfs/etc/locale.conf
+120000	blob	0e35b576ba3960a87850bfef5bc5f7a01d7b63fc	23	configs/baseline/airootfs/etc/localtime
+040000	tree	fc9b2b1303cff12130fbd174ee5497ac71130008		configs/baseline/airootfs/etc/mkinitcpio.conf.d
+100644	blob	fd9cd48c706974a49d3173622799b267be4646ab	52	configs/baseline/airootfs/etc/mkinitcpio.conf.d/archiso.conf
+100644	blob	7edfd69bed55abe78ff06beec466b0da1cfa2fc2	18	configs/baseline/airootfs/etc/shadow
+040000	tree	f41cf75edeaa7e2555dfbc174abdf92162273e13		configs/baseline/airootfs/etc/ssh
+040000	tree	751bfe28208eee25a395982b89a07da9f2c6964f		configs/baseline/airootfs/etc/ssh/sshd_config.d
+100644	blob	6ea7b41a43679a68d4126a0df221b68a76d4935f	96	configs/baseline/airootfs/etc/ssh/sshd_config.d/10-archiso.conf
+040000	tree	5e1eddebcea29f412a1d2b936432a561c5e9266c		configs/baseline/airootfs/etc/systemd
+040000	tree	77971b2199d4bb2e927160f3a50f11e34765b7c1		configs/baseline/airootfs/etc/systemd/network
+100644	blob	b87392e19550bb944ff593f0d689a125dfdf95ea	137	configs/baseline/airootfs/etc/systemd/network/20-ethernet.network
+040000	tree	b825eb0ee86573154ce0ac48658c21e8895d5449		configs/baseline/airootfs/etc/systemd/networkd.conf.d
+100644	blob	0e9ceb4e83040e077abe24a4082da08139cbc886	36	configs/baseline/airootfs/etc/systemd/networkd.conf.d/ipv6-privacy-extensions.conf
+040000	tree	05a112f8afbd2a09de69267ef27b4e46dfe08927		configs/baseline/airootfs/etc/systemd/resolved.conf.d
+100644	blob	636f3bd6415f77fe66832c500f779b7745ce7abc	81	configs/baseline/airootfs/etc/systemd/resolved.conf.d/archiso.conf
+040000	tree	1daa1a3a28f3bdf9933eb954596091b5ced23083		configs/baseline/airootfs/etc/systemd/system-generators
+120000	blob	dc1dc0cde0f7dff7b7f7c9347fff75936d705cb8	9	configs/baseline/airootfs/etc/systemd/system-generators/systemd-gpt-auto-generator
+040000	tree	d9632179b6cf52b3b6f06a91d095b4d89a6235ba		configs/baseline/airootfs/etc/systemd/system
+040000	tree	8f11056b6dec96fee80ffb4fe3d5f2e5f047e08d		configs/baseline/airootfs/etc/systemd/system/cloud-init.target.wants
+120000	blob	ebc50f0c16a29a68dc5a8516e1cde30653c8a845	44	configs/baseline/airootfs/etc/systemd/system/cloud-init.target.wants/cloud-config.service
+120000	blob	80fa3c82e79ca430fdd159e72f9fea33d3ccde0f	43	configs/baseline/airootfs/etc/systemd/system/cloud-init.target.wants/cloud-final.service
+120000	blob	dd8e9f1c989d2cc7e5b321251649e3d04bc24a46	48	configs/baseline/airootfs/etc/systemd/system/cloud-init.target.wants/cloud-init-local.service
+120000	blob	875ff7314e7a6426d6c511a1f614a8dec6701285	47	configs/baseline/airootfs/etc/systemd/system/cloud-init.target.wants/cloud-init-main.service
+120000	blob	ae777346165c3de43fd9d0134388facd659ce979	50	configs/baseline/airootfs/etc/systemd/system/cloud-init.target.wants/cloud-init-network.service
+040000	tree	fa309441a3668d9fa21d3a79f95fbafd215b9217		configs/baseline/airootfs/etc/systemd/system/multi-user.target.wants
+120000	blob	20ac7b284f9af78569e6166156cda33ffa0be9c5	47	configs/baseline/airootfs/etc/systemd/system/multi-user.target.wants/hv_fcopy_daemon.service
+120000	blob	a7eac4a8c7f3966bd1248d10a3961c1922d617b8	45	configs/baseline/airootfs/etc/systemd/system/multi-user.target.wants/hv_kvp_daemon.service
+120000	blob	eae19ef959c26511ee5c17e9d34118f4a8042b09	45	configs/baseline/airootfs/etc/systemd/system/multi-user.target.wants/hv_vss_daemon.service
+120000	blob	d21ebd9d633f3da676c3638ac72e04b528443a90	36	configs/baseline/airootfs/etc/systemd/system/multi-user.target.wants/sshd.service
+120000	blob	4c158e62e19939d13d5ac981b16408e9b67aaefa	48	configs/baseline/airootfs/etc/systemd/system/multi-user.target.wants/systemd-networkd.service
+120000	blob	4f6ae342a726014ccb7d30b11839299bc6775462	48	configs/baseline/airootfs/etc/systemd/system/multi-user.target.wants/systemd-resolved.service
+120000	blob	cb2d56043ec77a4ea988bf2be5dc8003c43c24c9	43	configs/baseline/airootfs/etc/systemd/system/multi-user.target.wants/vboxservice.service
+120000	blob	e0a11a770883a2bf86b256098d5430fe4af50bda	40	configs/baseline/airootfs/etc/systemd/system/multi-user.target.wants/vmtoolsd.service
+120000	blob	173f306ca042fbd0a5d461d5ecac0102615e4aca	51	configs/baseline/airootfs/etc/systemd/system/multi-user.target.wants/vmware-vmblock-fuse.service
+040000	tree	c6f40ef8ccc415dd59fcee8b7b0de948d0907515		configs/baseline/airootfs/etc/systemd/system/network-online.target.wants
+120000	blob	7d6ad92c968aae59f298a07f97d222a3c307896c	60	configs/baseline/airootfs/etc/systemd/system/network-online.target.wants/systemd-networkd-wait-online.service
+040000	tree	d523d066443c7a0f9e05afda5c7595c81675a9ce		configs/baseline/airootfs/etc/systemd/system/sockets.target.wants
+120000	blob	51942c8e18cb952149cb7781e636bec9f73e0936	47	configs/baseline/airootfs/etc/systemd/system/sockets.target.wants/systemd-networkd.socket
+040000	tree	97494eff251cbe6aed0c54e77276cef2b9ebff27		configs/baseline/airootfs/etc/systemd/system/systemd-networkd-wait-online.service.d
+100644	blob	c9f9bceae32e10c5d18ff1470a251a71883db759	334	configs/baseline/airootfs/etc/systemd/system/systemd-networkd-wait-online.service.d/wait-for-only-one-interface.conf
+100644	blob	64966d076b784604303ed5b8346eb62185489a78	26	configs/baseline/bootstrap_packages
+040000	tree	80bff9609364261eed1eebef42f374a4da96fbd9		configs/baseline/efiboot
+040000	tree	51c76257707ccf9f5db2e5bab18bc37c58169d81		configs/baseline/efiboot/loader
+040000	tree	5cfc11a3216b2570bbe62afbf8f35623c15f0b5d		configs/baseline/efiboot/loader/entries
+100644	blob	8c7964f2b8b544e1a53a3ffff78f97836b483287	208	configs/baseline/efiboot/loader/entries/01-archiso-linux.conf
+100644	blob	0f8b736388335ca580e53d7a927e4e0643066d70	40	configs/baseline/efiboot/loader/loader.conf
+040000	tree	eed4baba73d07c1eb0509a2b5f4a38da2e7de7ec		configs/baseline/grub
+100644	blob	80a0ec17415123d485133840bebd2d5279c33626	2936	configs/baseline/grub/grub.cfg
+100644	blob	69861971a3e891d88ce79a70c2556a17efc4f695	2581	configs/baseline/grub/loopback.cfg
+100644	blob	cbb93b03e1d8e02af6eb441268b22fd50492403e	137	configs/baseline/packages.x86_64
+100644	blob	e7e6497b0c20529ef06f62535fb7f192dd3d3ea7	2958	configs/baseline/pacman.conf
+100644	blob	c40d7d7e14005aba1d625d47923c97f0eb271d2c	592	configs/baseline/profiledef.sh
+040000	tree	3c37998b300eff84e8788c6052ca798f1997731f		configs/baseline/syslinux
+100644	blob	10bb39478d4b09042b4649bd964f03cb9ec798ed	218	configs/baseline/syslinux/syslinux-linux.cfg
+100644	blob	561ac7c2ce4e9bbc8c7899ccf6546caa647debcb	114	configs/baseline/syslinux/syslinux.cfg
+040000	tree	2960b4472ed1f9ef5a3a64feb0f0beec59c6baf6		configs/releng
+040000	tree	a11631aa9507200a95bb811843f7885d2bb81581		configs/releng/airootfs
+040000	tree	a203e78d93d0ef574447d47d3a52600376d81974		configs/releng/airootfs/etc
+100644	blob	2dbe21eb853e62e1e1b3a23eea57a570aa701a57	8	configs/releng/airootfs/etc/hostname
+100644	blob	f9c983cc4d7246f708f0882e4a5acbe8a999d57f	13	configs/releng/airootfs/etc/locale.conf
+120000	blob	0e35b576ba3960a87850bfef5bc5f7a01d7b63fc	23	configs/releng/airootfs/etc/localtime
+040000	tree	52dc5af6ba32d1ef44f0a77fd93bba69951a2943		configs/releng/airootfs/etc/mkinitcpio.conf.d
+100644	blob	da3abf3416053c6c24e4019ef304afbea81e71a7	207	configs/releng/airootfs/etc/mkinitcpio.conf.d/archiso.conf
+100644	blob	4d9eda1ede97f0fddcb959525b21306c8499c09e	748	configs/releng/airootfs/etc/motd
+040000	tree	68a0f97008fa9a4810bc7eb543dd75580347eee1		configs/releng/airootfs/etc/pacman.d
+040000	tree	8abfa1b09c2af22b8a8e0f1852e0481e7d1b8dc7		configs/releng/airootfs/etc/pacman.d/hooks
+100644	blob	e3167cc2d1d346368380b2c89856bdce3d54ba7d	342	configs/releng/airootfs/etc/pacman.d/hooks/uncomment-mirrors.hook
+100644	blob	8dfb94354d211fda7f19f5b4437dbfad4d45e652	586	configs/releng/airootfs/etc/pacman.d/hooks/zzzz99-remove-custom-hooks-from-airootfs.hook
+100644	blob	2807d5d6f5a46f7eaa746e590941ea3ecf22202d	35	configs/releng/airootfs/etc/passwd
+120000	blob	36396629da50066a7f6ab00706bb08d0966596d2	37	configs/releng/airootfs/etc/resolv.conf
+100644	blob	7edfd69bed55abe78ff06beec466b0da1cfa2fc2	18	configs/releng/airootfs/etc/shadow
+040000	tree	f41cf75edeaa7e2555dfbc174abdf92162273e13		configs/releng/airootfs/etc/ssh
+040000	tree	751bfe28208eee25a395982b89a07da9f2c6964f		configs/releng/airootfs/etc/ssh/sshd_config.d
+100644	blob	6ea7b41a43679a68d4126a0df221b68a76d4935f	96	configs/releng/airootfs/etc/ssh/sshd_config.d/10-archiso.conf
+040000	tree	32ec277288b2aa15dcbd457401c6ba1d97de3847		configs/releng/airootfs/etc/systemd
+040000	tree	f7c9a8e9b70cfd3226f937426dd7d64bbaa6ccd4		configs/releng/airootfs/etc/systemd/journald.conf.d
+100644	blob	b69850df1d39ae8454044390bc35994ab52518b1	27	configs/releng/airootfs/etc/systemd/journald.conf.d/volatile-storage.conf
+040000	tree	3420edc274b0940f01db16f06cae22e9ffb3f851		configs/releng/airootfs/etc/systemd/logind.conf.d
+100644	blob	f3ecb393f2e4e6c56f7a9a16643966af480a3d80	81	configs/releng/airootfs/etc/systemd/logind.conf.d/do-not-suspend.conf
+040000	tree	b1a09f0d003788407594986911a701e8cebb26ff		configs/releng/airootfs/etc/systemd/network
+100644	blob	0d5b7b783a633ee2765a9c0f41274610ebbcd07c	617	configs/releng/airootfs/etc/systemd/network/20-ethernet.network
+100644	blob	89c0b493022233318fc875b00f2f5cb3849665f1	570	configs/releng/airootfs/etc/systemd/network/20-wlan.network
+100644	blob	befba8d5ea6bb0f3d916dbc72da0847b47186eb6	553	configs/releng/airootfs/etc/systemd/network/20-wwan.network
+040000	tree	b825eb0ee86573154ce0ac48658c21e8895d5449		configs/releng/airootfs/etc/systemd/networkd.conf.d
+100644	blob	0e9ceb4e83040e077abe24a4082da08139cbc886	36	configs/releng/airootfs/etc/systemd/networkd.conf.d/ipv6-privacy-extensions.conf
+040000	tree	05a112f8afbd2a09de69267ef27b4e46dfe08927		configs/releng/airootfs/etc/systemd/resolved.conf.d
+100644	blob	636f3bd6415f77fe66832c500f779b7745ce7abc	81	configs/releng/airootfs/etc/systemd/resolved.conf.d/archiso.conf
+040000	tree	1daa1a3a28f3bdf9933eb954596091b5ced23083		configs/releng/airootfs/etc/systemd/system-generators
+120000	blob	dc1dc0cde0f7dff7b7f7c9347fff75936d705cb8	9	configs/releng/airootfs/etc/systemd/system-generators/systemd-gpt-auto-generator
+040000	tree	231ee9f0cb84c5a52c800271d051480979e960d7		configs/releng/airootfs/etc/systemd/system
+100644	blob	b6a3562a62fb3869a5a8bca0a8cd48653f08c553	197	configs/releng/airootfs/etc/systemd/system/choose-mirror.service
+040000	tree	8f11056b6dec96fee80ffb4fe3d5f2e5f047e08d		configs/releng/airootfs/etc/systemd/system/cloud-init.target.wants
+120000	blob	ebc50f0c16a29a68dc5a8516e1cde30653c8a845	44	configs/releng/airootfs/etc/systemd/system/cloud-init.target.wants/cloud-config.service
+120000	blob	80fa3c82e79ca430fdd159e72f9fea33d3ccde0f	43	configs/releng/airootfs/etc/systemd/system/cloud-init.target.wants/cloud-final.service
+120000	blob	dd8e9f1c989d2cc7e5b321251649e3d04bc24a46	48	configs/releng/airootfs/etc/systemd/system/cloud-init.target.wants/cloud-init-local.service
+120000	blob	875ff7314e7a6426d6c511a1f614a8dec6701285	47	configs/releng/airootfs/etc/systemd/system/cloud-init.target.wants/cloud-init-main.service
+120000	blob	ae777346165c3de43fd9d0134388facd659ce979	50	configs/releng/airootfs/etc/systemd/system/cloud-init.target.wants/cloud-init-network.service
+120000	blob	dcf7c8edce6d4e201092a802afe5a3d7f9f8a109	44	configs/releng/airootfs/etc/systemd/system/dbus-org.freedesktop.ModemManager1.service
+120000	blob	4c158e62e19939d13d5ac981b16408e9b67aaefa	48	configs/releng/airootfs/etc/systemd/system/dbus-org.freedesktop.network1.service
+120000	blob	4f6ae342a726014ccb7d30b11839299bc6775462	48	configs/releng/airootfs/etc/systemd/system/dbus-org.freedesktop.resolve1.service
+120000	blob	cd004113fcf3f0b3c3d344321de164a83d231ae5	49	configs/releng/airootfs/etc/systemd/system/dbus-org.freedesktop.timesync1.service
+100644	blob	038961e41757fd5af3648bfecc647a8122207844	141	configs/releng/airootfs/etc/systemd/system/etc-pacman.d-gnupg.mount
+040000	tree	363d5287f8318266f6f1214a610a563931b5eb58		configs/releng/airootfs/etc/systemd/system/getty@tty1.service.d
+100644	blob	263125b80d6892e26b5d2b0326a5a5eabf7218a8	95	configs/releng/airootfs/etc/systemd/system/getty@tty1.service.d/autologin.conf
+100644	blob	03db4b95217fde391f7462d9b3de290f1291c7c1	374	configs/releng/airootfs/etc/systemd/system/livecd-alsa-unmuter.service
+100644	blob	b38df22c371d12c34698d50e41f7a4af21b67f1e	449	configs/releng/airootfs/etc/systemd/system/livecd-talk.service
+040000	tree	ed26306eb94581b9a4ba0dd4fbd367e3ec1017e0		configs/releng/airootfs/etc/systemd/system/multi-user.target.wants
+120000	blob	dcf7c8edce6d4e201092a802afe5a3d7f9f8a109	44	configs/releng/airootfs/etc/systemd/system/multi-user.target.wants/ModemManager.service
+120000	blob	2d8d256ade0cf835bdb1bbdffda334328f0decfb	24	configs/releng/airootfs/etc/systemd/system/multi-user.target.wants/choose-mirror.service
+120000	blob	20ac7b284f9af78569e6166156cda33ffa0be9c5	47	configs/releng/airootfs/etc/systemd/system/multi-user.target.wants/hv_fcopy_daemon.service
+120000	blob	a7eac4a8c7f3966bd1248d10a3961c1922d617b8	45	configs/releng/airootfs/etc/systemd/system/multi-user.target.wants/hv_kvp_daemon.service
+120000	blob	eae19ef959c26511ee5c17e9d34118f4a8042b09	45	configs/releng/airootfs/etc/systemd/system/multi-user.target.wants/hv_vss_daemon.service
+120000	blob	3625abda1be73fb6fb02c19d4528b1d9f3aac5b7	35	configs/releng/airootfs/etc/systemd/system/multi-user.target.wants/iwd.service
+120000	blob	b9174818a2512bc6d649e70e52d1d75cccacda81	39	configs/releng/airootfs/etc/systemd/system/multi-user.target.wants/livecd-talk.service
+120000	blob	d09eec68ba0b893041345fcde9e08480b51eabbd	22	configs/releng/airootfs/etc/systemd/system/multi-user.target.wants/pacman-init.service
+120000	blob	d21ebd9d633f3da676c3638ac72e04b528443a90	36	configs/releng/airootfs/etc/systemd/system/multi-user.target.wants/sshd.service
+120000	blob	4c158e62e19939d13d5ac981b16408e9b67aaefa	48	configs/releng/airootfs/etc/systemd/system/multi-user.target.wants/systemd-networkd.service
+120000	blob	4f6ae342a726014ccb7d30b11839299bc6775462	48	configs/releng/airootfs/etc/systemd/system/multi-user.target.wants/systemd-resolved.service
+120000	blob	cb2d56043ec77a4ea988bf2be5dc8003c43c24c9	43	configs/releng/airootfs/etc/systemd/system/multi-user.target.wants/vboxservice.service
+120000	blob	e0a11a770883a2bf86b256098d5430fe4af50bda	40	configs/releng/airootfs/etc/systemd/system/multi-user.target.wants/vmtoolsd.service
+120000	blob	173f306ca042fbd0a5d461d5ecac0102615e4aca	51	configs/releng/airootfs/etc/systemd/system/multi-user.target.wants/vmware-vmblock-fuse.service
+040000	tree	c6f40ef8ccc415dd59fcee8b7b0de948d0907515		configs/releng/airootfs/etc/systemd/system/network-online.target.wants
+120000	blob	7d6ad92c968aae59f298a07f97d222a3c307896c	60	configs/releng/airootfs/etc/systemd/system/network-online.target.wants/systemd-networkd-wait-online.service
+100644	blob	b82488434845b94c469de89f4f3e1222557e1484	363	configs/releng/airootfs/etc/systemd/system/pacman-init.service
+040000	tree	6045353af1c94f241b815692958bdb2710dcc864		configs/releng/airootfs/etc/systemd/system/sockets.target.wants
+120000	blob	3897c638d72122fdcd594e7be5baffa134ac737b	36	configs/releng/airootfs/etc/systemd/system/sockets.target.wants/pcscd.socket
+120000	blob	51942c8e18cb952149cb7781e636bec9f73e0936	47	configs/releng/airootfs/etc/systemd/system/sockets.target.wants/systemd-networkd.socket
+040000	tree	fbd45899c2fe9cb76430de3df066d7b2f00b95f2		configs/releng/airootfs/etc/systemd/system/sound.target.wants
+120000	blob	98c0fc87ee8f6df90f3196dbda80bd9872f5fa7b	30	configs/releng/airootfs/etc/systemd/system/sound.target.wants/livecd-alsa-unmuter.service
+040000	tree	a3d93ad227848cbcb859ac77f60a2566bf5d1490		configs/releng/airootfs/etc/systemd/system/sysinit.target.wants
+120000	blob	cabf28bef9923c03ccffc50c44fec49af5c055eb	54	configs/releng/airootfs/etc/systemd/system/sysinit.target.wants/systemd-time-wait-sync.service
+120000	blob	cd004113fcf3f0b3c3d344321de164a83d231ae5	49	configs/releng/airootfs/etc/systemd/system/sysinit.target.wants/systemd-timesyncd.service
+040000	tree	97494eff251cbe6aed0c54e77276cef2b9ebff27		configs/releng/airootfs/etc/systemd/system/systemd-networkd-wait-online.service.d
+100644	blob	c9f9bceae32e10c5d18ff1470a251a71883db759	334	configs/releng/airootfs/etc/systemd/system/systemd-networkd-wait-online.service.d/wait-for-only-one-interface.conf
+040000	tree	d80aed5d3927d773b60c9e8770b9f3ccae348ba2		configs/releng/airootfs/root
+100755	blob	f24d2e2cd6308261c1e56284ff6a94227d38cf2e	1590	configs/releng/airootfs/root/.automated_script.sh
+040000	tree	936f44b30bef1f77615398ddbf30361130998198		configs/releng/airootfs/root/.gnupg
+100644	blob	e1f3d1fded567a52c530e1ff17637b5ae0a0aee7	76	configs/releng/airootfs/root/.gnupg/scdaemon.conf
+100644	blob	bf6bc8f6c3e94a4eadc68f3db541148507d00fe9	142	configs/releng/airootfs/root/.zlogin
+040000	tree	f72a1acaa5cbce6dc5b9254a199062242d5fe63c		configs/releng/airootfs/usr
+040000	tree	083dec3b4425ca3fa0435182a80acde49cae32cb		configs/releng/airootfs/usr/local
+040000	tree	07c0eed0d2af49eddd8a96ae5cff08eee952c69b		configs/releng/airootfs/usr/local/bin
+100755	blob	58b97b0160ef2b7bb2bfdeeff3d6bd0b053bb13a	125	configs/releng/airootfs/usr/local/bin/Installation_guide
+100755	blob	d2349de472ae2f32cedc53ca3b363105ac03b1b6	615	configs/releng/airootfs/usr/local/bin/choose-mirror
+100755	blob	d6ee27de1ca7ac30b72eebbd9526d25daf9df6de	7020	configs/releng/airootfs/usr/local/bin/livecd-sound
+040000	tree	cc45caa29bb1017cb7761cc357a280a14d56b9a8		configs/releng/airootfs/usr/local/share
+040000	tree	aa817a478c17ada731e4d5391714eda7a9d82f43		configs/releng/airootfs/usr/local/share/livecd-sound
+100644	blob	3f9c7aa0a31306a4bd917b17b960442b47808d83	66	configs/releng/airootfs/usr/local/share/livecd-sound/asound.conf.in
+100644	blob	64966d076b784604303ed5b8346eb62185489a78	26	configs/releng/bootstrap_packages
+040000	tree	2afc58392e3d89c48684cfdddd3b5ae0e5dbc216		configs/releng/efiboot
+040000	tree	db2fcc49fc32d5fc9378b6d46fb1cbba10717bd5		configs/releng/efiboot/loader
+040000	tree	80f4c9941234a0f0d7a1cab716c6944eb9bf0f85		configs/releng/efiboot/loader/entries
+100644	blob	7e3339c6177ec85948188a96a4b87551010d442c	255	configs/releng/efiboot/loader/entries/01-archiso-linux.conf
+100644	blob	716222b89b6f8a4e91e19e47643afabad82023b9	284	configs/releng/efiboot/loader/entries/02-archiso-speech-linux.conf
+100644	blob	c3e4e9843410feb83b9e96e0371f63dcaad0e635	94	configs/releng/efiboot/loader/entries/03-archiso-memtest86+AA64.conf
+100644	blob	4beb9ae51bd178a739556fd2d86a5a66fd556e7a	94	configs/releng/efiboot/loader/entries/03-archiso-memtest86+IA32.conf
+100644	blob	08ccbdb65fb502ac4b94531974be3d24e664ad9a	108	configs/releng/efiboot/loader/entries/03-archiso-memtest86+LOONGARCH64.conf
+100644	blob	baaa80bc42289628dc8606ebce085668b2dfb2f1	92	configs/releng/efiboot/loader/entries/03-archiso-memtest86+x64.conf
+100644	blob	06d4ac40d06ecdd1020aca37b46a28328216fd76	49	configs/releng/efiboot/loader/loader.conf
+040000	tree	5a601c5c89718b8e218e944dc9a5c9d7a2cb74d5		configs/releng/grub
+100644	blob	9ba962adaf25bba65b7e89d77a67cdac0bcc6c86	3450	configs/releng/grub/grub.cfg
+100644	blob	583d9c0f723037e9641d94ee1a422062b02ceb21	3063	configs/releng/grub/loopback.cfg
+100644	blob	5382f0aa5d6fe4dc14d6ac9728a240eed6a7234f	1152	configs/releng/packages.aarch64
+100644	blob	b0479bc64bd403e553e41b3891595e7dfea881c5	1284	configs/releng/packages.x86_64
+100644	blob	e7e6497b0c20529ef06f62535fb7f192dd3d3ea7	2958	configs/releng/pacman.conf
+100644	blob	f005b01be06a31eca236c55df848af8933c0d741	989	configs/releng/profiledef.sh
+040000	tree	65a51519f7583cac101ee4e3e2f298e340da6633		configs/releng/syslinux
+100644	blob	671ab4e78b0d814ad33a168d3619d9636bb62d68	817	configs/releng/syslinux/archiso_head.cfg
+100644	blob	cf064b9d6344fc4d4bcc3163e98ca64788614316	1286	configs/releng/syslinux/archiso_pxe-linux.cfg
+100644	blob	b4c9a804e75ea56e7487eb985a53bea12b9c50d1	82	configs/releng/syslinux/archiso_pxe.cfg
+100644	blob	d93ce88d929ed37b6c611207032b048501819155	869	configs/releng/syslinux/archiso_sys-linux.cfg
+100644	blob	662482c5de8c943e6f8ea38c49c82a07f348de81	108	configs/releng/syslinux/archiso_sys.cfg
+100644	blob	e84897c5a3213f7bcfc576daf05af5fb845e8514	748	configs/releng/syslinux/archiso_tail.cfg
+100644	blob	64b959a61efb767a58d484601f122f6d4ead5a8a	45400	configs/releng/syslinux/splash.png
+100644	blob	cbda72f2adb767853afc5bdde760ebd329326f0b	153	configs/releng/syslinux/syslinux.cfg
+040000	tree	ef4fcb15a3d7add9999343bff9271d3cc30d2c42		docs
+100644	blob	91a7821ee3a91a14b40902ac56f70ca0aafa48b7	10721	docs/README.profile.rst
+100644	blob	ab99b104b46980e558bf4bf6825ee29de6727a47	4693	docs/README.transfer.rst
+040000	tree	6f27ceb2462ad4d8a76b3646d7646823581f1600		man
+100644	blob	53b38ce782bd0535fc2f080861a09b90049754fb	2694	man/mkarchiso.1.rst
+100644	blob	152f1540e30abca8545571850fe85dcd713b476b	343	man/variables.rst
+040000	tree	ac380845b3ab56761420777361bb85e09262621c		scripts
+100755	blob	c048099acb6d3ccbf7dcd5b4d61f36a8723c6d5d	8056	scripts/run_archiso.sh

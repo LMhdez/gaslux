@@ -1,0 +1,243 @@
+mode	type	sha	size	path
+040000	tree	929361065aa959443c87e29546711700e63caeb5		.github
+100644	blob	888b16030767031b865ff26bf621d68f443894f4	545	.github/ISSUE_TEMPLATE.md
+100644	blob	d33f06b5585a38e7281abec341a780777df14bf6	279	.gitignore
+100644	blob	e69de29bb2d1d6434b8b29ae775ad8c2e48c5391	0	.gitmodules
+100644	blob	ab2f9328c8d5de4c0e05d20ee27fc51d079df5eb	118	CODE_OF_CONDUCT.md
+100644	blob	131d45f2339f0e600f780c1fad22da2e6995e22c	45484	Cargo.lock
+100644	blob	d333b4952508f1414cdb1f70d73a304f4587ec8d	1815	Cargo.toml
+100644	blob	65c5ca88a67c30becee01c5a8816d964b03862f9	7651	LICENSE
+100644	blob	5169c976535b32987d2b9737e8ea912d8ccd7ee5	2162	Makefile
+100644	blob	964a9d254a375420e467963379c8c7ca2c28fc6a	4788	README.md
+040000	tree	a27f5c602219827f418ad7a6403757cd2e81aac3		cli
+100644	blob	73e14f4443badaa0dabec7a3077a2ed06b3449e6	630	cli/Cargo.toml
+040000	tree	4b42bb25288e8b75c3d0b24b485820a279f52afd		cli/src
+040000	tree	302cb10b7cdbbd24f170a7d80236d3a265424a14		cli/src/configure
+100644	blob	969e904089070bdbd7ede5aba6f49269abe8dddc	828	cli/src/configure/decrypt.rs
+100644	blob	8b9cc93b16fbf161313d66886317009462ba5a62	5663	cli/src/configure/lvm.rs
+100644	blob	ffd959154549c445dbf393efd6613b46294e78dc	1634	cli/src/configure/mod.rs
+100644	blob	e3f39024bbae34803a6e60f4c766630a018d0ba2	1420	cli/src/configure/moved.rs
+100644	blob	c8104bfac1f0b8705414b9888420165810f8e55c	2837	cli/src/configure/new.rs
+100644	blob	ad118ad8bc52eee2ab93eec022ccb2a01efa889f	903	cli/src/configure/removed.rs
+100644	blob	31bfbe010479a5ede32a966e4867efc42850a562	2684	cli/src/configure/reuse.rs
+100644	blob	e6be0e5ca854fd168e5e6f540c6be9366c727fbe	814	cli/src/configure/table.rs
+100644	blob	0aa5f51fa95ed415cba305ddb18360b19c28b082	2957	cli/src/errors.rs
+100644	blob	bac1346a59ef2b48befd913d6d462f60187aa81d	18653	cli/src/main.rs
+040000	tree	bf50d09d5aa2c4de3046190313e90e16d3f5d28a		crates
+040000	tree	d21061b234dbc28279f62d6ca4589f5b69d355d9		crates/bootloader
+100644	blob	bc388eb5003e902cf1943d96b577a5ba03404a9e	450	crates/bootloader/Cargo.toml
+100644	blob	c0abada12e2c30a603269da242d9d1c781949028	1065	crates/bootloader/LICENSE
+100644	blob	56019d5621b8e26c8728650cb6484fa25ce75624	318	crates/bootloader/README.md
+040000	tree	301cb69c27870165d2130696790a0f706e6426f3		crates/bootloader/src
+100644	blob	dbe241f34569bf143b2bec3cedc4678af69b7798	1110	crates/bootloader/src/lib.rs
+040000	tree	797262133f728b0fd14a37582a5795aabfa5cc80		crates/chroot
+100644	blob	992f9e9ecb5711f7f85b10c41e22294f20ac159c	519	crates/chroot/Cargo.toml
+100644	blob	c0abada12e2c30a603269da242d9d1c781949028	1065	crates/chroot/LICENSE
+100644	blob	862ba72adbaebfab3ddeeeca65fd612011adea5c	92	crates/chroot/README.md
+040000	tree	985610ed84b3e52fbc7d1895896adbbda423edb0		crates/chroot/src
+100644	blob	31c82ec0d8859495dc34f5599cb193834c4b49ca	3300	crates/chroot/src/chroot.rs
+100644	blob	8282485a8a56ae1273a54a28dd309fa81bfc3a22	5112	crates/chroot/src/command.rs
+100644	blob	ccddc4d9f1c8a5eb1e1b88f3ff5d5775819bd2b0	307	crates/chroot/src/lib.rs
+100644	blob	8b76b4de0b08b257d090fccd47aa708fc207174d	1644	crates/chroot/src/sd_nspawn.rs
+040000	tree	918231198d7a4091e427b09cf6e88ff2d54dcb8c		crates/disk-ops
+100644	blob	a0f08ed80172279117964cbe028a6647195335d8	708	crates/disk-ops/Cargo.toml
+100644	blob	c0abada12e2c30a603269da242d9d1c781949028	1065	crates/disk-ops/LICENSE
+100644	blob	01ca49ffa366eeec0e23bddff70de3ac67b6c4a9	174	crates/disk-ops/README.md
+040000	tree	24b042ef8ecda9819344635caa4a666dc159b324		crates/disk-ops/src
+100644	blob	36cf01504c7c57d2f21e994ae3103d719a18b073	1449	crates/disk-ops/src/lib.rs
+100644	blob	a1e16ed36a250b64c118e0df6f410fb4fa953bca	1674	crates/disk-ops/src/mklabel.rs
+100644	blob	9fb078fb6ae7d9efa67b3ae6bd7ab80ceb64234f	4714	crates/disk-ops/src/mkpart.rs
+100644	blob	5c4e02d98b0ddcbdf5626ab250b8d39df9c8c918	1730	crates/disk-ops/src/mvpart.rs
+100644	blob	9381e4b5fa14b420260fe8b29716d5cc86512901	11049	crates/disk-ops/src/ops.rs
+100644	blob	979777d308302d65fd2cd95450998a5cf0f16242	2922	crates/disk-ops/src/parted.rs
+100644	blob	1a101049a3f72249ddfee9d8d7eb1558151d2721	14278	crates/disk-ops/src/resize.rs
+100644	blob	474c31618f7ad079512d8452d38d36040c806987	1295	crates/disk-ops/src/rmpart.rs
+040000	tree	0f622c957104337fd65284469cda3b65d76afd1f		crates/disk-types
+100644	blob	e4acd6745564402c70ec9ce99377b2fdef775a45	493	crates/disk-types/Cargo.toml
+040000	tree	c8c9c6e7629c5af38445b90bc2e1682e46b997d0		crates/disk-types/src
+100644	blob	979485665c429789f8879b9949c9e942400f3e2c	1122	crates/disk-types/src/bootloader.rs
+100644	blob	1f5f168e41d98fe923a848099451deec467d2063	409	crates/disk-types/src/checker.rs
+100644	blob	40ce93fd5c179d45146c567e9d5c62293731b807	2683	crates/disk-types/src/device.rs
+100644	blob	e457d8647c8a39f7a4a5575edf719275f2d5bf74	4140	crates/disk-types/src/fs.rs
+100644	blob	b227f0cd41e3bdfc821d25ffd76068b9960783ed	230	crates/disk-types/src/lib.rs
+100644	blob	cda66e98f42411f9b1ba2cebefcd446471236fe0	7341	crates/disk-types/src/partition.rs
+100644	blob	73eadfc5f7ed3e291bcc5e452eb2c7c265f228da	1061	crates/disk-types/src/partitioner.rs
+100644	blob	22d5744c24aebab1ffba2588263629c20b4eeeae	801	crates/disk-types/src/resizer.rs
+100644	blob	f2a8c8130de9f75c75bbf1b3218f5a6dd2ce3700	7480	crates/disk-types/src/sector.rs
+100644	blob	655295232308887204f6c6f55248c9812e9e6a0f	4564	crates/disk-types/src/table.rs
+100644	blob	d6fae7625e2c19f0dbc320b24dc3a4eb6abdc37e	750	crates/disk-types/src/transformer.rs
+100644	blob	5434c964d3e714f4f0c0178048c27d9b9f7e24d5	14964	crates/disk-types/src/usage.rs
+100644	blob	3d0725e0b9694746c8a7048d57d1e9cdcfa8500c	336	crates/disk-types/src/utils.rs
+040000	tree	05e7297a3a024db30f9fadabe086470d48c7aafd		crates/disks
+100644	blob	03746b8ab009ddbc63ff3e725cf17b8c02c3564f	1037	crates/disks/Cargo.toml
+100644	blob	c0abada12e2c30a603269da242d9d1c781949028	1065	crates/disks/LICENSE
+100644	blob	244e13ef43c34ed598ffac7e2162fffc92136d5f	257	crates/disks/README.md
+040000	tree	e1184041ec5c0634c8309b96f2ea0fee608dbb35		crates/disks/src
+040000	tree	7263907360d1af81e52bfbe21b017efc8e970c0d		crates/disks/src/config
+100644	blob	8500e03d662c64d94462cbb796febb753802fad9	33378	crates/disks/src/config/disk.rs
+100644	blob	d4325e18d2dff8d55c0e73305a08328f530b7a5f	8846	crates/disks/src/config/disk_trait.rs
+100644	blob	57e8642d8550481a2e60fb6a5a406edb39cca2c2	48851	crates/disks/src/config/disks.rs
+040000	tree	027def87caf74aa8ce91f0b104b456d91619ba3e		crates/disks/src/config/lvm
+100644	blob	102ae1dd622974fea3bc9d1874176ba15bba0b11	1931	crates/disks/src/config/lvm/encryption.rs
+100644	blob	48d77be813b1a9e93d77145bc331b941f4742911	11312	crates/disks/src/config/lvm/mod.rs
+100644	blob	87f89bf8dd03d6c9d425c74697728d1521d6167f	11039	crates/disks/src/config/mod.rs
+040000	tree	5a5e6c33cb3227706cbbf7885afe15959af6146f		crates/disks/src/config/partitions
+100644	blob	fa2b7bb55d72e971bb7649b96b6da289138126b0	3687	crates/disks/src/config/partitions/builder.rs
+100644	blob	0d71c5381d9172f9e4c5706ebbd29659556aeaac	17545	crates/disks/src/config/partitions/mod.rs
+100644	blob	b7e4996e72ba36d68e8072262fa4dcb296fa5832	7113	crates/disks/src/error.rs
+100644	blob	d5e3306be504c4a672abd07b1cc7f60ebf8d91d3	6071	crates/disks/src/external.rs
+100644	blob	2bc8564b6077741a2f61bd778da4ce26e8b5cec0	925	crates/disks/src/lib.rs
+100644	blob	d6cce697e052e0d4b37f24f70ac17996c7d55036	3106	crates/disks/src/serial.rs
+040000	tree	78558e9cfe4c38bfde6689fd6ffa2cfbeba2c204		crates/external
+100644	blob	32d2e035f75210560f45299ed3d5bf30275d88e0	585	crates/external/Cargo.toml
+100644	blob	c0abada12e2c30a603269da242d9d1c781949028	1065	crates/external/LICENSE
+100644	blob	f0cf42c6f9f668f0b3da6b2c99026f9f5bfcc219	97	crates/external/README.md
+040000	tree	52eea28e60a27ea4a48bccd3015a21d9f47b83e2		crates/external/src
+100644	blob	23101593684766cb2e54bb08bd02ca5c6851ac2b	4606	crates/external/src/block.rs
+100644	blob	049d045f426ffd253260628b090892b1136f2a0e	1741	crates/external/src/lib.rs
+100644	blob	374bfbebfb18a31b933f2ed02be559af20f2585b	3300	crates/external/src/luks.rs
+100644	blob	0bf7099553f2962d9f8a7acea322764f77d437f3	9749	crates/external/src/lvm.rs
+100644	blob	d440095edba0f186995334a8718fe56a4ab00723	1025	crates/external/src/retry.rs
+040000	tree	90bacc871f183a58e6cb8ab8f63f118720bdee10		crates/fstab-generate
+100644	blob	15e10c2dcb37e3d1857ab0b17e1ebf7c36b9e073	450	crates/fstab-generate/Cargo.toml
+040000	tree	1570658ea5d33823c9eac8cf6358ceaf729b8cec		crates/fstab-generate/src
+100644	blob	cc89c910523422861b9043993c49af020aeaaf97	5898	crates/fstab-generate/src/block.rs
+100644	blob	e8b9cad8a76227d7fcdb5a4f83f119ac9fb378e1	126	crates/fstab-generate/src/lib.rs
+040000	tree	d179d43afaebf04a61de23734429dc955cb06446		crates/hardware
+100644	blob	ca7eeef3c0acbb3c54c92aeec38a3c043c3a9d0a	641	crates/hardware/Cargo.toml
+040000	tree	abeec903718ace88fb611a5bb19cb0b9ba03fff7		crates/hardware/examples
+100644	blob	0b47e9922f043227c7430518d5067e468c480144	203	crates/hardware/examples/print-packages.rs
+040000	tree	8d24ec75a1a9487ce7826c8e0b4d6713d48d5e38		crates/hardware/src
+100644	blob	d0015cf76d122822ea509933107a122a259ea73c	3721	crates/hardware/src/lib.rs
+100644	blob	d7083cb997f41eb7da9d613502cf3e4809416300	522	crates/hardware/src/macros.rs
+100644	blob	a574b971a8f4e7812b405f3e03ccd9e3c70b0030	2717	crates/hardware/src/switchable_graphics.rs
+040000	tree	b5711c56e1a99ed2e8df0cf904e6a708b2d56517		crates/locales
+100644	blob	66802aed5ad3fb2e06c1c7a0aceebdb5c3d5f163	683	crates/locales/Cargo.toml
+100644	blob	c0abada12e2c30a603269da242d9d1c781949028	1065	crates/locales/LICENSE
+100644	blob	8dbf30aed5549f0efc0771fca2abf3c155d44d22	169	crates/locales/README.md
+040000	tree	78fbabe52875cddbfd12636095487a3cf694d874		crates/locales/src
+100644	blob	d9208a2a799061b0baf20f4cdd4f55d243905975	8144	crates/locales/src/i18n.rs
+100644	blob	d932643f2125344df4f72503becd068936d0aaee	964	crates/locales/src/iso3166_1.rs
+100644	blob	56a9c212ea71dc407558af2a5533d053dac26bf9	1327	crates/locales/src/iso639.rs
+100644	blob	b508339316b8c575d186a30ed8de9241b8ec4911	1946	crates/locales/src/iso_codes.rs
+100644	blob	dd3943cec5cb59ae4dc5c0bcdb234b28e34e61de	2705	crates/locales/src/keyboard_layout.rs
+100644	blob	4aaa423caa0285911dcd9b11754592f7fecdd558	491	crates/locales/src/lib.rs
+100644	blob	be7cedb6f8bc21863b160a0d17ee49bb2d3332e6	2131	crates/locales/src/main_countries.rs
+040000	tree	bbc4774145d90baeb09427db80f9dd0b9f751bef		crates/os-detect
+100644	blob	12bfa05e8ce67edfb79fd984070acde7f7f16907	474	crates/os-detect/Cargo.toml
+040000	tree	c76cb15644f9d55787ccb55a7ea92d013deb34e5		crates/os-detect/src
+100644	blob	b15d5ddaaddc4a6d9c61959e2bf12b5200f9ab57	6852	crates/os-detect/src/lib.rs
+040000	tree	6a3c068d1298a082f06b52574ef3a2d794e9cfb6		crates/squashfs
+100644	blob	7fb0864d71f433013ccd3b38031917a6c437a850	398	crates/squashfs/Cargo.toml
+100644	blob	c0abada12e2c30a603269da242d9d1c781949028	1065	crates/squashfs/LICENSE
+100644	blob	8270baadf9aaeac15ba323d2f8d39396f854ec41	100	crates/squashfs/README.md
+040000	tree	1f31bfb5f277bc92bbfc975ee95e15a6c16bf787		crates/squashfs/src
+100644	blob	7f354957e9af02bb277593a3c87f5bad12c235a2	6364	crates/squashfs/src/lib.rs
+040000	tree	8c801c37f03527b501338acb26eaa1b719217556		crates/timezones
+100644	blob	c171968000428816c8ed758744ac7b4cd808a648	147	crates/timezones/Cargo.toml
+040000	tree	a3e064c78f9e0dc73a0f19d232be8514f1fb5a5b		crates/timezones/src
+100644	blob	a3afe2b078734a0c23a7e4b6c423045897eb1fcd	1816	crates/timezones/src/lib.rs
+040000	tree	6aa3ba29343a87da712060ab70dc7f927c17f0a8		crates/utils
+100644	blob	efb71ebd9b3e52083e570f045edbe8a834bb0823	393	crates/utils/Cargo.toml
+100644	blob	c0abada12e2c30a603269da242d9d1c781949028	1065	crates/utils/LICENSE
+100644	blob	e1ae1ed0af5e5ed384fcec944d9d5010b209c940	75	crates/utils/README.md
+040000	tree	827299a54bafcdefade3cbc2aa6ca6ec828d0576		crates/utils/src
+100644	blob	da63f2d3167a6a727a85c62b08ba6724b37c4f47	5628	crates/utils/src/lib.rs
+040000	tree	d73edb6f544821c03e1a76fadbf2a02c8c2bb012		debian
+100644	blob	ce4d2f9795392d52820b9e2724be85c197f54238	2656	debian/changelog
+100644	blob	ec635144f60048986bc560c5576355344005e6e7	2	debian/compat
+100644	blob	5b47768f1d920a6379359b404ce9c94ff9be6140	1092	debian/control
+100644	blob	75491decaaddb562b22a9df38d4d59ad238003cf	202	debian/copyright
+100644	blob	c703cf852fddcc0e947d87b4fedf75cf8badd4f3	9	debian/distinst.install
+100644	blob	e43b95cb9733f720809c937319f06f92ba92836e	12	debian/libdistinst-dev.install
+100644	blob	f7077cffb43bfc035e4a1e73b0a1e504a9255f6e	18	debian/libdistinst.install
+100755	blob	3edba0a9a920a906b00457df85de2f4f207720ec	592	debian/rules
+040000	tree	129524e88fb0975a283935006185a1dd2abf48e7		debian/source
+100644	blob	89ae9db8f88b823b6a7eabf55e203658739da122	13	debian/source/format
+040000	tree	bee97a9bdb3a1f3b1869fd6340a30d11b93cb5df		examples
+040000	tree	22b20fc82fdc2921abb06c6424ccca1cabdf7cbb		examples/c
+100644	blob	7c32f559819ea656fdf8fb45ff9c4c5a3e3c1355	8	examples/c/.gitignore
+100644	blob	d4eb8d3ab7bd22987ce7c0a6ad930e097a455a62	161	examples/c/Makefile
+100644	blob	f7c63261a8ee21a07d5a6885136ed0292a7fc9c8	6448	examples/c/install.c
+100644	blob	f4bf5255e6fd5b0088e8259289b23a89481102f2	7460	examples/default_install.rs
+100644	blob	90e621cc16deb79b83a48503bbae76557e58c56a	4591	examples/list.rs
+100644	blob	24a6559fdfe0c77a3c8b8c91b7b95d22a8cc6ad5	635	examples/locale.rs
+100644	blob	5acd6dba2f7ce888884b40dc585356b2d3f11cee	558	examples/options.rs
+040000	tree	c49fea62b3f07a15afdf6813615b84453bcf6238		examples/vala
+100644	blob	51620b6db7895a5105469aaeb659911e95960fa2	30	examples/vala/.gitignore
+100644	blob	706b76ed16902bfbd27865fe1ae9973c134c6150	339	examples/vala/Makefile
+100644	blob	b2a3474e4ad00241b1f98cfafb364b9d5bfb1b51	6169	examples/vala/install.vala
+100644	blob	071da4c6790e84ec542a2d2c2294ae551e7f4e1e	3028	examples/vala/list.vala
+040000	tree	40f699489b95f05d918467cb5586bcd2c04cebbd		ffi
+100644	blob	1ed8006addc70d76ae39b09b97f5aa7add5b527c	623	ffi/Cargo.toml
+100644	blob	0176ae1d5ce02a538ae59fef132dd8f334da937f	719	ffi/build.rs
+100644	blob	90394c63e5dd45348446b3e6507cd3519653353b	76	ffi/cbindgen.toml
+100644	blob	73fe49273dff91967b33ca2edb302cdd5f38a283	114	ffi/distinst.pc.in
+100644	blob	199003e51df1cf3a56c13345fa57c5b0a5387268	32715	ffi/distinst.vapi
+040000	tree	beeeffc01e929c12c03fa16da03d5b118d8150ad		ffi/src
+100644	blob	4a648aa6b1d56212d954a9de68a20b5891fac889	20888	ffi/src/auto.rs
+100644	blob	e139d832479a9c9f3ab62f279eb13d1f82abb7ab	1927	ffi/src/config.rs
+100644	blob	b85b95f7a57c8277485bac3ff7f34c1c6af22a79	640	ffi/src/dbus.rs
+100644	blob	33d6e0d95457ff80c9d5ea5992977d27aabed1d0	18887	ffi/src/disk.rs
+100644	blob	694db6d3aebcf65fe8de69d471d29162876f819e	423	ffi/src/ffi.rs
+100644	blob	bbb5b3d6a9bb8ad3a70e30f0e6bca974a121d52d	3960	ffi/src/filesystem.rs
+100644	blob	e8172e54bddafb181104701f3af94ddce5c0463d	6124	ffi/src/installer.rs
+100644	blob	752e94133c59a1b81cf166c1ab8688110148aac2	4459	ffi/src/keyboard_layout.rs
+100644	blob	f5a4eaaa1fc49af4fb0746532d04f61d021a98de	4092	ffi/src/lib.rs
+100644	blob	ee2da1536d32fe662a4de79caa1ae0a5b572f0b8	3454	ffi/src/locale.rs
+100644	blob	0e8344824d2716b0611d71e4169e2c13d5cacd04	8907	ffi/src/lvm.rs
+100644	blob	622aa48524f1405f2e704b01d76746032a39035a	7204	ffi/src/os.rs
+100644	blob	c206097e8323b949a500b7b02d0fb590aa9eece7	18600	ffi/src/partition.rs
+100644	blob	150e66d392a8a9725a030da316de97cce66fd339	3901	ffi/src/sector.rs
+100644	blob	89a26607717d1de4b926e319254f1e726d4dcd62	4278	ffi/src/timezones.rs
+100644	blob	46c4a29d44c59e370ea5a1f573dfaf54dc76ae5d	4909	ffi/src/upgrade.rs
+100644	blob	f35f369cc2808eafeecaee200807503387459080	66	rust-toolchain.toml
+100644	blob	44c3d28515823efd7f066e57d9a12918075be4c6	430	rustfmt.toml
+040000	tree	d071b7763fe8e7bf04d15c6b73e6e88831bbf7f5		src
+040000	tree	07d01c51bc308c15f5c0b7998a05f4ae59217f2c		src/auto
+100644	blob	a427c881f1ec6de3c9d226a1e671af35be8ce4dd	5277	src/auto/accounts.rs
+100644	blob	b85407d21d05de0221e0a5abf639da18d7d1288f	2614	src/auto/mod.rs
+040000	tree	41cb52d88f68c4cac267cae11a51717866f835da		src/auto/options
+100644	blob	f55f37a2e717388b6fb97090c317278ecbd8526a	2115	src/auto/options/alongside_option.rs
+100644	blob	21ecd66679fd3d7c1947eb51f8ef64c95d1ab26a	17939	src/auto/options/apply.rs
+100644	blob	3c77102ebaa7856bab76554991c7d17ffde25bb3	1148	src/auto/options/erase_option.rs
+100644	blob	b6ccd8940764d5c25218452d8914446f0a8be9f0	10753	src/auto/options/mod.rs
+100644	blob	2053ee3e21175316f751cc697dc37d0c4c112338	2215	src/auto/options/recovery_option.rs
+100644	blob	d15983d14e9686d4161bdae17433cc5cc526e82b	766	src/auto/options/refresh_option.rs
+100644	blob	8cb71c3e7bb008e28884ace5f1cb0fcb02959a2c	14554	src/auto/retain.rs
+040000	tree	4f3b4b91b43b794cdce0243d2feda1a66c5fe13d		src/distribution
+100644	blob	4af363f60abf1fccd226d77b59c290629f7fa032	5812	src/distribution/debian.rs
+100644	blob	49a5553f93b3058a745cac477db177d858fa4b44	16	src/distribution/mod.rs
+100644	blob	b2e167456511ff11b2ede7e910b7494a20e46c2d	1646	src/errors.rs
+040000	tree	ba0dc15579e14bd144de73734f554b1dc3fdb25d		src/installer
+100644	blob	b4b0b7b67b7f479b62a30b5aa1bcaafe993ff76f	254	src/installer/bitflags.rs
+100644	blob	4146d5874a34c3b45f9b454501bb637aae163f1f	690	src/installer/conf.rs
+100644	blob	1f73056529fcff7b282afe2f91b53f07eb2ae255	15391	src/installer/mod.rs
+100644	blob	b734c1cb5b180c2be951db98c245925f342cf23e	1414	src/installer/state.rs
+040000	tree	65a077eb50c6c35740e23d0b0928d1345a6cc083		src/installer/steps
+100644	blob	6def4885a1b654cbd9e698a8d4f87bf6f3de8c71	7560	src/installer/steps/bootloader.rs
+040000	tree	16cecbaea4f6992c55065585536ec1e1163b2d50		src/installer/steps/configure
+100644	blob	fe037183984e064486b7930c6a8e284ff0b1db6a	23883	src/installer/steps/configure/chroot_conf.rs
+100644	blob	55c1a34a3a839af2d9de48ed9f3b418f5ac357e5	13387	src/installer/steps/configure/mod.rs
+100644	blob	06b84e139d373266c61ca86e51f1d01ee9db9f6b	3827	src/installer/steps/initialize.rs
+100644	blob	de738fd920b71d7a732342bb71a0c1fb38d39062	1928	src/installer/steps/mod.rs
+100644	blob	863a0e35ca1c5d69b9369727fc9cdde260e6fe0f	3161	src/installer/steps/partition.rs
+100644	blob	ec3ef102d387015d6a27c07bd5a94dd330f75e38	7572	src/installer/traits.rs
+100644	blob	cfce1a611720068b1cedb2ea07ebd56cd0627953	5853	src/lib.rs
+100644	blob	df068629286bbbffe1afafc284cdb4fadf127ecf	2397	src/logging.rs
+040000	tree	7efa2235db95cb9ca9f925db52a68a0dbc363348		src/scripts
+100644	blob	49e8cc03f682b9c4d85420c665b2837d8d3b7625	365	src/scripts/lvm-workaround.sh
+100644	blob	227d4567d6a91dc773b9d1ecdfe7c4298bced802	7830	src/upgrade.rs
+040000	tree	6e316985c9a468accee92e5975c0aec5222cbef4		tests
+100755	blob	e5ef55ac352e62976757101a27c9fbfd48ef69a7	1253	tests/install-bios.sh
+100755	blob	2d16d44c8c4c0f090abf8825549b1c6f02860aed	996	tests/install.sh
+100755	blob	7387871038a44e45d3fb53507b63857e93cb1ffa	250	tests/loopback.sh
+100755	blob	c434f9538694dcddfdf1d260ead88f3accdf7cdb	1834	tests/partition-basic.sh
+100755	blob	d02a6108d2914ba08dc1fde44e6778adbcea9f72	1460	tests/partition-encryption-keyfile.sh
+100755	blob	ff31e4815989a8d00ef128c7c6cf20921929efc3	1232	tests/partition-encryption-reuse.sh
+100755	blob	70ebf4b8153b0158ad963b48aa1fdc9ea172b93f	1056	tests/partition-encryption.sh
+100755	blob	8fd640b81b7af428da7fd0e76b3c614a05d4999f	1332	tests/partition-lvm-reuse.sh
+100755	blob	e098cf03d58309af9c19a72eb8f1be821a2e2023	1083	tests/partition-lvm.sh
+100755	blob	30a9b8af1484de02b57a898f8ff6cc587b3635dd	1996	tests/partition-moving.sh
+100755	blob	6122eb55efe65613d14b4baa5a28cab86f41ac92	1607	tests/partition-resizing.sh
+100755	blob	f56cfa7131e7bcbcc597a5ec849ccbd0df2c0d15	259	tests/qemu.sh

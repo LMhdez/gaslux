@@ -1,0 +1,11 @@
+{
+  "id": 44582546627,
+  "head_sha": "3a10dac2d85dd19849a0736d8f57558827277794",
+  "path": ".github/workflows/zorin-installed-initramfs-reboot.yml",
+  "event": "pull_request",
+  "status": "completed",
+  "conclusion": "success",
+  "created_at": "2026-11-19T17:56:43Z",
+  "updated_at": "2026-11-19T18:03:35Z",
+  "html_url": "https://github.com/LMhdez/gaslux/actions/runs/44582546627"
+}

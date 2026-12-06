@@ -1,0 +1,2844 @@
+[
+  {
+    "number": 446,
+    "state": "open",
+    "draft": true,
+    "merged_at": null,
+    "merge_commit_sha": "096c3e563aa6fcbee13c5b0506c7594d699898b2",
+    "head": {
+      "ref": "fix/separate-development-pause",
+      "sha": "1556b92f4f3eda7ca2f76655150ee7d1688e57fd",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    },
+    "base": {
+      "ref": "main",
+      "sha": "d465194770361986a83f3f1c1c19178a6eb58cd8",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    }
+  },
+  {
+    "number": 445,
+    "state": "open",
+    "draft": true,
+    "merged_at": null,
+    "merge_commit_sha": "6601eb89682cc668757075c79fddb8bc2a4b438a",
+    "head": {
+      "ref": "feat/ollama-iterative-diagnostics",
+      "sha": "100bbf5e4064908294b25d0927b72ca46922d272",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    },
+    "base": {
+      "ref": "main",
+      "sha": "d465194770361986a83f3f1c1c19178a6eb58cd8",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    }
+  },
+  {
+    "number": 444,
+    "state": "open",
+    "draft": true,
+    "merged_at": null,
+    "merge_commit_sha": "0bdc46a994d820caaa8bad0ba45225f4a4066d0b",
+    "head": {
+      "ref": "feat/q4os-squashfs-rootfs-preflight",
+      "sha": "5a182fe8c34abd139847ba36b4f357db1b7cb2de",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    },
+    "base": {
+      "ref": "dev",
+      "sha": "d89f1547c50787e4640164e34bfd1863134e2908",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    }
+  },
+  {
+    "number": 443,
+    "state": "open",
+    "draft": true,
+    "merged_at": null,
+    "merge_commit_sha": "61ad02fd13a7e6325ed422a6b04389a19ef6b164",
+    "head": {
+      "ref": "feat/six-distro-backend-provisioning",
+      "sha": "67059c88c04b96326f16fc9d723a8c120b50e0b3",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    },
+    "base": {
+      "ref": "dev",
+      "sha": "d89f1547c50787e4640164e34bfd1863134e2908",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    }
+  },
+  {
+    "number": 442,
+    "state": "open",
+    "draft": true,
+    "merged_at": null,
+    "merge_commit_sha": "f95954f592fa1b855da45b6de90e9dcd1267e9e3",
+    "head": {
+      "ref": "feat/six-distro-lifecycle-and-zorin-pin",
+      "sha": "314e259a6222b3a08a80999c4793834f12ae4816",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    },
+    "base": {
+      "ref": "dev",
+      "sha": "d89f1547c50787e4640164e34bfd1863134e2908",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    }
+  },
+  {
+    "number": 441,
+    "state": "open",
+    "draft": true,
+    "merged_at": null,
+    "merge_commit_sha": "f2520654548f5b97bf27f4a1b675e8e38cfd6ee0",
+    "head": {
+      "ref": "fix/q4os-611-iso-ovmf-lab",
+      "sha": "cb8e9ad9240da11e5a71d1260bb60b6fea56d732",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    },
+    "base": {
+      "ref": "dev",
+      "sha": "d89f1547c50787e4640164e34bfd1863134e2908",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    }
+  },
+  {
+    "number": 440,
+    "state": "open",
+    "draft": true,
+    "merged_at": null,
+    "merge_commit_sha": "502b05460b812c1acc75bbeade2eb4fe0f1130ab",
+    "head": {
+      "ref": "feat/cachyos-preflight-handoff-audit",
+      "sha": "938189d09db5ffd6443f1e6d90e6e1fc75f74b5a",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    },
+    "base": {
+      "ref": "dev",
+      "sha": "d89f1547c50787e4640164e34bfd1863134e2908",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    }
+  },
+  {
+    "number": 439,
+    "state": "open",
+    "draft": true,
+    "merged_at": null,
+    "merge_commit_sha": "7430b1a8a886c1b1fa82d6b5f2dc025e293b740b",
+    "head": {
+      "ref": "fix/historical-merged-parent-reconciliation",
+      "sha": "55540002ccd84e47513049b8ba6dc326ed6c44e3",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    },
+    "base": {
+      "ref": "main",
+      "sha": "d465194770361986a83f3f1c1c19178a6eb58cd8",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    }
+  },
+  {
+    "number": 438,
+    "state": "open",
+    "draft": false,
+    "merged_at": null,
+    "merge_commit_sha": "26b1dcadd11e9c2bfd668382a07de1c38e0dfe2f",
+    "head": {
+      "ref": "feat/dedicated-integrator-v4",
+      "sha": "5f43e869e0587dd9449ee391b332071231ee9112",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    },
+    "base": {
+      "ref": "main",
+      "sha": "d465194770361986a83f3f1c1c19178a6eb58cd8",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    }
+  },
+  {
+    "number": 431,
+    "state": "open",
+    "draft": false,
+    "merged_at": null,
+    "merge_commit_sha": "184f5c579fca5c8c48e0a044026e0ae483edb3fd",
+    "head": {
+      "ref": "lab/gaslux-review-probe-v1-candidate",
+      "sha": "afdf58873cd862c6a8bf359824d6b6fb11b168f0",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    },
+    "base": {
+      "ref": "lab/gaslux-review-probe-v1-base",
+      "sha": "87b14e62f59da27d1a859741a9d149973414920f",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    }
+  },
+  {
+    "number": 422,
+    "state": "open",
+    "draft": true,
+    "merged_at": null,
+    "merge_commit_sha": "75c4e8f8cc3ecf928629d237b3122680921fd98b",
+    "head": {
+      "ref": "feat/lifecycle-private-lab-composition",
+      "sha": "1469b96ffd9490a3024edae556162eb8043bee64",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    },
+    "base": {
+      "ref": "main",
+      "sha": "d465194770361986a83f3f1c1c19178a6eb58cd8",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    }
+  },
+  {
+    "number": 420,
+    "state": "open",
+    "draft": true,
+    "merged_at": null,
+    "merge_commit_sha": "47c7c2e72aea1fbc1a6064cc9c55b4b662f28fbc",
+    "head": {
+      "ref": "fix/safety1-preferred-efi-temp-exclusive-20261124",
+      "sha": "b9fe9b37c532431dbf6c7d72a0e9f9a2886b6544",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    },
+    "base": {
+      "ref": "dev",
+      "sha": "d89f1547c50787e4640164e34bfd1863134e2908",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    }
+  },
+  {
+    "number": 418,
+    "state": "open",
+    "draft": true,
+    "merged_at": null,
+    "merge_commit_sha": "bb0f7d7d46bbfca2d704655250004efe6a956a74",
+    "head": {
+      "ref": "feat/private-windows-media-preflight",
+      "sha": "07938cfeef55fc684bb85ddfd9a000a49c78160e",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    },
+    "base": {
+      "ref": "main",
+      "sha": "d408ffa603272007d9cb0c2c896ed1789f775a80",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    }
+  },
+  {
+    "number": 416,
+    "state": "open",
+    "draft": true,
+    "merged_at": null,
+    "merge_commit_sha": "85130cb8aa8afa4de8e6460d74fa2c077c8d9d6e",
+    "head": {
+      "ref": "fix/actions-windows-vm-and-safety-readiness-20261124",
+      "sha": "5cfb82657b7ea58fc8c750a2ae1474643426f30c",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    },
+    "base": {
+      "ref": "main",
+      "sha": "d408ffa603272007d9cb0c2c896ed1789f775a80",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    }
+  },
+  {
+    "number": 413,
+    "state": "open",
+    "draft": true,
+    "merged_at": null,
+    "merge_commit_sha": "dc74eb731af09c532eed00cc99e2a747bc06f0c3",
+    "head": {
+      "ref": "bot/gaslux-feature-q4os-d89f1547c507",
+      "sha": "da29e55120ab7317d4eea5b1def9642e118f1861",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    },
+    "base": {
+      "ref": "dev",
+      "sha": "d89f1547c50787e4640164e34bfd1863134e2908",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    }
+  },
+  {
+    "number": 412,
+    "state": "open",
+    "draft": true,
+    "merged_at": null,
+    "merge_commit_sha": "ca47adc22cee38585f1631dd643044ad8a3376b8",
+    "head": {
+      "ref": "bot/gaslux-feature-popos-d89f1547c507",
+      "sha": "660684b923c0c1bb8a9767464d1f23929ceb2715",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    },
+    "base": {
+      "ref": "dev",
+      "sha": "d89f1547c50787e4640164e34bfd1863134e2908",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    }
+  },
+  {
+    "number": 411,
+    "state": "open",
+    "draft": true,
+    "merged_at": null,
+    "merge_commit_sha": "5dd2d896cb892db82955d545725cc4d5359e0b8b",
+    "head": {
+      "ref": "bot/gaslux-feature-cachyos-d89f1547c507",
+      "sha": "3ecf8be8595d6b3b1dfcecd1889a5e2c9d6119eb",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    },
+    "base": {
+      "ref": "dev",
+      "sha": "d89f1547c50787e4640164e34bfd1863134e2908",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    }
+  },
+  {
+    "number": 410,
+    "state": "open",
+    "draft": true,
+    "merged_at": null,
+    "merge_commit_sha": "e639551fae379ed60282a2ca06a665aea6de8ce1",
+    "head": {
+      "ref": "fix/factory-dedup-cross-dev-sha-20261124",
+      "sha": "dcda908ccdb21a2cb21b5b2c66caa012d52a1d57",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    },
+    "base": {
+      "ref": "main",
+      "sha": "342ebba8a6b65a2dd9e563e4133bb6837e1a640b",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    }
+  },
+  {
+    "number": 409,
+    "state": "open",
+    "draft": true,
+    "merged_at": null,
+    "merge_commit_sha": "3ebcfcf993429c2833e405da7896a65b19ba7afc",
+    "head": {
+      "ref": "bot/gaslux-feature-zorin-d89f1547c507",
+      "sha": "7ff35dfc3daae809df3dfec749a3ef0e45718486",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    },
+    "base": {
+      "ref": "dev",
+      "sha": "d89f1547c50787e4640164e34bfd1863134e2908",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    }
+  },
+  {
+    "number": 400,
+    "state": "open",
+    "draft": true,
+    "merged_at": null,
+    "merge_commit_sha": "4982257096e59cdeb6c9d52e6548dc9a2b29d6de",
+    "head": {
+      "ref": "bot/gaslux-feature-bazzite-5c34b16651f1",
+      "sha": "d68d2c42dbd38ade09a42b8cbebc46c7c4b3d897",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    },
+    "base": {
+      "ref": "dev",
+      "sha": "d89f1547c50787e4640164e34bfd1863134e2908",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    }
+  },
+  {
+    "number": 394,
+    "state": "open",
+    "draft": true,
+    "merged_at": null,
+    "merge_commit_sha": "b751a66eaad4a4b2f16a792e3d78d8b1b0b9fecf",
+    "head": {
+      "ref": "docs/mint-393-history-playbook-20261124",
+      "sha": "7bca5c2f3c00e127dea51c1a214ba0d9ef44a50a",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    },
+    "base": {
+      "ref": "dev",
+      "sha": "5c34b16651f120816fd0b13b566da3815678179b",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    }
+  },
+  {
+    "number": 388,
+    "state": "open",
+    "draft": true,
+    "merged_at": null,
+    "merge_commit_sha": "11f10fd50806d3e59c676278e2bb017a4583efc1",
+    "head": {
+      "ref": "lab/compact-quota-enospc-restore-20261122",
+      "sha": "ba1817d41330d33e500c36dc17c2f88e313c5fee",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    },
+    "base": {
+      "ref": "dev",
+      "sha": "93debc5c27538ec8b4b9b4917b05184c7369e256",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    }
+  },
+  {
+    "number": 383,
+    "state": "open",
+    "draft": true,
+    "merged_at": null,
+    "merge_commit_sha": "843f5a50bf5e4a27b2db533fbc73f9caf0b7218d",
+    "head": {
+      "ref": "test/mint-compact-overlay-ovmf-restore-20261122",
+      "sha": "f6c79778b780d8abdfaf73a8beeef664dbca6a5c",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    },
+    "base": {
+      "ref": "dev",
+      "sha": "c12e916bd92c65eb5c82e7cfb996207ff98b0865",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    }
+  },
+  {
+    "number": 365,
+    "state": "open",
+    "draft": true,
+    "merged_at": null,
+    "merge_commit_sha": "d6ce89a6a0b50ae6e29f1d693c6bbca213e9fe35",
+    "head": {
+      "ref": "automation/ai-draft-publisher-pilot-20261122",
+      "sha": "fed90d3c4d9725cc38a249c452e800bcbe540f00",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    },
+    "base": {
+      "ref": "dev",
+      "sha": "ec6f68e72b880284679e42d1c4d5a16ff75d1a5d",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    }
+  },
+  {
+    "number": 362,
+    "state": "open",
+    "draft": true,
+    "merged_at": null,
+    "merge_commit_sha": "f3d191ca7277d896e24bdf0e29519ce9dbda2c76",
+    "head": {
+      "ref": "automation/zero-credit-monitor-20261122",
+      "sha": "b6992617709504d9fdfee9e89803f0530973e8b4",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    },
+    "base": {
+      "ref": "main",
+      "sha": "b07e88fd42488591bf7a18c9a45094751e79434e",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    }
+  },
+  {
+    "number": 360,
+    "state": "open",
+    "draft": true,
+    "merged_at": null,
+    "merge_commit_sha": null,
+    "head": {
+      "ref": "audit/mint-boot-update-remove-writeset-20261122",
+      "sha": "15b620ede35ca43adf206e75c03ebc94fe9fd29e",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    },
+    "base": {
+      "ref": "dev",
+      "sha": "8e68a475d6397ba8fef2e0f9f83758545e202a5f",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    }
+  },
+  {
+    "number": 359,
+    "state": "open",
+    "draft": true,
+    "merged_at": null,
+    "merge_commit_sha": "89fcafb2195bdad21eacd7f6fd0e1bb9bc990866",
+    "head": {
+      "ref": "test/observer-real-guest-collector-20261122",
+      "sha": "17a689b3f57216c06690a0fafdf69f9d51771ed9",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    },
+    "base": {
+      "ref": "test/observer-qemu-guest-peer-origin-deny-20261122",
+      "sha": "412cca6e28d5268b10b30c3da3fd8b6e24d31a84",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    }
+  },
+  {
+    "number": 358,
+    "state": "open",
+    "draft": true,
+    "merged_at": null,
+    "merge_commit_sha": "349837ebb43d9d83f5c0dcc1fb3bbdc4fb2e6f61",
+    "head": {
+      "ref": "test/cachyos-grub-uefi-esp-effects-deny-only-20261122",
+      "sha": "f59b1837c6ab9385efa33cd29ff5724b93ccb71e",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    },
+    "base": {
+      "ref": "test/cachyos-uefi-boot-writeset-deny-only-20261122",
+      "sha": "097a8c16726b89a6ba2be4af469ea438f0345d17",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    }
+  },
+  {
+    "number": 357,
+    "state": "open",
+    "draft": true,
+    "merged_at": null,
+    "merge_commit_sha": "78e1fb4b8c4323157d86aa1588548f33fab8c15e",
+    "head": {
+      "ref": "test/bazzite-bootc-srpm-elf-binding-deny-20261122",
+      "sha": "e2cc1a4894e2365efa68e5b1957a19fafc02a97d",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    },
+    "base": {
+      "ref": "test/bazzite-native-route-readback-20261122",
+      "sha": "b6796fe3e920ca02b57041d32a2dff7d37e9c480",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    }
+  },
+  {
+    "number": 355,
+    "state": "open",
+    "draft": true,
+    "merged_at": null,
+    "merge_commit_sha": null,
+    "head": {
+      "ref": "safety2/auth-dest-128g-subprocess-red-20261122",
+      "sha": "f4f882565af2c8cf08b8b656122f9ef9c9dc01a2",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    },
+    "base": {
+      "ref": "fix/auth-dest-128g-readonly-20261122",
+      "sha": "9306d0fff8cc89794b83fe002ae133c110e641ae",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    }
+  },
+  {
+    "number": 354,
+    "state": "open",
+    "draft": true,
+    "merged_at": null,
+    "merge_commit_sha": "3514cb2058463913a3b0916c5881869bb2721db8",
+    "head": {
+      "ref": "test/observer-guest-collector-origin-20261122",
+      "sha": "8c5d48fa5ef57c65a32eb3f4dc8374b2aa1ca3b9",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    },
+    "base": {
+      "ref": "test/observer-qemu-guest-peer-origin-deny-20261122",
+      "sha": "412cca6e28d5268b10b30c3da3fd8b6e24d31a84",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    }
+  },
+  {
+    "number": 353,
+    "state": "open",
+    "draft": true,
+    "merged_at": null,
+    "merge_commit_sha": "318bf6beb96849eddae43eef5e4bde1533603aad",
+    "head": {
+      "ref": "audit/popos-build20-source-elf-20261122",
+      "sha": "0896c44472bb0ea8028ae8cbd773ec4a5b43705f",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    },
+    "base": {
+      "ref": "fix/popos-distinst-prewrite-01-deny-20261122",
+      "sha": "1ab4c582a896073f7ecadf6eab2276d857a98d43",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    }
+  },
+  {
+    "number": 352,
+    "state": "open",
+    "draft": true,
+    "merged_at": null,
+    "merge_commit_sha": "fb66f47d21b420f74b6ee15cfc37b9b54912a44f",
+    "head": {
+      "ref": "test/observer-gpt-immediate-freshness-20261122",
+      "sha": "7c23aef144ba35a5f7ecb1323432b5a8443ea9d1",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    },
+    "base": {
+      "ref": "feature/installer-observer-engine",
+      "sha": "e9055bf6e9d83d5c758b69a3a77a8c4a6fd48748",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    }
+  },
+  {
+    "number": 351,
+    "state": "open",
+    "draft": true,
+    "merged_at": null,
+    "merge_commit_sha": "3c720b65dad9fa893d7b1cd762c35d48160a92d8",
+    "head": {
+      "ref": "test/q4os-iso-signed-provenance-20261122",
+      "sha": "be3bda9eda2598cff8943af48580112e5922cd7e",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    },
+    "base": {
+      "ref": "test/q4os-native-live-readiness-20261122",
+      "sha": "ad1e3fee3b7b20b765daa89b525fff806e5b5a08",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    }
+  },
+  {
+    "number": 350,
+    "state": "open",
+    "draft": true,
+    "merged_at": null,
+    "merge_commit_sha": "f1fad572fbc77589e7f8c7e37ee3b0245ca447b6",
+    "head": {
+      "ref": "test/mint-ab-storage-blocker-20261122",
+      "sha": "f24e33fbdcfeb442bc37a49bc39797181c68a5f3",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    },
+    "base": {
+      "ref": "fix/mint-f03-predecessor-fd-toctou-20261122",
+      "sha": "902d61b0b9ebf7d477c78bcfc9ad2a626b1460b7",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    }
+  },
+  {
+    "number": 349,
+    "state": "open",
+    "draft": true,
+    "merged_at": null,
+    "merge_commit_sha": "53b462b8faba8398f3c07db2455d9b1269576682",
+    "head": {
+      "ref": "test/cachyos-uefi-boot-writeset-deny-only-20261122",
+      "sha": "097a8c16726b89a6ba2be4af469ea438f0345d17",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    },
+    "base": {
+      "ref": "test/cachyos-bcd-fat32-trace-correlation-20261122",
+      "sha": "7d55bd4a81007dc60df7c2252bb11ca623a2a423",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    }
+  },
+  {
+    "number": 348,
+    "state": "open",
+    "draft": true,
+    "merged_at": null,
+    "merge_commit_sha": "3eb595320bcdfae54dea1055049cb5108f916cd4",
+    "head": {
+      "ref": "safety/gpt-pmbr-extent-readonly-20261122",
+      "sha": "b0181955889a2351f9f76eb462ef41f608b27dcd",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    },
+    "base": {
+      "ref": "dev",
+      "sha": "8e68a475d6397ba8fef2e0f9f83758545e202a5f",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    }
+  },
+  {
+    "number": 347,
+    "state": "open",
+    "draft": true,
+    "merged_at": null,
+    "merge_commit_sha": "6216a59eb2d3d8eb8873a1155a2013f9cec22545",
+    "head": {
+      "ref": "test/zorin-ubiquity-first-writer-20261122",
+      "sha": "410c4f8a8dcf6d19a9cd9b638e666a3d5de3ea40",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    },
+    "base": {
+      "ref": "test/zorin-ubiquity-source-gap-20261122",
+      "sha": "70f1ff728a872b414a65d645e60c7a7ec6b3f38a",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    }
+  },
+  {
+    "number": 345,
+    "state": "open",
+    "draft": true,
+    "merged_at": null,
+    "merge_commit_sha": "17375997a0c3a78ff006fe6afa0741270c880261",
+    "head": {
+      "ref": "test/q4os-native-live-readiness-20261122",
+      "sha": "ad1e3fee3b7b20b765daa89b525fff806e5b5a08",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    },
+    "base": {
+      "ref": "test/q4os-runlab-readonly-boundary-20261122",
+      "sha": "72018d795ce9aeec5f2918a888c12bec542fd2c9",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    }
+  },
+  {
+    "number": 344,
+    "state": "open",
+    "draft": true,
+    "merged_at": null,
+    "merge_commit_sha": "ed0f12800fc70788977c33423c5501fc08cdeafb",
+    "head": {
+      "ref": "test/zorin-ubiquity-source-gap-20261122",
+      "sha": "70f1ff728a872b414a65d645e60c7a7ec6b3f38a",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    },
+    "base": {
+      "ref": "test/zorin-ubiquity-precommit-deny-20261122",
+      "sha": "4a6abbdf6aee8b0380359732b4d226fdf4b28525",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    }
+  },
+  {
+    "number": 343,
+    "state": "open",
+    "draft": true,
+    "merged_at": null,
+    "merge_commit_sha": "9eed0da28183a857794c6395e3ddbed2b97f5dd8",
+    "head": {
+      "ref": "fix/popos-distinst-prewrite-01-deny-20261122",
+      "sha": "1ab4c582a896073f7ecadf6eab2276d857a98d43",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    },
+    "base": {
+      "ref": "fix/popos-gpt-fd-01-offline-20261122",
+      "sha": "61c46bc438ccec14f46ce917c36deceda92c9b28",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    }
+  },
+  {
+    "number": 342,
+    "state": "open",
+    "draft": true,
+    "merged_at": null,
+    "merge_commit_sha": null,
+    "head": {
+      "ref": "test/authenticated-destination-128g-metadata-deny-20261122",
+      "sha": "986ccf6d5ee11427e969022f6b8b5d5f48ec16c3",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    },
+    "base": {
+      "ref": "fix/contracts-authenticated-destination-readonly-20261122",
+      "sha": "7e0d1a27aa16f012fae41e2979fc9791066a7ee7",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    }
+  },
+  {
+    "number": 341,
+    "state": "open",
+    "draft": true,
+    "merged_at": null,
+    "merge_commit_sha": "c62ada66ece56b9cee3663a7ce190312f5796532",
+    "head": {
+      "ref": "test/observer-guest-collector-origin-01-20261122",
+      "sha": "587e10a90fd12abaa3111dabc0801fbf3141f0e3",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    },
+    "base": {
+      "ref": "test/observer-qemu-guest-peer-origin-deny-20261122",
+      "sha": "412cca6e28d5268b10b30c3da3fd8b6e24d31a84",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    }
+  },
+  {
+    "number": 340,
+    "state": "open",
+    "draft": true,
+    "merged_at": null,
+    "merge_commit_sha": "837b51f44d907a272194ae4e2314bdb33343a0ee",
+    "head": {
+      "ref": "safety/mint-m278-fd-green-independent-20261122",
+      "sha": "974f056edf8d8b46805057ce0dd9ab1c597e2319",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    },
+    "base": {
+      "ref": "fix/mint-f03-predecessor-fd-toctou-20261122",
+      "sha": "902d61b0b9ebf7d477c78bcfc9ad2a626b1460b7",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    }
+  },
+  {
+    "number": 339,
+    "state": "open",
+    "draft": true,
+    "merged_at": null,
+    "merge_commit_sha": "321b1a2e25d9847e35109e5abde9a19a8f7b84d4",
+    "head": {
+      "ref": "test/zorin-ubiquity-precommit-deny-20261122",
+      "sha": "4a6abbdf6aee8b0380359732b4d226fdf4b28525",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    },
+    "base": {
+      "ref": "test/zorin-ubiquity-handoff-deny-20261122",
+      "sha": "421d1c84f832b9196783acaefdd5d74c0bbca803",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    }
+  },
+  {
+    "number": 338,
+    "state": "open",
+    "draft": true,
+    "merged_at": null,
+    "merge_commit_sha": "cce7463c444166b417624c8939f9bd0fc4a31d1e",
+    "head": {
+      "ref": "test/q4os-runlab-readonly-boundary-20261122",
+      "sha": "72018d795ce9aeec5f2918a888c12bec542fd2c9",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    },
+    "base": {
+      "ref": "fix/q4os-qmp-legacy-factory-error-boundary-20261122",
+      "sha": "f6a446b2c3e4ec05cefdc2d084a3024464ca912e",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    }
+  },
+  {
+    "number": 336,
+    "state": "open",
+    "draft": true,
+    "merged_at": null,
+    "merge_commit_sha": "ae0d5509de14931b599e6f143541d3ce1a33deab",
+    "head": {
+      "ref": "fix/mint-f03-predecessor-fd-toctou-20261122",
+      "sha": "902d61b0b9ebf7d477c78bcfc9ad2a626b1460b7",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    },
+    "base": {
+      "ref": "fix/mint-ab-f03-evidence-completeness-20261121",
+      "sha": "7b8954a51b8c68819a4dc57358f17df74aee00fa",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    }
+  },
+  {
+    "number": 335,
+    "state": "open",
+    "draft": true,
+    "merged_at": null,
+    "merge_commit_sha": "cac9caec0eca7e1f1b514af5524d72b66ec61ade",
+    "head": {
+      "ref": "test/safety-cachy-bcd-682-independent-rca-20261122",
+      "sha": "71f11c94f73e671296c4f8661e4c1bb42d17d67c",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    },
+    "base": {
+      "ref": "dev",
+      "sha": "8e68a475d6397ba8fef2e0f9f83758545e202a5f",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    }
+  },
+  {
+    "number": 333,
+    "state": "open",
+    "draft": true,
+    "merged_at": null,
+    "merge_commit_sha": "ad5ab3c7c66b2c7b812327c969d9f9ad7e97e6fc",
+    "head": {
+      "ref": "test/zorin-ubiquity-handoff-deny-20261122",
+      "sha": "421d1c84f832b9196783acaefdd5d74c0bbca803",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    },
+    "base": {
+      "ref": "audit/zorin-fd-toctou-20261121",
+      "sha": "a26c0cda741323f0d4457aa662daa85279e726e5",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    }
+  },
+  {
+    "number": 332,
+    "state": "open",
+    "draft": true,
+    "merged_at": null,
+    "merge_commit_sha": "cdc3375befb364aac1f50a77a4b908ccf1ee5233",
+    "head": {
+      "ref": "test/zorin-evidence-overclaim-deny-20261122",
+      "sha": "f4915aa4d5dc78b470588e62725f6bbe818f2dd1",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    },
+    "base": {
+      "ref": "test/zorin181-windows10-genuine-cow-firstboot-20261120",
+      "sha": "c26db28473520d8d43d4833a5f9c98eceef363e4",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    }
+  },
+  {
+    "number": 331,
+    "state": "open",
+    "draft": true,
+    "merged_at": null,
+    "merge_commit_sha": null,
+    "head": {
+      "ref": "test/observer-qemu-guest-peer-origin-deny-20261122",
+      "sha": "412cca6e28d5268b10b30c3da3fd8b6e24d31a84",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    },
+    "base": {
+      "ref": "dev",
+      "sha": "8e68a475d6397ba8fef2e0f9f83758545e202a5f",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    }
+  },
+  {
+    "number": 330,
+    "state": "open",
+    "draft": true,
+    "merged_at": null,
+    "merge_commit_sha": "9de09790e620c39d2535d24f73c9bec9832f6a49",
+    "head": {
+      "ref": "audit/mint-protected-offset-rca-20261122",
+      "sha": "bccba7a2e61039e0efabf02d212dbb78b522d5a0",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    },
+    "base": {
+      "ref": "fix/mint-ab-f03-evidence-completeness-20261121",
+      "sha": "7b8954a51b8c68819a4dc57358f17df74aee00fa",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    }
+  },
+  {
+    "number": 329,
+    "state": "open",
+    "draft": true,
+    "merged_at": null,
+    "merge_commit_sha": "bdde4996a2d9ce3a7be3ab493b5f9a10fcf4741c",
+    "head": {
+      "ref": "fix/popos-gpt-fd-01-offline-20261122",
+      "sha": "61c46bc438ccec14f46ce917c36deceda92c9b28",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    },
+    "base": {
+      "ref": "fix/popos-six-gpt-pinned-read-boundary-20261122",
+      "sha": "868a54c3124741eafbd4fdf7945815c52289a130",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    }
+  },
+  {
+    "number": 328,
+    "state": "open",
+    "draft": true,
+    "merged_at": null,
+    "merge_commit_sha": null,
+    "head": {
+      "ref": "integration/zorin-277-281-fd-nowriter-dev-20261122",
+      "sha": "f801d762a285b6a7b65d8f460cb857c1216909cf",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    },
+    "base": {
+      "ref": "dev",
+      "sha": "8e68a475d6397ba8fef2e0f9f83758545e202a5f",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    }
+  },
+  {
+    "number": 327,
+    "state": "open",
+    "draft": true,
+    "merged_at": null,
+    "merge_commit_sha": "c1d4dc11c67f4e4aada343886a368d4988b68434",
+    "head": {
+      "ref": "test/safety-bzd-dest-01-contract-regressions-20261122",
+      "sha": "45c430b6861ba3dce3b9e33bf3f9cccfb2b29a52",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    },
+    "base": {
+      "ref": "dev",
+      "sha": "8e68a475d6397ba8fef2e0f9f83758545e202a5f",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    }
+  },
+  {
+    "number": 326,
+    "state": "open",
+    "draft": true,
+    "merged_at": null,
+    "merge_commit_sha": null,
+    "head": {
+      "ref": "fix/contracts-capability-version-json-type-20261122",
+      "sha": "8d788081638761767ef658ccbc903e5508c76a1c",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    },
+    "base": {
+      "ref": "dev",
+      "sha": "8e68a475d6397ba8fef2e0f9f83758545e202a5f",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    }
+  },
+  {
+    "number": 324,
+    "state": "open",
+    "draft": true,
+    "merged_at": null,
+    "merge_commit_sha": "c8756a486915a0194a67ef3b7cd9290e70fc85d6",
+    "head": {
+      "ref": "fix/popos-six-gpt-pinned-read-boundary-20261122",
+      "sha": "868a54c3124741eafbd4fdf7945815c52289a130",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    },
+    "base": {
+      "ref": "fix/popos-six-gpt-safety-partial-20261122",
+      "sha": "fa2ffe35ae0398e2df83f6ee5aa948e0577686cb",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    }
+  },
+  {
+    "number": 320,
+    "state": "open",
+    "draft": true,
+    "merged_at": null,
+    "merge_commit_sha": "7ab71c97984bac03374d136c97365e67539afc82",
+    "head": {
+      "ref": "test/bazzite-native-route-readback-20261122",
+      "sha": "b6796fe3e920ca02b57041d32a2dff7d37e9c480",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    },
+    "base": {
+      "ref": "test/bazzite-atomic-write-set-readonly-20261120",
+      "sha": "db2f7c18a3f4597a6fd13a1bf627c2113063031b",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    }
+  },
+  {
+    "number": 318,
+    "state": "open",
+    "draft": true,
+    "merged_at": null,
+    "merge_commit_sha": "e4fc869cfbb702e66b275c6dd8eff48c4de431d3",
+    "head": {
+      "ref": "fix/q4os-qmp-legacy-factory-error-boundary-20261122",
+      "sha": "f6a446b2c3e4ec05cefdc2d084a3024464ca912e",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    },
+    "base": {
+      "ref": "fix/q4os-qmp-process-observability-20261122",
+      "sha": "4ea4c363ea2de4fd9d2cc8d4e1a82604eb5cef18",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    }
+  },
+  {
+    "number": 317,
+    "state": "open",
+    "draft": true,
+    "merged_at": null,
+    "merge_commit_sha": "edca2c3effc7e72935e2cf4db4a25a43d78d7986",
+    "head": {
+      "ref": "integration/q4os-historical-archive-verifier-offline-20261122",
+      "sha": "50ec710338b44753d073b55da8ff9c48982de5fd",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    },
+    "base": {
+      "ref": "dev",
+      "sha": "f44386674fff437043fee82ff6c86851d3168b78",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    }
+  },
+  {
+    "number": 314,
+    "state": "open",
+    "draft": true,
+    "merged_at": null,
+    "merge_commit_sha": "542472de19cf19a77dee9916d5bb3d25d07405c4",
+    "head": {
+      "ref": "test/cachyos-bcd-fat32-trace-correlation-20261122",
+      "sha": "7d55bd4a81007dc60df7c2252bb11ca623a2a423",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    },
+    "base": {
+      "ref": "fix/cachyos-bcd-ab-forensic-contract-no-qemu-20261121",
+      "sha": "cc700fcac9172edce3a432bf26a188d3735224e5",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    }
+  },
+  {
+    "number": 299,
+    "state": "open",
+    "draft": true,
+    "merged_at": null,
+    "merge_commit_sha": "e7f9f9702fe87eaef4efd441b4e7a3821fc75dbf",
+    "head": {
+      "ref": "fix/q4os-qmp-process-observability-20261122",
+      "sha": "4ea4c363ea2de4fd9d2cc8d4e1a82604eb5cef18",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    },
+    "base": {
+      "ref": "feature/q4os-windows-native-boundary-20261120",
+      "sha": "24eb143e7e0fcca2f9ae792bc3afa74d3814895f",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    }
+  },
+  {
+    "number": 298,
+    "state": "open",
+    "draft": true,
+    "merged_at": null,
+    "merge_commit_sha": "a08fc47a92b31fc821580d46d22d34b0c8e921f6",
+    "head": {
+      "ref": "fix/popos-six-gpt-safety-partial-20261122",
+      "sha": "fa2ffe35ae0398e2df83f6ee5aa948e0577686cb",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    },
+    "base": {
+      "ref": "test/popos-six-gpt-synthetic-contracts-20261121",
+      "sha": "1f1e3a92a19d45451ad8cea26b8caa23bfe14677",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    }
+  },
+  {
+    "number": 296,
+    "state": "open",
+    "draft": true,
+    "merged_at": null,
+    "merge_commit_sha": "782fc10c6bf413f3955f0ea7ee4d227537c656a2",
+    "head": {
+      "ref": "fix/popos-six-gpt-safety-f01-f04-20261122",
+      "sha": "abeb45b2779160181ec68ab1003210c7d38c4127",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    },
+    "base": {
+      "ref": "test/popos-six-gpt-synthetic-contracts-20261121",
+      "sha": "1f1e3a92a19d45451ad8cea26b8caa23bfe14677",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    }
+  },
+  {
+    "number": 293,
+    "state": "open",
+    "draft": true,
+    "merged_at": null,
+    "merge_commit_sha": "483cbd830bba579a80cd978a6aa0dda61ac73328",
+    "head": {
+      "ref": "fix/popos-six-gpt-safety-f01-f04-20261121",
+      "sha": "609f4bf2242074c15e275629e9da220d5cf0732f",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    },
+    "base": {
+      "ref": "test/popos-six-gpt-synthetic-contracts-20261121",
+      "sha": "1f1e3a92a19d45451ad8cea26b8caa23bfe14677",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    }
+  },
+  {
+    "number": 292,
+    "state": "open",
+    "draft": true,
+    "merged_at": null,
+    "merge_commit_sha": "7ab968bf1300edaecc6903f0d653fdd7d49eb4ee",
+    "head": {
+      "ref": "test/observer-host-qemu-fd-evidence-20261121",
+      "sha": "db50e57b4e296033cb732cd4c249a0403df6b02e",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    },
+    "base": {
+      "ref": "fix/observer-qemu-oneshot-trust-boundary-20261121",
+      "sha": "1a6446b408c78386e720f8d2b1f2063c1d3f7db1",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    }
+  },
+  {
+    "number": 291,
+    "state": "open",
+    "draft": true,
+    "merged_at": null,
+    "merge_commit_sha": "4da41d3284c407f4cf9fe3a30b7baab97665fd3a",
+    "head": {
+      "ref": "test/popos-six-gpt-synthetic-contracts-20261121",
+      "sha": "1f1e3a92a19d45451ad8cea26b8caa23bfe14677",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    },
+    "base": {
+      "ref": "test/popos-genuine-windows-native-live-20261119",
+      "sha": "aa0fac5ae9c5241632bd70bdfd3d9ce92feefc3c",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    }
+  },
+  {
+    "number": 289,
+    "state": "open",
+    "draft": true,
+    "merged_at": null,
+    "merge_commit_sha": "741de35227f8c4753b87c1399587c540c9545fe0",
+    "head": {
+      "ref": "fix/safety-crosscheck-fd-toctou-provenance-20261121",
+      "sha": "e1618388cc996eb83c17cafbb7b0869837ff1af3",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    },
+    "base": {
+      "ref": "safety/disk-identity-crosscheck-20261121",
+      "sha": "d7f72b42ef73a788ff1e9b192c732a989c575872",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    }
+  },
+  {
+    "number": 287,
+    "state": "open",
+    "draft": true,
+    "merged_at": null,
+    "merge_commit_sha": "36a034479ee0f3995b150ac692dcfcd2cd9bc4eb",
+    "head": {
+      "ref": "safety/disk-identity-crosscheck-20261121",
+      "sha": "d7f72b42ef73a788ff1e9b192c732a989c575872",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    },
+    "base": {
+      "ref": "dev",
+      "sha": "6101bfebf88b43d3c1bad1e4ec19ea4a0f0761b8",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    }
+  },
+  {
+    "number": 281,
+    "state": "open",
+    "draft": true,
+    "merged_at": null,
+    "merge_commit_sha": "dcc4f01fa078d983dad527c36fb988866dd68f0a",
+    "head": {
+      "ref": "audit/zorin-fd-toctou-20261121",
+      "sha": "a26c0cda741323f0d4457aa662daa85279e726e5",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    },
+    "base": {
+      "ref": "test/zorin-synthetic-writeset-recovery-20261121",
+      "sha": "7ea97f2c2d4a7f9546ad00ad40719ebc3c498470",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    }
+  },
+  {
+    "number": 280,
+    "state": "open",
+    "draft": true,
+    "merged_at": null,
+    "merge_commit_sha": "d1743b05d56eec765a199ccbe934a3527aa797b3",
+    "head": {
+      "ref": "test/bazzite-iso45-guest-inspection-contract-20261121",
+      "sha": "8d5e8c11d9e86bf66f0902d099ff4393f86b71b2",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    },
+    "base": {
+      "ref": "test/bazzite-atomic-write-set-readonly-20261120",
+      "sha": "0cf04f2cd3eb0c75f0d40453078e14ed86f3df71",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    }
+  },
+  {
+    "number": 279,
+    "state": "open",
+    "draft": true,
+    "merged_at": null,
+    "merge_commit_sha": null,
+    "head": {
+      "ref": "fix/cachyos-bcd-ab-forensic-contract-no-qemu-20261121",
+      "sha": "cc700fcac9172edce3a432bf26a188d3735224e5",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    },
+    "base": {
+      "ref": "test/cachyos-postpacstrap-win10-same-cow-issue3",
+      "sha": "78fceddb85649ce63b58459c75f4668db1446feb",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    }
+  },
+  {
+    "number": 278,
+    "state": "open",
+    "draft": true,
+    "merged_at": null,
+    "merge_commit_sha": "4c79febb1ee6480aa1f33e26ed79cfc458abbe6d",
+    "head": {
+      "ref": "fix/mint-ab-f03-evidence-completeness-20261121",
+      "sha": "7b8954a51b8c68819a4dc57358f17df74aee00fa",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    },
+    "base": {
+      "ref": "fix/mint-ab-cross-arm-integrity-20261121",
+      "sha": "62e70e14e0730984ce959f049852d0bc79f4cba2",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    }
+  },
+  {
+    "number": 276,
+    "state": "open",
+    "draft": true,
+    "merged_at": null,
+    "merge_commit_sha": "f48d013feb810702abbe670a399afd99fc5f6fcb",
+    "head": {
+      "ref": "fix/mint-ab-forensic-inventory-gates-20261121",
+      "sha": "3cae6646cb10d14b02dafdabb7f205105d65391a",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    },
+    "base": {
+      "ref": "fix/mint-ab-cross-arm-integrity-20261121",
+      "sha": "62e70e14e0730984ce959f049852d0bc79f4cba2",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    }
+  },
+  {
+    "number": 275,
+    "state": "open",
+    "draft": true,
+    "merged_at": null,
+    "merge_commit_sha": "4aad95de32fad744d675ca06d342e932b36a6887",
+    "head": {
+      "ref": "fix/observer-qemu-oneshot-trust-boundary-20261121",
+      "sha": "1a6446b408c78386e720f8d2b1f2063c1d3f7db1",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    },
+    "base": {
+      "ref": "prep/observer-gpt-qemu-immediate-dd3e7bf2-20261121",
+      "sha": "a61dabfcf6c546efb1dc741ac72cd5a555abb0fd",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    }
+  },
+  {
+    "number": 274,
+    "state": "open",
+    "draft": true,
+    "merged_at": null,
+    "merge_commit_sha": "c4bf01de63544be8d53da589539b29944ef6889f",
+    "head": {
+      "ref": "fix/mint-ab-cross-arm-integrity-20261121",
+      "sha": "62e70e14e0730984ce959f049852d0bc79f4cba2",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    },
+    "base": {
+      "ref": "test/mint-cow-ab-checkpoint-20261120",
+      "sha": "1340b7d17fa2ad32135a0b8fefb36557f098b568",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    }
+  },
+  {
+    "number": 273,
+    "state": "open",
+    "draft": true,
+    "merged_at": null,
+    "merge_commit_sha": "d46a79f3b68d81635cd419e24de037867624420a",
+    "head": {
+      "ref": "prep/observer-gpt-qemu-immediate-dd3e7bf2-20261121",
+      "sha": "a61dabfcf6c546efb1dc741ac72cd5a555abb0fd",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    },
+    "base": {
+      "ref": "test/observer-gpt-immediate-regressions-20261121",
+      "sha": "dd3e7bf26e36499f89701393773df464ce713e4f",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    }
+  },
+  {
+    "number": 272,
+    "state": "open",
+    "draft": true,
+    "merged_at": null,
+    "merge_commit_sha": "65810bc195bbb6d6f1a129f7a744b9a0c8817af0",
+    "head": {
+      "ref": "test/observer-gpt-immediate-regressions-20261121",
+      "sha": "dd3e7bf26e36499f89701393773df464ce713e4f",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    },
+    "base": {
+      "ref": "feature/installer-observer-engine",
+      "sha": "e9055bf6e9d83d5c758b69a3a77a8c4a6fd48748",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    }
+  },
+  {
+    "number": 271,
+    "state": "open",
+    "draft": true,
+    "merged_at": null,
+    "merge_commit_sha": "3ce0d95f5ae44ef71cd7eb1d9e30f0d01abf76ad",
+    "head": {
+      "ref": "test/mint-cow-ab-checkpoint-20261120",
+      "sha": "1340b7d17fa2ad32135a0b8fefb36557f098b568",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    },
+    "base": {
+      "ref": "fix/mint-cow-crlf-shutdown-proof-20261120",
+      "sha": "7ab2a431767d212566ab57b834f299f8308dbda6",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    }
+  },
+  {
+    "number": 270,
+    "state": "open",
+    "draft": true,
+    "merged_at": null,
+    "merge_commit_sha": null,
+    "head": {
+      "ref": "integration/observer-268-rebased-dev-20261120",
+      "sha": "ea4bc70a3aac0e618372cc8cc12bb2f54e09c56f",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    },
+    "base": {
+      "ref": "dev",
+      "sha": "6101bfebf88b43d3c1bad1e4ec19ea4a0f0761b8",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    }
+  },
+  {
+    "number": 269,
+    "state": "open",
+    "draft": true,
+    "merged_at": null,
+    "merge_commit_sha": "893649f5306fdf5339e602673b0859158398fd21",
+    "head": {
+      "ref": "safety/qemu-win10-evidence-no-writer-20261120",
+      "sha": "dbc0ff99a6c63366c63763eac822fdb5900ca427",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    },
+    "base": {
+      "ref": "safety/gpt-authenticated-no-writer-20261120",
+      "sha": "f55633c90973f633dda678f583f7730fc2cdc0ce",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    }
+  },
+  {
+    "number": 268,
+    "state": "open",
+    "draft": true,
+    "merged_at": null,
+    "merge_commit_sha": null,
+    "head": {
+      "ref": "integration/observer-258-259-validation-20261120",
+      "sha": "bcb85cf352dbe6e6a104e319cc46df78625eec85",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    },
+    "base": {
+      "ref": "dev",
+      "sha": "6101bfebf88b43d3c1bad1e4ec19ea4a0f0761b8",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    }
+  },
+  {
+    "number": 267,
+    "state": "open",
+    "draft": true,
+    "merged_at": null,
+    "merge_commit_sha": "2889b317641f04c1f31fc0f52c88721489aab469",
+    "head": {
+      "ref": "safety/gpt-authenticated-no-writer-20261120",
+      "sha": "0be04192acd542646a5b6cd952e01620379edf5d",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    },
+    "base": {
+      "ref": "safety/gpt-image-identity-gate-20261120",
+      "sha": "8ed912c6934c33354b0a814201c7217043bd0197",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    }
+  },
+  {
+    "number": 266,
+    "state": "open",
+    "draft": true,
+    "merged_at": null,
+    "merge_commit_sha": "521f5accb68021a6df46ffc4960a43d08aedd63b",
+    "head": {
+      "ref": "feature/q4os-windows-native-boundary-20261120",
+      "sha": "24eb143e7e0fcca2f9ae792bc3afa74d3814895f",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    },
+    "base": {
+      "ref": "fix/q4os-evidence-dirfd-20261119",
+      "sha": "b68fc2d7d9caf2fa492ddda1e00a89e57a7dd7a5",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    }
+  },
+  {
+    "number": 264,
+    "state": "open",
+    "draft": true,
+    "merged_at": null,
+    "merge_commit_sha": "bedba3333d36668361c09f1d26df010490e34062",
+    "head": {
+      "ref": "test/zorin181-windows10-genuine-cow-firstboot-20261120",
+      "sha": "c26db28473520d8d43d4833a5f9c98eceef363e4",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    },
+    "base": {
+      "ref": "test/zorin181-synthetic-windows-cow-root-20261119",
+      "sha": "3a10dac2d85dd19849a0736d8f57558827277794",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    }
+  },
+  {
+    "number": 263,
+    "state": "open",
+    "draft": true,
+    "merged_at": null,
+    "merge_commit_sha": "163be1988968bf0f5a36c364c213d1a9cce6b023",
+    "head": {
+      "ref": "test/cachyos-postpacstrap-win10-same-cow-issue3",
+      "sha": "8b82ecdf5c5ef3e7d9d712c5d60b679bb1615f9f",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    },
+    "base": {
+      "ref": "fix/cachyos-configured-root-grant-binding-issue3",
+      "sha": "a3078779f809cc30b67899419d28fbbc05fe2398",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    }
+  },
+  {
+    "number": 262,
+    "state": "open",
+    "draft": true,
+    "merged_at": null,
+    "merge_commit_sha": "b14c6fba5131e5f9bf637c84b730e98eb44f44a8",
+    "head": {
+      "ref": "test/bazzite-atomic-write-set-readonly-20261120",
+      "sha": "7fc4b2b601517f4d0462abdfe439679ed8d8d5c4",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    },
+    "base": {
+      "ref": "test/bazzite-blivet-gui-observer-cow-20261119",
+      "sha": "0b3be2e0061a4a2e211490098a5f861a41f7d93c",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    }
+  },
+  {
+    "number": 261,
+    "state": "open",
+    "draft": true,
+    "merged_at": null,
+    "merge_commit_sha": null,
+    "head": {
+      "ref": "safety/windows-ntfs-readonly-mounted-guard-20261120",
+      "sha": "b98946b57283ab1d4ddc1ad1c03f5b871ae04e1a",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    },
+    "base": {
+      "ref": "dev",
+      "sha": "6101bfebf88b43d3c1bad1e4ec19ea4a0f0761b8",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    }
+  },
+  {
+    "number": 259,
+    "state": "open",
+    "draft": true,
+    "merged_at": null,
+    "merge_commit_sha": "14bd8d352565ca5f4d39cdfa782e6f20a7b9917d",
+    "head": {
+      "ref": "feature/installer-observer-engine",
+      "sha": "e9055bf6e9d83d5c758b69a3a77a8c4a6fd48748",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    },
+    "base": {
+      "ref": "integration/observer-base-8347bdd",
+      "sha": "8347bdd60e28ea0b4d6c61268d1ce0c9ee1e220c",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    }
+  },
+  {
+    "number": 258,
+    "state": "open",
+    "draft": true,
+    "merged_at": null,
+    "merge_commit_sha": null,
+    "head": {
+      "ref": "docs/distro-one-shot-playbooks-20261119",
+      "sha": "9b434a6a2b96b7a02fded73eb2ef66753bddde5d",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    },
+    "base": {
+      "ref": "dev",
+      "sha": "34d50646783498000eb13dbaf8a63220e63ff719",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    }
+  },
+  {
+    "number": 231,
+    "state": "open",
+    "draft": true,
+    "merged_at": null,
+    "merge_commit_sha": null,
+    "head": {
+      "ref": "fix/q4os-win10-first-logon-and-ovmf-diagnostics",
+      "sha": "304af7519b7851cfd92626ca846e9d64c679eda1",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    },
+    "base": {
+      "ref": "feature/q4os-windows10-qcow2-lab",
+      "sha": "6a852e1b65c8b8d04b9439ce77ad367cbd941ac0",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    }
+  },
+  {
+    "number": 217,
+    "state": "open",
+    "draft": true,
+    "merged_at": null,
+    "merge_commit_sha": "7cdac6814c2d947628ef187ee1b7277a69d55b24",
+    "head": {
+      "ref": "fix/windows-hmp-native-com1-regressions-20261118",
+      "sha": "b46e375b12940bfb525068895f279b78b6908cd4",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    },
+    "base": {
+      "ref": "security/windows11-final-com1-drain-after-qemu-exit",
+      "sha": "fb38c4fefa8833c39d0a947a3de90819bf4f7042",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    }
+  },
+  {
+    "number": 205,
+    "state": "open",
+    "draft": true,
+    "merged_at": null,
+    "merge_commit_sha": "9ad6dc5ac15fd69684d6b8a944b3c7ddd0306fd6",
+    "head": {
+      "ref": "integration/cachyos-auth-handoff-pr10-20261118",
+      "sha": "b373e1f8f6e1dc7069aa53619474b5d7a58593ac",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    },
+    "base": {
+      "ref": "feature/cachyos-shared-cow-pacstrap-integrated-issue3",
+      "sha": "86926665f139ddea4828879afb814ea839f2c6fb",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    }
+  },
+  {
+    "number": 204,
+    "state": "open",
+    "draft": true,
+    "merged_at": null,
+    "merge_commit_sha": "428baee0c7f05a71cabc6a1b38bc6a50c9a0ce1a",
+    "head": {
+      "ref": "test/mint-win10-fourth-bcd-winre-evidence-20261118",
+      "sha": "11b44063dd14e8c88f962043520e26d9dde14841",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    },
+    "base": {
+      "ref": "fix/mint-cow-guestfs-tar-stage-20261118",
+      "sha": "b678ecafc1c0890dd8393787459305463a5abcf5",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    }
+  },
+  {
+    "number": 192,
+    "state": "open",
+    "draft": true,
+    "merged_at": null,
+    "merge_commit_sha": "7eae103d4e774169c97a5d52e5b383fca23336f6",
+    "head": {
+      "ref": "integration/windows-cow-bcd-rebased-20261117",
+      "sha": "9aafaca1e366c60d7c0be2162df934a20be97d5e",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    },
+    "base": {
+      "ref": "test/windows10-thirdboot-after-overlay",
+      "sha": "162e41e37e91d3efd394c265cc1c4fcddb2a6ea0",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    }
+  },
+  {
+    "number": 180,
+    "state": "open",
+    "draft": true,
+    "merged_at": null,
+    "merge_commit_sha": "c3f21de3802e6e9b6e84b1307271ce8864429212",
+    "head": {
+      "ref": "test/cachyos-win10-archiso-windows-hashes-ro-issue3",
+      "sha": "c3f6e01cba7da76e01bf6eaa346641dafd949c62",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    },
+    "base": {
+      "ref": "test/cachyos-win10-real-archiso-readonly-issue3",
+      "sha": "60ea702eda4d814b218f10f0c728ef87aa8b1a36",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    }
+  },
+  {
+    "number": 56,
+    "state": "open",
+    "draft": true,
+    "merged_at": null,
+    "merge_commit_sha": "9a343147457906e97c91c17b5cad7167b30907bd",
+    "head": {
+      "ref": "feature/cachyos-windows-guest-evidence-binding",
+      "sha": "5827a7a2666cfd24a98b1e2a1b395fe6db51ef25",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    },
+    "base": {
+      "ref": "feature/cachyos-windows-transaction-readonly-bridge",
+      "sha": "a4e089bf921a92fa9fd412308874e66c0933c589",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    }
+  },
+  {
+    "number": 42,
+    "state": "open",
+    "draft": true,
+    "merged_at": null,
+    "merge_commit_sha": "8035a2d8d166fe73daf296b7a50d9ced762ad45c",
+    "head": {
+      "ref": "feature/cachyos-qemu-updates-snapshot-recovery",
+      "sha": "9726bc74416ea235a5957a1f7d95f35807f679c3",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    },
+    "base": {
+      "ref": "feature/cachyos-qemu-pacstrap-firstboot",
+      "sha": "9df24dd5f5e2ac751f8c373daa53a7114173e0de",
+      "repo": {
+        "full_name": "LMhdez/gaslux",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 0
+      }
+    }
+  }
+]

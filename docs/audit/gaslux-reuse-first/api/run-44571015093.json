@@ -1,0 +1,11 @@
+{
+  "id": 44571015093,
+  "head_sha": "ccd7d838e94cf7db4c4f10ee82ed26dfffd476d9",
+  "path": ".github/workflows/cachyos-windows10-shared-root-pacstrap.yml",
+  "event": "pull_request",
+  "status": "completed",
+  "conclusion": "success",
+  "created_at": "2026-11-19T16:52:42Z",
+  "updated_at": "2026-11-19T17:21:51Z",
+  "html_url": "https://github.com/LMhdez/gaslux/actions/runs/44571015093"
+}

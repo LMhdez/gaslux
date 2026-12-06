@@ -1,0 +1,495 @@
+[
+  {
+    "number": 69,
+    "state": "open",
+    "draft": false,
+    "merged_at": null,
+    "merge_commit_sha": "ccdd43292c3099e161eed5eb6906f13d548d2822",
+    "head": {
+      "ref": "cachyos-support",
+      "sha": "970449339c2f9e62a89049cc46fcfcb4d3b732b9",
+      "repo": {
+        "full_name": "nixopsec/libertix",
+        "private": false,
+        "default_branch": "main",
+        "fork": true,
+        "forks_count": 0
+      }
+    },
+    "base": {
+      "ref": "main",
+      "sha": "8ed01b7b272f4ee6dc8b436ff6781cbe128c6b7d",
+      "repo": {
+        "full_name": "ekimiateam/libertix",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 12
+      }
+    }
+  },
+  {
+    "number": 52,
+    "state": "open",
+    "draft": false,
+    "merged_at": null,
+    "merge_commit_sha": "3aa849cf894f7c3b94b717b5a5bf539f2aaff3e8",
+    "head": {
+      "ref": "feature/distribution-cards",
+      "sha": "9a3aca145dd19f665d3079bb3da35a1c0d93dd44",
+      "repo": {
+        "full_name": "VectorSophie/libertix",
+        "private": false,
+        "default_branch": "main",
+        "fork": true,
+        "forks_count": 0
+      }
+    },
+    "base": {
+      "ref": "dev",
+      "sha": "63ffbc42cf0a1065a624a45a963ae9cc172e4177",
+      "repo": {
+        "full_name": "ekimiateam/libertix",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 12
+      }
+    }
+  },
+  {
+    "number": 51,
+    "state": "open",
+    "draft": false,
+    "merged_at": null,
+    "merge_commit_sha": "d8c6740b645f09c668eefc401e8a73fa54c4726b",
+    "head": {
+      "ref": "feature/allocation-screen",
+      "sha": "7578ea2cd4e938717b79493409682728f31a5c6c",
+      "repo": {
+        "full_name": "VectorSophie/libertix",
+        "private": false,
+        "default_branch": "main",
+        "fork": true,
+        "forks_count": 0
+      }
+    },
+    "base": {
+      "ref": "dev",
+      "sha": "63ffbc42cf0a1065a624a45a963ae9cc172e4177",
+      "repo": {
+        "full_name": "ekimiateam/libertix",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 12
+      }
+    }
+  },
+  {
+    "number": 50,
+    "state": "open",
+    "draft": false,
+    "merged_at": null,
+    "merge_commit_sha": "df36820cae10f3e90cbdcc592384b5263d8ab974",
+    "head": {
+      "ref": "fix/grub-menu-icons",
+      "sha": "42d6dd8c9e618ebc0b3fd452cfa17fde9060029e",
+      "repo": {
+        "full_name": "VectorSophie/libertix",
+        "private": false,
+        "default_branch": "main",
+        "fork": true,
+        "forks_count": 0
+      }
+    },
+    "base": {
+      "ref": "dev",
+      "sha": "63ffbc42cf0a1065a624a45a963ae9cc172e4177",
+      "repo": {
+        "full_name": "ekimiateam/libertix",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 12
+      }
+    }
+  },
+  {
+    "number": 48,
+    "state": "closed",
+    "draft": false,
+    "merged_at": "2026-11-01T18:14:11Z",
+    "merge_commit_sha": "14ef39381099b5a314ed15edf4a63ba90e5fc2f4",
+    "head": {
+      "ref": "docs/readme-banner",
+      "sha": "96bf68fd7c0fb285d4add60feb2da2926947b7a8",
+      "repo": {
+        "full_name": "ekimiateam/libertix",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 12
+      }
+    },
+    "base": {
+      "ref": "dev",
+      "sha": "91bd68483ed89a783cb18c7b7900eaa5834e1175",
+      "repo": {
+        "full_name": "ekimiateam/libertix",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 12
+      }
+    }
+  },
+  {
+    "number": 47,
+    "state": "closed",
+    "draft": false,
+    "merged_at": "2026-11-01T16:14:36Z",
+    "merge_commit_sha": "91bd68483ed89a783cb18c7b7900eaa5834e1175",
+    "head": {
+      "ref": "feature/verified-recovery-cleanup",
+      "sha": "4dd0b3a5812716c9e8105654a2b32036ec1cdacb",
+      "repo": {
+        "full_name": "ekimiateam/libertix",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 12
+      }
+    },
+    "base": {
+      "ref": "dev",
+      "sha": "0d80cc9390c42d1ad0cc9fb2119fe2a487c94aad",
+      "repo": {
+        "full_name": "ekimiateam/libertix",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 12
+      }
+    }
+  },
+  {
+    "number": 45,
+    "state": "closed",
+    "draft": false,
+    "merged_at": "2026-10-31T17:38:46Z",
+    "merge_commit_sha": "0d80cc9390c42d1ad0cc9fb2119fe2a487c94aad",
+    "head": {
+      "ref": "feature/error-support-report",
+      "sha": "d20a1ca29919213059ac1f802cb3a017f307d9ca",
+      "repo": {
+        "full_name": "ekimiateam/libertix",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 12
+      }
+    },
+    "base": {
+      "ref": "dev",
+      "sha": "d31ee9b7b5ca53c6f0670aa5db263ccbe947aaf9",
+      "repo": {
+        "full_name": "ekimiateam/libertix",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 12
+      }
+    }
+  },
+  {
+    "number": 42,
+    "state": "closed",
+    "draft": false,
+    "merged_at": "2026-10-24T10:17:42Z",
+    "merge_commit_sha": "d31ee9b7b5ca53c6f0670aa5db263ccbe947aaf9",
+    "head": {
+      "ref": "fix/issue-32-permission-warnings",
+      "sha": "4650042acff4ca5888329df26ffeed283582a9c8",
+      "repo": {
+        "full_name": "ekimiateam/libertix",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 12
+      }
+    },
+    "base": {
+      "ref": "dev",
+      "sha": "9102e70b38e3bd9d819dd7446970ce526abafb60",
+      "repo": {
+        "full_name": "ekimiateam/libertix",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 12
+      }
+    }
+  },
+  {
+    "number": 41,
+    "state": "closed",
+    "draft": false,
+    "merged_at": "2026-10-23T11:53:43Z",
+    "merge_commit_sha": "9102e70b38e3bd9d819dd7446970ce526abafb60",
+    "head": {
+      "ref": "fix/issue-38-first-boot-logs",
+      "sha": "c14d4ca60335ad4e24f95a23f1af58a446953aca",
+      "repo": {
+        "full_name": "ekimiateam/libertix",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 12
+      }
+    },
+    "base": {
+      "ref": "dev",
+      "sha": "8c2b15f2d35e62c4f2c194a557ecebcaa44b1883",
+      "repo": {
+        "full_name": "ekimiateam/libertix",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 12
+      }
+    }
+  },
+  {
+    "number": 40,
+    "state": "closed",
+    "draft": false,
+    "merged_at": "2026-10-23T10:20:48Z",
+    "merge_commit_sha": "996107717d0d0db6887a9d7be9269f68d866c1af",
+    "head": {
+      "ref": "feature/reuse-downloaded-iso",
+      "sha": "13ed7c9a1dfc95bb4ac7ec402f5f6aa39bf6d861",
+      "repo": {
+        "full_name": "VectorSophie/libertix",
+        "private": false,
+        "default_branch": "main",
+        "fork": true,
+        "forks_count": 0
+      }
+    },
+    "base": {
+      "ref": "dev",
+      "sha": "38d94fa1d20c02e1eeadf2b525e4f42d885006bd",
+      "repo": {
+        "full_name": "ekimiateam/libertix",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 12
+      }
+    }
+  },
+  {
+    "number": 31,
+    "state": "closed",
+    "draft": false,
+    "merged_at": null,
+    "merge_commit_sha": "1a3b29c5368a32811bfdb464528b330c7bc5c970",
+    "head": {
+      "ref": "feat/thoxos-distribution",
+      "sha": "cea51f7ef0bb5a14bea3d5a353bb7b39b0e1d321",
+      "repo": {
+        "full_name": "ttracx/libertix",
+        "private": false,
+        "default_branch": "main",
+        "fork": true,
+        "forks_count": 0
+      }
+    },
+    "base": {
+      "ref": "main",
+      "sha": "6a8873a2038f4e8986ed12ef7c0d4f19132d5228",
+      "repo": {
+        "full_name": "ekimiateam/libertix",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 12
+      }
+    }
+  },
+  {
+    "number": 30,
+    "state": "closed",
+    "draft": false,
+    "merged_at": "2026-10-23T11:37:31Z",
+    "merge_commit_sha": "8c2b15f2d35e62c4f2c194a557ecebcaa44b1883",
+    "head": {
+      "ref": "feature/campaign-worker-dispatch",
+      "sha": "2cc825a75a579cbcab0bc4f141b271542be20366",
+      "repo": {
+        "full_name": "VectorSophie/libertix",
+        "private": false,
+        "default_branch": "main",
+        "fork": true,
+        "forks_count": 0
+      }
+    },
+    "base": {
+      "ref": "dev",
+      "sha": "996107717d0d0db6887a9d7be9269f68d866c1af",
+      "repo": {
+        "full_name": "ekimiateam/libertix",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 12
+      }
+    }
+  },
+  {
+    "number": 20,
+    "state": "closed",
+    "draft": false,
+    "merged_at": "2026-09-06T13:45:21Z",
+    "merge_commit_sha": "6b0a37cff358c196ba3a886f8034e2c4671b8880",
+    "head": {
+      "ref": "fix/rollback-disk-settle",
+      "sha": "4deb31ade93e41c52a09dacf804bf8ce1ba93679",
+      "repo": {
+        "full_name": "VectorSophie/libertix",
+        "private": false,
+        "default_branch": "main",
+        "fork": true,
+        "forks_count": 0
+      }
+    },
+    "base": {
+      "ref": "dev",
+      "sha": "42528306f2421da90869bb42412214ca544f290c",
+      "repo": {
+        "full_name": "ekimiateam/libertix",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 12
+      }
+    }
+  },
+  {
+    "number": 17,
+    "state": "closed",
+    "draft": false,
+    "merged_at": "2026-08-25T17:32:40Z",
+    "merge_commit_sha": "95a3e10c5df758e38b616470c504f2ddb6095963",
+    "head": {
+      "ref": "feature/korean-locale",
+      "sha": "61335336d3e3668c15a0c88e3e53b101914aa9dc",
+      "repo": {
+        "full_name": "VectorSophie/libertix",
+        "private": false,
+        "default_branch": "main",
+        "fork": true,
+        "forks_count": 0
+      }
+    },
+    "base": {
+      "ref": "dev",
+      "sha": "366285d8272299065a90981336adb96e56ac62b2",
+      "repo": {
+        "full_name": "ekimiateam/libertix",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 12
+      }
+    }
+  },
+  {
+    "number": 16,
+    "state": "closed",
+    "draft": false,
+    "merged_at": "2026-08-23T16:43:19Z",
+    "merge_commit_sha": "c76413148dd5ad2a753bcfcd26cf7372cdaeee93",
+    "head": {
+      "ref": "fix/compat-disk-diagnostics",
+      "sha": "d252c95f35084d5a79a276a0707b3fcbfe6f0f65",
+      "repo": {
+        "full_name": "VectorSophie/libertix",
+        "private": false,
+        "default_branch": "main",
+        "fork": true,
+        "forks_count": 0
+      }
+    },
+    "base": {
+      "ref": "dev",
+      "sha": "b35a56e118adffe1ef3fafe9e22a8af1e5fcf384",
+      "repo": {
+        "full_name": "ekimiateam/libertix",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 12
+      }
+    }
+  },
+  {
+    "number": 14,
+    "state": "closed",
+    "draft": false,
+    "merged_at": "2026-08-23T16:17:19Z",
+    "merge_commit_sha": "b35a56e118adffe1ef3fafe9e22a8af1e5fcf384",
+    "head": {
+      "ref": "chore/code-cleanup",
+      "sha": "4290e0f97620fd4881175f2ba9a6d83d69ef0408",
+      "repo": {
+        "full_name": "VectorSophie/libertix",
+        "private": false,
+        "default_branch": "main",
+        "fork": true,
+        "forks_count": 0
+      }
+    },
+    "base": {
+      "ref": "dev",
+      "sha": "65a74f219930f53f0cadd92ad812b528efdd1f41",
+      "repo": {
+        "full_name": "ekimiateam/libertix",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 12
+      }
+    }
+  },
+  {
+    "number": 12,
+    "state": "closed",
+    "draft": false,
+    "merged_at": "2026-08-19T10:02:19Z",
+    "merge_commit_sha": "a98007dd06bc1157e584820aea61197cc025f963",
+    "head": {
+      "ref": "chore/contributor-hygiene",
+      "sha": "5642b92ec47d09d28292a00bc3fa64214db040b1",
+      "repo": {
+        "full_name": "VectorSophie/libertix",
+        "private": false,
+        "default_branch": "main",
+        "fork": true,
+        "forks_count": 0
+      }
+    },
+    "base": {
+      "ref": "main",
+      "sha": "e8962e1010a54740ff67c25c4f885f1fcf7bc224",
+      "repo": {
+        "full_name": "ekimiateam/libertix",
+        "private": false,
+        "default_branch": "main",
+        "fork": false,
+        "forks_count": 12
+      }
+    }
+  }
+]

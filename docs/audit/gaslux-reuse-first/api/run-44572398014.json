@@ -1,0 +1,11 @@
+{
+  "id": 44572398014,
+  "head_sha": "0f3613a67e542ab630ba933e0f96c12325367199",
+  "path": ".github/workflows/windows-cachyos-post-ext4-fourth-boot.yml",
+  "event": "push",
+  "status": "completed",
+  "conclusion": "failure",
+  "created_at": "2026-11-19T17:00:22Z",
+  "updated_at": "2026-11-19T17:52:32Z",
+  "html_url": "https://github.com/LMhdez/gaslux/actions/runs/44572398014"
+}

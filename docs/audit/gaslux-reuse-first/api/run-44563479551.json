@@ -1,0 +1,11 @@
+{
+  "id": 44563479551,
+  "head_sha": "9726bc74416ea235a5957a1f7d95f35807f679c3",
+  "path": ".github/workflows/cachyos-official-iso.yml",
+  "event": "push",
+  "status": "completed",
+  "conclusion": "success",
+  "created_at": "2026-11-19T16:12:37Z",
+  "updated_at": "2026-11-19T16:42:43Z",
+  "html_url": "https://github.com/LMhdez/gaslux/actions/runs/44563479551"
+}

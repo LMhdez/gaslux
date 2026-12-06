@@ -1,0 +1,1218 @@
+mode	type	sha	size	path
+100644	blob	97c14af11cef560f17bd67d99df6e792607bccfb	321	.gitattributes
+040000	tree	9df2c6901686b34d9c2112feb98a3e9d24033a64		.github
+100644	blob	8679d54cb332f6be546de1eca9c56dc0cdf71f0b	94	.github/CODEOWNERS
+040000	tree	fa09efda569a74e27978ff6a936c483b7ca6367a		.github/ISSUE_TEMPLATE
+100644	blob	c46726aca93a152db84df84cd5a6a9c7d17f944c	1505	.github/ISSUE_TEMPLATE/bug-report.yml
+100644	blob	0086358db1eb971c0cfa8739c27518bbc18a5ff4	27	.github/ISSUE_TEMPLATE/config.yml
+100644	blob	36e05a497f999a3ef4f30d3bd549592c10382567	835	.github/ISSUE_TEMPLATE/feature_request.yml
+100644	blob	75cb88407c97c244fc9f1d72e16f67fd2016cdc4	111	.github/pull.yml
+100644	blob	bf5feb459aee557c16404acb3a380aa6a5a8524c	980	.github/pull_request_template.md
+100644	blob	2bb6fbe7bb3cc516f3cc7a83f785a629a9d17ea4	518	.github/renovate.json5
+040000	tree	798cdf2fb89de36b255639f4960f0ea9d771a63f		.github/workflows
+100644	blob	e33d923da43bed4085096c618d85fb6b21a9f5c3	19379	.github/workflows/build.yml
+100644	blob	42c3dfc3f3f7aa2836521060b7b533db944ff97a	8818	.github/workflows/build_iso.yml
+100644	blob	0f415b68b96934324d0e25b7aa2aace00556e331	23442	.github/workflows/changelog.py
+100644	blob	27a2b9543834143331857902500d3632200344df	1233	.github/workflows/clean.yml
+100644	blob	f1bb460ee11b9a2c884ee515ec2b52c247874a68	3083	.github/workflows/generate_release.yml
+100644	blob	23f40b14eff637479b173d27a3ae31b6bb653a62	407	.github/workflows/just-syntax-check.yml
+100644	blob	14dbc69e636316bbb8cbc582d4980723dd6a0281	3227	.github/workflows/retag.yml
+100644	blob	6d0b6fa030650e665c9715e119271d7e7dc6e9c4	3471	.github/workflows/scorecard.yml
+100644	blob	6cc687d163c6b08859d041806ededc5894a43fb8	545	.github/workflows/shellcheck.yml
+100644	blob	95a90f9b944e20aea5cd5cfc6cd89148edf1c48b	1537	.github/workflows/sign_image.yml
+100644	blob	6f1845acd042bbab578dac54f0fc6d75f777f6e5	801	.github/workflows/stale.yml
+100644	blob	605f8c75c8b8b56c27ebef95fb2291417035eaf7	1477	.github/workflows/steam_bootstrap.yml
+100644	blob	75c61823b87164dde85ad0f2c78c300e011cc8a2	34	.gitignore
+100644	blob	c848f169bcb6cefb5f01b1c421a61360def1230e	2883	.gitmodules
+040000	tree	e0df09636a99b4185a167ad80891a8b0dff1bb10		.vscode
+100644	blob	5e3f35dd8a245bbb3534bf8e1064d54097c65b0a	1441	.vscode/tasks.json
+100644	blob	29a5e9502a4f96b897d1c5dc3bfd947fef0c3765	3882	Containerfile
+100644	blob	2371d6c1222cea85276d40375f88782940cad9ed	1383	Justfile
+100644	blob	261eeb9e9f8b2b4b0d119366dda99c6fd7d35c64	11357	LICENSE
+100644	blob	6e5618010f5510486e250255c2e53172bb29e82e	26451	README-AR.md
+100644	blob	fe4294a6fe400259845ca603df066fd7cc37c88b	22394	README-BR.md
+100644	blob	b9ac76274436c2a2500844be9c764cee644feb9f	21337	README-DE.md
+100644	blob	59eb0f021d7f0157e7e4e958c194aacde173f216	26967	README-FR.md
+100644	blob	bb60e808dc8f3f7500aab803937e8ef4c52445c4	19553	README-ID.md
+100644	blob	3faf4c48c54e5af7672976188057bac7f020146a	21545	README-NL.md
+100644	blob	dda8c3b993c1bb0d6202ab9b5cad2a16ed2f33f9	33123	README-RU.md
+100644	blob	0ea0bb1ae18a289407ead819a571c05b8b4a40a2	28339	README-SPA.md
+100644	blob	403ae131dcd41b50466a57a5127c342a63384930	15954	README-SV.md
+100644	blob	4b622db1d2837d575cbdc0255866c91be6fd3c83	25224	README-TR.md
+100644	blob	4526ef136559b896ba3ba19bc2100eea806ae33a	33153	README-UK.md
+100644	blob	875abc08d03eaf52ef0957164a5ddb732ca09d7a	24422	README-ZH-TW.md
+100644	blob	b597abcc5d1f7c1d4c0cbc420394a05c2a7f3f1f	20090	README-zh-cn.md
+100644	blob	3c5fc6ea3e593fe59a758fa52548549e7b696066	23893	README.md
+100644	blob	90af29e7af0d4dfdea89e6fb3dc0e14ccac94abe	1056	SECURITY-FR.md
+100644	blob	6220141c15bcdf41d84fd96547ea6c10f2773203	999	SECURITY-NL.md
+100644	blob	3c85c0720d617c243a3dad6caee76b075167a9bb	1122	SECURITY-SV.md
+100644	blob	faa72cb6c90d86316bbf073195bf3341dfc239f4	1079	SECURITY-ZH-TW.md
+100644	blob	8d520bf21442ab4d085a719fb05e7b1f9bf98f2a	1219	SECURITY-zh-cn.md
+100644	blob	08167b5d1f093bfbdbc940def73fa3a6e8beda3e	1314	SECURITY.md
+120000	blob	17e01824afe697cbd35e9733132f08e4877d6bdc	60	announcements
+100644	blob	8628bff692d1ad3157a317b00d4f9bc694b5d2e7	119	artifacthub-repo.yml
+100755	blob	6ab35d0cad2d2cdfb643844719930b45509b9441	43701	build.py
+040000	tree	bbaff21852dc96b80a8f89e88c5e9d04523d2363		build_files
+040000	tree	9b933146c366a1c5197b9b2f2e673729aba329e2		build_files/bazzite-deck
+100755	blob	11f46aa2e695194bec82ffdccbd2e85c90212e1d	1674	build_files/bazzite-deck/01-configure-desktop.sh
+100755	blob	26da5356104557b3b4d6d70511249a12a3c586e6	3817	build_files/bazzite-deck/02-install-packages.sh
+100755	blob	dd62e804a8ae3b360295f36a6211efcb8c53b474	1662	build_files/bazzite-deck/03-install-gamescope-session.sh
+100755	blob	d459b886d7ab4745bd6da49b9c6ec32c81868653	5195	build_files/bazzite-deck/04-finalize.sh
+100755	blob	0bad8bd0673e71dad3cdc4fb0febf7598781c8ff	428	build_files/bazzite-deck/build.sh
+100644	blob	dc84676ed0a5bba87541097da15c32d33788b809	3904	build_files/bazzite-deck/steam-bootstrap.md
+040000	tree	f67b64f6f8b1ece969dbd1198ac3f5998f7e7872		build_files/bazzite-dx
+100755	blob	f8bbb6f3bd6a2b7ab444d6fcf2b666bed8dde503	1250	build_files/bazzite-dx/01-install-packages.sh
+100755	blob	f0ff7cffbbebf29c1060d81f7e4dca974dc8eb93	1657	build_files/bazzite-dx/02-configure-desktop.sh
+100755	blob	621d2276bc96fda9d8c7777a7d89869128d825a8	785	build_files/bazzite-dx/03-finalize.sh
+100755	blob	b152d45220d2b5ad7008b8ff8c7d89558ff27cda	248	build_files/bazzite-dx/build.sh
+040000	tree	4f07b1fb10e2afe8e533b2166b615841e583b35c		build_files/bazzite-nvidia
+100755	blob	131665f8cbbfdd5e89285d3206b3255219031097	1520	build_files/bazzite-nvidia/01-remove-nvidia-conflicts.sh
+100755	blob	3df115bd610d3e96c9975281ffb365adea8bf46a	2056	build_files/bazzite-nvidia/02-install-nvidia-driver.sh
+100755	blob	7e9e4b47fa9f840bc3b848a8315791accb3c12ac	2541	build_files/bazzite-nvidia/03-finalize.sh
+100755	blob	2eb1ea90b267f1b51d03775bd693795fa7db2a39	403	build_files/bazzite-nvidia/build.sh
+040000	tree	3d815bdc4d6069fe735596b347449e7f55e585b7		build_files/bazzite
+100755	blob	b6faa17eb86e348e536c1baeb3f10b532f53bb26	610	build_files/bazzite/00-version-lock.sh
+100755	blob	926a2be0f2981bf2b7a9b27e58a7bd430c6dd30c	1043	build_files/bazzite/01-copy-brew-files.sh
+100755	blob	b8a22303954ce725fe2a20d974414f29cd1598a4	1122	build_files/bazzite/02-install-nonfree-firmware-blobs.sh
+100755	blob	ba252549f20e19f915ce80574f30bcf9491884ec	3743	build_files/bazzite/03-install-kernel-akmods.sh
+100755	blob	f8a3f4d16c0f708f5ded0809baf037cc8a9b3b0c	2638	build_files/bazzite/04-initialize.sh
+100755	blob	5561503154b014fd8064d7631deb93da6d58b485	2368	build_files/bazzite/05-valve-patches.sh
+100755	blob	fd2fad9e44d5843a9096dff10919d477cca6bb54	1322	build_files/bazzite/06-global-remove.sh
+100755	blob	9ff0d19aa26859c025f318977b355eeece1ac9c0	4459	build_files/bazzite/07-install-packages.sh
+100755	blob	2e4d12e53361957597c807334bd51532fbd758f8	2248	build_files/bazzite/08-install-steam-lutris.sh
+100755	blob	ee4cd11026c9c07ed1c1f2295010eb9e2cfb072e	838	build_files/bazzite/09-install-ujust-picker.sh
+100755	blob	ddd2ced018d27fe4c107fdbe505f147f3d8e976e	715	build_files/bazzite/10-configure-desktops.sh
+100755	blob	42a14b110d86ec711312268f8f5797ae488a18f1	676	build_files/bazzite/11-ublue-os-media-automount-udev.sh
+100755	blob	db238ee0ff5e593f84c5be917ef939f20db0a071	8850	build_files/bazzite/12-finalize.sh
+100755	blob	dc99c776a636f19b4d56e096e9e5d0b136ba7f16	838	build_files/bazzite/build.sh
+040000	tree	aec831412fd9897e84f617658292df607b3c0c49		build_files/bazzite/desktop_env
+100755	blob	fc4b0b7ecaf5c35cfffc7d56dc5dd5ddf51c4eca	4982	build_files/bazzite/desktop_env/build-gnome-extensions.sh
+100755	blob	f7c00a1927d360d9fdb0ca92c0bf10a9fd686511	1722	build_files/bazzite/desktop_env/configure-gnome.sh
+100755	blob	f166dd3d6566d87c38825ff48ef70f2561740e12	1907	build_files/bazzite/desktop_env/configure-kde.sh
+100755	blob	d68c9083186d2320b01f536b47aa0f2186817a5d	1551	build_files/build-initramfs.sh
+100755	blob	5f36f691ca716fb9fe51ed399d034e4f21701228	620	build_files/build.sh
+100755	blob	0fe4cde61161eab4fe46792abcc120f7f26afb2e	1392	build_files/cleanup.sh
+100755	blob	f91c20836d2f50caab08050bd8d0ef3eb6708264	15187	build_files/finalize.sh
+100755	blob	5e560a15da0f538248fdc18fcb77b660be3e0acf	2428	build_files/image-info.sh
+100755	blob	007a6e68e3292c1cb485181b17348c51f3dd147c	628	build_files/reset-mtimes.sh
+040000	tree	875fe05fc7001279e83d4dcf016a1820a661e490		build_files/tools
+100755	blob	b18577e14e2130a8f209fd12449b8057970dd39d	202	build_files/tools/dnf5-search
+100755	blob	0ac612d497cff4820ef3890516917c1cdf86cc10	1735	build_files/tools/dnf5-setopt
+100755	blob	9b51bcd5029b2db512df30692ddbeaa22dbfaa99	1394	build_files/tools/ghcurl
+100755	blob	78476a18c455c32f57ca367d4da846fd9479ca49	955	build_files/tools/install-kmods
+100755	blob	612ba498a04227843bbe683ff6749a5c373219d8	4640	build_files/tools/steam-bootstrap
+100644	blob	bd5b1927189e8af5566a8ff399c46cbf7085d3b1	178	cosign.pub
+160000	commit	0c6949e2c4766de1312962972238945e6f57f87b		firmware
+040000	tree	e1d4836154dbd8ce709ff0601c48741207a282a8		installer
+100644	blob	1341e0bcf7b6c59e0f99fb249a8f4b8a9212be4a	570	installer/Containerfile
+100755	blob	52b92840c8eec0781bc7b3a3241e01ed5f7ed909	4343	installer/build.sh
+040000	tree	fed9fbd7a3ed972360250de660968dd030fa0354		installer/gnome_flatpaks
+100644	blob	49b2e5fa9e78887d288beb74aebe4427a5d46501	1404	installer/gnome_flatpaks/flatpaks
+100644	blob	c7515d134331ef50adebae44d2ac24a299d5a8e0	463	installer/iso.yaml
+040000	tree	d86002dc2a1fb0e185c80bf9dd5198d41678972c		installer/kde_flatpaks
+100644	blob	3f5ef8b14ea3555e08c15dd37487ca3c052f269d	884	installer/kde_flatpaks/flatpaks
+040000	tree	511eb9b75fa57f9c6f5a4335c018855da9f8cab0		installer/system_files
+040000	tree	ee01d49d3dd5d23234997ac3a30b4c1217a80863		installer/system_files/gnome
+040000	tree	a4b1cc0a2908560c0fc8466d9866c2bf1ba5e90d		installer/system_files/gnome/usr
+040000	tree	c375e9d61b8c52016ba634ecd7506f79bc4180b6		installer/system_files/gnome/usr/share
+040000	tree	cd19fe9622ab96329a2b45a200728b25dc24e408		installer/system_files/gnome/usr/share/glib-2.0
+040000	tree	dc8da8f80693e8e14a3c9a4756e6bf09d23fa289		installer/system_files/gnome/usr/share/glib-2.0/schemas
+100644	blob	712545d56b71b33b9dcb78303283ad75fe8f40e6	270	installer/system_files/gnome/usr/share/glib-2.0/schemas/zz2-org.gnome.shell.gschema.override
+040000	tree	a272e22cb0659698d14303bcd925dad7248bf789		installer/system_files/kde
+040000	tree	bd4d7726fd5609efb057c523a391f2ec062f6c52		installer/system_files/kde/etc
+040000	tree	20f40abbf5258d458865f11950b5f6865b01977b		installer/system_files/kde/etc/skel
+040000	tree	cdfeae5cfd0c1a54bce80fb5c6250904c7082a1a		installer/system_files/kde/etc/skel/.config
+100644	blob	8ba29ca12d4ba58c5940730fd9b04227a36125a0	23	installer/system_files/kde/etc/skel/.config/kwalletrc
+040000	tree	51ad490e4298af830e4c82c524b66e53fab7c017		installer/system_files/kde/usr
+040000	tree	2f0a30ed075f5b68af3624644c4221925147b8ed		installer/system_files/kde/usr/share
+040000	tree	72e9580fae714ee0a5cfeb89bd9406c5d8b4621e		installer/system_files/kde/usr/share/plasma
+040000	tree	3859e2a55e02fda7b7472e4874b036941c475a05		installer/system_files/kde/usr/share/plasma/shells
+040000	tree	920200326d6fc4560d3794fbdf765eaa68bf2888		installer/system_files/kde/usr/share/plasma/shells/org.kde.plasma.desktop
+040000	tree	8149e26208e193a862392eccb55f1005110cb84c		installer/system_files/kde/usr/share/plasma/shells/org.kde.plasma.desktop/contents
+040000	tree	c6310d157815e8187ec8b2b01dbd9e0093169e0c		installer/system_files/kde/usr/share/plasma/shells/org.kde.plasma.desktop/contents/updates
+100644	blob	33525891554286d15219dbfe80de48f030fce535	874	installer/system_files/kde/usr/share/plasma/shells/org.kde.plasma.desktop/contents/updates/bazzite-pins.js
+040000	tree	b01e09c59d5505a2f9ce6c0222d476c72ce1756e		installer/system_files/overrides
+040000	tree	f272d508e9467845fcdda106619df2342847b2e4		installer/system_files/overrides/usr
+040000	tree	f2bae14b2a5e3c27f472dc46b0340cf6209f2f6d		installer/system_files/overrides/usr/libexec
+100755	blob	d98808e8fa2b0329b78a2e3a80c95702cd42edfe	785	installer/system_files/overrides/usr/libexec/ublue-motd
+040000	tree	9672eb59523993b7940be5b9397840cecc256a2e		installer/system_files/overrides/usr/share
+040000	tree	c13b0591a2213d65aa7b21e996154545ad00654d		installer/system_files/overrides/usr/share/cockpit
+040000	tree	588de4ffff8952d9c135951d5e712f1615d67005		installer/system_files/overrides/usr/share/cockpit/branding
+040000	tree	92f192123f6eb2b8d2f91ca862b9fa0935cd3860		installer/system_files/overrides/usr/share/cockpit/branding/fedora
+100644	blob	9442c6d7fcbda7c4bd60579dcece933efb473f86	830	installer/system_files/overrides/usr/share/cockpit/branding/fedora/branding.css
+100644	blob	f3f2642c83a588ad3dfd0d44bb1e6cc7a0f0c07b	4887	installer/system_files/overrides/usr/share/cockpit/branding/fedora/logo.png
+040000	tree	a4cb478b0dd35151f6591fd065e3cb9cf8524fdc		installer/system_files/overrides/usr/share/icons
+040000	tree	f664237322851c772cb94b7fff69e8b3943baf6b		installer/system_files/overrides/usr/share/icons/hicolor
+040000	tree	bedd4ced6af7819386f0ee6aac906360c514cf50		installer/system_files/overrides/usr/share/icons/hicolor/48x48
+040000	tree	855f6103c0a9c3f9edcb4b71fd84ed986683fe50		installer/system_files/overrides/usr/share/icons/hicolor/48x48/apps
+100644	blob	4444e65e2ceec646cee1756463c189c2486f240d	5942	installer/system_files/overrides/usr/share/icons/hicolor/48x48/apps/org.fedoraproject.AnacondaInstaller.svg
+040000	tree	bedd4ced6af7819386f0ee6aac906360c514cf50		installer/system_files/overrides/usr/share/icons/hicolor/scalable
+040000	tree	855f6103c0a9c3f9edcb4b71fd84ed986683fe50		installer/system_files/overrides/usr/share/icons/hicolor/scalable/apps
+100644	blob	4444e65e2ceec646cee1756463c189c2486f240d	5942	installer/system_files/overrides/usr/share/icons/hicolor/scalable/apps/org.fedoraproject.AnacondaInstaller.svg
+040000	tree	197e28d76d76d2cd7ef477200b548c1d8ec1157e		installer/system_files/overrides/usr/share/icons/hicolor/symbolic
+040000	tree	8ab48fa6e1bcec330b63566a22c64f95f6b31087		installer/system_files/overrides/usr/share/icons/hicolor/symbolic/apps
+100644	blob	6199f7ec221b70224a018860fc10e2ce007f8c45	3791	installer/system_files/overrides/usr/share/icons/hicolor/symbolic/apps/org.fedoraproject.AnacondaInstaller-symbolic.svg
+040000	tree	b399c7c99377cbd649fb4b91c14c232fabf6e578		installer/system_files/overrides/usr/share/ublue-os
+040000	tree	c9edc07d3764c9877f090641e9a5872a20313b8b		installer/system_files/overrides/usr/share/ublue-os/motd
+100644	blob	79933c85cfa9e6196f04106786b97060d157d638	433	installer/system_files/overrides/usr/share/ublue-os/motd/bazzite.md
+100644	blob	75c0d4c23f998db8d9e191f430a87335bb3bf51f	477	installer/system_files/overrides/usr/share/ublue-os/motd/bazzite.sv.md
+040000	tree	8578cf3eddb5afc799fe0f5ad7f6241635cefe74		installer/system_files/shared
+040000	tree	c70def67533f6b3b688e85b97b6e0022cbf7bfa4		installer/system_files/shared/etc
+040000	tree	10e6d34d6cf2ecf080c9542b9be20e68926536ee		installer/system_files/shared/etc/anaconda
+040000	tree	89e6fcd11572dd271f6f5cdbec147f101f1e65ef		installer/system_files/shared/etc/anaconda/conf.d
+100644	blob	83038f92e69291871defe561dd83041a1260ca32	64	installer/system_files/shared/etc/anaconda/conf.d/anaconda.conf
+040000	tree	b943c50eef292c43b047df3488cae7ebba487bec		installer/system_files/shared/etc/anaconda/profile.d
+100644	blob	53b621e0c895bcebc1c558ba5196e8e886054bb9	527	installer/system_files/shared/etc/anaconda/profile.d/bazzite.conf
+040000	tree	8e36a518c45e0623c8def645421702c44b23217b		installer/system_files/shared/etc/skel
+040000	tree	23f5cf45d53d45b463440655a79d0d700672a007		installer/system_files/shared/etc/skel/.config
+040000	tree	ad1969b0fcca2fa6a02d515deaa454890efc074e		installer/system_files/shared/etc/skel/.config/autostart
+100644	blob	28f6a97078a5ab70e64b256a1443a5f64fe88069	94	installer/system_files/shared/etc/skel/.config/autostart/on_gui_login.desktop
+040000	tree	f856c20a45c789a5dafa79ce89ad92593c309f7a		installer/system_files/shared/usr
+040000	tree	13139ec0cc86b153639fafc8395810009c7971c0		installer/system_files/shared/usr/bin
+100755	blob	febe46f6ab2c4c46815451f10781a8983aa0fec2	5905	installer/system_files/shared/usr/bin/bootloader_restore
+100755	blob	8c91adc1d6903430f273e93adf412a8e252e341f	16090	installer/system_files/shared/usr/bin/on_gui_login.sh
+040000	tree	59ce8a5404fef1289c53946d052f9380e458214f		installer/system_files/shared/usr/share
+040000	tree	f84fe0847fe9162cd01639b5b77555fb59bf97a6		installer/system_files/shared/usr/share/anaconda
+040000	tree	8b674a9f7c7f139977cc4d1f86c1b1bdc8592864		installer/system_files/shared/usr/share/anaconda/post-scripts
+100644	blob	940e28e27487853f55c8759ef61f5e10650c2436	139	installer/system_files/shared/usr/share/anaconda/post-scripts/disable-fedora-flatpak.ks
+100644	blob	e2d35b72a81b32c657a511ce320462d4e57cbf1c	333	installer/system_files/shared/usr/share/anaconda/post-scripts/install-flatpaks.ks
+100644	blob	763d8b95747199844f6f1f2c8c6a51e757de6a28	303	installer/system_files/shared/usr/share/anaconda/post-scripts/restore-selinux-labels.ks
+040000	tree	5ae0dd8ea939812e5dc7eeb1536fe6554c162ae5		installer/system_files/shared/usr/share/applications
+100644	blob	61472dce42b99bfe038abed7dca7d31cef8c9ffa	846	installer/system_files/shared/usr/share/applications/bazzite_bootloader_restoring_tool.desktop
+040000	tree	12f0a5ad9009faa0686cde72a43efdf702446c9a		installer/system_files/shared/usr/share/conky
+100644	blob	e51370ab58ce27d2a89b05c2d009e0e2de3762f2	1835	installer/system_files/shared/usr/share/conky/conky.conf
+100755	blob	0acb70aeb20cac5b7dcdce98ce4a8529d98debe5	863	installer/system_files/shared/usr/share/conky/conky_efi.sh
+100755	blob	3ab998b06e27e28d8cc9632af0c7d058b4dc962f	10564	installer/titanoboa_hook_postrootfs.sh
+100755	blob	8459d95dc307095994c0f4c7b71c79a036bb4a27	904	installer/titanoboa_hook_preinitramfs.sh
+040000	tree	ab1b9a8fe16de51eadc278b3c68ed65aac7cab85		just_scripts
+100755	blob	a34d835a2211a916af49e4bb59c8501496281524	367	just_scripts/cleanup-images.sh
+100755	blob	b8342e7b7ed5d852364c30647fa0591f7b7bc9e5	927	just_scripts/get-defaults.sh
+100755	blob	ced50b6bf2951c6fa129aca4ad8b52f7f05e599f	276	just_scripts/list-images.sh
+040000	tree	dd355178062eaae8d0fae8d01809990e8fbc5ac0		post_install_files
+040000	tree	0ef076bf9954a0daa4751615b7f53dc4f4b1fd87		post_install_files/resilio_sync
+100644	blob	e307ff111d39167a6fb3722bd42e7044a3348a97	205	post_install_files/resilio_sync/fedora-resilio-sync.service
+100644	blob	af34baeaa23c24d457ed10bd6b00abf10fdb9765	124	post_install_files/resilio_sync/resilio-sync.repo
+040000	tree	bdaf65620ef961f942b16b4a7dfa9d678f0287c5		press_kit
+100644	blob	27d6ed57a23b8abdab011044ced4e1aee62fc5b0	1833	press_kit/Bazzite_BW.svg
+100644	blob	3958a11b4874b28148c3702276c1c4d6e88a6306	2535	press_kit/Bazzite_Color.svg
+100644	blob	39307df2f4ee697cad6d92c55a712e1197e4d3dd	8615	press_kit/Bazzite_Color_Long.svg
+100644	blob	7abf26d4bf2cedf81ec57284526a9ba55a8093f6	8888	press_kit/Bazzite_Color_Long_Light_BG.svg
+100644	blob	050161e8bdac1764d6a8e5d3d0ad2a27ca1045b2	7814	press_kit/Bazzite_Long_BW.svg
+100644	blob	f257f79546ad067fdfdcf2abeb5ba2e7024b1405	52035	press_kit/Bazzite_Tagline.svg
+100644	blob	25de59061de010cc9f478ffeb723fd63183b0883	52355	press_kit/Bazzite_Tagline_Light_BG.svg
+100644	blob	9f785456cbac366c6461f7acbeb88ff7799e6c1d	2874	press_kit/README.md
+040000	tree	5656beb68fa23fc7bb7661186b6f71fb3d89a695		press_kit/art
+100644	blob	cee29e3e3d1f06df5dc538ac8eb7cf166baa00a3	136504	press_kit/art/Bazzite_41_Announcement.webp
+100644	blob	94c7dc49c9ef64b2de01240246f6503a88af865c	1263059	press_kit/art/Bazzite_Gamemode_Intro.webm
+100644	blob	3f3cf48199655e969f2ec8543a24c3cb822fd6a5	666	press_kit/art/Bazzite_Giants.copying
+100644	blob	1a53ca2b066cd92705221913940e1b4ba92e5033	1742095	press_kit/art/Bazzite_Giants.jpg
+100644	blob	49bb74946c161a38d5e0215c8d0ef26700bcf0d7	1060352	press_kit/art/Convergence.png
+100644	blob	df90377182c882b867ec56484bbc83b96a40076a	5445447	press_kit/art/Convergence_Wallpaper.png
+100644	blob	c4f4600e29dd457f31679fcaa015249ce060722d	4634482	press_kit/art/Convergence_Wallpaper_DX.jxl
+100644	blob	48b3e6544815d0bf4368a5994531c90e338d5584	6985730	press_kit/art/Convergence_Wallpaper_DX.png
+100644	blob	633d965f3ea57552a22c990b3d4dc4d9fb68322c	3150302	press_kit/art/Shared_Library_Animated.webp
+100644	blob	4abcfdd096d42c318a47ba5208f203a34080ce26	285	press_kit/art/ametrine.copying
+100644	blob	deb4ea5438977260f1d8d350693cc62a4fa57ec3	4684979	press_kit/art/ametrine.png
+100644	blob	c84eb2cfa6537972468439e3f846034ce9c50a44	2849460	press_kit/art/character_sheet.png
+100644	blob	6d4b7eacbaaf43788216634d4bd248704f6ed89c	1057655	press_kit/art/gaming.png
+100644	blob	1ef190624cf910a2beeaffc6e91e430542c664eb	939953	press_kit/art/music.png
+100644	blob	62c3d9bc3e6928c183d3ece69d7e073c58b508fb	1251989	press_kit/art/office.png
+100644	blob	ec254b654fd3953fa9daf74910f90311707fa629	1112807	press_kit/art/streaming.png
+100644	blob	4f83a1c4d009c934bb8e79c5d9cc09505bcd9247	867462	press_kit/art/utilities.png
+040000	tree	b8c1bd0638479824ea4920cbe2c445e103048f7d		press_kit/logo_variants
+100644	blob	8bdd3847a5f9c51e7d894b4e0a740da66d2582a6	64038	press_kit/logo_variants/Bazzite A.svg
+100644	blob	d19bf36bc5e54ac9c6528b59f7e91a331090b79a	65618	press_kit/logo_variants/Bazzite AA.svg
+100644	blob	e912c4aa0a437b91fc14dd2f0202c227177f0cbb	64042	press_kit/logo_variants/Bazzite B.svg
+100644	blob	0a27b4f3c7dd018946f91264f4ff2e06ba4aee70	2108	press_kit/logo_variants/Bazzite BLM.svg
+100644	blob	51ca426674723dff2ed94f9973516e004cb5f247	34600	press_kit/logo_variants/Bazzite L.svg
+100644	blob	1930a479f8361537533545ac69a63ff4d726a0cc	108922	press_kit/logo_variants/Bazzite P.svg
+100644	blob	0ae8f8b627e6ab193955decb3f5265ca3e02326c	34080	press_kit/logo_variants/Bazzite Q.svg
+100644	blob	5c38219b724ffcdc5073825ddf5482797f490bda	114350	press_kit/logo_variants/Bazzite R.svg
+100644	blob	c712bea6ecd1db9b54f1230f5023836a854338c2	65610	press_kit/logo_variants/Bazzite T.svg
+040000	tree	e3bf552ecbc357c9a15957d2ad83cddc22ba34b2		repo_content
+100644	blob	7abf26d4bf2cedf81ec57284526a9ba55a8093f6	8888	repo_content/Bazzite.svg
+100644	blob	39307df2f4ee697cad6d92c55a712e1197e4d3dd	8615	repo_content/Bazzite_Light.svg
+100644	blob	d51ad19a5c27a110611348f7a9842799955cae36	388942	repo_content/desktop1.png
+100644	blob	2ebd9e5249cbbf9c652baeb17f6acf317d1b0192	909708	repo_content/desktop2.png
+100644	blob	91915aacaa0b547f370d6e4ff1696b8fe226d09d	661807	repo_content/distrobox.png
+100644	blob	49a3346120fe93bdd78d43809a0a869970fc441c	10302	repo_content/download.png
+100644	blob	b4127622087b46759a19ea5d0ee01288ff00d7d0	1217024	repo_content/gamemode.png
+100644	blob	139dc6e07084c7704dccc92ae7c055d573eb5586	397761	repo_content/gnome1.png
+100644	blob	2b7ede4449dc31e14a2a9046c28f8d01b13ca580	1007234	repo_content/gnome2.png
+100644	blob	d76d0d7e56b85165868839e23761e68f2bea8b54	54981	repo_content/logo.png
+100644	blob	6e34fad2cf46dfc73b3d8db1fe7aba3ee85d976e	1313572	repo_content/opengamepadui.png
+100644	blob	e83c564b7e58a500ae48682d47010a181bc89eb6	203254	repo_content/opengraph.png
+100644	blob	7edd5d47132fdfdf7ce8c12a8469c8d4a96ea5c1	1009593	repo_content/waydroid.png
+100644	blob	cc56e52433606f0a8cb5098ec1d082ca9ae4d8d9	1466	secure_boot.der
+040000	tree	f3aed4bc45cde64b28dd04be38543d0a34fb4292		spec_files
+040000	tree	571f85084d2f0b6230bc1afd2a7e98b51b47dbc2		spec_files/bees
+100644	blob	d024e5ae249da6d5e8718f07a8e476b7572f63a6	827	spec_files/bees/286.patch
+100644	blob	ac6587f35f9cc5cdb8a220a688ca2a2c85f7a2dd	1839	spec_files/bees/309.patch
+100644	blob	346d18a3066ded676f00f225ce6c6b2d322da78d	1593	spec_files/bees/bees.spec
+100644	blob	0047e33f7e0507f02cdacc4d060b2040e711e9d2	2996	spec_files/bees/openat2-glibc-const.patch
+100644	blob	75c40746a74d221151f1b0bd2cb3edeab1b5469d	1442	spec_files/bees/openat2-remove-throw.patch
+040000	tree	cf8af6a6bf9e50242a49461e1aa3e79a1177246f		spec_files/ds-inhibit
+100644	blob	162646d17720fddf055ba4fe4e371eae55b6acdb	1281	spec_files/ds-inhibit/LICENSE
+100644	blob	943900af4bb1d5170a1b83926fd12ea7370978e6	1501	spec_files/ds-inhibit/ds-inhibit.spec
+100644	blob	59b1c3a21b37e191d061b6978eaa2a5010e796bd	155	spec_files/ds-inhibit/fedora.patch
+040000	tree	05868467c7fa859423f94dc471b49e42ccede9b0		spec_files/galileo-mura
+100644	blob	2bcfada49561c1eed1319dbadfd90e09506ac820	1080	spec_files/galileo-mura/LICENSE
+100644	blob	cd45a02513e415ffbe6319c667177d955ba53c95	119	spec_files/galileo-mura/fedora.patch
+100644	blob	bbadcd2dc8c9df724d6349860e96c0d9685de23c	1222	spec_files/galileo-mura/galileo-mura.spec
+100644	blob	2f5df09c6a8bc45ef8baf00288ea5e2548bbe900	777	spec_files/galileo-mura/valve.patch
+040000	tree	b0ec460a1bc608a647bd5559af203db70c4b5d77		spec_files/gnome-search-yafti
+100644	blob	2305ad41e91369bdd3d5eef6c4f5af9ba71a33f2	1985	spec_files/gnome-search-yafti/gnome-search-yafti.spec
+040000	tree	29628836bad5c9bd10ebfcea300f9eb31547f1b5		spec_files/jupiter-fan-control
+100644	blob	056a46a313bf698177ffaccbe0e70b70bcff5ab7	1071	spec_files/jupiter-fan-control/LICENSE
+100644	blob	4b44116314fe99a399e8d04f4a9f78826c374908	1894	spec_files/jupiter-fan-control/jupiter-fan-control.spec
+040000	tree	6181917cc13ebd243c704bb5a2aa930ce205ecd1		spec_files/jupiter-hw-support
+100644	blob	9eea18731dbebb42ea3afc1c08a9d43a3c5baf79	726	spec_files/jupiter-hw-support/99-framework-steam-automount.rules
+100644	blob	05b61674e6001df710a509d79c20c9024dd7124c	203	spec_files/jupiter-hw-support/99-sdcard-rescan.rules
+100644	blob	fb3328b1c0dfee7b6f6e0ac11768696944a0cb4e	588	spec_files/jupiter-hw-support/99-steamos-automount.rules
+100644	blob	056a46a313bf698177ffaccbe0e70b70bcff5ab7	1071	spec_files/jupiter-hw-support/LICENSE
+100644	blob	7b24fdd5c25d44f8bf9c73076bac96cc55a449c7	974	spec_files/jupiter-hw-support/bazzite-btrfs.patch
+100644	blob	f07a74f16f0f179e4c6c6c134fa831b04ccd58f5	27366	spec_files/jupiter-hw-support/bazzite.png
+100644	blob	e40fc08544d17733075a863e15447e2132f445d2	639	spec_files/jupiter-hw-support/biosupdate.patch
+100644	blob	07cd191b3a7801c344efadeb8a41fbb0ebbd1d0f	8077	spec_files/jupiter-hw-support/btrfs-automount.patch
+100644	blob	d8216cedfa68d6c921f50e47bbf4c17cc56a266d	2448	spec_files/jupiter-hw-support/btrfs-format.patch
+100644	blob	9fd6b1bb354bfa659ff1f05a0c986fcd0152b359	651	spec_files/jupiter-hw-support/cursor-path.patch
+100644	blob	e11fda3ac977ded6a91f3295d67a6d271a53d185	12889	spec_files/jupiter-hw-support/fedora.patch
+100644	blob	b7df1bc06f6529b01302e76882e4ef838c6d659f	896	spec_files/jupiter-hw-support/fstrim.patch
+100644	blob	75ff55bb7220f3bc4ee6bfbd5ccf1ce61c94ffd8	766	spec_files/jupiter-hw-support/gnome.patch
+100644	blob	4822ac39f31e33f1d9aeef78c5ed886232509131	5174	spec_files/jupiter-hw-support/jupiter-hw-support-btrfs.spec
+100644	blob	7de6cec041d6b0ced3fa13ec83fc9160c40c22df	2591	spec_files/jupiter-hw-support/jupiter-sd-mounting-btrfs.spec
+100644	blob	712fe5ea02532003a7b0718413f0413cf0998c91	765	spec_files/jupiter-hw-support/more-time.patch
+100644	blob	fbbd59b5eeb50c89311d0d49bd6aa96da0d4fdaa	1781	spec_files/jupiter-hw-support/ntfs.patch
+100644	blob	b84294a9ed5743374f23b800dfa3e25dc72cc2c3	2674	spec_files/jupiter-hw-support/priv-write.patch
+100644	blob	a45e8774743b0fd29fe201f4c0f84a7696393588	6438	spec_files/jupiter-hw-support/selinux.patch
+100644	blob	f0832a6253f736ba81cf76113f7c524eaf146906	306	spec_files/jupiter-hw-support/supported-hw.patch
+100644	blob	6f1d442920c13a820ef3ddd773565a854e3c5b08	1809	spec_files/jupiter-hw-support/user.patch
+040000	tree	ebc6ecb0db08b56f31897bec337f14c930fd7755		spec_files/krunner-yafti
+100755	blob	dfa489e88b06225d35788b468967f325dac1b8eb	1739	spec_files/krunner-yafti/krunner-yafti.spec
+040000	tree	919306131fc96fe10bf0b427fabfcde64597118c		spec_files/localsearch
+100644	blob	0510a747804e5cbaa34249be44a34e3f9b319cf9	3967	spec_files/localsearch/705.patch
+100644	blob	961a00f0f9185f57dfd57bab3a230fa5ddf12bb4	5672	spec_files/localsearch/localsearch.spec
+040000	tree	d457644b2a1b02c844a4619c87b5437ffdeb8add		spec_files/steamdeck-backgrounds
+100644	blob	171ad9de4b4d42ff91d8a6b078f2bc77ae7d6c13	469	spec_files/steamdeck-backgrounds/Steam Deck Logo 1.xml
+100644	blob	ee45da7adadbd1130ef527ab5c7dfda242731304	472	spec_files/steamdeck-backgrounds/Steam Deck Logo 10.xml
+100644	blob	ec74e51a9710d3c9c1c99b82a6412bbd18552974	472	spec_files/steamdeck-backgrounds/Steam Deck Logo 11.xml
+100644	blob	3431739b388773cfdcde6885852ac755c5a11e2b	472	spec_files/steamdeck-backgrounds/Steam Deck Logo 12.xml
+100644	blob	9307daed7bc7933ead5cb1a94aa0078f7909e2bb	472	spec_files/steamdeck-backgrounds/Steam Deck Logo 13.xml
+100644	blob	fc69a89b0a91dce3985613339907c49c918518e6	469	spec_files/steamdeck-backgrounds/Steam Deck Logo 2.xml
+100644	blob	3581ad237f340669c5c8466dfcfc478cbe680bd4	469	spec_files/steamdeck-backgrounds/Steam Deck Logo 3.xml
+100644	blob	dfe438aeea45334ee51db53bc2db0c9a39c4fcfd	469	spec_files/steamdeck-backgrounds/Steam Deck Logo 4.xml
+100644	blob	5e72e2dbc1008004d7b19906f19fba90a5300c4a	469	spec_files/steamdeck-backgrounds/Steam Deck Logo 5.xml
+100644	blob	8880237925bb0431d6cbc102e1ae5157cac8bc60	469	spec_files/steamdeck-backgrounds/Steam Deck Logo 6.xml
+100644	blob	799575201f10d2e84ad5e9e4ecaf9cfa1fb1f72c	469	spec_files/steamdeck-backgrounds/Steam Deck Logo 7.xml
+100644	blob	8264b6b571831834dfd5371324115a31d9d55eaa	469	spec_files/steamdeck-backgrounds/Steam Deck Logo 8.xml
+100644	blob	fbf70f349ffe8d288f867daa7f8bde6705fd2a09	469	spec_files/steamdeck-backgrounds/Steam Deck Logo 9.xml
+100644	blob	d5175de57c34b8f9f77358aa28e2df4ace6f8de2	487	spec_files/steamdeck-backgrounds/Steam Deck Logo Default.xml
+100644	blob	1b24957b9780e2e2b74e35d3720275f7deed13fa	433	spec_files/steamdeck-backgrounds/Troll.xml
+100644	blob	59908211c36791ae91f629c1dc126a187dc598d9	1565	spec_files/steamdeck-backgrounds/steamdeck-backgrounds.spec
+040000	tree	6ba7032382e3f4f88b8e6c18298e7c1a655c753b		spec_files/steamdeck-dsp
+100644	blob	2685d8d7a9fa1a4fe74f2e3ec636368148deb770	4484	spec_files/steamdeck-dsp/bazzite.patch
+100644	blob	808c91e81a1135f883ea1138bb614bb82bad6c75	4502	spec_files/steamdeck-dsp/fedora.patch
+100644	blob	46553eaad3b12adfe89d3d61f858c2ea4c7caaeb	3113	spec_files/steamdeck-dsp/steamdeck-dsp.spec
+040000	tree	233124b91f101a41a7ba15ceaec833a1c04cc415		spec_files/steamdeck-gnome-presets
+100644	blob	6114db87192120175bb4fafd4b6a7c3c6694a940	1262	spec_files/steamdeck-gnome-presets/steamdeck-gnome-presets.spec
+100755	blob	a522e78c64589c7ef286e8ad8043e3f223f7d97e	1481	spec_files/steamdeck-gnome-presets/steamos-add-to-steam
+100755	blob	74be04dbbccf3954a43f91c71df66e69cf940b12	1716	spec_files/steamdeck-gnome-presets/steamos-add-to-steam.py
+040000	tree	449008477a2049a65fb24e9a904c0d10c5fa1685		spec_files/steamdeck-kde-presets
+100644	blob	f2ac48e642451545cbf59e5e8d10165abd1ac7ee	529	spec_files/steamdeck-kde-presets/0001-steam-virtual-keyboard.patch
+100644	blob	d159169d1050894d3ea3b98e1c965c4058208fe1	18092	spec_files/steamdeck-kde-presets/LICENSE
+100644	blob	0a6dda043c789b58b774247e304fa3b8d0033b63	1178	spec_files/steamdeck-kde-presets/bazzite_logo.patch
+100644	blob	94510627dae6c96b6f57355ac4542b6bddb97010	1180	spec_files/steamdeck-kde-presets/bazzite_logo.svgz
+100644	blob	05229dc1524d21eb7dcb2b9ce835484737b7ea02	394	spec_files/steamdeck-kde-presets/fedora.patch
+100644	blob	1ec76701ce500d108d94e53f1b368d01b83f9b95	582	spec_files/steamdeck-kde-presets/kdeglobals-desktop
+100644	blob	2e92ea03d41abcecd29005c837c306bca72bd59c	400	spec_files/steamdeck-kde-presets/kdeglobals.patch
+100644	blob	203565fb7d5aef20c442a8df592324af7bb4b3de	140	spec_files/steamdeck-kde-presets/kscreenlockerrc
+100644	blob	b0002f84ce87f5d6ba774d7cb11b5c3721a2f553	110	spec_files/steamdeck-kde-presets/kwinrc
+100644	blob	ec3eee8f2be8aa4aa1c87992556c980d5ec01735	495	spec_files/steamdeck-kde-presets/multiuser.patch
+100644	blob	989a10ba95a4fb112d9e00435a508e1394c006cd	955	spec_files/steamdeck-kde-presets/nested-desktop-resolution.patch
+100644	blob	28ccfae9464fcaa5e36c43484a8bef095838bc60	36	spec_files/steamdeck-kde-presets/plasmarc
+100644	blob	58541531f2994a6d2c22f0c2f2df68f92153778c	3961	spec_files/steamdeck-kde-presets/splash.patch
+100644	blob	65ecf382daf4d138ff095bb7858b684c21a14507	4966	spec_files/steamdeck-kde-presets/steamdeck-kde-presets-desktop.spec
+100644	blob	04fe8e4f01d51ba90ea7fa6119eeff0641f10ac1	4996	spec_files/steamdeck-kde-presets/steamdeck-kde-presets.spec
+100644	blob	c8b2e69bb0de857a21a034756c763ddced3302b0	1829	spec_files/steamdeck-kde-presets/steamdeck-le.svg
+100644	blob	d516770696767952c63159b10544bdd00b575437	1558	spec_files/steamdeck-kde-presets/ublue.patch
+100644	blob	a8e31ba8ab35b10676c2027e059989721f3be3fe	825	spec_files/steamdeck-kde-presets/vapor-metadata.patch
+040000	tree	96233b34ccba706a9f89dca87a9282a3cd836e0a		steam_bootstrap
+100644	blob	d6b7ef32c8478a48c3994dcadc86837f4371184d	14	steam_bootstrap/.gitignore
+040000	tree	83179904112c4b6685a4789558c9e879c1832a3b		system_files
+040000	tree	db5f83d9efe8336b078dc71dd5084e3ba4769ed8		system_files/deck
+040000	tree	bbb097f8af9f39ffadb023a0267293c5f6ada2b0		system_files/deck/kinoite
+040000	tree	8b29c3a1f4616b1fba62a2f7310ec69fbc81305f		system_files/deck/kinoite/etc
+040000	tree	ce875b9b2731e66aa6e784871738a8531470d43c		system_files/deck/kinoite/etc/skel
+040000	tree	b4d528b62de66fbc289807b5b17e9e6cc8d9e25e		system_files/deck/kinoite/etc/skel/.config
+100644	blob	d4a9ac107e27ed00b376b8e5cb09d2d0e1a68f2f	63	system_files/deck/kinoite/etc/skel/.config/kcminputrc
+040000	tree	023e3e7224bd74e02eabc99be562ba7862e5f39b		system_files/deck/kinoite/etc/xdg
+100644	blob	28b64ecfd1e23a2631a61cf3648e303c20434a76	131	system_files/deck/kinoite/etc/xdg/kcm-about-distrorc
+040000	tree	89cd9097893c78de62e3dd7bdab2a21d37f03995		system_files/deck/shared
+040000	tree	52fba285d6a71eb9652909f4f777d3056cfaea0c		system_files/deck/shared/etc
+040000	tree	f8d172809ee64cdddfc150ae3346d0cb862ed9a3		system_files/deck/shared/etc/NetworkManager
+040000	tree	cc054e2c7cd26a2ac829acac8a87587b3bb58644		system_files/deck/shared/etc/NetworkManager/conf.d
+100644	blob	ab331529b1658c331e86655847cae6ca1a6bb3e9	30	system_files/deck/shared/etc/NetworkManager/conf.d/99-valve-wifi-backend.conf
+040000	tree	acba81df78572b4b9498122f47e3a73bd50dc280		system_files/deck/shared/etc/UPower
+040000	tree	4671e51e835ca8db71871d8116ee52084fc26df3		system_files/deck/shared/etc/UPower/UPower.conf.d
+100644	blob	cc3cd3b5fe7f1d772440c4476469db60907eaec5	71	system_files/deck/shared/etc/UPower/UPower.conf.d/10-deck-defaults.conf
+040000	tree	7901464a88cbf81a9399ce78c88899e832c35fd3		system_files/deck/shared/etc/bluetooth
+100644	blob	d33800760a688d157f647e110f6fa02f2ee149bb	191	system_files/deck/shared/etc/bluetooth/main.conf
+040000	tree	4ed0d15eb5b82c5f1967a05caf89762502e659c1		system_files/deck/shared/etc/default
+100644	blob	bff1e15e8e590d9b2c03e6b87fb512468e7317f3	175	system_files/deck/shared/etc/default/steam-hardware-control
+040000	tree	87ccdf9c2eddf6c3f38de3e780acfcd570f70e27		system_files/deck/shared/etc/inputplumber
+040000	tree	a3a6afaba88d3c970020c4709f74bebf80b16da9		system_files/deck/shared/etc/inputplumber/capability_maps.d
+100644	blob	9a081290eb1ee3798e71fc7a65dcb4a3efc2f734	1363	system_files/deck/shared/etc/inputplumber/capability_maps.d/acer_atlas8_hid_type1.yaml
+100644	blob	0c8c9d88a8ff80213eaac013dd74e9702081bd6d	929	system_files/deck/shared/etc/inputplumber/capability_maps.d/acer_atlas8_hid_type2.yaml
+040000	tree	b7cf07db107c5867c318abea652376fe1ed25a63		system_files/deck/shared/etc/inputplumber/devices.d
+100644	blob	ded7b423858b4fb1fb1a4452857f9b5db568e0a1	994	system_files/deck/shared/etc/inputplumber/devices.d/60-cec.yaml
+100644	blob	ec5aea74fbf3e8f3d843364570b59755734b177c	1030	system_files/deck/shared/etc/inputplumber/devices.d/70-acer_atlas8.yaml
+040000	tree	0f6d55fec059858159a1aa2d07ec5d4f0effb4e4		system_files/deck/shared/etc/modprobe.d
+100644	blob	5579193b9aeac56da22234ea306183de9829527c	168	system_files/deck/shared/etc/modprobe.d/deck-blacklist.conf
+040000	tree	f86b2d633b781a8a374e8617b644b3eef11234b4		system_files/deck/shared/etc/modules-load.d
+100644	blob	4f8d4635c03cb9576b85cd79b70855c7f72ef3f4	97	system_files/deck/shared/etc/modules-load.d/hid-steaminput-preload.conf
+040000	tree	41f7d76ae5d166264093eea51ce5cbd5f8331559		system_files/deck/shared/etc/sddm.conf.d
+100644	blob	743388019d4fdf19fa9ccb6c853d9766d0df32fe	40	system_files/deck/shared/etc/sddm.conf.d/virtualkbd.conf
+040000	tree	e27d80488e63c66437fd647c8668443f426802bb		system_files/deck/shared/etc/security
+040000	tree	4edc17a2418161c56c6fe68bb3b25b02157256da		system_files/deck/shared/etc/security/rules.d
+100644	blob	b603799ebcac1a00c5dae08f57f4cc15f546adc2	21	system_files/deck/shared/etc/security/rules.d/15-proton-nice.conf
+040000	tree	c61a916bb6d48d127a8b0e34c9c8401b3fb8ef9a		system_files/deck/shared/etc/systemd
+040000	tree	6829b1fc05d45c0da6e4c1b9a63730edcd793e90		system_files/deck/shared/etc/systemd/logind.conf.d
+100644	blob	47dd088aeb1e280cfafb20939572fbe576e7330c	53	system_files/deck/shared/etc/systemd/logind.conf.d/deck.conf
+040000	tree	b566a87b144a98dd6419b7f1dcc5d3a49b651fb7		system_files/deck/shared/etc/xdg
+040000	tree	aaffb643b12a1d59b71169e2f7d25964d0364778		system_files/deck/shared/etc/xdg/autostart
+100644	blob	85176d4e10e3c9144993bc24298fb74e1027cfbb	577	system_files/deck/shared/etc/xdg/autostart/bazzite-desktop-bootstrap.desktop
+040000	tree	a9c5de0a8cd3941ace298318f70a472921c7b2d1		system_files/deck/shared/usr
+040000	tree	7dad0352c5f07dc29c26f3f4a3a3a219de0b6a8d		system_files/deck/shared/usr/bin
+100755	blob	f58058dc65d98c22006b7ce981b900c3abb549bc	3624	system_files/deck/shared/usr/bin/bazzite-desktop-bootstrap
+100755	blob	e95f4f115508d3ce552dd2ff84b00a427c39ae3c	414	system_files/deck/shared/usr/bin/return-to-gamemode
+100755	blob	43112d8e2f222707f4209adac162c8e69bb9e716	2696	system_files/deck/shared/usr/bin/steam-tweaks
+100755	blob	6224ac5b2f8989dce0be9667846ad4cb86a824fb	2871	system_files/deck/shared/usr/bin/steamos-logger
+040000	tree	b9908ac6ec1afd911cfdd4ad112fcbf1b5cad4d8		system_files/deck/shared/usr/lib
+040000	tree	4c1cc462c4b233b78793466de282b3a2907c92b5		system_files/deck/shared/usr/lib/sddm
+040000	tree	6f73e4a33fd9f1cd104c72ac511e45de4fe1b420		system_files/deck/shared/usr/lib/sddm/sddm.conf.d
+100644	blob	28fb75fc6edb3b11bab9b584f84251e1c7d32f49	103	system_files/deck/shared/usr/lib/sddm/sddm.conf.d/holo.conf
+040000	tree	3ea3a8bfb3c481226715ddd1f58f73a456bd547c		system_files/deck/shared/usr/lib/sysctl.d
+100644	blob	17afbdbae5d4c133fd26df56c13b773f44da9b1f	91	system_files/deck/shared/usr/lib/sysctl.d/60-kernel.conf
+100644	blob	7a2c2029f691bb037e74ab27f9ea2ed9b25e7d31	154	system_files/deck/shared/usr/lib/sysctl.d/65-memory.conf
+040000	tree	add4b7463543ea104790441e8c10a81ad8b90237		system_files/deck/shared/usr/lib/systemd
+040000	tree	4aecca7f20c96ba67cce54ac143bbd01fb973af0		system_files/deck/shared/usr/lib/systemd/journald.conf.d
+100644	blob	21dfde0a0e845399c104f7e552b75082ba4b9a0f	29	system_files/deck/shared/usr/lib/systemd/journald.conf.d/00-journal-persistent.conf
+100644	blob	b150f65205ec08ff712275593e4767885a64f742	27	system_files/deck/shared/usr/lib/systemd/journald.conf.d/00-journal-size.conf
+040000	tree	aaf096b566ec05f97c4180ab452fad5cddef9c19		system_files/deck/shared/usr/lib/systemd/logind.conf.d
+100644	blob	9f8c4ebe141ce34c4f561c1318fcb4c60a38d754	31	system_files/deck/shared/usr/lib/systemd/logind.conf.d/killuserprocesses.conf
+040000	tree	91339f364b992e945cfee2958e664807360fade4		system_files/deck/shared/usr/lib/systemd/system
+100644	blob	9ac41989a518d5fec6a86d850925951ac28f3f8e	75	system_files/deck/shared/usr/lib/systemd/system/ac.target
+100644	blob	0776bdf1488d8069a3d386adac34949d2e56dab5	80	system_files/deck/shared/usr/lib/systemd/system/battery.target
+100644	blob	6c11aaaa59c13954c35057ea997243741890b87e	179	system_files/deck/shared/usr/lib/systemd/system/bazzite-autologin.service
+100644	blob	01b74e33f687af5959c435a68042443431e4cb5d	587	system_files/deck/shared/usr/lib/systemd/system/pipewire-workaround.service
+100644	blob	919161e6106ceba27035d4bc37c80fd7b4ec7b7b	180	system_files/deck/shared/usr/lib/systemd/system/steam-web-debug-portforward.service
+100644	blob	546f4fc6f7b55dde417e9525f09e522cac3b867a	76	system_files/deck/shared/usr/lib/systemd/system/steam-web-debug-portforward.socket
+100644	blob	10694c9219db648750903352208fa4acb3f26ec3	614	system_files/deck/shared/usr/lib/systemd/system/wireplumber-workaround.service
+040000	tree	3062a31b560ba599c640fc9873b86709db2952da		system_files/deck/shared/usr/lib/systemd/user
+040000	tree	a13b0cbd35a1aba0a5d05b2666e8aae250a16b8e		system_files/deck/shared/usr/lib/systemd/user/orca.service.d
+100644	blob	a53a256a9f5b2c3f21a1ab7bad72729dd9784d84	153	system_files/deck/shared/usr/lib/systemd/user/orca.service.d/timeout.conf
+040000	tree	5ec8356078826a60ebb5156c18edfe35299ee774		system_files/deck/shared/usr/lib/tmpfiles.d
+100644	blob	e279eadc5a4464d85f731212635b3bf42fb00087	54	system_files/deck/shared/usr/lib/tmpfiles.d/dmi-product-serial.conf
+100644	blob	7ed882569fca1fc5ccfd227d09186921276402cf	63	system_files/deck/shared/usr/lib/tmpfiles.d/wireplumber-workaround.conf
+040000	tree	1f1e9fa19df97f02aae7c4283efafbe6ab408e46		system_files/deck/shared/usr/lib/udev
+040000	tree	e80ff08422a19098b4eb42c434c8d5546d6456cb		system_files/deck/shared/usr/lib/udev/rules.d
+100644	blob	3d5d5e0a340359685f9417f732e245670a0ff119	1057	system_files/deck/shared/usr/lib/udev/rules.d/30-steamdeck.rules
+100644	blob	91528b6c1f3989f870412120c2375fcdbd642802	244	system_files/deck/shared/usr/lib/udev/rules.d/40-backlights.rules
+100644	blob	bbd8aeeb3f0619b604185fad337da0c3e1379955	226	system_files/deck/shared/usr/lib/udev/rules.d/50-ally-fingerprint.rules
+100644	blob	7ca6a9c9df31448681275faaa34c7187ad943402	395	system_files/deck/shared/usr/lib/udev/rules.d/50-ally-x-controller.rules
+100644	blob	8e6926eca0c0d1ae1a9471b754dabfb53a5b2fac	599	system_files/deck/shared/usr/lib/udev/rules.d/50-ayaneo-3-controller.rules
+100644	blob	c125013131af10e13d3e86d0acb34cfec7f3b843	121	system_files/deck/shared/usr/lib/udev/rules.d/50-gpd-win-4-fingerprint.rules
+100644	blob	1a49c648e08074fa3a4d443710b9fd4f61c4a591	165	system_files/deck/shared/usr/lib/udev/rules.d/50-gpd-wm2-fingerprint.rules
+100644	blob	ed7ffb37ab05674a9ced39c344c3582e5dde8f49	300	system_files/deck/shared/usr/lib/udev/rules.d/50-wifi-sleep.rules
+100644	blob	718a4c0596b97031637574508f38fccc5d48d9ca	294	system_files/deck/shared/usr/lib/udev/rules.d/70-steam-jupiter-leds.rules
+100644	blob	19727baa739c091e6846029a91540e76dc35c99c	361	system_files/deck/shared/usr/lib/udev/rules.d/80-gpu-reset.rules
+100644	blob	ee1ab90121e5c447d48007ea7201723d46c32ce3	213	system_files/deck/shared/usr/lib/udev/rules.d/99-powertargets.rules
+100644	blob	3711fbac9b59adc6b48606e5951b5771ecc0b5da	196	system_files/deck/shared/usr/lib/udev/rules.d/99-steamcontroller-wakeup.rules
+040000	tree	8165849979e4d327190dee2c1ffe865a6a5ec0be		system_files/deck/shared/usr/libexec
+100755	blob	8c64239f22bc43eb3b3e8a95ee54fe2a99eadc38	1149	system_files/deck/shared/usr/libexec/bazzite-autologin
+100755	blob	abe8141fcf7f78609b710354a91f032d955ed5b3	3632	system_files/deck/shared/usr/libexec/bazzite-inputplumber-ignorelist
+040000	tree	5ee37264d4d5401067860bf0dd1b0b15e7c14115		system_files/deck/shared/usr/libexec/ogc
+100755	blob	5ecbbd07a8b9e905451c0a3c67b76d29c5465bab	3284	system_files/deck/shared/usr/libexec/ogc/os-update
+100755	blob	23f0654951073aad35bc51cdabe0e4f83abc45ba	1691	system_files/deck/shared/usr/libexec/os-branch-select
+100755	blob	6109a5e849c4a14fabfea4efd8f974948e16d52f	1110	system_files/deck/shared/usr/libexec/os-session-select
+040000	tree	83c452eb553fcd7ea6b0e39ca3bed815881c924a		system_files/deck/shared/usr/share
+040000	tree	f931f90cb0ee9965e701b2ab1bb3410ec1080496		system_files/deck/shared/usr/share/alsa
+040000	tree	dbd422796c48c28844cf6a33f4683bc39e2eecda		system_files/deck/shared/usr/share/alsa/ucm2
+040000	tree	7e96531d663752d84c1cf0396fd9fd6b5aa5812d		system_files/deck/shared/usr/share/alsa/ucm2/codecs
+040000	tree	0f447f6807633f66f88775108d28a63ff9612c86		system_files/deck/shared/usr/share/alsa/ucm2/codecs/tas2783
+100644	blob	4fbd5df899e9cd3842f9fd7e54e653b573f48c44	173	system_files/deck/shared/usr/share/alsa/ucm2/codecs/tas2783/init.conf
+040000	tree	b5690199adfd50b7857da705aefd63f34f1717ca		system_files/deck/shared/usr/share/alsa/ucm2/sof-soundwire
+100644	blob	2106f94dae0966eb892f6af8ab13f0cc16073757	510	system_files/deck/shared/usr/share/alsa/ucm2/sof-soundwire/tas2783.conf
+040000	tree	0cff060d98686866ef33b6eb8dd6182a6cdb9b8f		system_files/deck/shared/usr/share/color
+040000	tree	710eb2a9ef788a4dc8744980f9fea6cba0077d2b		system_files/deck/shared/usr/share/color/icc
+040000	tree	0ee4e884b4065c8b59faee44fb9033794a8eb7a8		system_files/deck/shared/usr/share/color/icc/colord
+100644	blob	e1406979484c6943a7759bffe358571ea90b16a6	110836	system_files/deck/shared/usr/share/color/icc/colord/Legion_GO_BT1886.icc
+100755	blob	49316d8b5d80f5eaee19c5bceda835b4a39f5711	1113748	system_files/deck/shared/usr/share/color/icc/colord/Steam_Deck.icc
+100644	blob	4a4a046eed644c21bcf184c68fdbb226587628c1	1113804	system_files/deck/shared/usr/share/color/icc/colord/Steam_Deck_Matte.icc
+040000	tree	df1ccf9b62c2fb2c5a65bd4022579d0c9f23fd03		system_files/deck/shared/usr/share/gamescope
+040000	tree	d570bfe771d7e6659038011ec99d5f2b685c7567		system_files/deck/shared/usr/share/gamescope/scripts
+040000	tree	63aa4603431262b223cfb6f96afa13d0808c0b6c		system_files/deck/shared/usr/share/gamescope/scripts/00-gamescope
+040000	tree	0afcf1dcfcc7261ca074de2c3f2c6078c81eddc8		system_files/deck/shared/usr/share/gamescope/scripts/00-gamescope/displays
+100644	blob	5f5eec898c3b22130e3a944769babb645df87b22	2047	system_files/deck/shared/usr/share/gamescope/scripts/00-gamescope/displays/gpd.win4.lcd.lua
+040000	tree	1eccbc52af72a649028931395f496aad46de2c4d		system_files/deck/shared/usr/share/pipewire
+040000	tree	29c9f28385afb3277410386385d0c50cf9f6688e		system_files/deck/shared/usr/share/pipewire/hardware-profiles
+040000	tree	09e9b9b04ef817760e13431412c4fa179a917695		system_files/deck/shared/usr/share/pipewire/hardware-profiles/asustek computer inc.-rog ally rc71l_rc71l
+100644	blob	3e11c4d04fd6dc1f00cda7a6ff11140d77190b19	1832	system_files/deck/shared/usr/share/pipewire/hardware-profiles/asustek computer inc.-rog ally rc71l_rc71l/game.wav
+040000	tree	988132e7474fbe34e689627c013e9b6b16bc3182		system_files/deck/shared/usr/share/pipewire/hardware-profiles/asustek computer inc.-rog ally rc71l_rc71l/pipewire.conf.d
+100644	blob	c0607a09c8e9eb5373c3ac16fa83f26b04108d73	3268	system_files/deck/shared/usr/share/pipewire/hardware-profiles/asustek computer inc.-rog ally rc71l_rc71l/pipewire.conf.d/filter-chain.conf
+040000	tree	d905c3dbbc1bd0ecb5257cdbf6d17aea99e7c4fe		system_files/deck/shared/usr/share/pipewire/hardware-profiles/gpd-g1617-01
+040000	tree	ca61d12578449b93b18b7bf786a06b32ab678f9f		system_files/deck/shared/usr/share/pipewire/hardware-profiles/gpd-g1617-01/pipewire.conf.d
+100644	blob	2615f958beb0005e5d81437e7ee956fef2d9fd78	5034	system_files/deck/shared/usr/share/pipewire/hardware-profiles/gpd-g1617-01/pipewire.conf.d/filter-chain.conf
+120000	blob	9fb56f0462eb2fdb86e7377c293e52368f2d009b	12	system_files/deck/shared/usr/share/pipewire/hardware-profiles/gpd-g1617-02
+120000	blob	9fb56f0462eb2fdb86e7377c293e52368f2d009b	12	system_files/deck/shared/usr/share/pipewire/hardware-profiles/gpd-g1617-02-l
+040000	tree	f0a821836d30ac327103a9ee363a69a022b80606		system_files/deck/shared/usr/share/pipewire/hardware-profiles/gpd-g1618-05
+040000	tree	25ecba938e2f31c18f26abb5a936154d4da7c536		system_files/deck/shared/usr/share/pipewire/hardware-profiles/gpd-g1618-05/pipewire.conf.d
+100644	blob	04eaab66f5a18c967377c6d4a8963ccda15d3850	1216	system_files/deck/shared/usr/share/pipewire/hardware-profiles/gpd-g1618-05/pipewire.conf.d/pipewire.conf
+040000	tree	3f0c5250d21d2395db22be086a75fa51d851d3bd		system_files/deck/shared/usr/share/pipewire/hardware-profiles/lenovo-83e1
+100644	blob	13a9ae373d799d57a054f8e868c63597511c6c8d	1048690	system_files/deck/shared/usr/share/pipewire/hardware-profiles/lenovo-83e1/multiwayCor48.wav
+040000	tree	0070ecf959ce9a948423bae4202bc1a8081d5e11		system_files/deck/shared/usr/share/pipewire/hardware-profiles/lenovo-83e1/pipewire.conf.d
+100644	blob	96a1d68fa8c7f13cc48147ceb1c73a5f2eddad89	1914	system_files/deck/shared/usr/share/pipewire/hardware-profiles/lenovo-83e1/pipewire.conf.d/filter-chain.conf
+040000	tree	a9fdec600bb8df054a5ec54e4245a7515dea9882		system_files/deck/shared/usr/share/polkit-1
+040000	tree	676799d9088405ffc81a8c6a67a1d962daf06515		system_files/deck/shared/usr/share/polkit-1/actions
+100644	blob	1033cae41b521480aedce91605abcbfd43d41672	2082	system_files/deck/shared/usr/share/polkit-1/actions/org.bazzite.policykit.gamescope-session.policy
+040000	tree	6be788128c2f7a63c91bfff464cdd6c1412844b2		system_files/deck/shared/usr/share/polkit-1/rules.d
+100644	blob	d380ccb867a7836f978a11036df24536cf4899cc	480	system_files/deck/shared/usr/share/polkit-1/rules.d/10-gamescope-session.rules
+100644	blob	893d0ce317ac85b652e9fb91c0b5ece0c7535729	256	system_files/deck/shared/usr/share/polkit-1/rules.d/bazzite-autologin.rules
+040000	tree	a16fd2a01d3a2f8d8f69c73a3d730ed6b695e709		system_files/deck/shared/usr/share/ublue-os
+040000	tree	c437c1c84a6f74347195d45f6d5a1253cc7370dd		system_files/deck/shared/usr/share/ublue-os/just
+100644	blob	8266a6e2daca48fa6e1b8e362ccda205d2a09856	10027	system_files/deck/shared/usr/share/ublue-os/just/85-bazzite-image.just
+100644	blob	4c299b371d6e8a0f8e60f279fb6a1da5ad7c1ee7	237	system_files/deck/shared/usr/share/ublue-os/just/95-bazzite-deck-session.just
+040000	tree	068ed97613ca873269db5837bb95a005495d3855		system_files/deck/shared/usr/share/ublue-os/motd
+040000	tree	40f460b2b7f1e64cc07d9b29c327bf8a08d6f369		system_files/deck/shared/usr/share/ublue-os/motd/tips
+100644	blob	a49639b59173b786a502a77b7bebd6c0959fbcfd	1111	system_files/deck/shared/usr/share/ublue-os/motd/tips/25-bazzite-deck.md
+040000	tree	6f48c0379f48dfaf350b1f0eae869f53f6f80cb6		system_files/deck/shared/usr/share/ublue-os/motd/tips/sv
+100644	blob	77f00ed729ef1e2c3d61d8d2d9ee2414c8e48efb	1190	system_files/deck/shared/usr/share/ublue-os/motd/tips/sv/25-bazzite-deck.md
+040000	tree	86c81025c609db679d920f043ebf19a75eea013c		system_files/deck/shared/usr/share/ublue-os/waydroid
+100644	blob	7cd70e150aa33870d66a593ce53f3ac0a4a88e7c	1340	system_files/deck/shared/usr/share/ublue-os/waydroid/Vendor_28de_Product_11ff.kl
+040000	tree	f5ca0b7516e44952579ad06d3b051c16730588cc		system_files/deck/shared/usr/share/wireplumber
+040000	tree	5fcf5d4b5016c7758e2e03aa58a96ee69b171e92		system_files/deck/shared/usr/share/wireplumber/hardware-profiles
+040000	tree	409aedc4336226419c1d1288f02d14794b73adc5		system_files/deck/shared/usr/share/wireplumber/hardware-profiles/asustek computer inc.-rog ally rc71l_rc71l
+040000	tree	5cde919e5ae562f737849816d8bb1b63fb637bb5		system_files/deck/shared/usr/share/wireplumber/hardware-profiles/asustek computer inc.-rog ally rc71l_rc71l/wireplumber.conf.d
+100644	blob	dcc5d35c7c7d2db4df6c6581fefc189c6a5fd885	286	system_files/deck/shared/usr/share/wireplumber/hardware-profiles/asustek computer inc.-rog ally rc71l_rc71l/wireplumber.conf.d/51-preferHDMI.conf
+100644	blob	d78f519bd77dbeb88aca924a0b0e69d28176f40d	382	system_files/deck/shared/usr/share/wireplumber/hardware-profiles/asustek computer inc.-rog ally rc71l_rc71l/wireplumber.conf.d/alsa-card0.conf
+100644	blob	ff891c05a8e6ae9cf2e7d39f6ffa118e16921c89	726	system_files/deck/shared/usr/share/wireplumber/hardware-profiles/asustek computer inc.-rog ally rc71l_rc71l/wireplumber.conf.d/alsa-card1.conf
+040000	tree	5198810b82237eeb64a6a753d890cf34c99259fe		system_files/deck/shared/usr/share/wireplumber/hardware-profiles/asustek computer inc.-rog ally x rc72la_rc72la
+040000	tree	f02b6156d70d7134e599d5e99942357f52d30b59		system_files/deck/shared/usr/share/wireplumber/hardware-profiles/asustek computer inc.-rog ally x rc72la_rc72la/wireplumber.conf.d
+100644	blob	4b69705f4471887e5ef2f084623b34f3c1d7beaf	286	system_files/deck/shared/usr/share/wireplumber/hardware-profiles/asustek computer inc.-rog ally x rc72la_rc72la/wireplumber.conf.d/51-preferHDMI.conf
+100644	blob	bcc2c4d3610f415bd0f00d3a6ba242f8920e9a23	382	system_files/deck/shared/usr/share/wireplumber/hardware-profiles/asustek computer inc.-rog ally x rc72la_rc72la/wireplumber.conf.d/alsa-card0.conf
+100644	blob	ff891c05a8e6ae9cf2e7d39f6ffa118e16921c89	726	system_files/deck/shared/usr/share/wireplumber/hardware-profiles/asustek computer inc.-rog ally x rc72la_rc72la/wireplumber.conf.d/alsa-card1.conf
+040000	tree	2a84a4236e9da80e0b4b438657e87f66a7ede028		system_files/deck/shared/usr/share/wireplumber/hardware-profiles/framework-desktop (amd ryzen ai max 300 series)
+040000	tree	f48192d4221a2452fab00878b36fba9639ed36e3		system_files/deck/shared/usr/share/wireplumber/hardware-profiles/framework-desktop (amd ryzen ai max 300 series)/wireplumber.conf.d
+100644	blob	89ae5a07f85df0aca970803af70111867799b0fc	408	system_files/deck/shared/usr/share/wireplumber/hardware-profiles/framework-desktop (amd ryzen ai max 300 series)/wireplumber.conf.d/51-preferHDMI.conf
+100644	blob	f46dcab506a1c5eb604ba4b77ec558b61a998269	253	system_files/deck/shared/usr/share/wireplumber/hardware-profiles/framework-desktop (amd ryzen ai max 300 series)/wireplumber.conf.d/60-raise-mic.conf
+040000	tree	e6977f7073227ab50faac6cfa98fd24ccbc3c39c		system_files/deck/shared/usr/share/wireplumber/hardware-profiles/gpd-g1618-05
+040000	tree	3345f4a6e22eb83a10b80bf8dced05496c857903		system_files/deck/shared/usr/share/wireplumber/hardware-profiles/gpd-g1618-05/wireplumber.conf.d
+100644	blob	8ec9d70fa703c063ad384ea09fff7b4d3aedf327	174	system_files/deck/shared/usr/share/wireplumber/hardware-profiles/gpd-g1618-05/wireplumber.conf.d/wireplumber.conf
+040000	tree	8c1b6401e806045e8ce3036f75afd44fa5c95970		system_files/deck/shared/usr/share/wireplumber/hardware-profiles/lenovo-83e1
+040000	tree	1e22bee9ef5a61d30f7fe3b7e716275c8dfcb739		system_files/deck/shared/usr/share/wireplumber/hardware-profiles/lenovo-83e1/wireplumber.conf.d
+100644	blob	f71603be382cc3f18329d516f22d09e21b153cd3	251	system_files/deck/shared/usr/share/wireplumber/hardware-profiles/lenovo-83e1/wireplumber.conf.d/51-preferHDMI.conf
+100644	blob	31cf798530f6a2acdac14fcab1fd4c36b5a6560e	317	system_files/deck/shared/usr/share/wireplumber/hardware-profiles/lenovo-83e1/wireplumber.conf.d/60-raise-internal-mic.conf
+100644	blob	7c43132ae50e36d36bf4142101e48898a18b5891	382	system_files/deck/shared/usr/share/wireplumber/hardware-profiles/lenovo-83e1/wireplumber.conf.d/alsa-card0.conf
+100644	blob	ff891c05a8e6ae9cf2e7d39f6ffa118e16921c89	726	system_files/deck/shared/usr/share/wireplumber/hardware-profiles/lenovo-83e1/wireplumber.conf.d/alsa-card1.conf
+040000	tree	a8a56afa1c3e6629ac798e6d48cc978998a42a16		system_files/deck/shared/usr/share/wireplumber/hardware-profiles/micro-star international co., ltd.-claw-7-ai+-a2vm
+040000	tree	167fc7b8f74dd4ce903ea7443437336bc54622e2		system_files/deck/shared/usr/share/wireplumber/hardware-profiles/micro-star international co., ltd.-claw-7-ai+-a2vm/wireplumber.conf.d
+100644	blob	3284b89f926e36ec0c85d5e6649f95b8056a1772	257	system_files/deck/shared/usr/share/wireplumber/hardware-profiles/micro-star international co., ltd.-claw-7-ai+-a2vm/wireplumber.conf.d/80-alsa-headroom.conf
+040000	tree	a8a56afa1c3e6629ac798e6d48cc978998a42a16		system_files/deck/shared/usr/share/wireplumber/hardware-profiles/micro-star international co., ltd.-claw-8-ai+-a2vm
+040000	tree	167fc7b8f74dd4ce903ea7443437336bc54622e2		system_files/deck/shared/usr/share/wireplumber/hardware-profiles/micro-star international co., ltd.-claw-8-ai+-a2vm/wireplumber.conf.d
+100644	blob	3284b89f926e36ec0c85d5e6649f95b8056a1772	257	system_files/deck/shared/usr/share/wireplumber/hardware-profiles/micro-star international co., ltd.-claw-8-ai+-a2vm/wireplumber.conf.d/80-alsa-headroom.conf
+040000	tree	a8a56afa1c3e6629ac798e6d48cc978998a42a16		system_files/deck/shared/usr/share/wireplumber/hardware-profiles/micro-star international co., ltd.i-claw-a1m
+040000	tree	167fc7b8f74dd4ce903ea7443437336bc54622e2		system_files/deck/shared/usr/share/wireplumber/hardware-profiles/micro-star international co., ltd.i-claw-a1m/wireplumber.conf.d
+100644	blob	3284b89f926e36ec0c85d5e6649f95b8056a1772	257	system_files/deck/shared/usr/share/wireplumber/hardware-profiles/micro-star international co., ltd.i-claw-a1m/wireplumber.conf.d/80-alsa-headroom.conf
+040000	tree	34d67963abbe38294e26f3fb48013b13d480121c		system_files/deck/shared/usr/share/wireplumber/wireplumber.conf.d
+100644	blob	f13612621cc50ecb8b4f449d584cf29078e3f3b1	315	system_files/deck/shared/usr/share/wireplumber/wireplumber.conf.d/51-disable-suspension.conf
+100644	blob	d72156a9789deb52c0161b6c667bb54232460118	380	system_files/deck/shared/usr/share/wireplumber/wireplumber.conf.d/alsa-ps-controller.conf
+100644	blob	c4911c2d5275fc3d816e2c93915f68e42a332854	1341	system_files/deck/shared/usr/share/wireplumber/wireplumber.conf.d/bluez.conf
+040000	tree	3684446df55c6e7f46138e351baf469fddc290a8		system_files/deck/silverblue
+040000	tree	1681bc5e3deedd0686458e25f31690411f9118dc		system_files/deck/silverblue/etc
+040000	tree	d7d4a5d2b137f1105449ae6dc99f43a5f23ffd4f		system_files/deck/silverblue/etc/dconf
+040000	tree	cf147ec12c5df010dd357f80b65f7c0ac4b56349		system_files/deck/silverblue/etc/dconf/db
+040000	tree	437cdaa508bb2dcefc824c2d9b1949f1564624ab		system_files/deck/silverblue/etc/dconf/db/distro.d
+100644	blob	df1221a7bfece2264906becb4a664ddccfd6ae24	199	system_files/deck/silverblue/etc/dconf/db/distro.d/10-bazzite-deck-input
+100644	blob	0c4bf55ebda2dfef01daf29ff03fed09a4f189e5	198	system_files/deck/silverblue/etc/dconf/db/distro.d/10-bazzite-deck-silverblue-logomenu
+040000	tree	7b98068855eef358a92ccccaf66f1a5c2d0123f9		system_files/deck/silverblue/usr
+040000	tree	cbdfe5a2fca264b3666474f7fe69680ff3692a5c		system_files/deck/silverblue/usr/share
+040000	tree	06fc6f4b13e930a39d0676aba6c1567ea8d4a413		system_files/deck/silverblue/usr/share/glib-2.0
+040000	tree	1f432e9008f32b7daa7bab636afa85208e7c2191		system_files/deck/silverblue/usr/share/glib-2.0/schemas
+100644	blob	fbab5266e8db980ac9fd3bac0cffd85a568d6c16	435	system_files/deck/silverblue/usr/share/glib-2.0/schemas/zz0-03-bazzite-desktop-silverblue-extensions.gschema.override
+040000	tree	58d9878064910e84240db9b82e4828458d8f13a2		system_files/deck/silverblue/usr/share/gnome-shell
+040000	tree	d5989ba47f450fc3c561687f33ceba04e064da7f		system_files/deck/silverblue/usr/share/gnome-shell/extensions
+160000	commit	b88dbfe4afb7897424b3df509e20759fd7ae7db0		system_files/deck/silverblue/usr/share/gnome-shell/extensions/block-caribou-36@lxylxy123456.ercli.dev
+160000	commit	d747e55519e7036ca74c79eea043959439b18c0d		system_files/deck/silverblue/usr/share/gnome-shell/extensions/tdp-control@opengamingcollective.org
+040000	tree	868a69369b672f782a7dd2b40d41c2ceff16093e		system_files/deck/silverblue/usr/share/ublue-os
+040000	tree	1314dfb0f9e49f077154771f54d9846258e7de78		system_files/deck/silverblue/usr/share/ublue-os/just
+100644	blob	02a537343cad9bd999302f42530c8e966850512a	717	system_files/deck/silverblue/usr/share/ublue-os/just/90-bazzite-de.just
+040000	tree	e1c84f03b5e174f3159cd7a2f519e1d2097e800e		system_files/desktop
+040000	tree	cfd0ef1f1763b638410166d0547b4f558a7e2db0		system_files/desktop/kinoite
+040000	tree	975b84b5fdf4e14f90c8d54588919449ec3b8520		system_files/desktop/kinoite/etc
+040000	tree	861d10bb7235901eab208a43de2937c902710580		system_files/desktop/kinoite/etc/skel
+040000	tree	36a310cab2dedaa993bdf863897401e7d0db034f		system_files/desktop/kinoite/etc/skel/.config
+040000	tree	9437aa4b9e909508d40a321b6e712c374d933bd4		system_files/desktop/kinoite/etc/skel/.config/gtk-4.0
+100644	blob	f364ba5c27988cf207836dab8c2cb51d84bc4e2b	57	system_files/desktop/kinoite/etc/skel/.config/gtk-4.0/gtk.css
+100644	blob	ca3a771399a1cdc3df63cf0494ce17a883ba5667	597	system_files/desktop/kinoite/etc/skel/.config/gtk-4.0/kde_window_geometry.css
+040000	tree	543b45753091423556acf2a9fe8c1fc4bd41835d		system_files/desktop/kinoite/etc/xdg
+040000	tree	974fdf75eabaae6b1d24bbbe13ea23c78044c8a2		system_files/desktop/kinoite/etc/xdg/QtProject
+100644	blob	639b7f924a0f8a4a70b5309977ef1de2287eca1a	114	system_files/desktop/kinoite/etc/xdg/QtProject/qtlogging.ini
+100644	blob	02abcef4952b4efa2615a15bf68a5db4cb7c6c80	123	system_files/desktop/kinoite/etc/xdg/kcm-about-distrorc
+040000	tree	4de4d0c2fd90abfef9ae783a3aec371448ad6621		system_files/desktop/kinoite/usr
+040000	tree	2b09ae6d7e6e10fdf93abee37d1c6013d3bc149f		system_files/desktop/kinoite/usr/bin
+100755	blob	e97ad68c6b8e3b1309043137d16d348774994cda	38	system_files/desktop/kinoite/usr/bin/kde-ptyxis
+040000	tree	f2f1f393e87f54ebf7049c200eb296e685b66133		system_files/desktop/kinoite/usr/lib
+040000	tree	9f204f8173153e1a2e869de89d00095cdfe8815b		system_files/desktop/kinoite/usr/lib/plasmalogin
+100644	blob	d1a978d726d97f454ce26d5d09e65f609930b00f	189	system_files/desktop/kinoite/usr/lib/plasmalogin/defaults.conf
+040000	tree	48e740b9efaa3235fe7e541115a55cc92f9f7ac9		system_files/desktop/kinoite/usr/lib/systemd
+040000	tree	3b464d2906403e3199b21e7c2ad696681807603b		system_files/desktop/kinoite/usr/lib/systemd/user
+100644	blob	be7862d50c115ddf653664eaa22a616659903197	318	system_files/desktop/kinoite/usr/lib/systemd/user/ntfs-nag.service
+040000	tree	cb250573475b5f9689d4c84cf25d00479b09ec66		system_files/desktop/kinoite/usr/lib/udev
+040000	tree	863c94466e72fc397762356dc9f5ccefd311b9f1		system_files/desktop/kinoite/usr/lib/udev/rules.d
+100644	blob	19727baa739c091e6846029a91540e76dc35c99c	361	system_files/desktop/kinoite/usr/lib/udev/rules.d/80-gpu-reset.rules
+040000	tree	11f229b2b221a069f4cfcf01e0890f8982e97dcf		system_files/desktop/kinoite/usr/libexec
+100755	blob	d5369eee830b3a9c84f354559171a453a418f361	1577	system_files/desktop/kinoite/usr/libexec/sunshine-start-vmon
+100755	blob	1e4d9088190190dce6fdfa64c35a2313d49a538b	869	system_files/desktop/kinoite/usr/libexec/sunshine-stop-vmon
+040000	tree	22df1eb705679a00d1708acb4af925c9001414c4		system_files/desktop/kinoite/usr/share
+040000	tree	87c9a88c46ece0327b3d116d7c4f0c4b1ae5d7a9		system_files/desktop/kinoite/usr/share/icons
+040000	tree	24cd89dcb9f1a89113d475d608238c9dc7745234		system_files/desktop/kinoite/usr/share/icons/hicolor
+040000	tree	4c9018429f81f85631cd8441059dbe69abcfa0b1		system_files/desktop/kinoite/usr/share/icons/hicolor/scalable
+040000	tree	c854ea22b117a5d269951f5adca54a6cac29fe69		system_files/desktop/kinoite/usr/share/icons/hicolor/scalable/apps
+100644	blob	ed9be2dc1e2248c4271bfdcff6402a82e735974c	2748	system_files/desktop/kinoite/usr/share/icons/hicolor/scalable/apps/framework.svg
+040000	tree	c1411b0f36f8827a9e16d874653f7d8d1924a6bb		system_files/desktop/kinoite/usr/share/kde-settings
+040000	tree	d0f7f9704964dd8f97b3dafb7c12ab630d781b8a		system_files/desktop/kinoite/usr/share/kde-settings/kde-profile
+040000	tree	b6d6c4f3b9ef9389128c52ed401d2e8d0c3ca910		system_files/desktop/kinoite/usr/share/kde-settings/kde-profile/default
+040000	tree	6bdbcfc3e22db4de0ba66e232f0f7f18466cc295		system_files/desktop/kinoite/usr/share/kde-settings/kde-profile/default/xdg
+100644	blob	2da2e21905e57bbec0a22bd6091536d2744006fc	240	system_files/desktop/kinoite/usr/share/kde-settings/kde-profile/default/xdg/kicker-extra-favoritesrc
+100644	blob	2c7d41540dfb30638cd98e95f7b863ea539889b7	115	system_files/desktop/kinoite/usr/share/kde-settings/kde-profile/default/xdg/krunnerrc
+040000	tree	62233cb86bddb73765ab49d097fe743fbf72694e		system_files/desktop/kinoite/usr/share/plasma
+040000	tree	0f4c71ae2f1edbca266e03498b8f8e89d78ff23b		system_files/desktop/kinoite/usr/share/plasma/shells
+040000	tree	b135559efb2779c457206b503d40d4e01b474754		system_files/desktop/kinoite/usr/share/plasma/shells/org.kde.plasma.desktop
+040000	tree	54ce39df0e7b0c6f6a89c2ac459e73a8a259577c		system_files/desktop/kinoite/usr/share/plasma/shells/org.kde.plasma.desktop/contents
+040000	tree	57f0c763b91760fab6f64684e55e31c5cccc28fd		system_files/desktop/kinoite/usr/share/plasma/shells/org.kde.plasma.desktop/contents/updates
+100644	blob	efe22c26d1e6e16748f9f0dff4b4a6cbe2c17835	1134	system_files/desktop/kinoite/usr/share/plasma/shells/org.kde.plasma.desktop/contents/updates/bazzite-pins.js
+040000	tree	c34d6e9cc6e5e441d467cf392f0e1de3a428e5dd		system_files/desktop/kinoite/usr/share/templates
+100644	blob	f0426ede5aa6331c3acfbe8465d6cd68813a7455	425	system_files/desktop/kinoite/usr/share/templates/MangoHud.desktop
+100644	blob	0e84bdf94f2e8e4dbbcc2c448c698bcfd27181c0	378	system_files/desktop/kinoite/usr/share/templates/dxvk.desktop
+100644	blob	61226673134b820630785c3ed22fe71cdaa6642c	398	system_files/desktop/kinoite/usr/share/templates/vkBasalt.desktop
+040000	tree	22bc6bb8b1b3dc42dae9c9c77294b184e1b25fc7		system_files/desktop/kinoite/usr/share/ublue-os
+040000	tree	d96b1150a60bc76704836a3a5c631d4292f5d99b		system_files/desktop/kinoite/usr/share/ublue-os/bazzite
+040000	tree	623c781c171c218050c67f4cd5f192290a728742		system_files/desktop/kinoite/usr/share/ublue-os/bazzite/flatpak
+100644	blob	d896a05ba23aca924f215d74db1783b992487490	510	system_files/desktop/kinoite/usr/share/ublue-os/bazzite/flatpak/install
+040000	tree	3c08e3a60d0f315796dc42d6504c8ed061b83cce		system_files/desktop/kinoite/usr/share/ublue-os/just
+100644	blob	a2c890b792581846bc498649ae6fdf1058d51572	362	system_files/desktop/kinoite/usr/share/ublue-os/just/90-bazzite-de.just
+040000	tree	3e6910ec4b741bc3c136c8284ae160fc6e53c415		system_files/desktop/kinoite/usr/share/ublue-os/motd
+040000	tree	0a0ede65a04d85e7596edca72fee50a43e989894		system_files/desktop/kinoite/usr/share/ublue-os/motd/tips
+100644	blob	ad577156fe03dbf0db379819f93c6a64a9a1fd21	273	system_files/desktop/kinoite/usr/share/ublue-os/motd/tips/30-kde.md
+040000	tree	374fbff2ba17d0c05fe68d080a339d754a0146d7		system_files/desktop/kinoite/usr/share/wallpapers
+100644	blob	602c0d8c49b901aca21fb18ca821ccf18e86bbc2	71852	system_files/desktop/kinoite/usr/share/wallpapers/VGUI2.jpg
+100644	blob	3fd5a3f778bbdf97bb60f6bab027ebc155891135	5247051	system_files/desktop/kinoite/usr/share/wallpapers/bazzite-blue.png
+100644	blob	ae7ed13b68412ad96259c5c0496a6332e8c4aad3	8567241	system_files/desktop/kinoite/usr/share/wallpapers/bazzite-glass.png
+100644	blob	601cbae293005d4b2982f666781bbb52f5cf2447	4714302	system_files/desktop/kinoite/usr/share/wallpapers/convergence.jxl
+100644	blob	df90377182c882b867ec56484bbc83b96a40076a	5445447	system_files/desktop/kinoite/usr/share/wallpapers/convergence.png
+100644	blob	c4aa9c206a8d446fad2bd3e0884a702e56082485	458208	system_files/desktop/kinoite/usr/share/wallpapers/giants.jxl
+100644	blob	aa1f21ac15d4eb523ac7c4f6f6b4e9f02559eec3	5146285	system_files/desktop/kinoite/usr/share/wallpapers/penguins.jxl
+100644	blob	8b903a58c2d55c835009dfa2b51ffab53323b3fa	2275514	system_files/desktop/kinoite/usr/share/wallpapers/ublue.png
+040000	tree	caac81f31c029a25f9396356f863942b32e83942		system_files/desktop/kinoite/usr/share/xdg-terminal-exec
+100644	blob	d1a1d5f45fa3d6a7eb965e87bbd483d3397f4000	190	system_files/desktop/kinoite/usr/share/xdg-terminal-exec/kde-xdg-terminals.list
+040000	tree	4c3a14e73411d71b73ccafbe8c05ddae38c5ab49		system_files/desktop/shared
+040000	tree	3c1252bf6f7ff5ba7317dfcdba5671afb253d4d3		system_files/desktop/shared/etc
+040000	tree	87adb230fe17fe006aef31fd3c39324d339ca075		system_files/desktop/shared/etc/default
+100644	blob	cdddbff2c9597e38cfb188ab9f4a65a30f8d0898	112	system_files/desktop/shared/etc/default/cec-control
+100644	blob	f0f86a3b2e7d092bd26a83171a797257d58099b4	3353	system_files/desktop/shared/etc/default/steamos-btrfs
+100644	blob	f62008499b2ca169b6d68d9ca1809bdda65f2943	1103	system_files/desktop/shared/etc/default/steamos-nested-desktop
+100644	blob	7ef52526ce68390d27952d15e7516b58530bdd6c	1242	system_files/desktop/shared/etc/default/waydroid-launcher
+040000	tree	70b53d236b3aab5d4b479675954179a4f1bf0c7d		system_files/desktop/shared/etc/distrobox
+100644	blob	59a45b86a2c248a2573abf524ee2ed7a5eeee7a1	892	system_files/desktop/shared/etc/distrobox/distrobox.ini
+040000	tree	fa1e5d5f6c30fb9692f7b6756aff9d10433b47aa		system_files/desktop/shared/etc/dnf
+100644	blob	59e0fb21f162b8b5064566145ebb3b9ab364c9b8	87	system_files/desktop/shared/etc/dnf/dnf.conf
+100644	blob	a208f18fb84a146c682114c1e38657c38b3b6be3	316	system_files/desktop/shared/etc/environment
+040000	tree	c8300a0b7db5a7cd529cd7faafbeef97299ec6b7		system_files/desktop/shared/etc/geoclue
+040000	tree	1cb0bff96c2bb86fd83cad08c45a7e8765429364		system_files/desktop/shared/etc/geoclue/conf.d
+100644	blob	95d69963848740871fefba9208dbe3785911071d	61	system_files/desktop/shared/etc/geoclue/conf.d/99-beacondb.conf
+040000	tree	a7c55a900119a5efd5b01f220c56f6df88f1f490		system_files/desktop/shared/etc/modprobe.d
+100644	blob	544c1d6b292dfa52beaaf65b7c366403634306be	12	system_files/desktop/shared/etc/modprobe.d/default-disable-broadcom-wl.conf
+040000	tree	b8b39fef21db18a9465ea52370bcc6698b66bb6a		system_files/desktop/shared/etc/profile.d
+100755	blob	51a846ea6e52bd88885903d7520ceae7d9c5f059	343	system_files/desktop/shared/etc/profile.d/askpass.sh
+100755	blob	27b71f3de0c29f137359b70f324b37a6d5e8f907	396	system_files/desktop/shared/etc/profile.d/bazzite-neofetch.sh
+100644	blob	b53bbd3a0379a6414c4e4e6239ee84a7dc611ff4	34	system_files/desktop/shared/etc/profile.d/open.sh
+100644	blob	5385db7a91117d49913d754a83c6f10a8b532ac9	997	system_files/desktop/shared/etc/profile.d/verify_motd.sh
+040000	tree	3bc3cdd5d5bd120defc7e0c1fbcfe9e33a1fde0f		system_files/desktop/shared/etc/security
+040000	tree	f7e8d669490db564680df01c0d8e00cc758ca74d		system_files/desktop/shared/etc/security/limits.d
+100644	blob	85c0df0ee898209164afeb295357a3aee28143e2	46	system_files/desktop/shared/etc/security/limits.d/memlock.conf
+040000	tree	49c02ed9dd39e802d5add8c73dbd80f66b91a30c		system_files/desktop/shared/etc/skel
+040000	tree	1bab0a335f33b866ba5521555e138e830c75b167		system_files/desktop/shared/etc/skel/.config
+040000	tree	8ca01d2028d4d804893d59386c96973879211a25		system_files/desktop/shared/etc/skel/.config/autostart
+100644	blob	1178fd6ee1dfe8990faa362871a4cc5fc34ee18d	283	system_files/desktop/shared/etc/skel/.config/autostart/bazzite-portal.desktop
+040000	tree	e48203f24d0ba71d28bc51342d911dc0d21e536c		system_files/desktop/shared/etc/skel/.config/user-tmpfiles.d
+100644	blob	50fd846d65b653422038bb994722f98c314c0e57	68	system_files/desktop/shared/etc/skel/.config/user-tmpfiles.d/discord-rpc.conf
+040000	tree	d0b21411618963137ee4cd8d84ba0e1f28af87b0		system_files/desktop/shared/etc/skel/.var
+040000	tree	f05141ae1ef17522e0a8a420ae18505d547f1b7f		system_files/desktop/shared/etc/skel/.var/app
+040000	tree	c82f8788b82934c56556b0ad68d69172a5202717		system_files/desktop/shared/etc/skel/.var/app/org.virt_manager.virt-manager
+040000	tree	6eccb91957837e6d2425bb74237dce5204621da4		system_files/desktop/shared/etc/skel/.var/app/org.virt_manager.virt-manager/config
+040000	tree	76611146103b5868d3a44c24f9af326e74e844a7		system_files/desktop/shared/etc/skel/.var/app/org.virt_manager.virt-manager/config/glib-2.0
+040000	tree	689337431834f95b784c0a67b850719dd1c2d9d4		system_files/desktop/shared/etc/skel/.var/app/org.virt_manager.virt-manager/config/glib-2.0/settings
+100644	blob	f117dbeca773692d60218380f992d04b3c7c2f82	99	system_files/desktop/shared/etc/skel/.var/app/org.virt_manager.virt-manager/config/glib-2.0/settings/keyfile
+040000	tree	30fcd44679d6dc666767bb7c6b84dc79fb01b098		system_files/desktop/shared/etc/systemd
+040000	tree	d102cddbfbbc882b0af03b9130605f800d3ce4ee		system_files/desktop/shared/etc/systemd/system.conf.d
+100644	blob	b4986b3ddea8a6088283cc069a10a6abbf92bb19	36	system_files/desktop/shared/etc/systemd/system.conf.d/timeout.conf
+040000	tree	72e4dcf5815b71c6106365208e76c35ebab0dc63		system_files/desktop/shared/etc/systemd/system
+040000	tree	0ef521f22756793453264e6d5c83d2fbc02a95fd		system_files/desktop/shared/etc/systemd/system/beesd@.service.d
+100644	blob	48e4a53a78c3e6ff166fc071e582a82e74aeff7a	177	system_files/desktop/shared/etc/systemd/system/beesd@.service.d/override.conf
+040000	tree	d102cddbfbbc882b0af03b9130605f800d3ce4ee		system_files/desktop/shared/etc/systemd/user.conf.d
+100644	blob	b4986b3ddea8a6088283cc069a10a6abbf92bb19	36	system_files/desktop/shared/etc/systemd/user.conf.d/timeout.conf
+100644	blob	db6095fc140bcf74d69a8b9eeac12f98db998f6e	66	system_files/desktop/shared/etc/systemd/zram-generator.conf
+040000	tree	7f78fb8875cff5a294a595de640eb4384a2c0fe6		system_files/desktop/shared/etc/uupd
+100644	blob	259d91d12e90b3e0a4c27c506ef2165edb23c99a	88	system_files/desktop/shared/etc/uupd/config.json
+040000	tree	0a185a84591dcdc19d30aba75093894762d64101		system_files/desktop/shared/etc/xdg
+040000	tree	99e08863ac5d21b28f22f811ad75b4cc0f85f5a6		system_files/desktop/shared/etc/xdg/autostart
+100644	blob	efe242f292f7a7e81e07d9c98607b34268f51171	232	system_files/desktop/shared/etc/xdg/autostart/bazzite-announcement.desktop
+100644	blob	8cc8dc207bb1da7bf6f267a712230dda155e4bc4	84	system_files/desktop/shared/etc/xdg/mimeapps.list
+040000	tree	49647d187024d211e0346ff4517e310778183128		system_files/desktop/shared/etc/xdg/weston
+100644	blob	7f51ec7ca1c43048fe4979cd9cd2cc0d6c41cf0b	108	system_files/desktop/shared/etc/xdg/weston/weston.ini
+040000	tree	f1cb8028cae888f5d1542987646ccb53ff56daeb		system_files/desktop/shared/usr
+040000	tree	56323544e21b9e8364e1ae0d27a82081b4f9c5ab		system_files/desktop/shared/usr/bin
+100755	blob	932940579ab0e410e0a774c253fff6df47fa2b30	11760	system_files/desktop/shared/usr/bin/bazzite-rollback-helper
+100755	blob	696248bf02c9d22ad1ed50c72419c39e53df1667	3347	system_files/desktop/shared/usr/bin/bazzite-steam
+100755	blob	7ffbe2cf3a429c33a4389bab7ed9470ae2d2dc58	1890	system_files/desktop/shared/usr/bin/bazzite-steam-bpm
+100755	blob	bcefb5a8c319c338e0b4f122aeda6b7c9a0c00bf	2451	system_files/desktop/shared/usr/bin/bazzite-steam-firstrun
+100755	blob	dee0a2ea16f4386d9907735bd7b6fe54c4b66bc5	269	system_files/desktop/shared/usr/bin/bbrew-helper
+100755	blob	953319ca16e0ea67a514c1e9957e5762b6b4b0e7	404	system_files/desktop/shared/usr/bin/boot-windows
+120000	blob	653c66a0292484bab460c4a90b259cb065b77647	23	system_files/desktop/shared/usr/bin/brh
+100755	blob	105a1fd4aa70b1a293549e0d8db1f1aac2d57c96	233	system_files/desktop/shared/usr/bin/bruh
+100755	blob	414d243f70f13292dec4f856b39eb6ba8acce1be	3741	system_files/desktop/shared/usr/bin/cec-control
+100755	blob	9a15add33caba9e649981c120f84b90cc96f0117	32	system_files/desktop/shared/usr/bin/copr
+120000	blob	6657570c12d761da723727882655e23a69f5dfba	24	system_files/desktop/shared/usr/bin/crh
+100755	blob	51d6cc8348dfdbd399d5908e498515d0d48eadfa	14880	system_files/desktop/shared/usr/bin/custom-resolution-helper
+100755	blob	03cef6bc3d8efde9269beaf7f60190fb5f9aee1c	2582	system_files/desktop/shared/usr/bin/dconf-override-converter
+120000	blob	e6fb3147fb3598ef5a4ddf430669dee2645b6c5d	15	system_files/desktop/shared/usr/bin/edit
+100755	blob	69b95a5e42044f96745740047cee92f40937f4ae	2186	system_files/desktop/shared/usr/bin/gameclass
+100755	blob	7df687904d2dd5744c69d15a800b5790e29870b6	1126	system_files/desktop/shared/usr/bin/mesa-git
+100755	blob	024565fc712ee318bd0a4f5b6b3231b52bce4797	243	system_files/desktop/shared/usr/bin/missioncenter-helper
+100755	blob	3b7375e1c41515769b4f004c5519354471ec6b40	75	system_files/desktop/shared/usr/bin/protontricks
+100755	blob	4d36472d9297e1fa72ea67616b55d9fa84fc1caa	105	system_files/desktop/shared/usr/bin/protontricks-launch
+100755	blob	84975bf90c83b90c38c86382f23438f2347a8b05	348	system_files/desktop/shared/usr/bin/sd0
+100755	blob	c8a37cfa018895eaa52b618546192f55180f7d56	238	system_files/desktop/shared/usr/bin/warehouse-helper
+100755	blob	d6db2ed829b284207bd2d2f33e66ec28ed78bd2a	1440	system_files/desktop/shared/usr/bin/waydroid-launcher
+040000	tree	808bb06f18600a06086845800cd3ab7dbfe5edac		system_files/desktop/shared/usr/lib
+040000	tree	40bb3f96c7ddcc11aa46bf622017eead8c500a5f		system_files/desktop/shared/usr/lib/bootc
+040000	tree	2e52cd1374d1f96a4fab3901a34fa04ad6015f6e		system_files/desktop/shared/usr/lib/bootc/install
+100644	blob	0906b1683f045d39a442e3e59a3f2651004d321d	146	system_files/desktop/shared/usr/lib/bootc/install/20-bazzite.toml
+040000	tree	09c182f161f831ed8d7c6ab404da2a18d1bf777f		system_files/desktop/shared/usr/lib/bootc/kargs.d
+100644	blob	ee1673e02cb68714b2ff82668aa47ec652798608	174	system_files/desktop/shared/usr/lib/bootc/kargs.d/10-bazzite-plymouth.toml
+040000	tree	44a24c0c9c59776ae2484fc5c7eaac7331310552		system_files/desktop/shared/usr/lib/dracut
+040000	tree	91ba42e7501ea433535f8a725582d6b40e31c0a1		system_files/desktop/shared/usr/lib/dracut/dracut.conf.d
+100644	blob	1b482e3a3c31df9511d1e9b89a9ab82a1c27c38c	50	system_files/desktop/shared/usr/lib/dracut/dracut.conf.d/80-vfio.conf
+040000	tree	96dc841c844c6ac897ba30f89f07f638d5cee403		system_files/desktop/shared/usr/lib/modprobe.d
+100644	blob	ea76caf9d15e20978a4ed5cdbedddeb89a62eb20	59	system_files/desktop/shared/usr/lib/modprobe.d/fw-charge-control.conf
+100644	blob	7fe8a7e9d3bf3b74781af3e712a5e1719add1458	31	system_files/desktop/shared/usr/lib/modprobe.d/mt7921.conf
+100644	blob	bf67006199cc940ad69c855a1a6dbd6dfd977b9b	22	system_files/desktop/shared/usr/lib/modprobe.d/new-lg4ff.conf
+040000	tree	0670d79b3a9b85415b868712e0402834aacf9193		system_files/desktop/shared/usr/lib/sysctl.d
+100644	blob	a958c6b80f4fd55ee4ad608f50206a63fe443c6c	28	system_files/desktop/shared/usr/lib/sysctl.d/60-kernel.conf
+100644	blob	c26d6694f9cb7d3366d472796c43d56d840c6727	27	system_files/desktop/shared/usr/lib/sysctl.d/70-gaming.conf
+100644	blob	909a23e029d2c2ee21da08feb074dfdd4f727c43	133	system_files/desktop/shared/usr/lib/sysctl.d/75-networking.conf
+100644	blob	93ea97ad033063056028cd6b75e199388579eeb3	69	system_files/desktop/shared/usr/lib/sysctl.d/80-inotify.conf
+040000	tree	9a5c0df5e2c52d97f7fee144ba03d0cf56766d42		system_files/desktop/shared/usr/lib/systemd
+040000	tree	ed9d1ec691be27056dcba9a326b771cc0705539f		system_files/desktop/shared/usr/lib/systemd/system
+100644	blob	aa8cf3d8b21b51ddc11e745e89927ac8e4df7300	242	system_files/desktop/shared/usr/lib/systemd/system/bazzite-flatpak-manager.service
+100644	blob	549b7f58ed7802fdae6c6f43766729908b8a385d	324	system_files/desktop/shared/usr/lib/systemd/system/bazzite-hardware-setup.service
+100644	blob	c9694aba3af67fa26e360e538c3ecd301ab8618f	262	system_files/desktop/shared/usr/lib/systemd/system/bazzite-iwd-migration.service
+100644	blob	e67c56f9db001d5ff8c2291b3e7c48ee011a1089	450	system_files/desktop/shared/usr/lib/systemd/system/bazzite-libvirtd-setup.service
+100644	blob	c7ab97856de77de1b72c3c44ce0faf06572153e0	96	system_files/desktop/shared/usr/lib/systemd/system/beesd@.timer
+100644	blob	18fd680b121ebb7f0402c8370437adcd6b65bfd1	334	system_files/desktop/shared/usr/lib/systemd/system/cec-onboot.service
+100644	blob	153cc06ac0d6b15f9f98468708c6f6466d5903a6	241	system_files/desktop/shared/usr/lib/systemd/system/cec-onpoweroff.service
+100644	blob	1bc0deabc8c88a1e987ff13914a2937c0c15b808	391	system_files/desktop/shared/usr/lib/systemd/system/cec-onsleep.service
+100644	blob	6bcbe07750711fafee8c90e27ec08e72cdce974c	212	system_files/desktop/shared/usr/lib/systemd/system/cockpit.service
+100644	blob	5231ae10120e73cd48949168206f73dc4e485aa9	1038	system_files/desktop/shared/usr/lib/systemd/system/dev-hugepages1G.mount
+100644	blob	08287c0dcac04a9046147d3cf51de3079bae5033	170	system_files/desktop/shared/usr/lib/systemd/system/force-wol.service
+040000	tree	e564ca44dc8e32f58fd15af5b0e844e544ece4f9		system_files/desktop/shared/usr/lib/systemd/system/fstrim.service.d
+100644	blob	7ef5994d6654cd87465cc33fb98a2d65d0b0222d	250	system_files/desktop/shared/usr/lib/systemd/system/fstrim.service.d/workaround-no-root-trim.conf
+100644	blob	f2956bd62082add0b881489df50e80f128217997	1472	system_files/desktop/shared/usr/lib/systemd/system/incus-workaround.service
+100644	blob	da5e2d313ef43e834373d7c959df0f3525c4e4d2	293	system_files/desktop/shared/usr/lib/systemd/system/kmod-sleep-workaround@.service
+040000	tree	ed35e5cd5297d36323f8de3cb1769907d656a291		system_files/desktop/shared/usr/lib/systemd/system/mcelog.service.d
+100644	blob	2677bb43c5f9e922d0cc9d70f1fc20d5a981b743	130	system_files/desktop/shared/usr/lib/systemd/system/mcelog.service.d/override.conf
+040000	tree	6f39c708dcea5635f03c50c64aa52ba2b2752655		system_files/desktop/shared/usr/lib/systemd/user
+100644	blob	990e7e038569c49f9597a04c7c50a3d6230eec1b	2170	system_files/desktop/shared/usr/lib/systemd/user/ac3-surround.service
+100644	blob	3b86acea0e620747517f52099f5681706ed2e291	246	system_files/desktop/shared/usr/lib/systemd/user/bazzite-dynamic-fixes.service
+100644	blob	068771aefb1c5e1de217a1efd81710333c8f6355	235	system_files/desktop/shared/usr/lib/systemd/user/bazzite-user-setup.service
+100644	blob	7f22ddf45695517c11bc27ce6ee6423876766059	248	system_files/desktop/shared/usr/lib/systemd/user/steam-icons-cleanup.service
+040000	tree	0d8400c78e9cd3f280af8cc58ae551d6ae27da35		system_files/desktop/shared/usr/lib/sysusers.d
+100644	blob	bc7777d447cb1e937aa28c7e3161f798c6431974	22	system_files/desktop/shared/usr/lib/sysusers.d/00-plugdev.conf
+040000	tree	8df3768d58c3898ba41fc49a3dbbf8704a1a465b		system_files/desktop/shared/usr/lib/tmpfiles.d
+100644	blob	2c9541d0786cce7896cc40f99f88518d1aabe662	37	system_files/desktop/shared/usr/lib/tmpfiles.d/bazzite-libvirt.conf
+100644	blob	aa1c6aa151549e2d2446c5d93fec77ea243e73ee	360	system_files/desktop/shared/usr/lib/tmpfiles.d/btrfs-reclaim.conf
+100644	blob	57172994ded0e0b5a1610b5658b0606410398aeb	153	system_files/desktop/shared/usr/lib/tmpfiles.d/incus-workaround.conf
+040000	tree	d23746e4e8749556eec72b460ece3969ee572b52		system_files/desktop/shared/usr/lib/tuned
+040000	tree	a9786a61cbadd7b5f20e4f6ee5ff374c5a80b453		system_files/desktop/shared/usr/lib/tuned/profiles
+040000	tree	6d3e18434bb12f52d1bef7275aca8af494d5ae9d		system_files/desktop/shared/usr/lib/tuned/profiles/balanced-battery-bazzite
+100644	blob	865d2b0f1ebd1b224d38ace907601052b60affb5	163	system_files/desktop/shared/usr/lib/tuned/profiles/balanced-battery-bazzite/tuned.conf
+040000	tree	c51842ff8886eef437c4f9f14bb917af25e7faf9		system_files/desktop/shared/usr/lib/tuned/profiles/balanced-bazzite
+100755	blob	50a4ac3431bf3523f743a77f2f37d58d72a1a4b6	211	system_files/desktop/shared/usr/lib/tuned/profiles/balanced-bazzite/script.sh
+100644	blob	265c3cd0754653f35a1d3a49e87a946df1400525	170	system_files/desktop/shared/usr/lib/tuned/profiles/balanced-bazzite/tuned.conf
+040000	tree	f9775ee87cae2748f6613f3c9ffc759a0c55b88e		system_files/desktop/shared/usr/lib/tuned/profiles/powersave-battery-bazzite
+100644	blob	f8bfbadf16a809c32634afb0a2e4f8741477f54d	239	system_files/desktop/shared/usr/lib/tuned/profiles/powersave-battery-bazzite/tuned.conf
+040000	tree	717cbe79326b09089256069144b8b78f25388f9b		system_files/desktop/shared/usr/lib/tuned/profiles/powersave-bazzite
+100755	blob	8318b3194644e5a67fb5a4f0a5ae5e62d9f64d31	384	system_files/desktop/shared/usr/lib/tuned/profiles/powersave-bazzite/script.sh
+100644	blob	834f0dcd4e4ee7121555788a878ff3a62bcc6bd6	129	system_files/desktop/shared/usr/lib/tuned/profiles/powersave-bazzite/tuned.conf
+040000	tree	82dd646f870aa290d396d764d85adb491f414e67		system_files/desktop/shared/usr/lib/tuned/profiles/throughput-performance-bazzite
+100755	blob	df07f3b87f38149bcaa2c6f821f355fba5be7ea4	213	system_files/desktop/shared/usr/lib/tuned/profiles/throughput-performance-bazzite/script.sh
+100644	blob	1860198b1d92912ffd640033cfa7edb5b3ea3b6f	184	system_files/desktop/shared/usr/lib/tuned/profiles/throughput-performance-bazzite/tuned.conf
+040000	tree	fdc513808e7a05e07cd44e024478a57db49afd98		system_files/desktop/shared/usr/lib/udev
+040000	tree	05645092ec54296222d56c4b233961beaefb502b		system_files/desktop/shared/usr/lib/udev/rules.d
+100644	blob	222bcdf16c74338db246f62db2084b4ca95260aa	443	system_files/desktop/shared/usr/lib/udev/rules.d/60-schedulers.rules
+100644	blob	67d6a352061c0789b9a81e1725d05690154fc801	85	system_files/desktop/shared/usr/lib/udev/rules.d/90-dolphin-motion.rules
+100644	blob	1bcf3d7156dfbc2ba61d3bec8da15f4314ef9701	74	system_files/desktop/shared/usr/lib/udev/rules.d/99-cec-bluetooth.rules
+100644	blob	651e18fda56d45527695cb1909e26d8edd9ee9ed	251	system_files/desktop/shared/usr/lib/udev/rules.d/99-valve-leds.rules
+040000	tree	8e4e8b35f981be0a8ffc3a19babf4fd8ba5b79f9		system_files/desktop/shared/usr/libexec
+100755	blob	0f3c35297d72a634df9da898738ca05b759161ce	4102	system_files/desktop/shared/usr/libexec/bazzite-announcement
+100755	blob	f0536b9921db8206d76c3140a07e29fb6f174d93	781	system_files/desktop/shared/usr/libexec/bazzite-bling-fastfetch
+100755	blob	135d5acf33aab0c23fbd91c75f27c57e5423d355	627	system_files/desktop/shared/usr/libexec/bazzite-boot-remount
+100755	blob	d793ce6f65b0c22e93c2e4e23dc984b4f9710991	728	system_files/desktop/shared/usr/libexec/bazzite-detect-nvidia-support-status
+100755	blob	4a497cf4abbc19f099005ebffc876ce95fa6d49d	1240	system_files/desktop/shared/usr/libexec/bazzite-dynamic-fixes
+100755	blob	0679df5c3c277465b6b9f928e207ff8154d9f16a	989	system_files/desktop/shared/usr/libexec/bazzite-enable-hibernation
+100755	blob	8181782ee35f379b64332f9eb14df68c6b7347b8	289	system_files/desktop/shared/usr/libexec/bazzite-fetch-image
+100755	blob	c1d45de8073d379c656d898dac504c08ea608c38	4166	system_files/desktop/shared/usr/libexec/bazzite-flatpak-manager
+100755	blob	0e4e3c4c989bd811db417e2f1e6993bc3fff7dd0	12188	system_files/desktop/shared/usr/libexec/bazzite-hardware-setup
+100755	blob	22c4ef99df1a03bed8f16d85e8590cebb66aaf33	505	system_files/desktop/shared/usr/libexec/bazzite-iwd-migration
+100755	blob	e0ecd5f2e8d80bbbb6b2ab260dc3add64f4eae63	132	system_files/desktop/shared/usr/libexec/bazzite-privileged-user-setup
+100755	blob	aece59fd743dd6bf24795822e47d38e19755a8c4	2177	system_files/desktop/shared/usr/libexec/bazzite-snapper-config
+100755	blob	aff20e84bf3920ade896c909104d3e65eb03da76	12375	system_files/desktop/shared/usr/libexec/bazzite-user-setup
+100755	blob	b83c04537d1e8894254886416f93bb16c47bbaa1	219	system_files/desktop/shared/usr/libexec/force-wol
+040000	tree	ca574aa4dbb00a61663e7e6ec423e50e179b88c2		system_files/desktop/shared/usr/libexec/hwsupport
+100755	blob	901d1a2f9d2af384ae11ab14bfe895ea01bc39f0	151	system_files/desktop/shared/usr/libexec/hwsupport/handheld-hardware
+100755	blob	8f33276a432bb090a4ff97c1ee7769b4929fd22c	419	system_files/desktop/shared/usr/libexec/hwsupport/needs-100-scale
+100755	blob	1f8a6f5e552dc9f62b4c6b0f10d0a2bb260708c1	150	system_files/desktop/shared/usr/libexec/hwsupport/needs-150-scale
+100755	blob	e996374c09ff4cc859f05a14d8297298f62076fd	116	system_files/desktop/shared/usr/libexec/hwsupport/needs-200-scale
+100755	blob	659deeacf7280d1c58e72e5c7fdc73c02719f3eb	237	system_files/desktop/shared/usr/libexec/hwsupport/needs-hibernation
+100755	blob	cbc70b1666189000ce3f12a3b94d41e22b1efcdb	289	system_files/desktop/shared/usr/libexec/hwsupport/needs-left-rotation
+100755	blob	26409f0b5dc12b7bf1e10dc9dcc43e0ef645f1f9	95	system_files/desktop/shared/usr/libexec/hwsupport/needs-right-rotation
+100755	blob	fab18e874d316193073b77f5d01a7165d536331f	165	system_files/desktop/shared/usr/libexec/hwsupport/non-valve-handheld-hardware
+100755	blob	0d54995d13e66a41356556decfcf8fd4e5bb994c	1580	system_files/desktop/shared/usr/libexec/hwsupport/powerstation-hardware
+100755	blob	7b928e9b5a117edf78a8c72f72f8a825522190d3	387	system_files/desktop/shared/usr/libexec/hwsupport/powerstation-htpc-hardware
+100755	blob	d4336f23221c6dbc0d30cefb2152dc02fffcab8a	901	system_files/desktop/shared/usr/libexec/hwsupport/steamos-manager-hardware
+100755	blob	cb11a2d1bc3d5166f5224dced7cc4d47ed72dd02	664	system_files/desktop/shared/usr/libexec/hwsupport/sysid
+100755	blob	f5a7c8b586816c7a01d505e8286df7a183dd8174	185	system_files/desktop/shared/usr/libexec/hwsupport/valve-hardware
+100755	blob	0b6061ae837c036e163ec702b39d3f20c7c4381c	7401	system_files/desktop/shared/usr/libexec/ntfs-exfat-monitor-script
+100755	blob	2217e5a89b6e6c01ffff251bb5f1aeaaf16bd45b	719	system_files/desktop/shared/usr/libexec/ublue-motd
+100755	blob	55beda2cc7d1c87824d459aab726c59c98dfbf3c	1958	system_files/desktop/shared/usr/libexec/uupd-update
+100755	blob	17f61edaaf849d239250b3a2c282f6f029fb038d	48	system_files/desktop/shared/usr/libexec/waydroid-container-restart
+100755	blob	8b6a11310dee326cc3f72037019cf8539a2742b6	1245	system_files/desktop/shared/usr/libexec/waydroid-container-start
+100755	blob	e00f6f015694c79f5dbd83a7e5cf83ebff57f59f	64	system_files/desktop/shared/usr/libexec/waydroid-container-stop
+100755	blob	8eb4ef590274751f9afab336abea5695e3390bf1	90	system_files/desktop/shared/usr/libexec/waydroid-fix-controllers
+040000	tree	fa67250859bde14bdf32aa568fce84b0f7e22b3d		system_files/desktop/shared/usr/share
+040000	tree	4d7a9d74701822cb5ae0f94509aaa66561a36330		system_files/desktop/shared/usr/share/applications
+040000	tree	ca93a95491a629dcde6df8c55702f89641a301e0		system_files/desktop/shared/usr/share/applications/Waydroid
+100644	blob	63cb0b481c63e9065985041a226a1c9486182ed0	152359	system_files/desktop/shared/usr/share/applications/Waydroid/capsule.png
+100644	blob	40a7c2930da8575e44f53626759aea4f3ce5afe2	154917	system_files/desktop/shared/usr/share/applications/Waydroid/hero.png
+100644	blob	ab714108545a553761d8344ac5eeb7ba58802217	10183	system_files/desktop/shared/usr/share/applications/Waydroid/icon.png
+100644	blob	6258dff25f1efc27e84667b1cb6d03bdd92ec475	333381	system_files/desktop/shared/usr/share/applications/Waydroid/logo.png
+100644	blob	cc3a8c792e68e583db405fae0085b97a70335a57	186361	system_files/desktop/shared/usr/share/applications/Waydroid/store-capsule.png
+100644	blob	53aaa26d73a1c20ee553cdfee3f00890f401ccd0	958	system_files/desktop/shared/usr/share/applications/bazzite-documentation.desktop
+100644	blob	478fd614ff1011f3bfbfc12c1e1626faa91621b9	377	system_files/desktop/shared/usr/share/applications/bazzite-steam-bpm.desktop
+100644	blob	67a4e3d746c643bc332714af23c6fa39b88cf5c9	824	system_files/desktop/shared/usr/share/applications/bbrew.desktop
+100644	blob	8699b6d29b15572d5249c7f3ff03a4cbd207e848	514	system_files/desktop/shared/usr/share/applications/discourse.desktop
+100755	blob	63207b5a05cae37129e21b8149494423607c0c28	463	system_files/desktop/shared/usr/share/applications/waydroid-container-restart.desktop
+040000	tree	332d329a6909f0261a4af844bc7727df2ab4fe8c		system_files/desktop/shared/usr/share/color
+040000	tree	ef2fa086067d7610a7eba7b14eb42cc4c4187ed1		system_files/desktop/shared/usr/share/color/icc
+040000	tree	0f662c962ae950b920530bc2c97b7fd95531c30d		system_files/desktop/shared/usr/share/color/icc/colord
+100644	blob	c9868a12ae9fbd1a995259081531b0bb53d6271e	967004	system_files/desktop/shared/usr/share/color/icc/colord/framework13.icc
+100644	blob	91ad5b26dde519f1852f8b80a2f78a9b34808149	967916	system_files/desktop/shared/usr/share/color/icc/colord/framework16.icc
+040000	tree	ac70622cae57b941c37d21eadbe404420501b274		system_files/desktop/shared/usr/share/containers
+040000	tree	3c355842c445c24a8a2d46443dbca09d4ec2f7d4		system_files/desktop/shared/usr/share/containers/systemd
+100644	blob	b8405aa7789bd212392f886a88c20c50c2ec1a02	364	system_files/desktop/shared/usr/share/containers/systemd/cockpit-container.container
+040000	tree	a2335120d06110dcaa8d3cd0fab590500a1eb5ac		system_files/desktop/shared/usr/share/plymouth
+040000	tree	9cf2c658d4948dc6a22e9363356feb692a017bd9		system_files/desktop/shared/usr/share/plymouth/themes
+040000	tree	020c79e07a3d2e7c03ee9a38c9a3004d75e9b273		system_files/desktop/shared/usr/share/plymouth/themes/spinner
+100644	blob	ca28fe24ba8beaa702e0201fe46bc192be4e671c	7767	system_files/desktop/shared/usr/share/plymouth/themes/spinner/watermark.png
+040000	tree	48d0feeb166a14bc8a139de475fa82cbd787c46e		system_files/desktop/shared/usr/share/polkit-1
+040000	tree	50bbec5d56fc9147569912abb61be0d4d62e4b77		system_files/desktop/shared/usr/share/polkit-1/actions
+100644	blob	5f71d2b532b28fae995f1fd2ae08e0e2a9bd3475	785	system_files/desktop/shared/usr/share/polkit-1/actions/org.bazzite.privileged.user.setup.policy
+100644	blob	fada7b9a4a40e769bc323da7ae1cd108001c0ba8	2023	system_files/desktop/shared/usr/share/polkit-1/actions/org.bazzite.waydroid.policy
+040000	tree	e6d8c0f72e46bc4b8c42249220b7a48448c21476		system_files/desktop/shared/usr/share/polkit-1/rules.d
+100644	blob	dfd43eb2619b31fc4e3498dc6b11a60a3584c451	197	system_files/desktop/shared/usr/share/polkit-1/rules.d/20-privileged-ruser.rules
+100644	blob	2e54b858e8ccd2600cd1ab9c197789d4537d029d	424	system_files/desktop/shared/usr/share/polkit-1/rules.d/30-waydroid.rules
+040000	tree	13031cbc40c1b72c422032befb0791a7e353be80		system_files/desktop/shared/usr/share/ublue-os
+040000	tree	aab74f1c2747f7db1455a92f0ccf0dac0bc34e4f		system_files/desktop/shared/usr/share/ublue-os/ac3-surround
+100644	blob	06c865279d1c33fa54425ed3b5b8ec2a678be757	504	system_files/desktop/shared/usr/share/ublue-os/ac3-surround/asoundrc
+040000	tree	d4b5f17a12a3019208fc102630b2e16f3bd2f79f		system_files/desktop/shared/usr/share/ublue-os/announcements
+100644	blob	8ef4d877b438f7c36516afd30cb9054a0bc3b583	2108	system_files/desktop/shared/usr/share/ublue-os/announcements/README.md
+100644	blob	274415c53394f5cb3727e5af71302e7ab8cf0a15	169	system_files/desktop/shared/usr/share/ublue-os/announcements/example.msg.json
+100644	blob	e8a2217946424968687b804d1442e727c0eb7672	1844	system_files/desktop/shared/usr/share/ublue-os/announcements/fcitx5-flatpak.msg.json
+100755	blob	3f746e9d4919557bb27a9a73098e7b9b96821db5	416	system_files/desktop/shared/usr/share/ublue-os/announcements/prepare_msg.sh
+100644	blob	fd12f79c56e2ae3bf6d564794e4c0d12e85c426b	759	system_files/desktop/shared/usr/share/ublue-os/announcements/sunshine-brew.msg.json
+040000	tree	a7ecff3e7ff36adc9e1024500977d8c5f92cec21		system_files/desktop/shared/usr/share/ublue-os/bazaar
+100644	blob	0d2eced8a9104d031104e0a16fd64b2b68f70837	719	system_files/desktop/shared/usr/share/ublue-os/bazaar/blocklist.yaml
+100644	blob	67ca9acb61ae14894eafe86df695f46226f8955f	8580	system_files/desktop/shared/usr/share/ublue-os/bazaar/content.yaml
+100644	blob	cbacaf0b7c0d57207b24971ca19aed212d33a3af	469465	system_files/desktop/shared/usr/share/ublue-os/bazaar/gaming.jxl
+100644	blob	0ddf01e4a50ea0a929a37a4ace25b076cf21d4dc	5554	system_files/desktop/shared/usr/share/ublue-os/bazaar/hooks.py
+100644	blob	279dc7aa9f52f2bf179e6bace6ffb608c736c924	18553	system_files/desktop/shared/usr/share/ublue-os/bazaar/main.yaml
+100644	blob	cc3a1f686fc0776b9b4630bbb1a00eae20bbf405	501279	system_files/desktop/shared/usr/share/ublue-os/bazaar/music.jxl
+100644	blob	59fb274f0d7dd2c6c5770aa9ef45dc180cacbab4	470794	system_files/desktop/shared/usr/share/ublue-os/bazaar/office.jxl
+100644	blob	84dc4a9ca361795ee139cf0e3de40e282e164ac9	589109	system_files/desktop/shared/usr/share/ublue-os/bazaar/streaming.jxl
+100644	blob	10f2f17c5c317fc918deb4d530fb834243f98489	540993	system_files/desktop/shared/usr/share/ublue-os/bazaar/utilities.jxl
+100644	blob	c5934410a476a1638c3e59564fa31a00e8c0f8d9	6928	system_files/desktop/shared/usr/share/ublue-os/bazzite-flatpak-eol
+040000	tree	fa630a7ed4aea82d4db7b16685c5ed424f54c6b4		system_files/desktop/shared/usr/share/ublue-os/bazzite
+100644	blob	819a77a5ec061386a8c6ee4b593ef4761a3f5c7e	1203845	system_files/desktop/shared/usr/share/ublue-os/bazzite/bazzite-oled.webm
+100644	blob	61aa9c1c038f54b1851070ad9e21fed9a02b4c26	112987	system_files/desktop/shared/usr/share/ublue-os/bazzite/bazzite-suspend-oled.webm
+100644	blob	c17fe0e3a9d4b37758b0b6a00c5de4295c2483ff	111564	system_files/desktop/shared/usr/share/ublue-os/bazzite/bazzite-suspend.webm
+100644	blob	94c7dc49c9ef64b2de01240246f6503a88af865c	1263059	system_files/desktop/shared/usr/share/ublue-os/bazzite/bazzite.webm
+100644	blob	9c2cfd9ee6838b555b26cabbb592e8775157e656	9961	system_files/desktop/shared/usr/share/ublue-os/bazzite/discourse.svg
+100644	blob	f288702d2fa16d3cdf0035b15a9fcbc552cd88e7	35149	system_files/desktop/shared/usr/share/ublue-os/bazzite/docs.license
+100644	blob	5b4777b7e779dd878d1e4eec885f5736e08cf182	5743	system_files/desktop/shared/usr/share/ublue-os/bazzite/docs.svg
+100644	blob	b7f1226c2f066f7870806f8b201b0c43f7bb78b4	2362	system_files/desktop/shared/usr/share/ublue-os/bazzite/fastfetch.jsonc
+100644	blob	3958a11b4874b28148c3702276c1c4d6e88a6306	2535	system_files/desktop/shared/usr/share/ublue-os/bazzite/logo.svg
+100644	blob	a0bf52748e60060b058fd6c45f50dd6e698402f0	966	system_files/desktop/shared/usr/share/ublue-os/bazzite/logo.txt
+100644	blob	e69c5e39a30ce8d112e012cac36289e77691a9b7	7427	system_files/desktop/shared/usr/share/ublue-os/bazzite/portal.license
+100644	blob	f0c55c3fc80358284d8d79e2ad8270009256f7d7	6241	system_files/desktop/shared/usr/share/ublue-os/bazzite/portal.svg
+100644	blob	35b0e086f7a9a954dd79eabc3cb639fa27f574c9	6459	system_files/desktop/shared/usr/share/ublue-os/bazzite/update.svg
+100644	blob	7c8bcb873b8b5268986b9e9a8803962067e77679	42957	system_files/desktop/shared/usr/share/ublue-os/bazzite/updatelogo.png
+100644	blob	0addc772162e07e55ec740ea03aa455f8b2b4334	64547	system_files/desktop/shared/usr/share/ublue-os/bbrew.png
+040000	tree	bc4a8b7ec622f249deafd5e59d17d65b1e531058		system_files/desktop/shared/usr/share/ublue-os/docs
+100755	blob	2ae8afb55fb3336c5d6bf39a8a18db5c7fb83d43	320	system_files/desktop/shared/usr/share/ublue-os/docs/serve.sh
+040000	tree	aa8ba2fb4626b2418346921a3172e6917360f889		system_files/desktop/shared/usr/share/ublue-os/firefox-config
+100644	blob	a86c0159ed94f05d324b524d85f88640c05309ca	395	system_files/desktop/shared/usr/share/ublue-os/firefox-config/01-bazzite-global.js
+040000	tree	b449df719f6d7fd5b048af2ee6a8fd3c4bba71ca		system_files/desktop/shared/usr/share/ublue-os/just
+100644	blob	c5b88d89525ad8933b3d10081aef5c86b42e37c5	760	system_files/desktop/shared/usr/share/ublue-os/just/10-update.just
+100644	blob	7e6dfa7eebcb93f30c532f7ee8500a2cc97970cf	53436	system_files/desktop/shared/usr/share/ublue-os/just/80-bazzite.just
+100644	blob	95fbf7cd2fa21600fd9595ef061dd4cdfbb2a95e	36271	system_files/desktop/shared/usr/share/ublue-os/just/81-bazzite-fixes.just
+100644	blob	836df833f7b2d8eb1d3eace5efc8295acc1006a5	42390	system_files/desktop/shared/usr/share/ublue-os/just/82-bazzite-apps.just
+100644	blob	f77a1b2c03f5c864eb6147bb335e61e2381dd394	6153	system_files/desktop/shared/usr/share/ublue-os/just/82-bazzite-beesd.just
+100644	blob	081cd7d030d3a82d4170561ab1c4070dc1c3d1a2	2179	system_files/desktop/shared/usr/share/ublue-os/just/82-bazzite-cockpit.just
+100644	blob	8c8298a3d534b73e900c35c2e330640ec8bb9da6	15484	system_files/desktop/shared/usr/share/ublue-os/just/82-bazzite-sunshine.just
+100644	blob	4f3c7b6c1ccf4cff596a0db7735894ae4ec91378	4037	system_files/desktop/shared/usr/share/ublue-os/just/82-bazzite-waydroid.just
+100644	blob	8ba7d0c569b264ccaab6eb79da8c9c69832e2aad	33307	system_files/desktop/shared/usr/share/ublue-os/just/83-bazzite-audio.just
+100644	blob	606196f40513349e7a85ddea5e7e8681555cd8ae	4090	system_files/desktop/shared/usr/share/ublue-os/just/84-bazzite-virt.just
+100644	blob	1ee95fa582408210631367c98fd4cbe256a32880	2676	system_files/desktop/shared/usr/share/ublue-os/just/85-bazzite-image.just
+100644	blob	c906273c40649873c7ac4267eadba405258a928d	468	system_files/desktop/shared/usr/share/ublue-os/just/86-bazzite-windows.just
+100644	blob	46f5a588014de478dbce2494d6468b0bf1c458fa	8817	system_files/desktop/shared/usr/share/ublue-os/just/87-bazzite-framegen.just
+100644	blob	9402d4404a25062c0270c0354fa6d48bd88facc7	11491	system_files/desktop/shared/usr/share/ublue-os/just/88-bazzite-webapps.just
+100644	blob	4a3ff40ccad90a554287a4b369730ca1e321f0ac	6485	system_files/desktop/shared/usr/share/ublue-os/just/89-bazzite-mesa-git.just
+100644	blob	69bdeb447f687197a544fe403c846d4ad045fbcd	1729	system_files/desktop/shared/usr/share/ublue-os/just/90-bazzite-picker.just
+100644	blob	405fbf8239660536b93134e227a940a70082ee15	21183	system_files/desktop/shared/usr/share/ublue-os/just/91-bazzite-decky.just
+100644	blob	e49004afd10100b3ea7c7fa3d0c88f804e05f3c3	1455	system_files/desktop/shared/usr/share/ublue-os/just/92-bazzite-verify.just
+100644	blob	6f1b79e58d32cde3199e93169f8b423be2998bf9	172	system_files/desktop/shared/usr/share/ublue-os/just/93-bazzite-update.just
+100644	blob	2aecd53f0b41b43481698971e968852953568944	342	system_files/desktop/shared/usr/share/ublue-os/just/94-bazzite-protonplus.just
+100644	blob	7bc523f6416c7e68611b756d5302f0366b95d84b	28078	system_files/desktop/shared/usr/share/ublue-os/just/96-bazzite-anticheat.just
+100644	blob	8fa7312fdcae8e85b9b73a9108fded2935a7acec	604	system_files/desktop/shared/usr/share/ublue-os/just/97-bazzite-punktfunk.just
+100644	blob	e72fcc78d850c11bdca8a1bf8903d3319b98d09c	3510	system_files/desktop/shared/usr/share/ublue-os/just/98-bazzite-htpc-auto-hdr.just
+040000	tree	0305bdf14bd1207195aa60348008129c2f7b5b6b		system_files/desktop/shared/usr/share/ublue-os/motd
+100644	blob	729f0da418b3f2cbf87f902a095f51d22537dde7	1092	system_files/desktop/shared/usr/share/ublue-os/motd/env.sh
+100644	blob	020b416ab6b3900ff19c9ac245bb5d42aa7ed199	574	system_files/desktop/shared/usr/share/ublue-os/motd/template.md
+100644	blob	78e3ce16ad9829e3380c0515c0fa7e7964c9f21e	599	system_files/desktop/shared/usr/share/ublue-os/motd/template.sv.md
+040000	tree	6200485493230853da98f5054f251d32def075e2		system_files/desktop/shared/usr/share/ublue-os/motd/themes
+100644	blob	fe7b4079db10d3bf370df3385a7ed40ffc21c015	1371	system_files/desktop/shared/usr/share/ublue-os/motd/themes/blue.json
+100644	blob	a054f6f1281e3a80dec104dce1271640a8372583	1371	system_files/desktop/shared/usr/share/ublue-os/motd/themes/green.json
+100644	blob	802b6d2b6be5a3706271c29b4637b8c2db152804	1376	system_files/desktop/shared/usr/share/ublue-os/motd/themes/orange.json
+100644	blob	9e0146849f01139d9dd0a7d5daa10246c166a72e	1376	system_files/desktop/shared/usr/share/ublue-os/motd/themes/pink.json
+100644	blob	a9c5dd83838f9e5512b648f7490a72e4178ffa02	1376	system_files/desktop/shared/usr/share/ublue-os/motd/themes/purple.json
+100644	blob	23e1ed456c49833af991224a33fc7858b72591f0	1376	system_files/desktop/shared/usr/share/ublue-os/motd/themes/red.json
+100644	blob	06aa8e5bbe45738bdf990e4624689fbaf2ada85d	1376	system_files/desktop/shared/usr/share/ublue-os/motd/themes/slate.json
+100644	blob	c02dedac64ab51ed08f6b8a8ad5d5a27b4f14fa7	1371	system_files/desktop/shared/usr/share/ublue-os/motd/themes/teal.json
+100644	blob	00d7de12aefe8b160f4a5a33446dc3610dda4a4d	1376	system_files/desktop/shared/usr/share/ublue-os/motd/themes/yellow.json
+040000	tree	6cf7fca98c0b25ea9d9fe428b0f7375158330a80		system_files/desktop/shared/usr/share/ublue-os/motd/tips
+100644	blob	7321ba6a07309c80817e5ba74a54b03f7bbd3162	1021	system_files/desktop/shared/usr/share/ublue-os/motd/tips/10-ublue.md
+100644	blob	f492c528b43d7e1cbcd9b078d9643089a2f07f83	1256	system_files/desktop/shared/usr/share/ublue-os/motd/tips/20-bazzite.md
+040000	tree	fd47615a524f06857cbcb2f2133d0b3c687b2b08		system_files/desktop/shared/usr/share/ublue-os/motd/tips/sv
+100644	blob	84417060f3507c40c3e0402c275204a59f956c7d	1099	system_files/desktop/shared/usr/share/ublue-os/motd/tips/sv/10-ublue.md
+100644	blob	8b334f1bc7c39c20b9ac50f6bdb96c8d368bfa23	1304	system_files/desktop/shared/usr/share/ublue-os/motd/tips/sv/20-bazzite.md
+040000	tree	1e8bac2cc70613d9245118c2761d50557f8fbd85		system_files/desktop/shared/usr/share/yafti
+040000	tree	ddcd5c153efd0427ef68c5deec2a9f89dd09877e		system_files/desktop/shared/usr/share/yafti/locale
+100644	blob	02e2077071f47339b1bc8b4bff3bd8bff76f255a	28326	system_files/desktop/shared/usr/share/yafti/locale/pl.yml
+100644	blob	220fcc84b0c6cc482fc79e63958a34d079857ad8	49837	system_files/desktop/shared/usr/share/yafti/yafti.yml
+040000	tree	968769b92eb04bd66da9a5a9e18a561829d23621		system_files/desktop/silverblue
+040000	tree	89f3bf78143e4b70fc763669138ee90ef4926ad9		system_files/desktop/silverblue/etc
+040000	tree	076d0dbcdf64e18710337dfa7edc31f23b748d82		system_files/desktop/silverblue/etc/dconf
+040000	tree	fb9ead6134ba2523f3c3640f183a5b8c936f30de		system_files/desktop/silverblue/etc/dconf/db
+040000	tree	37f55558f4daf0d6820d599bca55c2f69bccac64		system_files/desktop/silverblue/etc/dconf/db/distro.d
+100644	blob	c688968914241f73386e968effa541d46adb43cb	1325	system_files/desktop/silverblue/etc/dconf/db/distro.d/00-bazzite-desktop-silverblue-global
+100644	blob	28e94aa2a7702f3f9053f4d65024550b955bcc0d	2729	system_files/desktop/silverblue/etc/dconf/db/distro.d/01-bazzite-desktop-silverblue-folders
+040000	tree	e3d407ab56a8cfe3175f739b79f0e31849a922fb		system_files/desktop/silverblue/etc/dconf/db/distro.d/locks
+100644	blob	0051a9d1d9f93de8195ea131cabe54af3e45c778	145	system_files/desktop/silverblue/etc/dconf/db/distro.d/locks/00-bazzite-desktop-silverblue-global-lock
+040000	tree	a708227aca6ac602c743375a1223de7aaf233a56		system_files/desktop/silverblue/etc/skel
+040000	tree	e8ff5648c2ed7595ab22b931e9135d305249e11a		system_files/desktop/silverblue/etc/skel/.config
+100644	blob	e69de29bb2d1d6434b8b29ae775ad8c2e48c5391	0	system_files/desktop/silverblue/etc/skel/.config/gnome-initial-setup-done
+040000	tree	96cbc556836c071b52ad3775903d10b2010f534a		system_files/desktop/silverblue/etc/skel/.local
+040000	tree	096713c8e4a815f0fab63578a83f45439491e0ec		system_files/desktop/silverblue/etc/skel/.local/share
+040000	tree	450b42cc9e8d0c450ca6b51d881eb4ba706c33c6		system_files/desktop/silverblue/etc/skel/.local/share/org.gnome.Ptyxis
+040000	tree	f900838ba67606c033af54c10b6efaa55ddc66c0		system_files/desktop/silverblue/etc/skel/.local/share/org.gnome.Ptyxis/palettes
+100644	blob	ed7c6a797c9980b03711555b0a7ca14a1c9383da	634	system_files/desktop/silverblue/etc/skel/.local/share/org.gnome.Ptyxis/palettes/vapor.palette
+100644	blob	36faf8041944efb4743f70b7629d1974669a6897	320	system_files/desktop/silverblue/etc/skel/.local/share/org.gnome.Ptyxis/palettes/vgui2.palette
+040000	tree	d75d23c16ed3797b43ae7e82d80c0e84807e64b9		system_files/desktop/silverblue/etc/skel/.var
+040000	tree	e23a52406a826712f3bffbd9779f8551707e4387		system_files/desktop/silverblue/etc/skel/.var/app
+040000	tree	a108b5895e90c60ed7b0f92865c2e86e2dec3f48		system_files/desktop/silverblue/etc/skel/.var/app/com.ranfdev.DistroShelf
+040000	tree	38ac9abed255e9b8e7b4e684ded362e683ce92c8		system_files/desktop/silverblue/etc/skel/.var/app/com.ranfdev.DistroShelf/config
+040000	tree	25461816c31d385c25ceded2e68738770753b731		system_files/desktop/silverblue/etc/skel/.var/app/com.ranfdev.DistroShelf/config/glib-2.0
+040000	tree	265b01c54038563740ebf807f976f8065c20d4cc		system_files/desktop/silverblue/etc/skel/.var/app/com.ranfdev.DistroShelf/config/glib-2.0/settings
+100644	blob	e05312a75f2cf8b3bfa05e750668f0859e604e84	53	system_files/desktop/silverblue/etc/skel/.var/app/com.ranfdev.DistroShelf/config/glib-2.0/settings/keyfile
+040000	tree	18861b7581aa35a8b00afab5f1435854765e8ca0		system_files/desktop/silverblue/etc/xdg
+100644	blob	1345087c9ee701f442caef17e41977df24ffa9fc	124	system_files/desktop/silverblue/etc/xdg/mineapps.list
+040000	tree	9adc12e8547dd1739e5c177bb1f51345e2c9bc55		system_files/desktop/silverblue/usr
+040000	tree	1b1ccf24c417ae72aac977c89ee8b1142ec8883e		system_files/desktop/silverblue/usr/bin
+100755	blob	e7a1d18547cde21a565bddc3537168182b74ed6e	222	system_files/desktop/silverblue/usr/bin/distroshelf-helper
+040000	tree	630e207649c1597e5b5bb649c82ca701b4b89a99		system_files/desktop/silverblue/usr/lib
+040000	tree	a9c44ee2f1a7b966046a5ed022e29eb8cf3c60d7		system_files/desktop/silverblue/usr/lib/systemd
+040000	tree	fb30ceffaf93b1a82e033d193b612770ece45439		system_files/desktop/silverblue/usr/lib/systemd/system
+100644	blob	7c642d04d30d67993095a348d4d52cd5c27f6b8b	208	system_files/desktop/silverblue/usr/lib/systemd/system/dconf-update.service
+040000	tree	3843a5c51109f1a674cf2bc016f61ea728b2e36b		system_files/desktop/silverblue/usr/lib/systemd/user
+100644	blob	282797302f2a0f0cceb446fabc6fbf38fd24894f	239	system_files/desktop/silverblue/usr/lib/systemd/user/ntfs-nag.service
+040000	tree	3dd7e94df884b7b6b9d3a92be92c5aba60a81c79		system_files/desktop/silverblue/usr/lib/udev
+040000	tree	819805e076d9baf508be836886bc4627d416c6d5		system_files/desktop/silverblue/usr/lib/udev/rules.d
+100644	blob	ab24adb49883193b6eb3fdc44b6a3a3398caaa85	360	system_files/desktop/silverblue/usr/lib/udev/rules.d/80-gpu-reset.rules
+040000	tree	3973612ae7c0ea5c8982a59f96d2d04078ed0816		system_files/desktop/silverblue/usr/share
+040000	tree	e8cc89dc60356c31734c7397608376caab510afc		system_files/desktop/silverblue/usr/share/applications
+100644	blob	64f39d289e4208391545a55aab7d1a96f9d71dd7	114	system_files/desktop/silverblue/usr/share/applications/gamescope.desktop
+100644	blob	db5bd3534c91d14a19784bb44dcc135e0e1d93f3	154	system_files/desktop/silverblue/usr/share/applications/gnome-ssh-askpass.desktop
+040000	tree	001d404654157a58dedab1d82a6eeb694b1d6c9d		system_files/desktop/silverblue/usr/share/backgrounds
+100644	blob	3fd5a3f778bbdf97bb60f6bab027ebc155891135	5247051	system_files/desktop/silverblue/usr/share/backgrounds/bazzite-blue.png
+100644	blob	ae7ed13b68412ad96259c5c0496a6332e8c4aad3	8567241	system_files/desktop/silverblue/usr/share/backgrounds/bazzite-glass.png
+100644	blob	9869ac67d173959213bb9e09243794bec06e764a	2112	system_files/desktop/silverblue/usr/share/backgrounds/convergence-dynamic.xml
+100644	blob	2bc861f55abb954078849731254d23c6c295074e	4848417	system_files/desktop/silverblue/usr/share/backgrounds/convergence.jxl
+040000	tree	4270503be5fe26a86329283e3cd92051519bf8d4		system_files/desktop/silverblue/usr/share/backgrounds/convergence
+100644	blob	d40856a067097324ae28060f948d6e61919194e7	4746114	system_files/desktop/silverblue/usr/share/backgrounds/convergence/convergence_day.jxl
+100644	blob	a1e7de063b6326dc50313d1e20dae3a5e4496ee4	4771325	system_files/desktop/silverblue/usr/share/backgrounds/convergence/convergence_midmorn.jxl
+100644	blob	0b7577e9ea8423b7686dc26997e4dd6258c39bd6	4761867	system_files/desktop/silverblue/usr/share/backgrounds/convergence/convergence_morn.jxl
+100644	blob	2bc861f55abb954078849731254d23c6c295074e	4848417	system_files/desktop/silverblue/usr/share/backgrounds/convergence/convergence_night.jxl
+100644	blob	9a8ad28a2f342bc5f3d4fc3f2543aebb970d96c8	4795639	system_files/desktop/silverblue/usr/share/backgrounds/convergence/convergence_sunset.jxl
+100644	blob	c4aa9c206a8d446fad2bd3e0884a702e56082485	458208	system_files/desktop/silverblue/usr/share/backgrounds/giants.jxl
+100644	blob	aa1f21ac15d4eb523ac7c4f6f6b4e9f02559eec3	5146285	system_files/desktop/silverblue/usr/share/backgrounds/penguins.jxl
+040000	tree	5a31d87546f900863a6045ba81ed72d2f1b0d44d		system_files/desktop/silverblue/usr/share/backgrounds/steamdeck
+100644	blob	602c0d8c49b901aca21fb18ca821ccf18e86bbc2	71852	system_files/desktop/silverblue/usr/share/backgrounds/steamdeck/VGUI2.jpg
+100644	blob	8b903a58c2d55c835009dfa2b51ffab53323b3fa	2275514	system_files/desktop/silverblue/usr/share/backgrounds/ublue.png
+040000	tree	8c5b43139c8e9eb598eca0b1ad1e64434a6c5e47		system_files/desktop/silverblue/usr/share/glib-2.0
+040000	tree	0584f6e0ec3e1c2e91e8380713924bf2631f5da6		system_files/desktop/silverblue/usr/share/glib-2.0/schemas
+100644	blob	7d3e0988e28b57306cedf932441e81a38587a41c	1533	system_files/desktop/silverblue/usr/share/glib-2.0/schemas/zz0-00-bazzite-desktop-silverblue-global.gschema.override
+100644	blob	0027c7a48c41eef95bfed4c180e0e90290319795	245	system_files/desktop/silverblue/usr/share/glib-2.0/schemas/zz0-01-bazzite-desktop-silverblue-dash.gschema.override
+100644	blob	b6947f54d7d71d11c273ddd9976cb7a8fe2f60d2	489	system_files/desktop/silverblue/usr/share/glib-2.0/schemas/zz0-02-bazzite-desktop-silverblue-folders.gschema.override
+100644	blob	b3bc8ff2355dbf78af9af9e9d727838c19b193df	392	system_files/desktop/silverblue/usr/share/glib-2.0/schemas/zz0-03-bazzite-desktop-silverblue-extensions.gschema.override
+100644	blob	9b8554dd7ccc2de26926ff724b3fc384b6db2770	2041	system_files/desktop/silverblue/usr/share/glib-2.0/schemas/zz0-04-bazzite-desktop-silverblue-theme.gschema.override
+040000	tree	5652c313226ba128599131945d1ffc45f0e47fc0		system_files/desktop/silverblue/usr/share/gnome-background-properties
+100644	blob	cadd4cbbe7e87ef83ef0df23c875fb8351b2f128	433	system_files/desktop/silverblue/usr/share/gnome-background-properties/VGUI2.xml
+100644	blob	9aa44199532b2807b522a648547c461f48a2fd28	466	system_files/desktop/silverblue/usr/share/gnome-background-properties/bazziteblue.xml
+100644	blob	5fab2f9be29323d16d6d187e1ffbafae391f36d0	381	system_files/desktop/silverblue/usr/share/gnome-background-properties/convergence-dynamic.xml
+100644	blob	6097d49285c15ac42cf6815abf85645e8501e64f	455	system_files/desktop/silverblue/usr/share/gnome-background-properties/convergence.xml
+100644	blob	0222569e75eaf906c5f652272c6c0753e94fd70e	416	system_files/desktop/silverblue/usr/share/gnome-background-properties/giants.xml
+100644	blob	5712da84a171282505b555794050a2ced58794cd	469	system_files/desktop/silverblue/usr/share/gnome-background-properties/glass.xml
+100644	blob	fb3d57651be4aa5fed51a6571a84bc26a87d77dc	427	system_files/desktop/silverblue/usr/share/gnome-background-properties/penguins.xml
+100644	blob	095338d2a314ef02c08da7d0149ba842f79898c1	422	system_files/desktop/silverblue/usr/share/gnome-background-properties/ublue.xml
+040000	tree	603fc9b3d0164f422ac7ce054319fc3ad90ebb00		system_files/desktop/silverblue/usr/share/gnome-shell
+040000	tree	13a7abc1f512fb0614473e53767652e22fac34f9		system_files/desktop/silverblue/usr/share/gnome-shell/extensions
+160000	commit	1a182fc3aac840a0651c6f17dc2f91526fd8670b		system_files/desktop/silverblue/usr/share/gnome-shell/extensions/add-to-steam@pupper.space
+160000	commit	fbc758a467d816ad5d6e9a81148ee7b6b7ba1287		system_files/desktop/silverblue/usr/share/gnome-shell/extensions/appindicatorsupport@rgcjonas.gmail.com
+160000	commit	19ce844b8ca36efe4a181b2cf81504063eb4ce4b		system_files/desktop/silverblue/usr/share/gnome-shell/extensions/blur-my-shell@aunetx
+160000	commit	7d83cd10e423a11f560aec03888aa2e402191468		system_files/desktop/silverblue/usr/share/gnome-shell/extensions/burn-my-windows@schneegans.github.com
+160000	commit	69f0a5a17b554c9ce0119dace7044b9d6917c399		system_files/desktop/silverblue/usr/share/gnome-shell/extensions/compiz-alike-magic-lamp-effect@hermes83.github.com
+160000	commit	891f3721a9f8935e6f8b2b01948e0394af2dce48		system_files/desktop/silverblue/usr/share/gnome-shell/extensions/compiz-windows-effect@hermes83.github.com
+160000	commit	a6b6ee42103e147c5da002392fed4de73e73358e		system_files/desktop/silverblue/usr/share/gnome-shell/extensions/desktop-cube@schneegans.github.com
+160000	commit	fdf64c77fccf2847127f5a087a33b734768d76ee		system_files/desktop/silverblue/usr/share/gnome-shell/extensions/hotedge@jonathan.jdoda.ca
+160000	commit	9906a1833c2ecb7fd798df192fa1aaa22b6ca322		system_files/desktop/silverblue/usr/share/gnome-shell/extensions/logomenu@aryan_k
+040000	tree	9c94b82e5f104f7e55e320f2bee94f9e08212726		system_files/desktop/silverblue/usr/share/gnome-shell/extensions/tmp
+160000	commit	0d3af1137b1b2407499c72d1e7aecc528eebccf5		system_files/desktop/silverblue/usr/share/gnome-shell/extensions/tmp/bazaar-integration@kolunmi.github.io
+160000	commit	3c558cd33c38e9e3a5e051fdcf7b9ac9b867f675		system_files/desktop/silverblue/usr/share/gnome-shell/extensions/tmp/caffeine
+040000	tree	5931071956894db005c07c9b809508fde9f586d2		system_files/desktop/silverblue/usr/share/ublue-os
+040000	tree	c96971e6859ebc97859043a007f20ec4a1e78e7c		system_files/desktop/silverblue/usr/share/ublue-os/firefox-config
+100644	blob	11d031d103ee99f6696ecbaa0f04faf57b8dab5d	74	system_files/desktop/silverblue/usr/share/ublue-os/firefox-config/03-bazzite-gnome.js
+100644	blob	9a416205ceb93eebea017ef113b8fa6ac9df104c	83	system_files/desktop/silverblue/usr/share/ublue-os/flatpak-blocklist
+040000	tree	953802ed0a7a167e73307561b74a9551396763e0		system_files/desktop/silverblue/usr/share/ublue-os/just
+100644	blob	995a826ec26436c8ecfb7f2b97eb5e7e62741953	637	system_files/desktop/silverblue/usr/share/ublue-os/just/90-bazzite-de.just
+040000	tree	7f3ecded3d112197f1dcaedddd3c68bd0dec8f8e		system_files/desktop/silverblue/usr/share/ublue-os/motd
+040000	tree	d6a4e05e309aa1cbfdc31aa0dabb9f9ed307bf75		system_files/desktop/silverblue/usr/share/ublue-os/motd/tips
+100644	blob	3b641d7b8a26674d84da8b828dd1e0b2546ef436	480	system_files/desktop/silverblue/usr/share/ublue-os/motd/tips/30-gnome.md
+040000	tree	193a2207b00c08dfae2d3da4ff36725cf58e080e		system_files/desktop/silverblue/usr/share/xdg-terminal-exec
+100644	blob	084590f9066a6e103c16b8c752bc1dbd867dc716	193	system_files/desktop/silverblue/usr/share/xdg-terminal-exec/gnome-xdg-terminals.list
+040000	tree	c919d9467da46daf00cea5730a3f4e14f833a32f		system_files/dx
+040000	tree	ebe30236ad1309497b1db1407c76d7e62f5c6292		system_files/dx/etc
+040000	tree	728843441ee887bbea380fd3052a6b1f6acfe1b6		system_files/dx/etc/skel
+040000	tree	2ea18f4d341c903836cc85f695a6864ec3f874c4		system_files/dx/etc/skel/.config
+040000	tree	9eae43d125e34dee4b92c69e8d97f8de515f6c63		system_files/dx/etc/skel/.config/Code
+040000	tree	59653e9471202d1624c83c83abfc40d8decd1ec8		system_files/dx/etc/skel/.config/Code/User
+100644	blob	e7803e0b5d3cbc556eaa4314988e04f013233247	156	system_files/dx/etc/skel/.config/Code/User/settings.json
+040000	tree	6208340e06baa15a52193c53c936ae2b92eba083		system_files/dx/usr
+040000	tree	17cd3ba52c7673e5410bdc0774591faf05704baf		system_files/dx/usr/bin
+100755	blob	eccad90a0a5341c808e9792d3d5ed66450a66ad3	2546	system_files/dx/usr/bin/gamemode-nested
+040000	tree	2a35c7a7a5d7d80788325b6ac63627f7f9b78ea6		system_files/dx/usr/lib
+040000	tree	68a864579966118e02542b7d153a9e1e06d06324		system_files/dx/usr/lib/systemd
+040000	tree	e2ff9d9a9b02d78802b8583bed0064b9702a8bc0		system_files/dx/usr/lib/systemd/system
+100644	blob	115b4b0fa600bda77a38f695d03525687558c489	201	system_files/dx/usr/lib/systemd/system/bazzite-dx-groups.service
+040000	tree	86aafcad34e8680049313ff23736eb17ed469c5e		system_files/dx/usr/libexec
+100755	blob	e0282c90195e5c6a4ff34cf7f0c4b0f0083393ea	1158	system_files/dx/usr/libexec/bazzite-dx-groups
+100755	blob	03ff71798f343c3f7c9dee29948ec2e807008215	5828	system_files/dx/usr/libexec/bazzite-dx-kvmfr-setup
+040000	tree	844bbb35d216a463caa17573dcfb03f47bfd6cd4		system_files/dx/usr/share
+040000	tree	388d0bbc642078b74cc3b502625ce734ab9b8413		system_files/dx/usr/share/applications
+100644	blob	a3d30d0f91feee3b3de9f724a0536188665b6318	271	system_files/dx/usr/share/applications/gamemode-nested.desktop
+040000	tree	1ee42e811164599137dfd417f367af320150c41f		system_files/dx/usr/share/backgrounds
+100644	blob	c4f4600e29dd457f31679fcaa015249ce060722d	4634482	system_files/dx/usr/share/backgrounds/convergence.jxl
+040000	tree	840ef223bd7b3c13d0ceba69bd6ddf0eb387d2b4		system_files/dx/usr/share/ublue-os
+040000	tree	c7b59cb63a2dfcafaf25f2dba173ca9fe2cd2488		system_files/dx/usr/share/ublue-os/bazaar
+100644	blob	389707f0d8365fa9606c19736543899d5b604ec8	91	system_files/dx/usr/share/ublue-os/bazaar/blocklist-dx.yaml
+040000	tree	2900bc53449c5244ba3b45f149f290e01abed637		system_files/dx/usr/share/ublue-os/homebrew
+100644	blob	05ae452e949cdef4ef3809a70a3be9e7dfede426	48	system_files/dx/usr/share/ublue-os/homebrew/bazzite-dx-ai.Brewfile
+100644	blob	1fb5b884ed2d6833ee262cbd2cd385eefc90cc04	37	system_files/dx/usr/share/ublue-os/homebrew/bazzite-dx-fonts.Brewfile
+040000	tree	41b49b2b684461f45052bea504318a59a2e288fe		system_files/dx/usr/share/ublue-os/just
+100644	blob	16f320115446efded4e25d5aa4e80a2236491489	9698	system_files/dx/usr/share/ublue-os/just/84-bazzite-virt.just
+100644	blob	31e20314f859fa57b3e7db712e43a2c6258f55c6	1750	system_files/dx/usr/share/ublue-os/just/95-bazzite-dx.just
+040000	tree	8e4b0459d4e68d5148422f4f9eb764b6b18edbda		system_files/dx/usr/share/ublue-os/privileged-setup.hooks.d
+100755	blob	7253b33dd64d96b1efa160d5b966c214337a9f24	660	system_files/dx/usr/share/ublue-os/privileged-setup.hooks.d/20-dx.sh
+040000	tree	58b621341ad24d870f2faa73efb88e0fbdc654b3		system_files/dx/usr/share/ublue-os/user-setup.hooks.d
+100755	blob	6ee3edd5c7a259ceabb5ea0a4fc54ace5e5e850a	502	system_files/dx/usr/share/ublue-os/user-setup.hooks.d/11-vscode-extensions.sh
+100755	blob	cb17054cd70972e3217168aa5c70bcfc1315ed1d	119	system_files/dx/usr/share/ublue-os/user-setup.hooks.d/99-privileged.sh
+040000	tree	1ee42e811164599137dfd417f367af320150c41f		system_files/dx/usr/share/wallpapers
+100644	blob	c4f4600e29dd457f31679fcaa015249ce060722d	4634482	system_files/dx/usr/share/wallpapers/convergence.jxl
+040000	tree	6f781f6460ce13430735497c1b87b217de659639		system_files/nvidia
+040000	tree	fd4396ba2a0c2f25b25d4118bd314fd0b91b2a9f		system_files/nvidia/kinoite
+040000	tree	1c067f1cae4ae6fb7989be4a6f42dd207f67f257		system_files/nvidia/kinoite/etc
+040000	tree	d56f436e3a8ce1f0ddb2d39bdee9b45fd2199c22		system_files/nvidia/kinoite/etc/xdg
+100644	blob	2a1fe63e2ea949818d69c88d7d69e51ba97bd55a	122	system_files/nvidia/kinoite/etc/xdg/kcm-about-distrorc
+040000	tree	e9c144b35d608c6bfd8b7a282bd3d0604860d111		system_files/nvidia/shared
+040000	tree	e2d4b28f0eefc8133e5a778d5179836e27f5436e		system_files/nvidia/shared/etc
+040000	tree	2aa447c27af936db7a73a2f5404ab6afee8aa288		system_files/nvidia/shared/etc/distrobox
+100644	blob	549adcf12a943f77a1b63857147ddfb11d8367e7	1000	system_files/nvidia/shared/etc/distrobox/distrobox.ini
+040000	tree	5d9062d4b38222db83e1477970192a51a341b7db		system_files/nvidia/shared/usr
+040000	tree	6fc296ba4a365945d276b4515def8d01d030233c		system_files/nvidia/shared/usr/bin
+100755	blob	d6ed722354630ef3497511250096abbb76c01ef1	617	system_files/nvidia/shared/usr/bin/dlss-swapper
+100755	blob	d54b0c072c86e42e278cbeaed879bee240832659	570	system_files/nvidia/shared/usr/bin/dlss-swapper-dll
+040000	tree	7b4b55de4b2e247df313a1888c7023addb60dabc		system_files/nvidia/shared/usr/lib
+040000	tree	311fc62222e6c564d6699a7c8a881065fe3f4ccc		system_files/nvidia/shared/usr/lib/modprobe.d
+100644	blob	ad70863dda8b28631d75a1c402e4f6d52405bc4a	62	system_files/nvidia/shared/usr/lib/modprobe.d/nvidia-deck.conf
+100644	blob	7870f98ca118ce200d06a814c524afad147437cd	83	system_files/nvidia/shared/usr/lib/modprobe.d/nvidia-power.conf
+040000	tree	1d3434c0bc55f32d228aba4f2d36a371158aab6e		system_files/nvidia/shared/usr/lib/systemd
+040000	tree	aeadf2d3be147e789e2d61928807ad8821e8fa14		system_files/nvidia/shared/usr/lib/systemd/system
+100644	blob	d6d593f4d1d1b5d36454c9c095f2227237b5454b	272	system_files/nvidia/shared/usr/lib/systemd/system/ublue-nvctk-cdi.service
+100644	blob	b9b5e28809d240fdd41442d9bff7268222fb2321	528	system_files/nvidia/shared/usr/lib/systemd/system/ublue-nvidia-flatpak-runtime-sync.service
+100644	blob	49f5ad13be86e7eb9e728a204d42e8dba8a1a678	598	system_files/nvidia/shared/usr/lib/systemd/system/ublue-nvidia-flatpak-runtime-verify.service
+040000	tree	aa700a03f2ae1265afc94992cb57651ca2b676ae		system_files/nvidia/shared/usr/lib/udev
+040000	tree	4529a0ea841b80bbaee14d648e4da76bf3142bed		system_files/nvidia/shared/usr/lib/udev/rules.d
+100644	blob	77cb03bd5ac9b241bd0f8458a3d70d53fde25378	1144	system_files/nvidia/shared/usr/lib/udev/rules.d/80-nvidia-pm.rules
+040000	tree	4dfd66c9e5cbb9c579bbf669edab2d2e1908fe3f		system_files/nvidia/shared/usr/libexec
+100755	blob	5d64bcfc90cd1dd7578f914dd0eaeeaf9ef486b8	1493	system_files/nvidia/shared/usr/libexec/ublue-nvidia-flatpak-runtime-notify
+100755	blob	44631f2ad6f9d8fd227b84fdb629edd6fe6e653d	1301	system_files/nvidia/shared/usr/libexec/ublue-nvidia-flatpak-runtime-sync
+040000	tree	89dc21bbc3780fdfa0a3d2f9d895f2e1473f44da		system_files/nvidia/shared/usr/share
+040000	tree	717f92938788d717d449ab47d434eee31931b1a6		system_files/nvidia/shared/usr/share/selinux
+040000	tree	668cd2d63085ee553e1fc465857e690592ffa52a		system_files/nvidia/shared/usr/share/selinux/packages
+100644	blob	a2973f8322e4df7ca4d772a0f8376256f225245a	85429	system_files/nvidia/shared/usr/share/selinux/packages/nvidia-container.pp
+040000	tree	aa7aab329a26d1e61e7e0434bbe8e63ef33440a6		system_files/nvidia/shared/usr/share/ublue-os
+040000	tree	55d864ef9fde86bd096a76ebef473e7fccbc075d		system_files/nvidia/shared/usr/share/ublue-os/firefox-config
+100644	blob	c02cc5d5efa301c087c4eb94fb34fedefbd994f2	61	system_files/nvidia/shared/usr/share/ublue-os/firefox-config/02-bazzite-nvidia.js
+040000	tree	98995a809a15de45582838288ba2420884433128		system_files/nvidia/shared/usr/share/ublue-os/just
+100644	blob	646d7a5cdb602333bff7987505ec1f684df0321a	986	system_files/nvidia/shared/usr/share/ublue-os/just/95-bazzite-nvidia.just
+040000	tree	ccec0de8d1b09d6974b7b23a76a1162c5ab55446		system_files/nvidia/silverblue
+040000	tree	89ff45f7973c4410d07d8563acbcf1e8a901f8c9		system_files/nvidia/silverblue/usr
+040000	tree	55d62462c7f885f5f238994bf87cb552ad3340f9		system_files/nvidia/silverblue/usr/share
+040000	tree	74068d6b6e5aef3b088681a857c9ca70bca2a2c6		system_files/nvidia/silverblue/usr/share/glib-2.0
+040000	tree	33476a5700acaf630d6ba715fb97fe1ed0b24724		system_files/nvidia/silverblue/usr/share/glib-2.0/schemas
+100644	blob	a5cde4ad8de02e34f29dfaf7791d4afcfdecfb76	449	system_files/nvidia/silverblue/usr/share/glib-2.0/schemas/zz0-20-bazzite-nvidia-silverblue-global.gschema.override
+040000	tree	ef9b07256179f459e04684be1d89d60dec18a62d		system_files/overrides
+040000	tree	35d5a5cc060f375310ffbf00f3eff04c2fed91a6		system_files/overrides/etc
+100644	blob	ae4e553dbecf936b8c6d33d88b3e13d97895ea75	815	system_files/overrides/etc/favicon.png
+040000	tree	6e5709703396ea4e1f3a0736286b93dc3cbb3792		system_files/overrides/etc/greenboot
+100644	blob	0e82b592849ccfeaceb27037971274c6a6023df5	486	system_files/overrides/etc/greenboot/greenboot.conf
+040000	tree	0000956af2f317e11f8704c5245fa08f314c8249		system_files/overrides/etc/profile.d
+100644	blob	f2a63318f0c06372fe95c0316f9011bc0ec4f740	172	system_files/overrides/etc/profile.d/dnf-dummy.sh
+040000	tree	7f4d7c4fe7a4662a3b9dd54738d365a186f6f6e6		system_files/overrides/usr
+040000	tree	a99768bb7855fdd5f78a6a2eadb242c9bc3ad76d		system_files/overrides/usr/bin
+100755	blob	85d8e311b5be1582d3d8d4de03241e66f4bb8ab6	1061	system_files/overrides/usr/bin/dnf
+100755	blob	70d85bd360281b6c1c157329b7e5c6e23a098828	1254	system_files/overrides/usr/bin/switcherooctl
+040000	tree	2fab316f49b46a5529fb6969e8b938f09280ddd6		system_files/overrides/usr/lib
+040000	tree	2beb484dbd09b5adc957fd34eb17c06cf90e8f9d		system_files/overrides/usr/lib/systemd
+040000	tree	117a9ca8e0a13f79d3838d2ebf45699b9c561438		system_files/overrides/usr/lib/systemd/system
+100644	blob	80dcd89d41551573341b41dba23f124847962430	802	system_files/overrides/usr/lib/systemd/system/flatpak-add-fedora-repos.service
+040000	tree	63e9ccd440f825aecab99f0d6a09c1484aa7ed69		system_files/overrides/usr/lib/udev
+040000	tree	f59b365cd5cf28462467cae5b66a4cc732902611		system_files/overrides/usr/lib/udev/hwdb.d
+100644	blob	239f05fd8c0c42cf55d33d9f5a28d8c508275397	391	system_files/overrides/usr/lib/udev/hwdb.d/59-bazzite-onexplayer-volume.hwdb
+040000	tree	d90d5f2440f69a4c02212acfe26a0765e132c45d		system_files/overrides/usr/share
+040000	tree	cdaa6280f8300e5396f14a667d0c7243a7b54145		system_files/overrides/usr/share/alsa
+040000	tree	64658a33e461307f669520e5431d9ea23ff53604		system_files/overrides/usr/share/alsa/ucm2
+040000	tree	b4c7fd8e0c40a8627efce38f5613f769460161b4		system_files/overrides/usr/share/alsa/ucm2/USB-Audio
+040000	tree	2f7aaabdf04c775ec81b8a45bb06538bf73e2b89		system_files/overrides/usr/share/alsa/ucm2/USB-Audio/Sony
+100644	blob	fef3d6a7c74c2b3b021f7151c904e1979cb9239b	337	system_files/overrides/usr/share/alsa/ucm2/USB-Audio/Sony/DualSense-PS5.conf
+040000	tree	4826ede7eea72c6fcb5cfd4c226302a2cb7fae8d		system_files/overrides/usr/share/bazzite-cli
+100644	blob	420995814413dbb41e066ce37f97763cac90792d	515	system_files/overrides/usr/share/bazzite-cli/bling.fish
+100644	blob	86c3b828c82119de1c360110f4d86e777711dec8	987	system_files/overrides/usr/share/bazzite-cli/bling.sh
+040000	tree	ed51a52862548b9d153f3a873e9617ce8dcb08c0		system_files/overrides/usr/share/fish
+040000	tree	93fb013b9ffc99dd001d43d4afad71c0ea6f59c9		system_files/overrides/usr/share/fish/functions
+100644	blob	35b39dd623cdbe0a6294ae76c3823ffcfbb26ab2	290	system_files/overrides/usr/share/fish/functions/fish_greeting.fish
+100644	blob	d683895e2d5ffb729febbb6023d0013e37686e8a	1729	system_files/overrides/usr/share/fish/functions/fish_prompt.fish
+040000	tree	067ed4245114bb1768a94f77419d79863f7d6f2e		system_files/overrides/usr/share/fish/vendor_conf.d
+100644	blob	54b22e6a162089883c7f203869c3775f9be369da	393	system_files/overrides/usr/share/fish/vendor_conf.d/bazzite-neofetch.fish
+040000	tree	e012feed6c8baf67d81fea577f0a74add6bb536b		system_files/overrides/usr/share/icons
+040000	tree	12934c04c948b7746dcf3718ff134c366b4afd1b		system_files/overrides/usr/share/icons/hicolor
+040000	tree	0398b06a2ea70e55652b35ab3c00784eaab0d536		system_files/overrides/usr/share/icons/hicolor/16x16
+100644	blob	71d7647a0b46cf34fc9bf3fb299081fbdcc44d52	755	system_files/overrides/usr/share/icons/hicolor/16x16/bazzite-logo-icon.png
+040000	tree	2439e39f086ba70c523a1362b892277750082e63		system_files/overrides/usr/share/icons/hicolor/22x22
+100644	blob	58d6251c201fade5f6bae198097463155fc8c0b8	1079	system_files/overrides/usr/share/icons/hicolor/22x22/bazzite-logo-icon.png
+040000	tree	4a6106b815a27dcb2297f7cc57fd0d6b3fbd6783		system_files/overrides/usr/share/icons/hicolor/24x24
+100644	blob	782ee086dcb01e4d54375257c09a01762569a956	1033	system_files/overrides/usr/share/icons/hicolor/24x24/bazzite-logo-icon.png
+040000	tree	ebdacdbfbd485ab3d08642eeec158e79c3c846ba		system_files/overrides/usr/share/icons/hicolor/256x256
+100644	blob	422ef54cd09200ccb13de7a88faa84113b843479	12894	system_files/overrides/usr/share/icons/hicolor/256x256/bazzite-logo-icon.png
+040000	tree	0ea0eb7f4cf8dd66cae8bc33b3ea08e80e85cee5		system_files/overrides/usr/share/icons/hicolor/32x32
+100644	blob	19de9e0eea2dd26adccc35f5fe2971e40f43d3e5	1481	system_files/overrides/usr/share/icons/hicolor/32x32/bazzite-logo-icon.png
+040000	tree	ab03bf1b5cace46dac9bfc6de7ce386823519819		system_files/overrides/usr/share/icons/hicolor/36x36
+100644	blob	281696e9070583e6dfb292ea17ac25001467a931	1656	system_files/overrides/usr/share/icons/hicolor/36x36/bazzite-logo-icon.png
+040000	tree	cc3cb0ced1c691efb591a37559e2d4ea7bab70aa		system_files/overrides/usr/share/icons/hicolor/48x48
+100644	blob	fddd285364c0b6da59ffae10df9f643fa7badcf2	2112	system_files/overrides/usr/share/icons/hicolor/48x48/bazzite-logo-icon.png
+040000	tree	742715d368f685264270c77067611f3653462627		system_files/overrides/usr/share/icons/hicolor/96x96
+100644	blob	df5763a8a5b6c5d6a49e1650807f1a3f199d48e1	4409	system_files/overrides/usr/share/icons/hicolor/96x96/bazzite-logo-icon.png
+040000	tree	0676eabd12db21bd0828e34f4fc8049d370f6dd4		system_files/overrides/usr/share/icons/hicolor/scalable
+040000	tree	ca9d2513d9265557ca75efaa6fe6b84e6ac07b14		system_files/overrides/usr/share/icons/hicolor/scalable/places
+100644	blob	fd9eb58f1fea6bdd747d4df65f82a1cecf63dc11	3494	system_files/overrides/usr/share/icons/hicolor/scalable/places/bazzite-logo-le.svg
+120000	blob	6751d04e6d86456ac313ca501fbfaf549c7892b5	26	system_files/overrides/usr/share/icons/hicolor/scalable/places/bazzite-logo-white.svg
+120000	blob	eec3c3a44944aedb59822dbb36687e07e162c70e	20	system_files/overrides/usr/share/icons/hicolor/scalable/places/bazzite-logo.svg
+120000	blob	eec3c3a44944aedb59822dbb36687e07e162c70e	20	system_files/overrides/usr/share/icons/hicolor/scalable/places/distributor-logo-steamdeck.svg
+100644	blob	f4c54528c847cc9c4d60e78374371dbc1d8097d3	1593	system_files/overrides/usr/share/icons/hicolor/scalable/places/distributor-logo-white.svg
+100644	blob	8135b677bc46919c44616780bf70ae2f36257263	2093	system_files/overrides/usr/share/icons/hicolor/scalable/places/distributor-logo.svg
+040000	tree	ed6228ebcec2c4b3a119e451ae409c3ad30862c3		system_files/overrides/usr/share/pixmaps
+040000	tree	933f9217e68f8506c7d0e9bff77fdd217015a956		system_files/overrides/usr/share/pixmaps/bootloader
+100644	blob	1dc2807135e149cc85124bb59e380a8b9f7a0339	41674	system_files/overrides/usr/share/pixmaps/bootloader/fedora.icns
+040000	tree	ba3de184a6ea4f0c02bd31c082b8a61582ae86a8		system_files/overrides/usr/share/pixmaps/faces
+100644	blob	25749cc3291519965fb950408ad4906ae2d7a4f3	44838	system_files/overrides/usr/share/pixmaps/faces/bicycle.jpg
+100644	blob	7f6e871edd821ad84e26b3d2ea1c522ad1f2d86e	81677	system_files/overrides/usr/share/pixmaps/faces/book.jpg
+100644	blob	7054b1ecce220dbd75c8cb25dff8b20805481749	78598	system_files/overrides/usr/share/pixmaps/faces/calculator.jpg
+100644	blob	ab31faba2a368ea221190899da7440fb99be70a4	58901	system_files/overrides/usr/share/pixmaps/faces/cat.jpg
+100644	blob	bb2c001f8ef67deac7d038066863596593548eb4	100794	system_files/overrides/usr/share/pixmaps/faces/coffee2.jpg
+100644	blob	fb9f93b7a485573ddbf42b94c2ba94fcfd053f21	83295	system_files/overrides/usr/share/pixmaps/faces/flower2.jpg
+100644	blob	77bdbff456f3d47635a375099f7474b4ae4c1beb	75095	system_files/overrides/usr/share/pixmaps/faces/gamepad.jpg
+100644	blob	f8749000fb4225f9e53539ef69f4edf2a112f491	64312	system_files/overrides/usr/share/pixmaps/faces/guitar2.jpg
+100644	blob	55fc6983e0028e0c1715aeef330e7bcdf917a2e4	82815	system_files/overrides/usr/share/pixmaps/faces/headphones.jpg
+100644	blob	39328542a4ea5855949239ba012b55ed4160bd21	69023	system_files/overrides/usr/share/pixmaps/faces/hummingbird.jpg
+100644	blob	2aabd3f740a750770a0429fdee03673a65081c04	43418	system_files/overrides/usr/share/pixmaps/faces/mountain.jpg
+100644	blob	a03fb87f5296534583702ee3e97d6b537fedb787	52165	system_files/overrides/usr/share/pixmaps/faces/plane.jpg
+100644	blob	28a692f4ad2a78efe23f592ea60e4787e604a9fb	58052	system_files/overrides/usr/share/pixmaps/faces/surfer.jpg
+100644	blob	254a598d574eb9f82cb4c3d8bd0bd9b8c29be89d	95333	system_files/overrides/usr/share/pixmaps/faces/tomatoes.jpg
+100644	blob	5365d122f682c7f9813c2b25d8c1505254a2fbfb	47630	system_files/overrides/usr/share/pixmaps/faces/tree.jpg
+100644	blob	df63fba3915016831d573a29968da5cba73504da	7766	system_files/overrides/usr/share/pixmaps/fedora-gdm-logo.png
+100644	blob	6d77c252d4cde576b7bc9b466310708b44d1efe5	8539	system_files/overrides/usr/share/pixmaps/fedora-logo-small.png
+100644	blob	c07e826ca3d674ad5818f27425a1c23bc35206f9	6849	system_files/overrides/usr/share/pixmaps/fedora-logo-sprite.png
+100644	blob	e015155b8c01192722d8d07dc5a42e8575ab45a5	3479	system_files/overrides/usr/share/pixmaps/fedora-logo-sprite.svg
+100644	blob	757323a0922d9ff65ba0454732332a356efe8afe	19575	system_files/overrides/usr/share/pixmaps/fedora-logo.png
+100644	blob	11a49da1df15803fb945ed0733d645682f143784	12375	system_files/overrides/usr/share/pixmaps/fedora_logo_med.png
+100644	blob	88bf3ececc84798df8bc3d26eb92f7dd4834cbf7	13248	system_files/overrides/usr/share/pixmaps/fedora_whitelogo.svg
+100644	blob	430a617794e5d693df9f72873e33fdddd232cfae	11153	system_files/overrides/usr/share/pixmaps/fedora_whitelogo_med.png
+100644	blob	fe2161d264edaf33cabd6d819ed5d03072b0ba2c	14589	system_files/overrides/usr/share/pixmaps/system-logo-white.png
+040000	tree	2c0432991cc355af5af1706a6a4cd56cd9851341		system_files/overrides/usr/share/plasma
+040000	tree	b9c67b453b34336b28f3d54ea6e1263f6e1e7c13		system_files/overrides/usr/share/plasma/avatars
+120000	blob	66d523cd2532abcc1ad0edd44e14e1b184a2ae6d	40	system_files/overrides/usr/share/plasma/avatars/alyx.jpg
+120000	blob	e0b6231ee366eac0f94093d4020ffc74f2f55be5	36	system_files/overrides/usr/share/plasma/avatars/bill.jpg
+120000	blob	08dc9c7051c8f0ba20b186836c8b2feb5e9a12f8	33	system_files/overrides/usr/share/plasma/avatars/bullsquids.jpg
+120000	blob	1a5f3802ec9d84e7422f3d11fb395e735833a2c7	32	system_files/overrides/usr/share/plasma/avatars/citadel.jpg
+120000	blob	353e2eb0e2973ec69c838a47acabd4acfbd92f54	34	system_files/overrides/usr/share/plasma/avatars/combine_wall.jpg
+120000	blob	9b488b7b34d1899125a5263b6dc8aa9291b476ca	39	system_files/overrides/usr/share/plasma/avatars/gmod_gman.jpg
+120000	blob	6bac155bfdb8fee96dbf75172b125fe28b8b608d	33	system_files/overrides/usr/share/plasma/avatars/incident.jpg
+120000	blob	bd7baea0d6b7cab68f5e50719c4d5373a5ab5c65	37	system_files/overrides/usr/share/plasma/avatars/miss_pauling.jpg
+120000	blob	76dce5b3506aae214dc8754e7ba58ae61d2c6fdf	37	system_files/overrides/usr/share/plasma/avatars/penguin_snarks.jpg
+120000	blob	410de8d7018cf67dcc2277cbbf6575a4e4b05eb2	36	system_files/overrides/usr/share/plasma/avatars/portal.jpg
+120000	blob	9646c09e49dfa18a31e9c459f75e82215eb20302	39	system_files/overrides/usr/share/plasma/avatars/pyro.jpg
+120000	blob	4ee51d269ce7f66074a8880e7f78f0e56ed88aa7	36	system_files/overrides/usr/share/plasma/avatars/strider.jpg
+120000	blob	939935042a98c0e1c42bebb8025d90f2b80ffa68	36	system_files/overrides/usr/share/plasma/avatars/tf2.jpg
+120000	blob	04e1e8cae33c6994ab4eb85371d50ecb707152e1	36	system_files/overrides/usr/share/plasma/avatars/tf2_computer.jpg
+120000	blob	6efc202e7d329278b4293c9e7773f81fff3582ff	35	system_files/overrides/usr/share/plasma/avatars/walter.jpg
+040000	tree	467e3b0e8ce336a5fb69f8d94522d3b44206ea52		system_files/overrides/usr/share/ublue-os
+040000	tree	a6672cfff42e891181d05f4824e401bc83fcb481		system_files/overrides/usr/share/ublue-os/homebrew
+100644	blob	9c8af7956cac18bf9bfc12c895507798f86afda4	290	system_files/overrides/usr/share/ublue-os/homebrew/bazzite-cli.Brewfile
+100644	blob	5d3cd576a4ddfef999a27e9a668430a5fa9cd2ac	27006	test_builder.py
+040000	tree	b6231e651da0001958c6ba6ca511279427dbcd2e		tests
+040000	tree	b9a75a9d031e037254c720a91d4a075cd2c81361		tests/dgoss
+100644	blob	7c85c6352b45bc13799daae7eeab0e2de1addbaf	902	tests/dgoss/README.md
+100755	blob	df18543de9d16abbacc81f48cb39e86bd2d50bc4	1036	tests/dgoss/dgoss-tests.sh
+040000	tree	229d1141225c8372a3affb3e9fc92b6051db4576		tests/dgoss/tests.d
+040000	tree	1238cb152841794a9ceab9c72a4fff5735383fa8		tests/dgoss/tests.d/00-smoke
+100644	blob	f8472805fe2fc2c7ae764baed37352388859ea49	5987	tests/dgoss/tests.d/00-smoke/goss.yaml
+100755	blob	c0b6c9739e7f99c847907dba1047794868df8037	204	tests/dgoss/tests.d/00-smoke/test.sh

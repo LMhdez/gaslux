@@ -1,0 +1,32 @@
+{
+  "number": 445,
+  "state": "open",
+  "draft": true,
+  "merged": false,
+  "mergeable": true,
+  "mergeable_state": "blocked",
+  "merged_at": null,
+  "merge_commit_sha": "6601eb89682cc668757075c79fddb8bc2a4b438a",
+  "head": {
+    "ref": "feat/ollama-iterative-diagnostics",
+    "sha": "100bbf5e4064908294b25d0927b72ca46922d272",
+    "repo": {
+      "full_name": "LMhdez/gaslux",
+      "private": false,
+      "default_branch": "main",
+      "fork": false,
+      "forks_count": 0
+    }
+  },
+  "base": {
+    "ref": "main",
+    "sha": "d465194770361986a83f3f1c1c19178a6eb58cd8",
+    "repo": {
+      "full_name": "LMhdez/gaslux",
+      "private": false,
+      "default_branch": "main",
+      "fork": false,
+      "forks_count": 0
+    }
+  }
+}

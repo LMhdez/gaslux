@@ -431,6 +431,10 @@ class IntegratorContractTests(unittest.TestCase):
         self.assertIn("git rev-parse HEAD", windows)
         self.assertIn("msbuild Libertix.sln /restore", windows)
         self.assertIn("--no-restore --no-build", windows)
+        self.assertIn("[guid]::NewGuid()", windows)
+        self.assertIn("--logger 'trx;LogFileName=contracts.trx' --results-directory $results", windows)
+        self.assertIn("& ./auto_tests/app/scripts/assert_vstest_results.ps1", windows)
+        self.assertIn("-TestResultPath (Join-Path $results 'contracts.trx')", windows)
         self.assertIn("windows-2022", windows)
         self.assertNotIn("contents: write", windows)
         trusted = yaml.split("\n  trusted_integrator:\n", 1)[1]

@@ -1,0 +1,32 @@
+{
+  "number": 439,
+  "state": "open",
+  "draft": true,
+  "merged": false,
+  "mergeable": true,
+  "mergeable_state": "blocked",
+  "merged_at": null,
+  "merge_commit_sha": "7430b1a8a886c1b1fa82d6b5f2dc025e293b740b",
+  "head": {
+    "ref": "fix/historical-merged-parent-reconciliation",
+    "sha": "55540002ccd84e47513049b8ba6dc326ed6c44e3",
+    "repo": {
+      "full_name": "LMhdez/gaslux",
+      "private": false,
+      "default_branch": "main",
+      "fork": false,
+      "forks_count": 0
+    }
+  },
+  "base": {
+    "ref": "main",
+    "sha": "d465194770361986a83f3f1c1c19178a6eb58cd8",
+    "repo": {
+      "full_name": "LMhdez/gaslux",
+      "private": false,
+      "default_branch": "main",
+      "fork": false,
+      "forks_count": 0
+    }
+  }
+}

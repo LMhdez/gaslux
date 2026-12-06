@@ -1,0 +1,90 @@
+[
+  {
+    "repo": "pop-os/distinst",
+    "refs": [
+      "ref: refs/heads/master\tHEAD",
+      "282dfc441ee608e963930d0ce01f04b672ca4f71\tHEAD"
+    ],
+    "status": 0
+  },
+  {
+    "repo": "pop-os/installer",
+    "refs": [
+      "ref: refs/heads/master\tHEAD",
+      "5fb8c92ad1c2dfce4f0398fcd9c38de764f5648b\tHEAD"
+    ],
+    "status": 0
+  },
+  {
+    "repo": "calamares/calamares",
+    "refs": [
+      "ref: refs/heads/calamares\tHEAD",
+      "95aa33fd2f0ea6f081fe604fb84eb829fc806d86\tHEAD"
+    ],
+    "status": 0
+  },
+  {
+    "repo": "rhinstaller/anaconda",
+    "refs": [
+      "ref: refs/heads/main\tHEAD",
+      "4609deb8b3025c0cf078d842074f6471dc6aeebe\tHEAD"
+    ],
+    "status": 0
+  },
+  {
+    "repo": "bootc-dev/bootc",
+    "refs": [
+      "ref: refs/heads/main\tHEAD",
+      "fb3813dc138cf1273763760755fdf3cb61647785\tHEAD"
+    ],
+    "status": 0
+  },
+  {
+    "repo": "ublue-os/bazzite",
+    "refs": [
+      "ref: refs/heads/main\tHEAD",
+      "99d64851a1d8b0eadc703f946c75784ad69b09de\tHEAD"
+    ],
+    "status": 0
+  },
+  {
+    "repo": "CachyOS/calamares",
+    "refs": [
+      "ref: refs/heads/calamares\tHEAD",
+      "c166b5c0b5ca99f0322a7527b615de6c4eac9541\tHEAD"
+    ],
+    "status": 0
+  },
+  {
+    "repo": "CachyOS/calamares-config",
+    "refs": [
+      "ref: refs/heads/systemd-boot-3.3\tHEAD",
+      "bc7da31fb2219ac786a7c9e741e190a170efb2b4\tHEAD"
+    ],
+    "status": 0
+  },
+  {
+    "repo": "archlinux/archiso",
+    "refs": [
+      "ref: refs/heads/master\tHEAD",
+      "8e3ead17e1e5cfde503534d23be918b8787d3dd3\tHEAD"
+    ],
+    "status": 0
+  },
+  {
+    "repo": "systemd/systemd",
+    "refs": [
+      "ref: refs/heads/main\tHEAD",
+      "36c8cc57cc3d033222fff73b893f9164ad193376\tHEAD"
+    ],
+    "status": 0
+  },
+  {
+    "repo": "linuxmint/live-installer",
+    "refs": [
+      "ref: refs/heads/master\tHEAD",
+      "3035bf240f3c602fafd7fc5eeb5c75abfcd47201\tHEAD"
+    ],
+    "status": 0
+  }
+]

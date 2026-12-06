@@ -1,0 +1,11 @@
+{
+  "id": 44641233701,
+  "head_sha": "91ed606c56a680619847fc6758fcf405731255b2",
+  "path": ".github/workflows/q4os-ui-repro-2vm.yml",
+  "event": "push",
+  "status": "completed",
+  "conclusion": "success",
+  "created_at": "2026-11-19T23:52:27Z",
+  "updated_at": "2026-11-20T00:09:42Z",
+  "html_url": "https://github.com/LMhdez/gaslux/actions/runs/44641233701"
+}
