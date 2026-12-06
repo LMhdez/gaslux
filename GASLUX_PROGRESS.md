@@ -335,3 +335,42 @@ continuam pendentes.
   e arranque live descartável. Continuam pendentes instalação, Windows
   dual boot, atualizações e rollback das seis distribuições. O controlo
   negativo de CI #448 e os testes do Integrator permanecem preservados.
+
+## GASLUX-AUTONOMY-COMPLETE-02 · 2026-12-06 UTC
+
+- A [PR #452](https://github.com/LMhdez/gaslux/pull/452), HEAD autorizado
+  `9c7722abf087b004ba1642ceb9b8f9e0cf3ea218`, foi integrada em
+  `main@0ae0d4588ee1fbb2003e76368db3eb35a133c123`. `publisher_contracts`
+  e `adversarial_contracts` passaram. A exceção temporária e exclusiva
+  de PR para `LMhdez` nos rulesets 28259343 e 28259383 foi reposta após
+  o merge. O [registo GitHub 5613458760](https://api.github.com/repos/LMhdez/gaslux/rulesets/rule-suites/5613458760)
+  documenta a operação. O ruleset técnico 28152434 permaneceu ativo.
+- A fila ativa agora descobre PRs do próprio repositório, usando o ancestral
+  Git e os blobs exatos. O primeiro escopo cobre diagnósticos de capacidades
+  e os seus testes. Mantém o código de despacho idêntico, exige licença Git
+  inalterada, confina os ficheiros e requer o teste no check obrigatório.
+  As refs existentes limitam replays do mesmo HEAD a três bases enquanto
+  preservadas. Falhas registam workflow, run, tentativa e veredito. Uma PR
+  histórica sem discussão só pode fechar após provar identidade de HEAD e
+  que os seus blobs foram integrados na íntegra.
+- A [PR #456](https://github.com/LMhdez/gaslux/pull/456) acrescentou a suite
+  de capacidades ao check `gaslux-dev-offline`. Passaram os cinco checks
+  obrigatórios e o merge ficou em `dev@a641438b110303a50bf7352e8b03c5065192d9ab`.
+- A consulta de leitura da API descobriu a #442 sem a fixar no código.
+  HEAD `314e259a6222b3a08a80999c4793834f12ae4816`, base compatível
+  `a641438b110303a50bf7352e8b03c5065192d9ab`. O teste obrigatório já
+  está presente. Em checkout descartável, o delta exato passou 18 testes.
+  Ainda falta a publicação e o merge automáticos pelo CLOCK. Nenhum
+  `workflow_dispatch` foi usado nesta campanha. O último cron observado
+  era anterior à instalação, [run 47700283292](https://github.com/LMhdez/gaslux/actions/runs/47700283292).
+- A [PR #457](https://github.com/LMhdez/gaslux/pull/457), HEAD `eacf7521`,
+  retira as duas tarefas fixas da demonstração e prepara pesquisa incremental
+  pública com a base fixada, IDs Git, digest de delta e licença do commit.
+  Passaram 34 testes locais e os dois checks do CLOCK. A consulta pública
+  sem credenciais validou um delta real em Libertix de `55675578` a `8ed01b7b`,
+  com o blob `f288702d2fa16d3cdf0035b15a9fcbc552cd88e7` identificado como
+  GPL-3.0. As pontas configuradas de Libertix, Hop, o fork CachyOS e bootc
+  coincidiam com o inventário. A descoberta externa ainda produz pistas.
+  Continuam pendentes a importação externa executável, as decisões de
+  licença por ficheiro, a adaptação de interfaces, a correção de falhas de
+  código e a conclusão funcional das seis distribuições.
