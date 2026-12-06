@@ -5,6 +5,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 import gaslux_dev_autonomy as autonomy  # noqa: E402
+from gaslux_dev_reuse_queue import diagnostics_only  # noqa: E402
 
 
 class DevAutonomyTests(unittest.TestCase):
@@ -113,9 +114,101 @@ class DevAutonomyTests(unittest.TestCase):
     def test_recipe_resumes_after_unrelated_base_change(self):
         original = {"file": "preimage"}
         changes = {"file": "postimage"}
-        self.assertEqual(autonomy.state(changes, original, {**original, "unrelated": "new"}), "ready")
-        self.assertEqual(autonomy.state(changes, original, changes), "present")
-        self.assertEqual(autonomy.state(changes, original, {"file": "other"}), "diverged")
+        self.assertEqual(autonomy.remaining_changes(changes, original, {**original, "unrelated": "new"}),
+                         ("ready", changes))
+        self.assertEqual(autonomy.remaining_changes(changes, original, changes), ("present", {}))
+        self.assertEqual(autonomy.remaining_changes(changes, original, {"file": "other"}), ("diverged", {}))
+
+    def test_factory_replays_only_the_missing_reviewed_paths(self):
+        original = {"a": "before-a", "b": "before-b"}
+        changes = {"a": "after-a", "b": "after-b"}
+        live = {**original, "a": "after-a"}
+        with (
+            patch.object(autonomy, "current_base", return_value=self.base),
+            patch.object(autonomy, "tree", side_effect=[original, live]),
+            patch.object(autonomy, "recipe", return_value=changes),
+            patch.object(autonomy, "policy_ready", return_value=True),
+            patch.object(autonomy, "pull_requests", return_value=[]),
+            patch.object(autonomy, "publish") as publish,
+        ):
+            autonomy.tick("factory")
+        publish.assert_called_once_with(autonomy.TASKS[0], self.base, {"b": "after-b"})
+
+    def test_partial_replay_rejects_conflicting_remaining_path(self):
+        original = {"a": "before-a", "b": "before-b", "c": "before-c"}
+        changes = {"a": "after-a", "b": "after-b", "c": "after-c"}
+        live = {**original, "a": "after-a", "b": "other-b"}
+        self.assertEqual(autonomy.remaining_changes(changes, original, live), ("diverged", {}))
+
+    def test_integrator_can_close_superseded_partial_replay(self):
+        original = {"a": "before-a", "b": "before-b"}
+        changes = {"a": "after-a", "b": "after-b"}
+        current = {**self.pr, "review_comments": 0, "comments": 0}
+        with (
+            patch.object(autonomy, "current_base", return_value="c" * 40),
+            patch.object(autonomy, "tree", side_effect=[{**original, "a": "after-a"}, changes]),
+            patch.object(autonomy, "exact_candidate", return_value=True) as exact,
+            patch.object(autonomy, "api", side_effect=[current, [], {}]) as api,
+        ):
+            autonomy.close_superseded([self.pr], autonomy.TASKS[0], changes, original)
+        exact.assert_called_once_with(self.head, self.base, {"b": "after-b"})
+        api.assert_called_with("PATCH", "/pulls/456", {"state": "closed"})
+
+    def test_completed_queue_reports_reuse_leads_for_each_distribution(self):
+        present = {"a": "reviewed"}
+        with (
+            patch.object(autonomy, "current_base", return_value=self.base),
+            patch.object(autonomy, "tree", return_value=present),
+            patch.object(autonomy, "recipe", return_value=present),
+            patch.object(autonomy, "pull_requests", return_value=[]),
+            patch.object(autonomy, "report") as report,
+        ):
+            autonomy.tick("lifecycle")
+        leads = {call.kwargs["distro"]: call.kwargs for call in report.call_args_list
+                 if call.kwargs.get("status") == "reuse_leads"}
+        self.assertEqual(set(leads), set(autonomy.ROLES))
+        self.assertTrue(all(row["external_sources"] and row["historical_prs"] for row in leads.values()))
+
+    def test_dynamic_queue_requires_the_mandatory_fixture_before_publication(self):
+        candidate = ("pr-99-" + self.head, 99, self.head)
+        patchset = {"test": "after"}
+        for covered in (False, True):
+            with (
+                self.subTest(covered=covered),
+                patch.object(autonomy, "current_base", return_value=self.base),
+                patch.object(autonomy, "tree", return_value={}),
+                patch.object(autonomy, "available_tasks", return_value=[(candidate, {}, patchset)]),
+                patch.object(autonomy, "pull_requests", return_value=[]),
+                patch.object(autonomy, "policy_ready", return_value=True),
+                patch.object(autonomy, "discovery_test_covered", return_value=covered),
+                patch.object(autonomy, "publish") as publish,
+            ):
+                autonomy.tick("factory")
+            if covered:
+                publish.assert_called_once_with(candidate, self.base, patchset)
+            else:
+                publish.assert_not_called()
+
+    def test_dynamic_scope_preserves_dispatch_and_rejects_privilege_changes(self):
+        protected = b"def validate_capabilities():\n    return False\n\n"
+        diagnostics = (
+            b"\ndef assess_mint_lifecycle(evidence):\n"
+            b"    return {'installationAuthorized': False}\n\n"
+            b"def match_mint_223_iso_descriptor(candidate):\n    return False\n"
+        )
+        source = protected + diagnostics
+        self.assertTrue(diagnostics_only(source, source))
+        self.assertFalse(diagnostics_only(source, source.replace(b"return False", b"return True", 1)))
+        self.assertFalse(diagnostics_only(source, source.replace(b"Authorized': False", b"Authorized': True")))
+        self.assertFalse(diagnostics_only(source, source + b"\nimport subprocess\n"))
+
+    def test_existing_replay_refs_bound_attempts_for_the_same_source(self):
+        task = ("pr-99-" + self.head, 99, self.head)
+        refs = [{"ref": "refs/heads/" + autonomy.candidate_branch(task, str(i) * 40),
+                 "object": {"sha": self.head}} for i in range(1, autonomy.MAX_REPLAY_BASES + 1)]
+        with patch.object(autonomy, "api", return_value=refs) as api:
+            self.assertFalse(autonomy.publish(task, self.base, {"test": "after"}))
+        api.assert_called_once_with("GET", f"/git/matching-refs/heads/{autonomy.PREFIX}{task[0]}-")
 
 
 if __name__ == "__main__":

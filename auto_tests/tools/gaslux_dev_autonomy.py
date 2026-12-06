@@ -10,6 +10,9 @@ from urllib.parse import urlencode
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from gaslux_agent_integrate import REPO, SHA, api  # noqa: E402
+from gaslux_agent_history import ROLES, task_context  # noqa: E402
+from gaslux_history_ast import blob_bytes  # noqa: E402
+from gaslux_dev_reuse_queue import CAPABILITY_TESTS, OWNER_ID, discover  # noqa: E402
 
 HISTORICAL_BASE = "d89f1547c50787e4640164e34bfd1863134e2908"
 TASKS = (
@@ -26,6 +29,8 @@ WORKFLOWS = {
 }
 CHECKS = set.union(*WORKFLOWS.values())
 PREFIX = "bot/gaslux-reuse-"
+DEV_CI = ".github/workflows/gaslux-dev-autonomy-ci.yml"
+MAX_REPLAY_BASES = 3
 
 
 def tree(commit):
@@ -61,12 +66,13 @@ def recipe(task, original):
     return changes
 
 
-def state(changes, original, live):
-    if all(live.get(path) == blob for path, blob in changes.items()):
-        return "present"
-    if all(live.get(path) == original.get(path) for path in changes):
-        return "ready"
-    return "diverged"
+def remaining_changes(changes, original, live):
+    pending = {path: blob for path, blob in changes.items() if live.get(path) != blob}
+    if not pending:
+        return "present", pending
+    if all(live.get(path) == original.get(path) for path in pending):
+        return "ready", pending
+    return "diverged", {}
 
 
 def candidate_branch(task, base):
@@ -121,12 +127,18 @@ def report(**info):
 def publish(task, base, changes):
     branch = candidate_branch(task, base)
     # Reuse an orphan ref if publishing the PR previously failed after creating it.
-    refs = api("GET", f"/git/matching-refs/heads/{branch}")
-    head = next((r["object"]["sha"] for r in refs if r["ref"] == f"refs/heads/{branch}"), None)
+    scope = f"refs/heads/{PREFIX}{task[0]}-"
+    refs = api("GET", "/git/matching-refs/" + scope.removeprefix("refs/"))
+    attempts = {row["ref"]: row["object"]["sha"] for row in refs
+                if row["ref"].startswith(scope) and SHA.fullmatch(row["ref"].removeprefix(scope))}
+    head = attempts.get(f"refs/heads/{branch}")
     if head is not None:
         if not exact_candidate(head, base, changes):
             raise RuntimeError("Existing ref does not contain the exact reviewed recipe")
     else:
+        if len(attempts) >= MAX_REPLAY_BASES:
+            report(status="replay_limit_reached", source=task[2], bases=len(attempts))
+            return False
         candidate_tree = api(
             "POST",
             "/git/trees",
@@ -140,30 +152,31 @@ def publish(task, base, changes):
         )["sha"]
         head = api(
             "POST", "/git/commits",
-            {"message": f"Reuse reviewed Gaslux change from #{task[1]}", "tree": candidate_tree,
+            {"message": f"Reuse Gaslux change from #{task[1]}", "tree": candidate_tree,
              "parents": [base]},
         )["sha"]
         if current_base() != base:
-            return
+            return False
         api("POST", "/git/refs", {"ref": f"refs/heads/{branch}", "sha": head})
 
     if current_base() != base:
-        return
+        return False
     previous = api("GET", f"/pulls?state=all&head=LMhdez:{branch}&base=dev&per_page=1")
     if previous:
         report(status="existing_pr", pr=previous[0]["number"], head=head)
-        return
+        return previous[0]["state"] == "open"
     pr = api("POST", "/pulls", {
         "head": branch, "base": "dev", "draft": False,
         "title": f"dev: reuse {task[0]} from #{task[1]}",
         "body": (
-            f"Factory replay of the exact reviewed delta in #{task[1]} at `{task[2]}` "
-            f"onto `dev@{base}`. All affected paths still match the historical preimage. "
+            f"Factory replay of the remaining changes in #{task[1]} at `{task[2]}` "
+            f"onto `dev@{base}`. Each changed path still matches its historical preimage. "
             "Experimental offline validation only. The existing stable catalog and installer "
             "authorization are outside the scope of this PR."
         ),
     })
     report(status="published", pr=pr["number"], head=head, base=base, source=task[2])
+    return True
 
 
 def exact_candidate(head, base, changes):
@@ -200,13 +213,17 @@ def ci_state(pr):
         if run["status"] != "completed":
             return "waiting"
         if run["conclusion"] != "success":
+            report(status="ci_unsuccessful", pr=pr["number"], head=head, workflow=workflow,
+                   run=run["id"], attempt=run["run_attempt"], conclusion=run["conclusion"])
             return "failed"
         jobs = api("GET", f"/actions/runs/{run['id']}/attempts/{run['run_attempt']}/jobs?per_page=100")
         if jobs["total_count"] > len(jobs["jobs"]):
             raise RuntimeError("Incomplete CI jobs")
-        for name in required:
+        for name in sorted(required):
             verdicts = [job["conclusion"] for job in jobs["jobs"] if job["name"] == name]
             if verdicts != ["success"]:
+                report(status="ci_required_job_unsuccessful", pr=pr["number"], head=head,
+                       workflow=workflow, run=run["id"], attempt=run["run_attempt"], job=name, conclusions=verdicts)
                 return "failed"
     return "passed"
 
@@ -236,7 +253,7 @@ def integrate(pr, base):
     return True
 
 
-def close_superseded(prs, task, changes):
+def close_superseded(prs, task, changes, original):
     """Only close exact replays whose entire diff is already in dev."""
     prefix = f"{PREFIX}{task[0]}-"
     for pr in prs:
@@ -245,7 +262,10 @@ def close_superseded(prs, task, changes):
             continue
         base = branch.removeprefix(prefix)
         head = pr["head"]["sha"]
-        if not SHA.fullmatch(base) or not exact_candidate(head, base, changes):
+        if not SHA.fullmatch(base) or not SHA.fullmatch(head):
+            continue
+        status, pending = remaining_changes(changes, original, tree(base))
+        if status != "ready" or not exact_candidate(head, base, pending):
             continue
         current = api("GET", f"/pulls/{pr['number']}")
         live = tree(current_base())
@@ -262,35 +282,81 @@ def close_superseded(prs, task, changes):
             report(status="redundant_replay_closed", pr=pr["number"], head=head)
 
 
+def discovery_test_covered(live):
+    fixture = live.get(DEV_CI)
+    if not fixture or fixture[:2] != ("100644", "blob") or not SHA.fullmatch(fixture[2]):
+        return False
+    sha = fixture[2]
+    contents = blob_bytes(sha, api("GET", f"/git/blobs/{sha}"))
+    _, found, tail = contents.partition(b"tests=(\n")
+    fixtures, closed, runner = tail.partition(b"\n          )")
+    return bool(found and closed
+                and CAPABILITY_TESTS.encode() in {line.strip() for line in fixtures.splitlines()}
+                and b' -m pytest ' in runner and b'"${tests[@]}"' in runner)
+
+
+def close_dynamic_source(task, changes):
+    """Close an exact, undiscussed historic source only after its full delta lands."""
+    _, number, head = task
+    pr = api("GET", f"/pulls/{number}")
+    if (pr["state"] != "open" or pr["head"]["sha"] != head or not same_repo(pr)
+            or pr["base"]["ref"] != "dev" or pr["user"]["id"] != OWNER_ID
+            or pr["comments"] or pr["review_comments"]
+            or api("GET", f"/pulls/{number}/reviews?per_page=1")):
+        return
+    live = tree(current_base())
+    if all(live.get(path) == blob for path, blob in changes.items()):
+        api("PATCH", f"/pulls/{number}", {"state": "closed"})
+        report(status="historical_source_reconciled", pr=number, head=head)
+
+
+def available_tasks(base, original, live, prs):
+    for task in TASKS:
+        yield task, original, recipe(task, original)
+    yield from discover(base, live, prs, api, tree)
+
+
 def tick(role):
     base = current_base()
     original, live = tree(HISTORICAL_BASE), tree(base)
-    if role == "lifecycle":
-        for task in TASKS:
-            report(task=task[0], base=base, source=task[2],
-                   state=state(recipe(task, original), original, live))
-        return
-    if not policy_ready():
+    if role != "lifecycle" and not policy_ready():
         raise RuntimeError("dev does not have the authorized technical-check-only ruleset")
     prs = [pr for pr in pull_requests("dev") if same_repo(pr)]
-    for task in TASKS:
-        changes = recipe(task, original)
-        status = state(changes, original, live)
+    tasks = available_tasks(base, original, live, prs)
+    if role == "lifecycle":
+        for task, preimages, changes in tasks:
+            status, pending = remaining_changes(changes, preimages, live)
+            report(task=task[0], base=base, source=task[2],
+                   state=status, remaining_paths=len(pending))
+        for distro in ROLES:
+            leads = task_context(distro)
+            inventory = leads["reuse_inventory"]
+            report(status="reuse_leads", distro=distro, inventory_base=inventory["snapshot_dev"],
+                   backend_source=inventory["backend_source"], external_sources=inventory["external_sources"],
+                   historical_prs=leads["role_pr_leads"],
+                   dependency_leads=leads["historical_comparisons"])
+        return
+    for task, preimages, changes in tasks:
+        status, pending = remaining_changes(changes, preimages, live)
         if status != "ready":
             if status == "present" and role == "integrator":
-                close_superseded(prs, task, changes)
+                close_superseded(prs, task, changes, preimages)
+                if task not in TASKS:
+                    close_dynamic_source(task, changes)
             report(task=task[0], status=status, base=base, source=task[2])
+            continue
+        if task not in TASKS and not discovery_test_covered(live):
+            report(task=task[0], status="required_fixture_missing", base=base, source=task[2])
             continue
         branch = candidate_branch(task, base)
         current = next((pr for pr in prs if pr["head"]["ref"] == branch), None)
         if current:
-            if role == "integrator" and exact_candidate(current["head"]["sha"], base, changes):
+            if role == "integrator" and exact_candidate(current["head"]["sha"], base, pending):
                 if integrate(current, base):
                     return
             continue
-        if role == "factory":
-            publish(task, base, changes)
-        return
+        if role == "factory" and publish(task, base, pending):
+            return
 
 
 def main():

@@ -88,6 +88,11 @@ uses the existing Publisher App to open its dev PR. New PRs receive native
 `pull_request` checks. Native strict branch protection and the exact head
 passed to the merge API govern the merge. GitHub closes a merged PR.
 
+When a candidate's named CI workflow finishes, the same CLOCK can wake
+immediately. It runs the trusted `main` checkout and re-reads the candidate
+and required jobs from GitHub. It takes no code or artifacts from the
+triggering workflow. The scheduled run remains available if an event is delayed.
+
 The Integrator reads runs from the four expected Actions workflows. It
 matches the PR event, repository, branch and head SHA and requires the run
 to have started after the PR was created. GitHub's `pull_requests` list
@@ -99,7 +104,9 @@ The initial queue contains Gaslux #444 (Q4OS Debian 13 SquashFS validation)
 and #440 (CachyOS read-only preflight and target evidence). Each recipe is
 pinned to an immutable source commit. The Factory compares the affected blobs
 with the historical base. An unrelated dev advance permits a fresh replay on
-a new ref. Conflicting edits require an updated recipe. A failed or skipped
+a new ref. If part of the recipe is already present, the Factory replays only
+the paths that still match their historical preimages. Conflicting edits
+require an updated recipe. A failed or skipped
 job makes that candidate ineligible. Subsequent ticks inspect remaining
 recipes. The Integrator only closes obsolete bot replays once the full delta
 is already present in dev and the obsolete PR has no comments or reviews.
@@ -151,3 +158,24 @@ two successful cycles and a failing candidate that remains outside dev.
 This path provides deterministic replay of the bounded queue. New tasks,
 conflict repair and unrelated historical PR reconciliation still require
 curating and testing the corresponding recipes.
+
+Once the initial queue is present in `dev`, Lifecycle reports reuse leads for
+all six distributions. It reads the existing Gaslux history and dependency
+inventories, alongside commit-pinned public Libertix, Hop, fork and native
+upstream references in `GASLUX_BACKEND_REUSE_INVENTORY.json`. These reports
+identify sources for review. Factory submits only paths whose historical
+preimages and reviewed postimages meet the replay contract.
+
+Lifecycle also discovers existing same-repository PRs by the repository
+owner that contain only capability diagnostics and their tests. It checks
+the exact merge base, Git blob identities and unchanged license. The code
+that decides installer capability remains identical. The diagnostic scope
+accepts local calculations and read-only results. A candidate is eligible
+for publication once the capability suite runs in the mandatory offline
+workflow on `dev`. The source PR, exact head and base are reflected in the
+replay branch, so the existing PRs and refs carry the retry state across runs.
+A source can be replayed on up to three distinct bases while those refs are
+retained. A failed gate records the workflow run, attempt and verdict in the
+Integrator log. The Integrator closes an undiscussed historical PR only after
+the exact original head and the complete landed delta are rechecked.
+External and broader changes remain available as discovery leads.
