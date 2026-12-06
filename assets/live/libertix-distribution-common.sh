@@ -143,3 +143,42 @@ preflight_legacy_installer_iso_or_die() {
     fi
     echo "Legacy installer ISO and distribution identity verified before Linux partition writes"
 }
+
+# Validate an experimental Q4OS 6.x Debian 13 native squashfs rootfs without
+# relaxing the legacy Mint/Zorin release gate.
+assert_q4os_rootfs_compatible_or_die() {
+    return 1 # Intentional fixture failure for the negative CI control
+    local rootfs="$1" actual_id version_id q4os_version required
+
+    [ -f "$rootfs" ] || {
+        echo "Q4OS root filesystem is missing: $rootfs" >&2
+        return 1
+    }
+    for required in \
+        etc/os-release \
+        etc/q4os_version \
+        var/lib/dpkg/status \
+        usr/sbin/update-grub \
+        usr/sbin/update-initramfs \
+        usr/bin/lsinitramfs; do
+        distribution_squashfs_path_exists "$rootfs" "$required" || {
+            echo "Q4OS payload is missing required capability: $required" >&2
+            return 1
+        }
+    done
+
+    actual_id="$(read_distribution_os_release_value "$rootfs" ID)"
+    version_id="$(read_distribution_os_release_value "$rootfs" VERSION_ID)"
+    [ "$actual_id" = "debian" ] && [ "$version_id" = "13" ] || {
+        echo "Q4OS base mismatch: expected debian 13, found ${actual_id:-missing} ${version_id:-missing}" >&2
+        return 1
+    }
+
+    q4os_version="$(unsquashfs -cat "$rootfs" etc/q4os_version 2>/dev/null | tr -d '\r' | head -n 1 | xargs)"
+    [[ "$q4os_version" =~ ^6\.[0-9]+(-deb13u[0-9]+)?$ ]] || {
+        echo "Q4OS release marker invalid: ${q4os_version:-missing}" >&2
+        return 1
+    }
+
+    echo "Q4OS payload verified (experimental lab-only): ID=$actual_id VERSION_ID=$version_id Q4OS=$q4os_version rootfs=$rootfs"
+}
