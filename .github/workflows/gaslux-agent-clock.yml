@@ -15,6 +15,8 @@ on:
     branches: [main, automation/default-branch-agent-clock-20261122]
     paths:
       - .github/workflows/gaslux-agent-clock.yml
+      - auto_tests/tools/gaslux_dev_autonomy.py
+      - auto_tests/tests/test_gaslux_dev_autonomy.py
       - auto_tests/tools/gaslux_agent_trusted_publish.py
       - auto_tests/tests/test_gaslux_agent_trusted_publish.py
       - docs/GASLUX_ACTIONS_AGENT_CLOCK.md
@@ -28,6 +30,8 @@ on:
   pull_request:
     paths:
       - .github/workflows/gaslux-agent-clock.yml
+      - auto_tests/tools/gaslux_dev_autonomy.py
+      - auto_tests/tests/test_gaslux_dev_autonomy.py
       - auto_tests/tools/gaslux_agent_trusted_publish.py
       - auto_tests/tests/test_gaslux_agent_trusted_publish.py
       - docs/GASLUX_ACTIONS_AGENT_CLOCK.md
@@ -63,6 +67,7 @@ jobs:
           python3 -B -m unittest discover -s auto_tests/tests -p test_gaslux_agent_trusted_publish.py -v
           python3 -B -m unittest discover -s auto_tests/tests -p test_gaslux_agent_progress.py -v
           python3 -B -m unittest discover -s ops/autonomy/raspberrypi -p test_raspberrypi_scheduler.py -v
+          python3 -B -m unittest discover -s auto_tests/tests -p test_gaslux_dev_autonomy.py -v
           sh -n ops/autonomy/raspberrypi/install-user.sh
           systemd-analyze calendar '*-*-* *:*:00 UTC'
           systemd-analyze verify ops/autonomy/raspberrypi/gaslux-fallback.service ops/autonomy/raspberrypi/gaslux-fallback.timer
@@ -334,3 +339,69 @@ jobs:
           path: evidence/agent-checkpoints.json
           if-no-files-found: warn
           retention-days: 14
+
+
+  dev_lifecycle:
+    if: >-
+      github.repository == 'LMhdez/gaslux' && github.ref == 'refs/heads/main' &&
+      vars.GASLUX_DEV_AUTONOMY_ENABLED == 'true' && vars.GASLUX_PRODUCTION_MERGE_ENABLED == 'false' &&
+      (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.role == 'auto'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Inventory reviewed product changes against exact dev
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GASLUX_DEV_AUTONOMY_ENABLED: ${{ vars.GASLUX_DEV_AUTONOMY_ENABLED }}
+          GASLUX_PRODUCTION_MERGE_ENABLED: ${{ vars.GASLUX_PRODUCTION_MERGE_ENABLED }}
+        run: python3 -I auto_tests/tools/gaslux_dev_autonomy.py lifecycle
+
+  dev_integrator:
+    needs: dev_lifecycle
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Integrate only the exact candidate with passing PR checks
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GASLUX_DEV_AUTONOMY_ENABLED: ${{ vars.GASLUX_DEV_AUTONOMY_ENABLED }}
+          GASLUX_PRODUCTION_MERGE_ENABLED: ${{ vars.GASLUX_PRODUCTION_MERGE_ENABLED }}
+        run: python3 -I auto_tests/tools/gaslux_dev_autonomy.py integrator
+
+  dev_factory:
+    needs: dev_integrator
+    environment: gaslux-main-publisher
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Mint the existing repository-scoped Publisher identity
+        id: publisher
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.GASLUX_PUBLISH_APP_CLIENT_ID }}
+          private-key: ${{ secrets.GASLUX_PUBLISH_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: gaslux
+          permission-contents: write
+          permission-pull-requests: write
+      - name: Apply the next reviewed product patch and open a dev PR
+        env:
+          GH_TOKEN: ${{ steps.publisher.outputs.token }}
+          GASLUX_DEV_AUTONOMY_ENABLED: ${{ vars.GASLUX_DEV_AUTONOMY_ENABLED }}
+          GASLUX_PRODUCTION_MERGE_ENABLED: ${{ vars.GASLUX_PRODUCTION_MERGE_ENABLED }}
+        run: python3 -I auto_tests/tools/gaslux_dev_autonomy.py factory
