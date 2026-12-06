@@ -12,7 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from gaslux_agent_integrate import REPO, SHA, api  # noqa: E402
 from gaslux_agent_history import ROLES, task_context  # noqa: E402
 from gaslux_history_ast import blob_bytes  # noqa: E402
-from gaslux_dev_reuse_queue import CAPABILITY_TESTS, discover  # noqa: E402
+from gaslux_dev_reuse_queue import CAPABILITY_TESTS, OWNER_ID, discover  # noqa: E402
 
 HISTORICAL_BASE = "d89f1547c50787e4640164e34bfd1863134e2908"
 TASKS = (
@@ -30,6 +30,7 @@ WORKFLOWS = {
 CHECKS = set.union(*WORKFLOWS.values())
 PREFIX = "bot/gaslux-reuse-"
 DEV_CI = ".github/workflows/gaslux-dev-autonomy-ci.yml"
+MAX_REPLAY_BASES = 3
 
 
 def tree(commit):
@@ -126,12 +127,18 @@ def report(**info):
 def publish(task, base, changes):
     branch = candidate_branch(task, base)
     # Reuse an orphan ref if publishing the PR previously failed after creating it.
-    refs = api("GET", f"/git/matching-refs/heads/{branch}")
-    head = next((r["object"]["sha"] for r in refs if r["ref"] == f"refs/heads/{branch}"), None)
+    scope = f"refs/heads/{PREFIX}{task[0]}-"
+    refs = api("GET", "/git/matching-refs/" + scope.removeprefix("refs/"))
+    attempts = {row["ref"]: row["object"]["sha"] for row in refs
+                if row["ref"].startswith(scope) and SHA.fullmatch(row["ref"].removeprefix(scope))}
+    head = attempts.get(f"refs/heads/{branch}")
     if head is not None:
         if not exact_candidate(head, base, changes):
             raise RuntimeError("Existing ref does not contain the exact reviewed recipe")
     else:
+        if len(attempts) >= MAX_REPLAY_BASES:
+            report(status="replay_limit_reached", source=task[2], bases=len(attempts))
+            return False
         candidate_tree = api(
             "POST",
             "/git/trees",
@@ -145,7 +152,7 @@ def publish(task, base, changes):
         )["sha"]
         head = api(
             "POST", "/git/commits",
-            {"message": f"Reuse reviewed Gaslux change from #{task[1]}", "tree": candidate_tree,
+            {"message": f"Reuse Gaslux change from #{task[1]}", "tree": candidate_tree,
              "parents": [base]},
         )["sha"]
         if current_base() != base:
@@ -162,7 +169,7 @@ def publish(task, base, changes):
         "head": branch, "base": "dev", "draft": False,
         "title": f"dev: reuse {task[0]} from #{task[1]}",
         "body": (
-            f"Factory replay of the remaining reviewed changes in #{task[1]} at `{task[2]}` "
+            f"Factory replay of the remaining changes in #{task[1]} at `{task[2]}` "
             f"onto `dev@{base}`. Each changed path still matches its historical preimage. "
             "Experimental offline validation only. The existing stable catalog and installer "
             "authorization are outside the scope of this PR."
@@ -206,13 +213,17 @@ def ci_state(pr):
         if run["status"] != "completed":
             return "waiting"
         if run["conclusion"] != "success":
+            report(status="ci_unsuccessful", pr=pr["number"], head=head, workflow=workflow,
+                   run=run["id"], attempt=run["run_attempt"], conclusion=run["conclusion"])
             return "failed"
         jobs = api("GET", f"/actions/runs/{run['id']}/attempts/{run['run_attempt']}/jobs?per_page=100")
         if jobs["total_count"] > len(jobs["jobs"]):
             raise RuntimeError("Incomplete CI jobs")
-        for name in required:
+        for name in sorted(required):
             verdicts = [job["conclusion"] for job in jobs["jobs"] if job["name"] == name]
             if verdicts != ["success"]:
+                report(status="ci_required_job_unsuccessful", pr=pr["number"], head=head,
+                       workflow=workflow, run=run["id"], attempt=run["run_attempt"], job=name, conclusions=verdicts)
                 return "failed"
     return "passed"
 
@@ -284,6 +295,21 @@ def discovery_test_covered(live):
                 and b' -m pytest ' in runner and b'"${tests[@]}"' in runner)
 
 
+def close_dynamic_source(task, changes):
+    """Close an exact, undiscussed historic source only after its full delta lands."""
+    _, number, head = task
+    pr = api("GET", f"/pulls/{number}")
+    if (pr["state"] != "open" or pr["head"]["sha"] != head or not same_repo(pr)
+            or pr["base"]["ref"] != "dev" or pr["user"]["id"] != OWNER_ID
+            or pr["comments"] or pr["review_comments"]
+            or api("GET", f"/pulls/{number}/reviews?per_page=1")):
+        return
+    live = tree(current_base())
+    if all(live.get(path) == blob for path, blob in changes.items()):
+        api("PATCH", f"/pulls/{number}", {"state": "closed"})
+        report(status="historical_source_reconciled", pr=number, head=head)
+
+
 def available_tasks(base, original, live, prs):
     for task in TASKS:
         yield task, original, recipe(task, original)
@@ -315,6 +341,8 @@ def tick(role):
         if status != "ready":
             if status == "present" and role == "integrator":
                 close_superseded(prs, task, changes, preimages)
+                if task not in TASKS:
+                    close_dynamic_source(task, changes)
             report(task=task[0], status=status, base=base, source=task[2])
             continue
         if task not in TASKS and not discovery_test_covered(live):

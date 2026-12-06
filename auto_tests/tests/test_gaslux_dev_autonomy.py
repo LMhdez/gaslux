@@ -202,6 +202,14 @@ class DevAutonomyTests(unittest.TestCase):
         self.assertFalse(diagnostics_only(source, source.replace(b"Authorized': False", b"Authorized': True")))
         self.assertFalse(diagnostics_only(source, source + b"\nimport subprocess\n"))
 
+    def test_existing_replay_refs_bound_attempts_for_the_same_source(self):
+        task = ("pr-99-" + self.head, 99, self.head)
+        refs = [{"ref": "refs/heads/" + autonomy.candidate_branch(task, str(i) * 40),
+                 "object": {"sha": self.head}} for i in range(1, autonomy.MAX_REPLAY_BASES + 1)]
+        with patch.object(autonomy, "api", return_value=refs) as api:
+            self.assertFalse(autonomy.publish(task, self.base, {"test": "after"}))
+        api.assert_called_once_with("GET", f"/git/matching-refs/heads/{autonomy.PREFIX}{task[0]}-")
+
 
 if __name__ == "__main__":
     unittest.main()

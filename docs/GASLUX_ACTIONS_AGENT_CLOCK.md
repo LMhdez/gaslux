@@ -173,5 +173,9 @@ that decides installer capability remains identical. The diagnostic scope
 accepts local calculations and read-only results. A candidate is eligible
 for publication once the capability suite runs in the mandatory offline
 workflow on `dev`. The source PR, exact head and base are reflected in the
-replay branch, so the existing PR records carry the retry state across runs.
+replay branch, so the existing PRs and refs carry the retry state across runs.
+A source can be replayed on up to three distinct bases while those refs are
+retained. A failed gate records the workflow run, attempt and verdict in the
+Integrator log. The Integrator closes an undiscussed historical PR only after
+the exact original head and the complete landed delta are rechecked.
 External and broader changes remain available as discovery leads.
