@@ -270,3 +270,68 @@ continuam pendentes.
   encontrou divergências reais em ambas. As branches originais e as PRs
   históricas foram preservadas. A resolução semântica dessas divergências,
   a descoberta geral de fontes e os ciclos reais continuam pendentes.
+
+### CLOCK instalado e dois ciclos reais · 2026-12-06
+
+- A conta `LMhdez` integrou a [PR #449](https://github.com/LMhdez/gaslux/pull/449)
+  em `main@919779e8d876312224d06b451e7d6b374d54e4b0` através da exceção
+  temporária autorizada pelo Owner. A exceção era só via PR e aplicava-se
+  apenas a `LMhdez` nos rulesets `28259343` e `28259383`. Ambos voltaram
+  ao conteúdo original após a operação. O GitHub registou a
+  [avaliação 5613059220](https://api.github.com/repos/LMhdez/gaslux/rulesets/rule-suites/5613059220),
+  incluindo a aprovação das quatro regras de `28152434`. Nenhum estado
+  `gaslux-main/infrastructure-v1` foi publicado para a #449.
+- `GASLUX_DEV_AUTONOMY_ENABLED=true`; `GASLUX_PRODUCTION_MERGE_ENABLED=false`.
+  O primeiro despacho correu em `main@919779e8` em runners públicos standard.
+  A App `gaslux-autonomous-publisher[bot]` criou a PR Q4OS
+  [#450](https://github.com/LMhdez/gaslux/pull/450) a partir da receita #444,
+  HEAD `8ee76aea` ([Factory](https://github.com/LMhdez/gaslux/actions/runs/47705668771/job/146259647964)).
+  Os cinco checks técnicos passaram. O Integrator `github-actions[bot]`
+  integrou e encerrou a PR em `dev@6dd44f3c`
+  ([run](https://github.com/LMhdez/gaslux/actions/runs/47706360732/job/146261762479)).
+- No mesmo ciclo a Factory publicou a PR CachyOS
+  [#453](https://github.com/LMhdez/gaslux/pull/453) a partir de #440,
+  HEAD `119782a4` ([Factory](https://github.com/LMhdez/gaslux/actions/runs/47706360732/job/146261870326)).
+  Os cinco checks técnicos passaram. O Integrator integrou e encerrou a PR
+  em `dev@78f6c9260c518f21121e1bcddb52fc4d1eecde25`
+  ([run](https://github.com/LMhdez/gaslux/actions/runs/47706931653/job/146263568004)).
+- A PR CachyOS sobre a base antiga [#451](https://github.com/LMhdez/gaslux/pull/451)
+  foi encerrada automaticamente como redundante, após a comparação do delta
+  integral com `dev` ([run](https://github.com/LMhdez/gaslux/actions/runs/47707030314/job/146263868725)).
+  Os ciclos observados foram antecipados com `workflow_dispatch`. A publicação,
+  os checks, os merges e os encerramentos foram executados pelo GitHub Actions
+  e pelas Apps existentes, sem aprovação individual em dev. A recorrência por
+  cron após a instalação ainda não foi observada nesta campanha.
+- A [PR #452](https://github.com/LMhdez/gaslux/pull/452) prepara uma melhoria
+  do CLOCK existente que reage ao fim de CI, descobre referências de código
+  e dependências para as seis distribuições e recupera replays parciais.
+  As dez referências externas foram verificadas no GitHub. Passaram 28 testes
+  locais e `adversarial_contracts` e `publisher_contracts` no head preparado.
+  A importação automática de novos repositórios e a resolução semântica de
+  conflitos continuam pendentes.
+- A [PR #454](https://github.com/LMhdez/gaslux/pull/454) recuperou os casos
+  extremos de orçamento e de erro de leitura da #355 no teste corrente.
+  O [ensaio canónico](https://github.com/LMhdez/gaslux/actions/runs/47707083717)
+  executou também o ficheiro independente original de #355 sobre a composição
+  atual. A #454 passou os cinco checks de dev e foi integrada em `28ff2547`.
+  A #355 foi encerrada como substituída, com o HEAD histórico e as três
+  mensagens preservados. Os testes de cabeçalho, capacidade e alocação de
+  #342 já constam da composição de #356, mas #342 permanece aberta enquanto
+  a equivalência do restante delta continuar por validar.
+- A [PR #455](https://github.com/LMhdez/gaslux/pull/455) atualizou o laboratório
+  existente para Q4OS 6.11 r1 e aplicou o guard de pré-escrita de #444 aos
+  bytes oficiais fixados por SHA-256. Após diagnosticar a falta de enumeração
+  do CD-ROM pelo GRUB, reaproveitou a montagem virtio de leitura. O novo
+  [ensaio](https://github.com/LMhdez/gaslux/actions/runs/47707709687/job/146265960408)
+  chegou ao login do sistema live em QEMU/OVMF. O mesmo HEAD passou os
+  ensaios [Mint 22.3](https://github.com/LMhdez/gaslux/actions/runs/47707709716/job/146265959658)
+  e [Zorin 18.1](https://github.com/LMhdez/gaslux/actions/runs/47707709729/job/146266058429)
+  e os cinco checks obrigatórios de dev. A PR foi integrada em
+  `dev@185320aae5def2c478013ec0caff122667075e71`.
+- Bazzite passou o [ensaio sintético de assinatura ISO](https://github.com/LMhdez/gaslux/actions/runs/47707728132)
+  sobre `dev@28ff2547`. Os contratos de mídia Pop!_OS e Bazzite integram a
+  [validação de leitura](https://github.com/LMhdez/gaslux/actions/runs/47706457380)
+  executada na PR CachyOS. As provas ficam limitadas a contratos, preflight
+  e arranque live descartável. Continuam pendentes instalação, Windows
+  dual boot, atualizações e rollback das seis distribuições. O controlo
+  negativo de CI #448 e os testes do Integrator permanecem preservados.
