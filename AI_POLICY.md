@@ -109,6 +109,19 @@ Safety review should inspect negative cases, ownership boundaries, authenticity,
 
 ## 7. PRs, reviews, merges and branch cleanup
 
+### Experimental integration into dev
+
+GASLUX-AUTONOMY-UNLOCK-01 grants standing authority for the Factory and
+Integrator to produce and integrate scoped experimental work into `dev`.
+The GitHub ruleset for that exact branch requires an up-to-date PR and
+passing technical checks. Independent Safety and Owner approvals, signed
+governance ledgers and approval receipts are optional for this path.
+Automated test results must be attributed to their actual GitHub Actions
+runs. The Integrator records the exact source, candidate and merge commit.
+Promotion to `main`, releases, stable catalog changes and physical-disk
+execution require their separate existing authorization and technical gates.
+
+
 A PR should explain the actual change, risks, applicable firmware/distribution matrix, rollback behavior, affected contracts, exact-head test evidence, dependencies and remaining limitations. Experimental or incomplete work should remain marked as such; draft status is useful but is not a substitute for a runtime gate.
 
 A delegated integrator **may** merge technically vetted PRs and clean redundant PRs/branches without repeated per-action requests, subject to all of the following:

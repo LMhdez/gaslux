@@ -1,0 +1,44 @@
+name: Gaslux experimental dev contracts
+
+on:
+  pull_request:
+    branches: [dev]
+  push:
+    branches: [dev]
+
+permissions:
+  contents: read
+
+jobs:
+  gaslux-dev-offline:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Install fixture test dependencies
+        run: |
+          python3 -m venv "$RUNNER_TEMP/dev-test"
+          "$RUNNER_TEMP/dev-test/bin/python" -m pip install 'pytest==9.0.2' 'cryptography==46.0.5' 'jsonschema==4.25.1' 'pyyaml==6.0.2'
+      - name: Verify experimental backend and recovery contracts
+        shell: bash
+        run: |
+          bash -n assets/live/libertix-distribution-common.sh
+          tests=(
+            auto_tests/tests/test_debian_squashfs_backend.py
+            auto_tests/tests/test_q4os_native_preflight.py
+            auto_tests/tests/test_candidate_handoff.py
+            auto_tests/tests/test_candidate_target_audit.py
+            auto_tests/tests/test_disk_identity_gate.py
+            auto_tests/tests/test_disk_identity_snapshot_semantics.py
+            auto_tests/tests/test_live_storage_preflight.py
+            auto_tests/tests/test_installation_contracts.py
+            auto_tests/tests/test_windows_sharing_inventory.py
+            auto_tests/tests/test_oem_recovery_layouts.py
+            auto_tests/tests/test_temporary_efi_rollback.py
+          )
+          if [[ -e assets/live/gaslux_cachyos_preflight.py || -e auto_tests/tests/test_cachyos_native_preflight.py ]]; then
+            tests+=(auto_tests/tests/test_cachyos_native_preflight.py)
+          fi
+          "$RUNNER_TEMP/dev-test/bin/python" -m pytest -o addopts= -q "${tests[@]}"

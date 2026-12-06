@@ -16,15 +16,6 @@ on:
   pull_request:
     branches:
       - dev
-    paths:
-      - 'auto_tests/app/config.py'
-      - 'auto_tests/app/services/source_tree.py'
-      - 'auto_tests/app/services/automation.py'
-      - 'auto_tests/app/services/validation.py'
-      - 'auto_tests/tests/test_core_source_provenance.py'
-      - 'auto_tests/tools/deployment_audit.py'
-      - 'auto_tests/tests/test_deployment_audit.py'
-      - '.github/workflows/core-source-provenance-offline.yml'
 
 permissions:
   contents: read
@@ -80,8 +71,11 @@ jobs:
           $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
           $vstest = (& $vswhere -latest -find 'Common7\IDE\CommonExtensions\Microsoft\TestWindow\vstest.console.exe' | Select-Object -First 1)
           if (!$vstest) { throw 'Visual Studio vstest.console missing' }
-          & $vstest '.\Libertix.Tests\bin\Release\Libertix.Tests.dll' '/Logger:console;verbosity=normal'
+          $results = Join-Path $env:RUNNER_TEMP ("gaslux-trx-" + [guid]::NewGuid())
+          New-Item -ItemType Directory -Path $results | Out-Null
+          & $vstest '.\Libertix.Tests\bin\Release\Libertix.Tests.dll' "/ResultsDirectory:$results" '/Logger:trx;LogFileName=gaslux.trx'
           if ($LASTEXITCODE -ne 0) { throw "C# contract tests failed: $LASTEXITCODE" }
+          & .\auto_tests\app\scripts\assert_vstest_results.ps1 (Join-Path $results 'gaslux.trx')
       - name: Existing PowerShell Pester suite
         if: always()
         shell: powershell
