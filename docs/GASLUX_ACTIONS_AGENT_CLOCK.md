@@ -88,6 +88,13 @@ uses the existing Publisher App to open its dev PR. New PRs receive native
 `pull_request` checks. Native strict branch protection and the exact head
 passed to the merge API govern the merge. GitHub closes a merged PR.
 
+The Integrator reads runs from the four expected Actions workflows. It
+matches the PR event, repository, branch and head SHA and requires the run
+to have started after the PR was created. GitHub's `pull_requests` list
+reports open associations, so an empty list does not discard an otherwise
+matching run. The Integrator still checks that the replay has the current
+`dev` parent and GitHub enforces the required checks at merge time.
+
 The initial queue contains Gaslux #444 (Q4OS Debian 13 SquashFS validation)
 and #440 (CachyOS read-only preflight and target evidence). Each recipe is
 pinned to an immutable source commit. The Factory compares the affected blobs

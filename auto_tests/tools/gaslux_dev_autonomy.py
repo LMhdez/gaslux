@@ -6,6 +6,7 @@ import json
 import os
 import sys
 from pathlib import Path
+from urllib.parse import urlencode
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from gaslux_agent_integrate import REPO, SHA, api  # noqa: E402
@@ -178,17 +179,20 @@ def exact_candidate(head, base, changes):
 def ci_state(pr):
     head = pr["head"]["sha"]
     branch = pr["head"]["ref"]
+    query = urlencode({"head_sha": head, "branch": branch, "event": "pull_request", "per_page": 30})
     for workflow, required in WORKFLOWS.items():
-        runs = api("GET", f"/actions/workflows/{workflow}/runs"
-                   f"?head_sha={head}&branch={branch}&event=pull_request&per_page=30")
+        runs = api("GET", f"/actions/workflows/{workflow}/runs?{query}")
+        # GitHub's pull_requests field lists currently associated open PRs, not
+        # the trigger. These workflows run on PRs to dev, and only the exact
+        # replay on the current dev parent can reach the protected merge call.
         exact = [
             run for run in runs["workflow_runs"]
-            if run["head_sha"] == head and run["head_branch"] == branch
-            and any(
-                p["number"] == pr["number"] and p["base"]["ref"] == "dev"
-                and p["base"]["sha"] == pr["base"]["sha"]
-                for p in run["pull_requests"]
-            )
+            if run["event"] == "pull_request"
+            and run["path"] == f".github/workflows/{workflow}"
+            and run["head_sha"] == head and run["head_branch"] == branch
+            and (run["repository"] or {}).get("full_name") == REPO
+            and (run["head_repository"] or {}).get("full_name") == REPO
+            and run["created_at"] >= pr["created_at"]
         ]
         if not exact:
             return "waiting"
