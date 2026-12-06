@@ -77,44 +77,81 @@ def validate_capabilities(distribution_id: str, os_release_id: str, cap: object)
     return cap["status"] == "released"
 
 
-def assess_mint_lifecycle(evidence: dict) -> dict:
-    gates = (
-        "source-authenticity",
-        "windows-preflight",
-        "install",
-        "linux-first-boot",
-        "windows-return",
-        "linux-update-reboot",
-        "uninstall-windows-integrity",
-        "fault-injection-rollback",
-    )
-    missingGates = sorted([name for name in gates if evidence.get(name) is not True])
+_LIFECYCLE_GATES = (
+    "source-authenticity",
+    "windows-preflight",
+    "install",
+    "linux-first-boot",
+    "windows-return",
+    "linux-update-reboot",
+    "uninstall-windows-integrity",
+    "fault-injection-rollback",
+)
+_SUPPORTED_DISTRIBUTIONS = frozenset({"mint", "zorin", "cachyos", "popos", "q4os", "bazzite"})
+
+
+def assess_distribution_lifecycle(distribution_id: str, evidence: dict) -> dict:
+    """Assess recorded lifecycle gates for one backend without granting authority."""
+    if distribution_id not in _SUPPORTED_DISTRIBUTIONS or type(evidence) is not dict:
+        raise CapabilityError("unknown distribution or invalid lifecycle evidence")
+    missingGates = sorted([name for name in _LIFECYCLE_GATES if evidence.get(name) is not True])
     return {
-        "backend": "mint",
+        "backend": distribution_id,
         "missingGates": missingGates,
         "installationAuthorized": False,
         "releaseEligible": False,
     }
 
 
-def match_mint_223_iso_descriptor(candidate: dict) -> dict:
-    expected_url = "https://pub.linuxmint.io/stable/22.3/linuxmint-22.3-cinnamon-64bit.iso"
-    expected_sha256 = "a081ab202cfda17f6924128dbd2de8b63518ac0531bcfe3f1a1b88097c459bd4"
+def assess_mint_lifecycle(evidence: dict) -> dict:
+    return assess_distribution_lifecycle("mint", evidence)
+
+
+def _match_iso_descriptor(
+    candidate: dict,
+    *,
+    distribution_id: str,
+    expected_url: str,
+    expected_sha256: str,
+    expected_size_bytes: int,
+) -> dict:
     matched = (
         type(candidate) is dict
         and type(candidate.get("id")) is str
-        and candidate.get("id") == "mint"
+        and candidate.get("id") == distribution_id
         and type(candidate.get("isoInstaller")) is str
         and candidate.get("isoInstaller") == expected_url
         and type(candidate.get("isoInstallerSha256")) is str
         and candidate.get("isoInstallerSha256") == expected_sha256
         and type(candidate.get("isoInstallerSizeBytes")) is int
-        and candidate.get("isoInstallerSizeBytes") == 3091660800
+        and candidate.get("isoInstallerSizeBytes") == expected_size_bytes
     )
     return {
-        "backend": "mint",
+        "backend": distribution_id,
         "pinnedDescriptorMatches": matched,
         "sourceAuthenticityVerified": False,
         "installationAuthorized": False,
         "releaseEligible": False,
     }
+
+
+def match_mint_223_iso_descriptor(candidate: dict) -> dict:
+    return _match_iso_descriptor(
+        candidate,
+        distribution_id="mint",
+        expected_url="https://pub.linuxmint.io/stable/22.3/linuxmint-22.3-cinnamon-64bit.iso",
+        expected_sha256="a081ab202cfda17f6924128dbd2de8b63518ac0531bcfe3f1a1b88097c459bd4",
+        expected_size_bytes=3091660800,
+    )
+
+
+def match_zorin_181_iso_descriptor(candidate: dict) -> dict:
+    return _match_iso_descriptor(
+        candidate,
+        distribution_id="zorin",
+        expected_url=(
+            "https://mirrors.univ-reims.fr/IMAGES/zorinos/18/Zorin-OS-18.1-Core-64-bit.iso"
+        ),
+        expected_sha256="44649b97bd307fc4c8529205d098ebbf98575a1e1ba2ee7d7005b697af1721d5",
+        expected_size_bytes=3909091328,
+    )

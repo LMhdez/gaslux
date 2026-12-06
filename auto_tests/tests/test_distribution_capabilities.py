@@ -229,3 +229,70 @@ def test_v2_generator_excludes_unreleased_entries_from_main(tmp_path):
     assert [d["id"] for d in main["distributions"]] == ["zorin"]
     assert [d["id"] for d in dev["distributions"]] == ["mint", "zorin"]
     assert all(d["capabilities"]["status"] == "released" for d in main["distributions"])
+
+
+@pytest.mark.parametrize("distro", ["mint", "zorin", "cachyos", "popos", "q4os", "bazzite"])
+def test_assess_distribution_lifecycle_is_always_fail_closed(distro):
+    module = load_helper()
+    partial = module.assess_distribution_lifecycle(distro, {"install": True})
+    assert partial["backend"] == distro
+    assert "source-authenticity" in partial["missingGates"]
+    assert "install" not in partial["missingGates"]
+    assert partial["installationAuthorized"] is False
+    assert partial["releaseEligible"] is False
+
+    all_gates = {
+        gate: True
+        for gate in (
+            "source-authenticity",
+            "windows-preflight",
+            "install",
+            "linux-first-boot",
+            "windows-return",
+            "linux-update-reboot",
+            "uninstall-windows-integrity",
+            "fault-injection-rollback",
+        )
+    }
+    complete = module.assess_distribution_lifecycle(distro, all_gates)
+    assert complete["missingGates"] == []
+    assert complete["installationAuthorized"] is False
+    assert complete["releaseEligible"] is False
+
+
+def test_assess_distribution_lifecycle_rejects_unknown_or_invalid():
+    module = load_helper()
+    with pytest.raises(module.CapabilityError):
+        module.assess_distribution_lifecycle("unknown", {})
+    with pytest.raises(module.CapabilityError):
+        module.assess_distribution_lifecycle("mint", ["install"])
+    mint_compat = module.assess_mint_lifecycle({"install": True})
+    assert mint_compat["backend"] == "mint"
+    assert mint_compat["installationAuthorized"] is False
+
+
+def test_match_zorin_and_mint_iso_descriptors():
+    module = load_helper()
+    cfg = json.loads((ROOT / "release-config.json").read_text(encoding="utf-8"))
+    by_id = {d["id"]: d for d in cfg["distributions"]}
+
+    mint_res = module.match_mint_223_iso_descriptor(by_id["mint"])
+    assert mint_res == {
+        "backend": "mint",
+        "pinnedDescriptorMatches": True,
+        "sourceAuthenticityVerified": False,
+        "installationAuthorized": False,
+        "releaseEligible": False,
+    }
+
+    zorin_res = module.match_zorin_181_iso_descriptor(by_id["zorin"])
+    assert zorin_res == {
+        "backend": "zorin",
+        "pinnedDescriptorMatches": True,
+        "sourceAuthenticityVerified": False,
+        "installationAuthorized": False,
+        "releaseEligible": False,
+    }
+
+    tampered = dict(by_id["zorin"], isoInstallerSha256="0" * 64)
+    assert module.match_zorin_181_iso_descriptor(tampered)["pinnedDescriptorMatches"] is False
