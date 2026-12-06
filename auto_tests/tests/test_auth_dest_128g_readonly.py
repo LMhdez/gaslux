@@ -253,6 +253,24 @@ def test_unknown_quota_refused_before_any_observation(sample):
     refused(sample, "QUOTA_UNKNOWN", budget=budget)
 
 
+@pytest.mark.parametrize(
+    ("field", "excessive"),
+    [
+        ("max_virtual_bytes", CAPACITY + 1),
+        ("max_qcow2_apparent_bytes", 64 * 1024**2 + 1),
+        ("max_qcow2_allocated_bytes", 32 * 1024**2 + 1),
+        ("max_raw_allocated_bytes", 32 * 1024**2 + 1),
+        ("max_total_allocated_bytes", 64 * 1024**2 + 1),
+        ("max_checkpoint_bytes", 64 * 1024 + 1),
+        ("max_qemu_info_bytes", 64 * 1024 + 1),
+        ("max_seconds", 31),
+    ],
+)
+def test_readonly_budget_caps_reject_excess_values(field, excessive):
+    with pytest.raises(large.LargeDestinationRefused, match="INVALID_RESOURCE_LIMIT"):
+        large.LargeReadOnlyBudget(known_quota_bytes=64 * 1024**2, **{field: excessive})
+
+
 def test_tight_qemu_json_output_cap_refused(sample):
     budget = replace(sample["budget"], max_qemu_info_bytes=256)
     refused(sample, "QEMU_INFO_OUTPUT_LIMIT", budget=budget)
@@ -264,17 +282,22 @@ def test_timeout_budget_refused_without_treating_partial_inspection_as_valid(sam
     refused(sample, "READONLY_INSPECTION_TIMEOUT")
 
 
-def test_real_short_read_on_sparse_raw_fd_refused(sample, monkeypatch):
+@pytest.mark.parametrize(
+    ("fault", "expected"), [("short", "SPARSE_SHORT_READ"), ("eio", "SPARSE_READ_IO_FAILED")]
+)
+def test_real_fault_on_sparse_raw_fd_refused(sample, monkeypatch, fault, expected):
     original = large.os.pread
     backing_fd = sample["fds"][1]
 
-    def short(fd, count, offset):
+    def read_with_fault(fd, count, offset):
         if fd == backing_fd and count == 32768:
+            if fault == "eio":
+                raise OSError(5, "injected EIO")
             return original(fd, count // 2, offset)
         return original(fd, count, offset)
 
-    monkeypatch.setattr(large.os, "pread", short)
-    refused(sample, "SPARSE_SHORT_READ")
+    monkeypatch.setattr(large.os, "pread", read_with_fault)
+    refused(sample, expected)
 
 
 def test_integral_qcow2_hash_pin_mismatch_refused(sample):
