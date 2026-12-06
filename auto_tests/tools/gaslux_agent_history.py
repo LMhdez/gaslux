@@ -207,15 +207,17 @@ def extended_reuse_context(role, root=ROOT):
         raise ValueError("invalid external source inventory")
     public_sources = []
     for row in external:
-        if (type(row) is not dict or set(row) != {"repository", "sha", "roles"}
+        if (type(row) is not dict or set(row) not in ({"repository", "sha", "roles"}, {"repository", "sha", "roles", "ref"})
                 or type(row["repository"]) is not str
                 or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9][A-Za-z0-9_.-]{0,99}", row["repository"])
                 or type(row["sha"]) is not str or not SHA.fullmatch(row["sha"])
                 or type(row["roles"]) is not list or not 1 <= len(row["roles"]) <= len(ROLES)
+                or "ref" in row and (type(row["ref"]) is not str
+                                     or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_./-]{0,150}", row["ref"]))
                 or any(affected not in ROLES for affected in row["roles"])):
             raise ValueError("invalid external source reference")
         if role in row["roles"]:
-            public_sources.append({"repository": row["repository"], "sha": row["sha"]})
+            public_sources.append({key: row[key] for key in ("repository", "sha", "ref") if key in row})
 
     sources = backend.get("source_prs")
     if type(sources) is not list or len(sources) != len(ROLES):

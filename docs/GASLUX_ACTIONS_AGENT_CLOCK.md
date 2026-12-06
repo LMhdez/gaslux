@@ -100,8 +100,8 @@ reports open associations, so an empty list does not discard an otherwise
 matching run. The Integrator still checks that the replay has the current
 `dev` parent and GitHub enforces the required checks at merge time.
 
-The initial queue contains Gaslux #444 (Q4OS Debian 13 SquashFS validation)
-and #440 (CachyOS read-only preflight and target evidence). Each recipe is
+The initial demonstration used Gaslux #444 (Q4OS Debian 13 SquashFS validation)
+and #440 (CachyOS read-only preflight and target evidence). Each discovered recipe is
 pinned to an immutable source commit. The Factory compares the affected blobs
 with the historical base. An unrelated dev advance permits a fresh replay on
 a new ref. If part of the recipe is already present, the Factory replays only
@@ -159,8 +159,9 @@ This path provides deterministic replay of the bounded queue. New tasks,
 conflict repair and unrelated historical PR reconciliation still require
 curating and testing the corresponding recipes.
 
-Once the initial queue is present in `dev`, Lifecycle reports reuse leads for
-all six distributions. It reads the existing Gaslux history and dependency
+Lifecycle reports reuse leads for all six distributions after the initial
+demonstration. The active queue comes from discovery and existing PR records.
+It reads the existing Gaslux history and dependency
 inventories, alongside commit-pinned public Libertix, Hop, fork and native
 upstream references in `GASLUX_BACKEND_REUSE_INVENTORY.json`. These reports
 identify sources for review. Factory submits only paths whose historical
@@ -179,3 +180,11 @@ retained. A failed gate records the workflow run, attempt and verdict in the
 Integrator log. The Integrator closes an undiscussed historical PR only after
 the exact original head and the complete landed delta are rechecked.
 External and broader changes remain available as discovery leads.
+
+On a scheduled tick Lifecycle compares one public source with the immutable
+snapshot in the existing inventory. It records exact commits, changed blob
+IDs and a stable delta digest. The repository license evidence must match a
+regular file in the exact source tree. Public source discovery uses no
+Publisher credential and reports missing, diverged or incomplete data.
+File-level license compatibility and adaptation are separate requirements
+before an external patch can enter the publication queue.

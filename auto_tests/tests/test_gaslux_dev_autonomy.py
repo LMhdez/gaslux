@@ -8,6 +8,9 @@ import gaslux_dev_autonomy as autonomy  # noqa: E402
 from gaslux_dev_reuse_queue import diagnostics_only  # noqa: E402
 
 
+SOURCE_TASK = ("pr-99-" + "c" * 40, 99, "c" * 40)
+
+
 class DevAutonomyTests(unittest.TestCase):
     def setUp(self):
         self.base = "a" * 40
@@ -20,7 +23,7 @@ class DevAutonomyTests(unittest.TestCase):
             "mergeable_state": "clean",
             "base": {"ref": "dev", "sha": self.base},
             "head": {
-                "ref": autonomy.candidate_branch(autonomy.TASKS[0], self.base),
+                "ref": autonomy.candidate_branch(SOURCE_TASK, self.base),
                 "sha": self.head,
                 "repo": {"full_name": autonomy.REPO},
             },
@@ -125,14 +128,15 @@ class DevAutonomyTests(unittest.TestCase):
         live = {**original, "a": "after-a"}
         with (
             patch.object(autonomy, "current_base", return_value=self.base),
-            patch.object(autonomy, "tree", side_effect=[original, live]),
-            patch.object(autonomy, "recipe", return_value=changes),
+            patch.object(autonomy, "tree", return_value=live),
+            patch.object(autonomy, "discover", return_value=[(SOURCE_TASK, original, changes)]),
+            patch.object(autonomy, "discovery_test_covered", return_value=True),
             patch.object(autonomy, "policy_ready", return_value=True),
             patch.object(autonomy, "pull_requests", return_value=[]),
             patch.object(autonomy, "publish") as publish,
         ):
             autonomy.tick("factory")
-        publish.assert_called_once_with(autonomy.TASKS[0], self.base, {"b": "after-b"})
+        publish.assert_called_once_with(SOURCE_TASK, self.base, {"b": "after-b"})
 
     def test_partial_replay_rejects_conflicting_remaining_path(self):
         original = {"a": "before-a", "b": "before-b", "c": "before-c"}
@@ -150,7 +154,7 @@ class DevAutonomyTests(unittest.TestCase):
             patch.object(autonomy, "exact_candidate", return_value=True) as exact,
             patch.object(autonomy, "api", side_effect=[current, [], {}]) as api,
         ):
-            autonomy.close_superseded([self.pr], autonomy.TASKS[0], changes, original)
+            autonomy.close_superseded([self.pr], SOURCE_TASK, changes, original)
         exact.assert_called_once_with(self.head, self.base, {"b": "after-b"})
         api.assert_called_with("PATCH", "/pulls/456", {"state": "closed"})
 
@@ -159,7 +163,7 @@ class DevAutonomyTests(unittest.TestCase):
         with (
             patch.object(autonomy, "current_base", return_value=self.base),
             patch.object(autonomy, "tree", return_value=present),
-            patch.object(autonomy, "recipe", return_value=present),
+            patch.object(autonomy, "discover", return_value=[]),
             patch.object(autonomy, "pull_requests", return_value=[]),
             patch.object(autonomy, "report") as report,
         ):
@@ -177,7 +181,7 @@ class DevAutonomyTests(unittest.TestCase):
                 self.subTest(covered=covered),
                 patch.object(autonomy, "current_base", return_value=self.base),
                 patch.object(autonomy, "tree", return_value={}),
-                patch.object(autonomy, "available_tasks", return_value=[(candidate, {}, patchset)]),
+                patch.object(autonomy, "discover", return_value=[(candidate, {}, patchset)]),
                 patch.object(autonomy, "pull_requests", return_value=[]),
                 patch.object(autonomy, "policy_ready", return_value=True),
                 patch.object(autonomy, "discovery_test_covered", return_value=covered),

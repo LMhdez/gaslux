@@ -6,7 +6,7 @@
   "external_sources": [
     {"repository": "ekimiateam/libertix", "sha": "8ed01b7b272f4ee6dc8b436ff6781cbe128c6b7d", "roles": ["mint", "zorin"]},
     {"repository": "Arjun-Ingole/hop", "sha": "ac63adc88ce0536edd53fb9b96043eb872ac3588", "roles": ["mint", "zorin", "q4os"]},
-    {"repository": "nixopsec/libertix", "sha": "970449339c2f9e62a89049cc46fcfcb4d3b732b9", "roles": ["cachyos"]},
+    {"repository": "nixopsec/libertix", "sha": "970449339c2f9e62a89049cc46fcfcb4d3b732b9", "roles": ["cachyos"], "ref": "cachyos-support"},
     {"repository": "Leon-Swains/hop", "sha": "b503aa7b09a0385b25a02d22b7a43ace5f3a7053", "roles": ["q4os"]},
     {"repository": "linuxmint/live-installer", "sha": "3035bf240f3c602fafd7fc5eeb5c75abfcd47201", "roles": ["mint"]},
     {"repository": "calamares/calamares", "sha": "95aa33fd2f0ea6f081fe604fb84eb829fc806d86", "roles": ["q4os", "cachyos"]},

@@ -13,12 +13,8 @@ from gaslux_agent_integrate import REPO, SHA, api  # noqa: E402
 from gaslux_agent_history import ROLES, task_context  # noqa: E402
 from gaslux_history_ast import blob_bytes  # noqa: E402
 from gaslux_dev_reuse_queue import CAPABILITY_TESTS, OWNER_ID, discover  # noqa: E402
+from gaslux_public_reuse_sources import configured_sources, safe_scan  # noqa: E402
 
-HISTORICAL_BASE = "d89f1547c50787e4640164e34bfd1863134e2908"
-TASKS = (
-    ("q4os-rootfs", 444, "5a182fe8c34abd139847ba36b4f357db1b7cb2de"),
-    ("cachyos-preflight", 440, "938189d09db5ffd6443f1e6d90e6e1fc75f74b5a"),
-)
 WORKFLOWS = {
     "windows-guest-recovery-evidence.yml": {"evidence-python", "evidence-powershell"},
     "cachyos-windows-recovery-evidence.yml": {
@@ -52,18 +48,6 @@ def delta(before, after):
         for path in before.keys() | after.keys()
         if before.get(path) != after.get(path)
     }
-
-
-def recipe(task, original):
-    changes = delta(original, tree(task[2]))
-    if not changes or any(
-        item is None
-        or item[:2] != ("100644", "blob")
-        or not path.startswith(("assets/live/", "auto_tests/tests/"))
-        for path, item in changes.items()
-    ):
-        raise RuntimeError(f"Unexpected historical scope for #{task[1]}")
-    return changes
 
 
 def remaining_changes(changes, original, live):
@@ -310,19 +294,13 @@ def close_dynamic_source(task, changes):
         report(status="historical_source_reconciled", pr=number, head=head)
 
 
-def available_tasks(base, original, live, prs):
-    for task in TASKS:
-        yield task, original, recipe(task, original)
-    yield from discover(base, live, prs, api, tree)
-
-
 def tick(role):
     base = current_base()
-    original, live = tree(HISTORICAL_BASE), tree(base)
+    live = tree(base)
     if role != "lifecycle" and not policy_ready():
         raise RuntimeError("dev does not have the authorized technical-check-only ruleset")
     prs = [pr for pr in pull_requests("dev") if same_repo(pr)]
-    tasks = available_tasks(base, original, live, prs)
+    tasks = discover(base, live, prs, api, tree)
     if role == "lifecycle":
         for task, preimages, changes in tasks:
             status, pending = remaining_changes(changes, preimages, live)
@@ -335,17 +313,21 @@ def tick(role):
                    backend_source=inventory["backend_source"], external_sources=inventory["external_sources"],
                    historical_prs=leads["role_pr_leads"],
                    dependency_leads=leads["historical_comparisons"])
+        run = os.getenv("GITHUB_RUN_NUMBER", "")
+        if os.getenv("GITHUB_EVENT_NAME") == "schedule" and run.isdecimal():
+            sources = configured_sources()
+            if sources:
+                report(status="public_reuse_delta", source=safe_scan(sources[int(run) % len(sources)]))
         return
     for task, preimages, changes in tasks:
         status, pending = remaining_changes(changes, preimages, live)
         if status != "ready":
             if status == "present" and role == "integrator":
                 close_superseded(prs, task, changes, preimages)
-                if task not in TASKS:
-                    close_dynamic_source(task, changes)
+                close_dynamic_source(task, changes)
             report(task=task[0], status=status, base=base, source=task[2])
             continue
-        if task not in TASKS and not discovery_test_covered(live):
+        if not discovery_test_covered(live):
             report(task=task[0], status="required_fixture_missing", base=base, source=task[2])
             continue
         branch = candidate_branch(task, base)
