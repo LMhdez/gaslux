@@ -236,3 +236,37 @@ continuam pendentes.
   produção continuam em vigor. Falta uma via de instalação do CLOCK que
   cumpra as proteções existentes de `main`, ou uma via de execução
   experimental autorizada separadamente de `main`.
+
+### Preparação da integração do CLOCK · 2026-12-06
+
+- A [PR #449](https://github.com/LMhdez/gaslux/pull/449) está pronta para
+  revisão. HEAD `de9450589e994566585520e1e5c0a16370aa7d12`, base
+  `d465194770361986a83f3f1c1c19178a6eb58cd8`, composição de teste
+  `b7cd4f3246e473dac880427e0ccdb1862f8ff77e`, árvore
+  `dd3a6e011ebd39bcf7c0db60bd9de6e3d8865a30`.
+  [publisher_contracts](https://github.com/LMhdez/gaslux/actions/runs/47704642265/job/146256265756)
+  e [adversarial_contracts](https://github.com/LMhdez/gaslux/actions/runs/47704642268/job/146256266186)
+  passaram no HEAD exato.
+- Corrigida a espera indefinida do Integrator quando a API de Actions
+  devolve `pull_requests: []`. Verifica workflow, evento, repositórios,
+  branch, SHA, data, tentativa e jobs, mantendo a validação do delta exato,
+  base atual e regras estritas do GitHub. Sete testes passaram. A leitura
+  da API real classificou #447 como `passed` e #448 como `failed`.
+- Operação pendente para o responsável pelas Apps existentes: admitir o
+  tuplo exato de #449 no controlador protegido de infraestrutura, cuja
+  versão implantada está desativada e só admite o sucessor revisto #438.
+  O verificador da App `5952630` deve produzir o resultado real
+  `gaslux-main/infrastructure-v1` para esse HEAD. Após sucesso, executar o
+  merge pela App `5955361`, com o SHA esperado e todos os rulesets ativos.
+  O `gh` autenticado como `LMhdez` tem Administração do repositório, e a
+  regra de atualização de `main` só admite a App de integração via PR.
+  `GASLUX_PRODUCTION_MERGE_ENABLED=false` e a variável de autonomia dev
+  continua por definir. Só ativar e despachar `role=auto` depois da instalação.
+- A branch [codex/gaslux-dev-replay-recovery](https://github.com/LMhdez/gaslux/tree/codex/gaslux-dev-replay-recovery)
+  em `b6cc598f11b4b72f7351a590df90e306a9c314c8` recupera replays com parte
+  do delta já presente em dev. Publica apenas os ficheiros restantes cujo
+  conteúdo ainda corresponde à pré-imagem revista. Dez testes passaram.
+  Uma comparação dos deltas exatos de #342 e #355 contra `dev@481186c3`
+  encontrou divergências reais em ambas. As branches originais e as PRs
+  históricas foram preservadas. A resolução semântica dessas divergências,
+  a descoberta geral de fontes e os ciclos reais continuam pendentes.
