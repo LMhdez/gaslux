@@ -99,7 +99,9 @@ The initial queue contains Gaslux #444 (Q4OS Debian 13 SquashFS validation)
 and #440 (CachyOS read-only preflight and target evidence). Each recipe is
 pinned to an immutable source commit. The Factory compares the affected blobs
 with the historical base. An unrelated dev advance permits a fresh replay on
-a new ref. Conflicting edits require an updated recipe. A failed or skipped
+a new ref. If part of the recipe is already present, the Factory replays only
+the paths that still match their historical preimages. Conflicting edits
+require an updated recipe. A failed or skipped
 job makes that candidate ineligible. Subsequent ticks inspect remaining
 recipes. The Integrator only closes obsolete bot replays once the full delta
 is already present in dev and the obsolete PR has no comments or reviews.

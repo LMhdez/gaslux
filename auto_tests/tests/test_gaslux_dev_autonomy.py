@@ -113,9 +113,45 @@ class DevAutonomyTests(unittest.TestCase):
     def test_recipe_resumes_after_unrelated_base_change(self):
         original = {"file": "preimage"}
         changes = {"file": "postimage"}
-        self.assertEqual(autonomy.state(changes, original, {**original, "unrelated": "new"}), "ready")
-        self.assertEqual(autonomy.state(changes, original, changes), "present")
-        self.assertEqual(autonomy.state(changes, original, {"file": "other"}), "diverged")
+        self.assertEqual(autonomy.remaining_changes(changes, original, {**original, "unrelated": "new"}),
+                         ("ready", changes))
+        self.assertEqual(autonomy.remaining_changes(changes, original, changes), ("present", {}))
+        self.assertEqual(autonomy.remaining_changes(changes, original, {"file": "other"}), ("diverged", {}))
+
+    def test_factory_replays_only_the_missing_reviewed_paths(self):
+        original = {"a": "before-a", "b": "before-b"}
+        changes = {"a": "after-a", "b": "after-b"}
+        live = {**original, "a": "after-a"}
+        with (
+            patch.object(autonomy, "current_base", return_value=self.base),
+            patch.object(autonomy, "tree", side_effect=[original, live]),
+            patch.object(autonomy, "recipe", return_value=changes),
+            patch.object(autonomy, "policy_ready", return_value=True),
+            patch.object(autonomy, "pull_requests", return_value=[]),
+            patch.object(autonomy, "publish") as publish,
+        ):
+            autonomy.tick("factory")
+        publish.assert_called_once_with(autonomy.TASKS[0], self.base, {"b": "after-b"})
+
+    def test_partial_replay_rejects_conflicting_remaining_path(self):
+        original = {"a": "before-a", "b": "before-b", "c": "before-c"}
+        changes = {"a": "after-a", "b": "after-b", "c": "after-c"}
+        live = {**original, "a": "after-a", "b": "other-b"}
+        self.assertEqual(autonomy.remaining_changes(changes, original, live), ("diverged", {}))
+
+    def test_integrator_can_close_superseded_partial_replay(self):
+        original = {"a": "before-a", "b": "before-b"}
+        changes = {"a": "after-a", "b": "after-b"}
+        current = {**self.pr, "review_comments": 0, "comments": 0}
+        with (
+            patch.object(autonomy, "current_base", return_value="c" * 40),
+            patch.object(autonomy, "tree", side_effect=[{**original, "a": "after-a"}, changes]),
+            patch.object(autonomy, "exact_candidate", return_value=True) as exact,
+            patch.object(autonomy, "api", side_effect=[current, [], {}]) as api,
+        ):
+            autonomy.close_superseded([self.pr], autonomy.TASKS[0], changes, original)
+        exact.assert_called_once_with(self.head, self.base, {"b": "after-b"})
+        api.assert_called_with("PATCH", "/pulls/456", {"state": "closed"})
 
 
 if __name__ == "__main__":
