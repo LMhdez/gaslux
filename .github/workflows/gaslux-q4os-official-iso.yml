@@ -1,9 +1,14 @@
-name: Q4OS 6.10 official ISO integrity and native live inspect (lab only)
+name: Q4OS official ISO integrity and native live inspect (lab only)
 
 on:
   push:
     branches:
       - feature/q4os-native-preflight
+    paths:
+      - '.github/workflows/gaslux-q4os-official-iso.yml'
+      - 'auto_tests/tools/gaslux_candidate_live_boot.sh'
+  pull_request:
+    branches: [dev]
     paths:
       - '.github/workflows/gaslux-q4os-official-iso.yml'
       - 'auto_tests/tools/gaslux_candidate_live_boot.sh'
@@ -16,6 +21,9 @@ jobs:
   q4os-native-iso-readonly:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
+    env:
+      Q4OS_SHA256: e29032193ac73f97184e520935ce6af24dbb2cd3bbf813fe25d4c33b89775463
+      Q4OS_SOURCE: https://downloads.sourceforge.net/project/q4os/stable/q4os-6.11-x64.r1.iso
     steps:
       - uses: actions/checkout@v4
         with:
@@ -24,11 +32,8 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends aria2 squashfs-tools xorriso ovmf qemu-system-x86 grub-common grub-efi-amd64-bin mtools dosfstools gdisk
-      - name: Download Q4OS 6.10 r2 from project mirror, independently verify public SHA-256
+      - name: Download Q4OS 6.11 r1 from project mirror and verify published SHA-256
         shell: bash
-        env:
-          Q4OS_SHA256: 1df141eaa342bbfd0092791a60f1ae9cf5230e8ebb472f87fcb463203e3eb95d
-          Q4OS_SOURCE: https://downloads.sourceforge.net/project/q4os/stable/q4os-6.10-x64.r2.iso
         run: |
           set -Eeuo pipefail
           mkdir -p "$RUNNER_TEMP/gaslux-q4os"
@@ -56,15 +61,18 @@ jobs:
             echo "::error::Verified Q4OS ISO does not expose a known squashfs live root"
             exit 1
           }
+          source assets/live/libertix-distribution-common.sh
+          matched=false
           while IFS= read -r squash; do
             unsquashfs -ll "$squash" > "$w/evidence/rootfs-listing.txt"
-            if unsquashfs -cat "$squash" etc/os-release > "$w/evidence/os-release.txt" 2>/dev/null; then
-              echo "Extracted Q4OS live os-release from verified mounted ISO"
+            if assert_q4os_rootfs_compatible_or_die "$squash" | tee "$w/evidence/rootfs-guard.txt"; then
+              unsquashfs -cat "$squash" etc/os-release > "$w/evidence/os-release.txt"
+              matched=true
               break
             fi
           done < "$w/evidence/squashfs-paths.txt"
-          test -s "$w/evidence/os-release.txt" || {
-            echo "::error::Live os-release was not found in an ISO squashfs"
+          test "$matched" = true || {
+            echo "::error::No verified ISO squashfs passed the Q4OS prewrite guard"
             exit 1
           }
           cat "$w/evidence/os-release.txt"
@@ -73,7 +81,7 @@ jobs:
             exit 1
           }
           grep -Eq '^VERSION_ID="?13"?$' "$w/evidence/os-release.txt" || {
-            echo "::error::Q4OS 6.10 live base did not identify Debian 13"
+            echo "::error::Q4OS live base did not identify Debian 13"
             exit 1
           }
           grep -E 'calamares|q4os_version' "$w/evidence/rootfs-listing.txt" |
@@ -88,7 +96,6 @@ jobs:
       - name: Boot actual verified Q4OS live ISO in disposable OVMF/QEMU
         shell: bash
         env:
-          Q4OS_SHA256: 1df141eaa342bbfd0092791a60f1ae9cf5230e8ebb472f87fcb463203e3eb95d
           GASLUX_CANDIDATE_BOOT_EVIDENCE_DIR: ${{ runner.temp }}/gaslux-q4os/evidence/guest
         run: |
           set -Eeuo pipefail
@@ -99,7 +106,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: q4os-official-610-iso-evidence
+          name: q4os-official-611-iso-evidence
           path: ${{ runner.temp }}/gaslux-q4os/evidence/
           if-no-files-found: warn
           retention-days: 14

@@ -152,12 +152,11 @@ mmd -i "$work/efi-part.img" ::/EFI/BOOT
 mcopy -i "$work/efi-part.img" "$work/BOOTX64.EFI" ::/EFI/BOOT/BOOTX64.EFI
 dd if="$work/efi-part.img" of="$work/efi-disk.img" bs=512 seek=2048 conv=notrunc status=none
 
-# OVMF exposes the owned ESP as virtio. Some hybrid Casper ISOs are not
-# enumerated by stand-alone GRUB when attached through the legacy IDE CD-ROM.
-# Present Mint/Zorin pinned ISO as a second, strictly read-only virtio device
-# while leaving the older Pop/Q4OS lab media modes unchanged.
+# OVMF exposes the owned ESP as virtio. Standalone GRUB did not enumerate
+# the optical device for the hybrid Mint, Zorin and Q4OS lab images.
+# Expose those pinned ISOs as a second, strictly read-only virtio device.
 iso_drive=(-cdrom "$iso")
-if [[ "$distro" == zorin || "$distro" == mint ]]; then
+if [[ "$distro" == zorin || "$distro" == mint || "$distro" == q4os ]]; then
   iso_drive=(
     -drive "if=none,id=labiso,format=raw,readonly=on,file=$iso"
     -device virtio-blk-pci,drive=labiso,bootindex=2
