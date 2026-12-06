@@ -27,6 +27,8 @@ on:
       - .github/workflows/gaslux-agent-clock.yml
       - auto_tests/tools/gaslux_dev_autonomy.py
       - auto_tests/tools/gaslux_dev_reuse_queue.py
+      - auto_tests/tools/gaslux_public_reuse_sources.py
+      - auto_tests/tests/test_gaslux_public_reuse_sources.py
       - auto_tests/tests/test_gaslux_dev_autonomy.py
       - auto_tests/tools/gaslux_agent_trusted_publish.py
       - auto_tests/tests/test_gaslux_agent_trusted_publish.py
@@ -43,6 +45,8 @@ on:
       - .github/workflows/gaslux-agent-clock.yml
       - auto_tests/tools/gaslux_dev_autonomy.py
       - auto_tests/tools/gaslux_dev_reuse_queue.py
+      - auto_tests/tools/gaslux_public_reuse_sources.py
+      - auto_tests/tests/test_gaslux_public_reuse_sources.py
       - auto_tests/tests/test_gaslux_dev_autonomy.py
       - auto_tests/tools/gaslux_agent_trusted_publish.py
       - auto_tests/tests/test_gaslux_agent_trusted_publish.py
@@ -80,6 +84,7 @@ jobs:
           python3 -B -m unittest discover -s auto_tests/tests -p test_gaslux_agent_progress.py -v
           python3 -B -m unittest discover -s ops/autonomy/raspberrypi -p test_raspberrypi_scheduler.py -v
           python3 -B -m unittest discover -s auto_tests/tests -p test_gaslux_dev_autonomy.py -v
+          python3 -B -m unittest discover -s auto_tests/tests -p test_gaslux_public_reuse_sources.py -v
           sh -n ops/autonomy/raspberrypi/install-user.sh
           systemd-analyze calendar '*-*-* *:*:00 UTC'
           systemd-analyze verify ops/autonomy/raspberrypi/gaslux-fallback.service ops/autonomy/raspberrypi/gaslux-fallback.timer
