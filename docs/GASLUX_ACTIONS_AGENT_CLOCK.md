@@ -153,3 +153,10 @@ two successful cycles and a failing candidate that remains outside dev.
 This path provides deterministic replay of the bounded queue. New tasks,
 conflict repair and unrelated historical PR reconciliation still require
 curating and testing the corresponding recipes.
+
+Once the initial queue is present in `dev`, Lifecycle reports reuse leads for
+all six distributions. It reads the existing Gaslux history and dependency
+inventories, alongside commit-pinned public Libertix, Hop, fork and native
+upstream references in `GASLUX_BACKEND_REUSE_INVENTORY.json`. These reports
+identify sources for review. Factory submits only paths whose historical
+preimages and reviewed postimages meet the replay contract.

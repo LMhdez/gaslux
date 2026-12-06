@@ -10,6 +10,7 @@ from urllib.parse import urlencode
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from gaslux_agent_integrate import REPO, SHA, api  # noqa: E402
+from gaslux_agent_history import ROLES, task_context  # noqa: E402
 
 HISTORICAL_BASE = "d89f1547c50787e4640164e34bfd1863134e2908"
 TASKS = (
@@ -270,10 +271,20 @@ def tick(role):
     base = current_base()
     original, live = tree(HISTORICAL_BASE), tree(base)
     if role == "lifecycle":
+        queue_complete = True
         for task in TASKS:
             status, pending = remaining_changes(recipe(task, original), original, live)
             report(task=task[0], base=base, source=task[2],
                    state=status, remaining_paths=len(pending))
+            queue_complete = queue_complete and status == "present"
+        if queue_complete:
+            for distro in ROLES:
+                leads = task_context(distro)
+                inventory = leads["reuse_inventory"]
+                report(status="reuse_leads", distro=distro, inventory_base=inventory["snapshot_dev"],
+                       backend_source=inventory["backend_source"], external_sources=inventory["external_sources"],
+                       historical_prs=leads["role_pr_leads"],
+                       dependency_leads=leads["historical_comparisons"])
         return
     if not policy_ready():
         raise RuntimeError("dev does not have the authorized technical-check-only ruleset")

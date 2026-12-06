@@ -153,6 +153,20 @@ class DevAutonomyTests(unittest.TestCase):
         exact.assert_called_once_with(self.head, self.base, {"b": "after-b"})
         api.assert_called_with("PATCH", "/pulls/456", {"state": "closed"})
 
+    def test_completed_queue_reports_reuse_leads_for_each_distribution(self):
+        present = {"a": "reviewed"}
+        with (
+            patch.object(autonomy, "current_base", return_value=self.base),
+            patch.object(autonomy, "tree", return_value=present),
+            patch.object(autonomy, "recipe", return_value=present),
+            patch.object(autonomy, "report") as report,
+        ):
+            autonomy.tick("lifecycle")
+        leads = {call.kwargs["distro"]: call.kwargs for call in report.call_args_list
+                 if call.kwargs.get("status") == "reuse_leads"}
+        self.assertEqual(set(leads), set(autonomy.ROLES))
+        self.assertTrue(all(row["external_sources"] and row["historical_prs"] for row in leads.values()))
+
 
 if __name__ == "__main__":
     unittest.main()
