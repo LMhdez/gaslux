@@ -179,3 +179,102 @@ def test_missing_or_malformed_distribution_id_is_rejected(tmp_path: Path, os_rel
         "invalid or missing os-release ID" in result.stderr
         or "Distribution identity mismatch" in result.stderr
     )
+
+
+Q4OS_UNSQUASHFS_STUB = """#!/usr/bin/env bash
+set -euo pipefail
+case "$1" in
+  -ll)
+    path="$3"
+    case " ${MOCK_MISSING_PATHS:-} " in
+      *" $path "*) exit 0 ;;
+    esac
+    printf -- '-rw-r--r-- root/root 16 2026-01-01 00:00 squashfs-root/%s\\n' "$path"
+    ;;
+  -cat)
+    case "$3" in
+      etc/os-release) cat "$MOCK_OS_RELEASE" ;;
+      etc/q4os_version) printf '%s\\n' "${MOCK_Q4OS_VERSION:-}" ;;
+      *) exit 2 ;;
+    esac
+    ;;
+  *)
+    exit 2
+    ;;
+esac
+"""
+
+
+def _run_q4os_check(
+    tmp_path: Path,
+    *,
+    os_release: str,
+    q4os_version: str,
+    missing_paths: tuple[str, ...] = (),
+) -> subprocess.CompletedProcess[str]:
+    bin_dir = tmp_path / "q4os-bin"
+    bin_dir.mkdir(exist_ok=True)
+    stub = bin_dir / "unsquashfs"
+    stub.write_text(Q4OS_UNSQUASHFS_STUB, encoding="utf-8")
+    stub.chmod(0o755)
+    rootfs = tmp_path / "filesystem.squashfs"
+    rootfs.write_bytes(b"synthetic q4os squashfs")
+    release_file = tmp_path / "os-release"
+    release_file.write_text(os_release, encoding="utf-8")
+    env = os.environ.copy()
+    env.update(
+        PATH=f"{bin_dir}{os.pathsep}{env.get('PATH', '')}",
+        MOCK_OS_RELEASE=str(release_file),
+        MOCK_Q4OS_VERSION=q4os_version,
+        MOCK_MISSING_PATHS=" ".join(missing_paths),
+    )
+    return subprocess.run(
+        [
+            "bash",
+            "-e",
+            "-c",
+            'source "$1"; assert_q4os_rootfs_compatible_or_die "$2"',
+            "bash",
+            str(HELPER),
+            str(rootfs),
+        ],
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
+def test_q4os_native_debian13_payload_passes_and_rejects_drift(tmp_path: Path) -> None:
+    ok = _run_q4os_check(
+        tmp_path,
+        os_release='ID=debian\nVERSION_ID="13"\n',
+        q4os_version="6.11-deb13u1",
+    )
+    assert ok.returncode == 0, ok.stderr
+    assert "Q4OS=6.11-deb13u1" in ok.stdout
+
+    wrong_base = _run_q4os_check(
+        tmp_path,
+        os_release='ID=debian\nVERSION_ID="12"\n',
+        q4os_version="6.11-deb13u1",
+    )
+    assert wrong_base.returncode != 0
+    assert "Q4OS base mismatch" in wrong_base.stderr
+
+    wrong_marker = _run_q4os_check(
+        tmp_path,
+        os_release='ID=debian\nVERSION_ID="13"\n',
+        q4os_version="7.0",
+    )
+    assert wrong_marker.returncode != 0
+    assert "Q4OS release marker invalid" in wrong_marker.stderr
+
+    missing_grub = _run_q4os_check(
+        tmp_path,
+        os_release='ID=debian\nVERSION_ID="13"\n',
+        q4os_version="6.11",
+        missing_paths=("usr/sbin/update-grub",),
+    )
+    assert missing_grub.returncode != 0
+    assert "missing required capability: usr/sbin/update-grub" in missing_grub.stderr
