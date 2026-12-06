@@ -206,3 +206,33 @@ O P0 ainda não foi demonstrado. A fila inicial implementa replay
 determinístico de dois patches. A reparação genérica de falhas, a
 reconciliação histórica ampla e a aceitação funcional das seis distribuições
 continuam pendentes.
+
+### Retoma local · 2026-12-06
+
+- O GitHub CLI local, autenticado como `LMhdez`, confirmou acesso de
+  administrador. O ruleset `28107915`, exclusivo de `dev`, foi atualizado
+  para zero aprovações e sem aprovação do último push. Os cinco checks
+  técnicos da GitHub Actions são obrigatórios. A atualização estrita da
+  base, a PR obrigatória e as proteções contra exclusão e force-push
+  foram preservadas.
+- A [PR #447](https://github.com/LMhdez/gaslux/pull/447) passou os seis jobs
+  do GitHub Actions e foi integrada pela conta `LMhdez`, através do endpoint
+  normal da PR, em `481186c32d99b8569e29c618190bfc273085558a`.
+  Este foi o bootstrap de CI e política. A prova de integração autónoma
+  continua pendente.
+- Na revisão `a2f2b80e` da [PR #449](https://github.com/LMhdez/gaslux/pull/449),
+  os cinco testes de unidade passaram no Windows local. A consulta de leitura
+  ao GitHub confirmou que `policy_ready()` aceita as regras ativas de `dev`
+  e que ambas as receitas, Q4OS #444 e CachyOS #440, estão prontas sobre
+  `dev@481186c3`. O controlo negativo observado continua a ser a PR #448
+  e o teste de unidade do Integrator. Falta a rejeição pelo CLOCK ativo.
+- `main` continua em `d465194770361986a83f3f1c1c19178a6eb58cd8`.
+  A PR #449 aguarda o check `gaslux-main/infrastructure-v1` emitido pela
+  App `5952630` para o HEAD exato. O ruleset `28259383` reserva a integração
+  via PR à App `5955361`. O controlador protegido existente está desativado
+  e os seus contratos são limitados a sucessores com revisão fixada.
+  A credencial auditada na branch de infraestrutura foi exercitada apenas
+  em modo de leitura. `GASLUX_PRODUCTION_MERGE_ENABLED=false` e a pausa de
+  produção continuam em vigor. Falta uma via de instalação do CLOCK que
+  cumpra as proteções existentes de `main`, ou uma via de execução
+  experimental autorizada separadamente de `main`.
