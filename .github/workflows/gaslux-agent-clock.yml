@@ -90,7 +90,7 @@ permissions:
   actions: read
 
 concurrency:
-  group: gaslux-agent-factory
+  group: ${{ inputs.role == 'opencode-probe' && 'gaslux-agent-opencode-probe' || 'gaslux-agent-factory' }}
   cancel-in-progress: false
 
 jobs:
