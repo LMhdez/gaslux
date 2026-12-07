@@ -125,6 +125,43 @@ class ConflictResolverTests(unittest.TestCase):
             )
             self.assertEqual(status, "conflict")
 
+    def test_dev_ci_workflow_unions_bash_checks_and_tests(self):
+        base = (
+            b"          bash -n assets/live/a.sh\n"
+            b"          tests=(\n"
+            b"            auto_tests/tests/test_a.py\n"
+            b"          )\n"
+        )
+        live = (
+            b"          bash -n assets/live/a.sh\n"
+            b"          bash -n assets/live/b.sh\n"
+            b"          tests=(\n"
+            b"            auto_tests/tests/test_a.py\n"
+            b"            auto_tests/tests/test_b.py\n"
+            b"          )\n"
+        )
+        source = (
+            b"          bash -n assets/live/a.sh\n"
+            b"          bash -n assets/live/c.sh\n"
+            b"          tests=(\n"
+            b"            auto_tests/tests/test_a.py\n"
+            b"            auto_tests/tests/test_c.py\n"
+            b"          )\n"
+        )
+        status, updates, strategies = resolver.resolve_patch_set(
+            [resolver.DEV_CI_WORKFLOW],
+            base_bytes={resolver.DEV_CI_WORKFLOW: base},
+            live_bytes={resolver.DEV_CI_WORKFLOW: live},
+            source_bytes={resolver.DEV_CI_WORKFLOW: source},
+        )
+        self.assertEqual(status, "ready")
+        self.assertEqual(strategies[resolver.DEV_CI_WORKFLOW], "resolved_workflow")
+        merged = updates[resolver.DEV_CI_WORKFLOW].decode()
+        self.assertIn("bash -n assets/live/b.sh", merged)
+        self.assertIn("bash -n assets/live/c.sh", merged)
+        self.assertIn("test_b.py", merged)
+        self.assertIn("test_c.py", merged)
+
 
 if __name__ == "__main__":
     unittest.main()

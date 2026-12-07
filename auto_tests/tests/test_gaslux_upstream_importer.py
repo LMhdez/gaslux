@@ -107,6 +107,27 @@ class UpstreamImporterTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Unverified regular file"):
             importer.build_delta_import(scan, live_bytes={}, get=self._get)
 
+    def test_curated_arch_target_and_license_notice_rules(self):
+        target_bytes = b"#!/bin/bash\necho target-arch\n"
+        target_sha, target_blob = _blob(target_bytes)
+        self.routes[f"/git/trees/{self.sha}?recursive=1"]["tree"].append(
+            {"path": "assets/live/configure-target-arch.sh", "sha": target_sha, "type": "blob", "mode": "100644"}
+        )
+        self.routes[f"/git/blobs/{target_sha}"] = target_blob
+        self.routes[f"/git/blobs/{self.lic_sha}"] = self.lic_blob
+        sources = [{"repository": self.repo, "sha": self.sha, "roles": ["cachyos"]}]
+        present = {"assets/live/libertix-arch-family.sh", "assets/live/libertix-grub-maintenance.sh"}
+        found = importer.discover_imports(present, sources=sources, get=self._get)
+        self.assertEqual([item["source_id"] for item in found], ["libertix-arch-target"])
+        item = found[0]
+        self.assertTrue(item["curated"])
+        self.assertIsNone(importer.license_notice(self.repo, self.sha, item["license"], item["updates"], get=self._get))
+        notice = importer.license_notice(
+            self.repo, self.sha, item["license"], item["updates"], get=self._get, require_file_spdx=False
+        )
+        self.assertIsNotNone(notice)
+        self.assertTrue(notice[0].startswith("docs/upstream-licenses/nixopsec-libertix-"))
+
 
 if __name__ == "__main__":
     unittest.main()

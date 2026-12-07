@@ -176,23 +176,54 @@ def _extract_workflow_tests(raw: bytes) -> tuple[str, list[str], str] | None:
     return head + marker, items, end_marker + rest
 
 
+def _split_workflow_head(head: str) -> tuple[str, list[str], str] | None:
+    lines = head.splitlines(keepends=True)
+    start = next((idx for idx, line in enumerate(lines) if line.lstrip().startswith("bash -n ")), None)
+    if start is None:
+        return head, [], ""
+    end = start
+    while end < len(lines) and lines[end].lstrip().startswith("bash -n "):
+        end += 1
+    checks = [line.strip() for line in lines[start:end] if line.strip()]
+    return "".join(lines[:start]), checks, "".join(lines[end:])
+
+
 def _resolve_dev_ci_workflow(base: bytes, live: bytes, source: bytes) -> bytes | None:
     parsed = (_extract_workflow_tests(base), _extract_workflow_tests(live), _extract_workflow_tests(source))
     if any(p is None for p in parsed):
         return None
     (b_head, b_items, b_tail), (l_head, l_items, l_tail), (s_head, s_items, s_tail) = parsed  # type: ignore[misc]
-    if b_head != l_head or b_head != s_head or b_tail != l_tail or b_tail != s_tail:
+    if b_tail != l_tail or b_tail != s_tail:
+        return None
+    b_split, l_split, s_split = (
+        _split_workflow_head(b_head),
+        _split_workflow_head(l_head),
+        _split_workflow_head(s_head),
+    )
+    if b_split is None or l_split is None or s_split is None:
+        return None
+    (b_pre, b_sh, b_post), (l_pre, l_sh, l_post), (s_pre, s_sh, s_post) = b_split, l_split, s_split
+    if b_pre != l_pre or b_pre != s_pre or b_post != l_post or b_post != s_post:
+        return None
+    if not set(b_sh) <= set(l_sh) or not set(b_sh) <= set(s_sh):
         return None
     if not set(b_items) <= set(l_items) or not set(b_items) <= set(s_items):
         return None
+    merged_sh = list(l_sh)
+    seen_sh = set(merged_sh)
+    for item in s_sh:
+        if item not in seen_sh:
+            merged_sh.append(item)
+            seen_sh.add(item)
     merged_items = list(l_items)
     seen = set(merged_items)
     for item in s_items:
         if item not in seen:
             merged_items.append(item)
             seen.add(item)
+    sh_block = "".join(f"          {item}\n" for item in merged_sh)
     body = "\n".join(f"            {item}" for item in merged_items)
-    return f"{l_head}{body}{l_tail}".encode("utf-8")
+    return f"{l_pre}{sh_block}{l_post}{body}{l_tail}".encode("utf-8")
 
 
 def _sandbox_merge_file(base: bytes, live: bytes, source: bytes) -> bytes | None:

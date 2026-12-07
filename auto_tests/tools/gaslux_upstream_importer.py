@@ -30,13 +30,16 @@ SAFE_DELTA_PATTERNS = (
 )
 
 
-def license_notice(repository, commit, record, updates, get=reuse.public_get):
-    """Preserve the exact notice only when every imported file declares its license."""
+def license_notice(repository, commit, record, updates, get=reuse.public_get, *, require_file_spdx=True):
+    """Preserve the verified repository license notice for imported upstream artifacts."""
     spdx = record["spdx"]
     if spdx not in COMPATIBLE_SPDX or not history_ast.SHA.fullmatch(record.get("blob", "")):
         return None
-    declaration = re.compile(rb"^\s*#\s*SPDX-License-Identifier:\s*" + re.escape(spdx.encode()) + rb"\s*$", re.M)
-    if not all(data and declaration.search(data[:4096]) for data in updates.values()):
+    if require_file_spdx:
+        declaration = re.compile(rb"^\s*#\s*SPDX-License-Identifier:\s*" + re.escape(spdx.encode()) + rb"\s*$", re.M)
+        if not all(data and declaration.search(data[:4096]) for data in updates.values()):
+            return None
+    elif not reuse.ROOT_LICENSE.fullmatch(record.get("path", "")):
         return None
     sha = record["blob"]
     raw = history_ast.blob_bytes(sha, get(repository, f"/git/blobs/{sha}"))
@@ -47,6 +50,7 @@ def license_notice(repository, commit, record, updates, get=reuse.public_get):
     preface = f"Source: https://github.com/{repository}/tree/{commit}\nLicense: {spdx}\n\n".encode()
     return path, preface + raw
 
+
 # Pinned, reviewed reusable non-writer artifacts from Libertix and Hop forks.
 CURATED_IMPORTS = (
     {
@@ -56,6 +60,14 @@ CURATED_IMPORTS = (
         "mappings": {
             "assets/live/libertix-arch-family.sh": "assets/live/libertix-arch-family.sh",
             "assets/live/libertix-grub-maintenance.sh": "assets/live/libertix-grub-maintenance.sh",
+        },
+    },
+    {
+        "id": "libertix-arch-target",
+        "repository": "nixopsec/libertix",
+        "roles": ["cachyos"],
+        "mappings": {
+            "assets/live/configure-target-arch.sh": "assets/live/configure-target-arch.sh",
         },
     },
     {
@@ -187,6 +199,7 @@ def build_curated_import(
         "commit": sha,
         "roles": list(recipe["roles"]),
         "license": lic,
+        "curated": True,
         "strategies": strategies,
         "updates": updates,
     }

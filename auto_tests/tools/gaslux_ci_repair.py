@@ -13,6 +13,48 @@ DEV_CI_WORKFLOW = ".github/workflows/gaslux-dev-autonomy-ci.yml"
 REPAIR_PREFIX = "bot/gaslux-repair-"
 MAX_LOG_BYTES = 65_536
 TEST_FILE_RE = re.compile(r"auto_tests/(?:tests/)?test_[a-z0-9_]{1,80}\.py\Z")
+SAFE_SHELL_CHECK_RE = re.compile(r"assets/live/(?:libertix-[a-z0-9_-]{1,64}|configure-target-arch)\.sh\Z")
+
+
+def _extract_workflow_shell_checks(dev_ci_bytes: bytes) -> list[str] | None:
+    extracted = resolver._extract_workflow_tests(dev_ci_bytes)
+    if extracted is None:
+        return None
+    split = resolver._split_workflow_head(extracted[0])
+    if split is None:
+        return None
+    checks: list[str] = []
+    for line in split[1]:
+        if line.startswith("bash -n "):
+            checks.append(line.removeprefix("bash -n ").strip())
+    return checks
+
+
+def _register_missing_shell_checks(dev_ci_bytes: bytes, sh_paths: list[str]) -> bytes | None:
+    extracted = resolver._extract_workflow_tests(dev_ci_bytes)
+    if extracted is None:
+        return None
+    head, items, tail = extracted
+    split = resolver._split_workflow_head(head)
+    if split is None:
+        return None
+    pre, sh_lines, post = split
+    if not sh_lines:
+        return None
+    merged = list(sh_lines)
+    seen = set(merged)
+    changed = False
+    for path in sorted(sh_paths):
+        entry = f"bash -n {path}"
+        if SAFE_SHELL_CHECK_RE.fullmatch(path) and entry not in seen:
+            merged.append(entry)
+            seen.add(entry)
+            changed = True
+    if not changed:
+        return None
+    sh_block = "".join(f"          {item}\n" for item in merged)
+    body = "\n".join(f"            {item}" for item in items)
+    return f"{pre}{sh_block}{post}{body}{tail}".encode("utf-8")
 
 
 def classify_failure(
@@ -48,6 +90,13 @@ def classify_failure(
                 if TEST_FILE_RE.fullmatch(path) and path not in registered:
                     if "missing_test_registration" not in kinds:
                         kinds.append("missing_test_registration")
+        sh_registered = _extract_workflow_shell_checks(dev_ci_bytes)
+        if sh_registered is not None:
+            sh_set = set(sh_registered)
+            for path in sorted(pr_paths):
+                if SAFE_SHELL_CHECK_RE.fullmatch(path) and path not in sh_set:
+                    if "missing_shell_check_registration" not in kinds:
+                        kinds.append("missing_shell_check_registration")
 
     if not kinds and failed_jobs:
         kinds.append("unrepairable")
@@ -158,13 +207,22 @@ def repair_candidate(
             applied.append("ruff_format_or_lint")
 
     if "missing_test_registration" in kinds:
-        dev_ci = live_files.get(DEV_CI_WORKFLOW)
+        dev_ci = repaired.get(DEV_CI_WORKFLOW) or live_files.get(DEV_CI_WORKFLOW)
         if dev_ci is not None:
             new_tests = [p for p in paths if TEST_FILE_RE.fullmatch(p) and repaired.get(p, live_files.get(p)) is not None]
             updated_ci = _register_missing_tests(dev_ci, new_tests)
             if updated_ci is not None:
                 repaired[DEV_CI_WORKFLOW] = updated_ci
                 applied.append("missing_test_registration")
+
+    if "missing_shell_check_registration" in kinds:
+        dev_ci = repaired.get(DEV_CI_WORKFLOW) or live_files.get(DEV_CI_WORKFLOW)
+        if dev_ci is not None:
+            new_sh = [p for p in paths if SAFE_SHELL_CHECK_RE.fullmatch(p) and repaired.get(p, live_files.get(p)) is not None]
+            updated_ci = _register_missing_shell_checks(dev_ci, new_sh)
+            if updated_ci is not None:
+                repaired[DEV_CI_WORKFLOW] = updated_ci
+                applied.append("missing_shell_check_registration")
 
     if not repaired or not applied:
         return {

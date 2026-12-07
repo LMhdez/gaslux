@@ -355,6 +355,191 @@ class DevAutonomyTests(unittest.TestCase):
         with patch.object(autonomy, "required_ci_bytes", return_value=required):
             self.assertIsNone(autonomy.bind_generated_updates(updates, {}))
 
+    def test_bot_repair_candidates_fetches_single_pr_mergeable_state(self):
+        old_base = "9" * 40
+        pr_branch = f"{autonomy.PREFIX}pr-287-{'d' * 40}-{old_base}"
+        list_pr = {
+            "number": 471,
+            "user": {"id": autonomy.PUBLISHER_ID, "login": autonomy.PUBLISHER_LOGIN, "type": "Bot"},
+            "head": {"ref": pr_branch, "sha": self.head, "repo": {"full_name": autonomy.REPO}},
+            "created_at": "2026-12-07T00:00:00Z",
+        }
+        detail_pr = {**list_pr, "state": "open", "mergeable_state": "dirty"}
+        tool_path = "auto_tests/tools/disk_identity_crosscheck.py"
+        test_path = "auto_tests/test_disk_identity_crosscheck.py"
+        tool_bytes = b"def check():\n    return True\n"
+        test_bytes = b"import unittest\n"
+        ci_base = b"          bash -n assets/live/a.sh\n          tests=(\n            auto_tests/tests/test_a.py\n          )\n"
+        ci_live = b"          bash -n assets/live/a.sh\n          tests=(\n            auto_tests/tests/test_a.py\n            auto_tests/tests/test_b.py\n          )\n"
+        ci_pr = b"          bash -n assets/live/a.sh\n          tests=(\n            auto_tests/tests/test_a.py\n            auto_tests/test_disk_identity_crosscheck.py\n          )\n"
+        sha = autonomy.upstream_importer.git_blob_sha
+        blobs = {sha(raw): raw for raw in (ci_base, ci_live, ci_pr, tool_bytes, test_bytes)}
+        old_tree = {autonomy.DEV_CI: ("100644", "blob", sha(ci_base))}
+        live_tree = {autonomy.DEV_CI: ("100644", "blob", sha(ci_live))}
+        head_tree = {
+            autonomy.DEV_CI: ("100644", "blob", sha(ci_pr)),
+            tool_path: ("100644", "blob", sha(tool_bytes)),
+            test_path: ("100644", "blob", sha(test_bytes)),
+        }
+
+        def fake_api(method, route, body=None):
+            self.assertEqual(method, "GET")
+            if route == "/pulls/471":
+                return detail_pr
+            if route == f"/git/commits/{self.head}":
+                return {"parents": [{"sha": old_base}]}
+            if route == f"/compare/{old_base}...{self.base}":
+                return {"merge_base_commit": {"sha": old_base}}
+            if route.startswith("/git/blobs/"):
+                blob_sha = route.rsplit("/", 1)[-1]
+                raw = blobs[blob_sha]
+                return {
+                    "sha": blob_sha,
+                    "size": len(raw),
+                    "content": __import__("base64").b64encode(raw).decode(),
+                    "encoding": "base64",
+                }
+            raise AssertionError(f"Unexpected route {route}")
+
+        with (
+            patch.object(autonomy, "api", side_effect=fake_api),
+            patch.object(autonomy, "ci_state", return_value="waiting"),
+            patch.object(autonomy, "tree", side_effect=lambda sha_arg: {old_base: old_tree, self.head: head_tree}[sha_arg]),
+        ):
+            found = list(autonomy._bot_repair_candidates([list_pr], self.base, live_tree))
+        self.assertEqual(len(found), 1)
+        pr_obj, plan = found[0]
+        self.assertEqual(pr_obj["number"], 471)
+        self.assertIn("rebased_onto_live_dev", plan["applied"])
+        self.assertIn(b"test_b.py", plan["updates"][autonomy.DEV_CI])
+        self.assertIn(b"test_disk_identity_crosscheck.py", plan["updates"][autonomy.DEV_CI])
+
+    def test_bind_generated_updates_accepts_curated_shell_with_license_notice_and_bash_check(self):
+        ci_live = (
+            b"          bash -n assets/live/libertix-grub-maintenance.sh\n"
+            b"          tests=(\n"
+            b"            auto_tests/tests/test_a.py\n"
+            b"          )\n"
+            b'python -m pytest "${tests[@]}"\n'
+        )
+        updates = {
+            "assets/live/configure-target-arch.sh": b"#!/bin/bash\necho ok\n",
+            "docs/upstream-licenses/nixopsec-libertix-970449339c2f.txt": (
+                b"Source: https://github.com/nixopsec/libertix/tree/" + b"a" * 40 + b"\nLicense: GPL-3.0\n\nGPL\n"
+            ),
+        }
+        with patch.object(autonomy, "required_ci_bytes", return_value=(ci_live, ["auto_tests/tests/test_a.py"])):
+            bound = autonomy.bind_generated_updates(updates, {autonomy.DEV_CI: ("100644", "blob", "1" * 40)})
+        self.assertIsNotNone(bound)
+        self.assertIn(b"bash -n assets/live/configure-target-arch.sh", bound[autonomy.DEV_CI])
+
+    def test_close_superseded_closes_dev_ci_bound_replay_and_stale_import(self):
+        old_base = "9" * 40
+        tool_path = "auto_tests/tools/disk_identity_crosscheck.py"
+        test_path = "auto_tests/test_disk_identity_crosscheck.py"
+        tool_bytes = b"def check():\n    return True\n"
+        test_bytes = b"import unittest\n"
+        old_ci = b'tests=(\n            auto_tests/tests/test_existing.py\n          )\npython -m pytest "${tests[@]}"\n'
+        new_ci = (
+            b'tests=(\n            auto_tests/tests/test_existing.py\n'
+            b'            auto_tests/test_disk_identity_crosscheck.py\n          )\n'
+            b'python -m pytest "${tests[@]}"\n'
+        )
+        sha = autonomy.upstream_importer.git_blob_sha
+        blobs = {sha(raw): raw for raw in (old_ci, new_ci, tool_bytes, test_bytes)}
+        old_tree = {autonomy.DEV_CI: ("100644", "blob", sha(old_ci))}
+        live_tree = {
+            autonomy.DEV_CI: ("100644", "blob", sha(new_ci)),
+            tool_path: ("100644", "blob", sha(tool_bytes)),
+            test_path: ("100644", "blob", sha(test_bytes)),
+        }
+        head_tree = dict(live_tree)
+        changes = {tool_path: live_tree[tool_path], test_path: live_tree[test_path]}
+        pr = {
+            **self.pr,
+            "head": {**self.pr["head"], "ref": f"{autonomy.PREFIX}{SOURCE_TASK[0]}-{old_base}"},
+        }
+        closed = []
+
+        def fake_api(method, route, body=None):
+            if method == "GET" and route == f"/pulls/{self.pr['number']}":
+                return {**pr, "state": "open", "base": {"ref": "dev"}, "comments": 0, "review_comments": 0}
+            if method == "GET" and route == f"/pulls/{self.pr['number']}/reviews?per_page=1":
+                return []
+            if method == "GET" and route.startswith("/git/blobs/"):
+                blob_sha = route.rsplit("/", 1)[-1]
+                raw = blobs[blob_sha]
+                return {
+                    "sha": blob_sha,
+                    "size": len(raw),
+                    "content": __import__("base64").b64encode(raw).decode(),
+                    "encoding": "base64",
+                }
+            if method == "PATCH" and route == f"/pulls/{self.pr['number']}":
+                closed.append(body)
+                return {"state": "closed"}
+            raise AssertionError(f"Unexpected {method} {route}")
+
+        with (
+            patch.object(autonomy, "api", side_effect=fake_api),
+            patch.object(autonomy, "current_base", return_value=self.base),
+            patch.object(autonomy, "tree", side_effect=lambda sha_arg: {old_base: old_tree, self.head: head_tree, self.base: live_tree}[sha_arg]),
+            patch.object(autonomy, "exact_candidate", return_value=True),
+        ):
+            autonomy.close_superseded([pr], SOURCE_TASK, changes, {tool_path: None, test_path: None})
+        self.assertEqual(closed, [{"state": "closed"}])
+
+    def test_close_superseded_generated_closes_landed_import(self):
+        old_base = "9" * 40
+        sh_path = "assets/live/configure-target-arch.sh"
+        notice_path = "docs/upstream-licenses/nixopsec-libertix-970449339c2f.txt"
+        sh_bytes = b"#!/bin/bash\necho ok\n"
+        notice_bytes = b"Source: https://github.com/nixopsec/libertix/tree/" + b"a" * 40 + b"\n"
+        ci_live = (
+            b"          bash -n assets/live/configure-target-arch.sh\n"
+            b"          tests=(\n            auto_tests/tests/test_a.py\n          )\n"
+            b'python -m pytest "${tests[@]}"\n'
+        )
+        sha = autonomy.upstream_importer.git_blob_sha
+        old_tree = {autonomy.DEV_CI: ("100644", "blob", "1" * 40)}
+        live_tree = {
+            autonomy.DEV_CI: ("100644", "blob", sha(ci_live)),
+            sh_path: ("100644", "blob", sha(sh_bytes)),
+            notice_path: ("100644", "blob", sha(notice_bytes)),
+        }
+        head_tree = dict(live_tree)
+        import_pr = {
+            **self.pr,
+            "number": 472,
+            "head": {**self.pr["head"], "ref": f"{autonomy.upstream_importer.IMPORT_PREFIX}libertix-arch-target-{old_base}"},
+        }
+        closed = []
+
+        def fake_api(method, route, body=None):
+            if method == "GET" and route == "/pulls/472":
+                return {**import_pr, "state": "open", "base": {"ref": "dev"}, "comments": 0, "review_comments": 0}
+            if method == "GET" and route == "/pulls/472/reviews?per_page=1":
+                return []
+            if method == "GET" and route == f"/git/blobs/{sha(ci_live)}":
+                return {
+                    "sha": sha(ci_live),
+                    "size": len(ci_live),
+                    "content": __import__("base64").b64encode(ci_live).decode(),
+                    "encoding": "base64",
+                }
+            if method == "PATCH" and route == "/pulls/472":
+                closed.append(body)
+                return {"state": "closed"}
+            raise AssertionError(f"Unexpected {method} {route}")
+
+        with (
+            patch.object(autonomy, "api", side_effect=fake_api),
+            patch.object(autonomy, "current_base", return_value=self.base),
+            patch.object(autonomy, "tree", side_effect=lambda sha_arg: {old_base: old_tree, self.head: head_tree}[sha_arg]),
+        ):
+            autonomy.close_superseded_generated([import_pr], self.base, live_tree)
+        self.assertEqual(closed, [{"state": "closed"}])
+
 
 if __name__ == "__main__":
     unittest.main()

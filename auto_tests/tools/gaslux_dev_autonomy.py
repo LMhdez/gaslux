@@ -84,7 +84,9 @@ def _is_blob_ref(entry):
     )
 
 
-def _fetch_blob_map(entries, api_fn=api):
+def _fetch_blob_map(entries, api_fn=None):
+    if api_fn is None:
+        api_fn = api
     out = {}
     for path, entry in entries.items():
         if entry is None:
@@ -386,6 +388,9 @@ def integrate(pr, base):
     return True
 
 
+NOTICE_PATH_RE = re.compile(r"docs/upstream-licenses/[a-z0-9-]{1,80}-[0-9a-f]{12}\.txt\Z")
+
+
 def close_superseded(prs, task, changes, original):
     """Only close exact replays whose entire diff is already in dev."""
     prefix = f"{PREFIX}{task[0]}-"
@@ -397,9 +402,26 @@ def close_superseded(prs, task, changes, original):
         head = pr["head"]["sha"]
         if not SHA.fullmatch(base) or not SHA.fullmatch(head):
             continue
-        status, pending = remaining_changes(changes, original, tree(base))
-        if status != "ready" or not exact_candidate(head, base, pending):
+        base_tree = tree(base)
+        status, pending = remaining_changes(changes, original, base_tree)
+        if status != "ready":
             continue
+        expected = dict(pending)
+        fixture = None
+        if not exact_candidate(head, base, expected):
+            head_delta = delta(base_tree, tree(head))
+            if DEV_CI not in head_delta or DEV_CI in expected:
+                continue
+            fixture = CAPABILITY_TESTS if set(changes) == CAPABILITY_SCOPE else offline_fixture(changes)
+            old_ci = required_ci_bytes(base_tree)
+            if not fixture or old_ci is None:
+                continue
+            registered = ci_repair._register_missing_tests(old_ci[0], [fixture])
+            if registered is None:
+                continue
+            expected[DEV_CI] = ("100644", "blob", upstream_importer.git_blob_sha(registered))
+            if not exact_candidate(head, base, expected):
+                continue
         current = api("GET", f"/pulls/{pr['number']}")
         live = tree(current_base())
         if (
@@ -410,9 +432,53 @@ def close_superseded(prs, task, changes, original):
             and not current["comments"]
             and not api("GET", f"/pulls/{pr['number']}/reviews?per_page=1")
             and all(live.get(path) == blob for path, blob in changes.items())
+            and (DEV_CI not in expected or (
+                (req := required_ci_bytes(live)) is not None and fixture in req[1]
+            ))
         ):
             api("PATCH", f"/pulls/{pr['number']}", {"state": "closed"})
             report(status="redundant_replay_closed", pr=pr["number"], head=head)
+
+
+def close_superseded_generated(prs, base, live):
+    """Close undiscussed stale import/repair bot PRs once their full delta has landed."""
+    live_ci = required_ci_bytes(live)
+    live_sh = set(ci_repair._extract_workflow_shell_checks(live_ci[0]) or ()) if live_ci else set()
+    live_tests = set(live_ci[1]) if live_ci else set()
+    for pr in prs:
+        branch = pr["head"]["ref"]
+        if not publisher_created(pr) or not branch.startswith((ci_repair.REPAIR_PREFIX, upstream_importer.IMPORT_PREFIX)):
+            continue
+        pr_base = branch.rsplit("-", 1)[-1]
+        head = pr["head"]["sha"]
+        if not SHA.fullmatch(pr_base) or not SHA.fullmatch(head) or pr_base == base:
+            continue
+        base_tree = tree(pr_base)
+        head_delta = delta(base_tree, tree(head))
+        if not head_delta:
+            continue
+        non_ci = {p: b for p, b in head_delta.items() if p != DEV_CI}
+        if not all(live.get(p) == b for p, b in non_ci.items()):
+            continue
+        if DEV_CI in head_delta:
+            if live_ci is None:
+                continue
+            added_tests = [p for p in non_ci if ci_repair.TEST_FILE_RE.fullmatch(p)]
+            added_sh = [p for p in non_ci if ci_repair.SAFE_SHELL_CHECK_RE.fullmatch(p)]
+            if not set(added_tests) <= live_tests or not set(added_sh) <= live_sh:
+                continue
+        current = api("GET", f"/pulls/{pr['number']}")
+        if (
+            current["state"] == "open" and same_repo(current)
+            and current["base"]["ref"] == "dev"
+            and current["head"]["sha"] == head
+            and not current["review_comments"]
+            and not current["comments"]
+            and not api("GET", f"/pulls/{pr['number']}/reviews?per_page=1")
+            and current_base() == base
+        ):
+            api("PATCH", f"/pulls/{pr['number']}", {"state": "closed"})
+            report(status="redundant_generated_closed", pr=pr["number"], head=head)
 
 
 def required_ci_bytes(live):
@@ -483,7 +549,10 @@ def _bot_repair_candidates(prs, base, live):
         branch = pr["head"]["ref"]
         if not publisher_created(pr) or not branch.startswith((PREFIX, upstream_importer.IMPORT_PREFIX)):
             continue
-        state = pr.get("mergeable_state")
+        detail = api("GET", f"/pulls/{pr['number']}")
+        if detail.get("state") != "open" or (detail.get("head") or {}).get("sha") != pr["head"]["sha"]:
+            continue
+        state = detail.get("mergeable_state")
         failures = []
         verdict = ci_state(pr, failures)
         if verdict != "failed" and state not in ("behind", "dirty"):
@@ -543,12 +612,41 @@ def repair_annotations(failures):
 
 def bind_generated_updates(updates, live):
     """Require a real tested scope and allow only an exact fixture-list addition."""
-    product = {path: raw for path, raw in updates.items() if path != DEV_CI}
+    notices = {path: raw for path, raw in updates.items() if NOTICE_PATH_RE.fullmatch(path)}
+    for path, raw in notices.items():
+        if raw is None or b"\x00" in raw or len(raw) > 65536:
+            return None
+        try:
+            text = raw.decode("utf-8")
+        except UnicodeDecodeError:
+            return None
+        if not text.startswith("Source: https://github.com/"):
+            return None
+    product = {path: raw for path, raw in updates.items() if path != DEV_CI and path not in notices}
     if not product or any(raw is None for raw in product.values()):
         return None
     required = required_ci_bytes(live)
     if required is None:
         return None
+    if all(ci_repair.SAFE_SHELL_CHECK_RE.fullmatch(path) for path in product):
+        existing_sh = ci_repair._extract_workflow_shell_checks(required[0])
+        if existing_sh is None:
+            return None
+        for path, raw in product.items():
+            try:
+                resolver._validate_merged_bytes(path, raw)
+            except resolver.ConflictResolutionError:
+                return None
+        registered = ci_repair._register_missing_shell_checks(required[0], sorted(product))
+        if any(path not in existing_sh for path in product) and registered is None:
+            return None
+        if DEV_CI in updates and updates[DEV_CI] != registered:
+            return None
+        bound = dict(product)
+        bound.update(notices)
+        if registered is not None:
+            bound[DEV_CI] = registered
+        return bound
     if set(product) <= CAPABILITY_SCOPE:
         fixture = CAPABILITY_TESTS
         before = _fetch_blob_map({path: live.get(path) for path in product}, api_fn=api)
@@ -570,9 +668,11 @@ def bind_generated_updates(updates, live):
         return None
     if DEV_CI in updates and updates[DEV_CI] != registered:
         return None
+    bound = dict(product)
+    bound.update(notices)
     if registered is not None:
-        product[DEV_CI] = registered
-    return product
+        bound[DEV_CI] = registered
+    return bound
 
 
 def update_plans(prs, base, live, *, scan_deltas):
@@ -598,11 +698,13 @@ def update_plans(prs, base, live, *, scan_deltas):
     for item in upstream_importer.discover_imports(set(live), fetch_live_bytes=fetch_live_bytes, scan_deltas=scan_deltas):
         repository, commit, source = item["repository"], item["commit"], item["source_id"]
         license_record = item["license"]
-        updates = bind_generated_updates(item["updates"], live)
-        if updates is None:
-            report(status="upstream_fixture_scope_unverified", repository=repository, source=commit)
-            continue
-        notice = upstream_importer.license_notice(repository, commit, license_record, item["updates"])
+        notice = upstream_importer.license_notice(
+            repository,
+            commit,
+            license_record,
+            item["updates"],
+            require_file_spdx=not item.get("curated", False),
+        )
         if notice is None:
             report(status="upstream_file_license_unverified", repository=repository, source=commit)
             continue
@@ -610,7 +712,10 @@ def update_plans(prs, base, live, *, scan_deltas):
         if notice_path in live and fetch_live_bytes(notice_path) != notice_bytes:
             report(status="upstream_license_notice_conflict", repository=repository, source=commit)
             continue
-        updates[notice_path] = notice_bytes
+        updates = bind_generated_updates({**item["updates"], notice_path: notice_bytes}, live)
+        if updates is None:
+            report(status="upstream_fixture_scope_unverified", repository=repository, source=commit)
+            continue
         yield {
             "task_id": item["id"], "source_sha": commit, "updates_bytes": updates,
             "prefix": upstream_importer.IMPORT_PREFIX,
@@ -688,6 +793,9 @@ def tick(role):
                 ),
             ):
                 return
+
+    if role == "integrator":
+        close_superseded_generated(prs, base, live)
 
     open_branches = {pr["head"]["ref"]: pr for pr in prs}
     generated = any(branch.startswith((ci_repair.REPAIR_PREFIX, upstream_importer.IMPORT_PREFIX))
