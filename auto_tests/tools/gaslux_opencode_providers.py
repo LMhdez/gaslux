@@ -126,7 +126,7 @@ def router_context(row):
 def routes(mode, *, environ=None, read_catalog=catalog):
     env = os.environ if environ is None else environ
     if mode == "local":
-        return [Route("ollama", LOCAL_MODEL, "127.0.0.1", "/v1/chat/completions", "", timeout=110)]
+        return [Route("ollama", LOCAL_MODEL, "127.0.0.1", "/v1/chat/completions", "", timeout=220)]
     zen = read_catalog(ZEN_CATALOG)
     primary = [
         Route(

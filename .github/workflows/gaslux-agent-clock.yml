@@ -495,7 +495,7 @@ jobs:
           output=evidence/gen-candidate.json
           if [[ "$PROBE" == true ]]; then
             command=probe
-            output="$RUNNER_TEMP/gaslux-probe-cloud.json"
+            output=evidence/probe-cloud-candidate.json
           fi
           python3 -I auto_tests/tools/gaslux_dev_autonomy.py "$command" \
             --opencode "$RUNNER_TEMP/gaslux-dev-opencode/opencode" --dev-checkout generator-source \
@@ -546,7 +546,7 @@ jobs:
           output=evidence/gen-candidate.json
           if [[ "$PROBE" == true ]]; then
             command=probe
-            output="$RUNNER_TEMP/gaslux-probe-local.json"
+            output=evidence/probe-local-candidate.json
           fi
           python3 -I auto_tests/tools/gaslux_dev_autonomy.py "$command" \
             --opencode "$RUNNER_TEMP/gaslux-dev-opencode/opencode" --dev-checkout generator-source \
@@ -558,6 +558,8 @@ jobs:
           path: |
             evidence/gen-cloud.json
             evidence/gen-local.json
+            evidence/probe-cloud-candidate.json
+            evidence/probe-local-candidate.json
           retention-days: 14
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: hashFiles('evidence/gen-candidate.json') != ''

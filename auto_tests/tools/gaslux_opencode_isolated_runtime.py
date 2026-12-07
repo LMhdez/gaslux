@@ -179,7 +179,7 @@ def namespace_launch(data, prompt):
         return result.returncode
 
 
-def isolated_config(work, context, *, required=None, client_model=None):
+def isolated_config(work, context, *, required=None, client_model=None, max_output=4096):
     import gaslux_opencode_trial as trial
     import gaslux_opencode_iterative as iterative
     config = trial.prepare(work, context=context)
@@ -210,7 +210,7 @@ def isolated_config(work, context, *, required=None, client_model=None):
         config["model"] = "ollama/" + client_model
         config["provider"]["ollama"]["models"] = {
             client_model: {"name": client_model, "tool_call": True,
-                           "limit": {"context": context, "output": 4096}},
+                           "limit": {"context": context, "output": max_output}},
         }
         config["agent"]["gaslux-lab"].update({
             "steps": 16,
@@ -267,14 +267,16 @@ def run(binary, root, role, context, prompt, report, *, product=None, timeout=TI
             raise ValueError("DEVELOPMENT_ROUTE_REQUIRED")
         required = tuple(iterative.PREFIX + name for name in dev_workspace.SCHEMAS)
         task_limit = dev_workspace.MAX_TASK
-        model_options = {"route": route, "client_model": CLIENT_MODEL, "max_output": 4096,
+        max_output = proxy.MAX_OUTPUT if route.provider == "ollama" else 4096
+        model_options = {"route": route, "client_model": CLIENT_MODEL, "max_output": max_output,
                          "tools": frozenset(("skill", *required))}
     task_data = json.dumps(development if development is not None else iterative.task_for(role, product),
                            sort_keys=True, ensure_ascii=False).encode()
     if len(task_data) > task_limit:
         raise ValueError("TASK_CONTEXT_LIMIT")
     broker.write_new(task, task_data)
-    config = isolated_config(scratch, context, required=required, client_model=model_options.get("client_model"))
+    config = isolated_config(scratch, context, required=required, client_model=model_options.get("client_model"),
+                             max_output=model_options.get("max_output", proxy.MAX_OUTPUT))
     (scratch / "home").mkdir(mode=0o700)
     broker_endpoint, model_endpoint = root / "broker.sock", root / "model.sock"
     stop = threading.Event()

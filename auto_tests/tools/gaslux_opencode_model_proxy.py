@@ -339,6 +339,9 @@ class Handler(BaseHTTPRequestHandler):
         except (ValueError, TypeError, UnicodeError, RecursionError, OSError) as error:
             self.deny(category=fixed_category(error, REQUEST_FAILURES, "REQUEST_PARSE"))
             return
+        if self.server.retry_after:
+            self.deny(422, "UPSTREAM_COOLDOWN")
+            return
         # Fixed destination, fixed path, no incoming headers/URLs/credentials.
         route = self.server.route
         timeout = min(route.timeout if route else TIMEOUT, max(1, self.server.deadline - time.monotonic()))

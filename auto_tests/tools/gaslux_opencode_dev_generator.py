@@ -100,6 +100,12 @@ def candidate_tests(updates, task, source, root):
     missing = sorted(set(task["editable"]) - updates.keys())
     if missing:
         return bounded_result("RED", "INCOMPLETE_TASK", files=missing, cases=0)
+    existing_test = source / test
+    if existing_test.is_file():
+        existing = broker.read_bounded(existing_test, workspace.MAX_FILE)
+        required_prefix = existing if existing.endswith(b"\n") else existing + b"\n"
+        if not updates[test].encode("utf-8").startswith(required_prefix):
+            return bounded_result("RED", "APPEND_TO_EXISTING_TEST", file=test, cases=0)
     for path, text in updates.items():
         try:
             resolver._validate_merged_bytes(path, text.encode("utf-8"))

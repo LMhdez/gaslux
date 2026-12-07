@@ -141,10 +141,13 @@ class DevWorkspace(broker.Workspace):
             args["expected_sha256"] != current
             or type(before) is not str
             or type(after) is not str
-            or (source and (not before or source.count(before) != 1))
             or (not source and before)
         ):
             raise ValueError("STALE_OR_AMBIGUOUS_EDIT")
+        if source:
+            start = source.find(before)
+            if not before or start < 0 or source.find(before, start + 1) >= 0:
+                raise ValueError("STALE_OR_AMBIGUOUS_EDIT")
         updated = source.replace(before, after, 1) if source else after
         if updated == source or not 0 < len(updated.encode("utf-8")) <= MAX_FILE or "\0" in updated:
             raise ValueError("EDIT_BYTES")

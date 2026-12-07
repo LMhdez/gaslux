@@ -107,6 +107,16 @@ class DevWorkspace(unittest.TestCase):
         self.assertEqual(verdict["diagnosis"], "INCOMPLETE_TASK")
         self.assertEqual(verdict["files"], ["adapter.py", "consumer.py"])
 
+    def test_existing_behavioral_tests_are_append_only(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            test = "test_fixture.py"
+            (root / test).write_text("# existing checks\n", encoding="utf-8")
+            verdict = generator.candidate_tests(
+                {test: "# replacement"}, {"test": test, "editable": [test]}, root, root
+            )
+        self.assertEqual(verdict["diagnosis"], "APPEND_TO_EXISTING_TEST")
+
     def test_multi_file_edits_require_admitted_paths_and_matching_preimages(self):
         proof = dict.fromkeys(generator.iterative.PROOF_KEYS, True) | {"landlock_abi": 4}
         with tempfile.TemporaryDirectory() as temp:
