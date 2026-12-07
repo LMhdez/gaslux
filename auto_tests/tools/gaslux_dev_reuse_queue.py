@@ -1,7 +1,9 @@
-"""Discover immutable, same-repository read-only replays from existing PRs."""
+"""Discover immutable, same-repository non-writer replays from existing PRs."""
 
 import ast
+import re
 
+import gaslux_conflict_resolver as resolver
 from gaslux_agent_integrate import REPO, SHA
 from gaslux_history_ast import blob_bytes
 
@@ -9,9 +11,28 @@ from gaslux_history_ast import blob_bytes
 CAPABILITIES = "assets/live/gaslux_distribution_capabilities.py"
 CAPABILITY_TESTS = "auto_tests/tests/test_distribution_capabilities.py"
 CAPABILITY_SCOPE = {CAPABILITIES, CAPABILITY_TESTS}
+TOOL_PATH = re.compile(r"auto_tests/tools/([a-z][a-z0-9_]{0,60})\.py\Z")
 OWNER_ID = 156089838
 REGULAR_BLOB = ("100644", "blob")
+EXECUTABLE_BLOB = ("100755", "blob")
+VALID_BLOBS = {REGULAR_BLOB, EXECUTABLE_BLOB}
 MAX_SOURCE_PRS = 30
+MAX_GENERAL_FILES = 8
+GENERAL_ALLOW_RE = (
+    re.compile(r"assets/live/(?:gaslux|libertix)[A-Za-z0-9_.-]{1,80}\.(?:py|sh)\Z"),
+    re.compile(r"auto_tests/(?:tests/)?test_[A-Za-z0-9_]{1,80}\.py\Z"),
+    re.compile(r"auto_tests/tools/[A-Za-z0-9_.-]{1,80}\.(?:py|sh)\Z"),
+    re.compile(r"\.github/workflows/(?:gaslux-lab-media-probe|gaslux-dev-autonomy-ci)\.yml\Z"),
+)
+HOLD_MARKERS = (
+    "SAFETY_DENIED",
+    "BLOCKED_SAFETY",
+    "DO_NOT_MERGE",
+    "DO_NOT_CLOSE",
+    "DO NOT CLOSE",
+    "SAFETY HOLD",
+    "SECURITY HOLD",
+)
 
 
 def diagnostics_only(before, after):
@@ -64,44 +85,143 @@ def diagnostics_only(before, after):
     return bool(functions) and "assess_mint_lifecycle" in functions and "match_mint_223_iso_descriptor" in functions
 
 
+def _general_safe_path(path):
+    return resolver.is_allowed_path(path) and any(rx.fullmatch(path) for rx in GENERAL_ALLOW_RE)
+
+
+def offline_fixture(paths):
+    """Recognize a new standalone diagnostic and its same-name test."""
+    if len(paths) != 2:
+        return None
+    for path in paths:
+        match = TOOL_PATH.fullmatch(path)
+        if match:
+            name = match[1]
+            if name.startswith("gaslux_"):
+                return None
+            for test in (f"auto_tests/test_{name}.py", f"auto_tests/tests/test_{name}.py"):
+                if test in paths:
+                    return test
+    return None
+
+
+def offline_python(path, raw, tool):
+    """Check diagnostic/test dependencies and the operations exposed to CI."""
+    module = ast.parse(raw)
+    calls = {"all", "any", "bool", "dict", "enumerate", "int", "isinstance", "len", "list",
+             "max", "min", "range", "set", "sorted", "str", "sum", "tuple", "type", "zip",
+             "ValueError"}
+    methods = {"add", "append", "compile", "deepcopy", "dumps", "fullmatch", "get", "is_file",
+               "is_symlink", "items", "loads", "read_text", "sort", "strip"}
+    imports = {"json", "re"}
+    members = {"__future__": {"annotations"}, "pathlib": {"Path"}}
+    if path != tool:
+        stem = tool.rsplit("/", 1)[-1].removesuffix(".py")
+        imports |= {"copy", "unittest"}
+        members[f"auto_tests.tools.{stem}"] = None
+        methods |= {"TestCase", "assertEqual", "assertFalse", "assertRaises", "assertTrue", "main"}
+    nodes = list(ast.walk(module))
+    for node in nodes:
+        if isinstance(node, ast.Import) and any(name.name not in imports or name.asname for name in node.names):
+            return False
+        if isinstance(node, ast.ImportFrom):
+            if node.level or node.module not in members:
+                return False
+            allowed = members[node.module]
+            for name in node.names:
+                if (name.asname or not name.name.isidentifier() or name.name.startswith("_")
+                        or (allowed is not None and name.name not in allowed)):
+                    return False
+                calls.add(name.name)
+        if isinstance(node, (ast.FunctionDef, ast.ClassDef)):
+            calls.add(node.name)
+        if isinstance(node, (ast.Global, ast.Nonlocal, ast.AsyncFunctionDef, ast.Lambda)):
+            return False
+        if isinstance(node, ast.Attribute) and node.attr not in methods:
+            return False
+        if isinstance(node, ast.Name) and (node.id in {"open", "eval", "exec", "compile", "getattr", "setattr",
+                                                      "help", "breakpoint", "input",
+                                                      "globals", "locals", "vars", "__builtins__", "__import__"}
+                                            or (node.id.startswith("__") and node.id != "__name__")):
+            return False
+    return all(
+        not isinstance(node, ast.Call) or isinstance(node.func, ast.Attribute)
+        or (isinstance(node.func, ast.Name) and node.func.id in calls)
+        for node in nodes
+    )
+
+
+def _unobstructed_pr(pr, api):
+    if pr.get("comments", 0) or pr.get("review_comments", 0):
+        comments = api("GET", f"/issues/{pr['number']}/comments?per_page=100")
+        if any(marker in str(item.get("body", "")).upper() for item in comments for marker in HOLD_MARKERS):
+            return False
+    reviews = api("GET", f"/pulls/{pr['number']}/reviews?per_page=20")
+    if any(row.get("state") == "CHANGES_REQUESTED" for row in reviews):
+        return False
+    return True
+
+
 def discover(base, live, prs, api, read_tree):
-    """Return compatible diagnostic work, independent of PR text and branch names."""
+    """Return compatible non-writer work, independent of PR text and branch names."""
     sources = [pr for pr in prs if (pr.get("user") or {}).get("id") == OWNER_ID
-               and (pr.get("head", {}).get("repo") or {}).get("full_name") == REPO]
+               and (pr.get("head", {}).get("repo") or {}).get("full_name") == REPO
+               and not str(pr.get("head", {}).get("ref", "")).startswith("bot/gaslux-")]
     for pr in sorted(sources, key=lambda row: row["number"], reverse=True)[:MAX_SOURCE_PRS]:
         head = pr["head"]["sha"]
         number = pr["number"]
         if not SHA.fullmatch(head) or type(number) is not int or number <= 0 or head == base:
             continue
-        files = api("GET", f"/pulls/{number}/files?per_page=3")
-        if len(files) != 2 or {row["filename"] for row in files} != CAPABILITY_SCOPE:
+        files = api("GET", f"/pulls/{number}/files?per_page={MAX_GENERAL_FILES + 2}")
+        if not 1 <= len(files) <= MAX_GENERAL_FILES:
+            continue
+        paths = {row["filename"] for row in files}
+        is_capability_scope = paths == CAPABILITY_SCOPE
+        fixture = offline_fixture(paths)
+        if not is_capability_scope and not all(_general_safe_path(p) for p in paths):
             continue
         comparison = api("GET", f"/compare/{base}...{head}")
         ancestor = comparison["merge_base_commit"]["sha"]
         if (not SHA.fullmatch(ancestor) or comparison["ahead_by"] < 1
-                or {row["filename"] for row in comparison["files"]} != CAPABILITY_SCOPE):
+                or {row["filename"] for row in comparison["files"]} != paths):
             continue
         origin, source = read_tree(ancestor), read_tree(head)
         license_blob = live.get("LICENSE")
         if not license_blob or license_blob != origin.get("LICENSE") or license_blob != source.get("LICENSE"):
             continue
-        original = {path: origin.get(path) for path in CAPABILITY_SCOPE}
-        changes = {path: source.get(path) for path in CAPABILITY_SCOPE}
-        if any(blob is None or blob[:2] != REGULAR_BLOB or not SHA.fullmatch(blob[2])
-               for blob in (*original.values(), *changes.values())):
-            continue
-        if any(live.get(path) not in (original[path], changes[path]) for path in CAPABILITY_SCOPE):
-            continue
+        original = {path: origin.get(path) for path in paths}
+        changes = {path: source.get(path) for path in paths}
+        if is_capability_scope:
+            if any(blob is None or blob[:2] != REGULAR_BLOB or not SHA.fullmatch(blob[2])
+                   for blob in (*original.values(), *changes.values())):
+                continue
+        else:
+            if any(blob is None or blob[:2] not in VALID_BLOBS or not SHA.fullmatch(blob[2])
+                   for blob in changes.values()):
+                continue
+            if any(blob is not None and (blob[:2] not in VALID_BLOBS or not SHA.fullmatch(blob[2]))
+                   for blob in original.values()):
+                continue
+            if not _unobstructed_pr(pr, api):
+                continue
 
         def contents(blob):
             sha = blob[2]
             return blob_bytes(sha, api("GET", f"/git/blobs/{sha}"))
 
         try:
-            tests_before, tests_after = contents(original[CAPABILITY_TESTS]), contents(changes[CAPABILITY_TESTS])
-            if (not tests_after.startswith(tests_before.rstrip(b"\n") + b"\n")
-                    or not diagnostics_only(contents(original[CAPABILITIES]), contents(changes[CAPABILITIES]))):
-                continue
-        except (ValueError, SyntaxError):
+            if is_capability_scope:
+                tests_before, tests_after = contents(original[CAPABILITY_TESTS]), contents(changes[CAPABILITY_TESTS])
+                if (not tests_after.startswith(tests_before.rstrip(b"\n") + b"\n")
+                        or not diagnostics_only(contents(original[CAPABILITIES]), contents(changes[CAPABILITIES]))):
+                    continue
+            else:
+                if fixture and not any(original.values()):
+                    tool = next(path for path in paths if path != fixture)
+                    if not all(offline_python(path, contents(changes[path]), tool) for path in paths):
+                        continue
+                for path in sorted(paths):
+                    resolver._validate_merged_bytes(path, contents(changes[path]))
+        except (ValueError, SyntaxError, resolver.ConflictResolutionError):
             continue
         yield (f"pr-{number}-{head}", number, head), original, changes

@@ -1,9 +1,10 @@
 import base64
 import hashlib
+import os
 from pathlib import Path
 import sys
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 import gaslux_public_reuse_sources as reuse  # noqa: E402
@@ -15,7 +16,7 @@ class PublicReuseTests(unittest.TestCase):
         self.head = "b" * 40
         self.repo = "owner/project"
         self.source = {"repository": self.repo, "sha": self.baseline, "roles": ["q4os"]}
-        data = b"License test bytes"
+        data = b"Permission is hereby granted, free of charge, without restriction."
         self.license_blob = hashlib.sha1(f"blob {len(data)}\0".encode() + data).hexdigest()
         self.routes = {
             "": {"full_name": self.repo, "private": False, "default_branch": "main"},
@@ -35,6 +36,7 @@ class PublicReuseTests(unittest.TestCase):
                                               "type": "blob", "mode": "100644"}],
             },
         }
+        self.routes[f"/git/blobs/{self.license_blob}"] = self.routes[f"/license?ref={self.head}"].copy()
 
     def read(self, repo, route):
         self.assertEqual(repo, self.repo)
@@ -56,6 +58,29 @@ class PublicReuseTests(unittest.TestCase):
         api = Mock(side_effect=self.read)
         self.assertEqual(reuse.scan_source(self.source, api)["state"], "baseline_diverged")
         self.assertEqual(api.call_count, 3)
+
+    def test_noassertion_dual_license_verified_via_tree_blob(self):
+        self.routes[f"/license?ref={self.head}"] = {
+            "path": "LICENSE-MIT", "sha": self.license_blob, "license": {"spdx_id": "NOASSERTION"},
+        }
+        self.routes[f"/git/trees/{self.head}"] = {
+            "truncated": False, "tree": [{"path": "LICENSE-MIT", "sha": self.license_blob,
+                                          "type": "blob", "mode": "100644"}],
+        }
+        result = reuse.scan_source(self.source, self.read)
+        self.assertEqual(result["state"], "delta_discovered")
+        self.assertEqual(result["license"]["spdx"], "MIT")
+
+    def test_public_requests_do_not_use_repository_tokens(self):
+        with (
+            patch.dict(os.environ, {"GH_TOKEN": "synthetic-publisher-secret", "GITHUB_TOKEN": "synthetic-actions-secret"}),
+            patch.object(reuse, "build_opener") as build,
+        ):
+            opener = build.return_value
+            opener.open.return_value.__enter__.return_value.read.return_value = b"{}"
+            self.assertEqual(reuse.public_get(self.repo, ""), {})
+            headers = dict(opener.open.call_args.args[0].header_items())
+            self.assertNotIn("Authorization", headers)
 
 
 if __name__ == "__main__":

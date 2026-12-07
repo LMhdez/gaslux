@@ -13,7 +13,7 @@ on:
       - Multidistro legacy backend contract tests
       - Zorin 18.1 official ISO legacy prewrite proof (read-only)
     types: [completed]
-    branches: ['bot/gaslux-reuse-**']
+    branches: ['bot/gaslux-reuse-**', 'bot/gaslux-repair-**', 'bot/gaslux-import-**']
   workflow_dispatch:
     inputs:
       role:
@@ -28,8 +28,17 @@ on:
       - auto_tests/tools/gaslux_dev_autonomy.py
       - auto_tests/tools/gaslux_dev_reuse_queue.py
       - auto_tests/tools/gaslux_public_reuse_sources.py
+      - auto_tests/tools/gaslux_conflict_resolver.py
+      - auto_tests/tools/gaslux_ci_repair.py
+      - auto_tests/tools/gaslux_upstream_importer.py
+      - auto_tests/tools/gaslux_agent_reconcile.py
+      - auto_tests/tools/gaslux_historical_replay.py
       - auto_tests/tests/test_gaslux_public_reuse_sources.py
       - auto_tests/tests/test_gaslux_dev_autonomy.py
+      - auto_tests/tests/test_gaslux_conflict_resolver.py
+      - auto_tests/tests/test_gaslux_ci_repair.py
+      - auto_tests/tests/test_gaslux_upstream_importer.py
+      - auto_tests/tests/test_gaslux_agent_reconcile.py
       - auto_tests/tools/gaslux_agent_trusted_publish.py
       - auto_tests/tests/test_gaslux_agent_trusted_publish.py
       - docs/GASLUX_ACTIONS_AGENT_CLOCK.md
@@ -46,8 +55,17 @@ on:
       - auto_tests/tools/gaslux_dev_autonomy.py
       - auto_tests/tools/gaslux_dev_reuse_queue.py
       - auto_tests/tools/gaslux_public_reuse_sources.py
+      - auto_tests/tools/gaslux_conflict_resolver.py
+      - auto_tests/tools/gaslux_ci_repair.py
+      - auto_tests/tools/gaslux_upstream_importer.py
+      - auto_tests/tools/gaslux_agent_reconcile.py
+      - auto_tests/tools/gaslux_historical_replay.py
       - auto_tests/tests/test_gaslux_public_reuse_sources.py
       - auto_tests/tests/test_gaslux_dev_autonomy.py
+      - auto_tests/tests/test_gaslux_conflict_resolver.py
+      - auto_tests/tests/test_gaslux_ci_repair.py
+      - auto_tests/tests/test_gaslux_upstream_importer.py
+      - auto_tests/tests/test_gaslux_agent_reconcile.py
       - auto_tests/tools/gaslux_agent_trusted_publish.py
       - auto_tests/tests/test_gaslux_agent_trusted_publish.py
       - docs/GASLUX_ACTIONS_AGENT_CLOCK.md
@@ -85,6 +103,10 @@ jobs:
           python3 -B -m unittest discover -s ops/autonomy/raspberrypi -p test_raspberrypi_scheduler.py -v
           python3 -B -m unittest discover -s auto_tests/tests -p test_gaslux_dev_autonomy.py -v
           python3 -B -m unittest discover -s auto_tests/tests -p test_gaslux_public_reuse_sources.py -v
+          python3 -B -m unittest discover -s auto_tests/tests -p test_gaslux_conflict_resolver.py -v
+          python3 -B -m unittest discover -s auto_tests/tests -p test_gaslux_ci_repair.py -v
+          python3 -B -m unittest discover -s auto_tests/tests -p test_gaslux_upstream_importer.py -v
+          python3 -B -m unittest discover -s auto_tests/tests -p test_gaslux_agent_reconcile.py -v
           sh -n ops/autonomy/raspberrypi/install-user.sh
           systemd-analyze calendar '*-*-* *:*:00 UTC'
           systemd-analyze verify ops/autonomy/raspberrypi/gaslux-fallback.service ops/autonomy/raspberrypi/gaslux-fallback.timer
@@ -365,7 +387,9 @@ jobs:
       (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.role == 'auto') ||
        (github.event_name == 'workflow_run' && github.event.workflow_run.event == 'pull_request' &&
         github.event.workflow_run.head_repository.full_name == 'LMhdez/gaslux' &&
-        startsWith(github.event.workflow_run.head_branch, 'bot/gaslux-reuse-')))
+        (startsWith(github.event.workflow_run.head_branch, 'bot/gaslux-reuse-') ||
+         startsWith(github.event.workflow_run.head_branch, 'bot/gaslux-repair-') ||
+         startsWith(github.event.workflow_run.head_branch, 'bot/gaslux-import-'))))
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -388,6 +412,7 @@ jobs:
     timeout-minutes: 5
     permissions:
       actions: read
+      checks: read
       contents: write
       pull-requests: write
     steps:
@@ -408,6 +433,9 @@ jobs:
     timeout-minutes: 5
     permissions:
       contents: read
+      actions: read
+      checks: read
+      pull-requests: read
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -425,6 +453,7 @@ jobs:
       - name: Apply the next reviewed product patch and open a dev PR
         env:
           GH_TOKEN: ${{ steps.publisher.outputs.token }}
+          GASLUX_DEV_READ_TOKEN: ${{ github.token }}
           GASLUX_DEV_AUTONOMY_ENABLED: ${{ vars.GASLUX_DEV_AUTONOMY_ENABLED }}
           GASLUX_PRODUCTION_MERGE_ENABLED: ${{ vars.GASLUX_PRODUCTION_MERGE_ENABLED }}
         run: python3 -I auto_tests/tools/gaslux_dev_autonomy.py factory
