@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+from gaslux_bazzite_bootc_adapter import validate_bazzite_bootc_plan
 from gaslux_lab_media_probe import ProbeRefusal, diagnostic, read_os_release_evidence
 
 ATOMIC_BOOTLOADERS = {"uefi/gpt": "grub"}
@@ -30,8 +31,10 @@ def probe_bazzite(
     a signed image identity. The separate Atomic installer must prove its
     edition, bootc/OSTree deployment and boot chain before any release.
     """
-    if firmware != "uefi" or partition_style != "gpt":
-        raise ProbeRefusal("Bazzite requires UEFI/GPT; BIOS/MBR is unsupported")
+    try:
+        validate_bazzite_bootc_plan(firmware, partition_style, f"sha256:{iso_sha256}")
+    except ValueError as exc:
+        raise ProbeRefusal(str(exc)) from exc
     if type(secure_boot_enabled) is not bool:
         raise ProbeRefusal("Secure Boot state must be measured")
     if secure_boot_enabled:

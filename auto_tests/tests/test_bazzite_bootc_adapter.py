@@ -14,6 +14,29 @@ class BazziteBootcAdapterTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             validate_bazzite_bootc_plan('uefi', 'gpt', 'latest')
 
+    def test_bazzite_preflight_uses_bootc_adapter(self):
+        from pathlib import Path
+        import sys
+        sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'assets' / 'live'))
+        from gaslux_bazzite_preflight import probe_bazzite
+        from gaslux_lab_media_probe import ProbeRefusal
+
+        with self.assertRaises(ProbeRefusal):
+            probe_bazzite(
+                iso_path='/tmp/missing.iso',
+                iso_size=1024,
+                iso_sha256='a' * 64,
+                os_release_path='/tmp/missing-os-release',
+                firmware='bios',
+                partition_style='mbr',
+                secure_boot_enabled=False,
+                bootloader='grub',
+                ram_mib=8192,
+                target_disk_gib=60,
+                target_root_fs='btrfs',
+                installer_kind='fedora-atomic-native',
+            )
+
 
 if __name__ == '__main__':
     unittest.main()

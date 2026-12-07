@@ -74,4 +74,17 @@ function Assert-GasluxDistributionCapabilities {
     return $Capabilities.status -ceq 'released'
 }
 
-Export-ModuleMember -Function Assert-GasluxDistributionCapabilities
+Import-Module (Join-Path $PSScriptRoot 'Gaslux.HopCatalogAdapter.psm1') -Force
+
+function Assert-GasluxCatalogEntry {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)][hashtable]$Entry
+    )
+    if (-not (Test-GasluxHopCatalogEntry -Entry $Entry)) {
+        throw 'Catalog entry failed Hop adapter validation.'
+    }
+    return $true
+}
+
+Export-ModuleMember -Function Assert-GasluxDistributionCapabilities, Assert-GasluxCatalogEntry
