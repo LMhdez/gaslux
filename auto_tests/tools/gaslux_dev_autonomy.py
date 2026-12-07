@@ -8,14 +8,16 @@ import os
 from pathlib import Path
 import re
 import sys
-from urllib.parse import urlencode
+from urllib.error import HTTPError
+from urllib.parse import urlencode, urlparse
+from urllib.request import ProxyHandler, Request, build_opener
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from gaslux_agent_integrate import REPO, SHA, api as github_api  # noqa: E402
 from gaslux_agent_history import ROLES, task_context  # noqa: E402
 import gaslux_ci_repair as ci_repair  # noqa: E402
 import gaslux_conflict_resolver as resolver  # noqa: E402
-from gaslux_history_ast import blob_bytes  # noqa: E402
+from gaslux_history_ast import NoRedirect, blob_bytes  # noqa: E402
 from gaslux_dev_reuse_queue import (  # noqa: E402
     CAPABILITIES, CAPABILITY_SCOPE, CAPABILITY_TESTS, OWNER_ID, diagnostics_only, discover,
     offline_fixture, offline_python,
@@ -318,6 +320,71 @@ def exact_candidate(head, base, changes):
     )
 
 
+MAX_JOB_LOG_BYTES = 2_000_000
+ALLOWED_LOG_HOSTS = (".actions.githubusercontent.com", ".blob.core.windows.net", "github.com")
+TEST_DELTA_RE = re.compile(r"auto_tests/(?:tests/)?test_[a-z0-9_]+\.py\Z")
+SHELL_DELTA_RE = re.compile(r"assets/live/[A-Za-z0-9_.-]+\.sh\Z")
+
+
+def fetch_job_log(job_id):
+    if type(job_id) is not int or job_id <= 0:
+        raise ValueError("Invalid job ID")
+    token = os.getenv("GASLUX_DEV_READ_TOKEN") or os.environ.get("GH_TOKEN")
+    if not token:
+        raise RuntimeError("GitHub token absent")
+    opener = build_opener(ProxyHandler({}), NoRedirect())
+    req = Request(
+        f"https://api.github.com/repos/{REPO}/actions/jobs/{job_id}/logs",
+        headers={
+            "Authorization": f"Bearer {token}",
+            "Accept": "application/vnd.github+json",
+            "X-GitHub-Api-Version": "2022-11-28",
+        },
+    )
+    try:
+        with opener.open(req, timeout=20) as resp:
+            return resp.read(MAX_JOB_LOG_BYTES + 1)[:MAX_JOB_LOG_BYTES].decode("utf-8", errors="replace")
+    except HTTPError as exc:
+        if exc.code not in (301, 302, 303, 307, 308):
+            raise
+        location = exc.headers.get("Location") or ""
+        parsed = urlparse(location)
+        host = (parsed.hostname or "").lower()
+        if parsed.scheme != "https" or not any(host == h or host.endswith(h) for h in ALLOWED_LOG_HOSTS):
+            raise ValueError("Untrusted job log redirect") from exc
+        with opener.open(Request(location), timeout=20) as resp:
+            return resp.read(MAX_JOB_LOG_BYTES + 1)[:MAX_JOB_LOG_BYTES].decode("utf-8", errors="replace")
+
+
+def verify_offline_execution(pr, job_id):
+    base_sha = (pr.get("base") or {}).get("sha", "")
+    head_sha = (pr.get("head") or {}).get("sha", "")
+    if not SHA.fullmatch(base_sha) or not SHA.fullmatch(head_sha):
+        return False
+    changed = delta(tree(base_sha), tree(head_sha))
+    expected_tests = [p for p, entry in sorted(changed.items()) if entry is not None and TEST_DELTA_RE.fullmatch(p)]
+    expected_shells = [p for p, entry in sorted(changed.items()) if entry is not None and SHELL_DELTA_RE.fullmatch(p)]
+    if not expected_tests and not expected_shells:
+        return True
+    try:
+        log_text = fetch_job_log(job_id)
+    except (OSError, ValueError, RuntimeError):
+        return False
+    for test_path in expected_tests:
+        if f"GASLUX_TEST_PASSED:{test_path}" not in log_text:
+            return False
+        passed_re = re.compile(rf"(?:^|\s){re.escape(test_path)}::\S+\s+PASSED(?:\s|$)", re.MULTILINE)
+        failed_re = re.compile(
+            rf"(?:^|\s){re.escape(test_path)}::\S+\s+(?:FAILED|ERROR|SKIPPED)(?:\s|$)", re.MULTILINE
+        )
+        if not passed_re.search(log_text) or failed_re.search(log_text):
+            return False
+    for sh_path in expected_shells:
+        if f"GASLUX_SHELL_SYNTAX_OK:{sh_path}" not in log_text:
+            return False
+    return True
+
+
 def ci_state(pr, failures=None):
     head = pr["head"]["sha"]
     branch = pr["head"]["ref"]
@@ -351,13 +418,19 @@ def ci_state(pr, failures=None):
         if jobs["total_count"] > len(jobs["jobs"]):
             raise RuntimeError("Incomplete CI jobs")
         for name in sorted(required):
-            verdicts = [job["conclusion"] for job in jobs["jobs"] if job["name"] == name]
+            matching_jobs = [job for job in jobs["jobs"] if job["name"] == name]
+            verdicts = [job["conclusion"] for job in matching_jobs]
             if verdicts != ["success"]:
                 if failures is not None:
                     failures.append((run["id"], run["run_attempt"]))
                 report(status="ci_required_job_unsuccessful", pr=pr["number"], head=head,
                        workflow=workflow, run=run["id"], attempt=run["run_attempt"], job=name, conclusions=verdicts)
                 return "failed"
+            if workflow == "gaslux-dev-autonomy-ci.yml" and name == "gaslux-dev-offline":
+                if not verify_offline_execution(pr, matching_jobs[0].get("id")):
+                    report(status="ci_test_execution_unverified", pr=pr["number"], head=head,
+                           workflow=workflow, run=run["id"], job=matching_jobs[0].get("id"))
+                    return "failed"
     return "passed"
 
 

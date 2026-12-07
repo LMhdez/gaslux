@@ -541,6 +541,43 @@ class DevAutonomyTests(unittest.TestCase):
             autonomy.close_superseded_generated([import_pr], self.base, live_tree)
         self.assertEqual(closed, [{"state": "closed"}])
 
+    def test_integrator_rejects_unexecuted_or_failed_tests_and_accepts_verified_log(self):
+        test_path = "auto_tests/test_disk_identity_crosscheck.py"
+        sh_path = "assets/live/configure-target-arch.sh"
+        base_tree = {}
+        head_tree = {
+            test_path: ("100644", "blob", "1" * 40),
+            sh_path: ("100644", "blob", "2" * 40),
+        }
+        with patch.object(autonomy, "tree", side_effect=lambda sha_arg: {self.base: base_tree, self.head: head_tree}[sha_arg]):
+            # Unexecuted test (even if job concluded success) must be rejected
+            with patch.object(autonomy, "fetch_job_log", return_value="all existing tests passed\n"):
+                self.assertFalse(autonomy.verify_offline_execution(self.pr, 12345))
+            # Missing shell syntax check must be rejected
+            log_no_sh = (
+                f"{test_path}::CrosscheckTests::test_ok PASSED\n"
+                f"GASLUX_TEST_PASSED:{test_path}\n"
+            )
+            with patch.object(autonomy, "fetch_job_log", return_value=log_no_sh):
+                self.assertFalse(autonomy.verify_offline_execution(self.pr, 12345))
+            # Failed test line must be rejected even if marker present
+            log_failed = (
+                f"GASLUX_SHELL_SYNTAX_OK:{sh_path}\n"
+                f"{test_path}::CrosscheckTests::test_ok PASSED\n"
+                f"{test_path}::CrosscheckTests::test_bad FAILED\n"
+                f"GASLUX_TEST_PASSED:{test_path}\n"
+            )
+            with patch.object(autonomy, "fetch_job_log", return_value=log_failed):
+                self.assertFalse(autonomy.verify_offline_execution(self.pr, 12345))
+            # Verified execution of both test and shell syntax passes
+            log_ok = (
+                f"GASLUX_SHELL_SYNTAX_OK:{sh_path}\n"
+                f"{test_path}::CrosscheckTests::test_ok PASSED\n"
+                f"GASLUX_TEST_PASSED:{test_path}\n"
+            )
+            with patch.object(autonomy, "fetch_job_log", return_value=log_ok):
+                self.assertTrue(autonomy.verify_offline_execution(self.pr, 12345))
+
 
 if __name__ == "__main__":
     unittest.main()
