@@ -450,8 +450,8 @@ jobs:
         needs.dev_lifecycle.outputs.general_gap == 'true' &&
         (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')) ||
        (github.event_name == 'workflow_dispatch' && inputs.role == 'opencode-probe'))
-    continue-on-error: true
-    runs-on: ubuntu-24.04
+    continue-on-error: ${{ inputs.role != 'opencode-probe' }}
+    runs-on: ubuntu-26.04
     timeout-minutes: 47
     environment: gaslux-dev-inference
     permissions:
@@ -565,6 +565,12 @@ jobs:
           name: gaslux-dev-general-candidate
           path: evidence/gen-candidate.json
           retention-days: 3
+      - name: Require observed cloud and local results for the comparison
+        if: always() && inputs.role == 'opencode-probe'
+        run: |
+          jq -se 'length == 2 and (map(.base) | unique | length) == 1 and
+            (map(.tasks[0].id) | unique | length) == 1 and all(.[]; .status == "ready")' \
+            evidence/gen-cloud.json evidence/gen-local.json
 
   dev_factory:
     needs: [dev_lifecycle, dev_integrator, dev_generator]
