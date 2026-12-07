@@ -13,7 +13,7 @@ on:
       - Multidistro legacy backend contract tests
       - Zorin 18.1 official ISO legacy prewrite proof (read-only)
     types: [completed]
-    branches: ['bot/gaslux-reuse-**', 'bot/gaslux-repair-**', 'bot/gaslux-import-**']
+    branches: ['bot/gaslux-reuse-**', 'bot/gaslux-repair-**', 'bot/gaslux-import-**', 'bot/gaslux-gen-**']
   workflow_dispatch:
     inputs:
       role:
@@ -389,9 +389,12 @@ jobs:
         github.event.workflow_run.head_repository.full_name == 'LMhdez/gaslux' &&
         (startsWith(github.event.workflow_run.head_branch, 'bot/gaslux-reuse-') ||
          startsWith(github.event.workflow_run.head_branch, 'bot/gaslux-repair-') ||
-         startsWith(github.event.workflow_run.head_branch, 'bot/gaslux-import-'))))
+         startsWith(github.event.workflow_run.head_branch, 'bot/gaslux-import-') ||
+         startsWith(github.event.workflow_run.head_branch, 'bot/gaslux-gen-'))))
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    outputs:
+      general_gap: ${{ steps.lifecycle.outputs.general_gap }}
     permissions:
       contents: read
       pull-requests: read
@@ -400,6 +403,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Inventory reviewed product changes against exact dev
+        id: lifecycle
         env:
           GH_TOKEN: ${{ github.token }}
           GASLUX_DEV_AUTONOMY_ENABLED: ${{ vars.GASLUX_DEV_AUTONOMY_ENABLED }}
@@ -429,10 +433,10 @@ jobs:
           python3 -I auto_tests/tools/gaslux_agent_reconcile.py --reconcile-dev-history
 
   dev_factory:
-    needs: dev_integrator
+    needs: [dev_lifecycle, dev_integrator]
     environment: gaslux-main-publisher
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 20
     permissions:
       contents: read
       actions: read
@@ -442,6 +446,23 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
+      - name: Start existing local Ollama qwen3.5:9b inference engine when gaps exist
+        if: needs.dev_lifecycle.outputs.general_gap == 'true' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+        env:
+          OLLAMA_HOST: 127.0.0.1:11434
+        run: |
+          set -euo pipefail
+          if ! curl -fsS --max-time 2 http://127.0.0.1:11434/api/tags >/dev/null 2>&1; then
+            curl -fsSL https://github.com/ollama/ollama/releases/download/v0.40.17/install.sh -o /tmp/ollama-install.sh
+            echo 'eb510679f45de4a914d99953cd3deaada5dc73f9d585014df99d704449dd7dcc  /tmp/ollama-install.sh' | sha256sum -c -
+            OLLAMA_VERSION=0.40.17 timeout 420 sh /tmp/ollama-install.sh
+            OLLAMA_CONTEXT_LENGTH=16384 ollama serve > /tmp/ollama.log 2>&1 &
+            for _ in $(seq 1 30); do
+              if curl -fsS --max-time 2 http://127.0.0.1:11434/api/version >/dev/null 2>&1; then break; fi
+              sleep 1
+            done
+            timeout 720 ollama pull qwen3.5:9b
+          fi
       - name: Mint the existing repository-scoped Publisher identity
         id: publisher
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
@@ -458,4 +479,5 @@ jobs:
           GASLUX_DEV_READ_TOKEN: ${{ github.token }}
           GASLUX_DEV_AUTONOMY_ENABLED: ${{ vars.GASLUX_DEV_AUTONOMY_ENABLED }}
           GASLUX_PRODUCTION_MERGE_ENABLED: ${{ vars.GASLUX_PRODUCTION_MERGE_ENABLED }}
+          GASLUX_INFERENCE_ENDPOINT: http://127.0.0.1:11434
         run: python3 -I auto_tests/tools/gaslux_dev_autonomy.py factory

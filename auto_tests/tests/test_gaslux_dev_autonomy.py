@@ -687,6 +687,119 @@ class DevAutonomyTests(unittest.TestCase):
             )
             self.assertIsNotNone(bound_cs)
 
+    def test_generalized_inference_gap_discovery_search_and_adaptation(self):
+        import base64
+        import hashlib
+        from http.server import BaseHTTPRequestHandler, HTTPServer
+        import json
+        import threading
+
+        self.assertFalse(autonomy.inference_available("http://127.0.0.1:9"))
+
+        generated_payload = {
+            "summary": "Add Hop shrink bounds check wired into backend provisioning",
+            "updates": {
+                "assets/live/gaslux_hop_shrink_adapter.py": (
+                    "def validate_shrink_gib(free_gib: int, requested_gib: int) -> bool:\n"
+                    "    return type(free_gib) is int and type(requested_gib) is int and requested_gib >= 20 and free_gib >= requested_gib + 10\n"
+                ),
+                "auto_tests/tests/test_hop_shrink_adapter.py": (
+                    "import unittest\n"
+                    "from gaslux_hop_shrink_adapter import validate_shrink_gib\n"
+                    "class ShrinkTests(unittest.TestCase):\n"
+                    "    def test_shrink_bounds(self):\n"
+                    "        self.assertTrue(validate_shrink_gib(60, 40))\n"
+                    "        self.assertFalse(validate_shrink_gib(45, 40))\n"
+                    "if __name__ == '__main__':\n"
+                    "    unittest.main()\n"
+                ),
+            },
+        }
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_GET(self):
+                if self.path == "/api/tags":
+                    body = json.dumps({"models": [{"name": "qwen3.5:9b"}]}).encode()
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.end_headers()
+                    self.wfile.write(body)
+                else:
+                    self.send_response(404)
+                    self.end_headers()
+
+            def do_POST(self):
+                length = int(self.headers.get("Content-Length", "0"))
+                _ = self.rfile.read(length)
+                if self.path == "/api/generate":
+                    body = json.dumps({"response": json.dumps(generated_payload)}).encode()
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.end_headers()
+                    self.wfile.write(body)
+                else:
+                    self.send_response(404)
+                    self.end_headers()
+
+        srv = HTTPServer(("127.0.0.1", 0), Handler)
+        t = threading.Thread(target=srv.serve_forever, daemon=True)
+        t.start()
+        try:
+            endpoint = f"http://127.0.0.1:{srv.server_port}"
+            self.assertTrue(autonomy.inference_available(endpoint))
+
+            live = {
+                autonomy.DEV_CI: ("100644", "blob", "3" * 40),
+                "assets/live/gaslux_backend_provisioning.py": ("100644", "blob", "4" * 40),
+            }
+            gaps = autonomy.discover_functional_gaps(live)
+            shrink_gap = next(g for g in gaps if g["id"] == "hop-shrink-integration")
+
+            hop_sha = "e" * 40
+            lic_raw = b"MIT License"
+            lic_sha = hashlib.sha1(f"blob {len(lic_raw)}\0".encode() + lic_raw).hexdigest()
+            shrink_raw = b"# Hop Shrink\nfunction Get-ShrinkBounds { return $true }\n"
+            shrink_sha = hashlib.sha1(f"blob {len(shrink_raw)}\0".encode() + shrink_raw).hexdigest()
+            routes = {
+                "": {"full_name": "Arjun-Ingole/hop", "private": False, "default_branch": "main"},
+                f"/license?ref={hop_sha}": {
+                    "path": "LICENSE", "sha": lic_sha, "license": {"spdx_id": "MIT"},
+                    "content": base64.b64encode(lic_raw).decode(), "encoding": "base64", "size": len(lic_raw),
+                },
+                f"/git/trees/{hop_sha}": {"truncated": False, "tree": [{"path": "LICENSE", "sha": lic_sha, "type": "blob", "mode": "100644"}]},
+                f"/git/trees/{hop_sha}?recursive=1": {"truncated": False, "tree": [{"path": "engine/Shrink.ps1", "sha": shrink_sha, "type": "blob", "mode": "100644"}]},
+                f"/git/blobs/{shrink_sha}": {"sha": shrink_sha, "content": base64.b64encode(shrink_raw).decode(), "encoding": "base64", "size": len(shrink_raw)},
+                f"/git/blobs/{lic_sha}": {"sha": lic_sha, "content": base64.b64encode(lic_raw).decode(), "encoding": "base64", "size": len(lic_raw)},
+            }
+            upstream = autonomy.search_upstream_for_gap(
+                shrink_gap,
+                [{"repository": "Arjun-Ingole/hop", "sha": hop_sha, "roles": ["mint"]}],
+                get=lambda r, route: routes[route],
+            )
+            self.assertIsNotNone(upstream)
+            self.assertEqual(upstream["path"], "engine/Shrink.ps1")
+
+            with patch.object(autonomy, "required_ci_bytes", return_value=(b"", [])):
+                plan = autonomy.adapt_gap_with_inference(
+                    shrink_gap,
+                    upstream,
+                    live,
+                    fetch_live_bytes=lambda p: b"# provisioning\n",
+                    get=lambda r, route: routes[route],
+                    endpoint=endpoint,
+                )
+            self.assertIsNotNone(plan)
+            self.assertEqual(plan["prefix"], autonomy.GEN_PREFIX)
+            self.assertIn("assets/live/gaslux_hop_shrink_adapter.py", plan["updates_bytes"])
+            self.assertIn("auto_tests/tests/test_hop_shrink_adapter.py", plan["updates_bytes"])
+            self.assertIn(f"docs/upstream-licenses/arjun-ingole-hop-{hop_sha[:12]}.txt", plan["updates_bytes"])
+        finally:
+            srv.shutdown()
+            srv.server_close()
+
 
 if __name__ == "__main__":
     unittest.main()
