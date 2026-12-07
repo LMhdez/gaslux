@@ -107,6 +107,26 @@ def assess_mint_lifecycle(evidence: dict) -> dict:
     return assess_distribution_lifecycle("mint", evidence)
 
 
+def assess_zorin_lifecycle(evidence: dict) -> dict:
+    return assess_distribution_lifecycle("zorin", evidence)
+
+
+def assess_cachyos_lifecycle(evidence: dict) -> dict:
+    return assess_distribution_lifecycle("cachyos", evidence)
+
+
+def assess_popos_lifecycle(evidence: dict) -> dict:
+    return assess_distribution_lifecycle("popos", evidence)
+
+
+def assess_q4os_lifecycle(evidence: dict) -> dict:
+    return assess_distribution_lifecycle("q4os", evidence)
+
+
+def assess_bazzite_lifecycle(evidence: dict) -> dict:
+    return assess_distribution_lifecycle("bazzite", evidence)
+
+
 def _match_iso_descriptor(
     candidate: dict,
     *,

@@ -175,3 +175,9 @@ def verify_handoff(
         "linuxBootVerified": False,
         "antiReplayDurableStateVerified": False,
     }
+
+
+def assess_zorin_lifecycle(evidence: dict) -> dict:
+    from gaslux_distribution_capabilities import assess_distribution_lifecycle
+
+    return assess_distribution_lifecycle("zorin", evidence)

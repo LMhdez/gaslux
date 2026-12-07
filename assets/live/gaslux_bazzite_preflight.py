@@ -68,3 +68,9 @@ def probe_bazzite(
     result["nativeInstallerVerified"] = False
     result["manualKeyEnrollmentSupported"] = False
     return result
+
+
+def assess_bazzite_lifecycle(evidence: dict) -> dict:
+    from gaslux_distribution_capabilities import assess_distribution_lifecycle
+
+    return assess_distribution_lifecycle("bazzite", evidence)
