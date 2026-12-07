@@ -486,9 +486,9 @@ jobs:
           GASLUX_DEV_READ_TOKEN: ${{ github.token }}
           GASLUX_DEV_AUTONOMY_ENABLED: ${{ vars.GASLUX_DEV_AUTONOMY_ENABLED }}
           GASLUX_PRODUCTION_MERGE_ENABLED: ${{ vars.GASLUX_PRODUCTION_MERGE_ENABLED }}
-          GASLUX_GROQ_FREE_API_KEY: ${{ github.ref == 'refs/heads/main' && secrets.GASLUX_GROQ_FREE_API_KEY || '' }}
-          GASLUX_GEMINI_FREE_API_KEY: ${{ github.ref == 'refs/heads/main' && secrets.GASLUX_GEMINI_FREE_API_KEY || '' }}
-          GASLUX_OPENROUTER_FREE_API_KEY: ${{ github.ref == 'refs/heads/main' && secrets.GASLUX_OPENROUTER_FREE_API_KEY || '' }}
+          GASLUX_GROQ_FREE_API_KEY: ${{ secrets.GASLUX_GROQ_FREE_API_KEY }}
+          GASLUX_GEMINI_FREE_API_KEY: ${{ secrets.GASLUX_GEMINI_FREE_API_KEY }}
+          GASLUX_OPENROUTER_FREE_API_KEY: ${{ secrets.GASLUX_OPENROUTER_FREE_API_KEY }}
           PROBE: ${{ inputs.role == 'opencode-probe' }}
           PROBE_GAP: ${{ inputs.probe_gap || '' }}
         shell: bash
