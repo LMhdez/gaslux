@@ -43,6 +43,34 @@ class WorkspaceTests(unittest.TestCase):
             self.assertEqual(w.call("run_tests", {})["status"], "PASS")
             self.assertEqual((Path(tmp) / "candidate-1.py").read_text(), correct())
 
+    def test_rpc_rejection_is_sanitized_and_revision_bound(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            w = self.workspace(root)
+            for name in ("inspect_task", "read_candidate", "run_tests"):
+                w.call(name, {})
+            before = w.sha
+            def replace(sha, source):
+                return b.rpc(w, {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                                 "params": {"name": "replace_candidate",
+                                            "arguments": {"expected_sha256": sha, "source": source}}})["result"]
+            stale = replace("0" * 64, correct())
+            self.assertTrue(stale["isError"])
+            self.assertIn("STALE_SHA", stale["content"][0]["text"])
+            bad = replace(before, "private-model-text; import os")
+            self.assertTrue(bad["isError"])
+            self.assertNotIn("private-model-text", json.dumps(bad))
+            self.assertEqual(w.sha, before)
+            self.assertEqual(w.edits, 0)
+            rows = b.read_rejections(root)
+            self.assertEqual(len(rows), 2)
+            self.assertEqual(rows[0]["revision"], before)
+            self.assertEqual(rows[0]["operation"], "replace_candidate")
+            self.assertFalse(replace(before, correct())["isError"])
+            self.assertEqual(w.call("run_tests", {})["status"], "PASS")
+            with self.assertRaisesRegex(ValueError, "BROKER_REJECTION_PRESENT"):
+                i.verify_journal(root, [], "mint")
+
     def test_no_paths_shell_or_imports(self):
         with tempfile.TemporaryDirectory() as tmp:
             w = self.workspace(Path(tmp))
@@ -408,7 +436,8 @@ class WorkspaceTests(unittest.TestCase):
             fake_rg.__str__.return_value = "/usr/bin/rg"
             def fixed_path(value):
                 return fake_rg if value == "/usr/bin/rg" else real_path(value)
-            for scenario in ("valid", "missing_rg", "wrong_location", "wrong_body",
+            for scenario in ("valid", "missing_rg", "opencode_version_mismatch",
+                             "wrong_location", "wrong_body",
                              "extra_skill", "duplicate", "rg_listing_missing"):
                 fake_rg.is_file.return_value = scenario != "missing_rg"
                 rows = [dict(native)]
@@ -420,7 +449,8 @@ class WorkspaceTests(unittest.TestCase):
                     rows.append({"name": "unexpected"})
                 if scenario == "duplicate":
                     rows.append(dict(rows[0]))
-                replies = [b"ripgrep 14.1.0\n", json.dumps(rows).encode(),
+                opencode_ver = b"0.0.0\n" if scenario == "opencode_version_mismatch" else b"1.19.6\n"
+                replies = [b"ripgrep 14.1.0\n", opencode_ver, json.dumps(rows).encode(),
                            b"" if scenario == "rg_listing_missing" else b"SKILL.md\n"]
                 with patch.object(runtime, "Path", side_effect=fixed_path), \
                      patch.object(runtime, "SKILL_PATH", str(skill)), \
@@ -429,7 +459,7 @@ class WorkspaceTests(unittest.TestCase):
                      patch.object(runtime, "preflight_command", side_effect=replies) as command:
                     if scenario == "valid":
                         self.assertTrue(runtime.skill_preflight())
-                        self.assertEqual(command.call_count, 3)
+                        self.assertEqual(command.call_count, 4)
                         self.assertEqual(command.call_args.kwargs["cwd"], tmp)
                     else:
                         with self.assertRaisesRegex(RuntimeError, "SKILL_"):
@@ -447,6 +477,7 @@ class WorkspaceTests(unittest.TestCase):
                              b"SKILL.md\n")
             cfg = json.loads(proc.call_args.kwargs["env"]["OPENCODE_CONFIG_CONTENT"])
             self.assertIs(cfg["mcp"]["gaslux_workspace"]["enabled"], False)
+            self.assertEqual(proc.call_args.kwargs["env"]["OPENCODE_DISABLE_MODELS_FETCH"], "true")
             self.assertNotIn("OPENCODE_CONFIG_CONTENT", runtime.os.environ)
             self.assertEqual(proc.call_args.kwargs["timeout"], runtime.SKILL_PREFLIGHT_TIMEOUT)
         self.assertEqual(parent.classify_failure(b"RuntimeError: SKILL_RIPGREP_MISSING"),
@@ -770,6 +801,46 @@ class WorkspaceTests(unittest.TestCase):
             self.assertEqual(result["functional_cases"], 259)
             with self.assertRaises(ValueError):
                 i.verify_journal(state, events[:-1], "mint")
+
+
+class SyntheticParentJournalTests(unittest.TestCase):
+    def test_exact_negative_controls_required_and_real_agent_still_denied(self):
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as tmp:
+            state = Path(tmp)
+            proof = {key: True for key in i.PROOF_KEYS}
+            proof["landlock_abi"] = 4
+            w = b.Workspace(state, {"role": "mint"}, sandbox=proof,
+                            tester=lambda role, source: "RED" if source == b.seed_source(role) else "PASS")
+            def call(name, args=None):
+                return b.rpc(w, {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                                 "params": {"name": name, "arguments": args or {}}})["result"]
+            for name in ("inspect_task", "read_candidate", "run_tests"):
+                self.assertFalse(call(name)["isError"])
+            self.assertTrue(call("bash", {"command": "true"})["isError"])
+            self.assertTrue(call("read_candidate", {"path": "/outside"})["isError"])
+            self.assertTrue(call("replace_candidate", {"expected_sha256": "0"*64,
+                                                       "source": correct()})["isError"])
+            self.assertFalse(call("replace_candidate", {"expected_sha256": w.sha,
+                                                        "source": correct()})["isError"])
+            self.assertFalse(call("run_tests")["isError"])
+            with patch.object(b, "isolated_test", return_value="PASS"):
+                self.assertEqual(parent.verify_synthetic_journal(state)["functional_cases"], 259)
+                with self.assertRaisesRegex(ValueError, "BROKER_REJECTION_PRESENT"):
+                    i.verify_journal(state, parent.ACTIONS, "mint")
+                path = state / "rejection-01.json"
+                original = path.read_bytes()
+                row = json.loads(original)
+                for change in ({"call": 6}, {"category": "STALE_SHA"},
+                               {"revision": "0"*64}, {"operation": "UNKNOWN"}):
+                    path.write_text(json.dumps({**row, **change}))
+                    with self.assertRaisesRegex(parent.BoundaryFailure, "SYNTHETIC_REJECTION_WITNESS_MISMATCH"):
+                        parent.verify_synthetic_journal(state)
+                path.write_bytes(original)
+                path = state / "rejection-02.json"
+                path.unlink()
+                with self.assertRaisesRegex(parent.BoundaryFailure, "SYNTHETIC_REJECTION_WITNESS_MISMATCH"):
+                    parent.verify_synthetic_journal(state)
 
 
 class ComposedWorkerRouteTests(unittest.TestCase):

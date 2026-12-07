@@ -382,6 +382,26 @@ def bounded_process(argv, work, env, timeout=900):
             proc.wait()
 
 
+def verify_binary_version(binary: Path) -> str:
+    try:
+        result = subprocess.run(
+            [str(binary), "--version"],
+            env={"PATH": "/usr/local/bin:/usr/bin:/bin"},
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            timeout=15,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        raise TrialFailure("CLI_VERSION_CHECK_FAILED") from None
+    out = result.stdout.strip()
+    if (result.returncode != 0 or len(out) > 128
+            or not re.fullmatch(rb"(?:opencode\s+)?v?" + re.escape(VERSION.encode()), out, re.IGNORECASE)):
+        raise TrialFailure("CLI_VERSION_MISMATCH")
+    return VERSION
+
+
 def run_cli(binary: Path, work: Path, observations=None, correction=None):
     # No GITHUB_TOKEN, credentials, checkout, user config, or job command files
     # in the process environment. This is an experimental permission boundary,
@@ -394,6 +414,7 @@ def run_cli(binary: Path, work: Path, observations=None, correction=None):
            "OPENCODE_DISABLE_AUTOUPDATE": "true", "OPENCODE_DISABLE_DEFAULT_PLUGINS": "true",
            "OPENCODE_DISABLE_CLAUDE_CODE": "true",
            "OPENCODE_DISABLE_EXTERNAL_SKILLS": "true",
+           "OPENCODE_DISABLE_MODELS_FETCH": "true",
            "OPENCODE_CONFIG": str(work / "opencode.json"), "CI": "true", "TERM": "dumb"}
     if correction is not None and correction not in RETRYABLE | {"AST_FUNCTIONAL_REJECTED"}:
         raise ValueError("Unreviewed repair reason")
@@ -497,6 +518,7 @@ def main():
                         default=BASELINE_CONTEXT)
     args = parser.parse_args()
     binary = args.binary.resolve(strict=True)
+    verify_binary_version(binary)
     # The exact release archive is verified by the existing job before this CLI.
     with tempfile.TemporaryDirectory(prefix="gaslux-opencode-scratch-") as temp:
         work = Path(temp)
