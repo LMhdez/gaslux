@@ -47,7 +47,11 @@ class HopCalamaresVmRefTests(unittest.TestCase):
 
         notices = list((ROOT / "docs" / "upstream-licenses").glob("arjun-ingole-hop-*.txt"))
         self.assertTrue(notices, "Missing Arjun-Ingole/hop upstream license notice")
-        self.assertTrue(any("GPL-3.0" in p.read_text(encoding="utf-8", errors="ignore") for p in notices))
+        self.assertTrue(any(
+            "License: MIT" in p.read_text(encoding="utf-8", errors="ignore")
+            and "Permission is hereby granted" in p.read_text(encoding="utf-8", errors="ignore")
+            for p in notices
+        ))
 
 
 if __name__ == "__main__":
