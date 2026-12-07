@@ -188,3 +188,23 @@ regular file in the exact source tree. Public source discovery uses no
 Publisher credential and reports missing, diverged or incomplete data.
 File-level license compatibility and adaptation are separate requirements
 before an external patch can enter the publication queue.
+
+### GASLUX-AUTONOMY-COMPLETE-02 extensions
+
+1. **Deterministic conflict resolution (`gaslux_conflict_resolver.py`):** When `dev`
+   diverges on a non-writer replay path, the autonomy engine applies fail-closed
+   resolution using Python AST top-level append-merge, `gaslux-dev-autonomy-ci.yml`
+   test-list union, and sandboxed `git merge-file` under `prlimit`, rejecting
+   protected paths, diverged symbols, or non-false authority literals.
+2. **Deterministic CI failure repair (`gaslux_ci_repair.py`):** Open `bot/gaslux-*`
+   PRs that fall behind `dev` or fail deterministic formatting/test-registration
+   gates are diagnosed and re-proposed up to `MAX_REPLAY_BASES`, never weakening
+   assertions or skipping required checks.
+3. **Verified upstream import (`gaslux_upstream_importer.py`):** Pinned Libertix/Hop
+   artifacts and license-verified public deltas matching allowlisted non-writer
+   paths are validated (`ast.parse`, `bash -n`, tree-verified SPDX/license blobs)
+   and queued as `bot/gaslux-import-*` PRs onto `dev`.
+4. **Historical PR reconciliation (`gaslux_dev_reuse_queue.py`, `gaslux_agent_reconcile.py`):**
+   Broader non-writer `dev` PRs and merged-parent stacks are inventoried and
+   reconciled while preserving `GASLUX_PRODUCTION_MERGE_ENABLED=false` and all
+   production catalog protections.

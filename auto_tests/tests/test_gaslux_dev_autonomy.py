@@ -165,6 +165,7 @@ class DevAutonomyTests(unittest.TestCase):
             patch.object(autonomy, "tree", return_value=present),
             patch.object(autonomy, "discover", return_value=[]),
             patch.object(autonomy, "pull_requests", return_value=[]),
+            patch.object(autonomy.upstream_importer, "discover_imports", return_value=[]),
             patch.object(autonomy, "report") as report,
         ):
             autonomy.tick("lifecycle")
@@ -185,6 +186,7 @@ class DevAutonomyTests(unittest.TestCase):
                 patch.object(autonomy, "pull_requests", return_value=[]),
                 patch.object(autonomy, "policy_ready", return_value=True),
                 patch.object(autonomy, "discovery_test_covered", return_value=covered),
+                patch.object(autonomy.upstream_importer, "discover_imports", return_value=[]),
                 patch.object(autonomy, "publish") as publish,
             ):
                 autonomy.tick("factory")
@@ -213,6 +215,89 @@ class DevAutonomyTests(unittest.TestCase):
         with patch.object(autonomy, "api", return_value=refs) as api:
             self.assertFalse(autonomy.publish(task, self.base, {"test": "after"}))
         api.assert_called_once_with("GET", f"/git/matching-refs/heads/{autonomy.PREFIX}{task[0]}-")
+
+    def test_factory_resolves_diverged_python_conflict_and_publishes(self):
+        path = "assets/live/gaslux_q4os_preflight.py"
+        original = {path: ("100644", "blob", "1" * 40)}
+        changes = {path: ("100644", "blob", "2" * 40)}
+        live = {path: ("100644", "blob", "3" * 40)}
+        resolved = {path: b"def merged():\n    return 1\n"}
+        with (
+            patch.object(autonomy, "current_base", return_value=self.base),
+            patch.object(autonomy, "tree", return_value=live),
+            patch.object(autonomy, "policy_ready", return_value=True),
+            patch.object(autonomy, "pull_requests", return_value=[]),
+            patch.object(autonomy, "discover", return_value=[(SOURCE_TASK, original, changes)]),
+            patch.object(autonomy, "resolve_changes", return_value=("resolved", resolved, {path: "resolved_ast"})),
+            patch.object(autonomy, "discovery_test_covered", return_value=True),
+            patch.object(autonomy, "publish_updates", return_value=True) as pub_updates,
+        ):
+            autonomy.tick("factory")
+        pub_updates.assert_called_once()
+        self.assertEqual(pub_updates.call_args.args[3], resolved)
+
+    def test_factory_publishes_ci_repair_and_upstream_import_when_queue_idle(self):
+        failed_pr = {
+            **self.pr,
+            "mergeable_state": "behind",
+        }
+        repair_plan = {"repairable": True, "applied": ["rebased_onto_live_dev"], "updates": {"a.py": b"ok\n"}}
+        with (
+            patch.object(autonomy, "current_base", return_value=self.base),
+            patch.object(autonomy, "tree", return_value={}),
+            patch.object(autonomy, "policy_ready", return_value=True),
+            patch.object(autonomy, "pull_requests", return_value=[failed_pr]),
+            patch.object(autonomy, "discover", return_value=[]),
+            patch.object(autonomy, "_bot_repair_candidates", return_value=[(failed_pr, repair_plan)]),
+            patch.object(autonomy, "publish_updates", return_value=True) as pub_updates,
+        ):
+            autonomy.tick("factory")
+        pub_updates.assert_called_once()
+        self.assertEqual(pub_updates.call_args.kwargs["prefix"], autonomy.ci_repair.REPAIR_PREFIX)
+
+        import_item = {
+            "id": "import-libertix-arch-helpers-111111111111",
+            "source_id": "libertix-arch-helpers",
+            "repository": "nixopsec/libertix",
+            "commit": "d" * 40,
+            "roles": ["cachyos"],
+            "license": {"spdx": "GPL-3.0", "path": "LICENSE"},
+            "updates": {"assets/live/libertix-arch-family.sh": b"#!/usr/bin/env bash\n"},
+        }
+        with (
+            patch.object(autonomy, "current_base", return_value=self.base),
+            patch.object(autonomy, "tree", return_value={}),
+            patch.object(autonomy, "policy_ready", return_value=True),
+            patch.object(autonomy, "pull_requests", return_value=[]),
+            patch.object(autonomy, "discover", return_value=[]),
+            patch.object(autonomy, "_bot_repair_candidates", return_value=[]),
+            patch.object(autonomy.upstream_importer, "discover_imports", return_value=[import_item]),
+            patch.object(autonomy, "publish_updates", return_value=True) as pub_import,
+        ):
+            autonomy.tick("factory")
+        pub_import.assert_called_once()
+        self.assertEqual(pub_import.call_args.kwargs["prefix"], autonomy.upstream_importer.IMPORT_PREFIX)
+
+    def test_integrator_merges_green_repair_and_import_prs(self):
+        import_pr = {
+            **self.pr,
+            "number": 470,
+            "head": {
+                "ref": f"{autonomy.upstream_importer.IMPORT_PREFIX}libertix-arch-{self.base}",
+                "sha": self.head,
+                "repo": {"full_name": autonomy.REPO},
+            },
+        }
+        with (
+            patch.object(autonomy, "current_base", return_value=self.base),
+            patch.object(autonomy, "tree", return_value={}),
+            patch.object(autonomy, "policy_ready", return_value=True),
+            patch.object(autonomy, "pull_requests", return_value=[import_pr]),
+            patch.object(autonomy, "discover", return_value=[]),
+            patch.object(autonomy, "integrate", return_value=True) as integrate,
+        ):
+            autonomy.tick("integrator")
+        integrate.assert_called_once_with(import_pr, self.base)
 
 
 if __name__ == "__main__":

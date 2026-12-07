@@ -57,6 +57,18 @@ class PublicReuseTests(unittest.TestCase):
         self.assertEqual(reuse.scan_source(self.source, api)["state"], "baseline_diverged")
         self.assertEqual(api.call_count, 3)
 
+    def test_noassertion_dual_license_verified_via_tree_blob(self):
+        self.routes[f"/license?ref={self.head}"] = {
+            "path": "LICENSE-MIT", "sha": self.license_blob, "license": {"spdx_id": "NOASSERTION"},
+        }
+        self.routes[f"/git/trees/{self.head}"] = {
+            "truncated": False, "tree": [{"path": "LICENSE-MIT", "sha": self.license_blob,
+                                          "type": "blob", "mode": "100644"}],
+        }
+        result = reuse.scan_source(self.source, self.read)
+        self.assertEqual(result["state"], "delta_discovered")
+        self.assertEqual(result["license"]["spdx"], "MIT")
+
 
 if __name__ == "__main__":
     unittest.main()

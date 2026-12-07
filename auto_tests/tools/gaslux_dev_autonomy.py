@@ -1,19 +1,23 @@
 #!/usr/bin/env python3
-"""Replay reviewed historical non-writer changes and integrate into dev after CI."""
+"""Replay, conflict-resolve, CI-repair, and import reviewed changes into dev."""
 
 import argparse
+import base64
 import json
 import os
-import sys
 from pathlib import Path
+import sys
 from urllib.parse import urlencode
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from gaslux_agent_integrate import REPO, SHA, api  # noqa: E402
 from gaslux_agent_history import ROLES, task_context  # noqa: E402
+import gaslux_ci_repair as ci_repair  # noqa: E402
+import gaslux_conflict_resolver as resolver  # noqa: E402
 from gaslux_history_ast import blob_bytes  # noqa: E402
 from gaslux_dev_reuse_queue import CAPABILITY_TESTS, OWNER_ID, discover  # noqa: E402
 from gaslux_public_reuse_sources import configured_sources, safe_scan  # noqa: E402
+import gaslux_upstream_importer as upstream_importer  # noqa: E402
 
 WORKFLOWS = {
     "windows-guest-recovery-evidence.yml": {"evidence-python", "evidence-powershell"},
@@ -59,8 +63,53 @@ def remaining_changes(changes, original, live):
     return "diverged", {}
 
 
-def candidate_branch(task, base):
-    return f"{PREFIX}{task[0]}-{base}"
+def _is_blob_ref(entry):
+    return (
+        isinstance(entry, tuple)
+        and len(entry) == 3
+        and entry[1] == "blob"
+        and isinstance(entry[2], str)
+        and bool(SHA.fullmatch(entry[2]))
+    )
+
+
+def _fetch_blob_map(entries, api_fn=api):
+    out = {}
+    for path, entry in entries.items():
+        if entry is None:
+            out[path] = None
+        elif _is_blob_ref(entry):
+            sha = entry[2]
+            out[path] = blob_bytes(sha, api_fn("GET", f"/git/blobs/{sha}"))
+        else:
+            raise ValueError(f"Unsupported tree entry for {path}")
+    return out
+
+
+def resolve_changes(changes, original, live, *, api_fn=api):
+    """Attempt deterministic conflict resolution when remaining_changes diverges."""
+    status, pending = remaining_changes(changes, original, live)
+    if status in ("present", "ready"):
+        return status, pending, {}
+    paths = sorted(changes.keys())
+    try:
+        base_map = _fetch_blob_map({p: original.get(p) for p in paths}, api_fn=api_fn)
+        live_map = _fetch_blob_map({p: live.get(p) for p in paths}, api_fn=api_fn)
+        src_map = _fetch_blob_map({p: changes.get(p) for p in paths}, api_fn=api_fn)
+    except (ValueError, KeyError, OSError):
+        return "diverged", {}, {}
+    res_status, updates, strategies = resolver.resolve_patch_set(
+        paths, base_bytes=base_map, live_bytes=live_map, source_bytes=src_map
+    )
+    if res_status == "present":
+        return "present", {}, strategies
+    if res_status == "ready":
+        return "resolved", updates, strategies
+    return "diverged", {}, strategies
+
+
+def candidate_branch(task, base, *, prefix=PREFIX):
+    return f"{prefix}{task[0]}-{base}"
 
 
 def pull_requests(base=None):
@@ -160,6 +209,74 @@ def publish(task, base, changes):
         ),
     })
     report(status="published", pr=pr["number"], head=head, base=base, source=task[2])
+    return True
+
+
+def publish_updates(task_id, source_sha, base, updates_bytes, *, prefix, commit_msg, title, body):
+    """Materialize resolved/repaired/imported byte updates and open a dev PR."""
+    branch = f"{prefix}{task_id}-{base}"
+    scope = f"refs/heads/{prefix}{task_id}-"
+    refs = api("GET", "/git/matching-refs/" + scope.removeprefix("refs/"))
+    attempts = {
+        row["ref"]: row["object"]["sha"]
+        for row in refs
+        if row["ref"].startswith(scope) and SHA.fullmatch(row["ref"].removeprefix(scope))
+    }
+    if f"refs/heads/{branch}" not in attempts and len(attempts) >= MAX_REPLAY_BASES:
+        report(status="replay_limit_reached", source=source_sha, bases=len(attempts), prefix=prefix)
+        return False
+
+    tree_entries = []
+    for path, content in sorted(updates_bytes.items()):
+        if content is None:
+            tree_entries.append({"path": path, "mode": "100644", "type": "blob", "sha": None})
+            continue
+        blob_res = api(
+            "POST",
+            "/git/blobs",
+            {"content": base64.b64encode(content).decode("ascii"), "encoding": "base64"},
+        )
+        mode = "100755" if path.endswith(".sh") else "100644"
+        tree_entries.append({"path": path, "mode": mode, "type": "blob", "sha": blob_res["sha"]})
+
+    changes = {
+        row["path"]: (row["mode"], row["type"], row["sha"])
+        for row in tree_entries
+        if row["sha"] is not None
+    }
+    head = attempts.get(f"refs/heads/{branch}")
+    if head is not None:
+        if not exact_candidate(head, base, changes):
+            raise RuntimeError("Existing ref does not match resolved updates")
+    else:
+        candidate_tree = api(
+            "POST",
+            "/git/trees",
+            {"base_tree": api("GET", f"/git/commits/{base}")["tree"]["sha"], "tree": tree_entries},
+        )["sha"]
+        head = api(
+            "POST",
+            "/git/commits",
+            {"message": commit_msg, "tree": candidate_tree, "parents": [base]},
+        )["sha"]
+        if current_base() != base:
+            return False
+        api("POST", "/git/refs", {"ref": f"refs/heads/{branch}", "sha": head})
+
+    if current_base() != base:
+        return False
+    previous = api("GET", f"/pulls?state=all&head=LMhdez:{branch}&base=dev&per_page=1")
+    if previous:
+        report(status="existing_pr", pr=previous[0]["number"], head=head)
+        return previous[0]["state"] == "open"
+    pr = api("POST", "/pulls", {
+        "head": branch,
+        "base": "dev",
+        "draft": False,
+        "title": title,
+        "body": body,
+    })
+    report(status="published", pr=pr["number"], head=head, base=base, source=source_sha, prefix=prefix)
     return True
 
 
@@ -294,6 +411,45 @@ def close_dynamic_source(task, changes):
         report(status="historical_source_reconciled", pr=number, head=head)
 
 
+def _bot_repair_candidates(prs, base, live):
+    """Inspect open bot PRs for deterministic repair opportunities."""
+    for pr in prs:
+        branch = pr["head"]["ref"]
+        if not (branch.startswith(PREFIX) or branch.startswith(upstream_importer.IMPORT_PREFIX)):
+            continue
+        state = pr.get("mergeable_state")
+        verdict = ci_state(pr)
+        if verdict != "failed" and state not in ("behind", "dirty"):
+            continue
+        pr_base = pr["base"]["sha"]
+        head = pr["head"]["sha"]
+        if not SHA.fullmatch(pr_base) or not SHA.fullmatch(head):
+            continue
+        files = api("GET", f"/pulls/{pr['number']}/files?per_page=20")
+        paths = [row["filename"] for row in files if row.get("filename")]
+        if not paths:
+            continue
+        try:
+            base_tree = tree(pr_base)
+            head_tree = tree(head)
+            base_map = _fetch_blob_map({p: base_tree.get(p) for p in paths})
+            pr_map = _fetch_blob_map({p: head_tree.get(p) for p in paths})
+            live_paths = set(paths) | ({DEV_CI} if DEV_CI in live else set())
+            live_map = _fetch_blob_map({p: live.get(p) for p in live_paths})
+        except (ValueError, KeyError, OSError):
+            continue
+        plan = ci_repair.repair_candidate(
+            pr_files=pr_map,
+            base_files=base_map,
+            live_files=live_map,
+            mergeable_state=state,
+            failed_jobs=["ci_failed"] if verdict == "failed" else [],
+            log_text="",
+        )
+        if plan.get("repairable"):
+            yield pr, plan
+
+
 def tick(role):
     base = current_base()
     live = tree(base)
@@ -303,7 +459,7 @@ def tick(role):
     tasks = discover(base, live, prs, api, tree)
     if role == "lifecycle":
         for task, preimages, changes in tasks:
-            status, pending = remaining_changes(changes, preimages, live)
+            status, pending, _ = resolve_changes(changes, preimages, live)
             report(task=task[0], base=base, source=task[2],
                    state=status, remaining_paths=len(pending))
         for distro in ROLES:
@@ -313,16 +469,30 @@ def tick(role):
                    backend_source=inventory["backend_source"], external_sources=inventory["external_sources"],
                    historical_prs=leads["role_pr_leads"],
                    dependency_leads=leads["historical_comparisons"])
+        for item in upstream_importer.discover_imports(set(live.keys()), scan_deltas=False):
+            report(status="upstream_import_ready", id=item["id"], repository=item["repository"],
+                   roles=item["roles"], files=sorted(item["updates"].keys()))
         run = os.getenv("GITHUB_RUN_NUMBER", "")
         if os.getenv("GITHUB_EVENT_NAME") == "schedule" and run.isdecimal():
             sources = configured_sources()
             if sources:
                 report(status="public_reuse_delta", source=safe_scan(sources[int(run) % len(sources)]))
         return
+
+    if role == "integrator":
+        for pr in prs:
+            branch = pr["head"]["ref"]
+            if branch.startswith((ci_repair.REPAIR_PREFIX, upstream_importer.IMPORT_PREFIX)):
+                if integrate(pr, base):
+                    return
+
     for task, preimages, changes in tasks:
-        status, pending = remaining_changes(changes, preimages, live)
-        if status != "ready":
-            if status == "present" and role == "integrator":
+        status, pending, strategies = resolve_changes(changes, preimages, live)
+        if status == "diverged":
+            report(task=task[0], status=status, base=base, source=task[2])
+            continue
+        if status == "present":
+            if role == "integrator":
                 close_superseded(prs, task, changes, preimages)
                 close_dynamic_source(task, changes)
             report(task=task[0], status=status, base=base, source=task[2])
@@ -333,12 +503,82 @@ def tick(role):
         branch = candidate_branch(task, base)
         current = next((pr for pr in prs if pr["head"]["ref"] == branch), None)
         if current:
-            if role == "integrator" and exact_candidate(current["head"]["sha"], base, pending):
+            if role == "integrator" and (
+                status == "resolved" or exact_candidate(current["head"]["sha"], base, pending)
+            ):
                 if integrate(current, base):
                     return
             continue
-        if role == "factory" and publish(task, base, pending):
-            return
+        if role == "factory":
+            if status == "ready" and publish(task, base, pending):
+                return
+            if status == "resolved" and publish_updates(
+                task[0],
+                task[2],
+                base,
+                pending,
+                prefix=PREFIX,
+                commit_msg=f"Resolve and reuse Gaslux change from #{task[1]}",
+                title=f"dev: resolve & reuse {task[0]} from #{task[1]}",
+                body=(
+                    f"Deterministic conflict-resolved replay of #{task[1]} at `{task[2]}` onto "
+                    f"`dev@{base}` ({json.dumps(strategies, sort_keys=True)}). "
+                    "Experimental offline validation only."
+                ),
+            ):
+                return
+
+    if role == "factory":
+        for failed_pr, plan in _bot_repair_candidates(prs, base, live):
+            repair_id = f"pr-{failed_pr['number']}-{failed_pr['head']['sha'][:12]}"
+            repair_branch = f"{ci_repair.REPAIR_PREFIX}{repair_id}-{base}"
+            if any(p["head"]["ref"] == repair_branch for p in prs):
+                continue
+            if publish_updates(
+                repair_id,
+                failed_pr["head"]["sha"],
+                base,
+                plan["updates"],
+                prefix=ci_repair.REPAIR_PREFIX,
+                commit_msg=f"Repair dev candidate #{failed_pr['number']}",
+                title=f"dev: repair CI/base for #{failed_pr['number']}",
+                body=(
+                    f"Deterministic repair of #{failed_pr['number']} onto `dev@{base}` "
+                    f"(applied: {', '.join(plan['applied'])}). "
+                    "Experimental offline validation only."
+                ),
+            ):
+                return
+
+        def _fetch_live_bytes(path):
+            entry = live.get(path)
+            if not _is_blob_ref(entry):
+                return None
+            return blob_bytes(entry[2], api("GET", f"/git/blobs/{entry[2]}"))
+
+        for item in upstream_importer.discover_imports(
+            set(live.keys()),
+            fetch_live_bytes=_fetch_live_bytes,
+            scan_deltas=(os.getenv("GITHUB_EVENT_NAME") == "schedule"),
+        ):
+            import_branch = f"{upstream_importer.IMPORT_PREFIX}{item['id']}-{base}"
+            if any(p["head"]["ref"] == import_branch for p in prs):
+                continue
+            if publish_updates(
+                item["id"],
+                item["commit"],
+                base,
+                item["updates"],
+                prefix=upstream_importer.IMPORT_PREFIX,
+                commit_msg=f"Import verified upstream reuse from {item['repository']}@{item['commit'][:12]}",
+                title=f"dev: import {item['source_id']} from {item['repository']}",
+                body=(
+                    f"Verified upstream import from `{item['repository']}@{item['commit']}` "
+                    f"(license: `{item['license']['spdx']}` at `{item['license']['path']}`; "
+                    f"roles: {', '.join(item['roles'])}). Experimental non-writer offline validation only."
+                ),
+            ):
+                return
 
 
 def main():

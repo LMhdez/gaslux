@@ -13,7 +13,7 @@ on:
       - Multidistro legacy backend contract tests
       - Zorin 18.1 official ISO legacy prewrite proof (read-only)
     types: [completed]
-    branches: ['bot/gaslux-reuse-**']
+    branches: ['bot/gaslux-reuse-**', 'bot/gaslux-repair-**', 'bot/gaslux-import-**']
   workflow_dispatch:
     inputs:
       role:
@@ -28,8 +28,17 @@ on:
       - auto_tests/tools/gaslux_dev_autonomy.py
       - auto_tests/tools/gaslux_dev_reuse_queue.py
       - auto_tests/tools/gaslux_public_reuse_sources.py
+      - auto_tests/tools/gaslux_conflict_resolver.py
+      - auto_tests/tools/gaslux_ci_repair.py
+      - auto_tests/tools/gaslux_upstream_importer.py
+      - auto_tests/tools/gaslux_agent_reconcile.py
+      - auto_tests/tools/gaslux_historical_replay.py
       - auto_tests/tests/test_gaslux_public_reuse_sources.py
       - auto_tests/tests/test_gaslux_dev_autonomy.py
+      - auto_tests/tests/test_gaslux_conflict_resolver.py
+      - auto_tests/tests/test_gaslux_ci_repair.py
+      - auto_tests/tests/test_gaslux_upstream_importer.py
+      - auto_tests/tests/test_gaslux_agent_reconcile.py
       - auto_tests/tools/gaslux_agent_trusted_publish.py
       - auto_tests/tests/test_gaslux_agent_trusted_publish.py
       - docs/GASLUX_ACTIONS_AGENT_CLOCK.md
@@ -46,8 +55,17 @@ on:
       - auto_tests/tools/gaslux_dev_autonomy.py
       - auto_tests/tools/gaslux_dev_reuse_queue.py
       - auto_tests/tools/gaslux_public_reuse_sources.py
+      - auto_tests/tools/gaslux_conflict_resolver.py
+      - auto_tests/tools/gaslux_ci_repair.py
+      - auto_tests/tools/gaslux_upstream_importer.py
+      - auto_tests/tools/gaslux_agent_reconcile.py
+      - auto_tests/tools/gaslux_historical_replay.py
       - auto_tests/tests/test_gaslux_public_reuse_sources.py
       - auto_tests/tests/test_gaslux_dev_autonomy.py
+      - auto_tests/tests/test_gaslux_conflict_resolver.py
+      - auto_tests/tests/test_gaslux_ci_repair.py
+      - auto_tests/tests/test_gaslux_upstream_importer.py
+      - auto_tests/tests/test_gaslux_agent_reconcile.py
       - auto_tests/tools/gaslux_agent_trusted_publish.py
       - auto_tests/tests/test_gaslux_agent_trusted_publish.py
       - docs/GASLUX_ACTIONS_AGENT_CLOCK.md
@@ -85,6 +103,10 @@ jobs:
           python3 -B -m unittest discover -s ops/autonomy/raspberrypi -p test_raspberrypi_scheduler.py -v
           python3 -B -m unittest discover -s auto_tests/tests -p test_gaslux_dev_autonomy.py -v
           python3 -B -m unittest discover -s auto_tests/tests -p test_gaslux_public_reuse_sources.py -v
+          python3 -B -m unittest discover -s auto_tests/tests -p test_gaslux_conflict_resolver.py -v
+          python3 -B -m unittest discover -s auto_tests/tests -p test_gaslux_ci_repair.py -v
+          python3 -B -m unittest discover -s auto_tests/tests -p test_gaslux_upstream_importer.py -v
+          python3 -B -m unittest discover -s auto_tests/tests -p test_gaslux_agent_reconcile.py -v
           sh -n ops/autonomy/raspberrypi/install-user.sh
           systemd-analyze calendar '*-*-* *:*:00 UTC'
           systemd-analyze verify ops/autonomy/raspberrypi/gaslux-fallback.service ops/autonomy/raspberrypi/gaslux-fallback.timer
