@@ -30,6 +30,16 @@ class DevAutonomyTests(unittest.TestCase):
             },
         }
 
+    def test_ci_wakeup_lifecycle_does_not_repeat_integrator_inventory(self):
+        with (
+            patch.dict(autonomy.os.environ, {"GITHUB_EVENT_NAME": "workflow_run"}),
+            patch.object(autonomy, "api") as api,
+            patch.object(autonomy, "report") as report,
+        ):
+            autonomy.tick("lifecycle")
+        api.assert_not_called()
+        report.assert_called_once_with(status="lifecycle_inventory_deferred_to_integrator")
+
     def test_merge_uses_exact_candidate_and_server_policy(self):
         with (
             patch.object(autonomy, "ci_state", return_value="passed"),

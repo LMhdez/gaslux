@@ -27,10 +27,11 @@ MAX_CLOUD_ATTEMPTS = 3
 MAX_CLOUD_SESSION = 190
 PROMPT = (
     "Load gaslux-history-reuse with the skill tool, then inspect the real exact-dev task. "
-    "Read its target and relevant files, including related tests, and run_tests before editing. "
+    "Use the complete editable preimages and SHA values returned by inspect_task; do not reread them. "
+    "Read only missing relevant context and the pinned upstream source as needed; run_tests before editing. "
     "Make the smallest in-scope change using replace_candidate with the exact current SHA. "
     "Use stdlib unittest assertions against actual behavior and disposable fixtures. "
-    "For a new file, first read its empty candidate and use an empty before. "
+    "For a new file, use its empty preimage and empty before. "
     "When tests return RED, fix the candidate and rerun them; finish only after PASS. "
     "No unrelated edits, shell, external services, physical disks, authority changes or publishing."
 )

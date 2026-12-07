@@ -1296,6 +1296,11 @@ def validate_published_gen_pr(pr, base, live):
 
 
 def tick(role, *, candidate_path=None):
+    # A CI wake-up cannot run inference. The Integrator inventories the live
+    # PRs itself; do not repeat that API-heavy scan just to admit its job.
+    if role == "lifecycle" and os.getenv("GITHUB_EVENT_NAME") == "workflow_run":
+        report(status="lifecycle_inventory_deferred_to_integrator")
+        return
     base = current_base()
     live = tree(base)
     if role != "lifecycle" and not policy_ready():

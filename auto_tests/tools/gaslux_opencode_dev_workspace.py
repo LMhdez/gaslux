@@ -10,6 +10,7 @@ MAX_TASK = 256 * 1024
 MAX_FILE = 24 * 1024
 MAX_EDITS = 6
 MAX_READ = 6000
+MAX_INITIAL_SOURCE = 8000
 MAX_TEST_REPLY = 8192
 
 
@@ -27,7 +28,7 @@ SCHEMAS = dict(
     broker.SCHEMAS,
     **{
         "inspect_task": schema(
-            "Read the exact-dev task, available files and pinned upstream evidence.", {}, []
+            "Read the exact-dev task, available files and bounded editable preimages.", {}, []
         ),
         "read_candidate": schema(
             "Read an admitted repository file or staged edit. Continue using next_offset.",
@@ -95,8 +96,20 @@ class DevWorkspace(broker.Workspace):
         if name == "inspect_task":
             self.inspected = True
             files = sorted(self.references.keys() | set(self.task["editable"]))
+            # Return complete small editable files together, including the
+            # empty preimage of new files. Larger files still require paged reads.
+            preimages = {}
+            remaining = MAX_INITIAL_SOURCE
+            for path in sorted(self.task["editable"]):
+                source = self.updates.get(path, self.references.get(path, ""))
+                size = len(source.encode("utf-8"))
+                if size > min(MAX_READ, remaining):
+                    continue
+                preimages[path] = {"source": source, "sha256": digest(source)}
+                self.read.add(path)
+                remaining -= size
             self.log({"event": name})
-            return dict(self.task, files=files)
+            return dict(self.task, files=files, preimages=preimages)
         if not self.inspected:
             raise ValueError("INSPECT_FIRST")
         if name == "search_source":

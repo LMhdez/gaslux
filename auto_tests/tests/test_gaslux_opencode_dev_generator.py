@@ -144,6 +144,29 @@ class DevWorkspace(unittest.TestCase):
                     state.call("replace_candidate", args)
             self.assertEqual(state.updates, {"a.py": "new\n", "b.py": "new\n"})
 
+    def test_inspection_batches_complete_preimages_without_admitting_large_files(self):
+        proof = dict.fromkeys(generator.iterative.PROOF_KEYS, True) | {"landlock_abi": 4}
+        with tempfile.TemporaryDirectory() as temp:
+            state = workspace.DevWorkspace(
+                Path(temp), {"editable": ["a.py", "b.py", "large.py"]},
+                {"a.py": "old\n", "large.py": "x" * (workspace.MAX_READ + 1)}, proof, None,
+            )
+            result = state.call("inspect_task", {})
+            self.assertEqual(set(result["preimages"]), {"a.py", "b.py"})
+            self.assertEqual(result["preimages"]["b.py"]["source"], "")
+            for path in ("a.py", "b.py"):
+                before = result["preimages"][path]
+                state.call("replace_candidate", {
+                    "path": path, "before": before["source"], "after": "new\n",
+                    "expected_sha256": before["sha256"],
+                })
+            with self.assertRaisesRegex(ValueError, "EDIT_SCOPE"):
+                state.call("replace_candidate", {
+                    "path": "large.py", "before": "x", "after": "y",
+                    "expected_sha256": workspace.digest("x" * (workspace.MAX_READ + 1)),
+                })
+            self.assertEqual(state.updates, {"a.py": "new\n", "b.py": "new\n"})
+
     def test_journal_requires_exact_tested_bytes_and_native_events(self):
         proof = dict.fromkeys(generator.iterative.PROOF_KEYS, True) | {"landlock_abi": 4}
         updates = {"a.py": "new\n"}
