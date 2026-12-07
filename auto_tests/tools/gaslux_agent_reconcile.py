@@ -557,10 +557,8 @@ def reconcile_dev_history(*, execute=False, limit=15):
     ):
         raise RuntimeError("Untrusted or disabled dev historical reconciliation")
     api = admission.api
-    first = historical_inventory(slot=0, include_replay=False)
+    first = historical_inventory(slot=None, include_replay=False)
     findings = list(first["findings"])
-    for slot in range(1, first["batches"]):
-        findings.extend(historical_inventory(slot=slot, include_replay=False)["findings"])
     dev_sha = first["refs"]["dev"]
     dev_tree_resp = api("GET", f"/git/trees/{dev_sha}?recursive=1")
     dev_blobs = {
