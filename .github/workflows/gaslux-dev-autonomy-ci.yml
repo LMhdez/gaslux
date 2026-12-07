@@ -27,6 +27,7 @@ jobs:
           bash -n assets/live/libertix-distribution-common.sh
           tests=(
             auto_tests/tests/test_distribution_capabilities.py
+            auto_tests/tests/test_backend_provisioning.py
             auto_tests/tests/test_debian_squashfs_backend.py
             auto_tests/tests/test_q4os_native_preflight.py
             auto_tests/tests/test_candidate_handoff.py
