@@ -42,6 +42,7 @@ jobs:
             auto_tests/tests/test_windows_sharing_inventory.py
             auto_tests/tests/test_oem_recovery_layouts.py
             auto_tests/tests/test_temporary_efi_rollback.py
+            auto_tests/tests/test_preferred_boot_path.py
           )
           if [[ -e assets/live/gaslux_cachyos_preflight.py || -e auto_tests/tests/test_cachyos_native_preflight.py ]]; then
             tests+=(auto_tests/tests/test_cachyos_native_preflight.py)
