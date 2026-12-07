@@ -57,7 +57,7 @@ def _public_retry_delay(exc, attempt):
     return min(float(2 ** attempt), 8.0)
 
 
-def public_get(repository, route, *, cache=True):
+def public_get(repository, route, *, cache=True, use_proxy=False):
     if not REPOSITORY.fullmatch(repository) or (route and not route.startswith("/")):
         raise ValueError("Invalid source route")
     cacheable = bool(cache and _IMMUTABLE_PUBLIC_RE.fullmatch(route))
@@ -70,7 +70,7 @@ def public_get(repository, route, *, cache=True):
         "X-GitHub-Api-Version": "2022-11-28",
     }
     request = Request("https://api.github.com/repos/" + repository + route, headers=headers)
-    opener = build_opener(ProxyHandler({}), NoRedirect())
+    opener = build_opener(NoRedirect()) if use_proxy else build_opener(ProxyHandler({}), NoRedirect())
     for attempt in range(3):
         try:
             with opener.open(request, timeout=15) as response:

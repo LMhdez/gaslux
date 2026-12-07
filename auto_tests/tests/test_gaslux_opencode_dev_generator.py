@@ -100,6 +100,13 @@ class FreeRoutes(unittest.TestCase):
 
 
 class DevWorkspace(unittest.TestCase):
+    def test_capability_requires_adapter_consumer_and_behavioral_test(self):
+        test = "auto_tests/tests/test_adapter.py"
+        task = {"test": test, "editable": [test, "consumer.py", "adapter.py"]}
+        verdict = generator.candidate_tests({test: "fixture"}, task, None, None)
+        self.assertEqual(verdict["diagnosis"], "INCOMPLETE_TASK")
+        self.assertEqual(verdict["files"], ["adapter.py", "consumer.py"])
+
     def test_multi_file_edits_require_admitted_paths_and_matching_preimages(self):
         proof = dict.fromkeys(generator.iterative.PROOF_KEYS, True) | {"landlock_abi": 4}
         with tempfile.TemporaryDirectory() as temp:

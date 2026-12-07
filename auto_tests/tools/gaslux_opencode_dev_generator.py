@@ -97,6 +97,9 @@ def candidate_tests(updates, task, source, root):
     test = task["test"]
     if not updates or test not in updates:
         return bounded_result("RED", "MISSING_BEHAVIORAL_TEST", cases=0)
+    missing = sorted(set(task["editable"]) - updates.keys())
+    if missing:
+        return bounded_result("RED", "INCOMPLETE_TASK", files=missing, cases=0)
     for path, text in updates.items():
         try:
             resolver._validate_merged_bytes(path, text.encode("utf-8"))

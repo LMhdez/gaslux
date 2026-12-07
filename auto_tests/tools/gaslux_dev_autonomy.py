@@ -3,6 +3,7 @@
 
 import argparse
 import base64
+from functools import lru_cache
 import json
 import os
 from pathlib import Path
@@ -1088,10 +1089,14 @@ def _fetch_live_bytes_fn(live):
     return fetch_live_bytes
 
 
+@lru_cache(maxsize=64)
 def _upstream_get(repo_name, route):
+    reuse = upstream_importer.reuse
+    if not reuse.REPOSITORY.fullmatch(repo_name) or (route and not route.startswith("/")):
+        raise ValueError("Invalid upstream route")
     token = os.getenv("GASLUX_DEV_READ_TOKEN") or os.getenv("GH_TOKEN")
     if not token:
-        return upstream_importer.reuse.public_get(repo_name, route)
+        return reuse.public_get(repo_name, route, use_proxy=True)
     url = f"https://api.github.com/repos/{repo_name}{route}"
     req = Request(
         url,
@@ -1102,9 +1107,17 @@ def _upstream_get(repo_name, route):
             "X-GitHub-Api-Version": "2022-11-28",
         },
     )
-    opener = build_opener(ProxyHandler({}), upstream_importer.reuse.NoRedirect())
-    with opener.open(req, timeout=15) as resp:
-        return json.loads(resp.read(upstream_importer.reuse.MAX_RESPONSE + 1))
+    opener = build_opener(reuse.NoRedirect())
+    try:
+        with opener.open(req, timeout=15) as resp:
+            raw = resp.read(reuse.MAX_RESPONSE + 1)
+    except HTTPError as error:
+        if error.code not in (401, 403, 404):
+            raise
+        return reuse.public_get(repo_name, route, use_proxy=True)
+    if len(raw) > reuse.MAX_RESPONSE:
+        raise ValueError("Oversized upstream response")
+    return json.loads(raw)
 
 
 def build_generated_plan(gap, base, upstream, updates, live, *, fetch_live_bytes, get, witness):
