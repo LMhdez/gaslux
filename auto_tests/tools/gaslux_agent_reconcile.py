@@ -598,6 +598,9 @@ def reconcile_dev_history(*, execute=False, limit=15):
         if not eligible_ancestry:
             pr_files = admission.complete_page(api("GET", f"/pulls/{n}/files?per_page=100"))
             non_workflow = [f for f in pr_files if not str(f.get("filename", "")).startswith(".github/workflows/")]
+            if not non_workflow:
+                skipped.append({"pr": n, "reason": "workflow_only_unreconciled"})
+                continue
             if any(
                 f.get("status") == "removed"
                 or dev_blobs.get(f.get("filename")) != f.get("sha")

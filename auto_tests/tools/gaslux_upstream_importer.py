@@ -266,6 +266,118 @@ def build_delta_import(
     }
 
 
+HOP_REPOS = frozenset({"arjun-ingole/hop", "leon-swains/hop"})
+LIBERTIX_REPOS = frozenset({"ekimiateam/libertix", "nixopsec/libertix"})
+HOP_FORBIDDEN_RE = re.compile(
+    r"(?:engine/(?:Steps|Install|OtherLinux)\.ps1|src/(?:MainForm.*|Program|RestartCopy)\.cs)\Z"
+)
+HOP_ALLOWED_RULES = (
+    (re.compile(r"engine/([A-Za-z0-9_.-]+\.ps1)\Z"), "auto_tests/upstream/hop/engine/{0}"),
+    (re.compile(r"src/(DiskProbe|FileCheck|Firmware|NtfsMove)\.cs\Z"), "auto_tests/upstream/hop/src/{0}.cs"),
+    (re.compile(r"tests/([A-Za-z0-9_.-]+\.ps1)\Z"), "auto_tests/upstream/hop/tests/{0}"),
+    (re.compile(r"tools/shrink/([A-Za-z0-9_.-]+\.(?:py|sh))\Z"), "auto_tests/upstream/hop/shrink/{0}"),
+    (re.compile(r"tools/vm/(hopvm|scenarios)\.py\Z"), "auto_tests/upstream/hop/vm/{0}.py"),
+)
+LIBERTIX_ALLOWED_RULES = (
+    (re.compile(r"assets/live/((?:libertix|configure-target|gaslux)[A-Za-z0-9_.-]*\.(?:sh|py))\Z"), "assets/live/{0}"),
+    (re.compile(r"Scripts/modules/(Libertix\.[A-Za-z0-9_.]+\.psm1)\Z"), "auto_tests/upstream/libertix/modules/{0}"),
+)
+NATIVE_UI_EXCLUDE_RE = re.compile(r"(?:^|/)(?:gui|gtk|qt|qml|ui_|mainform|po|locale)(?:/|_|\.)", re.I)
+
+
+def _architecture_dest(repository: str, src_path: str) -> str | None:
+    repo_cf = repository.casefold()
+    if repo_cf in HOP_REPOS:
+        if HOP_FORBIDDEN_RE.search(src_path):
+            return None
+        for rx, fmt in HOP_ALLOWED_RULES:
+            m = rx.fullmatch(src_path)
+            if m:
+                dest = fmt.format(m[1])
+                return dest if resolver.is_allowed_path(dest) else None
+        return None
+    if repo_cf in LIBERTIX_REPOS:
+        for rx, fmt in LIBERTIX_ALLOWED_RULES:
+            m = rx.fullmatch(src_path)
+            if m:
+                dest = fmt.format(m[1])
+                return dest if resolver.is_allowed_path(dest) else None
+        return None
+    if NATIVE_UI_EXCLUDE_RE.search(src_path):
+        return None
+    if not (src_path.endswith(".py") or src_path.endswith(".sh")):
+        return None
+    slug = re.sub(r"[^a-z0-9]+", "-", repo_cf).strip("-")[:32]
+    base = re.sub(r"[^A-Za-z0-9_.-]+", "_", src_path.rsplit("/", 1)[-1])
+    dest = f"auto_tests/upstream/native/{slug}/{base}"
+    return dest if resolver.is_allowed_path(dest) else None
+
+
+CURATED_DESTINATIONS = frozenset(
+    dest for recipe in CURATED_IMPORTS for dest in recipe["mappings"].values()
+)
+
+
+def build_architecture_import(
+    source_entry: dict,
+    *,
+    live_tree_paths: set[str] | dict[str, object],
+    fetch_live_bytes=None,
+    get=reuse.public_get,
+) -> dict | None:
+    """Discover up to MAX_IMPORT_FILES architecture-aligned reusable modules from a pinned source."""
+    repo, sha = source_entry["repository"], source_entry["sha"]
+    tree = get(repo, f"/git/trees/{sha}?recursive=1")
+    if tree.get("truncated"):
+        return None
+    candidates: list[tuple[str, str, str]] = []
+    seen_dest: set[str] = set()
+    for item in sorted(tree.get("tree", []), key=lambda r: r.get("path", "")):
+        if item.get("type") != "blob" or item.get("mode") != "100644":
+            continue
+        src_path = item.get("path", "")
+        dest_path = _architecture_dest(repo, src_path)
+        if not dest_path or dest_path in CURATED_DESTINATIONS or dest_path in live_tree_paths or dest_path in seen_dest:
+            continue
+        seen_dest.add(dest_path)
+        candidates.append((src_path, dest_path, item.get("sha", "")))
+        if len(candidates) >= MAX_IMPORT_FILES:
+            break
+    if not candidates:
+        return None
+    lic = verify_repo_license(repo, sha, get=get)
+    if lic is None:
+        return None
+    updates: dict[str, bytes] = {}
+    strategies: dict[str, str] = {}
+    for src_path, dest_path, blob_sha in candidates:
+        if not history_ast.SHA.fullmatch(blob_sha):
+            continue
+        raw = history_ast.blob_bytes(blob_sha, get(repo, f"/git/blobs/{blob_sha}"))
+        if len(raw) > MAX_IMPORT_BYTES:
+            continue
+        try:
+            resolver._validate_merged_bytes(dest_path, raw)
+        except resolver.ConflictResolutionError:
+            continue
+        updates[dest_path] = raw
+        strategies[dest_path] = "add_absent"
+    if not updates:
+        return None
+    slug = re.sub(r"[^a-z0-9]+", "-", repo.lower()).strip("-")[:32]
+    return {
+        "id": f"import-arch-{slug}-{sha[:12]}",
+        "source_id": f"{slug}-modules",
+        "repository": repo,
+        "commit": sha,
+        "roles": list(source_entry.get("roles", [])),
+        "license": lic,
+        "curated": True,
+        "strategies": strategies,
+        "updates": updates,
+    }
+
+
 def discover_imports(
     live_tree_paths: set[str] | dict[str, object],
     *,
@@ -293,6 +405,16 @@ def discover_imports(
         }
         try:
             candidate = build_curated_import(recipe, source_entry=src_entry, live_bytes=live_map, get=get)
+        except (OSError, ValueError, KeyError, resolver.ConflictResolutionError):
+            continue
+        if candidate is not None:
+            discovered.append(candidate)
+
+    for src_entry in sources:
+        try:
+            candidate = build_architecture_import(
+                src_entry, live_tree_paths=live_tree_paths, fetch_live_bytes=fetch_live_bytes, get=get
+            )
         except (OSError, ValueError, KeyError, resolver.ConflictResolutionError):
             continue
         if candidate is not None:

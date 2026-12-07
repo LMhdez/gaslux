@@ -128,6 +128,25 @@ class UpstreamImporterTests(unittest.TestCase):
         self.assertIsNotNone(notice)
         self.assertTrue(notice[0].startswith("docs/upstream-licenses/nixopsec-libertix-"))
 
+    def test_architecture_alignment_imports_reusable_hop_and_forbids_manual_installer(self):
+        self.assertIsNone(importer._architecture_dest("Arjun-Ingole/hop", "engine/Steps.ps1"))
+        self.assertIsNone(importer._architecture_dest("Arjun-Ingole/hop", "engine/Install.ps1"))
+        self.assertIsNone(importer._architecture_dest("Arjun-Ingole/hop", "engine/OtherLinux.ps1"))
+        self.assertIsNone(importer._architecture_dest("Arjun-Ingole/hop", "src/MainForm.Choose.cs"))
+        self.assertEqual(
+            importer._architecture_dest("Arjun-Ingole/hop", "engine/Catalog.ps1"),
+            "auto_tests/upstream/hop/engine/Catalog.ps1",
+        )
+        self.assertEqual(
+            importer._architecture_dest("Arjun-Ingole/hop", "src/DiskProbe.cs"),
+            "auto_tests/upstream/hop/src/DiskProbe.cs",
+        )
+        self.assertIsNone(importer._architecture_dest("linuxmint/live-installer", "usr/lib/live-installer/frontend/gtk_interface.py"))
+        self.assertEqual(
+            importer._architecture_dest("pop-os/distinst", "scripts/install.sh"),
+            "auto_tests/upstream/native/pop-os-distinst/install.sh",
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -52,7 +52,9 @@ def is_allowed_path(path: str) -> bool:
         return False
     if path in PROTECTED_FILES or any(path.startswith(p) for p in PROTECTED_PREFIXES):
         return False
-    if path.endswith((".cs", ".ps1", ".psm1", ".psd1", ".xaml", ".csproj", ".sln")):
+    if path.endswith((".psd1", ".xaml", ".csproj", ".sln")):
+        return False
+    if path.endswith((".cs", ".ps1", ".psm1")) and not path.startswith("auto_tests/upstream/"):
         return False
     return True
 

@@ -364,6 +364,7 @@ def fetch_job_log(job_id):
 CURATED_REF_TESTS = {
     "auto_tests/tools/hop_calamares_vm_ref.py": "auto_tests/tests/test_hop_calamares_vm_ref.py",
 }
+UPSTREAM_CONTRACT_TEST = "auto_tests/tests/test_upstream_module_contracts.py"
 
 
 def verify_offline_execution(pr, job_id):
@@ -376,6 +377,9 @@ def verify_offline_execution(pr, job_id):
     for ref_path, ref_test in CURATED_REF_TESTS.items():
         if changed.get(ref_path) is not None and ref_test not in expected_tests:
             expected_tests.append(ref_test)
+    if any(p.startswith("auto_tests/upstream/") and entry is not None for p, entry in changed.items()):
+        if UPSTREAM_CONTRACT_TEST not in expected_tests:
+            expected_tests.append(UPSTREAM_CONTRACT_TEST)
     expected_shells = [p for p, entry in sorted(changed.items()) if entry is not None and SHELL_DELTA_RE.fullmatch(p)]
     if not expected_tests and not expected_shells:
         return True
@@ -782,6 +786,15 @@ def bind_generated_updates(updates, live):
         bound.update(notices)
         return bound
     if set(product) <= set(CURATED_REF_TESTS) and all(CURATED_REF_TESTS[p] in live for p in product):
+        for path, raw in product.items():
+            try:
+                resolver._validate_merged_bytes(path, raw)
+            except resolver.ConflictResolutionError:
+                return None
+        bound = dict(product)
+        bound.update(notices)
+        return bound
+    if all(p.startswith("auto_tests/upstream/") for p in product) and UPSTREAM_CONTRACT_TEST in live:
         for path, raw in product.items():
             try:
                 resolver._validate_merged_bytes(path, raw)
