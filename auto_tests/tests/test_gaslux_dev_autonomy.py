@@ -800,6 +800,65 @@ class DevAutonomyTests(unittest.TestCase):
             srv.shutdown()
             srv.server_close()
 
+    def test_gen_prefix_artifact_validation_integrator_and_ci_repair(self):
+        import base64
+        import tempfile
+
+        live = {
+            autonomy.DEV_CI: ("100644", "blob", "3" * 40),
+        }
+        mod_bytes = b"def ok():\n    return True\n"
+        test_bytes = b"import unittest\nclass T(unittest.TestCase):\n    def test_ok(self):\n        self.assertTrue(True)\n"
+        with tempfile.TemporaryDirectory() as td:
+            cand = Path(td) / "gen-candidate.json"
+            cand.write_text(
+                autonomy.json.dumps({
+                    "schema": "gaslux-gen-candidate-v1",
+                    "base": self.base,
+                    "status": "ready",
+                    "task_id": "hop-shrink-111111111111",
+                    "source_sha": "1" * 40,
+                    "prefix": autonomy.GEN_PREFIX,
+                    "commit_msg": "feat(autonomy): hop shrink",
+                    "title": "dev: hop-shrink via generalized inference",
+                    "body": "summary",
+                    "updates_b64": {
+                        "assets/live/gaslux_hop_shrink_adapter.py": base64.b64encode(mod_bytes).decode(),
+                        "auto_tests/tests/test_hop_shrink_adapter.py": base64.b64encode(test_bytes).decode(),
+                    },
+                }),
+                encoding="utf-8",
+            )
+            with patch.object(autonomy, "required_ci_bytes", return_value=(b"", [])):
+                plan = autonomy.load_and_validate_candidate(cand, self.base, live)
+            self.assertIsNotNone(plan)
+            self.assertEqual(plan["prefix"], autonomy.GEN_PREFIX)
+
+        head = "c" * 40
+        gen_pr = {
+            "number": 500,
+            "state": "open",
+            "user": {"id": autonomy.PUBLISHER_ID, "login": autonomy.PUBLISHER_LOGIN, "type": "Bot"},
+            "head": {"ref": f"{autonomy.GEN_PREFIX}hop-shrink-{self.base}", "sha": head, "repo": {"full_name": autonomy.REPO}},
+            "base": {"ref": "dev", "sha": self.base, "repo": {"full_name": autonomy.REPO}},
+        }
+        base_tree = {autonomy.DEV_CI: ("100644", "blob", "3" * 40)}
+        head_tree = {
+            **base_tree,
+            "assets/live/gaslux_hop_shrink_adapter.py": ("100644", "blob", "a" * 40),
+            "auto_tests/tests/test_hop_shrink_adapter.py": ("100644", "blob", "b" * 40),
+        }
+        with (
+            patch.object(autonomy, "api", side_effect=lambda m, r, *a, **kw: {"parents": [{"sha": self.base}]} if r == f"/git/commits/{head}" else {}),
+            patch.object(autonomy, "tree", side_effect=lambda s: base_tree if s == self.base else head_tree),
+            patch.object(autonomy, "_fetch_blob_map", return_value={
+                "assets/live/gaslux_hop_shrink_adapter.py": mod_bytes,
+                "auto_tests/tests/test_hop_shrink_adapter.py": test_bytes,
+            }),
+            patch.object(autonomy, "required_ci_bytes", return_value=(b"", [])),
+        ):
+            self.assertTrue(autonomy.validate_published_gen_pr(gen_pr, self.base, base_tree))
+
 
 if __name__ == "__main__":
     unittest.main()

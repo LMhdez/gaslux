@@ -718,7 +718,7 @@ def _bot_repair_candidates(prs, base, live):
     """Inspect open bot PRs for deterministic repair opportunities."""
     for pr in prs:
         branch = pr["head"]["ref"]
-        if not publisher_created(pr) or not branch.startswith((PREFIX, upstream_importer.IMPORT_PREFIX)):
+        if not publisher_created(pr) or not branch.startswith((PREFIX, upstream_importer.IMPORT_PREFIX, GEN_PREFIX)):
             continue
         if _source_pr_rejected(branch):
             continue
@@ -1235,7 +1235,41 @@ def update_plans(prs, base, live, *, scan_deltas):
                      f"`{license_record['path']}`. Roles: {', '.join(item['roles'])}."),
         }
 
+def _fetch_live_bytes_fn(live):
+    def fetch_live_bytes(path):
+        entry = live.get(path)
+        if not _is_blob_ref(entry):
+            return None
+        return blob_bytes(entry[2], api("GET", f"/git/blobs/{entry[2]}"))
+    return fetch_live_bytes
+
+
+def _upstream_get(repo_name, route):
+    token = os.getenv("GASLUX_DEV_READ_TOKEN") or os.getenv("GH_TOKEN")
+    if not token:
+        return upstream_importer.reuse.public_get(repo_name, route)
+    url = f"https://api.github.com/repos/{repo_name}{route}"
+    req = Request(
+        url,
+        headers={
+            "Authorization": f"Bearer {token}",
+            "Accept": "application/vnd.github+json",
+            "User-Agent": "gaslux-upstream-reuse",
+            "X-GitHub-Api-Version": "2022-11-28",
+        },
+    )
+    opener = build_opener(ProxyHandler({}), upstream_importer.reuse.NoRedirect())
+    with opener.open(req, timeout=15) as resp:
+        return json.loads(resp.read(upstream_importer.reuse.MAX_RESPONSE + 1))
+
+
+def generate_candidate_artifact(output_path):
+    """Run untrusted inference + isolated test verification without Publisher credentials and write a candidate artifact."""
+    base = current_base()
+    live = tree(base)
+    fetch_live_bytes = _fetch_live_bytes_fn(live)
     gaps = discover_functional_gaps(live, fetch_live_bytes=fetch_live_bytes)
+    payload = {"schema": "gaslux-gen-candidate-v1", "base": base, "status": "idle"}
     if gaps and inference_available():
         sources = configured_sources()
         for gap in gaps[:3]:
@@ -1248,10 +1282,92 @@ def update_plans(prs, base, live, *, scan_deltas):
                 report(status="general_inference_error", gap=gap["id"], error=type(exc).__name__)
                 continue
             if plan is not None:
-                yield plan
+                payload = {
+                    "schema": "gaslux-gen-candidate-v1",
+                    "base": base,
+                    "status": "ready",
+                    "task_id": plan["task_id"],
+                    "source_sha": plan["source_sha"],
+                    "prefix": plan["prefix"],
+                    "commit_msg": plan["commit_msg"],
+                    "title": plan["title"],
+                    "body": plan["body"],
+                    "updates_b64": {
+                        p: base64.b64encode(raw).decode("ascii")
+                        for p, raw in sorted(plan["updates_bytes"].items())
+                    },
+                }
+                break
+    out = Path(output_path)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(json.dumps(payload, sort_keys=True), encoding="utf-8")
+    report(status="general_candidate_artifact", base=base, candidate_status=payload["status"])
+    return payload
 
 
-def tick(role):
+def load_and_validate_candidate(candidate_path, base, live):
+    """Statically re-validate a dev_generator artifact before authenticated publishing (no code execution)."""
+    p = Path(candidate_path)
+    if not p.is_file() or p.is_symlink():
+        return None
+    data = json.loads(p.read_text(encoding="utf-8"))
+    if (
+        type(data) is not dict
+        or data.get("schema") != "gaslux-gen-candidate-v1"
+        or data.get("status") != "ready"
+        or data.get("base") != base
+        or data.get("prefix") != GEN_PREFIX
+        or not SHA.fullmatch(str(data.get("source_sha", "")))
+        or not isinstance(data.get("updates_b64"), dict)
+    ):
+        return None
+    raw_updates = {}
+    for path, b64 in data["updates_b64"].items():
+        if not isinstance(path, str) or not isinstance(b64, str) or not resolver.is_allowed_path(path):
+            return None
+        raw = base64.b64decode(b64, validate=True)
+        resolver._validate_merged_bytes(path, raw)
+        raw_updates[path] = raw
+    bound = bind_generated_updates(raw_updates, live)
+    if bound is None:
+        return None
+    return {
+        "task_id": str(data["task_id"]),
+        "source_sha": data["source_sha"],
+        "updates_bytes": bound,
+        "prefix": GEN_PREFIX,
+        "commit_msg": str(data["commit_msg"])[:120],
+        "title": str(data["title"])[:160],
+        "body": str(data["body"])[:4000],
+    }
+
+
+def validate_published_gen_pr(pr, base, live):
+    """Validate an already-published bot/gaslux-gen- PR without running inference or Ollama."""
+    if not publisher_created(pr) or not same_repo(pr):
+        return False
+    branch = (pr.get("head") or {}).get("ref", "")
+    head = (pr.get("head") or {}).get("sha", "")
+    if not branch.startswith(GEN_PREFIX) or not SHA.fullmatch(head):
+        return False
+    parents = api("GET", f"/git/commits/{head}")["parents"]
+    if [parent["sha"] for parent in parents] != [base]:
+        return False
+    pr_delta = delta(tree(base), tree(head))
+    if not pr_delta or any(entry is None for entry in pr_delta.values()):
+        return False
+    if any(not resolver.is_allowed_path(path) for path in pr_delta):
+        return False
+    try:
+        pr_bytes = _fetch_blob_map(pr_delta)
+        for path, raw in pr_bytes.items():
+            resolver._validate_merged_bytes(path, raw)
+    except (ValueError, KeyError, OSError, resolver.ConflictResolutionError):
+        return False
+    return bind_generated_updates(pr_bytes, live) is not None
+
+
+def tick(role, *, candidate_path=None):
     base = current_base()
     live = tree(base)
     if role != "lifecycle" and not policy_ready():
@@ -1331,6 +1447,9 @@ def tick(role):
 
     if role == "integrator":
         close_superseded_generated(prs, base, live)
+        for pr in prs:
+            if validate_published_gen_pr(pr, base, live) and integrate(pr, base):
+                return
 
     open_branches = {pr["head"]["ref"]: pr for pr in prs}
     generated = any(branch.startswith((ci_repair.REPAIR_PREFIX, upstream_importer.IMPORT_PREFIX, GEN_PREFIX))
@@ -1348,11 +1467,20 @@ def tick(role):
         if role == "factory" and not current and publish_updates(base=base, live=live, **plan):
             return
 
+    if role == "factory" and candidate_path:
+        plan = load_and_validate_candidate(candidate_path, base, live)
+        if plan is not None:
+            branch = f"{plan['prefix']}{plan['task_id']}-{base}"
+            if branch not in open_branches:
+                publish_updates(base=base, live=live, **plan)
+
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("role", choices=("lifecycle", "factory", "integrator"))
-    role = parser.parse_args().role
+    parser.add_argument("role", choices=("lifecycle", "generate", "factory", "integrator"))
+    parser.add_argument("--output", default="evidence/gen-candidate.json")
+    parser.add_argument("--candidate", default=None)
+    args = parser.parse_args()
     if (
         os.environ.get("GITHUB_REPOSITORY") != REPO
         or os.environ.get("GITHUB_REF") != "refs/heads/main"
@@ -1360,7 +1488,10 @@ def main():
         or os.environ.get("GASLUX_PRODUCTION_MERGE_ENABLED") != "false"
     ):
         parser.error("Experimental autonomy requires trusted main and a disabled production merge flag")
-    tick(role)
+    if args.role == "generate":
+        generate_candidate_artifact(args.output)
+    else:
+        tick(args.role, candidate_path=args.candidate)
 
 
 if __name__ == "__main__":

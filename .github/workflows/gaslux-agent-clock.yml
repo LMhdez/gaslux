@@ -432,22 +432,21 @@ jobs:
           python3 -I auto_tests/tools/gaslux_dev_autonomy.py integrator
           python3 -I auto_tests/tools/gaslux_agent_reconcile.py --reconcile-dev-history
 
-  dev_factory:
+  dev_generator:
     needs: [dev_lifecycle, dev_integrator]
-    environment: gaslux-main-publisher
+    if: >-
+      needs.dev_lifecycle.outputs.general_gap == 'true' &&
+      (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+    continue-on-error: true
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 18
     permissions:
       contents: read
-      actions: read
-      checks: read
-      pull-requests: read
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
-      - name: Start existing local Ollama qwen3.5:9b inference engine when gaps exist
-        if: needs.dev_lifecycle.outputs.general_gap == 'true' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+      - name: Start existing local Ollama qwen3.5:9b inference engine (untrusted, zero Publisher secrets)
         env:
           OLLAMA_HOST: 127.0.0.1:11434
         run: |
@@ -463,6 +462,45 @@ jobs:
             done
             timeout 720 ollama pull qwen3.5:9b
           fi
+      - name: Generate and isolate-test candidate without Publisher credentials
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GASLUX_DEV_READ_TOKEN: ${{ github.token }}
+          GASLUX_DEV_AUTONOMY_ENABLED: ${{ vars.GASLUX_DEV_AUTONOMY_ENABLED }}
+          GASLUX_PRODUCTION_MERGE_ENABLED: ${{ vars.GASLUX_PRODUCTION_MERGE_ENABLED }}
+          GASLUX_INFERENCE_ENDPOINT: http://127.0.0.1:11434
+        run: python3 -I auto_tests/tools/gaslux_dev_autonomy.py generate --output evidence/gen-candidate.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: hashFiles('evidence/gen-candidate.json') != ''
+        with:
+          name: gaslux-dev-general-candidate
+          path: evidence/gen-candidate.json
+          retention-days: 3
+
+  dev_factory:
+    needs: [dev_lifecycle, dev_integrator, dev_generator]
+    if: >-
+      always() && !cancelled() &&
+      needs.dev_lifecycle.result == 'success' &&
+      needs.dev_integrator.result == 'success'
+    environment: gaslux-main-publisher
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+      checks: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Download generated candidate artifact if available (optional)
+        continue-on-error: true
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: gaslux-dev-general-candidate
+          path: evidence/
       - name: Mint the existing repository-scoped Publisher identity
         id: publisher
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
@@ -473,11 +511,10 @@ jobs:
           repositories: gaslux
           permission-contents: write
           permission-pull-requests: write
-      - name: Apply the next reviewed product patch and open a dev PR
+      - name: Apply the next reviewed product patch or statically validated candidate and open a dev PR
         env:
           GH_TOKEN: ${{ steps.publisher.outputs.token }}
           GASLUX_DEV_READ_TOKEN: ${{ github.token }}
           GASLUX_DEV_AUTONOMY_ENABLED: ${{ vars.GASLUX_DEV_AUTONOMY_ENABLED }}
           GASLUX_PRODUCTION_MERGE_ENABLED: ${{ vars.GASLUX_PRODUCTION_MERGE_ENABLED }}
-          GASLUX_INFERENCE_ENDPOINT: http://127.0.0.1:11434
-        run: python3 -I auto_tests/tools/gaslux_dev_autonomy.py factory
+        run: python3 -I auto_tests/tools/gaslux_dev_autonomy.py factory --candidate evidence/gen-candidate.json
