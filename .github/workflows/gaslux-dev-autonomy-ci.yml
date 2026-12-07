@@ -52,6 +52,7 @@ jobs:
             auto_tests/tests/test_preferred_boot_path.py
           )
           for opt in \
+            auto_tests/tests/test_upstream_module_contracts.py \
             auto_tests/tests/test_cachyos_native_preflight.py \
             auto_tests/tests/test_popos_native_preflight.py \
             auto_tests/tests/test_bazzite_atomic_preflight.py \
@@ -84,7 +85,12 @@ jobs:
               name = m.group(1)
               if name.startswith("gaslux_"):
                   continue
-              if pathlib.Path(f"auto_tests/tools/{name}.py").is_file() or pathlib.Path(f"assets/live/gaslux_{name}.py").is_file():
+              if (
+                  name.startswith("upstream_")
+                  or name.endswith(("_adapter", "_integration"))
+                  or pathlib.Path(f"auto_tests/tools/{name}.py").is_file()
+                  or pathlib.Path(f"assets/live/gaslux_{name}.py").is_file()
+              ):
                   text = p.read_text(encoding="utf-8", errors="ignore")
                   if not re.search(r"\bos\.environ\b|auto_tests\.app|tools\.deployment_audit|goal_supervisor|lab_media_probe|windows_vm_host_capacity|compact_ovmf_target", text):
                       found.add(s)
