@@ -87,12 +87,12 @@ jobs:
                   continue
               if (
                   name.startswith("upstream_")
-                  or name.endswith(("_adapter", "_integration"))
+                  or name.endswith("_adapter")
                   or pathlib.Path(f"auto_tests/tools/{name}.py").is_file()
                   or pathlib.Path(f"assets/live/gaslux_{name}.py").is_file()
               ):
                   text = p.read_text(encoding="utf-8", errors="ignore")
-                  if not re.search(r"\bos\.environ\b|auto_tests\.app|tools\.deployment_audit|goal_supervisor|lab_media_probe|windows_vm_host_capacity|compact_ovmf_target", text):
+                  if not re.search(r"\bos\.environ\b|\bPIL\b|auto_tests\.app|tools\.deployment_audit|goal_supervisor|lab_media_probe|windows_vm_host_capacity|compact_ovmf_target", text):
                       found.add(s)
           base = os.environ.get("PR_BASE_SHA") or os.environ.get("PUSH_BEFORE_SHA") or ""
           if re.fullmatch(r"[0-9a-f]{40}", base) and base != "0" * 40:
