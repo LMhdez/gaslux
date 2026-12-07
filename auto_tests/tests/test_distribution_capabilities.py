@@ -296,3 +296,32 @@ def test_match_zorin_and_mint_iso_descriptors():
 
     tampered = dict(by_id["zorin"], isoInstallerSha256="0" * 64)
     assert module.match_zorin_181_iso_descriptor(tampered)["pinnedDescriptorMatches"] is False
+
+
+@pytest.mark.parametrize(
+    ("distro", "module_name", "fn_name"),
+    [
+        ("mint", "gaslux_distribution_capabilities", "assess_mint_lifecycle"),
+        ("zorin", "gaslux_distribution_capabilities", "assess_zorin_lifecycle"),
+        ("zorin", "gaslux_candidate_handoff", "assess_zorin_lifecycle"),
+        ("cachyos", "gaslux_distribution_capabilities", "assess_cachyos_lifecycle"),
+        ("cachyos", "gaslux_cachyos_preflight", "assess_cachyos_lifecycle"),
+        ("popos", "gaslux_distribution_capabilities", "assess_popos_lifecycle"),
+        ("popos", "gaslux_popos_preflight", "assess_popos_lifecycle"),
+        ("q4os", "gaslux_distribution_capabilities", "assess_q4os_lifecycle"),
+        ("q4os", "gaslux_q4os_preflight", "assess_q4os_lifecycle"),
+        ("bazzite", "gaslux_distribution_capabilities", "assess_bazzite_lifecycle"),
+        ("bazzite", "gaslux_bazzite_preflight", "assess_bazzite_lifecycle"),
+    ],
+)
+def test_per_distro_lifecycle_helpers_delegate_and_stay_fail_closed(distro, module_name, fn_name):
+    import sys
+
+    sys.path.insert(0, str(ROOT / "assets/live"))
+    mod = __import__(module_name)
+    res = getattr(mod, fn_name)({"source-authenticity": True})
+    assert res["backend"] == distro
+    assert "install" in res["missingGates"]
+    assert "source-authenticity" not in res["missingGates"]
+    assert res["installationAuthorized"] is False
+    assert res["releaseEligible"] is False

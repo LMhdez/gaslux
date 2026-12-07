@@ -46,3 +46,9 @@ def probe_cachyos(
     result["archisoHandoffVerified"] = False
     result["pacstrapVerified"] = False
     return result
+
+
+def assess_cachyos_lifecycle(evidence: dict) -> dict:
+    from gaslux_distribution_capabilities import assess_distribution_lifecycle
+
+    return assess_distribution_lifecycle("cachyos", evidence)

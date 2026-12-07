@@ -53,3 +53,9 @@ def probe_popos(
     result["fullDiskEncryptionRequested"] = full_disk_encryption
     result["nativeInstallerAgentVerified"] = False
     return result
+
+
+def assess_popos_lifecycle(evidence: dict) -> dict:
+    from gaslux_distribution_capabilities import assess_distribution_lifecycle
+
+    return assess_distribution_lifecycle("popos", evidence)
