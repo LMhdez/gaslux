@@ -74,7 +74,9 @@ function Assert-GasluxDistributionCapabilities {
     return $Capabilities.status -ceq 'released'
 }
 
-Import-Module (Join-Path $PSScriptRoot 'Gaslux.HopCatalogAdapter.psm1') -Force
+if (-not (Get-Command Test-GasluxHopCatalogEntry -ErrorAction SilentlyContinue)) {
+    Import-Module (Join-Path $PSScriptRoot 'Gaslux.HopCatalogAdapter.psm1')
+}
 
 function Assert-GasluxCatalogEntry {
     [CmdletBinding()]
