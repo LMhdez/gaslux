@@ -10,14 +10,14 @@ import re
 import sys
 from urllib.error import HTTPError
 from urllib.parse import urlencode, urlparse
-from urllib.request import ProxyHandler, Request, build_opener
+from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from gaslux_agent_integrate import REPO, SHA, api as github_api  # noqa: E402
 from gaslux_agent_history import ROLES, task_context  # noqa: E402
 import gaslux_ci_repair as ci_repair  # noqa: E402
 import gaslux_conflict_resolver as resolver  # noqa: E402
-from gaslux_history_ast import NoRedirect, blob_bytes  # noqa: E402
+from gaslux_history_ast import blob_bytes  # noqa: E402
 from gaslux_dev_reuse_queue import (  # noqa: E402
     CAPABILITIES, CAPABILITY_SCOPE, CAPABILITY_TESTS, OWNER_ID, diagnostics_only, discover,
     offline_fixture, offline_python,
@@ -326,13 +326,18 @@ TEST_DELTA_RE = re.compile(r"auto_tests/(?:tests/)?test_[a-z0-9_]+\.py\Z")
 SHELL_DELTA_RE = re.compile(r"assets/live/[A-Za-z0-9_.-]+\.sh\Z")
 
 
+class _CaptureRedirect(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
 def fetch_job_log(job_id):
     if type(job_id) is not int or job_id <= 0:
         raise ValueError("Invalid job ID")
     token = os.getenv("GASLUX_DEV_READ_TOKEN") or os.environ.get("GH_TOKEN")
     if not token:
         raise RuntimeError("GitHub token absent")
-    opener = build_opener(ProxyHandler({}), NoRedirect())
+    opener = build_opener(ProxyHandler({}), _CaptureRedirect())
     req = Request(
         f"https://api.github.com/repos/{REPO}/actions/jobs/{job_id}/logs",
         headers={
