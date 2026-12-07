@@ -1,5 +1,5 @@
 BeforeAll {
-    Import-Module (Join-Path $PSScriptRoot '..' 'Scripts' 'modules' 'Gaslux.HopCatalogAdapter.psm1') -Force
+    Import-Module (Join-Path $PSScriptRoot '..\Scripts\modules\Gaslux.HopCatalogAdapter.psm1') -Force
 }
 
 Describe 'Gaslux.HopCatalogAdapter' {
