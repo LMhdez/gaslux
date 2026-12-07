@@ -716,6 +716,30 @@ class DevAutonomyTests(unittest.TestCase):
         self.assertEqual(selected["path"], "src/modules/mount/main.py")
         blob.assert_called_once()
 
+    def test_native_upstream_precedes_hop_vm_reference_for_native_gap(self):
+        native = "calamares/calamares"
+        hop = "Arjun-Ingole/hop"
+        sources = [{"repository": repo, "sha": self.base, "roles": ["q4os"]}
+                   for repo in (hop, native)]
+        rows = {
+            native: [{"path": "src/modules/mount/main.py", "type": "blob", "mode": "100644", "size": 200}],
+            hop: [{"path": "tools/vm/calamares/prepare.ps1", "type": "blob", "mode": "100644", "size": 10}],
+        }
+        with (
+            patch.object(autonomy.upstream_importer, "verify_repo_license", return_value={"spdx": "GPL-3.0"}),
+            patch.object(autonomy.upstream_importer, "_fetch_verified_blob", return_value=b"# native runtime"),
+        ):
+            selected = autonomy.search_upstream_for_gap(
+                {"roles": ["q4os"], "keyword": "calamares"}, sources,
+                get=lambda repo, _: {"tree": rows[repo], "truncated": False},
+            )
+            rejected = autonomy.search_upstream_for_gap(
+                {"roles": ["q4os"], "keyword": "calamares"}, sources[:1],
+                get=lambda repo, _: {"tree": rows[repo], "truncated": False},
+            )
+        self.assertEqual(selected["repository"], native)
+        self.assertIsNone(rejected)
+
     def test_verified_upstream_license_is_bound_to_opencode_plan(self):
         import base64
         import hashlib

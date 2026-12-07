@@ -12,6 +12,7 @@ MAX_EDITS = 6
 MAX_READ = 6000
 MAX_INITIAL_SOURCE = 8000
 MAX_INITIAL_UPSTREAM = 2800
+MAX_LOCAL_UPSTREAM = 1600
 MAX_TEST_REPLY = 8192
 
 
@@ -53,6 +54,14 @@ SCHEMAS = dict(
                        "items": schema("Exact file edit", EDIT_PROPERTIES, list(EDIT_PROPERTIES))[1]}},
             ["edits"],
         ),
+        "stage_file": schema(
+            "Edit one numbered file from inspect_task. Use its current version and unique before text; "
+            "empty before only for a new file. Tests run when all required files are edited.",
+            {"file": {"type": "integer", "minimum": 1},
+             "version": {"type": "integer", "minimum": 0},
+             "before": EDIT_PROPERTIES["before"], "after": EDIT_PROPERTIES["after"]},
+            ["file", "version", "before", "after"],
+        ),
         "run_tests": schema(
             "Run the task's fixed offline tests on the current edits. Repair failures and rerun.",
             {},
@@ -69,11 +78,11 @@ SCHEMAS = dict(
 
 def schemas_for_task(task):
     if task.get("compact_cycle") is True:
-        # Keep investigation tools. Force coordinated edits plus a real test
-        # rather than making the small CPU model spend separate inference turns.
-        names = ("inspect_task", "read_candidate", "search_source", "replace_candidates")
+        # Small CPU model: one short file edit at a time. The broker binds
+        # the file number/version to the exact observed preimage SHA.
+        names = ("inspect_task", "read_candidate", "search_source", "stage_file")
         return {name: SCHEMAS[name] for name in names}
-    return SCHEMAS
+    return {name: schema for name, schema in SCHEMAS.items() if name != "stage_file"}
 
 
 def read_task(path):
@@ -103,6 +112,14 @@ class DevWorkspace(broker.Workspace):
         self.inspected = False
         self.read = set()
         self.updates = {}
+        # New implementation first, then consumer, then tests. Scope is
+        # determined exclusively by the exact-dev controller, never the model.
+        paths = sorted(task["editable"], key=lambda p: (
+            p == task.get("test"), p == task.get("target"), p))
+        self.slots = dict(enumerate(paths, 1))
+        self.file_numbers = {p: n for n, p in self.slots.items()}
+        self.versions = {p: 0 for p in paths}
+        self.read_versions = {}
         self.log({"event": "sandbox", "proof": proof})
 
     def call(self, name, args):
@@ -125,17 +142,19 @@ class DevWorkspace(broker.Workspace):
                 size = len(source.encode("utf-8"))
                 if size > min(MAX_READ, remaining):
                     continue
-                preimages[path] = {"source": source, "sha256": digest(source)}
+                preimages[path] = self.preimage(path, source)
                 self.read.add(path)
                 remaining -= size
             upstream = self.task.get("upstream", {}).get("file")
             excerpt = None
             if upstream in self.references:
                 source = self.references[upstream]
-                prefix = source[:MAX_INITIAL_UPSTREAM]
+                prefix = source[:MAX_LOCAL_UPSTREAM if self.compact_cycle else MAX_INITIAL_UPSTREAM]
                 excerpt = {"path": upstream, "source": prefix, "sha256": digest(source),
                            "next_offset": len(prefix) if len(prefix) < len(source) else None}
             result = dict(self.task, files=files, preimages=preimages, upstream_excerpt=excerpt)
+            if self.compact_cycle:
+                result["pending"] = self.pending()
             event = {"event": name}
             if self.compact_cycle and first:
                 baseline = self.test_snapshot()
@@ -164,6 +183,8 @@ class DevWorkspace(broker.Workspace):
             return {"matches": hits}
         if name == "run_tests":
             return self.run_tests()
+        if name == "stage_file":
+            return self.stage_file(args)
         if name == "replace_candidates":
             changes = args["edits"]
             if (type(changes) is not list or not 1 <= len(changes) <= MAX_BATCH_EDITS
@@ -178,23 +199,11 @@ class DevWorkspace(broker.Workspace):
                     raise ValueError("DUPLICATE_EDIT_PATH")
                 staged[path] = updated
                 records.append(record)
-            # Validate every preimage before mutating workspace state.
-            # A compact first batch must cover the whole task, not a single
-            # adapter or test with the consumer still missing.
-            if self.compact_cycle and not self.updates and set(staged) != set(self.task["editable"]):
-                raise ValueError("INCOMPLETE_BATCH")
-            event = {"event": name, "edits": records}
-            if not self.compact_cycle:
-                self.log(event)
+            # Validate all preimages before changing state.
+            self.log({"event": name, "edits": records})
             self.updates.update(staged)
             self.edits += len(staged)
-            result = {"status": "EDITED", "sha256": {p: digest(v) for p, v in staged.items()}}
-            if self.compact_cycle:
-                tested = self.test_snapshot()
-                event["test"] = {"sha256": tested["sha256"], "status": tested["status"]}
-                self.log(event)
-                result["test"] = tested
-            return result
+            return {"status": "EDITED", "sha256": {p: digest(v) for p, v in staged.items()}}
         path = args["path"]
         if type(path) is not str or (
             path not in self.references and path not in self.task["editable"]
@@ -208,16 +217,53 @@ class DevWorkspace(broker.Workspace):
                 raise ValueError("READ_SCOPE")
             self.read.add(path)
             self.log({"event": name, "path": path, "sha256": current})
-            return {
-                "source": source[offset : offset + MAX_READ],
-                "sha256": current,
-                "next_offset": offset + MAX_READ if offset + MAX_READ < len(source) else None,
-            }
+            result = self.preimage(path, source)
+            result["source"] = source[offset : offset + MAX_READ]
+            result["next_offset"] = offset + MAX_READ if offset + MAX_READ < len(source) else None
+            return result
         path, updated, record = self.prepare_edit(args)
         self.log({"event": name, **record})
         self.updates[path] = updated
         self.edits += 1
         return {"status": "EDITED", "sha256": record["sha256"]}
+
+    def preimage(self, path, source):
+        sha = digest(source)
+        if self.compact_cycle and path in self.file_numbers:
+            self.read_versions[path] = (self.versions[path], sha)
+            return {"source": source, "file": self.file_numbers[path], "version": self.versions[path]}
+        return {"source": source, "sha256": sha}
+
+    def pending(self):
+        return [{"file": n, "path": p} for n, p in self.slots.items() if p not in self.updates]
+
+    def stage_file(self, args):
+        number, version = args["file"], args["version"]
+        if type(number) is not int or number not in self.slots or type(version) is not int:
+            raise ValueError("EDIT_SCOPE")
+        path = self.slots[number]
+        source = self.updates.get(path, self.references.get(path, ""))
+        current = digest(source)
+        if self.read_versions.get(path) != (version, current) or version != self.versions[path]:
+            raise ValueError("STALE_OR_AMBIGUOUS_EDIT")
+        path, updated, record = self.prepare_edit({
+            "path": path, "expected_sha256": current,
+            "before": args["before"], "after": args["after"],
+        })
+        self.updates[path] = updated
+        self.edits += 1
+        self.versions[path] += 1
+        self.read_versions[path] = (self.versions[path], record["sha256"])
+        remaining = self.pending()
+        event = {"event": "stage_file", **record}
+        result = {"status": "EDITED", "file": number, "version": self.versions[path],
+                  "pending": remaining}
+        if not remaining:
+            tested = self.test_snapshot()
+            event["test"] = {"sha256": tested["sha256"], "status": tested["status"]}
+            result["test"] = tested
+        self.log(event)
+        return result
 
     def prepare_edit(self, args):
         path = args["path"]

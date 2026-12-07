@@ -875,7 +875,9 @@ def search_upstream_for_gap(gap, sources, *, get):
     keyword = str(gap.get("keyword", "")).casefold()
     ranked = sorted(
         sources,
-        key=lambda s: (len(roles & set(s.get("roles", ()))) == 0, s["repository"].casefold()),
+        key=lambda s: (len(roles & set(s.get("roles", ()))) == 0,
+                       bool(keyword and keyword not in s["repository"].casefold()),
+                       s["repository"].casefold()),
     )
     for src in ranked:
         if not (roles & set(src.get("roles", ()))):
@@ -903,7 +905,7 @@ def search_upstream_for_gap(gap, sources, *, get):
                 continue
             src_path = item.get("path", "")
             segments = src_path.casefold().split("/")
-            if any(part in {"ci", ".github", "test", "tests", "docs", "locale", "build"}
+            if any(part in {"ci", ".github", "test", "tests", "docs", "locale", "build", "vm"}
                    for part in segments[:-1]):
                 continue
             if repo.casefold() in {"arjun-ingole/hop", "leon-swains/hop"} and upstream_importer.HOP_FORBIDDEN_RE.search(src_path):

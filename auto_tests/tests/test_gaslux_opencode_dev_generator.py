@@ -252,16 +252,14 @@ class DevWorkspace(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "DEV_TEST_BINDING"):
                 generator.verify_journal(root, events, controller, refs)
 
-    def test_compact_cycle_batches_real_test_receipts_without_extra_model_calls(self):
+    def test_compact_cycle_stages_short_edits_and_tests_only_complete_revisions(self):
         proof = dict.fromkeys(generator.iterative.PROOF_KEYS, True) | {"landlock_abi": 4}
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             refs = {"a.py": "old\n", "b.py": "before\n"}
             task = {"editable": sorted(refs), "compact_cycle": True}
             state = workspace.DevWorkspace(root, task, refs, proof, None)
-            self.assertEqual(set(state.schemas), {"inspect_task", "read_candidate", "search_source", "replace_candidates"})
-            self.assertNotIn("replace_candidate", state.schemas)
-            self.assertNotIn("run_tests", state.schemas)
+            self.assertEqual(set(state.schemas), {"inspect_task", "read_candidate", "search_source", "stage_file"})
             observed = []
 
             def test_snapshot():
@@ -273,20 +271,30 @@ class DevWorkspace(unittest.TestCase):
             with patch.object(state, "test_snapshot", side_effect=test_snapshot) as tests:
                 initial = state.call("inspect_task", {})
                 self.assertEqual(initial["baseline"]["status"], "RED")
-                changes = [{"path": p, "before": initial["preimages"][p]["source"], "after": "new\n",
-                            "expected_sha256": initial["preimages"][p]["sha256"]} for p in sorted(refs)]
-                with self.assertRaisesRegex(ValueError, "INCOMPLETE_BATCH"):
-                    state.call("replace_candidates", {"edits": changes[:1]})
+                changes = [{"file": initial["preimages"][p]["file"],
+                            "version": initial["preimages"][p]["version"],
+                            "before": initial["preimages"][p]["source"], "after": "new\n"}
+                           for p in sorted(refs)]
+                with self.assertRaisesRegex(ValueError, "EDIT_SCOPE"):
+                    state.call("stage_file", dict(changes[0], file=999))
+                with self.assertRaisesRegex(ValueError, "STALE_OR_AMBIGUOUS_EDIT"):
+                    state.call("stage_file", dict(changes[0], version=1))
                 self.assertEqual(state.updates, {})
+                result = state.call("stage_file", changes[0])
+                self.assertEqual(len(result["pending"]), 1)
+                self.assertNotIn("test", result)
                 self.assertEqual(tests.call_count, 1)
-                result = state.call("replace_candidates", {"edits": changes})
+                with self.assertRaisesRegex(ValueError, "STALE_OR_AMBIGUOUS_EDIT"):
+                    state.call("stage_file", changes[0])
+                result = state.call("stage_file", changes[1])
                 self.assertEqual(result["test"]["status"], "PASS")
+                self.assertEqual(result["pending"], [])
                 self.assertEqual(tests.call_count, 2)
-            events = ["inspect_task", "replace_candidates"]
+            events = ["inspect_task", "stage_file", "stage_file"]
             controller = SimpleNamespace(observed=observed, passing=(state.updates, 2))
             self.assertEqual(generator.verify_journal(root, events, controller, refs),
                              ({"a.py": b"new\n", "b.py": b"new\n"}, 2))
-            journal = root / "event-02.json"
+            journal = root / "event-03.json"
             row = json.loads(journal.read_text())
             row["test"]["sha256"] = "0" * 64
             journal.write_text(json.dumps(row))
@@ -305,6 +313,8 @@ class DevWorkspace(unittest.TestCase):
                 self.assertEqual(config["permission"][name], "allow")
             self.assertNotIn(generator.iterative.PREFIX + "run_tests", config["permission"])
             self.assertNotIn(generator.iterative.PREFIX + "replace_candidate", config["permission"])
+            self.assertNotIn(generator.iterative.PREFIX + "replace_candidates", config["permission"])
+            self.assertIn(generator.iterative.PREFIX + "stage_file", config["permission"])
             self.assertEqual(config["permission"]["*"], "deny")
             self.assertIn("includes baseline", config["agent"]["gaslux-lab"]["prompt"])
 

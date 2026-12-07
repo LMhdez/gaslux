@@ -42,15 +42,14 @@ PROMPT = (
 
 
 LOCAL_PROMPT = (
-    "Load gaslux-history-reuse, then call gaslux_workspace_inspect_task once. "
-    "It returns the real baseline verdict, required editable files, exact SHA preimages and upstream excerpt. "
-    "Read only missing necessary context. Your first gaslux_workspace_replace_candidates call MUST include "
-    "one edit for EVERY editable path (implementation, actual consumer, and behavioral test when required). "
-    "Use minimal code, exact SHA and before text; for new files before is empty. "
-    "The batch runs the real tests automatically. On RED, repair only the affected files in another batch. "
-    "On PASS, finish immediately without rereading or repeating tests. "
-    "Use unittest positive and negative behavior checks, not placeholders or self-assertions. "
-    "No shell, network, physical disk writes, weakened checks, or publishing."
+    "Load gaslux-history-reuse. Call inspect_task once for numbered files, versions, source and baseline. "
+    "Use stage_file for one small edit at a time, following the pending order. "
+    "Each edit needs only file number, current version, unique before text and replacement. "
+    "For a new file before is empty. Do not copy entire existing files. "
+    "Implement the adapter, wire its actual consumer, then add concise unittest behavior checks. "
+    "The broker runs the full candidate tests automatically after all files are staged. "
+    "Repair RED with a small edit; finish immediately on PASS. "
+    "Read/search only for missing context. Never claim authority or disk writes."
 )
 
 
@@ -205,6 +204,7 @@ class TestController:
     def __init__(self, task, source, root):
         self.task, self.source, self.root = task, source, root
         self.observed = []
+        self.verdicts = []
         self.passing = None
 
     def serve(self, channel):
@@ -228,6 +228,9 @@ class TestController:
                     raise ValueError("TEST_REQUEST_SCOPE")
                 result = candidate_tests(updates, self.task, self.source, self.root)
                 self.observed.append((workspace.revision(updates), result["status"]))
+                self.verdicts.append({"status": result["status"], "cases": result["cases"],
+                                      "diagnosis": result["diagnosis"],
+                                      "edited_files": len(updates)})
                 self.passing = (updates, result["cases"]) if result["status"] == "PASS" else None
                 channel.sendall((json.dumps(result, ensure_ascii=False) + "\n").encode("utf-8"))
         raise ValueError("TEST_REQUEST_COUNT")
@@ -250,8 +253,8 @@ def verify_journal(state, events, controller, references):
         raise ValueError("DEV_JOURNAL_BINDING")
     edits, tested = {}, []
     for row in rows[1:]:
-        if row["event"] in {"replace_candidate", "replace_candidates"}:
-            changes = [row] if row["event"] == "replace_candidate" else row["edits"]
+        if row["event"] in {"replace_candidate", "replace_candidates", "stage_file"}:
+            changes = row["edits"] if row["event"] == "replace_candidates" else [row]
             if not isinstance(changes, list) or not 1 <= len(changes) <= workspace.MAX_BATCH_EDITS:
                 raise ValueError("DEV_EDIT_BINDING")
             paths = set()
@@ -267,7 +270,7 @@ def verify_journal(state, events, controller, references):
             # Compact calls contain the actual controller test receipt.
             # It must match the cumulative exact-file revision at this event.
             receipt = row["test"]
-            if (row["event"] not in {"inspect_task", "replace_candidates"}
+            if (row["event"] not in {"inspect_task", "replace_candidates", "stage_file"}
                     or type(receipt) is not dict or set(receipt) != {"sha256", "status"}
                     or receipt["status"] not in {"RED", "PASS"}
                     or receipt["sha256"] != workspace.digest(json.dumps(edits, sort_keys=True))
@@ -338,6 +341,7 @@ def attempt(binary, ripgrep, route, task, source, root, timeout):
         result["failure"] = iterative.fixed_failure(error)
         if isinstance(error, (trial.TrialFailure, boundary.BoundaryFailure)):
             result["failure_detail"] = getattr(error, "detail", None) or str(error)
+    result["test_verdicts"] = controller.verdicts
     result["elapsed_seconds"] = round(time.monotonic() - started, 2)
     return updates, result
 
