@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 from gaslux_lab_media_probe import ProbeRefusal, diagnostic
+from gaslux_popos_distinst_adapter import select_popos_bootloader
 
 FIRMWARE_BOOTLOADERS = {"bios/mbr": "grub", "uefi/gpt": "systemd-boot"}
 IMAGE_VARIANTS = frozenset({"generic", "nvidia"})
@@ -34,6 +35,12 @@ def probe_popos(
         raise ProbeRefusal("Encryption and Windows disk-sharing status must be boolean")
     if full_disk_encryption and windows_shared_disk:
         raise ProbeRefusal("Pop!_OS full-disk encryption on shared Windows disk is unsupported")
+    try:
+        distinst_plan = select_popos_bootloader(firmware, partition_style, secure_boot_enabled)
+    except ValueError as exc:
+        raise ProbeRefusal(str(exc)) from exc
+    if distinst_plan["bootloader"] != bootloader:
+        raise ProbeRefusal("Bootloader does not match Pop!_OS distinst layout contract")
     result = diagnostic(
         iso_path=iso_path,
         expected_size=iso_size,

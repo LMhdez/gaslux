@@ -20,6 +20,28 @@ class PoposDistinstAdapterTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             select_popos_bootloader('uefi', 'mbr', False)
 
+    def test_popos_preflight_uses_distinst_adapter(self):
+        from pathlib import Path
+        import sys
+        sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'assets' / 'live'))
+        from gaslux_lab_media_probe import ProbeRefusal
+        from gaslux_popos_preflight import probe_popos
+
+        with self.assertRaises(ProbeRefusal):
+            probe_popos(
+                iso_path='/tmp/missing.iso',
+                iso_size=1024,
+                iso_sha256='a' * 64,
+                os_release_path='/tmp/missing-os-release',
+                image_variant='generic',
+                firmware='uefi',
+                partition_style='gpt',
+                secure_boot_enabled=True,
+                bootloader='systemd-boot',
+                full_disk_encryption=False,
+                windows_shared_disk=False,
+            )
+
 
 if __name__ == '__main__':
     unittest.main()

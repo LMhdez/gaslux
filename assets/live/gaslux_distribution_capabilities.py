@@ -176,3 +176,9 @@ def match_zorin_181_iso_descriptor(candidate: dict) -> dict:
         expected_sha256="44649b97bd307fc4c8529205d098ebbf98575a1e1ba2ee7d7005b697af1721d5",
         expected_size_bytes=3909091328,
     )
+
+
+def validate_catalog_entry_with_hop_adapter(entry: dict) -> dict:
+    from gaslux_hop_catalog_adapter import validate_hop_catalog_entry
+
+    return validate_hop_catalog_entry(entry)

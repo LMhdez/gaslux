@@ -15,6 +15,16 @@ class HopCatalogAdapterTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             validate_hop_catalog_entry({'id': 'mint', 'sha256': 'a' * 64, 'min_disk_gib': 10})
 
+    def test_distribution_capabilities_consumes_hop_adapter(self):
+        from pathlib import Path
+        import sys
+        sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'assets' / 'live'))
+        from gaslux_distribution_capabilities import validate_catalog_entry_with_hop_adapter
+
+        res = validate_catalog_entry_with_hop_adapter({'id': 'zorin', 'sha256': 'B' * 64, 'min_disk_gib': 30})
+        self.assertTrue(res['valid'])
+        self.assertEqual(res['sha256'], 'b' * 64)
+
 
 if __name__ == '__main__':
     unittest.main()
