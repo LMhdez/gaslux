@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 import re
 import sys
+import time
 from urllib.error import HTTPError
 from urllib.parse import quote
 from urllib.request import ProxyHandler, Request, build_opener
@@ -27,11 +28,42 @@ FALLBACK_LICENSES = {
 }
 MAX_COMMITS = 25
 MAX_RESPONSE = 2_000_000
+_PUBLIC_GET_CACHE: dict[tuple[str, str], object] = {}
+_IMMUTABLE_PUBLIC_RE = re.compile(
+    r"^/git/(?:blobs|commits|trees)/[0-9a-f]{40}(?:\?recursive=1)?$"
+    r"|^/license\?ref=[0-9a-f]{40}$"
+)
 
 
-def public_get(repository, route):
+def clear_public_cache():
+    _PUBLIC_GET_CACHE.clear()
+
+
+def _public_retry_delay(exc, attempt):
+    if exc.code not in (403, 429, 500, 502, 503, 504):
+        return None
+    headers = getattr(exc, "headers", None) or {}
+    retry_after = headers.get("Retry-After")
+    if retry_after and str(retry_after).strip().isdigit():
+        wait = float(int(str(retry_after).strip()))
+        return wait if wait <= 15.0 else None
+    remaining = str(headers.get("X-RateLimit-Remaining", "")).strip()
+    reset = str(headers.get("X-RateLimit-Reset", "")).strip()
+    if remaining == "0" and reset.isdigit():
+        wait = float(int(reset) - int(time.time()) + 1)
+        return max(1.0, wait) if wait <= 15.0 else None
+    if exc.code == 403 and remaining != "0":
+        return None
+    return min(float(2 ** attempt), 8.0)
+
+
+def public_get(repository, route, *, cache=True):
     if not REPOSITORY.fullmatch(repository) or (route and not route.startswith("/")):
         raise ValueError("Invalid source route")
+    cacheable = bool(cache and _IMMUTABLE_PUBLIC_RE.fullmatch(route))
+    key = (repository.casefold(), route)
+    if cacheable and key in _PUBLIC_GET_CACHE:
+        return json.loads(json.dumps(_PUBLIC_GET_CACHE[key]))
     headers = {
         "Accept": "application/vnd.github+json",
         "User-Agent": "gaslux-public-reuse-discovery",
@@ -39,11 +71,23 @@ def public_get(repository, route):
     }
     request = Request("https://api.github.com/repos/" + repository + route, headers=headers)
     opener = build_opener(ProxyHandler({}), NoRedirect())
-    with opener.open(request, timeout=15) as response:
-        raw = response.read(MAX_RESPONSE + 1)
+    for attempt in range(3):
+        try:
+            with opener.open(request, timeout=15) as response:
+                raw = response.read(MAX_RESPONSE + 1)
+            break
+        except HTTPError as exc:
+            delay = _public_retry_delay(exc, attempt)
+            if delay is not None and attempt < 2:
+                time.sleep(delay)
+                continue
+            raise
     if len(raw) > MAX_RESPONSE:
         raise ValueError("Oversized source response")
-    return json.loads(raw)
+    parsed = json.loads(raw)
+    if cache:
+        _PUBLIC_GET_CACHE[key] = json.loads(json.dumps(parsed))
+    return parsed
 
 
 def _verify_fallback_license(repository, head, source_tree, get):

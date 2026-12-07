@@ -17,11 +17,12 @@ REGULAR_BLOB = ("100644", "blob")
 EXECUTABLE_BLOB = ("100755", "blob")
 VALID_BLOBS = {REGULAR_BLOB, EXECUTABLE_BLOB}
 MAX_SOURCE_PRS = 30
-MAX_GENERAL_FILES = 8
+MAX_GENERAL_FILES = 12
 GENERAL_ALLOW_RE = (
     re.compile(r"assets/live/(?:gaslux|libertix)[A-Za-z0-9_.-]{1,80}\.(?:py|sh)\Z"),
     re.compile(r"auto_tests/(?:tests/)?test_[A-Za-z0-9_]{1,80}\.py\Z"),
     re.compile(r"auto_tests/tools/[A-Za-z0-9_.-]{1,80}\.(?:py|sh)\Z"),
+    re.compile(r"docs/(?:[A-Za-z0-9_.-]+/)*[A-Za-z0-9_.-]+\.(?:md|json)\Z"),
     re.compile(r"\.github/workflows/(?:gaslux-lab-media-probe|gaslux-dev-autonomy-ci)\.yml\Z"),
 )
 HOLD_MARKERS = (
@@ -32,6 +33,20 @@ HOLD_MARKERS = (
     "DO NOT CLOSE",
     "SAFETY HOLD",
     "SECURITY HOLD",
+)
+REJECT_MARKERS = (
+    "NEG_CONTROL",
+    "NEG-CONTROL",
+    "NEGATIVE CONTROL",
+    "NEGATIVE-CONTROL",
+    "DELIBERATE TEST FAILURE",
+    "DELIBERATE FAILURE",
+    "REJECTED_EXPERIMENT",
+    "REJECTED EXPERIMENT",
+    "ABANDONED",
+    "DO_NOT_REUSE",
+    "DO NOT REUSE",
+    "CLOSED_WITHOUT_MERGE",
 )
 
 
@@ -151,10 +166,23 @@ def offline_python(path, raw, tool):
     )
 
 
+def _has_blocking_marker(text):
+    upper = str(text or "").upper()
+    return any(marker in upper for marker in (*HOLD_MARKERS, *REJECT_MARKERS))
+
+
 def _unobstructed_pr(pr, api):
+    if pr.get("state") not in (None, "open"):
+        return False
+    if any(_has_blocking_marker(v) for v in (
+        pr.get("title"),
+        pr.get("body"),
+        (pr.get("head") or {}).get("ref"),
+    )):
+        return False
     if pr.get("comments", 0) or pr.get("review_comments", 0):
         comments = api("GET", f"/issues/{pr['number']}/comments?per_page=100")
-        if any(marker in str(item.get("body", "")).upper() for item in comments for marker in HOLD_MARKERS):
+        if any(_has_blocking_marker(item.get("body")) for item in comments):
             return False
     reviews = api("GET", f"/pulls/{pr['number']}/reviews?per_page=20")
     if any(row.get("state") == "CHANGES_REQUESTED" for row in reviews):
@@ -162,54 +190,82 @@ def _unobstructed_pr(pr, api):
     return True
 
 
+def _replayable_paths(raw_paths, live):
+    if raw_paths == CAPABILITY_SCOPE:
+        return raw_paths, True
+    if not raw_paths:
+        return set(), False
+    non_workflow = {p for p in raw_paths if not p.startswith(".github/workflows/")}
+    if non_workflow and non_workflow != raw_paths:
+        if any(p.startswith(".github/workflows/gaslux-agent-") for p in raw_paths):
+            return set(), False
+        if ".github/workflows/gaslux-dev-autonomy-ci.yml" not in live:
+            return set(), False
+        raw_paths = non_workflow
+    return raw_paths, False
+
+
 def discover(base, live, prs, api, read_tree):
     """Return compatible non-writer work, independent of PR text and branch names."""
-    sources = [pr for pr in prs if (pr.get("user") or {}).get("id") == OWNER_ID
+    sources = [pr for pr in prs if pr.get("state", "open") == "open"
+               and (pr.get("base") or {}).get("ref") != "main"
+               and (pr.get("user") or {}).get("id") == OWNER_ID
                and (pr.get("head", {}).get("repo") or {}).get("full_name") == REPO
-               and not str(pr.get("head", {}).get("ref", "")).startswith("bot/gaslux-")]
+               and not str(pr.get("head", {}).get("ref", "")).startswith("bot/gaslux-")
+               and not any(_has_blocking_marker(v) for v in (
+                   pr.get("title"), pr.get("body"), pr.get("head", {}).get("ref")
+               ))]
     for pr in sorted(sources, key=lambda row: row["number"], reverse=True)[:MAX_SOURCE_PRS]:
-        head = pr["head"]["sha"]
-        number = pr["number"]
-        if not SHA.fullmatch(head) or type(number) is not int or number <= 0 or head == base:
-            continue
-        files = api("GET", f"/pulls/{number}/files?per_page={MAX_GENERAL_FILES + 2}")
-        if not 1 <= len(files) <= MAX_GENERAL_FILES:
-            continue
-        paths = {row["filename"] for row in files}
-        is_capability_scope = paths == CAPABILITY_SCOPE
-        fixture = offline_fixture(paths)
-        if not is_capability_scope and not all(_general_safe_path(p) for p in paths):
-            continue
-        comparison = api("GET", f"/compare/{base}...{head}")
-        ancestor = comparison["merge_base_commit"]["sha"]
-        if (not SHA.fullmatch(ancestor) or comparison["ahead_by"] < 1
-                or {row["filename"] for row in comparison["files"]} != paths):
-            continue
-        origin, source = read_tree(ancestor), read_tree(head)
-        license_blob = live.get("LICENSE")
-        if not license_blob or license_blob != origin.get("LICENSE") or license_blob != source.get("LICENSE"):
-            continue
-        original = {path: origin.get(path) for path in paths}
-        changes = {path: source.get(path) for path in paths}
-        if is_capability_scope:
-            if any(blob is None or blob[:2] != REGULAR_BLOB or not SHA.fullmatch(blob[2])
-                   for blob in (*original.values(), *changes.values())):
-                continue
-        else:
-            if any(blob is None or blob[:2] not in VALID_BLOBS or not SHA.fullmatch(blob[2])
-                   for blob in changes.values()):
-                continue
-            if any(blob is not None and (blob[:2] not in VALID_BLOBS or not SHA.fullmatch(blob[2]))
-                   for blob in original.values()):
-                continue
-            if not _unobstructed_pr(pr, api):
-                continue
-
-        def contents(blob):
-            sha = blob[2]
-            return blob_bytes(sha, api("GET", f"/git/blobs/{sha}"))
-
         try:
+            head = pr["head"]["sha"]
+            number = pr["number"]
+            if not SHA.fullmatch(head) or type(number) is not int or number <= 0 or head == base:
+                continue
+            files = api("GET", f"/pulls/{number}/files?per_page={MAX_GENERAL_FILES + 2}")
+            if not 1 <= len(files) <= MAX_GENERAL_FILES:
+                continue
+            raw_paths = {row["filename"] for row in files}
+            paths, is_capability_scope = _replayable_paths(raw_paths, live)
+            if not paths:
+                continue
+            fixture = offline_fixture(paths)
+            if not is_capability_scope and not all(_general_safe_path(p) for p in paths):
+                continue
+            base_ref = (pr.get("base") or {}).get("ref")
+            base_sha = (pr.get("base") or {}).get("sha", "")
+            comparison = api("GET", f"/compare/{base}...{head}")
+            ancestor = comparison["merge_base_commit"]["sha"]
+            if not SHA.fullmatch(ancestor) or comparison["ahead_by"] < 1:
+                continue
+            if base_ref in (None, "dev") and {row["filename"] for row in comparison["files"]} != raw_paths:
+                continue
+            origin_ref = ancestor if base_ref in (None, "dev") or not SHA.fullmatch(base_sha) else base_sha
+            origin, source = read_tree(origin_ref), read_tree(head)
+            license_blob = live.get("LICENSE")
+            if not license_blob or license_blob != origin.get("LICENSE") or license_blob != source.get("LICENSE"):
+                continue
+            original = {path: origin.get(path) for path in paths}
+            changes = {path: source.get(path) for path in paths}
+            if is_capability_scope:
+                if any(blob is None or blob[:2] != REGULAR_BLOB or not SHA.fullmatch(blob[2])
+                       for blob in (*original.values(), *changes.values())):
+                    continue
+                if not _unobstructed_pr(pr, api):
+                    continue
+            else:
+                if any(blob is None or blob[:2] not in VALID_BLOBS or not SHA.fullmatch(blob[2])
+                       for blob in changes.values()):
+                    continue
+                if any(blob is not None and (blob[:2] not in VALID_BLOBS or not SHA.fullmatch(blob[2]))
+                       for blob in original.values()):
+                    continue
+                if not _unobstructed_pr(pr, api):
+                    continue
+
+            def contents(blob):
+                sha = blob[2]
+                return blob_bytes(sha, api("GET", f"/git/blobs/{sha}"))
+
             if is_capability_scope:
                 tests_before, tests_after = contents(original[CAPABILITY_TESTS]), contents(changes[CAPABILITY_TESTS])
                 if (not tests_after.startswith(tests_before.rstrip(b"\n") + b"\n")
@@ -222,6 +278,6 @@ def discover(base, live, prs, api, read_tree):
                         continue
                 for path in sorted(paths):
                     resolver._validate_merged_bytes(path, contents(changes[path]))
-        except (ValueError, SyntaxError, resolver.ConflictResolutionError):
+            yield (f"pr-{number}-{head}", number, head), original, changes
+        except (RuntimeError, ValueError, KeyError, OSError, SyntaxError, resolver.ConflictResolutionError):
             continue
-        yield (f"pr-{number}-{head}", number, head), original, changes

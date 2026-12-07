@@ -539,14 +539,109 @@ def close_integrated_history(*, execute=False):
                                        if r["status"] == "UNIQUE_COMMITS_REQUIRE_RECONCILIATION"]}
 
 
+def _pr_has_hold(pr):
+    text = f"{pr.get('title', '')}\n{pr.get('body', '')}\n{(pr.get('head') or {}).get('ref', '')}".upper()
+    if any(marker in text for marker in HOLD):
+        return True
+    return not unobstructed(pr["number"])
+
+
+def reconcile_dev_history(*, execute=False, limit=15):
+    """Autonomously close historical non-main PRs only when ancestry or full non-workflow delta is already in dev."""
+    if execute and (
+        os.getenv("GITHUB_REPOSITORY") != admission.REPO
+        or os.getenv("GITHUB_REF") != "refs/heads/main"
+        or os.getenv("GITHUB_EVENT_NAME") not in ("schedule", "workflow_dispatch", "push", "workflow_run")
+        or os.getenv("GASLUX_DEV_AUTONOMY_ENABLED", "").strip().lower() != "true"
+        or os.getenv("GASLUX_PRODUCTION_MERGE_ENABLED", "").strip().lower() != "false"
+    ):
+        raise RuntimeError("Untrusted or disabled dev historical reconciliation")
+    api = admission.api
+    first = historical_inventory(slot=0, include_replay=False)
+    findings = list(first["findings"])
+    for slot in range(1, first["batches"]):
+        findings.extend(historical_inventory(slot=slot, include_replay=False)["findings"])
+    dev_sha = first["refs"]["dev"]
+    dev_tree_resp = api("GET", f"/git/trees/{dev_sha}?recursive=1")
+    dev_blobs = {
+        item["path"]: item["sha"]
+        for item in dev_tree_resp.get("tree", [])
+        if item.get("type") == "blob"
+    }
+    closed_prs = []
+    skipped = []
+    for row in findings:
+        if len(closed_prs) >= limit:
+            break
+        n = row["pr"]
+        target = row.get("target")
+        dep_state = row.get("dependency_state")
+        status = row.get("status")
+        if target == "main":
+            continue
+        eligible_dep = dep_state in ("CLOSED_PARENT_NOT_MERGED", "ORPHAN_BRANCH", "PARENT_HEAD_DRIFT")
+        eligible_ancestry = status == "ANCESTRY_PRESENT_REVIEW_CLOSURE" and target == "dev"
+        if not (eligible_dep or eligible_ancestry):
+            continue
+        pr = api("GET", f"/pulls/{n}")
+        head = (pr.get("head") or {}).get("sha")
+        if (
+            pr.get("state") != "open"
+            or head != row.get("head")
+            or (pr.get("head", {}).get("repo") or {}).get("full_name") != admission.REPO
+            or (pr.get("base", {}).get("repo") or {}).get("full_name") != admission.REPO
+        ):
+            continue
+        if _pr_has_hold(pr):
+            skipped.append({"pr": n, "reason": "hold_marker"})
+            continue
+        if not eligible_ancestry:
+            pr_files = admission.complete_page(api("GET", f"/pulls/{n}/files?per_page=100"))
+            non_workflow = [f for f in pr_files if not str(f.get("filename", "")).startswith(".github/workflows/")]
+            if any(
+                f.get("status") == "removed"
+                or dev_blobs.get(f.get("filename")) != f.get("sha")
+                for f in non_workflow
+            ):
+                skipped.append({"pr": n, "reason": "unintegrated_functional_work"})
+                continue
+            reason = f"{dep_state}_EQUIVALENT_IN_DEV"
+        else:
+            reason = status
+        if not execute:
+            closed_prs.append({"pr": n, "head": head, "target": target, "reason": reason, "dry_run": True})
+            continue
+        api("POST", f"/issues/{n}/comments", {
+            "body": (
+                f"Autonomous historical reconciliation: closing #{n} (`{reason}`, target `{target}`, "
+                f"head `{head}`). Branch ref preserved (`refs_deleted: false`)."
+            ),
+        })
+        result = api("PATCH", f"/pulls/{n}", {"state": "closed"})
+        if result.get("state") != "closed" or result.get("merged") is not False:
+            raise RuntimeError(f"Unexpected closure state for historical PR #{n}")
+        closed_prs.append({"pr": n, "head": head, "target": target, "reason": reason, "refs_deleted": False})
+    return {
+        "schema": "gaslux-dev-historical-reconciliation-v1",
+        "total_open_scanned": first["total_open"],
+        "closed_count": len(closed_prs),
+        "closed": closed_prs,
+        "skipped": skipped,
+        "merge_authorized": False,
+        "refs_deleted": False,
+    }
+
+
 def main():
     cli = argparse.ArgumentParser()
     modes = cli.add_mutually_exclusive_group()
     modes.add_argument("--execute", action="store_true")
     modes.add_argument("--historical-inventory", action="store_true")
     modes.add_argument("--close-integrated-history", action="store_true")
+    modes.add_argument("--reconcile-dev-history", action="store_true")
     args = cli.parse_args()
     report = (close_integrated_history(execute=True) if args.close_integrated_history else
+              reconcile_dev_history(execute=True) if args.reconcile_dev_history else
               historical_inventory(include_replay=True) if args.historical_inventory else reconcile(execute=args.execute))
     print(json.dumps(report, sort_keys=True))
 

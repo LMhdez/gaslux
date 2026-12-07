@@ -155,10 +155,6 @@ def build_curated_import(
     repo, sha = source_entry["repository"], source_entry["sha"]
     if repo.casefold() != recipe["repository"].casefold():
         return None
-    lic = verify_repo_license(repo, sha, get=get)
-    if lic is None:
-        return None
-
     mappings: dict[str, str] = recipe["mappings"]
     if not 1 <= len(mappings) <= MAX_IMPORT_FILES:
         return None
@@ -166,6 +162,10 @@ def build_curated_import(
     dest_paths = list(mappings.values())
     if all(live_bytes.get(dest) is not None for dest in dest_paths):
         # Already present in live dev tree; do not overwrite.
+        return None
+
+    lic = verify_repo_license(repo, sha, get=get)
+    if lic is None:
         return None
 
     base_map: dict[str, bytes | None] = {}

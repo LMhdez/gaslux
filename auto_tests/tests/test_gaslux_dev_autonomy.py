@@ -383,6 +383,8 @@ class DevAutonomyTests(unittest.TestCase):
 
         def fake_api(method, route, body=None):
             self.assertEqual(method, "GET")
+            if route == "/pulls/287":
+                return {"number": 287, "state": "open", "title": "t", "body": "", "head": {"ref": "feat/287"}}
             if route == "/pulls/471":
                 return detail_pr
             if route == f"/git/commits/{self.head}":
@@ -577,6 +579,82 @@ class DevAutonomyTests(unittest.TestCase):
             )
             with patch.object(autonomy, "fetch_job_log", return_value=log_ok):
                 self.assertTrue(autonomy.verify_offline_execution(self.pr, 12345))
+
+    def test_negative_control_and_closed_source_are_rejected_and_cleaned(self):
+        from gaslux_dev_reuse_queue import OWNER_ID, _unobstructed_pr, discover
+        neg_pr = {
+            "number": 473,
+            "state": "open",
+            "title": "test(neg-control): temporary deliberate test failure proof",
+            "body": "Negative control",
+            "user": {"id": OWNER_ID},
+            "head": {"ref": "test/neg-control-failing-test", "sha": "d" * 40, "repo": {"full_name": autonomy.REPO}},
+            "comments": 0,
+            "review_comments": 0,
+        }
+        self.assertFalse(_unobstructed_pr(neg_pr, lambda *a: []))
+        self.assertEqual(list(discover(self.base, {"LICENSE": ("100644", "blob", "1" * 40)}, [neg_pr], lambda *a: [], lambda s: {})), [])
+
+        closed_src_pr = {
+            "number": 474,
+            "state": "open",
+            "user": {"id": autonomy.PUBLISHER_ID, "login": autonomy.PUBLISHER_LOGIN, "type": "Bot"},
+            "base": {"ref": "dev", "sha": self.base},
+            "head": {"ref": f"bot/gaslux-reuse-pr-473-{'d' * 40}-{self.base}", "sha": self.head, "repo": {"full_name": autonomy.REPO}},
+            "review_comments": 0,
+            "comments": 0,
+        }
+        closed_calls = []
+        def fake_api(method, route, body=None, **kw):
+            if method == "PATCH" and route == "/pulls/474":
+                closed_calls.append(body)
+                return {"state": "closed"}
+            if route == "/pulls/473":
+                return {"number": 473, "state": "closed", "merged_at": None, "title": "old", "body": "", "head": {"ref": "x"}}
+            if route == "/pulls/474":
+                return closed_src_pr
+            if route == "/pulls/474/reviews?per_page=1":
+                return []
+            raise AssertionError(f"Unexpected {method} {route}")
+        with (
+            patch.object(autonomy, "api", side_effect=fake_api),
+            patch.object(autonomy, "current_base", return_value=self.base),
+            patch.object(autonomy, "required_ci_bytes", return_value=None),
+        ):
+            autonomy.close_superseded_generated([closed_src_pr], self.base, {})
+        self.assertEqual(closed_calls, [{"state": "closed"}])
+
+    def test_curated_ref_allowed_when_live_test_present_and_error_isolated(self):
+        hop_path = "auto_tests/tools/hop_calamares_vm_ref.py"
+        hop_test = "auto_tests/tests/test_hop_calamares_vm_ref.py"
+        notice_path = "docs/upstream-licenses/arjun-ingole-hop-111111111111.txt"
+        notice_bytes = b"Source: https://github.com/Arjun-Ingole/hop/tree/" + b"1" * 40 + b"\nLicense: GPL-3.0\n"
+        live = {
+            hop_test: ("100644", "blob", "2" * 40),
+            autonomy.DEV_CI: ("100644", "blob", "3" * 40),
+        }
+        with patch.object(autonomy, "required_ci_bytes", return_value=(b"", [hop_test])):
+            self.assertIsNone(autonomy.bind_generated_updates({hop_path: b"x = 1\n", notice_path: notice_bytes}, {autonomy.DEV_CI: live[autonomy.DEV_CI]}))
+            bound = autonomy.bind_generated_updates({hop_path: b"x = 1\n", notice_path: notice_bytes}, live)
+            self.assertIsNotNone(bound)
+            self.assertIn(hop_path, bound)
+
+        items = [
+            {"id": "bad", "repository": "a/b", "commit": "1" * 40, "source_id": "bad", "roles": ["q4os"], "license": {"spdx": "MIT", "path": "LICENSE"}, "updates": {hop_path: b"x = 1\n"}},
+            {"id": "good", "repository": "c/d", "commit": "2" * 40, "source_id": "good", "roles": ["cachyos"], "license": {"spdx": "GPL-3.0", "path": "LICENSE"}, "updates": {"assets/live/configure-target-arch.sh": b"#!/usr/bin/env bash\necho ok\n"}},
+        ]
+        def fake_notice(repo, commit, lic, upd, **kw):
+            if repo == "a/b":
+                raise OSError("rate limit")
+            return notice_path, notice_bytes
+        with (
+            patch.object(autonomy.upstream_importer, "discover_imports", return_value=items),
+            patch.object(autonomy.upstream_importer, "license_notice", side_effect=fake_notice),
+            patch.object(autonomy, "required_ci_bytes", return_value=(b"", [])),
+        ):
+            plans = list(autonomy.update_plans([], self.base, {autonomy.DEV_CI: live[autonomy.DEV_CI]}, scan_deltas=False))
+        self.assertEqual(len(plans), 1)
+        self.assertEqual(plans[0]["task_id"], "good")
 
 
 if __name__ == "__main__":

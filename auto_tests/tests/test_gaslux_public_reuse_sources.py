@@ -12,6 +12,7 @@ import gaslux_public_reuse_sources as reuse  # noqa: E402
 
 class PublicReuseTests(unittest.TestCase):
     def setUp(self):
+        reuse.clear_public_cache()
         self.baseline = "a" * 40
         self.head = "b" * 40
         self.repo = "owner/project"
@@ -81,6 +82,27 @@ class PublicReuseTests(unittest.TestCase):
             self.assertEqual(reuse.public_get(self.repo, ""), {})
             headers = dict(opener.open.call_args.args[0].header_items())
             self.assertNotIn("Authorization", headers)
+
+    def test_public_get_caches_and_retries_rate_limit(self):
+        import io
+        from urllib.error import HTTPError
+        reuse.clear_public_cache()
+        blob_route = f"/git/blobs/{'a' * 40}"
+        err = HTTPError("https://api.github.com/repos/owner/project", 429, "Too Many Requests", {"Retry-After": "1"}, io.BytesIO(b""))
+        with patch.object(reuse, "build_opener") as build, patch.object(reuse.time, "sleep") as sleep:
+            opener = build.return_value
+            ok_resp = opener.open.return_value
+            cm = ok_resp.__enter__.return_value
+            cm.read.return_value = b'{"ok": true}'
+            opener.open.side_effect = [err, ok_resp, ok_resp, ok_resp]
+            self.assertEqual(reuse.public_get(self.repo, blob_route), {"ok": True})
+            self.assertEqual(reuse.public_get(self.repo, blob_route), {"ok": True})
+            sleep.assert_called_once_with(1.0)
+            self.assertEqual(opener.open.call_count, 2)
+            # Mutable routes must never be cached
+            self.assertEqual(reuse.public_get(self.repo, ""), {"ok": True})
+            self.assertEqual(reuse.public_get(self.repo, ""), {"ok": True})
+            self.assertEqual(opener.open.call_count, 4)
 
 
 if __name__ == "__main__":
