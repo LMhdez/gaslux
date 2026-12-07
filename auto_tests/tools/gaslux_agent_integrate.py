@@ -20,6 +20,9 @@ SOURCE = "Installation/WindowsKeyboardLayout.cs"
 SHA = re.compile(r"^[0-9a-f]{40}$")
 BOT = re.compile(r"^bot/gaslux-(mint|zorin)-keyboard-([0-9a-f]{12})$")
 _GET_CACHE: dict[tuple[str, str], object] = {}
+_IMMUTABLE_GET_RE = re.compile(
+    r"^/git/(?:blobs|commits|trees)/[0-9a-f]{40}(?:\?recursive=1)?$"
+)
 
 
 def clear_api_cache() -> None:
@@ -103,7 +106,7 @@ def api(method: str, route: str, body: dict | None = None, *, access_token=None,
     if not token:
         raise RuntimeError("GitHub token absent")
     cache_key = None
-    if method == "GET" and body is None and cache:
+    if method == "GET" and body is None and cache and _IMMUTABLE_GET_RE.fullmatch(route):
         token_fp = hashlib.sha256(token.encode("utf-8")).hexdigest()[:16]
         cache_key = (token_fp, route)
         if cache_key in _GET_CACHE:

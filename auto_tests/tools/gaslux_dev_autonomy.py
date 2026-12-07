@@ -626,7 +626,7 @@ def discovery_test_covered(live):
 
 
 def prepare_replay(changes, preimages, live):
-    """Keep the existing gate or validate a standalone/doc-backed fixture without workflow writes."""
+    """Keep the existing gate or validate a test-bound/doc-only replay without workflow writes."""
     status, pending, _ = resolve_changes(changes, preimages, live)
     if status == "diverged":
         return status, pending
@@ -647,7 +647,9 @@ def prepare_replay(changes, preimages, live):
         if not all(offline_python(path, updates.get(path, raw), tool) for path, raw in source_bytes.items()):
             return "non_writer_scope_unverified", {}
         return ("resolved", updates) if updates else ("present", {})
-    if not changes:
+    has_test_binding = any(ci_repair.TEST_FILE_RE.fullmatch(p) for p in changes)
+    docs_only = bool(changes) and all(p.startswith("docs/") for p in changes)
+    if not (has_test_binding or docs_only):
         return "no_required_fixture_binding", {}
     source_bytes = _fetch_blob_map(changes, api_fn=api)
     updates = _fetch_blob_map(pending, api_fn=api) if status == "ready" else pending.copy()
@@ -665,11 +667,11 @@ def prepare_replay(changes, preimages, live):
 
 
 def close_dynamic_source(task, changes):
-    """Close an exact, undiscussed historic source only after its full delta lands."""
+    """Close an exact, undiscussed historic non-main source only after its full delta lands."""
     _, number, head = task
     pr = api("GET", f"/pulls/{number}")
     if (pr["state"] != "open" or pr["head"]["sha"] != head or not same_repo(pr)
-            or pr["base"]["ref"] != "dev" or pr["user"]["id"] != OWNER_ID
+            or pr["base"]["ref"] == "main" or pr["user"]["id"] != OWNER_ID
             or pr["comments"] or pr["review_comments"]
             or api("GET", f"/pulls/{number}/reviews?per_page=1")):
         return
@@ -797,13 +799,21 @@ def bind_generated_updates(updates, live):
         if fixture in product and (not before[fixture]
                                    or not product[fixture].startswith(before[fixture].rstrip(b"\n") + b"\n")):
             return None
-    else:
+    elif (any(ci_repair.TEST_FILE_RE.fullmatch(p) for p in product)
+          or all(p.startswith("docs/") for p in product)):
         fixture = offline_fixture(product)
-        if not fixture:
-            return None
-        tool = next(path for path in product if path != fixture)
-        if not all(offline_python(path, raw, tool) for path, raw in product.items()):
-            return None
+        if fixture:
+            tool = next(path for path in product if path != fixture)
+            if not all(offline_python(path, raw, tool) for path, raw in product.items()):
+                return None
+        else:
+            for path, raw in product.items():
+                try:
+                    resolver._validate_merged_bytes(path, raw)
+                except resolver.ConflictResolutionError:
+                    return None
+    else:
+        return None
     bound = dict(product)
     bound.update(notices)
     return bound
@@ -816,16 +826,6 @@ def update_plans(prs, base, live, *, scan_deltas):
         if not non_workflow:
             continue
         updates = bind_generated_updates(non_workflow, live)
-        if updates is None:
-            for path, raw in non_workflow.items():
-                if raw is None:
-                    break
-                try:
-                    resolver._validate_merged_bytes(path, raw)
-                except resolver.ConflictResolutionError:
-                    break
-            else:
-                updates = dict(non_workflow)
         if updates is None:
             report(status="repair_fixture_scope_unverified", pr=number, head=sha)
             continue
@@ -890,8 +890,10 @@ def tick(role):
     live = tree(base)
     if role != "lifecycle" and not policy_ready():
         raise RuntimeError("dev does not have the authorized technical-check-only ruleset")
-    prs = [pr for pr in pull_requests("dev") if same_repo(pr)]
-    tasks = discover(base, live, prs, api, tree)
+    all_prs = [pr for pr in pull_requests() if same_repo(pr)]
+    prs = [pr for pr in all_prs if (pr.get("base") or {}).get("ref") == "dev"]
+    non_main_prs = [pr for pr in all_prs if (pr.get("base") or {}).get("ref") != "main"]
+    tasks = discover(base, live, non_main_prs, api, tree)
     if role == "lifecycle":
         for task, preimages, changes in tasks:
             status, pending = prepare_replay(changes, preimages, live)

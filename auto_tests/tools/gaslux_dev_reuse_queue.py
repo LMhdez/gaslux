@@ -208,6 +208,7 @@ def _replayable_paths(raw_paths, live):
 def discover(base, live, prs, api, read_tree):
     """Return compatible non-writer work, independent of PR text and branch names."""
     sources = [pr for pr in prs if pr.get("state", "open") == "open"
+               and (pr.get("base") or {}).get("ref") != "main"
                and (pr.get("user") or {}).get("id") == OWNER_ID
                and (pr.get("head", {}).get("repo") or {}).get("full_name") == REPO
                and not str(pr.get("head", {}).get("ref", "")).startswith("bot/gaslux-")
@@ -230,12 +231,16 @@ def discover(base, live, prs, api, read_tree):
             fixture = offline_fixture(paths)
             if not is_capability_scope and not all(_general_safe_path(p) for p in paths):
                 continue
+            base_ref = (pr.get("base") or {}).get("ref")
+            base_sha = (pr.get("base") or {}).get("sha", "")
             comparison = api("GET", f"/compare/{base}...{head}")
             ancestor = comparison["merge_base_commit"]["sha"]
-            if (not SHA.fullmatch(ancestor) or comparison["ahead_by"] < 1
-                    or {row["filename"] for row in comparison["files"]} != raw_paths):
+            if not SHA.fullmatch(ancestor) or comparison["ahead_by"] < 1:
                 continue
-            origin, source = read_tree(ancestor), read_tree(head)
+            if base_ref in (None, "dev") and {row["filename"] for row in comparison["files"]} != raw_paths:
+                continue
+            origin_ref = ancestor if base_ref in (None, "dev") or not SHA.fullmatch(base_sha) else base_sha
+            origin, source = read_tree(origin_ref), read_tree(head)
             license_blob = live.get("LICENSE")
             if not license_blob or license_blob != origin.get("LICENSE") or license_blob != source.get("LICENSE"):
                 continue

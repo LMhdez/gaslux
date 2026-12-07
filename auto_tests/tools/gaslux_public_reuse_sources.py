@@ -29,6 +29,10 @@ FALLBACK_LICENSES = {
 MAX_COMMITS = 25
 MAX_RESPONSE = 2_000_000
 _PUBLIC_GET_CACHE: dict[tuple[str, str], object] = {}
+_IMMUTABLE_PUBLIC_RE = re.compile(
+    r"^/git/(?:blobs|commits|trees)/[0-9a-f]{40}(?:\?recursive=1)?$"
+    r"|^/license\?ref=[0-9a-f]{40}$"
+)
 
 
 def clear_public_cache():
@@ -56,8 +60,9 @@ def _public_retry_delay(exc, attempt):
 def public_get(repository, route, *, cache=True):
     if not REPOSITORY.fullmatch(repository) or (route and not route.startswith("/")):
         raise ValueError("Invalid source route")
+    cacheable = bool(cache and _IMMUTABLE_PUBLIC_RE.fullmatch(route))
     key = (repository.casefold(), route)
-    if cache and key in _PUBLIC_GET_CACHE:
+    if cacheable and key in _PUBLIC_GET_CACHE:
         return json.loads(json.dumps(_PUBLIC_GET_CACHE[key]))
     headers = {
         "Accept": "application/vnd.github+json",

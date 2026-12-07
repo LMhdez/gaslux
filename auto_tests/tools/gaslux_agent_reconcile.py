@@ -547,11 +547,11 @@ def _pr_has_hold(pr):
 
 
 def reconcile_dev_history(*, execute=False, limit=15):
-    """Autonomously close unmergeable orphaned/closed-parent or integrated non-main historical PRs."""
+    """Autonomously close historical non-main PRs only when ancestry or full non-workflow delta is already in dev."""
     if execute and (
         os.getenv("GITHUB_REPOSITORY") != admission.REPO
         or os.getenv("GITHUB_REF") != "refs/heads/main"
-        or os.getenv("GITHUB_EVENT_NAME") not in ("schedule", "workflow_dispatch", "push")
+        or os.getenv("GITHUB_EVENT_NAME") not in ("schedule", "workflow_dispatch", "push", "workflow_run")
         or os.getenv("GASLUX_DEV_AUTONOMY_ENABLED", "").strip().lower() != "true"
         or os.getenv("GASLUX_PRODUCTION_MERGE_ENABLED", "").strip().lower() != "false"
     ):
@@ -561,6 +561,13 @@ def reconcile_dev_history(*, execute=False, limit=15):
     findings = list(first["findings"])
     for slot in range(1, first["batches"]):
         findings.extend(historical_inventory(slot=slot, include_replay=False)["findings"])
+    dev_sha = first["refs"]["dev"]
+    dev_tree_resp = api("GET", f"/git/trees/{dev_sha}?recursive=1")
+    dev_blobs = {
+        item["path"]: item["sha"]
+        for item in dev_tree_resp.get("tree", [])
+        if item.get("type") == "blob"
+    }
     closed_prs = []
     skipped = []
     for row in findings:
@@ -572,7 +579,7 @@ def reconcile_dev_history(*, execute=False, limit=15):
         status = row.get("status")
         if target == "main":
             continue
-        eligible_dep = dep_state in ("CLOSED_PARENT_NOT_MERGED", "ORPHAN_BRANCH")
+        eligible_dep = dep_state in ("CLOSED_PARENT_NOT_MERGED", "ORPHAN_BRANCH", "PARENT_HEAD_DRIFT")
         eligible_ancestry = status == "ANCESTRY_PRESENT_REVIEW_CLOSURE" and target == "dev"
         if not (eligible_dep or eligible_ancestry):
             continue
@@ -588,7 +595,19 @@ def reconcile_dev_history(*, execute=False, limit=15):
         if _pr_has_hold(pr):
             skipped.append({"pr": n, "reason": "hold_marker"})
             continue
-        reason = dep_state if eligible_dep else status
+        if not eligible_ancestry:
+            pr_files = admission.complete_page(api("GET", f"/pulls/{n}/files?per_page=100"))
+            non_workflow = [f for f in pr_files if not str(f.get("filename", "")).startswith(".github/workflows/")]
+            if any(
+                f.get("status") == "removed"
+                or dev_blobs.get(f.get("filename")) != f.get("sha")
+                for f in non_workflow
+            ):
+                skipped.append({"pr": n, "reason": "unintegrated_functional_work"})
+                continue
+            reason = f"{dep_state}_EQUIVALENT_IN_DEV"
+        else:
+            reason = status
         if not execute:
             closed_prs.append({"pr": n, "head": head, "target": target, "reason": reason, "dry_run": True})
             continue

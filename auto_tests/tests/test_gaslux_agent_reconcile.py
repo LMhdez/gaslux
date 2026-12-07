@@ -611,9 +611,11 @@ class OfflineReplayTests(unittest.TestCase):
 
     def test_reconcile_dev_history_closes_orphans_but_protects_main_and_hold(self):
         inv = {
-            "total_open": 3,
+            "total_open": 4,
             "batches": 1,
+            "refs": {"dev": "9" * 40, "main": "8" * 40},
             "findings": [
+                {"pr": 41, "head": "0" * 40, "target": "feature/y", "dependency_state": "ORPHAN_BRANCH", "status": "UNSUPPORTED_OR_FOREIGN"},
                 {"pr": 42, "head": "1" * 40, "target": "feature/x", "dependency_state": "CLOSED_PARENT_NOT_MERGED", "status": "UNSUPPORTED_OR_FOREIGN"},
                 {"pr": 43, "head": "2" * 40, "target": "main", "dependency_state": "ORPHAN_BRANCH", "status": "UNSUPPORTED_OR_FOREIGN"},
                 {"pr": 44, "head": "3" * 40, "target": "dev", "dependency_state": "ORPHAN_BRANCH", "status": "UNSUPPORTED_OR_FOREIGN"},
@@ -621,8 +623,16 @@ class OfflineReplayTests(unittest.TestCase):
         }
         writes = []
         def fake_api(method, route, body=None):
+            if method == "GET" and route == f"/git/trees/{'9' * 40}?recursive=1":
+                return {"tree": [{"path": "auto_tests/tests/test_ok.py", "type": "blob", "sha": "a" * 40}]}
+            if method == "GET" and route == "/pulls/41":
+                return {"number": 41, "state": "open", "title": "unintegrated", "body": "", "head": {"sha": "0" * 40, "ref": "f0", "repo": {"full_name": rec.admission.REPO}}, "base": {"repo": {"full_name": rec.admission.REPO}}}
+            if method == "GET" and route == "/pulls/41/files?per_page=100":
+                return [{"filename": "auto_tests/tests/test_new.py", "status": "added", "sha": "b" * 40}]
             if method == "GET" and route == "/pulls/42":
-                return {"number": 42, "state": "open", "title": "orphan", "body": "", "head": {"sha": "1" * 40, "ref": "f", "repo": {"full_name": rec.admission.REPO}}, "base": {"repo": {"full_name": rec.admission.REPO}}}
+                return {"number": 42, "state": "open", "title": "equivalent", "body": "", "head": {"sha": "1" * 40, "ref": "f", "repo": {"full_name": rec.admission.REPO}}, "base": {"repo": {"full_name": rec.admission.REPO}}}
+            if method == "GET" and route == "/pulls/42/files?per_page=100":
+                return [{"filename": "auto_tests/tests/test_ok.py", "status": "added", "sha": "a" * 40}]
             if method == "GET" and route == "/pulls/44":
                 return {"number": 44, "state": "open", "title": "DO_NOT_CLOSE", "body": "", "head": {"sha": "3" * 40, "ref": "g", "repo": {"full_name": rec.admission.REPO}}, "base": {"repo": {"full_name": rec.admission.REPO}}}
             if method == "GET" and route.endswith("/comments?per_page=100"):
@@ -635,7 +645,7 @@ class OfflineReplayTests(unittest.TestCase):
                 return {"state": "closed", "merged": False}
             raise AssertionError(f"Unexpected {method} {route}")
         dev_env = {"GITHUB_REPOSITORY": rec.admission.REPO, "GITHUB_REF": "refs/heads/main",
-                   "GITHUB_EVENT_NAME": "schedule", "GASLUX_DEV_AUTONOMY_ENABLED": "true",
+                   "GITHUB_EVENT_NAME": "workflow_run", "GASLUX_DEV_AUTONOMY_ENABLED": "true",
                    "GASLUX_PRODUCTION_MERGE_ENABLED": "false"}
         with (
             patch.dict("os.environ", dev_env, clear=True),
@@ -645,7 +655,7 @@ class OfflineReplayTests(unittest.TestCase):
             res = rec.reconcile_dev_history(execute=True)
         self.assertEqual(res["closed_count"], 1)
         self.assertEqual(res["closed"][0]["pr"], 42)
-        self.assertEqual(res["skipped"], [{"pr": 44, "reason": "hold_marker"}])
+        self.assertEqual(res["skipped"], [{"pr": 41, "reason": "unintegrated_functional_work"}, {"pr": 44, "reason": "hold_marker"}])
         self.assertEqual(writes, [("POST", "/issues/42/comments"), ("PATCH", "/pulls/42")])
 
 
