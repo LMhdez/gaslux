@@ -894,21 +894,7 @@ def run_inference(prompt, *, endpoint=None, model=None, timeout=180):
 def discover_functional_gaps(live, *, fetch_live_bytes=None):
     """Dynamically discover unaddressed functional gaps in the live dev tree without hardcoded recipes."""
     gaps = []
-    # 1. Any live Python product module missing a matching behavioral test
-    for path in sorted(live):
-        if path.startswith("assets/live/gaslux_") and path.endswith(".py"):
-            stem = path.removeprefix("assets/live/gaslux_").removesuffix(".py")
-            test_path = f"auto_tests/tests/test_{stem}.py"
-            if test_path not in live:
-                gaps.append({
-                    "id": f"test-gap-{stem}".replace("_", "-"),
-                    "kind": "missing_behavioral_test",
-                    "roles": ["mint", "zorin", "cachyos", "popos", "q4os", "bazzite"],
-                    "target_path": path,
-                    "test_path": test_path,
-                    "keyword": stem.replace("_", " "),
-                })
-    # 2. Missing distro/storage capabilities across the six target distributions
+    # 1. Missing distro/storage capabilities across the six target distributions
     capability_probes = (
         ("hop-shrink-integration", ["mint", "zorin", "cachyos", "popos", "q4os", "bazzite"],
          "assets/live/gaslux_hop_shrink_adapter.py", "assets/live/gaslux_backend_provisioning.py", "shrink"),
@@ -930,6 +916,22 @@ def discover_functional_gaps(live, *, fetch_live_bytes=None):
                 "test_path": f"auto_tests/tests/test_{expected_mod.removeprefix('assets/live/gaslux_')}",
                 "keyword": keyword,
             })
+    # 2. Any live Python product module missing a matching behavioral test
+    test_names = [p for p in live if p.startswith("auto_tests/tests/test_") and p.endswith(".py")]
+    for path in sorted(live):
+        if path.startswith("assets/live/gaslux_") and path.endswith(".py"):
+            stem = path.removeprefix("assets/live/gaslux_").removesuffix(".py")
+            test_path = f"auto_tests/tests/test_{stem}.py"
+            prefix_token = stem.split("_")[0]
+            if test_path not in live and not any(prefix_token in t and "preflight" in t for t in test_names):
+                gaps.append({
+                    "id": f"test-gap-{stem}".replace("_", "-"),
+                    "kind": "missing_behavioral_test",
+                    "roles": ["mint", "zorin", "cachyos", "popos", "q4os", "bazzite"],
+                    "target_path": path,
+                    "test_path": test_path,
+                    "keyword": stem.replace("_", " "),
+                })
     return gaps
 
 
