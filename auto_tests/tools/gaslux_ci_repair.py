@@ -12,8 +12,7 @@ import gaslux_conflict_resolver as resolver
 DEV_CI_WORKFLOW = ".github/workflows/gaslux-dev-autonomy-ci.yml"
 REPAIR_PREFIX = "bot/gaslux-repair-"
 MAX_LOG_BYTES = 65_536
-TEST_FILE_RE = re.compile(r"auto_tests/tests/test_[a-z0-9_]{1,80}\.py\Z")
-UNUSED_IMPORT_RE = re.compile(r"`([A-Za-z_][A-Za-z0-9_.]*)` imported but unused")
+TEST_FILE_RE = re.compile(r"auto_tests/(?:tests/)?test_[a-z0-9_]{1,80}\.py\Z")
 
 
 def classify_failure(
@@ -37,7 +36,6 @@ def classify_failure(
         or "w291" in lowered
         or "w293" in lowered
         or "w292" in lowered
-        or "f401" in lowered
         or "e302" in lowered
     ):
         kinds.append("ruff_format_or_lint")
@@ -56,20 +54,11 @@ def classify_failure(
     return kinds
 
 
-def _clean_python_format(raw: bytes, log_text: str = "") -> bytes:
+def _clean_python_format(raw: bytes) -> bytes:
     text = raw.decode("utf-8")
-    unused = set(UNUSED_IMPORT_RE.findall(log_text))
-    lines = text.splitlines()
-    cleaned_lines: list[str] = []
-    for line in lines:
-        stripped = line.rstrip(" \t")
-        if unused:
-            import_match = re.fullmatch(r"import\s+([A-Za-z_][A-Za-z0-9_.]*)", stripped)
-            if import_match and import_match.group(1) in unused:
-                continue
-        cleaned_lines.append(stripped)
-    out = "\n".join(cleaned_lines).rstrip("\n") + "\n"
-    ast.parse(out)
+    out = "\n".join(line.rstrip(" \t") for line in text.splitlines()).rstrip("\n") + "\n"
+    if ast.dump(ast.parse(text)) != ast.dump(ast.parse(out)):
+        raise resolver.ConflictResolutionError("Formatting repair changed Python semantics")
     return out.encode("utf-8")
 
 
@@ -145,6 +134,7 @@ def repair_candidate(
         applied.append("rebased_onto_live_dev")
 
     if "ruff_format_or_lint" in kinds:
+        formatted_any = False
         for path in paths:
             if not path.endswith(".py"):
                 continue
@@ -152,7 +142,7 @@ def repair_candidate(
             if current is None:
                 continue
             try:
-                formatted = _clean_python_format(current, log_text=log_text)
+                formatted = _clean_python_format(current)
                 resolver._validate_merged_bytes(path, formatted)
             except (UnicodeDecodeError, SyntaxError, resolver.ConflictResolutionError):
                 return {
@@ -161,9 +151,10 @@ def repair_candidate(
                     "kinds": kinds,
                     "updates": {},
                 }
+            formatted_any |= formatted != current
             if formatted != live_files.get(path):
                 repaired[path] = formatted
-        if "ruff_format_or_lint" not in applied:
+        if formatted_any:
             applied.append("ruff_format_or_lint")
 
     if "missing_test_registration" in kinds:
@@ -175,7 +166,7 @@ def repair_candidate(
                 repaired[DEV_CI_WORKFLOW] = updated_ci
                 applied.append("missing_test_registration")
 
-    if not repaired:
+    if not repaired or not applied:
         return {
             "repairable": False,
             "reason": "already_matches_live_dev" if status == "present" else "no_effective_change",

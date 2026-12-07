@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import tempfile
 
@@ -206,17 +207,22 @@ def _sandbox_merge_file(base: bytes, live: bytes, source: bytes) -> bytes | None
         ours_p.write_bytes(live)
         base_p.write_bytes(base)
         theirs_p.write_bytes(source)
+        local_git = shutil.which("git") if os.name == "nt" else "/usr/bin/git"
+        if not local_git:
+            return None
         env = {
             "PATH": "/usr/bin:/bin",
             "HOME": str(home),
             "XDG_CONFIG_HOME": str(home),
             "LANG": "C",
             "GIT_CONFIG_NOSYSTEM": "1",
-            "GIT_CONFIG_GLOBAL": "/dev/null",
+            "GIT_CONFIG_GLOBAL": os.devnull,
             "GIT_TERMINAL_PROMPT": "0",
         }
+        if os.name == "nt":
+            env["SYSTEMROOT"] = os.environ.get("SYSTEMROOT", "C:\\Windows")
         cmd = [
-            "/usr/bin/git",
+            local_git,
             "merge-file",
             "-p",
             "--diff3",
@@ -234,13 +240,11 @@ def _sandbox_merge_file(base: bytes, live: bytes, source: bytes) -> bytes | None
                 "--",
                 *cmd,
             ]
-        proc = subprocess.run(
-            cmd,
-            env=env,
-            stdin=subprocess.DEVNULL,
-            capture_output=True,
-            timeout=15,
-        )
+        try:
+            proc = subprocess.run(cmd, cwd=root, env=env, stdin=subprocess.DEVNULL,
+                                  capture_output=True, timeout=15)
+        except (OSError, subprocess.TimeoutExpired):
+            return None
         if proc.returncode != 0:
             return None
         merged = proc.stdout

@@ -94,6 +94,18 @@ class UpstreamImporterTests(unittest.TestCase):
         item = importer.build_delta_import(scan, live_bytes={"assets/live/libertix-arch-family.sh": self.arch_bytes}, get=self._get)
         self.assertIsNotNone(item)
         self.assertEqual(item["updates"]["assets/live/libertix-arch-family.sh"], mod_bytes)
+        with self.assertRaisesRegex(ValueError, "Unverified regular file"):
+            importer.build_delta_import(
+                {**scan, "files": [{**scan["files"][0], "blob": "c" * 40}]},
+                live_bytes={}, get=self._get,
+            )
+        self.assertIsNone(importer.build_delta_import(
+            {**scan, "files": [*scan["files"], {"path": "pyproject.toml", "status": "modified", "blob": mod_sha}]},
+            live_bytes={}, get=self._get,
+        ))
+        self.routes[f"/git/trees/{self.sha}?recursive=1"]["tree"][0]["mode"] = "120000"
+        with self.assertRaisesRegex(ValueError, "Unverified regular file"):
+            importer.build_delta_import(scan, live_bytes={}, get=self._get)
 
 
 if __name__ == "__main__":

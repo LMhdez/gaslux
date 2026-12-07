@@ -21,6 +21,7 @@ class DevAutonomyTests(unittest.TestCase):
             "state": "open",
             "draft": False,
             "mergeable_state": "clean",
+            "user": {"id": autonomy.PUBLISHER_ID, "login": autonomy.PUBLISHER_LOGIN, "type": "Bot"},
             "base": {"ref": "dev", "sha": self.base},
             "head": {
                 "ref": autonomy.candidate_branch(SOURCE_TASK, self.base),
@@ -123,9 +124,10 @@ class DevAutonomyTests(unittest.TestCase):
         self.assertEqual(autonomy.remaining_changes(changes, original, {"file": "other"}), ("diverged", {}))
 
     def test_factory_replays_only_the_missing_reviewed_paths(self):
-        original = {"a": "before-a", "b": "before-b"}
-        changes = {"a": "after-a", "b": "after-b"}
-        live = {**original, "a": "after-a"}
+        a, b = sorted(autonomy.CAPABILITY_SCOPE)
+        original = {a: "before-a", b: "before-b"}
+        changes = {a: "after-a", b: "after-b"}
+        live = {**original, a: "after-a"}
         with (
             patch.object(autonomy, "current_base", return_value=self.base),
             patch.object(autonomy, "tree", return_value=live),
@@ -136,7 +138,7 @@ class DevAutonomyTests(unittest.TestCase):
             patch.object(autonomy, "publish") as publish,
         ):
             autonomy.tick("factory")
-        publish.assert_called_once_with(SOURCE_TASK, self.base, {"b": "after-b"})
+        publish.assert_called_once_with(SOURCE_TASK, self.base, {b: "after-b"})
 
     def test_partial_replay_rejects_conflicting_remaining_path(self):
         original = {"a": "before-a", "b": "before-b", "c": "before-c"}
@@ -176,7 +178,7 @@ class DevAutonomyTests(unittest.TestCase):
 
     def test_dynamic_queue_requires_the_mandatory_fixture_before_publication(self):
         candidate = ("pr-99-" + self.head, 99, self.head)
-        patchset = {"test": "after"}
+        patchset = {path: "after" for path in autonomy.CAPABILITY_SCOPE}
         for covered in (False, True):
             with (
                 self.subTest(covered=covered),
@@ -228,8 +230,7 @@ class DevAutonomyTests(unittest.TestCase):
             patch.object(autonomy, "policy_ready", return_value=True),
             patch.object(autonomy, "pull_requests", return_value=[]),
             patch.object(autonomy, "discover", return_value=[(SOURCE_TASK, original, changes)]),
-            patch.object(autonomy, "resolve_changes", return_value=("resolved", resolved, {path: "resolved_ast"})),
-            patch.object(autonomy, "discovery_test_covered", return_value=True),
+            patch.object(autonomy, "prepare_replay", return_value=("resolved", resolved)),
             patch.object(autonomy, "publish_updates", return_value=True) as pub_updates,
         ):
             autonomy.tick("factory")
@@ -249,6 +250,7 @@ class DevAutonomyTests(unittest.TestCase):
             patch.object(autonomy, "pull_requests", return_value=[failed_pr]),
             patch.object(autonomy, "discover", return_value=[]),
             patch.object(autonomy, "_bot_repair_candidates", return_value=[(failed_pr, repair_plan)]),
+            patch.object(autonomy, "bind_generated_updates", return_value=repair_plan["updates"]),
             patch.object(autonomy, "publish_updates", return_value=True) as pub_updates,
         ):
             autonomy.tick("factory")
@@ -272,13 +274,15 @@ class DevAutonomyTests(unittest.TestCase):
             patch.object(autonomy, "discover", return_value=[]),
             patch.object(autonomy, "_bot_repair_candidates", return_value=[]),
             patch.object(autonomy.upstream_importer, "discover_imports", return_value=[import_item]),
+            patch.object(autonomy, "bind_generated_updates", return_value=import_item["updates"].copy()),
+            patch.object(autonomy.upstream_importer, "license_notice", return_value=("docs/source.txt", b"license")),
             patch.object(autonomy, "publish_updates", return_value=True) as pub_import,
         ):
             autonomy.tick("factory")
         pub_import.assert_called_once()
         self.assertEqual(pub_import.call_args.kwargs["prefix"], autonomy.upstream_importer.IMPORT_PREFIX)
 
-    def test_integrator_merges_green_repair_and_import_prs(self):
+    def test_integrator_requires_an_exact_recomputed_import(self):
         import_pr = {
             **self.pr,
             "number": 470,
@@ -288,16 +292,68 @@ class DevAutonomyTests(unittest.TestCase):
                 "repo": {"full_name": autonomy.REPO},
             },
         }
+        plan = {"task_id": "libertix-arch", "prefix": autonomy.upstream_importer.IMPORT_PREFIX,
+                "updates_bytes": {"auto_tests/tools/reference.py": b"# example\n"}}
+        for plans, matches, admitted in (([], True, False), ([plan], False, False), ([plan], True, True)):
+            with (
+                self.subTest(plans=bool(plans), matches=matches),
+                patch.object(autonomy, "current_base", return_value=self.base),
+                patch.object(autonomy, "tree", return_value={}),
+                patch.object(autonomy, "policy_ready", return_value=True),
+                patch.object(autonomy, "pull_requests", return_value=[import_pr]),
+                patch.object(autonomy, "discover", return_value=[]),
+                patch.object(autonomy, "update_plans", return_value=plans),
+                patch.object(autonomy, "exact_candidate", return_value=matches),
+                patch.object(autonomy, "integrate", return_value=True) as integrate,
+            ):
+                autonomy.tick("integrator")
+            if admitted:
+                integrate.assert_called_once_with(import_pr, self.base)
+            else:
+                integrate.assert_not_called()
+
+    def test_resolved_replay_cannot_merge_a_different_delta(self):
+        updates = {"assets/live/gaslux_distribution_capabilities.py": b"# expected\n"}
         with (
             patch.object(autonomy, "current_base", return_value=self.base),
             patch.object(autonomy, "tree", return_value={}),
             patch.object(autonomy, "policy_ready", return_value=True),
-            patch.object(autonomy, "pull_requests", return_value=[import_pr]),
-            patch.object(autonomy, "discover", return_value=[]),
-            patch.object(autonomy, "integrate", return_value=True) as integrate,
+            patch.object(autonomy, "pull_requests", return_value=[self.pr]),
+            patch.object(autonomy, "discover", return_value=[(SOURCE_TASK, {}, {})]),
+            patch.object(autonomy, "prepare_replay", return_value=("resolved", updates)),
+            patch.object(autonomy, "exact_candidate", return_value=False) as exact,
+            patch.object(autonomy, "integrate") as integrate,
         ):
             autonomy.tick("integrator")
-        integrate.assert_called_once_with(import_pr, self.base)
+        exact.assert_called_once_with(self.head, self.base, autonomy.byte_updates(updates, {}))
+        integrate.assert_not_called()
+
+    def test_standalone_historical_fixture_is_registered_without_rewriting_ci(self):
+        tool = "auto_tests/tools/fixture_example.py"
+        test = "auto_tests/test_fixture_example.py"
+        source = {tool: b"def check():\n    return True\n", test: b"import unittest\n"}
+        changes = {path: ("100644", "blob", autonomy.upstream_importer.git_blob_sha(raw))
+                   for path, raw in source.items()}
+        current_ci = b'tests=(\n            auto_tests/tests/test_existing.py\n          )\npython -m pytest "${tests[@]}"\n'
+        with (
+            patch.object(autonomy, "required_ci_bytes", return_value=(current_ci, ["auto_tests/tests/test_existing.py"])),
+            patch.object(autonomy, "_fetch_blob_map", return_value=source),
+        ):
+            status, updates = autonomy.prepare_replay(changes, {path: None for path in changes}, {})
+        self.assertEqual(status, "resolved")
+        inserted = f"\n            {test}".encode()
+        self.assertEqual(updates[autonomy.DEV_CI].replace(inserted, b"", 1), current_ci)
+        self.assertEqual({path: updates[path] for path in source}, source)
+
+    def test_generated_plan_cannot_replace_the_mandatory_ci_command(self):
+        tool = "auto_tests/tools/fixture_example.py"
+        test = "auto_tests/test_fixture_example.py"
+        required = (b'tests=(\n            auto_tests/tests/test_existing.py\n          )\npython -m pytest "${tests[@]}"\n',
+                    ["auto_tests/tests/test_existing.py"])
+        updates = {tool: b"def check():\n    return True\n", test: b"import unittest\n",
+                   autonomy.DEV_CI: required[0].replace(b"-m pytest", b"-m sys")}
+        with patch.object(autonomy, "required_ci_bytes", return_value=required):
+            self.assertIsNone(autonomy.bind_generated_updates(updates, {}))
 
 
 if __name__ == "__main__":

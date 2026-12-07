@@ -167,13 +167,12 @@ upstream references in `GASLUX_BACKEND_REUSE_INVENTORY.json`. These reports
 identify sources for review. Factory submits only paths whose historical
 preimages and reviewed postimages meet the replay contract.
 
-Lifecycle also discovers existing same-repository PRs by the repository
-owner that contain only capability diagnostics and their tests. It checks
-the exact merge base, Git blob identities and unchanged license. The code
-that decides installer capability remains identical. The diagnostic scope
-accepts local calculations and read-only results. A candidate is eligible
-for publication once the capability suite runs in the mandatory offline
-workflow on `dev`. The source PR, exact head and base are reflected in the
+Lifecycle discovers same-repository PRs by the repository owner containing
+capability diagnostics or a standalone Python diagnostic and its matching
+test. It checks the merge base, Git blob identities, unchanged license and
+allowed dependencies. Existing capability dispatch is preserved. Factory can
+register a standalone test in the mandatory offline job as part of the same
+candidate. The source PR, exact head and base are reflected in the
 replay branch, so the existing PRs and refs carry the retry state across runs.
 A source can be replayed on up to three distinct bases while those refs are
 retained. A failed gate records the workflow run, attempt and verdict in the
@@ -196,15 +195,16 @@ before an external patch can enter the publication queue.
    resolution using Python AST top-level append-merge, `gaslux-dev-autonomy-ci.yml`
    test-list union, and sandboxed `git merge-file` under `prlimit`, rejecting
    protected paths, diverged symbols, or non-false authority literals.
-2. **Deterministic CI failure repair (`gaslux_ci_repair.py`):** Open `bot/gaslux-*`
-   PRs that fall behind `dev` or fail deterministic formatting/test-registration
-   gates are diagnosed and re-proposed up to `MAX_REPLAY_BASES`, never weakening
-   assertions or skipping required checks.
-3. **Verified upstream import (`gaslux_upstream_importer.py`):** Pinned Libertix/Hop
-   artifacts and license-verified public deltas matching allowlisted non-writer
-   paths are validated (`ast.parse`, `bash -n`, tree-verified SPDX/license blobs)
-   and queued as `bot/gaslux-import-*` PRs onto `dev`.
+2. **Deterministic CI failure repair (`gaslux_ci_repair.py`):** For eligible
+   Publisher PRs the Factory checks the original base and uses annotations
+   from the exact failed check attempt to propose bounded, narrowly scoped
+   repairs. A repair runs the same required checks as any other dev candidate.
+3. **Verified upstream import (`gaslux_upstream_importer.py`):** The Factory
+   considers pinned Libertix and Hop artifacts and public deltas. Publication
+   requires a complete eligible delta, a mandatory offline fixture, matching
+   file-level SPDX declarations and the verified source license notice.
+   Other artifacts remain leads in the existing inventory.
 4. **Historical PR reconciliation (`gaslux_dev_reuse_queue.py`, `gaslux_agent_reconcile.py`):**
-   Broader non-writer `dev` PRs and merged-parent stacks are inventoried and
-   reconciled while preserving `GASLUX_PRODUCTION_MERGE_ENABLED=false` and all
-   production catalog protections.
+   The Integrator uses the original head and the landed file identities to
+   confirm equivalence. Discussions and reviews keep historical sources open.
+   Production remains disabled through `GASLUX_PRODUCTION_MERGE_ENABLED=false`.

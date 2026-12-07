@@ -3,7 +3,6 @@
 import argparse
 import hashlib
 import json
-import os
 from pathlib import Path
 import re
 import sys
@@ -38,9 +37,6 @@ def public_get(repository, route):
         "User-Agent": "gaslux-public-reuse-discovery",
         "X-GitHub-Api-Version": "2022-11-28",
     }
-    token = os.getenv("GH_TOKEN") or os.getenv("GITHUB_TOKEN") or ""
-    if token.strip():
-        headers["Authorization"] = f"Bearer {token.strip()}"
     request = Request("https://api.github.com/repos/" + repository + route, headers=headers)
     opener = build_opener(ProxyHandler({}), NoRedirect())
     with opener.open(request, timeout=15) as response:
@@ -53,7 +49,16 @@ def public_get(repository, route):
 def _verify_fallback_license(repository, head, source_tree, get):
     for item in source_tree["tree"]:
         if item.get("type") == "blob" and item.get("mode") == "100644" and item.get("path") in FALLBACK_LICENSES:
-            return {"spdx": FALLBACK_LICENSES[item["path"]], "path": item["path"], "blob": item["sha"]}
+            path, sha = item["path"], item["sha"]
+            text = blob_bytes(sha, get(repository, f"/git/blobs/{sha}")).lower()
+            spdx = FALLBACK_LICENSES[path]
+            markers = {
+                "GPL-3.0": (b"gnu general public license", b"version 3, 29 june 2007"),
+                "MIT": (b"permission is hereby granted, free of charge", b"without restriction"),
+                "Apache-2.0": (b"apache license", b"version 2.0, january 2004"),
+            }
+            if spdx in markers and all(marker in text for marker in markers[spdx]):
+                return {"spdx": spdx, "path": path, "blob": sha}
     if any(item.get("type") == "tree" and item.get("path") == "debian" for item in source_tree["tree"]):
         deb_tree = get(repository, f"/git/trees/{head}:debian")
         if not deb_tree.get("truncated"):

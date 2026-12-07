@@ -11,6 +11,7 @@ from gaslux_history_ast import blob_bytes
 CAPABILITIES = "assets/live/gaslux_distribution_capabilities.py"
 CAPABILITY_TESTS = "auto_tests/tests/test_distribution_capabilities.py"
 CAPABILITY_SCOPE = {CAPABILITIES, CAPABILITY_TESTS}
+TOOL_PATH = re.compile(r"auto_tests/tools/([a-z][a-z0-9_]{0,60})\.py\Z")
 OWNER_ID = 156089838
 REGULAR_BLOB = ("100644", "blob")
 EXECUTABLE_BLOB = ("100755", "blob")
@@ -19,7 +20,7 @@ MAX_SOURCE_PRS = 30
 MAX_GENERAL_FILES = 8
 GENERAL_ALLOW_RE = (
     re.compile(r"assets/live/(?:gaslux|libertix)[A-Za-z0-9_.-]{1,80}\.(?:py|sh)\Z"),
-    re.compile(r"auto_tests/tests/test_[A-Za-z0-9_]{1,80}\.py\Z"),
+    re.compile(r"auto_tests/(?:tests/)?test_[A-Za-z0-9_]{1,80}\.py\Z"),
     re.compile(r"auto_tests/tools/[A-Za-z0-9_.-]{1,80}\.(?:py|sh)\Z"),
     re.compile(r"\.github/workflows/(?:gaslux-lab-media-probe|gaslux-dev-autonomy-ci)\.yml\Z"),
 )
@@ -88,6 +89,68 @@ def _general_safe_path(path):
     return resolver.is_allowed_path(path) and any(rx.fullmatch(path) for rx in GENERAL_ALLOW_RE)
 
 
+def offline_fixture(paths):
+    """Recognize a new standalone diagnostic and its same-name test."""
+    if len(paths) != 2:
+        return None
+    for path in paths:
+        match = TOOL_PATH.fullmatch(path)
+        if match:
+            name = match[1]
+            if name.startswith("gaslux_"):
+                return None
+            for test in (f"auto_tests/test_{name}.py", f"auto_tests/tests/test_{name}.py"):
+                if test in paths:
+                    return test
+    return None
+
+
+def offline_python(path, raw, tool):
+    """Check diagnostic/test dependencies and the operations exposed to CI."""
+    module = ast.parse(raw)
+    calls = {"all", "any", "bool", "dict", "enumerate", "int", "isinstance", "len", "list",
+             "max", "min", "range", "set", "sorted", "str", "sum", "tuple", "type", "zip",
+             "ValueError"}
+    methods = {"add", "append", "compile", "deepcopy", "dumps", "fullmatch", "get", "is_file",
+               "is_symlink", "items", "loads", "read_text", "sort", "strip"}
+    imports = {"json", "re"}
+    members = {"__future__": {"annotations"}, "pathlib": {"Path"}}
+    if path != tool:
+        stem = tool.rsplit("/", 1)[-1].removesuffix(".py")
+        imports |= {"copy", "unittest"}
+        members[f"auto_tests.tools.{stem}"] = None
+        methods |= {"TestCase", "assertEqual", "assertFalse", "assertRaises", "assertTrue", "main"}
+    nodes = list(ast.walk(module))
+    for node in nodes:
+        if isinstance(node, ast.Import) and any(name.name not in imports or name.asname for name in node.names):
+            return False
+        if isinstance(node, ast.ImportFrom):
+            if node.level or node.module not in members:
+                return False
+            allowed = members[node.module]
+            for name in node.names:
+                if (name.asname or not name.name.isidentifier() or name.name.startswith("_")
+                        or (allowed is not None and name.name not in allowed)):
+                    return False
+                calls.add(name.name)
+        if isinstance(node, (ast.FunctionDef, ast.ClassDef)):
+            calls.add(node.name)
+        if isinstance(node, (ast.Global, ast.Nonlocal, ast.AsyncFunctionDef, ast.Lambda)):
+            return False
+        if isinstance(node, ast.Attribute) and node.attr not in methods:
+            return False
+        if isinstance(node, ast.Name) and (node.id in {"open", "eval", "exec", "compile", "getattr", "setattr",
+                                                      "help", "breakpoint", "input",
+                                                      "globals", "locals", "vars", "__builtins__", "__import__"}
+                                            or (node.id.startswith("__") and node.id != "__name__")):
+            return False
+    return all(
+        not isinstance(node, ast.Call) or isinstance(node.func, ast.Attribute)
+        or (isinstance(node.func, ast.Name) and node.func.id in calls)
+        for node in nodes
+    )
+
+
 def _unobstructed_pr(pr, api):
     if pr.get("comments", 0) or pr.get("review_comments", 0):
         comments = api("GET", f"/issues/{pr['number']}/comments?per_page=100")
@@ -114,6 +177,7 @@ def discover(base, live, prs, api, read_tree):
             continue
         paths = {row["filename"] for row in files}
         is_capability_scope = paths == CAPABILITY_SCOPE
+        fixture = offline_fixture(paths)
         if not is_capability_scope and not all(_general_safe_path(p) for p in paths):
             continue
         comparison = api("GET", f"/compare/{base}...{head}")
@@ -152,6 +216,10 @@ def discover(base, live, prs, api, read_tree):
                         or not diagnostics_only(contents(original[CAPABILITIES]), contents(changes[CAPABILITIES]))):
                     continue
             else:
+                if fixture and not any(original.values()):
+                    tool = next(path for path in paths if path != fixture)
+                    if not all(offline_python(path, contents(changes[path]), tool) for path in paths):
+                        continue
                 for path in sorted(paths):
                     resolver._validate_merged_bytes(path, contents(changes[path]))
         except (ValueError, SyntaxError, resolver.ConflictResolutionError):

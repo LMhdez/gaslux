@@ -6,16 +6,20 @@ import base64
 import json
 import os
 from pathlib import Path
+import re
 import sys
 from urllib.parse import urlencode
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from gaslux_agent_integrate import REPO, SHA, api  # noqa: E402
+from gaslux_agent_integrate import REPO, SHA, api as github_api  # noqa: E402
 from gaslux_agent_history import ROLES, task_context  # noqa: E402
 import gaslux_ci_repair as ci_repair  # noqa: E402
 import gaslux_conflict_resolver as resolver  # noqa: E402
 from gaslux_history_ast import blob_bytes  # noqa: E402
-from gaslux_dev_reuse_queue import CAPABILITY_TESTS, OWNER_ID, discover  # noqa: E402
+from gaslux_dev_reuse_queue import (  # noqa: E402
+    CAPABILITIES, CAPABILITY_SCOPE, CAPABILITY_TESTS, OWNER_ID, diagnostics_only, discover,
+    offline_fixture, offline_python,
+)
 from gaslux_public_reuse_sources import configured_sources, safe_scan  # noqa: E402
 import gaslux_upstream_importer as upstream_importer  # noqa: E402
 
@@ -31,6 +35,13 @@ CHECKS = set.union(*WORKFLOWS.values())
 PREFIX = "bot/gaslux-reuse-"
 DEV_CI = ".github/workflows/gaslux-dev-autonomy-ci.yml"
 MAX_REPLAY_BASES = 3
+PUBLISHER_ID = 360620437
+PUBLISHER_LOGIN = "gaslux-autonomous-publisher[bot]"
+
+
+def api(method, route, body=None):
+    read_token = os.getenv("GASLUX_DEV_READ_TOKEN") if method == "GET" else None
+    return github_api(method, route, body, access_token=read_token)
 
 
 def tree(commit):
@@ -128,6 +139,11 @@ def same_repo(pr):
     return (pr["head"].get("repo") or {}).get("full_name") == REPO
 
 
+def publisher_created(pr):
+    user = pr.get("user") or {}
+    return (user.get("id"), user.get("login"), user.get("type")) == (PUBLISHER_ID, PUBLISHER_LOGIN, "Bot")
+
+
 def policy_ready():
     rules = api("GET", "/rules/branches/dev")
     review = [r["parameters"] for r in rules if r["type"] == "pull_request"]
@@ -212,7 +228,22 @@ def publish(task, base, changes):
     return True
 
 
-def publish_updates(task_id, source_sha, base, updates_bytes, *, prefix, commit_msg, title, body):
+def byte_updates(updates_bytes, live):
+    """Convert a byte plan into its full expected Git delta, including deletions."""
+    changes = {}
+    for path, content in sorted(updates_bytes.items()):
+        existing = live.get(path)
+        if existing and (not _is_blob_ref(existing) or existing[0] not in {"100644", "100755"}):
+            raise ValueError(f"Unsupported preimage mode for {path}")
+        entry = None if content is None else (
+            existing[0] if existing else "100644", "blob", upstream_importer.git_blob_sha(content),
+        )
+        if entry != existing:
+            changes[path] = entry
+    return changes
+
+
+def publish_updates(task_id, source_sha, base, updates_bytes, *, live, prefix, commit_msg, title, body):
     """Materialize resolved/repaired/imported byte updates and open a dev PR."""
     branch = f"{prefix}{task_id}-{base}"
     scope = f"refs/heads/{prefix}{task_id}-"
@@ -226,29 +257,24 @@ def publish_updates(task_id, source_sha, base, updates_bytes, *, prefix, commit_
         report(status="replay_limit_reached", source=source_sha, bases=len(attempts), prefix=prefix)
         return False
 
-    tree_entries = []
-    for path, content in sorted(updates_bytes.items()):
-        if content is None:
-            tree_entries.append({"path": path, "mode": "100644", "type": "blob", "sha": None})
-            continue
-        blob_res = api(
-            "POST",
-            "/git/blobs",
-            {"content": base64.b64encode(content).decode("ascii"), "encoding": "base64"},
-        )
-        mode = "100755" if path.endswith(".sh") else "100644"
-        tree_entries.append({"path": path, "mode": mode, "type": "blob", "sha": blob_res["sha"]})
-
-    changes = {
-        row["path"]: (row["mode"], row["type"], row["sha"])
-        for row in tree_entries
-        if row["sha"] is not None
-    }
+    changes = byte_updates(updates_bytes, live)
+    if not changes:
+        return False
     head = attempts.get(f"refs/heads/{branch}")
     if head is not None:
         if not exact_candidate(head, base, changes):
             raise RuntimeError("Existing ref does not match resolved updates")
     else:
+        tree_entries = []
+        for path, entry in changes.items():
+            if entry is None:
+                tree_entries.append({"path": path, "mode": live[path][0], "type": "blob", "sha": None})
+                continue
+            mode, kind, expected_sha = entry
+            content = base64.b64encode(updates_bytes[path]).decode("ascii")
+            if api("POST", "/git/blobs", {"content": content, "encoding": "base64"})["sha"] != expected_sha:
+                raise RuntimeError(f"Uploaded blob identity changed for {path}")
+            tree_entries.append({"path": path, "mode": mode, "type": kind, "sha": expected_sha})
         candidate_tree = api(
             "POST",
             "/git/trees",
@@ -290,7 +316,7 @@ def exact_candidate(head, base, changes):
     )
 
 
-def ci_state(pr):
+def ci_state(pr, failures=None):
     head = pr["head"]["sha"]
     branch = pr["head"]["ref"]
     query = urlencode({"head_sha": head, "branch": branch, "event": "pull_request", "per_page": 30})
@@ -314,6 +340,8 @@ def ci_state(pr):
         if run["status"] != "completed":
             return "waiting"
         if run["conclusion"] != "success":
+            if failures is not None:
+                failures.append((run["id"], run["run_attempt"]))
             report(status="ci_unsuccessful", pr=pr["number"], head=head, workflow=workflow,
                    run=run["id"], attempt=run["run_attempt"], conclusion=run["conclusion"])
             return "failed"
@@ -323,6 +351,8 @@ def ci_state(pr):
         for name in sorted(required):
             verdicts = [job["conclusion"] for job in jobs["jobs"] if job["name"] == name]
             if verdicts != ["success"]:
+                if failures is not None:
+                    failures.append((run["id"], run["run_attempt"]))
                 report(status="ci_required_job_unsuccessful", pr=pr["number"], head=head,
                        workflow=workflow, run=run["id"], attempt=run["run_attempt"], job=name, conclusions=verdicts)
                 return "failed"
@@ -330,6 +360,8 @@ def ci_state(pr):
 
 
 def integrate(pr, base):
+    if not publisher_created(pr):
+        return False
     verdict = ci_state(pr)
     if verdict != "passed":
         report(status=verdict, pr=pr["number"], head=pr["head"]["sha"])
@@ -339,7 +371,7 @@ def integrate(pr, base):
     pr = api("GET", f"/pulls/{pr['number']}")
     if pr["head"]["sha"] != head:
         return False
-    if not same_repo(pr) or pr["state"] != "open" or pr["draft"] or pr["base"]["ref"] != "dev":
+    if not publisher_created(pr) or not same_repo(pr) or pr["state"] != "open" or pr["draft"] or pr["base"]["ref"] != "dev":
         return False
     if pr["base"]["sha"] != base or current_base() != base:
         return False
@@ -383,17 +415,51 @@ def close_superseded(prs, task, changes, original):
             report(status="redundant_replay_closed", pr=pr["number"], head=head)
 
 
-def discovery_test_covered(live):
+def required_ci_bytes(live):
     fixture = live.get(DEV_CI)
     if not fixture or fixture[:2] != ("100644", "blob") or not SHA.fullmatch(fixture[2]):
-        return False
+        return None
     sha = fixture[2]
     contents = blob_bytes(sha, api("GET", f"/git/blobs/{sha}"))
-    _, found, tail = contents.partition(b"tests=(\n")
-    fixtures, closed, runner = tail.partition(b"\n          )")
-    return bool(found and closed
-                and CAPABILITY_TESTS.encode() in {line.strip() for line in fixtures.splitlines()}
-                and b' -m pytest ' in runner and b'"${tests[@]}"' in runner)
+    parsed = resolver._extract_workflow_tests(contents)
+    if parsed is None or ' -m pytest ' not in parsed[2] or '"${tests[@]}"' not in parsed[2]:
+        return None
+    return contents, parsed[1]
+
+
+def discovery_test_covered(live):
+    required = required_ci_bytes(live)
+    return required is not None and CAPABILITY_TESTS in required[1]
+
+
+def prepare_replay(changes, preimages, live):
+    """Keep the existing gate or add an exact standalone fixture to the same candidate."""
+    status, pending, _ = resolve_changes(changes, preimages, live)
+    if status == "diverged":
+        return status, pending
+    if set(changes) == CAPABILITY_SCOPE:
+        if not discovery_test_covered(live):
+            return "required_fixture_missing", {}
+        if status == "resolved" and bind_generated_updates(pending, live) is None:
+            return "non_writer_scope_unverified", {}
+        return status, pending
+    fixture = offline_fixture(changes)
+    if not fixture or any(preimages.values()):
+        return "no_required_fixture_binding", {}
+    required = required_ci_bytes(live)
+    if required is None:
+        return "required_fixture_missing", {}
+    source_bytes = _fetch_blob_map(changes, api_fn=api)
+    tool = next(path for path in changes if path != fixture)
+    updates = _fetch_blob_map(pending, api_fn=api) if status == "ready" else pending.copy()
+    if not all(offline_python(path, updates.get(path, raw), tool) for path, raw in source_bytes.items()):
+        return "non_writer_scope_unverified", {}
+    if fixture not in required[1]:
+        registered = ci_repair._register_missing_tests(required[0], [fixture])
+        if registered is None:
+            return "required_fixture_missing", {}
+        updates[DEV_CI] = registered
+    return ("resolved", updates) if updates else ("present", {})
 
 
 def close_dynamic_source(task, changes):
@@ -415,39 +481,144 @@ def _bot_repair_candidates(prs, base, live):
     """Inspect open bot PRs for deterministic repair opportunities."""
     for pr in prs:
         branch = pr["head"]["ref"]
-        if not (branch.startswith(PREFIX) or branch.startswith(upstream_importer.IMPORT_PREFIX)):
+        if not publisher_created(pr) or not branch.startswith((PREFIX, upstream_importer.IMPORT_PREFIX)):
             continue
         state = pr.get("mergeable_state")
-        verdict = ci_state(pr)
+        failures = []
+        verdict = ci_state(pr, failures)
         if verdict != "failed" and state not in ("behind", "dirty"):
             continue
-        pr_base = pr["base"]["sha"]
         head = pr["head"]["sha"]
+        pr_base = branch.rsplit("-", 1)[-1]
         if not SHA.fullmatch(pr_base) or not SHA.fullmatch(head):
             continue
-        files = api("GET", f"/pulls/{pr['number']}/files?per_page=20")
-        paths = [row["filename"] for row in files if row.get("filename")]
-        if not paths:
+        parents = api("GET", f"/git/commits/{head}")["parents"]
+        if [parent["sha"] for parent in parents] != [pr_base]:
+            continue
+        if pr_base != base and api("GET", f"/compare/{pr_base}...{base}")["merge_base_commit"]["sha"] != pr_base:
             continue
         try:
             base_tree = tree(pr_base)
             head_tree = tree(head)
+            paths = sorted(delta(base_tree, head_tree))
+            if not 1 <= len(paths) <= 20 or not all(resolver.is_allowed_path(path) for path in paths):
+                continue
             base_map = _fetch_blob_map({p: base_tree.get(p) for p in paths})
             pr_map = _fetch_blob_map({p: head_tree.get(p) for p in paths})
             live_paths = set(paths) | ({DEV_CI} if DEV_CI in live else set())
             live_map = _fetch_blob_map({p: live.get(p) for p in live_paths})
         except (ValueError, KeyError, OSError):
             continue
+        failed_jobs, annotations = repair_annotations(failures)
         plan = ci_repair.repair_candidate(
             pr_files=pr_map,
             base_files=base_map,
             live_files=live_map,
             mergeable_state=state,
-            failed_jobs=["ci_failed"] if verdict == "failed" else [],
-            log_text="",
+            failed_jobs=(failed_jobs or ["ci_failed"]) if verdict == "failed" else [],
+            log_text=annotations,
         )
         if plan.get("repairable"):
             yield pr, plan
+
+
+def repair_annotations(failures):
+    jobs = []
+    messages = []
+    for run, attempt in failures:
+        result = api("GET", f"/actions/runs/{run}/attempts/{attempt}/jobs?per_page=100")
+        if result["total_count"] > len(result["jobs"]):
+            continue
+        selected = [job for job in result["jobs"] if job["conclusion"] == "failure" and job["name"] in CHECKS]
+        for job in selected:
+            jobs.append(job["name"])
+            match = re.fullmatch(r"https://api\.github\.com/repos/LMhdez/gaslux/check-runs/([1-9][0-9]*)",
+                                 job.get("check_run_url") or "")
+            if not match:
+                continue
+            annotations = api("GET", f"/check-runs/{match[1]}/annotations?per_page=20")
+            messages.extend(str(row.get("message", ""))[:2048] for row in annotations)
+    return jobs, "\n".join(messages)[:ci_repair.MAX_LOG_BYTES]
+
+
+def bind_generated_updates(updates, live):
+    """Require a real tested scope and allow only an exact fixture-list addition."""
+    product = {path: raw for path, raw in updates.items() if path != DEV_CI}
+    if not product or any(raw is None for raw in product.values()):
+        return None
+    required = required_ci_bytes(live)
+    if required is None:
+        return None
+    if set(product) <= CAPABILITY_SCOPE:
+        fixture = CAPABILITY_TESTS
+        before = _fetch_blob_map({path: live.get(path) for path in product}, api_fn=api)
+        if CAPABILITIES in product and (not before[CAPABILITIES]
+                                        or not diagnostics_only(before[CAPABILITIES], product[CAPABILITIES])):
+            return None
+        if fixture in product and (not before[fixture]
+                                   or not product[fixture].startswith(before[fixture].rstrip(b"\n") + b"\n")):
+            return None
+    else:
+        fixture = offline_fixture(product)
+        if not fixture:
+            return None
+        tool = next(path for path in product if path != fixture)
+        if not all(offline_python(path, raw, tool) for path, raw in product.items()):
+            return None
+    registered = ci_repair._register_missing_tests(required[0], [fixture])
+    if fixture not in required[1] and registered is None:
+        return None
+    if DEV_CI in updates and updates[DEV_CI] != registered:
+        return None
+    if registered is not None:
+        product[DEV_CI] = registered
+    return product
+
+
+def update_plans(prs, base, live, *, scan_deltas):
+    for source, plan in _bot_repair_candidates(prs, base, live):
+        number, sha = source["number"], source["head"]["sha"]
+        updates = bind_generated_updates(plan["updates"], live)
+        if updates is None:
+            report(status="repair_fixture_scope_unverified", pr=number, head=sha)
+            continue
+        yield {
+            "task_id": f"pr-{number}-{sha[:12]}", "source_sha": sha, "updates_bytes": updates,
+            "prefix": ci_repair.REPAIR_PREFIX, "commit_msg": f"Repair dev candidate #{number}",
+            "title": f"dev: repair CI/base for #{number}",
+            "body": f"Deterministic repair of #{number} onto `dev@{base}`. Applied: {', '.join(plan['applied'])}.",
+        }
+
+    def fetch_live_bytes(path):
+        entry = live.get(path)
+        if not _is_blob_ref(entry):
+            return None
+        return blob_bytes(entry[2], api("GET", f"/git/blobs/{entry[2]}"))
+
+    for item in upstream_importer.discover_imports(set(live), fetch_live_bytes=fetch_live_bytes, scan_deltas=scan_deltas):
+        repository, commit, source = item["repository"], item["commit"], item["source_id"]
+        license_record = item["license"]
+        updates = bind_generated_updates(item["updates"], live)
+        if updates is None:
+            report(status="upstream_fixture_scope_unverified", repository=repository, source=commit)
+            continue
+        notice = upstream_importer.license_notice(repository, commit, license_record, item["updates"])
+        if notice is None:
+            report(status="upstream_file_license_unverified", repository=repository, source=commit)
+            continue
+        notice_path, notice_bytes = notice
+        if notice_path in live and fetch_live_bytes(notice_path) != notice_bytes:
+            report(status="upstream_license_notice_conflict", repository=repository, source=commit)
+            continue
+        updates[notice_path] = notice_bytes
+        yield {
+            "task_id": item["id"], "source_sha": commit, "updates_bytes": updates,
+            "prefix": upstream_importer.IMPORT_PREFIX,
+            "commit_msg": f"Import upstream reuse from {repository}@{commit[:12]}",
+            "title": f"dev: import {source} from {repository}",
+            "body": (f"Source `{repository}@{commit}`, license `{license_record['spdx']}` at "
+                     f"`{license_record['path']}`. Roles: {', '.join(item['roles'])}."),
+        }
 
 
 def tick(role):
@@ -459,7 +630,7 @@ def tick(role):
     tasks = discover(base, live, prs, api, tree)
     if role == "lifecycle":
         for task, preimages, changes in tasks:
-            status, pending, _ = resolve_changes(changes, preimages, live)
+            status, pending = prepare_replay(changes, preimages, live)
             report(task=task[0], base=base, source=task[2],
                    state=status, remaining_paths=len(pending))
         for distro in ROLES:
@@ -479,16 +650,9 @@ def tick(role):
                 report(status="public_reuse_delta", source=safe_scan(sources[int(run) % len(sources)]))
         return
 
-    if role == "integrator":
-        for pr in prs:
-            branch = pr["head"]["ref"]
-            if branch.startswith((ci_repair.REPAIR_PREFIX, upstream_importer.IMPORT_PREFIX)):
-                if integrate(pr, base):
-                    return
-
     for task, preimages, changes in tasks:
-        status, pending, strategies = resolve_changes(changes, preimages, live)
-        if status == "diverged":
+        status, pending = prepare_replay(changes, preimages, live)
+        if status not in {"present", "ready", "resolved"}:
             report(task=task[0], status=status, base=base, source=task[2])
             continue
         if status == "present":
@@ -497,16 +661,12 @@ def tick(role):
                 close_dynamic_source(task, changes)
             report(task=task[0], status=status, base=base, source=task[2])
             continue
-        if not discovery_test_covered(live):
-            report(task=task[0], status="required_fixture_missing", base=base, source=task[2])
-            continue
         branch = candidate_branch(task, base)
         current = next((pr for pr in prs if pr["head"]["ref"] == branch), None)
         if current:
-            if role == "integrator" and (
-                status == "resolved" or exact_candidate(current["head"]["sha"], base, pending)
-            ):
-                if integrate(current, base):
+            if role == "integrator" and publisher_created(current):
+                expected = byte_updates(pending, live) if status == "resolved" else pending
+                if expected and exact_candidate(current["head"]["sha"], base, expected) and integrate(current, base):
                     return
             continue
         if role == "factory":
@@ -517,68 +677,33 @@ def tick(role):
                 task[2],
                 base,
                 pending,
+                live=live,
                 prefix=PREFIX,
                 commit_msg=f"Resolve and reuse Gaslux change from #{task[1]}",
                 title=f"dev: resolve & reuse {task[0]} from #{task[1]}",
                 body=(
                     f"Deterministic conflict-resolved replay of #{task[1]} at `{task[2]}` onto "
-                    f"`dev@{base}` ({json.dumps(strategies, sort_keys=True)}). "
+                    f"`dev@{base}`. "
                     "Experimental offline validation only."
                 ),
             ):
                 return
 
-    if role == "factory":
-        for failed_pr, plan in _bot_repair_candidates(prs, base, live):
-            repair_id = f"pr-{failed_pr['number']}-{failed_pr['head']['sha'][:12]}"
-            repair_branch = f"{ci_repair.REPAIR_PREFIX}{repair_id}-{base}"
-            if any(p["head"]["ref"] == repair_branch for p in prs):
-                continue
-            if publish_updates(
-                repair_id,
-                failed_pr["head"]["sha"],
-                base,
-                plan["updates"],
-                prefix=ci_repair.REPAIR_PREFIX,
-                commit_msg=f"Repair dev candidate #{failed_pr['number']}",
-                title=f"dev: repair CI/base for #{failed_pr['number']}",
-                body=(
-                    f"Deterministic repair of #{failed_pr['number']} onto `dev@{base}` "
-                    f"(applied: {', '.join(plan['applied'])}). "
-                    "Experimental offline validation only."
-                ),
-            ):
+    open_branches = {pr["head"]["ref"]: pr for pr in prs}
+    generated = any(branch.startswith((ci_repair.REPAIR_PREFIX, upstream_importer.IMPORT_PREFIX))
+                    and publisher_created(pr) for branch, pr in open_branches.items())
+    if role == "integrator" and not generated:
+        return
+    scan_deltas = generated if role == "integrator" else os.getenv("GITHUB_EVENT_NAME") == "schedule"
+    for plan in update_plans(prs, base, live, scan_deltas=scan_deltas):
+        branch = f"{plan['prefix']}{plan['task_id']}-{base}"
+        current = open_branches.get(branch)
+        if role == "integrator" and current and publisher_created(current):
+            expected = byte_updates(plan["updates_bytes"], live)
+            if expected and exact_candidate(current["head"]["sha"], base, expected) and integrate(current, base):
                 return
-
-        def _fetch_live_bytes(path):
-            entry = live.get(path)
-            if not _is_blob_ref(entry):
-                return None
-            return blob_bytes(entry[2], api("GET", f"/git/blobs/{entry[2]}"))
-
-        for item in upstream_importer.discover_imports(
-            set(live.keys()),
-            fetch_live_bytes=_fetch_live_bytes,
-            scan_deltas=(os.getenv("GITHUB_EVENT_NAME") == "schedule"),
-        ):
-            import_branch = f"{upstream_importer.IMPORT_PREFIX}{item['id']}-{base}"
-            if any(p["head"]["ref"] == import_branch for p in prs):
-                continue
-            if publish_updates(
-                item["id"],
-                item["commit"],
-                base,
-                item["updates"],
-                prefix=upstream_importer.IMPORT_PREFIX,
-                commit_msg=f"Import verified upstream reuse from {item['repository']}@{item['commit'][:12]}",
-                title=f"dev: import {item['source_id']} from {item['repository']}",
-                body=(
-                    f"Verified upstream import from `{item['repository']}@{item['commit']}` "
-                    f"(license: `{item['license']['spdx']}` at `{item['license']['path']}`; "
-                    f"roles: {', '.join(item['roles'])}). Experimental non-writer offline validation only."
-                ),
-            ):
-                return
+        if role == "factory" and not current and publish_updates(base=base, live=live, **plan):
+            return
 
 
 def main():

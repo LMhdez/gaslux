@@ -63,14 +63,14 @@ TASKS = {
 }
 
 
-def api(method: str, route: str, body: dict | None = None):
+def api(method: str, route: str, body: dict | None = None, *, access_token=None):
     safe_compare = re.fullmatch(
         r"/compare/[0-9a-f]{40}\.\.\.[0-9a-f]{40}", route
     ) is not None
     root_read = route == "" and method == "GET" and body is None
     if not root_read and (not route.startswith("/") or "://" in route or (".." in route and not safe_compare)):
         raise ValueError("Untrusted GitHub API route")
-    token = os.environ.get("GH_TOKEN")
+    token = access_token or os.environ.get("GH_TOKEN")
     if not token:
         raise RuntimeError("GitHub token absent")
     req = urllib.request.Request(

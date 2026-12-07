@@ -32,7 +32,7 @@ class CiRepairTests(unittest.TestCase):
         self.assertIn(repair.DEV_CI_WORKFLOW, result["updates"])
         self.assertIn(b"test_new_distro.py", result["updates"][repair.DEV_CI_WORKFLOW])
 
-    def test_repairs_ruff_trailing_whitespace_and_unused_import(self):
+    def test_repairs_ruff_trailing_whitespace_preserving_imports(self):
         dirty = b"import os\ndef ok():   \n    return 1  \n"
         result = repair.repair_candidate(
             pr_files={"assets/live/gaslux_q4os_preflight.py": dirty},
@@ -43,8 +43,17 @@ class CiRepairTests(unittest.TestCase):
         )
         self.assertTrue(result["repairable"])
         cleaned = result["updates"]["assets/live/gaslux_q4os_preflight.py"].decode()
-        self.assertNotIn("import os", cleaned)
-        self.assertEqual(cleaned, "def ok():\n    return 1\n")
+        self.assertEqual(cleaned, "import os\ndef ok():\n    return 1\n")
+
+    def test_does_not_repeat_an_unchanged_lint_failure(self):
+        result = repair.repair_candidate(
+            pr_files={"auto_tests/tools/example.py": b"import os\n"},
+            base_files={"auto_tests/tools/example.py": b""},
+            live_files={"auto_tests/tools/example.py": b""},
+            failed_jobs=["gaslux-dev-offline"],
+            log_text="ruff check F401 `os` imported but unused",
+        )
+        self.assertFalse(result["repairable"])
 
     def test_unknown_assertion_failure_fails_closed(self):
         result = repair.repair_candidate(

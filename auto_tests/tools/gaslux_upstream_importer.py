@@ -15,8 +15,6 @@ COMPATIBLE_SPDX = frozenset({
     "GPL-3.0",
     "GPL-3.0-only",
     "GPL-3.0-or-later",
-    "GPL-2.0",
-    "GPL-2.0-only",
     "GPL-2.0-or-later",
     "MIT",
     "Apache-2.0",
@@ -27,8 +25,27 @@ MAX_IMPORT_BYTES = 131_072
 SAFE_DELTA_PATTERNS = (
     re.compile(r"assets/live/libertix-[a-z0-9_-]{1,64}\.sh\Z"),
     re.compile(r"assets/live/gaslux_[a-z0-9_]{1,64}\.py\Z"),
-    re.compile(r"auto_tests/tests/test_[a-z0-9_]{1,64}\.py\Z"),
+    re.compile(r"auto_tests/tools/[a-z][a-z0-9_]{0,60}\.py\Z"),
+    re.compile(r"auto_tests/(?:tests/)?test_[a-z0-9_]{1,64}\.py\Z"),
 )
+
+
+def license_notice(repository, commit, record, updates, get=reuse.public_get):
+    """Preserve the exact notice only when every imported file declares its license."""
+    spdx = record["spdx"]
+    if spdx not in COMPATIBLE_SPDX or not history_ast.SHA.fullmatch(record.get("blob", "")):
+        return None
+    declaration = re.compile(rb"^\s*#\s*SPDX-License-Identifier:\s*" + re.escape(spdx.encode()) + rb"\s*$", re.M)
+    if not all(data and declaration.search(data[:4096]) for data in updates.values()):
+        return None
+    sha = record["blob"]
+    raw = history_ast.blob_bytes(sha, get(repository, f"/git/blobs/{sha}"))
+    if b"\x00" in raw or len(raw) > 65536:
+        return None
+    slug = re.sub(r"[^a-z0-9-]+", "-", repository.lower()).strip("-")
+    path = f"docs/upstream-licenses/{slug}-{commit[:12]}.txt"
+    preface = f"Source: https://github.com/{repository}/tree/{commit}\nLicense: {spdx}\n\n".encode()
+    return path, preface + raw
 
 # Pinned, reviewed reusable non-writer artifacts from Libertix and Hop forks.
 CURATED_IMPORTS = (
@@ -87,16 +104,23 @@ def verify_repo_license(repository: str, commit: str, get=reuse.public_get) -> d
     return verified
 
 
-def _fetch_verified_blob(repository: str, commit: str, src_path: str, get=reuse.public_get) -> bytes:
+def _fetch_verified_blob(
+    repository: str, commit: str, src_path: str, get=reuse.public_get, *,
+    expected_sha: str | None = None, allow_missing: bool = False,
+) -> bytes | None:
     tree = get(repository, f"/git/trees/{commit}?recursive=1")
     if tree.get("truncated"):
         raise ValueError(f"Truncated tree for {repository}@{commit}")
     entry = next(
-        (i for i in tree.get("tree", []) if i.get("path") == src_path and i.get("type") == "blob"),
+        (i for i in tree.get("tree", []) if i.get("path") == src_path),
         None,
     )
-    if entry is None or not history_ast.SHA.fullmatch(entry.get("sha", "")):
-        raise ValueError(f"Missing blob {src_path} in {repository}@{commit}")
+    if entry is None and allow_missing:
+        return None
+    if (entry is None or entry.get("type") != "blob" or entry.get("mode") != "100644"
+            or not history_ast.SHA.fullmatch(entry.get("sha", ""))
+            or (expected_sha is not None and entry["sha"] != expected_sha)):
+        raise ValueError(f"Unverified regular file {src_path} in {repository}@{commit}")
     payload = get(repository, f"/git/blobs/{entry['sha']}")
     data = history_ast.blob_bytes(entry["sha"], payload)
     if len(data) > MAX_IMPORT_BYTES:
@@ -183,24 +207,27 @@ def build_delta_import(
     repo = scan_result["repository"]
     baseline = scan_result["baseline"]
     head = scan_result["head"]
-    eligible = [
-        row["path"]
-        for row in scan_result.get("files", [])
-        if row.get("status") in {"added", "modified"} and _safe_delta_path(row["path"])
-    ]
-    if not 1 <= len(eligible) <= MAX_IMPORT_FILES:
+    files = scan_result.get("files", [])
+    if not 1 <= len(files) <= MAX_IMPORT_FILES or any(
+        row.get("status") not in {"added", "modified"} or not _safe_delta_path(row["path"])
+        or not history_ast.SHA.fullmatch(row.get("blob", "")) for row in files
+    ):
+        return None
+    eligible = [row["path"] for row in files]
+    if len(set(eligible)) != len(eligible):
         return None
 
     base_map: dict[str, bytes | None] = {}
     src_map: dict[str, bytes | None] = {}
     live_subset: dict[str, bytes | None] = {}
-    for path in eligible:
-        src_raw = _fetch_verified_blob(repo, head, path, get=get)
+    for row in files:
+        path = row["path"]
+        added = row["status"] == "added"
+        src_raw = _fetch_verified_blob(repo, head, path, get=get, expected_sha=row["blob"])
         resolver._validate_merged_bytes(path, src_raw)
-        try:
-            base_raw: bytes | None = _fetch_verified_blob(repo, baseline, path, get=get)
-        except ValueError:
-            base_raw = None
+        base_raw = _fetch_verified_blob(repo, baseline, path, get=get, allow_missing=added)
+        if added and base_raw is not None:
+            return None
         base_map[path] = base_raw
         src_map[path] = src_raw
         live_subset[path] = live_bytes.get(path)
