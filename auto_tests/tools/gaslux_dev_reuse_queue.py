@@ -219,6 +219,11 @@ def discover(base, live, prs, api, read_tree):
                and not any(_has_blocking_marker(v) for v in (
                    pr.get("title"), pr.get("body"), pr.get("head", {}).get("ref")
                ))]
+    open_by_head_ref = {
+        (pr.get("head") or {}).get("ref"): pr
+        for pr in prs
+        if pr.get("state", "open") == "open" and (pr.get("head") or {}).get("ref")
+    }
     for pr in sorted(sources, key=lambda row: row["number"], reverse=True)[:MAX_SOURCE_PRS]:
         try:
             head = pr["head"]["sha"]
@@ -237,6 +242,12 @@ def discover(base, live, prs, api, read_tree):
                 continue
             base_ref = (pr.get("base") or {}).get("ref")
             base_sha = (pr.get("base") or {}).get("sha", "")
+            if base_ref not in (None, "dev", "main") and base_ref in open_by_head_ref:
+                parent_sha = (open_by_head_ref[base_ref].get("head") or {}).get("sha", "")
+                if SHA.fullmatch(parent_sha):
+                    parent_rel = api("GET", f"/compare/{parent_sha}...{base}")
+                    if parent_rel.get("status") not in ("ahead", "identical") or parent_rel.get("behind_by") != 0:
+                        continue
             if base_ref not in (None, "dev") and SHA.fullmatch(base_sha):
                 comparison = api("GET", f"/compare/{base_sha}...{head}")
                 ancestor = comparison["merge_base_commit"]["sha"]

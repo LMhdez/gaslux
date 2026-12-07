@@ -904,9 +904,27 @@ def update_plans(prs, base, live, *, scan_deltas):
             return None
         return blob_bytes(entry[2], api("GET", f"/git/blobs/{entry[2]}"))
 
+    def _upstream_get(repo_name, route):
+        token = os.getenv("GASLUX_DEV_READ_TOKEN")
+        if not token:
+            return upstream_importer.reuse.public_get(repo_name, route)
+        url = f"https://api.github.com/repos/{repo_name}{route}"
+        req = Request(
+            url,
+            headers={
+                "Authorization": f"Bearer {token}",
+                "Accept": "application/vnd.github+json",
+                "User-Agent": "gaslux-upstream-reuse",
+                "X-GitHub-Api-Version": "2022-11-28",
+            },
+        )
+        opener = build_opener(ProxyHandler({}), upstream_importer.reuse.NoRedirect())
+        with opener.open(req, timeout=15) as resp:
+            return json.loads(resp.read(upstream_importer.reuse.MAX_RESPONSE + 1))
+
     try:
         discovered_imports = upstream_importer.discover_imports(
-            set(live), fetch_live_bytes=fetch_live_bytes, scan_deltas=scan_deltas
+            set(live), fetch_live_bytes=fetch_live_bytes, get=_upstream_get, scan_deltas=scan_deltas
         )
     except (HTTPError, OSError, RuntimeError, ValueError) as exc:
         report(status="upstream_discovery_error", error=type(exc).__name__)
@@ -921,6 +939,7 @@ def update_plans(prs, base, live, *, scan_deltas):
                 commit,
                 license_record,
                 item["updates"],
+                get=_upstream_get,
                 require_file_spdx=not item.get("curated", False),
             )
             if notice is None:

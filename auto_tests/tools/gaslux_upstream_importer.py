@@ -16,6 +16,9 @@ COMPATIBLE_SPDX = frozenset({
     "GPL-3.0-only",
     "GPL-3.0-or-later",
     "GPL-2.0-or-later",
+    "LGPL-3.0",
+    "LGPL-3.0-only",
+    "LGPL-3.0-or-later",
     "MIT",
     "Apache-2.0",
 })
