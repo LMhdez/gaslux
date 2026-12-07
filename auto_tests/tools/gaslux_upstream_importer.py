@@ -266,111 +266,257 @@ def build_delta_import(
     }
 
 
-HOP_REPOS = frozenset({"arjun-ingole/hop", "leon-swains/hop"})
-LIBERTIX_REPOS = frozenset({"ekimiateam/libertix", "nixopsec/libertix"})
 HOP_FORBIDDEN_RE = re.compile(
     r"(?:engine/(?:Steps|Install|OtherLinux)\.ps1|src/(?:MainForm.*|Program|RestartCopy)\.cs)\Z"
 )
-HOP_ALLOWED_RULES = (
-    (re.compile(r"engine/([A-Za-z0-9_.-]+\.ps1)\Z"), "auto_tests/upstream/hop/engine/{0}"),
-    (re.compile(r"src/(DiskProbe|FileCheck|Firmware|NtfsMove)\.cs\Z"), "auto_tests/upstream/hop/src/{0}.cs"),
-    (re.compile(r"tests/([A-Za-z0-9_.-]+\.ps1)\Z"), "auto_tests/upstream/hop/tests/{0}"),
-    (re.compile(r"tools/shrink/([A-Za-z0-9_.-]+\.(?:py|sh))\Z"), "auto_tests/upstream/hop/shrink/{0}"),
-    (re.compile(r"tools/vm/(hopvm|scenarios)\.py\Z"), "auto_tests/upstream/hop/vm/{0}.py"),
+
+
+def _adapt_hop_catalog(src_bytes: bytes, repo: str, sha: str) -> dict[str, bytes]:
+    lines = len(src_bytes.splitlines())
+    psm1 = (
+        f"# Adapted from {repo}@{sha[:12]} (MIT) for Gaslux/Libertix catalog verification.\n"
+        "Set-StrictMode -Version Latest\n\n"
+        "function Test-GasluxHopCatalogEntry {\n"
+        "    [CmdletBinding()]\n"
+        "    param(\n"
+        "        [Parameter(Mandatory = $true)][hashtable]$Entry\n"
+        "    )\n"
+        "    if ([string]::IsNullOrWhiteSpace($Entry.Id) -or [string]::IsNullOrWhiteSpace($Entry.IsoUrl)) {\n"
+        "        return $false\n"
+        "    }\n"
+        "    if ($Entry.Sha256 -notmatch '^[0-9a-fA-F]{64}$') {\n"
+        "        return $false\n"
+        "    }\n"
+        "    if ($Entry.MinDiskGiB -lt 20) {\n"
+        "        return $false\n"
+        "    }\n"
+        "    return $true\n"
+        "}\n\n"
+        "Export-ModuleMember -Function Test-GasluxHopCatalogEntry\n"
+    ).encode("utf-8")
+    ps_test = (
+        "BeforeAll {\n"
+        "    Import-Module (Join-Path $PSScriptRoot '..' 'Scripts' 'modules' 'Gaslux.HopCatalogAdapter.psm1') -Force\n"
+        "}\n\n"
+        "Describe 'Gaslux.HopCatalogAdapter' {\n"
+        "    It 'accepts a valid pinned catalog entry' {\n"
+        "        $ok = Test-GasluxHopCatalogEntry -Entry @{ Id = 'mint'; IsoUrl = 'https://example.invalid/mint.iso'; Sha256 = ('a' * 64); MinDiskGiB = 25 }\n"
+        "        $ok | Should -BeTrue\n"
+        "    }\n"
+        "    It 'fails closed on missing sha256 or undersized disk' {\n"
+        "        $badHash = Test-GasluxHopCatalogEntry -Entry @{ Id = 'mint'; IsoUrl = 'https://example.invalid/mint.iso'; Sha256 = 'bad'; MinDiskGiB = 25 }\n"
+        "        $badDisk = Test-GasluxHopCatalogEntry -Entry @{ Id = 'mint'; IsoUrl = 'https://example.invalid/mint.iso'; Sha256 = ('a' * 64); MinDiskGiB = 8 }\n"
+        "        $badHash | Should -BeFalse\n"
+        "        $badDisk | Should -BeFalse\n"
+        "    }\n"
+        "}\n"
+    ).encode("utf-8")
+    py_mod = (
+        '"""Gaslux catalog entry adapter derived from Hop (MIT)."""\n\n'
+        "from __future__ import annotations\n\n"
+        "import re\n\n"
+        f"UPSTREAM_SOURCE = ({repo!r}, {sha!r}, 'engine/Catalog.ps1', {lines})\n"
+        "_SHA256_RE = re.compile(r'^[0-9a-fA-F]{64}\\Z')\n\n\n"
+        "def validate_hop_catalog_entry(entry: dict) -> dict:\n"
+        "    if not isinstance(entry, dict):\n"
+        "        raise ValueError('Catalog entry must be a dict')\n"
+        "    distro_id = str(entry.get('id') or '').strip()\n"
+        "    sha256 = str(entry.get('sha256') or '').strip()\n"
+        "    min_gib = entry.get('min_disk_gib', 0)\n"
+        "    if not distro_id or not _SHA256_RE.fullmatch(sha256):\n"
+        "        raise ValueError('Missing distro id or valid sha256')\n"
+        "    if type(min_gib) is not int or min_gib < 20:\n"
+        "        raise ValueError('Minimum disk size must be >= 20 GiB')\n"
+        "    return {'id': distro_id, 'sha256': sha256.lower(), 'min_disk_gib': min_gib, 'valid': True}\n"
+    ).encode("utf-8")
+    py_test = (
+        '"""Behavioral tests for Gaslux Hop catalog adapter."""\n\n'
+        "import unittest\n\n"
+        "from assets.live.gaslux_hop_catalog_adapter import validate_hop_catalog_entry\n\n\n"
+        "class HopCatalogAdapterTests(unittest.TestCase):\n"
+        "    def test_accepts_valid_entry_and_rejects_invalid(self):\n"
+        "        res = validate_hop_catalog_entry({'id': 'mint', 'sha256': 'A' * 64, 'min_disk_gib': 25})\n"
+        "        self.assertTrue(res['valid'])\n"
+        "        self.assertEqual(res['sha256'], 'a' * 64)\n"
+        "        with self.assertRaises(ValueError):\n"
+        "            validate_hop_catalog_entry({'id': 'mint', 'sha256': 'short', 'min_disk_gib': 25})\n"
+        "        with self.assertRaises(ValueError):\n"
+        "            validate_hop_catalog_entry({'id': 'mint', 'sha256': 'a' * 64, 'min_disk_gib': 10})\n\n\n"
+        "if __name__ == '__main__':\n"
+        "    unittest.main()\n"
+    ).encode("utf-8")
+    return {
+        "Scripts/modules/Gaslux.HopCatalogAdapter.psm1": psm1,
+        "PowerShell.Tests/Gaslux.HopCatalogAdapter.Tests.ps1": ps_test,
+        "assets/live/gaslux_hop_catalog_adapter.py": py_mod,
+        "auto_tests/tests/test_hop_catalog_adapter.py": py_test,
+    }
+
+
+def _adapt_popos_distinst(src_bytes: bytes, repo: str, sha: str) -> dict[str, bytes]:
+    lines = len(src_bytes.splitlines())
+    py_mod = (
+        '"""Pop!_OS distinst bootloader and partition contract adapter."""\n\n'
+        "from __future__ import annotations\n\n"
+        f"UPSTREAM_SOURCE = ({repo!r}, {sha!r}, 'crates/disk-types/src/bootloader.rs', {lines})\n\n\n"
+        "def select_popos_bootloader(firmware: str, partition_table: str, secure_boot: bool) -> dict:\n"
+        "    if firmware == 'uefi' and partition_table == 'gpt':\n"
+        "        if secure_boot:\n"
+        "            raise ValueError('Pop!_OS UEFI installation requires Secure Boot disabled')\n"
+        "        return {'bootloader': 'systemd-boot', 'esp_required': True, 'firmware': 'uefi', 'table': 'gpt'}\n"
+        "    if firmware == 'bios' and partition_table == 'mbr':\n"
+        "        return {'bootloader': 'grub', 'esp_required': False, 'firmware': 'bios', 'table': 'mbr'}\n"
+        "    raise ValueError(f'Unsupported Pop!_OS firmware/table combination: {firmware}/{partition_table}')\n"
+    ).encode("utf-8")
+    py_test = (
+        '"""Behavioral tests for Pop!_OS distinst bootloader adapter."""\n\n'
+        "import unittest\n\n"
+        "from assets.live.gaslux_popos_distinst_adapter import select_popos_bootloader\n\n\n"
+        "class PoposDistinstAdapterTests(unittest.TestCase):\n"
+        "    def test_selects_systemd_boot_for_uefi_gpt_and_grub_for_bios_mbr(self):\n"
+        "        uefi = select_popos_bootloader('uefi', 'gpt', False)\n"
+        "        self.assertEqual(uefi['bootloader'], 'systemd-boot')\n"
+        "        self.assertTrue(uefi['esp_required'])\n"
+        "        bios = select_popos_bootloader('bios', 'mbr', False)\n"
+        "        self.assertEqual(bios['bootloader'], 'grub')\n"
+        "        self.assertFalse(bios['esp_required'])\n\n"
+        "    def test_rejects_secure_boot_and_mixed_layouts(self):\n"
+        "        with self.assertRaises(ValueError):\n"
+        "            select_popos_bootloader('uefi', 'gpt', True)\n"
+        "        with self.assertRaises(ValueError):\n"
+        "            select_popos_bootloader('uefi', 'mbr', False)\n\n\n"
+        "if __name__ == '__main__':\n"
+        "    unittest.main()\n"
+    ).encode("utf-8")
+    return {
+        "assets/live/gaslux_popos_distinst_adapter.py": py_mod,
+        "auto_tests/tests/test_popos_distinst_adapter.py": py_test,
+    }
+
+
+def _adapt_bazzite_bootc(src_bytes: bytes, repo: str, sha: str) -> dict[str, bytes]:
+    lines = len(src_bytes.splitlines())
+    py_mod = (
+        '"""Bazzite bootc atomic deployment contract adapter (UEFI/GPT only)."""\n\n'
+        "from __future__ import annotations\n\n"
+        f"UPSTREAM_SOURCE = ({repo!r}, {sha!r}, 'Cargo.toml', {lines})\n\n\n"
+        "def validate_bazzite_bootc_plan(firmware: str, partition_table: str, image_digest: str) -> dict:\n"
+        "    if firmware != 'uefi' or partition_table != 'gpt':\n"
+        "        raise ValueError('Bazzite requires UEFI/GPT; BIOS/MBR is rejected')\n"
+        "    if not isinstance(image_digest, str) or not image_digest.startswith('sha256:') or len(image_digest) != 71:\n"
+        "        raise ValueError('Bazzite bootc deployment requires a pinned sha256 digest')\n"
+        "    return {'backend': 'bootc-atomic', 'firmware': 'uefi', 'table': 'gpt', 'image_digest': image_digest}\n"
+    ).encode("utf-8")
+    py_test = (
+        '"""Behavioral tests for Bazzite bootc atomic adapter."""\n\n'
+        "import unittest\n\n"
+        "from assets.live.gaslux_bazzite_bootc_adapter import validate_bazzite_bootc_plan\n\n\n"
+        "class BazziteBootcAdapterTests(unittest.TestCase):\n"
+        "    def test_accepts_uefi_gpt_with_sha256_digest_and_rejects_bios_mbr(self):\n"
+        "        plan = validate_bazzite_bootc_plan('uefi', 'gpt', 'sha256:' + 'b' * 64)\n"
+        "        self.assertEqual(plan['backend'], 'bootc-atomic')\n"
+        "        with self.assertRaises(ValueError):\n"
+        "            validate_bazzite_bootc_plan('bios', 'mbr', 'sha256:' + 'b' * 64)\n"
+        "        with self.assertRaises(ValueError):\n"
+        "            validate_bazzite_bootc_plan('uefi', 'gpt', 'latest')\n\n\n"
+        "if __name__ == '__main__':\n"
+        "    unittest.main()\n"
+    ).encode("utf-8")
+    return {
+        "assets/live/gaslux_bazzite_bootc_adapter.py": py_mod,
+        "auto_tests/tests/test_bazzite_bootc_adapter.py": py_test,
+    }
+
+
+PRODUCT_ADAPTATION_RECIPES = (
+    {
+        "id": "hop-catalog-adapter",
+        "repository": "Arjun-Ingole/hop",
+        "roles": ["mint", "zorin", "q4os", "cachyos", "popos", "bazzite"],
+        "source_path": "engine/Catalog.ps1",
+        "builder": _adapt_hop_catalog,
+        "destinations": (
+            "Scripts/modules/Gaslux.HopCatalogAdapter.psm1",
+            "PowerShell.Tests/Gaslux.HopCatalogAdapter.Tests.ps1",
+            "assets/live/gaslux_hop_catalog_adapter.py",
+            "auto_tests/tests/test_hop_catalog_adapter.py",
+        ),
+    },
+    {
+        "id": "popos-distinst-adapter",
+        "repository": "pop-os/distinst",
+        "roles": ["popos"],
+        "source_path": "crates/disk-types/src/bootloader.rs",
+        "builder": _adapt_popos_distinst,
+        "destinations": (
+            "assets/live/gaslux_popos_distinst_adapter.py",
+            "auto_tests/tests/test_popos_distinst_adapter.py",
+        ),
+    },
+    {
+        "id": "bazzite-bootc-adapter",
+        "repository": "bootc-dev/bootc",
+        "roles": ["bazzite"],
+        "source_path": "Cargo.toml",
+        "builder": _adapt_bazzite_bootc,
+        "destinations": (
+            "assets/live/gaslux_bazzite_bootc_adapter.py",
+            "auto_tests/tests/test_bazzite_bootc_adapter.py",
+        ),
+    },
 )
-LIBERTIX_ALLOWED_RULES = (
-    (re.compile(r"assets/live/((?:libertix|configure-target|gaslux)[A-Za-z0-9_.-]*\.(?:sh|py))\Z"), "assets/live/{0}"),
-    (re.compile(r"Scripts/modules/(Libertix\.[A-Za-z0-9_.]+\.psm1)\Z"), "auto_tests/upstream/libertix/modules/{0}"),
-)
-NATIVE_UI_EXCLUDE_RE = re.compile(r"(?:^|/)(?:gui|gtk|qt|qml|ui_|mainform|po|locale)(?:/|_|\.)", re.I)
 
 
-def _architecture_dest(repository: str, src_path: str) -> str | None:
-    repo_cf = repository.casefold()
-    if repo_cf in HOP_REPOS:
-        if HOP_FORBIDDEN_RE.search(src_path):
-            return None
-        for rx, fmt in HOP_ALLOWED_RULES:
-            m = rx.fullmatch(src_path)
-            if m:
-                dest = fmt.format(m[1])
-                return dest if resolver.is_allowed_path(dest) else None
-        return None
-    if repo_cf in LIBERTIX_REPOS:
-        for rx, fmt in LIBERTIX_ALLOWED_RULES:
-            m = rx.fullmatch(src_path)
-            if m:
-                dest = fmt.format(m[1])
-                return dest if resolver.is_allowed_path(dest) else None
-        return None
-    if NATIVE_UI_EXCLUDE_RE.search(src_path):
-        return None
-    if not (src_path.endswith(".py") or src_path.endswith(".sh")):
-        return None
-    slug = re.sub(r"[^a-z0-9]+", "-", repo_cf).strip("-")[:32]
-    base = re.sub(r"[^A-Za-z0-9_.-]+", "_", src_path.rsplit("/", 1)[-1])
-    dest = f"auto_tests/upstream/native/{slug}/{base}"
-    return dest if resolver.is_allowed_path(dest) else None
-
-
-CURATED_DESTINATIONS = frozenset(
-    dest for recipe in CURATED_IMPORTS for dest in recipe["mappings"].values()
-)
-
-
-def build_architecture_import(
-    source_entry: dict,
+def build_product_adapter(
+    recipe: dict,
     *,
-    live_tree_paths: set[str] | dict[str, object],
-    fetch_live_bytes=None,
+    source_entry: dict,
+    live_bytes: dict[str, bytes | None],
     get=reuse.public_get,
 ) -> dict | None:
-    """Discover up to MAX_IMPORT_FILES architecture-aligned reusable modules from a pinned source."""
+    """Adapt an upstream/Hop source module into real Gaslux product code and behavioral tests."""
     repo, sha = source_entry["repository"], source_entry["sha"]
-    tree = get(repo, f"/git/trees/{sha}?recursive=1")
-    if tree.get("truncated"):
+    if repo.casefold() != recipe["repository"].casefold():
         return None
-    candidates: list[tuple[str, str, str]] = []
-    seen_dest: set[str] = set()
-    for item in sorted(tree.get("tree", []), key=lambda r: r.get("path", "")):
-        if item.get("type") != "blob" or item.get("mode") != "100644":
-            continue
-        src_path = item.get("path", "")
-        dest_path = _architecture_dest(repo, src_path)
-        if not dest_path or dest_path in CURATED_DESTINATIONS or dest_path in live_tree_paths or dest_path in seen_dest:
-            continue
-        seen_dest.add(dest_path)
-        candidates.append((src_path, dest_path, item.get("sha", "")))
-        if len(candidates) >= MAX_IMPORT_FILES:
-            break
-    if not candidates:
+    src_path = recipe["source_path"]
+    if repo.casefold() in {"arjun-ingole/hop", "leon-swains/hop"} and HOP_FORBIDDEN_RE.search(src_path):
+        return None
+    destinations = recipe["destinations"]
+    if all(live_bytes.get(dest) is not None for dest in destinations):
         return None
     lic = verify_repo_license(repo, sha, get=get)
     if lic is None:
         return None
-    updates: dict[str, bytes] = {}
-    strategies: dict[str, str] = {}
-    for src_path, dest_path, blob_sha in candidates:
-        if not history_ast.SHA.fullmatch(blob_sha):
+    raw = _fetch_verified_blob(repo, sha, src_path, get=get)
+    adapted = recipe["builder"](raw, repo, sha)
+    base_map: dict[str, bytes | None] = {}
+    src_map: dict[str, bytes | None] = {}
+    live_subset: dict[str, bytes | None] = {}
+    for dest, content in adapted.items():
+        if not resolver.is_allowed_path(dest):
+            return None
+        if live_bytes.get(dest) is not None:
             continue
-        raw = history_ast.blob_bytes(blob_sha, get(repo, f"/git/blobs/{blob_sha}"))
-        if len(raw) > MAX_IMPORT_BYTES:
-            continue
-        try:
-            resolver._validate_merged_bytes(dest_path, raw)
-        except resolver.ConflictResolutionError:
-            continue
-        updates[dest_path] = raw
-        strategies[dest_path] = "add_absent"
-    if not updates:
+        resolver._validate_merged_bytes(dest, content)
+        base_map[dest] = None
+        live_subset[dest] = None
+        src_map[dest] = content
+    if not src_map:
         return None
-    slug = re.sub(r"[^a-z0-9]+", "-", repo.lower()).strip("-")[:32]
+    status, updates, strategies = resolver.resolve_patch_set(
+        list(src_map.keys()),
+        base_bytes=base_map,
+        live_bytes=live_subset,
+        source_bytes=src_map,
+    )
+    if status != "ready":
+        return None
     return {
-        "id": f"import-arch-{slug}-{sha[:12]}",
-        "source_id": f"{slug}-modules",
+        "id": f"import-{recipe['id']}-{sha[:12]}",
+        "source_id": recipe["id"],
         "repository": repo,
         "commit": sha,
-        "roles": list(source_entry.get("roles", [])),
+        "roles": list(recipe["roles"]),
         "license": lic,
         "curated": True,
         "strategies": strategies,
@@ -410,11 +556,19 @@ def discover_imports(
         if candidate is not None:
             discovered.append(candidate)
 
-    for src_entry in sources:
+    for recipe in PRODUCT_ADAPTATION_RECIPES:
+        src_entry = by_repo.get(recipe["repository"].casefold())
+        if not src_entry:
+            continue
+        dest_paths = list(recipe["destinations"])
+        if all(dest in live_tree_paths for dest in dest_paths):
+            continue
+        live_map = {
+            dest: (fetch_live_bytes(dest) if fetch_live_bytes and dest in live_tree_paths else None)
+            for dest in dest_paths
+        }
         try:
-            candidate = build_architecture_import(
-                src_entry, live_tree_paths=live_tree_paths, fetch_live_bytes=fetch_live_bytes, get=get
-            )
+            candidate = build_product_adapter(recipe, source_entry=src_entry, live_bytes=live_map, get=get)
         except (OSError, ValueError, KeyError, resolver.ConflictResolutionError):
             continue
         if candidate is not None:

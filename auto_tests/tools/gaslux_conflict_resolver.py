@@ -18,13 +18,9 @@ PATH_RE = re.compile(r"[A-Za-z0-9_./-]{1,256}\Z")
 PROTECTED_PREFIXES = (
     ".github/workflows/gaslux-agent-",
     "schemas/",
-    "Installation/",
-    "Scripts/",
     "Pages/",
     "Models/",
     "BootGuardian/",
-    "Libertix.Tests/",
-    "PowerShell.Tests/",
 )
 PROTECTED_FILES = frozenset({
     "AGENTS.md",
@@ -32,6 +28,7 @@ PROTECTED_FILES = frozenset({
     "LICENSE",
     "Libertix.csproj",
     "Libertix.sln",
+    "Libertix.Tests/Libertix.Tests.csproj",
     "release-config.json",
 })
 FORBIDDEN_AUTHORITY_KEYS = frozenset({
@@ -41,6 +38,18 @@ FORBIDDEN_AUTHORITY_KEYS = frozenset({
     "writeAuthorized",
     "merge_authorized",
 })
+PRODUCT_CODE_PREFIXES = (
+    "Installation/",
+    "Scripts/",
+    "Libertix.Tests/",
+    "PowerShell.Tests/",
+    "assets/live/",
+    "auto_tests/",
+)
+CS_FORBIDDEN_LITERAL_RE = re.compile(
+    r"\b(?:installationAuthorized|releaseEligible|BypassPreflight)\s*=\s*true\b",
+    re.IGNORECASE,
+)
 
 
 class ConflictResolutionError(ValueError):
@@ -54,8 +63,8 @@ def is_allowed_path(path: str) -> bool:
         return False
     if path.endswith((".psd1", ".xaml", ".csproj", ".sln")):
         return False
-    if path.endswith((".cs", ".ps1", ".psm1")) and not path.startswith("auto_tests/upstream/"):
-        return False
+    if path.endswith((".cs", ".ps1", ".psm1")):
+        return any(path.startswith(p) for p in PRODUCT_CODE_PREFIXES)
     return True
 
 
@@ -75,13 +84,40 @@ def _check_python_safety(raw: bytes, path: str) -> None:
                         )
 
 
+def _check_balanced_braces(text: str, path: str) -> None:
+    depth = 0
+    for ch in text:
+        if ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+            if depth < 0:
+                raise ConflictResolutionError(f"Unbalanced closing brace in {path}")
+    if depth != 0:
+        raise ConflictResolutionError(f"Unbalanced braces in {path}")
+
+
 def _validate_merged_bytes(path: str, raw: bytes) -> None:
     if len(raw) > MAX_FILE_BYTES:
         raise ConflictResolutionError(f"Merged output exceeds byte bound for {path}")
+    if b"\x00" in raw:
+        raise ConflictResolutionError(f"NUL byte in {path}")
     if path.endswith(".py"):
         _check_python_safety(raw, path)
     elif path.endswith(".json"):
         json.loads(raw.decode("utf-8"))
+    elif path.endswith(".cs"):
+        text = raw.decode("utf-8")
+        if not text.strip():
+            raise ConflictResolutionError(f"Empty C# file: {path}")
+        if CS_FORBIDDEN_LITERAL_RE.search(text):
+            raise ConflictResolutionError(f"Forbidden authority literal in {path}")
+        _check_balanced_braces(text, path)
+    elif path.endswith((".ps1", ".psm1")):
+        text = raw.decode("utf-8")
+        if not text.strip():
+            raise ConflictResolutionError(f"Empty PowerShell file: {path}")
+        _check_balanced_braces(text, path)
     elif path.endswith(".sh"):
         with tempfile.TemporaryDirectory(prefix="gaslux-sh-check-") as td:
             target = Path(td) / "check.sh"

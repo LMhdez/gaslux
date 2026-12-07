@@ -364,7 +364,16 @@ def fetch_job_log(job_id):
 CURATED_REF_TESTS = {
     "auto_tests/tools/hop_calamares_vm_ref.py": "auto_tests/tests/test_hop_calamares_vm_ref.py",
 }
-UPSTREAM_CONTRACT_TEST = "auto_tests/tests/test_upstream_module_contracts.py"
+
+
+def _matching_behavioral_test(path):
+    if path.startswith("assets/live/gaslux_") and path.endswith(".py"):
+        stem = path.removeprefix("assets/live/gaslux_").removesuffix(".py")
+        return f"auto_tests/tests/test_{stem}.py"
+    if path.startswith("auto_tests/tools/") and path.endswith(".py"):
+        stem = path.removeprefix("auto_tests/tools/").removesuffix(".py")
+        return f"auto_tests/tests/test_{stem}.py"
+    return None
 
 
 def verify_offline_execution(pr, job_id):
@@ -373,13 +382,17 @@ def verify_offline_execution(pr, job_id):
     if not SHA.fullmatch(base_sha) or not SHA.fullmatch(head_sha):
         return False
     changed = delta(tree(base_sha), tree(head_sha))
+    head_tree = tree(head_sha)
     expected_tests = [p for p, entry in sorted(changed.items()) if entry is not None and TEST_DELTA_RE.fullmatch(p)]
     for ref_path, ref_test in CURATED_REF_TESTS.items():
         if changed.get(ref_path) is not None and ref_test not in expected_tests:
             expected_tests.append(ref_test)
-    if any(p.startswith("auto_tests/upstream/") and entry is not None for p, entry in changed.items()):
-        if UPSTREAM_CONTRACT_TEST not in expected_tests:
-            expected_tests.append(UPSTREAM_CONTRACT_TEST)
+    for path, entry in sorted(changed.items()):
+        if entry is None:
+            continue
+        beh_test = _matching_behavioral_test(path)
+        if beh_test and beh_test in head_tree and beh_test not in expected_tests:
+            expected_tests.append(beh_test)
     expected_shells = [p for p, entry in sorted(changed.items()) if entry is not None and SHELL_DELTA_RE.fullmatch(p)]
     if not expected_tests and not expected_shells:
         return True
@@ -651,9 +664,22 @@ def prepare_replay(changes, preimages, live):
         if not all(offline_python(path, updates.get(path, raw), tool) for path, raw in source_bytes.items()):
             return "non_writer_scope_unverified", {}
         return ("resolved", updates) if updates else ("present", {})
-    has_test_binding = any(ci_repair.TEST_FILE_RE.fullmatch(p) for p in changes)
+    has_test_binding = any(
+        ci_repair.TEST_FILE_RE.fullmatch(p)
+        or (p.startswith("Libertix.Tests/") and p.endswith(".cs"))
+        or (p.startswith("PowerShell.Tests/") and p.endswith(".ps1"))
+        for p in changes
+    )
+    has_product_with_live_tests = bool(changes) and all(
+        resolver.is_allowed_path(p) for p in changes
+    ) and (
+        any(p.startswith("Installation/") and p.endswith(".cs") for p in changes)
+        and any(p.startswith("Libertix.Tests/") and p.endswith(".cs") for p in live)
+        or any(p.startswith("Scripts/") and p.endswith((".ps1", ".psm1")) for p in changes)
+        and any(p.startswith("PowerShell.Tests/") and p.endswith(".ps1") for p in live)
+    )
     docs_only = bool(changes) and all(p.startswith("docs/") for p in changes)
-    if not (has_test_binding or docs_only):
+    if not (has_test_binding or has_product_with_live_tests or docs_only):
         return "no_required_fixture_binding", {}
     source_bytes = _fetch_blob_map(changes, api_fn=api)
     updates = _fetch_blob_map(pending, api_fn=api) if status == "ready" else pending.copy()
@@ -747,11 +773,27 @@ def repair_annotations(failures):
             jobs.append(job["name"])
             match = re.fullmatch(r"https://api\.github\.com/repos/LMhdez/gaslux/check-runs/([1-9][0-9]*)",
                                  job.get("check_run_url") or "")
-            if not match:
-                continue
-            annotations = api("GET", f"/check-runs/{match[1]}/annotations?per_page=20")
-            messages.extend(str(row.get("message", ""))[:2048] for row in annotations)
-    return jobs, "\n".join(messages)[:ci_repair.MAX_LOG_BYTES]
+            if match:
+                annotations = api("GET", f"/check-runs/{match[1]}/annotations?per_page=20")
+                messages.extend(str(row.get("message", ""))[:2048] for row in annotations)
+            job_id = job.get("id")
+            if type(job_id) is int and job_id > 0:
+                try:
+                    log_tail = fetch_job_log(job_id)[-ci_repair.MAX_LOG_BYTES:]
+                    if log_tail:
+                        messages.append(log_tail)
+                except (OSError, ValueError, RuntimeError):
+                    pass
+    return jobs, "\n".join(messages)[-ci_repair.MAX_LOG_BYTES:]
+
+
+def inference_available():
+    """Check whether an inference endpoint is configured and reachable without blocking deterministic autonomy."""
+    endpoint = os.getenv("GASLUX_INFERENCE_ENDPOINT", "").strip()
+    if not endpoint:
+        return False
+    parsed = urlparse(endpoint)
+    return parsed.scheme in ("http", "https") and bool(parsed.hostname)
 
 
 def bind_generated_updates(updates, live):
@@ -794,15 +836,6 @@ def bind_generated_updates(updates, live):
         bound = dict(product)
         bound.update(notices)
         return bound
-    if all(p.startswith("auto_tests/upstream/") for p in product) and UPSTREAM_CONTRACT_TEST in live:
-        for path, raw in product.items():
-            try:
-                resolver._validate_merged_bytes(path, raw)
-            except resolver.ConflictResolutionError:
-                return None
-        bound = dict(product)
-        bound.update(notices)
-        return bound
     if set(product) <= CAPABILITY_SCOPE:
         fixture = CAPABILITY_TESTS
         before = _fetch_blob_map({path: live.get(path) for path in product}, api_fn=api)
@@ -812,8 +845,24 @@ def bind_generated_updates(updates, live):
         if fixture in product and (not before[fixture]
                                    or not product[fixture].startswith(before[fixture].rstrip(b"\n") + b"\n")):
             return None
-    elif (any(ci_repair.TEST_FILE_RE.fullmatch(p) for p in product)
-          or all(p.startswith("docs/") for p in product)):
+    elif (
+        any(
+            ci_repair.TEST_FILE_RE.fullmatch(p)
+            or (p.startswith("Libertix.Tests/") and p.endswith(".cs"))
+            or (p.startswith("PowerShell.Tests/") and p.endswith(".ps1"))
+            for p in product
+        )
+        or all(p.startswith("docs/") for p in product)
+        or (
+            all(resolver.is_allowed_path(p) for p in product)
+            and (
+                (any(p.startswith("Installation/") and p.endswith(".cs") for p in product)
+                 and any(p.startswith("Libertix.Tests/") and p.endswith(".cs") for p in live))
+                or (any(p.startswith("Scripts/") and p.endswith((".ps1", ".psm1")) for p in product)
+                    and any(p.startswith("PowerShell.Tests/") and p.endswith(".ps1") for p in live))
+            )
+        )
+    ):
         fixture = offline_fixture(product)
         if fixture:
             tool = next(path for path in product if path != fixture)

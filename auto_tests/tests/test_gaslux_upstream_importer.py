@@ -128,24 +128,38 @@ class UpstreamImporterTests(unittest.TestCase):
         self.assertIsNotNone(notice)
         self.assertTrue(notice[0].startswith("docs/upstream-licenses/nixopsec-libertix-"))
 
-    def test_architecture_alignment_imports_reusable_hop_and_forbids_manual_installer(self):
-        self.assertIsNone(importer._architecture_dest("Arjun-Ingole/hop", "engine/Steps.ps1"))
-        self.assertIsNone(importer._architecture_dest("Arjun-Ingole/hop", "engine/Install.ps1"))
-        self.assertIsNone(importer._architecture_dest("Arjun-Ingole/hop", "engine/OtherLinux.ps1"))
-        self.assertIsNone(importer._architecture_dest("Arjun-Ingole/hop", "src/MainForm.Choose.cs"))
-        self.assertEqual(
-            importer._architecture_dest("Arjun-Ingole/hop", "engine/Catalog.ps1"),
-            "auto_tests/upstream/hop/engine/Catalog.ps1",
-        )
-        self.assertEqual(
-            importer._architecture_dest("Arjun-Ingole/hop", "src/DiskProbe.cs"),
-            "auto_tests/upstream/hop/src/DiskProbe.cs",
-        )
-        self.assertIsNone(importer._architecture_dest("linuxmint/live-installer", "usr/lib/live-installer/frontend/gtk_interface.py"))
-        self.assertEqual(
-            importer._architecture_dest("pop-os/distinst", "scripts/install.sh"),
-            "auto_tests/upstream/native/pop-os-distinst/install.sh",
-        )
+    def test_product_adapter_adapts_hop_and_forbids_manual_installer(self):
+        self.assertIsNotNone(importer.HOP_FORBIDDEN_RE.search("engine/Steps.ps1"))
+        self.assertIsNotNone(importer.HOP_FORBIDDEN_RE.search("engine/Install.ps1"))
+        self.assertIsNotNone(importer.HOP_FORBIDDEN_RE.search("engine/OtherLinux.ps1"))
+        self.assertIsNotNone(importer.HOP_FORBIDDEN_RE.search("src/MainForm.Choose.cs"))
+
+        hop_sha = "d" * 40
+        hop_lic_sha, hop_lic_blob = _blob(b"MIT License")
+        cat_sha, cat_blob = _blob(b"# Hop Catalog\n$Catalog = @()\n")
+        hop_routes = {
+            "": {"full_name": "Arjun-Ingole/hop", "private": False, "default_branch": "main"},
+            f"/license?ref={hop_sha}": {
+                "path": "LICENSE", "sha": hop_lic_sha, "license": {"spdx_id": "MIT"}, **hop_lic_blob
+            },
+            f"/git/trees/{hop_sha}": {
+                "truncated": False,
+                "tree": [{"path": "LICENSE", "sha": hop_lic_sha, "type": "blob", "mode": "100644"}],
+            },
+            f"/git/trees/{hop_sha}?recursive=1": {
+                "truncated": False,
+                "tree": [{"path": "engine/Catalog.ps1", "sha": cat_sha, "type": "blob", "mode": "100644"}],
+            },
+            f"/git/blobs/{cat_sha}": cat_blob,
+        }
+        sources = [{"repository": "Arjun-Ingole/hop", "sha": hop_sha, "roles": ["mint", "zorin"]}]
+        found = importer.discover_imports(set(), sources=sources, get=lambda r, route: hop_routes[route])
+        self.assertEqual([item["source_id"] for item in found], ["hop-catalog-adapter"])
+        updates = found[0]["updates"]
+        self.assertIn("Scripts/modules/Gaslux.HopCatalogAdapter.psm1", updates)
+        self.assertIn("PowerShell.Tests/Gaslux.HopCatalogAdapter.Tests.ps1", updates)
+        self.assertIn("assets/live/gaslux_hop_catalog_adapter.py", updates)
+        self.assertIn("auto_tests/tests/test_hop_catalog_adapter.py", updates)
 
 
 if __name__ == "__main__":

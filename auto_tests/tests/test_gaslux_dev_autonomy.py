@@ -656,6 +656,37 @@ class DevAutonomyTests(unittest.TestCase):
         self.assertEqual(len(plans), 1)
         self.assertEqual(plans[0]["task_id"], "good")
 
+    def test_rejects_raw_upstream_without_product_adaptation_and_allows_multilang_product(self):
+        live = {
+            autonomy.DEV_CI: ("100644", "blob", "3" * 40),
+            "Libertix.Tests/InstallationContractsTests.cs": ("100644", "blob", "4" * 40),
+        }
+        with patch.object(autonomy, "required_ci_bytes", return_value=(b"", [])):
+            # Raw auto_tests/upstream/-only copy without behavioral test is rejected
+            self.assertIsNone(
+                autonomy.bind_generated_updates(
+                    {"auto_tests/upstream/hop/engine/Catalog.ps1": b"$Catalog = @()\n"},
+                    live,
+                )
+            )
+            # Multi-language Hop PowerShell + Python adapter with behavioral tests is accepted
+            bound_ps = autonomy.bind_generated_updates(
+                {
+                    "Scripts/modules/Gaslux.HopCatalogAdapter.psm1": b"function Test-Ok { return $true }\n",
+                    "PowerShell.Tests/Gaslux.HopCatalogAdapter.Tests.ps1": b"Describe 'x' { It 'y' { $true | Should -BeTrue } }\n",
+                    "assets/live/gaslux_hop_catalog_adapter.py": b"def ok():\n    return True\n",
+                    "auto_tests/tests/test_hop_catalog_adapter.py": b"def test_ok():\n    assert True\n",
+                },
+                live,
+            )
+            self.assertIsNotNone(bound_ps)
+            # C# Installation/ update with live Libertix.Tests/ is accepted
+            bound_cs = autonomy.bind_generated_updates(
+                {"Installation/DistributionBackendPolicy.cs": b"namespace Libertix { class X { } }\n"},
+                live,
+            )
+            self.assertIsNotNone(bound_cs)
+
 
 if __name__ == "__main__":
     unittest.main()
