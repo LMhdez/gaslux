@@ -258,6 +258,8 @@ class ModelServer(socketserver.UnixStreamServer):
         self.retry_after = 0
         self.denial_categories = {}
         self.inference_seconds = []
+        self.request_bytes = []
+        self.response_bytes = []
         self.deadline = time.monotonic() + 1200
         super().__init__(str(path), handler)
 
@@ -353,6 +355,8 @@ class Handler(BaseHTTPRequestHandler):
         if route:
             path = route.path
             body, headers = route.request(json.loads(body))
+        self.server.request_bytes.append(len(body))
+        response_size = 0
         started = False
         began = time.monotonic()
         stage = "UPSTREAM_REQUEST"
@@ -400,6 +404,7 @@ class Handler(BaseHTTPRequestHandler):
                     if not data:
                         break
                     payload.extend(data)
+                    response_size = len(payload)
                     if len(payload) > MAX_RESPONSE:
                         raise ValueError("RESPONSE_LIMIT")
                 if declared is not None and len(payload) != int(declared):
@@ -427,6 +432,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.server.record_denial(category)
         finally:
             self.server.inference_seconds.append(round(time.monotonic() - began, 2))
+            self.server.response_bytes.append(response_size)
             if upstream is not None:
                 upstream.close()
 

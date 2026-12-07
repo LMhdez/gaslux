@@ -890,10 +890,22 @@ def search_upstream_for_gap(gap, sources, *, get):
                 continue
         except (HTTPError, OSError, ValueError):
             continue
-        for item in sorted(tree_resp.get("tree", []), key=lambda row: row.get("path", "")):
+        def source_rank(row):
+            path = row.get("path", "").casefold()
+            # Prefer relevant runtime files over repository-name matches, then
+            # complete small sources over arbitrary truncated build scripts.
+            runtime = path.startswith(("src/modules/", "engine/", "assets/live/", "installer/"))
+            size = row.get("size", 6001)
+            return (keyword not in path, not runtime, size > 6000, path)
+
+        for item in sorted(tree_resp.get("tree", []), key=source_rank):
             if item.get("type") != "blob" or item.get("mode") != "100644":
                 continue
             src_path = item.get("path", "")
+            segments = src_path.casefold().split("/")
+            if any(part in {"ci", ".github", "test", "tests", "docs", "locale", "build"}
+                   for part in segments[:-1]):
+                continue
             if repo.casefold() in {"arjun-ingole/hop", "leon-swains/hop"} and upstream_importer.HOP_FORBIDDEN_RE.search(src_path):
                 continue
             if _UI_EXCLUDE_RE.search(src_path):
@@ -1165,7 +1177,7 @@ def generate_candidate_artifact(output_path, *, binary, repo, mode, evidence, ri
         gaps = [gap for gap in gaps if gap["id"] == selected_gap]
     if probe:
         gaps = gaps[:1]
-    elif gaps and os.getenv("GITHUB_EVENT_NAME") == "schedule":
+    elif gaps and os.getenv("GITHUB_EVENT_NAME") in {"schedule", "workflow_dispatch"}:
         run = os.getenv("GITHUB_RUN_NUMBER", "0")
         offset = int(run) % len(gaps) if run.isdecimal() else 0
         gaps = gaps[offset:] + gaps[:offset]

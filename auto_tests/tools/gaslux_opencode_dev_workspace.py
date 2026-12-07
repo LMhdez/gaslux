@@ -11,6 +11,7 @@ MAX_FILE = 24 * 1024
 MAX_EDITS = 6
 MAX_READ = 6000
 MAX_INITIAL_SOURCE = 8000
+MAX_INITIAL_UPSTREAM = 2800
 MAX_TEST_REPLY = 8192
 
 
@@ -108,8 +109,15 @@ class DevWorkspace(broker.Workspace):
                 preimages[path] = {"source": source, "sha256": digest(source)}
                 self.read.add(path)
                 remaining -= size
+            upstream = self.task.get("upstream", {}).get("file")
+            excerpt = None
+            if upstream in self.references:
+                source = self.references[upstream]
+                prefix = source[:MAX_INITIAL_UPSTREAM]
+                excerpt = {"path": upstream, "source": prefix, "sha256": digest(source),
+                           "next_offset": len(prefix) if len(prefix) < len(source) else None}
             self.log({"event": name})
-            return dict(self.task, files=files, preimages=preimages)
+            return dict(self.task, files=files, preimages=preimages, upstream_excerpt=excerpt)
         if not self.inspected:
             raise ValueError("INSPECT_FIRST")
         if name == "search_source":

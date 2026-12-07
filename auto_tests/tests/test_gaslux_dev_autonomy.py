@@ -697,6 +697,25 @@ class DevAutonomyTests(unittest.TestCase):
             )
             self.assertIsNotNone(bound_cs)
 
+    def test_upstream_search_does_not_send_build_scripts_to_agent(self):
+        repo = "calamares/calamares"
+        source = {"repository": repo, "sha": self.base, "roles": ["q4os"]}
+        rows = [
+            {"path": "ci/AppImage.sh", "type": "blob", "mode": "100644", "size": 20},
+            {"path": "src/libcalamares/locale/cldr-extractor.py", "type": "blob", "mode": "100644", "size": 30},
+            {"path": "src/modules/mount/main.py", "type": "blob", "mode": "100644", "size": 100},
+        ]
+        with (
+            patch.object(autonomy.upstream_importer, "verify_repo_license", return_value={"spdx": "GPL-3.0"}),
+            patch.object(autonomy.upstream_importer, "_fetch_verified_blob", return_value=b"# native runtime") as blob,
+        ):
+            selected = autonomy.search_upstream_for_gap(
+                {"roles": ["q4os"], "keyword": "calamares"}, [source],
+                get=lambda *_: {"tree": rows, "truncated": False},
+            )
+        self.assertEqual(selected["path"], "src/modules/mount/main.py")
+        blob.assert_called_once()
+
     def test_verified_upstream_license_is_bound_to_opencode_plan(self):
         import base64
         import hashlib

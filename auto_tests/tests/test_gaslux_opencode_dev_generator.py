@@ -167,6 +167,28 @@ class DevWorkspace(unittest.TestCase):
                 })
             self.assertEqual(state.updates, {"a.py": "new\n", "b.py": "new\n"})
 
+    def test_local_budgets_fit_session_and_transport(self):
+        route = providers.routes("local")[0]
+        self.assertEqual(route.model, providers.LOCAL_MODEL)
+        self.assertGreater(route.timeout, 369)
+        self.assertLess(route.timeout, generator.runtime.MODEL_RELAY_TIMEOUT)
+        self.assertLessEqual(generator.MAX_LOCAL_SESSION, generator.runtime.TIMEOUT)
+        self.assertGreater(generator.MAX_LOCAL_SECONDS, generator.MAX_LOCAL_SESSION)
+
+    def test_inspection_exposes_bounded_upstream_context_without_edit_scope(self):
+        proof = dict.fromkeys(generator.iterative.PROOF_KEYS, True) | {"landlock_abi": 4}
+        with tempfile.TemporaryDirectory() as temp:
+            source = "x" * (workspace.MAX_INITIAL_UPSTREAM + 12)
+            task = {"editable": ["a.py"], "upstream": {"file": "upstream:ref"}}
+            state = workspace.DevWorkspace(Path(temp), task, {"upstream:ref": source}, proof, None)
+            excerpt = state.call("inspect_task", {})["upstream_excerpt"]
+            self.assertEqual(excerpt["source"], source[:workspace.MAX_INITIAL_UPSTREAM])
+            self.assertEqual(excerpt["next_offset"], workspace.MAX_INITIAL_UPSTREAM)
+            self.assertEqual(excerpt["sha256"], workspace.digest(source))
+            with self.assertRaisesRegex(ValueError, "EDIT_SCOPE"):
+                state.call("replace_candidate", {"path": "upstream:ref", "before": "x",
+                    "after": "y", "expected_sha256": excerpt["sha256"]})
+
     def test_journal_requires_exact_tested_bytes_and_native_events(self):
         proof = dict.fromkeys(generator.iterative.PROOF_KEYS, True) | {"landlock_abi": 4}
         updates = {"a.py": "new\n"}

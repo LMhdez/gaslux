@@ -14,6 +14,7 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 CLIENT_MODEL = "gaslux-coder"
 LOCAL_MODEL = "qwen3.5:9b"
 CONTEXT = 16384
+LOCAL_CALL_TIMEOUT = 420
 USER_AGENT = "gaslux-opencode/1.0"
 MAX_CATALOG = 4 * 1024 * 1024
 ZEN_CATALOG = "https://opencode.ai/zen/v1/models"
@@ -126,7 +127,7 @@ def router_context(row):
 def routes(mode, *, environ=None, read_catalog=catalog):
     env = os.environ if environ is None else environ
     if mode == "local":
-        return [Route("ollama", LOCAL_MODEL, "127.0.0.1", "/v1/chat/completions", "", timeout=220)]
+        return [Route("ollama", LOCAL_MODEL, "127.0.0.1", "/v1/chat/completions", "", timeout=LOCAL_CALL_TIMEOUT)]
     zen = read_catalog(ZEN_CATALOG)
     primary = [
         Route(

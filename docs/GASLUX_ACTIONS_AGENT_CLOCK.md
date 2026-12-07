@@ -234,3 +234,9 @@ before an external patch can enter the publication queue.
    The Integrator uses the original head and the landed file identities to
    confirm equivalence. Discussions and reviews keep historical sources open.
    Production remains disabled through `GASLUX_PRODUCTION_MERGE_ENABLED=false`.
+
+### Validação local prioritária — 7 de dezembro de 2026
+
+O ensaio 47921684961 completou sete de nove chamadas Qwen, mas o proxy registou dois `UPSTREAM_BODY_TIMEOUT` e o candidato permaneceu `idle`. O perfil local passa a ter limite de 420 s por chamada, relay de 480 s e sessão até 1200 s (orçamento local total de 1260 s). O broker inclui um excerto upstream limitado na inspeção inicial; a seleção exclui scripts de CI, build, localização e testes como fonte de implementação. Os relatórios acrescentam apenas os tamanhos das mensagens, sem conteúdo. Nenhum gate de aceitação foi removido.
+
+A execução normal usa Qwen por defeito. A variável `GASLUX_CLOUD_INFERENCE_ENABLED=true` é necessária para usar cloud em `main`; até lá as chaves permanecem inativas. Ensaios locais usam `gaslux-dev-local-probe`, ambiente sem segredos, separado de `gaslux-dev-inference` (restrito a main). O CLOCK executa um ensaio Q4OS real, sem publicação, na PR da branch `feat/gaslux-opencode-multimodel`. O resultado só passa com candidato aceite, testes reais e revalidação dos mesmos bytes. O modo manual `role=opencode-probe`, `probe_provider=local` continua disponível para qualquer lacuna descoberta.

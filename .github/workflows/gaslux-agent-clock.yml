@@ -458,11 +458,14 @@ jobs:
       ((github.ref == 'refs/heads/main' && needs.dev_integrator.result == 'success' &&
         needs.dev_lifecycle.outputs.general_gap == 'true' &&
         (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')) ||
-       (github.event_name == 'workflow_dispatch' && inputs.role == 'opencode-probe'))
-    continue-on-error: ${{ inputs.role != 'opencode-probe' }}
+       (github.event_name == 'workflow_dispatch' && inputs.role == 'opencode-probe') ||
+       (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == 'LMhdez/gaslux' &&
+        github.head_ref == 'feat/gaslux-opencode-multimodel'))
+    continue-on-error: ${{ inputs.role != 'opencode-probe' && github.event_name != 'pull_request' }}
     runs-on: ubuntu-26.04
     timeout-minutes: 47
-    environment: gaslux-dev-inference
+    environment:
+      name: ${{ (github.event_name == 'pull_request' || (inputs.role == 'opencode-probe' && inputs.probe_provider == 'local') || vars.GASLUX_CLOUD_INFERENCE_ENABLED != 'true') && 'gaslux-dev-local-probe' || 'gaslux-dev-inference' }}
     permissions:
       contents: read
     steps:
@@ -487,7 +490,7 @@ jobs:
           python3 -B -c 'from pathlib import Path; import sys; from gaslux_opencode_trial import install_binary; install_binary(Path(sys.argv[1]))' "$RUNNER_TEMP/gaslux-dev-opencode"
       - name: Generate and verify with eligible cloud models in Bubblewrap and Landlock
         id: cloud
-        if: inputs.role != 'opencode-probe' || inputs.probe_provider != 'local'
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && vars.GASLUX_CLOUD_INFERENCE_ENABLED == 'true' && (inputs.role != 'opencode-probe' || inputs.probe_provider != 'local')
         env:
           GH_TOKEN: ${{ github.token }}
           GASLUX_DEV_READ_TOKEN: ${{ github.token }}
@@ -515,7 +518,7 @@ jobs:
           fi
       - name: Start existing local Ollama qwen3.5:9b inference engine (untrusted, zero Publisher secrets)
         id: ollama
-        if: steps.cloud.outputs.try_local == 'true' || (inputs.role == 'opencode-probe' && inputs.probe_provider == 'local')
+        if: steps.cloud.outputs.try_local == 'true' || steps.cloud.outcome == 'skipped'
         env:
           OLLAMA_HOST: 127.0.0.1:11434
           OLLAMA_NO_CLOUD: '1'
@@ -547,8 +550,8 @@ jobs:
           GASLUX_DEV_READ_TOKEN: ${{ github.token }}
           GASLUX_DEV_AUTONOMY_ENABLED: ${{ vars.GASLUX_DEV_AUTONOMY_ENABLED }}
           GASLUX_PRODUCTION_MERGE_ENABLED: ${{ vars.GASLUX_PRODUCTION_MERGE_ENABLED }}
-          PROBE: ${{ inputs.role == 'opencode-probe' }}
-          PROBE_GAP: ${{ inputs.probe_gap || '' }}
+          PROBE: ${{ inputs.role == 'opencode-probe' || github.event_name == 'pull_request' }}
+          PROBE_GAP: ${{ inputs.probe_gap || (github.event_name == 'pull_request' && 'q4os-calamares-integration') || '' }}
         shell: bash
         run: |
           set -euo pipefail
@@ -578,12 +581,12 @@ jobs:
           path: evidence/gen-candidate.json
           retention-days: 3
       - name: Require accepted local Qwen candidate for local-only probe
-        if: always() && inputs.role == 'opencode-probe' && inputs.probe_provider == 'local'
+        if: always() && (github.event_name == 'pull_request' || (inputs.role == 'opencode-probe' && inputs.probe_provider == 'local'))
         run: |
           jq -e '.mode == "local" and .status == "ready" and any(.tasks[].attempts[]; .provider == "ollama" and .accepted == true)' evidence/gen-local.json
           jq -e '.status == "ready" and (.updates_b64 | length) > 0' evidence/probe-local-candidate.json
       - name: Require observed cloud and local results for the comparison
-        if: always() && inputs.role == 'opencode-probe' && inputs.probe_provider != 'local'
+        if: always() && github.event_name == 'workflow_dispatch' && inputs.role == 'opencode-probe' && inputs.probe_provider != 'local'
         run: |
           jq -se 'length == 2 and (map(.base) | unique | length) == 1 and
             (map(.tasks[0].id) | unique | length) == 1 and all(.[]; .status == "ready")' \

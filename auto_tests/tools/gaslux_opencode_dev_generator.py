@@ -25,10 +25,13 @@ MAX_TEST_SECONDS = 30
 MAX_CLOUD_SECONDS = 500
 MAX_CLOUD_ATTEMPTS = 3
 MAX_CLOUD_SESSION = 190
+MAX_LOCAL_SECONDS = 1260
+MAX_LOCAL_SESSION = 1200
 PROMPT = (
     "Load gaslux-history-reuse with the skill tool, then inspect the real exact-dev task. "
     "Use the complete editable preimages and SHA values returned by inspect_task; do not reread them. "
-    "Read only missing relevant context and the pinned upstream source as needed; run_tests before editing. "
+    "Use the supplied upstream excerpt; read additional source only when essential. "
+    "Run_tests before editing. Do not spend extra calls repeating known context. "
     "Make the smallest in-scope change using replace_candidate with the exact current SHA. "
     "Use stdlib unittest assertions against actual behavior and disposable fixtures. "
     "For a new file, use its empty preimage and empty before. "
@@ -308,7 +311,7 @@ def attempt(binary, ripgrep, route, task, source, root, timeout):
 def generate(
     binary, ripgrep, repo, base, gap, upstream, router, *, mode, start_time, compare=False
 ):
-    deadline = start_time + (MAX_CLOUD_SECONDS if mode == "cloud" else 900)
+    deadline = start_time + (MAX_CLOUD_SECONDS if mode == "cloud" else MAX_LOCAL_SECONDS)
     observations = []
     accepted = None
     with tempfile.TemporaryDirectory(prefix="gaslux-dev-opencode-") as temp:
@@ -321,7 +324,7 @@ def generate(
             if remaining < 35 or len(observations) >= MAX_CLOUD_ATTEMPTS:
                 break
             with tempfile.TemporaryDirectory(prefix="session-", dir=root) as session:
-                cap = MAX_CLOUD_SESSION if mode == "cloud" else 850
+                cap = MAX_CLOUD_SESSION if mode == "cloud" else MAX_LOCAL_SESSION
                 updates, report = attempt(
                     binary, ripgrep, route, task, source, Path(session), min(cap, remaining)
                 )

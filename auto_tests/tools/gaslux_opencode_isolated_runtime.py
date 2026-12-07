@@ -23,6 +23,9 @@ MODEL_SOCKET = "/ipc/model.sock"
 MODEL_PORT = 11435
 MAX_RELAY = 8 * 1024 * 1024
 TIMEOUT = 1200
+# Model responses are buffered until complete protocol validation. Allow the
+# slow local CPU route to finish before its relay disconnects.
+MODEL_RELAY_TIMEOUT = 480
 SKILL_NAME = "gaslux-history-reuse"
 SKILL_DIR = "/scratch/.opencode/skills/" + SKILL_NAME
 SKILL_PATH = SKILL_DIR + "/SKILL.md"
@@ -77,8 +80,8 @@ class ModelBridge(socketserver.BaseRequestHandler):
     def handle(self):
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as peer:
             peer.connect(MODEL_SOCKET)
-            self.request.settimeout(300)
-            relay(self.request.fileno(), self.request.fileno(), peer, timeout=310)
+            self.request.settimeout(MODEL_RELAY_TIMEOUT)
+            relay(self.request.fileno(), self.request.fileno(), peer, timeout=MODEL_RELAY_TIMEOUT)
 
 
 class BridgeServer(socketserver.TCPServer):
@@ -375,13 +378,15 @@ def run(binary, root, role, context, prompt, report, *, product=None, timeout=TI
                 if threads[0].is_alive() and broker_process and broker_process[-1].poll() is None:
                     broker_process[-1].kill()
                 threads[0].join(5)
-                threads[1].join(proxy.TIMEOUT + 5)
+                threads[1].join(max(proxy.TIMEOUT, route.timeout if route else 0) + 5)
                 report["proxy"] = {k: getattr(model, k) for k in ("calls", "forwarded", "completed", "denied")}
                 if route:
                     report["retry_after_seconds"] = model.retry_after
                 report["proxy_diagnostics"] = {"denial_categories": dict(model.denial_categories),
                                                "inference_seconds": list(model.inference_seconds),
-                                               "profile": "compact-sequential-tools-v1"}
+                                               "request_bytes": list(model.request_bytes),
+                                               "response_bytes": list(model.response_bytes),
+                                               "profile": "compact-sequential-tools-v2"}
                 report["broker_exit_clean"] = outcome == [True]
                 report["broker_journal_files"] = min(len(list(state.glob("event-*.json"))), broker.MAX_CALLS + 3)
                 if any(thread.is_alive() for thread in threads):
