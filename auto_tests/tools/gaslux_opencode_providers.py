@@ -27,6 +27,31 @@ ROUTER_MODELS = (
 )
 
 
+def compact_local_history(messages):
+    """Preserve instructions, tool calls and unique results; omit repeated payloads.
+
+    This is applied only after the proxy validated the original conversation.
+    No user/system messages, tool arguments, or unique source bytes are dropped.
+    Keep the first copy to preserve a stable prompt prefix across calls.
+    """
+    seen = {}
+    result = []
+    for index, message in enumerate(messages):
+        message = dict(message)
+        if message.get("role") == "assistant":
+            message.pop("reasoning_content", None)
+        elif message.get("role") == "tool":
+            content = message.get("content")
+            key = json.dumps(content, ensure_ascii=False, sort_keys=True)
+            if len(key) >= 128:
+                if key in seen:
+                    message["content"] = f"Exact duplicate of earlier tool result at message {seen[key] + 1}; bytes unchanged."
+                else:
+                    seen[key] = index
+        result.append(message)
+    return result
+
+
 @dataclass(frozen=True)
 class Route:
     provider: str
@@ -44,6 +69,7 @@ class Route:
         # already imposed the output cap and restricted the tool set.
         if self.provider == "ollama":
             row["reasoning_effort"] = "none"
+            row["messages"] = compact_local_history(row["messages"])
         elif self.provider == "openrouter":
             row["provider"] = {
                 "max_price": {"prompt": 0, "completion": 0},

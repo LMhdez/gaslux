@@ -32,7 +32,8 @@ PROMPT = (
     "Use the complete editable preimages and SHA values returned by inspect_task; do not reread them. "
     "Use the supplied upstream excerpt; read additional source only when essential. "
     "Run_tests before editing. Do not spend extra calls repeating known context. "
-    "Make the smallest in-scope change using replace_candidate with the exact current SHA. "
+    "Make the smallest in-scope change with exact current SHAs; use replace_candidates "
+    "to batch related files rather than separate calls. "
     "Use stdlib unittest assertions against actual behavior and disposable fixtures. "
     "For a new file, use its empty preimage and empty before. "
     "When tests return RED, fix the candidate and rerun them; finish only after PASS. "
@@ -236,11 +237,17 @@ def verify_journal(state, events, controller, references):
         raise ValueError("DEV_JOURNAL_BINDING")
     edits, tested = {}, []
     for row in rows[1:]:
-        if row["event"] == "replace_candidate":
-            path = row["path"]
-            if row["before"] != edits.get(path, workspace.digest(references.get(path, ""))):
+        if row["event"] in {"replace_candidate", "replace_candidates"}:
+            changes = [row] if row["event"] == "replace_candidate" else row["edits"]
+            if not isinstance(changes, list) or not 1 <= len(changes) <= workspace.MAX_BATCH_EDITS:
                 raise ValueError("DEV_EDIT_BINDING")
-            edits[path] = row["sha256"]
+            paths = set()
+            for change in changes:
+                path = change["path"]
+                if path in paths or change["before"] != edits.get(path, workspace.digest(references.get(path, ""))):
+                    raise ValueError("DEV_EDIT_BINDING")
+                paths.add(path)
+                edits[path] = change["sha256"]
         if row["event"] == "run_tests":
             tested.append((row["sha256"], row["status"]))
     updates, cases = controller.passing

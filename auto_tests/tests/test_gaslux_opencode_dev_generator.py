@@ -68,6 +68,27 @@ class FreeRoutes(unittest.TestCase):
             clock += 31
             self.assertEqual(list(router.available()), [first, second, local])
 
+    def test_local_context_preserves_unique_results_and_call_ids(self):
+        raw = "source text\n" * 100
+        messages = [
+            {"role": "system", "content": raw},
+            {"role": "assistant", "content": "", "reasoning_content": "repeated thinking",
+             "tool_calls": [{"id": "a", "type": "function", "function": {"name": "read", "arguments": "{}"}}]},
+            {"role": "tool", "tool_call_id": "a", "content": raw},
+            {"role": "tool", "tool_call_id": "b", "content": raw},
+            {"role": "tool", "tool_call_id": "c", "content": raw + "different"},
+        ]
+        body, _ = providers.routes("local")[0].request({"model": providers.CLIENT_MODEL, "messages": messages})
+        compact = json.loads(body)["messages"]
+        self.assertEqual(compact[0], messages[0])
+        self.assertEqual(compact[1]["tool_calls"], messages[1]["tool_calls"])
+        self.assertNotIn("reasoning_content", compact[1])
+        self.assertEqual(compact[2], messages[2])
+        self.assertEqual(compact[3]["tool_call_id"], "b")
+        self.assertIn("Exact duplicate", compact[3]["content"])
+        self.assertEqual(compact[4], messages[4])
+        self.assertIn("reasoning_content", messages[1])
+
     def test_proxy_accepts_only_alias_and_admitted_tools(self):
         raw = {
             "model": providers.CLIENT_MODEL,
@@ -169,6 +190,16 @@ class DevWorkspace(unittest.TestCase):
 
     def test_local_budgets_fit_session_and_transport(self):
         route = providers.routes("local")[0]
+        client_timeout = generator.runtime.MODEL_CLIENT_TIMEOUT_MS / 1000
+        self.assertGreater(client_timeout, route.timeout)
+        self.assertLess(client_timeout, generator.runtime.MODEL_RELAY_TIMEOUT)
+        with tempfile.TemporaryDirectory() as temp:
+            config = generator.runtime.isolated_config(
+                Path(temp), providers.CONTEXT, client_model=providers.CLIENT_MODEL, local_route=True,
+            )
+            options = config["provider"]["ollama"]["options"]
+            for key in ("headerTimeout", "chunkTimeout", "timeout"):
+                self.assertEqual(options[key], generator.runtime.MODEL_CLIENT_TIMEOUT_MS)
         self.assertEqual(route.model, providers.LOCAL_MODEL)
         self.assertGreater(route.timeout, 369)
         self.assertLess(route.timeout, generator.runtime.MODEL_RELAY_TIMEOUT)
@@ -188,6 +219,37 @@ class DevWorkspace(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "EDIT_SCOPE"):
                 state.call("replace_candidate", {"path": "upstream:ref", "before": "x",
                     "after": "y", "expected_sha256": excerpt["sha256"]})
+
+    def test_atomic_batch_refuses_stale_or_duplicate_paths_and_binds_final_bytes(self):
+        proof = dict.fromkeys(generator.iterative.PROOF_KEYS, True) | {"landlock_abi": 4}
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            refs = {"a.py": "old\n", "b.py": "before\n"}
+            state = workspace.DevWorkspace(root, {"editable": sorted(refs)}, refs, proof, None)
+            context = state.call("inspect_task", {})["preimages"]
+            changes = [{"path": p, "before": context[p]["source"], "after": "new\n",
+                        "expected_sha256": context[p]["sha256"]} for p in sorted(refs)]
+            with self.assertRaisesRegex(ValueError, "STALE_OR_AMBIGUOUS_EDIT"):
+                state.call("replace_candidates", {"edits": [changes[0], dict(changes[1], expected_sha256="0" * 64)]})
+            with self.assertRaisesRegex(ValueError, "DUPLICATE_EDIT_PATH"):
+                state.call("replace_candidates", {"edits": [changes[0], changes[0]]})
+            self.assertEqual(state.updates, {})
+            self.assertEqual(state.edits, 0)
+            empty = workspace.revision({})
+            state.log({"event": "run_tests", "sha256": empty, "status": "RED"})
+            state.call("replace_candidates", {"edits": changes})
+            self.assertEqual(state.updates, {"a.py": "new\n", "b.py": "new\n"})
+            self.assertEqual(state.edits, 2)
+            final = workspace.revision(state.updates)
+            state.log({"event": "run_tests", "sha256": final, "status": "PASS"})
+            observed = [(empty, "RED"), (final, "PASS")]
+            controller = SimpleNamespace(observed=observed, passing=(state.updates, 2))
+            events = ["inspect_task", "run_tests", "replace_candidates", "run_tests"]
+            self.assertEqual(generator.verify_journal(root, events, controller, refs),
+                             ({"a.py": b"new\n", "b.py": b"new\n"}, 2))
+            controller.passing = ({"a.py": "changed", "b.py": "new\n"}, 2)
+            with self.assertRaisesRegex(ValueError, "DEV_TEST_BINDING"):
+                generator.verify_journal(root, events, controller, refs)
 
     def test_journal_requires_exact_tested_bytes_and_native_events(self):
         proof = dict.fromkeys(generator.iterative.PROOF_KEYS, True) | {"landlock_abi": 4}

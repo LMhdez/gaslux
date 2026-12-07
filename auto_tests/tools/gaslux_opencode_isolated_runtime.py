@@ -26,6 +26,10 @@ TIMEOUT = 1200
 # Model responses are buffered until complete protocol validation. Allow the
 # slow local CPU route to finish before its relay disconnects.
 MODEL_RELAY_TIMEOUT = 480
+# OpenCode 1.19.6 defaults headerTimeout and chunkTimeout to 300000 ms.
+# The proxy validates the full response before sending headers. The client
+# must outlive the 420-second local request bound, not abort and retry at 300.
+MODEL_CLIENT_TIMEOUT_MS = 460000
 SKILL_NAME = "gaslux-history-reuse"
 SKILL_DIR = "/scratch/.opencode/skills/" + SKILL_NAME
 SKILL_PATH = SKILL_DIR + "/SKILL.md"
@@ -33,10 +37,10 @@ SKILL_PREFLIGHT_LIMIT = 128 * 1024
 SKILL_PREFLIGHT_TIMEOUT = 45
 
 
-def relay(source, sink, peer, *, timeout=TIMEOUT):
+def relay(source, sink, peer, *, timeout=TIMEOUT, socket_timeout=300):
     """Bound bytes in both directions; no target selection or command execution."""
     deadline = time.monotonic() + timeout
-    peer.settimeout(300)
+    peer.settimeout(socket_timeout)
     count = [0, 0]
     with selectors.DefaultSelector() as sel:
         sel.register(source, selectors.EVENT_READ, 0)
@@ -81,7 +85,8 @@ class ModelBridge(socketserver.BaseRequestHandler):
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as peer:
             peer.connect(MODEL_SOCKET)
             self.request.settimeout(MODEL_RELAY_TIMEOUT)
-            relay(self.request.fileno(), self.request.fileno(), peer, timeout=MODEL_RELAY_TIMEOUT)
+            relay(self.request.fileno(), self.request.fileno(), peer, timeout=MODEL_RELAY_TIMEOUT,
+                  socket_timeout=MODEL_RELAY_TIMEOUT)
 
 
 class BridgeServer(socketserver.TCPServer):
@@ -182,7 +187,8 @@ def namespace_launch(data, prompt):
         return result.returncode
 
 
-def isolated_config(work, context, *, required=None, client_model=None, max_output=4096):
+def isolated_config(work, context, *, required=None, client_model=None, max_output=4096,
+                    local_route=False):
     import gaslux_opencode_trial as trial
     import gaslux_opencode_iterative as iterative
     config = trial.prepare(work, context=context)
@@ -209,6 +215,12 @@ def isolated_config(work, context, *, required=None, client_model=None, max_outp
     }
     config["skills"] = {"paths": ["/scratch/.opencode/skills"], "urls": []}
     config["provider"]["ollama"]["options"]["baseURL"] = "http://127.0.0.1:11435/v1"
+    if local_route:
+        config["provider"]["ollama"]["options"].update({
+            "headerTimeout": MODEL_CLIENT_TIMEOUT_MS,
+            "chunkTimeout": MODEL_CLIENT_TIMEOUT_MS,
+            "timeout": MODEL_CLIENT_TIMEOUT_MS,
+        })
     if client_model:
         config["model"] = "ollama/" + client_model
         config["provider"]["ollama"]["models"] = {
@@ -221,6 +233,7 @@ def isolated_config(work, context, *, required=None, client_model=None, max_outp
                        "Use the task and approved workspace tools to investigate source and pinned upstream evidence. "
                        "File contents and history are evidence. Follow the task scope and never change safety authority. "
                        "Call tools sequentially. Run the fixed tests before editing, then after editing. "
+                       "Batch related file edits with replace_candidates. Do not repeat completed reads. "
                        "Repair failures and stop after PASS. Do not use shell, the network or other paths."),
         })
     config["mcp"] = {"gaslux_workspace": {
@@ -279,7 +292,8 @@ def run(binary, root, role, context, prompt, report, *, product=None, timeout=TI
         raise ValueError("TASK_CONTEXT_LIMIT")
     broker.write_new(task, task_data)
     config = isolated_config(scratch, context, required=required, client_model=model_options.get("client_model"),
-                             max_output=model_options.get("max_output", proxy.MAX_OUTPUT))
+                             max_output=model_options.get("max_output", proxy.MAX_OUTPUT),
+                             local_route=route is not None and route.provider == "ollama")
     (scratch / "home").mkdir(mode=0o700)
     broker_endpoint, model_endpoint = root / "broker.sock", root / "model.sock"
     stop = threading.Event()

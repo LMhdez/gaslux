@@ -25,6 +25,13 @@ def schema(description, properties, required):
 
 
 PATH = {"type": "string", "maxLength": 256}
+EDIT_PROPERTIES = {
+    "path": PATH,
+    "expected_sha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+    "before": {"type": "string", "maxLength": MAX_FILE},
+    "after": {"type": "string", "maxLength": MAX_FILE},
+}
+MAX_BATCH_EDITS = 3
 SCHEMAS = dict(
     broker.SCHEMAS,
     **{
@@ -38,13 +45,13 @@ SCHEMAS = dict(
         ),
         "replace_candidate": schema(
             "Replace a unique text block in an editable file. Use an empty before for a new file.",
-            {
-                "path": PATH,
-                "expected_sha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
-                "before": {"type": "string", "maxLength": MAX_FILE},
-                "after": {"type": "string", "maxLength": MAX_FILE},
-            },
-            ["path", "expected_sha256", "before", "after"],
+            EDIT_PROPERTIES, list(EDIT_PROPERTIES),
+        ),
+        "replace_candidates": schema(
+            "Atomically apply up to three related unique-file edits using exact preimages.",
+            {"edits": {"type": "array", "minItems": 1, "maxItems": MAX_BATCH_EDITS,
+                       "items": schema("Exact file edit", EDIT_PROPERTIES, list(EDIT_PROPERTIES))[1]}},
+            ["edits"],
         ),
         "run_tests": schema(
             "Run the task's fixed offline tests on the current edits. Repair failures and rerun.",
@@ -137,6 +144,26 @@ class DevWorkspace(broker.Workspace):
             return {"matches": hits}
         if name == "run_tests":
             return self.run_tests()
+        if name == "replace_candidates":
+            changes = args["edits"]
+            if (type(changes) is not list or not 1 <= len(changes) <= MAX_BATCH_EDITS
+                    or self.edits + len(changes) > MAX_EDITS):
+                raise ValueError("EDIT_SCOPE")
+            staged, records = {}, []
+            for change in changes:
+                if type(change) is not dict or set(change) != set(EDIT_PROPERTIES):
+                    raise ValueError("ARGUMENTS")
+                path, updated, record = self.prepare_edit(change)
+                if path in staged:
+                    raise ValueError("DUPLICATE_EDIT_PATH")
+                staged[path] = updated
+                records.append(record)
+            # Validate every preimage and the bounded journal before mutating
+            # workspace state. An invalid item never leaves a partial batch.
+            self.log({"event": name, "edits": records})
+            self.updates.update(staged)
+            self.edits += len(staged)
+            return {"status": "EDITED", "sha256": {p: digest(v) for p, v in staged.items()}}
         path = args["path"]
         if type(path) is not str or (
             path not in self.references and path not in self.task["editable"]
@@ -155,8 +182,19 @@ class DevWorkspace(broker.Workspace):
                 "sha256": current,
                 "next_offset": offset + MAX_READ if offset + MAX_READ < len(source) else None,
             }
-        if path not in self.task["editable"] or path not in self.read or self.edits >= MAX_EDITS:
+        path, updated, record = self.prepare_edit(args)
+        self.log({"event": name, **record})
+        self.updates[path] = updated
+        self.edits += 1
+        return {"status": "EDITED", "sha256": record["sha256"]}
+
+    def prepare_edit(self, args):
+        path = args["path"]
+        if (type(path) is not str or path not in self.task["editable"] or path not in self.read
+                or self.edits >= MAX_EDITS):
             raise ValueError("EDIT_SCOPE")
+        source = self.updates.get(path, self.references.get(path, ""))
+        current = digest(source)
         before, after = args["before"], args["after"]
         if (
             args["expected_sha256"] != current
@@ -172,10 +210,7 @@ class DevWorkspace(broker.Workspace):
         updated = source.replace(before, after, 1) if source else after
         if updated == source or not 0 < len(updated.encode("utf-8")) <= MAX_FILE or "\0" in updated:
             raise ValueError("EDIT_BYTES")
-        self.updates[path] = updated
-        self.edits += 1
-        self.log({"event": name, "path": path, "before": current, "sha256": digest(updated)})
-        return {"status": "EDITED", "sha256": digest(updated)}
+        return path, updated, {"path": path, "before": current, "sha256": digest(updated)}
 
     def run_tests(self):
         self.socket.sendall((json.dumps(self.updates, ensure_ascii=False) + "\n").encode("utf-8"))
