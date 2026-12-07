@@ -76,6 +76,22 @@ class CiRepairTests(unittest.TestCase):
         self.assertFalse(result["repairable"])
         self.assertEqual(result["reason"], "protected_path_in_pr")
 
+    def test_repairs_crlf_line_endings_in_shell_and_python(self):
+        dirty_sh = b"#!/usr/bin/env bash\r\necho ok\r\n"
+        result = repair.repair_candidate(
+            pr_files={"assets/live/libertix-arch-family.sh": dirty_sh},
+            base_files={"assets/live/libertix-arch-family.sh": b"#!/usr/bin/env bash\n"},
+            live_files={"assets/live/libertix-arch-family.sh": b"#!/usr/bin/env bash\n"},
+            failed_jobs=["gaslux-dev-offline"],
+            log_text="bash -n failed: syntax error: unexpected end of file (CRLF)",
+        )
+        self.assertTrue(result["repairable"])
+        self.assertIn("crlf_line_endings", result["applied"])
+        self.assertEqual(
+            result["updates"]["assets/live/libertix-arch-family.sh"],
+            b"#!/usr/bin/env bash\necho ok\n",
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

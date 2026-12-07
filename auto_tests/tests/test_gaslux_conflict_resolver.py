@@ -116,7 +116,12 @@ class ConflictResolverTests(unittest.TestCase):
         self.assertIn("test_c.py", merged)
 
     def test_protected_paths_fail_closed(self):
-        for path in ("release-config.json", "Installation/Foo.cs", ".github/workflows/gaslux-agent-clock.yml"):
+        for path in (
+            "release-config.json",
+            "BootGuardian/Guard.cs",
+            "schemas/release.schema.json",
+            ".github/workflows/gaslux-agent-clock.yml",
+        ):
             status, _, _ = resolver.resolve_patch_set(
                 [path],
                 base_bytes={path: b"a"},
@@ -124,6 +129,36 @@ class ConflictResolverTests(unittest.TestCase):
                 source_bytes={path: b"b"},
             )
             self.assertEqual(status, "conflict")
+
+    def test_product_cs_and_ps1_allowed_with_safety_checks(self):
+        cs_ok = b"namespace Libertix.Installation { public static class Helper { public static int Ok() { return 1; } } }\n"
+        status, updates, _ = resolver.resolve_patch_set(
+            ["Installation/Helper.cs"],
+            base_bytes={"Installation/Helper.cs": None},
+            live_bytes={"Installation/Helper.cs": None},
+            source_bytes={"Installation/Helper.cs": cs_ok},
+        )
+        self.assertEqual(status, "ready")
+        self.assertEqual(updates["Installation/Helper.cs"], cs_ok)
+
+        cs_bad = b"namespace Libertix { class X { bool installationAuthorized = true; } }\n"
+        status_bad, _, _ = resolver.resolve_patch_set(
+            ["Installation/Helper.cs"],
+            base_bytes={"Installation/Helper.cs": None},
+            live_bytes={"Installation/Helper.cs": None},
+            source_bytes={"Installation/Helper.cs": cs_bad},
+        )
+        self.assertEqual(status_bad, "conflict")
+
+        ps_ok = b"function Test-HopCatalog { param([string]$Name) return [bool]$Name }\n"
+        status_ps, updates_ps, _ = resolver.resolve_patch_set(
+            ["Scripts/modules/Gaslux.HopCatalog.psm1"],
+            base_bytes={"Scripts/modules/Gaslux.HopCatalog.psm1": None},
+            live_bytes={"Scripts/modules/Gaslux.HopCatalog.psm1": None},
+            source_bytes={"Scripts/modules/Gaslux.HopCatalog.psm1": ps_ok},
+        )
+        self.assertEqual(status_ps, "ready")
+        self.assertEqual(updates_ps["Scripts/modules/Gaslux.HopCatalog.psm1"], ps_ok)
 
     def test_dev_ci_workflow_unions_bash_checks_and_tests(self):
         base = (

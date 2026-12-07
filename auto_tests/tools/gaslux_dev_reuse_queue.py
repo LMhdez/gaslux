@@ -16,9 +16,13 @@ OWNER_ID = 156089838
 REGULAR_BLOB = ("100644", "blob")
 EXECUTABLE_BLOB = ("100755", "blob")
 VALID_BLOBS = {REGULAR_BLOB, EXECUTABLE_BLOB}
-MAX_SOURCE_PRS = 30
-MAX_GENERAL_FILES = 12
+MAX_SOURCE_PRS = 100
+MAX_GENERAL_FILES = 20
 GENERAL_ALLOW_RE = (
+    re.compile(r"Installation/[A-Za-z0-9_.-]{1,80}\.cs\Z"),
+    re.compile(r"Scripts/(?:modules/)?[A-Za-z0-9_.-]{1,80}\.(?:ps1|psm1)\Z"),
+    re.compile(r"Libertix\.Tests/[A-Za-z0-9_.-]{1,80}\.cs\Z"),
+    re.compile(r"PowerShell\.Tests/[A-Za-z0-9_.-]{1,80}\.ps1\Z"),
     re.compile(r"assets/live/(?:gaslux|libertix)[A-Za-z0-9_.-]{1,80}\.(?:py|sh)\Z"),
     re.compile(r"auto_tests/(?:tests/)?test_[A-Za-z0-9_]{1,80}\.py\Z"),
     re.compile(r"auto_tests/tools/[A-Za-z0-9_.-]{1,80}\.(?:py|sh)\Z"),
@@ -215,6 +219,11 @@ def discover(base, live, prs, api, read_tree):
                and not any(_has_blocking_marker(v) for v in (
                    pr.get("title"), pr.get("body"), pr.get("head", {}).get("ref")
                ))]
+    open_by_head_ref = {
+        (pr.get("head") or {}).get("ref"): pr
+        for pr in prs
+        if pr.get("state", "open") == "open" and (pr.get("head") or {}).get("ref")
+    }
     for pr in sorted(sources, key=lambda row: row["number"], reverse=True)[:MAX_SOURCE_PRS]:
         try:
             head = pr["head"]["sha"]
@@ -233,13 +242,26 @@ def discover(base, live, prs, api, read_tree):
                 continue
             base_ref = (pr.get("base") or {}).get("ref")
             base_sha = (pr.get("base") or {}).get("sha", "")
-            comparison = api("GET", f"/compare/{base}...{head}")
-            ancestor = comparison["merge_base_commit"]["sha"]
-            if not SHA.fullmatch(ancestor) or comparison["ahead_by"] < 1:
-                continue
-            if base_ref in (None, "dev") and {row["filename"] for row in comparison["files"]} != raw_paths:
-                continue
-            origin_ref = ancestor if base_ref in (None, "dev") or not SHA.fullmatch(base_sha) else base_sha
+            if base_ref not in (None, "dev", "main") and base_ref in open_by_head_ref:
+                parent_sha = (open_by_head_ref[base_ref].get("head") or {}).get("sha", "")
+                if SHA.fullmatch(parent_sha):
+                    parent_rel = api("GET", f"/compare/{parent_sha}...{base}")
+                    if parent_rel.get("status") not in ("ahead", "identical") or parent_rel.get("behind_by") != 0:
+                        continue
+            if base_ref not in (None, "dev") and SHA.fullmatch(base_sha):
+                comparison = api("GET", f"/compare/{base_sha}...{head}")
+                ancestor = comparison["merge_base_commit"]["sha"]
+                if not SHA.fullmatch(ancestor) or comparison["ahead_by"] < 1:
+                    continue
+                origin_ref = base_sha
+            else:
+                comparison = api("GET", f"/compare/{base}...{head}")
+                ancestor = comparison["merge_base_commit"]["sha"]
+                if not SHA.fullmatch(ancestor) or comparison["ahead_by"] < 1:
+                    continue
+                if base_ref in (None, "dev") and {row["filename"] for row in comparison["files"]} != raw_paths:
+                    continue
+                origin_ref = ancestor if base_ref in (None, "dev") or not SHA.fullmatch(base_sha) else base_sha
             origin, source = read_tree(origin_ref), read_tree(head)
             license_blob = live.get("LICENSE")
             if not license_blob or license_blob != origin.get("LICENSE") or license_blob != source.get("LICENSE"):

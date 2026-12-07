@@ -22,6 +22,7 @@ BOT = re.compile(r"^bot/gaslux-(mint|zorin)-keyboard-([0-9a-f]{12})$")
 _GET_CACHE: dict[tuple[str, str], object] = {}
 _IMMUTABLE_GET_RE = re.compile(
     r"^/git/(?:blobs|commits|trees)/[0-9a-f]{40}(?:\?recursive=1)?$"
+    r"|^/compare/[0-9a-f]{40}\.\.\.[0-9a-f]{40}$"
 )
 
 

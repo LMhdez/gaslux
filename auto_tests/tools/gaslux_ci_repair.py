@@ -98,17 +98,27 @@ def classify_failure(
                     if "missing_shell_check_registration" not in kinds:
                         kinds.append("missing_shell_check_registration")
 
+    if any(
+        token in lowered
+        for token in ("crlf", "carriage return", "\\r\\n", "$'\\r'", "syntax error: unexpected end of file")
+    ):
+        kinds.append("crlf_line_endings")
+
     if not kinds and failed_jobs:
         kinds.append("unrepairable")
     return kinds
 
 
 def _clean_python_format(raw: bytes) -> bytes:
-    text = raw.decode("utf-8")
+    text = raw.decode("utf-8").replace("\r\n", "\n")
     out = "\n".join(line.rstrip(" \t") for line in text.splitlines()).rstrip("\n") + "\n"
     if ast.dump(ast.parse(text)) != ast.dump(ast.parse(out)):
         raise resolver.ConflictResolutionError("Formatting repair changed Python semantics")
     return out.encode("utf-8")
+
+
+def _clean_crlf(raw: bytes) -> bytes:
+    return raw.replace(b"\r\n", b"\n")
 
 
 def _register_missing_tests(dev_ci_bytes: bytes, test_paths: list[str]) -> bytes | None:
@@ -205,6 +215,31 @@ def repair_candidate(
                 repaired[path] = formatted
         if formatted_any:
             applied.append("ruff_format_or_lint")
+
+    if "crlf_line_endings" in kinds:
+        cleaned_any = False
+        for path in paths:
+            if not path.endswith((".py", ".sh")):
+                continue
+            current = repaired.get(path, live_files.get(path))
+            if current is None or b"\r\n" not in current:
+                continue
+            cleaned = _clean_crlf(current)
+            try:
+                resolver._validate_merged_bytes(path, cleaned)
+            except (UnicodeDecodeError, SyntaxError, resolver.ConflictResolutionError):
+                return {
+                    "repairable": False,
+                    "reason": "crlf_repair_failed",
+                    "kinds": kinds,
+                    "updates": {},
+                }
+            if cleaned != current:
+                cleaned_any = True
+                if cleaned != live_files.get(path):
+                    repaired[path] = cleaned
+        if cleaned_any:
+            applied.append("crlf_line_endings")
 
     if "missing_test_registration" in kinds:
         dev_ci = repaired.get(DEV_CI_WORKFLOW) or live_files.get(DEV_CI_WORKFLOW)

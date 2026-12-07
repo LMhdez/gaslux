@@ -7,7 +7,9 @@ import json
 import os
 from pathlib import Path
 import re
+import subprocess
 import sys
+import tempfile
 from urllib.error import HTTPError
 from urllib.parse import urlencode, urlparse
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
@@ -35,6 +37,7 @@ WORKFLOWS = {
 }
 CHECKS = set.union(*WORKFLOWS.values())
 PREFIX = "bot/gaslux-reuse-"
+GEN_PREFIX = "bot/gaslux-gen-"
 DEV_CI = ".github/workflows/gaslux-dev-autonomy-ci.yml"
 MAX_REPLAY_BASES = 3
 PUBLISHER_ID = 360620437
@@ -366,16 +369,33 @@ CURATED_REF_TESTS = {
 }
 
 
+def _matching_behavioral_test(path):
+    if path.startswith("assets/live/gaslux_") and path.endswith(".py"):
+        stem = path.removeprefix("assets/live/gaslux_").removesuffix(".py")
+        return f"auto_tests/tests/test_{stem}.py"
+    if path.startswith("auto_tests/tools/") and path.endswith(".py"):
+        stem = path.removeprefix("auto_tests/tools/").removesuffix(".py")
+        return f"auto_tests/tests/test_{stem}.py"
+    return None
+
+
 def verify_offline_execution(pr, job_id):
     base_sha = (pr.get("base") or {}).get("sha", "")
     head_sha = (pr.get("head") or {}).get("sha", "")
     if not SHA.fullmatch(base_sha) or not SHA.fullmatch(head_sha):
         return False
     changed = delta(tree(base_sha), tree(head_sha))
+    head_tree = tree(head_sha)
     expected_tests = [p for p, entry in sorted(changed.items()) if entry is not None and TEST_DELTA_RE.fullmatch(p)]
     for ref_path, ref_test in CURATED_REF_TESTS.items():
         if changed.get(ref_path) is not None and ref_test not in expected_tests:
             expected_tests.append(ref_test)
+    for path, entry in sorted(changed.items()):
+        if entry is None:
+            continue
+        beh_test = _matching_behavioral_test(path)
+        if beh_test and beh_test in head_tree and beh_test not in expected_tests:
+            expected_tests.append(beh_test)
     expected_shells = [p for p, entry in sorted(changed.items()) if entry is not None and SHELL_DELTA_RE.fullmatch(p)]
     if not expected_tests and not expected_shells:
         return True
@@ -574,7 +594,7 @@ def close_superseded_generated(prs, base, live):
                 api("PATCH", f"/pulls/{pr['number']}", {"state": "closed"})
                 report(status="rejected_source_closed", pr=pr["number"], head=head)
             continue
-        if not branch.startswith((ci_repair.REPAIR_PREFIX, upstream_importer.IMPORT_PREFIX)):
+        if not branch.startswith((ci_repair.REPAIR_PREFIX, upstream_importer.IMPORT_PREFIX, GEN_PREFIX)):
             continue
         pr_base = branch.rsplit("-", 1)[-1]
         head = pr["head"]["sha"]
@@ -647,9 +667,22 @@ def prepare_replay(changes, preimages, live):
         if not all(offline_python(path, updates.get(path, raw), tool) for path, raw in source_bytes.items()):
             return "non_writer_scope_unverified", {}
         return ("resolved", updates) if updates else ("present", {})
-    has_test_binding = any(ci_repair.TEST_FILE_RE.fullmatch(p) for p in changes)
+    has_test_binding = any(
+        ci_repair.TEST_FILE_RE.fullmatch(p)
+        or (p.startswith("Libertix.Tests/") and p.endswith(".cs"))
+        or (p.startswith("PowerShell.Tests/") and p.endswith(".ps1"))
+        for p in changes
+    )
+    has_product_with_live_tests = bool(changes) and all(
+        resolver.is_allowed_path(p) for p in changes
+    ) and (
+        any(p.startswith("Installation/") and p.endswith(".cs") for p in changes)
+        and any(p.startswith("Libertix.Tests/") and p.endswith(".cs") for p in live)
+        or any(p.startswith("Scripts/") and p.endswith((".ps1", ".psm1")) for p in changes)
+        and any(p.startswith("PowerShell.Tests/") and p.endswith(".ps1") for p in live)
+    )
     docs_only = bool(changes) and all(p.startswith("docs/") for p in changes)
-    if not (has_test_binding or docs_only):
+    if not (has_test_binding or has_product_with_live_tests or docs_only):
         return "no_required_fixture_binding", {}
     source_bytes = _fetch_blob_map(changes, api_fn=api)
     updates = _fetch_blob_map(pending, api_fn=api) if status == "ready" else pending.copy()
@@ -685,7 +718,7 @@ def _bot_repair_candidates(prs, base, live):
     """Inspect open bot PRs for deterministic repair opportunities."""
     for pr in prs:
         branch = pr["head"]["ref"]
-        if not publisher_created(pr) or not branch.startswith((PREFIX, upstream_importer.IMPORT_PREFIX)):
+        if not publisher_created(pr) or not branch.startswith((PREFIX, upstream_importer.IMPORT_PREFIX, GEN_PREFIX)):
             continue
         if _source_pr_rejected(branch):
             continue
@@ -743,11 +776,294 @@ def repair_annotations(failures):
             jobs.append(job["name"])
             match = re.fullmatch(r"https://api\.github\.com/repos/LMhdez/gaslux/check-runs/([1-9][0-9]*)",
                                  job.get("check_run_url") or "")
-            if not match:
+            if match:
+                annotations = api("GET", f"/check-runs/{match[1]}/annotations?per_page=20")
+                messages.extend(str(row.get("message", ""))[:2048] for row in annotations)
+            job_id = job.get("id")
+            if type(job_id) is int and job_id > 0:
+                try:
+                    log_tail = fetch_job_log(job_id)[-ci_repair.MAX_LOG_BYTES:]
+                    if log_tail:
+                        messages.append(log_tail)
+                except (OSError, ValueError, RuntimeError):
+                    pass
+    return jobs, "\n".join(messages)[-ci_repair.MAX_LOG_BYTES:]
+
+
+DEFAULT_INFERENCE_ENDPOINT = "http://127.0.0.1:11434"
+DEFAULT_INFERENCE_MODEL = "qwen3.5:9b"
+_UI_EXCLUDE_RE = re.compile(r"(?:^|/)(?:gui|gtk|qt|qml|ui_|mainform|po|locale)(?:/|_|\.)", re.I)
+
+
+def _inference_endpoint(endpoint=None):
+    raw = (endpoint if endpoint is not None else os.getenv("GASLUX_INFERENCE_ENDPOINT", DEFAULT_INFERENCE_ENDPOINT)).strip()
+    if not raw:
+        return None
+    parsed = urlparse(raw)
+    if parsed.scheme not in ("http", "https") or not parsed.hostname:
+        return None
+    return raw.rstrip("/")
+
+
+def inference_available(endpoint=None):
+    """Probe the live inference engine (/api/tags or /v1/models) and verify at least one model is ready."""
+    base_url = _inference_endpoint(endpoint)
+    if not base_url:
+        return False
+    opener = build_opener(ProxyHandler({}))
+    for route, key in (("/api/tags", "models"), ("/v1/models", "data")):
+        try:
+            with opener.open(Request(base_url + route, headers={"Accept": "application/json"}), timeout=5) as resp:
+                if resp.status != 200:
+                    continue
+                payload = json.loads(resp.read(262_144))
+                items = payload.get(key)
+                if isinstance(items, list) and len(items) > 0:
+                    return True
+        except (OSError, ValueError, HTTPError):
+            continue
+    return False
+
+
+def run_inference(prompt, *, endpoint=None, model=None, timeout=180):
+    """Execute real structured-JSON inference against Ollama /api/generate or OpenAI-compatible /v1/chat/completions."""
+    base_url = _inference_endpoint(endpoint)
+    if not base_url:
+        raise RuntimeError("Inference endpoint unavailable")
+    selected_model = model or os.getenv("GASLUX_INFERENCE_MODEL", DEFAULT_INFERENCE_MODEL)
+    opener = build_opener(ProxyHandler({}))
+    schema = {
+        "type": "object",
+        "properties": {
+            "summary": {"type": "string"},
+            "updates": {"type": "object", "additionalProperties": {"type": "string"}},
+        },
+        "required": ["summary", "updates"],
+        "additionalProperties": False,
+    }
+    try:
+        req = Request(
+            base_url + "/api/generate",
+            data=json.dumps({
+                "model": selected_model,
+                "stream": False,
+                "think": False,
+                "prompt": prompt,
+                "format": schema,
+                "options": {"temperature": 0, "num_ctx": 8192, "num_predict": 2048},
+            }).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+        )
+        with opener.open(req, timeout=timeout) as resp:
+            outer = json.loads(resp.read(2_000_000))
+        result = json.loads(outer["response"])
+    except HTTPError as exc:
+        if exc.code != 404:
+            raise
+        req = Request(
+            base_url + "/v1/chat/completions",
+            data=json.dumps({
+                "model": selected_model,
+                "temperature": 0,
+                "max_tokens": 2048,
+                "messages": [{"role": "user", "content": prompt}],
+            }).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+        )
+        with opener.open(req, timeout=timeout) as resp:
+            outer = json.loads(resp.read(2_000_000))
+        content = outer["choices"][0]["message"]["content"]
+        result = json.loads(content)
+    if (
+        type(result) is not dict
+        or not isinstance(result.get("summary"), str)
+        or not isinstance(result.get("updates"), dict)
+        or not 1 <= len(result["updates"]) <= 8
+    ):
+        raise ValueError("Invalid inference output schema")
+    validated = {}
+    for path, text in result["updates"].items():
+        if not isinstance(path, str) or not isinstance(text, str) or not resolver.is_allowed_path(path):
+            raise ValueError(f"Disallowed inference path: {path}")
+        raw = text.encode("utf-8")
+        resolver._validate_merged_bytes(path, raw)
+        validated[path] = raw
+    return result["summary"], validated
+
+
+def discover_functional_gaps(live, *, fetch_live_bytes=None):
+    """Dynamically discover unaddressed functional gaps in the live dev tree without hardcoded recipes."""
+    gaps = []
+    # 1. Any live Python product module missing a matching behavioral test
+    for path in sorted(live):
+        if path.startswith("assets/live/gaslux_") and path.endswith(".py"):
+            stem = path.removeprefix("assets/live/gaslux_").removesuffix(".py")
+            test_path = f"auto_tests/tests/test_{stem}.py"
+            if test_path not in live:
+                gaps.append({
+                    "id": f"test-gap-{stem}".replace("_", "-"),
+                    "kind": "missing_behavioral_test",
+                    "roles": ["mint", "zorin", "cachyos", "popos", "q4os", "bazzite"],
+                    "target_path": path,
+                    "test_path": test_path,
+                    "keyword": stem.replace("_", " "),
+                })
+    # 2. Missing distro/storage capabilities across the six target distributions
+    capability_probes = (
+        ("hop-shrink-integration", ["mint", "zorin", "cachyos", "popos", "q4os", "bazzite"],
+         "assets/live/gaslux_hop_shrink_adapter.py", "assets/live/gaslux_backend_provisioning.py", "shrink"),
+        ("cachyos-archiso-integration", ["cachyos"],
+         "assets/live/gaslux_cachyos_archiso_adapter.py", "assets/live/gaslux_cachyos_preflight.py", "archiso"),
+        ("q4os-calamares-integration", ["q4os"],
+         "assets/live/gaslux_q4os_calamares_adapter.py", "assets/live/gaslux_q4os_preflight.py", "calamares"),
+        ("mint-live-installer-integration", ["mint"],
+         "assets/live/gaslux_mint_live_adapter.py", "assets/live/gaslux_distribution_capabilities.py", "live-installer"),
+    )
+    for gap_id, roles, expected_mod, consumer_path, keyword in capability_probes:
+        if expected_mod not in live:
+            gaps.append({
+                "id": gap_id,
+                "kind": "missing_distro_capability",
+                "roles": roles,
+                "target_path": consumer_path if consumer_path in live else expected_mod,
+                "expected_module": expected_mod,
+                "test_path": f"auto_tests/tests/test_{expected_mod.removeprefix('assets/live/gaslux_')}",
+                "keyword": keyword,
+            })
+    return gaps
+
+
+def search_upstream_for_gap(gap, sources, *, get):
+    """Search configured upstream/fork repositories for a license-verified source matching the gap."""
+    roles = set(gap.get("roles", ()))
+    keyword = str(gap.get("keyword", "")).casefold()
+    ranked = sorted(
+        sources,
+        key=lambda s: (len(roles & set(s.get("roles", ()))) == 0, s["repository"].casefold()),
+    )
+    for src in ranked:
+        if not (roles & set(src.get("roles", ()))):
+            continue
+        repo, sha = src["repository"], src["sha"]
+        try:
+            lic = upstream_importer.verify_repo_license(repo, sha, get=get)
+            if lic is None:
                 continue
-            annotations = api("GET", f"/check-runs/{match[1]}/annotations?per_page=20")
-            messages.extend(str(row.get("message", ""))[:2048] for row in annotations)
-    return jobs, "\n".join(messages)[:ci_repair.MAX_LOG_BYTES]
+            tree_resp = get(repo, f"/git/trees/{sha}?recursive=1")
+            if tree_resp.get("truncated"):
+                continue
+        except (HTTPError, OSError, ValueError):
+            continue
+        for item in sorted(tree_resp.get("tree", []), key=lambda row: row.get("path", "")):
+            if item.get("type") != "blob" or item.get("mode") != "100644":
+                continue
+            src_path = item.get("path", "")
+            if repo.casefold() in {"arjun-ingole/hop", "leon-swains/hop"} and upstream_importer.HOP_FORBIDDEN_RE.search(src_path):
+                continue
+            if _UI_EXCLUDE_RE.search(src_path):
+                continue
+            if not src_path.endswith((".py", ".sh", ".ps1", ".psm1", ".rs")):
+                continue
+            if keyword and keyword not in src_path.casefold() and keyword not in repo.casefold():
+                continue
+            try:
+                raw = upstream_importer._fetch_verified_blob(repo, sha, src_path, get=get)
+            except (HTTPError, OSError, ValueError):
+                continue
+            if raw:
+                return {"repository": repo, "commit": sha, "license": lic, "path": src_path, "bytes": raw[:6000]}
+    return None
+
+
+def _verify_updates_in_isolated_tree(updates, live, *, fetch_live_bytes):
+    """Materialize live assets/live + candidate updates in a temp dir and execute behavioral tests."""
+    test_paths = [p for p in sorted(updates) if ci_repair.TEST_FILE_RE.fullmatch(p)]
+    if not test_paths:
+        return False
+    with tempfile.TemporaryDirectory(prefix="gaslux-gen-test-") as td:
+        root = Path(td)
+        for path in sorted(live):
+            if path.startswith("assets/live/") and path not in updates:
+                raw = fetch_live_bytes(path)
+                if raw is not None:
+                    dest = root / path
+                    dest.parent.mkdir(parents=True, exist_ok=True)
+                    dest.write_bytes(raw)
+        for path, raw in updates.items():
+            dest = root / path
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_bytes(raw)
+        env = {
+            "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+            "PYTHONPATH": f"{root}{os.pathsep}{root / 'assets' / 'live'}",
+            "PYTHONDONTWRITEBYTECODE": "1",
+        }
+        proc = subprocess.run(
+            [sys.executable, "-B", "-m", "unittest", *test_paths, "-v"],
+            cwd=root,
+            env=env,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            timeout=30,
+        )
+        return proc.returncode == 0
+
+
+def adapt_gap_with_inference(gap, upstream, live, *, fetch_live_bytes, get, endpoint=None, model=None):
+    """Use the existing inference engine to adapt an upstream feature into Gaslux product + behavioral test."""
+    target_path = gap["target_path"]
+    target_raw = fetch_live_bytes(target_path) if target_path in live else None
+    target_excerpt = target_raw.decode("utf-8", errors="replace")[:4000] if target_raw else ""
+    upstream_excerpt = upstream["bytes"].decode("utf-8", errors="replace")[:4000] if upstream else ""
+    prompt = (
+        f"Develop Gaslux product capability for gap `{gap['id']}` (roles: {', '.join(gap['roles'])}).\n"
+        f"Target product file: `{target_path}`.\n"
+        f"Required behavioral test file: `{gap['test_path']}` (must use Python stdlib unittest, no external deps).\n"
+        "Preserve Libertix fail-closed safety: never set installationAuthorized or releaseEligible to true.\n"
+        "Wire any new adapter directly into the target product file.\n"
+        f"Return JSON {{\"summary\": \"...\", \"updates\": {{\"path\": \"full file content\"}}}}.\n"
+        f"TARGET_FILE:\n{target_excerpt}\n"
+        f"UPSTREAM_SOURCE ({upstream['repository']}@{upstream['commit'][:12]}:{upstream['path']}):\n{upstream_excerpt}"
+        if upstream else
+        f"Develop Gaslux behavioral test/feature for gap `{gap['id']}` at `{target_path}` and `{gap['test_path']}`.\n"
+        "Return JSON {\"summary\": \"...\", \"updates\": {\"path\": \"full file content\"}}.\n"
+        f"TARGET_FILE:\n{target_excerpt}"
+    )
+    summary, updates = run_inference(prompt, endpoint=endpoint, model=model)
+    if upstream:
+        notice = upstream_importer.license_notice(
+            upstream["repository"],
+            upstream["commit"],
+            upstream["license"],
+            updates,
+            get=get,
+            require_file_spdx=False,
+        )
+        if notice is None:
+            return None
+        notice_path, notice_bytes = notice
+        if notice_path in live and fetch_live_bytes(notice_path) != notice_bytes:
+            return None
+        updates[notice_path] = notice_bytes
+    if not _verify_updates_in_isolated_tree(updates, live, fetch_live_bytes=fetch_live_bytes):
+        return None
+    bound = bind_generated_updates(updates, live)
+    if bound is None:
+        return None
+    source_sha = upstream["commit"] if upstream else current_base()
+    return {
+        "task_id": f"{gap['id']}-{source_sha[:12]}",
+        "source_sha": source_sha,
+        "updates_bytes": bound,
+        "prefix": GEN_PREFIX,
+        "commit_msg": f"feat(autonomy): {summary[:72]}",
+        "title": f"dev: {gap['id']} via generalized inference",
+        "body": (
+            f"Generalized Factory adaptation for `{gap['id']}`.\n"
+            f"Summary: {summary}\n"
+            + (f"Upstream: `{upstream['repository']}@{upstream['commit']}` ({upstream['license']['spdx']})." if upstream else "")
+        ),
+    }
 
 
 def bind_generated_updates(updates, live):
@@ -799,8 +1115,24 @@ def bind_generated_updates(updates, live):
         if fixture in product and (not before[fixture]
                                    or not product[fixture].startswith(before[fixture].rstrip(b"\n") + b"\n")):
             return None
-    elif (any(ci_repair.TEST_FILE_RE.fullmatch(p) for p in product)
-          or all(p.startswith("docs/") for p in product)):
+    elif (
+        any(
+            ci_repair.TEST_FILE_RE.fullmatch(p)
+            or (p.startswith("Libertix.Tests/") and p.endswith(".cs"))
+            or (p.startswith("PowerShell.Tests/") and p.endswith(".ps1"))
+            for p in product
+        )
+        or all(p.startswith("docs/") for p in product)
+        or (
+            all(resolver.is_allowed_path(p) for p in product)
+            and (
+                (any(p.startswith("Installation/") and p.endswith(".cs") for p in product)
+                 and any(p.startswith("Libertix.Tests/") and p.endswith(".cs") for p in live))
+                or (any(p.startswith("Scripts/") and p.endswith((".ps1", ".psm1")) for p in product)
+                    and any(p.startswith("PowerShell.Tests/") and p.endswith(".ps1") for p in live))
+            )
+        )
+    ):
         fixture = offline_fixture(product)
         if fixture:
             tool = next(path for path in product if path != fixture)
@@ -842,9 +1174,27 @@ def update_plans(prs, base, live, *, scan_deltas):
             return None
         return blob_bytes(entry[2], api("GET", f"/git/blobs/{entry[2]}"))
 
+    def _upstream_get(repo_name, route):
+        token = os.getenv("GASLUX_DEV_READ_TOKEN")
+        if not token:
+            return upstream_importer.reuse.public_get(repo_name, route)
+        url = f"https://api.github.com/repos/{repo_name}{route}"
+        req = Request(
+            url,
+            headers={
+                "Authorization": f"Bearer {token}",
+                "Accept": "application/vnd.github+json",
+                "User-Agent": "gaslux-upstream-reuse",
+                "X-GitHub-Api-Version": "2022-11-28",
+            },
+        )
+        opener = build_opener(ProxyHandler({}), upstream_importer.reuse.NoRedirect())
+        with opener.open(req, timeout=15) as resp:
+            return json.loads(resp.read(upstream_importer.reuse.MAX_RESPONSE + 1))
+
     try:
         discovered_imports = upstream_importer.discover_imports(
-            set(live), fetch_live_bytes=fetch_live_bytes, scan_deltas=scan_deltas
+            set(live), fetch_live_bytes=fetch_live_bytes, get=_upstream_get, scan_deltas=scan_deltas
         )
     except (HTTPError, OSError, RuntimeError, ValueError) as exc:
         report(status="upstream_discovery_error", error=type(exc).__name__)
@@ -859,6 +1209,7 @@ def update_plans(prs, base, live, *, scan_deltas):
                 commit,
                 license_record,
                 item["updates"],
+                get=_upstream_get,
                 require_file_spdx=not item.get("curated", False),
             )
             if notice is None:
@@ -884,8 +1235,139 @@ def update_plans(prs, base, live, *, scan_deltas):
                      f"`{license_record['path']}`. Roles: {', '.join(item['roles'])}."),
         }
 
+def _fetch_live_bytes_fn(live):
+    def fetch_live_bytes(path):
+        entry = live.get(path)
+        if not _is_blob_ref(entry):
+            return None
+        return blob_bytes(entry[2], api("GET", f"/git/blobs/{entry[2]}"))
+    return fetch_live_bytes
 
-def tick(role):
+
+def _upstream_get(repo_name, route):
+    token = os.getenv("GASLUX_DEV_READ_TOKEN") or os.getenv("GH_TOKEN")
+    if not token:
+        return upstream_importer.reuse.public_get(repo_name, route)
+    url = f"https://api.github.com/repos/{repo_name}{route}"
+    req = Request(
+        url,
+        headers={
+            "Authorization": f"Bearer {token}",
+            "Accept": "application/vnd.github+json",
+            "User-Agent": "gaslux-upstream-reuse",
+            "X-GitHub-Api-Version": "2022-11-28",
+        },
+    )
+    opener = build_opener(ProxyHandler({}), upstream_importer.reuse.NoRedirect())
+    with opener.open(req, timeout=15) as resp:
+        return json.loads(resp.read(upstream_importer.reuse.MAX_RESPONSE + 1))
+
+
+def generate_candidate_artifact(output_path):
+    """Run untrusted inference + isolated test verification without Publisher credentials and write a candidate artifact."""
+    base = current_base()
+    live = tree(base)
+    fetch_live_bytes = _fetch_live_bytes_fn(live)
+    gaps = discover_functional_gaps(live, fetch_live_bytes=fetch_live_bytes)
+    payload = {"schema": "gaslux-gen-candidate-v1", "base": base, "status": "idle"}
+    if gaps and inference_available():
+        sources = configured_sources()
+        for gap in gaps[:3]:
+            try:
+                upstream = search_upstream_for_gap(gap, sources, get=_upstream_get)
+                plan = adapt_gap_with_inference(
+                    gap, upstream, live, fetch_live_bytes=fetch_live_bytes, get=_upstream_get
+                )
+            except (HTTPError, OSError, RuntimeError, ValueError, subprocess.TimeoutExpired) as exc:
+                report(status="general_inference_error", gap=gap["id"], error=type(exc).__name__)
+                continue
+            if plan is not None:
+                payload = {
+                    "schema": "gaslux-gen-candidate-v1",
+                    "base": base,
+                    "status": "ready",
+                    "task_id": plan["task_id"],
+                    "source_sha": plan["source_sha"],
+                    "prefix": plan["prefix"],
+                    "commit_msg": plan["commit_msg"],
+                    "title": plan["title"],
+                    "body": plan["body"],
+                    "updates_b64": {
+                        p: base64.b64encode(raw).decode("ascii")
+                        for p, raw in sorted(plan["updates_bytes"].items())
+                    },
+                }
+                break
+    out = Path(output_path)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(json.dumps(payload, sort_keys=True), encoding="utf-8")
+    report(status="general_candidate_artifact", base=base, candidate_status=payload["status"])
+    return payload
+
+
+def load_and_validate_candidate(candidate_path, base, live):
+    """Statically re-validate a dev_generator artifact before authenticated publishing (no code execution)."""
+    p = Path(candidate_path)
+    if not p.is_file() or p.is_symlink():
+        return None
+    data = json.loads(p.read_text(encoding="utf-8"))
+    if (
+        type(data) is not dict
+        or data.get("schema") != "gaslux-gen-candidate-v1"
+        or data.get("status") != "ready"
+        or data.get("base") != base
+        or data.get("prefix") != GEN_PREFIX
+        or not SHA.fullmatch(str(data.get("source_sha", "")))
+        or not isinstance(data.get("updates_b64"), dict)
+    ):
+        return None
+    raw_updates = {}
+    for path, b64 in data["updates_b64"].items():
+        if not isinstance(path, str) or not isinstance(b64, str) or not resolver.is_allowed_path(path):
+            return None
+        raw = base64.b64decode(b64, validate=True)
+        resolver._validate_merged_bytes(path, raw)
+        raw_updates[path] = raw
+    bound = bind_generated_updates(raw_updates, live)
+    if bound is None:
+        return None
+    return {
+        "task_id": str(data["task_id"]),
+        "source_sha": data["source_sha"],
+        "updates_bytes": bound,
+        "prefix": GEN_PREFIX,
+        "commit_msg": str(data["commit_msg"])[:120],
+        "title": str(data["title"])[:160],
+        "body": str(data["body"])[:4000],
+    }
+
+
+def validate_published_gen_pr(pr, base, live):
+    """Validate an already-published bot/gaslux-gen- PR without running inference or Ollama."""
+    if not publisher_created(pr) or not same_repo(pr):
+        return False
+    branch = (pr.get("head") or {}).get("ref", "")
+    head = (pr.get("head") or {}).get("sha", "")
+    if not branch.startswith(GEN_PREFIX) or not SHA.fullmatch(head):
+        return False
+    parents = api("GET", f"/git/commits/{head}")["parents"]
+    if [parent["sha"] for parent in parents] != [base]:
+        return False
+    pr_delta = delta(tree(base), tree(head))
+    if not pr_delta or any(entry is None for entry in pr_delta.values()):
+        return False
+    if any(not resolver.is_allowed_path(path) for path in pr_delta):
+        return False
+    try:
+        pr_bytes = _fetch_blob_map(pr_delta)
+        for path, raw in pr_bytes.items():
+            resolver._validate_merged_bytes(path, raw)
+    except (ValueError, KeyError, OSError, resolver.ConflictResolutionError):
+        return False
+    return bind_generated_updates(pr_bytes, live) is not None
+
+
+def tick(role, *, candidate_path=None):
     base = current_base()
     live = tree(base)
     if role != "lifecycle" and not policy_ready():
@@ -909,6 +1391,14 @@ def tick(role):
         for item in upstream_importer.discover_imports(set(live.keys()), scan_deltas=False):
             report(status="upstream_import_ready", id=item["id"], repository=item["repository"],
                    roles=item["roles"], files=sorted(item["updates"].keys()))
+        gaps = discover_functional_gaps(live)
+        inf_ok = inference_available()
+        report(status="general_gaps", count=len(gaps), top_gap=gaps[0]["id"] if gaps else None,
+               inference_available=inf_ok)
+        gh_out = os.getenv("GITHUB_OUTPUT")
+        if gh_out:
+            with open(gh_out, "a", encoding="utf-8") as out_f:
+                out_f.write(f"general_gap={'true' if gaps else 'false'}\n")
         run = os.getenv("GITHUB_RUN_NUMBER", "")
         if os.getenv("GITHUB_EVENT_NAME") == "schedule" and run.isdecimal():
             sources = configured_sources()
@@ -957,9 +1447,12 @@ def tick(role):
 
     if role == "integrator":
         close_superseded_generated(prs, base, live)
+        for pr in prs:
+            if validate_published_gen_pr(pr, base, live) and integrate(pr, base):
+                return
 
     open_branches = {pr["head"]["ref"]: pr for pr in prs}
-    generated = any(branch.startswith((ci_repair.REPAIR_PREFIX, upstream_importer.IMPORT_PREFIX))
+    generated = any(branch.startswith((ci_repair.REPAIR_PREFIX, upstream_importer.IMPORT_PREFIX, GEN_PREFIX))
                     and publisher_created(pr) for branch, pr in open_branches.items())
     if role == "integrator" and not generated:
         return
@@ -974,11 +1467,20 @@ def tick(role):
         if role == "factory" and not current and publish_updates(base=base, live=live, **plan):
             return
 
+    if role == "factory" and candidate_path:
+        plan = load_and_validate_candidate(candidate_path, base, live)
+        if plan is not None:
+            branch = f"{plan['prefix']}{plan['task_id']}-{base}"
+            if branch not in open_branches:
+                publish_updates(base=base, live=live, **plan)
+
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("role", choices=("lifecycle", "factory", "integrator"))
-    role = parser.parse_args().role
+    parser.add_argument("role", choices=("lifecycle", "generate", "factory", "integrator"))
+    parser.add_argument("--output", default="evidence/gen-candidate.json")
+    parser.add_argument("--candidate", default=None)
+    args = parser.parse_args()
     if (
         os.environ.get("GITHUB_REPOSITORY") != REPO
         or os.environ.get("GITHUB_REF") != "refs/heads/main"
@@ -986,7 +1488,10 @@ def main():
         or os.environ.get("GASLUX_PRODUCTION_MERGE_ENABLED") != "false"
     ):
         parser.error("Experimental autonomy requires trusted main and a disabled production merge flag")
-    tick(role)
+    if args.role == "generate":
+        generate_candidate_artifact(args.output)
+    else:
+        tick(args.role, candidate_path=args.candidate)
 
 
 if __name__ == "__main__":
