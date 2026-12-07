@@ -100,6 +100,7 @@ jobs:
           set -euo pipefail
           python3 -B -m unittest discover -s auto_tests/tests -p test_gaslux_agent_trusted_publish.py -v
           python3 -B -m unittest discover -s auto_tests/tests -p test_gaslux_agent_progress.py -v
+          python3 -B -m unittest discover -s auto_tests/tests -p test_gaslux_development_policy.py -v
           python3 -B -m unittest discover -s ops/autonomy/raspberrypi -p test_raspberrypi_scheduler.py -v
           python3 -B -m unittest discover -s auto_tests/tests -p test_gaslux_dev_autonomy.py -v
           python3 -B -m unittest discover -s auto_tests/tests -p test_gaslux_public_reuse_sources.py -v
@@ -115,7 +116,7 @@ jobs:
     if: >-
       github.repository == 'LMhdez/gaslux' &&
       github.ref == 'refs/heads/main' &&
-      vars.GASLUX_AUTONOMY_PAUSED != 'true' &&
+      (vars.GASLUX_AUTONOMY_PAUSED == 'false' || (vars.GASLUX_AUTONOMY_PAUSED == 'true' && vars.GASLUX_DEVELOPMENT_ENABLED == 'true' && vars.GASLUX_PRODUCTION_MERGE_ENABLED == 'false')) && (vars.GASLUX_DEVELOPMENT_ENABLED == '' || vars.GASLUX_DEVELOPMENT_ENABLED == 'true') &&
       (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' ||
        github.event_name == 'push')
     runs-on: ubuntu-24.04
@@ -363,6 +364,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GASLUX_AUTONOMY_PAUSED: ${{ vars.GASLUX_AUTONOMY_PAUSED }}
+          GASLUX_DEVELOPMENT_ENABLED: ${{ vars.GASLUX_DEVELOPMENT_ENABLED }}
+          GASLUX_PRODUCTION_MERGE_ENABLED: ${{ vars.GASLUX_PRODUCTION_MERGE_ENABLED }}
         run: |
           set -euo pipefail
           python3 -B -m unittest discover -s trusted/auto_tests/tests -p test_gaslux_agent_progress.py -v

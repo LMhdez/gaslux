@@ -22,6 +22,7 @@ from gaslux_agent_feature_factory import (
 )
 
 from gaslux_agent_history import review_hint
+from gaslux_development_policy import development_allowed
 
 API = "https://api.github.com/repos/" + REPO
 BOT_BRANCH = re.compile(
@@ -516,7 +517,8 @@ def sync_implementation_gap(root, *, dry_run=False, eligible_reason=None):
     if (os.getenv("GITHUB_REPOSITORY") != REPO
             or os.getenv("GITHUB_REF") != "refs/heads/main"
             or os.getenv("GITHUB_EVENT_NAME") not in ("schedule", "workflow_dispatch", "push")
-            or os.getenv("GASLUX_AUTONOMY_PAUSED", "").strip().lower() == "true"):
+            or (dry_run and not development_allowed())
+            or (not dry_run and os.getenv("GASLUX_AUTONOMY_PAUSED", "").strip().lower() == "true")):
         raise RuntimeError("Trusted unpaused main event required")
     base = subprocess.check_output(
         ["git", "-C", str(root), "rev-parse", "HEAD"], text=True, timeout=12).strip()

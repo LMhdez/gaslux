@@ -124,6 +124,7 @@ jobs:
           python3 -B -m unittest discover -s auto_tests/tests -p test_gaslux_dynamic_development.py -v
           python3 -B -m unittest discover -s auto_tests/tests -p test_gaslux_multifile_development.py -v
           python3 -B -m unittest discover -s auto_tests/tests -p test_gaslux_candidate_repair.py -v
+          python3 -B -m unittest discover -s auto_tests/tests -p test_gaslux_development_policy.py -v
 
       - name: Verify historical Python AST and reviewed witness differential
         if: github.event_name == 'pull_request' && (github.event.pull_request.number == 419 || github.event.pull_request.number == 426) && github.event.pull_request.head.repo.full_name == github.repository
@@ -142,14 +143,14 @@ jobs:
           retention-days: 14
 
       - name: Checkout actual dev for autonomous route probe
-        if: github.event_name == 'pull_request' && (github.event.pull_request.number == 419 || github.event.pull_request.number == 426) && github.event.pull_request.head.repo.full_name == github.repository
+        if: github.event_name == 'pull_request' && (github.event.pull_request.number == 419 || github.event.pull_request.number == 426 || github.head_ref == 'fix/separate-development-pause') && github.event.pull_request.head.repo.full_name == github.repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           ref: dev
           path: route-source
           persist-credentials: false
       - name: Probe current real task selection without inference or repository writes
-        if: github.event_name == 'pull_request' && (github.event.pull_request.number == 419 || github.event.pull_request.number == 426) && github.event.pull_request.head.repo.full_name == github.repository
+        if: github.event_name == 'pull_request' && (github.event.pull_request.number == 419 || github.event.pull_request.number == 426 || github.head_ref == 'fix/separate-development-pause') && github.event.pull_request.head.repo.full_name == github.repository
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -171,7 +172,7 @@ jobs:
           (root / 'gaslux-route-receipt.json').write_text(json.dumps(row, sort_keys=True) + '\n')
           PY
       - name: Retain actual task route receipt only
-        if: github.event_name == 'pull_request' && (github.event.pull_request.number == 419 || github.event.pull_request.number == 426) && github.event.pull_request.head.repo.full_name == github.repository
+        if: github.event_name == 'pull_request' && (github.event.pull_request.number == 419 || github.event.pull_request.number == 426 || github.head_ref == 'fix/separate-development-pause') && github.event.pull_request.head.repo.full_name == github.repository
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: gaslux-autonomous-route-probe
@@ -565,7 +566,7 @@ jobs:
   select:
     if: >-
       github.repository == 'LMhdez/gaslux' &&
-      vars.GASLUX_AUTONOMY_PAUSED != 'true' &&
+      (vars.GASLUX_AUTONOMY_PAUSED == 'false' || (vars.GASLUX_AUTONOMY_PAUSED == 'true' && vars.GASLUX_DEVELOPMENT_ENABLED == 'true' && vars.GASLUX_PRODUCTION_MERGE_ENABLED == 'false')) && (vars.GASLUX_DEVELOPMENT_ENABLED == '' || vars.GASLUX_DEVELOPMENT_ENABLED == 'true') &&
       github.ref == 'refs/heads/main' &&
       !(github.event_name == 'workflow_dispatch' && inputs.opencode_trial) &&
       (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' ||
@@ -628,6 +629,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GASLUX_AUTONOMY_PAUSED: ${{ vars.GASLUX_AUTONOMY_PAUSED }}
+          GASLUX_DEVELOPMENT_ENABLED: ${{ vars.GASLUX_DEVELOPMENT_ENABLED }}
+          GASLUX_PRODUCTION_MERGE_ENABLED: ${{ vars.GASLUX_PRODUCTION_MERGE_ENABLED }}
           GASLUX_SAFETY_REVIEWER_ID: ${{ vars.GASLUX_SAFETY_REVIEWER_ID }}
           GASLUX_BACKEND_OWNER_IDS: ${{ vars.GASLUX_BACKEND_OWNER_IDS }}
           GASLUX_SUPERVISED_OWNER_IDS: ${{ vars.GASLUX_SUPERVISED_OWNER_IDS }}
@@ -829,6 +832,8 @@ jobs:
         if: needs.select.outputs.worker == 'opencode'
         env:
           GASLUX_AUTONOMY_PAUSED: ${{ vars.GASLUX_AUTONOMY_PAUSED }}
+          GASLUX_DEVELOPMENT_ENABLED: ${{ vars.GASLUX_DEVELOPMENT_ENABLED }}
+          GASLUX_PRODUCTION_MERGE_ENABLED: ${{ vars.GASLUX_PRODUCTION_MERGE_ENABLED }}
         run: |
           set -euo pipefail
           python3 -B trusted/auto_tests/tools/gaslux_opencode_factory_worker.py \
@@ -958,7 +963,7 @@ jobs:
     if: >-
       github.repository == 'LMhdez/gaslux' &&
       github.ref == 'refs/heads/main' &&
-      vars.GASLUX_AUTONOMY_PAUSED != 'true' &&
+      (vars.GASLUX_AUTONOMY_PAUSED != 'true' || (vars.GASLUX_AUTONOMY_PAUSED == 'true' && vars.GASLUX_DEVELOPMENT_ENABLED == 'true' && vars.GASLUX_PRODUCTION_MERGE_ENABLED == 'false' && vars.GASLUX_DEV_DRAFT_ENABLED == 'true' && vars.GASLUX_PUBLISH_APP_CLIENT_ID != '')) &&
       needs.model.result == 'success' &&
       needs.safety.result == 'success'
     environment: gaslux-main-publisher
@@ -1004,7 +1009,13 @@ jobs:
         env:
           GH_TOKEN: ${{ steps.publish_identity.outputs.token || secrets.GITHUB_TOKEN }}
           GASLUX_REPAIR_READ_TOKEN: ${{ github.token }}
+          GASLUX_MINTED_APP_SLUG: ${{ steps.publish_identity.outputs.app-slug }}
+          GASLUX_MINTED_INSTALLATION_ID: ${{ steps.publish_identity.outputs.installation-id }}
+          GASLUX_PUBLISH_APP_CLIENT_ID: ${{ vars.GASLUX_PUBLISH_APP_CLIENT_ID }}
           GASLUX_AUTONOMY_PAUSED: ${{ vars.GASLUX_AUTONOMY_PAUSED }}
+          GASLUX_DEVELOPMENT_ENABLED: ${{ vars.GASLUX_DEVELOPMENT_ENABLED }}
+          GASLUX_PRODUCTION_MERGE_ENABLED: ${{ vars.GASLUX_PRODUCTION_MERGE_ENABLED }}
+          GASLUX_DEV_DRAFT_ENABLED: ${{ vars.GASLUX_DEV_DRAFT_ENABLED }}
           ROLE: ${{ needs.select.outputs.role }}
           BASE: ${{ needs.select.outputs.base }}
           SCOPE: ${{ needs.select.outputs.scope }}
@@ -1026,7 +1037,7 @@ jobs:
     if: >-
       github.repository == 'LMhdez/gaslux' &&
       github.ref == 'refs/heads/main' &&
-      vars.GASLUX_AUTONOMY_PAUSED != 'true' &&
+      (vars.GASLUX_AUTONOMY_PAUSED == 'false' || (vars.GASLUX_AUTONOMY_PAUSED == 'true' && vars.GASLUX_DEVELOPMENT_ENABLED == 'true' && vars.GASLUX_PRODUCTION_MERGE_ENABLED == 'false')) && (vars.GASLUX_DEVELOPMENT_ENABLED == '' || vars.GASLUX_DEVELOPMENT_ENABLED == 'true') &&
       needs.select.outputs.blocked == 'true' &&
       needs.select.outputs.dynamic_key != ''
     runs-on: ubuntu-24.04
@@ -1038,6 +1049,8 @@ jobs:
       DYNAMIC_KEY: ${{ needs.select.outputs.dynamic_key }}
       GASLUX_DYNAMIC_REPAIR: ${{ needs.select.outputs.dynamic_repair }}
       GASLUX_AUTONOMY_PAUSED: ${{ vars.GASLUX_AUTONOMY_PAUSED }}
+      GASLUX_DEVELOPMENT_ENABLED: ${{ vars.GASLUX_DEVELOPMENT_ENABLED }}
+      GASLUX_PRODUCTION_MERGE_ENABLED: ${{ vars.GASLUX_PRODUCTION_MERGE_ENABLED }}
       OLLAMA_HOST: 127.0.0.1:11434
       OLLAMA_NUM_PARALLEL: '1'
     steps:
@@ -1152,7 +1165,7 @@ jobs:
 
   dynamic_replay:
     needs: [select, dynamic_development]
-    if: needs.dynamic_development.outputs.accepted == 'true' && github.ref == 'refs/heads/main' && vars.GASLUX_AUTONOMY_PAUSED != 'true'
+    if: needs.dynamic_development.outputs.accepted == 'true' && github.ref == 'refs/heads/main' && (vars.GASLUX_AUTONOMY_PAUSED == 'false' || (vars.GASLUX_AUTONOMY_PAUSED == 'true' && vars.GASLUX_DEVELOPMENT_ENABLED == 'true' && vars.GASLUX_PRODUCTION_MERGE_ENABLED == 'false')) && (vars.GASLUX_DEVELOPMENT_ENABLED == '' || vars.GASLUX_DEVELOPMENT_ENABLED == 'true')
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     permissions:
@@ -1162,6 +1175,8 @@ jobs:
       DYNAMIC_KEY: ${{ needs.select.outputs.dynamic_key }}
       GASLUX_DYNAMIC_REPAIR: ${{ needs.select.outputs.dynamic_repair }}
       GASLUX_AUTONOMY_PAUSED: ${{ vars.GASLUX_AUTONOMY_PAUSED }}
+      GASLUX_DEVELOPMENT_ENABLED: ${{ vars.GASLUX_DEVELOPMENT_ENABLED }}
+      GASLUX_PRODUCTION_MERGE_ENABLED: ${{ vars.GASLUX_PRODUCTION_MERGE_ENABLED }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -1224,7 +1239,7 @@ jobs:
 
   dynamic_publish:
     needs: [select, dynamic_replay]
-    if: needs.dynamic_replay.result == 'success' && github.ref == 'refs/heads/main' && vars.GASLUX_AUTONOMY_PAUSED != 'true'
+    if: needs.dynamic_replay.result == 'success' && github.ref == 'refs/heads/main' && (vars.GASLUX_AUTONOMY_PAUSED != 'true' || (vars.GASLUX_AUTONOMY_PAUSED == 'true' && vars.GASLUX_DEVELOPMENT_ENABLED == 'true' && vars.GASLUX_PRODUCTION_MERGE_ENABLED == 'false' && vars.GASLUX_DEV_DRAFT_ENABLED == 'true' && vars.GASLUX_PUBLISH_APP_CLIENT_ID != ''))
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     environment: gaslux-main-publisher
@@ -1266,7 +1281,13 @@ jobs:
         env:
           GH_TOKEN: ${{ steps.publish_identity.outputs.token }}
           GASLUX_REPAIR_READ_TOKEN: ${{ github.token }}
+          GASLUX_MINTED_APP_SLUG: ${{ steps.publish_identity.outputs.app-slug }}
+          GASLUX_MINTED_INSTALLATION_ID: ${{ steps.publish_identity.outputs.installation-id }}
+          GASLUX_PUBLISH_APP_CLIENT_ID: ${{ vars.GASLUX_PUBLISH_APP_CLIENT_ID }}
           GASLUX_AUTONOMY_PAUSED: ${{ vars.GASLUX_AUTONOMY_PAUSED }}
+          GASLUX_DEVELOPMENT_ENABLED: ${{ vars.GASLUX_DEVELOPMENT_ENABLED }}
+          GASLUX_PRODUCTION_MERGE_ENABLED: ${{ vars.GASLUX_PRODUCTION_MERGE_ENABLED }}
+          GASLUX_DEV_DRAFT_ENABLED: ${{ vars.GASLUX_DEV_DRAFT_ENABLED }}
           BASE: ${{ needs.select.outputs.base }}
           DYNAMIC_KEY: ${{ needs.select.outputs.dynamic_key }}
           GASLUX_DYNAMIC_REPAIR: ${{ needs.select.outputs.dynamic_repair }}

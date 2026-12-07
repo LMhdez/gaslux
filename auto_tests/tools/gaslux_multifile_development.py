@@ -264,12 +264,16 @@ def run(repo, base, key, deps, evidence, *, replay=False):
 
 def publish(repo, base, key, evidence, replay):
     """Static-only exact bundle publication after independent tokenless replay."""
+    from gaslux_development_policy import draft_lane_enabled
     if (os.getenv("GITHUB_REPOSITORY") != factory.REPO
             or os.getenv("GITHUB_REF") != "refs/heads/main"
             or os.getenv("GITHUB_EVENT_NAME") not in ("schedule", "workflow_dispatch", "push")
-            or os.getenv("GASLUX_AUTONOMY_PAUSED", "").strip().lower() == "true"
+            or (os.getenv("GASLUX_AUTONOMY_PAUSED", "").strip().lower() == "true" and not draft_lane_enabled())
             or factory.git(repo, "rev-parse", "HEAD") != base):
         raise ValueError("Untrusted multifile publisher")
+    if draft_lane_enabled():
+        from gaslux_dev_lane import require_publisher
+        require_publisher(base)
     task = select(repo, key)
     proposal = json.loads(broker.read_bounded(evidence / "bundle.json", MAX_PROPOSAL))
     files = reconstruct(repo.resolve(), task, proposal)
@@ -314,6 +318,8 @@ def publish(repo, base, key, evidence, replay):
     head = factory.git(repo, "rev-parse", "HEAD")
     if factory.git(repo, "rev-parse", "HEAD^") != base:
         raise ValueError("Wrong commit parent")
+    if draft_lane_enabled():
+        require_publisher(base)
     result = subprocess.run(["git", "-C", str(repo), "push", "--porcelain",
                              f"--force-with-lease={ref}:", "origin", f"HEAD:{ref}"],
                             check=True, capture_output=True, text=True, timeout=60)

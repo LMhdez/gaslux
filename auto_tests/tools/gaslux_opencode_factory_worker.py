@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import tempfile
 import gaslux_agent_feature_factory as factory
+from gaslux_development_policy import development_allowed
 import gaslux_opencode_product_shadow as shadow
 import gaslux_opencode_trial as trial
 import gaslux_opencode_workspace as broker
@@ -76,7 +77,8 @@ def main():
     a = p.parse_args()
     if (os.getenv("GITHUB_REPOSITORY") != factory.REPO
             or os.getenv("GITHUB_REF") != "refs/heads/main"
-            or os.getenv("GASLUX_AUTONOMY_PAUSED", "").strip().lower() == "true"
+            or not development_allowed()
+            or os.getenv("GH_TOKEN") or os.getenv("GITHUB_TOKEN")
             or a.scope != "lifecycle" or not factory.SHA.fullmatch(a.base)
             or factory.git(a.repo, "rev-parse", "HEAD") != a.base):
         raise ValueError("Trusted exact main lifecycle task required")

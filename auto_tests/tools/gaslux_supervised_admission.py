@@ -18,6 +18,7 @@ import gaslux_distro_admission as admission
 import gaslux_dynamic_development as dynamic
 import gaslux_multifile_development as multi
 import gaslux_candidate_repair as repair
+from gaslux_development_policy import dev_merge_enabled
 
 DYNAMIC_SCOPE = "dynamic-test-demanded-api-v1"
 MULTIFILE_SCOPE = "dynamic-multifile-api-v1"
@@ -1028,34 +1029,55 @@ def independent_status_receipts_verified(number, role, head, base):
         return False
 
 
-def integrate_one(*, product=False):
+def integrate_one(*, product=False, reserve_only=False, reservation=None):
     """Trusted-main-only bounded integration, never executes candidate code."""
+    lane = dev_merge_enabled()
+    if lane:
+        from gaslux_dev_lane import merge_policy as active_policy, test_role_policy, send_merge_once, verify_merge_actor
+        if product:
+            return {"status": "separate_product_authority_required", "release_eligible": False}
+    else:
+        active_policy = production_merge_policy
+    if reserve_only or reservation is not None:
+        if not lane or product:
+            raise ValueError("Reservation is exclusive to canonical dev tests")
+    if lane and not reserve_only and reservation is None:
+        raise ValueError("Durable dev merge reservation required")
     if (os.getenv("GITHUB_REPOSITORY") != admission.REPO
             or os.getenv("GITHUB_REF") != "refs/heads/main"
             or os.getenv("GITHUB_EVENT_NAME") not in ("schedule", "workflow_dispatch", "push")
-            or os.getenv("GASLUX_AUTONOMY_PAUSED", "").lower() == "true"):
+            or (os.getenv("GASLUX_AUTONOMY_PAUSED", "").lower() == "true" and not lane)):
         raise ValueError("Untrusted integration context")
     reviewer, owners = configured_reviewers()
     expected_scopes = PRODUCT_SCOPES if product else (factory.SUPERVISED_TEST_SCOPE,)
     eligible = eligible_product if product else eligible_test
     for number, (role, scope, head) in sorted(discover().items()):
+        if reservation is not None and (number,head) != (reservation["pr"],reservation["head"]):
+            continue
         if scope not in expected_scopes:
             continue
         row = inspect(number, role, scope, head, reviewer, owners.get(role), allow_ready=True)
         if not eligible(row):
             continue
         base = row["base"]
-        if not production_merge_policy(base):
-            return {"status": "production_merge_policy_required", "pr": number, "head": head}
+        if reservation is not None and base != reservation["base"]:
+            return {"status":"reservation_base_drift"}
+        if not active_policy(base):
+            return {"status": "dev_lane_policy_required" if lane else "production_merge_policy_required", "pr": number, "head": head}
         if not strict_dev_protected(base):
             return {"status": "strict_base_protection_required", "pr": number, "head": head}
-        if not role_review_protected(base, reviewer, owners.get(role), head=head):
-            return {"status": "server_role_review_protection_required", "pr": number, "head": head}
+        roles_ok = (test_role_policy(number, role, scope, head, base) if lane else
+                    role_review_protected(base, reviewer, owners.get(role), head=head))
+        if not roles_ok:
+            return {"status": "dev_app_role_proof_required" if lane else "server_role_review_protection_required",
+                    "pr": number, "head": head}
         if not independent_status_receipts_verified(number, role, head, base):
             return {"status": "independent_status_receipts_required", "pr": number, "head": head}
         pr = admission.api("GET", f"/pulls/{number}")
-        if pr["head"]["sha"] != head or pr["base"]["sha"] != base:
+        if pr["head"]["sha"] != head or pr["base"]["sha"] != base or (lane and pr["base"]["ref"] != "dev"):
             raise ValueError("Candidate drift before ready")
+        if reserve_only:
+            return {"status":"reserved","pr":number,"head":head,"base":base}
         if pr.get("draft") is True:
             # No candidate code, no shell interpolation, fixed repository.
             subprocess.run(["gh", "pr", "ready", str(number), "--repo", admission.REPO],
@@ -1065,22 +1087,37 @@ def integrate_one(*, product=False):
             return {"status": "drift_before_merge", "pr": number, "head": head}
         pr = admission.api("GET", f"/pulls/{number}")
         if (pr.get("draft") is not False or pr.get("mergeable_state") != "clean"
+                or (lane and pr["base"]["ref"] != "dev")
                 or pr["head"]["sha"] != head or pr["base"]["sha"] != base
                 or admission.api("GET", "/git/ref/heads/dev")["object"]["sha"] != base):
             return {"status": "waiting_for_github", "pr": number, "head": head}
         if not strict_dev_protected(base):
             return {"status": "strict_base_protection_required", "pr": number, "head": head}
-        if not role_review_protected(base, reviewer, owners.get(role), head=head):
-            return {"status": "server_role_review_protection_required", "pr": number, "head": head}
+        roles_ok = (test_role_policy(number, role, scope, head, base) if lane else
+                    role_review_protected(base, reviewer, owners.get(role), head=head))
+        if not roles_ok:
+            return {"status": "dev_app_role_proof_required" if lane else "server_role_review_protection_required",
+                    "pr": number, "head": head}
         if not independent_status_receipts_verified(number, role, head, base):
             return {"status": "independent_status_receipts_required", "pr": number, "head": head}
-        if not production_merge_policy(base):
-            return {"status": "production_merge_policy_required", "pr": number, "head": head}
+        if not active_policy(base):
+            return {"status": "dev_lane_policy_required" if lane else "production_merge_policy_required", "pr": number, "head": head}
+        if lane:
+            # Reconcile the persistent journal before the final live role
+            # proof; a history scan must not age that final proof.
+            from gaslux_dev_attempt import require_current_reservation
+            require_current_reservation(reservation)
+            # Native strict checks and two source-pinned states enforce at PUT.
+            if not test_role_policy(number,role,scope,head,base):
+                return {"status":"dev_app_role_proof_required","pr":number,"head":head}
+            import gaslux_app_status_gate as statuses
+            statuses.frozen(number,head,base)
         # Do not retry with an updated base or bypass protection. A concurrent
         # dev advance makes the exact single-parent head out of date; GitHub's
         # strict rule must reject this request at merge time.
-        result = admission.api("PUT", f"/pulls/{number}/merge",
-                               {"sha": head, "merge_method": "squash"})
+        result = (send_merge_once(number, head, base) if lane else
+                  admission.api("PUT", f"/pulls/{number}/merge",
+                                {"sha": head, "merge_method": "squash"}))
         if result.get("merged") is not True or not admission.valid_sha(result.get("sha")):
             raise RuntimeError("GitHub did not confirm merge")
         if admission.single_parent(result["sha"]) != base:
@@ -1095,6 +1132,8 @@ def integrate_one(*, product=False):
                 or closed.get("head", {}).get("sha") != head
                 or closed.get("base", {}).get("ref") != "dev"):
             raise RuntimeError("Post-merge PR closure not verified; investigate")
+        if lane:
+            verify_merge_actor(closed)
         live = admission.api("GET", "/git/ref/heads/dev")["object"]["sha"]
         if not admission.valid_sha(live):
             raise RuntimeError("Post-merge dev ref invalid")
@@ -1108,7 +1147,10 @@ def integrate_one(*, product=False):
                 "reviewed_base": base, "merge_sha": result["sha"], "live_dev": live,
                 "strict_base_protection_verified": True, "reviewed_tree_verified": True,
                 "pr_closure_verified": True, "dev_ancestry_verified": True,
-                "scope": scope, "role": role, "release_eligible": False}
+                "scope": scope, "role": role, "release_eligible": False,
+                **({"merge_actor_verified": True,
+                    "merged_by": closed["merged_by"]["login"],
+                    "merge_response_reconciled": result.get("response_reconciled",False)} if lane else {})}
     return {"status": "idle"}
 
 
@@ -1212,7 +1254,7 @@ def independent_safety_review():
     if (os.getenv("GITHUB_REPOSITORY") != admission.REPO
             or os.getenv("GITHUB_REF") != "refs/heads/main"
             or os.getenv("GITHUB_EVENT_NAME") not in ("schedule", "workflow_dispatch", "push")
-            or os.getenv("GASLUX_AUTONOMY_PAUSED", "").strip().lower() == "true"):
+            or (os.getenv("GASLUX_AUTONOMY_PAUSED", "").strip().lower() == "true" and not dev_merge_enabled())):
         raise ValueError("Untrusted Safety execution context")
     reviewer, owners = configured_reviewers()
     if reviewer is None or reviewer in admission.BOTS.values() or reviewer in owners.values():
@@ -1223,8 +1265,16 @@ def independent_safety_review():
     # No PAT, github.token or publisher fallback.
     if review_app_actor("safety") != reviewer:
         raise ValueError("Safety credential identity mismatch")
+    if dev_merge_enabled():
+        import gaslux_app_status_gate as statuses
+        from gaslux_dev_lane import ROLE_APPS
+        if configured_status_sources() != ROLE_APPS:
+            raise ValueError("Exact dev role App sources required")
+        statuses.identities()
+    allowed_scopes = ((factory.SUPERVISED_TEST_SCOPE,) if dev_merge_enabled()
+                      else factory.SUPERVISED_SCOPES)
     for number, (role, scope, head) in sorted(discover().items()):
-        if scope not in factory.SUPERVISED_SCOPES:
+        if scope not in allowed_scopes:
             continue
         row = inspect(number, role, scope, head, reviewer, owners.get(role), allow_ready=True)
         if (row.get("next_action") != "INDEPENDENT_SAFETY_REVIEW"
@@ -1265,6 +1315,8 @@ def independent_safety_review():
             raise RuntimeError("GitHub did not confirm independent review")
         return {"status": "reviewed", "pr": number, "head": head, "base": base,
                 "reviewer": reviewer, "review_id": result.get("id")}
+    if dev_merge_enabled():
+        return {"status": "idle"}
     return independent_dynamic_assessment(reviewer, owners)
 
 
@@ -1273,7 +1325,7 @@ def independent_owner_review():
     if (os.getenv("GITHUB_REPOSITORY") != admission.REPO
             or os.getenv("GITHUB_REF") != "refs/heads/main"
             or os.getenv("GITHUB_EVENT_NAME") not in ("schedule", "workflow_dispatch", "push")
-            or os.getenv("GASLUX_AUTONOMY_PAUSED", "").strip().lower() == "true"):
+            or (os.getenv("GASLUX_AUTONOMY_PAUSED", "").strip().lower() == "true" and not dev_merge_enabled())):
         raise ValueError("Untrusted backend review context")
     safety, owners = configured_reviewers()
     if safety is None or not os.getenv("GH_TOKEN"):
@@ -1282,8 +1334,16 @@ def independent_owner_review():
     if (type(owner) is not int or owner <= 0 or owner == safety
             or owner in admission.BOTS.values() or owner not in owners.values()):
         raise ValueError("Independent backend owner credential mismatch")
+    if dev_merge_enabled():
+        import gaslux_app_status_gate as statuses
+        from gaslux_dev_lane import ROLE_APPS
+        if configured_status_sources() != ROLE_APPS:
+            raise ValueError("Exact dev role App sources required")
+        statuses.identities()
+    allowed_scopes = ((factory.SUPERVISED_TEST_SCOPE,) if dev_merge_enabled()
+                      else factory.SUPERVISED_SCOPES)
     for number, (role, scope, head) in sorted(discover().items()):
-        if owners.get(role) != owner or scope not in factory.SUPERVISED_SCOPES:
+        if owners.get(role) != owner or scope not in allowed_scopes:
             continue
         row = inspect(number, role, scope, head, safety, owner, allow_ready=True)
         if (row.get("backend_owner_verified") or row.get("technical_objection") is not False
