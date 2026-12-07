@@ -3,6 +3,7 @@
 import argparse
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import sys
@@ -18,6 +19,13 @@ REPOSITORY = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9][A-Za-z0-9_.-
 REF = re.compile(r"[A-Za-z0-9][A-Za-z0-9_./-]{0,150}\Z")
 PATH = re.compile(r"[A-Za-z0-9_. /-]{1,512}\Z")
 ROOT_LICENSE = re.compile(r"(?:LICEN[CS]E|COPYING)(?:[._-][A-Za-z0-9._-]+)?\Z", re.IGNORECASE)
+FALLBACK_LICENSES = {
+    "LICENSE-MIT": "MIT",
+    "LICENSE-APACHE": "Apache-2.0",
+    "COPYING": "GPL-3.0",
+    "COPYING.GPLv3": "GPL-3.0",
+    "debian/copyright": "Debian-copyright",
+}
 MAX_COMMITS = 25
 MAX_RESPONSE = 2_000_000
 
@@ -25,17 +33,34 @@ MAX_RESPONSE = 2_000_000
 def public_get(repository, route):
     if not REPOSITORY.fullmatch(repository) or (route and not route.startswith("/")):
         raise ValueError("Invalid source route")
-    request = Request("https://api.github.com/repos/" + repository + route, headers={
+    headers = {
         "Accept": "application/vnd.github+json",
         "User-Agent": "gaslux-public-reuse-discovery",
         "X-GitHub-Api-Version": "2022-11-28",
-    })
+    }
+    token = os.getenv("GH_TOKEN") or os.getenv("GITHUB_TOKEN") or ""
+    if token.strip():
+        headers["Authorization"] = f"Bearer {token.strip()}"
+    request = Request("https://api.github.com/repos/" + repository + route, headers=headers)
     opener = build_opener(ProxyHandler({}), NoRedirect())
     with opener.open(request, timeout=15) as response:
         raw = response.read(MAX_RESPONSE + 1)
     if len(raw) > MAX_RESPONSE:
         raise ValueError("Oversized source response")
     return json.loads(raw)
+
+
+def _verify_fallback_license(repository, head, source_tree, get):
+    for item in source_tree["tree"]:
+        if item.get("type") == "blob" and item.get("mode") == "100644" and item.get("path") in FALLBACK_LICENSES:
+            return {"spdx": FALLBACK_LICENSES[item["path"]], "path": item["path"], "blob": item["sha"]}
+    if any(item.get("type") == "tree" and item.get("path") == "debian" for item in source_tree["tree"]):
+        deb_tree = get(repository, f"/git/trees/{head}:debian")
+        if not deb_tree.get("truncated"):
+            for item in deb_tree.get("tree", []):
+                if item.get("type") == "blob" and item.get("mode") == "100644" and item.get("path") == "copyright":
+                    return {"spdx": "Debian-copyright", "path": "debian/copyright", "blob": item["sha"]}
+    return None
 
 
 def scan_source(source, get=public_get):
@@ -67,22 +92,29 @@ def scan_source(source, get=public_get):
             or len(comparison["files"]) >= 300):
         return {**identify, "state": "comparison_incomplete"}
 
+    license_file = None
     try:
         license_file = get(repository, f"/license?ref={head}")
     except HTTPError as exc:
         if exc.code != 404:
             raise
-        return {**identify, "state": "license_unverified"}
-    license_path, license_blob = license_file["path"], license_file["sha"]
-    license_id = (license_file.get("license") or {}).get("spdx_id")
-    if not license_id or license_id == "NOASSERTION" or not ROOT_LICENSE.fullmatch(license_path):
-        return {**identify, "state": "license_unverified"}
-    blob_bytes(license_blob, license_file)
     source_tree = get(repository, f"/git/trees/{head}")
-    if source_tree["truncated"] or not any(
-        (item["path"], item["sha"], item["type"], item["mode"])
-        == (license_path, license_blob, "blob", "100644") for item in source_tree["tree"]
-    ):
+    if source_tree["truncated"]:
+        return {**identify, "state": "license_unverified"}
+    verified_license = None
+    if license_file is not None:
+        license_path, license_blob = license_file["path"], license_file["sha"]
+        license_id = (license_file.get("license") or {}).get("spdx_id")
+        if license_id and license_id != "NOASSERTION":
+            if (not ROOT_LICENSE.fullmatch(license_path)
+                    or not any((item["path"], item["sha"], item["type"], item["mode"])
+                               == (license_path, license_blob, "blob", "100644") for item in source_tree["tree"])):
+                return {**identify, "state": "license_unverified"}
+            blob_bytes(license_blob, license_file)
+            verified_license = {"spdx": license_id, "path": license_path, "blob": license_blob}
+    if verified_license is None:
+        verified_license = _verify_fallback_license(repository, head, source_tree, get)
+    if verified_license is None:
         return {**identify, "state": "license_unverified"}
 
     files = []
@@ -100,7 +132,7 @@ def scan_source(source, get=public_get):
     files.sort(key=lambda row: row["path"])
     digest = hashlib.sha256(json.dumps(files, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
     return {**identify, "state": "delta_discovered", "commits": commits, "files": files,
-            "delta_identity": digest, "license": {"spdx": license_id, "path": license_path, "blob": license_blob}}
+            "delta_identity": digest, "license": verified_license}
 
 
 def safe_path(path):
