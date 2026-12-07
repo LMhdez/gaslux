@@ -499,7 +499,7 @@ def discovery_test_covered(live):
 
 
 def prepare_replay(changes, preimages, live):
-    """Keep the existing gate or add an exact standalone fixture to the same candidate."""
+    """Keep the existing gate or validate a standalone fixture without workflow writes."""
     status, pending, _ = resolve_changes(changes, preimages, live)
     if status == "diverged":
         return status, pending
@@ -520,11 +520,6 @@ def prepare_replay(changes, preimages, live):
     updates = _fetch_blob_map(pending, api_fn=api) if status == "ready" else pending.copy()
     if not all(offline_python(path, updates.get(path, raw), tool) for path, raw in source_bytes.items()):
         return "non_writer_scope_unverified", {}
-    if fixture not in required[1]:
-        registered = ci_repair._register_missing_tests(required[0], [fixture])
-        if registered is None:
-            return "required_fixture_missing", {}
-        updates[DEV_CI] = registered
     return ("resolved", updates) if updates else ("present", {})
 
 
@@ -611,7 +606,9 @@ def repair_annotations(failures):
 
 
 def bind_generated_updates(updates, live):
-    """Require a real tested scope and allow only an exact fixture-list addition."""
+    """Validate non-workflow product/test/notice updates without touching workflows."""
+    if DEV_CI in updates:
+        return None
     notices = {path: raw for path, raw in updates.items() if NOTICE_PATH_RE.fullmatch(path)}
     for path, raw in notices.items():
         if raw is None or b"\x00" in raw or len(raw) > 65536:
@@ -622,30 +619,22 @@ def bind_generated_updates(updates, live):
             return None
         if not text.startswith("Source: https://github.com/"):
             return None
-    product = {path: raw for path, raw in updates.items() if path != DEV_CI and path not in notices}
+    product = {path: raw for path, raw in updates.items() if path not in notices}
     if not product or any(raw is None for raw in product.values()):
+        return None
+    if any(path.startswith(".github/workflows/") for path in product):
         return None
     required = required_ci_bytes(live)
     if required is None:
         return None
     if all(ci_repair.SAFE_SHELL_CHECK_RE.fullmatch(path) for path in product):
-        existing_sh = ci_repair._extract_workflow_shell_checks(required[0])
-        if existing_sh is None:
-            return None
         for path, raw in product.items():
             try:
                 resolver._validate_merged_bytes(path, raw)
             except resolver.ConflictResolutionError:
                 return None
-        registered = ci_repair._register_missing_shell_checks(required[0], sorted(product))
-        if any(path not in existing_sh for path in product) and registered is None:
-            return None
-        if DEV_CI in updates and updates[DEV_CI] != registered:
-            return None
         bound = dict(product)
         bound.update(notices)
-        if registered is not None:
-            bound[DEV_CI] = registered
         return bound
     if set(product) <= CAPABILITY_SCOPE:
         fixture = CAPABILITY_TESTS
@@ -663,22 +652,18 @@ def bind_generated_updates(updates, live):
         tool = next(path for path in product if path != fixture)
         if not all(offline_python(path, raw, tool) for path, raw in product.items()):
             return None
-    registered = ci_repair._register_missing_tests(required[0], [fixture])
-    if fixture not in required[1] and registered is None:
-        return None
-    if DEV_CI in updates and updates[DEV_CI] != registered:
-        return None
     bound = dict(product)
     bound.update(notices)
-    if registered is not None:
-        bound[DEV_CI] = registered
     return bound
 
 
 def update_plans(prs, base, live, *, scan_deltas):
     for source, plan in _bot_repair_candidates(prs, base, live):
         number, sha = source["number"], source["head"]["sha"]
-        updates = bind_generated_updates(plan["updates"], live)
+        non_workflow = {k: v for k, v in plan["updates"].items() if k != DEV_CI}
+        if not non_workflow:
+            continue
+        updates = bind_generated_updates(non_workflow, live)
         if updates is None:
             report(status="repair_fixture_scope_unverified", pr=number, head=sha)
             continue

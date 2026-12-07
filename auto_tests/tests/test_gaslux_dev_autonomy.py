@@ -341,8 +341,7 @@ class DevAutonomyTests(unittest.TestCase):
         ):
             status, updates = autonomy.prepare_replay(changes, {path: None for path in changes}, {})
         self.assertEqual(status, "resolved")
-        inserted = f"\n            {test}".encode()
-        self.assertEqual(updates[autonomy.DEV_CI].replace(inserted, b"", 1), current_ci)
+        self.assertNotIn(autonomy.DEV_CI, updates)
         self.assertEqual({path: updates[path] for path in source}, source)
 
     def test_generated_plan_cannot_replace_the_mandatory_ci_command(self):
@@ -431,7 +430,9 @@ class DevAutonomyTests(unittest.TestCase):
         with patch.object(autonomy, "required_ci_bytes", return_value=(ci_live, ["auto_tests/tests/test_a.py"])):
             bound = autonomy.bind_generated_updates(updates, {autonomy.DEV_CI: ("100644", "blob", "1" * 40)})
         self.assertIsNotNone(bound)
-        self.assertIn(b"bash -n assets/live/configure-target-arch.sh", bound[autonomy.DEV_CI])
+        self.assertNotIn(autonomy.DEV_CI, bound)
+        self.assertIn("assets/live/configure-target-arch.sh", bound)
+        self.assertIn("docs/upstream-licenses/nixopsec-libertix-970449339c2f.txt", bound)
 
     def test_close_superseded_closes_dev_ci_bound_replay_and_stale_import(self):
         old_base = "9" * 40
