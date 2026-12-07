@@ -299,7 +299,7 @@ def _adapt_hop_catalog(src_bytes: bytes, repo: str, sha: str) -> dict[str, bytes
     ).encode("utf-8")
     ps_test = (
         "BeforeAll {\n"
-        "    Import-Module (Join-Path $PSScriptRoot '..' 'Scripts' 'modules' 'Gaslux.HopCatalogAdapter.psm1') -Force\n"
+        "    Import-Module (Join-Path $PSScriptRoot '..\\Scripts\\modules\\Gaslux.HopCatalogAdapter.psm1') -Force\n"
         "}\n\n"
         "Describe 'Gaslux.HopCatalogAdapter' {\n"
         "    It 'accepts a valid pinned catalog entry' {\n"
