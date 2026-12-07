@@ -11,14 +11,46 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 ARCH_FAMILY = ROOT / "assets/live/libertix-arch-family.sh"
+ARCH_TARGET = ROOT / "assets/live/configure-target-arch.sh"
 GRUB_MAINT = ROOT / "assets/live/libertix-grub-maintenance.sh"
 
 
-@pytest.mark.parametrize("script", [ARCH_FAMILY, GRUB_MAINT])
+@pytest.mark.parametrize("script", [ARCH_FAMILY, ARCH_TARGET, GRUB_MAINT])
 def test_imported_arch_scripts_pass_bash_syntax_check(script: Path) -> None:
     assert script.is_file()
     res = subprocess.run(["bash", "-n", str(script)], capture_output=True, text=True)
     assert res.returncode == 0, res.stderr
+
+
+def test_configure_target_arch_rejects_invalid_grub_resolution_and_missing_disk() -> None:
+    res_bad_res = subprocess.run(
+        [
+            "bash",
+            "-c",
+            'set -e; source "$1"; GRUB_RESOLUTION="invalid"; configure_arch_grub',
+            "--",
+            str(ARCH_TARGET),
+        ],
+        capture_output=True,
+        text=True,
+    )
+    assert res_bad_res.returncode != 0
+    assert "Invalid GRUB resolution" in res_bad_res.stderr
+
+    res_bad_disk = subprocess.run(
+        [
+            "bash",
+            "-c",
+            'set -e; source "$1"; LIBERTIX_FIRMWARE_MODE=bios '
+            "WINDOWS_PART=/dev/nonexistent_gaslux; record_bios_grub_device",
+            "--",
+            str(ARCH_TARGET),
+        ],
+        capture_output=True,
+        text=True,
+    )
+    assert res_bad_disk.returncode != 0
+    assert "Cannot resolve the Windows disk" in res_bad_disk.stderr
 
 
 def test_grub_maintenance_syncs_generators_and_runs_menu_in_isolated_temp(tmp_path: Path) -> None:
