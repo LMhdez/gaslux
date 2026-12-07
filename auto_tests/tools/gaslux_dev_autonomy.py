@@ -885,10 +885,13 @@ def search_upstream_for_gap(gap, sources, *, get):
         repo, sha = src["repository"], src["sha"]
         try:
             lic = upstream_importer.verify_repo_license(repo, sha, get=get)
-            if lic is None:
-                continue
             tree_resp = get(repo, f"/git/trees/{sha}?recursive=1")
             if tree_resp.get("truncated"):
+                continue
+            if lic is None and not any(
+                item.get("path", "").startswith("LICENSES/GPL-3.0-")
+                for item in tree_resp.get("tree", [])
+            ):
                 continue
         except (HTTPError, OSError, ValueError):
             continue
@@ -898,7 +901,10 @@ def search_upstream_for_gap(gap, sources, *, get):
             # complete small sources over arbitrary truncated build scripts.
             runtime = path.startswith(("src/modules/", "engine/", "assets/live/", "installer/"))
             size = row.get("size", 6001)
-            return (keyword not in path, not runtime, size > 6000, path)
+            preferred = (gap.get("id") == "q4os-calamares-integration"
+                         and repo.casefold() == "calamares/calamares"
+                         and path == "src/modules/bootloader/main.py")
+            return (not preferred, keyword not in path, not runtime, size > 6000, path)
 
         for item in sorted(tree_resp.get("tree", []), key=source_rank):
             if item.get("type") != "blob" or item.get("mode") != "100644":
@@ -921,7 +927,16 @@ def search_upstream_for_gap(gap, sources, *, get):
             except (HTTPError, OSError, ValueError):
                 continue
             if raw:
-                return {"repository": repo, "commit": sha, "license": lic, "path": src_path, "bytes": raw[:6000]}
+                selected_license = lic
+                if selected_license is None:
+                    try:
+                        selected_license = upstream_importer.verify_reuse_file_license(
+                            repo, sha, src_path, raw, tree_resp, get=get)
+                    except (HTTPError, OSError, ValueError):
+                        continue
+                if selected_license is not None:
+                    return {"repository": repo, "commit": sha, "license": selected_license,
+                            "path": src_path, "bytes": raw[:6000]}
     return None
 
 

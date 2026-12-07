@@ -716,6 +716,47 @@ class DevAutonomyTests(unittest.TestCase):
         self.assertEqual(selected["path"], "src/modules/mount/main.py")
         blob.assert_called_once()
 
+    def test_reuse_file_license_requires_exact_source_and_matching_license(self):
+        import base64
+
+        importer = autonomy.upstream_importer
+        repo = "calamares/calamares"
+        source_path = "src/modules/bootloader/main.py"
+        raw = b"# SPDX-FileCopyrightText: fixture\n# SPDX-License-Identifier: GPL-3.0-or-later\ndef check(): return True\n"
+        license_raw = b"GNU GENERAL PUBLIC LICENSE\nVersion 3, 29 June 2007\n"
+        source_sha, lic_sha = map(importer.git_blob_sha, (raw, license_raw))
+        rows = [
+            {"path": source_path, "sha": source_sha, "type": "blob", "mode": "100644"},
+            {"path": "LICENSES/GPL-3.0-or-later.txt", "sha": lic_sha, "type": "blob", "mode": "100644"},
+        ]
+        tree = {"tree": rows, "truncated": False}
+        blobs = {source_sha: raw, lic_sha: license_raw}
+
+        def get(repository, route):
+            self.assertEqual(repository, repo)
+            if route == "":
+                return {"full_name": repo, "private": False}
+            if route == f"/git/trees/{self.base}?recursive=1":
+                return tree
+            sha = route.removeprefix("/git/blobs/")
+            return {"sha": sha, "encoding": "base64", "size": len(blobs[sha]),
+                    "content": base64.b64encode(blobs[sha]).decode()}
+
+        lic = importer.verify_reuse_file_license(repo, self.base, source_path, raw, tree, get=get)
+        self.assertEqual(lic["source_blob"], source_sha)
+        self.assertEqual(lic["spdx"], "GPL-3.0-or-later")
+        self.assertIsNone(importer.verify_reuse_file_license(repo, self.base, source_path,
+                                                           raw + b"# changed", tree, get=get))
+        self.assertIsNone(importer.verify_reuse_file_license(repo, self.base, source_path, raw,
+                                                           {"tree": rows[:1]}, get=get))
+        notice_path, notice = importer.license_notice(repo, self.base, lic, {}, get=get,
+                                                      require_file_spdx=False)
+        self.assertTrue(autonomy.NOTICE_PATH_RE.fullmatch(notice_path))
+        self.assertIn(source_sha.encode(), notice)
+        self.assertIn(b"SPDX-FileCopyrightText: fixture", notice)
+        self.assertTrue(notice.endswith(license_raw))
+        self.assertIsNone(importer.license_notice(repo, self.base, lic, {}, get=get))
+
     def test_native_upstream_precedes_hop_vm_reference_for_native_gap(self):
         native = "calamares/calamares"
         hop = "Arjun-Ingole/hop"

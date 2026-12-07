@@ -33,12 +33,57 @@ SAFE_DELTA_PATTERNS = (
 )
 
 
+def verify_reuse_file_license(repository, commit, source_path, raw, tree, *, get=reuse.public_get):
+    """Verify one REUSE-licensed source, not a repository-wide license."""
+    if not reuse.REPOSITORY.fullmatch(repository) or not history_ast.SHA.fullmatch(commit):
+        return None
+    if tree.get("truncated") or not raw or len(raw) > MAX_IMPORT_BYTES:
+        return None
+    declarations = re.findall(rb"^[ \t]*#[ \t]*SPDX-License-Identifier:[ \t]*(.+?)[ \t]*\r?$", raw[:8192], re.M)
+    if len(declarations) != 1 or declarations[0] not in {b"GPL-3.0-only", b"GPL-3.0-or-later"}:
+        return None
+    spdx = declarations[0].decode("ascii")
+    source_blob = git_blob_sha(raw)
+    license_path = f"LICENSES/{spdx}.txt"
+    entries = {item["path"]: item for item in tree.get("tree", [])
+               if item.get("type") == "blob" and item.get("mode") == "100644"}
+    source = entries.get(source_path, {})
+    sha = entries.get(license_path, {}).get("sha", "")
+    if source.get("sha") != source_blob or not history_ast.SHA.fullmatch(sha):
+        return None
+    metadata = get(repository, "")
+    if metadata.get("full_name", "").casefold() != repository.casefold() or metadata.get("private") is not False:
+        return None
+    text = history_ast.blob_bytes(sha, get(repository, f"/git/blobs/{sha}"))
+    if not 0 < len(text) <= 65536 or b"\x00" in text:
+        return None
+    lower = text.lower()
+    if not all(marker in lower for marker in (b"gnu general public license", b"version 3, 29 june 2007")):
+        return None
+    return {"spdx": spdx, "path": license_path, "blob": sha,
+            "source_path": source_path, "source_blob": source_blob}
+
+
 def license_notice(repository, commit, record, updates, get=reuse.public_get, *, require_file_spdx=True):
     """Preserve the verified repository license notice for imported upstream artifacts."""
     spdx = record["spdx"]
     if spdx not in COMPATIBLE_SPDX or not history_ast.SHA.fullmatch(record.get("blob", "")):
         return None
-    if require_file_spdx:
+    source_record = "source_path" in record
+    source_notice = b""
+    if source_record:
+        if require_file_spdx:
+            return None
+        source_path = record["source_path"]
+        tree = get(repository, f"/git/trees/{commit}?recursive=1")
+        raw_source = _fetch_verified_blob(repository, commit, source_path, get=get,
+                                          expected_sha=record.get("source_blob"))
+        if verify_reuse_file_license(repository, commit, source_path, raw_source, tree, get=get) != record:
+            return None
+        copyrights = re.findall(rb"^[ \t]*#[ \t]*SPDX-FileCopyrightText:[^\r\n]+", raw_source[:8192], re.M)
+        source_notice = (f"Source file: {source_path}\nSource blob: {record['source_blob']}\n".encode()
+                         + b"\n".join(line.strip() for line in copyrights) + b"\n")
+    elif require_file_spdx:
         declaration = re.compile(rb"^\s*#\s*SPDX-License-Identifier:\s*" + re.escape(spdx.encode()) + rb"\s*$", re.M)
         if not all(data and declaration.search(data[:4096]) for data in updates.values()):
             return None
@@ -49,9 +94,11 @@ def license_notice(repository, commit, record, updates, get=reuse.public_get, *,
     if b"\x00" in raw or len(raw) > 65536:
         return None
     slug = re.sub(r"[^a-z0-9-]+", "-", repository.lower()).strip("-")
+    if source_record:
+        slug += "-" + record["source_blob"][:12]
     path = f"docs/upstream-licenses/{slug}-{commit[:12]}.txt"
-    preface = f"Source: https://github.com/{repository}/tree/{commit}\nLicense: {spdx}\n\n".encode()
-    return path, preface + raw
+    preface = f"Source: https://github.com/{repository}/tree/{commit}\nLicense: {spdx}\n".encode()
+    return path, preface + source_notice + b"\n" + raw
 
 
 # Pinned, reviewed reusable non-writer artifacts from Libertix and Hop forks.

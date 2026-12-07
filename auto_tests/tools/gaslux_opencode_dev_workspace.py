@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 
 import gaslux_opencode_workspace as broker
 
@@ -149,9 +150,15 @@ class DevWorkspace(broker.Workspace):
             excerpt = None
             if upstream in self.references:
                 source = self.references[upstream]
-                prefix = source[:MAX_LOCAL_UPSTREAM if self.compact_cycle else MAX_INITIAL_UPSTREAM]
+                start = 0
+                if self.compact_cycle and upstream.endswith(".py"):
+                    match = re.search(r"^def [A-Za-z_]\w*\(", source, re.M)
+                    if match:
+                        start = match.start()
+                prefix = source[start:start + (MAX_LOCAL_UPSTREAM if self.compact_cycle else MAX_INITIAL_UPSTREAM)]
+                offset = start + len(prefix)
                 excerpt = {"path": upstream, "source": prefix, "sha256": digest(source),
-                           "next_offset": len(prefix) if len(prefix) < len(source) else None}
+                           "start_offset": start, "next_offset": offset if offset < len(source) else None}
             result = dict(self.task, files=files, preimages=preimages, upstream_excerpt=excerpt)
             if self.compact_cycle:
                 result["pending"] = self.pending()
