@@ -20,12 +20,18 @@ on:
         type: choice
         required: true
         default: auto
-        options: [auto, mint, zorin]
+        options: [auto, mint, zorin, opencode-probe]
+      probe_gap:
+        description: 'Exact discovered dev gap for the read-only OpenCode comparison'
+        required: false
+        type: string
   push:
     branches: [main, automation/default-branch-agent-clock-20261122]
     paths:
       - .github/workflows/gaslux-agent-clock.yml
       - auto_tests/tools/gaslux_dev_autonomy.py
+      - auto_tests/tools/gaslux_opencode_*.py
+      - auto_tests/tests/test_gaslux_opencode_*.py
       - auto_tests/tools/gaslux_dev_reuse_queue.py
       - auto_tests/tools/gaslux_public_reuse_sources.py
       - auto_tests/tools/gaslux_conflict_resolver.py
@@ -53,6 +59,8 @@ on:
     paths:
       - .github/workflows/gaslux-agent-clock.yml
       - auto_tests/tools/gaslux_dev_autonomy.py
+      - auto_tests/tools/gaslux_opencode_*.py
+      - auto_tests/tests/test_gaslux_opencode_*.py
       - auto_tests/tools/gaslux_dev_reuse_queue.py
       - auto_tests/tools/gaslux_public_reuse_sources.py
       - auto_tests/tools/gaslux_conflict_resolver.py
@@ -102,6 +110,7 @@ jobs:
           python3 -B -m unittest discover -s auto_tests/tests -p test_gaslux_agent_progress.py -v
           python3 -B -m unittest discover -s ops/autonomy/raspberrypi -p test_raspberrypi_scheduler.py -v
           python3 -B -m unittest discover -s auto_tests/tests -p test_gaslux_dev_autonomy.py -v
+          python3 -B -m unittest discover -s auto_tests/tests -p test_gaslux_opencode_dev_generator.py -v
           python3 -B -m unittest discover -s auto_tests/tests -p test_gaslux_public_reuse_sources.py -v
           python3 -B -m unittest discover -s auto_tests/tests -p test_gaslux_conflict_resolver.py -v
           python3 -B -m unittest discover -s auto_tests/tests -p test_gaslux_ci_repair.py -v
@@ -117,7 +126,7 @@ jobs:
       github.ref == 'refs/heads/main' &&
       vars.GASLUX_AUTONOMY_PAUSED != 'true' &&
       (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' ||
-       github.event_name == 'push')
+       github.event_name == 'push') && inputs.role != 'opencode-probe'
     runs-on: ubuntu-24.04
     timeout-minutes: 7
     outputs:
@@ -435,41 +444,120 @@ jobs:
   dev_generator:
     needs: [dev_lifecycle, dev_integrator]
     if: >-
-      needs.dev_lifecycle.outputs.general_gap == 'true' &&
-      (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+      always() && !cancelled() && github.repository == 'LMhdez/gaslux' &&
+      ((github.ref == 'refs/heads/main' && needs.dev_integrator.result == 'success' &&
+        needs.dev_lifecycle.outputs.general_gap == 'true' &&
+        (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')) ||
+       (github.event_name == 'workflow_dispatch' && inputs.role == 'opencode-probe'))
     continue-on-error: true
     runs-on: ubuntu-24.04
-    timeout-minutes: 18
+    timeout-minutes: 47
+    environment: gaslux-dev-inference
     permissions:
       contents: read
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
-      - name: Start existing local Ollama qwen3.5:9b inference engine (untrusted, zero Publisher secrets)
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: dev
+          path: generator-source
+          persist-credentials: false
+      - name: Provision the existing OpenCode isolation runtime
         env:
-          OLLAMA_HOST: 127.0.0.1:11434
+          PYTHONPATH: auto_tests/tools
+        shell: bash
         run: |
           set -euo pipefail
-          if ! curl -fsS --max-time 2 http://127.0.0.1:11434/api/tags >/dev/null 2>&1; then
-            curl -fsSL https://github.com/ollama/ollama/releases/download/v0.40.17/install.sh -o /tmp/ollama-install.sh
-            echo 'eb510679f45de4a914d99953cd3deaada5dc73f9d585014df99d704449dd7dcc  /tmp/ollama-install.sh' | sha256sum -c -
-            OLLAMA_VERSION=0.40.17 timeout 420 sh /tmp/ollama-install.sh
-            OLLAMA_CONTEXT_LENGTH=16384 ollama serve > /tmp/ollama.log 2>&1 &
-            for _ in $(seq 1 30); do
-              if curl -fsS --max-time 2 http://127.0.0.1:11434/api/version >/dev/null 2>&1; then break; fi
-              sleep 1
-            done
-            timeout 720 ollama pull qwen3.5:9b
+          if [[ ! -x /usr/bin/bwrap || ! -x /usr/bin/rg ]]; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends bubblewrap ripgrep
           fi
-      - name: Generate and isolate-test candidate without Publisher credentials
+          python3 -B -c 'from pathlib import Path; import sys; from gaslux_opencode_trial import install_binary; install_binary(Path(sys.argv[1]))' "$RUNNER_TEMP/gaslux-dev-opencode"
+      - name: Generate and verify with eligible cloud models in Bubblewrap and Landlock
+        id: cloud
         env:
           GH_TOKEN: ${{ github.token }}
           GASLUX_DEV_READ_TOKEN: ${{ github.token }}
           GASLUX_DEV_AUTONOMY_ENABLED: ${{ vars.GASLUX_DEV_AUTONOMY_ENABLED }}
           GASLUX_PRODUCTION_MERGE_ENABLED: ${{ vars.GASLUX_PRODUCTION_MERGE_ENABLED }}
-          GASLUX_INFERENCE_ENDPOINT: http://127.0.0.1:11434
-        run: python3 -I auto_tests/tools/gaslux_dev_autonomy.py generate --output evidence/gen-candidate.json
+          GASLUX_GROQ_FREE_API_KEY: ${{ github.ref == 'refs/heads/main' && secrets.GASLUX_GROQ_FREE_API_KEY || '' }}
+          GASLUX_GEMINI_FREE_API_KEY: ${{ github.ref == 'refs/heads/main' && secrets.GASLUX_GEMINI_FREE_API_KEY || '' }}
+          GASLUX_OPENROUTER_FREE_API_KEY: ${{ github.ref == 'refs/heads/main' && secrets.GASLUX_OPENROUTER_FREE_API_KEY || '' }}
+          PROBE: ${{ inputs.role == 'opencode-probe' }}
+          PROBE_GAP: ${{ inputs.probe_gap || '' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          command=generate
+          output=evidence/gen-candidate.json
+          if [[ "$PROBE" == true ]]; then
+            command=probe
+            output="$RUNNER_TEMP/gaslux-probe-cloud.json"
+          fi
+          python3 -I auto_tests/tools/gaslux_dev_autonomy.py "$command" \
+            --opencode "$RUNNER_TEMP/gaslux-dev-opencode/opencode" --dev-checkout generator-source \
+            --providers cloud --gap "$PROBE_GAP" --output "$output" --evidence evidence/gen-cloud.json
+          if jq -e '.try_local' evidence/gen-cloud.json >/dev/null; then
+            echo 'try_local=true' >> "$GITHUB_OUTPUT"
+          fi
+      - name: Start existing local Ollama qwen3.5:9b inference engine (untrusted, zero Publisher secrets)
+        id: ollama
+        if: steps.cloud.outputs.try_local == 'true'
+        env:
+          OLLAMA_HOST: 127.0.0.1:11434
+          OLLAMA_NO_CLOUD: '1'
+          OLLAMA_CONTEXT_LENGTH: '16384'
+          OLLAMA_NUM_PARALLEL: '1'
+        run: |
+          set -euo pipefail
+          if ! curl -fsS --max-time 2 http://127.0.0.1:11434/api/version >/dev/null 2>&1; then
+            curl -fsSL https://github.com/ollama/ollama/releases/download/v0.40.17/install.sh -o /tmp/ollama-install.sh
+            echo 'eb510679f45de4a914d99953cd3deaada5dc73f9d585014df99d704449dd7dcc  /tmp/ollama-install.sh' | sha256sum -c -
+            OLLAMA_VERSION=0.40.17 timeout 420 sh /tmp/ollama-install.sh
+            if systemctl is-active --quiet ollama.service; then
+              sudo systemctl stop ollama.service
+            fi
+            ollama serve > /tmp/ollama.log 2>&1 &
+            for _ in $(seq 1 30); do
+              if curl -fsS --max-time 2 http://127.0.0.1:11434/api/version >/dev/null 2>&1; then break; fi
+              sleep 1
+            done
+          fi
+          curl -fsS --max-time 2 http://127.0.0.1:11434/api/version >/dev/null
+          timeout 720 ollama pull qwen3.5:9b
+          curl -fsS --max-time 5 http://127.0.0.1:11434/api/tags | jq -e \
+            '.models[] | select(.name == "qwen3.5:9b" and .digest == "56671c2ab9385f9cfcb404638e32cd62d88e3501d44822208363c010179a3c90")' >/dev/null
+      - name: Generate with OpenCode and the pinned Ollama fallback
+        if: steps.ollama.outcome == 'success'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GASLUX_DEV_READ_TOKEN: ${{ github.token }}
+          GASLUX_DEV_AUTONOMY_ENABLED: ${{ vars.GASLUX_DEV_AUTONOMY_ENABLED }}
+          GASLUX_PRODUCTION_MERGE_ENABLED: ${{ vars.GASLUX_PRODUCTION_MERGE_ENABLED }}
+          PROBE: ${{ inputs.role == 'opencode-probe' }}
+          PROBE_GAP: ${{ inputs.probe_gap || '' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          command=generate
+          output=evidence/gen-candidate.json
+          if [[ "$PROBE" == true ]]; then
+            command=probe
+            output="$RUNNER_TEMP/gaslux-probe-local.json"
+          fi
+          python3 -I auto_tests/tools/gaslux_dev_autonomy.py "$command" \
+            --opencode "$RUNNER_TEMP/gaslux-dev-opencode/opencode" --dev-checkout generator-source \
+            --providers local --gap "$PROBE_GAP" --output "$output" --evidence evidence/gen-local.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always() && hashFiles('evidence/gen-cloud.json', 'evidence/gen-local.json') != ''
+        with:
+          name: gaslux-dev-opencode-evidence
+          path: |
+            evidence/gen-cloud.json
+            evidence/gen-local.json
+          retention-days: 14
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: hashFiles('evidence/gen-candidate.json') != ''
         with:

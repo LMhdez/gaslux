@@ -1,0 +1,160 @@
+"""Offline contracts for the exact-dev OpenCode generator and zero-cost router."""
+
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+import gaslux_opencode_dev_generator as generator
+import gaslux_opencode_dev_workspace as workspace
+import gaslux_opencode_model_proxy as proxy
+import gaslux_opencode_providers as providers
+import gaslux_opencode_workspace as broker
+
+
+class FreeRoutes(unittest.TestCase):
+    def test_paid_or_toolless_catalog_entries_are_ineligible(self):
+        eligible = {
+            "limit": {"context": 200000},
+            "capabilities": {"tools": {"supported": True}},
+            "cost": {"text": {"input": {"price": 0}, "output": {"price": 0}}},
+            "api": {"chat-completions": {"base_url": "https://opencode.ai/inference/openai/v1"}},
+        }
+        paid = dict(eligible, cost={"text": {"input": {"price": 0.1}, "output": {"price": 0}}})
+        zen = dict(
+            zip(
+                providers.ZEN_MODELS, (eligible, paid, dict(eligible, capabilities={})), strict=True
+            )
+        )
+        router = {
+            providers.ROUTER_MODELS[0]: {
+                "pricing": {"prompt": "0", "completion": "0"},
+                "supported_parameters": ["tools"],
+                "context_length": 1048576,
+            }
+        }
+        environment = {"GASLUX_OPENROUTER_FREE_API_KEY": "unit-test-key"}
+        routes = providers.routes(
+            "cloud",
+            environ=environment,
+            read_catalog={providers.ZEN_CATALOG: zen, providers.ROUTER_CATALOG: router}.__getitem__,
+        )
+        self.assertEqual([route.provider for route in routes], ["zen", "openrouter"])
+        body, headers = routes[1].request({"model": providers.CLIENT_MODEL, "messages": []})
+        self.assertEqual(json.loads(body)["provider"]["max_price"], {"prompt": 0, "completion": 0})
+        self.assertEqual(headers["Authorization"], "Bearer unit-test-key")
+        self.assertNotIn("unit-test-key", repr(routes[1]))
+        self.assertNotIn("models", json.loads(body))
+
+    def test_quota_cooldown_skips_same_provider_and_expires(self):
+        first = providers.Route(
+            "zen", "a-free", "example.invalid", "/v1/chat/completions", "public"
+        )
+        second = providers.Route(
+            "zen", "b-free", "example.invalid", "/v1/chat/completions", "public"
+        )
+        local = providers.routes("local")[0]
+        router = providers.Router([first, second, local])
+        clock = 100.0
+        with patch.object(providers.time, "monotonic", side_effect=lambda: clock):
+            candidates = router.available()
+            self.assertEqual(next(candidates), first)
+            router.pause(first, providers.retry_after("30"))
+            self.assertEqual(list(candidates), [local])
+            clock += 31
+            self.assertEqual(list(router.available()), [first, second, local])
+
+    def test_proxy_accepts_only_alias_and_admitted_tools(self):
+        raw = {
+            "model": providers.CLIENT_MODEL,
+            "messages": [{"role": "user", "content": "fixture"}],
+            "tools": [{"type": "function", "function": {"name": "gaslux_workspace_search_source"}}],
+        }
+        names = {"gaslux_workspace_search_source"}
+        self.assertEqual(
+            json.loads(
+                proxy.validate_request(
+                    json.dumps(raw).encode(),
+                    model=providers.CLIENT_MODEL,
+                    tools=names,
+                    max_output=4096,
+                )
+            )["max_tokens"],
+            4096,
+        )
+        raw["model"] = "paid-model"
+        with self.assertRaisesRegex(ValueError, "REQUEST_SCOPE"):
+            proxy.validate_request(
+                json.dumps(raw).encode(), model=providers.CLIENT_MODEL, tools=names
+            )
+        raw["model"] = providers.CLIENT_MODEL
+        raw["tools"][0]["function"]["name"] = "bash"
+        with self.assertRaisesRegex(ValueError, "TOOLS_SCOPE"):
+            proxy.validate_request(
+                json.dumps(raw).encode(), model=providers.CLIENT_MODEL, tools=names
+            )
+
+
+class DevWorkspace(unittest.TestCase):
+    def test_multi_file_edits_require_admitted_paths_and_matching_preimages(self):
+        proof = dict.fromkeys(generator.iterative.PROOF_KEYS, True) | {"landlock_abi": 4}
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            task = {"editable": ["a.py", "b.py"]}
+            state = workspace.DevWorkspace(
+                root, task, {"a.py": "old\n", "upstream:ref": "look up"}, proof, None
+            )
+            self.assertIn("upstream:ref", state.call("inspect_task", {})["files"])
+            self.assertEqual(
+                state.call("search_source", {"query": "look"})["matches"][0]["path"], "upstream:ref"
+            )
+            with self.assertRaisesRegex(ValueError, "FILE_SCOPE"):
+                state.call("read_candidate", {"path": "../../outside"})
+            for path, before in (("a.py", "old\n"), ("b.py", "")):
+                preimage = state.call("read_candidate", {"path": path})
+                args = {
+                    "path": path,
+                    "before": before,
+                    "after": "new\n",
+                    "expected_sha256": preimage["sha256"],
+                }
+                state.call("replace_candidate", args)
+                with self.assertRaisesRegex(ValueError, "STALE_OR_AMBIGUOUS_EDIT"):
+                    state.call("replace_candidate", args)
+            self.assertEqual(state.updates, {"a.py": "new\n", "b.py": "new\n"})
+
+    def test_journal_requires_exact_tested_bytes_and_native_events(self):
+        proof = dict.fromkeys(generator.iterative.PROOF_KEYS, True) | {"landlock_abi": 4}
+        updates = {"a.py": "new\n"}
+        observed = [(workspace.revision({}), "RED"), (workspace.revision(updates), "PASS")]
+        operations = ["run_tests", "replace_candidate", "run_tests"]
+        rows = [
+            {"event": "sandbox", "proof": proof},
+            {"event": operations[0], "sha256": observed[0][0], "status": "RED"},
+            {
+                "event": operations[1],
+                "path": "a.py",
+                "before": workspace.digest(""),
+                "sha256": workspace.digest("new\n"),
+            },
+            {"event": operations[2], "sha256": observed[1][0], "status": "PASS"},
+        ]
+        controller = SimpleNamespace(observed=observed, passing=(updates, 1))
+        with tempfile.TemporaryDirectory() as temp:
+            state = Path(temp)
+            for index, row in enumerate(rows):
+                broker.write_new(state / f"event-{index:02}.json", json.dumps(row).encode())
+            self.assertEqual(
+                generator.verify_journal(state, operations, controller, {}), ({"a.py": b"new\n"}, 1)
+            )
+            controller.passing = ({"a.py": "tampered\n"}, 1)
+            with self.assertRaisesRegex(ValueError, "DEV_TEST_BINDING"):
+                generator.verify_journal(state, operations, controller, {})
+
+
+if __name__ == "__main__":
+    unittest.main()

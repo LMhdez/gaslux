@@ -1,0 +1,165 @@
+"""Multi-file mode of the Landlock MCP broker for exact-dev tasks."""
+
+from __future__ import annotations
+
+import json
+
+import gaslux_opencode_workspace as broker
+
+MAX_TASK = 256 * 1024
+MAX_FILE = 24 * 1024
+MAX_EDITS = 6
+MAX_READ = 6000
+MAX_TEST_REPLY = 8192
+
+
+def schema(description, properties, required):
+    return description, {
+        "type": "object",
+        "properties": properties,
+        "required": required,
+        "additionalProperties": False,
+    }
+
+
+PATH = {"type": "string", "maxLength": 256}
+SCHEMAS = dict(
+    broker.SCHEMAS,
+    **{
+        "inspect_task": schema(
+            "Read the exact-dev task, available files and pinned upstream evidence.", {}, []
+        ),
+        "read_candidate": schema(
+            "Read an admitted repository file or staged edit. Continue using next_offset.",
+            {"path": PATH, "offset": {"type": "integer", "minimum": 0}},
+            ["path"],
+        ),
+        "replace_candidate": schema(
+            "Replace a unique text block in an editable file. Use an empty before for a new file.",
+            {
+                "path": PATH,
+                "expected_sha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+                "before": {"type": "string", "maxLength": MAX_FILE},
+                "after": {"type": "string", "maxLength": MAX_FILE},
+            },
+            ["path", "expected_sha256", "before", "after"],
+        ),
+        "run_tests": schema(
+            "Run the task's fixed offline tests on the current edits. Repair failures and rerun.",
+            {},
+            [],
+        ),
+        "search_source": schema(
+            "Find a literal identifier in the admitted exact-dev and pinned upstream source.",
+            {"query": {"type": "string", "minLength": 2, "maxLength": 100}},
+            ["query"],
+        ),
+    },
+)
+
+
+def read_task(path):
+    row = json.loads(broker.read_bounded(path, MAX_TASK))
+    return row["task"], row["references"]
+
+
+def digest(source):
+    return broker.factory.sha256(source.encode("utf-8"))
+
+
+def revision(updates):
+    return digest(
+        json.dumps({path: digest(source) for path, source in updates.items()}, sort_keys=True)
+    )
+
+
+class DevWorkspace(broker.Workspace):
+    schemas = SCHEMAS
+
+    def __init__(self, work, task, references, proof, test_socket):
+        self.work, self.task, self.references = work, task, references
+        self.socket = test_socket
+        self.calls = self.edits = 0
+        self.inspected = False
+        self.read = set()
+        self.updates = {}
+        self.log({"event": "sandbox", "proof": proof})
+
+    def call(self, name, args):
+        self.calls += 1
+        if self.calls > broker.MAX_CALLS or name not in self.schemas or type(args) is not dict:
+            raise ValueError("TOOL_SCOPE")
+        _, rules = self.schemas[name]
+        if set(args) - rules["properties"].keys() or set(rules["required"]) - args.keys():
+            raise ValueError("ARGUMENTS")
+        if name == "inspect_task":
+            self.inspected = True
+            files = sorted(self.references.keys() | set(self.task["editable"]))
+            self.log({"event": name})
+            return dict(self.task, files=files)
+        if not self.inspected:
+            raise ValueError("INSPECT_FIRST")
+        if name == "search_source":
+            query = args["query"]
+            if type(query) is not str or not 2 <= len(query) <= 100:
+                raise ValueError("SEARCH_SCOPE")
+            hits = []
+            for path, source in sorted((self.references | self.updates).items()):
+                for number, line in enumerate(source.splitlines(), 1):
+                    if query.casefold() in line.casefold():
+                        hits.append({"path": path, "line": number, "text": line[:180]})
+                        if len(hits) == 12:
+                            break
+                if len(hits) == 12:
+                    break
+            self.log({"event": name})
+            return {"matches": hits}
+        if name == "run_tests":
+            return self.run_tests()
+        path = args["path"]
+        if type(path) is not str or (
+            path not in self.references and path not in self.task["editable"]
+        ):
+            raise ValueError("FILE_SCOPE")
+        source = self.updates.get(path, self.references.get(path, ""))
+        current = digest(source)
+        if name == "read_candidate":
+            offset = args.get("offset", 0)
+            if type(offset) is not int or not 0 <= offset <= len(source):
+                raise ValueError("READ_SCOPE")
+            self.read.add(path)
+            self.log({"event": name, "path": path, "sha256": current})
+            return {
+                "source": source[offset : offset + MAX_READ],
+                "sha256": current,
+                "next_offset": offset + MAX_READ if offset + MAX_READ < len(source) else None,
+            }
+        if path not in self.task["editable"] or path not in self.read or self.edits >= MAX_EDITS:
+            raise ValueError("EDIT_SCOPE")
+        before, after = args["before"], args["after"]
+        if (
+            args["expected_sha256"] != current
+            or type(before) is not str
+            or type(after) is not str
+            or (source and (not before or source.count(before) != 1))
+            or (not source and before)
+        ):
+            raise ValueError("STALE_OR_AMBIGUOUS_EDIT")
+        updated = source.replace(before, after, 1) if source else after
+        if updated == source or not 0 < len(updated.encode("utf-8")) <= MAX_FILE or "\0" in updated:
+            raise ValueError("EDIT_BYTES")
+        self.updates[path] = updated
+        self.edits += 1
+        self.log({"event": name, "path": path, "before": current, "sha256": digest(updated)})
+        return {"status": "EDITED", "sha256": digest(updated)}
+
+    def run_tests(self):
+        self.socket.sendall((json.dumps(self.updates, ensure_ascii=False) + "\n").encode("utf-8"))
+        with self.socket.makefile("rb") as stream:
+            raw = stream.readline(MAX_TEST_REPLY + 1)
+        if not raw.endswith(b"\n") or len(raw) > MAX_TEST_REPLY:
+            raise ValueError("TEST_REPLY")
+        result = json.loads(raw)
+        sha = revision(self.updates)
+        self.log({"event": "run_tests", "sha256": sha, "status": result["status"]})
+        return dict(result, sha256=sha)

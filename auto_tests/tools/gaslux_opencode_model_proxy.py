@@ -47,11 +47,11 @@ def reject_constant(_):
     raise ValueError("NON_JSON_CONSTANT")
 
 
-def validate_request(raw, *, compact_tools=False):
+def validate_request(raw, *, compact_tools=False, model=MODEL, tools=ALLOWED_TOOLS, max_output=MAX_OUTPUT):
     if not 0 < len(raw) <= MAX_REQUEST:
         raise ValueError("REQUEST_SIZE")
     row = json.loads(raw, object_pairs_hook=unique_object, parse_constant=reject_constant)
-    if type(row) is not dict or set(row) - ALLOWED_KEYS or row.get("model") != MODEL:
+    if type(row) is not dict or set(row) - ALLOWED_KEYS or row.get("model") != model:
         raise ValueError("REQUEST_SCOPE")
     messages = row.get("messages")
     if type(messages) is not list or not 1 <= len(messages) <= 128:
@@ -83,7 +83,7 @@ def validate_request(raw, *, compact_tools=False):
                         or type(call["function"]) is not dict
                         or set(call["function"]) != {"name", "arguments"}
                         or type(call["function"]["name"]) is not str
-                        or call["function"]["name"] not in ALLOWED_TOOLS
+                        or call["function"]["name"] not in tools
                         or type(call["function"]["arguments"]) is not str
                         or len(call["function"]["arguments"].encode("utf-8")) > 65536):
                     raise ValueError("HISTORY_TOOL_CALL_SCOPE")
@@ -99,20 +99,20 @@ def validate_request(raw, *, compact_tools=False):
         elif "tool_call_id" in msg:
             raise ValueError("HISTORY_TOOL_RESULT_SCOPE")
     for key in ("max_tokens", "max_completion_tokens"):
-        if key in row and (type(row[key]) is not int or not 1 <= row[key] <= MAX_OUTPUT):
+        if key in row and (type(row[key]) is not int or not 1 <= row[key] <= max_output):
             raise ValueError("OUTPUT_LIMIT")
     if "max_tokens" not in row and "max_completion_tokens" not in row:
-        row["max_tokens"] = MAX_OUTPUT
+        row["max_tokens"] = max_output
     if "stream" in row and type(row["stream"]) is not bool:
         raise ValueError("STREAM_TYPE")
     if "tools" in row:
-        tools = row["tools"]
-        if type(tools) is not list or len(tools) > 16 or any(
+        declarations = row["tools"]
+        if type(declarations) is not list or len(declarations) > 16 or any(
             type(tool) is not dict or set(tool) != {"type", "function"}
             or tool["type"] != "function" or type(tool["function"]) is not dict
             or type(tool["function"].get("name")) is not str
-            or tool["function"]["name"] not in ALLOWED_TOOLS
-            for tool in tools
+            or tool["function"]["name"] not in tools
+            for tool in declarations
         ):
             raise ValueError("TOOLS_SCOPE")
     choice = row.get("tool_choice")
@@ -124,7 +124,7 @@ def validate_request(raw, *, compact_tools=False):
               or choice["type"] != "function" or type(choice["function"]) is not dict
               or set(choice["function"]) != {"name"}
               or type(choice["function"]["name"]) is not str
-              or choice["function"]["name"] not in ALLOWED_TOOLS):
+              or choice["function"]["name"] not in tools):
             raise ValueError("TOOL_CHOICE_SCOPE")
     if compact_tools:
         # Fixed inference profile for the isolated lifecycle agent only.
@@ -244,12 +244,18 @@ def fixed_category(error, allowed, fallback):
 class ModelServer(socketserver.UnixStreamServer):
     # A serial server deliberately prevents parallel inference through this
     # capability. Requests and responses are never logged or retained.
-    def __init__(self, path, handler, *, compact_tools=False):
+    def __init__(self, path, handler, *, compact_tools=False, route=None, client_model=MODEL,
+                 tools=ALLOWED_TOOLS, max_output=MAX_OUTPUT):
         self.calls = 0
         self.forwarded = 0
         self.completed = 0
         self.denied = 0
         self.compact_tools = compact_tools
+        self.route = route
+        self.client_model = client_model
+        self.tools = tools
+        self.max_output = max_output
+        self.retry_after = 0
         self.denial_categories = {}
         self.inference_seconds = []
         self.deadline = time.monotonic() + 1200
@@ -327,25 +333,47 @@ class Handler(BaseHTTPRequestHandler):
             raw = self.rfile.read(size)
             if len(raw) != size:
                 raise ValueError("INCOMPLETE_REQUEST")
-            body = validate_request(raw, compact_tools=self.server.compact_tools)
+            body = validate_request(raw, compact_tools=self.server.compact_tools,
+                                    model=self.server.client_model, tools=self.server.tools,
+                                    max_output=self.server.max_output)
         except (ValueError, TypeError, UnicodeError, RecursionError, OSError) as error:
             self.deny(category=fixed_category(error, REQUEST_FAILURES, "REQUEST_PARSE"))
             return
         # Fixed destination, fixed path, no incoming headers/URLs/credentials.
-        upstream = http.client.HTTPConnection("127.0.0.1", 11434, timeout=TIMEOUT)
+        route = self.server.route
+        timeout = min(route.timeout if route else TIMEOUT, max(1, self.server.deadline - time.monotonic()))
+        path = PATH
+        headers = {"Content-Type": "application/json", "Accept": "application/json, text/event-stream",
+                   "Connection": "close"}
+        local = route is None or route.provider == "ollama"
+        upstream = http.client.HTTPConnection("127.0.0.1", 11434, timeout=timeout) if local else None
+        if route:
+            path = route.path
+            body, headers = route.request(json.loads(body))
         started = False
         began = time.monotonic()
         stage = "UPSTREAM_REQUEST"
         try:
-            upstream.request("POST", PATH, body=body, headers={
-                "Content-Type": "application/json", "Accept": "application/json, text/event-stream",
-                "Connection": "close",
-            })
             self.server.forwarded += 1
+            if local:
+                upstream.request("POST", path, body=body, headers=headers)
             stage = "UPSTREAM_HEADERS"
-            with upstream.getresponse() as response:
+            with (upstream.getresponse() if local else route.open(body, headers, timeout)) as response:
                 if response.status != 200:
-                    self.deny(502, "UPSTREAM_HTTP_STATUS")
+                    category = "UPSTREAM_HTTP_STATUS"
+                    if route:
+                        from gaslux_opencode_providers import retry_after
+
+                        if response.status in (402, 429):
+                            self.server.retry_after = retry_after(response.headers.get("Retry-After"))
+                            category = "UPSTREAM_QUOTA"
+                        elif response.status in (401, 403):
+                            category = "UPSTREAM_AUTH"
+                        elif response.status >= 500:
+                            category = "UPSTREAM_UNAVAILABLE"
+                    # Do not let the CLI spend more quota retrying this route.
+                    # The outside controller owns fallback and retry policy.
+                    self.deny(422 if route else 502, category)
                     return
                 content_type = response.headers.get_content_type()
                 if content_type not in ("application/json", "text/event-stream"):
@@ -361,7 +389,7 @@ class Handler(BaseHTTPRequestHandler):
                 # must never be delivered as HTTP 200 or counted as completed.
                 stage = "UPSTREAM_BODY"
                 payload = bytearray()
-                deadline = min(self.server.deadline, time.monotonic() + TIMEOUT)
+                deadline = min(self.server.deadline, began + timeout)
                 while True:
                     if time.monotonic() >= deadline:
                         raise TimeoutError("RESPONSE_DEADLINE")
@@ -390,13 +418,14 @@ class Handler(BaseHTTPRequestHandler):
             category = (stage + "_TIMEOUT" if isinstance(error, TimeoutError)
                         else fixed_category(error, RESPONSE_FAILURES, stage))
             if not started:
-                self.deny(502, category)
+                self.deny(422 if route else 502, category)
             else:
                 # A truncated stream is a failed request, never synthetic success.
                 self.server.record_denial(category)
         finally:
             self.server.inference_seconds.append(round(time.monotonic() - began, 2))
-            upstream.close()
+            if upstream is not None:
+                upstream.close()
 
 
 def main():

@@ -1,0 +1,339 @@
+"""Run exact-dev development tasks through the existing isolated OpenCode runtime."""
+
+from __future__ import annotations
+
+import ast
+import json
+import re
+import shutil
+import tempfile
+import time
+from pathlib import Path
+
+import gaslux_conflict_resolver as resolver
+import gaslux_opencode_dev_workspace as workspace
+import gaslux_opencode_isolated_runtime as runtime
+import gaslux_opencode_iterative as iterative
+import gaslux_opencode_parent_boundary as boundary
+import gaslux_opencode_product_shadow as shadow
+import gaslux_opencode_providers as providers
+import gaslux_opencode_trial as trial
+import gaslux_opencode_workspace as broker
+
+MAX_TEST_REQUEST = 256 * 1024
+MAX_TEST_SECONDS = 30
+MAX_CLOUD_SECONDS = 500
+MAX_CLOUD_ATTEMPTS = 3
+MAX_CLOUD_SESSION = 190
+PROMPT = (
+    "Load gaslux-history-reuse with the skill tool, then inspect the real exact-dev task. "
+    "Read its target and relevant files, including related tests, and run_tests before editing. "
+    "Make the smallest in-scope change using replace_candidate with the exact current SHA. "
+    "Use stdlib unittest assertions against actual behavior and disposable fixtures. "
+    "For a new file, first read its empty candidate and use an empty before. "
+    "When tests return RED, fix the candidate and rerun them; finish only after PASS. "
+    "No unrelated edits, shell, external services, physical disks, authority changes or publishing."
+)
+
+
+def prepare_task(gap, base, source, upstream):
+    target, test = gap["target_path"], gap["test_path"]
+    # Keep test-only inventory tasks from editing the product or any existing
+    # test. Capability tasks receive only their exact inventoried paths.
+    editable = {test}
+    if gap["kind"] == "missing_distro_capability":
+        editable.update((gap["expected_module"], target))
+    if not all(
+        resolver.is_allowed_path(path) and path.endswith(".py") for path in editable | {target}
+    ):
+        raise ValueError("TASK_PATH_SCOPE")
+    paths = editable | {target}
+    target_file = source / target
+    if target_file.is_file():
+        dependencies = ast.parse(broker.read_bounded(target_file, workspace.MAX_FILE))
+        paths.update(
+            f"assets/live/{node.module}.py"
+            for node in ast.walk(dependencies)
+            if isinstance(node, ast.ImportFrom) and node.module and node.module.isidentifier()
+        )
+    stem = Path(target).stem.removeprefix("gaslux_")
+    tests = (source / "auto_tests/tests").glob("test_" + stem.split("_")[0] + "*preflight*.py")
+    paths.update(path.relative_to(source).as_posix() for path in sorted(tests)[:3])
+    references = {}
+    for path in sorted(paths):
+        item = source / path
+        if item.is_file() and item.stat().st_size <= workspace.MAX_FILE:
+            references[path] = broker.read_bounded(item, workspace.MAX_FILE).decode("utf-8")
+        elif path == target or (path in editable and item.exists()):
+            raise ValueError("TASK_TARGET_UNAVAILABLE")
+    task = {
+        "id": gap["id"],
+        "kind": gap["kind"],
+        "roles": gap["roles"],
+        "base": base,
+        "target": target,
+        "test": test,
+        "editable": sorted(editable),
+        "instructions": (
+            "Add missing behavioral coverage. Investigate related tests to avoid duplication."
+            if gap["kind"] == "missing_behavioral_test"
+            else "Adapt read-only upstream behavior. Add and wire the module and test it. "
+            "Preserve failure handling and authority checks. "
+            "No disk, firmware, bootloader or installer writes."
+        ),
+    }
+    if upstream:
+        identifier = f"upstream:{upstream['repository']}@{upstream['commit']}:{upstream['path']}"
+        task["upstream"] = {"file": identifier, "license": upstream["license"]["spdx"]}
+        references[identifier] = upstream["bytes"].decode("utf-8", errors="replace")
+    return {"task": task, "references": references}
+
+
+def bounded_result(status, diagnosis, **extra):
+    return dict(status=status, diagnosis=diagnosis, **extra)
+
+
+def candidate_tests(updates, task, source, root):
+    test = task["test"]
+    if not updates or test not in updates:
+        return bounded_result("RED", "MISSING_BEHAVIORAL_TEST", cases=0)
+    for path, text in updates.items():
+        try:
+            resolver._validate_merged_bytes(path, text.encode("utf-8"))
+        except SyntaxError as error:
+            return bounded_result("RED", "PYTHON_SYNTAX", file=path, line=error.lineno, cases=0)
+        except (ValueError, UnicodeError, RecursionError):
+            return bounded_result("RED", "STATIC_SCOPE_REJECTED", file=path, cases=0)
+
+    with tempfile.TemporaryDirectory(prefix="tests-", dir=root) as temp:
+        scratch = Path(temp)
+        product = scratch / "product"
+        shutil.copytree(source, product, copy_function=shutil.copyfile)
+        for path, text in updates.items():
+            destination = product / path
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            destination.write_text(text, encoding="utf-8")
+        task_tmp = scratch / "temp"
+        task_tmp.mkdir()
+        argv = boundary.sandbox_base() + [
+            "--ro-bind",
+            str(product),
+            "/product",
+            "--bind",
+            str(task_tmp),
+            "/scratch",
+            "--setenv",
+            "PATH",
+            "/usr/bin:/bin",
+            "--setenv",
+            "HOME",
+            "/scratch",
+            "--setenv",
+            "TMPDIR",
+            "/scratch",
+            "--setenv",
+            "PYTHONPATH",
+            "/product:/product/assets/live",
+            "--chdir",
+            "/product",
+            "/usr/bin/prlimit",
+            "--cpu=20",
+            "--as=536870912",
+            "--nproc=96",
+            "--fsize=8388608",
+            "--",
+            "/usr/bin/python3",
+            "-B",
+            "-m",
+            "unittest",
+            "-v",
+            test,
+        ]
+        try:
+            code, stdout, stderr = trial.bounded_process(
+                argv, task_tmp, {"PATH": "/usr/bin:/bin"}, timeout=MAX_TEST_SECONDS
+            )
+        except trial.TrialFailure as error:
+            return bounded_result("RED", error.category, cases=0)
+        matches = re.findall(rb"^Ran ([1-9][0-9]{0,3}) tests? in [0-9.]+s$", stderr, re.M)
+        if code == 0 and len(matches) == 1 and stderr.rstrip().endswith(b"\nOK"):
+            return bounded_result("PASS", "BEHAVIORAL_TESTS_PASSED", cases=int(matches[0]))
+        if b"bwrap:" in stderr:
+            return bounded_result("RED", boundary.classify_failure(stderr), cases=0)
+        # Send only narrowly formatted unittest diagnostics back to the model.
+        # The controller report and uploaded artifacts omit these lines.
+        diagnostics = [
+            line[:220]
+            for line in (stdout + stderr).decode("utf-8", errors="replace").splitlines()
+            if re.match(
+                r"^(FAIL: |ERROR: |AssertionError\b|"
+                r"(?:Import|ModuleNotFound|Type|Value|Name|Attribute|FileNotFound)Error: )",
+                line,
+            )
+        ]
+        return bounded_result("RED", "BEHAVIORAL_TESTS_FAILED", details=diagnostics[-6:], cases=0)
+
+
+class TestController:
+    def __init__(self, task, source, root):
+        self.task, self.source, self.root = task, source, root
+        self.observed = []
+        self.passing = None
+
+    def serve(self, channel):
+        with channel.makefile("rb") as stream:
+            for _ in range(broker.MAX_CALLS + 1):
+                raw = stream.readline(MAX_TEST_REQUEST + 1)
+                if not raw:
+                    return
+                if not raw.endswith(b"\n") or len(raw) > MAX_TEST_REQUEST:
+                    raise ValueError("TEST_REQUEST_LIMIT")
+                updates = json.loads(raw)
+                if (
+                    type(updates) is not dict
+                    or set(updates) - set(self.task["editable"])
+                    or any(
+                        type(text) is not str
+                        or not 0 < len(text.encode("utf-8")) <= workspace.MAX_FILE
+                        for text in updates.values()
+                    )
+                ):
+                    raise ValueError("TEST_REQUEST_SCOPE")
+                result = candidate_tests(updates, self.task, self.source, self.root)
+                self.observed.append((workspace.revision(updates), result["status"]))
+                self.passing = (updates, result["cases"]) if result["status"] == "PASS" else None
+                channel.sendall((json.dumps(result, ensure_ascii=False) + "\n").encode("utf-8"))
+        raise ValueError("TEST_REQUEST_COUNT")
+
+
+def verify_journal(state, events, controller, references):
+    files = sorted(state.glob("event-*.json"))
+    if [p.name for p in files] != [f"event-{i:02}.json" for i in range(len(events) + 1)]:
+        raise ValueError("DEV_JOURNAL_ORDER")
+    rows = [json.loads(broker.read_bounded(path, 2048)) for path in files]
+    proof = rows[0].get("proof", {})
+    if (
+        rows[0].get("event") != "sandbox"
+        or type(proof.get("landlock_abi")) is not int
+        or proof["landlock_abi"] < 4
+        or any(proof.get(key) is not True for key in iterative.PROOF_KEYS)
+        or [row.get("event") for row in rows[1:]] != events
+        or not controller.passing
+    ):
+        raise ValueError("DEV_JOURNAL_BINDING")
+    edits, tested = {}, []
+    for row in rows[1:]:
+        if row["event"] == "replace_candidate":
+            path = row["path"]
+            if row["before"] != edits.get(path, workspace.digest(references.get(path, ""))):
+                raise ValueError("DEV_EDIT_BINDING")
+            edits[path] = row["sha256"]
+        if row["event"] == "run_tests":
+            tested.append((row["sha256"], row["status"]))
+    updates, cases = controller.passing
+    if (
+        not edits
+        or tested != controller.observed
+        or tested[0] != (workspace.revision({}), "RED")
+        or tested[-1] != (workspace.revision(updates), "PASS")
+        or edits != {path: workspace.digest(text) for path, text in updates.items()}
+    ):
+        raise ValueError("DEV_TEST_BINDING")
+    return {path: source.encode("utf-8") for path, source in updates.items()}, cases
+
+
+def attempt(binary, ripgrep, route, task, source, root, timeout):
+    started = time.monotonic()
+    result = {
+        "provider": route.provider,
+        "model": route.model,
+        "catalog_context": route.context,
+        "requested_context": providers.CONTEXT,
+        "opencode_version": trial.VERSION,
+        "accepted": False,
+    }
+    controller = TestController(task["task"], source, root)
+    try:
+        state, events, skills = runtime.run(
+            binary,
+            root,
+            None,
+            providers.CONTEXT,
+            PROMPT,
+            result,
+            development=task,
+            test_ipc=controller.serve,
+            route=route,
+            ripgrep=ripgrep,
+            timeout=timeout,
+        )
+        updates, cases = verify_journal(state, events, controller, task["references"])
+        if route.provider == "ollama":
+            snapshot = trial.model_snapshot()
+            result["ollama_loaded_model"] = snapshot
+            if not snapshot or snapshot.get("context_length", 0) < providers.CONTEXT:
+                raise ValueError("MODEL_CONTEXT_NOT_APPLIED")
+        # Rerun the same immutable bytes in a fresh namespace after MCP exit.
+        check = candidate_tests(
+            {path: raw.decode() for path, raw in updates.items()}, task["task"], source, root
+        )
+        if check["status"] != "PASS" or check["cases"] != cases:
+            raise ValueError("DEV_INDEPENDENT_RECHECK")
+        result.update(
+            accepted=True,
+            native_skills=skills,
+            native_operations=events,
+            cases=cases,
+            tested_sha256=workspace.revision({path: raw.decode() for path, raw in updates.items()}),
+        )
+    except (ValueError, KeyError, TypeError, OSError, RuntimeError) as error:
+        updates = None
+        result["failure"] = iterative.fixed_failure(error)
+        if isinstance(error, (trial.TrialFailure, boundary.BoundaryFailure)):
+            result["failure_detail"] = getattr(error, "detail", None) or str(error)
+    result["elapsed_seconds"] = round(time.monotonic() - started, 2)
+    return updates, result
+
+
+def generate(
+    binary, ripgrep, repo, base, gap, upstream, router, *, mode, start_time, compare=False
+):
+    deadline = start_time + (MAX_CLOUD_SECONDS if mode == "cloud" else 900)
+    observations = []
+    accepted = None
+    with tempfile.TemporaryDirectory(prefix="gaslux-dev-opencode-") as temp:
+        root = Path(temp)
+        source = root / "product"
+        shadow.read_tree(repo, base, source)
+        task = prepare_task(gap, base, source, upstream)
+        for route in router.available():
+            remaining = int(deadline - time.monotonic())
+            if remaining < 35 or len(observations) >= MAX_CLOUD_ATTEMPTS:
+                break
+            with tempfile.TemporaryDirectory(prefix="session-", dir=root) as session:
+                cap = MAX_CLOUD_SESSION if mode == "cloud" else 850
+                updates, report = attempt(
+                    binary, ripgrep, route, task, source, Path(session), min(cap, remaining)
+                )
+            observations.append(report)
+            if report.get("retry_after_seconds"):
+                router.pause(route, report["retry_after_seconds"])
+            elif (
+                (report.get("proxy_diagnostics") or {})
+                .get("denial_categories", {})
+                .get("UPSTREAM_AUTH")
+            ):
+                router.pause(route, 900)
+            if updates is not None:
+                accepted = accepted or (updates, report)
+                if not compare:
+                    break
+            if report.get("failure_detail") in {
+                "BWRAP_NAMESPACE_DENIED",
+                "BWRAP_UNAVAILABLE",
+                "BWRAP_OPTION_UNSUPPORTED",
+                "SKILL_RIPGREP_MISSING",
+                "LANDLOCK_UNAVAILABLE",
+            }:
+                break
+    return accepted, observations

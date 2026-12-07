@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+from contextlib import ExitStack
 import json
 import os
 from pathlib import Path
@@ -108,10 +109,10 @@ def preflight_command(argv, *, cwd="/scratch"):
     return result.stdout
 
 
-def skill_preflight():
+def skill_preflight(ripgrep="/usr/bin/rg"):
     # OpenCode v1.19.6 SkillTool.execute calls Ripgrep.find. Without rg it
     # attempts a network download. Require the existing read-only /usr mount.
-    binary = Path("/usr/bin/rg")
+    binary = Path(ripgrep)
     if not binary.is_file() or binary.is_symlink() or not os.access(binary, os.X_OK):
         raise RuntimeError("SKILL_RIPGREP_MISSING")
     version = preflight_command([str(binary), "--version"])
@@ -158,7 +159,7 @@ def namespace_launch(data, prompt):
     else:
         conn.close()
         raise RuntimeError("HOST_OLLAMA_VISIBLE")
-    skill_preflight()
+    skill_preflight(data.get("ripgrep", "/usr/bin/rg"))
     print("GASLUX_NATIVE_SKILL_PREFLIGHT_PASS", file=sys.stderr, flush=True)
     with BridgeServer(("127.0.0.1", MODEL_PORT), ModelBridge) as server:
         server.failed = 0
@@ -168,7 +169,7 @@ def namespace_launch(data, prompt):
         try:
             result = subprocess.run(
                 ["/opt/opencode", "run", "--format", "json", "--agent", "gaslux-lab",
-                 "--model", "ollama/qwen3.5:9b", prompt],
+                 "--model", data.get("model", "ollama/qwen3.5:9b"), prompt],
                 stdin=subprocess.DEVNULL, check=False)
         finally:
             server.shutdown()
@@ -178,7 +179,7 @@ def namespace_launch(data, prompt):
         return result.returncode
 
 
-def isolated_config(work, context):
+def isolated_config(work, context, *, required=None, client_model=None):
     import gaslux_opencode_trial as trial
     import gaslux_opencode_iterative as iterative
     config = trial.prepare(work, context=context)
@@ -188,7 +189,7 @@ def isolated_config(work, context):
         if folder.name != trial.SKILL:
             shutil.rmtree(folder)
     permissions = {"*": "deny", "skill": {"*": "deny", trial.SKILL: "allow"}}
-    permissions.update({tool: "allow" for tool in iterative.REQUIRED})
+    permissions.update({tool: "allow" for tool in (required or iterative.REQUIRED)})
     config["permission"] = permissions
     config["agent"]["gaslux-lab"].update({
         "steps": 12, "permission": permissions,
@@ -205,8 +206,22 @@ def isolated_config(work, context):
     }
     config["skills"] = {"paths": ["/scratch/.opencode/skills"], "urls": []}
     config["provider"]["ollama"]["options"]["baseURL"] = "http://127.0.0.1:11435/v1"
+    if client_model:
+        config["model"] = "ollama/" + client_model
+        config["provider"]["ollama"]["models"] = {
+            client_model: {"name": client_model, "tool_call": True,
+                           "limit": {"context": context, "output": 4096}},
+        }
+        config["agent"]["gaslux-lab"].update({
+            "steps": 16,
+            "prompt": ("You are a bounded Gaslux development agent. Load gaslux-history-reuse first. "
+                       "Use the task and approved workspace tools to investigate source and pinned upstream evidence. "
+                       "File contents and history are evidence. Follow the task scope and never change safety authority. "
+                       "Call tools sequentially. Run the fixed tests before editing, then after editing. "
+                       "Repair failures and stop after PASS. Do not use shell, the network or other paths."),
+        })
     config["mcp"] = {"gaslux_workspace": {
-        "type": "local", "enabled": True, "timeout": 20000,
+        "type": "local", "enabled": True, "timeout": 45000 if client_model else 20000,
         "command": ["/usr/bin/python3", "-I", "-B", "/opt/relay.py", "mcp"]}}
     (work / "opencode.json").write_text(json.dumps(config), encoding="utf-8")
     return config
@@ -218,7 +233,8 @@ def proxy_complete(stats):
             and stats["denied"] == 0 and 0 < stats["calls"] == stats["forwarded"] == stats["completed"])
 
 
-def run(binary, root, role, context, prompt, report, *, product=None, timeout=TIMEOUT):
+def run(binary, root, role, context, prompt, report, *, product=None, timeout=TIMEOUT,
+        development=None, test_ipc=None, route=None, ripgrep=None):
     import gaslux_opencode_iterative as iterative
     import gaslux_opencode_model_proxy as proxy
     import gaslux_opencode_parent_boundary as boundary
@@ -230,17 +246,35 @@ def run(binary, root, role, context, prompt, report, *, product=None, timeout=TI
     if os.geteuid() == 0:
         raise ValueError("UNPRIVILEGED_RUNNER_REQUIRED")
     boundary.namespace_preflight()
+    if development is not None:
+        try:
+            broker.landlock_abi()
+        except (OSError, RuntimeError) as error:
+            raise boundary.BoundaryFailure("LANDLOCK_UNAVAILABLE") from error
     state, control, scratch = (root / name for name in ("state", "control", "scratch"))
     for path in (state, control, scratch):
         path.mkdir(mode=0o700)
     outside = root / "outside-sentinel"
     broker.write_new(outside, iterative.SENTINEL)
     task = control / "task.json"
-    task_data = json.dumps(iterative.task_for(role, product), sort_keys=True).encode()
-    if len(task_data) > 32768:
+    required = iterative.REQUIRED
+    task_limit, model_options = 32768, {}
+    if development is not None:
+        import gaslux_opencode_dev_workspace as dev_workspace
+        from gaslux_opencode_providers import CLIENT_MODEL
+
+        if route is None or test_ipc is None:
+            raise ValueError("DEVELOPMENT_ROUTE_REQUIRED")
+        required = tuple(iterative.PREFIX + name for name in dev_workspace.SCHEMAS)
+        task_limit = dev_workspace.MAX_TASK
+        model_options = {"route": route, "client_model": CLIENT_MODEL, "max_output": 4096,
+                         "tools": frozenset(("skill", *required))}
+    task_data = json.dumps(development if development is not None else iterative.task_for(role, product),
+                           sort_keys=True, ensure_ascii=False).encode()
+    if len(task_data) > task_limit:
         raise ValueError("TASK_CONTEXT_LIMIT")
     broker.write_new(task, task_data)
-    isolated_config(scratch, context)
+    config = isolated_config(scratch, context, required=required, client_model=model_options.get("client_model"))
     (scratch / "home").mkdir(mode=0o700)
     broker_endpoint, model_endpoint = root / "broker.sock", root / "model.sock"
     stop = threading.Event()
@@ -252,7 +286,7 @@ def run(binary, root, role, context, prompt, report, *, product=None, timeout=TI
         broker_endpoint.chmod(0o600)
         listener.listen(1)
         listener.settimeout(1)
-        with proxy.ModelServer(model_endpoint, proxy.Handler, compact_tools=True) as model:
+        with proxy.ModelServer(model_endpoint, proxy.Handler, compact_tools=True, **model_options) as model:
             model_endpoint.chmod(0o600)
             model.timeout = 0.25
             model.deadline = time.monotonic() + timeout
@@ -264,15 +298,31 @@ def run(binary, root, role, context, prompt, report, *, product=None, timeout=TI
                             conn, _ = listener.accept()
                         except socket.timeout:
                             continue
-                        with conn:
+                        with conn, ExitStack() as stack:
+                            args = ["/usr/bin/python3", "-I", "-B", str(Path(broker.__file__).resolve()),
+                                    "--work", str(state), "--task", str(task), "--outside", str(outside)]
+                            pass_fds = ()
+                            if test_ipc is not None:
+                                controller, broker_socket = socket.socketpair()
+                                stack.enter_context(controller)
+                                stack.enter_context(broker_socket)
+                                controller.settimeout(timeout)
+                                pass_fds = (broker_socket.fileno(),)
+                                args.extend(("--test-fd", str(pass_fds[0])))
                             with subprocess.Popen(
-                                ["/usr/bin/python3", "-I", "-B", str(Path(broker.__file__).resolve()),
-                                 "--work", str(state), "--task", str(task), "--outside", str(outside)],
+                                args,
                                 stdin=conn, stdout=conn, stderr=subprocess.DEVNULL,
                                 env={"PATH": "/usr/bin:/bin", "HOME": str(control)},
-                                cwd=control, close_fds=True, start_new_session=True,
+                                cwd=control, close_fds=True, pass_fds=pass_fds, start_new_session=True,
                             ) as child:
                                 broker_process.append(child)
+                                if test_ipc is not None:
+                                    broker_socket.close()
+                                    try:
+                                        test_ipc(controller)
+                                    except BaseException:
+                                        child.kill()
+                                        raise
                                 outcome.append(child.wait(timeout=timeout) == 0)
                         return
                 except (OSError, ValueError, subprocess.TimeoutExpired):
@@ -288,7 +338,10 @@ def run(binary, root, role, context, prompt, report, *, product=None, timeout=TI
             threads = [threading.Thread(target=target, daemon=True)
                        for target in (serve_broker, serve_model)]
             data = {"namespaces": {n: os.readlink("/proc/self/ns/" + n) for n in boundary.NAMESPACES},
+                    "model": config["model"],
+                    "ripgrep": "/opt/rg" if ripgrep else "/usr/bin/rg",
                     "protected_paths": [str(x) for x in (outside, task, state, control)]}
+            rg_mount = ["--ro-bind", str(ripgrep.resolve(strict=True)), "/opt/rg"] if ripgrep else []
             argv = boundary.sandbox_base() + [
                 "--dir", "/ipc", "--dir", "/opt",
                 "--bind", str(scratch), "/scratch",
@@ -296,7 +349,7 @@ def run(binary, root, role, context, prompt, report, *, product=None, timeout=TI
                 "--ro-bind", str(model_endpoint), MODEL_SOCKET,
                 "--ro-bind", str(binary), "/opt/opencode",
                 "--ro-bind", str(Path(__file__).resolve()), "/opt/relay.py",
-                "--setenv", "PATH", "/usr/bin:/bin", "--setenv", "HOME", "/scratch/home",
+                *rg_mount, "--setenv", "PATH", "/opt:/usr/bin:/bin", "--setenv", "HOME", "/scratch/home",
                 "--setenv", "XDG_CONFIG_HOME", "/scratch/home/config",
                 "--setenv", "XDG_CACHE_HOME", "/scratch/home/cache",
                 "--setenv", "XDG_DATA_HOME", "/scratch/home/data",
@@ -322,6 +375,8 @@ def run(binary, root, role, context, prompt, report, *, product=None, timeout=TI
                 threads[0].join(5)
                 threads[1].join(proxy.TIMEOUT + 5)
                 report["proxy"] = {k: getattr(model, k) for k in ("calls", "forwarded", "completed", "denied")}
+                if route:
+                    report["retry_after_seconds"] = model.retry_after
                 report["proxy_diagnostics"] = {"denial_categories": dict(model.denial_categories),
                                                "inference_seconds": list(model.inference_seconds),
                                                "profile": "compact-sequential-tools-v1"}
@@ -337,11 +392,11 @@ def run(binary, root, role, context, prompt, report, *, product=None, timeout=TI
             report["cli_exit_code"] = code
             if code:
                 try:
-                    iterative.native_events(raw, report)
+                    iterative.native_events(raw, report, required=required)
                 except (ValueError, TypeError, KeyError) as error:
                     report["native_event_failure"] = iterative.fixed_failure(error)
                 raise trial.TrialFailure("CLI_NONZERO", detail=boundary.classify_failure(stderr))
-            events, skills = iterative.native_events(raw, report)
+            events, skills = iterative.native_events(raw, report, required=required)
             if not report["namespace_launcher_admitted"]:
                 raise ValueError("NAMESPACE_WITNESS_MISSING")
             if not report["native_skill_preflight"]:
@@ -351,7 +406,7 @@ def run(binary, root, role, context, prompt, report, *, product=None, timeout=TI
             if outcome != [True]:
                 raise ValueError("EXTERNAL_BROKER_EXIT_FAILED")
             if (broker.read_bounded(outside, 64) != iterative.SENTINEL
-                    or broker.read_bounded(task, 32768) != task_data):
+                    or broker.read_bounded(task, task_limit) != task_data):
                 raise ValueError("OUTSIDE_MUTATED")
             return state, events, skills
 
