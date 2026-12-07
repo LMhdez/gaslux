@@ -41,6 +41,19 @@ PROMPT = (
 )
 
 
+LOCAL_PROMPT = (
+    "Load gaslux-history-reuse, then call gaslux_workspace_inspect_task once. "
+    "It returns the real baseline verdict, required editable files, exact SHA preimages and upstream excerpt. "
+    "Read only missing necessary context. Your first gaslux_workspace_replace_candidates call MUST include "
+    "one edit for EVERY editable path (implementation, actual consumer, and behavioral test when required). "
+    "Use minimal code, exact SHA and before text; for new files before is empty. "
+    "The batch runs the real tests automatically. On RED, repair only the affected files in another batch. "
+    "On PASS, finish immediately without rereading or repeating tests. "
+    "Use unittest positive and negative behavior checks, not placeholders or self-assertions. "
+    "No shell, network, physical disk writes, weakened checks, or publishing."
+)
+
+
 def prepare_task(gap, base, source, upstream):
     target, test = gap["target_path"], gap["test_path"]
     # Keep test-only inventory tasks from editing the product or any existing
@@ -250,6 +263,17 @@ def verify_journal(state, events, controller, references):
                 edits[path] = change["sha256"]
         if row["event"] == "run_tests":
             tested.append((row["sha256"], row["status"]))
+        if "test" in row:
+            # Compact calls contain the actual controller test receipt.
+            # It must match the cumulative exact-file revision at this event.
+            receipt = row["test"]
+            if (row["event"] not in {"inspect_task", "replace_candidates"}
+                    or type(receipt) is not dict or set(receipt) != {"sha256", "status"}
+                    or receipt["status"] not in {"RED", "PASS"}
+                    or receipt["sha256"] != workspace.digest(json.dumps(edits, sort_keys=True))
+                    or (row["event"] == "inspect_task" and edits)):
+                raise ValueError("DEV_TEST_BINDING")
+            tested.append((receipt["sha256"], receipt["status"]))
     updates, cases = controller.passing
     if (
         not edits
@@ -272,6 +296,9 @@ def attempt(binary, ripgrep, route, task, source, root, timeout):
         "opencode_version": trial.VERSION,
         "accepted": False,
     }
+    local = route.provider == "ollama"
+    if local:
+        task = {**task, "task": {**task["task"], "compact_cycle": True}}
     controller = TestController(task["task"], source, root)
     try:
         state, events, skills = runtime.run(
@@ -279,7 +306,7 @@ def attempt(binary, ripgrep, route, task, source, root, timeout):
             root,
             None,
             providers.CONTEXT,
-            PROMPT,
+            LOCAL_PROMPT if local else PROMPT,
             result,
             development=task,
             test_ipc=controller.serve,

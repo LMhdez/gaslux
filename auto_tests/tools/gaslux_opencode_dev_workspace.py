@@ -67,6 +67,15 @@ SCHEMAS = dict(
 )
 
 
+def schemas_for_task(task):
+    if task.get("compact_cycle") is True:
+        # Keep investigation tools. Force coordinated edits plus a real test
+        # rather than making the small CPU model spend separate inference turns.
+        names = ("inspect_task", "read_candidate", "search_source", "replace_candidates")
+        return {name: SCHEMAS[name] for name in names}
+    return SCHEMAS
+
+
 def read_task(path):
     row = json.loads(broker.read_bounded(path, MAX_TASK))
     return row["task"], row["references"]
@@ -88,6 +97,8 @@ class DevWorkspace(broker.Workspace):
     def __init__(self, work, task, references, proof, test_socket):
         self.work, self.task, self.references = work, task, references
         self.socket = test_socket
+        self.schemas = schemas_for_task(task)
+        self.compact_cycle = task.get("compact_cycle") is True
         self.calls = self.edits = 0
         self.inspected = False
         self.read = set()
@@ -102,6 +113,7 @@ class DevWorkspace(broker.Workspace):
         if set(args) - rules["properties"].keys() or set(rules["required"]) - args.keys():
             raise ValueError("ARGUMENTS")
         if name == "inspect_task":
+            first = not self.inspected
             self.inspected = True
             files = sorted(self.references.keys() | set(self.task["editable"]))
             # Return complete small editable files together, including the
@@ -123,8 +135,16 @@ class DevWorkspace(broker.Workspace):
                 prefix = source[:MAX_INITIAL_UPSTREAM]
                 excerpt = {"path": upstream, "source": prefix, "sha256": digest(source),
                            "next_offset": len(prefix) if len(prefix) < len(source) else None}
-            self.log({"event": name})
-            return dict(self.task, files=files, preimages=preimages, upstream_excerpt=excerpt)
+            result = dict(self.task, files=files, preimages=preimages, upstream_excerpt=excerpt)
+            event = {"event": name}
+            if self.compact_cycle and first:
+                baseline = self.test_snapshot()
+                if baseline["status"] != "RED" or self.updates:
+                    raise ValueError("BASELINE_REQUIRED")
+                event["test"] = {"sha256": baseline["sha256"], "status": baseline["status"]}
+                result["baseline"] = baseline
+            self.log(event)
+            return result
         if not self.inspected:
             raise ValueError("INSPECT_FIRST")
         if name == "search_source":
@@ -158,12 +178,23 @@ class DevWorkspace(broker.Workspace):
                     raise ValueError("DUPLICATE_EDIT_PATH")
                 staged[path] = updated
                 records.append(record)
-            # Validate every preimage and the bounded journal before mutating
-            # workspace state. An invalid item never leaves a partial batch.
-            self.log({"event": name, "edits": records})
+            # Validate every preimage before mutating workspace state.
+            # A compact first batch must cover the whole task, not a single
+            # adapter or test with the consumer still missing.
+            if self.compact_cycle and not self.updates and set(staged) != set(self.task["editable"]):
+                raise ValueError("INCOMPLETE_BATCH")
+            event = {"event": name, "edits": records}
+            if not self.compact_cycle:
+                self.log(event)
             self.updates.update(staged)
             self.edits += len(staged)
-            return {"status": "EDITED", "sha256": {p: digest(v) for p, v in staged.items()}}
+            result = {"status": "EDITED", "sha256": {p: digest(v) for p, v in staged.items()}}
+            if self.compact_cycle:
+                tested = self.test_snapshot()
+                event["test"] = {"sha256": tested["sha256"], "status": tested["status"]}
+                self.log(event)
+                result["test"] = tested
+            return result
         path = args["path"]
         if type(path) is not str or (
             path not in self.references and path not in self.task["editable"]
@@ -212,13 +243,18 @@ class DevWorkspace(broker.Workspace):
             raise ValueError("EDIT_BYTES")
         return path, updated, {"path": path, "before": current, "sha256": digest(updated)}
 
-    def run_tests(self):
+    def test_snapshot(self):
         self.socket.sendall((json.dumps(self.updates, ensure_ascii=False) + "\n").encode("utf-8"))
         with self.socket.makefile("rb") as stream:
             raw = stream.readline(MAX_TEST_REPLY + 1)
         if not raw.endswith(b"\n") or len(raw) > MAX_TEST_REPLY:
             raise ValueError("TEST_REPLY")
         result = json.loads(raw)
-        sha = revision(self.updates)
-        self.log({"event": "run_tests", "sha256": sha, "status": result["status"]})
-        return dict(result, sha256=sha)
+        if type(result) is not dict or result.get("status") not in {"RED", "PASS"}:
+            raise ValueError("TEST_REPLY")
+        return dict(result, sha256=revision(self.updates))
+
+    def run_tests(self):
+        result = self.test_snapshot()
+        self.log({"event": "run_tests", "sha256": result["sha256"], "status": result["status"]})
+        return result

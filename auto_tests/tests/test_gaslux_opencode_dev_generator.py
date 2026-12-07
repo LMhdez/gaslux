@@ -198,6 +198,7 @@ class DevWorkspace(unittest.TestCase):
                 Path(temp), providers.CONTEXT, client_model=providers.CLIENT_MODEL, local_route=True,
             )
             options = config["provider"]["ollama"]["options"]
+            self.assertEqual(config["agent"]["title"], {"disable": True})
             for key in ("headerTimeout", "chunkTimeout", "timeout"):
                 self.assertEqual(options[key], generator.runtime.MODEL_CLIENT_TIMEOUT_MS)
         self.assertEqual(route.model, providers.LOCAL_MODEL)
@@ -250,6 +251,62 @@ class DevWorkspace(unittest.TestCase):
             controller.passing = ({"a.py": "changed", "b.py": "new\n"}, 2)
             with self.assertRaisesRegex(ValueError, "DEV_TEST_BINDING"):
                 generator.verify_journal(root, events, controller, refs)
+
+    def test_compact_cycle_batches_real_test_receipts_without_extra_model_calls(self):
+        proof = dict.fromkeys(generator.iterative.PROOF_KEYS, True) | {"landlock_abi": 4}
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            refs = {"a.py": "old\n", "b.py": "before\n"}
+            task = {"editable": sorted(refs), "compact_cycle": True}
+            state = workspace.DevWorkspace(root, task, refs, proof, None)
+            self.assertEqual(set(state.schemas), {"inspect_task", "read_candidate", "search_source", "replace_candidates"})
+            self.assertNotIn("replace_candidate", state.schemas)
+            self.assertNotIn("run_tests", state.schemas)
+            observed = []
+
+            def test_snapshot():
+                rev = workspace.revision(state.updates)
+                status = "PASS" if set(state.updates) == set(refs) else "RED"
+                observed.append((rev, status))
+                return {"sha256": rev, "status": status, "cases": 2 if status == "PASS" else 0}
+
+            with patch.object(state, "test_snapshot", side_effect=test_snapshot) as tests:
+                initial = state.call("inspect_task", {})
+                self.assertEqual(initial["baseline"]["status"], "RED")
+                changes = [{"path": p, "before": initial["preimages"][p]["source"], "after": "new\n",
+                            "expected_sha256": initial["preimages"][p]["sha256"]} for p in sorted(refs)]
+                with self.assertRaisesRegex(ValueError, "INCOMPLETE_BATCH"):
+                    state.call("replace_candidates", {"edits": changes[:1]})
+                self.assertEqual(state.updates, {})
+                self.assertEqual(tests.call_count, 1)
+                result = state.call("replace_candidates", {"edits": changes})
+                self.assertEqual(result["test"]["status"], "PASS")
+                self.assertEqual(tests.call_count, 2)
+            events = ["inspect_task", "replace_candidates"]
+            controller = SimpleNamespace(observed=observed, passing=(state.updates, 2))
+            self.assertEqual(generator.verify_journal(root, events, controller, refs),
+                             ({"a.py": b"new\n", "b.py": b"new\n"}, 2))
+            journal = root / "event-02.json"
+            row = json.loads(journal.read_text())
+            row["test"]["sha256"] = "0" * 64
+            journal.write_text(json.dumps(row))
+            with self.assertRaisesRegex(ValueError, "DEV_TEST_BINDING"):
+                generator.verify_journal(root, events, controller, refs)
+
+    def test_compact_route_disables_only_redundant_tools(self):
+        names = workspace.schemas_for_task({"compact_cycle": True})
+        required = tuple(generator.iterative.PREFIX + n for n in names)
+        with tempfile.TemporaryDirectory() as temp:
+            config = generator.runtime.isolated_config(
+                Path(temp), providers.CONTEXT, required=required,
+                client_model=providers.CLIENT_MODEL, local_route=True,
+            )
+            for name in required:
+                self.assertEqual(config["permission"][name], "allow")
+            self.assertNotIn(generator.iterative.PREFIX + "run_tests", config["permission"])
+            self.assertNotIn(generator.iterative.PREFIX + "replace_candidate", config["permission"])
+            self.assertEqual(config["permission"]["*"], "deny")
+            self.assertIn("includes baseline", config["agent"]["gaslux-lab"]["prompt"])
 
     def test_journal_requires_exact_tested_bytes_and_native_events(self):
         proof = dict.fromkeys(generator.iterative.PROOF_KEYS, True) | {"landlock_abi": 4}
