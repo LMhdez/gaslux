@@ -303,6 +303,7 @@ jobs:
       github.repository == 'LMhdez/gaslux' &&
       github.ref == 'refs/heads/main' &&
       vars.GASLUX_AUTONOMY_PAUSED != 'true' &&
+      inputs.role != 'opencode-probe' &&
       needs.backend_developer.outputs.candidate_ready == 'true' &&
       needs.safety_review.result == 'success' &&
       needs.windows_wpf_acceptance.result == 'success'

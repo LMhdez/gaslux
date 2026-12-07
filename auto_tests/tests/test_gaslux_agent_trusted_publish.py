@@ -234,7 +234,7 @@ class TrustedPublisherTests(unittest.TestCase):
         )[0]
         expression = " ".join(line.strip() for line in predicate.splitlines())
         expression = re.sub(
-            r"\b(?:github|vars|needs)\.[A-Za-z0-9_.]+",
+            r"\b(?:github|vars|needs|inputs)\.[A-Za-z0-9_.]+",
             lambda match: "facts[" + repr(match.group()) + "]",
             expression,
         ).replace("&&", " and ").replace("||", " or ")
@@ -271,6 +271,7 @@ class TrustedPublisherTests(unittest.TestCase):
             "github.repository": "LMhdez/gaslux",
             "github.ref": "refs/heads/main",
             "github.event_name": "workflow_dispatch",
+            "inputs.role": "auto",
             "vars.GASLUX_AUTONOMY_PAUSED": "false",
             "needs.backend_developer.outputs.candidate_ready": "true",
             "needs.safety_review.result": "success",
@@ -280,6 +281,9 @@ class TrustedPublisherTests(unittest.TestCase):
             main = dict(trusted, **{"github.event_name": event})
             self.assertTrue(self._job_allowed(workflow, "supervisor", main), event)
             self.assertTrue(self._job_allowed(workflow, "integrator_publisher", main), event)
+        probe = dict(trusted, **{"inputs.role": "opencode-probe"})
+        self.assertFalse(self._job_allowed(workflow, "supervisor", probe))
+        self.assertFalse(self._job_allowed(workflow, "integrator_publisher", probe))
         for untrusted_ref in ("refs/heads/attacker-controlled", "refs/heads/dev",
                               "refs/tags/attacker"):
             attempt = dict(trusted, **{"github.ref": untrusted_ref})
