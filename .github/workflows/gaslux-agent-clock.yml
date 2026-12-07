@@ -424,7 +424,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GASLUX_DEV_AUTONOMY_ENABLED: ${{ vars.GASLUX_DEV_AUTONOMY_ENABLED }}
           GASLUX_PRODUCTION_MERGE_ENABLED: ${{ vars.GASLUX_PRODUCTION_MERGE_ENABLED }}
-        run: python3 -I auto_tests/tools/gaslux_dev_autonomy.py integrator
+        run: |
+          python3 -I auto_tests/tools/gaslux_dev_autonomy.py integrator
+          python3 -I auto_tests/tools/gaslux_agent_reconcile.py --reconcile-dev-history
 
   dev_factory:
     needs: dev_integrator

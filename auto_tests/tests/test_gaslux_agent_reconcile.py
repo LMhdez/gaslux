@@ -609,6 +609,45 @@ class OfflineReplayTests(unittest.TestCase):
             self.assertEqual(replay.replay(root, hint(git("rev-parse", "HEAD")))["status"],
                              "REPLAY_UNSUPPORTED_CHANGE")
 
+    def test_reconcile_dev_history_closes_orphans_but_protects_main_and_hold(self):
+        inv = {
+            "total_open": 3,
+            "batches": 1,
+            "findings": [
+                {"pr": 42, "head": "1" * 40, "target": "feature/x", "dependency_state": "CLOSED_PARENT_NOT_MERGED", "status": "UNSUPPORTED_OR_FOREIGN"},
+                {"pr": 43, "head": "2" * 40, "target": "main", "dependency_state": "ORPHAN_BRANCH", "status": "UNSUPPORTED_OR_FOREIGN"},
+                {"pr": 44, "head": "3" * 40, "target": "dev", "dependency_state": "ORPHAN_BRANCH", "status": "UNSUPPORTED_OR_FOREIGN"},
+            ],
+        }
+        writes = []
+        def fake_api(method, route, body=None):
+            if method == "GET" and route == "/pulls/42":
+                return {"number": 42, "state": "open", "title": "orphan", "body": "", "head": {"sha": "1" * 40, "ref": "f", "repo": {"full_name": rec.admission.REPO}}, "base": {"repo": {"full_name": rec.admission.REPO}}}
+            if method == "GET" and route == "/pulls/44":
+                return {"number": 44, "state": "open", "title": "DO_NOT_CLOSE", "body": "", "head": {"sha": "3" * 40, "ref": "g", "repo": {"full_name": rec.admission.REPO}}, "base": {"repo": {"full_name": rec.admission.REPO}}}
+            if method == "GET" and route.endswith("/comments?per_page=100"):
+                return []
+            if method == "POST":
+                writes.append((method, route))
+                return {"id": 1}
+            if method == "PATCH":
+                writes.append((method, route))
+                return {"state": "closed", "merged": False}
+            raise AssertionError(f"Unexpected {method} {route}")
+        dev_env = {"GITHUB_REPOSITORY": rec.admission.REPO, "GITHUB_REF": "refs/heads/main",
+                   "GITHUB_EVENT_NAME": "schedule", "GASLUX_DEV_AUTONOMY_ENABLED": "true",
+                   "GASLUX_PRODUCTION_MERGE_ENABLED": "false"}
+        with (
+            patch.dict("os.environ", dev_env, clear=True),
+            patch.object(rec, "historical_inventory", return_value=inv),
+            patch.object(rec.admission, "api", side_effect=fake_api),
+        ):
+            res = rec.reconcile_dev_history(execute=True)
+        self.assertEqual(res["closed_count"], 1)
+        self.assertEqual(res["closed"][0]["pr"], 42)
+        self.assertEqual(res["skipped"], [{"pr": 44, "reason": "hold_marker"}])
+        self.assertEqual(writes, [("POST", "/issues/42/comments"), ("PATCH", "/pulls/42")])
+
 
 if __name__ == "__main__":
     unittest.main()

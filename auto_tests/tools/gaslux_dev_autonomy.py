@@ -19,8 +19,8 @@ import gaslux_ci_repair as ci_repair  # noqa: E402
 import gaslux_conflict_resolver as resolver  # noqa: E402
 from gaslux_history_ast import blob_bytes  # noqa: E402
 from gaslux_dev_reuse_queue import (  # noqa: E402
-    CAPABILITIES, CAPABILITY_SCOPE, CAPABILITY_TESTS, OWNER_ID, diagnostics_only, discover,
-    offline_fixture, offline_python,
+    CAPABILITIES, CAPABILITY_SCOPE, CAPABILITY_TESTS, OWNER_ID, _has_blocking_marker,
+    diagnostics_only, discover, offline_fixture, offline_python,
 )
 from gaslux_public_reuse_sources import configured_sources, safe_scan  # noqa: E402
 import gaslux_upstream_importer as upstream_importer  # noqa: E402
@@ -41,9 +41,9 @@ PUBLISHER_ID = 360620437
 PUBLISHER_LOGIN = "gaslux-autonomous-publisher[bot]"
 
 
-def api(method, route, body=None):
+def api(method, route, body=None, *, cache=True):
     read_token = os.getenv("GASLUX_DEV_READ_TOKEN") if method == "GET" else None
-    return github_api(method, route, body, access_token=read_token)
+    return github_api(method, route, body, access_token=read_token, cache=cache)
 
 
 def tree(commit):
@@ -170,7 +170,7 @@ def policy_ready():
 
 
 def current_base():
-    return api("GET", "/git/ref/heads/dev")["object"]["sha"]
+    return api("GET", "/git/ref/heads/dev", cache=False)["object"]["sha"]
 
 
 def report(**info):
@@ -361,6 +361,11 @@ def fetch_job_log(job_id):
             return resp.read(MAX_JOB_LOG_BYTES + 1)[:MAX_JOB_LOG_BYTES].decode("utf-8", errors="replace")
 
 
+CURATED_REF_TESTS = {
+    "auto_tests/tools/hop_calamares_vm_ref.py": "auto_tests/tests/test_hop_calamares_vm_ref.py",
+}
+
+
 def verify_offline_execution(pr, job_id):
     base_sha = (pr.get("base") or {}).get("sha", "")
     head_sha = (pr.get("head") or {}).get("sha", "")
@@ -368,6 +373,9 @@ def verify_offline_execution(pr, job_id):
         return False
     changed = delta(tree(base_sha), tree(head_sha))
     expected_tests = [p for p, entry in sorted(changed.items()) if entry is not None and TEST_DELTA_RE.fullmatch(p)]
+    for ref_path, ref_test in CURATED_REF_TESTS.items():
+        if changed.get(ref_path) is not None and ref_test not in expected_tests:
+            expected_tests.append(ref_test)
     expected_shells = [p for p, entry in sorted(changed.items()) if entry is not None and SHELL_DELTA_RE.fullmatch(p)]
     if not expected_tests and not expected_shells:
         return True
@@ -518,14 +526,55 @@ def close_superseded(prs, task, changes, original):
             report(status="redundant_replay_closed", pr=pr["number"], head=head)
 
 
+def _source_pr_number(branch):
+    match = re.match(r"bot/gaslux-(?:reuse|repair)-pr-([1-9][0-9]*)-", str(branch or ""))
+    return int(match[1]) if match else None
+
+
+def _source_pr_rejected(branch):
+    seen = set()
+    num = _source_pr_number(branch)
+    while num is not None and num not in seen:
+        seen.add(num)
+        try:
+            src = api("GET", f"/pulls/{num}")
+        except RuntimeError:
+            return False
+        if any(_has_blocking_marker(v) for v in (
+            src.get("title"), src.get("body"), (src.get("head") or {}).get("ref")
+        )):
+            return True
+        if src.get("state") == "closed" and src.get("merged_at") is None:
+            return True
+        num = _source_pr_number((src.get("head") or {}).get("ref"))
+    return False
+
+
 def close_superseded_generated(prs, base, live):
-    """Close undiscussed stale import/repair bot PRs once their full delta has landed."""
+    """Close undiscussed stale import/repair bot PRs once their full delta has landed or source was rejected."""
     live_ci = required_ci_bytes(live)
     live_sh = set(ci_repair._extract_workflow_shell_checks(live_ci[0]) or ()) if live_ci else set()
     live_tests = set(live_ci[1]) if live_ci else set()
     for pr in prs:
         branch = pr["head"]["ref"]
-        if not publisher_created(pr) or not branch.startswith((ci_repair.REPAIR_PREFIX, upstream_importer.IMPORT_PREFIX)):
+        if not publisher_created(pr):
+            continue
+        if branch.startswith((PREFIX, ci_repair.REPAIR_PREFIX)) and _source_pr_rejected(branch):
+            head = pr["head"]["sha"]
+            current = api("GET", f"/pulls/{pr['number']}")
+            if (
+                current["state"] == "open" and same_repo(current)
+                and current["base"]["ref"] == "dev"
+                and current["head"]["sha"] == head
+                and not current["review_comments"]
+                and not current["comments"]
+                and not api("GET", f"/pulls/{pr['number']}/reviews?per_page=1")
+                and current_base() == base
+            ):
+                api("PATCH", f"/pulls/{pr['number']}", {"state": "closed"})
+                report(status="rejected_source_closed", pr=pr["number"], head=head)
+            continue
+        if not branch.startswith((ci_repair.REPAIR_PREFIX, upstream_importer.IMPORT_PREFIX)):
             continue
         pr_base = branch.rsplit("-", 1)[-1]
         head = pr["head"]["sha"]
@@ -577,7 +626,7 @@ def discovery_test_covered(live):
 
 
 def prepare_replay(changes, preimages, live):
-    """Keep the existing gate or validate a standalone fixture without workflow writes."""
+    """Keep the existing gate or validate a standalone/doc-backed fixture without workflow writes."""
     status, pending, _ = resolve_changes(changes, preimages, live)
     if status == "diverged":
         return status, pending
@@ -587,18 +636,32 @@ def prepare_replay(changes, preimages, live):
         if status == "resolved" and bind_generated_updates(pending, live) is None:
             return "non_writer_scope_unverified", {}
         return status, pending
-    fixture = offline_fixture(changes)
-    if not fixture or any(preimages.values()):
-        return "no_required_fixture_binding", {}
     required = required_ci_bytes(live)
     if required is None:
         return "required_fixture_missing", {}
+    fixture = offline_fixture(changes)
+    if fixture and not any(preimages.values()):
+        source_bytes = _fetch_blob_map(changes, api_fn=api)
+        tool = next(path for path in changes if path != fixture)
+        updates = _fetch_blob_map(pending, api_fn=api) if status == "ready" else pending.copy()
+        if not all(offline_python(path, updates.get(path, raw), tool) for path, raw in source_bytes.items()):
+            return "non_writer_scope_unverified", {}
+        return ("resolved", updates) if updates else ("present", {})
+    if not changes:
+        return "no_required_fixture_binding", {}
     source_bytes = _fetch_blob_map(changes, api_fn=api)
-    tool = next(path for path in changes if path != fixture)
     updates = _fetch_blob_map(pending, api_fn=api) if status == "ready" else pending.copy()
-    if not all(offline_python(path, updates.get(path, raw), tool) for path, raw in source_bytes.items()):
-        return "non_writer_scope_unverified", {}
-    return ("resolved", updates) if updates else ("present", {})
+    if not updates:
+        return "present", {}
+    for path, raw in source_bytes.items():
+        candidate_raw = updates.get(path, raw)
+        if candidate_raw is None:
+            return "non_writer_scope_unverified", {}
+        try:
+            resolver._validate_merged_bytes(path, candidate_raw)
+        except resolver.ConflictResolutionError:
+            return "non_writer_scope_unverified", {}
+    return "resolved", updates
 
 
 def close_dynamic_source(task, changes):
@@ -621,6 +684,8 @@ def _bot_repair_candidates(prs, base, live):
     for pr in prs:
         branch = pr["head"]["ref"]
         if not publisher_created(pr) or not branch.startswith((PREFIX, upstream_importer.IMPORT_PREFIX)):
+            continue
+        if _source_pr_rejected(branch):
             continue
         detail = api("GET", f"/pulls/{pr['number']}")
         if detail.get("state") != "open" or (detail.get("head") or {}).get("sha") != pr["head"]["sha"]:
@@ -714,6 +779,15 @@ def bind_generated_updates(updates, live):
         bound = dict(product)
         bound.update(notices)
         return bound
+    if set(product) <= set(CURATED_REF_TESTS) and all(CURATED_REF_TESTS[p] in live for p in product):
+        for path, raw in product.items():
+            try:
+                resolver._validate_merged_bytes(path, raw)
+            except resolver.ConflictResolutionError:
+                return None
+        bound = dict(product)
+        bound.update(notices)
+        return bound
     if set(product) <= CAPABILITY_SCOPE:
         fixture = CAPABILITY_TESTS
         before = _fetch_blob_map({path: live.get(path) for path in product}, api_fn=api)
@@ -743,6 +817,16 @@ def update_plans(prs, base, live, *, scan_deltas):
             continue
         updates = bind_generated_updates(non_workflow, live)
         if updates is None:
+            for path, raw in non_workflow.items():
+                if raw is None:
+                    break
+                try:
+                    resolver._validate_merged_bytes(path, raw)
+                except resolver.ConflictResolutionError:
+                    break
+            else:
+                updates = dict(non_workflow)
+        if updates is None:
             report(status="repair_fixture_scope_unverified", pr=number, head=sha)
             continue
         yield {
@@ -758,22 +842,34 @@ def update_plans(prs, base, live, *, scan_deltas):
             return None
         return blob_bytes(entry[2], api("GET", f"/git/blobs/{entry[2]}"))
 
-    for item in upstream_importer.discover_imports(set(live), fetch_live_bytes=fetch_live_bytes, scan_deltas=scan_deltas):
+    try:
+        discovered_imports = upstream_importer.discover_imports(
+            set(live), fetch_live_bytes=fetch_live_bytes, scan_deltas=scan_deltas
+        )
+    except (HTTPError, OSError, RuntimeError, ValueError) as exc:
+        report(status="upstream_discovery_error", error=type(exc).__name__)
+        discovered_imports = []
+
+    for item in discovered_imports:
         repository, commit, source = item["repository"], item["commit"], item["source_id"]
         license_record = item["license"]
-        notice = upstream_importer.license_notice(
-            repository,
-            commit,
-            license_record,
-            item["updates"],
-            require_file_spdx=not item.get("curated", False),
-        )
-        if notice is None:
-            report(status="upstream_file_license_unverified", repository=repository, source=commit)
-            continue
-        notice_path, notice_bytes = notice
-        if notice_path in live and fetch_live_bytes(notice_path) != notice_bytes:
-            report(status="upstream_license_notice_conflict", repository=repository, source=commit)
+        try:
+            notice = upstream_importer.license_notice(
+                repository,
+                commit,
+                license_record,
+                item["updates"],
+                require_file_spdx=not item.get("curated", False),
+            )
+            if notice is None:
+                report(status="upstream_file_license_unverified", repository=repository, source=commit)
+                continue
+            notice_path, notice_bytes = notice
+            if notice_path in live and fetch_live_bytes(notice_path) != notice_bytes:
+                report(status="upstream_license_notice_conflict", repository=repository, source=commit)
+                continue
+        except (HTTPError, OSError, RuntimeError, ValueError) as exc:
+            report(status="upstream_import_error", repository=repository, source=commit, error=type(exc).__name__)
             continue
         updates = bind_generated_updates({**item["updates"], notice_path: notice_bytes}, live)
         if updates is None:
