@@ -28,7 +28,8 @@ import gaslux_opencode_workspace as broker
 
 NATIVE_TOOLS = frozenset({"read", "glob", "grep", "edit", "write", "bash", "skill"})
 REFERENCE = ".gaslux-upstream.txt"
-OUTPUT = 768
+OUTPUT = 1536
+SKILL_OUTPUT = 128
 STAGE_STEPS = 6
 Q4OS_ADAPTER = "assets/live/gaslux_q4os_calamares_adapter.py"
 Q4OS_CONSUMER = "assets/live/gaslux_q4os_preflight.py"
@@ -323,7 +324,8 @@ def prompt_for(task, upstream):
                 "the following contract. " + task["stage_goal"]
                 + "\nThe UUID field is 'uuid'. Example valid UUID: "
                 "12345678-1234-1234-1234-123456789abc. "
-                "No reads or searches are needed. After successful write, stop.")
+                "No reads or searches are needed. Keep the module concise (at most about 25 lines); "
+                "send code in the write tool, not in prose. After successful write, stop.")
     if "stage_goal" in task:
         return ("Load gaslux-history-reuse; controller already selected task and source. "
                 + task["stage_goal"] + "\nOnly edit: /scratch/project/" + task["editable"][0]
@@ -399,6 +401,44 @@ class CheckpointGate:
         self.reviewed = 0
         self.stopped = False
         self.last_seen = None
+
+    def compact_request(self, body):
+        """Narrow advertised tools; preserve the real schemas and prior results.
+
+        Only the already-admitted native profile reaches this function, after
+        full proxy validation. No new tools, paths or model-generated privileges.
+        """
+        row = json.loads(body)
+        if not row.get("tools"):
+            return body
+        skill_ids = {call["id"] for msg in row["messages"] for call in msg.get("tool_calls", [])
+                     if call["function"]["name"] == "skill"}
+        loaded = any(msg["role"] == "tool" and msg["tool_call_id"] in skill_ids
+                     for msg in row["messages"])
+        allowed = ({"skill"} if not loaded else
+                   {1: {"write"}, 2: {"read", "edit", "write"},
+                    3: {"read", "edit", "write", "bash"}}[self.task["stage"]])
+        descriptions = {
+            "skill": "Load the named local skill.",
+            "write": "Write content to the given absolute filePath.",
+            "edit": "Replace exact oldString with newString in the given absolute filePath.",
+            "read": "Read the given file.",
+            "bash": "Run only the exact authorized test command.",
+        }
+        declarations = []
+        for tool in row["tools"]:
+            fn = tool["function"]
+            if fn["name"] in allowed:
+                declarations.append(dict(tool, function=dict(fn, description=descriptions[fn["name"]])))
+        if not declarations:
+            raise ValueError("NATIVE_STAGE_TOOL_PROFILE")
+        choice = row.get("tool_choice")
+        if type(choice) is dict and choice["function"]["name"] not in allowed:
+            raise ValueError("NATIVE_STAGE_TOOL_PROFILE")
+        row["tools"] = declarations
+        if not loaded:
+            row["max_tokens"] = min(row["max_tokens"], SKILL_OUTPUT)
+        return json.dumps(row, ensure_ascii=True, allow_nan=False, separators=(",", ":")).encode()
 
     def before_forward(self, body, deadline):
         """Hold validated follow-up requests until preceding tool events are reviewed."""
@@ -598,6 +638,8 @@ def run_native(binary, ripgrep, route, task_bundle, source, root, report, timeou
                 "inference_seconds": list(model.inference_seconds),
                 "token_usage": list(model.token_usage), "request_bytes": list(model.request_bytes),
                 "response_bytes": list(model.response_bytes),
+                "output_limits": list(model.output_limits),
+                "finish_reasons": list(model.finish_reasons),
             }
             if worker.is_alive():
                 raise ValueError("NATIVE_PROXY_CLEANUP")
@@ -606,6 +648,8 @@ def run_native(binary, ripgrep, route, task_bundle, source, root, report, timeou
     witnesses = ("namespace_launcher_admitted", "native_skill_preflight", "native_landlock_admitted")
     controlled = code is None and checkpoint is not None and checkpoint.stopped
     report["completion"] = "controller_checkpoint" if controlled else "cli_exit"
+    if model.native_output_limited:
+        raise ValueError("NATIVE_OUTPUT_LIMIT")
     clean = (checkpoint_proxy_complete(report["proxy"]) if controlled
              else runtime.proxy_complete(report["proxy"]))
     if ((code != 0 and not controlled) or not all(report[key] for key in witnesses) or not clean):

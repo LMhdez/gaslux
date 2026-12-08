@@ -137,6 +137,23 @@ class FreeRoutes(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "SSE_MISSING_DONE"):
             proxy.validate_response("text/event-stream", sse.removesuffix(b"data: [DONE]\n\n"))
 
+    def test_response_finish_reason_is_not_confused_with_transport_completion(self):
+        for reason in ("length", "tool_calls", "stop"):
+            receipt = {}
+            row = {"choices": [{"index": 0, "message": {}, "finish_reason": reason}]}
+            proxy.validate_response("application/json", json.dumps(row).encode(), receipt=receipt)
+            self.assertEqual(receipt, {"finish_reason": reason})
+            chunk = {"choices": [{"index": 0, "delta": {}, "finish_reason": reason}]}
+            sse = ("data: " + json.dumps(chunk) + "\n\ndata: [DONE]\n\n").encode()
+            receipt = {}
+            proxy.validate_response("text/event-stream", sse, receipt=receipt)
+            self.assertEqual(receipt, {"finish_reason": reason})
+            receipt = {}
+            with self.assertRaisesRegex(ValueError, "SSE_MISSING_DONE"):
+                proxy.validate_response("text/event-stream", sse.removesuffix(b"data: [DONE]\n\n"),
+                                        receipt=receipt)
+            self.assertEqual(receipt, {})
+
     def test_proxy_accepts_only_alias_and_admitted_tools(self):
         raw = {
             "model": providers.CLIENT_MODEL,
@@ -219,7 +236,7 @@ class NativeWorkspace(unittest.TestCase):
         self.assertEqual(consumer["permission"]["read"]["*"], "deny")
         self.assertEqual(consumer["permission"]["read"][native.Q4OS_CONSUMER], "allow")
         self.assertEqual(config["agent"]["gaslux-lab"]["steps"], native.STAGE_STEPS)
-        self.assertEqual(native.OUTPUT, 768)
+        self.assertEqual(native.OUTPUT, 1536)
         with self.assertRaisesRegex(ValueError, "NATIVE_STAGE_SCOPE"):
             native.local_stages(dict(task, editable=[test, native.Q4OS_CONSUMER]))
 
@@ -242,6 +259,42 @@ class NativeWorkspace(unittest.TestCase):
             self.assertEqual(run.call_count, 1)
             self.assertFalse(result["stages"][0]["accepted"])
             self.assertFalse((source / native.Q4OS_ADAPTER).exists())
+
+    def test_native_stage_profile_narrows_tools_without_changing_schema_or_history(self):
+        test = "auto_tests/tests/test_q4os_calamares_adapter.py"
+        task = dict(self.task(), id=native.Q4OS_TASK, target=native.Q4OS_CONSUMER,
+                    test=test, editable=[test, native.Q4OS_CONSUMER, native.Q4OS_ADAPTER])
+        stages = native.local_stages(task)
+        schema = {"type": "object", "properties": {"filePath": {"type": "string"}},
+                  "required": ["filePath"]}
+        declarations = [{"type": "function", "function": {"name": name, "description": "verbose",
+                                                          "parameters": schema}}
+                        for name in sorted(native.NATIVE_TOOLS)]
+        base = {"model": providers.CLIENT_MODEL, "messages": [{"role": "user", "content": "fixture"}],
+                "tools": declarations, "max_tokens": native.OUTPUT}
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            baseline = native.snapshot(root)
+            gate = native.CheckpointGate(stages[0], root, baseline)
+            first = json.loads(gate.compact_request(json.dumps(base).encode()))
+            self.assertEqual([x["function"]["name"] for x in first["tools"]], ["skill"])
+            self.assertEqual(first["max_tokens"], native.SKILL_OUTPUT)
+            messages = base["messages"] + [
+                {"role": "assistant", "tool_calls": [{"id": "s", "function": {"name": "skill"}}]},
+                {"role": "tool", "tool_call_id": "s", "content": "unaltered skill result"}]
+            after = dict(base, messages=messages)
+            for stage, names in zip(stages, ({"write"}, {"read", "edit", "write"},
+                                               {"read", "edit", "write", "bash"})):
+                gate = native.CheckpointGate(stage, root, baseline)
+                narrowed = json.loads(gate.compact_request(json.dumps(after).encode()))
+                self.assertEqual({x["function"]["name"] for x in narrowed["tools"]}, names)
+                self.assertEqual(narrowed["messages"], messages)
+                self.assertEqual(narrowed["max_tokens"], native.OUTPUT)
+                for tool in narrowed["tools"]:
+                    self.assertEqual(tool["function"]["parameters"], schema)
+            gate = native.CheckpointGate(stages[0], root, baseline)
+            with self.assertRaisesRegex(ValueError, "NATIVE_STAGE_TOOL_PROFILE"):
+                gate.compact_request(json.dumps(dict(after, tools=[declarations[0]])).encode())
 
     def test_checkpoint_fence_waits_for_actual_scoped_write(self):
         test = "auto_tests/tests/test_q4os_calamares_adapter.py"
@@ -494,8 +547,10 @@ class DevWorkspace(unittest.TestCase):
         self.assertGreater(route.timeout, 466)
         self.assertLess(route.timeout, generator.runtime.MODEL_RELAY_TIMEOUT)
         self.assertEqual(generator.runtime.TIMEOUT, 1200)
-        self.assertLessEqual(generator.MAX_LOCAL_SESSION, 360)
-        self.assertLess(generator.MAX_LOCAL_FIRST_SESSION, 480)
+        self.assertLessEqual(generator.MAX_LOCAL_SESSION, 660)
+        self.assertLess(generator.MAX_LOCAL_FIRST_SESSION, 720)
+        self.assertGreaterEqual(generator.MAX_LOCAL_CALL, 1536 / 3.28 + 53)
+        self.assertLess(generator.MAX_LOCAL_CALL, generator.runtime.MODEL_RELAY_TIMEOUT)
         self.assertLessEqual(generator.MAX_LOCAL_CALL, generator.MAX_LOCAL_SESSION)
         self.assertGreaterEqual(generator.MAX_LOCAL_SECONDS,
                                 generator.MAX_LOCAL_FIRST_SESSION + 2 * generator.MAX_LOCAL_SESSION)

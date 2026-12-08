@@ -194,13 +194,16 @@ def usage_counts(row):
     return result
 
 
-def validate_response(content_type, raw):
+def validate_response(content_type, raw, *, receipt=None):
     if not 0 < len(raw) <= MAX_RESPONSE:
         raise ValueError("RESPONSE_SIZE")
     if content_type == "application/json":
         row = response_object(raw)
-        if response_choice(row, stream=False) is None:
+        reason = response_choice(row, stream=False)
+        if reason is None:
             raise ValueError("RESPONSE_NOT_FINISHED")
+        if receipt is not None:
+            receipt["finish_reason"] = reason
         return usage_counts(row)
     if content_type != "text/event-stream":
         raise ValueError("RESPONSE_CONTENT_TYPE")
@@ -210,6 +213,7 @@ def validate_response(content_type, raw):
     if not text.endswith("\n\n"):
         raise ValueError("SSE_INCOMPLETE_EVENT")
     finished = done = False
+    reason = None
     chunks = 0
     usage = None
     for event in text.split("\n\n"):
@@ -245,8 +249,11 @@ def validate_response(content_type, raw):
         chunks += 1
         if finish is not None:
             finished = True
+            reason = finish
     if not done:
         raise ValueError("SSE_MISSING_DONE")
+    if receipt is not None:
+        receipt["finish_reason"] = reason
     return usage
 
 
@@ -298,6 +305,8 @@ class ModelServer(socketserver.UnixStreamServer):
         self.response_bytes = []
         self.output_limits = []
         self.token_usage = []
+        self.finish_reasons = []
+        self.native_output_limited = False
         self.deadline = time.monotonic() + 1200
         super().__init__(str(path), handler)
 
@@ -390,6 +399,9 @@ class Handler(BaseHTTPRequestHandler):
             self.deny(422, "LOCAL_SESSION_TIMEOUT")
             return
         if self.server.checkpoint_gate is not None:
+            if self.server.native_output_limited:
+                self.deny(422, "NATIVE_OUTPUT_LIMIT")
+                return
             decision = self.server.checkpoint_gate.before_forward(body, self.server.deadline)
             if decision == "cancel":
                 # No response and no inference: the controller is terminating
@@ -399,6 +411,11 @@ class Handler(BaseHTTPRequestHandler):
                 return
             if decision != "forward":
                 self.deny(422, "CHECKPOINT_WITNESS_TIMEOUT")
+                return
+            try:
+                body = self.server.checkpoint_gate.compact_request(body)
+            except (ValueError, KeyError, TypeError):
+                self.deny(422, "NATIVE_STAGE_TOOL_PROFILE")
                 return
         # Fixed destination, fixed path, no incoming headers/URLs/credentials.
         route = self.server.route
@@ -415,6 +432,7 @@ class Handler(BaseHTTPRequestHandler):
         self.server.output_limits.append(json.loads(body).get("max_tokens") if local else None)
         response_size = 0
         usage = None
+        receipt = {}
         started = False
         began = time.monotonic()
         stage = "UPSTREAM_REQUEST"
@@ -470,7 +488,11 @@ class Handler(BaseHTTPRequestHandler):
                 if declared is not None and len(payload) != int(declared):
                     raise ValueError("RESPONSE_TRUNCATED")
                 stage = "RESPONSE_VALIDATION"
-                usage = validate_response(content_type, bytes(payload))
+                usage = validate_response(content_type, bytes(payload), receipt=receipt)
+                if self.server.checkpoint_gate is not None and receipt.get("finish_reason") == "length":
+                    # Protocol completion is not an untruncated model operation.
+                    # Deliver the real response but do not spend more inference on this session.
+                    self.server.native_output_limited = True
                 stage = "CLIENT_DELIVERY"
                 self.close_connection = True
                 self.send_response(200)
@@ -496,6 +518,7 @@ class Handler(BaseHTTPRequestHandler):
             self.server.inference_seconds.append(round(time.monotonic() - began, 2))
             self.server.response_bytes.append(response_size)
             self.server.token_usage.append(usage)
+            self.server.finish_reasons.append(receipt.get("finish_reason"))
             if upstream is not None:
                 upstream.close()
 

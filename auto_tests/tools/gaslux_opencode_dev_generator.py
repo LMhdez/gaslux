@@ -27,10 +27,12 @@ MAX_TEST_SECONDS = 30
 MAX_CLOUD_SECONDS = 500
 MAX_CLOUD_ATTEMPTS = 3
 MAX_CLOUD_SESSION = 190
-# Single-file sessions reset model context. Warmup shares the total budget.
-MAX_LOCAL_SESSION = 360
-MAX_LOCAL_FIRST_SESSION = 420
-MAX_LOCAL_CALL = 360
+# Observed slow run: 768 tokens / 234.239s = 3.28 tok/s.
+# A 1536-token code call needs about 468s plus observed prompt evaluation.
+# Keep a separate bounded session budget; do not extend the hosted job limit.
+MAX_LOCAL_SESSION = 660
+MAX_LOCAL_FIRST_SESSION = 690
+MAX_LOCAL_CALL = 560
 MAX_LOCAL_WARMUP = 90
 MAX_LOCAL_SECONDS = MAX_LOCAL_FIRST_SESSION + 2 * MAX_LOCAL_SESSION + 90
 PROMPT = (
@@ -417,7 +419,7 @@ def native_attempt(binary, ripgrep, route, task, source, root, timeout, result, 
                  "NATIVE_BOUNDARY_REJECTED", "NATIVE_BASELINE_SCOPE", "NATIVE_TEST_REJECTED",
                  "NATIVE_CONTRACT_REJECTED", "NATIVE_CLI_ERROR", "NATIVE_TEST_SCOPE",
                  "NATIVE_STAGE_SCOPE", "NATIVE_STAGE_BUDGET", "NATIVE_STAGE_CONTRACT",
-                 "LOCAL_WARMUP_FAILED", "LOCAL_WARMUP_CONTEXT"}
+                 "LOCAL_WARMUP_FAILED", "LOCAL_WARMUP_CONTEXT", "NATIVE_OUTPUT_LIMIT"}
         result["failure"] = str(error) if type(error) is ValueError and str(error) in fixed else iterative.fixed_failure(error)
         if isinstance(error, (trial.TrialFailure, boundary.BoundaryFailure)):
             result["failure_detail"] = getattr(error, "detail", None) or str(error)
