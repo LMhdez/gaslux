@@ -720,10 +720,13 @@ def additional_candidate(pr, base, live):
     if any(_has_blocking_marker(v) for v in (pr.get("title"), pr.get("body"), pr["head"]["ref"])):
         return None
     branch = pr["head"]["ref"]
+    historical = None
     if publisher_created(pr):
-        if not branch.startswith((PREFIX, ci_repair.REPAIR_PREFIX, upstream_importer.IMPORT_PREFIX)):
-            return None
-        if _source_pr_rejected(branch):
+        # The fast path must not bypass recomputed repair/import plans.
+        # Admit historical replay only when its original exact addition is
+        # independently recoverable and matches the current candidate.
+        historical = re.fullmatch(r"bot/gaslux-reuse-pr-([1-9][0-9]*)-([0-9a-f]{40})-([0-9a-f]{40})", branch)
+        if historical is None or historical[3] != base or _source_pr_rejected(branch):
             return None
     head = pr["head"]["sha"]
     if [p["sha"] for p in api("GET", f"/git/commits/{head}")["parents"]] != [base]:
@@ -737,6 +740,24 @@ def additional_candidate(pr, base, live):
     if (not fixture or any(path in live for path in changes)
             or any(entry is None or entry[:2] != ("100644", "blob") for entry in changes.values())):
         return None
+    if historical:
+        source_number, source_head = int(historical[1]), historical[2]
+        source = api("GET", f"/pulls/{source_number}", cache=False)
+        if (not same_repo(source) or source["head"]["sha"] != source_head
+                or (source.get("user") or {}).get("id") not in MAINTAINER_IDS
+                or not additional_unobstructed(source)):
+            return None
+        parents = api("GET", f"/git/commits/{source_head}")["parents"]
+        if len(parents) != 1:
+            return None
+        original = tree(parents[0]["sha"])
+        if any(path in original for path in changes) or delta(original, tree(source_head)) != changes:
+            return None
+        source_reviews = api("GET", f"/pulls/{source_number}/reviews?per_page=100", cache=False)
+        if not isinstance(source_reviews, list) or len(source_reviews) >= 100 or any(
+            row["state"] == "CHANGES_REQUESTED" for row in source_reviews
+        ):
+            return None
     try:
         sources = _fetch_blob_map(changes)
         tool = next(path for path in changes if path != fixture)
@@ -1738,9 +1759,10 @@ def tick(role, *, candidate_path=None, generated_only=False):
         for pr in prs:
             if validate_published_gen_pr(pr, base, live) and integrate(pr, base):
                 return
-            extra = additional_candidate(pr, base, live)
-            if extra and integrate(pr, base, extra=extra):
-                return
+            if generated_only:
+                extra = additional_candidate(pr, base, live)
+                if extra and integrate(pr, base, extra=extra):
+                    return
     if generated_only:
         return
     non_main_prs = [pr for pr in all_prs if (pr.get("base") or {}).get("ref") != "main"]

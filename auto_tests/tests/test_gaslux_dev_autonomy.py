@@ -125,6 +125,13 @@ class DevAutonomyTests(unittest.TestCase):
                 self.assertTrue(all(call.kwargs == {"lab": True} for call in ci.call_args_list))
                 self.assertEqual(any(call.args[0] == "PUT" for call in api.call_args_list), expected)
 
+    def test_fast_historical_path_does_not_bypass_recomputed_repair_or_import(self):
+        for prefix in (autonomy.ci_repair.REPAIR_PREFIX, autonomy.upstream_importer.IMPORT_PREFIX):
+            self.pr["head"]["ref"] = prefix + "fixture-" + self.base
+            with patch.object(autonomy, "api") as api:
+                self.assertIsNone(autonomy.additional_candidate(self.pr, self.base, {}))
+                api.assert_not_called()
+
     def test_merge_uses_exact_candidate_and_server_policy(self):
         with (
             patch.object(autonomy, "ci_state", return_value="passed"),
