@@ -45,12 +45,56 @@ class DevAutonomyTests(unittest.TestCase):
             patch.object(autonomy, "ci_state", return_value="passed"),
             patch.object(autonomy, "current_base", return_value=self.base),
             patch.object(autonomy, "policy_ready", return_value=True),
-            patch.object(autonomy, "api", side_effect=[self.pr, {"merged": True, "sha": "c" * 40}]) as api,
+            patch.dict(autonomy.os.environ, {"GASLUX_SAFETY_REVIEWER_ID": "42"}),
+            patch.object(autonomy, "api", side_effect=[
+                self.pr, [self.safety_review()], {"merged": True, "sha": "c" * 40},
+            ]) as api,
         ):
             self.assertTrue(autonomy.integrate(self.pr, self.base))
         api.assert_called_with(
             "PUT", "/pulls/456/merge", {"sha": self.head, "merge_method": "merge"}
         )
+
+    def safety_review(self, *, reviewer=42, state="APPROVED", head=None):
+        return {"user": {"id": reviewer}, "state": state, "commit_id": head or self.head}
+
+    def test_merge_requires_current_independent_safety_review(self):
+        for reviews in (
+            [],
+            [self.safety_review(reviewer=autonomy.PUBLISHER_ID)],
+            [self.safety_review(head="c" * 40)],
+            [self.safety_review(), self.safety_review(state="DISMISSED")],
+            [self.safety_review(), self.safety_review(reviewer=43, state="CHANGES_REQUESTED")],
+        ):
+            with (
+                self.subTest(reviews=reviews),
+                patch.dict(autonomy.os.environ, {"GASLUX_SAFETY_REVIEWER_ID": "42"}),
+                patch.object(autonomy, "ci_state", return_value="passed"),
+                patch.object(autonomy, "current_base", return_value=self.base),
+                patch.object(autonomy, "policy_ready", return_value=True),
+                patch.object(autonomy, "api", side_effect=[self.pr, reviews]) as api,
+            ):
+                self.assertFalse(autonomy.integrate(self.pr, self.base))
+                api.assert_called_with("GET", "/pulls/456/reviews?per_page=100", cache=False)
+
+    def test_safety_never_approves_changes_to_existing_installer_code(self):
+        target = "auto_tests/tools/fixture_example.py"
+        fixture = "auto_tests/tests/test_fixture_example.py"
+        before = {target: ("100644", "blob", "a" * 40)}
+        after = {
+            target: ("100644", "blob", "b" * 40),
+            fixture: ("100644", "blob", "c" * 40),
+        }
+        with (
+            patch.dict(autonomy.os.environ, {"GASLUX_SAFETY_REVIEWER_ID": "42"}),
+            patch.object(autonomy, "current_base", return_value=self.base),
+            patch.object(autonomy, "tree", side_effect=[before, after]),
+            patch.object(autonomy, "pull_requests", return_value=[self.pr]),
+            patch.object(autonomy, "validate_published_gen_pr", return_value=True),
+            patch.object(autonomy, "api") as api,
+        ):
+            autonomy.review_generated_candidate(42)
+            api.assert_not_called()
 
     def test_red_required_ci_never_calls_merge_api(self):
         with (

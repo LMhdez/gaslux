@@ -468,6 +468,77 @@ def ci_state(pr, failures=None):
     return "passed"
 
 
+def safety_approved(pr):
+    """Require a current GitHub review from the independent Safety identity."""
+    reviewer = os.getenv("GASLUX_SAFETY_REVIEWER_ID", "")
+    if not reviewer.isascii() or not reviewer.isdecimal():
+        return False
+    reviewer_id = int(reviewer)
+    if reviewer_id < 1 or reviewer_id == pr["user"]["id"]:
+        return False
+
+    reviews = api("GET", f"/pulls/{pr['number']}/reviews?per_page=100", cache=False)
+    if not isinstance(reviews, list) or len(reviews) >= 100:
+        return False
+    decisions = {}
+    for review in reviews:
+        user_id = (review.get("user") or {}).get("id")
+        if review["state"] in {"APPROVED", "CHANGES_REQUESTED", "DISMISSED"}:
+            decisions[user_id] = review
+    approval = decisions.get(reviewer_id, {})
+    return (
+        approval.get("state") == "APPROVED"
+        and approval.get("commit_id") == pr["head"]["sha"]
+        and not any(review["state"] == "CHANGES_REQUESTED" for review in decisions.values())
+    )
+
+
+def review_generated_candidate(reviewer):
+    """Review independently under the Safety App without executing candidate code."""
+    if str(reviewer) != os.getenv("GASLUX_SAFETY_REVIEWER_ID") or reviewer == PUBLISHER_ID:
+        raise ValueError("Safety credential identity mismatch")
+    base = current_base()
+    live = tree(base)
+    for candidate in pull_requests("dev"):
+        if not validate_published_gen_pr(candidate, base, live):
+            continue
+        number = candidate["number"]
+        head = candidate["head"]["sha"]
+        changes = delta(live, tree(head))
+        fixture = offline_fixture(changes)
+        if not fixture or any(path in live for path in changes):
+            continue
+        # Independently restrict automatic approvals to new isolated diagnostics.
+        sources = _fetch_blob_map(changes)
+        tool = next(path for path in changes if path != fixture)
+        if not all(offline_python(path, raw, tool) for path, raw in sources.items()):
+            continue
+        if ci_state(candidate) != "passed":
+            continue
+        fresh = api("GET", f"/pulls/{number}", cache=False)
+        if (fresh["state"] != "open" or fresh["draft"] or not publisher_created(fresh)
+                or not same_repo(fresh) or fresh["head"]["sha"] != head
+                or fresh["base"]["ref"] != "dev" or fresh["base"]["sha"] != base
+                or current_base() != base):
+            continue
+        reviews = api("GET", f"/pulls/{number}/reviews?per_page=100", cache=False)
+        if not isinstance(reviews, list) or len(reviews) >= 100 or any(
+            row["state"] == "CHANGES_REQUESTED"
+            or ((row.get("user") or {}).get("id") == reviewer and row["state"] != "COMMENTED")
+            for row in reviews
+        ):
+            continue
+        receipt = api("POST", f"/pulls/{number}/reviews", {
+            "commit_id": head, "event": "APPROVE",
+            "body": "Independent Safety verified trusted CI and the isolated read-only diagnostic scope.",
+        })
+        if (receipt.get("state") != "APPROVED" or receipt.get("commit_id") != head
+                or (receipt.get("user") or {}).get("id") != reviewer):
+            raise RuntimeError("GitHub did not confirm the exact Safety review")
+        report(status="safety_approved", pr=number, head=head, review=receipt.get("id"))
+        return
+
+
 def integrate(pr, base):
     if not publisher_created(pr):
         return False
@@ -487,6 +558,9 @@ def integrate(pr, base):
     if pr["mergeable_state"] != "clean" or ci_state(pr) != "passed":
         return False
     if not policy_ready():
+        return False
+    if not safety_approved(pr):
+        report(status="waiting_for_independent_safety", pr=pr["number"], head=head)
         return False
     result = api("PUT", f"/pulls/{pr['number']}/merge", {"sha": head, "merge_method": "merge"})
     if not result["merged"]:
@@ -1452,7 +1526,7 @@ def tick(role, *, candidate_path=None):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("role", choices=("lifecycle", "generate", "probe", "factory", "integrator"))
+    parser.add_argument("role", choices=("lifecycle", "generate", "probe", "factory", "integrator", "safety"))
     parser.add_argument("--output", default="evidence/gen-candidate.json")
     parser.add_argument("--candidate", default=None)
     parser.add_argument("--opencode", type=Path)
@@ -1476,6 +1550,10 @@ def main():
                                     repo=args.dev_checkout.resolve(strict=True), ripgrep=args.ripgrep,
                                     mode=args.providers, evidence=args.evidence, selected_gap=args.gap,
                                     probe=args.role == "probe")
+    elif args.role == "safety":
+        from gaslux_supervised_admission import review_app_actor
+
+        review_generated_candidate(review_app_actor("safety"))
     else:
         tick(args.role, candidate_path=args.candidate)
 
