@@ -414,7 +414,9 @@ def run(binary, root, role, context, prompt, report, *, product=None, timeout=TI
                                                "inference_seconds": list(model.inference_seconds),
                                                "request_bytes": list(model.request_bytes),
                                                "response_bytes": list(model.response_bytes),
-                                               "profile": ("compact-staged-test-v4" if development is not None
+                                               "output_limits": list(model.output_limits),
+                                               "token_usage": list(model.token_usage),
+                                               "profile": ("compact-staged-test-v5" if development is not None
                                                            and development["task"].get("compact_cycle") is True
                                                            else "compact-sequential-tools-v2")}
                 report["broker_exit_clean"] = outcome == [True]

@@ -89,6 +89,51 @@ class FreeRoutes(unittest.TestCase):
         self.assertEqual(compact[4], messages[4])
         self.assertIn("reasoning_content", messages[1])
 
+    def test_ollama_output_limit_is_forwarded_using_the_supported_field(self):
+        route = providers.routes("local")[0]
+        base = {"model": providers.CLIENT_MODEL, "messages": [{"role": "user", "content": "fixture"}],
+                "stream": True}
+        for limits, expected in (({}, 1024), ({"max_tokens": 512}, 512),
+                                 ({"max_completion_tokens": 384}, 384),
+                                 ({"max_tokens": 512, "max_completion_tokens": 384}, 384),
+                                 ({"max_tokens": 256, "max_completion_tokens": 384}, 256)):
+            with self.subTest(limits=limits):
+                raw = json.dumps({**base, **limits}).encode()
+                checked = proxy.validate_request(raw, model=providers.CLIENT_MODEL,
+                                                 max_output=1024, ollama_output=True)
+                body, _ = route.request(json.loads(checked))
+                sent = json.loads(body)
+                self.assertEqual(sent["max_tokens"], expected)
+                self.assertNotIn("max_completion_tokens", sent)
+                self.assertEqual(sent["stream_options"], {"include_usage": True})
+                self.assertEqual(sent["reasoning_effort"], "none")
+        for limits in ({"max_completion_tokens": 1025}, {"max_tokens": True},
+                       {"max_tokens": 1025, "max_completion_tokens": 128}):
+            with self.assertRaisesRegex(ValueError, "OUTPUT_LIMIT"):
+                proxy.validate_request(json.dumps({**base, **limits}).encode(),
+                                       model=providers.CLIENT_MODEL, max_output=1024, ollama_output=True)
+        # Cloud routing retains its original parameter semantics.
+        cloud = json.loads(proxy.validate_request(
+            json.dumps({**base, "max_completion_tokens": 384}).encode(),
+            model=providers.CLIENT_MODEL, max_output=1024))
+        self.assertEqual(cloud["max_completion_tokens"], 384)
+        self.assertNotIn("max_tokens", cloud)
+
+    def test_usage_receipt_never_exposes_untrusted_response_text(self):
+        usage = {"prompt_tokens": 2300, "completion_tokens": 90, "private_text": "sentinel"}
+        result = {"choices": [{"index": 0, "message": {"content": "private"},
+                               "finish_reason": "stop"}], "usage": usage}
+        expected = {"prompt_tokens": 2300, "completion_tokens": 90}
+        self.assertEqual(proxy.validate_response("application/json", json.dumps(result).encode()), expected)
+        finish = {"choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]}
+        final = {"choices": [], "usage": usage}
+        sse = ("data: " + json.dumps(finish) + "\n\ndata: " + json.dumps(final)
+               + "\n\ndata: [DONE]\n\n").encode()
+        self.assertEqual(proxy.validate_response("text/event-stream", sse), expected)
+        self.assertIsNone(proxy.usage_counts({"usage": {"prompt_tokens": True, "completion_tokens": 1}}))
+        with self.assertRaisesRegex(ValueError, "SSE_MISSING_DONE"):
+            proxy.validate_response("text/event-stream", sse.removesuffix(b"data: [DONE]\n\n"))
+
     def test_proxy_accepts_only_alias_and_admitted_tools(self):
         raw = {
             "model": providers.CLIENT_MODEL,

@@ -47,7 +47,8 @@ def reject_constant(_):
     raise ValueError("NON_JSON_CONSTANT")
 
 
-def validate_request(raw, *, compact_tools=False, model=MODEL, tools=ALLOWED_TOOLS, max_output=MAX_OUTPUT):
+def validate_request(raw, *, compact_tools=False, model=MODEL, tools=ALLOWED_TOOLS,
+                     max_output=MAX_OUTPUT, ollama_output=False):
     if not 0 < len(raw) <= MAX_REQUEST:
         raise ValueError("REQUEST_SIZE")
     row = json.loads(raw, object_pairs_hook=unique_object, parse_constant=reject_constant)
@@ -101,7 +102,16 @@ def validate_request(raw, *, compact_tools=False, model=MODEL, tools=ALLOWED_TOO
     for key in ("max_tokens", "max_completion_tokens"):
         if key in row and (type(row[key]) is not int or not 1 <= row[key] <= max_output):
             raise ValueError("OUTPUT_LIMIT")
-    if "max_tokens" not in row and "max_completion_tokens" not in row:
+    if ollama_output:
+        # Ollama v0.40.17's ChatCompletionRequest recognizes max_tokens,
+        # not max_completion_tokens. Validate both aliases above and enforce
+        # the stricter requested cap; never let a client alias bypass num_predict.
+        limits = [row[key] for key in ("max_tokens", "max_completion_tokens") if key in row]
+        row.pop("max_completion_tokens", None)
+        row["max_tokens"] = min(limits, default=max_output)
+        if row.get("stream") is True:
+            row["stream_options"] = {"include_usage": True}
+    elif "max_tokens" not in row and "max_completion_tokens" not in row:
         row["max_tokens"] = max_output
     if "stream" in row and type(row["stream"]) is not bool:
         raise ValueError("STREAM_TYPE")
@@ -166,13 +176,25 @@ def response_choice(row, *, stream):
     return finish
 
 
+def usage_counts(row):
+    """Report only bounded numeric counters, never provider text or payloads."""
+    usage = row.get("usage")
+    if type(usage) is not dict:
+        return None
+    counts = [usage.get(key) for key in ("prompt_tokens", "completion_tokens")]
+    if not all(type(value) is int and 0 <= value <= 10_000_000 for value in counts):
+        return None
+    return {"prompt_tokens": counts[0], "completion_tokens": counts[1]}
+
+
 def validate_response(content_type, raw):
     if not 0 < len(raw) <= MAX_RESPONSE:
         raise ValueError("RESPONSE_SIZE")
     if content_type == "application/json":
-        if response_choice(response_object(raw), stream=False) is None:
+        row = response_object(raw)
+        if response_choice(row, stream=False) is None:
             raise ValueError("RESPONSE_NOT_FINISHED")
-        return
+        return usage_counts(row)
     if content_type != "text/event-stream":
         raise ValueError("RESPONSE_CONTENT_TYPE")
     # SSE line endings may be LF, CRLF, or CR. Require a complete blank-line
@@ -182,6 +204,7 @@ def validate_response(content_type, raw):
         raise ValueError("SSE_INCOMPLETE_EVENT")
     finished = done = False
     chunks = 0
+    usage = None
     for event in text.split("\n\n"):
         if not event:
             continue
@@ -206,15 +229,18 @@ def validate_response(content_type, raw):
         row = response_object(payload.encode("utf-8"))
         # OpenAI stream_options.include_usage permits a final usage-only chunk.
         if row.get("choices") == [] and finished and type(row.get("usage")) is dict:
+            usage = usage_counts(row) or usage
             continue
         if finished:
             raise ValueError("SSE_AFTER_FINISH")
         finish = response_choice(row, stream=True)
+        usage = usage_counts(row) or usage
         chunks += 1
         if finish is not None:
             finished = True
     if not done:
         raise ValueError("SSE_MISSING_DONE")
+    return usage
 
 
 REQUEST_FAILURES = frozenset({
@@ -260,6 +286,8 @@ class ModelServer(socketserver.UnixStreamServer):
         self.inference_seconds = []
         self.request_bytes = []
         self.response_bytes = []
+        self.output_limits = []
+        self.token_usage = []
         self.deadline = time.monotonic() + 1200
         super().__init__(str(path), handler)
 
@@ -335,9 +363,10 @@ class Handler(BaseHTTPRequestHandler):
             raw = self.rfile.read(size)
             if len(raw) != size:
                 raise ValueError("INCOMPLETE_REQUEST")
+            local = self.server.route is None or self.server.route.provider == "ollama"
             body = validate_request(raw, compact_tools=self.server.compact_tools,
                                     model=self.server.client_model, tools=self.server.tools,
-                                    max_output=self.server.max_output)
+                                    max_output=self.server.max_output, ollama_output=local)
         except (ValueError, TypeError, UnicodeError, RecursionError, OSError) as error:
             self.deny(category=fixed_category(error, REQUEST_FAILURES, "REQUEST_PARSE"))
             return
@@ -356,7 +385,9 @@ class Handler(BaseHTTPRequestHandler):
             path = route.path
             body, headers = route.request(json.loads(body))
         self.server.request_bytes.append(len(body))
+        self.server.output_limits.append(json.loads(body).get("max_tokens") if local else None)
         response_size = 0
+        usage = None
         started = False
         began = time.monotonic()
         stage = "UPSTREAM_REQUEST"
@@ -410,7 +441,7 @@ class Handler(BaseHTTPRequestHandler):
                 if declared is not None and len(payload) != int(declared):
                     raise ValueError("RESPONSE_TRUNCATED")
                 stage = "RESPONSE_VALIDATION"
-                validate_response(content_type, bytes(payload))
+                usage = validate_response(content_type, bytes(payload))
                 stage = "CLIENT_DELIVERY"
                 self.close_connection = True
                 self.send_response(200)
@@ -433,6 +464,7 @@ class Handler(BaseHTTPRequestHandler):
         finally:
             self.server.inference_seconds.append(round(time.monotonic() - began, 2))
             self.server.response_bytes.append(response_size)
+            self.server.token_usage.append(usage)
             if upstream is not None:
                 upstream.close()
 
