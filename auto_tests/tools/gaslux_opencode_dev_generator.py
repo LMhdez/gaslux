@@ -29,7 +29,7 @@ import gaslux_opencode_workspace as broker
 MAX_TEST_REQUEST = 256 * 1024
 MAX_TEST_SECONDS = 30
 MAX_CLOUD_SECONDS = 500
-MAX_CLOUD_ATTEMPTS = 3
+MAX_CLOUD_ATTEMPTS = 8  # bounded selected routes; global 500s deadline is unchanged
 MAX_CLOUD_SESSION = 190
 # Observed slow run: 768 tokens / 234.239s = 3.28 tok/s.
 # A 1536-token code call needs about 468s plus observed prompt evaluation.
@@ -729,6 +729,10 @@ def generate(
                 .get("UPSTREAM_AUTH")
             ):
                 router.pause(route, 900)
+            elif mode == "cloud" and not report.get("accepted"):
+                errors = (report.get("proxy_diagnostics") or {}).get("upstream_http_errors", [])
+                if any(row.get("status") in (400, 404, 405, 415, 422) for row in errors):
+                    router.reject_route(route)
             if updates is not None:
                 accepted = accepted or (updates, report)
                 if not compare:

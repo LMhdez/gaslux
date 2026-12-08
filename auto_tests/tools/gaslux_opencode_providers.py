@@ -71,6 +71,9 @@ class Route:
             row["reasoning_effort"] = "none"
             row["messages"] = compact_local_history(row["messages"])
         elif self.provider == "openrouter":
+            if "max_completion_tokens" in row:
+                limit = row.pop("max_completion_tokens")
+                row["max_tokens"] = min(limit, row.get("max_tokens", limit))
             row["provider"] = {
                 "max_price": {"prompt": 0, "completion": 0},
                 "require_parameters": True,
@@ -78,6 +81,9 @@ class Route:
         elif self.provider == "gemini":
             row.pop("parallel_tool_calls", None)
             row.pop("stream_options", None)
+            if "max_completion_tokens" in row:
+                limit = row.pop("max_completion_tokens")
+                row["max_tokens"] = min(limit, row.get("max_tokens", limit))
         headers = {
             "Content-Type": "application/json",
             "Accept": "application/json, text/event-stream",
@@ -223,11 +229,18 @@ class Router:
     def __init__(self, candidates):
         self.candidates = candidates
         self.cooldown = {}
+        self.failed_routes = set()
 
     def available(self):
         for route in self.candidates:
-            if self.cooldown.get(route.provider, 0) <= time.monotonic():
+            if ((route.provider, route.model) not in self.failed_routes
+                    and self.cooldown.get(route.provider, 0) <= time.monotonic()):
                 yield route
+
+    def reject_route(self, route):
+        # A model-specific protocol or endpoint failure must not block other
+        # eligible free models, nor be retried on every gap in the same cycle.
+        self.failed_routes.add((route.provider, route.model))
 
     def pause(self, route, seconds):
         self.cooldown[route.provider] = time.monotonic() + seconds

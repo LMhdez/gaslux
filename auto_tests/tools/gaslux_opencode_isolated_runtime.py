@@ -534,6 +534,7 @@ def run(binary, root, role, context, prompt, report, *, product=None, timeout=TI
                 if route:
                     report["retry_after_seconds"] = model.retry_after
                 report["proxy_diagnostics"] = {"denial_categories": dict(model.denial_categories),
+                                               "upstream_http_errors": list(model.upstream_http_errors),
                                                "inference_seconds": list(model.inference_seconds),
                                                "request_bytes": list(model.request_bytes),
                                                "response_bytes": list(model.response_bytes),

@@ -7,6 +7,7 @@ client may reach this single socket. Never expose this endpoint publicly.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import http.client
 from http.server import BaseHTTPRequestHandler
 import json
@@ -281,6 +282,130 @@ def fixed_category(error, allowed, fallback):
     return fallback
 
 
+def upstream_error_kind(status, raw):
+    """Emit only fixed classifications and numeric HTTP status, never error text."""
+    try:
+        row = json.loads(raw)
+        error = row.get("error", row)
+        message = error.get("message", "") if isinstance(error, dict) else ""
+        if not isinstance(message, str):
+            message = ""
+        message = message.lower()
+    except (ValueError, TypeError, AttributeError, RecursionError):
+        message = ""
+    if status in (402, 429):
+        return "quota"
+    if status in (401, 403):
+        return "auth"
+    if status >= 500:
+        return "unavailable"
+    if "thought_signature" in message or "thought signature" in message:
+        return "thought_signature"
+    if status == 404 or "no endpoints" in message or "no provider" in message:
+        return "endpoint_unavailable"
+    if status in (400, 422):
+        return "request_rejected"
+    return "http_other"
+
+
+def call_identity(call):
+    """Bind provider metadata to the exact tool name, ID and semantic arguments."""
+    fn = call["function"]
+    args = json.loads(fn["arguments"], object_pairs_hook=unique_object, parse_constant=reject_constant)
+    if type(args) is not dict:
+        raise ValueError("GEMINI_SIGNATURE_SCOPE")
+    return (call["id"], fn["name"], hashlib.sha256(
+        json.dumps(args, sort_keys=True, ensure_ascii=True, allow_nan=False,
+                   separators=(",", ":")).encode()).hexdigest())
+
+
+class GeminiSignatures:
+    """Session-local provider-only metadata; not accepted from the agent or logged.
+
+    Reassociate only exact calls in an already validated client history.
+    Never fabricate signatures or preserve metadata from a failed response.
+    """
+    def __init__(self):
+        self.entries = {}
+
+    def capture(self, content_type, raw, tools):
+        if content_type == "application/json":
+            parts = [response_object(raw)["choices"][0]["message"]]
+        else:
+            normalized = raw.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n")
+            parts = []
+            for event in normalized.split("\n\n"):
+                data = "\n".join(line[5:].removeprefix(" ") for line in event.splitlines()
+                                 if line.startswith("data:"))
+                if not data or data == "[DONE]":
+                    continue
+                choices = response_object(data.encode())["choices"]
+                if choices:
+                    parts.append(choices[0]["delta"])
+        calls = {}
+        for part in parts:
+            for index, call in enumerate(part.get("tool_calls") or []):
+                if not isinstance(call, dict):
+                    raise ValueError("GEMINI_SIGNATURE_SCOPE")
+                number = call.get("index", index)
+                if type(number) is not int or not 0 <= number < 16:
+                    raise ValueError("GEMINI_SIGNATURE_SCOPE")
+                item = calls.setdefault(number, {"id": "", "function": {"name": "", "arguments": ""}})
+                for key in ("id",):
+                    value = call.get(key)
+                    if value:
+                        if not isinstance(value, str) or item[key] not in ("", value):
+                            raise ValueError("GEMINI_SIGNATURE_SCOPE")
+                        item[key] = value
+                fn = call.get("function") or {}
+                for key in ("name", "arguments"):
+                    value = fn.get(key)
+                    if value:
+                        if not isinstance(value, str):
+                            raise ValueError("GEMINI_SIGNATURE_SCOPE")
+                        if key == "name" and item["function"][key] not in ("", value):
+                            raise ValueError("GEMINI_SIGNATURE_SCOPE")
+                        if key == "name":
+                            item["function"][key] = value
+                        else:
+                            item["function"][key] += value
+                extra = call.get("extra_content")
+                if extra is not None:
+                    google = extra.get("google") if isinstance(extra, dict) else None
+                    signature = google.get("thought_signature") if isinstance(google, dict) else None
+                    if signature is not None:
+                        if (not isinstance(signature, str) or not signature.isascii()
+                                or not 1 <= len(signature) <= 65536
+                                or any(c not in "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/=_-" for c in signature)
+                                or item.get("signature") not in (None, signature)):
+                            raise ValueError("GEMINI_SIGNATURE_SCOPE")
+                        item["signature"] = signature
+        pending = {}
+        for item in calls.values():
+            if "signature" not in item:
+                continue
+            if (not 0 < len(item["id"]) <= 128 or item["function"]["name"] not in tools
+                    or len(item["function"]["arguments"]) > MAX_REQUEST):
+                raise ValueError("GEMINI_SIGNATURE_SCOPE")
+            identity = call_identity(item)
+            if self.entries.get(identity, item["signature"]) != item["signature"]:
+                raise ValueError("GEMINI_SIGNATURE_SCOPE")
+            pending[identity] = item["signature"]
+        if len(set(self.entries) | set(pending)) > 64:
+            raise ValueError("GEMINI_SIGNATURE_SCOPE")
+        self.entries.update(pending)
+
+    def restore(self, row):
+        for msg in row["messages"]:
+            if msg["role"] != "assistant":
+                continue
+            for call in msg.get("tool_calls", []):
+                signature = self.entries.get(call_identity(call))
+                if signature:
+                    call["extra_content"] = {"google": {"thought_signature": signature}}
+        return row
+
+
 class ModelServer(socketserver.UnixStreamServer):
     # A serial server deliberately prevents parallel inference through this
     # capability. Requests and responses are never logged or retained.
@@ -306,6 +431,8 @@ class ModelServer(socketserver.UnixStreamServer):
         self.output_limits = []
         self.token_usage = []
         self.finish_reasons = []
+        self.upstream_http_errors = []
+        self.gemini_signatures = GeminiSignatures() if route and route.provider == "gemini" else None
         self.native_output_limited = False
         self.deadline = time.monotonic() + 1200
         super().__init__(str(path), handler)
@@ -427,7 +554,16 @@ class Handler(BaseHTTPRequestHandler):
         upstream = http.client.HTTPConnection("127.0.0.1", 11434, timeout=timeout) if local else None
         if route:
             path = route.path
-            body, headers = route.request(json.loads(body))
+            try:
+                row = json.loads(body)
+                if self.server.gemini_signatures is not None:
+                    row = self.server.gemini_signatures.restore(row)
+                body, headers = route.request(row)
+                if len(body) > MAX_REQUEST:
+                    raise ValueError("REQUEST_SIZE")
+            except (ValueError, TypeError, KeyError, RecursionError):
+                self.deny(422, "UPSTREAM_REQUEST_METADATA")
+                return
         self.server.request_bytes.append(len(body))
         self.server.output_limits.append(json.loads(body).get("max_tokens") if local else None)
         response_size = 0
@@ -454,6 +590,16 @@ class Handler(BaseHTTPRequestHandler):
                             category = "UPSTREAM_AUTH"
                         elif response.status >= 500:
                             category = "UPSTREAM_UNAVAILABLE"
+                    if route:
+                        # Bounded read; do not retain or print response bodies, headers or IDs.
+                        try:
+                            raw_error = response.read(8192)
+                        except (OSError, http.client.HTTPException):
+                            raw_error = b""
+                        self.server.upstream_http_errors.append({
+                            "status": int(response.status),
+                            "kind": upstream_error_kind(response.status, raw_error),
+                        })
                     # Do not let the CLI spend more quota retrying this route.
                     # The outside controller owns fallback and retry policy.
                     self.deny(422 if route else 502, category)
@@ -489,6 +635,8 @@ class Handler(BaseHTTPRequestHandler):
                     raise ValueError("RESPONSE_TRUNCATED")
                 stage = "RESPONSE_VALIDATION"
                 usage = validate_response(content_type, bytes(payload), receipt=receipt)
+                if self.server.gemini_signatures is not None:
+                    self.server.gemini_signatures.capture(content_type, bytes(payload), self.server.tools)
                 if self.server.checkpoint_gate is not None and receipt.get("finish_reason") == "length":
                     # Protocol completion is not an untruncated model operation.
                     # Deliver the real response but do not spend more inference on this session.

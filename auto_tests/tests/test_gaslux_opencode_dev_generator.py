@@ -71,6 +71,75 @@ class FreeRoutes(unittest.TestCase):
             clock += 31
             self.assertEqual(list(router.available()), [first, second, local])
 
+    def test_failed_model_does_not_block_alternates_or_repeat_next_gap(self):
+        first = providers.Route("openrouter", "a:free", "example.invalid", "/v1", "fixture")
+        second = providers.Route("openrouter", "b:free", "example.invalid", "/v1", "fixture")
+        router = providers.Router([first, second])
+        router.reject_route(first)
+        self.assertEqual(list(router.available()), [second])
+        self.assertEqual(list(router.available()), [second])
+
+    def test_cloud_token_limit_is_translated_without_increasing_or_relaxing_cost(self):
+        for provider in ("gemini", "openrouter"):
+            route = providers.Route(provider, "fixture", "example.invalid", "/v1", "key")
+            body, _ = route.request({"model": providers.CLIENT_MODEL, "messages": [],
+                                     "max_completion_tokens": 384, "max_tokens": 256})
+            sent = json.loads(body)
+            self.assertEqual(sent["max_tokens"], 256)
+            self.assertNotIn("max_completion_tokens", sent)
+            if provider == "openrouter":
+                self.assertEqual(sent["provider"]["max_price"], {"prompt": 0, "completion": 0})
+                self.assertIs(sent["provider"]["require_parameters"], True)
+
+    def test_gemini_signatures_are_session_local_and_exact_call_bound(self):
+        call = {"id": "function-call-1", "type": "function",
+                "function": {"name": "skill", "arguments": '{"name":"gaslux-history-reuse"}'}}
+        signed = {**call, "extra_content": {"google": {"thought_signature": "opaque123=="}}}
+        row = {"choices": [{"index": 0, "message": {"tool_calls": [signed]}, "finish_reason": "tool_calls"}]}
+        cache = proxy.GeminiSignatures()
+        raw = json.dumps(row).encode()
+        proxy.validate_response("application/json", raw)
+        cache.capture("application/json", raw, {"skill"})
+        history = {"messages": [{"role": "assistant", "tool_calls": [json.loads(json.dumps(call))]}]}
+        self.assertEqual(cache.restore(history)["messages"][0]["tool_calls"][0], signed)
+        for changed in ({**call, "id": "another"}, {**call, "function": {"name": "skill", "arguments": "{}"}}):
+            clean = {"messages": [{"role": "assistant", "tool_calls": [changed]}]}
+            self.assertNotIn("extra_content", cache.restore(clean)["messages"][0]["tool_calls"][0])
+        clean = {"messages": [{"role": "assistant", "tool_calls": [call]}]}
+        self.assertNotIn("extra_content", proxy.GeminiSignatures().restore(clean)["messages"][0]["tool_calls"][0])
+        # Client-supplied metadata is still rejected by the original proxy gate.
+        with self.assertRaises(ValueError):
+            proxy.validate_request(json.dumps({"model": providers.CLIENT_MODEL, "messages": [
+                {"role": "assistant", "tool_calls": [signed]}]}).encode(),
+                model=providers.CLIENT_MODEL, tools={"skill"})
+
+    def test_gemini_stream_signature_reassembles_fragmented_arguments(self):
+        first = {"choices": [{"index": 0, "delta": {"tool_calls": [
+            {"index": 0, "id": "call-1", "type": "function",
+             "function": {"name": "skill", "arguments": '{"name":'},
+             "extra_content": {"google": {"thought_signature": "signature=="}}}
+        ]}, "finish_reason": None}]}
+        second = {"choices": [{"index": 0, "delta": {"tool_calls": [
+            {"index": 0, "function": {"arguments": '"fixture"}'}}
+        ]}, "finish_reason": "tool_calls"}]}
+        raw = ("data: " + json.dumps(first) + "\n\ndata: " + json.dumps(second) + "\n\ndata: [DONE]\n\n").encode()
+        proxy.validate_response("text/event-stream", raw)
+        cache = proxy.GeminiSignatures()
+        cache.capture("text/event-stream", raw, {"skill"})
+        call = {"id": "call-1", "type": "function", "function": {"name": "skill", "arguments": '{"name": "fixture"}'}}
+        result = cache.restore({"messages": [{"role": "assistant", "tool_calls": [call]}]})
+        self.assertEqual(result["messages"][0]["tool_calls"][0]["extra_content"],
+                         {"google": {"thought_signature": "signature=="}})
+
+    def test_http_diagnostics_only_expose_fixed_categories(self):
+        for status, message, expected in ((400, "missing thought_signature SECRET", "thought_signature"),
+                                          (404, "no endpoints SECRET", "endpoint_unavailable"),
+                                          (429, "SECRET", "quota"),
+                                          (400, "unknown SECRET", "request_rejected")):
+            self.assertEqual(proxy.upstream_error_kind(status, json.dumps({"error": {"message": message}}).encode()),
+                             expected)
+        self.assertEqual(proxy.upstream_error_kind(400, b"not-json"), "request_rejected")
+
     def test_local_context_preserves_unique_results_and_call_ids(self):
         raw = "source text\n" * 100
         messages = [
