@@ -175,6 +175,90 @@ class ScheduleTests(unittest.TestCase):
                     self.assertTrue(all(row["status"] == "ALREADY_RUNNING"
                                         for row in result["decisions"]))
 
+    def test_stale_empty_queue_is_excluded_only_after_exact_run_and_job_checks(self):
+        old_time = (NOW - timedelta(hours=27)).isoformat()
+        old = run(when=NOW - timedelta(hours=27), id=47900456227, status="queued",
+                  conclusion=None, updated_at=old_time)
+        later = run(when=NOW - timedelta(hours=2), id=102, head_sha="b"*40)
+        recent = run(when=NOW-timedelta(minutes=2), id=103, status="queued",
+                     conclusion=None, updated_at=(NOW-timedelta(minutes=2)).isoformat())
+        calls = []
+        def opener(req, timeout):
+            self.assertTrue(req.has_header("Authorization"))
+            calls.append(req.full_url)
+            if req.full_url.endswith("/runs/47900456227"):
+                return Response(json.dumps(old).encode())
+            if req.full_url.endswith("/runs/47900456227/jobs?per_page=1&filter=all"):
+                return Response(b'{"total_count":0,"jobs":[]}')
+            self.fail("unexpected request")
+        retained, ids = pi.remove_confirmed_orphans([old, later, recent], now=NOW,
+                                                    opener=opener, token="offline-test-token")
+        self.assertEqual(ids, [old["id"]])
+        self.assertEqual(retained, [later, recent])
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(pi.decision(retained, NOW, task="clock"), "ALREADY_RUNNING")
+        self.assertEqual(pi.decision([later], NOW, task="clock"), "DISPATCH")
+
+    def test_orphan_uncertainty_or_real_jobs_always_blocks(self):
+        created = NOW - timedelta(hours=27)
+        old = run(when=created, id=47900456227, status="queued", conclusion=None,
+                  updated_at=created.isoformat())
+        later = run(when=NOW-timedelta(hours=2), id=102, head_sha="b"*40)
+        for current, inventory in (
+            (old, {"total_count": 1, "jobs": [{"status": "queued"}]}),
+            (old, {"total_count": 0, "jobs": [{}]}),
+            (old, {"total_count": False, "jobs": []}),
+            ({**old, "status": "in_progress"}, {"total_count": 0, "jobs": []}),
+            ({**old, "updated_at": NOW.isoformat()}, {"total_count": 0, "jobs": []}),
+            (None, None),
+        ):
+            with self.subTest(current=current, inventory=inventory):
+                def opener(req, timeout):
+                    if current is None:
+                        raise OSError("unavailable")
+                    return Response(json.dumps(inventory if "/jobs?" in req.full_url else current).encode())
+                retained, ids = pi.remove_confirmed_orphans([old, later], now=NOW, opener=opener,
+                                                            token="offline-test-token")
+                self.assertEqual(ids, [])
+                self.assertEqual(retained, [old, later])
+        for item, history in (
+            ({**old, "status": "waiting"}, [later]),
+            ({**old, "status": "in_progress"}, [later]),
+            ({**old, "updated_at": NOW.isoformat()}, [later]),
+            (old, []),
+            (old, [{**later, "head_sha": old["head_sha"]}]),
+        ):
+            retained, ids = pi.remove_confirmed_orphans([item, *history], now=NOW,
+                opener=lambda *args, **kwargs: self.fail("unexpected orphan lookup"), token="offline-test-token")
+            self.assertEqual(ids, [])
+            self.assertEqual(retained, [item, *history])
+
+    def test_orphan_recovery_dispatches_once_using_existing_state_and_inputs(self):
+        old_time = (NOW - timedelta(hours=27)).isoformat()
+        old = run(when=NOW-timedelta(hours=27), id=47900456227, status="queued",
+                  conclusion=None, updated_at=old_time)
+        later = run(when=NOW-timedelta(hours=2), id=102, head_sha="b"*40)
+        url = pi.API + "gaslux-agent-clock.yml/runs?branch=main&per_page=100"
+        with tempfile.TemporaryDirectory() as tmp:
+            home = self.home(tmp, dry_run=False)
+            calls = []
+            fallback = mock_api(calls, {url: [old, later]})
+            def opener(req, timeout):
+                if req.full_url.endswith("/runs/47900456227"):
+                    return Response(json.dumps(old).encode())
+                if req.full_url.endswith("/runs/47900456227/jobs?per_page=1&filter=all"):
+                    return Response(b'{"total_count":0,"jobs":[]}')
+                return fallback(req, timeout)
+            result = self.tick(home, opener=opener)
+            self.assertIn({"task": "gaslux-agent-clock.yml", "status": "ORPHAN_QUEUE_EXCLUDED",
+                           "run_id": old["id"]}, result["decisions"])
+            posts = [json.loads(body) for uri, method, body in calls
+                     if method == "POST" and "gaslux-agent-clock" in uri]
+            self.assertEqual(posts, [{"ref":"main","inputs":{"role":"auto"}}])
+            calls.clear()
+            self.tick(home, NOW+timedelta(minutes=1), opener)
+            self.assertFalse(any(method == "POST" for _, method, _ in calls))
+
     def test_failure_is_not_a_reason_to_stop_next_tick(self):
         with tempfile.TemporaryDirectory() as tmp:
             home = self.home(tmp, dry_run=False)
