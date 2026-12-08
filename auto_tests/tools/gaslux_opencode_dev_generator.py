@@ -1,0 +1,655 @@
+"""Run exact-dev development tasks through the existing isolated OpenCode runtime."""
+
+from __future__ import annotations
+
+import ast
+from dataclasses import replace
+import hashlib
+import json
+import os
+import re
+import shutil
+import tempfile
+import time
+from pathlib import Path
+from urllib.request import Request, build_opener
+
+import gaslux_conflict_resolver as resolver
+import gaslux_opencode_dev_workspace as workspace
+import gaslux_opencode_isolated_runtime as runtime
+import gaslux_opencode_iterative as iterative
+import gaslux_opencode_parent_boundary as boundary
+import gaslux_opencode_product_shadow as shadow
+import gaslux_opencode_providers as providers
+import gaslux_opencode_trial as trial
+import gaslux_opencode_workspace as broker
+
+MAX_TEST_REQUEST = 256 * 1024
+MAX_TEST_SECONDS = 30
+MAX_CLOUD_SECONDS = 500
+MAX_CLOUD_ATTEMPTS = 3
+MAX_CLOUD_SESSION = 190
+# Observed slow run: 768 tokens / 234.239s = 3.28 tok/s.
+# A 1536-token code call needs about 468s plus observed prompt evaluation.
+# Keep a separate bounded session budget; do not extend the hosted job limit.
+MAX_LOCAL_SESSION = 660
+MAX_LOCAL_FIRST_SESSION = 690
+MAX_LOCAL_CALL = 560
+MAX_LOCAL_WARMUP = 90
+MAX_LOCAL_SECONDS = MAX_LOCAL_FIRST_SESSION + 2 * MAX_LOCAL_SESSION + 90
+PROMPT = (
+    "Load gaslux-history-reuse with the skill tool, then inspect the real exact-dev task. "
+    "Use the complete editable preimages and SHA values returned by inspect_task; do not reread them. "
+    "Use the supplied upstream excerpt; read additional source only when essential. "
+    "Run_tests before editing. Do not spend extra calls repeating known context. "
+    "Make the smallest in-scope change with exact current SHAs; use replace_candidates "
+    "to batch related files rather than separate calls. "
+    "Use stdlib unittest assertions against actual behavior and disposable fixtures. "
+    "For a new file, use its empty preimage and empty before. "
+    "When tests return RED, fix the candidate and rerun them; finish only after PASS. "
+    "No unrelated edits, shell, external services, physical disks, authority changes or publishing."
+)
+
+
+LOCAL_PROMPT = (
+    "Load gaslux-history-reuse. Call inspect_task once for numbered files, versions, source and baseline. "
+    "Use stage_file for one small edit at a time, following the pending order. "
+    "Call the next tool directly; do not generate a plan, explanation or duplicate source text. "
+    "Each edit needs only file number, current version, unique before text and replacement. "
+    "For a new file before is empty. Do not copy entire existing files. "
+    "Implement the adapter, wire its actual consumer, then add concise unittest behavior checks. "
+    "The broker runs the full candidate tests automatically after all files are staged. "
+    "Repair RED with a small edit; finish immediately on PASS. "
+    "Read/search only for missing context. Never claim authority or disk writes."
+)
+
+
+def prepare_task(gap, base, source, upstream):
+    target, test = gap["target_path"], gap["test_path"]
+    # Keep test-only inventory tasks from editing the product or any existing
+    # test. Capability tasks receive only their exact inventoried paths.
+    editable = {test}
+    if gap["kind"] == "missing_distro_capability":
+        editable.update((gap["expected_module"], target))
+    if not all(
+        resolver.is_allowed_path(path) and path.endswith(".py") for path in editable | {target}
+    ):
+        raise ValueError("TASK_PATH_SCOPE")
+    paths = editable | {target}
+    target_file = source / target
+    if target_file.is_file():
+        dependencies = ast.parse(broker.read_bounded(target_file, workspace.MAX_FILE))
+        paths.update(
+            f"assets/live/{node.module}.py"
+            for node in ast.walk(dependencies)
+            if isinstance(node, ast.ImportFrom) and node.module and node.module.isidentifier()
+        )
+    stem = Path(target).stem.removeprefix("gaslux_")
+    tests = (source / "auto_tests/tests").glob("test_" + stem.split("_")[0] + "*preflight*.py")
+    paths.update(path.relative_to(source).as_posix() for path in sorted(tests)[:3])
+    references = {}
+    for path in sorted(paths):
+        item = source / path
+        if item.is_file() and item.stat().st_size <= workspace.MAX_FILE:
+            references[path] = broker.read_bounded(item, workspace.MAX_FILE).decode("utf-8")
+        elif path == target or (path in editable and item.exists()):
+            raise ValueError("TASK_TARGET_UNAVAILABLE")
+    task = {
+        "id": gap["id"],
+        "kind": gap["kind"],
+        "roles": gap["roles"],
+        "base": base,
+        "target": target,
+        "test": test,
+        "editable": sorted(editable),
+        "instructions": (
+            "Add missing behavioral coverage. Investigate related tests to avoid duplication."
+            if gap["kind"] == "missing_behavioral_test"
+            else "Adapt read-only upstream behavior. Add and wire the module and test it. "
+            "Preserve failure handling and authority checks. "
+            "No disk, firmware, bootloader or installer writes."
+        ),
+    }
+    if upstream:
+        identifier = f"upstream:{upstream['repository']}@{upstream['commit']}:{upstream['path']}"
+        task["upstream"] = {"file": identifier, "license": upstream["license"]["spdx"]}
+        references[identifier] = upstream["bytes"].decode("utf-8", errors="replace")
+    return {"task": task, "references": references}
+
+
+def bounded_result(status, diagnosis, **extra):
+    return dict(status=status, diagnosis=diagnosis, **extra)
+
+
+def candidate_tests(updates, task, source, root):
+    test = task["test"]
+    if not updates or test not in updates:
+        return bounded_result("RED", "MISSING_BEHAVIORAL_TEST", cases=0)
+    missing = sorted(set(task["editable"]) - updates.keys())
+    if missing:
+        return bounded_result("RED", "INCOMPLETE_TASK", files=missing, cases=0)
+    existing_test = source / test
+    if existing_test.is_file():
+        existing = broker.read_bounded(existing_test, workspace.MAX_FILE)
+        required_prefix = existing if existing.endswith(b"\n") else existing + b"\n"
+        if not updates[test].encode("utf-8").startswith(required_prefix):
+            return bounded_result("RED", "APPEND_TO_EXISTING_TEST", file=test, cases=0)
+    for path, text in updates.items():
+        try:
+            resolver._validate_merged_bytes(path, text.encode("utf-8"))
+        except SyntaxError as error:
+            return bounded_result("RED", "PYTHON_SYNTAX", file=path, line=error.lineno, cases=0)
+        except (ValueError, UnicodeError, RecursionError):
+            return bounded_result("RED", "STATIC_SCOPE_REJECTED", file=path, cases=0)
+
+    with tempfile.TemporaryDirectory(prefix="tests-", dir=root) as temp:
+        scratch = Path(temp)
+        product = scratch / "product"
+        shutil.copytree(source, product, copy_function=shutil.copyfile)
+        for path, text in updates.items():
+            destination = product / path
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            destination.write_text(text, encoding="utf-8")
+        task_tmp = scratch / "temp"
+        task_tmp.mkdir()
+        argv = boundary.sandbox_base() + [
+            "--ro-bind",
+            str(product),
+            "/product",
+            "--bind",
+            str(task_tmp),
+            "/scratch",
+            "--setenv",
+            "PATH",
+            "/usr/bin:/bin",
+            "--setenv",
+            "HOME",
+            "/scratch",
+            "--setenv",
+            "TMPDIR",
+            "/scratch",
+            "--setenv",
+            "PYTHONPATH",
+            "/product:/product/assets/live",
+            "--chdir",
+            "/product",
+            "/usr/bin/prlimit",
+            "--cpu=20",
+            "--as=536870912",
+            "--nproc=96",
+            "--fsize=8388608",
+            "--",
+            "/usr/bin/python3",
+            "-B",
+            "-m",
+            "unittest",
+            "-v",
+            test,
+        ]
+        try:
+            code, stdout, stderr = trial.bounded_process(
+                argv, task_tmp, {"PATH": "/usr/bin:/bin"}, timeout=MAX_TEST_SECONDS
+            )
+        except trial.TrialFailure as error:
+            return bounded_result("RED", error.category, cases=0)
+        matches = re.findall(rb"^Ran ([1-9][0-9]{0,3}) tests? in [0-9.]+s$", stderr, re.M)
+        if code == 0 and len(matches) == 1 and stderr.rstrip().endswith(b"\nOK"):
+            return bounded_result("PASS", "BEHAVIORAL_TESTS_PASSED", cases=int(matches[0]))
+        if b"bwrap:" in stderr:
+            return bounded_result("RED", boundary.classify_failure(stderr), cases=0)
+        # Send only narrowly formatted unittest diagnostics back to the model.
+        # The controller report and uploaded artifacts omit these lines.
+        diagnostics = [
+            line[:220]
+            for line in (stdout + stderr).decode("utf-8", errors="replace").splitlines()
+            if re.match(
+                r"^(FAIL: |ERROR: |AssertionError\b|"
+                r"(?:Import|ModuleNotFound|Type|Value|Name|Attribute|FileNotFound)Error: )",
+                line,
+            )
+        ]
+        return bounded_result("RED", "BEHAVIORAL_TESTS_FAILED", details=diagnostics[-6:], cases=0)
+
+
+class TestController:
+    def __init__(self, task, source, root):
+        self.task, self.source, self.root = task, source, root
+        self.observed = []
+        self.verdicts = []
+        self.passing = None
+
+    def serve(self, channel):
+        with channel.makefile("rb") as stream:
+            for _ in range(broker.MAX_CALLS + 1):
+                raw = stream.readline(MAX_TEST_REQUEST + 1)
+                if not raw:
+                    return
+                if not raw.endswith(b"\n") or len(raw) > MAX_TEST_REQUEST:
+                    raise ValueError("TEST_REQUEST_LIMIT")
+                updates = json.loads(raw)
+                if (
+                    type(updates) is not dict
+                    or set(updates) - set(self.task["editable"])
+                    or any(
+                        type(text) is not str
+                        or not 0 < len(text.encode("utf-8")) <= workspace.MAX_FILE
+                        for text in updates.values()
+                    )
+                ):
+                    raise ValueError("TEST_REQUEST_SCOPE")
+                result = candidate_tests(updates, self.task, self.source, self.root)
+                self.observed.append((workspace.revision(updates), result["status"]))
+                self.verdicts.append({"status": result["status"], "cases": result["cases"],
+                                      "diagnosis": result["diagnosis"],
+                                      "edited_files": len(updates)})
+                self.passing = (updates, result["cases"]) if result["status"] == "PASS" else None
+                channel.sendall((json.dumps(result, ensure_ascii=False) + "\n").encode("utf-8"))
+        raise ValueError("TEST_REQUEST_COUNT")
+
+
+def verify_journal(state, events, controller, references):
+    files = sorted(state.glob("event-*.json"))
+    if [p.name for p in files] != [f"event-{i:02}.json" for i in range(len(events) + 1)]:
+        raise ValueError("DEV_JOURNAL_ORDER")
+    rows = [json.loads(broker.read_bounded(path, 2048)) for path in files]
+    proof = rows[0].get("proof", {})
+    if (
+        rows[0].get("event") != "sandbox"
+        or type(proof.get("landlock_abi")) is not int
+        or proof["landlock_abi"] < 4
+        or any(proof.get(key) is not True for key in iterative.PROOF_KEYS)
+        or [row.get("event") for row in rows[1:]] != events
+        or not controller.passing
+    ):
+        raise ValueError("DEV_JOURNAL_BINDING")
+    edits, tested = {}, []
+    for row in rows[1:]:
+        if row["event"] in {"replace_candidate", "replace_candidates", "stage_file"}:
+            changes = row["edits"] if row["event"] == "replace_candidates" else [row]
+            if not isinstance(changes, list) or not 1 <= len(changes) <= workspace.MAX_BATCH_EDITS:
+                raise ValueError("DEV_EDIT_BINDING")
+            paths = set()
+            for change in changes:
+                path = change["path"]
+                if path in paths or change["before"] != edits.get(path, workspace.digest(references.get(path, ""))):
+                    raise ValueError("DEV_EDIT_BINDING")
+                paths.add(path)
+                edits[path] = change["sha256"]
+        if row["event"] == "run_tests":
+            tested.append((row["sha256"], row["status"]))
+        if "test" in row:
+            # Compact calls contain the actual controller test receipt.
+            # It must match the cumulative exact-file revision at this event.
+            receipt = row["test"]
+            if (row["event"] not in {"inspect_task", "replace_candidates", "stage_file"}
+                    or type(receipt) is not dict or set(receipt) != {"sha256", "status"}
+                    or receipt["status"] not in {"RED", "PASS"}
+                    or receipt["sha256"] != workspace.digest(json.dumps(edits, sort_keys=True))
+                    or (row["event"] == "inspect_task" and edits)):
+                raise ValueError("DEV_TEST_BINDING")
+            tested.append((receipt["sha256"], receipt["status"]))
+    updates, cases = controller.passing
+    if (
+        not edits
+        or tested != controller.observed
+        or tested[0] != (workspace.revision({}), "RED")
+        or tested[-1] != (workspace.revision(updates), "PASS")
+        or edits != {path: workspace.digest(text) for path, text in updates.items()}
+    ):
+        raise ValueError("DEV_TEST_BINDING")
+    return {path: source.encode("utf-8") for path, source in updates.items()}, cases
+
+
+def warm_local_model(timeout):
+    """Warm the digest-pinned local model with a synthetic, non-product prompt."""
+    request = Request("http://127.0.0.1:11434/api/generate",
+                      data=json.dumps({"model": providers.LOCAL_MODEL,
+                                       "prompt": "Reply OK.", "stream": False,
+                                       "think": False, "keep_alive": "30m",
+                                       "options": {"num_ctx": providers.CONTEXT,
+                                                   "num_predict": 4}}).encode(),
+                      headers={"Content-Type": "application/json"}, method="POST")
+    try:
+        with build_opener(providers.NoRedirect()).open(request, timeout=timeout) as response:
+            raw = response.read(65537)
+        if len(raw) > 65536:
+            raise ValueError("LOCAL_WARMUP_FAILED")
+        row = json.loads(raw)
+        if type(row) is not dict or row.get("done") is not True:
+            raise ValueError("LOCAL_WARMUP_FAILED")
+        keys = ("load_duration", "prompt_eval_count", "prompt_eval_duration",
+                "eval_count", "eval_duration", "total_duration")
+        metrics = {key: row.get(key) for key in keys}
+        if not all(type(value) is int and 0 <= value <= 10**13 for value in metrics.values()):
+            raise ValueError("LOCAL_WARMUP_FAILED")
+        snapshot = trial.model_snapshot()
+        if not snapshot or snapshot.get("context_length", 0) < providers.CONTEXT:
+            raise ValueError("LOCAL_WARMUP_CONTEXT")
+        return {"metrics": metrics, "loaded_model": snapshot}
+    except (OSError, UnicodeError, TypeError, json.JSONDecodeError):
+        raise ValueError("LOCAL_WARMUP_FAILED") from None
+
+
+CHECKPOINT_SCHEMA = "gaslux-q4os-checkpoint-v1"
+CHECKPOINT_MODEL_DIGEST = "56671c2ab9385f9cfcb404638e32cd62d88e3501d44822208363c010179a3c90"
+
+
+def checkpoint_binding(bundle, stage, route, updates):
+    import gaslux_opencode_native_dev as native
+    task = bundle["task"]
+    upstream = task.get("upstream", {}).get("file")
+    return {"schema": CHECKPOINT_SCHEMA, "base": task["base"], "task": task["id"],
+            "stage": stage["stage"], "editable": stage["editable"],
+            "provider": route.provider, "model": route.model, "model_digest": CHECKPOINT_MODEL_DIGEST,
+            "opencode": trial.VERSION, "context": providers.CONTEXT,
+            "upstream": hashlib.sha256(bundle["references"][upstream].encode("utf-8")).hexdigest(),
+            "contract": hashlib.sha256((native.Q4OS_CHECK + native.Q4OS_HELPER_CHECK).encode()).hexdigest(),
+            "prefix": workspace.revision(updates)}
+
+
+def checkpoint_file(bundle, stage):
+    # Intermediate Q4OS checkpoints only. The final test stage always requires
+    # a real admitted model session in the current run.
+    directory = os.getenv("GASLUX_CHECKPOINT_DIR")
+    if (not directory or bundle["task"]["id"] != "q4os-calamares-integration"
+            or stage["stage"] not in (1, 2)):
+        return None
+    root = Path(directory)
+    if not root.is_absolute() or root.is_symlink():
+        raise ValueError("NATIVE_STAGE_SCOPE")
+    root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    return root / ("stage-%d.json" % stage["stage"])
+
+
+def load_checkpoint(file, binding):
+    if file is None or file.is_symlink() or not file.is_file():
+        return None
+    try:
+        if file.stat().st_size > 4 * workspace.MAX_FILE:
+            return None
+        row = json.loads(file.read_text(encoding="utf-8"))
+        if (type(row) is not dict or set(row) != {"binding", "updates", "sha256"}
+                or row["binding"] != binding or type(row["updates"]) is not dict):
+            return None
+        updates = row["updates"]
+        if set(updates) != set(binding["editable"]) or any(
+            type(text) is not str or not 0 < len(text.encode("utf-8")) <= workspace.MAX_FILE
+            for text in updates.values()
+        ) or row["sha256"] != workspace.revision(updates):
+            return None
+        for path, text in updates.items():
+            resolver._validate_merged_bytes(path, text.encode("utf-8"))
+        return updates
+    except (OSError, ValueError, TypeError, SyntaxError, UnicodeError, RecursionError):
+        return None
+
+
+def save_checkpoint(file, binding, edits):
+    if file is None:
+        return
+    row = {"binding": binding, "updates": edits, "sha256": workspace.revision(edits)}
+    with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=file.parent,
+                                     prefix=".checkpoint-", delete=False) as handle:
+        temp = Path(handle.name)
+        try:
+            json.dump(row, handle, sort_keys=True)
+            handle.flush()
+            os.fsync(handle.fileno())
+        except BaseException:
+            temp.unlink(missing_ok=True)
+            raise
+    try:
+        os.replace(temp, file)
+    finally:
+        temp.unlink(missing_ok=True)
+
+
+def staged_native(binary, ripgrep, route, bundle, source, root, timeout, result):
+    """Validate cached and generated deltas on exact dev; never reuse agent scratch."""
+    import gaslux_opencode_native_dev as native
+
+    stages = native.local_stages(bundle["task"])
+    deadline = time.monotonic() + timeout
+    product = root / "checkpoint-product"
+    shutil.copytree(source, product, copy_function=shutil.copyfile)
+    updates = {}
+    result["stages"] = []
+    for stage in stages:
+        report = {"stage": stage["stage"], "editable": stage["editable"], "accepted": False,
+                  "attempts": []}
+        result["stages"].append(report)
+        result["failure_stage"] = "native_stage_" + str(stage["stage"])
+        file = checkpoint_file(bundle, stage)
+        binding = checkpoint_binding(bundle, stage, route, updates) if file else None
+        cached = load_checkpoint(file, binding)
+        if file and (file.exists() or file.is_symlink()) and cached is None:
+            file.unlink()
+        correction = None
+        native_attempts = 0
+        for _ in range(3 if cached is not None else 2):
+            remaining = int(deadline - time.monotonic())
+            if remaining < 35:
+                raise ValueError("NATIVE_STAGE_BUDGET")
+            cap = MAX_LOCAL_FIRST_SESSION if stage["stage"] == 1 else MAX_LOCAL_SESSION
+            stage_route = replace(route, timeout=min(route.timeout, MAX_LOCAL_CALL, cap))
+            attempt_report = {"origin": "cache_revalidated" if cached is not None else "native",
+                              "accepted": False}
+            report["attempts"].append(attempt_report)
+            # All retries start from the last accepted prefix, not rejected bytes.
+            if cached is not None:
+                edits = cached
+                cached = None
+            else:
+                native_attempts += 1
+                with tempfile.TemporaryDirectory(prefix="native-stage-", dir=root) as temp:
+                    edits = native.run_native(binary, ripgrep, stage_route,
+                                              dict(bundle, task=dict(stage, correction=correction)),
+                                              product, Path(temp), attempt_report, min(cap, remaining))
+            if set(edits) != set(stage["editable"]) or set(edits) & updates.keys():
+                raise ValueError("NATIVE_STAGE_SCOPE")
+            for path, text in edits.items():
+                resolver._validate_merged_bytes(path, text.encode("utf-8"))
+            proposal = {**updates, **edits}
+            verdict = "PASS"
+            failure = "NATIVE_STAGE_CONTRACT"
+            if bundle["task"]["id"] == native.Q4OS_TASK and not stage["stage_test"]:
+                with tempfile.TemporaryDirectory(prefix="checkpoint-verify-", dir=root) as temp:
+                    check_product = Path(temp) / "product"
+                    shutil.copytree(product, check_product, copy_function=shutil.copyfile)
+                    for path, text in edits.items():
+                        destination = check_product / path
+                        destination.parent.mkdir(parents=True, exist_ok=True)
+                        destination.write_text(text, encoding="utf-8")
+                    verdict = native.q4os_check(check_product, root, helper_only=stage["stage"] == 1)
+                attempt_report["checkpoint_contract"] = verdict
+            if stage.get("controller_test"):
+                check = candidate_tests(proposal, bundle["task"], source, root)
+                attempt_report["checkpoint_tests"] = {key: check[key] for key in ("status", "diagnosis", "cases")}
+                if check["status"] != "PASS" or check["cases"] < 5:
+                    verdict = check["diagnosis"] if check["status"] != "PASS" else "INSUFFICIENT_CASES"
+                    failure = "NATIVE_TEST_REJECTED"
+            report.update({key: value for key, value in attempt_report.items() if key != "accepted"})
+            if verdict != "PASS":
+                attempt_report["diagnosis"] = verdict
+                if attempt_report["origin"] == "cache_revalidated":
+                    file.unlink(missing_ok=True)
+                    correction = None
+                    continue
+                if (verdict in native.Q4OS_DIAGNOSES or verdict in
+                        ("BEHAVIORAL_TESTS_FAILED", "INSUFFICIENT_CASES")) and native_attempts == 1:
+                    correction = "BEHAVIORAL_TESTS_FAILED" if verdict == "INSUFFICIENT_CASES" else verdict
+                    continue
+                raise ValueError(failure)
+            for path, text in edits.items():
+                destination = product / path
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                destination.write_text(text, encoding="utf-8")
+            updates = proposal
+            attempt_report.update(accepted=True, checkpoint_sha256=workspace.revision(updates))
+            report.update(accepted=True, checkpoint_sha256=workspace.revision(updates))
+            if attempt_report["origin"] == "native":
+                save_checkpoint(file, binding, edits)
+            break
+        if not report["accepted"]:
+            raise ValueError("NATIVE_STAGE_CONTRACT")
+    return updates
+
+
+def native_attempt(binary, ripgrep, route, task, source, root, timeout, result, started):
+    import gaslux_opencode_native_dev as native
+
+    candidate = None
+    try:
+        if task["task"]["id"] == native.Q4OS_TASK:
+            result["independent_baseline"] = native.q4os_check(source, root)
+            if result["independent_baseline"] != "MISSING_CONTRACT":
+                raise ValueError("NATIVE_BASELINE_SCOPE")
+        result["failure_stage"] = "local_warmup"
+        remaining = int(timeout - (time.monotonic() - started))
+        if remaining < 35:
+            raise ValueError("NATIVE_STAGE_BUDGET")
+        result["warmup"] = warm_local_model(min(MAX_LOCAL_WARMUP, remaining))
+        remaining = int(timeout - (time.monotonic() - started))
+        if remaining < 35:
+            raise ValueError("NATIVE_STAGE_BUDGET")
+        updates = staged_native(binary, ripgrep, route, task, source, root, remaining, result)
+        result["failure_stage"] = "independent_tests"
+        check = candidate_tests(updates, task["task"], source, root)
+        result["independent_tests"] = {key: check[key] for key in ("status", "diagnosis", "cases")}
+        if check["status"] != "PASS":
+            raise ValueError("NATIVE_TEST_REJECTED")
+        if task["task"]["id"] == native.Q4OS_TASK:
+            # Fresh trusted copy of exact dev plus only the extracted bytes.
+            # No test code or files from the agent's mutable scratch are reused.
+            with tempfile.TemporaryDirectory(prefix="native-verify-", dir=root) as temp:
+                product = Path(temp) / "product"
+                shutil.copytree(source, product, copy_function=shutil.copyfile)
+                for path, text in updates.items():
+                    destination = product / path
+                    destination.parent.mkdir(parents=True, exist_ok=True)
+                    destination.write_text(text, encoding="utf-8")
+                result["independent_contract"] = native.q4os_check(product, root)
+            if result["independent_contract"] != "PASS":
+                raise ValueError("NATIVE_CONTRACT_REJECTED")
+        snapshot = trial.model_snapshot()
+        result["ollama_loaded_model"] = snapshot
+        if not snapshot or snapshot.get("context_length", 0) < providers.CONTEXT:
+            raise ValueError("MODEL_CONTEXT_NOT_APPLIED")
+        result.update(accepted=True, cases=check["cases"], tested_sha256=workspace.revision(updates),
+                      profile="native-staged-v1", failure_stage=None)
+        candidate = {path: text.encode("utf-8") for path, text in updates.items()}
+    except (ValueError, KeyError, TypeError, OSError, RuntimeError) as error:
+        fixed = {"NATIVE_TREE_SCOPE", "NATIVE_TREE_SPECIAL", "NATIVE_TREE_LIMIT", "NATIVE_DELETION",
+                 "NATIVE_DIFF_SCOPE", "NATIVE_MODE_SCOPE", "NATIVE_DIFF_BYTES", "NATIVE_TOOL_SCOPE",
+                 "NATIVE_COMMAND_SCOPE", "NATIVE_EVENT_SCOPE", "NATIVE_SKILL_WITNESS",
+                 "NATIVE_OPERATION_WITNESS", "NATIVE_ROUTE_SCOPE", "NATIVE_PROXY_CLEANUP",
+                 "NATIVE_BOUNDARY_REJECTED", "NATIVE_BASELINE_SCOPE", "NATIVE_TEST_REJECTED",
+                 "NATIVE_CONTRACT_REJECTED", "NATIVE_CLI_ERROR", "NATIVE_TEST_SCOPE",
+                 "NATIVE_STAGE_SCOPE", "NATIVE_STAGE_BUDGET", "NATIVE_STAGE_CONTRACT",
+                 "LOCAL_WARMUP_FAILED", "LOCAL_WARMUP_CONTEXT", "NATIVE_OUTPUT_LIMIT"}
+        result["failure"] = str(error) if type(error) is ValueError and str(error) in fixed else iterative.fixed_failure(error)
+        if isinstance(error, (trial.TrialFailure, boundary.BoundaryFailure)):
+            result["failure_detail"] = getattr(error, "detail", None) or str(error)
+    result["elapsed_seconds"] = round(time.monotonic() - started, 2)
+    return candidate, result
+
+
+def attempt(binary, ripgrep, route, task, source, root, timeout):
+    started = time.monotonic()
+    result = {
+        "provider": route.provider,
+        "model": route.model,
+        "catalog_context": route.context,
+        "requested_context": providers.CONTEXT,
+        "opencode_version": trial.VERSION,
+        "accepted": False,
+    }
+    local = route.provider == "ollama"
+    if local:
+        return native_attempt(binary, ripgrep, route, task, source, root, timeout, result, started)
+    controller = TestController(task["task"], source, root)
+    try:
+        state, events, skills = runtime.run(
+            binary,
+            root,
+            None,
+            providers.CONTEXT,
+            LOCAL_PROMPT if local else PROMPT,
+            result,
+            development=task,
+            test_ipc=controller.serve,
+            route=route,
+            ripgrep=ripgrep,
+            timeout=timeout,
+        )
+        updates, cases = verify_journal(state, events, controller, task["references"])
+        if route.provider == "ollama":
+            snapshot = trial.model_snapshot()
+            result["ollama_loaded_model"] = snapshot
+            if not snapshot or snapshot.get("context_length", 0) < providers.CONTEXT:
+                raise ValueError("MODEL_CONTEXT_NOT_APPLIED")
+        # Rerun the same immutable bytes in a fresh namespace after MCP exit.
+        check = candidate_tests(
+            {path: raw.decode() for path, raw in updates.items()}, task["task"], source, root
+        )
+        if check["status"] != "PASS" or check["cases"] != cases:
+            raise ValueError("DEV_INDEPENDENT_RECHECK")
+        result.update(
+            accepted=True,
+            native_skills=skills,
+            native_operations=events,
+            cases=cases,
+            tested_sha256=workspace.revision({path: raw.decode() for path, raw in updates.items()}),
+        )
+    except (ValueError, KeyError, TypeError, OSError, RuntimeError) as error:
+        updates = None
+        result["failure"] = iterative.fixed_failure(error)
+        if isinstance(error, (trial.TrialFailure, boundary.BoundaryFailure)):
+            result["failure_detail"] = getattr(error, "detail", None) or str(error)
+    result["test_verdicts"] = controller.verdicts
+    result["elapsed_seconds"] = round(time.monotonic() - started, 2)
+    return updates, result
+
+
+def generate(
+    binary, ripgrep, repo, base, gap, upstream, router, *, mode, start_time, compare=False
+):
+    deadline = start_time + (MAX_CLOUD_SECONDS if mode == "cloud" else MAX_LOCAL_SECONDS)
+    observations = []
+    accepted = None
+    with tempfile.TemporaryDirectory(prefix="gaslux-dev-opencode-") as temp:
+        root = Path(temp)
+        source = root / "product"
+        shadow.read_tree(repo, base, source)
+        task = prepare_task(gap, base, source, upstream)
+        for route in router.available():
+            remaining = int(deadline - time.monotonic())
+            if remaining < 35 or len(observations) >= MAX_CLOUD_ATTEMPTS:
+                break
+            with tempfile.TemporaryDirectory(prefix="session-", dir=root) as session:
+                cap = MAX_CLOUD_SESSION if mode == "cloud" else MAX_LOCAL_SECONDS
+                updates, report = attempt(
+                    binary, ripgrep, route, task, source, Path(session), min(cap, remaining)
+                )
+            observations.append(report)
+            if report.get("retry_after_seconds"):
+                router.pause(route, report["retry_after_seconds"])
+            elif (
+                (report.get("proxy_diagnostics") or {})
+                .get("denial_categories", {})
+                .get("UPSTREAM_AUTH")
+            ):
+                router.pause(route, 900)
+            if updates is not None:
+                accepted = accepted or (updates, report)
+                if not compare:
+                    break
+            if report.get("failure_detail") in {
+                "BWRAP_NAMESPACE_DENIED",
+                "BWRAP_UNAVAILABLE",
+                "BWRAP_OPTION_UNSUPPORTED",
+                "SKILL_RIPGREP_MISSING",
+                "LANDLOCK_UNAVAILABLE",
+            }:
+                break
+    return accepted, observations

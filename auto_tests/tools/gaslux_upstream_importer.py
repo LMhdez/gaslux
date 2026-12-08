@@ -3,7 +3,9 @@
 
 from __future__ import annotations
 
+import base64
 import hashlib
+from pathlib import Path
 import re
 from urllib.error import HTTPError
 
@@ -33,12 +35,119 @@ SAFE_DELTA_PATTERNS = (
 )
 
 
+# Captured 2026-12-08 from GitHub's non-truncated exact-commit tree and
+# Contents API. These are reviewed source pins, not a mutable remote cache.
+# Changes require review of the inventory, both blobs and the contract.
+Q4OS_PIN_REPO = "calamares/calamares"
+Q4OS_PIN_COMMIT = "95aa33fd2f0ea6f081fe604fb84eb829fc806d86"
+Q4OS_PIN_DIRECTORY = Path("docs/upstream-evidence/calamares-95aa33fd2f0e")
+Q4OS_PIN_FILES = (
+    ("src/modules/bootloader/main.py", "bootloader-main.py.txt",
+     "4ac067b7b448100a8f10abcef517e231a981d332", 37104),
+    ("LICENSES/GPL-3.0-or-later.txt", "GPL-3.0-or-later.txt",
+     "94a9ed024d3859793618152ea559a168bbcbb5e2", 35147),
+)
+
+
+def pinned_q4os_evidence(sources, *, root=None):
+    """Return exact reviewed upstream evidence and an offline notice reader.
+
+    The reader exposes only the two captured regular-file tree entries and
+    their verified bytes. It is not a general GitHub API or a live metadata
+    assertion. Never substitute other files, commits or licenses.
+    """
+    matches = [row for row in sources
+               if row.get("repository", "").casefold() == Q4OS_PIN_REPO]
+    if (len(matches) != 1 or matches[0].get("sha") != Q4OS_PIN_COMMIT
+            or "q4os" not in matches[0].get("roles", ())):
+        raise ValueError("Q4OS_PIN_INVENTORY_MISMATCH")
+    directory = (reuse.ROOT if root is None else Path(root)) / Q4OS_PIN_DIRECTORY
+    rows, blobs = [], {}
+    for path, filename, sha, size in Q4OS_PIN_FILES:
+        file = directory / filename
+        if file.is_symlink() or not file.is_file() or file.stat().st_size != size:
+            raise ValueError("Q4OS_PIN_FILE_MISMATCH")
+        raw = file.read_bytes()
+        if len(raw) != size or git_blob_sha(raw) != sha:
+            raise ValueError("Q4OS_PIN_BLOB_MISMATCH")
+        blobs[sha] = raw
+        rows.append({"path": path, "sha": sha, "mode": "100644", "type": "blob"})
+    def get(repository, route):
+        if repository.casefold() != Q4OS_PIN_REPO:
+            raise ValueError("Q4OS_PIN_ROUTE")
+        if route == "":
+            # Public status was verified when the exact snapshot was captured.
+            return {"full_name": Q4OS_PIN_REPO, "private": False}
+        if route == f"/git/trees/{Q4OS_PIN_COMMIT}?recursive=1":
+            return {"tree": [dict(row) for row in rows], "truncated": False}
+        for sha, raw in blobs.items():
+            if route == f"/git/blobs/{sha}":
+                return {"sha": sha, "encoding": "base64", "size": len(raw),
+                        "content": base64.b64encode(raw).decode("ascii")}
+        raise ValueError("Q4OS_PIN_ROUTE")
+    path, _, source_sha, _ = Q4OS_PIN_FILES[0]
+    raw = _fetch_verified_blob(Q4OS_PIN_REPO, Q4OS_PIN_COMMIT, path,
+                               get=get, expected_sha=source_sha)
+    lic = verify_reuse_file_license(Q4OS_PIN_REPO, Q4OS_PIN_COMMIT, path, raw,
+                                    get(Q4OS_PIN_REPO, f"/git/trees/{Q4OS_PIN_COMMIT}?recursive=1"),
+                                    get=get)
+    if lic is None or lic["blob"] != Q4OS_PIN_FILES[1][2]:
+        raise ValueError("Q4OS_PIN_LICENSE_MISMATCH")
+    return ({"repository": Q4OS_PIN_REPO, "commit": Q4OS_PIN_COMMIT, "path": path,
+             "license": lic, "bytes": raw[:6000], "evidence_origin": "reviewed_pin"}, get)
+
+
+def verify_reuse_file_license(repository, commit, source_path, raw, tree, *, get=reuse.public_get):
+    """Verify one REUSE-licensed source, not a repository-wide license."""
+    if not reuse.REPOSITORY.fullmatch(repository) or not history_ast.SHA.fullmatch(commit):
+        return None
+    if tree.get("truncated") or not raw or len(raw) > MAX_IMPORT_BYTES:
+        return None
+    declarations = re.findall(rb"^[ \t]*#[ \t]*SPDX-License-Identifier:[ \t]*(.+?)[ \t]*\r?$", raw[:8192], re.M)
+    if len(declarations) != 1 or declarations[0] not in {b"GPL-3.0-only", b"GPL-3.0-or-later"}:
+        return None
+    spdx = declarations[0].decode("ascii")
+    source_blob = git_blob_sha(raw)
+    license_path = f"LICENSES/{spdx}.txt"
+    entries = {item["path"]: item for item in tree.get("tree", [])
+               if item.get("type") == "blob" and item.get("mode") == "100644"}
+    source = entries.get(source_path, {})
+    sha = entries.get(license_path, {}).get("sha", "")
+    if source.get("sha") != source_blob or not history_ast.SHA.fullmatch(sha):
+        return None
+    metadata = get(repository, "")
+    if metadata.get("full_name", "").casefold() != repository.casefold() or metadata.get("private") is not False:
+        return None
+    text = history_ast.blob_bytes(sha, get(repository, f"/git/blobs/{sha}"))
+    if not 0 < len(text) <= 65536 or b"\x00" in text:
+        return None
+    lower = text.lower()
+    if not all(marker in lower for marker in (b"gnu general public license", b"version 3, 29 june 2007")):
+        return None
+    return {"spdx": spdx, "path": license_path, "blob": sha,
+            "source_path": source_path, "source_blob": source_blob}
+
+
 def license_notice(repository, commit, record, updates, get=reuse.public_get, *, require_file_spdx=True):
     """Preserve the verified repository license notice for imported upstream artifacts."""
     spdx = record["spdx"]
     if spdx not in COMPATIBLE_SPDX or not history_ast.SHA.fullmatch(record.get("blob", "")):
         return None
-    if require_file_spdx:
+    source_record = "source_path" in record
+    source_notice = b""
+    if source_record:
+        if require_file_spdx:
+            return None
+        source_path = record["source_path"]
+        tree = get(repository, f"/git/trees/{commit}?recursive=1")
+        raw_source = _fetch_verified_blob(repository, commit, source_path, get=get,
+                                          expected_sha=record.get("source_blob"))
+        if verify_reuse_file_license(repository, commit, source_path, raw_source, tree, get=get) != record:
+            return None
+        copyrights = re.findall(rb"^[ \t]*#[ \t]*SPDX-FileCopyrightText:[^\r\n]+", raw_source[:8192], re.M)
+        source_notice = (f"Source file: {source_path}\nSource blob: {record['source_blob']}\n".encode()
+                         + b"\n".join(line.strip() for line in copyrights) + b"\n")
+    elif require_file_spdx:
         declaration = re.compile(rb"^\s*#\s*SPDX-License-Identifier:\s*" + re.escape(spdx.encode()) + rb"\s*$", re.M)
         if not all(data and declaration.search(data[:4096]) for data in updates.values()):
             return None
@@ -49,9 +158,11 @@ def license_notice(repository, commit, record, updates, get=reuse.public_get, *,
     if b"\x00" in raw or len(raw) > 65536:
         return None
     slug = re.sub(r"[^a-z0-9-]+", "-", repository.lower()).strip("-")
+    if source_record:
+        slug += "-" + record["source_blob"][:12]
     path = f"docs/upstream-licenses/{slug}-{commit[:12]}.txt"
-    preface = f"Source: https://github.com/{repository}/tree/{commit}\nLicense: {spdx}\n\n".encode()
-    return path, preface + raw
+    preface = f"Source: https://github.com/{repository}/tree/{commit}\nLicense: {spdx}\n".encode()
+    return path, preface + source_notice + b"\n" + raw
 
 
 # Pinned, reviewed reusable non-writer artifacts from Libertix and Hop forks.

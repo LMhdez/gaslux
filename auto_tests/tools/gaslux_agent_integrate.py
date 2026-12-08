@@ -36,7 +36,8 @@ def _rate_limit_delay(exc: urllib.error.HTTPError, attempt: int) -> float | None
     headers = getattr(exc, "headers", None) or {}
     retry_after = headers.get("Retry-After")
     if retry_after and str(retry_after).strip().isdigit():
-        return min(max(float(int(str(retry_after).strip())), 1.0), 30.0)
+        wait = max(float(int(str(retry_after).strip())), 1.0)
+        return wait if wait <= 30.0 else None
     remaining = str(headers.get("X-RateLimit-Remaining", "")).strip()
     reset = str(headers.get("X-RateLimit-Reset", "")).strip()
     if exc.code == 403 and remaining != "0":
@@ -48,8 +49,19 @@ def _rate_limit_delay(exc: urllib.error.HTTPError, attempt: int) -> float | None
             return None
     if remaining == "0" and reset.isdigit():
         wait = max(1.0, float(int(reset) - int(time.time()) + 1))
-        return min(wait, 30.0)
+        return wait if wait <= 30.0 else None
     return min(float(2 ** attempt), 16.0)
+
+
+def _rate_limit_metadata(exc: urllib.error.HTTPError) -> dict:
+    # Only numeric quota headers; never emit response bodies or credentials.
+    headers = getattr(exc, "headers", None) or {}
+    result = {}
+    for key in ("X-RateLimit-Remaining", "X-RateLimit-Reset", "Retry-After"):
+        value = str(headers.get(key, "")).strip()
+        if value.isascii() and value.isdigit() and len(value) <= 16:
+            result[key] = int(value)
+    return result
 
 class StaleProposal(RuntimeError):
     """Safe refusal when a relevant dev change needs a fresh model candidate."""
@@ -137,6 +149,11 @@ def api(method: str, route: str, body: dict | None = None, *, access_token=None,
             if delay is not None and attempt < 3:
                 time.sleep(delay)
                 continue
+            metadata = _rate_limit_metadata(exc)
+            if exc.code in (403, 429):
+                print(json.dumps({"status": "github_api_refused", "http_status": exc.code,
+                                  "method": method, "route": route.split("?", 1)[0],
+                                  "quota": metadata}), file=sys.stderr, flush=True)
             raise RuntimeError(f"GitHub {method} failed: HTTP {exc.code}") from exc
 
 

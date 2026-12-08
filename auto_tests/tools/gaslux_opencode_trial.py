@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -13,6 +14,7 @@ import shutil
 import signal
 import stat
 import subprocess
+import tarfile
 import tempfile
 import time
 import urllib.request
@@ -24,6 +26,7 @@ ROOT = Path(__file__).resolve().parents[2]
 SKILL = "gaslux-history-reuse"
 MODEL = "ollama/" + factory.MODEL
 VERSION = "1.19.6"
+RELEASE_SHA256 = "8443113b3f3dfebf8b0fa91c4377e5519a62b9231732d9344a5df001e4a852b3"
 MAX_EVENTS = 2 * 1024 * 1024
 MAX_INTERNAL_FILE = 512 * 1024 * 1024
 MAX_SCRATCH = 2 * 1024**3
@@ -55,6 +58,34 @@ BASELINE_CONTEXT = 65536
 MAX_ATTEMPTS = 2
 RETRYABLE = frozenset({"CANDIDATE_FORMAT_INVALID", "CANDIDATE_FENCE_INVALID",
                        "CANDIDATE_JSON_INVALID", "CANDIDATE_SCHEMA_INVALID"})
+
+
+def install_binary(destination):
+    """Use the same pinned standalone release in Factory and CLOCK."""
+    destination.mkdir(mode=0o700, parents=True, exist_ok=False)
+    archive_path = destination / "opencode.tar.gz"
+    try:
+        subprocess.run([
+            "curl", "--fail", "--location", "--proto", "=https", "--retry", "2", "--max-time", "180",
+            "--max-filesize", "300000000",
+            f"https://github.com/anomalyco/opencode/releases/download/v{VERSION}/opencode-linux-x64-baseline.tar.gz",
+            "-o", str(archive_path),
+        ], check=True, timeout=220)
+        with archive_path.open("rb") as source:
+            if hashlib.file_digest(source, "sha256").hexdigest() != RELEASE_SHA256:
+                raise ValueError("OPENCODE_RELEASE_DIGEST")
+        binary = destination / "opencode"
+        with tarfile.open(archive_path) as archive:
+            files = [member for member in archive.getmembers()
+                     if member.isfile() and Path(member.name).name == "opencode"]
+            if len(files) != 1 or not 0 < files[0].size <= 300_000_000:
+                raise ValueError("OPENCODE_RELEASE_LAYOUT")
+            with archive.extractfile(files[0]) as source, binary.open("xb") as output:
+                shutil.copyfileobj(source, output)
+        binary.chmod(0o700)
+        return binary
+    finally:
+        archive_path.unlink(missing_ok=True)
 
 
 
@@ -193,12 +224,29 @@ def decode_event(line):
     return row
 
 
+TOKEN_KEYS = ("input", "output", "reasoning", "cache_read", "cache_write")
+
+
+def add_token_usage(row, totals):
+    part = row.get("part")
+    tokens = part.get("tokens") if type(part) is dict else None
+    if type(tokens) is not dict:
+        return 0
+    cache = tokens.get("cache")
+    for key in TOKEN_KEYS:
+        value = (cache.get(key.removeprefix("cache_")) if
+                 key.startswith("cache_") and type(cache) is dict else tokens.get(key))
+        if type(value) is int and 0 <= value <= 1_000_000:
+            totals[key] += value
+    return 1
+
+
 def parse_events(raw: bytes, observations=None):
     if len(raw) > MAX_EVENTS:
         raise TrialFailure("EVENT_STREAM_OVERSIZE")
     texts, skills = [], []
     counts = {}
-    token_totals = {"input": 0, "output": 0, "reasoning": 0, "cache_read": 0, "cache_write": 0}
+    token_totals = dict.fromkeys(TOKEN_KEYS, 0)
     token_steps = 0
 
     def record():
@@ -227,16 +275,7 @@ def parse_events(raw: bytes, observations=None):
                        "OutputLengthError", "StructuredOutputError")
             fail("OPENCODE_ERROR_EVENT", name if name in allowed else "OTHER")
         if kind == "step_finish":
-            part = row.get("part")
-            tokens = part.get("tokens") if type(part) is dict else None
-            if type(tokens) is dict:
-                cache = tokens.get("cache")
-                for key in ("input", "output", "reasoning", "cache_read", "cache_write"):
-                    value = (cache.get(key.removeprefix("cache_")) if
-                             key.startswith("cache_") and type(cache) is dict else tokens.get(key))
-                    if type(value) is int and 0 <= value <= 1_000_000:
-                        token_totals[key] += value
-                token_steps += 1
+            token_steps += add_token_usage(row, token_totals)
         if kind not in ("text", "tool_use"):
             continue
         part = row.get("part")
@@ -327,7 +366,7 @@ def check_scratch(work: Path):
     return total
 
 
-def bounded_process(argv, work, env, timeout=900):
+def bounded_process(argv, work, env, timeout=900, *, observe=None, stop_when=None):
     # Per-file ceiling for SQLite/cache/provider binaries is distinct from the
     # strict stdout/stderr caps. Periodic scratch accounting is not a hard quota.
     def limit():
@@ -341,9 +380,9 @@ def bounded_process(argv, work, env, timeout=900):
         argv, cwd=work, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
         preexec_fn=limit, start_new_session=True,
     ) as proc:
+        buffers = {}
         try:
             with selectors.DefaultSelector() as sel:
-                buffers = {}
                 for stream in (proc.stdout, proc.stderr):
                     buffers[stream] = bytearray()
                     sel.register(stream, selectors.EVENT_READ)
@@ -364,6 +403,14 @@ def bounded_process(argv, work, env, timeout=900):
                             raise TrialFailure("EVENT_STREAM_OVERSIZE" if key.fileobj is proc.stdout
                                                else "STDERR_STREAM_OVERSIZE")
                         buf.extend(chunk)
+                    if stop_when is not None:
+                        raw = bytes(buffers[proc.stdout])
+                        err = bytes(buffers[proc.stderr])
+                        if stop_when(raw, err):
+                            # None is a distinct, controller-authorized stop;
+                            # never manufacture a successful CLI exit status.
+                            check_scratch(work)
+                            return None, raw, err
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
                     raise TrialFailure("CLI_TIMEOUT")
@@ -380,6 +427,8 @@ def bounded_process(argv, work, env, timeout=900):
             except ProcessLookupError:
                 pass
             proc.wait()
+            if observe is not None:
+                observe(bytes(buffers.get(proc.stdout, b"")), bytes(buffers.get(proc.stderr, b"")))
 
 
 def run_cli(binary: Path, work: Path, observations=None, correction=None):

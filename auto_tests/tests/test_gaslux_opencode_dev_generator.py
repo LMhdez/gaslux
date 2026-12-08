@@ -1,0 +1,856 @@
+"""Offline contracts for the exact-dev OpenCode generator and zero-cost router."""
+
+import json
+import os
+import sys
+import threading
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+import gaslux_opencode_dev_generator as generator
+import gaslux_opencode_dev_workspace as workspace
+import gaslux_opencode_model_proxy as proxy
+import gaslux_opencode_providers as providers
+import gaslux_opencode_workspace as broker
+import gaslux_opencode_native_dev as native
+
+
+class FreeRoutes(unittest.TestCase):
+    def test_paid_or_toolless_catalog_entries_are_ineligible(self):
+        eligible = {
+            "limit": {"context": 200000},
+            "capabilities": {"tools": {"supported": True}},
+            "cost": {"text": {"input": {"price": 0}, "output": {"price": 0}}},
+            "api": {"chat-completions": {"base_url": "https://opencode.ai/inference/openai/v1"}},
+        }
+        paid = dict(eligible, cost={"text": {"input": {"price": 0.1}, "output": {"price": 0}}})
+        zen = dict(
+            zip(
+                providers.ZEN_MODELS, (eligible, paid, dict(eligible, capabilities={})), strict=True
+            )
+        )
+        router = {
+            providers.ROUTER_MODELS[0]: {
+                "pricing": {"prompt": "0", "completion": "0"},
+                "supported_parameters": ["tools"],
+                "context_length": 1048576,
+            }
+        }
+        environment = {"GASLUX_OPENROUTER_FREE_API_KEY": "unit-test-key"}
+        routes = providers.routes(
+            "cloud",
+            environ=environment,
+            read_catalog={providers.ZEN_CATALOG: zen, providers.ROUTER_CATALOG: router}.__getitem__,
+        )
+        self.assertEqual([route.provider for route in routes], ["zen", "openrouter"])
+        body, headers = routes[1].request({"model": providers.CLIENT_MODEL, "messages": []})
+        self.assertEqual(json.loads(body)["provider"]["max_price"], {"prompt": 0, "completion": 0})
+        self.assertEqual(headers["Authorization"], "Bearer unit-test-key")
+        self.assertNotIn("unit-test-key", repr(routes[1]))
+        self.assertNotIn("models", json.loads(body))
+
+    def test_quota_cooldown_skips_same_provider_and_expires(self):
+        first = providers.Route(
+            "zen", "a-free", "example.invalid", "/v1/chat/completions", "public"
+        )
+        second = providers.Route(
+            "zen", "b-free", "example.invalid", "/v1/chat/completions", "public"
+        )
+        local = providers.routes("local")[0]
+        router = providers.Router([first, second, local])
+        clock = 100.0
+        with patch.object(providers.time, "monotonic", side_effect=lambda: clock):
+            candidates = router.available()
+            self.assertEqual(next(candidates), first)
+            router.pause(first, providers.retry_after("30"))
+            self.assertEqual(list(candidates), [local])
+            clock += 31
+            self.assertEqual(list(router.available()), [first, second, local])
+
+    def test_local_context_preserves_unique_results_and_call_ids(self):
+        raw = "source text\n" * 100
+        messages = [
+            {"role": "system", "content": raw},
+            {"role": "assistant", "content": "", "reasoning_content": "repeated thinking",
+             "tool_calls": [{"id": "a", "type": "function", "function": {"name": "read", "arguments": "{}"}}]},
+            {"role": "tool", "tool_call_id": "a", "content": raw},
+            {"role": "tool", "tool_call_id": "b", "content": raw},
+            {"role": "tool", "tool_call_id": "c", "content": raw + "different"},
+        ]
+        body, _ = providers.routes("local")[0].request({"model": providers.CLIENT_MODEL, "messages": messages})
+        compact = json.loads(body)["messages"]
+        self.assertEqual(compact[0], messages[0])
+        self.assertEqual(compact[1]["tool_calls"], messages[1]["tool_calls"])
+        self.assertNotIn("reasoning_content", compact[1])
+        self.assertEqual(compact[2], messages[2])
+        self.assertEqual(compact[3]["tool_call_id"], "b")
+        self.assertIn("Exact duplicate", compact[3]["content"])
+        self.assertEqual(compact[4], messages[4])
+        self.assertIn("reasoning_content", messages[1])
+
+    def test_ollama_output_limit_is_forwarded_using_the_supported_field(self):
+        route = providers.routes("local")[0]
+        base = {"model": providers.CLIENT_MODEL, "messages": [{"role": "user", "content": "fixture"}],
+                "stream": True}
+        for limits, expected in (({}, 1024), ({"max_tokens": 512}, 512),
+                                 ({"max_completion_tokens": 384}, 384),
+                                 ({"max_tokens": 512, "max_completion_tokens": 384}, 384),
+                                 ({"max_tokens": 256, "max_completion_tokens": 384}, 256)):
+            with self.subTest(limits=limits):
+                raw = json.dumps({**base, **limits}).encode()
+                checked = proxy.validate_request(raw, model=providers.CLIENT_MODEL,
+                                                 max_output=1024, ollama_output=True)
+                body, _ = route.request(json.loads(checked))
+                sent = json.loads(body)
+                self.assertEqual(sent["max_tokens"], expected)
+                self.assertNotIn("max_completion_tokens", sent)
+                self.assertEqual(sent["stream_options"], {"include_usage": True})
+                self.assertEqual(sent["reasoning_effort"], "none")
+        for limits in ({"max_completion_tokens": 1025}, {"max_tokens": True},
+                       {"max_tokens": 1025, "max_completion_tokens": 128}):
+            with self.assertRaisesRegex(ValueError, "OUTPUT_LIMIT"):
+                proxy.validate_request(json.dumps({**base, **limits}).encode(),
+                                       model=providers.CLIENT_MODEL, max_output=1024, ollama_output=True)
+        # Cloud routing retains its original parameter semantics.
+        cloud = json.loads(proxy.validate_request(
+            json.dumps({**base, "max_completion_tokens": 384}).encode(),
+            model=providers.CLIENT_MODEL, max_output=1024))
+        self.assertEqual(cloud["max_completion_tokens"], 384)
+        self.assertNotIn("max_tokens", cloud)
+
+    def test_usage_receipt_never_exposes_untrusted_response_text(self):
+        usage = {"prompt_tokens": 2300, "completion_tokens": 90, "private_text": "sentinel"}
+        result = {"choices": [{"index": 0, "message": {"content": "private"},
+                               "finish_reason": "stop"}], "usage": usage}
+        expected = {"prompt_tokens": 2300, "completion_tokens": 90}
+        self.assertEqual(proxy.validate_response("application/json", json.dumps(result).encode()), expected)
+        finish = {"choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]}
+        final = {"choices": [], "usage": usage}
+        sse = ("data: " + json.dumps(finish) + "\n\ndata: " + json.dumps(final)
+               + "\n\ndata: [DONE]\n\n").encode()
+        self.assertEqual(proxy.validate_response("text/event-stream", sse), expected)
+        self.assertIsNone(proxy.usage_counts({"usage": {"prompt_tokens": True, "completion_tokens": 1}}))
+        with self.assertRaisesRegex(ValueError, "SSE_MISSING_DONE"):
+            proxy.validate_response("text/event-stream", sse.removesuffix(b"data: [DONE]\n\n"))
+
+    def test_response_finish_reason_is_not_confused_with_transport_completion(self):
+        for reason in ("length", "tool_calls", "stop"):
+            receipt = {}
+            row = {"choices": [{"index": 0, "message": {}, "finish_reason": reason}]}
+            proxy.validate_response("application/json", json.dumps(row).encode(), receipt=receipt)
+            self.assertEqual(receipt, {"finish_reason": reason})
+            chunk = {"choices": [{"index": 0, "delta": {}, "finish_reason": reason}]}
+            sse = ("data: " + json.dumps(chunk) + "\n\ndata: [DONE]\n\n").encode()
+            receipt = {}
+            proxy.validate_response("text/event-stream", sse, receipt=receipt)
+            self.assertEqual(receipt, {"finish_reason": reason})
+            receipt = {}
+            with self.assertRaisesRegex(ValueError, "SSE_MISSING_DONE"):
+                proxy.validate_response("text/event-stream", sse.removesuffix(b"data: [DONE]\n\n"),
+                                        receipt=receipt)
+            self.assertEqual(receipt, {})
+
+    def test_proxy_accepts_only_alias_and_admitted_tools(self):
+        raw = {
+            "model": providers.CLIENT_MODEL,
+            "messages": [{"role": "user", "content": "fixture"}],
+            "tools": [{"type": "function", "function": {"name": "gaslux_workspace_search_source"}}],
+        }
+        names = {"gaslux_workspace_search_source"}
+        self.assertEqual(
+            json.loads(
+                proxy.validate_request(
+                    json.dumps(raw).encode(),
+                    model=providers.CLIENT_MODEL,
+                    tools=names,
+                    max_output=4096,
+                )
+            )["max_tokens"],
+            4096,
+        )
+        raw["model"] = "paid-model"
+        with self.assertRaisesRegex(ValueError, "REQUEST_SCOPE"):
+            proxy.validate_request(
+                json.dumps(raw).encode(), model=providers.CLIENT_MODEL, tools=names
+            )
+        raw["model"] = providers.CLIENT_MODEL
+        raw["tools"][0]["function"]["name"] = "bash"
+        with self.assertRaisesRegex(ValueError, "TOOLS_SCOPE"):
+            proxy.validate_request(
+                json.dumps(raw).encode(), model=providers.CLIENT_MODEL, tools=names
+            )
+
+
+class NativeWorkspace(unittest.TestCase):
+    def task(self):
+        return {"id": "test-gap", "editable": ["assets/live/gaslux_demo.py", "auto_tests/tests/test_demo.py"],
+                "target": "assets/live/gaslux_demo.py", "test": "auto_tests/tests/test_demo.py",
+                "instructions": "Add tested read-only behavior."}
+
+    def fixture(self, root):
+        for name in ("assets/live/gaslux_demo.py", "auto_tests/tests/test_demo.py", "untouched.py"):
+            path = root / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("old\n")
+        return native.snapshot(root)
+
+    def test_native_permissions_and_scope(self):
+        task = self.task()
+        with tempfile.TemporaryDirectory() as temp:
+            config = native.native_config(Path(temp), task)
+            self.assertEqual(config["$schema"], "https://opencode.ai/config.json")
+            self.assertEqual((Path(temp) / ".opencode" / ".gitignore").read_text(),
+                             "node_modules\npackage.json\npackage-lock.json\nbun.lock\n.gitignore")
+        self.assertEqual(config["mcp"], {})
+        self.assertEqual(config["permission"]["*"], "deny")
+        self.assertEqual(config["permission"]["external_directory"], "deny")
+        self.assertEqual(config["permission"]["edit"]["untouched.py"] if "untouched.py" in config["permission"]["edit"]
+                         else config["permission"]["edit"]["*"], "deny")
+        self.assertEqual(config["permission"]["edit"]["scratch/project/assets/live/gaslux_demo.py"], "allow")
+        self.assertEqual(config["permission"]["bash"], {"*": "deny", native.test_command(task): "allow"})
+
+    def test_local_stages_are_single_file_and_ordered(self):
+        test = "auto_tests/tests/test_q4os_calamares_adapter.py"
+        task = dict(self.task(), id=native.Q4OS_TASK, target=native.Q4OS_CONSUMER,
+                    test=test, editable=[test, native.Q4OS_CONSUMER, native.Q4OS_ADAPTER])
+        stages = native.local_stages(task)
+        self.assertEqual([s["editable"] for s in stages],
+                         [[native.Q4OS_ADAPTER], [native.Q4OS_CONSUMER], [test]])
+        self.assertEqual([s["stage_test"] for s in stages], [False, False, True])
+        self.assertNotIn("Run exactly:", native.prompt_for(stages[0], True))
+        self.assertIn("8-4-4-4-12", native.prompt_for(stages[0], True))
+        self.assertIn("filePath /scratch/project/" + native.Q4OS_ADAPTER,
+                      native.prompt_for(stages[0], True))
+        self.assertTrue(stages[-1]["controller_test"])
+        self.assertNotIn("Run exactly:", native.prompt_for(stages[-1], True))
+        self.assertIn("controller executes all tests independently", native.prompt_for(stages[-1], True))
+        self.assertIn("filePath /scratch/project/" + test, native.prompt_for(stages[-1], True))
+        with tempfile.TemporaryDirectory() as temp:
+            test_config = native.native_config(Path(temp), stages[-1])
+        for tool in ("read", "glob", "grep", "bash"):
+            self.assertEqual(test_config["permission"][tool], "deny")
+        with tempfile.TemporaryDirectory() as temp:
+            config = native.native_config(Path(temp), stages[0])
+        self.assertEqual(config["permission"]["bash"], "deny")
+        for tool in ("read", "glob", "grep"):
+            self.assertEqual(config["permission"][tool], "deny")
+        with tempfile.TemporaryDirectory() as temp:
+            consumer = native.native_config(Path(temp), stages[1])
+        self.assertEqual(consumer["permission"]["read"]["*"], "deny")
+        self.assertEqual(consumer["permission"]["read"][native.Q4OS_CONSUMER], "allow")
+        self.assertEqual(config["agent"]["gaslux-lab"]["steps"], native.STAGE_STEPS)
+        self.assertEqual(native.OUTPUT, 1536)
+        with self.assertRaisesRegex(ValueError, "NATIVE_STAGE_SCOPE"):
+            native.local_stages(dict(task, editable=[test, native.Q4OS_CONSUMER]))
+
+    def test_stage_checkpoint_stops_on_failed_independent_contract(self):
+        test = "auto_tests/tests/test_q4os_calamares_adapter.py"
+        task = dict(self.task(), id=native.Q4OS_TASK, target=native.Q4OS_CONSUMER,
+                    test=test, editable=[test, native.Q4OS_CONSUMER, native.Q4OS_ADAPTER])
+        route = providers.Route("ollama", providers.LOCAL_MODEL, "127.0.0.1",
+                                "/v1/chat/completions", "", timeout=providers.LOCAL_CALL_TIMEOUT)
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            source = root / "source"
+            source.mkdir()
+            result = {}
+            with patch.object(native, "run_native", return_value={native.Q4OS_ADAPTER: "x = 1\n"}) as run, \
+                 patch.object(generator.resolver, "_validate_merged_bytes"), \
+                 patch.object(native, "q4os_check", return_value="RED"):
+                with self.assertRaisesRegex(ValueError, "NATIVE_STAGE_CONTRACT"):
+                    generator.staged_native(None, None, route, {"task": task}, source, root, 120, result)
+            self.assertEqual(run.call_count, 1)
+            self.assertFalse(result["stages"][0]["accepted"])
+            self.assertFalse((source / native.Q4OS_ADAPTER).exists())
+
+    def test_checkpoint_roundtrip_and_repair_revalidate_exact_prefix(self):
+        test = "auto_tests/tests/test_q4os_calamares_adapter.py"
+        task = dict(self.task(), id=native.Q4OS_TASK, base="a" * 40, target=native.Q4OS_CONSUMER,
+                    test=test, editable=[test, native.Q4OS_CONSUMER, native.Q4OS_ADAPTER],
+                    upstream={"file": "pinned"})
+        bundle = {"task": task, "references": {"pinned": "verified upstream"}}
+        route = providers.Route("ollama", providers.LOCAL_MODEL, "127.0.0.1",
+                                "/v1/chat/completions", "", timeout=providers.LOCAL_CALL_TIMEOUT)
+        adapter = {native.Q4OS_ADAPTER: "def root_uuid(partitions): return None\n"}
+        consumer = {native.Q4OS_CONSUMER: "x = 2\n"}
+        stage = native.local_stages(task)[0]
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            cache = root / "cache"
+            source = root / "source"
+            source.mkdir()
+            with patch.dict(os.environ, {"GASLUX_CHECKPOINT_DIR": str(cache)}):
+                file = generator.checkpoint_file(bundle, stage)
+                binding = generator.checkpoint_binding(bundle, stage, route, {})
+                generator.save_checkpoint(file, binding, adapter)
+                self.assertEqual(generator.load_checkpoint(file, binding), adapter)
+                self.assertIsNone(generator.load_checkpoint(file, dict(binding, base="b" * 40)))
+                self.assertIsNone(generator.load_checkpoint(file, dict(binding, prefix="b" * 64)))
+                row = json.loads(file.read_text())
+                row["updates"][native.Q4OS_ADAPTER] += "# changed\n"
+                file.write_text(json.dumps(row))
+                self.assertIsNone(generator.load_checkpoint(file, binding))
+                generator.save_checkpoint(file, binding, adapter)
+                result = {}
+                session = root / "session"
+                session.mkdir()
+                with patch.object(native, "run_native", side_effect=[adapter, adapter, consumer, {test: "x = 3\n"}]) as run, \
+                     patch.object(native, "q4os_check", side_effect=["RED_VALID_ROOT", "RED_DUPLICATE", "PASS", "PASS"]), \
+                     patch.object(generator, "candidate_tests", return_value={
+                         "status": "PASS", "diagnosis": "fixture", "cases": 5}):
+                    actual = generator.staged_native(None, None, route, bundle, source, session, 120, result)
+                self.assertEqual(set(actual), set(task["editable"]))
+                self.assertEqual(run.call_count, 4)
+                self.assertEqual(run.call_args_list[1].args[3]["task"]["correction"], "RED_DUPLICATE")
+                self.assertIn("Two root entries", native.prompt_for(run.call_args_list[1].args[3]["task"], True))
+                self.assertTrue(all(row["accepted"] for row in result["stages"]))
+                self.assertEqual(result["stages"][0]["attempts"][0]["origin"], "cache_revalidated")
+                self.assertFalse((source / native.Q4OS_ADAPTER).exists())
+                session2 = root / "session2"
+                session2.mkdir()
+                with patch.object(native, "run_native", return_value={test: "x = 3\n"}) as run, \
+                     patch.object(native, "q4os_check", return_value="PASS") as check, \
+                     patch.object(generator, "candidate_tests", return_value={
+                         "status": "PASS", "diagnosis": "fixture", "cases": 5}):
+                    result2 = {}
+                    generator.staged_native(None, None, route, bundle, source, session2, 120, result2)
+                self.assertEqual(run.call_count, 1)
+                self.assertEqual(check.call_count, 2)
+                self.assertEqual([x["origin"] for x in result2["stages"]],
+                                 ["cache_revalidated", "cache_revalidated", "native"])
+
+    def test_fixed_q4os_diagnostics_do_not_accept_arbitrary_stdout(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            for code, out, expected in ((43, b"GASLUX_Q4OS_RED_DUPLICATE\n", "RED_DUPLICATE"),
+                                        (43, b"private text\n", "RED"),
+                                        (0, b"GASLUX_Q4OS_RED_DUPLICATE\n", "RED"),
+                                        (0, b"GASLUX_Q4OS_CONTRACT_PASS\n", "PASS"),
+                                        (42, b"", "MISSING_CONTRACT")):
+                with patch.object(native.boundary, "sandbox_base", return_value=[]), \
+                     patch.object(native.trial, "bounded_process", return_value=(code, out, b"")):
+                    self.assertEqual(native.q4os_check(root, root, helper_only=True), expected)
+
+    def test_controller_executes_test_checkpoint_and_rejects_red_or_insufficient_cases(self):
+        test = "auto_tests/tests/test_q4os_calamares_adapter.py"
+        task = dict(self.task(), id=native.Q4OS_TASK, target=native.Q4OS_CONSUMER,
+                    test=test, editable=[test, native.Q4OS_CONSUMER, native.Q4OS_ADAPTER])
+        route = providers.Route("ollama", providers.LOCAL_MODEL, "127.0.0.1",
+                                "/v1/chat/completions", "", timeout=providers.LOCAL_CALL_TIMEOUT)
+        edits = [{native.Q4OS_ADAPTER: "x = 1\n"}, {native.Q4OS_CONSUMER: "x = 2\n"},
+                 {test: "x = 3\n"}]
+        for verdict, cases in (("PASS", 5), ("PASS", 1), ("RED", 0)):
+            with self.subTest(verdict=verdict, cases=cases), tempfile.TemporaryDirectory() as temp:
+                root = Path(temp)
+                source = root / "source"
+                source.mkdir()
+                result = {}
+                retry = verdict == "PASS" and cases < 5
+                responses = edits + [edits[-1]] if retry else edits
+                with patch.object(native, "run_native", side_effect=responses) as run, \
+                     patch.object(generator.resolver, "_validate_merged_bytes"), \
+                     patch.object(native, "q4os_check", return_value="PASS"), \
+                     patch.object(generator, "candidate_tests", return_value={
+                         "status": verdict, "diagnosis": "fixture", "cases": cases}) as check:
+                    if verdict == "PASS" and cases == 5:
+                        actual = generator.staged_native(None, None, route, {"task": task},
+                                                         source, root, 120, result)
+                        self.assertEqual(set(actual), set(task["editable"]))
+                    else:
+                        with self.assertRaisesRegex(ValueError, "NATIVE_TEST_REJECTED"):
+                            generator.staged_native(None, None, route, {"task": task},
+                                                    source, root, 120, result)
+                self.assertEqual(result["stages"][-1]["accepted"], verdict == "PASS" and cases == 5)
+                self.assertEqual(check.call_count, 2 if retry else 1)
+                self.assertEqual(run.call_count, 4 if retry else 3)
+                if retry:
+                    self.assertEqual(run.call_args.args[3]["task"]["correction"], "BEHAVIORAL_TESTS_FAILED")
+                self.assertEqual(set(check.call_args.args[0]), set(task["editable"]))
+                self.assertFalse((source / test).exists())
+
+    def test_controller_test_stage_requires_write_and_rejects_shell(self):
+        test = "auto_tests/tests/test_q4os_calamares_adapter.py"
+        task = dict(self.task(), id=native.Q4OS_TASK, target=native.Q4OS_CONSUMER,
+                    test=test, editable=[test, native.Q4OS_CONSUMER, native.Q4OS_ADAPTER])
+        stage = native.local_stages(task)[-1]
+        skill = {"type": "tool_use", "part": {"tool": "skill", "state": {
+            "status": "completed", "input": {"name": generator.trial.SKILL},
+            "output": '<skill_content name="' + generator.trial.SKILL + '">'}}}
+        write = {"type": "tool_use", "part": {"tool": "write", "state": {
+            "status": "completed", "input": {"filePath": "/scratch/project/" + test}}}}
+        bash = {"type": "tool_use", "part": {"tool": "bash", "state": {
+            "status": "completed", "input": {"command": native.test_command(stage)}}}}
+        raw = (json.dumps(skill) + "\n" + json.dumps(write) + "\n").encode()
+        stderr = (b"GASLUX_REAL_NAMESPACE_ADMITTED\nGASLUX_NATIVE_SKILL_PREFLIGHT_PASS\n"
+                  b"GASLUX_NATIVE_LANDLOCK_ADMITTED\n")
+        self.assertEqual(native.native_events(raw, stage)[0], ["write"])
+        with self.assertRaisesRegex(ValueError, "NATIVE_COMMAND_SCOPE"):
+            native.native_events(raw + json.dumps(bash).encode(), stage)
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            baseline = native.snapshot(root)
+            destination = root / test
+            destination.parent.mkdir(parents=True)
+            destination.write_text("import unittest\nclass TestRoot(unittest.TestCase):\n"
+                                   + "".join("    def test_case_%d(self): pass\n" % i for i in range(5)))
+            gate = native.CheckpointGate(stage, root, baseline)
+            self.assertTrue(gate.review(raw, stderr))
+            self.assertEqual(gate.terminal, {"write", "edit"})
+
+    def test_native_stage_profile_narrows_tools_without_changing_schema_or_history(self):
+        test = "auto_tests/tests/test_q4os_calamares_adapter.py"
+        task = dict(self.task(), id=native.Q4OS_TASK, target=native.Q4OS_CONSUMER,
+                    test=test, editable=[test, native.Q4OS_CONSUMER, native.Q4OS_ADAPTER])
+        stages = native.local_stages(task)
+        schema = {"type": "object", "properties": {"filePath": {"type": "string"}},
+                  "required": ["filePath"]}
+        declarations = [{"type": "function", "function": {"name": name, "description": "verbose",
+                                                          "parameters": schema}}
+                        for name in sorted(native.NATIVE_TOOLS)]
+        base = {"model": providers.CLIENT_MODEL, "messages": [{"role": "user", "content": "fixture"}],
+                "tools": declarations, "max_tokens": native.OUTPUT}
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            baseline = native.snapshot(root)
+            gate = native.CheckpointGate(stages[0], root, baseline)
+            first = json.loads(gate.compact_request(json.dumps(base).encode()))
+            self.assertEqual([x["function"]["name"] for x in first["tools"]], ["skill"])
+            self.assertEqual(first["max_tokens"], native.SKILL_OUTPUT)
+            messages = base["messages"] + [
+                {"role": "assistant", "tool_calls": [{"id": "s", "function": {"name": "skill"}}]},
+                {"role": "tool", "tool_call_id": "s", "content": "unaltered skill result"}]
+            after = dict(base, messages=messages)
+            for stage, names in zip(stages, ({"write"}, {"read", "edit", "write"},
+                                               {"write"})):
+                gate = native.CheckpointGate(stage, root, baseline)
+                narrowed = json.loads(gate.compact_request(json.dumps(after).encode()))
+                self.assertEqual({x["function"]["name"] for x in narrowed["tools"]}, names)
+                self.assertEqual(narrowed["messages"], messages)
+                self.assertEqual(narrowed["max_tokens"], native.OUTPUT)
+                for tool in narrowed["tools"]:
+                    self.assertEqual(tool["function"]["parameters"], schema)
+            gate = native.CheckpointGate(stages[0], root, baseline)
+            with self.assertRaisesRegex(ValueError, "NATIVE_STAGE_TOOL_PROFILE"):
+                gate.compact_request(json.dumps(dict(after, tools=[declarations[0]])).encode())
+
+    def test_checkpoint_fence_waits_for_actual_scoped_write(self):
+        test = "auto_tests/tests/test_q4os_calamares_adapter.py"
+        task = dict(self.task(), id=native.Q4OS_TASK, target=native.Q4OS_CONSUMER,
+                    test=test, editable=[test, native.Q4OS_CONSUMER, native.Q4OS_ADAPTER])
+        stage = native.local_stages(task)[0]
+        path = stage["editable"][0]
+        skill = {"type": "tool_use", "part": {"tool": "skill", "state": {
+            "status": "completed", "input": {"name": generator.trial.SKILL},
+            "output": '<skill_content name="' + generator.trial.SKILL + '">'}}}
+        write = {"type": "tool_use", "part": {"tool": "write", "state": {
+            "status": "completed", "input": {"filePath": "/scratch/project/" + path}}}}
+        raw = (json.dumps(skill) + "\n" + json.dumps(write) + "\n").encode()
+        stderr = (b"GASLUX_REAL_NAMESPACE_ADMITTED\nGASLUX_NATIVE_SKILL_PREFLIGHT_PASS\n"
+                  b"GASLUX_NATIVE_LANDLOCK_ADMITTED\n")
+        body = json.dumps({"messages": [
+            {"role": "assistant", "tool_calls": [{"id": "w", "function": {"name": "write"}}]},
+            {"role": "tool", "tool_call_id": "w"}]}).encode()
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            baseline = native.snapshot(root)
+            gate = native.CheckpointGate(stage, root, baseline)
+            destination = root / path
+            destination.parent.mkdir(parents=True)
+            destination.write_text("x = 1\n")
+            self.assertFalse(gate.review(raw, stderr))
+            destination.write_text("def root_uuid(partitions):\n    return None\n")
+            # A second write is a distinct event and result. The first was
+            # reviewed and did not authorize termination.
+            raw += (json.dumps(write) + "\n").encode()
+            self.assertFalse(gate.review(raw[:-1], stderr))
+            messages = json.loads(body)["messages"]
+            messages.extend([
+                {"role": "assistant", "tool_calls": [{"id": "w2", "function": {"name": "write"}}]},
+                {"role": "tool", "tool_call_id": "w2"}])
+            next_body = json.dumps({"messages": messages}).encode()
+            result = []
+            worker = threading.Thread(target=lambda: result.append(
+                gate.before_forward(next_body, native.time.monotonic() + 5)))
+            worker.start()
+            self.assertTrue(gate.review(raw, stderr))
+            worker.join(6)
+            self.assertEqual(result, ["cancel"])
+            self.assertTrue(gate.stopped)
+            # The stop is not a claim that the generated adapter passed its contract.
+            self.assertFalse(native.checkpoint_proxy_complete(
+                {"calls": 3, "forwarded": 3, "completed": 2, "denied": 0, "checkpoint_cancelled": 0}))
+            self.assertTrue(native.checkpoint_proxy_complete(
+                {"calls": 3, "forwarded": 2, "completed": 2, "denied": 0, "checkpoint_cancelled": 1}))
+            self.assertFalse(native.checkpoint_proxy_complete(
+                {"calls": 3, "forwarded": 2, "completed": 2, "denied": 1, "checkpoint_cancelled": 1}))
+            self.assertFalse(native.checkpoint_proxy_complete(
+                {"calls": 4, "forwarded": 2, "completed": 2, "denied": 0, "checkpoint_cancelled": 2}))
+            bad = native.CheckpointGate(stage, root, baseline)
+            self.assertFalse(bad.review(raw, b""))
+            self.assertEqual(bad.before_forward(body, native.time.monotonic() + 1), "forward")
+            (root / "unexpected.py").write_text("x = 1\n")
+            bad = native.CheckpointGate(stage, root, baseline)
+            self.assertFalse(bad.review(raw, stderr))
+
+    def test_checkpoint_stop_is_not_a_successful_cli_exit_or_timeout(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            code, raw, _ = generator.trial.bounded_process(
+                [sys.executable, "-c", "import time; print('ready', flush=True); time.sleep(20)"],
+                root, {"PATH": os.defpath}, timeout=5,
+                stop_when=lambda out, err: b"ready\n" in out)
+            self.assertIsNone(code)
+            self.assertEqual(raw, b"ready\n")
+            with self.assertRaisesRegex(generator.trial.TrialFailure, "CLI_TIMEOUT"):
+                generator.trial.bounded_process(
+                    [sys.executable, "-c", "import time; time.sleep(10)"],
+                    root, {"PATH": os.defpath}, timeout=1,
+                    stop_when=lambda out, err: False)
+
+    def test_native_timeout_observation_never_records_payload(self):
+        row = {"type": "tool_use", "part": {"tool": "write", "state": {
+            "status": "completed", "input": {"content": "private text"}}}}
+        report = {}
+        native.observe_native((json.dumps(row) + "\n" + '{"private":').encode(),
+                              b"GASLUX_NATIVE_LANDLOCK_ADMITTED\n", report)
+        self.assertEqual(report["tool_counts"], {"write:completed": 1})
+        self.assertTrue(report["native_landlock_admitted"])
+        self.assertNotIn("private", json.dumps(report))
+
+    def test_local_warmup_measures_only_fixed_numeric_fields(self):
+        keys = ("load_duration", "prompt_eval_count", "prompt_eval_duration",
+                "eval_count", "eval_duration", "total_duration")
+        response = dict.fromkeys(keys, 1)
+        response.update(done=True, response="private text")
+        from unittest.mock import MagicMock
+        opener = MagicMock()
+        opener.open.return_value.__enter__.return_value.read.return_value = json.dumps(response).encode()
+        with patch.object(generator, "build_opener", return_value=opener), \
+             patch.object(generator.trial, "model_snapshot", return_value={"context_length": providers.CONTEXT}):
+            report = generator.warm_local_model(30)
+        self.assertEqual(report["metrics"], dict.fromkeys(keys, 1))
+        self.assertNotIn("private", json.dumps(report))
+        request = opener.open.call_args.args[0]
+        self.assertEqual(request.full_url, "http://127.0.0.1:11434/api/generate")
+        self.assertEqual(json.loads(request.data)["options"]["num_predict"], 4)
+        self.assertEqual(proxy.usage_counts({"usage": {"prompt_tokens": 2, "completion_tokens": 1},
+                                            "timings": {"prompt_ms": 4.5, "predicted_ms": 8, "secret": "x"}}),
+                         {"prompt_tokens": 2, "completion_tokens": 1, "prompt_ms": 4.5, "predicted_ms": 8})
+
+    def test_native_boundary_diagnostics_are_fixed_and_fail_closed(self):
+        flags = {"namespace_launcher_admitted": False, "native_skill_preflight": False,
+                 "native_landlock_admitted": False}
+        samples = [(b"bwrap: Operation not permitted: secret-path", "BWRAP_NAMESPACE_DENIED"),
+                   (b"RuntimeError: SKILL_PREFLIGHT_PROCESS_FAILED", "SKILL_PREFLIGHT_PROCESS_FAILED"),
+                   (b"RuntimeError: HOST_PATH_VISIBLE", "HOST_PATH_VISIBLE"),
+                   (b"arbitrary untrusted content", "NATIVE_PREFLIGHT_UNKNOWN")]
+        for stderr, expected in samples:
+            self.assertEqual(native.native_boundary_diagnostic(stderr, flags), expected)
+        flags["native_skill_preflight"] = True
+        self.assertEqual(native.native_boundary_diagnostic(b"unknown", flags), "NATIVE_BRIDGE_START_FAILED")
+        flags["namespace_launcher_admitted"] = True
+        self.assertEqual(native.native_boundary_diagnostic(b"NATIVE_TCP_EXPOSED", flags), "NATIVE_TCP_EXPOSED")
+        self.assertEqual(native.native_boundary_diagnostic(b"secret", flags), "NATIVE_LANDLOCK_ADMISSION_FAILED")
+        flags["native_landlock_admitted"] = True
+        self.assertEqual(native.native_boundary_diagnostic(b"secret", flags), "NATIVE_CLI_OR_PROXY_FAILED")
+
+    def test_native_diff_rejects_outside_changes_deletion_and_links(self):
+        task = self.task()
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            before = self.fixture(root)
+            for path in task["editable"]:
+                (root / path).write_text("new\n")
+            self.assertEqual(native.collect_updates(root, before, task),
+                             {path: "new\n" for path in task["editable"]})
+            (root / "untouched.py").write_text("changed\n")
+            with self.assertRaisesRegex(ValueError, "NATIVE_DIFF_SCOPE"):
+                native.collect_updates(root, before, task)
+            (root / "untouched.py").write_text("old\n")
+            (root / "untouched.py").unlink()
+            with self.assertRaisesRegex(ValueError, "NATIVE_DELETION"):
+                native.collect_updates(root, before, task)
+            (root / "untouched.py").symlink_to(root / task["editable"][0])
+            with self.assertRaisesRegex(ValueError, "NATIVE_TREE_SPECIAL"):
+                native.collect_updates(root, before, task)
+
+    def test_native_events_require_real_edit_and_exact_test_command(self):
+        task = self.task()
+
+        def event(name, inp, output="", status="completed"):
+            return {"type": "tool_use", "part": {"tool": name,
+                    "state": {"status": status, "input": inp, "output": output}}}
+
+        rows = [event("skill", {"name": generator.trial.SKILL},
+                      '<skill_content name="' + generator.trial.SKILL + '">'),
+                event("read", {}), event("write", {}, status="error"),
+                event("edit", {}), event("bash", {"command": native.test_command(task)})]
+
+        def stream(items):
+            return "\n".join(json.dumps(row) for row in items).encode()
+
+        self.assertEqual(native.native_events(stream(rows), task),
+                         (["read", "edit", "bash"], [generator.trial.SKILL], 1))
+        with self.assertRaisesRegex(ValueError, "NATIVE_OPERATION_WITNESS"):
+            native.native_events(stream(rows[:2] + rows[-1:]), task)
+        with self.assertRaisesRegex(ValueError, "NATIVE_COMMAND_SCOPE"):
+            native.native_events(stream(rows[:-1] + [event("bash", {"command": "ls"})]), task)
+        with self.assertRaisesRegex(ValueError, "NATIVE_TOOL_SCOPE"):
+            native.native_events(stream(rows + [event("webfetch", {})]), task)
+
+
+class DevWorkspace(unittest.TestCase):
+    def test_capability_requires_adapter_consumer_and_behavioral_test(self):
+        test = "auto_tests/tests/test_adapter.py"
+        task = {"test": test, "editable": [test, "consumer.py", "adapter.py"]}
+        verdict = generator.candidate_tests({test: "fixture"}, task, None, None)
+        self.assertEqual(verdict["diagnosis"], "INCOMPLETE_TASK")
+        self.assertEqual(verdict["files"], ["adapter.py", "consumer.py"])
+
+    def test_existing_behavioral_tests_are_append_only(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            test = "test_fixture.py"
+            (root / test).write_text("# existing checks\n", encoding="utf-8")
+            verdict = generator.candidate_tests(
+                {test: "# replacement"}, {"test": test, "editable": [test]}, root, root
+            )
+        self.assertEqual(verdict["diagnosis"], "APPEND_TO_EXISTING_TEST")
+
+    def test_multi_file_edits_require_admitted_paths_and_matching_preimages(self):
+        proof = dict.fromkeys(generator.iterative.PROOF_KEYS, True) | {"landlock_abi": 4}
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            task = {"editable": ["a.py", "b.py"]}
+            state = workspace.DevWorkspace(
+                root, task, {"a.py": "old\n", "upstream:ref": "look up"}, proof, None
+            )
+            self.assertIn("upstream:ref", state.call("inspect_task", {})["files"])
+            self.assertEqual(
+                state.call("search_source", {"query": "look"})["matches"][0]["path"], "upstream:ref"
+            )
+            with self.assertRaisesRegex(ValueError, "FILE_SCOPE"):
+                state.call("read_candidate", {"path": "../../outside"})
+            for path, before in (("a.py", "old\n"), ("b.py", "")):
+                preimage = state.call("read_candidate", {"path": path})
+                args = {
+                    "path": path,
+                    "before": before,
+                    "after": "new\n",
+                    "expected_sha256": preimage["sha256"],
+                }
+                state.call("replace_candidate", args)
+                with self.assertRaisesRegex(ValueError, "STALE_OR_AMBIGUOUS_EDIT"):
+                    state.call("replace_candidate", args)
+            self.assertEqual(state.updates, {"a.py": "new\n", "b.py": "new\n"})
+
+    def test_inspection_batches_complete_preimages_without_admitting_large_files(self):
+        proof = dict.fromkeys(generator.iterative.PROOF_KEYS, True) | {"landlock_abi": 4}
+        with tempfile.TemporaryDirectory() as temp:
+            state = workspace.DevWorkspace(
+                Path(temp), {"editable": ["a.py", "b.py", "large.py"]},
+                {"a.py": "old\n", "large.py": "x" * (workspace.MAX_READ + 1)}, proof, None,
+            )
+            result = state.call("inspect_task", {})
+            self.assertEqual(set(result["preimages"]), {"a.py", "b.py"})
+            self.assertEqual(result["preimages"]["b.py"]["source"], "")
+            for path in ("a.py", "b.py"):
+                before = result["preimages"][path]
+                state.call("replace_candidate", {
+                    "path": path, "before": before["source"], "after": "new\n",
+                    "expected_sha256": before["sha256"],
+                })
+            with self.assertRaisesRegex(ValueError, "EDIT_SCOPE"):
+                state.call("replace_candidate", {
+                    "path": "large.py", "before": "x", "after": "y",
+                    "expected_sha256": workspace.digest("x" * (workspace.MAX_READ + 1)),
+                })
+            self.assertEqual(state.updates, {"a.py": "new\n", "b.py": "new\n"})
+
+    def test_local_budgets_fit_session_and_transport(self):
+        route = providers.routes("local")[0]
+        client_timeout = generator.runtime.MODEL_CLIENT_TIMEOUT_MS / 1000
+        self.assertGreater(client_timeout, route.timeout)
+        self.assertLess(client_timeout, generator.runtime.MODEL_RELAY_TIMEOUT)
+        with tempfile.TemporaryDirectory() as temp:
+            config = generator.runtime.isolated_config(
+                Path(temp), providers.CONTEXT, client_model=providers.CLIENT_MODEL, local_route=True,
+            )
+            options = config["provider"]["ollama"]["options"]
+            self.assertEqual(config["agent"]["title"], {"disable": True})
+            for key in ("headerTimeout", "chunkTimeout", "timeout"):
+                self.assertEqual(options[key], generator.runtime.MODEL_CLIENT_TIMEOUT_MS)
+        self.assertEqual(route.model, providers.LOCAL_MODEL)
+        self.assertGreater(route.timeout, 466)
+        self.assertLess(route.timeout, generator.runtime.MODEL_RELAY_TIMEOUT)
+        self.assertEqual(generator.runtime.TIMEOUT, 1200)
+        self.assertLessEqual(generator.MAX_LOCAL_SESSION, 660)
+        self.assertLess(generator.MAX_LOCAL_FIRST_SESSION, 720)
+        self.assertGreaterEqual(generator.MAX_LOCAL_CALL, 1536 / 3.28 + 53)
+        self.assertLess(generator.MAX_LOCAL_CALL, generator.runtime.MODEL_RELAY_TIMEOUT)
+        self.assertLessEqual(generator.MAX_LOCAL_CALL, generator.MAX_LOCAL_SESSION)
+        self.assertGreaterEqual(generator.MAX_LOCAL_SECONDS,
+                                generator.MAX_LOCAL_FIRST_SESSION + 2 * generator.MAX_LOCAL_SESSION)
+        # Worst-case bounded install, pull, cloud and local plus one minute
+        # for independent verification, before the hosted job's hard limit.
+        self.assertLess(420 + 720 + generator.MAX_CLOUD_SECONDS +
+                        generator.MAX_LOCAL_SECONDS + 60, 80 * 60)
+
+    def test_partial_journal_telemetry_does_not_expose_arguments(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            allowed = {"sandbox", "inspect_task", "stage_file"}
+            for index, name in enumerate(("sandbox", "inspect_task", "stage_file")):
+                (root / f"event-{index:02}.json").write_text(json.dumps({
+                    "event": name, "untrusted": "private source", "path": "hidden.py"}))
+            self.assertEqual(generator.runtime.journal_progress(root, allowed, broker),
+                             ["sandbox", "inspect_task", "stage_file"])
+            (root / "event-02.json").write_text(json.dumps({"event": "untrusted instruction"}))
+            self.assertEqual(generator.runtime.journal_progress(root, allowed, broker), [])
+
+    def test_inspection_exposes_bounded_upstream_context_without_edit_scope(self):
+        proof = dict.fromkeys(generator.iterative.PROOF_KEYS, True) | {"landlock_abi": 4}
+        with tempfile.TemporaryDirectory() as temp:
+            source = "x" * (workspace.MAX_INITIAL_UPSTREAM + 12)
+            task = {"editable": ["a.py"], "upstream": {"file": "upstream:ref"}}
+            state = workspace.DevWorkspace(Path(temp), task, {"upstream:ref": source}, proof, None)
+            excerpt = state.call("inspect_task", {})["upstream_excerpt"]
+            self.assertEqual(excerpt["source"], source[:workspace.MAX_INITIAL_UPSTREAM])
+            self.assertEqual(excerpt["next_offset"], workspace.MAX_INITIAL_UPSTREAM)
+            self.assertEqual(excerpt["sha256"], workspace.digest(source))
+            with self.assertRaisesRegex(ValueError, "EDIT_SCOPE"):
+                state.call("replace_candidate", {"path": "upstream:ref", "before": "x",
+                    "after": "y", "expected_sha256": excerpt["sha256"]})
+
+    def test_atomic_batch_refuses_stale_or_duplicate_paths_and_binds_final_bytes(self):
+        proof = dict.fromkeys(generator.iterative.PROOF_KEYS, True) | {"landlock_abi": 4}
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            refs = {"a.py": "old\n", "b.py": "before\n"}
+            state = workspace.DevWorkspace(root, {"editable": sorted(refs)}, refs, proof, None)
+            context = state.call("inspect_task", {})["preimages"]
+            changes = [{"path": p, "before": context[p]["source"], "after": "new\n",
+                        "expected_sha256": context[p]["sha256"]} for p in sorted(refs)]
+            with self.assertRaisesRegex(ValueError, "STALE_OR_AMBIGUOUS_EDIT"):
+                state.call("replace_candidates", {"edits": [changes[0], dict(changes[1], expected_sha256="0" * 64)]})
+            with self.assertRaisesRegex(ValueError, "DUPLICATE_EDIT_PATH"):
+                state.call("replace_candidates", {"edits": [changes[0], changes[0]]})
+            self.assertEqual(state.updates, {})
+            self.assertEqual(state.edits, 0)
+            empty = workspace.revision({})
+            state.log({"event": "run_tests", "sha256": empty, "status": "RED"})
+            state.call("replace_candidates", {"edits": changes})
+            self.assertEqual(state.updates, {"a.py": "new\n", "b.py": "new\n"})
+            self.assertEqual(state.edits, 2)
+            final = workspace.revision(state.updates)
+            state.log({"event": "run_tests", "sha256": final, "status": "PASS"})
+            observed = [(empty, "RED"), (final, "PASS")]
+            controller = SimpleNamespace(observed=observed, passing=(state.updates, 2))
+            events = ["inspect_task", "run_tests", "replace_candidates", "run_tests"]
+            self.assertEqual(generator.verify_journal(root, events, controller, refs),
+                             ({"a.py": b"new\n", "b.py": b"new\n"}, 2))
+            controller.passing = ({"a.py": "changed", "b.py": "new\n"}, 2)
+            with self.assertRaisesRegex(ValueError, "DEV_TEST_BINDING"):
+                generator.verify_journal(root, events, controller, refs)
+
+    def test_compact_cycle_stages_short_edits_and_tests_only_complete_revisions(self):
+        proof = dict.fromkeys(generator.iterative.PROOF_KEYS, True) | {"landlock_abi": 4}
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            refs = {"a.py": "old\n", "b.py": "before\n"}
+            task = {"editable": sorted(refs), "compact_cycle": True}
+            state = workspace.DevWorkspace(root, task, refs, proof, None)
+            self.assertEqual(set(state.schemas), {"inspect_task", "read_candidate", "search_source", "stage_file"})
+            observed = []
+
+            def test_snapshot():
+                rev = workspace.revision(state.updates)
+                status = "PASS" if set(state.updates) == set(refs) else "RED"
+                observed.append((rev, status))
+                return {"sha256": rev, "status": status, "cases": 2 if status == "PASS" else 0}
+
+            with patch.object(state, "test_snapshot", side_effect=test_snapshot) as tests:
+                initial = state.call("inspect_task", {})
+                self.assertEqual(initial["baseline"]["status"], "RED")
+                changes = [{"file": initial["preimages"][p]["file"],
+                            "version": initial["preimages"][p]["version"],
+                            "before": initial["preimages"][p]["source"], "after": "new\n"}
+                           for p in sorted(refs)]
+                with self.assertRaisesRegex(ValueError, "EDIT_SCOPE"):
+                    state.call("stage_file", dict(changes[0], file=999))
+                with self.assertRaisesRegex(ValueError, "STALE_OR_AMBIGUOUS_EDIT"):
+                    state.call("stage_file", dict(changes[0], version=1))
+                self.assertEqual(state.updates, {})
+                result = state.call("stage_file", changes[0])
+                self.assertEqual(len(result["pending"]), 1)
+                self.assertNotIn("test", result)
+                self.assertEqual(tests.call_count, 1)
+                with self.assertRaisesRegex(ValueError, "STALE_OR_AMBIGUOUS_EDIT"):
+                    state.call("stage_file", changes[0])
+                result = state.call("stage_file", changes[1])
+                self.assertEqual(result["test"]["status"], "PASS")
+                self.assertEqual(result["pending"], [])
+                self.assertEqual(tests.call_count, 2)
+            events = ["inspect_task", "stage_file", "stage_file"]
+            controller = SimpleNamespace(observed=observed, passing=(state.updates, 2))
+            self.assertEqual(generator.verify_journal(root, events, controller, refs),
+                             ({"a.py": b"new\n", "b.py": b"new\n"}, 2))
+            journal = root / "event-03.json"
+            row = json.loads(journal.read_text())
+            row["test"]["sha256"] = "0" * 64
+            journal.write_text(json.dumps(row))
+            with self.assertRaisesRegex(ValueError, "DEV_TEST_BINDING"):
+                generator.verify_journal(root, events, controller, refs)
+
+    def test_compact_route_disables_only_redundant_tools(self):
+        names = workspace.schemas_for_task({"compact_cycle": True})
+        required = tuple(generator.iterative.PREFIX + n for n in names)
+        with tempfile.TemporaryDirectory() as temp:
+            config = generator.runtime.isolated_config(
+                Path(temp), providers.CONTEXT, required=required,
+                client_model=providers.CLIENT_MODEL, local_route=True,
+            )
+            for name in required:
+                self.assertEqual(config["permission"][name], "allow")
+            self.assertNotIn(generator.iterative.PREFIX + "run_tests", config["permission"])
+            self.assertNotIn(generator.iterative.PREFIX + "replace_candidate", config["permission"])
+            self.assertNotIn(generator.iterative.PREFIX + "replace_candidates", config["permission"])
+            self.assertIn(generator.iterative.PREFIX + "stage_file", config["permission"])
+            self.assertEqual(config["permission"]["*"], "deny")
+            self.assertIn("includes baseline", config["agent"]["gaslux-lab"]["prompt"])
+
+    def test_journal_requires_exact_tested_bytes_and_native_events(self):
+        proof = dict.fromkeys(generator.iterative.PROOF_KEYS, True) | {"landlock_abi": 4}
+        updates = {"a.py": "new\n"}
+        observed = [(workspace.revision({}), "RED"), (workspace.revision(updates), "PASS")]
+        operations = ["run_tests", "replace_candidate", "run_tests"]
+        rows = [
+            {"event": "sandbox", "proof": proof},
+            {"event": operations[0], "sha256": observed[0][0], "status": "RED"},
+            {
+                "event": operations[1],
+                "path": "a.py",
+                "before": workspace.digest(""),
+                "sha256": workspace.digest("new\n"),
+            },
+            {"event": operations[2], "sha256": observed[1][0], "status": "PASS"},
+        ]
+        controller = SimpleNamespace(observed=observed, passing=(updates, 1))
+        with tempfile.TemporaryDirectory() as temp:
+            state = Path(temp)
+            for index, row in enumerate(rows):
+                broker.write_new(state / f"event-{index:02}.json", json.dumps(row).encode())
+            self.assertEqual(
+                generator.verify_journal(state, operations, controller, {}), ({"a.py": b"new\n"}, 1)
+            )
+            controller.passing = ({"a.py": "tampered\n"}, 1)
+            with self.assertRaisesRegex(ValueError, "DEV_TEST_BINDING"):
+                generator.verify_journal(state, operations, controller, {})
+
+
+if __name__ == "__main__":
+    unittest.main()

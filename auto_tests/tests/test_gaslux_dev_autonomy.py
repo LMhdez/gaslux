@@ -30,6 +30,16 @@ class DevAutonomyTests(unittest.TestCase):
             },
         }
 
+    def test_ci_wakeup_lifecycle_does_not_repeat_integrator_inventory(self):
+        with (
+            patch.dict(autonomy.os.environ, {"GITHUB_EVENT_NAME": "workflow_run"}),
+            patch.object(autonomy, "api") as api,
+            patch.object(autonomy, "report") as report,
+        ):
+            autonomy.tick("lifecycle")
+        api.assert_not_called()
+        report.assert_called_once_with(status="lifecycle_inventory_deferred_to_integrator")
+
     def test_merge_uses_exact_candidate_and_server_policy(self):
         with (
             patch.object(autonomy, "ci_state", return_value="passed"),
@@ -66,6 +76,28 @@ class DevAutonomyTests(unittest.TestCase):
             ):
                 self.assertFalse(autonomy.integrate(self.pr, self.base))
                 api.assert_called_with("GET", "/pulls/456/reviews?per_page=100", cache=False)
+
+    def test_q4os_safety_rejects_changes_to_existing_authority(self):
+        before = b"def probe_q4os(*, source):\n    result = {'installationAuthorized': False}\n    return result\n"
+        consumer = (
+            b"def probe_q4os(*, source, calamares_partitions=None):\n"
+            b"    result = {'installationAuthorized': False}\n"
+            b"    if calamares_partitions is not None:\n"
+            b"        from gaslux_q4os_calamares_adapter import root_uuid\n"
+            b"        result['calamaresRootUuid'] = root_uuid(calamares_partitions)\n"
+            b"    return result\n"
+        )
+        sources = {
+            autonomy.Q4OS_SAFETY_CONSUMER: consumer,
+            autonomy.Q4OS_SAFETY_ADAPTER: b"def root_uuid(partitions):\n    return 'example'\n",
+            autonomy.Q4OS_SAFETY_TEST: b"",
+        }
+        self.assertTrue(autonomy.q4os_read_only_scope(sources, before))
+        sources[autonomy.Q4OS_SAFETY_CONSUMER] = consumer.replace(b"False", b"True")
+        self.assertFalse(autonomy.q4os_read_only_scope(sources, before))
+        sources[autonomy.Q4OS_SAFETY_CONSUMER] = consumer
+        sources[autonomy.Q4OS_SAFETY_ADAPTER] += b"import subprocess\n"
+        self.assertFalse(autonomy.q4os_read_only_scope(sources, before))
 
     def test_safety_never_approves_changes_to_existing_installer_code(self):
         target = "auto_tests/tools/fixture_example.py"
@@ -731,17 +763,133 @@ class DevAutonomyTests(unittest.TestCase):
             )
             self.assertIsNotNone(bound_cs)
 
-    def test_generalized_inference_gap_discovery_search_and_adaptation(self):
+    def test_q4os_reviewed_pin_replays_license_without_network(self):
+        importer = autonomy.upstream_importer
+        upstream, get = importer.pinned_q4os_evidence(autonomy.configured_sources())
+        self.assertEqual(upstream["evidence_origin"], "reviewed_pin")
+        self.assertEqual(upstream["commit"], importer.Q4OS_PIN_COMMIT)
+        self.assertEqual(upstream["license"]["source_blob"], importer.Q4OS_PIN_FILES[0][2])
+        self.assertEqual(upstream["license"]["blob"], importer.Q4OS_PIN_FILES[1][2])
+        self.assertIn(b"def get_uuid():", upstream["bytes"])
+        notice_path, notice = importer.license_notice(
+            upstream["repository"], upstream["commit"], upstream["license"], {},
+            get=get, require_file_spdx=False)
+        self.assertTrue(autonomy.NOTICE_PATH_RE.fullmatch(notice_path))
+        self.assertIn(b"Source blob: " + importer.Q4OS_PIN_FILES[0][2].encode(), notice)
+        self.assertIn(b"GNU GENERAL PUBLIC LICENSE", notice)
+        with self.assertRaisesRegex(ValueError, "Q4OS_PIN_ROUTE"):
+            get(upstream["repository"], "/git/blobs/" + self.base)
+        with self.assertRaisesRegex(ValueError, "Q4OS_PIN_INVENTORY_MISMATCH"):
+            importer.pinned_q4os_evidence([{"repository": importer.Q4OS_PIN_REPO,
+                                           "sha": self.base, "roles": ["q4os"]}])
+
+    def test_q4os_pin_rejects_modified_and_missing_bytes(self):
+        import shutil
+        import tempfile
+
+        importer = autonomy.upstream_importer
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            destination = root / importer.Q4OS_PIN_DIRECTORY
+            shutil.copytree(importer.reuse.ROOT / importer.Q4OS_PIN_DIRECTORY, destination)
+            source = destination / importer.Q4OS_PIN_FILES[0][1]
+            raw = source.read_bytes()
+            source.write_bytes(bytes([raw[0] ^ 1]) + raw[1:])
+            with self.assertRaisesRegex(ValueError, "Q4OS_PIN_BLOB_MISMATCH"):
+                importer.pinned_q4os_evidence(autonomy.configured_sources(), root=root)
+            source.unlink()
+            with self.assertRaisesRegex(ValueError, "Q4OS_PIN_FILE_MISMATCH"):
+                importer.pinned_q4os_evidence(autonomy.configured_sources(), root=root)
+
+    def test_upstream_search_does_not_send_build_scripts_to_agent(self):
+        repo = "calamares/calamares"
+        source = {"repository": repo, "sha": self.base, "roles": ["q4os"]}
+        rows = [
+            {"path": "ci/AppImage.sh", "type": "blob", "mode": "100644", "size": 20},
+            {"path": "src/libcalamares/locale/cldr-extractor.py", "type": "blob", "mode": "100644", "size": 30},
+            {"path": "src/modules/mount/main.py", "type": "blob", "mode": "100644", "size": 100},
+        ]
+        with (
+            patch.object(autonomy.upstream_importer, "verify_repo_license", return_value={"spdx": "GPL-3.0"}),
+            patch.object(autonomy.upstream_importer, "_fetch_verified_blob", return_value=b"# native runtime") as blob,
+        ):
+            selected = autonomy.search_upstream_for_gap(
+                {"roles": ["q4os"], "keyword": "calamares"}, [source],
+                get=lambda *_: {"tree": rows, "truncated": False},
+            )
+        self.assertEqual(selected["path"], "src/modules/mount/main.py")
+        blob.assert_called_once()
+
+    def test_reuse_file_license_requires_exact_source_and_matching_license(self):
+        import base64
+
+        importer = autonomy.upstream_importer
+        repo = "calamares/calamares"
+        source_path = "src/modules/bootloader/main.py"
+        raw = b"# SPDX-FileCopyrightText: fixture\n# SPDX-License-Identifier: GPL-3.0-or-later\ndef check(): return True\n"
+        license_raw = b"GNU GENERAL PUBLIC LICENSE\nVersion 3, 29 June 2007\n"
+        source_sha, lic_sha = map(importer.git_blob_sha, (raw, license_raw))
+        rows = [
+            {"path": source_path, "sha": source_sha, "type": "blob", "mode": "100644"},
+            {"path": "LICENSES/GPL-3.0-or-later.txt", "sha": lic_sha, "type": "blob", "mode": "100644"},
+        ]
+        tree = {"tree": rows, "truncated": False}
+        blobs = {source_sha: raw, lic_sha: license_raw}
+
+        def get(repository, route):
+            self.assertEqual(repository, repo)
+            if route == "":
+                return {"full_name": repo, "private": False}
+            if route == f"/git/trees/{self.base}?recursive=1":
+                return tree
+            sha = route.removeprefix("/git/blobs/")
+            return {"sha": sha, "encoding": "base64", "size": len(blobs[sha]),
+                    "content": base64.b64encode(blobs[sha]).decode()}
+
+        lic = importer.verify_reuse_file_license(repo, self.base, source_path, raw, tree, get=get)
+        self.assertEqual(lic["source_blob"], source_sha)
+        self.assertEqual(lic["spdx"], "GPL-3.0-or-later")
+        self.assertIsNone(importer.verify_reuse_file_license(repo, self.base, source_path,
+                                                           raw + b"# changed", tree, get=get))
+        self.assertIsNone(importer.verify_reuse_file_license(repo, self.base, source_path, raw,
+                                                           {"tree": rows[:1]}, get=get))
+        notice_path, notice = importer.license_notice(repo, self.base, lic, {}, get=get,
+                                                      require_file_spdx=False)
+        self.assertTrue(autonomy.NOTICE_PATH_RE.fullmatch(notice_path))
+        self.assertIn(source_sha.encode(), notice)
+        self.assertIn(b"SPDX-FileCopyrightText: fixture", notice)
+        self.assertTrue(notice.endswith(license_raw))
+        self.assertIsNone(importer.license_notice(repo, self.base, lic, {}, get=get))
+
+    def test_native_upstream_precedes_hop_vm_reference_for_native_gap(self):
+        native = "calamares/calamares"
+        hop = "Arjun-Ingole/hop"
+        sources = [{"repository": repo, "sha": self.base, "roles": ["q4os"]}
+                   for repo in (hop, native)]
+        rows = {
+            native: [{"path": "src/modules/mount/main.py", "type": "blob", "mode": "100644", "size": 200}],
+            hop: [{"path": "tools/vm/calamares/prepare.ps1", "type": "blob", "mode": "100644", "size": 10}],
+        }
+        with (
+            patch.object(autonomy.upstream_importer, "verify_repo_license", return_value={"spdx": "GPL-3.0"}),
+            patch.object(autonomy.upstream_importer, "_fetch_verified_blob", return_value=b"# native runtime"),
+        ):
+            selected = autonomy.search_upstream_for_gap(
+                {"roles": ["q4os"], "keyword": "calamares"}, sources,
+                get=lambda repo, _: {"tree": rows[repo], "truncated": False},
+            )
+            rejected = autonomy.search_upstream_for_gap(
+                {"roles": ["q4os"], "keyword": "calamares"}, sources[:1],
+                get=lambda repo, _: {"tree": rows[repo], "truncated": False},
+            )
+        self.assertEqual(selected["repository"], native)
+        self.assertIsNone(rejected)
+
+    def test_verified_upstream_license_is_bound_to_opencode_plan(self):
         import base64
         import hashlib
-        from http.server import BaseHTTPRequestHandler, HTTPServer
-        import json
-        import threading
 
-        self.assertFalse(autonomy.inference_available("http://127.0.0.1:9"))
-
-        generated_payload = {
-            "summary": "Add Hop shrink bounds check wired into backend provisioning",
+        fixture = {
             "updates": {
                 "assets/live/gaslux_hop_shrink_adapter.py": (
                     "def validate_shrink_gib(free_gib: int, requested_gib: int) -> bool:\n"
@@ -760,89 +908,49 @@ class DevAutonomyTests(unittest.TestCase):
             },
         }
 
-        class Handler(BaseHTTPRequestHandler):
-            def log_message(self, *args):
-                pass
+        live = {
+            autonomy.DEV_CI: ("100644", "blob", "3" * 40),
+            "assets/live/gaslux_backend_provisioning.py": ("100644", "blob", "4" * 40),
+        }
+        gaps = autonomy.discover_functional_gaps(live)
+        shrink_gap = next(g for g in gaps if g["id"] == "hop-shrink-integration")
 
-            def do_GET(self):
-                if self.path == "/api/tags":
-                    body = json.dumps({"models": [{"name": "qwen3.5:9b"}]}).encode()
-                    self.send_response(200)
-                    self.send_header("Content-Type", "application/json")
-                    self.end_headers()
-                    self.wfile.write(body)
-                else:
-                    self.send_response(404)
-                    self.end_headers()
+        hop_sha = "e" * 40
+        lic_raw = b"MIT License"
+        lic_sha = hashlib.sha1(f"blob {len(lic_raw)}\0".encode() + lic_raw).hexdigest()
+        shrink_raw = b"# Hop Shrink\nfunction Get-ShrinkBounds { return $true }\n"
+        shrink_sha = hashlib.sha1(f"blob {len(shrink_raw)}\0".encode() + shrink_raw).hexdigest()
+        routes = {
+            "": {"full_name": "Arjun-Ingole/hop", "private": False, "default_branch": "main"},
+            f"/license?ref={hop_sha}": {
+                "path": "LICENSE", "sha": lic_sha, "license": {"spdx_id": "MIT"},
+                "content": base64.b64encode(lic_raw).decode(), "encoding": "base64", "size": len(lic_raw),
+            },
+            f"/git/trees/{hop_sha}": {"truncated": False, "tree": [{"path": "LICENSE", "sha": lic_sha, "type": "blob", "mode": "100644"}]},
+            f"/git/trees/{hop_sha}?recursive=1": {"truncated": False, "tree": [{"path": "engine/Shrink.ps1", "sha": shrink_sha, "type": "blob", "mode": "100644"}]},
+            f"/git/blobs/{shrink_sha}": {"sha": shrink_sha, "content": base64.b64encode(shrink_raw).decode(), "encoding": "base64", "size": len(shrink_raw)},
+            f"/git/blobs/{lic_sha}": {"sha": lic_sha, "content": base64.b64encode(lic_raw).decode(), "encoding": "base64", "size": len(lic_raw)},
+        }
+        upstream = autonomy.search_upstream_for_gap(
+            shrink_gap,
+            [{"repository": "Arjun-Ingole/hop", "sha": hop_sha, "roles": ["mint"]}],
+            get=lambda r, route: routes[route],
+        )
+        self.assertIsNotNone(upstream)
+        self.assertEqual(upstream["path"], "engine/Shrink.ps1")
 
-            def do_POST(self):
-                length = int(self.headers.get("Content-Length", "0"))
-                _ = self.rfile.read(length)
-                if self.path == "/api/generate":
-                    body = json.dumps({"response": json.dumps(generated_payload)}).encode()
-                    self.send_response(200)
-                    self.send_header("Content-Type", "application/json")
-                    self.end_headers()
-                    self.wfile.write(body)
-                else:
-                    self.send_response(404)
-                    self.end_headers()
-
-        srv = HTTPServer(("127.0.0.1", 0), Handler)
-        t = threading.Thread(target=srv.serve_forever, daemon=True)
-        t.start()
-        try:
-            endpoint = f"http://127.0.0.1:{srv.server_port}"
-            self.assertTrue(autonomy.inference_available(endpoint))
-
-            live = {
-                autonomy.DEV_CI: ("100644", "blob", "3" * 40),
-                "assets/live/gaslux_backend_provisioning.py": ("100644", "blob", "4" * 40),
-            }
-            gaps = autonomy.discover_functional_gaps(live)
-            shrink_gap = next(g for g in gaps if g["id"] == "hop-shrink-integration")
-
-            hop_sha = "e" * 40
-            lic_raw = b"MIT License"
-            lic_sha = hashlib.sha1(f"blob {len(lic_raw)}\0".encode() + lic_raw).hexdigest()
-            shrink_raw = b"# Hop Shrink\nfunction Get-ShrinkBounds { return $true }\n"
-            shrink_sha = hashlib.sha1(f"blob {len(shrink_raw)}\0".encode() + shrink_raw).hexdigest()
-            routes = {
-                "": {"full_name": "Arjun-Ingole/hop", "private": False, "default_branch": "main"},
-                f"/license?ref={hop_sha}": {
-                    "path": "LICENSE", "sha": lic_sha, "license": {"spdx_id": "MIT"},
-                    "content": base64.b64encode(lic_raw).decode(), "encoding": "base64", "size": len(lic_raw),
-                },
-                f"/git/trees/{hop_sha}": {"truncated": False, "tree": [{"path": "LICENSE", "sha": lic_sha, "type": "blob", "mode": "100644"}]},
-                f"/git/trees/{hop_sha}?recursive=1": {"truncated": False, "tree": [{"path": "engine/Shrink.ps1", "sha": shrink_sha, "type": "blob", "mode": "100644"}]},
-                f"/git/blobs/{shrink_sha}": {"sha": shrink_sha, "content": base64.b64encode(shrink_raw).decode(), "encoding": "base64", "size": len(shrink_raw)},
-                f"/git/blobs/{lic_sha}": {"sha": lic_sha, "content": base64.b64encode(lic_raw).decode(), "encoding": "base64", "size": len(lic_raw)},
-            }
-            upstream = autonomy.search_upstream_for_gap(
-                shrink_gap,
-                [{"repository": "Arjun-Ingole/hop", "sha": hop_sha, "roles": ["mint"]}],
-                get=lambda r, route: routes[route],
+        witness = {"opencode_version": "1.19.6", "provider": "zen", "model": "deepseek-v4.1-flash-free",
+                   "cases": 1, "tested_sha256": "a" * 64}
+        with patch.object(autonomy, "required_ci_bytes", return_value=(b"", [])):
+            plan = autonomy.build_generated_plan(
+                shrink_gap, self.base, upstream, {path: text.encode() for path, text in fixture["updates"].items()}, live,
+                fetch_live_bytes=lambda path: b"# provisioning\n", get=lambda repo, route: routes[route], witness=witness,
             )
-            self.assertIsNotNone(upstream)
-            self.assertEqual(upstream["path"], "engine/Shrink.ps1")
-
-            with patch.object(autonomy, "required_ci_bytes", return_value=(b"", [])):
-                plan = autonomy.adapt_gap_with_inference(
-                    shrink_gap,
-                    upstream,
-                    live,
-                    fetch_live_bytes=lambda p: b"# provisioning\n",
-                    get=lambda r, route: routes[route],
-                    endpoint=endpoint,
-                )
-            self.assertIsNotNone(plan)
-            self.assertEqual(plan["prefix"], autonomy.GEN_PREFIX)
-            self.assertIn("assets/live/gaslux_hop_shrink_adapter.py", plan["updates_bytes"])
-            self.assertIn("auto_tests/tests/test_hop_shrink_adapter.py", plan["updates_bytes"])
-            self.assertIn(f"docs/upstream-licenses/arjun-ingole-hop-{hop_sha[:12]}.txt", plan["updates_bytes"])
-        finally:
-            srv.shutdown()
-            srv.server_close()
+        self.assertEqual(plan["prefix"], autonomy.GEN_PREFIX)
+        self.assertIn("assets/live/gaslux_hop_shrink_adapter.py", plan["updates_bytes"])
+        self.assertIn("auto_tests/tests/test_hop_shrink_adapter.py", plan["updates_bytes"])
+        self.assertIn(f"docs/upstream-licenses/arjun-ingole-hop-{hop_sha[:12]}.txt", plan["updates_bytes"])
+        self.assertIn("zen/deepseek-v4.1-flash-free", plan["body"])
 
     def test_gen_prefix_artifact_validation_integrator_and_ci_repair(self):
         import base64

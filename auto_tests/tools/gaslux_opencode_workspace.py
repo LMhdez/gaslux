@@ -54,13 +54,18 @@ def syscall(number, *args):
     return result
 
 
-def restrict(work=None):
-    """Deny all handled FS/TCP access except explicitly allowed workspace."""
+def landlock_abi():
     if sys.platform != "linux" or platform.machine() not in ("x86_64", "AMD64"):
         raise RuntimeError("Unsupported sandbox architecture")
     abi = syscall(LANDLOCK_CREATE, ctypes.c_void_p(), ctypes.c_size_t(0), ctypes.c_uint(1))
     if abi < 4:
         raise RuntimeError("Landlock ABI 4 required")
+    return abi
+
+
+def restrict(work=None):
+    """Deny all handled FS/TCP access except explicitly allowed workspace."""
+    abi = landlock_abi()
     rules = Ruleset(FS_ALL, NET_ALL)
     fd = syscall(LANDLOCK_CREATE, ctypes.byref(rules), ctypes.c_size_t(ctypes.sizeof(rules)),
                  ctypes.c_uint(0))
@@ -244,6 +249,8 @@ def read_bounded(path, maximum):
 
 
 class Workspace:
+    schemas = SCHEMAS
+
     def __init__(self, work, task, *, sandbox=None, tester=isolated_test):
         self.work, self.task, self.role = work, task, task["role"]
         if self.role not in factory.TASKS:
@@ -341,7 +348,7 @@ def rpc(workspace, msg):
         result = {}
     elif method == "tools/list":
         result = {"tools": [{"name": n, "description": d, "inputSchema": schema}
-                            for n, (d, schema) in SCHEMAS.items()]}
+                            for n, (d, schema) in workspace.schemas.items()]}
     elif method == "tools/call":
         try:
             if set(params) - {"name", "arguments", "_meta"}:
@@ -365,8 +372,14 @@ def main():
     parser.add_argument("--work", required=True, type=Path)
     parser.add_argument("--task", required=True, type=Path)
     parser.add_argument("--outside", required=True, type=Path)
+    parser.add_argument("--test-fd", type=int)
     args = parser.parse_args()
-    task = json.loads(read_bounded(args.task, 32768))
+    if args.test_fd is not None:
+        from gaslux_opencode_dev_workspace import DevWorkspace, read_task
+
+        task, references = read_task(args.task)
+    else:
+        task = json.loads(read_bounded(args.task, 32768))
     work = args.work.resolve(strict=True)
     if not work.is_dir() or work.is_symlink() or any(work.iterdir()):
         raise SystemExit("Workspace must be fresh")
@@ -374,7 +387,10 @@ def main():
     abi = restrict(work)
     proof = probe(work, args.outside)
     proof["landlock_abi"] = abi
-    workspace = Workspace(work, task, sandbox=proof)
+    if args.test_fd is None:
+        workspace = Workspace(work, task, sandbox=proof)
+    else:
+        workspace = DevWorkspace(work, task, references, proof, socket.socket(fileno=args.test_fd))
     for _ in range(64):
         line = sys.stdin.buffer.readline(MAX_LINE + 1)
         if not line:

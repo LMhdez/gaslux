@@ -61,9 +61,8 @@ on:
       - auto_tests/tools/gaslux_publisher_confinement_probe.py
       - auto_tests/tests/test_gaslux_publisher_confinement_probe.py
   pull_request:
-    # Always emit the required infrastructure CI check on main PRs,
-    # including documentation-only changes. Never use pull_request_target.
-    branches: [main]
+    # Always emit required CI on main and stable PRs, including documentation changes.
+    branches: [main, stable]
 
 permissions:
   contents: read
