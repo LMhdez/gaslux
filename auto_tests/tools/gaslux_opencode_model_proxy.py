@@ -184,7 +184,14 @@ def usage_counts(row):
     counts = [usage.get(key) for key in ("prompt_tokens", "completion_tokens")]
     if not all(type(value) is int and 0 <= value <= 10_000_000 for value in counts):
         return None
-    return {"prompt_tokens": counts[0], "completion_tokens": counts[1]}
+    result = {"prompt_tokens": counts[0], "completion_tokens": counts[1]}
+    timings = row.get("timings")
+    if type(timings) is dict:
+        for key in ("prompt_ms", "predicted_ms"):
+            value = timings.get(key)
+            if type(value) in (int, float) and 0 <= value <= 10**9:
+                result[key] = value
+    return result
 
 
 def validate_response(content_type, raw):

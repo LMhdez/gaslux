@@ -10,6 +10,7 @@ import shutil
 import tempfile
 import time
 from pathlib import Path
+from urllib.request import Request, build_opener
 
 import gaslux_conflict_resolver as resolver
 import gaslux_opencode_dev_workspace as workspace
@@ -26,10 +27,11 @@ MAX_TEST_SECONDS = 30
 MAX_CLOUD_SECONDS = 500
 MAX_CLOUD_ATTEMPTS = 3
 MAX_CLOUD_SESSION = 190
-# Single-file sessions reset model context. First phase includes cold model load.
+# Single-file sessions reset model context. Warmup shares the total budget.
 MAX_LOCAL_SESSION = 360
 MAX_LOCAL_FIRST_SESSION = 420
 MAX_LOCAL_CALL = 360
+MAX_LOCAL_WARMUP = 90
 MAX_LOCAL_SECONDS = MAX_LOCAL_FIRST_SESSION + 2 * MAX_LOCAL_SESSION + 90
 PROMPT = (
     "Load gaslux-history-reuse with the skill tool, then inspect the real exact-dev task. "
@@ -294,6 +296,36 @@ def verify_journal(state, events, controller, references):
     return {path: source.encode("utf-8") for path, source in updates.items()}, cases
 
 
+def warm_local_model(timeout):
+    """Warm the digest-pinned local model with a synthetic, non-product prompt."""
+    request = Request("http://127.0.0.1:11434/api/generate",
+                      data=json.dumps({"model": providers.LOCAL_MODEL,
+                                       "prompt": "Reply OK.", "stream": False,
+                                       "think": False, "keep_alive": "30m",
+                                       "options": {"num_ctx": providers.CONTEXT,
+                                                   "num_predict": 4}}).encode(),
+                      headers={"Content-Type": "application/json"}, method="POST")
+    try:
+        with build_opener(providers.NoRedirect()).open(request, timeout=timeout) as response:
+            raw = response.read(65537)
+        if len(raw) > 65536:
+            raise ValueError("LOCAL_WARMUP_FAILED")
+        row = json.loads(raw)
+        if type(row) is not dict or row.get("done") is not True:
+            raise ValueError("LOCAL_WARMUP_FAILED")
+        keys = ("load_duration", "prompt_eval_count", "prompt_eval_duration",
+                "eval_count", "eval_duration", "total_duration")
+        metrics = {key: row.get(key) for key in keys}
+        if not all(type(value) is int and 0 <= value <= 10**13 for value in metrics.values()):
+            raise ValueError("LOCAL_WARMUP_FAILED")
+        snapshot = trial.model_snapshot()
+        if not snapshot or snapshot.get("context_length", 0) < providers.CONTEXT:
+            raise ValueError("LOCAL_WARMUP_CONTEXT")
+        return {"metrics": metrics, "loaded_model": snapshot}
+    except (OSError, UnicodeError, TypeError, json.JSONDecodeError):
+        raise ValueError("LOCAL_WARMUP_FAILED") from None
+
+
 def staged_native(binary, ripgrep, route, bundle, source, root, timeout, result):
     """Keep only validated checkpoint bytes, never reuse the agent's mutable scratch."""
     import gaslux_opencode_native_dev as native
@@ -343,7 +375,15 @@ def native_attempt(binary, ripgrep, route, task, source, root, timeout, result, 
             result["independent_baseline"] = native.q4os_check(source, root)
             if result["independent_baseline"] != "MISSING_CONTRACT":
                 raise ValueError("NATIVE_BASELINE_SCOPE")
-        updates = staged_native(binary, ripgrep, route, task, source, root, timeout, result)
+        result["failure_stage"] = "local_warmup"
+        remaining = int(timeout - (time.monotonic() - started))
+        if remaining < 35:
+            raise ValueError("NATIVE_STAGE_BUDGET")
+        result["warmup"] = warm_local_model(min(MAX_LOCAL_WARMUP, remaining))
+        remaining = int(timeout - (time.monotonic() - started))
+        if remaining < 35:
+            raise ValueError("NATIVE_STAGE_BUDGET")
+        updates = staged_native(binary, ripgrep, route, task, source, root, remaining, result)
         result["failure_stage"] = "independent_tests"
         check = candidate_tests(updates, task["task"], source, root)
         result["independent_tests"] = {key: check[key] for key in ("status", "diagnosis", "cases")}
@@ -376,7 +416,8 @@ def native_attempt(binary, ripgrep, route, task, source, root, timeout, result, 
                  "NATIVE_OPERATION_WITNESS", "NATIVE_ROUTE_SCOPE", "NATIVE_PROXY_CLEANUP",
                  "NATIVE_BOUNDARY_REJECTED", "NATIVE_BASELINE_SCOPE", "NATIVE_TEST_REJECTED",
                  "NATIVE_CONTRACT_REJECTED", "NATIVE_CLI_ERROR", "NATIVE_TEST_SCOPE",
-                 "NATIVE_STAGE_SCOPE", "NATIVE_STAGE_BUDGET", "NATIVE_STAGE_CONTRACT"}
+                 "NATIVE_STAGE_SCOPE", "NATIVE_STAGE_BUDGET", "NATIVE_STAGE_CONTRACT",
+                 "LOCAL_WARMUP_FAILED", "LOCAL_WARMUP_CONTEXT"}
         result["failure"] = str(error) if type(error) is ValueError and str(error) in fixed else iterative.fixed_failure(error)
         if isinstance(error, (trial.TrialFailure, boundary.BoundaryFailure)):
             result["failure_detail"] = getattr(error, "detail", None) or str(error)

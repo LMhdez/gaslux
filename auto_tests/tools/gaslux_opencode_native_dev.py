@@ -57,7 +57,7 @@ def local_stages(task):
             raise ValueError("NATIVE_STAGE_SCOPE")
         goals = [
             (Q4OS_ADAPTER, "Write a new small Python module. Implement root_uuid(partitions) returning "
-             "the canonical lowercase hexadecimal filesystem UUID (8-4-4-12) of exactly one "
+             "the canonical lowercase hexadecimal filesystem UUID (8-4-4-4-12) of exactly one "
              "dictionary with mountPoint == '/'. Reject non-list input, malformed entries, missing "
              "or duplicate roots and invalid UUID using ProbeRefusal from gaslux_lab_media_probe. "
              "Pure metadata only. Use re.fullmatch; no disk or installation actions."),
@@ -117,6 +117,17 @@ def native_config(scratch, task):
     config["$schema"] = "https://opencode.ai/config.json"
     (scratch / ".opencode" / ".gitignore").write_text(
         "node_modules\npackage.json\npackage-lock.json\nbun.lock\n.gitignore", encoding="utf-8")
+    if task["id"] == Q4OS_TASK and "stage" in task:
+        # The controller already selected the evidence and exact task. No
+        # directory listing, search or unrelated source reads in this profile.
+        permissions.update(glob="deny", grep="deny")
+        read = {"*": "deny"}
+        paths = {1: [], 2: [Q4OS_CONSUMER],
+                 3: [Q4OS_ADAPTER, Q4OS_CONSUMER, task["test"]]}[task["stage"]]
+        for path in paths:
+            read[path] = "allow"
+            read["scratch/project/" + path] = "allow"
+        permissions["read"] = read if paths else "deny"
     config["permission"] = permissions
     config["mcp"] = {}
     config["snapshot"] = False
@@ -305,9 +316,16 @@ def q4os_check(product, root, *, helper_only=False):
 
 
 def prompt_for(task, upstream):
+    if task["id"] == Q4OS_TASK and task.get("stage") == 1:
+        return ("Call skill with name gaslux-history-reuse exactly once. Then call write once "
+                "with filePath /scratch/project/" + Q4OS_ADAPTER + " and content implementing "
+                "the following contract. " + task["stage_goal"]
+                + "\nThe UUID field is 'uuid'. Example valid UUID: "
+                "12345678-1234-1234-1234-123456789abc. "
+                "No reads or searches are needed. After successful write, stop.")
     if "stage_goal" in task:
         return ("Load gaslux-history-reuse; controller already selected task and source. "
-                + task["stage_goal"] + "\nOnly edit: " + task["editable"][0]
+                + task["stage_goal"] + "\nOnly edit: /scratch/project/" + task["editable"][0]
                 + ("\nRun exactly: " + test_command(task) + "; repair failures."
                    if task["stage_test"] else "\nNo shell; controller validates this checkpoint.")
                 + "\nUse native edit/write; stop after completion. No plan or prose.")
@@ -321,6 +339,38 @@ def prompt_for(task, upstream):
         + "\nRun exactly: " + test_command(task)
         + "\nRepair failures; finish after the actual test passes. No explanations before edits."
     )
+
+
+def observe_native(raw, stderr, report):
+    """Fixed telemetry only, including complete events preceding timeout."""
+    witnesses = {
+        "namespace_launcher_admitted": b"GASLUX_REAL_NAMESPACE_ADMITTED\n",
+        "native_skill_preflight": b"GASLUX_NATIVE_SKILL_PREFLIGHT_PASS\n",
+        "native_landlock_admitted": b"GASLUX_NATIVE_LANDLOCK_ADMITTED\n",
+    }
+    for key, marker in witnesses.items():
+        report[key] = marker in stderr.splitlines(keepends=True)
+    counts, tools = {}, {}
+    for line in raw.splitlines(keepends=True):
+        if not line.endswith(b"\n") or not line.strip():
+            continue
+        try:
+            row = trial.decode_event(line)
+        except trial.TrialFailure:
+            counts["invalid"] = counts.get("invalid", 0) + 1
+            continue
+        kind = row["type"]
+        counts[kind] = counts.get(kind, 0) + 1
+        if kind == "tool_use":
+            part = row["part"]
+            name, state = part.get("tool"), part.get("state")
+            name = name if type(name) is str and name in NATIVE_TOOLS else "other"
+            status = state.get("status") if type(state) is dict else None
+            status = status if status in ("completed", "error") else "other"
+            key = name + ":" + status
+            tools[key] = tools.get(key, 0) + 1
+    report["event_counts"] = counts
+    report["tool_counts"] = tools
 
 
 def native_boundary_diagnostic(stderr, witnesses):
@@ -408,7 +458,9 @@ def run_native(binary, ripgrep, route, task_bundle, source, root, report, timeou
         worker = threading.Thread(target=serve, daemon=True)
         worker.start()
         try:
-            code, raw, stderr = trial.bounded_process(argv, scratch, {"PATH": "/usr/bin:/bin"}, timeout=timeout)
+            code, raw, stderr = trial.bounded_process(
+                argv, scratch, {"PATH": "/usr/bin:/bin"}, timeout=timeout,
+                observe=lambda out, err: observe_native(out, err, report))
         finally:
             stop.set()
             worker.join(route.timeout + 5)
@@ -423,13 +475,7 @@ def run_native(binary, ripgrep, route, task_bundle, source, root, report, timeou
                 raise ValueError("NATIVE_PROXY_CLEANUP")
     report["cli_exit_code"] = code
     report["failure_stage"] = "native_events"
-    witnesses = {
-        "namespace_launcher_admitted": b"GASLUX_REAL_NAMESPACE_ADMITTED\n",
-        "native_skill_preflight": b"GASLUX_NATIVE_SKILL_PREFLIGHT_PASS\n",
-        "native_landlock_admitted": b"GASLUX_NATIVE_LANDLOCK_ADMITTED\n",
-    }
-    for key, marker in witnesses.items():
-        report[key] = marker in stderr.splitlines(keepends=True)
+    witnesses = ("namespace_launcher_admitted", "native_skill_preflight", "native_landlock_admitted")
     if code or not all(report[key] for key in witnesses) or not runtime.proxy_complete(report["proxy"]):
         report["boundary_diagnostic"] = native_boundary_diagnostic(stderr, report)
         raise ValueError("NATIVE_BOUNDARY_REJECTED")

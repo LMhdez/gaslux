@@ -203,10 +203,19 @@ class NativeWorkspace(unittest.TestCase):
                          [[native.Q4OS_ADAPTER], [native.Q4OS_CONSUMER], [test]])
         self.assertEqual([s["stage_test"] for s in stages], [False, False, True])
         self.assertNotIn("Run exactly:", native.prompt_for(stages[0], True))
+        self.assertIn("8-4-4-4-12", native.prompt_for(stages[0], True))
+        self.assertIn("filePath /scratch/project/" + native.Q4OS_ADAPTER,
+                      native.prompt_for(stages[0], True))
         self.assertIn("Run exactly:", native.prompt_for(stages[-1], True))
         with tempfile.TemporaryDirectory() as temp:
             config = native.native_config(Path(temp), stages[0])
         self.assertEqual(config["permission"]["bash"], "deny")
+        for tool in ("read", "glob", "grep"):
+            self.assertEqual(config["permission"][tool], "deny")
+        with tempfile.TemporaryDirectory() as temp:
+            consumer = native.native_config(Path(temp), stages[1])
+        self.assertEqual(consumer["permission"]["read"]["*"], "deny")
+        self.assertEqual(consumer["permission"]["read"][native.Q4OS_CONSUMER], "allow")
         self.assertEqual(config["agent"]["gaslux-lab"]["steps"], native.STAGE_STEPS)
         self.assertEqual(native.OUTPUT, 768)
         with self.assertRaisesRegex(ValueError, "NATIVE_STAGE_SCOPE"):
@@ -231,6 +240,36 @@ class NativeWorkspace(unittest.TestCase):
             self.assertEqual(run.call_count, 1)
             self.assertFalse(result["stages"][0]["accepted"])
             self.assertFalse((source / native.Q4OS_ADAPTER).exists())
+
+    def test_native_timeout_observation_never_records_payload(self):
+        row = {"type": "tool_use", "part": {"tool": "write", "state": {
+            "status": "completed", "input": {"content": "private text"}}}}
+        report = {}
+        native.observe_native((json.dumps(row) + "\n" + '{"private":').encode(),
+                              b"GASLUX_NATIVE_LANDLOCK_ADMITTED\n", report)
+        self.assertEqual(report["tool_counts"], {"write:completed": 1})
+        self.assertTrue(report["native_landlock_admitted"])
+        self.assertNotIn("private", json.dumps(report))
+
+    def test_local_warmup_measures_only_fixed_numeric_fields(self):
+        keys = ("load_duration", "prompt_eval_count", "prompt_eval_duration",
+                "eval_count", "eval_duration", "total_duration")
+        response = dict.fromkeys(keys, 1)
+        response.update(done=True, response="private text")
+        from unittest.mock import MagicMock
+        opener = MagicMock()
+        opener.open.return_value.__enter__.return_value.read.return_value = json.dumps(response).encode()
+        with patch.object(generator, "build_opener", return_value=opener), \
+             patch.object(generator.trial, "model_snapshot", return_value={"context_length": providers.CONTEXT}):
+            report = generator.warm_local_model(30)
+        self.assertEqual(report["metrics"], dict.fromkeys(keys, 1))
+        self.assertNotIn("private", json.dumps(report))
+        request = opener.open.call_args.args[0]
+        self.assertEqual(request.full_url, "http://127.0.0.1:11434/api/generate")
+        self.assertEqual(json.loads(request.data)["options"]["num_predict"], 4)
+        self.assertEqual(proxy.usage_counts({"usage": {"prompt_tokens": 2, "completion_tokens": 1},
+                                            "timings": {"prompt_ms": 4.5, "predicted_ms": 8, "secret": "x"}}),
+                         {"prompt_tokens": 2, "completion_tokens": 1, "prompt_ms": 4.5, "predicted_ms": 8})
 
     def test_native_boundary_diagnostics_are_fixed_and_fail_closed(self):
         flags = {"namespace_launcher_admitted": False, "native_skill_preflight": False,

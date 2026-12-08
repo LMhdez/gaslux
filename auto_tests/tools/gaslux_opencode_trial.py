@@ -366,7 +366,7 @@ def check_scratch(work: Path):
     return total
 
 
-def bounded_process(argv, work, env, timeout=900):
+def bounded_process(argv, work, env, timeout=900, *, observe=None):
     # Per-file ceiling for SQLite/cache/provider binaries is distinct from the
     # strict stdout/stderr caps. Periodic scratch accounting is not a hard quota.
     def limit():
@@ -380,9 +380,9 @@ def bounded_process(argv, work, env, timeout=900):
         argv, cwd=work, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
         preexec_fn=limit, start_new_session=True,
     ) as proc:
+        buffers = {}
         try:
             with selectors.DefaultSelector() as sel:
-                buffers = {}
                 for stream in (proc.stdout, proc.stderr):
                     buffers[stream] = bytearray()
                     sel.register(stream, selectors.EVENT_READ)
@@ -419,6 +419,8 @@ def bounded_process(argv, work, env, timeout=900):
             except ProcessLookupError:
                 pass
             proc.wait()
+            if observe is not None:
+                observe(bytes(buffers.get(proc.stdout, b"")), bytes(buffers.get(proc.stderr, b"")))
 
 
 def run_cli(binary: Path, work: Path, observations=None, correction=None):
