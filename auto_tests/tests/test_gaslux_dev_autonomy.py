@@ -1,0 +1,864 @@
+from pathlib import Path
+import sys
+import unittest
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+import gaslux_dev_autonomy as autonomy  # noqa: E402
+from gaslux_dev_reuse_queue import diagnostics_only  # noqa: E402
+
+
+SOURCE_TASK = ("pr-99-" + "c" * 40, 99, "c" * 40)
+
+
+class DevAutonomyTests(unittest.TestCase):
+    def setUp(self):
+        self.base = "a" * 40
+        self.head = "b" * 40
+        self.pr = {
+            "number": 456,
+            "created_at": "2026-12-06T20:47:42Z",
+            "state": "open",
+            "draft": False,
+            "mergeable_state": "clean",
+            "user": {"id": autonomy.PUBLISHER_ID, "login": autonomy.PUBLISHER_LOGIN, "type": "Bot"},
+            "base": {"ref": "dev", "sha": self.base},
+            "head": {
+                "ref": autonomy.candidate_branch(SOURCE_TASK, self.base),
+                "sha": self.head,
+                "repo": {"full_name": autonomy.REPO},
+            },
+        }
+
+    def test_merge_uses_exact_candidate_and_server_policy(self):
+        with (
+            patch.object(autonomy, "ci_state", return_value="passed"),
+            patch.object(autonomy, "current_base", return_value=self.base),
+            patch.object(autonomy, "policy_ready", return_value=True),
+            patch.object(autonomy, "api", side_effect=[self.pr, {"merged": True, "sha": "c" * 40}]) as api,
+        ):
+            self.assertTrue(autonomy.integrate(self.pr, self.base))
+        api.assert_called_with(
+            "PUT", "/pulls/456/merge", {"sha": self.head, "merge_method": "merge"}
+        )
+
+    def test_red_required_ci_never_calls_merge_api(self):
+        with (
+            patch.object(autonomy, "ci_state", return_value="failed"),
+            patch.object(autonomy, "api") as api,
+        ):
+            self.assertFalse(autonomy.integrate(self.pr, self.base))
+            api.assert_not_called()
+
+    def run_record(self, workflow, **overrides):
+        return {
+            "created_at": "2026-12-06T20:47:45Z",
+            "event": "pull_request",
+            "path": f".github/workflows/{workflow}",
+            "repository": {"full_name": autonomy.REPO},
+            "head_repository": {"full_name": autonomy.REPO},
+            "head_sha": self.head,
+            "head_branch": self.pr["head"]["ref"],
+            "pull_requests": [],
+            "id": 123,
+            "run_attempt": 2,
+            "status": "completed",
+            "conclusion": "success",
+            **overrides,
+        }
+
+    def test_accepts_exact_pr_run_without_open_pr_association(self):
+        workflow, names = next(iter(autonomy.WORKFLOWS.items()))
+        jobs = {"total_count": len(names), "jobs": [
+            {"name": name, "conclusion": "success"} for name in names
+        ]}
+        with (
+            patch.object(autonomy, "WORKFLOWS", {workflow: names}),
+            patch.object(autonomy, "api", side_effect=[{"workflow_runs": [self.run_record(workflow)]}, jobs]) as api,
+        ):
+            self.assertEqual(autonomy.ci_state(self.pr), "passed")
+        api.assert_called_with("GET", "/actions/runs/123/attempts/2/jobs?per_page=100")
+
+    def test_ignores_runs_for_a_fork_wrong_event_workflow_or_stale_pr(self):
+        workflow, names = next(iter(autonomy.WORKFLOWS.items()))
+        runs = [self.run_record(workflow, **fields) for fields in (
+            {"head_repository": {"full_name": "fork/gaslux"}},
+            {"event": "workflow_dispatch"},
+            {"path": ".github/workflows/unrelated.yml"},
+            {"created_at": "2026-12-06T20:45:00Z"},
+        )]
+        with (
+            patch.object(autonomy, "WORKFLOWS", {workflow: names}),
+            patch.object(autonomy, "api", return_value={"workflow_runs": runs}) as api,
+        ):
+            self.assertEqual(autonomy.ci_state(self.pr), "waiting")
+        self.assertEqual(api.call_count, 1)
+
+    def test_check_conclusion_cannot_be_substituted_by_skipped_job(self):
+        workflow, names = next(iter(autonomy.WORKFLOWS.items()))
+        run = self.run_record(workflow)
+        jobs = {"total_count": len(names), "jobs": [
+            {"name": name, "conclusion": "skipped"} for name in names
+        ]}
+        with (
+            patch.object(autonomy, "WORKFLOWS", {workflow: names}),
+            patch.object(autonomy, "api", side_effect=[{"workflow_runs": [run]}, jobs]),
+        ):
+            self.assertEqual(autonomy.ci_state(self.pr), "failed")
+
+    def test_changed_head_never_calls_merge_api(self):
+        fresh = {**self.pr, "head": {**self.pr["head"], "sha": "c" * 40}}
+        with (
+            patch.object(autonomy, "ci_state", return_value="passed"),
+            patch.object(autonomy, "api", return_value=fresh) as api,
+        ):
+            self.assertFalse(autonomy.integrate(self.pr, self.base))
+            api.assert_called_once_with("GET", "/pulls/456")
+
+    def test_recipe_resumes_after_unrelated_base_change(self):
+        original = {"file": "preimage"}
+        changes = {"file": "postimage"}
+        self.assertEqual(autonomy.remaining_changes(changes, original, {**original, "unrelated": "new"}),
+                         ("ready", changes))
+        self.assertEqual(autonomy.remaining_changes(changes, original, changes), ("present", {}))
+        self.assertEqual(autonomy.remaining_changes(changes, original, {"file": "other"}), ("diverged", {}))
+
+    def test_factory_replays_only_the_missing_reviewed_paths(self):
+        a, b = sorted(autonomy.CAPABILITY_SCOPE)
+        original = {a: "before-a", b: "before-b"}
+        changes = {a: "after-a", b: "after-b"}
+        live = {**original, a: "after-a"}
+        with (
+            patch.object(autonomy, "current_base", return_value=self.base),
+            patch.object(autonomy, "tree", return_value=live),
+            patch.object(autonomy, "discover", return_value=[(SOURCE_TASK, original, changes)]),
+            patch.object(autonomy, "discovery_test_covered", return_value=True),
+            patch.object(autonomy, "policy_ready", return_value=True),
+            patch.object(autonomy, "pull_requests", return_value=[]),
+            patch.object(autonomy, "publish") as publish,
+        ):
+            autonomy.tick("factory")
+        publish.assert_called_once_with(SOURCE_TASK, self.base, {b: "after-b"})
+
+    def test_partial_replay_rejects_conflicting_remaining_path(self):
+        original = {"a": "before-a", "b": "before-b", "c": "before-c"}
+        changes = {"a": "after-a", "b": "after-b", "c": "after-c"}
+        live = {**original, "a": "after-a", "b": "other-b"}
+        self.assertEqual(autonomy.remaining_changes(changes, original, live), ("diverged", {}))
+
+    def test_integrator_can_close_superseded_partial_replay(self):
+        original = {"a": "before-a", "b": "before-b"}
+        changes = {"a": "after-a", "b": "after-b"}
+        current = {**self.pr, "review_comments": 0, "comments": 0}
+        with (
+            patch.object(autonomy, "current_base", return_value="c" * 40),
+            patch.object(autonomy, "tree", side_effect=[{**original, "a": "after-a"}, changes]),
+            patch.object(autonomy, "exact_candidate", return_value=True) as exact,
+            patch.object(autonomy, "api", side_effect=[current, [], {}]) as api,
+        ):
+            autonomy.close_superseded([self.pr], SOURCE_TASK, changes, original)
+        exact.assert_called_once_with(self.head, self.base, {"b": "after-b"})
+        api.assert_called_with("PATCH", "/pulls/456", {"state": "closed"})
+
+    def test_completed_queue_reports_reuse_leads_for_each_distribution(self):
+        present = {"a": "reviewed"}
+        with (
+            patch.object(autonomy, "current_base", return_value=self.base),
+            patch.object(autonomy, "tree", return_value=present),
+            patch.object(autonomy, "discover", return_value=[]),
+            patch.object(autonomy, "pull_requests", return_value=[]),
+            patch.object(autonomy.upstream_importer, "discover_imports", return_value=[]),
+            patch.object(autonomy, "report") as report,
+        ):
+            autonomy.tick("lifecycle")
+        leads = {call.kwargs["distro"]: call.kwargs for call in report.call_args_list
+                 if call.kwargs.get("status") == "reuse_leads"}
+        self.assertEqual(set(leads), set(autonomy.ROLES))
+        self.assertTrue(all(row["external_sources"] and row["historical_prs"] for row in leads.values()))
+
+    def test_dynamic_queue_requires_the_mandatory_fixture_before_publication(self):
+        candidate = ("pr-99-" + self.head, 99, self.head)
+        patchset = {path: "after" for path in autonomy.CAPABILITY_SCOPE}
+        for covered in (False, True):
+            with (
+                self.subTest(covered=covered),
+                patch.object(autonomy, "current_base", return_value=self.base),
+                patch.object(autonomy, "tree", return_value={}),
+                patch.object(autonomy, "discover", return_value=[(candidate, {}, patchset)]),
+                patch.object(autonomy, "pull_requests", return_value=[]),
+                patch.object(autonomy, "policy_ready", return_value=True),
+                patch.object(autonomy, "discovery_test_covered", return_value=covered),
+                patch.object(autonomy.upstream_importer, "discover_imports", return_value=[]),
+                patch.object(autonomy, "publish") as publish,
+            ):
+                autonomy.tick("factory")
+            if covered:
+                publish.assert_called_once_with(candidate, self.base, patchset)
+            else:
+                publish.assert_not_called()
+
+    def test_dynamic_scope_preserves_dispatch_and_rejects_privilege_changes(self):
+        protected = b"def validate_capabilities():\n    return False\n\n"
+        diagnostics = (
+            b"\ndef assess_mint_lifecycle(evidence):\n"
+            b"    return {'installationAuthorized': False}\n\n"
+            b"def match_mint_223_iso_descriptor(candidate):\n    return False\n"
+        )
+        source = protected + diagnostics
+        self.assertTrue(diagnostics_only(source, source))
+        self.assertFalse(diagnostics_only(source, source.replace(b"return False", b"return True", 1)))
+        self.assertFalse(diagnostics_only(source, source.replace(b"Authorized': False", b"Authorized': True")))
+        self.assertFalse(diagnostics_only(source, source + b"\nimport subprocess\n"))
+
+    def test_existing_replay_refs_bound_attempts_for_the_same_source(self):
+        task = ("pr-99-" + self.head, 99, self.head)
+        refs = [{"ref": "refs/heads/" + autonomy.candidate_branch(task, str(i) * 40),
+                 "object": {"sha": self.head}} for i in range(1, autonomy.MAX_REPLAY_BASES + 1)]
+        with patch.object(autonomy, "api", return_value=refs) as api:
+            self.assertFalse(autonomy.publish(task, self.base, {"test": "after"}))
+        api.assert_called_once_with("GET", f"/git/matching-refs/heads/{autonomy.PREFIX}{task[0]}-")
+
+    def test_factory_resolves_diverged_python_conflict_and_publishes(self):
+        path = "assets/live/gaslux_q4os_preflight.py"
+        original = {path: ("100644", "blob", "1" * 40)}
+        changes = {path: ("100644", "blob", "2" * 40)}
+        live = {path: ("100644", "blob", "3" * 40)}
+        resolved = {path: b"def merged():\n    return 1\n"}
+        with (
+            patch.object(autonomy, "current_base", return_value=self.base),
+            patch.object(autonomy, "tree", return_value=live),
+            patch.object(autonomy, "policy_ready", return_value=True),
+            patch.object(autonomy, "pull_requests", return_value=[]),
+            patch.object(autonomy, "discover", return_value=[(SOURCE_TASK, original, changes)]),
+            patch.object(autonomy, "prepare_replay", return_value=("resolved", resolved)),
+            patch.object(autonomy, "publish_updates", return_value=True) as pub_updates,
+        ):
+            autonomy.tick("factory")
+        pub_updates.assert_called_once()
+        self.assertEqual(pub_updates.call_args.args[3], resolved)
+
+    def test_factory_publishes_ci_repair_and_upstream_import_when_queue_idle(self):
+        failed_pr = {
+            **self.pr,
+            "mergeable_state": "behind",
+        }
+        repair_plan = {"repairable": True, "applied": ["rebased_onto_live_dev"], "updates": {"a.py": b"ok\n"}}
+        with (
+            patch.object(autonomy, "current_base", return_value=self.base),
+            patch.object(autonomy, "tree", return_value={}),
+            patch.object(autonomy, "policy_ready", return_value=True),
+            patch.object(autonomy, "pull_requests", return_value=[failed_pr]),
+            patch.object(autonomy, "discover", return_value=[]),
+            patch.object(autonomy, "_bot_repair_candidates", return_value=[(failed_pr, repair_plan)]),
+            patch.object(autonomy, "bind_generated_updates", return_value=repair_plan["updates"]),
+            patch.object(autonomy, "publish_updates", return_value=True) as pub_updates,
+        ):
+            autonomy.tick("factory")
+        pub_updates.assert_called_once()
+        self.assertEqual(pub_updates.call_args.kwargs["prefix"], autonomy.ci_repair.REPAIR_PREFIX)
+
+        import_item = {
+            "id": "import-libertix-arch-helpers-111111111111",
+            "source_id": "libertix-arch-helpers",
+            "repository": "nixopsec/libertix",
+            "commit": "d" * 40,
+            "roles": ["cachyos"],
+            "license": {"spdx": "GPL-3.0", "path": "LICENSE"},
+            "updates": {"assets/live/libertix-arch-family.sh": b"#!/usr/bin/env bash\n"},
+        }
+        with (
+            patch.object(autonomy, "current_base", return_value=self.base),
+            patch.object(autonomy, "tree", return_value={}),
+            patch.object(autonomy, "policy_ready", return_value=True),
+            patch.object(autonomy, "pull_requests", return_value=[]),
+            patch.object(autonomy, "discover", return_value=[]),
+            patch.object(autonomy, "_bot_repair_candidates", return_value=[]),
+            patch.object(autonomy.upstream_importer, "discover_imports", return_value=[import_item]),
+            patch.object(autonomy, "bind_generated_updates", return_value=import_item["updates"].copy()),
+            patch.object(autonomy.upstream_importer, "license_notice", return_value=("docs/source.txt", b"license")),
+            patch.object(autonomy, "publish_updates", return_value=True) as pub_import,
+        ):
+            autonomy.tick("factory")
+        pub_import.assert_called_once()
+        self.assertEqual(pub_import.call_args.kwargs["prefix"], autonomy.upstream_importer.IMPORT_PREFIX)
+
+    def test_integrator_requires_an_exact_recomputed_import(self):
+        import_pr = {
+            **self.pr,
+            "number": 470,
+            "head": {
+                "ref": f"{autonomy.upstream_importer.IMPORT_PREFIX}libertix-arch-{self.base}",
+                "sha": self.head,
+                "repo": {"full_name": autonomy.REPO},
+            },
+        }
+        plan = {"task_id": "libertix-arch", "prefix": autonomy.upstream_importer.IMPORT_PREFIX,
+                "updates_bytes": {"auto_tests/tools/reference.py": b"# example\n"}}
+        for plans, matches, admitted in (([], True, False), ([plan], False, False), ([plan], True, True)):
+            with (
+                self.subTest(plans=bool(plans), matches=matches),
+                patch.object(autonomy, "current_base", return_value=self.base),
+                patch.object(autonomy, "tree", return_value={}),
+                patch.object(autonomy, "policy_ready", return_value=True),
+                patch.object(autonomy, "pull_requests", return_value=[import_pr]),
+                patch.object(autonomy, "discover", return_value=[]),
+                patch.object(autonomy, "update_plans", return_value=plans),
+                patch.object(autonomy, "exact_candidate", return_value=matches),
+                patch.object(autonomy, "integrate", return_value=True) as integrate,
+            ):
+                autonomy.tick("integrator")
+            if admitted:
+                integrate.assert_called_once_with(import_pr, self.base)
+            else:
+                integrate.assert_not_called()
+
+    def test_resolved_replay_cannot_merge_a_different_delta(self):
+        updates = {"assets/live/gaslux_distribution_capabilities.py": b"# expected\n"}
+        with (
+            patch.object(autonomy, "current_base", return_value=self.base),
+            patch.object(autonomy, "tree", return_value={}),
+            patch.object(autonomy, "policy_ready", return_value=True),
+            patch.object(autonomy, "pull_requests", return_value=[self.pr]),
+            patch.object(autonomy, "discover", return_value=[(SOURCE_TASK, {}, {})]),
+            patch.object(autonomy, "prepare_replay", return_value=("resolved", updates)),
+            patch.object(autonomy, "exact_candidate", return_value=False) as exact,
+            patch.object(autonomy, "integrate") as integrate,
+        ):
+            autonomy.tick("integrator")
+        exact.assert_called_once_with(self.head, self.base, autonomy.byte_updates(updates, {}))
+        integrate.assert_not_called()
+
+    def test_standalone_historical_fixture_is_registered_without_rewriting_ci(self):
+        tool = "auto_tests/tools/fixture_example.py"
+        test = "auto_tests/test_fixture_example.py"
+        source = {tool: b"def check():\n    return True\n", test: b"import unittest\n"}
+        changes = {path: ("100644", "blob", autonomy.upstream_importer.git_blob_sha(raw))
+                   for path, raw in source.items()}
+        current_ci = b'tests=(\n            auto_tests/tests/test_existing.py\n          )\npython -m pytest "${tests[@]}"\n'
+        with (
+            patch.object(autonomy, "required_ci_bytes", return_value=(current_ci, ["auto_tests/tests/test_existing.py"])),
+            patch.object(autonomy, "_fetch_blob_map", return_value=source),
+        ):
+            status, updates = autonomy.prepare_replay(changes, {path: None for path in changes}, {})
+        self.assertEqual(status, "resolved")
+        self.assertNotIn(autonomy.DEV_CI, updates)
+        self.assertEqual({path: updates[path] for path in source}, source)
+
+    def test_generated_plan_cannot_replace_the_mandatory_ci_command(self):
+        tool = "auto_tests/tools/fixture_example.py"
+        test = "auto_tests/test_fixture_example.py"
+        required = (b'tests=(\n            auto_tests/tests/test_existing.py\n          )\npython -m pytest "${tests[@]}"\n',
+                    ["auto_tests/tests/test_existing.py"])
+        updates = {tool: b"def check():\n    return True\n", test: b"import unittest\n",
+                   autonomy.DEV_CI: required[0].replace(b"-m pytest", b"-m sys")}
+        with patch.object(autonomy, "required_ci_bytes", return_value=required):
+            self.assertIsNone(autonomy.bind_generated_updates(updates, {}))
+
+    def test_bot_repair_candidates_fetches_single_pr_mergeable_state(self):
+        old_base = "9" * 40
+        pr_branch = f"{autonomy.PREFIX}pr-287-{'d' * 40}-{old_base}"
+        list_pr = {
+            "number": 471,
+            "user": {"id": autonomy.PUBLISHER_ID, "login": autonomy.PUBLISHER_LOGIN, "type": "Bot"},
+            "head": {"ref": pr_branch, "sha": self.head, "repo": {"full_name": autonomy.REPO}},
+            "created_at": "2026-12-07T00:00:00Z",
+        }
+        detail_pr = {**list_pr, "state": "open", "mergeable_state": "dirty"}
+        tool_path = "auto_tests/tools/disk_identity_crosscheck.py"
+        test_path = "auto_tests/test_disk_identity_crosscheck.py"
+        tool_bytes = b"def check():\n    return True\n"
+        test_bytes = b"import unittest\n"
+        ci_base = b"          bash -n assets/live/a.sh\n          tests=(\n            auto_tests/tests/test_a.py\n          )\n"
+        ci_live = b"          bash -n assets/live/a.sh\n          tests=(\n            auto_tests/tests/test_a.py\n            auto_tests/tests/test_b.py\n          )\n"
+        ci_pr = b"          bash -n assets/live/a.sh\n          tests=(\n            auto_tests/tests/test_a.py\n            auto_tests/test_disk_identity_crosscheck.py\n          )\n"
+        sha = autonomy.upstream_importer.git_blob_sha
+        blobs = {sha(raw): raw for raw in (ci_base, ci_live, ci_pr, tool_bytes, test_bytes)}
+        old_tree = {autonomy.DEV_CI: ("100644", "blob", sha(ci_base))}
+        live_tree = {autonomy.DEV_CI: ("100644", "blob", sha(ci_live))}
+        head_tree = {
+            autonomy.DEV_CI: ("100644", "blob", sha(ci_pr)),
+            tool_path: ("100644", "blob", sha(tool_bytes)),
+            test_path: ("100644", "blob", sha(test_bytes)),
+        }
+
+        def fake_api(method, route, body=None):
+            self.assertEqual(method, "GET")
+            if route == "/pulls/287":
+                return {"number": 287, "state": "open", "title": "t", "body": "", "head": {"ref": "feat/287"}}
+            if route == "/pulls/471":
+                return detail_pr
+            if route == f"/git/commits/{self.head}":
+                return {"parents": [{"sha": old_base}]}
+            if route == f"/compare/{old_base}...{self.base}":
+                return {"merge_base_commit": {"sha": old_base}}
+            if route.startswith("/git/blobs/"):
+                blob_sha = route.rsplit("/", 1)[-1]
+                raw = blobs[blob_sha]
+                return {
+                    "sha": blob_sha,
+                    "size": len(raw),
+                    "content": __import__("base64").b64encode(raw).decode(),
+                    "encoding": "base64",
+                }
+            raise AssertionError(f"Unexpected route {route}")
+
+        with (
+            patch.object(autonomy, "api", side_effect=fake_api),
+            patch.object(autonomy, "ci_state", return_value="waiting"),
+            patch.object(autonomy, "tree", side_effect=lambda sha_arg: {old_base: old_tree, self.head: head_tree}[sha_arg]),
+        ):
+            found = list(autonomy._bot_repair_candidates([list_pr], self.base, live_tree))
+        self.assertEqual(len(found), 1)
+        pr_obj, plan = found[0]
+        self.assertEqual(pr_obj["number"], 471)
+        self.assertIn("rebased_onto_live_dev", plan["applied"])
+        self.assertIn(b"test_b.py", plan["updates"][autonomy.DEV_CI])
+        self.assertIn(b"test_disk_identity_crosscheck.py", plan["updates"][autonomy.DEV_CI])
+
+    def test_bind_generated_updates_accepts_curated_shell_with_license_notice_and_bash_check(self):
+        ci_live = (
+            b"          bash -n assets/live/libertix-grub-maintenance.sh\n"
+            b"          tests=(\n"
+            b"            auto_tests/tests/test_a.py\n"
+            b"          )\n"
+            b'python -m pytest "${tests[@]}"\n'
+        )
+        updates = {
+            "assets/live/configure-target-arch.sh": b"#!/bin/bash\necho ok\n",
+            "docs/upstream-licenses/nixopsec-libertix-970449339c2f.txt": (
+                b"Source: https://github.com/nixopsec/libertix/tree/" + b"a" * 40 + b"\nLicense: GPL-3.0\n\nGPL\n"
+            ),
+        }
+        with patch.object(autonomy, "required_ci_bytes", return_value=(ci_live, ["auto_tests/tests/test_a.py"])):
+            bound = autonomy.bind_generated_updates(updates, {autonomy.DEV_CI: ("100644", "blob", "1" * 40)})
+        self.assertIsNotNone(bound)
+        self.assertNotIn(autonomy.DEV_CI, bound)
+        self.assertIn("assets/live/configure-target-arch.sh", bound)
+        self.assertIn("docs/upstream-licenses/nixopsec-libertix-970449339c2f.txt", bound)
+
+    def test_close_superseded_closes_dev_ci_bound_replay_and_stale_import(self):
+        old_base = "9" * 40
+        tool_path = "auto_tests/tools/disk_identity_crosscheck.py"
+        test_path = "auto_tests/test_disk_identity_crosscheck.py"
+        tool_bytes = b"def check():\n    return True\n"
+        test_bytes = b"import unittest\n"
+        old_ci = b'tests=(\n            auto_tests/tests/test_existing.py\n          )\npython -m pytest "${tests[@]}"\n'
+        new_ci = (
+            b'tests=(\n            auto_tests/tests/test_existing.py\n'
+            b'            auto_tests/test_disk_identity_crosscheck.py\n          )\n'
+            b'python -m pytest "${tests[@]}"\n'
+        )
+        sha = autonomy.upstream_importer.git_blob_sha
+        blobs = {sha(raw): raw for raw in (old_ci, new_ci, tool_bytes, test_bytes)}
+        old_tree = {autonomy.DEV_CI: ("100644", "blob", sha(old_ci))}
+        live_tree = {
+            autonomy.DEV_CI: ("100644", "blob", sha(new_ci)),
+            tool_path: ("100644", "blob", sha(tool_bytes)),
+            test_path: ("100644", "blob", sha(test_bytes)),
+        }
+        head_tree = dict(live_tree)
+        changes = {tool_path: live_tree[tool_path], test_path: live_tree[test_path]}
+        pr = {
+            **self.pr,
+            "head": {**self.pr["head"], "ref": f"{autonomy.PREFIX}{SOURCE_TASK[0]}-{old_base}"},
+        }
+        closed = []
+
+        def fake_api(method, route, body=None):
+            if method == "GET" and route == f"/pulls/{self.pr['number']}":
+                return {**pr, "state": "open", "base": {"ref": "dev"}, "comments": 0, "review_comments": 0}
+            if method == "GET" and route == f"/pulls/{self.pr['number']}/reviews?per_page=1":
+                return []
+            if method == "GET" and route.startswith("/git/blobs/"):
+                blob_sha = route.rsplit("/", 1)[-1]
+                raw = blobs[blob_sha]
+                return {
+                    "sha": blob_sha,
+                    "size": len(raw),
+                    "content": __import__("base64").b64encode(raw).decode(),
+                    "encoding": "base64",
+                }
+            if method == "PATCH" and route == f"/pulls/{self.pr['number']}":
+                closed.append(body)
+                return {"state": "closed"}
+            raise AssertionError(f"Unexpected {method} {route}")
+
+        with (
+            patch.object(autonomy, "api", side_effect=fake_api),
+            patch.object(autonomy, "current_base", return_value=self.base),
+            patch.object(autonomy, "tree", side_effect=lambda sha_arg: {old_base: old_tree, self.head: head_tree, self.base: live_tree}[sha_arg]),
+            patch.object(autonomy, "exact_candidate", return_value=True),
+        ):
+            autonomy.close_superseded([pr], SOURCE_TASK, changes, {tool_path: None, test_path: None})
+        self.assertEqual(closed, [{"state": "closed"}])
+
+    def test_close_superseded_generated_closes_landed_import(self):
+        old_base = "9" * 40
+        sh_path = "assets/live/configure-target-arch.sh"
+        notice_path = "docs/upstream-licenses/nixopsec-libertix-970449339c2f.txt"
+        sh_bytes = b"#!/bin/bash\necho ok\n"
+        notice_bytes = b"Source: https://github.com/nixopsec/libertix/tree/" + b"a" * 40 + b"\n"
+        ci_live = (
+            b"          bash -n assets/live/configure-target-arch.sh\n"
+            b"          tests=(\n            auto_tests/tests/test_a.py\n          )\n"
+            b'python -m pytest "${tests[@]}"\n'
+        )
+        sha = autonomy.upstream_importer.git_blob_sha
+        old_tree = {autonomy.DEV_CI: ("100644", "blob", "1" * 40)}
+        live_tree = {
+            autonomy.DEV_CI: ("100644", "blob", sha(ci_live)),
+            sh_path: ("100644", "blob", sha(sh_bytes)),
+            notice_path: ("100644", "blob", sha(notice_bytes)),
+        }
+        head_tree = dict(live_tree)
+        import_pr = {
+            **self.pr,
+            "number": 472,
+            "head": {**self.pr["head"], "ref": f"{autonomy.upstream_importer.IMPORT_PREFIX}libertix-arch-target-{old_base}"},
+        }
+        closed = []
+
+        def fake_api(method, route, body=None):
+            if method == "GET" and route == "/pulls/472":
+                return {**import_pr, "state": "open", "base": {"ref": "dev"}, "comments": 0, "review_comments": 0}
+            if method == "GET" and route == "/pulls/472/reviews?per_page=1":
+                return []
+            if method == "GET" and route == f"/git/blobs/{sha(ci_live)}":
+                return {
+                    "sha": sha(ci_live),
+                    "size": len(ci_live),
+                    "content": __import__("base64").b64encode(ci_live).decode(),
+                    "encoding": "base64",
+                }
+            if method == "PATCH" and route == "/pulls/472":
+                closed.append(body)
+                return {"state": "closed"}
+            raise AssertionError(f"Unexpected {method} {route}")
+
+        with (
+            patch.object(autonomy, "api", side_effect=fake_api),
+            patch.object(autonomy, "current_base", return_value=self.base),
+            patch.object(autonomy, "tree", side_effect=lambda sha_arg: {old_base: old_tree, self.head: head_tree}[sha_arg]),
+        ):
+            autonomy.close_superseded_generated([import_pr], self.base, live_tree)
+        self.assertEqual(closed, [{"state": "closed"}])
+
+    def test_integrator_rejects_unexecuted_or_failed_tests_and_accepts_verified_log(self):
+        test_path = "auto_tests/test_disk_identity_crosscheck.py"
+        sh_path = "assets/live/configure-target-arch.sh"
+        base_tree = {}
+        head_tree = {
+            test_path: ("100644", "blob", "1" * 40),
+            sh_path: ("100644", "blob", "2" * 40),
+        }
+        with patch.object(autonomy, "tree", side_effect=lambda sha_arg: {self.base: base_tree, self.head: head_tree}[sha_arg]):
+            # Unexecuted test (even if job concluded success) must be rejected
+            with patch.object(autonomy, "fetch_job_log", return_value="all existing tests passed\n"):
+                self.assertFalse(autonomy.verify_offline_execution(self.pr, 12345))
+            # Missing shell syntax check must be rejected
+            log_no_sh = (
+                f"{test_path}::CrosscheckTests::test_ok PASSED\n"
+                f"GASLUX_TEST_PASSED:{test_path}\n"
+            )
+            with patch.object(autonomy, "fetch_job_log", return_value=log_no_sh):
+                self.assertFalse(autonomy.verify_offline_execution(self.pr, 12345))
+            # Failed test line must be rejected even if marker present
+            log_failed = (
+                f"GASLUX_SHELL_SYNTAX_OK:{sh_path}\n"
+                f"{test_path}::CrosscheckTests::test_ok PASSED\n"
+                f"{test_path}::CrosscheckTests::test_bad FAILED\n"
+                f"GASLUX_TEST_PASSED:{test_path}\n"
+            )
+            with patch.object(autonomy, "fetch_job_log", return_value=log_failed):
+                self.assertFalse(autonomy.verify_offline_execution(self.pr, 12345))
+            # Verified execution of both test and shell syntax passes
+            log_ok = (
+                f"GASLUX_SHELL_SYNTAX_OK:{sh_path}\n"
+                f"{test_path}::CrosscheckTests::test_ok PASSED\n"
+                f"GASLUX_TEST_PASSED:{test_path}\n"
+            )
+            with patch.object(autonomy, "fetch_job_log", return_value=log_ok):
+                self.assertTrue(autonomy.verify_offline_execution(self.pr, 12345))
+
+    def test_negative_control_and_closed_source_are_rejected_and_cleaned(self):
+        from gaslux_dev_reuse_queue import OWNER_ID, _unobstructed_pr, discover
+        neg_pr = {
+            "number": 473,
+            "state": "open",
+            "title": "test(neg-control): temporary deliberate test failure proof",
+            "body": "Negative control",
+            "user": {"id": OWNER_ID},
+            "head": {"ref": "test/neg-control-failing-test", "sha": "d" * 40, "repo": {"full_name": autonomy.REPO}},
+            "comments": 0,
+            "review_comments": 0,
+        }
+        self.assertFalse(_unobstructed_pr(neg_pr, lambda *a: []))
+        self.assertEqual(list(discover(self.base, {"LICENSE": ("100644", "blob", "1" * 40)}, [neg_pr], lambda *a: [], lambda s: {})), [])
+
+        closed_src_pr = {
+            "number": 474,
+            "state": "open",
+            "user": {"id": autonomy.PUBLISHER_ID, "login": autonomy.PUBLISHER_LOGIN, "type": "Bot"},
+            "base": {"ref": "dev", "sha": self.base},
+            "head": {"ref": f"bot/gaslux-reuse-pr-473-{'d' * 40}-{self.base}", "sha": self.head, "repo": {"full_name": autonomy.REPO}},
+            "review_comments": 0,
+            "comments": 0,
+        }
+        closed_calls = []
+        def fake_api(method, route, body=None, **kw):
+            if method == "PATCH" and route == "/pulls/474":
+                closed_calls.append(body)
+                return {"state": "closed"}
+            if route == "/pulls/473":
+                return {"number": 473, "state": "closed", "merged_at": None, "title": "old", "body": "", "head": {"ref": "x"}}
+            if route == "/pulls/474":
+                return closed_src_pr
+            if route == "/pulls/474/reviews?per_page=1":
+                return []
+            raise AssertionError(f"Unexpected {method} {route}")
+        with (
+            patch.object(autonomy, "api", side_effect=fake_api),
+            patch.object(autonomy, "current_base", return_value=self.base),
+            patch.object(autonomy, "required_ci_bytes", return_value=None),
+        ):
+            autonomy.close_superseded_generated([closed_src_pr], self.base, {})
+        self.assertEqual(closed_calls, [{"state": "closed"}])
+
+    def test_curated_ref_allowed_when_live_test_present_and_error_isolated(self):
+        hop_path = "auto_tests/tools/hop_calamares_vm_ref.py"
+        hop_test = "auto_tests/tests/test_hop_calamares_vm_ref.py"
+        notice_path = "docs/upstream-licenses/arjun-ingole-hop-111111111111.txt"
+        notice_bytes = b"Source: https://github.com/Arjun-Ingole/hop/tree/" + b"1" * 40 + b"\nLicense: GPL-3.0\n"
+        live = {
+            hop_test: ("100644", "blob", "2" * 40),
+            autonomy.DEV_CI: ("100644", "blob", "3" * 40),
+        }
+        with patch.object(autonomy, "required_ci_bytes", return_value=(b"", [hop_test])):
+            self.assertIsNone(autonomy.bind_generated_updates({hop_path: b"x = 1\n", notice_path: notice_bytes}, {autonomy.DEV_CI: live[autonomy.DEV_CI]}))
+            bound = autonomy.bind_generated_updates({hop_path: b"x = 1\n", notice_path: notice_bytes}, live)
+            self.assertIsNotNone(bound)
+            self.assertIn(hop_path, bound)
+
+        items = [
+            {"id": "bad", "repository": "a/b", "commit": "1" * 40, "source_id": "bad", "roles": ["q4os"], "license": {"spdx": "MIT", "path": "LICENSE"}, "updates": {hop_path: b"x = 1\n"}},
+            {"id": "good", "repository": "c/d", "commit": "2" * 40, "source_id": "good", "roles": ["cachyos"], "license": {"spdx": "GPL-3.0", "path": "LICENSE"}, "updates": {"assets/live/configure-target-arch.sh": b"#!/usr/bin/env bash\necho ok\n"}},
+        ]
+        def fake_notice(repo, commit, lic, upd, **kw):
+            if repo == "a/b":
+                raise OSError("rate limit")
+            return notice_path, notice_bytes
+        with (
+            patch.object(autonomy.upstream_importer, "discover_imports", return_value=items),
+            patch.object(autonomy.upstream_importer, "license_notice", side_effect=fake_notice),
+            patch.object(autonomy, "required_ci_bytes", return_value=(b"", [])),
+        ):
+            plans = list(autonomy.update_plans([], self.base, {autonomy.DEV_CI: live[autonomy.DEV_CI]}, scan_deltas=False))
+        self.assertEqual(len(plans), 1)
+        self.assertEqual(plans[0]["task_id"], "good")
+
+    def test_rejects_raw_upstream_without_product_adaptation_and_allows_multilang_product(self):
+        live = {
+            autonomy.DEV_CI: ("100644", "blob", "3" * 40),
+            "Libertix.Tests/InstallationContractsTests.cs": ("100644", "blob", "4" * 40),
+        }
+        with patch.object(autonomy, "required_ci_bytes", return_value=(b"", [])):
+            # Raw auto_tests/upstream/-only copy without behavioral test is rejected
+            self.assertIsNone(
+                autonomy.bind_generated_updates(
+                    {"auto_tests/upstream/hop/engine/Catalog.ps1": b"$Catalog = @()\n"},
+                    live,
+                )
+            )
+            # Multi-language Hop PowerShell + Python adapter with behavioral tests is accepted
+            bound_ps = autonomy.bind_generated_updates(
+                {
+                    "Scripts/modules/Gaslux.HopCatalogAdapter.psm1": b"function Test-Ok { return $true }\n",
+                    "PowerShell.Tests/Gaslux.HopCatalogAdapter.Tests.ps1": b"Describe 'x' { It 'y' { $true | Should -BeTrue } }\n",
+                    "assets/live/gaslux_hop_catalog_adapter.py": b"def ok():\n    return True\n",
+                    "auto_tests/tests/test_hop_catalog_adapter.py": b"def test_ok():\n    assert True\n",
+                },
+                live,
+            )
+            self.assertIsNotNone(bound_ps)
+            # C# Installation/ update with live Libertix.Tests/ is accepted
+            bound_cs = autonomy.bind_generated_updates(
+                {"Installation/DistributionBackendPolicy.cs": b"namespace Libertix { class X { } }\n"},
+                live,
+            )
+            self.assertIsNotNone(bound_cs)
+
+    def test_generalized_inference_gap_discovery_search_and_adaptation(self):
+        import base64
+        import hashlib
+        from http.server import BaseHTTPRequestHandler, HTTPServer
+        import json
+        import threading
+
+        self.assertFalse(autonomy.inference_available("http://127.0.0.1:9"))
+
+        generated_payload = {
+            "summary": "Add Hop shrink bounds check wired into backend provisioning",
+            "updates": {
+                "assets/live/gaslux_hop_shrink_adapter.py": (
+                    "def validate_shrink_gib(free_gib: int, requested_gib: int) -> bool:\n"
+                    "    return type(free_gib) is int and type(requested_gib) is int and requested_gib >= 20 and free_gib >= requested_gib + 10\n"
+                ),
+                "auto_tests/tests/test_hop_shrink_adapter.py": (
+                    "import unittest\n"
+                    "from gaslux_hop_shrink_adapter import validate_shrink_gib\n"
+                    "class ShrinkTests(unittest.TestCase):\n"
+                    "    def test_shrink_bounds(self):\n"
+                    "        self.assertTrue(validate_shrink_gib(60, 40))\n"
+                    "        self.assertFalse(validate_shrink_gib(45, 40))\n"
+                    "if __name__ == '__main__':\n"
+                    "    unittest.main()\n"
+                ),
+            },
+        }
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_GET(self):
+                if self.path == "/api/tags":
+                    body = json.dumps({"models": [{"name": "qwen3.5:9b"}]}).encode()
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.end_headers()
+                    self.wfile.write(body)
+                else:
+                    self.send_response(404)
+                    self.end_headers()
+
+            def do_POST(self):
+                length = int(self.headers.get("Content-Length", "0"))
+                _ = self.rfile.read(length)
+                if self.path == "/api/generate":
+                    body = json.dumps({"response": json.dumps(generated_payload)}).encode()
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.end_headers()
+                    self.wfile.write(body)
+                else:
+                    self.send_response(404)
+                    self.end_headers()
+
+        srv = HTTPServer(("127.0.0.1", 0), Handler)
+        t = threading.Thread(target=srv.serve_forever, daemon=True)
+        t.start()
+        try:
+            endpoint = f"http://127.0.0.1:{srv.server_port}"
+            self.assertTrue(autonomy.inference_available(endpoint))
+
+            live = {
+                autonomy.DEV_CI: ("100644", "blob", "3" * 40),
+                "assets/live/gaslux_backend_provisioning.py": ("100644", "blob", "4" * 40),
+            }
+            gaps = autonomy.discover_functional_gaps(live)
+            shrink_gap = next(g for g in gaps if g["id"] == "hop-shrink-integration")
+
+            hop_sha = "e" * 40
+            lic_raw = b"MIT License"
+            lic_sha = hashlib.sha1(f"blob {len(lic_raw)}\0".encode() + lic_raw).hexdigest()
+            shrink_raw = b"# Hop Shrink\nfunction Get-ShrinkBounds { return $true }\n"
+            shrink_sha = hashlib.sha1(f"blob {len(shrink_raw)}\0".encode() + shrink_raw).hexdigest()
+            routes = {
+                "": {"full_name": "Arjun-Ingole/hop", "private": False, "default_branch": "main"},
+                f"/license?ref={hop_sha}": {
+                    "path": "LICENSE", "sha": lic_sha, "license": {"spdx_id": "MIT"},
+                    "content": base64.b64encode(lic_raw).decode(), "encoding": "base64", "size": len(lic_raw),
+                },
+                f"/git/trees/{hop_sha}": {"truncated": False, "tree": [{"path": "LICENSE", "sha": lic_sha, "type": "blob", "mode": "100644"}]},
+                f"/git/trees/{hop_sha}?recursive=1": {"truncated": False, "tree": [{"path": "engine/Shrink.ps1", "sha": shrink_sha, "type": "blob", "mode": "100644"}]},
+                f"/git/blobs/{shrink_sha}": {"sha": shrink_sha, "content": base64.b64encode(shrink_raw).decode(), "encoding": "base64", "size": len(shrink_raw)},
+                f"/git/blobs/{lic_sha}": {"sha": lic_sha, "content": base64.b64encode(lic_raw).decode(), "encoding": "base64", "size": len(lic_raw)},
+            }
+            upstream = autonomy.search_upstream_for_gap(
+                shrink_gap,
+                [{"repository": "Arjun-Ingole/hop", "sha": hop_sha, "roles": ["mint"]}],
+                get=lambda r, route: routes[route],
+            )
+            self.assertIsNotNone(upstream)
+            self.assertEqual(upstream["path"], "engine/Shrink.ps1")
+
+            with patch.object(autonomy, "required_ci_bytes", return_value=(b"", [])):
+                plan = autonomy.adapt_gap_with_inference(
+                    shrink_gap,
+                    upstream,
+                    live,
+                    fetch_live_bytes=lambda p: b"# provisioning\n",
+                    get=lambda r, route: routes[route],
+                    endpoint=endpoint,
+                )
+            self.assertIsNotNone(plan)
+            self.assertEqual(plan["prefix"], autonomy.GEN_PREFIX)
+            self.assertIn("assets/live/gaslux_hop_shrink_adapter.py", plan["updates_bytes"])
+            self.assertIn("auto_tests/tests/test_hop_shrink_adapter.py", plan["updates_bytes"])
+            self.assertIn(f"docs/upstream-licenses/arjun-ingole-hop-{hop_sha[:12]}.txt", plan["updates_bytes"])
+        finally:
+            srv.shutdown()
+            srv.server_close()
+
+    def test_gen_prefix_artifact_validation_integrator_and_ci_repair(self):
+        import base64
+        import tempfile
+
+        live = {
+            autonomy.DEV_CI: ("100644", "blob", "3" * 40),
+        }
+        mod_bytes = b"def ok():\n    return True\n"
+        test_bytes = b"import unittest\nclass T(unittest.TestCase):\n    def test_ok(self):\n        self.assertTrue(True)\n"
+        with tempfile.TemporaryDirectory() as td:
+            cand = Path(td) / "gen-candidate.json"
+            cand.write_text(
+                autonomy.json.dumps({
+                    "schema": "gaslux-gen-candidate-v1",
+                    "base": self.base,
+                    "status": "ready",
+                    "task_id": "hop-shrink-111111111111",
+                    "source_sha": "1" * 40,
+                    "prefix": autonomy.GEN_PREFIX,
+                    "commit_msg": "feat(autonomy): hop shrink",
+                    "title": "dev: hop-shrink via generalized inference",
+                    "body": "summary",
+                    "updates_b64": {
+                        "assets/live/gaslux_hop_shrink_adapter.py": base64.b64encode(mod_bytes).decode(),
+                        "auto_tests/tests/test_hop_shrink_adapter.py": base64.b64encode(test_bytes).decode(),
+                    },
+                }),
+                encoding="utf-8",
+            )
+            with patch.object(autonomy, "required_ci_bytes", return_value=(b"", [])):
+                plan = autonomy.load_and_validate_candidate(cand, self.base, live)
+            self.assertIsNotNone(plan)
+            self.assertEqual(plan["prefix"], autonomy.GEN_PREFIX)
+
+        head = "c" * 40
+        gen_pr = {
+            "number": 500,
+            "state": "open",
+            "user": {"id": autonomy.PUBLISHER_ID, "login": autonomy.PUBLISHER_LOGIN, "type": "Bot"},
+            "head": {"ref": f"{autonomy.GEN_PREFIX}hop-shrink-{self.base}", "sha": head, "repo": {"full_name": autonomy.REPO}},
+            "base": {"ref": "dev", "sha": self.base, "repo": {"full_name": autonomy.REPO}},
+        }
+        base_tree = {autonomy.DEV_CI: ("100644", "blob", "3" * 40)}
+        head_tree = {
+            **base_tree,
+            "assets/live/gaslux_hop_shrink_adapter.py": ("100644", "blob", "a" * 40),
+            "auto_tests/tests/test_hop_shrink_adapter.py": ("100644", "blob", "b" * 40),
+        }
+        with (
+            patch.object(autonomy, "api", side_effect=lambda m, r, *a, **kw: {"parents": [{"sha": self.base}]} if r == f"/git/commits/{head}" else {}),
+            patch.object(autonomy, "tree", side_effect=lambda s: base_tree if s == self.base else head_tree),
+            patch.object(autonomy, "_fetch_blob_map", return_value={
+                "assets/live/gaslux_hop_shrink_adapter.py": mod_bytes,
+                "auto_tests/tests/test_hop_shrink_adapter.py": test_bytes,
+            }),
+            patch.object(autonomy, "required_ci_bytes", return_value=(b"", [])),
+        ):
+            self.assertTrue(autonomy.validate_published_gen_pr(gen_pr, self.base, base_tree))
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -4,6 +4,16 @@ run-name: "GASLUX-CLOCK/${{ github.event_name == 'schedule' && 'auto' || (inputs
 on:
   schedule:
     - cron: '3,18,33,48 * * * *' # staggered 15-minute registration refresh; dedupe and no-model idle gate
+  workflow_run:
+    workflows:
+      - Gaslux experimental dev contracts
+      - Core Gaslux source provenance (offline)
+      - Windows 10/11 VM recovery evidence tests
+      - CachyOS Windows recovery evidence (read-only contract)
+      - Multidistro legacy backend contract tests
+      - Zorin 18.1 official ISO legacy prewrite proof (read-only)
+    types: [completed]
+    branches: ['bot/gaslux-reuse-**', 'bot/gaslux-repair-**', 'bot/gaslux-import-**', 'bot/gaslux-gen-**']
   workflow_dispatch:
     inputs:
       role:
@@ -15,6 +25,20 @@ on:
     branches: [main, automation/default-branch-agent-clock-20261122]
     paths:
       - .github/workflows/gaslux-agent-clock.yml
+      - auto_tests/tools/gaslux_dev_autonomy.py
+      - auto_tests/tools/gaslux_dev_reuse_queue.py
+      - auto_tests/tools/gaslux_public_reuse_sources.py
+      - auto_tests/tools/gaslux_conflict_resolver.py
+      - auto_tests/tools/gaslux_ci_repair.py
+      - auto_tests/tools/gaslux_upstream_importer.py
+      - auto_tests/tools/gaslux_agent_reconcile.py
+      - auto_tests/tools/gaslux_historical_replay.py
+      - auto_tests/tests/test_gaslux_public_reuse_sources.py
+      - auto_tests/tests/test_gaslux_dev_autonomy.py
+      - auto_tests/tests/test_gaslux_conflict_resolver.py
+      - auto_tests/tests/test_gaslux_ci_repair.py
+      - auto_tests/tests/test_gaslux_upstream_importer.py
+      - auto_tests/tests/test_gaslux_agent_reconcile.py
       - auto_tests/tools/gaslux_agent_trusted_publish.py
       - auto_tests/tests/test_gaslux_agent_trusted_publish.py
       - docs/GASLUX_ACTIONS_AGENT_CLOCK.md
@@ -28,6 +52,20 @@ on:
   pull_request:
     paths:
       - .github/workflows/gaslux-agent-clock.yml
+      - auto_tests/tools/gaslux_dev_autonomy.py
+      - auto_tests/tools/gaslux_dev_reuse_queue.py
+      - auto_tests/tools/gaslux_public_reuse_sources.py
+      - auto_tests/tools/gaslux_conflict_resolver.py
+      - auto_tests/tools/gaslux_ci_repair.py
+      - auto_tests/tools/gaslux_upstream_importer.py
+      - auto_tests/tools/gaslux_agent_reconcile.py
+      - auto_tests/tools/gaslux_historical_replay.py
+      - auto_tests/tests/test_gaslux_public_reuse_sources.py
+      - auto_tests/tests/test_gaslux_dev_autonomy.py
+      - auto_tests/tests/test_gaslux_conflict_resolver.py
+      - auto_tests/tests/test_gaslux_ci_repair.py
+      - auto_tests/tests/test_gaslux_upstream_importer.py
+      - auto_tests/tests/test_gaslux_agent_reconcile.py
       - auto_tests/tools/gaslux_agent_trusted_publish.py
       - auto_tests/tests/test_gaslux_agent_trusted_publish.py
       - docs/GASLUX_ACTIONS_AGENT_CLOCK.md
@@ -63,6 +101,12 @@ jobs:
           python3 -B -m unittest discover -s auto_tests/tests -p test_gaslux_agent_trusted_publish.py -v
           python3 -B -m unittest discover -s auto_tests/tests -p test_gaslux_agent_progress.py -v
           python3 -B -m unittest discover -s ops/autonomy/raspberrypi -p test_raspberrypi_scheduler.py -v
+          python3 -B -m unittest discover -s auto_tests/tests -p test_gaslux_dev_autonomy.py -v
+          python3 -B -m unittest discover -s auto_tests/tests -p test_gaslux_public_reuse_sources.py -v
+          python3 -B -m unittest discover -s auto_tests/tests -p test_gaslux_conflict_resolver.py -v
+          python3 -B -m unittest discover -s auto_tests/tests -p test_gaslux_ci_repair.py -v
+          python3 -B -m unittest discover -s auto_tests/tests -p test_gaslux_upstream_importer.py -v
+          python3 -B -m unittest discover -s auto_tests/tests -p test_gaslux_agent_reconcile.py -v
           sh -n ops/autonomy/raspberrypi/install-user.sh
           systemd-analyze calendar '*-*-* *:*:00 UTC'
           systemd-analyze verify ops/autonomy/raspberrypi/gaslux-fallback.service ops/autonomy/raspberrypi/gaslux-fallback.timer
@@ -334,3 +378,143 @@ jobs:
           path: evidence/agent-checkpoints.json
           if-no-files-found: warn
           retention-days: 14
+
+
+  dev_lifecycle:
+    if: >-
+      github.repository == 'LMhdez/gaslux' && github.ref == 'refs/heads/main' &&
+      vars.GASLUX_DEV_AUTONOMY_ENABLED == 'true' && vars.GASLUX_PRODUCTION_MERGE_ENABLED == 'false' &&
+      (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.role == 'auto') ||
+       (github.event_name == 'workflow_run' && github.event.workflow_run.event == 'pull_request' &&
+        github.event.workflow_run.head_repository.full_name == 'LMhdez/gaslux' &&
+        (startsWith(github.event.workflow_run.head_branch, 'bot/gaslux-reuse-') ||
+         startsWith(github.event.workflow_run.head_branch, 'bot/gaslux-repair-') ||
+         startsWith(github.event.workflow_run.head_branch, 'bot/gaslux-import-') ||
+         startsWith(github.event.workflow_run.head_branch, 'bot/gaslux-gen-'))))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      general_gap: ${{ steps.lifecycle.outputs.general_gap }}
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Inventory reviewed product changes against exact dev
+        id: lifecycle
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GASLUX_DEV_AUTONOMY_ENABLED: ${{ vars.GASLUX_DEV_AUTONOMY_ENABLED }}
+          GASLUX_PRODUCTION_MERGE_ENABLED: ${{ vars.GASLUX_PRODUCTION_MERGE_ENABLED }}
+        run: python3 -I auto_tests/tools/gaslux_dev_autonomy.py lifecycle
+
+  dev_integrator:
+    needs: dev_lifecycle
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      checks: read
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Integrate only the exact candidate with passing PR checks
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GASLUX_DEV_AUTONOMY_ENABLED: ${{ vars.GASLUX_DEV_AUTONOMY_ENABLED }}
+          GASLUX_PRODUCTION_MERGE_ENABLED: ${{ vars.GASLUX_PRODUCTION_MERGE_ENABLED }}
+        run: |
+          python3 -I auto_tests/tools/gaslux_dev_autonomy.py integrator
+          python3 -I auto_tests/tools/gaslux_agent_reconcile.py --reconcile-dev-history
+
+  dev_generator:
+    needs: [dev_lifecycle, dev_integrator]
+    if: >-
+      needs.dev_lifecycle.outputs.general_gap == 'true' &&
+      (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+    continue-on-error: true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Start existing local Ollama qwen3.5:9b inference engine (untrusted, zero Publisher secrets)
+        env:
+          OLLAMA_HOST: 127.0.0.1:11434
+        run: |
+          set -euo pipefail
+          if ! curl -fsS --max-time 2 http://127.0.0.1:11434/api/tags >/dev/null 2>&1; then
+            curl -fsSL https://github.com/ollama/ollama/releases/download/v0.40.17/install.sh -o /tmp/ollama-install.sh
+            echo 'eb510679f45de4a914d99953cd3deaada5dc73f9d585014df99d704449dd7dcc  /tmp/ollama-install.sh' | sha256sum -c -
+            OLLAMA_VERSION=0.40.17 timeout 420 sh /tmp/ollama-install.sh
+            OLLAMA_CONTEXT_LENGTH=16384 ollama serve > /tmp/ollama.log 2>&1 &
+            for _ in $(seq 1 30); do
+              if curl -fsS --max-time 2 http://127.0.0.1:11434/api/version >/dev/null 2>&1; then break; fi
+              sleep 1
+            done
+            timeout 720 ollama pull qwen3.5:9b
+          fi
+      - name: Generate and isolate-test candidate without Publisher credentials
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GASLUX_DEV_READ_TOKEN: ${{ github.token }}
+          GASLUX_DEV_AUTONOMY_ENABLED: ${{ vars.GASLUX_DEV_AUTONOMY_ENABLED }}
+          GASLUX_PRODUCTION_MERGE_ENABLED: ${{ vars.GASLUX_PRODUCTION_MERGE_ENABLED }}
+          GASLUX_INFERENCE_ENDPOINT: http://127.0.0.1:11434
+        run: python3 -I auto_tests/tools/gaslux_dev_autonomy.py generate --output evidence/gen-candidate.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: hashFiles('evidence/gen-candidate.json') != ''
+        with:
+          name: gaslux-dev-general-candidate
+          path: evidence/gen-candidate.json
+          retention-days: 3
+
+  dev_factory:
+    needs: [dev_lifecycle, dev_integrator, dev_generator]
+    if: >-
+      always() && !cancelled() &&
+      needs.dev_lifecycle.result == 'success' &&
+      needs.dev_integrator.result == 'success'
+    environment: gaslux-main-publisher
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+      checks: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Download generated candidate artifact if available (optional)
+        continue-on-error: true
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: gaslux-dev-general-candidate
+          path: evidence/
+      - name: Mint the existing repository-scoped Publisher identity
+        id: publisher
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.GASLUX_PUBLISH_APP_CLIENT_ID }}
+          private-key: ${{ secrets.GASLUX_PUBLISH_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: gaslux
+          permission-contents: write
+          permission-pull-requests: write
+      - name: Apply the next reviewed product patch or statically validated candidate and open a dev PR
+        env:
+          GH_TOKEN: ${{ steps.publisher.outputs.token }}
+          GASLUX_DEV_READ_TOKEN: ${{ github.token }}
+          GASLUX_DEV_AUTONOMY_ENABLED: ${{ vars.GASLUX_DEV_AUTONOMY_ENABLED }}
+          GASLUX_PRODUCTION_MERGE_ENABLED: ${{ vars.GASLUX_PRODUCTION_MERGE_ENABLED }}
+        run: python3 -I auto_tests/tools/gaslux_dev_autonomy.py factory --candidate evidence/gen-candidate.json

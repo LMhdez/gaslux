@@ -3,12 +3,14 @@
 from __future__ import annotations
 import argparse
 import base64
+import hashlib
 import json
 import os
 from pathlib import Path
 import posixpath
 import re
 import sys
+import time
 import urllib.error
 import urllib.request
 
@@ -17,6 +19,37 @@ API = "https://api.github.com/repos/" + REPO
 SOURCE = "Installation/WindowsKeyboardLayout.cs"
 SHA = re.compile(r"^[0-9a-f]{40}$")
 BOT = re.compile(r"^bot/gaslux-(mint|zorin)-keyboard-([0-9a-f]{12})$")
+_GET_CACHE: dict[tuple[str, str], object] = {}
+_IMMUTABLE_GET_RE = re.compile(
+    r"^/git/(?:blobs|commits|trees)/[0-9a-f]{40}(?:\?recursive=1)?$"
+    r"|^/compare/[0-9a-f]{40}\.\.\.[0-9a-f]{40}$"
+)
+
+
+def clear_api_cache() -> None:
+    _GET_CACHE.clear()
+
+
+def _rate_limit_delay(exc: urllib.error.HTTPError, attempt: int) -> float | None:
+    if exc.code not in (403, 429, 500, 502, 503, 504):
+        return None
+    headers = getattr(exc, "headers", None) or {}
+    retry_after = headers.get("Retry-After")
+    if retry_after and str(retry_after).strip().isdigit():
+        return min(max(float(int(str(retry_after).strip())), 1.0), 30.0)
+    remaining = str(headers.get("X-RateLimit-Remaining", "")).strip()
+    reset = str(headers.get("X-RateLimit-Reset", "")).strip()
+    if exc.code == 403 and remaining != "0":
+        try:
+            body = exc.read().decode("utf-8", errors="ignore").lower()
+        except Exception:
+            body = ""
+        if "rate limit" not in body:
+            return None
+    if remaining == "0" and reset.isdigit():
+        wait = max(1.0, float(int(reset) - int(time.time()) + 1))
+        return min(wait, 30.0)
+    return min(float(2 ** attempt), 16.0)
 
 class StaleProposal(RuntimeError):
     """Safe refusal when a relevant dev change needs a fresh model candidate."""
@@ -63,15 +96,24 @@ TASKS = {
 }
 
 
-def api(method: str, route: str, body: dict | None = None):
+def api(method: str, route: str, body: dict | None = None, *, access_token=None, cache: bool = True):
     safe_compare = re.fullmatch(
         r"/compare/[0-9a-f]{40}\.\.\.[0-9a-f]{40}", route
     ) is not None
-    if not route.startswith("/") or "://" in route or (".." in route and not safe_compare):
+    root_read = route == "" and method == "GET" and body is None
+    if not root_read and (not route.startswith("/") or "://" in route or (".." in route and not safe_compare)):
         raise ValueError("Untrusted GitHub API route")
-    token = os.environ.get("GH_TOKEN")
+    token = access_token or os.environ.get("GH_TOKEN")
     if not token:
         raise RuntimeError("GitHub token absent")
+    cache_key = None
+    if method == "GET" and body is None and cache and _IMMUTABLE_GET_RE.fullmatch(route):
+        token_fp = hashlib.sha256(token.encode("utf-8")).hexdigest()[:16]
+        cache_key = (token_fp, route)
+        if cache_key in _GET_CACHE:
+            return json.loads(json.dumps(_GET_CACHE[cache_key]))
+    elif method != "GET":
+        _GET_CACHE.clear()
     req = urllib.request.Request(
         API + route, method=method,
         data=None if body is None else json.dumps(body).encode(),
@@ -82,12 +124,20 @@ def api(method: str, route: str, body: dict | None = None):
             **({"Content-Type": "application/json"} if body is not None else {}),
         },
     )
-    try:
-        with urllib.request.urlopen(req, timeout=20) as resp:
-            raw = resp.read()
-            return json.loads(raw) if raw else {}
-    except urllib.error.HTTPError as exc:
-        raise RuntimeError(f"GitHub {method} failed: HTTP {exc.code}") from exc
+    for attempt in range(4):
+        try:
+            with urllib.request.urlopen(req, timeout=20) as resp:
+                raw = resp.read()
+                parsed = json.loads(raw) if raw else {}
+                if cache_key is not None:
+                    _GET_CACHE[cache_key] = json.loads(json.dumps(parsed))
+                return parsed
+        except urllib.error.HTTPError as exc:
+            delay = _rate_limit_delay(exc, attempt)
+            if delay is not None and attempt < 3:
+                time.sleep(delay)
+                continue
+            raise RuntimeError(f"GitHub {method} failed: HTTP {exc.code}") from exc
 
 
 def content_at(commit: str) -> str:
@@ -225,7 +275,12 @@ def shared_admission():
 
 
 def strict_merge_policy(base: str) -> bool:
-    return shared_admission().strict_dev_protected(base)
+    gate = shared_admission()
+    # The staged App publisher does not recognize legacy keyboard proposals.
+    # Keep this route closed under production migration until it has its own
+    # exact independently reviewed status adapter.
+    return (os.getenv("GASLUX_APP_STATUS_GATES_ENABLED") != "true"
+            and gate.strict_dev_protected(base) and gate.production_merge_policy(base))
 
 
 def server_role_protection(checked: dict) -> bool:

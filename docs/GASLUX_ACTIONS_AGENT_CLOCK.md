@@ -78,3 +78,133 @@ GitHub's current default `GITHUB_TOKEN` behavior creates `pull_request` checks i
 **Compatibility / fail-closed limits:** if the App client ID variable is absent, publication continues via the existing `GITHUB_TOKEN` and emits a warning; PR checks will continue to require manual approval. If the App client ID is set but the key is missing, invalid or the App is not installed for this repository, the publisher fails rather than silently using the weaker identity. Missing CI, independent Safety or required backend review always blocks integration. No new auto-merge, VM-install, physical-disk, production installer or stable authority is introduced.
 
 Reference: [GitHub `GITHUB_TOKEN` event behavior](https://docs.github.com/en/actions/concepts/security/github_token) and [GitHub App authentication](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app).
+
+## Experimental dev autonomy · GASLUX-AUTONOMY-UNLOCK-01
+
+The scheduled CLOCK on the protected default branch runs a read-only Lifecycle
+inventory. The Integrator processes candidates whose CI finished on previous
+ticks. The Factory then replays the next applicable historical change and
+uses the existing Publisher App to open its dev PR. New PRs receive native
+`pull_request` checks. Native strict branch protection and the exact head
+passed to the merge API govern the merge. GitHub closes a merged PR.
+
+When a candidate's named CI workflow finishes, the same CLOCK can wake
+immediately. It runs the trusted `main` checkout and re-reads the candidate
+and required jobs from GitHub. It takes no code or artifacts from the
+triggering workflow. The scheduled run remains available if an event is delayed.
+
+The Integrator reads runs from the four expected Actions workflows. It
+matches the PR event, repository, branch and head SHA and requires the run
+to have started after the PR was created. GitHub's `pull_requests` list
+reports open associations, so an empty list does not discard an otherwise
+matching run. The Integrator still checks that the replay has the current
+`dev` parent and GitHub enforces the required checks at merge time.
+
+The initial demonstration used Gaslux #444 (Q4OS Debian 13 SquashFS validation)
+and #440 (CachyOS read-only preflight and target evidence). Each discovered recipe is
+pinned to an immutable source commit. The Factory compares the affected blobs
+with the historical base. An unrelated dev advance permits a fresh replay on
+a new ref. If part of the recipe is already present, the Factory replays only
+the paths that still match their historical preimages. Conflicting edits
+require an updated recipe. A failed or skipped
+job makes that candidate ineligible. Subsequent ticks inspect remaining
+recipes. The Integrator only closes obsolete bot replays once the full delta
+is already present in dev and the obsolete PR has no comments or reviews.
+Historical source PRs retain their evidence and discussions.
+
+Deployment uses public standard hosted Actions runners. The Publisher App
+gets a repository-scoped installation token from the existing
+`gaslux-main-publisher` environment, whose branch policy is restricted to
+`main`. The Integrator uses the Actions job token with contents and pull
+requests write access and Actions read access. Candidate code runs in
+read-only CI, separate from credentialed jobs.
+
+### Activation
+
+1. Keep the existing production flags paused and set or verify
+   `GASLUX_PRODUCTION_MERGE_ENABLED=false`. The experimental clock only accepts
+   that explicit value. Leave `GASLUX_DEV_AUTONOMY_ENABLED` unset or false until
+   the remaining steps are verified.
+2. In [ruleset 28107915](https://github.com/LMhdez/gaslux/settings/rules/28107915),
+   retain the exact `refs/heads/dev` target, the active ruleset, PR requirement,
+   deletion protection, force-push protection, strict up-to-date CI and source
+   app ID `15368` for GitHub Actions checks. Set the required approval count
+   to zero and turn off last-push, code-owner and named-reviewer requirements.
+   Remove `gaslux-dev/safety-v1` and `gaslux-dev/owner-v1` from the dev required
+   checks. The final set must contain all five contexts below.
+3. Integrate the dev CI bootstrap through this ruleset. Confirm its five
+   technical checks are present and successful on its exact PR head before
+   applying the settings. Keep the production rulesets and environments
+   in force. Install the clock definition through the normal protected
+   infrastructure-only change process for `main` so cron can load it.
+4. Verify the existing Publisher App installation has access to
+   `LMhdez/gaslux` with Contents write and Pull requests write. Verify its
+   configured client ID and environment key through the existing configuration.
+   Enable `GASLUX_DEV_AUTONOMY_ENABLED=true`. The next scheduled tick will
+   publish a candidate once the technical-only dev ruleset is visible and
+   the source preimage matches. The following tick processes completed CI.
+
+Required GitHub Actions contexts on dev:
+
+- `evidence-python`
+- `evidence-powershell`
+- `Windows recovery evidence rules (fixtures only)`
+- `gaslux-dev-offline`
+- `windows-wpf-build`
+
+Success evidence is the Factory run and PR link, exact-head CI jobs, and a
+later Integrator run identifying the merged commit and closed PR. Record
+two successful cycles and a failing candidate that remains outside dev.
+This path provides deterministic replay of the bounded queue. New tasks,
+conflict repair and unrelated historical PR reconciliation still require
+curating and testing the corresponding recipes.
+
+Lifecycle reports reuse leads for all six distributions after the initial
+demonstration. The active queue comes from discovery and existing PR records.
+It reads the existing Gaslux history and dependency
+inventories, alongside commit-pinned public Libertix, Hop, fork and native
+upstream references in `GASLUX_BACKEND_REUSE_INVENTORY.json`. These reports
+identify sources for review. Factory submits only paths whose historical
+preimages and reviewed postimages meet the replay contract.
+
+Lifecycle discovers same-repository PRs by the repository owner containing
+capability diagnostics or a standalone Python diagnostic and its matching
+test. It checks the merge base, Git blob identities, unchanged license and
+allowed dependencies. Existing capability dispatch is preserved. Factory can
+register a standalone test in the mandatory offline job as part of the same
+candidate. The source PR, exact head and base are reflected in the
+replay branch, so the existing PRs and refs carry the retry state across runs.
+A source can be replayed on up to three distinct bases while those refs are
+retained. A failed gate records the workflow run, attempt and verdict in the
+Integrator log. The Integrator closes an undiscussed historical PR only after
+the exact original head and the complete landed delta are rechecked.
+External and broader changes remain available as discovery leads.
+
+On a scheduled tick Lifecycle compares one public source with the immutable
+snapshot in the existing inventory. It records exact commits, changed blob
+IDs and a stable delta digest. The repository license evidence must match a
+regular file in the exact source tree. Public source discovery uses no
+Publisher credential and reports missing, diverged or incomplete data.
+File-level license compatibility and adaptation are separate requirements
+before an external patch can enter the publication queue.
+
+### GASLUX-AUTONOMY-COMPLETE-02 extensions
+
+1. **Deterministic conflict resolution (`gaslux_conflict_resolver.py`):** When `dev`
+   diverges on a non-writer replay path, the autonomy engine applies fail-closed
+   resolution using Python AST top-level append-merge, `gaslux-dev-autonomy-ci.yml`
+   test-list union, and sandboxed `git merge-file` under `prlimit`, rejecting
+   protected paths, diverged symbols, or non-false authority literals.
+2. **Deterministic CI failure repair (`gaslux_ci_repair.py`):** For eligible
+   Publisher PRs the Factory checks the original base and uses annotations
+   from the exact failed check attempt to propose bounded, narrowly scoped
+   repairs. A repair runs the same required checks as any other dev candidate.
+3. **Verified upstream import (`gaslux_upstream_importer.py`):** The Factory
+   considers pinned Libertix and Hop artifacts and public deltas. Publication
+   requires a complete eligible delta, a mandatory offline fixture, matching
+   file-level SPDX declarations and the verified source license notice.
+   Other artifacts remain leads in the existing inventory.
+4. **Historical PR reconciliation (`gaslux_dev_reuse_queue.py`, `gaslux_agent_reconcile.py`):**
+   The Integrator uses the original head and the landed file identities to
+   confirm equivalence. Discussions and reviews keep historical sources open.
+   Production remains disabled through `GASLUX_PRODUCTION_MERGE_ENABLED=false`.
