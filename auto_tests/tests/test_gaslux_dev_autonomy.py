@@ -975,21 +975,23 @@ class DevAutonomyTests(unittest.TestCase):
         import base64
         import hashlib
 
+        import ast
+
+        row = autonomy.functional.SPECS["hop-shrink-integration"]
+        original = b"def plan_target_provisioning(*, x):\n    return {'writeAuthorized': False}\n"
         fixture = {
             "updates": {
-                "assets/live/gaslux_hop_shrink_adapter.py": (
-                    "def validate_shrink_gib(free_gib: int, requested_gib: int) -> bool:\n"
-                    "    return type(free_gib) is int and type(requested_gib) is int and requested_gib >= 20 and free_gib >= requested_gib + 10\n"
+                row["adapter"]: (
+                    "def reclaimable_bytes(metadata):\n"
+                    "    return metadata['currentBytes'] - metadata['targetBytes']\n"
                 ),
-                "auto_tests/tests/test_hop_shrink_adapter.py": (
+                row["consumer"]: ast.unparse(autonomy.functional.expected_consumer(row, original)),
+                row["test"]: (
                     "import unittest\n"
-                    "from gaslux_hop_shrink_adapter import validate_shrink_gib\n"
+                    "from gaslux_hop_shrink_adapter import reclaimable_bytes\n"
                     "class ShrinkTests(unittest.TestCase):\n"
                     "    def test_shrink_bounds(self):\n"
-                    "        self.assertTrue(validate_shrink_gib(60, 40))\n"
-                    "        self.assertFalse(validate_shrink_gib(45, 40))\n"
-                    "if __name__ == '__main__':\n"
-                    "    unittest.main()\n"
+                    "        self.assertEqual(reclaimable_bytes({'currentBytes': 8192, 'targetBytes': 6144}), 2048)\n"
                 ),
             },
         }
@@ -1027,7 +1029,10 @@ class DevAutonomyTests(unittest.TestCase):
 
         witness = {"opencode_version": "1.19.6", "provider": "zen", "model": "deepseek-v4.1-flash-free",
                    "cases": 1, "tested_sha256": "a" * 64}
-        with patch.object(autonomy, "required_ci_bytes", return_value=(b"", [])):
+        with (
+            patch.object(autonomy, "required_ci_bytes", return_value=(b"", [])),
+            patch.object(autonomy, "_fetch_blob_map", return_value={row["consumer"]: original}),
+        ):
             plan = autonomy.build_generated_plan(
                 shrink_gap, self.base, upstream, {path: text.encode() for path, text in fixture["updates"].items()}, live,
                 fetch_live_bytes=lambda path: b"# provisioning\n", get=lambda repo, route: routes[route], witness=witness,
