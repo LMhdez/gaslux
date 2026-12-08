@@ -41,6 +41,7 @@ WORKFLOWS = {
 CHECKS = set.union(*WORKFLOWS.values())
 PREFIX = "bot/gaslux-reuse-"
 GEN_PREFIX = "bot/gaslux-gen-"
+GEN_FORMAT = "ruff"
 DEV_CI = ".github/workflows/gaslux-dev-autonomy-ci.yml"
 MAX_REPLAY_BASES = 3
 PUBLISHER_ID = 360620437
@@ -425,7 +426,10 @@ def ci_state(pr, failures=None):
     head = pr["head"]["sha"]
     branch = pr["head"]["ref"]
     query = urlencode({"head_sha": head, "branch": branch, "event": "pull_request", "per_page": 30})
-    for workflow, required in WORKFLOWS.items():
+    workflows = WORKFLOWS
+    if branch.startswith(f"{GEN_PREFIX}q4os-calamares-integration-"):
+        workflows = {**workflows, "gaslux-lab-media-probe.yml": {"read-only-contracts"}}
+    for workflow, required in workflows.items():
         runs = api("GET", f"/actions/workflows/{workflow}/runs?{query}")
         # GitHub's pull_requests field lists currently associated open PRs, not
         # the trigger. These workflows run on PRs to dev, and only the exact
@@ -1320,7 +1324,7 @@ def build_generated_plan(gap, base, upstream, updates, live, *, fetch_live_bytes
     source_sha = upstream["commit"] if upstream and gap["kind"] == "missing_distro_capability" else base
     commit_type = "feat" if gap["kind"] == "missing_distro_capability" else "test"
     return {
-        "task_id": f"{gap['id']}-{source_sha[:12]}", "source_sha": source_sha, "updates_bytes": bound,
+        "task_id": f"{gap['id']}-{GEN_FORMAT}-{source_sha[:12]}", "source_sha": source_sha, "updates_bytes": bound,
         "prefix": GEN_PREFIX, "commit_msg": f"{commit_type}(autonomy): {gap['id']} via OpenCode",
         "title": f"dev: {gap['id']} via OpenCode",
         "body": (f"OpenCode {witness['opencode_version']} used `{witness['provider']}/{witness['model']}` "
@@ -1361,7 +1365,7 @@ def generate_candidate_artifact(output_path, *, binary, repo, mode, evidence, ri
             receipt["tasks"].append(observation)
             try:
                 if not probe:
-                    refs = api("GET", f"/git/matching-refs/heads/{GEN_PREFIX}{gap['id']}-", cache=False)
+                    refs = api("GET", f"/git/matching-refs/heads/{GEN_PREFIX}{gap['id']}-{GEN_FORMAT}-", cache=False)
                     if any(row["ref"].endswith("-" + base) for row in refs):
                         observation["status"] = "already_published_on_base"
                         continue
