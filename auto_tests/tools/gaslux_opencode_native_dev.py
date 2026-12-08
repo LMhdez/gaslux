@@ -17,6 +17,7 @@ import tempfile
 import threading
 import time
 
+import gaslux_functional_contracts as functional
 import gaslux_opencode_dev_workspace as workspace
 import gaslux_opencode_isolated_runtime as runtime
 import gaslux_opencode_model_proxy as proxy
@@ -48,6 +49,10 @@ Q4OS_GOAL = (
 )
 
 
+def controlled_stages(task):
+    return task["id"] == Q4OS_TASK or task["id"] in functional.SPECS
+
+
 def local_stages(task):
     """Partition an admitted task into ordered, single-file native sessions."""
     editable = set(task["editable"])
@@ -72,6 +77,20 @@ def local_stages(task):
              "valid root with another mount, empty list, duplicate root, malformed UUID and non-list "
              "input. Assert ProbeRefusal on invalid input. Do not edit the implementation."),
         ]
+    elif task["id"] in functional.SPECS:
+        row = functional.SPECS[task["id"]]
+        if editable != functional.paths(row) or target != row["consumer"] or test != row["test"]:
+            raise ValueError("NATIVE_STAGE_SCOPE")
+        goals = [
+            (row["adapter"], row["goal"] + "\nImplement exactly one plain function " + row["helper"]
+             + "(metadata). No annotations, decorators, defaults, module docstring, module state, "
+             "IO or imports except re. Use type checks, exact dict keys and ValueError."),
+            (row["consumer"], functional.instructions(row)
+             + "\nOnly edit this existing consumer, not the helper or tests."),
+            (test, row["goal"] + "\nImport unittest and " + row["helper"] + " from "
+             + Path(row["adapter"]).stem + ". Add at least five distinct unittest.TestCase methods "
+             "with real positive and negative assertions. Use ValueError for invalid metadata."),
+        ]
     else:
         modules = sorted(editable - {test, target})
         goals = [(path, task["instructions"] + " Implement only this adapter module; "
@@ -85,7 +104,7 @@ def local_stages(task):
         raise ValueError("NATIVE_STAGE_SCOPE")
     return [dict(task, editable=[path], stage=number, stage_goal=goal,
                  stage_test=path == test,
-                 controller_test=(task["id"] == Q4OS_TASK and path == test))
+                 controller_test=(controlled_stages(task) and path == test))
             for number, (path, goal) in enumerate(goals, 1)]
 
 
@@ -124,12 +143,12 @@ def native_config(scratch, task):
     config["$schema"] = "https://opencode.ai/config.json"
     (scratch / ".opencode" / ".gitignore").write_text(
         "node_modules\npackage.json\npackage-lock.json\nbun.lock\n.gitignore", encoding="utf-8")
-    if task["id"] == Q4OS_TASK and "stage" in task:
+    if controlled_stages(task) and "stage" in task:
         # The controller already selected the evidence and exact task. No
         # directory listing, search or unrelated source reads in this profile.
         permissions.update(glob="deny", grep="deny")
         read = {"*": "deny"}
-        paths = {1: [], 2: [Q4OS_CONSUMER], 3: []}[task["stage"]]
+        paths = {1: [], 2: [task["target"]], 3: []}[task["stage"]]
         for path in paths:
             read[path] = "allow"
             read["scratch/project/" + path] = "allow"
@@ -370,7 +389,11 @@ def prompt_for(task, upstream):
     if correction:
         feedback = Q4OS_DIAGNOSES.get(correction)
         if correction == "BEHAVIORAL_TESTS_FAILED":
-            feedback = "The generated tests failed. Use the specified imports and exact valid UUID; assert ProbeRefusal only on invalid inputs. Define at least five tests."
+            feedback = ("The generated tests failed. Use the specified imports and exact valid UUID; assert ProbeRefusal only on invalid inputs. Define at least five tests."
+                        if task["id"] == Q4OS_TASK else
+                        "Generated tests failed or fewer than five ran. Use the exact specified helper and real positive and negative assertions.")
+        if correction == "REGISTERED_CONTRACT_RED" and task["id"] in functional.SPECS:
+            feedback = "The trusted contract rejected the previous edit. Follow the exact specification and preserve every other consumer AST node."
         if not feedback:
             raise ValueError("NATIVE_STAGE_SCOPE")
         return prompt_for(dict(task, correction=None), upstream) + "\nPrevious candidate rejected: " + feedback
@@ -383,6 +406,17 @@ def prompt_for(task, upstream):
                 "Only validate the UUID of the root entry; non-root UUIDs may be ABCD-1234. "
                 "No reads or searches are needed. Keep the module concise (at most about 25 lines); "
                 "send code in the write tool, not in prose. After successful write, stop.")
+    if task["id"] in functional.SPECS and "stage" in task:
+        path = "/scratch/project/" + task["editable"][0]
+        if task["stage"] == 2:
+            return ("Call skill with name gaslux-history-reuse exactly once. Read " + path
+                    + " once, then use edit with its exact oldString and newString. "
+                    + task["stage_goal"]
+                    + "\nNo other files, shell, searches or prose. Stop after the consumer edit.")
+        return ("Call skill with name gaslux-history-reuse exactly once. Then call write once "
+                "with filePath " + path + " and content implementing:\n" + task["stage_goal"]
+                + "\nWrite only this file, no reads, searches or shell. "
+                "The controller executes all tests independently. Stop after write.")
     if task.get("controller_test"):
         return ("Call skill with name gaslux-history-reuse exactly once. Then call write once "
                 "with filePath /scratch/project/" + task["test"] + " and content implementing "
@@ -458,7 +492,7 @@ def checkpoint_proxy_complete(stats):
 class CheckpointGate:
     """Fence follow-up inference until the controller reviews native tool events.
 
-    Only explicitly specified Q4OS stages opt in. A valid tool event and scoped
+    Only explicitly registered functional stages opt in. A valid tool event and scoped
     bytes may stop the process, but cannot themselves accept the candidate.
     Static checks and independent contracts remain mandatory.
     """
@@ -579,8 +613,10 @@ class CheckpointGate:
                 return False
         updates = collect_updates(self.project, self.baseline, self.task)
         tree = ast.parse(updates[path])
+        row = functional.SPECS.get(self.task["id"])
+        helper = row["helper"] if row else "root_uuid"
         if self.task["stage"] == 1:
-            if not any(isinstance(node, ast.FunctionDef) and node.name == "root_uuid"
+            if not any(isinstance(node, ast.FunctionDef) and node.name == helper
                        for node in tree.body):
                 return False
         if self.task.get("controller_test"):
@@ -593,17 +629,17 @@ class CheckpointGate:
             # Do not stop after only one of the two required consumer edits.
             # This is a readiness hint, not the functional acceptance check.
             functions = [node for node in tree.body if isinstance(node, ast.FunctionDef)
-                         and node.name == "probe_q4os"]
+                         and node.name == (row["function"] if row else "probe_q4os")]
             if len(functions) != 1:
                 return False
             function = functions[0]
             args = function.args
-            optional = any(arg.arg == "calamares_partitions"
+            optional = any(arg.arg == (row["argument"] if row else "calamares_partitions")
                            and isinstance(default, ast.Constant) and default.value is None
                            for arg, default in zip(args.kwonlyargs, args.kw_defaults))
             wired = (any(isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
-                         and node.func.id == "root_uuid" for node in ast.walk(function))
-                     and any(isinstance(node, ast.Constant) and node.value == "calamaresRootUuid"
+                         and node.func.id == helper for node in ast.walk(function))
+                     and any(isinstance(node, ast.Constant) and node.value == (row["field"] if row else "calamaresRootUuid")
                              for node in ast.walk(function)))
             if not (optional and wired):
                 return False
@@ -648,7 +684,7 @@ def run_native(binary, ripgrep, route, task_bundle, source, root, report, timeou
     baseline = snapshot(project)
     config = native_config(scratch, task)
     checkpoint = (CheckpointGate(task, project, baseline)
-                  if task["id"] == Q4OS_TASK and "stage" in task else None)
+                  if controlled_stages(task) and "stage" in task else None)
     (scratch / "home").mkdir(mode=0o700)
     endpoint = root / "model.sock"
     data = {"namespaces": {n: os.readlink("/proc/self/ns/" + n) for n in boundary.NAMESPACES},

@@ -247,6 +247,74 @@ class NativeWorkspace(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "NATIVE_STAGE_SCOPE"):
             native.local_stages(dict(task, editable=[test, native.Q4OS_CONSUMER]))
 
+    def test_registered_contracts_use_controller_tests_and_narrow_native_tools(self):
+        import gaslux_functional_contracts as functional
+
+        for task_id, row in functional.SPECS.items():
+            task = dict(self.task(), id=task_id, target=row["consumer"], test=row["test"],
+                        editable=sorted(functional.paths(row)), instructions=functional.instructions(row))
+            stages = native.local_stages(task)
+            self.assertEqual([s["editable"] for s in stages],
+                             [[row["adapter"]], [row["consumer"]], [row["test"]]])
+            for stage in stages:
+                with self.subTest(task=task_id, stage=stage["stage"]), tempfile.TemporaryDirectory() as temp:
+                    config = native.native_config(Path(temp), stage)
+                    self.assertEqual(config["permission"]["bash"], "deny")
+                    self.assertEqual(config["permission"]["glob"], "deny")
+                    self.assertEqual(config["permission"]["grep"], "deny")
+                    self.assertNotIn("Run exactly:", native.prompt_for(stage, True))
+                    if stage["stage"] == 2:
+                        self.assertEqual(config["permission"]["read"][row["consumer"]], "allow")
+                    else:
+                        self.assertEqual(config["permission"]["read"], "deny")
+            self.assertTrue(stages[-1]["controller_test"])
+            self.assertIn("controller executes all tests independently", native.prompt_for(stages[-1], True))
+            self.assertIn("trusted contract rejected", native.prompt_for(
+                dict(stages[0], correction="REGISTERED_CONTRACT_RED"), True))
+            with self.assertRaisesRegex(ValueError, "NATIVE_STAGE_SCOPE"):
+                native.local_stages(dict(task, editable=[row["adapter"], row["test"]]))
+
+    def test_registered_checkpoint_checks_actual_model_edits_and_never_publishes_oracle_consumer(self):
+        import ast
+        import gaslux_functional_contracts as functional
+
+        for row in functional.SPECS.values():
+            with self.subTest(task=row["task"]), tempfile.TemporaryDirectory() as temp:
+                root = Path(temp)
+                source = root / "source"
+                original = (
+                    f"def {row['function']}(*, x):\n    return {{'writeAuthorized': False}}\n"
+                    if row["direct"] else
+                    f"def {row['function']}(*, x):\n    result = {{'writeAuthorized': False}}\n    return result\n"
+                )
+                consumer = source / row["consumer"]
+                consumer.parent.mkdir(parents=True)
+                consumer.write_text(original)
+                helper = f"def {row['helper']}(metadata):\n    return 0\n"
+                expected = ast.unparse(functional.expected_consumer(row, original))
+                proposals = {row["adapter"]: helper}
+                seen = []
+
+                def oracle(spec, product, scratch):
+                    self.assertEqual(spec, row)
+                    self.assertEqual((product / row["adapter"]).read_text(), helper)
+                    self.assertEqual((product / row["consumer"]).read_text(), expected)
+                    self.assertFalse((product / row["test"]).exists())
+                    seen.append(product)
+                    return True
+
+                with patch.object(functional, "check", side_effect=oracle) as check:
+                    self.assertEqual(generator.registered_checkpoint(row, 1, proposals, source, root), "PASS")
+                    self.assertEqual(set(proposals), {row["adapter"]})
+                    self.assertEqual(generator.registered_checkpoint(
+                        row, 2, {**proposals, row["consumer"]: expected}, source, root), "PASS")
+                    self.assertEqual(generator.registered_checkpoint(
+                        row, 2, {**proposals, row["consumer"]: expected.replace("False", "True")},
+                        source, root), "REGISTERED_CONTRACT_RED")
+                    self.assertEqual(check.call_count, 2)
+                self.assertEqual(consumer.read_text(), original)
+                self.assertTrue(all(not path.exists() for path in seen))
+
     def test_stage_checkpoint_stops_on_failed_independent_contract(self):
         test = "auto_tests/tests/test_q4os_calamares_adapter.py"
         task = dict(self.task(), id=native.Q4OS_TASK, target=native.Q4OS_CONSUMER,

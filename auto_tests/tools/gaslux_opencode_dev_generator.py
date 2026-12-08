@@ -411,10 +411,42 @@ def save_checkpoint(file, binding, edits):
         temp.unlink(missing_ok=True)
 
 
+def registered_checkpoint(row, stage, proposal, source, root):
+    """Independently verify the helper and actual consumer before test generation."""
+    import gaslux_functional_contracts as functional
+
+    original = (source / row["consumer"]).read_bytes()
+    try:
+        if not functional.pure_adapter(row, proposal[row["adapter"]]):
+            return "REGISTERED_CONTRACT_RED"
+        if stage == 1:
+            # Wire a trusted temporary consumer ONLY for the helper oracle.
+            # No controller-written consumer is ever returned or published.
+            consumer = ast.unparse(functional.expected_consumer(row, original))
+        elif stage == 2:
+            consumer = proposal[row["consumer"]]
+            scoped = {**proposal, row["test"]: ""}
+            if not functional.scope(row, scoped, original):
+                return "REGISTERED_CONTRACT_RED"
+        else:
+            raise ValueError("NATIVE_STAGE_SCOPE")
+    except (SyntaxError, ValueError, TypeError, RecursionError):
+        return "REGISTERED_CONTRACT_RED"
+    with tempfile.TemporaryDirectory(prefix="functional-checkpoint-", dir=root) as temp:
+        product = Path(temp) / "product"
+        shutil.copytree(source, product, copy_function=shutil.copyfile)
+        for path, content in ((row["adapter"], proposal[row["adapter"]]), (row["consumer"], consumer)):
+            (product / path).write_text(content, encoding="utf-8")
+        return "PASS" if functional.check(row, product, root) else "REGISTERED_CONTRACT_RED"
+
+
 def staged_native(binary, ripgrep, route, bundle, source, root, timeout, result):
     """Validate cached and generated deltas on exact dev; never reuse agent scratch."""
     import gaslux_opencode_native_dev as native
 
+    import gaslux_functional_contracts as functional
+
+    row = functional.SPECS.get(bundle["task"]["id"])
     stages = native.local_stages(bundle["task"])
     deadline = time.monotonic() + timeout
     product = root / "checkpoint-product"
@@ -469,6 +501,9 @@ def staged_native(binary, ripgrep, route, bundle, source, root, timeout, result)
                         destination.write_text(text, encoding="utf-8")
                     verdict = native.q4os_check(check_product, root, helper_only=stage["stage"] == 1)
                 attempt_report["checkpoint_contract"] = verdict
+            elif row and not stage["stage_test"]:
+                verdict = registered_checkpoint(row, stage["stage"], proposal, source, root)
+                attempt_report["checkpoint_contract"] = verdict
             if stage.get("controller_test"):
                 check = candidate_tests(proposal, bundle["task"], source, root)
                 attempt_report["checkpoint_tests"] = {key: check[key] for key in ("status", "diagnosis", "cases")}
@@ -483,7 +518,7 @@ def staged_native(binary, ripgrep, route, bundle, source, root, timeout, result)
                     correction = None
                     continue
                 if (verdict in native.Q4OS_DIAGNOSES or verdict in
-                        ("BEHAVIORAL_TESTS_FAILED", "INSUFFICIENT_CASES")) and native_attempts == 1:
+                        ("BEHAVIORAL_TESTS_FAILED", "INSUFFICIENT_CASES", "REGISTERED_CONTRACT_RED")) and native_attempts == 1:
                     correction = "BEHAVIORAL_TESTS_FAILED" if verdict == "INSUFFICIENT_CASES" else verdict
                     continue
                 raise ValueError(failure)
