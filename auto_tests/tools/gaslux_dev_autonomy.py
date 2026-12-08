@@ -48,6 +48,26 @@ DEV_CI = ".github/workflows/gaslux-dev-autonomy-ci.yml"
 MAX_REPLAY_BASES = 3
 PUBLISHER_ID = 360620437
 PUBLISHER_LOGIN = "gaslux-autonomous-publisher[bot]"
+LAB_WORKFLOW = ".github/workflows/compact-ovmf-target-disk.yml"
+LAB_JOB = "allocate-verified-disposable-qcow2"
+# Trusted main policy: exact reviewed non-writer transition, not a PR-number,
+# author-text, or candidate-supplied authorization. Dependencies must retain
+# the byte identities audited with the successful real quota experiment.
+LAB_BEFORE = "7d2489fceb8259badfc6bc3406e082fee400216f"
+LAB_AFTER = "ee2d5d3b40c82e05f280f837f1fd4a83b7d7a486"
+LAB_DEPENDENCIES = {
+    "auto_tests/tests/test_compact_fullscale_quota_lab.py": "7346e3225ab7441471efdf63de9b47d973e78e6d",
+    "auto_tests/tests/test_compact_ovmf_target.py": "9ff7ba7dbb43c7dc3feb9eb4902e9567312aee1f",
+    "auto_tests/tests/test_compact_qcow2_quota_lab.py": "2afd3c5c8cf01e6b0ff609ed0a40f7c4d2b96337",
+    "auto_tests/tests/test_gaslux_lab_readiness.py": "351502033f2616de9cb76c2ebde06a5daa2c9093",
+    "auto_tests/tests/test_windows_media_intake.py": "d04310e43432068c3ad1946401914b5830d39cac",
+    "auto_tests/tools/compact_fullscale_quota_lab.py": "482820aba5697b38ee4b5d530fc47db9fb0abec0",
+    "auto_tests/tools/compact_ovmf_target.py": "a3541aefb7f11be30fb198c0f7ebca24dba06b66",
+    "auto_tests/tools/compact_qcow2_quota_lab.py": "c5562b788d6f6dfae4695433bb9466134bd76f4d",
+    "auto_tests/tools/gaslux_lab_readiness.py": "03a9dd1e41f5ea25abf6efe0a1983ee9d6bb16c9",
+    "auto_tests/tools/windows_media_intake.py": "9dfef78eb3c64ba09f46942750cf1ff416e4363e",
+}
+MAINTAINER_IDS = frozenset({OWNER_ID, 159291314})
 
 
 def api(method, route, body=None, *, cache=True):
@@ -424,7 +444,60 @@ def verify_offline_execution(pr, job_id):
     return True
 
 
-def ci_state(pr, failures=None):
+def verify_lab_execution(job_id):
+    """Check actual pinned-workflow evidence; do not infer guest admission."""
+    try:
+        log = fetch_job_log(job_id)
+        rows = []
+        for line in log.splitlines():
+            match = re.match(r"^\d{4}-\d\d-\d\dT\S+Z (\{.*\})$", line)
+            if match:
+                try:
+                    row = json.loads(match[1])
+                except ValueError:
+                    continue
+                if isinstance(row, dict):
+                    rows.append(row)
+        def unique(schema):
+            matching = [row for row in rows if row.get("schema") == schema]
+            if len(matching) != 1:
+                raise ValueError("Missing or repeated lab report")
+            return matching[0]
+        scaled = unique("gaslux-private-ext4-quota-fixture-v1")
+        quota = unique("gaslux-private-60gib-quota-readiness-v1")
+        media = unique("gaslux-windows-media-source-intake-v1")
+        readiness = unique("gaslux-windows-mint-lab-checkpoints-v1")
+        return (
+            all(scaled.get(k) is True for k in (
+                "loop_source_exact_verified", "ext4_capacity_bound_tested",
+                "qemu_io_enospc_observed", "baseline_unchanged_after_enospc",
+                "overlay_recreated_and_canary_restored"))
+            and scaled.get("disk_writes_to_host_devices") == 0
+            and scaled.get("lab_writer_admitted") is False
+            and quota.get("status") == "PRIVATE_60GIB_QUOTA_AND_QCOW2_VERIFIED"
+            and quota.get("private_quota_exact_file_bytes") == 60 * 1024**3
+            and type(quota.get("physical_preallocation_proven_bytes")) is int
+            and quota["physical_preallocation_proven_bytes"] >= 60 * 1024**3 * 99 // 100
+            and all(quota.get(k) is True for k in (
+                "exact_private_loop_mount_verified", "same_size_60gib_backing_overlay_chain_verified",
+                "qemu_io_actual_overlay_write_verified", "baseline_integrity_and_reset_verified"))
+            and quota.get("guest_writer_admitted") is False
+            and quota.get("windows_guest_booted") is False
+            and quota.get("mint_guest_installed") is False
+            and media.get("status") == "BLOCKED_MEDIA"
+            and media.get("file_verified") is False
+            and media.get("guest_writer_admitted") is False
+            and readiness.get("evidence_verified_count") == 2
+            and readiness.get("evidence_required_count") == 11
+            and readiness.get("next_blocking_gate") == "windows_iso_exact_microsoft_hash"
+            and all(readiness.get(k) is False for k in (
+                "guest_writer_admitted", "installation_verified", "windows_return_verified", "release_eligible"))
+        )
+    except (OSError, ValueError, RuntimeError, TypeError):
+        return False
+
+
+def ci_state(pr, failures=None, *, lab=False):
     head = pr["head"]["sha"]
     branch = pr["head"]["ref"]
     query = urlencode({"head_sha": head, "branch": branch, "event": "pull_request", "per_page": 30})
@@ -433,6 +506,8 @@ def ci_state(pr, failures=None):
         "q4os-calamares-integration", "hop-shrink-integration", "cachyos-archiso-integration",
     ))):
         workflows = {**workflows, "gaslux-lab-media-probe.yml": {"read-only-contracts"}}
+    if lab:
+        workflows = {**workflows, LAB_WORKFLOW.rsplit("/", 1)[-1]: {LAB_JOB}}
     for workflow, required in workflows.items():
         runs = api("GET", f"/actions/workflows/{workflow}/runs?{query}")
         # GitHub's pull_requests field lists currently associated open PRs, not
@@ -469,6 +544,9 @@ def ci_state(pr, failures=None):
                     failures.append((run["id"], run["run_attempt"]))
                 report(status="ci_required_job_unsuccessful", pr=pr["number"], head=head,
                        workflow=workflow, run=run["id"], attempt=run["run_attempt"], job=name, conclusions=verdicts)
+                return "failed"
+            if lab and name == LAB_JOB and not verify_lab_execution(matching_jobs[0].get("id")):
+                report(status="lab_execution_unverified", pr=pr["number"], head=head, job=matching_jobs[0].get("id"))
                 return "failed"
             if workflow == "gaslux-dev-autonomy-ci.yml" and name == "gaslux-dev-offline":
                 if not verify_offline_execution(pr, matching_jobs[0].get("id")):
@@ -624,6 +702,66 @@ def independently_check_registered(checkout):
     return False
 
 
+def additional_actor(pr):
+    user = pr.get("user") or {}
+    return publisher_created(pr) or (user.get("id") in MAINTAINER_IDS and user.get("type") == "User")
+
+
+def additional_candidate(pr, base, live):
+    """Admit reviewed lab transitions and fresh offline historical diagnostics.
+
+    Never trust arbitrary candidate workflow changes or CI alone. Reject
+    stale parents, forks, drafts, hold markers and unknown scopes.
+    """
+    if (not additional_actor(pr) or not same_repo(pr) or pr.get("state") != "open"
+            or pr.get("draft") is not False or pr["base"]["ref"] != "dev"
+            or pr["base"]["sha"] != base or not SHA.fullmatch(pr["head"]["sha"])):
+        return None
+    if any(_has_blocking_marker(v) for v in (pr.get("title"), pr.get("body"), pr["head"]["ref"])):
+        return None
+    branch = pr["head"]["ref"]
+    if publisher_created(pr):
+        if not branch.startswith((PREFIX, ci_repair.REPAIR_PREFIX, upstream_importer.IMPORT_PREFIX)):
+            return None
+        if _source_pr_rejected(branch):
+            return None
+    head = pr["head"]["sha"]
+    if [p["sha"] for p in api("GET", f"/git/commits/{head}")["parents"]] != [base]:
+        return None
+    changes = delta(live, tree(head))
+    if (changes == {LAB_WORKFLOW: ("100644", "blob", LAB_AFTER)}
+            and live.get(LAB_WORKFLOW) == ("100644", "blob", LAB_BEFORE)
+            and all(live.get(path) == ("100644", "blob", sha) for path, sha in LAB_DEPENDENCIES.items())):
+        return "compact-lab"
+    fixture = offline_fixture(changes)
+    if (not fixture or any(path in live for path in changes)
+            or any(entry is None or entry[:2] != ("100644", "blob") for entry in changes.values())):
+        return None
+    try:
+        sources = _fetch_blob_map(changes)
+        tool = next(path for path in changes if path != fixture)
+        if all(resolver.is_allowed_path(path) and offline_python(path, raw, tool)
+               for path, raw in sources.items()):
+            # The existing exact-head CI verifier also requires actual test
+            # execution; unregistered historical fixtures fail closed.
+            return "offline-diagnostic"
+    except (ValueError, KeyError, TypeError, OSError, SyntaxError, RecursionError):
+        return None
+    return None
+
+
+def additional_unobstructed(pr):
+    """Respect explicit holds even on non-Publisher PRs."""
+    for route in (f"/issues/{pr['number']}/comments?per_page=100",
+                  f"/pulls/{pr['number']}/comments?per_page=100"):
+        comments = api("GET", route, cache=False)
+        if not isinstance(comments, list) or len(comments) >= 100 or any(
+            _has_blocking_marker(row.get("body")) for row in comments
+        ):
+            return False
+    return True
+
+
 def review_generated_candidate(reviewer):
     """Review independently under the Safety App without executing candidate code."""
     if str(reviewer) != os.getenv("GASLUX_SAFETY_REVIEWER_ID") or reviewer == PUBLISHER_ID:
@@ -631,7 +769,9 @@ def review_generated_candidate(reviewer):
     base = current_base()
     live = tree(base)
     for candidate in pull_requests("dev"):
-        if not validate_published_gen_pr(candidate, base, live):
+        generated = validate_published_gen_pr(candidate, base, live)
+        extra = None if generated else additional_candidate(candidate, base, live)
+        if not generated and not extra:
             continue
         number = candidate["number"]
         head = candidate["head"]["sha"]
@@ -642,7 +782,7 @@ def review_generated_candidate(reviewer):
                           f"{row['task']}:{number}:{base}:{head}")
         if registered and not registered_scope(row, _fetch_blob_map(changes), live):
             continue
-        if not q4os and not registered:
+        if not q4os and not registered and not extra:
             fixture = offline_fixture(changes)
             if not fixture or any(path in live for path in changes):
                 continue
@@ -650,13 +790,15 @@ def review_generated_candidate(reviewer):
             tool = next(path for path in changes if path != fixture)
             if not all(offline_python(path, raw, tool) for path, raw in sources.items()):
                 continue
-        if ci_state(candidate) != "passed":
+        if (ci_state(candidate, lab=True) if extra == "compact-lab" else ci_state(candidate)) != "passed":
             continue
         fresh = api("GET", f"/pulls/{number}", cache=False)
-        if (fresh["state"] != "open" or fresh["draft"] or not publisher_created(fresh)
+        if (fresh["state"] != "open" or fresh["draft"] or not (additional_actor(fresh) if extra else publisher_created(fresh))
                 or not same_repo(fresh) or fresh["head"]["sha"] != head
                 or fresh["base"]["ref"] != "dev" or fresh["base"]["sha"] != base
                 or current_base() != base):
+            continue
+        if extra and (additional_candidate(fresh, base, live) != extra or not additional_unobstructed(fresh)):
             continue
         reviews = api("GET", f"/pulls/{number}/reviews?per_page=100", cache=False)
         if not isinstance(reviews, list) or len(reviews) >= 100 or any(
@@ -667,7 +809,9 @@ def review_generated_candidate(reviewer):
             continue
         receipt = api("POST", f"/pulls/{number}/reviews", {
             "commit_id": head, "event": "APPROVE",
-            "body": ("Independent Safety verified trusted CI and the isolated Q4OS preflight contract."
+            "body": ("Independent Safety verified the reviewed non-writer lab transition, exact dependencies, required CI and real quota/restoration evidence. Windows media remains blocked; no guest authority."
+                     if extra == "compact-lab" else "Independent Safety verified exact-parent offline diagnostic scope and executed CI tests."
+                     if extra else "Independent Safety verified trusted CI and the isolated Q4OS preflight contract."
                      if q4os else "Independent Safety verified trusted CI and the isolated six-distribution metadata contract."
                      if registered else "Independent Safety verified trusted CI and the read-only diagnostic scope."),
         })
@@ -678,10 +822,13 @@ def review_generated_candidate(reviewer):
         return
 
 
-def integrate(pr, base):
-    if not publisher_created(pr):
+def integrate(pr, base, *, extra=None):
+    if extra:
+        if additional_candidate(pr, base, tree(base)) != extra or not additional_unobstructed(pr):
+            return False
+    elif not publisher_created(pr):
         return False
-    verdict = ci_state(pr)
+    verdict = ci_state(pr, lab=True) if extra == "compact-lab" else ci_state(pr)
     if verdict != "passed":
         report(status=verdict, pr=pr["number"], head=pr["head"]["sha"])
         return False
@@ -690,11 +837,13 @@ def integrate(pr, base):
     pr = api("GET", f"/pulls/{pr['number']}")
     if pr["head"]["sha"] != head:
         return False
-    if not publisher_created(pr) or not same_repo(pr) or pr["state"] != "open" or pr["draft"] or pr["base"]["ref"] != "dev":
+    if not (additional_actor(pr) if extra else publisher_created(pr)) or not same_repo(pr) or pr["state"] != "open" or pr["draft"] or pr["base"]["ref"] != "dev":
         return False
     if pr["base"]["sha"] != base or current_base() != base:
         return False
-    if pr["mergeable_state"] != "clean" or ci_state(pr) != "passed":
+    if extra and (additional_candidate(pr, base, tree(base)) != extra or not additional_unobstructed(pr)):
+        return False
+    if pr["mergeable_state"] != "clean" or (ci_state(pr, lab=True) if extra == "compact-lab" else ci_state(pr)) != "passed":
         return False
     if not policy_ready():
         return False
@@ -808,7 +957,7 @@ def close_superseded_generated(prs, base, live):
                 api("PATCH", f"/pulls/{pr['number']}", {"state": "closed"})
                 report(status="rejected_source_closed", pr=pr["number"], head=head)
             continue
-        if not branch.startswith((ci_repair.REPAIR_PREFIX, upstream_importer.IMPORT_PREFIX, GEN_PREFIX)):
+        if not branch.startswith((PREFIX, ci_repair.REPAIR_PREFIX, upstream_importer.IMPORT_PREFIX, GEN_PREFIX)):
             continue
         pr_base = branch.rsplit("-", 1)[-1]
         head = pr["head"]["sha"]
@@ -1588,6 +1737,9 @@ def tick(role, *, candidate_path=None, generated_only=False):
         close_superseded_generated(prs, base, live)
         for pr in prs:
             if validate_published_gen_pr(pr, base, live) and integrate(pr, base):
+                return
+            extra = additional_candidate(pr, base, live)
+            if extra and integrate(pr, base, extra=extra):
                 return
     if generated_only:
         return
