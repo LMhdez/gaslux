@@ -429,8 +429,43 @@ jobs:
           GASLUX_PRODUCTION_MERGE_ENABLED: ${{ vars.GASLUX_PRODUCTION_MERGE_ENABLED }}
         run: python3 -I auto_tests/tools/gaslux_dev_autonomy.py lifecycle
 
-  dev_safety:
+  dev_safety_q4os:
     needs: dev_lifecycle
+    if: vars.GASLUX_INDEPENDENT_SAFETY_ENABLED == 'true'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 8
+    permissions:
+      contents: read
+      actions: read
+      checks: read
+      pull-requests: read
+    outputs:
+      receipt: ${{ steps.check.outputs.q4os_receipt }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: dev
+          path: safety-source
+          persist-credentials: false
+      - name: Install the existing sandbox dependency
+        run: |
+          if [[ ! -x /usr/bin/bwrap ]]; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends bubblewrap
+          fi
+      - name: Verify the exact Q4OS preflight in isolation
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GASLUX_DEV_AUTONOMY_ENABLED: ${{ vars.GASLUX_DEV_AUTONOMY_ENABLED }}
+          GASLUX_PRODUCTION_MERGE_ENABLED: ${{ vars.GASLUX_PRODUCTION_MERGE_ENABLED }}
+        run: python3 -I auto_tests/tools/gaslux_dev_autonomy.py safety-check --dev-checkout safety-source
+
+  dev_safety:
+    needs: [dev_lifecycle, dev_safety_q4os]
     if: vars.GASLUX_INDEPENDENT_SAFETY_ENABLED == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 8
@@ -456,6 +491,7 @@ jobs:
       - name: Review candidate bytes and verified CI from trusted main
         env:
           GH_TOKEN: ${{ steps.safety.outputs.token }}
+          GASLUX_Q4OS_SAFETY_RECEIPT: ${{ needs.dev_safety_q4os.outputs.receipt }}
           GASLUX_MINTED_APP_SLUG: ${{ steps.safety.outputs.app-slug }}
           GASLUX_MINTED_INSTALLATION_ID: ${{ steps.safety.outputs.installation-id }}
           GASLUX_SAFETY_APP_CLIENT_ID: ${{ vars.GASLUX_SAFETY_APP_CLIENT_ID }}

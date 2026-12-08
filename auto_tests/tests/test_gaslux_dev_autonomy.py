@@ -77,6 +77,28 @@ class DevAutonomyTests(unittest.TestCase):
                 self.assertFalse(autonomy.integrate(self.pr, self.base))
                 api.assert_called_with("GET", "/pulls/456/reviews?per_page=100", cache=False)
 
+    def test_q4os_safety_rejects_changes_to_existing_authority(self):
+        before = b"def probe_q4os(*, source):\n    result = {'installationAuthorized': False}\n    return result\n"
+        consumer = (
+            b"def probe_q4os(*, source, calamares_partitions=None):\n"
+            b"    result = {'installationAuthorized': False}\n"
+            b"    if calamares_partitions is not None:\n"
+            b"        from gaslux_q4os_calamares_adapter import root_uuid\n"
+            b"        result['calamaresRootUuid'] = root_uuid(calamares_partitions)\n"
+            b"    return result\n"
+        )
+        sources = {
+            autonomy.Q4OS_SAFETY_CONSUMER: consumer,
+            autonomy.Q4OS_SAFETY_ADAPTER: b"def root_uuid(partitions):\n    return 'example'\n",
+            autonomy.Q4OS_SAFETY_TEST: b"",
+        }
+        self.assertTrue(autonomy.q4os_read_only_scope(sources, before))
+        sources[autonomy.Q4OS_SAFETY_CONSUMER] = consumer.replace(b"False", b"True")
+        self.assertFalse(autonomy.q4os_read_only_scope(sources, before))
+        sources[autonomy.Q4OS_SAFETY_CONSUMER] = consumer
+        sources[autonomy.Q4OS_SAFETY_ADAPTER] += b"import subprocess\n"
+        self.assertFalse(autonomy.q4os_read_only_scope(sources, before))
+
     def test_safety_never_approves_changes_to_existing_installer_code(self):
         target = "auto_tests/tools/fixture_example.py"
         fixture = "auto_tests/tests/test_fixture_example.py"

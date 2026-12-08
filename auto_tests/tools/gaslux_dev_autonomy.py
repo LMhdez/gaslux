@@ -2,6 +2,8 @@
 """Replay, conflict-resolve, CI-repair, and import reviewed changes into dev."""
 
 import argparse
+import ast
+import shutil
 import base64
 from functools import lru_cache
 import json
@@ -493,6 +495,82 @@ def safety_approved(pr):
     )
 
 
+Q4OS_SAFETY_TEST = "auto_tests/tests/test_q4os_calamares_adapter.py"
+Q4OS_SAFETY_ADAPTER = "assets/live/gaslux_q4os_calamares_adapter.py"
+Q4OS_SAFETY_CONSUMER = "assets/live/gaslux_q4os_preflight.py"
+
+
+def q4os_read_only_scope(sources, original):
+    """Preserve the existing preflight and allow only an optional read-only result."""
+    product = {path for path in sources if not NOTICE_PATH_RE.fullmatch(path)}
+    if product != {Q4OS_SAFETY_TEST, Q4OS_SAFETY_ADAPTER, Q4OS_SAFETY_CONSUMER}:
+        return False
+
+    before = ast.parse(original)
+    expected = next(node for node in before.body if isinstance(node, ast.FunctionDef)
+                    and node.name == "probe_q4os")
+    expected.args.kwonlyargs.append(ast.arg(arg="calamares_partitions"))
+    expected.args.kw_defaults.append(ast.Constant(value=None))
+    expected.body.insert(-1, ast.parse(
+        "if calamares_partitions is not None:\n"
+        "    from gaslux_q4os_calamares_adapter import root_uuid\n"
+        "    result['calamaresRootUuid'] = root_uuid(calamares_partitions)\n"
+    ).body[0])
+    if ast.dump(before) != ast.dump(ast.parse(sources[Q4OS_SAFETY_CONSUMER])):
+        return False
+
+    module = ast.parse(sources[Q4OS_SAFETY_ADAPTER])
+    imports = {"import re", "from gaslux_lab_media_probe import ProbeRefusal"}
+    functions = [node for node in module.body if isinstance(node, ast.FunctionDef)]
+    if (len(functions) != 1 or functions[0].name != "root_uuid" or functions[0].decorator_list
+            or any(ast.unparse(node) not in imports for node in module.body if node is not functions[0])):
+        return False
+    return all(
+        not isinstance(node, (ast.Import, ast.ImportFrom, ast.Global, ast.Nonlocal))
+        and (not isinstance(node, ast.Attribute) or node.attr in {"get", "fullmatch", "lower"})
+        and (not isinstance(node, ast.Call) or isinstance(node.func, ast.Attribute)
+             or (isinstance(node.func, ast.Name) and node.func.id in {"isinstance", "ProbeRefusal"}))
+        for node in ast.walk(functions[0])
+    )
+
+
+def independently_check_q4os(checkout):
+    """Run the trusted preflight oracle against the exact PR in a credential-free sandbox."""
+    from gaslux_opencode_native_dev import q4os_check
+
+    base = current_base()
+    if subprocess.check_output(["git", "-C", str(checkout), "rev-parse", "HEAD"], text=True).strip() != base:
+        return
+    live = tree(base)
+    for candidate in pull_requests("dev"):
+        if (candidate["draft"] or not validate_published_gen_pr(candidate, base, live)
+                or ci_state(candidate) != "passed"):
+            continue
+        head = candidate["head"]["sha"]
+        changes = delta(live, tree(head))
+        if Q4OS_SAFETY_CONSUMER not in changes or Q4OS_SAFETY_ADAPTER in live:
+            continue
+        sources = _fetch_blob_map(changes)
+        original = _fetch_blob_map({Q4OS_SAFETY_CONSUMER: live[Q4OS_SAFETY_CONSUMER]})
+        if not q4os_read_only_scope(sources, original[Q4OS_SAFETY_CONSUMER]):
+            continue
+        with tempfile.TemporaryDirectory(prefix="gaslux-safety-") as directory:
+            root = Path(directory)
+            product = root / "product"
+            shutil.copytree(checkout / "assets" / "live", product / "assets" / "live", symlinks=True)
+            for path in (Q4OS_SAFETY_ADAPTER, Q4OS_SAFETY_CONSUMER):
+                target = product / path
+                if target.is_symlink():
+                    raise ValueError("Unexpected Q4OS symlink")
+                target.write_bytes(sources[path])
+            if q4os_check(product, root) != "PASS":
+                report(status="q4os_safety_rejected", pr=candidate["number"], head=head)
+                return
+        with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+            output.write(f"q4os_receipt={candidate['number']}:{base}:{head}\n")
+        return
+
+
 def review_generated_candidate(reviewer):
     """Review independently under the Safety App without executing candidate code."""
     if str(reviewer) != os.getenv("GASLUX_SAFETY_REVIEWER_ID") or reviewer == PUBLISHER_ID:
@@ -505,14 +583,15 @@ def review_generated_candidate(reviewer):
         number = candidate["number"]
         head = candidate["head"]["sha"]
         changes = delta(live, tree(head))
-        fixture = offline_fixture(changes)
-        if not fixture or any(path in live for path in changes):
-            continue
-        # Independently restrict automatic approvals to new isolated diagnostics.
-        sources = _fetch_blob_map(changes)
-        tool = next(path for path in changes if path != fixture)
-        if not all(offline_python(path, raw, tool) for path, raw in sources.items()):
-            continue
+        q4os = os.getenv("GASLUX_Q4OS_SAFETY_RECEIPT") == f"{number}:{base}:{head}"
+        if not q4os:
+            fixture = offline_fixture(changes)
+            if not fixture or any(path in live for path in changes):
+                continue
+            sources = _fetch_blob_map(changes)
+            tool = next(path for path in changes if path != fixture)
+            if not all(offline_python(path, raw, tool) for path, raw in sources.items()):
+                continue
         if ci_state(candidate) != "passed":
             continue
         fresh = api("GET", f"/pulls/{number}", cache=False)
@@ -530,7 +609,8 @@ def review_generated_candidate(reviewer):
             continue
         receipt = api("POST", f"/pulls/{number}/reviews", {
             "commit_id": head, "event": "APPROVE",
-            "body": "Independent Safety verified trusted CI and the isolated read-only diagnostic scope.",
+            "body": ("Independent Safety verified trusted CI and the isolated Q4OS preflight contract."
+                     if q4os else "Independent Safety verified trusted CI and the read-only diagnostic scope."),
         })
         if (receipt.get("state") != "APPROVED" or receipt.get("commit_id") != head
                 or (receipt.get("user") or {}).get("id") != reviewer):
@@ -1526,7 +1606,7 @@ def tick(role, *, candidate_path=None):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("role", choices=("lifecycle", "generate", "probe", "factory", "integrator", "safety"))
+    parser.add_argument("role", choices=("lifecycle", "generate", "probe", "factory", "integrator", "safety", "safety-check"))
     parser.add_argument("--output", default="evidence/gen-candidate.json")
     parser.add_argument("--candidate", default=None)
     parser.add_argument("--opencode", type=Path)
@@ -1550,6 +1630,10 @@ def main():
                                     repo=args.dev_checkout.resolve(strict=True), ripgrep=args.ripgrep,
                                     mode=args.providers, evidence=args.evidence, selected_gap=args.gap,
                                     probe=args.role == "probe")
+    elif args.role == "safety-check":
+        if args.dev_checkout is None:
+            parser.error("The exact dev checkout is required for Safety validation")
+        independently_check_q4os(args.dev_checkout.resolve(strict=True))
     elif args.role == "safety":
         from gaslux_supervised_admission import review_app_actor
 
