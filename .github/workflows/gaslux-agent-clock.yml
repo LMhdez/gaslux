@@ -86,6 +86,37 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  main_authority_dispatch:
+    if: >-
+      github.repository == 'LMhdez/gaslux' &&
+      github.ref == 'refs/heads/main' &&
+      github.event_name == 'schedule' &&
+      github.run_attempt == 1 &&
+      vars.GASLUX_MAIN_AUTONOMY_ENABLED == 'true' &&
+      vars.GASLUX_MAIN_AUTONOMY_ROLES_ENABLED == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - name: Dispatch the frozen main authority
+        env:
+          GH_TOKEN: ${{ github.token }}
+          AUTHORITY_REF: authority/public-controller-v1
+          AUTHORITY_SHA: d80d360de83824e7c4d611d4d78cb6eab865d31c
+        shell: bash
+        run: |
+          set -euo pipefail
+          actual="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/$AUTHORITY_REF" --jq .object.sha)"
+          if [[ "$actual" != "$AUTHORITY_SHA" ]]; then
+            echo 'Frozen main authority ref does not match the reviewed commit.' >&2
+            exit 1
+          fi
+          gh api --method POST \
+            "repos/$GITHUB_REPOSITORY/actions/workflows/gaslux-agent-integrator.yml/dispatches" \
+            -f "ref=$AUTHORITY_REF" -f 'inputs[mode]=autonomy'
+
   publisher_contracts:
     if: github.repository == 'LMhdez/gaslux' && (github.event_name == 'pull_request' || github.event_name == 'push')
     runs-on: ubuntu-24.04
