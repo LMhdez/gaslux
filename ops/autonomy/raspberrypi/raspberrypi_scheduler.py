@@ -19,7 +19,10 @@ import tempfile
 import urllib.error
 import urllib.request
 
-API = "https://api.github.com/repos/LMhdez/gaslux/actions/workflows/"
+ACTIONS_API = "https://api.github.com/repos/LMhdez/gaslux/actions/"
+API = ACTIONS_API + "workflows/"
+ORPHAN_MIN_AGE = timedelta(hours=24)
+MAX_ORPHAN_CHECKS = 2
 HEAD_SHA = re.compile(r"^[a-f0-9]{40}$")
 CONFIG_NAME = "raspberrypi-scheduler.json"
 TOKEN_NAME = "github-actions-token"
@@ -203,6 +206,56 @@ def parse_runs(data: dict) -> list[dict]:
     return runs
 
 
+def remove_confirmed_orphans(runs: list[dict], *, now: datetime, opener, token: str | None) -> tuple[list[dict], list[int]]:
+    """Exclude only old never-started queue records superseded by later completed work.
+
+    A real job, a fresh queue record, a waiting approval or an uncertain
+    API response still blocks dispatch. Never cancel or delete a remote run.
+    The existing GitHub concurrency and Safety checks remain authoritative.
+    """
+    retained = []
+    orphan_ids = []
+    checks = 0
+    for run in runs:
+        if run["status"] != "queued" or checks >= MAX_ORPHAN_CHECKS:
+            retained.append(run)
+            continue
+        created = parse_time(run["created_at"])
+        try:
+            updated = parse_time(run.get("updated_at"))
+        except (ValueError, TypeError):
+            retained.append(run)
+            continue
+        if (now - created < ORPHAN_MIN_AGE or updated != created
+                or not any(other["status"] == "completed"
+                           and other["head_sha"] != run["head_sha"]
+                           and parse_time(other["created_at"]) > created
+                           for other in runs)):
+            retained.append(run)
+            continue
+        checks += 1
+        try:
+            # The listing can be stale. Re-read the exact run immediately
+            # before consulting its job inventory. Any discrepancy fails closed.
+            current = api_json(opener, ACTIONS_API + "runs/" + str(run["id"]), token=token)
+            if (not isinstance(current, dict) or any(
+                    current.get(key) != run.get(key) for key in
+                    ("id", "status", "head_sha", "head_branch", "created_at", "updated_at"))):
+                retained.append(run)
+                continue
+            inventory = api_json(opener, ACTIONS_API + "runs/" + str(run["id"])
+                                 + "/jobs?per_page=1&filter=all", token=token)
+            if (not isinstance(inventory, dict) or type(inventory.get("total_count")) is not int
+                    or inventory["total_count"] != 0 or inventory.get("jobs") != []):
+                retained.append(run)
+                continue
+        except (OSError, ValueError, TypeError, json.JSONDecodeError):
+            retained.append(run)
+            continue
+        orphan_ids.append(run["id"])
+    return retained, orphan_ids
+
+
 def decision(runs: list[dict], slot: datetime, *, task: str, daily: bool = False) -> str:
     """Suppress only truly equivalent completed slots or a workflow in progress.
 
@@ -289,6 +342,10 @@ def tick(*, home: Path, now: datetime, opener=urllib.request.urlopen) -> dict:
                 outcomes.append({"task": workflow, "status": "API_RETRY_NEXT_TICK",
                                  "error_type": type(exc).__name__})
                 continue
+            runs, orphan_ids = remove_confirmed_orphans(runs, now=now, opener=opener, token=token)
+            for run_id in orphan_ids:
+                outcomes.append({"task": workflow, "status": "ORPHAN_QUEUE_EXCLUDED",
+                                 "run_id": run_id})
             # A successful POST may take time to appear in GitHub run listings.
             # Suppress further POSTs to this workflow briefly after our own
             # confirmed dispatch, even when the API response is still stale.
