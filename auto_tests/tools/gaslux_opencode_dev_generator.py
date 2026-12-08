@@ -417,8 +417,9 @@ def registered_checkpoint(row, stage, proposal, source, root):
 
     original = (source / row["consumer"]).read_bytes()
     try:
-        if not functional.pure_adapter(row, proposal[row["adapter"]]):
-            return "REGISTERED_CONTRACT_RED"
+        diagnosis = functional.adapter_diagnosis(row, proposal[row["adapter"]])
+        if diagnosis != "PASS":
+            return diagnosis
         if stage == 1:
             # Wire a trusted temporary consumer ONLY for the helper oracle.
             # No controller-written consumer is ever returned or published.
@@ -427,17 +428,19 @@ def registered_checkpoint(row, stage, proposal, source, root):
             consumer = proposal[row["consumer"]]
             scoped = {**proposal, row["test"]: ""}
             if not functional.scope(row, scoped, original):
-                return "REGISTERED_CONTRACT_RED"
+                return "CONSUMER_SCOPE"
         else:
             raise ValueError("NATIVE_STAGE_SCOPE")
-    except (SyntaxError, ValueError, TypeError, RecursionError):
-        return "REGISTERED_CONTRACT_RED"
+    except SyntaxError:
+        return "AST_SYNTAX"
+    except (ValueError, TypeError, RecursionError):
+        return "CONSUMER_BASELINE" if stage == 1 else "CONSUMER_SCOPE"
     with tempfile.TemporaryDirectory(prefix="functional-checkpoint-", dir=root) as temp:
         product = Path(temp) / "product"
         shutil.copytree(source, product, copy_function=shutil.copyfile)
         for path, content in ((row["adapter"], proposal[row["adapter"]]), (row["consumer"], consumer)):
             (product / path).write_text(content, encoding="utf-8")
-        return "PASS" if functional.check(row, product, root) else "REGISTERED_CONTRACT_RED"
+        return functional.check_diagnosis(row, product, root)
 
 
 def staged_native(binary, ripgrep, route, bundle, source, root, timeout, result):
@@ -518,7 +521,8 @@ def staged_native(binary, ripgrep, route, bundle, source, root, timeout, result)
                     correction = None
                     continue
                 if (verdict in native.Q4OS_DIAGNOSES or verdict in
-                        ("BEHAVIORAL_TESTS_FAILED", "INSUFFICIENT_CASES", "REGISTERED_CONTRACT_RED")) and native_attempts == 1:
+                        ("BEHAVIORAL_TESTS_FAILED", "INSUFFICIENT_CASES") or
+                        (row and verdict in functional.FEEDBACK)) and native_attempts == 1:
                     correction = "BEHAVIORAL_TESTS_FAILED" if verdict == "INSUFFICIENT_CASES" else verdict
                     continue
                 raise ValueError(failure)

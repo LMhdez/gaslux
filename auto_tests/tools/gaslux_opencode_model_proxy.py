@@ -301,6 +301,13 @@ def upstream_error_kind(status, raw):
         return "unavailable"
     if "thought_signature" in message or "thought signature" in message:
         return "thought_signature"
+    if status == 404:
+        if "max price" in message or "max_price" in message or "price ceiling" in message:
+            return "endpoint_price_filter"
+        if "data policy" in message or "data retention" in message or "privacy" in message:
+            return "endpoint_data_policy"
+        if "parameter" in message or "support tools" in message or "tool calling" in message:
+            return "endpoint_parameter_filter"
     if status == 404 or "no endpoints" in message or "no provider" in message:
         return "endpoint_unavailable"
     if status in (400, 422):

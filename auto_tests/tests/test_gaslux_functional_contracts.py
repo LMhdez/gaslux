@@ -68,6 +68,22 @@ class FunctionalContractTests(unittest.TestCase):
                 ):
                     self.assertFalse(contracts.pure_adapter(row, forbidden))
 
+    def test_adapter_diagnoses_common_model_rejections_without_echoing_code(self):
+        row = contracts.SPECS["hop-shrink-integration"]
+        for source, expected in (
+            ('def reclaimable_bytes(metadata):\n    return metadata.keys()\n', "AST_ATTRIBUTE_SCOPE"),
+            ('def reclaimable_bytes(metadata: dict):\n    return 0\n', "AST_SIGNATURE"),
+            ('"""module doc"""\ndef reclaimable_bytes(metadata):\n    return 0\n', "AST_MODULE_SCOPE"),
+            ('def reclaimable_bytes(metadata):\n    return open("private")\n', "AST_CALL_SCOPE"),
+            ('def reclaimable_bytes(metadata):\n    metadata["x"] = 1\n    return 0\n', "AST_MUTATION"),
+            (EXAMPLES["hop-shrink-integration"], "PASS"),
+        ):
+            with self.subTest(expected=expected):
+                self.assertEqual(contracts.adapter_diagnosis(row, source), expected)
+                self.assertEqual(contracts.pure_adapter(row, source), expected == "PASS")
+                if expected != "PASS":
+                    self.assertIn(expected, contracts.FEEDBACK)
+
     def test_consumer_exact_scope_and_missing_extra_paths(self):
         for task, row in contracts.SPECS.items():
             with self.subTest(task=task):
