@@ -6,6 +6,14 @@ on:
       - .github/workflows/compact-ovmf-target-disk.yml
       - auto_tests/tools/compact_ovmf_target.py
       - auto_tests/tests/test_compact_ovmf_target.py
+      - auto_tests/tools/compact_qcow2_quota_lab.py
+      - auto_tests/tools/compact_fullscale_quota_lab.py
+      - auto_tests/tools/windows_media_intake.py
+      - auto_tests/tools/gaslux_lab_readiness.py
+      - auto_tests/tests/test_compact_qcow2_quota_lab.py
+      - auto_tests/tests/test_compact_fullscale_quota_lab.py
+      - auto_tests/tests/test_windows_media_intake.py
+      - auto_tests/tests/test_gaslux_lab_readiness.py
       - docs/COMPACT_VM_INSTALL_LAB.md
   push:
     branches: [dev]
@@ -13,6 +21,14 @@ on:
       - .github/workflows/compact-ovmf-target-disk.yml
       - auto_tests/tools/compact_ovmf_target.py
       - auto_tests/tests/test_compact_ovmf_target.py
+      - auto_tests/tools/compact_qcow2_quota_lab.py
+      - auto_tests/tools/compact_fullscale_quota_lab.py
+      - auto_tests/tools/windows_media_intake.py
+      - auto_tests/tools/gaslux_lab_readiness.py
+      - auto_tests/tests/test_compact_qcow2_quota_lab.py
+      - auto_tests/tests/test_compact_fullscale_quota_lab.py
+      - auto_tests/tests/test_windows_media_intake.py
+      - auto_tests/tests/test_gaslux_lab_readiness.py
   workflow_dispatch:
 
 permissions:
@@ -26,7 +42,7 @@ jobs:
   allocate-verified-disposable-qcow2:
     if: github.repository == 'LMhdez/gaslux'
     runs-on: ubuntu-24.04
-    timeout-minutes: 12
+    timeout-minutes: 25
     steps:
       - name: Checkout exact code without saved token
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
@@ -37,11 +53,14 @@ jobs:
           set -euo pipefail
           python3 -B -m unittest discover -s auto_tests/tests \
             -p test_compact_ovmf_target.py -v
+          for test in test_compact_qcow2_quota_lab.py test_compact_fullscale_quota_lab.py test_windows_media_intake.py test_gaslux_lab_readiness.py; do
+            python3 -B -m unittest discover -s auto_tests/tests -p "$test" -v
+          done
       - name: Install real qcow2 creation and inspection binary
         run: |
           set -euo pipefail
           sudo apt-get update -qq
-          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends qemu-utils
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends qemu-utils e2fsprogs util-linux
           command -v qemu-img
       - name: Measure runner and create one private disposable 60-GiB qcow2
         shell: bash
@@ -98,11 +117,68 @@ jobs:
                   else:
                       raise SystemExit("Refuse to delete an unrelated directory")
           PY
+      - name: Verify real ENOSPC and rollback on a private 384-MiB loopback fixture
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -B auto_tests/tools/compact_qcow2_quota_lab.py \
+            --workspace "$RUNNER_TEMP" --report evidence/compact-qcow2-quota-fixture.json
+      - name: Reserve and verify the full physical 60-GiB lab quota
+        shell: bash
+        run: |
+          set -euo pipefail
+          rc=0
+          python3 -B auto_tests/tools/compact_fullscale_quota_lab.py \
+            --workspace "$RUNNER_TEMP" --report evidence/fullscale-quota.json || rc=$?
+          if [[ "$rc" == 2 ]]; then
+            python3 - <<'PY'
+          import json
+          from pathlib import Path
+          report = json.loads(Path("evidence/fullscale-quota.json").read_text())
+          if report["status"] != "BLOCKED_STORAGE" or report["guest_writer_admitted"] is not False:
+              raise SystemExit("Unexpected blocked quota result")
+          print("BLOCKED_STORAGE: no full-scale reservation or guest admission")
+          PY
+          elif [[ "$rc" != 0 ]]; then
+            exit "$rc"
+          fi
+      - name: Record actual Windows media admission and next blocking checkpoint
+        shell: bash
+        run: |
+          set -euo pipefail
+          # There is no authorized Windows media source in this runner. Do not
+          # substitute a synthetic ISO or upload restricted images.
+          python3 -B auto_tests/tools/windows_media_intake.py \
+            --report evidence/windows-media.json
+          python3 -B auto_tests/tools/gaslux_lab_readiness.py \
+            --scaled evidence/compact-qcow2-quota-fixture.json \
+            --quota evidence/fullscale-quota.json \
+            --media evidence/windows-media.json \
+            --report evidence/lab-readiness.json
+          python3 - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+          report = json.loads(Path("evidence/lab-readiness.json").read_text())
+          for field in ("guest_writer_admitted", "installation_verified", "windows_return_verified", "release_eligible"):
+              if report[field] is not False:
+                  raise SystemExit("Unexpected guest authority: " + field)
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as out:
+              out.write("\n## Actual pre-install evidence (no guest installation)\n")
+              for item in report["checkpoints"]:
+                  out.write("- " + item["gate"] + ": " + item["state"] + "\n")
+              out.write("\nNext blocker: " + report["next_blocking_gate"] + "\n")
+          PY
       - name: Publish small capacity and qcow2 metadata report only
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: compact-ovmf-target-evidence
-          path: evidence/compact-ovmf-target.json
+          path: |
+            evidence/compact-ovmf-target.json
+            evidence/compact-qcow2-quota-fixture.json
+            evidence/fullscale-quota.json
+            evidence/windows-media.json
+            evidence/lab-readiness.json
           if-no-files-found: warn
           retention-days: 14
