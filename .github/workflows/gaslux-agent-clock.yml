@@ -37,6 +37,8 @@ on:
     paths:
       - .github/workflows/gaslux-agent-clock.yml
       - auto_tests/tools/gaslux_dev_autonomy.py
+      - auto_tests/tools/gaslux_functional_contracts.py
+      - auto_tests/tests/test_gaslux_functional_contracts.py
       - auto_tests/tools/gaslux_opencode_*.py
       - auto_tests/tests/test_gaslux_opencode_*.py
       - auto_tests/tools/gaslux_dev_reuse_queue.py
@@ -66,6 +68,8 @@ on:
     paths:
       - .github/workflows/gaslux-agent-clock.yml
       - auto_tests/tools/gaslux_dev_autonomy.py
+      - auto_tests/tools/gaslux_functional_contracts.py
+      - auto_tests/tests/test_gaslux_functional_contracts.py
       - auto_tests/tools/gaslux_opencode_*.py
       - auto_tests/tests/test_gaslux_opencode_*.py
       - auto_tests/tools/gaslux_dev_reuse_queue.py
@@ -112,14 +116,23 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
+      - name: Checkout pinned integrated dev as functional regression fixture
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 2dcbca09531e2eed8860de366d1de5f17feed8e5
+          path: functional-contract-source
+          persist-credentials: false
       - name: Test trusted publisher and read-only checkpoint boundaries
         shell: bash
+        env:
+          GASLUX_FUNCTIONAL_TEST_SOURCE: ${{ github.workspace }}/functional-contract-source
         run: |
           set -euo pipefail
           python3 -B -m unittest discover -s auto_tests/tests -p test_gaslux_agent_trusted_publish.py -v
           python3 -B -m unittest discover -s auto_tests/tests -p test_gaslux_agent_progress.py -v
           python3 -B -m unittest discover -s ops/autonomy/raspberrypi -p test_raspberrypi_scheduler.py -v
           python3 -B -m unittest discover -s auto_tests/tests -p test_gaslux_dev_autonomy.py -v
+          python3 -B -m unittest discover -s auto_tests/tests -p test_gaslux_functional_contracts.py -v
           python3 -B -m unittest discover -s auto_tests/tests -p test_gaslux_opencode_dev_generator.py -v
           python3 -B -m unittest discover -s auto_tests/tests -p test_gaslux_public_reuse_sources.py -v
           python3 -B -m unittest discover -s auto_tests/tests -p test_gaslux_conflict_resolver.py -v
@@ -442,6 +455,7 @@ jobs:
       pull-requests: read
     outputs:
       receipt: ${{ steps.check.outputs.q4os_receipt }}
+      functional_receipt: ${{ steps.check.outputs.functional_receipt }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -457,7 +471,7 @@ jobs:
             sudo apt-get update -qq
             sudo apt-get install -y --no-install-recommends bubblewrap
           fi
-      - name: Verify the exact Q4OS preflight in isolation
+      - name: Verify the exact registered functional preflight in isolation
         id: check
         env:
           GH_TOKEN: ${{ github.token }}
@@ -493,6 +507,7 @@ jobs:
         env:
           GH_TOKEN: ${{ steps.safety.outputs.token }}
           GASLUX_Q4OS_SAFETY_RECEIPT: ${{ needs.dev_safety_q4os.outputs.receipt }}
+          GASLUX_FUNCTIONAL_SAFETY_RECEIPT: ${{ needs.dev_safety_q4os.outputs.functional_receipt }}
           GASLUX_MINTED_APP_SLUG: ${{ steps.safety.outputs.app-slug }}
           GASLUX_MINTED_INSTALLATION_ID: ${{ steps.safety.outputs.installation-id }}
           GASLUX_SAFETY_APP_CLIENT_ID: ${{ vars.GASLUX_SAFETY_APP_CLIENT_ID }}

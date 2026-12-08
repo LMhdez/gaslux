@@ -112,6 +112,11 @@ def prepare_task(gap, base, source, upstream):
             "No disk, firmware, bootloader or installer writes."
         ),
     }
+    import gaslux_functional_contracts as functional
+
+    row = functional.SPECS.get(gap["id"])
+    if row:
+        task["instructions"] = functional.instructions(row)
     if upstream:
         identifier = f"upstream:{upstream['repository']}@{upstream['commit']}:{upstream['path']}"
         task["upstream"] = {"file": identifier, "license": upstream["license"]["spdx"]}
@@ -562,6 +567,22 @@ def native_attempt(binary, ripgrep, route, task, source, root, timeout, result, 
                     destination.parent.mkdir(parents=True, exist_ok=True)
                     destination.write_text(text, encoding="utf-8")
                 result["independent_contract"] = native.q4os_check(product, root)
+            if result["independent_contract"] != "PASS":
+                raise ValueError("NATIVE_CONTRACT_REJECTED")
+        import gaslux_functional_contracts as functional
+
+        row = functional.SPECS.get(task["task"]["id"])
+        if row:
+            result["failure_stage"] = "independent_contract"
+            original = (source / row["consumer"]).read_bytes()
+            if not functional.scope(row, updates, original):
+                raise ValueError("NATIVE_CONTRACT_REJECTED")
+            with tempfile.TemporaryDirectory(prefix="functional-verify-", dir=root) as temp:
+                product = Path(temp) / "product"
+                shutil.copytree(source, product, copy_function=shutil.copyfile)
+                for path in (row["adapter"], row["consumer"]):
+                    (product / path).write_text(updates[path], encoding="utf-8")
+                result["independent_contract"] = "PASS" if functional.check(row, product, root) else "RED"
             if result["independent_contract"] != "PASS":
                 raise ValueError("NATIVE_CONTRACT_REJECTED")
         snapshot = trial.model_snapshot()
