@@ -84,8 +84,13 @@ def local_stages(task):
     if {path for path, _ in goals} != editable or len(goals) != len(editable):
         raise ValueError("NATIVE_STAGE_SCOPE")
     return [dict(task, editable=[path], stage=number, stage_goal=goal,
-                 stage_test=path == test)
+                 stage_test=path == test,
+                 controller_test=(task["id"] == Q4OS_TASK and path == test))
             for number, (path, goal) in enumerate(goals, 1)]
+
+
+def requires_native_test(task):
+    return task.get("stage_test", True) and not task.get("controller_test", False)
 
 
 def test_command(task):
@@ -111,7 +116,7 @@ def native_config(scratch, task):
     permissions = {
         "*": "deny", "read": "allow", "glob": "allow", "grep": "allow",
         "edit": edit, "bash": ({"*": "deny", test_command(task): "allow"}
-                                  if task.get("stage_test", True) else "deny"),
+                                  if requires_native_test(task) else "deny"),
         "external_directory": "deny", "skill": {"*": "deny", trial.SKILL: "allow"},
     }
     # OpenCode 1.19.6 auto-initializes these files during config discovery.
@@ -124,8 +129,7 @@ def native_config(scratch, task):
         # directory listing, search or unrelated source reads in this profile.
         permissions.update(glob="deny", grep="deny")
         read = {"*": "deny"}
-        paths = {1: [], 2: [Q4OS_CONSUMER],
-                 3: [Q4OS_ADAPTER, Q4OS_CONSUMER, task["test"]]}[task["stage"]]
+        paths = {1: [], 2: [Q4OS_CONSUMER], 3: []}[task["stage"]]
         for path in paths:
             read[path] = "allow"
             read["scratch/project/" + path] = "allow"
@@ -211,7 +215,7 @@ def native_events(raw, task):
         if type(name) is not str or name not in NATIVE_TOOLS or type(state) is not dict:
             raise ValueError("NATIVE_TOOL_SCOPE")
         inp = state.get("input")
-        if name == "bash" and (not task.get("stage_test", True) or type(inp) is not dict
+        if name == "bash" and (not requires_native_test(task) or type(inp) is not dict
                                or inp.get("command") != test_command(task)):
             raise ValueError("NATIVE_COMMAND_SCOPE")
         if state.get("status") != "completed":
@@ -228,7 +232,7 @@ def native_events(raw, task):
         else:
             operations.append(name)
     if (not skills or not {"edit", "write"}.intersection(operations)
-            or (task.get("stage_test", True) and "bash" not in operations)):
+            or (requires_native_test(task) and "bash" not in operations)):
         raise ValueError("NATIVE_OPERATION_WITNESS")
     return operations, sorted(set(skills)), errors
 
@@ -326,6 +330,18 @@ def prompt_for(task, upstream):
                 "12345678-1234-1234-1234-123456789abc. "
                 "No reads or searches are needed. Keep the module concise (at most about 25 lines); "
                 "send code in the write tool, not in prose. After successful write, stop.")
+    if task.get("controller_test"):
+        return ("Call skill with name gaslux-history-reuse exactly once. Then call write once "
+                "with filePath /scratch/project/" + task["test"] + " and content implementing "
+                "the following unittest contract. Import unittest, root_uuid from "
+                "gaslux_q4os_calamares_adapter and ProbeRefusal from gaslux_lab_media_probe. "
+                "root_uuid(partitions) accepts a list of dictionaries, with keys mountPoint and uuid. "
+                "A valid root dictionary has mountPoint '/' and uuid "
+                "'12345678-1234-1234-1234-123456789abc'. Verify the valid root with another mount "
+                "returns its UUID. Verify ProbeRefusal for empty list, duplicate root, invalid UUID, "
+                "and non-list input. Define at least five test methods on unittest.TestCase. "
+                "Write the test file only; do not read files or run commands. "
+                "The controller executes all tests independently. Stop after the write.")
     if "stage_goal" in task:
         return ("Load gaslux-history-reuse; controller already selected task and source. "
                 + task["stage_goal"] + "\nOnly edit: /scratch/project/" + task["editable"][0]
@@ -397,7 +413,7 @@ class CheckpointGate:
     def __init__(self, task, project, baseline):
         self.task, self.project, self.baseline = task, project, baseline
         self.condition = threading.Condition()
-        self.terminal = {"bash"} if task["stage_test"] else {"edit", "write"}
+        self.terminal = {"bash"} if requires_native_test(task) else {"edit", "write"}
         self.reviewed = 0
         self.stopped = False
         self.last_seen = None
@@ -417,7 +433,7 @@ class CheckpointGate:
                      for msg in row["messages"])
         allowed = ({"skill"} if not loaded else
                    {1: {"write"}, 2: {"read", "edit", "write"},
-                    3: {"read", "edit", "write", "bash"}}[self.task["stage"]])
+                    3: {"write"}}[self.task["stage"]])
         descriptions = {
             "skill": "Load the named local skill.",
             "write": "Write content to the given absolute filePath.",
@@ -503,7 +519,7 @@ class CheckpointGate:
         if not edits or any(part["state"]["input"].get("filePath") not in
                             (path, "/scratch/project/" + path) for part in edits):
             return False
-        if self.task["stage_test"]:
+        if requires_native_test(self.task):
             # The pinned OpenCode shell tool reports exit in state.metadata.
             metadata = tools[-1]["state"].get("metadata")
             if type(metadata) is not dict or type(metadata.get("exit")) is not int or metadata["exit"] != 0:
@@ -513,6 +529,12 @@ class CheckpointGate:
         if self.task["stage"] == 1:
             if not any(isinstance(node, ast.FunctionDef) and node.name == "root_uuid"
                        for node in tree.body):
+                return False
+        if self.task.get("controller_test"):
+            methods = [node for cls in tree.body if isinstance(cls, ast.ClassDef)
+                       for node in cls.body if isinstance(node, ast.FunctionDef)
+                       and node.name.startswith("test_")]
+            if len({node.name for node in methods}) < 5:
                 return False
         if self.task["stage"] == 2:
             # Do not stop after only one of the two required consumer edits.

@@ -225,7 +225,14 @@ class NativeWorkspace(unittest.TestCase):
         self.assertIn("8-4-4-4-12", native.prompt_for(stages[0], True))
         self.assertIn("filePath /scratch/project/" + native.Q4OS_ADAPTER,
                       native.prompt_for(stages[0], True))
-        self.assertIn("Run exactly:", native.prompt_for(stages[-1], True))
+        self.assertTrue(stages[-1]["controller_test"])
+        self.assertNotIn("Run exactly:", native.prompt_for(stages[-1], True))
+        self.assertIn("controller executes all tests independently", native.prompt_for(stages[-1], True))
+        self.assertIn("filePath /scratch/project/" + test, native.prompt_for(stages[-1], True))
+        with tempfile.TemporaryDirectory() as temp:
+            test_config = native.native_config(Path(temp), stages[-1])
+        for tool in ("read", "glob", "grep", "bash"):
+            self.assertEqual(test_config["permission"][tool], "deny")
         with tempfile.TemporaryDirectory() as temp:
             config = native.native_config(Path(temp), stages[0])
         self.assertEqual(config["permission"]["bash"], "deny")
@@ -260,6 +267,67 @@ class NativeWorkspace(unittest.TestCase):
             self.assertFalse(result["stages"][0]["accepted"])
             self.assertFalse((source / native.Q4OS_ADAPTER).exists())
 
+    def test_controller_executes_test_checkpoint_and_rejects_red_or_insufficient_cases(self):
+        test = "auto_tests/tests/test_q4os_calamares_adapter.py"
+        task = dict(self.task(), id=native.Q4OS_TASK, target=native.Q4OS_CONSUMER,
+                    test=test, editable=[test, native.Q4OS_CONSUMER, native.Q4OS_ADAPTER])
+        route = providers.Route("ollama", providers.LOCAL_MODEL, "127.0.0.1",
+                                "/v1/chat/completions", "", timeout=providers.LOCAL_CALL_TIMEOUT)
+        edits = [{native.Q4OS_ADAPTER: "x = 1\n"}, {native.Q4OS_CONSUMER: "x = 2\n"},
+                 {test: "x = 3\n"}]
+        for verdict, cases in (("PASS", 5), ("PASS", 1), ("RED", 0)):
+            with self.subTest(verdict=verdict, cases=cases), tempfile.TemporaryDirectory() as temp:
+                root = Path(temp)
+                source = root / "source"
+                source.mkdir()
+                result = {}
+                with patch.object(native, "run_native", side_effect=edits), \
+                     patch.object(generator.resolver, "_validate_merged_bytes"), \
+                     patch.object(native, "q4os_check", return_value="PASS"), \
+                     patch.object(generator, "candidate_tests", return_value={
+                         "status": verdict, "diagnosis": "fixture", "cases": cases}) as check:
+                    if verdict == "PASS" and cases == 5:
+                        actual = generator.staged_native(None, None, route, {"task": task},
+                                                         source, root, 120, result)
+                        self.assertEqual(set(actual), set(task["editable"]))
+                    else:
+                        with self.assertRaisesRegex(ValueError, "NATIVE_TEST_REJECTED"):
+                            generator.staged_native(None, None, route, {"task": task},
+                                                    source, root, 120, result)
+                self.assertEqual(result["stages"][-1]["accepted"], verdict == "PASS" and cases == 5)
+                self.assertEqual(check.call_count, 1)
+                self.assertEqual(set(check.call_args.args[0]), set(task["editable"]))
+                self.assertFalse((source / test).exists())
+
+    def test_controller_test_stage_requires_write_and_rejects_shell(self):
+        test = "auto_tests/tests/test_q4os_calamares_adapter.py"
+        task = dict(self.task(), id=native.Q4OS_TASK, target=native.Q4OS_CONSUMER,
+                    test=test, editable=[test, native.Q4OS_CONSUMER, native.Q4OS_ADAPTER])
+        stage = native.local_stages(task)[-1]
+        skill = {"type": "tool_use", "part": {"tool": "skill", "state": {
+            "status": "completed", "input": {"name": generator.trial.SKILL},
+            "output": '<skill_content name="' + generator.trial.SKILL + '">'}}}
+        write = {"type": "tool_use", "part": {"tool": "write", "state": {
+            "status": "completed", "input": {"filePath": "/scratch/project/" + test}}}}
+        bash = {"type": "tool_use", "part": {"tool": "bash", "state": {
+            "status": "completed", "input": {"command": native.test_command(stage)}}}}
+        raw = (json.dumps(skill) + "\n" + json.dumps(write) + "\n").encode()
+        stderr = (b"GASLUX_REAL_NAMESPACE_ADMITTED\nGASLUX_NATIVE_SKILL_PREFLIGHT_PASS\n"
+                  b"GASLUX_NATIVE_LANDLOCK_ADMITTED\n")
+        self.assertEqual(native.native_events(raw, stage)[0], ["write"])
+        with self.assertRaisesRegex(ValueError, "NATIVE_COMMAND_SCOPE"):
+            native.native_events(raw + json.dumps(bash).encode(), stage)
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            baseline = native.snapshot(root)
+            destination = root / test
+            destination.parent.mkdir(parents=True)
+            destination.write_text("import unittest\nclass TestRoot(unittest.TestCase):\n"
+                                   + "".join("    def test_case_%d(self): pass\n" % i for i in range(5)))
+            gate = native.CheckpointGate(stage, root, baseline)
+            self.assertTrue(gate.review(raw, stderr))
+            self.assertEqual(gate.terminal, {"write", "edit"})
+
     def test_native_stage_profile_narrows_tools_without_changing_schema_or_history(self):
         test = "auto_tests/tests/test_q4os_calamares_adapter.py"
         task = dict(self.task(), id=native.Q4OS_TASK, target=native.Q4OS_CONSUMER,
@@ -284,7 +352,7 @@ class NativeWorkspace(unittest.TestCase):
                 {"role": "tool", "tool_call_id": "s", "content": "unaltered skill result"}]
             after = dict(base, messages=messages)
             for stage, names in zip(stages, ({"write"}, {"read", "edit", "write"},
-                                               {"read", "edit", "write", "bash"})):
+                                               {"write"})):
                 gate = native.CheckpointGate(stage, root, baseline)
                 narrowed = json.loads(gate.compact_request(json.dumps(after).encode()))
                 self.assertEqual({x["function"]["name"] for x in narrowed["tools"]}, names)

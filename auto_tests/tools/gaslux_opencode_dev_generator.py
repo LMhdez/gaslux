@@ -364,6 +364,11 @@ def staged_native(binary, ripgrep, route, bundle, source, root, timeout, result)
             report["checkpoint_contract"] = verdict
             if verdict != "PASS":
                 raise ValueError("NATIVE_STAGE_CONTRACT")
+        if stage.get("controller_test"):
+            check = candidate_tests(updates, bundle["task"], source, root)
+            report["checkpoint_tests"] = {key: check[key] for key in ("status", "diagnosis", "cases")}
+            if check["status"] != "PASS" or check["cases"] < 5:
+                raise ValueError("NATIVE_TEST_REJECTED")
         report.update(accepted=True, checkpoint_sha256=workspace.revision(updates))
     return updates
 
