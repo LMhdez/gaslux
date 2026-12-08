@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+from dataclasses import replace
 import json
 import re
 import shutil
@@ -25,10 +26,11 @@ MAX_TEST_SECONDS = 30
 MAX_CLOUD_SECONDS = 500
 MAX_CLOUD_ATTEMPTS = 3
 MAX_CLOUD_SESSION = 190
-# Three generated edits plus discovery and a bounded repair need more CPU
-# time than the historical single-function trial. Preserve the call/edit caps.
-MAX_LOCAL_SECONDS = 2460
-MAX_LOCAL_SESSION = runtime.LOCAL_DEVELOPMENT_TIMEOUT
+# Single-file sessions reset model context. First phase includes cold model load.
+MAX_LOCAL_SESSION = 360
+MAX_LOCAL_FIRST_SESSION = 420
+MAX_LOCAL_CALL = 360
+MAX_LOCAL_SECONDS = MAX_LOCAL_FIRST_SESSION + 2 * MAX_LOCAL_SESSION + 90
 PROMPT = (
     "Load gaslux-history-reuse with the skill tool, then inspect the real exact-dev task. "
     "Use the complete editable preimages and SHA values returned by inspect_task; do not reread them. "
@@ -292,6 +294,46 @@ def verify_journal(state, events, controller, references):
     return {path: source.encode("utf-8") for path, source in updates.items()}, cases
 
 
+def staged_native(binary, ripgrep, route, bundle, source, root, timeout, result):
+    """Keep only validated checkpoint bytes, never reuse the agent's mutable scratch."""
+    import gaslux_opencode_native_dev as native
+
+    stages = native.local_stages(bundle["task"])
+    deadline = time.monotonic() + timeout
+    product = root / "checkpoint-product"
+    shutil.copytree(source, product, copy_function=shutil.copyfile)
+    updates = {}
+    result["stages"] = []
+    for stage in stages:
+        remaining = int(deadline - time.monotonic())
+        if remaining < 35:
+            raise ValueError("NATIVE_STAGE_BUDGET")
+        cap = MAX_LOCAL_FIRST_SESSION if stage["stage"] == 1 else MAX_LOCAL_SESSION
+        stage_route = replace(route, timeout=min(route.timeout, MAX_LOCAL_CALL, cap))
+        report = {"stage": stage["stage"], "editable": stage["editable"], "accepted": False}
+        result["stages"].append(report)
+        result["failure_stage"] = "native_stage_" + str(stage["stage"])
+        with tempfile.TemporaryDirectory(prefix="native-stage-", dir=root) as temp:
+            edits = native.run_native(binary, ripgrep, stage_route,
+                                      dict(bundle, task=stage), product, Path(temp), report,
+                                      min(cap, remaining))
+        if set(edits) != set(stage["editable"]) or set(edits) & updates.keys():
+            raise ValueError("NATIVE_STAGE_SCOPE")
+        for path, text in edits.items():
+            resolver._validate_merged_bytes(path, text.encode("utf-8"))
+            destination = product / path
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            destination.write_text(text, encoding="utf-8")
+        updates.update(edits)
+        if bundle["task"]["id"] == native.Q4OS_TASK and not stage["stage_test"]:
+            verdict = native.q4os_check(product, root, helper_only=stage["stage"] == 1)
+            report["checkpoint_contract"] = verdict
+            if verdict != "PASS":
+                raise ValueError("NATIVE_STAGE_CONTRACT")
+        report.update(accepted=True, checkpoint_sha256=workspace.revision(updates))
+    return updates
+
+
 def native_attempt(binary, ripgrep, route, task, source, root, timeout, result, started):
     import gaslux_opencode_native_dev as native
 
@@ -301,7 +343,7 @@ def native_attempt(binary, ripgrep, route, task, source, root, timeout, result, 
             result["independent_baseline"] = native.q4os_check(source, root)
             if result["independent_baseline"] != "MISSING_CONTRACT":
                 raise ValueError("NATIVE_BASELINE_SCOPE")
-        updates = native.run_native(binary, ripgrep, route, task, source, root, result, timeout)
+        updates = staged_native(binary, ripgrep, route, task, source, root, timeout, result)
         result["failure_stage"] = "independent_tests"
         check = candidate_tests(updates, task["task"], source, root)
         result["independent_tests"] = {key: check[key] for key in ("status", "diagnosis", "cases")}
@@ -325,7 +367,7 @@ def native_attempt(binary, ripgrep, route, task, source, root, timeout, result, 
         if not snapshot or snapshot.get("context_length", 0) < providers.CONTEXT:
             raise ValueError("MODEL_CONTEXT_NOT_APPLIED")
         result.update(accepted=True, cases=check["cases"], tested_sha256=workspace.revision(updates),
-                      profile="native-workspace-v1", failure_stage=None)
+                      profile="native-staged-v1", failure_stage=None)
         candidate = {path: text.encode("utf-8") for path, text in updates.items()}
     except (ValueError, KeyError, TypeError, OSError, RuntimeError) as error:
         fixed = {"NATIVE_TREE_SCOPE", "NATIVE_TREE_SPECIAL", "NATIVE_TREE_LIMIT", "NATIVE_DELETION",
@@ -333,7 +375,8 @@ def native_attempt(binary, ripgrep, route, task, source, root, timeout, result, 
                  "NATIVE_COMMAND_SCOPE", "NATIVE_EVENT_SCOPE", "NATIVE_SKILL_WITNESS",
                  "NATIVE_OPERATION_WITNESS", "NATIVE_ROUTE_SCOPE", "NATIVE_PROXY_CLEANUP",
                  "NATIVE_BOUNDARY_REJECTED", "NATIVE_BASELINE_SCOPE", "NATIVE_TEST_REJECTED",
-                 "NATIVE_CONTRACT_REJECTED", "NATIVE_CLI_ERROR", "NATIVE_TEST_SCOPE"}
+                 "NATIVE_CONTRACT_REJECTED", "NATIVE_CLI_ERROR", "NATIVE_TEST_SCOPE",
+                 "NATIVE_STAGE_SCOPE", "NATIVE_STAGE_BUDGET", "NATIVE_STAGE_CONTRACT"}
         result["failure"] = str(error) if type(error) is ValueError and str(error) in fixed else iterative.fixed_failure(error)
         if isinstance(error, (trial.TrialFailure, boundary.BoundaryFailure)):
             result["failure_detail"] = getattr(error, "detail", None) or str(error)
@@ -414,7 +457,7 @@ def generate(
             if remaining < 35 or len(observations) >= MAX_CLOUD_ATTEMPTS:
                 break
             with tempfile.TemporaryDirectory(prefix="session-", dir=root) as session:
-                cap = MAX_CLOUD_SESSION if mode == "cloud" else MAX_LOCAL_SESSION
+                cap = MAX_CLOUD_SESSION if mode == "cloud" else MAX_LOCAL_SECONDS
                 updates, report = attempt(
                     binary, ripgrep, route, task, source, Path(session), min(cap, remaining)
                 )

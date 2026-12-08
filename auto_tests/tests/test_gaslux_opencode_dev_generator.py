@@ -194,6 +194,44 @@ class NativeWorkspace(unittest.TestCase):
         self.assertEqual(config["permission"]["edit"]["scratch/project/assets/live/gaslux_demo.py"], "allow")
         self.assertEqual(config["permission"]["bash"], {"*": "deny", native.test_command(task): "allow"})
 
+    def test_local_stages_are_single_file_and_ordered(self):
+        test = "auto_tests/tests/test_q4os_calamares_adapter.py"
+        task = dict(self.task(), id=native.Q4OS_TASK, target=native.Q4OS_CONSUMER,
+                    test=test, editable=[test, native.Q4OS_CONSUMER, native.Q4OS_ADAPTER])
+        stages = native.local_stages(task)
+        self.assertEqual([s["editable"] for s in stages],
+                         [[native.Q4OS_ADAPTER], [native.Q4OS_CONSUMER], [test]])
+        self.assertEqual([s["stage_test"] for s in stages], [False, False, True])
+        self.assertNotIn("Run exactly:", native.prompt_for(stages[0], True))
+        self.assertIn("Run exactly:", native.prompt_for(stages[-1], True))
+        with tempfile.TemporaryDirectory() as temp:
+            config = native.native_config(Path(temp), stages[0])
+        self.assertEqual(config["permission"]["bash"], "deny")
+        self.assertEqual(config["agent"]["gaslux-lab"]["steps"], native.STAGE_STEPS)
+        self.assertEqual(native.OUTPUT, 768)
+        with self.assertRaisesRegex(ValueError, "NATIVE_STAGE_SCOPE"):
+            native.local_stages(dict(task, editable=[test, native.Q4OS_CONSUMER]))
+
+    def test_stage_checkpoint_stops_on_failed_independent_contract(self):
+        test = "auto_tests/tests/test_q4os_calamares_adapter.py"
+        task = dict(self.task(), id=native.Q4OS_TASK, target=native.Q4OS_CONSUMER,
+                    test=test, editable=[test, native.Q4OS_CONSUMER, native.Q4OS_ADAPTER])
+        route = providers.Route("ollama", providers.LOCAL_MODEL, "127.0.0.1",
+                                "/v1/chat/completions", "", timeout=providers.LOCAL_CALL_TIMEOUT)
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            source = root / "source"
+            source.mkdir()
+            result = {}
+            with patch.object(native, "run_native", return_value={native.Q4OS_ADAPTER: "x = 1\n"}) as run, \
+                 patch.object(generator.resolver, "_validate_merged_bytes"), \
+                 patch.object(native, "q4os_check", return_value="RED"):
+                with self.assertRaisesRegex(ValueError, "NATIVE_STAGE_CONTRACT"):
+                    generator.staged_native(None, None, route, {"task": task}, source, root, 120, result)
+            self.assertEqual(run.call_count, 1)
+            self.assertFalse(result["stages"][0]["accepted"])
+            self.assertFalse((source / native.Q4OS_ADAPTER).exists())
+
     def test_native_boundary_diagnostics_are_fixed_and_fail_closed(self):
         flags = {"namespace_launcher_admitted": False, "native_skill_preflight": False,
                  "native_landlock_admitted": False}
@@ -340,10 +378,12 @@ class DevWorkspace(unittest.TestCase):
         self.assertEqual(route.model, providers.LOCAL_MODEL)
         self.assertGreater(route.timeout, 466)
         self.assertLess(route.timeout, generator.runtime.MODEL_RELAY_TIMEOUT)
-        self.assertEqual(generator.MAX_LOCAL_SESSION, generator.runtime.LOCAL_DEVELOPMENT_TIMEOUT)
         self.assertEqual(generator.runtime.TIMEOUT, 1200)
-        self.assertGreater(generator.MAX_LOCAL_SESSION, 3 * route.timeout + 2 * 83)
-        self.assertGreater(generator.MAX_LOCAL_SECONDS, generator.MAX_LOCAL_SESSION)
+        self.assertLessEqual(generator.MAX_LOCAL_SESSION, 360)
+        self.assertLess(generator.MAX_LOCAL_FIRST_SESSION, 480)
+        self.assertLessEqual(generator.MAX_LOCAL_CALL, generator.MAX_LOCAL_SESSION)
+        self.assertGreaterEqual(generator.MAX_LOCAL_SECONDS,
+                                generator.MAX_LOCAL_FIRST_SESSION + 2 * generator.MAX_LOCAL_SESSION)
         # Worst-case bounded install, pull, cloud and local plus one minute
         # for independent verification, before the hosted job's hard limit.
         self.assertLess(420 + 720 + generator.MAX_CLOUD_SECONDS +
