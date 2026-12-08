@@ -82,7 +82,7 @@ FEEDBACK = {
     "CONSUMER_SCOPE": "Keep all existing consumer AST nodes exactly unchanged except the specified optional argument and result insertion.",
     "ORACLE_BEHAVIOR": "A trusted behavioral assertion failed. Recheck all valid examples, exact keys, types, bounds, invalid values and unchanged legacy output.",
     "ORACLE_EXCEPTION": "The trusted test received an unexpected exception. Validate types before operations and raise ValueError on all invalid metadata.",
-    "REGISTERED_CONTRACT_RED": "Follow the exact specification and preserve every other consumer AST node.",
+    "REGISTERED_CONTRACT_RED": "The trusted contract rejected the previous edit. Follow the exact specification and preserve every other consumer AST node.",
 }
 # Infrastructure failures are not model repair prompts.
 INFRASTRUCTURE_DIAGNOSES = frozenset({"ORACLE_RUNTIME", "ORACLE_OUTPUT", "CONSUMER_BASELINE"})
