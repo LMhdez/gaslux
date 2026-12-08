@@ -9,6 +9,8 @@ import json
 import os
 import re
 import shutil
+import subprocess
+import sys
 import tempfile
 import time
 from pathlib import Path
@@ -495,6 +497,35 @@ def staged_native(binary, ripgrep, route, bundle, source, root, timeout, result)
     return updates
 
 
+def normalized_python_ast(text):
+    tree = ast.parse(text)
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
+            docstring = ast.get_docstring(node)
+            if docstring is not None:
+                node.body[0].value.value = docstring
+    return ast.dump(tree)
+
+
+def format_native_python(updates):
+    """Match repository formatting before testing the candidate that will be published."""
+    config = Path(__file__).resolve().parents[1] / "pyproject.toml"
+    normalized = dict(updates)
+    for path, text in updates.items():
+        if not path.endswith(".py"):
+            continue
+        command = [sys.executable, "-I", "-m", "ruff", "format", "--config", str(config),
+                   "--stdin-filename", path, "-"]
+        result = subprocess.run(command, input=text.encode("utf-8"), capture_output=True, timeout=15)
+        if result.returncode:
+            raise ValueError("NATIVE_FORMAT_REJECTED")
+        formatted = result.stdout.decode("utf-8")
+        if normalized_python_ast(text) != normalized_python_ast(formatted):
+            raise ValueError("NATIVE_FORMAT_REJECTED")
+        normalized[path] = formatted
+    return normalized
+
+
 def native_attempt(binary, ripgrep, route, task, source, root, timeout, result, started):
     import gaslux_opencode_native_dev as native
 
@@ -513,6 +544,8 @@ def native_attempt(binary, ripgrep, route, task, source, root, timeout, result, 
         if remaining < 35:
             raise ValueError("NATIVE_STAGE_BUDGET")
         updates = staged_native(binary, ripgrep, route, task, source, root, remaining, result)
+        result["failure_stage"] = "format"
+        updates = format_native_python(updates)
         result["failure_stage"] = "independent_tests"
         check = candidate_tests(updates, task["task"], source, root)
         result["independent_tests"] = {key: check[key] for key in ("status", "diagnosis", "cases")}
@@ -545,7 +578,7 @@ def native_attempt(binary, ripgrep, route, task, source, root, timeout, result, 
                  "NATIVE_OPERATION_WITNESS", "NATIVE_ROUTE_SCOPE", "NATIVE_PROXY_CLEANUP",
                  "NATIVE_BOUNDARY_REJECTED", "NATIVE_BASELINE_SCOPE", "NATIVE_TEST_REJECTED",
                  "NATIVE_CONTRACT_REJECTED", "NATIVE_CLI_ERROR", "NATIVE_TEST_SCOPE",
-                 "NATIVE_STAGE_SCOPE", "NATIVE_STAGE_BUDGET", "NATIVE_STAGE_CONTRACT",
+                 "NATIVE_STAGE_SCOPE", "NATIVE_STAGE_BUDGET", "NATIVE_STAGE_CONTRACT", "NATIVE_FORMAT_REJECTED",
                  "LOCAL_WARMUP_FAILED", "LOCAL_WARMUP_CONTEXT", "NATIVE_OUTPUT_LIMIT"}
         result["failure"] = str(error) if type(error) is ValueError and str(error) in fixed else iterative.fixed_failure(error)
         if isinstance(error, (trial.TrialFailure, boundary.BoundaryFailure)):

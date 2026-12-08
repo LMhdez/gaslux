@@ -8,6 +8,7 @@ on:
     workflows:
       - Gaslux experimental dev contracts
       - Core Gaslux source provenance (offline)
+      - Gaslux candidate media probes (read-only)
       - Windows 10/11 VM recovery evidence tests
       - CachyOS Windows recovery evidence (read-only contract)
       - Multidistro legacy backend contract tests
@@ -583,6 +584,9 @@ jobs:
             sudo apt-get update -qq
             sudo apt-get install -y --no-install-recommends bubblewrap ripgrep
           fi
+          python3 -m venv "$RUNNER_TEMP/gaslux-dev-tools"
+          "$RUNNER_TEMP/gaslux-dev-tools/bin/python" -m pip install ruff==0.17.6
+          echo "$RUNNER_TEMP/gaslux-dev-tools/bin" >> "$GITHUB_PATH"
           python3 -B -c 'from pathlib import Path; import sys; from gaslux_opencode_trial import install_binary; install_binary(Path(sys.argv[1]))' "$RUNNER_TEMP/gaslux-dev-opencode"
       - name: Generate and verify with eligible cloud models in Bubblewrap and Landlock
         id: cloud

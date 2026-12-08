@@ -184,6 +184,21 @@ class DevAutonomyTests(unittest.TestCase):
             self.assertEqual(autonomy.ci_state(self.pr), "waiting")
         self.assertEqual(api.call_count, 1)
 
+    def test_generated_q4os_waits_for_read_only_ci(self):
+        self.pr["head"]["ref"] = f"{autonomy.GEN_PREFIX}q4os-calamares-integration-ruff-{self.base}"
+        workflow = "gaslux-lab-media-probe.yml"
+        run = self.run_record(workflow, conclusion="failure")
+        with (
+            patch.object(autonomy, "WORKFLOWS", {}),
+            patch.object(autonomy, "api", side_effect=[
+                {"workflow_runs": []},
+                {"workflow_runs": [run]},
+            ]) as api,
+        ):
+            self.assertEqual(autonomy.ci_state(self.pr), "waiting")
+            self.assertEqual(autonomy.ci_state(self.pr), "failed")
+        self.assertIn(f"/actions/workflows/{workflow}/runs?", api.call_args.args[1])
+
     def test_check_conclusion_cannot_be_substituted_by_skipped_job(self):
         workflow, names = next(iter(autonomy.WORKFLOWS.items()))
         run = self.run_record(workflow)
