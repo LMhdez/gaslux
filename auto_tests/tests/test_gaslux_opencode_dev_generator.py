@@ -269,13 +269,18 @@ class NativeWorkspace(unittest.TestCase):
             destination.write_text("x = 1\n")
             self.assertFalse(gate.review(raw, stderr))
             destination.write_text("def root_uuid(partitions):\n    return None\n")
-            # Different stream length triggers another observation; the fixed
-            # contract still decides whether this deliberately wrong code passes.
-            raw += b"\n"
-            self.assertFalse(gate.review(raw[:-2], stderr))
+            # A second write is a distinct event and result. The first was
+            # reviewed and did not authorize termination.
+            raw += (json.dumps(write) + "\n").encode()
+            self.assertFalse(gate.review(raw[:-1], stderr))
+            messages = json.loads(body)["messages"]
+            messages.extend([
+                {"role": "assistant", "tool_calls": [{"id": "w2", "function": {"name": "write"}}]},
+                {"role": "tool", "tool_call_id": "w2"}])
+            next_body = json.dumps({"messages": messages}).encode()
             result = []
             worker = threading.Thread(target=lambda: result.append(
-                gate.before_forward(body, native.time.monotonic() + 5)))
+                gate.before_forward(next_body, native.time.monotonic() + 5)))
             worker.start()
             self.assertTrue(gate.review(raw, stderr))
             worker.join(6)

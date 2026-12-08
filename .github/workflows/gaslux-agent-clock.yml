@@ -452,14 +452,15 @@ jobs:
           python3 -I auto_tests/tools/gaslux_agent_reconcile.py --reconcile-dev-history
 
   dev_generator:
-    needs: [dev_lifecycle, dev_integrator]
+    needs: [publisher_contracts, dev_lifecycle, dev_integrator]
     if: >-
       always() && !cancelled() && github.repository == 'LMhdez/gaslux' &&
       ((github.ref == 'refs/heads/main' && needs.dev_integrator.result == 'success' &&
         needs.dev_lifecycle.outputs.general_gap == 'true' &&
         (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')) ||
        (github.event_name == 'workflow_dispatch' && inputs.role == 'opencode-probe') ||
-       (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == 'LMhdez/gaslux' &&
+       (github.event_name == 'pull_request' && needs.publisher_contracts.result == 'success' &&
+        github.event.pull_request.head.repo.full_name == 'LMhdez/gaslux' &&
         github.head_ref == 'feat/gaslux-opencode-multimodel'))
     continue-on-error: ${{ inputs.role != 'opencode-probe' && github.event_name != 'pull_request' }}
     runs-on: ubuntu-26.04
