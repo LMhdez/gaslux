@@ -24,6 +24,7 @@ def probe_q4os(
     secure_boot_enabled: bool,
     bootloader: str,
     source_kind: str,
+    calamares_partitions=None,
 ) -> dict:
     """Inspect native candidate media with Q4OS-specific extra marker checks.
 
@@ -63,6 +64,9 @@ def probe_q4os(
     result["q4osVersionEvidence"] = q4os_version
     result["calamaresPayloadVerified"] = False
     result["q4osIdentityBoundToIso"] = False
+    if calamares_partitions is not None:
+        from gaslux_q4os_calamares_adapter import root_uuid
+        result["calamaresRootUuid"] = root_uuid(calamares_partitions)
     return result
 
 
