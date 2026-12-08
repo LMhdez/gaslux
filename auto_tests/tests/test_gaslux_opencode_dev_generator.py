@@ -183,6 +183,9 @@ class NativeWorkspace(unittest.TestCase):
         task = self.task()
         with tempfile.TemporaryDirectory() as temp:
             config = native.native_config(Path(temp), task)
+            self.assertEqual(config["$schema"], "https://opencode.ai/config.json")
+            self.assertEqual((Path(temp) / ".opencode" / ".gitignore").read_text(),
+                             "node_modules\npackage.json\npackage-lock.json\nbun.lock\n.gitignore")
         self.assertEqual(config["mcp"], {})
         self.assertEqual(config["permission"]["*"], "deny")
         self.assertEqual(config["permission"]["external_directory"], "deny")
@@ -190,6 +193,23 @@ class NativeWorkspace(unittest.TestCase):
                          else config["permission"]["edit"]["*"], "deny")
         self.assertEqual(config["permission"]["edit"]["scratch/project/assets/live/gaslux_demo.py"], "allow")
         self.assertEqual(config["permission"]["bash"], {"*": "deny", native.test_command(task): "allow"})
+
+    def test_native_boundary_diagnostics_are_fixed_and_fail_closed(self):
+        flags = {"namespace_launcher_admitted": False, "native_skill_preflight": False,
+                 "native_landlock_admitted": False}
+        samples = [(b"bwrap: Operation not permitted: secret-path", "BWRAP_NAMESPACE_DENIED"),
+                   (b"RuntimeError: SKILL_PREFLIGHT_PROCESS_FAILED", "SKILL_PREFLIGHT_PROCESS_FAILED"),
+                   (b"RuntimeError: HOST_PATH_VISIBLE", "HOST_PATH_VISIBLE"),
+                   (b"arbitrary untrusted content", "NATIVE_PREFLIGHT_UNKNOWN")]
+        for stderr, expected in samples:
+            self.assertEqual(native.native_boundary_diagnostic(stderr, flags), expected)
+        flags["native_skill_preflight"] = True
+        self.assertEqual(native.native_boundary_diagnostic(b"unknown", flags), "NATIVE_BRIDGE_START_FAILED")
+        flags["namespace_launcher_admitted"] = True
+        self.assertEqual(native.native_boundary_diagnostic(b"NATIVE_TCP_EXPOSED", flags), "NATIVE_TCP_EXPOSED")
+        self.assertEqual(native.native_boundary_diagnostic(b"secret", flags), "NATIVE_LANDLOCK_ADMISSION_FAILED")
+        flags["native_landlock_admitted"] = True
+        self.assertEqual(native.native_boundary_diagnostic(b"secret", flags), "NATIVE_CLI_OR_PROXY_FAILED")
 
     def test_native_diff_rejects_outside_changes_deletion_and_links(self):
         task = self.task()

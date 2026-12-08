@@ -68,6 +68,11 @@ def native_config(scratch, task):
         "edit": edit, "bash": {"*": "deny", test_command(task): "allow"},
         "external_directory": "deny", "skill": {"*": "deny", trial.SKILL: "allow"},
     }
+    # OpenCode 1.19.6 auto-initializes these files during config discovery.
+    # Prepare them before the read-only mounts; do not make policy writable.
+    config["$schema"] = "https://opencode.ai/config.json"
+    (scratch / ".opencode" / ".gitignore").write_text(
+        "node_modules\npackage.json\npackage-lock.json\nbun.lock\n.gitignore", encoding="utf-8")
     config["permission"] = permissions
     config["mcp"] = {}
     config["snapshot"] = False
@@ -248,6 +253,26 @@ def prompt_for(task, upstream):
     )
 
 
+def native_boundary_diagnostic(stderr, witnesses):
+    """Publish only fixed diagnostic codes, never raw subprocess stderr."""
+    if not witnesses["namespace_launcher_admitted"]:
+        category = boundary.classify_failure(stderr)
+        if category != "PARENT_CLIENT_FAILED":
+            return category
+        for marker in (b"NAMESPACE_NOT_ISOLATED", b"HOST_PATH_VISIBLE", b"HOST_OLLAMA_VISIBLE"):
+            if marker in stderr:
+                return marker.decode("ascii")
+        return ("NATIVE_BRIDGE_START_FAILED" if witnesses["native_skill_preflight"]
+                else "NATIVE_PREFLIGHT_UNKNOWN")
+    if not witnesses["native_landlock_admitted"]:
+        for marker in (b"NATIVE_LANDLOCK_UNAVAILABLE", b"NATIVE_CONFIG_WRITABLE",
+                       b"NATIVE_TCP_EXPOSED", b"NATIVE_WORKSPACE_UNAVAILABLE"):
+            if marker in stderr:
+                return marker.decode("ascii")
+        return "NATIVE_LANDLOCK_ADMISSION_FAILED"
+    return "NATIVE_CLI_OR_PROXY_FAILED"
+
+
 def run_native(binary, ripgrep, route, task_bundle, source, root, report, timeout):
     if route.provider != "ollama" or type(timeout) is not int or not 1 <= timeout <= runtime.LOCAL_DEVELOPMENT_TIMEOUT:
         raise ValueError("NATIVE_ROUTE_SCOPE")
@@ -336,6 +361,7 @@ def run_native(binary, ripgrep, route, task_bundle, source, root, report, timeou
     for key, marker in witnesses.items():
         report[key] = marker in stderr.splitlines(keepends=True)
     if code or not all(report[key] for key in witnesses) or not runtime.proxy_complete(report["proxy"]):
+        report["boundary_diagnostic"] = native_boundary_diagnostic(stderr, report)
         raise ValueError("NATIVE_BOUNDARY_REJECTED")
     events, skills, errors = native_events(raw, task)
     report.update(native_operations=events, native_skills=skills, native_tool_errors=errors)
