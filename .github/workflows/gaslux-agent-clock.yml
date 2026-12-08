@@ -463,7 +463,9 @@ jobs:
         github.head_ref == 'feat/gaslux-opencode-multimodel'))
     continue-on-error: ${{ inputs.role != 'opencode-probe' && github.event_name != 'pull_request' }}
     runs-on: ubuntu-26.04
-    timeout-minutes: 47
+    # Bounded setup (7m install + 12m pull), optional cloud (500s),
+    # local exact-dev generation (2460s) and artifact/cleanup margin.
+    timeout-minutes: 80
     environment:
       name: ${{ (github.event_name == 'pull_request' || (inputs.role == 'opencode-probe' && inputs.probe_provider == 'local') || vars.GASLUX_CLOUD_INFERENCE_ENABLED != 'true') && 'gaslux-dev-local-probe' || 'gaslux-dev-inference' }}
     permissions:

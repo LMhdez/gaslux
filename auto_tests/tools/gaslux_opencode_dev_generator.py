@@ -25,8 +25,10 @@ MAX_TEST_SECONDS = 30
 MAX_CLOUD_SECONDS = 500
 MAX_CLOUD_ATTEMPTS = 3
 MAX_CLOUD_SESSION = 190
-MAX_LOCAL_SECONDS = 1260
-MAX_LOCAL_SESSION = 1200
+# Three generated edits plus discovery and a bounded repair need more CPU
+# time than the historical single-function trial. Preserve the call/edit caps.
+MAX_LOCAL_SECONDS = 2460
+MAX_LOCAL_SESSION = runtime.LOCAL_DEVELOPMENT_TIMEOUT
 PROMPT = (
     "Load gaslux-history-reuse with the skill tool, then inspect the real exact-dev task. "
     "Use the complete editable preimages and SHA values returned by inspect_task; do not reread them. "
@@ -44,6 +46,7 @@ PROMPT = (
 LOCAL_PROMPT = (
     "Load gaslux-history-reuse. Call inspect_task once for numbered files, versions, source and baseline. "
     "Use stage_file for one small edit at a time, following the pending order. "
+    "Call the next tool directly; do not generate a plan, explanation or duplicate source text. "
     "Each edit needs only file number, current version, unique before text and replacement. "
     "For a new file before is empty. Do not copy entire existing files. "
     "Implement the adapter, wire its actual consumer, then add concise unittest behavior checks. "

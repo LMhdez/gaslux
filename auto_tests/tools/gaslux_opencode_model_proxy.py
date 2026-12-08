@@ -282,6 +282,7 @@ class ModelServer(socketserver.UnixStreamServer):
         self.tools = tools
         self.max_output = max_output
         self.retry_after = 0
+        self.local_timeout = False
         self.denial_categories = {}
         self.inference_seconds = []
         self.request_bytes = []
@@ -373,6 +374,12 @@ class Handler(BaseHTTPRequestHandler):
         if self.server.retry_after:
             self.deny(422, "UPSTREAM_COOLDOWN")
             return
+        if self.server.local_timeout:
+            # The independent completion gate already rejects any denied call.
+            # Do not burn the remainder of an invalid local session retrying
+            # the same expensive inference; the next scheduled cycle can retry.
+            self.deny(422, "LOCAL_SESSION_TIMEOUT")
+            return
         # Fixed destination, fixed path, no incoming headers/URLs/credentials.
         route = self.server.route
         timeout = min(route.timeout if route else TIMEOUT, max(1, self.server.deadline - time.monotonic()))
@@ -432,6 +439,8 @@ class Handler(BaseHTTPRequestHandler):
                     if time.monotonic() >= deadline:
                         raise TimeoutError("RESPONSE_DEADLINE")
                     data = response.read1(min(65536, MAX_RESPONSE + 1 - len(payload)))
+                    if time.monotonic() >= deadline:
+                        raise TimeoutError("RESPONSE_DEADLINE")
                     if not data:
                         break
                     payload.extend(data)
@@ -456,6 +465,8 @@ class Handler(BaseHTTPRequestHandler):
         except (OSError, ValueError, UnicodeError, RecursionError, http.client.HTTPException) as error:
             category = (stage + "_TIMEOUT" if isinstance(error, TimeoutError)
                         else fixed_category(error, RESPONSE_FAILURES, stage))
+            if local and route is not None and isinstance(error, TimeoutError):
+                self.server.local_timeout = True
             if not started:
                 self.deny(422 if route else 502, category)
             else:

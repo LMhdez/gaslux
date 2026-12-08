@@ -23,13 +23,14 @@ MODEL_SOCKET = "/ipc/model.sock"
 MODEL_PORT = 11435
 MAX_RELAY = 8 * 1024 * 1024
 TIMEOUT = 1200
-# Model responses are buffered until complete protocol validation. Allow the
-# slow local CPU route to finish before its relay disconnects.
-MODEL_RELAY_TIMEOUT = 480
-# OpenCode 1.19.6 defaults headerTimeout and chunkTimeout to 300000 ms.
-# The proxy validates the full response before sending headers. The client
-# must outlive the 420-second local request bound, not abort and retry at 300.
-MODEL_CLIENT_TIMEOUT_MS = 460000
+# Preserve the legacy lifecycle session limit. Only exact-dev local generation
+# may request the longer CPU budget.
+LOCAL_DEVELOPMENT_TIMEOUT = 2400
+# Responses are buffered until complete protocol validation. The measured
+# 919-token reply took 347s; the old 420s request deadline rejected another
+# response. Keep each transport layer above the admitted 650s upstream limit.
+MODEL_RELAY_TIMEOUT = 730
+MODEL_CLIENT_TIMEOUT_MS = 700000
 # One short staged edit must fit the CPU model's per-call budget. The
 # unrestricted cloud profile and historical trials retain their old limits.
 LOCAL_STAGE_OUTPUT = 1024
@@ -80,7 +81,7 @@ def relay(source, sink, peer, *, timeout=TIMEOUT, socket_timeout=300):
 def mcp_relay():
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as peer:
         peer.connect(BROKER_SOCKET)
-        relay(0, 1, peer)
+        relay(0, 1, peer, timeout=LOCAL_DEVELOPMENT_TIMEOUT + 30)
 
 
 class ModelBridge(socketserver.BaseRequestHandler):
@@ -256,6 +257,28 @@ def isolated_config(work, context, *, required=None, client_model=None, max_outp
     return config
 
 
+def journal_progress(state, allowed, broker):
+    """Report only bounded operation names, never model arguments or file data."""
+    paths = sorted(state.glob("event-*.json"))
+    if len(paths) > broker.MAX_CALLS + 3:
+        return []
+    events = []
+    for index, path in enumerate(paths):
+        if path.name != f"event-{index:02}.json":
+            return []
+        try:
+            row = json.loads(broker.read_bounded(path, 2048))
+        except (OSError, ValueError, UnicodeError):
+            return []
+        if type(row) is not dict:
+            return []
+        name = row.get("event")
+        if type(name) is not str or name not in allowed:
+            return []
+        events.append(name)
+    return events
+
+
 def proxy_complete(stats):
     return (type(stats) is dict and
             all(type(stats.get(k)) is int for k in ("calls", "forwarded", "completed", "denied"))
@@ -270,7 +293,10 @@ def run(binary, root, role, context, prompt, report, *, product=None, timeout=TI
     import gaslux_opencode_trial as trial
     import gaslux_opencode_workspace as broker
 
-    if type(timeout) is not int or not 1 <= timeout <= TIMEOUT:
+    ceiling = (LOCAL_DEVELOPMENT_TIMEOUT
+               if development is not None and route is not None and route.provider == "ollama"
+               else TIMEOUT)
+    if type(timeout) is not int or not 1 <= timeout <= ceiling:
         raise ValueError("BOUNDARY_TIMEOUT_SCOPE")
     if os.geteuid() == 0:
         raise ValueError("UNPRIVILEGED_RUNNER_REQUIRED")
@@ -416,11 +442,14 @@ def run(binary, root, role, context, prompt, report, *, product=None, timeout=TI
                                                "response_bytes": list(model.response_bytes),
                                                "output_limits": list(model.output_limits),
                                                "token_usage": list(model.token_usage),
-                                               "profile": ("compact-staged-test-v5" if development is not None
+                                               "profile": ("compact-staged-test-v6" if development is not None
                                                            and development["task"].get("compact_cycle") is True
                                                            else "compact-sequential-tools-v2")}
                 report["broker_exit_clean"] = outcome == [True]
                 report["broker_journal_files"] = min(len(list(state.glob("event-*.json"))), broker.MAX_CALLS + 3)
+                if development is not None and not threads[0].is_alive():
+                    allowed = {"sandbox", *(name.removeprefix(iterative.PREFIX) for name in required)}
+                    report["broker_progress"] = journal_progress(state, allowed, broker)
                 if any(thread.is_alive() for thread in threads):
                     raise ValueError("BOUNDARY_CLEANUP_FAILED")
             code, raw, stderr = result

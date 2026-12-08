@@ -14,7 +14,7 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 CLIENT_MODEL = "gaslux-coder"
 LOCAL_MODEL = "qwen3.5:9b"
 CONTEXT = 16384
-LOCAL_CALL_TIMEOUT = 420
+LOCAL_CALL_TIMEOUT = 650
 USER_AGENT = "gaslux-opencode/1.0"
 MAX_CATALOG = 4 * 1024 * 1024
 ZEN_CATALOG = "https://opencode.ai/zen/v1/models"

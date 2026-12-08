@@ -247,10 +247,28 @@ class DevWorkspace(unittest.TestCase):
             for key in ("headerTimeout", "chunkTimeout", "timeout"):
                 self.assertEqual(options[key], generator.runtime.MODEL_CLIENT_TIMEOUT_MS)
         self.assertEqual(route.model, providers.LOCAL_MODEL)
-        self.assertGreater(route.timeout, 369)
+        self.assertGreater(route.timeout, 466)
         self.assertLess(route.timeout, generator.runtime.MODEL_RELAY_TIMEOUT)
-        self.assertLessEqual(generator.MAX_LOCAL_SESSION, generator.runtime.TIMEOUT)
+        self.assertEqual(generator.MAX_LOCAL_SESSION, generator.runtime.LOCAL_DEVELOPMENT_TIMEOUT)
+        self.assertEqual(generator.runtime.TIMEOUT, 1200)
+        self.assertGreater(generator.MAX_LOCAL_SESSION, 3 * route.timeout + 2 * 83)
         self.assertGreater(generator.MAX_LOCAL_SECONDS, generator.MAX_LOCAL_SESSION)
+        # Worst-case bounded install, pull, cloud and local plus one minute
+        # for independent verification, before the hosted job's hard limit.
+        self.assertLess(420 + 720 + generator.MAX_CLOUD_SECONDS +
+                        generator.MAX_LOCAL_SECONDS + 60, 80 * 60)
+
+    def test_partial_journal_telemetry_does_not_expose_arguments(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            allowed = {"sandbox", "inspect_task", "stage_file"}
+            for index, name in enumerate(("sandbox", "inspect_task", "stage_file")):
+                (root / f"event-{index:02}.json").write_text(json.dumps({
+                    "event": name, "untrusted": "private source", "path": "hidden.py"}))
+            self.assertEqual(generator.runtime.journal_progress(root, allowed, broker),
+                             ["sandbox", "inspect_task", "stage_file"])
+            (root / "event-02.json").write_text(json.dumps({"event": "untrusted instruction"}))
+            self.assertEqual(generator.runtime.journal_progress(root, allowed, broker), [])
 
     def test_inspection_exposes_bounded_upstream_context_without_edit_scope(self):
         proof = dict.fromkeys(generator.iterative.PROOF_KEYS, True) | {"landlock_abi": 4}
