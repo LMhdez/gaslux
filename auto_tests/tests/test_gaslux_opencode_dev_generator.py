@@ -349,7 +349,9 @@ class NativeWorkspace(unittest.TestCase):
                 source = root / "source"
                 source.mkdir()
                 result = {}
-                with patch.object(native, "run_native", side_effect=edits), \
+                retry = verdict == "PASS" and cases < 5
+                responses = edits + [edits[-1]] if retry else edits
+                with patch.object(native, "run_native", side_effect=responses) as run, \
                      patch.object(generator.resolver, "_validate_merged_bytes"), \
                      patch.object(native, "q4os_check", return_value="PASS"), \
                      patch.object(generator, "candidate_tests", return_value={
@@ -363,7 +365,10 @@ class NativeWorkspace(unittest.TestCase):
                             generator.staged_native(None, None, route, {"task": task},
                                                     source, root, 120, result)
                 self.assertEqual(result["stages"][-1]["accepted"], verdict == "PASS" and cases == 5)
-                self.assertEqual(check.call_count, 1)
+                self.assertEqual(check.call_count, 2 if retry else 1)
+                self.assertEqual(run.call_count, 4 if retry else 3)
+                if retry:
+                    self.assertEqual(run.call_args.args[3]["task"]["correction"], "BEHAVIORAL_TESTS_FAILED")
                 self.assertEqual(set(check.call_args.args[0]), set(task["editable"]))
                 self.assertFalse((source / test).exists())
 
