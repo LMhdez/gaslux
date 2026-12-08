@@ -292,6 +292,55 @@ def verify_journal(state, events, controller, references):
     return {path: source.encode("utf-8") for path, source in updates.items()}, cases
 
 
+def native_attempt(binary, ripgrep, route, task, source, root, timeout, result, started):
+    import gaslux_opencode_native_dev as native
+
+    candidate = None
+    try:
+        if task["task"]["id"] == native.Q4OS_TASK:
+            result["independent_baseline"] = native.q4os_check(source, root)
+            if result["independent_baseline"] != "MISSING_CONTRACT":
+                raise ValueError("NATIVE_BASELINE_SCOPE")
+        updates = native.run_native(binary, ripgrep, route, task, source, root, result, timeout)
+        result["failure_stage"] = "independent_tests"
+        check = candidate_tests(updates, task["task"], source, root)
+        result["independent_tests"] = {key: check[key] for key in ("status", "diagnosis", "cases")}
+        if check["status"] != "PASS":
+            raise ValueError("NATIVE_TEST_REJECTED")
+        if task["task"]["id"] == native.Q4OS_TASK:
+            # Fresh trusted copy of exact dev plus only the extracted bytes.
+            # No test code or files from the agent's mutable scratch are reused.
+            with tempfile.TemporaryDirectory(prefix="native-verify-", dir=root) as temp:
+                product = Path(temp) / "product"
+                shutil.copytree(source, product, copy_function=shutil.copyfile)
+                for path, text in updates.items():
+                    destination = product / path
+                    destination.parent.mkdir(parents=True, exist_ok=True)
+                    destination.write_text(text, encoding="utf-8")
+                result["independent_contract"] = native.q4os_check(product, root)
+            if result["independent_contract"] != "PASS":
+                raise ValueError("NATIVE_CONTRACT_REJECTED")
+        snapshot = trial.model_snapshot()
+        result["ollama_loaded_model"] = snapshot
+        if not snapshot or snapshot.get("context_length", 0) < providers.CONTEXT:
+            raise ValueError("MODEL_CONTEXT_NOT_APPLIED")
+        result.update(accepted=True, cases=check["cases"], tested_sha256=workspace.revision(updates),
+                      profile="native-workspace-v1", failure_stage=None)
+        candidate = {path: text.encode("utf-8") for path, text in updates.items()}
+    except (ValueError, KeyError, TypeError, OSError, RuntimeError) as error:
+        fixed = {"NATIVE_TREE_SCOPE", "NATIVE_TREE_SPECIAL", "NATIVE_TREE_LIMIT", "NATIVE_DELETION",
+                 "NATIVE_DIFF_SCOPE", "NATIVE_MODE_SCOPE", "NATIVE_DIFF_BYTES", "NATIVE_TOOL_SCOPE",
+                 "NATIVE_COMMAND_SCOPE", "NATIVE_EVENT_SCOPE", "NATIVE_SKILL_WITNESS",
+                 "NATIVE_OPERATION_WITNESS", "NATIVE_ROUTE_SCOPE", "NATIVE_PROXY_CLEANUP",
+                 "NATIVE_BOUNDARY_REJECTED", "NATIVE_BASELINE_SCOPE", "NATIVE_TEST_REJECTED",
+                 "NATIVE_CONTRACT_REJECTED", "NATIVE_CLI_ERROR", "NATIVE_TEST_SCOPE"}
+        result["failure"] = str(error) if type(error) is ValueError and str(error) in fixed else iterative.fixed_failure(error)
+        if isinstance(error, (trial.TrialFailure, boundary.BoundaryFailure)):
+            result["failure_detail"] = getattr(error, "detail", None) or str(error)
+    result["elapsed_seconds"] = round(time.monotonic() - started, 2)
+    return candidate, result
+
+
 def attempt(binary, ripgrep, route, task, source, root, timeout):
     started = time.monotonic()
     result = {
@@ -304,7 +353,7 @@ def attempt(binary, ripgrep, route, task, source, root, timeout):
     }
     local = route.provider == "ollama"
     if local:
-        task = {**task, "task": {**task["task"], "compact_cycle": True}}
+        return native_attempt(binary, ripgrep, route, task, source, root, timeout, result, started)
     controller = TestController(task["task"], source, root)
     try:
         state, events, skills = runtime.run(

@@ -155,6 +155,101 @@ def skill_preflight(ripgrep="/usr/bin/rg"):
     return True
 
 
+def native_landlock():
+    """Restrict the native child inside Bubblewrap, never the trusted relay.
+
+    All visible system paths are already read-only namespace mounts. Permit
+    writes only to disposable project, agent home and temporary files.
+    The sole TCP capability is the model bridge in this network namespace.
+    """
+    import ctypes
+    import errno
+    import platform
+    import resource
+
+    if sys.platform != "linux" or platform.machine() not in ("x86_64", "AMD64"):
+        raise RuntimeError("NATIVE_LANDLOCK_UNAVAILABLE")
+    libc = ctypes.CDLL(None, use_errno=True)
+    libc.syscall.restype = ctypes.c_long
+
+    def call(number, *args):
+        result = libc.syscall(ctypes.c_long(number), *args)
+        if result < 0:
+            raise OSError(ctypes.get_errno(), "native Landlock")
+        return result
+
+    class Ruleset(ctypes.Structure):
+        _fields_ = [("fs", ctypes.c_uint64), ("net", ctypes.c_uint64)]
+
+    class PathRule(ctypes.Structure):
+        _pack_ = 1
+        _fields_ = [("access", ctypes.c_uint64), ("fd", ctypes.c_int32)]
+
+    class PortRule(ctypes.Structure):
+        _fields_ = [("access", ctypes.c_uint64), ("port", ctypes.c_uint64)]
+
+    abi = call(444, ctypes.c_void_p(), ctypes.c_size_t(0), ctypes.c_uint(1))
+    if abi < 4:
+        raise RuntimeError("NATIVE_LANDLOCK_UNAVAILABLE")
+    rules = Ruleset((1 << 15) - 1, 3)
+    fd = call(444, ctypes.byref(rules), ctypes.c_size_t(ctypes.sizeof(rules)), ctypes.c_uint(0))
+    read = (1 << 0) | (1 << 2) | (1 << 3)
+    write = sum(1 << bit for bit in (1, 4, 5, 7, 8, 9, 10, 12, 13, 14))
+    try:
+        for location, rights in (("/", read), ("/scratch/project", read | write),
+                                 ("/scratch/home", read | write), ("/tmp", read | write),
+                                 ("/dev/null", (1 << 1) | (1 << 2))):
+            pathfd = os.open(location, os.O_PATH | os.O_NOFOLLOW)
+            try:
+                rule = PathRule(rights, pathfd)
+                call(445, ctypes.c_int(fd), ctypes.c_int(1), ctypes.byref(rule), ctypes.c_uint(0))
+            finally:
+                os.close(pathfd)
+        port = PortRule(2, MODEL_PORT)
+        call(445, ctypes.c_int(fd), ctypes.c_int(2), ctypes.byref(port), ctypes.c_uint(0))
+        if libc.prctl(38, 1, 0, 0, 0):
+            raise OSError(ctypes.get_errno(), "native no_new_privs")
+        call(446, ctypes.c_int(fd), ctypes.c_uint(0))
+    finally:
+        os.close(fd)
+
+    # Real negative and positive checks from the restricted process.
+    try:
+        probe = os.open("/scratch/opencode.json", os.O_WRONLY)
+    except OSError as error:
+        if error.errno not in (errno.EACCES, errno.EPERM, errno.EROFS):
+            raise
+    else:
+        os.close(probe)
+        raise RuntimeError("NATIVE_CONFIG_WRITABLE")
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as conn:
+        conn.settimeout(1)
+        try:
+            conn.connect(("127.0.0.1", 11434))
+        except OSError as error:
+            if error.errno not in (errno.EACCES, errno.EPERM):
+                raise
+        else:
+            raise RuntimeError("NATIVE_TCP_EXPOSED")
+    marker = Path("/scratch/project/.native-landlock-check")
+    with marker.open("xb") as out:
+        out.write(b"ok")
+    if marker.read_bytes() != b"ok":
+        raise RuntimeError("NATIVE_WORKSPACE_UNAVAILABLE")
+    marker.unlink()
+    _, hard = resource.getrlimit(resource.RLIMIT_NPROC)
+    cap = min(256, hard) if hard != resource.RLIM_INFINITY else 256
+    resource.setrlimit(resource.RLIMIT_NPROC, (cap, cap))
+    print("GASLUX_NATIVE_LANDLOCK_ADMITTED", file=sys.stderr, flush=True)
+
+
+def native_exec(model, prompt):
+    native_landlock()
+    os.chdir("/scratch/project")
+    os.execv("/opt/opencode", ["/opt/opencode", "run", "--format", "json",
+                              "--agent", "gaslux-lab", "--model", model, prompt])
+
+
 def namespace_launch(data, prompt):
     # Trusted read-only launcher runs in precisely the namespace used by OpenCode.
     for name, host in data["namespaces"].items():
@@ -179,10 +274,12 @@ def namespace_launch(data, prompt):
         thread.start()
         print("GASLUX_REAL_NAMESPACE_ADMITTED", file=sys.stderr, flush=True)
         try:
-            result = subprocess.run(
-                ["/opt/opencode", "run", "--format", "json", "--agent", "gaslux-lab",
-                 "--model", data.get("model", "ollama/qwen3.5:9b"), prompt],
-                stdin=subprocess.DEVNULL, check=False)
+            model = data.get("model", "ollama/qwen3.5:9b")
+            argv = (["/usr/bin/python3", "-I", "-B", "/opt/relay.py", "native-exec", model, prompt]
+                    if data.get("native") is True else
+                    ["/opt/opencode", "run", "--format", "json", "--agent", "gaslux-lab",
+                     "--model", model, prompt])
+            result = subprocess.run(argv, stdin=subprocess.DEVNULL, check=False)
         finally:
             server.shutdown()
             thread.join(5)
@@ -485,5 +582,7 @@ if __name__ == "__main__":
         mcp_relay()
     elif len(sys.argv) == 4 and sys.argv[1] == "launch":
         raise SystemExit(namespace_launch(json.loads(sys.argv[2]), sys.argv[3]))
+    elif len(sys.argv) == 4 and sys.argv[1] == "native-exec":
+        native_exec(sys.argv[2], sys.argv[3])
     else:
         raise SystemExit(2)

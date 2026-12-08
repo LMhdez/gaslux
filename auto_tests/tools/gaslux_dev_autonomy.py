@@ -1170,7 +1170,7 @@ def build_generated_plan(gap, base, upstream, updates, live, *, fetch_live_bytes
         "prefix": GEN_PREFIX, "commit_msg": f"{commit_type}(autonomy): {gap['id']} via OpenCode",
         "title": f"dev: {gap['id']} via OpenCode",
         "body": (f"OpenCode {witness['opencode_version']} used `{witness['provider']}/{witness['model']}` "
-                 f"on `dev@{base}`. The isolated broker and independent rerun passed "
+                 f"on `dev@{base}`. Isolated development and independent validation passed "
                  f"{witness['cases']} behavioral tests on revision `{witness['tested_sha256']}`."
                  + (f"\n\nUpstream `{upstream['repository']}@{upstream['commit']}` ({upstream['license']['spdx']})."
                     if upstream else "")),

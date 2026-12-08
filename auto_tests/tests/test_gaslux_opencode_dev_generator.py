@@ -14,6 +14,7 @@ import gaslux_opencode_dev_workspace as workspace
 import gaslux_opencode_model_proxy as proxy
 import gaslux_opencode_providers as providers
 import gaslux_opencode_workspace as broker
+import gaslux_opencode_native_dev as native
 
 
 class FreeRoutes(unittest.TestCase):
@@ -163,6 +164,76 @@ class FreeRoutes(unittest.TestCase):
             proxy.validate_request(
                 json.dumps(raw).encode(), model=providers.CLIENT_MODEL, tools=names
             )
+
+
+class NativeWorkspace(unittest.TestCase):
+    def task(self):
+        return {"id": "test-gap", "editable": ["assets/live/gaslux_demo.py", "auto_tests/tests/test_demo.py"],
+                "target": "assets/live/gaslux_demo.py", "test": "auto_tests/tests/test_demo.py",
+                "instructions": "Add tested read-only behavior."}
+
+    def fixture(self, root):
+        for name in ("assets/live/gaslux_demo.py", "auto_tests/tests/test_demo.py", "untouched.py"):
+            path = root / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("old\n")
+        return native.snapshot(root)
+
+    def test_native_permissions_and_scope(self):
+        task = self.task()
+        with tempfile.TemporaryDirectory() as temp:
+            config = native.native_config(Path(temp), task)
+        self.assertEqual(config["mcp"], {})
+        self.assertEqual(config["permission"]["*"], "deny")
+        self.assertEqual(config["permission"]["external_directory"], "deny")
+        self.assertEqual(config["permission"]["edit"]["untouched.py"] if "untouched.py" in config["permission"]["edit"]
+                         else config["permission"]["edit"]["*"], "deny")
+        self.assertEqual(config["permission"]["edit"]["scratch/project/assets/live/gaslux_demo.py"], "allow")
+        self.assertEqual(config["permission"]["bash"], {"*": "deny", native.test_command(task): "allow"})
+
+    def test_native_diff_rejects_outside_changes_deletion_and_links(self):
+        task = self.task()
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            before = self.fixture(root)
+            for path in task["editable"]:
+                (root / path).write_text("new\n")
+            self.assertEqual(native.collect_updates(root, before, task),
+                             {path: "new\n" for path in task["editable"]})
+            (root / "untouched.py").write_text("changed\n")
+            with self.assertRaisesRegex(ValueError, "NATIVE_DIFF_SCOPE"):
+                native.collect_updates(root, before, task)
+            (root / "untouched.py").write_text("old\n")
+            (root / "untouched.py").unlink()
+            with self.assertRaisesRegex(ValueError, "NATIVE_DELETION"):
+                native.collect_updates(root, before, task)
+            (root / "untouched.py").symlink_to(root / task["editable"][0])
+            with self.assertRaisesRegex(ValueError, "NATIVE_TREE_SPECIAL"):
+                native.collect_updates(root, before, task)
+
+    def test_native_events_require_real_edit_and_exact_test_command(self):
+        task = self.task()
+
+        def event(name, inp, output="", status="completed"):
+            return {"type": "tool_use", "part": {"tool": name,
+                    "state": {"status": status, "input": inp, "output": output}}}
+
+        rows = [event("skill", {"name": generator.trial.SKILL},
+                      '<skill_content name="' + generator.trial.SKILL + '">'),
+                event("read", {}), event("write", {}, status="error"),
+                event("edit", {}), event("bash", {"command": native.test_command(task)})]
+
+        def stream(items):
+            return "\n".join(json.dumps(row) for row in items).encode()
+
+        self.assertEqual(native.native_events(stream(rows), task),
+                         (["read", "edit", "bash"], [generator.trial.SKILL], 1))
+        with self.assertRaisesRegex(ValueError, "NATIVE_OPERATION_WITNESS"):
+            native.native_events(stream(rows[:2] + rows[-1:]), task)
+        with self.assertRaisesRegex(ValueError, "NATIVE_COMMAND_SCOPE"):
+            native.native_events(stream(rows[:-1] + [event("bash", {"command": "ls"})]), task)
+        with self.assertRaisesRegex(ValueError, "NATIVE_TOOL_SCOPE"):
+            native.native_events(stream(rows + [event("webfetch", {})]), task)
 
 
 class DevWorkspace(unittest.TestCase):
