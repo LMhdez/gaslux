@@ -101,3 +101,38 @@ class BootstrapTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 C.execute(self.record,Path(raw),{**self.env,"GASLUX_PRIVATE_CONTRACT_READ_TOKEN":"forbidden"})
             run.assert_not_called()
+
+class AutonomyBootstrapTests(unittest.TestCase):
+    def setUp(self):
+        self.record={"schema":"gaslux-public-autonomy-release-v1","public_sha":"a"*40,
+                     "private_sha":"b"*40,"private_tree":"c"*40,"public_rule":29999999,
+                     "public_rule_sha256":"d"*64,"policy_sha256":"e"*64,
+                     "review_url":"https://github.com/LMhdez/gaslux-safety-control/pull/26#issuecomment-7519240097"}
+        digest=hashlib.sha256(C.canonical(self.record)).hexdigest()
+        self.env={"GITHUB_ACTIONS":"true","GITHUB_REPOSITORY":C.PUBLIC,"GITHUB_REPOSITORY_ID":C.PUBLIC_ID,
+                  "GITHUB_REF":"refs/heads/"+C.BRANCH,"GITHUB_WORKFLOW_REF":C.WORKFLOW,"GITHUB_JOB":C.JOB,
+                  "GITHUB_EVENT_NAME":"schedule","GITHUB_RUN_ATTEMPT":"1",
+                  "RUNNER_ENVIRONMENT":"github-hosted","RUNNER_OS":"Linux","RUNNER_ARCH":"X64",
+                  "GITHUB_SHA":"a"*40,"GITHUB_WORKFLOW_SHA":"a"*40,
+                  "GASLUX_CONTROL_RELEASE_SHA":"b"*40,"GASLUX_CONTROL_RELEASE_TREE":"c"*40,
+                  "GITHUB_RUN_NUMBER":"500","GITHUB_RUN_ID":"99",
+                  C.AUTONOMY_RECORD_VAR:json.dumps(self.record),C.AUTONOMY_DIGEST_VAR:digest}
+    def test_autonomy_context_supports_schedule_and_dispatch_without_one_shot_run_pin(self):
+        with self.assertRaises(ValueError): C.autonomy_context({**self.env,C.AUTONOMY_DIGEST_VAR:"0"*64})
+        self.assertEqual(C.autonomy_context(self.env),self.record)
+        self.assertEqual(C.autonomy_context({**self.env,"GITHUB_EVENT_NAME":"workflow_dispatch"}),self.record)
+        for k,v in (("GITHUB_EVENT_NAME","pull_request"),("GITHUB_EVENT_NAME","push"),
+                    ("GITHUB_REF","refs/heads/main"),("GASLUX_CONTROL_NATIVE_TOKEN","x")):
+            with self.subTest(k=k,v=v),self.assertRaises(ValueError):
+                C.autonomy_context({**self.env,k:v})
+    def test_execute_autonomy_invokes_main_autonomy_runtime_isolated(self):
+        with tempfile.TemporaryDirectory() as raw:
+            root=Path(raw);source=root/"src";(source/".github/main-bootstrap").mkdir(parents=True)
+            (source/".github/main-bootstrap/main_autonomy_runtime.py").write_bytes(b"# runtime")
+            env={**self.env,**{k:"fixture-"+k for k in C.KEYS},"GASLUX_PUBLIC_RUN_TOKEN":"read","GH_TOKEN":"leak"}
+            with patch.object(C,"verify_source",return_value=source),patch.object(C.subprocess,"run",return_value=Mock(returncode=0)) as run:
+                C.execute_autonomy(self.record,root,env)
+                args,kw=run.call_args
+                self.assertIn("main_autonomy_runtime",args[0][-1])
+                self.assertNotIn("GH_TOKEN",kw["env"])
+                self.assertEqual(kw["stdout"],C.subprocess.DEVNULL)

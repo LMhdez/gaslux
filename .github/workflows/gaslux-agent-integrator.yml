@@ -1,23 +1,33 @@
-# Staged only. No job can run until independent authority review.
+# Frozen public authority lane for MAIN-AUTONOMY-01 (0 EUR, standard runners).
 name: GASLUX-INTEGRATOR - scheduled exact-HEAD dev merge
 run-name: GASLUX-INTEGRATOR/public-authority
 on:
   push:
     branches: [authority/public-controller-v1]
+  schedule:
+    - cron: '14,44 * * * *'
   workflow_dispatch:
     inputs:
+      mode:
+        type: choice
+        options: [autonomy, one-shot]
+        default: autonomy
       expected_public:
         type: string
-        required: true
+        required: false
+        default: ''
       expected_private:
         type: string
-        required: true
+        required: false
+        default: ''
       expected_run:
         type: string
-        required: true
+        required: false
+        default: ''
       expected_review:
         type: string
-        required: true
+        required: false
+        default: ''
 permissions: {}
 concurrency:
   group: gaslux-sole-hosted-authority
@@ -34,12 +44,93 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
-      - name: Public authority bootstrap contracts (no credentials)
-        run: python3 -B -m unittest discover -s auto_tests/tests -p test_gaslux_public_authority.py -v
-  public_hosted_authority:
+      - name: Public authority and role evaluator contracts (no credentials)
+        run: python3 -B -m unittest discover -s auto_tests/tests -p 'test_*.py' -v
+
+  independent_main_safety:
     needs: public_contracts
-    # Intentional source gate; cannot be enabled by any input or secret.
-    if: ${{ false }}
+    if: >-
+      github.repository == 'LMhdez/gaslux' &&
+      github.ref == 'refs/heads/authority/public-controller-v1' &&
+      github.run_attempt == 1 &&
+      (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') &&
+      vars.GASLUX_MAIN_AUTONOMY_ROLES_ENABLED == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    environment: gaslux-independent-safety
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Mint independent Safety App installation token (5936904)
+        id: safety_token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc
+        with:
+          client-id: ${{ vars.GASLUX_SAFETY_APP_CLIENT_ID }}
+          private-key: ${{ secrets.GASLUX_SAFETY_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: gaslux
+          permission-contents: read
+          permission-pull-requests: read
+          permission-actions: read
+          permission-checks: read
+          permission-statuses: write
+      - name: Evaluate main infrastructure candidates (deny-on-unknown)
+        env:
+          GH_TOKEN: ${{ steps.safety_token.outputs.token }}
+        run: python3 -I -B auto_tests/tools/gaslux_main_autonomy_role.py --role safety
+
+  independent_main_owner:
+    needs: public_contracts
+    if: >-
+      github.repository == 'LMhdez/gaslux' &&
+      github.ref == 'refs/heads/authority/public-controller-v1' &&
+      github.run_attempt == 1 &&
+      (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') &&
+      vars.GASLUX_MAIN_AUTONOMY_ROLES_ENABLED == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    environment: gaslux-independent-owner
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Mint independent Owner App installation token (5936940)
+        id: owner_token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc
+        with:
+          client-id: ${{ vars.GASLUX_OWNER_APP_CLIENT_ID }}
+          private-key: ${{ secrets.GASLUX_OWNER_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: gaslux
+          permission-contents: read
+          permission-pull-requests: read
+          permission-actions: read
+          permission-checks: read
+          permission-statuses: write
+      - name: Evaluate main infrastructure owner scope and zero-cost policy
+        env:
+          GH_TOKEN: ${{ steps.owner_token.outputs.token }}
+        run: python3 -I -B auto_tests/tools/gaslux_main_autonomy_role.py --role owner
+
+  public_hosted_authority:
+    needs: [public_contracts, independent_main_safety, independent_main_owner]
+    if: >-
+      always() && !cancelled() &&
+      needs.public_contracts.result == 'success' &&
+      needs.independent_main_safety.result != 'failure' &&
+      needs.independent_main_owner.result != 'failure' &&
+      github.repository == 'LMhdez/gaslux' &&
+      github.ref == 'refs/heads/authority/public-controller-v1' &&
+      github.run_attempt == 1 &&
+      (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') &&
+      vars.GASLUX_MAIN_AUTONOMY_ENABLED == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
@@ -53,6 +144,8 @@ jobs:
       EXPECTED_REVIEW: ${{ inputs.expected_review }}
       GASLUX_PUBLIC_AUTHORITY_RECORD: ${{ vars.GASLUX_PUBLIC_AUTHORITY_RECORD }}
       GASLUX_PUBLIC_AUTHORITY_REVIEW_SHA256: ${{ vars.GASLUX_PUBLIC_AUTHORITY_REVIEW_SHA256 }}
+      GASLUX_MAIN_AUTONOMY_RECORD: ${{ vars.GASLUX_MAIN_AUTONOMY_RECORD }}
+      GASLUX_MAIN_AUTONOMY_REVIEW_SHA256: ${{ vars.GASLUX_MAIN_AUTONOMY_REVIEW_SHA256 }}
       GASLUX_CONTROL_RELEASE_SHA: ${{ vars.GASLUX_CONTROL_RELEASE_SHA }}
       GASLUX_CONTROL_RELEASE_TREE: ${{ vars.GASLUX_CONTROL_RELEASE_TREE }}
     steps:
@@ -61,11 +154,15 @@ jobs:
           ref: ${{ github.sha }}
           persist-credentials: false
       - name: Reviewed public authority context
-        run: python3 -I -B auto_tests/tools/gaslux_public_authority.py preflight
+        run: >-
+          python3 -I -B auto_tests/tools/gaslux_public_authority.py
+          ${{ inputs.mode == 'one-shot' && 'preflight' || 'preflight-autonomy' }}
       - name: Acquire exact reviewed private source
         env:
           GASLUX_PRIVATE_CONTRACT_READ_TOKEN: ${{ secrets.GASLUX_PRIVATE_CONTRACT_READ_TOKEN }}
-        run: python3 -I -B auto_tests/tools/gaslux_public_authority.py fetch
+        run: >-
+          python3 -I -B auto_tests/tools/gaslux_public_authority.py
+          ${{ inputs.mode == 'one-shot' && 'fetch' || 'fetch-autonomy' }}
       - name: Trusted controller only
         env:
           GASLUX_PUBLIC_RUN_TOKEN: ${{ github.token }}
@@ -74,7 +171,9 @@ jobs:
           GASLUX_MAIN_MERGE_APP_KEY: ${{ secrets.GASLUX_MAIN_MERGE_APP_KEY }}
           GASLUX_PUBLISHER_LEDGER_APP_KEY: ${{ secrets.GASLUX_PUBLISHER_LEDGER_APP_KEY }}
           SAFETY_SIGNING_KEY: ${{ secrets.GASLUX_SAFETY_SIGNING_KEY }}
-        run: python3 -I -B auto_tests/tools/gaslux_public_authority.py execute
+        run: >-
+          python3 -I -B auto_tests/tools/gaslux_public_authority.py
+          ${{ inputs.mode == 'one-shot' && 'execute' || 'execute-autonomy' }}
       - name: Remove private source and transient state
         if: always()
         run: rm -rf -- "${RUNNER_TEMP}/gaslux-public-authority-source"

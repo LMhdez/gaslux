@@ -13,6 +13,7 @@ import tarfile
 import tempfile
 
 ENABLED=False
+AUTONOMY_ENABLED=True
 PUBLIC="LMhdez/gaslux"
 PUBLIC_ID="1460159259"
 PRIVATE="LMhdez/gaslux-safety-control"
@@ -23,12 +24,20 @@ MAX_BYTES=4*1024*1024
 MAX_FILES=512
 RECORD_VAR="GASLUX_PUBLIC_AUTHORITY_RECORD"
 DIGEST_VAR="GASLUX_PUBLIC_AUTHORITY_REVIEW_SHA256"
+AUTONOMY_RECORD_VAR="GASLUX_MAIN_AUTONOMY_RECORD"
+AUTONOMY_DIGEST_VAR="GASLUX_MAIN_AUTONOMY_REVIEW_SHA256"
+AUTONOMY_EVENTS=("schedule","workflow_dispatch")
 KEYS=("GASLUX_SAFETY_LEDGER_APP_KEY","GASLUX_STATUS_APP_KEY","GASLUX_MAIN_MERGE_APP_KEY",
       "GASLUX_PUBLISHER_LEDGER_APP_KEY","SAFETY_SIGNING_KEY")
 CONTEXT=("GITHUB_ACTIONS","GITHUB_REPOSITORY","GITHUB_REPOSITORY_ID","GITHUB_REF","GITHUB_WORKFLOW_REF",
          "GITHUB_WORKFLOW_SHA","GITHUB_SHA","GITHUB_RUN_ID","GITHUB_RUN_NUMBER","GITHUB_RUN_ATTEMPT",
          "GITHUB_JOB","GITHUB_EVENT_NAME","RUNNER_ENVIRONMENT","RUNNER_OS","RUNNER_ARCH",
          "GASLUX_CONTROL_RELEASE_SHA","GASLUX_CONTROL_RELEASE_TREE",RECORD_VAR,DIGEST_VAR)
+AUTONOMY_CONTEXT=("GITHUB_ACTIONS","GITHUB_REPOSITORY","GITHUB_REPOSITORY_ID","GITHUB_REF","GITHUB_WORKFLOW_REF",
+                  "GITHUB_WORKFLOW_SHA","GITHUB_SHA","GITHUB_RUN_ID","GITHUB_RUN_NUMBER","GITHUB_RUN_ATTEMPT",
+                  "GITHUB_JOB","GITHUB_EVENT_NAME","RUNNER_ENVIRONMENT","RUNNER_OS","RUNNER_ARCH",
+                  "GASLUX_CONTROL_RELEASE_SHA","GASLUX_CONTROL_RELEASE_TREE",
+                  AUTONOMY_RECORD_VAR,AUTONOMY_DIGEST_VAR)
 
 def need(ok):
     if not ok: raise ValueError("authority bootstrap denied")
@@ -70,6 +79,26 @@ def context(env):
     need(type(record["valid_from"]) is int and type(record["valid_until"]) is int
          and 0<record["valid_until"]-record["valid_from"]<=3600
          and record["valid_from"]<=time.time()<record["valid_until"])
+    return record
+
+def autonomy_context(env):
+    need(AUTONOMY_ENABLED is True)
+    need(env.get("GITHUB_ACTIONS")=="true" and env.get("GITHUB_REPOSITORY")==PUBLIC
+         and env.get("GITHUB_REPOSITORY_ID")==PUBLIC_ID and env.get("GITHUB_REF")=="refs/heads/"+BRANCH
+         and env.get("GITHUB_WORKFLOW_REF")==WORKFLOW and env.get("GITHUB_JOB")==JOB
+         and env.get("GITHUB_EVENT_NAME") in AUTONOMY_EVENTS and env.get("GITHUB_RUN_ATTEMPT")=="1"
+         and env.get("RUNNER_ENVIRONMENT")=="github-hosted" and env.get("RUNNER_OS")=="Linux"
+         and env.get("RUNNER_ARCH")=="X64" and "GASLUX_CONTROL_NATIVE_TOKEN" not in env)
+    raw=env.get(AUTONOMY_RECORD_VAR,"")
+    need(0<len(raw.encode("utf-8"))<=4096)
+    record=strict(raw)
+    need(type(record) is dict and hashlib.sha256(canonical(record)).hexdigest()==env.get(AUTONOMY_DIGEST_VAR)
+         and record.get("schema")=="gaslux-public-autonomy-release-v1"
+         and all(sha(record.get(k)) for k in ("public_sha","private_sha","private_tree"))
+         and record["public_sha"]==env.get("GITHUB_SHA")==env.get("GITHUB_WORKFLOW_SHA")
+         and record["private_sha"]==env.get("GASLUX_CONTROL_RELEASE_SHA")
+         and record["private_tree"]==env.get("GASLUX_CONTROL_RELEASE_TREE")
+         and type(record.get("public_rule")) is int and record["public_rule"]>0)
     return record
 
 def clean(home):
@@ -179,13 +208,28 @@ def execute(record,root,env):
                           timeout=1500,check=False)
     need(result.returncode==0)
 
+def execute_autonomy(record,root,env):
+    source=verify_source(record,root)
+    need((source/".github/main-bootstrap/main_autonomy_runtime.py").is_file())
+    need("GASLUX_PRIVATE_CONTRACT_READ_TOKEN" not in env and all(env.get(k) for k in KEYS)
+         and env.get("GASLUX_PUBLIC_RUN_TOKEN"))
+    home=root/"home";home.mkdir(mode=0o700,exist_ok=False)
+    child={**clean(home),**{k:env.get(k,"") for k in AUTONOMY_CONTEXT},
+           **{k:env[k] for k in KEYS},"GASLUX_PUBLIC_RUN_TOKEN":env["GASLUX_PUBLIC_RUN_TOKEN"]}
+    code="import sys; sys.path.insert(0,'.github/main-bootstrap'); import main_autonomy_runtime as r; r.public_autonomy_main()"
+    result=subprocess.run(["/usr/bin/python3","-I","-B","-c",code],cwd=source,env=child,
+                          stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,
+                          timeout=1500,check=False)
+    need(result.returncode==0)
+
 def main(mode):
-    record=context(os.environ)
+    is_autonomy=mode in ("preflight-autonomy","fetch-autonomy","execute-autonomy")
+    record=autonomy_context(os.environ) if is_autonomy else context(os.environ)
     root=Path(os.environ["RUNNER_TEMP"])/"gaslux-public-authority-source"
     os.umask(0o077)
-    if mode=="preflight":
+    if mode in ("preflight","preflight-autonomy"):
         print("GASLUX_PUBLIC_AUTHORITY_CONTEXT_ACCEPTED")
-    elif mode=="fetch":
+    elif mode in ("fetch","fetch-autonomy"):
         need(not any(k in os.environ for k in KEYS))
         root.mkdir(mode=0o700,exist_ok=False)
         (root/"src").mkdir(mode=0o700)
@@ -198,6 +242,10 @@ def main(mode):
         try: execute(record,root,os.environ)
         finally: shutil.rmtree(root,ignore_errors=True)
         print("GASLUX_PUBLIC_AUTHORITY_EXECUTION_COMPLETED")
+    elif mode=="execute-autonomy":
+        try: execute_autonomy(record,root,os.environ)
+        finally: shutil.rmtree(root,ignore_errors=True)
+        print("GASLUX_MAIN_AUTONOMY_EXECUTION_COMPLETED")
     else: raise ValueError("Unknown mode")
 
 if __name__=="__main__":
