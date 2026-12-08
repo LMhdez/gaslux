@@ -55,6 +55,83 @@ class DevAutonomyTests(unittest.TestCase):
                 inventory.assert_called_once_with("dev")
                 history.assert_not_called()
 
+    def lab_candidate(self):
+        self.pr["user"] = {"id": autonomy.OWNER_ID, "login": "LMhdez", "type": "User"}
+        self.pr["head"]["ref"] = "fix/compact-vm-lab"
+        live = {path: ("100644", "blob", sha) for path, sha in autonomy.LAB_DEPENDENCIES.items()}
+        live[autonomy.LAB_WORKFLOW] = ("100644", "blob", autonomy.LAB_BEFORE)
+        head = {**live, autonomy.LAB_WORKFLOW: ("100644", "blob", autonomy.LAB_AFTER)}
+        return live, head
+
+    def test_nonpublisher_lab_scope_rejects_modified_workflow_dependencies_and_forks(self):
+        live, head = self.lab_candidate()
+        for candidate, after, before, parent, expected in (
+            (self.pr, head, live, self.base, "compact-lab"),
+            (self.pr, {**head, "assets/live/installer.sh": ("100644", "blob", "e"*40)}, live, self.base, None),
+            (self.pr, {**head, autonomy.LAB_WORKFLOW: ("100644", "blob", "e"*40)}, live, self.base, None),
+            (self.pr, head, {}, self.base, None),
+            (self.pr, head, live, "e"*40, None),
+            ({**self.pr, "draft": True}, head, live, self.base, None),
+            ({**self.pr, "title": "DO_NOT_MERGE"}, head, live, self.base, None),
+            ({**self.pr, "user": {"id": 999, "type": "User"}}, head, live, self.base, None),
+        ):
+            with self.subTest(expected=expected), patch.object(
+                autonomy, "api", return_value={"parents": [{"sha": parent}]}
+            ), patch.object(autonomy, "tree", return_value=after):
+                self.assertEqual(autonomy.additional_candidate(candidate, self.base, before), expected)
+
+    def test_lab_evidence_cannot_be_replaced_by_green_ci_or_guest_claims(self):
+        scaled = dict.fromkeys(("loop_source_exact_verified", "ext4_capacity_bound_tested",
+                                "qemu_io_enospc_observed", "baseline_unchanged_after_enospc",
+                                "overlay_recreated_and_canary_restored"), True)
+        scaled.update(schema="gaslux-private-ext4-quota-fixture-v1", disk_writes_to_host_devices=0,
+                      lab_writer_admitted=False)
+        quota = dict.fromkeys(("exact_private_loop_mount_verified", "same_size_60gib_backing_overlay_chain_verified",
+                               "qemu_io_actual_overlay_write_verified", "baseline_integrity_and_reset_verified"), True)
+        quota.update(schema="gaslux-private-60gib-quota-readiness-v1", status="PRIVATE_60GIB_QUOTA_AND_QCOW2_VERIFIED",
+                     private_quota_exact_file_bytes=60*1024**3, physical_preallocation_proven_bytes=60*1024**3,
+                     guest_writer_admitted=False, windows_guest_booted=False, mint_guest_installed=False)
+        media = dict(schema="gaslux-windows-media-source-intake-v1", status="BLOCKED_MEDIA",
+                     file_verified=False, guest_writer_admitted=False)
+        ready = dict(schema="gaslux-windows-mint-lab-checkpoints-v1", evidence_verified_count=2,
+                     evidence_required_count=11, next_blocking_gate="windows_iso_exact_microsoft_hash",
+                     guest_writer_admitted=False, installation_verified=False, windows_return_verified=False,
+                     release_eligible=False)
+        import json
+        def logs(rows):
+            return "\n".join("2026-12-08T18:20:09.0000000Z " + json.dumps(row) for row in rows)
+        for rows, expected in (([scaled, quota, media, ready], True), ([], False),
+                               ([scaled, quota, media, dict(ready, installation_verified=True)], False),
+                               ([scaled, dict(quota, physical_preallocation_proven_bytes=0), media, ready], False),
+                               ([scaled, scaled, quota, media, ready], False)):
+            with patch.object(autonomy, "fetch_job_log", return_value=logs(rows)):
+                self.assertEqual(autonomy.verify_lab_execution(1), expected)
+
+    def test_nonpublisher_lab_requires_independent_review_for_exact_head(self):
+        live, _ = self.lab_candidate()
+        for reviewed, expected in (([self.safety_review()], True), ([], False),
+                                    ([self.safety_review(head="e"*40)], False)):
+            with (
+                patch.object(autonomy, "additional_candidate", return_value="compact-lab"),
+                patch.object(autonomy, "additional_unobstructed", return_value=True),
+                patch.object(autonomy, "tree", return_value=live),
+                patch.object(autonomy, "ci_state", return_value="passed") as ci,
+                patch.object(autonomy, "current_base", return_value=self.base),
+                patch.object(autonomy, "policy_ready", return_value=True),
+                patch.dict(autonomy.os.environ, {"GASLUX_SAFETY_REVIEWER_ID": "42"}),
+                patch.object(autonomy, "api", side_effect=[self.pr, reviewed, {"merged": True, "sha": "c"*40}]) as api,
+            ):
+                self.assertEqual(autonomy.integrate(self.pr, self.base, extra="compact-lab"), expected)
+                self.assertTrue(all(call.kwargs == {"lab": True} for call in ci.call_args_list))
+                self.assertEqual(any(call.args[0] == "PUT" for call in api.call_args_list), expected)
+
+    def test_fast_historical_path_does_not_bypass_recomputed_repair_or_import(self):
+        for prefix in (autonomy.ci_repair.REPAIR_PREFIX, autonomy.upstream_importer.IMPORT_PREFIX):
+            self.pr["head"]["ref"] = prefix + "fixture-" + self.base
+            with patch.object(autonomy, "api") as api:
+                self.assertIsNone(autonomy.additional_candidate(self.pr, self.base, {}))
+                api.assert_not_called()
+
     def test_merge_uses_exact_candidate_and_server_policy(self):
         with (
             patch.object(autonomy, "ci_state", return_value="passed"),
