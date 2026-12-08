@@ -267,6 +267,74 @@ class NativeWorkspace(unittest.TestCase):
             self.assertFalse(result["stages"][0]["accepted"])
             self.assertFalse((source / native.Q4OS_ADAPTER).exists())
 
+    def test_checkpoint_roundtrip_and_repair_revalidate_exact_prefix(self):
+        test = "auto_tests/tests/test_q4os_calamares_adapter.py"
+        task = dict(self.task(), id=native.Q4OS_TASK, base="a" * 40, target=native.Q4OS_CONSUMER,
+                    test=test, editable=[test, native.Q4OS_CONSUMER, native.Q4OS_ADAPTER],
+                    upstream={"file": "pinned"})
+        bundle = {"task": task, "references": {"pinned": "verified upstream"}}
+        route = providers.Route("ollama", providers.LOCAL_MODEL, "127.0.0.1",
+                                "/v1/chat/completions", "", timeout=providers.LOCAL_CALL_TIMEOUT)
+        adapter = {native.Q4OS_ADAPTER: "def root_uuid(partitions): return None\n"}
+        consumer = {native.Q4OS_CONSUMER: "x = 2\n"}
+        stage = native.local_stages(task)[0]
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            cache = root / "cache"
+            source = root / "source"
+            source.mkdir()
+            with patch.dict(os.environ, {"GASLUX_CHECKPOINT_DIR": str(cache)}):
+                file = generator.checkpoint_file(bundle, stage)
+                binding = generator.checkpoint_binding(bundle, stage, route, {})
+                generator.save_checkpoint(file, binding, adapter)
+                self.assertEqual(generator.load_checkpoint(file, binding), adapter)
+                self.assertIsNone(generator.load_checkpoint(file, dict(binding, base="b" * 40)))
+                self.assertIsNone(generator.load_checkpoint(file, dict(binding, prefix="b" * 64)))
+                row = json.loads(file.read_text())
+                row["updates"][native.Q4OS_ADAPTER] += "# changed\n"
+                file.write_text(json.dumps(row))
+                self.assertIsNone(generator.load_checkpoint(file, binding))
+                generator.save_checkpoint(file, binding, adapter)
+                result = {}
+                session = root / "session"
+                session.mkdir()
+                with patch.object(native, "run_native", side_effect=[adapter, adapter, consumer, {test: "x = 3\n"}]) as run, \
+                     patch.object(native, "q4os_check", side_effect=["RED_VALID_ROOT", "RED_DUPLICATE", "PASS", "PASS"]), \
+                     patch.object(generator, "candidate_tests", return_value={
+                         "status": "PASS", "diagnosis": "fixture", "cases": 5}):
+                    actual = generator.staged_native(None, None, route, bundle, source, session, 120, result)
+                self.assertEqual(set(actual), set(task["editable"]))
+                self.assertEqual(run.call_count, 4)
+                self.assertEqual(run.call_args_list[1].args[3]["task"]["correction"], "RED_DUPLICATE")
+                self.assertIn("Two root entries", native.prompt_for(run.call_args_list[1].args[3]["task"], True))
+                self.assertTrue(all(row["accepted"] for row in result["stages"]))
+                self.assertEqual(result["stages"][0]["attempts"][0]["origin"], "cache_revalidated")
+                self.assertFalse((source / native.Q4OS_ADAPTER).exists())
+                session2 = root / "session2"
+                session2.mkdir()
+                with patch.object(native, "run_native", return_value={test: "x = 3\n"}) as run, \
+                     patch.object(native, "q4os_check", return_value="PASS") as check, \
+                     patch.object(generator, "candidate_tests", return_value={
+                         "status": "PASS", "diagnosis": "fixture", "cases": 5}):
+                    result2 = {}
+                    generator.staged_native(None, None, route, bundle, source, session2, 120, result2)
+                self.assertEqual(run.call_count, 1)
+                self.assertEqual(check.call_count, 2)
+                self.assertEqual([x["origin"] for x in result2["stages"]],
+                                 ["cache_revalidated", "cache_revalidated", "native"])
+
+    def test_fixed_q4os_diagnostics_do_not_accept_arbitrary_stdout(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            for code, out, expected in ((43, b"GASLUX_Q4OS_RED_DUPLICATE\n", "RED_DUPLICATE"),
+                                        (43, b"private text\n", "RED"),
+                                        (0, b"GASLUX_Q4OS_RED_DUPLICATE\n", "RED"),
+                                        (0, b"GASLUX_Q4OS_CONTRACT_PASS\n", "PASS"),
+                                        (42, b"", "MISSING_CONTRACT")):
+                with patch.object(native.boundary, "sandbox_base", return_value=[]), \
+                     patch.object(native.trial, "bounded_process", return_value=(code, out, b"")):
+                    self.assertEqual(native.q4os_check(root, root, helper_only=True), expected)
+
     def test_controller_executes_test_checkpoint_and_rejects_red_or_insufficient_cases(self):
         test = "auto_tests/tests/test_q4os_calamares_adapter.py"
         task = dict(self.task(), id=native.Q4OS_TASK, target=native.Q4OS_CONSUMER,

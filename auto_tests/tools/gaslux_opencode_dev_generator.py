@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import ast
 from dataclasses import replace
+import hashlib
 import json
+import os
 import re
 import shutil
 import tempfile
@@ -328,8 +330,82 @@ def warm_local_model(timeout):
         raise ValueError("LOCAL_WARMUP_FAILED") from None
 
 
+CHECKPOINT_SCHEMA = "gaslux-q4os-checkpoint-v1"
+CHECKPOINT_MODEL_DIGEST = "56671c2ab9385f9cfcb404638e32cd62d88e3501d44822208363c010179a3c90"
+
+
+def checkpoint_binding(bundle, stage, route, updates):
+    import gaslux_opencode_native_dev as native
+    task = bundle["task"]
+    upstream = task.get("upstream", {}).get("file")
+    return {"schema": CHECKPOINT_SCHEMA, "base": task["base"], "task": task["id"],
+            "stage": stage["stage"], "editable": stage["editable"],
+            "provider": route.provider, "model": route.model, "model_digest": CHECKPOINT_MODEL_DIGEST,
+            "opencode": trial.VERSION, "context": providers.CONTEXT,
+            "upstream": hashlib.sha256(bundle["references"][upstream].encode("utf-8")).hexdigest(),
+            "contract": hashlib.sha256((native.Q4OS_CHECK + native.Q4OS_HELPER_CHECK).encode()).hexdigest(),
+            "prefix": workspace.revision(updates)}
+
+
+def checkpoint_file(bundle, stage):
+    # Intermediate Q4OS checkpoints only. The final test stage always requires
+    # a real admitted model session in the current run.
+    directory = os.getenv("GASLUX_CHECKPOINT_DIR")
+    if (not directory or bundle["task"]["id"] != "q4os-calamares-integration"
+            or stage["stage"] not in (1, 2)):
+        return None
+    root = Path(directory)
+    if not root.is_absolute() or root.is_symlink():
+        raise ValueError("NATIVE_STAGE_SCOPE")
+    root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    return root / ("stage-%d.json" % stage["stage"])
+
+
+def load_checkpoint(file, binding):
+    if file is None or file.is_symlink() or not file.is_file():
+        return None
+    try:
+        if file.stat().st_size > 4 * workspace.MAX_FILE:
+            return None
+        row = json.loads(file.read_text(encoding="utf-8"))
+        if (type(row) is not dict or set(row) != {"binding", "updates", "sha256"}
+                or row["binding"] != binding or type(row["updates"]) is not dict):
+            return None
+        updates = row["updates"]
+        if set(updates) != set(binding["editable"]) or any(
+            type(text) is not str or not 0 < len(text.encode("utf-8")) <= workspace.MAX_FILE
+            for text in updates.values()
+        ) or row["sha256"] != workspace.revision(updates):
+            return None
+        for path, text in updates.items():
+            resolver._validate_merged_bytes(path, text.encode("utf-8"))
+        return updates
+    except (OSError, ValueError, TypeError, SyntaxError, UnicodeError, RecursionError):
+        return None
+
+
+def save_checkpoint(file, binding, edits):
+    if file is None:
+        return
+    row = {"binding": binding, "updates": edits, "sha256": workspace.revision(edits)}
+    with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=file.parent,
+                                     prefix=".checkpoint-", delete=False) as handle:
+        temp = Path(handle.name)
+        try:
+            json.dump(row, handle, sort_keys=True)
+            handle.flush()
+            os.fsync(handle.fileno())
+        except BaseException:
+            temp.unlink(missing_ok=True)
+            raise
+    try:
+        os.replace(temp, file)
+    finally:
+        temp.unlink(missing_ok=True)
+
+
 def staged_native(binary, ripgrep, route, bundle, source, root, timeout, result):
-    """Keep only validated checkpoint bytes, never reuse the agent's mutable scratch."""
+    """Validate cached and generated deltas on exact dev; never reuse agent scratch."""
     import gaslux_opencode_native_dev as native
 
     stages = native.local_stages(bundle["task"])
@@ -339,37 +415,83 @@ def staged_native(binary, ripgrep, route, bundle, source, root, timeout, result)
     updates = {}
     result["stages"] = []
     for stage in stages:
-        remaining = int(deadline - time.monotonic())
-        if remaining < 35:
-            raise ValueError("NATIVE_STAGE_BUDGET")
-        cap = MAX_LOCAL_FIRST_SESSION if stage["stage"] == 1 else MAX_LOCAL_SESSION
-        stage_route = replace(route, timeout=min(route.timeout, MAX_LOCAL_CALL, cap))
-        report = {"stage": stage["stage"], "editable": stage["editable"], "accepted": False}
+        report = {"stage": stage["stage"], "editable": stage["editable"], "accepted": False,
+                  "attempts": []}
         result["stages"].append(report)
         result["failure_stage"] = "native_stage_" + str(stage["stage"])
-        with tempfile.TemporaryDirectory(prefix="native-stage-", dir=root) as temp:
-            edits = native.run_native(binary, ripgrep, stage_route,
-                                      dict(bundle, task=stage), product, Path(temp), report,
-                                      min(cap, remaining))
-        if set(edits) != set(stage["editable"]) or set(edits) & updates.keys():
-            raise ValueError("NATIVE_STAGE_SCOPE")
-        for path, text in edits.items():
-            resolver._validate_merged_bytes(path, text.encode("utf-8"))
-            destination = product / path
-            destination.parent.mkdir(parents=True, exist_ok=True)
-            destination.write_text(text, encoding="utf-8")
-        updates.update(edits)
-        if bundle["task"]["id"] == native.Q4OS_TASK and not stage["stage_test"]:
-            verdict = native.q4os_check(product, root, helper_only=stage["stage"] == 1)
-            report["checkpoint_contract"] = verdict
+        file = checkpoint_file(bundle, stage)
+        binding = checkpoint_binding(bundle, stage, route, updates) if file else None
+        cached = load_checkpoint(file, binding)
+        if file and (file.exists() or file.is_symlink()) and cached is None:
+            file.unlink()
+        correction = None
+        native_attempts = 0
+        for _ in range(3 if cached is not None else 2):
+            remaining = int(deadline - time.monotonic())
+            if remaining < 35:
+                raise ValueError("NATIVE_STAGE_BUDGET")
+            cap = MAX_LOCAL_FIRST_SESSION if stage["stage"] == 1 else MAX_LOCAL_SESSION
+            stage_route = replace(route, timeout=min(route.timeout, MAX_LOCAL_CALL, cap))
+            attempt_report = {"origin": "cache_revalidated" if cached is not None else "native",
+                              "accepted": False}
+            report["attempts"].append(attempt_report)
+            # All retries start from the last accepted prefix, not rejected bytes.
+            if cached is not None:
+                edits = cached
+                cached = None
+            else:
+                native_attempts += 1
+                with tempfile.TemporaryDirectory(prefix="native-stage-", dir=root) as temp:
+                    edits = native.run_native(binary, ripgrep, stage_route,
+                                              dict(bundle, task=dict(stage, correction=correction)),
+                                              product, Path(temp), attempt_report, min(cap, remaining))
+            if set(edits) != set(stage["editable"]) or set(edits) & updates.keys():
+                raise ValueError("NATIVE_STAGE_SCOPE")
+            for path, text in edits.items():
+                resolver._validate_merged_bytes(path, text.encode("utf-8"))
+            proposal = {**updates, **edits}
+            verdict = "PASS"
+            failure = "NATIVE_STAGE_CONTRACT"
+            if bundle["task"]["id"] == native.Q4OS_TASK and not stage["stage_test"]:
+                with tempfile.TemporaryDirectory(prefix="checkpoint-verify-", dir=root) as temp:
+                    check_product = Path(temp) / "product"
+                    shutil.copytree(product, check_product, copy_function=shutil.copyfile)
+                    for path, text in edits.items():
+                        destination = check_product / path
+                        destination.parent.mkdir(parents=True, exist_ok=True)
+                        destination.write_text(text, encoding="utf-8")
+                    verdict = native.q4os_check(check_product, root, helper_only=stage["stage"] == 1)
+                attempt_report["checkpoint_contract"] = verdict
+            if stage.get("controller_test"):
+                check = candidate_tests(proposal, bundle["task"], source, root)
+                attempt_report["checkpoint_tests"] = {key: check[key] for key in ("status", "diagnosis", "cases")}
+                if check["status"] != "PASS" or check["cases"] < 5:
+                    verdict = check["diagnosis"] if check["status"] != "PASS" else "INSUFFICIENT_CASES"
+                    failure = "NATIVE_TEST_REJECTED"
+            report.update({key: value for key, value in attempt_report.items() if key != "accepted"})
             if verdict != "PASS":
-                raise ValueError("NATIVE_STAGE_CONTRACT")
-        if stage.get("controller_test"):
-            check = candidate_tests(updates, bundle["task"], source, root)
-            report["checkpoint_tests"] = {key: check[key] for key in ("status", "diagnosis", "cases")}
-            if check["status"] != "PASS" or check["cases"] < 5:
-                raise ValueError("NATIVE_TEST_REJECTED")
-        report.update(accepted=True, checkpoint_sha256=workspace.revision(updates))
+                attempt_report["diagnosis"] = verdict
+                if attempt_report["origin"] == "cache_revalidated":
+                    file.unlink(missing_ok=True)
+                    correction = None
+                    continue
+                if (verdict in native.Q4OS_DIAGNOSES or verdict in
+                        ("BEHAVIORAL_TESTS_FAILED", "INSUFFICIENT_CASES")) and native_attempts == 1:
+                    correction = "BEHAVIORAL_TESTS_FAILED" if verdict == "INSUFFICIENT_CASES" else verdict
+                    continue
+                raise ValueError(failure)
+            for path, text in edits.items():
+                destination = product / path
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                destination.write_text(text, encoding="utf-8")
+            updates = proposal
+            attempt_report.update(accepted=True, checkpoint_sha256=workspace.revision(updates))
+            report.update(accepted=True, checkpoint_sha256=workspace.revision(updates))
+            if attempt_report["origin"] == "native":
+                save_checkpoint(file, binding, edits)
+            break
+        if not report["accepted"]:
+            raise ValueError("NATIVE_STAGE_CONTRACT")
     return updates
 
 

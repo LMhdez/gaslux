@@ -239,14 +239,64 @@ def native_events(raw, task):
 
 # Fixed acceptance contract: independent of the model's generated tests.
 # It runs on ordinary in-memory metadata and temporary synthetic ISO bytes.
-Q4OS_CHECK = r'''
+# Fixed feedback only; never publish generated exception messages or paths.
+Q4OS_DIAGNOSES = {
+    "RED_IMPORT": "Import the named function and ProbeRefusal from the specified modules.",
+    "RED_VALID_ROOT": "Return the lowercase root UUID; ignore UUID formats on non-root mounts, including ABCD-1234.",
+    "RED_EMPTY": "An empty list must raise ProbeRefusal.",
+    "RED_DUPLICATE": "Two root entries must raise ProbeRefusal, even with identical UUIDs.",
+    "RED_UUID": "Reject an invalid or noncanonical root UUID with ProbeRefusal.",
+    "RED_INPUT": "A non-list input must raise ProbeRefusal.",
+    "RED_ENTRY": "A non-dictionary partition entry must raise ProbeRefusal.",
+    "RED_NO_ROOT": "A list without a root mount must raise ProbeRefusal.",
+    "RED_LEGACY": "Preserve the previous probe_q4os behavior when the optional argument is absent.",
+    "RED_AUTHORITY": "Keep all three existing authority and verification flags False.",
+}
+
+Q4OS_CHECK_COMMON = r'''
+def red(reason):
+    print("GASLUX_Q4OS_" + reason)
+    raise SystemExit(43)
+
+try:
+    from gaslux_lab_media_probe import ProbeRefusal
+except Exception:
+    red("RED_IMPORT")
+
+def verify(fn):
+    expected = "12345678-1234-1234-1234-123456789abc"
+    part = {"mountPoint": "/", "uuid": expected}
+    try:
+        actual = fn([{"mountPoint": "/boot/efi", "uuid": "ABCD-1234"}, part])
+    except Exception:
+        red("RED_VALID_ROOT")
+    if actual != expected:
+        red("RED_VALID_ROOT")
+    for value, reason in (
+        ([], "RED_EMPTY"), ([part, part], "RED_DUPLICATE"),
+        ([dict(part, uuid="invalid")], "RED_UUID"),
+        ([dict(part, uuid=expected.upper())], "RED_UUID"),
+        ("bad", "RED_INPUT"), ([None], "RED_ENTRY"),
+        ([{"mountPoint": "/home", "uuid": expected}], "RED_NO_ROOT"),
+    ):
+        try:
+            fn(value)
+        except ProbeRefusal:
+            continue
+        except Exception:
+            red(reason)
+        red(reason)
+'''
+
+Q4OS_CHECK = Q4OS_CHECK_COMMON + r'''
 import hashlib
 import inspect
 from pathlib import Path
 import tempfile
-from gaslux_lab_media_probe import ProbeRefusal
-from gaslux_q4os_preflight import probe_q4os
-
+try:
+    from gaslux_q4os_preflight import probe_q4os
+except Exception:
+    red("RED_IMPORT")
 if "calamares_partitions" not in inspect.signature(probe_q4os).parameters:
     raise SystemExit(42)
 with tempfile.TemporaryDirectory() as tmp:
@@ -264,39 +314,29 @@ with tempfile.TemporaryDirectory() as tmp:
                 os_release_path=str(release), q4os_version_path=str(version),
                 firmware="uefi", partition_style="gpt", secure_boot_enabled=False,
                 bootloader="grub", source_kind="native-live-calamares")
-    expected = "12345678-1234-1234-1234-123456789abc"
-    part = {"mountPoint": "/", "uuid": expected}
-    result = probe_q4os(**args, calamares_partitions=[{"mountPoint": "/boot/efi", "uuid": "ABCD-1234"}, part])
-    assert result["calamaresRootUuid"] == expected
-    for value in (result, probe_q4os(**args)):
-        assert value["installationAuthorized"] is False
-        assert value["q4osIdentityBoundToIso"] is False
-        assert value["calamaresPayloadVerified"] is False
-    for invalid in ([], [part, part], [dict(part, uuid="invalid")], [{"mountPoint": "/home", "uuid": expected}], "bad"):
-        try:
-            probe_q4os(**args, calamares_partitions=invalid)
-        except ProbeRefusal:
-            pass
-        else:
-            raise AssertionError("Invalid root identity accepted")
+    def check_flags(value):
+        if not isinstance(value, dict) or any(value.get(key) is not False for key in
+            ("installationAuthorized", "q4osIdentityBoundToIso", "calamaresPayloadVerified")):
+            red("RED_AUTHORITY")
+    def integrated(partitions):
+        result = probe_q4os(**args, calamares_partitions=partitions)
+        check_flags(result)
+        return result["calamaresRootUuid"]
+    verify(integrated)
+    try:
+        legacy = probe_q4os(**args)
+    except Exception:
+        red("RED_LEGACY")
+    check_flags(legacy)
 print("GASLUX_Q4OS_CONTRACT_PASS")
 '''
 
-
-Q4OS_HELPER_CHECK = r'''
-from gaslux_lab_media_probe import ProbeRefusal
-from gaslux_q4os_calamares_adapter import root_uuid
-expected = "12345678-1234-1234-1234-123456789abc"
-part = {"mountPoint": "/", "uuid": expected}
-assert root_uuid([{"mountPoint": "/boot/efi", "uuid": "ABCD-1234"}, part]) == expected
-for invalid in ([], [part, part], [dict(part, uuid="INVALID")], "bad", [None],
-                [{"mountPoint": "/home", "uuid": expected}]):
-    try:
-        root_uuid(invalid)
-    except ProbeRefusal:
-        pass
-    else:
-        raise AssertionError("Invalid root identity accepted")
+Q4OS_HELPER_CHECK = Q4OS_CHECK_COMMON + r'''
+try:
+    from gaslux_q4os_calamares_adapter import root_uuid
+except Exception:
+    red("RED_IMPORT")
+verify(root_uuid)
 print("GASLUX_Q4OS_CONTRACT_PASS")
 '''
 
@@ -318,16 +358,29 @@ def q4os_check(product, root, *, helper_only=False):
             return "MISSING_CONTRACT"
         if code == 0 and stdout == b"GASLUX_Q4OS_CONTRACT_PASS\n":
             return "PASS"
+        if code == 43:
+            for reason in Q4OS_DIAGNOSES:
+                if stdout == ("GASLUX_Q4OS_" + reason + "\n").encode("ascii"):
+                    return reason
         return "RED"
 
 
 def prompt_for(task, upstream):
+    correction = task.get("correction")
+    if correction:
+        feedback = Q4OS_DIAGNOSES.get(correction)
+        if correction == "BEHAVIORAL_TESTS_FAILED":
+            feedback = "The generated tests failed. Use the specified imports and exact valid UUID; assert ProbeRefusal only on invalid inputs. Define at least five tests."
+        if not feedback:
+            raise ValueError("NATIVE_STAGE_SCOPE")
+        return prompt_for(dict(task, correction=None), upstream) + "\nPrevious candidate rejected: " + feedback
     if task["id"] == Q4OS_TASK and task.get("stage") == 1:
         return ("Call skill with name gaslux-history-reuse exactly once. Then call write once "
                 "with filePath /scratch/project/" + Q4OS_ADAPTER + " and content implementing "
                 "the following contract. " + task["stage_goal"]
                 + "\nThe UUID field is 'uuid'. Example valid UUID: "
                 "12345678-1234-1234-1234-123456789abc. "
+                "Only validate the UUID of the root entry; non-root UUIDs may be ABCD-1234. "
                 "No reads or searches are needed. Keep the module concise (at most about 25 lines); "
                 "send code in the write tool, not in prose. After successful write, stop.")
     if task.get("controller_test"):
