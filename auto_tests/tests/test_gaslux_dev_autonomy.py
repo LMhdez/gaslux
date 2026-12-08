@@ -40,6 +40,20 @@ class DevAutonomyTests(unittest.TestCase):
         api.assert_not_called()
         report.assert_called_once_with(status="lifecycle_inventory_deferred_to_integrator")
 
+    def test_generated_cycle_does_not_wait_for_historical_discovery(self):
+        for role in ("factory", "integrator"):
+            with (
+                self.subTest(role=role),
+                patch.object(autonomy, "current_base", return_value=self.base),
+                patch.object(autonomy, "tree", return_value={}),
+                patch.object(autonomy, "policy_ready", return_value=True),
+                patch.object(autonomy, "pull_requests", return_value=[]) as inventory,
+                patch.object(autonomy, "discover") as history,
+            ):
+                autonomy.tick(role, generated_only=True)
+                inventory.assert_called_once_with("dev")
+                history.assert_not_called()
+
     def test_merge_uses_exact_candidate_and_server_policy(self):
         with (
             patch.object(autonomy, "ci_state", return_value="passed"),

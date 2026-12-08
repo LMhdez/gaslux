@@ -1493,7 +1493,7 @@ def validate_published_gen_pr(pr, base, live):
     return bind_generated_updates(pr_bytes, live) is not None
 
 
-def tick(role, *, candidate_path=None):
+def tick(role, *, candidate_path=None, generated_only=False):
     # A CI wake-up cannot run inference. The Integrator inventories the live
     # PRs itself; do not repeat that API-heavy scan just to admit its job.
     if role == "lifecycle" and os.getenv("GITHUB_EVENT_NAME") == "workflow_run":
@@ -1503,7 +1503,7 @@ def tick(role, *, candidate_path=None):
     live = tree(base)
     if role != "lifecycle" and not policy_ready():
         raise RuntimeError("dev does not have the authorized technical-check-only ruleset")
-    all_prs = [pr for pr in pull_requests() if same_repo(pr)]
+    all_prs = [pr for pr in pull_requests("dev" if generated_only else None) if same_repo(pr)]
     prs = [pr for pr in all_prs if (pr.get("base") or {}).get("ref") == "dev"]
     open_branches = {pr["head"]["ref"]: pr for pr in prs}
     if role == "factory" and candidate_path:
@@ -1517,6 +1517,8 @@ def tick(role, *, candidate_path=None):
         for pr in prs:
             if validate_published_gen_pr(pr, base, live) and integrate(pr, base):
                 return
+    if generated_only:
+        return
     non_main_prs = [pr for pr in all_prs if (pr.get("base") or {}).get("ref") != "main"]
     tasks = discover(base, live, non_main_prs, api, tree)
     if role == "lifecycle":
@@ -1609,6 +1611,7 @@ def main():
     parser.add_argument("role", choices=("lifecycle", "generate", "probe", "factory", "integrator", "safety", "safety-check"))
     parser.add_argument("--output", default="evidence/gen-candidate.json")
     parser.add_argument("--candidate", default=None)
+    parser.add_argument("--generated-only", action="store_true")
     parser.add_argument("--opencode", type=Path)
     parser.add_argument("--ripgrep", type=Path)
     parser.add_argument("--dev-checkout", type=Path)
@@ -1616,6 +1619,8 @@ def main():
     parser.add_argument("--evidence", type=Path, default=Path("evidence/gen-report.json"))
     parser.add_argument("--gap", help="Run only this discovered task for a same-task comparison")
     args = parser.parse_args()
+    if args.generated_only and args.role not in {"factory", "integrator"}:
+        parser.error("--generated-only applies to the Factory and Integrator")
     if args.role != "probe" and (
         os.environ.get("GITHUB_REPOSITORY") != REPO
         or os.environ.get("GITHUB_REF") != "refs/heads/main"
@@ -1639,7 +1644,7 @@ def main():
 
         review_generated_candidate(review_app_actor("safety"))
     else:
-        tick(args.role, candidate_path=args.candidate)
+        tick(args.role, candidate_path=args.candidate, generated_only=args.generated_only)
 
 
 if __name__ == "__main__":

@@ -524,9 +524,7 @@ jobs:
           GASLUX_SAFETY_REVIEWER_ID: ${{ vars.GASLUX_SAFETY_REVIEWER_ID }}
           GASLUX_DEV_AUTONOMY_ENABLED: ${{ vars.GASLUX_DEV_AUTONOMY_ENABLED }}
           GASLUX_PRODUCTION_MERGE_ENABLED: ${{ vars.GASLUX_PRODUCTION_MERGE_ENABLED }}
-        run: |
-          python3 -I auto_tests/tools/gaslux_dev_autonomy.py integrator
-          python3 -I auto_tests/tools/gaslux_agent_reconcile.py --reconcile-dev-history
+        run: python3 -I auto_tests/tools/gaslux_dev_autonomy.py integrator --generated-only
 
   dev_generator:
     needs: [publisher_contracts, dev_lifecycle, dev_integrator]
@@ -745,4 +743,4 @@ jobs:
           GASLUX_DEV_READ_TOKEN: ${{ github.token }}
           GASLUX_DEV_AUTONOMY_ENABLED: ${{ vars.GASLUX_DEV_AUTONOMY_ENABLED }}
           GASLUX_PRODUCTION_MERGE_ENABLED: ${{ vars.GASLUX_PRODUCTION_MERGE_ENABLED }}
-        run: python3 -I auto_tests/tools/gaslux_dev_autonomy.py factory --candidate evidence/gen-candidate.json
+        run: python3 -I auto_tests/tools/gaslux_dev_autonomy.py factory --generated-only --candidate evidence/gen-candidate.json
