@@ -1,7 +1,9 @@
 """Offline contracts for the exact-dev OpenCode generator and zero-cost router."""
 
 import json
+import os
 import sys
+import threading
 import tempfile
 import unittest
 from pathlib import Path
@@ -240,6 +242,70 @@ class NativeWorkspace(unittest.TestCase):
             self.assertEqual(run.call_count, 1)
             self.assertFalse(result["stages"][0]["accepted"])
             self.assertFalse((source / native.Q4OS_ADAPTER).exists())
+
+    def test_checkpoint_fence_waits_for_actual_scoped_write(self):
+        test = "auto_tests/tests/test_q4os_calamares_adapter.py"
+        task = dict(self.task(), id=native.Q4OS_TASK, target=native.Q4OS_CONSUMER,
+                    test=test, editable=[test, native.Q4OS_CONSUMER, native.Q4OS_ADAPTER])
+        stage = native.local_stages(task)[0]
+        path = stage["editable"][0]
+        skill = {"type": "tool_use", "part": {"tool": "skill", "state": {
+            "status": "completed", "input": {"name": generator.trial.SKILL},
+            "output": '<skill_content name="' + generator.trial.SKILL + '">'}}}
+        write = {"type": "tool_use", "part": {"tool": "write", "state": {
+            "status": "completed", "input": {"filePath": "/scratch/project/" + path}}}}
+        raw = (json.dumps(skill) + "\n" + json.dumps(write) + "\n").encode()
+        stderr = (b"GASLUX_REAL_NAMESPACE_ADMITTED\nGASLUX_NATIVE_SKILL_PREFLIGHT_PASS\n"
+                  b"GASLUX_NATIVE_LANDLOCK_ADMITTED\n")
+        body = json.dumps({"messages": [
+            {"role": "assistant", "tool_calls": [{"id": "w", "function": {"name": "write"}}]},
+            {"role": "tool", "tool_call_id": "w"}]}).encode()
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            baseline = native.snapshot(root)
+            gate = native.CheckpointGate(stage, root, baseline)
+            destination = root / path
+            destination.parent.mkdir(parents=True)
+            destination.write_text("x = 1\n")
+            self.assertFalse(gate.review(raw[:-1], stderr))
+            result = []
+            worker = threading.Thread(target=lambda: result.append(
+                gate.before_forward(body, native.time.monotonic() + 5)))
+            worker.start()
+            self.assertTrue(gate.review(raw, stderr))
+            worker.join(6)
+            self.assertEqual(result, ["cancel"])
+            self.assertTrue(gate.stopped)
+            # The stop is not a claim that the generated adapter passed its contract.
+            self.assertFalse(native.checkpoint_proxy_complete(
+                {"calls": 3, "forwarded": 3, "completed": 2, "denied": 0, "checkpoint_cancelled": 0}))
+            self.assertTrue(native.checkpoint_proxy_complete(
+                {"calls": 3, "forwarded": 2, "completed": 2, "denied": 0, "checkpoint_cancelled": 1}))
+            self.assertFalse(native.checkpoint_proxy_complete(
+                {"calls": 3, "forwarded": 2, "completed": 2, "denied": 1, "checkpoint_cancelled": 1}))
+            self.assertFalse(native.checkpoint_proxy_complete(
+                {"calls": 4, "forwarded": 2, "completed": 2, "denied": 0, "checkpoint_cancelled": 2}))
+            bad = native.CheckpointGate(stage, root, baseline)
+            self.assertFalse(bad.review(raw, b""))
+            self.assertEqual(bad.before_forward(body, native.time.monotonic() + 1), "forward")
+            (root / "unexpected.py").write_text("x = 1\n")
+            bad = native.CheckpointGate(stage, root, baseline)
+            self.assertFalse(bad.review(raw, stderr))
+
+    def test_checkpoint_stop_is_not_a_successful_cli_exit_or_timeout(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            code, raw, _ = generator.trial.bounded_process(
+                [sys.executable, "-c", "import time; print('ready', flush=True); time.sleep(20)"],
+                root, {"PATH": os.defpath}, timeout=5,
+                stop_when=lambda out, err: b"ready\n" in out)
+            self.assertIsNone(code)
+            self.assertEqual(raw, b"ready\n")
+            with self.assertRaisesRegex(generator.trial.TrialFailure, "CLI_TIMEOUT"):
+                generator.trial.bounded_process(
+                    [sys.executable, "-c", "import time; time.sleep(10)"],
+                    root, {"PATH": os.defpath}, timeout=1,
+                    stop_when=lambda out, err: False)
 
     def test_native_timeout_observation_never_records_payload(self):
         row = {"type": "tool_use", "part": {"tool": "write", "state": {

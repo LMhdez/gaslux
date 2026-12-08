@@ -278,7 +278,9 @@ class ModelServer(socketserver.UnixStreamServer):
     # A serial server deliberately prevents parallel inference through this
     # capability. Requests and responses are never logged or retained.
     def __init__(self, path, handler, *, compact_tools=False, route=None, client_model=MODEL,
-                 tools=ALLOWED_TOOLS, max_output=MAX_OUTPUT):
+                 tools=ALLOWED_TOOLS, max_output=MAX_OUTPUT, checkpoint_gate=None):
+        self.checkpoint_gate = checkpoint_gate
+        self.checkpoint_cancelled = 0
         self.calls = 0
         self.forwarded = 0
         self.completed = 0
@@ -387,6 +389,17 @@ class Handler(BaseHTTPRequestHandler):
             # the same expensive inference; the next scheduled cycle can retry.
             self.deny(422, "LOCAL_SESSION_TIMEOUT")
             return
+        if self.server.checkpoint_gate is not None:
+            decision = self.server.checkpoint_gate.before_forward(body, self.server.deadline)
+            if decision == "cancel":
+                # No response and no inference: the controller is terminating
+                # this session. Keep the event separate from completed requests.
+                self.server.checkpoint_cancelled += 1
+                self.close_connection = True
+                return
+            if decision != "forward":
+                self.deny(422, "CHECKPOINT_WITNESS_TIMEOUT")
+                return
         # Fixed destination, fixed path, no incoming headers/URLs/credentials.
         route = self.server.route
         timeout = min(route.timeout if route else TIMEOUT, max(1, self.server.deadline - time.monotonic()))

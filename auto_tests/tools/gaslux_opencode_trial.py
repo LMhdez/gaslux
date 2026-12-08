@@ -366,7 +366,7 @@ def check_scratch(work: Path):
     return total
 
 
-def bounded_process(argv, work, env, timeout=900, *, observe=None):
+def bounded_process(argv, work, env, timeout=900, *, observe=None, stop_when=None):
     # Per-file ceiling for SQLite/cache/provider binaries is distinct from the
     # strict stdout/stderr caps. Periodic scratch accounting is not a hard quota.
     def limit():
@@ -403,6 +403,14 @@ def bounded_process(argv, work, env, timeout=900, *, observe=None):
                             raise TrialFailure("EVENT_STREAM_OVERSIZE" if key.fileobj is proc.stdout
                                                else "STDERR_STREAM_OVERSIZE")
                         buf.extend(chunk)
+                    if stop_when is not None:
+                        raw = bytes(buffers[proc.stdout])
+                        err = bytes(buffers[proc.stderr])
+                        if stop_when(raw, err):
+                            # None is a distinct, controller-authorized stop;
+                            # never manufacture a successful CLI exit status.
+                            check_scratch(work)
+                            return None, raw, err
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
                     raise TrialFailure("CLI_TIMEOUT")

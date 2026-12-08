@@ -6,6 +6,7 @@ No checkout, credentials, Publisher, GitHub socket or host disk is mounted.
 """
 from __future__ import annotations
 
+import ast
 import hashlib
 import json
 import os
@@ -373,6 +374,122 @@ def observe_native(raw, stderr, report):
     report["tool_counts"] = tools
 
 
+def checkpoint_proxy_complete(stats):
+    """A deliberately cancelled request is not a completed inference."""
+    keys = ("calls", "forwarded", "completed", "denied", "checkpoint_cancelled")
+    if type(stats) is not dict or not all(type(stats.get(key)) is int for key in keys):
+        return False
+    return (stats["denied"] == 0 and 0 < stats["forwarded"] == stats["completed"]
+            and stats["checkpoint_cancelled"] in (0, 1)
+            and stats["calls"] == stats["forwarded"] + stats["checkpoint_cancelled"])
+
+
+class CheckpointGate:
+    """Fence follow-up inference until the controller reviews native tool events.
+
+    Only explicitly specified Q4OS stages opt in. A valid tool event and scoped
+    bytes may stop the process, but cannot themselves accept the candidate.
+    Static checks and independent contracts remain mandatory.
+    """
+
+    def __init__(self, task, project, baseline):
+        self.task, self.project, self.baseline = task, project, baseline
+        self.condition = threading.Condition()
+        self.terminal = {"bash"} if task["stage_test"] else {"edit", "write"}
+        self.reviewed = 0
+        self.stopped = False
+        self.last_seen = None
+
+    def before_forward(self, body, deadline):
+        """Hold validated follow-up requests until preceding tool events are reviewed."""
+        messages = json.loads(body)["messages"]
+        terminal_ids = {call["id"] for msg in messages for call in msg.get("tool_calls", [])
+                        if call["function"]["name"] in self.terminal}
+        count = len({msg["tool_call_id"] for msg in messages if msg["role"] == "tool"
+                     and msg["tool_call_id"] in terminal_ids})
+        with self.condition:
+            end = min(deadline, time.monotonic() + 5)
+            while not self.stopped and self.reviewed < count:
+                remaining = end - time.monotonic()
+                if remaining <= 0:
+                    return "unobserved"
+                self.condition.wait(remaining)
+            if self.stopped:
+                return "cancel"
+            return "forward" if time.monotonic() < deadline else "unobserved"
+
+    def review(self, raw, stderr):
+        # A partial JSON event is not evidence. Unknown/error events cannot
+        # authorize a checkpoint. Only the trusted process controller calls this.
+        if self.stopped:
+            return True
+        seen = (len(raw), len(stderr))
+        if seen == self.last_seen:
+            return False
+        self.last_seen = seen
+        if not raw.endswith(b"\n"):
+            return False
+        try:
+            rows = [trial.decode_event(line) for line in raw.splitlines() if line.strip()]
+        except trial.TrialFailure:
+            return False
+        tools = [row["part"] for row in rows if row["type"] == "tool_use"]
+        terminal = [part for part in tools if part.get("tool") in self.terminal]
+        ready = False
+        if terminal and tools[-1] is terminal[-1]:
+            state = terminal[-1].get("state")
+            if type(state) is dict and state.get("status") == "completed":
+                try:
+                    ready = self.ready(raw, stderr, tools)
+                except (ValueError, KeyError, TypeError, AttributeError, OSError, RuntimeError, SyntaxError):
+                    ready = False
+        with self.condition:
+            self.reviewed = len(terminal)
+            self.stopped = ready
+            self.condition.notify_all()
+        return ready
+
+    def ready(self, raw, stderr, tools):
+        if any(marker not in stderr.splitlines(keepends=True) for marker in (
+                b"GASLUX_REAL_NAMESPACE_ADMITTED\n", b"GASLUX_NATIVE_SKILL_PREFLIGHT_PASS\n",
+                b"GASLUX_NATIVE_LANDLOCK_ADMITTED\n")):
+            return False
+        _, _, errors = native_events(raw, self.task)
+        if errors:
+            return False
+        path = self.task["editable"][0]
+        edits = [part for part in tools if part.get("tool") in ("edit", "write")]
+        if not edits or any(part["state"]["input"].get("filePath") not in
+                            (path, "/scratch/project/" + path) for part in edits):
+            return False
+        if self.task["stage_test"]:
+            # The pinned OpenCode shell tool reports exit in state.metadata.
+            metadata = tools[-1]["state"].get("metadata")
+            if type(metadata) is not dict or type(metadata.get("exit")) is not int or metadata["exit"] != 0:
+                return False
+        updates = collect_updates(self.project, self.baseline, self.task)
+        tree = ast.parse(updates[path])
+        if self.task["stage"] == 2:
+            # Do not stop after only one of the two required consumer edits.
+            # This is a readiness hint, not the functional acceptance check.
+            functions = [node for node in tree.body if isinstance(node, ast.FunctionDef)
+                         and node.name == "probe_q4os"]
+            if len(functions) != 1:
+                return False
+            function = functions[0]
+            args = function.args
+            optional = any(arg.arg == "calamares_partitions"
+                           and isinstance(default, ast.Constant) and default.value is None
+                           for arg, default in zip(args.kwonlyargs, args.kw_defaults))
+            wired = (any(isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+                         and node.func.id == "root_uuid" for node in ast.walk(function))
+                     and any(isinstance(node, ast.Constant) and node.value == "calamaresRootUuid"
+                             for node in ast.walk(function)))
+            if not (optional and wired):
+                return False
+        return True
+
+
 def native_boundary_diagnostic(stderr, witnesses):
     """Publish only fixed diagnostic codes, never raw subprocess stderr."""
     if not witnesses["namespace_launcher_admitted"]:
@@ -410,6 +527,8 @@ def run_native(binary, ripgrep, route, task_bundle, source, root, report, timeou
         broker.write_new(project / REFERENCE, task_bundle["references"][upstream].encode("utf-8"))
     baseline = snapshot(project)
     config = native_config(scratch, task)
+    checkpoint = (CheckpointGate(task, project, baseline)
+                  if task["id"] == Q4OS_TASK and "stage" in task else None)
     (scratch / "home").mkdir(mode=0o700)
     endpoint = root / "model.sock"
     data = {"namespaces": {n: os.readlink("/proc/self/ns/" + n) for n in boundary.NAMESPACES},
@@ -418,7 +537,8 @@ def run_native(binary, ripgrep, route, task_bundle, source, root, report, timeou
             "native": True}
     report["failure_stage"] = "native_namespace"
     with proxy.ModelServer(endpoint, proxy.Handler, compact_tools=True, route=route,
-                           client_model=providers.CLIENT_MODEL, tools=NATIVE_TOOLS, max_output=OUTPUT) as model:
+                           client_model=providers.CLIENT_MODEL, tools=NATIVE_TOOLS, max_output=OUTPUT,
+                           checkpoint_gate=checkpoint) as model:
         endpoint.chmod(0o600)
         model.timeout = 0.25
         model.deadline = time.monotonic() + timeout
@@ -460,11 +580,14 @@ def run_native(binary, ripgrep, route, task_bundle, source, root, report, timeou
         try:
             code, raw, stderr = trial.bounded_process(
                 argv, scratch, {"PATH": "/usr/bin:/bin"}, timeout=timeout,
-                observe=lambda out, err: observe_native(out, err, report))
+                observe=lambda out, err: observe_native(out, err, report),
+                stop_when=checkpoint.review if checkpoint else None)
         finally:
             stop.set()
             worker.join(route.timeout + 5)
             report["proxy"] = {key: getattr(model, key) for key in ("calls", "forwarded", "completed", "denied")}
+            if checkpoint:
+                report["proxy"]["checkpoint_cancelled"] = model.checkpoint_cancelled
             report["proxy_diagnostics"] = {
                 "profile": "native-workspace-v1", "denial_categories": dict(model.denial_categories),
                 "inference_seconds": list(model.inference_seconds),
@@ -476,10 +599,16 @@ def run_native(binary, ripgrep, route, task_bundle, source, root, report, timeou
     report["cli_exit_code"] = code
     report["failure_stage"] = "native_events"
     witnesses = ("namespace_launcher_admitted", "native_skill_preflight", "native_landlock_admitted")
-    if code or not all(report[key] for key in witnesses) or not runtime.proxy_complete(report["proxy"]):
+    controlled = code is None and checkpoint is not None and checkpoint.stopped
+    report["completion"] = "controller_checkpoint" if controlled else "cli_exit"
+    clean = (checkpoint_proxy_complete(report["proxy"]) if controlled
+             else runtime.proxy_complete(report["proxy"]))
+    if ((code != 0 and not controlled) or not all(report[key] for key in witnesses) or not clean):
         report["boundary_diagnostic"] = native_boundary_diagnostic(stderr, report)
         raise ValueError("NATIVE_BOUNDARY_REJECTED")
     events, skills, errors = native_events(raw, task)
+    if controlled and errors:
+        raise ValueError("NATIVE_EVENT_SCOPE")
     report.update(native_operations=events, native_skills=skills, native_tool_errors=errors)
     report["failure_stage"] = "native_diff"
     return collect_updates(project, baseline, task)
