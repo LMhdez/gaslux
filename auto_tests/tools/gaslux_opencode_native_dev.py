@@ -84,7 +84,8 @@ def local_stages(task):
         goals = [
             (row["adapter"], row["goal"] + "\nImplement exactly one plain function " + row["helper"]
              + "(metadata). No annotations, decorators, defaults, module docstring, module state, "
-             "IO or imports except re. Use type checks, exact dict keys and ValueError."),
+             "IO or imports except re. Use type checks, exact dict keys and ValueError. "
+             + functional.ADAPTER_SYNTAX),
             (row["consumer"], functional.instructions(row)
              + "\nOnly edit this existing consumer, not the helper or tests."),
             (test, row["goal"] + "\nImport unittest and " + row["helper"] + " from "
@@ -392,8 +393,8 @@ def prompt_for(task, upstream):
             feedback = ("The generated tests failed. Use the specified imports and exact valid UUID; assert ProbeRefusal only on invalid inputs. Define at least five tests."
                         if task["id"] == Q4OS_TASK else
                         "Generated tests failed or fewer than five ran. Use the exact specified helper and real positive and negative assertions.")
-        if correction == "REGISTERED_CONTRACT_RED" and task["id"] in functional.SPECS:
-            feedback = "The trusted contract rejected the previous edit. Follow the exact specification and preserve every other consumer AST node."
+        if task["id"] in functional.SPECS and correction in functional.FEEDBACK:
+            feedback = functional.FEEDBACK[correction]
         if not feedback:
             raise ValueError("NATIVE_STAGE_SCOPE")
         return prompt_for(dict(task, correction=None), upstream) + "\nPrevious candidate rejected: " + feedback

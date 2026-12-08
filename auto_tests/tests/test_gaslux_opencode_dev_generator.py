@@ -134,6 +134,9 @@ class FreeRoutes(unittest.TestCase):
     def test_http_diagnostics_only_expose_fixed_categories(self):
         for status, message, expected in ((400, "missing thought_signature SECRET", "thought_signature"),
                                           (404, "no endpoints SECRET", "endpoint_unavailable"),
+                                          (404, "No endpoints found that satisfy the max price SECRET", "endpoint_price_filter"),
+                                          (404, "No endpoints found matching required parameters SECRET", "endpoint_parameter_filter"),
+                                          (404, "No endpoints found matching data policy SECRET", "endpoint_data_policy"),
                                           (429, "SECRET", "quota"),
                                           (400, "unknown SECRET", "request_rejected")):
             self.assertEqual(proxy.upstream_error_kind(status, json.dumps({"error": {"message": message}}).encode()),
@@ -372,14 +375,14 @@ class NativeWorkspace(unittest.TestCase):
                     seen.append(product)
                     return True
 
-                with patch.object(functional, "check", side_effect=oracle) as check:
+                with patch.object(functional, "check_diagnosis", side_effect=lambda *args: "PASS" if oracle(*args) else "ORACLE_BEHAVIOR") as check:
                     self.assertEqual(generator.registered_checkpoint(row, 1, proposals, source, root), "PASS")
                     self.assertEqual(set(proposals), {row["adapter"]})
                     self.assertEqual(generator.registered_checkpoint(
                         row, 2, {**proposals, row["consumer"]: expected}, source, root), "PASS")
                     self.assertEqual(generator.registered_checkpoint(
                         row, 2, {**proposals, row["consumer"]: expected.replace("False", "True")},
-                        source, root), "REGISTERED_CONTRACT_RED")
+                        source, root), "CONSUMER_SCOPE")
                     self.assertEqual(check.call_count, 2)
                 self.assertEqual(consumer.read_text(), original)
                 self.assertTrue(all(not path.exists() for path in seen))

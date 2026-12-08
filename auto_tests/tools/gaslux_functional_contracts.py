@@ -55,6 +55,39 @@ def paths(specification):
     return {specification[k] for k in ("adapter", "consumer", "test")}
 
 
+ADAPTER_SYNTAX = (
+    "Use def with one unannotated parameter, no module docstring, and only optional import re. "
+    "Check type(metadata) is dict, then set(metadata) equals the required literal set; "
+    "do not call keys(), values(), items(), strip(), startswith(), or any other method. "
+    "Read with metadata['key'] or metadata.get('key'). Use ordinary local assignments, if, "
+    "comparisons, arithmetic, tuple/list/set literals, all/any comprehensions, and raise ValueError. "
+    "Only re.fullmatch and metadata.get attributes are allowed. Do not use augmented assignment, "
+    "assert, try/except, annotations, additional functions, or private names. "
+    "Check actual types before arithmetic or regex. Do not mutate metadata."
+)
+
+FEEDBACK = {
+    "AST_FUNCTION_COUNT": "Use exactly one plain top-level function.",
+    "AST_MODULE_SCOPE": "Remove module docstrings, constants and imports except import re.",
+    "AST_SIGNATURE": "Use the specified function name with one plain parameter; no annotations or defaults.",
+    "AST_NODE_SCOPE": "Use the allowed simple syntax only: no augmented assignments, asserts, try/except or nested functions.",
+    "AST_PRIVATE_NAME": "Do not use private or underscore-prefixed names.",
+    "AST_BINDING_SCOPE": "Do not shadow built-in names or re.",
+    "AST_MUTATION": "Do not assign to a subscript or attribute; use local variables only.",
+    "AST_ATTRIBUTE_SCOPE": "Only re.fullmatch and metadata.get are permitted; use set(metadata), not metadata.keys().",
+    "AST_CALL_SCOPE": "Use only type, isinstance, int, str, len, set, tuple, list, all, any, min, max and ValueError.",
+    "AST_DYNAMIC_CALL": "Do not call computed functions or subscripts.",
+    "AST_ASYNC": "No async comprehensions.",
+    "AST_SYNTAX": "Produce syntactically valid Python using the specified plain function.",
+    "CONSUMER_SCOPE": "Keep all existing consumer AST nodes exactly unchanged except the specified optional argument and result insertion.",
+    "ORACLE_BEHAVIOR": "A trusted behavioral assertion failed. Recheck all valid examples, exact keys, types, bounds, invalid values and unchanged legacy output.",
+    "ORACLE_EXCEPTION": "The trusted test received an unexpected exception. Validate types before operations and raise ValueError on all invalid metadata.",
+    "REGISTERED_CONTRACT_RED": "The trusted contract rejected the previous edit. Follow the exact specification and preserve every other consumer AST node.",
+}
+# Infrastructure failures are not model repair prompts.
+INFRASTRUCTURE_DIAGNOSES = frozenset({"ORACLE_RUNTIME", "ORACLE_OUTPUT", "CONSUMER_BASELINE"})
+
+
 def instructions(row):
     module = Path(row["adapter"]).stem
     return (
@@ -122,46 +155,50 @@ _CALLS = {"type", "isinstance", "int", "str", "len", "set", "tuple", "list",
           "all", "any", "min", "max", "ValueError"}
 
 
-def pure_adapter(row, raw):
+def adapter_diagnosis(row, raw):
     module = ast.parse(raw)
     functions = [node for node in module.body if isinstance(node, ast.FunctionDef)]
     if len(functions) != 1:
-        return False
+        return "AST_FUNCTION_COUNT"
     fn = functions[0]
     if any(node is not fn and ast.unparse(node) != "import re" for node in module.body):
-        return False
+        return "AST_MODULE_SCOPE"
     args = fn.args
     if (fn.name != row["helper"] or fn.decorator_list or fn.returns or fn.type_comment
             or args.posonlyargs or len(args.args) != 1 or args.args[0].annotation
             or args.defaults or args.kwonlyargs or args.vararg or args.kwarg
             or getattr(fn, "type_params", [])):
-        return False
+        return "AST_SIGNATURE"
     parameter = args.args[0].arg
     for node in ast.walk(fn):
         if not isinstance(node, _ALLOWED) or (isinstance(node, ast.FunctionDef) and node is not fn):
-            return False
+            return "AST_NODE_SCOPE"
         if isinstance(node, ast.Name) and node.id.startswith("_"):
-            return False
+            return "AST_PRIVATE_NAME"
         if isinstance(node, (ast.arg, ast.Name)):
             name = node.arg if isinstance(node, ast.arg) else node.id
             if (isinstance(node, ast.arg) or isinstance(node.ctx, ast.Store)) and name in _CALLS | {"re"}:
-                return False
+                return "AST_BINDING_SCOPE"
         if isinstance(node, (ast.Subscript, ast.Attribute)) and not isinstance(node.ctx, ast.Load):
-            return False
+            return "AST_MUTATION"
         if isinstance(node, ast.Attribute):
             if not isinstance(node.value, ast.Name) or (node.value.id, node.attr) not in {
                 ("re", "fullmatch"), (parameter, "get"),
             }:
-                return False
+                return "AST_ATTRIBUTE_SCOPE"
         if isinstance(node, ast.Call):
             if isinstance(node.func, ast.Name):
                 if node.func.id not in _CALLS or (node.func.id == "type" and (len(node.args) != 1 or node.keywords)):
-                    return False
+                    return "AST_CALL_SCOPE"
             elif not isinstance(node.func, ast.Attribute):
-                return False
+                return "AST_DYNAMIC_CALL"
         if isinstance(node, ast.comprehension) and node.is_async:
-            return False
-    return True
+            return "AST_ASYNC"
+    return "PASS"
+
+
+def pure_adapter(row, raw):
+    return adapter_diagnosis(row, raw) == "PASS"
 
 
 def scope(row, updates, original):
@@ -282,7 +319,7 @@ def program(row):
     return "TASK = " + repr(row["task"]) + "\n" + ORACLE
 
 
-def check(row, product, root):
+def check_diagnosis(row, product, root):
     """Use the existing networkless, credential-free controller sandbox."""
     from gaslux_opencode_native_dev import boundary, trial
     with tempfile.TemporaryDirectory(prefix="functional-contract-", dir=root) as temp:
@@ -296,5 +333,18 @@ def check(row, product, root):
             "/usr/bin/prlimit", "--cpu=20", "--as=536870912", "--nproc=96",
             "--fsize=8388608", "--", "/usr/bin/python3", "-B", "-c", program(row),
         ]
-        code, stdout, _ = trial.bounded_process(argv, scratch, {"PATH": "/usr/bin:/bin"}, timeout=30)
-        return code == 0 and stdout == b"GASLUX_FUNCTIONAL_CONTRACT_PASS\n"
+        code, stdout, stderr = trial.bounded_process(argv, scratch, {"PATH": "/usr/bin:/bin"}, timeout=30)
+        if code == 0:
+            return "PASS" if stdout == b"GASLUX_FUNCTIONAL_CONTRACT_PASS\n" else "ORACLE_OUTPUT"
+        # Fixed classifications are diagnostic only. Never accept on a
+        # traceback, print candidate text, or send stderr to the model.
+        if code is None or code < 0 or b'Traceback (most recent call last):' not in stderr:
+            return "ORACLE_RUNTIME"
+        last = stderr.rstrip().splitlines()[-1]
+        if last == b"AssertionError" or last.startswith(b"AssertionError:"):
+            return "ORACLE_BEHAVIOR"
+        return "ORACLE_EXCEPTION"
+
+
+def check(row, product, root):
+    return check_diagnosis(row, product, root) == "PASS"
