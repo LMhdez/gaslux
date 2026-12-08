@@ -434,7 +434,8 @@ class CheckpointGate:
         except trial.TrialFailure:
             return False
         tools = [row["part"] for row in rows if row["type"] == "tool_use"]
-        terminal = [part for part in tools if part.get("tool") in self.terminal]
+        terminal = [part for part in tools if type(part.get("tool")) is str
+                    and part["tool"] in self.terminal]
         ready = False
         if terminal and tools[-1] is terminal[-1]:
             state = terminal[-1].get("state")
@@ -469,6 +470,10 @@ class CheckpointGate:
                 return False
         updates = collect_updates(self.project, self.baseline, self.task)
         tree = ast.parse(updates[path])
+        if self.task["stage"] == 1:
+            if not any(isinstance(node, ast.FunctionDef) and node.name == "root_uuid"
+                       for node in tree.body):
+                return False
         if self.task["stage"] == 2:
             # Do not stop after only one of the two required consumer edits.
             # This is a readiness hint, not the functional acceptance check.

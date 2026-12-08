@@ -697,6 +697,44 @@ class DevAutonomyTests(unittest.TestCase):
             )
             self.assertIsNotNone(bound_cs)
 
+    def test_q4os_reviewed_pin_replays_license_without_network(self):
+        importer = autonomy.upstream_importer
+        upstream, get = importer.pinned_q4os_evidence(autonomy.configured_sources())
+        self.assertEqual(upstream["evidence_origin"], "reviewed_pin")
+        self.assertEqual(upstream["commit"], importer.Q4OS_PIN_COMMIT)
+        self.assertEqual(upstream["license"]["source_blob"], importer.Q4OS_PIN_FILES[0][2])
+        self.assertEqual(upstream["license"]["blob"], importer.Q4OS_PIN_FILES[1][2])
+        self.assertIn(b"def get_uuid():", upstream["bytes"])
+        notice_path, notice = importer.license_notice(
+            upstream["repository"], upstream["commit"], upstream["license"], {},
+            get=get, require_file_spdx=False)
+        self.assertTrue(autonomy.NOTICE_PATH_RE.fullmatch(notice_path))
+        self.assertIn(b"Source blob: " + importer.Q4OS_PIN_FILES[0][2].encode(), notice)
+        self.assertIn(b"GNU GENERAL PUBLIC LICENSE", notice)
+        with self.assertRaisesRegex(ValueError, "Q4OS_PIN_ROUTE"):
+            get(upstream["repository"], "/git/blobs/" + self.base)
+        with self.assertRaisesRegex(ValueError, "Q4OS_PIN_INVENTORY_MISMATCH"):
+            importer.pinned_q4os_evidence([{"repository": importer.Q4OS_PIN_REPO,
+                                           "sha": self.base, "roles": ["q4os"]}])
+
+    def test_q4os_pin_rejects_modified_and_missing_bytes(self):
+        import shutil
+        import tempfile
+
+        importer = autonomy.upstream_importer
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            destination = root / importer.Q4OS_PIN_DIRECTORY
+            shutil.copytree(importer.reuse.ROOT / importer.Q4OS_PIN_DIRECTORY, destination)
+            source = destination / importer.Q4OS_PIN_FILES[0][1]
+            raw = source.read_bytes()
+            source.write_bytes(bytes([raw[0] ^ 1]) + raw[1:])
+            with self.assertRaisesRegex(ValueError, "Q4OS_PIN_BLOB_MISMATCH"):
+                importer.pinned_q4os_evidence(autonomy.configured_sources(), root=root)
+            source.unlink()
+            with self.assertRaisesRegex(ValueError, "Q4OS_PIN_FILE_MISMATCH"):
+                importer.pinned_q4os_evidence(autonomy.configured_sources(), root=root)
+
     def test_upstream_search_does_not_send_build_scripts_to_agent(self):
         repo = "calamares/calamares"
         source = {"repository": repo, "sha": self.base, "roles": ["q4os"]}

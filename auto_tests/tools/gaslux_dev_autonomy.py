@@ -1212,11 +1212,24 @@ def generate_candidate_artifact(output_path, *, binary, repo, mode, evidence, ri
                         observation["status"] = "already_published_on_base"
                         continue
                 upstream = None
+                notice_get = _upstream_get
                 if gap["kind"] == "missing_distro_capability":
-                    upstream = search_upstream_for_gap(gap, configured_sources(), get=_upstream_get)
+                    if gap["id"] == "q4os-calamares-integration":
+                        try:
+                            upstream, notice_get = upstream_importer.pinned_q4os_evidence(configured_sources())
+                        except (OSError, ValueError):
+                            observation["status"] = "pinned_upstream_rejected"
+                            continue
+                    else:
+                        upstream = search_upstream_for_gap(gap, configured_sources(), get=_upstream_get)
                     if upstream is None:
                         observation["status"] = "no_verified_upstream"
                         continue
+                    observation["upstream"] = {
+                        "repository": upstream["repository"], "commit": upstream["commit"],
+                        "path": upstream["path"], "spdx": upstream["license"]["spdx"],
+                        "origin": upstream.get("evidence_origin", "live_verified"),
+                    }
                 accepted, observation["attempts"] = generator.generate(
                     binary, ripgrep, repo, base, gap, upstream, router, mode=mode, start_time=started, compare=probe,
                 )
@@ -1228,7 +1241,9 @@ def generate_candidate_artifact(output_path, *, binary, repo, mode, evidence, ri
                     continue
                 updates, witness = accepted
                 plan = build_generated_plan(gap, base, upstream, updates, live, fetch_live_bytes=fetch_live_bytes,
-                                            get=_upstream_get, witness=witness)
+                                            get=notice_get, witness=witness)
+                if plan is None:
+                    observation["status"] = "generated_plan_rejected"
             except (HTTPError, OSError, RuntimeError, ValueError, subprocess.TimeoutExpired) as exc:
                 observation["error"] = type(exc).__name__
                 continue

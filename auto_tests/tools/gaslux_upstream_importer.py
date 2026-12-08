@@ -3,7 +3,9 @@
 
 from __future__ import annotations
 
+import base64
 import hashlib
+from pathlib import Path
 import re
 from urllib.error import HTTPError
 
@@ -31,6 +33,68 @@ SAFE_DELTA_PATTERNS = (
     re.compile(r"auto_tests/tools/[a-z][a-z0-9_]{0,60}\.py\Z"),
     re.compile(r"auto_tests/(?:tests/)?test_[a-z0-9_]{1,64}\.py\Z"),
 )
+
+
+# Captured 2026-12-08 from GitHub's non-truncated exact-commit tree and
+# Contents API. These are reviewed source pins, not a mutable remote cache.
+# Changes require review of the inventory, both blobs and the contract.
+Q4OS_PIN_REPO = "calamares/calamares"
+Q4OS_PIN_COMMIT = "95aa33fd2f0ea6f081fe604fb84eb829fc806d86"
+Q4OS_PIN_DIRECTORY = Path("docs/upstream-evidence/calamares-95aa33fd2f0e")
+Q4OS_PIN_FILES = (
+    ("src/modules/bootloader/main.py", "bootloader-main.py.txt",
+     "4ac067b7b448100a8f10abcef517e231a981d332", 37104),
+    ("LICENSES/GPL-3.0-or-later.txt", "GPL-3.0-or-later.txt",
+     "94a9ed024d3859793618152ea559a168bbcbb5e2", 35147),
+)
+
+
+def pinned_q4os_evidence(sources, *, root=None):
+    """Return exact reviewed upstream evidence and an offline notice reader.
+
+    The reader exposes only the two captured regular-file tree entries and
+    their verified bytes. It is not a general GitHub API or a live metadata
+    assertion. Never substitute other files, commits or licenses.
+    """
+    matches = [row for row in sources
+               if row.get("repository", "").casefold() == Q4OS_PIN_REPO]
+    if (len(matches) != 1 or matches[0].get("sha") != Q4OS_PIN_COMMIT
+            or "q4os" not in matches[0].get("roles", ())):
+        raise ValueError("Q4OS_PIN_INVENTORY_MISMATCH")
+    directory = (reuse.ROOT if root is None else Path(root)) / Q4OS_PIN_DIRECTORY
+    rows, blobs = [], {}
+    for path, filename, sha, size in Q4OS_PIN_FILES:
+        file = directory / filename
+        if file.is_symlink() or not file.is_file() or file.stat().st_size != size:
+            raise ValueError("Q4OS_PIN_FILE_MISMATCH")
+        raw = file.read_bytes()
+        if len(raw) != size or git_blob_sha(raw) != sha:
+            raise ValueError("Q4OS_PIN_BLOB_MISMATCH")
+        blobs[sha] = raw
+        rows.append({"path": path, "sha": sha, "mode": "100644", "type": "blob"})
+    def get(repository, route):
+        if repository.casefold() != Q4OS_PIN_REPO:
+            raise ValueError("Q4OS_PIN_ROUTE")
+        if route == "":
+            # Public status was verified when the exact snapshot was captured.
+            return {"full_name": Q4OS_PIN_REPO, "private": False}
+        if route == f"/git/trees/{Q4OS_PIN_COMMIT}?recursive=1":
+            return {"tree": [dict(row) for row in rows], "truncated": False}
+        for sha, raw in blobs.items():
+            if route == f"/git/blobs/{sha}":
+                return {"sha": sha, "encoding": "base64", "size": len(raw),
+                        "content": base64.b64encode(raw).decode("ascii")}
+        raise ValueError("Q4OS_PIN_ROUTE")
+    path, _, source_sha, _ = Q4OS_PIN_FILES[0]
+    raw = _fetch_verified_blob(Q4OS_PIN_REPO, Q4OS_PIN_COMMIT, path,
+                               get=get, expected_sha=source_sha)
+    lic = verify_reuse_file_license(Q4OS_PIN_REPO, Q4OS_PIN_COMMIT, path, raw,
+                                    get(Q4OS_PIN_REPO, f"/git/trees/{Q4OS_PIN_COMMIT}?recursive=1"),
+                                    get=get)
+    if lic is None or lic["blob"] != Q4OS_PIN_FILES[1][2]:
+        raise ValueError("Q4OS_PIN_LICENSE_MISMATCH")
+    return ({"repository": Q4OS_PIN_REPO, "commit": Q4OS_PIN_COMMIT, "path": path,
+             "license": lic, "bytes": raw[:6000], "evidence_origin": "reviewed_pin"}, get)
 
 
 def verify_reuse_file_license(repository, commit, source_path, raw, tree, *, get=reuse.public_get):

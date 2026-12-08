@@ -267,7 +267,12 @@ class NativeWorkspace(unittest.TestCase):
             destination = root / path
             destination.parent.mkdir(parents=True)
             destination.write_text("x = 1\n")
-            self.assertFalse(gate.review(raw[:-1], stderr))
+            self.assertFalse(gate.review(raw, stderr))
+            destination.write_text("def root_uuid(partitions):\n    return None\n")
+            # Different stream length triggers another observation; the fixed
+            # contract still decides whether this deliberately wrong code passes.
+            raw += b"\n"
+            self.assertFalse(gate.review(raw[:-2], stderr))
             result = []
             worker = threading.Thread(target=lambda: result.append(
                 gate.before_forward(body, native.time.monotonic() + 5)))
