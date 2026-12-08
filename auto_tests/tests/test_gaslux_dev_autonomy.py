@@ -1,5 +1,6 @@
 from pathlib import Path
 import sys
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -112,6 +113,62 @@ class DevAutonomyTests(unittest.TestCase):
         sources[autonomy.Q4OS_SAFETY_CONSUMER] = consumer
         sources[autonomy.Q4OS_SAFETY_ADAPTER] += b"import subprocess\n"
         self.assertFalse(autonomy.q4os_read_only_scope(sources, before))
+
+    def test_independent_q4os_check_copies_exact_bytes_and_emits_only_passing_receipt(self):
+        before = b"def probe_q4os(*, source):\n    result = {'installationAuthorized': False}\n    return result\n"
+        consumer = (
+            b"def probe_q4os(*, source, calamares_partitions=None):\n"
+            b"    result = {'installationAuthorized': False}\n"
+            b"    if calamares_partitions is not None:\n"
+            b"        from gaslux_q4os_calamares_adapter import root_uuid\n"
+            b"        result['calamaresRootUuid'] = root_uuid(calamares_partitions)\n"
+            b"    return result\n"
+        )
+        adapter = b"def root_uuid(partitions):\n    return 'example'\n"
+        sources = {
+            autonomy.Q4OS_SAFETY_CONSUMER: consumer,
+            autonomy.Q4OS_SAFETY_ADAPTER: adapter,
+            autonomy.Q4OS_SAFETY_TEST: b"",
+        }
+        live = {autonomy.Q4OS_SAFETY_CONSUMER: ("100644", "blob", "c" * 40)}
+        candidate = {path: ("100644", "blob", "d" * 40) for path in sources}
+        for verdict in ("PASS", "RED"):
+            with self.subTest(verdict=verdict), tempfile.TemporaryDirectory() as directory:
+                checkout = Path(directory) / "checkout"
+                original = checkout / autonomy.Q4OS_SAFETY_CONSUMER
+                original.parent.mkdir(parents=True)
+                original.write_bytes(before)
+                output = Path(directory) / "output"
+                output.touch()
+                examined = []
+
+                def oracle(product, root):
+                    self.assertEqual(product.parent, root)
+                    self.assertEqual((product / autonomy.Q4OS_SAFETY_CONSUMER).read_bytes(), consumer)
+                    self.assertEqual((product / autonomy.Q4OS_SAFETY_ADAPTER).read_bytes(), adapter)
+                    self.assertFalse((product / autonomy.Q4OS_SAFETY_TEST).exists())
+                    examined.append(root)
+                    return verdict
+
+                with (
+                    patch.dict(autonomy.os.environ, {"GITHUB_OUTPUT": str(output)}),
+                    patch.object(autonomy, "current_base", return_value=self.base),
+                    patch.object(autonomy.subprocess, "check_output", return_value=self.base + "\n"),
+                    patch.object(autonomy, "tree", side_effect=[live, candidate]),
+                    patch.object(autonomy, "pull_requests", return_value=[self.pr]),
+                    patch.object(autonomy, "validate_published_gen_pr", return_value=True),
+                    patch.object(autonomy, "ci_state", return_value="passed"),
+                    patch.object(autonomy, "_fetch_blob_map", side_effect=[sources, {autonomy.Q4OS_SAFETY_CONSUMER: before}]),
+                    patch("gaslux_opencode_native_dev.q4os_check", side_effect=oracle) as check,
+                ):
+                    autonomy.independently_check_q4os(checkout)
+                check.assert_called_once()
+                self.assertFalse(examined[0].exists())
+                self.assertEqual(original.read_bytes(), before)
+                self.assertEqual(
+                    output.read_text(),
+                    f"q4os_receipt=456:{self.base}:{self.head}\n" if verdict == "PASS" else "",
+                )
 
     def test_safety_never_approves_changes_to_existing_installer_code(self):
         target = "auto_tests/tools/fixture_example.py"
