@@ -64,32 +64,34 @@ class MainAutonomyRoleTests(unittest.TestCase):
     def test_ready_pr_publishes_exact_marker_and_draft_only_previews(self):
         posts = []
 
-        def fake_rest(method, path, token, payload=None):
+        def fake_rest(method, path, token, payload=None, *, allow_next=False):
+            def ret(val):
+                return (val, False) if allow_next else val
             if path == "/apps/gaslux-independent-safety":
-                return {"id": 5936904, "slug": "gaslux-independent-safety"}
+                return ret({"id": 5936904, "slug": "gaslux-independent-safety"})
             if path.startswith("/installation/repositories"):
-                return {"total_count": 1, "repositories": [{"id": R.RID, "full_name": R.REPO}]}
+                return ret({"total_count": 1, "repositories": [{"id": R.RID, "full_name": R.REPO}]})
             if path == "/users/gaslux-independent-safety%5Bbot%5D":
-                return {"id": 361554749, "login": "gaslux-independent-safety[bot]", "type": "Bot"}
+                return ret({"id": 361554749, "login": "gaslux-independent-safety[bot]", "type": "Bot"})
             if path == f"/repos/{R.REPO}/git/ref/heads/main":
-                return {"object": {"sha": self.base}}
+                return ret({"object": {"sha": self.base}})
             if path.startswith(f"/repos/{R.REPO}/pulls?state=open"):
-                return [self.pr]
+                return ret([self.pr])
             if path == f"/repos/{R.REPO}/pulls/503":
-                return self.pr
+                return ret(self.pr)
             if path.startswith(f"/repos/{R.REPO}/commits/{self.head}/statuses"):
-                return []
+                return ret([])
             if path.startswith(f"/repos/{R.REPO}/pulls/503/files"):
-                return self.files
+                return ret(self.files)
             if path.startswith(f"/repos/{R.REPO}/commits/{self.head}/check-runs"):
-                return {"total_count": len(self.checks), "check_runs": self.checks}
+                return ret({"total_count": len(self.checks), "check_runs": self.checks})
             if path == f"/repos/{R.REPO}/git/commits/{self.head}":
-                return {"sha": self.head, "tree": {"sha": self.tree}}
+                return ret({"sha": self.head, "tree": {"sha": self.tree}})
             if path == f"/repos/{R.REPO}/git/commits/{self.comp}":
-                return {"sha": self.comp, "parents": [{"sha": self.base}, {"sha": self.head}]}
+                return ret({"sha": self.comp, "parents": [{"sha": self.base}, {"sha": self.head}]})
             if method == "POST" and path == f"/repos/{R.REPO}/statuses/{self.head}":
                 posts.append(payload)
-                return {"id": 9101, **payload, "creator": {"id": 361554749}}
+                return ret({"id": 9101, **payload, "creator": {"id": 361554749}})
             raise AssertionError((method, path))
 
         with patch.object(R, "rest", side_effect=fake_rest):
@@ -111,25 +113,27 @@ class MainAutonomyRoleTests(unittest.TestCase):
         posts = []
         stale_pr = {**self.pr, "base": {"ref": "main", "sha": "0" * 40, "repo": {"id": R.RID}}}
 
-        def fake_rest(method, path, token, payload=None):
+        def fake_rest(method, path, token, payload=None, *, allow_next=False):
+            def ret(val):
+                return (val, False) if allow_next else val
             if path == "/apps/gaslux-independent-owner":
-                return {"id": 5936940, "slug": "gaslux-independent-owner"}
+                return ret({"id": 5936940, "slug": "gaslux-independent-owner"})
             if path.startswith("/installation/repositories"):
-                return {"total_count": 1, "repositories": [{"id": R.RID, "full_name": R.REPO}]}
+                return ret({"total_count": 1, "repositories": [{"id": R.RID, "full_name": R.REPO}]})
             if path == "/users/gaslux-independent-owner%5Bbot%5D":
-                return {"id": 361556198, "login": "gaslux-independent-owner[bot]", "type": "Bot"}
+                return ret({"id": 361556198, "login": "gaslux-independent-owner[bot]", "type": "Bot"})
             if path == f"/repos/{R.REPO}/git/ref/heads/main":
-                return {"object": {"sha": self.base}}
+                return ret({"object": {"sha": self.base}})
             if path.startswith(f"/repos/{R.REPO}/pulls?state=open"):
-                return [stale_pr]
+                return ret([stale_pr])
             if path == f"/repos/{R.REPO}/pulls/503":
-                return stale_pr
+                return ret(stale_pr)
             if path.startswith(f"/repos/{R.REPO}/commits/{self.head}/statuses"):
-                return [{"id": 500, "context": "gaslux-main/owner-v1", "state": "success",
-                         "description": "old", "creator": {"id": 361556198}}]
+                return ret([{"id": 500, "context": "gaslux-main/owner-v1", "state": "success",
+                             "description": "old", "creator": {"id": 361556198}}])
             if method == "POST" and path == f"/repos/{R.REPO}/statuses/{self.head}":
                 posts.append(payload)
-                return {"id": 9200, **payload, "creator": {"id": 361556198}}
+                return ret({"id": 9200, **payload, "creator": {"id": 361556198}})
             raise AssertionError((method, path))
 
         env_owner = {**self.env_safety, "GITHUB_JOB": "independent_main_owner"}

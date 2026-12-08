@@ -89,7 +89,7 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
         raise ValueError("Unexpected GitHub API redirect")
 
 
-def rest(method, path, token, payload=None):
+def rest(method, path, token, payload=None, *, allow_next=False):
     need(method in ("GET", "POST") and path.startswith("/") and "://" not in path
          and ".." not in path and not any(c.isspace() for c in path), "Invalid API path")
     need(isinstance(token, str) and token and not any(c.isspace() for c in token), "Missing token")
@@ -107,9 +107,57 @@ def rest(method, path, token, payload=None):
     )
     with urllib.request.build_opener(NoRedirect()).open(req, timeout=25) as resp:
         data = resp.read(8_000_001)
-        need(len(data) <= 8_000_000 and 'rel="next"' not in resp.headers.get("Link", ""),
+        has_next = 'rel="next"' in resp.headers.get("Link", "")
+        need(len(data) <= 8_000_000 and (allow_next or not has_next),
              "Oversize or paginated API response")
-        return json.loads(data)
+        parsed = json.loads(data)
+        return (parsed, has_next) if allow_next else parsed
+
+
+def rest_all_open_prs(token):
+    rows = []
+    seen = set()
+    for page in range(1, 21):
+        items, has_next = rest(
+            "GET",
+            f"/repos/{REPO}/pulls?state=open&sort=created&direction=asc&per_page=100&page={page}",
+            token,
+            allow_next=True,
+        )
+        need(type(items) is list and len(items) <= 100, "Malformed open PR page")
+        for p in items:
+            need(type(p.get("id")) is int and p["id"] not in seen, "Duplicate open PR ID")
+            seen.add(p["id"])
+            rows.append(p)
+        if not has_next or len(items) < 100:
+            return rows
+    raise ValueError("Open PR inventory exceeds 2000 bound")
+
+
+def rest_all_check_runs(head, token):
+    rows = []
+    seen = set()
+    total = None
+    for page in range(1, 11):
+        body, has_next = rest(
+            "GET",
+            f"/repos/{REPO}/commits/{head}/check-runs?per_page=100&page={page}",
+            token,
+            allow_next=True,
+        )
+        need(type(body) is dict and type(body.get("check_runs")) is list, "Malformed check-runs page")
+        if total is None:
+            total = body.get("total_count")
+            need(type(total) is int and 0 <= total <= 1000, "Invalid check-runs total_count")
+        items = body["check_runs"]
+        for c in items:
+            need(type(c.get("id")) is int and c["id"] not in seen, "Duplicate check-run ID")
+            seen.add(c["id"])
+            rows.append(c)
+        if not has_next or len(items) < 100:
+            need(len(rows) == total, "Incomplete paginated check-runs inventory")
+            return rows
+    raise ValueError("Check-runs inventory exceeds 1000 bound")
 
 
 def safe_relpath(path):
@@ -389,8 +437,7 @@ def run_role(role, token, *, publish=True, env=None):
 
     live_main = rest("GET", f"/repos/{REPO}/git/ref/heads/main", token)["object"]["sha"]
     need(SHA.fullmatch(live_main) is not None, "Invalid live main ref")
-    open_prs = rest("GET", f"/repos/{REPO}/pulls?state=open&per_page=100", token)
-    need(type(open_prs) is list and len(open_prs) < 100, "Incomplete open PR list")
+    open_prs = rest_all_open_prs(token)
 
     main_prs = sorted(
         [p for p in open_prs if (p.get("base") or {}).get("ref") == "main"],
@@ -451,10 +498,8 @@ def run_role(role, token, *, publish=True, env=None):
                 if fname in ALLOWED_WORKFLOWS and f.get("status") != "removed":
                     wf_blobs[fname] = _fetch_blob_text(fname, head, token)
                     base_wf_blobs[fname] = _fetch_blob_text(fname, live_main, token)
-        checks_resp = rest("GET", f"/repos/{REPO}/commits/{head}/check-runs?per_page=100", token)
-        need(checks_resp.get("total_count") == len(checks_resp.get("check_runs", [])) < 100,
-             "Incomplete check-runs inventory")
-        verdict = evaluator(pr, files, checks_resp["check_runs"], wf_blobs, base_wf_blobs)
+        check_runs = rest_all_check_runs(head, token)
+        verdict = evaluator(pr, files, check_runs, wf_blobs, base_wf_blobs)
 
         if not verdict["approved"]:
             if publish and prior_success is not None and not already_revoked:
