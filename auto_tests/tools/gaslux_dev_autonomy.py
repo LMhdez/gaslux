@@ -30,6 +30,7 @@ from gaslux_dev_reuse_queue import (  # noqa: E402
 )
 from gaslux_public_reuse_sources import configured_sources, safe_scan  # noqa: E402
 import gaslux_upstream_importer as upstream_importer  # noqa: E402
+import gaslux_functional_contracts as functional  # noqa: E402
 
 WORKFLOWS = {
     "windows-guest-recovery-evidence.yml": {"evidence-python", "evidence-powershell"},
@@ -428,7 +429,9 @@ def ci_state(pr, failures=None):
     branch = pr["head"]["ref"]
     query = urlencode({"head_sha": head, "branch": branch, "event": "pull_request", "per_page": 30})
     workflows = WORKFLOWS
-    if branch.startswith(f"{GEN_PREFIX}q4os-calamares-integration-"):
+    if branch.startswith(tuple(f"{GEN_PREFIX}{task}-" for task in (
+        "q4os-calamares-integration", "hop-shrink-integration", "cachyos-archiso-integration",
+    ))):
         workflows = {**workflows, "gaslux-lab-media-probe.yml": {"read-only-contracts"}}
     for workflow, required in workflows.items():
         runs = api("GET", f"/actions/workflows/{workflow}/runs?{query}")
@@ -573,7 +576,52 @@ def independently_check_q4os(checkout):
                 return
         with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
             output.write(f"q4os_receipt={candidate['number']}:{base}:{head}\n")
-        return
+        return True
+
+
+def registered_scope(row, updates, live):
+    product = {path: raw for path, raw in updates.items() if not NOTICE_PATH_RE.fullmatch(path)}
+    if (row["consumer"] not in live or row["adapter"] in live or row["test"] in live
+            or set(product) != functional.paths(row)):
+        return False
+    original = _fetch_blob_map({row["consumer"]: live[row["consumer"]]})[row["consumer"]]
+    return functional.scope(row, product, original)
+
+
+def independently_check_registered(checkout):
+    """Evaluate exact generated metadata changes with trusted cross-distro assertions."""
+    base = current_base()
+    if subprocess.check_output(["git", "-C", str(checkout), "rev-parse", "HEAD"], text=True).strip() != base:
+        return False
+    live = tree(base)
+    for candidate in pull_requests("dev"):
+        row = functional.task_for_id(candidate["head"]["ref"].removeprefix(GEN_PREFIX))
+        if (row is None or candidate["draft"] or not validate_published_gen_pr(candidate, base, live)
+                or ci_state(candidate) != "passed"):
+            continue
+        head = candidate["head"]["sha"]
+        changes = delta(live, tree(head))
+        if any(entry is None or entry[:2] != ("100644", "blob") for entry in changes.values()):
+            continue
+        sources = _fetch_blob_map(changes)
+        if not registered_scope(row, sources, live):
+            continue
+        with tempfile.TemporaryDirectory(prefix="gaslux-functional-safety-") as directory:
+            root = Path(directory)
+            product = root / "product"
+            shutil.copytree(checkout / "assets" / "live", product / "assets" / "live", symlinks=True)
+            for path in (row["adapter"], row["consumer"]):
+                target = product / path
+                if target.is_symlink():
+                    raise ValueError("Unexpected functional symlink")
+                target.write_bytes(sources[path])
+            if not functional.check(row, product, root):
+                report(status="functional_safety_rejected", task=row["task"], pr=candidate["number"], head=head)
+                continue
+        with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+            output.write(f"functional_receipt={row['task']}:{candidate['number']}:{base}:{head}\n")
+        return True
+    return False
 
 
 def review_generated_candidate(reviewer):
@@ -589,7 +637,12 @@ def review_generated_candidate(reviewer):
         head = candidate["head"]["sha"]
         changes = delta(live, tree(head))
         q4os = os.getenv("GASLUX_Q4OS_SAFETY_RECEIPT") == f"{number}:{base}:{head}"
-        if not q4os:
+        row = functional.task_for_id(candidate["head"]["ref"].removeprefix(GEN_PREFIX))
+        registered = bool(row and os.getenv("GASLUX_FUNCTIONAL_SAFETY_RECEIPT") ==
+                          f"{row['task']}:{number}:{base}:{head}")
+        if registered and not registered_scope(row, _fetch_blob_map(changes), live):
+            continue
+        if not q4os and not registered:
             fixture = offline_fixture(changes)
             if not fixture or any(path in live for path in changes):
                 continue
@@ -615,7 +668,8 @@ def review_generated_candidate(reviewer):
         receipt = api("POST", f"/pulls/{number}/reviews", {
             "commit_id": head, "event": "APPROVE",
             "body": ("Independent Safety verified trusted CI and the isolated Q4OS preflight contract."
-                     if q4os else "Independent Safety verified trusted CI and the read-only diagnostic scope."),
+                     if q4os else "Independent Safety verified trusted CI and the isolated six-distribution metadata contract."
+                     if registered else "Independent Safety verified trusted CI and the read-only diagnostic scope."),
         })
         if (receipt.get("state") != "APPROVED" or receipt.get("commit_id") != head
                 or (receipt.get("user") or {}).get("id") != reviewer):
@@ -1308,6 +1362,10 @@ def _upstream_get(repo_name, route):
     return json.loads(raw)
 
 
+def generation_format(task_id):
+    return "ruff-contract-v1" if task_id in functional.SPECS else GEN_FORMAT
+
+
 def build_generated_plan(gap, base, upstream, updates, live, *, fetch_live_bytes, get, witness):
     updates = dict(updates)
     if upstream and gap["kind"] == "missing_distro_capability":
@@ -1319,13 +1377,16 @@ def build_generated_plan(gap, base, upstream, updates, live, *, fetch_live_bytes
         if notice_path in live and fetch_live_bytes(notice_path) != notice_bytes:
             return None
         updates[notice_path] = notice_bytes
+    row = functional.SPECS.get(gap["id"])
+    if row and not registered_scope(row, updates, live):
+        return None
     bound = bind_generated_updates(updates, live)
     if bound is None:
         return None
     source_sha = upstream["commit"] if upstream and gap["kind"] == "missing_distro_capability" else base
     commit_type = "feat" if gap["kind"] == "missing_distro_capability" else "test"
     return {
-        "task_id": f"{gap['id']}-{GEN_FORMAT}-{source_sha[:12]}", "source_sha": source_sha, "updates_bytes": bound,
+        "task_id": f"{gap['id']}-{generation_format(gap['id'])}-{source_sha[:12]}", "source_sha": source_sha, "updates_bytes": bound,
         "prefix": GEN_PREFIX, "commit_msg": f"{commit_type}(autonomy): {gap['id']} via OpenCode",
         "title": f"dev: {gap['id']} via OpenCode",
         "body": (f"OpenCode {witness['opencode_version']} used `{witness['provider']}/{witness['model']}` "
@@ -1366,7 +1427,7 @@ def generate_candidate_artifact(output_path, *, binary, repo, mode, evidence, ri
             receipt["tasks"].append(observation)
             try:
                 if not probe:
-                    refs = api("GET", f"/git/matching-refs/heads/{GEN_PREFIX}{gap['id']}-{GEN_FORMAT}-", cache=False)
+                    refs = api("GET", f"/git/matching-refs/heads/{GEN_PREFIX}{gap['id']}-{generation_format(gap['id'])}-", cache=False)
                     if any(row["ref"].endswith("-" + base) for row in refs):
                         observation["status"] = "already_published_on_base"
                         continue
@@ -1459,6 +1520,9 @@ def load_and_validate_candidate(candidate_path, base, live):
         raw = base64.b64decode(b64, validate=True)
         resolver._validate_merged_bytes(path, raw)
         raw_updates[path] = raw
+    row = functional.task_for_id(str(data["task_id"]))
+    if row and not registered_scope(row, raw_updates, live):
+        return None
     bound = bind_generated_updates(raw_updates, live)
     if bound is None:
         return None
@@ -1494,6 +1558,9 @@ def validate_published_gen_pr(pr, base, live):
         for path, raw in pr_bytes.items():
             resolver._validate_merged_bytes(path, raw)
     except (ValueError, KeyError, OSError, resolver.ConflictResolutionError):
+        return False
+    row = functional.task_for_id(branch.removeprefix(GEN_PREFIX))
+    if row and not registered_scope(row, pr_bytes, live):
         return False
     return bind_generated_updates(pr_bytes, live) is not None
 
@@ -1643,7 +1710,9 @@ def main():
     elif args.role == "safety-check":
         if args.dev_checkout is None:
             parser.error("The exact dev checkout is required for Safety validation")
-        independently_check_q4os(args.dev_checkout.resolve(strict=True))
+        checkout = args.dev_checkout.resolve(strict=True)
+        if not independently_check_q4os(checkout):
+            independently_check_registered(checkout)
     elif args.role == "safety":
         from gaslux_supervised_admission import review_app_actor
 

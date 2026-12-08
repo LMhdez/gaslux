@@ -170,6 +170,82 @@ class DevAutonomyTests(unittest.TestCase):
                     f"q4os_receipt=456:{self.base}:{self.head}\n" if verdict == "PASS" else "",
                 )
 
+    def test_registered_safety_receipts_are_bound_to_task_base_head_and_scope(self):
+        import ast
+
+        for task, row in autonomy.functional.SPECS.items():
+            with self.subTest(task=task):
+                original = (
+                    f"def {row['function']}(*, x):\n    return {{'writeAuthorized': False}}\n"
+                    if row["direct"] else
+                    f"def {row['function']}(*, x):\n    result = {{'writeAuthorized': False}}\n    return result\n"
+                ).encode()
+                sources = {
+                    row["consumer"]: ast.unparse(autonomy.functional.expected_consumer(row, original)).encode(),
+                    row["adapter"]: f"def {row['helper']}(metadata):\n    return 0\n".encode(),
+                    row["test"]: b"",
+                }
+                live = {row["consumer"]: ("100644", "blob", "c" * 40)}
+                candidate = {path: ("100644", "blob", "d" * 40) for path in sources}
+                self.pr["head"]["ref"] = f"{autonomy.GEN_PREFIX}{task}-ruff-contract-v1-{self.base}"
+                receipt = f"{task}:456:{self.base}:{self.head}"
+                for verdict in (True, False):
+                    with tempfile.TemporaryDirectory() as directory:
+                        root = Path(directory)
+                        checkout = root / "checkout"
+                        consumer = checkout / row["consumer"]
+                        consumer.parent.mkdir(parents=True)
+                        consumer.write_bytes(original)
+                        output = root / "output"
+                        output.touch()
+                        examined = []
+
+                        def oracle(spec, product, scratch):
+                            self.assertEqual(spec, row)
+                            self.assertEqual(product.parent, scratch)
+                            for path in (row["consumer"], row["adapter"]):
+                                self.assertEqual((product / path).read_bytes(), sources[path])
+                            self.assertFalse((product / row["test"]).exists())
+                            examined.append(scratch)
+                            return verdict
+
+                        with (
+                            patch.dict(autonomy.os.environ, {"GITHUB_OUTPUT": str(output)}),
+                            patch.object(autonomy, "current_base", return_value=self.base),
+                            patch.object(autonomy.subprocess, "check_output", return_value=self.base + "\n"),
+                            patch.object(autonomy, "tree", side_effect=[live, candidate]),
+                            patch.object(autonomy, "pull_requests", return_value=[self.pr]),
+                            patch.object(autonomy, "validate_published_gen_pr", return_value=True),
+                            patch.object(autonomy, "ci_state", return_value="passed"),
+                            patch.object(autonomy, "_fetch_blob_map", side_effect=[sources, {row["consumer"]: original}]),
+                            patch.object(autonomy.functional, "check", side_effect=oracle) as check,
+                        ):
+                            self.assertEqual(autonomy.independently_check_registered(checkout), verdict)
+                        check.assert_called_once()
+                        self.assertFalse(examined[0].exists())
+                        self.assertEqual(consumer.read_bytes(), original)
+                        self.assertEqual(output.read_text(), "functional_receipt=" + receipt + "\n" if verdict else "")
+                for evidence, allowed in ((receipt, True), ("", False), (receipt[:-40] + "e" * 40, False),
+                                          ("wrong-task:" + receipt.split(":", 1)[1], False)):
+                    with (
+                        patch.dict(autonomy.os.environ, {"GASLUX_SAFETY_REVIEWER_ID": "42",
+                                   "GASLUX_FUNCTIONAL_SAFETY_RECEIPT": evidence,
+                                   "GASLUX_Q4OS_SAFETY_RECEIPT": ""}),
+                        patch.object(autonomy, "current_base", return_value=self.base),
+                        patch.object(autonomy, "tree", side_effect=[live, candidate]),
+                        patch.object(autonomy, "pull_requests", return_value=[self.pr]),
+                        patch.object(autonomy, "validate_published_gen_pr", return_value=True),
+                        patch.object(autonomy, "ci_state", return_value="passed"),
+                        patch.object(autonomy, "_fetch_blob_map", side_effect=[sources, {row["consumer"]: original}]),
+                        patch.object(autonomy, "api", side_effect=[self.pr, [], {"id": 5, "state": "APPROVED",
+                                     "commit_id": self.head, "user": {"id": 42}}]) as api,
+                    ):
+                        autonomy.review_generated_candidate(42)
+                        posts = [call for call in api.call_args_list if call.args[0] == "POST"]
+                        self.assertEqual(len(posts), int(allowed))
+                        if allowed:
+                            self.assertEqual(posts[0].args[2]["commit_id"], self.head)
+
     def test_safety_never_approves_changes_to_existing_installer_code(self):
         target = "auto_tests/tools/fixture_example.py"
         fixture = "auto_tests/tests/test_fixture_example.py"
@@ -975,21 +1051,23 @@ class DevAutonomyTests(unittest.TestCase):
         import base64
         import hashlib
 
+        import ast
+
+        row = autonomy.functional.SPECS["hop-shrink-integration"]
+        original = b"def plan_target_provisioning(*, x):\n    return {'writeAuthorized': False}\n"
         fixture = {
             "updates": {
-                "assets/live/gaslux_hop_shrink_adapter.py": (
-                    "def validate_shrink_gib(free_gib: int, requested_gib: int) -> bool:\n"
-                    "    return type(free_gib) is int and type(requested_gib) is int and requested_gib >= 20 and free_gib >= requested_gib + 10\n"
+                row["adapter"]: (
+                    "def reclaimable_bytes(metadata):\n"
+                    "    return metadata['currentBytes'] - metadata['targetBytes']\n"
                 ),
-                "auto_tests/tests/test_hop_shrink_adapter.py": (
+                row["consumer"]: ast.unparse(autonomy.functional.expected_consumer(row, original)),
+                row["test"]: (
                     "import unittest\n"
-                    "from gaslux_hop_shrink_adapter import validate_shrink_gib\n"
+                    "from gaslux_hop_shrink_adapter import reclaimable_bytes\n"
                     "class ShrinkTests(unittest.TestCase):\n"
                     "    def test_shrink_bounds(self):\n"
-                    "        self.assertTrue(validate_shrink_gib(60, 40))\n"
-                    "        self.assertFalse(validate_shrink_gib(45, 40))\n"
-                    "if __name__ == '__main__':\n"
-                    "    unittest.main()\n"
+                    "        self.assertEqual(reclaimable_bytes({'currentBytes': 8192, 'targetBytes': 6144}), 2048)\n"
                 ),
             },
         }
@@ -1027,7 +1105,10 @@ class DevAutonomyTests(unittest.TestCase):
 
         witness = {"opencode_version": "1.19.6", "provider": "zen", "model": "deepseek-v4.1-flash-free",
                    "cases": 1, "tested_sha256": "a" * 64}
-        with patch.object(autonomy, "required_ci_bytes", return_value=(b"", [])):
+        with (
+            patch.object(autonomy, "required_ci_bytes", return_value=(b"", [])),
+            patch.object(autonomy, "_fetch_blob_map", return_value={row["consumer"]: original}),
+        ):
             plan = autonomy.build_generated_plan(
                 shrink_gap, self.base, upstream, {path: text.encode() for path, text in fixture["updates"].items()}, live,
                 fetch_live_bytes=lambda path: b"# provisioning\n", get=lambda repo, route: routes[route], witness=witness,
