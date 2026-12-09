@@ -1007,7 +1007,7 @@ class FinalProviderValidation(unittest.TestCase):
                     return diagnosis
 
                 with (
-                    patch.object(generator.runtime, "run", return_value=(None, [], [])),
+                    patch.object(generator.runtime, "run", return_value=(None, [], [])) as runtime_run,
                     patch.object(generator, "verify_journal", return_value=(raw, 5)),
                     patch.object(generator, "format_native_python", return_value=formatted) as formatter,
                     patch.object(generator, "candidate_tests", return_value={
@@ -1017,6 +1017,7 @@ class FinalProviderValidation(unittest.TestCase):
                 ):
                     updates, receipt = generator.attempt(
                         None, None, route, {"task": task, "references": {}}, source, root, 120)
+                self.assertEqual(runtime_run.call_args.args[4], generator.REGISTERED_CLOUD_PROMPT)
                 self.assertEqual(receipt["accepted"], accepted)
                 self.assertEqual(receipt["independent_contract"], diagnosis)
                 formatter.assert_called_once_with({p: b.decode() for p, b in raw.items()})
