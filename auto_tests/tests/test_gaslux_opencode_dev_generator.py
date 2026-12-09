@@ -442,6 +442,47 @@ class NativeWorkspace(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "NATIVE_STAGE_SCOPE"):
             native.local_stages(dict(task, editable=[test, native.Q4OS_CONSUMER]))
 
+    def test_registered_consumer_read_is_exact_function_range(self):
+        import gaslux_functional_contracts as functional
+
+        for row in functional.SPECS.values():
+            with self.subTest(task=row["task"]), tempfile.TemporaryDirectory() as temp:
+                root = Path(temp)
+                consumer = root / row["consumer"]
+                consumer.parent.mkdir(parents=True)
+                content = ("# unrelated\n" * 100
+                           + f"def {row['function']}(*, value):\n"
+                           + "    return {'writeAuthorized': False}\n\n"
+                           + "# trailing unrelated source\n" * 100)
+                consumer.write_text(content)
+                task = dict(self.task(), id=row["task"], target=row["consumer"],
+                            test=row["test"], editable=sorted(functional.paths(row)),
+                            instructions=functional.instructions(row))
+                stages = native.local_stages(task)
+                self.assertIsNone(native.consumer_read_range(stages[0], root))
+                self.assertEqual(native.consumer_read_range(stages[1], root), (101, 2))
+                prompt = native.prompt_for(dict(stages[1], consumer_read_range=(101, 2)), True)
+                self.assertIn("offset=101 and limit=2", prompt)
+                self.assertIn("smallest exact unique text replacements", prompt)
+                self.assertEqual(consumer.read_text(), content)
+                with self.assertRaisesRegex(ValueError, "NATIVE_STAGE_SCOPE"):
+                    native.consumer_read_range(dict(stages[1], editable=[row["adapter"]]), root)
+                consumer.write_text("def other():\n    pass\n")
+                with self.assertRaisesRegex(ValueError, "NATIVE_BASELINE_SCOPE"):
+                    native.consumer_read_range(stages[1], root)
+
+    def test_mint_prompt_prioritizes_exact_keys_and_literal_membership(self):
+        import gaslux_functional_contracts as functional
+
+        row = functional.SPECS["mint-live-installer-integration"]
+        task = dict(self.task(), id=row["task"], target=row["consumer"], test=row["test"],
+                    editable=sorted(functional.paths(row)), instructions=functional.instructions(row))
+        stage = native.local_stages(task)[0]
+        prompt = native.prompt_for(dict(stage, correction="AST_ATTRIBUTE_SCOPE"), True)
+        self.assertIn("set(metadata) != {'kernel', 'initrd'}", prompt)
+        self.assertIn("metadata['kernel']", prompt)
+        self.assertIn("no regex or method calls are needed", prompt)
+
     def test_registered_contracts_use_controller_tests_and_narrow_native_tools(self):
         import gaslux_functional_contracts as functional
 
