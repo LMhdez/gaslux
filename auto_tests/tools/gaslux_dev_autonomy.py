@@ -1605,7 +1605,7 @@ def generate_candidate_artifact(output_path, *, binary, repo, mode, evidence, ri
             gaps.sort(key=cache_rank, reverse=True)
     router = providers.Router(providers.routes(mode))
     receipt["eligible_routes"] = [f"{route.provider}/{route.model}" for route in router.candidates]
-    try_local = bool(gaps and not router.candidates)
+    try_local = bool(gaps and not any(router.available()))
     if gaps and router.candidates and (mode != "local" or inference_available(DEFAULT_INFERENCE_ENDPOINT)):
         for gap in gaps[:3]:
             observation = {"id": gap["id"], "attempts": []}
