@@ -740,6 +740,7 @@ def generate(
                     binary, ripgrep, route, task, source, Path(session), min(cap, remaining)
                 )
             observations.append(report)
+            router.observe(route, report)
             if report.get("retry_after_seconds"):
                 router.pause(route, report["retry_after_seconds"])
             elif (
@@ -750,7 +751,9 @@ def generate(
                 router.pause(route, 900)
             elif mode == "cloud" and not report.get("accepted"):
                 errors = (report.get("proxy_diagnostics") or {}).get("upstream_http_errors", [])
-                if any(row.get("status") in (400, 404, 405, 415, 422) for row in errors):
+                denials = (report.get("proxy_diagnostics") or {}).get("denial_categories", {})
+                if (any(row.get("status") in (400, 404, 405, 415, 422) for row in errors)
+                        or denials.get("SSE_AFTER_FINISH")):
                     router.reject_route(route)
             if updates is not None:
                 accepted = accepted or (updates, report)
