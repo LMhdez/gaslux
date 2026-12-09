@@ -585,6 +585,42 @@ jobs:
         with:
           path: ${{ runner.temp }}/gaslux-q4os-checkpoints/stage-2.json
           key: q4os-v1-consumer-${{ steps.checkpoint_base.outputs.sha }}-${{ hashFiles('auto_tests/tools/gaslux_opencode_native_dev.py', 'auto_tests/tools/gaslux_opencode_dev_generator.py', 'auto_tests/tools/gaslux_opencode_model_proxy.py', 'auto_tests/tools/gaslux_opencode_isolated_runtime.py', 'docs/GASLUX_BACKEND_REUSE_INVENTORY.json') }}
+      - name: Restore accepted hop-shrink-integration stage 1
+        id: registered_0_1
+        uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        with:
+          path: ${{ runner.temp }}/gaslux-q4os-checkpoints/hop-shrink-integration-stage-1.json
+          key: registered-v2-hop-shrink-integration-1-${{ steps.checkpoint_base.outputs.sha }}-${{ hashFiles('auto_tests/tools/gaslux_opencode_*.py', 'auto_tests/tools/gaslux_functional_contracts.py', 'auto_tests/tools/gaslux_upstream_importer.py', 'auto_tests/tools/gaslux_dev_autonomy.py', 'docs/GASLUX_BACKEND_REUSE_INVENTORY.json', 'docs/upstream-evidence/**') }}
+      - name: Restore accepted hop-shrink-integration stage 2
+        id: registered_0_2
+        uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        with:
+          path: ${{ runner.temp }}/gaslux-q4os-checkpoints/hop-shrink-integration-stage-2.json
+          key: registered-v2-hop-shrink-integration-2-${{ steps.checkpoint_base.outputs.sha }}-${{ hashFiles('auto_tests/tools/gaslux_opencode_*.py', 'auto_tests/tools/gaslux_functional_contracts.py', 'auto_tests/tools/gaslux_upstream_importer.py', 'auto_tests/tools/gaslux_dev_autonomy.py', 'docs/GASLUX_BACKEND_REUSE_INVENTORY.json', 'docs/upstream-evidence/**') }}
+      - name: Restore accepted cachyos-archiso-integration stage 1
+        id: registered_1_1
+        uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        with:
+          path: ${{ runner.temp }}/gaslux-q4os-checkpoints/cachyos-archiso-integration-stage-1.json
+          key: registered-v2-cachyos-archiso-integration-1-${{ steps.checkpoint_base.outputs.sha }}-${{ hashFiles('auto_tests/tools/gaslux_opencode_*.py', 'auto_tests/tools/gaslux_functional_contracts.py', 'auto_tests/tools/gaslux_upstream_importer.py', 'auto_tests/tools/gaslux_dev_autonomy.py', 'docs/GASLUX_BACKEND_REUSE_INVENTORY.json', 'docs/upstream-evidence/**') }}
+      - name: Restore accepted cachyos-archiso-integration stage 2
+        id: registered_1_2
+        uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        with:
+          path: ${{ runner.temp }}/gaslux-q4os-checkpoints/cachyos-archiso-integration-stage-2.json
+          key: registered-v2-cachyos-archiso-integration-2-${{ steps.checkpoint_base.outputs.sha }}-${{ hashFiles('auto_tests/tools/gaslux_opencode_*.py', 'auto_tests/tools/gaslux_functional_contracts.py', 'auto_tests/tools/gaslux_upstream_importer.py', 'auto_tests/tools/gaslux_dev_autonomy.py', 'docs/GASLUX_BACKEND_REUSE_INVENTORY.json', 'docs/upstream-evidence/**') }}
+      - name: Restore accepted mint-live-installer-integration stage 1
+        id: registered_2_1
+        uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        with:
+          path: ${{ runner.temp }}/gaslux-q4os-checkpoints/mint-live-installer-integration-stage-1.json
+          key: registered-v2-mint-live-installer-integration-1-${{ steps.checkpoint_base.outputs.sha }}-${{ hashFiles('auto_tests/tools/gaslux_opencode_*.py', 'auto_tests/tools/gaslux_functional_contracts.py', 'auto_tests/tools/gaslux_upstream_importer.py', 'auto_tests/tools/gaslux_dev_autonomy.py', 'docs/GASLUX_BACKEND_REUSE_INVENTORY.json', 'docs/upstream-evidence/**') }}
+      - name: Restore accepted mint-live-installer-integration stage 2
+        id: registered_2_2
+        uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        with:
+          path: ${{ runner.temp }}/gaslux-q4os-checkpoints/mint-live-installer-integration-stage-2.json
+          key: registered-v2-mint-live-installer-integration-2-${{ steps.checkpoint_base.outputs.sha }}-${{ hashFiles('auto_tests/tools/gaslux_opencode_*.py', 'auto_tests/tools/gaslux_functional_contracts.py', 'auto_tests/tools/gaslux_upstream_importer.py', 'auto_tests/tools/gaslux_dev_autonomy.py', 'docs/GASLUX_BACKEND_REUSE_INVENTORY.json', 'docs/upstream-evidence/**') }}
       - name: Provision the existing OpenCode isolation runtime
         env:
           PYTHONPATH: auto_tests/tools
@@ -676,6 +712,66 @@ jobs:
           python3 -I auto_tests/tools/gaslux_dev_autonomy.py "$command" \
             --opencode "$RUNNER_TEMP/gaslux-dev-opencode/opencode" --dev-checkout generator-source \
             --providers local --gap "$PROBE_GAP" --output "$output" --evidence evidence/gen-local.json
+      - name: Identify accepted registered checkpoint files
+        id: registered_cache_files
+        if: always() && !cancelled() && steps.ollama.outcome == 'success'
+        shell: bash
+        run: |
+          set -euo pipefail
+          f="$RUNNER_TEMP/gaslux-q4os-checkpoints/hop-shrink-integration-stage-1.json"
+          if [[ -f "$f" && ! -L "$f" ]]; then echo "registered_0_1=true" >> "$GITHUB_OUTPUT"; fi
+          f="$RUNNER_TEMP/gaslux-q4os-checkpoints/hop-shrink-integration-stage-2.json"
+          if [[ -f "$f" && ! -L "$f" ]]; then echo "registered_0_2=true" >> "$GITHUB_OUTPUT"; fi
+          f="$RUNNER_TEMP/gaslux-q4os-checkpoints/cachyos-archiso-integration-stage-1.json"
+          if [[ -f "$f" && ! -L "$f" ]]; then echo "registered_1_1=true" >> "$GITHUB_OUTPUT"; fi
+          f="$RUNNER_TEMP/gaslux-q4os-checkpoints/cachyos-archiso-integration-stage-2.json"
+          if [[ -f "$f" && ! -L "$f" ]]; then echo "registered_1_2=true" >> "$GITHUB_OUTPUT"; fi
+          f="$RUNNER_TEMP/gaslux-q4os-checkpoints/mint-live-installer-integration-stage-1.json"
+          if [[ -f "$f" && ! -L "$f" ]]; then echo "registered_2_1=true" >> "$GITHUB_OUTPUT"; fi
+          f="$RUNNER_TEMP/gaslux-q4os-checkpoints/mint-live-installer-integration-stage-2.json"
+          if [[ -f "$f" && ! -L "$f" ]]; then echo "registered_2_2=true" >> "$GITHUB_OUTPUT"; fi
+      - name: Save accepted hop-shrink-integration stage 1
+        if: always() && !cancelled() && steps.ollama.outcome == 'success' && steps.registered_0_1.outputs.cache-hit != 'true' && steps.registered_cache_files.outputs.registered_0_1 == 'true'
+        continue-on-error: true
+        uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        with:
+          path: ${{ runner.temp }}/gaslux-q4os-checkpoints/hop-shrink-integration-stage-1.json
+          key: ${{ steps.registered_0_1.outputs.cache-primary-key }}
+      - name: Save accepted hop-shrink-integration stage 2
+        if: always() && !cancelled() && steps.ollama.outcome == 'success' && steps.registered_0_2.outputs.cache-hit != 'true' && steps.registered_cache_files.outputs.registered_0_2 == 'true'
+        continue-on-error: true
+        uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        with:
+          path: ${{ runner.temp }}/gaslux-q4os-checkpoints/hop-shrink-integration-stage-2.json
+          key: ${{ steps.registered_0_2.outputs.cache-primary-key }}
+      - name: Save accepted cachyos-archiso-integration stage 1
+        if: always() && !cancelled() && steps.ollama.outcome == 'success' && steps.registered_1_1.outputs.cache-hit != 'true' && steps.registered_cache_files.outputs.registered_1_1 == 'true'
+        continue-on-error: true
+        uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        with:
+          path: ${{ runner.temp }}/gaslux-q4os-checkpoints/cachyos-archiso-integration-stage-1.json
+          key: ${{ steps.registered_1_1.outputs.cache-primary-key }}
+      - name: Save accepted cachyos-archiso-integration stage 2
+        if: always() && !cancelled() && steps.ollama.outcome == 'success' && steps.registered_1_2.outputs.cache-hit != 'true' && steps.registered_cache_files.outputs.registered_1_2 == 'true'
+        continue-on-error: true
+        uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        with:
+          path: ${{ runner.temp }}/gaslux-q4os-checkpoints/cachyos-archiso-integration-stage-2.json
+          key: ${{ steps.registered_1_2.outputs.cache-primary-key }}
+      - name: Save accepted mint-live-installer-integration stage 1
+        if: always() && !cancelled() && steps.ollama.outcome == 'success' && steps.registered_2_1.outputs.cache-hit != 'true' && steps.registered_cache_files.outputs.registered_2_1 == 'true'
+        continue-on-error: true
+        uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        with:
+          path: ${{ runner.temp }}/gaslux-q4os-checkpoints/mint-live-installer-integration-stage-1.json
+          key: ${{ steps.registered_2_1.outputs.cache-primary-key }}
+      - name: Save accepted mint-live-installer-integration stage 2
+        if: always() && !cancelled() && steps.ollama.outcome == 'success' && steps.registered_2_2.outputs.cache-hit != 'true' && steps.registered_cache_files.outputs.registered_2_2 == 'true'
+        continue-on-error: true
+        uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        with:
+          path: ${{ runner.temp }}/gaslux-q4os-checkpoints/mint-live-installer-integration-stage-2.json
+          key: ${{ steps.registered_2_2.outputs.cache-primary-key }}
       - name: Save accepted Q4OS adapter checkpoint
         if: always() && !cancelled() && steps.ollama.outcome == 'success' && steps.checkpoint_adapter.outputs.cache-hit != 'true'
         continue-on-error: true

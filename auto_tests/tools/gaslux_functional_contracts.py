@@ -70,7 +70,7 @@ FEEDBACK = {
     "AST_FUNCTION_COUNT": "Use exactly one plain top-level function.",
     "AST_MODULE_SCOPE": "Remove module docstrings, constants and imports except import re.",
     "AST_SIGNATURE": "Use the specified function name with one plain parameter; no annotations or defaults.",
-    "AST_NODE_SCOPE": "Use the allowed simple syntax only: no augmented assignments, asserts, try/except or nested functions.",
+    "AST_NODE_SCOPE": "Use separate assignments and if/for statements only: no dict comprehension, starred unpacking, bitwise inversion, augmented assignment, assert, try/except, annotation or nested function.",
     "AST_PRIVATE_NAME": "Do not use private or underscore-prefixed names.",
     "AST_BINDING_SCOPE": "Do not shadow built-in names or re.",
     "AST_MUTATION": "Do not assign to a subscript or attribute; use local variables only.",
@@ -86,6 +86,52 @@ FEEDBACK = {
 }
 # Infrastructure failures are not model repair prompts.
 INFRASTRUCTURE_DIAGNOSES = frozenset({"ORACLE_RUNTIME", "ORACLE_OUTPUT", "CONSUMER_BASELINE"})
+
+
+def adapter_hint(row):
+    if row["task"] == "hop-shrink-integration":
+        return (
+            "\nUse separate local variables current, minimum, target, alignment from the four exact keys. "
+            "Reject bad input with if ...: raise ValueError('geometry'). Check each type(x) is int "
+            "before comparing. Use a for loop over (current, minimum, target, alignment) or four checks. "
+            "Use (alignment & (alignment - 1)) != 0 and target % alignment != 0. "
+            "Return current - target. Never use dict comprehensions, bitwise inversion, unpacking, "
+            "augmented assignment, keys/items/values, int conversion or try/except. "
+            "Valid current=8192 minimum=4096 target=6144 alignment=512 returns 2048; "
+            "target=6000, alignment=768, current=True, extra key or minimum=0 must raise ValueError."
+        )
+    return ""
+
+
+def test_instructions(row):
+    # Trusted examples only; do not expose model-generated stdout or rejected code.
+    examples = {
+        "cachyos-archiso-integration": (
+            "Use base metadata {'label':'CACHY','basedir':'arch','rootImage':'arch/x86_64/airootfs.sfs'}. "
+            "Five separate methods: valid sfs returns 'arch/x86_64/airootfs.sfs'; valid erofs returns "
+            "'arch/x86_64/airootfs.erofs'; invalid label 'bad label'; invalid basedir '../arch'; "
+            "invalid rootImage '../root.sfs'. For the last three use assertRaises(ValueError). "
+            "Each test creates its own dict or copies the base using dict(base, key=value)."
+        ),
+        "hop-shrink-integration": (
+            "Valid {'currentBytes':8192,'minimumBytes':4096,'targetBytes':6144,'alignmentBytes':512} "
+            "returns 2048. Five separate methods: valid, minimumBytes=0, targetBytes=6000, "
+            "alignmentBytes=768, currentBytes=True. Invalid cases raise ValueError."
+        ),
+        "mint-live-installer-integration": (
+            "Five separate methods: valid {'kernel':'casper/vmlinuz','initrd':'casper/initrd.lz'} "
+            "returns ('casper/vmlinuz','casper/initrd.lz'); valid vmlinuz.efi/initrd.img; "
+            "bad kernel '../vmlinuz'; bad initrd '/dev/sda'; non-dict None. Invalid cases raise ValueError."
+        ),
+    }
+    return (
+        "Write a concise unittest module, about 30 lines. Use exactly 'import unittest' and 'from "
+        + Path(row["adapter"]).stem + " import " + row["helper"] + "'. The runner sets PYTHONPATH. "
+        "Define one unittest.TestCase class with at least five distinct test_ methods. "
+        "Call the imported real helper, assertEqual for valid input and with self.assertRaises(ValueError) "
+        "for invalid input. No mocks, no sys.path edits, no main guard or implementation copies. "
+        + examples[row["task"]] + " Write the test code directly in the write tool."
+    )
 
 
 def instructions(row):

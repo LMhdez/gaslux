@@ -91,6 +91,24 @@ class FreeRoutes(unittest.TestCase):
                 self.assertEqual(sent["provider"]["max_price"], {"prompt": 0, "completion": 0})
                 self.assertIs(sent["provider"]["require_parameters"], True)
 
+    def test_openrouter_minimal_parameters_keep_scope_and_zero_cost(self):
+        route = providers.Route("openrouter", "fixture:free", "example.invalid", "/v1", "key")
+        tools = [{"type": "function", "function": {"name": "skill"}}]
+        messages = [{"role": "user", "content": "fixture"}]
+        row = {"model": providers.CLIENT_MODEL, "messages": messages, "tools": tools,
+               "tool_choice": "auto", "stream": True, "stream_options": {"include_usage": True},
+               "max_tokens": 256, "max_completion_tokens": 384, "parallel_tool_calls": False,
+               "reasoning_effort": "none", "temperature": 0, "seed": 1, "stop": ["fixture"]}
+        sent = json.loads(route.request(row)[0])
+        self.assertEqual(set(sent), {"model", "messages", "tools", "stream", "max_tokens", "provider"})
+        self.assertEqual(sent["tools"], tools)
+        self.assertEqual(sent["messages"], messages)
+        self.assertEqual(sent["max_tokens"], 256)
+        self.assertEqual(sent["provider"], {"max_price": {"prompt": 0, "completion": 0},
+                                            "require_parameters": True})
+        self.assertEqual(json.loads(route.request(dict(row, tool_choice="required"))[0])["tool_choice"],
+                         "required")
+
     def test_gemini_signatures_are_session_local_and_exact_call_bound(self):
         call = {"id": "function-call-1", "type": "function",
                 "function": {"name": "skill", "arguments": '{"name":"gaslux-history-reuse"}'}}
@@ -462,6 +480,56 @@ class NativeWorkspace(unittest.TestCase):
                 self.assertEqual(check.call_count, 2)
                 self.assertEqual([x["origin"] for x in result2["stages"]],
                                  ["cache_revalidated", "cache_revalidated", "native"])
+
+    def test_registered_intermediate_cache_is_task_bound_and_revalidated(self):
+        import gaslux_functional_contracts as functional
+        route = providers.Route("ollama", providers.LOCAL_MODEL, "127.0.0.1",
+                                "/v1/chat/completions", "", timeout=providers.LOCAL_CALL_TIMEOUT)
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            cache = root / "cache"
+            source = root / "source"
+            source.mkdir()
+            with patch.dict(os.environ, {"GASLUX_CHECKPOINT_DIR": str(cache)}):
+                observed = set()
+                for task_id, row in functional.SPECS.items():
+                    task = dict(self.task(), id=task_id, base="a"*40, target=row["consumer"],
+                                test=row["test"], editable=sorted(functional.paths(row)),
+                                upstream={"file": "pinned", "license": "MIT"})
+                    bundle = {"task": task, "references": {"pinned": "verified upstream"}}
+                    stages = native.local_stages(task)
+                    self.assertIsNone(generator.checkpoint_file(bundle, stages[2]))
+                    self.assertEqual(native.stage_output(stages[0]), native.OUTPUT)
+                    self.assertEqual(native.stage_output(stages[2]), native.REGISTERED_TEST_OUTPUT)
+                    self.assertEqual(native.REGISTERED_TEST_OUTPUT, 2048)
+                    self.assertIn("from " + Path(row["adapter"]).stem + " import " + row["helper"],
+                                  native.prompt_for(stages[2], True))
+                    first = {row["adapter"]: "x = 1\n"}
+                    second = {row["consumer"]: "x = 2\n"}
+                    for stage, edits, prefix in ((stages[0], first, {}), (stages[1], second, first)):
+                        file = generator.checkpoint_file(bundle, stage)
+                        self.assertNotIn(file, observed)
+                        observed.add(file)
+                        binding = generator.checkpoint_binding(bundle, stage, route, prefix)
+                        generator.save_checkpoint(file, binding, edits)
+                        self.assertEqual(generator.load_checkpoint(file, binding), edits)
+                        self.assertIsNone(generator.load_checkpoint(file, dict(binding, task="different")))
+                        self.assertIsNone(generator.load_checkpoint(file, dict(binding, controller="different")))
+                        self.assertIsNone(generator.load_checkpoint(file, dict(binding, upstream_identity="different")))
+                    session = root / task_id
+                    session.mkdir()
+                    with patch.object(native, "run_native", return_value={row["test"]: "x = 3\n"}) as run, \
+                         patch.object(generator, "registered_checkpoint", return_value="PASS") as check, \
+                         patch.object(generator, "candidate_tests", return_value={
+                             "status": "PASS", "diagnosis": "fixture", "cases": 5}):
+                        result = {}
+                        actual = generator.staged_native(None, None, route, bundle, source, session, 120, result)
+                    self.assertEqual(run.call_count, 1)
+                    self.assertEqual(check.call_count, 2)
+                    self.assertEqual([x["origin"] for x in result["stages"]],
+                                     ["cache_revalidated", "cache_revalidated", "native"])
+                    self.assertEqual(set(actual), set(task["editable"]))
+                self.assertEqual(len(observed), 6)
 
     def test_fixed_q4os_diagnostics_do_not_accept_arbitrary_stdout(self):
         with tempfile.TemporaryDirectory() as temp:

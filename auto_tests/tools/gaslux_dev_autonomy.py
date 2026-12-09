@@ -1588,6 +1588,21 @@ def generate_candidate_artifact(output_path, *, binary, repo, mode, evidence, ri
         run = os.getenv("GITHUB_RUN_NUMBER", "0")
         offset = int(run) % len(gaps) if run.isdecimal() else 0
         gaps = gaps[offset:] + gaps[:offset]
+    if mode == "local" and not probe:
+        # Prefer incomplete tasks with controller-accepted intermediate bytes.
+        # This is only ordering; the generator independently revalidates the
+        # exact binding and oracle before accepting any restored cache.
+        cache = os.getenv("GASLUX_CHECKPOINT_DIR")
+        if cache:
+            def cache_rank(gap):
+                task_id = gap["id"]
+                if task_id not in functional.SPECS:
+                    return 0
+                root = Path(cache)
+                return sum((root / (task_id + "-stage-%d.json" % stage)).is_file()
+                           and not (root / (task_id + "-stage-%d.json" % stage)).is_symlink()
+                           for stage in (1, 2))
+            gaps.sort(key=cache_rank, reverse=True)
     router = providers.Router(providers.routes(mode))
     receipt["eligible_routes"] = [f"{route.provider}/{route.model}" for route in router.candidates]
     try_local = bool(gaps and not router.candidates)
@@ -1607,6 +1622,12 @@ def generate_candidate_artifact(output_path, *, binary, repo, mode, evidence, ri
                     if gap["id"] == "q4os-calamares-integration":
                         try:
                             upstream, notice_get = upstream_importer.pinned_q4os_evidence(configured_sources())
+                        except (OSError, ValueError):
+                            observation["status"] = "pinned_upstream_rejected"
+                            continue
+                    elif gap["id"] == "mint-live-installer-integration":
+                        try:
+                            upstream, notice_get = upstream_importer.pinned_mint_evidence(configured_sources())
                         except (OSError, ValueError):
                             observation["status"] = "pinned_upstream_rejected"
                             continue
