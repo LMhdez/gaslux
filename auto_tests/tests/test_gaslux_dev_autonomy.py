@@ -31,6 +31,70 @@ class DevAutonomyTests(unittest.TestCase):
             },
         }
 
+    def test_parallel_lanes_are_bounded_disjoint_and_share_one_cloud_budget(self):
+        def gap(name, target):
+            return {"id": name, "target_path": target, "test_path": name + ".py"}
+
+        gaps = [gap("one", "a.py"), gap("overlap", "a.py"), gap("published", "b.py"),
+                gap("two", "c.py"), gap("three", "d.py"), gap("four", "e.py"),
+                gap("invalid/id", "z.py")]
+        lanes = autonomy.select_generation_lanes(
+            gaps, published=lambda name: name == "published", run_number="0")
+        self.assertEqual(lanes, [
+            {"gap": "one", "lane": 0, "cloud": True},
+            {"gap": "two", "lane": 1, "cloud": False},
+            {"gap": "three", "lane": 2, "cloud": False},
+        ])
+        rotated = autonomy.select_generation_lanes(
+            gaps, published=lambda name: False, run_number="5")
+        self.assertEqual(rotated[0], {"gap": "four", "lane": 0, "cloud": True})
+        self.assertEqual(autonomy.select_generation_lanes(
+            gaps, published=lambda name: True, run_number="0"), [])
+
+    def test_parallel_artifacts_are_bounded_and_publisher_accepts_only_one(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            for lane in (0, 1, 2, 3):
+                parent = root / f"gaslux-dev-general-candidate-{lane}"
+                parent.mkdir()
+                (parent / "gen-candidate.json").write_text("{}", encoding="utf-8")
+            paths = autonomy.generation_artifacts(root)
+            self.assertEqual(len(paths), 3)
+            plan = {"prefix": autonomy.GEN_PREFIX, "task_id": "test-task",
+                    "source_sha": self.head, "updates_bytes": {},
+                    "commit_msg": "test", "title": "test", "body": "test"}
+            with (
+                patch.object(autonomy, "current_base", return_value=self.base),
+                patch.object(autonomy, "tree", return_value={}),
+                patch.object(autonomy, "policy_ready", return_value=True),
+                patch.object(autonomy, "pull_requests", return_value=[]),
+                patch.object(autonomy, "load_and_validate_candidate",
+                             side_effect=[ValueError("invalid"), plan]) as validate,
+                patch.object(autonomy, "publish_updates", return_value=True) as publish,
+            ):
+                autonomy.tick("factory", candidate_dir=root, generated_only=True)
+            self.assertEqual(validate.call_count, 2)
+            publish.assert_called_once_with(base=self.base, live={}, **plan)
+
+            paths[0].unlink()
+            paths[0].symlink_to(paths[1])
+            paths[2].write_bytes(b"x" * (4 * 1024 * 1024 + 1))
+            self.assertEqual(autonomy.generation_artifacts(root), [paths[1]])
+
+    def test_generation_aborts_when_planned_base_changes(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            with (
+                patch.object(autonomy, "current_base", return_value=self.head),
+                patch.object(autonomy, "tree") as tree,
+                self.assertRaisesRegex(ValueError, "Generation base changed"),
+            ):
+                autonomy.generate_candidate_artifact(
+                    root / "candidate.json", binary=root / "opencode", repo=root,
+                    mode="local", evidence=root / "evidence.json", expected_base=self.base)
+            tree.assert_not_called()
+            self.assertFalse((root / "candidate.json").exists())
+
     def test_ci_wakeup_lifecycle_does_not_repeat_integrator_inventory(self):
         with (
             patch.dict(autonomy.os.environ, {"GITHUB_EVENT_NAME": "workflow_run"}),
