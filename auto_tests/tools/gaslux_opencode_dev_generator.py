@@ -55,6 +55,18 @@ PROMPT = (
 )
 
 
+REGISTERED_CLOUD_PROMPT = (
+    "Load gaslux-history-reuse once. Inspect the exact-dev task once. Run the required baseline tests. "
+    "Implement the registered helper, the minimal consumer wiring and concise behavioral tests in one "
+    "replace_candidates batch using the supplied file identities and unique preimages. "
+    "No whole-file replacement of the existing consumer, additional reads, searches, plans or prose "
+    "unless essential to resolve an actual tool error. Run the tests on the edited revision. "
+    "If RED, make only the required scoped repair and rerun tests. Finish after PASS. "
+    "Use the supplied task contract and upstream excerpt; preserve all authority and refusal gates. "
+    "No shell, external services, physical disks, authority changes or publishing."
+)
+
+
 LOCAL_PROMPT = (
     "Load gaslux-history-reuse. Call inspect_task once for numbered files, versions, source and baseline. "
     "Use stage_file for one small edit at a time, following the pending order. "
@@ -724,6 +736,8 @@ def native_attempt(binary, ripgrep, route, task, source, root, timeout, result, 
 
 
 def attempt(binary, ripgrep, route, task, source, root, timeout):
+    import gaslux_functional_contracts as functional
+
     started = time.monotonic()
     result = {
         "provider": route.provider,
@@ -743,7 +757,7 @@ def attempt(binary, ripgrep, route, task, source, root, timeout):
             root,
             None,
             providers.CONTEXT,
-            LOCAL_PROMPT if local else PROMPT,
+            REGISTERED_CLOUD_PROMPT if task["task"]["id"] in functional.SPECS else PROMPT,
             result,
             development=task,
             test_ipc=controller.serve,
