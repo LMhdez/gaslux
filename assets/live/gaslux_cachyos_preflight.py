@@ -20,6 +20,7 @@ def probe_cachyos(
     bootloader: str,
     ram_mib: int,
     target_disk_gib: int,
+    archiso_metadata=None,
 ) -> dict:
     """Inspect a candidate, never authorize pacstrap or target disk writes."""
     if (
@@ -45,6 +46,10 @@ def probe_cachyos(
     )
     result["archisoHandoffVerified"] = False
     result["pacstrapVerified"] = False
+    if archiso_metadata is not None:
+        from gaslux_cachyos_archiso_adapter import root_image_path
+
+        result["archisoRootImagePath"] = root_image_path(archiso_metadata)
     return result
 
 
