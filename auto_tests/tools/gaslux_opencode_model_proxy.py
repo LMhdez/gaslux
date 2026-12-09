@@ -195,7 +195,32 @@ def usage_counts(row):
     return result
 
 
-def validate_response(content_type, raw, *, receipt=None):
+def openrouter_accounting_frame(row, terminal):
+    """Recognize only OpenRouter's documented content-free terminal usage event."""
+    if terminal is None or usage_counts(row) is None:
+        return False
+    choices = row.get("choices")
+    if type(choices) is not list or len(choices) != 1 or type(choices[0]) is not dict:
+        return False
+    choice = choices[0]
+    previous = terminal["choices"][0]
+    delta = choice.get("delta")
+    if type(delta) is not dict or set(delta) - {"role", "content"}:
+        return False
+    if delta.get("role", "assistant") != "assistant" or delta.get("content", "") != "":
+        return False
+    if set(choice) - {"index", "delta", "finish_reason", "native_finish_reason", "logprobs"}:
+        return False
+    if choice.get("logprobs") is not None:
+        return False
+    if type(row.get("id")) is not str or not row["id"] or row["id"] != terminal.get("id"):
+        return False
+    if choice.get("native_finish_reason") != previous.get("native_finish_reason"):
+        return False
+    return response_choice(row, stream=True) == previous["finish_reason"]
+
+
+def validate_response(content_type, raw, *, receipt=None, provider=None):
     if not 0 < len(raw) <= MAX_RESPONSE:
         raise ValueError("RESPONSE_SIZE")
     if content_type == "application/json":
@@ -213,7 +238,8 @@ def validate_response(content_type, raw, *, receipt=None):
     text = raw.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n")
     if not text.endswith("\n\n"):
         raise ValueError("SSE_INCOMPLETE_EVENT")
-    finished = done = False
+    finished = done = accounting_seen = False
+    terminal = None
     reason = None
     chunks = 0
     usage = None
@@ -239,17 +265,23 @@ def validate_response(content_type, raw, *, receipt=None):
             done = True
             continue
         row = response_object(payload.encode("utf-8"))
-        # OpenAI stream_options.include_usage permits a final usage-only chunk.
-        if row.get("choices") == [] and finished and type(row.get("usage")) is dict:
-            usage = usage_counts(row) or usage
-            continue
         if finished:
+            # OpenAI permits an empty choices array. OpenRouter documents a
+            # content-free repeated terminal choice with usage before [DONE].
+            # Neither format permits a second accounting frame or new output.
+            empty_choices = row.get("choices") == [] and type(row.get("usage")) is dict
+            repeated_terminal = provider == "openrouter" and openrouter_accounting_frame(row, terminal)
+            if not accounting_seen and (empty_choices or repeated_terminal):
+                usage = usage_counts(row) or usage
+                accounting_seen = True
+                continue
             raise ValueError("SSE_AFTER_FINISH")
         finish = response_choice(row, stream=True)
         usage = usage_counts(row) or usage
         chunks += 1
         if finish is not None:
             finished = True
+            terminal = row
             reason = finish
     if not done:
         raise ValueError("SSE_MISSING_DONE")
@@ -641,7 +673,8 @@ class Handler(BaseHTTPRequestHandler):
                 if declared is not None and len(payload) != int(declared):
                     raise ValueError("RESPONSE_TRUNCATED")
                 stage = "RESPONSE_VALIDATION"
-                usage = validate_response(content_type, bytes(payload), receipt=receipt)
+                usage = validate_response(content_type, bytes(payload), receipt=receipt,
+                                          provider=route.provider if route else None)
                 if self.server.gemini_signatures is not None:
                     self.server.gemini_signatures.capture(content_type, bytes(payload), self.server.tools)
                 if self.server.checkpoint_gate is not None and receipt.get("finish_reason") == "length":
