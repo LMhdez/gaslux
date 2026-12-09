@@ -585,6 +585,43 @@ def format_native_python(updates):
     return normalized
 
 
+def validate_final_candidate(updates, task, source, root, result, *, expected_cases=None):
+    """Apply the same immutable-byte acceptance contracts to every provider."""
+    import gaslux_opencode_native_dev as native
+    import gaslux_functional_contracts as functional
+
+    result["failure_stage"] = "format"
+    if set(updates) != set(task["editable"]):
+        raise ValueError("NATIVE_STAGE_SCOPE")
+    updates = format_native_python(updates)
+    result["failure_stage"] = "independent_tests"
+    check = candidate_tests(updates, task, source, root)
+    result["independent_tests"] = {key: check[key] for key in ("status", "diagnosis", "cases")}
+    row = functional.SPECS.get(task["id"])
+    q4os = task["id"] == native.Q4OS_TASK
+    if (check["status"] != "PASS" or
+            (expected_cases is not None and check["cases"] != expected_cases) or
+            ((row or q4os) and check["cases"] < 5)):
+        raise ValueError("NATIVE_TEST_REJECTED")
+    if row or q4os:
+        result["failure_stage"] = "independent_contract"
+        if row and not functional.scope(row, updates, (source / row["consumer"]).read_bytes()):
+            result["independent_contract"] = "CONSUMER_SCOPE"
+            raise ValueError("NATIVE_CONTRACT_REJECTED")
+        with tempfile.TemporaryDirectory(prefix="final-contract-", dir=root) as temp:
+            product = Path(temp) / "product"
+            shutil.copytree(source, product, copy_function=shutil.copyfile)
+            for path, text in updates.items():
+                destination = product / path
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                destination.write_text(text, encoding="utf-8")
+            result["independent_contract"] = (native.q4os_check(product, root) if q4os
+                                              else functional.check_diagnosis(row, product, root))
+        if result["independent_contract"] != "PASS":
+            raise ValueError("NATIVE_CONTRACT_REJECTED")
+    return updates, check["cases"]
+
+
 def native_attempt(binary, ripgrep, route, task, source, root, timeout, result, started):
     import gaslux_opencode_native_dev as native
 
@@ -603,47 +640,12 @@ def native_attempt(binary, ripgrep, route, task, source, root, timeout, result, 
         if remaining < 35:
             raise ValueError("NATIVE_STAGE_BUDGET")
         updates = staged_native(binary, ripgrep, route, task, source, root, remaining, result)
-        result["failure_stage"] = "format"
-        updates = format_native_python(updates)
-        result["failure_stage"] = "independent_tests"
-        check = candidate_tests(updates, task["task"], source, root)
-        result["independent_tests"] = {key: check[key] for key in ("status", "diagnosis", "cases")}
-        if check["status"] != "PASS":
-            raise ValueError("NATIVE_TEST_REJECTED")
-        if task["task"]["id"] == native.Q4OS_TASK:
-            # Fresh trusted copy of exact dev plus only the extracted bytes.
-            # No test code or files from the agent's mutable scratch are reused.
-            with tempfile.TemporaryDirectory(prefix="native-verify-", dir=root) as temp:
-                product = Path(temp) / "product"
-                shutil.copytree(source, product, copy_function=shutil.copyfile)
-                for path, text in updates.items():
-                    destination = product / path
-                    destination.parent.mkdir(parents=True, exist_ok=True)
-                    destination.write_text(text, encoding="utf-8")
-                result["independent_contract"] = native.q4os_check(product, root)
-            if result["independent_contract"] != "PASS":
-                raise ValueError("NATIVE_CONTRACT_REJECTED")
-        import gaslux_functional_contracts as functional
-
-        row = functional.SPECS.get(task["task"]["id"])
-        if row:
-            result["failure_stage"] = "independent_contract"
-            original = (source / row["consumer"]).read_bytes()
-            if not functional.scope(row, updates, original):
-                raise ValueError("NATIVE_CONTRACT_REJECTED")
-            with tempfile.TemporaryDirectory(prefix="functional-verify-", dir=root) as temp:
-                product = Path(temp) / "product"
-                shutil.copytree(source, product, copy_function=shutil.copyfile)
-                for path in (row["adapter"], row["consumer"]):
-                    (product / path).write_text(updates[path], encoding="utf-8")
-                result["independent_contract"] = "PASS" if functional.check(row, product, root) else "RED"
-            if result["independent_contract"] != "PASS":
-                raise ValueError("NATIVE_CONTRACT_REJECTED")
+        updates, cases = validate_final_candidate(updates, task["task"], source, root, result)
         snapshot = trial.model_snapshot()
         result["ollama_loaded_model"] = snapshot
         if not snapshot or snapshot.get("context_length", 0) < providers.CONTEXT:
             raise ValueError("MODEL_CONTEXT_NOT_APPLIED")
-        result.update(accepted=True, cases=check["cases"], tested_sha256=workspace.revision(updates),
+        result.update(accepted=True, cases=cases, tested_sha256=workspace.revision(updates),
                       profile="native-staged-v1", failure_stage=None)
         candidate = {path: text.encode("utf-8") for path, text in updates.items()}
     except (ValueError, KeyError, TypeError, OSError, RuntimeError) as error:
@@ -691,23 +693,19 @@ def attempt(binary, ripgrep, route, task, source, root, timeout):
             timeout=timeout,
         )
         updates, cases = verify_journal(state, events, controller, task["references"])
-        if route.provider == "ollama":
-            snapshot = trial.model_snapshot()
-            result["ollama_loaded_model"] = snapshot
-            if not snapshot or snapshot.get("context_length", 0) < providers.CONTEXT:
-                raise ValueError("MODEL_CONTEXT_NOT_APPLIED")
-        # Rerun the same immutable bytes in a fresh namespace after MCP exit.
-        check = candidate_tests(
-            {path: raw.decode() for path, raw in updates.items()}, task["task"], source, root
+        # Revalidate and format only extracted bytes, never the mutable agent scratch.
+        normalized, cases = validate_final_candidate(
+            {path: raw.decode("utf-8") for path, raw in updates.items()},
+            task["task"], source, root, result, expected_cases=cases,
         )
-        if check["status"] != "PASS" or check["cases"] != cases:
-            raise ValueError("DEV_INDEPENDENT_RECHECK")
+        updates = {path: text.encode("utf-8") for path, text in normalized.items()}
         result.update(
             accepted=True,
             native_skills=skills,
             native_operations=events,
             cases=cases,
-            tested_sha256=workspace.revision({path: raw.decode() for path, raw in updates.items()}),
+            tested_sha256=workspace.revision(normalized),
+            failure_stage=None,
         )
     except (ValueError, KeyError, TypeError, OSError, RuntimeError) as error:
         updates = None
