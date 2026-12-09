@@ -74,6 +74,15 @@ class Route:
             if "max_completion_tokens" in row:
                 limit = row.pop("max_completion_tokens")
                 row["max_tokens"] = min(limit, row.get("max_tokens", limit))
+            # Optional OpenAI sampling and transport extensions are not
+            # universally supported by the selected free endpoints. Do not
+            # ask require_parameters to match them. Tool/byte/operation scope
+            # remains enforced by the trusted proxy and workspace broker.
+            for optional in ("parallel_tool_calls", "stream_options", "temperature",
+                             "top_p", "frequency_penalty", "presence_penalty", "seed", "stop"):
+                row.pop(optional, None)
+            if row.get("tool_choice") == "auto":
+                row.pop("tool_choice")
             row["provider"] = {
                 "max_price": {"prompt": 0, "completion": 0},
                 "require_parameters": True,

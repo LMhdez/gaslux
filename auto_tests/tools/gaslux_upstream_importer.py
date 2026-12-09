@@ -97,6 +97,90 @@ def pinned_q4os_evidence(sources, *, root=None):
              "license": lic, "bytes": raw[:6000], "evidence_origin": "reviewed_pin"}, get)
 
 
+MINT_PIN_REPO = "linuxmint/live-installer"
+MINT_PIN_COMMIT = "3035bf240f3c602fafd7fc5eeb5c75abfcd47201"
+MINT_PIN_DIRECTORY = Path("docs/upstream-evidence/linuxmint-live-installer-3035bf240f3c")
+MINT_PIN_FILES = (
+    ("usr/lib/live-installer/installer.py", "installer.py.txt",
+     "c6adbd0c5689e2e2e147561597372954fb3f6ebb", 62378),
+    ("debian/copyright", "debian-copyright.txt",
+     "f33719aab8e21c3c4bd81af336939d22155a550d", 1210),
+)
+
+
+def verify_mint_packaging_license(repository, commit, source_path, raw, tree, *, get):
+    """Narrow reviewed DEP-5 GPL-2+ exception, bound to the exact public blobs."""
+    if (repository.casefold() != MINT_PIN_REPO or commit != MINT_PIN_COMMIT
+            or source_path != MINT_PIN_FILES[0][0] or tree.get("truncated")
+            or git_blob_sha(raw) != MINT_PIN_FILES[0][2]):
+        return None
+    entries = {item["path"]: item for item in tree.get("tree", [])
+               if item.get("type") == "blob" and item.get("mode") == "100644"}
+    if any(entries.get(path, {}).get("sha") != sha for path, _, sha, _ in MINT_PIN_FILES):
+        return None
+    metadata = get(repository, "")
+    if metadata.get("full_name", "").casefold() != MINT_PIN_REPO or metadata.get("private") is not False:
+        return None
+    path, _, sha, size = MINT_PIN_FILES[1]
+    notice = history_ast.blob_bytes(sha, get(repository, f"/git/blobs/{sha}"))
+    if (len(notice) != size or git_blob_sha(notice) != sha
+            or b"Files: *\nCopyright: 2010 Clement Lefebvre" not in notice
+            or b"License: GPL-2+" not in notice or b"(at your option) any later version" not in notice):
+        return None
+    return {"spdx": "GPL-2.0-or-later", "path": path, "blob": sha,
+            "source_path": source_path, "source_blob": MINT_PIN_FILES[0][2]}
+
+
+def pinned_mint_evidence(sources, *, root=None):
+    """Revalidate the reviewed Mint source and packaging copyright offline."""
+    matches = [row for row in sources if row.get("repository", "").casefold() == MINT_PIN_REPO]
+    if (len(matches) != 1 or matches[0].get("sha") != MINT_PIN_COMMIT
+            or "mint" not in matches[0].get("roles", ())):
+        raise ValueError("MINT_PIN_INVENTORY_MISMATCH")
+    directory = (reuse.ROOT if root is None else Path(root)) / MINT_PIN_DIRECTORY
+    rows, blobs = [], {}
+    for path, filename, sha, size in MINT_PIN_FILES:
+        file = directory / filename
+        if file.is_symlink() or not file.is_file() or file.stat().st_size != size:
+            raise ValueError("MINT_PIN_FILE_MISMATCH")
+        raw = file.read_bytes()
+        if len(raw) != size or git_blob_sha(raw) != sha:
+            raise ValueError("MINT_PIN_BLOB_MISMATCH")
+        blobs[sha] = raw
+        rows.append({"path": path, "sha": sha, "mode": "100644", "type": "blob"})
+    def get(repository, route):
+        if repository.casefold() != MINT_PIN_REPO:
+            raise ValueError("MINT_PIN_ROUTE")
+        if route == "":
+            return {"full_name": MINT_PIN_REPO, "private": False}
+        if route == f"/git/trees/{MINT_PIN_COMMIT}?recursive=1":
+            return {"tree": [dict(row) for row in rows], "truncated": False}
+        for sha, raw in blobs.items():
+            if route == f"/git/blobs/{sha}":
+                return {"sha": sha, "encoding": "base64", "size": len(raw),
+                        "content": base64.b64encode(raw).decode("ascii")}
+        raise ValueError("MINT_PIN_ROUTE")
+    path, _, source_sha, _ = MINT_PIN_FILES[0]
+    raw = _fetch_verified_blob(MINT_PIN_REPO, MINT_PIN_COMMIT, path,
+                               get=get, expected_sha=source_sha)
+    lic = verify_mint_packaging_license(MINT_PIN_REPO, MINT_PIN_COMMIT, path, raw,
+                                       get(MINT_PIN_REPO, f"/git/trees/{MINT_PIN_COMMIT}?recursive=1"),
+                                       get=get)
+    if lic is None:
+        raise ValueError("MINT_PIN_LICENSE_MISMATCH")
+    # Only the reviewed path literals, not the installer commands, are model evidence.
+    lines = raw.splitlines()
+    markers = (b'self.casper = "/cdrom/casper"', b'{self.casper}/vmlinuz',
+               b'{self.casper}/initrd.img', b'{self.casper}/initrd.lz')
+    if not all(any(marker in line for line in lines) for marker in markers):
+        raise ValueError("MINT_PIN_SOURCE_MISMATCH")
+    evidence = (b"Reviewed path literals from the pinned source (not executable code):\n"
+                b"/cdrom/casper\n/cdrom/casper/vmlinuz\n"
+                b"/cdrom/casper/initrd.img\n/cdrom/casper/initrd.lz\n")
+    return ({"repository": MINT_PIN_REPO, "commit": MINT_PIN_COMMIT, "path": path,
+             "license": lic, "bytes": evidence, "evidence_origin": "reviewed_pin"}, get)
+
+
 def verify_reuse_file_license(repository, commit, source_path, raw, tree, *, get=reuse.public_get):
     """Verify one REUSE-licensed source, not a repository-wide license."""
     if not reuse.REPOSITORY.fullmatch(repository) or not history_ast.SHA.fullmatch(commit):
@@ -142,7 +226,10 @@ def license_notice(repository, commit, record, updates, get=reuse.public_get, *,
         tree = get(repository, f"/git/trees/{commit}?recursive=1")
         raw_source = _fetch_verified_blob(repository, commit, source_path, get=get,
                                           expected_sha=record.get("source_blob"))
-        if verify_reuse_file_license(repository, commit, source_path, raw_source, tree, get=get) != record:
+        verified = verify_reuse_file_license(repository, commit, source_path, raw_source, tree, get=get)
+        if verified is None:
+            verified = verify_mint_packaging_license(repository, commit, source_path, raw_source, tree, get=get)
+        if verified != record:
             return None
         copyrights = re.findall(rb"^[ \t]*#[ \t]*SPDX-FileCopyrightText:[^\r\n]+", raw_source[:8192], re.M)
         source_notice = (f"Source file: {source_path}\nSource blob: {record['source_blob']}\n".encode()

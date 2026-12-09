@@ -30,6 +30,7 @@ import gaslux_opencode_workspace as broker
 NATIVE_TOOLS = frozenset({"read", "glob", "grep", "edit", "write", "bash", "skill"})
 REFERENCE = ".gaslux-upstream.txt"
 OUTPUT = 1536
+REGISTERED_TEST_OUTPUT = 2048
 SKILL_OUTPUT = 128
 STAGE_STEPS = 6
 Q4OS_ADAPTER = "assets/live/gaslux_q4os_calamares_adapter.py"
@@ -82,15 +83,13 @@ def local_stages(task):
         if editable != functional.paths(row) or target != row["consumer"] or test != row["test"]:
             raise ValueError("NATIVE_STAGE_SCOPE")
         goals = [
-            (row["adapter"], row["goal"] + "\nImplement exactly one plain function " + row["helper"]
+            (row["adapter"], row["goal"] + functional.adapter_hint(row) + "\nImplement exactly one plain function " + row["helper"]
              + "(metadata). No annotations, decorators, defaults, module docstring, module state, "
              "IO or imports except re. Use type checks, exact dict keys and ValueError. "
              + functional.ADAPTER_SYNTAX),
             (row["consumer"], functional.instructions(row)
              + "\nOnly edit this existing consumer, not the helper or tests."),
-            (test, row["goal"] + "\nImport unittest and " + row["helper"] + " from "
-             + Path(row["adapter"]).stem + ". Add at least five distinct unittest.TestCase methods "
-             "with real positive and negative assertions. Use ValueError for invalid metadata."),
+            (test, functional.test_instructions(row)),
         ]
     else:
         modules = sorted(editable - {test, target})
@@ -122,10 +121,14 @@ def test_command(task):
     return "python3 -B -m unittest -v " + path
 
 
+def stage_output(task):
+    return REGISTERED_TEST_OUTPUT if task["id"] in functional.SPECS and task.get("controller_test") else OUTPUT
+
+
 def native_config(scratch, task):
     config = runtime.isolated_config(
         scratch, providers.CONTEXT, required=tuple(sorted(NATIVE_TOOLS)),
-        client_model=providers.CLIENT_MODEL, max_output=OUTPUT, local_route=True,
+        client_model=providers.CLIENT_MODEL, max_output=stage_output(task), local_route=True,
     )
     edit = {"*": "deny"}
     for path in task["editable"]:
@@ -392,7 +395,7 @@ def prompt_for(task, upstream):
         if correction == "BEHAVIORAL_TESTS_FAILED":
             feedback = ("The generated tests failed. Use the specified imports and exact valid UUID; assert ProbeRefusal only on invalid inputs. Define at least five tests."
                         if task["id"] == Q4OS_TASK else
-                        "Generated tests failed or fewer than five ran. Use the exact specified helper and real positive and negative assertions.")
+                        "Generated tests failed or fewer than five ran. Use the exact import and fixture values in the test contract. No custom setup, path manipulation, mocks or implementation copies.")
         if task["id"] in functional.SPECS and correction in functional.FEEDBACK:
             feedback = functional.FEEDBACK[correction]
         if not feedback:
@@ -694,7 +697,7 @@ def run_native(binary, ripgrep, route, task_bundle, source, root, report, timeou
             "native": True}
     report["failure_stage"] = "native_namespace"
     with proxy.ModelServer(endpoint, proxy.Handler, compact_tools=True, route=route,
-                           client_model=providers.CLIENT_MODEL, tools=NATIVE_TOOLS, max_output=OUTPUT,
+                           client_model=providers.CLIENT_MODEL, tools=NATIVE_TOOLS, max_output=stage_output(task),
                            checkpoint_gate=checkpoint) as model:
         endpoint.chmod(0o600)
         model.timeout = 0.25

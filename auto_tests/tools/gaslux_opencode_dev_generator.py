@@ -37,6 +37,8 @@ MAX_CLOUD_SESSION = 190
 MAX_LOCAL_SESSION = 660
 MAX_LOCAL_FIRST_SESSION = 690
 MAX_LOCAL_CALL = 560
+MAX_REGISTERED_TEST_SESSION = 820
+MAX_REGISTERED_TEST_CALL = 650  # existing Ollama route limit; global budget is unchanged
 MAX_LOCAL_WARMUP = 90
 MAX_LOCAL_SECONDS = MAX_LOCAL_FIRST_SESSION + 2 * MAX_LOCAL_SESSION + 90
 PROMPT = (
@@ -337,35 +339,45 @@ def warm_local_model(timeout):
         raise ValueError("LOCAL_WARMUP_FAILED") from None
 
 
-CHECKPOINT_SCHEMA = "gaslux-q4os-checkpoint-v1"
+CHECKPOINT_SCHEMA = "gaslux-registered-checkpoint-v2"
 CHECKPOINT_MODEL_DIGEST = "56671c2ab9385f9cfcb404638e32cd62d88e3501d44822208363c010179a3c90"
 
 
 def checkpoint_binding(bundle, stage, route, updates):
     import gaslux_opencode_native_dev as native
     task = bundle["task"]
+    import gaslux_functional_contracts as functional
     upstream = task.get("upstream", {}).get("file")
+    contract = (native.Q4OS_CHECK + native.Q4OS_HELPER_CHECK if task["id"] == native.Q4OS_TASK
+                else functional.program(functional.SPECS[task["id"]]))
     return {"schema": CHECKPOINT_SCHEMA, "base": task["base"], "task": task["id"],
             "stage": stage["stage"], "editable": stage["editable"],
             "provider": route.provider, "model": route.model, "model_digest": CHECKPOINT_MODEL_DIGEST,
             "opencode": trial.VERSION, "context": providers.CONTEXT,
             "upstream": hashlib.sha256(bundle["references"][upstream].encode("utf-8")).hexdigest(),
-            "contract": hashlib.sha256((native.Q4OS_CHECK + native.Q4OS_HELPER_CHECK).encode()).hexdigest(),
+            "upstream_identity": upstream, "upstream_license": task.get("upstream", {}).get("license"),
+            "contract": hashlib.sha256(contract.encode()).hexdigest(),
+            "stage_goal": hashlib.sha256(stage["stage_goal"].encode()).hexdigest(),
+            "controller": hashlib.sha256(Path(__file__).read_bytes()
+                + Path(native.__file__).read_bytes() + Path(functional.__file__).read_bytes()).hexdigest(),
             "prefix": workspace.revision(updates)}
 
 
 def checkpoint_file(bundle, stage):
-    # Intermediate Q4OS checkpoints only. The final test stage always requires
-    # a real admitted model session in the current run.
+    # Each registered contract has its own intermediate cache namespace.
+    # Final tests always require a real admitted model session in this run.
+    import gaslux_opencode_native_dev as native
+    task_id = bundle["task"]["id"]
     directory = os.getenv("GASLUX_CHECKPOINT_DIR")
-    if (not directory or bundle["task"]["id"] != "q4os-calamares-integration"
+    if (not directory or not native.controlled_stages(bundle["task"])
             or stage["stage"] not in (1, 2)):
         return None
     root = Path(directory)
     if not root.is_absolute() or root.is_symlink():
         raise ValueError("NATIVE_STAGE_SCOPE")
     root.mkdir(mode=0o700, parents=True, exist_ok=True)
-    return root / ("stage-%d.json" % stage["stage"])
+    prefix = "" if task_id == native.Q4OS_TASK else task_id + "-"
+    return root / (prefix + "stage-%d.json" % stage["stage"])
 
 
 def load_checkpoint(file, binding):
@@ -473,7 +485,10 @@ def staged_native(binary, ripgrep, route, bundle, source, root, timeout, result)
             if remaining < 35:
                 raise ValueError("NATIVE_STAGE_BUDGET")
             cap = MAX_LOCAL_FIRST_SESSION if stage["stage"] == 1 else MAX_LOCAL_SESSION
-            stage_route = replace(route, timeout=min(route.timeout, MAX_LOCAL_CALL, cap))
+            call_cap = MAX_LOCAL_CALL
+            if row and stage.get("controller_test"):
+                cap, call_cap = MAX_REGISTERED_TEST_SESSION, MAX_REGISTERED_TEST_CALL
+            stage_route = replace(route, timeout=min(route.timeout, call_cap, cap))
             attempt_report = {"origin": "cache_revalidated" if cached is not None else "native",
                               "accepted": False}
             report["attempts"].append(attempt_report)

@@ -1040,6 +1040,29 @@ class DevAutonomyTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "Q4OS_PIN_FILE_MISMATCH"):
                 importer.pinned_q4os_evidence(autonomy.configured_sources(), root=root)
 
+    def test_mint_reviewed_packaging_pin_and_notice_without_network(self):
+        importer = autonomy.upstream_importer
+        upstream, get = importer.pinned_mint_evidence(autonomy.configured_sources())
+        self.assertEqual(upstream["repository"], importer.MINT_PIN_REPO)
+        self.assertEqual(upstream["commit"], importer.MINT_PIN_COMMIT)
+        self.assertEqual(upstream["license"]["spdx"], "GPL-2.0-or-later")
+        self.assertIn(b"/cdrom/casper/vmlinuz", upstream["bytes"])
+        self.assertIn(b"/cdrom/casper/initrd.lz", upstream["bytes"])
+        self.assertNotIn(b"os.system", upstream["bytes"])
+        notice = importer.license_notice(upstream["repository"], upstream["commit"],
+                                         upstream["license"], {}, get=get, require_file_spdx=False)
+        self.assertIsNotNone(notice)
+        self.assertIn(b"License: GPL-2.0-or-later", notice[1])
+        self.assertIn(b"Files: *", notice[1])
+        self.assertIsNone(importer.license_notice(upstream["repository"], upstream["commit"],
+                                                 dict(upstream["license"], spdx="MIT"), {},
+                                                 get=get, require_file_spdx=False))
+        with self.assertRaises(ValueError):
+            importer.pinned_mint_evidence([{"repository": importer.MINT_PIN_REPO,
+                                            "sha": "a"*40, "roles": ["mint"]}])
+        with self.assertRaises(ValueError):
+            get(importer.MINT_PIN_REPO, "/unapproved")
+
     def test_upstream_search_does_not_send_build_scripts_to_agent(self):
         repo = "calamares/calamares"
         source = {"repository": repo, "sha": self.base, "roles": ["q4os"]}
