@@ -538,7 +538,7 @@ jobs:
           GASLUX_PRODUCTION_MERGE_ENABLED: ${{ vars.GASLUX_PRODUCTION_MERGE_ENABLED }}
         run: python3 -I auto_tests/tools/gaslux_dev_autonomy.py integrator --generated-only
 
-  dev_generator:
+  dev_plan:
     needs: [publisher_contracts, dev_lifecycle, dev_integrator]
     if: >-
       always() && !cancelled() && github.repository == 'LMhdez/gaslux' &&
@@ -549,13 +549,48 @@ jobs:
        (github.event_name == 'pull_request' && needs.publisher_contracts.result == 'success' &&
         github.event.pull_request.head.repo.full_name == 'LMhdez/gaslux' &&
         github.head_ref == 'feat/gaslux-opencode-multimodel'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      base: ${{ steps.plan.outputs.base }}
+      has_work: ${{ steps.plan.outputs.has_work }}
+      matrix: ${{ steps.plan.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Plan independent generation tasks after integration
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GASLUX_DEV_AUTONOMY_ENABLED: ${{ vars.GASLUX_DEV_AUTONOMY_ENABLED }}
+          GASLUX_PRODUCTION_MERGE_ENABLED: ${{ vars.GASLUX_PRODUCTION_MERGE_ENABLED }}
+          PROBE: ${{ inputs.role == 'opencode-probe' || github.event_name == 'pull_request' }}
+        run: |
+          set -euo pipefail
+          if [[ "$PROBE" == true ]]; then
+            echo 'has_work=true' >> "$GITHUB_OUTPUT"
+            echo 'matrix={"include":[{"gap":"","lane":0,"cloud":true}]}' >> "$GITHUB_OUTPUT"
+          else
+            python3 -I auto_tests/tools/gaslux_dev_autonomy.py plan
+          fi
+
+  dev_generator:
+    needs: dev_plan
+    if: always() && !cancelled() && needs.dev_plan.result == 'success' && needs.dev_plan.outputs.has_work == 'true'
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix: ${{ fromJSON(needs.dev_plan.outputs.matrix || '{"include":[{"gap":"","lane":0,"cloud":false}]}') }}
     continue-on-error: ${{ inputs.role != 'opencode-probe' && github.event_name != 'pull_request' }}
     runs-on: ubuntu-26.04
     # Bounded setup (7m install + 12m pull), optional cloud (500s),
     # local exact-dev generation (2460s) and artifact/cleanup margin.
     timeout-minutes: 80
     environment:
-      name: ${{ (github.event_name == 'pull_request' || (inputs.role == 'opencode-probe' && inputs.probe_provider == 'local') || vars.GASLUX_CLOUD_INFERENCE_ENABLED != 'true') && 'gaslux-dev-local-probe' || 'gaslux-dev-inference' }}
+      name: ${{ (!matrix.cloud || github.event_name == 'pull_request' || (inputs.role == 'opencode-probe' && inputs.probe_provider == 'local') || vars.GASLUX_CLOUD_INFERENCE_ENABLED != 'true') && 'gaslux-dev-local-probe' || 'gaslux-dev-inference' }}
     permissions:
       contents: read
     steps:
@@ -564,7 +599,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: dev
+          ref: ${{ needs.dev_plan.outputs.base || 'dev' }}
           path: generator-source
           persist-credentials: false
       - name: Identify exact dev checkpoint base
@@ -575,52 +610,73 @@ jobs:
           echo "sha=$(git -C generator-source rev-parse HEAD)" >> "$GITHUB_OUTPUT"
       - name: Restore accepted Q4OS adapter checkpoint
         id: checkpoint_adapter
+        if: matrix.gap == '' || matrix.gap == 'q4os-calamares-integration'
         uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
         with:
           path: ${{ runner.temp }}/gaslux-q4os-checkpoints/stage-1.json
           key: q4os-v1-adapter-${{ steps.checkpoint_base.outputs.sha }}-${{ hashFiles('auto_tests/tools/gaslux_opencode_native_dev.py', 'auto_tests/tools/gaslux_opencode_dev_generator.py', 'auto_tests/tools/gaslux_opencode_model_proxy.py', 'auto_tests/tools/gaslux_opencode_isolated_runtime.py', 'docs/GASLUX_BACKEND_REUSE_INVENTORY.json') }}
       - name: Restore accepted Q4OS consumer checkpoint
         id: checkpoint_consumer
+        if: matrix.gap == '' || matrix.gap == 'q4os-calamares-integration'
         uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
         with:
           path: ${{ runner.temp }}/gaslux-q4os-checkpoints/stage-2.json
           key: q4os-v1-consumer-${{ steps.checkpoint_base.outputs.sha }}-${{ hashFiles('auto_tests/tools/gaslux_opencode_native_dev.py', 'auto_tests/tools/gaslux_opencode_dev_generator.py', 'auto_tests/tools/gaslux_opencode_model_proxy.py', 'auto_tests/tools/gaslux_opencode_isolated_runtime.py', 'docs/GASLUX_BACKEND_REUSE_INVENTORY.json') }}
       - name: Restore accepted hop-shrink-integration stage 1
         id: registered_0_1
+        if: matrix.gap == '' || matrix.gap == 'hop-shrink-integration'
         uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
         with:
           path: ${{ runner.temp }}/gaslux-q4os-checkpoints/hop-shrink-integration-stage-1.json
           key: registered-v2-hop-shrink-integration-1-${{ steps.checkpoint_base.outputs.sha }}-${{ hashFiles('auto_tests/tools/gaslux_opencode_*.py', 'auto_tests/tools/gaslux_functional_contracts.py', 'auto_tests/tools/gaslux_upstream_importer.py', 'auto_tests/tools/gaslux_dev_autonomy.py', 'docs/GASLUX_BACKEND_REUSE_INVENTORY.json', 'docs/upstream-evidence/**') }}
       - name: Restore accepted hop-shrink-integration stage 2
         id: registered_0_2
+        if: matrix.gap == '' || matrix.gap == 'hop-shrink-integration'
         uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
         with:
           path: ${{ runner.temp }}/gaslux-q4os-checkpoints/hop-shrink-integration-stage-2.json
           key: registered-v2-hop-shrink-integration-2-${{ steps.checkpoint_base.outputs.sha }}-${{ hashFiles('auto_tests/tools/gaslux_opencode_*.py', 'auto_tests/tools/gaslux_functional_contracts.py', 'auto_tests/tools/gaslux_upstream_importer.py', 'auto_tests/tools/gaslux_dev_autonomy.py', 'docs/GASLUX_BACKEND_REUSE_INVENTORY.json', 'docs/upstream-evidence/**') }}
       - name: Restore accepted cachyos-archiso-integration stage 1
         id: registered_1_1
+        if: matrix.gap == '' || matrix.gap == 'cachyos-archiso-integration'
         uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
         with:
           path: ${{ runner.temp }}/gaslux-q4os-checkpoints/cachyos-archiso-integration-stage-1.json
           key: registered-v2-cachyos-archiso-integration-1-${{ steps.checkpoint_base.outputs.sha }}-${{ hashFiles('auto_tests/tools/gaslux_opencode_*.py', 'auto_tests/tools/gaslux_functional_contracts.py', 'auto_tests/tools/gaslux_upstream_importer.py', 'auto_tests/tools/gaslux_dev_autonomy.py', 'docs/GASLUX_BACKEND_REUSE_INVENTORY.json', 'docs/upstream-evidence/**') }}
       - name: Restore accepted cachyos-archiso-integration stage 2
         id: registered_1_2
+        if: matrix.gap == '' || matrix.gap == 'cachyos-archiso-integration'
         uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
         with:
           path: ${{ runner.temp }}/gaslux-q4os-checkpoints/cachyos-archiso-integration-stage-2.json
           key: registered-v2-cachyos-archiso-integration-2-${{ steps.checkpoint_base.outputs.sha }}-${{ hashFiles('auto_tests/tools/gaslux_opencode_*.py', 'auto_tests/tools/gaslux_functional_contracts.py', 'auto_tests/tools/gaslux_upstream_importer.py', 'auto_tests/tools/gaslux_dev_autonomy.py', 'docs/GASLUX_BACKEND_REUSE_INVENTORY.json', 'docs/upstream-evidence/**') }}
       - name: Restore accepted mint-live-installer-integration stage 1
         id: registered_2_1
+        if: matrix.gap == '' || matrix.gap == 'mint-live-installer-integration'
         uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
         with:
           path: ${{ runner.temp }}/gaslux-q4os-checkpoints/mint-live-installer-integration-stage-1.json
           key: registered-v2-mint-live-installer-integration-1-${{ steps.checkpoint_base.outputs.sha }}-${{ hashFiles('auto_tests/tools/gaslux_opencode_*.py', 'auto_tests/tools/gaslux_functional_contracts.py', 'auto_tests/tools/gaslux_upstream_importer.py', 'auto_tests/tools/gaslux_dev_autonomy.py', 'docs/GASLUX_BACKEND_REUSE_INVENTORY.json', 'docs/upstream-evidence/**') }}
       - name: Restore accepted mint-live-installer-integration stage 2
         id: registered_2_2
+        if: matrix.gap == '' || matrix.gap == 'mint-live-installer-integration'
         uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
         with:
           path: ${{ runner.temp }}/gaslux-q4os-checkpoints/mint-live-installer-integration-stage-2.json
           key: registered-v2-mint-live-installer-integration-2-${{ steps.checkpoint_base.outputs.sha }}-${{ hashFiles('auto_tests/tools/gaslux_opencode_*.py', 'auto_tests/tools/gaslux_functional_contracts.py', 'auto_tests/tools/gaslux_upstream_importer.py', 'auto_tests/tools/gaslux_dev_autonomy.py', 'docs/GASLUX_BACKEND_REUSE_INVENTORY.json', 'docs/upstream-evidence/**') }}
+      - name: Restore bounded registered-stage feedback
+        id: stage_feedback
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && matrix.gap != ''
+        continue-on-error: true
+        uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        with:
+          path: |
+            ${{ runner.temp }}/gaslux-q4os-checkpoints/feedback/${{ matrix.gap }}/stage-1.json
+            ${{ runner.temp }}/gaslux-q4os-checkpoints/feedback/${{ matrix.gap }}/stage-2.json
+            ${{ runner.temp }}/gaslux-q4os-checkpoints/feedback/${{ matrix.gap }}/stage-3.json
+          key: stage-feedback-v1-${{ matrix.gap }}-${{ steps.checkpoint_base.outputs.sha }}-${{ hashFiles('auto_tests/tools/gaslux_opencode_*.py', 'auto_tests/tools/gaslux_functional_contracts.py') }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            stage-feedback-v1-${{ matrix.gap }}-${{ steps.checkpoint_base.outputs.sha }}-${{ hashFiles('auto_tests/tools/gaslux_opencode_*.py', 'auto_tests/tools/gaslux_functional_contracts.py') }}-
       - name: Provision the existing OpenCode isolation runtime
         env:
           PYTHONPATH: auto_tests/tools
@@ -635,9 +691,19 @@ jobs:
           "$RUNNER_TEMP/gaslux-dev-tools/bin/python" -m pip install ruff==0.17.6
           echo "$RUNNER_TEMP/gaslux-dev-tools/bin" >> "$GITHUB_PATH"
           python3 -B -c 'from pathlib import Path; import sys; from gaslux_opencode_trial import install_binary; install_binary(Path(sys.argv[1]))' "$RUNNER_TEMP/gaslux-dev-opencode"
+      - name: Restore bounded cloud routing metadata
+        id: route_health
+        continue-on-error: true
+        if: matrix.cloud && github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && vars.GASLUX_CLOUD_INFERENCE_ENABLED == 'true' && (inputs.role != 'opencode-probe' || inputs.probe_provider != 'local')
+        uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        with:
+          path: ${{ runner.temp }}/gaslux-route-health/state.json
+          key: route-health-v1-${{ hashFiles('auto_tests/tools/gaslux_opencode_*.py', 'auto_tests/tools/gaslux_dev_autonomy.py') }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            route-health-v1-${{ hashFiles('auto_tests/tools/gaslux_opencode_*.py', 'auto_tests/tools/gaslux_dev_autonomy.py') }}-
       - name: Generate and verify with eligible cloud models in Bubblewrap and Landlock
         id: cloud
-        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && vars.GASLUX_CLOUD_INFERENCE_ENABLED == 'true' && (inputs.role != 'opencode-probe' || inputs.probe_provider != 'local')
+        if: matrix.cloud && github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && vars.GASLUX_CLOUD_INFERENCE_ENABLED == 'true' && (inputs.role != 'opencode-probe' || inputs.probe_provider != 'local')
         env:
           GH_TOKEN: ${{ github.token }}
           GASLUX_DEV_READ_TOKEN: ${{ github.token }}
@@ -646,8 +712,10 @@ jobs:
           GASLUX_GROQ_FREE_API_KEY: ${{ secrets.GASLUX_GROQ_FREE_API_KEY }}
           GASLUX_GEMINI_FREE_API_KEY: ${{ secrets.GASLUX_GEMINI_FREE_API_KEY }}
           GASLUX_OPENROUTER_FREE_API_KEY: ${{ secrets.GASLUX_OPENROUTER_FREE_API_KEY }}
+          GASLUX_ROUTE_STATE: ${{ runner.temp }}/gaslux-route-health/state.json
           PROBE: ${{ inputs.role == 'opencode-probe' }}
-          PROBE_GAP: ${{ inputs.probe_gap || '' }}
+          PROBE_GAP: ${{ matrix.gap || inputs.probe_gap || '' }}
+          EXPECTED_BASE: ${{ needs.dev_plan.outputs.base }}
         shell: bash
         run: |
           set -euo pipefail
@@ -659,10 +727,20 @@ jobs:
           fi
           python3 -I auto_tests/tools/gaslux_dev_autonomy.py "$command" \
             --opencode "$RUNNER_TEMP/gaslux-dev-opencode/opencode" --dev-checkout generator-source \
-            --providers cloud --gap "$PROBE_GAP" --output "$output" --evidence evidence/gen-cloud.json
+            --providers cloud --gap "$PROBE_GAP" --expected-base "$EXPECTED_BASE" --output "$output" --evidence evidence/gen-cloud.json
           if jq -e '.try_local' evidence/gen-cloud.json >/dev/null; then
             echo 'try_local=true' >> "$GITHUB_OUTPUT"
           fi
+          if [[ -f "$GASLUX_ROUTE_STATE" && ! -L "$GASLUX_ROUTE_STATE" ]]; then
+            echo 'route_health_saved=true' >> "$GITHUB_OUTPUT"
+          fi
+      - name: Save bounded cloud routing metadata
+        if: matrix.cloud && github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && steps.cloud.outputs.route_health_saved == 'true' && steps.route_health.outputs.cache-primary-key != ''
+        continue-on-error: true
+        uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        with:
+          path: ${{ runner.temp }}/gaslux-route-health/state.json
+          key: ${{ steps.route_health.outputs.cache-primary-key }}
       - name: Start existing local Ollama qwen3.5:9b inference engine (untrusted, zero Publisher secrets)
         id: ollama
         if: steps.cloud.outputs.try_local == 'true' || steps.cloud.outcome == 'skipped'
@@ -699,7 +777,8 @@ jobs:
           GASLUX_DEV_AUTONOMY_ENABLED: ${{ vars.GASLUX_DEV_AUTONOMY_ENABLED }}
           GASLUX_PRODUCTION_MERGE_ENABLED: ${{ vars.GASLUX_PRODUCTION_MERGE_ENABLED }}
           PROBE: ${{ inputs.role == 'opencode-probe' || github.event_name == 'pull_request' }}
-          PROBE_GAP: ${{ inputs.probe_gap || (github.event_name == 'pull_request' && 'q4os-calamares-integration') || '' }}
+          PROBE_GAP: ${{ matrix.gap || inputs.probe_gap || (github.event_name == 'pull_request' && 'q4os-calamares-integration') || '' }}
+          EXPECTED_BASE: ${{ needs.dev_plan.outputs.base }}
         shell: bash
         run: |
           set -euo pipefail
@@ -711,13 +790,33 @@ jobs:
           fi
           python3 -I auto_tests/tools/gaslux_dev_autonomy.py "$command" \
             --opencode "$RUNNER_TEMP/gaslux-dev-opencode/opencode" --dev-checkout generator-source \
-            --providers local --gap "$PROBE_GAP" --output "$output" --evidence evidence/gen-local.json
+            --providers local --gap "$PROBE_GAP" --expected-base "$EXPECTED_BASE" --output "$output" --evidence evidence/gen-local.json
       - name: Identify accepted registered checkpoint files
         id: registered_cache_files
         if: always() && !cancelled() && steps.ollama.outcome == 'success'
+        env:
+          GAP: ${{ matrix.gap }}
         shell: bash
         run: |
           set -euo pipefail
+          case "$GAP" in
+            hop-shrink-integration|cachyos-archiso-integration|q4os-calamares-integration|mint-live-installer-integration)
+              directory="$RUNNER_TEMP/gaslux-q4os-checkpoints/feedback/$GAP"
+              if [[ -d "$directory" && ! -L "$directory" ]]; then
+                for stage in 1 2 3; do
+                  feedback="$directory/stage-$stage.json"
+                  if [[ -f "$feedback" && ! -L "$feedback" && $(stat -c %s "$feedback") -le 1024 ]]; then
+                    echo 'stage_feedback=true' >> "$GITHUB_OUTPUT"
+                    break
+                  fi
+                done
+              fi
+              ;;
+          esac
+          f="$RUNNER_TEMP/gaslux-q4os-checkpoints/stage-1.json"
+          if [[ -f "$f" && ! -L "$f" ]]; then echo "checkpoint_adapter=true" >> "$GITHUB_OUTPUT"; fi
+          f="$RUNNER_TEMP/gaslux-q4os-checkpoints/stage-2.json"
+          if [[ -f "$f" && ! -L "$f" ]]; then echo "checkpoint_consumer=true" >> "$GITHUB_OUTPUT"; fi
           f="$RUNNER_TEMP/gaslux-q4os-checkpoints/hop-shrink-integration-stage-1.json"
           if [[ -f "$f" && ! -L "$f" ]]; then echo "registered_0_1=true" >> "$GITHUB_OUTPUT"; fi
           f="$RUNNER_TEMP/gaslux-q4os-checkpoints/hop-shrink-integration-stage-2.json"
@@ -730,57 +829,67 @@ jobs:
           if [[ -f "$f" && ! -L "$f" ]]; then echo "registered_2_1=true" >> "$GITHUB_OUTPUT"; fi
           f="$RUNNER_TEMP/gaslux-q4os-checkpoints/mint-live-installer-integration-stage-2.json"
           if [[ -f "$f" && ! -L "$f" ]]; then echo "registered_2_2=true" >> "$GITHUB_OUTPUT"; fi
+      - name: Save bounded registered-stage feedback
+        if: always() && !cancelled() && github.ref == 'refs/heads/main' && steps.ollama.outcome == 'success' && steps.stage_feedback.outputs.cache-primary-key != '' && steps.registered_cache_files.outputs.stage_feedback == 'true'
+        continue-on-error: true
+        uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        with:
+          path: |
+            ${{ runner.temp }}/gaslux-q4os-checkpoints/feedback/${{ matrix.gap }}/stage-1.json
+            ${{ runner.temp }}/gaslux-q4os-checkpoints/feedback/${{ matrix.gap }}/stage-2.json
+            ${{ runner.temp }}/gaslux-q4os-checkpoints/feedback/${{ matrix.gap }}/stage-3.json
+          key: ${{ steps.stage_feedback.outputs.cache-primary-key }}
       - name: Save accepted hop-shrink-integration stage 1
-        if: always() && !cancelled() && steps.ollama.outcome == 'success' && steps.registered_0_1.outputs.cache-hit != 'true' && steps.registered_cache_files.outputs.registered_0_1 == 'true'
+        if: always() && !cancelled() && steps.ollama.outcome == 'success' && steps.registered_0_1.outputs.cache-hit != 'true' && steps.registered_0_1.outputs.cache-primary-key != '' && steps.registered_cache_files.outputs.registered_0_1 == 'true'
         continue-on-error: true
         uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
         with:
           path: ${{ runner.temp }}/gaslux-q4os-checkpoints/hop-shrink-integration-stage-1.json
           key: ${{ steps.registered_0_1.outputs.cache-primary-key }}
       - name: Save accepted hop-shrink-integration stage 2
-        if: always() && !cancelled() && steps.ollama.outcome == 'success' && steps.registered_0_2.outputs.cache-hit != 'true' && steps.registered_cache_files.outputs.registered_0_2 == 'true'
+        if: always() && !cancelled() && steps.ollama.outcome == 'success' && steps.registered_0_2.outputs.cache-hit != 'true' && steps.registered_0_2.outputs.cache-primary-key != '' && steps.registered_cache_files.outputs.registered_0_2 == 'true'
         continue-on-error: true
         uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
         with:
           path: ${{ runner.temp }}/gaslux-q4os-checkpoints/hop-shrink-integration-stage-2.json
           key: ${{ steps.registered_0_2.outputs.cache-primary-key }}
       - name: Save accepted cachyos-archiso-integration stage 1
-        if: always() && !cancelled() && steps.ollama.outcome == 'success' && steps.registered_1_1.outputs.cache-hit != 'true' && steps.registered_cache_files.outputs.registered_1_1 == 'true'
+        if: always() && !cancelled() && steps.ollama.outcome == 'success' && steps.registered_1_1.outputs.cache-hit != 'true' && steps.registered_1_1.outputs.cache-primary-key != '' && steps.registered_cache_files.outputs.registered_1_1 == 'true'
         continue-on-error: true
         uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
         with:
           path: ${{ runner.temp }}/gaslux-q4os-checkpoints/cachyos-archiso-integration-stage-1.json
           key: ${{ steps.registered_1_1.outputs.cache-primary-key }}
       - name: Save accepted cachyos-archiso-integration stage 2
-        if: always() && !cancelled() && steps.ollama.outcome == 'success' && steps.registered_1_2.outputs.cache-hit != 'true' && steps.registered_cache_files.outputs.registered_1_2 == 'true'
+        if: always() && !cancelled() && steps.ollama.outcome == 'success' && steps.registered_1_2.outputs.cache-hit != 'true' && steps.registered_1_2.outputs.cache-primary-key != '' && steps.registered_cache_files.outputs.registered_1_2 == 'true'
         continue-on-error: true
         uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
         with:
           path: ${{ runner.temp }}/gaslux-q4os-checkpoints/cachyos-archiso-integration-stage-2.json
           key: ${{ steps.registered_1_2.outputs.cache-primary-key }}
       - name: Save accepted mint-live-installer-integration stage 1
-        if: always() && !cancelled() && steps.ollama.outcome == 'success' && steps.registered_2_1.outputs.cache-hit != 'true' && steps.registered_cache_files.outputs.registered_2_1 == 'true'
+        if: always() && !cancelled() && steps.ollama.outcome == 'success' && steps.registered_2_1.outputs.cache-hit != 'true' && steps.registered_2_1.outputs.cache-primary-key != '' && steps.registered_cache_files.outputs.registered_2_1 == 'true'
         continue-on-error: true
         uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
         with:
           path: ${{ runner.temp }}/gaslux-q4os-checkpoints/mint-live-installer-integration-stage-1.json
           key: ${{ steps.registered_2_1.outputs.cache-primary-key }}
       - name: Save accepted mint-live-installer-integration stage 2
-        if: always() && !cancelled() && steps.ollama.outcome == 'success' && steps.registered_2_2.outputs.cache-hit != 'true' && steps.registered_cache_files.outputs.registered_2_2 == 'true'
+        if: always() && !cancelled() && steps.ollama.outcome == 'success' && steps.registered_2_2.outputs.cache-hit != 'true' && steps.registered_2_2.outputs.cache-primary-key != '' && steps.registered_cache_files.outputs.registered_2_2 == 'true'
         continue-on-error: true
         uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
         with:
           path: ${{ runner.temp }}/gaslux-q4os-checkpoints/mint-live-installer-integration-stage-2.json
           key: ${{ steps.registered_2_2.outputs.cache-primary-key }}
       - name: Save accepted Q4OS adapter checkpoint
-        if: always() && !cancelled() && steps.ollama.outcome == 'success' && steps.checkpoint_adapter.outputs.cache-hit != 'true'
+        if: always() && !cancelled() && steps.ollama.outcome == 'success' && steps.checkpoint_adapter.outputs.cache-hit != 'true' && steps.checkpoint_adapter.outputs.cache-primary-key != '' && steps.registered_cache_files.outputs.checkpoint_adapter == 'true'
         continue-on-error: true
         uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
         with:
           path: ${{ runner.temp }}/gaslux-q4os-checkpoints/stage-1.json
           key: ${{ steps.checkpoint_adapter.outputs.cache-primary-key }}
       - name: Save accepted Q4OS consumer checkpoint
-        if: always() && !cancelled() && steps.ollama.outcome == 'success' && steps.checkpoint_consumer.outputs.cache-hit != 'true'
+        if: always() && !cancelled() && steps.ollama.outcome == 'success' && steps.checkpoint_consumer.outputs.cache-hit != 'true' && steps.checkpoint_consumer.outputs.cache-primary-key != '' && steps.registered_cache_files.outputs.checkpoint_consumer == 'true'
         continue-on-error: true
         uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
         with:
@@ -789,7 +898,7 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always() && hashFiles('evidence/gen-cloud.json', 'evidence/gen-local.json') != ''
         with:
-          name: gaslux-dev-opencode-evidence
+          name: ${{ (inputs.role == 'opencode-probe' || github.event_name == 'pull_request') && 'gaslux-dev-opencode-evidence' || format('gaslux-dev-opencode-evidence-{0}', matrix.lane) }}
           path: |
             evidence/gen-cloud.json
             evidence/gen-local.json
@@ -799,7 +908,7 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: hashFiles('evidence/gen-candidate.json') != ''
         with:
-          name: gaslux-dev-general-candidate
+          name: gaslux-dev-general-candidate-${{ matrix.lane }}
           path: evidence/gen-candidate.json
           retention-days: 3
       - name: Require accepted local Qwen candidate for local-only probe
@@ -836,8 +945,9 @@ jobs:
         continue-on-error: true
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
-          name: gaslux-dev-general-candidate
-          path: evidence/
+          pattern: gaslux-dev-general-candidate-*
+          path: evidence/candidates/
+          merge-multiple: false
       - name: Mint the existing repository-scoped Publisher identity
         id: publisher
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
@@ -854,4 +964,4 @@ jobs:
           GASLUX_DEV_READ_TOKEN: ${{ github.token }}
           GASLUX_DEV_AUTONOMY_ENABLED: ${{ vars.GASLUX_DEV_AUTONOMY_ENABLED }}
           GASLUX_PRODUCTION_MERGE_ENABLED: ${{ vars.GASLUX_PRODUCTION_MERGE_ENABLED }}
-        run: python3 -I auto_tests/tools/gaslux_dev_autonomy.py factory --generated-only --candidate evidence/gen-candidate.json
+        run: python3 -I auto_tests/tools/gaslux_dev_autonomy.py factory --generated-only --candidate-dir evidence/candidates

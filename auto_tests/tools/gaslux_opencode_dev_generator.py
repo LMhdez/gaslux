@@ -403,10 +403,7 @@ def load_checkpoint(file, binding):
         return None
 
 
-def save_checkpoint(file, binding, edits):
-    if file is None:
-        return
-    row = {"binding": binding, "updates": edits, "sha256": workspace.revision(edits)}
+def save_cache_row(file, row):
     with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=file.parent,
                                      prefix=".checkpoint-", delete=False) as handle:
         temp = Path(handle.name)
@@ -421,6 +418,61 @@ def save_checkpoint(file, binding, edits):
         os.replace(temp, file)
     finally:
         temp.unlink(missing_ok=True)
+
+
+def save_checkpoint(file, binding, edits):
+    if file is not None:
+        save_cache_row(file, {"binding": binding, "updates": edits, "sha256": workspace.revision(edits)})
+
+
+def feedback_file(bundle, stage):
+    import gaslux_opencode_native_dev as native
+
+    directory = os.getenv("GASLUX_CHECKPOINT_DIR")
+    task = bundle["task"]
+    if not directory or not native.controlled_stages(task):
+        return None
+    root = Path(directory)
+    parent = root / "feedback"
+    task_dir = parent / task["id"]
+    if not root.is_absolute() or any(p.is_symlink() for p in (root, parent, task_dir)):
+        raise ValueError("NATIVE_STAGE_SCOPE")
+    task_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+    return task_dir / ("stage-%d.json" % stage["stage"])
+
+
+def feedback_codes(task, stage):
+    import gaslux_opencode_native_dev as native
+    import gaslux_functional_contracts as functional
+
+    if stage.get("controller_test"):
+        return frozenset({"BEHAVIORAL_TESTS_FAILED"})
+    return frozenset(native.Q4OS_DIAGNOSES if task["id"] == native.Q4OS_TASK else functional.FEEDBACK)
+
+
+def feedback_binding(binding):
+    return hashlib.sha256(json.dumps(binding, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
+def load_feedback(file, binding, allowed):
+    if file is None or file.is_symlink() or not file.is_file():
+        return None
+    try:
+        if file.stat().st_size > 1024:
+            return None
+        row = json.loads(file.read_text(encoding="utf-8"))
+        if (type(row) is dict and set(row) == {"schema", "binding", "diagnosis"}
+                and row["schema"] == 1 and row["binding"] == feedback_binding(binding)
+                and type(row["diagnosis"]) is str and row["diagnosis"] in allowed):
+            return row["diagnosis"]
+    except (OSError, ValueError, TypeError, RecursionError):
+        pass
+    return None
+
+
+def save_feedback(file, binding, diagnosis, allowed):
+    if file is not None and type(diagnosis) is str and diagnosis in allowed:
+        save_cache_row(file, {"schema": 1, "binding": feedback_binding(binding), "diagnosis": diagnosis})
 
 
 def registered_checkpoint(row, stage, proposal, source, root):
@@ -474,11 +526,15 @@ def staged_native(binary, ripgrep, route, bundle, source, root, timeout, result)
         result["stages"].append(report)
         result["failure_stage"] = "native_stage_" + str(stage["stage"])
         file = checkpoint_file(bundle, stage)
-        binding = checkpoint_binding(bundle, stage, route, updates) if file else None
+        diagnostic = feedback_file(bundle, stage)
+        binding = checkpoint_binding(bundle, stage, route, updates) if file or diagnostic else None
+        allowed_feedback = feedback_codes(bundle["task"], stage) if diagnostic else frozenset()
         cached = load_checkpoint(file, binding)
         if file and (file.exists() or file.is_symlink()) and cached is None:
             file.unlink()
-        correction = None
+        correction = load_feedback(diagnostic, binding, allowed_feedback)
+        if correction:
+            report["restored_diagnosis"] = correction
         native_attempts = 0
         for _ in range(3 if cached is not None else 2):
             remaining = int(deadline - time.monotonic())
@@ -533,12 +589,13 @@ def staged_native(binary, ripgrep, route, bundle, source, root, timeout, result)
                 attempt_report["diagnosis"] = verdict
                 if attempt_report["origin"] == "cache_revalidated":
                     file.unlink(missing_ok=True)
-                    correction = None
                     continue
+                feedback = "BEHAVIORAL_TESTS_FAILED" if verdict == "INSUFFICIENT_CASES" else verdict
+                save_feedback(diagnostic, binding, feedback, allowed_feedback)
                 if (verdict in native.Q4OS_DIAGNOSES or verdict in
                         ("BEHAVIORAL_TESTS_FAILED", "INSUFFICIENT_CASES") or
                         (row and verdict in functional.FEEDBACK)) and native_attempts == 1:
-                    correction = "BEHAVIORAL_TESTS_FAILED" if verdict == "INSUFFICIENT_CASES" else verdict
+                    correction = feedback
                     continue
                 raise ValueError(failure)
             for path, text in edits.items():
@@ -550,6 +607,8 @@ def staged_native(binary, ripgrep, route, bundle, source, root, timeout, result)
             report.update(accepted=True, checkpoint_sha256=workspace.revision(updates))
             if attempt_report["origin"] == "native":
                 save_checkpoint(file, binding, edits)
+            if diagnostic is not None:
+                diagnostic.unlink(missing_ok=True)
             break
         if not report["accepted"]:
             raise ValueError("NATIVE_STAGE_CONTRACT")
@@ -585,6 +644,43 @@ def format_native_python(updates):
     return normalized
 
 
+def validate_final_candidate(updates, task, source, root, result, *, expected_cases=None):
+    """Apply the same immutable-byte acceptance contracts to every provider."""
+    import gaslux_opencode_native_dev as native
+    import gaslux_functional_contracts as functional
+
+    result["failure_stage"] = "format"
+    if set(updates) != set(task["editable"]):
+        raise ValueError("NATIVE_STAGE_SCOPE")
+    updates = format_native_python(updates)
+    result["failure_stage"] = "independent_tests"
+    check = candidate_tests(updates, task, source, root)
+    result["independent_tests"] = {key: check[key] for key in ("status", "diagnosis", "cases")}
+    row = functional.SPECS.get(task["id"])
+    q4os = task["id"] == native.Q4OS_TASK
+    if (check["status"] != "PASS" or
+            (expected_cases is not None and check["cases"] != expected_cases) or
+            ((row or q4os) and check["cases"] < 5)):
+        raise ValueError("NATIVE_TEST_REJECTED")
+    if row or q4os:
+        result["failure_stage"] = "independent_contract"
+        if row and not functional.scope(row, updates, (source / row["consumer"]).read_bytes()):
+            result["independent_contract"] = "CONSUMER_SCOPE"
+            raise ValueError("NATIVE_CONTRACT_REJECTED")
+        with tempfile.TemporaryDirectory(prefix="final-contract-", dir=root) as temp:
+            product = Path(temp) / "product"
+            shutil.copytree(source, product, copy_function=shutil.copyfile)
+            for path, text in updates.items():
+                destination = product / path
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                destination.write_text(text, encoding="utf-8")
+            result["independent_contract"] = (native.q4os_check(product, root) if q4os
+                                              else functional.check_diagnosis(row, product, root))
+        if result["independent_contract"] != "PASS":
+            raise ValueError("NATIVE_CONTRACT_REJECTED")
+    return updates, check["cases"]
+
+
 def native_attempt(binary, ripgrep, route, task, source, root, timeout, result, started):
     import gaslux_opencode_native_dev as native
 
@@ -603,47 +699,12 @@ def native_attempt(binary, ripgrep, route, task, source, root, timeout, result, 
         if remaining < 35:
             raise ValueError("NATIVE_STAGE_BUDGET")
         updates = staged_native(binary, ripgrep, route, task, source, root, remaining, result)
-        result["failure_stage"] = "format"
-        updates = format_native_python(updates)
-        result["failure_stage"] = "independent_tests"
-        check = candidate_tests(updates, task["task"], source, root)
-        result["independent_tests"] = {key: check[key] for key in ("status", "diagnosis", "cases")}
-        if check["status"] != "PASS":
-            raise ValueError("NATIVE_TEST_REJECTED")
-        if task["task"]["id"] == native.Q4OS_TASK:
-            # Fresh trusted copy of exact dev plus only the extracted bytes.
-            # No test code or files from the agent's mutable scratch are reused.
-            with tempfile.TemporaryDirectory(prefix="native-verify-", dir=root) as temp:
-                product = Path(temp) / "product"
-                shutil.copytree(source, product, copy_function=shutil.copyfile)
-                for path, text in updates.items():
-                    destination = product / path
-                    destination.parent.mkdir(parents=True, exist_ok=True)
-                    destination.write_text(text, encoding="utf-8")
-                result["independent_contract"] = native.q4os_check(product, root)
-            if result["independent_contract"] != "PASS":
-                raise ValueError("NATIVE_CONTRACT_REJECTED")
-        import gaslux_functional_contracts as functional
-
-        row = functional.SPECS.get(task["task"]["id"])
-        if row:
-            result["failure_stage"] = "independent_contract"
-            original = (source / row["consumer"]).read_bytes()
-            if not functional.scope(row, updates, original):
-                raise ValueError("NATIVE_CONTRACT_REJECTED")
-            with tempfile.TemporaryDirectory(prefix="functional-verify-", dir=root) as temp:
-                product = Path(temp) / "product"
-                shutil.copytree(source, product, copy_function=shutil.copyfile)
-                for path in (row["adapter"], row["consumer"]):
-                    (product / path).write_text(updates[path], encoding="utf-8")
-                result["independent_contract"] = "PASS" if functional.check(row, product, root) else "RED"
-            if result["independent_contract"] != "PASS":
-                raise ValueError("NATIVE_CONTRACT_REJECTED")
+        updates, cases = validate_final_candidate(updates, task["task"], source, root, result)
         snapshot = trial.model_snapshot()
         result["ollama_loaded_model"] = snapshot
         if not snapshot or snapshot.get("context_length", 0) < providers.CONTEXT:
             raise ValueError("MODEL_CONTEXT_NOT_APPLIED")
-        result.update(accepted=True, cases=check["cases"], tested_sha256=workspace.revision(updates),
+        result.update(accepted=True, cases=cases, tested_sha256=workspace.revision(updates),
                       profile="native-staged-v1", failure_stage=None)
         candidate = {path: text.encode("utf-8") for path, text in updates.items()}
     except (ValueError, KeyError, TypeError, OSError, RuntimeError) as error:
@@ -691,23 +752,19 @@ def attempt(binary, ripgrep, route, task, source, root, timeout):
             timeout=timeout,
         )
         updates, cases = verify_journal(state, events, controller, task["references"])
-        if route.provider == "ollama":
-            snapshot = trial.model_snapshot()
-            result["ollama_loaded_model"] = snapshot
-            if not snapshot or snapshot.get("context_length", 0) < providers.CONTEXT:
-                raise ValueError("MODEL_CONTEXT_NOT_APPLIED")
-        # Rerun the same immutable bytes in a fresh namespace after MCP exit.
-        check = candidate_tests(
-            {path: raw.decode() for path, raw in updates.items()}, task["task"], source, root
+        # Revalidate and format only extracted bytes, never the mutable agent scratch.
+        normalized, cases = validate_final_candidate(
+            {path: raw.decode("utf-8") for path, raw in updates.items()},
+            task["task"], source, root, result, expected_cases=cases,
         )
-        if check["status"] != "PASS" or check["cases"] != cases:
-            raise ValueError("DEV_INDEPENDENT_RECHECK")
+        updates = {path: text.encode("utf-8") for path, text in normalized.items()}
         result.update(
             accepted=True,
             native_skills=skills,
             native_operations=events,
             cases=cases,
-            tested_sha256=workspace.revision({path: raw.decode() for path, raw in updates.items()}),
+            tested_sha256=workspace.revision(normalized),
+            failure_stage=None,
         )
     except (ValueError, KeyError, TypeError, OSError, RuntimeError) as error:
         updates = None
@@ -740,6 +797,7 @@ def generate(
                     binary, ripgrep, route, task, source, Path(session), min(cap, remaining)
                 )
             observations.append(report)
+            router.observe(route, report)
             if report.get("retry_after_seconds"):
                 router.pause(route, report["retry_after_seconds"])
             elif (
@@ -750,7 +808,9 @@ def generate(
                 router.pause(route, 900)
             elif mode == "cloud" and not report.get("accepted"):
                 errors = (report.get("proxy_diagnostics") or {}).get("upstream_http_errors", [])
-                if any(row.get("status") in (400, 404, 405, 415, 422) for row in errors):
+                denials = (report.get("proxy_diagnostics") or {}).get("denial_categories", {})
+                if (any(row.get("status") in (400, 404, 405, 415, 422) for row in errors)
+                        or denials.get("SSE_AFTER_FINISH")):
                     router.reject_route(route)
             if updates is not None:
                 accepted = accepted or (updates, report)

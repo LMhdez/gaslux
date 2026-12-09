@@ -506,6 +506,9 @@ def ci_state(pr, failures=None, *, lab=False):
         "q4os-calamares-integration", "hop-shrink-integration", "cachyos-archiso-integration",
     ))):
         workflows = {**workflows, "gaslux-lab-media-probe.yml": {"read-only-contracts"}}
+    if branch.startswith(f"{GEN_PREFIX}mint-live-installer-integration-"):
+        # The Mint consumer is in this workflow's explicit pull_request paths.
+        workflows = {**workflows, "multidistro-legacy-backend.yml": {"python-contracts", "windows-contracts"}}
     if lab:
         workflows = {**workflows, LAB_WORKFLOW.rsplit("/", 1)[-1]: {LAB_JOB}}
     for workflow, required in workflows.items():
@@ -1533,7 +1536,9 @@ def _upstream_get(repo_name, route):
 
 
 def generation_format(task_id):
-    return "ruff-contract-v1" if task_id in functional.SPECS else GEN_FORMAT
+    # One reviewed namespace migration for candidates generated before cloud/local
+    # validation parity. Existing v1 refs remain immutable and cannot block v2.
+    return "ruff-contract-v2" if task_id in functional.SPECS else GEN_FORMAT
 
 
 def build_generated_plan(gap, base, upstream, updates, live, *, fetch_live_bytes, get, witness):
@@ -1567,14 +1572,85 @@ def build_generated_plan(gap, base, upstream, updates, live, *, fetch_live_bytes
     }
 
 
+MAX_GENERATION_LANES = 3
+
+
+def select_generation_lanes(gaps, *, published, run_number):
+    """Bound independent lanes; reserve cloud quota to the first lane only."""
+    if not gaps:
+        return []
+    offset = int(run_number) % len(gaps) if run_number.isdecimal() else 0
+    rotated = gaps[offset:] + gaps[:offset]
+    lanes = []
+    used_paths = set()
+    for gap in rotated:
+        task_id = gap["id"]
+        if not re.fullmatch(r"[a-z0-9-]{1,128}", task_id) or published(task_id):
+            continue
+        paths = {gap[key] for key in ("target_path", "test_path", "expected_module") if gap.get(key)}
+        if not paths or used_paths & paths or any(lane["gap"] == task_id for lane in lanes):
+            continue
+        lanes.append({"gap": task_id, "lane": len(lanes), "cloud": not lanes})
+        used_paths.update(paths)
+        if len(lanes) == MAX_GENERATION_LANES:
+            break
+    return lanes
+
+
+def generation_matrix():
+    """Plan after integration, using the exact current dev tree and no write credentials."""
+    base = current_base()
+    if not SHA.fullmatch(base):
+        raise ValueError("Invalid generation base")
+    gaps = discover_functional_gaps(tree(base))
+    # Bound API probes, including scans of orphan refs, per planning run.
+    checked = 0
+
+    def published(task_id):
+        nonlocal checked
+        if checked >= 12:
+            return True
+        checked += 1
+        refs = api("GET", f"/git/matching-refs/heads/{GEN_PREFIX}{task_id}-{generation_format(task_id)}-",
+                   cache=False)
+        return any(row["ref"].endswith("-" + base) for row in refs)
+
+    lanes = select_generation_lanes(gaps, published=published,
+                                    run_number=os.getenv("GITHUB_RUN_NUMBER", "0"))
+    matrix = {"include": lanes or [{"gap": "", "lane": 0, "cloud": False}]}
+    report(status="generation_matrix", base=base, lanes=lanes)
+    with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+        out.write(f"base={base}\n")
+        out.write(f"has_work={'true' if lanes else 'false'}\n")
+        out.write("matrix=" + json.dumps(matrix, separators=(",", ":")) + "\n")
+
+
+def generation_artifacts(directory):
+    """Only the fixed bounded lane artifact paths, in deterministic priority order."""
+    root = Path(directory)
+    if root.is_symlink() or not root.is_dir():
+        return []
+    paths = []
+    for lane in range(MAX_GENERATION_LANES):
+        parent = root / f"gaslux-dev-general-candidate-{lane}"
+        path = parent / "gen-candidate.json"
+        if parent.is_symlink() or path.is_symlink() or not path.is_file():
+            continue
+        if path.stat().st_size <= 4 * 1024 * 1024:
+            paths.append(path)
+    return paths
+
+
 def generate_candidate_artifact(output_path, *, binary, repo, mode, evidence, ripgrep=None, selected_gap=None,
-                                probe=False):
+                                probe=False, expected_base=None):
     """Stage exact-dev, isolated OpenCode output for the existing Factory."""
     import gaslux_opencode_dev_generator as generator
     import gaslux_opencode_providers as providers
 
     started = time.monotonic()
     base = current_base()
+    if expected_base and (not SHA.fullmatch(expected_base) or expected_base != base):
+        raise ValueError("Generation base changed after planning")
     live = tree(base)
     fetch_live_bytes = _fetch_live_bytes_fn(live)
     gaps = discover_functional_gaps(live, fetch_live_bytes=fetch_live_bytes)
@@ -1605,7 +1681,7 @@ def generate_candidate_artifact(output_path, *, binary, repo, mode, evidence, ri
             gaps.sort(key=cache_rank, reverse=True)
     router = providers.Router(providers.routes(mode))
     receipt["eligible_routes"] = [f"{route.provider}/{route.model}" for route in router.candidates]
-    try_local = bool(gaps and not router.candidates)
+    try_local = bool(gaps and not any(router.available()))
     if gaps and router.candidates and (mode != "local" or inference_available(DEFAULT_INFERENCE_ENDPOINT)):
         for gap in gaps[:3]:
             observation = {"id": gap["id"], "attempts": []}
@@ -1756,7 +1832,7 @@ def validate_published_gen_pr(pr, base, live):
     return bind_generated_updates(pr_bytes, live) is not None
 
 
-def tick(role, *, candidate_path=None, generated_only=False):
+def tick(role, *, candidate_path=None, candidate_dir=None, generated_only=False):
     # A CI wake-up cannot run inference. The Integrator inventories the live
     # PRs itself; do not repeat that API-heavy scan just to admit its job.
     if role == "lifecycle" and os.getenv("GITHUB_EVENT_NAME") == "workflow_run":
@@ -1769,12 +1845,21 @@ def tick(role, *, candidate_path=None, generated_only=False):
     all_prs = [pr for pr in pull_requests("dev" if generated_only else None) if same_repo(pr)]
     prs = [pr for pr in all_prs if (pr.get("base") or {}).get("ref") == "dev"]
     open_branches = {pr["head"]["ref"]: pr for pr in prs}
-    if role == "factory" and candidate_path:
-        plan = load_and_validate_candidate(candidate_path, base, live)
-        if plan is not None:
-            branch = f"{plan['prefix']}{plan['task_id']}-{base}"
-            if branch not in open_branches and publish_updates(base=base, live=live, **plan):
-                return
+    if role == "factory":
+        candidates = ([candidate_path] if candidate_path else [])
+        if candidate_dir:
+            candidates.extend(generation_artifacts(candidate_dir))
+        for path in candidates:
+            try:
+                plan = load_and_validate_candidate(path, base, live)
+            except (OSError, ValueError, TypeError, KeyError, SyntaxError, RecursionError):
+                report(status="generation_artifact_rejected")
+                continue
+            if plan is not None:
+                branch = f"{plan['prefix']}{plan['task_id']}-{base}"
+                # Only one publication per base/cycle; no stale parallel PR queue.
+                if branch not in open_branches and publish_updates(base=base, live=live, **plan):
+                    return
     if role == "integrator":
         close_superseded_generated(prs, base, live)
         for pr in prs:
@@ -1875,9 +1960,11 @@ def tick(role, *, candidate_path=None, generated_only=False):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("role", choices=("lifecycle", "generate", "probe", "factory", "integrator", "safety", "safety-check"))
+    parser.add_argument("role", choices=("lifecycle", "plan", "generate", "probe", "factory", "integrator", "safety", "safety-check"))
     parser.add_argument("--output", default="evidence/gen-candidate.json")
     parser.add_argument("--candidate", default=None)
+    parser.add_argument("--candidate-dir", default=None)
+    parser.add_argument("--expected-base", default=None)
     parser.add_argument("--generated-only", action="store_true")
     parser.add_argument("--opencode", type=Path)
     parser.add_argument("--ripgrep", type=Path)
@@ -1901,7 +1988,9 @@ def main():
         generate_candidate_artifact(args.output, binary=args.opencode.resolve(strict=True),
                                     repo=args.dev_checkout.resolve(strict=True), ripgrep=args.ripgrep,
                                     mode=args.providers, evidence=args.evidence, selected_gap=args.gap,
-                                    probe=args.role == "probe")
+                                    probe=args.role == "probe", expected_base=args.expected_base)
+    elif args.role == "plan":
+        generation_matrix()
     elif args.role == "safety-check":
         if args.dev_checkout is None:
             parser.error("The exact dev checkout is required for Safety validation")
@@ -1913,7 +2002,8 @@ def main():
 
         review_generated_candidate(review_app_actor("safety"))
     else:
-        tick(args.role, candidate_path=args.candidate, generated_only=args.generated_only)
+        tick(args.role, candidate_path=args.candidate, candidate_dir=args.candidate_dir,
+             generated_only=args.generated_only)
 
 
 if __name__ == "__main__":
