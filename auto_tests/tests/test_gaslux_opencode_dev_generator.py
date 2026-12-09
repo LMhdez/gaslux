@@ -811,6 +811,75 @@ class NativeWorkspace(unittest.TestCase):
             native.native_events(stream(rows + [event("webfetch", {})]), task)
 
 
+class FinalProviderValidation(unittest.TestCase):
+    def test_cloud_acceptance_requires_formatted_bytes_and_trusted_contract(self):
+        import gaslux_functional_contracts as functional
+
+        row = functional.SPECS["mint-live-installer-integration"]
+        task = {"id": row["task"], "editable": sorted(functional.paths(row)), "test": row["test"]}
+        raw = {path: b"x=1\n" for path in task["editable"]}
+        formatted = {path: "x = 1\n" for path in task["editable"]}
+        route = providers.Route("gemini", "fixture", "example.invalid", "/v1", "fixture")
+        for diagnosis, accepted in (("PASS", True), ("ORACLE_BEHAVIOR", False)):
+            with self.subTest(diagnosis=diagnosis), tempfile.TemporaryDirectory() as temp:
+                root = Path(temp)
+                source = root / "source"
+                consumer = source / row["consumer"]
+                consumer.parent.mkdir(parents=True)
+                consumer.write_bytes(b"baseline\n")
+
+                def contract(spec, product, sandbox):
+                    self.assertEqual(spec, row)
+                    for path, text in formatted.items():
+                        self.assertEqual((product / path).read_text(), text)
+                    return diagnosis
+
+                with (
+                    patch.object(generator.runtime, "run", return_value=(None, [], [])),
+                    patch.object(generator, "verify_journal", return_value=(raw, 5)),
+                    patch.object(generator, "format_native_python", return_value=formatted) as formatter,
+                    patch.object(generator, "candidate_tests", return_value={
+                        "status": "PASS", "diagnosis": "BEHAVIORAL_TESTS_PASSED", "cases": 5}) as tests,
+                    patch.object(functional, "scope", return_value=True),
+                    patch.object(functional, "check_diagnosis", side_effect=contract),
+                ):
+                    updates, receipt = generator.attempt(
+                        None, None, route, {"task": task, "references": {}}, source, root, 120)
+                self.assertEqual(receipt["accepted"], accepted)
+                self.assertEqual(receipt["independent_contract"], diagnosis)
+                formatter.assert_called_once_with({p: b.decode() for p, b in raw.items()})
+                tests.assert_called_once_with(formatted, task, source, root)
+                if accepted:
+                    self.assertEqual(updates, {p: text.encode() for p, text in formatted.items()})
+                    self.assertEqual(receipt["tested_sha256"], workspace.revision(formatted))
+                else:
+                    self.assertIsNone(updates)
+
+    def test_cloud_and_local_final_gate_rejects_insufficient_tests_and_scope(self):
+        import gaslux_functional_contracts as functional
+
+        row = functional.SPECS["mint-live-installer-integration"]
+        task = {"id": row["task"], "editable": sorted(functional.paths(row)), "test": row["test"]}
+        updates = {p: "x = 1\n" for p in task["editable"]}
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            consumer = root / row["consumer"]
+            consumer.parent.mkdir(parents=True)
+            consumer.write_bytes(b"baseline\n")
+            for cases, scope, expected in ((4, True, "NATIVE_TEST_REJECTED"),
+                                            (5, False, "NATIVE_CONTRACT_REJECTED")):
+                with (
+                    patch.object(generator, "format_native_python", return_value=updates),
+                    patch.object(generator, "candidate_tests", return_value={
+                        "status": "PASS", "diagnosis": "BEHAVIORAL_TESTS_PASSED", "cases": cases}),
+                    patch.object(functional, "scope", return_value=scope),
+                    patch.object(functional, "check_diagnosis") as oracle,
+                    self.assertRaisesRegex(ValueError, expected),
+                ):
+                    generator.validate_final_candidate(updates, task, root, root, {})
+                oracle.assert_not_called()
+
+
 class DevWorkspace(unittest.TestCase):
     def test_capability_requires_adapter_consumer_and_behavioral_test(self):
         test = "auto_tests/tests/test_adapter.py"
