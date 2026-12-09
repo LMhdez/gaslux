@@ -156,14 +156,18 @@ def _match_iso_descriptor(
     }
 
 
-def match_mint_223_iso_descriptor(candidate: dict) -> dict:
-    return _match_iso_descriptor(
+def match_mint_223_iso_descriptor(candidate: dict, *, casper_metadata=None) -> dict:
+    result = _match_iso_descriptor(
         candidate,
         distribution_id="mint",
         expected_url="https://pub.linuxmint.io/stable/22.3/linuxmint-22.3-cinnamon-64bit.iso",
         expected_sha256="a081ab202cfda17f6924128dbd2de8b63518ac0531bcfe3f1a1b88097c459bd4",
         expected_size_bytes=3091660800,
     )
+    if casper_metadata is not None:
+        from gaslux_mint_live_adapter import boot_paths
+        result['casperBootPaths'] = boot_paths(casper_metadata)
+    return result
 
 
 def match_zorin_181_iso_descriptor(candidate: dict) -> dict:
