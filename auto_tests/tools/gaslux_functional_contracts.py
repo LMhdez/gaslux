@@ -74,7 +74,7 @@ FEEDBACK = {
     "AST_PRIVATE_NAME": "Do not use private or underscore-prefixed names.",
     "AST_BINDING_SCOPE": "Do not shadow built-in names or re.",
     "AST_MUTATION": "Do not assign to a subscript or attribute; use local variables only.",
-    "AST_ATTRIBUTE_SCOPE": "Only re.fullmatch and metadata.get are permitted; use set(metadata), not metadata.keys().",
+    "AST_ATTRIBUTE_SCOPE": "Only re.fullmatch and metadata.get are permitted. Prefer direct indexing after exact key validation. Use set(metadata), not metadata.keys(), and literal tuple membership, not string methods.",
     "AST_CALL_SCOPE": "Use only type, isinstance, int, str, len, set, tuple, list, all, any, min, max and ValueError.",
     "AST_DYNAMIC_CALL": "Do not call computed functions or subscripts.",
     "AST_ASYNC": "No async comprehensions.",
@@ -100,6 +100,17 @@ def adapter_hint(row):
             "Valid current=8192 minimum=4096 target=6144 alignment=512 returns 2048; "
             "target=6000, alignment=768, current=True, extra key or minimum=0 must raise ValueError."
         )
+    if row["task"] == "mint-live-installer-integration":
+        return (
+            "\nUse a plain sequence of checks. First reject type(metadata) is not dict. "
+            "Then reject set(metadata) != {'kernel', 'initrd'}. Only after that, read the "
+            "two keys using metadata['kernel'] and metadata['initrd']. Reject non-str values "
+            "before membership checks. Use membership in literal tuples of the two allowed "
+            "kernel strings and five allowed initrd strings; no regex or method calls are needed. "
+            "Return a two-element tuple. Reject None, lists, missing or extra keys, booleans, "
+            "lists as values, and any path outside the allowed literals with ValueError. "
+            "Do not use metadata.keys(), values(), items(), startswith(), endswith(), or strip()."
+        )
     return ""
 
 
@@ -121,7 +132,7 @@ def test_instructions(row):
         "mint-live-installer-integration": (
             "Five separate methods: valid {'kernel':'casper/vmlinuz','initrd':'casper/initrd.lz'} "
             "returns ('casper/vmlinuz','casper/initrd.lz'); valid vmlinuz.efi/initrd.img; "
-            "bad kernel '../vmlinuz'; bad initrd '/dev/sda'; non-dict None. Invalid cases raise ValueError."
+            "bad kernel '../vmlinuz'; bad initrd '/dev/sda'; non-dict None. Also test a valid pair with an extra key and a non-string value. Invalid cases raise ValueError."
         ),
     }
     return (
