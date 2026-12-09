@@ -664,6 +664,19 @@ jobs:
         with:
           path: ${{ runner.temp }}/gaslux-q4os-checkpoints/mint-live-installer-integration-stage-2.json
           key: registered-v2-mint-live-installer-integration-2-${{ steps.checkpoint_base.outputs.sha }}-${{ hashFiles('auto_tests/tools/gaslux_opencode_*.py', 'auto_tests/tools/gaslux_functional_contracts.py', 'auto_tests/tools/gaslux_upstream_importer.py', 'auto_tests/tools/gaslux_dev_autonomy.py', 'docs/GASLUX_BACKEND_REUSE_INVENTORY.json', 'docs/upstream-evidence/**') }}
+      - name: Restore bounded registered-stage feedback
+        id: stage_feedback
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && matrix.gap != ''
+        continue-on-error: true
+        uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        with:
+          path: |
+            ${{ runner.temp }}/gaslux-q4os-checkpoints/feedback/${{ matrix.gap }}/stage-1.json
+            ${{ runner.temp }}/gaslux-q4os-checkpoints/feedback/${{ matrix.gap }}/stage-2.json
+            ${{ runner.temp }}/gaslux-q4os-checkpoints/feedback/${{ matrix.gap }}/stage-3.json
+          key: stage-feedback-v1-${{ matrix.gap }}-${{ steps.checkpoint_base.outputs.sha }}-${{ hashFiles('auto_tests/tools/gaslux_opencode_*.py', 'auto_tests/tools/gaslux_functional_contracts.py') }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            stage-feedback-v1-${{ matrix.gap }}-${{ steps.checkpoint_base.outputs.sha }}-${{ hashFiles('auto_tests/tools/gaslux_opencode_*.py', 'auto_tests/tools/gaslux_functional_contracts.py') }}-
       - name: Provision the existing OpenCode isolation runtime
         env:
           PYTHONPATH: auto_tests/tools
@@ -760,9 +773,25 @@ jobs:
       - name: Identify accepted registered checkpoint files
         id: registered_cache_files
         if: always() && !cancelled() && steps.ollama.outcome == 'success'
+        env:
+          GAP: ${{ matrix.gap }}
         shell: bash
         run: |
           set -euo pipefail
+          case "$GAP" in
+            hop-shrink-integration|cachyos-archiso-integration|q4os-calamares-integration|mint-live-installer-integration)
+              directory="$RUNNER_TEMP/gaslux-q4os-checkpoints/feedback/$GAP"
+              if [[ -d "$directory" && ! -L "$directory" ]]; then
+                for stage in 1 2 3; do
+                  feedback="$directory/stage-$stage.json"
+                  if [[ -f "$feedback" && ! -L "$feedback" && $(stat -c %s "$feedback") -le 1024 ]]; then
+                    echo 'stage_feedback=true' >> "$GITHUB_OUTPUT"
+                    break
+                  fi
+                done
+              fi
+              ;;
+          esac
           f="$RUNNER_TEMP/gaslux-q4os-checkpoints/stage-1.json"
           if [[ -f "$f" && ! -L "$f" ]]; then echo "checkpoint_adapter=true" >> "$GITHUB_OUTPUT"; fi
           f="$RUNNER_TEMP/gaslux-q4os-checkpoints/stage-2.json"
@@ -779,6 +808,16 @@ jobs:
           if [[ -f "$f" && ! -L "$f" ]]; then echo "registered_2_1=true" >> "$GITHUB_OUTPUT"; fi
           f="$RUNNER_TEMP/gaslux-q4os-checkpoints/mint-live-installer-integration-stage-2.json"
           if [[ -f "$f" && ! -L "$f" ]]; then echo "registered_2_2=true" >> "$GITHUB_OUTPUT"; fi
+      - name: Save bounded registered-stage feedback
+        if: always() && !cancelled() && github.ref == 'refs/heads/main' && steps.ollama.outcome == 'success' && steps.stage_feedback.outputs.cache-primary-key != '' && steps.registered_cache_files.outputs.stage_feedback == 'true'
+        continue-on-error: true
+        uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        with:
+          path: |
+            ${{ runner.temp }}/gaslux-q4os-checkpoints/feedback/${{ matrix.gap }}/stage-1.json
+            ${{ runner.temp }}/gaslux-q4os-checkpoints/feedback/${{ matrix.gap }}/stage-2.json
+            ${{ runner.temp }}/gaslux-q4os-checkpoints/feedback/${{ matrix.gap }}/stage-3.json
+          key: ${{ steps.stage_feedback.outputs.cache-primary-key }}
       - name: Save accepted hop-shrink-integration stage 1
         if: always() && !cancelled() && steps.ollama.outcome == 'success' && steps.registered_0_1.outputs.cache-hit != 'true' && steps.registered_0_1.outputs.cache-primary-key != '' && steps.registered_cache_files.outputs.registered_0_1 == 'true'
         continue-on-error: true
