@@ -130,7 +130,7 @@ def prepare_task(gap, base, source, upstream):
 
     row = functional.SPECS.get(gap["id"])
     if row:
-        task["instructions"] = functional.instructions(row)
+        task["instructions"] = functional.instructions(row) + functional.adapter_hint(row) + "\n" + functional.ADAPTER_SYNTAX
     if upstream:
         identifier = f"upstream:{upstream['repository']}@{upstream['commit']}:{upstream['path']}"
         task["upstream"] = {"file": identifier, "license": upstream["license"]["spdx"]}
