@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import json
 import os
+import tempfile
 import time
+from pathlib import Path
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
@@ -234,22 +236,162 @@ def retry_after(value, *, now=None):
     return max(1, min(wait, 24 * 60 * 60))
 
 
+STATE_TTL = 24 * 60 * 60
+MAX_ROUTE_STATE = 16 * 1024
+MODEL_COOLDOWN = 15 * 60
+
+
 class Router:
-    def __init__(self, candidates):
+    def __init__(self, candidates, *, state_path=None):
         self.candidates = candidates
         self.cooldown = {}
         self.failed_routes = set()
+        self.model_cooldown = {}
+        self.health = {}
+        configured = state_path if state_path is not None else os.getenv("GASLUX_ROUTE_STATE")
+        self.state_path = Path(configured) if configured else None
+        self.identities = {(r.provider, r.model) for r in candidates if r.provider != "ollama"}
+        self._restore()
+
+    def _restore(self):
+        path = self.state_path
+        if not path or not path.is_absolute() or path.is_symlink() or not path.is_file():
+            return
+        try:
+            if path.stat().st_size > MAX_ROUTE_STATE:
+                return
+            data = json.loads(path.read_text(encoding="utf-8"))
+            if type(data) is not dict or set(data) != {"schema", "saved_at", "providers", "models"}:
+                return
+            now = int(time.time())
+            saved = data["saved_at"]
+            if data["schema"] != 1 or type(saved) is not int or not now - STATE_TTL <= saved <= now:
+                return
+            if type(data["providers"]) is not dict or type(data["models"]) is not list:
+                return
+            if len(data["models"]) > 32:
+                return
+            for provider in {key[0] for key in self.identities}:
+                until = data["providers"].get(provider)
+                if type(until) is int and now < until <= saved + STATE_TTL:
+                    self.cooldown[provider] = time.monotonic() + until - now
+            for row in data["models"]:
+                if type(row) is not dict or set(row) != {
+                    "provider", "model", "seen", "success", "failure", "elapsed_ms", "until"
+                }:
+                    continue
+                if type(row["provider"]) is not str or type(row["model"]) is not str:
+                    continue
+                key = (row["provider"], row["model"])
+                if key not in self.identities:
+                    continue
+                seen, good, bad, elapsed, until = (row[k] for k in (
+                    "seen", "success", "failure", "elapsed_ms", "until"))
+                if not all(type(v) is int for v in (seen, good, bad, elapsed, until)):
+                    continue
+                if not (now - STATE_TTL <= seen <= saved and 0 <= good <= 16
+                        and 0 <= bad <= 16 and 0 <= elapsed <= 500_000
+                        and 0 <= until <= saved + MODEL_COOLDOWN):
+                    continue
+                self.health[key] = (seen, good, bad, elapsed)
+                if until > now:
+                    self.model_cooldown[key] = time.monotonic() + until - now
+        except (OSError, ValueError, TypeError, RecursionError):
+            return
+
+    def _save(self):
+        path = self.state_path
+        if not path or not path.is_absolute() or path.is_symlink() or not self.identities:
+            return
+        now, mono = int(time.time()), time.monotonic()
+        model_rows = []
+        for provider, model in sorted(self.identities):
+            key = (provider, model)
+            seen, good, bad, elapsed = self.health.get(key, (now, 0, 0, 0))
+            until = int(now + max(0, self.model_cooldown.get(key, mono) - mono))
+            if now - STATE_TTL <= seen <= now:
+                model_rows.append({"provider": provider, "model": model, "seen": seen,
+                                   "success": good, "failure": bad, "elapsed_ms": elapsed,
+                                   "until": until})
+        data = {"schema": 1, "saved_at": now,
+                "providers": {p: int(now + max(0, until - mono))
+                              for p, until in self.cooldown.items()
+                              if p in {key[0] for key in self.identities}},
+                "models": model_rows}
+        raw = json.dumps(data, sort_keys=True, separators=(",", ":")).encode()
+        if len(raw) > MAX_ROUTE_STATE:
+            return
+        temporary = None
+        try:
+            path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            if path.parent.is_symlink():
+                return
+            with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as handle:
+                temporary = Path(handle.name)
+                handle.write(raw)
+            os.replace(temporary, path)
+        except OSError:
+            pass
+        finally:
+            if temporary is not None:
+                temporary.unlink(missing_ok=True)
 
     def available(self):
-        for route in self.candidates:
-            if ((route.provider, route.model) not in self.failed_routes
-                    and self.cooldown.get(route.provider, 0) <= time.monotonic()):
+        now = int(time.time())
+        def rank(route):
+            row = self.health.get((route.provider, route.model))
+            if not row or row[0] < now - STATE_TTL or row[1] == 0:
+                return (1, 0, 0)
+            _, good, bad, elapsed = row
+            return (0, -(good + 1) / (good + bad + 2), elapsed)
+
+        # Periodically explore the original admitted ordering rather than
+        # permanently starving free routes that have not yet succeeded.
+        run = os.getenv("GITHUB_RUN_NUMBER", "")
+        explore = run.isdecimal() and int(run) % 4 == 0
+        ordered = self.candidates if explore else sorted(self.candidates, key=rank)
+        for route in ordered:
+            key = (route.provider, route.model)
+            if (key not in self.failed_routes
+                    and self.cooldown.get(route.provider, 0) <= time.monotonic()
+                    and self.model_cooldown.get(key, 0) <= time.monotonic()):
                 yield route
+
+    def observe(self, route, report):
+        """Learn from controller verdicts only; no provider text or credentials."""
+        key = (route.provider, route.model)
+        if key not in self.identities or type(report.get("accepted")) is not bool:
+            return
+        if (report.get("proxy_diagnostics") or {}).get("denial_categories"):
+            return
+        elapsed = report.get("elapsed_seconds")
+        if type(elapsed) not in (int, float) or not 0 <= elapsed <= 500:
+            return
+        now = int(time.time())
+        seen, good, bad, average = self.health.get(key, (now, 0, 0, 0))
+        if now - seen > STATE_TTL:
+            good = bad = average = 0
+        if good + bad >= 16:
+            good, bad = good // 2, bad // 2
+        if report["accepted"]:
+            measured = int(elapsed * 1000)
+            average = (average * 3 + measured) // 4 if good else measured
+            good += 1
+        else:
+            bad += 1
+        self.health[key] = (now, good, bad, average)
+        self._save()
 
     def reject_route(self, route):
         # A model-specific protocol or endpoint failure must not block other
         # eligible free models, nor be retried on every gap in the same cycle.
-        self.failed_routes.add((route.provider, route.model))
+        key = (route.provider, route.model)
+        self.failed_routes.add(key)
+        if key in self.identities:
+            self.model_cooldown[key] = time.monotonic() + MODEL_COOLDOWN
+            self._save()
 
     def pause(self, route, seconds):
-        self.cooldown[route.provider] = time.monotonic() + seconds
+        self.cooldown[route.provider] = max(self.cooldown.get(route.provider, 0),
+                                             time.monotonic() + max(1, min(seconds, STATE_TTL)))
+        self._save()
