@@ -531,6 +531,32 @@ class NativeWorkspace(unittest.TestCase):
                     self.assertEqual(set(actual), set(task["editable"]))
                 self.assertEqual(len(observed), 6)
 
+    def test_stage_feedback_is_fixed_and_exact_binding_only(self):
+        import gaslux_functional_contracts as functional
+
+        row = functional.SPECS["hop-shrink-integration"]
+        task = dict(self.task(), id=row["task"], base="a" * 40, target=row["consumer"],
+                    test=row["test"], editable=sorted(functional.paths(row)),
+                    upstream={"file": "pinned", "license": "MIT"})
+        bundle = {"task": task, "references": {"pinned": "verified upstream"}}
+        route = providers.routes("local")[0]
+        stage = native.local_stages(task)[0]
+        binding = generator.checkpoint_binding(bundle, stage, route, {})
+        allowed = generator.feedback_codes(task, stage)
+        with tempfile.TemporaryDirectory() as temp:
+            with patch.dict(os.environ, {"GASLUX_CHECKPOINT_DIR": temp}):
+                path = generator.feedback_file(bundle, stage)
+                generator.save_feedback(path, binding, "AST_ATTRIBUTE_SCOPE", allowed)
+                self.assertEqual(generator.load_feedback(path, binding, allowed), "AST_ATTRIBUTE_SCOPE")
+                self.assertIsNone(generator.load_feedback(path, dict(binding, base="b" * 40), allowed))
+                self.assertIsNone(generator.load_feedback(path, dict(binding, model="other"), allowed))
+                self.assertIsNone(generator.load_feedback(path, dict(binding, prefix="c" * 64), allowed))
+                old = path.read_bytes()
+                generator.save_feedback(path, binding, "arbitrary model response", allowed)
+                self.assertEqual(path.read_bytes(), old)
+                path.write_bytes(b"x" * 1025)
+                self.assertIsNone(generator.load_feedback(path, binding, allowed))
+
     def test_fixed_q4os_diagnostics_do_not_accept_arbitrary_stdout(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
