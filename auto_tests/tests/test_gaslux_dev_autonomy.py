@@ -31,17 +31,6 @@ class DevAutonomyTests(unittest.TestCase):
             },
         }
 
-    def test_mint_generation_requires_legacy_backend_workflow(self):
-        self.pr["head"]["ref"] = f"{autonomy.GEN_PREFIX}mint-live-installer-integration-ruff-contract-v2-{'c' * 12}-{self.base}"
-        with (
-            patch.object(autonomy, "WORKFLOWS", {}),
-            patch.object(autonomy, "api", return_value={"workflow_runs": []}) as api,
-        ):
-            self.assertEqual(autonomy.ci_state(self.pr), "waiting")
-            self.assertIn("/actions/workflows/multidistro-legacy-backend.yml/runs?", api.call_args.args[1])
-        self.assertEqual(autonomy.generation_format("mint-live-installer-integration"), "ruff-contract-v2")
-        self.assertEqual(autonomy.generation_format("test-gap-other"), autonomy.GEN_FORMAT)
-
     def test_ci_wakeup_lifecycle_does_not_repeat_integrator_inventory(self):
         with (
             patch.dict(autonomy.os.environ, {"GITHUB_EVENT_NAME": "workflow_run"}),
@@ -1289,6 +1278,17 @@ class DevAutonomyTests(unittest.TestCase):
         ):
             self.assertTrue(autonomy.validate_published_gen_pr(gen_pr, self.base, base_tree))
 
+
+    def test_mint_generation_requires_legacy_backend_workflow(self):
+        self.pr["head"]["ref"] = f"{autonomy.GEN_PREFIX}mint-live-installer-integration-ruff-contract-v2-{'c' * 12}-{self.base}"
+        with (
+            patch.object(autonomy, "WORKFLOWS", {}),
+            patch.object(autonomy, "api", return_value={"workflow_runs": []}) as api,
+        ):
+            self.assertEqual(autonomy.ci_state(self.pr), "waiting")
+            self.assertIn("/actions/workflows/multidistro-legacy-backend.yml/runs?", api.call_args.args[1])
+        self.assertEqual(autonomy.generation_format("mint-live-installer-integration"), "ruff-contract-v2")
+        self.assertEqual(autonomy.generation_format("test-gap-other"), autonomy.GEN_FORMAT)
 
 if __name__ == "__main__":
     unittest.main()
