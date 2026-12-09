@@ -579,7 +579,7 @@ jobs:
 
   dev_generator:
     needs: dev_plan
-    if: needs.dev_plan.result == 'success' && needs.dev_plan.outputs.has_work == 'true'
+    if: always() && !cancelled() && needs.dev_plan.result == 'success' && needs.dev_plan.outputs.has_work == 'true'
     strategy:
       fail-fast: false
       max-parallel: 3
@@ -838,7 +838,7 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always() && hashFiles('evidence/gen-cloud.json', 'evidence/gen-local.json') != ''
         with:
-          name: gaslux-dev-opencode-evidence-${{ matrix.lane }}
+          name: ${{ (inputs.role == 'opencode-probe' || github.event_name == 'pull_request') && 'gaslux-dev-opencode-evidence' || format('gaslux-dev-opencode-evidence-{0}', matrix.lane) }}
           path: |
             evidence/gen-cloud.json
             evidence/gen-local.json
