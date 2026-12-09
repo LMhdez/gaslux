@@ -388,6 +388,26 @@ def q4os_check(product, root, *, helper_only=False):
         return "RED"
 
 
+def consumer_read_range(task, source):
+    """Select the actual registered function; do not generate or modify product code."""
+    row = functional.SPECS.get(task["id"])
+    if not row or task.get("stage") != 2:
+        return None
+    if task["editable"] != [row["consumer"]] or task["target"] != row["consumer"]:
+        raise ValueError("NATIVE_STAGE_SCOPE")
+    raw = broker.read_bounded(source / row["consumer"], workspace.MAX_FILE)
+    functions = [node for node in ast.parse(raw).body if isinstance(node, ast.FunctionDef)
+                 and node.name == row["function"]]
+    if len(functions) != 1:
+        raise ValueError("NATIVE_BASELINE_SCOPE")
+    fn = functions[0]
+    offset = min([fn.lineno] + [n.lineno for n in fn.decorator_list])
+    limit = fn.end_lineno - offset + 1
+    if not 1 <= limit <= 2000:
+        raise ValueError("NATIVE_BASELINE_SCOPE")
+    return offset, limit
+
+
 def prompt_for(task, upstream):
     correction = task.get("correction")
     if correction:
@@ -413,10 +433,17 @@ def prompt_for(task, upstream):
     if task["id"] in functional.SPECS and "stage" in task:
         path = "/scratch/project/" + task["editable"][0]
         if task["stage"] == 2:
-            return ("Call skill with name gaslux-history-reuse exactly once. Read " + path
-                    + " once, then use edit with its exact oldString and newString. "
+            read_range = task.get("consumer_read_range")
+            read_instruction = "Read " + path + " once"
+            if read_range:
+                offset, limit = read_range
+                read_instruction += f" with offset={offset} and limit={limit}; this is the complete target function"
+            return ("Call skill with name gaslux-history-reuse exactly once. " + read_instruction
+                    + ". Then use edit with exact oldString and newString for only the signature and final return. "
                     + task["stage_goal"]
-                    + "\nNo other files, shell, searches or prose. Stop after the consumer edit.")
+                    + "\nUse the smallest exact unique text replacements. Keep the existing final expression "
+                    "and all other source unchanged. Do not copy the whole file, request more reads, or "
+                    "include explanations. No other files, shell or searches. Stop after both required edits.")
         return ("Call skill with name gaslux-history-reuse exactly once. Then call write once "
                 "with filePath " + path + " and content implementing:\n" + task["stage_goal"]
                 + "\nWrite only this file, no reads, searches or shell. "
@@ -678,6 +705,10 @@ def run_native(binary, ripgrep, route, task_bundle, source, root, report, timeou
     boundary.namespace_preflight()
     broker.landlock_abi()
     task = task_bundle["task"]
+    read_range = consumer_read_range(task, source)
+    if read_range is not None:
+        task = dict(task, consumer_read_range=read_range)
+        report["consumer_read_range"] = {"offset": read_range[0], "limit": read_range[1]}
     scratch = root / "scratch"
     scratch.mkdir(mode=0o700)
     project = scratch / "project"
