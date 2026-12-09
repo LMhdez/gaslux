@@ -637,6 +637,7 @@ jobs:
           python3 -B -c 'from pathlib import Path; import sys; from gaslux_opencode_trial import install_binary; install_binary(Path(sys.argv[1]))' "$RUNNER_TEMP/gaslux-dev-opencode"
       - name: Restore bounded cloud routing metadata
         id: route_health
+        continue-on-error: true
         if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && vars.GASLUX_CLOUD_INFERENCE_ENABLED == 'true' && (inputs.role != 'opencode-probe' || inputs.probe_provider != 'local')
         uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
         with:
