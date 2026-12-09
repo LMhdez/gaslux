@@ -20,6 +20,58 @@ import gaslux_opencode_native_dev as native
 
 
 class FreeRoutes(unittest.TestCase):
+    def test_routing_metadata_reorders_eligible_routes_and_expires(self):
+        first = providers.Route("zen", "a-free", "example.invalid", "/v1", "secret-a")
+        second = providers.Route("openrouter", "b:free", "example.invalid", "/v1", "secret-b")
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "route.json"
+            wall, mono = 100000, 100.0
+            with (
+                patch.dict(os.environ, {"GITHUB_RUN_NUMBER": "1"}),
+                patch.object(providers.time, "time", side_effect=lambda: wall),
+                patch.object(providers.time, "monotonic", side_effect=lambda: mono),
+            ):
+                router = providers.Router([first, second], state_path=path)
+                router.observe(second, {"accepted": True, "elapsed_seconds": 9.5})
+                self.assertEqual(list(router.available()), [second, first])
+                self.assertNotIn("secret", path.read_text())
+                restored = providers.Router([first, second], state_path=path)
+                self.assertEqual(list(restored.available()), [second, first])
+                with patch.dict(os.environ, {"GITHUB_RUN_NUMBER": "4"}):
+                    self.assertEqual(list(restored.available()), [first, second])
+                restored.pause(first, 120)
+                restored.reject_route(second)
+                restarted = providers.Router([first, second], state_path=path)
+                self.assertEqual(list(restarted.available()), [])
+                wall += 121
+                mono += 121
+                self.assertEqual(list(restarted.available()), [first])
+                wall += providers.MODEL_COOLDOWN
+                mono += providers.MODEL_COOLDOWN
+                self.assertEqual(list(restarted.available()), [second, first])
+                wall += providers.STATE_TTL
+                mono += providers.STATE_TTL
+                expired = providers.Router([first, second], state_path=path)
+                self.assertEqual(list(expired.available()), [first, second])
+
+    def test_routing_metadata_cannot_admit_unknown_routes_or_invalid_state(self):
+        route = providers.Route("zen", "a-free", "example.invalid", "/v1", "secret")
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "route.json"
+            for raw in (b"not-json", b"x" * (providers.MAX_ROUTE_STATE + 1),
+                        b'{"schema": 1, "saved_at": true, "providers": {}, "models": []}'):
+                path.write_bytes(raw)
+                router = providers.Router([route], state_path=path)
+                self.assertEqual(list(router.available()), [route])
+            other = providers.Route("openrouter", "unlisted", "example.invalid", "/v1", "key")
+            router = providers.Router([route], state_path=path)
+            router.observe(other, {"accepted": True, "elapsed_seconds": 1})
+            self.assertEqual(list(router.available()), [route])
+            self.assertEqual(router.health, {})
+            router.observe(route, {"accepted": False, "elapsed_seconds": 1,
+                                   "proxy_diagnostics": {"denial_categories": {"UPSTREAM_QUOTA": 1}}})
+            self.assertEqual(router.health, {})
+
     def test_paid_or_toolless_catalog_entries_are_ineligible(self):
         eligible = {
             "limit": {"context": 200000},
