@@ -691,6 +691,16 @@ jobs:
           "$RUNNER_TEMP/gaslux-dev-tools/bin/python" -m pip install ruff==0.17.6
           echo "$RUNNER_TEMP/gaslux-dev-tools/bin" >> "$GITHUB_PATH"
           python3 -B -c 'from pathlib import Path; import sys; from gaslux_opencode_trial import install_binary; install_binary(Path(sys.argv[1]))' "$RUNNER_TEMP/gaslux-dev-opencode"
+      - name: Restore bounded cloud routing metadata
+        id: route_health
+        continue-on-error: true
+        if: matrix.cloud && github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && vars.GASLUX_CLOUD_INFERENCE_ENABLED == 'true' && (inputs.role != 'opencode-probe' || inputs.probe_provider != 'local')
+        uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        with:
+          path: ${{ runner.temp }}/gaslux-route-health/state.json
+          key: route-health-v1-${{ hashFiles('auto_tests/tools/gaslux_opencode_*.py', 'auto_tests/tools/gaslux_dev_autonomy.py') }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            route-health-v1-${{ hashFiles('auto_tests/tools/gaslux_opencode_*.py', 'auto_tests/tools/gaslux_dev_autonomy.py') }}-
       - name: Generate and verify with eligible cloud models in Bubblewrap and Landlock
         id: cloud
         if: matrix.cloud && github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && vars.GASLUX_CLOUD_INFERENCE_ENABLED == 'true' && (inputs.role != 'opencode-probe' || inputs.probe_provider != 'local')
@@ -702,6 +712,7 @@ jobs:
           GASLUX_GROQ_FREE_API_KEY: ${{ secrets.GASLUX_GROQ_FREE_API_KEY }}
           GASLUX_GEMINI_FREE_API_KEY: ${{ secrets.GASLUX_GEMINI_FREE_API_KEY }}
           GASLUX_OPENROUTER_FREE_API_KEY: ${{ secrets.GASLUX_OPENROUTER_FREE_API_KEY }}
+          GASLUX_ROUTE_STATE: ${{ runner.temp }}/gaslux-route-health/state.json
           PROBE: ${{ inputs.role == 'opencode-probe' }}
           PROBE_GAP: ${{ matrix.gap || inputs.probe_gap || '' }}
           EXPECTED_BASE: ${{ needs.dev_plan.outputs.base }}
@@ -720,6 +731,16 @@ jobs:
           if jq -e '.try_local' evidence/gen-cloud.json >/dev/null; then
             echo 'try_local=true' >> "$GITHUB_OUTPUT"
           fi
+          if [[ -f "$GASLUX_ROUTE_STATE" && ! -L "$GASLUX_ROUTE_STATE" ]]; then
+            echo 'route_health_saved=true' >> "$GITHUB_OUTPUT"
+          fi
+      - name: Save bounded cloud routing metadata
+        if: matrix.cloud && github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && steps.cloud.outputs.route_health_saved == 'true' && steps.route_health.outputs.cache-primary-key != ''
+        continue-on-error: true
+        uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        with:
+          path: ${{ runner.temp }}/gaslux-route-health/state.json
+          key: ${{ steps.route_health.outputs.cache-primary-key }}
       - name: Start existing local Ollama qwen3.5:9b inference engine (untrusted, zero Publisher secrets)
         id: ollama
         if: steps.cloud.outputs.try_local == 'true' || steps.cloud.outcome == 'skipped'

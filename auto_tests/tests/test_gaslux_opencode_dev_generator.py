@@ -20,6 +20,58 @@ import gaslux_opencode_native_dev as native
 
 
 class FreeRoutes(unittest.TestCase):
+    def test_routing_metadata_reorders_eligible_routes_and_expires(self):
+        first = providers.Route("zen", "a-free", "example.invalid", "/v1", "secret-a")
+        second = providers.Route("openrouter", "b:free", "example.invalid", "/v1", "secret-b")
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "route.json"
+            wall, mono = 100000, 100.0
+            with (
+                patch.dict(os.environ, {"GITHUB_RUN_NUMBER": "1"}),
+                patch.object(providers.time, "time", side_effect=lambda: wall),
+                patch.object(providers.time, "monotonic", side_effect=lambda: mono),
+            ):
+                router = providers.Router([first, second], state_path=path)
+                router.observe(second, {"accepted": True, "elapsed_seconds": 9.5})
+                self.assertEqual(list(router.available()), [second, first])
+                self.assertNotIn("secret", path.read_text())
+                restored = providers.Router([first, second], state_path=path)
+                self.assertEqual(list(restored.available()), [second, first])
+                with patch.dict(os.environ, {"GITHUB_RUN_NUMBER": "4"}):
+                    self.assertEqual(list(restored.available()), [first, second])
+                restored.pause(first, 120)
+                restored.reject_route(second)
+                restarted = providers.Router([first, second], state_path=path)
+                self.assertEqual(list(restarted.available()), [])
+                wall += 121
+                mono += 121
+                self.assertEqual(list(restarted.available()), [first])
+                wall += providers.MODEL_COOLDOWN
+                mono += providers.MODEL_COOLDOWN
+                self.assertEqual(list(restarted.available()), [second, first])
+                wall += providers.STATE_TTL
+                mono += providers.STATE_TTL
+                expired = providers.Router([first, second], state_path=path)
+                self.assertEqual(list(expired.available()), [first, second])
+
+    def test_routing_metadata_cannot_admit_unknown_routes_or_invalid_state(self):
+        route = providers.Route("zen", "a-free", "example.invalid", "/v1", "secret")
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "route.json"
+            for raw in (b"not-json", b"x" * (providers.MAX_ROUTE_STATE + 1),
+                        b'{"schema": 1, "saved_at": true, "providers": {}, "models": []}'):
+                path.write_bytes(raw)
+                router = providers.Router([route], state_path=path)
+                self.assertEqual(list(router.available()), [route])
+            other = providers.Route("openrouter", "unlisted", "example.invalid", "/v1", "key")
+            router = providers.Router([route], state_path=path)
+            router.observe(other, {"accepted": True, "elapsed_seconds": 1})
+            self.assertEqual(list(router.available()), [route])
+            self.assertEqual(router.health, {})
+            router.observe(route, {"accepted": False, "elapsed_seconds": 1,
+                                   "proxy_diagnostics": {"denial_categories": {"UPSTREAM_QUOTA": 1}}})
+            self.assertEqual(router.health, {})
+
     def test_paid_or_toolless_catalog_entries_are_ineligible(self):
         eligible = {
             "limit": {"context": 200000},
@@ -226,6 +278,59 @@ class FreeRoutes(unittest.TestCase):
         self.assertIsNone(proxy.usage_counts({"usage": {"prompt_tokens": True, "completion_tokens": 1}}))
         with self.assertRaisesRegex(ValueError, "SSE_MISSING_DONE"):
             proxy.validate_response("text/event-stream", sse.removesuffix(b"data: [DONE]\n\n"))
+
+    def test_openrouter_repeated_terminal_usage_is_provider_bound(self):
+        for reason in ("stop", "tool_calls", "length"):
+            with self.subTest(reason=reason):
+                choice = {"index": 0, "delta": {"role": "assistant", "content": ""},
+                          "finish_reason": reason, "native_finish_reason": reason}
+                terminal = {"id": "gen-fixture", "choices": [choice]}
+                accounting = {**terminal, "usage": {"prompt_tokens": 12, "completion_tokens": 3}}
+
+                def stream(*rows, done=True):
+                    result = "".join("data: " + json.dumps(row) + "\n\n" for row in rows)
+                    return (result + ("data: [DONE]\n\n" if done else "")).encode()
+
+                raw = stream(terminal, accounting)
+                receipt = {}
+                self.assertEqual(proxy.validate_response("text/event-stream", raw,
+                                 provider="openrouter", receipt=receipt),
+                                 {"prompt_tokens": 12, "completion_tokens": 3})
+                self.assertEqual(receipt, {"finish_reason": reason})
+                for provider in (None, "gemini", "ollama"):
+                    with self.assertRaisesRegex(ValueError, "SSE_AFTER_FINISH"):
+                        proxy.validate_response("text/event-stream", raw, provider=provider)
+                for bad_choice in (
+                    {**choice, "delta": {"content": "new output"}},
+                    {**choice, "delta": {"tool_calls": []}},
+                    {**choice, "delta": {"reasoning": "new output"}},
+                    {**choice, "delta": {"role": "user"}},
+                    {**choice, "finish_reason": "content_filter"},
+                    {**choice, "native_finish_reason": "different"},
+                    {**choice, "error": {"message": "failed"}},
+                ):
+                    with self.assertRaisesRegex(ValueError, "SSE_AFTER_FINISH"):
+                        proxy.validate_response("text/event-stream",
+                            stream(terminal, {**accounting, "choices": [bad_choice]}),
+                            provider="openrouter")
+                for bad_frame in (
+                    {**accounting, "id": "different"},
+                    {**accounting, "usage": {"prompt_tokens": True, "completion_tokens": 3}},
+                    terminal,
+                ):
+                    with self.assertRaisesRegex(ValueError, "SSE_AFTER_FINISH"):
+                        proxy.validate_response("text/event-stream", stream(terminal, bad_frame),
+                                                provider="openrouter")
+                with self.assertRaisesRegex(ValueError, "SSE_AFTER_FINISH"):
+                    proxy.validate_response("text/event-stream",
+                        stream(terminal, accounting, accounting), provider="openrouter")
+                with self.assertRaisesRegex(ValueError, "SSE_MISSING_DONE"):
+                    proxy.validate_response("text/event-stream",
+                        stream(terminal, accounting, done=False), provider="openrouter")
+                with self.assertRaisesRegex(ValueError, "RESPONSE_OBJECT"):
+                    proxy.validate_response("text/event-stream",
+                        stream(terminal, {**accounting, "error": {"code": 429}}),
+                        provider="openrouter")
 
     def test_response_finish_reason_is_not_confused_with_transport_completion(self):
         for reason in ("length", "tool_calls", "stop"):
@@ -835,6 +940,75 @@ class NativeWorkspace(unittest.TestCase):
             native.native_events(stream(rows[:-1] + [event("bash", {"command": "ls"})]), task)
         with self.assertRaisesRegex(ValueError, "NATIVE_TOOL_SCOPE"):
             native.native_events(stream(rows + [event("webfetch", {})]), task)
+
+
+class FinalProviderValidation(unittest.TestCase):
+    def test_cloud_acceptance_requires_formatted_bytes_and_trusted_contract(self):
+        import gaslux_functional_contracts as functional
+
+        row = functional.SPECS["mint-live-installer-integration"]
+        task = {"id": row["task"], "editable": sorted(functional.paths(row)), "test": row["test"]}
+        raw = {path: b"x=1\n" for path in task["editable"]}
+        formatted = {path: "x = 1\n" for path in task["editable"]}
+        route = providers.Route("gemini", "fixture", "example.invalid", "/v1", "fixture")
+        for diagnosis, accepted in (("PASS", True), ("ORACLE_BEHAVIOR", False)):
+            with self.subTest(diagnosis=diagnosis), tempfile.TemporaryDirectory() as temp:
+                root = Path(temp)
+                source = root / "source"
+                consumer = source / row["consumer"]
+                consumer.parent.mkdir(parents=True)
+                consumer.write_bytes(b"baseline\n")
+
+                def contract(spec, product, sandbox):
+                    self.assertEqual(spec, row)
+                    for path, text in formatted.items():
+                        self.assertEqual((product / path).read_text(), text)
+                    return diagnosis
+
+                with (
+                    patch.object(generator.runtime, "run", return_value=(None, [], [])),
+                    patch.object(generator, "verify_journal", return_value=(raw, 5)),
+                    patch.object(generator, "format_native_python", return_value=formatted) as formatter,
+                    patch.object(generator, "candidate_tests", return_value={
+                        "status": "PASS", "diagnosis": "BEHAVIORAL_TESTS_PASSED", "cases": 5}) as tests,
+                    patch.object(functional, "scope", return_value=True),
+                    patch.object(functional, "check_diagnosis", side_effect=contract),
+                ):
+                    updates, receipt = generator.attempt(
+                        None, None, route, {"task": task, "references": {}}, source, root, 120)
+                self.assertEqual(receipt["accepted"], accepted)
+                self.assertEqual(receipt["independent_contract"], diagnosis)
+                formatter.assert_called_once_with({p: b.decode() for p, b in raw.items()})
+                tests.assert_called_once_with(formatted, task, source, root)
+                if accepted:
+                    self.assertEqual(updates, {p: text.encode() for p, text in formatted.items()})
+                    self.assertEqual(receipt["tested_sha256"], workspace.revision(formatted))
+                else:
+                    self.assertIsNone(updates)
+
+    def test_cloud_and_local_final_gate_rejects_insufficient_tests_and_scope(self):
+        import gaslux_functional_contracts as functional
+
+        row = functional.SPECS["mint-live-installer-integration"]
+        task = {"id": row["task"], "editable": sorted(functional.paths(row)), "test": row["test"]}
+        updates = {p: "x = 1\n" for p in task["editable"]}
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            consumer = root / row["consumer"]
+            consumer.parent.mkdir(parents=True)
+            consumer.write_bytes(b"baseline\n")
+            for cases, scope, expected in ((4, True, "NATIVE_TEST_REJECTED"),
+                                            (5, False, "NATIVE_CONTRACT_REJECTED")):
+                with (
+                    patch.object(generator, "format_native_python", return_value=updates),
+                    patch.object(generator, "candidate_tests", return_value={
+                        "status": "PASS", "diagnosis": "BEHAVIORAL_TESTS_PASSED", "cases": cases}),
+                    patch.object(functional, "scope", return_value=scope),
+                    patch.object(functional, "check_diagnosis") as oracle,
+                    self.assertRaisesRegex(ValueError, expected),
+                ):
+                    generator.validate_final_candidate(updates, task, root, root, {})
+                oracle.assert_not_called()
 
 
 class DevWorkspace(unittest.TestCase):

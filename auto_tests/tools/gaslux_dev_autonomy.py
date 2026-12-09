@@ -506,6 +506,9 @@ def ci_state(pr, failures=None, *, lab=False):
         "q4os-calamares-integration", "hop-shrink-integration", "cachyos-archiso-integration",
     ))):
         workflows = {**workflows, "gaslux-lab-media-probe.yml": {"read-only-contracts"}}
+    if branch.startswith(f"{GEN_PREFIX}mint-live-installer-integration-"):
+        # The Mint consumer is in this workflow's explicit pull_request paths.
+        workflows = {**workflows, "multidistro-legacy-backend.yml": {"python-contracts", "windows-contracts"}}
     if lab:
         workflows = {**workflows, LAB_WORKFLOW.rsplit("/", 1)[-1]: {LAB_JOB}}
     for workflow, required in workflows.items():
@@ -1533,7 +1536,9 @@ def _upstream_get(repo_name, route):
 
 
 def generation_format(task_id):
-    return "ruff-contract-v1" if task_id in functional.SPECS else GEN_FORMAT
+    # One reviewed namespace migration for candidates generated before cloud/local
+    # validation parity. Existing v1 refs remain immutable and cannot block v2.
+    return "ruff-contract-v2" if task_id in functional.SPECS else GEN_FORMAT
 
 
 def build_generated_plan(gap, base, upstream, updates, live, *, fetch_live_bytes, get, witness):
@@ -1676,7 +1681,7 @@ def generate_candidate_artifact(output_path, *, binary, repo, mode, evidence, ri
             gaps.sort(key=cache_rank, reverse=True)
     router = providers.Router(providers.routes(mode))
     receipt["eligible_routes"] = [f"{route.provider}/{route.model}" for route in router.candidates]
-    try_local = bool(gaps and not router.candidates)
+    try_local = bool(gaps and not any(router.available()))
     if gaps and router.candidates and (mode != "local" or inference_available(DEFAULT_INFERENCE_ENDPOINT)):
         for gap in gaps[:3]:
             observation = {"id": gap["id"], "attempts": []}
