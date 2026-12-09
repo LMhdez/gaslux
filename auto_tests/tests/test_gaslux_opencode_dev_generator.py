@@ -227,6 +227,59 @@ class FreeRoutes(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "SSE_MISSING_DONE"):
             proxy.validate_response("text/event-stream", sse.removesuffix(b"data: [DONE]\n\n"))
 
+    def test_openrouter_repeated_terminal_usage_is_provider_bound(self):
+        for reason in ("stop", "tool_calls", "length"):
+            with self.subTest(reason=reason):
+                choice = {"index": 0, "delta": {"role": "assistant", "content": ""},
+                          "finish_reason": reason, "native_finish_reason": reason}
+                terminal = {"id": "gen-fixture", "choices": [choice]}
+                accounting = {**terminal, "usage": {"prompt_tokens": 12, "completion_tokens": 3}}
+
+                def stream(*rows, done=True):
+                    result = "".join("data: " + json.dumps(row) + "\n\n" for row in rows)
+                    return (result + ("data: [DONE]\n\n" if done else "")).encode()
+
+                raw = stream(terminal, accounting)
+                receipt = {}
+                self.assertEqual(proxy.validate_response("text/event-stream", raw,
+                                 provider="openrouter", receipt=receipt),
+                                 {"prompt_tokens": 12, "completion_tokens": 3})
+                self.assertEqual(receipt, {"finish_reason": reason})
+                for provider in (None, "gemini", "ollama"):
+                    with self.assertRaisesRegex(ValueError, "SSE_AFTER_FINISH"):
+                        proxy.validate_response("text/event-stream", raw, provider=provider)
+                for bad_choice in (
+                    {**choice, "delta": {"content": "new output"}},
+                    {**choice, "delta": {"tool_calls": []}},
+                    {**choice, "delta": {"reasoning": "new output"}},
+                    {**choice, "delta": {"role": "user"}},
+                    {**choice, "finish_reason": "content_filter"},
+                    {**choice, "native_finish_reason": "different"},
+                    {**choice, "error": {"message": "failed"}},
+                ):
+                    with self.assertRaisesRegex(ValueError, "SSE_AFTER_FINISH"):
+                        proxy.validate_response("text/event-stream",
+                            stream(terminal, {**accounting, "choices": [bad_choice]}),
+                            provider="openrouter")
+                for bad_frame in (
+                    {**accounting, "id": "different"},
+                    {**accounting, "usage": {"prompt_tokens": True, "completion_tokens": 3}},
+                    terminal,
+                ):
+                    with self.assertRaisesRegex(ValueError, "SSE_AFTER_FINISH"):
+                        proxy.validate_response("text/event-stream", stream(terminal, bad_frame),
+                                                provider="openrouter")
+                with self.assertRaisesRegex(ValueError, "SSE_AFTER_FINISH"):
+                    proxy.validate_response("text/event-stream",
+                        stream(terminal, accounting, accounting), provider="openrouter")
+                with self.assertRaisesRegex(ValueError, "SSE_MISSING_DONE"):
+                    proxy.validate_response("text/event-stream",
+                        stream(terminal, accounting, done=False), provider="openrouter")
+                with self.assertRaisesRegex(ValueError, "RESPONSE_OBJECT"):
+                    proxy.validate_response("text/event-stream",
+                        stream(terminal, {**accounting, "error": {"code": 429}}),
+                        provider="openrouter")
+
     def test_response_finish_reason_is_not_confused_with_transport_completion(self):
         for reason in ("length", "tool_calls", "stop"):
             receipt = {}
