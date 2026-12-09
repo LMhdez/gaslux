@@ -403,10 +403,7 @@ def load_checkpoint(file, binding):
         return None
 
 
-def save_checkpoint(file, binding, edits):
-    if file is None:
-        return
-    row = {"binding": binding, "updates": edits, "sha256": workspace.revision(edits)}
+def save_cache_row(file, row):
     with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=file.parent,
                                      prefix=".checkpoint-", delete=False) as handle:
         temp = Path(handle.name)
@@ -421,6 +418,61 @@ def save_checkpoint(file, binding, edits):
         os.replace(temp, file)
     finally:
         temp.unlink(missing_ok=True)
+
+
+def save_checkpoint(file, binding, edits):
+    if file is not None:
+        save_cache_row(file, {"binding": binding, "updates": edits, "sha256": workspace.revision(edits)})
+
+
+def feedback_file(bundle, stage):
+    import gaslux_opencode_native_dev as native
+
+    directory = os.getenv("GASLUX_CHECKPOINT_DIR")
+    task = bundle["task"]
+    if not directory or not native.controlled_stages(task):
+        return None
+    root = Path(directory)
+    parent = root / "feedback"
+    task_dir = parent / task["id"]
+    if not root.is_absolute() or any(p.is_symlink() for p in (root, parent, task_dir)):
+        raise ValueError("NATIVE_STAGE_SCOPE")
+    task_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+    return task_dir / ("stage-%d.json" % stage["stage"])
+
+
+def feedback_codes(task, stage):
+    import gaslux_opencode_native_dev as native
+    import gaslux_functional_contracts as functional
+
+    if stage.get("controller_test"):
+        return frozenset({"BEHAVIORAL_TESTS_FAILED"})
+    return frozenset(native.Q4OS_DIAGNOSES if task["id"] == native.Q4OS_TASK else functional.FEEDBACK)
+
+
+def feedback_binding(binding):
+    return hashlib.sha256(json.dumps(binding, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
+def load_feedback(file, binding, allowed):
+    if file is None or file.is_symlink() or not file.is_file():
+        return None
+    try:
+        if file.stat().st_size > 1024:
+            return None
+        row = json.loads(file.read_text(encoding="utf-8"))
+        if (type(row) is dict and set(row) == {"schema", "binding", "diagnosis"}
+                and row["schema"] == 1 and row["binding"] == feedback_binding(binding)
+                and type(row["diagnosis"]) is str and row["diagnosis"] in allowed):
+            return row["diagnosis"]
+    except (OSError, ValueError, TypeError, RecursionError):
+        pass
+    return None
+
+
+def save_feedback(file, binding, diagnosis, allowed):
+    if file is not None and type(diagnosis) is str and diagnosis in allowed:
+        save_cache_row(file, {"schema": 1, "binding": feedback_binding(binding), "diagnosis": diagnosis})
 
 
 def registered_checkpoint(row, stage, proposal, source, root):
@@ -474,11 +526,15 @@ def staged_native(binary, ripgrep, route, bundle, source, root, timeout, result)
         result["stages"].append(report)
         result["failure_stage"] = "native_stage_" + str(stage["stage"])
         file = checkpoint_file(bundle, stage)
-        binding = checkpoint_binding(bundle, stage, route, updates) if file else None
+        diagnostic = feedback_file(bundle, stage)
+        binding = checkpoint_binding(bundle, stage, route, updates) if file or diagnostic else None
+        allowed_feedback = feedback_codes(bundle["task"], stage) if diagnostic else frozenset()
         cached = load_checkpoint(file, binding)
         if file and (file.exists() or file.is_symlink()) and cached is None:
             file.unlink()
-        correction = None
+        correction = load_feedback(diagnostic, binding, allowed_feedback)
+        if correction:
+            report["restored_diagnosis"] = correction
         native_attempts = 0
         for _ in range(3 if cached is not None else 2):
             remaining = int(deadline - time.monotonic())
@@ -533,12 +589,13 @@ def staged_native(binary, ripgrep, route, bundle, source, root, timeout, result)
                 attempt_report["diagnosis"] = verdict
                 if attempt_report["origin"] == "cache_revalidated":
                     file.unlink(missing_ok=True)
-                    correction = None
                     continue
+                feedback = "BEHAVIORAL_TESTS_FAILED" if verdict == "INSUFFICIENT_CASES" else verdict
+                save_feedback(diagnostic, binding, feedback, allowed_feedback)
                 if (verdict in native.Q4OS_DIAGNOSES or verdict in
                         ("BEHAVIORAL_TESTS_FAILED", "INSUFFICIENT_CASES") or
                         (row and verdict in functional.FEEDBACK)) and native_attempts == 1:
-                    correction = "BEHAVIORAL_TESTS_FAILED" if verdict == "INSUFFICIENT_CASES" else verdict
+                    correction = feedback
                     continue
                 raise ValueError(failure)
             for path, text in edits.items():
@@ -550,6 +607,8 @@ def staged_native(binary, ripgrep, route, bundle, source, root, timeout, result)
             report.update(accepted=True, checkpoint_sha256=workspace.revision(updates))
             if attempt_report["origin"] == "native":
                 save_checkpoint(file, binding, edits)
+            if diagnostic is not None:
+                diagnostic.unlink(missing_ok=True)
             break
         if not report["accepted"]:
             raise ValueError("NATIVE_STAGE_CONTRACT")
