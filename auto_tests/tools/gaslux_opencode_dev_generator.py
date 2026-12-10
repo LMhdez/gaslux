@@ -159,6 +159,20 @@ def test_repair_diagnosis(code, stderr):
     return None
 
 
+def rejected_test_observation(code, stderr):
+    """Report bounded observations, never use these counts as acceptance evidence."""
+    counts = re.findall(rb"^Ran ([0-9]{1,4}) tests? in [0-9.]+s$", stderr, re.M)
+    if code is None or code < 0:
+        outcome = "PROCESS_INTERRUPTED"
+    elif code == 0:
+        outcome = "REPORT_NOT_ACCEPTED"
+    elif test_repair_diagnosis(code, stderr):
+        outcome = "CLASSIFIED_FAILURE"
+    else:
+        outcome = "UNCLASSIFIED_FAILURE"
+    return {"outcome": outcome, "reported_cases": int(counts[0]) if len(counts) == 1 else None}
+
+
 def candidate_tests(updates, task, source, root):
     test = task["test"]
     if not updates or test not in updates:
@@ -247,7 +261,8 @@ def candidate_tests(updates, task, source, root):
             )
         ]
         return bounded_result("RED", "BEHAVIORAL_TESTS_FAILED", details=diagnostics[-6:], cases=0,
-                              repair_diagnosis=test_repair_diagnosis(code, stderr))
+                              repair_diagnosis=test_repair_diagnosis(code, stderr),
+                              observation=rejected_test_observation(code, stderr))
 
 
 class TestController:
@@ -440,13 +455,27 @@ HOP_PREVIOUS_CONTROLLER = "dbe67c14e871ba91a82c1103d339e356f4945f2b81a3bcdc71c91
 HOP_PREVIOUS_BASE = "121f30d11185115c869d9adf318c3738960c7f45"
 
 
-def load_previous_hop_checkpoint(file, binding):
-    if (file is None or binding is None
-            or binding.get("task") != "hop-shrink-integration"
-            or binding.get("stage") not in (1, 2)
-            or binding.get("base") != HOP_PREVIOUS_BASE):
+# Explicit reviewed compatibility entries; an agent cannot add entries.
+# No wildcard matches, and the final test stage is never migrated.
+REVIEWED_CHECKPOINT_MIGRATIONS = {
+    ("hop-shrink-integration", HOP_PREVIOUS_BASE, stage): HOP_PREVIOUS_CONTROLLER
+    for stage in (1, 2)
+}
+
+
+def reviewed_checkpoint_controller(binding):
+    if type(binding) is not dict or type(binding.get("stage")) is not int or binding["stage"] not in (1, 2):
         return None
-    return load_checkpoint(file, dict(binding, controller=HOP_PREVIOUS_CONTROLLER))
+    if type(binding.get("task")) is not str or type(binding.get("base")) is not str:
+        return None
+    return REVIEWED_CHECKPOINT_MIGRATIONS.get((binding["task"], binding["base"], binding["stage"]))
+
+
+def load_reviewed_checkpoint(file, binding):
+    previous = reviewed_checkpoint_controller(binding)
+    if file is None or previous is None:
+        return None
+    return load_checkpoint(file, dict(binding, controller=previous))
 
 
 def save_cache_row(file, row):
@@ -500,25 +529,48 @@ def feedback_binding(binding):
     return hashlib.sha256(json.dumps(binding, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
-def load_feedback(file, binding, allowed):
-    if file is None or file.is_symlink() or not file.is_file():
-        return None
+MAX_FEEDBACK_HISTORY = 6
+
+
+def load_feedback_history(file, binding, allowed):
+    """Bounded diagnostic-only history; never retain rejected source or output."""
+    if file is None or binding is None or file.is_symlink() or not file.is_file():
+        return ()
     try:
         if file.stat().st_size > 1024:
-            return None
+            return ()
         row = json.loads(file.read_text(encoding="utf-8"))
-        if (type(row) is dict and set(row) == {"schema", "binding", "diagnosis"}
-                and row["schema"] == 1 and row["binding"] == feedback_binding(binding)
-                and type(row["diagnosis"]) is str and row["diagnosis"] in allowed):
-            return row["diagnosis"]
+        if type(row) is not dict or row.get("binding") != feedback_binding(binding):
+            return ()
+        if set(row) == {"schema", "binding", "diagnosis"} and type(row["schema"]) is int and row["schema"] == 1:
+            history = [row["diagnosis"]]
+        elif set(row) == {"schema", "binding", "history"} and type(row["schema"]) is int and row["schema"] == 2:
+            history = row["history"]
+        else:
+            return ()
+        if (type(history) is list and 1 <= len(history) <= MAX_FEEDBACK_HISTORY
+                and all(type(item) is str and item in allowed for item in history)):
+            return tuple(history)
     except (OSError, ValueError, TypeError, RecursionError):
         pass
-    return None
+    return ()
+
+
+def load_feedback(file, binding, allowed):
+    history = load_feedback_history(file, binding, allowed)
+    return history[-1] if history else None
+
+
+def append_feedback(history, diagnosis, allowed):
+    if type(diagnosis) is str and diagnosis in allowed:
+        return (*history, diagnosis)[-MAX_FEEDBACK_HISTORY:]
+    return history
 
 
 def save_feedback(file, binding, diagnosis, allowed):
     if file is not None and type(diagnosis) is str and diagnosis in allowed:
-        save_cache_row(file, {"schema": 1, "binding": feedback_binding(binding), "diagnosis": diagnosis})
+        history = append_feedback(load_feedback_history(file, binding, allowed), diagnosis, allowed)
+        save_cache_row(file, {"schema": 2, "binding": feedback_binding(binding), "history": list(history)})
 
 
 def registered_checkpoint(row, stage, proposal, source, root):
@@ -574,17 +626,20 @@ def staged_native(binary, ripgrep, route, bundle, source, root, timeout, result)
         file = checkpoint_file(bundle, stage)
         diagnostic = feedback_file(bundle, stage)
         binding = checkpoint_binding(bundle, stage, route, updates) if file or diagnostic else None
-        allowed_feedback = feedback_codes(bundle["task"], stage) if diagnostic else frozenset()
+        allowed_feedback = (feedback_codes(bundle["task"], stage)
+                            if native.controlled_stages(bundle["task"]) else frozenset())
         cached = load_checkpoint(file, binding)
         migrated = False
         if cached is None:
-            cached = load_previous_hop_checkpoint(file, binding)
+            cached = load_reviewed_checkpoint(file, binding)
             migrated = cached is not None
         if file and (file.exists() or file.is_symlink()) and cached is None:
             file.unlink()
-        correction = load_feedback(diagnostic, binding, allowed_feedback)
+        history = load_feedback_history(diagnostic, binding, allowed_feedback)
+        correction = history[-1] if history else None
         if correction:
             report["restored_diagnosis"] = correction
+            report["restored_diagnostic_history"] = list(history)
         native_attempts = 0
         for _ in range(3 if cached is not None else 2):
             remaining = int(deadline - time.monotonic())
@@ -604,12 +659,14 @@ def staged_native(binary, ripgrep, route, bundle, source, root, timeout, result)
                 edits = cached
                 cached = None
                 if migrated_attempt:
-                    attempt_report["previous_controller"] = HOP_PREVIOUS_CONTROLLER
+                    attempt_report["previous_controller"] = reviewed_checkpoint_controller(binding)
             else:
                 native_attempts += 1
+                repair_task = dict(stage, correction=correction, correction_history=history)
+                attempt_report["repair_strategy"] = native.repair_strategy(repair_task)
                 with tempfile.TemporaryDirectory(prefix="native-stage-", dir=root) as temp:
                     edits = native.run_native(binary, ripgrep, stage_route,
-                                              dict(bundle, task=dict(stage, correction=correction)),
+                                              dict(bundle, task=repair_task),
                                               product, Path(temp), attempt_report, min(cap, remaining))
             if set(edits) != set(stage["editable"]) or set(edits) & updates.keys():
                 raise ValueError("NATIVE_STAGE_SCOPE")
@@ -634,6 +691,8 @@ def staged_native(binary, ripgrep, route, bundle, source, root, timeout, result)
             if stage.get("controller_test"):
                 check = candidate_tests(proposal, bundle["task"], source, root)
                 attempt_report["checkpoint_tests"] = {key: check[key] for key in ("status", "diagnosis", "cases")}
+                if "observation" in check:
+                    attempt_report["checkpoint_tests"]["observation"] = check["observation"]
                 if check["status"] != "PASS" or check["cases"] < 5:
                     verdict = check["diagnosis"] if check["status"] != "PASS" else "INSUFFICIENT_CASES"
                     if verdict == "BEHAVIORAL_TESTS_FAILED":
@@ -650,6 +709,7 @@ def staged_native(binary, ripgrep, route, bundle, source, root, timeout, result)
                     continue
                 feedback = "BEHAVIORAL_TESTS_FAILED" if verdict == "INSUFFICIENT_CASES" else verdict
                 save_feedback(diagnostic, binding, feedback, allowed_feedback)
+                history = append_feedback(history, feedback, allowed_feedback)
                 if (verdict in native.Q4OS_DIAGNOSES or verdict in
                         ("BEHAVIORAL_TESTS_FAILED", "INSUFFICIENT_CASES") or
                         (stage.get("controller_test") and verdict in native.TEST_FEEDBACK) or
@@ -717,6 +777,8 @@ def validate_final_candidate(updates, task, source, root, result, *, expected_ca
     result["failure_stage"] = "independent_tests"
     check = candidate_tests(updates, task, source, root)
     result["independent_tests"] = {key: check[key] for key in ("status", "diagnosis", "cases")}
+    if "observation" in check:
+        result["independent_tests"]["observation"] = check["observation"]
     row = functional.SPECS.get(task["id"])
     q4os = task["id"] == native.Q4OS_TASK
     if (check["status"] != "PASS" or

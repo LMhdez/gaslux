@@ -703,6 +703,81 @@ class NativeWorkspace(unittest.TestCase):
                 path.write_bytes(b"x" * 1025)
                 self.assertIsNone(generator.load_feedback(path, binding, allowed))
 
+    def test_bounded_repair_history_is_backward_compatible_and_exact(self):
+        import gaslux_functional_contracts as functional
+
+        row = functional.SPECS["hop-shrink-integration"]
+        task = dict(self.task(), id=row["task"], base="a" * 40, target=row["consumer"],
+                    test=row["test"], editable=sorted(functional.paths(row)),
+                    upstream={"file": "pinned", "license": "MIT"})
+        bundle = {"task": task, "references": {"pinned": "verified upstream"}}
+        stage = native.local_stages(task)[0]
+        binding = generator.checkpoint_binding(bundle, stage, providers.routes("local")[0], {})
+        allowed = generator.feedback_codes(task, stage)
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "feedback.json"
+            generator.save_cache_row(path, {"schema": 1, "binding": generator.feedback_binding(binding),
+                                            "diagnosis": "AST_ATTRIBUTE_SCOPE"})
+            self.assertEqual(generator.load_feedback_history(path, binding, allowed),
+                             ("AST_ATTRIBUTE_SCOPE",))
+            sequence = ["HOP_BOUNDS", "AST_ATTRIBUTE_SCOPE"] * 4
+            for diagnosis in sequence:
+                generator.save_feedback(path, binding, diagnosis, allowed)
+            expected = tuple(sequence[-6:])
+            self.assertEqual(generator.load_feedback_history(path, binding, allowed), expected)
+            self.assertEqual(generator.load_feedback(path, binding, allowed), expected[-1])
+            self.assertEqual(generator.load_feedback_history(
+                path, dict(binding, prefix="b" * 64), allowed), ())
+            self.assertEqual(generator.load_feedback_history(
+                path, dict(binding, controller="c" * 64), allowed), ())
+            old = path.read_bytes()
+            generator.save_feedback(path, binding, "untrusted exception text", allowed)
+            self.assertEqual(path.read_bytes(), old)
+            for history in (["HOP_BOUNDS"] * 7, ["HOP_BOUNDS", "unknown"], [True], "HOP_BOUNDS"):
+                generator.save_cache_row(path, {"schema": 2, "binding": generator.feedback_binding(binding),
+                                                "history": history})
+                self.assertEqual(generator.load_feedback_history(path, binding, allowed), ())
+
+    def test_repair_strategy_is_fixed_for_all_registered_metadata_tasks(self):
+        import gaslux_functional_contracts as functional
+
+        tasks = [dict(self.task(), id=row["task"], target=row["consumer"], test=row["test"],
+                      editable=sorted(functional.paths(row)), instructions=functional.instructions(row))
+                 for row in functional.SPECS.values()]
+        q4os_test = "auto_tests/tests/test_q4os_calamares_adapter.py"
+        tasks.append(dict(self.task(), id=native.Q4OS_TASK, target=native.Q4OS_CONSUMER,
+                          test=q4os_test, editable=[q4os_test, native.Q4OS_CONSUMER, native.Q4OS_ADAPTER]))
+        for task in tasks:
+            with self.subTest(task=task["id"]):
+                stage = native.local_stages(task)[-1]
+                self.assertEqual(native.repair_strategy(stage), "baseline")
+                once = dict(stage, correction="TEST_IMPORT", correction_history=["TEST_IMPORT"])
+                self.assertEqual(native.repair_strategy(once), "targeted")
+                cumulative = dict(stage, correction="TEST_ASSERTION",
+                                  correction_history=["TEST_IMPORT", "TEST_ASSERTION"])
+                self.assertEqual(native.repair_strategy(cumulative), "cumulative")
+                prompt = native.prompt_for(cumulative, True)
+                self.assertIn(native.TEST_FEEDBACK["TEST_IMPORT"], prompt)
+                self.assertIn(native.TEST_FEEDBACK["TEST_ASSERTION"], prompt)
+                repeated = dict(stage, correction="TEST_ASSERTION",
+                                correction_history=["TEST_ASSERTION", "TEST_IMPORT", "TEST_ASSERTION"])
+                self.assertEqual(native.repair_strategy(repeated), "reconstruct")
+                self.assertIn("rebuild only the test file", native.prompt_for(repeated, True))
+                for history in (["untrusted text", "TEST_ASSERTION"], ["TEST_IMPORT"], [True],
+                                ["TEST_ASSERTION"] * 7):
+                    with self.assertRaisesRegex(ValueError, "NATIVE_STAGE_SCOPE"):
+                        native.prompt_for(dict(repeated, correction_history=history), True)
+
+    def test_reviewed_migration_registry_is_explicit_and_never_admits_final_tests(self):
+        binding = {"task": "cachyos-archiso-integration", "base": "a" * 40, "stage": 1}
+        self.assertIsNone(generator.reviewed_checkpoint_controller(binding))
+        with patch.dict(generator.REVIEWED_CHECKPOINT_MIGRATIONS,
+                        {(binding["task"], binding["base"], 1): "b" * 64}):
+            self.assertEqual(generator.reviewed_checkpoint_controller(binding), "b" * 64)
+            for changed in ({"stage": 2}, {"stage": 3}, {"stage": True}, {"base": "c" * 40},
+                            {"task": "other"}):
+                self.assertIsNone(generator.reviewed_checkpoint_controller(dict(binding, **changed)))
+
     def test_hop_helper_diagnostics_distinguish_fixed_fixture_failures(self):
         import gaslux_functional_contracts as functional
 
@@ -794,6 +869,21 @@ class NativeWorkspace(unittest.TestCase):
                      patch.object(native.trial, "bounded_process", return_value=(code, out, b"")):
                     self.assertEqual(native.q4os_check(root, root, helper_only=True), expected)
 
+    def test_rejected_unittest_observations_do_not_claim_zero_cases_or_pass(self):
+        for code, stderr, outcome, reported in (
+            (1, b"FAIL: test_one\nRan 5 tests in 0.001s\nFAILED (failures=1)\n",
+             "CLASSIFIED_FAILURE", 5),
+            (0, b"Ran 5 tests in 0.001s\nOK (skipped=1)\n", "REPORT_NOT_ACCEPTED", 5),
+            (1, b"unclassified error\n", "UNCLASSIFIED_FAILURE", None),
+            (-9, b"Ran 5 tests in 0.001s\n", "PROCESS_INTERRUPTED", 5),
+            (1, b"Ran 0 tests in 0.001s\n", "CLASSIFIED_FAILURE", 0),
+            (1, b"Ran 5 tests in 0.001s\nRan 6 tests in 0.001s\n",
+             "UNCLASSIFIED_FAILURE", None),
+        ):
+            with self.subTest(outcome=outcome, reported=reported):
+                self.assertEqual(generator.rejected_test_observation(code, stderr),
+                                 {"outcome": outcome, "reported_cases": reported})
+
     def test_unittest_rejection_categories_are_fixed_and_never_grant_pass(self):
         for code, stderr, expected in (
             (1, b"ImportError: private text\n", "TEST_IMPORT"),
@@ -823,6 +913,7 @@ class NativeWorkspace(unittest.TestCase):
             self.assertEqual(red["status"], "RED")
             self.assertEqual(red["cases"], 0)
             self.assertEqual(red["repair_diagnosis"], "TEST_IMPORT")
+            self.assertEqual(red["observation"], {"outcome": "CLASSIFIED_FAILURE", "reported_cases": None})
             with patch.object(generator.resolver, "_validate_merged_bytes"), \
                  patch.object(generator.boundary, "sandbox_base", return_value=[]), \
                  patch.object(generator.trial, "bounded_process",
@@ -859,11 +950,11 @@ class NativeWorkspace(unittest.TestCase):
                     old = dict(binding, controller=generator.HOP_PREVIOUS_CONTROLLER)
                     generator.save_checkpoint(file, old, edits)
                     self.assertIsNone(generator.load_checkpoint(file, binding))
-                    self.assertEqual(generator.load_previous_hop_checkpoint(file, binding), edits)
+                    self.assertEqual(generator.load_reviewed_checkpoint(file, binding), edits)
                     for changed in ({"base": "b" * 40}, {"task": "other"}, {"stage": 3},
                                     {"prefix": "c" * 64}, {"contract": "d" * 64},
                                     {"model": "other"}, {"upstream_identity": "other"}):
-                        self.assertIsNone(generator.load_previous_hop_checkpoint(
+                        self.assertIsNone(generator.load_reviewed_checkpoint(
                             file, dict(binding, **changed)))
                 result = {}
                 with patch.object(native, "run_native", return_value=tests) as run, \
@@ -877,6 +968,8 @@ class NativeWorkspace(unittest.TestCase):
                 self.assertEqual(check.call_count, 2)
                 self.assertEqual(run.call_count, 2)
                 self.assertEqual(run.call_args.args[3]["task"]["correction"], "TEST_IMPORT")
+                self.assertEqual(run.call_args.args[3]["task"]["correction_history"], ("TEST_IMPORT",))
+                self.assertEqual(result["stages"][2]["attempts"][1]["repair_strategy"], "targeted")
                 self.assertIn("TEST_IMPORT", generator.feedback_codes(task, stages[2]))
                 self.assertIn(native.TEST_FEEDBACK["TEST_IMPORT"],
                               native.prompt_for(dict(stages[2], correction="TEST_IMPORT"), True))

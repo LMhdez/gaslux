@@ -418,21 +418,67 @@ TEST_FEEDBACK = {
 }
 
 
+MAX_REPAIR_HISTORY = 6
+
+
+def correction_hint(task, correction):
+    """Only controller-enumerated diagnostic codes can select repair advice."""
+    if type(correction) is not str:
+        return None
+    if task.get("controller_test"):
+        if correction == "BEHAVIORAL_TESTS_FAILED":
+            return ("The generated tests failed. Use the specified imports and exact valid UUID; assert ProbeRefusal only on invalid inputs. Define at least five tests."
+                    if task["id"] == Q4OS_TASK else
+                    "Generated tests failed or fewer than five ran. Use the exact import and fixture values in the test contract. No custom setup, path manipulation, mocks or implementation copies.")
+        return TEST_FEEDBACK.get(correction)
+    if task["id"] == Q4OS_TASK:
+        return Q4OS_DIAGNOSES.get(correction)
+    if task["id"] in functional.SPECS:
+        return functional.FEEDBACK.get(correction)
+    return None
+
+
+def repair_strategy(task):
+    """Choose bounded advice, not new tools, permissions or validation rules."""
+    correction = task.get("correction")
+    history = task.get("correction_history", ())
+    if (type(history) not in (tuple, list) or len(history) > MAX_REPAIR_HISTORY
+            or any(not correction_hint(task, item) for item in history)
+            or (history and history[-1] != correction)):
+        raise ValueError("NATIVE_STAGE_SCOPE")
+    if not correction:
+        return "baseline"
+    if not correction_hint(task, correction):
+        raise ValueError("NATIVE_STAGE_SCOPE")
+    if history.count(correction) >= 2:
+        return "reconstruct"
+    if len(set(history)) > 1:
+        return "cumulative"
+    return "targeted"
+
+
 def prompt_for(task, upstream):
     correction = task.get("correction")
+    strategy = repair_strategy(task)
     if correction:
-        feedback = Q4OS_DIAGNOSES.get(correction)
-        if correction == "BEHAVIORAL_TESTS_FAILED":
-            feedback = ("The generated tests failed. Use the specified imports and exact valid UUID; assert ProbeRefusal only on invalid inputs. Define at least five tests."
-                        if task["id"] == Q4OS_TASK else
-                        "Generated tests failed or fewer than five ran. Use the exact import and fixture values in the test contract. No custom setup, path manipulation, mocks or implementation copies.")
-        if task.get("controller_test") and correction in TEST_FEEDBACK:
-            feedback = TEST_FEEDBACK[correction]
-        if task["id"] in functional.SPECS and correction in functional.FEEDBACK:
-            feedback = functional.FEEDBACK[correction]
-        if not feedback:
-            raise ValueError("NATIVE_STAGE_SCOPE")
-        return prompt_for(dict(task, correction=None), upstream) + "\nPrevious candidate rejected: " + feedback
+        feedback = correction_hint(task, correction)
+        prior = [item for item in dict.fromkeys(reversed(task.get("correction_history", ())))
+                 if item != correction][:2]
+        advice = "\nPrevious candidate rejected: " + feedback
+        if prior:
+            advice += "\nAlso avoid these earlier diagnosed failures: " + " ".join(
+                correction_hint(task, item) for item in prior)
+        if strategy == "reconstruct":
+            if task.get("controller_test"):
+                advice += ("\nRepeated rejection: rebuild only the test file from the stated fixtures. "
+                           "Use one independent test method per case with explicit fresh inputs.")
+            elif task.get("stage") == 2:
+                advice += ("\nRepeated rejection: reconsider the exact consumer signature and final return. "
+                           "Use the smallest unique edit anchors; preserve every other AST node.")
+            else:
+                advice += ("\nRepeated rejection: reconstruct the read-only helper from the contract. "
+                           "Check input shape and types before computing results. Use simple separate checks.")
+        return prompt_for(dict(task, correction=None, correction_history=()), upstream) + advice
     if task["id"] == Q4OS_TASK and task.get("stage") == 1:
         return ("Call skill with name gaslux-history-reuse exactly once. Then call write once "
                 "with filePath /scratch/project/" + Q4OS_ADAPTER + " and content implementing "
