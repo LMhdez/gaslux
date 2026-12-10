@@ -174,6 +174,7 @@ def plan_target_provisioning(
     disk_gib: int,
     root_uuid: str,
     esp_uuid: str,
+    shrink_geometry=None,
 ) -> dict:
     """Validate target host parameters and produce a non-authoritative plan."""
     profile = resolve_backend_profile(distribution_id, firmware_layout)
@@ -201,7 +202,7 @@ def plan_target_provisioning(
     fstab_lines = [f"UUID={root_uuid} / {profile['rootFilesystem']} defaults 0 1"]
     if profile["requiresEspMount"]:
         fstab_lines.append(f"UUID={esp_uuid} {profile['espMountpoint']} vfat umask=0077 0 2")
-    return {
+    result = {
         **profile,
         "osReleaseId": os_release_id,
         "rootUuid": root_uuid,
@@ -209,3 +210,8 @@ def plan_target_provisioning(
         "fstabEntries": tuple(fstab_lines),
         "writeAuthorized": False,
     }
+    if shrink_geometry is not None:
+        from gaslux_hop_shrink_adapter import reclaimable_bytes
+
+        result["shrinkReclaimableBytes"] = reclaimable_bytes(shrink_geometry)
+    return result
