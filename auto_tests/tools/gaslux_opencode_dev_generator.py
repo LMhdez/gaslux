@@ -500,25 +500,48 @@ def feedback_binding(binding):
     return hashlib.sha256(json.dumps(binding, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
-def load_feedback(file, binding, allowed):
-    if file is None or file.is_symlink() or not file.is_file():
-        return None
+MAX_FEEDBACK_HISTORY = 6
+
+
+def load_feedback_history(file, binding, allowed):
+    """Bounded diagnostic-only history; never retain rejected source or output."""
+    if file is None or binding is None or file.is_symlink() or not file.is_file():
+        return ()
     try:
         if file.stat().st_size > 1024:
-            return None
+            return ()
         row = json.loads(file.read_text(encoding="utf-8"))
-        if (type(row) is dict and set(row) == {"schema", "binding", "diagnosis"}
-                and row["schema"] == 1 and row["binding"] == feedback_binding(binding)
-                and type(row["diagnosis"]) is str and row["diagnosis"] in allowed):
-            return row["diagnosis"]
+        if type(row) is not dict or row.get("binding") != feedback_binding(binding):
+            return ()
+        if set(row) == {"schema", "binding", "diagnosis"} and type(row["schema"]) is int and row["schema"] == 1:
+            history = [row["diagnosis"]]
+        elif set(row) == {"schema", "binding", "history"} and type(row["schema"]) is int and row["schema"] == 2:
+            history = row["history"]
+        else:
+            return ()
+        if (type(history) is list and 1 <= len(history) <= MAX_FEEDBACK_HISTORY
+                and all(type(item) is str and item in allowed for item in history)):
+            return tuple(history)
     except (OSError, ValueError, TypeError, RecursionError):
         pass
-    return None
+    return ()
+
+
+def load_feedback(file, binding, allowed):
+    history = load_feedback_history(file, binding, allowed)
+    return history[-1] if history else None
+
+
+def append_feedback(history, diagnosis, allowed):
+    if type(diagnosis) is str and diagnosis in allowed:
+        return (*history, diagnosis)[-MAX_FEEDBACK_HISTORY:]
+    return history
 
 
 def save_feedback(file, binding, diagnosis, allowed):
     if file is not None and type(diagnosis) is str and diagnosis in allowed:
-        save_cache_row(file, {"schema": 1, "binding": feedback_binding(binding), "diagnosis": diagnosis})
+        history = append_feedback(load_feedback_history(file, binding, allowed), diagnosis, allowed)
+        save_cache_row(file, {"schema": 2, "binding": feedback_binding(binding), "history": list(history)})
 
 
 def registered_checkpoint(row, stage, proposal, source, root):
@@ -574,7 +597,8 @@ def staged_native(binary, ripgrep, route, bundle, source, root, timeout, result)
         file = checkpoint_file(bundle, stage)
         diagnostic = feedback_file(bundle, stage)
         binding = checkpoint_binding(bundle, stage, route, updates) if file or diagnostic else None
-        allowed_feedback = feedback_codes(bundle["task"], stage) if diagnostic else frozenset()
+        allowed_feedback = (feedback_codes(bundle["task"], stage)
+                            if native.controlled_stages(bundle["task"]) else frozenset())
         cached = load_checkpoint(file, binding)
         migrated = False
         if cached is None:
@@ -582,9 +606,11 @@ def staged_native(binary, ripgrep, route, bundle, source, root, timeout, result)
             migrated = cached is not None
         if file and (file.exists() or file.is_symlink()) and cached is None:
             file.unlink()
-        correction = load_feedback(diagnostic, binding, allowed_feedback)
+        history = load_feedback_history(diagnostic, binding, allowed_feedback)
+        correction = history[-1] if history else None
         if correction:
             report["restored_diagnosis"] = correction
+            report["restored_diagnostic_history"] = list(history)
         native_attempts = 0
         for _ in range(3 if cached is not None else 2):
             remaining = int(deadline - time.monotonic())
@@ -607,9 +633,11 @@ def staged_native(binary, ripgrep, route, bundle, source, root, timeout, result)
                     attempt_report["previous_controller"] = HOP_PREVIOUS_CONTROLLER
             else:
                 native_attempts += 1
+                repair_task = dict(stage, correction=correction, correction_history=history)
+                attempt_report["repair_strategy"] = native.repair_strategy(repair_task)
                 with tempfile.TemporaryDirectory(prefix="native-stage-", dir=root) as temp:
                     edits = native.run_native(binary, ripgrep, stage_route,
-                                              dict(bundle, task=dict(stage, correction=correction)),
+                                              dict(bundle, task=repair_task),
                                               product, Path(temp), attempt_report, min(cap, remaining))
             if set(edits) != set(stage["editable"]) or set(edits) & updates.keys():
                 raise ValueError("NATIVE_STAGE_SCOPE")
@@ -650,6 +678,7 @@ def staged_native(binary, ripgrep, route, bundle, source, root, timeout, result)
                     continue
                 feedback = "BEHAVIORAL_TESTS_FAILED" if verdict == "INSUFFICIENT_CASES" else verdict
                 save_feedback(diagnostic, binding, feedback, allowed_feedback)
+                history = append_feedback(history, feedback, allowed_feedback)
                 if (verdict in native.Q4OS_DIAGNOSES or verdict in
                         ("BEHAVIORAL_TESTS_FAILED", "INSUFFICIENT_CASES") or
                         (stage.get("controller_test") and verdict in native.TEST_FEEDBACK) or
