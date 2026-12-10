@@ -408,6 +408,16 @@ def consumer_read_range(task, source):
     return offset, limit
 
 
+# Fixed rejection categories only; never inject candidate stderr or stdout.
+TEST_FEEDBACK = {
+    "TEST_IMPORT": "A test import failed. Use only the exact imports in the task contract. The runner sets PYTHONPATH; do not use package-qualified paths, sys.path changes or optional dependencies.",
+    "TEST_SYNTAX": "The test module has invalid Python syntax or indentation. Write ordinary unittest methods with four-space indentation and valid with self.assertRaises(...) blocks.",
+    "TEST_ASSERTION": "An assertion failed. Use the exact valid fixture and expected return value, and change only one field at a time for invalid fixtures. Do not expect a successful return for invalid input.",
+    "TEST_RUNTIME": "A test raised an unexpected exception. Pass the real helper exactly one positional metadata object; use self.assertEqual for valid cases and with self.assertRaises for invalid cases. Avoid custom setup and undeclared variables.",
+    "TEST_DISCOVERY": "Unittest discovered no tests. Define one top-level unittest.TestCase class with at least five distinct methods named test_..., each taking self.",
+}
+
+
 def prompt_for(task, upstream):
     correction = task.get("correction")
     if correction:
@@ -416,6 +426,8 @@ def prompt_for(task, upstream):
             feedback = ("The generated tests failed. Use the specified imports and exact valid UUID; assert ProbeRefusal only on invalid inputs. Define at least five tests."
                         if task["id"] == Q4OS_TASK else
                         "Generated tests failed or fewer than five ran. Use the exact import and fixture values in the test contract. No custom setup, path manipulation, mocks or implementation copies.")
+        if task.get("controller_test") and correction in TEST_FEEDBACK:
+            feedback = TEST_FEEDBACK[correction]
         if task["id"] in functional.SPECS and correction in functional.FEEDBACK:
             feedback = functional.FEEDBACK[correction]
         if not feedback:
@@ -444,8 +456,17 @@ def prompt_for(task, upstream):
                     + "\nUse the smallest exact unique text replacements. Keep the existing final expression "
                     "and all other source unchanged. Do not copy the whole file, request more reads, or "
                     "include explanations. No other files, shell or searches. Stop after both required edits.")
+        test_hint = ""
+        if task["id"] == "hop-shrink-integration" and task.get("controller_test"):
+            test_hint = (
+                "\nEvery case must call reclaimable_bytes with ONE positional dict, not keyword arguments. "
+                "Use a fresh complete valid geometry dict for each test. For each invalid case change just "
+                "one of its four fields, keeping the others unchanged. Use assertEqual(reclaimable_bytes(...), "
+                "2048) in the valid case; use a with self.assertRaises(ValueError): block in each invalid case. "
+                "No setup method, imports beyond the two specified, or test runner."
+            )
         return ("Call skill with name gaslux-history-reuse exactly once. Then call write once "
-                "with filePath " + path + " and content implementing:\n" + task["stage_goal"]
+                "with filePath " + path + " and content implementing:\n" + task["stage_goal"] + test_hint
                 + "\nWrite only this file, no reads, searches or shell. "
                 "The controller executes all tests independently. Stop after write.")
     if task.get("controller_test"):
