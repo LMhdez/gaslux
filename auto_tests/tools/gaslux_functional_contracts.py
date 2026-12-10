@@ -84,6 +84,17 @@ FEEDBACK = {
     "ORACLE_EXCEPTION": "The trusted test received an unexpected exception. Validate types before operations and raise ValueError on all invalid metadata.",
     "REGISTERED_CONTRACT_RED": "The trusted contract rejected the previous edit. Follow the exact specification and preserve every other consumer AST node.",
 }
+# Fixed diagnoses for synthetic, in-memory geometry fixtures only.
+HOP_FEEDBACK = {
+    "HOP_IMPORT": "The helper could not be imported. Define the specified plain function at module level.",
+    "HOP_VALID": "Valid geometry failed. Both target=6144 and target=4096 must return the actual integer difference from current=8192, with minimum=4096 and alignment=512.",
+    "HOP_INPUT": "A non-dict input raised the wrong exception or was accepted. Check type(metadata) is dict before reading keys; reject with ValueError.",
+    "HOP_KEYS": "Missing or extra keys failed. Check set(metadata) against the exact four literal keys before subscripting. Reject with ValueError.",
+    "HOP_TYPES": "A non-integer field raised the wrong exception or was accepted. Require type(value) is int separately for all four fields before arithmetic; reject with ValueError.",
+    "HOP_BOUNDS": "The positive signed-64-bit bounds or ordering check failed. Validate all four integers, then minimum <= target < current; reject invalid geometry with ValueError.",
+    "HOP_ALIGNMENT": "The alignment check failed. Validate the inclusive alignment range before the power-of-two and divisibility checks; reject invalid geometry with ValueError.",
+}
+FEEDBACK.update(HOP_FEEDBACK)
 # Infrastructure failures are not model repair prompts.
 INFRASTRUCTURE_DIAGNOSES = frozenset({"ORACLE_RUNTIME", "ORACLE_OUTPUT", "CONSUMER_BASELINE"})
 
@@ -91,9 +102,13 @@ INFRASTRUCTURE_DIAGNOSES = frozenset({"ORACLE_RUNTIME", "ORACLE_OUTPUT", "CONSUM
 def adapter_hint(row):
     if row["task"] == "hop-shrink-integration":
         return (
-            "\nUse separate local variables current, minimum, target, alignment from the four exact keys. "
-            "Reject bad input with if ...: raise ValueError('geometry'). Check each type(x) is int "
-            "before comparing. Use a for loop over (current, minimum, target, alignment) or four checks. "
+            "\nFirst reject type(metadata) is not dict. Next compare set(metadata) with the "
+            "literal {'currentBytes', 'minimumBytes', 'targetBytes', 'alignmentBytes'}; reject missing "
+            "or extra keys before accessing them. Use four separate local assignments from "
+            "metadata['currentBytes'], metadata['minimumBytes'], metadata['targetBytes'], "
+            "metadata['alignmentBytes']. Reject bad input with if ...: raise ValueError('geometry'). "
+            "Check each type(x) is int before comparisons or arithmetic. Use ordinary if statements "
+            "or a for loop over (current, minimum, target, alignment). "
             "Use (alignment & (alignment - 1)) != 0 and target % alignment != 0. "
             "Return current - target. Never use dict comprehensions, bitwise inversion, unpacking, "
             "augmented assignment, keys/items/values, int conversion or try/except. "
@@ -372,8 +387,83 @@ print("GASLUX_FUNCTIONAL_CONTRACT_PASS")
 '''
 
 
+# Additional independent helper-only checks. The existing full oracle runs
+# unchanged after these pass. Neither test exceptions nor candidate output
+# become model instructions; the only red messages are fixed identifiers.
+HOP_HELPER_CHECK = r'''
+def hop_helper_diagnosis(helper):
+    geometry = {"currentBytes": 8192, "minimumBytes": 4096,
+                "targetBytes": 6144, "alignmentBytes": 512}
+    try:
+        for target in (6144, 4096):
+            value = helper(dict(geometry, targetBytes=target))
+            if type(value) is not int or value != 8192 - target:
+                return "HOP_VALID"
+    except Exception:
+        return "HOP_VALID"
+    groups = (
+        ("HOP_INPUT", (None, [], "geometry")),
+        ("HOP_KEYS", ({}, dict(geometry, extra=1),
+                      {"currentBytes": 8192, "minimumBytes": 4096, "targetBytes": 6144})),
+        ("HOP_TYPES", tuple(dict(geometry, **{key: value})
+                            for key in geometry for value in (True, "512", 512.0, None))),
+        ("HOP_BOUNDS", (dict(geometry, minimumBytes=0),
+                        dict(geometry, currentBytes=2**63),
+                        dict(geometry, minimumBytes=7000),
+                        dict(geometry, targetBytes=8192),
+                        dict(geometry, targetBytes=-1))),
+        ("HOP_ALIGNMENT", (dict(geometry, targetBytes=6000),
+                           dict(geometry, alignmentBytes=768),
+                           dict(geometry, alignmentBytes=0),
+                           dict(geometry, alignmentBytes=256),
+                           dict(geometry, alignmentBytes=2097152))),
+    )
+    for diagnosis, fixtures in groups:
+        for fixture in fixtures:
+            try:
+                helper(fixture)
+            except ValueError:
+                continue
+            except Exception:
+                return diagnosis
+            return diagnosis
+    return None
+'''
+
+HOP_HELPER_RUN = r'''
+import sys
+try:
+    from gaslux_hop_shrink_adapter import reclaimable_bytes
+except Exception:
+    diagnosis = "HOP_IMPORT"
+else:
+    diagnosis = hop_helper_diagnosis(reclaimable_bytes)
+if diagnosis is not None:
+    print("GASLUX_HOP_RED_" + diagnosis, file=sys.stderr)
+    raise SystemExit(43)
+'''
+
+
 def program(row):
-    return "TASK = " + repr(row["task"]) + "\n" + ORACLE
+    helper = HOP_HELPER_CHECK + HOP_HELPER_RUN if row["task"] == "hop-shrink-integration" else ""
+    return "TASK = " + repr(row["task"]) + "\n" + helper + ORACLE
+
+
+def classify_oracle_result(row, code, stdout, stderr):
+    if code == 0:
+        return "PASS" if stdout == b"GASLUX_FUNCTIONAL_CONTRACT_PASS\n" else "ORACLE_OUTPUT"
+    if row["task"] == "hop-shrink-integration" and code == 43 and stdout == b"":
+        for diagnosis in HOP_FEEDBACK:
+            if stderr == ("GASLUX_HOP_RED_" + diagnosis + "\n").encode():
+                return diagnosis
+    # Fixed classifications are diagnostic only. Never accept on a
+    # traceback, print candidate text, or send stderr to the model.
+    if code is None or code < 0 or b'Traceback (most recent call last):' not in stderr:
+        return "ORACLE_RUNTIME"
+    last = stderr.rstrip().splitlines()[-1]
+    if last == b"AssertionError" or last.startswith(b"AssertionError:"):
+        return "ORACLE_BEHAVIOR"
+    return "ORACLE_EXCEPTION"
 
 
 def check_diagnosis(row, product, root):
@@ -391,16 +481,7 @@ def check_diagnosis(row, product, root):
             "--fsize=8388608", "--", "/usr/bin/python3", "-B", "-c", program(row),
         ]
         code, stdout, stderr = trial.bounded_process(argv, scratch, {"PATH": "/usr/bin:/bin"}, timeout=30)
-        if code == 0:
-            return "PASS" if stdout == b"GASLUX_FUNCTIONAL_CONTRACT_PASS\n" else "ORACLE_OUTPUT"
-        # Fixed classifications are diagnostic only. Never accept on a
-        # traceback, print candidate text, or send stderr to the model.
-        if code is None or code < 0 or b'Traceback (most recent call last):' not in stderr:
-            return "ORACLE_RUNTIME"
-        last = stderr.rstrip().splitlines()[-1]
-        if last == b"AssertionError" or last.startswith(b"AssertionError:"):
-            return "ORACLE_BEHAVIOR"
-        return "ORACLE_EXCEPTION"
+        return classify_oracle_result(row, code, stdout, stderr)
 
 
 def check(row, product, root):
