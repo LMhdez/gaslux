@@ -869,6 +869,21 @@ class NativeWorkspace(unittest.TestCase):
                      patch.object(native.trial, "bounded_process", return_value=(code, out, b"")):
                     self.assertEqual(native.q4os_check(root, root, helper_only=True), expected)
 
+    def test_rejected_unittest_observations_do_not_claim_zero_cases_or_pass(self):
+        for code, stderr, outcome, reported in (
+            (1, b"FAIL: test_one\nRan 5 tests in 0.001s\nFAILED (failures=1)\n",
+             "CLASSIFIED_FAILURE", 5),
+            (0, b"Ran 5 tests in 0.001s\nOK (skipped=1)\n", "REPORT_NOT_ACCEPTED", 5),
+            (1, b"unclassified error\n", "UNCLASSIFIED_FAILURE", None),
+            (-9, b"Ran 5 tests in 0.001s\n", "PROCESS_INTERRUPTED", 5),
+            (1, b"Ran 0 tests in 0.001s\n", "CLASSIFIED_FAILURE", 0),
+            (1, b"Ran 5 tests in 0.001s\nRan 6 tests in 0.001s\n",
+             "UNCLASSIFIED_FAILURE", None),
+        ):
+            with self.subTest(outcome=outcome, reported=reported):
+                self.assertEqual(generator.rejected_test_observation(code, stderr),
+                                 {"outcome": outcome, "reported_cases": reported})
+
     def test_unittest_rejection_categories_are_fixed_and_never_grant_pass(self):
         for code, stderr, expected in (
             (1, b"ImportError: private text\n", "TEST_IMPORT"),
@@ -898,6 +913,7 @@ class NativeWorkspace(unittest.TestCase):
             self.assertEqual(red["status"], "RED")
             self.assertEqual(red["cases"], 0)
             self.assertEqual(red["repair_diagnosis"], "TEST_IMPORT")
+            self.assertEqual(red["observation"], {"outcome": "CLASSIFIED_FAILURE", "reported_cases": None})
             with patch.object(generator.resolver, "_validate_merged_bytes"), \
                  patch.object(generator.boundary, "sandbox_base", return_value=[]), \
                  patch.object(generator.trial, "bounded_process",
