@@ -714,6 +714,8 @@ class NativeWorkspace(unittest.TestCase):
                     "targetBytes": 6144, "alignmentBytes": 512}
 
         def passing(value):
+            if type(value) is not dict or any(type(v) is not int for v in value.values()):
+                raise ValueError("fixture refusal")
             if value == geometry:
                 return 2048
             if value == dict(geometry, targetBytes=4096):
