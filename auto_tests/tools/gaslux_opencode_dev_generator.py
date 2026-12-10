@@ -440,13 +440,27 @@ HOP_PREVIOUS_CONTROLLER = "dbe67c14e871ba91a82c1103d339e356f4945f2b81a3bcdc71c91
 HOP_PREVIOUS_BASE = "121f30d11185115c869d9adf318c3738960c7f45"
 
 
-def load_previous_hop_checkpoint(file, binding):
-    if (file is None or binding is None
-            or binding.get("task") != "hop-shrink-integration"
-            or binding.get("stage") not in (1, 2)
-            or binding.get("base") != HOP_PREVIOUS_BASE):
+# Explicit reviewed compatibility entries; an agent cannot add entries.
+# No wildcard matches, and the final test stage is never migrated.
+REVIEWED_CHECKPOINT_MIGRATIONS = {
+    ("hop-shrink-integration", HOP_PREVIOUS_BASE, stage): HOP_PREVIOUS_CONTROLLER
+    for stage in (1, 2)
+}
+
+
+def reviewed_checkpoint_controller(binding):
+    if type(binding) is not dict or type(binding.get("stage")) is not int or binding["stage"] not in (1, 2):
         return None
-    return load_checkpoint(file, dict(binding, controller=HOP_PREVIOUS_CONTROLLER))
+    if type(binding.get("task")) is not str or type(binding.get("base")) is not str:
+        return None
+    return REVIEWED_CHECKPOINT_MIGRATIONS.get((binding["task"], binding["base"], binding["stage"]))
+
+
+def load_reviewed_checkpoint(file, binding):
+    previous = reviewed_checkpoint_controller(binding)
+    if file is None or previous is None:
+        return None
+    return load_checkpoint(file, dict(binding, controller=previous))
 
 
 def save_cache_row(file, row):
@@ -602,7 +616,7 @@ def staged_native(binary, ripgrep, route, bundle, source, root, timeout, result)
         cached = load_checkpoint(file, binding)
         migrated = False
         if cached is None:
-            cached = load_previous_hop_checkpoint(file, binding)
+            cached = load_reviewed_checkpoint(file, binding)
             migrated = cached is not None
         if file and (file.exists() or file.is_symlink()) and cached is None:
             file.unlink()
@@ -630,7 +644,7 @@ def staged_native(binary, ripgrep, route, bundle, source, root, timeout, result)
                 edits = cached
                 cached = None
                 if migrated_attempt:
-                    attempt_report["previous_controller"] = HOP_PREVIOUS_CONTROLLER
+                    attempt_report["previous_controller"] = reviewed_checkpoint_controller(binding)
             else:
                 native_attempts += 1
                 repair_task = dict(stage, correction=correction, correction_history=history)
