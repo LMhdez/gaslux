@@ -106,6 +106,7 @@ METADATA_FEEDBACK = {
     "METADATA_VALUE": "A value outside the documented metadata domain was accepted or raised the wrong exception. Check the specified allowed values and bounds.",
 }
 METADATA_TASKS = frozenset({"mint-live-installer-integration", "cachyos-archiso-integration"})
+FEEDBACK.update(METADATA_FEEDBACK)
 
 # Infrastructure failures are not model repair prompts.
 INFRASTRUCTURE_DIAGNOSES = frozenset({"ORACLE_RUNTIME", "ORACLE_OUTPUT", "CONSUMER_BASELINE"})
