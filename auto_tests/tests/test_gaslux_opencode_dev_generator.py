@@ -703,6 +703,85 @@ class NativeWorkspace(unittest.TestCase):
                 path.write_bytes(b"x" * 1025)
                 self.assertIsNone(generator.load_feedback(path, binding, allowed))
 
+    def test_hop_helper_diagnostics_distinguish_fixed_fixture_failures(self):
+        import gaslux_functional_contracts as functional
+
+        # Execute only the trusted fixture definitions, with test doubles.
+        namespace = {}
+        exec(functional.HOP_HELPER_CHECK, namespace)
+        diagnose = namespace["hop_helper_diagnosis"]
+        geometry = {"currentBytes": 8192, "minimumBytes": 4096,
+                    "targetBytes": 6144, "alignmentBytes": 512}
+
+        def passing(value):
+            if type(value) is not dict or any(type(v) is not int for v in value.values()):
+                raise ValueError("fixture refusal")
+            if value == geometry:
+                return 2048
+            if value == dict(geometry, targetBytes=4096):
+                return 4096
+            raise ValueError("fixture refusal")
+
+        self.assertIsNone(diagnose(passing))
+        self.assertEqual(diagnose(lambda value: None), "HOP_VALID")
+        self.assertEqual(diagnose(lambda value: 2048.0), "HOP_VALID")
+        for diagnosis, bad in (
+            ("HOP_INPUT", None),
+            ("HOP_KEYS", dict(geometry, extra=1)),
+            ("HOP_TYPES", dict(geometry, targetBytes=True)),
+            ("HOP_BOUNDS", dict(geometry, minimumBytes=0)),
+            ("HOP_ALIGNMENT", dict(geometry, alignmentBytes=768)),
+        ):
+            with self.subTest(diagnosis=diagnosis):
+                def unexpected(value):
+                    if value == bad:
+                        raise TypeError("private exception text")
+                    return passing(value)
+
+                def wrongly_accepted(value):
+                    return 0 if value == bad else passing(value)
+
+                self.assertEqual(diagnose(unexpected), diagnosis)
+                self.assertEqual(diagnose(wrongly_accepted), diagnosis)
+
+    def test_hop_diagnostic_markers_cannot_grant_acceptance(self):
+        import gaslux_functional_contracts as functional
+
+        row = functional.SPECS["hop-shrink-integration"]
+        mint = functional.SPECS["mint-live-installer-integration"]
+        for diagnosis in functional.HOP_FEEDBACK:
+            marker = ("GASLUX_HOP_RED_" + diagnosis + "\n").encode()
+            self.assertEqual(functional.classify_oracle_result(row, 43, b"", marker), diagnosis)
+            for spec, code, stdout, stderr in (
+                (row, 0, b"", marker),
+                (row, 43, b"private text", marker),
+                (row, 43, b"", marker + b"private text"),
+                (mint, 43, b"", marker),
+                (row, 42, b"", marker),
+            ):
+                result = functional.classify_oracle_result(spec, code, stdout, stderr)
+                self.assertNotIn(result, functional.HOP_FEEDBACK)
+                self.assertNotEqual(result, "PASS")
+        self.assertNotEqual(functional.classify_oracle_result(
+            row, 43, b"GASLUX_FUNCTIONAL_CONTRACT_PASS\n", b""), "PASS")
+        self.assertEqual(functional.classify_oracle_result(
+            row, 0, b"GASLUX_FUNCTIONAL_CONTRACT_PASS\n", b""), "PASS")
+        self.assertTrue(functional.program(row).endswith(functional.ORACLE))
+        self.assertNotIn("hop_helper_diagnosis", functional.program(mint))
+
+    def test_hop_feedback_is_specific_and_admitted_by_existing_cache(self):
+        import gaslux_functional_contracts as functional
+
+        row = functional.SPECS["hop-shrink-integration"]
+        task = dict(self.task(), id=row["task"], target=row["consumer"], test=row["test"],
+                    editable=sorted(functional.paths(row)), instructions=functional.instructions(row))
+        stage = native.local_stages(task)[0]
+        self.assertTrue(set(functional.HOP_FEEDBACK) <= generator.feedback_codes(task, stage))
+        for diagnosis, hint in functional.HOP_FEEDBACK.items():
+            prompt = native.prompt_for(dict(stage, correction=diagnosis), True)
+            self.assertIn(hint, prompt)
+        self.assertIn("reject missing or extra keys before accessing them", native.prompt_for(stage, True))
+
     def test_fixed_q4os_diagnostics_do_not_accept_arbitrary_stdout(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
