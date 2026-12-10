@@ -142,6 +142,23 @@ def bounded_result(status, diagnosis, **extra):
     return dict(status=status, diagnosis=diagnosis, **extra)
 
 
+def test_repair_diagnosis(code, stderr):
+    """Classify a rejected unittest result; never copy arbitrary output into prompts."""
+    if code is None or code < 0:
+        return None
+    patterns = (
+        ("TEST_SYNTAX", rb"^(?:SyntaxError|IndentationError|TabError)(?::|$)"),
+        ("TEST_IMPORT", rb"^(?:ImportError|ModuleNotFoundError)(?::|$)"),
+        ("TEST_DISCOVERY", rb"^Ran 0 tests? in [0-9.]+s$"),
+        ("TEST_ASSERTION", rb"^(?:FAIL: |AssertionError(?::|$))"),
+        ("TEST_RUNTIME", rb"^(?:ERROR: |(?:Type|Value|Name|Attribute|FileNotFound|Key|Index|Runtime)Error(?::|$))"),
+    )
+    for diagnosis, pattern in patterns:
+        if re.search(pattern, stderr, re.M):
+            return diagnosis
+    return None
+
+
 def candidate_tests(updates, task, source, root):
     test = task["test"]
     if not updates or test not in updates:
@@ -229,7 +246,8 @@ def candidate_tests(updates, task, source, root):
                 line,
             )
         ]
-        return bounded_result("RED", "BEHAVIORAL_TESTS_FAILED", details=diagnostics[-6:], cases=0)
+        return bounded_result("RED", "BEHAVIORAL_TESTS_FAILED", details=diagnostics[-6:], cases=0,
+                              repair_diagnosis=test_repair_diagnosis(code, stderr))
 
 
 class TestController:
@@ -415,6 +433,22 @@ def load_checkpoint(file, binding):
         return None
 
 
+# One release-specific compatibility migration. Only the exact previous reviewed
+# controller on the exact dev snapshot may supply Hop's intermediate proposals.
+# All other binding fields, file checks and current independent oracles still apply.
+HOP_PREVIOUS_CONTROLLER = "dbe67c14e871ba91a82c1103d339e356f4945f2b81a3bcdc71c91faf31cfc61b"
+HOP_PREVIOUS_BASE = "121f30d11185115c869d9adf318c3738960c7f45"
+
+
+def load_previous_hop_checkpoint(file, binding):
+    if (file is None or binding is None
+            or binding.get("task") != "hop-shrink-integration"
+            or binding.get("stage") not in (1, 2)
+            or binding.get("base") != HOP_PREVIOUS_BASE):
+        return None
+    return load_checkpoint(file, dict(binding, controller=HOP_PREVIOUS_CONTROLLER))
+
+
 def save_cache_row(file, row):
     with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=file.parent,
                                      prefix=".checkpoint-", delete=False) as handle:
@@ -458,7 +492,7 @@ def feedback_codes(task, stage):
     import gaslux_functional_contracts as functional
 
     if stage.get("controller_test"):
-        return frozenset({"BEHAVIORAL_TESTS_FAILED"})
+        return frozenset({"BEHAVIORAL_TESTS_FAILED", *native.TEST_FEEDBACK})
     return frozenset(native.Q4OS_DIAGNOSES if task["id"] == native.Q4OS_TASK else functional.FEEDBACK)
 
 
@@ -542,6 +576,10 @@ def staged_native(binary, ripgrep, route, bundle, source, root, timeout, result)
         binding = checkpoint_binding(bundle, stage, route, updates) if file or diagnostic else None
         allowed_feedback = feedback_codes(bundle["task"], stage) if diagnostic else frozenset()
         cached = load_checkpoint(file, binding)
+        migrated = False
+        if cached is None:
+            cached = load_previous_hop_checkpoint(file, binding)
+            migrated = cached is not None
         if file and (file.exists() or file.is_symlink()) and cached is None:
             file.unlink()
         correction = load_feedback(diagnostic, binding, allowed_feedback)
@@ -561,9 +599,12 @@ def staged_native(binary, ripgrep, route, bundle, source, root, timeout, result)
                               "accepted": False}
             report["attempts"].append(attempt_report)
             # All retries start from the last accepted prefix, not rejected bytes.
+            migrated_attempt = cached is not None and migrated
             if cached is not None:
                 edits = cached
                 cached = None
+                if migrated_attempt:
+                    attempt_report["previous_controller"] = HOP_PREVIOUS_CONTROLLER
             else:
                 native_attempts += 1
                 with tempfile.TemporaryDirectory(prefix="native-stage-", dir=root) as temp:
@@ -595,6 +636,11 @@ def staged_native(binary, ripgrep, route, bundle, source, root, timeout, result)
                 attempt_report["checkpoint_tests"] = {key: check[key] for key in ("status", "diagnosis", "cases")}
                 if check["status"] != "PASS" or check["cases"] < 5:
                     verdict = check["diagnosis"] if check["status"] != "PASS" else "INSUFFICIENT_CASES"
+                    if verdict == "BEHAVIORAL_TESTS_FAILED":
+                        repair = check.get("repair_diagnosis")
+                        if type(repair) is str and repair in native.TEST_FEEDBACK:
+                            verdict = repair
+                            attempt_report["checkpoint_tests"]["repair_diagnosis"] = repair
                     failure = "NATIVE_TEST_REJECTED"
             report.update({key: value for key, value in attempt_report.items() if key != "accepted"})
             if verdict != "PASS":
@@ -606,6 +652,7 @@ def staged_native(binary, ripgrep, route, bundle, source, root, timeout, result)
                 save_feedback(diagnostic, binding, feedback, allowed_feedback)
                 if (verdict in native.Q4OS_DIAGNOSES or verdict in
                         ("BEHAVIORAL_TESTS_FAILED", "INSUFFICIENT_CASES") or
+                        (stage.get("controller_test") and verdict in native.TEST_FEEDBACK) or
                         (row and verdict in functional.FEEDBACK)) and native_attempts == 1:
                     correction = feedback
                     continue
@@ -617,7 +664,9 @@ def staged_native(binary, ripgrep, route, bundle, source, root, timeout, result)
             updates = proposal
             attempt_report.update(accepted=True, checkpoint_sha256=workspace.revision(updates))
             report.update(accepted=True, checkpoint_sha256=workspace.revision(updates))
-            if attempt_report["origin"] == "native":
+            if attempt_report["origin"] == "native" or migrated_attempt:
+                # A migrated row is rebound only after the current static and
+                # independent checks passed above, never on a cache hit alone.
                 save_checkpoint(file, binding, edits)
             if diagnostic is not None:
                 diagnostic.unlink(missing_ok=True)

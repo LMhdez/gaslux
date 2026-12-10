@@ -794,6 +794,114 @@ class NativeWorkspace(unittest.TestCase):
                      patch.object(native.trial, "bounded_process", return_value=(code, out, b"")):
                     self.assertEqual(native.q4os_check(root, root, helper_only=True), expected)
 
+    def test_unittest_rejection_categories_are_fixed_and_never_grant_pass(self):
+        for code, stderr, expected in (
+            (1, b"ImportError: private text\n", "TEST_IMPORT"),
+            (1, b"ModuleNotFoundError: private text\n", "TEST_IMPORT"),
+            (1, b"IndentationError: private text\n", "TEST_SYNTAX"),
+            (1, b"SyntaxError: private text\n", "TEST_SYNTAX"),
+            (1, b"FAIL: test_fixture\nAssertionError: private text\n", "TEST_ASSERTION"),
+            (1, b"ERROR: test_fixture\nTypeError: private text\n", "TEST_RUNTIME"),
+            (0, b"Ran 0 tests in 0.000s\n\nOK\n", "TEST_DISCOVERY"),
+            (1, b"arbitrary untrusted text\n", None),
+            (-9, b"ImportError: private text\n", None),
+        ):
+            with self.subTest(expected=expected):
+                self.assertEqual(generator.test_repair_diagnosis(code, stderr), expected)
+
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            source = root / "source"
+            source.mkdir()
+            test = "auto_tests/tests/test_fixture.py"
+            task = {"test": test, "editable": [test]}
+            with patch.object(generator.resolver, "_validate_merged_bytes"), \
+                 patch.object(generator.boundary, "sandbox_base", return_value=[]), \
+                 patch.object(generator.trial, "bounded_process",
+                              return_value=(1, b"PASS", b"ImportError: private text\n")):
+                red = generator.candidate_tests({test: "x = 1\n"}, task, source, root)
+            self.assertEqual(red["status"], "RED")
+            self.assertEqual(red["cases"], 0)
+            self.assertEqual(red["repair_diagnosis"], "TEST_IMPORT")
+            with patch.object(generator.resolver, "_validate_merged_bytes"), \
+                 patch.object(generator.boundary, "sandbox_base", return_value=[]), \
+                 patch.object(generator.trial, "bounded_process",
+                              return_value=(0, b"", b"Ran 5 tests in 0.001s\n\nOK\n")):
+                green = generator.candidate_tests({test: "x = 1\n"}, task, source, root)
+            self.assertEqual(green["status"], "PASS")
+            self.assertEqual(green["cases"], 5)
+
+    def test_previous_hop_checkpoints_require_exact_binding_and_revalidation(self):
+        import gaslux_functional_contracts as functional
+
+        row = functional.SPECS["hop-shrink-integration"]
+        task = dict(self.task(), id=row["task"], base=generator.HOP_PREVIOUS_BASE,
+                    target=row["consumer"], test=row["test"],
+                    editable=sorted(functional.paths(row)),
+                    upstream={"file": "pinned", "license": "MIT"})
+        bundle = {"task": task, "references": {"pinned": "verified upstream"}}
+        route = providers.routes("local")[0]
+        stages = native.local_stages(task)
+        first = {row["adapter"]: "x = 1\n"}
+        second = {row["consumer"]: "x = 2\n"}
+        tests = {row["test"]: "x = 3\n"}
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            cache = root / "cache"
+            source = root / "source"
+            source.mkdir()
+            session = root / "session"
+            session.mkdir()
+            with patch.dict(os.environ, {"GASLUX_CHECKPOINT_DIR": str(cache)}):
+                for stage, edits, prefix in ((stages[0], first, {}), (stages[1], second, first)):
+                    file = generator.checkpoint_file(bundle, stage)
+                    binding = generator.checkpoint_binding(bundle, stage, route, prefix)
+                    old = dict(binding, controller=generator.HOP_PREVIOUS_CONTROLLER)
+                    generator.save_checkpoint(file, old, edits)
+                    self.assertIsNone(generator.load_checkpoint(file, binding))
+                    self.assertEqual(generator.load_previous_hop_checkpoint(file, binding), edits)
+                    for changed in ({"base": "b" * 40}, {"task": "other"}, {"stage": 3},
+                                    {"prefix": "c" * 64}, {"contract": "d" * 64},
+                                    {"model": "other"}, {"upstream_identity": "other"}):
+                        self.assertIsNone(generator.load_previous_hop_checkpoint(
+                            file, dict(binding, **changed)))
+                result = {}
+                with patch.object(native, "run_native", return_value=tests) as run, \
+                     patch.object(generator, "registered_checkpoint", return_value="PASS") as check, \
+                     patch.object(generator, "candidate_tests", side_effect=[
+                         {"status": "RED", "diagnosis": "BEHAVIORAL_TESTS_FAILED", "cases": 0,
+                          "repair_diagnosis": "TEST_IMPORT"},
+                         {"status": "PASS", "diagnosis": "BEHAVIORAL_TESTS_PASSED", "cases": 5}]):
+                    actual = generator.staged_native(None, None, route, bundle, source, session, 120, result)
+                self.assertEqual(actual, {**first, **second, **tests})
+                self.assertEqual(check.call_count, 2)
+                self.assertEqual(run.call_count, 2)
+                self.assertEqual(run.call_args.args[3]["task"]["correction"], "TEST_IMPORT")
+                self.assertIn("TEST_IMPORT", generator.feedback_codes(task, stages[2]))
+                self.assertIn(native.TEST_FEEDBACK["TEST_IMPORT"],
+                              native.prompt_for(dict(stages[2], correction="TEST_IMPORT"), True))
+                for stage, edits, prefix in ((stages[0], first, {}), (stages[1], second, first)):
+                    file = generator.checkpoint_file(bundle, stage)
+                    binding = generator.checkpoint_binding(bundle, stage, route, prefix)
+                    self.assertEqual(generator.load_checkpoint(file, binding), edits)
+                    self.assertEqual(result["stages"][stage["stage"] - 1]["attempts"][0]["origin"],
+                                     "cache_revalidated")
+
+                # A red current oracle must remove the old checkpoint, not bless it.
+                first_file = generator.checkpoint_file(bundle, stages[0])
+                first_binding = generator.checkpoint_binding(bundle, stages[0], route, {})
+                generator.save_checkpoint(first_file,
+                                          dict(first_binding, controller=generator.HOP_PREVIOUS_CONTROLLER), first)
+                red_session = root / "red-session"
+                red_session.mkdir()
+                rejected = {}
+                with patch.object(generator, "registered_checkpoint", return_value="HOP_BOUNDS"), \
+                     patch.object(native, "run_native", side_effect=ValueError("NATIVE_STAGE_SCOPE")):
+                    with self.assertRaisesRegex(ValueError, "NATIVE_STAGE_SCOPE"):
+                        generator.staged_native(None, None, route, bundle, source, red_session, 120, rejected)
+                self.assertFalse(first_file.exists())
+                self.assertFalse(rejected["stages"][0]["accepted"])
+
     def test_controller_executes_test_checkpoint_and_rejects_red_or_insufficient_cases(self):
         test = "auto_tests/tests/test_q4os_calamares_adapter.py"
         task = dict(self.task(), id=native.Q4OS_TASK, target=native.Q4OS_CONSUMER,
