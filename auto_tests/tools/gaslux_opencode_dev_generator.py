@@ -159,6 +159,20 @@ def test_repair_diagnosis(code, stderr):
     return None
 
 
+def rejected_test_observation(code, stderr):
+    """Report bounded observations, never use these counts as acceptance evidence."""
+    counts = re.findall(rb"^Ran ([0-9]{1,4}) tests? in [0-9.]+s$", stderr, re.M)
+    if code is None or code < 0:
+        outcome = "PROCESS_INTERRUPTED"
+    elif code == 0:
+        outcome = "REPORT_NOT_ACCEPTED"
+    elif test_repair_diagnosis(code, stderr):
+        outcome = "CLASSIFIED_FAILURE"
+    else:
+        outcome = "UNCLASSIFIED_FAILURE"
+    return {"outcome": outcome, "reported_cases": int(counts[0]) if len(counts) == 1 else None}
+
+
 def candidate_tests(updates, task, source, root):
     test = task["test"]
     if not updates or test not in updates:
@@ -247,7 +261,8 @@ def candidate_tests(updates, task, source, root):
             )
         ]
         return bounded_result("RED", "BEHAVIORAL_TESTS_FAILED", details=diagnostics[-6:], cases=0,
-                              repair_diagnosis=test_repair_diagnosis(code, stderr))
+                              repair_diagnosis=test_repair_diagnosis(code, stderr),
+                              observation=rejected_test_observation(code, stderr))
 
 
 class TestController:
@@ -676,6 +691,8 @@ def staged_native(binary, ripgrep, route, bundle, source, root, timeout, result)
             if stage.get("controller_test"):
                 check = candidate_tests(proposal, bundle["task"], source, root)
                 attempt_report["checkpoint_tests"] = {key: check[key] for key in ("status", "diagnosis", "cases")}
+                if "observation" in check:
+                    attempt_report["checkpoint_tests"]["observation"] = check["observation"]
                 if check["status"] != "PASS" or check["cases"] < 5:
                     verdict = check["diagnosis"] if check["status"] != "PASS" else "INSUFFICIENT_CASES"
                     if verdict == "BEHAVIORAL_TESTS_FAILED":
@@ -760,6 +777,8 @@ def validate_final_candidate(updates, task, source, root, result, *, expected_ca
     result["failure_stage"] = "independent_tests"
     check = candidate_tests(updates, task, source, root)
     result["independent_tests"] = {key: check[key] for key in ("status", "diagnosis", "cases")}
+    if "observation" in check:
+        result["independent_tests"]["observation"] = check["observation"]
     row = functional.SPECS.get(task["id"])
     q4os = task["id"] == native.Q4OS_TASK
     if (check["status"] != "PASS" or
