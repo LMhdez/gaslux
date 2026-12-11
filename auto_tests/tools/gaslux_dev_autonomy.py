@@ -172,6 +172,14 @@ def same_repo(pr):
     return (pr["head"].get("repo") or {}).get("full_name") == REPO
 
 
+def pending_dev_backlog(prs):
+    """Existing same-repository open product PRs, including historical stacks."""
+    return sorted(
+        (pr for pr in prs if (pr.get("base") or {}).get("ref") != "main"),
+        key=lambda pr: pr["number"],
+    )
+
+
 def publisher_created(pr):
     user = pr.get("user") or {}
     return (user.get("id"), user.get("login"), user.get("type")) == (PUBLISHER_ID, PUBLISHER_LOGIN, "Bot")
@@ -792,7 +800,7 @@ def review_generated_candidate(reviewer):
         raise ValueError("Safety credential identity mismatch")
     base = current_base()
     live = tree(base)
-    for candidate in pull_requests("dev"):
+    for candidate in sorted(pull_requests("dev"), key=lambda pr: pr["number"]):
         generated = validate_published_gen_pr(candidate, base, live)
         extra = None if generated else additional_candidate(candidate, base, live)
         if not generated and not extra:
@@ -1842,10 +1850,23 @@ def tick(role, *, candidate_path=None, candidate_dir=None, generated_only=False)
     live = tree(base)
     if role != "lifecycle" and not policy_ready():
         raise RuntimeError("dev does not have the authorized technical-check-only ruleset")
-    all_prs = [pr for pr in pull_requests("dev" if generated_only else None) if same_repo(pr)]
+    # The operational Factory must see historical stacks as well as direct
+    # dev PRs. The Integrator retains its existing exact-dev admission scope.
+    inventory_base = "dev" if generated_only and role == "integrator" else None
+    all_prs = [pr for pr in pull_requests(inventory_base) if same_repo(pr)]
     prs = [pr for pr in all_prs if (pr.get("base") or {}).get("ref") == "dev"]
     open_branches = {pr["head"]["ref"]: pr for pr in prs}
     if role == "factory":
+        if generated_only:
+            backlog = pending_dev_backlog(all_prs)
+            if backlog:
+                # A fresh inventory at publication time also rejects artifacts
+                # generated before a concurrent PR appeared. Do not activate
+                # the broader historical publication/merge routes here.
+                report(status="backlog_first", open_count=len(backlog),
+                       oldest=backlog[0]["number"], prs=[pr["number"] for pr in backlog],
+                       new_feature_publication=False)
+                return
         candidates = ([candidate_path] if candidate_path else [])
         if candidate_dir:
             candidates.extend(generation_artifacts(candidate_dir))
@@ -1862,7 +1883,7 @@ def tick(role, *, candidate_path=None, candidate_dir=None, generated_only=False)
                     return
     if role == "integrator":
         close_superseded_generated(prs, base, live)
-        for pr in prs:
+        for pr in sorted(prs, key=lambda row: row["number"]):
             if validate_published_gen_pr(pr, base, live) and integrate(pr, base):
                 return
             if generated_only:
@@ -1874,6 +1895,11 @@ def tick(role, *, candidate_path=None, candidate_dir=None, generated_only=False)
     non_main_prs = [pr for pr in all_prs if (pr.get("base") or {}).get("ref") != "main"]
     tasks = discover(base, live, non_main_prs, api, tree)
     if role == "lifecycle":
+        backlog = pending_dev_backlog(all_prs)
+        report(status="backlog_inventory", open_count=len(backlog),
+               oldest=backlog[0]["number"] if backlog else None,
+               prs=[pr["number"] for pr in backlog],
+               new_feature_generation=not backlog)
         for task, preimages, changes in tasks:
             status, pending = prepare_replay(changes, preimages, live)
             report(task=task[0], base=base, source=task[2],
@@ -1896,6 +1922,7 @@ def tick(role, *, candidate_path=None, candidate_dir=None, generated_only=False)
         if gh_out:
             with open(gh_out, "a", encoding="utf-8") as out_f:
                 out_f.write(f"general_gap={'true' if gaps else 'false'}\n")
+                out_f.write(f"backlog_open={'true' if backlog else 'false'}\n")
         run = os.getenv("GITHUB_RUN_NUMBER", "")
         if os.getenv("GITHUB_EVENT_NAME") == "schedule" and run.isdecimal():
             sources = configured_sources()

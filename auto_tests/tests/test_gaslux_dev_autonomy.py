@@ -105,7 +105,7 @@ class DevAutonomyTests(unittest.TestCase):
         api.assert_not_called()
         report.assert_called_once_with(status="lifecycle_inventory_deferred_to_integrator")
 
-    def test_generated_cycle_does_not_wait_for_historical_discovery(self):
+    def test_generated_cycle_inventories_without_replaying_unadmitted_history(self):
         for role in ("factory", "integrator"):
             with (
                 self.subTest(role=role),
@@ -116,8 +116,40 @@ class DevAutonomyTests(unittest.TestCase):
                 patch.object(autonomy, "discover") as history,
             ):
                 autonomy.tick(role, generated_only=True)
-                inventory.assert_called_once_with("dev")
+                inventory.assert_called_once_with("dev" if role == "integrator" else None)
                 history.assert_not_called()
+
+    def test_factory_blocks_new_artifacts_for_direct_and_stacked_backlog(self):
+        for target in ("dev", "feature/historical-parent"):
+            with (
+                self.subTest(target=target),
+                patch.object(autonomy, "current_base", return_value=self.base),
+                patch.object(autonomy, "tree", return_value={}),
+                patch.object(autonomy, "policy_ready", return_value=True),
+                patch.object(autonomy, "pull_requests",
+                             return_value=[{**self.pr, "draft": True,
+                                            "base": {"ref": target, "sha": self.base}}]) as inventory,
+                patch.object(autonomy, "load_and_validate_candidate") as validate,
+                patch.object(autonomy, "publish_updates") as publish,
+                patch.object(autonomy, "discover") as history,
+                patch.object(autonomy, "report") as report,
+            ):
+                autonomy.tick("factory", candidate_path="stale.json", generated_only=True)
+                inventory.assert_called_once_with(None)
+                validate.assert_not_called()
+                publish.assert_not_called()
+                history.assert_not_called()
+                report.assert_called_once_with(status="backlog_first", open_count=1,
+                                               oldest=456, prs=[456], new_feature_publication=False)
+
+    def test_backlog_order_includes_stacks_and_excludes_main_infrastructure(self):
+        rows = [
+            {**self.pr, "number": 20, "base": {"ref": "dev"}},
+            {**self.pr, "number": 1, "base": {"ref": "main"}},
+            {**self.pr, "number": 10, "base": {"ref": "feature/old"}},
+        ]
+        self.assertEqual([pr["number"] for pr in autonomy.pending_dev_backlog(rows)], [10, 20])
+        self.assertEqual(autonomy.pending_dev_backlog(rows[1:2]), [])
 
     def lab_candidate(self):
         self.pr["user"] = {"id": autonomy.OWNER_ID, "login": "LMhdez", "type": "User"}

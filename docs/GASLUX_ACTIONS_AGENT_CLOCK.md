@@ -266,3 +266,28 @@ Run 48017298101 at b380c4cc completed four of six local requests, with two body 
 ### Native exact-dev development — 2026-12-08
 
 Run 48026185985 completed all five model requests without a timeout, but only inspected/read files and exhausted its output without an edit. The local route now uses OpenCode's native read/grep/glob/edit/write and exact unittest command, not the artificial stage_file/inspect_task MCP cycle. It receives a disposable exact-dev archive and pinned upstream evidence, no checkout or credentials. Bubblewrap, a child Landlock ABI >=4 rule set, fixed model proxy and existing resource limits remain mandatory. Native tool events and scratch diffs are untrusted; the independent controller rejects deletion, out-of-scope paths, special files, links and mode changes, and tests the approved exact bytes in a fresh sandbox. The Q4OS proof now has a functional goal: validate root partition UUID metadata using Calamares' native get_uuid semantics, without implying ISO binding, payload verification or installation authority. A fixed controller-owned contract must be absent on baseline and pass on candidate; generated unittest tests must also pass. The existing Publisher/Integrator and technical checks are unchanged. Only the local route is switched; cloud remains disabled. No candidate accepted until actual hosted evidence.
+
+
+### Prioridade de reconciliação — 11 de dezembro de 2026 (proposta)
+
+O inventário observou 95 PRs abertas antes de duas reconciliações manuais
+(#439 substituída pela #460; #499 duplicada da #493). Estas operações não
+demonstram autonomia. O CLOCK utilizava Factory/Integrator em
+`--generated-only`, ignorando a fila histórica para publicação e
+privilegiando novas lacunas.
+
+A proposta aplica contrapressão estrita à geração normal: a Lifecycle
+comunica a existência de qualquer PR de produto aberta do próprio
+repositório (dev ou cadeia histórica; main de infraestrutura excluído).
+Sem confirmação explícita de fila vazia, o planner não inicia inferência
+nova; o Factory revalida o inventário completo antes de admitir artefactos.
+Os candidatos existentes são considerados por ordem crescente de número
+no Safety e Integrator, sem alterar a elegibilidade, os validadores, as
+permissões, a aprovação independente ou a exigência de CI no HEAD exato.
+Os probes sem publicação permanecem disponíveis.
+
+Esta é uma correção da inversão de prioridades e prevenção de novo passivo,
+não uma nova autorização para o replay/merge histórico. As PRs bloqueadas
+que não cabem nos contratos independentes atuais continuam a exigir uma
+via de recuperação validada; a fila não é declarada resolvida e nenhuma
+proposta é fechada por simples antiguidade ou ausência de progresso.

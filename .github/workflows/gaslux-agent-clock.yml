@@ -424,6 +424,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       general_gap: ${{ steps.lifecycle.outputs.general_gap }}
+      backlog_open: ${{ steps.lifecycle.outputs.backlog_open }}
     permissions:
       contents: read
       pull-requests: read
@@ -544,6 +545,7 @@ jobs:
       always() && !cancelled() && github.repository == 'LMhdez/gaslux' &&
       ((github.ref == 'refs/heads/main' && needs.dev_integrator.result == 'success' &&
         needs.dev_lifecycle.outputs.general_gap == 'true' &&
+        needs.dev_lifecycle.outputs.backlog_open == 'false' &&
         (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')) ||
        (github.event_name == 'workflow_dispatch' && inputs.role == 'opencode-probe') ||
        (github.event_name == 'pull_request' && needs.publisher_contracts.result == 'success' &&
