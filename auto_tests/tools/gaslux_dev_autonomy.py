@@ -2382,10 +2382,10 @@ def tick(role, *, candidate_path=None, candidate_dir=None, generated_only=False,
         raise RuntimeError("dev does not have the authorized technical-check-only ruleset")
     # Both operational roles need the full inventory for dependency-safe
     # recovery. The existing merge admission still targets exact dev only.
-    inventory = list(pull_requests())
-    all_prs = [pr for pr in inventory if same_repo(pr)]
+    pr_inventory = list(pull_requests())
+    all_prs = [pr for pr in pr_inventory if same_repo(pr)]
     if role == "integrator" and generated_only:
-        snapshot = backlog_snapshot(inventory)
+        snapshot = backlog_snapshot(pr_inventory)
         if snapshot_sink is not None:
             snapshot_sink.append(snapshot)
         gh_out = os.getenv("GITHUB_OUTPUT")
@@ -2466,7 +2466,7 @@ def tick(role, *, candidate_path=None, candidate_dir=None, generated_only=False,
                 out_f.write(f"general_gap={'true' if gaps else 'false'}\n")
                 out_f.write(f"backlog_open={'true' if backlog else 'false'}\n")
                 out_f.write("backlog_snapshot=" + json.dumps(
-                    backlog_snapshot(inventory), separators=(",", ":")) + "\n")
+                    backlog_snapshot(pr_inventory), separators=(",", ":")) + "\n")
         run = os.getenv("GITHUB_RUN_NUMBER", "")
         if os.getenv("GITHUB_EVENT_NAME") == "schedule" and run.isdecimal():
             sources = configured_sources()
