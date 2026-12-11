@@ -816,16 +816,13 @@ def additional_candidate(pr, base, live):
                 or (source.get("user") or {}).get("id") not in MAINTAINER_IDS
                 or not additional_unobstructed(source)):
             return None
-        parents = api("GET", f"/git/commits/{source_head}")["parents"]
-        if len(parents) != 1:
-            return None
-        original = tree(parents[0]["sha"])
-        if any(path in original for path in changes) or delta(original, tree(source_head)) != changes:
-            return None
-        source_reviews = api("GET", f"/pulls/{source_number}/reviews?per_page=100", cache=False)
-        if not isinstance(source_reviews, list) or len(source_reviews) >= 100 or any(
-            row["state"] == "CHANGES_REQUESTED" for row in source_reviews
-        ):
+        # Reconstruct the historical source independently on the current
+        # exact dev tree. Never trust a Factory claim or a filtered patch.
+        inventory = [row for row in pull_requests() if same_repo(row)]
+        status, checked = exact_historical_source(source, base, inventory=inventory, live=live)
+        if (status != "source_verified" or checked is None
+                or checked[2].get("LICENSE") != live.get("LICENSE")
+                or any(path in checked[2] for path in changes) or checked[3] != changes):
             return None
     try:
         sources = _fetch_blob_map(changes)
@@ -1922,8 +1919,40 @@ def backlog_ancestor(parent, base):
             and type(relation.get("behind_by")) is int and relation["behind_by"] == 0)
 
 
+MAX_HISTORICAL_COMMITS = 32
+
+
+def historical_linear_origin(head, target):
+    """Prove a complete bounded linear interval, not a comparison file summary."""
+    if not all(isinstance(s, str) and SHA.fullmatch(s) for s in (head, target)):
+        return None
+    comparison = api("GET", f"/compare/{target}...{head}")
+    origin = (comparison.get("merge_base_commit") or {}).get("sha")
+    count = comparison.get("ahead_by")
+    commits = comparison.get("commits")
+    if ((comparison.get("base_commit") or {}).get("sha") != target
+            or not isinstance(origin, str) or not SHA.fullmatch(origin)
+            or comparison.get("status") not in ("ahead", "diverged")
+            or type(count) is not int or not 1 <= count <= MAX_HISTORICAL_COMMITS
+            or comparison.get("total_commits") != count
+            or not isinstance(commits, list) or len(commits) != count):
+        return None
+    previous = origin
+    seen = {origin}
+    for commit in commits:
+        sha = commit.get("sha")
+        if (not isinstance(sha, str) or not SHA.fullmatch(sha) or sha in seen
+                or [p.get("sha") for p in commit.get("parents", [])] != [previous]):
+            return None
+        seen.add(sha)
+        previous = sha
+    if previous != head or not backlog_ancestor(origin, target):
+        return None
+    return origin
+
+
 def exact_historical_source(pr, base, *, inventory=(), live=None, visited=()):
-    """Return full source delta only for a verified one-commit historical PR.
+    """Return full source delta for a verified bounded linear historical PR.
 
     This is recovery selection, not an alternative to additional_candidate,
     CI, or independent Safety. No workflow paths are stripped.
@@ -1951,10 +1980,20 @@ def exact_historical_source(pr, base, *, inventory=(), live=None, visited=()):
         return "source_review_blocked", None
     parents = api("GET", f"/git/commits/{head['sha']}")["parents"]
     if len(parents) != 1:
-        return "multi_commit_investigation", None
-    parent = parents[0]["sha"]
-    if not SHA.fullmatch(parent):
+        return "nonlinear_history", None
+    immediate = parents[0]["sha"]
+    if not SHA.fullmatch(immediate):
         return "source_unverified", None
+    # A single parent does not establish a single-commit PR. If its direct
+    # predecessor is not the integrated root or the exact stacked base,
+    # verify the entire source interval before considering any delta.
+    if target["ref"] == "dev":
+        parent = immediate if backlog_ancestor(immediate, base) else historical_linear_origin(head["sha"], base)
+    else:
+        expected = target.get("sha")
+        parent = immediate if immediate == expected else historical_linear_origin(head["sha"], expected)
+    if parent is None:
+        return "historical_range_unverified", None
     if target["ref"] != "dev" and target.get("sha") != parent:
         return "parent_head_drift", None
     if not backlog_ancestor(parent, base):

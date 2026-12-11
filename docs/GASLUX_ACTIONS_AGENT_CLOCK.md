@@ -331,3 +331,12 @@ controlador sobre publicação, integração, fecho, bloqueios, investigação
 de CI e redução líquida. Não contêm logs brutos nem código de candidatos.
 O resumo diferencia saída observada da fila e ação atribuída ao agente;
 uma falha de medição fica explícita, não é contabilizada como progresso.
+
+
+A recuperação proposta também admite intervalos históricos lineares de até
+32 commits, com prova de todos os pais, origem e HEAD, contagem integral
+e delta de árvores completo. Históricos com merges, lacunas ou deriva são
+recusados. O Safety reconstitui a origem do replay no dev atual em vez
+de confiar no resultado do Factory. O contrato de código offline, a
+identidade do Publisher, os testes executados no HEAD e a revisão
+independente continuam obrigatórios.

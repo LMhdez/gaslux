@@ -217,6 +217,56 @@ class DevAutonomyTests(unittest.TestCase):
                 self.assertFalse(autonomy.recover_backlog("factory", [source], self.base, origin))
                 publish.assert_not_called()
 
+    def test_historical_linear_interval_requires_every_exact_parent(self):
+        origin, first, last = "c" * 40, "d" * 40, "e" * 40
+        comparison = {"base_commit": {"sha": self.base},
+                      "merge_base_commit": {"sha": origin}, "status": "diverged",
+                      "ahead_by": 2, "total_commits": 2,
+                      "commits": [{"sha": first, "parents": [{"sha": origin}]},
+                                  {"sha": last, "parents": [{"sha": first}]}]}
+        for row, expected in (
+            (comparison, origin),
+            ({**comparison, "commits": comparison["commits"][:1]}, None),
+            ({**comparison, "ahead_by": 33}, None),
+            ({**comparison, "base_commit": {"sha": first}}, None),
+            ({**comparison, "commits": [comparison["commits"][0],
+                                        {"sha": last, "parents": [{"sha": first}, {"sha": origin}]}]}, None),
+            ({**comparison, "commits": [comparison["commits"][0],
+                                        {"sha": last, "parents": [{"sha": origin}]}]}, None),
+        ):
+            with (
+                self.subTest(expected=expected),
+                patch.object(autonomy, "api", return_value=row),
+                patch.object(autonomy, "backlog_ancestor", return_value=True),
+            ):
+                self.assertEqual(autonomy.historical_linear_origin(last, self.base), expected)
+        with (
+            patch.object(autonomy, "api", return_value=comparison),
+            patch.object(autonomy, "backlog_ancestor", return_value=False),
+        ):
+            self.assertIsNone(autonomy.historical_linear_origin(last, self.base))
+
+    def test_multi_commit_source_keeps_complete_delta(self):
+        repo = {"full_name": autonomy.REPO}
+        origin, immediate = "c" * 40, "d" * 40
+        source = {**self.pr, "user": {"id": autonomy.OWNER_ID},
+                  "head": {**self.pr["head"], "ref": "feature/history"},
+                  "base": {"ref": "dev", "sha": self.base, "repo": repo}}
+        before = {"LICENSE": ("100644", "blob", "e" * 40)}
+        after = {**before, "docs/first.md": ("100644", "blob", "f" * 40),
+                 "docs/second.md": ("100644", "blob", "9" * 40)}
+        with (
+            patch.object(autonomy, "api", side_effect=[source, [], {"parents": [{"sha": immediate}]}]),
+            patch.object(autonomy, "additional_unobstructed", return_value=True),
+            patch.object(autonomy, "backlog_ancestor", side_effect=lambda sha, base: sha == origin),
+            patch.object(autonomy, "historical_linear_origin", return_value=origin) as interval,
+            patch.object(autonomy, "tree", side_effect={origin: before, self.head: after}.__getitem__),
+        ):
+            status, checked = autonomy.exact_historical_source(source, self.base)
+        interval.assert_called_once_with(self.head, self.base)
+        self.assertEqual(status, "source_verified")
+        self.assertEqual(checked[3], autonomy.delta(before, after))
+
     def test_historical_parent_requires_complete_delta_not_just_branch_name(self):
         repo = {"full_name": autonomy.REPO}
         parent_head, root = "c" * 40, "d" * 40
