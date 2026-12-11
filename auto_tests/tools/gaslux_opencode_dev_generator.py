@@ -697,6 +697,15 @@ def staged_native(binary, ripgrep, route, bundle, source, root, timeout, result)
     import gaslux_functional_contracts as functional
 
     row = functional.SPECS.get(bundle["task"]["id"])
+    investigation = bundle.get("investigation")
+    if investigation is not None:
+        if (row is None or type(investigation) is not dict
+                or set(investigation) != {"seeds", "diagnosis"}
+                or type(investigation["seeds"]) is not dict
+                or set(investigation["seeds"]) != {row["adapter"], row["consumer"]}
+                or any(type(text) is not str for text in investigation["seeds"].values())
+                or investigation["diagnosis"] not in native.TEST_FEEDBACK):
+            raise ValueError("NATIVE_STAGE_SCOPE")
     stages = native.local_stages(bundle["task"])
     deadline = time.monotonic() + timeout
     product = root / "checkpoint-product"
@@ -708,12 +717,16 @@ def staged_native(binary, ripgrep, route, bundle, source, root, timeout, result)
                   "attempts": []}
         result["stages"].append(report)
         result["failure_stage"] = "native_stage_" + str(stage["stage"])
-        file = checkpoint_file(bundle, stage)
-        diagnostic = feedback_file(bundle, stage)
+        # Investigation seeds are untrusted bytes from the exact failed PR.
+        # Keep them separate from normal generation caches and feedback.
+        file = None if investigation is not None else checkpoint_file(bundle, stage)
+        diagnostic = None if investigation is not None else feedback_file(bundle, stage)
         binding = checkpoint_binding(bundle, stage, route, updates) if file or diagnostic else None
         allowed_feedback = (feedback_codes(bundle["task"], stage)
                             if native.controlled_stages(bundle["task"]) else frozenset())
-        cached = load_checkpoint(file, binding)
+        seeded = investigation is not None and not stage.get("controller_test")
+        cached = ({path: investigation["seeds"][path] for path in stage["editable"]}
+                  if seeded else load_checkpoint(file, binding))
         previous_controller = None
         previous_base = None
         if cached is None:
@@ -734,6 +747,8 @@ def staged_native(binary, ripgrep, route, bundle, source, root, timeout, result)
         if file and (file.exists() or file.is_symlink()) and cached is None:
             file.unlink()
         history = load_feedback_history(diagnostic, binding, allowed_feedback)
+        if investigation is not None and stage.get("controller_test"):
+            history = append_feedback(history, investigation["diagnosis"], allowed_feedback)
         correction = history[-1] if history else None
         if correction:
             report["restored_diagnosis"] = correction
@@ -748,8 +763,8 @@ def staged_native(binary, ripgrep, route, bundle, source, root, timeout, result)
             if row and stage.get("controller_test"):
                 cap, call_cap = MAX_REGISTERED_TEST_SESSION, MAX_REGISTERED_TEST_CALL
             stage_route = replace(route, timeout=min(route.timeout, call_cap, cap))
-            attempt_report = {"origin": "cache_revalidated" if cached is not None else "native",
-                              "accepted": False}
+            attempt_report = {"origin": ("investigation_seed" if seeded else "cache_revalidated")
+                              if cached is not None else "native", "accepted": False}
             report["attempts"].append(attempt_report)
             # All retries start from the last accepted prefix, not rejected bytes.
             migrated_attempt = cached is not None and migrated
@@ -782,6 +797,8 @@ def staged_native(binary, ripgrep, route, bundle, source, root, timeout, result)
                     raise
                 attempt_report["diagnosis"] = diagnosis
                 report.update({key: value for key, value in attempt_report.items() if key != "accepted"})
+                if attempt_report["origin"] == "investigation_seed":
+                    raise ValueError("NATIVE_STAGE_CONTRACT") from None
                 if attempt_report["origin"] == "cache_revalidated":
                     file.unlink(missing_ok=True)
                     continue
@@ -823,6 +840,8 @@ def staged_native(binary, ripgrep, route, bundle, source, root, timeout, result)
             report.update({key: value for key, value in attempt_report.items() if key != "accepted"})
             if verdict != "PASS":
                 attempt_report["diagnosis"] = verdict
+                if attempt_report["origin"] == "investigation_seed":
+                    raise ValueError("NATIVE_STAGE_CONTRACT")
                 if attempt_report["origin"] == "cache_revalidated":
                     file.unlink(missing_ok=True)
                     continue
@@ -1021,7 +1040,8 @@ def attempt(binary, ripgrep, route, task, source, root, timeout):
 
 
 def generate(
-    binary, ripgrep, repo, base, gap, upstream, router, *, mode, start_time, compare=False
+    binary, ripgrep, repo, base, gap, upstream, router, *, mode, start_time, compare=False,
+    investigation=None
 ):
     deadline = start_time + (MAX_CLOUD_SECONDS if mode == "cloud" else MAX_LOCAL_SECONDS)
     observations = []
@@ -1031,6 +1051,10 @@ def generate(
         source = root / "product"
         shadow.read_tree(repo, base, source)
         task = prepare_task(gap, base, source, upstream)
+        if investigation is not None:
+            if mode != "local" or compare:
+                raise ValueError("NATIVE_ROUTE_SCOPE")
+            task["investigation"] = investigation
         for route in router.available():
             remaining = int(deadline - time.monotonic())
             if remaining < 35 or len(observations) >= MAX_CLOUD_ATTEMPTS:

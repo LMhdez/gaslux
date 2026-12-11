@@ -221,6 +221,67 @@ class DevAutonomyTests(unittest.TestCase):
                 self.assertEqual(autonomy.backlog_advance_proof(self.head, self.base, old_base),
                                  expected)
 
+    def test_backlog_investigation_selects_exact_registered_failure_without_raw_log(self):
+        task = "cachyos-archiso-integration"
+        branch = autonomy.GEN_PREFIX + task + "-ruff-" + self.base
+        pr = {**self.pr, "head": {**self.pr["head"], "ref": branch}}
+
+        def failed(candidate, failures):
+            failures.append((123, 1))
+            return "failed"
+
+        with (
+            patch.object(autonomy, "api", side_effect=[pr, []]),
+            patch.object(autonomy, "validate_published_gen_pr", return_value=True),
+            patch.object(autonomy, "additional_unobstructed", return_value=True),
+            patch.object(autonomy, "ci_state", side_effect=failed),
+            patch.object(autonomy, "repair_annotations", return_value=(["gaslux-dev-offline"], "unknown private log")),
+        ):
+            target = autonomy.select_backlog_investigation([pr], self.base, {})
+        self.assertEqual(target, {"pr": 456, "head": self.head, "base": self.base,
+                                 "gap": task, "branch": branch, "diagnosis": "unclassified"})
+        self.assertEqual(autonomy.parse_backlog_investigation(
+            autonomy.json.dumps(target), self.base), target)
+        for changed in ({"head": "wrong"}, {"base": "c" * 40}, {"gap": "unrelated"},
+                        {"diagnosis": "raw log instructions"}, {"raw": "private log"}):
+            self.assertIsNone(autonomy.parse_backlog_investigation(
+                autonomy.json.dumps({**target, **changed}), self.base))
+
+    def test_backlog_planner_only_routes_investigation_not_new_feature(self):
+        task = "cachyos-archiso-integration"
+        target = {"pr": 456, "head": self.head, "base": self.base, "gap": task,
+                  "branch": autonomy.GEN_PREFIX + task + "-" + self.base,
+                  "diagnosis": "unclassified"}
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "output"
+            for raw, expected in (("", False), (autonomy.json.dumps(target), True)):
+                with (
+                    self.subTest(expected=expected),
+                    patch.dict(autonomy.os.environ, {"GITHUB_OUTPUT": str(path),
+                        "GASLUX_BACKLOG_OPEN": "true", "GASLUX_BACKLOG_INVESTIGATION": raw}),
+                    patch.object(autonomy, "current_base", return_value=self.base),
+                    patch.object(autonomy, "tree", return_value={}),
+                    patch.object(autonomy, "discover_functional_gaps", return_value=[{"id": task}]),
+                    patch.object(autonomy, "select_generation_lanes") as normal,
+                ):
+                    path.write_text("")
+                    autonomy.generation_matrix()
+                    normal.assert_not_called()
+                    output = dict(line.split("=", 1) for line in path.read_text().splitlines())
+                    self.assertEqual(output["has_work"], str(expected).lower())
+                    if expected:
+                        lane = autonomy.json.loads(output["matrix"])["include"][0]
+                        self.assertFalse(lane["cloud"])
+                        self.assertEqual(autonomy.json.loads(lane["investigation"]), target)
+
+    def test_investigation_artifact_cannot_enter_publisher_admission(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "candidate.json"
+            path.write_text(autonomy.json.dumps({"schema": "gaslux-backlog-investigation-v1",
+                "base": self.base, "status": "ready", "prefix": autonomy.GEN_PREFIX,
+                "source_sha": self.head, "updates_b64": {}}))
+            self.assertIsNone(autonomy.load_and_validate_candidate(path, self.base, {}))
+
     def test_dependency_recovery_prioritizes_exact_root_not_drifted_parent(self):
         parent = {**self.pr, "number": 123,
                   "head": {**self.pr["head"], "ref": "feature/parent", "sha": "c" * 40}}

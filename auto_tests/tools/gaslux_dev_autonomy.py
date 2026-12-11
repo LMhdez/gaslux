@@ -256,7 +256,8 @@ BACKLOG_REPORT_STATUSES = frozenset({
     "backlog_failure_investigation", "backlog_investigation_unavailable",
     "backlog_cycle_delta", "backlog_metrics_unavailable",
     "historical_source_reconciled", "backlog_exact_duplicate_closed", "backlog_test_repair_published",
-    "backlog_repair_no_effect", "backlog_base_advanced", "redundant_replay_closed",
+    "backlog_repair_no_effect", "backlog_base_advanced", "backlog_investigation_routed",
+    "redundant_replay_closed",
     "redundant_generated_closed", "rejected_source_closed", "published", "merged",
 })
 
@@ -1670,6 +1671,69 @@ def select_generation_lanes(gaps, *, published, run_number):
     return lanes
 
 
+INVESTIGATION_DIAGNOSES = {
+    "missing_import": "TEST_IMPORT",
+    "syntax": "TEST_SYNTAX",
+    "assertion": "TEST_ASSERTION",
+    "unclassified": "TEST_UNCLASSIFIED",
+}
+
+
+def parse_backlog_investigation(raw, base):
+    """Controller-defined metadata only, never raw logs or instructions."""
+    if not raw or len(raw) > 2048:
+        return None
+    try:
+        row = json.loads(raw)
+    except (ValueError, TypeError, RecursionError):
+        return None
+    if (type(row) is not dict or set(row) != {"pr", "head", "base", "gap", "branch", "diagnosis"}
+            or type(row["pr"]) is not int or row["pr"] <= 0
+            or row["base"] != base or type(row["head"]) is not str or not SHA.fullmatch(row["head"])
+            or type(row["gap"]) is not str or row["gap"] not in functional.SPECS
+            or type(row["diagnosis"]) is not str or row["diagnosis"] not in INVESTIGATION_DIAGNOSES
+            or type(row["branch"]) is not str
+            or not re.fullmatch(r"bot/gaslux-gen-[a-z0-9-]{1,180}", row["branch"])
+            or not row["branch"].startswith(GEN_PREFIX + row["gap"] + "-")):
+        return None
+    return row
+
+
+def select_backlog_investigation(prs, base, live):
+    """Route at most one exact registered failed candidate to isolated tests."""
+    candidates = [p for p in prs if publisher_created(p)
+                  and any(p["head"]["ref"].startswith(GEN_PREFIX + task + "-")
+                          for task in functional.SPECS)]
+    for pr in backlog_batch(candidates):
+        try:
+            current = api("GET", f"/pulls/{pr['number']}", cache=False)
+            branch, head = current["head"]["ref"], current["head"]["sha"]
+            row = functional.task_for_id(branch.removeprefix(GEN_PREFIX))
+            if (row is None or current["state"] != "open" or current.get("draft") is not False
+                    or not same_repo(current) or not publisher_created(current)
+                    or current["base"]["ref"] != "dev" or current["base"]["sha"] != base
+                    or head != pr["head"]["sha"] or not validate_published_gen_pr(current, base, live)
+                    or any(_has_blocking_marker(v) for v in (branch, current.get("title"), current.get("body")))
+                    or not additional_unobstructed(current)):
+                continue
+            reviews = api("GET", f"/pulls/{pr['number']}/reviews?per_page=100", cache=False)
+            if reviews != []:
+                continue
+            failures = []
+            if ci_state(current, failures) != "failed" or not failures:
+                continue
+            _, logs = repair_annotations(failures)
+            diagnosis = backlog_failure_category(logs)
+            target = {"pr": current["number"], "head": head, "base": base,
+                      "gap": row["task"], "branch": branch, "diagnosis": diagnosis}
+            if parse_backlog_investigation(json.dumps(target), base):
+                report(status="backlog_investigation_routed", **target)
+                return target
+        except (RuntimeError, ValueError, OSError, KeyError, TypeError):
+            report(status="backlog_investigation_unavailable", pr=pr["number"], head=pr["head"]["sha"])
+    return None
+
+
 def generation_matrix():
     """Plan after integration, using the exact current dev tree and no write credentials."""
     base = current_base()
@@ -1688,8 +1752,14 @@ def generation_matrix():
                    cache=False)
         return any(row["ref"].endswith("-" + base) for row in refs)
 
-    lanes = select_generation_lanes(gaps, published=published,
-                                    run_number=os.getenv("GITHUB_RUN_NUMBER", "0"))
+    if os.getenv("GASLUX_BACKLOG_OPEN") == "true":
+        target = parse_backlog_investigation(os.getenv("GASLUX_BACKLOG_INVESTIGATION", ""), base)
+        lanes = ([{"gap": target["gap"], "lane": 0, "cloud": False,
+                   "investigation": json.dumps(target, separators=(",", ":"))}]
+                 if target and any(gap["id"] == target["gap"] for gap in gaps) else [])
+    else:
+        lanes = select_generation_lanes(gaps, published=published,
+                                        run_number=os.getenv("GITHUB_RUN_NUMBER", "0"))
     matrix = {"include": lanes or [{"gap": "", "lane": 0, "cloud": False}]}
     report(status="generation_matrix", base=base, lanes=lanes)
     with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
@@ -1729,6 +1799,23 @@ def generate_candidate_artifact(output_path, *, binary, repo, mode, evidence, ri
     gaps = discover_functional_gaps(live, fetch_live_bytes=fetch_live_bytes)
     payload = {"schema": "gaslux-gen-candidate-v1", "base": base, "status": "idle"}
     receipt = {"base": base, "mode": mode, "tasks": [], "status": "idle"}
+    investigation = None
+    original = None
+    requested = os.getenv("GASLUX_BACKLOG_INVESTIGATION", "")
+    if requested:
+        target = parse_backlog_investigation(requested, base)
+        if (target is None or probe or mode != "local" or target["gap"] != selected_gap
+                or api("GET", "/git/ref/heads/" + target["branch"], cache=False)["object"]["sha"] != target["head"]
+                or not generated_commit_scope(target["branch"], target["head"], base, live)):
+            raise ValueError("Backlog investigation identity or scope rejected")
+        row = functional.SPECS[target["gap"]]
+        original = _fetch_blob_map(delta(live, tree(target["head"])))
+        investigation = {"seeds": {path: original[path].decode("utf-8")
+                                    for path in (row["adapter"], row["consumer"])},
+                         "diagnosis": INVESTIGATION_DIAGNOSES[target["diagnosis"]]}
+        receipt["investigation"] = target
+        payload = {"schema": "gaslux-backlog-investigation-v1", "base": base,
+                   "status": "idle", "target": target}
     if selected_gap:
         gaps = [gap for gap in gaps if gap["id"] == selected_gap]
     if probe:
@@ -1760,14 +1847,14 @@ def generate_candidate_artifact(output_path, *, binary, repo, mode, evidence, ri
             observation = {"id": gap["id"], "attempts": []}
             receipt["tasks"].append(observation)
             try:
-                if not probe:
+                if not probe and investigation is None:
                     refs = api("GET", f"/git/matching-refs/heads/{GEN_PREFIX}{gap['id']}-{generation_format(gap['id'])}-", cache=False)
                     if any(row["ref"].endswith("-" + base) for row in refs):
                         observation["status"] = "already_published_on_base"
                         continue
                 upstream = None
                 notice_get = _upstream_get
-                if gap["kind"] == "missing_distro_capability":
+                if gap["kind"] == "missing_distro_capability" and investigation is None:
                     if gap["id"] == "q4os-calamares-integration":
                         try:
                             upstream, notice_get = upstream_importer.pinned_q4os_evidence(configured_sources())
@@ -1792,6 +1879,7 @@ def generate_candidate_artifact(output_path, *, binary, repo, mode, evidence, ri
                     }
                 accepted, observation["attempts"] = generator.generate(
                     binary, ripgrep, repo, base, gap, upstream, router, mode=mode, start_time=started, compare=probe,
+                    **({"investigation": investigation} if investigation is not None else {}),
                 )
                 try_local |= any(row.get("failure_detail") not in {
                     "BWRAP_NAMESPACE_DENIED", "BWRAP_UNAVAILABLE", "BWRAP_OPTION_UNSUPPORTED",
@@ -1800,6 +1888,20 @@ def generate_candidate_artifact(output_path, *, binary, repo, mode, evidence, ri
                 if accepted is None:
                     continue
                 updates, witness = accepted
+                if investigation is not None:
+                    row = functional.SPECS[gap["id"]]
+                    same_product = all(updates.get(path) == original[path] for path in
+                                       (row["adapter"], row["consumer"]))
+                    changed_test = updates.get(row["test"]) != original[row["test"]]
+                    receipt["investigation_result"] = {
+                        "same_product": same_product, "changed_test": changed_test,
+                        "cases": witness["cases"], "publication_authorized": False,
+                    }
+                    payload["status"] = "proposal" if same_product and changed_test else "no_effect_or_scope_drift"
+                    if payload["status"] == "proposal":
+                        payload["test_path"] = row["test"]
+                        payload["test_b64"] = base64.b64encode(updates[row["test"]]).decode("ascii")
+                    break
                 plan = build_generated_plan(gap, base, upstream, updates, live, fetch_live_bytes=fetch_live_bytes,
                                             get=notice_get, witness=witness)
                 if plan is None:
@@ -1883,6 +1985,12 @@ def validate_published_gen_pr(pr, base, live):
         return False
     branch = (pr.get("head") or {}).get("ref", "")
     head = (pr.get("head") or {}).get("sha", "")
+    if not branch.startswith(GEN_PREFIX) or not SHA.fullmatch(head):
+        return False
+    return generated_commit_scope(branch, head, base, live)
+
+
+def generated_commit_scope(branch, head, base, live):
     if not branch.startswith(GEN_PREFIX) or not SHA.fullmatch(head):
         return False
     parents = api("GET", f"/git/commits/{head}")["parents"]
@@ -2405,6 +2513,13 @@ def exact_historical_source(pr, base, *, inventory=(), live=None, visited=()):
     return "source_verified", (current, reviews, origin, changes)
 
 
+def backlog_failure_category(logs):
+    return ("missing_import" if "ModuleNotFoundError" in logs or "ImportError" in logs
+            else "syntax" if "SyntaxError" in logs
+            else "assertion" if "AssertionError" in logs
+            else "unclassified")
+
+
 def investigate_backlog_failure(pr, base):
     """Read exact-head CI evidence; never forward raw logs or execute their text."""
     failures = []
@@ -2415,10 +2530,7 @@ def investigate_backlog_failure(pr, base):
         return
     jobs, logs = repair_annotations(failures)
     # Fixed categories only. Exact run/attempt is the investigation locator.
-    diagnosis = ("missing_import" if "ModuleNotFoundError" in logs or "ImportError" in logs
-                 else "syntax" if "SyntaxError" in logs
-                 else "assertion" if "AssertionError" in logs
-                 else "unclassified")
+    diagnosis = backlog_failure_category(logs)
     report(status="backlog_failure_investigation", pr=pr["number"], head=pr["head"]["sha"],
            base=base, runs=failures, jobs=sorted(set(jobs) & CHECKS),
            diagnosis=diagnosis, next_action="investigate_existing_candidate",
@@ -2591,7 +2703,14 @@ def tick(role, *, candidate_path=None, candidate_dir=None, generated_only=False,
                     return
     if generated_only:
         if role == "integrator" and pending_dev_backlog(all_prs):
-            recover_backlog("integrator", all_prs, base, live)
+            if recover_backlog("integrator", all_prs, base, live):
+                return
+            gh_out = os.getenv("GITHUB_OUTPUT")
+            if gh_out and os.getenv("GITHUB_EVENT_NAME") in {"schedule", "workflow_dispatch"}:
+                target = select_backlog_investigation(prs, base, live)
+                if target:
+                    with open(gh_out, "a", encoding="utf-8") as out:
+                        out.write("investigation=" + json.dumps(target, separators=(",", ":")) + "\n")
         return
     non_main_prs = [pr for pr in all_prs if (pr.get("base") or {}).get("ref") != "main"]
     tasks = discover(base, live, non_main_prs, api, tree)

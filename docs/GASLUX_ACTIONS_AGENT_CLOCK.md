@@ -440,3 +440,28 @@ reconstruir exclusivamente o ficheiro da etapa dentro dos limites
 existentes. Não se executam os bytes inválidos. Violações de âmbito,
 infraestrutura ou isolamento não são convertidas em sucesso nem
 automaticamente aceites como reparações.
+
+
+### Investigação isolada de falhas de CI em candidatos registados
+
+Em ciclos agendados, quando não integrou ou reconciliou um candidato,
+o Integrator pode encaminhar uma proposta de metadados registada,
+aberta, sem revisão impeditiva e com falha de CI no HEAD exato. O
+planner, mesmo com passivo, admite no máximo uma lane local para
+essa proposta; não cria tarefas de funcionalidades novas. A lane
+recebe somente PR, HEAD, base, task, branch e categoria fixa de erro.
+O generator confirma a referência Git e o âmbito independente,
+revalida os bytes do adapter e consumer existentes e executa apenas
+a etapa de testes em isolamento com diagnóstico de reparação.
+Nenhum segredo de publicação ou log bruto é enviado ao modelo.
+
+O resultado contém uma proposta de teste apenas se os bytes do
+produto ficaram idênticos e os testes e oráculos atuais passaram.
+O esquema gaslux-backlog-investigation-v1 e o caminho de artefacto
+distinto impedem que o resultado entre no Factory de publicação.
+Reparações determinísticas admitidas seguem a via in-place existente;
+propostas novas de correção ficam disponíveis para revisão independente,
+sem autorização implícita de alterar asserções. Falhas de produto,
+candidatos históricos fora dos contratos e erros de infraestrutura
+continuam bloqueados. Nenhuma aprovação ou convergência operacional
+é inferida deste mecanismo.

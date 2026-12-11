@@ -525,6 +525,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       backlog_snapshot: ${{ steps.integrate.outputs.backlog_snapshot }}
+      investigation: ${{ steps.integrate.outputs.investigation }}
     permissions:
       actions: read
       checks: read
@@ -558,7 +559,8 @@ jobs:
       always() && !cancelled() && github.repository == 'LMhdez/gaslux' &&
       ((github.ref == 'refs/heads/main' && needs.dev_integrator.result == 'success' &&
         needs.dev_lifecycle.outputs.general_gap == 'true' &&
-        needs.dev_lifecycle.outputs.backlog_open == 'false' &&
+        (needs.dev_lifecycle.outputs.backlog_open == 'false' ||
+         (needs.dev_lifecycle.outputs.backlog_open == 'true' && needs.dev_integrator.outputs.investigation != '')) &&
         (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')) ||
        (github.event_name == 'workflow_dispatch' && inputs.role == 'opencode-probe') ||
        (github.event_name == 'pull_request' && needs.publisher_contracts.result == 'success' &&
@@ -583,6 +585,8 @@ jobs:
           GASLUX_DEV_AUTONOMY_ENABLED: ${{ vars.GASLUX_DEV_AUTONOMY_ENABLED }}
           GASLUX_PRODUCTION_MERGE_ENABLED: ${{ vars.GASLUX_PRODUCTION_MERGE_ENABLED }}
           PROBE: ${{ inputs.role == 'opencode-probe' || github.event_name == 'pull_request' }}
+          GASLUX_BACKLOG_OPEN: ${{ needs.dev_lifecycle.outputs.backlog_open }}
+          GASLUX_BACKLOG_INVESTIGATION: ${{ needs.dev_integrator.outputs.investigation }}
         run: |
           set -euo pipefail
           if [[ "$PROBE" == true ]]; then
@@ -822,6 +826,7 @@ jobs:
           PROBE: ${{ inputs.role == 'opencode-probe' || github.event_name == 'pull_request' }}
           PROBE_GAP: ${{ matrix.gap || inputs.probe_gap || (github.event_name == 'pull_request' && 'q4os-calamares-integration') || '' }}
           EXPECTED_BASE: ${{ needs.dev_plan.outputs.base }}
+          GASLUX_BACKLOG_INVESTIGATION: ${{ matrix.investigation || '' }}
         shell: bash
         run: |
           set -euo pipefail
@@ -830,13 +835,15 @@ jobs:
           if [[ "$PROBE" == true ]]; then
             command=probe
             output=evidence/probe-local-candidate.json
+          elif [[ -n "$GASLUX_BACKLOG_INVESTIGATION" ]]; then
+            output=evidence/backlog-investigation-candidate.json
           fi
           python3 -I auto_tests/tools/gaslux_dev_autonomy.py "$command" \
             --opencode "$RUNNER_TEMP/gaslux-dev-opencode/opencode" --dev-checkout generator-source \
             --providers local --gap "$PROBE_GAP" --expected-base "$EXPECTED_BASE" --output "$output" --evidence evidence/gen-local.json
       - name: Identify accepted registered checkpoint files
         id: registered_cache_files
-        if: always() && !cancelled() && steps.ollama.outcome == 'success'
+        if: always() && !cancelled() && !matrix.investigation && steps.ollama.outcome == 'success'
         env:
           GAP: ${{ matrix.gap }}
         shell: bash
@@ -947,9 +954,10 @@ jobs:
             evidence/gen-local.json
             evidence/probe-cloud-candidate.json
             evidence/probe-local-candidate.json
+            evidence/backlog-investigation-candidate.json
           retention-days: 14
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        if: hashFiles('evidence/gen-candidate.json') != ''
+        if: "!matrix.investigation && hashFiles('evidence/gen-candidate.json') != ''"
         with:
           name: gaslux-dev-general-candidate-${{ matrix.lane }}
           path: evidence/gen-candidate.json

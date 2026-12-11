@@ -922,6 +922,47 @@ class NativeWorkspace(unittest.TestCase):
             self.assertEqual(green["status"], "PASS")
             self.assertEqual(green["cases"], 5)
 
+    def test_backlog_investigation_revalidates_product_and_only_regenerates_test(self):
+        import gaslux_functional_contracts as functional
+
+        row = functional.SPECS["cachyos-archiso-integration"]
+        task = dict(self.task(), id=row["task"], base="a" * 40,
+                    target=row["consumer"], test=row["test"],
+                    editable=sorted(functional.paths(row)))
+        seeds = {row["adapter"]: "x = 1\n", row["consumer"]: "x = 2\n"}
+        bundle = {"task": task, "references": {},
+                  "investigation": {"seeds": seeds, "diagnosis": "TEST_UNCLASSIFIED"}}
+        tests = {row["test"]: "x = 3\n"}
+        route = providers.routes("local")[0]
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            source = root / "source"
+            source.mkdir()
+            for approved in (True, False):
+                session = root / ("green" if approved else "red")
+                session.mkdir()
+                result = {}
+                with (
+                    patch.object(native, "run_native", return_value=tests) as run,
+                    patch.object(generator, "registered_checkpoint",
+                                 return_value="PASS" if approved else "AST_NODE_SCOPE") as check,
+                    patch.object(generator, "candidate_tests", return_value={
+                        "status": "PASS", "diagnosis": "BEHAVIORAL_TESTS_PASSED", "cases": 5}),
+                    patch.object(generator, "checkpoint_file") as cache,
+                ):
+                    if approved:
+                        actual = generator.staged_native(None, None, route, bundle, source, session, 120, result)
+                        self.assertEqual(actual, {**seeds, **tests})
+                        self.assertEqual(check.call_count, 2)
+                        run.assert_called_once()
+                        self.assertEqual(run.call_args.args[3]["task"]["correction"], "TEST_UNCLASSIFIED")
+                        self.assertEqual(run.call_args.args[3]["task"]["editable"], [row["test"]])
+                    else:
+                        with self.assertRaisesRegex(ValueError, "NATIVE_STAGE_CONTRACT"):
+                            generator.staged_native(None, None, route, bundle, source, session, 120, result)
+                        run.assert_not_called()
+                    cache.assert_not_called()
+
     def test_compatible_checkpoint_proposal_requires_current_source_context(self):
         import gaslux_functional_contracts as functional
 
