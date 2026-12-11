@@ -323,3 +323,11 @@ modo e identidade do blob. Uma referência de branch ou ausência de conflitos
 não é prova. Ciclos, deriva, ambiguidade e profundidade superior ao limite
 de oito recusam recuperação. Uma tentativa de escrita com resposta
 indeterminada interrompe o ciclo, sem abrir outra proposta.
+
+
+Os jobs existentes publicam os artefactos JSONL gaslux-backlog-integrator
+e gaslux-backlog-factory (retenção de 14 dias). Estes contêm eventos do
+controlador sobre publicação, integração, fecho, bloqueios, investigação
+de CI e redução líquida. Não contêm logs brutos nem código de candidatos.
+O resumo diferencia saída observada da fila e ação atribuída ao agente;
+uma falha de medição fica explícita, não é contabilizada como progresso.

@@ -534,11 +534,20 @@ jobs:
           persist-credentials: false
       - name: Integrate only the exact candidate with passing CI and Safety approval
         env:
+          GASLUX_BACKLOG_REPORT: evidence/backlog-integrator.jsonl
           GH_TOKEN: ${{ github.token }}
           GASLUX_SAFETY_REVIEWER_ID: ${{ vars.GASLUX_SAFETY_REVIEWER_ID }}
           GASLUX_DEV_AUTONOMY_ENABLED: ${{ vars.GASLUX_DEV_AUTONOMY_ENABLED }}
           GASLUX_PRODUCTION_MERGE_ENABLED: ${{ vars.GASLUX_PRODUCTION_MERGE_ENABLED }}
         run: python3 -I auto_tests/tools/gaslux_dev_autonomy.py integrator --generated-only
+      - name: Retain structured reconciliation events
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: gaslux-backlog-integrator
+          path: evidence/backlog-integrator.jsonl
+          if-no-files-found: ignore
+          retention-days: 14
 
   dev_plan:
     needs: [publisher_contracts, dev_lifecycle, dev_integrator]
@@ -970,8 +979,17 @@ jobs:
       - name: Recover backlog first or publish an eligible new candidate
         env:
           GASLUX_BACKLOG_START: ${{ needs.dev_lifecycle.outputs.backlog_snapshot }}
+          GASLUX_BACKLOG_REPORT: evidence/backlog-factory.jsonl
           GH_TOKEN: ${{ steps.publisher.outputs.token }}
           GASLUX_DEV_READ_TOKEN: ${{ github.token }}
           GASLUX_DEV_AUTONOMY_ENABLED: ${{ vars.GASLUX_DEV_AUTONOMY_ENABLED }}
           GASLUX_PRODUCTION_MERGE_ENABLED: ${{ vars.GASLUX_PRODUCTION_MERGE_ENABLED }}
         run: python3 -I auto_tests/tools/gaslux_dev_autonomy.py factory --generated-only --candidate-dir evidence/candidates
+      - name: Retain structured recovery and cycle metrics
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: gaslux-backlog-factory
+          path: evidence/backlog-factory.jsonl
+          if-no-files-found: ignore
+          retention-days: 14

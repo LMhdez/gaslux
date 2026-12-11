@@ -249,8 +249,27 @@ def current_base():
     return api("GET", "/git/ref/heads/dev", cache=False)["object"]["sha"]
 
 
+BACKLOG_REPORT_STATUSES = frozenset({
+    "backlog_first", "backlog_inventory", "backlog_blocked",
+    "backlog_existing_candidate", "backlog_candidate_state",
+    "backlog_failure_investigation", "backlog_investigation_unavailable",
+    "backlog_cycle_delta", "backlog_metrics_unavailable",
+    "historical_source_reconciled", "redundant_replay_closed",
+    "redundant_generated_closed", "rejected_source_closed", "published", "merged",
+})
+
+
 def report(**info):
-    print(json.dumps(info, sort_keys=True))
+    line = json.dumps(info, sort_keys=True)
+    print(line)
+    destination = os.getenv("GASLUX_BACKLOG_REPORT")
+    if destination and info.get("status") in BACKLOG_REPORT_STATUSES:
+        # Only controller-created structured events; no raw CI output,
+        # candidate code, or model-supplied diagnostic text.
+        target = Path(destination)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        with target.open("a", encoding="utf-8") as out:
+            out.write(line + "\n")
 
 
 def publish(task, base, changes):
@@ -2287,7 +2306,10 @@ def main():
                  generated_only=args.generated_only)
         finally:
             if args.role == "factory" and args.generated_only:
-                record_backlog_delta()
+                try:
+                    record_backlog_delta()
+                except (RuntimeError, ValueError, OSError, KeyError, TypeError):
+                    report(status="backlog_metrics_unavailable", reason="end_snapshot_failed")
 
 
 if __name__ == "__main__":

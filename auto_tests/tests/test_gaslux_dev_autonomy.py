@@ -153,6 +153,17 @@ class DevAutonomyTests(unittest.TestCase):
         self.assertEqual([pr["number"] for pr in autonomy.pending_dev_backlog(rows)], [10, 20])
         self.assertEqual(autonomy.pending_dev_backlog(rows[1:2]), [])
 
+    def test_backlog_report_retains_only_structured_recovery_events(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "evidence" / "backlog.jsonl"
+            with patch.dict(autonomy.os.environ, {"GASLUX_BACKLOG_REPORT": str(path)}):
+                autonomy.report(status="irrelevant", text="untrusted log data")
+                autonomy.report(status="backlog_failure_investigation", pr=456,
+                                head=self.head, diagnosis="unclassified")
+            self.assertEqual(autonomy.json.loads(path.read_text()), {
+                "status": "backlog_failure_investigation", "pr": 456,
+                "head": self.head, "diagnosis": "unclassified"})
+
     def test_backlog_delta_distinguishes_new_from_removed(self):
         before = {"all": [1, 2, 3], "product": [1, 2]}
         after = {"all": [2, 3, 4], "product": [2, 4]}
