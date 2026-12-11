@@ -156,7 +156,7 @@ def test_repair_diagnosis(code, stderr):
     for diagnosis, pattern in patterns:
         if re.search(pattern, stderr, re.M):
             return diagnosis
-    return None
+    return "TEST_UNCLASSIFIED" if code > 0 else None
 
 
 def rejected_test_observation(code, stderr):
@@ -166,7 +166,7 @@ def rejected_test_observation(code, stderr):
         outcome = "PROCESS_INTERRUPTED"
     elif code == 0:
         outcome = "REPORT_NOT_ACCEPTED"
-    elif test_repair_diagnosis(code, stderr):
+    elif test_repair_diagnosis(code, stderr) not in (None, "TEST_UNCLASSIFIED"):
         outcome = "CLASSIFIED_FAILURE"
     else:
         outcome = "UNCLASSIFIED_FAILURE"
@@ -478,6 +478,39 @@ def load_reviewed_checkpoint(file, binding):
     return load_checkpoint(file, dict(binding, controller=previous))
 
 
+# Proposed exact predecessor transition. This is a fixed controller digest,
+# not a wildcard or a model-controlled compatibility decision. All other
+# binding fields must remain identical and the current oracle must run.
+PREVIOUS_METADATA_CONTROLLER = "3f2623992b06bea1da555f1268bdff73b4a3e2bee243352cae1258d293749d6a"
+
+
+def reviewed_metadata_transition(binding):
+    import gaslux_functional_contracts as functional
+    import gaslux_opencode_native_dev as native
+
+    if (type(binding) is not dict or binding.get("schema") != CHECKPOINT_SCHEMA
+            or type(binding.get("stage")) is not int or binding["stage"] not in (1, 2)
+            or type(binding.get("task")) is not str
+            or not native.controlled_stages({"id": binding["task"]})
+            or type(binding.get("base")) is not str
+            or not re.fullmatch(r"[0-9a-f]{40}", binding["base"])
+            or type(binding.get("controller")) is not str
+            or not re.fullmatch(r"[0-9a-f]{64}", binding["controller"])
+            or binding["controller"] == PREVIOUS_METADATA_CONTROLLER):
+        return None
+    # Keep the transition limited to existing registered metadata contracts.
+    if binding["task"] != native.Q4OS_TASK and binding["task"] not in functional.SPECS:
+        return None
+    return PREVIOUS_METADATA_CONTROLLER
+
+
+def load_metadata_transition(file, binding):
+    previous = reviewed_metadata_transition(binding)
+    if file is None or previous is None:
+        return None
+    return load_checkpoint(file, dict(binding, controller=previous))
+
+
 def save_cache_row(file, row):
     with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=file.parent,
                                      prefix=".checkpoint-", delete=False) as handle:
@@ -629,10 +662,16 @@ def staged_native(binary, ripgrep, route, bundle, source, root, timeout, result)
         allowed_feedback = (feedback_codes(bundle["task"], stage)
                             if native.controlled_stages(bundle["task"]) else frozenset())
         cached = load_checkpoint(file, binding)
-        migrated = False
+        previous_controller = None
         if cached is None:
             cached = load_reviewed_checkpoint(file, binding)
-            migrated = cached is not None
+            if cached is not None:
+                previous_controller = reviewed_checkpoint_controller(binding)
+        if cached is None:
+            cached = load_metadata_transition(file, binding)
+            if cached is not None:
+                previous_controller = reviewed_metadata_transition(binding)
+        migrated = previous_controller is not None
         if file and (file.exists() or file.is_symlink()) and cached is None:
             file.unlink()
         history = load_feedback_history(diagnostic, binding, allowed_feedback)
@@ -659,7 +698,7 @@ def staged_native(binary, ripgrep, route, bundle, source, root, timeout, result)
                 edits = cached
                 cached = None
                 if migrated_attempt:
-                    attempt_report["previous_controller"] = reviewed_checkpoint_controller(binding)
+                    attempt_report["previous_controller"] = previous_controller
             else:
                 native_attempts += 1
                 repair_task = dict(stage, correction=correction, correction_history=history)

@@ -340,3 +340,22 @@ recusados. O Safety reconstitui a origem do replay no dev atual em vez
 de confiar no resultado do Factory. O contrato de código offline, a
 identidade do Publisher, os testes executados no HEAD e a revisão
 independente continuam obrigatórios.
+
+
+### Compatibilidade de transporte e diagnóstico de falhas inéditas — proposta
+
+A cache pode recuperar o último artefacto do mesmo task/stage/base quando
+o hash de transporte muda. O controller continua a exigir binding integral,
+incluindo prefixo, modelo, upstream e contrato. A transição de controller
+proposta admite exclusivamente o digest anterior 3f2623992b06bea1da555f1268bdff73b4a3e2bee243352cae1258d293749d6a,
+para tarefas de metadados já registadas e etapas intermédias, com todos os
+outros campos idênticos. Os oráculos atuais são executados novamente antes
+de regravar o binding; testes finais nunca são reutilizados. Não existe
+aceitação por wildcard ou migração de bases arbitrárias.
+
+Um processo unittest terminado com erro positivo e sem categoria reconhecida
+gera TEST_UNCLASSIFIED, não PASS. A orientação fixa reconstrói o ficheiro
+de testes a partir do contrato, sem aceitar conteúdo do log como instrução
+nem reduzir as asserções. Os limites de tentativas, isolamento e os
+oráculos continuam inalterados. A prova real de convergência continua
+necessária.

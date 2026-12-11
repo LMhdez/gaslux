@@ -627,6 +627,8 @@ jobs:
         with:
           path: ${{ runner.temp }}/gaslux-q4os-checkpoints/stage-1.json
           key: q4os-v1-adapter-${{ steps.checkpoint_base.outputs.sha }}-${{ hashFiles('auto_tests/tools/gaslux_opencode_native_dev.py', 'auto_tests/tools/gaslux_opencode_dev_generator.py', 'auto_tests/tools/gaslux_opencode_model_proxy.py', 'auto_tests/tools/gaslux_opencode_isolated_runtime.py', 'docs/GASLUX_BACKEND_REUSE_INVENTORY.json') }}
+          restore-keys: |
+            q4os-v1-adapter-${{ steps.checkpoint_base.outputs.sha }}-
       - name: Restore accepted Q4OS consumer checkpoint
         id: checkpoint_consumer
         if: matrix.gap == '' || matrix.gap == 'q4os-calamares-integration'
@@ -634,6 +636,8 @@ jobs:
         with:
           path: ${{ runner.temp }}/gaslux-q4os-checkpoints/stage-2.json
           key: q4os-v1-consumer-${{ steps.checkpoint_base.outputs.sha }}-${{ hashFiles('auto_tests/tools/gaslux_opencode_native_dev.py', 'auto_tests/tools/gaslux_opencode_dev_generator.py', 'auto_tests/tools/gaslux_opencode_model_proxy.py', 'auto_tests/tools/gaslux_opencode_isolated_runtime.py', 'docs/GASLUX_BACKEND_REUSE_INVENTORY.json') }}
+          restore-keys: |
+            q4os-v1-consumer-${{ steps.checkpoint_base.outputs.sha }}-
       - name: Restore accepted hop-shrink-integration stage 1
         id: registered_0_1
         if: matrix.gap == '' || matrix.gap == 'hop-shrink-integration'
@@ -643,6 +647,7 @@ jobs:
           key: registered-v2-hop-shrink-integration-1-${{ steps.checkpoint_base.outputs.sha }}-${{ hashFiles('auto_tests/tools/gaslux_opencode_*.py', 'auto_tests/tools/gaslux_functional_contracts.py', 'auto_tests/tools/gaslux_upstream_importer.py', 'auto_tests/tools/gaslux_dev_autonomy.py', 'docs/GASLUX_BACKEND_REUSE_INVENTORY.json', 'docs/upstream-evidence/**') }}
           # One exact prior release; the controller revalidates before rebinding.
           restore-keys: |
+            registered-v2-hop-shrink-integration-1-${{ steps.checkpoint_base.outputs.sha }}-
             registered-v2-hop-shrink-integration-1-121f30d11185115c869d9adf318c3738960c7f45-d5a15ee6172652b80ed4d7a44cf0b85a8cf4f2ebb92bda55dcac3641e5abfb78
       - name: Restore accepted hop-shrink-integration stage 2
         id: registered_0_2
@@ -653,6 +658,7 @@ jobs:
           key: registered-v2-hop-shrink-integration-2-${{ steps.checkpoint_base.outputs.sha }}-${{ hashFiles('auto_tests/tools/gaslux_opencode_*.py', 'auto_tests/tools/gaslux_functional_contracts.py', 'auto_tests/tools/gaslux_upstream_importer.py', 'auto_tests/tools/gaslux_dev_autonomy.py', 'docs/GASLUX_BACKEND_REUSE_INVENTORY.json', 'docs/upstream-evidence/**') }}
           # One exact prior release; the controller revalidates before rebinding.
           restore-keys: |
+            registered-v2-hop-shrink-integration-2-${{ steps.checkpoint_base.outputs.sha }}-
             registered-v2-hop-shrink-integration-2-121f30d11185115c869d9adf318c3738960c7f45-d5a15ee6172652b80ed4d7a44cf0b85a8cf4f2ebb92bda55dcac3641e5abfb78
       - name: Restore accepted cachyos-archiso-integration stage 1
         id: registered_1_1
@@ -661,6 +667,8 @@ jobs:
         with:
           path: ${{ runner.temp }}/gaslux-q4os-checkpoints/cachyos-archiso-integration-stage-1.json
           key: registered-v2-cachyos-archiso-integration-1-${{ steps.checkpoint_base.outputs.sha }}-${{ hashFiles('auto_tests/tools/gaslux_opencode_*.py', 'auto_tests/tools/gaslux_functional_contracts.py', 'auto_tests/tools/gaslux_upstream_importer.py', 'auto_tests/tools/gaslux_dev_autonomy.py', 'docs/GASLUX_BACKEND_REUSE_INVENTORY.json', 'docs/upstream-evidence/**') }}
+          restore-keys: |
+            registered-v2-cachyos-archiso-integration-1-${{ steps.checkpoint_base.outputs.sha }}-
       - name: Restore accepted cachyos-archiso-integration stage 2
         id: registered_1_2
         if: matrix.gap == '' || matrix.gap == 'cachyos-archiso-integration'
@@ -668,6 +676,8 @@ jobs:
         with:
           path: ${{ runner.temp }}/gaslux-q4os-checkpoints/cachyos-archiso-integration-stage-2.json
           key: registered-v2-cachyos-archiso-integration-2-${{ steps.checkpoint_base.outputs.sha }}-${{ hashFiles('auto_tests/tools/gaslux_opencode_*.py', 'auto_tests/tools/gaslux_functional_contracts.py', 'auto_tests/tools/gaslux_upstream_importer.py', 'auto_tests/tools/gaslux_dev_autonomy.py', 'docs/GASLUX_BACKEND_REUSE_INVENTORY.json', 'docs/upstream-evidence/**') }}
+          restore-keys: |
+            registered-v2-cachyos-archiso-integration-2-${{ steps.checkpoint_base.outputs.sha }}-
       - name: Restore accepted mint-live-installer-integration stage 1
         id: registered_2_1
         if: matrix.gap == '' || matrix.gap == 'mint-live-installer-integration'
@@ -675,6 +685,8 @@ jobs:
         with:
           path: ${{ runner.temp }}/gaslux-q4os-checkpoints/mint-live-installer-integration-stage-1.json
           key: registered-v2-mint-live-installer-integration-1-${{ steps.checkpoint_base.outputs.sha }}-${{ hashFiles('auto_tests/tools/gaslux_opencode_*.py', 'auto_tests/tools/gaslux_functional_contracts.py', 'auto_tests/tools/gaslux_upstream_importer.py', 'auto_tests/tools/gaslux_dev_autonomy.py', 'docs/GASLUX_BACKEND_REUSE_INVENTORY.json', 'docs/upstream-evidence/**') }}
+          restore-keys: |
+            registered-v2-mint-live-installer-integration-1-${{ steps.checkpoint_base.outputs.sha }}-
       - name: Restore accepted mint-live-installer-integration stage 2
         id: registered_2_2
         if: matrix.gap == '' || matrix.gap == 'mint-live-installer-integration'
@@ -682,6 +694,8 @@ jobs:
         with:
           path: ${{ runner.temp }}/gaslux-q4os-checkpoints/mint-live-installer-integration-stage-2.json
           key: registered-v2-mint-live-installer-integration-2-${{ steps.checkpoint_base.outputs.sha }}-${{ hashFiles('auto_tests/tools/gaslux_opencode_*.py', 'auto_tests/tools/gaslux_functional_contracts.py', 'auto_tests/tools/gaslux_upstream_importer.py', 'auto_tests/tools/gaslux_dev_autonomy.py', 'docs/GASLUX_BACKEND_REUSE_INVENTORY.json', 'docs/upstream-evidence/**') }}
+          restore-keys: |
+            registered-v2-mint-live-installer-integration-2-${{ steps.checkpoint_base.outputs.sha }}-
       - name: Restore bounded registered-stage feedback
         id: stage_feedback
         if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && matrix.gap != ''
