@@ -1903,13 +1903,15 @@ def backlog_ancestor(parent, base):
             and type(relation.get("behind_by")) is int and relation["behind_by"] == 0)
 
 
-def exact_historical_source(pr, base):
+def exact_historical_source(pr, base, *, inventory=(), live=None, visited=()):
     """Return full source delta only for a verified one-commit historical PR.
 
     This is recovery selection, not an alternative to additional_candidate,
     CI, or independent Safety. No workflow paths are stripped.
     """
     number = pr["number"]
+    if number in visited or len(visited) >= 8:
+        return "dependency_cycle_or_limit", None
     current = api("GET", f"/pulls/{number}", cache=False)
     head, target = current.get("head") or {}, current.get("base") or {}
     if (current.get("state") != "open" or not same_repo(current)
@@ -1942,12 +1944,29 @@ def exact_historical_source(pr, base):
         # exact replay selection and the existing independent admission.
         if target["ref"] == "dev":
             return "parent_not_integrated", None
-        from gaslux_agent_reconcile import historical_merged_parent
+        candidates = [row for row in inventory
+                      if row["head"]["ref"] == target["ref"]]
+        if len(candidates) > 1:
+            return "ambiguous_parent", None
+        if candidates:
+            predecessor = candidates[0]
+            if predecessor["head"]["sha"] != parent:
+                return "parent_head_drift", None
+            if live is None:
+                return "parent_not_integrated", None
+            parent_status, checked = exact_historical_source(
+                predecessor, base, inventory=inventory, live=live, visited=(*visited, number))
+            if (parent_status != "source_verified" or checked is None
+                    or checked[2]["LICENSE"] != live.get("LICENSE")
+                    or not all(live.get(path) == blob for path, blob in checked[3].items())):
+                return "parent_requires_recovery", None
+        else:
+            from gaslux_agent_reconcile import historical_merged_parent
 
-        proof = historical_merged_parent(target["ref"], parent, {"dev": base})
-        if (proof.get("dependency_state") != "MERGED_PARENT_REPLAY_REQUIRED"
-                or proof.get("root_sha") != base):
-            return proof.get("dependency_state", "parent_not_integrated"), None
+            proof = historical_merged_parent(target["ref"], parent, {"dev": base})
+            if (proof.get("dependency_state") != "MERGED_PARENT_REPLAY_REQUIRED"
+                    or proof.get("root_sha") != base):
+                return proof.get("dependency_state", "parent_not_integrated"), None
     origin, source = tree(parent), tree(head["sha"])
     changes = delta(origin, source)
     if (not changes or origin.get("LICENSE") != source.get("LICENSE")
@@ -1989,8 +2008,9 @@ def recover_backlog(role, prs, base, live):
             continue
         if (pr.get("user") or {}).get("id") != OWNER_ID:
             continue
+        mutation_started = False
         try:
-            status, source = exact_historical_source(pr, base)
+            status, source = exact_historical_source(pr, base, inventory=prs, live=live)
             if source is None:
                 report(status="backlog_blocked", pr=number, head=head, reason=status)
                 continue
@@ -2013,13 +2033,14 @@ def recover_backlog(role, prs, base, live):
                 if any(row["base"]["ref"] == current["head"]["ref"] for row in fresh):
                     report(status="backlog_blocked", pr=number, head=head, reason="open_dependents")
                     continue
-                fresh_status, checked = exact_historical_source(pr, base)
+                fresh_status, checked = exact_historical_source(pr, base, inventory=fresh, live=live)
                 if (fresh_status != "source_verified" or checked is None
                         or checked[1] or checked[0].get("comments") != 0
                         or checked[0].get("review_comments") != 0
                         or checked[0].get("requested_reviewers") or checked[0].get("requested_teams")
                         or checked[3] != changes or current_base() != base):
                     continue
+                mutation_started = True
                 result = api("PATCH", f"/pulls/{number}", {"state": "closed"})
                 if (result.get("state") != "closed" or result.get("merged") is not False
                         or (result.get("head") or {}).get("sha") != head or current_base() != base):
@@ -2050,12 +2071,21 @@ def recover_backlog(role, prs, base, live):
                 continue
             if required_ci_bytes(live) is None or current_base() != base:
                 continue
-            status, checked = exact_historical_source(pr, base)
+            fresh = [row for row in pull_requests() if same_repo(row)]
+            if any(row["head"]["ref"] == candidate for row in fresh):
+                continue
+            status, checked = exact_historical_source(pr, base, inventory=fresh, live=live)
             if status != "source_verified" or checked is None or checked[3] != changes:
                 continue
-            if publish(task, base, changes):
-                return True
+            if current_base() != base:
+                return False
+            mutation_started = True
+            return publish(task, base, changes)
         except (RuntimeError, ValueError, OSError, KeyError, TypeError, SyntaxError, RecursionError):
+            if mutation_started:
+                # A failed response may follow a successful server write.
+                # Stop the cycle and let the next live inventory reconcile it.
+                raise
             report(status="backlog_investigation_unavailable", pr=number, head=head)
     return False
 

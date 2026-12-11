@@ -315,3 +315,11 @@ genérica verificada nem migração automática de checkpoints arbitrários.
 A métrica por ciclo compara a lista de PRs abertas antes do Integrator e
 depois do Factory, distingue entradas novas e saídas e reporta redução
 líquida; não atribui automaticamente as saídas à automação.
+
+
+Para predecessores ainda abertos, a equivalência exige a cadeia de origem
+verificada e a presença de cada ficheiro do delta completo no dev, incluindo
+modo e identidade do blob. Uma referência de branch ou ausência de conflitos
+não é prova. Ciclos, deriva, ambiguidade e profundidade superior ao limite
+de oito recusam recuperação. Uma tentativa de escrita com resposta
+indeterminada interrompe o ciclo, sem abrir outra proposta.

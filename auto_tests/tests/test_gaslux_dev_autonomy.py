@@ -185,6 +185,7 @@ class DevAutonomyTests(unittest.TestCase):
                          return_value={tool: b"def check():\n    return True\n", fixture: b"import unittest\n"}),
             patch.object(autonomy, "required_ci_bytes", return_value=(b"trusted", [])),
             patch.object(autonomy, "current_base", return_value=self.base),
+            patch.object(autonomy, "pull_requests", return_value=[source]),
             patch.object(autonomy, "publish", return_value=True) as publish,
         ):
             self.assertTrue(autonomy.recover_backlog("factory", [source], self.base, origin))
@@ -204,6 +205,54 @@ class DevAutonomyTests(unittest.TestCase):
             ):
                 self.assertFalse(autonomy.recover_backlog("factory", [source], self.base, origin))
                 publish.assert_not_called()
+
+    def test_historical_parent_requires_complete_delta_not_just_branch_name(self):
+        repo = {"full_name": autonomy.REPO}
+        parent_head, root = "c" * 40, "d" * 40
+        owner = {"id": autonomy.OWNER_ID}
+        predecessor = {**self.pr, "number": 123, "user": owner,
+                       "head": {"ref": "feature/parent", "sha": parent_head, "repo": repo},
+                       "base": {"ref": "dev", "sha": self.base, "repo": repo}}
+        child = {**self.pr, "user": owner,
+                 "head": {"ref": "feature/child", "sha": self.head, "repo": repo},
+                 "base": {"ref": "feature/parent", "sha": parent_head, "repo": repo}}
+        origin = {"LICENSE": ("100644", "blob", "e" * 40)}
+        parent_tree = {**origin, "docs/parent.md": ("100644", "blob", "f" * 40)}
+        child_tree = {**parent_tree, "docs/child.md": ("100644", "blob", "9" * 40)}
+
+        def get(method, route, **kwargs):
+            self.assertEqual(method, "GET")
+            if route == "/pulls/123":
+                return predecessor
+            if route == "/pulls/456":
+                return child
+            if route.endswith("/reviews?per_page=100"):
+                return []
+            if route == f"/git/commits/{self.head}":
+                return {"parents": [{"sha": parent_head}]}
+            if route == f"/git/commits/{parent_head}":
+                return {"parents": [{"sha": root}]}
+            self.fail(route)
+
+        for live, expected in ((parent_tree, "source_verified"),
+                               (origin, "parent_requires_recovery")):
+            with (
+                self.subTest(expected=expected),
+                patch.object(autonomy, "api", side_effect=get),
+                patch.object(autonomy, "additional_unobstructed", return_value=True),
+                patch.object(autonomy, "backlog_ancestor",
+                             side_effect=lambda sha, base: sha == root),
+                patch.object(autonomy, "tree",
+                             side_effect={root: origin, parent_head: parent_tree,
+                                          self.head: child_tree}.__getitem__),
+            ):
+                status, checked = autonomy.exact_historical_source(
+                    child, self.base, inventory=[predecessor, child], live=live)
+                self.assertEqual(status, expected)
+                if expected == "source_verified":
+                    self.assertEqual(checked[3], {"docs/child.md": child_tree["docs/child.md"]})
+                else:
+                    self.assertIsNone(checked)
 
     def test_backlog_investigation_retains_unknown_failure_without_raw_log(self):
         def fail(pr, failures):
