@@ -359,3 +359,17 @@ de testes a partir do contrato, sem aceitar conteúdo do log como instrução
 nem reduzir as asserções. Os limites de tentativas, isolamento e os
 oráculos continuam inalterados. A prova real de convergência continua
 necessária.
+
+
+### Reconciliação exata e prioridade das dependências — proposta
+
+O Integrator identifica duplicados do Publisher por SHA da árvore Git
+completa, pai único idêntico e base idêntica. Mantém a proposta canónica
+mais antiga aberta; só fecha uma cópia sem discussão, revisão, hold ou
+dependências abertas, depois de revalidar o inventário e os HEADs. Não
+transfere aprovações, não altera nem elimina branches e não declara o
+trabalho integrado. O registo inclui os dois HEADs e a árvore exata.
+A seleção de recuperação visita primeiro o predecessor raiz verificável
+de cada elemento do lote rotativo, com limite de oito níveis e no máximo
+doze elementos por ciclo, sem conceder autoridade a uma referência de
+branch. Continua a aplicar-se a admissão independente existente.

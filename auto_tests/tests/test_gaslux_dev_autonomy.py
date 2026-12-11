@@ -164,6 +164,46 @@ class DevAutonomyTests(unittest.TestCase):
                 "status": "backlog_failure_investigation", "pr": 456,
                 "head": self.head, "diagnosis": "unclassified"})
 
+    def test_dependency_recovery_prioritizes_exact_root_not_drifted_parent(self):
+        parent = {**self.pr, "number": 123,
+                  "head": {**self.pr["head"], "ref": "feature/parent", "sha": "c" * 40}}
+        child = {**self.pr, "base": {"ref": "feature/parent", "sha": "c" * 40}}
+        with patch.object(autonomy, "backlog_batch", return_value=[child]):
+            self.assertEqual(autonomy.backlog_recovery_order([parent, child]), [parent, child])
+            stale = {**parent, "head": {**parent["head"], "sha": "d" * 40}}
+            self.assertEqual(autonomy.backlog_recovery_order([stale, child]), [child])
+
+    def test_duplicate_identity_requires_full_tree_and_exact_single_parent(self):
+        pr = {**self.pr, "base": {**self.pr["base"], "repo": {"full_name": autonomy.REPO}}}
+        commit = {"parents": [{"sha": self.base}], "tree": {"sha": "c" * 40}}
+        with patch.object(autonomy, "api", return_value=commit):
+            self.assertEqual(autonomy.duplicate_replay_identity(pr), (self.base, self.base, "c" * 40))
+        with patch.object(autonomy, "api", return_value={**commit, "parents": []}):
+            self.assertIsNone(autonomy.duplicate_replay_identity(pr))
+
+    def test_duplicate_closure_preserves_canonical_and_dependents(self):
+        a = {**self.pr, "number": 455, "comments": 0, "review_comments": 0,
+             "head": {**self.pr["head"], "ref": "bot/gaslux-reuse-original"}}
+        b = {**self.pr, "comments": 0, "review_comments": 0,
+             "head": {**self.pr["head"], "ref": "bot/gaslux-repair-copy", "sha": "d" * 40}}
+        child = {**self.pr, "number": 457, "base": {"ref": b["head"]["ref"]}}
+        identity = (self.base, self.base, "c" * 40)
+        for inventory, accepted in (([a, b, child], False), ([a, b], True)):
+            result = {**b, "state": "closed", "merged": False}
+            with (
+                self.subTest(accepted=accepted),
+                patch.object(autonomy, "duplicate_replay_identity", return_value=identity),
+                patch.object(autonomy, "api", side_effect=[a, b, [], [], result]) as api,
+                patch.object(autonomy, "additional_unobstructed", return_value=True),
+                patch.object(autonomy, "pull_requests", return_value=inventory),
+                patch.object(autonomy, "current_base", return_value=self.base),
+            ):
+                self.assertEqual(autonomy.close_exact_backlog_duplicate([a, b], self.base), accepted)
+                writes = [c for c in api.call_args_list if c.args[0] != "GET"]
+                self.assertEqual(len(writes), int(accepted))
+                if accepted:
+                    api.assert_called_with("PATCH", "/pulls/456", {"state": "closed"})
+
     def test_backlog_delta_distinguishes_new_from_removed(self):
         before = {"all": [1, 2, 3], "product": [1, 2]}
         after = {"all": [2, 3, 4], "product": [2, 4]}

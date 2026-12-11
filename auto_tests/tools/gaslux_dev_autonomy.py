@@ -254,7 +254,7 @@ BACKLOG_REPORT_STATUSES = frozenset({
     "backlog_existing_candidate", "backlog_candidate_state",
     "backlog_failure_investigation", "backlog_investigation_unavailable",
     "backlog_cycle_delta", "backlog_metrics_unavailable",
-    "historical_source_reconciled", "redundant_replay_closed",
+    "historical_source_reconciled", "backlog_exact_duplicate_closed", "redundant_replay_closed",
     "redundant_generated_closed", "rejected_source_closed", "published", "merged",
 })
 
@@ -1907,6 +1907,101 @@ def backlog_batch(prs):
     return ordered[slot * BACKLOG_BATCH:(slot + 1) * BACKLOG_BATCH]
 
 
+def backlog_recovery_order(prs):
+    """Prioritize verified dependency roots without losing the rotating batch."""
+    batch = backlog_batch(prs)
+    heads = {}
+    for pr in prs:
+        heads.setdefault(pr["head"]["ref"], []).append(pr)
+    selected, seen = [], set()
+    for pr in batch:
+        root, visited = pr, {pr["number"]}
+        for _ in range(8):
+            target = root.get("base") or {}
+            if target.get("ref") in ("dev", "main"):
+                break
+            matches = heads.get(target.get("ref"), [])
+            if len(matches) != 1:
+                break
+            parent = matches[0]
+            if (parent["number"] in visited or parent["head"]["sha"] != target.get("sha")
+                    or not SHA.fullmatch(parent["head"]["sha"] or "")):
+                root = pr
+                break
+            visited.add(parent["number"])
+            root = parent
+        else:
+            root = pr
+        for candidate in (root, pr):
+            if candidate["number"] not in seen:
+                selected.append(candidate)
+                seen.add(candidate["number"])
+    return selected
+
+
+def duplicate_replay_identity(pr):
+    """Compare entire Git trees and parent identities, never partial patches."""
+    head, target = pr.get("head") or {}, pr.get("base") or {}
+    branch, sha = head.get("ref", ""), head.get("sha", "")
+    if (pr.get("state") != "open" or not publisher_created(pr) or not same_repo(pr)
+            or target.get("ref") != "dev" or (target.get("repo") or {}).get("full_name") != REPO
+            or not branch.startswith((PREFIX, ci_repair.REPAIR_PREFIX, GEN_PREFIX, upstream_importer.IMPORT_PREFIX))
+            or not SHA.fullmatch(sha or "") or not SHA.fullmatch(target.get("sha") or "")
+            or any(_has_blocking_marker(v) for v in (branch, pr.get("title"), pr.get("body")))):
+        return None
+    commit = api("GET", f"/git/commits/{sha}")
+    parent = [p.get("sha") for p in commit.get("parents", [])]
+    tree_sha = (commit.get("tree") or {}).get("sha")
+    if len(parent) != 1 or not SHA.fullmatch(parent[0] or "") or not SHA.fullmatch(tree_sha or ""):
+        return None
+    return (target["sha"], parent[0], tree_sha)
+
+
+def close_exact_backlog_duplicate(prs, base):
+    """Close one undiscussed bot duplicate with an open, exact canonical peer."""
+    groups = {}
+    for pr in sorted(prs, key=lambda row: row["number"]):
+        identity = duplicate_replay_identity(pr)
+        if identity is not None:
+            groups.setdefault(identity, []).append(pr)
+    for identity, rows in groups.items():
+        if len(rows) < 2:
+            continue
+        canonical = rows[0]
+        for duplicate in rows[1:]:
+            a = api("GET", f"/pulls/{canonical['number']}", cache=False)
+            b = api("GET", f"/pulls/{duplicate['number']}", cache=False)
+            if (a["head"]["sha"] != canonical["head"]["sha"]
+                    or b["head"]["sha"] != duplicate["head"]["sha"]
+                    or a["head"]["ref"] == b["head"]["ref"]
+                    or duplicate_replay_identity(a) != identity
+                    or duplicate_replay_identity(b) != identity
+                    or b.get("comments") != 0 or b.get("review_comments") != 0
+                    or b.get("requested_reviewers") or b.get("requested_teams")
+                    or not additional_unobstructed(a) or not additional_unobstructed(b)):
+                continue
+            ra = api("GET", f"/pulls/{a['number']}/reviews?per_page=100", cache=False)
+            rb = api("GET", f"/pulls/{b['number']}/reviews?per_page=100", cache=False)
+            if (not isinstance(ra, list) or len(ra) >= 100
+                    or any(r.get("state") == "CHANGES_REQUESTED" for r in ra) or rb != []):
+                continue
+            fresh = list(pull_requests())
+            if (not any(p["number"] == a["number"] and p["head"]["sha"] == a["head"]["sha"] for p in fresh)
+                    or not any(p["number"] == b["number"] and p["head"]["sha"] == b["head"]["sha"] for p in fresh)
+                    or any((p.get("base") or {}).get("ref") == b["head"]["ref"] for p in fresh)
+                    or current_base() != base):
+                continue
+            result = api("PATCH", f"/pulls/{b['number']}", {"state": "closed"})
+            if (result.get("state") != "closed" or result.get("merged") is not False
+                    or (result.get("head") or {}).get("sha") != b["head"]["sha"]):
+                raise RuntimeError("Duplicate closure response unverified")
+            report(status="backlog_exact_duplicate_closed", pr=b["number"], head=b["head"]["sha"],
+                   canonical_pr=a["number"], canonical_head=a["head"]["sha"], tree=identity[2],
+                   original_parent=identity[1], base=base, refs_deleted=False)
+            return True
+    return False
+
+
 def backlog_ancestor(parent, base):
     if not all(SHA.fullmatch(s or "") for s in (parent, base)):
         return False
@@ -2055,7 +2150,7 @@ def investigate_backlog_failure(pr, base):
 
 def recover_backlog(role, prs, base, live):
     """Recover only work admitted by the unchanged exact historical contract."""
-    for pr in backlog_batch(prs):
+    for pr in backlog_recovery_order(prs):
         number, head = pr["number"], pr["head"]["sha"]
         if publisher_created(pr):
             if role == "factory" and pr["base"]["ref"] == "dev":
@@ -2189,6 +2284,8 @@ def tick(role, *, candidate_path=None, candidate_dir=None, generated_only=False)
                 if branch not in open_branches and publish_updates(base=base, live=live, **plan):
                     return
     if role == "integrator":
+        if generated_only and len(prs) >= 2 and close_exact_backlog_duplicate(prs, base):
+            return
         close_superseded_generated(prs, base, live)
         for pr in sorted(prs, key=lambda row: row["number"]):
             if validate_published_gen_pr(pr, base, live) and integrate(pr, base):
