@@ -558,8 +558,7 @@ jobs:
     if: >-
       always() && !cancelled() && github.repository == 'LMhdez/gaslux' &&
       ((github.ref == 'refs/heads/main' && needs.dev_integrator.result == 'success' &&
-        needs.dev_lifecycle.outputs.general_gap == 'true' &&
-        (needs.dev_lifecycle.outputs.backlog_open == 'false' ||
+        ((needs.dev_lifecycle.outputs.backlog_open == 'false' && needs.dev_lifecycle.outputs.general_gap == 'true') ||
          (needs.dev_lifecycle.outputs.backlog_open == 'true' && needs.dev_integrator.outputs.investigation != '')) &&
         (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')) ||
        (github.event_name == 'workflow_dispatch' && inputs.role == 'opencode-probe') ||

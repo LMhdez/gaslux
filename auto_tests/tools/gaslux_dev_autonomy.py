@@ -200,6 +200,27 @@ def backlog_delta(before, after):
             "new_open": sorted(set(after["all"]) - set(before["all"]))}
 
 
+def backlog_exit_evidence(removed):
+    """Distinguish verified merge from closure, without attributing either to a bot."""
+    evidence = {"merged": [], "closed_without_merge": [], "reopened_or_unknown": []}
+    for number in removed:
+        try:
+            row = api("GET", f"/pulls/{number}", cache=False)
+            if (row.get("number") != number or row.get("state") != "closed"
+                    or type(row.get("merged")) is not bool):
+                bucket = "reopened_or_unknown"
+            elif row["merged"] and SHA.fullmatch(row.get("merge_commit_sha") or ""):
+                bucket = "merged"
+            elif row["merged"] is False:
+                bucket = "closed_without_merge"
+            else:
+                bucket = "reopened_or_unknown"
+        except (RuntimeError, ValueError, OSError, TypeError, KeyError):
+            bucket = "reopened_or_unknown"
+        evidence[bucket].append(number)
+    return evidence
+
+
 def record_backlog_delta(before=None, *, scope="cycle"):
     if before is None:
         raw = os.getenv("GASLUX_BACKLOG_START", "") if scope == "cycle" else ""
@@ -210,6 +231,10 @@ def record_backlog_delta(before=None, *, scope="cycle"):
     after = backlog_snapshot(list(pull_requests()))
     result = backlog_delta(before, after)
     report(status="backlog_cycle_delta", scope=scope, **result)
+    exits = backlog_exit_evidence(result["removed_from_open"][:100])
+    report(status="backlog_exit_evidence", scope=scope, **exits,
+           omitted=max(0, len(result["removed_from_open"]) - 100),
+           attribution="unverified")
     summary = os.getenv("GITHUB_STEP_SUMMARY")
     if summary:
         with open(summary, "a", encoding="utf-8") as out:
@@ -254,7 +279,8 @@ BACKLOG_REPORT_STATUSES = frozenset({
     "backlog_first", "backlog_inventory", "backlog_blocked",
     "backlog_existing_candidate", "backlog_candidate_state",
     "backlog_failure_investigation", "backlog_investigation_unavailable",
-    "backlog_cycle_delta", "backlog_metrics_unavailable",
+    "backlog_cycle_delta", "backlog_metrics_unavailable", "backlog_exit_evidence",
+    "backlog_replay_audit", "backlog_landed_replay_closed",
     "historical_source_reconciled", "backlog_exact_duplicate_closed", "backlog_test_repair_published",
     "backlog_repair_no_effect", "backlog_base_advanced", "backlog_investigation_routed",
     "redundant_replay_closed",
@@ -2412,6 +2438,81 @@ def close_exact_backlog_duplicate(prs, base):
     return False
 
 
+def replay_audit(pr, base, live):
+    """Read-only classification of an existing replay's complete Git delta."""
+    branch, head = pr["head"]["ref"], pr["head"]["sha"]
+    if (not publisher_created(pr) or not same_repo(pr) or pr.get("state") != "open"
+            or pr["base"]["ref"] != "dev" or pr["base"]["sha"] != base
+            or not branch.startswith((PREFIX, GEN_PREFIX, ci_repair.REPAIR_PREFIX,
+                                      upstream_importer.IMPORT_PREFIX))
+            or not SHA.fullmatch(head or "")):
+        return None
+    pin = branch.rsplit("-", 1)[-1]
+    if not SHA.fullmatch(pin) or not backlog_ancestor(pin, base):
+        return None
+    parents = [p.get("sha") for p in api("GET", f"/git/commits/{head}")["parents"]]
+    if parents != [pin]:
+        # Only the existing immutable advance proof can explain a newer base.
+        if len(parents) != 2 or not backlog_advance_proof(head, parents[-1], pin):
+            return None
+        pin = parents[-1]
+    if not backlog_ancestor(pin, base):
+        return None
+    original = tree(pin)
+    changes = delta(original, tree(head))
+    if not changes:
+        return None
+    paths = []
+    for path, target in sorted(changes.items()):
+        current = live.get(path)
+        status = ("present" if current == target else
+                  "pending" if current == original.get(path) else "diverged")
+        paths.append({"path": path, "state": status})
+    return {"pr": pr["number"], "head": head, "origin": pin, "base": base,
+            "paths": paths, "all_present": all(p["state"] == "present" for p in paths),
+            "authorization": "evidence_only"}
+
+
+def reconcile_landed_backlog(prs, base, live):
+    """Do not close rejected sources or discard unique workflow changes.
+
+    Reuse the existing close authority for fully landed exact replays only.
+    No alternative admission or merge route is introduced.
+    """
+    for pr in sorted(prs, key=lambda row: row["number"]):
+        evidence = replay_audit(pr, base, live)
+        if evidence is None:
+            continue
+        report(status="backlog_replay_audit", **evidence)
+        if not evidence["all_present"]:
+            continue
+        number, head = pr["number"], pr["head"]["sha"]
+        current = api("GET", f"/pulls/{number}", cache=False)
+        if (current.get("state") != "open" or not publisher_created(current)
+                or not same_repo(current) or current["base"]["ref"] != "dev"
+                or current["base"]["sha"] != base or current["head"] != pr["head"]
+                or current.get("comments") != 0 or current.get("review_comments") != 0
+                or current.get("requested_reviewers") or current.get("requested_teams")
+                or any(_has_blocking_marker(v) for v in (current.get("title"), current.get("body"),
+                                                       current["head"]["ref"]))
+                or not additional_unobstructed(current)
+                or api("GET", f"/pulls/{number}/reviews?per_page=100", cache=False) != []):
+            continue
+        inventory = list(pull_requests())
+        if (any(p["base"]["ref"] == current["head"]["ref"] for p in inventory)
+                or not any(p["number"] == number and p["head"]["sha"] == head for p in inventory)
+                or current_base() != base or replay_audit(current, base, live) != evidence):
+            continue
+        result = api("PATCH", f"/pulls/{number}", {"state": "closed"})
+        if (result.get("state") != "closed" or result.get("merged") is not False
+                or (result.get("head") or {}).get("sha") != head or current_base() != base):
+            raise RuntimeError("Landed replay closure response unverified")
+        report(status="backlog_landed_replay_closed", pr=number, head=head,
+               base=base, refs_deleted=False)
+        return True
+    return False
+
+
 def backlog_ancestor(parent, base):
     if not all(SHA.fullmatch(s or "") for s in (parent, base)):
         return False
@@ -2601,8 +2702,9 @@ def recover_backlog(role, prs, base, live):
                         or current.get("requested_reviewers") or current.get("requested_teams")):
                     report(status="backlog_blocked", pr=number, head=head, reason="discussion")
                     continue
-                fresh = [row for row in pull_requests() if same_repo(row)]
-                if any(row["base"]["ref"] == current["head"]["ref"] for row in fresh):
+                all_open = list(pull_requests())
+                fresh = [row for row in all_open if same_repo(row)]
+                if any(row["base"]["ref"] == current["head"]["ref"] for row in all_open):
                     report(status="backlog_blocked", pr=number, head=head, reason="open_dependents")
                     continue
                 fresh_status, checked = exact_historical_source(pr, base, inventory=fresh, live=live)
@@ -2720,7 +2822,11 @@ def tick(role, *, candidate_path=None, candidate_dir=None, generated_only=False,
     if role == "integrator":
         if generated_only and len(prs) >= 2 and close_exact_backlog_duplicate(prs, base):
             return
-        close_superseded_generated(prs, base, live)
+        if generated_only:
+            if reconcile_landed_backlog(prs, base, live):
+                return
+        else:
+            close_superseded_generated(prs, base, live)
         for pr in sorted(prs, key=lambda row: row["number"]):
             if validate_published_gen_pr(pr, base, live) and integrate(pr, base):
                 return

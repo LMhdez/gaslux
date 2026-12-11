@@ -416,6 +416,62 @@ class DevAutonomyTests(unittest.TestCase):
             self.assertEqual(sink, [{"all": [], "product": []}])
             self.assertEqual(path.read_text(), 'backlog_snapshot={"all":[],"product":[]}\n')
 
+    def test_replay_audit_covers_every_path_including_unlanded_workflow(self):
+        old = "c" * 40
+        entry = ("100644", "blob", "d" * 40)
+        changed = ("100644", "blob", "e" * 40)
+        pr = {**self.pr, "head": {**self.pr["head"],
+                "ref": autonomy.PREFIX + "pr-123-" + self.head + "-" + old}}
+        workflow = autonomy.DEV_CI
+        test = "auto_tests/test_example.py"
+        original = {workflow: entry}
+        proposed = {workflow: changed, test: entry}
+        live = {workflow: entry, test: entry}
+        with (
+            patch.object(autonomy, "backlog_ancestor", return_value=True),
+            patch.object(autonomy, "api", return_value={"parents": [{"sha": old}]}),
+            patch.object(autonomy, "tree", side_effect={old: original, self.head: proposed}.__getitem__),
+        ):
+            evidence = autonomy.replay_audit(pr, self.base, live)
+        self.assertFalse(evidence["all_present"])
+        self.assertEqual(evidence["paths"], [{"path": workflow, "state": "pending"},
+                                             {"path": test, "state": "present"}])
+        with (
+            patch.object(autonomy, "replay_audit", return_value=evidence),
+            patch.object(autonomy, "api") as api,
+        ):
+            self.assertFalse(autonomy.reconcile_landed_backlog([pr], self.base, live))
+            api.assert_not_called()
+
+    def test_landed_replay_closure_requires_exact_current_evidence_and_no_dependents(self):
+        pr = {**self.pr, "comments": 0, "review_comments": 0}
+        evidence = {"pr": pr["number"], "head": self.head, "origin": self.base,
+                    "base": self.base, "paths": [{"path": "docs/x.md", "state": "present"}],
+                    "all_present": True, "authorization": "evidence_only"}
+        child = {**pr, "number": 123, "base": {"ref": pr["head"]["ref"]},
+                 "head": {**pr["head"], "repo": {"full_name": "other/repo"}}}
+        for inventory, accepted in (([pr, child], False), ([pr], True)):
+            with (
+                self.subTest(accepted=accepted),
+                patch.object(autonomy, "replay_audit", return_value=evidence),
+                patch.object(autonomy, "additional_unobstructed", return_value=True),
+                patch.object(autonomy, "current_base", return_value=self.base),
+                patch.object(autonomy, "pull_requests", return_value=inventory),
+                patch.object(autonomy, "api", side_effect=[pr, [], {**pr, "state": "closed", "merged": False}]) as api,
+            ):
+                self.assertEqual(autonomy.reconcile_landed_backlog([pr], self.base, {}), accepted)
+                self.assertEqual(sum(call.args[0] == "PATCH" for call in api.call_args_list), int(accepted))
+
+    def test_backlog_exit_evidence_separates_merge_closure_and_reopen(self):
+        rows = [{"number": 1, "state": "closed", "merged": True, "merge_commit_sha": self.head},
+                {"number": 2, "state": "closed", "merged": False},
+                {"number": 3, "state": "open", "merged": False},
+                {"number": 4, "state": "closed", "merged": True},
+                RuntimeError("unavailable")]
+        with patch.object(autonomy, "api", side_effect=rows):
+            self.assertEqual(autonomy.backlog_exit_evidence([1, 2, 3, 4, 5]), {
+                "merged": [1], "closed_without_merge": [2], "reopened_or_unknown": [3, 4, 5]})
+
     def test_backlog_delta_distinguishes_new_from_removed(self):
         before = {"all": [1, 2, 3], "product": [1, 2]}
         after = {"all": [2, 3, 4], "product": [2, 4]}

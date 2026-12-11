@@ -472,3 +472,33 @@ cada replay do Publisher, até 18 elementos distintos por ciclo. Uma
 proposta da mesma origem e HEAD já aberta noutra base impede publicação
 paralela; tenta-se recuperar o candidato existente. Não se interpreta
 uma relação de dependência como autorização para integrar.
+
+
+### P0: distinção entre recuperação, integração e fecho (11 dezembro 2026)
+
+A reconciliação do CLOCK em modo generated-only deixa de usar o
+encerramento legado de replays por fonte rejeitada ou equivalência
+parcial de registo na CI. A auditoria compara a árvore completa do
+HEAD com a origem imutável, incluindo alterações de workflow e modos
+de ficheiros. Cada caminho é classificado como presente, pendente
+ou divergente. Somente replays integralmente presentes em dev,
+sem revisão, comentários, hold ou dependentes (incluindo forks),
+podem seguir o encerramento já autorizado. A prova de origem,
+o HEAD e o inventário são novamente verificados antes da operação.
+Qualquer resposta ambígua interrompe o ciclo.
+
+As métricas identificam separadamente PRs integradas, encerradas
+sem merge e reabertas ou não verificáveis. A observação da redução
+líquida não demonstra autoria da automação. A investigação existente
+não depende da descoberta de novas funcionalidades; a respetiva
+admissão e limites de âmbito mantêm-se. Esta auditoria é evidência,
+não uma nova autorização para executar código de candidatos,
+alterar workflows ou alargar os contratos independentes.
+
+Inspeção da fila em dev 2ba4216e7f891e2118da09cc0b78dc4067326a85:
+os dez replays abertos (#487, #490–#493, #500, #501, #507–#509)
+contêm mudanças pendentes. Não devem ser encerrados por redundância.
+As fontes #388, #365 e #317 também têm alterações de workflow que
+não coincidem integralmente com dev; não constituem prova de
+equivalência total. A recuperação de propostas fora do âmbito
+admitido continua dependente de revisão independente.
