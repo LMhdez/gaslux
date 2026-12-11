@@ -254,7 +254,8 @@ BACKLOG_REPORT_STATUSES = frozenset({
     "backlog_existing_candidate", "backlog_candidate_state",
     "backlog_failure_investigation", "backlog_investigation_unavailable",
     "backlog_cycle_delta", "backlog_metrics_unavailable",
-    "historical_source_reconciled", "backlog_exact_duplicate_closed", "redundant_replay_closed",
+    "historical_source_reconciled", "backlog_exact_duplicate_closed", "backlog_test_repair_published",
+    "backlog_repair_no_effect", "redundant_replay_closed",
     "redundant_generated_closed", "rejected_source_closed", "published", "merged",
 })
 
@@ -1484,6 +1485,9 @@ def update_plans(prs, base, live, *, scan_deltas):
         if updates is None:
             report(status="repair_fixture_scope_unverified", pr=number, head=sha)
             continue
+        if byte_updates(updates, live) == delta(live, tree(sha)):
+            report(status="backlog_repair_no_effect", pr=number, head=sha, base=base)
+            continue
         yield {
             "task_id": f"pr-{number}-{sha[:12]}", "source_sha": sha, "updates_bytes": updates,
             "prefix": ci_repair.REPAIR_PREFIX, "commit_msg": f"Repair dev candidate #{number}",
@@ -1876,8 +1880,16 @@ def validate_published_gen_pr(pr, base, live):
     if not branch.startswith(GEN_PREFIX) or not SHA.fullmatch(head):
         return False
     parents = api("GET", f"/git/commits/{head}")["parents"]
-    if [parent["sha"] for parent in parents] != [base]:
-        return False
+    parent_ids = [parent["sha"] for parent in parents]
+    if parent_ids != [base]:
+        row = functional.task_for_id(branch.removeprefix(GEN_PREFIX))
+        if (row is None or not branch.endswith("-" + base) or len(parent_ids) != 1
+                or not exact_registered_test_repair(row, parent_ids[0], head, base, live, branch)):
+            return False
+    return generated_tree_scope(branch, head, base, live)
+
+
+def generated_tree_scope(branch, head, base, live):
     pr_delta = delta(tree(base), tree(head))
     if not pr_delta or any(entry is None for entry in pr_delta.values()):
         return False
@@ -1893,6 +1905,117 @@ def validate_published_gen_pr(pr, base, live):
     if row and not registered_scope(row, pr_bytes, live):
         return False
     return bind_generated_updates(pr_bytes, live) is not None
+
+
+def registered_test_repair_bytes(row, raw):
+    """Only deterministic import binding and AST-preserving formatting repairs."""
+    if type(raw) is not bytes or len(raw) > 65536:
+        return None
+    try:
+        text = raw.decode("utf-8")
+        expected = ast.parse(text)
+        module = Path(row["adapter"]).stem
+        imports = [node for node in expected.body if isinstance(node, ast.ImportFrom)
+                   and node.level == 0 and len(node.names) == 1
+                   and node.names[0].name == row["helper"] and node.names[0].asname is None]
+        if len(imports) != 1:
+            return None
+        node = imports[0]
+        if node.module != module:
+            if (not node.module or not re.fullmatch(r"(?:assets\.live\.)?gaslux_[a-z0-9_]+", node.module)
+                    or node.lineno != node.end_lineno):
+                return None
+            lines = text.splitlines(keepends=True)
+            index = node.lineno - 1
+            old = "from " + node.module + " import " + row["helper"]
+            if lines[index].rstrip("\r\n") != old:
+                return None
+            lines[index] = "from " + module + " import " + row["helper"] + "\n"
+            text = "".join(lines)
+            node.module = module
+        repaired = ci_repair._clean_python_format(text.encode("utf-8"))
+        if repaired == raw or ast.dump(ast.parse(repaired)) != ast.dump(expected):
+            return None
+        resolver._validate_merged_bytes(row["test"], repaired)
+        return repaired
+    except (ValueError, SyntaxError, UnicodeError, RecursionError, resolver.ConflictResolutionError):
+        return None
+
+
+def exact_registered_test_repair(row, previous, head, base, live, branch):
+    """Recompute the sole permitted append-only repair from immutable bytes."""
+    if not SHA.fullmatch(previous or "") or previous in (head, base):
+        return False
+    if [p["sha"] for p in api("GET", f"/git/commits/{previous}")["parents"]] != [base]:
+        return False
+    before, after = tree(previous), tree(head)
+    path = row["test"]
+    if (set(delta(before, after)) != {path} or path not in before or path not in after
+            or before[path][:2] != ("100644", "blob") or after[path][:2] != ("100644", "blob")
+            or path in live or not generated_tree_scope(branch, previous, base, live)):
+        return False
+    old = _fetch_blob_map({path: before[path]})[path]
+    repaired = registered_test_repair_bytes(row, old)
+    return repaired is not None and upstream_importer.git_blob_sha(repaired) == after[path][2]
+
+
+def repair_registered_backlog_candidate(pr, base, live):
+    """One deterministic test repair on the same bot PR; no new PR or force."""
+    branch, head = pr["head"]["ref"], pr["head"]["sha"]
+    row = functional.task_for_id(branch.removeprefix(GEN_PREFIX))
+    if (row is None or not branch.startswith(GEN_PREFIX) or not branch.endswith("-" + base)
+            or not re.fullmatch(r"bot/gaslux-gen-[a-z0-9-]{1,180}", branch)
+            or not publisher_created(pr) or not same_repo(pr) or pr.get("state") != "open"
+            or pr.get("draft") is not False or pr["base"]["ref"] != "dev"
+            or pr["base"]["sha"] != base or not SHA.fullmatch(head or "")
+            or any(_has_blocking_marker(v) for v in (branch, pr.get("title"), pr.get("body")))):
+        return False
+    if ([p["sha"] for p in api("GET", f"/git/commits/{head}")["parents"]] != [base]
+            or not validate_published_gen_pr(pr, base, live) or ci_state(pr) != "failed"):
+        return False
+    path = row["test"]
+    previous = tree(head)
+    if path in live or previous.get(path, ())[:2] != ("100644", "blob"):
+        return False
+    old = _fetch_blob_map({path: previous[path]})[path]
+    repaired = registered_test_repair_bytes(row, old)
+    if repaired is None:
+        return False
+
+    def unchanged_target():
+        current = api("GET", f"/pulls/{pr['number']}", cache=False)
+        return (current["state"] == "open" and current.get("draft") is False
+                and publisher_created(current) and same_repo(current)
+                and current["head"]["sha"] == head and current["head"]["ref"] == branch
+                and current["base"]["ref"] == "dev" and current["base"]["sha"] == base
+                and not any(_has_blocking_marker(v) for v in (branch, current.get("title"), current.get("body")))
+                and additional_unobstructed(current)
+                and api("GET", f"/pulls/{pr['number']}/reviews?per_page=100", cache=False) == []
+                and not any(p["base"]["ref"] == branch for p in pull_requests())
+                and current_base() == base and ci_state(current) == "failed")
+
+    if not unchanged_target():
+        return False
+    sha = upstream_importer.git_blob_sha(repaired)
+    blob = api("POST", "/git/blobs", {"content": base64.b64encode(repaired).decode("ascii"),
+                                     "encoding": "base64"})
+    if blob.get("sha") != sha:
+        raise RuntimeError("Repair blob mismatch")
+    old_tree = api("GET", f"/git/commits/{head}")["tree"]["sha"]
+    new_tree = api("POST", "/git/trees", {"base_tree": old_tree,
+                   "tree": [{"path": path, "mode": "100644", "type": "blob", "sha": sha}]})["sha"]
+    candidate = api("POST", "/git/commits", {"message": "Repair registered test binding or formatting",
+                    "tree": new_tree, "parents": [head]})["sha"]
+    if not exact_registered_test_repair(row, head, candidate, base, live, branch):
+        raise RuntimeError("Repair identity or scope rejected")
+    if not generated_tree_scope(branch, candidate, base, live) or not unchanged_target():
+        return False
+    result = api("PATCH", "/git/refs/heads/" + branch, {"sha": candidate, "force": False})
+    if (result.get("object") or {}).get("sha") != candidate:
+        raise RuntimeError("Repair ref update uncertain")
+    report(status="backlog_test_repair_published", pr=pr["number"], head=candidate,
+           previous_head=head, base=base, new_pr=False, requires_fresh_ci_and_safety=True)
+    return True
 
 
 BACKLOG_BATCH = 6
@@ -2158,6 +2281,9 @@ def recover_backlog(role, prs, base, live):
                     investigate_backlog_failure(pr, base)
                 except (RuntimeError, ValueError, OSError, KeyError, TypeError):
                     report(status="backlog_investigation_unavailable", pr=number, head=head)
+                # No catch-and-continue around a possible branch write.
+                if repair_registered_backlog_candidate(pr, base, live):
+                    return True
             continue
         if (pr.get("user") or {}).get("id") != OWNER_ID:
             continue

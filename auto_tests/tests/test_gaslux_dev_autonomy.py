@@ -204,6 +204,52 @@ class DevAutonomyTests(unittest.TestCase):
                 if accepted:
                     api.assert_called_with("PATCH", "/pulls/456", {"state": "closed"})
 
+    def test_registered_test_repair_preserves_all_assertions_and_rebinds_only_helper_import(self):
+        row = autonomy.functional.SPECS["cachyos-archiso-integration"]
+        helper = row["helper"]
+        raw = ("import unittest\nfrom gaslux_wrong_module import " + helper
+               + "\nclass T(unittest.TestCase):\n    def test_ok(self):\n        self.assertEqual("
+               + helper + "({}), 1)  \n").encode()
+        fixed = autonomy.registered_test_repair_bytes(row, raw)
+        self.assertEqual(fixed, raw.replace(b"gaslux_wrong_module",
+                        Path(row["adapter"]).stem.encode()).replace(b"  \n", b"\n"))
+        self.assertIsNone(autonomy.registered_test_repair_bytes(row, fixed))
+        self.assertIsNone(autonomy.registered_test_repair_bytes(row, raw.replace(
+            b"gaslux_wrong_module", b"unrelated")))
+
+    def test_exact_registered_repair_cannot_change_product_or_assertions(self):
+        row = autonomy.functional.SPECS["cachyos-archiso-integration"]
+        old_head, new_head = "c" * 40, "d" * 40
+        raw = ("from gaslux_wrong_module import " + row["helper"] + "\n").encode()
+        fixed = autonomy.registered_test_repair_bytes(row, raw)
+        entry = ("100644", "blob", autonomy.upstream_importer.git_blob_sha(raw))
+        good = ("100644", "blob", autonomy.upstream_importer.git_blob_sha(fixed))
+        for after, accepted in (
+            ({row["test"]: good}, True),
+            ({row["test"]: good, row["adapter"]: good}, False),
+            ({row["test"]: entry}, False),
+        ):
+            with (
+                self.subTest(accepted=accepted, after=after),
+                patch.object(autonomy, "api", return_value={"parents": [{"sha": self.base}]}),
+                patch.object(autonomy, "tree", side_effect=[{row["test"]: entry}, after]),
+                patch.object(autonomy, "generated_tree_scope", return_value=True),
+                patch.object(autonomy, "_fetch_blob_map", return_value={row["test"]: raw}),
+            ):
+                self.assertEqual(autonomy.exact_registered_test_repair(
+                    row, old_head, new_head, self.base, {}, autonomy.GEN_PREFIX + row["task"]), accepted)
+
+    def test_repair_plan_with_identical_tree_is_not_published(self):
+        raw = {"auto_tests/tests/test_example.py": b"import unittest\n"}
+        plan = {"updates": raw, "applied": ["missing_test_registration"]}
+        with (
+            patch.object(autonomy, "_bot_repair_candidates", return_value=[(self.pr, plan)]),
+            patch.object(autonomy, "bind_generated_updates", return_value=raw),
+            patch.object(autonomy, "tree", return_value=autonomy.byte_updates(raw, {})),
+            patch.object(autonomy.upstream_importer, "discover_imports", return_value=[]),
+        ):
+            self.assertEqual(list(autonomy.update_plans([self.pr], self.base, {}, scan_deltas=False)), [])
+
     def test_backlog_delta_distinguishes_new_from_removed(self):
         before = {"all": [1, 2, 3], "product": [1, 2]}
         after = {"all": [2, 3, 4], "product": [2, 4]}

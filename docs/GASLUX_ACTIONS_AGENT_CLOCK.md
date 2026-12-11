@@ -373,3 +373,16 @@ A seleção de recuperação visita primeiro o predecessor raiz verificável
 de cada elemento do lote rotativo, com limite de oito níveis e no máximo
 doze elementos por ciclo, sem conceder autoridade a uma referência de
 branch. Continua a aplicar-se a admissão independente existente.
+
+
+A via de reparação na mesma PR fica limitada a uma revisão adicional de
+testes de metadados registados, sobre a base dev exata. Corrige o binding
+do helper explicitamente previsto no contrato e normaliza formatação,
+conservando todas as restantes asserções e nós AST. Factory exige CI
+falhada, proposta aberta sem reviews/holds/dependentes e revalida o alvo
+antes de um avanço fast-forward. Safety e Integrator reconstituem a
+transformação determinística dos bytes anteriores; a nova CI e aprovação
+no HEAD novo são obrigatórias. Não cria PR, não muda produto ou workflow,
+não permite uma segunda reparação e não altera permissões. Planos antigos
+que produzam a mesma árvore da proposta falhada são descartados. Erros
+sem esta correção comprovável continuam classificados para investigação.
