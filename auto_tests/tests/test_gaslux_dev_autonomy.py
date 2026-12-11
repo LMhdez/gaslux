@@ -164,6 +164,63 @@ class DevAutonomyTests(unittest.TestCase):
                 "status": "backlog_failure_investigation", "pr": 456,
                 "head": self.head, "diagnosis": "unclassified"})
 
+    def test_historical_pending_delta_never_omits_unique_workflow_or_conflict(self):
+        old = ("100644", "blob", "c" * 40)
+        new = ("100644", "blob", "d" * 40)
+        workflow = ".github/workflows/historical.yml"
+        changes = {workflow: new, "auto_tests/tools/example.py": new}
+        original = {workflow: old}
+        self.assertEqual(autonomy.historical_pending_delta(original, changes, original), changes)
+        self.assertEqual(autonomy.historical_pending_delta(original, changes, {workflow: new}),
+                         {"auto_tests/tools/example.py": new})
+        self.assertIsNone(autonomy.historical_pending_delta(
+            original, changes, {workflow: ("100755", "blob", "d" * 40)}))
+
+    def test_compatible_backlog_delta_refuses_conflicting_preimages(self):
+        old_base, old_head = "c" * 40, "d" * 40
+        entry = ("100644", "blob", "e" * 40)
+        changed = ("100644", "blob", "f" * 40)
+        path = "auto_tests/tests/test_example.py"
+        original = {"LICENSE": entry}
+        before = {**original, path: changed}
+        for live, expected in (({**original, "docs/extra.md": entry}, {path: changed}),
+                               ({**original, path: entry}, None),
+                               ({"LICENSE": changed}, None)):
+            with (
+                self.subTest(live=live),
+                patch.object(autonomy, "backlog_ancestor", return_value=True),
+                patch.object(autonomy, "tree", side_effect={
+                    old_base: original, old_head: before, self.base: live}.__getitem__),
+            ):
+                self.assertEqual(autonomy.compatible_backlog_delta(old_base, old_head, self.base),
+                                 expected)
+
+    def test_backlog_advance_proof_checks_entire_tree_and_exact_parents(self):
+        old_base, old_head = "c" * 40, "d" * 40
+        path = "auto_tests/tests/test_example.py"
+        entry = ("100644", "blob", "e" * 40)
+        changes = {path: entry}
+        base_tree = {"LICENSE": entry, "docs/extra.md": entry}
+        for parents, head_tree, expected in (
+            ([old_head, self.base], {**base_tree, **changes}, True),
+            ([old_head, self.base], {**base_tree, **changes, "docs/unique.md": entry}, False),
+            ([self.base, old_head], {**base_tree, **changes}, False),
+        ):
+            def get(method, route, **kwargs):
+                sha = route.rsplit("/", 1)[-1]
+                return {"parents": [{"sha": s} for s in
+                        (parents if sha == self.head else [old_base])]}
+
+            with (
+                self.subTest(parents=parents, expected=expected),
+                patch.object(autonomy, "api", side_effect=get),
+                patch.object(autonomy, "compatible_backlog_delta", return_value=changes),
+                patch.object(autonomy, "tree", side_effect={
+                    self.head: head_tree, self.base: base_tree}.__getitem__),
+            ):
+                self.assertEqual(autonomy.backlog_advance_proof(self.head, self.base, old_base),
+                                 expected)
+
     def test_dependency_recovery_prioritizes_exact_root_not_drifted_parent(self):
         parent = {**self.pr, "number": 123,
                   "head": {**self.pr["head"], "ref": "feature/parent", "sha": "c" * 40}}

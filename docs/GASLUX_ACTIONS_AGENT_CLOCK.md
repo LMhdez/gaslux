@@ -397,3 +397,24 @@ snapshot ao Factory para medir o ciclo completo quando este é executado.
 O total inclui propostas de forks; a fila de trabalho permanece restrita
 ao próprio repositório. Medição ausente não equivale a progresso nulo.
 Os resultados distinguem contagem observada de ações comprovadas.
+
+
+### Recuperação perante avanço de dev — proposta, 11 de dezembro de 2026
+
+O Factory pode avançar a branch de um candidato registado ou replay
+offline exato, aberto e ainda sem revisão, usando um commit com dois
+pais (HEAD anterior e dev atual). Exige ancestralidade de dev, licença
+idêntica, preimagens idênticas e preservação integral do delta. Não
+resolve conflitos por aproximação, não abre nova PR nem faz force-push.
+A cadeia de no máximo três avanços é verificada desde a base inscrita
+na branch; Safety e Integrator reconstituem a prova sobre árvores
+imutáveis e exigem o mesmo contrato de âmbito, CI exata e nova aprovação.
+Uma reparação anterior fora desta cadeia, revisão, dependência ou
+conflito bloqueia o avanço.
+
+O replay histórico pode recuperar o delta remanescente somente quando
+todos os caminhos omitidos já têm precisamente os bytes, modo e tipo
+do resultado histórico em dev. Um workflow único ou divergente não
+é omitido; continua a impedir a admissão. Safety volta a calcular
+o mesmo delta a partir da fonte histórica, sem aceitar a declaração
+do Factory como prova.

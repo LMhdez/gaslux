@@ -256,7 +256,7 @@ BACKLOG_REPORT_STATUSES = frozenset({
     "backlog_failure_investigation", "backlog_investigation_unavailable",
     "backlog_cycle_delta", "backlog_metrics_unavailable",
     "historical_source_reconciled", "backlog_exact_duplicate_closed", "backlog_test_repair_published",
-    "backlog_repair_no_effect", "redundant_replay_closed",
+    "backlog_repair_no_effect", "backlog_base_advanced", "redundant_replay_closed",
     "redundant_generated_closed", "rejected_source_closed", "published", "merged",
 })
 
@@ -797,13 +797,17 @@ def additional_candidate(pr, base, live):
         # Admit historical replay only when its original exact addition is
         # independently recoverable and matches the current candidate.
         historical = re.fullmatch(r"bot/gaslux-reuse-pr-([1-9][0-9]*)-([0-9a-f]{40})-([0-9a-f]{40})", branch)
-        if historical is None or historical[3] != base or _source_pr_rejected(branch):
+        if historical is None or _source_pr_rejected(branch):
             return None
     head = pr["head"]["sha"]
-    if [p["sha"] for p in api("GET", f"/git/commits/{head}")["parents"]] != [base]:
+    parents = [p["sha"] for p in api("GET", f"/git/commits/{head}")["parents"]]
+    if parents != [base]:
+        if not historical or not backlog_advance_proof(head, base, historical[3]):
+            return None
+    elif historical and historical[3] != base:
         return None
     changes = delta(live, tree(head))
-    if (changes == {LAB_WORKFLOW: ("100644", "blob", LAB_AFTER)}
+    if (not historical and changes == {LAB_WORKFLOW: ("100644", "blob", LAB_AFTER)}
             and live.get(LAB_WORKFLOW) == ("100644", "blob", LAB_BEFORE)
             and all(live.get(path) == ("100644", "blob", sha) for path, sha in LAB_DEPENDENCIES.items())):
         return "compact-lab"
@@ -824,7 +828,8 @@ def additional_candidate(pr, base, live):
         status, checked = exact_historical_source(source, base, inventory=inventory, live=live)
         if (status != "source_verified" or checked is None
                 or checked[2].get("LICENSE") != live.get("LICENSE")
-                or any(path in checked[2] for path in changes) or checked[3] != changes):
+                or any(path in checked[2] for path in changes)
+                or historical_pending_delta(checked[2], checked[3], live) != changes):
             return None
     try:
         sources = _fetch_blob_map(changes)
@@ -1884,8 +1889,13 @@ def validate_published_gen_pr(pr, base, live):
     parent_ids = [parent["sha"] for parent in parents]
     if parent_ids != [base]:
         row = functional.task_for_id(branch.removeprefix(GEN_PREFIX))
-        if (row is None or not branch.endswith("-" + base) or len(parent_ids) != 1
-                or not exact_registered_test_repair(row, parent_ids[0], head, base, live, branch)):
+        if row is None:
+            return False
+        if len(parent_ids) == 1:
+            if (not branch.endswith("-" + base)
+                    or not exact_registered_test_repair(row, parent_ids[0], head, base, live, branch)):
+                return False
+        elif len(parent_ids) != 2 or not backlog_advance_proof(head, base, branch.rsplit("-", 1)[-1]):
             return False
     return generated_tree_scope(branch, head, base, live)
 
@@ -2016,6 +2026,149 @@ def repair_registered_backlog_candidate(pr, base, live):
         raise RuntimeError("Repair ref update uncertain")
     report(status="backlog_test_repair_published", pr=pr["number"], head=candidate,
            previous_head=head, base=base, new_pr=False, requires_fresh_ci_and_safety=True)
+    return True
+
+
+MAX_BACKLOG_ADVANCES = 3
+
+
+def historical_pending_delta(origin, changes, live):
+    """No omission except a byte/mode-identical change already present on dev."""
+    pending = {}
+    for path, blob in changes.items():
+        if live.get(path) == blob:
+            continue
+        if live.get(path) != origin.get(path):
+            return None
+        pending[path] = blob
+    return pending
+
+
+def compatible_backlog_delta(old_base, old_head, base):
+    """Prove forward-only base movement and exact preimages, no conflict resolver."""
+    if old_base == base or not backlog_ancestor(old_base, base):
+        return None
+    original, live = tree(old_base), tree(base)
+    changes = delta(original, tree(old_head))
+    if (not changes or original.get("LICENSE") is None
+            or original.get("LICENSE") != live.get("LICENSE")
+            or any(blob is None or blob[:2] != ("100644", "blob") for blob in changes.values())
+            or any(original.get(path) != live.get(path) for path in changes)
+            or any(not resolver.is_allowed_path(path) for path in changes)):
+        return None
+    return changes
+
+
+def backlog_advance_proof(head, base, pinned):
+    """Verify each advance against immutable trees and its exact two parents.
+
+    An advance is not a new acceptance route. Callers must still independently
+    verify the current registered or historical scope, CI and Safety.
+    """
+    if not all(SHA.fullmatch(value or "") for value in (head, base, pinned)):
+        return False
+    visited = set()
+    for _ in range(MAX_BACKLOG_ADVANCES + 1):
+        if head in visited:
+            return False
+        visited.add(head)
+        parents = [p.get("sha") for p in api("GET", f"/git/commits/{head}")["parents"]]
+        if parents == [base]:
+            return base == pinned
+        if (len(parents) != 2 or parents[1] != base
+                or not SHA.fullmatch(parents[0] or "") or parents[0] in (head, base)):
+            return False
+        previous = parents[0]
+        prior = [p.get("sha") for p in api("GET", f"/git/commits/{previous}")["parents"]]
+        if len(prior) not in (1, 2):
+            return False
+        old_base = prior[-1]
+        if not SHA.fullmatch(old_base or ""):
+            return False
+        expected = compatible_backlog_delta(old_base, previous, base)
+        if expected is None or delta(tree(base), tree(head)) != expected:
+            return False
+        head, base = previous, old_base
+    return False
+
+
+def advance_backlog_candidate(pr, base, live, inventory):
+    """Advance a stale, unreviewed registered or exact offline replay in place."""
+    branch, head = pr["head"]["ref"], pr["head"]["sha"]
+    historical = re.fullmatch(r"bot/gaslux-reuse-pr-([1-9][0-9]*)-([0-9a-f]{40})-([0-9a-f]{40})", branch)
+    row = functional.task_for_id(branch.removeprefix(GEN_PREFIX)) if branch.startswith(GEN_PREFIX) else None
+    if (not (historical or row) or not re.fullmatch(r"bot/gaslux-[a-z0-9-]{1,220}", branch)
+            or not publisher_created(pr) or not same_repo(pr) or pr.get("state") != "open"
+            or pr.get("draft") is not False or pr["base"]["ref"] != "dev"
+            or pr["base"]["sha"] != base or not SHA.fullmatch(head or "")
+            or any(_has_blocking_marker(v) for v in (branch, pr.get("title"), pr.get("body")))):
+        return False
+    pinned = branch.rsplit("-", 1)[-1]
+    parents = [p.get("sha") for p in api("GET", f"/git/commits/{head}")["parents"]]
+    if len(parents) not in (1, 2) or not SHA.fullmatch(pinned) or not SHA.fullmatch(parents[-1] or ""):
+        return False
+    old_base = parents[-1]
+    if old_base == base:
+        return False
+    if not backlog_advance_proof(head, old_base, pinned):
+        return False
+    changes = compatible_backlog_delta(old_base, head, base)
+    if changes is None:
+        return False
+    sources = _fetch_blob_map(changes)
+    if row:
+        if not generated_tree_scope(branch, head, old_base, tree(old_base)):
+            return False
+        if not registered_scope(row, sources, live) or bind_generated_updates(sources, live) is None:
+            return False
+    else:
+        fixture = offline_fixture(changes)
+        if not fixture or any(path in live for path in changes) or _source_pr_rejected(branch):
+            return False
+        tool = next(path for path in changes if path != fixture)
+        if not all(offline_python(path, raw, tool) for path, raw in sources.items()):
+            return False
+        source = api("GET", f"/pulls/{historical[1]}", cache=False)
+        if source["head"]["sha"] != historical[2]:
+            return False
+        status, checked = exact_historical_source(source, base, inventory=inventory, live=live)
+        if (status != "source_verified" or checked is None
+                or checked[2].get("LICENSE") != live.get("LICENSE")
+                or any(path in checked[2] for path in changes)
+                or historical_pending_delta(checked[2], checked[3], live) != changes):
+            return False
+    def unchanged_target():
+        current = api("GET", f"/pulls/{pr['number']}", cache=False)
+        return (current["state"] == "open" and current.get("draft") is False
+                and publisher_created(current) and same_repo(current)
+                and current["head"]["sha"] == head and current["head"]["ref"] == branch
+                and current["base"]["ref"] == "dev" and current["base"]["sha"] == base
+                and not any(_has_blocking_marker(v) for v in (branch, current.get("title"), current.get("body")))
+                and additional_unobstructed(current)
+                and api("GET", f"/pulls/{pr['number']}/reviews?per_page=100", cache=False) == []
+                and not any(p["base"]["ref"] == branch for p in pull_requests())
+                and current_base() == base)
+    if required_ci_bytes(live) is None or not unchanged_target():
+        return False
+    candidate_tree = api("POST", "/git/trees", {
+        "base_tree": api("GET", f"/git/commits/{base}")["tree"]["sha"],
+        "tree": [{"path": path, "mode": blob[0], "type": blob[1], "sha": blob[2]}
+                 for path, blob in sorted(changes.items())],
+    })["sha"]
+    candidate = api("POST", "/git/commits", {
+        "message": "Advance backlog candidate to current dev without changing its delta",
+        "tree": candidate_tree, "parents": [head, base],
+    })["sha"]
+    if not backlog_advance_proof(candidate, base, pinned):
+        raise RuntimeError("Backlog advance identity not verified")
+    if not unchanged_target():
+        return False
+    result = api("PATCH", "/git/refs/heads/" + branch, {"sha": candidate, "force": False})
+    if (result.get("object") or {}).get("sha") != candidate:
+        raise RuntimeError("Backlog advance ref update uncertain")
+    report(status="backlog_base_advanced", pr=pr["number"], head=candidate,
+           previous_head=head, previous_base=old_base, base=base, new_pr=False,
+           requires_fresh_ci_and_safety=True)
     return True
 
 
@@ -2285,6 +2438,8 @@ def recover_backlog(role, prs, base, live):
                 # No catch-and-continue around a possible branch write.
                 if repair_registered_backlog_candidate(pr, base, live):
                     return True
+                if advance_backlog_candidate(pr, base, live, prs):
+                    return True
             continue
         if (pr.get("user") or {}).get("id") != OWNER_ID:
             continue
@@ -2330,15 +2485,19 @@ def recover_backlog(role, prs, base, live):
                 return True
             if role != "factory":
                 continue
-            fixture = offline_fixture(changes)
-            if (not fixture or any(path in origin or path in live for path in changes)
+            pending = historical_pending_delta(origin, changes, live)
+            if pending is None:
+                report(status="backlog_blocked", pr=number, head=head, reason="historical_preimage_drift")
+                continue
+            fixture = offline_fixture(pending)
+            if (not fixture or any(path in origin or path in live for path in pending)
                     or any(entry is None or entry[:2] != ("100644", "blob")
-                           for entry in changes.values())):
+                           for entry in pending.values())):
                 report(status="backlog_blocked", pr=number, head=head,
                        reason="independent_recovery_scope_missing")
                 continue
-            sources = _fetch_blob_map(changes)
-            tool = next(path for path in changes if path != fixture)
+            sources = _fetch_blob_map(pending)
+            tool = next(path for path in pending if path != fixture)
             if not all(resolver.is_allowed_path(path) and offline_python(path, raw, tool)
                        for path, raw in sources.items()):
                 report(status="backlog_blocked", pr=number, head=head, reason="offline_scope_rejected")
@@ -2360,7 +2519,7 @@ def recover_backlog(role, prs, base, live):
             if current_base() != base:
                 return False
             mutation_started = True
-            return publish(task, base, changes)
+            return publish(task, base, pending)
         except (RuntimeError, ValueError, OSError, KeyError, TypeError, SyntaxError, RecursionError):
             if mutation_started:
                 # A failed response may follow a successful server write.
