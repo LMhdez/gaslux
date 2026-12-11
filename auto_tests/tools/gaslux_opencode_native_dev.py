@@ -432,6 +432,10 @@ def correction_hint(task, correction):
                     if task["id"] == Q4OS_TASK else
                     "Generated tests failed or fewer than five ran. Use the exact import and fixture values in the test contract. No custom setup, path manipulation, mocks or implementation copies.")
         return TEST_FEEDBACK.get(correction)
+    if correction == "STAGE_SYNTAX" and controlled_stages(task):
+        return ("The isolated editable module was rejected by the Python parser. "
+                "Reconstruct only the requested file from the exact contract, "
+                "using valid syntax and the existing authority and refusal gates.")
     if task["id"] == Q4OS_TASK:
         return Q4OS_DIAGNOSES.get(correction)
     if task["id"] in functional.SPECS:

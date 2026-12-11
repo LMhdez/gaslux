@@ -922,6 +922,69 @@ class NativeWorkspace(unittest.TestCase):
             self.assertEqual(green["status"], "PASS")
             self.assertEqual(green["cases"], 5)
 
+    def test_compatible_checkpoint_proposal_requires_current_source_context(self):
+        import gaslux_functional_contracts as functional
+
+        row = functional.SPECS["cachyos-archiso-integration"]
+        task = dict(self.task(), id=row["task"], base="a" * 40,
+                    target=row["consumer"], test=row["test"],
+                    editable=sorted(functional.paths(row)),
+                    upstream={"file": "pinned", "license": "MIT"})
+        bundle = {"task": task, "references": {"pinned": "verified upstream",
+                                               row["consumer"]: "current source"}}
+        stage = native.local_stages(task)[0]
+        route = providers.routes("local")[0]
+        binding = generator.checkpoint_binding(bundle, stage, route, {})
+        old = dict(binding, base="b" * 40, controller="c" * 64)
+        edits = {row["adapter"]: "x = 1\n"}
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "checkpoint.json"
+            generator.save_checkpoint(path, old, edits)
+            self.assertIsNone(generator.load_checkpoint(path, binding))
+            self.assertEqual(generator.load_compatible_checkpoint_proposal(path, binding),
+                             (edits, old))
+            for changed in ({"reference_digest": "d" * 64}, {"prefix": "e" * 64},
+                            {"contract": "f" * 64}, {"stage": 3},
+                            {"model_digest": "0" * 64}, {"task": "other"}):
+                self.assertIsNone(generator.load_compatible_checkpoint_proposal(
+                    path, dict(binding, **changed)))
+            generator.save_checkpoint(path, {key: value for key, value in old.items()
+                                             if key != "reference_digest"}, edits)
+            self.assertIsNone(generator.load_compatible_checkpoint_proposal(path, binding))
+
+    def test_syntax_rejection_retries_from_last_accepted_prefix(self):
+        import gaslux_functional_contracts as functional
+
+        row = functional.SPECS["cachyos-archiso-integration"]
+        task = dict(self.task(), id=row["task"], base="a" * 40,
+                    target=row["consumer"], test=row["test"],
+                    editable=sorted(functional.paths(row)),
+                    upstream={"file": "pinned", "license": "MIT"})
+        bundle = {"task": task, "references": {"pinned": "verified upstream"}}
+        route = providers.routes("local")[0]
+        first = {row["adapter"]: "x = 1\n"}
+        second = {row["consumer"]: "x = 2\n"}
+        tests = {row["test"]: "x = 3\n"}
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            source = root / "source"
+            source.mkdir()
+            session = root / "session"
+            session.mkdir()
+            with patch.dict(os.environ, {"GASLUX_CHECKPOINT_DIR": str(root / "cache")}):
+                result = {}
+                with patch.object(native, "run_native", side_effect=[
+                    {row["adapter"]: "x = (\n"}, first, second, tests]) as run, \
+                     patch.object(generator, "registered_checkpoint", return_value="PASS") as check, \
+                     patch.object(generator, "candidate_tests", return_value={
+                         "status": "PASS", "diagnosis": "BEHAVIORAL_TESTS_PASSED", "cases": 5}):
+                    actual = generator.staged_native(None, None, route, bundle, source, session, 120, result)
+                self.assertEqual(actual, {**first, **second, **tests})
+                self.assertEqual(check.call_count, 2)
+                self.assertEqual(run.call_args_list[1].args[3]["task"]["correction"], "STAGE_SYNTAX")
+                self.assertEqual(result["stages"][0]["attempts"][0]["diagnosis"], "STAGE_SYNTAX")
+                self.assertFalse(result["stages"][0]["attempts"][0]["accepted"])
+
     def test_metadata_controller_transition_keeps_all_other_bindings_and_final_test_fence(self):
         import gaslux_functional_contracts as functional
 

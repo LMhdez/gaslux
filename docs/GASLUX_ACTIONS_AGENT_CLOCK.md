@@ -418,3 +418,25 @@ do resultado histórico em dev. Um workflow único ou divergente não
 é omitido; continua a impedir a admissão. Safety volta a calcular
 o mesmo delta a partir da fonte histórica, sem aceitar a declaração
 do Factory como prova.
+
+
+### Compatibilidade de propostas intermédias e reparação sintática
+
+As caches novas incluem um digest canónico das referências efetivas
+da tarefa (preimagens de fonte disponíveis e upstream). Se base ou
+controller mudarem, o ficheiro antigo só pode fornecer bytes não
+confiáveis de uma etapa 1/2 da mesma tarefa registada, com todos os
+restantes campos do binding e referências exatamente iguais. O
+controller executa as validações estáticas e os oráculos atuais antes
+de regravar o checkpoint. O resultado de uma antiga validação nunca
+é importado; a etapa final continua obrigatória e sem cache. Caches
+legadas sem digest de contexto só seguem as migrações explícitas
+na mesma base. O transporte pode encontrar a última cache da mesma
+tarefa e etapa; não concede compatibilidade por si.
+
+Uma proposta sintaticamente inválida recebe um diagnóstico fixo
+STAGE_SYNTAX/TEST_SYNTAX, preservando o prefixo aceite e tentando
+reconstruir exclusivamente o ficheiro da etapa dentro dos limites
+existentes. Não se executam os bytes inválidos. Violações de âmbito,
+infraestrutura ou isolamento não são convertidas em sucesso nem
+automaticamente aceites como reparações.

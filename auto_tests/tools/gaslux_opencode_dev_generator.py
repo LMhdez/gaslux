@@ -405,7 +405,10 @@ def checkpoint_binding(bundle, stage, route, updates):
             "stage_goal": hashlib.sha256(stage["stage_goal"].encode()).hexdigest(),
             "controller": hashlib.sha256(Path(__file__).read_bytes()
                 + Path(native.__file__).read_bytes() + Path(functional.__file__).read_bytes()).hexdigest(),
-            "prefix": workspace.revision(updates)}
+            "prefix": workspace.revision(updates),
+            "reference_digest": hashlib.sha256(json.dumps(
+                bundle["references"], sort_keys=True, separators=(",", ":"), ensure_ascii=True
+            ).encode("utf-8")).hexdigest()}
 
 
 def checkpoint_file(bundle, stage):
@@ -475,7 +478,7 @@ def load_reviewed_checkpoint(file, binding):
     previous = reviewed_checkpoint_controller(binding)
     if file is None or previous is None:
         return None
-    return load_checkpoint(file, dict(binding, controller=previous))
+    return load_legacy_or_exact_checkpoint(file, dict(binding, controller=previous))
 
 
 # Proposed exact predecessor transition. This is a fixed controller digest,
@@ -508,7 +511,55 @@ def load_metadata_transition(file, binding):
     previous = reviewed_metadata_transition(binding)
     if file is None or previous is None:
         return None
-    return load_checkpoint(file, dict(binding, controller=previous))
+    return load_legacy_or_exact_checkpoint(file, dict(binding, controller=previous))
+
+
+def load_legacy_or_exact_checkpoint(file, binding):
+    """Only explicit reviewed legacy transitions may lack the context digest."""
+    exact = load_checkpoint(file, binding)
+    if exact is not None:
+        return exact
+    legacy = {key: value for key, value in binding.items() if key != "reference_digest"}
+    return load_checkpoint(file, legacy)
+
+
+def load_compatible_checkpoint_proposal(file, binding):
+    """Recover untrusted intermediate bytes, not a prior acceptance decision.
+
+    Base/controller may differ. The exact current source references, task,
+    stage goal, contract, model, upstream and accepted prefix must match.
+    Legacy rows without source-context evidence are excluded here. Callers
+    must run current static and independent behavioral checks again.
+    """
+    import gaslux_opencode_native_dev as native
+
+    if (file is None or file.is_symlink() or not file.is_file()
+            or type(binding) is not dict or binding.get("schema") != CHECKPOINT_SCHEMA
+            or type(binding.get("stage")) is not int or binding["stage"] not in (1, 2)
+            or not native.controlled_stages({"id": binding.get("task")})
+            or not re.fullmatch(r"[0-9a-f]{64}", str(binding.get("reference_digest", "")))):
+        return None
+    try:
+        if file.stat().st_size > 4 * workspace.MAX_FILE:
+            return None
+        row = json.loads(file.read_text(encoding="utf-8"))
+        if type(row) is not dict or type(row.get("binding")) is not dict:
+            return None
+        previous = row["binding"]
+        if (type(previous.get("base")) is not str
+                or not re.fullmatch(r"[0-9a-f]{40}", previous["base"])
+                or type(previous.get("controller")) is not str
+                or not re.fullmatch(r"[0-9a-f]{64}", previous["controller"])):
+            return None
+        expected = dict(binding, base=previous["base"], controller=previous["controller"])
+        if previous != expected:
+            return None
+        updates = load_checkpoint(file, expected)
+        if updates is None:
+            return None
+        return updates, previous
+    except (OSError, ValueError, TypeError, RecursionError):
+        return None
 
 
 def save_cache_row(file, row):
@@ -555,7 +606,8 @@ def feedback_codes(task, stage):
 
     if stage.get("controller_test"):
         return frozenset({"BEHAVIORAL_TESTS_FAILED", *native.TEST_FEEDBACK})
-    return frozenset(native.Q4OS_DIAGNOSES if task["id"] == native.Q4OS_TASK else functional.FEEDBACK)
+    return frozenset({"STAGE_SYNTAX", *(native.Q4OS_DIAGNOSES if task["id"] == native.Q4OS_TASK
+                                          else functional.FEEDBACK)})
 
 
 def feedback_binding(binding):
@@ -663,6 +715,7 @@ def staged_native(binary, ripgrep, route, bundle, source, root, timeout, result)
                             if native.controlled_stages(bundle["task"]) else frozenset())
         cached = load_checkpoint(file, binding)
         previous_controller = None
+        previous_base = None
         if cached is None:
             cached = load_reviewed_checkpoint(file, binding)
             if cached is not None:
@@ -671,6 +724,12 @@ def staged_native(binary, ripgrep, route, bundle, source, root, timeout, result)
             cached = load_metadata_transition(file, binding)
             if cached is not None:
                 previous_controller = reviewed_metadata_transition(binding)
+        if cached is None:
+            compatible = load_compatible_checkpoint_proposal(file, binding)
+            if compatible is not None:
+                cached, previous = compatible
+                previous_controller = previous["controller"]
+                previous_base = previous["base"]
         migrated = previous_controller is not None
         if file and (file.exists() or file.is_symlink()) and cached is None:
             file.unlink()
@@ -699,6 +758,9 @@ def staged_native(binary, ripgrep, route, bundle, source, root, timeout, result)
                 cached = None
                 if migrated_attempt:
                     attempt_report["previous_controller"] = previous_controller
+                    if previous_base is not None:
+                        attempt_report["previous_base"] = previous_base
+                        attempt_report["compatibility"] = "untrusted_proposal_revalidated"
             else:
                 native_attempts += 1
                 repair_task = dict(stage, correction=correction, correction_history=history)
@@ -709,8 +771,26 @@ def staged_native(binary, ripgrep, route, bundle, source, root, timeout, result)
                                               product, Path(temp), attempt_report, min(cap, remaining))
             if set(edits) != set(stage["editable"]) or set(edits) & updates.keys():
                 raise ValueError("NATIVE_STAGE_SCOPE")
-            for path, text in edits.items():
-                resolver._validate_merged_bytes(path, text.encode("utf-8"))
+            try:
+                for path, text in edits.items():
+                    resolver._validate_merged_bytes(path, text.encode("utf-8"))
+            except SyntaxError:
+                # A malformed proposal never reaches a behavioral check. Only
+                # this bounded, non-authority error receives a repair attempt.
+                diagnosis = "TEST_SYNTAX" if stage.get("controller_test") else "STAGE_SYNTAX"
+                if diagnosis not in allowed_feedback:
+                    raise
+                attempt_report["diagnosis"] = diagnosis
+                report.update({key: value for key, value in attempt_report.items() if key != "accepted"})
+                if attempt_report["origin"] == "cache_revalidated":
+                    file.unlink(missing_ok=True)
+                    continue
+                save_feedback(diagnostic, binding, diagnosis, allowed_feedback)
+                history = append_feedback(history, diagnosis, allowed_feedback)
+                if native_attempts == 1:
+                    correction = diagnosis
+                    continue
+                raise ValueError("NATIVE_STAGE_CONTRACT") from None
             proposal = {**updates, **edits}
             verdict = "PASS"
             failure = "NATIVE_STAGE_CONTRACT"
