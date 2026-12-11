@@ -425,6 +425,7 @@ jobs:
     outputs:
       general_gap: ${{ steps.lifecycle.outputs.general_gap }}
       backlog_open: ${{ steps.lifecycle.outputs.backlog_open }}
+      backlog_snapshot: ${{ steps.lifecycle.outputs.backlog_snapshot }}
     permissions:
       contents: read
       pull-requests: read
@@ -966,8 +967,9 @@ jobs:
           repositories: gaslux
           permission-contents: write
           permission-pull-requests: write
-      - name: Apply the next reviewed product patch or statically validated candidate and open a dev PR
+      - name: Recover backlog first or publish an eligible new candidate
         env:
+          GASLUX_BACKLOG_START: ${{ needs.dev_lifecycle.outputs.backlog_snapshot }}
           GH_TOKEN: ${{ steps.publisher.outputs.token }}
           GASLUX_DEV_READ_TOKEN: ${{ github.token }}
           GASLUX_DEV_AUTONOMY_ENABLED: ${{ vars.GASLUX_DEV_AUTONOMY_ENABLED }}

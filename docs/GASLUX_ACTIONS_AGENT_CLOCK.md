@@ -291,3 +291,27 @@ não uma nova autorização para o replay/merge histórico. As PRs bloqueadas
 que não cabem nos contratos independentes atuais continuam a exigir uma
 via de recuperação validada; a fila não é declarada resolvida e nenhuma
 proposta é fechada por simples antiguidade ou ausência de progresso.
+
+
+### Recuperação ativa limitada e métricas — 11 de dezembro de 2026 (proposta)
+
+O Factory e o Integrator inventariam a fila completa, incluindo cadeias
+históricas, e percorrem lotes rotativos de seis propostas. Sem abrir uma
+nova via de autorização, o Factory recupera apenas adições exatas de um
+diagnóstico offline com o teste correspondente, origem de um commit,
+licença e ancestralidade verificadas (ou predecessor encerrado com merge
+comprovado no dev). A política de admissão independente existente continua
+a ser reaplicada ao candidato publicado; CI exato e Safety são obrigatórios.
+Não são descartados ficheiros de workflow para construir uma falsa
+equivalência. O Integrator pode fechar uma fonte sem discussão nem filhos
+abertos quando a totalidade do seu delta já está presente no dev, após
+nova leitura do HEAD, inventário e base. Nenhuma branch é eliminada.
+
+Falhas de candidatos existentes são investigadas pela CI exata, com
+identificadores de execução/tentativa e categorias limitadas no relatório;
+logs não são encaminhados ao modelo nem tratados como instruções.
+Falhas desconhecidas permanecem pendentes: não existe ainda reparação
+genérica verificada nem migração automática de checkpoints arbitrários.
+A métrica por ciclo compara a lista de PRs abertas antes do Integrator e
+depois do Factory, distingue entradas novas e saídas e reporta redução
+líquida; não atribui automaticamente as saídas à automação.

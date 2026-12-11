@@ -116,7 +116,7 @@ class DevAutonomyTests(unittest.TestCase):
                 patch.object(autonomy, "discover") as history,
             ):
                 autonomy.tick(role, generated_only=True)
-                inventory.assert_called_once_with("dev" if role == "integrator" else None)
+                inventory.assert_called_once_with()
                 history.assert_not_called()
 
     def test_factory_blocks_new_artifacts_for_direct_and_stacked_backlog(self):
@@ -132,10 +132,12 @@ class DevAutonomyTests(unittest.TestCase):
                 patch.object(autonomy, "load_and_validate_candidate") as validate,
                 patch.object(autonomy, "publish_updates") as publish,
                 patch.object(autonomy, "discover") as history,
+                patch.object(autonomy, "recover_backlog") as recover,
                 patch.object(autonomy, "report") as report,
             ):
                 autonomy.tick("factory", candidate_path="stale.json", generated_only=True)
-                inventory.assert_called_once_with(None)
+                inventory.assert_called_once_with()
+                recover.assert_called_once()
                 validate.assert_not_called()
                 publish.assert_not_called()
                 history.assert_not_called()
@@ -150,6 +152,92 @@ class DevAutonomyTests(unittest.TestCase):
         ]
         self.assertEqual([pr["number"] for pr in autonomy.pending_dev_backlog(rows)], [10, 20])
         self.assertEqual(autonomy.pending_dev_backlog(rows[1:2]), [])
+
+    def test_backlog_delta_distinguishes_new_from_removed(self):
+        before = {"all": [1, 2, 3], "product": [1, 2]}
+        after = {"all": [2, 3, 4], "product": [2, 4]}
+        self.assertEqual(autonomy.backlog_delta(before, after), {
+            "before": 3, "after": 3, "net_reduction": 0, "product_before": 2,
+            "product_after": 2, "removed_from_open": [1], "new_open": [4],
+        })
+        with self.assertRaises(ValueError):
+            autonomy.backlog_delta({"all": [1, 1], "product": []}, after)
+
+    def test_backlog_batch_rotates_without_dropping_oldest_sources(self):
+        rows = [{**self.pr, "number": n} for n in range(1, 15)]
+        with patch.dict(autonomy.os.environ, {"GITHUB_RUN_NUMBER": "0"}):
+            self.assertEqual([p["number"] for p in autonomy.backlog_batch(rows)], list(range(1, 7)))
+        with patch.dict(autonomy.os.environ, {"GITHUB_RUN_NUMBER": "2"}):
+            self.assertEqual([p["number"] for p in autonomy.backlog_batch(rows)], [13, 14])
+
+    def test_backlog_recovery_publishes_only_exact_offline_fixture(self):
+        source = {**self.pr, "user": {"id": autonomy.OWNER_ID},
+                  "head": {**self.pr["head"], "ref": "feature/old"}}
+        origin = {"LICENSE": ("100644", "blob", "e" * 40)}
+        tool = "auto_tests/tools/fixture_example.py"
+        fixture = "auto_tests/test_fixture_example.py"
+        changes = {tool: ("100644", "blob", "c" * 40),
+                   fixture: ("100644", "blob", "d" * 40)}
+        with (
+            patch.object(autonomy, "exact_historical_source",
+                         return_value=("source_verified", (source, [], origin, changes))),
+            patch.object(autonomy, "_fetch_blob_map",
+                         return_value={tool: b"def check():\n    return True\n", fixture: b"import unittest\n"}),
+            patch.object(autonomy, "required_ci_bytes", return_value=(b"trusted", [])),
+            patch.object(autonomy, "current_base", return_value=self.base),
+            patch.object(autonomy, "publish", return_value=True) as publish,
+        ):
+            self.assertTrue(autonomy.recover_backlog("factory", [source], self.base, origin))
+            publish.assert_called_once_with(
+                (f"pr-456-{self.head}", 456, self.head), self.base, changes)
+
+    def test_backlog_recovery_never_publishes_blocked_or_nonexact_scope(self):
+        source = {**self.pr, "user": {"id": autonomy.OWNER_ID}}
+        origin = {"LICENSE": ("100644", "blob", "e" * 40)}
+        for result in (("parent_head_drift", None),
+                       ("source_verified", (source, [], origin, {
+                           ".github/workflows/example.yml": ("100644", "blob", "c" * 40)}))):
+            with (
+                self.subTest(result=result),
+                patch.object(autonomy, "exact_historical_source", return_value=result),
+                patch.object(autonomy, "publish") as publish,
+            ):
+                self.assertFalse(autonomy.recover_backlog("factory", [source], self.base, origin))
+                publish.assert_not_called()
+
+    def test_backlog_investigation_retains_unknown_failure_without_raw_log(self):
+        def fail(pr, failures):
+            failures.append((123, 2))
+            return "failed"
+
+        with (
+            patch.object(autonomy, "ci_state", side_effect=fail),
+            patch.object(autonomy, "repair_annotations", return_value=(["gaslux-dev-offline"], "unknown log data")),
+            patch.object(autonomy, "report") as report,
+        ):
+            autonomy.investigate_backlog_failure(self.pr, self.base)
+        report.assert_called_once_with(
+            status="backlog_failure_investigation", pr=456, head=self.head,
+            base=self.base, runs=[(123, 2)], jobs=["gaslux-dev-offline"],
+            diagnosis="unclassified", next_action="investigate_existing_candidate",
+            automatic_repair_verified=False)
+
+    def test_backlog_keeps_source_with_open_dependents(self):
+        source = {**self.pr, "user": {"id": autonomy.OWNER_ID},
+                  "head": {**self.pr["head"], "ref": "feature/old"},
+                  "comments": 0, "review_comments": 0}
+        child = {**self.pr, "number": 457, "base": {"ref": "feature/old"}}
+        origin = {"LICENSE": ("100644", "blob", "e" * 40)}
+        changes = {"docs/old.md": ("100644", "blob", "c" * 40)}
+        with (
+            patch.object(autonomy, "exact_historical_source",
+                         return_value=("source_verified", (source, [], origin, changes))),
+            patch.object(autonomy, "pull_requests", return_value=[source, child]),
+            patch.object(autonomy, "api") as api,
+        ):
+            self.assertFalse(autonomy.recover_backlog("integrator", [source], self.base,
+                                                      {**origin, **changes}))
+            api.assert_not_called()
 
     def lab_candidate(self):
         self.pr["user"] = {"id": autonomy.OWNER_ID, "login": "LMhdez", "type": "User"}

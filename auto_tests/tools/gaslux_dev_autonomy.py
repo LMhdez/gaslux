@@ -180,6 +180,45 @@ def pending_dev_backlog(prs):
     )
 
 
+def backlog_snapshot(prs):
+    return {"all": sorted(pr["number"] for pr in prs),
+            "product": [pr["number"] for pr in pending_dev_backlog(prs)]}
+
+
+def backlog_delta(before, after):
+    for snapshot in (before, after):
+        if (type(snapshot) is not dict or set(snapshot) != {"all", "product"}
+                or any(type(ids) is not list or len(ids) > 2000
+                       or any(type(n) is not int or n <= 0 for n in ids)
+                       or len(set(ids)) != len(ids) for ids in snapshot.values())
+                or not set(snapshot["product"]) <= set(snapshot["all"])):
+            raise ValueError("Invalid backlog snapshot")
+    return {"before": len(before["all"]), "after": len(after["all"]),
+            "net_reduction": len(before["all"]) - len(after["all"]),
+            "product_before": len(before["product"]), "product_after": len(after["product"]),
+            "removed_from_open": sorted(set(before["all"]) - set(after["all"])),
+            "new_open": sorted(set(after["all"]) - set(before["all"]))}
+
+
+def record_backlog_delta():
+    raw = os.getenv("GASLUX_BACKLOG_START", "")
+    if not raw:
+        report(status="backlog_metrics_unavailable", reason="no_start_snapshot")
+        return
+    before = json.loads(raw)
+    after = backlog_snapshot([pr for pr in pull_requests() if same_repo(pr)])
+    result = backlog_delta(before, after)
+    report(status="backlog_cycle_delta", **result)
+    summary = os.getenv("GITHUB_STEP_SUMMARY")
+    if summary:
+        with open(summary, "a", encoding="utf-8") as out:
+            out.write("### Backlog cycle (observed, not proof of attribution)\n\n")
+            out.write(f"Open PRs: {result['before']} → {result['after']}; "
+                      f"net reduction: {result['net_reduction']}.\n\n")
+            out.write(f"Removed from open: {result['removed_from_open']}; "
+                      f"new open: {result['new_open']}.\n")
+
+
 def publisher_created(pr):
     user = pr.get("user") or {}
     return (user.get("id"), user.get("login"), user.get("type")) == (PUBLISHER_ID, PUBLISHER_LOGIN, "Bot")
@@ -1840,6 +1879,187 @@ def validate_published_gen_pr(pr, base, live):
     return bind_generated_updates(pr_bytes, live) is not None
 
 
+BACKLOG_BATCH = 6
+
+
+def backlog_batch(prs):
+    """Bound investigation; rotate across the entire queue, not just recent PRs."""
+    ordered = pending_dev_backlog(prs)
+    run = os.getenv("GITHUB_RUN_NUMBER", "0")
+    count = max(1, (len(ordered) + BACKLOG_BATCH - 1) // BACKLOG_BATCH)
+    slot = int(run) % count if run.isdecimal() else 0
+    return ordered[slot * BACKLOG_BATCH:(slot + 1) * BACKLOG_BATCH]
+
+
+def backlog_ancestor(parent, base):
+    if not all(SHA.fullmatch(s or "") for s in (parent, base)):
+        return False
+    if parent == base:
+        return True
+    relation = api("GET", f"/compare/{parent}...{base}")
+    return (relation.get("base_commit", {}).get("sha") == parent
+            and relation.get("merge_base_commit", {}).get("sha") == parent
+            and relation.get("status") in ("ahead", "identical")
+            and type(relation.get("behind_by")) is int and relation["behind_by"] == 0)
+
+
+def exact_historical_source(pr, base):
+    """Return full source delta only for a verified one-commit historical PR.
+
+    This is recovery selection, not an alternative to additional_candidate,
+    CI, or independent Safety. No workflow paths are stripped.
+    """
+    number = pr["number"]
+    current = api("GET", f"/pulls/{number}", cache=False)
+    head, target = current.get("head") or {}, current.get("base") or {}
+    if (current.get("state") != "open" or not same_repo(current)
+            or (target.get("repo") or {}).get("full_name") != REPO
+            or head.get("sha") != pr["head"]["sha"]
+            or target.get("ref") != pr["base"]["ref"]
+            or target.get("ref") in ("main", None)
+            or (current.get("user") or {}).get("id") != OWNER_ID
+            or any(_has_blocking_marker(v) for v in
+                   (current.get("title"), current.get("body"), head.get("ref")))
+            or not SHA.fullmatch(head.get("sha") or "")):
+        return "source_unverified", None
+    if not additional_unobstructed(current):
+        return "source_hold", None
+    reviews = api("GET", f"/pulls/{number}/reviews?per_page=100", cache=False)
+    if (not isinstance(reviews, list) or len(reviews) >= 100
+            or any(r.get("state") == "CHANGES_REQUESTED" for r in reviews)):
+        return "source_review_blocked", None
+    parents = api("GET", f"/git/commits/{head['sha']}")["parents"]
+    if len(parents) != 1:
+        return "multi_commit_investigation", None
+    parent = parents[0]["sha"]
+    if not SHA.fullmatch(parent):
+        return "source_unverified", None
+    if target["ref"] != "dev" and target.get("sha") != parent:
+        return "parent_head_drift", None
+    if not backlog_ancestor(parent, base):
+        # The existing closed-parent resolver proves squash/rebase containment.
+        # Its result is only a dependency hint; all source bytes still undergo
+        # exact replay selection and the existing independent admission.
+        if target["ref"] == "dev":
+            return "parent_not_integrated", None
+        from gaslux_agent_reconcile import historical_merged_parent
+
+        proof = historical_merged_parent(target["ref"], parent, {"dev": base})
+        if (proof.get("dependency_state") != "MERGED_PARENT_REPLAY_REQUIRED"
+                or proof.get("root_sha") != base):
+            return proof.get("dependency_state", "parent_not_integrated"), None
+    origin, source = tree(parent), tree(head["sha"])
+    changes = delta(origin, source)
+    if (not changes or origin.get("LICENSE") != source.get("LICENSE")
+            or not origin.get("LICENSE")):
+        return "empty_or_license_changed", None
+    return "source_verified", (current, reviews, origin, changes)
+
+
+def investigate_backlog_failure(pr, base):
+    """Read exact-head CI evidence; never forward raw logs or execute their text."""
+    failures = []
+    verdict = ci_state(pr, failures)
+    if verdict != "failed":
+        report(status="backlog_candidate_state", pr=pr["number"], head=pr["head"]["sha"],
+               base=base, ci=verdict)
+        return
+    jobs, logs = repair_annotations(failures)
+    # Fixed categories only. Exact run/attempt is the investigation locator.
+    diagnosis = ("missing_import" if "ModuleNotFoundError" in logs or "ImportError" in logs
+                 else "syntax" if "SyntaxError" in logs
+                 else "assertion" if "AssertionError" in logs
+                 else "unclassified")
+    report(status="backlog_failure_investigation", pr=pr["number"], head=pr["head"]["sha"],
+           base=base, runs=failures, jobs=sorted(set(jobs) & CHECKS),
+           diagnosis=diagnosis, next_action="investigate_existing_candidate",
+           automatic_repair_verified=False)
+
+
+def recover_backlog(role, prs, base, live):
+    """Recover only work admitted by the unchanged exact historical contract."""
+    for pr in backlog_batch(prs):
+        number, head = pr["number"], pr["head"]["sha"]
+        if publisher_created(pr):
+            if role == "factory" and pr["base"]["ref"] == "dev":
+                try:
+                    investigate_backlog_failure(pr, base)
+                except (RuntimeError, ValueError, OSError, KeyError, TypeError):
+                    report(status="backlog_investigation_unavailable", pr=number, head=head)
+            continue
+        if (pr.get("user") or {}).get("id") != OWNER_ID:
+            continue
+        try:
+            status, source = exact_historical_source(pr, base)
+            if source is None:
+                report(status="backlog_blocked", pr=number, head=head, reason=status)
+                continue
+            current, reviews, origin, changes = source
+            if origin["LICENSE"] != live.get("LICENSE"):
+                report(status="backlog_blocked", pr=number, head=head, reason="license_drift")
+                continue
+            if all(live.get(path) == blob for path, blob in changes.items()):
+                if role != "integrator":
+                    continue
+                # Preserve discussion and open dependent branches. Re-read the
+                # source and inventory before closure; the complete delta must
+                # be present, including workflow files, not a filtered subset.
+                if (reviews or current.get("comments") != 0
+                        or current.get("review_comments") != 0
+                        or current.get("requested_reviewers") or current.get("requested_teams")):
+                    report(status="backlog_blocked", pr=number, head=head, reason="discussion")
+                    continue
+                fresh = [row for row in pull_requests() if same_repo(row)]
+                if any(row["base"]["ref"] == current["head"]["ref"] for row in fresh):
+                    report(status="backlog_blocked", pr=number, head=head, reason="open_dependents")
+                    continue
+                fresh_status, checked = exact_historical_source(pr, base)
+                if (fresh_status != "source_verified" or checked is None
+                        or checked[1] or checked[0].get("comments") != 0
+                        or checked[0].get("review_comments") != 0
+                        or checked[0].get("requested_reviewers") or checked[0].get("requested_teams")
+                        or checked[3] != changes or current_base() != base):
+                    continue
+                result = api("PATCH", f"/pulls/{number}", {"state": "closed"})
+                if (result.get("state") != "closed" or result.get("merged") is not False
+                        or (result.get("head") or {}).get("sha") != head or current_base() != base):
+                    raise RuntimeError("Historical closure drift")
+                report(status="historical_source_reconciled", pr=number, head=head,
+                       base=base, refs_deleted=False)
+                return True
+            if role != "factory":
+                continue
+            fixture = offline_fixture(changes)
+            if (not fixture or any(path in origin or path in live for path in changes)
+                    or any(entry is None or entry[:2] != ("100644", "blob")
+                           for entry in changes.values())):
+                report(status="backlog_blocked", pr=number, head=head,
+                       reason="independent_recovery_scope_missing")
+                continue
+            sources = _fetch_blob_map(changes)
+            tool = next(path for path in changes if path != fixture)
+            if not all(resolver.is_allowed_path(path) and offline_python(path, raw, tool)
+                       for path, raw in sources.items()):
+                report(status="backlog_blocked", pr=number, head=head, reason="offline_scope_rejected")
+                continue
+            task = (f"pr-{number}-{head}", number, head)
+            # Do not publish a second PR for the same source and base.
+            candidate = candidate_branch(task, base)
+            if any(row["head"]["ref"] == candidate for row in prs):
+                report(status="backlog_existing_candidate", pr=number, head=head)
+                continue
+            if required_ci_bytes(live) is None or current_base() != base:
+                continue
+            status, checked = exact_historical_source(pr, base)
+            if status != "source_verified" or checked is None or checked[3] != changes:
+                continue
+            if publish(task, base, changes):
+                return True
+        except (RuntimeError, ValueError, OSError, KeyError, TypeError, SyntaxError, RecursionError):
+            report(status="backlog_investigation_unavailable", pr=number, head=head)
+    return False
+
+
 def tick(role, *, candidate_path=None, candidate_dir=None, generated_only=False):
     # A CI wake-up cannot run inference. The Integrator inventories the live
     # PRs itself; do not repeat that API-heavy scan just to admit its job.
@@ -1850,22 +2070,21 @@ def tick(role, *, candidate_path=None, candidate_dir=None, generated_only=False)
     live = tree(base)
     if role != "lifecycle" and not policy_ready():
         raise RuntimeError("dev does not have the authorized technical-check-only ruleset")
-    # The operational Factory must see historical stacks as well as direct
-    # dev PRs. The Integrator retains its existing exact-dev admission scope.
-    inventory_base = "dev" if generated_only and role == "integrator" else None
-    all_prs = [pr for pr in pull_requests(inventory_base) if same_repo(pr)]
+    # Both operational roles need the full inventory for dependency-safe
+    # recovery. The existing merge admission still targets exact dev only.
+    all_prs = [pr for pr in pull_requests() if same_repo(pr)]
     prs = [pr for pr in all_prs if (pr.get("base") or {}).get("ref") == "dev"]
     open_branches = {pr["head"]["ref"]: pr for pr in prs}
     if role == "factory":
         if generated_only:
             backlog = pending_dev_backlog(all_prs)
             if backlog:
-                # A fresh inventory at publication time also rejects artifacts
-                # generated before a concurrent PR appeared. Do not activate
-                # the broader historical publication/merge routes here.
+                # New features remain blocked; recovery uses the already
+                # admitted exact offline diagnostic contract only.
                 report(status="backlog_first", open_count=len(backlog),
                        oldest=backlog[0]["number"], prs=[pr["number"] for pr in backlog],
                        new_feature_publication=False)
+                recover_backlog("factory", all_prs, base, live)
                 return
         candidates = ([candidate_path] if candidate_path else [])
         if candidate_dir:
@@ -1891,6 +2110,8 @@ def tick(role, *, candidate_path=None, candidate_dir=None, generated_only=False)
                 if extra and integrate(pr, base, extra=extra):
                     return
     if generated_only:
+        if role == "integrator" and pending_dev_backlog(all_prs):
+            recover_backlog("integrator", all_prs, base, live)
         return
     non_main_prs = [pr for pr in all_prs if (pr.get("base") or {}).get("ref") != "main"]
     tasks = discover(base, live, non_main_prs, api, tree)
@@ -1923,6 +2144,8 @@ def tick(role, *, candidate_path=None, candidate_dir=None, generated_only=False)
             with open(gh_out, "a", encoding="utf-8") as out_f:
                 out_f.write(f"general_gap={'true' if gaps else 'false'}\n")
                 out_f.write(f"backlog_open={'true' if backlog else 'false'}\n")
+                out_f.write("backlog_snapshot=" + json.dumps(
+                    backlog_snapshot(all_prs), separators=(",", ":")) + "\n")
         run = os.getenv("GITHUB_RUN_NUMBER", "")
         if os.getenv("GITHUB_EVENT_NAME") == "schedule" and run.isdecimal():
             sources = configured_sources()
@@ -2029,8 +2252,12 @@ def main():
 
         review_generated_candidate(review_app_actor("safety"))
     else:
-        tick(args.role, candidate_path=args.candidate, candidate_dir=args.candidate_dir,
-             generated_only=args.generated_only)
+        try:
+            tick(args.role, candidate_path=args.candidate, candidate_dir=args.candidate_dir,
+                 generated_only=args.generated_only)
+        finally:
+            if args.role == "factory" and args.generated_only:
+                record_backlog_delta()
 
 
 if __name__ == "__main__":
