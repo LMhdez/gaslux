@@ -282,6 +282,31 @@ class DevAutonomyTests(unittest.TestCase):
                 "source_sha": self.head, "updates_b64": {}}))
             self.assertIsNone(autonomy.load_and_validate_candidate(path, self.base, {}))
 
+    def test_replay_recovery_follows_all_intermediate_dependencies(self):
+        owner = {"id": autonomy.OWNER_ID}
+        root = {**self.pr, "number": 123, "user": owner,
+                "head": {**self.pr["head"], "ref": "feature/root", "sha": "c" * 40}}
+        middle = {**self.pr, "number": 124, "user": owner,
+                  "head": {**self.pr["head"], "ref": "feature/middle", "sha": "d" * 40},
+                  "base": {"ref": "feature/root", "sha": "c" * 40}}
+        source = {**self.pr, "number": 125, "user": owner,
+                  "head": {**self.pr["head"], "ref": "feature/source", "sha": "e" * 40},
+                  "base": {"ref": "feature/middle", "sha": "d" * 40}}
+        replay = {**self.pr, "head": {**self.pr["head"],
+                  "ref": autonomy.PREFIX + "pr-125-" + "e" * 40 + "-" + self.base}}
+        rows = [replay, source, middle, root]
+        with patch.object(autonomy, "backlog_batch", return_value=[replay]):
+            self.assertEqual(autonomy.backlog_recovery_order(rows), [root, middle, source, replay])
+
+    def test_same_source_replay_blocks_parallel_publication_across_bases(self):
+        source_head = "e" * 40
+        previous = {**self.pr, "head": {**self.pr["head"],
+                    "ref": autonomy.PREFIX + "pr-125-" + source_head + "-" + "c" * 40}}
+        self.assertEqual(autonomy.existing_source_replay([previous], 125, source_head), previous)
+        self.assertIsNone(autonomy.existing_source_replay([previous], 125, "f" * 40))
+        self.assertIsNone(autonomy.existing_source_replay([{**previous, "state": "closed"}],
+                                                         125, source_head))
+
     def test_dependency_recovery_prioritizes_exact_root_not_drifted_parent(self):
         parent = {**self.pr, "number": 123,
                   "head": {**self.pr["head"], "ref": "feature/parent", "sha": "c" * 40}}

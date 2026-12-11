@@ -2293,16 +2293,27 @@ def backlog_batch(prs):
 
 
 def backlog_recovery_order(prs):
-    """Prioritize verified dependency roots without losing the rotating batch."""
+    """Order the complete bounded dependency chain, including replay sources."""
     batch = backlog_batch(prs)
-    heads = {}
+    heads, numbers = {}, {}
     for pr in prs:
         heads.setdefault(pr["head"]["ref"], []).append(pr)
+        numbers[pr["number"]] = pr
     selected, seen = [], set()
     for pr in batch:
-        root, visited = pr, {pr["number"]}
+        chain, visited = [pr], {pr["number"]}
+        # Replay branches bind both the historical PR number and its exact HEAD.
+        replay = re.fullmatch(r"bot/gaslux-reuse-pr-([1-9][0-9]*)-([0-9a-f]{40})-([0-9a-f]{40})",
+                              pr["head"]["ref"]) if publisher_created(pr) else None
+        if replay:
+            source = numbers.get(int(replay[1]))
+            if (source is not None and same_repo(source)
+                    and (source.get("base") or {}).get("ref") != "main"
+                    and source["head"]["sha"] == replay[2] and source["number"] not in visited):
+                chain.append(source)
+                visited.add(source["number"])
         for _ in range(8):
-            target = root.get("base") or {}
+            target = chain[-1].get("base") or {}
             if target.get("ref") in ("dev", "main"):
                 break
             matches = heads.get(target.get("ref"), [])
@@ -2311,17 +2322,31 @@ def backlog_recovery_order(prs):
             parent = matches[0]
             if (parent["number"] in visited or parent["head"]["sha"] != target.get("sha")
                     or not SHA.fullmatch(parent["head"]["sha"] or "")):
-                root = pr
+                chain = [pr]
                 break
             visited.add(parent["number"])
-            root = parent
+            chain.append(parent)
         else:
-            root = pr
-        for candidate in (root, pr):
+            chain = [pr]
+        for candidate in reversed(chain):
             if candidate["number"] not in seen:
                 selected.append(candidate)
                 seen.add(candidate["number"])
+                if len(selected) >= 3 * BACKLOG_BATCH:
+                    return selected
     return selected
+
+
+def existing_source_replay(prs, number, head):
+    """One outstanding exact-source replay, even across different dev bases."""
+    if type(number) is not int or number <= 0 or not SHA.fullmatch(head or ""):
+        return None
+    prefix = f"{PREFIX}pr-{number}-{head}-"
+    return next((pr for pr in sorted(prs, key=lambda row: row["number"])
+                 if publisher_created(pr) and same_repo(pr) and pr.get("state") == "open"
+                 and pr["base"]["ref"] == "dev"
+                 and pr["head"]["ref"].startswith(prefix)
+                 and SHA.fullmatch(pr["head"]["ref"].removeprefix(prefix))), None)
 
 
 def duplicate_replay_identity(pr):
@@ -2615,15 +2640,17 @@ def recover_backlog(role, prs, base, live):
                 report(status="backlog_blocked", pr=number, head=head, reason="offline_scope_rejected")
                 continue
             task = (f"pr-{number}-{head}", number, head)
-            # Do not publish a second PR for the same source and base.
-            candidate = candidate_branch(task, base)
-            if any(row["head"]["ref"] == candidate for row in prs):
-                report(status="backlog_existing_candidate", pr=number, head=head)
+            # Recover a previous replay instead of multiplying the same
+            # historical source across advancing dev bases.
+            existing = existing_source_replay(prs, number, head)
+            if existing is not None:
+                report(status="backlog_existing_candidate", pr=number, head=head,
+                       existing_pr=existing["number"])
                 continue
             if required_ci_bytes(live) is None or current_base() != base:
                 continue
             fresh = [row for row in pull_requests() if same_repo(row)]
-            if any(row["head"]["ref"] == candidate for row in fresh):
+            if existing_source_replay(fresh, number, head) is not None:
                 continue
             status, checked = exact_historical_source(pr, base, inventory=fresh, live=live)
             if status != "source_verified" or checked is None or checked[3] != changes:

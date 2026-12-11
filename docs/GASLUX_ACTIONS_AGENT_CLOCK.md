@@ -465,3 +465,10 @@ sem autorização implícita de alterar asserções. Falhas de produto,
 candidatos históricos fora dos contratos e erros de infraestrutura
 continuam bloqueados. Nenhuma aprovação ou convergência operacional
 é inferida deste mecanismo.
+
+
+A ordenação inclui os predecessores intermédios e a origem exata de
+cada replay do Publisher, até 18 elementos distintos por ciclo. Uma
+proposta da mesma origem e HEAD já aberta noutra base impede publicação
+paralela; tenta-se recuperar o candidato existente. Não se interpreta
+uma relação de dependência como autorização para integrar.
