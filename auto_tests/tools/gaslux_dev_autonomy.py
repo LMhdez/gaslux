@@ -182,7 +182,7 @@ def pending_dev_backlog(prs):
 
 def backlog_snapshot(prs):
     return {"all": sorted(pr["number"] for pr in prs),
-            "product": [pr["number"] for pr in pending_dev_backlog(prs)]}
+            "product": [pr["number"] for pr in pending_dev_backlog([p for p in prs if same_repo(p)])]}
 
 
 def backlog_delta(before, after):
@@ -200,19 +200,20 @@ def backlog_delta(before, after):
             "new_open": sorted(set(after["all"]) - set(before["all"]))}
 
 
-def record_backlog_delta():
-    raw = os.getenv("GASLUX_BACKLOG_START", "")
-    if not raw:
-        report(status="backlog_metrics_unavailable", reason="no_start_snapshot")
-        return
-    before = json.loads(raw)
-    after = backlog_snapshot([pr for pr in pull_requests() if same_repo(pr)])
+def record_backlog_delta(before=None, *, scope="cycle"):
+    if before is None:
+        raw = os.getenv("GASLUX_BACKLOG_START", "") if scope == "cycle" else ""
+        if not raw:
+            report(status="backlog_metrics_unavailable", reason="no_start_snapshot", scope=scope)
+            return
+        before = json.loads(raw)
+    after = backlog_snapshot(list(pull_requests()))
     result = backlog_delta(before, after)
-    report(status="backlog_cycle_delta", **result)
+    report(status="backlog_cycle_delta", scope=scope, **result)
     summary = os.getenv("GITHUB_STEP_SUMMARY")
     if summary:
         with open(summary, "a", encoding="utf-8") as out:
-            out.write("### Backlog cycle (observed, not proof of attribution)\n\n")
+            out.write(f"### Backlog {scope} (observed, not proof of attribution)\n\n")
             out.write(f"Open PRs: {result['before']} → {result['after']}; "
                       f"net reduction: {result['net_reduction']}.\n\n")
             out.write(f"Removed from open: {result['removed_from_open']}; "
@@ -2369,7 +2370,7 @@ def recover_backlog(role, prs, base, live):
     return False
 
 
-def tick(role, *, candidate_path=None, candidate_dir=None, generated_only=False):
+def tick(role, *, candidate_path=None, candidate_dir=None, generated_only=False, snapshot_sink=None):
     # A CI wake-up cannot run inference. The Integrator inventories the live
     # PRs itself; do not repeat that API-heavy scan just to admit its job.
     if role == "lifecycle" and os.getenv("GITHUB_EVENT_NAME") == "workflow_run":
@@ -2381,7 +2382,16 @@ def tick(role, *, candidate_path=None, candidate_dir=None, generated_only=False)
         raise RuntimeError("dev does not have the authorized technical-check-only ruleset")
     # Both operational roles need the full inventory for dependency-safe
     # recovery. The existing merge admission still targets exact dev only.
-    all_prs = [pr for pr in pull_requests() if same_repo(pr)]
+    inventory = list(pull_requests())
+    all_prs = [pr for pr in inventory if same_repo(pr)]
+    if role == "integrator" and generated_only:
+        snapshot = backlog_snapshot(inventory)
+        if snapshot_sink is not None:
+            snapshot_sink.append(snapshot)
+        gh_out = os.getenv("GITHUB_OUTPUT")
+        if gh_out:
+            with open(gh_out, "a", encoding="utf-8") as out_f:
+                out_f.write("backlog_snapshot=" + json.dumps(snapshot, separators=(",", ":")) + "\n")
     prs = [pr for pr in all_prs if (pr.get("base") or {}).get("ref") == "dev"]
     open_branches = {pr["head"]["ref"]: pr for pr in prs}
     if role == "factory":
@@ -2456,7 +2466,7 @@ def tick(role, *, candidate_path=None, candidate_dir=None, generated_only=False)
                 out_f.write(f"general_gap={'true' if gaps else 'false'}\n")
                 out_f.write(f"backlog_open={'true' if backlog else 'false'}\n")
                 out_f.write("backlog_snapshot=" + json.dumps(
-                    backlog_snapshot(all_prs), separators=(",", ":")) + "\n")
+                    backlog_snapshot(inventory), separators=(",", ":")) + "\n")
         run = os.getenv("GITHUB_RUN_NUMBER", "")
         if os.getenv("GITHUB_EVENT_NAME") == "schedule" and run.isdecimal():
             sources = configured_sources()
@@ -2563,15 +2573,17 @@ def main():
 
         review_generated_candidate(review_app_actor("safety"))
     else:
+        start_snapshot = []
         try:
             tick(args.role, candidate_path=args.candidate, candidate_dir=args.candidate_dir,
-                 generated_only=args.generated_only)
+                 generated_only=args.generated_only, snapshot_sink=start_snapshot)
         finally:
-            if args.role == "factory" and args.generated_only:
+            if args.role in {"factory", "integrator"} and args.generated_only:
+                scope = "cycle" if args.role == "factory" else "integrator_interval"
                 try:
-                    record_backlog_delta()
+                    record_backlog_delta(start_snapshot[0] if start_snapshot else None, scope=scope)
                 except (RuntimeError, ValueError, OSError, KeyError, TypeError):
-                    report(status="backlog_metrics_unavailable", reason="end_snapshot_failed")
+                    report(status="backlog_metrics_unavailable", reason="end_snapshot_failed", scope=scope)
 
 
 if __name__ == "__main__":

@@ -386,3 +386,14 @@ no HEAD novo são obrigatórias. Não cria PR, não muda produto ou workflow,
 não permite uma segunda reparação e não altera permissões. Planos antigos
 que produzam a mesma árvore da proposta falhada são descartados. Erros
 sem esta correção comprovável continuam classificados para investigação.
+
+
+### Métricas nos ciclos acionados pela CI — proposta
+
+O Integrator captura o inventário inicial antes de qualquer ação, também
+nos ciclos workflow_run em que Lifecycle delega o inventário. Regista no
+final o intervalo do Integrator, inclusive perante erro, e fornece o
+snapshot ao Factory para medir o ciclo completo quando este é executado.
+O total inclui propostas de forks; a fila de trabalho permanece restrita
+ao próprio repositório. Medição ausente não equivale a progresso nulo.
+Os resultados distinguem contagem observada de ações comprovadas.

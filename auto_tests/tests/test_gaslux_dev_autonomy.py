@@ -250,6 +250,29 @@ class DevAutonomyTests(unittest.TestCase):
         ):
             self.assertEqual(list(autonomy.update_plans([self.pr], self.base, {}, scan_deltas=False)), [])
 
+    def test_backlog_snapshot_counts_foreign_pr_without_admitting_it(self):
+        foreign = {**self.pr, "number": 123,
+                   "head": {**self.pr["head"], "repo": {"full_name": "other/repo"}}}
+        self.assertEqual(autonomy.backlog_snapshot([self.pr, foreign]),
+                         {"all": [123, 456], "product": [456]})
+
+    def test_ci_wakeup_integrator_emits_start_snapshot_before_action(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "output"
+            sink = []
+            with (
+                patch.dict(autonomy.os.environ, {"GITHUB_EVENT_NAME": "workflow_run",
+                                                 "GITHUB_OUTPUT": str(path)}),
+                patch.object(autonomy, "current_base", return_value=self.base),
+                patch.object(autonomy, "tree", return_value={}),
+                patch.object(autonomy, "policy_ready", return_value=True),
+                patch.object(autonomy, "pull_requests", return_value=[]),
+                patch.object(autonomy, "close_superseded_generated"),
+            ):
+                autonomy.tick("integrator", generated_only=True, snapshot_sink=sink)
+            self.assertEqual(sink, [{"all": [], "product": []}])
+            self.assertEqual(path.read_text(), 'backlog_snapshot={"all":[],"product":[]}\n')
+
     def test_backlog_delta_distinguishes_new_from_removed(self):
         before = {"all": [1, 2, 3], "product": [1, 2]}
         after = {"all": [2, 3, 4], "product": [2, 4]}
