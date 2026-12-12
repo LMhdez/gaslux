@@ -15,7 +15,7 @@ import sys
 import tempfile
 import time
 from urllib.error import HTTPError
-from urllib.parse import urlencode, urlparse
+from urllib.parse import quote, urlencode, urlparse
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -280,9 +280,9 @@ BACKLOG_REPORT_STATUSES = frozenset({
     "backlog_existing_candidate", "backlog_candidate_state",
     "backlog_failure_investigation", "backlog_investigation_unavailable",
     "backlog_cycle_delta", "backlog_metrics_unavailable", "backlog_exit_evidence",
-    "backlog_replay_audit", "backlog_landed_replay_closed",
-    "historical_source_reconciled", "backlog_exact_duplicate_closed", "backlog_test_repair_published",
-    "backlog_repair_no_effect", "backlog_base_advanced", "backlog_investigation_routed",
+    "backlog_replay_audit", "backlog_closure_review_required", "backlog_closure_observation",
+    "backlog_immutable_recovery_review_required", "backlog_native_ref_preflight",
+    "backlog_repair_no_effect", "backlog_investigation_routed",
     "redundant_replay_closed",
     "redundant_generated_closed", "rejected_source_closed", "published", "merged",
 })
@@ -828,10 +828,7 @@ def additional_candidate(pr, base, live):
             return None
     head = pr["head"]["sha"]
     parents = [p["sha"] for p in api("GET", f"/git/commits/{head}")["parents"]]
-    if parents != [base]:
-        if not historical or not backlog_advance_proof(head, base, historical[3]):
-            return None
-    elif historical and historical[3] != base:
+    if parents != [base] or (historical and historical[3] != base):
         return None
     changes = delta(live, tree(head))
     if (not historical and changes == {LAB_WORKFLOW: ("100644", "blob", LAB_AFTER)}
@@ -2022,15 +2019,7 @@ def generated_commit_scope(branch, head, base, live):
     parents = api("GET", f"/git/commits/{head}")["parents"]
     parent_ids = [parent["sha"] for parent in parents]
     if parent_ids != [base]:
-        row = functional.task_for_id(branch.removeprefix(GEN_PREFIX))
-        if row is None:
-            return False
-        if len(parent_ids) == 1:
-            if (not branch.endswith("-" + base)
-                    or not exact_registered_test_repair(row, parent_ids[0], head, base, live, branch)):
-                return False
-        elif len(parent_ids) != 2 or not backlog_advance_proof(head, base, branch.rsplit("-", 1)[-1]):
-            return False
+        return False
     return generated_tree_scope(branch, head, base, live)
 
 
@@ -2104,8 +2093,44 @@ def exact_registered_test_repair(row, previous, head, base, live, branch):
     return repaired is not None and upstream_importer.git_blob_sha(repaired) == after[path][2]
 
 
+def native_ref_update_preflight(branch):
+    """Read effective native rules; absence of a restriction is not a grant.
+
+    The Publisher contract authorizes creation of immutable candidates, not
+    updating an existing candidate ref. Rules may be hidden or change after
+    a GET. There is deliberately no affirmative result or write fallback.
+    """
+    if not re.fullmatch(r"bot/gaslux-[a-z0-9-]{1,220}", branch or ""):
+        return "invalid_candidate_ref"
+    try:
+        rules = api("GET", "/rules/branches/" + quote(branch, safe=""), cache=False)
+        if (type(rules) is not list or any(type(r) is not dict
+                or type(r.get("type")) is not str for r in rules)):
+            return "native_rules_unverified"
+        if any(r["type"] == "update" for r in rules):
+            return "native_update_restricted"
+        return "native_update_authority_unproven"
+    except (RuntimeError, ValueError, OSError, TypeError, KeyError):
+        return "native_rules_unverified"
+
+
+def immutable_recovery_recommendation(pr, base, kind, expected_delta):
+    """Evidence for a separately reviewed immutable replacement, never a writer."""
+    branch, head = pr["head"]["ref"], pr["head"]["sha"]
+    verdict = native_ref_update_preflight(branch)
+    report(status="backlog_native_ref_preflight", pr=pr["number"], head=head,
+           base=base, verdict=verdict, existing_ref_update_authorized=False)
+    report(status="backlog_immutable_recovery_review_required", pr=pr["number"],
+           head=head, base=base, kind=kind, expected_delta=expected_delta,
+           original_preserved=True, publication_authorized=False,
+           new_pr=False, requires_fresh_ci_and_safety=True)
+    # This is not progress or a completed repair. Existing exact new-source
+    # publication may continue under its original admission contract.
+    return False
+
+
 def repair_registered_backlog_candidate(pr, base, live):
-    """One deterministic test repair on the same bot PR; no new PR or force."""
+    """Compute an exact deterministic repair for review, without updating refs."""
     branch, head = pr["head"]["ref"], pr["head"]["sha"]
     row = functional.task_for_id(branch.removeprefix(GEN_PREFIX))
     if (row is None or not branch.startswith(GEN_PREFIX) or not branch.endswith("-" + base)
@@ -2141,26 +2166,9 @@ def repair_registered_backlog_candidate(pr, base, live):
 
     if not unchanged_target():
         return False
-    sha = upstream_importer.git_blob_sha(repaired)
-    blob = api("POST", "/git/blobs", {"content": base64.b64encode(repaired).decode("ascii"),
-                                     "encoding": "base64"})
-    if blob.get("sha") != sha:
-        raise RuntimeError("Repair blob mismatch")
-    old_tree = api("GET", f"/git/commits/{head}")["tree"]["sha"]
-    new_tree = api("POST", "/git/trees", {"base_tree": old_tree,
-                   "tree": [{"path": path, "mode": "100644", "type": "blob", "sha": sha}]})["sha"]
-    candidate = api("POST", "/git/commits", {"message": "Repair registered test binding or formatting",
-                    "tree": new_tree, "parents": [head]})["sha"]
-    if not exact_registered_test_repair(row, head, candidate, base, live, branch):
-        raise RuntimeError("Repair identity or scope rejected")
-    if not generated_tree_scope(branch, candidate, base, live) or not unchanged_target():
-        return False
-    result = api("PATCH", "/git/refs/heads/" + branch, {"sha": candidate, "force": False})
-    if (result.get("object") or {}).get("sha") != candidate:
-        raise RuntimeError("Repair ref update uncertain")
-    report(status="backlog_test_repair_published", pr=pr["number"], head=candidate,
-           previous_head=head, base=base, new_pr=False, requires_fresh_ci_and_safety=True)
-    return True
+    expected_delta = delta(live, previous)
+    expected_delta[path] = ("100644", "blob", upstream_importer.git_blob_sha(repaired))
+    return immutable_recovery_recommendation(pr, base, "test_repair", expected_delta)
 
 
 MAX_BACKLOG_ADVANCES = 3
@@ -2227,7 +2235,7 @@ def backlog_advance_proof(head, base, pinned):
 
 
 def advance_backlog_candidate(pr, base, live, inventory):
-    """Advance a stale, unreviewed registered or exact offline replay in place."""
+    """Compute an exact forward-base replacement for review, without ref updates."""
     branch, head = pr["head"]["ref"], pr["head"]["sha"]
     historical = re.fullmatch(r"bot/gaslux-reuse-pr-([1-9][0-9]*)-([0-9a-f]{40})-([0-9a-f]{40})", branch)
     row = functional.task_for_id(branch.removeprefix(GEN_PREFIX)) if branch.startswith(GEN_PREFIX) else None
@@ -2284,26 +2292,7 @@ def advance_backlog_candidate(pr, base, live, inventory):
                 and current_base() == base)
     if required_ci_bytes(live) is None or not unchanged_target():
         return False
-    candidate_tree = api("POST", "/git/trees", {
-        "base_tree": api("GET", f"/git/commits/{base}")["tree"]["sha"],
-        "tree": [{"path": path, "mode": blob[0], "type": blob[1], "sha": blob[2]}
-                 for path, blob in sorted(changes.items())],
-    })["sha"]
-    candidate = api("POST", "/git/commits", {
-        "message": "Advance backlog candidate to current dev without changing its delta",
-        "tree": candidate_tree, "parents": [head, base],
-    })["sha"]
-    if not backlog_advance_proof(candidate, base, pinned):
-        raise RuntimeError("Backlog advance identity not verified")
-    if not unchanged_target():
-        return False
-    result = api("PATCH", "/git/refs/heads/" + branch, {"sha": candidate, "force": False})
-    if (result.get("object") or {}).get("sha") != candidate:
-        raise RuntimeError("Backlog advance ref update uncertain")
-    report(status="backlog_base_advanced", pr=pr["number"], head=candidate,
-           previous_head=head, previous_base=old_base, base=base, new_pr=False,
-           requires_fresh_ci_and_safety=True)
-    return True
+    return immutable_recovery_recommendation(pr, base, "base_advance", changes)
 
 
 BACKLOG_BATCH = 6
@@ -2393,8 +2382,54 @@ def duplicate_replay_identity(pr):
     return (target["sha"], parent[0], tree_sha)
 
 
+def closure_observation(expected, base):
+    """Observe external closure or drift, never infer authority from a readback."""
+    try:
+        current = api("GET", f"/pulls/{expected['number']}", cache=False)
+        same = (current.get("number") == expected["number"] and same_repo(current)
+                and current["head"]["sha"] == expected["head"]["sha"]
+                and current["head"]["ref"] == expected["head"]["ref"]
+                and current["base"]["sha"] == expected["base"]["sha"]
+                and current["base"]["ref"] == expected["base"]["ref"]
+                and current_base() == base)
+        if not same:
+            return "observed_drift"
+        if current.get("state") == "closed" and current.get("merged") is False:
+            return "observed_closed_exact"
+        if (current.get("state") == "open" and current.get("comments") == 0
+                and current.get("review_comments") == 0
+                and not current.get("requested_reviewers") and not current.get("requested_teams")
+                and not any(_has_blocking_marker(v) for v in
+                            (current.get("title"), current.get("body"), current["head"]["ref"]))
+                and additional_unobstructed(current)
+                and api("GET", f"/pulls/{expected['number']}/reviews?per_page=100", cache=False) == []
+                and not any(p["base"]["ref"] == current["head"]["ref"] for p in pull_requests())):
+            return "open_review_only"
+        return "observed_drift"
+    except (RuntimeError, ValueError, OSError, TypeError, KeyError):
+        return "ambiguous_readback"
+
+
+def recommend_backlog_closure(pr, base, reason, **evidence):
+    """No provider CAS covers HEAD, holds, reviews, dependents and base.
+
+    GitHub Update a pull request has state, but no composite precondition.
+    Keep the recommendation non-authoritative even on a clean observation.
+    An observed external close is not proof of authorized automatic closure.
+    """
+    observation = closure_observation(pr, base)
+    report(status="backlog_closure_observation", pr=pr["number"],
+           head=pr["head"]["sha"], base=base, observation=observation,
+           attribution="unverified", mutation_attempted=False)
+    if observation == "open_review_only":
+        report(status="backlog_closure_review_required", pr=pr["number"],
+               head=pr["head"]["sha"], base=base, reason=reason,
+               closure_authorized=False, refs_deleted=False, **evidence)
+    return False
+
+
 def close_exact_backlog_duplicate(prs, base):
-    """Close one undiscussed bot duplicate with an open, exact canonical peer."""
+    """Recommend exact duplicates for review; never close automatically."""
     groups = {}
     for pr in sorted(prs, key=lambda row: row["number"]):
         identity = duplicate_replay_identity(pr)
@@ -2427,14 +2462,9 @@ def close_exact_backlog_duplicate(prs, base):
                     or any((p.get("base") or {}).get("ref") == b["head"]["ref"] for p in fresh)
                     or current_base() != base):
                 continue
-            result = api("PATCH", f"/pulls/{b['number']}", {"state": "closed"})
-            if (result.get("state") != "closed" or result.get("merged") is not False
-                    or (result.get("head") or {}).get("sha") != b["head"]["sha"]):
-                raise RuntimeError("Duplicate closure response unverified")
-            report(status="backlog_exact_duplicate_closed", pr=b["number"], head=b["head"]["sha"],
-                   canonical_pr=a["number"], canonical_head=a["head"]["sha"], tree=identity[2],
-                   original_parent=identity[1], base=base, refs_deleted=False)
-            return True
+            recommend_backlog_closure(b, base, "exact_duplicate",
+                                      canonical_pr=a["number"], canonical_head=a["head"]["sha"],
+                                      tree=identity[2], original_parent=identity[1])
     return False
 
 
@@ -2474,11 +2504,7 @@ def replay_audit(pr, base, live):
 
 
 def reconcile_landed_backlog(prs, base, live):
-    """Do not close rejected sources or discard unique workflow changes.
-
-    Reuse the existing close authority for fully landed exact replays only.
-    No alternative admission or merge route is introduced.
-    """
+    """Recommend fully landed replays for review, with no automatic closure."""
     for pr in sorted(prs, key=lambda row: row["number"]):
         evidence = replay_audit(pr, base, live)
         if evidence is None:
@@ -2503,13 +2529,8 @@ def reconcile_landed_backlog(prs, base, live):
                 or not any(p["number"] == number and p["head"]["sha"] == head for p in inventory)
                 or current_base() != base or replay_audit(current, base, live) != evidence):
             continue
-        result = api("PATCH", f"/pulls/{number}", {"state": "closed"})
-        if (result.get("state") != "closed" or result.get("merged") is not False
-                or (result.get("head") or {}).get("sha") != head or current_base() != base):
-            raise RuntimeError("Landed replay closure response unverified")
-        report(status="backlog_landed_replay_closed", pr=number, head=head,
-               base=base, refs_deleted=False)
-        return True
+        recommend_backlog_closure(current, base, "landed_replay",
+                                  origin=evidence["origin"], paths=evidence["paths"])
     return False
 
 
@@ -2673,11 +2694,10 @@ def recover_backlog(role, prs, base, live):
                     investigate_backlog_failure(pr, base)
                 except (RuntimeError, ValueError, OSError, KeyError, TypeError):
                     report(status="backlog_investigation_unavailable", pr=number, head=head)
-                # No catch-and-continue around a possible branch write.
-                if repair_registered_backlog_candidate(pr, base, live):
-                    return True
-                if advance_backlog_candidate(pr, base, live, prs):
-                    return True
+                # Both recovery planners are evidence-only under existing
+                # ref restrictions; neither publishes a replacement.
+                repair_registered_backlog_candidate(pr, base, live)
+                advance_backlog_candidate(pr, base, live, prs)
             continue
         if (pr.get("user") or {}).get("id") != OWNER_ID:
             continue
@@ -2714,14 +2734,9 @@ def recover_backlog(role, prs, base, live):
                         or checked[0].get("requested_reviewers") or checked[0].get("requested_teams")
                         or checked[3] != changes or current_base() != base):
                     continue
-                mutation_started = True
-                result = api("PATCH", f"/pulls/{number}", {"state": "closed"})
-                if (result.get("state") != "closed" or result.get("merged") is not False
-                        or (result.get("head") or {}).get("sha") != head or current_base() != base):
-                    raise RuntimeError("Historical closure drift")
-                report(status="historical_source_reconciled", pr=number, head=head,
-                       base=base, refs_deleted=False)
-                return True
+                recommend_backlog_closure(checked[0], base, "historical_source_landed",
+                                          exact_delta=changes)
+                continue
             if role != "factory":
                 continue
             pending = historical_pending_delta(origin, changes, live)
@@ -2820,11 +2835,10 @@ def tick(role, *, candidate_path=None, candidate_dir=None, generated_only=False,
                 if branch not in open_branches and publish_updates(base=base, live=live, **plan):
                     return
     if role == "integrator":
-        if generated_only and len(prs) >= 2 and close_exact_backlog_duplicate(prs, base):
-            return
+        if generated_only and len(prs) >= 2:
+            close_exact_backlog_duplicate(prs, base)
         if generated_only:
-            if reconcile_landed_backlog(prs, base, live):
-                return
+            reconcile_landed_backlog(prs, base, live)
         else:
             close_superseded_generated(prs, base, live)
         for pr in sorted(prs, key=lambda row: row["number"]):

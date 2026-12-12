@@ -336,16 +336,15 @@ class DevAutonomyTests(unittest.TestCase):
             with (
                 self.subTest(accepted=accepted),
                 patch.object(autonomy, "duplicate_replay_identity", return_value=identity),
-                patch.object(autonomy, "api", side_effect=[a, b, [], [], result]) as api,
+                patch.object(autonomy, "api", side_effect=[a, b, [], []]) as api,
+                patch.object(autonomy, "recommend_backlog_closure") as recommend,
                 patch.object(autonomy, "additional_unobstructed", return_value=True),
                 patch.object(autonomy, "pull_requests", return_value=inventory),
                 patch.object(autonomy, "current_base", return_value=self.base),
             ):
-                self.assertEqual(autonomy.close_exact_backlog_duplicate([a, b], self.base), accepted)
-                writes = [c for c in api.call_args_list if c.args[0] != "GET"]
-                self.assertEqual(len(writes), int(accepted))
-                if accepted:
-                    api.assert_called_with("PATCH", "/pulls/456", {"state": "closed"})
+                self.assertFalse(autonomy.close_exact_backlog_duplicate([a, b], self.base))
+                self.assertEqual(sum(c.args[0] != "GET" for c in api.call_args_list), 0)
+                self.assertEqual(recommend.call_count, int(accepted))
 
     def test_registered_test_repair_preserves_all_assertions_and_rebinds_only_helper_import(self):
         row = autonomy.functional.SPECS["cachyos-archiso-integration"]
@@ -457,10 +456,69 @@ class DevAutonomyTests(unittest.TestCase):
                 patch.object(autonomy, "additional_unobstructed", return_value=True),
                 patch.object(autonomy, "current_base", return_value=self.base),
                 patch.object(autonomy, "pull_requests", return_value=inventory),
-                patch.object(autonomy, "api", side_effect=[pr, [], {**pr, "state": "closed", "merged": False}]) as api,
+                patch.object(autonomy, "api", side_effect=[pr, []]) as api,
+                patch.object(autonomy, "recommend_backlog_closure") as recommend,
             ):
-                self.assertEqual(autonomy.reconcile_landed_backlog([pr], self.base, {}), accepted)
-                self.assertEqual(sum(call.args[0] == "PATCH" for call in api.call_args_list), int(accepted))
+                self.assertFalse(autonomy.reconcile_landed_backlog([pr], self.base, {}))
+                self.assertEqual(sum(call.args[0] != "GET" for call in api.call_args_list), 0)
+                self.assertEqual(recommend.call_count, int(accepted))
+
+    def test_native_ref_preflight_denies_all_results_and_never_mutates(self):
+        branch = autonomy.GEN_PREFIX + "candidate-" + self.base
+        for rules, verdict in (([{"type": "update"}], "native_update_restricted"),
+                               ([], "native_update_authority_unproven"),
+                               ([{}], "native_rules_unverified"),
+                               (RuntimeError("403"), "native_rules_unverified")):
+            with (
+                self.subTest(verdict=verdict),
+                patch.object(autonomy, "api", side_effect=[rules]) as api,
+                patch.object(autonomy, "report") as report,
+            ):
+                pr = {**self.pr, "head": {**self.pr["head"], "ref": branch}}
+                self.assertFalse(autonomy.immutable_recovery_recommendation(
+                    pr, self.base, "base_advance", {"docs/example.md": ("100644", "blob", self.head)}))
+                api.assert_called_once_with("GET", "/rules/branches/" + branch.replace("/", "%2F"), cache=False)
+                self.assertEqual(report.call_args_list[0].kwargs["verdict"], verdict)
+                self.assertFalse(report.call_args_list[0].kwargs["existing_ref_update_authorized"])
+                self.assertFalse(report.call_args_list[1].kwargs["publication_authorized"])
+                self.assertTrue(report.call_args_list[1].kwargs["original_preserved"])
+
+    def test_closure_observation_drift_ambiguous_and_completed_external_close(self):
+        pr = {**self.pr, "comments": 0, "review_comments": 0, "state": "open"}
+        exact_closed = {**pr, "state": "closed", "merged": False}
+        for row, reviews, dependents, expected in (
+            (pr, [], [], "open_review_only"),
+            ({**pr, "head": {**pr["head"], "sha": "a" * 40}}, [], [], "observed_drift"),
+            ({**pr, "comments": 1}, [], [], "observed_drift"),
+            (pr, [{"state": "CHANGES_REQUESTED"}], [], "observed_drift"),
+            (pr, [], [{"base": {"ref": pr["head"]["ref"]}}], "observed_drift"),
+            (RuntimeError("ambiguous response"), [], [], "ambiguous_readback"),
+            (exact_closed, [], [], "observed_closed_exact"),
+            ({**exact_closed, "merged": True}, [], [], "observed_drift"),
+        ):
+            with (
+                self.subTest(expected=expected),
+                patch.object(autonomy, "api", side_effect=[row, reviews]) as api,
+                patch.object(autonomy, "current_base", return_value=self.base),
+                patch.object(autonomy, "pull_requests", return_value=dependents),
+                patch.object(autonomy, "additional_unobstructed", return_value=True),
+                patch.object(autonomy, "report") as report,
+            ):
+                self.assertFalse(autonomy.recommend_backlog_closure(pr, self.base, "landed_replay"))
+                self.assertTrue(all(c.args[0] == "GET" for c in api.call_args_list))
+                self.assertEqual(report.call_args_list[0].kwargs["observation"], expected)
+                self.assertFalse(report.call_args_list[0].kwargs["mutation_attempted"])
+                self.assertEqual(report.call_count, 2 if expected == "open_review_only" else 1)
+
+    def test_generated_recovery_cannot_expand_single_parent_admission(self):
+        branch = autonomy.GEN_PREFIX + "cachyos-archiso-integration-" + self.base
+        for parents in ([{"sha": "a" * 40}], [{"sha": self.head}, {"sha": self.base}]):
+            with (
+                patch.object(autonomy, "api", return_value={"parents": parents}),
+                patch.object(autonomy, "generated_tree_scope") as scope,
+            ):
+                self.assertFalse(autonomy.generated_commit_scope(branch, self.head, self.base, {}))
+                scope.assert_not_called()
 
     def test_backlog_exit_evidence_separates_merge_closure_and_reopen(self):
         rows = [{"number": 1, "state": "closed", "merged": True, "merge_commit_sha": self.head},

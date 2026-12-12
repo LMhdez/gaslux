@@ -502,3 +502,52 @@ As fontes #388, #365 e #317 também têm alterações de workflow que
 não coincidem integralmente com dev; não constituem prova de
 equivalência total. A recuperação de propostas fora do âmbito
 admitido continua dependente de revisão independente.
+
+
+### 12 de dezembro de 2026 — resolução proposta SAFETY-538-01/02
+
+Esta secção substitui as autorizações de escrita propostas nas secções
+anteriores; o histórico permanece para rastreabilidade.
+
+**SAFETY-538-01.** O finding em #538 (7635234628) identifica o ruleset
+28200894 com restrição de atualização e sem bypass do Publisher.
+O controlador consulta as regras efetivas da branch usando
+GET /rules/branches/{branch} sem cache. Restrição, resposta inválida,
+403/indisponibilidade ou ausência de restrição visível não constituem
+autorização. A via in-place é removida: não cria objetos Git para uma
+reparação, não atualiza referências e não utiliza uma identidade
+alternativa. Os dois planners calculam o delta integral esperado para
+uma eventual substituição imutável, publicam evidência estruturada
+associada ao PR/HEAD/base e preservam a PR original. A substituição
+não é publicada nem admitida automaticamente; exige uma solução
+imutável separadamente revista, com CI e Safety no novo HEAD.
+A publicação imutável já admitida de origens sem replay pendente
+continua disponível; não se multiplica o trabalho existente.
+A admissão de candidatos volta a exigir pai único dev exato,
+sem exceções de reparação append-only ou avanço com dois pais.
+Não se alteram permissões, bypass, credenciais ou workflows.
+
+**SAFETY-538-02.** A API REST Update a pull request permite state=closed
+mas não disponibiliza uma precondição composta de HEAD/base/reviews/
+holds/dependentes. A leitura seguida de PATCH não é uma transação;
+nem uma observação posterior prova a autorização do fecho.
+Referência: https://docs.github.com/en/rest/pulls/pulls#update-a-pull-request
+As três vias de reconciliação novas do CLOCK passam exclusivamente
+a recomendações de revisão, sem PATCH de fecho nem eliminação de refs.
+A prova de árvore completa, revisão e inventário continua exigida.
+Uma leitura final classifica open_review_only, observed_drift,
+ambiguous_readback ou observed_closed_exact. O último estado significa
+apenas fecho sem merge observado de uma identidade exata, nunca
+confirmação de autorização ou autoria. A recomendação não termina o
+ciclo como recuperação concluída; o Integrator pode continuar a
+avaliar os candidatos já admitidos pelo contrato de merge existente.
+As métricas não contabilizam recomendações como redução real.
+Não existe fallback de fecho automático, nem repetição de uma
+mutação indeterminada.
+
+Os caminhos legados fora de generated-only são tratados separadamente
+na revisão de arquitetura: não são ativados por este trabalho.
+A correção remove as operações sem autoridade dos três caminhos
+novos, não demonstra recuperação in-place nem resolução autónoma
+de toda a fila. A aceitação final depende da revisão independente
+do novo HEAD e de evidência operacional após integração autorizada.
