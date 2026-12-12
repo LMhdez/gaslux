@@ -510,9 +510,67 @@ class DevAutonomyTests(unittest.TestCase):
                 self.assertFalse(report.call_args_list[0].kwargs["mutation_attempted"])
                 self.assertEqual(report.call_count, 2 if expected == "open_review_only" else 1)
 
+    def test_registered_repair_planner_never_writes_existing_ref_or_creates_pr(self):
+        row = autonomy.functional.SPECS["cachyos-archiso-integration"]
+        branch = autonomy.GEN_PREFIX + row["task"] + "-ruff-" + self.base
+        pr = {**self.pr, "head": {**self.pr["head"], "ref": branch}}
+        old = b"from gaslux_wrong_module import " + row["helper"].encode() + b"\n"
+        fixed = autonomy.registered_test_repair_bytes(row, old)
+        self.assertIsNotNone(fixed)
+        path = row["test"]
+        previous = {path: ("100644", "blob", autonomy.upstream_importer.git_blob_sha(old))}
+        with (
+            patch.object(autonomy, "api", side_effect=[
+                {"parents": [{"sha": self.base}]}, pr, [], [{"type": "update"}]]) as api,
+            patch.object(autonomy, "validate_published_gen_pr", return_value=True),
+            patch.object(autonomy, "ci_state", return_value="failed"),
+            patch.object(autonomy, "tree", return_value=previous),
+            patch.object(autonomy, "_fetch_blob_map", return_value={path: old}),
+            patch.object(autonomy, "additional_unobstructed", return_value=True),
+            patch.object(autonomy, "pull_requests", return_value=[pr]),
+            patch.object(autonomy, "current_base", return_value=self.base),
+            patch.object(autonomy, "report") as report,
+        ):
+            self.assertFalse(autonomy.repair_registered_backlog_candidate(pr, self.base, {}))
+            self.assertEqual(len(api.call_args_list), 4)
+            self.assertTrue(all(c.args[0] == "GET" for c in api.call_args_list))
+            event = report.call_args_list[-1].kwargs
+            self.assertEqual(event["status"], "backlog_immutable_recovery_review_required")
+            self.assertEqual(event["expected_delta"][path][2], autonomy.upstream_importer.git_blob_sha(fixed))
+            self.assertFalse(event["publication_authorized"])
+
+    def test_base_advance_planner_never_writes_existing_ref_or_creates_pr(self):
+        row = autonomy.functional.SPECS["cachyos-archiso-integration"]
+        previous_base = "c" * 40
+        branch = autonomy.GEN_PREFIX + row["task"] + "-ruff-" + previous_base
+        pr = {**self.pr, "head": {**self.pr["head"], "ref": branch}}
+        changes = {row["test"]: ("100644", "blob", self.head)}
+        with (
+            patch.object(autonomy, "api", side_effect=[
+                {"parents": [{"sha": previous_base}]}, pr, [], [{"type": "update"}]]) as api,
+            patch.object(autonomy, "backlog_advance_proof", return_value=True),
+            patch.object(autonomy, "compatible_backlog_delta", return_value=changes),
+            patch.object(autonomy, "_fetch_blob_map", return_value={row["test"]: b"test"}),
+            patch.object(autonomy, "generated_tree_scope", return_value=True),
+            patch.object(autonomy, "tree", return_value={}),
+            patch.object(autonomy, "registered_scope", return_value=True),
+            patch.object(autonomy, "bind_generated_updates", return_value={row["test"]: b"test"}),
+            patch.object(autonomy, "required_ci_bytes", return_value=(b"ci", [])),
+            patch.object(autonomy, "additional_unobstructed", return_value=True),
+            patch.object(autonomy, "pull_requests", return_value=[pr]),
+            patch.object(autonomy, "current_base", return_value=self.base),
+            patch.object(autonomy, "report") as report,
+        ):
+            self.assertFalse(autonomy.advance_backlog_candidate(pr, self.base, {}, [pr]))
+            self.assertEqual(len(api.call_args_list), 4)
+            self.assertTrue(all(c.args[0] == "GET" for c in api.call_args_list))
+            event = report.call_args_list[-1].kwargs
+            self.assertEqual(event["expected_delta"], changes)
+            self.assertFalse(event["publication_authorized"])
+
     def test_generated_recovery_cannot_expand_single_parent_admission(self):
         branch = autonomy.GEN_PREFIX + "cachyos-archiso-integration-" + self.base
-        for parents in ([{"sha": "a" * 40}], [{"sha": self.head}, {"sha": self.base}]):
+        for parents in ([{"sha": "c" * 40}], [{"sha": self.head}, {"sha": self.base}]):
             with (
                 patch.object(autonomy, "api", return_value={"parents": parents}),
                 patch.object(autonomy, "generated_tree_scope") as scope,
