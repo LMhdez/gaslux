@@ -266,3 +266,288 @@ Run 48017298101 at b380c4cc completed four of six local requests, with two body 
 ### Native exact-dev development — 2026-12-08
 
 Run 48026185985 completed all five model requests without a timeout, but only inspected/read files and exhausted its output without an edit. The local route now uses OpenCode's native read/grep/glob/edit/write and exact unittest command, not the artificial stage_file/inspect_task MCP cycle. It receives a disposable exact-dev archive and pinned upstream evidence, no checkout or credentials. Bubblewrap, a child Landlock ABI >=4 rule set, fixed model proxy and existing resource limits remain mandatory. Native tool events and scratch diffs are untrusted; the independent controller rejects deletion, out-of-scope paths, special files, links and mode changes, and tests the approved exact bytes in a fresh sandbox. The Q4OS proof now has a functional goal: validate root partition UUID metadata using Calamares' native get_uuid semantics, without implying ISO binding, payload verification or installation authority. A fixed controller-owned contract must be absent on baseline and pass on candidate; generated unittest tests must also pass. The existing Publisher/Integrator and technical checks are unchanged. Only the local route is switched; cloud remains disabled. No candidate accepted until actual hosted evidence.
+
+
+### Prioridade de reconciliação — 11 de dezembro de 2026 (proposta)
+
+O inventário observou 95 PRs abertas antes de duas reconciliações manuais
+(#439 substituída pela #460; #499 duplicada da #493). Estas operações não
+demonstram autonomia. O CLOCK utilizava Factory/Integrator em
+`--generated-only`, ignorando a fila histórica para publicação e
+privilegiando novas lacunas.
+
+A proposta aplica contrapressão estrita à geração normal: a Lifecycle
+comunica a existência de qualquer PR de produto aberta do próprio
+repositório (dev ou cadeia histórica; main de infraestrutura excluído).
+Sem confirmação explícita de fila vazia, o planner não inicia inferência
+nova; o Factory revalida o inventário completo antes de admitir artefactos.
+Os candidatos existentes são considerados por ordem crescente de número
+no Safety e Integrator, sem alterar a elegibilidade, os validadores, as
+permissões, a aprovação independente ou a exigência de CI no HEAD exato.
+Os probes sem publicação permanecem disponíveis.
+
+Esta é uma correção da inversão de prioridades e prevenção de novo passivo,
+não uma nova autorização para o replay/merge histórico. As PRs bloqueadas
+que não cabem nos contratos independentes atuais continuam a exigir uma
+via de recuperação validada; a fila não é declarada resolvida e nenhuma
+proposta é fechada por simples antiguidade ou ausência de progresso.
+
+
+### Recuperação ativa limitada e métricas — 11 de dezembro de 2026 (proposta)
+
+O Factory e o Integrator inventariam a fila completa, incluindo cadeias
+históricas, e percorrem lotes rotativos de seis propostas. Sem abrir uma
+nova via de autorização, o Factory recupera apenas adições exatas de um
+diagnóstico offline com o teste correspondente, origem de um commit,
+licença e ancestralidade verificadas (ou predecessor encerrado com merge
+comprovado no dev). A política de admissão independente existente continua
+a ser reaplicada ao candidato publicado; CI exato e Safety são obrigatórios.
+Não são descartados ficheiros de workflow para construir uma falsa
+equivalência. O Integrator pode fechar uma fonte sem discussão nem filhos
+abertos quando a totalidade do seu delta já está presente no dev, após
+nova leitura do HEAD, inventário e base. Nenhuma branch é eliminada.
+
+Falhas de candidatos existentes são investigadas pela CI exata, com
+identificadores de execução/tentativa e categorias limitadas no relatório;
+logs não são encaminhados ao modelo nem tratados como instruções.
+Falhas desconhecidas permanecem pendentes: não existe ainda reparação
+genérica verificada nem migração automática de checkpoints arbitrários.
+A métrica por ciclo compara a lista de PRs abertas antes do Integrator e
+depois do Factory, distingue entradas novas e saídas e reporta redução
+líquida; não atribui automaticamente as saídas à automação.
+
+
+Para predecessores ainda abertos, a equivalência exige a cadeia de origem
+verificada e a presença de cada ficheiro do delta completo no dev, incluindo
+modo e identidade do blob. Uma referência de branch ou ausência de conflitos
+não é prova. Ciclos, deriva, ambiguidade e profundidade superior ao limite
+de oito recusam recuperação. Uma tentativa de escrita com resposta
+indeterminada interrompe o ciclo, sem abrir outra proposta.
+
+
+Os jobs existentes publicam os artefactos JSONL gaslux-backlog-integrator
+e gaslux-backlog-factory (retenção de 14 dias). Estes contêm eventos do
+controlador sobre publicação, integração, fecho, bloqueios, investigação
+de CI e redução líquida. Não contêm logs brutos nem código de candidatos.
+O resumo diferencia saída observada da fila e ação atribuída ao agente;
+uma falha de medição fica explícita, não é contabilizada como progresso.
+
+
+A recuperação proposta também admite intervalos históricos lineares de até
+32 commits, com prova de todos os pais, origem e HEAD, contagem integral
+e delta de árvores completo. Históricos com merges, lacunas ou deriva são
+recusados. O Safety reconstitui a origem do replay no dev atual em vez
+de confiar no resultado do Factory. O contrato de código offline, a
+identidade do Publisher, os testes executados no HEAD e a revisão
+independente continuam obrigatórios.
+
+
+### Compatibilidade de transporte e diagnóstico de falhas inéditas — proposta
+
+A cache pode recuperar o último artefacto do mesmo task/stage/base quando
+o hash de transporte muda. O controller continua a exigir binding integral,
+incluindo prefixo, modelo, upstream e contrato. A transição de controller
+proposta admite exclusivamente o digest anterior 3f2623992b06bea1da555f1268bdff73b4a3e2bee243352cae1258d293749d6a,
+para tarefas de metadados já registadas e etapas intermédias, com todos os
+outros campos idênticos. Os oráculos atuais são executados novamente antes
+de regravar o binding; testes finais nunca são reutilizados. Não existe
+aceitação por wildcard ou migração de bases arbitrárias.
+
+Um processo unittest terminado com erro positivo e sem categoria reconhecida
+gera TEST_UNCLASSIFIED, não PASS. A orientação fixa reconstrói o ficheiro
+de testes a partir do contrato, sem aceitar conteúdo do log como instrução
+nem reduzir as asserções. Os limites de tentativas, isolamento e os
+oráculos continuam inalterados. A prova real de convergência continua
+necessária.
+
+
+### Reconciliação exata e prioridade das dependências — proposta
+
+O Integrator identifica duplicados do Publisher por SHA da árvore Git
+completa, pai único idêntico e base idêntica. Mantém a proposta canónica
+mais antiga aberta; só fecha uma cópia sem discussão, revisão, hold ou
+dependências abertas, depois de revalidar o inventário e os HEADs. Não
+transfere aprovações, não altera nem elimina branches e não declara o
+trabalho integrado. O registo inclui os dois HEADs e a árvore exata.
+A seleção de recuperação visita primeiro o predecessor raiz verificável
+de cada elemento do lote rotativo, com limite de oito níveis e no máximo
+doze elementos por ciclo, sem conceder autoridade a uma referência de
+branch. Continua a aplicar-se a admissão independente existente.
+
+
+A via de reparação na mesma PR fica limitada a uma revisão adicional de
+testes de metadados registados, sobre a base dev exata. Corrige o binding
+do helper explicitamente previsto no contrato e normaliza formatação,
+conservando todas as restantes asserções e nós AST. Factory exige CI
+falhada, proposta aberta sem reviews/holds/dependentes e revalida o alvo
+antes de um avanço fast-forward. Safety e Integrator reconstituem a
+transformação determinística dos bytes anteriores; a nova CI e aprovação
+no HEAD novo são obrigatórias. Não cria PR, não muda produto ou workflow,
+não permite uma segunda reparação e não altera permissões. Planos antigos
+que produzam a mesma árvore da proposta falhada são descartados. Erros
+sem esta correção comprovável continuam classificados para investigação.
+
+
+### Métricas nos ciclos acionados pela CI — proposta
+
+O Integrator captura o inventário inicial antes de qualquer ação, também
+nos ciclos workflow_run em que Lifecycle delega o inventário. Regista no
+final o intervalo do Integrator, inclusive perante erro, e fornece o
+snapshot ao Factory para medir o ciclo completo quando este é executado.
+O total inclui propostas de forks; a fila de trabalho permanece restrita
+ao próprio repositório. Medição ausente não equivale a progresso nulo.
+Os resultados distinguem contagem observada de ações comprovadas.
+
+
+### Recuperação perante avanço de dev — proposta, 11 de dezembro de 2026
+
+O Factory pode avançar a branch de um candidato registado ou replay
+offline exato, aberto e ainda sem revisão, usando um commit com dois
+pais (HEAD anterior e dev atual). Exige ancestralidade de dev, licença
+idêntica, preimagens idênticas e preservação integral do delta. Não
+resolve conflitos por aproximação, não abre nova PR nem faz force-push.
+A cadeia de no máximo três avanços é verificada desde a base inscrita
+na branch; Safety e Integrator reconstituem a prova sobre árvores
+imutáveis e exigem o mesmo contrato de âmbito, CI exata e nova aprovação.
+Uma reparação anterior fora desta cadeia, revisão, dependência ou
+conflito bloqueia o avanço.
+
+O replay histórico pode recuperar o delta remanescente somente quando
+todos os caminhos omitidos já têm precisamente os bytes, modo e tipo
+do resultado histórico em dev. Um workflow único ou divergente não
+é omitido; continua a impedir a admissão. Safety volta a calcular
+o mesmo delta a partir da fonte histórica, sem aceitar a declaração
+do Factory como prova.
+
+
+### Compatibilidade de propostas intermédias e reparação sintática
+
+As caches novas incluem um digest canónico das referências efetivas
+da tarefa (preimagens de fonte disponíveis e upstream). Se base ou
+controller mudarem, o ficheiro antigo só pode fornecer bytes não
+confiáveis de uma etapa 1/2 da mesma tarefa registada, com todos os
+restantes campos do binding e referências exatamente iguais. O
+controller executa as validações estáticas e os oráculos atuais antes
+de regravar o checkpoint. O resultado de uma antiga validação nunca
+é importado; a etapa final continua obrigatória e sem cache. Caches
+legadas sem digest de contexto só seguem as migrações explícitas
+na mesma base. O transporte pode encontrar a última cache da mesma
+tarefa e etapa; não concede compatibilidade por si.
+
+Uma proposta sintaticamente inválida recebe um diagnóstico fixo
+STAGE_SYNTAX/TEST_SYNTAX, preservando o prefixo aceite e tentando
+reconstruir exclusivamente o ficheiro da etapa dentro dos limites
+existentes. Não se executam os bytes inválidos. Violações de âmbito,
+infraestrutura ou isolamento não são convertidas em sucesso nem
+automaticamente aceites como reparações.
+
+
+### Investigação isolada de falhas de CI em candidatos registados
+
+Em ciclos agendados, quando não integrou ou reconciliou um candidato,
+o Integrator pode encaminhar uma proposta de metadados registada,
+aberta, sem revisão impeditiva e com falha de CI no HEAD exato. O
+planner, mesmo com passivo, admite no máximo uma lane local para
+essa proposta; não cria tarefas de funcionalidades novas. A lane
+recebe somente PR, HEAD, base, task, branch e categoria fixa de erro.
+O generator confirma a referência Git e o âmbito independente,
+revalida os bytes do adapter e consumer existentes e executa apenas
+a etapa de testes em isolamento com diagnóstico de reparação.
+Nenhum segredo de publicação ou log bruto é enviado ao modelo.
+
+O resultado contém uma proposta de teste apenas se os bytes do
+produto ficaram idênticos e os testes e oráculos atuais passaram.
+O esquema gaslux-backlog-investigation-v1 e o caminho de artefacto
+distinto impedem que o resultado entre no Factory de publicação.
+Reparações determinísticas admitidas seguem a via in-place existente;
+propostas novas de correção ficam disponíveis para revisão independente,
+sem autorização implícita de alterar asserções. Falhas de produto,
+candidatos históricos fora dos contratos e erros de infraestrutura
+continuam bloqueados. Nenhuma aprovação ou convergência operacional
+é inferida deste mecanismo.
+
+
+A ordenação inclui os predecessores intermédios e a origem exata de
+cada replay do Publisher, até 18 elementos distintos por ciclo. Uma
+proposta da mesma origem e HEAD já aberta noutra base impede publicação
+paralela; tenta-se recuperar o candidato existente. Não se interpreta
+uma relação de dependência como autorização para integrar.
+
+
+### P0: distinção entre recuperação, integração e fecho (11 dezembro 2026)
+
+A reconciliação do CLOCK em modo generated-only deixa de usar o
+encerramento legado de replays por fonte rejeitada ou equivalência
+parcial de registo na CI. A auditoria compara a árvore completa do
+HEAD com a origem imutável, incluindo alterações de workflow e modos
+de ficheiros. Cada caminho é classificado como presente, pendente
+ou divergente. Somente replays integralmente presentes em dev,
+sem revisão, comentários, hold ou dependentes (incluindo forks),
+podem seguir o encerramento já autorizado. A prova de origem,
+o HEAD e o inventário são novamente verificados antes da operação.
+Qualquer resposta ambígua interrompe o ciclo.
+
+As métricas identificam separadamente PRs integradas, encerradas
+sem merge e reabertas ou não verificáveis. A observação da redução
+líquida não demonstra autoria da automação. A investigação existente
+não depende da descoberta de novas funcionalidades; a respetiva
+admissão e limites de âmbito mantêm-se. Esta auditoria é evidência,
+não uma nova autorização para executar código de candidatos,
+alterar workflows ou alargar os contratos independentes.
+
+Inspeção da fila em dev 2ba4216e7f891e2118da09cc0b78dc4067326a85:
+os dez replays abertos (#487, #490–#493, #500, #501, #507–#509)
+contêm mudanças pendentes. Não devem ser encerrados por redundância.
+As fontes #388, #365 e #317 também têm alterações de workflow que
+não coincidem integralmente com dev; não constituem prova de
+equivalência total. A recuperação de propostas fora do âmbito
+admitido continua dependente de revisão independente.
+
+
+### 12 de dezembro de 2026 — resolução proposta SAFETY-538-01/02
+
+Esta secção substitui as autorizações de escrita propostas nas secções
+anteriores; o histórico permanece para rastreabilidade.
+
+**SAFETY-538-01.** O finding em #538 (7635234628) identifica o ruleset
+28200894 com restrição de atualização e sem bypass do Publisher.
+O controlador consulta as regras efetivas da branch usando
+GET /rules/branches/{branch} sem cache. Restrição, resposta inválida,
+403/indisponibilidade ou ausência de restrição visível não constituem
+autorização. A via in-place é removida: não cria objetos Git para uma
+reparação, não atualiza referências e não utiliza uma identidade
+alternativa. Os dois planners calculam o delta integral esperado para
+uma eventual substituição imutável, publicam evidência estruturada
+associada ao PR/HEAD/base e preservam a PR original. A substituição
+não é publicada nem admitida automaticamente; exige uma solução
+imutável separadamente revista, com CI e Safety no novo HEAD.
+A publicação imutável já admitida de origens sem replay pendente
+continua disponível; não se multiplica o trabalho existente.
+A admissão de candidatos volta a exigir pai único dev exato,
+sem exceções de reparação append-only ou avanço com dois pais.
+Não se alteram permissões, bypass, credenciais ou workflows.
+
+**SAFETY-538-02.** A API REST Update a pull request permite state=closed
+mas não disponibiliza uma precondição composta de HEAD/base/reviews/
+holds/dependentes. A leitura seguida de PATCH não é uma transação;
+nem uma observação posterior prova a autorização do fecho.
+Referência: https://docs.github.com/en/rest/pulls/pulls#update-a-pull-request
+As três vias de reconciliação novas do CLOCK passam exclusivamente
+a recomendações de revisão, sem PATCH de fecho nem eliminação de refs.
+A prova de árvore completa, revisão e inventário continua exigida.
+Uma leitura final classifica open_review_only, observed_drift,
+ambiguous_readback ou observed_closed_exact. O último estado significa
+apenas fecho sem merge observado de uma identidade exata, nunca
+confirmação de autorização ou autoria. A recomendação não termina o
+ciclo como recuperação concluída; o Integrator pode continuar a
+avaliar os candidatos já admitidos pelo contrato de merge existente.
+As métricas não contabilizam recomendações como redução real.
+Não existe fallback de fecho automático, nem repetição de uma
+mutação indeterminada.
+
+Os caminhos legados fora de generated-only são tratados separadamente
+na revisão de arquitetura: não são ativados por este trabalho.
+A correção remove as operações sem autoridade dos três caminhos
+novos, não demonstra recuperação in-place nem resolução autónoma
+de toda a fila. A aceitação final depende da revisão independente
+do novo HEAD e de evidência operacional após integração autorizada.

@@ -424,6 +424,8 @@ jobs:
     timeout-minutes: 5
     outputs:
       general_gap: ${{ steps.lifecycle.outputs.general_gap }}
+      backlog_open: ${{ steps.lifecycle.outputs.backlog_open }}
+      backlog_snapshot: ${{ steps.lifecycle.outputs.backlog_snapshot }}
     permissions:
       contents: read
       pull-requests: read
@@ -521,6 +523,9 @@ jobs:
     needs: [dev_lifecycle, dev_safety]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    outputs:
+      backlog_snapshot: ${{ steps.integrate.outputs.backlog_snapshot }}
+      investigation: ${{ steps.integrate.outputs.investigation }}
     permissions:
       actions: read
       checks: read
@@ -531,19 +536,30 @@ jobs:
         with:
           persist-credentials: false
       - name: Integrate only the exact candidate with passing CI and Safety approval
+        id: integrate
         env:
+          GASLUX_BACKLOG_REPORT: evidence/backlog-integrator.jsonl
           GH_TOKEN: ${{ github.token }}
           GASLUX_SAFETY_REVIEWER_ID: ${{ vars.GASLUX_SAFETY_REVIEWER_ID }}
           GASLUX_DEV_AUTONOMY_ENABLED: ${{ vars.GASLUX_DEV_AUTONOMY_ENABLED }}
           GASLUX_PRODUCTION_MERGE_ENABLED: ${{ vars.GASLUX_PRODUCTION_MERGE_ENABLED }}
         run: python3 -I auto_tests/tools/gaslux_dev_autonomy.py integrator --generated-only
+      - name: Retain structured reconciliation events
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: gaslux-backlog-integrator
+          path: evidence/backlog-integrator.jsonl
+          if-no-files-found: ignore
+          retention-days: 14
 
   dev_plan:
     needs: [publisher_contracts, dev_lifecycle, dev_integrator]
     if: >-
       always() && !cancelled() && github.repository == 'LMhdez/gaslux' &&
       ((github.ref == 'refs/heads/main' && needs.dev_integrator.result == 'success' &&
-        needs.dev_lifecycle.outputs.general_gap == 'true' &&
+        ((needs.dev_lifecycle.outputs.backlog_open == 'false' && needs.dev_lifecycle.outputs.general_gap == 'true') ||
+         (needs.dev_lifecycle.outputs.backlog_open == 'true' && needs.dev_integrator.outputs.investigation != '')) &&
         (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')) ||
        (github.event_name == 'workflow_dispatch' && inputs.role == 'opencode-probe') ||
        (github.event_name == 'pull_request' && needs.publisher_contracts.result == 'success' &&
@@ -568,6 +584,8 @@ jobs:
           GASLUX_DEV_AUTONOMY_ENABLED: ${{ vars.GASLUX_DEV_AUTONOMY_ENABLED }}
           GASLUX_PRODUCTION_MERGE_ENABLED: ${{ vars.GASLUX_PRODUCTION_MERGE_ENABLED }}
           PROBE: ${{ inputs.role == 'opencode-probe' || github.event_name == 'pull_request' }}
+          GASLUX_BACKLOG_OPEN: ${{ needs.dev_lifecycle.outputs.backlog_open }}
+          GASLUX_BACKLOG_INVESTIGATION: ${{ needs.dev_integrator.outputs.investigation }}
         run: |
           set -euo pipefail
           if [[ "$PROBE" == true ]]; then
@@ -615,6 +633,9 @@ jobs:
         with:
           path: ${{ runner.temp }}/gaslux-q4os-checkpoints/stage-1.json
           key: q4os-v1-adapter-${{ steps.checkpoint_base.outputs.sha }}-${{ hashFiles('auto_tests/tools/gaslux_opencode_native_dev.py', 'auto_tests/tools/gaslux_opencode_dev_generator.py', 'auto_tests/tools/gaslux_opencode_model_proxy.py', 'auto_tests/tools/gaslux_opencode_isolated_runtime.py', 'docs/GASLUX_BACKEND_REUSE_INVENTORY.json') }}
+          restore-keys: |
+            q4os-v1-adapter-${{ steps.checkpoint_base.outputs.sha }}-
+            q4os-v1-adapter-
       - name: Restore accepted Q4OS consumer checkpoint
         id: checkpoint_consumer
         if: matrix.gap == '' || matrix.gap == 'q4os-calamares-integration'
@@ -622,6 +643,9 @@ jobs:
         with:
           path: ${{ runner.temp }}/gaslux-q4os-checkpoints/stage-2.json
           key: q4os-v1-consumer-${{ steps.checkpoint_base.outputs.sha }}-${{ hashFiles('auto_tests/tools/gaslux_opencode_native_dev.py', 'auto_tests/tools/gaslux_opencode_dev_generator.py', 'auto_tests/tools/gaslux_opencode_model_proxy.py', 'auto_tests/tools/gaslux_opencode_isolated_runtime.py', 'docs/GASLUX_BACKEND_REUSE_INVENTORY.json') }}
+          restore-keys: |
+            q4os-v1-consumer-${{ steps.checkpoint_base.outputs.sha }}-
+            q4os-v1-consumer-
       - name: Restore accepted hop-shrink-integration stage 1
         id: registered_0_1
         if: matrix.gap == '' || matrix.gap == 'hop-shrink-integration'
@@ -631,6 +655,8 @@ jobs:
           key: registered-v2-hop-shrink-integration-1-${{ steps.checkpoint_base.outputs.sha }}-${{ hashFiles('auto_tests/tools/gaslux_opencode_*.py', 'auto_tests/tools/gaslux_functional_contracts.py', 'auto_tests/tools/gaslux_upstream_importer.py', 'auto_tests/tools/gaslux_dev_autonomy.py', 'docs/GASLUX_BACKEND_REUSE_INVENTORY.json', 'docs/upstream-evidence/**') }}
           # One exact prior release; the controller revalidates before rebinding.
           restore-keys: |
+            registered-v2-hop-shrink-integration-1-${{ steps.checkpoint_base.outputs.sha }}-
+            registered-v2-hop-shrink-integration-1-
             registered-v2-hop-shrink-integration-1-121f30d11185115c869d9adf318c3738960c7f45-d5a15ee6172652b80ed4d7a44cf0b85a8cf4f2ebb92bda55dcac3641e5abfb78
       - name: Restore accepted hop-shrink-integration stage 2
         id: registered_0_2
@@ -641,6 +667,8 @@ jobs:
           key: registered-v2-hop-shrink-integration-2-${{ steps.checkpoint_base.outputs.sha }}-${{ hashFiles('auto_tests/tools/gaslux_opencode_*.py', 'auto_tests/tools/gaslux_functional_contracts.py', 'auto_tests/tools/gaslux_upstream_importer.py', 'auto_tests/tools/gaslux_dev_autonomy.py', 'docs/GASLUX_BACKEND_REUSE_INVENTORY.json', 'docs/upstream-evidence/**') }}
           # One exact prior release; the controller revalidates before rebinding.
           restore-keys: |
+            registered-v2-hop-shrink-integration-2-${{ steps.checkpoint_base.outputs.sha }}-
+            registered-v2-hop-shrink-integration-2-
             registered-v2-hop-shrink-integration-2-121f30d11185115c869d9adf318c3738960c7f45-d5a15ee6172652b80ed4d7a44cf0b85a8cf4f2ebb92bda55dcac3641e5abfb78
       - name: Restore accepted cachyos-archiso-integration stage 1
         id: registered_1_1
@@ -649,6 +677,9 @@ jobs:
         with:
           path: ${{ runner.temp }}/gaslux-q4os-checkpoints/cachyos-archiso-integration-stage-1.json
           key: registered-v2-cachyos-archiso-integration-1-${{ steps.checkpoint_base.outputs.sha }}-${{ hashFiles('auto_tests/tools/gaslux_opencode_*.py', 'auto_tests/tools/gaslux_functional_contracts.py', 'auto_tests/tools/gaslux_upstream_importer.py', 'auto_tests/tools/gaslux_dev_autonomy.py', 'docs/GASLUX_BACKEND_REUSE_INVENTORY.json', 'docs/upstream-evidence/**') }}
+          restore-keys: |
+            registered-v2-cachyos-archiso-integration-1-${{ steps.checkpoint_base.outputs.sha }}-
+            registered-v2-cachyos-archiso-integration-1-
       - name: Restore accepted cachyos-archiso-integration stage 2
         id: registered_1_2
         if: matrix.gap == '' || matrix.gap == 'cachyos-archiso-integration'
@@ -656,6 +687,9 @@ jobs:
         with:
           path: ${{ runner.temp }}/gaslux-q4os-checkpoints/cachyos-archiso-integration-stage-2.json
           key: registered-v2-cachyos-archiso-integration-2-${{ steps.checkpoint_base.outputs.sha }}-${{ hashFiles('auto_tests/tools/gaslux_opencode_*.py', 'auto_tests/tools/gaslux_functional_contracts.py', 'auto_tests/tools/gaslux_upstream_importer.py', 'auto_tests/tools/gaslux_dev_autonomy.py', 'docs/GASLUX_BACKEND_REUSE_INVENTORY.json', 'docs/upstream-evidence/**') }}
+          restore-keys: |
+            registered-v2-cachyos-archiso-integration-2-${{ steps.checkpoint_base.outputs.sha }}-
+            registered-v2-cachyos-archiso-integration-2-
       - name: Restore accepted mint-live-installer-integration stage 1
         id: registered_2_1
         if: matrix.gap == '' || matrix.gap == 'mint-live-installer-integration'
@@ -663,6 +697,9 @@ jobs:
         with:
           path: ${{ runner.temp }}/gaslux-q4os-checkpoints/mint-live-installer-integration-stage-1.json
           key: registered-v2-mint-live-installer-integration-1-${{ steps.checkpoint_base.outputs.sha }}-${{ hashFiles('auto_tests/tools/gaslux_opencode_*.py', 'auto_tests/tools/gaslux_functional_contracts.py', 'auto_tests/tools/gaslux_upstream_importer.py', 'auto_tests/tools/gaslux_dev_autonomy.py', 'docs/GASLUX_BACKEND_REUSE_INVENTORY.json', 'docs/upstream-evidence/**') }}
+          restore-keys: |
+            registered-v2-mint-live-installer-integration-1-${{ steps.checkpoint_base.outputs.sha }}-
+            registered-v2-mint-live-installer-integration-1-
       - name: Restore accepted mint-live-installer-integration stage 2
         id: registered_2_2
         if: matrix.gap == '' || matrix.gap == 'mint-live-installer-integration'
@@ -670,6 +707,9 @@ jobs:
         with:
           path: ${{ runner.temp }}/gaslux-q4os-checkpoints/mint-live-installer-integration-stage-2.json
           key: registered-v2-mint-live-installer-integration-2-${{ steps.checkpoint_base.outputs.sha }}-${{ hashFiles('auto_tests/tools/gaslux_opencode_*.py', 'auto_tests/tools/gaslux_functional_contracts.py', 'auto_tests/tools/gaslux_upstream_importer.py', 'auto_tests/tools/gaslux_dev_autonomy.py', 'docs/GASLUX_BACKEND_REUSE_INVENTORY.json', 'docs/upstream-evidence/**') }}
+          restore-keys: |
+            registered-v2-mint-live-installer-integration-2-${{ steps.checkpoint_base.outputs.sha }}-
+            registered-v2-mint-live-installer-integration-2-
       - name: Restore bounded registered-stage feedback
         id: stage_feedback
         if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && matrix.gap != ''
@@ -785,6 +825,7 @@ jobs:
           PROBE: ${{ inputs.role == 'opencode-probe' || github.event_name == 'pull_request' }}
           PROBE_GAP: ${{ matrix.gap || inputs.probe_gap || (github.event_name == 'pull_request' && 'q4os-calamares-integration') || '' }}
           EXPECTED_BASE: ${{ needs.dev_plan.outputs.base }}
+          GASLUX_BACKLOG_INVESTIGATION: ${{ matrix.investigation || '' }}
         shell: bash
         run: |
           set -euo pipefail
@@ -793,13 +834,15 @@ jobs:
           if [[ "$PROBE" == true ]]; then
             command=probe
             output=evidence/probe-local-candidate.json
+          elif [[ -n "$GASLUX_BACKLOG_INVESTIGATION" ]]; then
+            output=evidence/backlog-investigation-candidate.json
           fi
           python3 -I auto_tests/tools/gaslux_dev_autonomy.py "$command" \
             --opencode "$RUNNER_TEMP/gaslux-dev-opencode/opencode" --dev-checkout generator-source \
             --providers local --gap "$PROBE_GAP" --expected-base "$EXPECTED_BASE" --output "$output" --evidence evidence/gen-local.json
       - name: Identify accepted registered checkpoint files
         id: registered_cache_files
-        if: always() && !cancelled() && steps.ollama.outcome == 'success'
+        if: always() && !cancelled() && !matrix.investigation && steps.ollama.outcome == 'success'
         env:
           GAP: ${{ matrix.gap }}
         shell: bash
@@ -910,9 +953,10 @@ jobs:
             evidence/gen-local.json
             evidence/probe-cloud-candidate.json
             evidence/probe-local-candidate.json
+            evidence/backlog-investigation-candidate.json
           retention-days: 14
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        if: hashFiles('evidence/gen-candidate.json') != ''
+        if: "!matrix.investigation && hashFiles('evidence/gen-candidate.json') != ''"
         with:
           name: gaslux-dev-general-candidate-${{ matrix.lane }}
           path: evidence/gen-candidate.json
@@ -964,10 +1008,20 @@ jobs:
           repositories: gaslux
           permission-contents: write
           permission-pull-requests: write
-      - name: Apply the next reviewed product patch or statically validated candidate and open a dev PR
+      - name: Recover backlog first or publish an eligible new candidate
         env:
+          GASLUX_BACKLOG_START: ${{ needs.dev_lifecycle.outputs.backlog_snapshot || needs.dev_integrator.outputs.backlog_snapshot }}
+          GASLUX_BACKLOG_REPORT: evidence/backlog-factory.jsonl
           GH_TOKEN: ${{ steps.publisher.outputs.token }}
           GASLUX_DEV_READ_TOKEN: ${{ github.token }}
           GASLUX_DEV_AUTONOMY_ENABLED: ${{ vars.GASLUX_DEV_AUTONOMY_ENABLED }}
           GASLUX_PRODUCTION_MERGE_ENABLED: ${{ vars.GASLUX_PRODUCTION_MERGE_ENABLED }}
         run: python3 -I auto_tests/tools/gaslux_dev_autonomy.py factory --generated-only --candidate-dir evidence/candidates
+      - name: Retain structured recovery and cycle metrics
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: gaslux-backlog-factory
+          path: evidence/backlog-factory.jsonl
+          if-no-files-found: ignore
+          retention-days: 14

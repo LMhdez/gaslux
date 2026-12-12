@@ -415,6 +415,7 @@ TEST_FEEDBACK = {
     "TEST_ASSERTION": "An assertion failed. Use the exact valid fixture and expected return value, and change only one field at a time for invalid fixtures. Do not expect a successful return for invalid input.",
     "TEST_RUNTIME": "A test raised an unexpected exception. Pass the real helper exactly one positional metadata object; use self.assertEqual for valid cases and with self.assertRaises for invalid cases. Avoid custom setup and undeclared variables.",
     "TEST_DISCOVERY": "Unittest discovered no tests. Define one top-level unittest.TestCase class with at least five distinct methods named test_..., each taking self.",
+    "TEST_UNCLASSIFIED": "The isolated test process failed without a recognized diagnosis. Reconstruct only the test file from the exact contract, verify each import and independent fixture, and run the complete specified suite again. Preserve every required assertion and the admitted implementation.",
 }
 
 
@@ -431,6 +432,10 @@ def correction_hint(task, correction):
                     if task["id"] == Q4OS_TASK else
                     "Generated tests failed or fewer than five ran. Use the exact import and fixture values in the test contract. No custom setup, path manipulation, mocks or implementation copies.")
         return TEST_FEEDBACK.get(correction)
+    if correction == "STAGE_SYNTAX" and controlled_stages(task):
+        return ("The isolated editable module was rejected by the Python parser. "
+                "Reconstruct only the requested file from the exact contract, "
+                "using valid syntax and the existing authority and refusal gates.")
     if task["id"] == Q4OS_TASK:
         return Q4OS_DIAGNOSES.get(correction)
     if task["id"] in functional.SPECS:
