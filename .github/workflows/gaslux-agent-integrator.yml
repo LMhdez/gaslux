@@ -40,6 +40,22 @@ on:
         description: 'Explicit inert Publisher creation / Integrator ref-update denial probe; no merge'
         type: boolean
         default: false
+      main_infra_emit:
+        description: 'Opt-in emission of gaslux-main/infrastructure-v1 status via App 5952630; no merge'
+        type: boolean
+        default: false
+      main_infra_pr:
+        description: 'Exact open PR number targeting main or stable for main_infra_emit'
+        type: string
+        default: ''
+      main_infra_head:
+        description: 'Exact PR head SHA for main_infra_emit'
+        type: string
+        default: ''
+      main_infra_base:
+        description: 'Exact PR base SHA for main_infra_emit'
+        type: string
+        default: ''
   workflow_run:
     workflows: ["Gaslux autonomous GitHub agents", "Gaslux Goal Supervisor - read-only progress"]
     types: [completed]
@@ -66,6 +82,8 @@ on:
       - auto_tests/tests/test_gaslux_app_status_gate.py
       - auto_tests/tools/gaslux_publisher_confinement_probe.py
       - auto_tests/tests/test_gaslux_publisher_confinement_probe.py
+      - auto_tests/tools/gaslux_main_infra_status.py
+      - auto_tests/tests/test_gaslux_main_infra_status.py
   pull_request:
     # Always emit required CI on main and stable PRs, including documentation changes.
     branches: [main, stable]
@@ -106,6 +124,8 @@ jobs:
         run: python3 -B -m unittest discover -s auto_tests/tests -p test_gaslux_integrator_v4.py -v
       - name: Paused inert confinement probe contracts
         run: python3 -B -m unittest discover -s auto_tests/tests -p test_gaslux_publisher_confinement_probe.py -v
+      - name: Main infrastructure status emitter contracts
+        run: python3 -B -m unittest discover -s auto_tests/tests -p test_gaslux_main_infra_status.py -v
       - name: Probe effective dev protection with read-only workflow token
         env:
           GH_TOKEN: ${{ github.token }}
@@ -1697,6 +1717,50 @@ jobs:
           GASLUX_BACKEND_OWNER_IDS: ${{ vars.GASLUX_BACKEND_OWNER_IDS }}
           GASLUX_SUPERVISED_OWNER_IDS: ${{ vars.GASLUX_SUPERVISED_OWNER_IDS }}
         run: python3 -I auto_tests/tools/gaslux_lab_review_probe.py audit
+
+  main_infra_status:
+    if: >-
+      github.repository == 'LMhdez/gaslux' &&
+      github.ref == 'refs/heads/main' &&
+      github.event_name == 'workflow_dispatch' &&
+      inputs.main_infra_emit == true &&
+      inputs.v3_action == 'none' &&
+      inputs.paused_v3_probe == false &&
+      inputs.paused_confinement_probe == false &&
+      inputs.paused_v4_audit == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    environment: gaslux-main-infrastructure-auth
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - run: python3 -B -m unittest discover -s auto_tests/tests -p test_gaslux_main_infra_status.py -v
+      - name: Mint status-only main infrastructure App token
+        id: main_infra_identity
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc
+        with:
+          client-id: ${{ vars.GASLUX_MAIN_INFRA_APP_CLIENT_ID }}
+          private-key: ${{ secrets.GASLUX_MAIN_INFRA_APP_PRIVATE_KEY }}
+          owner: LMhdez
+          repositories: gaslux
+          permission-contents: read
+          permission-pull-requests: read
+          permission-checks: read
+          permission-statuses: write
+      - name: Emit and verify gaslux-main/infrastructure-v1 status
+        env:
+          GH_TOKEN: ${{ steps.main_infra_identity.outputs.token }}
+          GASLUX_MAIN_INFRA_EMIT: ${{ inputs.main_infra_emit }}
+          GASLUX_MAIN_INFRA_APP_ID: ${{ vars.GASLUX_MAIN_INFRA_APP_ID }}
+          GASLUX_MAIN_INFRA_ACTOR_ID: ${{ vars.GASLUX_MAIN_INFRA_ACTOR_ID }}
+          GASLUX_MAIN_INFRA_PR: ${{ inputs.main_infra_pr }}
+          GASLUX_MAIN_INFRA_HEAD: ${{ inputs.main_infra_head }}
+          GASLUX_MAIN_INFRA_BASE: ${{ inputs.main_infra_base }}
+        run: python3 -I auto_tests/tools/gaslux_main_infra_status.py
 
 
   paused_v4_credential_audit:
