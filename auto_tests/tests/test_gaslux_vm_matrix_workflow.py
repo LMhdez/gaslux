@@ -22,6 +22,8 @@ class VmMatrixWorkflowTests(unittest.TestCase):
         self.assertIn("environment: gaslux-private-windows-media", self.text)
         self.assertIn("tailscale/github-action@v3", self.text)
         self.assertIn("args: --accept-dns=false", self.text)
+        self.assertIn("timeout-minutes: 120", self.text)
+        self.assertIn("--max-time 6600", self.text)
         self.assertIn("sha256sum -c -", self.text)
         self.assertIn("qemu-img create -f qcow2 -b", self.text)
         self.assertIn('"physical_disk_touched": False', self.text)
