@@ -8,12 +8,14 @@ def root_uuid(partitions):
 
     root = None
     for entry in partitions:
-        if not isinstance(entry, dict) or entry.get("mountPoint") != "/":
+        if not isinstance(entry, dict):
+            raise ProbeRefusal("partition entry must be a dict")
+        if entry.get("mountPoint") != "/":
             continue
         if root is not None:
             raise ProbeRefusal("duplicate root mountPoint")
         uuid_str = entry.get("uuid")
-        if not re.fullmatch(
+        if not isinstance(uuid_str, str) or not re.fullmatch(
             r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", uuid_str
         ):
             raise ProbeRefusal("invalid root UUID")
