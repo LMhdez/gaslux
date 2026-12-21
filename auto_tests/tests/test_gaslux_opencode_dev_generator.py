@@ -893,7 +893,7 @@ class NativeWorkspace(unittest.TestCase):
             (1, b"FAIL: test_fixture\nAssertionError: private text\n", "TEST_ASSERTION"),
             (1, b"ERROR: test_fixture\nTypeError: private text\n", "TEST_RUNTIME"),
             (0, b"Ran 0 tests in 0.000s\n\nOK\n", "TEST_DISCOVERY"),
-            (1, b"arbitrary untrusted text\n", None),
+            (1, b"arbitrary untrusted text\n", "TEST_UNCLASSIFIED"),
             (-9, b"ImportError: private text\n", None),
         ):
             with self.subTest(expected=expected):
@@ -921,6 +921,160 @@ class NativeWorkspace(unittest.TestCase):
                 green = generator.candidate_tests({test: "x = 1\n"}, task, source, root)
             self.assertEqual(green["status"], "PASS")
             self.assertEqual(green["cases"], 5)
+
+    def test_backlog_investigation_revalidates_product_and_only_regenerates_test(self):
+        import gaslux_functional_contracts as functional
+
+        row = functional.SPECS["cachyos-archiso-integration"]
+        task = dict(self.task(), id=row["task"], base="a" * 40,
+                    target=row["consumer"], test=row["test"],
+                    editable=sorted(functional.paths(row)))
+        seeds = {row["adapter"]: "x = 1\n", row["consumer"]: "x = 2\n"}
+        bundle = {"task": task, "references": {},
+                  "investigation": {"seeds": seeds, "diagnosis": "TEST_UNCLASSIFIED"}}
+        tests = {row["test"]: "x = 3\n"}
+        route = providers.routes("local")[0]
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            source = root / "source"
+            source.mkdir()
+            for approved in (True, False):
+                session = root / ("green" if approved else "red")
+                session.mkdir()
+                result = {}
+                with (
+                    patch.object(native, "run_native", return_value=tests) as run,
+                    patch.object(generator, "registered_checkpoint",
+                                 return_value="PASS" if approved else "AST_NODE_SCOPE") as check,
+                    patch.object(generator, "candidate_tests", return_value={
+                        "status": "PASS", "diagnosis": "BEHAVIORAL_TESTS_PASSED", "cases": 5}),
+                    patch.object(generator, "checkpoint_file") as cache,
+                ):
+                    if approved:
+                        actual = generator.staged_native(None, None, route, bundle, source, session, 120, result)
+                        self.assertEqual(actual, {**seeds, **tests})
+                        self.assertEqual(check.call_count, 2)
+                        run.assert_called_once()
+                        self.assertEqual(run.call_args.args[3]["task"]["correction"], "TEST_UNCLASSIFIED")
+                        self.assertEqual(run.call_args.args[3]["task"]["editable"], [row["test"]])
+                    else:
+                        with self.assertRaisesRegex(ValueError, "NATIVE_STAGE_CONTRACT"):
+                            generator.staged_native(None, None, route, bundle, source, session, 120, result)
+                        run.assert_not_called()
+                    cache.assert_not_called()
+
+    def test_compatible_checkpoint_proposal_requires_current_source_context(self):
+        import gaslux_functional_contracts as functional
+
+        row = functional.SPECS["cachyos-archiso-integration"]
+        task = dict(self.task(), id=row["task"], base="a" * 40,
+                    target=row["consumer"], test=row["test"],
+                    editable=sorted(functional.paths(row)),
+                    upstream={"file": "pinned", "license": "MIT"})
+        bundle = {"task": task, "references": {"pinned": "verified upstream",
+                                               row["consumer"]: "current source"}}
+        stage = native.local_stages(task)[0]
+        route = providers.routes("local")[0]
+        binding = generator.checkpoint_binding(bundle, stage, route, {})
+        old = dict(binding, base="b" * 40, controller="c" * 64)
+        edits = {row["adapter"]: "x = 1\n"}
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "checkpoint.json"
+            generator.save_checkpoint(path, old, edits)
+            self.assertIsNone(generator.load_checkpoint(path, binding))
+            self.assertEqual(generator.load_compatible_checkpoint_proposal(path, binding),
+                             (edits, old))
+            for changed in ({"reference_digest": "d" * 64}, {"prefix": "e" * 64},
+                            {"contract": "f" * 64}, {"stage": 3},
+                            {"model_digest": "0" * 64}, {"task": "other"}):
+                self.assertIsNone(generator.load_compatible_checkpoint_proposal(
+                    path, dict(binding, **changed)))
+            generator.save_checkpoint(path, {key: value for key, value in old.items()
+                                             if key != "reference_digest"}, edits)
+            self.assertIsNone(generator.load_compatible_checkpoint_proposal(path, binding))
+
+    def test_syntax_rejection_retries_from_last_accepted_prefix(self):
+        import gaslux_functional_contracts as functional
+
+        row = functional.SPECS["cachyos-archiso-integration"]
+        task = dict(self.task(), id=row["task"], base="a" * 40,
+                    target=row["consumer"], test=row["test"],
+                    editable=sorted(functional.paths(row)),
+                    upstream={"file": "pinned", "license": "MIT"})
+        bundle = {"task": task, "references": {"pinned": "verified upstream"}}
+        route = providers.routes("local")[0]
+        first = {row["adapter"]: "x = 1\n"}
+        second = {row["consumer"]: "x = 2\n"}
+        tests = {row["test"]: "x = 3\n"}
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            source = root / "source"
+            source.mkdir()
+            session = root / "session"
+            session.mkdir()
+            with patch.dict(os.environ, {"GASLUX_CHECKPOINT_DIR": str(root / "cache")}):
+                result = {}
+                with patch.object(native, "run_native", side_effect=[
+                    {row["adapter"]: "x = (\n"}, first, second, tests]) as run, \
+                     patch.object(generator, "registered_checkpoint", return_value="PASS") as check, \
+                     patch.object(generator, "candidate_tests", return_value={
+                         "status": "PASS", "diagnosis": "BEHAVIORAL_TESTS_PASSED", "cases": 5}):
+                    actual = generator.staged_native(None, None, route, bundle, source, session, 120, result)
+                self.assertEqual(actual, {**first, **second, **tests})
+                self.assertEqual(check.call_count, 2)
+                self.assertEqual(run.call_args_list[1].args[3]["task"]["correction"], "STAGE_SYNTAX")
+                self.assertEqual(result["stages"][0]["attempts"][0]["diagnosis"], "STAGE_SYNTAX")
+                self.assertFalse(result["stages"][0]["attempts"][0]["accepted"])
+
+    def test_metadata_controller_transition_keeps_all_other_bindings_and_final_test_fence(self):
+        import gaslux_functional_contracts as functional
+
+        row = functional.SPECS["cachyos-archiso-integration"]
+        task = dict(self.task(), id=row["task"], base="a" * 40,
+                    target=row["consumer"], test=row["test"],
+                    editable=sorted(functional.paths(row)),
+                    upstream={"file": "pinned", "license": "MIT"})
+        bundle = {"task": task, "references": {"pinned": "verified upstream"}}
+        route = providers.routes("local")[0]
+        stages = native.local_stages(task)
+        first = {row["adapter"]: "x = 1\n"}
+        second = {row["consumer"]: "x = 2\n"}
+        test_updates = {row["test"]: "x = 3\n"}
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            cache = root / "cache"
+            source = root / "source"
+            source.mkdir()
+            session = root / "session"
+            session.mkdir()
+            with patch.dict(os.environ, {"GASLUX_CHECKPOINT_DIR": str(cache)}):
+                for stage, edits, prefix in ((stages[0], first, {}), (stages[1], second, first)):
+                    file = generator.checkpoint_file(bundle, stage)
+                    binding = generator.checkpoint_binding(bundle, stage, route, prefix)
+                    old = dict(binding, controller=generator.PREVIOUS_METADATA_CONTROLLER)
+                    generator.save_checkpoint(file, old, edits)
+                    self.assertIsNone(generator.load_checkpoint(file, binding))
+                    self.assertEqual(generator.load_metadata_transition(file, binding), edits)
+                    for changed in ({"base": "b" * 40}, {"task": "other"}, {"stage": 3},
+                                    {"prefix": "c" * 64}, {"contract": "d" * 64},
+                                    {"model": "other"}, {"upstream_identity": "other"}):
+                        self.assertIsNone(generator.load_metadata_transition(file, dict(binding, **changed)))
+                result = {}
+                with patch.object(native, "run_native", return_value=test_updates) as run, \
+                     patch.object(generator, "registered_checkpoint", return_value="PASS") as check, \
+                     patch.object(generator, "candidate_tests", side_effect=[
+                         {"status": "RED", "diagnosis": "BEHAVIORAL_TESTS_FAILED", "cases": 0,
+                          "repair_diagnosis": "TEST_UNCLASSIFIED"},
+                         {"status": "PASS", "diagnosis": "BEHAVIORAL_TESTS_PASSED", "cases": 5}]):
+                    actual = generator.staged_native(None, None, route, bundle, source, session, 120, result)
+                self.assertEqual(actual, {**first, **second, **test_updates})
+                self.assertEqual(check.call_count, 2)
+                self.assertEqual(run.call_count, 2)
+                self.assertEqual(run.call_args.args[3]["task"]["correction"], "TEST_UNCLASSIFIED")
+                self.assertEqual(result["stages"][0]["attempts"][0]["previous_controller"],
+                                 generator.PREVIOUS_METADATA_CONTROLLER)
+                self.assertIn(native.TEST_FEEDBACK["TEST_UNCLASSIFIED"],
+                              native.prompt_for(dict(stages[2], correction="TEST_UNCLASSIFIED"), True))
 
     def test_previous_hop_checkpoints_require_exact_binding_and_revalidation(self):
         import gaslux_functional_contracts as functional

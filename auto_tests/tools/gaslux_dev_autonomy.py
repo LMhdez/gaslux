@@ -15,7 +15,7 @@ import sys
 import tempfile
 import time
 from urllib.error import HTTPError
-from urllib.parse import urlencode, urlparse
+from urllib.parse import quote, urlencode, urlparse
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -172,6 +172,79 @@ def same_repo(pr):
     return (pr["head"].get("repo") or {}).get("full_name") == REPO
 
 
+def pending_dev_backlog(prs):
+    """Existing same-repository open product PRs, including historical stacks."""
+    return sorted(
+        (pr for pr in prs if (pr.get("base") or {}).get("ref") != "main"),
+        key=lambda pr: pr["number"],
+    )
+
+
+def backlog_snapshot(prs):
+    return {"all": sorted(pr["number"] for pr in prs),
+            "product": [pr["number"] for pr in pending_dev_backlog([p for p in prs if same_repo(p)])]}
+
+
+def backlog_delta(before, after):
+    for snapshot in (before, after):
+        if (type(snapshot) is not dict or set(snapshot) != {"all", "product"}
+                or any(type(ids) is not list or len(ids) > 2000
+                       or any(type(n) is not int or n <= 0 for n in ids)
+                       or len(set(ids)) != len(ids) for ids in snapshot.values())
+                or not set(snapshot["product"]) <= set(snapshot["all"])):
+            raise ValueError("Invalid backlog snapshot")
+    return {"before": len(before["all"]), "after": len(after["all"]),
+            "net_reduction": len(before["all"]) - len(after["all"]),
+            "product_before": len(before["product"]), "product_after": len(after["product"]),
+            "removed_from_open": sorted(set(before["all"]) - set(after["all"])),
+            "new_open": sorted(set(after["all"]) - set(before["all"]))}
+
+
+def backlog_exit_evidence(removed):
+    """Distinguish verified merge from closure, without attributing either to a bot."""
+    evidence = {"merged": [], "closed_without_merge": [], "reopened_or_unknown": []}
+    for number in removed:
+        try:
+            row = api("GET", f"/pulls/{number}", cache=False)
+            if (row.get("number") != number or row.get("state") != "closed"
+                    or type(row.get("merged")) is not bool):
+                bucket = "reopened_or_unknown"
+            elif row["merged"] and SHA.fullmatch(row.get("merge_commit_sha") or ""):
+                bucket = "merged"
+            elif row["merged"] is False:
+                bucket = "closed_without_merge"
+            else:
+                bucket = "reopened_or_unknown"
+        except (RuntimeError, ValueError, OSError, TypeError, KeyError):
+            bucket = "reopened_or_unknown"
+        evidence[bucket].append(number)
+    return evidence
+
+
+def record_backlog_delta(before=None, *, scope="cycle"):
+    if before is None:
+        raw = os.getenv("GASLUX_BACKLOG_START", "") if scope == "cycle" else ""
+        if not raw:
+            report(status="backlog_metrics_unavailable", reason="no_start_snapshot", scope=scope)
+            return
+        before = json.loads(raw)
+    after = backlog_snapshot(list(pull_requests()))
+    result = backlog_delta(before, after)
+    report(status="backlog_cycle_delta", scope=scope, **result)
+    exits = backlog_exit_evidence(result["removed_from_open"][:100])
+    report(status="backlog_exit_evidence", scope=scope, **exits,
+           omitted=max(0, len(result["removed_from_open"]) - 100),
+           attribution="unverified")
+    summary = os.getenv("GITHUB_STEP_SUMMARY")
+    if summary:
+        with open(summary, "a", encoding="utf-8") as out:
+            out.write(f"### Backlog {scope} (observed, not proof of attribution)\n\n")
+            out.write(f"Open PRs: {result['before']} → {result['after']}; "
+                      f"net reduction: {result['net_reduction']}.\n\n")
+            out.write(f"Removed from open: {result['removed_from_open']}; "
+                      f"new open: {result['new_open']}.\n")
+
+
 def publisher_created(pr):
     user = pr.get("user") or {}
     return (user.get("id"), user.get("login"), user.get("type")) == (PUBLISHER_ID, PUBLISHER_LOGIN, "Bot")
@@ -202,8 +275,30 @@ def current_base():
     return api("GET", "/git/ref/heads/dev", cache=False)["object"]["sha"]
 
 
+BACKLOG_REPORT_STATUSES = frozenset({
+    "backlog_first", "backlog_inventory", "backlog_blocked",
+    "backlog_existing_candidate", "backlog_candidate_state",
+    "backlog_failure_investigation", "backlog_investigation_unavailable",
+    "backlog_cycle_delta", "backlog_metrics_unavailable", "backlog_exit_evidence",
+    "backlog_replay_audit", "backlog_closure_review_required", "backlog_closure_observation",
+    "backlog_immutable_recovery_review_required", "backlog_native_ref_preflight",
+    "backlog_repair_no_effect", "backlog_investigation_routed",
+    "redundant_replay_closed",
+    "redundant_generated_closed", "rejected_source_closed", "published", "merged",
+})
+
+
 def report(**info):
-    print(json.dumps(info, sort_keys=True))
+    line = json.dumps(info, sort_keys=True)
+    print(line)
+    destination = os.getenv("GASLUX_BACKLOG_REPORT")
+    if destination and info.get("status") in BACKLOG_REPORT_STATUSES:
+        # Only controller-created structured events; no raw CI output,
+        # candidate code, or model-supplied diagnostic text.
+        target = Path(destination)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        with target.open("a", encoding="utf-8") as out:
+            out.write(line + "\n")
 
 
 def publish(task, base, changes):
@@ -729,13 +824,14 @@ def additional_candidate(pr, base, live):
         # Admit historical replay only when its original exact addition is
         # independently recoverable and matches the current candidate.
         historical = re.fullmatch(r"bot/gaslux-reuse-pr-([1-9][0-9]*)-([0-9a-f]{40})-([0-9a-f]{40})", branch)
-        if historical is None or historical[3] != base or _source_pr_rejected(branch):
+        if historical is None or _source_pr_rejected(branch):
             return None
     head = pr["head"]["sha"]
-    if [p["sha"] for p in api("GET", f"/git/commits/{head}")["parents"]] != [base]:
+    parents = [p["sha"] for p in api("GET", f"/git/commits/{head}")["parents"]]
+    if parents != [base] or (historical and historical[3] != base):
         return None
     changes = delta(live, tree(head))
-    if (changes == {LAB_WORKFLOW: ("100644", "blob", LAB_AFTER)}
+    if (not historical and changes == {LAB_WORKFLOW: ("100644", "blob", LAB_AFTER)}
             and live.get(LAB_WORKFLOW) == ("100644", "blob", LAB_BEFORE)
             and all(live.get(path) == ("100644", "blob", sha) for path, sha in LAB_DEPENDENCIES.items())):
         return "compact-lab"
@@ -750,16 +846,14 @@ def additional_candidate(pr, base, live):
                 or (source.get("user") or {}).get("id") not in MAINTAINER_IDS
                 or not additional_unobstructed(source)):
             return None
-        parents = api("GET", f"/git/commits/{source_head}")["parents"]
-        if len(parents) != 1:
-            return None
-        original = tree(parents[0]["sha"])
-        if any(path in original for path in changes) or delta(original, tree(source_head)) != changes:
-            return None
-        source_reviews = api("GET", f"/pulls/{source_number}/reviews?per_page=100", cache=False)
-        if not isinstance(source_reviews, list) or len(source_reviews) >= 100 or any(
-            row["state"] == "CHANGES_REQUESTED" for row in source_reviews
-        ):
+        # Reconstruct the historical source independently on the current
+        # exact dev tree. Never trust a Factory claim or a filtered patch.
+        inventory = [row for row in pull_requests() if same_repo(row)]
+        status, checked = exact_historical_source(source, base, inventory=inventory, live=live)
+        if (status != "source_verified" or checked is None
+                or checked[2].get("LICENSE") != live.get("LICENSE")
+                or any(path in checked[2] for path in changes)
+                or historical_pending_delta(checked[2], checked[3], live) != changes):
             return None
     try:
         sources = _fetch_blob_map(changes)
@@ -792,7 +886,7 @@ def review_generated_candidate(reviewer):
         raise ValueError("Safety credential identity mismatch")
     base = current_base()
     live = tree(base)
-    for candidate in pull_requests("dev"):
+    for candidate in sorted(pull_requests("dev"), key=lambda pr: pr["number"]):
         generated = validate_published_gen_pr(candidate, base, live)
         extra = None if generated else additional_candidate(candidate, base, live)
         if not generated and not extra:
@@ -1421,6 +1515,9 @@ def update_plans(prs, base, live, *, scan_deltas):
         if updates is None:
             report(status="repair_fixture_scope_unverified", pr=number, head=sha)
             continue
+        if byte_updates(updates, live) == delta(live, tree(sha)):
+            report(status="backlog_repair_no_effect", pr=number, head=sha, base=base)
+            continue
         yield {
             "task_id": f"pr-{number}-{sha[:12]}", "source_sha": sha, "updates_bytes": updates,
             "prefix": ci_repair.REPAIR_PREFIX, "commit_msg": f"Repair dev candidate #{number}",
@@ -1597,6 +1694,69 @@ def select_generation_lanes(gaps, *, published, run_number):
     return lanes
 
 
+INVESTIGATION_DIAGNOSES = {
+    "missing_import": "TEST_IMPORT",
+    "syntax": "TEST_SYNTAX",
+    "assertion": "TEST_ASSERTION",
+    "unclassified": "TEST_UNCLASSIFIED",
+}
+
+
+def parse_backlog_investigation(raw, base):
+    """Controller-defined metadata only, never raw logs or instructions."""
+    if not raw or len(raw) > 2048:
+        return None
+    try:
+        row = json.loads(raw)
+    except (ValueError, TypeError, RecursionError):
+        return None
+    if (type(row) is not dict or set(row) != {"pr", "head", "base", "gap", "branch", "diagnosis"}
+            or type(row["pr"]) is not int or row["pr"] <= 0
+            or row["base"] != base or type(row["head"]) is not str or not SHA.fullmatch(row["head"])
+            or type(row["gap"]) is not str or row["gap"] not in functional.SPECS
+            or type(row["diagnosis"]) is not str or row["diagnosis"] not in INVESTIGATION_DIAGNOSES
+            or type(row["branch"]) is not str
+            or not re.fullmatch(r"bot/gaslux-gen-[a-z0-9-]{1,180}", row["branch"])
+            or not row["branch"].startswith(GEN_PREFIX + row["gap"] + "-")):
+        return None
+    return row
+
+
+def select_backlog_investigation(prs, base, live):
+    """Route at most one exact registered failed candidate to isolated tests."""
+    candidates = [p for p in prs if publisher_created(p)
+                  and any(p["head"]["ref"].startswith(GEN_PREFIX + task + "-")
+                          for task in functional.SPECS)]
+    for pr in backlog_batch(candidates):
+        try:
+            current = api("GET", f"/pulls/{pr['number']}", cache=False)
+            branch, head = current["head"]["ref"], current["head"]["sha"]
+            row = functional.task_for_id(branch.removeprefix(GEN_PREFIX))
+            if (row is None or current["state"] != "open" or current.get("draft") is not False
+                    or not same_repo(current) or not publisher_created(current)
+                    or current["base"]["ref"] != "dev" or current["base"]["sha"] != base
+                    or head != pr["head"]["sha"] or not validate_published_gen_pr(current, base, live)
+                    or any(_has_blocking_marker(v) for v in (branch, current.get("title"), current.get("body")))
+                    or not additional_unobstructed(current)):
+                continue
+            reviews = api("GET", f"/pulls/{pr['number']}/reviews?per_page=100", cache=False)
+            if reviews != []:
+                continue
+            failures = []
+            if ci_state(current, failures) != "failed" or not failures:
+                continue
+            _, logs = repair_annotations(failures)
+            diagnosis = backlog_failure_category(logs)
+            target = {"pr": current["number"], "head": head, "base": base,
+                      "gap": row["task"], "branch": branch, "diagnosis": diagnosis}
+            if parse_backlog_investigation(json.dumps(target), base):
+                report(status="backlog_investigation_routed", **target)
+                return target
+        except (RuntimeError, ValueError, OSError, KeyError, TypeError):
+            report(status="backlog_investigation_unavailable", pr=pr["number"], head=pr["head"]["sha"])
+    return None
+
+
 def generation_matrix():
     """Plan after integration, using the exact current dev tree and no write credentials."""
     base = current_base()
@@ -1615,8 +1775,14 @@ def generation_matrix():
                    cache=False)
         return any(row["ref"].endswith("-" + base) for row in refs)
 
-    lanes = select_generation_lanes(gaps, published=published,
-                                    run_number=os.getenv("GITHUB_RUN_NUMBER", "0"))
+    if os.getenv("GASLUX_BACKLOG_OPEN") == "true":
+        target = parse_backlog_investigation(os.getenv("GASLUX_BACKLOG_INVESTIGATION", ""), base)
+        lanes = ([{"gap": target["gap"], "lane": 0, "cloud": False,
+                   "investigation": json.dumps(target, separators=(",", ":"))}]
+                 if target and any(gap["id"] == target["gap"] for gap in gaps) else [])
+    else:
+        lanes = select_generation_lanes(gaps, published=published,
+                                        run_number=os.getenv("GITHUB_RUN_NUMBER", "0"))
     matrix = {"include": lanes or [{"gap": "", "lane": 0, "cloud": False}]}
     report(status="generation_matrix", base=base, lanes=lanes)
     with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
@@ -1656,6 +1822,23 @@ def generate_candidate_artifact(output_path, *, binary, repo, mode, evidence, ri
     gaps = discover_functional_gaps(live, fetch_live_bytes=fetch_live_bytes)
     payload = {"schema": "gaslux-gen-candidate-v1", "base": base, "status": "idle"}
     receipt = {"base": base, "mode": mode, "tasks": [], "status": "idle"}
+    investigation = None
+    original = None
+    requested = os.getenv("GASLUX_BACKLOG_INVESTIGATION", "")
+    if requested:
+        target = parse_backlog_investigation(requested, base)
+        if (target is None or probe or mode != "local" or target["gap"] != selected_gap
+                or api("GET", "/git/ref/heads/" + target["branch"], cache=False)["object"]["sha"] != target["head"]
+                or not generated_commit_scope(target["branch"], target["head"], base, live)):
+            raise ValueError("Backlog investigation identity or scope rejected")
+        row = functional.SPECS[target["gap"]]
+        original = _fetch_blob_map(delta(live, tree(target["head"])))
+        investigation = {"seeds": {path: original[path].decode("utf-8")
+                                    for path in (row["adapter"], row["consumer"])},
+                         "diagnosis": INVESTIGATION_DIAGNOSES[target["diagnosis"]]}
+        receipt["investigation"] = target
+        payload = {"schema": "gaslux-backlog-investigation-v1", "base": base,
+                   "status": "idle", "target": target}
     if selected_gap:
         gaps = [gap for gap in gaps if gap["id"] == selected_gap]
     if probe:
@@ -1687,14 +1870,14 @@ def generate_candidate_artifact(output_path, *, binary, repo, mode, evidence, ri
             observation = {"id": gap["id"], "attempts": []}
             receipt["tasks"].append(observation)
             try:
-                if not probe:
+                if not probe and investigation is None:
                     refs = api("GET", f"/git/matching-refs/heads/{GEN_PREFIX}{gap['id']}-{generation_format(gap['id'])}-", cache=False)
                     if any(row["ref"].endswith("-" + base) for row in refs):
                         observation["status"] = "already_published_on_base"
                         continue
                 upstream = None
                 notice_get = _upstream_get
-                if gap["kind"] == "missing_distro_capability":
+                if gap["kind"] == "missing_distro_capability" and investigation is None:
                     if gap["id"] == "q4os-calamares-integration":
                         try:
                             upstream, notice_get = upstream_importer.pinned_q4os_evidence(configured_sources())
@@ -1719,6 +1902,7 @@ def generate_candidate_artifact(output_path, *, binary, repo, mode, evidence, ri
                     }
                 accepted, observation["attempts"] = generator.generate(
                     binary, ripgrep, repo, base, gap, upstream, router, mode=mode, start_time=started, compare=probe,
+                    **({"investigation": investigation} if investigation is not None else {}),
                 )
                 try_local |= any(row.get("failure_detail") not in {
                     "BWRAP_NAMESPACE_DENIED", "BWRAP_UNAVAILABLE", "BWRAP_OPTION_UNSUPPORTED",
@@ -1727,6 +1911,20 @@ def generate_candidate_artifact(output_path, *, binary, repo, mode, evidence, ri
                 if accepted is None:
                     continue
                 updates, witness = accepted
+                if investigation is not None:
+                    row = functional.SPECS[gap["id"]]
+                    same_product = all(updates.get(path) == original[path] for path in
+                                       (row["adapter"], row["consumer"]))
+                    changed_test = updates.get(row["test"]) != original[row["test"]]
+                    receipt["investigation_result"] = {
+                        "same_product": same_product, "changed_test": changed_test,
+                        "cases": witness["cases"], "publication_authorized": False,
+                    }
+                    payload["status"] = "proposal" if same_product and changed_test else "no_effect_or_scope_drift"
+                    if payload["status"] == "proposal":
+                        payload["test_path"] = row["test"]
+                        payload["test_b64"] = base64.b64encode(updates[row["test"]]).decode("ascii")
+                    break
                 plan = build_generated_plan(gap, base, upstream, updates, live, fetch_live_bytes=fetch_live_bytes,
                                             get=notice_get, witness=witness)
                 if plan is None:
@@ -1812,9 +2010,20 @@ def validate_published_gen_pr(pr, base, live):
     head = (pr.get("head") or {}).get("sha", "")
     if not branch.startswith(GEN_PREFIX) or not SHA.fullmatch(head):
         return False
-    parents = api("GET", f"/git/commits/{head}")["parents"]
-    if [parent["sha"] for parent in parents] != [base]:
+    return generated_commit_scope(branch, head, base, live)
+
+
+def generated_commit_scope(branch, head, base, live):
+    if not branch.startswith(GEN_PREFIX) or not SHA.fullmatch(head):
         return False
+    parents = api("GET", f"/git/commits/{head}")["parents"]
+    parent_ids = [parent["sha"] for parent in parents]
+    if parent_ids != [base]:
+        return False
+    return generated_tree_scope(branch, head, base, live)
+
+
+def generated_tree_scope(branch, head, base, live):
     pr_delta = delta(tree(base), tree(head))
     if not pr_delta or any(entry is None for entry in pr_delta.values()):
         return False
@@ -1832,7 +2041,751 @@ def validate_published_gen_pr(pr, base, live):
     return bind_generated_updates(pr_bytes, live) is not None
 
 
-def tick(role, *, candidate_path=None, candidate_dir=None, generated_only=False):
+def registered_test_repair_bytes(row, raw):
+    """Only deterministic import binding and AST-preserving formatting repairs."""
+    if type(raw) is not bytes or len(raw) > 65536:
+        return None
+    try:
+        text = raw.decode("utf-8")
+        expected = ast.parse(text)
+        module = Path(row["adapter"]).stem
+        imports = [node for node in expected.body if isinstance(node, ast.ImportFrom)
+                   and node.level == 0 and len(node.names) == 1
+                   and node.names[0].name == row["helper"] and node.names[0].asname is None]
+        if len(imports) != 1:
+            return None
+        node = imports[0]
+        if node.module != module:
+            if (not node.module or not re.fullmatch(r"(?:assets\.live\.)?gaslux_[a-z0-9_]+", node.module)
+                    or node.lineno != node.end_lineno):
+                return None
+            lines = text.splitlines(keepends=True)
+            index = node.lineno - 1
+            old = "from " + node.module + " import " + row["helper"]
+            if lines[index].rstrip("\r\n") != old:
+                return None
+            lines[index] = "from " + module + " import " + row["helper"] + "\n"
+            text = "".join(lines)
+            node.module = module
+        repaired = ci_repair._clean_python_format(text.encode("utf-8"))
+        if repaired == raw or ast.dump(ast.parse(repaired)) != ast.dump(expected):
+            return None
+        resolver._validate_merged_bytes(row["test"], repaired)
+        return repaired
+    except (ValueError, SyntaxError, UnicodeError, RecursionError, resolver.ConflictResolutionError):
+        return None
+
+
+def exact_registered_test_repair(row, previous, head, base, live, branch):
+    """Recompute the sole permitted append-only repair from immutable bytes."""
+    if not SHA.fullmatch(previous or "") or previous in (head, base):
+        return False
+    if [p["sha"] for p in api("GET", f"/git/commits/{previous}")["parents"]] != [base]:
+        return False
+    before, after = tree(previous), tree(head)
+    path = row["test"]
+    if (set(delta(before, after)) != {path} or path not in before or path not in after
+            or before[path][:2] != ("100644", "blob") or after[path][:2] != ("100644", "blob")
+            or path in live or not generated_tree_scope(branch, previous, base, live)):
+        return False
+    old = _fetch_blob_map({path: before[path]})[path]
+    repaired = registered_test_repair_bytes(row, old)
+    return repaired is not None and upstream_importer.git_blob_sha(repaired) == after[path][2]
+
+
+def native_ref_update_preflight(branch):
+    """Read effective native rules; absence of a restriction is not a grant.
+
+    The Publisher contract authorizes creation of immutable candidates, not
+    updating an existing candidate ref. Rules may be hidden or change after
+    a GET. There is deliberately no affirmative result or write fallback.
+    """
+    if not re.fullmatch(r"bot/gaslux-[a-z0-9-]{1,220}", branch or ""):
+        return "invalid_candidate_ref"
+    try:
+        rules = api("GET", "/rules/branches/" + quote(branch, safe=""), cache=False)
+        if (type(rules) is not list or any(type(r) is not dict
+                or type(r.get("type")) is not str for r in rules)):
+            return "native_rules_unverified"
+        if any(r["type"] == "update" for r in rules):
+            return "native_update_restricted"
+        return "native_update_authority_unproven"
+    except (RuntimeError, ValueError, OSError, TypeError, KeyError):
+        return "native_rules_unverified"
+
+
+def immutable_recovery_recommendation(pr, base, kind, expected_delta):
+    """Evidence for a separately reviewed immutable replacement, never a writer."""
+    branch, head = pr["head"]["ref"], pr["head"]["sha"]
+    verdict = native_ref_update_preflight(branch)
+    report(status="backlog_native_ref_preflight", pr=pr["number"], head=head,
+           base=base, verdict=verdict, existing_ref_update_authorized=False)
+    report(status="backlog_immutable_recovery_review_required", pr=pr["number"],
+           head=head, base=base, kind=kind, expected_delta=expected_delta,
+           original_preserved=True, publication_authorized=False,
+           new_pr=False, requires_fresh_ci_and_safety=True)
+    # This is not progress or a completed repair. Existing exact new-source
+    # publication may continue under its original admission contract.
+    return False
+
+
+def repair_registered_backlog_candidate(pr, base, live):
+    """Compute an exact deterministic repair for review, without updating refs."""
+    branch, head = pr["head"]["ref"], pr["head"]["sha"]
+    row = functional.task_for_id(branch.removeprefix(GEN_PREFIX))
+    if (row is None or not branch.startswith(GEN_PREFIX) or not branch.endswith("-" + base)
+            or not re.fullmatch(r"bot/gaslux-gen-[a-z0-9-]{1,180}", branch)
+            or not publisher_created(pr) or not same_repo(pr) or pr.get("state") != "open"
+            or pr.get("draft") is not False or pr["base"]["ref"] != "dev"
+            or pr["base"]["sha"] != base or not SHA.fullmatch(head or "")
+            or any(_has_blocking_marker(v) for v in (branch, pr.get("title"), pr.get("body")))):
+        return False
+    if ([p["sha"] for p in api("GET", f"/git/commits/{head}")["parents"]] != [base]
+            or not validate_published_gen_pr(pr, base, live) or ci_state(pr) != "failed"):
+        return False
+    path = row["test"]
+    previous = tree(head)
+    if path in live or previous.get(path, ())[:2] != ("100644", "blob"):
+        return False
+    old = _fetch_blob_map({path: previous[path]})[path]
+    repaired = registered_test_repair_bytes(row, old)
+    if repaired is None:
+        return False
+
+    def unchanged_target():
+        current = api("GET", f"/pulls/{pr['number']}", cache=False)
+        return (current["state"] == "open" and current.get("draft") is False
+                and publisher_created(current) and same_repo(current)
+                and current["head"]["sha"] == head and current["head"]["ref"] == branch
+                and current["base"]["ref"] == "dev" and current["base"]["sha"] == base
+                and not any(_has_blocking_marker(v) for v in (branch, current.get("title"), current.get("body")))
+                and additional_unobstructed(current)
+                and api("GET", f"/pulls/{pr['number']}/reviews?per_page=100", cache=False) == []
+                and not any(p["base"]["ref"] == branch for p in pull_requests())
+                and current_base() == base and ci_state(current) == "failed")
+
+    if not unchanged_target():
+        return False
+    expected_delta = delta(live, previous)
+    expected_delta[path] = ("100644", "blob", upstream_importer.git_blob_sha(repaired))
+    return immutable_recovery_recommendation(pr, base, "test_repair", expected_delta)
+
+
+MAX_BACKLOG_ADVANCES = 3
+
+
+def historical_pending_delta(origin, changes, live):
+    """No omission except a byte/mode-identical change already present on dev."""
+    pending = {}
+    for path, blob in changes.items():
+        if live.get(path) == blob:
+            continue
+        if live.get(path) != origin.get(path):
+            return None
+        pending[path] = blob
+    return pending
+
+
+def compatible_backlog_delta(old_base, old_head, base):
+    """Prove forward-only base movement and exact preimages, no conflict resolver."""
+    if old_base == base or not backlog_ancestor(old_base, base):
+        return None
+    original, live = tree(old_base), tree(base)
+    changes = delta(original, tree(old_head))
+    if (not changes or original.get("LICENSE") is None
+            or original.get("LICENSE") != live.get("LICENSE")
+            or any(blob is None or blob[:2] != ("100644", "blob") for blob in changes.values())
+            or any(original.get(path) != live.get(path) for path in changes)
+            or any(not resolver.is_allowed_path(path) for path in changes)):
+        return None
+    return changes
+
+
+def backlog_advance_proof(head, base, pinned):
+    """Verify each advance against immutable trees and its exact two parents.
+
+    An advance is not a new acceptance route. Callers must still independently
+    verify the current registered or historical scope, CI and Safety.
+    """
+    if not all(SHA.fullmatch(value or "") for value in (head, base, pinned)):
+        return False
+    visited = set()
+    for _ in range(MAX_BACKLOG_ADVANCES + 1):
+        if head in visited:
+            return False
+        visited.add(head)
+        parents = [p.get("sha") for p in api("GET", f"/git/commits/{head}")["parents"]]
+        if parents == [base]:
+            return base == pinned
+        if (len(parents) != 2 or parents[1] != base
+                or not SHA.fullmatch(parents[0] or "") or parents[0] in (head, base)):
+            return False
+        previous = parents[0]
+        prior = [p.get("sha") for p in api("GET", f"/git/commits/{previous}")["parents"]]
+        if len(prior) not in (1, 2):
+            return False
+        old_base = prior[-1]
+        if not SHA.fullmatch(old_base or ""):
+            return False
+        expected = compatible_backlog_delta(old_base, previous, base)
+        if expected is None or delta(tree(base), tree(head)) != expected:
+            return False
+        head, base = previous, old_base
+    return False
+
+
+def advance_backlog_candidate(pr, base, live, inventory):
+    """Compute an exact forward-base replacement for review, without ref updates."""
+    branch, head = pr["head"]["ref"], pr["head"]["sha"]
+    historical = re.fullmatch(r"bot/gaslux-reuse-pr-([1-9][0-9]*)-([0-9a-f]{40})-([0-9a-f]{40})", branch)
+    row = functional.task_for_id(branch.removeprefix(GEN_PREFIX)) if branch.startswith(GEN_PREFIX) else None
+    if (not (historical or row) or not re.fullmatch(r"bot/gaslux-[a-z0-9-]{1,220}", branch)
+            or not publisher_created(pr) or not same_repo(pr) or pr.get("state") != "open"
+            or pr.get("draft") is not False or pr["base"]["ref"] != "dev"
+            or pr["base"]["sha"] != base or not SHA.fullmatch(head or "")
+            or any(_has_blocking_marker(v) for v in (branch, pr.get("title"), pr.get("body")))):
+        return False
+    pinned = branch.rsplit("-", 1)[-1]
+    parents = [p.get("sha") for p in api("GET", f"/git/commits/{head}")["parents"]]
+    if len(parents) not in (1, 2) or not SHA.fullmatch(pinned) or not SHA.fullmatch(parents[-1] or ""):
+        return False
+    old_base = parents[-1]
+    if old_base == base:
+        return False
+    if not backlog_advance_proof(head, old_base, pinned):
+        return False
+    changes = compatible_backlog_delta(old_base, head, base)
+    if changes is None:
+        return False
+    sources = _fetch_blob_map(changes)
+    if row:
+        if not generated_tree_scope(branch, head, old_base, tree(old_base)):
+            return False
+        if not registered_scope(row, sources, live) or bind_generated_updates(sources, live) is None:
+            return False
+    else:
+        fixture = offline_fixture(changes)
+        if not fixture or any(path in live for path in changes) or _source_pr_rejected(branch):
+            return False
+        tool = next(path for path in changes if path != fixture)
+        if not all(offline_python(path, raw, tool) for path, raw in sources.items()):
+            return False
+        source = api("GET", f"/pulls/{historical[1]}", cache=False)
+        if source["head"]["sha"] != historical[2]:
+            return False
+        status, checked = exact_historical_source(source, base, inventory=inventory, live=live)
+        if (status != "source_verified" or checked is None
+                or checked[2].get("LICENSE") != live.get("LICENSE")
+                or any(path in checked[2] for path in changes)
+                or historical_pending_delta(checked[2], checked[3], live) != changes):
+            return False
+    def unchanged_target():
+        current = api("GET", f"/pulls/{pr['number']}", cache=False)
+        return (current["state"] == "open" and current.get("draft") is False
+                and publisher_created(current) and same_repo(current)
+                and current["head"]["sha"] == head and current["head"]["ref"] == branch
+                and current["base"]["ref"] == "dev" and current["base"]["sha"] == base
+                and not any(_has_blocking_marker(v) for v in (branch, current.get("title"), current.get("body")))
+                and additional_unobstructed(current)
+                and api("GET", f"/pulls/{pr['number']}/reviews?per_page=100", cache=False) == []
+                and not any(p["base"]["ref"] == branch for p in pull_requests())
+                and current_base() == base)
+    if required_ci_bytes(live) is None or not unchanged_target():
+        return False
+    return immutable_recovery_recommendation(pr, base, "base_advance", changes)
+
+
+BACKLOG_BATCH = 6
+
+
+def backlog_batch(prs):
+    """Bound investigation; rotate across the entire queue, not just recent PRs."""
+    ordered = pending_dev_backlog(prs)
+    run = os.getenv("GITHUB_RUN_NUMBER", "0")
+    count = max(1, (len(ordered) + BACKLOG_BATCH - 1) // BACKLOG_BATCH)
+    slot = int(run) % count if run.isdecimal() else 0
+    return ordered[slot * BACKLOG_BATCH:(slot + 1) * BACKLOG_BATCH]
+
+
+def backlog_recovery_order(prs):
+    """Order the complete bounded dependency chain, including replay sources."""
+    batch = backlog_batch(prs)
+    heads, numbers = {}, {}
+    for pr in prs:
+        heads.setdefault(pr["head"]["ref"], []).append(pr)
+        numbers[pr["number"]] = pr
+    selected, seen = [], set()
+    for pr in batch:
+        chain, visited = [pr], {pr["number"]}
+        # Replay branches bind both the historical PR number and its exact HEAD.
+        replay = re.fullmatch(r"bot/gaslux-reuse-pr-([1-9][0-9]*)-([0-9a-f]{40})-([0-9a-f]{40})",
+                              pr["head"]["ref"]) if publisher_created(pr) else None
+        if replay:
+            source = numbers.get(int(replay[1]))
+            if (source is not None and same_repo(source)
+                    and (source.get("base") or {}).get("ref") != "main"
+                    and source["head"]["sha"] == replay[2] and source["number"] not in visited):
+                chain.append(source)
+                visited.add(source["number"])
+        for _ in range(8):
+            target = chain[-1].get("base") or {}
+            if target.get("ref") in ("dev", "main"):
+                break
+            matches = heads.get(target.get("ref"), [])
+            if len(matches) != 1:
+                break
+            parent = matches[0]
+            if (parent["number"] in visited or parent["head"]["sha"] != target.get("sha")
+                    or not SHA.fullmatch(parent["head"]["sha"] or "")):
+                chain = [pr]
+                break
+            visited.add(parent["number"])
+            chain.append(parent)
+        else:
+            chain = [pr]
+        for candidate in reversed(chain):
+            if candidate["number"] not in seen:
+                selected.append(candidate)
+                seen.add(candidate["number"])
+                if len(selected) >= 3 * BACKLOG_BATCH:
+                    return selected
+    return selected
+
+
+def existing_source_replay(prs, number, head):
+    """One outstanding exact-source replay, even across different dev bases."""
+    if type(number) is not int or number <= 0 or not SHA.fullmatch(head or ""):
+        return None
+    prefix = f"{PREFIX}pr-{number}-{head}-"
+    return next((pr for pr in sorted(prs, key=lambda row: row["number"])
+                 if publisher_created(pr) and same_repo(pr) and pr.get("state") == "open"
+                 and pr["base"]["ref"] == "dev"
+                 and pr["head"]["ref"].startswith(prefix)
+                 and SHA.fullmatch(pr["head"]["ref"].removeprefix(prefix))), None)
+
+
+def duplicate_replay_identity(pr):
+    """Compare entire Git trees and parent identities, never partial patches."""
+    head, target = pr.get("head") or {}, pr.get("base") or {}
+    branch, sha = head.get("ref", ""), head.get("sha", "")
+    if (pr.get("state") != "open" or not publisher_created(pr) or not same_repo(pr)
+            or target.get("ref") != "dev" or (target.get("repo") or {}).get("full_name") != REPO
+            or not branch.startswith((PREFIX, ci_repair.REPAIR_PREFIX, GEN_PREFIX, upstream_importer.IMPORT_PREFIX))
+            or not SHA.fullmatch(sha or "") or not SHA.fullmatch(target.get("sha") or "")
+            or any(_has_blocking_marker(v) for v in (branch, pr.get("title"), pr.get("body")))):
+        return None
+    commit = api("GET", f"/git/commits/{sha}")
+    parent = [p.get("sha") for p in commit.get("parents", [])]
+    tree_sha = (commit.get("tree") or {}).get("sha")
+    if len(parent) != 1 or not SHA.fullmatch(parent[0] or "") or not SHA.fullmatch(tree_sha or ""):
+        return None
+    return (target["sha"], parent[0], tree_sha)
+
+
+def closure_observation(expected, base):
+    """Observe external closure or drift, never infer authority from a readback."""
+    try:
+        current = api("GET", f"/pulls/{expected['number']}", cache=False)
+        same = (current.get("number") == expected["number"] and same_repo(current)
+                and current["head"]["sha"] == expected["head"]["sha"]
+                and current["head"]["ref"] == expected["head"]["ref"]
+                and current["base"]["sha"] == expected["base"]["sha"]
+                and current["base"]["ref"] == expected["base"]["ref"]
+                and current_base() == base)
+        if not same:
+            return "observed_drift"
+        if current.get("state") == "closed" and current.get("merged") is False:
+            return "observed_closed_exact"
+        if (current.get("state") == "open" and current.get("comments") == 0
+                and current.get("review_comments") == 0
+                and not current.get("requested_reviewers") and not current.get("requested_teams")
+                and not any(_has_blocking_marker(v) for v in
+                            (current.get("title"), current.get("body"), current["head"]["ref"]))
+                and additional_unobstructed(current)
+                and api("GET", f"/pulls/{expected['number']}/reviews?per_page=100", cache=False) == []
+                and not any(p["base"]["ref"] == current["head"]["ref"] for p in pull_requests())):
+            return "open_review_only"
+        return "observed_drift"
+    except (RuntimeError, ValueError, OSError, TypeError, KeyError):
+        return "ambiguous_readback"
+
+
+def recommend_backlog_closure(pr, base, reason, **evidence):
+    """No provider CAS covers HEAD, holds, reviews, dependents and base.
+
+    GitHub Update a pull request has state, but no composite precondition.
+    Keep the recommendation non-authoritative even on a clean observation.
+    An observed external close is not proof of authorized automatic closure.
+    """
+    observation = closure_observation(pr, base)
+    report(status="backlog_closure_observation", pr=pr["number"],
+           head=pr["head"]["sha"], base=base, observation=observation,
+           attribution="unverified", mutation_attempted=False)
+    if observation == "open_review_only":
+        report(status="backlog_closure_review_required", pr=pr["number"],
+               head=pr["head"]["sha"], base=base, reason=reason,
+               closure_authorized=False, refs_deleted=False, **evidence)
+    return False
+
+
+def close_exact_backlog_duplicate(prs, base):
+    """Recommend exact duplicates for review; never close automatically."""
+    groups = {}
+    for pr in sorted(prs, key=lambda row: row["number"]):
+        identity = duplicate_replay_identity(pr)
+        if identity is not None:
+            groups.setdefault(identity, []).append(pr)
+    for identity, rows in groups.items():
+        if len(rows) < 2:
+            continue
+        canonical = rows[0]
+        for duplicate in rows[1:]:
+            a = api("GET", f"/pulls/{canonical['number']}", cache=False)
+            b = api("GET", f"/pulls/{duplicate['number']}", cache=False)
+            if (a["head"]["sha"] != canonical["head"]["sha"]
+                    or b["head"]["sha"] != duplicate["head"]["sha"]
+                    or a["head"]["ref"] == b["head"]["ref"]
+                    or duplicate_replay_identity(a) != identity
+                    or duplicate_replay_identity(b) != identity
+                    or b.get("comments") != 0 or b.get("review_comments") != 0
+                    or b.get("requested_reviewers") or b.get("requested_teams")
+                    or not additional_unobstructed(a) or not additional_unobstructed(b)):
+                continue
+            ra = api("GET", f"/pulls/{a['number']}/reviews?per_page=100", cache=False)
+            rb = api("GET", f"/pulls/{b['number']}/reviews?per_page=100", cache=False)
+            if (not isinstance(ra, list) or len(ra) >= 100
+                    or any(r.get("state") == "CHANGES_REQUESTED" for r in ra) or rb != []):
+                continue
+            fresh = list(pull_requests())
+            if (not any(p["number"] == a["number"] and p["head"]["sha"] == a["head"]["sha"] for p in fresh)
+                    or not any(p["number"] == b["number"] and p["head"]["sha"] == b["head"]["sha"] for p in fresh)
+                    or any((p.get("base") or {}).get("ref") == b["head"]["ref"] for p in fresh)
+                    or current_base() != base):
+                continue
+            recommend_backlog_closure(b, base, "exact_duplicate",
+                                      canonical_pr=a["number"], canonical_head=a["head"]["sha"],
+                                      tree=identity[2], original_parent=identity[1])
+    return False
+
+
+def replay_audit(pr, base, live):
+    """Read-only classification of an existing replay's complete Git delta."""
+    branch, head = pr["head"]["ref"], pr["head"]["sha"]
+    if (not publisher_created(pr) or not same_repo(pr) or pr.get("state") != "open"
+            or pr["base"]["ref"] != "dev" or pr["base"]["sha"] != base
+            or not branch.startswith((PREFIX, GEN_PREFIX, ci_repair.REPAIR_PREFIX,
+                                      upstream_importer.IMPORT_PREFIX))
+            or not SHA.fullmatch(head or "")):
+        return None
+    pin = branch.rsplit("-", 1)[-1]
+    if not SHA.fullmatch(pin) or not backlog_ancestor(pin, base):
+        return None
+    parents = [p.get("sha") for p in api("GET", f"/git/commits/{head}")["parents"]]
+    if parents != [pin]:
+        # Only the existing immutable advance proof can explain a newer base.
+        if len(parents) != 2 or not backlog_advance_proof(head, parents[-1], pin):
+            return None
+        pin = parents[-1]
+    if not backlog_ancestor(pin, base):
+        return None
+    original = tree(pin)
+    changes = delta(original, tree(head))
+    if not changes:
+        return None
+    paths = []
+    for path, target in sorted(changes.items()):
+        current = live.get(path)
+        status = ("present" if current == target else
+                  "pending" if current == original.get(path) else "diverged")
+        paths.append({"path": path, "state": status})
+    return {"pr": pr["number"], "head": head, "origin": pin, "base": base,
+            "paths": paths, "all_present": all(p["state"] == "present" for p in paths),
+            "authorization": "evidence_only"}
+
+
+def reconcile_landed_backlog(prs, base, live):
+    """Recommend fully landed replays for review, with no automatic closure."""
+    for pr in sorted(prs, key=lambda row: row["number"]):
+        evidence = replay_audit(pr, base, live)
+        if evidence is None:
+            continue
+        report(status="backlog_replay_audit", **evidence)
+        if not evidence["all_present"]:
+            continue
+        number, head = pr["number"], pr["head"]["sha"]
+        current = api("GET", f"/pulls/{number}", cache=False)
+        if (current.get("state") != "open" or not publisher_created(current)
+                or not same_repo(current) or current["base"]["ref"] != "dev"
+                or current["base"]["sha"] != base or current["head"] != pr["head"]
+                or current.get("comments") != 0 or current.get("review_comments") != 0
+                or current.get("requested_reviewers") or current.get("requested_teams")
+                or any(_has_blocking_marker(v) for v in (current.get("title"), current.get("body"),
+                                                       current["head"]["ref"]))
+                or not additional_unobstructed(current)
+                or api("GET", f"/pulls/{number}/reviews?per_page=100", cache=False) != []):
+            continue
+        inventory = list(pull_requests())
+        if (any(p["base"]["ref"] == current["head"]["ref"] for p in inventory)
+                or not any(p["number"] == number and p["head"]["sha"] == head for p in inventory)
+                or current_base() != base or replay_audit(current, base, live) != evidence):
+            continue
+        recommend_backlog_closure(current, base, "landed_replay",
+                                  origin=evidence["origin"], paths=evidence["paths"])
+    return False
+
+
+def backlog_ancestor(parent, base):
+    if not all(SHA.fullmatch(s or "") for s in (parent, base)):
+        return False
+    if parent == base:
+        return True
+    relation = api("GET", f"/compare/{parent}...{base}")
+    return (relation.get("base_commit", {}).get("sha") == parent
+            and relation.get("merge_base_commit", {}).get("sha") == parent
+            and relation.get("status") in ("ahead", "identical")
+            and type(relation.get("behind_by")) is int and relation["behind_by"] == 0)
+
+
+MAX_HISTORICAL_COMMITS = 32
+
+
+def historical_linear_origin(head, target):
+    """Prove a complete bounded linear interval, not a comparison file summary."""
+    if not all(isinstance(s, str) and SHA.fullmatch(s) for s in (head, target)):
+        return None
+    comparison = api("GET", f"/compare/{target}...{head}")
+    origin = (comparison.get("merge_base_commit") or {}).get("sha")
+    count = comparison.get("ahead_by")
+    commits = comparison.get("commits")
+    if ((comparison.get("base_commit") or {}).get("sha") != target
+            or not isinstance(origin, str) or not SHA.fullmatch(origin)
+            or comparison.get("status") not in ("ahead", "diverged")
+            or type(count) is not int or not 1 <= count <= MAX_HISTORICAL_COMMITS
+            or comparison.get("total_commits") != count
+            or not isinstance(commits, list) or len(commits) != count):
+        return None
+    previous = origin
+    seen = {origin}
+    for commit in commits:
+        sha = commit.get("sha")
+        if (not isinstance(sha, str) or not SHA.fullmatch(sha) or sha in seen
+                or [p.get("sha") for p in commit.get("parents", [])] != [previous]):
+            return None
+        seen.add(sha)
+        previous = sha
+    if previous != head or not backlog_ancestor(origin, target):
+        return None
+    return origin
+
+
+def exact_historical_source(pr, base, *, inventory=(), live=None, visited=()):
+    """Return full source delta for a verified bounded linear historical PR.
+
+    This is recovery selection, not an alternative to additional_candidate,
+    CI, or independent Safety. No workflow paths are stripped.
+    """
+    number = pr["number"]
+    if number in visited or len(visited) >= 8:
+        return "dependency_cycle_or_limit", None
+    current = api("GET", f"/pulls/{number}", cache=False)
+    head, target = current.get("head") or {}, current.get("base") or {}
+    if (current.get("state") != "open" or not same_repo(current)
+            or (target.get("repo") or {}).get("full_name") != REPO
+            or head.get("sha") != pr["head"]["sha"]
+            or target.get("ref") != pr["base"]["ref"]
+            or target.get("ref") in ("main", None)
+            or (current.get("user") or {}).get("id") != OWNER_ID
+            or any(_has_blocking_marker(v) for v in
+                   (current.get("title"), current.get("body"), head.get("ref")))
+            or not SHA.fullmatch(head.get("sha") or "")):
+        return "source_unverified", None
+    if not additional_unobstructed(current):
+        return "source_hold", None
+    reviews = api("GET", f"/pulls/{number}/reviews?per_page=100", cache=False)
+    if (not isinstance(reviews, list) or len(reviews) >= 100
+            or any(r.get("state") == "CHANGES_REQUESTED" for r in reviews)):
+        return "source_review_blocked", None
+    parents = api("GET", f"/git/commits/{head['sha']}")["parents"]
+    if len(parents) != 1:
+        return "nonlinear_history", None
+    immediate = parents[0]["sha"]
+    if not SHA.fullmatch(immediate):
+        return "source_unverified", None
+    # A single parent does not establish a single-commit PR. If its direct
+    # predecessor is not the integrated root or the exact stacked base,
+    # verify the entire source interval before considering any delta.
+    if target["ref"] == "dev":
+        parent = immediate if backlog_ancestor(immediate, base) else historical_linear_origin(head["sha"], base)
+    else:
+        expected = target.get("sha")
+        parent = immediate if immediate == expected else historical_linear_origin(head["sha"], expected)
+    if parent is None:
+        return "historical_range_unverified", None
+    if target["ref"] != "dev" and target.get("sha") != parent:
+        return "parent_head_drift", None
+    if not backlog_ancestor(parent, base):
+        # The existing closed-parent resolver proves squash/rebase containment.
+        # Its result is only a dependency hint; all source bytes still undergo
+        # exact replay selection and the existing independent admission.
+        if target["ref"] == "dev":
+            return "parent_not_integrated", None
+        candidates = [row for row in inventory
+                      if row["head"]["ref"] == target["ref"]]
+        if len(candidates) > 1:
+            return "ambiguous_parent", None
+        if candidates:
+            predecessor = candidates[0]
+            if predecessor["head"]["sha"] != parent:
+                return "parent_head_drift", None
+            if live is None:
+                return "parent_not_integrated", None
+            parent_status, checked = exact_historical_source(
+                predecessor, base, inventory=inventory, live=live, visited=(*visited, number))
+            if (parent_status != "source_verified" or checked is None
+                    or checked[2]["LICENSE"] != live.get("LICENSE")
+                    or not all(live.get(path) == blob for path, blob in checked[3].items())):
+                return "parent_requires_recovery", None
+        else:
+            from gaslux_agent_reconcile import historical_merged_parent
+
+            proof = historical_merged_parent(target["ref"], parent, {"dev": base})
+            if (proof.get("dependency_state") != "MERGED_PARENT_REPLAY_REQUIRED"
+                    or proof.get("root_sha") != base):
+                return proof.get("dependency_state", "parent_not_integrated"), None
+    origin, source = tree(parent), tree(head["sha"])
+    changes = delta(origin, source)
+    if (not changes or origin.get("LICENSE") != source.get("LICENSE")
+            or not origin.get("LICENSE")):
+        return "empty_or_license_changed", None
+    return "source_verified", (current, reviews, origin, changes)
+
+
+def backlog_failure_category(logs):
+    return ("missing_import" if "ModuleNotFoundError" in logs or "ImportError" in logs
+            else "syntax" if "SyntaxError" in logs
+            else "assertion" if "AssertionError" in logs
+            else "unclassified")
+
+
+def investigate_backlog_failure(pr, base):
+    """Read exact-head CI evidence; never forward raw logs or execute their text."""
+    failures = []
+    verdict = ci_state(pr, failures)
+    if verdict != "failed":
+        report(status="backlog_candidate_state", pr=pr["number"], head=pr["head"]["sha"],
+               base=base, ci=verdict)
+        return
+    jobs, logs = repair_annotations(failures)
+    # Fixed categories only. Exact run/attempt is the investigation locator.
+    diagnosis = backlog_failure_category(logs)
+    report(status="backlog_failure_investigation", pr=pr["number"], head=pr["head"]["sha"],
+           base=base, runs=failures, jobs=sorted(set(jobs) & CHECKS),
+           diagnosis=diagnosis, next_action="investigate_existing_candidate",
+           automatic_repair_verified=False)
+
+
+def recover_backlog(role, prs, base, live):
+    """Recover only work admitted by the unchanged exact historical contract."""
+    for pr in backlog_recovery_order(prs):
+        number, head = pr["number"], pr["head"]["sha"]
+        if publisher_created(pr):
+            if role == "factory" and pr["base"]["ref"] == "dev":
+                try:
+                    investigate_backlog_failure(pr, base)
+                except (RuntimeError, ValueError, OSError, KeyError, TypeError):
+                    report(status="backlog_investigation_unavailable", pr=number, head=head)
+                # Both recovery planners are evidence-only under existing
+                # ref restrictions; neither publishes a replacement.
+                repair_registered_backlog_candidate(pr, base, live)
+                advance_backlog_candidate(pr, base, live, prs)
+            continue
+        if (pr.get("user") or {}).get("id") != OWNER_ID:
+            continue
+        mutation_started = False
+        try:
+            status, source = exact_historical_source(pr, base, inventory=prs, live=live)
+            if source is None:
+                report(status="backlog_blocked", pr=number, head=head, reason=status)
+                continue
+            current, reviews, origin, changes = source
+            if origin["LICENSE"] != live.get("LICENSE"):
+                report(status="backlog_blocked", pr=number, head=head, reason="license_drift")
+                continue
+            if all(live.get(path) == blob for path, blob in changes.items()):
+                if role != "integrator":
+                    continue
+                # Preserve discussion and open dependent branches. Re-read the
+                # source and inventory before closure; the complete delta must
+                # be present, including workflow files, not a filtered subset.
+                if (reviews or current.get("comments") != 0
+                        or current.get("review_comments") != 0
+                        or current.get("requested_reviewers") or current.get("requested_teams")):
+                    report(status="backlog_blocked", pr=number, head=head, reason="discussion")
+                    continue
+                all_open = list(pull_requests())
+                fresh = [row for row in all_open if same_repo(row)]
+                if any(row["base"]["ref"] == current["head"]["ref"] for row in all_open):
+                    report(status="backlog_blocked", pr=number, head=head, reason="open_dependents")
+                    continue
+                fresh_status, checked = exact_historical_source(pr, base, inventory=fresh, live=live)
+                if (fresh_status != "source_verified" or checked is None
+                        or checked[1] or checked[0].get("comments") != 0
+                        or checked[0].get("review_comments") != 0
+                        or checked[0].get("requested_reviewers") or checked[0].get("requested_teams")
+                        or checked[3] != changes or current_base() != base):
+                    continue
+                recommend_backlog_closure(checked[0], base, "historical_source_landed",
+                                          exact_delta=changes)
+                continue
+            if role != "factory":
+                continue
+            pending = historical_pending_delta(origin, changes, live)
+            if pending is None:
+                report(status="backlog_blocked", pr=number, head=head, reason="historical_preimage_drift")
+                continue
+            fixture = offline_fixture(pending)
+            if (not fixture or any(path in origin or path in live for path in pending)
+                    or any(entry is None or entry[:2] != ("100644", "blob")
+                           for entry in pending.values())):
+                report(status="backlog_blocked", pr=number, head=head,
+                       reason="independent_recovery_scope_missing")
+                continue
+            sources = _fetch_blob_map(pending)
+            tool = next(path for path in pending if path != fixture)
+            if not all(resolver.is_allowed_path(path) and offline_python(path, raw, tool)
+                       for path, raw in sources.items()):
+                report(status="backlog_blocked", pr=number, head=head, reason="offline_scope_rejected")
+                continue
+            task = (f"pr-{number}-{head}", number, head)
+            # Recover a previous replay instead of multiplying the same
+            # historical source across advancing dev bases.
+            existing = existing_source_replay(prs, number, head)
+            if existing is not None:
+                report(status="backlog_existing_candidate", pr=number, head=head,
+                       existing_pr=existing["number"])
+                continue
+            if required_ci_bytes(live) is None or current_base() != base:
+                continue
+            fresh = [row for row in pull_requests() if same_repo(row)]
+            if existing_source_replay(fresh, number, head) is not None:
+                continue
+            status, checked = exact_historical_source(pr, base, inventory=fresh, live=live)
+            if status != "source_verified" or checked is None or checked[3] != changes:
+                continue
+            if current_base() != base:
+                return False
+            mutation_started = True
+            return publish(task, base, pending)
+        except (RuntimeError, ValueError, OSError, KeyError, TypeError, SyntaxError, RecursionError):
+            if mutation_started:
+                # A failed response may follow a successful server write.
+                # Stop the cycle and let the next live inventory reconcile it.
+                raise
+            report(status="backlog_investigation_unavailable", pr=number, head=head)
+    return False
+
+
+def tick(role, *, candidate_path=None, candidate_dir=None, generated_only=False, snapshot_sink=None):
     # A CI wake-up cannot run inference. The Integrator inventories the live
     # PRs itself; do not repeat that API-heavy scan just to admit its job.
     if role == "lifecycle" and os.getenv("GITHUB_EVENT_NAME") == "workflow_run":
@@ -1842,10 +2795,31 @@ def tick(role, *, candidate_path=None, candidate_dir=None, generated_only=False)
     live = tree(base)
     if role != "lifecycle" and not policy_ready():
         raise RuntimeError("dev does not have the authorized technical-check-only ruleset")
-    all_prs = [pr for pr in pull_requests("dev" if generated_only else None) if same_repo(pr)]
+    # Both operational roles need the full inventory for dependency-safe
+    # recovery. The existing merge admission still targets exact dev only.
+    pr_inventory = list(pull_requests())
+    all_prs = [pr for pr in pr_inventory if same_repo(pr)]
+    if role == "integrator" and generated_only:
+        snapshot = backlog_snapshot(pr_inventory)
+        if snapshot_sink is not None:
+            snapshot_sink.append(snapshot)
+        gh_out = os.getenv("GITHUB_OUTPUT")
+        if gh_out:
+            with open(gh_out, "a", encoding="utf-8") as out_f:
+                out_f.write("backlog_snapshot=" + json.dumps(snapshot, separators=(",", ":")) + "\n")
     prs = [pr for pr in all_prs if (pr.get("base") or {}).get("ref") == "dev"]
     open_branches = {pr["head"]["ref"]: pr for pr in prs}
     if role == "factory":
+        if generated_only:
+            backlog = pending_dev_backlog(all_prs)
+            if backlog:
+                # New features remain blocked; recovery uses the already
+                # admitted exact offline diagnostic contract only.
+                report(status="backlog_first", open_count=len(backlog),
+                       oldest=backlog[0]["number"], prs=[pr["number"] for pr in backlog],
+                       new_feature_publication=False)
+                recover_backlog("factory", all_prs, base, live)
+                return
         candidates = ([candidate_path] if candidate_path else [])
         if candidate_dir:
             candidates.extend(generation_artifacts(candidate_dir))
@@ -1861,8 +2835,13 @@ def tick(role, *, candidate_path=None, candidate_dir=None, generated_only=False)
                 if branch not in open_branches and publish_updates(base=base, live=live, **plan):
                     return
     if role == "integrator":
-        close_superseded_generated(prs, base, live)
-        for pr in prs:
+        if generated_only and len(prs) >= 2:
+            close_exact_backlog_duplicate(prs, base)
+        if generated_only:
+            reconcile_landed_backlog(prs, base, live)
+        else:
+            close_superseded_generated(prs, base, live)
+        for pr in sorted(prs, key=lambda row: row["number"]):
             if validate_published_gen_pr(pr, base, live) and integrate(pr, base):
                 return
             if generated_only:
@@ -1870,10 +2849,24 @@ def tick(role, *, candidate_path=None, candidate_dir=None, generated_only=False)
                 if extra and integrate(pr, base, extra=extra):
                     return
     if generated_only:
+        if role == "integrator" and pending_dev_backlog(all_prs):
+            if recover_backlog("integrator", all_prs, base, live):
+                return
+            gh_out = os.getenv("GITHUB_OUTPUT")
+            if gh_out and os.getenv("GITHUB_EVENT_NAME") in {"schedule", "workflow_dispatch"}:
+                target = select_backlog_investigation(prs, base, live)
+                if target:
+                    with open(gh_out, "a", encoding="utf-8") as out:
+                        out.write("investigation=" + json.dumps(target, separators=(",", ":")) + "\n")
         return
     non_main_prs = [pr for pr in all_prs if (pr.get("base") or {}).get("ref") != "main"]
     tasks = discover(base, live, non_main_prs, api, tree)
     if role == "lifecycle":
+        backlog = pending_dev_backlog(all_prs)
+        report(status="backlog_inventory", open_count=len(backlog),
+               oldest=backlog[0]["number"] if backlog else None,
+               prs=[pr["number"] for pr in backlog],
+               new_feature_generation=not backlog)
         for task, preimages, changes in tasks:
             status, pending = prepare_replay(changes, preimages, live)
             report(task=task[0], base=base, source=task[2],
@@ -1896,6 +2889,9 @@ def tick(role, *, candidate_path=None, candidate_dir=None, generated_only=False)
         if gh_out:
             with open(gh_out, "a", encoding="utf-8") as out_f:
                 out_f.write(f"general_gap={'true' if gaps else 'false'}\n")
+                out_f.write(f"backlog_open={'true' if backlog else 'false'}\n")
+                out_f.write("backlog_snapshot=" + json.dumps(
+                    backlog_snapshot(pr_inventory), separators=(",", ":")) + "\n")
         run = os.getenv("GITHUB_RUN_NUMBER", "")
         if os.getenv("GITHUB_EVENT_NAME") == "schedule" and run.isdecimal():
             sources = configured_sources()
@@ -2002,8 +2998,17 @@ def main():
 
         review_generated_candidate(review_app_actor("safety"))
     else:
-        tick(args.role, candidate_path=args.candidate, candidate_dir=args.candidate_dir,
-             generated_only=args.generated_only)
+        start_snapshot = []
+        try:
+            tick(args.role, candidate_path=args.candidate, candidate_dir=args.candidate_dir,
+                 generated_only=args.generated_only, snapshot_sink=start_snapshot)
+        finally:
+            if args.role in {"factory", "integrator"} and args.generated_only:
+                scope = "cycle" if args.role == "factory" else "integrator_interval"
+                try:
+                    record_backlog_delta(start_snapshot[0] if start_snapshot else None, scope=scope)
+                except (RuntimeError, ValueError, OSError, KeyError, TypeError):
+                    report(status="backlog_metrics_unavailable", reason="end_snapshot_failed", scope=scope)
 
 
 if __name__ == "__main__":
