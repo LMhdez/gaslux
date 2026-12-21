@@ -22,7 +22,7 @@ def make_pr(*, number=539, draft=True, base_sha=BASE, head_sha=HEAD, mergeable_s
         "draft": draft,
         "mergeable_state": mergeable_state,
         "base": {"ref": "dev", "sha": base_sha},
-        "head": {"sha": head_sha},
+        "head": {"ref": f"bot/gaslux-test-zorin-{base_sha[:12]}", "sha": head_sha},
     }
 
 
@@ -193,6 +193,50 @@ class AppApprovedAutoMergeTests(unittest.TestCase):
             [(m, p) for m, p, _ in calls],
             [("POST", "/issues/552/comments"), ("PATCH", "/pulls/552")],
         )
+
+    def test_pins_read_only_product_confinement(self):
+        pr_pins = make_pr(number=560, draft=True)
+        pr_pins["head"]["ref"] = f"bot/gaslux-pins-zorin-{BASE[:12]}"
+        self.assertTrue(
+            D.supervised_automerge_files_ok(
+                pr_pins,
+                [
+                    {
+                        "filename": "assets/live/gaslux_zorin.py",
+                        "patch": "@@ -1 +1,2 @@\n+def compare_pin(a, b):\n+    return a == b\n",
+                    }
+                ],
+            )
+        )
+        for bad_file in (
+            {"filename": "assets/live/sub/x.py", "patch": "@@ -1 +1 @@\n+x = 1\n"},
+            {"filename": "Installation/Installer.cs", "patch": "@@ -1 +1 @@\n+// x\n"},
+            {"filename": "assets/live/gaslux_zorin.py", "patch": "@@ -1 +1 @@\n+import subprocess\n"},
+            {"filename": "assets/live/gaslux_zorin.py", "patch": "@@ -1 +1 @@\n+f = open('/dev/sda')\n"},
+            {"filename": "assets/live/gaslux_zorin.py", "patch": ""},
+        ):
+            with self.subTest(bad_file=bad_file):
+                self.assertFalse(D.supervised_automerge_files_ok(pr_pins, [bad_file]))
+
+    def test_closes_stale_bot_pins_pr(self):
+        calls = []
+        prs = [
+            {
+                "number": 561,
+                "state": "open",
+                "base": {"ref": "dev", "sha": "9" * 40},
+                "head": {"ref": "bot/gaslux-pins-zorin-94a5e4bf8d8e"},
+            }
+        ]
+        with (
+            patch.object(D, "api", side_effect=lambda m, p, b=None: calls.append((m, p)) or {}),
+            patch.object(D, "publisher_created", return_value=True),
+            patch.object(D, "same_repo", return_value=True),
+            patch.object(D, "report"),
+        ):
+            closed = D.close_stale_bot_test_prs(prs, BASE)
+        self.assertEqual(closed, [561])
+        self.assertEqual(calls, [("POST", "/issues/561/comments"), ("PATCH", "/pulls/561")])
 
 
 if __name__ == "__main__":

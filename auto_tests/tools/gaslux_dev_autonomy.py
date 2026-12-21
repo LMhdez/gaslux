@@ -1024,8 +1024,47 @@ def app_status_approved(pr, base):
     return matched == set(APP_STATUS_ACTORS)
 
 
+STALE_BOT_TEST_RE = re.compile(r"\Abot/gaslux-(?:test|pins)-[a-z0-9]+-([0-9a-f]{12})\Z")
+FORBIDDEN_PRODUCT_PATCH_RE = re.compile(
+    r"\b(?:subprocess|os\.system|os\.popen|os\.remove|os\.unlink|os\.replace|os\.rename|shutil|"
+    r"diskpart|bcdedit|efibootmgr|mkfs|fdisk|parted|sgdisk|open\s*\()\b|/dev/"
+)
+
+
+def supervised_automerge_files_ok(pr, files):
+    """Allow auto_tests/**/*.py for bot/gaslux-test-* and read-only assets/live/*.py for bot/gaslux-pins-*."""
+    ref = str((pr.get("head") or {}).get("ref") or "")
+    if not isinstance(files, list) or not (1 <= len(files) <= 20):
+        return False
+    if ref.startswith("bot/gaslux-test-"):
+        return all(
+            isinstance(f, dict)
+            and str(f.get("filename", "")).startswith("auto_tests/")
+            and str(f.get("filename", "")).endswith(".py")
+            for f in files
+        )
+    if ref.startswith("bot/gaslux-pins-") and len(files) <= 5:
+        for f in files:
+            if not isinstance(f, dict):
+                return False
+            name = str(f.get("filename", ""))
+            if not (name.startswith("assets/live/") and name.endswith(".py") and "/" not in name[len("assets/live/"):]):
+                return False
+            patch = f.get("patch")
+            if not isinstance(patch, str) or not patch:
+                return False
+            added = "\n".join(
+                line[1:] for line in patch.splitlines()
+                if line.startswith("+") and not line.startswith("+++")
+            )
+            if FORBIDDEN_PRODUCT_PATCH_RE.search(added):
+                return False
+        return True
+    return False
+
+
 def integrate_app_approved_test_pr(pr, base):
-    """Auto-merge a test-only Publisher PR on exact dev with CI and both App approvals."""
+    """Auto-merge a confined test-only or read-only-product Publisher PR on exact dev with CI and both App approvals."""
     if not publisher_created(pr) or not same_repo(pr):
         return False
     if pr.get("state") != "open" or (pr.get("base") or {}).get("ref") != "dev":
@@ -1033,14 +1072,7 @@ def integrate_app_approved_test_pr(pr, base):
     if pr["base"].get("sha") != base or current_base() != base:
         return False
     files = api("GET", f"/pulls/{pr['number']}/files?per_page=100")
-    if not isinstance(files, list) or not (1 <= len(files) <= 20):
-        return False
-    if any(
-        not isinstance(f, dict)
-        or not str(f.get("filename", "")).startswith("auto_tests/")
-        or not str(f.get("filename", "")).endswith(".py")
-        for f in files
-    ):
+    if not supervised_automerge_files_ok(pr, files):
         return False
     if ci_state(pr) != "passed" or not policy_ready():
         return False
@@ -1076,11 +1108,8 @@ def integrate_app_approved_test_pr(pr, base):
     return True
 
 
-STALE_BOT_TEST_RE = re.compile(r"\Abot/gaslux-test-[a-z0-9]+-([0-9a-f]{12})\Z")
-
-
 def close_stale_bot_test_prs(prs, base):
-    """Close open bot/gaslux-test-* PRs whose pinned base no longer matches dev."""
+    """Close open bot/gaslux-test-* and bot/gaslux-pins-* PRs whose pinned base no longer matches dev."""
     closed = []
     for pr in prs:
         if not publisher_created(pr) or not same_repo(pr) or pr.get("state") != "open":
