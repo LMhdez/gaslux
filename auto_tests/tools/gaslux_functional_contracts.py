@@ -95,6 +95,19 @@ HOP_FEEDBACK = {
     "HOP_ALIGNMENT": "The alignment check failed. Validate the inclusive alignment range before the power-of-two and divisibility checks; reject invalid geometry with ValueError.",
 }
 FEEDBACK.update(HOP_FEEDBACK)
+
+# Fixed, read-only metadata fixture categories shared by Mint and CachyOS.
+METADATA_FEEDBACK = {
+    "METADATA_IMPORT": "The specified helper could not be imported. Define the required plain function.",
+    "METADATA_VALID": "A valid fixture returned the wrong value or raised an exception. Compare the exact input and output types against the contract.",
+    "METADATA_INPUT": "A non-dict input was accepted or raised the wrong exception. Validate the input type first.",
+    "METADATA_KEYS": "A missing or extra field was accepted or raised the wrong exception. Require the exact key set.",
+    "METADATA_TYPES": "An invalid field type was accepted or raised the wrong exception. Check all field types before operations.",
+    "METADATA_VALUE": "A value outside the documented metadata domain was accepted or raised the wrong exception. Check the specified allowed values and bounds.",
+}
+METADATA_TASKS = frozenset({"mint-live-installer-integration", "cachyos-archiso-integration"})
+FEEDBACK.update(METADATA_FEEDBACK)
+
 # Infrastructure failures are not model repair prompts.
 INFRASTRUCTURE_DIAGNOSES = frozenset({"ORACLE_RUNTIME", "ORACLE_OUTPUT", "CONSUMER_BASELINE"})
 
@@ -444,8 +457,77 @@ if diagnosis is not None:
 '''
 
 
+def metadata_fixtures(task):
+    """Trusted in-memory inputs; not a model-generated test or a device operation."""
+    if task == "mint-live-installer-integration":
+        base = {"kernel": "casper/vmlinuz", "initrd": "casper/initrd"}
+        valid = [(dict(kernel=kernel, initrd=initrd), (kernel, initrd))
+                 for kernel in ("casper/vmlinuz", "casper/vmlinuz.efi")
+                 for initrd in ("casper/initrd", "casper/initrd.img", "casper/initrd.lz",
+                                "casper/initrd.gz", "casper/initrd.zstd")]
+        invalid = [dict(base, kernel=value) for value in ("", "vmlinuz", "casper/unknown", "casper/VMLINUZ")]
+        invalid += [dict(base, initrd=value) for value in ("", "initrd", "casper/initrd.bz2", "casper/initrd/extra")]
+    elif task == "cachyos-archiso-integration":
+        base = {"label": "CACHY", "basedir": "arch", "rootImage": "arch/x86_64/airootfs.sfs"}
+        valid = [(dict(label=label, basedir=directory, rootImage=image), image)
+                 for label in ("A", "A" * 64, "CACHY_1")
+                 for directory in ("arch", "cachyos", "a" * 64)
+                 for image in (directory + "/x86_64/airootfs.sfs", directory + "/x86_64/airootfs.erofs")]
+        invalid = [dict(base, label=value) for value in ("", "A" * 65, "bad label", "é")]
+        invalid += [dict(base, basedir=value, rootImage=value + "/x86_64/airootfs.sfs")
+                    for value in ("", "a" * 65, "bad directory", "é")]
+        invalid += [dict(base, rootImage=value) for value in ("", "arch/airootfs.sfs", "arch/x86_64/airootfs.gz")]
+    else:
+        raise ValueError("unregistered metadata fixture")
+    groups = (
+        ("METADATA_INPUT", [None, [], (), "metadata"]),
+        ("METADATA_KEYS", [{}, dict(base, extra=1)] +
+         [{key: value for key, value in base.items() if key != omitted} for omitted in base]),
+        ("METADATA_TYPES", [dict(base, **{key: value}) for key in base
+                            for value in (True, 1, 1.0, None, [], {})]),
+        ("METADATA_VALUE", invalid),
+    )
+    return valid, groups
+
+
+METADATA_HELPER_CHECK = r'''
+def metadata_helper_diagnosis(helper, valid, groups):
+    for fixture, expected in valid:
+        try:
+            actual = helper(fixture)
+            if type(actual) is not type(expected) or actual != expected:
+                return "METADATA_VALID"
+        except Exception:
+            return "METADATA_VALID"
+    for diagnosis, fixtures in groups:
+        for fixture in fixtures:
+            try:
+                helper(fixture)
+            except ValueError:
+                continue
+            except Exception:
+                return diagnosis
+            return diagnosis
+    return None
+'''
+
+
+def metadata_helper_program(row):
+    valid, groups = metadata_fixtures(row["task"])
+    module = Path(row["adapter"]).stem
+    helper = row["helper"]
+    return (METADATA_HELPER_CHECK + "\nimport sys\ntry:\n    from " + module
+            + " import " + helper + "\nexcept Exception:\n    diagnosis = 'METADATA_IMPORT'\n"
+            + "else:\n    diagnosis = metadata_helper_diagnosis(" + helper + ", "
+            + repr(valid) + ", " + repr(groups) + ")\n"
+            + "if diagnosis is not None:\n    print('GASLUX_METADATA_RED_' + diagnosis, file=sys.stderr)\n"
+            + "    raise SystemExit(43)\n")
+
+
 def program(row):
     helper = HOP_HELPER_CHECK + HOP_HELPER_RUN if row["task"] == "hop-shrink-integration" else ""
+    if row["task"] in METADATA_TASKS:
+        helper = metadata_helper_program(row)
     return "TASK = " + repr(row["task"]) + "\n" + helper + ORACLE
 
 
@@ -455,6 +537,10 @@ def classify_oracle_result(row, code, stdout, stderr):
     if row["task"] == "hop-shrink-integration" and code == 43 and stdout == b"":
         for diagnosis in HOP_FEEDBACK:
             if stderr == ("GASLUX_HOP_RED_" + diagnosis + "\n").encode():
+                return diagnosis
+    if row["task"] in METADATA_TASKS and code == 43 and stdout == b"":
+        for diagnosis in METADATA_FEEDBACK:
+            if stderr == ("GASLUX_METADATA_RED_" + diagnosis + "\n").encode():
                 return diagnosis
     # Fixed classifications are diagnostic only. Never accept on a
     # traceback, print candidate text, or send stderr to the model.

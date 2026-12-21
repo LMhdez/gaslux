@@ -778,6 +778,74 @@ class NativeWorkspace(unittest.TestCase):
                             {"task": "other"}):
                 self.assertIsNone(generator.reviewed_checkpoint_controller(dict(binding, **changed)))
 
+    def test_metadata_fixture_matrix_distinguishes_valid_values_and_invalid_groups(self):
+        import gaslux_functional_contracts as functional
+
+        # Execute only the trusted fixture definitions, with test doubles.
+        namespace = {}
+        exec(functional.METADATA_HELPER_CHECK, namespace)
+        diagnose = namespace["metadata_helper_diagnosis"]
+        for task_id in sorted(functional.METADATA_TASKS):
+            valid, groups = functional.metadata_fixtures(task_id)
+
+            def passing(value):
+                for fixture, expected in valid:
+                    if type(value) is dict and value == fixture:
+                        return expected
+                raise ValueError("fixture refusal")
+
+            with self.subTest(task=task_id):
+                self.assertIsNone(diagnose(passing, valid, groups))
+                self.assertEqual(diagnose(lambda value: None, valid, groups), "METADATA_VALID")
+                self.assertGreaterEqual(len(valid), 10)
+                for category, fixtures in groups:
+                    self.assertTrue(fixtures)
+                    bad = fixtures[0]
+
+                    def wrongly_accepted(value):
+                        if type(value) is type(bad) and value == bad:
+                            return None
+                        return passing(value)
+
+                    def unexpected_exception(value):
+                        if type(value) is type(bad) and value == bad:
+                            raise TypeError("private diagnostic")
+                        return passing(value)
+
+                    self.assertEqual(diagnose(wrongly_accepted, valid, groups), category)
+                    self.assertEqual(diagnose(unexpected_exception, valid, groups), category)
+                row = functional.SPECS[task_id]
+                source = functional.program(row)
+                compile(source, "<trusted fixture contract>", "exec")
+                self.assertTrue(source.endswith(functional.ORACLE))
+                self.assertIn("metadata_helper_diagnosis", source)
+                self.assertNotIn("hop_helper_diagnosis", source)
+
+    def test_metadata_rejection_markers_are_fixed_and_never_grant_pass(self):
+        import gaslux_functional_contracts as functional
+
+        hop = functional.SPECS["hop-shrink-integration"]
+        for task_id in functional.METADATA_TASKS:
+            row = functional.SPECS[task_id]
+            task = dict(self.task(), id=task_id, target=row["consumer"], test=row["test"],
+                        editable=sorted(functional.paths(row)), instructions=functional.instructions(row))
+            stage = native.local_stages(task)[0]
+            for diagnosis, hint in functional.METADATA_FEEDBACK.items():
+                marker = ("GASLUX_METADATA_RED_" + diagnosis + "\n").encode()
+                self.assertEqual(functional.classify_oracle_result(row, 43, b"", marker), diagnosis)
+                self.assertIn(diagnosis, generator.feedback_codes(task, stage))
+                self.assertIn(hint, native.prompt_for(dict(stage, correction=diagnosis), True))
+                for spec, code, stdout, stderr in (
+                    (hop, 43, b"", marker),
+                    (row, 0, b"", marker),
+                    (row, 43, b"private text", marker),
+                    (row, 43, b"", marker + b"private text"),
+                    (row, 42, b"", marker),
+                ):
+                    result = functional.classify_oracle_result(spec, code, stdout, stderr)
+                    self.assertNotIn(result, functional.METADATA_FEEDBACK)
+                    self.assertNotEqual(result, "PASS")
+
     def test_hop_helper_diagnostics_distinguish_fixed_fixture_failures(self):
         import gaslux_functional_contracts as functional
 
