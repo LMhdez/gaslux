@@ -975,6 +975,107 @@ def integrate(pr, base, *, extra=None):
     return True
 
 
+APP_STATUS_ACTORS = {
+    "gaslux-dev/owner-v1": (361556198, "gaslux-independent-owner[bot]"),
+    "gaslux-dev/safety-v1": (361554749, "gaslux-independent-safety[bot]"),
+}
+
+
+def app_status_approved(pr, base):
+    """Require both authentic effective App status receipts bound to this PR and base."""
+    head = pr["head"]["sha"]
+    number = pr["number"]
+    summary = api("GET", f"/commits/{head}/status?per_page=100")
+    history = api("GET", f"/commits/{head}/statuses?per_page=100")
+    if not isinstance(summary, dict) or not isinstance(history, list):
+        return False
+    rows = summary.get("statuses")
+    if not isinstance(rows, list):
+        return False
+    by_id = {
+        item.get("id"): item
+        for item in history
+        if isinstance(item, dict) and type(item.get("id")) is int
+    }
+    matched = set()
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        ctx = row.get("context")
+        if ctx not in APP_STATUS_ACTORS:
+            continue
+        expected_id, expected_login = APP_STATUS_ACTORS[ctx]
+        detail = by_id.get(row.get("id"))
+        if not isinstance(detail, dict):
+            return False
+        creator = detail.get("creator") or {}
+        desc = str(row.get("description") or "")
+        if (
+            row.get("state") != "success"
+            or detail.get("state") != "success"
+            or creator.get("id") != expected_id
+            or creator.get("login") != expected_login
+            or creator.get("type") != "Bot"
+            or f"PR={number} " not in desc
+            or f"base={base}" not in desc
+        ):
+            return False
+        matched.add(ctx)
+    return matched == set(APP_STATUS_ACTORS)
+
+
+def integrate_app_approved_test_pr(pr, base):
+    """Auto-merge a test-only Publisher PR on exact dev with CI and both App approvals."""
+    if not publisher_created(pr) or not same_repo(pr):
+        return False
+    if pr.get("state") != "open" or (pr.get("base") or {}).get("ref") != "dev":
+        return False
+    if pr["base"].get("sha") != base or current_base() != base:
+        return False
+    files = api("GET", f"/pulls/{pr['number']}/files?per_page=100")
+    if not isinstance(files, list) or not (1 <= len(files) <= 20):
+        return False
+    if any(
+        not isinstance(f, dict)
+        or not str(f.get("filename", "")).startswith("auto_tests/")
+        or not str(f.get("filename", "")).endswith(".py")
+        for f in files
+    ):
+        return False
+    if ci_state(pr) != "passed" or not policy_ready():
+        return False
+    if not app_status_approved(pr, base):
+        return False
+    head = pr["head"]["sha"]
+    pr = api("GET", f"/pulls/{pr['number']}")
+    if (
+        not publisher_created(pr)
+        or not same_repo(pr)
+        or pr.get("state") != "open"
+        or pr["base"].get("ref") != "dev"
+        or pr["base"].get("sha") != base
+        or pr["head"].get("sha") != head
+        or current_base() != base
+        or ci_state(pr) != "passed"
+        or not app_status_approved(pr, base)
+    ):
+        return False
+    if pr.get("draft") is True:
+        subprocess.run(
+            ["gh", "pr", "ready", str(pr["number"]), "--repo", REPO],
+            check=True,
+            timeout=60,
+        )
+        pr = api("GET", f"/pulls/{pr['number']}")
+    if pr.get("draft") is True or pr.get("mergeable_state") != "clean" or pr["head"].get("sha") != head:
+        return False
+    result = api("PUT", f"/pulls/{pr['number']}/merge", {"sha": head, "merge_method": "merge"})
+    if not result.get("merged"):
+        raise RuntimeError(f"GitHub rejected merge of #{pr['number']}")
+    report(status="merged_app_approved_test", pr=pr["number"], head=head, base=base, merge=result["sha"])
+    return True
+
+
 NOTICE_PATH_RE = re.compile(r"docs/upstream-licenses/[a-z0-9-]{1,80}-[0-9a-f]{12}\.txt\Z")
 
 
@@ -2847,6 +2948,8 @@ def tick(role, *, candidate_path=None, candidate_dir=None, generated_only=False,
             if generated_only:
                 extra = additional_candidate(pr, base, live)
                 if extra and integrate(pr, base, extra=extra):
+                    return
+                if integrate_app_approved_test_pr(pr, base):
                     return
     if generated_only:
         if role == "integrator" and pending_dev_backlog(all_prs):
