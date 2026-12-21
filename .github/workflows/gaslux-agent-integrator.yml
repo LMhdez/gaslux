@@ -845,7 +845,7 @@ jobs:
           fi
 
   app_status_safety:
-    needs: [independent_supervised_owner, independent_supervised_safety]
+    needs: [independent_supervised_owner, independent_supervised_safety, app_status_owner]
     if: >-
       always() && !cancelled() &&
       github.repository == 'LMhdez/gaslux' &&
