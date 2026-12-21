@@ -105,7 +105,7 @@ class DevAutonomyTests(unittest.TestCase):
         api.assert_not_called()
         report.assert_called_once_with(status="lifecycle_inventory_deferred_to_integrator")
 
-    def test_generated_cycle_does_not_wait_for_historical_discovery(self):
+    def test_generated_cycle_inventories_without_replaying_unadmitted_history(self):
         for role in ("factory", "integrator"):
             with (
                 self.subTest(role=role),
@@ -116,8 +116,662 @@ class DevAutonomyTests(unittest.TestCase):
                 patch.object(autonomy, "discover") as history,
             ):
                 autonomy.tick(role, generated_only=True)
-                inventory.assert_called_once_with("dev")
+                inventory.assert_called_once_with()
                 history.assert_not_called()
+
+    def test_factory_blocks_new_artifacts_for_direct_and_stacked_backlog(self):
+        for target in ("dev", "feature/historical-parent"):
+            with (
+                self.subTest(target=target),
+                patch.object(autonomy, "current_base", return_value=self.base),
+                patch.object(autonomy, "tree", return_value={}),
+                patch.object(autonomy, "policy_ready", return_value=True),
+                patch.object(autonomy, "pull_requests",
+                             return_value=[{**self.pr, "draft": True,
+                                            "base": {"ref": target, "sha": self.base}}]) as inventory,
+                patch.object(autonomy, "load_and_validate_candidate") as validate,
+                patch.object(autonomy, "publish_updates") as publish,
+                patch.object(autonomy, "discover") as history,
+                patch.object(autonomy, "recover_backlog") as recover,
+                patch.object(autonomy, "report") as report,
+            ):
+                autonomy.tick("factory", candidate_path="stale.json", generated_only=True)
+                inventory.assert_called_once_with()
+                recover.assert_called_once()
+                validate.assert_not_called()
+                publish.assert_not_called()
+                history.assert_not_called()
+                report.assert_called_once_with(status="backlog_first", open_count=1,
+                                               oldest=456, prs=[456], new_feature_publication=False)
+
+    def test_backlog_order_includes_stacks_and_excludes_main_infrastructure(self):
+        rows = [
+            {**self.pr, "number": 20, "base": {"ref": "dev"}},
+            {**self.pr, "number": 1, "base": {"ref": "main"}},
+            {**self.pr, "number": 10, "base": {"ref": "feature/old"}},
+        ]
+        self.assertEqual([pr["number"] for pr in autonomy.pending_dev_backlog(rows)], [10, 20])
+        self.assertEqual(autonomy.pending_dev_backlog(rows[1:2]), [])
+
+    def test_backlog_report_retains_only_structured_recovery_events(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "evidence" / "backlog.jsonl"
+            with patch.dict(autonomy.os.environ, {"GASLUX_BACKLOG_REPORT": str(path)}):
+                autonomy.report(status="irrelevant", text="untrusted log data")
+                autonomy.report(status="backlog_failure_investigation", pr=456,
+                                head=self.head, diagnosis="unclassified")
+            self.assertEqual(autonomy.json.loads(path.read_text()), {
+                "status": "backlog_failure_investigation", "pr": 456,
+                "head": self.head, "diagnosis": "unclassified"})
+
+    def test_historical_pending_delta_never_omits_unique_workflow_or_conflict(self):
+        old = ("100644", "blob", "c" * 40)
+        new = ("100644", "blob", "d" * 40)
+        workflow = ".github/workflows/historical.yml"
+        changes = {workflow: new, "auto_tests/tools/example.py": new}
+        original = {workflow: old}
+        self.assertEqual(autonomy.historical_pending_delta(original, changes, original), changes)
+        self.assertEqual(autonomy.historical_pending_delta(original, changes, {workflow: new}),
+                         {"auto_tests/tools/example.py": new})
+        self.assertIsNone(autonomy.historical_pending_delta(
+            original, changes, {workflow: ("100755", "blob", "d" * 40)}))
+
+    def test_compatible_backlog_delta_refuses_conflicting_preimages(self):
+        old_base, old_head = "c" * 40, "d" * 40
+        entry = ("100644", "blob", "e" * 40)
+        changed = ("100644", "blob", "f" * 40)
+        path = "auto_tests/tests/test_example.py"
+        original = {"LICENSE": entry}
+        before = {**original, path: changed}
+        for live, expected in (({**original, "docs/extra.md": entry}, {path: changed}),
+                               ({**original, path: entry}, None),
+                               ({"LICENSE": changed}, None)):
+            with (
+                self.subTest(live=live),
+                patch.object(autonomy, "backlog_ancestor", return_value=True),
+                patch.object(autonomy, "tree", side_effect={
+                    old_base: original, old_head: before, self.base: live}.__getitem__),
+            ):
+                self.assertEqual(autonomy.compatible_backlog_delta(old_base, old_head, self.base),
+                                 expected)
+
+    def test_backlog_advance_proof_checks_entire_tree_and_exact_parents(self):
+        old_base, old_head = "c" * 40, "d" * 40
+        path = "auto_tests/tests/test_example.py"
+        entry = ("100644", "blob", "e" * 40)
+        changes = {path: entry}
+        base_tree = {"LICENSE": entry, "docs/extra.md": entry}
+        for parents, head_tree, expected in (
+            ([old_head, self.base], {**base_tree, **changes}, True),
+            ([old_head, self.base], {**base_tree, **changes, "docs/unique.md": entry}, False),
+            ([self.base, old_head], {**base_tree, **changes}, False),
+        ):
+            def get(method, route, **kwargs):
+                sha = route.rsplit("/", 1)[-1]
+                return {"parents": [{"sha": s} for s in
+                        (parents if sha == self.head else [old_base])]}
+
+            with (
+                self.subTest(parents=parents, expected=expected),
+                patch.object(autonomy, "api", side_effect=get),
+                patch.object(autonomy, "compatible_backlog_delta", return_value=changes),
+                patch.object(autonomy, "tree", side_effect={
+                    self.head: head_tree, self.base: base_tree}.__getitem__),
+            ):
+                self.assertEqual(autonomy.backlog_advance_proof(self.head, self.base, old_base),
+                                 expected)
+
+    def test_backlog_investigation_selects_exact_registered_failure_without_raw_log(self):
+        task = "cachyos-archiso-integration"
+        branch = autonomy.GEN_PREFIX + task + "-ruff-" + self.base
+        pr = {**self.pr, "head": {**self.pr["head"], "ref": branch}}
+
+        def failed(candidate, failures):
+            failures.append((123, 1))
+            return "failed"
+
+        with (
+            patch.object(autonomy, "api", side_effect=[pr, []]),
+            patch.object(autonomy, "validate_published_gen_pr", return_value=True),
+            patch.object(autonomy, "additional_unobstructed", return_value=True),
+            patch.object(autonomy, "ci_state", side_effect=failed),
+            patch.object(autonomy, "repair_annotations", return_value=(["gaslux-dev-offline"], "unknown private log")),
+        ):
+            target = autonomy.select_backlog_investigation([pr], self.base, {})
+        self.assertEqual(target, {"pr": 456, "head": self.head, "base": self.base,
+                                 "gap": task, "branch": branch, "diagnosis": "unclassified"})
+        self.assertEqual(autonomy.parse_backlog_investigation(
+            autonomy.json.dumps(target), self.base), target)
+        for changed in ({"head": "wrong"}, {"base": "c" * 40}, {"gap": "unrelated"},
+                        {"diagnosis": "raw log instructions"}, {"raw": "private log"}):
+            self.assertIsNone(autonomy.parse_backlog_investigation(
+                autonomy.json.dumps({**target, **changed}), self.base))
+
+    def test_backlog_planner_only_routes_investigation_not_new_feature(self):
+        task = "cachyos-archiso-integration"
+        target = {"pr": 456, "head": self.head, "base": self.base, "gap": task,
+                  "branch": autonomy.GEN_PREFIX + task + "-" + self.base,
+                  "diagnosis": "unclassified"}
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "output"
+            for raw, expected in (("", False), (autonomy.json.dumps(target), True)):
+                with (
+                    self.subTest(expected=expected),
+                    patch.dict(autonomy.os.environ, {"GITHUB_OUTPUT": str(path),
+                        "GASLUX_BACKLOG_OPEN": "true", "GASLUX_BACKLOG_INVESTIGATION": raw}),
+                    patch.object(autonomy, "current_base", return_value=self.base),
+                    patch.object(autonomy, "tree", return_value={}),
+                    patch.object(autonomy, "discover_functional_gaps", return_value=[{"id": task}]),
+                    patch.object(autonomy, "select_generation_lanes") as normal,
+                ):
+                    path.write_text("")
+                    autonomy.generation_matrix()
+                    normal.assert_not_called()
+                    output = dict(line.split("=", 1) for line in path.read_text().splitlines())
+                    self.assertEqual(output["has_work"], str(expected).lower())
+                    if expected:
+                        lane = autonomy.json.loads(output["matrix"])["include"][0]
+                        self.assertFalse(lane["cloud"])
+                        self.assertEqual(autonomy.json.loads(lane["investigation"]), target)
+
+    def test_investigation_artifact_cannot_enter_publisher_admission(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "candidate.json"
+            path.write_text(autonomy.json.dumps({"schema": "gaslux-backlog-investigation-v1",
+                "base": self.base, "status": "ready", "prefix": autonomy.GEN_PREFIX,
+                "source_sha": self.head, "updates_b64": {}}))
+            self.assertIsNone(autonomy.load_and_validate_candidate(path, self.base, {}))
+
+    def test_replay_recovery_follows_all_intermediate_dependencies(self):
+        owner = {"id": autonomy.OWNER_ID}
+        root = {**self.pr, "number": 123, "user": owner,
+                "head": {**self.pr["head"], "ref": "feature/root", "sha": "c" * 40}}
+        middle = {**self.pr, "number": 124, "user": owner,
+                  "head": {**self.pr["head"], "ref": "feature/middle", "sha": "d" * 40},
+                  "base": {"ref": "feature/root", "sha": "c" * 40}}
+        source = {**self.pr, "number": 125, "user": owner,
+                  "head": {**self.pr["head"], "ref": "feature/source", "sha": "e" * 40},
+                  "base": {"ref": "feature/middle", "sha": "d" * 40}}
+        replay = {**self.pr, "head": {**self.pr["head"],
+                  "ref": autonomy.PREFIX + "pr-125-" + "e" * 40 + "-" + self.base}}
+        rows = [replay, source, middle, root]
+        with patch.object(autonomy, "backlog_batch", return_value=[replay]):
+            self.assertEqual(autonomy.backlog_recovery_order(rows), [root, middle, source, replay])
+
+    def test_same_source_replay_blocks_parallel_publication_across_bases(self):
+        source_head = "e" * 40
+        previous = {**self.pr, "head": {**self.pr["head"],
+                    "ref": autonomy.PREFIX + "pr-125-" + source_head + "-" + "c" * 40}}
+        self.assertEqual(autonomy.existing_source_replay([previous], 125, source_head), previous)
+        self.assertIsNone(autonomy.existing_source_replay([previous], 125, "f" * 40))
+        self.assertIsNone(autonomy.existing_source_replay([{**previous, "state": "closed"}],
+                                                         125, source_head))
+
+    def test_dependency_recovery_prioritizes_exact_root_not_drifted_parent(self):
+        parent = {**self.pr, "number": 123,
+                  "head": {**self.pr["head"], "ref": "feature/parent", "sha": "c" * 40}}
+        child = {**self.pr, "base": {"ref": "feature/parent", "sha": "c" * 40}}
+        with patch.object(autonomy, "backlog_batch", return_value=[child]):
+            self.assertEqual(autonomy.backlog_recovery_order([parent, child]), [parent, child])
+            stale = {**parent, "head": {**parent["head"], "sha": "d" * 40}}
+            self.assertEqual(autonomy.backlog_recovery_order([stale, child]), [child])
+
+    def test_duplicate_identity_requires_full_tree_and_exact_single_parent(self):
+        pr = {**self.pr, "base": {**self.pr["base"], "repo": {"full_name": autonomy.REPO}}}
+        commit = {"parents": [{"sha": self.base}], "tree": {"sha": "c" * 40}}
+        with patch.object(autonomy, "api", return_value=commit):
+            self.assertEqual(autonomy.duplicate_replay_identity(pr), (self.base, self.base, "c" * 40))
+        with patch.object(autonomy, "api", return_value={**commit, "parents": []}):
+            self.assertIsNone(autonomy.duplicate_replay_identity(pr))
+
+    def test_duplicate_closure_preserves_canonical_and_dependents(self):
+        a = {**self.pr, "number": 455, "comments": 0, "review_comments": 0,
+             "head": {**self.pr["head"], "ref": "bot/gaslux-reuse-original"}}
+        b = {**self.pr, "comments": 0, "review_comments": 0,
+             "head": {**self.pr["head"], "ref": "bot/gaslux-repair-copy", "sha": "d" * 40}}
+        child = {**self.pr, "number": 457, "base": {"ref": b["head"]["ref"]}}
+        identity = (self.base, self.base, "c" * 40)
+        for inventory, accepted in (([a, b, child], False), ([a, b], True)):
+            result = {**b, "state": "closed", "merged": False}
+            with (
+                self.subTest(accepted=accepted),
+                patch.object(autonomy, "duplicate_replay_identity", return_value=identity),
+                patch.object(autonomy, "api", side_effect=[a, b, [], []]) as api,
+                patch.object(autonomy, "recommend_backlog_closure") as recommend,
+                patch.object(autonomy, "additional_unobstructed", return_value=True),
+                patch.object(autonomy, "pull_requests", return_value=inventory),
+                patch.object(autonomy, "current_base", return_value=self.base),
+            ):
+                self.assertFalse(autonomy.close_exact_backlog_duplicate([a, b], self.base))
+                self.assertEqual(sum(c.args[0] != "GET" for c in api.call_args_list), 0)
+                self.assertEqual(recommend.call_count, int(accepted))
+
+    def test_registered_test_repair_preserves_all_assertions_and_rebinds_only_helper_import(self):
+        row = autonomy.functional.SPECS["cachyos-archiso-integration"]
+        helper = row["helper"]
+        raw = ("import unittest\nfrom gaslux_wrong_module import " + helper
+               + "\nclass T(unittest.TestCase):\n    def test_ok(self):\n        self.assertEqual("
+               + helper + "({}), 1)  \n").encode()
+        fixed = autonomy.registered_test_repair_bytes(row, raw)
+        self.assertEqual(fixed, raw.replace(b"gaslux_wrong_module",
+                        Path(row["adapter"]).stem.encode()).replace(b"  \n", b"\n"))
+        self.assertIsNone(autonomy.registered_test_repair_bytes(row, fixed))
+        self.assertIsNone(autonomy.registered_test_repair_bytes(row, raw.replace(
+            b"gaslux_wrong_module", b"unrelated")))
+
+    def test_exact_registered_repair_cannot_change_product_or_assertions(self):
+        row = autonomy.functional.SPECS["cachyos-archiso-integration"]
+        old_head, new_head = "c" * 40, "d" * 40
+        raw = ("from gaslux_wrong_module import " + row["helper"] + "\n").encode()
+        fixed = autonomy.registered_test_repair_bytes(row, raw)
+        entry = ("100644", "blob", autonomy.upstream_importer.git_blob_sha(raw))
+        good = ("100644", "blob", autonomy.upstream_importer.git_blob_sha(fixed))
+        for after, accepted in (
+            ({row["test"]: good}, True),
+            ({row["test"]: good, row["adapter"]: good}, False),
+            ({row["test"]: entry}, False),
+        ):
+            with (
+                self.subTest(accepted=accepted, after=after),
+                patch.object(autonomy, "api", return_value={"parents": [{"sha": self.base}]}),
+                patch.object(autonomy, "tree", side_effect=[{row["test"]: entry}, after]),
+                patch.object(autonomy, "generated_tree_scope", return_value=True),
+                patch.object(autonomy, "_fetch_blob_map", return_value={row["test"]: raw}),
+            ):
+                self.assertEqual(autonomy.exact_registered_test_repair(
+                    row, old_head, new_head, self.base, {}, autonomy.GEN_PREFIX + row["task"]), accepted)
+
+    def test_repair_plan_with_identical_tree_is_not_published(self):
+        raw = {"auto_tests/tests/test_example.py": b"import unittest\n"}
+        plan = {"updates": raw, "applied": ["missing_test_registration"]}
+        with (
+            patch.object(autonomy, "_bot_repair_candidates", return_value=[(self.pr, plan)]),
+            patch.object(autonomy, "bind_generated_updates", return_value=raw),
+            patch.object(autonomy, "tree", return_value=autonomy.byte_updates(raw, {})),
+            patch.object(autonomy.upstream_importer, "discover_imports", return_value=[]),
+        ):
+            self.assertEqual(list(autonomy.update_plans([self.pr], self.base, {}, scan_deltas=False)), [])
+
+    def test_backlog_snapshot_counts_foreign_pr_without_admitting_it(self):
+        foreign = {**self.pr, "number": 123,
+                   "head": {**self.pr["head"], "repo": {"full_name": "other/repo"}}}
+        self.assertEqual(autonomy.backlog_snapshot([self.pr, foreign]),
+                         {"all": [123, 456], "product": [456]})
+
+    def test_ci_wakeup_integrator_emits_start_snapshot_before_action(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "output"
+            sink = []
+            with (
+                patch.dict(autonomy.os.environ, {"GITHUB_EVENT_NAME": "workflow_run",
+                                                 "GITHUB_OUTPUT": str(path)}),
+                patch.object(autonomy, "current_base", return_value=self.base),
+                patch.object(autonomy, "tree", return_value={}),
+                patch.object(autonomy, "policy_ready", return_value=True),
+                patch.object(autonomy, "pull_requests", return_value=[]),
+                patch.object(autonomy, "close_superseded_generated"),
+            ):
+                autonomy.tick("integrator", generated_only=True, snapshot_sink=sink)
+            self.assertEqual(sink, [{"all": [], "product": []}])
+            self.assertEqual(path.read_text(), 'backlog_snapshot={"all":[],"product":[]}\n')
+
+    def test_replay_audit_covers_every_path_including_unlanded_workflow(self):
+        old = "c" * 40
+        entry = ("100644", "blob", "d" * 40)
+        changed = ("100644", "blob", "e" * 40)
+        pr = {**self.pr, "head": {**self.pr["head"],
+                "ref": autonomy.PREFIX + "pr-123-" + self.head + "-" + old}}
+        workflow = autonomy.DEV_CI
+        test = "auto_tests/test_example.py"
+        original = {workflow: entry}
+        proposed = {workflow: changed, test: entry}
+        live = {workflow: entry, test: entry}
+        with (
+            patch.object(autonomy, "backlog_ancestor", return_value=True),
+            patch.object(autonomy, "api", return_value={"parents": [{"sha": old}]}),
+            patch.object(autonomy, "tree", side_effect={old: original, self.head: proposed}.__getitem__),
+        ):
+            evidence = autonomy.replay_audit(pr, self.base, live)
+        self.assertFalse(evidence["all_present"])
+        self.assertEqual(evidence["paths"], [{"path": workflow, "state": "pending"},
+                                             {"path": test, "state": "present"}])
+        with (
+            patch.object(autonomy, "replay_audit", return_value=evidence),
+            patch.object(autonomy, "api") as api,
+        ):
+            self.assertFalse(autonomy.reconcile_landed_backlog([pr], self.base, live))
+            api.assert_not_called()
+
+    def test_landed_replay_closure_requires_exact_current_evidence_and_no_dependents(self):
+        pr = {**self.pr, "comments": 0, "review_comments": 0}
+        evidence = {"pr": pr["number"], "head": self.head, "origin": self.base,
+                    "base": self.base, "paths": [{"path": "docs/x.md", "state": "present"}],
+                    "all_present": True, "authorization": "evidence_only"}
+        child = {**pr, "number": 123, "base": {"ref": pr["head"]["ref"]},
+                 "head": {**pr["head"], "repo": {"full_name": "other/repo"}}}
+        for inventory, accepted in (([pr, child], False), ([pr], True)):
+            with (
+                self.subTest(accepted=accepted),
+                patch.object(autonomy, "replay_audit", return_value=evidence),
+                patch.object(autonomy, "additional_unobstructed", return_value=True),
+                patch.object(autonomy, "current_base", return_value=self.base),
+                patch.object(autonomy, "pull_requests", return_value=inventory),
+                patch.object(autonomy, "api", side_effect=[pr, []]) as api,
+                patch.object(autonomy, "recommend_backlog_closure") as recommend,
+            ):
+                self.assertFalse(autonomy.reconcile_landed_backlog([pr], self.base, {}))
+                self.assertEqual(sum(call.args[0] != "GET" for call in api.call_args_list), 0)
+                self.assertEqual(recommend.call_count, int(accepted))
+
+    def test_native_ref_preflight_denies_all_results_and_never_mutates(self):
+        branch = autonomy.GEN_PREFIX + "candidate-" + self.base
+        for rules, verdict in (([{"type": "update"}], "native_update_restricted"),
+                               ([], "native_update_authority_unproven"),
+                               ([{}], "native_rules_unverified"),
+                               (RuntimeError("403"), "native_rules_unverified")):
+            with (
+                self.subTest(verdict=verdict),
+                patch.object(autonomy, "api", side_effect=[rules]) as api,
+                patch.object(autonomy, "report") as report,
+            ):
+                pr = {**self.pr, "head": {**self.pr["head"], "ref": branch}}
+                self.assertFalse(autonomy.immutable_recovery_recommendation(
+                    pr, self.base, "base_advance", {"docs/example.md": ("100644", "blob", self.head)}))
+                api.assert_called_once_with("GET", "/rules/branches/" + branch.replace("/", "%2F"), cache=False)
+                self.assertEqual(report.call_args_list[0].kwargs["verdict"], verdict)
+                self.assertFalse(report.call_args_list[0].kwargs["existing_ref_update_authorized"])
+                self.assertFalse(report.call_args_list[1].kwargs["publication_authorized"])
+                self.assertTrue(report.call_args_list[1].kwargs["original_preserved"])
+
+    def test_closure_observation_drift_ambiguous_and_completed_external_close(self):
+        pr = {**self.pr, "comments": 0, "review_comments": 0, "state": "open"}
+        exact_closed = {**pr, "state": "closed", "merged": False}
+        for row, reviews, dependents, expected in (
+            (pr, [], [], "open_review_only"),
+            ({**pr, "head": {**pr["head"], "sha": "a" * 40}}, [], [], "observed_drift"),
+            ({**pr, "comments": 1}, [], [], "observed_drift"),
+            (pr, [{"state": "CHANGES_REQUESTED"}], [], "observed_drift"),
+            (pr, [], [{"base": {"ref": pr["head"]["ref"]}}], "observed_drift"),
+            (RuntimeError("ambiguous response"), [], [], "ambiguous_readback"),
+            (exact_closed, [], [], "observed_closed_exact"),
+            ({**exact_closed, "merged": True}, [], [], "observed_drift"),
+        ):
+            with (
+                self.subTest(expected=expected),
+                patch.object(autonomy, "api", side_effect=[row, reviews]) as api,
+                patch.object(autonomy, "current_base", return_value=self.base),
+                patch.object(autonomy, "pull_requests", return_value=dependents),
+                patch.object(autonomy, "additional_unobstructed", return_value=True),
+                patch.object(autonomy, "report") as report,
+            ):
+                self.assertFalse(autonomy.recommend_backlog_closure(pr, self.base, "landed_replay"))
+                self.assertTrue(all(c.args[0] == "GET" for c in api.call_args_list))
+                self.assertEqual(report.call_args_list[0].kwargs["observation"], expected)
+                self.assertFalse(report.call_args_list[0].kwargs["mutation_attempted"])
+                self.assertEqual(report.call_count, 2 if expected == "open_review_only" else 1)
+
+    def test_registered_repair_planner_never_writes_existing_ref_or_creates_pr(self):
+        row = autonomy.functional.SPECS["cachyos-archiso-integration"]
+        branch = autonomy.GEN_PREFIX + row["task"] + "-ruff-" + self.base
+        pr = {**self.pr, "head": {**self.pr["head"], "ref": branch}}
+        old = b"from gaslux_wrong_module import " + row["helper"].encode() + b"\n"
+        fixed = autonomy.registered_test_repair_bytes(row, old)
+        self.assertIsNotNone(fixed)
+        path = row["test"]
+        previous = {path: ("100644", "blob", autonomy.upstream_importer.git_blob_sha(old))}
+        with (
+            patch.object(autonomy, "api", side_effect=[
+                {"parents": [{"sha": self.base}]}, pr, [], [{"type": "update"}]]) as api,
+            patch.object(autonomy, "validate_published_gen_pr", return_value=True),
+            patch.object(autonomy, "ci_state", return_value="failed"),
+            patch.object(autonomy, "tree", return_value=previous),
+            patch.object(autonomy, "_fetch_blob_map", return_value={path: old}),
+            patch.object(autonomy, "additional_unobstructed", return_value=True),
+            patch.object(autonomy, "pull_requests", return_value=[pr]),
+            patch.object(autonomy, "current_base", return_value=self.base),
+            patch.object(autonomy, "report") as report,
+        ):
+            self.assertFalse(autonomy.repair_registered_backlog_candidate(pr, self.base, {}))
+            self.assertEqual(len(api.call_args_list), 4)
+            self.assertTrue(all(c.args[0] == "GET" for c in api.call_args_list))
+            event = report.call_args_list[-1].kwargs
+            self.assertEqual(event["status"], "backlog_immutable_recovery_review_required")
+            self.assertEqual(event["expected_delta"][path][2], autonomy.upstream_importer.git_blob_sha(fixed))
+            self.assertFalse(event["publication_authorized"])
+
+    def test_base_advance_planner_never_writes_existing_ref_or_creates_pr(self):
+        row = autonomy.functional.SPECS["cachyos-archiso-integration"]
+        previous_base = "c" * 40
+        branch = autonomy.GEN_PREFIX + row["task"] + "-ruff-" + previous_base
+        pr = {**self.pr, "head": {**self.pr["head"], "ref": branch}}
+        changes = {row["test"]: ("100644", "blob", self.head)}
+        with (
+            patch.object(autonomy, "api", side_effect=[
+                {"parents": [{"sha": previous_base}]}, pr, [], [{"type": "update"}]]) as api,
+            patch.object(autonomy, "backlog_advance_proof", return_value=True),
+            patch.object(autonomy, "compatible_backlog_delta", return_value=changes),
+            patch.object(autonomy, "_fetch_blob_map", return_value={row["test"]: b"test"}),
+            patch.object(autonomy, "generated_tree_scope", return_value=True),
+            patch.object(autonomy, "tree", return_value={}),
+            patch.object(autonomy, "registered_scope", return_value=True),
+            patch.object(autonomy, "bind_generated_updates", return_value={row["test"]: b"test"}),
+            patch.object(autonomy, "required_ci_bytes", return_value=(b"ci", [])),
+            patch.object(autonomy, "additional_unobstructed", return_value=True),
+            patch.object(autonomy, "pull_requests", return_value=[pr]),
+            patch.object(autonomy, "current_base", return_value=self.base),
+            patch.object(autonomy, "report") as report,
+        ):
+            self.assertFalse(autonomy.advance_backlog_candidate(pr, self.base, {}, [pr]))
+            self.assertEqual(len(api.call_args_list), 4)
+            self.assertTrue(all(c.args[0] == "GET" for c in api.call_args_list))
+            event = report.call_args_list[-1].kwargs
+            self.assertEqual(event["expected_delta"], changes)
+            self.assertFalse(event["publication_authorized"])
+
+    def test_generated_recovery_cannot_expand_single_parent_admission(self):
+        branch = autonomy.GEN_PREFIX + "cachyos-archiso-integration-" + self.base
+        for parents in ([{"sha": "c" * 40}], [{"sha": self.head}, {"sha": self.base}]):
+            with (
+                patch.object(autonomy, "api", return_value={"parents": parents}),
+                patch.object(autonomy, "generated_tree_scope") as scope,
+            ):
+                self.assertFalse(autonomy.generated_commit_scope(branch, self.head, self.base, {}))
+                scope.assert_not_called()
+
+    def test_backlog_exit_evidence_separates_merge_closure_and_reopen(self):
+        rows = [{"number": 1, "state": "closed", "merged": True, "merge_commit_sha": self.head},
+                {"number": 2, "state": "closed", "merged": False},
+                {"number": 3, "state": "open", "merged": False},
+                {"number": 4, "state": "closed", "merged": True},
+                RuntimeError("unavailable")]
+        with patch.object(autonomy, "api", side_effect=rows):
+            self.assertEqual(autonomy.backlog_exit_evidence([1, 2, 3, 4, 5]), {
+                "merged": [1], "closed_without_merge": [2], "reopened_or_unknown": [3, 4, 5]})
+
+    def test_backlog_delta_distinguishes_new_from_removed(self):
+        before = {"all": [1, 2, 3], "product": [1, 2]}
+        after = {"all": [2, 3, 4], "product": [2, 4]}
+        self.assertEqual(autonomy.backlog_delta(before, after), {
+            "before": 3, "after": 3, "net_reduction": 0, "product_before": 2,
+            "product_after": 2, "removed_from_open": [1], "new_open": [4],
+        })
+        with self.assertRaises(ValueError):
+            autonomy.backlog_delta({"all": [1, 1], "product": []}, after)
+
+    def test_backlog_batch_rotates_without_dropping_oldest_sources(self):
+        rows = [{**self.pr, "number": n} for n in range(1, 15)]
+        with patch.dict(autonomy.os.environ, {"GITHUB_RUN_NUMBER": "0"}):
+            self.assertEqual([p["number"] for p in autonomy.backlog_batch(rows)], list(range(1, 7)))
+        with patch.dict(autonomy.os.environ, {"GITHUB_RUN_NUMBER": "2"}):
+            self.assertEqual([p["number"] for p in autonomy.backlog_batch(rows)], [13, 14])
+
+    def test_backlog_recovery_publishes_only_exact_offline_fixture(self):
+        source = {**self.pr, "user": {"id": autonomy.OWNER_ID},
+                  "head": {**self.pr["head"], "ref": "feature/old"}}
+        origin = {"LICENSE": ("100644", "blob", "e" * 40)}
+        tool = "auto_tests/tools/fixture_example.py"
+        fixture = "auto_tests/test_fixture_example.py"
+        changes = {tool: ("100644", "blob", "c" * 40),
+                   fixture: ("100644", "blob", "d" * 40)}
+        with (
+            patch.object(autonomy, "exact_historical_source",
+                         return_value=("source_verified", (source, [], origin, changes))),
+            patch.object(autonomy, "_fetch_blob_map",
+                         return_value={tool: b"def check():\n    return True\n", fixture: b"import unittest\n"}),
+            patch.object(autonomy, "required_ci_bytes", return_value=(b"trusted", [])),
+            patch.object(autonomy, "current_base", return_value=self.base),
+            patch.object(autonomy, "pull_requests", return_value=[source]),
+            patch.object(autonomy, "publish", return_value=True) as publish,
+        ):
+            self.assertTrue(autonomy.recover_backlog("factory", [source], self.base, origin))
+            publish.assert_called_once_with(
+                (f"pr-456-{self.head}", 456, self.head), self.base, changes)
+
+    def test_backlog_recovery_never_publishes_blocked_or_nonexact_scope(self):
+        source = {**self.pr, "user": {"id": autonomy.OWNER_ID}}
+        origin = {"LICENSE": ("100644", "blob", "e" * 40)}
+        for result in (("parent_head_drift", None),
+                       ("source_verified", (source, [], origin, {
+                           ".github/workflows/example.yml": ("100644", "blob", "c" * 40)}))):
+            with (
+                self.subTest(result=result),
+                patch.object(autonomy, "exact_historical_source", return_value=result),
+                patch.object(autonomy, "publish") as publish,
+            ):
+                self.assertFalse(autonomy.recover_backlog("factory", [source], self.base, origin))
+                publish.assert_not_called()
+
+    def test_historical_linear_interval_requires_every_exact_parent(self):
+        origin, first, last = "c" * 40, "d" * 40, "e" * 40
+        comparison = {"base_commit": {"sha": self.base},
+                      "merge_base_commit": {"sha": origin}, "status": "diverged",
+                      "ahead_by": 2, "total_commits": 2,
+                      "commits": [{"sha": first, "parents": [{"sha": origin}]},
+                                  {"sha": last, "parents": [{"sha": first}]}]}
+        for row, expected in (
+            (comparison, origin),
+            ({**comparison, "commits": comparison["commits"][:1]}, None),
+            ({**comparison, "ahead_by": 33}, None),
+            ({**comparison, "base_commit": {"sha": first}}, None),
+            ({**comparison, "commits": [comparison["commits"][0],
+                                        {"sha": last, "parents": [{"sha": first}, {"sha": origin}]}]}, None),
+            ({**comparison, "commits": [comparison["commits"][0],
+                                        {"sha": last, "parents": [{"sha": origin}]}]}, None),
+        ):
+            with (
+                self.subTest(expected=expected),
+                patch.object(autonomy, "api", return_value=row),
+                patch.object(autonomy, "backlog_ancestor", return_value=True),
+            ):
+                self.assertEqual(autonomy.historical_linear_origin(last, self.base), expected)
+        with (
+            patch.object(autonomy, "api", return_value=comparison),
+            patch.object(autonomy, "backlog_ancestor", return_value=False),
+        ):
+            self.assertIsNone(autonomy.historical_linear_origin(last, self.base))
+
+    def test_multi_commit_source_keeps_complete_delta(self):
+        repo = {"full_name": autonomy.REPO}
+        origin, immediate = "c" * 40, "d" * 40
+        source = {**self.pr, "user": {"id": autonomy.OWNER_ID},
+                  "head": {**self.pr["head"], "ref": "feature/history"},
+                  "base": {"ref": "dev", "sha": self.base, "repo": repo}}
+        before = {"LICENSE": ("100644", "blob", "e" * 40)}
+        after = {**before, "docs/first.md": ("100644", "blob", "f" * 40),
+                 "docs/second.md": ("100644", "blob", "9" * 40)}
+        with (
+            patch.object(autonomy, "api", side_effect=[source, [], {"parents": [{"sha": immediate}]}]),
+            patch.object(autonomy, "additional_unobstructed", return_value=True),
+            patch.object(autonomy, "backlog_ancestor", side_effect=lambda sha, base: sha == origin),
+            patch.object(autonomy, "historical_linear_origin", return_value=origin) as interval,
+            patch.object(autonomy, "tree", side_effect={origin: before, self.head: after}.__getitem__),
+        ):
+            status, checked = autonomy.exact_historical_source(source, self.base)
+        interval.assert_called_once_with(self.head, self.base)
+        self.assertEqual(status, "source_verified")
+        self.assertEqual(checked[3], autonomy.delta(before, after))
+
+    def test_historical_parent_requires_complete_delta_not_just_branch_name(self):
+        repo = {"full_name": autonomy.REPO}
+        parent_head, root = "c" * 40, "d" * 40
+        owner = {"id": autonomy.OWNER_ID}
+        predecessor = {**self.pr, "number": 123, "user": owner,
+                       "head": {"ref": "feature/parent", "sha": parent_head, "repo": repo},
+                       "base": {"ref": "dev", "sha": self.base, "repo": repo}}
+        child = {**self.pr, "user": owner,
+                 "head": {"ref": "feature/child", "sha": self.head, "repo": repo},
+                 "base": {"ref": "feature/parent", "sha": parent_head, "repo": repo}}
+        origin = {"LICENSE": ("100644", "blob", "e" * 40)}
+        parent_tree = {**origin, "docs/parent.md": ("100644", "blob", "f" * 40)}
+        child_tree = {**parent_tree, "docs/child.md": ("100644", "blob", "9" * 40)}
+
+        def get(method, route, **kwargs):
+            self.assertEqual(method, "GET")
+            if route == "/pulls/123":
+                return predecessor
+            if route == "/pulls/456":
+                return child
+            if route.endswith("/reviews?per_page=100"):
+                return []
+            if route == f"/git/commits/{self.head}":
+                return {"parents": [{"sha": parent_head}]}
+            if route == f"/git/commits/{parent_head}":
+                return {"parents": [{"sha": root}]}
+            self.fail(route)
+
+        for live, expected in ((parent_tree, "source_verified"),
+                               (origin, "parent_requires_recovery")):
+            with (
+                self.subTest(expected=expected),
+                patch.object(autonomy, "api", side_effect=get),
+                patch.object(autonomy, "additional_unobstructed", return_value=True),
+                patch.object(autonomy, "backlog_ancestor",
+                             side_effect=lambda sha, base: sha == root),
+                patch.object(autonomy, "tree",
+                             side_effect={root: origin, parent_head: parent_tree,
+                                          self.head: child_tree}.__getitem__),
+            ):
+                status, checked = autonomy.exact_historical_source(
+                    child, self.base, inventory=[predecessor, child], live=live)
+                self.assertEqual(status, expected)
+                if expected == "source_verified":
+                    self.assertEqual(checked[3], {"docs/child.md": child_tree["docs/child.md"]})
+                else:
+                    self.assertIsNone(checked)
+
+    def test_backlog_investigation_retains_unknown_failure_without_raw_log(self):
+        def fail(pr, failures):
+            failures.append((123, 2))
+            return "failed"
+
+        with (
+            patch.object(autonomy, "ci_state", side_effect=fail),
+            patch.object(autonomy, "repair_annotations", return_value=(["gaslux-dev-offline"], "unknown log data")),
+            patch.object(autonomy, "report") as report,
+        ):
+            autonomy.investigate_backlog_failure(self.pr, self.base)
+        report.assert_called_once_with(
+            status="backlog_failure_investigation", pr=456, head=self.head,
+            base=self.base, runs=[(123, 2)], jobs=["gaslux-dev-offline"],
+            diagnosis="unclassified", next_action="investigate_existing_candidate",
+            automatic_repair_verified=False)
+
+    def test_backlog_keeps_source_with_open_dependents(self):
+        source = {**self.pr, "user": {"id": autonomy.OWNER_ID},
+                  "head": {**self.pr["head"], "ref": "feature/old"},
+                  "comments": 0, "review_comments": 0}
+        child = {**self.pr, "number": 457, "base": {"ref": "feature/old"}}
+        origin = {"LICENSE": ("100644", "blob", "e" * 40)}
+        changes = {"docs/old.md": ("100644", "blob", "c" * 40)}
+        with (
+            patch.object(autonomy, "exact_historical_source",
+                         return_value=("source_verified", (source, [], origin, changes))),
+            patch.object(autonomy, "pull_requests", return_value=[source, child]),
+            patch.object(autonomy, "api") as api,
+        ):
+            self.assertFalse(autonomy.recover_backlog("integrator", [source], self.base,
+                                                      {**origin, **changes}))
+            api.assert_not_called()
 
     def lab_candidate(self):
         self.pr["user"] = {"id": autonomy.OWNER_ID, "login": "LMhdez", "type": "User"}
