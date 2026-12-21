@@ -181,3 +181,26 @@ def assess_zorin_lifecycle(evidence: dict) -> dict:
     from gaslux_distribution_capabilities import assess_distribution_lifecycle
 
     return assess_distribution_lifecycle("zorin", evidence)
+
+
+def match_zorin_181_iso_descriptor(candidate: dict) -> dict:
+    expected_url = "https://mirrors.univ-reims.fr/IMAGES/zorinos/18/Zorin-OS-18.1-Core-64-bit.iso"
+    expected_sha256 = "44649b97bd307fc4c8529205d098ebbf98575a1e1ba2ee7d7005b697af1721d5"
+    matched = (
+        type(candidate) is dict
+        and type(candidate.get("id")) is str
+        and candidate.get("id") == "zorin"
+        and type(candidate.get("isoInstaller")) is str
+        and candidate.get("isoInstaller") == expected_url
+        and type(candidate.get("isoInstallerSha256")) is str
+        and candidate.get("isoInstallerSha256") == expected_sha256
+        and type(candidate.get("isoInstallerSizeBytes")) is int
+        and candidate.get("isoInstallerSizeBytes") == 3909091328
+    )
+    return {
+        "backend": "zorin",
+        "pinnedDescriptorMatches": matched,
+        "sourceAuthenticityVerified": False,
+        "installationAuthorized": False,
+        "releaseEligible": False,
+    }
