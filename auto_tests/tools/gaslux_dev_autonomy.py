@@ -1076,6 +1076,38 @@ def integrate_app_approved_test_pr(pr, base):
     return True
 
 
+STALE_BOT_TEST_RE = re.compile(r"\Abot/gaslux-test-[a-z0-9]+-([0-9a-f]{12})\Z")
+
+
+def close_stale_bot_test_prs(prs, base):
+    """Close open bot/gaslux-test-* PRs whose pinned base no longer matches dev."""
+    closed = []
+    for pr in prs:
+        if not publisher_created(pr) or not same_repo(pr) or pr.get("state") != "open":
+            continue
+        if (pr.get("base") or {}).get("ref") != "dev":
+            continue
+        ref = str((pr.get("head") or {}).get("ref") or "")
+        match = STALE_BOT_TEST_RE.fullmatch(ref)
+        if not match:
+            continue
+        pinned = match.group(1)
+        if pinned == base[:12] and pr["base"].get("sha") == base:
+            continue
+        number = pr["number"]
+        api("POST", f"/issues/{number}/comments", {
+            "body": (
+                f"Closing as stale: branch `{ref}` is pinned to base `{pinned}` "
+                f"which no longer matches current `dev` (`{base[:12]}`). "
+                "Branch preserved for traceability; Factory will regenerate cleanly."
+            )
+        })
+        api("PATCH", f"/pulls/{number}", {"state": "closed"})
+        report(status="stale_bot_test_closed", pr=number, ref=ref, pinned_base=pinned, base=base)
+        closed.append(number)
+    return closed
+
+
 NOTICE_PATH_RE = re.compile(r"docs/upstream-licenses/[a-z0-9-]{1,80}-[0-9a-f]{12}\.txt\Z")
 
 
@@ -2936,6 +2968,8 @@ def tick(role, *, candidate_path=None, candidate_dir=None, generated_only=False,
                 if branch not in open_branches and publish_updates(base=base, live=live, **plan):
                     return
     if role == "integrator":
+        if generated_only:
+            close_stale_bot_test_prs(prs, base)
         if generated_only and len(prs) >= 2:
             close_exact_backlog_duplicate(prs, base)
         if generated_only:

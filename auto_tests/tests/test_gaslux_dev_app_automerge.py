@@ -153,6 +153,47 @@ class AppApprovedAutoMergeTests(unittest.TestCase):
         self.assertFalse(ok)
         self.assertEqual(merges, [])
 
+    def test_closes_stale_bot_test_prs_only(self):
+        calls = []
+
+        def fake_api(method, path, body=None):
+            calls.append((method, path, body))
+            return {}
+
+        prs = [
+            {
+                "number": 552,
+                "state": "open",
+                "base": {"ref": "dev", "sha": "9" * 40},
+                "head": {"ref": "bot/gaslux-test-popos-94a5e4bf8d8e"},
+            },
+            {
+                "number": 553,
+                "state": "open",
+                "base": {"ref": "dev", "sha": BASE},
+                "head": {"ref": f"bot/gaslux-test-mint-{BASE[:12]}"},
+            },
+            {
+                "number": 554,
+                "state": "open",
+                "base": {"ref": "dev", "sha": "9" * 40},
+                "head": {"ref": "bot/gaslux-reuse-pr-327-abc-94a5e4bf8d8e"},
+            },
+        ]
+        with (
+            patch.object(D, "api", side_effect=fake_api),
+            patch.object(D, "publisher_created", return_value=True),
+            patch.object(D, "same_repo", return_value=True),
+            patch.object(D, "report"),
+        ):
+            closed = D.close_stale_bot_test_prs(prs, BASE)
+
+        self.assertEqual(closed, [552])
+        self.assertEqual(
+            [(m, p) for m, p, _ in calls],
+            [("POST", "/issues/552/comments"), ("PATCH", "/pulls/552")],
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

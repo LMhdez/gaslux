@@ -862,6 +862,13 @@ def supervised_scope_plan(root, base, scope, *, requested_role=None):
         return None
     rows = admission.complete_page(admission.api(
         "GET", "/pulls?state=open&base=dev&per_page=100"))
+    if scope == SUPERVISED_TEST_SCOPE and requested_role is None and any(
+        isinstance((p.get("head") or {}).get("ref"), str)
+        and p["head"]["ref"].startswith("bot/gaslux-test-")
+        and (p["head"].get("repo") or {}).get("full_name") == REPO
+        for p in rows
+    ):
+        return None
     for role in TASKS:
         if requested_role is not None and role != requested_role:
             continue
