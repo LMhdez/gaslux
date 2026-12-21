@@ -37,6 +37,34 @@ class TestQ4OSCalamaresAdapter(unittest.TestCase):
         with self.assertRaises(ProbeRefusal):
             root_uuid("not-a-list")
 
+    def test_valid_root_with_ordinary_non_root_entry(self):
+        """Verify that valid non-root dict entries are allowed alongside root."""
+        partitions = [
+            {"mountPoint": "/boot/efi", "uuid": "ABCD-1234"},
+            {"mountPoint": "/", "uuid": "12345678-1234-1234-1234-123456789abc"},
+        ]
+        self.assertEqual(root_uuid(partitions), "12345678-1234-1234-1234-123456789abc")
+
+    def test_valid_root_with_malformed_entry_raises_probe_refusal(self):
+        """Verify that malformed non-dict entries raise ProbeRefusal even with valid root."""
+        valid_root = {"mountPoint": "/", "uuid": "12345678-1234-1234-1234-123456789abc"}
+        for bad_entry in (None, "bad", 123, []):
+            with self.subTest(bad_entry=bad_entry):
+                with self.assertRaises(ProbeRefusal):
+                    root_uuid([valid_root, bad_entry])
+
+    def test_non_string_or_missing_root_uuid_raises_probe_refusal(self):
+        """Verify that None, bool, int, and missing root UUID raise ProbeRefusal."""
+        for bad_entry in (
+            {"mountPoint": "/", "uuid": None},
+            {"mountPoint": "/", "uuid": True},
+            {"mountPoint": "/", "uuid": 42},
+            {"mountPoint": "/"},
+        ):
+            with self.subTest(bad_entry=bad_entry):
+                with self.assertRaises(ProbeRefusal):
+                    root_uuid([bad_entry])
+
 
 if __name__ == "__main__":
     unittest.main()
