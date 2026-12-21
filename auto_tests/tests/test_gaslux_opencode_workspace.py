@@ -241,7 +241,7 @@ class WorkspaceTests(unittest.TestCase):
         import socket
         import threading
         from unittest.mock import MagicMock, patch
-        body = json.dumps({"model": proxy.MODEL,
+        body = json.dumps({"model": proxy.MODEL, "max_completion_tokens": 128,
                            "messages": [{"role": "user", "content": "fixture"}]}).encode()
         data = b'{"choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}]}'
         chunk = b'data: {"choices":[{"index":0,"delta":{"content":"ok"},"finish_reason":null}]}\n\n'
@@ -311,7 +311,11 @@ class WorkspaceTests(unittest.TestCase):
                                 args, kwargs = upstream.return_value.request.call_args
                                 self.assertEqual(args, ("POST", proxy.PATH))
                                 self.assertNotIn("Authorization", kwargs["headers"])
-                                self.assertEqual(json.loads(kwargs["body"])["model"], proxy.MODEL)
+                                sent = json.loads(kwargs["body"])
+                                self.assertEqual(sent["model"], proxy.MODEL)
+                                self.assertEqual(sent["max_tokens"], 128)
+                                self.assertNotIn("max_completion_tokens", sent)
+                                self.assertEqual(server.output_limits[-1], 128)
                                 self.assertEqual(server.completed, before + int(valid))
                 self.assertEqual(server.forwarded, len(cases))
                 self.assertEqual(server.completed, sum(case[3] for case in cases))

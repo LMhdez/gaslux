@@ -121,6 +121,28 @@ class IntegratorContractTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "Untrusted"):
                     integ.api("GET", "/compare/" + self.dev + "...." + self.head)
 
+    def test_long_primary_quota_reset_is_not_retried_and_headers_are_safe(self):
+        error = integ.urllib.error.HTTPError(
+            "https://api.github.com/repos/example/example", 403, "Forbidden",
+            {"X-RateLimit-Remaining": "0", "X-RateLimit-Reset": "2000",
+             "Authorization": "must-not-be-logged"}, None,
+        )
+        with (
+            patch.dict(os.environ, {"GH_TOKEN": "test"}),
+            patch.object(integ.time, "time", return_value=1000),
+            patch.object(integ.time, "sleep") as sleep,
+            patch.object(integ.urllib.request, "urlopen", side_effect=error) as opener,
+            patch.object(integ.sys, "stderr") as stderr,
+        ):
+            with self.assertRaisesRegex(RuntimeError, "HTTP 403"):
+                integ.api("GET", "/git/ref/heads/dev", cache=False)
+        opener.assert_called_once()
+        sleep.assert_not_called()
+        logged = "".join(str(call.args[0]) for call in stderr.write.call_args_list)
+        self.assertIn('"X-RateLimit-Remaining": 0', logged)
+        self.assertIn('"X-RateLimit-Reset": 2000', logged)
+        self.assertNotIn("must-not-be-logged", logged)
+
     def test_repository_root_is_read_only_and_exact(self):
         with patch.dict(os.environ, {"GH_TOKEN": "test"}), \
              patch.object(integ.urllib.request, "urlopen") as opener:

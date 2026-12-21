@@ -202,6 +202,23 @@ def extended_reuse_context(role, root=ROOT):
             or symbols["dev"] != backend["baseline"].get("dev")
             or findings.get("complete") is not False):
         raise ValueError("mixed baseline or unexpected catalog completion")
+    external = backend.get("external_sources", [])
+    if type(external) is not list or len(external) > 32:
+        raise ValueError("invalid external source inventory")
+    public_sources = []
+    for row in external:
+        if (type(row) is not dict or set(row) not in ({"repository", "sha", "roles"}, {"repository", "sha", "roles", "ref"})
+                or type(row["repository"]) is not str
+                or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9][A-Za-z0-9_.-]{0,99}", row["repository"])
+                or type(row["sha"]) is not str or not SHA.fullmatch(row["sha"])
+                or type(row["roles"]) is not list or not 1 <= len(row["roles"]) <= len(ROLES)
+                or "ref" in row and (type(row["ref"]) is not str
+                                     or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_./-]{0,150}", row["ref"]))
+                or any(affected not in ROLES for affected in row["roles"])):
+            raise ValueError("invalid external source reference")
+        if role in row["roles"]:
+            public_sources.append({key: row[key] for key in ("repository", "sha", "ref") if key in row})
+
     sources = backend.get("source_prs")
     if type(sources) is not list or len(sources) != len(ROLES):
         raise ValueError("invalid backend reference coverage")
@@ -256,6 +273,7 @@ def extended_reuse_context(role, root=ROOT):
             selected.append({k: row[k] for k in ("role", "pr", "id", "review_sha", "comment", "status")})
     selected.sort(key=lambda x: (x["status"] == "resolved_offline_at_review", x["pr"], x["id"]))
     return {"snapshot_dev": symbols["dev"], "backend_source": role_sources[role],
+            "external_sources": public_sources,
             **role_counts[role], "dev_python_shell_files": coverage["dev_files"],
             "historical_findings": selected[:12], "omitted_findings": max(0, len(selected) - 12),
             "catalog_complete": False, "semantic_equivalence_verified": False,

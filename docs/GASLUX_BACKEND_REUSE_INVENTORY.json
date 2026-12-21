@@ -3,6 +3,18 @@
   "kind": "historical_backend_reuse_discovery_only",
   "repository": "LMhdez/gaslux",
   "observed_date": "2026-11-24",
+  "external_sources": [
+    {"repository": "ekimiateam/libertix", "sha": "8ed01b7b272f4ee6dc8b436ff6781cbe128c6b7d", "roles": ["mint", "zorin"]},
+    {"repository": "Arjun-Ingole/hop", "sha": "ac63adc88ce0536edd53fb9b96043eb872ac3588", "roles": ["mint", "zorin", "q4os"]},
+    {"repository": "nixopsec/libertix", "sha": "970449339c2f9e62a89049cc46fcfcb4d3b732b9", "roles": ["cachyos"], "ref": "cachyos-support"},
+    {"repository": "Leon-Swains/hop", "sha": "b503aa7b09a0385b25a02d22b7a43ace5f3a7053", "roles": ["q4os"]},
+    {"repository": "linuxmint/live-installer", "sha": "3035bf240f3c602fafd7fc5eeb5c75abfcd47201", "roles": ["mint"]},
+    {"repository": "calamares/calamares", "sha": "95aa33fd2f0ea6f081fe604fb84eb829fc806d86", "roles": ["q4os", "cachyos"]},
+    {"repository": "archlinux/archiso", "sha": "8e3ead17e1e5cfde503534d23be918b8787d3dd3", "roles": ["cachyos"]},
+    {"repository": "pop-os/distinst", "sha": "282dfc441ee608e963930d0ce01f04b672ca4f71", "roles": ["popos"]},
+    {"repository": "rhinstaller/anaconda", "sha": "4609deb8b3025c0cf078d842074f6471dc6aeebe", "roles": ["bazzite"]},
+    {"repository": "bootc-dev/bootc", "sha": "fb3813dc138cf1273763760755fdf3cb61647785", "roles": ["bazzite"]}
+  ],
   "baseline": {
     "main": "d408ffa603272007d9cb0c2c896ed1789f775a80",
     "dev": "d89f1547c50787e4640164e34bfd1863134e2908",

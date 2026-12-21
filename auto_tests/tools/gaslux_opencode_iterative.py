@@ -100,14 +100,16 @@ def configure(work, control, role, outside, context):
     return state
 
 
-def native_events(raw, observations=None):
+def native_events(raw, observations=None, *, required=REQUIRED):
     if len(raw) > trial.MAX_EVENTS:
         raise ValueError("EVENT_LIMIT")
     observed = []
     skills = []
     counts = {}
+    tokens = dict.fromkeys(trial.TOKEN_KEYS, 0)
     if observations is not None:
         observations.update({"native_operations": observed, "native_skills": skills, "event_counts": counts})
+        observations.update(reported_tokens=tokens, token_steps=0)
     for line in raw.splitlines():
         if not line.strip():
             continue
@@ -116,13 +118,15 @@ def native_events(raw, observations=None):
         counts[kind] = counts.get(kind, 0) + 1
         if row["type"] == "error":
             raise ValueError("CLI_ERROR")
+        if kind == "step_finish" and observations is not None:
+            observations["token_steps"] += trial.add_token_usage(row, tokens)
         if row["type"] != "tool_use":
             continue
         part = row.get("part")
         if type(part) is not dict:
             raise ValueError("EVENT_SHAPE")
         name, state = part.get("tool"), part.get("state")
-        if name not in ("skill", *REQUIRED) or type(state) is not dict:
+        if name not in ("skill", *required) or type(state) is not dict:
             raise ValueError("UNEXPECTED_TOOL")
         if state.get("status") != "completed":
             if observations is not None:
