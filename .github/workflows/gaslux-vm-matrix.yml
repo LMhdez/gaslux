@@ -1,0 +1,231 @@
+name: GASLUX-VM-MATRIX - disposable QEMU/KVM matrix (Tailscale private media)
+
+on:
+  workflow_dispatch:
+    inputs:
+      distro:
+        description: 'Target distribution (or all)'
+        type: choice
+        default: all
+        options: [all, mint, zorin, cachyos, popos, q4os, bazzite]
+      firmware:
+        description: 'Firmware/layout adapter (or both)'
+        type: choice
+        default: both
+        options: [both, uefi-gpt, bios-mbr]
+
+permissions:
+  contents: read
+
+jobs:
+  plan_matrix:
+    if: github.repository == 'LMhdez/gaslux' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      matrix: ${{ steps.build.outputs.matrix }}
+    steps:
+      - name: Build explicit distro x firmware matrix
+        id: build
+        env:
+          INPUT_DISTRO: ${{ inputs.distro }}
+          INPUT_FIRMWARE: ${{ inputs.firmware }}
+        run: |
+          python3 -I - <<'PY'
+          import json
+          import os
+
+          all_distros = ["mint", "zorin", "cachyos", "popos", "q4os", "bazzite"]
+          all_fw = ["uefi-gpt", "bios-mbr"]
+          d_in = os.getenv("INPUT_DISTRO", "all")
+          f_in = os.getenv("INPUT_FIRMWARE", "both")
+          distros = all_distros if d_in == "all" else [d_in]
+          fws = all_fw if f_in == "both" else [f_in]
+          include = [
+              {
+                  "distro": d,
+                  "firmware": f,
+                  "supported": not (d == "bazzite" and f == "bios-mbr"),
+              }
+              for d in distros
+              for f in fws
+          ]
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
+              fh.write("matrix=" + json.dumps({"include": include}, separators=(",", ":")) + "\n")
+          print(json.dumps({"include": include}, indent=2))
+          PY
+
+  vm_preflight:
+    needs: plan_matrix
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment: gaslux-private-windows-media
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix: ${{ fromJSON(needs.plan_matrix.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+
+      - name: Enforce hard compatibility rejections
+        id: compat
+        env:
+          DISTRO: ${{ matrix.distro }}
+          FIRMWARE: ${{ matrix.firmware }}
+        run: |
+          set -euo pipefail
+          mkdir -p evidence
+          if [[ "$DISTRO" == "bazzite" && "$FIRMWARE" == "bios-mbr" ]]; then
+            python3 -I - <<'PY'
+          import json
+          receipt = {
+              "schema": "gaslux-vm-matrix-v1",
+              "distro": "bazzite",
+              "firmware": "bios-mbr",
+              "status": "REJECTED_UNSUPPORTED_COMBINATION",
+              "reason": "Bazzite is UEFI/GPT only; BIOS/CSM and MBR are hard preflight rejections per AGENTS.md.",
+              "physical_disk_touched": False,
+              "boot_verified": False,
+              "release_eligible": False,
+          }
+          with open("evidence/receipt.json", "w", encoding="utf-8") as fh:
+              json.dump(receipt, fh, indent=2, sort_keys=True)
+              fh.write("\n")
+          print(json.dumps(receipt, sort_keys=True))
+          PY
+            echo "rejected=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "rejected=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Probe runner disk and KVM availability
+        if: steps.compat.outputs.rejected != 'true'
+        id: probe
+        env:
+          HAS_TS_OAUTH: ${{ secrets.TS_OAUTH_CLIENT_ID != '' && secrets.TS_OAUTH_SECRET != '' }}
+          HAS_TS_AUTHKEY: ${{ secrets.TAILSCALE_AUTHKEY != '' }}
+          HAS_MEDIA_URL: ${{ secrets.GASLUX_PRIVATE_WIN_MEDIA_URL != '' }}
+          HAS_MEDIA_SHA: ${{ secrets.GASLUX_PRIVATE_WIN_MEDIA_SHA256 != '' }}
+        run: |
+          set -euo pipefail
+          kvm_ok=false
+          if [[ -e /dev/kvm && -r /dev/kvm && -w /dev/kvm ]]; then
+            kvm_ok=true
+          fi
+          free_kb=$(df -Pk "$RUNNER_TEMP" | awk 'NR==2 {print $4}')
+          echo "kvm_ok=$kvm_ok" >> "$GITHUB_OUTPUT"
+          echo "free_kb=$free_kb" >> "$GITHUB_OUTPUT"
+          if [[ ("$HAS_TS_OAUTH" == "true" || "$HAS_TS_AUTHKEY" == "true") && "$HAS_MEDIA_URL" == "true" && "$HAS_MEDIA_SHA" == "true" ]]; then
+            echo "media_configured=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "media_configured=false" >> "$GITHUB_OUTPUT"
+          fi
+          echo "kvm_ok=$kvm_ok free_kb=$free_kb"
+
+      - name: Connect to private Tailnet (Pi media host)
+        if: steps.compat.outputs.rejected != 'true' && steps.probe.outputs.media_configured == 'true'
+        uses: tailscale/github-action@v3
+        with:
+          oauth-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+          oauth-secret: ${{ secrets.TS_OAUTH_SECRET }}
+          authkey: ${{ secrets.TAILSCALE_AUTHKEY }}
+          tags: tag:ci
+
+      - name: Free unused runner disk and prepare disposable QCOW2 overlay
+        if: steps.compat.outputs.rejected != 'true' && steps.probe.outputs.media_configured == 'true'
+        env:
+          DISTRO: ${{ matrix.distro }}
+          FIRMWARE: ${{ matrix.firmware }}
+          MEDIA_URL: ${{ secrets.GASLUX_PRIVATE_WIN_MEDIA_URL }}
+          MEDIA_SHA256: ${{ secrets.GASLUX_PRIVATE_WIN_MEDIA_SHA256 }}
+          MEDIA_TOKEN: ${{ secrets.GASLUX_PRIVATE_WIN_MEDIA_TOKEN }}
+          KVM_OK: ${{ steps.probe.outputs.kvm_ok }}
+        run: |
+          set -euo pipefail
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc || true
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq qemu-utils curl ca-certificates >/dev/null
+
+          workdir=$(mktemp -d "$RUNNER_TEMP/gaslux-vm.XXXXXXXX")
+          base_img="$workdir/windows-base.qcow2"
+          overlay_img="$workdir/overlay-${DISTRO}-${FIRMWARE}.qcow2"
+
+          curl_args=(--fail --location --silent --show-error --retry 3 --max-time 900)
+          if [[ -n "$MEDIA_TOKEN" ]]; then
+            curl_args+=(-H "Authorization: Bearer $MEDIA_TOKEN")
+          fi
+          curl "${curl_args[@]}" "$MEDIA_URL" -o "$base_img"
+
+          echo "${MEDIA_SHA256}  $base_img" | sha256sum -c -
+          qemu-img create -f qcow2 -b "$base_img" -F qcow2 "$overlay_img" >/dev/null
+          qemu-img info --output=json "$overlay_img" > "$workdir/overlay-info.json"
+
+          python3 -I - "$workdir/overlay-info.json" <<'PY'
+          import json
+          import os
+          import sys
+
+          with open(sys.argv[1], "r", encoding="utf-8") as fh:
+              info = json.load(fh)
+          receipt = {
+              "schema": "gaslux-vm-matrix-v1",
+              "distro": os.environ["DISTRO"],
+              "firmware": os.environ["FIRMWARE"],
+              "status": "media_verified_overlay_ready",
+              "kvm_available": os.environ["KVM_OK"] == "true",
+              "overlay_format": info.get("format"),
+              "overlay_virtual_size": info.get("virtual-size"),
+              "physical_disk_touched": False,
+              "boot_verified": False,
+              "release_eligible": False,
+          }
+          with open("evidence/receipt.json", "w", encoding="utf-8") as fh:
+              json.dump(receipt, fh, indent=2, sort_keys=True)
+              fh.write("\n")
+          print(json.dumps(receipt, sort_keys=True))
+          PY
+          rm -rf "$workdir"
+
+      - name: Emit preflight-only receipt when private media secrets are not configured
+        if: steps.compat.outputs.rejected != 'true' && steps.probe.outputs.media_configured != 'true'
+        env:
+          DISTRO: ${{ matrix.distro }}
+          FIRMWARE: ${{ matrix.firmware }}
+          KVM_OK: ${{ steps.probe.outputs.kvm_ok }}
+          FREE_KB: ${{ steps.probe.outputs.free_kb }}
+        run: |
+          python3 -I - <<'PY'
+          import json
+          import os
+
+          receipt = {
+              "schema": "gaslux-vm-matrix-v1",
+              "distro": os.environ["DISTRO"],
+              "firmware": os.environ["FIRMWARE"],
+              "status": "preflight_media_not_configured",
+              "kvm_available": os.environ["KVM_OK"] == "true",
+              "runner_free_kb": int(os.environ["FREE_KB"]),
+              "required_secrets": [
+                  "TS_OAUTH_CLIENT_ID + TS_OAUTH_SECRET (or TAILSCALE_AUTHKEY)",
+                  "GASLUX_PRIVATE_WIN_MEDIA_URL",
+                  "GASLUX_PRIVATE_WIN_MEDIA_SHA256",
+              ],
+              "physical_disk_touched": False,
+              "boot_verified": False,
+              "release_eligible": False,
+          }
+          with open("evidence/receipt.json", "w", encoding="utf-8") as fh:
+              json.dump(receipt, fh, indent=2, sort_keys=True)
+              fh.write("\n")
+          print(json.dumps(receipt, sort_keys=True))
+          PY
+
+      - name: Upload VM matrix receipt artifact
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: gaslux-vm-matrix-${{ matrix.distro }}-${{ matrix.firmware }}
+          path: evidence/receipt.json
+          retention-days: 14
