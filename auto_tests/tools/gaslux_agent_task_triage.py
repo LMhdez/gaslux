@@ -756,8 +756,16 @@ def sync_historical_reconciliation(*, dry_run=False):
                 or (base_info.get("repo") or {}).get("full_name") != REPO
                 or base_info.get("ref") != expected_target):
             continue
-        reach = admission.api("GET", f"/compare/{merge_sha}...{expected_target}")
-        if reach.get("status") not in ("ahead", "identical"):
+        target_ref = admission.api("GET", f"/git/ref/heads/{expected_target}")
+        target_sha = ((target_ref.get("object") or {}).get("sha")
+                      if isinstance(target_ref, dict) else None)
+        if not admission.valid_sha(target_sha or ""):
+            continue
+        reach = admission.api("GET", f"/compare/{merge_sha}...{target_sha}")
+        merge_base_sha = (reach.get("merge_base_commit") or {}).get("sha") if isinstance(reach, dict) else None
+        if (reach.get("status") not in ("ahead", "identical")
+                or reach.get("behind_by") != 0
+                or merge_base_sha != merge_sha):
             continue
         if dry_run:
             return {"status": "historical_reconciliation_issue_close_dry_run",
