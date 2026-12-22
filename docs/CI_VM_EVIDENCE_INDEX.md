@@ -2,6 +2,10 @@
 
 > Inventário de referência: 2026-11-22 UTC. Obtido por inspeção dos **19 workflows existentes em dev** e de YAMLs referenciados nas PRs históricas/abertas. Não é uma garantia de execução recente, nem um inventário completo de todas as branches antigas. Para cada trabalho, ler o YAML **no HEAD exato da PR** e os scripts chamados; vários títulos mencionam QEMU sem executar um guest.
 
+## Nobara 44 — ISO live UEFI
+
+O [ensaio Nobara](../.github/workflows/gaslux-nobara-live.yml) usa o harness QEMU/OVMF de Q4OS e Mint para iniciar a ISO Desktop fixada por tamanho e SHA-256. A VM recebe a ISO e a ESP sintética em leitura, com NVRAM efémera. O máximo de evidência deste ensaio é **arranque live até login série**. A identificação da edição e os gates de instalação, retorno ao Windows, atualização e recuperação estão no [dossier Nobara](distro-backends/NOBARA.md). O resultado de cada execução pertence ao check do HEAD correspondente da PR.
+
 ## MINT-LEAN-VM-DESIGN-01 — topologia compacta não admitida (22-11-2026 UTC)
 
 [Despacho Supervisor #7083475088](https://github.com/LMhdez/gaslux/pull/350#issuecomment-7083475088); [relatório técnico na PR #350 #7083591119](https://github.com/LMhdez/gaslux/pull/350#issuecomment-7083591119). **Estado = BLOCKED_SAFETY (pré-admissão, sem quota/restore/Windows comprovados), não BLOCKED_CAPACITY medido para o desenho compacto.** A PR #350 mantém sem alterações o bloqueio forense A/B: seis QCOW2 de 128 GiB exigem 867710795776 bytes; o runner histórico [#45036462842](https://github.com/LMhdez/gaslux/actions/runs/45036462842) tinha 91273920512 bytes e quota não observável. Estes números não são mínimos para Windows+Mint no mesmo disco.

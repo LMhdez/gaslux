@@ -60,6 +60,15 @@ def test_mint_zorin_v2_capability_is_released_and_schema_valid():
         ("popos", "pop", "system76", "pop-live", "unsupported", "grub", "systemd-boot"),
         ("q4os", "q4os", "q4os-native", "q4os-native-iso", "unsupported", "grub", "grub"),
         (
+            "nobara",
+            "nobara",
+            "nobara-calamares",
+            "fedora-dracut-iso",
+            "unsupported",
+            "none",
+            "grub",
+        ),
+        (
             "bazzite",
             "bazzite",
             "fedora-atomic",
@@ -99,6 +108,47 @@ def test_bazzite_rejects_bios_mbr_and_wrong_storage():
     cap["minimumDiskGiB"] = 20
     with pytest.raises(module.CapabilityError, match="50"):
         module.validate_capabilities("bazzite", "bazzite", cap)
+
+
+def test_nobara_catalog_contract_is_uefi_only_and_never_released():
+    module = load_helper()
+    path = ROOT / "iso-tools/generate-release-metadata.py"
+    spec = importlib.util.spec_from_file_location("gen_nobara_test", path)
+    assert spec is not None and spec.loader is not None
+    generator = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(generator)
+    schema = json.loads((ROOT / "schemas/distribution-capabilities.schema.json").read_text())
+    release_schema = json.loads((ROOT / "schemas/release-config.schema.json").read_text())
+    validators = [
+        Draft202012Validator(schema),
+        Draft202012Validator(release_schema["$defs"]["capabilities"]),
+    ]
+    cap = capability(
+        "nobara-calamares",
+        "fedora-dracut-iso",
+        "unsupported",
+        "none",
+        "grub",
+        "lab-only",
+        ["uefi/gpt"],
+    )
+    assert all(validator.is_valid(cap) for validator in validators)
+    assert module.validate_capabilities("nobara", "nobara", cap) is False
+    generator.validate_distribution_capability("nobara", "nobara", cap)
+
+    for field, value in (
+        ("firmwareLayouts", ["bios/mbr"]),
+        ("firmwareLayouts", ["uefi/mbr"]),
+        ("secureBoot", "manual-enrollment"),
+        ("source", "fedora-atomic-iso"),
+        ("status", "released"),
+    ):
+        invalid = {**cap, field: value}
+        assert all(not validator.is_valid(invalid) for validator in validators)
+        with pytest.raises(module.CapabilityError):
+            module.validate_capabilities("nobara", "nobara", invalid)
+        with pytest.raises(ValueError):
+            generator.validate_distribution_capability("nobara", "nobara", invalid)
 
 
 def test_signed_v1_catalog_is_not_changed_by_new_schema():

@@ -1,0 +1,59 @@
+name: Nobara pinned ISO live boot (lab only)
+
+on:
+  pull_request:
+    branches: [dev]
+    paths:
+      - '.github/workflows/gaslux-nobara-live.yml'
+      - 'auto_tests/tools/gaslux_candidate_live_boot.sh'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  nobara-live-only:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    env:
+      NOBARA_ISO: Nobara-44-Desktop-2026-12-11.iso
+      NOBARA_SHA256: a52d86db184c71b3ad8e407ee26019b12af4866f00691668213ad8c13d7542af
+      NOBARA_SIZE_BYTES: '8328697856'
+      GASLUX_CANDIDATE_BOOT_EVIDENCE_DIR: ${{ runner.temp }}/gaslux-nobara/evidence
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Prepare existing OVMF lab tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends aria2 ovmf qemu-system-x86 grub-common grub-efi-amd64-bin mtools dosfstools gdisk
+      - name: Download exact Nobara release and boot the read-only live image
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          work="$RUNNER_TEMP/gaslux-nobara"
+          mkdir -p "$GASLUX_CANDIDATE_BOOT_EVIDENCE_DIR"
+          available="$(df -B1 --output=avail "$work" | tail -n 1)"
+          if (( available < NOBARA_SIZE_BYTES + 1024**3 )); then
+            echo 'Insufficient runner capacity for the pinned Nobara ISO and lab boot files' >&2
+            exit 1
+          fi
+          aria2c --max-tries=3 --retry-wait=5 --timeout=60 --connect-timeout=30 \
+            --file-allocation=none --allow-overwrite=false --auto-file-renaming=false \
+            --checksum="sha-256=$NOBARA_SHA256" -d "$work" -o "$NOBARA_ISO" \
+            "https://nobara-images.nobaraproject.org/$NOBARA_ISO"
+          iso="$work/$NOBARA_ISO"
+          test "$(stat -c '%s' "$iso")" -eq "$NOBARA_SIZE_BYTES"
+          printf 'iso=%s\nbytes=%s\nsha256=%s\nrevision=%s\n' \
+            "$NOBARA_ISO" "$NOBARA_SIZE_BYTES" "$NOBARA_SHA256" "$GITHUB_SHA" \
+            > "$GASLUX_CANDIDATE_BOOT_EVIDENCE_DIR/input.txt"
+          bash auto_tests/tools/gaslux_candidate_live_boot.sh nobara "$iso" "$NOBARA_SHA256"
+      - name: Preserve bounded live boot evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: nobara-live-boot-evidence
+          path: ${{ env.GASLUX_CANDIDATE_BOOT_EVIDENCE_DIR }}/
+          if-no-files-found: ignore
+          retention-days: 14

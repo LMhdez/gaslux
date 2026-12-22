@@ -1,15 +1,18 @@
 #!/usr/bin/env bash
-# Disposable QEMU/OVMF live-kernel smoke for Pop!_OS, Q4OS, Zorin and Mint.
+# Disposable QEMU/OVMF live-kernel smoke for candidate distribution media.
 # Real ISO stays read-only on an emulated optical or virtio device. This neither
 # installs a target OS nor starts a Windows VM.
 set -Eeuo pipefail
 
 die() { printf '%s\n' "GASLUX_LIVE_BOOT_ERROR: $*" >&2; exit 1; }
-[[ $# -eq 3 ]] || die 'Usage: gaslux_candidate_live_boot.sh popos|q4os|zorin|mint ISO PINNED_SHA256'
+[[ $# -eq 3 ]] || die 'Usage: gaslux_candidate_live_boot.sh popos|q4os|zorin|mint|nobara ISO PINNED_SHA256'
 distro="$1"
 iso="$(realpath -e "$2")"
 digest="$3"
-[[ "$distro" == popos || "$distro" == q4os || "$distro" == zorin || "$distro" == mint ]] || die 'Unknown backend'
+case "$distro" in
+  popos|q4os|zorin|mint|nobara) ;;
+  *) die 'Unknown backend' ;;
+esac
 [[ "$digest" =~ ^[a-f0-9]{64}$ ]] || die 'Missing pinned sha256'
 [[ -f "$iso" && ! -L "$iso" ]] || die 'Refuse symlink/non-regular ISO'
 printf '%s  %s\n' "$digest" "$iso" | sha256sum -c --status ||
@@ -81,6 +84,15 @@ elif [[ "$distro" == zorin || "$distro" == mint ]]; then
   kernel="casper/${kernels[0]}"
   initrd="casper/${initrds[0]}"
   boot="boot=casper live-media-path=/casper"
+elif [[ "$distro" == nobara ]]; then
+  # Lorax places the kernel and initramfs here. Dracut resolves the live volume
+  # by label when the ISO is exposed as a virtio disk.
+  kernel='images/pxeboot/vmlinuz'
+  initrd='images/pxeboot/initrd.img'
+  [[ -s "$work/iso-root/LiveOS/squashfs.img" ]] || die 'Nobara LiveOS payload missing'
+  label="$(blkid -p -s LABEL -o value "$iso")" || die 'Cannot read Nobara ISO volume label'
+  [[ "$label" == Nobara-44 ]] || die 'Unexpected Nobara 44 ISO volume label'
+  boot="root=live:LABEL=$label rd.live.image ro"
 else
   # Debian/Q4OS native live media uses release-versioned vmlinuz/initrd pairs.
   mapfile -t kernels < <(find "$work/iso-root/live" -mindepth 1 -maxdepth 1 \
@@ -152,15 +164,19 @@ mmd -i "$work/efi-part.img" ::/EFI/BOOT
 mcopy -i "$work/efi-part.img" "$work/BOOTX64.EFI" ::/EFI/BOOT/BOOTX64.EFI
 dd if="$work/efi-part.img" of="$work/efi-disk.img" bs=512 seek=2048 conv=notrunc status=none
 
-# OVMF exposes the owned ESP as virtio. Standalone GRUB did not enumerate
-# the optical device for the hybrid Mint, Zorin and Q4OS lab images.
-# Expose those pinned ISOs as a second, strictly read-only virtio device.
+# OVMF exposes the owned ESP as virtio. Use a second strictly read-only
+# virtio device for the hybrid images so GRUB and the guest can find them.
 iso_drive=(-cdrom "$iso")
-if [[ "$distro" == zorin || "$distro" == mint || "$distro" == q4os ]]; then
+if [[ "$distro" != popos ]]; then
   iso_drive=(
     -drive "if=none,id=labiso,format=raw,readonly=on,file=$iso"
     -device virtio-blk-pci,drive=labiso,bootindex=2
   )
+fi
+efi_access=''
+if [[ "$distro" == nobara ]]; then
+  # The guest receives no writable block storage or installation target.
+  efi_access=',readonly=on'
 fi
 
 echo "GASLUX_GUEST_DISTRO=$distro"
@@ -172,7 +188,7 @@ timeout --kill-after=5s 320s qemu-system-x86_64 \
   -display none -monitor none -no-reboot -net none \
   -drive if=pflash,format=raw,readonly=on,file="$code" \
   -drive if=pflash,format=raw,file="$work/nvram.fd" \
-  -drive if=none,id=labefi,format=raw,file="$work/efi-disk.img" \
+  -drive "if=none,id=labefi,format=raw,file=$work/efi-disk.img$efi_access" \
   -device virtio-blk-pci,drive=labefi,bootindex=1 \
   "${iso_drive[@]}" \
   -boot order=c,menu=off \
