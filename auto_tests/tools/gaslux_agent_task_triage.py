@@ -42,6 +42,8 @@ def api(method: str, route: str, payload: dict | None = None):
         "/git/ref/heads/dev", "/pulls?state=open&per_page=100"
     ) or method == "GET" and re.fullmatch(
         r"/issues\?state=all&per_page=100&page=(?:[1-9]|1[0-9]|20)", route
+    ) or method == "GET" and re.fullmatch(
+        r"/issues/[1-9][0-9]{0,6}(?:/comments\?per_page=100)?", route
     ) or method == "POST" and route == "/issues"
     or method == "POST" and re.fullmatch(r"/issues/[1-9][0-9]{0,6}/comments", route)
     or method == "PATCH" and re.fullmatch(r"/issues/[1-9][0-9]{0,6}", route)):
@@ -699,40 +701,94 @@ def sync_historical_reconciliation(*, dry_run=False):
                    for i in rows)
 
     reconcile_marker_re = re.compile(r"^<!-- GASLUX-HISTORICAL-RECONCILE-V1:([1-9][0-9]{0,6}):([0-9a-f]{40}) -->$")
-    for issue in issues:
-        if (issue.get("state") != "open"
-                or (issue.get("user") or {}).get("id") != 41898282
-                or (issue.get("user") or {}).get("login") != TRUSTED_TASK_BOT
-                or issue.get("repository_url") != API):
-            continue
-        issue_num = issue.get("number")
+    reconcile_target_re = re.compile(
+        r"^Historical PR #([1-9][0-9]{0,6}), exact HEAD ([0-9a-f]{40}), target (dev|main) at [0-9a-f]{40}\.$"
+    )
+
+    def valid_reconcile_issue(item):
+        if (item.get("state") != "open"
+                or "pull_request" in item
+                or (item.get("user") or {}).get("id") != 41898282
+                or (item.get("user") or {}).get("login") != TRUSTED_TASK_BOT
+                or item.get("repository_url") != API):
+            return None
+        issue_num = item.get("number")
         if type(issue_num) is not int or issue_num <= 0:
-            continue
-        first_line = (str(issue.get("body", "")).splitlines() or [""])[0]
-        match = reconcile_marker_re.fullmatch(first_line)
+            return None
+        lines = str(item.get("body", "")).splitlines()
+        if not lines:
+            return None
+        match = reconcile_marker_re.fullmatch(lines[0])
         if not match:
+            return None
+        pr_num, expected_head = int(match.group(1)), match.group(2)
+        expected_title = f"[GASLUX-RECONCILE] #{pr_num}: preserve unique changes"
+        if item.get("title") != expected_title:
+            return None
+        target = None
+        for line in lines[1:6]:
+            tmatch = reconcile_target_re.fullmatch(line)
+            if tmatch and int(tmatch.group(1)) == pr_num and tmatch.group(2) == expected_head:
+                target = tmatch.group(3)
+                break
+        if target not in ("dev", "main"):
+            return None
+        return issue_num, pr_num, expected_head, target, expected_title
+
+    for issue in issues:
+        parsed = valid_reconcile_issue(issue)
+        if parsed is None:
             continue
-        pr_num = int(match.group(1))
+        issue_num, pr_num, expected_head, expected_target, expected_title = parsed
         pr_info = admission.api("GET", f"/pulls/{pr_num}")
         merged_at = pr_info.get("merged_at")
         merge_sha = pr_info.get("merge_commit_sha")
-        # Never close an issue just because its PR was closed without merge:
-        # closed-unmerged PRs may still hold unrecovered unique changes.
-        if (not isinstance(merged_at, str) or not merged_at
-                or not admission.valid_sha(merge_sha or "")):
+        head_info = pr_info.get("head") or {}
+        base_info = pr_info.get("base") or {}
+        # Never close an issue unless the exact historical HEAD was merged
+        # into the intended target repo/branch and merge_commit_sha is reachable.
+        if (pr_info.get("state") != "closed"
+                or pr_info.get("merged") is not True
+                or not isinstance(merged_at, str) or not merged_at
+                or not admission.valid_sha(merge_sha or "")
+                or head_info.get("sha") != expected_head
+                or (head_info.get("repo") or {}).get("full_name") != REPO
+                or (base_info.get("repo") or {}).get("full_name") != REPO
+                or base_info.get("ref") != expected_target):
+            continue
+        reach = admission.api("GET", f"/compare/{merge_sha}...{expected_target}")
+        if reach.get("status") not in ("ahead", "identical"):
             continue
         if dry_run:
             return {"status": "historical_reconciliation_issue_close_dry_run",
-                    "issue": issue_num, "pr": pr_num, "merge_commit_sha": merge_sha}
-        api("POST", f"/issues/{issue_num}/comments", {
-            "body": (
-                f"Historical reconciliation resolved: PR #{pr_num} was merged at `{merged_at}` "
-                f"(merge commit `{merge_sha}`). Closing tracking issue #{issue_num}."
-            ),
-        })
-        api("PATCH", f"/issues/{issue_num}", {"state": "closed"})
+                    "issue": issue_num, "pr": pr_num, "head": expected_head,
+                    "target": expected_target, "merge_commit_sha": merge_sha}
+        fresh_issue = api("GET", f"/issues/{issue_num}")
+        if valid_reconcile_issue(fresh_issue) != (issue_num, pr_num, expected_head, expected_target, expected_title):
+            return {"status": "historical_reconciliation_issue_drift", "issue": issue_num, "pr": pr_num}
+        resolution_marker = f"<!-- GASLUX-RECONCILE-RESOLVED:{pr_num}:{expected_head}:{merge_sha} -->"
+        existing_comments = api("GET", f"/issues/{issue_num}/comments?per_page=100")
+        already_commented = isinstance(existing_comments, list) and any(
+            (c.get("user") or {}).get("id") == 41898282
+            and (c.get("user") or {}).get("login") == TRUSTED_TASK_BOT
+            and str(c.get("body", "")).splitlines()[:1] == [resolution_marker]
+            for c in existing_comments
+        )
+        if not already_commented:
+            api("POST", f"/issues/{issue_num}/comments", {
+                "body": (
+                    resolution_marker + "\n\n"
+                    f"Historical reconciliation resolved: PR #{pr_num} exact HEAD `{expected_head}` "
+                    f"was merged into `{expected_target}` at `{merged_at}` "
+                    f"(merge commit `{merge_sha}`). Closing tracking issue #{issue_num}."
+                ),
+            })
+        patched = api("PATCH", f"/issues/{issue_num}", {"state": "closed"})
+        if not isinstance(patched, dict) or patched.get("state") != "closed":
+            raise RuntimeError(f"GitHub did not confirm closure of reconciliation issue #{issue_num}")
         return {"status": "historical_reconciliation_issue_closed",
-                "issue": issue_num, "pr": pr_num, "merge_commit_sha": merge_sha}
+                "issue": issue_num, "pr": pr_num, "head": expected_head,
+                "target": expected_target, "merge_commit_sha": merge_sha}
 
     for row in report["findings"]:
         if row["status"] != "UNIQUE_COMMITS_REQUIRE_RECONCILIATION":
