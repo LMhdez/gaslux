@@ -63,6 +63,14 @@ class VmMatrixWorkflowTests(unittest.TestCase):
         self.assertIn('runs_on = ["self-hosted", "linux", "x64", "kvm"]', self.text)
         self.assertIn("runs-on: ${{ fromJSON(needs.plan_matrix.outputs.runs_on) }}", self.text)
 
+    def test_kvm_probe_and_dynamic_sizing_contracts(self):
+        self.assertIn("ls -la /dev/kvm", self.text)
+        self.assertIn("sudo chmod 666 /dev/kvm || true", self.text)
+        self.assertIn("vm_cpus=$(( host_cpus > 4 ? 4 : host_cpus ))", self.text)
+        self.assertIn("vm_mem_mb=$(( host_mem_mb >= 12000 ? 8192 : 4096 ))", self.text)
+        self.assertIn('--memory-mb "$vm_mem_mb"', self.text)
+        self.assertIn('--cpus "$vm_cpus"', self.text)
+
 
 if __name__ == "__main__":
     unittest.main()
