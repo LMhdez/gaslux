@@ -58,7 +58,7 @@ jobs:
   vm_preflight:
     needs: plan_matrix
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 120
     environment: gaslux-private-windows-media
     strategy:
       fail-fast: false
@@ -132,6 +132,8 @@ jobs:
           oauth-secret: ${{ secrets.TS_OAUTH_SECRET }}
           authkey: ${{ secrets.TAILSCALE_AUTHKEY }}
           tags: tag:ci
+          # The media-only CI tag cannot access tailnet DNS resolvers.
+          args: --accept-dns=false
 
       - name: Free unused runner disk and prepare disposable QCOW2 overlay
         if: steps.compat.outputs.rejected != 'true' && steps.probe.outputs.media_configured == 'true'
@@ -152,7 +154,7 @@ jobs:
           base_img="$workdir/windows-base.qcow2"
           overlay_img="$workdir/overlay-${DISTRO}-${FIRMWARE}.qcow2"
 
-          curl_args=(--fail --location --silent --show-error --retry 3 --max-time 900)
+          curl_args=(--fail --location --silent --show-error --retry 3 --connect-timeout 30 --max-time 6600)
           if [[ -n "$MEDIA_TOKEN" ]]; then
             curl_args+=(-H "Authorization: Bearer $MEDIA_TOKEN")
           fi
