@@ -1,4 +1,4 @@
-name: GASLUX-VM-MATRIX - disposable QEMU/KVM matrix (Tailscale private media)
+name: GASLUX-VM-MATRIX - disposable QEMU/KVM matrix (R2 / Tailscale private media)
 
 on:
   workflow_dispatch:
@@ -108,6 +108,7 @@ jobs:
           HAS_TS_AUTHKEY: ${{ secrets.TAILSCALE_AUTHKEY != '' }}
           HAS_MEDIA_URL: ${{ secrets.GASLUX_PRIVATE_WIN_MEDIA_URL != '' }}
           HAS_MEDIA_SHA: ${{ secrets.GASLUX_PRIVATE_WIN_MEDIA_SHA256 != '' }}
+          HAS_R2_S3: ${{ secrets.R2_ACCOUNT_ID != '' && secrets.R2_ACCESS_KEY_ID != '' && secrets.R2_SECRET_ACCESS_KEY != '' && secrets.R2_BUCKET != '' && secrets.R2_OBJECT_KEY != '' }}
         run: |
           set -euo pipefail
           kvm_ok=false
@@ -117,15 +118,30 @@ jobs:
           free_kb=$(df -Pk "$RUNNER_TEMP" | awk 'NR==2 {print $4}')
           echo "kvm_ok=$kvm_ok" >> "$GITHUB_OUTPUT"
           echo "free_kb=$free_kb" >> "$GITHUB_OUTPUT"
-          if [[ ("$HAS_TS_OAUTH" == "true" || "$HAS_TS_AUTHKEY" == "true") && "$HAS_MEDIA_URL" == "true" && "$HAS_MEDIA_SHA" == "true" ]]; then
-            echo "media_configured=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "media_configured=false" >> "$GITHUB_OUTPUT"
+
+          media_configured=false
+          use_tailscale=false
+          media_transport=none
+
+          if [[ "$HAS_R2_S3" == "true" && "$HAS_MEDIA_SHA" == "true" ]]; then
+            media_configured=true
+            media_transport=r2-s3
+          elif [[ "$HAS_MEDIA_URL" == "true" && "$HAS_MEDIA_SHA" == "true" && ("$HAS_TS_OAUTH" == "true" || "$HAS_TS_AUTHKEY" == "true") ]]; then
+            media_configured=true
+            use_tailscale=true
+            media_transport=tailscale-http
+          elif [[ "$HAS_MEDIA_URL" == "true" && "$HAS_MEDIA_SHA" == "true" ]]; then
+            media_configured=true
+            media_transport=http-direct
           fi
-          echo "kvm_ok=$kvm_ok free_kb=$free_kb"
+
+          echo "media_configured=$media_configured" >> "$GITHUB_OUTPUT"
+          echo "use_tailscale=$use_tailscale" >> "$GITHUB_OUTPUT"
+          echo "media_transport=$media_transport" >> "$GITHUB_OUTPUT"
+          echo "kvm_ok=$kvm_ok free_kb=$free_kb media_transport=$media_transport use_tailscale=$use_tailscale"
 
       - name: Connect to private Tailnet (Pi media host)
-        if: steps.compat.outputs.rejected != 'true' && steps.probe.outputs.media_configured == 'true'
+        if: steps.compat.outputs.rejected != 'true' && steps.probe.outputs.use_tailscale == 'true'
         uses: tailscale/github-action@v3
         with:
           oauth-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
@@ -140,31 +156,61 @@ jobs:
         env:
           DISTRO: ${{ matrix.distro }}
           FIRMWARE: ${{ matrix.firmware }}
+          MEDIA_TRANSPORT: ${{ steps.probe.outputs.media_transport }}
           MEDIA_URL: ${{ secrets.GASLUX_PRIVATE_WIN_MEDIA_URL }}
           MEDIA_SHA256: ${{ secrets.GASLUX_PRIVATE_WIN_MEDIA_SHA256 }}
           MEDIA_TOKEN: ${{ secrets.GASLUX_PRIVATE_WIN_MEDIA_TOKEN }}
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+          R2_OBJECT_KEY: ${{ secrets.R2_OBJECT_KEY }}
           KVM_OK: ${{ steps.probe.outputs.kvm_ok }}
         run: |
           set -euo pipefail
           sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc || true
           sudo apt-get update -qq
-          sudo apt-get install -y -qq qemu-utils curl ca-certificates >/dev/null
+          sudo apt-get install -y -qq qemu-utils curl ca-certificates zstd >/dev/null
 
           workdir=$(mktemp -d "$RUNNER_TEMP/gaslux-vm.XXXXXXXX")
           base_img="$workdir/windows-base.qcow2"
           overlay_img="$workdir/overlay-${DISTRO}-${FIRMWARE}.qcow2"
 
-          curl_args=(--fail --location --silent --show-error --retry 3 --connect-timeout 30 --max-time 6600)
-          if [[ -n "$MEDIA_TOKEN" ]]; then
-            curl_args+=(-H "Authorization: Bearer $MEDIA_TOKEN")
+          is_zst=false
+          if [[ "$MEDIA_TRANSPORT" == "r2-s3" ]]; then
+            [[ "$R2_OBJECT_KEY" == *.zst ]] && is_zst=true
+            download_target="$base_img"
+            [[ "$is_zst" == "true" ]] && download_target="${base_img}.zst"
+            AWS_ACCESS_KEY_ID="$R2_ACCESS_KEY_ID" \
+            AWS_SECRET_ACCESS_KEY="$R2_SECRET_ACCESS_KEY" \
+            AWS_DEFAULT_REGION="auto" \
+              aws s3 cp \
+                --endpoint-url "https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com" \
+                "s3://${R2_BUCKET}/${R2_OBJECT_KEY}" \
+                "$download_target" \
+                --only-show-errors
+          else
+            url_path="${MEDIA_URL%%\?*}"
+            [[ "$url_path" == *.zst ]] && is_zst=true
+            download_target="$base_img"
+            [[ "$is_zst" == "true" ]] && download_target="${base_img}.zst"
+            curl_args=(--fail --location --silent --show-error --retry 3 --connect-timeout 30 --max-time 6600)
+            if [[ -n "$MEDIA_TOKEN" ]]; then
+              curl_args+=(-H "Authorization: Bearer $MEDIA_TOKEN")
+            fi
+            curl "${curl_args[@]}" "$MEDIA_URL" -o "$download_target"
           fi
-          curl "${curl_args[@]}" "$MEDIA_URL" -o "$base_img"
 
-          echo "${MEDIA_SHA256}  $base_img" | sha256sum -c -
+          # Always verify SHA-256 of the downloaded artifact before decompression.
+          echo "${MEDIA_SHA256}  $download_target" | sha256sum -c -
+          if [[ "$is_zst" == "true" ]]; then
+            zstd -d -T0 --rm "$download_target" -o "$base_img"
+          fi
+
           qemu-img create -f qcow2 -b "$base_img" -F qcow2 "$overlay_img" >/dev/null
           qemu-img info --output=json "$overlay_img" > "$workdir/overlay-info.json"
 
-          python3 -I - "$workdir/overlay-info.json" <<'PY'
+          IS_ZST="$is_zst" python3 -I - "$workdir/overlay-info.json" <<'PY'
           import json
           import os
           import sys
@@ -176,6 +222,8 @@ jobs:
               "distro": os.environ["DISTRO"],
               "firmware": os.environ["FIRMWARE"],
               "status": "media_verified_overlay_ready",
+              "media_transport": os.environ["MEDIA_TRANSPORT"],
+              "compressed_zst": os.environ["IS_ZST"] == "true",
               "kvm_available": os.environ["KVM_OK"] == "true",
               "overlay_format": info.get("format"),
               "overlay_virtual_size": info.get("virtual-size"),
@@ -210,9 +258,8 @@ jobs:
               "kvm_available": os.environ["KVM_OK"] == "true",
               "runner_free_kb": int(os.environ["FREE_KB"]),
               "required_secrets": [
-                  "TS_OAUTH_CLIENT_ID + TS_OAUTH_SECRET (or TAILSCALE_AUTHKEY)",
-                  "GASLUX_PRIVATE_WIN_MEDIA_URL",
                   "GASLUX_PRIVATE_WIN_MEDIA_SHA256",
+                  "R2_ACCOUNT_ID + R2_ACCESS_KEY_ID + R2_SECRET_ACCESS_KEY + R2_BUCKET + R2_OBJECT_KEY (or GASLUX_PRIVATE_WIN_MEDIA_URL + optional TS_OAUTH_CLIENT_ID/TS_OAUTH_SECRET or TAILSCALE_AUTHKEY)",
               ],
               "physical_disk_touched": False,
               "boot_verified": False,
