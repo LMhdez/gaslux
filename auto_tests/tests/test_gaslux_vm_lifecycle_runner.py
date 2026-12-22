@@ -87,8 +87,63 @@ class VmLifecycleRunnerTests(unittest.TestCase):
             self.assertTrue(all(not row["verified"] for row in receipt["phases"]))
             handoff_cmd = phases["linux_install_handoff"]["qemu_command"]
             self.assertNotIn("-snapshot", handoff_cmd)
+            self.assertIn("max", handoff_cmd)
+            self.assertEqual(receipt["qemu_cpu_model"], "max")
+            self.assertEqual(
+                receipt["windows_integrity_verified"],
+                {"esp": False, "bcd": False, "winre": False, "windows_data": False},
+            )
             self.assertTrue(any("media=cdrom,readonly=on" in part for part in handoff_cmd))
             self.assertTrue(any("bootindex=1" in part for part in handoff_cmd))
+
+    def test_candidate_head_and_base_sha_binding(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            receipt_path = tmp_path / "receipt.json"
+            head = "a" * 40
+            base = "b" * 40
+            rc = runner.main(
+                [
+                    "--overlay",
+                    str(tmp_path / "overlay.qcow2"),
+                    "--firmware",
+                    "uefi-gpt",
+                    "--distro",
+                    "mint",
+                    "--candidate-head",
+                    head,
+                    "--base-sha",
+                    base,
+                    "--evidence-dir",
+                    str(tmp_path / "ev"),
+                    "--receipt",
+                    str(receipt_path),
+                    "--dry-run",
+                ]
+            )
+            self.assertEqual(rc, 0)
+            receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
+            self.assertEqual(receipt["candidate_head"], head)
+            self.assertEqual(receipt["base_sha"], base)
+
+            bad_rc = runner.main(
+                [
+                    "--overlay",
+                    str(tmp_path / "overlay.qcow2"),
+                    "--firmware",
+                    "uefi-gpt",
+                    "--distro",
+                    "mint",
+                    "--candidate-head",
+                    "not-a-sha",
+                    "--evidence-dir",
+                    str(tmp_path / "ev"),
+                    "--receipt",
+                    str(receipt_path),
+                    "--dry-run",
+                ]
+            )
+            self.assertEqual(bad_rc, 2)
 
     def test_verify_iso_sha256_accepts_exact_and_rejects_mismatch(self):
         with tempfile.TemporaryDirectory() as tmp:
