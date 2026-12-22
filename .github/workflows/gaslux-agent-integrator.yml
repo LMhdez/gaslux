@@ -92,7 +92,10 @@ permissions:
   contents: read
 
 concurrency:
-  group: gaslux-trusted-dev-integrator
+  group: >-
+    ${{ github.event_name == 'pull_request' &&
+        format('gaslux-integrator-pr-{0}', github.event.pull_request.number) ||
+        'gaslux-trusted-dev-integrator' }}
   cancel-in-progress: false
 
 jobs:
