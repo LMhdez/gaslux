@@ -49,6 +49,14 @@ class VmMatrixWorkflowTests(unittest.TestCase):
         self.assertIn('if [[ "$DISTRO" == "bazzite" && "$FIRMWARE" == "bios-mbr" ]]; then', self.text)
         self.assertIn("REJECTED_UNSUPPORTED_COMBINATION", self.text)
 
+    def test_boot_probe_harness_contracts(self):
+        self.assertIn("boot_probe_seconds:", self.text)
+        self.assertIn("auto_tests/tools/gaslux_vm_boot_harness.py", self.text)
+        self.assertIn("--screendump evidence/boot-screen.ppm", self.text)
+        self.assertIn("--receipt evidence/boot-receipt.json", self.text)
+        self.assertIn("trap 'rm -rf \"$workdir\"' EXIT", self.text)
+        self.assertIn("path: evidence/", self.text)
+
 
 if __name__ == "__main__":
     unittest.main()
