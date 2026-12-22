@@ -880,6 +880,58 @@ def additional_unobstructed(pr):
     return True
 
 
+GENERAL_PYTHON_FORBIDDEN_IMPORTS = frozenset({
+    "subprocess", "os", "ctypes", "winreg", "socket", "urllib", "http",
+    "requests", "shutil", "tempfile", "ftplib", "ssl", "multiprocessing",
+    "signal", "pty", "fcntl", "resource", "importlib", "runpy", "code",
+})
+GENERAL_PYTHON_FORBIDDEN_CALLS = frozenset({"eval", "exec", "__import__", "compile", "open"})
+
+
+def general_python_scope(changes, sources):
+    """Strict read-only AST/path check for multi-file Python/test generated PRs."""
+    if not changes or not sources or set(changes) != set(sources):
+        return False
+    has_test = False
+    has_product = False
+    for path, entry in changes.items():
+        if entry is None or entry[:2] != ("100644", "blob"):
+            return False
+        if not resolver.is_allowed_path(path) or not path.endswith(".py"):
+            return False
+        if path.startswith("auto_tests/tests/test_"):
+            has_test = True
+        elif path.startswith("assets/live/gaslux_"):
+            has_product = True
+        else:
+            return False
+        raw = sources[path]
+        if not isinstance(raw, (bytes, bytearray)) or not raw or len(raw) > 131072 or b"\x00" in raw:
+            return False
+        try:
+            text = raw.decode("utf-8")
+            tree_ast = ast.parse(text, filename=path)
+        except (UnicodeDecodeError, SyntaxError):
+            return False
+        for node in ast.walk(tree_ast):
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    root = alias.name.split(".", 1)[0]
+                    if root in GENERAL_PYTHON_FORBIDDEN_IMPORTS:
+                        return False
+            elif isinstance(node, ast.ImportFrom) and node.module:
+                root = node.module.split(".", 1)[0]
+                if root in GENERAL_PYTHON_FORBIDDEN_IMPORTS:
+                    return False
+            elif isinstance(node, ast.Call):
+                if isinstance(node.func, ast.Name) and node.func.id in GENERAL_PYTHON_FORBIDDEN_CALLS:
+                    return False
+            elif isinstance(node, ast.Constant) and isinstance(node.value, str):
+                if "/dev/" in node.value:
+                    return False
+    return has_test and has_product
+
+
 def review_generated_candidate(reviewer):
     """Review independently under the Safety App without executing candidate code."""
     if str(reviewer) != os.getenv("GASLUX_SAFETY_REVIEWER_ID") or reviewer == PUBLISHER_ID:
@@ -900,14 +952,28 @@ def review_generated_candidate(reviewer):
                           f"{row['task']}:{number}:{base}:{head}")
         if registered and not registered_scope(row, _fetch_blob_map(changes), live):
             continue
+        general_python = False
         if not q4os and not registered and not extra:
             fixture = offline_fixture(changes)
-            if not fixture or any(path in live for path in changes):
-                continue
-            sources = _fetch_blob_map(changes)
-            tool = next(path for path in changes if path != fixture)
-            if not all(offline_python(path, raw, tool) for path, raw in sources.items()):
-                continue
+            if fixture and not any(path in live for path in changes):
+                sources = _fetch_blob_map(changes)
+                tool = next(path for path in changes if path != fixture)
+                if not all(offline_python(path, raw, tool) for path, raw in sources.items()):
+                    continue
+            else:
+                if not all(
+                    entry is not None
+                    and entry[:2] == ("100644", "blob")
+                    and resolver.is_allowed_path(path)
+                    and path.endswith(".py")
+                    and (path.startswith("auto_tests/tests/test_") or path.startswith("assets/live/gaslux_"))
+                    for path, entry in changes.items()
+                ):
+                    continue
+                sources = _fetch_blob_map(changes)
+                if not general_python_scope(changes, sources):
+                    continue
+                general_python = True
         if (ci_state(candidate, lab=True) if extra == "compact-lab" else ci_state(candidate)) != "passed":
             continue
         fresh = api("GET", f"/pulls/{number}", cache=False)
@@ -931,7 +997,8 @@ def review_generated_candidate(reviewer):
                      if extra == "compact-lab" else "Independent Safety verified exact-parent offline diagnostic scope and executed CI tests."
                      if extra else "Independent Safety verified trusted CI and the isolated Q4OS preflight contract."
                      if q4os else "Independent Safety verified trusted CI and the isolated six-distribution metadata contract."
-                     if registered else "Independent Safety verified trusted CI and the read-only diagnostic scope."),
+                     if registered else "Independent Safety verified trusted CI and the read-only multi-file Python/test scope."
+                     if general_python else "Independent Safety verified trusted CI and the read-only diagnostic scope."),
         })
         if (receipt.get("state") != "APPROVED" or receipt.get("commit_id") != head
                 or (receipt.get("user") or {}).get("id") != reviewer):
