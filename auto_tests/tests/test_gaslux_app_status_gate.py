@@ -29,6 +29,11 @@ class AppStatusGateTests(unittest.TestCase):
         r = {**self.row(L.gate.DYNAMIC_SCOPE), "next_action":"PRODUCT_INTEGRATION_ELIGIBLE"}
         self.assertEqual(L.decision(r, "safety"), "pending")
         self.assertEqual(L.decision({**r, "full_vm_acceptance_verified":True}, "safety"), "success")
+    def test_read_only_pins_allows_without_vm(self):
+        r = {**self.row(L.gate.factory.SUPERVISED_MEDIA_SCOPE), "read_only_pins_verified": True}
+        self.assertEqual(L.decision(r, "safety"), "success")
+        self.assertEqual(L.decision({**r, "backend_owner_verified": False}, "safety"), "pending")
+        self.assertEqual(L.decision({**r, "read_only_pins_verified": False}, "owner"), "pending")
     def test_receipt_issuer_and_base(self):
         r = {"actor":L.ACTORS["safety"], "type":"Bot", "login":"gaslux-independent-safety[bot]",
              "state":"success", "description":L.marker(42,"mint",self.base)}

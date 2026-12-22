@@ -117,6 +117,8 @@ def decision(row, kind):
         return "success"
     if gate.eligible_product(row):
         return "success"
+    if row.get("scope") == gate.factory.SUPERVISED_MEDIA_SCOPE and row.get("read_only_pins_verified") is True:
+        return "success"
     return "pending"
 
 def frozen(number, head, base):
