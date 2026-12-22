@@ -18,10 +18,22 @@ import gaslux_distro_admission as admission
 import gaslux_dynamic_development as dynamic
 import gaslux_multifile_development as multi
 import gaslux_candidate_repair as repair
+import gaslux_dev_autonomy as dev_autonomy
 
 DYNAMIC_SCOPE = "dynamic-test-demanded-api-v1"
 MULTIFILE_SCOPE = "dynamic-multifile-api-v1"
 PRODUCT_SCOPES = (factory.SUPERVISED_MEDIA_SCOPE, DYNAMIC_SCOPE, MULTIFILE_SCOPE)
+
+
+def _is_read_only_pins_pr(pr, number, scope):
+    """True only for confined read-only bot/gaslux-pins-* PRs approved by #557 rules."""
+    if scope != factory.SUPERVISED_MEDIA_SCOPE or not isinstance(pr, dict):
+        return False
+    ref = str((pr.get("head") or {}).get("ref") or "")
+    if not ref.startswith("bot/gaslux-pins-"):
+        return False
+    files = admission.complete_page(admission.api("GET", f"/pulls/{number}/files?per_page=100"))
+    return dev_autonomy.supervised_automerge_files_ok(pr, files)
 MULTIFILE_BRANCH = re.compile(r"bot/gaslux-multi-(mint|zorin|cachyos|popos|q4os|bazzite)-[0-9a-f]{12}-[0-9a-f]{12}(?:-r[1-9][0-9]{0,6}-[0-9a-f]{12})?")
 DYNAMIC_BRANCH = re.compile(r"bot/gaslux-dynamic-(mint|zorin|cachyos|popos|q4os|bazzite)-[0-9a-f]{12}-[0-9a-f]{12}(?:-r[1-9][0-9]{0,6}-[0-9a-f]{12})?")
 
@@ -360,6 +372,8 @@ def inspect(number, role, scope, head, reviewer=None, owner=None, *, allow_ready
                     and row["safety_review_verified"] and row["backend_owner_verified"]):
                 row["full_vm_acceptance_verified"] = vm_acceptance_verified(
                     reviews, role, head, base, author, reviewer, owner)
+            if scope == factory.SUPERVISED_MEDIA_SCOPE:
+                row["read_only_pins_verified"] = _is_read_only_pins_pr(pr, number, scope)
         if (admission.api("GET", "/git/ref/heads/dev")["object"]["sha"] != base
                 or admission.api("GET", f"/pulls/{number}")["head"]["sha"] != head):
             raise ValueError("Candidate drift during inspection")
@@ -1244,7 +1258,7 @@ def independent_safety_review():
         if any(item.get("user", {}).get("id") == reviewer
                and item.get("state") != "COMMENTED" for item in reviews):
             continue
-        if scope == factory.SUPERVISED_MEDIA_SCOPE and (
+        if scope == factory.SUPERVISED_MEDIA_SCOPE and not _is_read_only_pins_pr(pr, number, scope) and (
                 not row.get("backend_owner_verified")
                 or not vm_acceptance_verified(reviews, role, head, base,
                                               pr["user"]["id"], reviewer, owners.get(role))):
@@ -1302,7 +1316,7 @@ def independent_owner_review():
         if any(item.get("user", {}).get("id") == owner
                and item.get("state") != "COMMENTED" for item in reviews):
             continue
-        if scope == factory.SUPERVISED_MEDIA_SCOPE and not vm_acceptance_verified(
+        if scope == factory.SUPERVISED_MEDIA_SCOPE and not _is_read_only_pins_pr(pr, number, scope) and not vm_acceptance_verified(
                 reviews, role, head, base, author, safety, owner):
             continue
         if inspect(number, role, scope, head, safety, owner, allow_ready=True) != row:
