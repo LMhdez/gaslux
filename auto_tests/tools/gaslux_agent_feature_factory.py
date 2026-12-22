@@ -1431,6 +1431,13 @@ def publish(root: Path, evidence_dir: Path, role: str, base: str, *, scope: str 
                     "--head", branch, "--title", title, "--body", body], check=True)
 
 
+def vm_acceptance_configured() -> bool:
+    """Return True only when independent VM acceptance observer/workflow IDs are set."""
+    observer = os.getenv("GASLUX_VM_OBSERVER_ID", "")
+    workflow = os.getenv("GASLUX_VM_ACCEPTANCE_WORKFLOW_ID", "")
+    return all(re.fullmatch(r"[1-9][0-9]{0,18}", value) for value in (observer, workflow))
+
+
 def main() -> None:
     cli = argparse.ArgumentParser()
     cli.add_argument("action", choices=("plan", "generate", "verify", "publish"))
@@ -1451,7 +1458,9 @@ def main() -> None:
             row = repair_plan(root, row["base"]) or row
         if args.enable_supervised_tests and row["status"] == "blocked":
             row = (supervised_test_plan(root, row["base"])
-                   or supervised_scope_plan(root, row["base"], SUPERVISED_MEDIA_SCOPE) or row)
+                   or (supervised_scope_plan(root, row["base"], SUPERVISED_MEDIA_SCOPE)
+                       if vm_acceptance_configured() else None)
+                   or row)
         print(json.dumps(row, sort_keys=True))
         return
     if not args.role or not args.base:

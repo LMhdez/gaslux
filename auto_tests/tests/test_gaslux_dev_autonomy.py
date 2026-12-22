@@ -670,6 +670,30 @@ class DevAutonomyTests(unittest.TestCase):
         ):
             self.assertIsNone(autonomy.historical_linear_origin(last, self.base))
 
+    def test_linear_interval_accepts_up_to_250_and_rejects_251(self):
+        origin = "c" * 40
+        shas = [f"{i:040x}" for i in range(1, 252)]
+        commits_67 = [{"sha": shas[0], "parents": [{"sha": origin}]}] + [
+            {"sha": shas[i], "parents": [{"sha": shas[i - 1]}]} for i in range(1, 67)
+        ]
+        cmp_67 = {"base_commit": {"sha": self.base}, "merge_base_commit": {"sha": origin},
+                  "status": "ahead", "ahead_by": 67, "total_commits": 67, "commits": commits_67}
+        commits_251 = [{"sha": shas[0], "parents": [{"sha": origin}]}] + [
+            {"sha": shas[i], "parents": [{"sha": shas[i - 1]}]} for i in range(1, 251)
+        ]
+        cmp_251 = {"base_commit": {"sha": self.base}, "merge_base_commit": {"sha": origin},
+                   "status": "ahead", "ahead_by": 251, "total_commits": 251, "commits": commits_251}
+        with (
+            patch.object(autonomy, "api", return_value=cmp_67),
+            patch.object(autonomy, "backlog_ancestor", return_value=True),
+        ):
+            self.assertEqual(autonomy.historical_linear_origin(shas[66], self.base), origin)
+        with (
+            patch.object(autonomy, "api", return_value=cmp_251),
+            patch.object(autonomy, "backlog_ancestor", return_value=True),
+        ):
+            self.assertIsNone(autonomy.historical_linear_origin(shas[250], self.base))
+
     def test_multi_commit_source_keeps_complete_delta(self):
         repo = {"full_name": autonomy.REPO}
         origin, immediate = "c" * 40, "d" * 40

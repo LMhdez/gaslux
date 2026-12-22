@@ -1121,6 +1121,19 @@ class SupervisedRegressionTests(unittest.TestCase):
             self.assertEqual(len(tree.body), 1)
             self.assertEqual(tree.body[0].name, f"test_supervisor_{role}_lifecycle_truth_table")
 
+    def test_vm_acceptance_configured_gate(self):
+        import os
+        for env, expected in (
+            ({}, False),
+            ({"GASLUX_VM_OBSERVER_ID": "12345"}, False),
+            ({"GASLUX_VM_ACCEPTANCE_WORKFLOW_ID": "67890"}, False),
+            ({"GASLUX_VM_OBSERVER_ID": "0", "GASLUX_VM_ACCEPTANCE_WORKFLOW_ID": "67890"}, False),
+            ({"GASLUX_VM_OBSERVER_ID": "abc", "GASLUX_VM_ACCEPTANCE_WORKFLOW_ID": "67890"}, False),
+            ({"GASLUX_VM_OBSERVER_ID": "12345", "GASLUX_VM_ACCEPTANCE_WORKFLOW_ID": "67890"}, True),
+        ):
+            with self.subTest(env=env), patch.dict(os.environ, env, clear=True):
+                self.assertEqual(factory.vm_acceptance_configured(), expected)
+
 
 if __name__ == "__main__":
     unittest.main()

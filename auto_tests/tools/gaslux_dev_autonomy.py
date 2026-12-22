@@ -2708,7 +2708,7 @@ def backlog_ancestor(parent, base):
             and type(relation.get("behind_by")) is int and relation["behind_by"] == 0)
 
 
-MAX_HISTORICAL_COMMITS = 32
+MAX_HISTORICAL_COMMITS = 250
 
 
 def historical_linear_origin(head, target):
