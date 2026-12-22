@@ -38,6 +38,7 @@ if str(TOOLS_DIR) not in sys.path:
 
 import gaslux_vm_boot_harness as boot_harness  # noqa: E402
 from gaslux_vm_boot_harness import HarnessError  # noqa: E402
+import gaslux_vm_guest_seed as guest_seed  # noqa: E402
 
 
 @dataclass(frozen=True)
@@ -398,7 +399,18 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
         if base_sha is not None and not SHA40_RE.fullmatch(base_sha):
             raise HarnessError(f"Invalid --base-sha SHA: {args.base_sha!r}")
 
-        full_verified = (not args.dry_run) and all(item["verified"] for item in phase_results)
+        if args.dry_run:
+            integrity_flags = {field: False for field in guest_seed.INTEGRITY_FIELDS}
+            baseline_hashes: dict[str, str] = {}
+            return_hashes: dict[str, str] = {}
+        else:
+            integrity_flags, baseline_hashes, return_hashes = guest_seed.verify_windows_integrity_pair(
+                evidence_dir / "base_windows_boot-serial.log",
+                evidence_dir / "windows_return_boot-serial.log",
+            )
+
+        all_phases_ok = (not args.dry_run) and all(item["verified"] for item in phase_results)
+        full_verified = all_phases_ok and all(integrity_flags.values())
         receipt = {
             "schema": "gaslux-vm-lifecycle-receipt-v1",
             "distro": args.distro,
@@ -412,12 +424,9 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
             "qemu_cpu_model": "host" if kvm_available else "max",
             "persist_overlay": persist_overlay,
             "iso_sha256_verified": iso_sha_verified,
-            "windows_integrity_verified": {
-                "esp": False,
-                "bcd": False,
-                "winre": False,
-                "windows_data": False,
-            },
+            "windows_integrity_verified": integrity_flags,
+            "windows_baseline_hashes": baseline_hashes,
+            "windows_return_hashes": return_hashes,
             "physical_disk_touched": False,
             "full_lifecycle_verified": full_verified,
             "release_eligible": False,
