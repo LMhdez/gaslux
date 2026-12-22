@@ -105,7 +105,7 @@ def build_phase_qemu_command(
         overlay, "overlay", must_exist=False
     )
     accel = "kvm" if kvm_available else "tcg,thread=multi"
-    cpu_model = "host" if kvm_available else "qemu64"
+    cpu_model = "host" if kvm_available else "max"
 
     cmd: list[str] = [
         "qemu-system-x86_64",
@@ -391,17 +391,33 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
             )
             prior_ok = bool(matched_all)
 
+        candidate_head = args.candidate_head.strip().lower() if args.candidate_head else None
+        base_sha = args.base_sha.strip().lower() if args.base_sha else None
+        if candidate_head is not None and not SHA40_RE.fullmatch(candidate_head):
+            raise HarnessError(f"Invalid --candidate-head SHA: {args.candidate_head!r}")
+        if base_sha is not None and not SHA40_RE.fullmatch(base_sha):
+            raise HarnessError(f"Invalid --base-sha SHA: {args.base_sha!r}")
+
         full_verified = (not args.dry_run) and all(item["verified"] for item in phase_results)
         receipt = {
             "schema": "gaslux-vm-lifecycle-receipt-v1",
             "distro": args.distro,
             "firmware": args.firmware,
+            "candidate_head": candidate_head,
+            "base_sha": base_sha,
             "status": "dry_run_validated" if args.dry_run else (
                 "full_lifecycle_verified" if full_verified else "incomplete_or_unverified"
             ),
             "qemu_accel": "kvm" if kvm_available else "tcg",
+            "qemu_cpu_model": "host" if kvm_available else "max",
             "persist_overlay": persist_overlay,
             "iso_sha256_verified": iso_sha_verified,
+            "windows_integrity_verified": {
+                "esp": False,
+                "bcd": False,
+                "winre": False,
+                "windows_data": False,
+            },
             "physical_disk_touched": False,
             "full_lifecycle_verified": full_verified,
             "release_eligible": False,
@@ -416,6 +432,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--overlay", required=True, help="Path to disposable QCOW2 overlay file.")
     parser.add_argument("--firmware", required=True, choices=boot_harness.SUPPORTED_FIRMWARES)
     parser.add_argument("--distro", required=True)
+    parser.add_argument("--candidate-head", help="Optional 40-hex exact candidate HEAD SHA to bind.")
+    parser.add_argument("--base-sha", help="Optional 40-hex exact base branch SHA to bind.")
     parser.add_argument("--iso", help="Optional read-only distro ISO for install handoff.")
     parser.add_argument("--iso-sha256", help="Required 64-hex SHA-256 when --iso is provided.")
     parser.add_argument("--seed-disk", help="Optional read-only raw seed disk.")
