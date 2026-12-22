@@ -1477,6 +1477,9 @@ class NativeWorkspace(unittest.TestCase):
 
         self.assertEqual(native.native_events(stream(rows), task),
                          (["read", "edit", "bash"], [generator.trial.SKILL], 1))
+        denied_bash = event("bash", {"command": "ls"}, status="error")
+        self.assertEqual(native.native_events(stream(rows[:2] + [denied_bash] + rows[2:]), task),
+                         (["read", "edit", "bash"], [generator.trial.SKILL], 2))
         with self.assertRaisesRegex(ValueError, "NATIVE_OPERATION_WITNESS"):
             native.native_events(stream(rows[:2] + rows[-1:]), task)
         with self.assertRaisesRegex(ValueError, "NATIVE_COMMAND_SCOPE"):

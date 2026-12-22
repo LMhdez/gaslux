@@ -238,14 +238,14 @@ def native_events(raw, task):
         if type(name) is not str or name not in NATIVE_TOOLS or type(state) is not dict:
             raise ValueError("NATIVE_TOOL_SCOPE")
         inp = state.get("input")
-        if name == "bash" and (not requires_native_test(task) or type(inp) is not dict
-                               or inp.get("command") != test_command(task)):
-            raise ValueError("NATIVE_COMMAND_SCOPE")
         if state.get("status") != "completed":
             if state.get("status") != "error":
                 raise ValueError("NATIVE_EVENT_SCOPE")
             errors += 1
             continue
+        if name == "bash" and (not requires_native_test(task) or type(inp) is not dict
+                               or inp.get("command") != test_command(task)):
+            raise ValueError("NATIVE_COMMAND_SCOPE")
         if name == "skill":
             output = state.get("output")
             if (type(inp) is not dict or inp.get("name") != trial.SKILL or type(output) is not str
