@@ -21,6 +21,7 @@ class VmMatrixWorkflowTests(unittest.TestCase):
     def test_safety_and_tailscale_contracts(self):
         self.assertIn("environment: gaslux-private-windows-media", self.text)
         self.assertIn("tailscale/github-action@v3", self.text)
+        self.assertIn("steps.probe.outputs.use_tailscale == 'true'", self.text)
         self.assertIn("args: --accept-dns=false", self.text)
         self.assertIn("timeout-minutes: 120", self.text)
         self.assertIn("--max-time 6600", self.text)
@@ -29,6 +30,20 @@ class VmMatrixWorkflowTests(unittest.TestCase):
         self.assertIn('"physical_disk_touched": False', self.text)
         self.assertIn('"boot_verified": False', self.text)
         self.assertIn('"release_eligible": False', self.text)
+
+    def test_r2_s3_and_zst_contracts(self):
+        self.assertIn("media_transport=r2-s3", self.text)
+        self.assertIn("media_transport=http-direct", self.text)
+        self.assertIn("media_transport=tailscale-http", self.text)
+        self.assertIn("r2.cloudflarestorage.com", self.text)
+        self.assertIn("aws s3 cp", self.text)
+        self.assertIn("zstd -d -T0 --rm", self.text)
+        # Ensure SHA-256 check runs before decompression.
+        sha_pos = self.text.index("sha256sum -c -")
+        zstd_pos = self.text.index("zstd -d -T0 --rm")
+        self.assertLess(sha_pos, zstd_pos)
+        self.assertIn('"media_transport": os.environ["MEDIA_TRANSPORT"]', self.text)
+        self.assertIn('"compressed_zst": os.environ["IS_ZST"] == "true"', self.text)
 
     def test_rejects_bazzite_bios_mbr(self):
         self.assertIn('if [[ "$DISTRO" == "bazzite" && "$FIRMWARE" == "bios-mbr" ]]; then', self.text)
