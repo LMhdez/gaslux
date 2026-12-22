@@ -1493,12 +1493,35 @@ class NativeWorkspace(unittest.TestCase):
                          (["read", "edit", "bash"], [generator.trial.SKILL], 2))
         for bad_bash in (
             event("bash", {"command": "ls"}, status="error"),
+            # No-output post-execution POSIX permission failure must fail closed.
+            {"type": "tool_use", "part": {"tool": "bash", "state": {
+                "status": "error", "input": {"command": "cat /etc/shadow"},
+                "error": "cat: /etc/shadow: Permission denied", "output": ""}}},
+            # Generic 'permission denied' with no output must fail closed.
+            {"type": "tool_use", "part": {"tool": "bash", "state": {
+                "status": "error", "input": {"command": "ls"},
+                "error": "permission denied", "output": ""}}},
+            # Post-execution exit metadata must fail closed even with denial text.
+            {"type": "tool_use", "part": {"tool": "bash", "state": {
+                "status": "error", "input": {"command": "ls"},
+                "error": "The user rejected permission to use this specific tool call",
+                "output": "", "metadata": {"exit": 1}}}},
+            # Malformed input/output types must fail closed.
+            {"type": "tool_use", "part": {"tool": "bash", "state": {
+                "status": "error", "input": {"command": 123},
+                "error": "The user rejected permission to use this specific tool call",
+                "output": ""}}},
+            {"type": "tool_use", "part": {"tool": "bash", "state": {
+                "status": "error", "input": {"command": "ls"},
+                "error": "The user rejected permission to use this specific tool call",
+                "output": None}}},
             {"type": "tool_use", "part": {"tool": "bash", "state": {
                 "status": "error", "input": {"command": "ls"},
                 "error": "command failed with exit code 1", "output": ""}}},
             {"type": "tool_use", "part": {"tool": "bash", "state": {
                 "status": "error", "input": {"command": "ls"},
-                "error": "permission denied", "output": "file1\n"}}},
+                "error": "The user rejected permission to use this specific tool call",
+                "output": "file1\n"}}},
             event("bash", {"command": "ls"}),
         ):
             with self.assertRaisesRegex(ValueError, "NATIVE_COMMAND_SCOPE"):

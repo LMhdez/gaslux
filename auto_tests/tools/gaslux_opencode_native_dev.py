@@ -222,19 +222,33 @@ def collect_updates(project, baseline, task):
     return updates
 
 
-def _is_pre_exec_bash_denial(state):
-    """Return True only for OpenCode pre-execution permission denials with no output."""
-    error = state.get("error")
-    if state.get("status") != "error" or type(error) is not str or state.get("output"):
+_OPENCODE_PRE_EXEC_DENIAL_PREFIXES = (
+    "the user rejected permission to use this specific tool call",
+    "the user has specified a rule which prevents you from using this specific tool call",
+)
+
+
+def _is_pre_exec_bash_denial(state, inp):
+    """Return True only for OpenCode pre-execution permission-rule denials.
+
+    Rejects generic POSIX 'permission denied' stderr, post-execution failures
+    (even with empty output), metadata containing an exit code, and
+    missing/malformed input or output types.
+    """
+    if state.get("status") != "error":
         return False
-    lower = error.lower()
-    return any(marker in lower for marker in (
-        "rejected permission",
-        "permission denied",
-        "permission to run",
-        "not allowed by permission",
-        "denied by permission",
-    ))
+    if type(inp) is not dict or type(inp.get("command")) is not str:
+        return False
+    if "output" in state and (type(state["output"]) is not str or state["output"] != ""):
+        return False
+    metadata = state.get("metadata")
+    if metadata is not None and (type(metadata) is not dict or "exit" in metadata):
+        return False
+    error = state.get("error")
+    if type(error) is not str:
+        return False
+    normalized = " ".join(error.strip().lower().split())
+    return any(normalized.startswith(prefix) for prefix in _OPENCODE_PRE_EXEC_DENIAL_PREFIXES)
 
 
 def native_events(raw, task):
@@ -255,7 +269,7 @@ def native_events(raw, task):
         inp = state.get("input")
         if name == "bash" and (not requires_native_test(task) or type(inp) is not dict
                                or inp.get("command") != test_command(task)):
-            if _is_pre_exec_bash_denial(state):
+            if _is_pre_exec_bash_denial(state, inp):
                 errors += 1
                 continue
             raise ValueError("NATIVE_COMMAND_SCOPE")
