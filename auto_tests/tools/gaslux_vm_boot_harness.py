@@ -59,9 +59,21 @@ def validate_overlay_path(overlay: Path) -> None:
         raise HarnessError(f"Overlay path is not a regular file: {raw}")
 
 
-def detect_kvm_available() -> bool:
+def probe_kvm_available() -> tuple[bool, str | None]:
     kvm = Path("/dev/kvm")
-    return kvm.exists() and os.access(kvm, os.R_OK | os.W_OK)
+    if not kvm.exists():
+        return False, "FileNotFoundError: /dev/kvm does not exist"
+    try:
+        fd = os.open(kvm, os.O_RDWR)
+    except OSError as exc:
+        return False, f"{type(exc).__name__}: {exc}"
+    else:
+        os.close(fd)
+        return True, None
+
+
+def detect_kvm_available() -> bool:
+    return probe_kvm_available()[0]
 
 
 def find_ovmf_file(explicit: str | None, candidates: tuple[str, ...], label: str) -> Path:
@@ -184,7 +196,10 @@ def run_harness(args: argparse.Namespace) -> dict[str, Any]:
     elif str(overlay).startswith("/dev/"):
         raise HarnessError(f"Refusing block/device path as overlay: {overlay}")
 
-    kvm_available = False if args.force_tcg else detect_kvm_available()
+    if args.force_tcg:
+        kvm_available, kvm_probe_error = False, "forced_tcg"
+    else:
+        kvm_available, kvm_probe_error = probe_kvm_available()
     serial_log = Path(args.serial_log)
     serial_log.parent.mkdir(parents=True, exist_ok=True)
     receipt_path = Path(args.receipt)
@@ -319,6 +334,7 @@ def run_harness(args: argparse.Namespace) -> dict[str, Any]:
             "qemu_invoked": True,
             "qemu_accel": "kvm" if kvm_available else "tcg",
             "qemu_cpu_model": "host" if kvm_available else "max",
+            "kvm_probe_error": kvm_probe_error,
             "snapshot_enforced": True,
             "timeout_seconds": args.timeout_seconds,
             "timed_out_as_expected": timed_out,
