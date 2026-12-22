@@ -579,6 +579,155 @@ class HistoricalRoutingTests(unittest.TestCase):
             self.assertEqual(result["status"] == "historical_reconciliation_routed", scenario == "valid")
             self.assertEqual(len(writes), int(scenario == "valid"))
 
+    def test_reconcile_issue_closes_only_when_pr_is_merged_and_guards_patch_allowlist(self):
+        import gaslux_agent_reconcile as rec
+        import gaslux_distro_admission as admission
+        env = {"GITHUB_REPOSITORY": triage.REPO, "GITHUB_REF": "refs/heads/main",
+               "GITHUB_EVENT_NAME": "schedule", "GASLUX_AUTONOMY_PAUSED": "false"}
+        head, base, merge_sha, target_sha = "a" * 40, "b" * 40, "d" * 40, "e" * 40
+        repo = {"full_name": triage.REPO}
+        base_issue = {
+            "number": 594,
+            "state": "open",
+            "user": {"id": 41898282, "login": "github-actions[bot]"},
+            "repository_url": triage.API,
+            "title": "[GASLUX-RECONCILE] #593: preserve unique changes",
+            "body": (
+                f"<!-- GASLUX-HISTORICAL-RECONCILE-V1:593:{head} -->\n\n"
+                f"Historical PR #593, exact HEAD {head}, target dev at {base}.\n"
+            ),
+        }
+        valid_pr = {
+            "state": "closed",
+            "merged": True,
+            "merged_at": "2026-12-22T18:38:20Z",
+            "merge_commit_sha": merge_sha,
+            "head": {"sha": head, "repo": repo},
+            "base": {"ref": "dev", "repo": repo},
+        }
+        res_marker = f"<!-- GASLUX-RECONCILE-RESOLVED:593:{head}:{merge_sha} -->"
+        ok_reach = {"status": "ahead", "behind_by": 0, "merge_base_commit": {"sha": merge_sha}}
+        identical_reach = {"status": "identical", "behind_by": 0, "merge_base_commit": {"sha": merge_sha}}
+        for scenario, issue_obj, pr_info, reach_obj, fresh_obj, comments, expected_status, expected_ops in (
+            ("merged", base_issue, valid_pr, ok_reach, base_issue, [],
+             "historical_reconciliation_issue_closed", ["POST", "PATCH"]),
+            ("dry_merged", base_issue, valid_pr, identical_reach, base_issue, [],
+             "historical_reconciliation_issue_close_dry_run", []),
+            ("closed_unmerged", base_issue, dict(valid_pr, merged=False, merged_at=None, merge_commit_sha=None),
+             ok_reach, base_issue, [], "no_unclaimed_historical_reconciliation", []),
+            ("still_open", base_issue, dict(valid_pr, state="open", merged=False, merged_at=None, merge_commit_sha=None),
+             ok_reach, base_issue, [], "no_unclaimed_historical_reconciliation", []),
+            ("changed_head", base_issue, dict(valid_pr, head={"sha": "c" * 40, "repo": repo}),
+             ok_reach, base_issue, [], "no_unclaimed_historical_reconciliation", []),
+            ("retargeted", base_issue, dict(valid_pr, base={"ref": "main", "repo": repo}),
+             ok_reach, base_issue, [], "no_unclaimed_historical_reconciliation", []),
+            ("foreign_repo", base_issue, dict(valid_pr, head={"sha": head, "repo": {"full_name": "other/gaslux"}}),
+             ok_reach, base_issue, [], "no_unclaimed_historical_reconciliation", []),
+            ("unreachable_merge", base_issue, valid_pr,
+             {"status": "diverged", "behind_by": 1, "merge_base_commit": {"sha": base}},
+             base_issue, [], "no_unclaimed_historical_reconciliation", []),
+            ("wrong_merge_base", base_issue, valid_pr,
+             {"status": "ahead", "behind_by": 0, "merge_base_commit": {"sha": base}},
+             base_issue, [], "no_unclaimed_historical_reconciliation", []),
+            ("noncanonical_title", dict(base_issue, title="Custom title"), valid_pr, ok_reach, base_issue, [],
+             "no_unclaimed_historical_reconciliation", []),
+            ("pr_via_issues_endpoint", dict(base_issue, pull_request={"url": "x"}), valid_pr, ok_reach, base_issue, [],
+             "no_unclaimed_historical_reconciliation", []),
+            ("drift_on_reread", base_issue, valid_pr, ok_reach, dict(base_issue, state="closed"), [],
+             "historical_reconciliation_issue_drift", []),
+            ("partial_write_idempotent_retry", base_issue, valid_pr, ok_reach, base_issue,
+             [{"user": {"id": 41898282, "login": "github-actions[bot]"}, "body": res_marker + "\n\ndone"}],
+             "historical_reconciliation_issue_closed", ["PATCH"]),
+        ):
+            writes = []
+            def read(method, route, data=pr_info, reach=reach_obj):
+                self.assertEqual(method, "GET")
+                if route == "/pulls/593":
+                    return data
+                if route == "/git/ref/heads/dev":
+                    return {"object": {"sha": target_sha}}
+                if route == f"/compare/{merge_sha}...{target_sha}":
+                    return reach
+                self.fail(route)
+            def issue_api(method, route, payload=None, fresh=fresh_obj, existing=comments):
+                if method == "GET" and route == "/issues/594":
+                    return fresh
+                if method == "GET" and route == "/issues/594/comments?per_page=100":
+                    return existing
+                writes.append((method, route, payload))
+                return {"state": "closed"} if method == "PATCH" else {"id": 1}
+            with patch.dict("os.environ", env, clear=True), \
+                 patch.object(rec, "historical_inventory", return_value={"findings": []}), \
+                 patch.object(triage, "all_issues", return_value=[issue_obj]), \
+                 patch.object(admission, "api", side_effect=read), \
+                 patch.object(triage, "api", side_effect=issue_api):
+                result = triage.sync_historical_reconciliation(dry_run=(scenario == "dry_merged"))
+            self.assertEqual(result["status"], expected_status, scenario)
+            self.assertEqual([w[0] for w in writes], expected_ops, scenario)
+
+        # Exercise the REAL gaslux_agent_integrate.api route guard for SAFETY-599-03.
+        import io
+        import urllib.request
+        import gaslux_agent_integrate as integrate
+        seen_routes = []
+        class _Resp(io.BytesIO):
+            def __enter__(self):
+                return self
+            def __exit__(self, *exc):
+                return False
+        def fake_urlopen(req, timeout=None):
+            route = req.full_url.removeprefix(triage.API)
+            seen_routes.append(route)
+            if route == "/pulls/593":
+                payload = valid_pr
+            elif route == "/git/ref/heads/dev":
+                payload = {"object": {"sha": target_sha}}
+            elif route == f"/compare/{merge_sha}...{target_sha}":
+                payload = ok_reach
+            else:
+                self.fail(f"Unexpected route: {route}")
+            return _Resp(json.dumps(payload).encode())
+        with patch.dict("os.environ", dict(env, GH_TOKEN="fixture"), clear=True), \
+             patch.object(rec, "historical_inventory", return_value={"findings": []}), \
+             patch.object(triage, "all_issues", return_value=[base_issue]), \
+             patch.object(admission, "api", integrate.api), \
+             patch.object(urllib.request, "urlopen", side_effect=fake_urlopen):
+            res = triage.sync_historical_reconciliation(dry_run=True)
+        self.assertEqual(res["status"], "historical_reconciliation_issue_close_dry_run")
+        self.assertEqual(seen_routes, [
+            "/pulls/593",
+            "/git/ref/heads/dev",
+            f"/compare/{merge_sha}...{target_sha}",
+        ])
+
+        def unconfirmed_patch(method, route, payload=None):
+            if method == "GET" and route == "/issues/594":
+                return base_issue
+            if method == "GET" and route == "/issues/594/comments?per_page=100":
+                return []
+            return {"state": "open"} if method == "PATCH" else {"id": 1}
+        with patch.dict("os.environ", env, clear=True), \
+             patch.object(rec, "historical_inventory", return_value={"findings": []}), \
+             patch.object(triage, "all_issues", return_value=[base_issue]), \
+             patch.object(admission, "api", side_effect=lambda m, r: (
+                 valid_pr if r == "/pulls/593"
+                 else {"object": {"sha": target_sha}} if r == "/git/ref/heads/dev"
+                 else ok_reach)), \
+             patch.object(triage, "api", side_effect=unconfirmed_patch):
+            with self.assertRaisesRegex(RuntimeError, "did not confirm closure"):
+                triage.sync_historical_reconciliation(dry_run=False)
+
+        with patch.dict("os.environ", {"GH_TOKEN": "fixture"}, clear=True):
+            for method, route, payload in (
+                ("PATCH", "/issues/594", {"state": "open"}),
+                ("PATCH", "/issues/594", {"state": "closed", "title": "hijack"}),
+                ("PATCH", "/pulls/594", {"state": "closed"}),
+                ("POST", "/issues/594/comments", {"body": ""}),
+                ("POST", "/issues/594/comments", {"body": "x", "extra": 1}),
+            ):
+                with self.assertRaises(ValueError):
+                    triage.api(method, route, payload)
+
 
 class SupervisedFeedbackTests(unittest.TestCase):
     def test_authenticated_negative_review_is_routed_without_granting_authority(self):
