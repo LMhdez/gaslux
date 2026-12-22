@@ -564,6 +564,28 @@ jobs:
           test "$(stat -c %s "$iso_img")" = "$ISO_SIZE_BYTES"
           echo "${ISO_SHA256}  $iso_img" | sha256sum -c -
           mkdir -p evidence
+          # Installing qemu-system-x86 can trigger udev rules that reset /dev/kvm to root:kvm 0660.
+          if [[ -e /dev/kvm ]]; then
+            sudo chmod 666 /dev/kvm || true
+            ls -la /dev/kvm || true
+          fi
+          host_cpus=$(nproc)
+          vm_cpus=$(( host_cpus > 4 ? 4 : host_cpus ))
+          host_mem_mb=$(awk '/MemTotal/ {print int($2/1024)}' /proc/meminfo)
+          vm_mem_mb=$(( host_mem_mb >= 12000 ? 8192 : 4096 ))
+          echo "Launching 6-phase lifecycle with vm_cpus=$vm_cpus vm_mem_mb=$vm_mem_mb (host_cpus=$host_cpus host_mem_mb=$host_mem_mb)"
+          ROLE="$ROLE" FIRMWARE="$FIRMWARE" BASE_SHA="${{ github.sha }}" python3 -I - <<'PY'
+          import os, sys
+          from pathlib import Path
+          sys.path.insert(0, str(Path("auto_tests/tools").resolve()))
+          import gaslux_vm_guest_seed as guest_seed
+          guest_seed.write_guest_seed_bundle(
+              Path("evidence/guest-seed"),
+              distro=os.environ["ROLE"],
+              firmware=os.environ["FIRMWARE"],
+              candidate_head=os.environ["BASE_SHA"],
+          )
+          PY
           python3 -I auto_tests/tools/gaslux_vm_lifecycle_runner.py \
             --overlay "$OVERLAY_IMG" \
             --firmware "$FIRMWARE" \
@@ -571,6 +593,8 @@ jobs:
             --base-sha "${{ github.sha }}" \
             --iso "$iso_img" \
             --iso-sha256 "$ISO_SHA256" \
+            --memory-mb "$vm_mem_mb" \
+            --cpus "$vm_cpus" \
             --evidence-dir evidence/serial \
             --receipt evidence/lifecycle-receipt.json \
             --persist-overlay
