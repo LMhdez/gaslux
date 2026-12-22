@@ -537,7 +537,8 @@ def prompt_for(task, upstream):
                 + task["stage_goal"] + "\nOnly edit: /scratch/project/" + task["editable"][0]
                 + ("\nRun exactly: " + test_command(task) + "; repair failures."
                    if task["stage_test"] else "\nNo shell; controller validates this checkpoint.")
-                + "\nUse native edit/write; stop after completion. No plan or prose.")
+                + "\nIf the target file does not exist yet, call write directly without read/glob. "
+                + "Use native edit/write; stop immediately after completion. No plan or prose.")
     goal = Q4OS_GOAL if task["id"] == Q4OS_TASK else task["instructions"]
     return (
         "Load gaslux-history-reuse. Implement this real functional task: " + goal
@@ -716,6 +717,8 @@ class CheckpointGate:
                 return False
         updates = collect_updates(self.project, self.baseline, self.task)
         tree = ast.parse(updates[path])
+        if not controlled_stages(self.task):
+            return True
         row = functional.SPECS.get(self.task["id"])
         helper = row["helper"] if row else "root_uuid"
         if self.task["stage"] == 1:
@@ -791,7 +794,8 @@ def run_native(binary, ripgrep, route, task_bundle, source, root, report, timeou
     baseline = snapshot(project)
     config = native_config(scratch, task)
     checkpoint = (CheckpointGate(task, project, baseline)
-                  if controlled_stages(task) and "stage" in task else None)
+                  if "stage" in task and (controlled_stages(task) or not requires_native_test(task))
+                  else None)
     (scratch / "home").mkdir(mode=0o700)
     endpoint = root / "model.sock"
     data = {"namespaces": {n: os.readlink("/proc/self/ns/" + n) for n in boundary.NAMESPACES},
