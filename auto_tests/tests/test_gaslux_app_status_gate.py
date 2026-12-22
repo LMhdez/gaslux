@@ -208,3 +208,48 @@ class AppStatusGateTests(unittest.TestCase):
                     self.assertEqual(calls[0], ("/statuses/"+self.head, {
                         "context":L.CONTEXTS[kind],"state":"failure",
                         "description":"GASLUX dev authorization revoked"}))
+
+    def test_stale_main_raises_typed_error(self):
+        with patch.dict(L.os.environ, {
+            "GITHUB_REPOSITORY": L.a.REPO,
+            "GITHUB_REF": "refs/heads/main",
+            "GITHUB_EVENT_NAME": "push",
+            "GITHUB_SHA": "1" * 40,
+        }, clear=True), patch.object(L.a, "api", return_value={"object": {"sha": "2" * 40}}):
+            with self.assertRaises(L.StaleMainCheckoutError):
+                L.context()
+
+    def test_plan_retries_transient_inspection_base_drift_and_fails_closed_on_persistent(self):
+        new_base = "c" * 40
+        stale_row = {**self.row(), "base": new_base}
+        fresh_row = {**self.row(), "base": new_base}
+        dev_refs = iter([self.base, self.base, new_base, new_base, new_base, new_base])
+        seen = []
+        def api(method, path):
+            if path == "/git/ref/heads/dev":
+                return {"object": {"sha": next(dev_refs)}}
+            if path == "/pulls/42":
+                return {"number": 42, "state": "open", "merged": False, "user": {},
+                        "base": {"ref": "dev", "sha": self.base if len(seen) == 0 else new_base, "repo": {"id": L.a.REPOSITORY_ID}},
+                        "head": {"sha": self.head, "repo": {"id": L.a.REPOSITORY_ID}}}
+            raise AssertionError(path)
+        def inspect(*args, **kwargs):
+            seen.append(1)
+            return {**self.row(), "base": new_base} if len(seen) == 1 else fresh_row
+        with patch.object(L, "identities", return_value=(L.ACTORS["safety"], {"mint": L.ACTORS["owner"]})), \
+             patch.object(L.gate, "discover", return_value={42: ("mint", L.gate.factory.SUPERVISED_TEST_SCOPE, self.head)}), \
+             patch.object(L.gate, "inspect", side_effect=inspect), \
+             patch.object(L, "status_receipts", return_value={}), \
+             patch.object(L.a, "publisher_ok", return_value=True), \
+             patch.object(L.a, "api", side_effect=api):
+            report = L.plan(max_attempts=3)
+            self.assertEqual(report["base"], new_base)
+            self.assertEqual(report["attempts"], 2)
+        with patch.object(L, "identities", return_value=(L.ACTORS["safety"], {"mint": L.ACTORS["owner"]})), \
+             patch.object(L.gate, "discover", return_value={42: ("mint", L.gate.factory.SUPERVISED_TEST_SCOPE, self.head)}), \
+             patch.object(L.gate, "inspect", return_value=stale_row), \
+             patch.object(L, "frozen"), \
+             patch.object(L.a, "api", return_value={"object": {"sha": self.base}}):
+            with self.assertRaises(L.TransientDriftError):
+                L.plan(max_attempts=2)
+

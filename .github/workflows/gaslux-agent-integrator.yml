@@ -750,7 +750,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p evidence
-          python3 -I auto_tests/tools/gaslux_app_status_gate.py > evidence/app-status-plan.json
+          python3 -I auto_tests/tools/gaslux_app_status_gate.py --allow-superseded-main > evidence/app-status-plan.json
           cat evidence/app-status-plan.json
           python3 -I auto_tests/tools/gaslux_authority_v3.py --shadow > evidence/authority-v3-shadow.json
           cat evidence/authority-v3-shadow.json
@@ -763,7 +763,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p evidence
-          python3 -I auto_tests/tools/gaslux_app_status_gate.py --activation-audit > evidence/production-activation.json
+          python3 -I auto_tests/tools/gaslux_app_status_gate.py --allow-superseded-main --activation-audit > evidence/production-activation.json
           cat evidence/production-activation.json
       - name: Independently audit historical inventory
         if: always() && !cancelled()
@@ -836,9 +836,14 @@ jobs:
           GASLUX_REVIEW_JOBS_OK: ${{ needs.independent_supervised_owner.result == 'success' && needs.independent_supervised_safety.result == 'success' }}
         run: |
           set -euo pipefail
-          python3 -I auto_tests/tools/gaslux_app_status_gate.py --revoke-stale owner
+          revoke_out="$(python3 -I auto_tests/tools/gaslux_app_status_gate.py --allow-superseded-main --revoke-stale owner)"
+          echo "$revoke_out"
+          if echo "$revoke_out" | grep -q '"superseded_by_newer_main"'; then
+            echo "::notice::main moved past $GITHUB_SHA; deferring owner status reconciliation to the newer main run."
+            exit 0
+          fi
           if [[ "$GASLUX_AUTONOMY_PAUSED" == "false" && "$GASLUX_REVIEW_JOBS_OK" == "true" ]]; then
-            python3 -I auto_tests/tools/gaslux_app_status_gate.py --publish owner
+            python3 -I auto_tests/tools/gaslux_app_status_gate.py --allow-superseded-main --publish owner
           elif [[ "$GASLUX_AUTONOMY_PAUSED" != "true" ]]; then
             echo "::error::Both independent review jobs must succeed before publication"
             exit 1
@@ -898,9 +903,14 @@ jobs:
           GASLUX_REVIEW_JOBS_OK: ${{ needs.independent_supervised_owner.result == 'success' && needs.independent_supervised_safety.result == 'success' }}
         run: |
           set -euo pipefail
-          python3 -I auto_tests/tools/gaslux_app_status_gate.py --revoke-stale safety
+          revoke_out="$(python3 -I auto_tests/tools/gaslux_app_status_gate.py --allow-superseded-main --revoke-stale safety)"
+          echo "$revoke_out"
+          if echo "$revoke_out" | grep -q '"superseded_by_newer_main"'; then
+            echo "::notice::main moved past $GITHUB_SHA; deferring safety status reconciliation to the newer main run."
+            exit 0
+          fi
           if [[ "$GASLUX_AUTONOMY_PAUSED" == "false" && "$GASLUX_REVIEW_JOBS_OK" == "true" ]]; then
-            python3 -I auto_tests/tools/gaslux_app_status_gate.py --publish safety
+            python3 -I auto_tests/tools/gaslux_app_status_gate.py --allow-superseded-main --publish safety
           elif [[ "$GASLUX_AUTONOMY_PAUSED" != "true" ]]; then
             echo "::error::Both independent review jobs must succeed before publication"
             exit 1
