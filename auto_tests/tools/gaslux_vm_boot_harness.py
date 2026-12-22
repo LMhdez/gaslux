@@ -90,7 +90,8 @@ def build_qemu_command(
     qmp_socket: Path | None = None,
 ) -> list[str]:
     accel = "kvm" if kvm_available else "tcg,thread=multi"
-    cpu_model = "host" if kvm_available else "qemu64"
+    # Windows 11 24H2 (LTSC 2024) requires SSE4.2, POPCNT and CMPXCHG16B; bare qemu64 resets early.
+    cpu_model = "host" if kvm_available else "max"
 
     cmd: list[str] = [
         "qemu-system-x86_64",
@@ -248,9 +249,23 @@ def run_harness(args: argparse.Namespace) -> dict[str, Any]:
 
         try:
             deadline = start + args.timeout_seconds
+            next_shot = start + max(5, args.screenshot_interval)
+            screenshots_taken = 0
             while time.monotonic() < deadline:
                 if proc.poll() is not None:
                     break
+                if screenshot_path and qmp_socket and qmp_socket.exists() and time.monotonic() >= next_shot:
+                    try:
+                        qmp_send(
+                            qmp_socket,
+                            [{"execute": "screendump", "arguments": {"filename": str(screenshot_path)}}],
+                            timeout=10.0,
+                        )
+                        if screenshot_path.is_file() and screenshot_path.stat().st_size > 0:
+                            screenshots_taken += 1
+                    except Exception as exc:  # noqa: BLE001
+                        qmp_error = f"{type(exc).__name__}: {exc}"
+                    next_shot = time.monotonic() + max(5, args.screenshot_interval)
                 time.sleep(1.0)
             else:
                 timed_out = True
@@ -262,6 +277,8 @@ def run_harness(args: argparse.Namespace) -> dict[str, Any]:
                 qmp_cmds.append({"execute": "quit"})
                 try:
                     qmp_send(qmp_socket, qmp_cmds, timeout=15.0)
+                    if screenshot_path and screenshot_path.is_file() and screenshot_path.stat().st_size > 0:
+                        screenshots_taken += 1
                 except Exception as exc:  # noqa: BLE001
                     qmp_error = f"{type(exc).__name__}: {exc}"
 
@@ -288,11 +305,12 @@ def run_harness(args: argparse.Namespace) -> dict[str, Any]:
             if screenshot_captured:
                 screenshot_sha256 = sha256_file(screenshot_path)
 
-        status = (
-            "boot_probe_ran_unverified_desktop"
-            if (timed_out or proc.returncode == 0)
-            else "boot_probe_qemu_exited_nonzero"
-        )
+        if timed_out:
+            status = "boot_probe_ran_unverified_desktop"
+        elif proc.returncode == 0:
+            status = "boot_probe_exited_early_reset"
+        else:
+            status = "boot_probe_qemu_exited_nonzero"
         receipt = {
             "schema": "gaslux-vm-boot-receipt-v1",
             "distro": args.distro,
@@ -300,6 +318,7 @@ def run_harness(args: argparse.Namespace) -> dict[str, Any]:
             "status": status,
             "qemu_invoked": True,
             "qemu_accel": "kvm" if kvm_available else "tcg",
+            "qemu_cpu_model": "host" if kvm_available else "max",
             "snapshot_enforced": True,
             "timeout_seconds": args.timeout_seconds,
             "timed_out_as_expected": timed_out,
@@ -307,6 +326,7 @@ def run_harness(args: argparse.Namespace) -> dict[str, Any]:
             "elapsed_seconds": elapsed,
             "serial_log_bytes": serial_bytes,
             "screenshot_captured": screenshot_captured,
+            "screenshots_captured_count": screenshots_taken,
             "screenshot_bytes": screenshot_bytes,
             "screenshot_sha256": screenshot_sha256,
             "qmp_error": qmp_error,
@@ -330,6 +350,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--screendump", default=None)
     parser.add_argument("--receipt", required=True)
     parser.add_argument("--timeout-seconds", type=int, default=120)
+    parser.add_argument("--screenshot-interval", type=int, default=20)
     parser.add_argument("--memory-mb", type=int, default=4096)
     parser.add_argument("--cpus", type=int, default=2)
     parser.add_argument("--force-tcg", action="store_true")

@@ -53,7 +53,28 @@ class VmBootHarnessTests(unittest.TestCase):
             self.assertIn("-snapshot", cmd)
             self.assertIn("q35", cmd)
             self.assertIn("tcg,thread=multi", cmd)
+            cpu_idx = cmd.index("-cpu")
+            self.assertEqual(cmd[cpu_idx + 1], "max")
             self.assertTrue(any("OVMF_CODE" in part and "readonly=on" in part for part in cmd))
+
+    def test_screenshot_interval_flag_parsed(self):
+        ns = harness.parse_args(
+            [
+                "--overlay",
+                "o.qcow2",
+                "--firmware",
+                "uefi-gpt",
+                "--distro",
+                "q4os",
+                "--serial-log",
+                "s.log",
+                "--receipt",
+                "r.json",
+                "--screenshot-interval",
+                "15",
+            ]
+        )
+        self.assertEqual(ns.screenshot_interval, 15)
 
     def test_bios_mbr_dry_run_uses_pc_machine_without_ovmf(self):
         with tempfile.TemporaryDirectory() as tmp:
