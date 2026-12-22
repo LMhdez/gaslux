@@ -338,6 +338,36 @@ class DevAutonomyTests(unittest.TestCase):
         ):
             self.assertIn(expected, gap_ids)
 
+    def test_general_python_scope_allows_safe_multifile_and_rejects_unsafe(self):
+        entry = ("100644", "blob", "a" * 40)
+        safe_changes = {
+            "assets/live/gaslux_zorin_live_adapter.py": entry,
+            "assets/live/gaslux_distribution_capabilities.py": entry,
+            "auto_tests/tests/test_zorin_live_adapter.py": entry,
+        }
+        safe_sources = {
+            "assets/live/gaslux_zorin_live_adapter.py": b"import re\n\ndef ok(x):\n    return bool(re.match(r'a', x))\n",
+            "assets/live/gaslux_distribution_capabilities.py": b"VALUE = 1\n",
+            "auto_tests/tests/test_zorin_live_adapter.py": b"import unittest\n\nclass T(unittest.TestCase):\n    pass\n",
+        }
+        self.assertTrue(autonomy.general_python_scope(safe_changes, safe_sources))
+        # Reject forbidden import
+        bad_import = dict(safe_sources)
+        bad_import["assets/live/gaslux_zorin_live_adapter.py"] = b"import subprocess\n"
+        self.assertFalse(autonomy.general_python_scope(safe_changes, bad_import))
+        # Reject /dev/ path literal
+        bad_dev = dict(safe_sources)
+        bad_dev["assets/live/gaslux_zorin_live_adapter.py"] = b"DEV = '/dev/sda'\n"
+        self.assertFalse(autonomy.general_python_scope(safe_changes, bad_dev))
+        # Reject open() call
+        bad_open = dict(safe_sources)
+        bad_open["assets/live/gaslux_zorin_live_adapter.py"] = b"open('x')\n"
+        self.assertFalse(autonomy.general_python_scope(safe_changes, bad_open))
+        # Reject missing test file
+        no_test = {k: v for k, v in safe_changes.items() if k.startswith("assets/")}
+        no_test_src = {k: v for k, v in safe_sources.items() if k.startswith("assets/")}
+        self.assertFalse(autonomy.general_python_scope(no_test, no_test_src))
+
     def test_replay_recovery_follows_all_intermediate_dependencies(self):
         owner = {"id": autonomy.OWNER_ID}
         root = {**self.pr, "number": 123, "user": owner,
