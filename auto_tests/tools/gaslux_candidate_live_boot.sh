@@ -195,14 +195,25 @@ timeout --kill-after=5s 320s qemu-system-x86_64 \
   -serial "file:$work/serial.log" &
 guest="$!"
 guest_verified=0
+
+guest_login_seen() {
+  local serial_log="$1"
+  if [[ "$distro" == nobara ]]; then
+    # Nobara's serial getty prints the kernel identity in its login banner.
+    # Its kernel/systemd startup does not emit the generic markers below.
+    grep -Eq '^Kernel [A-Za-z0-9._+-]+\.nobara\.fc44\.x86_64 on x86_64 \(ttyS0\)[[:space:]]*$' "$serial_log" &&
+      grep -Eq '^localhost-live login:([[:space:]]|$)' "$serial_log"
+  else
+    grep -Eiq '(^|[^A-Za-z])login:|login: $' "$serial_log" &&
+      grep -Eiq 'Linux version|Freeing unused kernel|systemd\[1\]' "$serial_log"
+  fi
+}
+
 for _ in $(seq 1 62); do
   sleep 5
-  if [[ -s "$work/serial.log" ]]; then
-    if grep -Eiq '(^|[^A-Za-z])login:|login: $' "$work/serial.log" &&
-       grep -Eiq 'Linux version|Freeing unused kernel|systemd\[1\]' "$work/serial.log"; then
-      guest_verified=1
-      break
-    fi
+  if [[ -s "$work/serial.log" ]] && guest_login_seen "$work/serial.log"; then
+    guest_verified=1
+    break
   fi
   kill -0 "$guest" >/dev/null 2>&1 || break
 done

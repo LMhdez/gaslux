@@ -1,0 +1,140 @@
+#!/bin/bash
+set -Eeuo pipefail
+
+# Experimental Nobara 44 EFI/NVRAM delegation bridge.
+#
+# Reuses Gaslux's existing UEFI adapter helpers (libertix-uefi-adapter.sh and
+# libertix-uefi-bootentries.py) instead of letting Calamares run efibootmgr or
+# overwrite EFI/BOOT / EFI/fedora directly. Refuses to mutate any disk or NVRAM
+# unless GASLUX_NOBARA_LAB_VM_WRITE_OPT_IN=1 is explicitly set inside a
+# disposable lab VM with verified ownership.
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+readonly NOBARA_ADAPTER_PY="${GASLUX_NOBARA_ADAPTER_PY:-$SCRIPT_DIR/gaslux_nobara_calamares_adapter.py}"
+readonly UEFI_ADAPTER_SH="${GASLUX_UEFI_ADAPTER_SH:-$SCRIPT_DIR/libertix-uefi-adapter.sh}"
+
+die() { printf '%s\n' "GASLUX_NOBARA_EFI_ERROR: $*" >&2; exit 1; }
+
+plan_only=true
+esp_mount="/mnt/target/boot/efi"
+root_uuid=""
+recovery_run_id=""
+esp_num=""
+esp_guid=""
+calamares_script=""
+
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --apply-lab-vm) plan_only=false; shift ;;
+        --esp-mount) esp_mount="${2:-}"; shift 2 ;;
+        --root-uuid) root_uuid="${2:-}"; shift 2 ;;
+        --recovery-run-id) recovery_run_id="${2:-}"; shift 2 ;;
+        --esp-num) esp_num="${2:-}"; shift 2 ;;
+        --esp-guid) esp_guid="${2:-}"; shift 2 ;;
+        --calamares-script) calamares_script="${2:-}"; shift 2 ;;
+        *) die "Unknown argument: $1" ;;
+    esac
+done
+
+[[ -n "$root_uuid" ]] || die "--root-uuid is required"
+[[ -n "$recovery_run_id" ]] || die "--recovery-run-id is required"
+[[ -n "$esp_num" ]] || die "--esp-num is required"
+[[ -n "$esp_guid" ]] || die "--esp-guid is required"
+[[ -f "$NOBARA_ADAPTER_PY" ]] || die "Missing Nobara adapter: $NOBARA_ADAPTER_PY"
+
+calamares_text=""
+if [[ -n "$calamares_script" ]]; then
+    [[ -f "$calamares_script" && ! -L "$calamares_script" ]] || \
+        die "Invalid --calamares-script path"
+    calamares_text="$(cat "$calamares_script")"
+fi
+
+nvram_snapshot=""
+if command -v efibootmgr >/dev/null 2>&1; then
+    nvram_snapshot="$(efibootmgr -v 2>/dev/null || true)"
+fi
+
+# Always validate geometry, Calamares safety, and NVRAM state via Python first.
+stub_cfg="$(
+    PYTHONPATH="$SCRIPT_DIR" \
+    GASLUX_ROOT_UUID="$root_uuid" \
+    GASLUX_RUN_ID="$recovery_run_id" \
+    GASLUX_ESP_NUM="$esp_num" \
+    GASLUX_ESP_GUID="$esp_guid" \
+    GASLUX_NVRAM_TEXT="$nvram_snapshot" \
+    GASLUX_CALAMARES_TEXT="$calamares_text" \
+    python3 - <<'PY'
+import os
+import sys
+from gaslux_nobara_calamares_adapter import (
+    plan_nobara_efi_nvram_delegation,
+)
+
+plan = plan_nobara_efi_nvram_delegation(
+    efibootmgr_verbose_output=os.environ["GASLUX_NVRAM_TEXT"],
+    recovery_run_id=os.environ["GASLUX_RUN_ID"],
+    esp_partition_number=int(os.environ["GASLUX_ESP_NUM"]),
+    esp_partition_guid=os.environ["GASLUX_ESP_GUID"],
+    root_uuid=os.environ["GASLUX_ROOT_UUID"],
+    calamares_script_text=os.environ["GASLUX_CALAMARES_TEXT"],
+)
+print(plan["efiStubConfig"], end="")
+PY
+)" || die "Nobara EFI/NVRAM delegation validation failed"
+
+if [[ "$plan_only" == true ]]; then
+    printf '%s\n' "$stub_cfg"
+    exit 0
+fi
+
+# Explicit disposable-VM write gate.
+[[ "${GASLUX_NOBARA_LAB_VM_WRITE_OPT_IN:-0}" == "1" ]] || \
+    die "Refusing EFI/NVRAM writes without GASLUX_NOBARA_LAB_VM_WRITE_OPT_IN=1"
+[[ -f "$UEFI_ADAPTER_SH" ]] || die "Missing Gaslux UEFI adapter: $UEFI_ADAPTER_SH"
+command -v efibootmgr >/dev/null 2>&1 || die "efibootmgr is required"
+
+# shellcheck source=/dev/null
+source "$UEFI_ADAPTER_SH"
+
+efi_dir="$esp_mount/EFI/Libertix"
+if [[ -e "$efi_dir" ]]; then
+    [[ -f "$efi_dir/.libertix-owner" ]] || \
+        die "EFI/Libertix exists without an ownership marker"
+    [[ "$(sed -n '1p' "$efi_dir/.libertix-owner" | tr -d '\r\n')" == "$recovery_run_id" ]] || \
+        die "EFI/Libertix belongs to another recovery run"
+fi
+
+mkdir -p "$efi_dir"
+printf '%s\n' "$recovery_run_id" > "$efi_dir/.libertix-owner"
+
+# Write the validated root-UUID GRUB stub strictly inside the transaction-owned dir.
+printf '%s\n' "$stub_cfg" > "$efi_dir/grub.cfg"
+sync
+
+export RECOVERY_RUN_ID="$recovery_run_id"
+export DISK="${DISK:-}"
+export WINDOWS_DISK="${WINDOWS_DISK:-$DISK}"
+
+ensure_windows_bootentry_for_current_esp_or_die "$esp_num" "$esp_guid"
+LIBERTIX_FINAL_BOOTNUM=""
+if ! set_libertix_bootentry_first_or_die "$esp_num" "$esp_guid"; then
+    [[ -n "$WINDOWS_DISK" ]] || die "WINDOWS_DISK is required to register the owned UEFI entry"
+    efibootmgr -c -d "$WINDOWS_DISK" -p "$esp_num" \
+        -L "$LIBERTIX_BOOT_DESCRIPTION" -l "$LIBERTIX_BOOT_LOADER"
+    set_libertix_bootentry_first_or_die "$esp_num" "$esp_guid" || \
+        die "failed to put the owned Libertix entry first in BootOrder"
+fi
+[[ -n "$LIBERTIX_FINAL_BOOTNUM" ]] || die "final owned UEFI boot number is missing"
+
+printf '%s\n%s\n%s\n%s\n%s\n' \
+    "$recovery_run_id" \
+    "$LIBERTIX_FINAL_BOOTNUM" \
+    "$esp_num" \
+    "${esp_guid,,}" \
+    "$LIBERTIX_BOOT_LOADER" > "$efi_dir/.libertix-owner"
+
+# Clear any stale one-shot BootNext left behind by the live environment.
+efibootmgr -N >/dev/null 2>&1 || true
+remove_owned_temporary_efi_files "$esp_mount" || \
+    die "temporary EFI/LibertixInstaller cleanup could not be verified"
+sync
