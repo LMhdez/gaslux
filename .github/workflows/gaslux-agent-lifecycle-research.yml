@@ -342,6 +342,8 @@ jobs:
     timeout-minutes: 3
     outputs:
       matrix: ${{ steps.plan.outputs.matrix }}
+      pr_head_sha: ${{ steps.plan.outputs.pr_head_sha }}
+      pr_base_sha: ${{ steps.plan.outputs.pr_base_sha }}
     steps:
       - id: plan
         env:
@@ -349,6 +351,8 @@ jobs:
           HEAD_REF: ${{ github.head_ref }}
           VM_ROLE: ${{ inputs.vm_role }}
           VM_PLATFORM: ${{ inputs.vm_platform }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
           python3 -I - <<'PY'
           import json
@@ -360,6 +364,8 @@ jobs:
               "windows10-uefi-gpt": "uefi-gpt",
               "windows11-uefi-gpt": "uefi-gpt",
           }
+          pr_head_sha = ""
+          pr_base_sha = ""
           if os.environ["EVENT_NAME"] == "workflow_dispatch":
               role = os.environ["VM_ROLE"].strip().lower()
               platform = os.environ["VM_PLATFORM"].strip().lower()
@@ -375,6 +381,10 @@ jobs:
               if not m:
                   raise SystemExit(f"Unsupported head ref for VM acceptance: {os.environ['HEAD_REF']}")
               role = m.group(1)
+              pr_head_sha = os.environ.get("PR_HEAD_SHA", "").strip().lower()
+              pr_base_sha = os.environ.get("PR_BASE_SHA", "").strip().lower()
+              if not re.fullmatch(r"[0-9a-f]{40}", pr_head_sha) or not re.fullmatch(r"[0-9a-f]{40}", pr_base_sha):
+                  raise SystemExit("pull_request VM acceptance requires exact 40-hex head and base SHAs")
               platforms = (
                   [("windows10-uefi-gpt", "uefi-gpt"), ("windows11-uefi-gpt", "uefi-gpt")]
                   if role == "bazzite"
@@ -387,6 +397,8 @@ jobs:
               include = [{"role": role, "platform": p, "firmware": fw} for p, fw in platforms]
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
               fh.write("matrix=" + json.dumps({"include": include}, separators=(",", ":")) + "\n")
+              fh.write(f"pr_head_sha={pr_head_sha}\n")
+              fh.write(f"pr_base_sha={pr_base_sha}\n")
           PY
 
   full-installed-lifecycle:
@@ -510,7 +522,7 @@ jobs:
           test -n "$MEDIA_SHA256"
           sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc || true
           sudo apt-get update -qq
-          sudo apt-get install -y -qq qemu-utils qemu-system-x86 ovmf curl ca-certificates zstd jq >/dev/null
+          sudo apt-get install -y -qq qemu-utils qemu-system-x86 ovmf dosfstools mtools curl ca-certificates zstd jq >/dev/null
 
           workdir=$(mktemp -d "$RUNNER_TEMP/gaslux-full-vm.XXXXXXXX")
           echo "workdir=$workdir" >> "$GITHUB_OUTPUT"
@@ -555,6 +567,9 @@ jobs:
           ISO_URL: ${{ steps.iso.outputs.url }}
           ISO_SHA256: ${{ steps.iso.outputs.sha256 }}
           ISO_SIZE_BYTES: ${{ steps.iso.outputs.size_bytes }}
+          EVENT_NAME: ${{ github.event_name }}
+          PR_HEAD_SHA: ${{ needs.plan_vm_acceptance.outputs.pr_head_sha }}
+          PR_BASE_SHA: ${{ needs.plan_vm_acceptance.outputs.pr_base_sha }}
         shell: bash
         run: |
           set -euo pipefail
@@ -573,31 +588,66 @@ jobs:
           vm_cpus=$(( host_cpus > 4 ? 4 : host_cpus ))
           host_mem_mb=$(awk '/MemTotal/ {print int($2/1024)}' /proc/meminfo)
           vm_mem_mb=$(( host_mem_mb >= 12000 ? 8192 : 4096 ))
-          echo "Launching 6-phase lifecycle with vm_cpus=$vm_cpus vm_mem_mb=$vm_mem_mb (host_cpus=$host_cpus host_mem_mb=$host_mem_mb)"
-          ROLE="$ROLE" FIRMWARE="$FIRMWARE" BASE_SHA="${{ github.sha }}" python3 -I - <<'PY'
-          import os, sys
+          harness_sha=$(git rev-parse HEAD)
+          if [[ "$EVENT_NAME" == "pull_request" ]]; then
+            test -n "$PR_HEAD_SHA" && test -n "$PR_BASE_SHA"
+            run_kind="pull_request_candidate"
+            candidate_head="$PR_HEAD_SHA"
+            base_sha="$PR_BASE_SHA"
+          else
+            run_kind="dispatch_only"
+            candidate_head=""
+            base_sha="$harness_sha"
+          fi
+          echo "Launching 6-phase lifecycle (run_kind=$run_kind harness_sha=$harness_sha base_sha=$base_sha vm_cpus=$vm_cpus vm_mem_mb=$vm_mem_mb)"
+          ROLE="$ROLE" FIRMWARE="$FIRMWARE" CANDIDATE_HEAD="$candidate_head" BASE_SHA="$base_sha" HARNESS_SHA="$harness_sha" RUN_KIND="$run_kind" python3 -I - <<'PY'
+          import json, os, sys
           from pathlib import Path
           sys.path.insert(0, str(Path("auto_tests/tools").resolve()))
           import gaslux_vm_guest_seed as guest_seed
+          cand = os.environ["CANDIDATE_HEAD"] or None
           guest_seed.write_guest_seed_bundle(
               Path("evidence/guest-seed"),
               distro=os.environ["ROLE"],
               firmware=os.environ["FIRMWARE"],
-              candidate_head=os.environ["BASE_SHA"],
+              candidate_head=cand,
+          )
+          Path("evidence/guest-seed/run-binding.json").write_text(
+              json.dumps({
+                  "run_kind": os.environ["RUN_KIND"],
+                  "trusted_harness_sha": os.environ["HARNESS_SHA"],
+                  "base_sha": os.environ["BASE_SHA"],
+                  "candidate_head": cand,
+              }, indent=2, sort_keys=True) + "\n",
+              encoding="utf-8",
           )
           PY
-          python3 -I auto_tests/tools/gaslux_vm_lifecycle_runner.py \
-            --overlay "$OVERLAY_IMG" \
-            --firmware "$FIRMWARE" \
-            --distro "$ROLE" \
-            --base-sha "${{ github.sha }}" \
-            --iso "$iso_img" \
-            --iso-sha256 "$ISO_SHA256" \
-            --memory-mb "$vm_mem_mb" \
-            --cpus "$vm_cpus" \
-            --evidence-dir evidence/serial \
-            --receipt evidence/lifecycle-receipt.json \
+          seed_disk="$WORKDIR/gaslux-seed.img"
+          truncate -s 16M "$seed_disk"
+          mkfs.vfat -n GASLUXSEED "$seed_disk" >/dev/null
+          mcopy -i "$seed_disk" evidence/guest-seed/collect-windows-integrity.ps1 ::/collect-windows-integrity.ps1
+          mcopy -i "$seed_disk" evidence/guest-seed/collect-linux-evidence.sh ::/collect-linux-evidence.sh
+          mcopy -i "$seed_disk" evidence/guest-seed/seed-manifest.json ::/seed-manifest.json
+          mdir -i "$seed_disk" ::/ >/dev/null
+          chmod 0444 "$seed_disk"
+          runner_args=(
+            --overlay "$OVERLAY_IMG"
+            --firmware "$FIRMWARE"
+            --distro "$ROLE"
+            --base-sha "$base_sha"
+            --iso "$iso_img"
+            --iso-sha256 "$ISO_SHA256"
+            --seed-disk "$seed_disk"
+            --memory-mb "$vm_mem_mb"
+            --cpus "$vm_cpus"
+            --evidence-dir evidence/serial
+            --receipt evidence/lifecycle-receipt.json
             --persist-overlay
+          )
+          if [[ -n "$candidate_head" ]]; then
+            runner_args+=(--candidate-head "$candidate_head")
+          fi
+          python3 -I auto_tests/tools/gaslux_vm_lifecycle_runner.py "${runner_args[@]}"
       - name: Clean up disposable VM workspace
         if: always() && steps.media.outputs.workdir != ''
         env:
