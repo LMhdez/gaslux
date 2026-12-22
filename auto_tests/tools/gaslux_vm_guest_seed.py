@@ -113,24 +113,28 @@ if ($Phase -eq "baseline") {
 """
 
 LINUX_COLLECTOR_SH = r"""#!/bin/sh
-# Gaslux disposable-VM Linux guest evidence collector (read-only)
+# Gaslux disposable-VM Linux guest evidence collector (read-only, fail-closed)
 set -eu
 
 PHASE="${1:-}"
 EXPECTED_DISTRO="${2:-}"
 SERIAL_DEV="${GASLUX_SERIAL_DEV:-/dev/ttyS0}"
+OS_RELEASE="${GASLUX_OS_RELEASE:-/etc/os-release}"
+FSTAB_PATH="${GASLUX_FSTAB_PATH:-/etc/fstab}"
+BOOT_ID_PATH="${GASLUX_BOOT_ID_PATH:-/proc/sys/kernel/random/boot_id}"
+BOOT_DIR="${GASLUX_BOOT_DIR:-/boot}"
 
 emit() {
   printf '%s\n' "$1" > "$SERIAL_DEV"
 }
 
-if [ ! -r /etc/os-release ]; then
+if [ ! -r "$OS_RELEASE" ]; then
   emit "GASLUX_ERROR=missing_os_release"
   exit 1
 fi
 
-# shellcheck disable=SC1091
-. /etc/os-release
+# shellcheck disable=SC1090
+. "$OS_RELEASE"
 DISTRO_ID="${ID:-unknown}"
 emit "GASLUX_LINUX_ID=${DISTRO_ID}"
 
@@ -139,8 +143,10 @@ if [ -n "$EXPECTED_DISTRO" ] && [ "$DISTRO_ID" != "$EXPECTED_DISTRO" ]; then
   exit 1
 fi
 
-ROOT_DEV="$(findmnt -n -o SOURCE / || true)"
-KERNEL_PATH="$(ls -1 /boot/vmlinuz-* 2>/dev/null | sort | tail -n 1 || true)"
+ROOT_DEV="${GASLUX_ROOT_DEV_OVERRIDE:-$(findmnt -n -o SOURCE / 2>/dev/null || true)}"
+ROOT_FSTYPE="${GASLUX_ROOT_FSTYPE_OVERRIDE:-$(findmnt -n -o FSTYPE / 2>/dev/null || true)}"
+KERNEL_PATH="$(ls -1 "$BOOT_DIR"/vmlinuz-* 2>/dev/null | sort | tail -n 1 || true)"
+KERNEL_SHA=""
 if [ -n "$KERNEL_PATH" ] && [ -r "$KERNEL_PATH" ]; then
   KERNEL_SHA="$(sha256sum "$KERNEL_PATH" | awk '{print $1}')"
   emit "GASLUX_KERNEL_SHA256=${KERNEL_SHA}"
@@ -148,19 +154,51 @@ fi
 if [ -n "$ROOT_DEV" ]; then
   emit "GASLUX_ROOT_DEV=${ROOT_DEV}"
 fi
+if [ -n "$ROOT_FSTYPE" ]; then
+  emit "GASLUX_ROOT_FSTYPE=${ROOT_FSTYPE}"
+fi
+
+is_live_fs() {
+  case "${ROOT_FSTYPE}" in
+    overlay|tmpfs|squashfs|ramfs|aufs|"") return 0 ;;
+    *) return 1 ;;
+  esac
+}
 
 case "$PHASE" in
   install_handoff)
+    if is_live_fs || [ -z "$ROOT_DEV" ] || [ ! -r "$FSTAB_PATH" ] || [ -z "$KERNEL_SHA" ]; then
+      emit "GASLUX_UNVERIFIED_PHASE=install_handoff"
+      exit 3
+    fi
+    emit "GASLUX_INSTALL_STATE_VERIFIED=1"
     emit "GASLUX_INSTALL_OK"
     ;;
   first_boot)
+    if is_live_fs || [ -z "$ROOT_DEV" ] || [ -z "$KERNEL_SHA" ]; then
+      emit "GASLUX_UNVERIFIED_PHASE=first_boot"
+      exit 3
+    fi
     emit "GASLUX_LINUX_BOOT_OK"
     ;;
   update_reboot)
+    PREV_BOOT_ID="${GASLUX_PREV_BOOT_ID:-}"
+    CUR_BOOT_ID=""
+    if [ -r "$BOOT_ID_PATH" ]; then
+      CUR_BOOT_ID="$(tr -d ' \t\r\n' < "$BOOT_ID_PATH")"
+    fi
+    if is_live_fs || [ -z "$KERNEL_SHA" ] || [ -z "$PREV_BOOT_ID" ] || [ -z "$CUR_BOOT_ID" ] || [ "$CUR_BOOT_ID" = "$PREV_BOOT_ID" ]; then
+      emit "GASLUX_UNVERIFIED_PHASE=update_reboot"
+      exit 3
+    fi
+    emit "GASLUX_BOOT_ID=${CUR_BOOT_ID}"
     emit "GASLUX_UPDATE_REBOOT_OK"
     ;;
   rollback)
-    emit "GASLUX_ROLLBACK_OK"
+    # Rollback cannot be self-certified solely by passing phase=rollback from a
+    # Linux shell; require independent Windows-side verification in the runner.
+    emit "GASLUX_UNVERIFIED_PHASE=rollback"
+    exit 3
     ;;
   *)
     emit "GASLUX_ERROR=unknown_phase:${PHASE}"
