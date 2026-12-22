@@ -1,0 +1,446 @@
+#!/usr/bin/env python3
+"""Disposable multi-phase QEMU lifecycle runner for Gaslux VM acceptance.
+
+Reuses gaslux_vm_boot_harness safety and firmware invariants while executing
+real disposable QCOW2 overlay phases:
+  1. base_windows_boot
+  2. linux_install_handoff (with SHA-256 verified read-only ISO)
+  3. installed_linux_boot
+  4. windows_return_boot
+  5. update_and_reboot
+  6. uninstall_and_rollback
+
+Safety invariants (per AGENTS.md):
+- Refuses /dev/* paths and non-regular files for overlays, ISOs, seed disks, and firmware vars.
+- Hard-rejects unsupported firmware/distro combinations (e.g. bazzite + bios-mbr).
+- Never marks a phase verified unless QEMU actually ran and matched all required serial markers.
+- Never sets full_lifecycle_verified=True unless every phase in LIFECYCLE_PHASES is verified.
+"""
+from __future__ import annotations
+
+import argparse
+from dataclasses import dataclass
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import stat
+import subprocess
+import sys
+import tempfile
+import time
+from typing import Any
+
+TOOLS_DIR = Path(__file__).resolve().parent
+if str(TOOLS_DIR) not in sys.path:
+    sys.path.insert(0, str(TOOLS_DIR))
+
+import gaslux_vm_boot_harness as boot_harness  # noqa: E402
+from gaslux_vm_boot_harness import HarnessError  # noqa: E402
+
+
+@dataclass(frozen=True)
+class LifecyclePhase:
+    name: str
+    default_markers: tuple[str, ...]
+    requires_iso: bool = False
+    boot_from_cdrom: bool = False
+
+
+LIFECYCLE_PHASES: tuple[LifecyclePhase, ...] = (
+    LifecyclePhase("base_windows_boot", ("GASLUX_WIN_READY",)),
+    LifecyclePhase("linux_install_handoff", ("GASLUX_INSTALL_OK",), requires_iso=True, boot_from_cdrom=True),
+    LifecyclePhase("installed_linux_boot", ("GASLUX_LINUX_BOOT_OK",)),
+    LifecyclePhase("windows_return_boot", ("GASLUX_WINDOWS_RETURN_OK",)),
+    LifecyclePhase("update_and_reboot", ("GASLUX_UPDATE_REBOOT_OK",)),
+    LifecyclePhase("uninstall_and_rollback", ("GASLUX_ROLLBACK_OK",)),
+)
+
+VALID_PLATFORMS = ("windows10-bios-mbr", "windows10-uefi-gpt", "windows11-uefi-gpt")
+SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
+SHA40_RE = re.compile(r"^[0-9a-f]{40}$")
+
+
+def validate_regular_file_path(path: Path, label: str, *, must_exist: bool = True) -> None:
+    raw = str(path)
+    if raw.startswith("/dev/"):
+        raise HarnessError(f"Refusing block/device path for {label}: {raw}")
+    if not must_exist:
+        return
+    if not path.exists():
+        raise HarnessError(f"{label} file does not exist: {raw}")
+    if not stat.S_ISREG(path.stat().st_mode):
+        raise HarnessError(f"{label} path is not a regular file: {raw}")
+
+
+def verify_iso_sha256(iso_path: Path, expected_sha256: str) -> str:
+    expected = expected_sha256.strip().lower()
+    if not SHA256_RE.fullmatch(expected):
+        raise HarnessError(f"Invalid expected ISO SHA-256 digest: {expected_sha256!r}")
+    validate_regular_file_path(iso_path, "iso", must_exist=True)
+    actual = boot_harness.sha256_file(iso_path)
+    if actual != expected:
+        raise HarnessError(f"ISO SHA-256 mismatch for {iso_path}: expected {expected}, got {actual}")
+    return actual
+
+
+def build_phase_qemu_command(
+    *,
+    overlay: Path,
+    firmware: str,
+    kvm_available: bool,
+    memory_mb: int,
+    cpus: int,
+    serial_log: Path,
+    ovmf_code: Path | None = None,
+    ovmf_vars_copy: Path | None = None,
+    qmp_socket: Path | None = None,
+    iso_path: Path | None = None,
+    seed_disk: Path | None = None,
+    boot_from_cdrom: bool = False,
+    snapshot: bool = False,
+) -> list[str]:
+    boot_harness.validate_overlay_path(overlay) if overlay.exists() else validate_regular_file_path(
+        overlay, "overlay", must_exist=False
+    )
+    accel = "kvm" if kvm_available else "tcg,thread=multi"
+    cpu_model = "host" if kvm_available else "qemu64"
+
+    cmd: list[str] = [
+        "qemu-system-x86_64",
+        "-name",
+        f"gaslux-lifecycle-{firmware}",
+        "-accel",
+        accel,
+        "-cpu",
+        cpu_model,
+        "-smp",
+        str(cpus),
+        "-m",
+        str(memory_mb),
+        "-no-reboot",
+        "-display",
+        "none",
+        "-vga",
+        "std",
+        "-monitor",
+        "none",
+        "-serial",
+        f"file:{serial_log}",
+    ]
+    if snapshot:
+        cmd.append("-snapshot")
+
+    if firmware == "uefi-gpt":
+        if ovmf_code is None or ovmf_vars_copy is None:
+            raise HarnessError("uefi-gpt firmware requires OVMF code and disposable OVMF vars copy.")
+        cmd.extend(
+            [
+                "-machine",
+                "q35",
+                "-drive",
+                f"if=pflash,format=raw,readonly=on,file={ovmf_code}",
+                "-drive",
+                f"if=pflash,format=raw,file={ovmf_vars_copy}",
+                "-drive",
+                f"if=none,id=osdisk,file={overlay},format=qcow2",
+                "-device",
+                "ide-hd,drive=osdisk,bus=ide.0",
+            ]
+        )
+        if iso_path is not None:
+            validate_regular_file_path(iso_path, "iso", must_exist=False)
+            cmd.extend(
+                [
+                    "-drive",
+                    f"if=none,id=installiso,file={iso_path},media=cdrom,readonly=on",
+                    "-device",
+                    "ide-cd,drive=installiso,bus=ide.1" + (",bootindex=1" if boot_from_cdrom else ""),
+                ]
+            )
+    else:
+        cmd.extend(
+            [
+                "-machine",
+                "pc",
+                "-drive",
+                f"if=ide,index=0,media=disk,format=qcow2,file={overlay}",
+            ]
+        )
+        if iso_path is not None:
+            validate_regular_file_path(iso_path, "iso", must_exist=False)
+            cmd.extend(
+                [
+                    "-drive",
+                    f"if=ide,index=1,media=cdrom,readonly=on,file={iso_path}",
+                ]
+            )
+        if boot_from_cdrom:
+            cmd.extend(["-boot", "order=d,once=d"])
+
+    if seed_disk is not None:
+        validate_regular_file_path(seed_disk, "seed_disk", must_exist=False)
+        cmd.extend(["-drive", f"if=virtio,format=raw,readonly=on,file={seed_disk}"])
+
+    if qmp_socket is not None:
+        cmd.extend(["-qmp", f"unix:{qmp_socket},server,nowait"])
+
+    return cmd
+
+
+def wait_for_serial_markers(
+    serial_log: Path,
+    required_markers: tuple[str, ...],
+    *,
+    timeout_seconds: float,
+    proc: subprocess.Popen[str] | None = None,
+    poll_interval: float = 1.0,
+) -> tuple[bool, list[str], list[str]]:
+    deadline = time.monotonic() + max(0.0, timeout_seconds)
+    matched: list[str] = []
+    missing = list(required_markers)
+    while True:
+        text = serial_log.read_text(encoding="utf-8", errors="replace") if serial_log.exists() else ""
+        matched = [m for m in required_markers if m in text]
+        missing = [m for m in required_markers if m not in text]
+        if not missing:
+            return True, matched, []
+        if proc is not None and proc.poll() is not None:
+            return False, matched, missing
+        if time.monotonic() >= deadline:
+            return False, matched, missing
+        time.sleep(poll_interval)
+
+
+def format_vm_marker(
+    *,
+    distro: str,
+    platform: str,
+    head: str,
+    base: str,
+    run_id: int,
+    artifact_id: int,
+    sha256_digest: str,
+    full_lifecycle_verified: bool,
+) -> str:
+    if not full_lifecycle_verified:
+        raise HarnessError("Refusing to emit GASLUX-VM-V1 marker without full_lifecycle_verified=True")
+    if platform not in VALID_PLATFORMS:
+        raise HarnessError(f"Unsupported VM platform: {platform!r}")
+    if distro == "bazzite" and platform == "windows10-bios-mbr":
+        raise HarnessError("Bazzite cannot emit windows10-bios-mbr marker")
+    if not (SHA40_RE.fullmatch(head) and SHA40_RE.fullmatch(base) and SHA256_RE.fullmatch(sha256_digest)):
+        raise HarnessError("Invalid SHA format for GASLUX-VM-V1 marker")
+    if run_id <= 0 or artifact_id <= 0:
+        raise HarnessError("run_id and artifact_id must be positive integers")
+    return (
+        f"GASLUX-VM-V1 distro={distro} platform={platform} "
+        f"head={head} base={base} run={run_id} artifact={artifact_id} sha256={sha256_digest}"
+    )
+
+
+def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
+    boot_harness.validate_compatibility(args.distro, args.firmware)
+    overlay = Path(args.overlay)
+    validate_regular_file_path(overlay, "overlay", must_exist=not args.dry_run)
+
+    iso_path = Path(args.iso) if args.iso else None
+    iso_sha_verified: str | None = None
+    if iso_path is not None:
+        if args.dry_run:
+            validate_regular_file_path(iso_path, "iso", must_exist=False)
+        else:
+            if not args.iso_sha256:
+                raise HarnessError("--iso-sha256 is required whenever --iso is provided.")
+            iso_sha_verified = verify_iso_sha256(iso_path, args.iso_sha256)
+
+    seed_disk = Path(args.seed_disk) if args.seed_disk else None
+    if seed_disk is not None:
+        validate_regular_file_path(seed_disk, "seed_disk", must_exist=not args.dry_run)
+
+    evidence_dir = Path(args.evidence_dir)
+    evidence_dir.mkdir(parents=True, exist_ok=True)
+    receipt_path = Path(args.receipt)
+    receipt_path.parent.mkdir(parents=True, exist_ok=True)
+
+    kvm_available = False if args.force_tcg else boot_harness.detect_kvm_available()
+    persist_overlay = bool(args.persist_overlay)
+
+    with tempfile.TemporaryDirectory(prefix="gaslux-lifecycle-") as tmp:
+        tmp_dir = Path(tmp)
+        ovmf_code: Path | None = None
+        ovmf_vars_copy: Path | None = None
+        if args.firmware == "uefi-gpt":
+            if args.dry_run:
+                ovmf_code = Path(args.ovmf_code or boot_harness.DEFAULT_OVMF_CODE_CANDIDATES[0])
+                ovmf_vars_copy = tmp_dir / "OVMF_VARS.fd"
+            else:
+                ovmf_code = boot_harness.find_ovmf_file(
+                    args.ovmf_code, boot_harness.DEFAULT_OVMF_CODE_CANDIDATES, "OVMF_CODE"
+                )
+                src_vars = boot_harness.find_ovmf_file(
+                    args.ovmf_vars, boot_harness.DEFAULT_OVMF_VARS_CANDIDATES, "OVMF_VARS"
+                )
+                ovmf_vars_copy = tmp_dir / "OVMF_VARS.fd"
+                shutil.copy2(src_vars, ovmf_vars_copy)
+
+        phase_results: list[dict[str, Any]] = []
+        prior_ok = True
+        for phase in LIFECYCLE_PHASES:
+            serial_log = evidence_dir / f"{phase.name}-serial.log"
+            qmp_socket = tmp_dir / f"{phase.name}-qmp.sock"
+            phase_iso = iso_path if phase.requires_iso else None
+            cmd = build_phase_qemu_command(
+                overlay=overlay,
+                firmware=args.firmware,
+                kvm_available=kvm_available,
+                memory_mb=args.memory_mb,
+                cpus=args.cpus,
+                serial_log=serial_log,
+                ovmf_code=ovmf_code,
+                ovmf_vars_copy=ovmf_vars_copy,
+                qmp_socket=qmp_socket,
+                iso_path=phase_iso,
+                seed_disk=seed_disk,
+                boot_from_cdrom=phase.boot_from_cdrom,
+                snapshot=not persist_overlay,
+            )
+
+            if args.dry_run:
+                phase_results.append(
+                    {
+                        "phase": phase.name,
+                        "executed": False,
+                        "verified": False,
+                        "required_markers": list(phase.default_markers),
+                        "matched_markers": [],
+                        "missing_markers": list(phase.default_markers),
+                        "qemu_command": cmd,
+                    }
+                )
+                continue
+
+            if not prior_ok or (phase.requires_iso and iso_sha_verified is None) or (
+                phase.name != "base_windows_boot" and not persist_overlay
+            ):
+                reason = (
+                    "missing_verified_iso"
+                    if (phase.requires_iso and iso_sha_verified is None)
+                    else ("persist_overlay_disabled" if not persist_overlay else "prior_phase_unverified")
+                )
+                phase_results.append(
+                    {
+                        "phase": phase.name,
+                        "executed": False,
+                        "verified": False,
+                        "skip_reason": reason,
+                        "required_markers": list(phase.default_markers),
+                        "matched_markers": [],
+                        "missing_markers": list(phase.default_markers),
+                    }
+                )
+                prior_ok = False
+                continue
+
+            proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+            matched_all = False
+            matched: list[str] = []
+            missing = list(phase.default_markers)
+            qmp_error: str | None = None
+            try:
+                matched_all, matched, missing = wait_for_serial_markers(
+                    serial_log,
+                    phase.default_markers,
+                    timeout_seconds=args.phase_timeout_seconds,
+                    proc=proc,
+                )
+                if proc.poll() is None and qmp_socket.exists():
+                    try:
+                        boot_harness.qmp_send(
+                            qmp_socket,
+                            [{"execute": "system_powerdown"}, {"execute": "quit"}],
+                            timeout=15.0,
+                        )
+                    except Exception as exc:  # noqa: BLE001
+                        qmp_error = f"{type(exc).__name__}: {exc}"
+                if proc.poll() is None:
+                    proc.terminate()
+                    try:
+                        proc.wait(timeout=15)
+                    except subprocess.TimeoutExpired:
+                        proc.kill()
+                        proc.wait(timeout=5)
+            finally:
+                if proc.stdout:
+                    proc.stdout.close()
+                if proc.stderr:
+                    proc.stderr.close()
+
+            phase_results.append(
+                {
+                    "phase": phase.name,
+                    "executed": True,
+                    "verified": bool(matched_all),
+                    "required_markers": list(phase.default_markers),
+                    "matched_markers": matched,
+                    "missing_markers": missing,
+                    "serial_log": str(serial_log),
+                    "qmp_error": qmp_error,
+                }
+            )
+            prior_ok = bool(matched_all)
+
+        full_verified = (not args.dry_run) and all(item["verified"] for item in phase_results)
+        receipt = {
+            "schema": "gaslux-vm-lifecycle-receipt-v1",
+            "distro": args.distro,
+            "firmware": args.firmware,
+            "status": "dry_run_validated" if args.dry_run else (
+                "full_lifecycle_verified" if full_verified else "incomplete_or_unverified"
+            ),
+            "qemu_accel": "kvm" if kvm_available else "tcg",
+            "persist_overlay": persist_overlay,
+            "iso_sha256_verified": iso_sha_verified,
+            "physical_disk_touched": False,
+            "full_lifecycle_verified": full_verified,
+            "release_eligible": False,
+            "phases": phase_results,
+        }
+        receipt_path.write_text(json.dumps(receipt, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        return receipt
+
+
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--overlay", required=True, help="Path to disposable QCOW2 overlay file.")
+    parser.add_argument("--firmware", required=True, choices=boot_harness.SUPPORTED_FIRMWARES)
+    parser.add_argument("--distro", required=True)
+    parser.add_argument("--iso", help="Optional read-only distro ISO for install handoff.")
+    parser.add_argument("--iso-sha256", help="Required 64-hex SHA-256 when --iso is provided.")
+    parser.add_argument("--seed-disk", help="Optional read-only raw seed disk.")
+    parser.add_argument("--evidence-dir", required=True, help="Directory for per-phase serial logs.")
+    parser.add_argument("--receipt", required=True, help="Output JSON receipt path.")
+    parser.add_argument("--memory-mb", type=int, default=4096)
+    parser.add_argument("--cpus", type=int, default=2)
+    parser.add_argument("--phase-timeout-seconds", type=int, default=300)
+    parser.add_argument("--ovmf-code")
+    parser.add_argument("--ovmf-vars")
+    parser.add_argument("--persist-overlay", action="store_true")
+    parser.add_argument("--force-tcg", action="store_true")
+    parser.add_argument("--dry-run", action="store_true")
+    return parser.parse_args(argv)
+
+
+def main(argv: list[str] | None = None) -> int:
+    try:
+        args = parse_args(argv)
+        run_lifecycle(args)
+        return 0
+    except HarnessError as exc:
+        print(f"GASLUX_LIFECYCLE_ERROR: {exc}", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
