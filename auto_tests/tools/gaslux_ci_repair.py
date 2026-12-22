@@ -78,9 +78,11 @@ def classify_failure(
         or "w291" in lowered
         or "w293" in lowered
         or "w292" in lowered
-        or "e302" in lowered
     ):
         kinds.append("ruff_format_or_lint")
+
+    if any(code in lowered for code in ("e302", "e303", "e305")):
+        kinds.append("ruff_blank_lines")
 
     if dev_ci_bytes is not None:
         extracted = resolver._extract_workflow_tests(dev_ci_bytes)
@@ -114,6 +116,51 @@ def _clean_python_format(raw: bytes) -> bytes:
     out = "\n".join(line.rstrip(" \t") for line in text.splitlines()).rstrip("\n") + "\n"
     if ast.dump(ast.parse(text)) != ast.dump(ast.parse(out)):
         raise resolver.ConflictResolutionError("Formatting repair changed Python semantics")
+    return out.encode("utf-8")
+
+
+def _normalize_top_level_blank_lines(raw: bytes) -> bytes:
+    """Normalize blank lines around top-level defs/classes (E302/E303/E305) with AST proof."""
+    text = raw.decode("utf-8").replace("\r\n", "\n")
+    tree = ast.parse(text)
+    lines = text.splitlines()
+    if not tree.body or not lines:
+        return raw
+
+    def _start_line(node: ast.stmt) -> int:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) and node.decorator_list:
+            return min(d.lineno for d in node.decorator_list)
+        return node.lineno
+
+    def _is_def_or_class(node: ast.stmt) -> bool:
+        return isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
+
+    insert_at: dict[int, int] = {}
+    for prev, curr in zip(tree.body, tree.body[1:]):
+        if not (_is_def_or_class(prev) or _is_def_or_class(curr)):
+            continue
+        prev_end = getattr(prev, "end_lineno", prev.lineno)
+        curr_start = _start_line(curr)
+        gap_lines = lines[prev_end : curr_start - 1]
+        if any(line.strip() for line in gap_lines):
+            # Comments sit between statements; avoid shifting comment association.
+            continue
+        insert_at[prev_end] = curr_start - 1
+
+    out_lines: list[str] = []
+    idx = 0
+    while idx < len(lines):
+        out_lines.append(lines[idx])
+        line_no = idx + 1
+        if line_no in insert_at:
+            out_lines.extend(["", ""])
+            idx = insert_at[line_no]
+            continue
+        idx += 1
+
+    out = "\n".join(out_lines).rstrip("\n") + "\n"
+    if ast.dump(ast.parse(text)) != ast.dump(ast.parse(out)):
+        raise resolver.ConflictResolutionError("Blank-line repair changed Python semantics")
     return out.encode("utf-8")
 
 
@@ -216,6 +263,30 @@ def repair_candidate(
         if formatted_any:
             applied.append("ruff_format_or_lint")
 
+    if "ruff_blank_lines" in kinds:
+        normalized_any = False
+        for path in paths:
+            if not path.endswith(".py"):
+                continue
+            current = repaired.get(path, live_files.get(path))
+            if current is None:
+                continue
+            try:
+                normalized = _normalize_top_level_blank_lines(current)
+                resolver._validate_merged_bytes(path, normalized)
+            except (UnicodeDecodeError, SyntaxError, resolver.ConflictResolutionError):
+                return {
+                    "repairable": False,
+                    "reason": "blank_line_repair_failed",
+                    "kinds": kinds,
+                    "updates": {},
+                }
+            normalized_any |= normalized != current
+            if normalized != live_files.get(path):
+                repaired[path] = normalized
+        if normalized_any:
+            applied.append("ruff_blank_lines")
+
     if "crlf_line_endings" in kinds:
         cleaned_any = False
         for path in paths:
@@ -289,7 +360,7 @@ def fetch_failed_job_logs(
     chunks: list[str] = []
     for job in jobs_payload.get("jobs", []):
         conclusion = job.get("conclusion")
-        if conclusion in (None, "success"):
+        if conclusion in (None, "success", "skipped", "neutral"):
             continue
         name = str(job.get("name") or job.get("id") or "unknown")
         failed_jobs.append(name)
