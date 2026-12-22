@@ -141,6 +141,30 @@ class VmLifecycleRunnerTests(unittest.TestCase):
         )
         self.assertTrue(marker.startswith("GASLUX-VM-V1 distro=q4os platform=windows10-uefi-gpt "))
 
+    def test_lifecycle_workflow_p0_contracts(self):
+        import re
+
+        wf_path = Path(__file__).resolve().parents[2] / ".github" / "workflows" / "gaslux-agent-lifecycle-research.yml"
+        text = wf_path.read_text(encoding="utf-8")
+        lines = [line.strip() for line in text.splitlines()]
+        self.assertFalse(
+            any(re.match(r"^if:\s.*secrets\.", line) for line in lines),
+            "secrets context is invalid in GitHub Actions if: conditions",
+        )
+        lifecycle_section = text.split("\n  full-installed-lifecycle:\n", 1)[1]
+        self.assertIn("ref: main", lifecycle_section)
+        self.assertNotIn("github.event.pull_request.head.sha", lifecycle_section)
+        self.assertIn("steps.probe.outputs.use_tailscale == 'true'", lifecycle_section)
+        self.assertIn("--iso ", lifecycle_section)
+        self.assertIn("--iso-sha256 ", lifecycle_section)
+        self.assertIn("release-config.json", lifecycle_section)
+        # Ensure the runner invocation step itself does not receive media or R2 secrets.
+        runner_step = lifecycle_section.split(
+            "      - name: Download pinned Linux ISO and run disposable QEMU 6-phase lifecycle harness (no media secrets)\n",
+            1,
+        )[1].split("      - name: Clean up disposable VM workspace\n", 1)[0]
+        self.assertNotIn("secrets.", runner_step)
+
 
 if __name__ == "__main__":
     unittest.main()

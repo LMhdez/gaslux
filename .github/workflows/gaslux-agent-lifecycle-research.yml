@@ -39,6 +39,7 @@ jobs:
         run: |
           set -euo pipefail
           python3 - <<'PY'
+          import re
           from pathlib import Path
           text = Path('.github/workflows/gaslux-agent-lifecycle-research.yml').read_text()
           lines = [line.strip() for line in text.splitlines()]
@@ -48,7 +49,17 @@ jobs:
           assert 'persist-credentials: false' in lines
           assert all(f'- {d}' in lines for d in ('mint','zorin','cachyos','popos','q4os','bazzite'))
           assert not any(line.startswith('secrets.') for line in lines)
-          print('Six read-only backend roles have no GitHub write authority')
+          assert not any(re.match(r'^if:\s.*secrets\.', line) for line in lines), (
+              'secrets context is invalid in GitHub Actions if: conditions'
+          )
+          lifecycle_section = text.split('\n  full-installed-lifecycle:\n', 1)[1]
+          assert 'github.event.pull_request.head.sha' not in lifecycle_section, (
+              'candidate PR head code must not run inside credentialed full-installed-lifecycle job'
+          )
+          assert '--iso ' in lifecycle_section and '--iso-sha256 ' in lifecycle_section, (
+              'gaslux_vm_lifecycle_runner.py must be invoked with verified --iso and --iso-sha256'
+          )
+          print('Six read-only backend roles have no GitHub write authority; #578 P0 contracts hold')
           PY
       - name: Validate real current-dev research entrypoints before enabling scheduler
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
@@ -361,12 +372,80 @@ jobs:
       max-parallel: 1
       matrix: ${{ fromJSON(needs.plan_vm_acceptance.outputs.matrix) }}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - name: Checkout trusted main harness (never candidate PR head code with media secrets)
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: ${{ github.event.pull_request.head.sha }}
+          ref: main
           persist-credentials: false
+      - name: Resolve pinned distro ISO metadata from trusted release-config.json
+        id: iso
+        env:
+          ROLE: ${{ matrix.role }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -I - <<'PY'
+          import json
+          import os
+          import re
+          from pathlib import Path
+
+          role = os.environ["ROLE"]
+          rows = json.loads(Path("release-config.json").read_text(encoding="utf-8")).get("distributions", [])
+          matches = [r for r in rows if r.get("id") == role]
+          if len(matches) != 1:
+              raise SystemExit(
+                  f"NO_PINNED_ISO_FOR_ROLE: {role!r} is not present in trusted release-config.json; refusing to run without verified ISO."
+              )
+          entry = matches[0]
+          url = str(entry.get("isoInstaller", "")).strip()
+          sha = str(entry.get("isoInstallerSha256", "")).strip().lower()
+          size = int(entry.get("isoInstallerSizeBytes", 0))
+          if not url.startswith("https://"):
+              raise SystemExit(f"INVALID_ISO_URL: {url!r}")
+          if not re.fullmatch(r"[0-9a-f]{64}", sha):
+              raise SystemExit(f"INVALID_ISO_SHA256: {sha!r}")
+          if size <= 0:
+              raise SystemExit(f"INVALID_ISO_SIZE_BYTES: {size!r}")
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
+              fh.write(f"url={url}\n")
+              fh.write(f"sha256={sha}\n")
+              fh.write(f"size_bytes={size}\n")
+          PY
+      - name: Probe private media transport availability
+        id: probe
+        env:
+          HAS_TS_OAUTH: ${{ secrets.TS_OAUTH_CLIENT_ID != '' && secrets.TS_OAUTH_SECRET != '' }}
+          HAS_TS_AUTHKEY: ${{ secrets.TAILSCALE_AUTHKEY != '' }}
+          HAS_MEDIA_URL: ${{ secrets.GASLUX_PRIVATE_WIN_MEDIA_URL != '' }}
+          HAS_MEDIA_SHA: ${{ secrets.GASLUX_PRIVATE_WIN_MEDIA_SHA256 != '' }}
+          HAS_R2_S3: ${{ secrets.R2_ACCOUNT_ID != '' && secrets.R2_ACCESS_KEY_ID != '' && secrets.R2_SECRET_ACCESS_KEY != '' && secrets.R2_BUCKET != '' && secrets.R2_OBJECT_KEY != '' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          media_configured=false
+          use_tailscale=false
+          media_transport=none
+          if [[ "$HAS_R2_S3" == "true" && "$HAS_MEDIA_SHA" == "true" ]]; then
+            media_configured=true
+            media_transport=r2-s3
+          elif [[ "$HAS_MEDIA_URL" == "true" && "$HAS_MEDIA_SHA" == "true" && ("$HAS_TS_OAUTH" == "true" || "$HAS_TS_AUTHKEY" == "true") ]]; then
+            media_configured=true
+            use_tailscale=true
+            media_transport=tailscale-http
+          elif [[ "$HAS_MEDIA_URL" == "true" && "$HAS_MEDIA_SHA" == "true" ]]; then
+            media_configured=true
+            media_transport=http-direct
+          fi
+          echo "media_configured=$media_configured" >> "$GITHUB_OUTPUT"
+          echo "use_tailscale=$use_tailscale" >> "$GITHUB_OUTPUT"
+          echo "media_transport=$media_transport" >> "$GITHUB_OUTPUT"
+          if [[ "$media_configured" != "true" ]]; then
+            echo "::error::Private Windows media transport is not configured."
+            exit 1
+          fi
       - name: Connect Tailscale media transport if required
-        if: secrets.R2_ACCOUNT_ID == '' && (secrets.TS_OAUTH_CLIENT_ID != '' || secrets.TAILSCALE_AUTHKEY != '')
+        if: steps.probe.outputs.use_tailscale == 'true'
         uses: tailscale/github-action@v3
         with:
           oauth-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
@@ -374,11 +453,12 @@ jobs:
           authkey: ${{ secrets.TAILSCALE_AUTHKEY }}
           tags: tag:ci
           args: --accept-dns=false
-      - name: Run disposable QEMU 6-phase lifecycle harness
+      - name: Download and verify private Windows base image and create disposable overlay
+        id: media
         env:
           ROLE: ${{ matrix.role }}
           PLATFORM: ${{ matrix.platform }}
-          FIRMWARE: ${{ matrix.firmware }}
+          MEDIA_TRANSPORT: ${{ steps.probe.outputs.media_transport }}
           MEDIA_URL: ${{ secrets.GASLUX_PRIVATE_WIN_MEDIA_URL }}
           MEDIA_SHA256: ${{ secrets.GASLUX_PRIVATE_WIN_MEDIA_SHA256 }}
           MEDIA_TOKEN: ${{ secrets.GASLUX_PRIVATE_WIN_MEDIA_TOKEN }}
@@ -396,11 +476,11 @@ jobs:
           sudo apt-get install -y -qq qemu-utils qemu-system-x86 ovmf curl ca-certificates zstd jq >/dev/null
 
           workdir=$(mktemp -d "$RUNNER_TEMP/gaslux-full-vm.XXXXXXXX")
-          trap 'rm -rf "$workdir"' EXIT
+          echo "workdir=$workdir" >> "$GITHUB_OUTPUT"
           base_img="$workdir/windows-base.qcow2"
           overlay_img="$workdir/overlay-${ROLE}-${PLATFORM}.qcow2"
           is_zst=false
-          if [[ -n "$R2_ACCOUNT_ID" && -n "$R2_ACCESS_KEY_ID" && -n "$R2_SECRET_ACCESS_KEY" && -n "$R2_BUCKET" && -n "$R2_OBJECT_KEY" ]]; then
+          if [[ "$MEDIA_TRANSPORT" == "r2-s3" ]]; then
             [[ "$R2_OBJECT_KEY" == *.zst ]] && is_zst=true
             download_target="$base_img"
             [[ "$is_zst" == "true" ]] && download_target="${base_img}.zst"
@@ -428,14 +508,40 @@ jobs:
             zstd -d -T0 --rm "$download_target" -o "$base_img"
           fi
           qemu-img create -f qcow2 -b "$base_img" -F qcow2 "$overlay_img" >/dev/null
+          echo "overlay_img=$overlay_img" >> "$GITHUB_OUTPUT"
+      - name: Download pinned Linux ISO and run disposable QEMU 6-phase lifecycle harness (no media secrets)
+        env:
+          ROLE: ${{ matrix.role }}
+          FIRMWARE: ${{ matrix.firmware }}
+          WORKDIR: ${{ steps.media.outputs.workdir }}
+          OVERLAY_IMG: ${{ steps.media.outputs.overlay_img }}
+          ISO_URL: ${{ steps.iso.outputs.url }}
+          ISO_SHA256: ${{ steps.iso.outputs.sha256 }}
+          ISO_SIZE_BYTES: ${{ steps.iso.outputs.size_bytes }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          iso_img="$WORKDIR/${ROLE}.iso"
+          curl --fail --location --silent --show-error --continue-at - --retry 5 --retry-delay 5 --retry-all-errors \
+            --connect-timeout 30 --max-time 3600 "$ISO_URL" -o "$iso_img"
+          test "$(stat -c %s "$iso_img")" = "$ISO_SIZE_BYTES"
+          echo "${ISO_SHA256}  $iso_img" | sha256sum -c -
           mkdir -p evidence
           python3 -I auto_tests/tools/gaslux_vm_lifecycle_runner.py \
-            --overlay "$overlay_img" \
+            --overlay "$OVERLAY_IMG" \
             --firmware "$FIRMWARE" \
             --distro "$ROLE" \
+            --iso "$iso_img" \
+            --iso-sha256 "$ISO_SHA256" \
             --evidence-dir evidence/serial \
             --receipt evidence/lifecycle-receipt.json \
             --persist-overlay
+      - name: Clean up disposable VM workspace
+        if: always() && steps.media.outputs.workdir != ''
+        env:
+          WORKDIR: ${{ steps.media.outputs.workdir }}
+        shell: bash
+        run: rm -rf "$WORKDIR"
       - name: Upload full VM lifecycle artifact
         if: always() && hashFiles('evidence/lifecycle-receipt.json') != ''
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
