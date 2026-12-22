@@ -455,6 +455,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GASLUX_AUTONOMY_PAUSED: ${{ vars.GASLUX_AUTONOMY_PAUSED }}
+          GASLUX_DEV_AUTONOMY_ENABLED: ${{ vars.GASLUX_DEV_AUTONOMY_ENABLED }}
+          GASLUX_PRODUCTION_MERGE_ENABLED: ${{ vars.GASLUX_PRODUCTION_MERGE_ENABLED }}
         run: |
           set -euo pipefail
           mkdir -p evidence
@@ -462,6 +464,10 @@ jobs:
           cat evidence/duplicate-reconciliation.json
           python3 -I auto_tests/tools/gaslux_agent_reconcile.py --close-integrated-history > evidence/historical-closure.json
           cat evidence/historical-closure.json
+          if [[ "${GASLUX_DEV_AUTONOMY_ENABLED:-false}" == "true" && "${GASLUX_PRODUCTION_MERGE_ENABLED:-true}" == "false" ]]; then
+            python3 -I auto_tests/tools/gaslux_agent_reconcile.py --reconcile-dev-history > evidence/dev-historical-reconciliation.json
+            cat evidence/dev-historical-reconciliation.json
+          fi
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
@@ -469,6 +475,7 @@ jobs:
           path: |
             evidence/duplicate-reconciliation.json
             evidence/historical-closure.json
+            evidence/dev-historical-reconciliation.json
           if-no-files-found: warn
           retention-days: 14
 
