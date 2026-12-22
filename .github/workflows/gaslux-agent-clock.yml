@@ -14,7 +14,6 @@ on:
       - Multidistro legacy backend contract tests
       - Zorin 18.1 official ISO legacy prewrite proof (read-only)
       - Compact Windows plus Mint target disk - real sparse QEMU allocation
-      - GASLUX-INTEGRATOR - scheduled exact-HEAD dev merge
     types: [completed]
   workflow_dispatch:
     inputs:
@@ -421,13 +420,7 @@ jobs:
       (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.role == 'auto') ||
        (github.event_name == 'workflow_run' &&
         github.event.workflow_run.head_repository.full_name == 'LMhdez/gaslux' &&
-        (github.event.workflow_run.event == 'pull_request' ||
-         (github.event.workflow_run.name == 'GASLUX-INTEGRATOR - scheduled exact-HEAD dev merge' &&
-          github.event.workflow_run.conclusion == 'success' &&
-          github.event.workflow_run.head_branch == 'main' &&
-          (github.event.workflow_run.event == 'schedule' ||
-           github.event.workflow_run.event == 'workflow_dispatch' ||
-           github.event.workflow_run.event == 'push')))))
+        github.event.workflow_run.event == 'pull_request'))
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
