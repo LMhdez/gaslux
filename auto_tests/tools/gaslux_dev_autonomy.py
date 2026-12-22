@@ -1480,6 +1480,16 @@ def discover_functional_gaps(live, *, fetch_live_bytes=None):
          "assets/live/gaslux_q4os_calamares_adapter.py", "assets/live/gaslux_q4os_preflight.py", "calamares"),
         ("mint-live-installer-integration", ["mint"],
          "assets/live/gaslux_mint_live_adapter.py", "assets/live/gaslux_distribution_capabilities.py", "live-installer"),
+        ("zorin-live-installer-integration", ["zorin"],
+         "assets/live/gaslux_zorin_live_adapter.py", "assets/live/gaslux_distribution_capabilities.py", "zorin"),
+        ("popos-boot-integration", ["popos"],
+         "assets/live/gaslux_popos_boot_adapter.py", "assets/live/gaslux_popos_distinst_adapter.py", "systemd-boot"),
+        ("bazzite-rollback-integration", ["bazzite"],
+         "assets/live/gaslux_bazzite_rollback_adapter.py", "assets/live/gaslux_bazzite_bootc_adapter.py", "bootc"),
+        ("hop-installer-integration", ["mint", "zorin", "cachyos", "popos", "q4os", "bazzite"],
+         "assets/live/gaslux_hop_installer_adapter.py", "assets/live/gaslux_hop_shrink_adapter.py", "hop"),
+        ("observer-collector-integration", ["mint", "zorin", "cachyos", "popos", "q4os", "bazzite"],
+         "assets/live/gaslux_observer_collector_adapter.py", "assets/live/gaslux_distribution_capabilities.py", "observer"),
     )
     for gap_id, roles, expected_mod, consumer_path, keyword in capability_probes:
         if expected_mod not in live:
@@ -1493,13 +1503,11 @@ def discover_functional_gaps(live, *, fetch_live_bytes=None):
                 "keyword": keyword,
             })
     # 2. Any live Python product module missing a matching behavioral test
-    test_names = [p for p in live if p.startswith("auto_tests/tests/test_") and p.endswith(".py")]
     for path in sorted(live):
         if path.startswith("assets/live/gaslux_") and path.endswith(".py"):
             stem = path.removeprefix("assets/live/gaslux_").removesuffix(".py")
             test_path = f"auto_tests/tests/test_{stem}.py"
-            prefix_token = stem.split("_")[0]
-            if test_path not in live and not any(prefix_token in t and "preflight" in t for t in test_names):
+            if test_path not in live:
                 gaps.append({
                     "id": f"test-gap-{stem}".replace("_", "-"),
                     "kind": "missing_behavioral_test",
@@ -1939,9 +1947,14 @@ def generation_matrix():
 
     if os.getenv("GASLUX_BACKLOG_OPEN") == "true":
         target = parse_backlog_investigation(os.getenv("GASLUX_BACKLOG_INVESTIGATION", ""), base)
-        lanes = ([{"gap": target["gap"], "lane": 0, "cloud": False,
-                   "investigation": json.dumps(target, separators=(",", ":"))}]
-                 if target and any(gap["id"] == target["gap"] for gap in gaps) else [])
+        if target and any(gap["id"] == target["gap"] for gap in gaps):
+            lanes = [{"gap": target["gap"], "lane": 0, "cloud": False,
+                      "investigation": json.dumps(target, separators=(",", ":"))}]
+        elif os.getenv("GASLUX_BACKLOG_ALL_BLOCKED") == "true" and not os.getenv("GASLUX_BACKLOG_INVESTIGATION"):
+            lanes = select_generation_lanes(gaps, published=published,
+                                            run_number=os.getenv("GITHUB_RUN_NUMBER", "0"))
+        else:
+            lanes = []
     else:
         lanes = select_generation_lanes(gaps, published=published,
                                         run_number=os.getenv("GITHUB_RUN_NUMBER", "0"))
@@ -2055,13 +2068,13 @@ def generate_candidate_artifact(output_path, *, binary, repo, mode, evidence, ri
                     else:
                         upstream = search_upstream_for_gap(gap, configured_sources(), get=_upstream_get)
                     if upstream is None:
-                        observation["status"] = "no_verified_upstream"
-                        continue
-                    observation["upstream"] = {
-                        "repository": upstream["repository"], "commit": upstream["commit"],
-                        "path": upstream["path"], "spdx": upstream["license"]["spdx"],
-                        "origin": upstream.get("evidence_origin", "live_verified"),
-                    }
+                        observation["upstream_status"] = "none_found_proceeding_from_live_repo"
+                    else:
+                        observation["upstream"] = {
+                            "repository": upstream["repository"], "commit": upstream["commit"],
+                            "path": upstream["path"], "spdx": upstream["license"]["spdx"],
+                            "origin": upstream.get("evidence_origin", "live_verified"),
+                        }
                 accepted, observation["attempts"] = generator.generate(
                     binary, ripgrep, repo, base, gap, upstream, router, mode=mode, start_time=started, compare=probe,
                     **({"investigation": investigation} if investigation is not None else {}),
@@ -2980,8 +2993,9 @@ def tick(role, *, candidate_path=None, candidate_dir=None, generated_only=False,
                 report(status="backlog_first", open_count=len(backlog),
                        oldest=backlog[0]["number"], prs=[pr["number"] for pr in backlog],
                        new_feature_publication=False)
-                recover_backlog("factory", all_prs, base, live)
-                return
+                recovered = recover_backlog("factory", all_prs, base, live)
+                if recovered or os.getenv("GASLUX_BACKLOG_ALL_BLOCKED") != "true":
+                    return
         candidates = ([candidate_path] if candidate_path else [])
         if candidate_dir:
             candidates.extend(generation_artifacts(candidate_dir))
@@ -3024,6 +3038,9 @@ def tick(role, *, candidate_path=None, candidate_dir=None, generated_only=False,
                 if target:
                     with open(gh_out, "a", encoding="utf-8") as out:
                         out.write("investigation=" + json.dumps(target, separators=(",", ":")) + "\n")
+                else:
+                    with open(gh_out, "a", encoding="utf-8") as out:
+                        out.write("backlog_all_blocked=true\n")
         return
     non_main_prs = [pr for pr in all_prs if (pr.get("base") or {}).get("ref") != "main"]
     tasks = discover(base, live, non_main_prs, api, tree)
@@ -3048,14 +3065,18 @@ def tick(role, *, candidate_path=None, candidate_dir=None, generated_only=False,
             report(status="upstream_import_ready", id=item["id"], repository=item["repository"],
                    roles=item["roles"], files=sorted(item["updates"].keys()))
         gaps = discover_functional_gaps(live)
-        inf_ok = inference_available()
+        local_inf_ok = inference_available()
+        cloud_inf_enabled = os.getenv("GASLUX_CLOUD_INFERENCE_ENABLED", "").strip().lower() == "true"
         report(status="general_gaps", count=len(gaps), top_gap=gaps[0]["id"] if gaps else None,
-               inference_available=inf_ok)
+               inference_available=(local_inf_ok or cloud_inf_enabled),
+               local_inference_available=local_inf_ok,
+               cloud_inference_enabled=cloud_inf_enabled)
         gh_out = os.getenv("GITHUB_OUTPUT")
         if gh_out:
             with open(gh_out, "a", encoding="utf-8") as out_f:
                 out_f.write(f"general_gap={'true' if gaps else 'false'}\n")
                 out_f.write(f"backlog_open={'true' if backlog else 'false'}\n")
+                out_f.write(f"cloud_inference_enabled={'true' if cloud_inf_enabled else 'false'}\n")
                 out_f.write("backlog_snapshot=" + json.dumps(
                     backlog_snapshot(pr_inventory), separators=(",", ":")) + "\n")
         run = os.getenv("GITHUB_RUN_NUMBER", "")

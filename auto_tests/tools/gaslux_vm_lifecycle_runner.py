@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import argparse
 from dataclasses import dataclass
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -378,15 +379,33 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
                 if proc.stderr:
                     proc.stderr.close()
 
+            serial_bytes = serial_log.stat().st_size if serial_log.is_file() else 0
+            serial_sha256 = (
+                hashlib.sha256(serial_log.read_bytes()).hexdigest()
+                if serial_log.is_file()
+                else None
+            )
+            if matched_all:
+                diagnosis = "ok"
+            elif serial_bytes == 0:
+                diagnosis = "no_serial_output"
+            elif proc.returncode == 0:
+                diagnosis = "boot_reset_before_markers"
+            else:
+                diagnosis = "markers_missing_timeout"
             phase_results.append(
                 {
                     "phase": phase.name,
                     "executed": True,
                     "verified": bool(matched_all),
+                    "failure_diagnosis": diagnosis,
+                    "exit_code": proc.returncode,
                     "required_markers": list(phase.default_markers),
                     "matched_markers": matched,
                     "missing_markers": missing,
                     "serial_log": str(serial_log),
+                    "serial_log_bytes": serial_bytes,
+                    "serial_log_sha256": serial_sha256,
                     "qmp_error": qmp_error,
                 }
             )

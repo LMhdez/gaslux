@@ -11,6 +11,18 @@ on:
         description: Run the verified official Mint ISO inside a disposable QEMU guest
         type: boolean
         default: false
+      run_vm_lifecycle:
+        description: Run the 6-phase disposable QEMU full-installed-lifecycle harness for a single distro/platform
+        type: boolean
+        default: false
+      vm_role:
+        description: Distribution role for workflow_dispatch full-installed-lifecycle (mint, zorin, cachyos, popos, q4os, bazzite)
+        type: string
+        default: ''
+      vm_platform:
+        description: Platform for workflow_dispatch full-installed-lifecycle (windows10-bios-mbr, windows10-uefi-gpt, windows11-uefi-gpt)
+        type: string
+        default: ''
   pull_request:
     branches: [dev, main]
   push:
@@ -320,9 +332,12 @@ jobs:
     if: >-
       vars.GASLUX_AUTONOMY_PAUSED != 'true' &&
       github.repository == 'LMhdez/gaslux' &&
-      github.event_name == 'pull_request' &&
-      github.event.pull_request.head.repo.full_name == 'LMhdez/gaslux' &&
-      startsWith(github.head_ref, 'bot/gaslux-pins-')
+      ((github.event_name == 'pull_request' &&
+        github.event.pull_request.head.repo.full_name == 'LMhdez/gaslux' &&
+        startsWith(github.head_ref, 'bot/gaslux-pins-')) ||
+       (github.event_name == 'workflow_dispatch' &&
+        github.ref == 'refs/heads/main' &&
+        inputs.run_vm_lifecycle == true))
     runs-on: ubuntu-24.04
     timeout-minutes: 3
     outputs:
@@ -330,27 +345,46 @@ jobs:
     steps:
       - id: plan
         env:
+          EVENT_NAME: ${{ github.event_name }}
           HEAD_REF: ${{ github.head_ref }}
+          VM_ROLE: ${{ inputs.vm_role }}
+          VM_PLATFORM: ${{ inputs.vm_platform }}
         run: |
           python3 -I - <<'PY'
           import json
           import os
           import re
 
-          m = re.fullmatch(r"bot/gaslux-pins-(mint|zorin|cachyos|popos|q4os|bazzite)-[0-9a-f]{12}", os.environ["HEAD_REF"])
-          if not m:
-              raise SystemExit(f"Unsupported head ref for VM acceptance: {os.environ['HEAD_REF']}")
-          role = m.group(1)
-          platforms = (
-              [("windows10-uefi-gpt", "uefi-gpt"), ("windows11-uefi-gpt", "uefi-gpt")]
-              if role == "bazzite"
-              else [
-                  ("windows10-bios-mbr", "bios-mbr"),
-                  ("windows10-uefi-gpt", "uefi-gpt"),
-                  ("windows11-uefi-gpt", "uefi-gpt"),
-              ]
-          )
-          include = [{"role": role, "platform": p, "firmware": fw} for p, fw in platforms]
+          PLATFORM_FW = {
+              "windows10-bios-mbr": "bios-mbr",
+              "windows10-uefi-gpt": "uefi-gpt",
+              "windows11-uefi-gpt": "uefi-gpt",
+          }
+          if os.environ["EVENT_NAME"] == "workflow_dispatch":
+              role = os.environ["VM_ROLE"].strip().lower()
+              platform = os.environ["VM_PLATFORM"].strip().lower()
+              if role not in {"mint", "zorin", "cachyos", "popos", "q4os", "bazzite"}:
+                  raise SystemExit(f"Unsupported vm_role for VM lifecycle dispatch: {role!r}")
+              if platform not in PLATFORM_FW:
+                  raise SystemExit(f"Unsupported vm_platform for VM lifecycle dispatch: {platform!r}")
+              if role == "bazzite" and platform == "windows10-bios-mbr":
+                  raise SystemExit("Bazzite is UEFI/GPT only; BIOS/MBR is hard-rejected per AGENTS.md.")
+              include = [{"role": role, "platform": platform, "firmware": PLATFORM_FW[platform]}]
+          else:
+              m = re.fullmatch(r"bot/gaslux-pins-(mint|zorin|cachyos|popos|q4os|bazzite)-[0-9a-f]{12}", os.environ["HEAD_REF"])
+              if not m:
+                  raise SystemExit(f"Unsupported head ref for VM acceptance: {os.environ['HEAD_REF']}")
+              role = m.group(1)
+              platforms = (
+                  [("windows10-uefi-gpt", "uefi-gpt"), ("windows11-uefi-gpt", "uefi-gpt")]
+                  if role == "bazzite"
+                  else [
+                      ("windows10-bios-mbr", "bios-mbr"),
+                      ("windows10-uefi-gpt", "uefi-gpt"),
+                      ("windows11-uefi-gpt", "uefi-gpt"),
+                  ]
+              )
+              include = [{"role": role, "platform": p, "firmware": fw} for p, fw in platforms]
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
               fh.write("matrix=" + json.dumps({"include": include}, separators=(",", ":")) + "\n")
           PY
@@ -361,9 +395,12 @@ jobs:
     if: >-
       vars.GASLUX_AUTONOMY_PAUSED != 'true' &&
       github.repository == 'LMhdez/gaslux' &&
-      github.event_name == 'pull_request' &&
-      github.event.pull_request.head.repo.full_name == 'LMhdez/gaslux' &&
-      startsWith(github.head_ref, 'bot/gaslux-pins-')
+      ((github.event_name == 'pull_request' &&
+        github.event.pull_request.head.repo.full_name == 'LMhdez/gaslux' &&
+        startsWith(github.head_ref, 'bot/gaslux-pins-')) ||
+       (github.event_name == 'workflow_dispatch' &&
+        github.ref == 'refs/heads/main' &&
+        inputs.run_vm_lifecycle == true))
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     environment: gaslux-private-windows-media
@@ -531,6 +568,7 @@ jobs:
             --overlay "$OVERLAY_IMG" \
             --firmware "$FIRMWARE" \
             --distro "$ROLE" \
+            --base-sha "${{ github.sha }}" \
             --iso "$iso_img" \
             --iso-sha256 "$ISO_SHA256" \
             --evidence-dir evidence/serial \
