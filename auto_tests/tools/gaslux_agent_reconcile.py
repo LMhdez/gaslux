@@ -362,88 +362,93 @@ def historical_replay_hint(row):
             "fresh_ci_and_safety_required": True}
 
 
-def historical_inventory(*, slot=None, include_replay=False):
+def historical_inventory(*, slot=None, include_replay=False, max_attempts=3):
     """Inspect a rotating bounded batch of historical PRs, never mutate."""
+    if type(max_attempts) is not int or max_attempts < 1:
+        raise ValueError("max_attempts must be a positive integer")
     api = admission.api
-    refs = {name: api("GET", f"/git/ref/heads/{name}")["object"]["sha"]
-            for name in ("main", "dev")}
-    if not all(admission.valid_sha(sha) for sha in refs.values()):
-        raise ValueError("Invalid target refs")
-    prs = {}
-    for page in range(1, 6):
-        rows = api("GET", f"/pulls?state=open&sort=created&direction=asc&per_page=100&page={page}")
-        if not isinstance(rows, list) or len(rows) > 100:
-            raise ValueError("Invalid historical inventory page")
-        for pr in rows:
-            n = pr["number"]
-            if type(n) is not int or n <= 0 or n in prs or pr.get("state") != "open":
-                raise ValueError("Malformed or changing historical inventory")
-            prs[n] = pr
-        if len(rows) < 100:
-            break
-    else:
-        raise ValueError("Historical inventory exceeds bounded pagination")
-    batch_size = 10
-    ordered = sorted(prs)
-    batches = max(1, (len(ordered) + batch_size - 1) // batch_size)
-    index = (int(time.time()) // 900 if slot is None else slot) % batches
-    findings = []
-    closed_cache = {}
+    for attempt in range(1, max_attempts + 1):
+        refs = {name: api("GET", f"/git/ref/heads/{name}")["object"]["sha"]
+                for name in ("main", "dev")}
+        if not all(admission.valid_sha(sha) for sha in refs.values()):
+            raise ValueError("Invalid target refs")
+        prs = {}
+        for page in range(1, 6):
+            rows = api("GET", f"/pulls?state=open&sort=created&direction=asc&per_page=100&page={page}")
+            if not isinstance(rows, list) or len(rows) > 100:
+                raise ValueError("Invalid historical inventory page")
+            for pr in rows:
+                n = pr["number"]
+                if type(n) is not int or n <= 0 or n in prs or pr.get("state") != "open":
+                    raise ValueError("Malformed or changing historical inventory")
+                prs[n] = pr
+            if len(rows) < 100:
+                break
+        else:
+            raise ValueError("Historical inventory exceeds bounded pagination")
+        batch_size = 10
+        ordered = sorted(prs)
+        batches = max(1, (len(ordered) + batch_size - 1) // batch_size)
+        index = (int(time.time()) // 900 if slot is None else slot) % batches
+        findings = []
+        closed_cache = {}
 
-    def closed_lookup(branch, head, targets):
-        key = (branch, head)
-        if key not in closed_cache:
-            closed_cache[key] = historical_merged_parent(branch, head, targets)
-        return closed_cache[key]
+        def closed_lookup(branch, head, targets):
+            key = (branch, head)
+            if key not in closed_cache:
+                closed_cache[key] = historical_merged_parent(branch, head, targets)
+            return closed_cache[key]
 
-    for n in ordered[index * batch_size:(index + 1) * batch_size]:
-        pr = prs[n]
-        head, base = pr["head"], pr["base"]
-        target, sha = base.get("ref"), head.get("sha")
-        result = {"pr": n, "head": sha, "target": target, "draft": pr.get("draft"),
-                  "status": "UNSUPPORTED_OR_FOREIGN", "close_authorized": False}
-        if (target in refs and admission.valid_sha(sha)
-                and (head.get("repo") or {}).get("full_name") == admission.REPO
-                and (base.get("repo") or {}).get("full_name") == admission.REPO):
-            pinned = refs[target]
-            result["base"] = pinned
-            diff = api("GET", f"/compare/{sha}...{pinned}")
-            behind, ahead = diff.get("behind_by"), diff.get("ahead_by")
-            ancestor = diff.get("merge_base_commit", {}).get("sha")
-            if (diff.get("base_commit", {}).get("sha") != sha
-                    or not admission.valid_sha(ancestor)
-                    or type(behind) is not int or type(ahead) is not int
-                    or min(behind, ahead) < 0):
-                raise ValueError("Unverified historical compare")
-            result["unique_head_commits"] = behind
-            if (diff.get("status") in ("ahead", "identical") and behind == 0
-                    and ancestor == sha):
-                result["status"] = "ANCESTRY_PRESENT_REVIEW_CLOSURE"
-            elif behind > 0:
-                result["status"] = "UNIQUE_COMMITS_REQUIRE_RECONCILIATION"
-            else:
-                result["status"] = "UNVERIFIED_RELATION"
-        dependency = historical_dependency(prs, n, refs, closed_lookup=closed_lookup)
-        result.update(dependency)
-        if (result["status"] == "UNSUPPORTED_OR_FOREIGN"
-                and dependency["dependency_state"] == "ROOTED"
-                and dependency["dependency_chain"]):
-            result["status"] = "STACKED_PR_REQUIRES_PARENT_RECONCILIATION"
-        if (result["status"] == "UNSUPPORTED_OR_FOREIGN"
-                and dependency["dependency_state"] == "MERGED_PARENT_REPLAY_REQUIRED"):
-            result["status"] = "STACKED_PR_REPLAY_ON_ROOT_REQUIRED"
-        if include_replay:
-            hint = historical_replay_hint(result)
-            if hint is not None:
-                result["replay"] = hint
-        findings.append(result)
-    if any(api("GET", f"/git/ref/heads/{name}")["object"]["sha"] != sha
-           for name, sha in refs.items()):
-        raise ValueError("Target drift during historical inventory")
-    return {"schema": "gaslux-historical-reconciliation-v1", "read_only": True,
-            "merge_authorized": False, "close_authorized": False,
-            "total_open": len(ordered), "batch": index, "batches": batches,
-            "refs": refs, "findings": findings}
+        for n in ordered[index * batch_size:(index + 1) * batch_size]:
+            pr = prs[n]
+            head, base = pr["head"], pr["base"]
+            target, sha = base.get("ref"), head.get("sha")
+            result = {"pr": n, "head": sha, "target": target, "draft": pr.get("draft"),
+                      "status": "UNSUPPORTED_OR_FOREIGN", "close_authorized": False}
+            if (target in refs and admission.valid_sha(sha)
+                    and (head.get("repo") or {}).get("full_name") == admission.REPO
+                    and (base.get("repo") or {}).get("full_name") == admission.REPO):
+                pinned = refs[target]
+                result["base"] = pinned
+                diff = api("GET", f"/compare/{sha}...{pinned}")
+                behind, ahead = diff.get("behind_by"), diff.get("ahead_by")
+                ancestor = diff.get("merge_base_commit", {}).get("sha")
+                if (diff.get("base_commit", {}).get("sha") != sha
+                        or not admission.valid_sha(ancestor)
+                        or type(behind) is not int or type(ahead) is not int
+                        or min(behind, ahead) < 0):
+                    raise ValueError("Unverified historical compare")
+                result["unique_head_commits"] = behind
+                if (diff.get("status") in ("ahead", "identical") and behind == 0
+                        and ancestor == sha):
+                    result["status"] = "ANCESTRY_PRESENT_REVIEW_CLOSURE"
+                elif behind > 0:
+                    result["status"] = "UNIQUE_COMMITS_REQUIRE_RECONCILIATION"
+                else:
+                    result["status"] = "UNVERIFIED_RELATION"
+            dependency = historical_dependency(prs, n, refs, closed_lookup=closed_lookup)
+            result.update(dependency)
+            if (result["status"] == "UNSUPPORTED_OR_FOREIGN"
+                    and dependency["dependency_state"] == "ROOTED"
+                    and dependency["dependency_chain"]):
+                result["status"] = "STACKED_PR_REQUIRES_PARENT_RECONCILIATION"
+            if (result["status"] == "UNSUPPORTED_OR_FOREIGN"
+                    and dependency["dependency_state"] == "MERGED_PARENT_REPLAY_REQUIRED"):
+                result["status"] = "STACKED_PR_REPLAY_ON_ROOT_REQUIRED"
+            if include_replay:
+                hint = historical_replay_hint(result)
+                if hint is not None:
+                    result["replay"] = hint
+            findings.append(result)
+        if any(api("GET", f"/git/ref/heads/{name}")["object"]["sha"] != sha
+               for name, sha in refs.items()):
+            if attempt < max_attempts:
+                continue
+            raise ValueError("Target drift during historical inventory")
+        return {"schema": "gaslux-historical-reconciliation-v1", "read_only": True,
+                "merge_authorized": False, "close_authorized": False,
+                "total_open": len(ordered), "batch": index, "batches": batches,
+                "refs": refs, "findings": findings, "attempts": attempt}
 
 
 def historical_close_candidate(row):

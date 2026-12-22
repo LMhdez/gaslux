@@ -178,29 +178,32 @@ class ReconcileTests(unittest.TestCase):
         prs = [{"number": n, "state": "open", "draft": True,
                 "head": {"sha": OLD, "repo": repo}, "base": {"ref": "dev", "repo": repo}}
                for n in range(1, 102)]
-        for drift in (False, True):
+        for mode in ("clean", "transient_drift", "persistent_drift"):
             calls = 0
             def api(method, route):
                 nonlocal calls
                 self.assertEqual(method, "GET")
                 if route.startswith("/git/ref/heads/"):
                     calls += 1
-                    return {"object": {"sha": NEW if drift and calls > 2 else BASE}}
+                    if mode == "persistent_drift":
+                        return {"object": {"sha": f"{calls:040x}"}}
+                    return {"object": {"sha": NEW if mode == "transient_drift" and calls > 2 else BASE}}
                 if route.startswith("/pulls?"):
                     return prs[:100] if route.endswith("page=1") else prs[100:]
-                if route == f"/compare/{OLD}...{BASE}":
+                if route.startswith(f"/compare/{OLD}..."):
                     return {"base_commit": {"sha": OLD}, "merge_base_commit": {"sha": OLD},
                             "status": "ahead", "ahead_by": 1, "behind_by": 0}
                 self.fail(route)
             with patch.object(rec.admission, "api", side_effect=api):
-                if drift:
+                if mode == "persistent_drift":
                     with self.assertRaises(ValueError):
-                        rec.historical_inventory(slot=10)
+                        rec.historical_inventory(slot=10, max_attempts=2)
                 else:
-                    report = rec.historical_inventory(slot=10)
+                    report = rec.historical_inventory(slot=10, max_attempts=3)
                     self.assertEqual(report["total_open"], 101)
                     self.assertEqual(report["batches"], 11)
                     self.assertEqual([row["pr"] for row in report["findings"]], [101])
+                    self.assertEqual(report["attempts"], 2 if mode == "transient_drift" else 1)
 
 
     def test_exact_historical_closure_requires_identical_tree_and_no_discussion(self):

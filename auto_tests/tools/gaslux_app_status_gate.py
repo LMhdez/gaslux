@@ -20,6 +20,14 @@ MAX_CANDIDATES = 10
 PILOT_CONTEXTS = {k: "gaslux-inert-probe/" + k + "-v1" for k in ROLES}
 PILOT_DESCRIPTION = "INERT credential proof; no approval"
 
+class StaleMainCheckoutError(ValueError):
+    """Raised when refs/heads/main moved past GITHUB_SHA during execution."""
+
+
+class TransientDriftError(ValueError):
+    """Raised when refs/heads/dev moved during a read-only inspection snapshot."""
+
+
 def require(value, message):
     if not value:
         raise ValueError(message)
@@ -33,8 +41,9 @@ def context(*, publish=False):
         require(os.getenv("GASLUX_APP_STATUS_GATES_ENABLED") == "true"
                 and os.getenv("GASLUX_AUTONOMY_PAUSED") == "false",
                 "Explicit migration flag and explicit unpause required")
-    require(a.api("GET", "/git/ref/heads/main")["object"]["sha"] == os.getenv("GITHUB_SHA"),
-            "Trusted main checkout stale")
+    current_main = a.api("GET", "/git/ref/heads/main")["object"]["sha"]
+    if current_main != os.getenv("GITHUB_SHA"):
+        raise StaleMainCheckoutError("Trusted main checkout stale")
 
 def marker(number, role, base):
     require(type(number) is int and 0 < number <= 1000000
@@ -122,28 +131,36 @@ def frozen(number, head, base):
             "Candidate identity, target or base changed")
     return pr
 
-def plan():
+def plan(*, max_attempts=3):
+    require(type(max_attempts) is int and max_attempts >= 1, "max_attempts must be a positive integer")
     safety, owners = identities()
-    base = a.api("GET", "/git/ref/heads/dev")["object"]["sha"]
-    require(a.valid_sha(base), "Invalid dev")
-    candidates = gate.discover()
-    require(len(candidates) <= MAX_CANDIDATES, "Candidate inventory exceeds bounded review batch")
-    findings = []
-    for number, (role, scope, head) in sorted(candidates.items()):
-        frozen(number, head, base)
-        row = gate.inspect(number, role, scope, head, safety, owners[role], allow_ready=True)
-        require(row["base"] == base, "Inspection base drift")
-        receipts = status_receipts(head)
-        findings.append({"pr": number, "role": role, "scope": scope, "head": head, "base": base,
-                         "assessment": row, "decisions": {k: decision(row, k) for k in ROLES},
-                         "receipts": receipts,
-                         "both_statuses_verified": all(receipt_ok(receipts.get(k), k, number, role, base)
-                                                       for k in ROLES),
-                         "merge_authorized": False})
-        frozen(number, head, base)
-    require(a.api("GET", "/git/ref/heads/dev")["object"]["sha"] == base, "Inventory drift")
-    return {"schema": "gaslux-app-status-plan-v1", "base": base, "candidates": findings,
-            "merge_authorized": False, "release_eligible": False}
+    for attempt in range(1, max_attempts + 1):
+        try:
+            base = a.api("GET", "/git/ref/heads/dev")["object"]["sha"]
+            require(a.valid_sha(base), "Invalid dev")
+            candidates = gate.discover()
+            require(len(candidates) <= MAX_CANDIDATES, "Candidate inventory exceeds bounded review batch")
+            findings = []
+            for number, (role, scope, head) in sorted(candidates.items()):
+                frozen(number, head, base)
+                row = gate.inspect(number, role, scope, head, safety, owners[role], allow_ready=True)
+                if row["base"] != base:
+                    raise TransientDriftError("Inspection base drift")
+                receipts = status_receipts(head)
+                findings.append({"pr": number, "role": role, "scope": scope, "head": head, "base": base,
+                                 "assessment": row, "decisions": {k: decision(row, k) for k in ROLES},
+                                 "receipts": receipts,
+                                 "both_statuses_verified": all(receipt_ok(receipts.get(k), k, number, role, base)
+                                                               for k in ROLES),
+                                 "merge_authorized": False})
+                frozen(number, head, base)
+            if a.api("GET", "/git/ref/heads/dev")["object"]["sha"] != base:
+                raise TransientDriftError("Inventory drift")
+            return {"schema": "gaslux-app-status-plan-v1", "base": base, "candidates": findings,
+                    "attempts": attempt, "merge_authorized": False, "release_eligible": False}
+        except TransientDriftError:
+            if attempt >= max_attempts:
+                raise
 
 def publish(kind):
     context(publish=True)
@@ -360,6 +377,7 @@ def pilot_audit():
 
 if __name__ == "__main__":
     p = argparse.ArgumentParser()
+    p.add_argument("--allow-superseded-main", action="store_true")
     modes = p.add_mutually_exclusive_group()
     modes.add_argument("--publish", choices=ROLES)
     modes.add_argument("--pilot-publish", choices=ROLES)
@@ -367,15 +385,25 @@ if __name__ == "__main__":
     modes.add_argument("--activation-audit", action="store_true")
     modes.add_argument("--revoke-stale", choices=ROLES)
     args = p.parse_args()
-    if args.pilot_publish:
-        report = pilot_publish(args.pilot_publish)
-    elif args.pilot_audit:
-        report = pilot_audit()
-    elif args.activation_audit:
-        report = activation_audit()
-    elif args.revoke_stale:
-        report = revocation_scan(args.revoke_stale)
-    else:
-        context(publish=bool(args.publish))
-        report = publish(args.publish) if args.publish else plan()
+    try:
+        if args.pilot_publish:
+            report = pilot_publish(args.pilot_publish)
+        elif args.pilot_audit:
+            report = pilot_audit()
+        elif args.activation_audit:
+            report = activation_audit()
+        elif args.revoke_stale:
+            report = revocation_scan(args.revoke_stale)
+        else:
+            context(publish=bool(args.publish))
+            report = publish(args.publish) if args.publish else plan()
+    except StaleMainCheckoutError as exc:
+        if not args.allow_superseded_main:
+            raise
+        report = {"schema": "gaslux-app-status-superseded-v1",
+                  "status": "superseded_by_newer_main",
+                  "reason": str(exc),
+                  "checkout_sha": os.getenv("GITHUB_SHA"),
+                  "merge_authorized": False,
+                  "release_eligible": False}
     print(json.dumps(report, sort_keys=True))
