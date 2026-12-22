@@ -1503,13 +1503,11 @@ def discover_functional_gaps(live, *, fetch_live_bytes=None):
                 "keyword": keyword,
             })
     # 2. Any live Python product module missing a matching behavioral test
-    test_names = [p for p in live if p.startswith("auto_tests/tests/test_") and p.endswith(".py")]
     for path in sorted(live):
         if path.startswith("assets/live/gaslux_") and path.endswith(".py"):
             stem = path.removeprefix("assets/live/gaslux_").removesuffix(".py")
             test_path = f"auto_tests/tests/test_{stem}.py"
-            prefix_token = stem.split("_")[0]
-            if test_path not in live and not any(prefix_token in t and "preflight" in t for t in test_names):
+            if test_path not in live:
                 gaps.append({
                     "id": f"test-gap-{stem}".replace("_", "-"),
                     "kind": "missing_behavioral_test",
@@ -2070,13 +2068,13 @@ def generate_candidate_artifact(output_path, *, binary, repo, mode, evidence, ri
                     else:
                         upstream = search_upstream_for_gap(gap, configured_sources(), get=_upstream_get)
                     if upstream is None:
-                        observation["status"] = "no_verified_upstream"
-                        continue
-                    observation["upstream"] = {
-                        "repository": upstream["repository"], "commit": upstream["commit"],
-                        "path": upstream["path"], "spdx": upstream["license"]["spdx"],
-                        "origin": upstream.get("evidence_origin", "live_verified"),
-                    }
+                        observation["upstream_status"] = "none_found_proceeding_from_live_repo"
+                    else:
+                        observation["upstream"] = {
+                            "repository": upstream["repository"], "commit": upstream["commit"],
+                            "path": upstream["path"], "spdx": upstream["license"]["spdx"],
+                            "origin": upstream.get("evidence_origin", "live_verified"),
+                        }
                 accepted, observation["attempts"] = generator.generate(
                     binary, ripgrep, repo, base, gap, upstream, router, mode=mode, start_time=started, compare=probe,
                     **({"investigation": investigation} if investigation is not None else {}),
@@ -3067,14 +3065,18 @@ def tick(role, *, candidate_path=None, candidate_dir=None, generated_only=False,
             report(status="upstream_import_ready", id=item["id"], repository=item["repository"],
                    roles=item["roles"], files=sorted(item["updates"].keys()))
         gaps = discover_functional_gaps(live)
-        inf_ok = inference_available()
+        local_inf_ok = inference_available()
+        cloud_inf_enabled = os.getenv("GASLUX_CLOUD_INFERENCE_ENABLED", "").strip().lower() == "true"
         report(status="general_gaps", count=len(gaps), top_gap=gaps[0]["id"] if gaps else None,
-               inference_available=inf_ok)
+               inference_available=(local_inf_ok or cloud_inf_enabled),
+               local_inference_available=local_inf_ok,
+               cloud_inference_enabled=cloud_inf_enabled)
         gh_out = os.getenv("GITHUB_OUTPUT")
         if gh_out:
             with open(gh_out, "a", encoding="utf-8") as out_f:
                 out_f.write(f"general_gap={'true' if gaps else 'false'}\n")
                 out_f.write(f"backlog_open={'true' if backlog else 'false'}\n")
+                out_f.write(f"cloud_inference_enabled={'true' if cloud_inf_enabled else 'false'}\n")
                 out_f.write("backlog_snapshot=" + json.dumps(
                     backlog_snapshot(pr_inventory), separators=(",", ":")) + "\n")
         run = os.getenv("GITHUB_RUN_NUMBER", "")
