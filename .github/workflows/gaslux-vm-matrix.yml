@@ -17,6 +17,11 @@ on:
         description: 'Optional disposable QEMU boot-probe duration in seconds (0 disables QEMU boot probe)'
         type: string
         default: '0'
+      runner_profile:
+        description: 'Runner profile (ubuntu-24.04 TCG default, or self-hosted-kvm for [self-hosted, linux, x64, kvm])'
+        type: choice
+        default: ubuntu-24.04
+        options: [ubuntu-24.04, self-hosted-kvm]
 
 permissions:
   contents: read
@@ -28,12 +33,14 @@ jobs:
     timeout-minutes: 5
     outputs:
       matrix: ${{ steps.build.outputs.matrix }}
+      runs_on: ${{ steps.build.outputs.runs_on }}
     steps:
       - name: Build explicit distro x firmware matrix
         id: build
         env:
           INPUT_DISTRO: ${{ inputs.distro }}
           INPUT_FIRMWARE: ${{ inputs.firmware }}
+          INPUT_RUNNER_PROFILE: ${{ inputs.runner_profile }}
         run: |
           python3 -I - <<'PY'
           import json
@@ -43,6 +50,11 @@ jobs:
           all_fw = ["uefi-gpt", "bios-mbr"]
           d_in = os.getenv("INPUT_DISTRO", "all")
           f_in = os.getenv("INPUT_FIRMWARE", "both")
+          runner_profile = os.getenv("INPUT_RUNNER_PROFILE", "ubuntu-24.04")
+          if runner_profile == "self-hosted-kvm":
+              runs_on = ["self-hosted", "linux", "x64", "kvm"]
+          else:
+              runs_on = ["ubuntu-24.04"]
           distros = all_distros if d_in == "all" else [d_in]
           fws = all_fw if f_in == "both" else [f_in]
           include = [
@@ -56,12 +68,13 @@ jobs:
           ]
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
               fh.write("matrix=" + json.dumps({"include": include}, separators=(",", ":")) + "\n")
-          print(json.dumps({"include": include}, indent=2))
+              fh.write("runs_on=" + json.dumps(runs_on, separators=(",", ":")) + "\n")
+          print(json.dumps({"include": include, "runs_on": runs_on}, indent=2))
           PY
 
   vm_preflight:
     needs: plan_matrix
-    runs-on: ubuntu-24.04
+    runs-on: ${{ fromJSON(needs.plan_matrix.outputs.runs_on) }}
     timeout-minutes: 120
     environment: gaslux-private-windows-media
     strategy:

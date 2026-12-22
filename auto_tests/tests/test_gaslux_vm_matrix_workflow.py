@@ -57,6 +57,12 @@ class VmMatrixWorkflowTests(unittest.TestCase):
         self.assertIn("trap 'rm -rf \"$workdir\"' EXIT", self.text)
         self.assertIn("path: evidence/", self.text)
 
+    def test_runner_profile_selector_contracts(self):
+        self.assertIn("runner_profile:", self.text)
+        self.assertIn("options: [ubuntu-24.04, self-hosted-kvm]", self.text)
+        self.assertIn('runs_on = ["self-hosted", "linux", "x64", "kvm"]', self.text)
+        self.assertIn("runs-on: ${{ fromJSON(needs.plan_matrix.outputs.runs_on) }}", self.text)
+
 
 if __name__ == "__main__":
     unittest.main()
