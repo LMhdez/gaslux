@@ -92,6 +92,40 @@ class CiRepairTests(unittest.TestCase):
             b"#!/usr/bin/env bash\necho ok\n",
         )
 
+    def test_repairs_ruff_e302_e303_e305_blank_lines_with_ast_proof(self):
+        dirty = b"import os\ndef a():\n    return 1\n\n\n\ndef b():\n    return 2\nx = 3\n"
+        result = repair.repair_candidate(
+            pr_files={"assets/live/gaslux_q4os_preflight.py": dirty},
+            base_files={"assets/live/gaslux_q4os_preflight.py": b""},
+            live_files={"assets/live/gaslux_q4os_preflight.py": b""},
+            failed_jobs=["read-only-contracts"],
+            log_text="E302 expected 2 blank lines, found 0\nE303 too many blank lines\nE305 expected 2 blank lines after function",
+        )
+        self.assertTrue(result["repairable"])
+        self.assertIn("ruff_blank_lines", result["applied"])
+        cleaned = result["updates"]["assets/live/gaslux_q4os_preflight.py"].decode()
+        self.assertEqual(
+            cleaned,
+            "import os\n\n\ndef a():\n    return 1\n\n\ndef b():\n    return 2\n\n\nx = 3\n",
+        )
+
+    def test_fetch_failed_job_logs_ignores_skipped_and_neutral(self):
+        def fake_api(_method, _path):
+            return {
+                "jobs": [
+                    {"id": 1, "name": "ok-job", "conclusion": "success"},
+                    {"id": 2, "name": "opt-job", "conclusion": "skipped"},
+                    {"id": 3, "name": "info-job", "conclusion": "neutral"},
+                    {"id": 4, "name": "real-fail", "conclusion": "failure"},
+                ]
+            }
+
+        failed, log_text = repair.fetch_failed_job_logs(
+            fake_api, 99, 1, fetch_raw=lambda path: f"log for {path}".encode()
+        )
+        self.assertEqual(failed, ["real-fail"])
+        self.assertEqual(log_text, "log for /actions/jobs/4/logs")
+
 
 if __name__ == "__main__":
     unittest.main()
