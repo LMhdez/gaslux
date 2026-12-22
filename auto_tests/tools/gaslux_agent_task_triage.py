@@ -42,14 +42,25 @@ def api(method: str, route: str, payload: dict | None = None):
         "/git/ref/heads/dev", "/pulls?state=open&per_page=100"
     ) or method == "GET" and re.fullmatch(
         r"/issues\?state=all&per_page=100&page=(?:[1-9]|1[0-9]|20)", route
-    ) or method == "POST" and route == "/issues"):
+    ) or method == "POST" and route == "/issues"
+    or method == "POST" and re.fullmatch(r"/issues/[1-9][0-9]{0,6}/comments", route)
+    or method == "PATCH" and re.fullmatch(r"/issues/[1-9][0-9]{0,6}", route)):
         raise ValueError("Unapproved task-triage API operation")
-    if method == "POST" and (
+    if method == "POST" and route == "/issues" and (
         type(payload) is not dict or set(payload) != {"title", "body"} or
         type(payload["title"]) is not str or len(payload["title"]) > 160 or
         type(payload["body"]) is not str or len(payload["body"]) > 6000
     ):
         raise ValueError("Invalid bounded task issue")
+    if method == "POST" and route.endswith("/comments") and (
+        type(payload) is not dict or set(payload) != {"body"} or
+        type(payload["body"]) is not str or not 1 <= len(payload["body"]) <= 2000
+    ):
+        raise ValueError("Invalid bounded issue comment")
+    if method == "PATCH" and (
+        type(payload) is not dict or payload != {"state": "closed"}
+    ):
+        raise ValueError("Invalid issue state transition")
     token = os.environ.get("GH_TOKEN")
     if not token:
         raise RuntimeError("Missing read/write identity")
@@ -686,6 +697,42 @@ def sync_historical_reconciliation(*, dry_run=False):
                    and i.get("repository_url") == API and i.get("title") == title
                    and str(i.get("body", "")).splitlines()[:1] == [marker]
                    for i in rows)
+
+    reconcile_marker_re = re.compile(r"^<!-- GASLUX-HISTORICAL-RECONCILE-V1:([1-9][0-9]{0,6}):([0-9a-f]{40}) -->$")
+    for issue in issues:
+        if (issue.get("state") != "open"
+                or (issue.get("user") or {}).get("id") != 41898282
+                or (issue.get("user") or {}).get("login") != TRUSTED_TASK_BOT
+                or issue.get("repository_url") != API):
+            continue
+        issue_num = issue.get("number")
+        if type(issue_num) is not int or issue_num <= 0:
+            continue
+        first_line = (str(issue.get("body", "")).splitlines() or [""])[0]
+        match = reconcile_marker_re.fullmatch(first_line)
+        if not match:
+            continue
+        pr_num = int(match.group(1))
+        pr_info = admission.api("GET", f"/pulls/{pr_num}")
+        merged_at = pr_info.get("merged_at")
+        merge_sha = pr_info.get("merge_commit_sha")
+        # Never close an issue just because its PR was closed without merge:
+        # closed-unmerged PRs may still hold unrecovered unique changes.
+        if (not isinstance(merged_at, str) or not merged_at
+                or not admission.valid_sha(merge_sha or "")):
+            continue
+        if dry_run:
+            return {"status": "historical_reconciliation_issue_close_dry_run",
+                    "issue": issue_num, "pr": pr_num, "merge_commit_sha": merge_sha}
+        api("POST", f"/issues/{issue_num}/comments", {
+            "body": (
+                f"Historical reconciliation resolved: PR #{pr_num} was merged at `{merged_at}` "
+                f"(merge commit `{merge_sha}`). Closing tracking issue #{issue_num}."
+            ),
+        })
+        api("PATCH", f"/issues/{issue_num}", {"state": "closed"})
+        return {"status": "historical_reconciliation_issue_closed",
+                "issue": issue_num, "pr": pr_num, "merge_commit_sha": merge_sha}
 
     for row in report["findings"]:
         if row["status"] != "UNIQUE_COMMITS_REQUIRE_RECONCILIATION":

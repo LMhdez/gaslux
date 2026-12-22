@@ -579,6 +579,61 @@ class HistoricalRoutingTests(unittest.TestCase):
             self.assertEqual(result["status"] == "historical_reconciliation_routed", scenario == "valid")
             self.assertEqual(len(writes), int(scenario == "valid"))
 
+    def test_reconcile_issue_closes_only_when_pr_is_merged_and_guards_patch_allowlist(self):
+        import gaslux_agent_reconcile as rec
+        import gaslux_distro_admission as admission
+        env = {"GITHUB_REPOSITORY": triage.REPO, "GITHUB_REF": "refs/heads/main",
+               "GITHUB_EVENT_NAME": "schedule", "GASLUX_AUTONOMY_PAUSED": "false"}
+        head, merge_sha = "a" * 40, "d" * 40
+        issue = {
+            "number": 594,
+            "state": "open",
+            "user": {"id": 41898282, "login": "github-actions[bot]"},
+            "repository_url": triage.API,
+            "title": "[GASLUX-RECONCILE] #593: preserve unique changes",
+            "body": f"<!-- GASLUX-HISTORICAL-RECONCILE-V1:593:{head} -->\n\ndetails",
+        }
+        for scenario, pr_info, expected_status, expected_writes in (
+            ("merged", {"state": "closed", "merged_at": "2026-12-22T18:38:20Z", "merge_commit_sha": merge_sha},
+             "historical_reconciliation_issue_closed", 2),
+            ("dry_merged", {"state": "closed", "merged_at": "2026-12-22T18:38:20Z", "merge_commit_sha": merge_sha},
+             "historical_reconciliation_issue_close_dry_run", 0),
+            ("closed_unmerged", {"state": "closed", "merged_at": None, "merge_commit_sha": None},
+             "no_unclaimed_historical_reconciliation", 0),
+            ("still_open", {"state": "open", "merged_at": None, "merge_commit_sha": None},
+             "no_unclaimed_historical_reconciliation", 0),
+        ):
+            writes = []
+            def read(method, route, data=pr_info):
+                self.assertEqual((method, route), ("GET", "/pulls/593"))
+                return data
+            def write(method, route, payload):
+                writes.append((method, route, payload))
+                return {}
+            with patch.dict("os.environ", env, clear=True), \
+                 patch.object(rec, "historical_inventory", return_value={"findings": []}), \
+                 patch.object(triage, "all_issues", return_value=[issue]), \
+                 patch.object(admission, "api", side_effect=read), \
+                 patch.object(triage, "api", side_effect=write):
+                result = triage.sync_historical_reconciliation(dry_run=(scenario == "dry_merged"))
+            self.assertEqual(result["status"], expected_status, scenario)
+            self.assertEqual(len(writes), expected_writes, scenario)
+            if expected_writes:
+                self.assertEqual(writes[0][0:2], ("POST", "/issues/594/comments"))
+                self.assertIn(merge_sha, writes[0][2]["body"])
+                self.assertEqual(writes[1], ("PATCH", "/issues/594", {"state": "closed"}))
+
+        with patch.dict("os.environ", {"GH_TOKEN": "fixture"}, clear=True):
+            for method, route, payload in (
+                ("PATCH", "/issues/594", {"state": "open"}),
+                ("PATCH", "/issues/594", {"state": "closed", "title": "hijack"}),
+                ("PATCH", "/pulls/594", {"state": "closed"}),
+                ("POST", "/issues/594/comments", {"body": ""}),
+                ("POST", "/issues/594/comments", {"body": "x", "extra": 1}),
+            ):
+                with self.assertRaises(ValueError):
+                    triage.api(method, route, payload)
+
 
 class SupervisedFeedbackTests(unittest.TestCase):
     def test_authenticated_negative_review_is_routed_without_granting_authority(self):
