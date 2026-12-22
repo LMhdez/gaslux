@@ -1480,6 +1480,16 @@ def discover_functional_gaps(live, *, fetch_live_bytes=None):
          "assets/live/gaslux_q4os_calamares_adapter.py", "assets/live/gaslux_q4os_preflight.py", "calamares"),
         ("mint-live-installer-integration", ["mint"],
          "assets/live/gaslux_mint_live_adapter.py", "assets/live/gaslux_distribution_capabilities.py", "live-installer"),
+        ("zorin-live-installer-integration", ["zorin"],
+         "assets/live/gaslux_zorin_live_adapter.py", "assets/live/gaslux_distribution_capabilities.py", "zorin"),
+        ("popos-boot-integration", ["popos"],
+         "assets/live/gaslux_popos_boot_adapter.py", "assets/live/gaslux_popos_distinst_adapter.py", "systemd-boot"),
+        ("bazzite-rollback-integration", ["bazzite"],
+         "assets/live/gaslux_bazzite_rollback_adapter.py", "assets/live/gaslux_bazzite_bootc_adapter.py", "bootc"),
+        ("hop-installer-integration", ["mint", "zorin", "cachyos", "popos", "q4os", "bazzite"],
+         "assets/live/gaslux_hop_installer_adapter.py", "assets/live/gaslux_hop_shrink_adapter.py", "hop"),
+        ("observer-collector-integration", ["mint", "zorin", "cachyos", "popos", "q4os", "bazzite"],
+         "assets/live/gaslux_observer_collector_adapter.py", "assets/live/gaslux_distribution_capabilities.py", "observer"),
     )
     for gap_id, roles, expected_mod, consumer_path, keyword in capability_probes:
         if expected_mod not in live:
@@ -1939,9 +1949,14 @@ def generation_matrix():
 
     if os.getenv("GASLUX_BACKLOG_OPEN") == "true":
         target = parse_backlog_investigation(os.getenv("GASLUX_BACKLOG_INVESTIGATION", ""), base)
-        lanes = ([{"gap": target["gap"], "lane": 0, "cloud": False,
-                   "investigation": json.dumps(target, separators=(",", ":"))}]
-                 if target and any(gap["id"] == target["gap"] for gap in gaps) else [])
+        if target and any(gap["id"] == target["gap"] for gap in gaps):
+            lanes = [{"gap": target["gap"], "lane": 0, "cloud": False,
+                      "investigation": json.dumps(target, separators=(",", ":"))}]
+        elif os.getenv("GASLUX_BACKLOG_ALL_BLOCKED") == "true" and not os.getenv("GASLUX_BACKLOG_INVESTIGATION"):
+            lanes = select_generation_lanes(gaps, published=published,
+                                            run_number=os.getenv("GITHUB_RUN_NUMBER", "0"))
+        else:
+            lanes = []
     else:
         lanes = select_generation_lanes(gaps, published=published,
                                         run_number=os.getenv("GITHUB_RUN_NUMBER", "0"))
@@ -2980,8 +2995,9 @@ def tick(role, *, candidate_path=None, candidate_dir=None, generated_only=False,
                 report(status="backlog_first", open_count=len(backlog),
                        oldest=backlog[0]["number"], prs=[pr["number"] for pr in backlog],
                        new_feature_publication=False)
-                recover_backlog("factory", all_prs, base, live)
-                return
+                recovered = recover_backlog("factory", all_prs, base, live)
+                if recovered or os.getenv("GASLUX_BACKLOG_ALL_BLOCKED") != "true":
+                    return
         candidates = ([candidate_path] if candidate_path else [])
         if candidate_dir:
             candidates.extend(generation_artifacts(candidate_dir))
@@ -3024,6 +3040,9 @@ def tick(role, *, candidate_path=None, candidate_dir=None, generated_only=False,
                 if target:
                     with open(gh_out, "a", encoding="utf-8") as out:
                         out.write("investigation=" + json.dumps(target, separators=(",", ":")) + "\n")
+                else:
+                    with open(gh_out, "a", encoding="utf-8") as out:
+                        out.write("backlog_all_blocked=true\n")
         return
     non_main_prs = [pr for pr in all_prs if (pr.get("base") or {}).get("ref") != "main"]
     tasks = discover(base, live, non_main_prs, api, tree)

@@ -282,6 +282,62 @@ class DevAutonomyTests(unittest.TestCase):
                 "source_sha": self.head, "updates_b64": {}}))
             self.assertIsNone(autonomy.load_and_validate_candidate(path, self.base, {}))
 
+    def test_backlog_all_blocked_unblocks_generation_matrix(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "output"
+            with (
+                patch.dict(autonomy.os.environ, {
+                    "GITHUB_OUTPUT": str(path),
+                    "GASLUX_BACKLOG_OPEN": "true",
+                    "GASLUX_BACKLOG_INVESTIGATION": "",
+                    "GASLUX_BACKLOG_ALL_BLOCKED": "true",
+                }),
+                patch.object(autonomy, "current_base", return_value=self.base),
+                patch.object(autonomy, "tree", return_value={}),
+                patch.object(autonomy, "discover_functional_gaps", return_value=[{"id": "observer-collector-integration"}]),
+                patch.object(autonomy, "select_generation_lanes", return_value=[{"gap": "observer-collector-integration", "lane": 0, "cloud": False}]) as normal,
+            ):
+                autonomy.generation_matrix()
+                normal.assert_called_once()
+                output = dict(line.split("=", 1) for line in path.read_text().splitlines())
+                self.assertEqual(output["has_work"], "true")
+
+    def test_backlog_all_blocked_allows_factory_to_publish_candidate(self):
+        plan = {"prefix": autonomy.GEN_PREFIX, "task_id": "observer-collector-integration", "updates_bytes": {}}
+        with (
+            patch.dict(autonomy.os.environ, {"GASLUX_BACKLOG_ALL_BLOCKED": "true"}),
+            patch.object(autonomy, "current_base", return_value=self.base),
+            patch.object(autonomy, "tree", return_value={}),
+            patch.object(autonomy, "policy_ready", return_value=True),
+            patch.object(autonomy, "pull_requests",
+                         return_value=[{**self.pr, "draft": True, "base": {"ref": "dev", "sha": self.base}}]),
+            patch.object(autonomy, "recover_backlog", return_value=False) as recover,
+            patch.object(autonomy, "load_and_validate_candidate", return_value=plan) as validate,
+            patch.object(autonomy, "publish_updates", return_value=True) as publish,
+            patch.object(autonomy, "report"),
+        ):
+            autonomy.tick("factory", candidate_path="cand.json", generated_only=True)
+            recover.assert_called_once()
+            validate.assert_called_once()
+            publish.assert_called_once()
+
+    def test_discover_functional_gaps_covers_remaining_distros_hop_and_observer(self):
+        live = {
+            "assets/live/gaslux_hop_shrink_adapter.py": ("100644", "blob", "1" * 40),
+            "assets/live/gaslux_cachyos_archiso_adapter.py": ("100644", "blob", "2" * 40),
+            "assets/live/gaslux_q4os_calamares_adapter.py": ("100644", "blob", "3" * 40),
+            "assets/live/gaslux_mint_live_adapter.py": ("100644", "blob", "4" * 40),
+        }
+        gap_ids = {g["id"] for g in autonomy.discover_functional_gaps(live)}
+        for expected in (
+            "zorin-live-installer-integration",
+            "popos-boot-integration",
+            "bazzite-rollback-integration",
+            "hop-installer-integration",
+            "observer-collector-integration",
+        ):
+            self.assertIn(expected, gap_ids)
+
     def test_replay_recovery_follows_all_intermediate_dependencies(self):
         owner = {"id": autonomy.OWNER_ID}
         root = {**self.pr, "number": 123, "user": owner,
