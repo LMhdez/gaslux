@@ -1283,6 +1283,40 @@ class NativeWorkspace(unittest.TestCase):
             self.assertTrue(gate.review(raw, stderr))
             self.assertEqual(gate.terminal, {"write", "edit"})
 
+    def test_general_stage_checkpoint_stops_after_valid_write_and_guides_prompt(self):
+        target_file = "assets/live/gaslux_bazzite_rollback_adapter.py"
+        stage = dict(
+            self.task(),
+            id="bazzite-rollback-integration",
+            target="assets/live/gaslux_bazzite_adapter.py",
+            test="auto_tests/tests/test_bazzite_rollback_adapter.py",
+            editable=[target_file],
+            stage=1,
+            stage_goal="Create a read-only Bazzite rollback helper.",
+            stage_test=False,
+            controller_test=False,
+        )
+        prompt = native.prompt_for(stage, None)
+        self.assertIn("call write directly without read/glob", prompt)
+        skill = {"type": "tool_use", "part": {"tool": "skill", "state": {
+            "status": "completed", "input": {"name": generator.trial.SKILL},
+            "output": '<skill_content name="' + generator.trial.SKILL + '">'}}}
+        write = {"type": "tool_use", "part": {"tool": "write", "state": {
+            "status": "completed", "input": {"filePath": "/scratch/project/" + target_file}}}}
+        raw = (json.dumps(skill) + "\n" + json.dumps(write) + "\n").encode()
+        stderr = (b"GASLUX_REAL_NAMESPACE_ADMITTED\nGASLUX_NATIVE_SKILL_PREFLIGHT_PASS\n"
+                  b"GASLUX_NATIVE_LANDLOCK_ADMITTED\n")
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            baseline = native.snapshot(root)
+            dest = root / target_file
+            dest.parent.mkdir(parents=True)
+            dest.write_text("def check_rollback():\n    return False\n", encoding="utf-8")
+            self.assertFalse(native.CheckpointGate(stage, root, baseline).review(raw, b""))
+            self.assertTrue(native.CheckpointGate(stage, root, baseline).review(raw, stderr))
+            dest.write_text("def broken(:\n", encoding="utf-8")
+            self.assertFalse(native.CheckpointGate(stage, root, baseline).review(raw, stderr))
+
     def test_native_stage_profile_narrows_tools_without_changing_schema_or_history(self):
         test = "auto_tests/tests/test_q4os_calamares_adapter.py"
         task = dict(self.task(), id=native.Q4OS_TASK, target=native.Q4OS_CONSUMER,
