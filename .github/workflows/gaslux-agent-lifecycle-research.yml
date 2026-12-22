@@ -12,8 +12,7 @@ on:
         type: boolean
         default: false
   pull_request:
-    paths:
-      - .github/workflows/gaslux-agent-lifecycle-research.yml
+    branches: [dev, main]
   push:
     branches: [main]
     paths:
@@ -305,3 +304,145 @@ jobs:
           path: /tmp/gaslux-mint223/evidence/
           if-no-files-found: warn
           retention-days: 14
+
+  plan_vm_acceptance:
+    if: >-
+      vars.GASLUX_AUTONOMY_PAUSED != 'true' &&
+      github.repository == 'LMhdez/gaslux' &&
+      github.event_name == 'pull_request' &&
+      github.event.pull_request.head.repo.full_name == 'LMhdez/gaslux' &&
+      startsWith(github.head_ref, 'bot/gaslux-pins-')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+    steps:
+      - id: plan
+        env:
+          HEAD_REF: ${{ github.head_ref }}
+        run: |
+          python3 -I - <<'PY'
+          import json
+          import os
+          import re
+
+          m = re.fullmatch(r"bot/gaslux-pins-(mint|zorin|cachyos|popos|q4os|bazzite)-[0-9a-f]{12}", os.environ["HEAD_REF"])
+          if not m:
+              raise SystemExit(f"Unsupported head ref for VM acceptance: {os.environ['HEAD_REF']}")
+          role = m.group(1)
+          platforms = (
+              [("windows10-uefi-gpt", "uefi-gpt"), ("windows11-uefi-gpt", "uefi-gpt")]
+              if role == "bazzite"
+              else [
+                  ("windows10-bios-mbr", "bios-mbr"),
+                  ("windows10-uefi-gpt", "uefi-gpt"),
+                  ("windows11-uefi-gpt", "uefi-gpt"),
+              ]
+          )
+          include = [{"role": role, "platform": p, "firmware": fw} for p, fw in platforms]
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
+              fh.write("matrix=" + json.dumps({"include": include}, separators=(",", ":")) + "\n")
+          PY
+
+  full-installed-lifecycle:
+    name: full-installed-lifecycle (${{ matrix.role }}, ${{ matrix.platform }})
+    needs: plan_vm_acceptance
+    if: >-
+      vars.GASLUX_AUTONOMY_PAUSED != 'true' &&
+      github.repository == 'LMhdez/gaslux' &&
+      github.event_name == 'pull_request' &&
+      github.event.pull_request.head.repo.full_name == 'LMhdez/gaslux' &&
+      startsWith(github.head_ref, 'bot/gaslux-pins-')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    environment: gaslux-private-windows-media
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix: ${{ fromJSON(needs.plan_vm_acceptance.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Connect Tailscale media transport if required
+        if: secrets.R2_ACCOUNT_ID == '' && (secrets.TS_OAUTH_CLIENT_ID != '' || secrets.TAILSCALE_AUTHKEY != '')
+        uses: tailscale/github-action@v3
+        with:
+          oauth-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+          oauth-secret: ${{ secrets.TS_OAUTH_SECRET }}
+          authkey: ${{ secrets.TAILSCALE_AUTHKEY }}
+          tags: tag:ci
+          args: --accept-dns=false
+      - name: Run disposable QEMU 6-phase lifecycle harness
+        env:
+          ROLE: ${{ matrix.role }}
+          PLATFORM: ${{ matrix.platform }}
+          FIRMWARE: ${{ matrix.firmware }}
+          MEDIA_URL: ${{ secrets.GASLUX_PRIVATE_WIN_MEDIA_URL }}
+          MEDIA_SHA256: ${{ secrets.GASLUX_PRIVATE_WIN_MEDIA_SHA256 }}
+          MEDIA_TOKEN: ${{ secrets.GASLUX_PRIVATE_WIN_MEDIA_TOKEN }}
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+          R2_OBJECT_KEY: ${{ secrets.R2_OBJECT_KEY }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "$MEDIA_SHA256"
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc || true
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq qemu-utils qemu-system-x86 ovmf curl ca-certificates zstd jq >/dev/null
+
+          workdir=$(mktemp -d "$RUNNER_TEMP/gaslux-full-vm.XXXXXXXX")
+          trap 'rm -rf "$workdir"' EXIT
+          base_img="$workdir/windows-base.qcow2"
+          overlay_img="$workdir/overlay-${ROLE}-${PLATFORM}.qcow2"
+          is_zst=false
+          if [[ -n "$R2_ACCOUNT_ID" && -n "$R2_ACCESS_KEY_ID" && -n "$R2_SECRET_ACCESS_KEY" && -n "$R2_BUCKET" && -n "$R2_OBJECT_KEY" ]]; then
+            [[ "$R2_OBJECT_KEY" == *.zst ]] && is_zst=true
+            download_target="$base_img"
+            [[ "$is_zst" == "true" ]] && download_target="${base_img}.zst"
+            AWS_ACCESS_KEY_ID="$R2_ACCESS_KEY_ID" \
+            AWS_SECRET_ACCESS_KEY="$R2_SECRET_ACCESS_KEY" \
+            AWS_DEFAULT_REGION="auto" \
+              aws s3 cp \
+                --endpoint-url "https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com" \
+                "s3://${R2_BUCKET}/${R2_OBJECT_KEY}" \
+                "$download_target" \
+                --only-show-errors
+          else
+            url_path="${MEDIA_URL%%\?*}"
+            [[ "$url_path" == *.zst ]] && is_zst=true
+            download_target="$base_img"
+            [[ "$is_zst" == "true" ]] && download_target="${base_img}.zst"
+            curl_args=(--fail --location --silent --show-error --continue-at - --retry 5 --retry-delay 5 --retry-all-errors --connect-timeout 30 --max-time 6600)
+            if [[ -n "$MEDIA_TOKEN" ]]; then
+              curl_args+=(-H "Authorization: Bearer $MEDIA_TOKEN")
+            fi
+            curl "${curl_args[@]}" "$MEDIA_URL" -o "$download_target"
+          fi
+          echo "${MEDIA_SHA256}  $download_target" | sha256sum -c -
+          if [[ "$is_zst" == "true" ]]; then
+            zstd -d -T0 --rm "$download_target" -o "$base_img"
+          fi
+          qemu-img create -f qcow2 -b "$base_img" -F qcow2 "$overlay_img" >/dev/null
+          mkdir -p evidence
+          python3 -I auto_tests/tools/gaslux_vm_lifecycle_runner.py \
+            --overlay "$overlay_img" \
+            --firmware "$FIRMWARE" \
+            --distro "$ROLE" \
+            --evidence-dir evidence/serial \
+            --receipt evidence/lifecycle-receipt.json \
+            --persist-overlay
+      - name: Upload full VM lifecycle artifact
+        if: always() && hashFiles('evidence/lifecycle-receipt.json') != ''
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: gaslux-full-vm-${{ matrix.role }}-${{ matrix.platform }}
+          path: evidence/
+          retention-days: 14
+      - name: Require full_lifecycle_verified=true (fail closed)
+        run: jq -e '.full_lifecycle_verified == true' evidence/lifecycle-receipt.json
+
