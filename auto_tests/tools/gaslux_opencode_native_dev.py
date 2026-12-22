@@ -222,6 +222,35 @@ def collect_updates(project, baseline, task):
     return updates
 
 
+_OPENCODE_PRE_EXEC_DENIAL_PREFIXES = (
+    "the user rejected permission to use this specific tool call",
+    "the user has specified a rule which prevents you from using this specific tool call",
+)
+
+
+def _is_pre_exec_bash_denial(state, inp):
+    """Return True only for OpenCode pre-execution permission-rule denials.
+
+    Rejects generic POSIX 'permission denied' stderr, post-execution failures
+    (even with empty output), metadata containing an exit code, and
+    missing/malformed input or output types.
+    """
+    if state.get("status") != "error":
+        return False
+    if type(inp) is not dict or type(inp.get("command")) is not str:
+        return False
+    if "output" in state and (type(state["output"]) is not str or state["output"] != ""):
+        return False
+    metadata = state.get("metadata")
+    if metadata is not None and (type(metadata) is not dict or "exit" in metadata):
+        return False
+    error = state.get("error")
+    if type(error) is not str:
+        return False
+    normalized = " ".join(error.strip().lower().split())
+    return any(normalized.startswith(prefix) for prefix in _OPENCODE_PRE_EXEC_DENIAL_PREFIXES)
+
+
 def native_events(raw, task):
     """Require actual native edits and the admitted test command, not prose."""
     operations, skills, errors = [], [], 0
@@ -240,6 +269,9 @@ def native_events(raw, task):
         inp = state.get("input")
         if name == "bash" and (not requires_native_test(task) or type(inp) is not dict
                                or inp.get("command") != test_command(task)):
+            if _is_pre_exec_bash_denial(state, inp):
+                errors += 1
+                continue
             raise ValueError("NATIVE_COMMAND_SCOPE")
         if state.get("status") != "completed":
             if state.get("status") != "error":
