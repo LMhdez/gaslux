@@ -13,6 +13,10 @@ on:
         type: choice
         default: both
         options: [both, uefi-gpt, bios-mbr]
+      boot_probe_seconds:
+        description: 'Optional disposable QEMU boot-probe duration in seconds (0 disables QEMU boot probe)'
+        type: string
+        default: '0'
 
 permissions:
   contents: read
@@ -166,13 +170,24 @@ jobs:
           R2_BUCKET: ${{ secrets.R2_BUCKET }}
           R2_OBJECT_KEY: ${{ secrets.R2_OBJECT_KEY }}
           KVM_OK: ${{ steps.probe.outputs.kvm_ok }}
+          BOOT_PROBE_SECONDS: ${{ inputs.boot_probe_seconds }}
         run: |
           set -euo pipefail
           sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc || true
           sudo apt-get update -qq
-          sudo apt-get install -y -qq qemu-utils curl ca-certificates zstd >/dev/null
+          pkgs=(qemu-utils curl ca-certificates zstd)
+          boot_secs="${BOOT_PROBE_SECONDS:-0}"
+          if ! [[ "$boot_secs" =~ ^[0-9]+$ ]]; then
+            echo "Invalid boot_probe_seconds: $boot_secs" >&2
+            exit 2
+          fi
+          if (( boot_secs > 0 )); then
+            pkgs+=(qemu-system-x86 ovmf)
+          fi
+          sudo apt-get install -y -qq "${pkgs[@]}" >/dev/null
 
           workdir=$(mktemp -d "$RUNNER_TEMP/gaslux-vm.XXXXXXXX")
+          trap 'rm -rf "$workdir"' EXIT
           base_img="$workdir/windows-base.qcow2"
           overlay_img="$workdir/overlay-${DISTRO}-${FIRMWARE}.qcow2"
 
@@ -210,20 +225,35 @@ jobs:
           qemu-img create -f qcow2 -b "$base_img" -F qcow2 "$overlay_img" >/dev/null
           qemu-img info --output=json "$overlay_img" > "$workdir/overlay-info.json"
 
-          IS_ZST="$is_zst" python3 -I - "$workdir/overlay-info.json" <<'PY'
+          if (( boot_secs > 0 )); then
+            python3 -I auto_tests/tools/gaslux_vm_boot_harness.py \
+              --overlay "$overlay_img" \
+              --firmware "$FIRMWARE" \
+              --distro "$DISTRO" \
+              --serial-log evidence/serial.log \
+              --screendump evidence/boot-screen.ppm \
+              --receipt evidence/boot-receipt.json \
+              --timeout-seconds "$boot_secs" \
+              --memory-mb 4096 \
+              --cpus 2
+          fi
+
+          IS_ZST="$is_zst" BOOT_SECS="$boot_secs" python3 -I - "$workdir/overlay-info.json" <<'PY'
           import json
           import os
           import sys
 
           with open(sys.argv[1], "r", encoding="utf-8") as fh:
               info = json.load(fh)
+          boot_secs = int(os.environ["BOOT_SECS"])
           receipt = {
               "schema": "gaslux-vm-matrix-v1",
               "distro": os.environ["DISTRO"],
               "firmware": os.environ["FIRMWARE"],
-              "status": "media_verified_overlay_ready",
+              "status": "media_verified_boot_probe_ran" if boot_secs > 0 else "media_verified_overlay_ready",
               "media_transport": os.environ["MEDIA_TRANSPORT"],
               "compressed_zst": os.environ["IS_ZST"] == "true",
+              "boot_probe_seconds": boot_secs,
               "kvm_available": os.environ["KVM_OK"] == "true",
               "overlay_format": info.get("format"),
               "overlay_virtual_size": info.get("virtual-size"),
@@ -236,7 +266,6 @@ jobs:
               fh.write("\n")
           print(json.dumps(receipt, sort_keys=True))
           PY
-          rm -rf "$workdir"
 
       - name: Emit preflight-only receipt when private media secrets are not configured
         if: steps.compat.outputs.rejected != 'true' && steps.probe.outputs.media_configured != 'true'
@@ -276,5 +305,5 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: gaslux-vm-matrix-${{ matrix.distro }}-${{ matrix.firmware }}
-          path: evidence/receipt.json
+          path: evidence/
           retention-days: 14
