@@ -87,6 +87,7 @@ class VmLifecycleRunnerTests(unittest.TestCase):
             self.assertTrue(all(not row["verified"] for row in receipt["phases"]))
             handoff_cmd = phases["linux_install_handoff"]["qemu_command"]
             self.assertNotIn("-snapshot", handoff_cmd)
+            self.assertNotIn("-no-reboot", handoff_cmd)
             self.assertIn("max", handoff_cmd)
             self.assertEqual(receipt["qemu_cpu_model"], "max")
             self.assertEqual(
@@ -95,6 +96,8 @@ class VmLifecycleRunnerTests(unittest.TestCase):
             )
             self.assertTrue(any("media=cdrom,readonly=on" in part for part in handoff_cmd))
             self.assertTrue(any("bootindex=1" in part for part in handoff_cmd))
+            self.assertTrue(any("ide-hd,drive=seeddisk,bus=ide.2" in part for part in handoff_cmd))
+            self.assertFalse(any("if=virtio" in part for part in handoff_cmd))
 
     def test_candidate_head_and_base_sha_binding(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -121,7 +121,6 @@ def build_phase_qemu_command(
         str(cpus),
         "-m",
         str(memory_mb),
-        "-no-reboot",
         "-display",
         "none",
         "-vga",
@@ -183,7 +182,22 @@ def build_phase_qemu_command(
 
     if seed_disk is not None:
         validate_regular_file_path(seed_disk, "seed_disk", must_exist=False)
-        cmd.extend(["-drive", f"if=virtio,format=raw,readonly=on,file={seed_disk}"])
+        if firmware == "uefi-gpt":
+            cmd.extend(
+                [
+                    "-drive",
+                    f"if=none,id=seeddisk,file={seed_disk},format=raw,readonly=on",
+                    "-device",
+                    "ide-hd,drive=seeddisk,bus=ide.2",
+                ]
+            )
+        else:
+            cmd.extend(
+                [
+                    "-drive",
+                    f"if=ide,index=2,media=disk,format=raw,readonly=on,file={seed_disk}",
+                ]
+            )
 
     if qmp_socket is not None:
         cmd.extend(["-qmp", f"unix:{qmp_socket},server,nowait"])
@@ -345,11 +359,13 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
                 prior_ok = False
                 continue
 
+            phase_started = time.monotonic()
             proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
             matched_all = False
             matched: list[str] = []
             missing = list(phase.default_markers)
             qmp_error: str | None = None
+            stderr_tail = ""
             try:
                 matched_all, matched, missing = wait_for_serial_markers(
                     serial_log,
@@ -373,12 +389,15 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
                     except subprocess.TimeoutExpired:
                         proc.kill()
                         proc.wait(timeout=5)
+                if proc.stderr:
+                    stderr_tail = proc.stderr.read()[-1000:]
             finally:
                 if proc.stdout:
                     proc.stdout.close()
                 if proc.stderr:
                     proc.stderr.close()
 
+            elapsed_seconds = round(time.monotonic() - phase_started, 2)
             serial_bytes = serial_log.stat().st_size if serial_log.is_file() else 0
             serial_sha256 = (
                 hashlib.sha256(serial_log.read_bytes()).hexdigest()
@@ -400,6 +419,7 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
                     "verified": bool(matched_all),
                     "failure_diagnosis": diagnosis,
                     "exit_code": proc.returncode,
+                    "elapsed_seconds": elapsed_seconds,
                     "required_markers": list(phase.default_markers),
                     "matched_markers": matched,
                     "missing_markers": missing,
@@ -407,6 +427,7 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
                     "serial_log_bytes": serial_bytes,
                     "serial_log_sha256": serial_sha256,
                     "qmp_error": qmp_error,
+                    "stderr_tail": stderr_tail,
                 }
             )
             prior_ok = bool(matched_all)
