@@ -171,8 +171,8 @@ def match_mint_223_iso_descriptor(candidate: dict, *, casper_metadata=None) -> d
     return result
 
 
-def match_zorin_181_iso_descriptor(candidate: dict) -> dict:
-    return _match_iso_descriptor(
+def match_zorin_181_iso_descriptor(candidate: dict, *, casper_metadata=None) -> dict:
+    result = _match_iso_descriptor(
         candidate,
         distribution_id="zorin",
         expected_url=(
@@ -181,6 +181,11 @@ def match_zorin_181_iso_descriptor(candidate: dict) -> dict:
         expected_sha256="44649b97bd307fc4c8529205d098ebbf98575a1e1ba2ee7d7005b697af1721d5",
         expected_size_bytes=3909091328,
     )
+    if casper_metadata is not None:
+        from gaslux_zorin_live_adapter import boot_paths
+
+        result["casperBootPaths"] = boot_paths(casper_metadata)
+    return result
 
 
 def validate_catalog_entry_with_hop_adapter(entry: dict) -> dict:
