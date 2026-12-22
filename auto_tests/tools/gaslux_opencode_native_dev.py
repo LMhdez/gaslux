@@ -222,6 +222,21 @@ def collect_updates(project, baseline, task):
     return updates
 
 
+def _is_pre_exec_bash_denial(state):
+    """Return True only for OpenCode pre-execution permission denials with no output."""
+    error = state.get("error")
+    if state.get("status") != "error" or type(error) is not str or state.get("output"):
+        return False
+    lower = error.lower()
+    return any(marker in lower for marker in (
+        "rejected permission",
+        "permission denied",
+        "permission to run",
+        "not allowed by permission",
+        "denied by permission",
+    ))
+
+
 def native_events(raw, task):
     """Require actual native edits and the admitted test command, not prose."""
     operations, skills, errors = [], [], 0
@@ -238,14 +253,17 @@ def native_events(raw, task):
         if type(name) is not str or name not in NATIVE_TOOLS or type(state) is not dict:
             raise ValueError("NATIVE_TOOL_SCOPE")
         inp = state.get("input")
+        if name == "bash" and (not requires_native_test(task) or type(inp) is not dict
+                               or inp.get("command") != test_command(task)):
+            if _is_pre_exec_bash_denial(state):
+                errors += 1
+                continue
+            raise ValueError("NATIVE_COMMAND_SCOPE")
         if state.get("status") != "completed":
             if state.get("status") != "error":
                 raise ValueError("NATIVE_EVENT_SCOPE")
             errors += 1
             continue
-        if name == "bash" and (not requires_native_test(task) or type(inp) is not dict
-                               or inp.get("command") != test_command(task)):
-            raise ValueError("NATIVE_COMMAND_SCOPE")
         if name == "skill":
             output = state.get("output")
             if (type(inp) is not dict or inp.get("name") != trial.SKILL or type(output) is not str

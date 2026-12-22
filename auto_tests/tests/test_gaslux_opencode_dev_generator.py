@@ -1477,13 +1477,34 @@ class NativeWorkspace(unittest.TestCase):
 
         self.assertEqual(native.native_events(stream(rows), task),
                          (["read", "edit", "bash"], [generator.trial.SKILL], 1))
-        denied_bash = event("bash", {"command": "ls"}, status="error")
+        denied_bash = {
+            "type": "tool_use",
+            "part": {
+                "tool": "bash",
+                "state": {
+                    "status": "error",
+                    "input": {"command": "ls"},
+                    "error": "The user rejected permission to use this specific tool call",
+                    "output": "",
+                },
+            },
+        }
         self.assertEqual(native.native_events(stream(rows[:2] + [denied_bash] + rows[2:]), task),
                          (["read", "edit", "bash"], [generator.trial.SKILL], 2))
+        for bad_bash in (
+            event("bash", {"command": "ls"}, status="error"),
+            {"type": "tool_use", "part": {"tool": "bash", "state": {
+                "status": "error", "input": {"command": "ls"},
+                "error": "command failed with exit code 1", "output": ""}}},
+            {"type": "tool_use", "part": {"tool": "bash", "state": {
+                "status": "error", "input": {"command": "ls"},
+                "error": "permission denied", "output": "file1\n"}}},
+            event("bash", {"command": "ls"}),
+        ):
+            with self.assertRaisesRegex(ValueError, "NATIVE_COMMAND_SCOPE"):
+                native.native_events(stream(rows[:-1] + [bad_bash]), task)
         with self.assertRaisesRegex(ValueError, "NATIVE_OPERATION_WITNESS"):
             native.native_events(stream(rows[:2] + rows[-1:]), task)
-        with self.assertRaisesRegex(ValueError, "NATIVE_COMMAND_SCOPE"):
-            native.native_events(stream(rows[:-1] + [event("bash", {"command": "ls"})]), task)
         with self.assertRaisesRegex(ValueError, "NATIVE_TOOL_SCOPE"):
             native.native_events(stream(rows + [event("webfetch", {})]), task)
 
