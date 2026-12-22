@@ -62,6 +62,64 @@ class VmGuestSeedTests(unittest.TestCase):
             self.assertIn("collect-linux-evidence.sh", manifest["files"])
             self.assertTrue((Path(tmp) / "seed-manifest.json").exists())
 
+    def test_linux_collector_requires_real_state_transitions(self):
+        import os
+        import subprocess
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            script = root / "collect-linux-evidence.sh"
+            script.write_text(seed.LINUX_COLLECTOR_SH, encoding="utf-8")
+            script.chmod(0o755)
+            serial = root / "serial.log"
+            os_release = root / "os-release"
+            os_release.write_text("ID=zorin\n", encoding="utf-8")
+            fstab = root / "fstab"
+            fstab.write_text("UUID=1234 / ext4 defaults 0 1\n", encoding="utf-8")
+            boot_dir = root / "boot"
+            boot_dir.mkdir()
+            (boot_dir / "vmlinuz-6.8.0").write_bytes(b"kernel-bytes")
+            boot_id = root / "boot_id"
+            boot_id.write_text("new-boot-id\n", encoding="utf-8")
+
+            def run_phase(phase: str, extra: dict[str, str]):
+                serial.write_text("", encoding="utf-8")
+                env = dict(
+                    os.environ,
+                    GASLUX_SERIAL_DEV=str(serial),
+                    GASLUX_OS_RELEASE=str(os_release),
+                    GASLUX_FSTAB_PATH=str(fstab),
+                    GASLUX_BOOT_DIR=str(boot_dir),
+                    GASLUX_BOOT_ID_PATH=str(boot_id),
+                    **extra,
+                )
+                proc = subprocess.run(["sh", str(script), phase, "zorin"], env=env, check=False)
+                return proc.returncode, serial.read_text(encoding="utf-8")
+
+            # Live overlay root must never emit OK markers.
+            rc, out = run_phase("install_handoff", {"GASLUX_ROOT_DEV_OVERRIDE": "/dev/loop0", "GASLUX_ROOT_FSTYPE_OVERRIDE": "overlay"})
+            self.assertEqual(rc, 3)
+            self.assertIn("GASLUX_UNVERIFIED_PHASE=install_handoff", out)
+            self.assertNotIn("GASLUX_INSTALL_OK", out)
+
+            # Same boot_id must not certify update_reboot.
+            rc, out = run_phase("update_reboot", {"GASLUX_ROOT_DEV_OVERRIDE": "/dev/vda5", "GASLUX_ROOT_FSTYPE_OVERRIDE": "ext4", "GASLUX_PREV_BOOT_ID": "new-boot-id"})
+            self.assertEqual(rc, 3)
+            self.assertNotIn("GASLUX_UPDATE_REBOOT_OK", out)
+
+            # Rollback must never self-certify from Linux shell.
+            rc, out = run_phase("rollback", {"GASLUX_ROOT_DEV_OVERRIDE": "/dev/vda5", "GASLUX_ROOT_FSTYPE_OVERRIDE": "ext4"})
+            self.assertEqual(rc, 3)
+            self.assertIn("GASLUX_UNVERIFIED_PHASE=rollback", out)
+            self.assertNotIn("GASLUX_ROLLBACK_OK", out)
+
+            # Persistent root + fstab + kernel + changed boot_id pass their respective phases.
+            rc, out = run_phase("install_handoff", {"GASLUX_ROOT_DEV_OVERRIDE": "/dev/vda5", "GASLUX_ROOT_FSTYPE_OVERRIDE": "ext4"})
+            self.assertEqual(rc, 0)
+            self.assertIn("GASLUX_INSTALL_OK", out)
+            rc, out = run_phase("update_reboot", {"GASLUX_ROOT_DEV_OVERRIDE": "/dev/vda5", "GASLUX_ROOT_FSTYPE_OVERRIDE": "ext4", "GASLUX_PREV_BOOT_ID": "old-boot-id"})
+            self.assertEqual(rc, 0)
+            self.assertIn("GASLUX_UPDATE_REBOOT_OK", out)
+
 
 if __name__ == "__main__":
     unittest.main()
