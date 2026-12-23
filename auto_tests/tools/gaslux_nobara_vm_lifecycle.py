@@ -62,9 +62,12 @@ def _sha256_file(path: Path) -> str:
 
 
 def _find_ovmf() -> tuple[Path, Path]:
-    for suffix in ("_4M", ""):
-        code = Path(f"/usr/share/OVMF/OVMF_CODE{suffix}.fd")
-        vars_path = Path(f"/usr/share/OVMF/OVMF_VARS{suffix}.fd")
+    candidates = (
+        (Path("/usr/share/OVMF/OVMF_CODE_4M.secboot.fd"), Path("/usr/share/OVMF/OVMF_VARS_4M.fd")),
+        (Path("/usr/share/OVMF/OVMF_CODE_4M.fd"), Path("/usr/share/OVMF/OVMF_VARS_4M.fd")),
+        (Path("/usr/share/OVMF/OVMF_CODE.fd"), Path("/usr/share/OVMF/OVMF_VARS.fd")),
+    )
+    for code, vars_path in candidates:
         if code.is_file() and vars_path.is_file():
             return code, vars_path
     _die("OVMF firmware not installed")

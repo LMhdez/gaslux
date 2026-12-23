@@ -151,6 +151,29 @@ verify_esp_mount_and_disk_identity() {
         die "Refusing EFI operation: WINDOWS_DISK ($WINDOWS_DISK) != actual ESP parent disk ($actual_disk)"
     export DISK="$actual_disk"
     export WINDOWS_DISK="$actual_disk"
+
+    local plan_path="${INSTALLATION_PLAN_PATH:-/run/libertix/installation-plan.json}"
+    if [[ -f "$plan_path" && ! -L "$plan_path" ]]; then
+        local actual_start_sectors actual_start_bytes
+        actual_start_sectors="$(cat "/sys/class/block/$(basename "$esp_src")/start" 2>/dev/null || echo "")"
+        actual_start_bytes="$((actual_start_sectors * 512))"
+        PLAN_PATH="$plan_path" \
+        GASLUX_RUN_ID="$recovery_run_id" \
+        GASLUX_ESP_START="$actual_start_bytes" \
+        python3 - <<'PY' || die "Refusing EFI operation: ESP mount or run_id does not match validated installation plan"
+import json, os
+with open(os.environ["PLAN_PATH"], encoding="utf-8") as fh:
+    plan = json.load(fh)
+run_id = plan.get("recovery", {}).get("runId")
+if run_id != os.environ["GASLUX_RUN_ID"]:
+    raise SystemExit("runId mismatch")
+esp_off = plan.get("windows", {}).get("bootPartitionOffsetBytes")
+if esp_off is None:
+    esp_off = plan.get("disk", {}).get("windowsBootPartitionOffsetBytes")
+if esp_off is not None and int(esp_off) != int(os.environ["GASLUX_ESP_START"]):
+    raise SystemExit("bootPartitionOffsetBytes mismatch")
+PY
+    fi
 }
 
 verify_esp_mount_and_disk_identity

@@ -94,6 +94,9 @@ on_err() {
         && [[ "$shell_command" == return* ]]; then
         cmd="$RUN_LOGGED_COMMAND"
     fi
+    if [ "${NOBARA_ADMISSION_DENIED:-false}" = true ]; then
+        exit "$rc"
+    fi
     local msg="stage=$CURRENT_STAGE rc=$rc line=$line cmd=$cmd"
     echo "ERROR: $msg"
     {
@@ -113,6 +116,9 @@ on_termination_signal() {
 
     trap - ERR EXIT INT TERM
     set +e +u
+    if [ "${NOBARA_ADMISSION_DENIED:-false}" = true ]; then
+        exit "$rc"
+    fi
     echo "TERMINATION: signal=$signal_name stage=${CURRENT_STAGE:-bootstrap}; starting verified rollback"
     {
         echo "stage=${CURRENT_STAGE:-bootstrap}"
@@ -136,6 +142,9 @@ on_exit() {
     trap - ERR EXIT INT TERM
     if [ "$rc" -eq 0 ]; then
         exit 0
+    fi
+    if [ "${NOBARA_ADMISSION_DENIED:-false}" = true ]; then
+        exit "$rc"
     fi
 
     # Bash does not run ERR traps for every fatal expansion error, including an
@@ -260,6 +269,7 @@ echo "Windows boot partition: $WINDOWS_BOOT_PART"
 
 assert_nobara_early_write_admission_or_exit() {
     deny_nobara_admission() {
+        NOBARA_ADMISSION_DENIED=true
         printf 'NOBARA_ADMISSION_DENIED: %s\n' "$*" >&2
         exit 1
     }
@@ -275,7 +285,7 @@ assert_nobara_early_write_admission_or_exit() {
     [ "$pttype" = "gpt" ] || \
         deny_nobara_admission "Target disk partition table must be GPT (got: ${pttype:-unknown})"
 
-    sb_dir="${GASLUX_EFIVARS_DIR:-/sys/firmware/efi/efivars}"
+    sb_dir="/sys/firmware/efi/efivars"
     [ -d "$sb_dir" ] || \
         deny_nobara_admission "EFI variables directory unavailable; Secure Boot state unknown"
     sb_var="$(ls "$sb_dir"/SecureBoot-* 2>/dev/null | head -n1 || true)"
@@ -293,7 +303,7 @@ assert_nobara_early_write_admission_or_exit() {
     [ "${LINUX_SIZE_GB:-0}" -ge "$min_disk_gib" ] 2>/dev/null || \
         deny_nobara_admission "Planned final Linux size (${LINUX_SIZE_GB:-0} GiB) < canonical minimum (${min_disk_gib} GiB)"
 
-    mem_kb="$(awk '/^MemTotal:/ {print $2; exit}' "${GASLUX_MEMINFO_PATH:-/proc/meminfo}" 2>/dev/null || echo 0)"
+    mem_kb="$(awk '/^MemTotal:/ {print $2; exit}' /proc/meminfo 2>/dev/null || echo 0)"
     [ "$((mem_kb / 1024))" -ge "$min_ram_mib" ] 2>/dev/null || \
         deny_nobara_admission "Available RAM ($((mem_kb / 1024)) MiB) < canonical minimum (${min_ram_mib} MiB)"
 

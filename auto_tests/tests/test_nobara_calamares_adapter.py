@@ -671,36 +671,23 @@ def test_synthetic_bcd_guard_confined_to_nobara_fixture(tmp_path: Path) -> None:
 
 def test_nobara_early_admission_denies_without_rollback(tmp_path: Path) -> None:
     src = (ROOT / "assets/live/libertix-install-main.sh").read_text(encoding="utf-8")
-    start = src.index("assert_nobara_early_write_admission_or_exit() {")
-    end = src.index("\nif [ \"$DISTRIBUTION_ID\" = \"nobara\" ]; then\n    assert_nobara_early_write_admission_or_exit", start)
-    fn_text = src[start:end]
+    fn_start = src.index("assert_nobara_early_write_admission_or_exit() {")
+    fn_end = src.index(
+        "\nif [ \"$DISTRIBUTION_ID\" = \"nobara\" ]; then\n"
+        "    assert_nobara_early_write_admission_or_exit",
+        fn_start,
+    )
+    fn_text = src[fn_start:fn_end]
+
+    exit_start = src.index("on_exit() {")
+    exit_end = src.index("\n}\n", exit_start) + 3
+    on_exit_text = src[exit_start:exit_end]
 
     sentinel = tmp_path / "rollback.called"
-    efivars = tmp_path / "efivars"
-    efivars.mkdir()
-    sb_file = efivars / "SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c"
-    sb_file.write_bytes(b"\x06\x00\x00\x00\x00")
-    meminfo = tmp_path / "meminfo"
-    meminfo.write_text("MemTotal:       4194304 kB\n", encoding="utf-8")
-
-    fake_bin = tmp_path / "bin"
-    fake_bin.mkdir()
-    fake_lsblk = fake_bin / "lsblk"
-    fake_lsblk.write_text(
-        "#!/bin/bash\n"
-        "if [[ \"$*\" == *\"PTTYPE\"* ]]; then echo gpt; exit 0; fi\n"
-        "if [[ \"$*\" == *\"PKNAME\"* ]]; then\n"
-        "  if [[ \"$*\" == *\"vda9\"* ]]; then echo vda; exit 0; fi\n"
-        "  echo vdb; exit 0\n"
-        "fi\n"
-        "exit 1\n",
-        encoding="utf-8",
-    )
-    fake_lsblk.chmod(0o755)
+    fail_file = tmp_path / "fail.txt"
 
     def _run_gate(**overrides: str) -> subprocess.CompletedProcess[str]:
         env = os.environ.copy()
-        env["PATH"] = f"{fake_bin}:{env.get('PATH', '')}"
         env["GASLUX_EXPERIMENTAL_NOBARA_BACKEND"] = "1"
         env["GASLUX_NOBARA_LAB_VM_WRITE_OPT_IN"] = "1"
         env["LIBERTIX_FIRMWARE_MODE"] = "uefi"
@@ -711,51 +698,61 @@ def test_nobara_early_admission_denies_without_rollback(tmp_path: Path) -> None:
         env["WINDOWS_BOOT_PART"] = "/dev/vda1"
         env["LINUX_SIZE_GB"] = "32"
         env["NOBARA_LIB_DIR"] = str(ROOT / "assets/live")
-        env["GASLUX_EFIVARS_DIR"] = str(efivars)
-        env["GASLUX_MEMINFO_PATH"] = str(meminfo)
-        env["GASLUX_ISO_SOURCE_OVERRIDE"] = "/dev/vdc"
+        env["FAIL_FILE"] = str(fail_file)
+        env["INSTALL_SUCCESS"] = "false"
+        env["ROLLBACK_ATTEMPTED"] = "false"
+        env["NOBARA_ADMISSION_DENIED"] = "false"
         env.update(overrides)
         script = (
             f"die() {{ echo CALLED_DIE >> '{sentinel}'; exit 99; }}\n"
             f"fail_and_exit() {{ echo CALLED_FAIL >> '{sentinel}'; exit 99; }}\n"
             f"rollback_windows_layout_best_effort() {{ echo CALLED_ROLLBACK >> '{sentinel}'; exit 99; }}\n"
+            f"{on_exit_text}\n"
+            "trap on_exit EXIT\n"
             f"{fn_text}\n"
             "assert_nobara_early_write_admission_or_exit\n"
         )
         return subprocess.run(["bash", "-c", script], env=env, capture_output=True, text=True, check=False)
 
-    # Positive valid path passes cleanly.
-    ok = _run_gate()
-    assert ok.returncode == 0, ok.stderr
-    assert not sentinel.exists()
-
-    # Negative: missing opt-in
+    # Negative: missing opt-in must NOT trigger on_exit -> fail_and_exit / rollback
     r1 = _run_gate(GASLUX_NOBARA_LAB_VM_WRITE_OPT_IN="0")
     assert r1.returncode == 1 and "NOBARA_ADMISSION_DENIED" in r1.stderr
     assert not sentinel.exists()
 
-    # Negative: 24 GiB < canonical 32 GiB
-    r2 = _run_gate(LINUX_SIZE_GB="24")
-    assert r2.returncode == 1 and "32 GiB" in r2.stderr
+    # Negative: missing experimental backend flag must NOT trigger rollback
+    r2 = _run_gate(GASLUX_EXPERIMENTAL_NOBARA_BACKEND="0")
+    assert r2.returncode == 1 and "NOBARA_ADMISSION_DENIED" in r2.stderr
     assert not sentinel.exists()
 
-    # Negative: overlapping ISO source parent disk
-    r3 = _run_gate(GASLUX_ISO_SOURCE_OVERRIDE="/dev/vda9")
+    # Negative: non-UEFI firmware must NOT trigger rollback
+    r3 = _run_gate(LIBERTIX_FIRMWARE_MODE="bios")
     assert r3.returncode == 1 and "NOBARA_ADMISSION_DENIED" in r3.stderr
     assert not sentinel.exists()
 
-    # Negative: missing SecureBoot EFI variable
-    empty_efi = tmp_path / "empty-efivars"
-    empty_efi.mkdir()
-    r4 = _run_gate(GASLUX_EFIVARS_DIR=str(empty_efi))
-    assert r4.returncode == 1 and "SecureBoot" in r4.stderr
+    # Negative: non-GPT / unknown target disk must NOT trigger rollback
+    r4 = _run_gate(WINDOWS_DISK="/dev/nonexistent_gaslux_disk")
+    assert r4.returncode == 1 and "NOBARA_ADMISSION_DENIED" in r4.stderr
     assert not sentinel.exists()
 
-    # Negative: Secure Boot enabled
-    sb_file.write_bytes(b"\x06\x00\x00\x00\x01")
-    r5 = _run_gate()
-    assert r5.returncode == 1 and "Secure Boot" in r5.stderr
-    assert not sentinel.exists()
+    # Positive trap sanity: an unhandled non-admission exit MUST still reach fail_and_exit
+    unhandled = subprocess.run(
+        [
+            "bash",
+            "-c",
+            f"fail_and_exit() {{ echo CALLED_FAIL >> '{sentinel}'; exit 99; }}\n"
+            f"{on_exit_text}\n"
+            "trap on_exit EXIT\n"
+            "NOBARA_ADMISSION_DENIED=false\n"
+            "INSTALL_SUCCESS=false\n"
+            "ROLLBACK_ATTEMPTED=false\n"
+            "exit 2\n",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert unhandled.returncode == 99
+    assert sentinel.exists() and "CALLED_FAIL" in sentinel.read_text(encoding="utf-8")
 
 
 def test_nobara_efi_bridge_requires_disk_and_canonical_parent(tmp_path: Path) -> None:
