@@ -161,7 +161,7 @@ PY
 
     echo "Extracting Nobara root filesystem from $source_dir to /mnt/target..."
     if command -v rsync >/dev/null 2>&1; then
-        run_logged rsync -aHAX --info=progress2 \
+        run_logged rsync -aHAX --stats \
             --exclude=/usr/lib/nobara-desktops/ \
             --exclude=/boot/efi/* \
             "$source_dir/" /mnt/target/
@@ -263,7 +263,11 @@ configure_nobara_target_system() {
         libertix-validate-grub.sh \
         libertix-update-grub.sh \
         libertix-sync-efi.sh \
+        libertix-uefi-adapter.sh \
         libertix-uefi-bootentries.py \
+        gaslux_backend_provisioning.py \
+        gaslux_lab_media_probe.py \
+        gaslux_candidate_target_audit.py \
         gaslux_nobara_calamares_adapter.py \
         gaslux-nobara-efi-adapter.sh; do
         if [ -f "$NOBARA_LIB_DIR/$helper" ]; then

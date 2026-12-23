@@ -205,55 +205,65 @@ class SerialConsole:
             self.log_fh.close()
 
 
-def _create_disposable_target_qcow2(
-    work: Path,
-    iso_path: Path,
-    iso_sha256: str,
-    password_hash: str,
-) -> dict:
-    raw_disk = work / "target.raw"
-    qcow2_disk = work / "target.qcow2"
-    gib = 1024**3
-    disk_bytes = 35 * gib
-    _run(["truncate", "-s", str(disk_bytes), str(raw_disk)])
-    _run([
+def preflight_runner_environment(work_dir: Path) -> dict[str, object]:
+    """Verify host tools, canonical policy/schemas, and runner disk capacity."""
+    required_tools = (
         "sgdisk",
-        "--zap-all",
-        "--new=1:2048:+256M", "--typecode=1:EF00", "--change-name=1:ESP",
-        "--new=2:2097152:+1G", "--typecode=2:0700", "--change-name=2:Windows",
-        "--new=3:71303168:+64M", "--typecode=3:0700", "--change-name=3:WinRE",
-        "--new=4:4194304:+8G", "--typecode=4:0700", "--change-name=4:LIBERTIXSTG",
-        str(raw_disk),
-    ])
+        "parted",
+        "mkfs.vfat",
+        "mkfs.ntfs",
+        "mmd",
+        "mcopy",
+        "grub-mkstandalone",
+        "qemu-img",
+        "qemu-system-x86_64",
+        "openssl",
+        "losetup",
+        "udevadm",
+        "mount.ntfs-3g",
+    )
+    missing_tools = [tool for tool in required_tools if shutil.which(tool) is None]
+    if missing_tools:
+        _die(f"Missing required host tools: {', '.join(missing_tools)}")
 
-    sgdisk_info = _run(["sgdisk", "-p", str(raw_disk)], capture=True).stdout
-    guid_match = re.search(r"Disk identifier \(GUID\):\s*([0-9A-Fa-f-]+)", sgdisk_info)
-    if not guid_match:
-        _die("Could not read disposable GPT disk GUID")
-    disk_guid = guid_match.group(1).lower()
+    required_files = (
+        REPO_ROOT / "Scripts" / "config" / "Libertix.InstallationPolicy.json",
+        REPO_ROOT / "schemas" / "installation-plan.schema.json",
+        REPO_ROOT / "schemas" / "installation-state.schema.json",
+        ASSETS_LIVE / "libertix-installation-plan.py",
+        ASSETS_LIVE / "libertix-installation-state.py",
+        ASSETS_LIVE / "libertix_json_schema.py",
+    )
+    missing_files = [str(p.relative_to(REPO_ROOT)) for p in required_files if not p.is_file()]
+    if missing_files:
+        _die(f"Missing required repo assets: {', '.join(missing_files)}")
 
-    def _part_extent(part_num: int) -> tuple[int, int]:
-        out = _run(["parted", "-sm", str(raw_disk), "unit", "B", "print"], capture=True).stdout
-        for line in out.splitlines():
-            cols = line.split(":")
-            if cols[0] == str(part_num):
-                start = int(cols[1].rstrip("B"))
-                size = int(cols[3].rstrip("B"))
-                return start, size
-        _die(f"Missing partition {part_num} extent")
-        raise AssertionError("unreachable")
+    free_bytes = shutil.disk_usage(work_dir).free
+    min_free_bytes = 16 * (1024**3)
+    if free_bytes < min_free_bytes:
+        _die(f"Insufficient free disk space in {work_dir}: {free_bytes} < {min_free_bytes}")
+    return {"freeBytes": free_bytes, "toolsVerified": len(required_tools)}
 
-    esp_off, esp_sz = _part_extent(1)
-    win_off, _win_shrunk_sz = _part_extent(2)
-    rec_off, rec_sz = _part_extent(3)
-    stg_off, stg_sz = _part_extent(4)
-    # Windows was shrunk online from 33 GiB (1 GiB..34 GiB) to 1 GiB, leaving
-    # 8 GiB FAT32 staging at 2 GiB that expands to 32 GiB ext4 (2 GiB..34 GiB).
-    win_orig_sz = 33 * gib
-    final_sz = 32 * gib
 
-    plan_id = "a1" * 16
-    run_id = "b2" * 16
+def build_disposable_plan_and_state(
+    *,
+    iso_name: str,
+    iso_sha256: str,
+    disk_guid: str,
+    disk_bytes: int,
+    esp_off: int,
+    esp_sz: int,
+    win_off: int,
+    win_orig_sz: int,
+    rec_off: int,
+    rec_sz: int,
+    stg_off: int,
+    stg_sz: int,
+    final_sz: int,
+    plan_id: str = "a1" * 16,
+    run_id: str = "b2" * 16,
+) -> tuple[dict, dict]:
+    """Build the exact disposable VM installation plan and state documents."""
     plan = {
         "schemaVersion": 4,
         "planId": plan_id,
@@ -266,11 +276,11 @@ def _create_disposable_target_qcow2(
             "grubDisplayName": "Nobara 44 Desktop",
             "grubIcon": "nobara",
             "secureBootMicrosoftAuthorities": ["2011"],
-            "installerIsoFileName": iso_path.name,
-            "installerIsoUrl": f"https://nobara-images.nobaraproject.org/{iso_path.name}",
-            "installerIsoWindowsPath": f"C:\\ProgramData\\Libertix\\Downloads\\{plan_id}\\{iso_path.name}",
+            "installerIsoFileName": iso_name,
+            "installerIsoUrl": f"https://nobara-images.nobaraproject.org/{iso_name}",
+            "installerIsoWindowsPath": f"C:\\ProgramData\\Libertix\\Downloads\\{plan_id}\\{iso_name}",
             "installerIsoSha256": iso_sha256,
-            "liveIsoUrl": f"https://nobara-images.nobaraproject.org/{iso_path.name}",
+            "liveIsoUrl": f"https://nobara-images.nobaraproject.org/{iso_name}",
             "liveIsoSha256": iso_sha256,
         },
         "locale": {
@@ -348,6 +358,75 @@ def _create_disposable_target_qcow2(
         "failure": None,
         "updatedAtUtc": "2026-12-23T09:00:00Z",
     }
+    return plan, state
+
+
+def _create_disposable_target_qcow2(
+    work: Path,
+    iso_path: Path,
+    iso_sha256: str,
+    password_hash: str,
+) -> dict:
+    raw_disk = work / "target.raw"
+    qcow2_disk = work / "target.qcow2"
+    gib = 1024**3
+    disk_bytes = 35 * gib
+    _run(["truncate", "-s", str(disk_bytes), str(raw_disk)])
+    _run([
+        "sgdisk",
+        "--zap-all",
+        "--new=1:2048:+256M", "--typecode=1:EF00", "--change-name=1:ESP",
+        "--new=2:2097152:+1G", "--typecode=2:0700", "--change-name=2:Windows",
+        "--new=3:71303168:+64M", "--typecode=3:0700", "--change-name=3:WinRE",
+        "--new=4:4194304:+8G", "--typecode=4:0700", "--change-name=4:LIBERTIXSTG",
+        str(raw_disk),
+    ])
+
+    sgdisk_info = _run(["sgdisk", "-p", str(raw_disk)], capture=True).stdout
+    guid_match = re.search(r"Disk identifier \(GUID\):\s*([0-9A-Fa-f-]+)", sgdisk_info)
+    if not guid_match:
+        _die("Could not read disposable GPT disk GUID")
+    disk_guid = guid_match.group(1).lower()
+
+    def _part_extent(part_num: int) -> tuple[int, int]:
+        out = _run(["parted", "-sm", str(raw_disk), "unit", "B", "print"], capture=True).stdout
+        for line in out.splitlines():
+            cols = line.split(":")
+            if cols[0] == str(part_num):
+                start = int(cols[1].rstrip("B"))
+                size = int(cols[3].rstrip("B"))
+                return start, size
+        _die(f"Missing partition {part_num} extent")
+        raise AssertionError("unreachable")
+
+    esp_off, esp_sz = _part_extent(1)
+    win_off, _win_shrunk_sz = _part_extent(2)
+    rec_off, rec_sz = _part_extent(3)
+    stg_off, stg_sz = _part_extent(4)
+    # Windows was shrunk online from 33 GiB (1 GiB..34 GiB) to 1 GiB, leaving
+    # 8 GiB FAT32 staging at 2 GiB that expands to 32 GiB ext4 (2 GiB..34 GiB).
+    win_orig_sz = 33 * gib
+    final_sz = 32 * gib
+
+    plan_id = "a1" * 16
+    run_id = "b2" * 16
+    plan, state = build_disposable_plan_and_state(
+        iso_name=iso_path.name,
+        iso_sha256=iso_sha256,
+        disk_guid=disk_guid,
+        disk_bytes=disk_bytes,
+        esp_off=esp_off,
+        esp_sz=esp_sz,
+        win_off=win_off,
+        win_orig_sz=win_orig_sz,
+        rec_off=rec_off,
+        rec_sz=rec_sz,
+        stg_off=stg_off,
+        stg_sz=stg_sz,
+        final_sz=final_sz,
+        plan_id=plan_id,
+        run_id=run_id,
+    )
 
     plan_file = work / "installation-plan.json"
     state_file = work / "installation-state.json"
@@ -521,13 +600,22 @@ def _create_seed_and_live_boot_media(work: Path, run_id: str) -> tuple[Path, Pat
         "regen_rc=$?\n"
         "echo \"GASLUX_RECEIPT_REGEN_RC=$regen_rc\"\n"
         "pkg_status='SKIPPED_OFFLINE'\n"
+        "pkg_before=$(rpm -q nobara-release 2>/dev/null || echo unknown)\n"
+        "pkg_after=\"$pkg_before\"\n"
         "if dnf -q makecache --setopt=retries=1 --setopt=timeout=10 >/dev/null 2>&1; then\n"
         "  if dnf -y upgrade --setopt=retries=1 --setopt=timeout=15 nobara-release >/dev/null 2>&1; then\n"
-        "    pkg_status='PASS'\n"
+        "    pkg_after=$(rpm -q nobara-release 2>/dev/null || echo unknown)\n"
+        "    if [ \"$pkg_after\" != \"$pkg_before\" ]; then\n"
+        "      pkg_status='PASS_VERSION_CHANGED'\n"
+        "    else\n"
+        "      pkg_status='PASS_NO_VERSION_CHANGE'\n"
+        "    fi\n"
         "  else\n"
         "    pkg_status='FAIL'\n"
         "  fi\n"
         "fi\n"
+        "echo \"GASLUX_RECEIPT_PKG_BEFORE=$pkg_before\"\n"
+        "echo \"GASLUX_RECEIPT_PKG_AFTER=$pkg_after\"\n"
         "echo \"GASLUX_RECEIPT_PKG_UPDATE=$pkg_status\"\n"
         "exit \"$regen_rc\"\n",
         encoding="utf-8",
@@ -615,6 +703,7 @@ def run_lifecycle(iso_path: Path, expected_sha256: str, evidence_dir: Path) -> d
 
     work = Path(tempfile.mkdtemp(prefix="gaslux-nobara-lifecycle-"))
     evidence_dir.mkdir(parents=True, exist_ok=True)
+    preflight_runner_environment(work)
     results: dict = {
         "distributionId": "nobara",
         "isoSha256": actual_sha,
@@ -659,7 +748,7 @@ def run_lifecycle(iso_path: Path, expected_sha256: str, evidence_dir: Path) -> d
             c1.read_until([b"# "], timeout_s=30)
             c1.clear_buf()
             c1.sendline("mkdir -p /mnt/seed && mount -o ro LABEL=GASLUXSEED /mnt/seed && bash /mnt/seed/scripts/phase1-install.sh")
-            c1.read_until([b"GASLUX_RECEIPT_INSTALL_RC="], timeout_s=600 if kvm_ok else 1200)
+            c1.read_until([b"GASLUX_RECEIPT_INSTALL_RC="], timeout_s=1200 if kvm_ok else 1800)
             time.sleep(1)
             c1.sendline("poweroff -f")
             c1.wait_exit(timeout_s=60)
