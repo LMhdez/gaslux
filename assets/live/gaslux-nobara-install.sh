@@ -332,7 +332,7 @@ configure_nobara_target_system() {
 
     run_logged chroot /mnt/target /bin/kernel-install add "$kver" "/lib/modules/$kver/vmlinuz"
     run_logged chroot /mnt/target /usr/bin/dracut -f --kver "$kver"
-    run_logged chroot /mnt/target /usr/sbin/grub2-mkconfig --update-bls-cmdline -o /boot/grub2/grub.cfg
+    run_logged chroot /mnt/target /usr/sbin/grub2-mkconfig -o /boot/grub2/grub.cfg
     if [ "${GASLUX_NOBARA_SERIAL_CONSOLE:-0}" = "1" ] \
         && [ "${GASLUX_NOBARA_LAB_VM_WRITE_OPT_IN:-0}" = "1" ]; then
         for bls_entry in /mnt/target/boot/loader/entries/*.conf; do
