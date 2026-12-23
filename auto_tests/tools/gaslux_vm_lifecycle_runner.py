@@ -19,7 +19,7 @@ Safety invariants (per AGENTS.md):
 from __future__ import annotations
 
 import argparse
-from contextlib import contextmanager, nullcontext
+from contextlib import contextmanager
 from dataclasses import dataclass
 import hashlib
 import json
@@ -469,7 +469,7 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
                 shutdown_event = None
                 exited_before_shutdown = False
                 try:
-                    with windows_monitor(qmp_socket) if windows else nullcontext() as monitor:
+                    with windows_monitor(qmp_socket) as monitor:
                         matched_all, matched, missing = wait_for_serial_markers(
                             serial_log,
                             phase.default_markers,
@@ -487,21 +487,15 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
                                     or lines.index(request) <= lines.index(phase.default_markers[0])
                                     or any(line.startswith("GASLUX_COLLECTOR_ERROR=") for line in lines)):
                                 raise HarnessError("Missing or failed guest shutdown request")
-                        elif not windows and not exited_before_shutdown and qmp_socket.exists():
-                            boot_harness.qmp_send(
-                                qmp_socket,
-                                [{"execute": "system_powerdown"}, {"execute": "quit"}],
-                                timeout=15.0,
-                            )
-                except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
+                        elif not windows and matched_all:
+                            shutdown_event = confirm_windows_shutdown(proc, monitor)
+                except (HarnessError, OSError, ValueError, subprocess.TimeoutExpired) as exc:
                     qmp_error = f"{type(exc).__name__}: {exc}"
-                    if windows:
-                        matched_all = False
-                        missing.append("windows_clean_shutdown")
+                    matched_all = False
+                    missing.append("windows_clean_shutdown" if windows else "linux_clean_shutdown")
                 finally:
                     if proc.poll() is None:
-                        if windows:
-                            matched_all = False
+                        matched_all = False
                         proc.terminate()
                         try:
                             proc.wait(timeout=15)
@@ -543,6 +537,8 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
                 diagnosis = "offline_bcd_failed"
             elif "windows_clean_shutdown" in missing:
                 diagnosis = "windows_shutdown_failed"
+            elif "linux_clean_shutdown" in missing:
+                diagnosis = "linux_shutdown_failed"
             elif exited_before_shutdown and proc.returncode:
                 diagnosis = "qemu_exited_with_error"
             elif "windows_collector_failed" in missing:
@@ -566,6 +562,8 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
                         "offline_bcd_sha256": offline.get(phase.name),
                         "offline_error": offline_error,
                     } if windows else {}),
+                    **({"clean_shutdown_verified": matched_all and shutdown_event is not None,
+                        "qmp_shutdown_event": shutdown_event} if not windows else {}),
                     "exit_code": proc.returncode,
                     "elapsed_seconds": elapsed_seconds,
                     "required_markers": list(phase.default_markers),
