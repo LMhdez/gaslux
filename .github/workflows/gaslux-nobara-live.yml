@@ -33,7 +33,7 @@ jobs:
       - name: Prepare existing OVMF lab tools
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends aria2 ovmf qemu-system-x86 qemu-utils grub-common grub-efi-amd64-bin mtools dosfstools gdisk ntfs-3g parted e2fsprogs openssl
+          sudo apt-get install -y --no-install-recommends aria2 ovmf qemu-system-x86 qemu-utils grub-common grub-efi-amd64-bin mtools dosfstools gdisk ntfs-3g parted e2fsprogs openssl python3-pip
           sudo chmod 666 /dev/kvm || true
       - name: Download exact Nobara release and boot the read-only live image
         shell: bash

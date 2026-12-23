@@ -426,9 +426,9 @@ def _create_disposable_target_qcow2(
 
 def _create_seed_and_live_boot_media(work: Path, run_id: str) -> tuple[Path, Path]:
     seed_img = work / "seed.img"
-    _run(["truncate", "-s", "16M", str(seed_img)])
+    _run(["truncate", "-s", "32M", str(seed_img)])
     _run(["mkfs.vfat", "-F", "32", "-n", "GASLUXSEED", str(seed_img)])
-    _run(["mmd", "-i", str(seed_img), "::/live", "::/live/schemas", "::/scripts"])
+    _run(["mmd", "-i", str(seed_img), "::/live", "::/live/schemas", "::/live/pydeps", "::/scripts"])
     for item in sorted(ASSETS_LIVE.iterdir()):
         if item.is_file():
             _run(["mcopy", "-i", str(seed_img), str(item), f"::/live/{item.name}"])
@@ -440,6 +440,15 @@ def _create_seed_and_live_boot_media(work: Path, run_id: str) -> tuple[Path, Pat
     if policy_path.is_file():
         _run(["mcopy", "-i", str(seed_img), str(policy_path), "::/live/Libertix.InstallationPolicy.json"])
 
+    pydeps_dir = work / "pydeps"
+    pydeps_dir.mkdir(parents=True, exist_ok=True)
+    _run([
+        sys.executable, "-m", "pip", "install", "--quiet",
+        "--target", str(pydeps_dir), "jsonschema==4.17.3",
+    ])
+    for entry in sorted(pydeps_dir.iterdir()):
+        _run(["mcopy", "-s", "-i", str(seed_img), str(entry), "::/live/pydeps/"])
+
     scripts_dir = work / "guest-scripts"
     scripts_dir.mkdir(parents=True, exist_ok=True)
 
@@ -450,6 +459,7 @@ def _create_seed_and_live_boot_media(work: Path, run_id: str) -> tuple[Path, Pat
         "mkdir -p /usr/local/lib/libertix\n"
         "cp -rf /mnt/seed/live/* /usr/local/lib/libertix/\n"
         "chmod +x /usr/local/lib/libertix/*.sh /usr/local/lib/libertix/*.py\n"
+        "export PYTHONPATH=\"/usr/local/lib/libertix/pydeps${PYTHONPATH:+:$PYTHONPATH}\"\n"
         "mkdir -p /mnt/chk && mount -o ro LABEL=LIBERTIXSTG /mnt/chk && {\n"
         "  GASLUX_EXPERIMENTAL_NOBARA_BACKEND=1 /usr/local/lib/libertix/libertix-installation-plan.py validate /mnt/chk/installation-plan.json || true\n"
         "  /usr/local/lib/libertix/libertix-installation-state.py validate /mnt/chk/installation-state.json || true\n"
