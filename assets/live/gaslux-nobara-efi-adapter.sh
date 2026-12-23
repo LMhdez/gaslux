@@ -99,6 +99,7 @@ command -v efibootmgr >/dev/null 2>&1 || die "efibootmgr is required"
 
 # shellcheck source=/dev/null
 source "$UEFI_ADAPTER_SH"
+declare -F run_logged >/dev/null 2>&1 || run_logged() { printf '+ %s\n' "$*"; "$@"; }
 
 efi_dir="$esp_mount/EFI/Libertix"
 if [[ "$action" == "rollback" ]]; then

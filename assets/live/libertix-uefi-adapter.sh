@@ -327,7 +327,7 @@ wait_for_prereqs() {
 }
 
 find_esp_partition() (
-    local esp filesystem mountpoint="" mounted=false windows_disk="${WINDOWS_DISK:-$DISK}"
+    local esp filesystem existing_mount mountpoint="" mounted=false windows_disk="${WINDOWS_DISK:-$DISK}"
 
     cleanup_esp_probe_mount() {
         if [ "$mounted" = true ] && mountpoint -q "$mountpoint"; then
@@ -345,6 +345,14 @@ find_esp_partition() (
         vfat|fat|msdos) ;;
         *) return 1 ;;
     esac
+
+    existing_mount="$(findmnt -rn -S "$esp" -o TARGET 2>/dev/null | head -n 1 || true)"
+    if [ -n "$existing_mount" ]; then
+        [ -f "$existing_mount/EFI/Microsoft/Boot/bootmgfw.efi" ] || return 1
+        trap - EXIT HUP INT TERM
+        echo "$esp"
+        return 0
+    fi
 
     mountpoint="$(mktemp -d)"
     if ! mount -t vfat -o ro "$esp" "$mountpoint" 2>/dev/null; then
