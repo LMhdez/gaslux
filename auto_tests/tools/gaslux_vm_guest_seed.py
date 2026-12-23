@@ -211,13 +211,16 @@ esac
 def parse_windows_integrity_markers(serial_text: str) -> dict[str, str]:
     """Parse real 64-hex SHA-256 integrity markers from a Windows COM1 serial log."""
     found: dict[str, str] = {}
+    duplicates: set[str] = set()
     for match in INTEGRITY_MARKER_RE.finditer(serial_text):
         key = FIELD_MAP[match.group(1)]
         digest = match.group(2).lower()
         if not SHA256_RE.fullmatch(digest):
             continue
+        if key in found:
+            duplicates.add(key)
         found[key] = digest
-    return found
+    return {key: digest for key, digest in found.items() if key not in duplicates}
 
 
 def verify_windows_integrity_pair(

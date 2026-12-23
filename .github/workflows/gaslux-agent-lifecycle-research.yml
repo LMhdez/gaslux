@@ -41,7 +41,7 @@ jobs:
   workflow_contract:
     if: github.repository == 'LMhdez/gaslux' && (github.event_name == 'pull_request' || github.event_name == 'push')
     runs-on: ubuntu-24.04
-    timeout-minutes: 3
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -73,6 +73,13 @@ jobs:
           )
           print('Six read-only backend roles have no GitHub write authority; #578 P0 contracts hold')
           PY
+      - name: Realize disposable seed disks on QEMU q35 and pc
+        if: github.event_name == 'pull_request' && github.base_ref == 'main'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils ovmf
+          command -v qemu-system-x86_64 qemu-img
+          python3 -B -m unittest discover -s auto_tests/tests -p 'test_gaslux_vm_*.py' -v
       - name: Validate real current-dev research entrypoints before enabling scheduler
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
