@@ -1930,7 +1930,10 @@ class OneShotDevelopment(unittest.TestCase):
         self.assertEqual(budget(stages[2], 2000, slow)["session_seconds"],
                          generator.MAX_REGISTERED_TEST_SESSION)
         self.assertEqual(budget(stages[2], 40, slow)["call_seconds"], 40)
-        for usage in ([], [{"completion_tokens": True, "predicted_ms": 1}],
+        prefill = [dict(fast[0], prompt_ms=500000)]
+        self.assertGreater(budget(stages[1], 2000, prefill)["session_seconds"],
+                           budget(stages[1], 2000, fast)["session_seconds"])
+        for usage in ([], [None], [{"completion_tokens": True, "predicted_ms": 1}],
                       [{"completion_tokens": 10, "predicted_ms": float("nan")}],
                       [{"completion_tokens": 10, "predicted_ms": float("inf")}]):
             self.assertEqual(budget(stages[0], 2000, usage)["basis"], "bounded_default")
@@ -1940,7 +1943,7 @@ class OneShotDevelopment(unittest.TestCase):
             {"origin": "cache_revalidated", "accepted": True},
             {"origin": "native", "accepted": False, "proxy_diagnostics": {
                 "inference_seconds": [10, 5], "token_usage": [
-                    {"prompt_tokens": 100, "completion_tokens": 10}, {}]}},
+                    {"prompt_tokens": 100, "completion_tokens": 10}, None]}},
             {"origin": "blocked", "accepted": False},
         ]}]}
         metrics = generator.execution_metrics(report)

@@ -186,8 +186,15 @@ def local_session_budget(stage, remaining, measurements):
     if stage.get("controller_test") and stage["id"] in functional.SPECS:
         ceiling, call = MAX_REGISTERED_TEST_SESSION, MAX_REGISTERED_TEST_CALL
     samples = []
+    prompt_seconds = []
     for row in measurements[-8:]:
+        if type(row) is not dict:
+            continue
         count, milliseconds = row.get("completion_tokens"), row.get("predicted_ms")
+        prompt = row.get("prompt_ms")
+        if (type(prompt) in (int, float) and math.isfinite(prompt)
+                and 0 <= prompt <= 10**7):
+            prompt_seconds.append(prompt / 1000)
         if (type(count) is int and count >= 4 and type(milliseconds) in (int, float)
                 and math.isfinite(milliseconds) and 0 < milliseconds <= 10**7):
             samples.append(milliseconds / (1000 * count))
@@ -196,7 +203,8 @@ def local_session_budget(stage, remaining, measurements):
         # Consumer wiring is two short edits; helpers/tests use the full output cap.
         tokens = (512 if stage["stage"] == 2 and native.controlled_stages(stage)
                   else native.stage_output(stage))
-        estimate = max(120, math.ceil(tokens * max(samples) * 1.25 + 90))
+        estimate = max(120, math.ceil(tokens * max(samples) * 1.25
+                                     + sum(prompt_seconds) + 90))
     session = min(ceiling, remaining, estimate)
     return {"session_seconds": session, "call_seconds": min(call, session),
             "basis": "measured_decode" if samples else "bounded_default"}
@@ -211,7 +219,7 @@ def execution_metrics(report):
     diagnostics = [item.get("proxy_diagnostics", {}) for item in sessions]
     usage = [row for item in diagnostics for row in item.get("token_usage", [])]
     def tokens(key):
-        values = [row.get(key) for row in usage]
+        values = [row.get(key) if type(row) is dict else None for row in usage]
         return sum(values) if values and all(type(v) is int and v >= 0 for v in values) else None
     return {"model_sessions": len(sessions),
             "revalidated_checkpoints": sum(

@@ -144,3 +144,24 @@ A regra ativa `gaslux-production-target-confinement` impede atualizações de br
 fora de main/dev/stable. Não se altera a regra nem se usa bypass. Resultados posteriores
 podem ser anexados ao corpo da PR sem modificar os bytes testados. Não há autorização
 para stable, discos físicos ou para o implementador aprovar o próprio Safety.
+
+## Adenda dos logs reais após a primeira publicação
+
+O conector GitHub da mesma conta conseguiu ler o job histórico cujo download CLI
+fora recusado. O run #51156466002 durou 401.56s na geração local e recusou
+`NATIVE_COMMAND_SCOPE`, com cinco erros bash e dois read. A observação inicial de
+HTTP 403 continua a descrever o cliente CLI, não indisponibilidade absoluta da prova.
+
+O run #51296294107 terminou em falha. A cloud gastou 25.27s, com Gemini recusado
+por `UPSTREAM_UNAVAILABLE`/HTTP 503 após chamadas completadas e OpenRouter por
+quota HTTP 429; ambos sem candidato aceite. A fallback local gastou 699.75s e
+recusou `CLI_TIMEOUT`/`UPSTREAM_HEADERS_TIMEOUT`. No primeiro request nativo,
+325.987s foram avaliação do prompt e 7.029s descodificação: atribuir a duração
+apenas à velocidade de geração seria um diagnóstico errado.
+
+Estes logs motivaram uma correção local: `token_usage` pode conter `null` em
+chamadas interrompidas. A primeira publicação não tratava esse valor no resumo.
+O resumo corrigido mantém consumo desconhecido e a estimativa de sessão acrescenta
+o tempo de avaliação dos prompts observado, sempre sob os mesmos tetos.
+Os testes de regressão incluem ambos os casos. O corpo da PR identifica separadamente
+o HEAD remoto e a correção local se a regra nativa impedir a atualização normal.
