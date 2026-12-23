@@ -136,3 +136,20 @@ queries REAgentC again after activation, records GASLUX_WINRE_LOCATION and
 hashes the registered WIM. Missing, ambiguous or invalid sources fail.
 Return cannot repair WinRE. Its location and digest must match baseline.
 No private image, BCD export or WIM belongs in the artifact.
+
+### Windows shutdown before offline inspection
+
+[Run 51443957123](https://github.com/LMhdez/gaslux/actions/runs/51443957123)
+reached GASLUX_WIN_READY. Artifact 17710494280 then shows Windows Boot
+Manager starting again. The 90-second wait expired despite an eventual
+QEMU exit code of zero. No offline BCD measurement was accepted.
+
+The disposable first boot and return task opt into -ShutdownAfterCollection.
+After successful collection Windows emits its phase completion marker and
+GASLUX_SHUTDOWN_REQUEST, then invokes shutdown.exe /s /t 0 without force.
+The runner subscribes to QMP before waiting for the collector. Each Windows
+phase must record a SHUTDOWN event with guest=true and reason=guest-shutdown,
+followed by QEMU exit zero within the same 90-second budget. Inspect
+qmp_shutdown_event, qmp_error and clean_shutdown_verified in the receipt.
+A reset, host termination, missing request or collector error prevents
+offline inspection. Process cleanup cannot satisfy this check.

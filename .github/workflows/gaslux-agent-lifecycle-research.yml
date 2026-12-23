@@ -651,7 +651,7 @@ jobs:
               SUPERMIN_MODULES="/lib/modules/$kernel"
             virt-customize --no-network --format qcow2 -a "$OVERLAY_IMG" \
               --upload evidence/guest-seed/collect-windows-integrity.ps1:/Windows/GasluxIntegrity.ps1 \
-              --firstboot-command 'powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File C:\Windows\GasluxIntegrity.ps1 -Phase baseline -ScheduleReturn'
+              --firstboot-command 'powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File C:\Windows\GasluxIntegrity.ps1 -Phase baseline -ScheduleReturn -ShutdownAfterCollection'
           fi
           runner_args=(
             --overlay "$OVERLAY_IMG"

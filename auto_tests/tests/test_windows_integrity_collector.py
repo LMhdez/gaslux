@@ -75,6 +75,22 @@ $lock = [IO.File]::Open('S:\EFI\Microsoft\Boot\BCD','Open','ReadWrite','None')
         self.assertIn("GASLUX_WINDOWS_RETURN_OK", returned)
         self.assertEqual(seed.parse_windows_integrity_markers(returned), expected)
 
+    def test_shutdown_only_after_success_and_without_force(self):
+        system = self.root / "System32"
+        system.mkdir()
+        command = system / "shutdown.exe"
+        command.write_text('#!/bin/sh\necho "shutdown args $*"\n')
+        command.chmod(0o700)
+        options = '$env:SystemRoot = $PWD.Path; $ShutdownAfterCollection = $true'
+        failed = self.collect("return", options, expected=1)
+        self.assertNotIn("shutdown args", failed)
+        for phase, marker in (("baseline", "GASLUX_WIN_READY"), ("return", "GASLUX_WINDOWS_RETURN_OK")):
+            log = self.collect(phase, options)
+            self.assertIn(f"{marker}\nGASLUX_SHUTDOWN_REQUEST={phase}\nshutdown args /s /t 0", log)
+        command.write_text("#!/bin/sh\nexit 5\n")
+        error = self.collect("return", options, expected=1)
+        self.assertIn("GASLUX_COLLECTOR_ERROR=return/shutdown", error)
+
     def test_missing_canary_on_return(self):
         log = self.collect("return", expected=1)
         self.assertIn("return/DATA System.IO.DirectoryNotFoundException", log)

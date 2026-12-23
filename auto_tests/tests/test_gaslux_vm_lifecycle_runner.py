@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import io
 import json
 from pathlib import Path
 import shutil
@@ -293,8 +294,8 @@ class VmLifecycleRunnerTests(unittest.TestCase):
             self.assertEqual(missing, ["windows_collector_failed"])
 
     def test_offline_audit_requires_clean_exit_and_blocks_handoff_on_failure(self):
-        for clean in (False, True):
-            with self.subTest(clean=clean), tempfile.TemporaryDirectory() as tmp:
+        for clean, requested in ((False, True), (True, False), (True, True)):
+            with self.subTest(clean=clean, requested=requested), tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp)
                 disk = root / "overlay.qcow2"
                 disk.touch()
@@ -308,7 +309,8 @@ class VmLifecycleRunnerTests(unittest.TestCase):
 
                 def start(*args, **kwargs):
                     log = root / "base_windows_boot-serial.log"
-                    log.write_text("GASLUX_WIN_READY\n" + "".join(
+                    request = "GASLUX_SHUTDOWN_REQUEST=baseline\n" if requested else ""
+                    log.write_text("GASLUX_WIN_READY\n" + request + "".join(
                         f"GASLUX_INTEGRITY_{key}={'a'*64}\n" for key in ("ESP", "WINRE", "DATA")))
                     proc = mock.Mock()
                     proc.poll.side_effect = [None, 0]
@@ -319,19 +321,21 @@ class VmLifecycleRunnerTests(unittest.TestCase):
                     events.append("shutdown")
                     if not clean:
                         raise runner.HarnessError("timeout")
+                    return {"event": "SHUTDOWN", "data": {"guest": True, "reason": "guest-shutdown"}}
 
                 def inspect(*args):
                     events.append("offline")
                     raise runner.HarnessError("missing BCD")
 
                 with mock.patch.object(runner.subprocess, "Popen", start), \
-                     mock.patch.object(runner, "shutdown_windows", shutdown), \
+                     mock.patch.object(runner, "windows_monitor"), \
+                     mock.patch.object(runner, "confirm_windows_shutdown", shutdown), \
                      mock.patch.object(runner, "offline_bcd", inspect):
                     receipt = runner.run_lifecycle(args)
-                self.assertEqual(events, ["shutdown", "offline"] if clean else ["shutdown"])
+                self.assertEqual(events, ["shutdown", "offline"] if clean and requested else ["shutdown"])
                 first = receipt["phases"][0]
                 self.assertTrue(first["guest_boot_verified"])
-                self.assertEqual(first["clean_shutdown_verified"], clean)
+                self.assertEqual(first["clean_shutdown_verified"], clean and requested)
                 self.assertFalse(first["verified"])
                 self.assertFalse(receipt["full_lifecycle_verified"])
                 self.assertFalse(any(row["executed"] for row in receipt["phases"][1:]))
@@ -360,16 +364,36 @@ class VmLifecycleRunnerTests(unittest.TestCase):
                 runner.offline_bcd(disk, "a"*64)
             self.assertEqual(guest.close.call_count, 3)
 
-    def test_windows_shutdown_waits_without_forcing_quit(self):
+    def test_qmp_requires_guest_shutdown_and_normal_exit(self):
+        def event(name, **data):
+            return (json.dumps({"event": name, "data": data}) + "\n").encode()
+
+        clean = event("SHUTDOWN", guest=True, reason="guest-shutdown")
         proc = mock.Mock()
         proc.wait.return_value = 0
-        with mock.patch.object(runner.boot_harness, "qmp_send") as send:
-            runner.shutdown_windows(proc, Path("qmp"))
-            send.assert_called_once_with(Path("qmp"), [{"execute": "system_powerdown"}], timeout=15.0)
-            proc.wait.assert_called_once_with(timeout=90)
-            proc.wait.side_effect = subprocess.TimeoutExpired("qemu", 90)
-            with self.assertRaises(subprocess.TimeoutExpired):
-                runner.shutdown_windows(proc, Path("qmp"))
+
+        def confirm(stream):
+            return runner.confirm_windows_shutdown(proc, (mock.Mock(), io.BytesIO(stream)))
+
+        for stream in (
+            b"", event("RESET") + clean, event("POWERDOWN"),
+            event("SHUTDOWN", guest=False, reason="host-signal"),
+            event("SHUTDOWN", guest=False, reason="host-qmp-quit"),
+            event("SHUTDOWN", guest=True, reason="guest-reset"),
+            event("SHUTDOWN", guest=False, reason="guest-shutdown"),
+            event("SHUTDOWN", guest=True),
+        ):
+            with self.subTest(stream=stream), self.assertRaises(runner.HarnessError):
+                confirm(stream)
+        proc.wait.assert_not_called()
+        self.assertEqual(confirm(event("STOP") + clean), json.loads(clean))
+        self.assertLessEqual(proc.wait.call_args.kwargs["timeout"], 90)
+        proc.wait.return_value = -15
+        with self.assertRaises(runner.HarnessError):
+            confirm(clean)
+        proc.wait.side_effect = subprocess.TimeoutExpired("qemu", 90)
+        with self.assertRaises(subprocess.TimeoutExpired):
+            confirm(clean)
 
     def test_lifecycle_workflow_p0_contracts(self):
         import re
@@ -396,7 +420,7 @@ class VmLifecycleRunnerTests(unittest.TestCase):
         self.assertNotIn("secrets.", runner_step)
         self.assertIn('virt-customize --no-network --format qcow2 -a "$OVERLAY_IMG"', runner_step)
         self.assertIn("--firstboot-command", runner_step)
-        self.assertIn("-Phase baseline -ScheduleReturn", runner_step)
+        self.assertIn("-Phase baseline -ScheduleReturn -ShutdownAfterCollection", runner_step)
         collector = runner.guest_seed.WINDOWS_COLLECTOR_PS1
         self.assertIn("New-ScheduledTaskTrigger -AtStartup", collector)
         self.assertIn("-Phase return", collector)
