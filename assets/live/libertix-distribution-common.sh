@@ -232,6 +232,7 @@ verify_nobara_iso_sha256() {
 preflight_nobara_installer_iso_or_die() {
     local iso_path="$1" expected_sha="$2" distribution_id="$3" expected_os_id="$4"
     local mountpoint="/mnt/libertix-iso-preflight" validated=false mount_opts="ro,loop,nosuid,nodev,noexec"
+    local iso_real="" live_src="" live_parent="" live_fstype="" live_opts="" inspect_dir="$mountpoint" mounted_here=false
 
     [ "$distribution_id:$expected_os_id" = "nobara:nobara" ] || {
         echo "Nobara ISO preflight rejected an unsupported distribution identity" >&2
@@ -243,27 +244,44 @@ preflight_nobara_installer_iso_or_die() {
         return 1
     }
 
-    mkdir -p "$mountpoint" || return 1
-    if findmnt -rn -M "$mountpoint" >/dev/null 2>&1; then
-        echo "Nobara ISO preflight mountpoint is already in use" >&2
-        return 1
+    if [ -b "$iso_path" ] && findmnt -rn -M /run/initramfs/live >/dev/null 2>&1; then
+        iso_real="$(basename "$(readlink -f "$iso_path")")"
+        live_src="$(findmnt -rn -o SOURCE -M /run/initramfs/live 2>/dev/null || true)"
+        live_fstype="$(findmnt -rn -o FSTYPE -M /run/initramfs/live 2>/dev/null || true)"
+        live_opts="$(findmnt -rn -o OPTIONS -M /run/initramfs/live 2>/dev/null || true)"
+        live_parent="$(lsblk -no PKNAME "$live_src" 2>/dev/null | head -n 1 || true)"
+        if [ "$live_fstype" = "iso9660" ] && [[ ",$live_opts," == *",ro,"* ]] \
+            && { [ "$(basename "$(readlink -f "$live_src")")" = "$iso_real" ] || [ "$live_parent" = "$iso_real" ]; }; then
+            inspect_dir="/run/initramfs/live"
+        fi
     fi
 
-    [ -b "$iso_path" ] && mount_opts="ro,nosuid,nodev,noexec"
-    if ! mount -t iso9660 -o "$mount_opts" "$iso_path" "$mountpoint"; then
-        echo "Nobara ISO preflight could not mount the installer image read-only" >&2
-        return 1
+    if [ "$inspect_dir" = "$mountpoint" ]; then
+        mkdir -p "$mountpoint" || return 1
+        if findmnt -rn -M "$mountpoint" >/dev/null 2>&1; then
+            echo "Nobara ISO preflight mountpoint is already in use" >&2
+            return 1
+        fi
+
+        [ -b "$iso_path" ] && mount_opts="ro,nosuid,nodev,noexec"
+        if ! mount -t iso9660 -o "$mount_opts" "$iso_path" "$mountpoint"; then
+            echo "Nobara ISO preflight could not mount the installer image read-only" >&2
+            return 1
+        fi
+        mounted_here=true
     fi
 
-    if [ -s "$mountpoint/LiveOS/squashfs.img" ] \
-        && [ -s "$mountpoint/images/pxeboot/vmlinuz" ] \
-        && [ -s "$mountpoint/images/pxeboot/initrd.img" ]; then
+    if [ -s "$inspect_dir/LiveOS/squashfs.img" ] \
+        && [ -s "$inspect_dir/images/pxeboot/vmlinuz" ] \
+        && [ -s "$inspect_dir/images/pxeboot/initrd.img" ]; then
         validated=true
     fi
 
-    if ! umount "$mountpoint"; then
-        echo "Nobara ISO preflight could not release the installer mount" >&2
-        return 1
+    if [ "$mounted_here" = true ]; then
+        if ! umount "$mountpoint"; then
+            echo "Nobara ISO preflight could not release the installer mount" >&2
+            return 1
+        fi
     fi
     if [ "$validated" != true ]; then
         echo "Nobara ISO preflight rejected the LiveOS payload" >&2
