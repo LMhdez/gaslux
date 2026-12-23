@@ -39,10 +39,11 @@ FIELD_MAP = {
     "DATA": "windows_data",
 }
 
-WINDOWS_COLLECTOR_PS1 = r"""# Gaslux disposable-VM guest integrity collector (read-only)
+WINDOWS_COLLECTOR_PS1 = r"""# Gaslux disposable-VM guest integrity collector
 param(
   [ValidateSet("baseline", "return")]
   [string]$Phase = "baseline",
+  [switch]$ScheduleReturn,
   [string]$SerialPort = "COM1",
   [string]$CanaryPath = "C:\ProgramData\Gaslux\canary.txt"
 )
@@ -66,6 +67,20 @@ function Get-FileSha256Lower([string]$Path) {
   return (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash.ToLowerInvariant()
 }
 
+$stage = "start"
+trap {
+  Send-Serial "GASLUX_COLLECTOR_ERROR=$Phase/$stage"
+  exit 1
+}
+Send-Serial "GASLUX_COLLECTOR_START=$Phase"
+if ($ScheduleReturn) {
+  $stage = "schedule"
+  if ($Phase -ne "baseline") { throw "Invalid scheduling phase" }
+  $action = New-ScheduledTaskAction -Execute "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -Argument '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File C:\Windows\GasluxIntegrity.ps1 -Phase return'
+  Register-ScheduledTask -TaskName GasluxIntegrityReturn -Action $action -Trigger (New-ScheduledTaskTrigger -AtStartup) -User SYSTEM -RunLevel Highest | Out-Null
+}
+
+$stage = "esp"
 # Resolve ESP BCD via temporary drive letter only if not already mounted.
 $espPart = Get-Partition | Where-Object { $_.GptType -eq "{c12a7328-f81f-11d2-ba4b-00a0c93ec93b}" } | Select-Object -First 1
 if (-not $espPart) { throw "ESP partition not found" }
@@ -79,7 +94,9 @@ $espRoot = if ($espPart.DriveLetter) { "$($espPart.DriveLetter):" } else {
 }
 
 try {
+  $stage = "bcd"
   $bcdHash = Get-FileSha256Lower "$espRoot\EFI\Microsoft\Boot\BCD"
+  $stage = "bootmgfw"
   $espBootHash = Get-FileSha256Lower "$espRoot\EFI\Microsoft\Boot\bootmgfw.efi"
 } finally {
   if ($assigned) {
@@ -87,12 +104,20 @@ try {
   }
 }
 
+$stage = "winre"
 $winreInfo = (reagentc /info) -join "`n"
-$winreMatch = [regex]::Match($winreInfo, "Windows RE location:\s+(.+)")
-if (-not $winreMatch.Success) { throw "WinRE location unavailable" }
-$winreDir = $winreMatch.Groups[1].Value.Trim()
-$winreHash = Get-FileSha256Lower (Join-Path $winreDir "winre.wim")
+# Match the device path independently of the Windows display language.
+$winreMatch = [regex]::Match($winreInfo, '(?i)\\\\\?\\GLOBALROOT\\device\\harddisk\d+\\partition\d+\\[^\r\n]+')
+if ($LASTEXITCODE -ne 0 -or -not $winreMatch.Success) { throw "WinRE location unavailable" }
+$winreDir = $winreMatch.Value.Trim()
+$stream = [System.IO.File]::OpenRead("$winreDir\winre.wim")
+try {
+  $winreHash = (Get-FileHash -InputStream $stream -Algorithm SHA256).Hash.ToLowerInvariant()
+} finally {
+  $stream.Dispose()
+}
 
+$stage = "canary"
 if ($Phase -eq "baseline" -and -not (Test-Path -LiteralPath $CanaryPath)) {
   $dir = Split-Path -Parent $CanaryPath
   New-Item -ItemType Directory -Force -Path $dir | Out-Null

@@ -529,7 +529,7 @@ jobs:
           test -n "$MEDIA_SHA256"
           sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc || true
           sudo apt-get update -qq
-          sudo apt-get install -y -qq qemu-utils qemu-system-x86 ovmf dosfstools mtools curl ca-certificates zstd jq >/dev/null
+          sudo apt-get install -y -qq qemu-utils qemu-system-x86 ovmf dosfstools mtools curl ca-certificates zstd jq guestfs-tools rhsrvany >/dev/null
 
           workdir=$(mktemp -d "$RUNNER_TEMP/gaslux-full-vm.XXXXXXXX")
           echo "workdir=$workdir" >> "$GITHUB_OUTPUT"
@@ -637,6 +637,20 @@ jobs:
           mcopy -i "$seed_disk" evidence/guest-seed/seed-manifest.json ::/seed-manifest.json
           mdir -i "$seed_disk" ::/ >/dev/null
           chmod 0444 "$seed_disk"
+          # A FAT disk cannot start PowerShell. Install only trusted harness
+          # code into the disposable Windows overlay, without guest networking.
+          if [[ "$FIRMWARE" == uefi-gpt ]]; then
+            test -f "$OVERLAY_IMG" && test ! -L "$OVERLAY_IMG"
+            test -f /usr/share/virt-tools/rhsrvany.exe
+            # Ubuntu restricts kernel reads. Give supermin a private copy.
+            kernel=$(uname -r)
+            sudo install -m 0600 -o "$(id -u)" "/boot/vmlinuz-$kernel" "$WORKDIR/vmlinuz"
+            SUPERMIN_KERNEL="$WORKDIR/vmlinuz" SUPERMIN_KERNEL_VERSION="$kernel" \
+              SUPERMIN_MODULES="/lib/modules/$kernel" \
+              virt-customize --no-network --format qcow2 -a "$OVERLAY_IMG" \
+                --upload evidence/guest-seed/collect-windows-integrity.ps1:/Windows/GasluxIntegrity.ps1 \
+                --firstboot-command 'powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File C:\Windows\GasluxIntegrity.ps1 -Phase baseline -ScheduleReturn'
+          fi
           runner_args=(
             --overlay "$OVERLAY_IMG"
             --firmware "$FIRMWARE"

@@ -10,6 +10,7 @@ import subprocess
 import tempfile
 import time
 import unittest
+from unittest import mock
 
 from auto_tests.tools import gaslux_vm_lifecycle_runner as runner
 
@@ -280,6 +281,28 @@ class VmLifecycleRunnerTests(unittest.TestCase):
         )
         self.assertTrue(marker.startswith("GASLUX-VM-V1 distro=q4os platform=windows10-uefi-gpt "))
 
+    def test_collector_error_is_terminal_even_with_complete_markers(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            log = Path(tmp) / "serial"
+            log.write_text("GASLUX_COLLECTOR_ERROR=baseline/bcd\nGASLUX_WIN_READY\n" +
+                           "".join(f"GASLUX_INTEGRITY_{key}={'a'*64}\n"
+                                   for key in ("ESP", "BCD", "WINRE", "DATA")))
+            ok, _, missing = runner.wait_for_serial_markers(
+                log, ("GASLUX_WIN_READY",), timeout_seconds=0, require_windows_integrity=True)
+            self.assertFalse(ok)
+            self.assertEqual(missing, ["windows_collector_failed"])
+
+    def test_windows_shutdown_waits_without_forcing_quit(self):
+        proc = mock.Mock()
+        proc.wait.return_value = 0
+        with mock.patch.object(runner.boot_harness, "qmp_send") as send:
+            runner.shutdown_windows(proc, Path("qmp"))
+            send.assert_called_once_with(Path("qmp"), [{"execute": "system_powerdown"}], timeout=15.0)
+            proc.wait.assert_called_once_with(timeout=90)
+            proc.wait.side_effect = subprocess.TimeoutExpired("qemu", 90)
+            with self.assertRaises(subprocess.TimeoutExpired):
+                runner.shutdown_windows(proc, Path("qmp"))
+
     def test_lifecycle_workflow_p0_contracts(self):
         import re
 
@@ -303,6 +326,13 @@ class VmLifecycleRunnerTests(unittest.TestCase):
             1,
         )[1].split("      - name: Clean up disposable VM workspace\n", 1)[0]
         self.assertNotIn("secrets.", runner_step)
+        self.assertIn('virt-customize --no-network --format qcow2 -a "$OVERLAY_IMG"', runner_step)
+        self.assertIn("--firstboot-command", runner_step)
+        self.assertIn("-Phase baseline -ScheduleReturn", runner_step)
+        collector = runner.guest_seed.WINDOWS_COLLECTOR_PS1
+        self.assertIn("New-ScheduledTaskTrigger -AtStartup", collector)
+        self.assertIn("-Phase return", collector)
+        self.assertLess(collector.index("Register-ScheduledTask"), collector.index("GASLUX_WIN_READY"))
 
 
 if __name__ == "__main__":

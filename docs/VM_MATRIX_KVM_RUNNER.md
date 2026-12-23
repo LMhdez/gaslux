@@ -64,3 +64,25 @@ gh workflow run gaslux-vm-matrix.yml -R LMhdez/gaslux --ref main \
 - **Never** pass `/dev/*` physical block devices into `auto_tests/tools/gaslux_vm_boot_harness.py`. The harness rejects `/dev/*` and non-regular overlay files unconditionally.
 - Keep `boot_verified: false`, `physical_disk_touched: false`, and `release_eligible: false` until actual guest desktop login, Linux dual-boot, update/reboot, uninstall, and rollback evidence are captured and audited per `AGENTS.md`.
 - Keep all R2 credentials and `GASLUX_PRIVATE_WIN_MEDIA_SHA256` inside the `main`-restricted GitHub Environment `gaslux-private-windows-media`.
+
+## Windows lifecycle instrumentation for #611
+
+The separate gaslux-agent-lifecycle-research workflow uses trusted main code.
+[Run 51427079675](https://github.com/LMhdez/gaslux/actions/runs/51427079675)
+at 8f851dc9 stopped in base_windows_boot after 300.26 seconds. Artifact
+17703931487 contains 690 serial bytes ending at Windows Boot Manager.
+No readiness or integrity markers arrived. Windows service startup is unknown.
+
+For UEFI/GPT the workflow now uses virt-customize offline on the disposable
+overlay before QEMU starts. The Windows firstboot service launches the trusted
+PowerShell collector as SYSTEM. It registers a startup task for return boots
+before measuring the baseline. The read-only seed alone cannot launch the script.
+A customisation failure stops the job before boot. Check the workflow step log
+in that case. No private base image or overlay should be uploaded.
+
+Look for GASLUX_COLLECTOR_START=baseline or =return and, on failure,
+GASLUX_COLLECTOR_ERROR with the phase and stage in the COM1 log.
+Neither diagnostic proves readiness. Each Windows phase needs its own
+completion marker, four unambiguous digests and successful ACPI shutdown.
+Both sets of hashes must match. Real Windows and full lifecycle validation
+remain pending until the trusted workflow exercises the change.
