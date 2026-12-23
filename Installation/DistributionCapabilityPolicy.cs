@@ -56,6 +56,11 @@ namespace Libertix.Installation
                     backend = "fedora-atomic"; source = "fedora-atomic-iso";
                     secureBoot = "manual-enrollment"; bios = "none"; uefi = "grub";
                     break;
+                case "nobara":
+                    if (osReleaseId != "nobara") throw new InvalidOperationException("Invalid distro identity.");
+                    backend = "nobara-calamares"; source = "fedora-dracut-iso";
+                    secureBoot = "unsupported"; bios = "none"; uefi = "grub";
+                    break;
                 default:
                     throw new InvalidOperationException("Unknown distribution identity.");
             }

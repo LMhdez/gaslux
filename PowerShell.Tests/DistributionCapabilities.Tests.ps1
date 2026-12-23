@@ -23,7 +23,8 @@ Describe 'Signed catalog capability semantics' {
         @{ Id = 'cachyos'; Os = 'cachyos'; Backend = 'archiso-cachyos'; Source = 'archiso'; SB = 'unsupported'; Bios = 'grub'; Uefi = 'grub' },
         @{ Id = 'popos'; Os = 'pop'; Backend = 'system76'; Source = 'pop-live'; SB = 'unsupported'; Bios = 'grub'; Uefi = 'systemd-boot' },
         @{ Id = 'q4os'; Os = 'q4os'; Backend = 'q4os-native'; Source = 'q4os-native-iso'; SB = 'unsupported'; Bios = 'grub'; Uefi = 'grub' },
-        @{ Id = 'bazzite'; Os = 'bazzite'; Backend = 'fedora-atomic'; Source = 'fedora-atomic-iso'; SB = 'manual-enrollment'; Bios = 'none'; Uefi = 'grub' }
+        @{ Id = 'bazzite'; Os = 'bazzite'; Backend = 'fedora-atomic'; Source = 'fedora-atomic-iso'; SB = 'manual-enrollment'; Bios = 'none'; Uefi = 'grub' },
+        @{ Id = 'nobara'; Os = 'nobara'; Backend = 'nobara-calamares'; Source = 'fedora-dracut-iso'; SB = 'unsupported'; Bios = 'none'; Uefi = 'grub' }
     ) {
         $cap = New-Capability $Backend $Source $SB $Bios $Uefi 'lab-only' @('uefi/gpt')
         Assert-GasluxDistributionCapabilities -Id $Id -OsReleaseId $Os -Capabilities $cap | Should -BeFalse

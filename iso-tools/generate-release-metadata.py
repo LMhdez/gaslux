@@ -55,6 +55,14 @@ def validate_distribution_capability(distribution_id: str, os_release_id: str, c
     ):
         raise ValueError("invalid distribution capabilities shape/version")
     profiles = {
+        "nobara": (
+            "nobara",
+            "nobara-calamares",
+            "fedora-dracut-iso",
+            "unsupported",
+            "none",
+            "grub",
+        ),
         "mint": ("linuxmint", "debian-squashfs", "casper-squashfs", "ms-shim", "grub", "grub"),
         "zorin": ("zorin", "debian-squashfs", "casper-squashfs", "ms-shim", "grub", "grub"),
         "cachyos": ("cachyos", "archiso-cachyos", "archiso", "unsupported", "grub", "grub"),

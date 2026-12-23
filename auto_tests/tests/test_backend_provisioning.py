@@ -1,4 +1,4 @@
-"""Contract tests for six-distro backend provisioning profiles (no disk writes)."""
+"""Contract tests for backend provisioning profiles (no disk writes)."""
 
 from __future__ import annotations
 
@@ -33,9 +33,10 @@ ESP_UUID = "ABCD-1234"
         ("popos", "bios/mbr", "pop", "sudo", "dpkg", "grub", "ext4"),
         ("popos", "uefi/gpt", "pop", "sudo", "dpkg", "systemd-boot", "ext4"),
         ("bazzite", "uefi/gpt", "fedora", "wheel", "bootc", "grub", "btrfs"),
+        ("nobara", "uefi/gpt", "nobara", "wheel", "rpm", "grub", "ext4"),
     ],
 )
-def test_all_six_backends_resolve_and_never_grant_write_authority(
+def test_backends_resolve_and_never_grant_write_authority(
     distro, layout, os_id, admin_group, pkg, loader, fs
 ):
     profile = resolve_backend_profile(distro, layout)
@@ -63,6 +64,14 @@ def test_all_six_backends_resolve_and_never_grant_write_authority(
     else:
         assert len(plan["fstabEntries"]) == 1
         assert plan["windowsLoaderRelpath"] is None
+    if distro == "nobara":
+        assert plan["fstabEntries"] == (
+            f"UUID={ROOT_UUID} / ext4 defaults 0 1",
+            f"UUID={ESP_UUID} /boot/efi vfat umask=0077 0 2",
+        )
+        assert plan["initramfsCmd"] == ("dracut", "-f")
+        assert plan["bootloaderRebuildCmd"] == ("grub2-mkconfig", "-o", "/boot/grub2/grub.cfg")
+        assert plan["releaseChannelEligible"] is False
 
 
 @pytest.mark.parametrize(
@@ -78,6 +87,11 @@ def test_all_six_backends_resolve_and_never_grant_write_authority(
         ("mint", {"root_uuid": "not-a-uuid"}),
         ("zorin", {"firmware_layout": "uefi/gpt", "esp_uuid": "none"}),
         ("q4os", {"firmware_layout": "bios/mbr", "esp_uuid": ESP_UUID}),
+        ("nobara", {"firmware_layout": "bios/mbr", "esp_uuid": "none"}),
+        ("nobara", {"firmware_layout": "uefi/mbr"}),
+        ("nobara", {"secure_boot_enabled": True}),
+        ("nobara", {"os_release_id": "fedora"}),
+        ("nobara", {"disk_gib": 31}),
     ],
 )
 def test_unsafe_provisioning_inputs_fail_closed(distro, overrides):
@@ -91,6 +105,7 @@ def test_unsafe_provisioning_inputs_fail_closed(distro, overrides):
             "cachyos": "cachyos",
             "popos": "pop",
             "bazzite": "fedora",
+            "nobara": "nobara",
         }[distro],
         "secure_boot_enabled": False,
         "ram_mib": 8192,

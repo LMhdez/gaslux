@@ -754,6 +754,7 @@ namespace Libertix.Tests
         [DataRow("popos", "pop", false)]
         [DataRow("bazzite", "bazzite", false)]
         [DataRow("q4os", "q4os", false)]
+        [DataRow("nobara", "nobara", false)]
         public void LegacyPlanRejectsUnauthorizedDistributionBackend(
             string id, string osReleaseId, bool allowed)
         {
@@ -848,6 +849,7 @@ namespace Libertix.Tests
         [DataRow("popos", "pop", "system76", "pop-live", "unsupported", "grub", "systemd-boot")]
         [DataRow("q4os", "q4os", "q4os-native", "q4os-native-iso", "unsupported", "grub", "grub")]
         [DataRow("bazzite", "bazzite", "fedora-atomic", "fedora-atomic-iso", "manual-enrollment", "none", "grub")]
+        [DataRow("nobara", "nobara", "nobara-calamares", "fedora-dracut-iso", "unsupported", "none", "grub")]
         public void ExperimentalCapabilityNeverEnablesProductionInstaller(
             string id, string osReleaseId, string backend, string source,
             string secureBoot, string bios, string uefi)

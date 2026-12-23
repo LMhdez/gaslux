@@ -13,9 +13,6 @@ import json
 import re
 from pathlib import Path
 
-from cryptography.exceptions import InvalidSignature
-from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
-
 _SHA = re.compile(r"[0-9a-f]{64}\Z")
 _UUID = re.compile(r"[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\Z")
 _FAT_UUID = re.compile(r"[0-9A-F]{4}-[0-9A-F]{4}\Z")
@@ -150,6 +147,9 @@ def verify_handoff(
     if len(signature) != 64:
         raise CandidateHandoffError("Invalid signature length")
     data = _read_file(payload_path, 4096)
+    from cryptography.exceptions import InvalidSignature
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+
     try:
         payload = json.loads(data.decode("utf-8"), object_pairs_hook=_no_duplicate_keys)
         _validate_payload(payload)
