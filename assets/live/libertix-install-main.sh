@@ -159,6 +159,7 @@ on_exit() {
 . /usr/local/lib/libertix/libertix-rollback-common.sh
 . /usr/local/lib/libertix/libertix-installation-plan.sh
 . /usr/local/lib/libertix/libertix-live-context.sh
+. /usr/local/lib/libertix/gaslux-nobara-install.sh
 if [ "$LIBERTIX_FIRMWARE_MODE" = "bios" ]; then
     . /usr/local/lib/libertix/libertix-bios-adapter.sh
 else
@@ -270,12 +271,23 @@ ISO_WINDOWS_REL=$(windows_path_to_relative "$ISO_WINDOWS_PATH")
 ISO_SOURCE="/mnt/windows/$ISO_WINDOWS_REL"
 
 mount_windows_ro_with_retry "$WINDOWS_PART" /mnt/windows
-wait_for_iso_source_or_die "$ISO_SOURCE" "$ISO_WINDOWS_REL"
-# Windows has already created the owned staging partition. Before altering its
-# geometry or filesystem, independently check the pinned ISO and payload.
-preflight_legacy_installer_iso_or_die \
-    "$ISO_SOURCE" "$ISO_SHA256" "$DISTRIBUTION_ID" "$DISTRIBUTION_OS_RELEASE_ID" || \
-    die "installer ISO or Mint/Zorin payload failed pre-write verification"
+if [ "$DISTRIBUTION_ID" = "nobara" ]; then
+    [ "$LIBERTIX_FIRMWARE_MODE" = "uefi" ] || die "Nobara requires UEFI/GPT firmware"
+    preflight_iso="${GASLUX_ISO_SOURCE_OVERRIDE:-$ISO_SOURCE}"
+    if [ -z "${GASLUX_ISO_SOURCE_OVERRIDE:-}" ]; then
+        wait_for_iso_source_or_die "$ISO_SOURCE" "$ISO_WINDOWS_REL"
+    fi
+    preflight_nobara_installer_iso_or_die \
+        "$preflight_iso" "$ISO_SHA256" "$DISTRIBUTION_ID" "$DISTRIBUTION_OS_RELEASE_ID" || \
+        die "Nobara installer ISO failed pre-write verification"
+else
+    wait_for_iso_source_or_die "$ISO_SOURCE" "$ISO_WINDOWS_REL"
+    # Windows has already created the owned staging partition. Before altering its
+    # geometry or filesystem, independently check the pinned ISO and payload.
+    preflight_legacy_installer_iso_or_die \
+        "$ISO_SOURCE" "$ISO_SHA256" "$DISTRIBUTION_ID" "$DISTRIBUTION_OS_RELEASE_ID" || \
+        die "installer ISO or Mint/Zorin payload failed pre-write verification"
+fi
 PASSWORD_HASH_WINDOWS_REL=$(windows_path_to_relative "$PASSWORD_HASH_WINDOWS_PATH")
 PASSWORD_HASH_SOURCE="/mnt/windows/$PASSWORD_HASH_WINDOWS_REL"
 [ -f "$PASSWORD_HASH_SOURCE" ] || die "protected account secret is missing from Windows"
@@ -290,12 +302,13 @@ export PASSWORD_HASH
 
 retire_account_secret_or_die() {
     local mountpoint="/mnt/libertix-account-secret-retirement"
-    local secret_path result=0
+    local secret_path result=0 ntfs_type="ntfs-3g"
 
+    command -v mount.ntfs-3g >/dev/null 2>&1 || ntfs_type="ntfs3"
     mkdir -p "$mountpoint"
     findmnt -rn -S "$WINDOWS_PART" | grep -q . && \
         die "Windows partition is already mounted during account secret retirement"
-    mount -t ntfs-3g -o rw "$WINDOWS_PART" "$mountpoint" || \
+    mount -t "$ntfs_type" -o rw "$WINDOWS_PART" "$mountpoint" || \
         die "Windows partition could not be mounted to retire the account secret"
 
     secret_path="$mountpoint/$PASSWORD_HASH_WINDOWS_REL"
@@ -389,55 +402,60 @@ mark "090-mount-target"
 run_logged mount "$NEW_PART" /mnt/target
 complete_installation_state_step "live.target-filesystem-created"
 
-mark "100-remount-windows-ro"
-start_installation_state_step "live.distribution-extracted"
-mount_windows_ro_with_retry "$WINDOWS_PART" /mnt/windows
-wait_for_iso_source_or_die "$ISO_SOURCE" "$ISO_WINDOWS_REL"
-mark "105-verify-installer-iso"
-echo "Verifying installer ISO integrity..."
-verify_file_sha256 "$ISO_SOURCE" "$ISO_SHA256" || \
-    die "installer ISO SHA-256 does not match the validated installation plan"
-
-echo "Mounting installer ISO from Windows workspace..."
-mark "110-loop-mount-installer-iso"
-run_logged mount -o loop,ro "$ISO_SOURCE" /mnt/iso
-distribution_rootfs="$(resolve_distribution_rootfs_or_die /mnt/iso)" || \
-    die "installer ISO does not expose one unambiguous squashfs root filesystem"
-assert_distribution_rootfs_compatible_or_die \
-    "$distribution_rootfs" "$DISTRIBUTION_OS_RELEASE_ID" || \
-    die "installer ISO payload is incompatible with the signed distribution plan"
-echo "Extracting system..."
-mark "120-unsquashfs"
-if command -v stdbuf >/dev/null 2>&1; then
-    run_logged stdbuf -oL -eL unsquashfs -f -d /mnt/target "$distribution_rootfs"
-else
-    run_logged unsquashfs -f -d /mnt/target "$distribution_rootfs"
-fi
-umount /mnt/iso
-umount /mnt/windows
-complete_installation_state_step "live.distribution-extracted"
-
-start_installation_state_step "target.system-configured"
-configure_target_system
-complete_installation_state_step "target.system-configured"
-
-start_installation_state_step "target.bootloader-installed"
-mark "140-install-bootloader"
-if [ "$LIBERTIX_FIRMWARE_MODE" = "bios" ]; then
-    echo "Preparing a durable MBR backup before installing GRUB..."
-    prepare_bios_mbr_backup_or_die || die "pre-GRUB MBR backup could not be persisted and verified"
-    BOOTLOADER_WRITE_STARTED=true
-    chroot /mnt/target grub-install --target=i386-pc --recheck "$WINDOWS_DISK"
-else
-    BOOTLOADER_WRITE_STARTED=true
-    echo "Installing signed UEFI bootloader..."
-    install_signed_uefi_bootloader_or_die
-
-    # In GPT, the boot flag means EFI System Partition. Keep it away from the
-    # Linux root partition; the real ESP is mounted at /boot/efi above.
+if [ "$DISTRIBUTION_ID" = "nobara" ]; then
+    install_nobara_target_and_bootloader_or_die
     verify_linux_partition_type_or_die
+else
+    mark "100-remount-windows-ro"
+    start_installation_state_step "live.distribution-extracted"
+    mount_windows_ro_with_retry "$WINDOWS_PART" /mnt/windows
+    wait_for_iso_source_or_die "$ISO_SOURCE" "$ISO_WINDOWS_REL"
+    mark "105-verify-installer-iso"
+    echo "Verifying installer ISO integrity..."
+    verify_file_sha256 "$ISO_SOURCE" "$ISO_SHA256" || \
+        die "installer ISO SHA-256 does not match the validated installation plan"
+
+    echo "Mounting installer ISO from Windows workspace..."
+    mark "110-loop-mount-installer-iso"
+    run_logged mount -o loop,ro "$ISO_SOURCE" /mnt/iso
+    distribution_rootfs="$(resolve_distribution_rootfs_or_die /mnt/iso)" || \
+        die "installer ISO does not expose one unambiguous squashfs root filesystem"
+    assert_distribution_rootfs_compatible_or_die \
+        "$distribution_rootfs" "$DISTRIBUTION_OS_RELEASE_ID" || \
+        die "installer ISO payload is incompatible with the signed distribution plan"
+    echo "Extracting system..."
+    mark "120-unsquashfs"
+    if command -v stdbuf >/dev/null 2>&1; then
+        run_logged stdbuf -oL -eL unsquashfs -f -d /mnt/target "$distribution_rootfs"
+    else
+        run_logged unsquashfs -f -d /mnt/target "$distribution_rootfs"
+    fi
+    umount /mnt/iso
+    umount /mnt/windows
+    complete_installation_state_step "live.distribution-extracted"
+
+    start_installation_state_step "target.system-configured"
+    configure_target_system
+    complete_installation_state_step "target.system-configured"
+
+    start_installation_state_step "target.bootloader-installed"
+    mark "140-install-bootloader"
+    if [ "$LIBERTIX_FIRMWARE_MODE" = "bios" ]; then
+        echo "Preparing a durable MBR backup before installing GRUB..."
+        prepare_bios_mbr_backup_or_die || die "pre-GRUB MBR backup could not be persisted and verified"
+        BOOTLOADER_WRITE_STARTED=true
+        chroot /mnt/target grub-install --target=i386-pc --recheck "$WINDOWS_DISK"
+    else
+        BOOTLOADER_WRITE_STARTED=true
+        echo "Installing signed UEFI bootloader..."
+        install_signed_uefi_bootloader_or_die
+
+        # In GPT, the boot flag means EFI System Partition. Keep it away from the
+        # Linux root partition; the real ESP is mounted at /boot/efi above.
+        verify_linux_partition_type_or_die
+    fi
+    complete_installation_state_step "target.bootloader-installed"
 fi
-complete_installation_state_step "target.bootloader-installed"
 
 unmount_target_system || die "target filesystem could not be released before final verification"
 

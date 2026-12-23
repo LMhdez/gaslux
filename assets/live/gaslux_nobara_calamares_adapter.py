@@ -220,7 +220,7 @@ def adapt_nobara_calamares_config(geometry_plan: dict) -> dict:
     stub_cfg = grub_esp_stub_config(root_uuid)
     return {
         "isoSha256": NOBARA_PINNED_ISO_SHA256,
-        "skippedModules": ("partition", "nobaralvm"),
+        "skippedModules": ("partition", "nobaralvm", "bootloader"),
         "mountVerification": {
             "mode": "strict-premounted",
             "abortOnMountWarning": True,
@@ -236,8 +236,7 @@ def adapt_nobara_calamares_config(geometry_plan: dict) -> dict:
         "bootloader": {
             "efiBootloader": "sb-shim",
             "installEFIFallback": False,
-            "createEfiBootEntry": False,
-            "setBootNext": False,
+            "bootloaderModuleSkipped": True,
             "delegateToGasluxAdapter": True,
             "targetStubPath": f"/boot/efi/{GASLUX_OWNED_EFI_GRUB_CFG}",
             "forbiddenStubPaths": (
@@ -476,16 +475,12 @@ def render_nobara_calamares_overrides(geometry_plan: dict) -> dict[str, str]:
         "  - machineid\n"
         "  - fstab\n"
         "  - localecfg\n"
-        "  - luksbootkeyfile\n"
-        "  - initcpiocfg\n"
-        "  - initcpio\n"
         "  - networkcfg\n"
         "  - displaymanager\n"
         "  - hwclock\n"
         "  - services-systemd\n"
         "  - dracut\n"
-        "  - bootloader\n"
-        "  - shellprocess@desktop\n"
+        "  - shellprocess\n"
         "  - umount\n"
         "dont-chroot: false\n"
         "oem-setup: false\n"
@@ -508,23 +503,26 @@ def render_nobara_calamares_overrides(geometry_plan: dict) -> dict[str, str]:
         "efiBootLoader: \"sb-shim\"\n"
         "efiBootloaderId: \"fedora\"\n"
         "installEFIFallback: false\n"
-        "createEfiBootEntry: false\n"
-        "setBootNext: false\n"
-        f"grubCfgPath: \"{NOBARA_GRUB_CFG_PATH}\"\n"
+        f"grubCfg: \"{NOBARA_GRUB_CFG_PATH}\"\n"
     )
     shellprocess_conf = (
         "---\n"
         "dontChroot: false\n"
-        "timeout: 120\n"
+        "timeout: 3600\n"
         "script:\n"
         f'  - "# Gaslux single-root UUID={root_uuid}; EFI delegated"\n'
-        f'  - "grub2-mkconfig -o {NOBARA_GRUB_CFG_PATH}"\n'
+        '  - "rm -Rf /boot/loader/entries/*.conf"\n'
+        '  - "/bin/kernel-install add $(uname -r) /lib/modules/$(uname -r)/vmlinuz"\n'
+        f'  - "/usr/sbin/grub2-mkconfig -o {NOBARA_GRUB_CFG_PATH}"\n'
+        '  - "/usr/bin/dracut -f"\n'
+        '  - "mkdir -p /etc/nobara && echo yes > /etc/nobara/newinstall"\n'
+        '  - "rm -Rf /home/liveuser"\n'
     )
     rendered = {
         "settings.conf": settings_conf,
         "modules/mount.conf": mount_conf,
         "modules/bootloader.conf": bootloader_conf,
-        "modules/shellprocess_gaslux.conf": shellprocess_conf,
+        "modules/shellprocess.conf": shellprocess_conf,
         "efi/Libertix/grub.cfg": stub_cfg,
     }
     for text in rendered.values():

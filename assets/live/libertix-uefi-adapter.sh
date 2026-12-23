@@ -68,17 +68,32 @@ final_verify_or_die() {
         grep -q "$esp_uuid" "$target_verify/etc/fstab" || die "final verify: ESP UUID missing from fstab"
         grep -q '/boot/efi' "$target_verify/etc/fstab" || die "final verify: /boot/efi missing from fstab"
     fi
-    [ -f "$target_verify/boot/grub/grub.cfg" ] || die "final verify: grub.cfg missing"
-    grep -q "menuentry" "$target_verify/boot/grub/grub.cfg" || die "final verify: grub menu missing"
-    [ -d "$target_verify/home/$USERNAME" ] || die "final verify: user home missing"
-    find "$target_verify/boot" -maxdepth 1 -type f -name 'vmlinuz-*' -print -quit | grep -q . || die "final verify: kernel missing"
-    find "$target_verify/boot" -maxdepth 1 -type f -name 'initrd.img-*' -print -quit | grep -q . || die "final verify: initramfs missing"
-    chroot "$target_verify" id "$USERNAME" | grep -q 'groups=.*sudo' || die "final verify: user is not in sudo group"
-    chroot "$target_verify" passwd -S "$USERNAME" | grep -Eq "^[^ ]+ P " || die "final verify: user password is not set"
-    chroot "$target_verify" visudo -cf /etc/sudoers >/dev/null || die "final verify: sudoers is invalid"
-    chroot "$target_verify" grub-script-check /boot/grub/grub.cfg || die "final verify: grub.cfg syntax is invalid"
-    dpkg_audit=$(chroot "$target_verify" dpkg --audit)
-    [ -z "$dpkg_audit" ] || die "final verify: dpkg audit failed: $dpkg_audit"
+    if [ "${DISTRIBUTION_ID:-}" = "nobara" ]; then
+        [ -f "$target_verify/boot/grub2/grub.cfg" ] || die "final verify: Nobara grub2 grub.cfg missing"
+        find "$target_verify/boot/loader/entries" -maxdepth 1 -type f -name '*.conf' -print -quit | grep -q . || \
+            die "final verify: Nobara BLS entry missing"
+        [ -d "$target_verify/home/$USERNAME" ] || die "final verify: user home missing"
+        find "$target_verify/boot" -maxdepth 1 -type f -name 'vmlinuz-*' -print -quit | grep -q . || die "final verify: kernel missing"
+        find "$target_verify/boot" -maxdepth 1 -type f -name 'initramfs-*.img' -print -quit | grep -q . || die "final verify: initramfs missing"
+        chroot "$target_verify" id "$USERNAME" | grep -q 'groups=.*wheel' || die "final verify: user is not in wheel group"
+        chroot "$target_verify" passwd -S "$USERNAME" | grep -Eq "^[^ ]+ (P|PS) " || die "final verify: user password is not set"
+        if command -v grub2-script-check >/dev/null 2>&1 || chroot "$target_verify" command -v grub2-script-check >/dev/null 2>&1; then
+            chroot "$target_verify" grub2-script-check /boot/grub2/grub.cfg || die "final verify: grub2 grub.cfg syntax is invalid"
+        fi
+        chroot "$target_verify" rpm -q grub2-efi-x64 >/dev/null 2>&1 || die "final verify: rpm grub2-efi-x64 check failed"
+    else
+        [ -f "$target_verify/boot/grub/grub.cfg" ] || die "final verify: grub.cfg missing"
+        grep -q "menuentry" "$target_verify/boot/grub/grub.cfg" || die "final verify: grub menu missing"
+        [ -d "$target_verify/home/$USERNAME" ] || die "final verify: user home missing"
+        find "$target_verify/boot" -maxdepth 1 -type f -name 'vmlinuz-*' -print -quit | grep -q . || die "final verify: kernel missing"
+        find "$target_verify/boot" -maxdepth 1 -type f -name 'initrd.img-*' -print -quit | grep -q . || die "final verify: initramfs missing"
+        chroot "$target_verify" id "$USERNAME" | grep -q 'groups=.*sudo' || die "final verify: user is not in sudo group"
+        chroot "$target_verify" passwd -S "$USERNAME" | grep -Eq "^[^ ]+ P " || die "final verify: user password is not set"
+        chroot "$target_verify" visudo -cf /etc/sudoers >/dev/null || die "final verify: sudoers is invalid"
+        chroot "$target_verify" grub-script-check /boot/grub/grub.cfg || die "final verify: grub.cfg syntax is invalid"
+        dpkg_audit=$(chroot "$target_verify" dpkg --audit)
+        [ -z "$dpkg_audit" ] || die "final verify: dpkg audit failed: $dpkg_audit"
+    fi
     verify_fstab_or_die "$target_verify"
     umount "$target_verify"
 
@@ -123,8 +138,10 @@ final_verify_or_die() {
     [ "${first_bootnum^^}" = "${owner_bootnum^^}" ] || \
         die "final verify: firmware did not keep the owned Libertix entry first"
 
+    local ntfs_type="ntfs-3g"
+    command -v mount.ntfs-3g >/dev/null 2>&1 || ntfs_type="ntfs3"
     mkdir -p "$windows_verify"
-    mount -t ntfs-3g -o ro "$WINDOWS_PART" "$windows_verify"
+    mount -t "$ntfs_type" -o ro "$WINDOWS_PART" "$windows_verify"
     [ -d "$windows_verify/Windows/System32" ] || die "final verify: Windows system directory missing"
     [ -f "$windows_verify/Windows/System32/config/SYSTEM" ] || die "final verify: Windows SYSTEM hive missing"
     [ ! -e "$windows_verify/grldr" ] || die "final verify: temporary grldr still present"

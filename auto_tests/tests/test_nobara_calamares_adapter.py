@@ -145,13 +145,12 @@ def test_invalid_nobara_geometry_fails_closed(partitions, kwargs):
 def test_calamares_overrides_preserve_nobara_unpack_and_delegate_efi():
     geometry = validate_nobara_geometry(_valid_partitions())
     overrides = adapt_nobara_calamares_config(geometry)
-    assert overrides["skippedModules"] == ("partition", "nobaralvm")
+    assert overrides["skippedModules"] == ("partition", "nobaralvm", "bootloader")
     assert overrides["mountVerification"]["abortOnMountWarning"] is True
     assert overrides["unpackfs"]["source"] == "/run/rootfsbase"
     assert overrides["unpackfs"]["exclude"] == ("/usr/lib/nobara-desktops/",)
     assert overrides["bootloader"]["installEFIFallback"] is False
-    assert overrides["bootloader"]["createEfiBootEntry"] is False
-    assert overrides["bootloader"]["setBootNext"] is False
+    assert overrides["bootloader"]["bootloaderModuleSkipped"] is True
     assert overrides["bootloader"]["delegateToGasluxAdapter"] is True
     assert "/boot/efi/EFI/BOOT/BOOTX64.EFI" in overrides["bootloader"]["forbiddenStubPaths"]
     assert "/boot/efi/EFI/fedora/grub.cfg" in overrides["bootloader"]["forbiddenStubPaths"]
@@ -351,9 +350,13 @@ def test_premounted_target_and_override_rendering():
     rendered = render_nobara_calamares_overrides(geometry)
     assert "partition" not in rendered["settings.conf"]
     assert "nobaralvm" not in rendered["settings.conf"]
+    assert "bootloader" not in rendered["settings.conf"]
     assert "abortOnMountWarning: true" in rendered["modules/mount.conf"]
     assert "installEFIFallback: false" in rendered["modules/bootloader.conf"]
-    assert "createEfiBootEntry: false" in rendered["modules/bootloader.conf"]
+    assert "createEfiBootEntry" not in rendered["modules/bootloader.conf"]
+    assert "setBootNext" not in rendered["modules/bootloader.conf"]
+    assert "EFI/fedora/grub.cfg" not in rendered["modules/shellprocess.conf"]
+    assert "/boot/grub2/grub.cfg" in rendered["modules/shellprocess.conf"]
     assert rendered["efi/Libertix/grub.cfg"] == grub_esp_stub_config(ROOT_UUID)
 
 

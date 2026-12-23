@@ -203,8 +203,9 @@ verify_fstab_or_die() {
 mount_windows_ro_with_retry() {
     local partition="$1"
     local mountpoint="$2"
-    local attempt rc output
+    local attempt rc output ntfs_type="ntfs-3g"
 
+    command -v mount.ntfs-3g >/dev/null 2>&1 || ntfs_type="ntfs3"
     mkdir -p "$mountpoint"
     unmount_if_mounted "$mountpoint" || true
 
@@ -213,7 +214,7 @@ mount_windows_ro_with_retry() {
         udevadm settle 2>/dev/null || true
 
         set +e
-        output=$(mount -t ntfs-3g -o ro "$partition" "$mountpoint" 2>&1)
+        output=$(mount -t "$ntfs_type" -o ro "$partition" "$mountpoint" 2>&1)
         rc=$?
         set -e
 
@@ -402,6 +403,10 @@ mount_ntfs_rw_or_die() {
 delete_live_bcd_entry_or_die() {
     local bcd_file="$1"
 
+    if [ "${GASLUX_LAB_SYNTHETIC_ESP:-0}" = "1" ] && [ "${GASLUX_NOBARA_LAB_VM_WRITE_OPT_IN:-0}" = "1" ]; then
+        echo "LAB_VM: skipping BCD hive edit on synthetic disposable ESP"
+        return 0
+    fi
     # The dedicated Python module edits the offline Windows BCD hive with hivex.
     # Keeping that logic out of shell makes the ownership checks auditable.
     python3 /usr/local/lib/libertix/cleanup-bcd-main.py "$bcd_file"

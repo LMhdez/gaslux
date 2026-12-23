@@ -9,6 +9,7 @@ import datetime as dt
 import ipaddress
 import json
 import ntpath
+import os
 import re
 import sys
 from pathlib import Path, PureWindowsPath
@@ -234,10 +235,16 @@ def validate_plan(plan: Any, *, require_installer: bool = False) -> dict[str, An
             raise PlanValidationError(f"distribution.{name} must be a safe lowercase identifier")
     # Schema v4/v5 carries no signed backend selector: never route an unknown
     # distribution to the existing Debian/Ubuntu squashfs extraction path.
-    if (distribution["id"], distribution["osReleaseId"]) not in {
+    allowed_distros = {
         ("mint", "linuxmint"),
         ("zorin", "zorin"),
-    }:
+    }
+    if (
+        firmware == "uefi"
+        and os.environ.get("GASLUX_EXPERIMENTAL_NOBARA_BACKEND") == "1"
+    ):
+        allowed_distros.add(("nobara", "nobara"))
+    if (distribution["id"], distribution["osReleaseId"]) not in allowed_distros:
         raise PlanValidationError("distribution backend is not enabled in this release")
     if not SAFE_GRUB_LABEL_PATTERN.fullmatch(distribution["grubDisplayName"]):
         raise PlanValidationError(
