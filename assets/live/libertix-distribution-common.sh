@@ -213,16 +213,32 @@ assert_nobara_rootfs_compatible_or_die() {
     echo "Nobara payload verified (experimental lab-only): ID=$actual_id VERSION_ID=${version_id:-unknown} rootfs=$rootfs_dir"
 }
 
+verify_nobara_iso_sha256() {
+    local iso_path="$1" expected_sha="$2" actual=""
+
+    if [ -f "$iso_path" ]; then
+        verify_file_sha256 "$iso_path" "$expected_sha"
+        return $?
+    fi
+    if [ -b "$iso_path" ] && [ -n "${GASLUX_ISO_SOURCE_OVERRIDE:-}" ] \
+        && [ "$iso_path" = "$GASLUX_ISO_SOURCE_OVERRIDE" ]; then
+        actual="$(sha256sum -- "$iso_path" 2>/dev/null | awk '{print $1}')" || return 1
+        [ "$actual" = "$(printf '%s' "$expected_sha" | tr '[:upper:]' '[:lower:]')" ]
+        return $?
+    fi
+    return 1
+}
+
 preflight_nobara_installer_iso_or_die() {
     local iso_path="$1" expected_sha="$2" distribution_id="$3" expected_os_id="$4"
-    local mountpoint="/mnt/libertix-iso-preflight" validated=false
+    local mountpoint="/mnt/libertix-iso-preflight" validated=false mount_opts="ro,loop,nosuid,nodev,noexec"
 
     [ "$distribution_id:$expected_os_id" = "nobara:nobara" ] || {
         echo "Nobara ISO preflight rejected an unsupported distribution identity" >&2
         return 2
     }
 
-    verify_file_sha256 "$iso_path" "$expected_sha" || {
+    verify_nobara_iso_sha256 "$iso_path" "$expected_sha" || {
         echo "Nobara ISO preflight rejected the installer SHA-256" >&2
         return 1
     }
@@ -233,7 +249,8 @@ preflight_nobara_installer_iso_or_die() {
         return 1
     fi
 
-    if ! mount -t iso9660 -o ro,loop,nosuid,nodev,noexec "$iso_path" "$mountpoint"; then
+    [ -b "$iso_path" ] && mount_opts="ro,nosuid,nodev,noexec"
+    if ! mount -t iso9660 -o "$mount_opts" "$iso_path" "$mountpoint"; then
         echo "Nobara ISO preflight could not mount the installer image read-only" >&2
         return 1
     fi

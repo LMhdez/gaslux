@@ -370,7 +370,7 @@ install_nobara_target_and_bootloader_or_die() {
         wait_for_iso_source_or_die "$ISO_SOURCE" "$ISO_WINDOWS_REL"
     fi
     mark "105-verify-installer-iso"
-    verify_file_sha256 "$ISO_SOURCE" "$ISO_SHA256" || \
+    verify_nobara_iso_sha256 "$ISO_SOURCE" "$ISO_SHA256" || \
         die "Nobara installer ISO SHA-256 does not match the validated plan"
     mark "110-loop-mount-installer-iso"
     mark "120-unsquashfs"
