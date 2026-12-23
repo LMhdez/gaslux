@@ -5,13 +5,73 @@ from __future__ import annotations
 import hashlib
 import json
 from pathlib import Path
+import shutil
+import subprocess
 import tempfile
+import time
 import unittest
 
 from auto_tests.tools import gaslux_vm_lifecycle_runner as runner
 
 
 class VmLifecycleRunnerTests(unittest.TestCase):
+    @unittest.skipUnless(
+        shutil.which("qemu-system-x86_64") and shutil.which("qemu-img"),
+        "QEMU device realization requires qemu-system-x86_64 and qemu-img",
+    )
+    def test_seed_disk_realizes_with_disposable_snapshot_on_q35_and_pc(self):
+        boot = runner.boot_harness
+        code = boot.find_ovmf_file(None, boot.DEFAULT_OVMF_CODE_CANDIDATES, "OVMF_CODE")
+        vars_template = boot.find_ovmf_file(None, boot.DEFAULT_OVMF_VARS_CANDIDATES, "OVMF_VARS")
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            os_disk = root / "os.qcow2"
+            subprocess.run(
+                ["qemu-img", "create", "-q", "-f", "qcow2", str(os_disk), "16M"], check=True,
+            )
+            seed = root / "seed.img"
+            seed.write_bytes(b"gaslux seed fixture".ljust(512, b"\0"))
+            seed.chmod(0o444)
+            seed_digest = boot.sha256_file(seed)
+
+            for firmware in ("uefi-gpt", "bios-mbr"):
+                with self.subTest(firmware=firmware):
+                    vars_copy = root / "vars.fd"
+                    shutil.copyfile(vars_template, vars_copy)
+                    sock = root / f"{firmware}.sock"
+                    cmd = runner.build_phase_qemu_command(
+                        overlay=os_disk, firmware=firmware, kvm_available=False,
+                        memory_mb=128, cpus=1, serial_log=root / "serial.log",
+                        ovmf_code=code, ovmf_vars_copy=vars_copy,
+                        qmp_socket=sock, seed_disk=seed,
+                    )
+                    with subprocess.Popen(
+                        [*cmd, "-S", "-nic", "none"], stdout=subprocess.DEVNULL,
+                        stderr=subprocess.PIPE, text=True,
+                    ) as proc:
+                        try:
+                            deadline = time.monotonic() + 10
+                            while (
+                                not sock.is_socket()
+                                and proc.poll() is None
+                                and time.monotonic() < deadline
+                            ):
+                                time.sleep(0.05)
+                            if proc.poll() is not None:
+                                self.fail(proc.communicate()[1])
+                            self.assertTrue(sock.is_socket(), "QEMU did not open its QMP socket")
+                            _, devices = boot.qmp_send(sock, [{"execute": "query-block"}])
+                            disks = [row["inserted"] for row in devices["return"] if "inserted" in row]
+                            seed_layers = [disk for disk in disks if disk.get("backing_file") == str(seed)]
+                            self.assertEqual(len(seed_layers), 1, disks)
+                            self.assertEqual(seed_layers[0]["drv"], "qcow2")
+                            self.assertFalse(seed_layers[0]["ro"])
+                        finally:
+                            if proc.poll() is None:
+                                proc.kill()
+                            proc.communicate(timeout=10)
+                    self.assertEqual(boot.sha256_file(seed), seed_digest)
+
     def test_rejects_bazzite_bios_mbr(self):
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)
@@ -97,6 +157,7 @@ class VmLifecycleRunnerTests(unittest.TestCase):
             self.assertTrue(any("media=cdrom,readonly=on" in part for part in handoff_cmd))
             self.assertTrue(any("bootindex=1" in part for part in handoff_cmd))
             self.assertTrue(any("ide-hd,drive=seeddisk,bus=ide.2" in part for part in handoff_cmd))
+            self.assertTrue(any("id=seeddisk" in part and "snapshot=on" in part for part in handoff_cmd))
             self.assertFalse(any("if=virtio" in part for part in handoff_cmd))
 
     def test_candidate_head_and_base_sha_binding(self):
@@ -174,6 +235,26 @@ class VmLifecycleRunnerTests(unittest.TestCase):
             self.assertFalse(ok2)
             self.assertEqual(matched2, ["GASLUX_WIN_READY"])
             self.assertEqual(missing2, ["GASLUX_INSTALL_OK"])
+
+    def test_windows_readiness_requires_exact_marker_and_unambiguous_guest_hashes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            log = Path(tmp) / "serial.log"
+            hashes = "".join(
+                f"GASLUX_INTEGRITY_{name}={'a' * 64}\n"
+                for name in ("ESP", "BCD", "WINRE", "DATA")
+            )
+            for contents, expected in (
+                ("echo GASLUX_WIN_READY\n" + hashes, False),
+                ("GASLUX_WIN_READY\n", False),
+                ("GASLUX_WIN_READY\n" + hashes + f"GASLUX_INTEGRITY_ESP={'b' * 64}\n", False),
+                ("GASLUX_WIN_READY\n" + hashes, True),
+            ):
+                with self.subTest(expected=expected, contents=contents):
+                    log.write_text(contents, encoding="utf-8")
+                    ready, _, _ = runner.wait_for_serial_markers(
+                        log, ("GASLUX_WIN_READY",), timeout_seconds=0, require_windows_integrity=True
+                    )
+                    self.assertIs(ready, expected)
 
     def test_format_vm_marker_requires_full_verification(self):
         with self.assertRaises(runner.HarnessError):

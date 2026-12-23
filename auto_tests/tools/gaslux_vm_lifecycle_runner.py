@@ -182,11 +182,13 @@ def build_phase_qemu_command(
 
     if seed_disk is not None:
         validate_regular_file_path(seed_disk, "seed_disk", must_exist=False)
+        # IDE hard disks require a writable top layer. QEMU discards this
+        # drive's writes on exit, even when the OS overlay must persist.
         if firmware == "uefi-gpt":
             cmd.extend(
                 [
                     "-drive",
-                    f"if=none,id=seeddisk,file={seed_disk},format=raw,readonly=on",
+                    f"if=none,id=seeddisk,file={seed_disk},format=raw,snapshot=on",
                     "-device",
                     "ide-hd,drive=seeddisk,bus=ide.2",
                 ]
@@ -195,7 +197,7 @@ def build_phase_qemu_command(
             cmd.extend(
                 [
                     "-drive",
-                    f"if=ide,index=2,media=disk,format=raw,readonly=on,file={seed_disk}",
+                    f"if=ide,index=2,media=disk,format=raw,snapshot=on,file={seed_disk}",
                 ]
             )
 
@@ -212,14 +214,23 @@ def wait_for_serial_markers(
     timeout_seconds: float,
     proc: subprocess.Popen[str] | None = None,
     poll_interval: float = 1.0,
+    require_windows_integrity: bool = False,
 ) -> tuple[bool, list[str], list[str]]:
     deadline = time.monotonic() + max(0.0, timeout_seconds)
     matched: list[str] = []
     missing = list(required_markers)
     while True:
         text = serial_log.read_text(encoding="utf-8", errors="replace") if serial_log.exists() else ""
-        matched = [m for m in required_markers if m in text]
-        missing = [m for m in required_markers if m not in text]
+        lines = set(text.splitlines())
+        matched = [marker for marker in required_markers if marker in lines]
+        missing = [marker for marker in required_markers if marker not in lines]
+        if require_windows_integrity:
+            integrity = guest_seed.parse_windows_integrity_markers(text)
+            missing.extend(
+                f"windows_integrity:{field}"
+                for field in guest_seed.INTEGRITY_FIELDS
+                if field not in integrity
+            )
         if not missing:
             return True, matched, []
         if proc is not None and proc.poll() is not None:
@@ -305,6 +316,8 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
         prior_ok = True
         for phase in LIFECYCLE_PHASES:
             serial_log = evidence_dir / f"{phase.name}-serial.log"
+            if not args.dry_run:
+                serial_log.unlink(missing_ok=True)
             qmp_socket = tmp_dir / f"{phase.name}-qmp.sock"
             phase_iso = iso_path if phase.requires_iso else None
             cmd = build_phase_qemu_command(
@@ -360,42 +373,43 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
                 continue
 
             phase_started = time.monotonic()
-            proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
             matched_all = False
             matched: list[str] = []
             missing = list(phase.default_markers)
             qmp_error: str | None = None
-            stderr_tail = ""
-            try:
-                matched_all, matched, missing = wait_for_serial_markers(
-                    serial_log,
-                    phase.default_markers,
-                    timeout_seconds=args.phase_timeout_seconds,
-                    proc=proc,
-                )
-                if proc.poll() is None and qmp_socket.exists():
-                    try:
-                        boot_harness.qmp_send(
-                            qmp_socket,
-                            [{"execute": "system_powerdown"}, {"execute": "quit"}],
-                            timeout=15.0,
-                        )
-                    except Exception as exc:  # noqa: BLE001
-                        qmp_error = f"{type(exc).__name__}: {exc}"
-                if proc.poll() is None:
-                    proc.terminate()
-                    try:
-                        proc.wait(timeout=15)
-                    except subprocess.TimeoutExpired:
-                        proc.kill()
-                        proc.wait(timeout=5)
-                if proc.stderr:
-                    stderr_tail = proc.stderr.read()[-1000:]
-            finally:
-                if proc.stdout:
-                    proc.stdout.close()
-                if proc.stderr:
-                    proc.stderr.close()
+            with tempfile.TemporaryFile(dir=tmp_dir) as stderr:
+                proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=stderr, text=True)
+                try:
+                    matched_all, matched, missing = wait_for_serial_markers(
+                        serial_log,
+                        phase.default_markers,
+                        timeout_seconds=args.phase_timeout_seconds,
+                        proc=proc,
+                        require_windows_integrity=phase.name in {
+                            "base_windows_boot", "windows_return_boot",
+                        },
+                    )
+                    exited_before_shutdown = proc.poll() is not None
+                    if not exited_before_shutdown and qmp_socket.exists():
+                        try:
+                            boot_harness.qmp_send(
+                                qmp_socket,
+                                [{"execute": "system_powerdown"}, {"execute": "quit"}],
+                                timeout=15.0,
+                            )
+                        except Exception as exc:  # noqa: BLE001
+                            qmp_error = f"{type(exc).__name__}: {exc}"
+                finally:
+                    if proc.poll() is None:
+                        proc.terminate()
+                        try:
+                            proc.wait(timeout=15)
+                        except subprocess.TimeoutExpired:
+                            proc.kill()
+                            proc.wait(timeout=5)
+                stderr_size = stderr.seek(0, os.SEEK_END)
+                stderr.seek(max(0, stderr_size - 4000))
+                stderr_tail = stderr.read().decode("utf-8", errors="replace")[-1000:]
 
             elapsed_seconds = round(time.monotonic() - phase_started, 2)
             serial_bytes = serial_log.stat().st_size if serial_log.is_file() else 0
@@ -406,10 +420,12 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
             )
             if matched_all:
                 diagnosis = "ok"
+            elif exited_before_shutdown and proc.returncode:
+                diagnosis = "qemu_exited_with_error"
             elif serial_bytes == 0:
                 diagnosis = "no_serial_output"
-            elif proc.returncode == 0:
-                diagnosis = "boot_reset_before_markers"
+            elif exited_before_shutdown:
+                diagnosis = "qemu_exited_before_markers"
             else:
                 diagnosis = "markers_missing_timeout"
             phase_results.append(
