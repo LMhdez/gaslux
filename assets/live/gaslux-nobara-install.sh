@@ -313,8 +313,17 @@ configure_nobara_target_system() {
         && [ "${GASLUX_NOBARA_LAB_VM_WRITE_OPT_IN:-0}" = "1" ] \
         && [ -f /mnt/target/etc/default/grub ]; then
         if ! grep -q 'console=ttyS0,115200n8' /mnt/target/etc/default/grub; then
-            sed -i 's/^GRUB_CMDLINE_LINUX="\([^"]*\)"/GRUB_CMDLINE_LINUX="\1 console=tty0 console=ttyS0,115200n8 systemd.wants=serial-getty@ttyS0.service"/' \
-                /mnt/target/etc/default/grub
+            if grep -q '^GRUB_CMDLINE_LINUX="' /mnt/target/etc/default/grub; then
+                sed -i 's/^GRUB_CMDLINE_LINUX="\([^"]*\)"/GRUB_CMDLINE_LINUX="\1 console=tty0 console=ttyS0,115200n8 systemd.wants=serial-getty@ttyS0.service"/' \
+                    /mnt/target/etc/default/grub
+            else
+                printf 'GRUB_CMDLINE_LINUX="console=tty0 console=ttyS0,115200n8 systemd.wants=serial-getty@ttyS0.service"\n' \
+                    >> /mnt/target/etc/default/grub
+            fi
+        fi
+        if ! grep -q '^GRUB_TERMINAL=' /mnt/target/etc/default/grub; then
+            printf 'GRUB_TERMINAL="console serial"\nGRUB_SERIAL_COMMAND="serial --unit=0 --speed=115200"\n' \
+                >> /mnt/target/etc/default/grub
         fi
     fi
     kver="$(ls -1 /mnt/target/lib/modules | sort -V | tail -n 1)"
@@ -323,7 +332,17 @@ configure_nobara_target_system() {
 
     run_logged chroot /mnt/target /bin/kernel-install add "$kver" "/lib/modules/$kver/vmlinuz"
     run_logged chroot /mnt/target /usr/bin/dracut -f --kver "$kver"
-    run_logged chroot /mnt/target /usr/sbin/grub2-mkconfig -o /boot/grub2/grub.cfg
+    run_logged chroot /mnt/target /usr/sbin/grub2-mkconfig --update-bls-cmdline -o /boot/grub2/grub.cfg
+    if [ "${GASLUX_NOBARA_SERIAL_CONSOLE:-0}" = "1" ] \
+        && [ "${GASLUX_NOBARA_LAB_VM_WRITE_OPT_IN:-0}" = "1" ]; then
+        for bls_entry in /mnt/target/boot/loader/entries/*.conf; do
+            [ -f "$bls_entry" ] || continue
+            if ! grep -q 'console=ttyS0,115200n8' "$bls_entry"; then
+                sed -i '/^options / s|$| console=tty0 console=ttyS0,115200n8 systemd.wants=serial-getty@ttyS0.service|' "$bls_entry"
+            fi
+        done
+        cat /mnt/target/boot/loader/entries/*.conf || true
+    fi
     mkdir -p /mnt/target/etc/nobara
     printf 'yes\n' > /mnt/target/etc/nobara/newinstall
 
