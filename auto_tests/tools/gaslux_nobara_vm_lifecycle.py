@@ -218,7 +218,7 @@ def _create_disposable_target_qcow2(
             "keyboardLayout": "us",
             "keyboardVariant": "",
             "keyboardModel": "pc105",
-            "timezone": "UTC",
+            "timezone": "Etc/UTC",
         },
         "account": {
             "username": TEST_USER,
