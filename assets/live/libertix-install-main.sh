@@ -80,6 +80,13 @@ die() {
     fail_and_exit 1 "$msg"
 }
 
+NOBARA_ADMISSION_STATE="pending"
+
+is_nobara_admission_blocked() {
+    [ "${DISTRIBUTION_ID:-}" = "nobara" ] \
+        && [ "${NOBARA_ADMISSION_STATE:-pending}" != "authorized" ]
+}
+
 on_err() {
     local rc="$?"
     local line="${BASH_LINENO[0]:-unknown}"
@@ -94,7 +101,7 @@ on_err() {
         && [[ "$shell_command" == return* ]]; then
         cmd="$RUN_LOGGED_COMMAND"
     fi
-    if [ "${NOBARA_ADMISSION_DENIED:-false}" = true ]; then
+    if is_nobara_admission_blocked; then
         exit "$rc"
     fi
     local msg="stage=$CURRENT_STAGE rc=$rc line=$line cmd=$cmd"
@@ -116,7 +123,7 @@ on_termination_signal() {
 
     trap - ERR EXIT INT TERM
     set +e +u
-    if [ "${NOBARA_ADMISSION_DENIED:-false}" = true ]; then
+    if is_nobara_admission_blocked; then
         exit "$rc"
     fi
     echo "TERMINATION: signal=$signal_name stage=${CURRENT_STAGE:-bootstrap}; starting verified rollback"
@@ -143,7 +150,7 @@ on_exit() {
     if [ "$rc" -eq 0 ]; then
         exit 0
     fi
-    if [ "${NOBARA_ADMISSION_DENIED:-false}" = true ]; then
+    if is_nobara_admission_blocked; then
         exit "$rc"
     fi
 
@@ -269,7 +276,7 @@ echo "Windows boot partition: $WINDOWS_BOOT_PART"
 
 assert_nobara_early_write_admission_or_exit() {
     deny_nobara_admission() {
-        NOBARA_ADMISSION_DENIED=true
+        NOBARA_ADMISSION_STATE="denied"
         printf 'NOBARA_ADMISSION_DENIED: %s\n' "$*" >&2
         exit 1
     }
@@ -335,6 +342,7 @@ assert_nobara_early_write_admission_or_exit() {
                 deny_nobara_admission "ISO source overlaps destination device $tgt_dev"
         done
     fi
+    NOBARA_ADMISSION_STATE="authorized"
 }
 
 if [ "$DISTRIBUTION_ID" = "nobara" ]; then

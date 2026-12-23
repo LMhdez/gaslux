@@ -421,6 +421,7 @@ install_nobara_target_and_bootloader_or_die() {
     BOOTLOADER_WRITE_STARTED=true
 
     # Install EFI binaries + grub.cfg + NVRAM entry in one ownership-verified transaction (N01).
+    INSTALLATION_PLAN_PATH="$INSTALLATION_PLAN_PATH" \
     GASLUX_NOBARA_LAB_VM_WRITE_OPT_IN="${GASLUX_NOBARA_LAB_VM_WRITE_OPT_IN:-0}" \
     GASLUX_NOBARA_ADAPTER_PY="$NOBARA_ADAPTER_PY" \
     GASLUX_UEFI_ADAPTER_SH="$NOBARA_LIB_DIR/libertix-uefi-adapter.sh" \

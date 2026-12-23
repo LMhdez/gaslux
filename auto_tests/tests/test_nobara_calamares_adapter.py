@@ -679,15 +679,17 @@ def test_nobara_early_admission_denies_without_rollback(tmp_path: Path) -> None:
     )
     fn_text = src[fn_start:fn_end]
 
+    init_start = src.index('NOBARA_ADMISSION_STATE="pending"')
     exit_start = src.index("on_exit() {")
     exit_end = src.index("\n}\n", exit_start) + 3
-    on_exit_text = src[exit_start:exit_end]
+    traps_text = src[init_start:exit_end]
 
     sentinel = tmp_path / "rollback.called"
     fail_file = tmp_path / "fail.txt"
 
     def _run_gate(**overrides: str) -> subprocess.CompletedProcess[str]:
         env = os.environ.copy()
+        env["DISTRIBUTION_ID"] = "nobara"
         env["GASLUX_EXPERIMENTAL_NOBARA_BACKEND"] = "1"
         env["GASLUX_NOBARA_LAB_VM_WRITE_OPT_IN"] = "1"
         env["LIBERTIX_FIRMWARE_MODE"] = "uefi"
@@ -701,13 +703,14 @@ def test_nobara_early_admission_denies_without_rollback(tmp_path: Path) -> None:
         env["FAIL_FILE"] = str(fail_file)
         env["INSTALL_SUCCESS"] = "false"
         env["ROLLBACK_ATTEMPTED"] = "false"
-        env["NOBARA_ADMISSION_DENIED"] = "false"
+        # Inherited authorized state must be ignored and reset to pending internally.
+        env["NOBARA_ADMISSION_STATE"] = "authorized"
         env.update(overrides)
         script = (
             f"die() {{ echo CALLED_DIE >> '{sentinel}'; exit 99; }}\n"
             f"fail_and_exit() {{ echo CALLED_FAIL >> '{sentinel}'; exit 99; }}\n"
             f"rollback_windows_layout_best_effort() {{ echo CALLED_ROLLBACK >> '{sentinel}'; exit 99; }}\n"
-            f"{on_exit_text}\n"
+            f"{traps_text}\n"
             "trap on_exit EXIT\n"
             f"{fn_text}\n"
             "assert_nobara_early_write_admission_or_exit\n"
@@ -734,25 +737,115 @@ def test_nobara_early_admission_denies_without_rollback(tmp_path: Path) -> None:
     assert r4.returncode == 1 and "NOBARA_ADMISSION_DENIED" in r4.stderr
     assert not sentinel.exists()
 
-    # Positive trap sanity: an unhandled non-admission exit MUST still reach fail_and_exit
-    unhandled = subprocess.run(
+    # Negative: unexpected early exit while Nobara admission is still pending (even with inherited env=authorized)
+    pending_err = subprocess.run(
         [
             "bash",
             "-c",
             f"fail_and_exit() {{ echo CALLED_FAIL >> '{sentinel}'; exit 99; }}\n"
-            f"{on_exit_text}\n"
+            f"{traps_text}\n"
             "trap on_exit EXIT\n"
-            "NOBARA_ADMISSION_DENIED=false\n"
-            "INSTALL_SUCCESS=false\n"
-            "ROLLBACK_ATTEMPTED=false\n"
-            "exit 2\n",
+            "exit 7\n",
         ],
+        env={
+            **os.environ,
+            "DISTRIBUTION_ID": "nobara",
+            "NOBARA_ADMISSION_STATE": "authorized",
+            "INSTALL_SUCCESS": "false",
+            "ROLLBACK_ATTEMPTED": "false",
+            "FAIL_FILE": str(fail_file),
+        },
         capture_output=True,
         text=True,
         check=False,
     )
-    assert unhandled.returncode == 99
+    assert pending_err.returncode == 7
+    assert not sentinel.exists()
+
+    # Positive trap sanity: non-Nobara (legacy) unhandled exit MUST still reach fail_and_exit
+    legacy_err = subprocess.run(
+        [
+            "bash",
+            "-c",
+            f"fail_and_exit() {{ echo CALLED_FAIL >> '{sentinel}'; exit 99; }}\n"
+            f"{traps_text}\n"
+            "trap on_exit EXIT\n"
+            "exit 2\n",
+        ],
+        env={
+            **os.environ,
+            "DISTRIBUTION_ID": "mint",
+            "INSTALL_SUCCESS": "false",
+            "ROLLBACK_ATTEMPTED": "false",
+            "FAIL_FILE": str(fail_file),
+        },
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert legacy_err.returncode == 99
     assert sentinel.exists() and "CALLED_FAIL" in sentinel.read_text(encoding="utf-8")
+
+
+def test_nobara_efi_plan_binding_canonical_fields(tmp_path: Path) -> None:
+    import json
+
+    sys.path.insert(0, str(ROOT / "auto_tests/tools"))
+    from gaslux_nobara_vm_lifecycle import build_disposable_plan_and_state
+
+    disk_guid = "11111111-2222-3333-4444-555555555555"
+    gib = 1024**3
+    plan, _state = build_disposable_plan_and_state(
+        iso_name="Nobara-44-Desktop-2026-12-11.iso",
+        iso_sha256="a" * 64,
+        disk_guid=disk_guid,
+        disk_bytes=35 * gib,
+        esp_off=1048576,
+        esp_sz=256 * 1024 * 1024,
+        win_off=257 * 1024 * 1024,
+        win_orig_sz=33 * gib,
+        rec_off=34 * gib,
+        rec_sz=64 * 1024 * 1024,
+        stg_off=2 * gib,
+        stg_sz=8 * gib,
+        final_sz=32 * gib,
+        plan_id="a1" * 16,
+        run_id=RUN_ID,
+    )
+    plan_file = tmp_path / "installation-plan.json"
+    plan_file.write_text(json.dumps(plan), encoding="utf-8")
+
+    sh_src = (ROOT / "assets/live/gaslux-nobara-efi-adapter.sh").read_text(encoding="utf-8")
+    py_start = sh_src.index("python3 - <<'PY' || die \"Refusing EFI operation: ESP mount or disk identity")
+    py_body_start = sh_src.index("import json\n", py_start)
+    py_body_end = sh_src.index("\nPY\n", py_body_start)
+    py_snippet = sh_src[py_body_start:py_body_end]
+
+    base_env = {
+        **os.environ,
+        "PLAN_PATH": str(plan_file),
+        "GASLUX_RUN_ID": RUN_ID,
+        "GASLUX_ESP_NUM": "1",
+        "GASLUX_ESP_START": str(1048576),
+        "GASLUX_DISK_PTUUID": disk_guid,
+    }
+    ok = subprocess.run([sys.executable, "-c", py_snippet], env=base_env, capture_output=True, text=True, check=False)
+    assert ok.returncode == 0, ok.stderr
+
+    for bad_key, bad_val in (
+        ("GASLUX_RUN_ID", "f" * 32),
+        ("GASLUX_ESP_NUM", "2"),
+        ("GASLUX_ESP_START", str(2097152)),
+        ("GASLUX_DISK_PTUUID", "99999999-2222-3333-4444-555555555555"),
+    ):
+        res = subprocess.run(
+            [sys.executable, "-c", py_snippet],
+            env={**base_env, bad_key: bad_val},
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert res.returncode != 0, f"Expected failure for {bad_key}={bad_val}"
 
 
 def test_nobara_efi_bridge_requires_disk_and_canonical_parent(tmp_path: Path) -> None:

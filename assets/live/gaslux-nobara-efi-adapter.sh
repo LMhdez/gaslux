@@ -152,28 +152,40 @@ verify_esp_mount_and_disk_identity() {
     export DISK="$actual_disk"
     export WINDOWS_DISK="$actual_disk"
 
-    local plan_path="${INSTALLATION_PLAN_PATH:-/run/libertix/installation-plan.json}"
-    if [[ -f "$plan_path" && ! -L "$plan_path" ]]; then
-        local actual_start_sectors actual_start_bytes
-        actual_start_sectors="$(cat "/sys/class/block/$(basename "$esp_src")/start" 2>/dev/null || echo "")"
-        actual_start_bytes="$((actual_start_sectors * 512))"
-        PLAN_PATH="$plan_path" \
-        GASLUX_RUN_ID="$recovery_run_id" \
-        GASLUX_ESP_START="$actual_start_bytes" \
-        python3 - <<'PY' || die "Refusing EFI operation: ESP mount or run_id does not match validated installation plan"
-import json, os
+    local plan_path="${INSTALLATION_PLAN_PATH:-/etc/libertix/installation-plan.json}"
+    [[ -f "$plan_path" && ! -L "$plan_path" && -r "$plan_path" ]] || \
+        die "Refusing EFI operation: required installation plan missing or symlinked: $plan_path"
+    local actual_start_sectors actual_start_bytes actual_ptuuid
+    actual_start_sectors="$(cat "/sys/class/block/$(basename "$esp_src")/start" 2>/dev/null || echo "")"
+    [[ "$actual_start_sectors" =~ ^[0-9]+$ ]] || \
+        die "Refusing EFI operation: cannot read ESP start sector for $esp_src"
+    actual_start_bytes="$((actual_start_sectors * 512))"
+    actual_ptuuid="$(blkid -s PTUUID -o value "$actual_disk" 2>/dev/null | tr '[:upper:]' '[:lower:]' || true)"
+    [[ -n "$actual_ptuuid" ]] || \
+        die "Refusing EFI operation: cannot read GPT disk PTUUID for $actual_disk"
+    PLAN_PATH="$plan_path" \
+    GASLUX_RUN_ID="$recovery_run_id" \
+    GASLUX_ESP_NUM="$actual_num" \
+    GASLUX_ESP_START="$actual_start_bytes" \
+    GASLUX_DISK_PTUUID="$actual_ptuuid" \
+    python3 - <<'PY' || die "Refusing EFI operation: ESP mount or disk identity does not match validated installation plan"
+import json
+import os
+
 with open(os.environ["PLAN_PATH"], encoding="utf-8") as fh:
     plan = json.load(fh)
-run_id = plan.get("recovery", {}).get("runId")
+run_id = plan["runtime"]["recoveryRunId"]
 if run_id != os.environ["GASLUX_RUN_ID"]:
-    raise SystemExit("runId mismatch")
-esp_off = plan.get("windows", {}).get("bootPartitionOffsetBytes")
-if esp_off is None:
-    esp_off = plan.get("disk", {}).get("windowsBootPartitionOffsetBytes")
-if esp_off is not None and int(esp_off) != int(os.environ["GASLUX_ESP_START"]):
-    raise SystemExit("bootPartitionOffsetBytes mismatch")
+    raise SystemExit("runtime.recoveryRunId mismatch")
+boot = plan["disk"]["boot"]
+if int(boot["number"]) != int(os.environ["GASLUX_ESP_NUM"]):
+    raise SystemExit("disk.boot.number mismatch")
+if int(boot["offsetBytes"]) != int(os.environ["GASLUX_ESP_START"]):
+    raise SystemExit("disk.boot.offsetBytes mismatch")
+expected_table = f"gpt:{os.environ['GASLUX_DISK_PTUUID'].lower()}"
+if str(plan["disk"]["partitionTableId"]).lower() != expected_table:
+    raise SystemExit("disk.partitionTableId mismatch")
 PY
-    fi
 }
 
 verify_esp_mount_and_disk_identity

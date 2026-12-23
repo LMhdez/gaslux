@@ -659,7 +659,7 @@ def _create_seed_and_live_boot_media(
         "esp_pk=$(lsblk -dnro PKNAME \"$esp_dev\")\n"
         "esp_num=$(cat /sys/class/block/$(basename \"$esp_dev\")/partition)\n"
         "esp_guid=$(blkid -s PARTUUID -o value \"$esp_dev\" | tr '[:upper:]' '[:lower:]')\n"
-        "DISK=\"/dev/$esp_pk\" WINDOWS_DISK=\"/dev/$esp_pk\" GASLUX_NOBARA_LAB_VM_WRITE_OPT_IN=1 bash /usr/local/lib/libertix/gaslux-nobara-efi-adapter.sh \\\n"
+        "INSTALLATION_PLAN_PATH=/etc/libertix/installation-plan.json DISK=\"/dev/$esp_pk\" WINDOWS_DISK=\"/dev/$esp_pk\" GASLUX_NOBARA_LAB_VM_WRITE_OPT_IN=1 bash /usr/local/lib/libertix/gaslux-nobara-efi-adapter.sh \\\n"
         "  --rollback-lab-vm --esp-mount /boot/efi --root-uuid \"$root_uuid\" \\\n"
         f"  --recovery-run-id {run_id} --esp-num \"$esp_num\" --esp-guid \"$esp_guid\"\n"
         "test ! -e /boot/efi/EFI/Libertix\n"
