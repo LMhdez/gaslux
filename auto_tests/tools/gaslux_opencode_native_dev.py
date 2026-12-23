@@ -816,6 +816,16 @@ def run_native(binary, ripgrep, route, task_bundle, source, root, report, timeou
     if read_range is not None:
         task = dict(task, consumer_read_range=read_range)
         report["consumer_read_range"] = {"offset": read_range[0], "limit": read_range[1]}
+    prompt = prompt_for(task, task.get("upstream", {}).get("file"))
+    contract = task.get("contract")
+    if contract:
+        # Retain mission identity across small isolated sessions without
+        # repeating source bytes or upstream research in each prompt.
+        prompt += ("\nMission " + task["id"] + " at " + task["base"]
+                   + "; current stage " + str(task.get("stage", 1))
+                   + ". Coordinated scope: " + ", ".join(contract["ready"]["editable"])
+                   + ". Done only after independent tests and contracts, Safety and Integrator. "
+                   + "Current session may edit only its admitted file; no publication authority.")
     scratch = root / "scratch"
     scratch.mkdir(mode=0o700)
     project = scratch / "project"
@@ -873,7 +883,7 @@ def run_native(binary, ripgrep, route, task_bundle, source, root, report, timeou
         for key, value in env.items():
             argv += ["--setenv", key, value]
         argv += ["--chdir", "/scratch", "/usr/bin/python3", "-I", "-B", "/opt/relay.py",
-                 "launch", json.dumps(data, sort_keys=True), prompt_for(task, upstream)]
+                 "launch", json.dumps(data, sort_keys=True), prompt]
         worker = threading.Thread(target=serve, daemon=True)
         worker.start()
         try:

@@ -6,6 +6,7 @@ import ast
 from dataclasses import replace
 import hashlib
 import json
+import math
 import os
 import re
 import shutil
@@ -135,7 +136,93 @@ def prepare_task(gap, base, source, upstream):
         identifier = f"upstream:{upstream['repository']}@{upstream['commit']}:{upstream['path']}"
         task["upstream"] = {"file": identifier, "license": upstream["license"]["spdx"]}
         references[identifier] = upstream["bytes"].decode("utf-8", errors="replace")
+    # This is data for the already admitted scope, never a grant to expand it.
+    # Bind the mission to exact dependency bytes before spending model quota.
+    if target not in references:
+        raise ValueError("TASK_TARGET_UNAVAILABLE")
+    independent = row is not None or gap["id"] == "q4os-calamares-integration"
+    task["contract"] = {
+        "objective_field": "instructions",
+        "objective_sha256": workspace.digest(task["instructions"]),
+        "ready": {"base": base, "dependencies": {
+            path: workspace.digest(text) for path, text in sorted(references.items())
+        }, "editable": task["editable"]},
+        "done": ["all admitted files coordinated", "behavioral tests pass on extracted bytes",
+                 "independent scope and functional contracts pass",
+                 "Safety and Integrator required"],
+        "acceptance": {"test": test,
+                       "command": ["/usr/bin/python3", "-B", "-m", "unittest", "-v", test],
+                       "minimum_cases": 5 if independent else 1,
+                       "independent_contract": gap["id"] if independent else None},
+        "guardrails": ["read-only product diagnostics", "no physical disk or boot writes",
+                       "no release authority", "validators and publication outside agent scope"],
+    }
+    for path in paths - editable:
+        if Path(path).name.startswith("gaslux_") and path not in references:
+            raise ValueError("TASK_DEPENDENCY_UNAVAILABLE")
     return {"task": task, "references": references}
+
+
+def measured(report, key, function, *args, **kwargs):
+    """Charge deterministic validation separately, including failed checks."""
+    started = time.monotonic()
+    try:
+        return function(*args, **kwargs)
+    finally:
+        report[key] = round(report.get(key, 0) + time.monotonic() - started, 3)
+
+
+def local_session_budget(stage, remaining, measurements):
+    """Adapt within existing ceilings using measured decoding, not model size.
+
+    Short warmup is conservative; later real calls refine its estimate.
+    No telemetry may enlarge the reviewed session, call or job ceilings.
+    """
+    import gaslux_functional_contracts as functional
+    import gaslux_opencode_native_dev as native
+
+    ceiling = MAX_LOCAL_FIRST_SESSION if stage["stage"] == 1 else MAX_LOCAL_SESSION
+    call = MAX_LOCAL_CALL
+    if stage.get("controller_test") and stage["id"] in functional.SPECS:
+        ceiling, call = MAX_REGISTERED_TEST_SESSION, MAX_REGISTERED_TEST_CALL
+    samples = []
+    for row in measurements[-8:]:
+        count, milliseconds = row.get("completion_tokens"), row.get("predicted_ms")
+        if (type(count) is int and count >= 4 and type(milliseconds) in (int, float)
+                and math.isfinite(milliseconds) and 0 < milliseconds <= 10**7):
+            samples.append(milliseconds / (1000 * count))
+    estimate = ceiling
+    if samples:
+        # Consumer wiring is two short edits; helpers/tests use the full output cap.
+        tokens = (512 if stage["stage"] == 2 and native.controlled_stages(stage)
+                  else native.stage_output(stage))
+        estimate = max(120, math.ceil(tokens * max(samples) * 1.25 + 90))
+    session = min(ceiling, remaining, estimate)
+    return {"session_seconds": session, "call_seconds": min(call, session),
+            "basis": "measured_decode" if samples else "bounded_default"}
+
+
+def execution_metrics(report):
+    """Summarize controller observations without claiming missing usage is zero."""
+    attempts = [item for stage in report.get("stages", []) for item in stage["attempts"]]
+    sessions = [item for item in attempts if item.get("origin") == "native"]
+    if not attempts:
+        sessions = [report] if "proxy_diagnostics" in report else []
+    diagnostics = [item.get("proxy_diagnostics", {}) for item in sessions]
+    usage = [row for item in diagnostics for row in item.get("token_usage", [])]
+    def tokens(key):
+        values = [row.get(key) for row in usage]
+        return sum(values) if values and all(type(v) is int and v >= 0 for v in values) else None
+    return {"model_sessions": len(sessions),
+            "revalidated_checkpoints": sum(
+                item.get("origin") == "cache_revalidated" and item.get("accepted") is True
+                for item in attempts),
+            "inference_seconds": round(sum(
+                value for item in diagnostics for value in item.get("inference_seconds", [])), 3),
+            "validation_seconds": round(report.get("validation_seconds", 0), 3),
+            "prompt_tokens": tokens("prompt_tokens"),
+            "completion_tokens": tokens("completion_tokens"),
+            "functional_completion": report.get("accepted") is True}
 
 
 def bounded_result(status, diagnosis, **extra):
@@ -271,6 +358,7 @@ class TestController:
         self.observed = []
         self.verdicts = []
         self.passing = None
+        self.timings = {}
 
     def serve(self, channel):
         with channel.makefile("rb") as stream:
@@ -291,7 +379,8 @@ class TestController:
                     )
                 ):
                     raise ValueError("TEST_REQUEST_SCOPE")
-                result = candidate_tests(updates, self.task, self.source, self.root)
+                result = measured(self.timings, "validation_seconds", candidate_tests,
+                                  updates, self.task, self.source, self.root)
                 self.observed.append((workspace.revision(updates), result["status"]))
                 self.verdicts.append({"status": result["status"], "cases": result["cases"],
                                       "diagnosis": result["diagnosis"],
@@ -711,6 +800,9 @@ def staged_native(binary, ripgrep, route, bundle, source, root, timeout, result)
     product = root / "checkpoint-product"
     shutil.copytree(source, product, copy_function=shutil.copyfile)
     updates = {}
+    warmup = result.get("warmup", {}).get("metrics", {})
+    measurements = [{"completion_tokens": warmup.get("eval_count"),
+                     "predicted_ms": warmup.get("eval_duration", 0) / 10**6}]
     result["stages"] = []
     for stage in stages:
         report = {"stage": stage["stage"], "editable": stage["editable"], "accepted": False,
@@ -758,11 +850,8 @@ def staged_native(binary, ripgrep, route, bundle, source, root, timeout, result)
             remaining = int(deadline - time.monotonic())
             if remaining < 35:
                 raise ValueError("NATIVE_STAGE_BUDGET")
-            cap = MAX_LOCAL_FIRST_SESSION if stage["stage"] == 1 else MAX_LOCAL_SESSION
-            call_cap = MAX_LOCAL_CALL
-            if row and stage.get("controller_test"):
-                cap, call_cap = MAX_REGISTERED_TEST_SESSION, MAX_REGISTERED_TEST_CALL
-            stage_route = replace(route, timeout=min(route.timeout, call_cap, cap))
+            budget = local_session_budget(stage, remaining, measurements)
+            stage_route = replace(route, timeout=min(route.timeout, budget["call_seconds"]))
             attempt_report = {"origin": ("investigation_seed" if seeded else "cache_revalidated")
                               if cached is not None else "native", "accepted": False}
             report["attempts"].append(attempt_report)
@@ -777,13 +866,24 @@ def staged_native(binary, ripgrep, route, bundle, source, root, timeout, result)
                         attempt_report["previous_base"] = previous_base
                         attempt_report["compatibility"] = "untrusted_proposal_revalidated"
             else:
+                # The earlier second rejection already changed the prompt to
+                # reconstruction. A third identical failure on this exact
+                # binding blocks further model spend until context changes.
+                if len(history) >= 3 and len(set(history[-3:])) == 1:
+                    attempt_report.update(origin="blocked", diagnosis=history[-1],
+                                          strategy="blocked_repeated_failure")
+                    raise ValueError("NATIVE_REPEATED_FAILURE")
                 native_attempts += 1
                 repair_task = dict(stage, correction=correction, correction_history=history)
                 attempt_report["repair_strategy"] = native.repair_strategy(repair_task)
+                attempt_report["budget"] = budget
                 with tempfile.TemporaryDirectory(prefix="native-stage-", dir=root) as temp:
                     edits = native.run_native(binary, ripgrep, stage_route,
                                               dict(bundle, task=repair_task),
-                                              product, Path(temp), attempt_report, min(cap, remaining))
+                                              product, Path(temp), attempt_report,
+                                              budget["session_seconds"])
+                measurements.extend(
+                    attempt_report.get("proxy_diagnostics", {}).get("token_usage", []))
             if set(edits) != set(stage["editable"]) or set(edits) & updates.keys():
                 raise ValueError("NATIVE_STAGE_SCOPE")
             try:
@@ -819,13 +919,16 @@ def staged_native(binary, ripgrep, route, bundle, source, root, timeout, result)
                         destination = check_product / path
                         destination.parent.mkdir(parents=True, exist_ok=True)
                         destination.write_text(text, encoding="utf-8")
-                    verdict = native.q4os_check(check_product, root, helper_only=stage["stage"] == 1)
+                    verdict = measured(result, "validation_seconds", native.q4os_check,
+                                       check_product, root, helper_only=stage["stage"] == 1)
                 attempt_report["checkpoint_contract"] = verdict
             elif row and not stage["stage_test"]:
-                verdict = registered_checkpoint(row, stage["stage"], proposal, source, root)
+                verdict = measured(result, "validation_seconds", registered_checkpoint,
+                                   row, stage["stage"], proposal, source, root)
                 attempt_report["checkpoint_contract"] = verdict
             if stage.get("controller_test"):
-                check = candidate_tests(proposal, bundle["task"], source, root)
+                check = measured(result, "validation_seconds", candidate_tests,
+                                 proposal, bundle["task"], source, root)
                 attempt_report["checkpoint_tests"] = {key: check[key] for key in ("status", "diagnosis", "cases")}
                 if "observation" in check:
                     attempt_report["checkpoint_tests"]["observation"] = check["observation"]
@@ -947,6 +1050,10 @@ def native_attempt(binary, ripgrep, route, task, source, root, timeout, result, 
 
     candidate = None
     try:
+        # Reject unavailable isolation before loading a multi-gigabyte model.
+        result["failure_stage"] = "isolation_preflight"
+        boundary.namespace_preflight()
+        broker.landlock_abi()
         if task["task"]["id"] == native.Q4OS_TASK:
             result["independent_baseline"] = native.q4os_check(source, root)
             if result["independent_baseline"] != "MISSING_CONTRACT":
@@ -960,7 +1067,8 @@ def native_attempt(binary, ripgrep, route, task, source, root, timeout, result, 
         if remaining < 35:
             raise ValueError("NATIVE_STAGE_BUDGET")
         updates = staged_native(binary, ripgrep, route, task, source, root, remaining, result)
-        updates, cases = validate_final_candidate(updates, task["task"], source, root, result)
+        updates, cases = measured(result, "validation_seconds", validate_final_candidate,
+                                  updates, task["task"], source, root, result)
         snapshot = trial.model_snapshot()
         result["ollama_loaded_model"] = snapshot
         if not snapshot or snapshot.get("context_length", 0) < providers.CONTEXT:
@@ -976,11 +1084,13 @@ def native_attempt(binary, ripgrep, route, task, source, root, timeout, result, 
                  "NATIVE_BOUNDARY_REJECTED", "NATIVE_BASELINE_SCOPE", "NATIVE_TEST_REJECTED",
                  "NATIVE_CONTRACT_REJECTED", "NATIVE_CLI_ERROR", "NATIVE_TEST_SCOPE",
                  "NATIVE_STAGE_SCOPE", "NATIVE_STAGE_BUDGET", "NATIVE_STAGE_CONTRACT", "NATIVE_FORMAT_REJECTED",
-                 "LOCAL_WARMUP_FAILED", "LOCAL_WARMUP_CONTEXT", "NATIVE_OUTPUT_LIMIT"}
+                 "LOCAL_WARMUP_FAILED", "LOCAL_WARMUP_CONTEXT", "NATIVE_OUTPUT_LIMIT",
+                 "NATIVE_REPEATED_FAILURE"}
         result["failure"] = str(error) if type(error) is ValueError and str(error) in fixed else iterative.fixed_failure(error)
         if isinstance(error, (trial.TrialFailure, boundary.BoundaryFailure)):
             result["failure_detail"] = getattr(error, "detail", None) or str(error)
     result["elapsed_seconds"] = round(time.monotonic() - started, 2)
+    result["metrics"] = execution_metrics(result)
     return candidate, result
 
 
@@ -1016,7 +1126,7 @@ def attempt(binary, ripgrep, route, task, source, root, timeout):
         )
         updates, cases = verify_journal(state, events, controller, task["references"])
         # Revalidate and format only extracted bytes, never the mutable agent scratch.
-        normalized, cases = validate_final_candidate(
+        normalized, cases = measured(result, "validation_seconds", validate_final_candidate,
             {path: raw.decode("utf-8") for path, raw in updates.items()},
             task["task"], source, root, result, expected_cases=cases,
         )
@@ -1035,7 +1145,10 @@ def attempt(binary, ripgrep, route, task, source, root, timeout):
         if isinstance(error, (trial.TrialFailure, boundary.BoundaryFailure)):
             result["failure_detail"] = getattr(error, "detail", None) or str(error)
     result["test_verdicts"] = controller.verdicts
+    result["validation_seconds"] = round(result.get("validation_seconds", 0)
+                                          + controller.timings.get("validation_seconds", 0), 3)
     result["elapsed_seconds"] = round(time.monotonic() - started, 2)
+    result["metrics"] = execution_metrics(result)
     return updates, result
 
 
@@ -1064,6 +1177,8 @@ def generate(
                 updates, report = attempt(
                     binary, ripgrep, route, task, source, Path(session), min(cap, remaining)
                 )
+            report["mission_sha256"] = workspace.digest(
+                json.dumps(task["task"]["contract"], sort_keys=True))
             observations.append(report)
             router.observe(route, report)
             if report.get("retry_after_seconds"):

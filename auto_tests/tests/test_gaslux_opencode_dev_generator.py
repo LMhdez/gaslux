@@ -1885,5 +1885,131 @@ class DevWorkspace(unittest.TestCase):
                 generator.verify_journal(state, operations, controller, {})
 
 
+
+
+class OneShotDevelopment(unittest.TestCase):
+    def test_mission_ready_binds_exact_dependencies_and_stays_outside_edit_scope(self):
+        gap = {"id": "test-gap-demo", "kind": "missing_behavioral_test", "roles": ["q4os"],
+               "target_path": "assets/live/gaslux_demo.py",
+               "test_path": "auto_tests/tests/test_demo.py"}
+        with tempfile.TemporaryDirectory() as temp:
+            source = Path(temp)
+            target = source / gap["target_path"]
+            target.parent.mkdir(parents=True)
+            target.write_text("from gaslux_dependency import helper\n")
+            with self.assertRaisesRegex(ValueError, "TASK_DEPENDENCY_UNAVAILABLE"):
+                generator.prepare_task(gap, "a" * 40, source, None)
+            dependency = target.with_name("gaslux_dependency.py")
+            dependency.write_text("def helper():\n    return False\n")
+            bundle = generator.prepare_task(gap, "a" * 40, source, None)
+            contract = bundle["task"]["contract"]
+            self.assertEqual(contract["ready"]["editable"], [gap["test_path"]])
+            self.assertEqual(contract["ready"]["dependencies"]["assets/live/gaslux_dependency.py"],
+                             workspace.digest(dependency.read_text()))
+            self.assertEqual(contract["acceptance"]["minimum_cases"], 1)
+            dependency.write_text("def helper():\n    return True\n")
+            changed = generator.prepare_task(gap, "a" * 40, source, None)
+            self.assertNotEqual(contract, changed["task"]["contract"])
+            self.assertNotIn("contract", bundle["task"]["editable"])
+
+    def test_adaptive_budget_uses_speed_and_stage_complexity_with_hard_caps(self):
+        import gaslux_functional_contracts as functional
+
+        row = functional.SPECS["mint-live-installer-integration"]
+        task = {"id": row["task"], "target": row["consumer"], "test": row["test"],
+                "editable": sorted(functional.paths(row))}
+        stages = native.local_stages(task)
+        fast = [{"completion_tokens": 100, "predicted_ms": 1000}]
+        medium = [{"completion_tokens": 100, "predicted_ms": 20000}]
+        slow = [{"completion_tokens": 100, "predicted_ms": 100000}]
+        budget = generator.local_session_budget
+        self.assertLess(budget(stages[0], 2000, fast)["session_seconds"],
+                        budget(stages[0], 2000, slow)["session_seconds"])
+        self.assertLess(budget(stages[1], 2000, medium)["session_seconds"],
+                        budget(stages[0], 2000, medium)["session_seconds"])
+        self.assertEqual(budget(stages[2], 2000, slow)["session_seconds"],
+                         generator.MAX_REGISTERED_TEST_SESSION)
+        self.assertEqual(budget(stages[2], 40, slow)["call_seconds"], 40)
+        for usage in ([], [{"completion_tokens": True, "predicted_ms": 1}],
+                      [{"completion_tokens": 10, "predicted_ms": float("nan")}],
+                      [{"completion_tokens": 10, "predicted_ms": float("inf")}]):
+            self.assertEqual(budget(stages[0], 2000, usage)["basis"], "bounded_default")
+
+    def test_metrics_keep_missing_usage_unknown_and_checkpoint_distinct_from_completion(self):
+        report = {"accepted": False, "validation_seconds": 7.5, "stages": [{"attempts": [
+            {"origin": "cache_revalidated", "accepted": True},
+            {"origin": "native", "accepted": False, "proxy_diagnostics": {
+                "inference_seconds": [10, 5], "token_usage": [
+                    {"prompt_tokens": 100, "completion_tokens": 10}, {}]}},
+            {"origin": "blocked", "accepted": False},
+        ]}]}
+        metrics = generator.execution_metrics(report)
+        self.assertEqual(metrics["revalidated_checkpoints"], 1)
+        self.assertEqual(metrics["model_sessions"], 1)
+        self.assertEqual(metrics["inference_seconds"], 15)
+        self.assertEqual(metrics["validation_seconds"], 7.5)
+        self.assertIsNone(metrics["completion_tokens"])
+        self.assertFalse(metrics["functional_completion"])
+
+    def test_failed_validation_time_is_retained(self):
+        report = {}
+        with patch.object(generator.time, "monotonic", side_effect=[10, 12.5]), \
+             self.assertRaisesRegex(ValueError, "failure"):
+            generator.measured(report, "validation_seconds", lambda: (_ for _ in ()).throw(
+                ValueError("failure")))
+        self.assertEqual(report, {"validation_seconds": 2.5})
+
+    def test_missing_isolation_never_warms_or_invokes_local_model(self):
+        result = {"accepted": False}
+        with tempfile.TemporaryDirectory() as temp, \
+             patch.object(generator.boundary, "namespace_preflight"), \
+             patch.object(generator.broker, "landlock_abi",
+                          side_effect=ValueError("LANDLOCK_UNAVAILABLE")), \
+             patch.object(generator, "warm_local_model") as warm, \
+             patch.object(native, "run_native") as run:
+            candidate, report = generator.native_attempt(
+                None, None, providers.routes("local")[0], {"task": {"id": "test-gap"}},
+                Path(temp), Path(temp), 120, result, generator.time.monotonic())
+        self.assertIsNone(candidate)
+        self.assertEqual(report["failure_stage"], "isolation_preflight")
+        self.assertEqual(report["metrics"]["model_sessions"], 0)
+        warm.assert_not_called()
+        run.assert_not_called()
+
+    def test_repeated_reconstruction_failure_blocks_next_cycle_on_exact_binding(self):
+        import gaslux_functional_contracts as functional
+
+        row = functional.SPECS["mint-live-installer-integration"]
+        task = {"id": row["task"], "base": "a" * 40, "target": row["consumer"],
+                "test": row["test"], "editable": sorted(functional.paths(row)),
+                "upstream": {"file": "pinned", "license": "MIT"}}
+        bundle = {"task": task, "references": {"pinned": "verified upstream"}}
+        route = providers.routes("local")[0]
+        stage = native.local_stages(task)[0]
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            source = root / "source"
+            source.mkdir()
+            with patch.dict(os.environ, {"GASLUX_CHECKPOINT_DIR": str(root / "cache")}):
+                feedback = generator.feedback_file(bundle, stage)
+                binding = generator.checkpoint_binding(bundle, stage, route, {})
+                allowed = generator.feedback_codes(task, stage)
+                for _ in range(3):
+                    generator.save_feedback(feedback, binding, "METADATA_KEYS", allowed)
+                session = root / "session"
+                session.mkdir()
+                with patch.object(native, "run_native") as run:
+                    result = {}
+                    with self.assertRaisesRegex(ValueError, "NATIVE_REPEATED_FAILURE"):
+                        generator.staged_native(
+                            None, None, route, bundle, source, session, 120, result)
+                    run.assert_not_called()
+                self.assertEqual(result["stages"][0]["attempts"][0]["origin"], "blocked")
+                self.assertEqual(generator.load_feedback_history(feedback, binding, allowed),
+                                 ("METADATA_KEYS",) * 3)
+                self.assertEqual(generator.load_feedback_history(
+                    feedback, dict(binding, base="b" * 40), allowed), ())
+
+
 if __name__ == "__main__":
     unittest.main()
