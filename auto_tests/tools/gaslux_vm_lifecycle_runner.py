@@ -207,6 +207,13 @@ def build_phase_qemu_command(
     return cmd
 
 
+def shutdown_windows(proc: subprocess.Popen[str], socket: Path) -> None:
+    """Let Windows flush the scheduled task and canary before reusing the overlay."""
+    boot_harness.qmp_send(socket, [{"execute": "system_powerdown"}], timeout=15.0)
+    if proc.wait(timeout=90) != 0:
+        raise HarnessError("Windows QEMU exited unsuccessfully during shutdown")
+
+
 def wait_for_serial_markers(
     serial_log: Path,
     required_markers: tuple[str, ...],
@@ -231,6 +238,8 @@ def wait_for_serial_markers(
                 for field in guest_seed.INTEGRITY_FIELDS
                 if field not in integrity
             )
+            if any(line.startswith("GASLUX_COLLECTOR_ERROR=") for line in lines):
+                return False, matched, missing + ["windows_collector_failed"]
         if not missing:
             return True, matched, []
         if proc is not None and proc.poll() is not None:
@@ -390,7 +399,14 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
                         },
                     )
                     exited_before_shutdown = proc.poll() is not None
-                    if not exited_before_shutdown and qmp_socket.exists():
+                    if matched_all and phase.name in {"base_windows_boot", "windows_return_boot"}:
+                        try:
+                            shutdown_windows(proc, qmp_socket)
+                        except Exception as exc:  # noqa: BLE001
+                            qmp_error = f"{type(exc).__name__}: {exc}"
+                            matched_all = False
+                            missing.append("windows_clean_shutdown")
+                    elif not exited_before_shutdown and qmp_socket.exists():
                         try:
                             boot_harness.qmp_send(
                                 qmp_socket,
@@ -420,8 +436,12 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
             )
             if matched_all:
                 diagnosis = "ok"
+            elif "windows_clean_shutdown" in missing:
+                diagnosis = "windows_shutdown_failed"
             elif exited_before_shutdown and proc.returncode:
                 diagnosis = "qemu_exited_with_error"
+            elif "windows_collector_failed" in missing:
+                diagnosis = "windows_collector_failed"
             elif serial_bytes == 0:
                 diagnosis = "no_serial_output"
             elif exited_before_shutdown:
