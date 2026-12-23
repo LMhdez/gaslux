@@ -254,6 +254,8 @@ configure_nobara_target_system() {
     write_target_fstab_or_die
 
     install -d -m 0755 /mnt/target/etc/libertix /mnt/target/usr/local/lib/libertix /mnt/target/usr/local/sbin
+    printf '%s\n' "$RECOVERY_RUN_ID" > /mnt/target/.gaslux-stage-owner
+    chmod 0644 /mnt/target/.gaslux-stage-owner
     install -m 0644 "$INSTALLATION_PLAN_PATH" /mnt/target/etc/libertix/installation-plan.json
     if [ -f "$NOBARA_LIB_DIR/Libertix.InstallationPolicy.json" ]; then
         install -m 0644 "$NOBARA_LIB_DIR/Libertix.InstallationPolicy.json" \

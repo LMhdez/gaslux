@@ -448,6 +448,7 @@ def _create_disposable_target_qcow2(
     loop_dev = _run(["sudo", "losetup", "-fP", "--show", str(raw_disk)], capture=True).stdout.strip()
     win_system_sha = ""
     win_canary_sha = ""
+    win_bootmgfw_sha = ""
     try:
         _run(["sudo", "udevadm", "settle"])
         p1, p2, p3, p4 = f"{loop_dev}p1", f"{loop_dev}p2", f"{loop_dev}p3", f"{loop_dev}p4"
@@ -462,8 +463,10 @@ def _create_disposable_target_qcow2(
         _run(["sudo", "mount", p1, str(mnt)])
         try:
             _run(["sudo", "mkdir", "-p", str(mnt / "EFI/Microsoft/Boot")])
-            _run(["sudo", "bash", "-c", f"printf 'MZ_SYNTHETIC_BOOTMGFW' > '{mnt}/EFI/Microsoft/Boot/bootmgfw.efi'"])
+            bootmgfw_file = mnt / "EFI/Microsoft/Boot/bootmgfw.efi"
+            _run(["sudo", "bash", "-c", f"printf 'MZ_SYNTHETIC_BOOTMGFW' > '{bootmgfw_file}'"])
             _run(["sudo", "bash", "-c", f"printf 'SYNTHETIC_BCD' > '{mnt}/EFI/Microsoft/Boot/BCD'"])
+            win_bootmgfw_sha = _sha256_file(bootmgfw_file)
         finally:
             _run(["sudo", "umount", str(mnt)])
 
@@ -500,10 +503,15 @@ def _create_disposable_target_qcow2(
         "disk_guid": disk_guid,
         "win_system_sha": win_system_sha,
         "win_canary_sha": win_canary_sha,
+        "win_bootmgfw_sha": win_bootmgfw_sha,
     }
 
 
-def _create_seed_and_live_boot_media(work: Path, run_id: str) -> tuple[Path, Path]:
+def _create_seed_and_live_boot_media(
+    work: Path,
+    run_id: str,
+    win_bootmgfw_sha: str,
+) -> tuple[Path, Path]:
     seed_img = work / "seed.img"
     _run(["truncate", "-s", "32M", str(seed_img)])
     _run(["mkfs.vfat", "-F", "32", "-n", "GASLUXSEED", str(seed_img)])
@@ -580,7 +588,7 @@ def _create_seed_and_live_boot_media(work: Path, run_id: str) -> tuple[Path, Pat
         "audit_candidate_target(\n"
         "    root=Path('/'), distribution_id='nobara', backend='nobara-calamares',\n"
         f"    run_id='{run_id}', expected_root_uuid='$root_uuid', firmware_layout='uefi/gpt',\n"
-        "    esp_uuid='$esp_uuid'\n"
+        f"    esp_uuid='$esp_uuid', windows_loader_sha256='{win_bootmgfw_sha}'\n"
         ")\n"
         "PY\n"
         "echo \"GASLUX_RECEIPT_FIRST_BOOT_OS_ID=$os_id\"\n"
@@ -716,7 +724,9 @@ def run_lifecycle(iso_path: Path, expected_sha256: str, evidence_dir: Path) -> d
         shutil.copy2(ovmf_vars, nvram)
         password_hash = _crypt_sha512(TEST_PASSWORD_PLAIN)
         disk_info = _create_disposable_target_qcow2(work, iso_path, actual_sha, password_hash)
-        seed_img, live_efi_disk = _create_seed_and_live_boot_media(work, disk_info["run_id"])
+        seed_img, live_efi_disk = _create_seed_and_live_boot_media(
+            work, disk_info["run_id"], disk_info["win_bootmgfw_sha"]
+        )
         qcow2 = disk_info["qcow2"]
 
         # ---------------- PHASE 1: Real Live Boot + Real Gaslux Install ----------------
@@ -781,7 +791,7 @@ def run_lifecycle(iso_path: Path, expected_sha256: str, evidence_dir: Path) -> d
             c2.sendline(TEST_PASSWORD_PLAIN)
             c2.read_until([b"$ ", b"# "], timeout_s=30)
             c2.clear_buf()
-            c2.sendline(f"echo '{TEST_PASSWORD_PLAIN}' | sudo -S -i")
+            c2.sendline(f"echo '{TEST_PASSWORD_PLAIN}' | sudo -S -v && sudo -i")
             c2.read_until([b"# "], timeout_s=30)
             c2.clear_buf()
             c2.sendline("mkdir -p /mnt/seed && mount -o ro LABEL=GASLUXSEED /mnt/seed && bash /mnt/seed/scripts/phase2-audit.sh")
@@ -823,7 +833,7 @@ def run_lifecycle(iso_path: Path, expected_sha256: str, evidence_dir: Path) -> d
             c3.sendline(TEST_PASSWORD_PLAIN)
             c3.read_until([b"$ ", b"# "], timeout_s=30)
             c3.clear_buf()
-            c3.sendline(f"echo '{TEST_PASSWORD_PLAIN}' | sudo -S -i")
+            c3.sendline(f"echo '{TEST_PASSWORD_PLAIN}' | sudo -S -v && sudo -i")
             c3.read_until([b"# "], timeout_s=30)
             c3.clear_buf()
             c3.sendline("mkdir -p /mnt/seed && mount -o ro LABEL=GASLUXSEED /mnt/seed && bash /mnt/seed/scripts/phase4-reboot-and-rollback.sh")

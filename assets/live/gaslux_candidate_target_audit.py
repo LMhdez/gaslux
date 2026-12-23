@@ -62,7 +62,15 @@ def _fstab_entries(raw: str) -> dict[str, tuple[str, str]]:
 
 
 def _check_specific(root: Path, distro: str, boot: str, root_uuid: str) -> dict:
-    identity = read_os_release_evidence(str(_safe(root, "etc/os-release")))
+    if distro == "nobara" and (root / "etc" / "os-release").is_symlink():
+        _safe(root, "etc", directory=True)
+        resolved_os = (root / "etc" / "os-release").resolve(strict=True)
+        expected_os = _safe(root, "usr/lib/os-release").resolve(strict=True)
+        if resolved_os != expected_os:
+            raise ProbeRefusal("Symlinked etc/os-release escapes authorized Nobara os-release")
+        identity = read_os_release_evidence(str(expected_os))
+    else:
+        identity = read_os_release_evidence(str(_safe(root, "etc/os-release")))
     if distro == "cachyos":
         if identity["ID"] != "cachyos":
             raise ProbeRefusal("Not a native CachyOS target")

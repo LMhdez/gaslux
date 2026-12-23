@@ -193,3 +193,25 @@ def test_nobara_rpm_db_usr_lib_sysimage_and_escaping_symlink(tmp_path):
     (root / "var" / "lib" / "rpm").symlink_to(outside)
     with pytest.raises(ProbeRefusal):
         audit_candidate_target(**args)
+
+
+def test_nobara_os_release_symlink_and_escaping_symlink(tmp_path):
+    args = make_fixture(tmp_path, "nobara")
+    root = args["root"]
+    (root / "usr" / "lib").mkdir(parents=True)
+    (root / "usr" / "lib" / "os-release").write_text(
+        'ID=nobara\nVERSION_ID="44"\n', encoding="utf-8"
+    )
+    (root / "etc" / "os-release").unlink()
+    (root / "etc" / "os-release").symlink_to("../usr/lib/os-release")
+
+    res = audit_candidate_target(**args)
+    assert res["osReleaseId"] == "nobara"
+
+    # Escaping symlink outside usr/lib/os-release must be rejected.
+    outside = tmp_path / "outside_os_release"
+    outside.write_text('ID=nobara\nVERSION_ID="44"\n', encoding="utf-8")
+    (root / "etc" / "os-release").unlink()
+    (root / "etc" / "os-release").symlink_to(outside)
+    with pytest.raises(ProbeRefusal, match="escapes authorized Nobara os-release"):
+        audit_candidate_target(**args)
