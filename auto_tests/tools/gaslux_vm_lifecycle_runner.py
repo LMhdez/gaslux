@@ -19,6 +19,7 @@ Safety invariants (per AGENTS.md):
 from __future__ import annotations
 
 import argparse
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass
 import hashlib
 import json
@@ -26,6 +27,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import socket
 import stat
 import subprocess
 import sys
@@ -240,11 +242,52 @@ def offline_bcd(overlay: Path, esp_hash: str) -> str:
             guest.close()
 
 
-def shutdown_windows(proc: subprocess.Popen[str], socket: Path) -> None:
-    """Let Windows flush the scheduled task and canary before reusing the overlay."""
-    boot_harness.qmp_send(socket, [{"execute": "system_powerdown"}], timeout=15.0)
-    if proc.wait(timeout=90) != 0:
-        raise HarnessError("Windows QEMU exited unsuccessfully during shutdown")
+@contextmanager
+def windows_monitor(path: Path):
+    """Subscribe before collection so even a fast shutdown stays observable."""
+    deadline = time.monotonic() + 15
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+        sock.settimeout(15)
+        while True:
+            try:
+                sock.connect(str(path))
+                break
+            except (FileNotFoundError, ConnectionRefusedError):
+                if time.monotonic() >= deadline:
+                    raise
+                time.sleep(0.05)
+        with sock.makefile("rb") as reader:
+            if "QMP" not in json.loads(reader.readline()):
+                raise HarnessError("Invalid QMP greeting")
+            sock.sendall(b'{"execute":"qmp_capabilities"}\n')
+            if "return" not in json.loads(reader.readline()):
+                raise HarnessError("QMP subscription failed")
+            yield sock, reader
+
+
+def confirm_windows_shutdown(proc: subprocess.Popen[str], monitor) -> dict:
+    """Only guest power-off followed by normal QEMU exit permits offline access."""
+    sock, reader = monitor
+    deadline = time.monotonic() + 90
+    while True:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError("No guest shutdown within 90 seconds")
+        sock.settimeout(remaining)
+        line = reader.readline()
+        if not line:
+            raise HarnessError("QMP disconnected without guest shutdown")
+        event = json.loads(line)
+        if event.get("event") == "RESET":
+            raise HarnessError("Windows restarted during collection")
+        if event.get("event") != "SHUTDOWN":
+            continue
+        data = event.get("data", {})
+        if data.get("guest") is not True or data.get("reason") != "guest-shutdown":
+            raise HarnessError(f"Unexpected QMP shutdown: {data}")
+        if proc.wait(timeout=max(0, deadline - time.monotonic())) != 0:
+            raise HarnessError("QEMU exited abnormally after guest shutdown")
+        return event
 
 
 def wait_for_serial_markers(
@@ -423,33 +466,42 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
             qmp_error: str | None = None
             with tempfile.TemporaryFile(dir=tmp_dir) as stderr:
                 proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=stderr, text=True)
+                shutdown_event = None
+                exited_before_shutdown = False
                 try:
-                    matched_all, matched, missing = wait_for_serial_markers(
-                        serial_log,
-                        phase.default_markers,
-                        timeout_seconds=args.phase_timeout_seconds,
-                        proc=proc,
-                        require_windows_integrity=windows,
-                    )
-                    exited_before_shutdown = proc.poll() is not None
-                    if matched_all and windows:
-                        try:
-                            shutdown_windows(proc, qmp_socket)
-                        except Exception as exc:  # noqa: BLE001
-                            qmp_error = f"{type(exc).__name__}: {exc}"
-                            matched_all = False
-                            missing.append("windows_clean_shutdown")
-                    elif not exited_before_shutdown and qmp_socket.exists():
-                        try:
+                    with windows_monitor(qmp_socket) if windows else nullcontext() as monitor:
+                        matched_all, matched, missing = wait_for_serial_markers(
+                            serial_log,
+                            phase.default_markers,
+                            timeout_seconds=args.phase_timeout_seconds,
+                            proc=proc,
+                            require_windows_integrity=windows,
+                        )
+                        exited_before_shutdown = proc.poll() is not None
+                        if windows and matched_all:
+                            shutdown_event = confirm_windows_shutdown(proc, monitor)
+                            phase_id = "baseline" if phase.name == "base_windows_boot" else "return"
+                            lines = serial_log.read_text(encoding="utf-8", errors="replace").splitlines()
+                            request = f"GASLUX_SHUTDOWN_REQUEST={phase_id}"
+                            if (lines.count(request) != 1
+                                    or lines.index(request) <= lines.index(phase.default_markers[0])
+                                    or any(line.startswith("GASLUX_COLLECTOR_ERROR=") for line in lines)):
+                                raise HarnessError("Missing or failed guest shutdown request")
+                        elif not windows and not exited_before_shutdown and qmp_socket.exists():
                             boot_harness.qmp_send(
                                 qmp_socket,
                                 [{"execute": "system_powerdown"}, {"execute": "quit"}],
                                 timeout=15.0,
                             )
-                        except Exception as exc:  # noqa: BLE001
-                            qmp_error = f"{type(exc).__name__}: {exc}"
+                except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
+                    qmp_error = f"{type(exc).__name__}: {exc}"
+                    if windows:
+                        matched_all = False
+                        missing.append("windows_clean_shutdown")
                 finally:
                     if proc.poll() is None:
+                        if windows:
+                            matched_all = False
                         proc.terminate()
                         try:
                             proc.wait(timeout=15)
@@ -460,7 +512,7 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
                 stderr.seek(max(0, stderr_size - 4000))
                 stderr_tail = stderr.read().decode("utf-8", errors="replace")[-1000:]
 
-            guest_ok = windows and matched_all
+            guest_ok = windows and matched_all and shutdown_event is not None
             offline_error = None
             if guest_ok:
                 try:
@@ -510,6 +562,7 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
                     **({
                         "guest_boot_verified": all(m in matched for m in phase.default_markers),
                         "clean_shutdown_verified": guest_ok,
+                        "qmp_shutdown_event": shutdown_event,
                         "offline_bcd_sha256": offline.get(phase.name),
                         "offline_error": offline_error,
                     } if windows else {}),

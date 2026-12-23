@@ -45,6 +45,7 @@ param(
   [ValidateSet("baseline", "return")]
   [string]$Phase = "baseline",
   [switch]$ScheduleReturn,
+  [switch]$ShutdownAfterCollection,
   [string]$SerialPort = "COM1",
   [string]$CanaryPath = "C:\ProgramData\Gaslux\canary.txt"
 )
@@ -184,7 +185,9 @@ Send-Serial "GASLUX_COLLECTOR_START=$Phase"
 if ($ScheduleReturn) {
   $stage = "schedule"
   if ($Phase -ne "baseline") { throw "Invalid scheduling phase" }
-  $action = New-ScheduledTaskAction -Execute "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -Argument '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File C:\Windows\GasluxIntegrity.ps1 -Phase return'
+  $arguments = '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File C:\Windows\GasluxIntegrity.ps1 -Phase return'
+  if ($ShutdownAfterCollection) { $arguments += ' -ShutdownAfterCollection' }
+  $action = New-ScheduledTaskAction -Execute "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -Argument $arguments
   Register-ScheduledTask -TaskName GasluxIntegrityReturn -Action $action -Trigger (New-ScheduledTaskTrigger -AtStartup) -User SYSTEM -RunLevel Highest | Out-Null
 }
 
@@ -226,6 +229,12 @@ if ($Phase -eq "baseline") {
   Send-Serial "GASLUX_WIN_READY"
 } else {
   Send-Serial "GASLUX_WINDOWS_RETURN_OK"
+}
+if ($ShutdownAfterCollection) {
+  $stage = "shutdown"
+  Send-Serial "GASLUX_SHUTDOWN_REQUEST=$Phase"
+  & "$env:SystemRoot\System32\shutdown.exe" /s /t 0
+  if ($LASTEXITCODE -ne 0) { throw "shutdown.exe exited $LASTEXITCODE" }
 }
 """
 
