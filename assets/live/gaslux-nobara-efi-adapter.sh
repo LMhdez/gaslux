@@ -103,10 +103,17 @@ declare -F run_logged >/dev/null 2>&1 || run_logged() { printf '+ %s\n' "$*"; "$
 
 verify_esp_mount_and_disk_identity() {
     local esp_src_raw esp_fstype esp_opts esp_src actual_num actual_guid actual_pk actual_disk
-    local supplied_disk supplied_win_disk
+    local supplied_disk supplied_win_disk esp_mount_norm esp_mount_real
 
     [[ -n "$esp_mount" && -d "$esp_mount" && ! -L "$esp_mount" ]] || \
         die "Refusing EFI operation: --esp-mount must be an existing non-symlink directory"
+    esp_mount_norm="${esp_mount%/}"
+    esp_mount_real="$(realpath -e "$esp_mount" 2>/dev/null || echo "")"
+    [[ -n "$esp_mount_real" && "$esp_mount_real" == "$esp_mount_norm" ]] || \
+        die "Refusing EFI operation: --esp-mount contains symlink or non-canonical parent path"
+    [[ -n "${DISK:-}" && -n "${WINDOWS_DISK:-}" ]] || \
+        die "Refusing EFI operation: pre-authorized DISK and WINDOWS_DISK are required"
+
     esp_src_raw="$(findmnt -n -o SOURCE --mountpoint "$esp_mount" 2>/dev/null | head -n1 || true)"
     esp_fstype="$(findmnt -n -o FSTYPE --mountpoint "$esp_mount" 2>/dev/null | head -n1 || true)"
     esp_opts="$(findmnt -n -o OPTIONS --mountpoint "$esp_mount" 2>/dev/null | head -n1 || true)"
@@ -136,16 +143,12 @@ verify_esp_mount_and_disk_identity() {
     [[ -n "$actual_disk" && -b "$actual_disk" ]] || \
         die "Refusing EFI operation: parent disk is not a block device: /dev/$actual_pk"
 
-    if [[ -n "${DISK:-}" ]]; then
-        supplied_disk="$(readlink -f "$DISK" 2>/dev/null || echo "")"
-        [[ "$supplied_disk" == "$actual_disk" ]] || \
-            die "Refusing EFI operation: DISK ($DISK) != actual ESP parent disk ($actual_disk)"
-    fi
-    if [[ -n "${WINDOWS_DISK:-}" ]]; then
-        supplied_win_disk="$(readlink -f "$WINDOWS_DISK" 2>/dev/null || echo "")"
-        [[ "$supplied_win_disk" == "$actual_disk" ]] || \
-            die "Refusing EFI operation: WINDOWS_DISK ($WINDOWS_DISK) != actual ESP parent disk ($actual_disk)"
-    fi
+    supplied_disk="$(readlink -f "$DISK" 2>/dev/null || echo "")"
+    [[ "$supplied_disk" == "$actual_disk" ]] || \
+        die "Refusing EFI operation: DISK ($DISK) != actual ESP parent disk ($actual_disk)"
+    supplied_win_disk="$(readlink -f "$WINDOWS_DISK" 2>/dev/null || echo "")"
+    [[ "$supplied_win_disk" == "$actual_disk" ]] || \
+        die "Refusing EFI operation: WINDOWS_DISK ($WINDOWS_DISK) != actual ESP parent disk ($actual_disk)"
     export DISK="$actual_disk"
     export WINDOWS_DISK="$actual_disk"
 }
@@ -221,21 +224,26 @@ fi
 if [[ -e "$efi_dir" ]]; then
     [[ -d "$efi_dir" && -f "$efi_dir/.libertix-owner" && ! -L "$efi_dir/.libertix-owner" ]] || \
         die "EFI/Libertix exists without an ownership marker"
-    existing_lines="$(wc -l < "$efi_dir/.libertix-owner" | tr -d '[:space:]')"
-    existing_run="$(sed -n '1p' "$efi_dir/.libertix-owner" | tr -d '\r\n')"
-    [[ "$existing_run" == "$recovery_run_id" ]] || \
-        die "EFI/Libertix belongs to another recovery run"
-    if [[ "$existing_lines" -ge 5 ]]; then
-        existing_esp_num="$(sed -n '3p' "$efi_dir/.libertix-owner" | tr -d '\r\n')"
-        existing_esp_guid="$(sed -n '4p' "$efi_dir/.libertix-owner" | tr -d '\r\n' | tr '[:upper:]' '[:lower:]')"
-        existing_loader="$(sed -n '5p' "$efi_dir/.libertix-owner" | tr -d '\r\n')"
-        [[ "$existing_esp_num" == "$esp_num" \
-            && "$existing_esp_guid" == "${esp_guid,,}" \
-            && "${existing_loader,,}" == "${LIBERTIX_BOOT_LOADER,,}" ]] || \
-            die "Existing EFI/Libertix ownership marker does not match current ESP identity"
-    elif [[ "$existing_lines" -ne 1 ]]; then
-        die "Incomplete/corrupt EFI/Libertix ownership marker (lines: $existing_lines)"
-    fi
+    existing_owner_text="$(cat "$efi_dir/.libertix-owner")"
+    PYTHONPATH="$SCRIPT_DIR" \
+    GASLUX_RUN_ID="$recovery_run_id" \
+    GASLUX_ESP_NUM="$esp_num" \
+    GASLUX_ESP_GUID="$esp_guid" \
+    GASLUX_NVRAM_TEXT="$nvram_snapshot" \
+    GASLUX_OWNER_TEXT="$existing_owner_text" \
+    python3 - <<'PY' || die "Existing EFI/Libertix ownership marker failed strict validation"
+import os
+from gaslux_nobara_calamares_adapter import plan_nobara_rollback
+
+plan_nobara_rollback(
+    efibootmgr_verbose_output=os.environ["GASLUX_NVRAM_TEXT"],
+    recovery_run_id=os.environ["GASLUX_RUN_ID"],
+    esp_partition_number=int(os.environ["GASLUX_ESP_NUM"]),
+    esp_partition_guid=os.environ["GASLUX_ESP_GUID"],
+    owner_marker_text=os.environ["GASLUX_OWNER_TEXT"],
+    require_windows_entry=False,
+)
+PY
 fi
 
 if [[ -n "$efi_stage_dir" ]]; then

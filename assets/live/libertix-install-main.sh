@@ -258,38 +258,77 @@ WINDOWS_BOOT_PART=$(partition_at_offset "$WINDOWS_DISK" "$WINDOWS_BOOT_PARTITION
     die "Windows boot partition is not on the target disk"
 echo "Windows boot partition: $WINDOWS_BOOT_PART"
 
-if [ "$DISTRIBUTION_ID" = "nobara" ]; then
+assert_nobara_early_write_admission_or_exit() {
+    deny_nobara_admission() {
+        printf 'NOBARA_ADMISSION_DENIED: %s\n' "$*" >&2
+        exit 1
+    }
     [ "${GASLUX_EXPERIMENTAL_NOBARA_BACKEND:-0}" = "1" ] || \
-        die "Refusing Nobara execution without GASLUX_EXPERIMENTAL_NOBARA_BACKEND=1"
+        deny_nobara_admission "Missing GASLUX_EXPERIMENTAL_NOBARA_BACKEND=1"
     [ "${GASLUX_NOBARA_LAB_VM_WRITE_OPT_IN:-0}" = "1" ] || \
-        die "Refusing Nobara disk/EFI/NVRAM writes without GASLUX_NOBARA_LAB_VM_WRITE_OPT_IN=1"
-    [ "$LIBERTIX_FIRMWARE_MODE" = "uefi" ] || \
-        die "Nobara backend requires UEFI/GPT firmware"
-    if [ -d /sys/firmware/efi/efivars ]; then
-        sb_var="$(ls /sys/firmware/efi/efivars/SecureBoot-* 2>/dev/null | head -n1 || true)"
-        if [ -n "$sb_var" ] && [ -r "$sb_var" ]; then
-            sb_byte="$(od -An -j4 -N1 -tu1 "$sb_var" 2>/dev/null | tr -d '[:space:]' || true)"
-            [ "$sb_byte" = "0" ] || \
-                die "Refusing Nobara installation while Secure Boot is enabled or unreadable"
-        fi
-    fi
-    [ "${LINUX_SIZE_GB:-0}" -ge 20 ] 2>/dev/null || \
-        die "Nobara planned final Linux partition capacity must be at least 20 GiB"
+        deny_nobara_admission "Missing GASLUX_NOBARA_LAB_VM_WRITE_OPT_IN=1"
+    [ "${LIBERTIX_FIRMWARE_MODE:-}" = "uefi" ] || \
+        deny_nobara_admission "Nobara backend requires UEFI/GPT firmware"
+
+    local pttype sb_dir sb_var sb_byte mem_kb min_disk_gib min_ram_mib iso_real iso_pk tgt_dev tgt_real win_disk_real alloc_disk_real
+    pttype="$(lsblk -dnro PTTYPE "${WINDOWS_DISK:-}" 2>/dev/null | head -n1 | tr '[:upper:]' '[:lower:]' || true)"
+    [ "$pttype" = "gpt" ] || \
+        deny_nobara_admission "Target disk partition table must be GPT (got: ${pttype:-unknown})"
+
+    sb_dir="${GASLUX_EFIVARS_DIR:-/sys/firmware/efi/efivars}"
+    [ -d "$sb_dir" ] || \
+        deny_nobara_admission "EFI variables directory unavailable; Secure Boot state unknown"
+    sb_var="$(ls "$sb_dir"/SecureBoot-* 2>/dev/null | head -n1 || true)"
+    [ -n "$sb_var" ] && [ -r "$sb_var" ] || \
+        deny_nobara_admission "SecureBoot EFI variable missing or unreadable; state unknown"
+    sb_byte="$(od -An -j4 -N1 -tu1 "$sb_var" 2>/dev/null | tr -d '[:space:]' || true)"
+    [ "$sb_byte" = "0" ] || \
+        deny_nobara_admission "Secure Boot must be disabled (byte=${sb_byte:-unknown})"
+
+    read -r min_disk_gib min_ram_mib < <(
+        PYTHONPATH="${NOBARA_LIB_DIR:-/usr/local/lib/libertix}" python3 -c \
+            'from gaslux_backend_provisioning import _BACKEND_PROFILES; p=_BACKEND_PROFILES["nobara"]; print(p["min_disk_gib"], p["min_ram_mib"])'
+    ) || deny_nobara_admission "Failed to load canonical Nobara provisioning profile"
+
+    [ "${LINUX_SIZE_GB:-0}" -ge "$min_disk_gib" ] 2>/dev/null || \
+        deny_nobara_admission "Planned final Linux size (${LINUX_SIZE_GB:-0} GiB) < canonical minimum (${min_disk_gib} GiB)"
+
+    mem_kb="$(awk '/^MemTotal:/ {print $2; exit}' "${GASLUX_MEMINFO_PATH:-/proc/meminfo}" 2>/dev/null || echo 0)"
+    [ "$((mem_kb / 1024))" -ge "$min_ram_mib" ] 2>/dev/null || \
+        deny_nobara_admission "Available RAM ($((mem_kb / 1024)) MiB) < canonical minimum (${min_ram_mib} MiB)"
+
+    local helper_dir="${NOBARA_LIB_DIR:-/usr/local/lib/libertix}"
     for nobara_req in \
-        /usr/local/lib/libertix/gaslux-nobara-install.sh \
-        /usr/local/lib/libertix/gaslux-nobara-efi-adapter.sh \
-        /usr/local/lib/libertix/gaslux_nobara_calamares_adapter.py; do
-        [ -f "$nobara_req" ] || die "Missing required Nobara helper: $nobara_req"
+        "$helper_dir/gaslux-nobara-install.sh" \
+        "$helper_dir/gaslux-nobara-efi-adapter.sh" \
+        "$helper_dir/gaslux_nobara_calamares_adapter.py"; do
+        [ -f "$nobara_req" ] || deny_nobara_admission "Missing required Nobara helper: $nobara_req"
     done
+
     if [ -n "${GASLUX_ISO_SOURCE_OVERRIDE:-}" ]; then
         iso_real="$(readlink -f "$GASLUX_ISO_SOURCE_OVERRIDE" 2>/dev/null || echo "")"
-        [ -n "$iso_real" ] || die "Invalid GASLUX_ISO_SOURCE_OVERRIDE"
+        [ -n "$iso_real" ] || deny_nobara_admission "Invalid GASLUX_ISO_SOURCE_OVERRIDE"
+        win_disk_real="$(readlink -f "${WINDOWS_DISK:-}" 2>/dev/null || echo "")"
+        alloc_disk_real="$(readlink -f "${DISK:-}" 2>/dev/null || echo "")"
+        [ "$iso_real" != "$win_disk_real" ] && [ "$iso_real" != "$alloc_disk_real" ] || \
+            deny_nobara_admission "ISO source cannot be the target disk"
+        iso_pk="$(lsblk -dnro PKNAME "$iso_real" 2>/dev/null | head -n1 || true)"
+        if [ -n "$iso_pk" ]; then
+            local iso_parent_real
+            iso_parent_real="$(readlink -f "/dev/$iso_pk" 2>/dev/null || echo "/dev/$iso_pk")"
+            [ "$iso_parent_real" != "$win_disk_real" ] && [ "$iso_parent_real" != "$alloc_disk_real" ] || \
+                deny_nobara_admission "ISO source shares parent disk with target ($iso_parent_real)"
+        fi
         for tgt_dev in "$LIVE_PART" "$WINDOWS_PART" "$WINDOWS_BOOT_PART"; do
             tgt_real="$(readlink -f "$tgt_dev" 2>/dev/null || echo "$tgt_dev")"
             [ "$iso_real" != "$tgt_real" ] || \
-                die "Refusing Nobara install: ISO source overlaps destination device $tgt_dev"
+                deny_nobara_admission "ISO source overlaps destination device $tgt_dev"
         done
     fi
+}
+
+if [ "$DISTRIBUTION_ID" = "nobara" ]; then
+    assert_nobara_early_write_admission_or_exit
 fi
 
 start_installation_state_step "live.preflight-verified"

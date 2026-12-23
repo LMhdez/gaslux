@@ -606,6 +606,8 @@ def test_nobara_efi_bridge_rejects_bad_esp_mount_and_disk_identity(tmp_path: Pat
     env = os.environ.copy()
     env["PATH"] = f"{fake_bin}:{env.get('PATH', '')}"
     env["GASLUX_NOBARA_LAB_VM_WRITE_OPT_IN"] = "1"
+    env["DISK"] = "/dev/null"
+    env["WINDOWS_DISK"] = "/dev/null"
 
     for mount_arg, expected_msg in (
         (symlink_esp, "non-symlink"),
@@ -665,3 +667,193 @@ def test_synthetic_bcd_guard_confined_to_nobara_fixture(tmp_path: Path) -> None:
     res3 = subprocess.run(["bash", "-c", script], env=env, capture_output=True, text=True, check=False)
     assert res3.returncode == 0
     assert "skipping BCD hive edit" in (res3.stdout + res3.stderr)
+
+
+def test_nobara_early_admission_denies_without_rollback(tmp_path: Path) -> None:
+    src = (ROOT / "assets/live/libertix-install-main.sh").read_text(encoding="utf-8")
+    start = src.index("assert_nobara_early_write_admission_or_exit() {")
+    end = src.index("\nif [ \"$DISTRIBUTION_ID\" = \"nobara\" ]; then\n    assert_nobara_early_write_admission_or_exit", start)
+    fn_text = src[start:end]
+
+    sentinel = tmp_path / "rollback.called"
+    efivars = tmp_path / "efivars"
+    efivars.mkdir()
+    sb_file = efivars / "SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c"
+    sb_file.write_bytes(b"\x06\x00\x00\x00\x00")
+    meminfo = tmp_path / "meminfo"
+    meminfo.write_text("MemTotal:       4194304 kB\n", encoding="utf-8")
+
+    fake_bin = tmp_path / "bin"
+    fake_bin.mkdir()
+    fake_lsblk = fake_bin / "lsblk"
+    fake_lsblk.write_text(
+        "#!/bin/bash\n"
+        "if [[ \"$*\" == *\"PTTYPE\"* ]]; then echo gpt; exit 0; fi\n"
+        "if [[ \"$*\" == *\"PKNAME\"* ]]; then\n"
+        "  if [[ \"$*\" == *\"vda9\"* ]]; then echo vda; exit 0; fi\n"
+        "  echo vdb; exit 0\n"
+        "fi\n"
+        "exit 1\n",
+        encoding="utf-8",
+    )
+    fake_lsblk.chmod(0o755)
+
+    def _run_gate(**overrides: str) -> subprocess.CompletedProcess[str]:
+        env = os.environ.copy()
+        env["PATH"] = f"{fake_bin}:{env.get('PATH', '')}"
+        env["GASLUX_EXPERIMENTAL_NOBARA_BACKEND"] = "1"
+        env["GASLUX_NOBARA_LAB_VM_WRITE_OPT_IN"] = "1"
+        env["LIBERTIX_FIRMWARE_MODE"] = "uefi"
+        env["WINDOWS_DISK"] = "/dev/vda"
+        env["DISK"] = "/dev/vda"
+        env["LIVE_PART"] = "/dev/vda4"
+        env["WINDOWS_PART"] = "/dev/vda2"
+        env["WINDOWS_BOOT_PART"] = "/dev/vda1"
+        env["LINUX_SIZE_GB"] = "32"
+        env["NOBARA_LIB_DIR"] = str(ROOT / "assets/live")
+        env["GASLUX_EFIVARS_DIR"] = str(efivars)
+        env["GASLUX_MEMINFO_PATH"] = str(meminfo)
+        env["GASLUX_ISO_SOURCE_OVERRIDE"] = "/dev/vdc"
+        env.update(overrides)
+        script = (
+            f"die() {{ echo CALLED_DIE >> '{sentinel}'; exit 99; }}\n"
+            f"fail_and_exit() {{ echo CALLED_FAIL >> '{sentinel}'; exit 99; }}\n"
+            f"rollback_windows_layout_best_effort() {{ echo CALLED_ROLLBACK >> '{sentinel}'; exit 99; }}\n"
+            f"{fn_text}\n"
+            "assert_nobara_early_write_admission_or_exit\n"
+        )
+        return subprocess.run(["bash", "-c", script], env=env, capture_output=True, text=True, check=False)
+
+    # Positive valid path passes cleanly.
+    ok = _run_gate()
+    assert ok.returncode == 0, ok.stderr
+    assert not sentinel.exists()
+
+    # Negative: missing opt-in
+    r1 = _run_gate(GASLUX_NOBARA_LAB_VM_WRITE_OPT_IN="0")
+    assert r1.returncode == 1 and "NOBARA_ADMISSION_DENIED" in r1.stderr
+    assert not sentinel.exists()
+
+    # Negative: 24 GiB < canonical 32 GiB
+    r2 = _run_gate(LINUX_SIZE_GB="24")
+    assert r2.returncode == 1 and "32 GiB" in r2.stderr
+    assert not sentinel.exists()
+
+    # Negative: overlapping ISO source parent disk
+    r3 = _run_gate(GASLUX_ISO_SOURCE_OVERRIDE="/dev/vda9")
+    assert r3.returncode == 1 and "NOBARA_ADMISSION_DENIED" in r3.stderr
+    assert not sentinel.exists()
+
+    # Negative: missing SecureBoot EFI variable
+    empty_efi = tmp_path / "empty-efivars"
+    empty_efi.mkdir()
+    r4 = _run_gate(GASLUX_EFIVARS_DIR=str(empty_efi))
+    assert r4.returncode == 1 and "SecureBoot" in r4.stderr
+    assert not sentinel.exists()
+
+    # Negative: Secure Boot enabled
+    sb_file.write_bytes(b"\x06\x00\x00\x00\x01")
+    r5 = _run_gate()
+    assert r5.returncode == 1 and "Secure Boot" in r5.stderr
+    assert not sentinel.exists()
+
+
+def test_nobara_efi_bridge_requires_disk_and_canonical_parent(tmp_path: Path) -> None:
+    real_parent = tmp_path / "real-parent"
+    real_esp = real_parent / "esp"
+    real_esp.mkdir(parents=True)
+    sym_parent = tmp_path / "sym-parent"
+    sym_parent.symlink_to(real_parent)
+    esp_via_sym_parent = sym_parent / "esp"
+
+    calls_log = tmp_path / "efibootmgr.calls"
+    fake_bin = tmp_path / "bin"
+    fake_bin.mkdir()
+    fake_efi = fake_bin / "efibootmgr"
+    fake_efi.write_text(
+        "#!/bin/bash\n"
+        f"echo \"$*\" >> '{calls_log}'\n"
+        "if [[ \"$1\" == \"-v\" ]]; then exit 0; fi\n"
+        "exit 99\n",
+        encoding="utf-8",
+    )
+    fake_efi.chmod(0o755)
+
+    # Case 1: symlinked parent path component rejected
+    env = os.environ.copy()
+    env["PATH"] = f"{fake_bin}:{env.get('PATH', '')}"
+    env["GASLUX_NOBARA_LAB_VM_WRITE_OPT_IN"] = "1"
+    env["DISK"] = "/dev/null"
+    env["WINDOWS_DISK"] = "/dev/null"
+    r1 = subprocess.run(
+        [
+            "bash",
+            str(ROOT / "assets/live/gaslux-nobara-efi-adapter.sh"),
+            "--apply-lab-vm",
+            "--esp-mount",
+            str(esp_via_sym_parent),
+            "--root-uuid",
+            ROOT_UUID,
+            "--recovery-run-id",
+            RUN_ID,
+            "--esp-num",
+            "1",
+            "--esp-guid",
+            ESP_GUID,
+        ],
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert r1.returncode != 0
+    assert "non-canonical parent" in (r1.stdout + r1.stderr)
+    calls = calls_log.read_text(encoding="utf-8").splitlines() if calls_log.exists() else []
+    assert all(line.strip() == "-v" for line in calls)
+
+    # Case 2: missing pre-authorized DISK/WINDOWS_DISK rejected
+    calls_log.unlink(missing_ok=True)
+    env.pop("DISK", None)
+    env.pop("WINDOWS_DISK", None)
+    r2 = subprocess.run(
+        [
+            "bash",
+            str(ROOT / "assets/live/gaslux-nobara-efi-adapter.sh"),
+            "--apply-lab-vm",
+            "--esp-mount",
+            str(real_esp),
+            "--root-uuid",
+            ROOT_UUID,
+            "--recovery-run-id",
+            RUN_ID,
+            "--esp-num",
+            "1",
+            "--esp-guid",
+            ESP_GUID,
+        ],
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert r2.returncode != 0
+    assert "pre-authorized DISK" in (r2.stdout + r2.stderr)
+    calls2 = calls_log.read_text(encoding="utf-8").splitlines() if calls_log.exists() else []
+    assert all(line.strip() == "-v" for line in calls2)
+
+
+def test_plan_nobara_rollback_rejects_incomplete_marker() -> None:
+    libertix_only = (
+        f"Boot0002* Libertix\tHD(1,GPT,{ESP_GUID},0x800,0x32000)"
+        r"/File(\EFI\Libertix\shimx64.efi)"
+        "\n"
+    )
+    with pytest.raises(ProbeRefusal):
+        plan_nobara_rollback(
+            efibootmgr_verbose_output=libertix_only,
+            recovery_run_id=RUN_ID,
+            esp_partition_number=1,
+            esp_partition_guid=ESP_GUID,
+            owner_marker_text=f"{RUN_ID}\n",
+            require_windows_entry=False,
+        )
