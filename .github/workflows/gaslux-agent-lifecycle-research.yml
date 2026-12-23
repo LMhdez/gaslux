@@ -80,6 +80,8 @@ jobs:
           sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils ovmf
           command -v qemu-system-x86_64 qemu-img
           python3 -B -m unittest discover -s auto_tests/tests -p 'test_gaslux_vm_*.py' -v
+          command -v pwsh
+          python3 -B -m unittest auto_tests.tests.test_windows_integrity_collector -v
       - name: Validate real current-dev research entrypoints before enabling scheduler
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -529,7 +531,7 @@ jobs:
           test -n "$MEDIA_SHA256"
           sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc || true
           sudo apt-get update -qq
-          sudo apt-get install -y -qq qemu-utils qemu-system-x86 ovmf dosfstools mtools curl ca-certificates zstd jq guestfs-tools rhsrvany >/dev/null
+          sudo apt-get install -y -qq qemu-utils qemu-system-x86 ovmf dosfstools mtools curl ca-certificates zstd jq guestfs-tools python3-guestfs rhsrvany >/dev/null
 
           workdir=$(mktemp -d "$RUNNER_TEMP/gaslux-full-vm.XXXXXXXX")
           echo "workdir=$workdir" >> "$GITHUB_OUTPUT"
@@ -645,11 +647,11 @@ jobs:
             # Ubuntu restricts kernel reads. Give supermin a private copy.
             kernel=$(uname -r)
             sudo install -m 0600 -o "$(id -u)" "/boot/vmlinuz-$kernel" "$WORKDIR/vmlinuz"
-            SUPERMIN_KERNEL="$WORKDIR/vmlinuz" SUPERMIN_KERNEL_VERSION="$kernel" \
-              SUPERMIN_MODULES="/lib/modules/$kernel" \
-              virt-customize --no-network --format qcow2 -a "$OVERLAY_IMG" \
-                --upload evidence/guest-seed/collect-windows-integrity.ps1:/Windows/GasluxIntegrity.ps1 \
-                --firstboot-command 'powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File C:\Windows\GasluxIntegrity.ps1 -Phase baseline -ScheduleReturn'
+            export SUPERMIN_KERNEL="$WORKDIR/vmlinuz" SUPERMIN_KERNEL_VERSION="$kernel" \
+              SUPERMIN_MODULES="/lib/modules/$kernel"
+            virt-customize --no-network --format qcow2 -a "$OVERLAY_IMG" \
+              --upload evidence/guest-seed/collect-windows-integrity.ps1:/Windows/GasluxIntegrity.ps1 \
+              --firstboot-command 'powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File C:\Windows\GasluxIntegrity.ps1 -Phase baseline -ScheduleReturn'
           fi
           runner_args=(
             --overlay "$OVERLAY_IMG"
@@ -668,7 +670,7 @@ jobs:
           if [[ -n "$candidate_head" ]]; then
             runner_args+=(--candidate-head "$candidate_head")
           fi
-          python3 -I auto_tests/tools/gaslux_vm_lifecycle_runner.py "${runner_args[@]}"
+          /usr/bin/python3 -I auto_tests/tools/gaslux_vm_lifecycle_runner.py "${runner_args[@]}"
       - name: Clean up disposable VM workspace
         if: always() && steps.media.outputs.workdir != ''
         env:

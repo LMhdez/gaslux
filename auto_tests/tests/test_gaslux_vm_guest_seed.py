@@ -11,7 +11,8 @@ from auto_tests.tools import gaslux_vm_guest_seed as seed
 
 def _make_log(esp: str, bcd: str, winre: str, data: str, extra: str = "") -> str:
     return (
-        f"booting...\n"
+        "booting...\n"
+        "GASLUX_WINRE_LOCATION=0/4/Recovery\\WindowsRE\n"
         f"GASLUX_INTEGRITY_ESP={esp}\n"
         f"GASLUX_INTEGRITY_BCD={bcd}\n"
         f"GASLUX_INTEGRITY_WINRE={winre}\n"
@@ -28,9 +29,13 @@ class VmGuestSeedTests(unittest.TestCase):
             h_esp, h_bcd, h_winre, h_data = "1" * 64, "2" * 64, "3" * 64, "4" * 64
             base.write_text(_make_log(h_esp, h_bcd, h_winre, h_data, "GASLUX_WIN_READY"), encoding="utf-8")
             ret.write_text(_make_log(h_esp, h_bcd, h_winre, h_data, "GASLUX_WINDOWS_RETURN_OK"), encoding="utf-8")
-            verified, b_map, r_map = seed.verify_windows_integrity_pair(base, ret)
+            self.assertFalse(seed.verify_windows_integrity_pair(base, ret)[0]["bcd"])
+            verified, b_map, r_map = seed.verify_windows_integrity_pair(
+                base, ret, baseline_bcd=h_bcd, return_bcd=h_bcd)
             self.assertEqual(verified, {"esp": True, "bcd": True, "winre": True, "windows_data": True})
             self.assertEqual(b_map, r_map)
+            ret.write_text(ret.read_text().replace("0/4/", "0/5/"))
+            self.assertFalse(seed.verify_windows_integrity_pair(base, ret)[0]["winre"])
 
     def test_verify_windows_integrity_pair_fails_closed_on_tamper_or_missing(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -39,7 +44,7 @@ class VmGuestSeedTests(unittest.TestCase):
             h_esp, h_bcd, h_winre, h_data = "a" * 64, "b" * 64, "c" * 64, "d" * 64
             base.write_text(_make_log(h_esp, h_bcd, h_winre, h_data), encoding="utf-8")
             ret.write_text(_make_log(h_esp, "e" * 64, h_winre, h_data), encoding="utf-8")
-            verified, _, _ = seed.verify_windows_integrity_pair(base, ret)
+            verified, _, _ = seed.verify_windows_integrity_pair(base, ret, baseline_bcd=h_bcd, return_bcd="e" * 64)
             self.assertEqual(verified, {"esp": True, "bcd": False, "winre": True, "windows_data": True})
 
             missing = Path(tmp) / "missing.log"

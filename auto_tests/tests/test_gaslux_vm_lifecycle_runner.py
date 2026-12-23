@@ -242,7 +242,7 @@ class VmLifecycleRunnerTests(unittest.TestCase):
             log = Path(tmp) / "serial.log"
             hashes = "".join(
                 f"GASLUX_INTEGRITY_{name}={'a' * 64}\n"
-                for name in ("ESP", "BCD", "WINRE", "DATA")
+                for name in ("ESP", "WINRE", "DATA")
             )
             for contents, expected in (
                 ("echo GASLUX_WIN_READY\n" + hashes, False),
@@ -291,6 +291,74 @@ class VmLifecycleRunnerTests(unittest.TestCase):
                 log, ("GASLUX_WIN_READY",), timeout_seconds=0, require_windows_integrity=True)
             self.assertFalse(ok)
             self.assertEqual(missing, ["windows_collector_failed"])
+
+    def test_offline_audit_requires_clean_exit_and_blocks_handoff_on_failure(self):
+        for clean in (False, True):
+            with self.subTest(clean=clean), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                disk = root / "overlay.qcow2"
+                disk.touch()
+                args = runner.parse_args([
+                    "--overlay", str(disk), "--persist-overlay", "--force-tcg",
+                    "--firmware", "uefi-gpt", "--distro", "mint",
+                    "--ovmf-code", str(disk), "--ovmf-vars", str(disk),
+                    "--evidence-dir", tmp, "--receipt", str(root / "receipt.json"),
+                ])
+                events = []
+
+                def start(*args, **kwargs):
+                    log = root / "base_windows_boot-serial.log"
+                    log.write_text("GASLUX_WIN_READY\n" + "".join(
+                        f"GASLUX_INTEGRITY_{key}={'a'*64}\n" for key in ("ESP", "WINRE", "DATA")))
+                    proc = mock.Mock()
+                    proc.poll.side_effect = [None, 0]
+                    proc.returncode = 0
+                    return proc
+
+                def shutdown(*args):
+                    events.append("shutdown")
+                    if not clean:
+                        raise runner.HarnessError("timeout")
+
+                def inspect(*args):
+                    events.append("offline")
+                    raise runner.HarnessError("missing BCD")
+
+                with mock.patch.object(runner.subprocess, "Popen", start), \
+                     mock.patch.object(runner, "shutdown_windows", shutdown), \
+                     mock.patch.object(runner, "offline_bcd", inspect):
+                    receipt = runner.run_lifecycle(args)
+                self.assertEqual(events, ["shutdown", "offline"] if clean else ["shutdown"])
+                first = receipt["phases"][0]
+                self.assertTrue(first["guest_boot_verified"])
+                self.assertEqual(first["clean_shutdown_verified"], clean)
+                self.assertFalse(first["verified"])
+                self.assertFalse(receipt["full_lifecycle_verified"])
+                self.assertFalse(any(row["executed"] for row in receipt["phases"][1:]))
+
+    def test_offline_bcd_uses_only_original_readonly_esp(self):
+        module = mock.Mock()
+        guest = module.GuestFS.return_value
+        guest.list_devices.return_value = ["/dev/sda"]
+        guest.list_partitions.return_value = ["/dev/sda1"]
+        guest.part_get_gpt_type.return_value = "C12A7328-F81F-11D2-BA4B-00A0C93EC93B"
+        guest.case_sensitive_path.side_effect = lambda path: path
+        guest.filesize.return_value = 8192
+        guest.pread.return_value = b"regf"
+        guest.checksum.side_effect = ["a"*64, "b"*64, "c"*64]
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict("sys.modules", guestfs=module):
+            disk = Path(tmp) / "overlay.qcow2"
+            disk.touch()
+            self.assertEqual(runner.offline_bcd(disk, "a"*64), "b"*64)
+            guest.add_drive_opts.assert_called_once_with(str(disk), format="qcow2", readonly=True)
+            guest.mount_ro.assert_called_once_with("/dev/sda1", "/")
+            guest.checksum.assert_called_with("sha256", "/EFI/Microsoft/Boot/BCD")
+            with self.assertRaisesRegex(runner.HarnessError, "differs"):
+                runner.offline_bcd(disk, "a"*64)
+            guest.list_partitions.return_value = ["/dev/sda1", "/dev/sda2"]
+            with self.assertRaisesRegex(runner.HarnessError, "one offline ESP"):
+                runner.offline_bcd(disk, "a"*64)
+            self.assertEqual(guest.close.call_count, 3)
 
     def test_windows_shutdown_waits_without_forcing_quit(self):
         proc = mock.Mock()

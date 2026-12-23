@@ -207,6 +207,39 @@ def build_phase_qemu_command(
     return cmd
 
 
+def offline_bcd(overlay: Path, esp_hash: str) -> str:
+    """Inspect the original hive on the stopped VM's ESP, never an export."""
+    validate_regular_file_path(overlay, "overlay", must_exist=True)
+    import guestfs
+
+    guest = guestfs.GuestFS(python_return_dict=True)
+    try:
+        guest.add_drive_opts(str(overlay), format="qcow2", readonly=True)
+        guest.launch()
+        disk, = guest.list_devices()
+        esps = [part for part in guest.list_partitions()
+                if guest.part_get_gpt_type(disk, guest.part_to_partnum(part)).lower()
+                == "c12a7328-f81f-11d2-ba4b-00a0c93ec93b"]
+        if len(esps) != 1:
+            raise HarnessError(f"Expected one offline ESP, found {len(esps)}")
+        guest.mount_ro(esps[0], "/")
+        boot = guest.case_sensitive_path("/EFI/Microsoft/Boot/bootmgfw.efi")
+        if guest.checksum("sha256", boot) != esp_hash:
+            raise HarnessError("Offline ESP differs from guest boot manager")
+        hive = guest.case_sensitive_path("/EFI/Microsoft/Boot/BCD")
+        if guest.filesize(hive) < 4096 or guest.pread(hive, 4, 0) != b"regf":
+            raise HarnessError("Invalid BCD registry hive")
+        digest = guest.checksum("sha256", hive)
+        if not guest_seed.SHA256_RE.fullmatch(digest):
+            raise HarnessError("Invalid offline BCD checksum")
+        return digest
+    finally:
+        try:
+            guest.shutdown()
+        finally:
+            guest.close()
+
+
 def shutdown_windows(proc: subprocess.Popen[str], socket: Path) -> None:
     """Let Windows flush the scheduled task and canary before reusing the overlay."""
     boot_harness.qmp_send(socket, [{"execute": "system_powerdown"}], timeout=15.0)
@@ -235,7 +268,7 @@ def wait_for_serial_markers(
             integrity = guest_seed.parse_windows_integrity_markers(text)
             missing.extend(
                 f"windows_integrity:{field}"
-                for field in guest_seed.INTEGRITY_FIELDS
+                for field in guest_seed.GUEST_FIELDS
                 if field not in integrity
             )
             if any(line.startswith("GASLUX_COLLECTOR_ERROR=") for line in lines):
@@ -322,6 +355,7 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
                 shutil.copy2(src_vars, ovmf_vars_copy)
 
         phase_results: list[dict[str, Any]] = []
+        offline: dict[str, str] = {}
         prior_ok = True
         for phase in LIFECYCLE_PHASES:
             serial_log = evidence_dir / f"{phase.name}-serial.log"
@@ -381,6 +415,7 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
                 prior_ok = False
                 continue
 
+            windows = phase.name in {"base_windows_boot", "windows_return_boot"}
             phase_started = time.monotonic()
             matched_all = False
             matched: list[str] = []
@@ -394,12 +429,10 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
                         phase.default_markers,
                         timeout_seconds=args.phase_timeout_seconds,
                         proc=proc,
-                        require_windows_integrity=phase.name in {
-                            "base_windows_boot", "windows_return_boot",
-                        },
+                        require_windows_integrity=windows,
                     )
                     exited_before_shutdown = proc.poll() is not None
-                    if matched_all and phase.name in {"base_windows_boot", "windows_return_boot"}:
+                    if matched_all and windows:
                         try:
                             shutdown_windows(proc, qmp_socket)
                         except Exception as exc:  # noqa: BLE001
@@ -427,6 +460,24 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
                 stderr.seek(max(0, stderr_size - 4000))
                 stderr_tail = stderr.read().decode("utf-8", errors="replace")[-1000:]
 
+            guest_ok = windows and matched_all
+            offline_error = None
+            if guest_ok:
+                try:
+                    if not persist_overlay:
+                        raise HarnessError("Offline verification requires persistent overlay")
+                    guest_hashes = guest_seed.parse_windows_integrity_markers(
+                        serial_log.read_text(encoding="utf-8", errors="replace"))
+                    if not all(key in guest_hashes for key in guest_seed.GUEST_FIELDS):
+                        raise HarnessError("Incomplete final guest evidence")
+                    offline[phase.name] = offline_bcd(overlay, guest_hashes["esp"])
+                    if offline[phase.name] != offline["base_windows_boot"]:
+                        raise HarnessError("Offline BCD changed after Windows return")
+                except Exception as exc:
+                    offline_error = f"{type(exc).__name__}: {exc}"
+                    matched_all = False
+                    missing.append("offline_bcd")
+
             elapsed_seconds = round(time.monotonic() - phase_started, 2)
             serial_bytes = serial_log.stat().st_size if serial_log.is_file() else 0
             serial_sha256 = (
@@ -436,6 +487,8 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
             )
             if matched_all:
                 diagnosis = "ok"
+            elif offline_error:
+                diagnosis = "offline_bcd_failed"
             elif "windows_clean_shutdown" in missing:
                 diagnosis = "windows_shutdown_failed"
             elif exited_before_shutdown and proc.returncode:
@@ -454,6 +507,12 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
                     "executed": True,
                     "verified": bool(matched_all),
                     "failure_diagnosis": diagnosis,
+                    **({
+                        "guest_boot_verified": all(m in matched for m in phase.default_markers),
+                        "clean_shutdown_verified": guest_ok,
+                        "offline_bcd_sha256": offline.get(phase.name),
+                        "offline_error": offline_error,
+                    } if windows else {}),
                     "exit_code": proc.returncode,
                     "elapsed_seconds": elapsed_seconds,
                     "required_markers": list(phase.default_markers),
@@ -483,6 +542,8 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
             integrity_flags, baseline_hashes, return_hashes = guest_seed.verify_windows_integrity_pair(
                 evidence_dir / "base_windows_boot-serial.log",
                 evidence_dir / "windows_return_boot-serial.log",
+                baseline_bcd=offline.get("base_windows_boot"),
+                return_bcd=offline.get("windows_return_boot"),
             )
 
         all_phases_ok = (not args.dry_run) and all(item["verified"] for item in phase_results)
