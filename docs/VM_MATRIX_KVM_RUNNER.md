@@ -94,7 +94,7 @@ on 1875715c reached baseline/bcd in 72.1 seconds. Artifact 17705077526
 confirms collector startup. The old error marker omits the exception, so
 the cause of that read failure remains unknown.
 
-The revised collector selects the unique system ESP and uses a read-only
+The collector in d830f92 selects the unique system ESP and uses a read-only
 stream compatible with shared writers for the BCD and boot manager. It
 resolves the recovery partition from the unique reagentc device path and
 reads winre.wim through the same temporary drive-letter mechanism. Only
@@ -111,3 +111,28 @@ Run `python3 -m unittest auto_tests.tests.test_windows_integrity_collector`
 with pwsh on a POSIX host for file-level checks. These tests stand in for
 Windows device discovery and COM1. A real Windows baseline and return are
 still required to validate the mounted partitions and active hive.
+
+### Separate guest and offline checks for #611
+
+[Run 51438063001](https://github.com/LMhdez/gaslux/actions/runs/51438063001)
+recorded a sharing violation (0x80070020) on the live BCD. Artifact
+17706323253 showed no matching recovery path and successful ESP and DATA
+reads. It did not capture enough information to determine WinRE status.
+
+The guest now reports ESP, WinRE and DATA plus the phase completion marker.
+The runner waits for clean ACPI shutdown before opening the persistent
+QCOW2 overlay read-only with libguestfs. This follows the post-boot disk
+inspection in windows_cachyos_postext4_windows.py at c26db284.
+The unique ESP must match the guest boot manager hash. Only the original
+EFI/Microsoft/Boot/BCD hive supplies the fourth digest. A serial BCD value
+is ignored. See guest_boot_verified, clean_shutdown_verified,
+offline_bcd_sha256 and offline_error on the two Windows phase records.
+Both boots, both offline measurements and matching hashes remain mandatory.
+
+When REAgentC reports disabled recovery without a location, only the
+disposable first boot may enable it. Check GASLUX_WINRE_STATE for the staged
+image or recovery partition search. The collector opens index 1 with DISM,
+queries REAgentC again after activation, records GASLUX_WINRE_LOCATION and
+hashes the registered WIM. Missing, ambiguous or invalid sources fail.
+Return cannot repair WinRE. Its location and digest must match baseline.
+No private image, BCD export or WIM belongs in the artifact.

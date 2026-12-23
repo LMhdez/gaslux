@@ -25,6 +25,7 @@ function Get-Partition($DiskNumber, $PartitionNumber) {
 }
 function Add-PartitionAccessPath($InputObject, $AccessPath) { Write-Host "mount $AccessPath" }
 function Remove-PartitionAccessPath($InputObject, $AccessPath) { Write-Host "unmount $AccessPath" }
+function Get-WindowsImage { @{ ImageIndex=1; ImageName='Microsoft Windows Recovery Environment' } }
 function reagentc {
   $global:LASTEXITCODE = 0
   'Localização: \\?\GLOBALROOT\device\harddisk3\partition4\Recovery\WindowsRE'
@@ -61,23 +62,21 @@ class CollectorTests(unittest.TestCase):
                          result.stdout.splitlines().count("unmount S:\\"))
         return result.stdout
 
-    def test_shared_writer_and_all_four_digests(self):
+    def test_locked_bcd_does_not_block_guest_evidence(self):
         baseline = self.collect("baseline", r"""
-$writer = [IO.File]::Open('S:\EFI\Microsoft\Boot\BCD','Open','Write','ReadWrite')
+$lock = [IO.File]::Open('S:\EFI\Microsoft\Boot\BCD','Open','ReadWrite','None')
 """)
+        self.assertNotIn("GASLUX_INTEGRITY_BCD=", baseline)
         self.assertIn("GASLUX_WIN_READY", baseline)
         expected = {key: hashlib.sha256(path.read_bytes()).hexdigest()
-                    for key, path in self.files.items()}
+                    for key, path in self.files.items() if key != "bcd"}
         self.assertEqual(seed.parse_windows_integrity_markers(baseline), expected)
         returned = self.collect("return")
         self.assertIn("GASLUX_WINDOWS_RETURN_OK", returned)
         self.assertEqual(seed.parse_windows_integrity_markers(returned), expected)
 
-    def test_locked_bcd_and_missing_canary_report_both(self):
-        log = self.collect("return", r"""
-$lock = [IO.File]::Open('S:\EFI\Microsoft\Boot\BCD','Open','ReadWrite','None')
-""", expected=1)
-        self.assertIn("return/BCD System.IO.IOException 0x", log)
+    def test_missing_canary_on_return(self):
+        log = self.collect("return", expected=1)
         self.assertIn("return/DATA System.IO.DirectoryNotFoundException", log)
         self.assertIn("return/ESP", log)
         self.assertIn("return/WINRE", log)
@@ -87,11 +86,11 @@ $lock = [IO.File]::Open('S:\EFI\Microsoft\Boot\BCD','Open','ReadWrite','None')
 
     @unittest.skipIf(getattr(os, "geteuid", lambda: 0)() == 0, "root can read mode 000")
     def test_permission_denied_is_identifiable(self):
-        self.files["bcd"].chmod(0)
+        self.files["esp"].chmod(0)
         log = self.collect("baseline", expected=1)
-        self.assertRegex(log, r"baseline/BCD System\.(IO\.IOException|UnauthorizedAccessException) 0x")
+        self.assertRegex(log, r"baseline/ESP System\.(IO\.IOException|UnauthorizedAccessException) 0x")
         self.assertIn("Permission denied", log)
-        self.assertIn("GASLUX_COLLECTOR_ERROR=baseline/bcd", log)
+        self.assertIn("GASLUX_COLLECTOR_ERROR=baseline/esp", log)
         self.assertFalse(seed.parse_windows_integrity_markers(log))
 
     def test_ambiguous_locations_are_rejected(self):
@@ -115,3 +114,50 @@ function reagentc {
         self.assertIn("GASLUX_COLLECTOR_ERROR=baseline/esp", log)
         self.assertNotIn("GASLUX_WIN_READY", log)
         self.assertFalse(seed.parse_windows_integrity_markers(log))
+
+    def test_disabled_staged_image_rechecked_and_never_repaired_on_return(self):
+        devices = r"""
+function Test-Path { $true }
+function reagentc {
+  $global:LASTEXITCODE = 0
+  if ($args[0] -eq '/enable') { Write-Host 'activated'; $global:enabled=$true }
+  elseif ($global:enabled) { '\\?\GLOBALROOT\device\harddisk3\partition4\Recovery\WindowsRE' }
+  else { 'Windows RE status: Disabled' }
+}
+"""
+        # Exercise only preparation, without creating an actual startup task.
+        log = self.collect("baseline", devices + """
+$ScheduleReturn = $true
+function New-ScheduledTaskAction {}
+function New-ScheduledTaskTrigger {}
+function Register-ScheduledTask {}
+""")
+        self.assertEqual(log.splitlines().count("activated"), 1)
+        self.assertIn("GASLUX_WIN_READY", log)
+        log = self.collect("return", devices, expected=1)
+        self.assertNotIn("activated", log)
+        self.assertIn("WinRE registration missing", log)
+
+    def test_missing_recovery_source_and_unknown_status_fail_closed(self):
+        for status, error in (("Disabled", "No staged WinRE"), ("Enabled", "status unknown")):
+            log = self.collect("baseline", """
+$ScheduleReturn = $true
+$env:SystemDrive = 'C:'
+function New-ScheduledTaskAction {}
+function New-ScheduledTaskTrigger {}
+function Register-ScheduledTask {}
+function Test-Path { $false }
+function Get-Partition { @{DiskNumber=0} }
+function reagentc {
+  $global:LASTEXITCODE = 0
+  if ($args[0] -ne '/info') { throw 'unexpected write' }
+  'Windows RE status: """ + status + """'
+}
+""", expected=1)
+            self.assertIn(error, log)
+            self.assertNotIn("GASLUX_WIN_READY", log)
+
+    def test_unrelated_wim_rejected(self):
+        log = self.collect("baseline", "function Get-WindowsImage { @{ImageIndex=1; ImageName='Setup'} }", expected=1)
+        self.assertIn("Not a Windows recovery image", log)
+        self.assertNotIn("GASLUX_WIN_READY", log)

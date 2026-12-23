@@ -4,13 +4,13 @@
 This module provides the missing guest-side instrumentation contract for
 `auto_tests/tools/gaslux_vm_lifecycle_runner.py`:
 - Windows PowerShell collector (`collect-windows-integrity.ps1`) that reads real
-  ESP/BCD/WinRE/canary-data SHA-256 digests and writes structured markers to COM1.
+  ESP/WinRE/canary-data SHA-256 digests and writes structured markers to COM1.
 - Linux POSIX collector (`collect-linux-evidence.sh`) that reads real `/etc/os-release`,
   kernel/initrd digests, and root mount state and writes structured markers to the
   serial console.
 - Fail-closed parser (`verify_windows_integrity_pair`) that ONLY marks
   `esp`, `bcd`, `winre`, and `windows_data` verified when BOTH baseline and
-  windows-return serial logs contain valid 64-hex SHA-256 digests that match
+  windows-return measurements (including offline BCD) contain valid 64-hex SHA-256 digests that match
   byte-for-byte.
 
 No simulated/default markers are ever emitted.
@@ -27,14 +27,15 @@ SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 
 INTEGRITY_FIELDS: tuple[str, ...] = ("esp", "bcd", "winre", "windows_data")
 
+GUEST_FIELDS = ("esp", "winre", "windows_data")
+
 INTEGRITY_MARKER_RE = re.compile(
-    r"^GASLUX_INTEGRITY_(ESP|BCD|WINRE|DATA)=([0-9a-fA-F]{64})\s*$",
+    r"^GASLUX_INTEGRITY_(ESP|WINRE|DATA)=([0-9a-fA-F]{64})\s*$",
     re.MULTILINE,
 )
 
 FIELD_MAP = {
     "ESP": "esp",
-    "BCD": "bcd",
     "WINRE": "winre",
     "DATA": "windows_data",
 }
@@ -61,8 +62,6 @@ function Send-Serial([string]$Line) {
 }
 
 function Get-FileSha256Lower([string]$Path) {
-  # The active BCD hive can already have an open writer. Request read access
-  # only, allowing existing handles. Never substitute an exported store.
   $share = [IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete
   $stream = [IO.File]::Open($Path, [IO.FileMode]::Open, [IO.FileAccess]::Read, $share)
   try {
@@ -78,7 +77,7 @@ function Get-FileSha256Lower([string]$Path) {
   }
 }
 
-function Read-PartitionHash($Part, [string]$RelativePath) {
+function Read-PartitionHash($Part, [string]$RelativePath, [switch]$Recovery, [switch]$RegisterRecovery) {
   # DriveLetter can be NUL. Avoid PowerShell provider caching after mounting.
   $letter = [string]$Part.DriveLetter
   $temporary = $letter -notmatch '^[A-Za-z]$'
@@ -90,7 +89,14 @@ function Read-PartitionHash($Part, [string]$RelativePath) {
     Add-PartitionAccessPath -InputObject $Part -AccessPath "${letter}:\" | Out-Null
   }
   try {
-    Get-FileSha256Lower "${letter}:\$RelativePath"
+    $path = "${letter}:\$RelativePath"
+    if ($Recovery -or $RegisterRecovery) { Assert-RecoveryImage $path }
+    if ($RegisterRecovery) {
+      reagentc /setreimage /path ([IO.Path]::GetDirectoryName($path)) | Out-Null
+      if ($LASTEXITCODE -ne 0) { throw "reagentc /setreimage exited $LASTEXITCODE" }
+      return
+    }
+    Get-FileSha256Lower $path
   } finally {
     if ($temporary) {
       Remove-PartitionAccessPath -InputObject $Part -AccessPath "${letter}:\" | Out-Null
@@ -98,16 +104,52 @@ function Read-PartitionHash($Part, [string]$RelativePath) {
   }
 }
 
-function Get-WinREHash {
+function Assert-RecoveryImage([string]$Path) {
+  # DISM must be able to open the image and enumerate its recovery index.
+  $image = Get-WindowsImage -ImagePath $Path -Index 1 -ErrorAction Stop
+  if ($image.ImageIndex -ne 1 -or $image.ImageName -notmatch 'Windows Recovery Environment|Windows RE') {
+    throw "Not a Windows recovery image: $Path"
+  }
+}
+
+function Get-WinREHash([switch]$VerifyOnly) {
   $info = (reagentc /info) -join "`n"
   if ($LASTEXITCODE -ne 0) { throw "reagentc /info exited $LASTEXITCODE" }
+  # REAgentC reports a zero boot entry when recovery is unregistered.
+  $disabled = $info -match '(?im):\s*(disabled|desativado|deshabilitado|deaktiviert)\s*$|00000000-0000-0000-0000-000000000000'
   $locations = [regex]::Matches($info, '(?i)\\\\\?\\GLOBALROOT\\device\\harddisk(\d+)\\partition(\d+)\\([^\r\n]+)')
+  if ($disabled -and $locations.Count) { throw "WinRE disabled despite reported location" }
+  if ($locations.Count -eq 0) {
+    # Never repair on return. A malformed location must not trigger provisioning.
+    if ($info -match '(?i)GLOBALROOT|WindowsRE\\') { throw "Unrecognized WinRE location" }
+    if (-not $disabled) { throw "WinRE status unknown or enabled without a recognizable location" }
+    $staged = "$env:SystemRoot\System32\Recovery\Winre.wim"
+    $available = Test-Path -LiteralPath $staged -PathType Leaf
+    Send-Serial "GASLUX_WINRE_STATE=$Phase/disabled staged=$available"
+    if ($VerifyOnly -or $Phase -ne 'baseline' -or -not $ScheduleReturn) { throw "WinRE registration missing" }
+    if ($available) {
+      Assert-RecoveryImage $staged
+    } else {
+      $os = Get-Partition -DriveLetter $env:SystemDrive.TrimEnd(':')
+      $recovery = @(Get-Partition -DiskNumber $os.DiskNumber | Where-Object {
+        $_.GptType -eq '{de94bba4-06d1-4d40-a16a-bfd50179d6ac}'
+      })
+      if ($recovery.Count -ne 1) { throw "No staged WinRE and $($recovery.Count) recovery partitions" }
+      Send-Serial "GASLUX_WINRE_STATE=baseline/check-recovery-partition"
+      Read-PartitionHash $recovery[0] 'Recovery\WindowsRE\winre.wim' -RegisterRecovery | Out-Null
+    }
+    reagentc /enable | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "reagentc /enable exited $LASTEXITCODE" }
+    Send-Serial "GASLUX_WINRE_STATE=baseline/enable-requested"
+    return Get-WinREHash -VerifyOnly
+  }
   if ($locations.Count -ne 1) { throw "Expected one WinRE location, found $($locations.Count)" }
   $groups = $locations[0].Groups
   $dir = $groups[3].Value.Trim()
   if ($dir -match '[:/]|(^|\\)\.\.?(\\|$)') { throw "Invalid WinRE directory" }
   $part = Get-Partition -DiskNumber $groups[1].Value -PartitionNumber $groups[2].Value
-  Read-PartitionHash $part "$dir\winre.wim"
+  Send-Serial "GASLUX_WINRE_LOCATION=$($groups[1].Value)/$($groups[2].Value)/$dir"
+  Read-PartitionHash $part "$dir\winre.wim" -Recovery
 }
 
 function Get-CanaryHash {
@@ -150,7 +192,6 @@ if ($ScheduleReturn) {
 # QEMU on GASLUX_COLLECTOR_ERROR, so send all diagnostic details first.
 $stage = "integrity"
 $checks = [ordered]@{
-  BCD = { Read-PartitionHash $espPart 'EFI\Microsoft\Boot\BCD' }
   ESP = { Read-PartitionHash $espPart 'EFI\Microsoft\Boot\bootmgfw.efi' }
   WINRE = { Get-WinREHash }
   DATA = { Get-CanaryHash }
@@ -159,7 +200,7 @@ $hashes = @{}
 $failed = @()
 foreach ($field in $checks.Keys) {
   try {
-    if ($field -in 'BCD','ESP') {
+    if ($field -eq 'ESP') {
       $system = @(Get-Partition | Where-Object {
         $_.IsSystem -and $_.GptType -eq "{c12a7328-f81f-11d2-ba4b-00a0c93ec93b}"
       })
@@ -302,6 +343,9 @@ def parse_windows_integrity_markers(serial_text: str) -> dict[str, str]:
 def verify_windows_integrity_pair(
     baseline_serial_log: Path,
     return_serial_log: Path,
+    *,
+    baseline_bcd: str | None = None,
+    return_bcd: str | None = None,
 ) -> tuple[dict[str, bool], dict[str, str], dict[str, str]]:
     """Verify ESP, BCD, WinRE, and canary data hashes match between baseline and return boots.
 
@@ -320,6 +364,9 @@ def verify_windows_integrity_pair(
     )
     baseline = parse_windows_integrity_markers(baseline_text)
     returned = parse_windows_integrity_markers(return_text)
+    for hashes, digest in ((baseline, baseline_bcd), (returned, return_bcd)):
+        if digest and SHA256_RE.fullmatch(digest):
+            hashes["bcd"] = digest
     verified = {
         field: (
             field in baseline
@@ -329,6 +376,9 @@ def verify_windows_integrity_pair(
         )
         for field in INTEGRITY_FIELDS
     }
+    locations = [re.findall(r"^GASLUX_WINRE_LOCATION=(\d+/\d+/[^\r\n]+)\r?$", text, re.MULTILINE)
+                 for text in (baseline_text, return_text)]
+    verified["winre"] &= len(locations[0]) == 1 and locations[0] == locations[1]
     return verified, baseline, returned
 
 
