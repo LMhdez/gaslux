@@ -61,14 +61,80 @@ function Send-Serial([string]$Line) {
 }
 
 function Get-FileSha256Lower([string]$Path) {
-  if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) {
-    throw "Missing required integrity file: $Path"
+  # The active BCD hive can already have an open writer. Request read access
+  # only, allowing existing handles. Never substitute an exported store.
+  $share = [IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete
+  $stream = [IO.File]::Open($Path, [IO.FileMode]::Open, [IO.FileAccess]::Read, $share)
+  try {
+    $length = $stream.Length
+    if ($length -eq 0) { throw "Empty integrity file: $Path" }
+    $digest = Get-FileHash -InputStream $stream -Algorithm SHA256
+    if ($stream.Position -ne $length -or $stream.Length -ne $length) {
+      throw "Incomplete or resized integrity file: $Path"
+    }
+    return $digest.Hash.ToLowerInvariant()
+  } finally {
+    $stream.Dispose()
   }
-  return (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash.ToLowerInvariant()
+}
+
+function Read-PartitionHash($Part, [string]$RelativePath) {
+  # DriveLetter can be NUL. Avoid PowerShell provider caching after mounting.
+  $letter = [string]$Part.DriveLetter
+  $temporary = $letter -notmatch '^[A-Za-z]$'
+  if ($temporary) {
+    $used = [IO.DriveInfo]::GetDrives().Name
+    $letter = [char[]]([int][char]'S'..[int][char]'Z') |
+      Where-Object { "$($_):\" -notin $used } | Select-Object -First 1
+    if (-not $letter) { throw "No free drive letter for integrity inspection" }
+    Add-PartitionAccessPath -InputObject $Part -AccessPath "${letter}:\" | Out-Null
+  }
+  try {
+    Get-FileSha256Lower "${letter}:\$RelativePath"
+  } finally {
+    if ($temporary) {
+      Remove-PartitionAccessPath -InputObject $Part -AccessPath "${letter}:\" | Out-Null
+    }
+  }
+}
+
+function Get-WinREHash {
+  $info = (reagentc /info) -join "`n"
+  if ($LASTEXITCODE -ne 0) { throw "reagentc /info exited $LASTEXITCODE" }
+  $locations = [regex]::Matches($info, '(?i)\\\\\?\\GLOBALROOT\\device\\harddisk(\d+)\\partition(\d+)\\([^\r\n]+)')
+  if ($locations.Count -ne 1) { throw "Expected one WinRE location, found $($locations.Count)" }
+  $groups = $locations[0].Groups
+  $dir = $groups[3].Value.Trim()
+  if ($dir -match '[:/]|(^|\\)\.\.?(\\|$)') { throw "Invalid WinRE directory" }
+  $part = Get-Partition -DiskNumber $groups[1].Value -PartitionNumber $groups[2].Value
+  Read-PartitionHash $part "$dir\winre.wim"
+}
+
+function Get-CanaryHash {
+  if ($Phase -eq "baseline" -and -not [IO.File]::Exists($CanaryPath)) {
+    [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($CanaryPath)) | Out-Null
+    $file = [IO.File]::Open($CanaryPath, 'CreateNew', 'Write', 'None')
+    try {
+      $bytes = [Text.Encoding]::ASCII.GetBytes("GASLUX_CANARY_V1")
+      $file.Write($bytes, 0, $bytes.Length)
+      $file.Flush($true)
+    } finally { $file.Dispose() }
+  }
+  Get-FileSha256Lower $CanaryPath
+}
+
+function Write-CollectorFailure($Stage, $Record) {
+  $cause = $Record.Exception.GetBaseException()
+  # Keep the outer message (file path) as well as the native cause.
+  $detail = $cause.Message -replace '[\r\n\x00-\x1f]', ' '
+  $message = $Record.Exception.Message -replace '[\r\n\x00-\x1f]', ' '
+  $code = '0x{0:X8}' -f $cause.HResult
+  Send-Serial "GASLUX_COLLECTOR_DETAIL=$Phase/$Stage $($cause.GetType().FullName) $code $message | $detail"
 }
 
 $stage = "start"
 trap {
+  Write-CollectorFailure $stage $_
   Send-Serial "GASLUX_COLLECTOR_ERROR=$Phase/$stage"
   exit 1
 }
@@ -80,55 +146,40 @@ if ($ScheduleReturn) {
   Register-ScheduledTask -TaskName GasluxIntegrityReturn -Action $action -Trigger (New-ScheduledTaskTrigger -AtStartup) -User SYSTEM -RunLevel Highest | Out-Null
 }
 
-$stage = "esp"
-# Resolve ESP BCD via temporary drive letter only if not already mounted.
-$espPart = Get-Partition | Where-Object { $_.GptType -eq "{c12a7328-f81f-11d2-ba4b-00a0c93ec93b}" } | Select-Object -First 1
-if (-not $espPart) { throw "ESP partition not found" }
-$assigned = $null
-$espRoot = if ($espPart.DriveLetter) { "$($espPart.DriveLetter):" } else {
-  $free = [char[]]([int][char]'S'..[int][char]'Z') | Where-Object { -not (Get-PSDrive -Name $_ -ErrorAction SilentlyContinue) } | Select-Object -First 1
-  if (-not $free) { throw "No free drive letter for read-only ESP inspection" }
-  Add-PartitionAccessPath -DiskNumber $espPart.DiskNumber -PartitionNumber $espPart.PartitionNumber -AccessPath "${free}:\"
-  $assigned = $free
-  "${free}:"
+# Measure every field before reporting a terminal error. The host stops
+# QEMU on GASLUX_COLLECTOR_ERROR, so send all diagnostic details first.
+$stage = "integrity"
+$checks = [ordered]@{
+  BCD = { Read-PartitionHash $espPart 'EFI\Microsoft\Boot\BCD' }
+  ESP = { Read-PartitionHash $espPart 'EFI\Microsoft\Boot\bootmgfw.efi' }
+  WINRE = { Get-WinREHash }
+  DATA = { Get-CanaryHash }
 }
-
-try {
-  $stage = "bcd"
-  $bcdHash = Get-FileSha256Lower "$espRoot\EFI\Microsoft\Boot\BCD"
-  $stage = "bootmgfw"
-  $espBootHash = Get-FileSha256Lower "$espRoot\EFI\Microsoft\Boot\bootmgfw.efi"
-} finally {
-  if ($assigned) {
-    Remove-PartitionAccessPath -DiskNumber $espPart.DiskNumber -PartitionNumber $espPart.PartitionNumber -AccessPath "${assigned}:\" -ErrorAction SilentlyContinue
+$hashes = @{}
+$failed = @()
+foreach ($field in $checks.Keys) {
+  try {
+    if ($field -in 'BCD','ESP') {
+      $system = @(Get-Partition | Where-Object {
+        $_.IsSystem -and $_.GptType -eq "{c12a7328-f81f-11d2-ba4b-00a0c93ec93b}"
+      })
+      if ($system.Count -ne 1) { throw "Expected one system ESP, found $($system.Count)" }
+      $espPart = $system[0]
+    }
+    $hashes[$field] = & $checks[$field]
+    Send-Serial "GASLUX_COLLECTOR_READ=$Phase/$field"
+  } catch {
+    $failed += $field.ToLowerInvariant()
+    Write-CollectorFailure $field $_
   }
 }
-
-$stage = "winre"
-$winreInfo = (reagentc /info) -join "`n"
-# Match the device path independently of the Windows display language.
-$winreMatch = [regex]::Match($winreInfo, '(?i)\\\\\?\\GLOBALROOT\\device\\harddisk\d+\\partition\d+\\[^\r\n]+')
-if ($LASTEXITCODE -ne 0 -or -not $winreMatch.Success) { throw "WinRE location unavailable" }
-$winreDir = $winreMatch.Value.Trim()
-$stream = [System.IO.File]::OpenRead("$winreDir\winre.wim")
-try {
-  $winreHash = (Get-FileHash -InputStream $stream -Algorithm SHA256).Hash.ToLowerInvariant()
-} finally {
-  $stream.Dispose()
+if ($failed.Count) {
+  Send-Serial "GASLUX_COLLECTOR_ERROR=$Phase/$($failed[0])"
+  exit 1
 }
-
-$stage = "canary"
-if ($Phase -eq "baseline" -and -not (Test-Path -LiteralPath $CanaryPath)) {
-  $dir = Split-Path -Parent $CanaryPath
-  New-Item -ItemType Directory -Force -Path $dir | Out-Null
-  Set-Content -LiteralPath $CanaryPath -Value "GASLUX_CANARY_V1" -NoNewline -Encoding ASCII
+foreach ($field in $checks.Keys) {
+  Send-Serial "GASLUX_INTEGRITY_$field=$($hashes[$field])"
 }
-$dataHash = Get-FileSha256Lower $CanaryPath
-
-Send-Serial "GASLUX_INTEGRITY_ESP=$espBootHash"
-Send-Serial "GASLUX_INTEGRITY_BCD=$bcdHash"
-Send-Serial "GASLUX_INTEGRITY_WINRE=$winreHash"
-Send-Serial "GASLUX_INTEGRITY_DATA=$dataHash"
 
 if ($Phase -eq "baseline") {
   Send-Serial "GASLUX_WIN_READY"

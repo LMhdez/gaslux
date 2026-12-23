@@ -86,3 +86,28 @@ Neither diagnostic proves readiness. Each Windows phase needs its own
 completion marker, four unambiguous digests and successful ACPI shutdown.
 Both sets of hashes must match. Real Windows and full lifecycle validation
 remain pending until the trusted workflow exercises the change.
+
+### Collector failure at the BCD read
+
+[Run 51433839722](https://github.com/LMhdez/gaslux/actions/runs/51433839722)
+on 1875715c reached baseline/bcd in 72.1 seconds. Artifact 17705077526
+confirms collector startup. The old error marker omits the exception, so
+the cause of that read failure remains unknown.
+
+The revised collector selects the unique system ESP and uses a read-only
+stream compatible with shared writers for the BCD and boot manager. It
+resolves the recovery partition from the unique reagentc device path and
+reads winre.wim through the same temporary drive-letter mechanism. Only
+the baseline can create the canary. An exclusively locked BCD still fails.
+An exported store cannot prove byte equality of the live hive.
+
+Inspect GASLUX_COLLECTOR_DETAIL for the field, exception, HRESULT and message.
+Typical Windows HRESULTs include 0x80070020 for sharing violations,
+0x80070005 for access denied and 0x80070002 or 0x80070003 for missing files
+or paths. GASLUX_COLLECTOR_READ is diagnostic only. Any failure suppresses
+all integrity and readiness markers.
+
+Run `python3 -m unittest auto_tests.tests.test_windows_integrity_collector`
+with pwsh on a POSIX host for file-level checks. These tests stand in for
+Windows device discovery and COM1. A real Windows baseline and return are
+still required to validate the mounted partitions and active hive.
