@@ -171,3 +171,25 @@ def test_mbr_fixture_does_not_pretend_uefi_proof(tmp_path):
     result = audit_candidate_target(**args)
     assert result["windowsLoaderFileHashMatches"] is False
     assert result["windowsBootVerified"] is False
+
+
+def test_nobara_rpm_db_usr_lib_sysimage_and_escaping_symlink(tmp_path):
+    import shutil
+
+    args = make_fixture(tmp_path, "nobara")
+    root = args["root"]
+    shutil.rmtree(root / "var" / "lib" / "rpm")
+    (root / "usr" / "lib" / "sysimage" / "rpm").mkdir(parents=True)
+    (root / "var" / "lib" / "rpm").symlink_to("../../usr/lib/sysimage/rpm")
+
+    res = audit_candidate_target(**args)
+    assert res["rpmDbPresent"] is True
+
+    # Escaping symlink outside usr/lib/sysimage/rpm must be rejected.
+    shutil.rmtree(root / "usr" / "lib" / "sysimage" / "rpm")
+    (root / "var" / "lib" / "rpm").unlink()
+    outside = tmp_path / "outside_rpm"
+    outside.mkdir()
+    (root / "var" / "lib" / "rpm").symlink_to(outside)
+    with pytest.raises(ProbeRefusal):
+        audit_candidate_target(**args)

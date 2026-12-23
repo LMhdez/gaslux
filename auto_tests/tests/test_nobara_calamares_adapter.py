@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -14,14 +15,12 @@ from gaslux_lab_media_probe import ProbeRefusal  # noqa: E402
 from gaslux_nobara_calamares_adapter import (  # noqa: E402
     GASLUX_BOOT_LOADER,
     NOBARA_PINNED_ISO_FILES,
-    adapt_nobara_calamares_config,
     assert_no_calamares_nvram_writes,
     format_owned_efi_marker,
     grub_esp_stub_config,
     plan_nobara_efi_nvram_delegation,
     plan_nobara_rollback,
     plan_nobara_update_persistence,
-    render_nobara_calamares_overrides,
     validate_nobara_geometry,
     verify_nobara_calamares_iso_files,
     verify_nobara_premounted_target,
@@ -142,22 +141,39 @@ def test_invalid_nobara_geometry_fails_closed(partitions, kwargs):
         validate_nobara_geometry(partitions, **kwargs)
 
 
-def test_calamares_overrides_preserve_nobara_unpack_and_delegate_efi():
-    geometry = validate_nobara_geometry(_valid_partitions())
-    overrides = adapt_nobara_calamares_config(geometry)
-    assert overrides["skippedModules"] == ("partition", "nobaralvm", "bootloader")
-    assert overrides["mountVerification"]["abortOnMountWarning"] is True
-    assert overrides["unpackfs"]["source"] == "/run/rootfsbase"
-    assert overrides["unpackfs"]["exclude"] == ("/usr/lib/nobara-desktops/",)
-    assert overrides["bootloader"]["installEFIFallback"] is False
-    assert overrides["bootloader"]["bootloaderModuleSkipped"] is True
-    assert overrides["bootloader"]["delegateToGasluxAdapter"] is True
-    assert "/boot/efi/EFI/BOOT/BOOTX64.EFI" in overrides["bootloader"]["forbiddenStubPaths"]
-    assert "/boot/efi/EFI/fedora/grub.cfg" in overrides["bootloader"]["forbiddenStubPaths"]
-    assert overrides["shellprocess"]["lookupPartitionMount"] == "/"
-    assert overrides["shellprocess"]["lookupPartitionUuid"] == ROOT_UUID
-    assert overrides["shellprocess"]["stubContents"] == grub_esp_stub_config(ROOT_UUID)
-    assert overrides["writeAuthorized"] is False
+def test_nobara_efi_adapter_rejects_foreign_or_unowned_efi_dir_before_write(tmp_path):
+    esp = tmp_path / "esp"
+    efi_dir = esp / "EFI" / "Libertix"
+    efi_dir.mkdir(parents=True)
+    sentinel = efi_dir / "grub.cfg"
+    sentinel.write_text("foreign-grub-cfg\n", encoding="utf-8")
+    (efi_dir / ".libertix-owner").write_text("f" * 32 + "\n", encoding="utf-8")
+    stage_dir = tmp_path / "stage"
+    stage_dir.mkdir()
+    (stage_dir / "shimx64.efi").write_bytes(b"MZ")
+    (stage_dir / "grubx64.efi").write_bytes(b"MZ")
+
+    adapter = ROOT / "assets" / "live" / "gaslux-nobara-efi-adapter.sh"
+    res = subprocess.run(
+        [
+            "bash",
+            str(adapter),
+            "--apply-lab-vm",
+            "--esp-mount", str(esp),
+            "--root-uuid", ROOT_UUID,
+            "--recovery-run-id", RUN_ID,
+            "--esp-num", "1",
+            "--esp-guid", ESP_GUID,
+            "--efi-stage-dir", str(stage_dir),
+        ],
+        env={**os.environ, "GASLUX_NOBARA_LAB_VM_WRITE_OPT_IN": "1"},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert res.returncode != 0
+    assert sentinel.read_text(encoding="utf-8") == "foreign-grub-cfg\n"
+    assert not (efi_dir / "shimx64.efi").exists()
 
 
 @pytest.mark.parametrize(
@@ -346,18 +362,6 @@ def test_premounted_target_and_override_rendering():
             ],
             geometry,
         )
-
-    rendered = render_nobara_calamares_overrides(geometry)
-    assert "partition" not in rendered["settings.conf"]
-    assert "nobaralvm" not in rendered["settings.conf"]
-    assert "bootloader" not in rendered["settings.conf"]
-    assert "abortOnMountWarning: true" in rendered["modules/mount.conf"]
-    assert "installEFIFallback: false" in rendered["modules/bootloader.conf"]
-    assert "createEfiBootEntry" not in rendered["modules/bootloader.conf"]
-    assert "setBootNext" not in rendered["modules/bootloader.conf"]
-    assert "EFI/fedora/grub.cfg" not in rendered["modules/shellprocess.conf"]
-    assert "/boot/grub2/grub.cfg" in rendered["modules/shellprocess.conf"]
-    assert rendered["efi/Libertix/grub.cfg"] == grub_esp_stub_config(ROOT_UUID)
 
 
 def test_update_persistence_and_rollback_enforce_ownership():

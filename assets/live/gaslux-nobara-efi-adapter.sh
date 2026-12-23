@@ -23,6 +23,7 @@ recovery_run_id=""
 esp_num=""
 esp_guid=""
 calamares_script=""
+efi_stage_dir=""
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -34,6 +35,7 @@ while [[ $# -gt 0 ]]; do
         --esp-num) esp_num="${2:-}"; shift 2 ;;
         --esp-guid) esp_guid="${2:-}"; shift 2 ;;
         --calamares-script) calamares_script="${2:-}"; shift 2 ;;
+        --efi-stage-dir) efi_stage_dir="${2:-}"; shift 2 ;;
         *) die "Unknown argument: $1" ;;
     esac
 done
@@ -133,15 +135,34 @@ PY
     exit 0
 fi
 
+if [[ -L "$efi_dir" ]]; then
+    die "EFI/Libertix must not be a symlink"
+fi
 if [[ -e "$efi_dir" ]]; then
-    [[ -f "$efi_dir/.libertix-owner" ]] || \
+    [[ -d "$efi_dir" && -f "$efi_dir/.libertix-owner" && ! -L "$efi_dir/.libertix-owner" ]] || \
         die "EFI/Libertix exists without an ownership marker"
     [[ "$(sed -n '1p' "$efi_dir/.libertix-owner" | tr -d '\r\n')" == "$recovery_run_id" ]] || \
         die "EFI/Libertix belongs to another recovery run"
 fi
 
+if [[ -n "$efi_stage_dir" ]]; then
+    [[ -d "$efi_stage_dir" && ! -L "$efi_stage_dir" ]] || die "Invalid --efi-stage-dir"
+    [[ -s "$efi_stage_dir/shimx64.efi" && ! -L "$efi_stage_dir/shimx64.efi" ]] || \
+        die "Staged shimx64.efi missing"
+    [[ -s "$efi_stage_dir/grubx64.efi" && ! -L "$efi_stage_dir/grubx64.efi" ]] || \
+        die "Staged grubx64.efi missing"
+fi
+
 mkdir -p "$efi_dir"
 printf '%s\n' "$recovery_run_id" > "$efi_dir/.libertix-owner"
+
+if [[ -n "$efi_stage_dir" ]]; then
+    install -m 0644 "$efi_stage_dir/shimx64.efi" "$efi_dir/shimx64.efi"
+    install -m 0644 "$efi_stage_dir/grubx64.efi" "$efi_dir/grubx64.efi"
+    if [[ -s "$efi_stage_dir/mmx64.efi" && ! -L "$efi_stage_dir/mmx64.efi" ]]; then
+        install -m 0644 "$efi_stage_dir/mmx64.efi" "$efi_dir/mmx64.efi"
+    fi
+fi
 
 # Write the validated root-UUID GRUB stub strictly inside the transaction-owned dir.
 printf '%s\n' "$stub_cfg" > "$efi_dir/grub.cfg"

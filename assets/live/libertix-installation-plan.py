@@ -197,21 +197,8 @@ def validate_allocation(allocation: dict[str, Any], windows_disk: dict[str, Any]
 
 
 def validate_plan(plan: Any, *, require_installer: bool = False) -> dict[str, Any]:
-    schema_target = plan
-    if (
-        os.environ.get("GASLUX_EXPERIMENTAL_NOBARA_BACKEND") == "1"
-        and isinstance(plan, dict)
-        and plan.get("firmware") == "uefi"
-        and isinstance(plan.get("distribution"), dict)
-        and plan["distribution"].get("id") == "nobara"
-        and plan["distribution"].get("osReleaseId") == "nobara"
-    ):
-        schema_target = {
-            **plan,
-            "distribution": {**plan["distribution"], "id": "zorin", "osReleaseId": "zorin"},
-        }
     try:
-        validate_json_schema("installation-plan.schema.json", schema_target)
+        validate_json_schema("installation-plan.schema.json", plan)
     except (OSError, UnicodeError, json.JSONDecodeError, ValueError) as error:
         raise PlanValidationError(f"installation plan schema validation failed: {error}") from error
 

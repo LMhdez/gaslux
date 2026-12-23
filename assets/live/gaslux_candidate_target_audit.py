@@ -121,7 +121,20 @@ def _check_specific(root: Path, distro: str, boot: str, root_uuid: str) -> dict:
     if distro == "nobara":
         if identity["ID"] != "nobara":
             raise ProbeRefusal("Not a native Nobara target")
-        _safe(root, "var/lib/rpm", directory=True)
+        rpm_dir = root / "usr" / "lib" / "sysimage" / "rpm"
+        if rpm_dir.exists():
+            _safe(root, "usr/lib/sysimage/rpm", directory=True)
+        else:
+            legacy_rpm = root / "var" / "lib" / "rpm"
+            if legacy_rpm.is_symlink():
+                _safe(root, "var", directory=True)
+                _safe(root, "var/lib", directory=True)
+                resolved = legacy_rpm.resolve(strict=True)
+                expected = _safe(root, "usr/lib/sysimage/rpm", directory=True).resolve(strict=True)
+                if resolved != expected:
+                    raise ProbeRefusal("Symlinked var/lib/rpm escapes authorized Nobara RPM DB")
+            else:
+                _safe(root, "var/lib/rpm", directory=True)
         grub = _safe(root, "boot/grub2/grub.cfg").read_text(encoding="utf-8")
         if "blscfg" not in grub and "linux" not in grub:
             raise ProbeRefusal("Missing Nobara GRUB2 kernel/BLS configuration")
