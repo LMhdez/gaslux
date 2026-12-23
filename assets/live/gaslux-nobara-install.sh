@@ -163,10 +163,10 @@ PY
     if command -v rsync >/dev/null 2>&1; then
         run_logged rsync -aHAX --stats \
             --exclude=/usr/lib/nobara-desktops/ \
-            --exclude=/boot/efi/* \
+            --exclude=/boot/efi \
             "$source_dir/" /mnt/target/
     else
-        (cd "$source_dir" && tar --xattrs --acls --selinux --exclude='./usr/lib/nobara-desktops/*' --exclude='./boot/efi/*' -cf - .) | \
+        (cd "$source_dir" && tar --xattrs --acls --selinux --exclude='./usr/lib/nobara-desktops/*' --exclude='./boot/efi' -cf - .) | \
             (cd /mnt/target && tar --xattrs --acls --selinux -xpf -)
     fi
 }
