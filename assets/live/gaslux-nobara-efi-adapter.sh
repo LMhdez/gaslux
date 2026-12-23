@@ -105,6 +105,19 @@ efi_dir="$esp_mount/EFI/Libertix"
 if [[ "$action" == "rollback" ]]; then
     [[ -d "$efi_dir" && -f "$efi_dir/.libertix-owner" ]] || \
         die "Refusing rollback: owned EFI/Libertix marker is missing"
+    [[ -f "$esp_mount/EFI/Microsoft/Boot/bootmgfw.efi" && ! -L "$esp_mount/EFI/Microsoft/Boot/bootmgfw.efi" ]] || \
+        die "Refusing rollback: Windows Boot Manager binary missing on ESP"
+    if [[ -z "${DISK:-}" ]]; then
+        esp_src="$(findmnt -n -o SOURCE "$esp_mount" 2>/dev/null || true)"
+        if [[ -n "$esp_src" && -b "$esp_src" ]]; then
+            esp_pk="$(lsblk -dnro PKNAME "$esp_src" 2>/dev/null || true)"
+            [[ -n "$esp_pk" ]] && DISK="/dev/$esp_pk"
+        fi
+    fi
+    export DISK="${DISK:-}"
+    export WINDOWS_DISK="${WINDOWS_DISK:-$DISK}"
+    ensure_windows_bootentry_for_current_esp_or_die "$esp_num" "$esp_guid"
+    nvram_snapshot="$(efibootmgr -v 2>/dev/null || true)"
     owner_text="$(cat "$efi_dir/.libertix-owner")"
     rollback_bootnum="$(
         PYTHONPATH="$SCRIPT_DIR" \
