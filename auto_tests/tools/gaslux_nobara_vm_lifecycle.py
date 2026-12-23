@@ -213,15 +213,16 @@ def _create_disposable_target_qcow2(
 ) -> dict:
     raw_disk = work / "target.raw"
     qcow2_disk = work / "target.qcow2"
-    disk_bytes = 34 * 1024**3
+    gib = 1024**3
+    disk_bytes = 35 * gib
     _run(["truncate", "-s", str(disk_bytes), str(raw_disk)])
     _run([
         "sgdisk",
         "--zap-all",
         "--new=1:2048:+256M", "--typecode=1:EF00", "--change-name=1:ESP",
-        "--new=2:0:+256M", "--typecode=2:0700", "--change-name=2:Windows",
-        "--new=3:0:+64M", "--typecode=3:0700", "--change-name=3:WinRE",
-        "--new=4:0:+32G", "--typecode=4:0700", "--change-name=4:LIBERTIXSTG",
+        "--new=2:2097152:+1G", "--typecode=2:0700", "--change-name=2:Windows",
+        "--new=3:71303168:+64M", "--typecode=3:0700", "--change-name=3:WinRE",
+        "--new=4:4194304:+8G", "--typecode=4:0700", "--change-name=4:LIBERTIXSTG",
         str(raw_disk),
     ])
 
@@ -243,9 +244,13 @@ def _create_disposable_target_qcow2(
         raise AssertionError("unreachable")
 
     esp_off, esp_sz = _part_extent(1)
-    win_off, win_sz = _part_extent(2)
+    win_off, _win_shrunk_sz = _part_extent(2)
     rec_off, rec_sz = _part_extent(3)
     stg_off, stg_sz = _part_extent(4)
+    # Windows was shrunk online from 33 GiB (1 GiB..34 GiB) to 1 GiB, leaving
+    # 8 GiB FAT32 staging at 2 GiB that expands to 32 GiB ext4 (2 GiB..34 GiB).
+    win_orig_sz = 33 * gib
+    final_sz = 32 * gib
 
     plan_id = "a1" * 16
     run_id = "b2" * 16
@@ -289,7 +294,7 @@ def _create_disposable_target_qcow2(
             "logicalSectorSizeBytes": 512,
             "partitionStyle": "GPT",
             "systemDrive": "C:",
-            "windows": {"number": 2, "offsetBytes": win_off, "sizeBytes": win_sz},
+            "windows": {"number": 2, "offsetBytes": win_off, "sizeBytes": win_orig_sz},
             "boot": {"number": 1, "offsetBytes": esp_off, "sizeBytes": esp_sz},
             "recovery": {"number": 3, "offsetBytes": rec_off, "sizeBytes": rec_sz},
             "installer": {
@@ -297,7 +302,7 @@ def _create_disposable_target_qcow2(
                 "offsetBytes": stg_off,
                 "finalOffsetBytes": stg_off,
                 "resizeMode": "windows-online",
-                "finalSizeBytes": stg_sz,
+                "finalSizeBytes": final_sz,
                 "stagingSizeBytes": stg_sz,
             },
         },
