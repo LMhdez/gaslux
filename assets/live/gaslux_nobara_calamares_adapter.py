@@ -484,6 +484,7 @@ def plan_nobara_rollback(
     esp_partition_number: int,
     esp_partition_guid: str,
     owner_marker_text: str,
+    require_windows_entry: bool = True,
 ) -> dict:
     """Build a fail-closed uninstall/rollback plan bound to transaction ownership."""
     bootnum = _parse_and_verify_owner_marker(
@@ -493,15 +494,6 @@ def plan_nobara_rollback(
         esp_partition_guid=esp_partition_guid,
     )
     bootentries = _load_uefi_bootentries_module()
-    windows_entries = bootentries.find_matching_boot_numbers(
-        efibootmgr_verbose_output,
-        description=WINDOWS_BOOT_DESCRIPTION,
-        loader_path=WINDOWS_BOOT_LOADER,
-        partition_number=esp_partition_number,
-        partition_guid=esp_partition_guid.lower(),
-    )
-    if not windows_entries:
-        raise ProbeRefusal("Refusing rollback when Windows Boot Manager entry is missing")
     owned_entries = bootentries.find_matching_boot_numbers(
         efibootmgr_verbose_output,
         description=GASLUX_BOOT_DESCRIPTION,
@@ -511,11 +503,20 @@ def plan_nobara_rollback(
     )
     if bootnum not in owned_entries:
         raise ProbeRefusal("Owned bootnum does not match an owned Libertix NVRAM entry")
+    windows_entries = bootentries.find_matching_boot_numbers(
+        efibootmgr_verbose_output,
+        description=WINDOWS_BOOT_DESCRIPTION,
+        loader_path=WINDOWS_BOOT_LOADER,
+        partition_number=esp_partition_number,
+        partition_guid=esp_partition_guid.lower(),
+    )
+    if require_windows_entry and not windows_entries:
+        raise ProbeRefusal("Refusing rollback when Windows Boot Manager entry is missing")
     return {
         "distributionId": "nobara",
         "recoveryRunId": recovery_run_id,
         "deleteOwnedBootNum": bootnum,
-        "restoreWindowsBootNum": windows_entries[0],
+        "restoreWindowsBootNum": windows_entries[0] if windows_entries else None,
         "removeOwnedEfiDir": GASLUX_OWNED_EFI_DIR,
         "delegatedActions": (
             "verify_owner_marker",

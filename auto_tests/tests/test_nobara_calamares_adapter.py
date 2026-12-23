@@ -430,3 +430,107 @@ def test_update_persistence_and_rollback_enforce_ownership():
             esp_partition_guid=ESP_GUID,
             owner_marker_text=marker,
         )
+
+
+def test_nobara_efi_rollback_refuses_nvram_mutation_before_ownership_proof(tmp_path: Path) -> None:
+    esp = tmp_path / "esp"
+    efi_dir = esp / "EFI/Libertix"
+    ms_dir = esp / "EFI/Microsoft/Boot"
+    efi_dir.mkdir(parents=True)
+    ms_dir.mkdir(parents=True)
+    (ms_dir / "bootmgfw.efi").write_text("MZ_SYNTHETIC", encoding="utf-8")
+    (efi_dir / ".libertix-owner").write_text(
+        format_owned_efi_marker(
+            recovery_run_id=RUN_ID,
+            bootnum="0002",
+            esp_partition_number=1,
+            esp_partition_guid=ESP_GUID,
+        ),
+        encoding="utf-8",
+    )
+
+    calls_log = tmp_path / "efibootmgr.calls"
+    fake_bin = tmp_path / "bin"
+    fake_bin.mkdir()
+    fake_efi = fake_bin / "efibootmgr"
+    fake_efi.write_text(
+        "#!/bin/bash\n"
+        f"echo \"$*\" >> '{calls_log}'\n"
+        "if [[ \"$1\" == \"-v\" ]]; then\n"
+        "  printf 'Boot0002* Libertix\\tHD(1,GPT,"
+        + ESP_GUID
+        + ",0x800,0x32000)/\\\\EFI\\\\Libertix\\\\shimx64.efi\\n'\n"
+        "  exit 0\n"
+        "fi\n"
+        "exit 99\n",
+        encoding="utf-8",
+    )
+    fake_efi.chmod(0o755)
+
+    env = os.environ.copy()
+    env["PATH"] = f"{fake_bin}:{env.get('PATH', '')}"
+    env["GASLUX_NOBARA_LAB_VM_WRITE_OPT_IN"] = "1"
+    env["DISK"] = "/dev/null"
+    env["WINDOWS_DISK"] = "/dev/null"
+
+    # Case 1: wrong recovery_run_id with missing Windows Boot Manager entry
+    res = subprocess.run(
+        [
+            "bash",
+            str(ROOT / "assets/live/gaslux-nobara-efi-adapter.sh"),
+            "--rollback-lab-vm",
+            "--esp-mount",
+            str(esp),
+            "--root-uuid",
+            ROOT_UUID,
+            "--recovery-run-id",
+            "f" * 32,
+            "--esp-num",
+            "1",
+            "--esp-guid",
+            ESP_GUID,
+        ],
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert res.returncode != 0
+    calls = calls_log.read_text(encoding="utf-8").splitlines() if calls_log.exists() else []
+    assert all(line.strip() == "-v" for line in calls), f"Unexpected NVRAM mutations: {calls}"
+
+    # Case 2: bootnum in marker does not match an owned Libertix NVRAM entry
+    calls_log.unlink(missing_ok=True)
+    (efi_dir / ".libertix-owner").write_text(
+        format_owned_efi_marker(
+            recovery_run_id=RUN_ID,
+            bootnum="0009",
+            esp_partition_number=1,
+            esp_partition_guid=ESP_GUID,
+        ),
+        encoding="utf-8",
+    )
+    res2 = subprocess.run(
+        [
+            "bash",
+            str(ROOT / "assets/live/gaslux-nobara-efi-adapter.sh"),
+            "--rollback-lab-vm",
+            "--esp-mount",
+            str(esp),
+            "--root-uuid",
+            ROOT_UUID,
+            "--recovery-run-id",
+            RUN_ID,
+            "--esp-num",
+            "1",
+            "--esp-guid",
+            ESP_GUID,
+        ],
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert res2.returncode != 0
+    calls2 = calls_log.read_text(encoding="utf-8").splitlines() if calls_log.exists() else []
+    assert all(line.strip() == "-v" for line in calls2), f"Unexpected NVRAM mutations: {calls2}"

@@ -103,10 +103,34 @@ declare -F run_logged >/dev/null 2>&1 || run_logged() { printf '+ %s\n' "$*"; "$
 
 efi_dir="$esp_mount/EFI/Libertix"
 if [[ "$action" == "rollback" ]]; then
-    [[ -d "$efi_dir" && -f "$efi_dir/.libertix-owner" ]] || \
+    [[ -d "$efi_dir" && ! -L "$efi_dir" && -f "$efi_dir/.libertix-owner" && ! -L "$efi_dir/.libertix-owner" ]] || \
         die "Refusing rollback: owned EFI/Libertix marker is missing"
     [[ -f "$esp_mount/EFI/Microsoft/Boot/bootmgfw.efi" && ! -L "$esp_mount/EFI/Microsoft/Boot/bootmgfw.efi" ]] || \
         die "Refusing rollback: Windows Boot Manager binary missing on ESP"
+    owner_text="$(cat "$efi_dir/.libertix-owner")"
+    # Strictly read-only ownership validation BEFORE any NVRAM mutation.
+    rollback_bootnum="$(
+        PYTHONPATH="$SCRIPT_DIR" \
+        GASLUX_RUN_ID="$recovery_run_id" \
+        GASLUX_ESP_NUM="$esp_num" \
+        GASLUX_ESP_GUID="$esp_guid" \
+        GASLUX_NVRAM_TEXT="$nvram_snapshot" \
+        GASLUX_OWNER_TEXT="$owner_text" \
+        python3 - <<'PY'
+import os
+from gaslux_nobara_calamares_adapter import plan_nobara_rollback
+
+plan = plan_nobara_rollback(
+    efibootmgr_verbose_output=os.environ["GASLUX_NVRAM_TEXT"],
+    recovery_run_id=os.environ["GASLUX_RUN_ID"],
+    esp_partition_number=int(os.environ["GASLUX_ESP_NUM"]),
+    esp_partition_guid=os.environ["GASLUX_ESP_GUID"],
+    owner_marker_text=os.environ["GASLUX_OWNER_TEXT"],
+    require_windows_entry=False,
+)
+print(plan["deleteOwnedBootNum"], end="")
+PY
+    )" || die "Nobara rollback ownership validation failed"
     if [[ -z "${DISK:-}" ]]; then
         esp_src="$(findmnt -n -o SOURCE "$esp_mount" 2>/dev/null || true)"
         if [[ -n "$esp_src" && -b "$esp_src" ]]; then
@@ -116,9 +140,9 @@ if [[ "$action" == "rollback" ]]; then
     fi
     export DISK="${DISK:-}"
     export WINDOWS_DISK="${WINDOWS_DISK:-$DISK}"
+    # Only after full ownership proof may we repair a missing Windows Boot Manager entry.
     ensure_windows_bootentry_for_current_esp_or_die "$esp_num" "$esp_guid"
     nvram_snapshot="$(efibootmgr -v 2>/dev/null || true)"
-    owner_text="$(cat "$efi_dir/.libertix-owner")"
     rollback_bootnum="$(
         PYTHONPATH="$SCRIPT_DIR" \
         GASLUX_RUN_ID="$recovery_run_id" \
@@ -139,7 +163,7 @@ plan = plan_nobara_rollback(
 )
 print(plan["deleteOwnedBootNum"], end="")
 PY
-    )" || die "Nobara rollback ownership validation failed"
+    )" || die "Nobara rollback Windows entry verification failed"
     efibootmgr -b "$rollback_bootnum" -B || die "Failed to delete owned Libertix boot entry"
     rm -rf "$efi_dir" || die "Failed to remove owned EFI/Libertix directory"
     remove_owned_temporary_efi_files "$esp_mount" || \
