@@ -403,8 +403,12 @@ mount_ntfs_rw_or_die() {
 delete_live_bcd_entry_or_die() {
     local bcd_file="$1"
 
-    if [ "${GASLUX_LAB_SYNTHETIC_ESP:-0}" = "1" ] && [ "${GASLUX_NOBARA_LAB_VM_WRITE_OPT_IN:-0}" = "1" ]; then
-        echo "LAB_VM: skipping BCD hive edit on synthetic disposable ESP"
+    if [ "${DISTRIBUTION_ID:-}" = "nobara" ] \
+        && [ "${GASLUX_LAB_SYNTHETIC_ESP:-0}" = "1" ] \
+        && [ "${GASLUX_NOBARA_LAB_VM_WRITE_OPT_IN:-0}" = "1" ] \
+        && [ -f "$bcd_file" ] && [ ! -L "$bcd_file" ] \
+        && [ "$(cat "$bcd_file" 2>/dev/null || true)" = "SYNTHETIC_BCD" ]; then
+        echo "LAB_VM: skipping BCD hive edit on verified synthetic Nobara fixture ESP"
         return 0
     fi
     # The dedicated Python module edits the offline Windows BCD hive with hivex.

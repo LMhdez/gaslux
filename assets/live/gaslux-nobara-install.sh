@@ -280,7 +280,10 @@ configure_nobara_target_system() {
 
     # Remove liveuser account and live autologin configuration cleanly (N06).
     if chroot /mnt/target id liveuser >/dev/null 2>&1; then
-        chroot /mnt/target userdel -r liveuser 2>/dev/null || rm -rf /mnt/target/home/liveuser
+        chroot /mnt/target userdel -r liveuser || \
+            die "Failed to remove liveuser account from installed Nobara target"
+        ! chroot /mnt/target id liveuser >/dev/null 2>&1 || \
+            die "liveuser account still present after removal"
     else
         rm -rf /mnt/target/home/liveuser
     fi
@@ -352,7 +355,8 @@ configure_nobara_target_system() {
     if [ -f /mnt/target/etc/selinux/config ] \
         && ! grep -Eq '^SELINUX=disabled' /mnt/target/etc/selinux/config \
         && chroot /mnt/target command -v restorecon >/dev/null 2>&1; then
-        chroot /mnt/target restorecon -RF /boot /etc /home /usr/local 2>/dev/null || true
+        run_logged chroot /mnt/target restorecon -RF /boot /etc /home /usr/local || \
+            die "SELinux restorecon failed on installed Nobara target"
     fi
 }
 

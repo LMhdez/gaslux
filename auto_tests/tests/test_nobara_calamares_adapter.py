@@ -534,3 +534,134 @@ def test_nobara_efi_rollback_refuses_nvram_mutation_before_ownership_proof(tmp_p
     assert res2.returncode != 0
     calls2 = calls_log.read_text(encoding="utf-8").splitlines() if calls_log.exists() else []
     assert all(line.strip() == "-v" for line in calls2), f"Unexpected NVRAM mutations: {calls2}"
+
+    # Direct ownership-only check (require_windows_entry=False) must still fail closed.
+    libertix_only = (
+        f"Boot0002* Libertix\tHD(1,GPT,{ESP_GUID},0x800,0x32000)"
+        r"/File(\EFI\Libertix\shimx64.efi)"
+        "\n"
+    )
+    valid_marker = format_owned_efi_marker(
+        recovery_run_id=RUN_ID,
+        bootnum="0002",
+        esp_partition_number=1,
+        esp_partition_guid=ESP_GUID,
+    )
+    with pytest.raises(ProbeRefusal, match="recovery_run_id mismatch"):
+        plan_nobara_rollback(
+            efibootmgr_verbose_output=libertix_only,
+            recovery_run_id="f" * 32,
+            esp_partition_number=1,
+            esp_partition_guid=ESP_GUID,
+            owner_marker_text=valid_marker,
+            require_windows_entry=False,
+        )
+    unowned_marker = format_owned_efi_marker(
+        recovery_run_id=RUN_ID,
+        bootnum="0009",
+        esp_partition_number=1,
+        esp_partition_guid=ESP_GUID,
+    )
+    with pytest.raises(ProbeRefusal, match="Owned bootnum does not match"):
+        plan_nobara_rollback(
+            efibootmgr_verbose_output=libertix_only,
+            recovery_run_id=RUN_ID,
+            esp_partition_number=1,
+            esp_partition_guid=ESP_GUID,
+            owner_marker_text=unowned_marker,
+            require_windows_entry=False,
+        )
+
+
+def test_nobara_efi_bridge_rejects_bad_esp_mount_and_disk_identity(tmp_path: Path) -> None:
+    real_esp = tmp_path / "real-esp"
+    real_esp.mkdir()
+    symlink_esp = tmp_path / "sym-esp"
+    symlink_esp.symlink_to(real_esp)
+
+    calls_log = tmp_path / "efibootmgr.calls"
+    fake_bin = tmp_path / "bin"
+    fake_bin.mkdir()
+    fake_efi = fake_bin / "efibootmgr"
+    fake_efi.write_text(
+        "#!/bin/bash\n"
+        f"echo \"$*\" >> '{calls_log}'\n"
+        "if [[ \"$1\" == \"-v\" ]]; then exit 0; fi\n"
+        "exit 99\n",
+        encoding="utf-8",
+    )
+    fake_efi.chmod(0o755)
+    # Force findmnt to report a non-vfat filesystem for real_esp.
+    fake_findmnt = fake_bin / "findmnt"
+    fake_findmnt.write_text(
+        "#!/bin/bash\n"
+        "if [[ \"$*\" == *\"SOURCE\"* ]]; then echo /dev/loop99p1; exit 0; fi\n"
+        "if [[ \"$*\" == *\"FSTYPE\"* ]]; then echo ext4; exit 0; fi\n"
+        "if [[ \"$*\" == *\"OPTIONS\"* ]]; then echo rw,relatime; exit 0; fi\n"
+        "exit 1\n",
+        encoding="utf-8",
+    )
+    fake_findmnt.chmod(0o755)
+
+    env = os.environ.copy()
+    env["PATH"] = f"{fake_bin}:{env.get('PATH', '')}"
+    env["GASLUX_NOBARA_LAB_VM_WRITE_OPT_IN"] = "1"
+
+    for mount_arg, expected_msg in (
+        (symlink_esp, "non-symlink"),
+        (real_esp, "vfat"),
+    ):
+        calls_log.unlink(missing_ok=True)
+        res = subprocess.run(
+            [
+                "bash",
+                str(ROOT / "assets/live/gaslux-nobara-efi-adapter.sh"),
+                "--apply-lab-vm",
+                "--esp-mount",
+                str(mount_arg),
+                "--root-uuid",
+                ROOT_UUID,
+                "--recovery-run-id",
+                RUN_ID,
+                "--esp-num",
+                "1",
+                "--esp-guid",
+                ESP_GUID,
+            ],
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert res.returncode != 0
+        assert expected_msg in (res.stdout + res.stderr)
+        calls = calls_log.read_text(encoding="utf-8").splitlines() if calls_log.exists() else []
+        assert all(line.strip() == "-v" for line in calls), f"Unexpected NVRAM mutations: {calls}"
+
+
+def test_synthetic_bcd_guard_confined_to_nobara_fixture(tmp_path: Path) -> None:
+    bcd = tmp_path / "BCD"
+    bcd.write_text("REGF_REAL_WINDOWS_HIVE", encoding="utf-8")
+    script = (
+        f"source '{ROOT / 'assets/live/libertix-install-runtime-common.sh'}'\n"
+        f"delete_live_bcd_entry_or_die '{bcd}'\n"
+    )
+    env = os.environ.copy()
+    env["DISTRIBUTION_ID"] = "nobara"
+    env["GASLUX_LAB_SYNTHETIC_ESP"] = "1"
+    env["GASLUX_NOBARA_LAB_VM_WRITE_OPT_IN"] = "1"
+    # Even with all flags set, non-SYNTHETIC_BCD content must NOT take the bypass.
+    res = subprocess.run(["bash", "-c", script], env=env, capture_output=True, text=True, check=False)
+    assert "skipping BCD hive edit" not in (res.stdout + res.stderr)
+
+    # With non-nobara distro, even SYNTHETIC_BCD must NOT take the bypass.
+    bcd.write_text("SYNTHETIC_BCD", encoding="utf-8")
+    env["DISTRIBUTION_ID"] = "mint"
+    res2 = subprocess.run(["bash", "-c", script], env=env, capture_output=True, text=True, check=False)
+    assert "skipping BCD hive edit" not in (res2.stdout + res2.stderr)
+
+    # Valid Nobara synthetic fixture takes the bypass cleanly.
+    env["DISTRIBUTION_ID"] = "nobara"
+    res3 = subprocess.run(["bash", "-c", script], env=env, capture_output=True, text=True, check=False)
+    assert res3.returncode == 0
+    assert "skipping BCD hive edit" in (res3.stdout + res3.stderr)

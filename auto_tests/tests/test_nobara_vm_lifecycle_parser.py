@@ -195,6 +195,17 @@ def test_disposable_plan_and_state_pass_real_validators(tmp_path: Path):
     assert res_no_policy.returncode != 0
 
 
+def test_parse_phase_receipt_rejects_duplicate_keys():
+    from gaslux_nobara_vm_lifecycle import LifecycleReceiptError, parse_phase_receipt
+
+    dup_log = (
+        "GASLUX_RECEIPT_INSTALL_RC=0\n"
+        "GASLUX_RECEIPT_INSTALL_RC=1\n"
+    )
+    with pytest.raises(LifecycleReceiptError, match="duplicate receipt key"):
+        parse_phase_receipt(dup_log, phase="INSTALL")
+
+
 def test_preflight_runner_environment_rejects_missing_tool(monkeypatch, tmp_path: Path):
     from gaslux_nobara_vm_lifecycle import preflight_runner_environment
 

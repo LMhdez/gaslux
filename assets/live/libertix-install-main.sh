@@ -258,6 +258,40 @@ WINDOWS_BOOT_PART=$(partition_at_offset "$WINDOWS_DISK" "$WINDOWS_BOOT_PARTITION
     die "Windows boot partition is not on the target disk"
 echo "Windows boot partition: $WINDOWS_BOOT_PART"
 
+if [ "$DISTRIBUTION_ID" = "nobara" ]; then
+    [ "${GASLUX_EXPERIMENTAL_NOBARA_BACKEND:-0}" = "1" ] || \
+        die "Refusing Nobara execution without GASLUX_EXPERIMENTAL_NOBARA_BACKEND=1"
+    [ "${GASLUX_NOBARA_LAB_VM_WRITE_OPT_IN:-0}" = "1" ] || \
+        die "Refusing Nobara disk/EFI/NVRAM writes without GASLUX_NOBARA_LAB_VM_WRITE_OPT_IN=1"
+    [ "$LIBERTIX_FIRMWARE_MODE" = "uefi" ] || \
+        die "Nobara backend requires UEFI/GPT firmware"
+    if [ -d /sys/firmware/efi/efivars ]; then
+        sb_var="$(ls /sys/firmware/efi/efivars/SecureBoot-* 2>/dev/null | head -n1 || true)"
+        if [ -n "$sb_var" ] && [ -r "$sb_var" ]; then
+            sb_byte="$(od -An -j4 -N1 -tu1 "$sb_var" 2>/dev/null | tr -d '[:space:]' || true)"
+            [ "$sb_byte" = "0" ] || \
+                die "Refusing Nobara installation while Secure Boot is enabled or unreadable"
+        fi
+    fi
+    [ "${LINUX_SIZE_GB:-0}" -ge 20 ] 2>/dev/null || \
+        die "Nobara planned final Linux partition capacity must be at least 20 GiB"
+    for nobara_req in \
+        /usr/local/lib/libertix/gaslux-nobara-install.sh \
+        /usr/local/lib/libertix/gaslux-nobara-efi-adapter.sh \
+        /usr/local/lib/libertix/gaslux_nobara_calamares_adapter.py; do
+        [ -f "$nobara_req" ] || die "Missing required Nobara helper: $nobara_req"
+    done
+    if [ -n "${GASLUX_ISO_SOURCE_OVERRIDE:-}" ]; then
+        iso_real="$(readlink -f "$GASLUX_ISO_SOURCE_OVERRIDE" 2>/dev/null || echo "")"
+        [ -n "$iso_real" ] || die "Invalid GASLUX_ISO_SOURCE_OVERRIDE"
+        for tgt_dev in "$LIVE_PART" "$WINDOWS_PART" "$WINDOWS_BOOT_PART"; do
+            tgt_real="$(readlink -f "$tgt_dev" 2>/dev/null || echo "$tgt_dev")"
+            [ "$iso_real" != "$tgt_real" ] || \
+                die "Refusing Nobara install: ISO source overlaps destination device $tgt_dev"
+        done
+    fi
+fi
+
 start_installation_state_step "live.preflight-verified"
 run_live_preflight
 python3 /usr/local/lib/libertix/libertix_windows_sharing.py preflight "$INSTALLATION_PLAN_PATH"

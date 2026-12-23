@@ -101,6 +101,57 @@ command -v efibootmgr >/dev/null 2>&1 || die "efibootmgr is required"
 source "$UEFI_ADAPTER_SH"
 declare -F run_logged >/dev/null 2>&1 || run_logged() { printf '+ %s\n' "$*"; "$@"; }
 
+verify_esp_mount_and_disk_identity() {
+    local esp_src_raw esp_fstype esp_opts esp_src actual_num actual_guid actual_pk actual_disk
+    local supplied_disk supplied_win_disk
+
+    [[ -n "$esp_mount" && -d "$esp_mount" && ! -L "$esp_mount" ]] || \
+        die "Refusing EFI operation: --esp-mount must be an existing non-symlink directory"
+    esp_src_raw="$(findmnt -n -o SOURCE --mountpoint "$esp_mount" 2>/dev/null | head -n1 || true)"
+    esp_fstype="$(findmnt -n -o FSTYPE --mountpoint "$esp_mount" 2>/dev/null | head -n1 || true)"
+    esp_opts="$(findmnt -n -o OPTIONS --mountpoint "$esp_mount" 2>/dev/null | head -n1 || true)"
+    [[ -n "$esp_src_raw" ]] || \
+        die "Refusing EFI operation: --esp-mount is not a mounted filesystem: $esp_mount"
+    [[ "$esp_fstype" == "vfat" ]] || \
+        die "Refusing EFI operation: --esp-mount filesystem must be vfat (got: $esp_fstype)"
+    [[ ",$esp_opts," == *",rw,"* ]] || \
+        die "Refusing EFI operation: --esp-mount is not mounted read-write (options: $esp_opts)"
+
+    esp_src="$(readlink -f "$esp_src_raw" 2>/dev/null || true)"
+    [[ -n "$esp_src" && -b "$esp_src" ]] || \
+        die "Refusing EFI operation: ESP mount source is not a block device: $esp_src_raw"
+
+    actual_num="$(cat "/sys/class/block/$(basename "$esp_src")/partition" 2>/dev/null || true)"
+    [[ "$actual_num" == "$esp_num" ]] || \
+        die "Refusing EFI operation: supplied --esp-num ($esp_num) != actual ($actual_num)"
+
+    actual_guid="$(blkid -s PARTUUID -o value "$esp_src" 2>/dev/null | tr '[:upper:]' '[:lower:]' || true)"
+    [[ -n "$actual_guid" && "$actual_guid" == "${esp_guid,,}" ]] || \
+        die "Refusing EFI operation: supplied --esp-guid (${esp_guid,,}) != actual ($actual_guid)"
+
+    actual_pk="$(lsblk -dnro PKNAME "$esp_src" 2>/dev/null | head -n1 || true)"
+    [[ -n "$actual_pk" ]] || \
+        die "Refusing EFI operation: cannot resolve parent disk for $esp_src"
+    actual_disk="$(readlink -f "/dev/$actual_pk" 2>/dev/null || true)"
+    [[ -n "$actual_disk" && -b "$actual_disk" ]] || \
+        die "Refusing EFI operation: parent disk is not a block device: /dev/$actual_pk"
+
+    if [[ -n "${DISK:-}" ]]; then
+        supplied_disk="$(readlink -f "$DISK" 2>/dev/null || echo "")"
+        [[ "$supplied_disk" == "$actual_disk" ]] || \
+            die "Refusing EFI operation: DISK ($DISK) != actual ESP parent disk ($actual_disk)"
+    fi
+    if [[ -n "${WINDOWS_DISK:-}" ]]; then
+        supplied_win_disk="$(readlink -f "$WINDOWS_DISK" 2>/dev/null || echo "")"
+        [[ "$supplied_win_disk" == "$actual_disk" ]] || \
+            die "Refusing EFI operation: WINDOWS_DISK ($WINDOWS_DISK) != actual ESP parent disk ($actual_disk)"
+    fi
+    export DISK="$actual_disk"
+    export WINDOWS_DISK="$actual_disk"
+}
+
+verify_esp_mount_and_disk_identity
+
 efi_dir="$esp_mount/EFI/Libertix"
 if [[ "$action" == "rollback" ]]; then
     [[ -d "$efi_dir" && ! -L "$efi_dir" && -f "$efi_dir/.libertix-owner" && ! -L "$efi_dir/.libertix-owner" ]] || \
@@ -131,15 +182,6 @@ plan = plan_nobara_rollback(
 print(plan["deleteOwnedBootNum"], end="")
 PY
     )" || die "Nobara rollback ownership validation failed"
-    if [[ -z "${DISK:-}" ]]; then
-        esp_src="$(findmnt -n -o SOURCE "$esp_mount" 2>/dev/null || true)"
-        if [[ -n "$esp_src" && -b "$esp_src" ]]; then
-            esp_pk="$(lsblk -dnro PKNAME "$esp_src" 2>/dev/null || true)"
-            [[ -n "$esp_pk" ]] && DISK="/dev/$esp_pk"
-        fi
-    fi
-    export DISK="${DISK:-}"
-    export WINDOWS_DISK="${WINDOWS_DISK:-$DISK}"
     # Only after full ownership proof may we repair a missing Windows Boot Manager entry.
     ensure_windows_bootentry_for_current_esp_or_die "$esp_num" "$esp_guid"
     nvram_snapshot="$(efibootmgr -v 2>/dev/null || true)"
@@ -179,8 +221,21 @@ fi
 if [[ -e "$efi_dir" ]]; then
     [[ -d "$efi_dir" && -f "$efi_dir/.libertix-owner" && ! -L "$efi_dir/.libertix-owner" ]] || \
         die "EFI/Libertix exists without an ownership marker"
-    [[ "$(sed -n '1p' "$efi_dir/.libertix-owner" | tr -d '\r\n')" == "$recovery_run_id" ]] || \
+    existing_lines="$(wc -l < "$efi_dir/.libertix-owner" | tr -d '[:space:]')"
+    existing_run="$(sed -n '1p' "$efi_dir/.libertix-owner" | tr -d '\r\n')"
+    [[ "$existing_run" == "$recovery_run_id" ]] || \
         die "EFI/Libertix belongs to another recovery run"
+    if [[ "$existing_lines" -ge 5 ]]; then
+        existing_esp_num="$(sed -n '3p' "$efi_dir/.libertix-owner" | tr -d '\r\n')"
+        existing_esp_guid="$(sed -n '4p' "$efi_dir/.libertix-owner" | tr -d '\r\n' | tr '[:upper:]' '[:lower:]')"
+        existing_loader="$(sed -n '5p' "$efi_dir/.libertix-owner" | tr -d '\r\n')"
+        [[ "$existing_esp_num" == "$esp_num" \
+            && "$existing_esp_guid" == "${esp_guid,,}" \
+            && "${existing_loader,,}" == "${LIBERTIX_BOOT_LOADER,,}" ]] || \
+            die "Existing EFI/Libertix ownership marker does not match current ESP identity"
+    elif [[ "$existing_lines" -ne 1 ]]; then
+        die "Incomplete/corrupt EFI/Libertix ownership marker (lines: $existing_lines)"
+    fi
 fi
 
 if [[ -n "$efi_stage_dir" ]]; then

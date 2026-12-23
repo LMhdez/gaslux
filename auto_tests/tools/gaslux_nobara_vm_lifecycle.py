@@ -98,7 +98,13 @@ def parse_phase_receipt(
         if "=" not in line:
             continue
         key, val = line[len(prefix) :].split("=", 1)
-        fields[key.strip()] = val.strip()
+        key = key.strip()
+        val = val.strip()
+        if key in fields:
+            raise LifecycleReceiptError(
+                f"Phase {phase} contains duplicate receipt key {key!r}: {fields[key]!r} vs {val!r}"
+            )
+        fields[key] = val
 
     if fields.get("RC") != "0":
         raise LifecycleReceiptError(
