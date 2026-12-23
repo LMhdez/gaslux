@@ -367,10 +367,14 @@ def _create_seed_and_live_boot_media(work: Path) -> tuple[Path, Path]:
     seed_img = work / "seed.img"
     _run(["truncate", "-s", "16M", str(seed_img)])
     _run(["mkfs.vfat", "-F", "32", "-n", "GASLUXSEED", str(seed_img)])
-    _run(["mmd", "-i", str(seed_img), "::/live"])
+    _run(["mmd", "-i", str(seed_img), "::/live", "::/live/schemas"])
     for item in sorted(ASSETS_LIVE.iterdir()):
         if item.is_file():
             _run(["mcopy", "-i", str(seed_img), str(item), f"::/live/{item.name}"])
+    for schema_name in ("installation-plan.schema.json", "installation-state.schema.json"):
+        schema_path = REPO_ROOT / "schemas" / schema_name
+        if schema_path.is_file():
+            _run(["mcopy", "-i", str(seed_img), str(schema_path), f"::/live/schemas/{schema_name}"])
 
     # Create read-only live boot ESP to boot Nobara ISO into serial console
     grub_cfg = work / "live-boot-grub.cfg"
@@ -468,7 +472,7 @@ def run_lifecycle(iso_path: Path, expected_sha256: str, evidence_dir: Path) -> d
             c1.sendline(
                 "mkdir -p /mnt/seed /usr/local/lib/libertix && "
                 "mount -o ro LABEL=GASLUXSEED /mnt/seed && "
-                "cp -f /mnt/seed/live/* /usr/local/lib/libertix/ && "
+                "cp -rf /mnt/seed/live/* /usr/local/lib/libertix/ && "
                 "chmod +x /usr/local/lib/libertix/*.sh /usr/local/lib/libertix/*.py && "
                 "umount /mnt/seed && "
                 "GASLUX_EXPERIMENTAL_NOBARA_BACKEND=1 "
