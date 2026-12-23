@@ -459,7 +459,7 @@ def _create_seed_and_live_boot_media(work: Path, run_id: str) -> tuple[Path, Pat
         "GASLUX_NOBARA_LAB_VM_WRITE_OPT_IN=1 \\\n"
         "GASLUX_LAB_SYNTHETIC_ESP=1 \\\n"
         "GASLUX_NOBARA_SERIAL_CONSOLE=1 \\\n"
-        "GASLUX_ISO_SOURCE_OVERRIDE=/dev/disk/by-label/Nobara-44 \\\n"
+        "GASLUX_ISO_SOURCE_OVERRIDE=/dev/disk/by-id/virtio-GASLUXISO \\\n"
         "LIBERTIX_FIRMWARE_MODE=uefi \\\n"
         "bash /usr/local/lib/libertix/libertix-install-main.sh\n"
         "rc=$?\n"
@@ -633,7 +633,7 @@ def run_lifecycle(iso_path: Path, expected_sha256: str, evidence_dir: Path) -> d
             "-drive", f"if=none,id=liveefi,file={live_efi_disk},format=raw,readonly=on",
             "-device", "virtio-blk-pci,drive=liveefi,bootindex=1",
             "-drive", f"if=none,id=labiso,file={iso_path},format=raw,readonly=on",
-            "-device", "virtio-blk-pci,drive=labiso,bootindex=2",
+            "-device", "virtio-blk-pci,drive=labiso,bootindex=2,serial=GASLUXISO",
             "-drive", f"if=none,id=seeddisk,file={seed_img},format=raw,readonly=on",
             "-device", "virtio-blk-pci,drive=seeddisk",
             "-serial", "stdio",
