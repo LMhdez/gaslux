@@ -22,8 +22,8 @@ class GoalSupervisorTests(unittest.TestCase):
 
     def test_full_release_matrix_and_no_silent_completions(self) -> None:
         result = supervisor.evaluate(self.goal, self.evidence)
-        self.assertEqual(result["total_required_gates"], 136)
-        self.assertEqual(result["remaining_gates"], 136)
+        self.assertEqual(result["total_required_gates"], 152)
+        self.assertEqual(result["remaining_gates"], 152)
         self.assertEqual(result["recorded_reviewed_gates"], 0)
         self.assertFalse(result["complete"])
         self.assertFalse(result["release_eligible"])
@@ -36,17 +36,29 @@ class GoalSupervisorTests(unittest.TestCase):
             ("mint", "source-authenticity"),
         )
 
-    def test_bazzite_legacy_bios_is_not_acceptance_target(self) -> None:
+    def test_uefi_only_backends_have_all_gates_for_each_uefi_platform(self) -> None:
         tasks, _ = supervisor.validate(self.goal, self.evidence)
-        self.assertNotIn(
-            ("bazzite", "windows10-bios-mbr"),
-            {(x["backend"], x["platform"]) for x in tasks},
-        )
+        for backend in ("bazzite", "nobara"):
+            with self.subTest(backend=backend):
+                self.assertEqual(
+                    {(x["platform"], x["gate"]) for x in tasks if x["backend"] == backend},
+                    {
+                        (platform, gate)
+                        for platform in ("windows10-uefi-gpt", "windows11-uefi-gpt")
+                        for gate in self.goal["gates"]
+                    },
+                )
 
-    def test_bazzite_legacy_bios_cannot_be_enabled(self) -> None:
-        self.goal["backends"][-1]["platforms"].append("windows10-bios-mbr")
-        with self.assertRaisesRegex(ValueError, "Bazzite BIOS"):
-            supervisor.evaluate(self.goal, self.evidence)
+    def test_uefi_only_backends_cannot_enable_legacy_bios(self) -> None:
+        for backend in ("bazzite", "nobara"):
+            with self.subTest(backend=backend):
+                configured = next(b for b in self.goal["backends"] if b["id"] == backend)
+                configured["platforms"].append("windows10-bios-mbr")
+                try:
+                    with self.assertRaisesRegex(ValueError, f"{configured['name']} BIOS"):
+                        supervisor.evaluate(self.goal, self.evidence)
+                finally:
+                    configured["platforms"].remove("windows10-bios-mbr")
 
     def test_unsupported_evidence_cannot_complete_a_gate(self) -> None:
         self.evidence["records"] = [{
@@ -101,7 +113,7 @@ class GoalSupervisorTests(unittest.TestCase):
         }]
         result = supervisor.evaluate(self.goal, self.evidence)
         self.assertEqual(result["recorded_reviewed_gates"], 1)
-        self.assertEqual(result["remaining_gates"], 135)
+        self.assertEqual(result["remaining_gates"], 151)
         self.assertFalse(result["release_eligible"])
         self.assertIn("NOT fetched", result["evidence_assurance"])
 
