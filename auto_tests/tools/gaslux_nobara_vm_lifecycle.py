@@ -436,6 +436,9 @@ def _create_seed_and_live_boot_media(work: Path, run_id: str) -> tuple[Path, Pat
         schema_path = REPO_ROOT / "schemas" / schema_name
         if schema_path.is_file():
             _run(["mcopy", "-i", str(seed_img), str(schema_path), f"::/live/schemas/{schema_name}"])
+    policy_path = REPO_ROOT / "Scripts" / "config" / "Libertix.InstallationPolicy.json"
+    if policy_path.is_file():
+        _run(["mcopy", "-i", str(seed_img), str(policy_path), "::/live/Libertix.InstallationPolicy.json"])
 
     scripts_dir = work / "guest-scripts"
     scripts_dir.mkdir(parents=True, exist_ok=True)
