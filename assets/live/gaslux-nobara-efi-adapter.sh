@@ -16,6 +16,7 @@ readonly UEFI_ADAPTER_SH="${GASLUX_UEFI_ADAPTER_SH:-$SCRIPT_DIR/libertix-uefi-ad
 die() { printf '%s\n' "GASLUX_NOBARA_EFI_ERROR: $*" >&2; exit 1; }
 
 plan_only=true
+action="apply"
 esp_mount="/mnt/target/boot/efi"
 root_uuid=""
 recovery_run_id=""
@@ -25,7 +26,8 @@ calamares_script=""
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
-        --apply-lab-vm) plan_only=false; shift ;;
+        --apply-lab-vm) plan_only=false; action="apply"; shift ;;
+        --rollback-lab-vm) plan_only=false; action="rollback"; shift ;;
         --esp-mount) esp_mount="${2:-}"; shift 2 ;;
         --root-uuid) root_uuid="${2:-}"; shift 2 ;;
         --recovery-run-id) recovery_run_id="${2:-}"; shift 2 ;;
@@ -97,6 +99,40 @@ command -v efibootmgr >/dev/null 2>&1 || die "efibootmgr is required"
 source "$UEFI_ADAPTER_SH"
 
 efi_dir="$esp_mount/EFI/Libertix"
+if [[ "$action" == "rollback" ]]; then
+    [[ -d "$efi_dir" && -f "$efi_dir/.libertix-owner" ]] || \
+        die "Refusing rollback: owned EFI/Libertix marker is missing"
+    owner_text="$(cat "$efi_dir/.libertix-owner")"
+    rollback_bootnum="$(
+        PYTHONPATH="$SCRIPT_DIR" \
+        GASLUX_RUN_ID="$recovery_run_id" \
+        GASLUX_ESP_NUM="$esp_num" \
+        GASLUX_ESP_GUID="$esp_guid" \
+        GASLUX_NVRAM_TEXT="$nvram_snapshot" \
+        GASLUX_OWNER_TEXT="$owner_text" \
+        python3 - <<'PY'
+import os
+from gaslux_nobara_calamares_adapter import plan_nobara_rollback
+
+plan = plan_nobara_rollback(
+    efibootmgr_verbose_output=os.environ["GASLUX_NVRAM_TEXT"],
+    recovery_run_id=os.environ["GASLUX_RUN_ID"],
+    esp_partition_number=int(os.environ["GASLUX_ESP_NUM"]),
+    esp_partition_guid=os.environ["GASLUX_ESP_GUID"],
+    owner_marker_text=os.environ["GASLUX_OWNER_TEXT"],
+)
+print(plan["deleteOwnedBootNum"], end="")
+PY
+    )" || die "Nobara rollback ownership validation failed"
+    efibootmgr -b "$rollback_bootnum" -B || die "Failed to delete owned Libertix boot entry"
+    rm -rf "$efi_dir" || die "Failed to remove owned EFI/Libertix directory"
+    remove_owned_temporary_efi_files "$esp_mount" || \
+        die "temporary EFI/LibertixInstaller cleanup could not be verified"
+    ensure_windows_bootentry_for_current_esp_or_die "$esp_num" "$esp_guid"
+    sync
+    exit 0
+fi
+
 if [[ -e "$efi_dir" ]]; then
     [[ -f "$efi_dir/.libertix-owner" ]] || \
         die "EFI/Libertix exists without an ownership marker"

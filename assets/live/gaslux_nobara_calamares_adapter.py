@@ -12,8 +12,10 @@ disk-write authority or enables Nobara in the production catalog.
 
 from __future__ import annotations
 
+import hashlib
 import importlib.util
 import re
+import stat
 import sys
 from pathlib import Path
 
@@ -363,5 +365,294 @@ def plan_nobara_efi_nvram_delegation(
         "calamaresDirectNvramWritesAllowed": False,
         "fallbackEfiOverwriteAllowed": False,
         "windowsBootEntryPreserved": bool(windows_entries),
+        "writeAuthorized": False,
+    }
+
+
+def _safe_regular_file(root: Path, rel_path: str) -> Path:
+    if not isinstance(rel_path, str) or not rel_path:
+        raise ProbeRefusal("Invalid relative path")
+    parts = Path(rel_path.lstrip("/")).parts
+    if not parts or ".." in parts or "." in parts:
+        raise ProbeRefusal(f"Unsafe path traversal: {rel_path!r}")
+    cur = root
+    for part in parts:
+        cur = cur / part
+        try:
+            mode = cur.lstat().st_mode
+        except OSError as exc:
+            raise ProbeRefusal(f"Missing pinned Calamares file: {rel_path}") from exc
+        if stat.S_ISLNK(mode):
+            raise ProbeRefusal(f"Symlink refused in pinned Calamares path: {rel_path}")
+    if not cur.is_file() or cur.stat().st_size == 0:
+        raise ProbeRefusal(f"Pinned Calamares file missing or empty: {rel_path}")
+    return cur
+
+
+def verify_nobara_calamares_iso_files(rootfs: Path) -> dict:
+    """Verify all pinned Nobara 44 Calamares config/module files against SHA-256."""
+    if (
+        not isinstance(rootfs, Path)
+        or not rootfs.is_absolute()
+        or rootfs.is_symlink()
+        or not rootfs.is_dir()
+    ):
+        raise ProbeRefusal("rootfs must be an absolute non-symlink directory")
+    verified: dict[str, str] = {}
+    for rel_path, expected_sha in NOBARA_PINNED_ISO_FILES.items():
+        target = _safe_regular_file(rootfs, rel_path)
+        actual = hashlib.sha256(target.read_bytes()).hexdigest()
+        if actual != expected_sha:
+            raise ProbeRefusal(
+                f"Calamares file SHA-256 mismatch for {rel_path}: "
+                f"expected {expected_sha}, got {actual}"
+            )
+        verified[rel_path] = actual
+    return {
+        "distributionId": "nobara",
+        "isoSha256": NOBARA_PINNED_ISO_SHA256,
+        "verifiedFiles": verified,
+        "writeAuthorized": False,
+    }
+
+
+def verify_nobara_premounted_target(mounts: list[dict], geometry_plan: dict) -> dict:
+    """Fail closed unless Gaslux-prepared / and /boot/efi are mounted read-write."""
+    if not isinstance(geometry_plan, dict) or geometry_plan.get("distributionId") != "nobara":
+        raise ProbeRefusal("geometry_plan must come from validate_nobara_geometry")
+    if not isinstance(mounts, list) or not mounts:
+        raise ProbeRefusal("mounts must be a non-empty list")
+
+    seen: dict[str, dict] = {}
+    for entry in mounts:
+        if not isinstance(entry, dict):
+            raise ProbeRefusal("mount entry must be a dict")
+        mp = entry.get("mountPoint")
+        if mp == "/boot":
+            raise ProbeRefusal("Separate /boot mount is forbidden for Nobara single-root geometry")
+        if mp not in {"/", "/boot/efi"}:
+            raise ProbeRefusal(f"Unexpected target mountPoint: {mp!r}")
+        if mp in seen:
+            raise ProbeRefusal(f"Duplicate target mountPoint: {mp!r}")
+        if entry.get("readOnly") is True:
+            raise ProbeRefusal(f"Target mountPoint is read-only: {mp}")
+        seen[mp] = entry
+
+    if "/" not in seen or "/boot/efi" not in seen:
+        raise ProbeRefusal("Both '/' and '/boot/efi' must be premounted before Calamares unpackfs")
+
+    root_m = seen["/"]
+    esp_m = seen["/boot/efi"]
+    if root_m.get("fs") != "ext4" or root_m.get("uuid") != geometry_plan["rootUuid"]:
+        raise ProbeRefusal("Premounted '/' does not match validated ext4 root UUID")
+    if (
+        esp_m.get("fs") not in {"vfat", "fat", "fat32"}
+        or esp_m.get("uuid") != geometry_plan["espUuid"]
+    ):
+        raise ProbeRefusal("Premounted '/boot/efi' does not match validated FAT ESP UUID")
+
+    return {
+        "distributionId": "nobara",
+        "premountedVerified": True,
+        "rootUuid": geometry_plan["rootUuid"],
+        "espUuid": geometry_plan["espUuid"],
+        "writeAuthorized": False,
+    }
+
+
+def render_nobara_calamares_overrides(geometry_plan: dict) -> dict[str, str]:
+    """Render deterministic Calamares override files for Gaslux-owned geometry."""
+    overrides = adapt_nobara_calamares_config(geometry_plan)
+    root_uuid = overrides["mountVerification"]["rootUuid"]
+    stub_cfg = overrides["shellprocess"]["stubContents"]
+
+    settings_conf = (
+        "---\n"
+        "modules-search: [ local ]\n"
+        "sequence:\n"
+        "- exec:\n"
+        "  - mount\n"
+        "  - unpackfs\n"
+        "  - machineid\n"
+        "  - fstab\n"
+        "  - localecfg\n"
+        "  - luksbootkeyfile\n"
+        "  - initcpiocfg\n"
+        "  - initcpio\n"
+        "  - networkcfg\n"
+        "  - displaymanager\n"
+        "  - hwclock\n"
+        "  - services-systemd\n"
+        "  - dracut\n"
+        "  - bootloader\n"
+        "  - shellprocess@desktop\n"
+        "  - umount\n"
+        "dont-chroot: false\n"
+        "oem-setup: false\n"
+        "disable-cancel: false\n"
+        "disable-cancel-during-exec: true\n"
+        "quit-at-end: true\n"
+    )
+    mount_conf = (
+        "---\n"
+        "extraMounts: []\n"
+        "mountOptions:\n"
+        "  - filesystem: ext4\n"
+        "    options: [ defaults, noatime ]\n"
+        "  - filesystem: vfat\n"
+        "    options: [ umask=0077 ]\n"
+        "abortOnMountWarning: true\n"
+    )
+    bootloader_conf = (
+        "---\n"
+        "efiBootLoader: \"sb-shim\"\n"
+        "efiBootloaderId: \"fedora\"\n"
+        "installEFIFallback: false\n"
+        "createEfiBootEntry: false\n"
+        "setBootNext: false\n"
+        f"grubCfgPath: \"{NOBARA_GRUB_CFG_PATH}\"\n"
+    )
+    shellprocess_conf = (
+        "---\n"
+        "dontChroot: false\n"
+        "timeout: 120\n"
+        "script:\n"
+        f'  - "# Gaslux single-root UUID={root_uuid}; EFI delegated"\n'
+        f'  - "grub2-mkconfig -o {NOBARA_GRUB_CFG_PATH}"\n'
+    )
+    rendered = {
+        "settings.conf": settings_conf,
+        "modules/mount.conf": mount_conf,
+        "modules/bootloader.conf": bootloader_conf,
+        "modules/shellprocess_gaslux.conf": shellprocess_conf,
+        "efi/Libertix/grub.cfg": stub_cfg,
+    }
+    for text in rendered.values():
+        assert_no_calamares_nvram_writes(text)
+    return rendered
+
+
+def _parse_and_verify_owner_marker(
+    owner_marker_text: str,
+    *,
+    recovery_run_id: str,
+    esp_partition_number: int,
+    esp_partition_guid: str,
+) -> str:
+    if not isinstance(owner_marker_text, str):
+        raise ProbeRefusal("owner_marker_text must be a string")
+    lines = [line.rstrip("\r") for line in owner_marker_text.splitlines()]
+    if len(lines) < 5:
+        raise ProbeRefusal("Incomplete .libertix-owner marker")
+    run_id, bootnum, esp_num_str, guid, loader = lines[:5]
+    if run_id != recovery_run_id or not _RUN_ID_RE.fullmatch(run_id):
+        raise ProbeRefusal("Owner marker recovery_run_id mismatch")
+    if not _BOOTNUM_RE.fullmatch(bootnum):
+        raise ProbeRefusal("Owner marker bootnum invalid")
+    if esp_num_str != str(esp_partition_number):
+        raise ProbeRefusal("Owner marker ESP partition number mismatch")
+    if guid.lower() != esp_partition_guid.lower():
+        raise ProbeRefusal("Owner marker ESP partition GUID mismatch")
+    if loader != GASLUX_BOOT_LOADER:
+        raise ProbeRefusal("Owner marker loader path mismatch")
+    return bootnum.upper()
+
+
+def plan_nobara_update_persistence(
+    *,
+    root_uuid: str,
+    recovery_run_id: str,
+    grub_cfg_text: str,
+    efi_stub_text: str,
+    owner_marker_text: str,
+    nvram_verbose_output: str,
+    esp_partition_number: int,
+    esp_partition_guid: str,
+) -> dict:
+    """Verify Nobara kernel/GRUB update persistence without NVRAM hijacking."""
+    expected_stub = grub_esp_stub_config(root_uuid)
+    if efi_stub_text != expected_stub:
+        raise ProbeRefusal("EFI/Libertix/grub.cfg stub drifted from transaction root UUID")
+    if not isinstance(grub_cfg_text, str) or (
+        "blscfg" not in grub_cfg_text and "linux" not in grub_cfg_text
+    ):
+        raise ProbeRefusal("/boot/grub2/grub.cfg missing valid kernel/BLS boot configuration")
+    if "EFI/fedora/grub.cfg" in grub_cfg_text:
+        raise ProbeRefusal("Unexpected reference to unowned EFI/fedora/grub.cfg")
+
+    bootnum = _parse_and_verify_owner_marker(
+        owner_marker_text,
+        recovery_run_id=recovery_run_id,
+        esp_partition_number=esp_partition_number,
+        esp_partition_guid=esp_partition_guid,
+    )
+    delegation = plan_nobara_efi_nvram_delegation(
+        efibootmgr_verbose_output=nvram_verbose_output,
+        recovery_run_id=recovery_run_id,
+        esp_partition_number=esp_partition_number,
+        esp_partition_guid=esp_partition_guid,
+        root_uuid=root_uuid,
+    )
+    if bootnum not in delegation["ownedGasluxBootEntries"]:
+        raise ProbeRefusal("Owned Gaslux NVRAM entry missing after update")
+    if not delegation["windowsBootEntryPreserved"]:
+        raise ProbeRefusal("Windows Boot Manager entry missing after update")
+
+    return {
+        "distributionId": "nobara",
+        "updatePersistenceVerified": True,
+        "ownedBootNum": bootnum,
+        "windowsBootEntries": delegation["windowsBootEntries"],
+        "writeAuthorized": False,
+    }
+
+
+def plan_nobara_rollback(
+    *,
+    efibootmgr_verbose_output: str,
+    recovery_run_id: str,
+    esp_partition_number: int,
+    esp_partition_guid: str,
+    owner_marker_text: str,
+) -> dict:
+    """Build a fail-closed uninstall/rollback plan bound to transaction ownership."""
+    bootnum = _parse_and_verify_owner_marker(
+        owner_marker_text,
+        recovery_run_id=recovery_run_id,
+        esp_partition_number=esp_partition_number,
+        esp_partition_guid=esp_partition_guid,
+    )
+    bootentries = _load_uefi_bootentries_module()
+    windows_entries = bootentries.find_matching_boot_numbers(
+        efibootmgr_verbose_output,
+        description=WINDOWS_BOOT_DESCRIPTION,
+        loader_path=WINDOWS_BOOT_LOADER,
+        partition_number=esp_partition_number,
+        partition_guid=esp_partition_guid.lower(),
+    )
+    if not windows_entries:
+        raise ProbeRefusal("Refusing rollback when Windows Boot Manager entry is missing")
+    owned_entries = bootentries.find_matching_boot_numbers(
+        efibootmgr_verbose_output,
+        description=GASLUX_BOOT_DESCRIPTION,
+        loader_path=GASLUX_BOOT_LOADER,
+        partition_number=esp_partition_number,
+        partition_guid=esp_partition_guid.lower(),
+    )
+    if bootnum not in owned_entries:
+        raise ProbeRefusal("Owned bootnum does not match an owned Libertix NVRAM entry")
+    return {
+        "distributionId": "nobara",
+        "recoveryRunId": recovery_run_id,
+        "deleteOwnedBootNum": bootnum,
+        "restoreWindowsBootNum": windows_entries[0],
+        "removeOwnedEfiDir": GASLUX_OWNED_EFI_DIR,
+        "delegatedActions": (
+            "verify_owner_marker",
+            "delete_owned_bootnum",
+            "remove_owned_efi_dir",
+            "restore_windows_bootorder",
+            "verify_windows_integrity",
+        ),
         "writeAuthorized": False,
     }

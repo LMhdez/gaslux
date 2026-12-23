@@ -4,7 +4,7 @@
 
 ## Nobara 44 — ISO live UEFI
 
-O [ensaio Nobara](../.github/workflows/gaslux-nobara-live.yml) usa o harness QEMU/OVMF de Q4OS e Mint para iniciar a ISO Desktop fixada por tamanho e SHA-256. A VM recebe a ISO e a ESP sintética em leitura, com NVRAM efémera. O máximo de evidência deste ensaio é **arranque live até login série**. A identificação da edição e os gates de instalação, retorno ao Windows, atualização e recuperação estão no [dossier Nobara](distro-backends/NOBARA.md). O resultado de cada execução pertence ao check do HEAD correspondente da PR.
+O [ensaio Nobara](../.github/workflows/gaslux-nobara-live.yml) usa o harness QEMU/OVMF de Q4OS e Mint para iniciar a ISO Desktop fixada por tamanho e SHA-256. A VM recebe a ISO e a ESP sintética em leitura, com NVRAM efémera. O máximo de evidência deste ensaio é **arranque live até login série** (comprovado no run [#51165530850](https://github.com/LMhdez/gaslux/actions/runs/51165530850), artefacto `17593393614`, baseline `ebbe5e2`). A execução do ciclo completo instalado (`install`, `linux-first-boot`, `windows-return`, `linux-update-reboot`, `uninstall-windows-integrity`) permanece **BLOCKED** por dependência externa da mídia base Windows privada (`gaslux-private-windows-media` / `full-installed-lifecycle` em `main`). A identificação da edição e os contratos estão no [dossier Nobara](distro-backends/NOBARA.md). O resultado de cada execução pertence ao check do HEAD correspondente da PR.
 
 ## MINT-LEAN-VM-DESIGN-01 — topologia compacta não admitida (22-11-2026 UTC)
 

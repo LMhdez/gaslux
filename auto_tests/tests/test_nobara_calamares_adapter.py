@@ -13,12 +13,18 @@ sys.path.insert(0, str(ROOT / "assets/live"))
 from gaslux_lab_media_probe import ProbeRefusal  # noqa: E402
 from gaslux_nobara_calamares_adapter import (  # noqa: E402
     GASLUX_BOOT_LOADER,
+    NOBARA_PINNED_ISO_FILES,
     adapt_nobara_calamares_config,
     assert_no_calamares_nvram_writes,
     format_owned_efi_marker,
     grub_esp_stub_config,
     plan_nobara_efi_nvram_delegation,
+    plan_nobara_rollback,
+    plan_nobara_update_persistence,
+    render_nobara_calamares_overrides,
     validate_nobara_geometry,
+    verify_nobara_calamares_iso_files,
+    verify_nobara_premounted_target,
 )
 
 ROOT_UUID = "12345678-1234-1234-1234-123456789abc"
@@ -265,3 +271,155 @@ def test_efi_bridge_script_defaults_to_plan_only_and_gates_apply():
     )
     assert refused.returncode != 0
     assert "GASLUX_NOBARA_LAB_VM_WRITE_OPT_IN=1" in refused.stderr
+
+    rollback_refused = subprocess.run(
+        [
+            "bash",
+            str(bridge),
+            "--rollback-lab-vm",
+            "--root-uuid",
+            ROOT_UUID,
+            "--recovery-run-id",
+            RUN_ID,
+            "--esp-num",
+            "1",
+            "--esp-guid",
+            ESP_GUID,
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert rollback_refused.returncode != 0
+    assert "GASLUX_NOBARA_LAB_VM_WRITE_OPT_IN=1" in rollback_refused.stderr
+
+
+def test_verify_pinned_calamares_iso_files_rejects_tampering_and_symlinks(tmp_path):
+    rootfs = tmp_path / "squashfs"
+    rootfs.mkdir()
+    # Missing files fail closed.
+    with pytest.raises(ProbeRefusal, match="Missing pinned Calamares file"):
+        verify_nobara_calamares_iso_files(rootfs)
+
+    # Mismatched SHA-256 fails closed.
+    for rel_path in NOBARA_PINNED_ISO_FILES:
+        target = rootfs / rel_path.lstrip("/")
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text("tampered", encoding="utf-8")
+    with pytest.raises(ProbeRefusal, match="SHA-256 mismatch"):
+        verify_nobara_calamares_iso_files(rootfs)
+
+    # Symlink fails closed.
+    first_rel = next(iter(NOBARA_PINNED_ISO_FILES))
+    first_path = rootfs / first_rel.lstrip("/")
+    first_path.unlink()
+    first_path.symlink_to("/etc/passwd")
+    with pytest.raises(ProbeRefusal, match="Symlink refused"):
+        verify_nobara_calamares_iso_files(rootfs)
+
+
+def test_premounted_target_and_override_rendering():
+    geometry = validate_nobara_geometry(_valid_partitions())
+    mounts = [
+        {"mountPoint": "/", "fs": "ext4", "uuid": ROOT_UUID, "readOnly": False},
+        {"mountPoint": "/boot/efi", "fs": "vfat", "uuid": ESP_UUID, "readOnly": False},
+    ]
+    res = verify_nobara_premounted_target(mounts, geometry)
+    assert res["premountedVerified"] is True
+    assert res["writeAuthorized"] is False
+
+    # Reject read-only mount, separate /boot, or wrong UUID.
+    with pytest.raises(ProbeRefusal, match="read-only"):
+        verify_nobara_premounted_target(
+            [{"mountPoint": "/", "fs": "ext4", "uuid": ROOT_UUID, "readOnly": True}, mounts[1]],
+            geometry,
+        )
+    with pytest.raises(ProbeRefusal, match="Separate /boot"):
+        verify_nobara_premounted_target(
+            mounts + [{"mountPoint": "/boot", "fs": "ext4", "uuid": ROOT_UUID, "readOnly": False}],
+            geometry,
+        )
+    with pytest.raises(ProbeRefusal, match="root UUID"):
+        verify_nobara_premounted_target(
+            [
+                {"mountPoint": "/", "fs": "ext4", "uuid": "87654321-4321-4321-4321-cba987654321"},
+                mounts[1],
+            ],
+            geometry,
+        )
+
+    rendered = render_nobara_calamares_overrides(geometry)
+    assert "partition" not in rendered["settings.conf"]
+    assert "nobaralvm" not in rendered["settings.conf"]
+    assert "abortOnMountWarning: true" in rendered["modules/mount.conf"]
+    assert "installEFIFallback: false" in rendered["modules/bootloader.conf"]
+    assert "createEfiBootEntry: false" in rendered["modules/bootloader.conf"]
+    assert rendered["efi/Libertix/grub.cfg"] == grub_esp_stub_config(ROOT_UUID)
+
+
+def test_update_persistence_and_rollback_enforce_ownership():
+    marker = format_owned_efi_marker(
+        recovery_run_id=RUN_ID,
+        bootnum="0002",
+        esp_partition_number=1,
+        esp_partition_guid=ESP_GUID,
+    )
+    stub = grub_esp_stub_config(ROOT_UUID)
+    grub_cfg = "insmod blscfg\nblscfg\n"
+
+    persisted = plan_nobara_update_persistence(
+        root_uuid=ROOT_UUID,
+        recovery_run_id=RUN_ID,
+        grub_cfg_text=grub_cfg,
+        efi_stub_text=stub,
+        owner_marker_text=marker,
+        nvram_verbose_output=EFIBOOTMGR_SAMPLE,
+        esp_partition_number=1,
+        esp_partition_guid=ESP_GUID,
+    )
+    assert persisted["updatePersistenceVerified"] is True
+    assert persisted["ownedBootNum"] == "0002"
+    assert persisted["writeAuthorized"] is False
+
+    # Reject drifted stub or foreign owner marker.
+    with pytest.raises(ProbeRefusal, match="stub drifted"):
+        plan_nobara_update_persistence(
+            root_uuid=ROOT_UUID,
+            recovery_run_id=RUN_ID,
+            grub_cfg_text=grub_cfg,
+            efi_stub_text="search --set=root wrong\n",
+            owner_marker_text=marker,
+            nvram_verbose_output=EFIBOOTMGR_SAMPLE,
+            esp_partition_number=1,
+            esp_partition_guid=ESP_GUID,
+        )
+
+    rollback = plan_nobara_rollback(
+        efibootmgr_verbose_output=EFIBOOTMGR_SAMPLE,
+        recovery_run_id=RUN_ID,
+        esp_partition_number=1,
+        esp_partition_guid=ESP_GUID,
+        owner_marker_text=marker,
+    )
+    assert rollback["deleteOwnedBootNum"] == "0002"
+    assert rollback["restoreWindowsBootNum"] == "0001"
+    assert rollback["removeOwnedEfiDir"] == "EFI/Libertix"
+    assert rollback["writeAuthorized"] is False
+
+    # Reject rollback if recovery_run_id does not match marker or Windows entry is absent.
+    with pytest.raises(ProbeRefusal, match="recovery_run_id mismatch"):
+        plan_nobara_rollback(
+            efibootmgr_verbose_output=EFIBOOTMGR_SAMPLE,
+            recovery_run_id="f" * 32,
+            esp_partition_number=1,
+            esp_partition_guid=ESP_GUID,
+            owner_marker_text=marker,
+        )
+    with pytest.raises(ProbeRefusal, match="Windows Boot Manager"):
+        plan_nobara_rollback(
+            efibootmgr_verbose_output=EFIBOOTMGR_SAMPLE.splitlines()[1] + "\n",
+            recovery_run_id=RUN_ID,
+            esp_partition_number=1,
+            esp_partition_guid=ESP_GUID,
+            owner_marker_text=marker,
+        )

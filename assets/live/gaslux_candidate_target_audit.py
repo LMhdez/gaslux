@@ -19,6 +19,7 @@ _TARGETS = {
     "popos": ("ext4", "system76"),
     "q4os": ("ext4", "q4os-native"),
     "bazzite": ("btrfs", "fedora-atomic"),
+    "nobara": ("ext4", "nobara-calamares"),
 }
 
 
@@ -117,6 +118,21 @@ def _check_specific(root: Path, distro: str, boot: str, root_uuid: str) -> dict:
         if not entries or not any("ostree" in x.read_text(encoding="utf-8") for x in entries):
             raise ProbeRefusal("Missing Bazzite Atomic boot entry")
         return {"osReleaseId": identity["ID"], "atomicDeploymentEvidencePresent": True}
+    if distro == "nobara":
+        if identity["ID"] != "nobara":
+            raise ProbeRefusal("Not a native Nobara target")
+        _safe(root, "var/lib/rpm", directory=True)
+        grub = _safe(root, "boot/grub2/grub.cfg").read_text(encoding="utf-8")
+        if "blscfg" not in grub and "linux" not in grub:
+            raise ProbeRefusal("Missing Nobara GRUB2 kernel/BLS configuration")
+        entries_dir = _safe(root, "boot/loader/entries", directory=True)
+        entries = [x for x in entries_dir.glob("*.conf") if x.is_file() and not x.is_symlink()]
+        if not entries:
+            raise ProbeRefusal("Missing Nobara BLS kernel entry")
+        efi_stub = _safe(root, "boot/efi/EFI/Libertix/grub.cfg").read_text(encoding="utf-8")
+        if root_uuid not in efi_stub or "/boot/grub2/grub.cfg" not in efi_stub:
+            raise ProbeRefusal("EFI/Libertix/grub.cfg stub does not target Nobara root UUID")
+        return {"osReleaseId": "nobara", "rpmDbPresent": True, "blsEntriesCount": len(entries)}
     raise ProbeRefusal("Unknown distribution target")
 
 

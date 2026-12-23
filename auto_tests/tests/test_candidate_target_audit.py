@@ -61,11 +61,23 @@ def make_fixture(tmp_path, distro):
         file("etc/os-release", 'ID=fedora\nPRETTY_NAME="Fedora Linux (Bazzite)"\n')
         (root / "ostree/deploy").mkdir(parents=True)
         file("boot/loader/entries/ostree.conf", "title Bazzite\noptions ostree=/ostree\n")
+    elif distro == "nobara":
+        file("etc/os-release", 'ID=nobara\nVERSION_ID="44"\n')
+        (root / "var/lib/rpm").mkdir(parents=True)
+        file("boot/grub2/grub.cfg", "insmod blscfg\nblscfg\n")
+        file("boot/loader/entries/nobara.conf", "title Nobara Linux 44\nlinux /boot/vmlinuz\n")
+        file(
+            "boot/efi/EFI/Libertix/grub.cfg",
+            f"search --no-floppy --fs-uuid --set=root {ROOT_UUID}\n"
+            "set prefix=($root)/boot/grub2\n"
+            "configfile ($root)/boot/grub2/grub.cfg\n",
+        )
     backend = {
         "cachyos": "archiso-cachyos",
         "popos": "system76",
         "q4os": "q4os-native",
         "bazzite": "fedora-atomic",
+        "nobara": "nobara-calamares",
     }[distro]
     args = {
         "root": root,
@@ -80,7 +92,7 @@ def make_fixture(tmp_path, distro):
     return args
 
 
-@pytest.mark.parametrize("distro", ["cachyos", "popos", "q4os", "bazzite"])
+@pytest.mark.parametrize("distro", ["cachyos", "popos", "q4os", "bazzite", "nobara"])
 def test_target_evidence_never_claims_boot_or_rollback(tmp_path, distro):
     args = make_fixture(tmp_path, distro)
     result = audit_candidate_target(**args)
