@@ -4,14 +4,16 @@
 This module provides the missing guest-side instrumentation contract for
 `auto_tests/tools/gaslux_vm_lifecycle_runner.py`:
 - Windows PowerShell collector (`collect-windows-integrity.ps1`) that reads real
-  ESP/WinRE/canary-data SHA-256 digests and writes structured markers to COM1.
+  ESP/WinRE/canary-data SHA-256 digests, disk identity, and protected partition
+  geometry and writes structured markers to COM1. Supports `baseline`, `return`,
+  and `post_uninstall` phases.
 - Linux POSIX collector (`collect-linux-evidence.sh`) that reads real `/etc/os-release`,
-  kernel/initrd digests, and root mount state and writes structured markers to the
-  serial console.
-- Fail-closed parser (`verify_windows_integrity_pair`) that ONLY marks
-  `esp`, `bcd`, `winre`, and `windows_data` verified when BOTH baseline and
-  windows-return measurements (including offline BCD) contain valid 64-hex SHA-256 digests that match
-  byte-for-byte.
+  kernel/initrd digests, root mount/UUID state, boot ID, bootloader/account checks,
+  and package update transitions and writes structured markers to the serial console.
+- Fail-closed parsers and verifiers (`verify_windows_integrity_pair`,
+  `verify_windows_geometry`, `parse_kv_markers`, `verify_linux_boot_evidence`,
+  `verify_update_reboot_evidence`) that reject missing, ambiguous, echoed,
+  duplicate, or replayed markers.
 
 No simulated/default markers are ever emitted.
 """
@@ -24,14 +26,32 @@ import re
 from typing import Any
 
 SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
+UUID_RE = re.compile(r"^[0-9a-fA-F-]{8,64}$")
 
 INTEGRITY_FIELDS: tuple[str, ...] = ("esp", "bcd", "winre", "windows_data")
 
 GUEST_FIELDS = ("esp", "winre", "windows_data")
 
+LIVE_FSTYPES = frozenset({"overlay", "tmpfs", "squashfs", "ramfs", "aufs", ""})
+
+DISTRO_OS_RELEASE_MAP: dict[str, str] = {
+    "mint": "linuxmint",
+    "zorin": "zorin",
+    "nobara": "nobara",
+    "popos": "pop",
+    "q4os": "debian",
+    "cachyos": "cachyos",
+    "bazzite": "bazzite",
+}
+
 INTEGRITY_MARKER_RE = re.compile(
     r"^GASLUX_INTEGRITY_(ESP|WINRE|DATA)=([0-9a-fA-F]{64})\s*$",
     re.MULTILINE,
+)
+
+KV_MARKER_RE = re.compile(r"^(GASLUX_[A-Z0-9_]+)=(.+?)\s*$")
+SHELL_ECHO_PREFIX_RE = re.compile(
+    r"^(?:[\w.@:-]+[~/$#]*\s*[#$>]\s+|(?:echo|printf)\s+)"
 )
 
 FIELD_MAP = {
@@ -40,14 +60,40 @@ FIELD_MAP = {
     "DATA": "windows_data",
 }
 
+WINDOWS_PHASE_MARKERS = {
+    "baseline": "GASLUX_WIN_READY",
+    "return": "GASLUX_WINDOWS_RETURN_OK",
+    "post_uninstall": "GASLUX_WINDOWS_UNINSTALL_OK",
+}
+
+
+def expected_os_release_id(distro: str, release_config_path: Path | None = None) -> str:
+    """Resolve the expected /etc/os-release ID for a catalog distro ID."""
+    key = distro.strip().lower()
+    if release_config_path is None:
+        release_config_path = Path(__file__).resolve().parents[2] / "release-config.json"
+    if release_config_path.is_file():
+        try:
+            data = json.loads(release_config_path.read_text(encoding="utf-8"))
+            for row in data.get("distributions", []):
+                if str(row.get("id", "")).strip().lower() == key:
+                    os_id = str(row.get("osReleaseId", "")).strip().lower()
+                    if os_id:
+                        return os_id
+        except (OSError, ValueError, TypeError):
+            pass
+    return DISTRO_OS_RELEASE_MAP.get(key, key)
+
+
 WINDOWS_COLLECTOR_PS1 = r"""# Gaslux disposable-VM guest integrity collector
 param(
-  [ValidateSet("baseline", "return")]
+  [ValidateSet("baseline", "return", "post_uninstall")]
   [string]$Phase = "baseline",
   [switch]$ScheduleReturn,
   [switch]$ShutdownAfterCollection,
   [string]$SerialPort = "COM1",
-  [string]$CanaryPath = "C:\ProgramData\Gaslux\canary.txt"
+  [string]$CanaryPath = "C:\ProgramData\Gaslux\canary.txt",
+  [string]$RunId = ""
 )
 $ErrorActionPreference = "Stop"
 
@@ -166,6 +212,25 @@ function Get-CanaryHash {
   Get-FileSha256Lower $CanaryPath
 }
 
+function Write-DiskGeometry {
+  if (-not (Get-Command Get-Disk -ErrorAction SilentlyContinue)) { return }
+  try {
+    $osDrive = $env:SystemDrive.TrimEnd(':')
+    $osPart = Get-Partition -DriveLetter $osDrive -ErrorAction Stop
+    $disk = Get-Disk -Number $osPart.DiskNumber -ErrorAction Stop
+    $diskId = "$($disk.PartitionStyle):$($disk.Guid):$($disk.UniqueId):$($disk.Size)"
+    Send-Serial "GASLUX_DISK_ID=$diskId"
+    $parts = @(Get-Partition -DiskNumber $osPart.DiskNumber -ErrorAction Stop | Sort-Object PartitionNumber | ForEach-Object {
+      "$($_.PartitionNumber):$($_.Offset):$($_.Size):$($_.GptType)"
+    })
+    if ($parts.Count -gt 0) {
+      Send-Serial "GASLUX_PART_GEOMETRY=$($parts -join ';')"
+    }
+  } catch {
+    Send-Serial "GASLUX_GEOMETRY_WARN=$($_.Exception.Message -replace '[\r\n\x00-\x1f]', ' ')"
+  }
+}
+
 function Write-CollectorFailure($Stage, $Record) {
   $cause = $Record.Exception.GetBaseException()
   # Keep the outer message (file path) as well as the native cause.
@@ -182,11 +247,15 @@ trap {
   exit 1
 }
 Send-Serial "GASLUX_COLLECTOR_START=$Phase"
+if ($RunId) {
+  Send-Serial "GASLUX_RUN_ID=$RunId"
+}
 if ($ScheduleReturn) {
   $stage = "schedule"
   if ($Phase -ne "baseline") { throw "Invalid scheduling phase" }
   $arguments = '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File C:\Windows\GasluxIntegrity.ps1 -Phase return'
   if ($ShutdownAfterCollection) { $arguments += ' -ShutdownAfterCollection' }
+  if ($RunId) { $arguments += " -RunId $RunId" }
   $action = New-ScheduledTaskAction -Execute "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -Argument $arguments
   Register-ScheduledTask -TaskName GasluxIntegrityReturn -Action $action -Trigger (New-ScheduledTaskTrigger -AtStartup) -User SYSTEM -RunLevel Highest | Out-Null
 }
@@ -221,12 +290,15 @@ if ($failed.Count) {
   Send-Serial "GASLUX_COLLECTOR_ERROR=$Phase/$($failed[0])"
   exit 1
 }
+Write-DiskGeometry
 foreach ($field in $checks.Keys) {
   Send-Serial "GASLUX_INTEGRITY_$field=$($hashes[$field])"
 }
 
 if ($Phase -eq "baseline") {
   Send-Serial "GASLUX_WIN_READY"
+} elseif ($Phase -eq "post_uninstall") {
+  Send-Serial "GASLUX_WINDOWS_UNINSTALL_OK"
 } else {
   Send-Serial "GASLUX_WINDOWS_RETURN_OK"
 }
@@ -249,10 +321,21 @@ OS_RELEASE="${GASLUX_OS_RELEASE:-/etc/os-release}"
 FSTAB_PATH="${GASLUX_FSTAB_PATH:-/etc/fstab}"
 BOOT_ID_PATH="${GASLUX_BOOT_ID_PATH:-/proc/sys/kernel/random/boot_id}"
 BOOT_DIR="${GASLUX_BOOT_DIR:-/boot}"
+RUN_ID="${GASLUX_RUN_ID:-}"
+SHUTDOWN_AFTER="${GASLUX_SHUTDOWN_AFTER:-0}"
+REQUIRE_PKG_UPDATE="${GASLUX_REQUIRE_PKG_UPDATE:-0}"
+
+if [ "${3:-}" = "--shutdown" ]; then
+  SHUTDOWN_AFTER=1
+fi
 
 emit() {
-  printf '%s\n' "$1" > "$SERIAL_DEV"
+  printf '%s\n' "$1" >> "$SERIAL_DEV"
 }
+
+if [ -n "$RUN_ID" ]; then
+  emit "GASLUX_RUN_ID=${RUN_ID}"
+fi
 
 if [ ! -r "$OS_RELEASE" ]; then
   emit "GASLUX_ERROR=missing_os_release"
@@ -271,11 +354,19 @@ fi
 
 ROOT_DEV="${GASLUX_ROOT_DEV_OVERRIDE:-$(findmnt -n -o SOURCE / 2>/dev/null || true)}"
 ROOT_FSTYPE="${GASLUX_ROOT_FSTYPE_OVERRIDE:-$(findmnt -n -o FSTYPE / 2>/dev/null || true)}"
+ROOT_UUID="${GASLUX_ROOT_UUID_OVERRIDE:-$(findmnt -n -o UUID / 2>/dev/null || true)}"
+if [ -z "$ROOT_UUID" ] && [ -n "$ROOT_DEV" ] && command -v blkid >/dev/null 2>&1; then
+  ROOT_UUID="$(blkid -s UUID -o value "$ROOT_DEV" 2>/dev/null || true)"
+fi
 KERNEL_PATH="$(ls -1 "$BOOT_DIR"/vmlinuz-* 2>/dev/null | sort | tail -n 1 || true)"
+KERNEL_RELEASE="${GASLUX_KERNEL_RELEASE_OVERRIDE:-$(uname -r 2>/dev/null || true)}"
 KERNEL_SHA=""
 if [ -n "$KERNEL_PATH" ] && [ -r "$KERNEL_PATH" ]; then
   KERNEL_SHA="$(sha256sum "$KERNEL_PATH" | awk '{print $1}')"
   emit "GASLUX_KERNEL_SHA256=${KERNEL_SHA}"
+fi
+if [ -n "$KERNEL_RELEASE" ]; then
+  emit "GASLUX_KERNEL_RELEASE=${KERNEL_RELEASE}"
 fi
 if [ -n "$ROOT_DEV" ]; then
   emit "GASLUX_ROOT_DEV=${ROOT_DEV}"
@@ -283,12 +374,52 @@ fi
 if [ -n "$ROOT_FSTYPE" ]; then
   emit "GASLUX_ROOT_FSTYPE=${ROOT_FSTYPE}"
 fi
+if [ -n "$ROOT_UUID" ]; then
+  emit "GASLUX_ROOT_UUID=${ROOT_UUID}"
+fi
+
+CUR_BOOT_ID=""
+if [ -r "$BOOT_ID_PATH" ]; then
+  CUR_BOOT_ID="$(tr -d ' \t\r\n' < "$BOOT_ID_PATH")"
+fi
+if [ -n "$CUR_BOOT_ID" ]; then
+  emit "GASLUX_BOOT_ID=${CUR_BOOT_ID}"
+fi
 
 is_live_fs() {
   case "${ROOT_FSTYPE}" in
     overlay|tmpfs|squashfs|ramfs|aufs|"") return 0 ;;
     *) return 1 ;;
   esac
+}
+
+check_bootloader_state() {
+  if [ -n "${GASLUX_BOOTLOADER_OK_OVERRIDE:-}" ]; then
+    [ "$GASLUX_BOOTLOADER_OK_OVERRIDE" = "1" ]
+    return $?
+  fi
+  [ -f /boot/efi/EFI/Libertix/grub.cfg ] || [ -f /boot/efi/EFI/Libertix/shimx64.efi ] || [ -f /boot/grub/grub.cfg ]
+}
+
+check_account_state() {
+  if [ -n "${GASLUX_ACCOUNT_OK_OVERRIDE:-}" ]; then
+    [ "$GASLUX_ACCOUNT_OK_OVERRIDE" = "1" ]
+    return $?
+  fi
+  awk -F: '$3 >= 1000 && $3 < 65534 && $1 != "liveuser" { found=1 } END { exit !found }' /etc/passwd 2>/dev/null
+}
+
+request_clean_shutdown() {
+  phase_name="$1"
+  if [ "$SHUTDOWN_AFTER" != "1" ]; then
+    return 0
+  fi
+  emit "GASLUX_SHUTDOWN_REQUEST=${phase_name}"
+  if command -v systemctl >/dev/null 2>&1; then
+    systemctl poweroff
+  else
+    poweroff
+  fi
 }
 
 case "$PHASE" in
@@ -299,26 +430,45 @@ case "$PHASE" in
     fi
     emit "GASLUX_INSTALL_STATE_VERIFIED=1"
     emit "GASLUX_INSTALL_OK"
+    request_clean_shutdown "install_handoff"
     ;;
   first_boot)
     if is_live_fs || [ -z "$ROOT_DEV" ] || [ -z "$KERNEL_SHA" ]; then
       emit "GASLUX_UNVERIFIED_PHASE=first_boot"
       exit 3
     fi
+    if check_bootloader_state; then
+      emit "GASLUX_BOOTLOADER_OK=1"
+    else
+      emit "GASLUX_BOOTLOADER_OK=0"
+    fi
+    if check_account_state; then
+      emit "GASLUX_ACCOUNT_OK=1"
+    else
+      emit "GASLUX_ACCOUNT_OK=0"
+    fi
     emit "GASLUX_LINUX_BOOT_OK"
+    request_clean_shutdown "first_boot"
     ;;
   update_reboot)
     PREV_BOOT_ID="${GASLUX_PREV_BOOT_ID:-}"
-    CUR_BOOT_ID=""
-    if [ -r "$BOOT_ID_PATH" ]; then
-      CUR_BOOT_ID="$(tr -d ' \t\r\n' < "$BOOT_ID_PATH")"
-    fi
+    PKG_BEFORE="${GASLUX_PKG_BEFORE:-}"
+    PKG_AFTER="${GASLUX_PKG_AFTER:-}"
     if is_live_fs || [ -z "$KERNEL_SHA" ] || [ -z "$PREV_BOOT_ID" ] || [ -z "$CUR_BOOT_ID" ] || [ "$CUR_BOOT_ID" = "$PREV_BOOT_ID" ]; then
       emit "GASLUX_UNVERIFIED_PHASE=update_reboot"
       exit 3
     fi
-    emit "GASLUX_BOOT_ID=${CUR_BOOT_ID}"
+    if [ "$REQUIRE_PKG_UPDATE" = "1" ] || [ -n "$PKG_BEFORE" ] || [ -n "$PKG_AFTER" ]; then
+      if [ -z "$PKG_BEFORE" ] || [ -z "$PKG_AFTER" ] || [ "$PKG_BEFORE" = "$PKG_AFTER" ]; then
+        emit "GASLUX_ERROR=update_no_version_change"
+        emit "GASLUX_UNVERIFIED_PHASE=update_reboot"
+        exit 3
+      fi
+      emit "GASLUX_PKG_BEFORE=${PKG_BEFORE}"
+      emit "GASLUX_PKG_AFTER=${PKG_AFTER}"
+    fi
     emit "GASLUX_UPDATE_REBOOT_OK"
+    request_clean_shutdown "update_reboot"
     ;;
   rollback)
     # Rollback cannot be self-certified solely by passing phase=rollback from a
@@ -332,6 +482,43 @@ case "$PHASE" in
     ;;
 esac
 """
+
+
+def parse_kv_markers(
+    serial_text: str,
+    *,
+    run_id: str | None = None,
+) -> tuple[dict[str, str], list[str]]:
+    """Parse exact line-anchored GASLUX_*=value markers, ignoring echoed commands.
+
+    Returns (markers, errors). Conflicting duplicate keys and mismatched
+    GASLUX_RUN_ID values are reported in errors and omitted from markers.
+    """
+    found: dict[str, str] = {}
+    errors: list[str] = []
+    conflicting: set[str] = set()
+    for raw_line in serial_text.splitlines():
+        line = raw_line.strip("\r")
+        if SHELL_ECHO_PREFIX_RE.match(line):
+            continue
+        match = KV_MARKER_RE.match(line)
+        if not match:
+            continue
+        key, val = match.group(1), match.group(2).strip()
+        if key in found and found[key] != val:
+            conflicting.add(key)
+            errors.append(f"duplicate_conflicting_marker:{key}")
+            continue
+        found[key] = val
+    for key in conflicting:
+        found.pop(key, None)
+    if run_id is not None:
+        observed = found.get("GASLUX_RUN_ID")
+        if observed is None:
+            errors.append("missing_run_id")
+        elif observed != run_id:
+            errors.append(f"run_id_mismatch:{observed}!={run_id}")
+    return found, errors
 
 
 def parse_windows_integrity_markers(serial_text: str) -> dict[str, str]:
@@ -391,12 +578,117 @@ def verify_windows_integrity_pair(
     return verified, baseline, returned
 
 
+def verify_windows_geometry(baseline_text: str, other_text: str) -> tuple[bool, list[str]]:
+    """Compare disk identity and protected partition geometry between Windows boots."""
+    b_kv, b_err = parse_kv_markers(baseline_text)
+    o_kv, o_err = parse_kv_markers(other_text)
+    errors = list(b_err) + list(o_err)
+    b_disk = b_kv.get("GASLUX_DISK_ID")
+    o_disk = o_kv.get("GASLUX_DISK_ID")
+    b_geom = b_kv.get("GASLUX_PART_GEOMETRY")
+    o_geom = o_kv.get("GASLUX_PART_GEOMETRY")
+    if not b_disk or not o_disk:
+        errors.append("missing_disk_id")
+    elif b_disk != o_disk:
+        errors.append(f"disk_id_mismatch:{b_disk}!={o_disk}")
+    if not b_geom or not o_geom:
+        errors.append("missing_part_geometry")
+    elif b_geom != o_geom:
+        errors.append("part_geometry_mismatch")
+    return not errors, errors
+
+
+def verify_linux_boot_evidence(
+    serial_text: str,
+    *,
+    expected_distro: str,
+    expected_root_uuid: str | None = None,
+    run_id: str | None = None,
+    require_bootloader: bool = True,
+    require_account: bool = True,
+) -> tuple[bool, dict[str, str], list[str]]:
+    """Fail-closed verifier for native installed Linux boot serial evidence (AC3)."""
+    kv, errors = parse_kv_markers(serial_text, run_id=run_id)
+    lines = {line.strip("\r") for line in serial_text.splitlines()}
+    if "GASLUX_LINUX_BOOT_OK" not in lines:
+        errors.append("missing_linux_boot_ok")
+    if any(line.startswith("GASLUX_ERROR=") for line in lines):
+        errors.append("linux_collector_error")
+    if "GASLUX_UNVERIFIED_PHASE=first_boot" in lines:
+        errors.append("unverified_first_boot")
+    expected_os_id = expected_os_release_id(expected_distro)
+    actual_os_id = kv.get("GASLUX_LINUX_ID", "").lower()
+    if actual_os_id != expected_os_id:
+        errors.append(f"distro_mismatch:{actual_os_id or 'missing'}!={expected_os_id}")
+    fstype = kv.get("GASLUX_ROOT_FSTYPE", "").lower()
+    if fstype in LIVE_FSTYPES:
+        errors.append(f"live_or_invalid_root_fstype:{fstype or 'missing'}")
+    if not kv.get("GASLUX_ROOT_DEV"):
+        errors.append("missing_root_dev")
+    root_uuid = kv.get("GASLUX_ROOT_UUID", "")
+    if not root_uuid or not UUID_RE.fullmatch(root_uuid):
+        errors.append("missing_or_invalid_root_uuid")
+    elif expected_root_uuid and root_uuid.lower() != expected_root_uuid.lower():
+        errors.append(f"root_uuid_mismatch:{root_uuid}!={expected_root_uuid}")
+    if not SHA256_RE.fullmatch(kv.get("GASLUX_KERNEL_SHA256", "").lower()):
+        errors.append("missing_or_invalid_kernel_sha256")
+    if not kv.get("GASLUX_BOOT_ID"):
+        errors.append("missing_boot_id")
+    if require_bootloader and kv.get("GASLUX_BOOTLOADER_OK") != "1":
+        errors.append("bootloader_not_verified")
+    if require_account and kv.get("GASLUX_ACCOUNT_OK") != "1":
+        errors.append("account_not_verified")
+    return not errors, kv, errors
+
+
+def verify_update_reboot_evidence(
+    serial_text: str,
+    *,
+    expected_distro: str,
+    expected_root_uuid: str,
+    previous_boot_id: str,
+    run_id: str | None = None,
+) -> tuple[bool, dict[str, str], list[str]]:
+    """Fail-closed verifier for real Linux update + native reboot evidence (AC5)."""
+    kv, errors = parse_kv_markers(serial_text, run_id=run_id)
+    lines = {line.strip("\r") for line in serial_text.splitlines()}
+    if "GASLUX_UPDATE_REBOOT_OK" not in lines:
+        errors.append("missing_update_reboot_ok")
+    if any(line.startswith("GASLUX_ERROR=") for line in lines):
+        errors.append("linux_collector_error")
+    if "GASLUX_UNVERIFIED_PHASE=update_reboot" in lines:
+        errors.append("unverified_update_reboot")
+    expected_os_id = expected_os_release_id(expected_distro)
+    actual_os_id = kv.get("GASLUX_LINUX_ID", "").lower()
+    if actual_os_id != expected_os_id:
+        errors.append(f"distro_mismatch:{actual_os_id or 'missing'}!={expected_os_id}")
+    fstype = kv.get("GASLUX_ROOT_FSTYPE", "").lower()
+    if fstype in LIVE_FSTYPES:
+        errors.append(f"live_or_invalid_root_fstype:{fstype or 'missing'}")
+    root_uuid = kv.get("GASLUX_ROOT_UUID", "")
+    if not root_uuid or root_uuid.lower() != expected_root_uuid.lower():
+        errors.append(f"root_uuid_mismatch:{root_uuid or 'missing'}!={expected_root_uuid}")
+    new_boot_id = kv.get("GASLUX_BOOT_ID", "")
+    if not new_boot_id:
+        errors.append("missing_boot_id")
+    elif not previous_boot_id or new_boot_id == previous_boot_id:
+        errors.append("boot_id_unchanged")
+    pkg_before = kv.get("GASLUX_PKG_BEFORE", "")
+    pkg_after = kv.get("GASLUX_PKG_AFTER", "")
+    if not pkg_before or not pkg_after or pkg_before == pkg_after:
+        errors.append("update_no_version_change")
+    if not SHA256_RE.fullmatch(kv.get("GASLUX_KERNEL_SHA256", "").lower()):
+        errors.append("missing_or_invalid_kernel_sha256")
+    return not errors, kv, errors
+
+
 def write_guest_seed_bundle(
     output_dir: Path,
     *,
     distro: str,
     firmware: str,
     candidate_head: str | None = None,
+    run_id: str | None = None,
 ) -> dict[str, Any]:
     """Write the disposable VM guest instrumentation bundle and manifest with SHA-256 digests."""
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -410,8 +702,10 @@ def write_guest_seed_bundle(
     manifest = {
         "schema": "gaslux-vm-guest-seed-v1",
         "distro": distro,
+        "os_release_id": expected_os_release_id(distro),
         "firmware": firmware,
         "candidate_head": candidate_head,
+        "run_id": run_id,
         "files": {
             ps1_path.name: hashlib.sha256(ps1_bytes).hexdigest(),
             sh_path.name: hashlib.sha256(sh_bytes).hexdigest(),

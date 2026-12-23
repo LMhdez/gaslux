@@ -426,6 +426,170 @@ class VmLifecycleRunnerTests(unittest.TestCase):
         self.assertIn("-Phase return", collector)
         self.assertLess(collector.index("Register-ScheduledTask"), collector.index("GASLUX_WIN_READY"))
 
+    def test_live_efi_disk_guardrail_and_no_bootindex_mixing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            overlay = root / "overlay.qcow2"
+            iso = root / "mint.iso"
+            live_efi = root / "live.img"
+            with self.assertRaisesRegex(runner.HarnessError, "native installed boot"):
+                runner.build_phase_qemu_command(
+                    overlay=overlay,
+                    firmware="uefi-gpt",
+                    kvm_available=False,
+                    memory_mb=1024,
+                    cpus=1,
+                    serial_log=root / "s.log",
+                    ovmf_code=root / "CODE.fd",
+                    ovmf_vars_copy=root / "VARS.fd",
+                    iso_path=iso,
+                    live_efi_disk=live_efi,
+                    boot_from_cdrom=False,
+                )
+            cmd = runner.build_phase_qemu_command(
+                overlay=overlay,
+                firmware="uefi-gpt",
+                kvm_available=False,
+                memory_mb=1024,
+                cpus=1,
+                serial_log=root / "s.log",
+                ovmf_code=root / "CODE.fd",
+                ovmf_vars_copy=root / "VARS.fd",
+                iso_path=iso,
+                live_efi_disk=live_efi,
+                boot_from_cdrom=True,
+                serial_stdio=True,
+            )
+            self.assertNotIn("-boot", cmd)
+            self.assertIn("stdio", cmd)
+            self.assertTrue(any("id=liveefi" in c for c in cmd))
+            self.assertTrue(any("bootindex=1" in c and "liveefi" in c for c in cmd))
+            self.assertTrue(any("bootindex=2" in c and "installiso" in c for c in cmd))
+            self.assertTrue(any("bootindex=3" in c and "osdisk" in c for c in cmd))
+
+        cfg = runner.build_live_boot_grub_cfg(
+            "mint",
+            kernel="casper/vmlinuz",
+            initrd="casper/initrd.lz",
+            boot_args="boot=casper live-media-path=/casper",
+        )
+        self.assertIn("set timeout=0", cfg)
+        self.assertIn("console=ttyS0,115200n8", cfg)
+        self.assertIn("search --no-floppy --file --set=source /casper/vmlinuz", cfg)
+
+    def test_select_boot_entry_number_deterministic_and_fail_closed(self):
+        efi = (
+            "BootCurrent: 0002\n"
+            "BootOrder: 0002,0001,0000\n"
+            "Boot0000* UEFI Misc Device\n"
+            "Boot0001* Windows Boot Manager\tHD(1,GPT,aaa)/File(\\EFI\\Microsoft\\Boot\\bootmgfw.efi)\n"
+            "Boot0002* Libertix\tHD(1,GPT,aaa)/File(\\EFI\\Libertix\\shimx64.efi)\n"
+        )
+        self.assertEqual(runner.select_boot_entry_number(efi, "Windows Boot Manager"), "0001")
+        self.assertEqual(runner.select_boot_entry_number(efi, "Libertix"), "0002")
+        with self.assertRaises(runner.HarnessError):
+            runner.select_boot_entry_number(efi, "Missing Entry")
+        with self.assertRaises(runner.HarnessError):
+            runner.select_boot_entry_number(efi, "")
+        dup_efi = efi + "Boot0003* Windows Boot Manager\tHD(2,GPT,bbb)\n"
+        with self.assertRaisesRegex(runner.HarnessError, "found 2"):
+            runner.select_boot_entry_number(dup_efi, "Windows Boot Manager")
+
+    def test_parse_transaction_ledger_positive_and_negative(self):
+        valid = json.dumps({
+            "schemaVersion": 1,
+            "planId": "a" * 32,
+            "status": "completed",
+            "phase": "completed",
+            "completedSteps": ["windows.preflight-verified", "linux.completed"],
+            "failure": None,
+            "recoveryRunId": "run-1",
+        })
+        parsed = runner.parse_transaction_ledger(valid, expected_run_id="run-1")
+        self.assertEqual(parsed["status"], "completed")
+
+        for label, bad in (
+            ("invalid_json", "{not-json"),
+            ("not_object", "[]"),
+            ("incomplete_status", json.dumps({"status": "running", "phase": "completed", "completedSteps": ["a"]})),
+            ("incomplete_phase", json.dumps({"status": "completed", "phase": "live", "completedSteps": ["a"]})),
+            ("has_failure", json.dumps({"status": "completed", "phase": "completed", "completedSteps": ["a"], "failure": {"msg": "boom"}})),
+            ("empty_steps", json.dumps({"status": "completed", "phase": "completed", "completedSteps": []})),
+            ("wrong_run_id", valid),
+        ):
+            with self.subTest(label=label):
+                with self.assertRaises(runner.HarnessError):
+                    runner.parse_transaction_ledger(
+                        bad, expected_run_id="run-999" if label == "wrong_run_id" else "run-1"
+                    )
+
+    def test_confirm_guest_shutdown_handles_reset_and_forced_exit(self):
+        def evt(name, **data):
+            return (json.dumps({"event": name, "data": data}) + "\n").encode()
+
+        proc = mock.Mock()
+        proc.wait.return_value = 0
+        # Expected RESET succeeds when expect_reset=True.
+        self.assertEqual(
+            runner.confirm_guest_shutdown(proc, (mock.Mock(), io.BytesIO(evt("RESET"))), expect_reset=True),
+            {"event": "RESET", "data": {}},
+        )
+        # Unexpected RESET fails closed when expect_reset=False.
+        with self.assertRaises(runner.HarnessError):
+            runner.confirm_guest_shutdown(proc, (mock.Mock(), io.BytesIO(evt("RESET"))), expect_reset=False)
+        # SIGKILL (-9) after SHUTDOWN fails closed.
+        proc.wait.return_value = -9
+        with self.assertRaises(runner.HarnessError):
+            runner.confirm_guest_shutdown(
+                proc, (mock.Mock(), io.BytesIO(evt("SHUTDOWN", guest=True, reason="guest-shutdown")))
+            )
+
+    def test_qmp_screendump_returns_status(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "fail.ppm"
+            out.write_bytes(b"P6")
+            sock = mock.Mock()
+            ok = runner.qmp_screendump((sock, io.BytesIO(b'{"return": {}}\n')), out)
+            self.assertTrue(ok)
+            fail = runner.qmp_screendump((sock, io.BytesIO(b'{"error": {"desc": "no"}}\n')), out)
+            self.assertFalse(fail)
+            disc = runner.qmp_screendump((sock, io.BytesIO(b"")), out)
+            self.assertFalse(disc)
+
+    def test_wait_for_serial_markers_ignores_echoed_commands(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            log = Path(tmp) / "serial.log"
+            log.write_text(
+                "root@vm:~# GASLUX_INSTALL_OK\n"
+                "echo GASLUX_INSTALL_OK\n"
+                "printf GASLUX_INSTALL_OK\n",
+                encoding="utf-8",
+            )
+            ok, matched, missing = runner.wait_for_serial_markers(
+                log, ("GASLUX_INSTALL_OK",), timeout_seconds=0
+            )
+            self.assertFalse(ok)
+            self.assertEqual(matched, [])
+            self.assertEqual(missing, ["GASLUX_INSTALL_OK"])
+
+    def test_package_update_command_selection(self):
+        self.assertIn("dnf -y upgrade", runner._package_update_command("nobara"))
+        self.assertIn("apt-get -y --only-upgrade install", runner._package_update_command("mint"))
+        self.assertIn("apt-get -y --only-upgrade install", runner._package_update_command("zorin"))
+        with self.assertRaises(runner.HarnessError):
+            runner._package_update_command("unknown-distro")
+
+    def test_lifecycle_workflow_p0_contracts_extended(self):
+        wf_path = Path(__file__).resolve().parents[2] / ".github" / "workflows" / "gaslux-agent-lifecycle-research.yml"
+        text = wf_path.read_text(encoding="utf-8")
+        lifecycle_section = text.split("\n  full-installed-lifecycle:\n", 1)[1]
+        self.assertIn("--run-id ", lifecycle_section)
+        self.assertIn("--interactive-linux", lifecycle_section)
+        self.assertIn(".windows_geometry_verified == true", lifecycle_section)
+        self.assertIn(".update_evidence.verified == true", lifecycle_section)
+        self.assertIn(".post_uninstall_windows_verified == true", lifecycle_section)
+        self.assertIn("all(.phases[]; .executed == true and .verified == true)", lifecycle_section)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -608,8 +608,9 @@ jobs:
             candidate_head=""
             base_sha="$harness_sha"
           fi
-          echo "Launching 6-phase lifecycle (run_kind=$run_kind harness_sha=$harness_sha base_sha=$base_sha vm_cpus=$vm_cpus vm_mem_mb=$vm_mem_mb)"
-          ROLE="$ROLE" FIRMWARE="$FIRMWARE" CANDIDATE_HEAD="$candidate_head" BASE_SHA="$base_sha" HARNESS_SHA="$harness_sha" RUN_KIND="$run_kind" python3 -I - <<'PY'
+          run_id="${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT:-1}"
+          echo "Launching 6-phase lifecycle (run_kind=$run_kind run_id=$run_id harness_sha=$harness_sha base_sha=$base_sha vm_cpus=$vm_cpus vm_mem_mb=$vm_mem_mb)"
+          ROLE="$ROLE" FIRMWARE="$FIRMWARE" CANDIDATE_HEAD="$candidate_head" BASE_SHA="$base_sha" HARNESS_SHA="$harness_sha" RUN_KIND="$run_kind" RUN_ID="$run_id" python3 -I - <<'PY'
           import json, os, sys
           from pathlib import Path
           sys.path.insert(0, str(Path("auto_tests/tools").resolve()))
@@ -620,10 +621,12 @@ jobs:
               distro=os.environ["ROLE"],
               firmware=os.environ["FIRMWARE"],
               candidate_head=cand,
+              run_id=os.environ["RUN_ID"],
           )
           Path("evidence/guest-seed/run-binding.json").write_text(
               json.dumps({
                   "run_kind": os.environ["RUN_KIND"],
+                  "run_id": os.environ["RUN_ID"],
                   "trusted_harness_sha": os.environ["HARNESS_SHA"],
                   "base_sha": os.environ["BASE_SHA"],
                   "candidate_head": cand,
@@ -651,16 +654,18 @@ jobs:
               SUPERMIN_MODULES="/lib/modules/$kernel"
             virt-customize --no-network --format qcow2 -a "$OVERLAY_IMG" \
               --upload evidence/guest-seed/collect-windows-integrity.ps1:/Windows/GasluxIntegrity.ps1 \
-              --firstboot-command 'powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File C:\Windows\GasluxIntegrity.ps1 -Phase baseline -ScheduleReturn -ShutdownAfterCollection'
+              --firstboot-command "powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File C:\\Windows\\GasluxIntegrity.ps1 -Phase baseline -ScheduleReturn -ShutdownAfterCollection -RunId ${run_id}"
           fi
           runner_args=(
             --overlay "$OVERLAY_IMG"
             --firmware "$FIRMWARE"
             --distro "$ROLE"
+            --run-id "$run_id"
             --base-sha "$base_sha"
             --iso "$iso_img"
             --iso-sha256 "$ISO_SHA256"
             --seed-disk "$seed_disk"
+            --interactive-linux
             --memory-mb "$vm_mem_mb"
             --cpus "$vm_cpus"
             --evidence-dir evidence/serial
@@ -685,5 +690,12 @@ jobs:
           path: evidence/
           retention-days: 14
       - name: Require full_lifecycle_verified=true (fail closed)
-        run: jq -e '.full_lifecycle_verified == true' evidence/lifecycle-receipt.json
+        run: >-
+          jq -e '.full_lifecycle_verified == true
+          and .windows_geometry_verified == true
+          and .update_evidence.verified == true
+          and .post_uninstall_windows_verified == true
+          and (.phases | length == 6)
+          and all(.phases[]; .executed == true and .verified == true)'
+          evidence/lifecycle-receipt.json
 
