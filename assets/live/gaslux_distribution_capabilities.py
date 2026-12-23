@@ -26,6 +26,13 @@ def validate_capabilities(distribution_id: str, os_release_id: str, cap: object)
         "minimumDiskGiB",
     }
     profiles = {
+        ("nobara", "nobara"): (
+            "nobara-calamares",
+            "fedora-dracut-iso",
+            "unsupported",
+            "none",
+            "grub",
+        ),
         ("mint", "linuxmint"): ("debian-squashfs", "casper-squashfs", "ms-shim", "grub", "grub"),
         ("zorin", "zorin"): ("debian-squashfs", "casper-squashfs", "ms-shim", "grub", "grub"),
         ("cachyos", "cachyos"): ("archiso-cachyos", "archiso", "unsupported", "grub", "grub"),

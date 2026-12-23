@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fail-closed target provisioning contracts for all six Gaslux backends.
+"""Fail-closed target provisioning contracts for Gaslux backends.
 
 Defines deterministic, side-effect-free target provisioning metadata (groups,
 package managers, initramfs/bootloader commands, firmware/filesystem rules)
@@ -123,6 +123,23 @@ _BACKEND_PROFILES = {
         "requires_secure_boot_disabled": True,
         "min_ram_mib": 8192,
         "min_disk_gib": 50,
+        "esp_mountpoint": "/boot/efi",
+        "release_channel_eligible": False,
+    },
+    "nobara": {
+        "backend": "nobara-calamares",
+        "os_release_ids": ("nobara",),
+        "family": "fedora",
+        "admin_group": "wheel",
+        "package_manager": "rpm",
+        "initramfs_cmd": ("dracut", "-f"),
+        "bootloader_by_layout": {
+            "uefi/gpt": ("grub", ("grub2-mkconfig", "-o", "/boot/grub2/grub.cfg")),
+        },
+        "root_fs": "ext4",
+        "requires_secure_boot_disabled": True,
+        "min_ram_mib": 1024,
+        "min_disk_gib": 32,
         "esp_mountpoint": "/boot/efi",
         "release_channel_eligible": False,
     },

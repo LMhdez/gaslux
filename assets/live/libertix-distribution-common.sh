@@ -181,3 +181,112 @@ assert_q4os_rootfs_compatible_or_die() {
 
     echo "Q4OS payload verified (experimental lab-only): ID=$actual_id VERSION_ID=$version_id Q4OS=$q4os_version rootfs=$rootfs"
 }
+
+assert_nobara_rootfs_compatible_or_die() {
+    local rootfs_dir="$1" actual_id version_id required
+
+    [ -d "$rootfs_dir" ] || {
+        echo "Nobara root filesystem directory is missing: $rootfs_dir" >&2
+        return 1
+    }
+    for required in \
+        etc/os-release \
+        usr/sbin/grub2-mkconfig \
+        usr/bin/dracut \
+        usr/bin/kernel-install; do
+        [ -e "$rootfs_dir/$required" ] || {
+            echo "Nobara payload is missing required capability: $required" >&2
+            return 1
+        }
+    done
+    [ -d "$rootfs_dir/usr/lib/sysimage/rpm" ] || [ -d "$rootfs_dir/var/lib/rpm" ] || {
+        echo "Nobara payload is missing RPM database" >&2
+        return 1
+    }
+
+    actual_id="$(awk -F= '$1=="ID"{gsub(/^["\x27]|["\x27]$/, "", $2); print $2; exit}' "$rootfs_dir/etc/os-release")"
+    version_id="$(awk -F= '$1=="VERSION_ID"{gsub(/^["\x27]|["\x27]$/, "", $2); print $2; exit}' "$rootfs_dir/etc/os-release")"
+    [ "$actual_id" = "nobara" ] || {
+        echo "Nobara identity mismatch: expected nobara, found ${actual_id:-missing}" >&2
+        return 1
+    }
+    echo "Nobara payload verified (experimental lab-only): ID=$actual_id VERSION_ID=${version_id:-unknown} rootfs=$rootfs_dir"
+}
+
+verify_nobara_iso_sha256() {
+    local iso_path="$1" expected_sha="$2" actual=""
+
+    if [ -f "$iso_path" ]; then
+        verify_file_sha256 "$iso_path" "$expected_sha"
+        return $?
+    fi
+    if [ -b "$iso_path" ] && [ -n "${GASLUX_ISO_SOURCE_OVERRIDE:-}" ] \
+        && [ "$iso_path" = "$GASLUX_ISO_SOURCE_OVERRIDE" ]; then
+        actual="$(sha256sum -- "$iso_path" 2>/dev/null | awk '{print $1}')" || return 1
+        [ "$actual" = "$(printf '%s' "$expected_sha" | tr '[:upper:]' '[:lower:]')" ]
+        return $?
+    fi
+    return 1
+}
+
+preflight_nobara_installer_iso_or_die() {
+    local iso_path="$1" expected_sha="$2" distribution_id="$3" expected_os_id="$4"
+    local mountpoint="/mnt/libertix-iso-preflight" validated=false mount_opts="ro,loop,nosuid,nodev,noexec"
+    local iso_real="" live_src="" live_parent="" live_fstype="" live_opts="" inspect_dir="$mountpoint" mounted_here=false
+
+    [ "$distribution_id:$expected_os_id" = "nobara:nobara" ] || {
+        echo "Nobara ISO preflight rejected an unsupported distribution identity" >&2
+        return 2
+    }
+
+    verify_nobara_iso_sha256 "$iso_path" "$expected_sha" || {
+        echo "Nobara ISO preflight rejected the installer SHA-256" >&2
+        return 1
+    }
+
+    if [ -b "$iso_path" ] && findmnt -rn -M /run/initramfs/live >/dev/null 2>&1; then
+        iso_real="$(basename "$(readlink -f "$iso_path")")"
+        live_src="$(findmnt -rn -o SOURCE -M /run/initramfs/live 2>/dev/null || true)"
+        live_fstype="$(findmnt -rn -o FSTYPE -M /run/initramfs/live 2>/dev/null || true)"
+        live_opts="$(findmnt -rn -o OPTIONS -M /run/initramfs/live 2>/dev/null || true)"
+        live_parent="$(lsblk -no PKNAME "$live_src" 2>/dev/null | head -n 1 || true)"
+        if [ "$live_fstype" = "iso9660" ] && [[ ",$live_opts," == *",ro,"* ]] \
+            && { [ "$(basename "$(readlink -f "$live_src")")" = "$iso_real" ] || [ "$live_parent" = "$iso_real" ]; }; then
+            inspect_dir="/run/initramfs/live"
+        fi
+    fi
+
+    if [ "$inspect_dir" = "$mountpoint" ]; then
+        mkdir -p "$mountpoint" || return 1
+        if findmnt -rn -M "$mountpoint" >/dev/null 2>&1; then
+            echo "Nobara ISO preflight mountpoint is already in use" >&2
+            return 1
+        fi
+
+        [ -b "$iso_path" ] && mount_opts="ro,nosuid,nodev,noexec"
+        if ! mount -t iso9660 -o "$mount_opts" "$iso_path" "$mountpoint"; then
+            echo "Nobara ISO preflight could not mount the installer image read-only" >&2
+            return 1
+        fi
+        mounted_here=true
+    fi
+
+    if [ -s "$inspect_dir/LiveOS/squashfs.img" ] \
+        && [ -s "$inspect_dir/images/pxeboot/vmlinuz" ] \
+        && [ -s "$inspect_dir/images/pxeboot/initrd.img" ]; then
+        validated=true
+    fi
+
+    if [ "$mounted_here" = true ]; then
+        if ! umount "$mountpoint"; then
+            echo "Nobara ISO preflight could not release the installer mount" >&2
+            return 1
+        fi
+    fi
+    if [ "$validated" != true ]; then
+        echo "Nobara ISO preflight rejected the LiveOS payload" >&2
+        return 1
+    fi
+    echo "Nobara installer ISO verified before Linux partition writes"
+}
+
