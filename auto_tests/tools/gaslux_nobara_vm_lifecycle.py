@@ -165,7 +165,7 @@ def _create_disposable_target_qcow2(
         "--new=1:2048:+256M", "--typecode=1:EF00", "--change-name=1:ESP",
         "--new=2:0:+256M", "--typecode=2:0700", "--change-name=2:Windows",
         "--new=3:0:+64M", "--typecode=3:0700", "--change-name=3:WinRE",
-        "--new=4:0:-1M", "--typecode=4:0700", "--change-name=4:LIBERTIXSTG",
+        "--new=4:0:+26G", "--typecode=4:0700", "--change-name=4:LIBERTIXSTG",
         str(raw_disk),
     ])
 

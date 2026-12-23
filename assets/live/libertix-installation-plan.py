@@ -239,10 +239,7 @@ def validate_plan(plan: Any, *, require_installer: bool = False) -> dict[str, An
         ("mint", "linuxmint"),
         ("zorin", "zorin"),
     }
-    if (
-        firmware == "uefi"
-        and os.environ.get("GASLUX_EXPERIMENTAL_NOBARA_BACKEND") == "1"
-    ):
+    if firmware == "uefi" and os.environ.get("GASLUX_EXPERIMENTAL_NOBARA_BACKEND") == "1":
         allowed_distros.add(("nobara", "nobara"))
     if (distribution["id"], distribution["osReleaseId"]) not in allowed_distros:
         raise PlanValidationError("distribution backend is not enabled in this release")
