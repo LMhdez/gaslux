@@ -2,6 +2,68 @@
 
 > Inventário de referência: 2026-11-22 UTC. Obtido por inspeção dos **19 workflows existentes em dev** e de YAMLs referenciados nas PRs históricas/abertas. Não é uma garantia de execução recente, nem um inventário completo de todas as branches antigas. Para cada trabalho, ler o YAML **no HEAD exato da PR** e os scripts chamados; vários títulos mencionam QEMU sem executar um guest.
 
+## Shared safety: isolated offline candidate — 2026-12-24 UTC
+
+This local candidate ports tree `68da70a7fba588d6b4cd4b3e217a3e70ad951df1`,
+originally based on `196ac018a721fb1b8d2cec591c30e6ac7bf096c5`, onto `dev`
+`81b4e86c93fe59ebf4b8e47d70310f96478c92f9` after
+[#632](https://github.com/LMhdez/gaslux/pull/632). The sole overlapping file
+was this index: the inserted shared-safety section and #632's distinct edits
+merged without conflict. No other source-delta paths overlap. This is not a
+merge, an approval, or a supersession of any source PR. It grants no writer,
+guest-command, guest-authentication, rollback, or release authority.
+
+- [#217](https://github.com/LMhdez/gaslux/pull/217) at
+  `b46e375b12940bfb525068895f279b78b6908cd4`: bounded HMP reply and
+  fragmented firmware/COM1 claim parsing are independently implemented for
+  offline tests. No socket is opened. The Windows VM harness, one-shot boot,
+  VNC sender, screenshots, native PowerShell marker evaluator and workflows
+  are not ported; parsed serial is not proof of guest boot.
+- [#261](https://github.com/LMhdez/gaslux/pull/261) at
+  `b98946b57283ab1d4ddc1ad1c03f5b871ae04e1a`: the pre-mounted NTFS guard
+  and offline regressions were integrated in [#308](https://github.com/LMhdez/gaslux/pull/308).
+  A new in-memory trace parser requires explicit `ro,norecover` arguments and
+  successful `execve` text; the trace itself is unauthenticated. The original
+  privileged `ntfs3g_loopback_integration.py`, its `losetup`, formatting,
+  mount, `strace`, cleanup, and workflow are not copied or run.
+- [#267](https://github.com/LMhdez/gaslux/pull/267) at
+  `0be04192acd542646a5b6cd952e01620379edf5d`: only the experimental
+  transaction/snapshot no-writer gate and its tests are imported. Caller-supplied
+  keys and matching MACs do not independently authenticate a guest, plan,
+  measurement, freshness or device ownership. The provenance schema, Observer
+  bridge, host/guest harnesses and their dependencies are not ported.
+- [#269](https://github.com/LMhdez/gaslux/pull/269) at
+  `dbc0ff99a6c63366c63763eac822fdb5900ca427`: its artifact-shape,
+  checksum and unconditional `DENY_NO_WRITER` checks are adapted to in-memory
+  claims. A self-checksummed witness remains untrusted. The original
+  file reader, distribution-specific guest laboratory, QEMU workflow and
+  privileged runner setup are not copied or executed.
+- [#289](https://github.com/LMhdez/gaslux/pull/289) at
+  `e1618388cc996eb83c17cafbb7b0869837ff1af3`: the offline FD-pinning
+  crosscheck, adversarial test source and its dossier are imported. A matching
+  result means syntactic agreement, not authenticated origin or authorization.
+  MBR remains refused in this test tool only.
+- [#342](https://github.com/LMhdez/gaslux/pull/342) at
+  `986ccf6d5ee11427e969022f6b8b5d5f48ec16c3`: the original standalone
+  metadata-only probe is extracted into test tooling, separate from the
+  [#356](https://github.com/LMhdez/gaslux/pull/356) canonical QEMU/FD/GPT
+  assessment. The latter is not an identical API. The old 12-case real-QEMU
+  suite is not copied or rerun; #356's workflow retains its pinned replay.
+  Neither a 32-byte header read nor free-space estimate is full backing
+  authentication, a reservation, or Windows recovery proof.
+
+On Windows, 45 selected offline tests passed with a dummy `fcntl` import shim
+and mocked file observations; one existing NTFS guard test passed with a
+dummy `pwd` import. The coordinator reported 45 Linux tests passed in
+[Actions #51613795814](https://github.com/LMhdez/gaslux/actions/runs/51613795814)
+at orphan HEAD `78828db6342011579703e4c9030eab0664884947`, with the tested
+source blobs matched to the original candidate. That was not this entire
+ported tree. Descriptor/stat checks in the scale tests were mocked; no real
+FD-pinning, QEMU, guest, privileged loopback or device test was run. An
+earlier Windows selection including 15 POSIX tests exited nonzero because
+those tests were skipped and the repository forbids incomplete outcomes.
+Linux FD validation and independent safety review remain required.
+
 ## Nobara 44 — ciclo experimental UEFI/GPT
 
 - **Integração de acompanhamento #612**: o diff documental/de critérios foi integrado em `dev` no commit `ee7f4c3b51d69f5de5a1f35b6a9a589799f22f23`, a partir do HEAD `1123ede00dde91ed0bf248c313506834ad0c1a7d`. Os dez checks do HEAD da PR e os dez checks pós-merge passaram; esta integração não acrescenta evidência de VM ou de Windows genuíno. [PR #612](https://github.com/LMhdez/gaslux/pull/612) · [Checks do commit integrado](https://github.com/LMhdez/gaslux/commit/ee7f4c3b51d69f5de5a1f35b6a9a589799f22f23/checks)
