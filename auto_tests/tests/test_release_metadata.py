@@ -3,6 +3,7 @@ from __future__ import annotations
 import base64
 import importlib.util
 import json
+import re
 from pathlib import Path
 
 import jsonschema
@@ -10,6 +11,20 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import padding, rsa
 
 REPO_ROOT = Path(__file__).parents[2]
+
+
+def test_release_document_local_links_resolve() -> None:
+    document = REPO_ROOT / "docs/RELEASES.md"
+    links = re.findall(r"\[[^\]]+\]\(([^)]+)\)", document.read_text(encoding="utf-8"))
+
+    local_links = [
+        link.split("#", maxsplit=1)[0]
+        for link in links
+        if link and not re.match(r"^[a-z][a-z0-9+.-]*:", link, re.IGNORECASE)
+    ]
+    assert local_links
+    for link in local_links:
+        assert (document.parent / link).is_file(), f"broken local link: {link}"
 
 
 def load_script(name: str, filename: str):

@@ -1,14 +1,46 @@
-# Release, signing and GitHub Pages workflow
+# Release, signing and GitHub Pages
 
-Libertix publishes two independent channels from one repository and one configuration file.
+This document describes the intended release design. It is not evidence that release automation is
+installed or that either channel has been published.
 
-| Branch | WPF version | Release tag | Pages directory | Retention |
+| Channel | WPF version | Intended release tag | Pages directory | Intended retention |
 |---|---|---|---|---|
 | `dev` | `dev_<sha7>` | `<sha7>` | `/dev` | Three newest SHA prereleases |
 | `main` | `mainRelease.version` | `mainRelease.version` | `/main` | Every stable release |
 
-The channels never share generated files. A `dev` workflow changes only the `dev/` directory on
-`gh-pages`; a `main` workflow changes only `main/`.
+The design keeps generated files in separate channel directories on `gh-pages`.
+
+## Current release-automation status
+
+At `main` commit
+[`e4095d4bcc4238fe0c82618256757f93ed21447c`](https://github.com/LMhdez/gaslux/commit/e4095d4bcc4238fe0c82618256757f93ed21447c)
+(checked 2026-12-24 13:01 UTC), `.github/workflows/ci.yml` is absent. The seven workflows present
+there are `bootstrap-libertix.yml`, `gaslux-agent-clock.yml`,
+`gaslux-agent-feature-factory.yml`, `gaslux-agent-integrator.yml`,
+`gaslux-agent-lifecycle-research.yml`, `gaslux-dev-promotion-readiness.yml` and
+`gaslux-vm-matrix.yml`; none implements the release/publishing sequence described below.
+[`UPSTREAM-SOURCE.md`](../UPSTREAM-SOURCE.md) also records that upstream release workflows were
+intentionally not copied.
+
+The repository includes local metadata generation/signing utilities and ISO build scripts under
+`iso-tools/`, but the workflows present at this ref do not assemble a release pipeline to build and
+package the application and ISOs, sign metadata, create GitHub Releases/tags, update `gh-pages`, or
+request a Pages deployment. `generate-release-metadata.py` consumes caller-supplied ISO/WPF files
+and writes unsigned JSON; it has no dry-run mode. `prepare-support-artifacts.py` verifies and copies
+the four pinned runtime support files, not a release candidate. The ISO builder invokes Docker with
+`--privileged` and copies generated ISOs into the file pool, so it is not an unprivileged dry run.
+No WPF release-archive packaging command is present in this tree.
+
+At this checkout, the only `.zip` found was the support file `auto_tests/app/filepool/aria2-64.zip`;
+there was no WPF release archive or BIOS/UEFI installer ISO to validate. A read-only check of the
+GitHub Releases and tags APIs at the time above returned none. Without those release inputs and a
+defined non-privileged build/package path, a safe end-to-end dry run cannot be added here. Do not
+treat the target design or local utilities as a live release pipeline.
+
+Unverified release gates: no publishing workflow is implemented; no release/tag is present at the
+checked ref; the signing secret's presence and Pages/repository workflow settings were not checked;
+and no end-to-end build, artifact-signature, release-upload or Pages-deployment evidence was
+produced. Do not create credentials, tags or releases as part of validating this document.
 
 ## Maintainer configuration
 
@@ -22,9 +54,9 @@ The file is validated against
 unique, external URLs use HTTPS, hashes are lowercase SHA-256 values, and the stable version is a
 plain release number such as `0.1` or `0.1.0`.
 
-## Automated workflow
+## Intended publishing sequence (not implemented on the checked ref)
 
-For a push to `dev` or `main`, [the CI workflow](../.github/workflows/ci.yml) performs these steps:
+An eventual publisher for pushes to `dev` or `main` would need to perform these steps:
 
 1. Resolve the channel, release tag and WPF informational version.
 2. Run source-quality, Python, PowerShell and C# tests and build `Libertix.exe`.
@@ -39,34 +71,36 @@ For a push to `dev` or `main`, [the CI workflow](../.github/workflows/ci.yml) pe
    on `gh-pages`, then request a GitHub Pages build. Every published SHA-256 is stored once in the
    signed catalogue.
 
-Dev release creation is safe to rerun for the same commit. A main run fails before publication if
-its stable tag already exists; update `mainRelease.version` before publishing another stable release.
-No stable release or tag is deleted automatically.
+It must make dev reruns safe and refuse a stable publication if its tag already exists. No current
+workflow enforces these requirements.
 
-## Required repository setup
+## Setup gates for a future publisher
 
-Create one Actions repository secret named `LIBERTIX_SIGNING_PRIVATE_KEY`. Its value is the complete
-PEM RSA private key matching `Scripts/config/Libertix.CatalogPublicKey.xml`. Never add the private
-key to Git, workflow artifacts, Pages or release assets.
+Before enabling a publisher, provision and verify an Actions repository secret named
+`LIBERTIX_SIGNING_PRIVATE_KEY` whose value is the complete PEM RSA private key matching
+`Scripts/config/Libertix.CatalogPublicKey.xml`. Never add the private key to Git, workflow artifacts,
+Pages or release assets. This secret was not inspected.
 
-GitHub Pages must use `Deploy from a branch`, branch `gh-pages`, directory `/ (root)`. The workflow
-needs `contents: write` to update that branch and `pages: write` to request the branch deployment.
-Repository workflow permissions must allow the workflow token to write repository contents.
+GitHub Pages must use `Deploy from a branch`, branch `gh-pages`, directory `/ (root)`. A publisher
+would need `contents: write` to update that branch and `pages: write` to request a deployment, with
+repository workflow permissions allowing the required writes. These settings were not inspected.
 
-## Runtime behavior
+## Client-side runtime protocol
 
-A stamped dev executable reads `https://ekimiateam.github.io/libertix/dev/catalog.json`, verifies
-its signature and downloads its mini-ISO from the release tagged with its SHA. It does not fetch
-`releases.json` and never blocks because a newer dev commit exists.
+A stamped dev executable is designed to read
+`https://ekimiateam.github.io/libertix/dev/catalog.json`, verify its signature and download its
+mini-ISO from the release tagged with its SHA. It does not fetch `releases.json` and never blocks
+because a newer dev commit exists. This client behavior does not establish that a publisher or
+matching online release currently exists.
 
-Both Pages channels also contain `aria2-64.zip`, `ext4-win-driver.exe`, `grldr` and `grldr.mbr`.
+The intended Pages channels contain `aria2-64.zip`, `ext4-win-driver.exe`, `grldr` and `grldr.mbr`.
 Libertix verifies each support file against the SHA-256 embedded in its versioned artifact catalogue
-before using it. Support files are deliberately not attached to GitHub Releases.
+before using it. Support files are not intended to be attached to GitHub Releases.
 
-A stable executable first downloads and verifies `/main/releases.json` and its signature. It starts
-only when `latest.version` exactly matches its embedded version. Otherwise it shows a translated
-blocking message and offers to open the current GitHub Release. It then verifies the signed main
-distribution catalogue before trusting any URL or checksum.
+A stable executable is designed to first download and verify `/main/releases.json` and its
+signature. It starts only when `latest.version` exactly matches its embedded version. Otherwise it
+shows a translated blocking message and offers to open the current GitHub Release. It then verifies
+the signed main distribution catalogue before trusting any URL or checksum.
 
 ## Local metadata checks
 
