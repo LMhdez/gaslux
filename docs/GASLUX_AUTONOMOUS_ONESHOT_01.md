@@ -182,6 +182,26 @@ focused unittest could not import on Windows because the test runtime requires
 the POSIX-only `resource` module. Linux Actions validation and a probe of the
 latest workflow head remain pending.
 
+### Runtime-equivalence probe — 2026-12-24 20:45 UTC
+
+Run [51664016490](https://github.com/LMhdez/gaslux/actions/runs/51664016490)
+used `ce3056af5716e51f17f528769506155904533f17`. The identity artifact shows
+both interpreters resolve to `/usr/bin/python3.14`, CPython 3.14.4, the same
+stdlib root, extension directory and module-name set. The only reported
+difference is `sysconfig.get_path("platstdlib")`: the generator runs inside a
+venv, so its configured path is the venv directory rather than `/usr/lib`.
+Strict whole-object equality stopped the workflow before Ollama/Qwen ran. The
+later candidate-required step also ran without generator evidence; it is now
+guarded on successful Ollama startup to avoid that derivative failure.
+
+The runtime check now records per-module `find_spec` origins and search
+locations and compares those with interpreter/version/stdlib identity fields,
+while retaining the venv-specific path as diagnostic evidence. Missing
+resolution or any actual module/path mismatch still fails closed. This fix
+has not yet run on Actions. No Qwen execution occurred in run 51664016490.
+The next local-only probe will also run the existing read-only contract suite,
+including `test_gaslux_opencode_dev_generator.py`, on the exact candidate SHA.
+
 Implementação parcial, sujeita a Safety independente e integração. A Definition of Done
 integral **não está satisfeita**: falta uma comparação funcional real com estas alterações.
 Agente: OpenAI Codex; conta GitHub da execução: `Dinisiho`. Não há promoção de backend.
