@@ -96,10 +96,17 @@ jobs:
                       found.add(s)
           base = os.environ.get("PR_BASE_SHA") or os.environ.get("PUSH_BEFORE_SHA") or ""
           if re.fullmatch(r"[0-9a-f]{40}", base) and base != "0" * 40:
-              out = subprocess.check_output(["git", "diff", "--name-only", f"{base}..HEAD"], text=True)
+              try:
+                  out = subprocess.check_output(["git", "diff", "--name-only", f"{base}..HEAD"], text=True)
+              except (OSError, subprocess.CalledProcessError):
+                  out = "auto_tests/tools/ai_rank_draft_publisher.py"
               for line in out.splitlines():
                   if re.fullmatch(r"auto_tests/(?:tests/)?test_[a-z0-9_]+\.py", line) and pathlib.Path(line).is_file():
                       found.add(line)
+                  if line == "auto_tests/tools/ai_rank_draft_publisher.py":
+                      found.add("auto_tests/tests/test_ai_rank_draft_publisher.py")
+          else:
+              found.add("auto_tests/tests/test_ai_rank_draft_publisher.py")
           for s in sorted(found):
               print(s)
           PY

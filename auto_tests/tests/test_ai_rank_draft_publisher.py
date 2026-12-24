@@ -1,15 +1,20 @@
 #!/usr/bin/env python3
 """Adversarial no-network tests for the privileged Draft PR publisher."""
+
 from __future__ import annotations
 
 import base64
+import contextlib
 import importlib.util
+import io
 import json
 import os
-from pathlib import Path
-import tempfile
+import subprocess
+import textwrap
 import unittest
-from unittest.mock import patch
+import urllib.error
+from pathlib import Path
+from unittest.mock import Mock, patch
 
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "auto_tests/tools/ai_rank_draft_publisher.py"
@@ -24,16 +29,18 @@ class DraftPublisherTests(unittest.TestCase):
         original = (ROOT / publisher.TARGET).read_bytes()
         self.assertEqual(original.count(publisher.FIXED.encode()), 1)
         self.good = original
-        self.bad = original.replace(
-            publisher.FIXED.encode(), publisher.FAULT.encode(), 1
-        )
+        self.bad = original.replace(publisher.FIXED.encode(), publisher.FAULT.encode(), 1)
         self.head = "a" * 40
         self.report = {
-            "model": "qwen3.5:9b", "target": publisher.TARGET,
+            "model": "qwen3.5:9b",
+            "target": publisher.TARGET,
             "source_sha256": publisher.sha256(self.bad),
             "candidate_sha256": publisher.sha256(self.good),
-            "simulated": False, "passed": True, "status": "candidate_green",
-            "baseline_red": True, "attempts": [{"attempt": 1, "passed": True}],
+            "simulated": False,
+            "passed": True,
+            "status": "candidate_green",
+            "baseline_red": True,
+            "attempts": [{"attempt": 1, "passed": True}],
         }
 
     def test_exact_known_safe_change_accepted(self):
@@ -51,8 +58,10 @@ class DraftPublisherTests(unittest.TestCase):
             publisher.validate_patch(self.bad, attack)
 
     def test_outside_function_change_rejected(self):
-        extra = self.good.replace(b"import argparse\n", b"import argparse\nimport os\n", 1)
-        with self.assertRaises(ValueError):
+        self.assertEqual(self.good.count(b"import argparse"), 1)
+        extra = self.good.replace(b"import argparse", b"import argparse; import os", 1)
+        self.assertEqual(len(extra.splitlines()), len(self.good.splitlines()))
+        with self.assertRaisesRegex(ValueError, "single allowed correction"):
             publisher.validate_patch(self.bad, extra)
 
     def test_simulated_evidence_rejected(self):
@@ -81,68 +90,105 @@ class DraftPublisherTests(unittest.TestCase):
             publisher.validate_evidence(self.report, self.good, self.head)
 
     def test_invalid_trigger_rejected_before_any_network(self):
-        with patch.dict(os.environ, {
-            "GITHUB_EVENT_NAME": "pull_request",
-            "GITHUB_REF": "refs/pull/123/merge",
-            "GITHUB_REPOSITORY": publisher.REPO,
-        }):
-            with patch.object(publisher, "request_json") as remote:
-                with self.assertRaisesRegex(RuntimeError, "trusted dev"):
-                    publisher.main()
-                remote.assert_not_called()
+        with (
+            patch.dict(
+                os.environ,
+                {
+                    "GITHUB_EVENT_NAME": "pull_request",
+                    "GITHUB_REF": "refs/pull/123/merge",
+                    "GITHUB_REPOSITORY": publisher.REPO,
+                },
+            ),
+            patch.object(publisher, "request_json") as remote,
+        ):
+            with self.assertRaisesRegex(RuntimeError, "trusted dev"):
+                publisher.main()
+            remote.assert_not_called()
 
-    def run_mock_publish(self, current_sha=None, source=None, post_forbidden=False):
+    def run_mock_publish(
+        self,
+        current_sha=None,
+        source=None,
+        post_error=None,
+        put_error=None,
+        malformed_response=False,
+        retry=False,
+    ):
         current_sha = current_sha or self.head
         source = source or self.bad
         calls = []
+        branch_present = False
 
         def fake_api(method, route, payload=None, allow_missing=False):
+            nonlocal branch_present, post_error
             calls.append((method, route, payload))
             if method == "GET" and route == "/git/ref/heads/dev":
                 return {"object": {"sha": current_sha}}
-            if method == "GET" and route == (
-                f"/contents/{publisher.TARGET}?ref={self.head}"
-            ):
+            if method == "GET" and route == (f"/contents/{publisher.TARGET}?ref={self.head}"):
                 # Actual GitHub base64 content is line-wrapped.
                 encoded = base64.b64encode(source).decode("ascii")
-                wrapped = "\n".join(encoded[i:i+60] for i in range(0, len(encoded), 60))
+                wrapped = "\n".join(encoded[i : i + 60] for i in range(0, len(encoded), 60))
                 return {"content": wrapped, "sha": "blob-sha"}
             if method == "GET" and route.startswith("/git/ref/heads/bot/"):
-                # The first lookup is absent; a second one occurs on cleanup.
-                if post_forbidden and sum(1 for m, p, _ in calls if m == "GET" and p == route) > 1:
-                    return {"object": {"sha": "b" * 40}}
-                return None
+                return {"object": {"sha": "b" * 40}} if branch_present else None
+            if method == "POST" and route == "/git/refs":
+                branch_present = True
+                return {"ok": True}
             if method == "POST" and route == "/pulls":
-                if post_forbidden:
-                    raise RuntimeError("GitHub POST /pulls returned HTTP 403")
+                if post_error:
+                    error, post_error = post_error, None
+                    raise error
+                if malformed_response:
+                    return {}
                 return {"html_url": "https://github.com/LMhdez/gaslux/pull/999"}
             if method == "PUT":
+                if put_error:
+                    raise put_error
                 return {"commit": {"sha": "b" * 40}}
-            if method in ("POST", "DELETE"):
+            if method == "DELETE":
+                branch_present = False
                 return {"ok": True}
             raise AssertionError((method, route))
 
-        with tempfile.TemporaryDirectory() as temp:
-            root = Path(temp)
-            report = root / "ai-rank-repair.json"
-            candidate = root / "ai-rank-candidate.py"
-            report.write_text(json.dumps(self.report))
-            candidate.write_bytes(self.good)
-            with patch.object(publisher, "REPORT", report), patch.object(
-                publisher, "CANDIDATE", candidate
-            ), patch.object(publisher, "request_json", side_effect=fake_api), patch.dict(
-                os.environ, {
+        report = Mock(spec=Path)
+        report.read_text.return_value = json.dumps(self.report)
+        candidate = Mock(spec=Path)
+        candidate.read_bytes.return_value = self.good
+        with (
+            patch.object(publisher, "REPORT", report),
+            patch.object(publisher, "CANDIDATE", candidate),
+            patch.object(publisher, "request_json", side_effect=fake_api),
+            patch.dict(
+                os.environ,
+                {
                     "GITHUB_EVENT_NAME": "push",
                     "GITHUB_REF": "refs/heads/dev",
                     "GITHUB_REPOSITORY": publisher.REPO,
                     "GITHUB_SHA": self.head,
                     "GH_TOKEN": "fake-token-not-used",
-                }
+                },
+            ),
+        ):
+            if (
+                current_sha != self.head
+                or source != self.bad
+                or post_error
+                or put_error
+                or malformed_response
             ):
-                if current_sha != self.head or source != self.bad or post_forbidden:
-                    with self.assertRaises((ValueError, RuntimeError)):
-                        publisher.main()
-                else:
+                expected_error = (
+                    type(post_error or put_error)
+                    if post_error or put_error
+                    else KeyError
+                    if malformed_response
+                    else (ValueError, RuntimeError)
+                )
+                with self.assertRaises(expected_error):
+                    publisher.main()
+            else:
+                publisher.main()
+            if retry:
+                with self.assertRaisesRegex(RuntimeError, "already exists.*inspect"):
                     publisher.main()
         return calls
 
@@ -156,11 +202,52 @@ class DraftPublisherTests(unittest.TestCase):
         self.assertTrue(mutations[2][2]["draft"])
         self.assertEqual(mutations[2][2]["base"], "dev")
 
-    def test_permission_denial_deletes_only_own_orphan_branch(self):
-        calls = self.run_mock_publish(post_forbidden=True)
+    def test_rejection_and_ambiguous_errors_keep_branch_and_retry_fails(self):
+        for error in (
+            RuntimeError("GitHub POST /pulls returned HTTP 403"),
+            TimeoutError("response lost after creation"),
+            urllib.error.URLError("connection reset"),
+            json.JSONDecodeError("invalid response", "", 0),
+            RuntimeError("GitHub POST /pulls returned HTTP 500"),
+            RuntimeError("GitHub POST /pulls returned HTTP 422"),
+        ):
+            with self.subTest(error=error):
+                calls = self.run_mock_publish(post_error=error, retry=True)
+                self.assertFalse(any(m == "DELETE" for m, _, _ in calls))
+                self.assertEqual(sum(m == "POST" and p == "/pulls" for m, p, _ in calls), 1)
+                self.assertEqual(sum(m == "POST" and p == "/git/refs" for m, p, _ in calls), 1)
+
+    def test_missing_pr_url_keeps_branch_and_retry_fails(self):
+        calls = self.run_mock_publish(malformed_response=True, retry=True)
         mutations = [(m, p) for m, p, _ in calls if m in ("POST", "PUT", "DELETE")]
-        self.assertEqual([m for m, _ in mutations], ["POST", "PUT", "POST", "DELETE"])
-        self.assertTrue(mutations[-1][1].startswith("/git/refs/heads/bot/"))
+        self.assertEqual([m for m, _ in mutations], ["POST", "PUT", "POST"])
+
+    def test_ambiguous_put_keeps_branch_and_retry_fails(self):
+        with patch("builtins.print") as output:
+            calls = self.run_mock_publish(put_error=TimeoutError("PUT response lost"), retry=True)
+        output.assert_any_call(
+            "File update failed or was uncertain; inspect proposal branch "
+            f"bot/ai-rank-repair-{self.head[:12]} manually"
+        )
+        mutations = [(m, p) for m, p, _ in calls if m in ("POST", "PUT", "DELETE")]
+        self.assertEqual([m for m, _ in mutations], ["POST", "PUT"])
+
+    def test_retry_after_success_requires_inspection(self):
+        calls = self.run_mock_publish(retry=True)
+        mutations = [(m, p) for m, p, _ in calls if m in ("POST", "PUT", "DELETE")]
+        self.assertEqual([m for m, _ in mutations], ["POST", "PUT", "POST"])
+
+    def test_http_permission_denial_is_reported(self):
+        error = urllib.error.HTTPError(
+            "https://example.invalid", 403, "Forbidden", {}, io.BytesIO()
+        )
+        with (
+            patch.dict(os.environ, {"GH_TOKEN": "fake"}),
+            patch.object(publisher.urllib.request, "urlopen", side_effect=error),
+            self.assertRaisesRegex(RuntimeError, "POST /pulls returned HTTP 403"),
+        ):
+            publisher.request_json("POST", "/pulls", {})
+        error.close()
 
     def test_changed_dev_base_blocks_all_mutations(self):
         calls = self.run_mock_publish(current_sha="b" * 40)
@@ -169,6 +256,50 @@ class DraftPublisherTests(unittest.TestCase):
     def test_mismatched_source_blocks_all_mutations(self):
         calls = self.run_mock_publish(source=self.good)
         self.assertFalse(any(m in ("POST", "PUT") for m, _, _ in calls))
+
+    def test_dev_workflow_selects_publisher_tests_for_relevant_changes(self):
+        workflow = (ROOT / ".github/workflows/gaslux-dev-autonomy-ci.yml").read_text(
+            encoding="utf-8"
+        )
+        script = workflow.split("done < <(python3 - <<'PY'\n", 1)[1].split("\n          PY", 1)[0]
+        selector = compile(textwrap.dedent(script), "workflow selector", "exec")
+        test = "auto_tests/tests/test_ai_rank_draft_publisher.py"
+        cases = (
+            ("tool-only", "a" * 40, "", "auto_tests/tools/ai_rank_draft_publisher.py", True),
+            ("tests-only", "a" * 40, "", test, True),
+            ("unrelated", "a" * 40, "", "auto_tests/tools/rank_capture_changes.py", False),
+            ("existing-push", "", "a" * 40, "auto_tests/tools/ai_rank_draft_publisher.py", True),
+            ("new-branch-push", "", "0" * 40, "", True),
+            ("missing-base", "", "", "", True),
+            ("invalid-base", "invalid", "", "", True),
+            ("diff-failure", "a" * 40, "", subprocess.CalledProcessError(1, "git"), True),
+        )
+        cwd = Path.cwd()
+        try:
+            os.chdir(ROOT)
+            for name, pr_base, push_before, changed, expected in cases:
+                with self.subTest(name=name):
+                    output = io.StringIO()
+                    diff = (
+                        {"side_effect": changed}
+                        if isinstance(changed, Exception)
+                        else {"return_value": changed + "\n"}
+                    )
+                    with (
+                        patch.dict(
+                            os.environ,
+                            {
+                                "PR_BASE_SHA": pr_base,
+                                "PUSH_BEFORE_SHA": push_before,
+                            },
+                        ),
+                        patch("subprocess.check_output", **diff),
+                        contextlib.redirect_stdout(output),
+                    ):
+                        exec(selector, {})
+                    self.assertEqual(test in output.getvalue().splitlines(), expected)
+        finally:
+            os.chdir(cwd)
 
 
 if __name__ == "__main__":
