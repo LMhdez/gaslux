@@ -6,6 +6,8 @@
 
 Na revisão dessa composição, o teste Observer de dois QEMU podia deixar o primeiro processo ativo se o segundo falhasse ao arrancar. O candidato local coloca ambos os encerramentos em `finally` aninhados; um teste com mocks passou em Windows, sem executar QEMU. A validação Linux/QEMU da composição continua pendente.
 
+O mesmo candidato local inclui [#630](https://github.com/LMhdez/gaslux/pull/630), HEAD `cbb8c9d1cbe4bc9888f6ffa0f491fc19006eb488`, que preserva a história de [#626](https://github.com/LMhdez/gaslux/pull/626) e o teste completo de [#622](https://github.com/LMhdez/gaslux/pull/622) com ordenação de imports corrigida. As notas locais adicionais distinguem os anchors literais da análise de fluxo e mantêm a assinatura SRPM e a ligação source-to-ELF como não verificadas. Os resultados de CI de #630 não validam esta composição posterior; #622, #626 e #630 continuam abertas e não há autorização de escrita ou promoção.
+
 ## Manter permanentemente atualizado
 
 **O instantâneo de 22-11-2026 é histórico e não é o estado vivo do Gaslux.** Antes de cada missão, consultar novamente `dev`/`main`, PRs abertas/fechadas/merged, branches, issues, commits, workflows e execuções no HEAD exato. Sempre que surgir evidência nova, mudança de código/capacidade, finding, merge ou fecho, corrigir as referências afetadas **na mesma intervenção**, preservando a cronologia original e acrescentando a data UTC e os SHAs/URLs das provas.
