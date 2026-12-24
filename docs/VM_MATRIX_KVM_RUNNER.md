@@ -243,3 +243,70 @@ child with QEMU process creation mocked. UEFI dry-run and Bazzite BIOS
 rejection tests also passed. No guest, CI, or private media was used. Full
 transaction ownership, Windows return, actual uninstall, rollback, and
 interruption/recovery remain unverified; this is not merge or release approval.
+
+### Geometry producer trace (2026-12-24 19:25 UTC)
+
+The local audit reopened firmware candidate
+`1f0bf70ad37d06e3ee3b02921407e1c2f9937fa6`; #619 remained open at
+[`5145f2eb`](https://github.com/LMhdez/gaslux/pull/619/commits/5145f2eb18bff86314e82b96d710b592e945de80),
+and dev was `86a1e0174b6176a94a429fec200a10e2f1a99de3`. This trace
+corrects the omission of the product storage inventory from the earlier
+local geometry investigation: a producer does exist, but this lifecycle
+harness does not establish or consume its evidence.
+
+* `InstallationEngine.Uefi.cs` creates a recovery session and calls
+  `InitializeInstallationContextAsync` before storage preparation.
+  `InstallationPlanFactory.cs` builds and validates the plan from preflight;
+  `InstallationEngine.Plan.cs` writes it, invokes
+  `libertix-save-storage-baseline.ps1`, and creates the execution ledger.
+* `Scripts/modules/Libertix.StorageBaseline.psm1` writes
+  `storage-before-installation.json` with the plan ID, disk identities,
+  complete readable partition inventories and source-volume identifiers.
+  It validates the affected Windows and optional allocation disks against
+  the plan and verifies the baseline before publishing. Its existing
+  uninstall check compares protected partition identities and attributes,
+  detects unexpected partitions, and has a separate restored-layout mode.
+  Its installed-layout source-size check allows a bounded range, rather
+  than specifying an exact final shrink. The baseline alone is not proof
+  of an owned Linux partition or complete rollback.
+* The staging transaction in `Scripts/uefi/Libertix.Uefi.Transaction.ps1`
+  records recovery ID, source identity and staging partition GUID/extent.
+  The plan supplies final offset and size; online staging and the live
+  offline resize enforce their own geometry. For offline resize,
+  `assets/live/libertix-uefi-adapter.sh` removes the staging partition and
+  creates a new final GPT partition. The saved staging GUID therefore
+  cannot simply be assumed to identify that final partition.
+
+The lifecycle workflow's Windows firstboot runs only the integrity collector
+and schedules its return task; it does not drive the Windows installer that
+creates these product artifacts. The interactive Linux handoff launches the
+live installer directly. No host-side acquisition or validation of a plan,
+storage baseline and UEFI transaction for that run is present. The optional
+serial ledger is neither bound to those artifacts nor validated according to
+the canonical state schema. The collector reports only the OS disk's
+partition number/offset/size/type; it omits partition GUIDs, attributes,
+source-volume identity and any separate allocation disk. No observed
+producer-generated transaction, final owned-partition identity, or
+phase-specific complete disk snapshot is available to this comparator.
+
+Consequently, a safe typed comparison cannot be completed by manufacturing
+fixtures or authorizing a shrink from serial markers. It requires a real
+product Windows preparation and a trusted, transaction-bound acquisition
+of the validated plan, baseline, ledger and ownership records, plus
+complete independently checked observations of both affected disks at
+return and after rollback. Final partition identity must account for the
+offline relocation path; restored geometry alone cannot prove filesystem,
+firmware or ledger recovery. No comparator or production code was changed.
+The comparator **does not fail closed**: on this candidate, the read-only
+probe with `GASLUX_DISK_ID=x` and `GASLUX_PART_GEOMETRY=garbage` in both
+inputs returned `(True, [])`.
+
+`Invoke-Pester -Path '.\PowerShell.Tests\StorageBaseline.Tests.ps1'`
+passed 19/19 with Pester 5.7.1 using mocked disk, partition, volume and
+NTFS-serial queries. `python -m unittest
+auto_tests.tests.test_gaslux_vm_guest_seed.VmGuestSeedTests.test_verify_windows_geometry`
+passed one existing illustrative fixture; it does not cover malformed
+identical input. These are unit checks, not a lifecycle or guest run. No
+physical disk, private media, guest, CI, push or merge was used. Full
+Windows installation, exact installed shrink, uninstall and recovery
+remain unverified.
