@@ -38,7 +38,12 @@ def make_fixture(tmp_path, distro):
     loader = root / "boot/efi/EFI/Microsoft/Boot/bootmgfw.efi"
     loader.parent.mkdir(parents=True)
     loader.write_bytes(WINDOWS_BYTES)
-    if distro == "popos":
+    if distro == "cachyos":
+        file("etc/os-release", "ID=cachyos\n")
+        (root / "var/lib/pacman/local").mkdir(parents=True)
+        file("boot/vmlinuz-linux-cachyos", "kernel-placeholder\n")
+        file("boot/grub/grub.cfg", "menuentry 'CachyOS' { linux /boot/vmlinuz-linux-cachyos }\n")
+    elif distro == "popos":
         file("etc/os-release", "ID=pop\n")
         file(
             "var/lib/dpkg/status",
@@ -56,7 +61,24 @@ def make_fixture(tmp_path, distro):
         file("etc/os-release", 'ID=fedora\nPRETTY_NAME="Fedora Linux (Bazzite)"\n')
         (root / "ostree/deploy").mkdir(parents=True)
         file("boot/loader/entries/ostree.conf", "title Bazzite\noptions ostree=/ostree\n")
-    backend = {"popos": "system76", "q4os": "q4os-native", "bazzite": "fedora-atomic"}[distro]
+    elif distro == "nobara":
+        file("etc/os-release", 'ID=nobara\nVERSION_ID="44"\n')
+        (root / "var/lib/rpm").mkdir(parents=True)
+        file("boot/grub2/grub.cfg", "insmod blscfg\nblscfg\n")
+        file("boot/loader/entries/nobara.conf", "title Nobara Linux 44\nlinux /boot/vmlinuz\n")
+        file(
+            "boot/efi/EFI/Libertix/grub.cfg",
+            f"search --no-floppy --fs-uuid --set=root {ROOT_UUID}\n"
+            "set prefix=($root)/boot/grub2\n"
+            "configfile ($root)/boot/grub2/grub.cfg\n",
+        )
+    backend = {
+        "cachyos": "archiso-cachyos",
+        "popos": "system76",
+        "q4os": "q4os-native",
+        "bazzite": "fedora-atomic",
+        "nobara": "nobara-calamares",
+    }[distro]
     args = {
         "root": root,
         "distribution_id": distro,
@@ -70,7 +92,7 @@ def make_fixture(tmp_path, distro):
     return args
 
 
-@pytest.mark.parametrize("distro", ["popos", "q4os", "bazzite"])
+@pytest.mark.parametrize("distro", ["cachyos", "popos", "q4os", "bazzite", "nobara"])
 def test_target_evidence_never_claims_boot_or_rollback(tmp_path, distro):
     args = make_fixture(tmp_path, distro)
     result = audit_candidate_target(**args)
@@ -101,7 +123,7 @@ def test_foreign_or_changed_target_rejected(tmp_path, change):
         audit_candidate_target(**args)
 
 
-@pytest.mark.parametrize("distro", ["popos", "q4os", "bazzite"])
+@pytest.mark.parametrize("distro", ["cachyos", "popos", "q4os", "bazzite"])
 def test_windows_loader_tampering_rejected(tmp_path, distro):
     args = make_fixture(tmp_path, distro)
     path = args["root"] / "boot/efi/EFI/Microsoft/Boot/bootmgfw.efi"
@@ -128,6 +150,10 @@ def test_missing_pop_package_and_q4os_version_refused(tmp_path):
     (q4["root"] / "etc/q4os_version").write_text("7.0")
     with pytest.raises(ProbeRefusal, match="Q4OS"):
         audit_candidate_target(**q4)
+    cachy = make_fixture(tmp_path, "cachyos")
+    (cachy["root"] / "boot/vmlinuz-linux-cachyos").unlink()
+    with pytest.raises(ProbeRefusal, match="vmlinuz-linux-cachyos"):
+        audit_candidate_target(**cachy)
 
 
 def test_atomic_bios_is_rejected_before_target_read(tmp_path):
@@ -145,3 +171,47 @@ def test_mbr_fixture_does_not_pretend_uefi_proof(tmp_path):
     result = audit_candidate_target(**args)
     assert result["windowsLoaderFileHashMatches"] is False
     assert result["windowsBootVerified"] is False
+
+
+def test_nobara_rpm_db_usr_lib_sysimage_and_escaping_symlink(tmp_path):
+    import shutil
+
+    args = make_fixture(tmp_path, "nobara")
+    root = args["root"]
+    shutil.rmtree(root / "var" / "lib" / "rpm")
+    (root / "usr" / "lib" / "sysimage" / "rpm").mkdir(parents=True)
+    (root / "var" / "lib" / "rpm").symlink_to("../../usr/lib/sysimage/rpm")
+
+    res = audit_candidate_target(**args)
+    assert res["rpmDbPresent"] is True
+
+    # Escaping symlink outside usr/lib/sysimage/rpm must be rejected.
+    shutil.rmtree(root / "usr" / "lib" / "sysimage" / "rpm")
+    (root / "var" / "lib" / "rpm").unlink()
+    outside = tmp_path / "outside_rpm"
+    outside.mkdir()
+    (root / "var" / "lib" / "rpm").symlink_to(outside)
+    with pytest.raises(ProbeRefusal):
+        audit_candidate_target(**args)
+
+
+def test_nobara_os_release_symlink_and_escaping_symlink(tmp_path):
+    args = make_fixture(tmp_path, "nobara")
+    root = args["root"]
+    (root / "usr" / "lib").mkdir(parents=True)
+    (root / "usr" / "lib" / "os-release").write_text(
+        'ID=nobara\nVERSION_ID="44"\n', encoding="utf-8"
+    )
+    (root / "etc" / "os-release").unlink()
+    (root / "etc" / "os-release").symlink_to("../usr/lib/os-release")
+
+    res = audit_candidate_target(**args)
+    assert res["osReleaseId"] == "nobara"
+
+    # Escaping symlink outside usr/lib/os-release must be rejected.
+    outside = tmp_path / "outside_os_release"
+    outside.write_text('ID=nobara\nVERSION_ID="44"\n', encoding="utf-8")
+    (root / "etc" / "os-release").unlink()
+    (root / "etc" / "os-release").symlink_to(outside)
+    with pytest.raises(ProbeRefusal, match="escapes authorized Nobara os-release"):
+        audit_candidate_target(**args)

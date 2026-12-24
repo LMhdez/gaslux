@@ -40,17 +40,23 @@ class ReadonlyMintBootWriteSet(unittest.TestCase):
                 shutil.copyfile(REPOSITORY / name, copy)
             original = audit.audit_source_pins(target)
             self.assertTrue(original["sourcePinned"], original["issues"])
+            for name in (
+                "assets/live/libertix-sync-efi.sh",
+                "assets/live/libertix-preferred-boot-path.py",
+                "assets/live/libertix-install-main.sh",
+                "assets/live/libertix-uefi-adapter.sh",
+            ):
+                with self.subTest(source=name):
+                    script = target / name
+                    content = script.read_bytes()
+                    script.write_bytes(content + b"\n# synthetic unreviewed change\n")
+                    mutated = audit.audit_source_pins(target)
+                    self.assertFalse(mutated["sourcePinned"])
+                    self.assertIn(
+                        {"file": name, "reason": "source_git_blob_changed"}, mutated["issues"]
+                    )
+                    script.write_bytes(content)
             script = target / "assets/live/libertix-sync-efi.sh"
-            script.write_bytes(script.read_bytes() + b"\n# synthetic unreviewed change\n")
-            mutated = audit.audit_source_pins(target)
-            self.assertFalse(mutated["sourcePinned"])
-            self.assertTrue(
-                any(
-                    issue["file"] == "assets/live/libertix-sync-efi.sh"
-                    and issue["reason"] == "source_git_blob_changed"
-                    for issue in mutated["issues"]
-                )
-            )
             script.unlink()
             script.symlink_to(REPOSITORY / "assets/live/libertix-sync-efi.sh")
             linked = audit.audit_source_pins(target)

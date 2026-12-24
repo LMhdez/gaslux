@@ -14,16 +14,17 @@ import re
 import stat
 from pathlib import Path, PurePosixPath
 
-# Audited 2026-11-22 dev 8e68a475d6397ba8fef2e0f9f83758545e202a5f.
+# Initial audit 2026-11-22; Mint/Zorin source changes reviewed through
+# dev 71072014bbda0720664cf155f47f75a7e29b6704 on 2026-12-24.
 # Git blob SHA-1 values, not signatures. These pins guard STATIC AUDIT FRESHNESS;
 # they authenticate neither the GitHub origin nor an installed OS.
 PINNED_SOURCE_BLOBS: dict[str, str] = {
     "assets/live/libertix-update-grub.sh": "1cf3ac619fcbaed4958a94cc189b2fc86c94e700",
     "assets/live/libertix-sync-efi.sh": "3c93d6ba0c4538dcf209644a10503ea9f5e1c650",
-    "assets/live/libertix-preferred-boot-path.py": "2202e84f094c1f3e7b2d67ddd8fbb90f51a478c5",
+    "assets/live/libertix-preferred-boot-path.py": "5bdad38efb7dd7443ff1a23734f9a75ad603813f",
     "assets/live/configure-target-main.sh": "c5ea624dbbd61aabd36c0ab886c171559b79433f",
-    "assets/live/libertix-install-main.sh": "f176249b0744905c2cc431869555837813b2ce2c",
-    "assets/live/libertix-uefi-adapter.sh": "fed5228b27c8f4fa8da9f83f08e6c727da83d6a1",
+    "assets/live/libertix-install-main.sh": "079c9965b14c56f622f7fb3c48a98735a42e59a0",
+    "assets/live/libertix-uefi-adapter.sh": "9d8393dcac2947decb6c9308620854b8387d37a3",
     "assets/live/libertix-bios-adapter.sh": "93b4085aa1cd55c2d09f7ea00c8aa50d0b4e261d",
     "Scripts/libertix-uefi-recovery-agent.ps1": "ade5d6e961f4b73fadcb4aa84c5b47d8bbcbd254",
     "Scripts/uefi/Libertix.Uefi.Transaction.ps1": "c92227ee8d2a113fa1810c1ba91b82180d486579",
@@ -138,7 +139,7 @@ def audit_source_pins(repository: Path) -> dict:
             observed[relative] = None
             issues.append({"file": relative, "reason": "source_missing_foreign_or_unreadable"})
     return {
-        "reviewedDevCommit": "8e68a475d6397ba8fef2e0f9f83758545e202a5f",
+        "reviewedDevCommit": "71072014bbda0720664cf155f47f75a7e29b6704",
         "sourcePinned": not issues,
         "sourcePinsAreCryptographicPublisherSignatures": False,
         "observedBlobIds": observed,
