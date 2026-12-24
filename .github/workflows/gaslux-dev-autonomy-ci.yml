@@ -10,7 +10,29 @@ permissions:
   contents: read
 
 jobs:
+  observer-qemu-changes:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      required: ${{ steps.detect.outputs.required }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Detect Observer QEMU relevant changes
+        id: detect
+        env:
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE_SHA: ${{ github.event.before }}
+        run: python3 auto_tests/tools/observer_qemu_change_gate.py >> "$GITHUB_OUTPUT"
+  observer-qemu-required:
+    needs: observer-qemu-changes
+    if: ${{ always() && (needs.observer-qemu-changes.result != 'success' || needs.observer-qemu-changes.outputs.required != 'false') }}
+    uses: ./.github/workflows/observer-qemu-real-disk-readonly.yml
   gaslux-dev-offline:
+    needs: [observer-qemu-changes, observer-qemu-required]
+    if: ${{ always() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -18,6 +40,12 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
+      - name: Verify the dedicated Observer QEMU gate
+        env:
+          CHANGE_RESULT: ${{ needs.observer-qemu-changes.result }}
+          QEMU_REQUIRED: ${{ needs.observer-qemu-changes.outputs.required }}
+          OBSERVER_QEMU_RESULT: ${{ needs.observer-qemu-required.result }}
+        run: python3 auto_tests/tools/observer_qemu_change_gate.py --verify-gate
       - name: Install fixture test dependencies
         run: |
           python3 -m venv "$RUNNER_TEMP/dev-test"
@@ -50,6 +78,7 @@ jobs:
             auto_tests/tests/test_oem_recovery_layouts.py
             auto_tests/tests/test_temporary_efi_rollback.py
             auto_tests/tests/test_preferred_boot_path.py
+            auto_tests/tests/test_gaslux_dev_offline_selector.py
           )
           for opt in \
             auto_tests/tests/test_upstream_module_contracts.py \
@@ -93,6 +122,12 @@ jobs:
           else:
               found.add("auto_tests/tests/test_ai_rank_draft_publisher.py")
               print("GASLUX_DIFF_BASE_UNAVAILABLE")
+          # These real-QEMU suites require pinned checkouts in the dedicated workflow.
+          found.difference_update({
+              "auto_tests/tests/test_observer_qemu_real_disk_readonly.py",
+              "auto_tests/tests/test_authenticated_destination_readonly.py",
+              "auto_tests/tests/test_auth_dest_128g_readonly.py",
+          })
           for s in sorted(found):
               print(s)
           PY
