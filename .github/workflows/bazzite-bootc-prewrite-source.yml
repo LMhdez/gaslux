@@ -27,7 +27,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     steps:
-      - name: Checkout Gaslux exact HEAD without credentials
+      - name: Checkout Gaslux workflow revision without credentials
         uses: actions/checkout@v4
         with:
           persist-credentials: false
@@ -71,6 +71,8 @@ jobs:
           d=json.loads(Path("bazzite-bootc-prewrite-denial.json").read_text())
           assert d["decision"] == "PREWRITE_UNPROVEN"
           assert d["upstreamGitBlobIdentitiesMatched"] is True
+          assert d["sourceBehaviorAnchorsAreLiteralSubstrings"] is True
+          assert d["controlFlowAnalysisPerformed"] is False
           assert d["sourceToBazziteElfCryptographicBindingVerified"] is False
           assert d["updateRuntimeAndBootSafetyVerified"] is False
           assert d["updateSourceBranchesIdentified"] == [
