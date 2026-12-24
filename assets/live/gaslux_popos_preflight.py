@@ -29,7 +29,7 @@ def probe_popos(
     The `os-release` snapshot must later be cryptographically associated with
     the verified ISO; this diagnostic does not establish that binding.
     """
-    if image_variant not in IMAGE_VARIANTS or type(image_variant) is not str:
+    if type(image_variant) is not str or image_variant not in IMAGE_VARIANTS:
         raise ProbeRefusal("Unrecognized Pop!_OS ISO variant")
     if type(full_disk_encryption) is not bool or type(windows_shared_disk) is not bool:
         raise ProbeRefusal("Encryption and Windows disk-sharing status must be boolean")
