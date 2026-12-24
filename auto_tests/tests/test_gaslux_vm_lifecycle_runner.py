@@ -293,6 +293,49 @@ class VmLifecycleRunnerTests(unittest.TestCase):
             self.assertFalse(ok)
             self.assertEqual(missing, ["windows_collector_failed"])
 
+    def test_windows_shutdown_request_requires_one_ordered_error_free_phase(self):
+        ready = "GASLUX_WINDOWS_UNINSTALL_OK"
+        request = "GASLUX_SHUTDOWN_REQUEST=post_uninstall"
+        runner.verify_windows_shutdown_request(f"{ready}\r\n{request}\r\n", "post_uninstall", ready)
+        for text in (
+            ready,
+            f"{request}\n{ready}\n",
+            f"{ready}\nGASLUX_SHUTDOWN_REQUEST=return\n",
+            f"{ready}\n{request}\n{request}\n",
+            f"{ready}\n{ready}\n{request}\n",
+            f"{ready}\n{request}\nGASLUX_COLLECTOR_ERROR=post_uninstall/shutdown\n",
+        ):
+            with self.subTest(text=text), self.assertRaises(runner.HarnessError):
+                runner.verify_windows_shutdown_request(text, "post_uninstall", ready)
+
+    def test_post_uninstall_bcd_requires_shutdown_request_after_clean_exit(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            log = Path(tmp) / "serial"
+            overlay = Path(tmp) / "overlay"
+            ready = "GASLUX_WINDOWS_UNINSTALL_OK\n"
+            esp = f"GASLUX_INTEGRITY_ESP={'a' * 64}\n"
+            request = "GASLUX_SHUTDOWN_REQUEST=post_uninstall\n"
+            with mock.patch.object(runner, "confirm_windows_shutdown") as shutdown, \
+                 mock.patch.object(runner, "offline_bcd", return_value="b" * 64) as offline:
+                for text in (ready + esp, ready + esp + request + "GASLUX_COLLECTOR_ERROR=post_uninstall/shutdown\n",
+                             ready + request):
+                    with self.subTest(text=text):
+                        log.write_text(text, encoding="utf-8")
+                        with self.assertRaises(runner.HarnessError):
+                            runner.post_uninstall_offline_bcd(mock.Mock(), mock.Mock(), log, overlay)
+                        offline.assert_not_called()
+                log.write_text(ready + esp + request, encoding="utf-8")
+                self.assertEqual(
+                    runner.post_uninstall_offline_bcd(mock.Mock(), mock.Mock(), log, overlay), "b" * 64
+                )
+                self.assertEqual(shutdown.call_count, 4)
+                offline.assert_called_once_with(overlay, "a" * 64)
+                shutdown.side_effect = runner.HarnessError("unclean shutdown")
+                offline.reset_mock()
+                with self.assertRaises(runner.HarnessError):
+                    runner.post_uninstall_offline_bcd(mock.Mock(), mock.Mock(), log, overlay)
+                offline.assert_not_called()
+
     def test_offline_audit_requires_clean_exit_and_blocks_handoff_on_failure(self):
         for clean, requested in ((False, True), (True, False), (True, True)):
             with self.subTest(clean=clean, requested=requested), tempfile.TemporaryDirectory() as tmp:

@@ -566,6 +566,27 @@ def confirm_windows_shutdown(proc: subprocess.Popen[Any], monitor) -> dict:
     return confirm_guest_shutdown(proc, monitor, timeout_seconds=90.0, expect_reset=False)
 
 
+def verify_windows_shutdown_request(serial_text: str, phase: str, ready_marker: str) -> None:
+    """Require the collector's phase-specific request after its completion marker."""
+    lines = serial_text.splitlines()
+    request = f"GASLUX_SHUTDOWN_REQUEST={phase}"
+    if (lines.count(ready_marker) != 1
+            or lines.count(request) != 1
+            or lines.index(request) <= lines.index(ready_marker)
+            or any(line.startswith("GASLUX_COLLECTOR_ERROR=") for line in lines)):
+        raise HarnessError("Missing or failed guest shutdown request")
+
+
+def post_uninstall_offline_bcd(proc, monitor, serial_log: Path, overlay: Path) -> str:
+    confirm_windows_shutdown(proc, monitor)
+    text = serial_log.read_text(encoding="utf-8", errors="replace")
+    verify_windows_shutdown_request(text, "post_uninstall", "GASLUX_WINDOWS_UNINSTALL_OK")
+    hashes = guest_seed.parse_windows_integrity_markers(text)
+    if "esp" not in hashes:
+        raise HarnessError("Missing or ambiguous post-uninstall ESP hash")
+    return offline_bcd(overlay, hashes["esp"])
+
+
 def wait_for_serial_markers(
     serial_log: Path,
     required_markers: tuple[str, ...],
@@ -1124,12 +1145,10 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
                             if windows and matched_all:
                                 shutdown_event = confirm_windows_shutdown(proc, monitor)
                                 phase_id = "baseline" if phase.name == "base_windows_boot" else "return"
-                                lines = serial_log.read_text(encoding="utf-8", errors="replace").splitlines()
-                                request = f"GASLUX_SHUTDOWN_REQUEST={phase_id}"
-                                if (lines.count(request) != 1
-                                        or lines.index(request) <= lines.index(phase.default_markers[0])
-                                        or any(line.startswith("GASLUX_COLLECTOR_ERROR=") for line in lines)):
-                                    raise HarnessError("Missing or failed guest shutdown request")
+                                verify_windows_shutdown_request(
+                                    serial_log.read_text(encoding="utf-8", errors="replace"),
+                                    phase_id, phase.default_markers[0],
+                                )
                             elif not windows and matched_all:
                                 shutdown_event = confirm_guest_shutdown(proc, monitor)
                         if not matched_all:
@@ -1291,11 +1310,7 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
                                 )
                                 if not matched_pu:
                                     raise HarnessError(f"Post-uninstall Windows markers missing: {pu_missing}")
-                                confirm_windows_shutdown(pu_proc, pu_monitor)
-                                pu_hashes = guest_seed.parse_windows_integrity_markers(
-                                    pu_log.read_text(encoding="utf-8", errors="replace")
-                                )
-                                pu_bcd = offline_bcd(overlay, pu_hashes["esp"])
+                                pu_bcd = post_uninstall_offline_bcd(pu_proc, pu_monitor, pu_log, overlay)
                                 if pu_bcd != offline.get("base_windows_boot"):
                                     raise HarnessError("Offline BCD changed after uninstall")
                                 pu_flags, _, _ = guest_seed.verify_windows_integrity_pair(

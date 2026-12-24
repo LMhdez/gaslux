@@ -153,3 +153,32 @@ followed by QEMU exit zero within the same 90-second budget. Inspect
 qmp_shutdown_event, qmp_error and clean_shutdown_verified in the receipt.
 A reset, host termination, missing request or collector error prevents
 offline inspection. Process cleanup cannot satisfy this check.
+
+### #619 Windows lifecycle audit (2026-12-24 UTC)
+
+At [head 5145f2eb](https://github.com/LMhdez/gaslux/pull/619/commits/5145f2eb18bff86314e82b96d710b592e945de80),
+the post-uninstall path confirmed QMP shutdown but did not check the
+phase-specific shutdown request or late collector errors before offline BCD
+inspection. The follow-up applies the same checks to all three Windows boots.
+This is an offline guard, not guest-boot evidence.
+
+Outstanding blockers include the startup task scheduling `return` rather than
+`post_uninstall`, unconditional GPT/ESP assumptions for BIOS, exact baseline
+geometry comparison during the installed return, optional installation ledger
+validation, and firmware-only best-effort rollback being insufficient to prove
+uninstall. These paths need independently validated repairs and real disposable
+guest evidence. The exact-head [research run](https://github.com/LMhdez/gaslux/actions/runs/51466654284)
+skipped its full-installed-lifecycle job; it does not prove Windows installation,
+dual boot, update, uninstall, or recovery.
+
+[Reconciliation #620](https://github.com/LMhdez/gaslux/issues/620), rechecked
+2026-12-24 UTC, remains open. Relative to main
+`e4095d4bcc4238fe0c82618256757f93ed21447c`, #619 has two exclusive commits:
+`44b84297b6aa0b5cf71b991008cfc29d3e50c359` changes Linux shutdown handling
+in the lifecycle runner, and `5145f2eb18bff86314e82b96d710b592e945de80`
+changes that runner, the guest seed, their two test files, and the lifecycle
+workflow. Neither commit is an ancestor of observed dev
+`86a1e0174b6176a94a429fec200a10e2f1a99de3`; all five paths are absent there.
+This limited follow-up is not an equivalence or supersession assessment.
+Preserve #619, its branch and its separate evidence, including the
+[unpublished candidate report](https://github.com/LMhdez/gaslux/pull/619#issuecomment-8036396470).
