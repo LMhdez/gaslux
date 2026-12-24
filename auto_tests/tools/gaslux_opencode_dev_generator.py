@@ -5,6 +5,7 @@ from __future__ import annotations
 import ast
 from dataclasses import replace
 import hashlib
+import importlib.machinery
 import json
 import math
 import os
@@ -12,6 +13,7 @@ import re
 import shutil
 import subprocess
 import sys
+import sysconfig
 import tempfile
 import time
 from pathlib import Path
@@ -42,6 +44,152 @@ MAX_REGISTERED_TEST_SESSION = 820
 MAX_REGISTERED_TEST_CALL = 650  # existing Ollama route limit; global budget is unchanged
 MAX_LOCAL_WARMUP = 90
 MAX_LOCAL_SECONDS = MAX_LOCAL_FIRST_SESSION + 2 * MAX_LOCAL_SESSION + 90
+
+
+def _runtime_stdlib_module_spec(name):
+    parts = name.split(".")
+    if (not name or parts[0] not in sys.stdlib_module_names
+            or any(not part.isidentifier() for part in parts)):
+        return None
+    roots = []
+    for root_path in (
+        sysconfig.get_path("stdlib"),
+        sysconfig.get_path("platstdlib"),
+        sysconfig.get_config_var("DESTSHARED"),
+    ):
+        if root_path:
+            try:
+                roots.append(Path(root_path).resolve())
+            except (OSError, RuntimeError, ValueError):
+                continue
+    if not roots:
+        return None
+
+    def is_stdlib_path(path):
+        try:
+            candidate = Path(path).resolve()
+        except (OSError, RuntimeError, ValueError):
+            return False
+        for root in roots:
+            try:
+                candidate.relative_to(root)
+            except (OSError, RuntimeError, ValueError):
+                continue
+            return True
+        return False
+
+    search_path = sys.path
+    for index in range(len(parts)):
+        fullname = ".".join(parts[:index + 1])
+        try:
+            spec = importlib.machinery.BuiltinImporter.find_spec(fullname)
+            if spec is None:
+                spec = importlib.machinery.FrozenImporter.find_spec(fullname)
+            if spec is None:
+                spec = importlib.machinery.PathFinder.find_spec(fullname, search_path)
+        except (ImportError, OSError, RuntimeError, ValueError):
+            return None
+        if spec is None:
+            return None
+        if spec.origin in {"built-in", "frozen"}:
+            if index < len(parts) - 1:
+                search_path = spec.submodule_search_locations
+                if not search_path:
+                    return None
+            continue
+        if spec.origin:
+            if not is_stdlib_path(spec.origin):
+                return None
+        else:
+            locations = spec.submodule_search_locations
+            if not locations or any(not is_stdlib_path(path) for path in locations):
+                return None
+        if index < len(parts) - 1:
+            search_path = spec.submodule_search_locations
+            if not search_path:
+                return None
+    return spec
+
+
+def _runtime_stdlib_module_available(name):
+    return _runtime_stdlib_module_spec(name) is not None
+
+
+def _source_exports_name(source, name):
+    if name == "*":
+        return False
+    try:
+        tree = ast.parse(source)
+    except (SyntaxError, ValueError):
+        return False
+
+    def target_names(target):
+        if isinstance(target, ast.Name):
+            return {target.id}
+        if isinstance(target, (ast.Tuple, ast.List)):
+            return set().union(*(target_names(item) for item in target.elts))
+        if isinstance(target, ast.Starred):
+            return target_names(target.value)
+        return set()
+
+    for node in tree.body:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            if node.name == name:
+                return True
+        elif isinstance(node, ast.Assign):
+            if any(name in target_names(target) for target in node.targets):
+                return True
+        elif isinstance(node, ast.AnnAssign):
+            if name in target_names(node.target):
+                return True
+        elif isinstance(node, ast.Import):
+            if any((alias.asname or alias.name.split(".", 1)[0]) == name
+                   for alias in node.names):
+                return True
+        elif isinstance(node, ast.ImportFrom):
+            if any(alias.name != "*" and (alias.asname or alias.name) == name
+                   for alias in node.names):
+                return True
+    return False
+
+
+def _loaded_stdlib_module_exports_name(name, spec, member):
+    module = sys.modules.get(name)
+    if type(module) is not type(sys):
+        return False
+    loaded_spec = module.__dict__.get("__spec__")
+    return (
+        loaded_spec is not None
+        and loaded_spec.origin == spec.origin
+        and member in module.__dict__
+    )
+
+
+def _runtime_stdlib_module_exports_name(module_name, member):
+    if member == "*" or not member.isidentifier():
+        return False
+    spec = _runtime_stdlib_module_spec(module_name)
+    if spec is None:
+        return False
+    if _loaded_stdlib_module_exports_name(module_name, spec, member):
+        return True
+    if _runtime_stdlib_module_available(module_name + "." + member):
+        return True
+    if spec.origin in {"built-in", "frozen"}:
+        return False
+    if not spec.origin or not spec.origin.endswith(".py"):
+        return False
+    source_path = Path(spec.origin)
+    try:
+        if (source_path.is_symlink() or not source_path.is_file()
+                or source_path.stat().st_size > workspace.MAX_TASK):
+            return False
+        source = broker.read_bounded(source_path, workspace.MAX_TASK).decode("utf-8")
+    except (OSError, RuntimeError, UnicodeDecodeError, ValueError):
+        return False
+    return _source_exports_name(source, member)
+
+
 PROMPT = (
     "Load gaslux-history-reuse with the skill tool, then inspect the real exact-dev task. "
     "Use the complete editable preimages and SHA values returned by inspect_task; do not reread them. "
@@ -81,6 +229,74 @@ LOCAL_PROMPT = (
 )
 
 
+def local_import_references(source, target):
+    """Bind bounded local Python modules without importing or executing them."""
+    references = {}
+    pending = [target]
+    while pending:
+        path = pending.pop()
+        if path in references:
+            continue
+        if len(references) >= 64:
+            raise ValueError("TASK_DEPENDENCY_UNAVAILABLE")
+        file = source / path
+        if (file.is_symlink() or not file.is_file()
+                or file.stat().st_size > workspace.MAX_FILE):
+            raise ValueError("TASK_DEPENDENCY_UNAVAILABLE")
+        raw = broker.read_bounded(file, workspace.MAX_FILE)
+        if (
+            sum(len(text.encode("utf-8")) for text in references.values()) + len(raw)
+            > workspace.MAX_TASK // 2
+        ):
+            raise ValueError("TASK_DEPENDENCY_UNAVAILABLE")
+        text = raw.decode("utf-8")
+        references[path] = text
+        for node in ast.walk(ast.parse(text)):
+            if isinstance(node, ast.Import):
+                imports = [(alias.name, ()) for alias in node.names]
+            elif isinstance(node, ast.ImportFrom):
+                if node.level or not node.module:
+                    raise ValueError("TASK_DEPENDENCY_UNAVAILABLE")
+                imports = [(node.module, tuple(alias.name for alias in node.names))]
+            else:
+                continue
+            for name, imported_names in imports:
+                root = name.split(".", 1)[0]
+                candidates = [source / (root + ".py"), source / "assets/live" / (root + ".py")]
+                packages = [source / root, source / "assets/live" / root]
+                found = [item for item in candidates if item.exists() or item.is_symlink()]
+                if any(item.exists() or item.is_symlink() for item in packages):
+                    raise ValueError("TASK_DEPENDENCY_UNAVAILABLE")
+                if found:
+                    if len(found) != 1 or "." in name:
+                        raise ValueError("TASK_DEPENDENCY_UNAVAILABLE")
+                    dependency = found[0].relative_to(source).as_posix()
+                    if not resolver.is_allowed_path(dependency):
+                        raise ValueError("TASK_DEPENDENCY_UNAVAILABLE")
+                    if imported_names:
+                        try:
+                            dependency_source = broker.read_bounded(
+                                found[0], workspace.MAX_FILE
+                            ).decode("utf-8")
+                        except (OSError, UnicodeDecodeError, ValueError):
+                            raise ValueError("TASK_DEPENDENCY_UNAVAILABLE") from None
+                        if not all(
+                            _source_exports_name(dependency_source, member)
+                            for member in imported_names
+                        ):
+                            raise ValueError("TASK_DEPENDENCY_UNAVAILABLE")
+                    pending.append(dependency)
+                elif (
+                    not _runtime_stdlib_module_available(name)
+                    or any(
+                        not _runtime_stdlib_module_exports_name(name, member)
+                        for member in imported_names
+                    )
+                ):
+                    raise ValueError("TASK_DEPENDENCY_UNAVAILABLE")
+    return references
+
+
 def prepare_task(gap, base, source, upstream):
     target, test = gap["target_path"], gap["test_path"]
     # Keep test-only inventory tasks from editing the product or any existing
@@ -94,18 +310,16 @@ def prepare_task(gap, base, source, upstream):
         raise ValueError("TASK_PATH_SCOPE")
     paths = editable | {target}
     target_file = source / target
+    references = {}
     if target_file.is_file():
-        dependencies = ast.parse(broker.read_bounded(target_file, workspace.MAX_FILE))
-        paths.update(
-            f"assets/live/{node.module}.py"
-            for node in ast.walk(dependencies)
-            if isinstance(node, ast.ImportFrom) and node.module and node.module.isidentifier()
-        )
+        references = local_import_references(source, target)
+        paths.update(references)
     stem = Path(target).stem.removeprefix("gaslux_")
     tests = (source / "auto_tests/tests").glob("test_" + stem.split("_")[0] + "*preflight*.py")
     paths.update(path.relative_to(source).as_posix() for path in sorted(tests)[:3])
-    references = {}
     for path in sorted(paths):
+        if path in references:
+            continue
         item = source / path
         if item.is_file() and item.stat().st_size <= workspace.MAX_FILE:
             references[path] = broker.read_bounded(item, workspace.MAX_FILE).decode("utf-8")
@@ -218,9 +432,19 @@ def execution_metrics(report):
         sessions = [report] if "proxy_diagnostics" in report else []
     diagnostics = [item.get("proxy_diagnostics", {}) for item in sessions]
     usage = [row for item in diagnostics for row in item.get("token_usage", [])]
+    complete_usage = all(
+        type(item.get("proxy")) is dict
+        and type(item["proxy"].get("forwarded")) is int
+        and item["proxy"]["forwarded"] >= 0
+        and type(item.get("proxy_diagnostics")) is dict
+        and type(item["proxy_diagnostics"].get("token_usage")) is list
+        and len(item["proxy_diagnostics"]["token_usage"]) == item["proxy"]["forwarded"]
+        for item in sessions
+    )
     def tokens(key):
         values = [row.get(key) if type(row) is dict else None for row in usage]
-        return sum(values) if values and all(type(v) is int and v >= 0 for v in values) else None
+        return (sum(values) if complete_usage and values
+                and all(type(v) is int and v >= 0 for v in values) else None)
     return {"model_sessions": len(sessions),
             "revalidated_checkpoints": sum(
                 item.get("origin") == "cache_revalidated" and item.get("accepted") is True

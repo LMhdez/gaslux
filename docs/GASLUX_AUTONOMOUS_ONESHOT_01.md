@@ -1,5 +1,135 @@
 # GASLUX — AUTONOMOUS-ONESHOT-01
 
+## Candidate reconciliation observation — 2026-12-24 UTC
+
+At the reconciliation check, [#605](https://github.com/LMhdez/gaslux/pull/605)
+was open at `854f34ac3fb4d557af475a3c2418875eced74ed9`, with its two
+commits retained, and [#609](https://github.com/LMhdez/gaslux/issues/609)
+remained open. Main was `e4095d4bcc4238fe0c82618256757f93ed21447c`;
+dev was `86a1e0174b6176a94a429fec200a10e2f1a99de3`. The latter lacks
+the historical OpenCode generator paths, so this follow-up is based on the
+preserved #605 head, not an asserted dev-equivalent implementation.
+
+The candidate prevents summing a partial token-usage list as a complete
+session total: every model session must have a proxy receipt count matching
+its forwarded calls; individual missing or invalid token fields remain
+unknown. Warmup remains separate. These counts do not measure monetary cost.
+The repetition gate still checks revalidated checkpoints before blocking
+new inference; its static AST checks are readiness hints, not acceptance.
+The existing dependency inventory scans `from ... import ...` but not plain
+`import gaslux_dependency`; this unresolved limitation can omit a dependency
+from the mission binding. Do not treat the mission binding as complete.
+
+On Windows, six focused tests passed with import-only compatibility shims;
+these do not establish Linux sandbox behavior. The full one-shot test class
+could not run its dependency test because Windows lacks `O_NOFOLLOW`; the
+unmodified normal import also fails because Windows lacks `resource`.
+The original [failed generator job](https://github.com/LMhdez/gaslux/actions/runs/51299425337/job/158476218841)
+on exact head `854f34ac3fb4d557af475a3c2418875eced74ed9` recorded six Qwen
+calls: one skill, two globs and three reads (one read error), with no edit or
+test command. The generator rejected the absent native-operation witness as
+designed. The trace does not establish why Qwen stopped or why the read failed;
+no deterministic harness defect was demonstrated. The witness contract test
+and two focused usage-metrics tests passed with Windows import shims, but this
+does not prove real Qwen recovery or measure monetary cost.
+Independent Safety review, Linux execution and functional acceptance remain
+unresolved. No new model, CI, QEMU, or physical-disk test was performed by
+this follow-up.
+
+### Import-binding follow-up — 2026-12-24 UTC
+
+The candidate now inventories static `import` and `from` statements in the
+target and recursively in discovered local `.py` modules. It binds their exact
+bytes and rejects absent, ambiguous, oversized or unbound modules, relative
+imports, and local packages/dotted imports rather than guessing. A missing
+editable module also fails closed. Discovery is capped at 64 local files and
+half `MAX_TASK` bytes. This supersedes the plain-import limitation above, not
+the other acceptance blockers.
+
+This is not a complete Python import resolver: it checks local files in the
+source root and `assets/live`. Remaining standard-library names must have a
+top-level root listed by the running interpreter, resolve component-by-
+component with non-executing import finders, and, unless built-in or frozen,
+originate under that interpreter's `stdlib`, `platstdlib` or configured
+`DESTSHARED` paths. Each `from module import name` must resolve to a safe
+submodule, an attribute already present in a verified loaded standard-library
+module, or a static top-level binding in the module source; local modules use
+the static-source check. Standard-library source reads are bounded by
+`MAX_TASK`; unavailable, oversized or unresolved names and star imports fail
+closed.
+This rejects absent submodules such as `json.no_such_submodule`, modules
+unavailable on this runtime (for example, `posix` on Windows), and names
+shadowed outside its standard-library paths. It proves availability only for
+the generator's current Python runtime, not a different target runtime. The
+current Windows Python reports no `DESTSHARED` while placing extensions such
+as `select` under `DLLs`; Windows extension availability is therefore not
+claimed. The documented test host is Linux. Unknown third-party modules,
+conditional or optional imports, relative imports and local packages can be
+rejected even when a real environment could resolve them. Dynamic imports,
+conditional or runtime-generated exports not already present in a verified
+loaded module, runtime path changes and custom import hooks are not proved by
+this inventory; the mission hash must not be described as a complete runtime
+dependency proof.
+
+Independent reviews found stdlib host-availability and dotted-import gaps.
+The local candidate now resolves each import component using `BuiltinImporter`,
+`FrozenImporter` and `PathFinder` without importing parent packages, then
+requires standard-library origins and validates imported names without running
+the parent package. Nine focused import-binding `OneShotDevelopment` tests
+passed using Windows compatibility shims for unavailable POSIX APIs and a
+mocked bounded reader. Coverage includes unavailable specs, out-of-root
+origins, host-unavailable `posix`, invalid dotted modules and from-list names,
+static local exports, configured extension directories and an untrusted
+`urllib` parent whose code must not execute. Two focused usage-metrics tests
+and the native-operation witness test also passed with Windows shims. The
+ordinary unittest import remains blocked because Windows lacks `resource`;
+the shims do not validate Linux sandbox behavior.
+`py_compile`, `ruff check --select F,E4,E7,E9` and `git diff --check` passed.
+Full Ruff checks remain red, but comparison with `854f34ac` found no additional
+Ruff diagnostics in the two Python files; formatter checks were already red on
+the baseline files. Supported Linux execution, full dependency suite, real
+Qwen recovery and functional acceptance remain unverified. These edits are
+uncommitted on top of `854f34ac3fb4d557af475a3c2418875eced74ed9`; no PR head,
+merge or issue state was changed.
+
+Before the fix, the focused positive test errored and six negative cases
+failed to reject. The Windows follow-up used import-only `resource`,
+`ctypes.CDLL(None)` and Unix-socket shims and a mocked bounded file reader;
+it therefore does not validate `O_NOFOLLOW`, Landlock or Linux isolation.
+No supported Linux Python was available in the local WSL distribution; Docker
+was not running. Real Qwen recovery remains unverified.
+
+### Runtime and workflow recheck — 2026-12-24 UTC
+
+The existing CLOCK workflow was reported `disabled_manually` by the Actions
+workflow API. The repository Actions-permissions API returned HTTP 403:
+`Resource not accessible by personal access token`. This does not establish
+which other permissions the account has. No dispatch or permission change was
+attempted. The candidate remains local on `854f34ac3fb4d557af475a3c2418875eced74ed9`;
+the earlier failed Qwen run was not repeated.
+
+The generator's venv Python and the sandbox's `/usr/bin/python3` have not been
+shown equivalent on Ubuntu 26.04, and the workflow contract tests run separately
+on Ubuntu 24.04. Consequently the current host-based standard-library check is
+not proof of sandbox availability. Comparing interpreter identities, versions,
+standard-library paths and module specs in the actual environments remains
+necessary before treating that gap as closed.
+
+### Focused local recheck — 2026-12-24 UTC
+
+The requester reported that an Owner-account Actions dispatch also returned
+HTTP 403 `Resource not accessible by personal access token`. This follow-up
+did not independently retry or verify that dispatch. The disabled workflow and
+unavailable supported local Linux Python leave interpreter equivalence and
+real Qwen recovery unverified. The existing failure shows no completed edit;
+the evidence does not establish a deterministic witness-harness defect.
+
+Four focused tests passed on Windows with import shims and a mocked bounded
+reader: unavailable host stdlib, unavailable stdlib specs, untrusted parent
+package non-execution, and the native edit/test witness contract. These tests
+do not validate Linux isolation, target interpreter equivalence or Qwen.
+No code, workflow, PR or remote ref was changed in this recheck.
+
 Implementação parcial, sujeita a Safety independente e integração. A Definition of Done
 integral **não está satisfeita**: falta uma comparação funcional real com estas alterações.
 Agente: OpenAI Codex; conta GitHub da execução: `Dinisiho`. Não há promoção de backend.
@@ -135,15 +265,20 @@ Não há estimativa inventada de tokens, taxa de sucesso ou custo faturado.
 | AC-08 | Deduplicação existente preservada; suíte de autonomia verde. Sem publicação neste ensaio. |
 | AC-09 | Encaminhamento ao Safety/Integrator existente pela PR; integração não demonstrada. |
 | AC-10 | Serviços gratuitos admitidos e limites mantidos; sem hardware ou dependência paga novos. |
-| AC-11 | Pendente de candidato funcional Qwen aceite em execução real. |
-| AC-12 | Pendente de candidato funcional cloud gratuito aceite em execução real. |
-| AC-13 | Não demonstrado; métricas acrescentadas, sem fabricar comparação. |
-| AC-14 | 186 testes das suítes principais verdes; 4 falhas/erros workspace reproduzidos na baseline; CI e Safety independentes pendentes. |
+| AC-11 | Pendente: o run real [51299425337](https://github.com/LMhdez/gaslux/actions/runs/51299425337/job/158476218841) terminou em `NATIVE_OPERATION_WITNESS`; seis chamadas Qwen não produziram edição nem teste. Não há recuperação funcional demonstrada. |
+| AC-12 | Pendente: o run cloud [51296294107](https://github.com/LMhdez/gaslux/actions/runs/51296294107) terminou sem candidato aceite (`UPSTREAM_UNAVAILABLE`/503 e quota 429); não prova disponibilidade ou aceitação atual. |
+| AC-13 | Não demonstrado: métricas foram acrescentadas, mas não existe comparação controlada antes/depois no mesmo runtime e missão. |
+| AC-14 | Os 186 testes principais reportados e os quatro testes focados mais recentes passaram localmente; as 4 falhas/erros da suíte workspace são baseline. Linux, CI no candidato atual, Safety independente e aceitação funcional permanecem pendentes. |
 
 A regra ativa `gaslux-production-target-confinement` impede atualizações de branches
 fora de main/dev/stable. Não se altera a regra nem se usa bypass. Resultados posteriores
 podem ser anexados ao corpo da PR sem modificar os bytes testados. Não há autorização
 para stable, discos físicos ou para o implementador aprovar o próprio Safety.
+
+Este dossier contém apenas AC-01 a AC-14. Não foi localizada definição canónica para
+AC-15 a AC-25 no material local nem na pesquisa direcionada por `AC01`, `AC-25` ou
+`GASLUX-AUTONOMOUS-COMPLETION-01`; não se inventam critérios ou estados para os 11 itens.
+O conteúdo AC disponível e esta atualização permanecem locais, sem permissão de push.
 
 ## Adenda dos logs reais após a primeira publicação
 
