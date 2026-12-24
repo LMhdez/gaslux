@@ -291,3 +291,41 @@ delimiters, field encodings, allowed empty values and canonical GPT/MBR
 representations are not specified for these markers. Define and validate that
 contract before changing this comparator; do not infer shrink authorization
 from syntax. This probe is not guest or recovery evidence.
+
+#### Plan binding and workflow availability (2026-12-24 19:21 UTC)
+
+At source `1f0bf70ad37d06e3ee3b02921407e1c2f9937fa6`, the typed plan
+contains `disk.windows`, `disk.boot`, `disk.recovery`, optional
+`allocation.sourcePartition`, disk identity/sector size, `disk.installer`
+extents and `runtime.recoveryRunId`; its validator derives the aligned final
+offset. The UEFI transaction separately records `PartitionGuid`,
+`PartitionOffset`, `PartitionSize` and, for separate allocation,
+`SourceOffset` and `OriginalSourceSize`. Those artifacts are not inputs to
+the lifecycle geometry comparator. The plan's partition identity consists
+of number, offset and size; it does not inventory GUID/type/geometry for all
+other protected OEM and unrelated partitions.
+
+The collector does not emit a Windows-partition selector, an allocation-disk
+snapshot, a transaction-owned installer GUID, the plan/ledger or an
+authenticated phase-to-plan binding. The state schema identifies the plan by
+`planId`, not `recoveryRunId`; the runner's optional ledger parser expects
+noncanonical terminal values and permits an absent run ID. Its GitHub run ID
+is also not the plan schema's 32-hex recovery ID. Therefore the exact allowed
+shrink and restoration cannot be safely bound from the available evidence.
+The comparator remains unmodified and **does not fail closed on malformed
+identical markers**; the `(True, [])` probe above remains a blocker.
+
+At observation, the lifecycle workflow on main
+`e4095d4bcc4238fe0c82618256757f93ed21447c` was `disabled_manually`.
+Its scheduled research jobs do not admit `full-installed-lifecycle`; that
+job requires main `workflow_dispatch` or a qualifying same-repository
+`bot/gaslux-pins-*` PR, then checks out trusted main, not this candidate.
+If enabled, such a PR event could run the job with its read-only token; #619
+is not a qualifying PR, and its candidate code would not be exercised.
+The private environment's branch policy permits main only. The separate active
+VM matrix is main-only manual dispatch and provides preflight/boot-probe
+evidence, not the six-phase lifecycle. Repository permission metadata showed
+`pull: true`, `push: false`; reading the pause variable returned HTTP 403,
+so its value was not established. No write request, restricted route, CI run
+or guest was attempted. The earlier [exact-head run](https://github.com/LMhdez/gaslux/actions/runs/51466654284)
+skipped the full lifecycle.
