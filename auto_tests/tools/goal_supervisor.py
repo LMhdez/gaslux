@@ -45,8 +45,8 @@ def validate(goal: dict, evidence: dict) -> tuple[list[dict], set[tuple[str, str
     all_tasks = []
     valid = set()
     for backend in sorted(backends, key=lambda b: b["priority"]):
-        if backend["id"] == "bazzite" and "windows10-bios-mbr" in backend["platforms"]:
-            raise ValueError("Bazzite BIOS/MBR must remain rejected")
+        if backend["id"] in {"bazzite", "nobara"} and "windows10-bios-mbr" in backend["platforms"]:
+            raise ValueError(f"{backend['name']} BIOS/MBR must remain rejected")
         if not set(backend["platforms"]) <= ALLOWED_PLATFORMS:
             raise ValueError("Unsupported backend platform")
         for platform in goal["platforms"]:

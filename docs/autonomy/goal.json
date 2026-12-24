@@ -98,6 +98,19 @@
       "issue_numbers": [
         254
       ]
+    },
+    {
+      "id": "nobara",
+      "name": "Nobara",
+      "platforms": [
+        "windows10-uefi-gpt",
+        "windows11-uefi-gpt"
+      ],
+      "priority": 6,
+      "classification": "experimental",
+      "issue_numbers": [
+        611
+      ]
     }
   ],
   "automatic_safe_gates": [
@@ -117,6 +130,11 @@
       "backend": "bazzite",
       "platform": "windows10-bios-mbr",
       "reason": "Bazzite requires UEFI/GPT"
+    },
+    {
+      "backend": "nobara",
+      "platform": "windows10-bios-mbr",
+      "reason": "Nobara requires UEFI/GPT"
     }
   ]
 }
