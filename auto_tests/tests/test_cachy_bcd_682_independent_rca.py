@@ -15,7 +15,14 @@ from pathlib import Path
 
 import pytest
 
-ROOT = Path(os.environ["GASLUX_CACHY314_ROOT"]).resolve()
+CACHY314_ROOT = os.environ.get("GASLUX_CACHY314_ROOT")
+if not CACHY314_ROOT:
+    pytest.skip(
+        "requires the pinned CachyOS #314 checkout; exercised by the dedicated workflow",
+        allow_module_level=True,
+    )
+
+ROOT = Path(CACHY314_ROOT).resolve()
 sys.path.insert(0, str(ROOT / "auto_tests/tools"))
 from windows_cachyos_bcd_ab_control import (  # noqa: E402
     BcdAbControlError,
