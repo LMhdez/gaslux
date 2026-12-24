@@ -6,7 +6,7 @@
 
 ## 1. Scope and purpose
 
-Gaslux extends Libertix into a USB-free, automated Linux dual-boot installer for Windows 10/11. The intended distributions are Linux Mint, Zorin OS, CachyOS, Pop!_OS, Bazzite and Q4OS. This is safety-critical systems software: it can affect partitions, encryption, bootloaders, firmware boot entries and Windows recovery.
+Gaslux extends Libertix into a USB-free, automated Linux dual-boot installer for Windows 10/11. The intended distributions are Linux Mint, Zorin OS, CachyOS, Pop!_OS, Bazzite, Q4OS and Nobara. Nobara is experimental and UEFI/GPT-only; its inclusion in the target set does not establish production support. This is safety-critical systems software: it can affect partitions, encryption, bootloaders, firmware boot entries and Windows recovery.
 
 We deliberately use AI agents for architecture, implementation, test development, independent adversarial review, forensic analysis, documentation, PR management and integration. This is part of our actual development model, not an exception or something to conceal. Human contributors are equally welcome and are not required to use AI.
 
@@ -108,6 +108,19 @@ Never promote a backend to stable based on a lower level. A full supported confi
 Safety review should inspect negative cases, ownership boundaries, authenticity, TOCTOU, symlinks/hardlinks, interruption and power-loss cases as relevant. When evidence is inconclusive, state the limitation and do not infer the cause of a disk change from hashes alone.
 
 ## 7. PRs, reviews, merges and branch cleanup
+
+### Experimental integration into dev
+
+GASLUX-AUTONOMY-UNLOCK-01 grants standing authority for the Factory and
+Integrator to produce and integrate scoped experimental work into `dev`.
+The GitHub ruleset for that exact branch requires an up-to-date PR and
+passing technical checks. Independent Safety and Owner approvals, signed
+governance ledgers and approval receipts are optional for this path.
+Automated test results must be attributed to their actual GitHub Actions
+runs. The Integrator records the exact source, candidate and merge commit.
+Promotion to `main`, releases, stable catalog changes and physical-disk
+execution require their separate existing authorization and technical gates.
+
 
 A PR should explain the actual change, risks, applicable firmware/distribution matrix, rollback behavior, affected contracts, exact-head test evidence, dependencies and remaining limitations. Experimental or incomplete work should remain marked as such; draft status is useful but is not a substitute for a runtime gate.
 

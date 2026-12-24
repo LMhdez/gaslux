@@ -80,3 +80,29 @@ def test_generic_partition_entry_is_not_a_windows_or_libertix_match(
         )
         == []
     )
+
+
+def test_efibootmgr18_bare_loader_path_matches_exact_esp(bootentries_module: ModuleType) -> None:
+    current_guid = "d906109c-09ed-47d4-9a38-08d6a018a6c3"
+    entries = "\n".join(
+        (
+            f"Boot0005* Windows Boot Manager\tHD(1,GPT,{current_guid},0x800,0x80000)"
+            r"/\EFI\Microsoft\Boot\bootmgfw.efi",
+            f"Boot0006* Libertix\tHD(1,GPT,{current_guid},0x800,0x80000)"
+            r"/\EFI\Libertix\shimx64.efi",
+        )
+    )
+    assert bootentries_module.find_matching_boot_numbers(
+        entries,
+        description="Windows Boot Manager",
+        loader_path=r"\EFI\Microsoft\Boot\bootmgfw.efi",
+        partition_number=1,
+        partition_guid=current_guid,
+    ) == ["0005"]
+    assert bootentries_module.find_matching_boot_numbers(
+        entries,
+        description="Libertix",
+        loader_path=r"\EFI\Libertix\shimx64.efi",
+        partition_number=1,
+        partition_guid=current_guid,
+    ) == ["0006"]

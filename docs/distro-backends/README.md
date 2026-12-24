@@ -14,6 +14,8 @@ Revisão: **2026-11-19**. Base de integração: **dev**; `main` mantém apenas M
 
 ## Documentação viva — responsabilidade por backend
 
+O [dossier Nobara](NOBARA.md) regista o candidato UEFI/GPT e as evidências de arranque e proveniência disponíveis após o instantâneo de 19-11.
+
 Em cada mudança relevante (ISO/proveniência, capacidades, código, finding Safety, boot/rollback, CI/VM, merge, fecho de PR ou gate), o agente do backend mantém o dossier correspondente atualizado **na própria tarefa**, com data UTC, HEAD, URL da evidência e limites. Safety/Observer atualizam os contratos de confiança e o Integrador verifica os links e o estado pós-merge. O Prompt Engineer deve consultar sempre [o manual histórico](../AGENT_HISTORICAL_PLAYBOOK.md), [o índice de GitHub Actions/VM](../CI_VM_EVIDENCE_INDEX.md) e o GitHub atual antes de emitir instruções.
 
 A matriz de 19-11-2026 abaixo é um instantâneo preservado: juntar notas de atualização em vez de reescrever provas antigas. Não converter CI offline em instalação real nem criar PRs/branches redundantes para manter documentação.
