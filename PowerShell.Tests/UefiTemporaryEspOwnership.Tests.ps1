@@ -63,9 +63,27 @@ Describe 'Temporary EFI ownership and write intent' {
     It 'keeps ownership verification ahead of downloads and partition changes' {
         $source = Get-Content "$PSScriptRoot/../Scripts/libertix-uefi-install.ps1" -Raw
         $preflight = $source.IndexOf('    Assert-LibertixEspPreparationOwnership')
+        $initialStateWrite = $source.IndexOf('        Save-TransactionPreparationState')
         $preflight | Should -BeGreaterThan 0
+        $preflight | Should -BeLessThan $initialStateWrite
         $preflight | Should -BeLessThan $source.IndexOf('    Set-WindowsVolumeReadableFromLinux')
         $preflight | Should -BeLessThan $source.IndexOf('    Set-DistributionIsoOnWindows')
         $preflight | Should -BeLessThan $source.IndexOf('    $info = New-OrReuseInstallerPartition')
+
+        $reuseStart = $source.IndexOf('    if ($ReusePreparedInstaller) {')
+        $reuseEspCheck = $source.IndexOf('        $null = Get-WindowsEspPartition', $reuseStart)
+        $reusePlanWrite = $source.IndexOf('            Write-LibertixInstallationPlanAtomic', $reuseStart)
+        $reuseStepStart = $source.IndexOf('        Start-LibertixTrackedStep', $reuseStart)
+        $reuseStart | Should -BeGreaterThan 0
+        $reuseEspCheck | Should -BeGreaterThan $reuseStart
+        $reuseEspCheck | Should -BeLessThan $reusePlanWrite
+        $reuseEspCheck | Should -BeLessThan $reuseStepStart
+
+        $staging = Get-Content "$PSScriptRoot/../Scripts/uefi/Libertix.Uefi.Staging.ps1" -Raw
+        $stagingEntry = $staging.IndexOf('function Set-LibertixUefiBootEntry')
+        $stagingEspCheck = $staging.IndexOf('$espPartition = Get-WindowsEspPartition', $stagingEntry)
+        $stagingVolumeMapping = $staging.IndexOf('$InstallerDrive = Set-VolumeLetterByLabel', $stagingEntry)
+        $stagingEspCheck | Should -BeGreaterThan $stagingEntry
+        $stagingEspCheck | Should -BeLessThan $stagingVolumeMapping
     }
 }

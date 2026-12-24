@@ -1815,6 +1815,7 @@ def test_uefi_firmware_fallback_uses_the_same_signed_image_with_secure_boot() ->
 
 def test_uefi_firmware_reads_and_deletions_fail_closed() -> None:
     firmware = read("Scripts/uefi/Libertix.Uefi.Firmware.ps1")
+    variables = read("Scripts/modules/Libertix.FirmwareVariables.psm1")
     staging = read("Scripts/uefi/Libertix.Uefi.Staging.ps1")
     preflight = read("Scripts/libertix-compatibility-preflight.ps1")
 
@@ -1830,10 +1831,19 @@ def test_uefi_firmware_reads_and_deletions_fail_closed() -> None:
     compatibility_reader = preflight.split("function Get-NvramVariable", 1)[1].split(
         "function Set-NvramVariable", 1
     )[0]
+    missing_error = variables.split("function Test-LibertixFirmwareVariableNotFoundError", 1)[
+        1
+    ].split("function Get-LibertixFirmwareVariableBytes", 1)[0]
+    module_reader = variables.split("function Get-LibertixFirmwareVariableBytes", 1)[1].split(
+        "function Set-LibertixFirmwareVariableBytes", 1
+    )[0]
 
     assert "[LibertixFirmwareVariableApi]::LastError()" in reader
-    assert "$script:Win32ErrorEnvironmentVariableNotFound" in reader
-    assert "$script:Win32ErrorNotFound" in reader
+    assert "return $ErrorCode -eq 203" in missing_error
+    assert "if (Test-LibertixFirmwareVariableNotFoundError -ErrorCode $errorCode)" in reader
+    assert "if (Test-LibertixFirmwareVariableNotFoundError -ErrorCode $errorCode)" in module_reader
+    assert "[LibertixFirmwareVariableApi]::LastError()" in module_reader
+    assert "GetFirmwareEnvironmentVariable failed" in module_reader
     assert "GetFirmwareEnvironmentVariable failed" in reader
     assert "[LibertixFirmwareVariableApi]::LastError()" in compatibility_reader
     assert "if ($errorCode -ne 203)" in compatibility_reader
@@ -1857,9 +1867,19 @@ def test_uefi_firmware_ownership_is_persisted_before_bootnext_or_bcd_followup() 
     boot_next = staging.split('if ($BootStrategy -eq "BootNext")', 1)[1].split(
         "$fallbackEspDrive = $null", 1
     )[0]
-    assert boot_next.index("Update-TransactionFirmwareState") < boot_next.index(
+    native_create = firmware.split("function Set-NativeUefiBootOrderOnce", 1)[1].split(
+        "function Get-FirmwareBootNumberByDescription", 1
+    )[0]
+    assert native_create.index("Update-TransactionFirmwareState") < native_create.index(
+        'Set-FirmwareVariable -Name $bootVariable'
+    )
+    assert boot_next.index("Set-NativeUefiBootOrderOnce") < boot_next.index(
+        "Assert-LibertixFirmwareEntry"
+    )
+    assert boot_next.index("Assert-LibertixFirmwareEntry") < boot_next.index(
         'Set-FirmwareVariable -Name "BootNext"'
     )
+    assert "-ExpectedEspGuid ([Guid]$espPartition.Guid)" in boot_next
     bcd_create = firmware.split("function New-LibertixBcdFirmwareEntry", 1)[1]
     assert bcd_create.index("Update-TransactionBcdEntryState") < bcd_create.index(
         'Invoke-BcdeditCommand -Arguments @("/set", $entryId, "device"'

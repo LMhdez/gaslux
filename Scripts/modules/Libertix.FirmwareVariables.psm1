@@ -139,6 +139,13 @@ function Enable-LibertixFirmwareVariableAccess {
     $script:FirmwareVariablePrivilegeEnabled = $true
 }
 
+function Test-LibertixFirmwareVariableNotFoundError {
+    param([Parameter(Mandatory = $true)][int]$ErrorCode)
+
+    # GetFirmwareEnvironmentVariable documents ERROR_ENVVAR_NOT_FOUND (203).
+    return $ErrorCode -eq 203
+}
+
 function Get-LibertixFirmwareVariableBytes {
     param([Parameter(Mandatory = $true)][string]$Name)
 
@@ -153,7 +160,7 @@ function Get-LibertixFirmwareVariableBytes {
     )
     if ($size -eq 0) {
         $errorCode = [LibertixFirmwareVariableApi]::LastError()
-        if ($errorCode -in @(2, 203)) {
+        if (Test-LibertixFirmwareVariableNotFoundError -ErrorCode $errorCode) {
             return $null
         }
         throw "GetFirmwareEnvironmentVariable failed for ${Name}: Win32 error ${errorCode}"
@@ -189,5 +196,6 @@ function Set-LibertixFirmwareVariableBytes {
 
 Export-ModuleMember -Function `
     Initialize-LibertixFirmwareVariableApi, `
+    Test-LibertixFirmwareVariableNotFoundError, `
     Get-LibertixFirmwareVariableBytes, `
     Set-LibertixFirmwareVariableBytes

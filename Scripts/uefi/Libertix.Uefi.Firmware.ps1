@@ -3,8 +3,6 @@
 # UEFI firmware variables, BCD integration, and Secure Boot checks.
 
 $script:LibertixFirmwarePrivilegeEnabled = $false
-$script:Win32ErrorEnvironmentVariableNotFound = 203
-$script:Win32ErrorNotFound = 1168
 
 function Test-Administrator {
     $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
@@ -148,10 +146,7 @@ function Get-FirmwareVariableReadResult {
     $size = [LibertixFirmwareVariableApi]::GetFirmwareEnvironmentVariable($Name, $global, $buffer, [uint32]$buffer.Length)
     if ($size -eq 0) {
         $errorCode = [LibertixFirmwareVariableApi]::LastError()
-        if ($errorCode -in @(
-            $script:Win32ErrorEnvironmentVariableNotFound,
-            $script:Win32ErrorNotFound
-        )) {
+        if (Test-LibertixFirmwareVariableNotFoundError -ErrorCode $errorCode) {
             return [pscustomobject]@{
                 Exists = $false
                 Bytes = $null
@@ -545,14 +540,32 @@ function Remove-LibertixTemporaryFirmwareEntries {
 function Remove-LibertixInstalledFirmwareEntries {
     param([Parameter(Mandatory = $true)][string]$EspDrive)
 
+    $driveLetter = $EspDrive.Substring(0, 1)
+    $espPartition = Get-Partition -DriveLetter $driveLetter -ErrorAction Stop
+    $disk = Get-Disk -Number $espPartition.DiskNumber -ErrorAction Stop
+    if (
+        -not $espPartition.Guid -or
+        -not $disk.LogicalSectorSize -or
+        ($espPartition.Offset % $disk.LogicalSectorSize) -ne 0 -or
+        ($espPartition.Size % $disk.LogicalSectorSize) -ne 0
+    ) {
+        throw "Installed ESP geometry is incomplete; refusing firmware cleanup."
+    }
+    $espGuid = ([Guid]$espPartition.Guid).ToString("D").ToLowerInvariant()
+    $espStartLba = [uint64]($espPartition.Offset / $disk.LogicalSectorSize)
+    $espSizeLba = [uint64]($espPartition.Size / $disk.LogicalSectorSize)
+
     $ownerPath = Join-Path (Join-Path $EspDrive $InstalledEspDirectory) $InstallerEspOwnershipFile
     $ownerLines = @(Get-Content -LiteralPath $ownerPath -ErrorAction Stop)
     if (
         $ownerLines.Count -ne 5 -or
         $ownerLines[0].Trim() -ne $RecoveryRunId -or
+        $ownerLines[2].Trim() -notmatch '^[1-9][0-9]*$' -or
+        [uint32]$ownerLines[2].Trim() -ne $espPartition.PartitionNumber -or
+        $ownerLines[3].Trim().ToLowerInvariant() -ne $espGuid -or
         $ownerLines[4].Trim() -ne $InstalledBootLoaderPath
     ) {
-        throw "Installed Libertix firmware ownership marker is invalid."
+        throw "Installed Libertix firmware ownership marker does not match this ESP."
     }
     $bootNumberText = $ownerLines[1].Trim()
     if ($bootNumberText -notmatch '^[0-9a-fA-F]{4}$') {
@@ -567,6 +580,17 @@ function Remove-LibertixInstalledFirmwareEntries {
         }
         if (-not (Test-EfiLoadOptionLoaderPath -Bytes $bytes -ExpectedPath $InstalledBootLoaderPath)) {
             throw "$bootVariable exists but its loader path does not match the owned installed entry."
+        }
+        $hardDriveNodes = @(Get-EfiLoadOptionHardDriveNodes -Bytes $bytes)
+        if (
+            $hardDriveNodes.Count -ne 1 -or
+            $hardDriveNodes[0].SignatureType -ne 2 -or
+            $hardDriveNodes[0].PartitionGuid -ne $espGuid -or
+            $hardDriveNodes[0].PartitionNumber -ne $espPartition.PartitionNumber -or
+            $hardDriveNodes[0].PartitionStartLba -ne $espStartLba -or
+            $hardDriveNodes[0].PartitionSizeLba -ne $espSizeLba
+        ) {
+            throw "$bootVariable does not target the ESP recorded by the installed ownership marker."
         }
         $proof = "ESP owner, description, loader path"
     } else {
@@ -586,30 +610,35 @@ function Remove-LibertixInstalledFirmwareEntries {
 
 function Set-NativeUefiBootOrderOnce {
     param(
-        [Parameter(Mandatory = $true)][string]$InstallerDrive,
         [Parameter(Mandatory = $true)][int]$InstallerDiskNumber,
         [Parameter(Mandatory = $true)][int]$InstallerPartitionNumber,
-        [Parameter(Mandatory = $true)][string]$LoaderPath
+        [Parameter(Mandatory = $true)][Guid]$ExpectedEspGuid,
+        [Parameter(Mandatory = $true)][string]$LoaderPath,
+        [Parameter(Mandatory = $true)][hashtable]$EspLoaderSha256,
+        [Parameter(Mandatory = $true)][uint16[]]$OriginalBootOrder
     )
 
-    $driveLetter = ""
-    if (-not [string]::IsNullOrWhiteSpace($InstallerDrive)) {
-        $driveLetter = $InstallerDrive.Substring(0, 1)
+    if ($ExpectedEspGuid -eq [Guid]::Empty) {
+        throw "Captured Windows ESP GUID is empty; refusing to create a firmware entry."
     }
-
-    $partition = $null
-    if (-not [string]::IsNullOrWhiteSpace($driveLetter)) {
-        $partition = Get-Partition -DriveLetter $driveLetter -ErrorAction SilentlyContinue
-    }
-    if (-not $partition) {
-        $partition = Get-Partition `
+    $partitions = @(
+        Get-Partition `
             -DiskNumber $InstallerDiskNumber `
             -PartitionNumber $InstallerPartitionNumber `
-            -ErrorAction SilentlyContinue
+            -ErrorAction Stop
+    )
+    if ($partitions.Count -ne 1) {
+        throw "Cannot resolve exactly one Windows ESP at disk $InstallerDiskNumber partition $InstallerPartitionNumber."
     }
-
-    if (-not $partition) {
-        throw "Cannot find Libertix installer partition by drive ${InstallerDrive} or disk $InstallerDiskNumber partition $InstallerPartitionNumber."
+    $partition = $partitions[0]
+    $actualEspGuid = ([Guid]$partition.Guid).ToString("D")
+    if (
+        $partition.DiskNumber -ne $InstallerDiskNumber -or
+        $partition.PartitionNumber -ne $InstallerPartitionNumber -or
+        $partition.GptType -ne "{c12a7328-f81f-11d2-ba4b-00a0c93ec93b}" -or
+        $actualEspGuid -ne $ExpectedEspGuid.ToString("D")
+    ) {
+        throw "Windows ESP identity changed; refusing to create a firmware entry."
     }
 
     # Skip the numbers the firmware already advertises before probing, so the
@@ -645,6 +674,13 @@ function Set-NativeUefiBootOrderOnce {
         -LoaderPath $LoaderPath
 
     $bootVariable = "Boot{0:X4}" -f $bootNumber
+    # Journal ownership before creating the NVRAM variable so an interruption
+    # cannot leave an untracked Boot#### outside BootOrder and BootNext.
+    Update-TransactionFirmwareState `
+        -BootNumber $bootNumber `
+        -BootVariable $bootVariable `
+        -EspLoaderSha256 $EspLoaderSha256 `
+        -OriginalBootOrder $OriginalBootOrder
     Set-FirmwareVariable -Name $bootVariable -Value $loadOption
 
     return $bootVariable

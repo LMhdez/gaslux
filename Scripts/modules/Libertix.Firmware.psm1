@@ -66,6 +66,9 @@ function ConvertFrom-BootOrderBytes {
     param([byte[]]$Bytes)
     $order = New-Object System.Collections.Generic.List[uint16]
     if (-not $Bytes) { return $order }
+    if (($Bytes.Length % 2) -ne 0) {
+        throw "BootOrder/BootNext firmware data has an odd byte length."
+    }
     for ($offset = 0; $offset + 1 -lt $Bytes.Length; $offset += 2) {
         $order.Add([BitConverter]::ToUInt16($Bytes, $offset))
     }

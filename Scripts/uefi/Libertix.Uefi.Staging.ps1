@@ -529,16 +529,18 @@ function Set-LibertixUefiBootEntry {
 
     Write-Log "Configuring one-time UEFI boot entry..." "Cyan"
 
-    if (-not (Test-Path "$InstallerDrive\")) {
-        $InstallerDrive = Set-VolumeLetterByLabel -Label $InstallerLabel -Letter $InstallerLetter
-        if (-not $InstallerDrive -or -not (Test-Path "$InstallerDrive\")) {
-            throw "Cannot assign a drive letter to the Libertix installer partition before UEFI boot setup."
-        }
+    $espPartition = Get-WindowsEspPartition
+    $InstallerDrive = Set-VolumeLetterByLabel `
+        -Label $InstallerLabel `
+        -Letter $InstallerLetter `
+        -DiskNumber $InstallerDiskNumber `
+        -PartitionNumber $InstallerPartitionNumber
+    if (-not $InstallerDrive -or -not (Test-Path "$InstallerDrive\")) {
+        throw "Cannot assign a drive letter to the Libertix installer partition before UEFI boot setup."
     }
 
     $espDrive = $null
     $loaderHashes = @{}
-    $espPartition = Get-WindowsEspPartition
     $loaderPath = "\$InstallerEspDirectory\BOOTX64.EFI"
     try {
         $espDrive = Mount-Esp -Letter $EspLetter
@@ -648,10 +650,12 @@ function Set-LibertixUefiBootEntry {
 
     if ($BootStrategy -eq "BootNext") {
         $bootVariable = Set-NativeUefiBootOrderOnce `
-            -InstallerDrive "${EspLetter}:" `
             -InstallerDiskNumber $espPartition.DiskNumber `
             -InstallerPartitionNumber $espPartition.PartitionNumber `
-            -LoaderPath $loaderPath
+            -ExpectedEspGuid ([Guid]$espPartition.Guid) `
+            -LoaderPath $loaderPath `
+            -EspLoaderSha256 $loaderHashes `
+            -OriginalBootOrder $originalBootOrder
         $bootVariableMatch = [regex]::Match($bootVariable, "^Boot([0-9A-Fa-f]{4})$")
         if (-not $bootVariableMatch.Success) {
             throw "Unexpected native UEFI boot variable name: $bootVariable"
@@ -659,13 +663,6 @@ function Set-LibertixUefiBootEntry {
 
         $bootNumber = [Convert]::ToUInt16($bootVariableMatch.Groups[1].Value, 16)
         Assert-LibertixFirmwareEntry -BootNumber $bootNumber -LoaderPath $loaderPath
-        # Record the exact Boot#### owner before writing BootNext so recovery
-        # can remove an entry left by an interruption at either boundary.
-        Update-TransactionFirmwareState `
-            -BootNumber $bootNumber `
-            -BootVariable $bootVariable `
-            -EspLoaderSha256 $loaderHashes `
-            -OriginalBootOrder $originalBootOrder
         Set-FirmwareVariable -Name "BootNext" -Value (ConvertTo-BootOrderBytes -Order @($bootNumber))
         $bootNext = @(ConvertFrom-BootOrderBytes -Bytes (Get-FirmwareVariableBytes -Name "BootNext"))
         if ($bootNext.Count -ne 1 -or [uint16]$bootNext[0] -ne $bootNumber) {

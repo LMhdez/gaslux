@@ -428,6 +428,7 @@ try {
         $info = Get-ReusablePreparedInstallerPartition
         $drive = $info["Drive"]
         Assert-PreparedInstallerManifest -InstallerDrive $drive
+        $null = Get-WindowsEspPartition
         if ($installationPlan) {
             $installationPlan.runtime.bootStrategy = "uefi-firmware-boot-order"
             Write-LibertixInstallationPlanAtomic -Path $InstallationPlanPath -Plan $installationPlan
@@ -454,10 +455,10 @@ try {
     Assert-LibertixAllocationMatchesCurrentStorage
     Test-LibertixSecureBootCompatibility -InstallationPlan $installationPlan
     Assert-LibertixTransactionRecoveryRunId -ExpectedRecoveryRunId $RecoveryRunId
+    Assert-LibertixEspPreparationOwnership
     if (-not (Get-TransactionPartitionState)) {
         Save-TransactionPreparationState -SystemPartition (Get-Partition -DriveLetter $SystemDriveLetter -ErrorAction Stop)
     }
-    Assert-LibertixEspPreparationOwnership
     Set-WindowsVolumeReadableFromLinux -VerifyStorageIdentity {
         Assert-LibertixPlanMatchesCurrentStorage
         Assert-LibertixAllocationMatchesCurrentStorage

@@ -125,16 +125,20 @@ function Mount-Esp {
     }
 
     $winPart = Get-Partition -DriveLetter $SystemDriveLetter -ErrorAction Stop
-    $espPart =
-        Get-Partition -DiskNumber $winPart.DiskNumber |
+    $espParts = @(
+        Get-Partition -DiskNumber $winPart.DiskNumber -ErrorAction Stop |
         Where-Object {
             $_.GptType -eq "{c12a7328-f81f-11d2-ba4b-00a0c93ec93b}"
-        } |
-        Select-Object -First 1
+        }
+    )
 
-    if (-not $espPart) {
+    if ($espParts.Count -eq 0) {
         throw "ESP not found on disk $($winPart.DiskNumber)."
     }
+    if ($espParts.Count -ne 1) {
+        throw "Expected exactly one ESP on Windows disk $($winPart.DiskNumber); found $($espParts.Count)."
+    }
+    $espPart = $espParts[0]
 
     Invoke-DiskpartScript -ScriptText @"
 select disk $($espPart.DiskNumber)
@@ -153,23 +157,38 @@ exit
         throw "Failed to mount ESP as ${Letter}:"
     }
 
+    $mountedParts = @(
+        Get-Partition -DriveLetter $Letter -ErrorAction Stop
+    )
+    if (
+        $mountedParts.Count -ne 1 -or
+        $mountedParts[0].DiskNumber -ne $espPart.DiskNumber -or
+        $mountedParts[0].PartitionNumber -ne $espPart.PartitionNumber -or
+        ([Guid]$mountedParts[0].Guid) -ne ([Guid]$espPart.Guid)
+    ) {
+        throw "Mounted drive ${Letter}: does not resolve to the unique Windows ESP."
+    }
+
     return "${Letter}:"
 }
 
 function Get-WindowsEspPartition {
     $winPart = Get-Partition -DriveLetter $SystemDriveLetter -ErrorAction Stop
-    $espPart =
+    $espParts = @(
         Get-Partition -DiskNumber $winPart.DiskNumber -ErrorAction Stop |
         Where-Object {
             $_.GptType -eq "{c12a7328-f81f-11d2-ba4b-00a0c93ec93b}"
-        } |
-        Select-Object -First 1
+        }
+    )
 
-    if (-not $espPart) {
+    if ($espParts.Count -eq 0) {
         throw "ESP not found on disk $($winPart.DiskNumber)."
     }
+    if ($espParts.Count -ne 1) {
+        throw "Expected exactly one ESP on Windows disk $($winPart.DiskNumber); found $($espParts.Count)."
+    }
 
-    return $espPart
+    return $espParts[0]
 }
 
 function Remove-LibertixTemporaryEspFiles {
@@ -534,30 +553,35 @@ exit
 function Set-VolumeLetterByLabel {
     param(
         [Parameter(Mandatory = $true)][string]$Label,
-        [Parameter(Mandatory = $true)][string]$Letter
+        [Parameter(Mandatory = $true)][string]$Letter,
+        [Parameter(Mandatory = $true)][int]$DiskNumber,
+        [Parameter(Mandatory = $true)][int]$PartitionNumber
     )
 
-    $vol = Get-Volume -ErrorAction SilentlyContinue |
-        Where-Object { $_.FileSystemLabel -eq $Label } |
-        Select-Object -First 1
+    $partition = Get-Partition `
+        -DiskNumber $DiskNumber `
+        -PartitionNumber $PartitionNumber `
+        -ErrorAction Stop
+    $volumes = @(
+        Get-Volume -Partition $partition -ErrorAction Stop |
+            Where-Object { $_.FileSystemLabel -eq $Label }
+    )
+    if ($volumes.Count -eq 0) {
+        return $null
+    }
+    if ($volumes.Count -ne 1) {
+        throw "Installer partition $DiskNumber/$PartitionNumber has multiple volumes labeled '$Label'."
+    }
+    $vol = $volumes[0]
 
-    if ($vol -and $vol.DriveLetter) {
+    if ($vol.DriveLetter) {
         return "$($vol.DriveLetter):"
     }
 
-    $cim = Get-CimInstance Win32_Volume -Filter "Label='$Label'" `
-        -ErrorAction SilentlyContinue |
-        Select-Object -First 1
-
-    if (-not $cim) {
-        return $null
+    $deviceId = [string]$vol.Path
+    if ([string]::IsNullOrWhiteSpace($deviceId)) {
+        throw "Installer volume labeled '$Label' has no mountable volume path."
     }
-
-    if ($cim.DriveLetter) {
-        return "$($cim.DriveLetter.TrimEnd(':')):"
-    }
-
-    $deviceId = $cim.DeviceID
     if (-not $deviceId.EndsWith("\")) {
         $deviceId = "$deviceId\"
     }
