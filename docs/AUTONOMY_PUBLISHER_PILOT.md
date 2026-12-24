@@ -26,7 +26,7 @@ The project target is autonomous development toward complete safe Windows-to-Lin
 4. A separate disposable integration lab must verify successful authenticated Draft PR publication from an actual **noncritical failing test** without deliberately breaking `dev`. **PROVEN in run #45052761838.**
 5. Full project autonomy needs a curated task selector, broader model performance, review automation and CI proof for each distro. This narrow pilot cannot be presented as the completed system.
 
-The read-only `gaslux-dev-autonomy-ci.yml` job selects the publisher tests for changes to either the publisher or its tests on PRs targeting `dev` and `dev` pushes. It also selects them when the diff baseline is missing, invalid or unavailable, including new-branch pushes. It does not activate the privileged publisher.
+The read-only `gaslux-dev-autonomy-ci.yml` job selects the publisher tests for changes to either the publisher or its tests on PRs targeting `dev` and `dev` pushes. With a missing or invalid diff baseline, including new-branch pushes, it selects the publisher tests but fails the check after testing because other changed tests cannot be identified. A Git diff error fails the check immediately. This does not activate the privileged publisher.
 
 ## Fail-closed behavior
 

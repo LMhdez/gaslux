@@ -9,6 +9,7 @@ import importlib.util
 import io
 import json
 import os
+import shutil
 import subprocess
 import textwrap
 import unittest
@@ -22,6 +23,19 @@ SPEC = importlib.util.spec_from_file_location("ai_rank_draft_publisher", SCRIPT)
 assert SPEC and SPEC.loader
 publisher = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(publisher)
+
+
+def dev_workflow_run():
+    workflow = (ROOT / ".github/workflows/gaslux-dev-autonomy-ci.yml").read_text(encoding="utf-8")
+    step = workflow.split("      - name: Verify experimental backend and recovery contracts\n", 1)[
+        1
+    ]
+    return textwrap.dedent(step.split("        run: |\n", 1)[1])
+
+
+def find_bash():
+    git_bash = Path(os.environ.get("PROGRAMFILES", "C:\\Program Files")) / "Git/bin/bash.exe"
+    return str(git_bash) if os.name == "nt" and git_bash.is_file() else shutil.which("bash")
 
 
 class DraftPublisherTests(unittest.TestCase):
@@ -261,7 +275,9 @@ class DraftPublisherTests(unittest.TestCase):
         workflow = (ROOT / ".github/workflows/gaslux-dev-autonomy-ci.yml").read_text(
             encoding="utf-8"
         )
-        script = workflow.split("done < <(python3 - <<'PY'\n", 1)[1].split("\n          PY", 1)[0]
+        script = workflow.split("discovered_tests=$(python3 - <<'PY'\n", 1)[1].split(
+            "\n          PY", 1
+        )[0]
         selector = compile(textwrap.dedent(script), "workflow selector", "exec")
         test = "auto_tests/tests/test_ai_rank_draft_publisher.py"
         cases = (
@@ -269,10 +285,13 @@ class DraftPublisherTests(unittest.TestCase):
             ("tests-only", "a" * 40, "", test, True),
             ("unrelated", "a" * 40, "", "auto_tests/tools/rank_capture_changes.py", False),
             ("existing-push", "", "a" * 40, "auto_tests/tools/ai_rank_draft_publisher.py", True),
+            ("push-tests-only", "", "a" * 40, test, True),
+            ("push-unrelated", "", "a" * 40, "auto_tests/tools/rank_capture_changes.py", False),
             ("new-branch-push", "", "0" * 40, "", True),
             ("missing-base", "", "", "", True),
             ("invalid-base", "invalid", "", "", True),
-            ("diff-failure", "a" * 40, "", subprocess.CalledProcessError(1, "git"), True),
+            ("diff-failure", "a" * 40, "", subprocess.CalledProcessError(1, "git"), None),
+            ("git-unavailable", "a" * 40, "", OSError("git unavailable"), None),
         )
         cwd = Path.cwd()
         try:
@@ -296,10 +315,61 @@ class DraftPublisherTests(unittest.TestCase):
                         patch("subprocess.check_output", **diff),
                         contextlib.redirect_stdout(output),
                     ):
-                        exec(selector, {})
-                    self.assertEqual(test in output.getvalue().splitlines(), expected)
+                        if expected is None:
+                            with self.assertRaises(type(changed)):
+                                exec(selector, {})
+                        else:
+                            exec(selector, {})
+                    paths = output.getvalue().splitlines()
+                    if expected is not None:
+                        self.assertEqual(test in paths, expected)
+                        self.assertEqual(
+                            "GASLUX_DIFF_BASE_UNAVAILABLE" in paths,
+                            name in ("new-branch-push", "missing-base", "invalid-base"),
+                        )
         finally:
             os.chdir(cwd)
+
+    def test_shell_propagates_selector_failure(self):
+        run = dev_workflow_run()
+        assignment = (
+            "discovered_tests=" + run.split("discovered_tests=", 1)[1].split("\n)\n", 1)[0] + "\n)"
+        )
+        bash = find_bash()
+        if not bash:
+            self.skipTest("bash unavailable")
+        script = (
+            "set -euo pipefail\n"
+            "python3() { return 73; }\n"
+            f"{assignment}\n"
+            "echo UNSAFE_CONTINUATION\n"
+        )
+        result = subprocess.run([bash, "-c", script], capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 73, result.stderr)
+        self.assertNotIn("UNSAFE_CONTINUATION", result.stdout)
+
+    def test_missing_baseline_runs_publisher_but_fails_job(self):
+        tail = dev_workflow_run().split("selector_baseline_missing=0\n", 1)[1]
+        tail = tail.replace(
+            '"$RUNNER_TEMP/dev-test/bin/python" -m pytest -o addopts= -v "${tests[@]}"',
+            'fake_pytest "${tests[@]}"',
+        )
+        bash = find_bash()
+        if not bash:
+            self.skipTest("bash unavailable")
+        test = "auto_tests/tests/test_ai_rank_draft_publisher.py"
+        script = (
+            "set -euo pipefail\n"
+            "tests=()\n"
+            "fake_pytest() { printf 'RAN:%s\\n' \"$@\"; }\n"
+            f"discovered_tests=$'GASLUX_DIFF_BASE_UNAVAILABLE\\n{test}'\n"
+            "selector_baseline_missing=0\n"
+            f"{tail}"
+        )
+        result = subprocess.run([bash, "-c", script], capture_output=True, text=True, timeout=30)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(f"RAN:{test}", result.stdout)
+        self.assertIn("missing or invalid diff baseline", result.stderr)
 
 
 if __name__ == "__main__":
