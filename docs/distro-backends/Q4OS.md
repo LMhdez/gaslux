@@ -8,6 +8,8 @@
 
 **Observação de 24-12-2026 UTC:** [#628](https://github.com/LMhdez/gaslux/pull/628), HEAD `9f74dc28417dca4a1128cab9bb0abfd30a12f28a`, permanece draft e extrai apenas contratos offline de #351. O [job Linux](https://github.com/LMhdez/gaslux/actions/runs/51598151559/job/159479952927) passou 67 testes sintéticos no merge de PR `a713809e2b4c443d975c59ea5aa1b2e70c10a0df` com base `40436377e11b5f5f6cc436e774319204e26bf88f`; não valida uma composição posterior. Comparar o caminho de backing com a ISO não vincula o inode montado ao medido; corridas transitórias e antepassados permanecem fora da prova. Não houve montagem real nesta execução, boot ou recuperação. #351, #345, #338 e #318 preservam trabalho não incorporado e não são declaradas redundantes.
 
+**Correção de estado verificada em 2026-12-24 17:14 UTC:** #628 foi integrada por [#632](https://github.com/LMhdez/gaslux/pull/632) em `dev` no commit `81b4e86c93fe59ebf4b8e47d70310f96478c92f9` (HEAD da fonte #628: `9f74dc28417dca4a1128cab9bb0abfd30a12f28a`). Os checks da PR #628 passaram no HEAD próprio; são contratos sintéticos/deny-only, não prova de ISO autenticada, montagem, boot ou recuperação. A [issue #558](https://github.com/LMhdez/gaslux/issues/558) permanece aberta. Q4OS continua experimental e fora do catálogo estável.
+
 ## 1. Resumo executivo e estado
 Teste QMP teclado com Windows DVD bloqueado no prompt não demonstra Windows Setup; não repetir esperas cegas. O objectivo é uma instalação nativa automatizada ao lado do Windows, com prova independente dos dois boots e recuperação. Compatibilidade upstream não equivale a suporte validado no Gaslux.
 
