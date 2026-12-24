@@ -424,3 +424,54 @@ No host handoff or synthetic plan was implemented. The explicit geometry deny
 in the candidate remains in force. No GitHub API calls, workflow dispatch,
 guest run, private-media access, physical-disk operation, push or publication
 was performed in this trace.
+
+### Unattended ACK and current evidence (2026-12-24 20:18 UTC)
+
+At this observation [#619](https://github.com/LMhdez/gaslux/pull/619) was
+open at `2a5d280d854ebcb6be61e810f189c9dd90795483`. The earlier local
+observation/deny candidate is included in that head; no assumption is made
+about who published it. A6 independently assessed its deny path as
+fail-closed, but the mocked tests and guest-origin digests do not establish
+collector provenance or complete installation.
+
+The existing unattended protocol is a coordination mechanism, not a
+host-authoritative producer binding. `Helpers/UnattendedWorkflow.cs`
+publishes a guest status containing schema version, sequence, stage and time,
+then accepts an integer in the guest `.ack` file greater than or equal to
+that sequence. `auto_tests/app/services/automation_wizard.py` reads the
+status and uploads the ACK over its Windows SSH session after a capture.
+Neither document identifies the host-owned QCOW2/backing digest or proves
+the emitting product process. A guest-writable status or a host's ACK of it
+does not independently authenticate plan contents.
+
+The `installation-started` wait in `InstallationEngine.cs` is before
+`StartInstallationAsync` and therefore before UEFI's recovery session,
+plan, protected inventory and ledger are created. The next installation
+checkpoint is `reboot-ready`, after Windows preparation. There is no
+existing unattended checkpoint between production of those artifacts and
+the storage adapter. Reusing an earlier ACK would assert artifacts that do
+not yet exist; waiting for the later one cannot establish a pre-mutation
+baseline. A safe bridge needs an actual product/runtime pre-mutation
+checkpoint, host-controlled image and run identity, trusted acquisition and
+validation of the producer artifacts, and an independent ownership record
+for the final partition. No current host runner supplies those guarantees.
+The deny guard therefore remains, and no new host binding was implemented.
+
+[Run 51656318600](https://github.com/LMhdez/gaslux/actions/runs/51656318600)
+was **in progress** on trusted main
+`e4095d4bcc4238fe0c82618256757f93ed21447c`: the
+[Mint UEFI lifecycle job](https://github.com/LMhdez/gaslux/actions/runs/51656318600/job/159674504124)
+had verified the Windows media and created its overlay, but its lifecycle
+step was still running. Seven available artifacts were research/capacity
+artifacts; no full-lifecycle artifact or final result was available at this
+observation. This is not evidence of installation or dual boot.
+
+At the same observation [#261](https://github.com/LMhdez/gaslux/pull/261)
+was open at `af5d273ed78150614b55269672432fb9523c9a4c`: eight check runs
+succeeded, including
+[Windows WPF build](https://github.com/LMhdez/gaslux/actions/runs/51659083168/job/159683596824)
+and [NTFS static safety](https://github.com/LMhdez/gaslux/actions/runs/51659083172/job/159683596858);
+`observer-qemu-required` was skipped. These are not lifecycle guest proof.
+The isolated agent context reported repository pull but not push permission;
+this was not a repository-wide or technical restriction. No workflow, guest,
+disk mutation, merge or publication was performed during that agent trace.
