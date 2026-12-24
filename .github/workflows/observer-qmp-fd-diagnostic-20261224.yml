@@ -1,0 +1,71 @@
+name: Observer QMP FD lifetime diagnostic (no guest or writer)
+
+on:
+  push:
+    branches: [diagnostic/observer-qmp-fd-20261224-1536]
+
+permissions:
+  contents: read
+
+jobs:
+  qmp-fd-lifetime:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      GASLUX_QEMU_NO_GUEST: '1'
+      PYTHONUNBUFFERED: '1'
+      GASLUX_QEMU_PIN267_ROOT: ${{ github.workspace }}/safety267-pinned
+      GASLUX_QEMU_PIN286_ROOT: ${{ github.workspace }}/gpt286-pinned
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: LMhdez/gaslux
+          ref: 0be04192acd542646a5b6cd952e01620379edf5d
+          path: safety267-pinned
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: LMhdez/gaslux
+          ref: 9aed36cfdb8c09a461dc38811c326c54180273de
+          path: gpt286-pinned
+          persist-credentials: false
+      - name: Verify isolation and exact source
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          test "$GITHUB_REPOSITORY" = LMhdez/gaslux
+          test "$GITHUB_ACTIONS" = true
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$RUNNER_OS" = Linux
+          test "$(uname -m)" = x86_64
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = 81b4e86c93fe59ebf4b8e47d70310f96478c92f9
+          test "$(git rev-parse HEAD:auto_tests/tests/test_observer_qemu_real_disk_readonly.py)" = 45c05d897317f4668867e2e34815ef8eddc0e223
+          test "$(git -C safety267-pinned rev-parse HEAD)" = 0be04192acd542646a5b6cd952e01620379edf5d
+          test "$(git -C gpt286-pinned rev-parse HEAD)" = 9aed36cfdb8c09a461dc38811c326c54180273de
+          for path in . safety267-pinned gpt286-pinned; do
+            test -z "$(git -C "$path" status --porcelain --untracked-files=no)"
+          done
+      - name: Install QEMU and GPT fixture tooling
+        run: |
+          set -Eeuo pipefail
+          sudo apt-get update -qq
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils gdisk
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.11'
+      - run: python -m pip install --disable-pip-version-check 'pytest>=9,<10' 'pillow>=11,<13' 'jsonschema>=4,<5'
+      - name: Capture bounded non-atomic FD lifecycle and fail-closed models
+        run: |
+          set -Eeuo pipefail
+          python -m pytest -q -s --basetemp "$GITHUB_WORKSPACE/.qemu-diagnostic" \
+            auto_tests/tests/test_observer_qemu_real_disk_readonly.py::test_witness_fd_lifetime_model_keeps_disappearance_fail_closed \
+            auto_tests/tests/test_observer_qemu_real_disk_readonly.py::test_qmp_fd_diagnostics_do_not_change_results_or_refusals \
+            auto_tests/tests/test_observer_qemu_real_disk_readonly.py::test_qemu_fd_trace_records_non_atomic_socket_identity \
+            auto_tests/tests/test_observer_qemu_real_disk_readonly.py::test_real_qemu_opens_exact_regular_image_and_reports_qmp \
+            auto_tests/tests/test_observer_qemu_real_disk_readonly.py::test_different_real_qemu_process_cannot_claim_peer \
+            auto_tests/tests/test_observer_qemu_real_disk_readonly.py::test_first_qemu_is_reaped_if_second_start_fails
