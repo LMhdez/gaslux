@@ -1,0 +1,92 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/LMhdez/gaslux/schemas/popos-historical-deny.schema.json",
+  "title": "Untrusted Pop synthetic trace or QCOW2 map classification",
+  "description": "Classifies declared data only; never attests to actual writes, backing, or authority.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "result",
+    "evidenceOriginAuthenticated",
+    "observationComplete",
+    "prewriteIdentityBound",
+    "distinstExecutionAuthorized",
+    "windowsWriterAuthorized",
+    "productionInstallationAuthorized",
+    "sameDiskDualBootVerified",
+    "windowsInPlaceRollbackProven",
+    "sourceToInstalledElfCorrespondenceVerified",
+    "releaseEligible",
+    "stable"
+  ],
+  "oneOf": [
+    {
+      "required": [
+        "declaredTraceLocationsWithinSyntheticRanges",
+        "declaredWritesByPartition",
+        "declaredBytes",
+        "actualWritesConfined",
+        "qemuProcessBound",
+        "virtioDeviceBound"
+      ],
+      "not": {
+        "anyOf": [
+          { "required": ["declaredMapHasNoChildExtents"] },
+          { "required": ["actualChildEmpty"] },
+          { "required": ["backingChainAuthenticated"] },
+          { "required": ["declaredExtentCount"] }
+        ]
+      }
+    },
+    {
+      "required": [
+        "declaredMapHasNoChildExtents",
+        "actualChildEmpty",
+        "backingChainAuthenticated",
+        "declaredExtentCount"
+      ],
+      "not": {
+        "anyOf": [
+          { "required": ["declaredTraceLocationsWithinSyntheticRanges"] },
+          { "required": ["declaredWritesByPartition"] },
+          { "required": ["declaredBytes"] },
+          { "required": ["actualWritesConfined"] },
+          { "required": ["qemuProcessBound"] },
+          { "required": ["virtioDeviceBound"] }
+        ]
+      }
+    }
+  ],
+  "properties": {
+    "result": { "const": "PARSED_UNTRUSTED" },
+    "evidenceOriginAuthenticated": { "const": false },
+    "observationComplete": { "const": false },
+    "prewriteIdentityBound": { "const": false },
+    "distinstExecutionAuthorized": { "const": false },
+    "windowsWriterAuthorized": { "const": false },
+    "productionInstallationAuthorized": { "const": false },
+    "sameDiskDualBootVerified": { "const": false },
+    "windowsInPlaceRollbackProven": { "const": false },
+    "sourceToInstalledElfCorrespondenceVerified": { "const": false },
+    "releaseEligible": { "const": false },
+    "stable": { "const": false },
+    "declaredTraceLocationsWithinSyntheticRanges": { "const": true },
+    "declaredWritesByPartition": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["5", "6"],
+      "properties": {
+        "5": { "type": "integer", "minimum": 0 },
+        "6": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "declaredBytes": { "type": "integer", "minimum": 1 },
+    "actualWritesConfined": { "const": false },
+    "qemuProcessBound": { "const": false },
+    "virtioDeviceBound": { "const": false },
+    "declaredMapHasNoChildExtents": { "const": true },
+    "actualChildEmpty": { "const": false },
+    "backingChainAuthenticated": { "const": false },
+    "declaredExtentCount": { "type": "integer", "minimum": 1, "maximum": 10000 }
+  }
+}
