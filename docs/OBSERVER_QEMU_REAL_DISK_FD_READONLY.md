@@ -1,5 +1,22 @@
 # GASLUX-OBSERVER — QEMU host → FD aberto → imagem virtual
 
+## 2026-12-24 UTC: local fixture proposal and diagnostic limit
+
+The [post-merge run](https://github.com/LMhdez/gaslux/actions/runs/51611801408/job/159525776544)
+at `81b4e86c93fe59ebf4b8e47d70310f96478c92f9` refused after
+`readlink("/proc/3276/fd/10")` disappeared; its prior target was not
+recorded. The [single diagnostic run](https://github.com/LMhdez/gaslux/actions/runs/51616500013)
+at `8a05e3d85b95668fe0e15161062e65f11c28ca9b` observed QMP socket FD 10
+churn but did not reproduce the witness-scan refusal or identify the earlier
+vanished target. Its observations were non-atomic and changed timing.
+
+The local, unmerged fixture proposal gives the two QMP queries separate
+test-owned listeners and retains their client connections until test cleanup.
+It still invokes the real QMP acquisition and the unmodified FD witness;
+unknown or disappearing FDs remain refusals. Deterministic mock tests are
+not Linux/QEMU validation. No guest boot, write authority, or recovery proof
+follows, and integration remains halted pending review and required CI.
+
 **Scope: Linux HOST / GitHub-hosted disposable runner only. DENY-ONLY.**
 Base: dev at `6439377a6a7f9b336ac9d4894b65745b5a0dc5ff`.
 The older [#294](https://github.com/LMhdez/gaslux/pull/294) is intentionally

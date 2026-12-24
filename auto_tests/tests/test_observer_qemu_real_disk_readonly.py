@@ -10,6 +10,7 @@ import hashlib
 import importlib.util
 import json
 import os
+import select
 import shutil
 import socket
 import subprocess
@@ -19,9 +20,11 @@ import uuid
 from dataclasses import replace
 from io import BytesIO
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
+from auto_tests.installer_observer import host_qemu_fd_evidence, qemu_local_disk_witness
 from auto_tests.installer_observer.guest_transport_peer_boundary import (
     LocalSessionPins,
     LocalTransportWitness,
@@ -97,6 +100,197 @@ def workspace(tmp_path):
     return folder
 
 
+class _QmpLifetimeFixture:
+    def __init__(self, monkeypatch, query, socket_module=socket):
+        self.monkeypatch = monkeypatch
+        self.query_original = query
+        self.socket_module = socket_module
+        self.held = []
+        self.queries = {}
+
+    def query(self, pins, socket_path):
+        pid = pins.process.pid
+        if len(self.held) >= 16:
+            raise QemuDiskRefused("QMP_FIXTURE_CLIENT_LIMIT")
+        if socket_path == pins.media_path.parent / "monitor.sock":
+            count = self.queries.get(pid, 0)
+            if count:
+                spare = socket_path.parent / "m2.sock"
+                if count != 1 or not spare.is_socket() or spare.is_symlink():
+                    raise QemuDiskRefused("QMP_FIXTURE_ENDPOINT_UNAVAILABLE")
+                os.replace(spare, socket_path)
+            self.queries[pid] = count + 1
+        fixture = self
+
+        class Client:
+            def __init__(self, *args, **kwargs):
+                self.sock = fixture.socket_module.socket(*args, **kwargs)
+
+            def __getattr__(self, name):
+                return getattr(self.sock, name)
+
+            def __enter__(self):
+                self.sock.__enter__()
+                return self
+
+            def __exit__(self, *args):
+                return self.sock.__exit__(*args)
+
+            def connect(self, address):
+                self.sock.connect(address)
+                fixture.held.append(self.sock.dup())
+
+        class SocketModule:
+            socket = Client
+
+            def __getattr__(self, name):
+                return getattr(fixture.socket_module, name)
+
+        with self.monkeypatch.context() as patch:
+            patch.setattr(host_qemu_fd_evidence, "socket", SocketModule())
+            return self.query_original(pins, socket_path)
+
+    def close(self):
+        for sock in self.held:
+            sock.close()
+        self.held.clear()
+
+
+@pytest.fixture(autouse=True)
+def hold_qmp_clients(monkeypatch):
+    fixture = _QmpLifetimeFixture(monkeypatch, qemu_local_disk_witness.query_qemu_block_readonly)
+    monkeypatch.setattr(qemu_local_disk_witness, "query_qemu_block_readonly", fixture.query)
+    yield
+    fixture.close()
+
+
+def test_qmp_fixture_holds_both_management_connections_until_cleanup(monkeypatch):
+    clients = []
+    duplicates = []
+    replacements = []
+
+    class FakeSocket:
+        closed = False
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            self.closed = True
+
+        def connect(self, _path):
+            pass
+
+        def dup(self):
+            duplicate = SimpleNamespace(closed=False)
+            duplicate.close = lambda: setattr(duplicate, "closed", True)
+            duplicates.append(duplicate)
+            return duplicate
+
+    def create_socket(*_args):
+        client = FakeSocket()
+        clients.append(client)
+        return client
+
+    def query(_pins, path):
+        with host_qemu_fd_evidence.socket.socket(1, 1) as conn:
+            conn.connect(str(path))
+            return ["original-result"]
+
+    pins = SimpleNamespace(process=SimpleNamespace(pid=123), media_path=Path("fixture/disk.raw"))
+    path = pins.media_path.parent / "monitor.sock"
+    monkeypatch.setattr(Path, "is_socket", lambda _path: True)
+    monkeypatch.setattr(Path, "is_symlink", lambda _path: False)
+    monkeypatch.setattr(os, "replace", lambda old, new: replacements.append((old, new)))
+    fixture = _QmpLifetimeFixture(monkeypatch, query, SimpleNamespace(socket=create_socket))
+    try:
+        assert fixture.query(pins, path) == ["original-result"]
+        assert clients[0].closed and not duplicates[0].closed
+        assert fixture.query(pins, path) == ["original-result"]
+        assert all(client.closed for client in clients)
+        assert all(not duplicate.closed for duplicate in duplicates)
+        assert replacements == [(path.parent / "m2.sock", path)]
+        with pytest.raises(QemuDiskRefused, match="QMP_FIXTURE_ENDPOINT_UNAVAILABLE"):
+            fixture.query(pins, path)
+    finally:
+        fixture.close()
+    assert all(duplicate.closed for duplicate in duplicates)
+
+
+def test_qmp_fixture_keeps_kernel_connection_open_on_refusal(monkeypatch):
+    client, peer = socket.socketpair()
+
+    class SocketPairClient:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            client.close()
+
+        def connect(self, _path):
+            pass
+
+        def dup(self):
+            return client.dup()
+
+    def query(_pins, path):
+        with host_qemu_fd_evidence.socket.socket(1, 1) as conn:
+            conn.connect(str(path))
+            raise ValueError("QMP refusal")
+
+    pins = SimpleNamespace(process=SimpleNamespace(pid=123), media_path=Path("fixture/disk.raw"))
+    fixture = _QmpLifetimeFixture(
+        monkeypatch, query, SimpleNamespace(socket=lambda *_args: SocketPairClient())
+    )
+    try:
+        with pytest.raises(ValueError, match="QMP refusal"):
+            fixture.query(pins, pins.media_path.parent / "monitor.sock")
+        assert not select.select([peer], [], [], 0)[0]
+        fixture.close()
+        assert select.select([peer], [], [], 1)[0] == [peer]
+        assert peer.recv(1) == b""
+    finally:
+        fixture.close()
+        client.close()
+        peer.close()
+
+
+@pytest.mark.parametrize("vanished", ["disk-link", "other-link", "disk-flags", "disk-stat", None])
+def test_witness_fd_disappearance_remains_fail_closed(monkeypatch, vanished):
+    media = Path("synthetic-image")
+    expected = SimpleNamespace(st_dev=1, st_ino=2, st_size=4096, st_mtime_ns=3, st_ctime_ns=4)
+    subject = SimpleNamespace(
+        _pins=SimpleNamespace(process=SimpleNamespace(pid=123), media_path=media)
+    )
+
+    def readlink(path):
+        if (path.name, vanished) in (("9", "disk-link"), ("10", "other-link")):
+            raise FileNotFoundError("synthetic descriptor disappeared")
+        return str(media) if path.name == "9" else "socket:[12345]"
+
+    def stat(path):
+        if path.name == "9" and vanished == "disk-stat":
+            raise FileNotFoundError("synthetic disk descriptor disappeared")
+        return expected
+
+    def flags(_proc, _fd):
+        if vanished == "disk-flags":
+            raise FileNotFoundError("synthetic disk fdinfo disappeared")
+        return 0
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "iterdir", lambda _path: iter((Path("9"), Path("10"))))
+        patch.setattr(Path, "stat", stat)
+        patch.setattr(os, "readlink", readlink)
+        patch.setattr(os, "O_ACCMODE", 3, raising=False)
+        patch.setattr(qemu_local_disk_witness, "_remote_fd_flags", flags)
+        if vanished is None:
+            assert QemuLocalDiskWitness._remote_file_fd(subject, expected) == 9
+        else:
+            with pytest.raises(QemuDiskRefused, match="REMOTE_FD_DISAPPEARED"):
+                QemuLocalDiskWitness._remote_file_fd(subject, expected)
+
+
 def make_raw(folder: Path, lab) -> Path:
     path = folder / "disk.raw"
     lab.make_raw(
@@ -145,7 +339,9 @@ def start_qemu(
     assert Path(QEMU).is_file()
     assert Path(EXE_QEMU_IMG).is_file()
     qmp = folder / "monitor.sock"
+    qmp_second = folder / "m2.sock"
     assert not qmp.exists()
+    assert not qmp_second.exists()
     args = [
         QEMU,
         "-machine",
@@ -167,6 +363,8 @@ def start_qemu(
         "none",
         "-qmp",
         f"unix:{qmp},server=on,wait=off",
+        "-qmp",
+        f"unix:{qmp_second},server=on,wait=off",
         "-drive",
         f"file={media},format={disk_format},if=none,id=disk0,readonly=on",
         "-device",
@@ -200,6 +398,7 @@ def start_qemu(
         os.umask(previous)
     try:
         wait_qmp(qmp, child)
+        wait_qmp(qmp_second, child)
         if guest_peer_endpoint:
             wait_qmp(folder / "guest-peer.sock", child)
         return child

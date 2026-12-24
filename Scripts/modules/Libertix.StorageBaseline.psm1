@@ -46,6 +46,9 @@ function Assert-LibertixStoragePartitionInventory {
     $guids = @{}
     $previousEnd = [long]0
     foreach ($partition in @($Partitions | Sort-Object offsetBytes)) {
+        if ($null -eq $partition.PSObject.Properties['number']) {
+            throw 'The storage inventory contains a missing or duplicate partition number.'
+        }
         $number = [int]$partition.number
         $offset = [long]$partition.offsetBytes
         $length = [long]$partition.sizeBytes
@@ -76,8 +79,20 @@ function Assert-LibertixStoragePartitionInventory {
             }
             $previousEnd = $offset + $length
         }
-        # MBR extended containers intentionally enclose logical extents;
-        # do not infer an EBR chain from the Windows partition listing.
+    }
+
+    if ($style -eq 'MBR') {
+        $orderedPartitions = @($Partitions | Sort-Object offsetBytes)
+        for ($leftIndex = 0; $leftIndex -lt $orderedPartitions.Count; $leftIndex++) {
+            $left = $orderedPartitions[$leftIndex]
+            $leftEnd = [long]$left.offsetBytes + [long]$left.sizeBytes
+            for ($rightIndex = $leftIndex + 1; $rightIndex -lt $orderedPartitions.Count; $rightIndex++) {
+                $right = $orderedPartitions[$rightIndex]
+                if ([long]$right.offsetBytes -ge $leftEnd) { break }
+
+                throw 'The MBR inventory contains overlapping partitions; logical container membership is not verifiable.'
+            }
+        }
     }
 }
 
