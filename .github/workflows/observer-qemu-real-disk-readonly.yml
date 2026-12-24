@@ -7,19 +7,21 @@ on:
       - test/observer-qemu-guest-peer-origin-deny-20261122
     paths:
       - '.github/workflows/observer-qemu-real-disk-readonly.yml'
-      - 'auto_tests/installer_observer/qemu_local_disk_witness.py'
+      - '.github/workflows/gaslux-dev-autonomy-ci.yml'
+      - 'auto_tests/tests/test_gaslux_dev_offline_selector.py'
+      - 'auto_tests/tools/observer_qemu_change_gate.py'
+      - 'auto_tests/installer_observer/**'
       - 'auto_tests/tests/test_observer_qemu_real_disk_readonly.py'
+      - 'auto_tests/tests/test_authenticated_destination_readonly.py'
+      - 'auto_tests/tests/test_auth_dest_128g_readonly.py'
+      - 'auto_tests/tests/test_observer_host_fd_safety_fixes.py'
+      - 'auto_tests/tests/test_observer_host_fd_dev_integration.py'
+      - 'auto_tests/tests/test_guest_transport_peer_boundary.py'
+      - 'auto_tests/pyproject.toml'
+      - 'assets/live/libertix_disk_identity_gate.py'
       - 'docs/OBSERVER_QEMU_REAL_DISK_FD_READONLY.md'
       - 'docs/CI_VM_EVIDENCE_INDEX.md'
-  pull_request:
-    branches:
-      - dev
-    paths:
-      - '.github/workflows/observer-qemu-real-disk-readonly.yml'
-      - 'auto_tests/installer_observer/qemu_local_disk_witness.py'
-      - 'auto_tests/tests/test_observer_qemu_real_disk_readonly.py'
-      - 'docs/OBSERVER_QEMU_REAL_DISK_FD_READONLY.md'
-      - 'docs/CI_VM_EVIDENCE_INDEX.md'
+  workflow_call:
 
 permissions:
   contents: read
@@ -81,8 +83,8 @@ jobs:
         uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
         with:
           python-version: '3.11'
-      - name: Install only pytest and Ruff
-        run: python -m pip install --disable-pip-version-check 'pytest>=9,<10' 'ruff>=0.14,<0.17' 'pillow>=11,<13'
+      - name: Install pytest, Ruff and fixture dependencies
+        run: python -m pip install --disable-pip-version-check 'pytest>=9,<10' 'ruff>=0.14,<0.17' 'pillow>=11,<13' 'jsonschema>=4,<5'
       - name: Syntax, strict Ruff lint and formatting checks
         run: |
           set -Eeuo pipefail
@@ -96,6 +98,8 @@ jobs:
         run: |
           set -Eeuo pipefail
           python -m pytest -q -s auto_tests/tests/test_observer_qemu_real_disk_readonly.py
+          python -m pytest -q -s auto_tests/tests/test_authenticated_destination_readonly.py
+          python -m pytest -q -s auto_tests/tests/test_auth_dest_128g_readonly.py
       - name: Verify host-asserted manifest and SHA-256 — guest execution and messages unmeasured
         shell: bash
         run: |
