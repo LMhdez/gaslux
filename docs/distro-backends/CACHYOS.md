@@ -110,6 +110,39 @@ Não basta existir ISO/hash válido, CI verde, Live boot ou raiz extraída. Requ
 4. Executar pacstrap com pacman/mirrors **só na quinta ext4**; aplicar configurador autenticado e testar identidade de kernel/root/conta/mounts. Sem `/dev/sda` presumido.
 5. Acrescentar bootloader GRUB Arch-owned sem escrita sobre Windows EFI/BCD; boot autónomo Linux e Windows a partir do mesmo COW; update pacman + reboot de ambos; rollback in-place e compensação contra falhas. **Só após etapa 5** rever gates da [issue #3](https://github.com/LMhdez/gaslux/issues/3).
 
+## Safe extraction — disposable root/ESP blocker (2026-12-24 UTC)
+
+On current `dev` at `40436377e11b5f5f6cc436e774319204e26bf88f`, the CachyOS preflight is diagnostic-only and does not expose a writer. Rechecked 2026-12-24 against open PR #358 exact head `f59b1837c6ab9385efa33cd29ff5724b93ccb71e` (base #349 head `097a8c16726b89a6ba2be4af469ea438f0345d17`): its inherited UEFI lab writer checks the in-guest VM sentinel, virtualization type, root/ESP filesystem UUIDs and a transaction marker. It does not authenticate disk GUID/PARTUUID or bind either mounted filesystem to a job-owned disposable image/FD. VM detection, UUID matching and a guest marker do not exclude physical-disk passthrough. **The PR #358 writer remains unsafe to run** until independently authenticated root/ESP-to-disposable-image binding is enforced before `grub-install`.
+
+This dev change only adds **constant diagnostic labels**, not evidence-derived checks: `probe_cachyos` collects no root/ESP backing evidence, and the reported false fields do not enforce a writer gate. No writer authorization is granted. The change does not port or invoke the PR writer or add storage operations. PR #358's offline-only code also is not a substitute for host-to-guest backing-device proof.
+
+### Further PR #358 extraction review (2026-12-24 UTC)
+
+At exact head `f59b1837c6ab9385efa33cd29ff5724b93ccb71e`, no additional code or CI was imported:
+
+- `compare_synthetic_snapshots` compares caller-supplied sampled claims; its report explicitly leaves QEMU-to-disk binding, complete sector coverage, physical ownership and authorization false. It is not independent measurement.
+- `preview_efi_cleanup_owned_files` performs a read-only inventory against caller-supplied hashes/marker, but reports only `LOCAL_STAGED_METADATA_ONLY`; historical transaction ownership and physical ESP identity remain false. It cannot safely authorize cleanup.
+- `grub_source_readiness` is tied to the inherited #349 writer source blobs, which are absent from current `dev`; it reports unpinned GRUB and `canRunGrubInstall=false`. Its associated tests cannot be transferred unchanged.
+- The #358 workflow admits only its exact PR head/base branch pair, so copying it to this dev candidate would not provide a functioning CI gate.
+
+These diagnostics are deny-only but do not materially reduce the root/ESP disposability blocker. The required host-attested binding of both guest partitions to a disposable image, enforced before writer invocation, is absent; the inherited writer remains unavailable/unsafe. No diagnostic or writer path was executed and no host/device writes were attempted.
+
+### Feasibility result — no guest-only writer redesign (2026-12-24 UTC)
+
+The proof cannot be established by strengthening the current guest checks. In exact #358 head `f59b1837c6ab9385efa33cd29ff5724b93ccb71e`, `check_host()` relies on a consent environment variable and `systemd-detect-virt`; `verify_mounts()` checks block-device filesystem UUIDs against the plan and a guest marker before `apply_vm_lab()` calls `grub-install`. A VM can still be configured with a host physical block device, and guest-visible UUIDs/markers do not reveal that backing.
+
+The existing `dev` host observer (`auto_tests/installer_observer/host_qemu_fd_evidence.py`) explicitly reports `deviceFdAssociationProven=false`, `vmDiskBindingProven=false`, and `writerAuthorized=false` (QMP-to-FD association is not independently bound). #349's source-pinned manifest likewise states `espIdentityAuthority=CLAIMED_NOT_FD_AUTHENTICATED` and `rootAndEspOwnershipIndependentlyProven=false`. Its source audit is not destination authority.
+
+Minimum prerequisites before redesign can admit even a disposable lab writer:
+
+1. A trusted host controller must launch QEMU only against a per-run private regular-file disk/overlay and private OVMF vars, reject every host block-device/passthrough backend, and independently bind the live QEMU process and guest block backend to the exact open image FD/inode. QMP text alone is only a claim.
+2. That controller must derive GPT disk GUID/geometry and root/ESP PARTUUID plus filesystem UUID from the same pinned disk image, then cryptographically bind those identities to the guest's observed root and ESP devices, transaction ID, fresh nonce, snapshot identity and run expiry. An environment sentinel or self-authored JSON cannot supply this trust.
+3. Before any write, the guest must verify a one-use authorization signed by a separately protected controller key, scoped to those exact identities and an explicit write allowlist. #358's exact GRUB package, executable and modules also remain unpinned (`grub_source_readiness` reports `canRunGrubInstall=false`); #349 additionally requires measured effective effects and ownership-safe rollback.
+
+No such controller-to-guest attestation or authenticated backend mapping exists in current `dev`, #349, or #358. Implementing only the guest half would still trust attacker-controlled claims, so no writer patch, synthetic authorization test, or CI gate was added. Keep `grub-install` blocked until the host evidence and trust path above exist and can be adversarially tested on disposable CI media.
+
+Related stack freshness remains unresolved: open PR #279 is based on #263's older base `78fceddb85649ce63b58459c75f4668db1446feb`, while #263's current head is `8b82ecdf5c5ef3e7d9d712c5d60b679bb1615f9f`; #279 therefore lacks those later #263 changes until its stack is reconciled. No PR or remote branch was changed here.
+
 
 ---
 
