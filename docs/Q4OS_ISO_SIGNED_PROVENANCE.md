@@ -81,6 +81,10 @@ It checks the same public hash before and after mounted ISO inspection.
 The historical workflow used `xorriso` for ISO9660/El Torito;
 the candidate uses `unsquashfs -cat` to read literal fields from
 the mounted filesystem, with a duplicate-key rejecting SafeLoader.
+The reader limits captured `unsquashfs` stdout to 65,537 bytes (one byte
+beyond the 65,536-byte acceptance limit), kills and reaps the process on
+oversize output or timeout, and discards stderr. This bounds captured output;
+it does not authenticate mounted content or eliminate the races below.
 
 The diagnostic requires a trusted, isolated private runner: no other
 process may change its ISO path, directory, loop device, mount, or mounted
@@ -163,8 +167,9 @@ defines unprivileged Linux checks for both complete synthetic suites on
 relevant PRs to `dev` and `dev` pushes. Its tests use synthetic files and
 mock mount probes: no ISO download, real mount, block device or QEMU.
 Actions and Python dependency installation require network access. The
-workflow has **not run on this uncommitted candidate**; historical Action
-results do not validate this composition.
+workflow had not run on that local candidate at the time. It later passed
+on the #628 PR merge described in the evidence update above, but that result
+does not validate the new combined candidate.
 
 The diagnostic requires Linux, Python 3.11+, `fcntl`, `os.pread`,
 `O_NOFOLLOW`/directory-FD support and PyYAML, plus `findmnt`, `losetup`

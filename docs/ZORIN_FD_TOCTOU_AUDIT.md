@@ -5,10 +5,12 @@ document is not evidence of Zorin installation, disk-write authorization,
 Windows dual boot, BCD/WinRE recovery or in-place rollback.
 
 The historical audit and CI records below describe their named source heads,
-not the current candidate. The local candidate prepared on 24 December 2026
-uses dev `40436377e11b5f5f6cc436e774319204e26bf88f`; its canonical GPT reader
-blob is `ce9f2887123b5374aa46930e43248aadf59d592f`. No historical CI run
-validates this uncommitted composition.
+not the current candidate. An earlier local candidate prepared on 24 December
+2026 used dev `40436377e11b5f5f6cc436e774319204e26bf88f` and canonical GPT
+reader blob `ce9f2887123b5374aa46930e43248aadf59d592f`. The synthetic Zorin
+job later passed for [PR #625](https://github.com/LMhdez/gaslux/actions/runs/51595943872/job/159472553728)
+at head `707f990bae9af7836f30c00cba26ff3d9d6e3b1a`; that run does not
+validate the new combined candidate, which still needs its own CI.
 
 ## Identity and dependency history
 
@@ -276,4 +278,4 @@ O HEAD `79264bd147f5d3e71de59b0f126e5906cfafa52e` da PR #281 confirmou dois jobs
 - Criada [PR #328](https://github.com/LMhdez/gaslux/pull/328) em **draft**, baseada directamente em `dev` `8e68a475d6397ba8fef2e0f9f83758545e202a5f`, sem incorporar a ancestralidade #264. A CI da primeira versão `ee3743f9332361ec1cf584d276f3b6777c26b4b2` terminou **SUCCESS** em [Actions #45030158071](https://github.com/LMhdez/gaslux/actions/runs/45030158071). Incluiu regressões sintéticas Zorin e GPT/FD, compileall, Ruff e JSON Schema. **Este resultado inicial não valida automaticamente commits posteriores na PR.**
 - Mantém-se bloqueado o merge até revisão Safety independente da nova composição e checks verdes no HEAD final. Nenhuma destas Actions prova instalação, arranque Windows/Linux, actualização, rollback ou autorização de escrita.
 
-O [run histórico #45030297731](https://github.com/LMhdez/gaslux/actions/runs/45030297731) passou no HEAD #328 `f801d762a285b6a7b65d8f460cb857c1216909cf`; não valida o candidato local atualizado.
+O [run histórico #45030297731](https://github.com/LMhdez/gaslux/actions/runs/45030297731) passou no HEAD #328 `f801d762a285b6a7b65d8f460cb857c1216909cf`; não validava o candidato local atualizado nessa observação. O resultado posterior de #625 e a necessidade de CI própria para a composição agrupada estão identificados no início deste documento.

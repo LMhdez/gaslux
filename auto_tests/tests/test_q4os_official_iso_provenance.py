@@ -7,7 +7,10 @@ from __future__ import annotations
 
 import importlib
 import json
+import os
+import subprocess
 import sys
+import time
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -117,10 +120,111 @@ def test_reject_non_allowlisted_squashfs_member_before_subprocess(member, monkey
         called.append(True)
         raise AssertionError("unexpected unsquashfs launch")
 
-    monkeypatch.setattr(provenance.subprocess, "run", forbidden)
+    monkeypatch.setattr(provenance.subprocess, "Popen", forbidden)
     with pytest.raises(provenance.InspectRefusal, match="MEDIA_INSPECT_BAD_CONFIGURATION"):
         provenance._bounded_unsquashfs(Path("/not-used"), member)
     assert not called
+
+
+def _run_fake_unsquashfs(monkeypatch, script, *, timeout=5, windows_timeout=False):
+    original_popen = subprocess.Popen
+    children = []
+
+    def launch(command, **kwargs):
+        assert command[0:2] == ["unsquashfs", "-cat"]
+        child = original_popen([sys.executable, "-c", script], **kwargs)
+        children.append(child)
+        return child
+
+    monkeypatch.setattr(provenance.subprocess, "Popen", launch)
+    monkeypatch.setattr(provenance, "_UNSQUASHFS_TIMEOUT", timeout)
+    if os.name == "nt":
+
+        class PipeSelector:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_args):
+                pass
+
+            def register(self, *_args):
+                pass
+
+            def select(self, delay):
+                if windows_timeout:
+                    time.sleep(delay)
+                    return []
+                return [True]
+
+        monkeypatch.setattr(provenance.selectors, "DefaultSelector", PipeSelector)
+    return children
+
+
+def test_unsquashfs_output_limit_kills_and_reaps_producer(monkeypatch):
+    children = _run_fake_unsquashfs(
+        monkeypatch,
+        "import sys,time; sys.stdout.buffer.write(b'x'*200000); sys.stdout.flush(); time.sleep(20)",
+    )
+    original_read = os.read
+    reads = []
+
+    def tracked_read(fd, size):
+        data = original_read(fd, size)
+        if children and fd == children[0].stdout.fileno():
+            reads.append((size, len(data)))
+        return data
+
+    monkeypatch.setattr(provenance.os, "read", tracked_read)
+    with pytest.raises(provenance.InspectRefusal, match="^MEDIA_INSPECT_BAD_CONFIGURATION$"):
+        provenance._bounded_unsquashfs(Path("/not-used"), "etc/os-release", max_bytes=16)
+    assert len(children) == 1 and children[0].poll() is not None
+    assert children[0].stdout.closed
+    assert reads and sum(length for _, length in reads) == 17
+    assert max(size for size, _ in reads) <= 17
+
+
+def test_unsquashfs_accepts_exact_limit_and_reaps_producer(monkeypatch):
+    children = _run_fake_unsquashfs(monkeypatch, "import sys; sys.stdout.buffer.write(b'x'*16)")
+    assert provenance._bounded_unsquashfs(Path("/not-used"), "etc/os-release", max_bytes=16) == (
+        "x" * 16
+    )
+    assert len(children) == 1 and children[0].returncode == 0
+    assert children[0].stdout.closed
+
+
+def test_unsquashfs_timeout_kills_and_reaps_producer(monkeypatch):
+    children = _run_fake_unsquashfs(
+        monkeypatch, "import time; time.sleep(20)", timeout=0.1, windows_timeout=True
+    )
+    with pytest.raises(provenance.InspectRefusal, match="^MEDIA_INSPECT_EXTERNAL_FAILURE$"):
+        provenance._bounded_unsquashfs(Path("/not-used"), "etc/os-release")
+    assert len(children) == 1 and children[0].poll() is not None
+    assert children[0].stdout.closed
+
+
+def test_unsquashfs_timeout_after_stdout_closed_reaps_producer(monkeypatch):
+    children = _run_fake_unsquashfs(
+        monkeypatch, "import os,time; os.close(1); time.sleep(20)", timeout=0.1
+    )
+    with pytest.raises(provenance.InspectRefusal, match="^MEDIA_INSPECT_EXTERNAL_FAILURE$"):
+        provenance._bounded_unsquashfs(Path("/not-used"), "etc/os-release")
+    assert len(children) == 1 and children[0].poll() is not None
+    assert children[0].stdout.closed
+
+
+@pytest.mark.parametrize(
+    "script",
+    [
+        "import sys; sys.exit(1)",
+        "import sys; sys.stdout.buffer.write(b'\\xff')",
+    ],
+)
+def test_unsquashfs_refuses_failed_or_invalid_output(monkeypatch, script):
+    children = _run_fake_unsquashfs(monkeypatch, script)
+    with pytest.raises(provenance.InspectRefusal, match="^MEDIA_INSPECT_BAD_CONFIGURATION$"):
+        provenance._bounded_unsquashfs(Path("/not-used"), "etc/os-release")
+    assert len(children) == 1 and children[0].poll() is not None
+    assert children[0].stdout.closed
 
 
 def test_probe_refuses_non_mount_before_any_source_read(tmp_path, monkeypatch):

@@ -13,6 +13,7 @@ import sys
 import unittest
 from unittest.mock import patch
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "assets" / "live"))
 sys.path.insert(0, str(Path(__file__).resolve().parent / "tools"))
 
 import libertix_disk_identity_gate as safety

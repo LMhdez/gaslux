@@ -24,6 +24,7 @@ import uuid
 import zlib
 import sys
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "assets" / "live"))
 sys.path.insert(0, str(Path(__file__).resolve().parent / "tools"))
 from libertix_disk_identity_gate import inspect_gpt_image
 from zorin_synthetic_writeset import (

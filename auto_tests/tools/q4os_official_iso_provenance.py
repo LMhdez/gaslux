@@ -7,8 +7,10 @@ import argparse
 import json
 import os
 import re
+import selectors
 import stat
 import subprocess
+import time
 from pathlib import Path
 
 import q4os_native_live_boot_readiness as readiness
@@ -24,6 +26,8 @@ _ALLOWED = frozenset(
         "MEDIA_INSPECT_EXTERNAL_FAILURE",
     }
 )
+_UNSQUASHFS_TIMEOUT = 45
+_UNSQUASHFS_MAX_BYTES = 65536
 
 
 class InspectRefusal(Exception):
@@ -34,7 +38,7 @@ def refuse(reason: str) -> None:
     raise InspectRefusal(reason if reason in _ALLOWED else "MEDIA_INSPECT_EXTERNAL_FAILURE")
 
 
-def _bounded_unsquashfs(image: Path, member: str, max_bytes: int = 65536) -> str:
+def _bounded_unsquashfs(image: Path, member: str, max_bytes: int = _UNSQUASHFS_MAX_BYTES) -> str:
     """Read one literal small file; never extract the SquashFS tree."""
     allowed_members = {
         "etc/os-release",
@@ -42,24 +46,52 @@ def _bounded_unsquashfs(image: Path, member: str, max_bytes: int = 65536) -> str
         "etc/calamares/settings.conf",
         "etc/calamares/modules/bootloader.conf",
     }
-    if member not in allowed_members:
+    if (
+        member not in allowed_members
+        or type(max_bytes) is not int
+        or not (1 <= max_bytes <= _UNSQUASHFS_MAX_BYTES)
+    ):
         refuse("MEDIA_INSPECT_BAD_CONFIGURATION")
     try:
-        result = subprocess.run(
+        process = subprocess.Popen(
             ["unsquashfs", "-cat", str(image), member],
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
-            timeout=45,
-            check=False,
+            bufsize=0,
         )
     except (OSError, subprocess.SubprocessError):
         refuse("MEDIA_INSPECT_EXTERNAL_FAILURE")
-    if result.returncode or not 1 <= len(result.stdout) <= max_bytes:
-        refuse("MEDIA_INSPECT_BAD_CONFIGURATION")
     try:
-        return result.stdout.decode("utf-8", "strict")
+        output = bytearray()
+        deadline = time.monotonic() + _UNSQUASHFS_TIMEOUT
+        with selectors.DefaultSelector() as selector:
+            selector.register(process.stdout, selectors.EVENT_READ)
+            while True:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0 or not selector.select(remaining):
+                    refuse("MEDIA_INSPECT_EXTERNAL_FAILURE")
+                chunk = os.read(process.stdout.fileno(), min(8192, max_bytes + 1 - len(output)))
+                if not chunk:
+                    break
+                output.extend(chunk)
+                if len(output) > max_bytes:
+                    refuse("MEDIA_INSPECT_BAD_CONFIGURATION")
+        if process.wait(timeout=max(0, deadline - time.monotonic())) or not output:
+            refuse("MEDIA_INSPECT_BAD_CONFIGURATION")
+        return output.decode("utf-8", "strict")
     except UnicodeError:
         refuse("MEDIA_INSPECT_BAD_CONFIGURATION")
+    except (OSError, ValueError, subprocess.SubprocessError):
+        refuse("MEDIA_INSPECT_EXTERNAL_FAILURE")
+    finally:
+        try:
+            if process.poll() is None:
+                process.kill()
+            process.wait(timeout=5)
+        except (OSError, subprocess.SubprocessError):
+            refuse("MEDIA_INSPECT_EXTERNAL_FAILURE")
+        finally:
+            process.stdout.close()
 
 
 def _unique_yaml(text: str) -> dict:

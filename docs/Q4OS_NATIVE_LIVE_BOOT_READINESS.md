@@ -154,8 +154,9 @@ The historical `gaslux-q4os-native-live-readiness-offline.yml` workflow
 checked its own exact commit, Python syntax, Ruff, Q4OS preflight regressions,
 FD fixtures, JSON Schema and a bounded **DENY-only** manifest. It installed
 no QEMU, downloaded no ISO and performed no boot. It is not included
-in this candidate. The new focused provenance-contract workflow is present
-but has not run on this uncommitted candidate.
+in the historical candidate. The focused provenance-contract workflow later
+passed on the #628 PR merge described above; it has not yet validated the
+new combined candidate.
 Any CI success is an offline contract result, **not** native ISO validation.
 
 - `QEMU_FD_BACKING_VERIFIED=false`
