@@ -776,13 +776,17 @@ jobs:
 
           generator = identity(sys.executable)
           sandbox = identity("/usr/bin/python3")
-          if generator != sandbox:
-              raise SystemExit("generator and sandbox Python stdlib identities differ")
-          evidence = {"generator": generator, "sandbox": sandbox, "equivalent": True}
+          evidence = {
+              "generator": generator,
+              "sandbox": sandbox,
+              "equivalent": generator == sandbox,
+          }
           with open("evidence/python-runtime-equivalence.json", "w", encoding="utf-8") as stream:
               json.dump(evidence, stream, sort_keys=True, indent=2)
               stream.write("\n")
           print(json.dumps(evidence, sort_keys=True))
+          if not evidence["equivalent"]:
+              raise SystemExit("generator and sandbox Python stdlib identities differ")
           PY
           {
             echo '### Python runtime equivalence'
