@@ -32,7 +32,7 @@ Gaslux is built on [Libertix](https://github.com/ekimiateam/libertix). It retain
 </p>
 
 > [!IMPORTANT]
-> **Gaslux is under active development. There is no production-ready Gaslux multi-distribution release.** The `main` branch still contains the original Libertix-based installation path for Linux Mint and Zorin OS. CachyOS, Pop!_OS, Bazzite and Q4OS must **not** be treated as installable or stable in Gaslux. Their presence in the roadmap, experimental branches or development contracts does not constitute release support.
+> **Gaslux is under active development. There is no production-ready Gaslux multi-distribution release.** The `main` branch still contains the original Libertix-based installation path for Linux Mint and Zorin OS. CachyOS, Pop!_OS, Bazzite, Q4OS and Nobara must **not** be treated as production-ready or stable in Gaslux. Their presence in the roadmap, experimental branches or development contracts does not constitute release support.
 
 > [!WARNING]
 > Installing an operating system modifies partitions and boot configuration. Even when an installer is designed for recovery, there is no guarantee against hardware failure or data loss. **Back up important data and verify that the backup can be restored** before using any disk-writing build.
@@ -67,15 +67,17 @@ As of **16 November 2026**, this repository is a development project rather than
 
 The existing Mint/Zorin implementation provides a starting point, **not** a blanket certification of every firmware, disk, encryption and recovery combination. The newer work must not regress its supported paths.
 
+The target set now also includes experimental Nobara work on `dev` (PR #612). Its disposable UEFI/GPT evidence does not establish genuine Windows dual boot, uninstall or recovery; Nobara remains excluded from stable release metadata.
+
 Development work is tracked in the [pull requests](https://github.com/LMhdez/gaslux/pulls), including the [multi-distribution design draft (#7)](https://github.com/LMhdez/gaslux/pull/7), the [signed capabilities draft (#12)](https://github.com/LMhdez/gaslux/pull/12) and the [CachyOS stability acceptance criteria (#3)](https://github.com/LMhdez/gaslux/issues/3). These are work-in-progress references, not released features.
 
 ## Distribution roadmap
 
 <p align="center">
-  <img src="docs/brand/distributions.svg" alt="Development status: inherited Mint and Zorin, experimental CachyOS, planned Pop!_OS, Q4OS and Bazzite." width="100%">
+  <img src="docs/brand/distributions.svg" alt="Development status: inherited Mint and Zorin; experimental CachyOS and Nobara; planned Pop!_OS, Q4OS and Bazzite." width="100%">
 </p>
 
-The target distributions are **Linux Mint, Zorin OS, CachyOS, Pop!_OS, Bazzite and Q4OS**. Every backend must validate an exact supported ISO or installation source, perform a native installation, manage its own updates and bootloader, and verify both systems after reboot.
+The target distributions are **Linux Mint, Zorin OS, CachyOS, Pop!_OS, Bazzite, Q4OS and Nobara**. Every backend must validate an exact supported ISO or installation source, perform a native installation, manage its own updates and bootloader, and verify both systems after reboot.
 
 | Distribution | Gaslux implementation status | Firmware / partition policy |
 | --- | --- | --- |
@@ -85,6 +87,7 @@ The target distributions are **Linux Mint, Zorin OS, CachyOS, Pop!_OS, Bazzite a
 | **Pop!_OS** | **Planned.** Requires a separate System76-aware installation and boot backend | Firmware-specific strategy to validate; typically systemd-boot on UEFI and GRUB on legacy BIOS |
 | **Q4OS** | **Planned.** Requires verification of its native ISO and installation process | No firmware/layout combination is certified for Gaslux yet |
 | **Bazzite** | **Planned.** Requires a Fedora Atomic-specific installation, deployment, update and recovery backend | **UEFI/GPT only. BIOS/MBR must be rejected before any disk change** |
+| **Nobara** | **Experimental only.** A disposable UEFI/GPT VM lifecycle path exists in `dev`; genuine Windows acceptance, uninstall and recovery remain incomplete | **UEFI/GPT only.** BIOS/MBR, UEFI/MBR, BIOS/GPT and Secure Boot enabled are rejected |
 
 A distribution's ability to install on a machine **outside Gaslux** is not evidence that Gaslux can safely install it. Unsupported combinations must remain unavailable in the release catalogue and installer.
 
@@ -97,6 +100,7 @@ These systems do not share a universal installation mechanism:
 - **Pop!_OS:** integrate the actual System76 installation model and the correct bootloader for the firmware mode.
 - **Q4OS:** validate native, partitioned installation media; its Windows-hosted installation option is not equivalent to native dual boot.
 - **Bazzite:** respect Fedora Atomic's installer, deployment, bootloader and update model rather than treating it like a traditional mutable distribution.
+- **Nobara:** validate its Fedora/Dracut/Calamares path independently; it is not Bazzite Atomic or Debian-family extraction.
 
 ## How Gaslux is designed to work
 
@@ -113,7 +117,7 @@ The intended user experience has no requirement for a USB stick, a terminal or a
 5. **Verify.** Boot Linux and Windows, check first-boot evidence, preserve Windows recovery and confirm that the dual-boot arrangement survives supported updates.
 6. **Recover or uninstall.** On failure, or when the user requests Linux removal, compensate only verified Gaslux-owned changes and confirm the restored Windows state.
 
-**Today, this complete flow is not implemented for the four additional distributions.** The existing Mint/Zorin path retains its original Libertix behavior while the broader architecture is developed and tested.
+**Today, this complete flow is not production-ready for the five additional distributions.** Nobara has an experimental disposable-VM path, not verified Windows dual-boot, uninstall or recovery acceptance. The existing Mint/Zorin path retains its original Libertix behavior while the broader architecture is developed and tested.
 
 ### Architecture
 
@@ -131,11 +135,13 @@ flowchart TD
     F --> I["Pop!_OS: System76"]
     F --> J["Q4OS: native installer"]
     F --> K["Bazzite: Fedora Atomic"]
+    F --> M["Nobara: Fedora / Dracut / Calamares"]
     G --> L["Native Linux boot + Windows boot verification"]
     H --> L
     I --> L
     J --> L
     K --> L
+    M --> L
     C --> R["Ownership-aware rollback + Windows recovery"]
     D --> R
     E --> R

@@ -60,6 +60,15 @@ def test_mint_zorin_v2_capability_is_released_and_schema_valid():
         ("popos", "pop", "system76", "pop-live", "unsupported", "grub", "systemd-boot"),
         ("q4os", "q4os", "q4os-native", "q4os-native-iso", "unsupported", "grub", "grub"),
         (
+            "nobara",
+            "nobara",
+            "nobara-calamares",
+            "fedora-dracut-iso",
+            "unsupported",
+            "none",
+            "grub",
+        ),
+        (
             "bazzite",
             "bazzite",
             "fedora-atomic",
@@ -99,6 +108,47 @@ def test_bazzite_rejects_bios_mbr_and_wrong_storage():
     cap["minimumDiskGiB"] = 20
     with pytest.raises(module.CapabilityError, match="50"):
         module.validate_capabilities("bazzite", "bazzite", cap)
+
+
+def test_nobara_catalog_contract_is_uefi_only_and_never_released():
+    module = load_helper()
+    path = ROOT / "iso-tools/generate-release-metadata.py"
+    spec = importlib.util.spec_from_file_location("gen_nobara_test", path)
+    assert spec is not None and spec.loader is not None
+    generator = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(generator)
+    schema = json.loads((ROOT / "schemas/distribution-capabilities.schema.json").read_text())
+    release_schema = json.loads((ROOT / "schemas/release-config.schema.json").read_text())
+    validators = [
+        Draft202012Validator(schema),
+        Draft202012Validator(release_schema["$defs"]["capabilities"]),
+    ]
+    cap = capability(
+        "nobara-calamares",
+        "fedora-dracut-iso",
+        "unsupported",
+        "none",
+        "grub",
+        "lab-only",
+        ["uefi/gpt"],
+    )
+    assert all(validator.is_valid(cap) for validator in validators)
+    assert module.validate_capabilities("nobara", "nobara", cap) is False
+    generator.validate_distribution_capability("nobara", "nobara", cap)
+
+    for field, value in (
+        ("firmwareLayouts", ["bios/mbr"]),
+        ("firmwareLayouts", ["uefi/mbr"]),
+        ("secureBoot", "manual-enrollment"),
+        ("source", "fedora-atomic-iso"),
+        ("status", "released"),
+    ):
+        invalid = {**cap, field: value}
+        assert all(not validator.is_valid(invalid) for validator in validators)
+        with pytest.raises(module.CapabilityError):
+            module.validate_capabilities("nobara", "nobara", invalid)
+        with pytest.raises(ValueError):
+            generator.validate_distribution_capability("nobara", "nobara", invalid)
 
 
 def test_signed_v1_catalog_is_not_changed_by_new_schema():
@@ -229,3 +279,203 @@ def test_v2_generator_excludes_unreleased_entries_from_main(tmp_path):
     assert [d["id"] for d in main["distributions"]] == ["zorin"]
     assert [d["id"] for d in dev["distributions"]] == ["mint", "zorin"]
     assert all(d["capabilities"]["status"] == "released" for d in main["distributions"])
+
+
+@pytest.mark.parametrize("distro", ["mint", "zorin", "cachyos", "popos", "q4os", "bazzite"])
+def test_assess_distribution_lifecycle_is_always_fail_closed(distro):
+    module = load_helper()
+    partial = module.assess_distribution_lifecycle(distro, {"install": True})
+    assert partial["backend"] == distro
+    assert "source-authenticity" in partial["missingGates"]
+    assert "install" not in partial["missingGates"]
+    assert partial["installationAuthorized"] is False
+    assert partial["releaseEligible"] is False
+
+    all_gates = {
+        gate: True
+        for gate in (
+            "source-authenticity",
+            "windows-preflight",
+            "install",
+            "linux-first-boot",
+            "windows-return",
+            "linux-update-reboot",
+            "uninstall-windows-integrity",
+            "fault-injection-rollback",
+        )
+    }
+    complete = module.assess_distribution_lifecycle(distro, all_gates)
+    assert complete["missingGates"] == []
+    assert complete["installationAuthorized"] is False
+    assert complete["releaseEligible"] is False
+
+
+def test_assess_distribution_lifecycle_rejects_unknown_or_invalid():
+    module = load_helper()
+    with pytest.raises(module.CapabilityError):
+        module.assess_distribution_lifecycle("unknown", {})
+    with pytest.raises(module.CapabilityError):
+        module.assess_distribution_lifecycle("mint", ["install"])
+    mint_compat = module.assess_mint_lifecycle({"install": True})
+    assert mint_compat["backend"] == "mint"
+    assert mint_compat["installationAuthorized"] is False
+
+
+def test_match_zorin_and_mint_iso_descriptors():
+    module = load_helper()
+    cfg = json.loads((ROOT / "release-config.json").read_text(encoding="utf-8"))
+    by_id = {d["id"]: d for d in cfg["distributions"]}
+
+    mint_res = module.match_mint_223_iso_descriptor(by_id["mint"])
+    assert mint_res == {
+        "backend": "mint",
+        "pinnedDescriptorMatches": True,
+        "sourceAuthenticityVerified": False,
+        "installationAuthorized": False,
+        "releaseEligible": False,
+    }
+
+    zorin_res = module.match_zorin_181_iso_descriptor(by_id["zorin"])
+    assert zorin_res == {
+        "backend": "zorin",
+        "pinnedDescriptorMatches": True,
+        "sourceAuthenticityVerified": False,
+        "installationAuthorized": False,
+        "releaseEligible": False,
+    }
+
+    tampered = dict(by_id["zorin"], isoInstallerSha256="0" * 64)
+    assert module.match_zorin_181_iso_descriptor(tampered)["pinnedDescriptorMatches"] is False
+
+
+@pytest.mark.parametrize(
+    ("distro", "module_name", "fn_name"),
+    [
+        ("mint", "gaslux_distribution_capabilities", "assess_mint_lifecycle"),
+        ("zorin", "gaslux_distribution_capabilities", "assess_zorin_lifecycle"),
+        ("zorin", "gaslux_candidate_handoff", "assess_zorin_lifecycle"),
+        ("cachyos", "gaslux_distribution_capabilities", "assess_cachyos_lifecycle"),
+        ("cachyos", "gaslux_cachyos_preflight", "assess_cachyos_lifecycle"),
+        ("popos", "gaslux_distribution_capabilities", "assess_popos_lifecycle"),
+        ("popos", "gaslux_popos_preflight", "assess_popos_lifecycle"),
+        ("q4os", "gaslux_distribution_capabilities", "assess_q4os_lifecycle"),
+        ("q4os", "gaslux_q4os_preflight", "assess_q4os_lifecycle"),
+        ("bazzite", "gaslux_distribution_capabilities", "assess_bazzite_lifecycle"),
+        ("bazzite", "gaslux_bazzite_preflight", "assess_bazzite_lifecycle"),
+    ],
+)
+def test_per_distro_lifecycle_helpers_delegate_and_stay_fail_closed(distro, module_name, fn_name):
+    import sys
+
+    sys.path.insert(0, str(ROOT / "assets/live"))
+    mod = __import__(module_name)
+    res = getattr(mod, fn_name)({"source-authenticity": True})
+    assert res["backend"] == distro
+    assert "install" in res["missingGates"]
+    assert "source-authenticity" not in res["missingGates"]
+    assert res["installationAuthorized"] is False
+    assert res["releaseEligible"] is False
+
+
+# Cross-language JSON type boundary: bool is a subclass of int in Python.
+# C# and PowerShell deserialize version as an integer; do not grant a
+# capability when Python sees JSON true in place of protocol version 1.
+@pytest.mark.parametrize(
+    (
+        "distribution_id",
+        "os_release_id",
+        "backend",
+        "source",
+        "secure_boot",
+        "bios",
+        "uefi",
+        "layouts",
+    ),
+    [
+        (
+            "mint",
+            "linuxmint",
+            "debian-squashfs",
+            "casper-squashfs",
+            "ms-shim",
+            "grub",
+            "grub",
+            ["bios/mbr", "uefi/gpt"],
+        ),
+        (
+            "zorin",
+            "zorin",
+            "debian-squashfs",
+            "casper-squashfs",
+            "ms-shim",
+            "grub",
+            "grub",
+            ["bios/mbr", "uefi/gpt"],
+        ),
+        (
+            "cachyos",
+            "cachyos",
+            "archiso-cachyos",
+            "archiso",
+            "unsupported",
+            "grub",
+            "grub",
+            ["uefi/gpt"],
+        ),
+        (
+            "popos",
+            "pop",
+            "system76",
+            "pop-live",
+            "unsupported",
+            "grub",
+            "systemd-boot",
+            ["uefi/gpt"],
+        ),
+        (
+            "q4os",
+            "q4os",
+            "q4os-native",
+            "q4os-native-iso",
+            "unsupported",
+            "grub",
+            "grub",
+            ["uefi/gpt"],
+        ),
+        (
+            "bazzite",
+            "bazzite",
+            "fedora-atomic",
+            "fedora-atomic-iso",
+            "manual-enrollment",
+            "none",
+            "grub",
+            ["uefi/gpt"],
+        ),
+    ],
+)
+@pytest.mark.parametrize("bad_version", [True, False, 1.0, "1", None])
+def test_capability_version_is_exact_integer_across_live_and_release_generator(
+    distribution_id, os_release_id, backend, source, secure_boot, bios, uefi, layouts, bad_version
+):
+    live = load_helper()
+    path = ROOT / "iso-tools/generate-release-metadata.py"
+    spec = importlib.util.spec_from_file_location("gaslux_generator_version_type_test", path)
+    assert spec is not None and spec.loader is not None
+    generator = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(generator)
+    schema = json.loads(
+        (ROOT / "schemas/distribution-capabilities.schema.json").read_text(encoding="utf-8")
+    )
+    status = "released" if distribution_id in {"mint", "zorin"} else "lab-only"
+    cap = capability(backend, source, secure_boot, bios, uefi, status, layouts)
+    Draft202012Validator(schema).validate(cap)
+    assert live.validate_capabilities(distribution_id, os_release_id, cap) == (status == "released")
+    generator.validate_distribution_capability(distribution_id, os_release_id, cap)
+    cap["version"] = bad_version
+    if type(bad_version) is bool:
+        assert not Draft202012Validator(schema).is_valid(cap)
+    with pytest.raises(live.CapabilityError, match="shape"):
+        live.validate_capabilities(distribution_id, os_release_id, cap)
+    with pytest.raises(ValueError, match="shape/version"):
+        generator.validate_distribution_capability(distribution_id, os_release_id, cap)
