@@ -1,0 +1,89 @@
+name: Isolated WPF merge validation
+
+on:
+  push:
+    branches:
+      - validation/wpf-merge-f35e36fc-20261224
+
+permissions:
+  contents: read
+
+jobs:
+  windows-wpf:
+    runs-on: windows-2022
+    timeout-minutes: 25
+    steps:
+      - name: Verify hosted runner context
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:GITHUB_REPOSITORY -cne 'LMhdez/gaslux' -or
+              $env:GITHUB_ACTIONS -cne 'true' -or
+              $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or
+              $env:RUNNER_OS -cne 'Windows') {
+            throw 'Unexpected repository or runner context'
+          }
+
+      - name: Checkout exact merge candidate
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: 7c4960c337874cd7cdddc7a1b1edaab5994fffd1
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Verify merge commit, tree and parents
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $actual = @(& git show -s '--format=%H%n%T%n%P' HEAD)
+          if ($LASTEXITCODE -ne 0 -or $actual.Count -ne 3 -or
+              $actual[0] -cne '7c4960c337874cd7cdddc7a1b1edaab5994fffd1' -or
+              $actual[1] -cne 'f35e36fc464822d4f1a19d231435c52b88ade1ba' -or
+              $actual[2] -cne 'e4095d4bcc4238fe0c82618256757f93ed21447c 81b4e86c93fe59ebf4b8e47d70310f96478c92f9') {
+            throw 'Unexpected merge commit, tree or parents'
+          }
+          & git diff --quiet
+          if ($LASTEXITCODE -ne 0) { throw 'Checkout has unstaged changes' }
+          & git diff --cached --quiet
+          if ($LASTEXITCODE -ne 0) { throw 'Checkout has staged changes' }
+          $actual | ForEach-Object { Write-Output $_ }
+
+      - name: Restore and build WPF and C# test projects
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          if (!(Test-Path -LiteralPath $vswhere)) { throw 'vswhere missing' }
+          $msbuild = & $vswhere -latest -requires Microsoft.Component.MSBuild -find 'MSBuild\**\Bin\MSBuild.exe' | Select-Object -First 1
+          if (!$msbuild) { throw 'Visual Studio MSBuild missing' }
+          & $msbuild .\Libertix.Tests\Libertix.Tests.csproj /restore /m /p:Configuration=Release /p:Platform=AnyCPU
+          if ($LASTEXITCODE -ne 0) { throw "WPF and test build failed: $LASTEXITCODE" }
+
+      - name: Run reviewed C# contract subset
+        id: tests
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vstest = & $vswhere -latest -find 'Common7\IDE\CommonExtensions\Microsoft\TestWindow\vstest.console.exe' | Select-Object -First 1
+          if (!$vstest) { throw 'Visual Studio VSTest missing' }
+          $results = Join-Path $env:GITHUB_WORKSPACE 'validation-results'
+          New-Item -ItemType Directory -Force -Path $results | Out-Null
+          $trx = Join-Path $results 'gaslux.trx'
+          & $vstest '.\Libertix.Tests\bin\Release\Libertix.Tests.dll' '/TestCaseFilter:FullyQualifiedName~Libertix.Tests.WindowsSharingPlanTests' "/ResultsDirectory:$results" '/Logger:trx;LogFileName=gaslux.trx'
+          $testExit = $LASTEXITCODE
+          if (!(Test-Path -LiteralPath $trx -PathType Leaf)) { throw 'VSTest TRX missing' }
+          $size = (Get-Item -LiteralPath $trx).Length
+          if ($size -le 0 -or $size -gt 1048576) { throw "TRX size outside limit: $size" }
+          'publish=true' | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+          if ($testExit -ne 0) { throw "C# subset failed: $testExit" }
+          & .\auto_tests\app\scripts\assert_vstest_results.ps1 $trx
+
+      - name: Preserve bounded TRX
+        if: always() && steps.tests.outputs.publish == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: isolated-wpf-contract-trx
+          path: validation-results\gaslux.trx
+          if-no-files-found: error
+          retention-days: 1
