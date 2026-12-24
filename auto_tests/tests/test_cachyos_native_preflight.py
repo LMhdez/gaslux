@@ -43,6 +43,14 @@ def test_supported_candidate_modes_are_only_diagnostics(media, firmware, table, 
     media.update(firmware=firmware, partition_style=table, bootloader=loader)
     outcome = probe_cachyos(**media)
     assert outcome["installationAuthorized"] is False
+    assert outcome["labStorageSafety"] == {
+        "status": "ROOT_ESP_DISPOSABILITY_UNPROVEN",
+        "evidenceDerived": False,
+        "rootBackingDisposableVerified": False,
+        "espBackingDisposableVerified": False,
+        "rootEspSameDisposableDiskVerified": False,
+        "writerAuthorized": False,
+    }
     assert outcome["isoToLiveIdentityBindingProven"] is False
     assert outcome["archisoHandoffVerified"] is False
     assert outcome["pacstrapVerified"] is False

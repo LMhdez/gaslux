@@ -110,6 +110,39 @@ Não basta existir ISO/hash válido, CI verde, Live boot ou raiz extraída. Requ
 4. Executar pacstrap com pacman/mirrors **só na quinta ext4**; aplicar configurador autenticado e testar identidade de kernel/root/conta/mounts. Sem `/dev/sda` presumido.
 5. Acrescentar bootloader GRUB Arch-owned sem escrita sobre Windows EFI/BCD; boot autónomo Linux e Windows a partir do mesmo COW; update pacman + reboot de ambos; rollback in-place e compensação contra falhas. **Só após etapa 5** rever gates da [issue #3](https://github.com/LMhdez/gaslux/issues/3).
 
+## Safe extraction — disposable root/ESP blocker (2026-12-24 UTC)
+
+On current `dev` at `40436377e11b5f5f6cc436e774319204e26bf88f`, the CachyOS preflight is diagnostic-only and does not expose a writer. Rechecked 2026-12-24 against open PR #358 exact head `f59b1837c6ab9385efa33cd29ff5724b93ccb71e` (base #349 head `097a8c16726b89a6ba2be4af469ea438f0345d17`): its inherited UEFI lab writer checks the in-guest VM sentinel, virtualization type, root/ESP filesystem UUIDs and a transaction marker. It does not authenticate disk GUID/PARTUUID or bind either mounted filesystem to a job-owned disposable image/FD. VM detection, UUID matching and a guest marker do not exclude physical-disk passthrough. **The PR #358 writer remains unsafe to run** until independently authenticated root/ESP-to-disposable-image binding is enforced before `grub-install`.
+
+This dev change only adds **constant diagnostic labels**, not evidence-derived checks: `probe_cachyos` collects no root/ESP backing evidence, and the reported false fields do not enforce a writer gate. No writer authorization is granted. The change does not port or invoke the PR writer or add storage operations. PR #358's offline-only code also is not a substitute for host-to-guest backing-device proof.
+
+### Further PR #358 extraction review (2026-12-24 UTC)
+
+At exact head `f59b1837c6ab9385efa33cd29ff5724b93ccb71e`, no additional code or CI was imported:
+
+- `compare_synthetic_snapshots` compares caller-supplied sampled claims; its report explicitly leaves QEMU-to-disk binding, complete sector coverage, physical ownership and authorization false. It is not independent measurement.
+- `preview_efi_cleanup_owned_files` performs a read-only inventory against caller-supplied hashes/marker, but reports only `LOCAL_STAGED_METADATA_ONLY`; historical transaction ownership and physical ESP identity remain false. It cannot safely authorize cleanup.
+- `grub_source_readiness` is tied to the inherited #349 writer source blobs, which are absent from current `dev`; it reports unpinned GRUB and `canRunGrubInstall=false`. Its associated tests cannot be transferred unchanged.
+- The #358 workflow admits only its exact PR head/base branch pair, so copying it to this dev candidate would not provide a functioning CI gate.
+
+These diagnostics are deny-only but do not materially reduce the root/ESP disposability blocker. The required host-attested binding of both guest partitions to a disposable image, enforced before writer invocation, is absent; the inherited writer remains unavailable/unsafe. No diagnostic or writer path was executed and no host/device writes were attempted.
+
+### Feasibility result — no guest-only writer redesign (2026-12-24 UTC)
+
+The proof cannot be established by strengthening the current guest checks. In exact #358 head `f59b1837c6ab9385efa33cd29ff5724b93ccb71e`, `check_host()` relies on a consent environment variable and `systemd-detect-virt`; `verify_mounts()` checks block-device filesystem UUIDs against the plan and a guest marker before `apply_vm_lab()` calls `grub-install`. A VM can still be configured with a host physical block device, and guest-visible UUIDs/markers do not reveal that backing.
+
+The existing `dev` host observer (`auto_tests/installer_observer/host_qemu_fd_evidence.py`) explicitly reports `deviceFdAssociationProven=false`, `vmDiskBindingProven=false`, and `writerAuthorized=false` (QMP-to-FD association is not independently bound). #349's source-pinned manifest likewise states `espIdentityAuthority=CLAIMED_NOT_FD_AUTHENTICATED` and `rootAndEspOwnershipIndependentlyProven=false`. Its source audit is not destination authority.
+
+Minimum prerequisites before redesign can admit even a disposable lab writer:
+
+1. A trusted host controller must launch QEMU only against a per-run private regular-file disk/overlay and private OVMF vars, reject every host block-device/passthrough backend, and independently bind the live QEMU process and guest block backend to the exact open image FD/inode. QMP text alone is only a claim.
+2. That controller must derive GPT disk GUID/geometry and root/ESP PARTUUID plus filesystem UUID from the same pinned disk image, then cryptographically bind those identities to the guest's observed root and ESP devices, transaction ID, fresh nonce, snapshot identity and run expiry. An environment sentinel or self-authored JSON cannot supply this trust.
+3. Before any write, the guest must verify a one-use authorization signed by a separately protected controller key, scoped to those exact identities and an explicit write allowlist. #358's exact GRUB package, executable and modules also remain unpinned (`grub_source_readiness` reports `canRunGrubInstall=false`); #349 additionally requires measured effective effects and ownership-safe rollback.
+
+No such controller-to-guest attestation or authenticated backend mapping exists in current `dev`, #349, or #358. Implementing only the guest half would still trust attacker-controlled claims, so no writer patch, synthetic authorization test, or CI gate was added. Keep `grub-install` blocked until the host evidence and trust path above exist and can be adversarially tested on disposable CI media.
+
+Related stack freshness remains unresolved: open PR #279 is based on #263's older base `78fceddb85649ce63b58459c75f4668db1446feb`, while #263's current head is `8b82ecdf5c5ef3e7d9d712c5d60b679bb1615f9f`; #279 therefore lacks those later #263 changes until its stack is reconciled. No PR or remote branch was changed here.
+
 
 ---
 
@@ -137,3 +170,32 @@ Na mesma PR, os commits posteriores `536b08be`, `c3472c1e` e `f5efccd5` acrescen
 **Interrupção obrigatória:** qualquer geometria, hash, conta, firma/assinatura, Secure Boot, propriedade, WinRE/BCD ou estado de recuperação não comprovado; Windows sem boot validado; tentativa de usar disco físico; parâmetros, caminhos de ISO ou opções unattended desconhecidos.
 
 **Provas de conclusão:** SHA commit, PR, workflow/run, artefactos e respectivos SHA-256, cadeia de assinatura upstream, serial/GUID/offsets, pré/pós Windows BCD/WinRE/EFI/MBR, arranques Linux e Windows pós-instalação e pós-update, remoção, rollback e relatório independente. **Nunca declarar estável sem a matriz completa.**
+
+## Historical PR consolidation candidate (2026-12-24 UTC)
+
+The isolated, unpublished candidate is based on live `dev` `196ac018a721fb1b8d2cec591c30e6ac7bf096c5`. It adds selected read-only contracts from the current PR snapshots below; it does **not** replace any complete PR, merge source history, authorize writers, or establish production readiness. Source PR heads and their open refs remain unchanged.
+
+| PR snapshot (exact HEAD) | Added here | Deliberately not included / evidence boundary |
+|---|---|---|
+| #42 `9726bc74416ea235a5957a1f7d95f35807f679c3` | `cachyos-pacman-trust.py`: read-only effective `pacman-conf` policy requiring package signatures and trusted-only package signers; all queries use one sealed config snapshot. `Include` directives are rejected rather than followed. | The digest identifies captured top-level bytes, not trusted configuration provenance. Update, rollback, QEMU, pacstrap and package-operation scripts/workflows remain excluded; no installed CachyOS system is proven. |
+| #205 `b373e1f8f6e1dc7069aa53619474b5d7a58593ac` | Signed handoff authentication and synthetic GRUB-entry rendering use sealed Linux memfd inputs. | Latest sealed-memfd changes have not yet been validated on Linux. Prior Windows test results predate this requirement and do not validate them. No EFI chain, source-mount, Windows boot, BCD/WinRE recovery, or root/ESP backing ownership is proven. The test keys are not production trust roots. |
+| #56 `5827a7a2666cfd24a98b1e2a1b395fe6db51ef25` | Read-only transaction bridge and guest-evidence binding tools with synthetic tests, included dormant in `auto_tests`; no runtime dispatch imports them. The bridge calls plan/state validators and read-only `validate_sharing`; sharing writers are not invoked. | The tests are Linux-only because the current `dev` plan validator imports `libertix_windows_sharing`, which requires `pwd`. They were not executed on this Windows host. Linux CI is mandatory before reuse; no Linux validation is claimed. The tools return no storage authorization or release eligibility. |
+| #314 `7d55bd4a81007dc60df7c2252bb11ca623a2a423` | Pure offline FAT32/BCD mapping, ETW-fixture normalization, and QEMU trace analysis with synthetic byte/document fixtures. | The ESP-provenance/raw-FD analyzer and QEMU host observer are omitted; no host ESP, device FD, QEMU process, or physical disk was opened or measured. These analyzers do not prove a causal process-to-disk write. |
+| #180 `c3f6e01cba7da76e01bf6eaa346641dafd949c62` | None. | Host/guest/QEMU observational tooling and its QCOW2/GPT dependencies were not needed by the selected pure contracts and are not represented as integrated. |
+| #263 `8b82ecdf5c5ef3e7d9d712c5d60b679bb1615f9f`; #279 `cc700fcac9172edce3a432bf26a188d3735224e5` | None. | The BCD A/B QEMU host harness and associated operational workflow are omitted; #279's head also lacks newer #263 source. No BCD A/B integration is claimed. |
+| #349 `097a8c16726b89a6ba2be4af469ea438f0345d17`; #358 `f59b1837c6ab9385efa33cd29ff5724b93ccb71e` | None. Their blockers remain documented above. | The inherited GRUB writer and related writer workflows are excluded. Root and ESP are not independently bound to a job-owned disposable backing target; do not run or treat the writer as safe. |
+
+Current signed-handoff and Pacman policy tests require Linux sealed memfds. Windows verifies only explicit non-Linux fail-closed behavior; prior Windows signed-test results predate sealed inputs and do not validate the current verification path.
+
+Mandatory Linux validation for #56 must install OpenSSL and run from the repository root: `PYTHONPATH=auto_tests python -m unittest test_cachyos_windows_transaction_bridge test_cachyos_windows_guest_evidence_binding -v`. The suite must execute, not skip, both Linux-only test classes. This candidate has not run that command on Linux.
+
+Mandatory Linux validation for sealed input handling must run the Pacman, signed-handoff, signed-GRUB, and bridge test files with OpenSSL available. These latest changes have not been validated on Linux.
+
+This table records only selected code and preserved limitations, not full PR equivalence. The candidate is local-only: no source branch was updated, no PR was opened or closed, and no real-device, QEMU, pacstrap, or `grub-install` path was executed.
+### Authentication review follow-up (2026-12-24 UTC)
+
+- The Pacman guard now rejects an effective `SigLevel` that requires package signatures but lacks `TrustedOnly` or `PackageTrustedOnly`; signature presence alone is not a trusted-key policy.
+- The Windows-to-CachyOS bridge consumes the document returned by `AUTH.verify`; it no longer reopens the handoff path for contract checks. The verifier stages key, signature, and handoff bytes in Linux memfds sealed against write, growth, and shrink, then rereads and compares exact captured bytes before OpenSSL verification. Verification fails closed off Linux or when sealing/readback is unavailable; no mutable-path fallback remains. The bridge regression swaps in an unsigned plan-matching document after verification and requires rejection based on the authenticated target identity.
+- Pacman policy queries share one sealed memfd containing the captured top-level config; the guard rereads and compares it after sealing, and hashes those captured bytes. It rejects `Include` in all C whitespace/line-boundary forms rather than following mutable external files. This does not authenticate the source config.
+- The GRUB renderer reports `signedHandoffVerified` (not `signedSourceVerified`) and labels ISO digest observation as preflight-only. Hashing an ISO before rendering does not bind the same immutable bytes to GRUB's later kernel/initramfs/loopback reads; no measured or authenticated boot chain is implemented.
+- `bootNonce` is a signed consistency value compared with the kernel command line only. There is no trusted independent nonce source, expiry field, one-use ledger, or anti-replay service. A matching nonce is **not** freshness evidence and a signed handoff is not immutable-boot authority. Do not grant production or storage authority from these diagnostics; the required external trust source is not implemented.
