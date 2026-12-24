@@ -12,11 +12,10 @@ import base64
 import hashlib
 import json
 import os
-from pathlib import Path
 import re
 import urllib.error
 import urllib.request
-
+from pathlib import Path
 
 REPO = "LMhdez/gaslux"
 BASE = "dev"
@@ -147,21 +146,24 @@ def main() -> None:
         raise RuntimeError("dev moved during publisher validation")
     branch = f"bot/ai-rank-repair-{sha[:12]}"
     if request_json("GET", f"/git/ref/heads/{branch}", allow_missing=True):
-        print("Proposal branch already exists: idempotent no-op")
-        return
+        raise RuntimeError(f"Proposal branch {branch} already exists; inspect branch and PR")
 
     request_json("POST", "/git/refs", {
         "ref": f"refs/heads/{branch}", "sha": sha,
     })
-    update = request_json("PUT", f"/contents/{TARGET}", {
-        "message": "fix(observer): propose locally generated ranking correction",
-        "content": base64.b64encode(candidate).decode("ascii"),
-        "sha": encoded["sha"],
-        "branch": branch,
-    })
-    created_commit = update.get("commit", {}).get("sha")
-    if not created_commit or not COMMITTED.fullmatch(created_commit):
-        raise RuntimeError("GitHub did not return the candidate commit identity")
+    try:
+        update = request_json("PUT", f"/contents/{TARGET}", {
+            "message": "fix(observer): propose locally generated ranking correction",
+            "content": base64.b64encode(candidate).decode("ascii"),
+            "sha": encoded["sha"],
+            "branch": branch,
+        })
+        created_commit = update.get("commit", {}).get("sha")
+        if not created_commit or not COMMITTED.fullmatch(created_commit):
+            raise RuntimeError("GitHub did not return the candidate commit identity")
+    except Exception:
+        print(f"File update failed or was uncertain; inspect proposal branch {branch} manually")
+        raise
     try:
         pr = request_json("POST", "/pulls", {
         "head": branch,
@@ -177,21 +179,10 @@ def main() -> None:
             "no automatic merge, installer/disk/boot authority or release promotion."
         ),
         })
+        print("Created Draft PR:", pr["html_url"])
     except Exception:
-        # If GitHub disallows Actions-created PRs, do not leave an orphan
-        # branch that would permanently block the next attempt. Delete only
-        # when the ref still points to the exact commit created by this job.
-        try:
-            current = request_json("GET", f"/git/ref/heads/{branch}")
-            if current["object"]["sha"] == created_commit:
-                request_json("DELETE", f"/git/refs/heads/{branch}")
-                print("Orphan proposal branch cleaned up after PR API failure")
-            else:
-                print("Proposal branch moved; manual inspection required")
-        except Exception as cleanup_error:
-            print("Could not safely clean proposal branch:", type(cleanup_error).__name__)
+        print(f"PR creation failed or was uncertain; inspect proposal branch {branch} manually")
         raise
-    print("Created Draft PR:", pr["html_url"])
 
 
 if __name__ == "__main__":
