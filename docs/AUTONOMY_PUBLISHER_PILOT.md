@@ -1,7 +1,9 @@
 # GASLUX autonomous development: restricted Draft PR publisher pilot
 
 **Date:** 2026-11-22 UTC  
-**Status:** experimental Draft PR, live isolated publication VERIFIED; not merged into `dev` pending independent Safety review and exact-head checks.  
+
+**Status:** fail-safe publisher source and read-only CI selector merged into `dev` on 2026-12-24; the privileged publisher job is not active on `dev`, and independent Safety review remains pending. Isolated laboratory publication was previously verified.
+
 **Related:** `docs/AUTONOMY_ROADMAP.md`, `docs/LOCAL_CODER_ACTIONS_FEASIBILITY.md`, merged #363/#364.
 
 ## Why this exists
@@ -12,13 +14,13 @@ The project target is autonomous development toward complete safe Windows-to-Lin
 
 - Untrusted Ollama output is only interpreted in the **unprivileged** GitHub Actions worker, without write token or persisted checkout credentials.
 - The candidate job must observe a **genuine test RED** on a trusted `dev` file (not a seeded PR simulation), generate at most two model attempts, and obtain independent focused test GREEN.
-- A separate publisher job has `contents: write` / `pull-requests: write` **only on a trusted `push` to `refs/heads/dev`**, never on pull_request or fork events. Publisher source is checked out from the triggering exact commit.
+- The proposed separate publisher job would have `contents: write` / `pull-requests: write` **only on a trusted `push` to `refs/heads/dev`**, never on pull_request or fork events. It is not present in the merged `dev` workflow.
 - Publisher does not compile, import, execute or test model-generated source while holding credentials. It validates artifact hashes, evidence status, fixed Ollama model identity, source SHA-256 and current `dev` commit.
 - Publisher only permits the exact one-line correction from `reverse=False` to `reverse=True` in `auto_tests/tools/rank_capture_changes.py` within `ranked_changes`. A matching source must have exactly one such return. Every other file, construct or purported repair is rejected.
 - The branch `bot/ai-rank-repair-<dev-sha12>` is unique and created only when not already present, avoiding duplicate proposals for the same failing commit. GitHub's endpoint-level ability to create Draft PRs has now been **verified in an isolated laboratory**, not yet exercised in integrated `dev`.
 - The output is **Draft PR only**, never auto-merge, release, installation, firmware, partitioning or Windows recovery mutation.
 
-## Evidence required before merge
+## Evidence and remaining gates
 
 1. Adversarial no-network unittest suite, including fake REST write sequence, stale-`dev` denial, source mismatch, non-approved code denial, RED/GREEN evidence validation and pull_request trigger denial.
 2. PR exact-head applicable CI must pass. A successful test using a mocked GitHub API **is not** evidence of actual GitHub repository permission to open PRs.
@@ -27,6 +29,10 @@ The project target is autonomous development toward complete safe Windows-to-Lin
 5. Full project autonomy needs a curated task selector, broader model performance, review automation and CI proof for each distro. This narrow pilot cannot be presented as the completed system.
 
 The read-only `gaslux-dev-autonomy-ci.yml` job selects the publisher tests for changes to either the publisher or its tests on PRs targeting `dev` and `dev` pushes. With a missing or invalid diff baseline, including new-branch pushes, it selects the publisher tests but fails the check after testing because other changed tests cannot be identified. A Git diff error fails the check immediately. This does not activate the privileged publisher.
+
+### 2026-12-24 UTC integration observation
+
+[#629](https://github.com/LMhdez/gaslux/pull/629), head `3db0855b5a8180b3ab84dc3e1dd891ecfeda9c11`, merged into `dev` at `196ac018a721fb1b8d2cec591c30e6ac7bf096c5`. Its ancestry preserves [#623](https://github.com/LMhdez/gaslux/pull/623) head `07ce2b76dee0546842ecf27f001f70206b000a65`, which GitHub marked merged; the selector finding was [addressed](https://github.com/LMhdez/gaslux/pull/623#issuecomment-8036404423). Six PR checks passed. All ten emitted post-merge check runs passed, including [dev offline contracts](https://github.com/LMhdez/gaslux/actions/runs/51605342825), whose log confirms selection and success of the publisher tests. The required `windows-wpf-build` check passed on the PR head but is PR-only for this branch and did not run on the dev push. [#625](https://github.com/LMhdez/gaslux/pull/625) remains open and conflicts in the same workflow; its QEMU gate requires reconciliation. No privileged publication, release, installer or guest evidence follows from this merge.
 
 ## Fail-closed behavior
 
@@ -51,5 +57,5 @@ The previous, more broadly permissive publisher remains quarantined on `research
 - **Publisher: FAILED at GitHub POST `/pulls` with HTTP 403.** Earlier API calls successfully created the bot branch `bot/ai-rank-repair-0904bc5c3703`, commit `daaf342877024e4d14bc5456cbe23deddd0d9470`, containing exactly one Python line change. The 403 confirms a GitHub-token authorization blocker; whether caused by the repository's Actions PR-creation setting or another permission must be verified separately, not guessed.
 - [Lab Draft PR #366](https://github.com/LMhdez/gaslux/pull/366) was created using the **connected maintainer GitHub integration**, *not* the workflow, to independently inspect the bot branch diff; it showed only `reverse=False` → `reverse=True`. It was then **CLOSED UNMERGED**. This does not demonstrate automated PR publication.
 - The then-current publisher attempted to clean up its **own exact bot branch** after any failed PR API call if the ref still pointed at the commit this job created. A 2026-12-24 review of #365 HEAD `fed90d3c4d9725cc38a249c452e800bcbe540f00` identified that a lost response could leave an open PR whose branch would be deleted. The revised behavior above requires new exact-head CI and Safety review.
-- **Activation now remains blocked only by applicable Safety review and integration checks**, not by the previous token permission or lab PR creation. No privileged publisher has been merged into `dev`.
+- The subsequent successful laboratory run resolved this token-permission finding. Privileged publisher activation on `dev` still requires applicable Safety review and integration checks; no privileged publisher job has been merged into `dev`.
 
