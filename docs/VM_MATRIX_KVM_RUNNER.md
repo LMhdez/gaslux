@@ -363,3 +363,64 @@ They exercise the generated PowerShell, typed observations, artifact-ID mismatch
 behavior, not a real Windows guest. Before the deny change the existing
 geometry test failed because matching legacy markers were accepted. No
 guest, physical disk, private media, CI, push or publication was used.
+
+### Host-side producer and image binding trace (2026-12-24 19:48 UTC)
+
+This is a source-only trace of local candidate
+`694686eb9a2f4a26db08b88861e52e36a7bee1bc`. The locally cached main and dev
+refs were `e4095d4bcc4238fe0c82618256757f93ed21447c` and
+`86a1e0174b6176a94a429fec200a10e2f1a99de3`; they were **not** refreshed for
+this trace. The candidate is not an ancestor of that cached main.
+
+The lifecycle job checks out trusted main, not this candidate. Its offline
+`virt-customize` step installs only the Windows integrity collector and
+registers it for first boot. That collector gathers the baseline, schedules
+return and shuts down; it does not launch the Windows product installer.
+`gaslux_vm_lifecycle_runner.py` then launches a Linux live handoff directly.
+Its phase list contains no Windows installation/preparation phase. A plan or
+transaction incidentally present on the base image is not evidence that
+the current product installation produced it.
+
+The actual UEFI producer is `InstallationEngine.Uefi.cs`:
+`CreateUefiRecoverySession` generates a new 32-hex recovery/plan ID and
+`InitializeInstallationContextAsync` writes the validated plan, invokes
+`libertix-save-storage-baseline.ps1`, and creates the matching ledger before
+the storage adapter runs. The baseline records target disk and partition
+inventory and NTFS source-volume identity. The UEFI transaction separately
+records allocation source and staging ownership. The live context loader
+searches the live medium or the product staging volume and validates a
+unique plan/state pair, but the workflow seed contains only collectors and
+the seed manifest. The lifecycle runner does not acquire or independently
+validate the product's recovery-root artifacts. Its optional ledger arrives
+over guest serial and is neither mandatory nor a provenance boundary.
+
+The workflow verifies the downloaded Windows media against its configured
+SHA-256, then decompresses it if applicable and creates a QCOW2 overlay
+using that file as backing. In the compressed case the verified digest is
+for the compressed download, not a separately measured digest of the
+decompressed backing file. The lifecycle runner is passed the overlay path,
+Linux ISO hash and workflow run ID, but not a verified backing-image digest
+or an independently validated backing-chain identity. Its receipt and
+`run-binding.json` likewise do not bind the product plan/ledger or an
+allocation-disk snapshot to that backing image. The product recovery ID is
+not the workflow's `GITHUB_RUN_ID-GITHUB_RUN_ATTEMPT`. The existing offline
+libguestfs path reads the ESP and BCD after shutdown; it is not an artifact
+acquisition or producer-authentication path.
+
+Accordingly there is no authentic, current-run product artifact available to
+wire into a host comparator here. Offline reading alone would establish disk
+contents, not who produced them or when; selecting a unique recovery folder
+or trusting guest marker digests would not prove the missing binding.
+Closing this requires a product/runtime integration change: drive the real
+Windows preparation, establish a host-controlled checkpoint and trustworthy
+transaction-to-run/backing-image binding before accepting its artifacts,
+verify the actual backing chain and allocation disk, and preserve the
+transaction/ownership evidence across the live transition and rollback.
+The offline-resize path recreates the final partition, so its final ownership
+cannot be inferred from the staging GUID. These requirements do not grant
+permission to add another writer or weaken the product's recovery guards.
+
+No host handoff or synthetic plan was implemented. The explicit geometry deny
+in the candidate remains in force. No GitHub API calls, workflow dispatch,
+guest run, private-media access, physical-disk operation, push or publication
+was performed in this trace.
