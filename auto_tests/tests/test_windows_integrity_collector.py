@@ -1,5 +1,8 @@
 """Offline PowerShell checks. No Windows receipts are published by these tests."""
 import hashlib
+import base64
+import copy
+import json
 import os
 from pathlib import Path
 import shutil
@@ -28,6 +31,9 @@ function Read-PartitionHash {
 function Get-WinREHash { 'b' * 64 }
 function Get-CanaryHash { 'c' * 64 }
 function Write-DiskGeometry {}
+function Write-StorageSnapshot {
+  if ($env:GASLUX_TEST_STORAGE_FAIL -eq '1') { throw 'storage read failed' }
+}
 function New-ScheduledTaskAction { param($Execute, $Argument) @{Argument=$Argument} }
 function New-ScheduledTaskTrigger { param([switch]$AtStartup) 'startup' }
 function Register-ScheduledTask {
@@ -48,10 +54,11 @@ function Register-ScheduledTask {
             source = source.replace(shutdown, "throw 'test blocked shutdown'", 1)
             script.write_text(source.replace(anchor, mocks + "\n" + anchor, 1), encoding="utf-8")
 
-            def invoke(arguments, *, fail_registration=False, fail_hash=False):
+            def invoke(arguments, *, fail_registration=False, fail_hash=False, fail_storage=False):
                 env = os.environ.copy()
                 env["GASLUX_TEST_REGISTER_FAIL"] = "1" if fail_registration else "0"
                 env["GASLUX_TEST_HASH_FAIL"] = "1" if fail_hash else "0"
+                env["GASLUX_TEST_STORAGE_FAIL"] = "1" if fail_storage else "0"
                 return subprocess.run(
                     [POWERSHELL, "-NoProfile", "-NonInteractive", "-File", str(script), *arguments],
                     capture_output=True, text=True, timeout=30, env=env,
@@ -88,6 +95,156 @@ function Register-ScheduledTask {
             self.assertIn("GASLUX_COLLECTOR_ERROR=return/esp", failed.stdout)
             self.assertNotIn("TASK_ARGUMENT=", failed.stdout)
             self.assertNotIn("GASLUX_WINDOWS_RETURN_OK", failed.stdout)
+            failed = invoke(return_args, fail_storage=True)
+            self.assertIn("GASLUX_COLLECTOR_ERROR=return/storage", failed.stdout)
+            self.assertNotIn("GASLUX_WINDOWS_RETURN_OK", failed.stdout)
+
+    def test_storage_snapshot_collects_both_disks_and_binds_windows_selector(self):
+        source = seed.WINDOWS_COLLECTOR_PS1
+        start = source.index("function Write-StorageSnapshot {")
+        end = source.index("function Write-CollectorFailure", start)
+        mocks = r"""
+$Phase = 'return'
+$RunId = 'run-123'
+$env:SystemDrive = 'C:'
+function Send-Serial([string]$Line) { Write-Host $Line }
+function Get-TransactionObservation {
+  [ordered]@{
+    recoveryRunId=('a' * 32); transactionSha256=('1' * 64); planSha256=('2' * 64)
+    ledgerSha256=('3' * 64); baselineSha256=('4' * 64)
+  }
+}
+function Get-Disk {
+  0..1 | ForEach-Object {
+    [pscustomobject]@{
+      Number=$_; UniqueId="disk-$_"; Guid="12345678-1234-1234-1234-12345678900$_"
+      Signature=0; Size=1048576; PartitionStyle='GPT'
+      LogicalSectorSize=512; PhysicalSectorSize=4096
+    }
+  }
+}
+function Get-Partition {
+  param($DriveLetter, $DiskNumber)
+  $n = if ($null -ne $DriveLetter) { 0 } else { [int]$DiskNumber }
+  [pscustomobject]@{
+    DiskNumber=$n; PartitionNumber=1; Offset=4096; Size=102400
+    Guid="abcdef00-1234-1234-1234-12345678900$n"
+    GptType='{ebd0a0a2-b9e5-4433-87c0-68b6b72699c7}'; MbrType=0
+    IsActive=$false; IsHidden=$false; IsReadOnly=$false; NoDefaultDriveLetter=$false
+  }
+}
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            script = Path(tmp) / "snapshot.ps1"
+            script.write_text(mocks + source[start:end] + "\nWrite-StorageSnapshot\n", encoding="utf-8")
+            result = subprocess.run(
+                [POWERSHELL, "-NoProfile", "-NonInteractive", "-File", str(script)],
+                capture_output=True, text=True, timeout=30,
+            )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        snapshot, errors = seed.parse_windows_storage_snapshot(result.stdout, phase="return", run_id="run-123")
+        self.assertEqual(errors, [])
+        self.assertEqual([d["uniqueId"] for d in snapshot["disks"]], ["disk-0", "disk-1"])
+        self.assertEqual(snapshot["windowsDiskNumber"], 0)
+        self.assertEqual(snapshot["windowsPartitionGuid"], snapshot["disks"][0]["partitions"][0]["guid"])
+        self.assertFalse(seed.verify_windows_geometry(result.stdout, result.stdout, run_id="run-123")[0])
+        snapshot["transactionObservation"] = {
+            "recoveryRunId": "a" * 32, "transactionSha256": "1" * 64,
+            "planSha256": "2" * 64, "ledgerSha256": "3" * 64, "baselineSha256": "4" * 64,
+        }
+        def serial_for(phase, data=snapshot):
+            payload = dict(data, phase=phase)
+            encoded = base64.b64encode(json.dumps(payload).encode()).decode()
+            return ("GASLUX_DISK_ID=legacy\nGASLUX_PART_GEOMETRY=legacy\n"
+                    "GASLUX_STORAGE_SNAPSHOT_V1=" + encoded + "\n")
+        for phase in ("return", "post_uninstall"):
+            ok, errors = seed.verify_windows_geometry(
+                serial_for("baseline"), serial_for(phase), run_id="run-123", phase=phase)
+            self.assertFalse(ok)
+            self.assertEqual(errors, ["trusted_transaction_binding_unavailable"])
+        changed = copy.deepcopy(snapshot)
+        changed["disks"][0]["partitions"][0]["sizeBytes"] -= 512
+        self.assertFalse(seed.verify_windows_geometry(
+            serial_for("baseline"), serial_for("return", changed), run_id="run-123")[0])
+        changed["disks"][1]["partitions"][0]["isHidden"] = True
+        self.assertFalse(seed.verify_windows_geometry(
+            serial_for("baseline"), serial_for("post_uninstall", changed),
+            run_id="run-123", phase="post_uninstall")[0])
+        self.assertIsNone(seed.parse_windows_storage_snapshot(result.stdout, phase="return", run_id="other")[0])
+        self.assertIsNone(seed.parse_windows_storage_snapshot(result.stdout * 2, phase="return", run_id="run-123")[0])
+        for mutation in ("missing_transaction", "missing_disk_id", "missing_partition_guid", "duplicate_disk", "duplicate_guid",
+                         "bad_selector", "bad_geometry", "invalid_attributes", "windows_mbr"):
+            bad = copy.deepcopy(snapshot)
+            if mutation == "missing_transaction":
+                bad["transactionObservation"] = None
+            elif mutation == "missing_disk_id":
+                bad["disks"][1]["uniqueId"] = ""
+            elif mutation == "missing_partition_guid":
+                bad["disks"][0]["partitions"][0]["guid"] = ""
+            elif mutation == "duplicate_disk":
+                bad["disks"][1]["number"] = 0
+            elif mutation == "duplicate_guid":
+                bad["disks"][1]["partitions"][0]["guid"] = bad["disks"][0]["partitions"][0]["guid"]
+            elif mutation == "bad_selector":
+                bad["windowsPartitionGuid"] = bad["disks"][1]["partitions"][0]["guid"]
+            elif mutation == "bad_geometry":
+                bad["disks"][1]["partitions"][0]["sizeBytes"] = 1048576
+            elif mutation == "windows_mbr":
+                bad["disks"][0]["partitionStyle"] = "MBR"
+            else:
+                bad["disks"][0]["partitions"][0]["isHidden"] = "false"
+            encoded = base64.b64encode(json.dumps(bad).encode()).decode()
+            with self.subTest(mutation=mutation):
+                self.assertIsNone(seed.parse_windows_storage_snapshot(
+                    "GASLUX_STORAGE_SNAPSHOT_V1=" + encoded, phase="return", run_id="run-123")[0])
+        self.assertIsNone(seed.parse_windows_storage_snapshot(
+            "GASLUX_STORAGE_SNAPSHOT_V1=garbage", phase="return", run_id="run-123")[0])
+
+    def test_artifact_observation_uses_product_transaction_binding(self):
+        source = seed.WINDOWS_COLLECTOR_PS1
+        start = source.index("function Get-TransactionObservation {")
+        end = source.index("function Write-StorageSnapshot", start)
+        run_id = "a" * 32
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            recovery_base = root / "recovery"
+            recovery = recovery_base / run_id
+            recovery.mkdir(parents=True)
+            transaction = root / "transaction.json"
+            transaction.write_text(json.dumps({
+                "RecoveryRunId": run_id, "RecoveryRoot": str(recovery)}), encoding="utf-8")
+            plan = recovery / "installation-plan.json"
+            plan.write_text(json.dumps({
+                "planId": run_id, "runtime": {"recoveryRunId": run_id}}), encoding="utf-8")
+            ledger = recovery / "installation-state.json"
+            ledger.write_text(json.dumps({"planId": run_id}), encoding="utf-8")
+            baseline = recovery / "storage-before-installation.json"
+            baseline.write_text(json.dumps({"planId": run_id}), encoding="utf-8")
+            script = root / "artifacts.ps1"
+            quote = lambda value: str(value).replace("'", "''")
+            script.write_text(
+                "$ErrorActionPreference='Stop'\n" + source[start:end] +
+                "\nGet-TransactionObservation -TransactionPath '" + quote(transaction) +
+                "' -RecoveryBase '" + quote(recovery_base) + "' | ConvertTo-Json -Compress\n",
+                encoding="utf-8")
+
+            def invoke():
+                return subprocess.run(
+                    [POWERSHELL, "-NoProfile", "-NonInteractive", "-File", str(script)],
+                    capture_output=True, text=True, timeout=30)
+
+            result = invoke()
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            observed = json.loads(result.stdout)
+            self.assertEqual(observed["recoveryRunId"], run_id)
+            self.assertEqual(observed["planSha256"], hashlib.sha256(plan.read_bytes()).hexdigest())
+            self.assertEqual(observed["baselineSha256"], hashlib.sha256(baseline.read_bytes()).hexdigest())
+            ledger.write_text(json.dumps({"planId": "b" * 32}), encoding="utf-8")
+            self.assertNotEqual(invoke().returncode, 0)
+            ledger.write_text(json.dumps({"planId": run_id}), encoding="utf-8")
+            transaction.write_text(json.dumps({
+                "RecoveryRunId": run_id, "RecoveryRoot": str(root)}), encoding="utf-8")
+            self.assertNotEqual(invoke().returncode, 0)
 
 
 # Stub the device boundary only. Exercise the generated PS, actual FileStream
@@ -130,7 +287,8 @@ class CollectorTests(unittest.TestCase):
             self.files[key].write_bytes(key.encode() * 8192)
 
     def collect(self, phase, extra="", expected=0):
-        source = seed.WINDOWS_COLLECTOR_PS1
+        source = seed.WINDOWS_COLLECTOR_PS1.replace(
+            "\nWrite-StorageSnapshot\n", "\n# Exercised separately with storage mocks.\n", 1)
         script = self.root / "collector.ps1"
         script.write_text(source[:source.index("function Send-Serial")] + DEVICES + extra +
                           "\n" + source[source.index("function Get-FileSha256Lower"):])

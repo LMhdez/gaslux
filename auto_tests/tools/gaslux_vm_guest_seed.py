@@ -19,11 +19,14 @@ No simulated/default markers are ever emitted.
 """
 from __future__ import annotations
 
+import base64
+import binascii
 import hashlib
 import json
 from pathlib import Path
 import re
 from typing import Any
+import uuid
 
 SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 UUID_RE = re.compile(r"^[0-9a-fA-F-]{8,64}$")
@@ -232,6 +235,93 @@ function Write-DiskGeometry {
   }
 }
 
+function Get-TransactionObservation {
+  param(
+    [string]$TransactionPath = (Join-Path ($env:SystemDrive + '\') 'LibertixTools\uefi-transaction.json'),
+    [string]$RecoveryBase = (Join-Path $env:ProgramData 'Libertix\UefiRecovery')
+  )
+  if (-not (Test-Path -LiteralPath $TransactionPath -PathType Leaf)) { return $null }
+  function Read-ObservedJson([string]$Path) {
+    $item = Get-Item -LiteralPath $Path -ErrorAction Stop
+    if ($item.Length -le 0 -or $item.Length -gt 2097152) { throw "Invalid observed artifact size" }
+    $bytes = [IO.File]::ReadAllBytes($Path)
+    if ($bytes.Length -ne $item.Length) { throw "Observed artifact changed while reading" }
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try { $digest = ([BitConverter]::ToString($sha.ComputeHash($bytes))).Replace('-', '').ToLowerInvariant() }
+    finally { $sha.Dispose() }
+    [pscustomobject]@{
+      document = ([Text.Encoding]::UTF8.GetString($bytes) | ConvertFrom-Json -ErrorAction Stop)
+      sha256 = $digest
+    }
+  }
+  $transaction = Read-ObservedJson $TransactionPath
+  $id = [string]$transaction.document.RecoveryRunId
+  if ($id -cnotmatch '^[0-9a-f]{32}$') { throw "Invalid observed recovery ID" }
+  $root = [IO.Path]::GetFullPath((Join-Path $RecoveryBase $id))
+  if (-not $root.Equals([IO.Path]::GetFullPath([string]$transaction.document.RecoveryRoot),
+      [StringComparison]::OrdinalIgnoreCase)) { throw "Observed recovery root mismatch" }
+  $plan = Read-ObservedJson (Join-Path $root 'installation-plan.json')
+  $ledger = Read-ObservedJson (Join-Path $root 'installation-state.json')
+  $baseline = Read-ObservedJson (Join-Path $root 'storage-before-installation.json')
+  if ([string]$plan.document.planId -cne $id -or
+      [string]$plan.document.runtime.recoveryRunId -cne $id -or
+      [string]$ledger.document.planId -cne $id -or
+      [string]$baseline.document.planId -cne $id) { throw "Observed transaction ID mismatch" }
+  return [ordered]@{
+    recoveryRunId = $id
+    transactionSha256 = $transaction.sha256
+    planSha256 = $plan.sha256
+    ledgerSha256 = $ledger.sha256
+    baselineSha256 = $baseline.sha256
+  }
+}
+
+function Write-StorageSnapshot {
+  $osParts = @(Get-Partition -DriveLetter $env:SystemDrive.TrimEnd(':') -ErrorAction Stop)
+  if ($osParts.Count -ne 1) { throw "Windows partition is missing or ambiguous" }
+  $osPart = $osParts[0]
+  $disks = @(Get-Disk -ErrorAction Stop | ForEach-Object {
+    $disk = $_
+    $parts = @(Get-Partition -DiskNumber $disk.Number -ErrorAction Stop | ForEach-Object {
+      [ordered]@{
+        number = [int]$_.PartitionNumber
+        offsetBytes = [long]$_.Offset
+        sizeBytes = [long]$_.Size
+        guid = [string]$_.Guid
+        gptType = [string]$_.GptType
+        mbrType = [int]$_.MbrType
+        isActive = [bool]$_.IsActive
+        isHidden = [bool]$_.IsHidden
+        isReadOnly = [bool]$_.IsReadOnly
+        noDefaultDriveLetter = [bool]$_.NoDefaultDriveLetter
+      }
+    })
+    [ordered]@{
+      number = [int]$disk.Number
+      uniqueId = ([string]$disk.UniqueId).Trim()
+      guid = [string]$disk.Guid
+      signature = [uint32]$disk.Signature
+      sizeBytes = [long]$disk.Size
+      partitionStyle = [string]$disk.PartitionStyle
+      logicalSectorSizeBytes = [int]$disk.LogicalSectorSize
+      physicalSectorSizeBytes = [int]$disk.PhysicalSectorSize
+      partitions = $parts
+    }
+  })
+  $snapshot = [ordered]@{
+    schemaVersion = 1
+    phase = $Phase
+    runId = $RunId
+    windowsDiskNumber = [int]$osPart.DiskNumber
+    windowsPartitionGuid = [string]$osPart.Guid
+    transactionObservation = Get-TransactionObservation
+    disks = $disks
+  }
+  $bytes = [Text.Encoding]::UTF8.GetBytes(($snapshot | ConvertTo-Json -Depth 8 -Compress))
+  if ($bytes.Length -gt 65536) { throw "Storage snapshot exceeds the size limit" }
+  Send-Serial ("GASLUX_STORAGE_SNAPSHOT_V1=" + [Convert]::ToBase64String($bytes))
+}
+
 function Write-CollectorFailure($Stage, $Record) {
   $cause = $Record.Exception.GetBaseException()
   # Keep the outer message (file path) as well as the native cause.
@@ -300,6 +390,8 @@ if ($failed.Count) {
   exit 1
 }
 Write-DiskGeometry
+$stage = "storage"
+Write-StorageSnapshot
 foreach ($field in $checks.Keys) {
   Send-Serial "GASLUX_INTEGRITY_$field=$($hashes[$field])"
 }
@@ -591,8 +683,148 @@ def verify_windows_integrity_pair(
     return verified, baseline, returned
 
 
-def verify_windows_geometry(baseline_text: str, other_text: str) -> tuple[bool, list[str]]:
-    """Compare disk identity and protected partition geometry between Windows boots."""
+def parse_windows_storage_snapshot(
+    text: str, *, phase: str, run_id: str
+) -> tuple[dict[str, Any] | None, list[str]]:
+    """Parse untrusted observations, never installation authorization."""
+    prefix = "GASLUX_STORAGE_SNAPSHOT_V1="
+    lines = [line.rstrip("\r") for line in text.splitlines() if line.startswith(prefix)]
+    if (len(lines) != 1 or len(lines[0]) > len(prefix) + 87384
+            or phase not in WINDOWS_PHASE_MARKERS or not run_id):
+        return None, ["storage_snapshot_missing_ambiguous_or_unbound"]
+
+    def unique_object(pairs):
+        result = {}
+        for key, value in pairs:
+            if key in result:
+                raise ValueError("duplicate key")
+            result[key] = value
+        return result
+
+    def integer(value, *, minimum=0):
+        return type(value) is int and minimum <= value <= (2**63 - 1)
+
+    def guid(value):
+        if (not isinstance(value, str) or not re.fullmatch(
+                r"(?:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"
+                r"|\{[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\})",
+                value)):
+            return None
+        try:
+            parsed = uuid.UUID(value.strip("{}"))
+            return parsed if parsed.int else None
+        except ValueError:
+            return None
+
+    def text_value(value):
+        return (isinstance(value, str) and 0 < len(value) <= 2048
+                and not any(ord(c) < 32 for c in value))
+
+    try:
+        raw = base64.b64decode(lines[0][len(prefix):], validate=True)
+        if len(raw) > 65536:
+            raise ValueError("snapshot too large")
+        snapshot = json.loads(raw.decode("utf-8"), object_pairs_hook=unique_object)
+        if not isinstance(snapshot, dict) or set(snapshot) != {
+            "schemaVersion", "phase", "runId", "windowsDiskNumber",
+            "windowsPartitionGuid", "transactionObservation", "disks",
+        }:
+            raise ValueError("snapshot fields")
+        if (type(snapshot["schemaVersion"]) is not int or snapshot["schemaVersion"] != 1
+                or snapshot["phase"] != phase or snapshot["runId"] != run_id
+                or not integer(snapshot["windowsDiskNumber"])
+                or guid(snapshot["windowsPartitionGuid"]) is None):
+            raise ValueError("snapshot binding")
+        observed = snapshot["transactionObservation"]
+        if phase != "baseline" and observed is None:
+            raise ValueError("transaction observation missing")
+        if observed is not None:
+            if (not isinstance(observed, dict) or set(observed) != {
+                "recoveryRunId", "transactionSha256", "planSha256",
+                "ledgerSha256", "baselineSha256",
+            } or not isinstance(observed["recoveryRunId"], str)
+                    or not re.fullmatch(r"[0-9a-f]{32}", observed["recoveryRunId"])
+                    or any(not isinstance(observed[k], str) or not SHA256_RE.fullmatch(observed[k])
+                           for k in ("transactionSha256", "planSha256", "ledgerSha256", "baselineSha256"))):
+                raise ValueError("transaction observation")
+        disks = snapshot["disks"]
+        if not isinstance(disks, list) or not 1 <= len(disks) <= 128:
+            raise ValueError("disk inventory")
+        numbers, identities, disk_guids, partition_guids = set(), set(), set(), set()
+        windows_matches = 0
+        for disk in disks:
+            if not isinstance(disk, dict) or set(disk) != {
+                "number", "uniqueId", "guid", "signature", "sizeBytes", "partitionStyle",
+                "logicalSectorSizeBytes", "physicalSectorSizeBytes", "partitions",
+            }:
+                raise ValueError("disk fields")
+            number, identity, style = disk["number"], disk["uniqueId"], disk["partitionStyle"]
+            disk_guid = guid(disk["guid"])
+            if (not integer(number) or not text_value(identity) or identity != identity.strip()
+                    or identity.casefold() in identities
+                    or number in numbers or style not in ("GPT", "MBR")
+                    or (number == snapshot["windowsDiskNumber"] and style != "GPT")
+                    or not integer(disk["signature"]) or disk["signature"] > 0xffffffff
+                    or not integer(disk["sizeBytes"], minimum=1)
+                    or disk["logicalSectorSizeBytes"] not in (512, 4096)
+                    or type(disk["logicalSectorSizeBytes"]) is not int
+                    or not integer(disk["physicalSectorSizeBytes"], minimum=1)
+                    or disk["physicalSectorSizeBytes"] % disk["logicalSectorSizeBytes"] != 0
+                    or disk["sizeBytes"] % disk["logicalSectorSizeBytes"] != 0
+                    or (style == "GPT" and (disk_guid is None or disk_guid in disk_guids))
+                    or not isinstance(disk["guid"], str)):
+                raise ValueError("disk identity")
+            numbers.add(number)
+            identities.add(identity.casefold())
+            if disk_guid is not None:
+                disk_guids.add(disk_guid)
+            parts = disk["partitions"]
+            if not isinstance(parts, list) or len(parts) > 128:
+                raise ValueError("partition inventory")
+            part_numbers, offsets, extents = set(), set(), []
+            for part in parts:
+                if not isinstance(part, dict) or set(part) != {
+                    "number", "offsetBytes", "sizeBytes", "guid", "gptType", "mbrType",
+                    "isActive", "isHidden", "isReadOnly", "noDefaultDriveLetter",
+                }:
+                    raise ValueError("partition fields")
+                part_guid = guid(part["guid"])
+                if (not integer(part["number"], minimum=1) or part["number"] in part_numbers
+                        or not integer(part["offsetBytes"], minimum=1)
+                        or part["offsetBytes"] in offsets
+                        or not integer(part["sizeBytes"], minimum=1)
+                        or part["offsetBytes"] + part["sizeBytes"] > disk["sizeBytes"]
+                        or part["offsetBytes"] % disk["logicalSectorSizeBytes"] != 0
+                        or part["sizeBytes"] % disk["logicalSectorSizeBytes"] != 0
+                        or not integer(part["mbrType"]) or part["mbrType"] > 255
+                        or not isinstance(part["guid"], str) or not isinstance(part["gptType"], str)
+                        or any(type(part[k]) is not bool for k in (
+                            "isActive", "isHidden", "isReadOnly", "noDefaultDriveLetter"))
+                        or (style == "GPT" and (part_guid is None or guid(part["gptType"]) is None))
+                        or (part_guid is not None and part_guid in partition_guids)):
+                    raise ValueError("partition identity")
+                part_numbers.add(part["number"])
+                offsets.add(part["offsetBytes"])
+                extents.append((part["offsetBytes"], part["offsetBytes"] + part["sizeBytes"]))
+                if part_guid is not None:
+                    partition_guids.add(part_guid)
+                if (number == snapshot["windowsDiskNumber"] and
+                        part_guid == guid(snapshot["windowsPartitionGuid"])):
+                    windows_matches += 1
+            extents.sort()
+            if style == "GPT" and any(a[1] > b[0] for a, b in zip(extents, extents[1:])):
+                raise ValueError("overlapping GPT partitions")
+        if windows_matches != 1:
+            raise ValueError("Windows selector")
+        return snapshot, []
+    except (ValueError, TypeError, UnicodeError, binascii.Error, RecursionError):
+        return None, ["invalid_storage_snapshot"]
+
+
+def verify_windows_geometry(
+    baseline_text: str, other_text: str, *, run_id: str = "", phase: str = "return"
+) -> tuple[bool, list[str]]:
+    """Reject geometry until a trusted transaction binding is available."""
     b_kv, b_err = parse_kv_markers(baseline_text)
     o_kv, o_err = parse_kv_markers(other_text)
     errors = list(b_err) + list(o_err)
@@ -608,6 +840,10 @@ def verify_windows_geometry(baseline_text: str, other_text: str) -> tuple[bool, 
         errors.append("missing_part_geometry")
     elif b_geom != o_geom:
         errors.append("part_geometry_mismatch")
+    _, baseline_errors = parse_windows_storage_snapshot(baseline_text, phase="baseline", run_id=run_id)
+    _, other_errors = parse_windows_storage_snapshot(other_text, phase=phase, run_id=run_id)
+    errors.extend(baseline_errors + other_errors)
+    errors.append("trusted_transaction_binding_unavailable")
     return not errors, errors
 
 

@@ -310,3 +310,56 @@ identical input. These are unit checks, not a lifecycle or guest run. No
 physical disk, private media, guest, CI, push or merge was used. Full
 Windows installation, exact installed shrink, uninstall and recovery
 remain unverified.
+
+### Observation bridge and explicit deny (2026-12-24 UTC)
+
+The local child of `ffde1a2dfbf187cfd225489f39774176187c022f` adds a
+Windows collector snapshot of all enumerated disks and partitions, including
+stable disk identity, partition GUID/type/attributes and the Windows
+partition selector. Collection failure suppresses the phase success marker.
+When the fixed UEFI transaction file exists, the collector checks its
+recovery-root and plan/ledger/baseline IDs and reports their SHA-256 digests
+and recovery ID. It does not emit the raw artifacts or secrets. These guest
+observations and digests are **not trusted authorization**.
+
+The host parser requires one bounded, typed snapshot with matching harness
+run ID and phase, valid and unambiguous disk/partition identities and a
+unique Windows selector. Return and post-uninstall snapshots also require
+the transaction observation. A successfully removed transaction file will
+therefore leave post-uninstall unverified until a trusted archive bridge is
+implemented. It rejects legacy or incomplete snapshots. Both
+geometry comparisons now explicitly return
+`trusted_transaction_binding_unavailable` even when those observations
+parse successfully. Thus no full-lifecycle or post-uninstall success can be
+claimed from this candidate. This is a deny guard, not a completed
+plan-bound geometry comparator.
+
+The remaining bridge must actually run the product Windows preparation,
+acquire and validate its plan, ledger, protected baseline and transaction
+through a trusted host-side boundary, bind their identities to the observed
+disks, and establish final owned-partition identity after offline relocation.
+Guest-provided IDs or matching digests cannot substitute for that boundary.
+The installed shrink, protected extents and restored layout then need
+phase-specific comparisons against those independently established inputs;
+firmware-only cleanup is not uninstall proof. The actual plan and ledger
+remain unavailable to this harness, so this change deliberately does not
+fabricate them or accept a hypothetical plan. The snapshot also does not
+capture the source NTFS volume serial or volume ID that the product baseline
+checks; the Windows drive-letter selector is an observation, not ownership.
+
+The focused Windows-host `python -m unittest` run for
+`test_windows_integrity_collector.CollectorSchedulingTests`,
+`test_gaslux_vm_guest_seed.VmGuestSeedTests.test_verify_windows_geometry`
+and `test_gaslux_vm_lifecycle_runner.VmLifecycleRunnerTests.test_bios_lifecycle_rejected_before_outputs_or_qemu`,
+plus the guest marker parser and runner dry-run, readiness and post-uninstall
+shutdown tests passed nine tests with device/task boundaries mocked. The
+exact command was:
+
+```text
+python -m unittest auto_tests.tests.test_windows_integrity_collector.CollectorSchedulingTests auto_tests.tests.test_gaslux_vm_guest_seed.VmGuestSeedTests.test_verify_windows_geometry auto_tests.tests.test_gaslux_vm_guest_seed.VmGuestSeedTests.test_parse_kv_markers_rejects_echo_conflict_and_replay auto_tests.tests.test_gaslux_vm_lifecycle_runner.VmLifecycleRunnerTests.test_bios_lifecycle_rejected_before_outputs_or_qemu auto_tests.tests.test_gaslux_vm_lifecycle_runner.VmLifecycleRunnerTests.test_dry_run_builds_all_six_phases_and_stays_unverified auto_tests.tests.test_gaslux_vm_lifecycle_runner.VmLifecycleRunnerTests.test_windows_readiness_requires_exact_marker_and_unambiguous_guest_hashes auto_tests.tests.test_gaslux_vm_lifecycle_runner.VmLifecycleRunnerTests.test_post_uninstall_bcd_requires_shutdown_request_after_clean_exit
+```
+
+They exercise the generated PowerShell, typed observations, artifact-ID mismatch and deny
+behavior, not a real Windows guest. Before the deny change the existing
+geometry test failed because matching legacy markers were accepted. No
+guest, physical disk, private media, CI, push or publication was used.

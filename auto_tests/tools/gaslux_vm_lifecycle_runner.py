@@ -1328,7 +1328,9 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
                                     encoding="utf-8", errors="replace"
                                 )
                                 pu_text = pu_log.read_text(encoding="utf-8", errors="replace")
-                                pu_geom_ok, pu_geom_errs = guest_seed.verify_windows_geometry(base_text, pu_text)
+                                pu_geom_ok, pu_geom_errs = guest_seed.verify_windows_geometry(
+                                    base_text, pu_text, run_id=run_id, phase="post_uninstall"
+                                )
                                 if not all(pu_flags.values()) or not pu_geom_ok:
                                     raise HarnessError(
                                         f"Post-uninstall integrity/geometry mismatch: flags={pu_flags} geom={pu_geom_errs}"
@@ -1368,7 +1370,9 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
             )
             base_text = base_log.read_text(encoding="utf-8", errors="replace") if base_log.is_file() else ""
             ret_text = ret_log.read_text(encoding="utf-8", errors="replace") if ret_log.is_file() else ""
-            geometry_verified, _ = guest_seed.verify_windows_geometry(base_text, ret_text)
+            geometry_verified, _ = guest_seed.verify_windows_geometry(
+                base_text, ret_text, run_id=run_id, phase="return"
+            )
 
         post_uninstall_verified = bool(
             not args.dry_run

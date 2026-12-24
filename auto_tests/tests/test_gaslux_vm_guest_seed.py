@@ -250,7 +250,10 @@ class VmGuestSeedTests(unittest.TestCase):
 
     def test_verify_windows_geometry(self):
         base = "GASLUX_DISK_ID=GPT:abc:disk0:100\nGASLUX_PART_GEOMETRY=1:2048:100:esp;2:4096:500:win\n"
-        self.assertEqual(seed.verify_windows_geometry(base, base), (True, []))
+        ok_legacy, _ = seed.verify_windows_geometry(base, base)
+        self.assertFalse(ok_legacy)
+        malformed = "GASLUX_DISK_ID=x\nGASLUX_PART_GEOMETRY=garbage\n"
+        self.assertFalse(seed.verify_windows_geometry(malformed, malformed)[0])
         ok_disk, errs_disk = seed.verify_windows_geometry(base, base.replace("abc", "xyz"))
         self.assertFalse(ok_disk)
         self.assertTrue(any("disk_id_mismatch" in e for e in errs_disk))
