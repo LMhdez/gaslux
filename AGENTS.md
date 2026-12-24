@@ -4,9 +4,9 @@ These instructions apply throughout this repository. Gaslux extends Libertix; it
 
 ## Objective and current baseline
 
-Build an optional, verified, USB-free Windows-to-Linux installer that can install and later remove a supported Linux distribution alongside Windows, across supported firmware and disk layouts. The intended distribution set is Linux Mint, Zorin OS, CachyOS, Pop!_OS, Bazzite and Q4OS.
+Build an optional, verified, USB-free Windows-to-Linux installer that can install and later remove a supported Linux distribution alongside Windows, across supported firmware and disk layouts. The intended distribution set is Linux Mint, Zorin OS, CachyOS, Pop!_OS, Bazzite, Q4OS and Nobara.
 
-**Do not confuse a distribution's upstream ability to boot with Gaslux's proven ability to install it.** On main, the production catalog contains Mint 22.3 Cinnamon and Zorin OS 18.1 Core. Main already implements BIOS/MBR and UEFI/GPT infrastructure for those existing backends. Experimental CachyOS code exists on separate feature branches and draft PRs; it is not a finished installer. No additional distribution is production-ready merely because this document lists it.
+**Do not confuse a distribution's upstream ability to boot with Gaslux's proven ability to install it.** On main, the production catalog contains Mint 22.3 Cinnamon and Zorin OS 18.1 Core. Main already implements BIOS/MBR and UEFI/GPT infrastructure for those existing backends. Experimental CachyOS and Nobara work exists on development branches; neither is a finished production installer. No additional distribution is production-ready merely because this document lists it.
 
 Before changing disk, firmware, recovery, catalog, or installation logic, read:
 - docs/ARCHITECTURE.md — authoritative runtime/transaction/rollback contract
@@ -91,6 +91,7 @@ Repository modification permissions never grant authority to mutate real disks o
 - Pop!_OS: implement an independently validated System76 path. UEFI normally uses systemd-boot; Legacy BIOS uses GRUB. Secure Boot must be disabled according to current System76 installation guidance. Verify specific releases before enabling.
 - Bazzite: **UEFI/GPT only**. BIOS/CSM and MBR are hard preflight rejections. The Atomic deployment/boot/update workflow requires its own backend, including installer constraints and supported Secure Boot enrollment. Do not pretend this is an rpm/deb squashfs extraction.
 - Q4OS: evaluate its Debian live/installer media by verified capabilities. The upstream Windows setup is a filesystem-contained installation, not equivalent to Gaslux's native partitioned dual boot; do not import its assumptions.
+- Nobara: experimental Fedora/Dracut/Calamares path, **UEFI/GPT only**. Reject BIOS/MBR, UEFI/MBR, BIOS/GPT and Secure Boot enabled. Keep it out of the stable catalogue; genuine Windows return, updates, uninstall and recovery remain unverified. Do not treat it as Bazzite Atomic or Debian-family extraction.
 - Unsupported combinations remain hidden or explicitly disabled with precise user-facing reasons.
 
 ## Architecture of new work
@@ -113,7 +114,7 @@ Keep contracts in sync across Installation/*.cs, Scripts/modules and Scripts/uef
 ## Implementation and test sequence
 
 1. Document exact capabilities and preflight rejections, add non-mutating contract/unit tests.
-2. Implement one backend at a time behind explicit feature gates. Start with existing Zorin/Mint regressions and an incremental CachyOS path; then Pop!_OS, Q4OS, Bazzite according to backend feasibility.
+2. Implement one backend at a time behind explicit feature gates. Start with existing Zorin/Mint regressions and an incremental CachyOS path; then Pop!_OS, Q4OS, Bazzite and Nobara according to backend feasibility.
 3. Validate signed download and live handoff, then target creation, bootloader, first boot, Windows re-entry, update behavior, uninstall and recovery.
 4. Test on disposable virtual disks under SeaBIOS/MBR and OVMF/GPT as applicable; include Windows 10 BIOS/MBR, Windows 10 UEFI/GPT and Windows 11 UEFI/GPT. Add Bazzite BIOS/MBR rejection assertions.
 5. Inject failures at each mutating stage (hash mismatch, network loss, interrupted writes, wrong UUID, power loss, boot manager tampering, full disk) and verify Windows boot, partition geometry, WinRE, BCD, ESP or MBR restoration.

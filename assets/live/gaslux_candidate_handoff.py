@@ -13,15 +13,13 @@ import json
 import re
 from pathlib import Path
 
-from cryptography.exceptions import InvalidSignature
-from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
-
 _SHA = re.compile(r"[0-9a-f]{64}\Z")
 _UUID = re.compile(r"[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\Z")
 _FAT_UUID = re.compile(r"[0-9A-F]{4}-[0-9A-F]{4}\Z")
 _RUN = re.compile(r"[A-Za-z0-9_-]{12,100}\Z")
 _LAYOUTS = {"bios/mbr", "uefi/gpt"}
 _PROFILES = {
+    "cachyos": ("archiso-cachyos", {"bios/mbr", "uefi/gpt"}, "ext4"),
     "popos": ("system76", {"bios/mbr", "uefi/gpt"}, "ext4"),
     "q4os": ("q4os-native", {"bios/mbr", "uefi/gpt"}, "ext4"),
     "bazzite": ("fedora-atomic", {"uefi/gpt"}, "btrfs"),
@@ -149,6 +147,9 @@ def verify_handoff(
     if len(signature) != 64:
         raise CandidateHandoffError("Invalid signature length")
     data = _read_file(payload_path, 4096)
+    from cryptography.exceptions import InvalidSignature
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+
     try:
         payload = json.loads(data.decode("utf-8"), object_pairs_hook=_no_duplicate_keys)
         _validate_payload(payload)
@@ -173,4 +174,33 @@ def verify_handoff(
         "windowsRecoveryVerified": False,
         "linuxBootVerified": False,
         "antiReplayDurableStateVerified": False,
+    }
+
+
+def assess_zorin_lifecycle(evidence: dict) -> dict:
+    from gaslux_distribution_capabilities import assess_distribution_lifecycle
+
+    return assess_distribution_lifecycle("zorin", evidence)
+
+
+def match_zorin_181_iso_descriptor(candidate: dict) -> dict:
+    expected_url = "https://mirrors.univ-reims.fr/IMAGES/zorinos/18/Zorin-OS-18.1-Core-64-bit.iso"
+    expected_sha256 = "44649b97bd307fc4c8529205d098ebbf98575a1e1ba2ee7d7005b697af1721d5"
+    matched = (
+        type(candidate) is dict
+        and type(candidate.get("id")) is str
+        and candidate.get("id") == "zorin"
+        and type(candidate.get("isoInstaller")) is str
+        and candidate.get("isoInstaller") == expected_url
+        and type(candidate.get("isoInstallerSha256")) is str
+        and candidate.get("isoInstallerSha256") == expected_sha256
+        and type(candidate.get("isoInstallerSizeBytes")) is int
+        and candidate.get("isoInstallerSizeBytes") == 3909091328
+    )
+    return {
+        "backend": "zorin",
+        "pinnedDescriptorMatches": matched,
+        "sourceAuthenticityVerified": False,
+        "installationAuthorized": False,
+        "releaseEligible": False,
     }
