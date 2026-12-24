@@ -70,6 +70,13 @@ class TestPoposPreflightBehavior(unittest.TestCase):
         with self.assertRaises(ProbeRefusal):
             probe_popos(**self.media)
 
+    def test_unhashable_image_variants_are_refused(self):
+        for variant in ([], {}):
+            with self.subTest(variant=variant):
+                self.media.update(image_variant=variant)
+                with self.assertRaisesRegex(ProbeRefusal, "variant"):
+                    probe_popos(**self.media)
+
     def test_unsafe_popos_candidates_rejected_mismatched_firmware_uefi_mbr(self):
         self.media.update(firmware="uefi", partition_style="mbr")
         with self.assertRaises(ProbeRefusal):
