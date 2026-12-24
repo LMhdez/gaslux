@@ -6,7 +6,7 @@
 
 ## 1. Scope and purpose
 
-Gaslux extends Libertix into a USB-free, automated Linux dual-boot installer for Windows 10/11. The intended distributions are Linux Mint, Zorin OS, CachyOS, Pop!_OS, Bazzite and Q4OS. This is safety-critical systems software: it can affect partitions, encryption, bootloaders, firmware boot entries and Windows recovery.
+Gaslux extends Libertix into a USB-free, automated Linux dual-boot installer for Windows 10/11. The intended distributions are Linux Mint, Zorin OS, CachyOS, Pop!_OS, Bazzite, Q4OS and Nobara. Nobara is experimental and UEFI/GPT-only; its inclusion in the target set does not establish production support. This is safety-critical systems software: it can affect partitions, encryption, bootloaders, firmware boot entries and Windows recovery.
 
 We deliberately use AI agents for architecture, implementation, test development, independent adversarial review, forensic analysis, documentation, PR management and integration. This is part of our actual development model, not an exception or something to conceal. Human contributors are equally welcome and are not required to use AI.
 
@@ -25,8 +25,18 @@ Distinguish three kinds of authority:
 | Repository work | Read code, modify a dedicated branch, commit, create/update PRs, answer reviews, run non-destructive tests | Work is traceable and must stay within the assigned task |
 | Repository integration | Rebase, resolve conflicts, consolidate PRs, merge vetted changes, close duplicates and delete proven-obsolete branches | Requires explicit maintainer delegation, verified dependencies and exact-head checks; no automatic promotion of unproven installation capabilities |
 | Runtime / high-risk execution | Mutate partition tables, NTFS, ESP/MBR, BCD, NVRAM, boot state, recovery state or real physical disks | A repository instruction or green CI run is **not** authorization; use separately approved, verified disposable VM experiments and explicit physical-hardware approval |
+| Disposable GitHub Actions VM testing | Run QEMU/KVM (where available), SeaBIOS/OVMF, guest installs, guest partitioning, virtual power cuts, guest boots and rollback using isolated throwaway VM-owned disk images | **Standing authorization** within the preconfigured isolation/ownership controls below; no separate human approval for each eligible CI run |
+| Runtime / high-risk execution | Mutate real Windows or physical disks, host NTFS, ESP/MBR, BCD, NVRAM, boot state or recovery state | Repository/CI authority is **not** authorization; requires separately approved hardware-specific evidence, backups and restoration |
+
+The original high-risk execution restriction above remains applicable to virtual as well as physical disk and boot writes. Standing development VM authorization is confined to explicitly approved disposable environments with verified ownership and recovery.
 
 Generic authorization to "proceed", "continue" or "make stable" allows the next **safe engineering step** within existing permissions, not the disabling of gates or an unbounded production installation. An agent must fail closed when authority, evidence or target identity is ambiguous.
+
+### Always-current documentation responsibility
+
+Every authorized Orchestrator, Backend, Safety, Integrator and Observer agent is responsible for continuously maintaining the **relevant** documentation when verified facts change. Refresh applicable GitHub PR/branch/issue heads, CI/VM results, source commits, evidence and dependencies before action; reconcile `AGENTS.md`, `docs/AGENT_HISTORICAL_PLAYBOOK.md`, `docs/CI_VM_EVIDENCE_INDEX.md`, the distribution dossiers and Safety/Observer contract docs with the verified change in the same task.
+
+Preserve dated historical snapshots; record a dated correction or evidence update rather than erasing history. A green job cannot silently promote offline evidence to guest boot, real dual boot or rollback. Document exact SHAs, URLs, outcomes, gates and limits. Avoid redundant PRs, branches or VM reruns only for cosmetic freshness. **This is mandatory event-driven maintenance, not an automatic background-monitoring guarantee.**
 
 ## 3. Multiagent operating model
 
@@ -62,9 +72,25 @@ Use only the GitHub account and permissions explicitly authorized for the task. 
 - Every persistent write needs a transaction identifier, validated scope, ownership evidence, durable checkpoint, resumability rules and independently verifiable compensation/rollback. Logs and marker files alone are not recovery proof.
 - Keep experimental backends inaccessible from the signed stable catalogue and production installer until distribution-specific end-to-end acceptance is established.
 - Do not replace actual installed-system backends with shortcuts such as copying an Archiso live root or treating Fedora Atomic as Debian-style squashfs extraction.
-- Test disk writes only in explicitly authorized, disposable VM environments with verified images and recoverable checkpoints. Real physical disk mutation requires separate specific authorization, backup and demonstrated restore capability.
+- Guest disk writes in disposable GitHub Actions VMs are **pre-authorized by the bounded standing delegation in this policy** when the isolation, identity, recovery and workflow guards below are met. Real physical disk mutation requires separate specific authorization, backup and demonstrated restore capability.
 
 The exact executable requirements remain those in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [AGENTS.md](AGENTS.md) and the applicable code/schema contracts. This policy cannot grant exemptions.
+
+- Test disk writes only in explicitly authorized, disposable VM environments with verified images and recoverable checkpoints. Real physical disk mutation requires separate specific authorization, backup and demonstrated restore capability.
+
+### Standing authorization: disposable VM tests in GitHub Actions
+
+**Agents are authorized to create, fix, trigger and rerun bounded CI workflows that use disposable virtual machines on GitHub Actions without asking a human for approval of every run.** This includes QEMU-system, OVMF/UEFI, SeaBIOS/MBR, KVM acceleration if available, isolated virtual NTFS/GPT/MBR/ESP/BCD test disks, real distro media, Windows guest boots where a lawful test image is available, guest-only installer writes, updates, deliberate VM power cuts, rollback and forensic readback. Nested virtualization/acceleration is conditional on the actual runner and must never be assumed.
+
+A destructive *guest* experiment is allowed only when **all** of these verifiable conditions hold:
+
+1. Run on a controlled ephemeral runner/workspace with isolated, disposable **regular-file VM disk images**, fresh copies or restorable snapshots. Verify their exact ownership, path, identity, size and backing chain before attaching them; keep each writable image private to its run. Do not expose host disks, host `/dev/` block devices, live partitions, shared workspaces or external machines as the guest's writable target.
+2. The workflow/configuration must explicitly enable the chosen destructive **guest-only** scenario, reject wrong or ambiguous virtual targets and establish a reset/recovery baseline before writes. Workflow-level opt-in counts; it does **not** require a new manual approval click for each run.
+3. Keep workflow privileges minimal (normally `contents: read`), avoid persistent checkout credentials, and do not expose repository secrets or privileged external credentials to untrusted PR code or guest disks. Only use authenticated, license-compliant media and checksummed artifacts.
+4. Bound CPU, storage, execution time, networking and uploaded artifacts. Record VM image identity, firmware/table mode, commands, checkpoints, failures, final guest-disk diffs and Windows/Linux boot/recovery evidence. Never treat a synthetic image or runner boot as proof of physical hardware.
+5. Stop and fail closed if the runner lacks required isolation, VM support, verified virtual images or recoverable snapshots. Do not weaken protections to force the test green.
+
+This is a **low-risk, isolated test authorization, not a claim of zero risk**: CI runners can still expose secrets, consume resources or be misconfigured. It grants no access to real user disks, production services, release signing, stable catalog promotion or production installer authority. The separate safety/recovery gates still govern what a test result proves.
 
 ## 6. Evidence, testing and claims
 
@@ -87,6 +113,22 @@ Never promote a backend to stable based on a lower level. A full supported confi
 Safety review should inspect negative cases, ownership boundaries, authenticity, TOCTOU, symlinks/hardlinks, interruption and power-loss cases as relevant. When evidence is inconclusive, state the limitation and do not infer the cause of a disk change from hashes alone.
 
 ## 7. PRs, reviews, merges and branch cleanup
+
+### Experimental integration into dev
+
+GASLUX-AUTONOMY-UNLOCK-01 grants standing authority for the Factory and
+Integrator to produce and integrate scoped experimental work into `dev`.
+The GitHub ruleset for that exact branch requires an up-to-date PR and
+passing technical checks. Independent Safety and Owner approvals, signed
+governance ledgers and approval receipts are optional for this path.
+This describes dev's formal approval mechanism only; it does not waive DCO,
+independent risk-appropriate technical Safety assessment, unresolved findings,
+or main's approval, protected checks and release gates.
+Automated test results must be attributed to their actual GitHub Actions
+runs. The Integrator records the exact source, candidate and merge commit.
+Promotion to `main`, releases, stable catalog changes and physical-disk
+execution require their separate existing authorization and technical gates.
+
 
 A PR should explain the actual change, risks, applicable firmware/distribution matrix, rollback behavior, affected contracts, exact-head test evidence, dependencies and remaining limitations. Experimental or incomplete work should remain marked as such; draft status is useful but is not a substitute for a runtime gate.
 
