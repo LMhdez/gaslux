@@ -475,3 +475,32 @@ and [NTFS static safety](https://github.com/LMhdez/gaslux/actions/runs/516590831
 The isolated agent context reported repository pull but not push permission;
 this was not a repository-wide or technical restriction. No workflow, guest,
 disk mutation, merge or publication was performed during that agent trace.
+
+### Lifecycle run 51656318600 final result (2026-12-24 20:31 UTC)
+
+The run completed **failure** in
+[the required lifecycle receipt gate](https://github.com/LMhdez/gaslux/actions/runs/51656318600/job/159674504124).
+It was `GASLUX-LIFECYCLE - autonomous multi-distro read-only research`,
+dispatched on trusted `main` at `e4095d4bcc4238fe0c82618256757f93ed21447c`,
+not on the #619 candidate. `run-binding.json` records
+`run_kind=dispatch_only`, `candidate_head=null`, and the trusted main SHA.
+
+The receipt records a verified Windows baseline boot and clean shutdown, then
+the Mint ISO handoff timed out after 300.11 seconds without
+`GASLUX_INSTALL_OK`. Its serial log shows the official pinned ISO at the UEFI
+GRUB menu, including `error: can't find command 'grub_platform'`. The installed
+Linux boot, Windows return, update/reboot and rollback phases were skipped
+because the handoff was unverified. Final BCD, ESP, Windows data and WinRE
+integrity are all unverified; `full_lifecycle_verified=false`,
+`release_eligible=false`, and `physical_disk_touched=false`. This run proves
+neither installation nor the #619 candidate.
+
+### Nobara guest lifecycle follow-up (2026-12-24 20:34 UTC)
+
+The existing [Nobara lab workflow](https://github.com/LMhdez/gaslux/actions/runs/51662571893)
+was dispatched on `dev` at `e9ff6c6b85ce1581da100b7d11d5d536d9da81b2`.
+Its one QEMU/KVM job exercises the pinned Nobara ISO and disposable regular-file
+disk lifecycle harness. The run was in progress at this observation; no result
+is claimed. The harness explicitly uses synthetic Windows partitions/canaries,
+does not boot genuine Windows, and reports full uninstall as not tested, so
+even a passing run cannot satisfy Windows/Nobara dual-boot acceptance.
