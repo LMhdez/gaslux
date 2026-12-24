@@ -6,7 +6,7 @@
 
 ## 1. Scope and purpose
 
-Gaslux extends Libertix into a USB-free, automated Linux dual-boot installer for Windows 10/11. The intended distributions are Linux Mint, Zorin OS, CachyOS, Pop!_OS, Bazzite and Q4OS. This is safety-critical systems software: it can affect partitions, encryption, bootloaders, firmware boot entries and Windows recovery.
+Gaslux extends Libertix into a USB-free, automated Linux dual-boot installer for Windows 10/11. The intended distributions are Linux Mint, Zorin OS, CachyOS, Pop!_OS, Bazzite, Q4OS and Nobara. Nobara is experimental and UEFI/GPT-only; its inclusion in the target set does not establish production support. This is safety-critical systems software: it can affect partitions, encryption, bootloaders, firmware boot entries and Windows recovery.
 
 We deliberately use AI agents for architecture, implementation, test development, independent adversarial review, forensic analysis, documentation, PR management and integration. This is part of our actual development model, not an exception or something to conceal. Human contributors are equally welcome and are not required to use AI.
 

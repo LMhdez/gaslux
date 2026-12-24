@@ -1,5 +1,7 @@
 # Nobara 44
 
+Não usar este documento como autorização de escrita.
+
 O backend experimental integrado em `dev` admite instalação em VM descartável sob autorização explícita de laboratório. Exige UEFI/GPT, GRUB, Secure Boot previamente desativado, uma raiz ext4 única e a ESP existente. BIOS/MBR, UEFI/MBR, BIOS/GPT e Secure Boot ativo são recusados. A instalação de produção permanece bloqueada. [PR #601](https://github.com/LMhdez/gaslux/pull/601) · [Contratos partilhados](SHARED_CONTRACTS.md)
 
 ## Mídia e validação
