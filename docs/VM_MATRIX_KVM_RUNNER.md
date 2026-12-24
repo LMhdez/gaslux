@@ -271,3 +271,23 @@ artifacts. Although obvious garbage is recognizable, a complete record
 format and identity encoding are needed to distinguish all valid markers;
 syntax alone cannot authorize a shrink. No broad shrink allowance or inferred
 partition selection is safe. No guest, CI, or private media was used.
+
+#### Malformed identical-marker evidence (2026-12-24 18:23 UTC)
+
+The following read-only probe on the unchanged code from
+`1f0bf70ad37d06e3ee3b02921407e1c2f9937fa6` printed `(True, [])`:
+
+```text
+python -c "from auto_tests.tools.gaslux_vm_guest_seed import verify_windows_geometry; text='GASLUX_DISK_ID=x\nGASLUX_PART_GEOMETRY=garbage\n'; print(verify_windows_geometry(text,text))"
+```
+
+The collector formats values from PowerShell properties, while the generic
+marker parser accepts nonempty strings and the comparator checks equality.
+No typed parser or schema for these serialized markers was found. The plan's
+typed partition schema is not a schema for this serialization, and the
+existing comparator fixture uses illustrative type strings rather than
+establishing a production wire format. In particular, disk unique-ID
+delimiters, field encodings, allowed empty values and canonical GPT/MBR
+representations are not specified for these markers. Define and validate that
+contract before changing this comparator; do not infer shrink authorization
+from syntax. This probe is not guest or recovery evidence.
