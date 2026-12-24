@@ -90,3 +90,38 @@ def test_possible_future_bazzite_os_id_is_not_install_authorization(media):
         'ID=bazzite\nPRETTY_NAME="Bazzite"\n', encoding="utf-8"
     )
     assert probe_bazzite(**media)["installationAuthorized"] is False
+
+
+def test_supervisor_bazzite_lifecycle_truth_table():
+    from gaslux_bazzite_preflight import assess_bazzite_lifecycle
+
+    fn = assess_bazzite_lifecycle
+    gates = (
+        "source-authenticity",
+        "windows-preflight",
+        "install",
+        "linux-first-boot",
+        "windows-return",
+        "linux-update-reboot",
+        "uninstall-windows-integrity",
+        "fault-injection-rollback",
+    )
+    for mask in range(1 << len(gates)):
+        evidence = {gate: bool(mask & (1 << i)) for i, gate in enumerate(gates)}
+        before = dict(evidence)
+        result = fn(evidence)
+        assert evidence == before
+        assert result == {
+            "backend": "bazzite",
+            "missingGates": sorted(gate for gate in gates if not evidence[gate]),
+            "installationAuthorized": False,
+            "releaseEligible": False,
+        }
+        assert result["installationAuthorized"] is False
+        assert result["releaseEligible"] is False
+    for value in (None, 0, 1, "true", [], {}):
+        result = fn(dict.fromkeys(gates, value))
+        assert result["missingGates"] == sorted(gates)
+        assert result["installationAuthorized"] is False
+        assert result["releaseEligible"] is False
+    assert fn({})["missingGates"] == sorted(gates)
