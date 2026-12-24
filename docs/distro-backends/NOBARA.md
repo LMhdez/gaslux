@@ -55,6 +55,8 @@ Os testes de contrato e adversariais cobrem o adaptador, a auditoria do destino,
 
 ## Aceitação para produção
 
+A atualização dos critérios de aceitação foi integrada pela [PR #612](https://github.com/LMhdez/gaslux/pull/612), do HEAD `1123ede00dde91ed0bf248c313506834ad0c1a7d` para `dev@ee7f4c3b51d69f5de5a1f35b6a9a589799f22f23`; os dez checks pós-merge passaram. Ela não acrescenta prova de guest ou de Windows e não altera o estado experimental do backend.
+
 A evidência de referência é a execução `51374249623` no candidato `b1f011dd7db8d5df8a7c075e7fec188409643567`, integrado em `dev` em `6420463b88dca15ce8442049f749ffcfc0e461e5`. O ensaio QEMU/OVMF/KVM passou instalação, primeiro arranque nativo sem ISO, regeneração de initramfs e GRUB, novo arranque, rollback EFI e preservação dos ficheiros Windows sintéticos. O passo de atualização registou `PASS_NO_VERSION_CHANGE`, a desinstalação `NOT_TESTED_IN_LAB_SCRIPT` e o Windows genuíno `BLOCKED`. [Execução #601](https://github.com/LMhdez/gaslux/actions/runs/51374249623) · [Índice CI/VM](../CI_VM_EVIDENCE_INDEX.md)
 
 | Critério | Evidência disponível e lacuna para Windows 11 UEFI/GPT |
