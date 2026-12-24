@@ -125,6 +125,45 @@ Describe "Native process termination safety" {
         $result.StandardError | Should -Match "warning"
     }
 
+    It "captures successful native stderr separately under Stop policy" {
+        $previousPreference = $ErrorActionPreference
+        $ErrorActionPreference = "Stop"
+        try {
+            $result = Invoke-LibertixNativeCommand -FilePath "powershell.exe" `
+                -ArgumentList @(
+                    "-NoProfile", "-NonInteractive", "-Command",
+                    '[Console]::Out.WriteLine("native stdout"); [Console]::Error.WriteLine("native stderr"); exit 0'
+                ) `
+                -TimeoutSeconds 30
+
+            $result.ExitCode | Should -Be 0
+            $result.StandardOutput | Should -Match "native stdout"
+            $result.StandardError | Should -Match "native stderr"
+            $ErrorActionPreference | Should -Be "Stop"
+        } finally {
+            $ErrorActionPreference = $previousPreference
+        }
+    }
+
+    It "preserves separate stderr and nonzero exit under Stop policy" {
+        $previousPreference = $ErrorActionPreference
+        $ErrorActionPreference = "Stop"
+        try {
+            $result = Invoke-LibertixNativeCommand -FilePath "powershell.exe" `
+                -ArgumentList @(
+                    "-NoProfile", "-NonInteractive", "-Command",
+                    '[Console]::Out.WriteLine("partial output"); [Console]::Error.WriteLine("native failure"); exit 7'
+                ) `
+                -TimeoutSeconds 30
+
+            $result.ExitCode | Should -Be 7
+            $result.StandardOutput | Should -Match "partial output"
+            $result.StandardError | Should -Match "native failure"
+        } finally {
+            $ErrorActionPreference = $previousPreference
+        }
+    }
+
     It "preserves a start failure without querying an unstarted process" {
         {
             Invoke-LibertixNativeCommand -FilePath (Join-Path $TestDrive "absent.exe") `
