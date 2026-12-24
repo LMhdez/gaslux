@@ -90,6 +90,7 @@ param(
   [ValidateSet("baseline", "return", "post_uninstall")]
   [string]$Phase = "baseline",
   [switch]$ScheduleReturn,
+  [switch]$SchedulePostUninstall,
   [switch]$ShutdownAfterCollection,
   [string]$SerialPort = "COM1",
   [string]$CanaryPath = "C:\ProgramData\Gaslux\canary.txt",
@@ -240,6 +241,15 @@ function Write-CollectorFailure($Stage, $Record) {
   Send-Serial "GASLUX_COLLECTOR_DETAIL=$Phase/$Stage $($cause.GetType().FullName) $code $message | $detail"
 }
 
+function Register-NextCollector([string]$NextPhase, [switch]$Replace) {
+  $arguments = "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File C:\Windows\GasluxIntegrity.ps1 -Phase $NextPhase"
+  if ($NextPhase -eq "return") { $arguments += ' -SchedulePostUninstall' }
+  if ($ShutdownAfterCollection) { $arguments += ' -ShutdownAfterCollection' }
+  if ($RunId) { $arguments += " -RunId $RunId" }
+  $action = New-ScheduledTaskAction -Execute "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -Argument $arguments
+  Register-ScheduledTask -TaskName GasluxIntegrityReturn -Action $action -Trigger (New-ScheduledTaskTrigger -AtStartup) -User SYSTEM -RunLevel Highest -Force:$Replace | Out-Null
+}
+
 $stage = "start"
 trap {
   Write-CollectorFailure $stage $_
@@ -250,14 +260,13 @@ Send-Serial "GASLUX_COLLECTOR_START=$Phase"
 if ($RunId) {
   Send-Serial "GASLUX_RUN_ID=$RunId"
 }
+if ($SchedulePostUninstall -and ($Phase -ne "return" -or $ScheduleReturn)) {
+  throw "Invalid post-uninstall scheduling phase"
+}
 if ($ScheduleReturn) {
   $stage = "schedule"
   if ($Phase -ne "baseline") { throw "Invalid scheduling phase" }
-  $arguments = '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File C:\Windows\GasluxIntegrity.ps1 -Phase return'
-  if ($ShutdownAfterCollection) { $arguments += ' -ShutdownAfterCollection' }
-  if ($RunId) { $arguments += " -RunId $RunId" }
-  $action = New-ScheduledTaskAction -Execute "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -Argument $arguments
-  Register-ScheduledTask -TaskName GasluxIntegrityReturn -Action $action -Trigger (New-ScheduledTaskTrigger -AtStartup) -User SYSTEM -RunLevel Highest | Out-Null
+  Register-NextCollector "return"
 }
 
 # Measure every field before reporting a terminal error. The host stops
@@ -295,6 +304,10 @@ foreach ($field in $checks.Keys) {
   Send-Serial "GASLUX_INTEGRITY_$field=$($hashes[$field])"
 }
 
+if ($SchedulePostUninstall) {
+  $stage = "schedule"
+  Register-NextCollector "post_uninstall" -Replace
+}
 if ($Phase -eq "baseline") {
   Send-Serial "GASLUX_WIN_READY"
 } elseif ($Phase -eq "post_uninstall") {

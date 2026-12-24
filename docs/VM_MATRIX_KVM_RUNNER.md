@@ -182,3 +182,34 @@ workflow. Neither commit is an ancestor of observed dev
 This limited follow-up is not an equivalence or supersession assessment.
 Preserve #619, its branch and its separate evidence, including the
 [unpublished candidate report](https://github.com/LMhdez/gaslux/pull/619#issuecomment-8036396470).
+
+### A6 phase-mismatch follow-up (2026-12-24 17:14 UTC)
+
+A6 found that parent `ad20e1abf514373c86fac397b0513bbc70566ecb` awaited
+`GASLUX_WINDOWS_UNINSTALL_OK` and `GASLUX_SHUTDOWN_REQUEST=post_uninstall`,
+while the persistent startup task always invoked `-Phase return`; therefore
+the post-uninstall wait could not complete using that task. The preceding
+historical blocker is not a claim about this follow-up.
+
+The local child schedules `return` with a flag to replace its own startup
+task with `post_uninstall` after successful return collection, before its
+success marker. It retains run ID and shutdown arguments and fails return
+collection if replacement fails. Source blob
+`008a9df785ff640d2b98b207d319896c230fba4e` and test blob
+`4a4cae02357e7d1a47911b4f7b6b87bb6b243482` were tested in this child.
+The PowerShell test executes the generated collector with stubbed device,
+task-registration and shutdown boundaries: on the parent it failed because
+the return action lacked the transition flag; on the child it passed for
+all three actions and rejected registration and integrity failures. It does
+not demonstrate Windows Task Scheduler behavior, an actual shutdown, or a VM.
+
+On Windows, the broader three-suite unittest command ran 45 tests with one
+failure (POSIX `/dev` path expectation), two errors (missing `sh`), and ten
+skips. The local scheduler test and workflow contract passed. At observation,
+the existing lifecycle workflow was `disabled_manually`; its credentialed
+job checks out main, dispatch requires main, and the private environment
+allows main only. Running it could not test this unpushed child. No bypass or
+VM was attempted. [Exact-head run 51466654284](https://github.com/LMhdez/gaslux/actions/runs/51466654284)
+skipped the full installed lifecycle and has no artifacts. The remaining
+geometry, BIOS, ledger, rollback and guest-evidence blockers still apply;
+this child is not merge-eligible or acceptance evidence.

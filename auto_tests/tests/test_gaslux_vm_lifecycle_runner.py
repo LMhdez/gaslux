@@ -466,8 +466,7 @@ class VmLifecycleRunnerTests(unittest.TestCase):
         self.assertIn("-Phase baseline -ScheduleReturn -ShutdownAfterCollection", runner_step)
         collector = runner.guest_seed.WINDOWS_COLLECTOR_PS1
         self.assertIn("New-ScheduledTaskTrigger -AtStartup", collector)
-        self.assertIn("-Phase return", collector)
-        self.assertLess(collector.index("Register-ScheduledTask"), collector.index("GASLUX_WIN_READY"))
+        self.assertLess(collector.index('Register-NextCollector "return"'), collector.index("GASLUX_WIN_READY"))
 
     def test_live_efi_disk_guardrail_and_no_bootindex_mixing(self):
         with tempfile.TemporaryDirectory() as tmp:

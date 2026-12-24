@@ -9,6 +9,86 @@ import unittest
 
 from auto_tests.tools import gaslux_vm_guest_seed as seed
 
+POWERSHELL = shutil.which("powershell.exe") or shutil.which("pwsh")
+
+
+@unittest.skipUnless(POWERSHELL, "Requires PowerShell")
+class CollectorSchedulingTests(unittest.TestCase):
+    def test_scheduled_startup_advances_return_to_post_uninstall(self):
+        mocks = r"""
+function Send-Serial([string]$Line) {
+  Write-Host $Line
+  if ($Line -like 'GASLUX_SHUTDOWN_REQUEST=*') { throw 'test stopped before shutdown' }
+}
+function Get-Partition { @{IsSystem=$true; GptType='{c12a7328-f81f-11d2-ba4b-00a0c93ec93b}'} }
+function Read-PartitionHash {
+  if ($env:GASLUX_TEST_HASH_FAIL -eq '1') { throw 'integrity read failed' }
+  'a' * 64
+}
+function Get-WinREHash { 'b' * 64 }
+function Get-CanaryHash { 'c' * 64 }
+function Write-DiskGeometry {}
+function New-ScheduledTaskAction { param($Execute, $Argument) @{Argument=$Argument} }
+function New-ScheduledTaskTrigger { param([switch]$AtStartup) 'startup' }
+function Register-ScheduledTask {
+  param($TaskName, $Action, $Trigger, $User, $RunLevel, [switch]$Force)
+  if ($env:GASLUX_TEST_REGISTER_FAIL -eq '1') { throw 'registration failed' }
+  Write-Host "TASK_NAME=$TaskName"
+  Write-Host "TASK_TRIGGER=$Trigger USER=$User LEVEL=$RunLevel FORCE=$Force"
+  Write-Host "TASK_ARGUMENT=$($Action.Argument)"
+}
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            script = Path(tmp) / "collector.ps1"
+            source = seed.WINDOWS_COLLECTOR_PS1
+            anchor = '$stage = "start"'
+            shutdown = '& "$env:SystemRoot\\System32\\shutdown.exe" /s /t 0'
+            self.assertEqual(source.count(anchor), 1)
+            self.assertEqual(source.count(shutdown), 1)
+            source = source.replace(shutdown, "throw 'test blocked shutdown'", 1)
+            script.write_text(source.replace(anchor, mocks + "\n" + anchor, 1), encoding="utf-8")
+
+            def invoke(arguments, *, fail_registration=False, fail_hash=False):
+                env = os.environ.copy()
+                env["GASLUX_TEST_REGISTER_FAIL"] = "1" if fail_registration else "0"
+                env["GASLUX_TEST_HASH_FAIL"] = "1" if fail_hash else "0"
+                return subprocess.run(
+                    [POWERSHELL, "-NoProfile", "-NonInteractive", "-File", str(script), *arguments],
+                    capture_output=True, text=True, timeout=30, env=env,
+                )
+
+            def scheduled_args(result):
+                actions = [line.partition("=")[2] for line in result.stdout.splitlines()
+                           if line.startswith("TASK_ARGUMENT=")]
+                self.assertEqual(len(actions), 1, result.stdout + result.stderr)
+                return actions[0].split(" -File ", 1)[1].split()[1:]
+
+            baseline = invoke(["-Phase", "baseline", "-ScheduleReturn",
+                               "-ShutdownAfterCollection", "-RunId", "run-123"])
+            return_args = scheduled_args(baseline)
+            self.assertIn("TASK_TRIGGER=startup USER=SYSTEM LEVEL=Highest FORCE=False", baseline.stdout)
+            self.assertIn("-SchedulePostUninstall", return_args)
+            self.assertIn("GASLUX_SHUTDOWN_REQUEST=baseline", baseline.stdout)
+            returned = invoke(return_args)
+            post_args = scheduled_args(returned)
+            self.assertIn("TASK_TRIGGER=startup USER=SYSTEM LEVEL=Highest FORCE=True", returned.stdout)
+            self.assertEqual(post_args[post_args.index("-Phase") + 1], "post_uninstall")
+            self.assertIn("-ShutdownAfterCollection", post_args)
+            self.assertEqual(post_args[post_args.index("-RunId") + 1], "run-123")
+            self.assertIn("GASLUX_WINDOWS_RETURN_OK", returned.stdout)
+            self.assertIn("GASLUX_SHUTDOWN_REQUEST=return", returned.stdout)
+            post = invoke(post_args)
+            self.assertNotIn("TASK_ARGUMENT=", post.stdout)
+            self.assertIn("GASLUX_WINDOWS_UNINSTALL_OK", post.stdout)
+            self.assertIn("GASLUX_SHUTDOWN_REQUEST=post_uninstall", post.stdout)
+            failed = invoke(return_args, fail_registration=True)
+            self.assertIn("GASLUX_COLLECTOR_ERROR=return/schedule", failed.stdout)
+            self.assertNotIn("GASLUX_WINDOWS_RETURN_OK", failed.stdout)
+            failed = invoke(return_args, fail_hash=True)
+            self.assertIn("GASLUX_COLLECTOR_ERROR=return/esp", failed.stdout)
+            self.assertNotIn("TASK_ARGUMENT=", failed.stdout)
+            self.assertNotIn("GASLUX_WINDOWS_RETURN_OK", failed.stdout)
+
 
 # Stub the device boundary only. Exercise the generated PS, actual FileStream
 # reads, canary creation, and the same marker parser used by the VM runner.
