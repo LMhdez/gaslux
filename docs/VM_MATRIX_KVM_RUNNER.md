@@ -243,3 +243,31 @@ child with QEMU process creation mocked. UEFI dry-run and Bazzite BIOS
 rejection tests also passed. No guest, CI, or private media was used. Full
 transaction ownership, Windows return, actual uninstall, rollback, and
 interruption/recovery remain unverified; this is not merge or release approval.
+
+### Geometry contract audit (2026-12-24 18:20 UTC)
+
+At `1f0bf70ad37d06e3ee3b02921407e1c2f9937fa6`, no comparator behavior was
+changed. A non-mutating Python probe confirmed that matching malformed strings
+are accepted and an unbound shrink example is rejected; the example is not a
+validated installation plan or evidence that its shrink is authorized.
+
+The production plan schema and validator define disk identity, sector size,
+Windows/boot/recovery extents, optional separate allocation source, resize mode,
+and staging/final installer extents. They derive final offset with alignment
+from the selected source. But this harness supplies neither a validated,
+transaction-bound plan nor the actual source/installer ownership and
+phase-specific geometry to `verify_windows_geometry`. Its Windows collector
+reports only the OS disk and tuples of partition number, offset, size and GPT
+type; it does not identify the Windows partition in those tuples or describe
+a separate allocation disk. Partition numbers alone can change.
+
+A safe installed-return comparison needs a specified, authenticated binding
+between the observed disks and transaction plan; source and protected partition
+identities and complete pre/post extents; exact authorized final shrink and
+installer extents for the selected allocation and resize mode; and explicit
+handling of all other partitions and renumbering. Post-uninstall comparison
+must separately verify restored original geometry and absence of owned
+artifacts. Although obvious garbage is recognizable, a complete record
+format and identity encoding are needed to distinguish all valid markers;
+syntax alone cannot authorize a shrink. No broad shrink allowance or inferred
+partition selection is safe. No guest, CI, or private media was used.
