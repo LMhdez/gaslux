@@ -157,3 +157,22 @@ Both were uploaded by GitHub Actions in an ephemeral runner.
 **Decision remains `SOURCE_ELF_UNPROVEN` / `DENY_NO_WRITER`.**
 No Fedora SRPM unsigned bytes or caller assertion is elevated into an
 independently signed origin, no installation or runtime execution.
+
+## Preflight-test consolidation (24 December 2026)
+
+The combined draft based on #626 head `49403dd929066180d5f4e3ae673cac9a23bfa2e4`
+also includes the synthetic preflight tests from #622 head
+`a6c82af9d60162eba9d150edfa1ff13b937e85bb`, authored by
+`gaslux-autonomous-publisher[bot]`. Its PR body attributes the tests to
+OpenCode 1.19.6 with `gemini/gemini-3.5-flash-lite`. The only test-file
+change is Ruff import ordering; the preflight assertions and deny-only
+behavior remain unchanged. The original #622
+[read-only-contracts run](https://github.com/LMhdez/gaslux/actions/runs/51588045626)
+failed on that import ordering.
+
+Local Windows checks passed the focused Bazzite tests with five reader tests
+skipped, and the exact workflow file selection passed Ruff and formatting.
+The full workflow test selection did not pass locally: Windows symlink
+privileges and Linux shell availability remain blockers. Neither source PR
+is superseded before this combined work is integrated and reviewed;
+successful Linux candidate CI is required before considering closure.
