@@ -1,0 +1,53 @@
+name: Isolated historical safety contracts
+on:
+  push:
+    branches:
+      - validation-linux-safety-20261224-b2480fe1
+permissions:
+  contents: read
+jobs:
+  contracts:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    env:
+      PYTHONDONTWRITEBYTECODE: "1"
+      PYTEST_DISABLE_PLUGIN_AUTOLOAD: "1"
+      PYTHONPATH: ${{ github.workspace }}/.deps:${{ github.workspace }}:${{ github.workspace }}/auto_tests
+      TMPDIR: ${{ github.workspace }}/.scratch
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Install bounded dependencies
+        timeout-minutes: 3
+        run: |
+          mkdir -p "$TMPDIR"
+          python3 -m pip install --quiet --disable-pip-version-check --no-cache-dir --timeout 15 --retries 2 --target "$GITHUB_WORKSPACE/.deps" \
+            pytest==8.3.5 iniconfig==2.0.0 packaging==24.2 pluggy==1.5.0
+          command -v openssl
+      - name: Shared synthetic no-writer contracts
+        run: >-
+          python3 -m pytest --noconftest -o addopts= -v -rs -p no:cacheprovider
+          auto_tests/test_disk_identity_crosscheck.py
+          auto_tests/tests/test_prewrite_no_writer.py
+          auto_tests/tests/test_windows_serial_contract.py
+          auto_tests/tests/test_ntfs3g_trace_contract.py
+          auto_tests/tests/test_qemu_witness_refusal.py
+          auto_tests/tests/test_scale_metadata_diagnostic.py
+      - name: CachyOS synthetic BCD, ETW and pacman contracts
+        run: >-
+          python3 -m pytest --noconftest -o addopts= -v -rs -p no:cacheprovider
+          auto_tests/test_cachyos_bcd_fat32_qemu_offline.py
+          auto_tests/test_cachyos_bcd_etw_offline.py
+          auto_tests/test_cachyos_pacman_trust.py
+      - name: CachyOS synthetic preflight
+        run: >-
+          python3 -m pytest --noconftest -o addopts= -v -rs -p no:cacheprovider
+          --basetemp "$TMPDIR/pytest-native"
+          auto_tests/tests/test_cachyos_native_preflight.py
+      - name: CachyOS signed synthetic handoff
+        run: >-
+          python3 -m pytest --noconftest -o addopts= -v -rs -p no:cacheprovider
+          -k "not test_symlinked_public_key_rejected and not test_missing_real_kernel_parameters_cli_rejected"
+          auto_tests/test_cachyos_signed_handoff.py
+          auto_tests/test_cachyos_signed_grub_handoff.py

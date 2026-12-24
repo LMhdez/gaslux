@@ -1,0 +1,38 @@
+name: Isolated historical contracts
+on:
+  push:
+    branches:
+      - validation-linux-contracts-20261224-a3f817c6
+permissions:
+  contents: read
+jobs:
+  contracts:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    env:
+      PYTHONDONTWRITEBYTECODE: "1"
+      PYTEST_DISABLE_PLUGIN_AUTOLOAD: "1"
+      PYTHONPATH: ${{ github.workspace }}/.deps
+      TMPDIR: ${{ github.workspace }}/.scratch
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Install bounded dependencies
+        timeout-minutes: 3
+        run: |
+          mkdir -p "$TMPDIR"
+          python3 -m pip install --quiet --disable-pip-version-check --no-cache-dir --timeout 15 --retries 2 --target "$PYTHONPATH" \
+            pytest==8.3.5 iniconfig==2.0.0 packaging==24.2 pluggy==1.5.0 \
+            jsonschema==4.23.0 attrs==24.3.0 jsonschema-specifications==2024.10.1 \
+            referencing==0.36.2 rpds-py==0.22.3
+      - name: Q4OS synthetic contracts
+        run: >-
+          python3 -m pytest -o addopts= -v -rs -p no:cacheprovider
+          auto_tests/tests/test_q4os_safety_adapter.py
+          auto_tests/tests/test_q4os_historical_serial_contract.py
+          auto_tests/tests/test_q4os_historical_qcow2_contract.py
+      - name: Pop synthetic deny contracts
+        run: >-
+          python3 -m pytest -o addopts= -v -rs -p no:cacheprovider
+          auto_tests/test_popos_historical_deny.py

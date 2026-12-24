@@ -1,0 +1,349 @@
+{
+  "candidates": [
+    {
+      "includedUntrackedSourceCount": 17,
+      "name": "cachyos-disposable-lab-fix",
+      "omittedSensitiveOrOversizedFileCount": 0,
+      "snapshotCommit": "25aea3c53895632be6164a0f2f5df4e48c7e9c6d",
+      "sourceHead": "196ac018a721fb1b8d2cec591c30e6ac7bf096c5",
+      "tree": "2941878959d99e24b8d7af8ed8700763c91eab27"
+    },
+    {
+      "includedUntrackedSourceCount": 0,
+      "name": "candidate-bazzite-pr357-live-dev",
+      "omittedSensitiveOrOversizedFileCount": 0,
+      "snapshotCommit": "0c2fdb23277fc25c25b22c7494e189e9c6eccefc",
+      "sourceHead": "49403dd929066180d5f4e3ae673cac9a23bfa2e4",
+      "tree": "2dcc907ac13d7f8d2a4764c3e8a840b4231b1579"
+    },
+    {
+      "includedUntrackedSourceCount": 0,
+      "name": "candidate-bazzite-pr626-pr622",
+      "omittedSensitiveOrOversizedFileCount": 0,
+      "snapshotCommit": "8bdde2852a899c9bd7b4eeea5ee0d3828c88718f",
+      "sourceHead": "cbb8c9d1cbe4bc9888f6ffa0f491fc19006eb488",
+      "tree": "336a9dc1a0e78e04a493f2947420686f558ce344"
+    },
+    {
+      "includedUntrackedSourceCount": 0,
+      "name": "candidate-grouped-deny-only",
+      "omittedSensitiveOrOversizedFileCount": 0,
+      "snapshotCommit": "1984dfdd3da6dbbe4c26a310b2e9e2becc1541bb",
+      "sourceHead": "81b4e86c93fe59ebf4b8e47d70310f96478c92f9",
+      "tree": "6746feba3332cba3977e911d287e51d08748719e"
+    },
+    {
+      "includedUntrackedSourceCount": 24,
+      "name": "candidate-historical-zorin-observer",
+      "omittedSensitiveOrOversizedFileCount": 0,
+      "snapshotCommit": "ceff30beba388806bff287d7a485a73323fdbe20",
+      "sourceHead": "196ac018a721fb1b8d2cec591c30e6ac7bf096c5",
+      "tree": "83c960f443c4670bcc926254bf289e9a5b34fd14"
+    },
+    {
+      "includedUntrackedSourceCount": 18,
+      "name": "candidate-historical-zorin-observer-refreshed",
+      "omittedSensitiveOrOversizedFileCount": 0,
+      "snapshotCommit": "277554eac6d2ad9f62f032cfb89b2f8f1bd06782",
+      "sourceHead": "81b4e86c93fe59ebf4b8e47d70310f96478c92f9",
+      "tree": "2062e0ea6ceeac58349e12bdf44177795a75e4df"
+    },
+    {
+      "includedUntrackedSourceCount": 0,
+      "name": "candidate-pr258",
+      "omittedSensitiveOrOversizedFileCount": 0,
+      "snapshotCommit": "5f718342593e3158c22db50a9ac6232f30ce2f12",
+      "sourceHead": "40436377e11b5f5f6cc436e774319204e26bf88f",
+      "tree": "2896f127b67740d0e6ccc33ea1bcac5cb1ce2846"
+    },
+    {
+      "includedUntrackedSourceCount": 0,
+      "name": "candidate-pr623-pr625-compat",
+      "omittedSensitiveOrOversizedFileCount": 0,
+      "snapshotCommit": "8303d6b4f3ff058e4ba4bcd4c7feb7212be709e2",
+      "sourceHead": "707f990bae9af7836f30c00cba26ff3d9d6e3b1a",
+      "tree": "f1dde2aa0aaeeaf56cddd228666e119f9bca1eee"
+    },
+    {
+      "includedUntrackedSourceCount": 0,
+      "name": "candidate-q4os-historical",
+      "omittedSensitiveOrOversizedFileCount": 0,
+      "snapshotCommit": "5f6ec2a67f65223e8ddd2a67982fc669f6d622f9",
+      "sourceHead": "196ac018a721fb1b8d2cec591c30e6ac7bf096c5",
+      "tree": "224a110f5d5c4ace983055335d4cc6f03cce5dfe"
+    },
+    {
+      "includedUntrackedSourceCount": 0,
+      "name": "candidate-q4os-provenance",
+      "omittedSensitiveOrOversizedFileCount": 0,
+      "snapshotCommit": "4bf349ac6ba7d794f9979f16e2650973b42f21d9",
+      "sourceHead": "9f74dc28417dca4a1128cab9bb0abfd30a12f28a",
+      "tree": "4e746d924dead8d5d93b8d2757caca1b55fd31d5"
+    },
+    {
+      "includedUntrackedSourceCount": 0,
+      "name": "candidate-zorin-observer",
+      "omittedSensitiveOrOversizedFileCount": 0,
+      "snapshotCommit": "23ed43568a3bbc048da948151f453bda7f9d6b2f",
+      "sourceHead": "40436377e11b5f5f6cc436e774319204e26bf88f",
+      "tree": "1e045083576063966ac584d5b39005d0e129ba76"
+    },
+    {
+      "includedUntrackedSourceCount": 0,
+      "name": "candidate-zorin-terminal-deny",
+      "omittedSensitiveOrOversizedFileCount": 0,
+      "snapshotCommit": "7ac8868851a213d5ab587671930c72aaeaaf64b2",
+      "sourceHead": "8abc6456f8e4433a17e87fb9f44955b1a1ecddc7",
+      "tree": "acaeb9f84bb9767cbb7642cfcb75ff9e6ac7cd1b"
+    },
+    {
+      "includedUntrackedSourceCount": 0,
+      "name": "dev-publisher-docs-reconciliation",
+      "omittedSensitiveOrOversizedFileCount": 0,
+      "snapshotCommit": "a92802907b520c754fca323ea1c5024b4ea7ccc0",
+      "sourceHead": "196ac018a721fb1b8d2cec591c30e6ac7bf096c5",
+      "tree": "4cef1ed12f9c5d026fa91a811ec73191d3c65420"
+    },
+    {
+      "includedUntrackedSourceCount": 3,
+      "name": "historical-auto-aux-consolidation",
+      "omittedSensitiveOrOversizedFileCount": 0,
+      "snapshotCommit": "eb6153a0b32c9673f994a6b9df5c3fb705b6c5f2",
+      "sourceHead": "196ac018a721fb1b8d2cec591c30e6ac7bf096c5",
+      "tree": "9563d2656d9542103b34eb2169a660edd434a934"
+    },
+    {
+      "includedUntrackedSourceCount": 1,
+      "name": "installation-guards-631",
+      "omittedSensitiveOrOversizedFileCount": 0,
+      "snapshotCommit": "26f7c10147c6f23d5895dfd12e663b2c4400c571",
+      "sourceHead": "81b4e86c93fe59ebf4b8e47d70310f96478c92f9",
+      "tree": "93431053fef363a5552217abe6478ef69b80168b"
+    },
+    {
+      "includedUntrackedSourceCount": 0,
+      "name": "integration-main-dev-20261224",
+      "omittedSensitiveOrOversizedFileCount": 0,
+      "snapshotCommit": "07009084fe854d51f4ff409874a34ac2266b7f17",
+      "sourceHead": "e4095d4bcc4238fe0c82618256757f93ed21447c",
+      "tree": "6b1643fb7161d8ed99c63bf97800c2328f9a6c55"
+    },
+    {
+      "includedUntrackedSourceCount": 0,
+      "name": "integration-main-dev-independent-20261224",
+      "omittedSensitiveOrOversizedFileCount": 0,
+      "snapshotCommit": "5906cca047e31aba77bc224e3093cc1cf162ecd9",
+      "sourceHead": "e4095d4bcc4238fe0c82618256757f93ed21447c",
+      "tree": "f35e36fc464822d4f1a19d231435c52b88ade1ba"
+    },
+    {
+      "includedUntrackedSourceCount": 0,
+      "name": "integration-wpf-ci-harness-20261224",
+      "omittedSensitiveOrOversizedFileCount": 0,
+      "snapshotCommit": "5fb86451da64ef09f8040f12ff9b38fa0b534d8b",
+      "sourceHead": "2db2f7ad52a4532b7b03262ae6aef6b1170beecf",
+      "tree": "d3abd9d5bfc903d5e61102ddcd91faa137383931"
+    },
+    {
+      "includedUntrackedSourceCount": 0,
+      "name": "linux-contract-validation-6a5d719c",
+      "omittedSensitiveOrOversizedFileCount": 0,
+      "snapshotCommit": "66647dbdbcaad4cb725af55933ea7b74f8335cab",
+      "sourceHead": "b3c95290970b1d59dc2b02c2f6ed4123468cd523",
+      "tree": "30068e82dba92bb174ef882937ed95c277c0de55"
+    },
+    {
+      "includedUntrackedSourceCount": 0,
+      "name": "linux-contract-validation-a3f817c6",
+      "omittedSensitiveOrOversizedFileCount": 0,
+      "snapshotCommit": "4a593b662bfa4f22f2cbc7fb2686611f440692d7",
+      "sourceHead": "51e75289748fb0e2654641a5adc2b3f69eac35ca",
+      "tree": "b34167481d02c630ceb5c610cec18af786f612d0"
+    },
+    {
+      "includedUntrackedSourceCount": 0,
+      "name": "linux-contract-validation-b2480fe1",
+      "omittedSensitiveOrOversizedFileCount": 0,
+      "snapshotCommit": "df9bb5b7678fa4d0a2999b8f9213c5c277859039",
+      "sourceHead": "78828db6342011579703e4c9030eab0664884947",
+      "tree": "6aa0f2a7e60ecd9405db43e39a0d15247db9cc8e"
+    },
+    {
+      "includedUntrackedSourceCount": 0,
+      "name": "mint-audit-branch",
+      "omittedSensitiveOrOversizedFileCount": 0,
+      "snapshotCommit": "17f58f8d449bd09b2271c94613ba1762c604ca1f",
+      "sourceHead": "5ca9c8b64562029abdf783fe2e478853fc5875ad",
+      "tree": "c135e5b2246b1573f82fd566fc6e657cf666b8bf"
+    },
+    {
+      "includedUntrackedSourceCount": 0,
+      "name": "mint-combined",
+      "omittedSensitiveOrOversizedFileCount": 0,
+      "snapshotCommit": "759232ac0160281577acfcc0782ff953cbd640cb",
+      "sourceHead": "40436377e11b5f5f6cc436e774319204e26bf88f",
+      "tree": "243251d61a94612a112f9ed7ff34ef7bd267a1fd"
+    },
+    {
+      "includedUntrackedSourceCount": 0,
+      "name": "mint-historical-contracts",
+      "omittedSensitiveOrOversizedFileCount": 0,
+      "snapshotCommit": "26c3e909b9002058b6fd5016a15d625afb1bde07",
+      "sourceHead": "81b4e86c93fe59ebf4b8e47d70310f96478c92f9",
+      "tree": "f1ddfd5a0dec1b1527e756fd4937c836881c5e12"
+    },
+    {
+      "includedUntrackedSourceCount": 0,
+      "name": "nobara-611-safety-evidence",
+      "omittedSensitiveOrOversizedFileCount": 0,
+      "snapshotCommit": "bdac7d768b5f63155016f8c19a08bfab91c5eb23",
+      "sourceHead": "e4095d4bcc4238fe0c82618256757f93ed21447c",
+      "tree": "89f6a89de360fc1bc0346cf8cbf50895b3bf9c84"
+    },
+    {
+      "includedUntrackedSourceCount": 0,
+      "name": "nobara-619-qmp-combined",
+      "omittedSensitiveOrOversizedFileCount": 0,
+      "snapshotCommit": "75c51e3951b8346c4e9fe56cbd5cb36d3ba2f832",
+      "sourceHead": "37080879470b3220f06e370c786fc4a9f5951890",
+      "tree": "edf7c4b551df4a675f7c30ada0f584528182a994"
+    },
+    {
+      "includedUntrackedSourceCount": 0,
+      "name": "popos-dev-candidate",
+      "omittedSensitiveOrOversizedFileCount": 0,
+      "snapshotCommit": "6a0e6b8ec01390fa89f93479cfa3cc7943fb5fb4",
+      "sourceHead": "24fbc7bc63f5e5b5d4b29f45073ad1d19b6faa9e",
+      "tree": "4f0b086151497462d47e8aee2caf60ec7e6ab0ad"
+    },
+    {
+      "includedUntrackedSourceCount": 0,
+      "name": "popos-historical-reviewed-current",
+      "omittedSensitiveOrOversizedFileCount": 0,
+      "snapshotCommit": "3056c6a1bca65b506c1e02172c954814a1a0e86f",
+      "sourceHead": "3dedc1e5d63e4faf89c32a70da2297621c149e92",
+      "tree": "9bfd98948ca5c1ee98921a506969cb812874108a"
+    },
+    {
+      "includedUntrackedSourceCount": 3,
+      "name": "popos-stack-isolated",
+      "omittedSensitiveOrOversizedFileCount": 0,
+      "snapshotCommit": "b6cb642f63b10fbbf465f15f23c489e93312db20",
+      "sourceHead": "196ac018a721fb1b8d2cec591c30e6ac7bf096c5",
+      "tree": "c82199577dec92ddf587c59dac5e5d06a1b94bb9"
+    },
+    {
+      "includedUntrackedSourceCount": 0,
+      "name": "pr365-dev-candidate",
+      "omittedSensitiveOrOversizedFileCount": 0,
+      "snapshotCommit": "5c57c0f9416135c07d51da326185a1f77aed0f3c",
+      "sourceHead": "07ce2b76dee0546842ecf27f001f70206b000a65",
+      "tree": "a502aaa105efa648fe1fc15100b5ea9945080990"
+    },
+    {
+      "includedUntrackedSourceCount": 0,
+      "name": "pr365-transport-fix",
+      "omittedSensitiveOrOversizedFileCount": 0,
+      "snapshotCommit": "74c230ad0a0823d9ad7a0e391b9a5c3165a80aae",
+      "sourceHead": "fed90d3c4d9725cc38a249c452e800bcbe540f00",
+      "tree": "f56bacc3d159223a01ea3298112ae6c2e4e2ec15"
+    },
+    {
+      "includedUntrackedSourceCount": 0,
+      "name": "pr619-aud79-84",
+      "omittedSensitiveOrOversizedFileCount": 0,
+      "snapshotCommit": "8b0804f50c1aeb741488db7bfe78efcdfcff5e87",
+      "sourceHead": "37080879470b3220f06e370c786fc4a9f5951890",
+      "tree": "79ea68ca62cd50f0b4be4ff492bf74b1f7904cee"
+    },
+    {
+      "includedUntrackedSourceCount": 0,
+      "name": "pr623-standalone-corrected",
+      "omittedSensitiveOrOversizedFileCount": 0,
+      "snapshotCommit": "e2a5bbba05847e4ee6e55211b506cc3b02e9bcaa",
+      "sourceHead": "3db0855b5a8180b3ab84dc3e1dd891ecfeda9c11",
+      "tree": "352391100bc1725162a60c6042d18848420f3cb9"
+    },
+    {
+      "includedUntrackedSourceCount": 0,
+      "name": "pr629-review-followup",
+      "omittedSensitiveOrOversizedFileCount": 0,
+      "snapshotCommit": "7cd810b64171d814137f76e04d566b2fa30e3167",
+      "sourceHead": "3db0855b5a8180b3ab84dc3e1dd891ecfeda9c11",
+      "tree": "f5438726c2b99ab2711dadcb1eed48986f049b33"
+    },
+    {
+      "includedUntrackedSourceCount": 0,
+      "name": "release-machinery-audit",
+      "omittedSensitiveOrOversizedFileCount": 0,
+      "snapshotCommit": "54278ed76b382a650c9a9c91c252a51a8c114474",
+      "sourceHead": "e4095d4bcc4238fe0c82618256757f93ed21447c",
+      "tree": "bdf0bf6beb6b403f7b9685ebda9d553ea6d646b8"
+    },
+    {
+      "includedUntrackedSourceCount": 0,
+      "name": "rescue-pr258-merge",
+      "omittedSensitiveOrOversizedFileCount": 0,
+      "snapshotCommit": "3fe92737d020d498cd705d4ff15dde16186004f2",
+      "sourceHead": "9b434a6a2b96b7a02fded73eb2ef66753bddde5d",
+      "tree": "99265d491109e69ba8cc238f7d82e9eaba4c548e"
+    },
+    {
+      "includedUntrackedSourceCount": 0,
+      "name": "shared-safety-consolidation",
+      "omittedSensitiveOrOversizedFileCount": 0,
+      "snapshotCommit": "f54b288edcd61bdfb00c6e4c68b1b10fe576c9a7",
+      "sourceHead": "196ac018a721fb1b8d2cec591c30e6ac7bf096c5",
+      "tree": "68da70a7fba588d6b4cd4b3e217a3e70ad951df1"
+    },
+    {
+      "includedUntrackedSourceCount": 0,
+      "name": "shared-safety-ported-dev-81b4e86c",
+      "omittedSensitiveOrOversizedFileCount": 0,
+      "snapshotCommit": "e6da75135c0504ba1629016dbee52638bb36e41a",
+      "sourceHead": "81b4e86c93fe59ebf4b8e47d70310f96478c92f9",
+      "tree": "bfaa11345ab1a613c9308696506c5d2422fb4f25"
+    },
+    {
+      "includedUntrackedSourceCount": 0,
+      "name": "storage-baseline-mbr-extent-review",
+      "omittedSensitiveOrOversizedFileCount": 0,
+      "snapshotCommit": "f419e870bbbd54879937c32df3bfaa304d4d3fa5",
+      "sourceHead": "81b4e86c93fe59ebf4b8e47d70310f96478c92f9",
+      "tree": "1244dd64322bbe49c9fc39a4bec7df586dcd924c"
+    },
+    {
+      "includedUntrackedSourceCount": 0,
+      "name": "zorin-pr328-merge",
+      "omittedSensitiveOrOversizedFileCount": 0,
+      "snapshotCommit": "c577fc6ed11ba35ec151f14ff813fe36e70b9c9d",
+      "sourceHead": "f801d762a285b6a7b65d8f460cb857c1216909cf",
+      "tree": "1e045083576063966ac584d5b39005d0e129ba76"
+    },
+    {
+      "includedUntrackedSourceCount": 0,
+      "name": "zorin-pr624-offline-selector",
+      "omittedSensitiveOrOversizedFileCount": 0,
+      "snapshotCommit": "b30f5f68103c1fc23ec218c63ebe7047d53ef764",
+      "sourceHead": "707f990bae9af7836f30c00cba26ff3d9d6e3b1a",
+      "tree": "7675a277d6df828bb9b556ef1b20458f6e438605"
+    },
+    {
+      "includedUntrackedSourceCount": 0,
+      "name": "original-checkout",
+      "omittedSensitiveOrOversizedFileCount": 0,
+      "snapshotCommit": "307868ad170190a5352d43b8136eaad0204a6324",
+      "sourceHead": "01a9bf9b7ca2bedf21e7eac78a1bde0e1e939108",
+      "tree": "b0c297664f69f6c4db4ce5ac689a2ac7ef6bb783"
+    },
+    {
+      "includedUntrackedSourceCount": 0,
+      "name": "diagnostic-observer-qmp-fd-20261224-1536",
+      "omittedSensitiveOrOversizedFileCount": 0,
+      "snapshotCommit": "b43765541a7f1d9969231d7b357c30def8c4add9",
+      "sourceHead": "01326e1056736f1c596d6cdb4470ce4ccb96bad6",
+      "tree": "20f6078588093952270f1550534af9ed2aba342b"
+    }
+  ],
+  "status": "STOPPED_WIP_NOT_FOR_MERGE"
+}

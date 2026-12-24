@@ -1,0 +1,113 @@
+name: Gaslux experimental dev contracts
+
+on:
+  pull_request:
+    branches: [dev]
+  push:
+    branches: [dev]
+
+permissions:
+  contents: read
+
+jobs:
+  gaslux-dev-offline:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Install fixture test dependencies
+        run: |
+          python3 -m venv "$RUNNER_TEMP/dev-test"
+          "$RUNNER_TEMP/dev-test/bin/python" -m pip install 'pytest==9.0.2' 'cryptography==46.0.5' 'jsonschema==4.25.1' 'pyyaml==6.0.2'
+      - name: Verify experimental backend and recovery contracts
+        shell: bash
+        env:
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE_SHA: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          for script in assets/live/*.sh; do
+            [ -e "$script" ] || continue
+            bash -n "$script"
+            echo "GASLUX_SHELL_SYNTAX_OK:$script"
+          done
+          tests=(
+            auto_tests/tests/test_distribution_capabilities.py
+            auto_tests/tests/test_backend_provisioning.py
+            auto_tests/tests/test_arch_grub_upstream_import.py
+            auto_tests/tests/test_debian_squashfs_backend.py
+            auto_tests/tests/test_q4os_native_preflight.py
+            auto_tests/tests/test_candidate_handoff.py
+            auto_tests/tests/test_candidate_target_audit.py
+            auto_tests/tests/test_disk_identity_gate.py
+            auto_tests/tests/test_disk_identity_snapshot_semantics.py
+            auto_tests/tests/test_live_storage_preflight.py
+            auto_tests/tests/test_installation_contracts.py
+            auto_tests/tests/test_windows_sharing_inventory.py
+            auto_tests/tests/test_oem_recovery_layouts.py
+            auto_tests/tests/test_temporary_efi_rollback.py
+            auto_tests/tests/test_preferred_boot_path.py
+          )
+          for opt in \
+            auto_tests/tests/test_upstream_module_contracts.py \
+            auto_tests/tests/test_cachyos_native_preflight.py \
+            auto_tests/tests/test_popos_native_preflight.py \
+            auto_tests/tests/test_bazzite_atomic_preflight.py \
+            auto_tests/tests/test_bazzite_iso_signature.py \
+            auto_tests/test_disk_identity_crosscheck.py; do
+            if [[ -e "$opt" ]]; then
+              tests+=("$opt")
+            fi
+          done
+          while IFS= read -r discovered; do
+            [ -n "$discovered" ] || continue
+            already=0
+            for existing in "${tests[@]}"; do
+              if [[ "$existing" == "$discovered" ]]; then
+                already=1
+                break
+              fi
+            done
+            if [[ "$already" -eq 0 ]]; then
+              tests+=("$discovered")
+            fi
+          done < <(python3 - <<'PY'
+          import os, pathlib, re, subprocess
+          found = set()
+          for p in sorted(pathlib.Path("auto_tests").glob("test_*.py")) + sorted(pathlib.Path("auto_tests/tests").glob("test_*.py")):
+              s = p.as_posix()
+              m = re.fullmatch(r"auto_tests/(?:tests/)?test_([a-z0-9_]+)\.py", s)
+              if not m:
+                  continue
+              name = m.group(1)
+              if name.startswith("gaslux_"):
+                  continue
+              if (
+                  name.startswith("upstream_")
+                  or name.endswith("_adapter")
+                  or pathlib.Path(f"auto_tests/tools/{name}.py").is_file()
+                  or pathlib.Path(f"assets/live/gaslux_{name}.py").is_file()
+              ):
+                  text = p.read_text(encoding="utf-8", errors="ignore")
+                  if not re.search(r"\bos\.environ\b|\bPIL\b|auto_tests\.app|tools\.deployment_audit|goal_supervisor|lab_media_probe|windows_vm_host_capacity|compact_ovmf_target", text):
+                      found.add(s)
+          base = os.environ.get("PR_BASE_SHA") or os.environ.get("PUSH_BEFORE_SHA") or ""
+          if re.fullmatch(r"[0-9a-f]{40}", base) and base != "0" * 40:
+              out = subprocess.check_output(["git", "diff", "--name-only", f"{base}..HEAD"], text=True)
+              for line in out.splitlines():
+                  if re.fullmatch(r"auto_tests/(?:tests/)?test_[a-z0-9_]+\.py", line) and pathlib.Path(line).is_file():
+                      found.add(line)
+          for s in sorted(found):
+              print(s)
+          PY
+          )
+          for t in "${tests[@]}"; do
+            echo "GASLUX_TEST_SELECTED:$t"
+          done
+          "$RUNNER_TEMP/dev-test/bin/python" -m pytest -o addopts= -v "${tests[@]}"
+          for t in "${tests[@]}"; do
+            echo "GASLUX_TEST_PASSED:$t"
+          done

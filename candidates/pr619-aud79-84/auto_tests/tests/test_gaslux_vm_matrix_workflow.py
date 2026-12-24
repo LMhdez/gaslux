@@ -1,0 +1,76 @@
+#!/usr/bin/env python3
+"""Offline contract tests for .github/workflows/gaslux-vm-matrix.yml."""
+from __future__ import annotations
+
+from pathlib import Path
+import unittest
+
+WORKFLOW = Path(__file__).resolve().parents[2] / ".github/workflows/gaslux-vm-matrix.yml"
+
+
+class VmMatrixWorkflowTests(unittest.TestCase):
+    def setUp(self):
+        self.text = WORKFLOW.read_text(encoding="utf-8")
+
+    def test_opt_in_dispatch_only(self):
+        self.assertIn("workflow_dispatch:", self.text)
+        self.assertNotIn("schedule:", self.text)
+        self.assertNotIn("pull_request:", self.text)
+        self.assertNotIn("\n  push:", self.text)
+
+    def test_safety_and_tailscale_contracts(self):
+        self.assertIn("environment: gaslux-private-windows-media", self.text)
+        self.assertIn("tailscale/github-action@v3", self.text)
+        self.assertIn("steps.probe.outputs.use_tailscale == 'true'", self.text)
+        self.assertIn("args: --accept-dns=false", self.text)
+        self.assertIn("timeout-minutes: 120", self.text)
+        self.assertIn("--max-time 6600", self.text)
+        self.assertIn("sha256sum -c -", self.text)
+        self.assertIn("qemu-img create -f qcow2 -b", self.text)
+        self.assertIn('"physical_disk_touched": False', self.text)
+        self.assertIn('"boot_verified": False', self.text)
+        self.assertIn('"release_eligible": False', self.text)
+
+    def test_r2_s3_and_zst_contracts(self):
+        self.assertIn("media_transport=r2-s3", self.text)
+        self.assertIn("media_transport=http-direct", self.text)
+        self.assertIn("media_transport=tailscale-http", self.text)
+        self.assertIn("r2.cloudflarestorage.com", self.text)
+        self.assertIn("aws s3 cp", self.text)
+        self.assertIn("zstd -d -T0 --rm", self.text)
+        # Ensure SHA-256 check runs before decompression.
+        sha_pos = self.text.index("sha256sum -c -")
+        zstd_pos = self.text.index("zstd -d -T0 --rm")
+        self.assertLess(sha_pos, zstd_pos)
+        self.assertIn('"media_transport": os.environ["MEDIA_TRANSPORT"]', self.text)
+        self.assertIn('"compressed_zst": os.environ["IS_ZST"] == "true"', self.text)
+
+    def test_rejects_bazzite_bios_mbr(self):
+        self.assertIn('if [[ "$DISTRO" == "bazzite" && "$FIRMWARE" == "bios-mbr" ]]; then', self.text)
+        self.assertIn("REJECTED_UNSUPPORTED_COMBINATION", self.text)
+
+    def test_boot_probe_harness_contracts(self):
+        self.assertIn("boot_probe_seconds:", self.text)
+        self.assertIn("auto_tests/tools/gaslux_vm_boot_harness.py", self.text)
+        self.assertIn("--screendump evidence/boot-screen.ppm", self.text)
+        self.assertIn("--receipt evidence/boot-receipt.json", self.text)
+        self.assertIn("trap 'rm -rf \"$workdir\"' EXIT", self.text)
+        self.assertIn("path: evidence/", self.text)
+
+    def test_runner_profile_selector_contracts(self):
+        self.assertIn("runner_profile:", self.text)
+        self.assertIn("options: [ubuntu-24.04, self-hosted-kvm]", self.text)
+        self.assertIn('runs_on = ["self-hosted", "linux", "x64", "kvm"]', self.text)
+        self.assertIn("runs-on: ${{ fromJSON(needs.plan_matrix.outputs.runs_on) }}", self.text)
+
+    def test_kvm_probe_and_dynamic_sizing_contracts(self):
+        self.assertIn("ls -la /dev/kvm", self.text)
+        self.assertIn("sudo chmod 666 /dev/kvm || true", self.text)
+        self.assertIn("vm_cpus=$(( host_cpus > 4 ? 4 : host_cpus ))", self.text)
+        self.assertIn("vm_mem_mb=$(( host_mem_mb >= 12000 ? 8192 : 4096 ))", self.text)
+        self.assertIn('--memory-mb "$vm_mem_mb"', self.text)
+        self.assertIn('--cpus "$vm_cpus"', self.text)
+
+
+if __name__ == "__main__":
+    unittest.main()

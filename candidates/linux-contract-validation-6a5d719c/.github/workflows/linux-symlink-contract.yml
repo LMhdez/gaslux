@@ -1,0 +1,31 @@
+name: Isolated signed-handoff symlink contract
+on:
+  push:
+    branches:
+      - validation-linux-symlink-20261224-6a5d719c
+permissions:
+  contents: read
+jobs:
+  symlink-contract:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      PYTHONDONTWRITEBYTECODE: "1"
+      PYTEST_DISABLE_PLUGIN_AUTOLOAD: "1"
+      PYTHONPATH: ${{ github.workspace }}/.deps
+      TMPDIR: ${{ github.workspace }}/.scratch
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Install bounded dependencies
+        timeout-minutes: 3
+        run: |
+          mkdir -p "$TMPDIR"
+          python3 -m pip install --quiet --disable-pip-version-check --no-cache-dir --timeout 15 --retries 2 --target "$PYTHONPATH" \
+            pytest==8.3.5 iniconfig==2.0.0 packaging==24.2 pluggy==1.5.0
+          command -v openssl
+      - name: Test synthetic public-key symlink refusal
+        run: >-
+          python3 -m pytest --noconftest -o addopts= -v -rs -p no:cacheprovider
+          auto_tests/test_cachyos_signed_handoff.py::SignedHandoffTests::test_symlinked_public_key_rejected

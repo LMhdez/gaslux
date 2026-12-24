@@ -1,0 +1,327 @@
+#!/usr/bin/env python3
+"""Unit tests for real VM guest instrumentation seed and serial integrity verifier."""
+from __future__ import annotations
+
+from pathlib import Path
+import tempfile
+import unittest
+
+from auto_tests.tools import gaslux_vm_guest_seed as seed
+
+
+def _make_log(esp: str, bcd: str, winre: str, data: str, extra: str = "") -> str:
+    return (
+        "booting...\n"
+        "GASLUX_WINRE_LOCATION=0/4/Recovery\\WindowsRE\n"
+        f"GASLUX_INTEGRITY_ESP={esp}\n"
+        f"GASLUX_INTEGRITY_BCD={bcd}\n"
+        f"GASLUX_INTEGRITY_WINRE={winre}\n"
+        f"GASLUX_INTEGRITY_DATA={data}\n"
+        f"{extra}\n"
+    )
+
+
+class VmGuestSeedTests(unittest.TestCase):
+    def test_verify_windows_integrity_pair_matches_only_identical_64hex(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp) / "base.log"
+            ret = Path(tmp) / "ret.log"
+            h_esp, h_bcd, h_winre, h_data = "1" * 64, "2" * 64, "3" * 64, "4" * 64
+            base.write_text(_make_log(h_esp, h_bcd, h_winre, h_data, "GASLUX_WIN_READY"), encoding="utf-8")
+            ret.write_text(_make_log(h_esp, h_bcd, h_winre, h_data, "GASLUX_WINDOWS_RETURN_OK"), encoding="utf-8")
+            self.assertFalse(seed.verify_windows_integrity_pair(base, ret)[0]["bcd"])
+            verified, b_map, r_map = seed.verify_windows_integrity_pair(
+                base, ret, baseline_bcd=h_bcd, return_bcd=h_bcd)
+            self.assertEqual(verified, {"esp": True, "bcd": True, "winre": True, "windows_data": True})
+            self.assertEqual(b_map, r_map)
+            ret.write_text(ret.read_text().replace("0/4/", "0/5/"))
+            self.assertFalse(seed.verify_windows_integrity_pair(base, ret)[0]["winre"])
+
+    def test_verify_windows_integrity_pair_fails_closed_on_tamper_or_missing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp) / "base.log"
+            ret = Path(tmp) / "ret.log"
+            h_esp, h_bcd, h_winre, h_data = "a" * 64, "b" * 64, "c" * 64, "d" * 64
+            base.write_text(_make_log(h_esp, h_bcd, h_winre, h_data), encoding="utf-8")
+            ret.write_text(_make_log(h_esp, "e" * 64, h_winre, h_data), encoding="utf-8")
+            verified, _, _ = seed.verify_windows_integrity_pair(base, ret, baseline_bcd=h_bcd, return_bcd="e" * 64)
+            self.assertEqual(verified, {"esp": True, "bcd": False, "winre": True, "windows_data": True})
+
+            missing = Path(tmp) / "missing.log"
+            verified_missing, _, _ = seed.verify_windows_integrity_pair(base, missing)
+            self.assertFalse(any(verified_missing.values()))
+
+    def test_write_guest_seed_bundle_records_sha256_and_no_simulated_markers(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            manifest = seed.write_guest_seed_bundle(
+                Path(tmp),
+                distro="zorin",
+                firmware="uefi-gpt",
+                candidate_head="f" * 40,
+            )
+            self.assertEqual(manifest["schema"], "gaslux-vm-guest-seed-v1")
+            self.assertEqual(manifest["distro"], "zorin")
+            self.assertEqual(manifest["candidate_head"], "f" * 40)
+            self.assertFalse(manifest["simulated_markers"])
+            self.assertIn("collect-windows-integrity.ps1", manifest["files"])
+            self.assertIn("collect-linux-evidence.sh", manifest["files"])
+            self.assertTrue((Path(tmp) / "seed-manifest.json").exists())
+
+    def test_linux_collector_requires_real_state_transitions(self):
+        import os
+        import subprocess
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            script = root / "collect-linux-evidence.sh"
+            script.write_text(seed.LINUX_COLLECTOR_SH, encoding="utf-8")
+            script.chmod(0o755)
+            serial = root / "serial.log"
+            os_release = root / "os-release"
+            os_release.write_text("ID=zorin\n", encoding="utf-8")
+            fstab = root / "fstab"
+            fstab.write_text("UUID=1234 / ext4 defaults 0 1\n", encoding="utf-8")
+            boot_dir = root / "boot"
+            boot_dir.mkdir()
+            (boot_dir / "vmlinuz-6.8.0").write_bytes(b"kernel-bytes")
+            boot_id = root / "boot_id"
+            boot_id.write_text("new-boot-id\n", encoding="utf-8")
+
+            def run_phase(phase: str, extra: dict[str, str]):
+                serial.write_text("", encoding="utf-8")
+                env = dict(
+                    os.environ,
+                    GASLUX_SERIAL_DEV=str(serial),
+                    GASLUX_OS_RELEASE=str(os_release),
+                    GASLUX_FSTAB_PATH=str(fstab),
+                    GASLUX_BOOT_DIR=str(boot_dir),
+                    GASLUX_BOOT_ID_PATH=str(boot_id),
+                    **extra,
+                )
+                proc = subprocess.run(["sh", str(script), phase, "zorin"], env=env, check=False)
+                return proc.returncode, serial.read_text(encoding="utf-8")
+
+            # Live overlay root must never emit OK markers.
+            rc, out = run_phase("install_handoff", {"GASLUX_ROOT_DEV_OVERRIDE": "/dev/loop0", "GASLUX_ROOT_FSTYPE_OVERRIDE": "overlay"})
+            self.assertEqual(rc, 3)
+            self.assertIn("GASLUX_UNVERIFIED_PHASE=install_handoff", out)
+            self.assertNotIn("GASLUX_INSTALL_OK", out)
+
+            # Same boot_id must not certify update_reboot.
+            rc, out = run_phase("update_reboot", {"GASLUX_ROOT_DEV_OVERRIDE": "/dev/vda5", "GASLUX_ROOT_FSTYPE_OVERRIDE": "ext4", "GASLUX_PREV_BOOT_ID": "new-boot-id"})
+            self.assertEqual(rc, 3)
+            self.assertNotIn("GASLUX_UPDATE_REBOOT_OK", out)
+
+            # Rollback must never self-certify from Linux shell.
+            rc, out = run_phase("rollback", {"GASLUX_ROOT_DEV_OVERRIDE": "/dev/vda5", "GASLUX_ROOT_FSTYPE_OVERRIDE": "ext4"})
+            self.assertEqual(rc, 3)
+            self.assertIn("GASLUX_UNVERIFIED_PHASE=rollback", out)
+            self.assertNotIn("GASLUX_ROLLBACK_OK", out)
+
+            # Persistent root + fstab + kernel + changed boot_id pass their respective phases.
+            rc, out = run_phase("install_handoff", {"GASLUX_ROOT_DEV_OVERRIDE": "/dev/vda5", "GASLUX_ROOT_FSTYPE_OVERRIDE": "ext4"})
+            self.assertEqual(rc, 0)
+            self.assertIn("GASLUX_INSTALL_OK", out)
+            rc, out = run_phase("update_reboot", {"GASLUX_ROOT_DEV_OVERRIDE": "/dev/vda5", "GASLUX_ROOT_FSTYPE_OVERRIDE": "ext4", "GASLUX_PREV_BOOT_ID": "old-boot-id"})
+            self.assertEqual(rc, 0)
+            self.assertIn("GASLUX_UPDATE_REBOOT_OK", out)
+
+    def test_expected_os_release_id_mapping(self):
+        self.assertEqual(seed.expected_os_release_id("mint"), "linuxmint")
+        self.assertEqual(seed.expected_os_release_id("zorin"), "zorin")
+        self.assertEqual(seed.expected_os_release_id("nobara"), "nobara")
+        self.assertEqual(seed.expected_os_release_id("popos"), "pop")
+        self.assertEqual(seed.expected_os_release_id("q4os"), "debian")
+        self.assertEqual(seed.expected_os_release_id("cachyos"), "cachyos")
+        self.assertEqual(seed.expected_os_release_id("bazzite"), "bazzite")
+
+    def test_parse_kv_markers_rejects_echo_conflict_and_replay(self):
+        text = (
+            "root@vm:~# GASLUX_LINUX_ID=wrong\n"
+            "echo GASLUX_ROOT_FSTYPE=ext4\n"
+            "printf GASLUX_RUN_ID=stale\n"
+            "GASLUX_RUN_ID=run-123\n"
+            "GASLUX_LINUX_ID=linuxmint\n"
+            "GASLUX_ROOT_FSTYPE=ext4\n"
+        )
+        kv, errs = seed.parse_kv_markers(text, run_id="run-123")
+        self.assertEqual(errs, [])
+        self.assertEqual(kv["GASLUX_LINUX_ID"], "linuxmint")
+        self.assertEqual(kv["GASLUX_ROOT_FSTYPE"], "ext4")
+
+        # Replay from prior run rejected.
+        _, replay_errs = seed.parse_kv_markers(text, run_id="run-999")
+        self.assertTrue(any("run_id_mismatch" in e for e in replay_errs))
+
+        # Missing run_id rejected when expected.
+        _, missing_errs = seed.parse_kv_markers("GASLUX_LINUX_ID=linuxmint\n", run_id="run-123")
+        self.assertIn("missing_run_id", missing_errs)
+
+        # Conflicting duplicate key rejected and omitted.
+        dup_kv, dup_errs = seed.parse_kv_markers(
+            "GASLUX_ROOT_UUID=aaaa-bbbb\nGASLUX_ROOT_UUID=cccc-dddd\n"
+        )
+        self.assertNotIn("GASLUX_ROOT_UUID", dup_kv)
+        self.assertIn("duplicate_conflicting_marker:GASLUX_ROOT_UUID", dup_errs)
+
+    def test_verify_linux_boot_evidence_positive_and_negative(self):
+        ksha = "a" * 64
+        valid = (
+            "GASLUX_RUN_ID=r1\n"
+            "GASLUX_LINUX_ID=linuxmint\n"
+            "GASLUX_ROOT_DEV=/dev/sda5\n"
+            "GASLUX_ROOT_FSTYPE=ext4\n"
+            "GASLUX_ROOT_UUID=12345678-1234-1234-1234-1234567890ab\n"
+            f"GASLUX_KERNEL_SHA256={ksha}\n"
+            "GASLUX_BOOT_ID=boot-1\n"
+            "GASLUX_BOOTLOADER_OK=1\n"
+            "GASLUX_ACCOUNT_OK=1\n"
+            "GASLUX_LINUX_BOOT_OK\n"
+        )
+        ok, kv, errs = seed.verify_linux_boot_evidence(
+            valid,
+            expected_distro="mint",
+            expected_root_uuid="12345678-1234-1234-1234-1234567890ab",
+            run_id="r1",
+        )
+        self.assertTrue(ok, errs)
+        self.assertEqual(kv["GASLUX_LINUX_ID"], "linuxmint")
+
+        # Negative matrix: wrong distro, live roots, wrong UUID, bootloader/account fail, replay.
+        for label, bad_text in (
+            ("wrong_distro", valid.replace("linuxmint", "mint")),
+            ("live_overlay", valid.replace("ext4", "overlay")),
+            ("live_squashfs", valid.replace("ext4", "squashfs")),
+            ("live_tmpfs", valid.replace("ext4", "tmpfs")),
+            ("wrong_uuid", valid.replace("12345678-", "99999999-")),
+            ("no_kernel_sha", valid.replace(ksha, "not-a-sha")),
+            ("bootloader_fail", valid.replace("GASLUX_BOOTLOADER_OK=1", "GASLUX_BOOTLOADER_OK=0")),
+            ("account_fail", valid.replace("GASLUX_ACCOUNT_OK=1", "GASLUX_ACCOUNT_OK=0")),
+            ("replayed_run", valid.replace("GASLUX_RUN_ID=r1", "GASLUX_RUN_ID=old")),
+            ("collector_err", valid + "GASLUX_ERROR=distro_mismatch\n"),
+        ):
+            with self.subTest(label=label):
+                ok_bad, _, _ = seed.verify_linux_boot_evidence(
+                    bad_text,
+                    expected_distro="mint",
+                    expected_root_uuid="12345678-1234-1234-1234-1234567890ab",
+                    run_id="r1",
+                )
+                self.assertFalse(ok_bad)
+
+    def test_verify_update_reboot_evidence_positive_and_negative(self):
+        ksha = "b" * 64
+        valid = (
+            "GASLUX_RUN_ID=r2\n"
+            "GASLUX_LINUX_ID=linuxmint\n"
+            "GASLUX_ROOT_FSTYPE=ext4\n"
+            "GASLUX_ROOT_UUID=11111111-2222-3333-4444-555555555555\n"
+            f"GASLUX_KERNEL_SHA256={ksha}\n"
+            "GASLUX_BOOT_ID=boot-2\n"
+            "GASLUX_PKG_BEFORE=1.0.0\n"
+            "GASLUX_PKG_AFTER=1.0.1\n"
+            "GASLUX_UPDATE_REBOOT_OK\n"
+        )
+        ok, _, errs = seed.verify_update_reboot_evidence(
+            valid,
+            expected_distro="mint",
+            expected_root_uuid="11111111-2222-3333-4444-555555555555",
+            previous_boot_id="boot-1",
+            run_id="r2",
+        )
+        self.assertTrue(ok, errs)
+
+        for label, bad_text in (
+            ("same_boot_id", valid.replace("boot-2", "boot-1")),
+            ("no_version_change", valid.replace("1.0.1", "1.0.0")),
+            ("missing_version", valid.replace("GASLUX_PKG_AFTER=1.0.1\n", "")),
+            ("wrong_uuid", valid.replace("11111111-", "aaaaaaaa-")),
+            ("live_root", valid.replace("ext4", "squashfs")),
+            ("replayed_run", valid.replace("r2", "r0")),
+        ):
+            with self.subTest(label=label):
+                ok_bad, _, _ = seed.verify_update_reboot_evidence(
+                    bad_text,
+                    expected_distro="mint",
+                    expected_root_uuid="11111111-2222-3333-4444-555555555555",
+                    previous_boot_id="boot-1",
+                    run_id="r2",
+                )
+                self.assertFalse(ok_bad)
+
+    def test_verify_windows_geometry(self):
+        base = "GASLUX_DISK_ID=GPT:abc:disk0:100\nGASLUX_PART_GEOMETRY=1:2048:100:esp;2:4096:500:win\n"
+        self.assertEqual(seed.verify_windows_geometry(base, base), (True, []))
+        ok_disk, errs_disk = seed.verify_windows_geometry(base, base.replace("abc", "xyz"))
+        self.assertFalse(ok_disk)
+        self.assertTrue(any("disk_id_mismatch" in e for e in errs_disk))
+        ok_geom, errs_geom = seed.verify_windows_geometry(base, base.replace("500", "400"))
+        self.assertFalse(ok_geom)
+        self.assertIn("part_geometry_mismatch", errs_geom)
+        ok_miss, errs_miss = seed.verify_windows_geometry(base, "")
+        self.assertFalse(ok_miss)
+        self.assertIn("missing_disk_id", errs_miss)
+        self.assertIn("missing_part_geometry", errs_miss)
+
+    def test_linux_collector_strict_pkg_update_and_mint_os_release(self):
+        import os
+        import subprocess
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            script = root / "collect-linux-evidence.sh"
+            script.write_text(seed.LINUX_COLLECTOR_SH, encoding="utf-8")
+            script.chmod(0o755)
+            serial = root / "serial.log"
+            os_release = root / "os-release"
+            os_release.write_text("ID=linuxmint\n", encoding="utf-8")
+            boot_dir = root / "boot"
+            boot_dir.mkdir()
+            (boot_dir / "vmlinuz-6.8.0").write_bytes(b"kernel-bytes")
+            boot_id = root / "boot_id"
+            boot_id.write_text("boot-new\n", encoding="utf-8")
+
+            def run(expected_distro: str, extra: dict[str, str]):
+                serial.write_text("", encoding="utf-8")
+                env = dict(
+                    os.environ,
+                    GASLUX_SERIAL_DEV=str(serial),
+                    GASLUX_OS_RELEASE=str(os_release),
+                    GASLUX_BOOT_DIR=str(boot_dir),
+                    GASLUX_BOOT_ID_PATH=str(boot_id),
+                    GASLUX_ROOT_DEV_OVERRIDE="/dev/sda5",
+                    GASLUX_ROOT_FSTYPE_OVERRIDE="ext4",
+                    GASLUX_PREV_BOOT_ID="boot-old",
+                    GASLUX_REQUIRE_PKG_UPDATE="1",
+                    **extra,
+                )
+                proc = subprocess.run(["sh", str(script), "update_reboot", expected_distro], env=env, check=False)
+                return proc.returncode, serial.read_text(encoding="utf-8")
+
+            rc_bad_id, out_bad_id = run("mint", {"GASLUX_PKG_BEFORE": "1.0", "GASLUX_PKG_AFTER": "1.1"})
+            self.assertEqual(rc_bad_id, 1)
+            self.assertIn("distro_mismatch:linuxmint!=mint", out_bad_id)
+
+            rc_same, out_same = run("linuxmint", {"GASLUX_PKG_BEFORE": "1.0", "GASLUX_PKG_AFTER": "1.0"})
+            self.assertEqual(rc_same, 3)
+            self.assertIn("GASLUX_ERROR=update_no_version_change", out_same)
+            self.assertNotIn("GASLUX_UPDATE_REBOOT_OK", out_same)
+
+            rc_ok, out_ok = run("linuxmint", {"GASLUX_PKG_BEFORE": "1.0", "GASLUX_PKG_AFTER": "1.1"})
+            self.assertEqual(rc_ok, 0)
+            self.assertIn("GASLUX_UPDATE_REBOOT_OK", out_ok)
+            self.assertIn("GASLUX_PKG_AFTER=1.1", out_ok)
+
+    def test_write_guest_seed_bundle_includes_os_release_and_run_id(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            manifest = seed.write_guest_seed_bundle(
+                Path(tmp),
+                distro="mint",
+                firmware="uefi-gpt",
+                candidate_head="c" * 40,
+                run_id="run-42",
+            )
+            self.assertEqual(manifest["os_release_id"], "linuxmint")
+            self.assertEqual(manifest["run_id"], "run-42")
+
+
+if __name__ == "__main__":
+    unittest.main()

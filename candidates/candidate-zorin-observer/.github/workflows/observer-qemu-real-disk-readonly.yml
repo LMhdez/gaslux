@@ -1,0 +1,163 @@
+name: Observer QEMU host peer -> regular disk FD (guest unverified, NO writer)
+
+on:
+  push:
+    branches:
+      - test/observer-qemu-real-disk-fd-readonly-20261122
+      - test/observer-qemu-guest-peer-origin-deny-20261122
+    paths:
+      - '.github/workflows/observer-qemu-real-disk-readonly.yml'
+      - 'auto_tests/installer_observer/qemu_local_disk_witness.py'
+      - 'auto_tests/tests/test_observer_qemu_real_disk_readonly.py'
+      - 'docs/OBSERVER_QEMU_REAL_DISK_FD_READONLY.md'
+      - 'docs/CI_VM_EVIDENCE_INDEX.md'
+  pull_request:
+    branches:
+      - dev
+    paths:
+      - '.github/workflows/observer-qemu-real-disk-readonly.yml'
+      - 'auto_tests/installer_observer/qemu_local_disk_witness.py'
+      - 'auto_tests/tests/test_observer_qemu_real_disk_readonly.py'
+      - 'docs/OBSERVER_QEMU_REAL_DISK_FD_READONLY.md'
+      - 'docs/CI_VM_EVIDENCE_INDEX.md'
+
+permissions:
+  contents: read
+
+jobs:
+  stopped-qemu-host-disk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      GASLUX_QEMU_NO_GUEST: '1'
+      PYTHONUNBUFFERED: '1'
+    steps:
+      - name: Checkout exact candidate without persisted credentials
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Checkout exact Safety #267 for existing RAW/QCOW2 chain verifier
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: LMhdez/gaslux
+          ref: 0be04192acd542646a5b6cd952e01620379edf5d
+          path: safety267-pinned
+          persist-credentials: false
+      - name: Checkout exact GPT FD #286 parser without copying it
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: LMhdez/gaslux
+          ref: 9aed36cfdb8c09a461dc38811c326c54180273de
+          path: gpt286-pinned
+          persist-credentials: false
+      - name: Assert hosted-Linux-runner isolation before installing tools or making images
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          test "$GITHUB_REPOSITORY" = LMhdez/gaslux
+          test "$GITHUB_ACTIONS" = true
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$RUNNER_OS" = Linux
+          test "$(uname -m)" = x86_64
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git -C safety267-pinned rev-parse HEAD)" = 0be04192acd542646a5b6cd952e01620379edf5d
+          test "$(git -C gpt286-pinned rev-parse HEAD)" = 9aed36cfdb8c09a461dc38811c326c54180273de
+          test "$(git hash-object auto_tests/installer_observer/host_fd_boundary.py)" = 35bc7f4a37ec8821aa32c15660f83ef80e3e29b9
+          test "$(git hash-object auto_tests/installer_observer/host_qemu_fd_evidence.py)" = 6727ca454b9282079400593356516097a297b9d6
+          test "$(git hash-object auto_tests/installer_observer/guest_transport_peer_boundary.py)" = e176d90f487aede071b12bced9d5d3a41d93199e
+          for path in . safety267-pinned gpt286-pinned; do
+            test -z "$(git -C "$path" status --porcelain --untracked-files=no)"
+          done
+      - name: Install real QEMU and GPT tooling (no libguestfs appliance)
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          sudo apt-get update -qq
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils gdisk
+          test -x /usr/bin/qemu-system-x86_64
+          test -x /usr/bin/qemu-img
+          test -x /usr/sbin/sgdisk || test -x /usr/bin/sgdisk
+      - name: Configure Python lint and offline tests
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.11'
+      - name: Install only pytest and Ruff
+        run: python -m pip install --disable-pip-version-check 'pytest>=9,<10' 'ruff>=0.14,<0.17' 'pillow>=11,<13'
+      - name: Syntax, strict Ruff lint and formatting checks
+        run: |
+          set -Eeuo pipefail
+          python -m compileall -q auto_tests/installer_observer/qemu_local_disk_witness.py auto_tests/tests/test_observer_qemu_real_disk_readonly.py
+          python -m ruff check --config auto_tests/pyproject.toml auto_tests/installer_observer/qemu_local_disk_witness.py auto_tests/tests/test_observer_qemu_real_disk_readonly.py
+          python -m ruff format --check --config auto_tests/pyproject.toml auto_tests/installer_observer/qemu_local_disk_witness.py auto_tests/tests/test_observer_qemu_real_disk_readonly.py
+      - name: Launch QEMU with -S on disposable owned regular files and adversarially witness FD
+        env:
+          GASLUX_QEMU_PIN267_ROOT: ${{ github.workspace }}/safety267-pinned
+          GASLUX_QEMU_PIN286_ROOT: ${{ github.workspace }}/gpt286-pinned
+        run: |
+          set -Eeuo pipefail
+          python -m pytest -q -s auto_tests/tests/test_observer_qemu_real_disk_readonly.py
+      - name: Verify host-asserted manifest and SHA-256 — guest execution and messages unmeasured
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          python - <<'PY'
+          import hashlib
+          import json
+          import os
+          from pathlib import Path
+          root = Path(os.environ["RUNNER_TEMP"]).resolve(strict=True) / "gaslux-observer-guest-peer"
+          manifest = root / "manifest.json"
+          checksum = root / "manifest.sha256"
+          assert root.is_dir() and not root.is_symlink()
+          payload = manifest.read_bytes()
+          assert len(payload) < 4096
+          expected = checksum.read_text(encoding="ascii").split()
+          assert expected == [hashlib.sha256(payload).hexdigest(), "manifest.json"]
+          data = json.loads(payload)
+          assert data["schema"] == "gaslux-observer-qemu-host-peer-v1"
+          assert data["status"] == "BLOCKED_TRUST_ROOT"
+          assert data["classification"] == "NOT_INDEPENDENT"
+          assert data["qemuPid"] == data["peerPid"] and data["qemuPid"] > 1
+          assert data["hostAssertedGuestBooted"] is False
+          assert data["hostAssertedGuestObservationsReceived"] == 0
+          assert data["peerProvenance"] == data["qmpPayloadProvenance"] == "CLAIMED"
+          assert data["qemuProcessReaped"] is True
+          for key in (
+              "guestChannelAuthenticated", "collectorAuthenticated",
+              "replayProtected", "diskWriteAuthorized",
+              "productionInstallationAuthorized", "rollbackProven", "stable"
+          ):
+              assert data[key] is False, key
+          print("HOST_PEER_MANIFEST_VERIFIED_ONLY_NO_GUEST_AUTH")
+          PY
+      - name: Retain prior F-01 F-02 F-03 and integrated peer regressions
+        run: |
+          set -Eeuo pipefail
+          python -m pytest -q \
+            auto_tests/tests/test_observer_host_fd_safety_fixes.py \
+            auto_tests/tests/test_observer_host_fd_dev_integration.py \
+            auto_tests/tests/test_guest_transport_peer_boundary.py
+      - name: Upload bounded runner-only host-peer provenance manifest (NOT ATTESTED)
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: gaslux-observer-qemu-host-peer-no-guest
+          path: |
+            ${{ runner.temp }}/gaslux-observer-guest-peer/*.json
+            ${{ runner.temp }}/gaslux-observer-guest-peer/*.sha256
+          retention-days: 7
+          if-no-files-found: warn
+      - name: Verify all source checksums and checkout refs after QEMU exit
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git -C safety267-pinned rev-parse HEAD)" = 0be04192acd542646a5b6cd952e01620379edf5d
+          test "$(git -C gpt286-pinned rev-parse HEAD)" = 9aed36cfdb8c09a461dc38811c326c54180273de
+          test "$(git hash-object auto_tests/installer_observer/host_fd_boundary.py)" = 35bc7f4a37ec8821aa32c15660f83ef80e3e29b9
+          test "$(git hash-object auto_tests/installer_observer/host_qemu_fd_evidence.py)" = 6727ca454b9282079400593356516097a297b9d6
+          test "$(git hash-object auto_tests/installer_observer/guest_transport_peer_boundary.py)" = e176d90f487aede071b12bced9d5d3a41d93199e
+          for path in . safety267-pinned gpt286-pinned; do
+            test -z "$(git -C "$path" status --porcelain --untracked-files=no)"
+          done
+          echo 'QEMU host-FD evidence only: NOT_INDEPENDENT / BLOCKED_TRUST_ROOT. Guest execution and observations are unmeasured and unauthenticated; no writer or Windows rollback proof.' >> "$GITHUB_STEP_SUMMARY"
