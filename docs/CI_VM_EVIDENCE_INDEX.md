@@ -78,6 +78,14 @@ Não voltar a executar QEMU apenas para mudar a data de documentação. A atuali
 
 **Limite operacional:** `BLOCKED_ENVIRONMENT` — não foi disponibilizada VM Windows 10 UEFI/GPT exclusiva, snapshot `clean2`, disco descartável isolado e recuperação demonstrada. Não existe prova de `INSTALLED_GUEST`, `SHARED_DISK_DUAL_BOOT` ou `RECOVERY`; nenhuma mutação de disco físico. A PR permanece Draft e não promove backends.
 
+## 2026-12-24 UTC — PR #605 dev_generator falhou sem aceitar um candidato
+
+Revalidação às 15:07 UTC como `LMhdez`: a PR [#605](https://github.com/LMhdez/gaslux/pull/605) continua aberta em draft, com HEAD `854f34ac3fb4d557af475a3c2418875eced74ed9`; a issue [#609](https://github.com/LMhdez/gaslux/issues/609) continua aberta. O job [`dev_generator` 158476218841](https://github.com/LMhdez/gaslux/actions/runs/51299425337/job/158476218841) do run [#51299425337](https://github.com/LMhdez/gaslux/actions/runs/51299425337) falhou na verificação final. `publisher_contracts` e `dev_plan` passaram; `dev_generator` falhou e os jobs posteriores de geração, Safety e integração foram omitidos.
+
+O artefacto [`gaslux-dev-opencode-evidence` #17650635442](https://github.com/LMhdez/gaslux/actions/runs/51299425337/artifacts/17650635442) registou `failure=NATIVE_OPERATION_WITNESS`, `failure_stage=native_stage_1`, `accepted=false` e `status=idle`. Foram 33 737 tokens de entrada, 211 de saída, seis chamadas e 535,6 segundos de inferência; os eventos mostraram apenas skill/read/glob (incluindo uma leitura falhada), sem edição, escrita ou comando de teste. O `probe-local-candidate.json` também ficou `idle`, sem `updates_b64`.
+
+O `jq -e` do workflow exige geração local `ready`, tentativa Ollama aceite e bytes de candidato não vazios. A rejeição é fail-closed e correta; afrouxar o contrato aceitaria uma execução sem alterações validadas. A suite fonte já tem um caso que exige `NATIVE_OPERATION_WITNESS` quando falta a operação nativa de edição/escrita/teste (`auto_tests/tests/test_gaslux_opencode_dev_generator.py`, perto da linha 1563). Não se repetiu o workflow nem se invocou o modelo. **Nível de evidência:** execução de Actions / contrato de gerador; sem QEMU, VM guest, instalação, escrita de disco ou prova de recovery. Não classificar como defeito corrigido.
+
 ## 1. O que os resultados significam
 
 | Categoria | O que a CI precisa demonstrar | O que NÃO demonstra |

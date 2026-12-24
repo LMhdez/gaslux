@@ -26,7 +26,29 @@ Responsáveis: Orquestrador/Prompt Engineer corrige instruções e dependências
 - **CI pós-merge aplicável em `6129f9cc`: 6/6 SUCCESS:** [GPT identity](https://github.com/LMhdez/gaslux/actions/runs/45051151896), [media](https://github.com/LMhdez/gaslux/actions/runs/45051151914), [multidistro](https://github.com/LMhdez/gaslux/actions/runs/45051152082), [GPT FD Safety](https://github.com/LMhdez/gaslux/actions/runs/45051151973), [CachyOS contract](https://github.com/LMhdez/gaslux/actions/runs/45051151959) e [Windows recovery](https://github.com/LMhdez/gaslux/actions/runs/45051151886). O workflow Core específico não dispara em `push dev`; o build WPF, o auditor e os testes de proveniência passaram no HEAD exato Safety e a equivalência dos 12 blobs foi confirmada, **não** foi reexecutada essa suite na árvore de merge completa.
 - **Limites:** apenas `CONTRACT/STATIC` e evidência read-only, sem boot Mint, Windows 10 guest, dual boot ou uninstall/rollback demonstrados. Laboratório Windows 10 UEFI/GPT com snapshot `clean2`, disco virtual exclusivo, quota e restauro continua não admitido (`E2E_BLOCKED_ENVIRONMENT`). `no_physical_disk_writes=true`; nenhuma promoção `main`/stable. Mudanças posteriores independentes em `dev` não alteram os dois pais nem a árvore do merge registado.
 
-## 1. Como interpretar a história
+## 2026-12-24 — Reconciliação da automação histórica, revisão 15:07 UTC
+
+Revalidação do GitHub como `LMhdez`: `dev@196ac018a721fb1b8d2cec591c30e6ac7bf096c5`, `main@e4095d4bcc4238fe0c82618256757f93ed21447c`. Este registo distingue o subconjunto local pronto para validação das alterações ainda bloqueadas; não constitui autorização de integração.
+
+**Subconjunto local pronto:** a PR #362 continua aberta em draft, base `main`, HEAD `b6992617709504d9fdfee9e89803f0530973e8b4`, estado `behind`. No worktree `session/historical-auto-aux-20261224`, baseado no `dev` indicado acima, prepararam-se apenas o monitor read-only, os testes offline e a documentação. O workflow agendado foi omitido; redirecionamentos HTTP são recusados para não reencaminhar o bearer token.
+
+- `python -m unittest auto_tests.tests.test_gaslux_zero_credit_monitor auto_tests.tests.test_ai_rank_draft_publisher` — 27 testes passaram.
+- `python -m ruff check auto_tests/tools/gaslux_zero_credit_monitor.py auto_tests/tests/test_gaslux_zero_credit_monitor.py` — passou.
+
+O candidato permanece sem commit ou PR e não ativa automação.
+
+**Integrado na base; não duplicar:** #365 continua aberta em draft (`fed90d3c4d9725cc38a249c452e800bcbe540f00`, `dev`, `dirty`); o helper, os testes e a documentação do publisher já têm equivalente integrado pela #482. #623 e #629 foram integradas em `dev` às 14:31 UTC de 24-12-2026 e estão representadas pelo HEAD indicado acima. Workflows de publicação não foram reproduzidos nem ativados.
+
+**Bloqueado por limites da fonte:**
+
+- #431 continua aberta e bloqueada em `lab/gaslux-review-probe-v1-base` (`afdf58873cd862c6a8bf359824d6b6fb11b168f0`). É um fixture de texto inerte; a própria PR proíbe integração em `main`, `dev` ou `stable` até ser verificado um gate de laboratório protegido. As reviews aprovam apenas o fixture.
+- #445 continua aberta em draft, `main`, `dirty` (`100bbf5e4064908294b25d0927b72ca46922d272`). O teste parent-boundary escreve em scratch e inicia subprocessos; o trial invoca um modelo e edita scratch; o preflight cria um utilizador Linux persistente e usa `sudo`, `unshare` e `setpriv`. Não foi encontrado um auxiliar read-only separável dessa dependência de laboratório.
+- #446 continua aberta em draft, `main`, `dirty` (`1556b92f4f3eda7ca2f76655150ee7d1688e57fd`). O seu reporter read-only depende de quatro workflows ausentes neste `dev`, pode mostrar publicação “ACTIVE” sem verificar settings remotos e não bloqueia redirecionamentos ao enviar o bearer token. Os restantes módulos incluem caminhos de publicação/merge e probes de credenciais; não foram copiados nem ativados.
+- #605 continua aberta em draft, `main`, `behind` (`854f34ac3fb4d557af475a3c2418875eced74ed9`); #609 continua aberta. A execução falhada terminou sem edição, escrita ou teste do modelo; `NATIVE_OPERATION_WITNESS` é o gate correto, não um defeito a relaxar. A evidência e os limites estão no [índice CI/VM](CI_VM_EVIDENCE_INDEX.md).
+
+Não se alteraram branches, PRs, workflows remotos ou permissões. Não foram criadas tags/releases nem executadas ações em dispositivos.
+
+## 1. Como interpretar la historia
 
 As PRs documentam hipóteses, código, testes e revisões em pontos diferentes de uma cadeia. **PR fechada não significa integrada**, PR merged para uma branch experimental não significa integrada em dev, CI verde não significa guest boot e boot Linux não significa dual boot Windows recuperável. Verificar sempre os campos state, merged, base.ref, head.sha, merge_commit_sha, checks e artefactos do HEAD exato.
 
