@@ -14,19 +14,33 @@ def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
     reporter = session.config.pluginmanager.get_plugin("terminalreporter")
     if reporter is None:
         return
-    expected_skip = (
+    expected_cachy_skip = (
         "Skipped: requires the pinned CachyOS #314 checkout; exercised by the dedicated workflow"
+    )
+    expected_bzd_skip = (
+        "Skipped: requires the pinned BZD-DEST-01 #267 checkout; "
+        "exercised by the dedicated workflow"
     )
     skipped = [
         report
         for report in reporter.stats.get("skipped", ())
         if not (
             isinstance(report, pytest.CollectReport)
-            and not os.environ.get("GASLUX_CACHY314_ROOT")
             and isinstance(report.longrepr, tuple)
-            and Path(report.longrepr[0]).resolve()
-            == Path(__file__).with_name("test_cachy_bcd_682_independent_rca.py").resolve()
-            and report.longrepr[2] == expected_skip
+            and (
+                (
+                    not os.environ.get("GASLUX_CACHY314_ROOT")
+                    and Path(report.longrepr[0]).resolve()
+                    == Path(__file__).with_name("test_cachy_bcd_682_independent_rca.py").resolve()
+                    and report.longrepr[2] == expected_cachy_skip
+                )
+                or (
+                    not os.environ.get("GASLUX_267_SOURCE")
+                    and Path(report.longrepr[0]).resolve()
+                    == Path(__file__).with_name("test_bzd_dest_01_cross_boundary.py").resolve()
+                    and report.longrepr[2] == expected_bzd_skip
+                )
+            )
         )
     ]
     incomplete = {

@@ -4,6 +4,7 @@ The real experimental #267 no-writer gate is imported at an immutable SHA
 in CI; no gate is reimplemented here. Known-gap tests explicitly show that
 required inputs are absent. They are NOT passed operational DENY tests.
 """
+
 from __future__ import annotations
 
 import copy
@@ -13,7 +14,14 @@ from pathlib import Path
 
 import pytest
 
-ROOT = Path(os.environ["GASLUX_267_SOURCE"]).resolve()
+BZD_SOURCE = os.environ.get("GASLUX_267_SOURCE")
+if not BZD_SOURCE:
+    pytest.skip(
+        "requires the pinned BZD-DEST-01 #267 checkout; exercised by the dedicated workflow",
+        allow_module_level=True,
+    )
+
+ROOT = Path(BZD_SOURCE).resolve()
 sys.path.insert(0, str(ROOT / "assets/live"))
 sys.path.insert(0, str(ROOT / "auto_tests/tests"))
 import libertix_prewrite_no_writer as gate  # noqa: E402
