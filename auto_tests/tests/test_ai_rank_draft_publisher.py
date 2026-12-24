@@ -38,6 +38,13 @@ def find_bash():
     return str(git_bash) if os.name == "nt" and git_bash.is_file() else shutil.which("bash")
 
 
+def require_bash():
+    bash = find_bash()
+    if not bash:
+        raise RuntimeError("bash is required for workflow regression tests")
+    return bash
+
+
 class DraftPublisherTests(unittest.TestCase):
     def setUp(self):
         original = (ROOT / publisher.TARGET).read_bytes()
@@ -77,6 +84,17 @@ class DraftPublisherTests(unittest.TestCase):
         self.assertEqual(len(extra.splitlines()), len(self.good.splitlines()))
         with self.assertRaisesRegex(ValueError, "single allowed correction"):
             publisher.validate_patch(self.bad, extra)
+
+    def test_allowed_line_outside_ranked_changes_rejected_by_ast(self):
+        before = (
+            "def ranked_changes(changes):\n"
+            "    return sorted(changes)\n"
+            "def other(changes):\n"
+            f"    {publisher.FAULT}\n"
+        ).encode()
+        after = before.replace(publisher.FAULT.encode(), publisher.FIXED.encode(), 1)
+        with self.assertRaisesRegex(ValueError, "Changed line is not exact ranking return"):
+            publisher.validate_patch(before, after)
 
     def test_simulated_evidence_rejected(self):
         self.report["simulated"] = True
@@ -123,6 +141,7 @@ class DraftPublisherTests(unittest.TestCase):
         self,
         current_sha=None,
         source=None,
+        ref_error=None,
         post_error=None,
         put_error=None,
         malformed_response=False,
@@ -147,6 +166,8 @@ class DraftPublisherTests(unittest.TestCase):
                 return {"object": {"sha": "b" * 40}} if branch_present else None
             if method == "POST" and route == "/git/refs":
                 branch_present = True
+                if ref_error:
+                    raise ref_error
                 return {"ok": True}
             if method == "POST" and route == "/pulls":
                 if post_error:
@@ -186,13 +207,14 @@ class DraftPublisherTests(unittest.TestCase):
             if (
                 current_sha != self.head
                 or source != self.bad
+                or ref_error
                 or post_error
                 or put_error
                 or malformed_response
             ):
                 expected_error = (
-                    type(post_error or put_error)
-                    if post_error or put_error
+                    type(ref_error or post_error or put_error)
+                    if ref_error or post_error or put_error
                     else KeyError
                     if malformed_response
                     else (ValueError, RuntimeError)
@@ -235,6 +257,16 @@ class DraftPublisherTests(unittest.TestCase):
         calls = self.run_mock_publish(malformed_response=True, retry=True)
         mutations = [(m, p) for m, p, _ in calls if m in ("POST", "PUT", "DELETE")]
         self.assertEqual([m for m, _ in mutations], ["POST", "PUT", "POST"])
+
+    def test_ambiguous_ref_creation_reports_branch_and_retry_fails(self):
+        with patch("builtins.print") as output:
+            calls = self.run_mock_publish(ref_error=TimeoutError("response lost"), retry=True)
+        output.assert_any_call(
+            "Branch creation failed or was uncertain; inspect proposal branch "
+            f"bot/ai-rank-repair-{self.head[:12]} manually"
+        )
+        mutations = [(m, p) for m, p, _ in calls if m in ("POST", "PUT", "DELETE")]
+        self.assertEqual(mutations, [("POST", "/git/refs")])
 
     def test_ambiguous_put_keeps_branch_and_retry_fails(self):
         with patch("builtins.print") as output:
@@ -335,9 +367,7 @@ class DraftPublisherTests(unittest.TestCase):
         assignment = (
             "discovered_tests=" + run.split("discovered_tests=", 1)[1].split("\n)\n", 1)[0] + "\n)"
         )
-        bash = find_bash()
-        if not bash:
-            self.skipTest("bash unavailable")
+        bash = require_bash()
         script = (
             "set -euo pipefail\n"
             "python3() { return 73; }\n"
@@ -354,9 +384,7 @@ class DraftPublisherTests(unittest.TestCase):
             '"$RUNNER_TEMP/dev-test/bin/python" -m pytest -o addopts= -v "${tests[@]}"',
             'fake_pytest "${tests[@]}"',
         )
-        bash = find_bash()
-        if not bash:
-            self.skipTest("bash unavailable")
+        bash = require_bash()
         test = "auto_tests/tests/test_ai_rank_draft_publisher.py"
         script = (
             "set -euo pipefail\n"
@@ -369,7 +397,35 @@ class DraftPublisherTests(unittest.TestCase):
         result = subprocess.run([bash, "-c", script], capture_output=True, text=True, timeout=30)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn(f"RAN:{test}", result.stdout)
+        self.assertIn(f"GASLUX_TEST_PASSED:{test}", result.stdout)
         self.assertIn("missing or invalid diff baseline", result.stderr)
+
+    def test_pytest_failure_does_not_emit_passed_markers(self):
+        tail = dev_workflow_run().split("selector_baseline_missing=0\n", 1)[1]
+        tail = tail.replace(
+            '"$RUNNER_TEMP/dev-test/bin/python" -m pytest -o addopts= -v "${tests[@]}"',
+            'fake_pytest "${tests[@]}"',
+        )
+        script = (
+            "set -euo pipefail\n"
+            "tests=()\n"
+            "fake_pytest() { return 7; }\n"
+            "discovered_tests='auto_tests/tests/test_ai_rank_draft_publisher.py'\n"
+            "selector_baseline_missing=0\n"
+            f"{tail}"
+        )
+        result = subprocess.run(
+            [require_bash(), "-c", script], capture_output=True, text=True, timeout=30
+        )
+        self.assertEqual(result.returncode, 7)
+        self.assertNotIn("GASLUX_TEST_PASSED:", result.stdout)
+
+    def test_workflow_shell_tests_fail_when_bash_unavailable(self):
+        with (
+            patch(f"{__name__}.find_bash", return_value=None),
+            self.assertRaisesRegex(RuntimeError, "bash is required"),
+        ):
+            require_bash()
 
 
 if __name__ == "__main__":
