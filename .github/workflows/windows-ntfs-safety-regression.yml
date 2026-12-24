@@ -7,6 +7,7 @@ on:
       - 'auto_tests/tests/test_windows_sharing_inventory.py'
       - 'auto_tests/tools/ntfs3g_loopback_integration.py'
       - 'auto_tests/tests/test_installation_contracts.py'
+      - 'auto_tests/pyproject.toml'
       - 'assets/live/libertix_installation_policy.py'
       - 'Scripts/config/Libertix.InstallationPolicy.json'
       - '.github/workflows/windows-ntfs-safety-regression.yml'
@@ -17,23 +18,32 @@ permissions:
 
 jobs:
   windows-ntfs-sharing:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: '3.11'
       - name: Install test dependencies
-        run: python -m pip install 'pytest>=9,<10' 'jsonschema>=4,<5'
-      - name: Verify sharing safety without block writes
-        run: python -m pytest -q auto_tests/tests/test_windows_sharing_inventory.py
+        run: python -m pip install 'pytest==9.0.2' 'jsonschema==4.25.1' 'ruff==0.13.3'
+      - name: Compile and lint sharing and contract code
+        run: |
+          python -m compileall -q assets/live/libertix_windows_sharing.py auto_tests/tools/ntfs3g_loopback_integration.py auto_tests/tests/test_windows_sharing_inventory.py auto_tests/tests/test_installation_contracts.py auto_tests/tests/test_ntfs3g_loopback_integration.py
+          python -m ruff check --config auto_tests/pyproject.toml assets/live/libertix_windows_sharing.py auto_tests/tools/ntfs3g_loopback_integration.py auto_tests/tests/test_windows_sharing_inventory.py auto_tests/tests/test_installation_contracts.py auto_tests/tests/test_ntfs3g_loopback_integration.py
+          python -m ruff format --check --config auto_tests/pyproject.toml assets/live/libertix_windows_sharing.py auto_tests/tools/ntfs3g_loopback_integration.py auto_tests/tests/test_windows_sharing_inventory.py auto_tests/tests/test_installation_contracts.py auto_tests/tests/test_ntfs3g_loopback_integration.py
+      - name: Verify sharing and installation contracts without block writes
+        run: python -m pytest -q auto_tests/tests/test_windows_sharing_inventory.py auto_tests/tests/test_installation_contracts.py auto_tests/tests/test_ntfs3g_loopback_integration.py
 
   ntfs3g-loopback-integration:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
       - name: Install NTFS-3G on the disposable runner
         run: |
           sudo -n apt-get update

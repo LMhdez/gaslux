@@ -320,8 +320,17 @@ def validate_existing_readonly_ntfs_mount(filesystems: Any) -> Path:
         raise RuntimeError("Existing Windows mount cannot prove NTFS-3G no-recovery mode")
     tokens = options.split(",")
     allowed = {
-        "ro", "norecover", "relatime", "strictatime", "noatime", "nodiratime",
-        "nosuid", "nodev", "noexec", "default_permissions", "allow_other",
+        "ro",
+        "norecover",
+        "relatime",
+        "strictatime",
+        "noatime",
+        "nodiratime",
+        "nosuid",
+        "nodev",
+        "noexec",
+        "default_permissions",
+        "allow_other",
     }
     if (
         len(tokens) != len(set(tokens))
@@ -329,25 +338,32 @@ def validate_existing_readonly_ntfs_mount(filesystems: Any) -> Path:
         or "rw" in tokens
         or "norecover" not in tokens
         or any(
-            token not in allowed
-            and not re.fullmatch(r"(?:user_id|group_id|blksize)=\d+", token)
+            token not in allowed and not re.fullmatch(r"(?:user_id|group_id|blksize)=\d+", token)
             for token in tokens
         )
     ):
-        raise RuntimeError("Existing Windows mount is not provably read-only without journal recovery")
+        raise RuntimeError(
+            "Existing Windows mount is not provably read-only without journal recovery"
+        )
     return Path(target)
+
+
+def readonly_ntfs3g_mount_command(device: Path, directory: Path) -> tuple[str, ...]:
+    return ("mount", "-t", "ntfs-3g", "-o", "ro,norecover", str(device), str(directory))
 
 
 @contextmanager
 def readonly_volume(device: Path):
-    mounted = run("findmnt", "-J", "-S", str(device), "-o", "TARGET,FSTYPE,OPTIONS", allow_no_match=True)
+    mounted = run(
+        "findmnt", "-J", "-S", str(device), "-o", "TARGET,FSTYPE,OPTIONS", allow_no_match=True
+    )
     if mounted:
         filesystems = json.loads(mounted)["filesystems"]
         yield validate_existing_readonly_ntfs_mount(filesystems)
         return
     run("ntfs-3g.probe", "--readwrite", str(device))
     with tempfile.TemporaryDirectory(prefix="libertix-sharing-", dir="/run") as directory:
-        run("mount", "-t", "ntfs-3g", "-o", "ro,norecover", str(device), directory)
+        run(*readonly_ntfs3g_mount_command(device, Path(directory)))
         try:
             yield Path(directory)
         finally:

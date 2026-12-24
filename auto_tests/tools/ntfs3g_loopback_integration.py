@@ -5,8 +5,10 @@ This test never formats or mounts a caller-selected block device. The only block
 device it may use is the /dev/loopN returned by its own losetup invocation, and
 that device must be proven to reference the exact temporary image before mkfs.
 """
+
 from __future__ import annotations
 
+import ast
 import hashlib
 import json
 import os
@@ -17,7 +19,7 @@ import subprocess
 import sys
 import tempfile
 import time
-from pathlib import Path
+from pathlib import Path, PurePath, PurePosixPath
 from typing import Any
 
 
@@ -60,7 +62,9 @@ def prove_owned_loop(loop_device: str, image: Path, original_stat: os.stat_resul
     device_stat = os.stat(loop_device)
     if not stat.S_ISBLK(device_stat.st_mode):
         raise RuntimeError(f"Returned path is not a block device: {loop_device}")
-    kind = command(["lsblk", "--nodeps", "--noheadings", "--output", "TYPE", loop_device]).stdout.strip()
+    kind = command(
+        ["lsblk", "--nodeps", "--noheadings", "--output", "TYPE", loop_device]
+    ).stdout.strip()
     if kind != "loop":
         raise RuntimeError(f"Block device type is not loop: {kind!r}")
     current = image.stat()
@@ -80,8 +84,12 @@ def prove_owned_loop(loop_device: str, image: Path, original_stat: os.stat_resul
 def find_mounts(mountpoint: Path) -> list[dict[str, Any]]:
     result = command(
         [
-            "findmnt", "--json", "--mountpoint", str(mountpoint),
-            "--output", "SOURCE,FSTYPE,OPTIONS,TARGET",
+            "findmnt",
+            "--json",
+            "--mountpoint",
+            str(mountpoint),
+            "--output",
+            "SOURCE,FSTYPE,OPTIONS,TARGET",
         ],
         check=False,
     )
@@ -96,7 +104,9 @@ def find_mounts(mountpoint: Path) -> list[dict[str, Any]]:
     return filesystems
 
 
-def validate_real_mount(filesystems: list[dict[str, Any]], mountpoint: Path, loop_device: str) -> dict[str, Any]:
+def validate_real_mount(
+    filesystems: list[dict[str, Any]], mountpoint: Path, loop_device: str
+) -> dict[str, Any]:
     if len(filesystems) != 1:
         raise RuntimeError(f"Mount state is ambiguous: expected one mount, got {len(filesystems)}")
     filesystem = filesystems[0]
@@ -112,16 +122,23 @@ def validate_real_mount(filesystems: list[dict[str, Any]], mountpoint: Path, loo
         raise RuntimeError("findmnt did not provide mount options")
     tokens = options.split(",")
     allowed = {
-        "ro", "relatime", "strictatime", "noatime", "nodiratime",
-        "nosuid", "nodev", "noexec", "default_permissions", "allow_other",
+        "ro",
+        "relatime",
+        "strictatime",
+        "noatime",
+        "nodiratime",
+        "nosuid",
+        "nodev",
+        "noexec",
+        "default_permissions",
+        "allow_other",
     }
     if (
         len(tokens) != len(set(tokens))
         or "ro" not in tokens
         or "rw" in tokens
         or any(
-            token not in allowed
-            and not re.fullmatch(r"(?:user_id|group_id|blksize)=\d+", token)
+            token not in allowed and not re.fullmatch(r"(?:user_id|group_id|blksize)=\d+", token)
             for token in tokens
         )
     ):
@@ -134,23 +151,74 @@ def validate_real_mount(filesystems: list[dict[str, Any]], mountpoint: Path, loo
     }
 
 
-def verify_ntfs3g_execve(trace_path: Path, loop_device: str, mountpoint: Path) -> str:
+def verify_ntfs3g_execve(trace_path: Path, loop_device: str, mountpoint: PurePath) -> str:
     trace = trace_path.read_text(encoding="utf-8", errors="replace")
-    candidates = [
-        line for line in trace.splitlines()
-        if "execve(" in line
-        and "ntfs-3g" in line
-        and "norecover" in line
-        and loop_device in line
-        and str(mountpoint) in line
-    ]
+    candidates = []
+    for line in trace.splitlines():
+        match = re.search(r'execve\("((?:\\.|[^"\\])*)",\s*\[', line)
+        if match is None or not line.rstrip().endswith("= 0"):
+            continue
+        argv_start = match.end() - 1
+        depth = 0
+        quoted = False
+        escaped = False
+        argv_end = None
+        for index in range(argv_start, len(line)):
+            character = line[index]
+            if quoted:
+                if escaped:
+                    escaped = False
+                elif character == "\\":
+                    escaped = True
+                elif character == '"':
+                    quoted = False
+                continue
+            if character == '"':
+                quoted = True
+            elif character == "[":
+                depth += 1
+            elif character == "]":
+                depth -= 1
+                if depth == 0:
+                    argv_end = index + 1
+                    break
+        if argv_end is None:
+            continue
+        try:
+            executable = ast.literal_eval(f'"{match.group(1)}"')
+            arguments = ast.literal_eval(line[argv_start:argv_end])
+        except (SyntaxError, ValueError):
+            continue
+        if not isinstance(executable, str) or not isinstance(arguments, list):
+            continue
+        if not all(isinstance(argument, str) for argument in arguments):
+            continue
+        if PurePosixPath(executable).name not in {"ntfs-3g", "mount.ntfs-3g"}:
+            continue
+        if loop_device not in arguments or str(mountpoint) not in arguments:
+            continue
+        options = set()
+        for index, argument in enumerate(arguments):
+            if argument == "-o" and index + 1 < len(arguments):
+                options.update(arguments[index + 1].split(","))
+            elif argument.startswith("-o") and len(argument) > 2:
+                options.update(argument[2:].split(","))
+        if {"ro", "norecover"}.issubset(options) and "rw" not in options:
+            candidates.append(line)
     if not candidates:
         raise RuntimeError(
-            "strace did not prove ntfs-3g received ro,norecover for the owned loop device"
+            "strace did not prove the NTFS-3G helper successfully received "
+            "ro,norecover for the owned loop device"
         )
-    if not any("ro" in line for line in candidates):
-        raise RuntimeError("strace did not prove the read-only option reached ntfs-3g")
     return candidates[-1]
+
+
+def production_mount_command(loop_device: str, mountpoint: Path) -> tuple[str, ...]:
+    assets_live = Path(__file__).resolve().parents[2] / "assets" / "live"
+    sys.path.insert(0, str(assets_live))
+    from libertix_windows_sharing import readonly_ntfs3g_mount_command
+
+    return readonly_ntfs3g_mount_command(Path(loop_device), mountpoint)
 
 
 def main() -> int:
@@ -215,11 +283,19 @@ def main() -> int:
 
         mountpoint.mkdir(mode=0o700)
         trace_path = workspace / "ntfs3g-execve.trace"
+        mount_command = production_mount_command(loop_device, mountpoint)
         trace_process = subprocess.Popen(
             [
-                "strace", "-f", "-qq", "-e", "trace=execve", "-s", "4096",
-                "-o", str(trace_path), "mount", "-t", "ntfs-3g", "-o", "ro,norecover",
-                loop_device, str(mountpoint),
+                "strace",
+                "-f",
+                "-qq",
+                "-e",
+                "trace=execve",
+                "-s",
+                "4096",
+                "-o",
+                str(trace_path),
+                *mount_command,
             ],
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
@@ -279,7 +355,9 @@ def main() -> int:
                         or os.stat(source).st_rdev != os.stat(loop_device).st_rdev
                         or mounted.get("fstype") != "fuseblk"
                     ):
-                        raise RuntimeError("Refusing to unmount a mount not proven to belong to this test")
+                        raise RuntimeError(
+                            "Refusing to unmount a mount not proven to belong to this test"
+                        )
                     command(["umount", str(mountpoint)])
                 if mountpoint.exists() and find_mounts(mountpoint):
                     raise RuntimeError("Test mount remains active; preserving temporary resources")
@@ -287,7 +365,9 @@ def main() -> int:
                     try:
                         stdout, stderr = trace_process.communicate(timeout=15)
                     except subprocess.TimeoutExpired as error:
-                        raise RuntimeError("strace did not exit after the test mount was detached") from error
+                        raise RuntimeError(
+                            "strace did not exit after the test mount was detached"
+                        ) from error
                     if trace_process.returncode != 0:
                         raise RuntimeError(
                             f"strace/mount exited with {trace_process.returncode}: {stderr[-2000:]}"
@@ -297,7 +377,9 @@ def main() -> int:
                     result["sha256After"] = hash_after
                     result["imageUnchanged"] = hash_before == hash_after
                     if hash_before != hash_after and failure is None:
-                        failure = RuntimeError("Backing image SHA-256 changed across the read-only mount")
+                        failure = RuntimeError(
+                            "Backing image SHA-256 changed across the read-only mount"
+                        )
                 prove_owned_loop(loop_device, image, original_stat)
                 command(["losetup", "--detach", loop_device])
                 backing = Path("/sys/class/block") / Path(loop_device).name / "loop/backing_file"
@@ -307,12 +389,18 @@ def main() -> int:
             except Exception as error:
                 cleanup_errors.append(str(error))
         elif loop_device and not loop_owned:
-            cleanup_errors.append("Loop ownership could not be proven; device and image were left untouched")
+            cleanup_errors.append(
+                "Loop ownership could not be proven; device and image were left untouched"
+            )
         elif loop_device is None:
             try:
                 if mountpoint.exists():
                     mountpoint.rmdir()
-                if trace_path is not None and trace_path.parent == workspace and trace_path.is_file():
+                if (
+                    trace_path is not None
+                    and trace_path.parent == workspace
+                    and trace_path.is_file()
+                ):
                     trace_path.unlink()
                 if image.exists():
                     image.unlink()
@@ -327,14 +415,18 @@ def main() -> int:
                     mountpoint.rmdir()
                 if trace_path is not None and trace_path.parent == workspace:
                     if trace_path.is_symlink():
-                        raise RuntimeError("Refusing to remove an unexpected symlink in the temporary workspace")
+                        raise RuntimeError(
+                            "Refusing to remove an unexpected symlink in the temporary workspace"
+                        )
                     if trace_path.is_file():
                         trace_path.unlink()
                 if image.exists():
                     image.unlink()
                 remaining = sorted(entry.name for entry in workspace.iterdir())
                 if remaining:
-                    raise RuntimeError(f"Unexpected temporary entries remain; preserving them: {remaining!r}")
+                    raise RuntimeError(
+                        f"Unexpected temporary entries remain; preserving them: {remaining!r}"
+                    )
                 workspace.rmdir()
                 result["temporaryResourcesRemoved"] = True
             except Exception as error:
@@ -371,4 +463,4 @@ if __name__ == "__main__":
         raise SystemExit(main())
     except Exception as error:
         print(f"NTFS loopback integration failed: {error}", file=sys.stderr)
-        raise SystemExit(1)
+        raise SystemExit(1) from None
