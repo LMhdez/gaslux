@@ -4,6 +4,12 @@
 document is not evidence of Zorin installation, disk-write authorization,
 Windows dual boot, BCD/WinRE recovery or in-place rollback.
 
+The historical audit and CI records below describe their named source heads,
+not the current candidate. The local candidate prepared on 24 December 2026
+uses dev `40436377e11b5f5f6cc436e774319204e26bf88f`; its canonical GPT reader
+blob is `ce9f2887123b5374aa46930e43248aadf59d592f`. No historical CI run
+validates this uncommitted composition.
+
 ## Identity and dependency history
 
 - Zorin [PR #264](https://github.com/LMhdez/gaslux/pull/264):
@@ -190,7 +196,7 @@ original Windows COW/rootfs ancestry MUST NOT be included in a dev merge.
 
 A minimal eight-file clean-dev composition was repeated against exact
 dev commit 8e68a475d6397ba8fef2e0f9f83758545e202a5f. The
-current canonical dev GPT reader's Git blob was verified as
+then-canonical dev GPT reader's Git blob was verified as
 e82a401d5a160bfb5ca232b9a820417347dfc22a.
 This is a different exact blob from the original #307 merge blob
 e599e532fe3cc1139c1833f27035c668c73e6926, but both expose
@@ -269,3 +275,5 @@ O HEAD `79264bd147f5d3e71de59b0f126e5906cfafa52e` da PR #281 confirmou dois jobs
 - O [HEAD actualizado #281](https://github.com/LMhdez/gaslux/pull/281/commits/a26c0cda741323f0d4457aa662daa85279e726e5) `a26c0cda741323f0d4457aa662daa85279e726e5` tem dois checks **SUCCESS** em [Actions #45029971598](https://github.com/LMhdez/gaslux/actions/runs/45029971598). Os quatro blobs operacionais copiados para a reconciliação permanecem idênticos aos do HEAD anterior `79264bd`.
 - Criada [PR #328](https://github.com/LMhdez/gaslux/pull/328) em **draft**, baseada directamente em `dev` `8e68a475d6397ba8fef2e0f9f83758545e202a5f`, sem incorporar a ancestralidade #264. A CI da primeira versão `ee3743f9332361ec1cf584d276f3b6777c26b4b2` terminou **SUCCESS** em [Actions #45030158071](https://github.com/LMhdez/gaslux/actions/runs/45030158071). Incluiu regressões sintéticas Zorin e GPT/FD, compileall, Ruff e JSON Schema. **Este resultado inicial não valida automaticamente commits posteriores na PR.**
 - Mantém-se bloqueado o merge até revisão Safety independente da nova composição e checks verdes no HEAD final. Nenhuma destas Actions prova instalação, arranque Windows/Linux, actualização, rollback ou autorização de escrita.
+
+O [run histórico #45030297731](https://github.com/LMhdez/gaslux/actions/runs/45030297731) passou no HEAD #328 `f801d762a285b6a7b65d8f460cb857c1216909cf`; não valida o candidato local atualizado.

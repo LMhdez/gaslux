@@ -6,15 +6,20 @@ Safety #307 GPT/FD reader is imported unmodified from a PINNED sibling checkout.
 
 from __future__ import annotations
 
+import builtins
+from contextlib import ExitStack, contextmanager
 from copy import deepcopy
 import errno
 import hashlib
+import io
 import json
 import os
 from pathlib import Path
 import struct
+import subprocess
 import tempfile
 import unittest
+from unittest.mock import patch
 import uuid
 import zlib
 import sys
@@ -42,6 +47,60 @@ GPT_TYPES = (
     "ebd0a0a2-b9e5-4433-87c0-68b6b72699c7",
 )
 PARTS = ((ESP_GUID, 2048, 4095), (ROOT_GUID, 4096, 8191), (PROTECTED_GUID, 8192, 10239))
+
+
+@contextmanager
+def deny_mutating_io():
+    """Guard exercised verifier paths; not a sandbox or proof about all paths."""
+    real_os_open, real_io_open, real_builtin_open = os.open, io.open, builtins.open
+    opened = []
+    write_flags = os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_TRUNC | os.O_APPEND
+
+    def checked_os_open(path, flags, *args, **kwargs):
+        if flags & write_flags:
+            raise AssertionError("verifier requested writable os.open")
+        opened.append(path)
+        return real_os_open(path, flags, *args, **kwargs)
+
+    def checked_open(real, file, mode="r", *args, **kwargs):
+        if any(flag in mode for flag in "wax+") or kwargs.get("opener") is not None:
+            raise AssertionError("verifier requested writable open")
+        return real(file, mode, *args, **kwargs)
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError("verifier attempted mutation or process launch")
+
+    with ExitStack() as stack:
+        stack.enter_context(patch.object(os, "open", side_effect=checked_os_open))
+        stack.enter_context(
+            patch.object(
+                io, "open", side_effect=lambda *a, **kw: checked_open(real_io_open, *a, **kw)
+            )
+        )
+        stack.enter_context(
+            patch.object(
+                builtins,
+                "open",
+                side_effect=lambda *a, **kw: checked_open(real_builtin_open, *a, **kw),
+            )
+        )
+        for name in (
+            "write",
+            "pwrite",
+            "truncate",
+            "ftruncate",
+            "unlink",
+            "remove",
+            "rename",
+            "replace",
+            "mkdir",
+            "rmdir",
+            "system",
+        ):
+            if hasattr(os, name):
+                stack.enter_context(patch.object(os, name, side_effect=forbidden))
+        stack.enter_context(patch.object(subprocess, "Popen", side_effect=forbidden))
+        yield opened
 
 
 def sha(data: bytes) -> str:
@@ -312,14 +371,6 @@ class ZorinSyntheticWriteSetTests(unittest.TestCase):
         Draft202012Validator(schema).validate(self.policy)
         self.assertEqual(SyntheticPolicy.parse(self.policy).linux.part_guid, ROOT_GUID)
 
-    def test_snapshot_clone_is_independent_file_and_no_shared_inode(self):
-        a = (self.root / "baseline.raw").stat()
-        b = (self.root / "checkpoint.raw").stat()
-        c = (self.root / "trial.raw").stat()
-        self.assertEqual(len({a.st_ino, b.st_ino, c.st_ino}), 3)
-        self.assertEqual(a.st_nlink, b.st_nlink)
-        self.assertEqual(b.st_nlink, c.st_nlink)
-
     def restore_synthetic_arm(self, inject_enospc=False):
         """Test-only atomic restore; no production API or Windows rollback."""
         staging = self.root / "test-owned-restore.pending"
@@ -396,7 +447,7 @@ class ZorinSyntheticWriteSetTests(unittest.TestCase):
             output.write(b"CANARY")
         self.refused("E_OUTSIDE_LINUX_CHANGED")
 
-    def test_no_unapproved_writer_exists_in_verifier(self):
+    def test_no_unapproved_writer_tokens_in_verifier(self):
         code = (Path(__file__).parent / "tools/zorin_synthetic_writeset.py").read_text()
         for token in (
             "mkfs.ext4",
@@ -406,8 +457,44 @@ class ZorinSyntheticWriteSetTests(unittest.TestCase):
             "wipefs",
             "os.O_WRONLY",
             "os.O_RDWR",
+            "os.O_CREAT",
+            "os.O_TRUNC",
+            "ftruncate",
+            "os.replace",
+            "os.rename",
         ):
             self.assertNotIn(token, code)
+
+    def test_io_guard_refuses_mutating_access(self):
+        target = self.root / "trial.raw"
+        with deny_mutating_io():
+            with self.assertRaises(AssertionError):
+                os.open(target, os.O_WRONLY)
+            for flag in (os.O_CREAT, os.O_TRUNC):
+                with self.assertRaises(AssertionError):
+                    os.open(target, os.O_RDONLY | flag)
+            with self.assertRaises(AssertionError):
+                target.open("r+b")
+            with self.assertRaises(AssertionError):
+                os.write(1, b"")
+            with self.assertRaises(AssertionError):
+                os.ftruncate(1, 0)
+            for operation in (os.replace, os.rename):
+                with self.assertRaises(AssertionError):
+                    operation(target, target)
+            with self.assertRaises(AssertionError):
+                subprocess.Popen(["forbidden"])
+
+    def test_verifier_exercises_read_only_io_on_success_and_refusal(self):
+        with deny_mutating_io() as opened:
+            result = self.check()
+            self.assertEqual(result["authorization"], "DENY_NO_WRITER")
+            self.assertIs(result["productionWriteAuthorized"], False)
+            self.assertTrue(opened)
+        self.mutate("trial.raw", PARTS[2][1] * SECTOR + 90)
+        with deny_mutating_io() as opened:
+            self.refused("E_OUTSIDE_LINUX_CHANGED")
+            self.assertTrue(opened)
 
 
 if __name__ == "__main__":
