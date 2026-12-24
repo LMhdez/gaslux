@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+from contextlib import ExitStack
 from pathlib import Path
 import shutil
 import subprocess
@@ -335,7 +336,7 @@ class VmLifecycleRunnerTests(unittest.TestCase):
                 self.assertEqual(events, ["shutdown", "offline"] if clean and requested else ["shutdown"])
                 first = receipt["phases"][0]
                 self.assertTrue(first["guest_boot_verified"])
-                self.assertEqual(first["clean_shutdown_verified"], clean and requested)
+                self.assertEqual(first["guest_shutdown_event_verified"], clean and requested)
                 self.assertFalse(first["verified"])
                 self.assertFalse(receipt["full_lifecycle_verified"])
                 self.assertFalse(any(row["executed"] for row in receipt["phases"][1:]))
@@ -373,10 +374,12 @@ class VmLifecycleRunnerTests(unittest.TestCase):
         proc.wait.return_value = 0
 
         def confirm(stream):
-            return runner.confirm_windows_shutdown(proc, (mock.Mock(), io.BytesIO(stream)))
+            monitor = runner.QmpMonitor(mock.Mock(), io.BytesIO(stream))
+            return runner.confirm_windows_shutdown(proc, monitor)
 
         for stream in (
             b"", event("RESET") + clean, event("POWERDOWN"),
+            event("SUSPEND"), event("SUSPEND_DISK"), event("WAKEUP"),
             event("SHUTDOWN", guest=False, reason="host-signal"),
             event("SHUTDOWN", guest=False, reason="host-qmp-quit"),
             event("SHUTDOWN", guest=True, reason="guest-reset"),
@@ -394,6 +397,52 @@ class VmLifecycleRunnerTests(unittest.TestCase):
         proc.wait.side_effect = subprocess.TimeoutExpired("qemu", 90)
         with self.assertRaises(subprocess.TimeoutExpired):
             confirm(clean)
+
+    def test_noninteractive_linux_requests_qmp_shutdown_before_confirmation(self):
+        proc = mock.Mock()
+        monitor = mock.Mock()
+        calls = []
+        monitor.execute.side_effect = lambda *args, **kwargs: calls.append("powerdown")
+
+        def confirm(actual_proc, actual_monitor):
+            self.assertIs(actual_proc, proc)
+            self.assertIs(actual_monitor, monitor)
+            calls.append("confirm")
+            return {"event": "SHUTDOWN"}
+
+        with mock.patch.object(runner, "confirm_guest_shutdown", side_effect=confirm):
+            result = runner.request_and_confirm_linux_shutdown(proc, monitor)
+
+        self.assertEqual(result, {"event": "SHUTDOWN"})
+        self.assertEqual(calls, ["powerdown", "confirm"])
+        self.assertEqual(
+            monitor.execute.call_args.args,
+            ("system_powerdown", "gaslux-system-powerdown"),
+        )
+
+        monitor.execute.side_effect = runner.HarnessError("QMP rejected powerdown")
+        with mock.patch.object(runner, "confirm_guest_shutdown") as confirm_mock:
+            with self.assertRaises(runner.HarnessError):
+                runner.request_and_confirm_linux_shutdown(proc, monitor)
+        confirm_mock.assert_not_called()
+
+    def test_qmp_command_correlates_response_and_preserves_interleaved_events(self):
+        event = {"event": "STOP", "data": {}}
+        response = {"return": {}, "id": "gaslux-system-powerdown"}
+        reader = io.BytesIO(
+            (json.dumps(event) + "\n" + json.dumps(response) + "\n").encode()
+        )
+        sock = mock.Mock()
+        monitor = runner.QmpMonitor(sock, reader)
+
+        self.assertEqual(
+            monitor.execute("system_powerdown", "gaslux-system-powerdown", timeout=1.0),
+            {},
+        )
+        self.assertEqual(monitor.read_event(1.0), event)
+        sent = json.loads(sock.sendall.call_args.args[0])
+        self.assertEqual(sent["execute"], "system_powerdown")
+        self.assertEqual(sent["id"], "gaslux-system-powerdown")
 
     def test_lifecycle_workflow_p0_contracts(self):
         import re
@@ -496,6 +545,7 @@ class VmLifecycleRunnerTests(unittest.TestCase):
             runner.select_boot_entry_number(dup_efi, "Windows Boot Manager")
 
     def test_parse_transaction_ledger_positive_and_negative(self):
+        recovery_id = "b" * 32
         valid = json.dumps({
             "schemaVersion": 1,
             "planId": "a" * 32,
@@ -503,57 +553,468 @@ class VmLifecycleRunnerTests(unittest.TestCase):
             "phase": "completed",
             "completedSteps": ["windows.preflight-verified", "linux.completed"],
             "failure": None,
-            "recoveryRunId": "run-1",
+            "recoveryRunId": recovery_id,
         })
-        parsed = runner.parse_transaction_ledger(valid, expected_run_id="run-1")
+        parsed = runner.parse_transaction_ledger(
+            valid, expected_recovery_run_id=recovery_id
+        )
         self.assertEqual(parsed["status"], "completed")
 
         for label, bad in (
             ("invalid_json", "{not-json"),
             ("not_object", "[]"),
-            ("incomplete_status", json.dumps({"status": "running", "phase": "completed", "completedSteps": ["a"]})),
-            ("incomplete_phase", json.dumps({"status": "completed", "phase": "live", "completedSteps": ["a"]})),
-            ("has_failure", json.dumps({"status": "completed", "phase": "completed", "completedSteps": ["a"], "failure": {"msg": "boom"}})),
-            ("empty_steps", json.dumps({"status": "completed", "phase": "completed", "completedSteps": []})),
+            ("incomplete_status", json.dumps({"planId": "a" * 32, "status": "running", "phase": "completed", "completedSteps": ["a"], "recoveryRunId": recovery_id})),
+            ("incomplete_phase", json.dumps({"planId": "a" * 32, "status": "completed", "phase": "live", "completedSteps": ["a"], "recoveryRunId": recovery_id})),
+            ("has_failure", json.dumps({"planId": "a" * 32, "status": "completed", "phase": "completed", "completedSteps": ["a"], "failure": {"msg": "boom"}, "recoveryRunId": recovery_id})),
+            ("empty_steps", json.dumps({"planId": "a" * 32, "status": "completed", "phase": "completed", "completedSteps": [], "recoveryRunId": recovery_id})),
             ("wrong_run_id", valid),
+            ("missing_run_id", json.dumps({
+                "planId": "a" * 32,
+                "status": "completed",
+                "phase": "completed",
+                "completedSteps": ["windows.preflight-verified"],
+            })),
         ):
             with self.subTest(label=label):
                 with self.assertRaises(runner.HarnessError):
                     runner.parse_transaction_ledger(
-                        bad, expected_run_id="run-999" if label == "wrong_run_id" else "run-1"
+                        bad,
+                        expected_recovery_run_id=(
+                            "c" * 32 if label == "wrong_run_id" else recovery_id
+                        ),
                     )
+
+    def test_interactive_install_requires_a_valid_reported_transaction_ledger(self):
+        recovery_id = "b" * 32
+        with self.assertRaisesRegex(runner.HarnessError, "without reporting a transaction ledger"):
+            runner.parse_interactive_install_report(
+                "GASLUX_INSTALLER_RC=0\n",
+                expected_recovery_run_id=recovery_id,
+            )
+
+        incomplete = json.dumps(
+            {
+                "planId": "a" * 32,
+                "status": "running",
+                "phase": "completed",
+                "completedSteps": ["windows.preflight-verified"],
+                "failure": None,
+                "recoveryRunId": recovery_id,
+            }
+        )
+        with self.assertRaisesRegex(runner.HarnessError, "Incomplete installation ledger"):
+            runner.parse_interactive_install_report(
+                f"GASLUX_INSTALLER_RC=0\nGASLUX_LEDGER_JSON={incomplete}\n",
+                expected_recovery_run_id=recovery_id,
+            )
+
+        complete = json.dumps(
+            {
+                "planId": "a" * 32,
+                "status": "completed",
+                "phase": "completed",
+                "completedSteps": ["windows.preflight-verified", "linux.completed"],
+                "failure": None,
+                "recoveryRunId": recovery_id,
+            }
+        )
+        report = runner.parse_interactive_install_report(
+            f"GASLUX_INSTALLER_RC=0\nGASLUX_LEDGER_JSON={complete}\n",
+            expected_recovery_run_id=recovery_id,
+        )
+        self.assertEqual(report["installer_exit_code"], "0")
+        self.assertEqual(report["ledger_status"], "completed")
+        self.assertEqual(report["ledger_recovery_run_id_binding"], "verified")
+
+        unbound = json.loads(complete)
+        unbound.pop("recoveryRunId")
+        with self.assertRaisesRegex(runner.HarnessError, "no recoveryRunId"):
+            runner.parse_interactive_install_report(
+                f"GASLUX_INSTALLER_RC=0\nGASLUX_LEDGER_JSON={json.dumps(unbound)}\n",
+                expected_recovery_run_id=recovery_id,
+            )
+
+        with self.assertRaisesRegex(runner.HarnessError, "expected recoveryRunId"):
+            runner.parse_interactive_install_report(
+                "GASLUX_INSTALLER_RC=0\n",
+                expected_recovery_run_id="12345-1",
+            )
+
+    def test_lifecycle_skips_install_without_trusted_recovery_id(self):
+        args = runner.parse_args(
+            [
+                "--overlay", "auto_tests/unbound-install-test.qcow2",
+                "--firmware", "bios-mbr",
+                "--distro", "mint",
+                "--evidence-dir", "auto_tests",
+                "--receipt", "auto_tests/unbound-install-receipt.json",
+                "--persist-overlay",
+                "--interactive-linux",
+                "--force-tcg",
+            ]
+        )
+        temp_context = mock.MagicMock()
+        temp_context.__enter__.return_value = "auto_tests"
+        integrity = {field: False for field in runner.guest_seed.INTEGRITY_FIELDS}
+        popen = mock.Mock()
+        patches = (
+            mock.patch.object(
+                runner, "LIFECYCLE_PHASES",
+                (runner.LifecyclePhase(
+                    "linux_install_handoff", (), requires_iso=False, interactive_markers=()
+                ),),
+            ),
+            mock.patch.object(runner.boot_harness, "validate_compatibility"),
+            mock.patch.object(runner, "validate_regular_file_path"),
+            mock.patch.object(runner, "build_phase_qemu_command", return_value=["qemu"]),
+            mock.patch.object(runner.subprocess, "Popen", new=popen),
+            mock.patch.object(runner.tempfile, "TemporaryDirectory", return_value=temp_context),
+            mock.patch.object(runner.Path, "mkdir"),
+            mock.patch.object(runner.Path, "unlink"),
+            mock.patch.object(runner.Path, "is_file", return_value=False),
+            mock.patch.object(runner.Path, "read_text", return_value=""),
+            mock.patch.object(runner.Path, "write_text"),
+            mock.patch.object(
+                runner.guest_seed, "verify_windows_integrity_pair",
+                return_value=(integrity, {}, {}),
+            ),
+            mock.patch.object(runner.guest_seed, "verify_windows_geometry", return_value=(False, [])),
+        )
+        with ExitStack() as stack:
+            for patcher in patches:
+                stack.enter_context(patcher)
+            receipt = runner.run_lifecycle(args)
+
+        self.assertFalse(popen.called)
+        install_phase = receipt["phases"][0]
+        self.assertFalse(install_phase["executed"])
+        self.assertFalse(install_phase["verified"])
+        self.assertEqual(install_phase["skip_reason"], "trusted_recovery_run_id_unavailable")
+        self.assertFalse(receipt["full_lifecycle_verified"])
+
+    def test_run_id_is_validated_and_shell_values_are_quoted(self):
+        self.assertEqual(runner.validate_run_id("12345-1"), "12345-1")
+        self.assertEqual(
+            runner.shell_assignment("GASLUX_PKG_AFTER", "2; echo injected"),
+            "GASLUX_PKG_AFTER='2; echo injected'",
+        )
+        for run_id in (
+            "bad;id",
+            "$(touch marker)",
+            "bad`id",
+            "bad id",
+            " 12345-1",
+        ):
+            with self.subTest(run_id=run_id):
+                with self.assertRaisesRegex(runner.HarnessError, "--run-id"):
+                    runner.validate_run_id(run_id)
+
+        args = runner.parse_args(
+            [
+                "--overlay", "auto_tests/invalid-run-id.qcow2",
+                "--firmware", "bios-mbr",
+                "--distro", "mint",
+                "--evidence-dir", "auto_tests",
+                "--receipt", "auto_tests/invalid-run-id-receipt.json",
+                "--dry-run",
+            ]
+        )
+        args.run_id = "run;touch"
+        with mock.patch.object(runner.boot_harness, "validate_compatibility"):
+            with self.assertRaisesRegex(runner.HarnessError, "--run-id"):
+                runner.run_lifecycle(args)
+
+    def test_linux_login_username_rejects_control_characters_before_serial_input(self):
+        self.assertEqual(runner.validate_linux_username("gaslux"), "gaslux")
+        for username in ("gaslux\nGASLUX_INSTALL_OK", "gaslux\r", "gaslux\x00"):
+            with self.subTest(username=repr(username)):
+                with self.assertRaisesRegex(runner.HarnessError, "--linux-user"):
+                    runner.validate_linux_username(username)
+
+        console = mock.Mock()
+        with self.assertRaisesRegex(runner.HarnessError, "--linux-user"):
+            runner._drive_linux_phase(
+                phase_name="installed_linux_boot",
+                console=console,
+                distro="mint",
+                run_id="12345-1",
+                linux_user="gaslux\nGASLUX_INSTALL_OK",
+                linux_password="",
+                timeout_s=1,
+            )
+        console.read_until.assert_not_called()
+
+        args = runner.parse_args(
+            [
+                "--overlay", "auto_tests/invalid-login-user.qcow2",
+                "--firmware", "bios-mbr",
+                "--distro", "mint",
+                "--evidence-dir", "auto_tests",
+                "--receipt", "auto_tests/invalid-login-user-receipt.json",
+                "--dry-run",
+            ]
+        )
+        args.linux_user = "gaslux\nGASLUX_INSTALL_OK"
+        with self.assertRaisesRegex(runner.HarnessError, "--linux-user"):
+            runner.run_lifecycle(args)
+
+    def test_rollback_driver_uses_only_bound_recovery_id(self):
+        console = mock.Mock()
+        console.log_path = Path("auto_tests/rollback-driver-serial.log")
+        console.read_until.return_value = b"# "
+        console.drain.return_value = b""
+        expected_id = "a" * 32
+        workflow_id = "12345-9"
+        with (
+            mock.patch.object(runner.guest_seed, "expected_os_release_id", return_value="mint"),
+            mock.patch.object(
+                runner.guest_seed,
+                "parse_kv_markers",
+                return_value=(
+                    {
+                        "GASLUX_ROLLBACK_RC": "0",
+                        "GASLUX_EFI_REMOVED": "1",
+                        "GASLUX_WIN_ENTRY_OK": "1",
+                    },
+                    [],
+                ),
+            ),
+            mock.patch.object(runner.Path, "read_text", return_value=""),
+        ):
+            result = runner._drive_linux_phase(
+                phase_name="uninstall_and_rollback",
+                console=console,
+                distro="mint",
+                run_id=workflow_id,
+                expected_recovery_run_id=expected_id,
+                linux_user="gaslux",
+                linux_password="",
+                timeout_s=1,
+            )
+
+        self.assertEqual(result["rollback_exit_code"], "0")
+        rollback_command = console.sendline.call_args.args[0]
+        self.assertIn(f"--recovery-run-id {expected_id}", rollback_command)
+        self.assertIn(f"RECOVERY_RUN_ID={expected_id}", rollback_command)
+        self.assertNotIn(workflow_id, rollback_command)
+
+        with self.assertRaisesRegex(runner.HarnessError, "trusted expected recoveryRunId"):
+            runner._drive_linux_phase(
+                phase_name="uninstall_and_rollback",
+                console=console,
+                distro="mint",
+                run_id=workflow_id,
+                linux_user="gaslux",
+                linux_password="",
+                timeout_s=1,
+            )
+
+    def test_lifecycle_skips_rollback_without_trusted_recovery_id(self):
+        args = runner.parse_args(
+            [
+                "--overlay", "auto_tests/unbound-rollback-test.qcow2",
+                "--firmware", "bios-mbr",
+                "--distro", "mint",
+                "--evidence-dir", "auto_tests",
+                "--receipt", "auto_tests/unbound-rollback-receipt.json",
+                "--persist-overlay",
+                "--interactive-linux",
+                "--force-tcg",
+            ]
+        )
+        temp_context = mock.MagicMock()
+        temp_context.__enter__.return_value = "auto_tests"
+        popen = mock.Mock()
+        patches = (
+            mock.patch.object(
+                runner, "LIFECYCLE_PHASES",
+                (runner.LifecyclePhase(
+                    "uninstall_and_rollback", (), interactive_markers=()
+                ),),
+            ),
+            mock.patch.object(runner.boot_harness, "validate_compatibility"),
+            mock.patch.object(runner, "validate_regular_file_path"),
+            mock.patch.object(runner, "build_phase_qemu_command", return_value=["qemu"]),
+            mock.patch.object(runner.subprocess, "Popen", new=popen),
+            mock.patch.object(runner.tempfile, "TemporaryDirectory", return_value=temp_context),
+            mock.patch.object(runner.Path, "mkdir"),
+            mock.patch.object(runner.Path, "unlink"),
+            mock.patch.object(runner.Path, "is_file", return_value=False),
+            mock.patch.object(runner.Path, "read_text", return_value=""),
+            mock.patch.object(runner.Path, "write_text"),
+        )
+        with ExitStack() as stack:
+            for patcher in patches:
+                stack.enter_context(patcher)
+            receipt = runner.run_lifecycle(args)
+
+        self.assertFalse(popen.called)
+        rollback_phase = receipt["phases"][0]
+        self.assertFalse(rollback_phase["executed"])
+        self.assertFalse(rollback_phase["verified"])
+        self.assertEqual(
+            rollback_phase["skip_reason"],
+            "trusted_recovery_run_id_unavailable",
+        )
+        self.assertFalse(
+            receipt["rollback_driver_evidence"]["expected_recovery_run_id_supplied"]
+        )
+        self.assertFalse(receipt["full_lifecycle_verified"])
+
+    def test_post_uninstall_windows_failure_invalidates_rollback_phase(self):
+        phase_result = {
+            "phase": "uninstall_and_rollback",
+            "verified": True,
+            "failure_diagnosis": "ok",
+        }
+        runner.invalidate_rollback_phase_after_windows_failure(
+            phase_result,
+            {"verified": False, "error": "post-uninstall boot timed out"},
+        )
+        self.assertFalse(phase_result["verified"])
+        self.assertEqual(
+            phase_result["failure_diagnosis"],
+            "post_uninstall_windows_verification_failed",
+        )
+
+    def test_run_lifecycle_marks_driver_only_rollback_incomplete_after_windows_failure(self):
+        args = runner.parse_args(
+            [
+                "--overlay", "auto_tests/rollback-driver-test.qcow2",
+                "--firmware", "bios-mbr",
+                "--distro", "mint",
+                "--evidence-dir", "auto_tests",
+                "--receipt", "auto_tests/rollback-driver-test-receipt.json",
+                "--persist-overlay",
+                "--interactive-linux",
+                "--force-tcg",
+            ]
+        )
+        stderr = mock.MagicMock()
+        stderr.seek.return_value = 0
+        stderr.read.return_value = b""
+        stderr_context = mock.MagicMock()
+        stderr_context.__enter__.return_value = stderr
+        temp_context = mock.MagicMock()
+        temp_context.__enter__.return_value = "auto_tests"
+        monitor_context = mock.MagicMock()
+        monitor_context.__enter__.return_value = mock.Mock()
+        process = mock.Mock(returncode=0)
+        integrity = {field: False for field in runner.guest_seed.INTEGRITY_FIELDS}
+        receipt_writes = []
+
+        def capture_receipt_write(path, text, *args, **kwargs):
+            if path.name == "rollback-driver-test-receipt.json":
+                receipt_writes.append(text)
+            return len(text)
+
+        patches = (
+            mock.patch.object(
+                runner, "LIFECYCLE_PHASES",
+                (runner.LifecyclePhase("uninstall_and_rollback", (), interactive_markers=()),),
+            ),
+            mock.patch.object(
+                runner, "resolve_trusted_recovery_run_id", return_value="b" * 32
+            ),
+            mock.patch.object(runner.boot_harness, "validate_compatibility"),
+            mock.patch.object(runner, "validate_regular_file_path"),
+            mock.patch.object(runner, "build_phase_qemu_command", return_value=["qemu"]),
+            mock.patch.object(runner.subprocess, "Popen", return_value=process),
+            mock.patch.object(runner, "SerialConsole", return_value=mock.Mock()),
+            mock.patch.object(runner, "windows_monitor", return_value=monitor_context),
+            mock.patch.object(runner, "collect_phase_marker_evidence", return_value=((), True, [], [])),
+            mock.patch.object(
+                runner, "_drive_linux_phase",
+                return_value={"rollback_exit_code": "0", "efi_removed": True, "win_entry_ok": True},
+            ),
+            mock.patch.object(runner, "confirm_guest_shutdown", return_value={"event": "SHUTDOWN"}),
+            mock.patch.object(runner, "confirm_windows_shutdown", return_value={"event": "SHUTDOWN"}),
+            mock.patch.object(
+                runner, "wait_for_serial_markers",
+                return_value=(True, ["GASLUX_WINDOWS_UNINSTALL_OK"], []),
+            ),
+            mock.patch.object(runner.guest_seed, "parse_windows_integrity_markers", return_value={}),
+            mock.patch.object(runner, "_terminate_process"),
+            mock.patch.object(runner.tempfile, "TemporaryDirectory", return_value=temp_context),
+            mock.patch.object(runner.tempfile, "TemporaryFile", return_value=stderr_context),
+            mock.patch.object(runner.Path, "mkdir"),
+            mock.patch.object(runner.Path, "unlink"),
+            mock.patch.object(runner.Path, "is_file", return_value=False),
+            mock.patch.object(runner.Path, "read_text", return_value=""),
+            mock.patch.object(runner.Path, "write_text", new=capture_receipt_write),
+            mock.patch.object(
+                runner.guest_seed, "verify_windows_integrity_pair",
+                return_value=(integrity, {}, {}),
+            ),
+            mock.patch.object(runner.guest_seed, "verify_windows_geometry", return_value=(False, [])),
+        )
+        with ExitStack() as stack:
+            for patcher in patches:
+                stack.enter_context(patcher)
+            receipt = runner.run_lifecycle(args)
+
+        rollback_phase = receipt["phases"][0]
+        self.assertFalse(rollback_phase["verified"])
+        self.assertEqual(
+            rollback_phase["failure_diagnosis"],
+            "post_uninstall_windows_verification_failed",
+        )
+        self.assertTrue(receipt["rollback_driver_evidence"]["driver_checks_verified"])
+        self.assertTrue(
+            receipt["rollback_driver_evidence"]["expected_recovery_run_id_supplied"]
+        )
+        self.assertNotIn("b" * 32, json.dumps(receipt))
+        self.assertFalse(receipt["rollback_end_to_end_verified"])
+        self.assertFalse(receipt["full_lifecycle_verified"])
+        self.assertEqual(
+            receipt["post_uninstall_windows_boot"]["error"],
+            "KeyError: 'esp'",
+        )
+        self.assertEqual(len(receipt_writes), 1)
+        persisted_receipt = json.loads(receipt_writes[0])
+        self.assertFalse(persisted_receipt["phases"][0]["verified"])
+        self.assertEqual(
+            persisted_receipt["post_uninstall_windows_boot"]["error"],
+            "KeyError: 'esp'",
+        )
 
     def test_confirm_guest_shutdown_handles_reset_and_forced_exit(self):
         def evt(name, **data):
             return (json.dumps({"event": name, "data": data}) + "\n").encode()
 
+        def monitor(stream):
+            return runner.QmpMonitor(mock.Mock(), io.BytesIO(stream))
+
         proc = mock.Mock()
         proc.wait.return_value = 0
         # Expected RESET succeeds when expect_reset=True.
         self.assertEqual(
-            runner.confirm_guest_shutdown(proc, (mock.Mock(), io.BytesIO(evt("RESET"))), expect_reset=True),
+            runner.confirm_guest_shutdown(proc, monitor(evt("RESET")), expect_reset=True),
             {"event": "RESET", "data": {}},
         )
         # Unexpected RESET fails closed when expect_reset=False.
         with self.assertRaises(runner.HarnessError):
-            runner.confirm_guest_shutdown(proc, (mock.Mock(), io.BytesIO(evt("RESET"))), expect_reset=False)
+            runner.confirm_guest_shutdown(proc, monitor(evt("RESET")), expect_reset=False)
         # SIGKILL (-9) after SHUTDOWN fails closed.
         proc.wait.return_value = -9
         with self.assertRaises(runner.HarnessError):
             runner.confirm_guest_shutdown(
-                proc, (mock.Mock(), io.BytesIO(evt("SHUTDOWN", guest=True, reason="guest-shutdown")))
+                proc, monitor(evt("SHUTDOWN", guest=True, reason="guest-shutdown"))
             )
 
     def test_qmp_screendump_returns_status(self):
         with tempfile.TemporaryDirectory() as tmp:
             out = Path(tmp) / "fail.ppm"
             out.write_bytes(b"P6")
-            sock = mock.Mock()
-            ok = runner.qmp_screendump((sock, io.BytesIO(b'{"return": {}}\n')), out)
+            monitor = mock.Mock()
+            monitor.execute.return_value = {}
+            ok = runner.qmp_screendump(monitor, out)
             self.assertTrue(ok)
-            fail = runner.qmp_screendump((sock, io.BytesIO(b'{"error": {"desc": "no"}}\n')), out)
+            monitor.execute.side_effect = runner.HarnessError("screendump failed")
+            fail = runner.qmp_screendump(monitor, out)
             self.assertFalse(fail)
-            disc = runner.qmp_screendump((sock, io.BytesIO(b"")), out)
+            monitor.execute.side_effect = TimeoutError("QMP disconnected")
+            disc = runner.qmp_screendump(monitor, out)
             self.assertFalse(disc)
 
     def test_wait_for_serial_markers_ignores_echoed_commands(self):
@@ -571,6 +1032,78 @@ class VmLifecycleRunnerTests(unittest.TestCase):
             self.assertFalse(ok)
             self.assertEqual(matched, [])
             self.assertEqual(missing, ["GASLUX_INSTALL_OK"])
+
+    def test_interactive_phase_markers_come_from_log_not_host_scripted_defaults(self):
+        phases = {phase.name: phase for phase in runner.LIFECYCLE_PHASES}
+        log = mock.Mock()
+        log.is_file.return_value = True
+        log.exists.return_value = True
+        log.read_text.side_effect = [
+            "GASLUX_INSTALL_OK\nGASLUX_ROLLBACK_DONE\n",
+            "GASLUX_INSTALL_OK\nGASLUX_ROLLBACK_DONE\n",
+            "GASLUX_INSTALL_OK\nGASLUX_ROLLBACK_DONE\n",
+            "GASLUX_LINUX_BOOT_OK\n",
+        ]
+
+        install = runner.collect_phase_marker_evidence(
+            log,
+            phases["linux_install_handoff"],
+            interactive_linux=True,
+            timeout_seconds=0,
+        )
+        self.assertEqual(install, ((), True, [], []))
+        self.assertEqual(
+            phases["linux_install_handoff"].default_markers,
+            ("GASLUX_INSTALL_OK",),
+        )
+
+        no_log = mock.Mock()
+        no_log.is_file.return_value = False
+        self.assertEqual(
+            runner.collect_phase_marker_evidence(
+                no_log,
+                phases["linux_install_handoff"],
+                interactive_linux=True,
+                timeout_seconds=0,
+            ),
+            ((), False, [], ["serial_log_missing"]),
+        )
+
+        rollback = runner.collect_phase_marker_evidence(
+            log,
+            phases["uninstall_and_rollback"],
+            interactive_linux=True,
+            timeout_seconds=0,
+        )
+        self.assertEqual(rollback, ((), True, [], []))
+        self.assertEqual(phases["uninstall_and_rollback"].default_markers, ())
+        self.assertTrue(runner.phase_requires_interactive_driver(
+            phases["uninstall_and_rollback"], interactive_linux=False
+        ))
+        self.assertFalse(runner.phase_requires_interactive_driver(
+            phases["uninstall_and_rollback"], interactive_linux=True
+        ))
+
+        linux_boot = runner.collect_phase_marker_evidence(
+            log,
+            phases["installed_linux_boot"],
+            interactive_linux=True,
+            timeout_seconds=0,
+        )
+        self.assertEqual(
+            linux_boot,
+            (("GASLUX_LINUX_BOOT_OK",), False, [], ["GASLUX_LINUX_BOOT_OK"]),
+        )
+        linux_boot = runner.collect_phase_marker_evidence(
+            log,
+            phases["installed_linux_boot"],
+            interactive_linux=True,
+            timeout_seconds=0,
+        )
+        self.assertEqual(
+            linux_boot,
+            (("GASLUX_LINUX_BOOT_OK",), True, ["GASLUX_LINUX_BOOT_OK"], []),
+        )
 
     def test_package_update_command_selection(self):
         self.assertIn("dnf -y upgrade", runner._package_update_command("nobara"))
