@@ -738,19 +738,42 @@ def test_different_real_qemu_process_cannot_claim_peer(tmp_path, pinned):
     raw_left, raw_right = make_raw(left, lab), make_raw(right, lab)
     a, b = make_qcow(left, lab, raw_left), make_qcow(right, lab, raw_right)
     first = start_qemu(left, a, "qcow2")
-    second = start_qemu(right, b, "qcow2", guest_peer_endpoint=True)
     try:
-        p_first = pins_for(first, left, a, "qcow2")
-        with QemuLocalDiskWitness(p_first) as witness:
-            assert witness.finish()["localQemuReadonlyDiskFdOpenProven"] is True
-        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as conn:
-            conn.connect(str(right / "guest-peer.sock"))
-            pins = _peer_pins(conn, p_first, lab.sha256(a))
-            with pytest.raises(TransportBoundaryRefused, match="REMOTE_PROCESS_IDENTITY_MISMATCH"):
-                LocalTransportWitness(conn, pins)
+        second = start_qemu(right, b, "qcow2", guest_peer_endpoint=True)
+        try:
+            p_first = pins_for(first, left, a, "qcow2")
+            with QemuLocalDiskWitness(p_first) as witness:
+                assert witness.finish()["localQemuReadonlyDiskFdOpenProven"] is True
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as conn:
+                conn.connect(str(right / "guest-peer.sock"))
+                pins = _peer_pins(conn, p_first, lab.sha256(a))
+                with pytest.raises(
+                    TransportBoundaryRefused, match="REMOTE_PROCESS_IDENTITY_MISMATCH"
+                ):
+                    LocalTransportWitness(conn, pins)
+        finally:
+            shutdown(second)
     finally:
         shutdown(first)
-        shutdown(second)
+
+
+def test_first_qemu_is_reaped_if_second_start_fails(tmp_path, monkeypatch):
+    module = sys.modules[__name__]
+    first = object()
+    reaped = []
+
+    def start(folder, *_args, **_kwargs):
+        if folder.name == "left":
+            return first
+        raise RuntimeError("second QEMU failed")
+
+    monkeypatch.setattr(module, "make_raw", lambda folder, _lab: folder / "disk.raw")
+    monkeypatch.setattr(module, "make_qcow", lambda folder, _lab, _raw: folder / "overlay.qcow2")
+    monkeypatch.setattr(module, "start_qemu", start)
+    monkeypatch.setattr(module, "shutdown", reaped.append)
+    with pytest.raises(RuntimeError, match="second QEMU failed"):
+        test_different_real_qemu_process_cannot_claim_peer(tmp_path, (None, object()))
+    assert reaped == [first]
 
 
 @pytest.mark.parametrize(

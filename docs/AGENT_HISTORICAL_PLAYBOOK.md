@@ -2,6 +2,10 @@
 
 > Revisão: 2026-11-22 UTC. **Este documento é um índice histórico e um procedimento de trabalho, não um certificado de estabilidade.** As referências de PR, HEAD, CI e integração mudam rapidamente; consultar novamente o GitHub antes de agir. A política executável e de segurança continua em [AGENTS.md](../AGENTS.md), [AI_POLICY.md](../AI_POLICY.md), [ARCHITECTURE.md](ARCHITECTURE.md), [CONTRIBUTING.md](../CONTRIBUTING.md) e nos schemas.
 
+**Candidato agrupado local, 24-12-2026 UTC:** após o merge de [#629](https://github.com/LMhdez/gaslux/pull/629) em `196ac018a721fb1b8d2cec591c30e6ac7bf096c5`, as drafts [#625](https://github.com/LMhdez/gaslux/pull/625), [#627](https://github.com/LMhdez/gaslux/pull/627) e [#628](https://github.com/LMhdez/gaslux/pull/628) ficaram atrás de `dev`; #625 inclui a história de [#624](https://github.com/LMhdez/gaslux/pull/624). Uma composição local preserva esses quatro HEADs, mas não representa integração, CI exato ou encerramento. As extrações são parciais: as stacks originais Zorin, Observer, Pop!_OS e Q4OS mantêm trabalho e dependências próprios. Não inferir autorização de escrita, boot, rollback ou promoção estável.
+
+Na revisão dessa composição, o teste Observer de dois QEMU podia deixar o primeiro processo ativo se o segundo falhasse ao arrancar. O candidato local coloca ambos os encerramentos em `finally` aninhados; um teste com mocks passou em Windows, sem executar QEMU. A validação Linux/QEMU da composição continua pendente.
+
 ## Manter permanentemente atualizado
 
 **O instantâneo de 22-11-2026 é histórico e não é o estado vivo do Gaslux.** Antes de cada missão, consultar novamente `dev`/`main`, PRs abertas/fechadas/merged, branches, issues, commits, workflows e execuções no HEAD exato. Sempre que surgir evidência nova, mudança de código/capacidade, finding, merge ou fecho, corrigir as referências afetadas **na mesma intervenção**, preservando a cronologia original e acrescentando a data UTC e os SHAs/URLs das provas.

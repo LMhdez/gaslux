@@ -1,5 +1,15 @@
 # GASLUX-Q4OS — ISO signed provenance (Q4OS-ISO-SIGNED-PROVENANCE-01)
 
+> **Atualização de evidência, 24-12-2026 UTC:** as referências abaixo a um
+> candidato não submetido e a testes Linux pendentes são instantâneos
+> históricos. Na [PR #628](https://github.com/LMhdez/gaslux/pull/628),
+> HEAD `9f74dc28417dca4a1128cab9bb0abfd30a12f28a`, o
+> [job Linux](https://github.com/LMhdez/gaslux/actions/runs/51598151559/job/159479952927)
+> passou 67 testes sintéticos no merge de PR
+> `a713809e2b4c443d975c59ea5aa1b2e70c10a0df`, com base
+> `40436377e11b5f5f6cc436e774319204e26bf88f`. Não prova testes numa
+> composição posterior nem montagem real, boot ou instalação.
+
 **22 November 2026 — UNSIGNED / EXPERIMENTAL / DENY-ONLY.**
 Stacked parent: [PR #345](https://github.com/LMhdez/gaslux/pull/345).
 Neither independent Safety review on #338 nor a signed ISO provenance

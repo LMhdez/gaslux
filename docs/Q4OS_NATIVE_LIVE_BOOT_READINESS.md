@@ -1,5 +1,14 @@
 # Q4OS-NATIVE-LIVE-BOOT-01 — readiness manifest and source trust
 
+> **Evidence update, 24 December 2026 UTC:** the statements below that the
+> candidate was uncommitted and its Linux workflow had not run are historical.
+> [PR #628](https://github.com/LMhdez/gaslux/pull/628) head
+> `9f74dc28417dca4a1128cab9bb0abfd30a12f28a` passed
+> [67 synthetic Linux tests](https://github.com/LMhdez/gaslux/actions/runs/51598151559/job/159479952927)
+> on PR merge `a713809e2b4c443d975c59ea5aa1b2e70c10a0df`, based on
+> `40436377e11b5f5f6cc436e774319204e26bf88f`. This does not validate
+> later compositions, a real ISO mount, boot, installation or recovery.
+
 **22 November 2026 UTC.** Experimental and **read-only only**. Parent:
 [Q4OS-RUNLAB-BOUNDARY-01, Draft PR #338](https://github.com/LMhdez/gaslux/pull/338),
 HEAD `72018d795ce9aeec5f2918a888c12bec542fd2c9`.
