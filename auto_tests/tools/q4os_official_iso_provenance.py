@@ -132,24 +132,45 @@ def validate_native_fields(
     }
 
 
-def inspect_mounted_native_iso(iso_root: Path) -> dict:
+def inspect_mounted_native_iso(iso_root: Path, iso: Path) -> dict:
     """Require an actual read-only ISO mount, not a synthetic text fixture."""
-    if not iso_root.is_absolute() or not os.path.ismount(iso_root):
+    if not iso_root.is_absolute() or not iso.is_absolute() or not os.path.ismount(iso_root):
         refuse("MEDIA_INSPECT_EXTERNAL_FAILURE")
     try:
         mount = subprocess.run(
-            ["findmnt", "-n", "-o", "FSTYPE,OPTIONS", "--target", str(iso_root)],
+            ["findmnt", "-n", "-o", "SOURCE,FSTYPE,OPTIONS", "--target", str(iso_root)],
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
             timeout=8,
             check=True,
         )
-        options = mount.stdout.decode("ascii", "strict").strip()
+        fields = mount.stdout.decode("ascii", "strict").strip().split()
+        if len(fields) != 3:
+            refuse("MEDIA_INSPECT_EXTERNAL_FAILURE")
+        source, filesystem, options = fields
+        option_tokens = options.split(",")
+        if (
+            filesystem != "iso9660"
+            or "rw" in option_tokens
+            or not {"ro", "nosuid", "nodev", "noexec"}.issubset(option_tokens)
+            or re.fullmatch(r"/dev/loop[0-9]+", source) is None
+        ):
+            refuse("MEDIA_INSPECT_EXTERNAL_FAILURE")
+        backing = subprocess.run(
+            ["losetup", "--noheadings", "--output", "BACK-FILE", source],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            timeout=8,
+            check=True,
+        )
+        backing_path = backing.stdout.decode("ascii", "strict").strip()
+        if (
+            not backing_path
+            or not Path(backing_path).is_absolute()
+            or not os.path.samefile(backing_path, iso)
+        ):
+            refuse("MEDIA_INSPECT_EXTERNAL_FAILURE")
     except (OSError, subprocess.SubprocessError, UnicodeError):
-        refuse("MEDIA_INSPECT_EXTERNAL_FAILURE")
-    if "iso9660" not in options.split() or not all(
-        option in options for option in ("ro", "nosuid", "nodev", "noexec")
-    ):
         refuse("MEDIA_INSPECT_EXTERNAL_FAILURE")
     live = iso_root / "live"
     squash = live / "filesystem.squashfs"
@@ -184,7 +205,7 @@ def inspect_mounted_native_iso(iso_root: Path) -> dict:
 def report_for_inspection(iso: Path, mounted_root: Path) -> dict:
     """Byte identity ≠ upstream signing ≠ boot authority."""
     measured = readiness.measure_official_iso(iso)
-    native = inspect_mounted_native_iso(mounted_root)
+    native = inspect_mounted_native_iso(mounted_root, iso)
     # Any path reopened by an external ISO/SquashFS reader is *not* a
     # long-lived FD-bound QEMU proof; remeasure after all inspections.
     second = readiness.measure_official_iso(iso)

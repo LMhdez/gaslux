@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -108,8 +109,65 @@ def test_probe_refuses_non_mount_before_any_source_read(tmp_path, monkeypatch):
 
     monkeypatch.setattr(provenance.subprocess, "run", forbidden)
     with pytest.raises(provenance.InspectRefusal, match="MEDIA_INSPECT_EXTERNAL_FAILURE"):
-        provenance.inspect_mounted_native_iso(tmp_path)
+        provenance.inspect_mounted_native_iso(tmp_path, tmp_path / readiness.ISO_NAME)
     assert not called
+
+
+def _mock_mount_source(tmp_path, monkeypatch, options, backing=None):
+    iso = tmp_path / readiness.ISO_NAME
+    iso.write_bytes(b"hashed ISO")
+    backing = backing or iso
+    backing.parent.mkdir(parents=True, exist_ok=True)
+    if not backing.exists():
+        backing.write_bytes(b"other ISO")
+    mounted_root = tmp_path / "mount"
+    monkeypatch.setattr(provenance.os.path, "ismount", lambda _path: True)
+    calls = []
+
+    def fake_run(command, **_kwargs):
+        calls.append(command)
+        if command[0] == "findmnt":
+            return SimpleNamespace(stdout=f"/dev/loop7 iso9660 {options}".encode("ascii"))
+        if command[0] == "losetup":
+            return SimpleNamespace(stdout=f"{backing}\n".encode("ascii"))
+        raise AssertionError(f"unexpected command: {command[0]}")
+
+    monkeypatch.setattr(provenance.subprocess, "run", fake_run)
+    return iso, mounted_root, calls
+
+
+def test_mount_options_do_not_accept_ro_substring(tmp_path, monkeypatch):
+    iso, mounted_root, calls = _mock_mount_source(
+        tmp_path, monkeypatch, "errors=remount-ro,nosuid,nodev,noexec"
+    )
+
+    with pytest.raises(provenance.InspectRefusal, match="MEDIA_INSPECT_EXTERNAL_FAILURE"):
+        provenance.inspect_mounted_native_iso(mounted_root, iso)
+    assert [call[0] for call in calls] == ["findmnt"]
+
+
+def test_mount_source_must_be_the_measured_iso(tmp_path, monkeypatch):
+    other_iso = tmp_path / "different.iso"
+    iso, mounted_root, calls = _mock_mount_source(
+        tmp_path,
+        monkeypatch,
+        "ro,nosuid,nodev,noexec",
+        backing=other_iso,
+    )
+
+    with pytest.raises(provenance.InspectRefusal, match="MEDIA_INSPECT_EXTERNAL_FAILURE"):
+        provenance.inspect_mounted_native_iso(mounted_root, iso)
+    assert [call[0] for call in calls] == ["findmnt", "losetup"]
+
+
+def test_mount_source_must_be_read_only(tmp_path, monkeypatch):
+    iso, mounted_root, calls = _mock_mount_source(
+        tmp_path, monkeypatch, "ro,rw,nosuid,nodev,noexec"
+    )
+
+    with pytest.raises(provenance.InspectRefusal, match="MEDIA_INSPECT_EXTERNAL_FAILURE"):
+        provenance.inspect_mounted_native_iso(mounted_root, iso)
+    assert [call[0] for call in calls] == ["findmnt"]
 
 
 def test_forged_signing_can_never_be_inferred_from_public_checksum(tmp_path, monkeypatch):
@@ -125,7 +183,7 @@ def test_forged_signing_can_never_be_inferred_from_public_checksum(tmp_path, mon
         calls.append("measure")
         return dict(measured)
 
-    def fixed_inspection(_root):
+    def fixed_inspection(_root, _iso):
         calls.append("inspect")
         return inspect()
 
@@ -154,7 +212,7 @@ def test_inode_or_hash_measurement_changed_between_inspections_denied(tmp_path, 
         return values.pop(0)
 
     monkeypatch.setattr(provenance.readiness, "measure_official_iso", changing_measurement)
-    monkeypatch.setattr(provenance, "inspect_mounted_native_iso", lambda _root: inspect())
+    monkeypatch.setattr(provenance, "inspect_mounted_native_iso", lambda _root, _iso: inspect())
     with pytest.raises(provenance.InspectRefusal, match="MEDIA_NOT_AUTHENTICATED"):
         provenance.report_for_inspection(tmp_path / readiness.ISO_NAME, tmp_path)
 
@@ -162,7 +220,7 @@ def test_inode_or_hash_measurement_changed_between_inspections_denied(tmp_path, 
 def test_candidate_matches_stable_catalog_field_names(tmp_path, monkeypatch):
     media = {"sha256": readiness.UPSTREAM_SHA256, "sizeBytes": 1234567890}
     monkeypatch.setattr(provenance.readiness, "measure_official_iso", lambda _p: dict(media))
-    monkeypatch.setattr(provenance, "inspect_mounted_native_iso", lambda _p: inspect())
+    monkeypatch.setattr(provenance, "inspect_mounted_native_iso", lambda _root, _iso: inspect())
     result = provenance.report_for_inspection(tmp_path / readiness.ISO_NAME, tmp_path)
     candidate = result["candidateCatalogFieldsUnsigned"]
     repo = Path(__file__).resolve().parents[2]
@@ -209,7 +267,7 @@ def test_provenance_schema_rejects_forged_signatures_and_unsigned_catalog():
     original_inspect = provenance.inspect_mounted_native_iso
     try:
         provenance.readiness.measure_official_iso = lambda _p: dict(media)
-        provenance.inspect_mounted_native_iso = lambda _p: inspect()
+        provenance.inspect_mounted_native_iso = lambda _root, _iso: inspect()
         report = provenance.report_for_inspection(Path("/test.iso"), Path("/mount"))
     finally:
         provenance.readiness.measure_official_iso = original_measure
