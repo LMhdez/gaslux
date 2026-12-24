@@ -1,5 +1,31 @@
 # GASLUX-OBSERVER — QEMU host → FD aberto → imagem virtual
 
+## 2026-12-24 UTC: bounded QMP FD diagnostic
+
+The post-merge [dev run](https://github.com/LMhdez/gaslux/actions/runs/51611801408/job/159525776544)
+at `81b4e86c93fe59ebf4b8e47d70310f96478c92f9` refused after
+`readlink("/proc/3276/fd/10")` disappeared; that log does not identify
+the FD's former target.
+
+The single [diagnostic run](https://github.com/LMhdez/gaslux/actions/runs/51616500013/job/159541400623)
+tested commit `8a05e3d85b95668fe0e15161062e65f11c28ca9b` on a
+GitHub-hosted Linux runner. The immutable test delta corresponds to tree
+`6746feba3332cba3977e911d287e51d08748719e`. Selected mocked and
+stopped-QEMU cases passed; the witness refusal did not recur. For QEMU
+PID 3108, the QCOW2 image was FD 8, device 64512, inode 4980828;
+its raw backing was FD 9, inode 4980821. FD 10 was absent before the
+first QMP connection, was `socket:[20851]` during it, and remained at
+the next scan. A subsequent connection used `socket:[20854]` at FD 10,
+which disappeared during the post-query diagnostic. These procfs
+observations are non-atomic and tracing changes timing. They demonstrate
+a plausible control-connection lifetime race, not the identity of the
+vanished FD in the earlier failure or an observed witness-scan refusal.
+
+No fixture fix or witness relaxation follows from this evidence. The
+required gate remains failed closed; integration remains halted.
+QEMU was stopped with `-S`, on disposable regular files, with no guest
+execution, installer writer, physical-device access, or guest authority.
+
 **Scope: Linux HOST / GitHub-hosted disposable runner only. DENY-ONLY.**
 Base: dev at `6439377a6a7f9b336ac9d4894b65745b5a0dc5ff`.
 The older [#294](https://github.com/LMhdez/gaslux/pull/294) is intentionally

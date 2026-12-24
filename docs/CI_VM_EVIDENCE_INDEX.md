@@ -1,5 +1,14 @@
 # Gaslux — índice de GitHub Actions, QEMU e níveis de evidência
 
+## Observer QMP FD diagnostic — 2026-12-24 UTC
+
+The single stopped-QEMU [diagnostic run](https://github.com/LMhdez/gaslux/actions/runs/51616500013)
+passed at `8a05e3d85b95668fe0e15161062e65f11c28ca9b`; it observed
+FD 10's QMP socket lifetime but did not reproduce the failing witness scan.
+It does not establish the identity of the FD in the earlier failure or
+clear the failed required gate. See the [Observer evidence](OBSERVER_QEMU_REAL_DISK_FD_READONLY.md#2026-12-24-utc-bounded-qmp-fd-diagnostic)
+for exact identities and limitations. No guest boot or writer was tested.
+
 > Inventário de referência: 2026-11-22 UTC. Obtido por inspeção dos **19 workflows existentes em dev** e de YAMLs referenciados nas PRs históricas/abertas. Não é uma garantia de execução recente, nem um inventário completo de todas as branches antigas. Para cada trabalho, ler o YAML **no HEAD exato da PR** e os scripts chamados; vários títulos mencionam QEMU sem executar um guest.
 
 ## Nobara 44 — ciclo experimental UEFI/GPT
