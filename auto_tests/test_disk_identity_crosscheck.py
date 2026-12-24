@@ -1,8 +1,13 @@
 """Negative tests for read-only three-way disk identity agreement."""
 import copy
 import unittest
+from unittest.mock import patch
 
-from auto_tests.tools.disk_identity_crosscheck import IdentityMismatch, compare_evidence
+from auto_tests.tools.disk_identity_crosscheck import (
+    IdentityMismatch,
+    compare_evidence,
+    compare_files,
+)
 
 
 def fixture():
@@ -72,6 +77,24 @@ class CrosscheckTests(unittest.TestCase):
         del records["host"]["partitionTableSha256"]
         with self.assertRaises(IdentityMismatch):
             compare_evidence(records)
+
+    def test_mbr_inventory_is_not_treated_as_gpt(self):
+        records = fixture()
+        for record in records.values():
+            record["partitionStyle"] = "MBR"
+        with self.assertRaises(IdentityMismatch):
+            compare_evidence(records)
+
+    def test_file_comparison_refuses_without_posix_pinning(self):
+        with (
+            patch(
+                "auto_tests.tools.disk_identity_crosscheck.hasattr",
+                create=True,
+                return_value=False,
+            ),
+            self.assertRaises(IdentityMismatch),
+        ):
+            compare_files({name: "unused.json" for name in ("windows", "host", "guest")})
 
 
 if __name__ == "__main__":
