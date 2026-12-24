@@ -37,6 +37,20 @@ class DistroDossiersIntegrationTests(unittest.TestCase):
                 with self.subTest(document=name, link=link):
                     self.assertTrue((document.parent / path).is_file())
 
+    def test_release_document_local_links_resolve(self):
+        document = ROOT / "docs" / "RELEASES.md"
+        links = markdown_targets(document.read_text(encoding="utf-8"))
+        local_paths = [
+            path
+            for link in links
+            if (path := link.split("#", 1)[0])
+            and not re.match(r"^[a-z][a-z0-9+.-]*:", path, re.IGNORECASE)
+        ]
+        self.assertTrue(local_paths, "Link coverage missing: RELEASES.md")
+        for path in local_paths:
+            with self.subTest(link=path):
+                self.assertTrue((document.parent / path).is_file())
+
     def test_documented_only_never_writer_authority(self):
         for name in BACKENDS:
             with self.subTest(backend=name):
