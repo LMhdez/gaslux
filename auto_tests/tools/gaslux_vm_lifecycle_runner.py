@@ -872,6 +872,11 @@ def _terminate_process(proc: subprocess.Popen[Any]) -> None:
 
 def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
     boot_harness.validate_compatibility(args.distro, args.firmware)
+    if args.firmware == "bios-mbr":
+        raise HarnessError(
+            "BIOS/MBR lifecycle is unsupported by this harness: "
+            "Windows collection and Linux handoff require UEFI/GPT."
+        )
     overlay = Path(args.overlay)
     validate_regular_file_path(overlay, "overlay", must_exist=not args.dry_run)
 

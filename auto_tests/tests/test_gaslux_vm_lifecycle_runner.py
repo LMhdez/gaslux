@@ -102,6 +102,29 @@ class VmLifecycleRunnerTests(unittest.TestCase):
         with self.assertRaises(runner.HarnessError):
             runner.validate_regular_file_path(Path("/dev/vda"), "seed_disk", must_exist=False)
 
+    def test_bios_lifecycle_rejected_before_outputs_or_qemu(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            overlay = root / "overlay.qcow2"
+            overlay.touch()
+            for dry_run in (False, True):
+                with self.subTest(dry_run=dry_run):
+                    output = root / str(dry_run)
+                    argv = [
+                        "--overlay", str(overlay), "--firmware", "bios-mbr", "--distro", "mint",
+                        "--evidence-dir", str(output), "--receipt", str(output / "receipt.json"),
+                        "--persist-overlay", "--force-tcg",
+                    ]
+                    if dry_run:
+                        argv.append("--dry-run")
+                    args = runner.parse_args(argv)
+                    with mock.patch.object(runner.subprocess, "Popen",
+                                           side_effect=AssertionError("QEMU must not start")) as spawn:
+                        with self.assertRaisesRegex(runner.HarnessError, "BIOS/MBR lifecycle"):
+                            runner.run_lifecycle(args)
+                        spawn.assert_not_called()
+                    self.assertFalse(output.exists())
+
     def test_dry_run_builds_all_six_phases_and_stays_unverified(self):
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)

@@ -213,3 +213,33 @@ VM was attempted. [Exact-head run 51466654284](https://github.com/LMhdez/gaslux/
 skipped the full installed lifecycle and has no artifacts. The remaining
 geometry, BIOS, ledger, rollback and guest-evidence blockers still apply;
 this child is not merge-eligible or acceptance evidence.
+
+### Firmware and ledger follow-up (2026-12-24 18:18 UTC)
+
+At parent `3aeb85c82bf5e46cdfa58e990dff6784b6bd03cc`, the lifecycle runner
+accepted BIOS/MBR, but Windows evidence and offline BCD selection require a
+GPT ESP, while the interactive Linux handoff explicitly sets UEFI and uses
+`efibootmgr`. The Windows path normally fails before handoff without the
+required evidence; it was not an explicit BIOS admission guard. The child
+rejects BIOS/MBR before any runner output or QEMU launch, including dry runs.
+This only restricts this experimental harness, not the existing production
+BIOS/MBR adapter. UEFI/GPT remains unproven, not newly accepted.
+
+Non-mutating probes also found that the geometry comparator rejects an
+ordinary Windows shrink/new Linux partition because it requires the complete
+partition list to be byte-identical; identical nonempty geometry strings alone
+are accepted without independently validating their meaning. The optional
+handoff ledger is silently bypassed when absent and the parser accepts a
+fabricated `completed`/`completed` record with a missing run ID and arbitrary
+nonempty step list. Conversely, it rejects the canonical state contract's
+`succeeded`/`complete` terminal values. These ledger and phase-aware geometry
+defects remain unresolved; none of those observations establishes actual
+installation or recovery.
+
+With source blob `0027a1ae3d99228fd8e2a566cafdec43ffd82822` and test blob
+`fea8cb39f7cfea503cf85af7bd43bc37a0280836`, the BIOS regression failed
+against the parent (both non-dry setup and dry run) and passed against the
+child with QEMU process creation mocked. UEFI dry-run and Bazzite BIOS
+rejection tests also passed. No guest, CI, or private media was used. Full
+transaction ownership, Windows return, actual uninstall, rollback, and
+interruption/recovery remain unverified; this is not merge or release approval.

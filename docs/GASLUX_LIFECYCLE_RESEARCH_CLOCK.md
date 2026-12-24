@@ -67,3 +67,12 @@ disabled when inspected; it cannot execute this unpushed candidate. No
 workflow was enabled, bypassed or triggered. The [exact-#619-head run](https://github.com/LMhdez/gaslux/actions/runs/51466654284)
 skipped full lifecycle testing and had no artifacts. Neither this local test
 nor that run proves installed Windows/Mint, update, uninstall or recovery.
+
+## Firmware admission follow-up (2026-12-24 18:18 UTC)
+
+The local child of `3aeb85c82bf5e46cdfa58e990dff6784b6bd03cc` rejects
+BIOS/MBR in the experimental lifecycle runner before launch; it does not change
+the production BIOS adapter. Existing UEFI evidence, ledger and phase-aware
+geometry gates remain insufficient. See the [firmware and ledger notes](VM_MATRIX_KVM_RUNNER.md#firmware-and-ledger-follow-up-2026-12-24-1818-utc)
+for the offline test results and outstanding recovery limits. No CI or VM was
+run for this child.
