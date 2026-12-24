@@ -315,8 +315,11 @@ def prepare_task(gap, base, source, upstream):
         references = local_import_references(source, target)
         paths.update(references)
     stem = Path(target).stem.removeprefix("gaslux_")
-    tests = (source / "auto_tests/tests").glob("test_" + stem.split("_")[0] + "*preflight*.py")
-    paths.update(path.relative_to(source).as_posix() for path in sorted(tests)[:3])
+    tests = sorted((source / "auto_tests/tests").glob(
+        "test_" + stem.split("_")[0] + "*preflight*.py"
+    ))[:3]
+    related_tests = [path.relative_to(source).as_posix() for path in tests]
+    paths.update(related_tests)
     for path in sorted(paths):
         if path in references:
             continue
@@ -333,8 +336,9 @@ def prepare_task(gap, base, source, upstream):
         "target": target,
         "test": test,
         "editable": sorted(editable),
+        "related_tests": related_tests,
         "instructions": (
-            "Add missing behavioral coverage. Investigate related tests to avoid duplication."
+            "Add missing behavioral coverage. Use preselected related tests to avoid duplication."
             if gap["kind"] == "missing_behavioral_test"
             else "Adapt read-only upstream behavior. Add and wire the module and test it. "
             "Preserve failure handling and authority checks. "

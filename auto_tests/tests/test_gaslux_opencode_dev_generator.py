@@ -1888,6 +1888,28 @@ class DevWorkspace(unittest.TestCase):
 
 
 class OneShotDevelopment(unittest.TestCase):
+    def test_missing_behavioral_test_prompt_uses_preselected_files_without_search(self):
+        gap = {"id": "test-gap-demo", "kind": "missing_behavioral_test", "roles": ["q4os"],
+               "target_path": "assets/live/gaslux_demo.py",
+               "test_path": "auto_tests/tests/test_demo.py"}
+        with tempfile.TemporaryDirectory() as temp:
+            source = Path(temp)
+            target = source / gap["target_path"]
+            target.parent.mkdir(parents=True)
+            target.write_text("def probe():\n    return True\n")
+            related = source / "auto_tests/tests/test_demo_preflight.py"
+            related.parent.mkdir(parents=True)
+            related.write_text("class ExistingTests:\n    pass\n")
+            bundle = generator.prepare_task(gap, "a" * 40, source, None)
+
+        self.assertEqual(bundle["task"]["related_tests"], ["auto_tests/tests/test_demo_preflight.py"])
+        stage = native.local_stages(bundle["task"])[0]
+        prompt = native.prompt_for(stage, None)
+        self.assertIn("/scratch/project/assets/live/gaslux_demo.py", prompt)
+        self.assertIn("/scratch/project/auto_tests/tests/test_demo_preflight.py", prompt)
+        self.assertIn("Do not search, glob, grep", prompt)
+        self.assertIn("using the write tool", prompt)
+
     def test_import_statements_bind_direct_and_transitive_local_modules(self):
         gap = {"id": "test-gap-demo", "kind": "missing_behavioral_test", "roles": ["q4os"],
                "target_path": "assets/live/gaslux_demo.py",

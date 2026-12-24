@@ -130,6 +130,58 @@ package non-execution, and the native edit/test witness contract. These tests
 do not validate Linux isolation, target interpreter equivalence or Qwen.
 No code, workflow, PR or remote ref was changed in this recheck.
 
+### Candidate dispatch preflight — 2026-12-24 20:18 UTC
+
+The local candidate is now commit `f6996f608aac95438e633ddbac867a62966713f6`,
+whose parent is the preserved #605 head
+`854f34ac3fb4d557af475a3c2418875eced74ed9`. At this observation #605 still
+pointed to that parent; main was `e4095d4bcc4238fe0c82618256757f93ed21447c`
+and dev was `e9ff6c6b85ce1581da100b7d11d5d536d9da81b2`. The candidate
+branch was not present among the queried remote heads.
+
+The CLOCK workflow API still reported `disabled_manually`; the main workflow
+blob was `33e9236af20bcac1d5923a3194b20c3a2b779a56`. For a non-main
+`opencode-probe` with `probe_provider=local`, the candidate workflow's cloud
+steps and publisher paths are gated off; the read-only progress job may run.
+Enabling the workflow is global, however, and its schedule can separately start
+main-branch jobs, including paths with write authority. The requester previously
+reported an Owner dispatch HTTP 403. No permission failure was retried.
+
+No workflow was enabled or dispatched: the candidate was not published and
+has not passed supported-Linux validation. No new Qwen result or artifact
+exists. The prior witness failure and target-runtime equivalence remain open.
+
+### Local Qwen probe result — 2026-12-24 20:36 UTC
+
+Run [51660783088](https://github.com/LMhdez/gaslux/actions/runs/51660783088)
+used candidate `f6996f608aac95438e633ddbac867a62966713f6`, before the later
+runtime-equivalence workflow change. Its local-only artifact shows the pinned
+`ollama/qwen3.5:9b` route ran for 703.85 seconds, then failed `CLI_TIMEOUT` in
+`native_stage_1`. The proxy recorded four completed calls and one denied call
+with `UPSTREAM_BODY_TIMEOUT`; the native tool trace contains skill/search/read
+activity but no edit or test. `probe-local-candidate.json` is `idle` with no
+updates, so the witness correctly rejected this run. It is evidence of a real
+local Qwen invocation, not a successful coding demonstration. Cloud and
+publisher paths did not run.
+
+At the current #605 head
+`a9bac4425c97764764cfcf1ecb87d2321c8e0a89`, the new generator-versus-sandbox
+Python identity check remains unexercised. A6 reviewed its exact diff and found
+no high-confidence defect. The identity fields establish same-installation
+equivalence on the runner, not standard-library content hashes or per-module
+resolution; a probe failing before both identities are collected also leaves
+no structured identity JSON.
+
+The timeout trace showed the generic missing-test prompt spent native calls
+glob-searching for context already preselected by the generator. The candidate
+now passes those exact related-test paths into a bounded prompt, which directs
+Qwen to read only the implementation and preselected tests before writing the
+test file and running its exact test command. A focused regression test covers
+that routing. Local Python AST parsing and `git diff --check` passed; the
+focused unittest could not import on Windows because the test runtime requires
+the POSIX-only `resource` module. Linux Actions validation and a probe of the
+latest workflow head remain pending.
+
 Implementação parcial, sujeita a Safety independente e integração. A Definition of Done
 integral **não está satisfeita**: falta uma comparação funcional real com estas alterações.
 Agente: OpenAI Codex; conta GitHub da execução: `Dinisiho`. Não há promoção de backend.
