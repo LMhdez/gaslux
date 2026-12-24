@@ -26,9 +26,13 @@ The project target is autonomous development toward complete safe Windows-to-Lin
 4. A separate disposable integration lab must verify successful authenticated Draft PR publication from an actual **noncritical failing test** without deliberately breaking `dev`. **PROVEN in run #45052761838.**
 5. Full project autonomy needs a curated task selector, broader model performance, review automation and CI proof for each distro. This narrow pilot cannot be presented as the completed system.
 
+The read-only `gaslux-dev-autonomy-ci.yml` job selects the publisher tests for changes to either the publisher or its tests on PRs targeting `dev` and `dev` pushes. With a missing or invalid diff baseline, including new-branch pushes, it selects the publisher tests but fails the check after testing because other changed tests cannot be identified. A Git diff error fails the check immediately. This does not activate the privileged publisher.
+
 ## Fail-closed behavior
 
 A moved `dev` SHA, wrong artifact digest, missing independently witnessed RED/GREEN status, wrong model, simulated run, unexpected path/diff, existing proposal branch or insufficient GitHub token permissions must never produce an accepted PR. The GitHub setting allowing Actions-created PRs is **functionally VERIFIED** by the actual workflow-created Draft PR #367. This only resolves the prior HTTP 403 and does not assert Safety signoff or general agent capabilities.
+
+After a PR-create attempt, every error retains the branch for inspection, including HTTP 403, timeouts, malformed responses, HTTP 5xx and 422. An ambiguous branch-create `POST /git/refs` may have created the branch even if its response was lost. An ambiguous file-update `PUT /contents` can leave the branch at either the base or candidate commit, without a PR-create attempt. The publisher never automatically deletes branches. A same-SHA retry that finds the branch fails and requires manual inspection of the branch and any matching PR, even if a PR was successfully created. A later run for a new `dev` SHA with a different 12-character prefix uses a different branch and can create another proposal after validation; it does not reconcile earlier branches or PRs, so duplicates remain possible.
 
 The previous, more broadly permissive publisher remains quarantined on `research/local-coder-publisher-safety-hold-20261122`. This pilot was authored with tighter one-line constraints, but independent technical review is still pending.
 
@@ -37,7 +41,7 @@ The previous, more broadly permissive publisher remains quarantined on `research
 - [Actions run #45052761838](https://github.com/LMhdez/gaslux/actions/runs/45052761838), disposable lab HEAD `5fd56b4b76d2b85289fdfa0966647c529b92e06c`: **SUCCESS, 3/3 jobs**, including nonprivileged Qwen3.5 9B RED→GREEN correction, adversarial publisher contract suite and tokened publisher.
 - `github-actions[bot]` **automatically created** [Draft PR #367](https://github.com/LMhdez/gaslux/pull/367) with head `520d44087a27179dd53c5d4f290a0d43c8265f1a`, targeting the disposable laboratory branch. The diff contained **only** `auto_tests/tools/rank_capture_changes.py` with the permitted `reverse=False` → `reverse=True` correction.
 - The laboratory PR was **closed without merge** after verification. This is proof that the repository now allows GitHub Actions to create a Draft PR using its `GITHUB_TOKEN`; it is **not** a claim that the production `dev` publisher was activated.
-- Compared with the prior 403, the setting restriction was resolved by the user. The current source also includes the no-orphan cleanup path and its negative tests.
+- Compared with the prior 403, the setting restriction was resolved by the user. The then-current source also included a no-orphan cleanup path and its negative tests.
 - **Remaining:** independent security review of privileged token/artifact boundaries on the exact PR #365 HEAD; full-project task discovery, generic code-correction reliability and unattended safe integration remain future engineering steps. No installer, boot, partitioning, rollback or production release authority was granted.
 
 ## Earlier negative lab evidence — 2026-11-22 UTC
@@ -46,6 +50,6 @@ The previous, more broadly permissive publisher remains quarantined on `research
 - **Worker: SUCCESS.** Qwen3.5 9B produced the expected correction and passed the focused RED→GREEN assertions. The no-network privileged publisher adversarial tests also passed.
 - **Publisher: FAILED at GitHub POST `/pulls` with HTTP 403.** Earlier API calls successfully created the bot branch `bot/ai-rank-repair-0904bc5c3703`, commit `daaf342877024e4d14bc5456cbe23deddd0d9470`, containing exactly one Python line change. The 403 confirms a GitHub-token authorization blocker; whether caused by the repository's Actions PR-creation setting or another permission must be verified separately, not guessed.
 - [Lab Draft PR #366](https://github.com/LMhdez/gaslux/pull/366) was created using the **connected maintainer GitHub integration**, *not* the workflow, to independently inspect the bot branch diff; it showed only `reverse=False` → `reverse=True`. It was then **CLOSED UNMERGED**. This does not demonstrate automated PR publication.
-- The publisher pilot is updated to clean up its **own exact bot branch** after a failed PR API call, but only when the ref still points at the commit this job created. This new failure-path logic requires another exact-head CI run and Safety review.
+- The then-current publisher attempted to clean up its **own exact bot branch** after any failed PR API call if the ref still pointed at the commit this job created. A 2026-12-24 review of #365 HEAD `fed90d3c4d9725cc38a249c452e800bcbe540f00` identified that a lost response could leave an open PR whose branch would be deleted. The revised behavior above requires new exact-head CI and Safety review.
 - **Activation now remains blocked only by applicable Safety review and integration checks**, not by the previous token permission or lab PR creation. No privileged publisher has been merged into `dev`.
 
