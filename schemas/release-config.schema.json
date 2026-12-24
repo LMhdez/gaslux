@@ -162,7 +162,8 @@
             "archiso-cachyos",
             "system76",
             "q4os-native",
-            "fedora-atomic"
+            "fedora-atomic",
+            "nobara-calamares"
           ]
         },
         "source": {
@@ -171,7 +172,8 @@
             "archiso",
             "pop-live",
             "q4os-native-iso",
-            "fedora-atomic-iso"
+            "fedora-atomic-iso",
+            "fedora-dracut-iso"
           ]
         },
         "firmwareLayouts": {
@@ -233,6 +235,49 @@
         }
       },
       "allOf": [
+        {
+          "if": {
+            "properties": {
+              "backend": {
+                "const": "nobara-calamares"
+              }
+            },
+            "required": [
+              "backend"
+            ]
+          },
+          "then": {
+            "properties": {
+              "source": {
+                "const": "fedora-dracut-iso"
+              },
+              "firmwareLayouts": {
+                "const": [
+                  "uefi/gpt"
+                ]
+              },
+              "secureBoot": {
+                "const": "unsupported"
+              },
+              "bootloader": {
+                "properties": {
+                  "bios": {
+                    "const": "none"
+                  },
+                  "uefi": {
+                    "const": "grub"
+                  }
+                }
+              },
+              "status": {
+                "enum": [
+                  "lab-only",
+                  "unavailable"
+                ]
+              }
+            }
+          }
+        },
         {
           "if": {
             "properties": {
