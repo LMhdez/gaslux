@@ -795,11 +795,39 @@ class ProbeBootTests(unittest.TestCase):
                 self.serial.write_text("GNU GRUB\nLinux version 6.8.0-generic\n")
 
         written, write = self.writer()
+        vnc, qmp = mock.Mock(), mock.Mock()
         stage = probe._wait_for_kernel(write, self.serial, clock=clock,
-                                       sleep=sleep_then_boot)
+                                       sleep=sleep_then_boot,
+                                       press_vnc=vnc, press_qmp=qmp)
         self.assertTrue(stage["kernel_seen"])
         self.assertEqual(stage["enter_attempts"], 1)
         self.assertEqual(written, [b"\r"])
+        self.assertEqual(vnc.call_count, 1)
+        self.assertEqual(qmp.call_count, 1)
+
+    def test_retries_keep_periodic_screen_evidence(self):
+        clock, sleep = self.fake_clock()
+        seen = []
+        _, write = self.writer()
+        with self.assertRaises(probe.controller.CheckpointError):
+            probe._wait_for_kernel(write, self.serial, clock=clock, sleep=sleep,
+                                   on_attempt=seen.append)
+        self.assertGreater(len(seen), 1)
+        self.assertEqual(seen[0], 1)
+
+    def test_vnc_update_request_is_a_framebuffer_request(self):
+        sent: list[bytes] = []
+        sock = mock.Mock()
+        sock.sendall.side_effect = sent.append
+        controller.vnc_request_update(sock, 1280, 800)
+        self.assertEqual(len(sent), 1)
+        self.assertEqual(len(sent[0]), 10)
+        self.assertEqual(sent[0][0], 3)
+        self.assertEqual(sent[0][1], 1)
+        self.assertEqual(struct.unpack(">HH", sent[0][6:10]), (1280, 800))
+        with self.assertRaises(controller.CheckpointError) as ctx:
+            controller.vnc_request_update(sock, 0, 800)
+        self.assertEqual(ctx.exception.reason, "vnc_framebuffer_size_invalid")
 
     def test_missing_kernel_is_a_boot_timeout_with_no_shutdown(self):
         clock, sleep = self.fake_clock()

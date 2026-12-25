@@ -142,21 +142,28 @@ def _tee_serial(client: socket.socket, log_path: Path, stop: threading.Event) ->
             log.write(data)
 
 
-def _press_boot_enter(write) -> dict[str, Any]:
-    """Send one carriage return to the guest serial terminal.
+def _press_boot_enter(write, press_vnc=None, press_qmp=None) -> dict[str, Any]:
+    """Send one Enter to every guest keyboard channel.
 
-    GRUB on the live ISO reads its menu keys from the serial terminal (the
-    serial log shows the menu), so only the serial line can select the default
-    entry. No key reaches the guest during the RFB handshake or before the
-    serial shows no kernel.
+    The live ISO GRUB menu ignores a single channel on some hosts: the serial
+    terminal only sees the menu, and the display path may drop keys when no
+    viewer asked for an update. One retry therefore types Enter on the serial
+    line, on the RFB client and with QMP send-key. No key reaches the guest
+    during the RFB handshake or once the serial shows the kernel.
     """
     write(b"\r")
-    return {"serial_enter": True}
+    if press_vnc is not None:
+        press_vnc()
+    if press_qmp is not None:
+        press_qmp()
+    return {"serial_enter": True, "vnc_enter": press_vnc is not None,
+            "qmp_send_key": press_qmp is not None}
 
 
 def _wait_for_kernel(write, serial: Path, *, timeout: float = BOOT_TIMEOUT_SECONDS,
                      grace_seconds: float = BOOT_GRACE_SECONDS,
                      retry_seconds: float = BOOT_RETRY_SECONDS,
+                     press_vnc=None, press_qmp=None, on_attempt=None,
                      clock=time.monotonic, sleep=time.sleep) -> dict[str, Any]:
     """Wait for the kernel on the serial console, retrying Enter every 3 s.
 
@@ -175,8 +182,10 @@ def _wait_for_kernel(write, serial: Path, *, timeout: float = BOOT_TIMEOUT_SECON
             raise controller.CheckpointError(
                 "guest_boot_timeout",
                 f"no {KERNEL_MARKER!r} on the serial console in {int(timeout)}s")
-        _press_boot_enter(write)
+        _press_boot_enter(write, press_vnc, press_qmp)
         attempts += 1
+        if on_attempt is not None:
+            on_attempt(attempts)
         sleep(retry_seconds)
 
 
@@ -240,7 +249,27 @@ def _prove_and_shut_down(*, argv: list[str], qmp, vnc, ssh,
             with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
                 client.connect(vnc.address)
                 handshake = controller.vnc_console_client(client, timeout=30)
-                stages["kernel"] = _wait_for_kernel(serial_client.sendall, serial)
+                def press_vnc() -> None:
+                    controller.vnc_request_update(
+                        client, handshake["width"], handshake["height"])
+                    controller.vnc_send_key(client, controller.VNC_KEYSYMS["\n"], True)
+                    controller.vnc_send_key(client, controller.VNC_KEYSYMS["\n"], False)
+
+                def press_qmp() -> None:
+                    controller.qmp_send(
+                        monitor[0], monitor[1], "send-key",
+                        {"keys": [{"type": "qcode", "data": "ret"}],
+                         "hold-time": 100})
+
+                def dump_attempt(attempt: int) -> None:
+                    if attempt % 10 == 0:
+                        _screen_dump(
+                            monitor,
+                            frames_dir / f"{frame_prefix}-boot-{attempt:03d}.ppm")
+
+                stages["kernel"] = _wait_for_kernel(
+                    serial_client.sendall, serial,
+                    press_vnc=press_vnc, press_qmp=press_qmp, on_attempt=dump_attempt)
                 stages["login"] = _wait_for_login(serial)
                 stages["booted_frame"] = _screen_dump(
                     monitor, frames_dir / f"{frame_prefix}-booted.ppm")
