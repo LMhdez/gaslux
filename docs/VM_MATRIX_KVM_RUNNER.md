@@ -504,3 +504,24 @@ disk lifecycle harness. The run was in progress at this observation; no result
 is claimed. The harness explicitly uses synthetic Windows partitions/canaries,
 does not boot genuine Windows, and reports full uninstall as not tested, so
 even a passing run cannot satisfy Windows/Nobara dual-boot acceptance.
+
+### Nobara guest lifecycle follow-up final result (2026-12-24 UTC)
+
+The run completed successfully on `dev`
+`e9ff6c6b85ce1581da100b7d11d5d536d9da81b2`, not on the #619 candidate.
+The QEMU/KVM job used the pinned `Nobara-44-Desktop-2026-12-11.iso`
+(`a52d86db184c71b3ad8e407ee26019b12af4866f00691668213ad8c13d7542af`)
+and a disposable QCOW2 disk. The report records `install: PASS`,
+`linux_first_boot: PASS` (`bootId: c4b29e3e-f484-4271-aaef-fa4b5409b49d`,
+root `/dev/vda4`), `initramfs_grub_regen: PASS`,
+`post_update_reboot: PASS` (`bootId: 8585c4a7-e73a-48f0-969b-633e2fe8e018`),
+`efi_rollback: PASS`, and `windows_fixture_integrity: PASS`.
+`package_update` is `PASS_NO_VERSION_CHANGE`, so this is not evidence of an
+effective OS update. `full_uninstall` is `NOT_TESTED_IN_LAB_SCRIPT`, and
+`genuine_windows_boot` is `BLOCKED` pending private Windows 11 base media.
+This is useful guest evidence for Nobara installation, native Linux boots,
+EFI rollback, and synthetic Windows-file preservation only; it does not prove
+Windows/Nobara dual boot, full uninstall, or acceptance of #619.
+[Run 51662571893](https://github.com/LMhdez/gaslux/actions/runs/51662571893) ·
+[Evidence artifact](https://github.com/LMhdez/gaslux/actions/runs/51662571893/artifacts/17799574169) ·
+[PR evidence comment](https://github.com/LMhdez/gaslux/pull/619#issuecomment-8053385673)
