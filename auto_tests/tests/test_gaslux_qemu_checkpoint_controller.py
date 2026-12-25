@@ -757,9 +757,6 @@ class ProbeBootTests(unittest.TestCase):
     def tearDown(self) -> None:
         self._tmp.cleanup()
 
-    def monitor(self):
-        return (self.sock, io.BytesIO(b'{"return":{}}\n' * 64))
-
     def make_key(self, path: Path) -> Path:
         path.write_text("key")
         os.chmod(path, 0o600)
@@ -773,15 +770,20 @@ class ProbeBootTests(unittest.TestCase):
 
         return (lambda: now[0]), sleep
 
+    def writer(self):
+        written = []
+        return written, written.append
+
     def test_kernel_seen_sends_no_key(self):
         self.serial.write_text("GNU GRUB\nLinux version 6.8.0-generic\n")
         clock, sleep = self.fake_clock()
-        stage = probe._wait_for_kernel(self.monitor(), self.serial, clock=clock, sleep=sleep)
+        written, write = self.writer()
+        stage = probe._wait_for_kernel(write, self.serial, clock=clock, sleep=sleep)
         self.assertTrue(stage["kernel_seen"])
         self.assertEqual(stage["enter_attempts"], 0)
-        self.assertFalse(self.sock.sendall.called)
+        self.assertEqual(written, [])
 
-    def test_enter_is_retried_until_the_kernel_appears(self):
+    def test_enter_is_retried_on_the_serial_until_the_kernel_appears(self):
         clock, sleep = self.fake_clock()
         sleeps = []
         original = sleep
@@ -792,21 +794,29 @@ class ProbeBootTests(unittest.TestCase):
             if len(sleeps) == 2:
                 self.serial.write_text("GNU GRUB\nLinux version 6.8.0-generic\n")
 
-        stage = probe._wait_for_kernel(self.monitor(), self.serial, clock=clock,
+        written, write = self.writer()
+        stage = probe._wait_for_kernel(write, self.serial, clock=clock,
                                        sleep=sleep_then_boot)
         self.assertTrue(stage["kernel_seen"])
         self.assertEqual(stage["enter_attempts"], 1)
-        presses = [call for call in self.sock.sendall.call_args_list
-                   if b"send-key" in call[0][0]]
-        self.assertEqual(len(presses), 1)
-        self.assertIn(b'"ret"', presses[0][0][0])
+        self.assertEqual(written, [b"\r"])
 
     def test_missing_kernel_is_a_boot_timeout_with_no_shutdown(self):
         clock, sleep = self.fake_clock()
+        written, write = self.writer()
         with self.assertRaises(probe.controller.CheckpointError) as ctx:
-            probe._wait_for_kernel(self.monitor(), self.serial, clock=clock, sleep=sleep)
+            probe._wait_for_kernel(write, self.serial, clock=clock, sleep=sleep)
         self.assertEqual(ctx.exception.reason, "guest_boot_timeout")
-        self.assertNotIn(b"system_powerdown", b"".join(self.sent))
+        self.assertTrue(written)
+        self.assertTrue(all(item == b"\r" for item in written))
+
+    def test_serial_port_is_a_bidirectional_chardev(self):
+        argv = self.build_argv()
+        chardev = argv[argv.index("-chardev") + 1]
+        self.assertIn("socket,id=serial0", chardev)
+        self.assertTrue(chardev.endswith("source-serial.sock,server=on,wait=off"))
+        self.assertEqual(argv[argv.index("-serial") + 1], "chardev:serial0")
+        self.assertFalse(any(item.startswith("file:") for item in argv))
 
     def test_login_prompt_gates_the_poweroff_keys(self):
         clock, sleep = self.fake_clock()
@@ -818,18 +828,22 @@ class ProbeBootTests(unittest.TestCase):
             probe._wait_for_login(self.serial, clock=clock, sleep=sleep)
             ["login_prompt_seen"])
 
-    def test_boot_argv_reserves_memory_for_the_live_session(self):
+    def build_argv(self):
         workspace = Path(self._tmp.name).resolve()
         os.chmod(workspace, 0o700)
-        argv = probe._boot_argv(
+        return probe._boot_argv(
             overlay=workspace / "overlay.qcow2", iso=workspace / "mint.iso",
-            serial=workspace / "serial.log", ovmf_code=workspace / "CODE.fd",
+            serial_socket=workspace / "source-serial.sock",
+            ovmf_code=workspace / "CODE.fd",
             ovmf_vars=workspace / "VARS.fd",
             qmp=controller.QmpEndpoint(socket_path=workspace / "qmp.sock", workspace=workspace),
             vnc=controller.VncEndpoint(kind="unix", address=str(workspace / "vnc.sock")),
             ssh=controller.SshEndpoint(port=2222, host_key=self.make_key(workspace / "k"),
                                        known_hosts=self.make_key(workspace / "kh")),
         )
+
+    def test_boot_argv_reserves_memory_for_the_live_session(self):
+        argv = self.build_argv()
         self.assertEqual(argv[argv.index("-m") + 1], "4096")
 
 

@@ -24,6 +24,7 @@ from pathlib import Path
 import socket
 import subprocess
 import sys
+import threading
 import time
 from typing import Any
 
@@ -65,7 +66,7 @@ def _run(argv: list[str]) -> None:
     subprocess.run(argv, check=True, stdout=subprocess.DEVNULL)
 
 
-def _boot_argv(*, overlay: Path, iso: Path, serial: Path, ovmf_code: Path,
+def _boot_argv(*, overlay: Path, iso: Path, serial_socket: Path, ovmf_code: Path,
                ovmf_vars: Path, qmp, vnc, ssh) -> list[str]:
     return [
         "qemu-system-x86_64",
@@ -83,7 +84,11 @@ def _boot_argv(*, overlay: Path, iso: Path, serial: Path, ovmf_code: Path,
         "-device", "ide-hd,drive=osdisk,bus=ide.0",
         "-drive", f"if=none,id=installiso,file={iso},media=cdrom,readonly=on",
         "-device", "ide-cd,drive=installiso,bus=ide.1,bootindex=1",
-        "-serial", f"file:{serial}",
+        # The live ISO GRUB menu reads its keys from the serial terminal, so the
+        # serial port is a socket the probe tees to the evidence log and writes
+        # Enter into while the serial shows no kernel.
+        "-chardev", f"socket,id=serial0,path={serial_socket},server=on,wait=off",
+        "-serial", "chardev:serial0",
         *qmp.qemu_args(),
         *vnc.qemu_args(),
         *ssh.qemu_args(),
@@ -105,27 +110,58 @@ def _serial_text(path: Path) -> str:
         return ""
 
 
-def _press_boot_enter(monitor) -> dict[str, Any]:
-    """Press Enter on the guest display through QMP after the handshake.
+def _serial_connect(socket_path: Path, *, timeout: float = 30.0) -> socket.socket:
+    """Connect to the guest serial chardev socket the launched QEMU owns."""
+    deadline = time.monotonic() + timeout
+    while True:
+        client = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        try:
+            client.connect(str(socket_path))
+            return client
+        except (FileNotFoundError, ConnectionRefusedError) as exc:
+            client.close()
+            if time.monotonic() >= deadline:
+                raise controller.CheckpointError(
+                    "serial_socket_unavailable", str(socket_path)) from exc
+            time.sleep(0.2)
 
-    No key reaches the guest during the RFB handshake. Only a guest whose
-    serial console shows no kernel gets this retry, once every 3 s.
+
+def _tee_serial(client: socket.socket, log_path: Path, stop: threading.Event) -> None:
+    """Copy every serial byte to the evidence log; the log decides nothing."""
+    client.settimeout(0.5)
+    with open(log_path, "ab", buffering=0) as log:
+        while not stop.is_set():
+            try:
+                data = client.recv(4096)
+            except socket.timeout:
+                continue
+            except OSError:
+                break
+            if not data:
+                break
+            log.write(data)
+
+
+def _press_boot_enter(write) -> dict[str, Any]:
+    """Send one carriage return to the guest serial terminal.
+
+    GRUB on the live ISO reads its menu keys from the serial terminal (the
+    serial log shows the menu), so only the serial line can select the default
+    entry. No key reaches the guest during the RFB handshake or before the
+    serial shows no kernel.
     """
-    controller.qmp_send(
-        monitor[0], monitor[1], "send-key",
-        {"keys": [{"type": "qcode", "data": "ret"}], "hold-time": 100},
-    )
-    return {"send_key": "ret"}
+    write(b"\r")
+    return {"serial_enter": True}
 
 
-def _wait_for_kernel(monitor, serial: Path, *, timeout: float = BOOT_TIMEOUT_SECONDS,
+def _wait_for_kernel(write, serial: Path, *, timeout: float = BOOT_TIMEOUT_SECONDS,
                      grace_seconds: float = BOOT_GRACE_SECONDS,
                      retry_seconds: float = BOOT_RETRY_SECONDS,
                      clock=time.monotonic, sleep=time.sleep) -> dict[str, Any]:
     """Wait for the kernel on the serial console, retrying Enter every 3 s.
 
-    The menu waits for input, so a guest without a kernel gets one Enter every
-    retry_seconds. No kernel inside timeout_seconds fails closed as
+    The menu waits for input, so a guest without a kernel gets one serial
+    Enter every retry_seconds. No kernel inside timeout_seconds fails closed as
     guest_boot_timeout, which means no shutdown and no cut.
     """
     deadline = clock() + timeout
@@ -139,7 +175,7 @@ def _wait_for_kernel(monitor, serial: Path, *, timeout: float = BOOT_TIMEOUT_SEC
             raise controller.CheckpointError(
                 "guest_boot_timeout",
                 f"no {KERNEL_MARKER!r} on the serial console in {int(timeout)}s")
-        _press_boot_enter(monitor)
+        _press_boot_enter(write)
         attempts += 1
         sleep(retry_seconds)
 
@@ -172,8 +208,8 @@ def _screen_dump(monitor, path: Path) -> bool:
 
 
 def _prove_and_shut_down(*, argv: list[str], qmp, vnc, ssh,
-                         serial: Path, frames_dir: Path,
-                         frame_prefix: str) -> dict[str, Any]:
+                         serial: Path, serial_socket: Path,
+                         frames_dir: Path, frame_prefix: str) -> dict[str, Any]:
     """Launch one QEMU, prove all three endpoints, then require a clean poweroff.
 
     No key is sent during the RFB handshake. The probe waits for the kernel on
@@ -186,6 +222,9 @@ def _prove_and_shut_down(*, argv: list[str], qmp, vnc, ssh,
     stderr = subprocess.PIPE
     proc = subprocess.Popen(argv, stdout=subprocess.DEVNULL, stderr=stderr)
     stages: dict[str, Any] = {}
+    stop_serial = threading.Event()
+    serial_client = None
+    serial_reader = None
     try:
         identity = controller.read_process_identity(proc.pid)
         with controller.qmp_connect(qmp, identity, timeout=120) as monitor:
@@ -193,10 +232,15 @@ def _prove_and_shut_down(*, argv: list[str], qmp, vnc, ssh,
             ssh_inode = controller.verify_ssh_forward_owner(ssh, identity)
             if vnc.kind != "unix":
                 raise controller.CheckpointError("vnc_kind_invalid", vnc.kind)
+            serial_client = _serial_connect(serial_socket)
+            serial_reader = threading.Thread(
+                target=_tee_serial, args=(serial_client, serial, stop_serial),
+                name="probe-serial-tee", daemon=True)
+            serial_reader.start()
             with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
                 client.connect(vnc.address)
                 handshake = controller.vnc_console_client(client, timeout=30)
-                stages["kernel"] = _wait_for_kernel(monitor, serial)
+                stages["kernel"] = _wait_for_kernel(serial_client.sendall, serial)
                 stages["login"] = _wait_for_login(serial)
                 stages["booted_frame"] = _screen_dump(
                     monitor, frames_dir / f"{frame_prefix}-booted.ppm")
@@ -232,6 +276,11 @@ def _prove_and_shut_down(*, argv: list[str], qmp, vnc, ssh,
         print("GASLUX_PROBE_SERIAL_TAIL:\n" + _serial_tail(serial), file=sys.stderr)
         raise
     finally:
+        stop_serial.set()
+        if serial_client is not None:
+            serial_client.close()
+        if serial_reader is not None:
+            serial_reader.join(timeout=5)
         if proc.poll() is None:
             proc.kill()
         proc.wait(timeout=30)
@@ -281,10 +330,12 @@ def run_probe(work: Path, iso: Path, iso_sha256: str) -> dict[str, Any]:
         raise controller.CheckpointError("probe_socket_exists")
 
     first = _prove_and_shut_down(
-        argv=_boot_argv(overlay=overlay, iso=iso, serial=work / "source-serial.log",
+        argv=_boot_argv(overlay=overlay, iso=iso,
+                        serial_socket=work / "source-serial.sock",
                         ovmf_code=ovmf_code, ovmf_vars=ovmf_vars, qmp=qmp, vnc=vnc, ssh=ssh),
         qmp=qmp, vnc=vnc, ssh=ssh,
         serial=work / "source-serial.log",
+        serial_socket=work / "source-serial.sock",
         frames_dir=work, frame_prefix="source",
     )
     identity = first["identity"]
@@ -327,13 +378,15 @@ def run_probe(work: Path, iso: Path, iso_sha256: str) -> dict[str, Any]:
     )
     os.chmod(child_vars, 0o600)
     child_argv = _boot_argv(overlay=child.path, iso=iso,
-                            serial=work / "child-serial.log", ovmf_code=ovmf_code,
+                            serial_socket=work / "child-serial.sock",
+                            ovmf_code=ovmf_code,
                             ovmf_vars=child_vars, qmp=child_qmp, vnc=child_vnc, ssh=ssh)
     # The child guest receives the ISO only because the checkpoint verified first.
     controller.assert_guest_media_gated(child_argv, [iso], checkpoint_verified=True)
     second = _prove_and_shut_down(
         argv=child_argv, qmp=child_qmp, vnc=child_vnc, ssh=ssh,
         serial=work / "child-serial.log",
+        serial_socket=work / "child-serial.sock",
         frames_dir=work, frame_prefix="child",
     )
 
