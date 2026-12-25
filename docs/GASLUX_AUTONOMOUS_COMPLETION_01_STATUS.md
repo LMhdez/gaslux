@@ -24,13 +24,35 @@ to a pass.
 - Documentation branch `audit/backend-docs-20261224` is published at
   `6c2a51f2939e91af1b5227708e3f9d7a7d8f5f3d`.
 
-## Current baseline — 2026-12-25 03:08 UTC
+## Baseline — 2026-12-25 03:08 UTC
 
 - `main`: `e4095d4bcc4238fe0c82618256757f93ed21447c`;
   `dev`: `f4780483d8dcd14e4f73a5d9e36c070bb6a8325c`.
 - [main...dev](https://github.com/LMhdez/gaslux/compare/main...dev):
   480 commits ahead / 719 behind. GitHub search returned 75 open PRs and
   13 open issues; these are aggregate counts, not a renewed inventory.
+
+## Integration update — 2026-12-25 03:50 UTC
+
+[#261](https://github.com/LMhdez/gaslux/pull/261) merged into `dev` at
+[`195afde658ef8dfd94c1116316b615b797f58a7b`](https://github.com/LMhdez/gaslux/commit/195afde658ef8dfd94c1116316b615b797f58a7b),
+from candidate `fa28df4a02652b652ee2571a946ee0cecb13cf27`. Both commits have
+tree `4611e40446644e20f08f40ed50eb3f2bc40799a0`; all 12 reported PR-head
+checks passed. The scoped [loopback lab](https://github.com/LMhdez/gaslux/actions/runs/51718537499)
+ran on earlier candidate `85c083bd894186fd50430b55a4b8d07cadbff006`,
+not the final head; its limits and code-blob correspondence are recorded in
+the [evidence comment](https://github.com/LMhdez/gaslux/pull/261#issuecomment-8054970471).
+Post-merge CI was still in progress at this observation, not a final pass.
+`main` remained `e4095d4bcc4238fe0c82618256757f93ed21447c`. This is not
+proof of Windows recovery, installation, dual boot or release readiness.
+
+**Post-merge follow-up — 2026-12-25 03:52 UTC:** all 13
+[reported check-runs](https://github.com/LMhdez/gaslux/commit/195afde658ef8dfd94c1116316b615b797f58a7b/checks)
+on `195afde658ef8dfd94c1116316b615b797f58a7b` completed successfully,
+including [dev contracts](https://github.com/LMhdez/gaslux/actions/runs/51719769904)
+and [evidence](https://github.com/LMhdez/gaslux/actions/runs/51719769891).
+This updates the earlier in-progress snapshot, not global regression or
+lifecycle acceptance.
 
 ## Subsequent evidence — 2026-12-25 03:03 UTC
 
@@ -108,9 +130,9 @@ on that commit were successful. This is not global lifecycle acceptance.
 | 12 — Backend audit | PASS | Existing audit/dossiers retain Mint and Zorin as the only stable catalog entries; current documentation is published on [the docs branch](https://github.com/LMhdez/gaslux/commit/6c2a51f2939e91af1b5227708e3f9d7a7d8f5f3d). |
 | 13 — Functional findings corrected | IN_PROGRESS | #633 is integrated; #619 and #605 contain bounded candidates. Remaining lifecycle and runtime findings are unresolved. |
 | 14 — Redundancies resolved | PARTIAL | The prior inventory found no whole-PR duplicate/superseded candidate; no speculative closure was made. This does not establish that all redundancies are resolved. |
-| 15 — Unique changes preserved | PARTIAL | #261, #619 and #605 candidates and the documentation branch remain published; preservation of all unique work has not been established. |
-| 16 — Eligible PRs integrated | BLOCKED | #633 is integrated. #261, #619 and #605 remain draft and are not eligible for merge on current technical evidence. A targeted non-draft search found only [#431](https://github.com/LMhdez/gaslux/pull/431), a lab-only probe on a lab base; no other non-draft production candidate was identified. At 2026-12-25 02:51 UTC its two status contexts were SUCCESS, not pending. |
-| 17 — Final CI | IN_PROGRESS | At the earlier snapshot, #633 and #261 had scoped checks; this is not a global final CI pass. The then-docs-only #605/#619 heads reported one success and 28 skipped checks; #261 then had eight successes and one skipped observer-QEMU check. These results do not validate later heads. |
+| 15 — Unique changes preserved | PARTIAL | #261 is integrated; #619 and #605 candidates and the documentation branch remain published. Preservation of all unique work has not been established. |
+| 16 — Eligible PRs integrated | BLOCKED | #633 and #261 are integrated. #619 and #605 remain draft; remaining eligible work and gates are not fully resolved. The earlier targeted non-draft search found only lab-only [#431](https://github.com/LMhdez/gaslux/pull/431); its 02:51 UTC checks are a historical snapshot, not production eligibility. |
+| 17 — Final CI | IN_PROGRESS | All 13 reported check-runs passed on post-merge `195afde6`; this is not a global final CI or lifecycle pass. Earlier #605/#619 snapshots and checks do not validate later heads. |
 | 18 — Independent review | IN_PROGRESS | Focused technical reviews were performed on candidate scopes; no final independent review covers all mission criteria and lifecycle evidence. |
 | 19 — No critical regressions | IN_PROGRESS | No critical regression is known in the scoped checks; global regression and real lifecycle acceptance remain unproven. |
 | 20 — Safe main/dev reconciliation | BLOCKED | Divergence was 479/719 at 02:31 and 480/719 at 03:08; no broad or unverified merge was attempted. |
@@ -136,7 +158,7 @@ completion; consult each AC's evidence and limits above.
 | M06 — #619 | AC04, AC13 |
 | M07 — Windows/Mint | AC05, AC07 |
 | M08 — Windows/Nobara | AC06, AC07 |
-| M09 — #261 | AC15, AC17 document publication and scoped checks, not integration |
+| M09 — #261 | AC15, AC16 and AC17 record integration and scoped checks, including the later 13/13 post-merge check-runs |
 | M10 — Qwen timeout | AC10, AC11 |
 | M11 — witness/#605 | AC10, AC13 |
 | M12 — autonomy | AC10, AC11 |
