@@ -24,6 +24,45 @@ to a pass.
 - Documentation branch `audit/backend-docs-20261224` is published at
   `6c2a51f2939e91af1b5227708e3f9d7a7d8f5f3d`.
 
+## Subsequent evidence — 2026-12-25 03:03 UTC
+
+The baseline and counts above are the earlier snapshot, not current counts.
+[#635](https://github.com/LMhdez/gaslux/pull/635) merged the documentation
+head `638c4780139ab3073d32111aa06e40760125bcf9` into `dev` at
+`f4780483d8dcd14e4f73a5d9e36c070bb6a8325c` with identical trees. Eleven
+pre-merge checks passed; at 03:04 UTC the 12 post-merge checks then reported
+on that commit were successful. This is not global lifecycle acceptance.
+
+- **#261:** draft head `3af4bfee37b8c1aa5bf140ae75d12256c9838908`
+  has an open [technical Safety finding](https://github.com/LMhdez/gaslux/pull/261#issuecomment-8054052065):
+  root, `RUNNER_TEMP` and loop ownership are checked, but direct invocation
+  has no explicit destructive-test opt-in or established disposable-VM
+  boundary before `mkfs.ntfs` and mount. The current workflow is offline-only;
+  no physical disk was reported touched. A fail-closed control and negative
+  and Linux validation remain pending.
+- **#619:** draft head `aafcdb964a158d8062656f2146c143dfa4fc875c` includes
+  EFI bootstrap candidate `f0b45e3d64708297421736700360512f8a94cf7b`.
+  [Runs 51454444033](https://github.com/LMhdez/gaslux/actions/runs/51454444033)
+  and [51656318600](https://github.com/LMhdez/gaslux/actions/runs/51656318600)
+  used trusted `main@e4095d4bcc4238fe0c82618256757f93ed21447c`, verified
+  private Windows media, and recorded a successful Windows base boot. Both
+  failed Mint handoff: the serial log reports unknown `grub_platform`,
+  reaches a GRUB menu and lacks `GASLUX_INSTALL_OK`; subsequent lifecycle
+  phases were skipped. The new EFI candidate has focused tests and
+  [offline Actions evidence](https://github.com/LMhdez/gaslux/actions/runs/51713039218),
+  but no validating guest boot. Trusted host transaction-to-geometry binding
+  remains absent; neither run proves installation or recovery.
+- **#605:** draft head `a45c6cf32950a31d014a60a96e0fa2224a9773fc` includes
+  local proxy deadline fix `07ad74a3fdcc5f5320cd0e122b3daa8eddafd0e0`.
+  Six local tests passed on Windows with import shims; Linux validation and
+  a successful Qwen edit/test remain unproven. Socket inactivity limits do
+  not establish a hard wall-clock limit or solve `NATIVE_OPERATION_WITNESS`.
+- **#258:** the [historical Q4OS finding](https://github.com/LMhdez/gaslux/pull/258#issuecomment-8054091416)
+  identifies one failed run and unavailable artifacts for three successful
+  runs; their expiration is not established. The bounded note is preserved
+  in the [Q4OS dossier](distro-backends/Q4OS.md), not a substitute for the
+  PR's remaining work or installation evidence.
+
 ## Acceptance criteria
 
 | AC | Status | Evidence and limits |
@@ -32,7 +71,7 @@ to a pass.
 | 02 — PR inventory | PARTIAL | The earlier 76-PR inventory is retained; current open count is 75 after #633 merged. No repeat inventory was performed. |
 | 03 — Divergence explained | PASS | [Current comparison](https://github.com/LMhdez/gaslux/compare/main...dev) is 479 ahead / 719 behind. No global merge was attempted. |
 | 04 — #619 audited/corrected | IN_PROGRESS | [#619](https://github.com/LMhdez/gaslux/pull/619) contains a fail-closed candidate. Trusted host-side binding of Windows-produced geometry to the exact run/image is still absent. |
-| 05 — Windows/Mint lifecycle | BLOCKED | [Run 51656318600](https://github.com/LMhdez/gaslux/actions/runs/51656318600) is not accepted as full product lifecycle evidence; its Mint live guest was skipped and its harness does not prove trusted Windows preparation/ownership binding. |
+| 05 — Windows/Mint lifecycle | BLOCKED | [Run 51656318600](https://github.com/LMhdez/gaslux/actions/runs/51656318600) executed Windows base boot and attempted Mint handoff; the separate `official_mint_live_guest` job was skipped. Handoff failed, and the harness does not prove trusted Windows preparation/ownership binding. |
 | 06 — Windows/Nobara lifecycle | BLOCKED | [Run 51662571893](https://github.com/LMhdez/gaslux/actions/runs/51662571893) on `dev@e9ff6c6b85ce1581da100b7d11d5d536d9da81b2` proves disposable-QCOW2 Nobara install, native Linux boots, EFI rollback and synthetic Windows-file integrity only. `PASS_NO_VERSION_CHANGE`, full uninstall not tested, genuine Windows boot not demonstrated in this run; no real Windows/Nobara lifecycle. [PR evidence](https://github.com/LMhdez/gaslux/pull/619#issuecomment-8053385673). |
 | 07 — Windows integrity | BLOCKED | No complete real guest lifecycle proves BCD, ESP/MBR, WinRE and Windows data preservation. |
 | 08 — #634 real QEMU | BLOCKED | No qualifying real guest-install/lifecycle evidence is recorded for #634. |
@@ -44,7 +83,7 @@ to a pass.
 | 14 — Redundancies resolved | PARTIAL | The prior inventory found no whole-PR duplicate/superseded candidate; no speculative closure was made. This does not establish that all redundancies are resolved. |
 | 15 — Unique changes preserved | PARTIAL | #261, #619 and #605 candidates and the documentation branch remain published; preservation of all unique work has not been established. |
 | 16 — Eligible PRs integrated | BLOCKED | #633 is integrated. #261, #619 and #605 remain draft and are not eligible for merge on current technical evidence. A targeted non-draft search found only [#431](https://github.com/LMhdez/gaslux/pull/431), a lab-only probe on a lab base; no other non-draft production candidate was identified. At 2026-12-25 02:51 UTC its two status contexts were SUCCESS, not pending. |
-| 17 — Final CI | IN_PROGRESS | #633 and #261 have their scoped checks; this is not a global final CI pass. The docs-only #605/#619 heads each report one success and 28 skipped checks; this is not functional or lifecycle acceptance. #261 has eight successes and one skipped observer-QEMU check on its current head. |
+| 17 — Final CI | IN_PROGRESS | At the earlier snapshot, #633 and #261 had scoped checks; this is not a global final CI pass. The then-docs-only #605/#619 heads reported one success and 28 skipped checks; #261 then had eight successes and one skipped observer-QEMU check. These results do not validate later heads. |
 | 18 — Independent review | IN_PROGRESS | Focused technical reviews were performed on candidate scopes; no final independent review covers all mission criteria and lifecycle evidence. |
 | 19 — No critical regressions | IN_PROGRESS | No critical regression is known in the scoped checks; global regression and real lifecycle acceptance remain unproven. |
 | 20 — Safe main/dev reconciliation | BLOCKED | The branches remain diverged by 479/719 commits; no broad or unverified merge was attempted. |
