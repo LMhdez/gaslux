@@ -194,10 +194,25 @@ efi_dir="$esp_mount/EFI/Libertix"
 if [[ "$action" == "rollback" ]]; then
     [[ -d "$efi_dir" && ! -L "$efi_dir" && -f "$efi_dir/.libertix-owner" && ! -L "$efi_dir/.libertix-owner" ]] || \
         die "Refusing rollback: owned EFI/Libertix marker is missing"
-    [[ -f "$esp_mount/EFI/Microsoft/Boot/bootmgfw.efi" && ! -L "$esp_mount/EFI/Microsoft/Boot/bootmgfw.efi" ]] || \
-        die "Refusing rollback: Windows Boot Manager binary missing on ESP"
+    for win_parent in \
+        "$esp_mount/EFI" \
+        "$esp_mount/EFI/Microsoft" \
+        "$esp_mount/EFI/Microsoft/Boot"; do
+        [[ -d "$win_parent" && ! -L "$win_parent" ]] || \
+            die "Refusing rollback: Windows EFI directory missing or symlinked: $win_parent"
+    done
+    win_bootmgfw="$esp_mount/EFI/Microsoft/Boot/bootmgfw.efi"
+    win_bcd="$esp_mount/EFI/Microsoft/Boot/BCD"
+    [[ -f "$win_bootmgfw" && -s "$win_bootmgfw" && ! -L "$win_bootmgfw" ]] || \
+        die "Refusing rollback: Windows Boot Manager binary missing or empty on ESP"
+    [[ -f "$win_bcd" && -s "$win_bcd" && ! -L "$win_bcd" ]] || \
+        die "Refusing rollback: Windows BCD store missing or empty on ESP"
+    win_bootmgfw_sha_before="$(sha256sum -- "$win_bootmgfw" | awk '{print $1}')"
+    win_bcd_sha_before="$(sha256sum -- "$win_bcd" | awk '{print $1}')"
     owner_text="$(cat "$efi_dir/.libertix-owner")"
     # Strictly read-only ownership validation BEFORE any NVRAM mutation.
+    nvram_snapshot="$(efibootmgr -v 2>/dev/null)" || \
+        die "Refusing rollback: efibootmgr -v failed"
     rollback_bootnum="$(
         PYTHONPATH="$SCRIPT_DIR" \
         GASLUX_RUN_ID="$recovery_run_id" \
@@ -222,8 +237,9 @@ PY
     )" || die "Nobara rollback ownership validation failed"
     # Only after full ownership proof may we repair a missing Windows Boot Manager entry.
     ensure_windows_bootentry_for_current_esp_or_die "$esp_num" "$esp_guid"
-    nvram_snapshot="$(efibootmgr -v 2>/dev/null || true)"
-    rollback_bootnum="$(
+    nvram_snapshot="$(efibootmgr -v 2>/dev/null)" || \
+        die "Refusing rollback: efibootmgr -v failed after Windows entry check"
+    rollback_plan_line="$(
         PYTHONPATH="$SCRIPT_DIR" \
         GASLUX_RUN_ID="$recovery_run_id" \
         GASLUX_ESP_NUM="$esp_num" \
@@ -232,23 +248,88 @@ PY
         GASLUX_OWNER_TEXT="$owner_text" \
         python3 - <<'PY'
 import os
-from gaslux_nobara_calamares_adapter import plan_nobara_rollback
+from gaslux_nobara_calamares_adapter import (
+    _parse_boot_next,
+    _parse_boot_order,
+    compute_restored_boot_order,
+    plan_nobara_rollback,
+)
 
+nvram_text = os.environ["GASLUX_NVRAM_TEXT"]
 plan = plan_nobara_rollback(
-    efibootmgr_verbose_output=os.environ["GASLUX_NVRAM_TEXT"],
+    efibootmgr_verbose_output=nvram_text,
     recovery_run_id=os.environ["GASLUX_RUN_ID"],
     esp_partition_number=int(os.environ["GASLUX_ESP_NUM"]),
     esp_partition_guid=os.environ["GASLUX_ESP_GUID"],
     owner_marker_text=os.environ["GASLUX_OWNER_TEXT"],
 )
-print(plan["deleteOwnedBootNum"], end="")
+current_order = _parse_boot_order(nvram_text, require_present=True)
+restored_order = compute_restored_boot_order(
+    current_order,
+    remove_bootnums={plan["deleteOwnedBootNum"]},
+    windows_bootnum=plan["restoreWindowsBootNum"],
+)
+boot_next = _parse_boot_next(nvram_text) or ""
+print(f"{plan['deleteOwnedBootNum']}|{','.join(restored_order)}|{boot_next}", end="")
 PY
-    )" || die "Nobara rollback Windows entry verification failed"
+    )" || die "Nobara rollback Windows entry or BootOrder verification failed"
+    IFS='|' read -r rollback_bootnum restored_boot_order current_boot_next <<< "$rollback_plan_line"
+    [[ -n "$rollback_bootnum" && -n "$restored_boot_order" ]] || \
+        die "Nobara rollback produced an empty bootnum or BootOrder"
     efibootmgr -b "$rollback_bootnum" -B || die "Failed to delete owned Libertix boot entry"
+    if [[ -n "$current_boot_next" && "${current_boot_next^^}" == "${rollback_bootnum^^}" ]]; then
+        efibootmgr -N || die "Failed to clear owned UEFI BootNext"
+    fi
+    efibootmgr -o "$restored_boot_order" || \
+        die "Failed to restore Windows Boot Manager first in BootOrder"
     rm -rf "$efi_dir" || die "Failed to remove owned EFI/Libertix directory"
     remove_owned_temporary_efi_files "$esp_mount" || \
         die "temporary EFI/LibertixInstaller cleanup could not be verified"
-    ensure_windows_bootentry_for_current_esp_or_die "$esp_num" "$esp_guid"
+    temp_efi_dir="$esp_mount/EFI/LibertixInstaller"
+    [[ ! -e "$efi_dir" && ! -L "$efi_dir" ]] || \
+        die "Owned EFI/Libertix directory or symlink still exists after rollback"
+    [[ ! -e "$temp_efi_dir" && ! -L "$temp_efi_dir" ]] || \
+        die "Temporary EFI/LibertixInstaller directory or symlink still exists after rollback"
+    owned_efi_dir_exists="False"
+    [[ -e "$efi_dir" || -L "$efi_dir" ]] && owned_efi_dir_exists="True"
+    temp_efi_dir_exists="False"
+    [[ -e "$temp_efi_dir" || -L "$temp_efi_dir" ]] && temp_efi_dir_exists="True"
+    win_bootmgfw_sha_after="$(sha256sum -- "$win_bootmgfw" | awk '{print $1}')"
+    win_bcd_sha_after="$(sha256sum -- "$win_bcd" | awk '{print $1}')"
+    [[ "$win_bootmgfw_sha_after" == "$win_bootmgfw_sha_before" ]] || \
+        die "Windows Boot Manager binary changed during rollback"
+    [[ "$win_bcd_sha_after" == "$win_bcd_sha_before" ]] || \
+        die "Windows BCD store changed during rollback"
+    post_nvram_snapshot="$(efibootmgr -v 2>/dev/null)" || \
+        die "Refusing rollback completion: post-rollback efibootmgr -v failed"
+    PYTHONPATH="$SCRIPT_DIR" \
+    GASLUX_DELETED_BOOTNUM="$rollback_bootnum" \
+    GASLUX_ESP_NUM="$esp_num" \
+    GASLUX_ESP_GUID="$esp_guid" \
+    GASLUX_NVRAM_TEXT="$post_nvram_snapshot" \
+    GASLUX_OWNED_EFI_EXISTS="$owned_efi_dir_exists" \
+    GASLUX_TEMP_EFI_EXISTS="$temp_efi_dir_exists" \
+    GASLUX_BOOTMGFW_BEFORE="$win_bootmgfw_sha_before" \
+    GASLUX_BOOTMGFW_AFTER="$win_bootmgfw_sha_after" \
+    GASLUX_BCD_BEFORE="$win_bcd_sha_before" \
+    GASLUX_BCD_AFTER="$win_bcd_sha_after" \
+    python3 - <<'PY' || die "Nobara post-rollback ESP/NVRAM verification failed"
+import os
+from gaslux_nobara_calamares_adapter import verify_nobara_esp_nvram_rollback
+
+verify_nobara_esp_nvram_rollback(
+    efibootmgr_verbose_output=os.environ["GASLUX_NVRAM_TEXT"],
+    deleted_owned_bootnum=os.environ["GASLUX_DELETED_BOOTNUM"],
+    esp_partition_number=int(os.environ["GASLUX_ESP_NUM"]),
+    esp_partition_guid=os.environ["GASLUX_ESP_GUID"],
+    owned_efi_dir_exists=(os.environ["GASLUX_OWNED_EFI_EXISTS"] == "True"),
+    temp_efi_dir_exists=(os.environ["GASLUX_TEMP_EFI_EXISTS"] == "True"),
+    windows_bootmgfw_sha256_before=os.environ["GASLUX_BOOTMGFW_BEFORE"],
+    windows_bootmgfw_sha256_after=os.environ["GASLUX_BOOTMGFW_AFTER"],
+    windows_bcd_sha256_before=os.environ["GASLUX_BCD_BEFORE"],
+    windows_bcd_sha256_after=os.environ["GASLUX_BCD_AFTER"],
+)
+PY
     sync
     exit 0
 fi

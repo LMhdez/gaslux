@@ -153,9 +153,14 @@ extract_nobara_rootfs_to_target() {
         PYTHONPATH="$NOBARA_LIB_DIR" python3 - "$source_dir" <<'PY'
 import sys
 from pathlib import Path
-from gaslux_nobara_calamares_adapter import verify_nobara_calamares_iso_files
+from gaslux_nobara_calamares_adapter import (
+    verify_nobara_calamares_iso_files,
+    verify_nobara_rpm_gpg_policy,
+)
 
-verify_nobara_calamares_iso_files(Path(sys.argv[1]))
+rootfs = Path(sys.argv[1])
+verify_nobara_calamares_iso_files(rootfs)
+verify_nobara_rpm_gpg_policy(rootfs)
 PY
     fi
 
