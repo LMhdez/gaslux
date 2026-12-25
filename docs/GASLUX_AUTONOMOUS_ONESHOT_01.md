@@ -800,3 +800,54 @@ successful editing, witness, accepted candidate or recovery proof. The earlier
 local Linux OpenCode 1.19.6 synthetic-consumer result remains separate evidence.
 This follow-up is documentation-only on the agent's own branch; no CI dispatch,
 #605 comment, PR-head modification, merge or history rewrite was performed.
+
+### Local header deadline follow-up — 2026-12-25 10:02 UTC
+
+Copilot CLI inspected #605 at `69c07bc1a1ee0d33cd6d5ae876739fae8358e316`;
+`dev` was `5e981a6e6327ab841dee401161a634a76ae38f80` and `main` was
+`e4095d4bcc4238fe0c82618256757f93ed21447c`. This is a local, unpublished
+increment, not an exact-head CI result. The default authenticated account
+reported `push: false`; it was not the authorized `LMhdez` account. At
+2026-12-25 10:04 UTC the explicitly selected `LMhdez` token reported
+`push: true`. No push was attempted.
+
+At 2026-12-25 10:06 UTC, the existing candidate branch was still at
+`69c07bc1a1ee0d33cd6d5ae876739fae8358e316`; GitHub reported it protected
+by active repository ruleset `28200894` with an `update` restriction.
+The branch-protection endpoint separately returned 404; this does not negate
+the active ruleset. No bypass or push was attempted. The Owner authorized
+Windows-only validation for an explicitly experimental candidate, not a Linux
+pass or production acceptance.
+
+A local synthetic HTTP peer trickling a header byte every 40 ms reproduced
+1.282 seconds to reject a response despite a 0.35-second session budget.
+The local proxy now interrupts the captured upstream socket during status
+and header parsing at the same deadline, including cleanup of a response
+returned concurrently with expiry. It reports `UPSTREAM_HEADERS_TIMEOUT`
+without a successful or completed response. The existing body guard uses the
+same socket watchdog. No witness, budget, provider route or acceptance gate
+was relaxed.
+
+On Windows CPython 3.15, `python -B -m unittest discover -s auto_tests\tests
+-p test_gaslux_opencode_body_deadline.py -v` passed four tests, including
+trickled status/header, chunk/trailer and complete-response cases; the
+installed-OpenCode consumer test was skipped. Seven existing focused
+deadline/metrics and native-witness contract tests also passed with
+import-only Windows shims for Linux interfaces. Ruff checks and
+`git diff --check` passed. Linux execution of these new bytes is pending:
+the existing WSL2 environment failed to start with `HCS/0xc0350008`, and
+Docker's Linux engine was unavailable. Neither shim results nor historical
+CI on another SHA establish Linux sandbox behavior.
+
+The pre-existing untracked `test_gaslux_opencode_native_witness.py` and its
+`.witness-investigation` lab remain unmodified and unverified. Their synthetic
+model intends to drive real native skill/read/edit tools, but successful
+execution has not been demonstrated. The test's marker, non-root and IPv4
+route checks do not independently establish a network or mount namespace;
+the accompanying lab script requires externally established isolation and
+must not be run on the host as-is. It does not exercise the production
+namespace/Landlock/proxy path. No Qwen call was repeated: the header
+reproduction does not establish why Qwen omitted the required edit or
+whether historical responses trickled headers. Connect/send, cloud transport,
+client delivery, scheduling and upstream computation cancellation remain
+outside this proof; an accepted native candidate is still unproven.

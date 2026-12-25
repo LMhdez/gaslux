@@ -535,18 +535,11 @@ def bound_local_response_read(response, deadline):
 
 
 @contextmanager
-def local_body_deadline(response, deadline):
-    """Interrupt internal chunk/trailer reads even when bytes keep arriving."""
+def local_socket_deadline(sock, deadline):
+    """Interrupt a local socket operation even when bytes keep arriving."""
     remaining = deadline - time.monotonic()
     if remaining <= 0:
         raise TimeoutError("RESPONSE_DEADLINE")
-    if response.isclosed():
-        yield
-        return
-    try:
-        sock = response.fp.raw._sock
-    except AttributeError:
-        raise ValueError("RESPONSE_DEADLINE_UNAVAILABLE") from None
     expired = threading.Event()
 
     def interrupt():
@@ -569,6 +562,34 @@ def local_body_deadline(response, deadline):
     finally:
         timer.cancel()
         timer.join()
+
+
+@contextmanager
+def local_body_deadline(response, deadline):
+    """Interrupt internal chunk/trailer reads even when bytes keep arriving."""
+    if response.isclosed():
+        if time.monotonic() >= deadline:
+            raise TimeoutError("RESPONSE_DEADLINE")
+        yield
+        return
+    try:
+        sock = response.fp.raw._sock
+    except AttributeError:
+        raise ValueError("RESPONSE_DEADLINE_UNAVAILABLE") from None
+    with local_socket_deadline(sock, deadline):
+        yield
+
+
+def local_response_headers(upstream, deadline):
+    response = None
+    try:
+        with local_socket_deadline(upstream.sock, deadline):
+            response = upstream.getresponse()
+        return response
+    except BaseException:
+        if response is not None:
+            response.close()
+        raise
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -726,7 +747,8 @@ class Handler(BaseHTTPRequestHandler):
                 if upstream.sock is None:
                     raise ValueError("RESPONSE_DEADLINE_UNAVAILABLE")
                 upstream.sock.settimeout(remaining)
-            with (upstream.getresponse() if local else route.open(body, headers, remaining)) as response:
+            with (local_response_headers(upstream, deadline) if local
+                  else route.open(body, headers, remaining)) as response:
                 if response.status != 200:
                     category = "UPSTREAM_HTTP_STATUS"
                     if route:

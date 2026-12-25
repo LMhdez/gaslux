@@ -11,10 +11,10 @@ import tempfile
 import threading
 import time
 import unittest
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from types import MethodType, SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 if not hasattr(socketserver, "UnixStreamServer"):
@@ -42,6 +42,14 @@ class BodyDeadlineTests(unittest.TestCase):
                         if line.lower().startswith(b"content-length:"):
                             length = int(line.split(b":", 1)[1])
                     self.rfile.read(length)
+                    if mode in ("status", "header"):
+                        self.wfile.write(b"HTTP/1.1 200 " if mode == "status"
+                                         else b"HTTP/1.1 200 OK\r\nX-Fixture: ")
+                        for _ in range(30):
+                            self.wfile.write(b"a")
+                            time.sleep(0.04)
+                        self.wfile.write(b"\r\n\r\n")
+                        return
                     self.wfile.write(
                         b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n"
                         b"Transfer-Encoding: chunked\r\nConnection: close\r\n\r\n"
@@ -124,6 +132,46 @@ class BodyDeadlineTests(unittest.TestCase):
             thread.start()
             stack.callback(stop, peer, thread)
         return server, real_connection
+
+    def test_trickled_headers_cannot_extend_deadline(self):
+        for mode in ("status", "header"):
+            with self.subTest(mode=mode), ExitStack() as stack:
+                self.check_trickled_headers(stack, mode)
+
+    def check_trickled_headers(self, stack, mode):
+        server, connection = self.peers(stack, mode)
+        client = connection(*server.server_address, timeout=3)
+        stack.callback(client.close)
+        began = time.monotonic()
+        client.request(
+            "POST", proxy.PATH,
+            json.dumps({"model": proxy.MODEL,
+                        "messages": [{"role": "user", "content": "fixture"}],
+                        "stream": True}),
+            {"Content-Type": "application/json"},
+        )
+        response = client.getresponse()
+        self.assertEqual(response.status, 502)
+        self.assertEqual(response.read(), b"")
+        self.assertLess(time.monotonic() - began, 0.9)
+        self.assertTrue(server.handled.wait(2))
+        self.assertEqual(server.denial_categories, {"UPSTREAM_HEADERS_TIMEOUT": 1})
+        self.assertEqual((server.forwarded, server.completed), (1, 0))
+        self.assertEqual(server.token_usage, [None])
+
+    def test_header_response_is_closed_if_deadline_expires_after_parsing(self):
+        response = Mock()
+        upstream = SimpleNamespace(sock=object(), getresponse=lambda: response)
+
+        @contextmanager
+        def expired_after_return(_sock, _deadline):
+            yield
+            raise TimeoutError("RESPONSE_DEADLINE")
+
+        with (patch.object(proxy, "local_socket_deadline", expired_after_return),
+              self.assertRaises(TimeoutError)):
+            proxy.local_response_headers(upstream, time.monotonic() + 1)
+        response.close.assert_called_once_with()
 
     def test_trickled_chunk_and_trailer_cannot_extend_body_deadline(self):
         for mode in ("chunk", "trailer"):
