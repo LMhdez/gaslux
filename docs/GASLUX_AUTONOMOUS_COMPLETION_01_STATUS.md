@@ -165,6 +165,16 @@ completion; consult each AC's evidence and limits above.
 
 ## Evidence boundaries
 
+- **#619 handoff gate, 2026-12-25 04:14 UTC:** draft
+  [`ecddbe61f7ab854056b2fa8c50dbc17087481e1d`](https://github.com/LMhdez/gaslux/commit/ecddbe61f7ab854056b2fa8c50dbc17087481e1d)
+  fails closed before launching Linux QEMU when trusted transaction binding
+  is unavailable. The [report](https://github.com/LMhdez/gaslux/pull/619#issuecomment-8055614484)
+  records two focused tests passed and 39 compatible tests passed with one
+  skip, excluding three Windows-inapplicable cases. The real product
+  `reboot-ready` checkpoint/controller and trusted producer/image binding
+  remain unimplemented; guest claims are not authenticated. No guest rerun
+  or protected workflow was executed, and `full_lifecycle_verified` remains
+  false. This gate does not establish recovery or authorize storage writes.
 - **#261 finding follow-up, 2026-12-25 03:42 UTC:** the cleanup fix
   `07d6f5f8e7d51ed40792757972398405763b3bf6` and the indeterminate
   `findmnt` fix `6ee3eeef31f2d6c520313a11fc4000739a814801` are present in
