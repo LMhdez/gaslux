@@ -685,6 +685,13 @@ def vnc_console_client(sock: socket.socket, *, timeout: float = 15.0) -> dict[st
     return info
 
 
+def vnc_boot_default_entry(sock: socket.socket) -> dict[str, Any]:
+    """Select the highlighted boot entry; the live ISO menu waits forever."""
+    vnc_send_key(sock, VNC_KEYSYMS["\n"], True)
+    vnc_send_key(sock, VNC_KEYSYMS["\n"], False)
+    return {"menu_enter_sent": True}
+
+
 def request_console_poweroff(sock: socket.socket, *,
                              settle_seconds: float = 10.0) -> dict[str, Any]:
     """Ask for a clean poweroff on the guest text console over VNC.

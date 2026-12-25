@@ -99,20 +99,29 @@ def _prove_and_shut_down(*, argv: list[str], qmp, vnc, ssh,
     proc = subprocess.Popen(argv, stdout=subprocess.DEVNULL, stderr=stderr)
     try:
         identity = controller.read_process_identity(proc.pid)
-        with controller.qmp_connect(qmp, identity, timeout=120):
-            pass
-        vnc_info = controller.verify_vnc_peer(vnc, identity, timeout=30)
-        ssh_inode = controller.verify_ssh_forward_owner(ssh, identity)
-        if vnc.kind != "unix":
-            raise controller.CheckpointError("vnc_kind_invalid", vnc.kind)
-        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
-            client.connect(vnc.address)
-            handshake = controller.vnc_console_client(client, timeout=30)
-            time.sleep(max(0, settle_seconds))
-            console = controller.request_console_poweroff(client)
-            with controller.qmp_connect(qmp, identity, timeout=120) as monitor:
+        with controller.qmp_connect(qmp, identity, timeout=120) as monitor:
+            vnc_info = controller.verify_vnc_peer(vnc, identity, timeout=30)
+            ssh_inode = controller.verify_ssh_forward_owner(ssh, identity)
+            if vnc.kind != "unix":
+                raise controller.CheckpointError("vnc_kind_invalid", vnc.kind)
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
+                client.connect(vnc.address)
+                handshake = controller.vnc_console_client(client, timeout=30)
+                boot = controller.vnc_boot_default_entry(client)
+                console: dict[str, Any] = {"attempts": 0}
+                for attempt in (1, 2):
+                    if attempt == 1:
+                        time.sleep(max(0, settle_seconds))
+                    console = {**controller.request_console_poweroff(client,
+                                                                   settle_seconds=8),
+                               "attempts": attempt}
+                    deadline = time.monotonic() + 120
+                    while time.monotonic() < deadline and proc.poll() is None:
+                        time.sleep(2)
+                    if proc.poll() is not None:
+                        break
                 controller.request_clean_shutdown(proc, monitor, identity,
-                                                  timeout_seconds=360,
+                                                  timeout_seconds=240,
                                                   clean_shutdown_requested=True,
                                                   )
         rc = proc.wait(timeout=60)
@@ -123,6 +132,7 @@ def _prove_and_shut_down(*, argv: list[str], qmp, vnc, ssh,
             "vnc": vnc_info,
             "ssh_inode": ssh_inode,
             "handshake": handshake,
+            "menu": boot,
             "console": console,
         }
     except controller.CheckpointError as exc:
@@ -181,7 +191,7 @@ def run_probe(work: Path, iso: Path, iso_sha256: str) -> dict[str, Any]:
     first = _prove_and_shut_down(
         argv=_boot_argv(overlay=overlay, iso=iso, serial=work / "source-serial.log",
                         ovmf_code=ovmf_code, ovmf_vars=ovmf_vars, qmp=qmp, vnc=vnc, ssh=ssh),
-        qmp=qmp, vnc=vnc, ssh=ssh, settle_seconds=420,
+        qmp=qmp, vnc=vnc, ssh=ssh, settle_seconds=360,
         serial=work / "source-serial.log",
     )
     identity = first["identity"]
@@ -229,7 +239,7 @@ def run_probe(work: Path, iso: Path, iso_sha256: str) -> dict[str, Any]:
     # The child guest receives the ISO only because the checkpoint verified first.
     controller.assert_guest_media_gated(child_argv, [iso], checkpoint_verified=True)
     second = _prove_and_shut_down(
-        argv=child_argv, qmp=child_qmp, vnc=child_vnc, ssh=ssh, settle_seconds=420,
+        argv=child_argv, qmp=child_qmp, vnc=child_vnc, ssh=ssh, settle_seconds=300,
         serial=work / "child-serial.log",
     )
 

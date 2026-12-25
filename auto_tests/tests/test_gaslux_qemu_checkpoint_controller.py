@@ -648,6 +648,15 @@ class ControllerTests(unittest.TestCase):
             controller.vnc_keysym("\u00e9")
         self.assertEqual(ctx.exception.reason, "vnc_keysym_unsupported")
 
+    def test_boot_menu_enter_selects_the_default_entry(self):
+        sent: list[bytes] = []
+        sock = mock.Mock()
+        sock.sendall.side_effect = sent.append
+        receipt = controller.vnc_boot_default_entry(sock)
+        self.assertTrue(receipt["menu_enter_sent"])
+        self.assertEqual([payload[1] for payload in sent], [1, 0])
+        self.assertTrue(all(int.from_bytes(p[6:10], "big") == 0xFF0D for p in sent))
+
     def test_host_plan_transaction_binding_stays_closed(self):
         self.assertFalse(controller.host_plan_binds_transaction(None, "txn"))
         self.assertFalse(controller.host_plan_binds_transaction({}, "txn"))
