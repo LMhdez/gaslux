@@ -21,6 +21,33 @@ No ISO cache was added: cache size/eviction and cross-run provenance have not
 been validated for these multi-gigabyte images. Existing media hash and size
 checks remain unchanged. No installer, disk, recovery or release gate changes.
 
+## 2026-12-25 10:31 UTC: actual Git-diff selector coverage
+
+On candidate commit `15af83a1581c933cf37e0df6c85cf18c310d28c8`, the local
+diff adds tests using temporary real Git repositories (not mocked
+`subprocess.run`) and exercises the selector on both `pull_request` and `push`:
+docs-only changes skip; docs plus relevant source require QEMU; docs plus
+unrelated files retain the existing relevance skip; docs-only rename/delete
+lists both old and new names with `--no-renames` and skips; source-to-doc
+rename plus source deletion require QEMU. A valid but disconnected commit,
+an unknown 40-hex base, and a malformed base all require QEMU. Existing mocked
+error/matrix tests remain. Fixture commits use only
+`LMhdez <156089838+LMhdez@users.noreply.github.com>`; GPG signing is disabled
+with per-invocation `git -c commit.gpgsign=false` only for `commit` and
+`commit-tree` in those temporary repos. Local test repos were created outside
+the shared checkout under the session scratch root; the Linux job uses
+`RUNNER_TEMP`. The temporary Git directories were removed after the run.
+Exact local command:
+`python -B -m unittest auto_tests.tests.test_gaslux_dev_offline_selector -v`
+— 16 tests passed on Windows. The Git fixtures were temporary and local; they
+do not exercise GitHub event payloads or Actions scheduling.
+
+Existing Linux CI path (unchanged): `.github/workflows/gaslux-dev-autonomy-ci.yml`
+uses `ubuntu-24.04`, `actions/checkout` with `fetch-depth: 0`, and includes
+`auto_tests/tests/test_gaslux_dev_offline_selector.py` in the `gaslux-dev-offline`
+pytest list. No run on this locally extended test diff is claimed. No workflow,
+selector, or gate implementation was changed here; no PR or push was created.
+
 ## 2026-12-24 UTC: local fixture proposal and diagnostic limit
 
 The [post-merge run](https://github.com/LMhdez/gaslux/actions/runs/51611801408/job/159525776544)
