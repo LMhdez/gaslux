@@ -950,6 +950,13 @@ and real `qemu-img` results require a run on the exact candidate SHA; no such
 result is implied by these local tests. The disabled lifecycle workflow and
 the unconditional Linux-handoff gate remain unchanged.
 
+On 2026-12-25 06:21 UTC,
+[run 51738703501](https://github.com/LMhdez/gaslux/actions/runs/51738703501)
+at `00d1badb577a309c0d8221f56d2c2ab21ae5e6b6` passed 16 Linux tests with
+no skips, including POSIX ownership/symlink checks and freshly created
+`qemu-img` backing/overlay images. The private-media plan and VM jobs were
+skipped. No guest ran; this does not establish product or recovery evidence.
+
 ### Nobara guest lifecycle follow-up (2026-12-24 20:34 UTC)
 
 The existing [Nobara lab workflow](https://github.com/LMhdez/gaslux/actions/runs/51662571893)
