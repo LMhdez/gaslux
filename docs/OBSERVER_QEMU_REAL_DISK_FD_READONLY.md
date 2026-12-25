@@ -1,5 +1,26 @@
 # GASLUX-OBSERVER — QEMU host → FD aberto → imagem virtual
 
+## 2026-12-25 UTC: candidate documentation-only gate
+
+At 09:58 UTC, `dev` was `5e981a6e6327ab841dee401161a634a76ae38f80`;
+[its Observer detector succeeded and the QEMU call was skipped](https://github.com/LMhdez/gaslux/actions/runs/51766675477).
+This unmerged candidate adds a narrow exception to that existing detector:
+for push or pull request with a valid ancestor baseline, a nonempty diff
+consisting exclusively of `docs/**/*.md` skips the called Observer QEMU job.
+Mixed changes retain the existing relevance rules; invalid baselines, Git
+errors and ambiguous/empty output require QEMU. Rename detection is disabled
+so both sides of a move are considered. The `gaslux-dev-offline` required
+check and its fail-closed result verification remain unchanged. Other
+path-filtered standalone workflows may still run on documentation changes;
+manual and branch-specific triggers are unchanged.
+
+Local selector tests and historical real-Git comparisons cover documentation,
+mixed changes and missing baselines; they do not prove GitHub Actions behavior
+on this candidate or a guest boot. No lifecycle runner files were changed.
+No ISO cache was added: cache size/eviction and cross-run provenance have not
+been validated for these multi-gigabyte images. Existing media hash and size
+checks remain unchanged. No installer, disk, recovery or release gate changes.
+
 ## 2026-12-24 UTC: local fixture proposal and diagnostic limit
 
 The [post-merge run](https://github.com/LMhdez/gaslux/actions/runs/51611801408/job/159525776544)

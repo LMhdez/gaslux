@@ -272,6 +272,13 @@ class OfflineSelectionTests(unittest.TestCase):
             [SimpleNamespace(returncode=0), SimpleNamespace(returncode=2)],
             [SimpleNamespace(returncode=0), OSError("git diff failed")],
             [SimpleNamespace(returncode=0), subprocess.TimeoutExpired("git diff", 45)],
+            [SimpleNamespace(returncode=0), SimpleNamespace(returncode=0, stdout=b"")],
+            [SimpleNamespace(returncode=0), SimpleNamespace(returncode=0, stdout=b"docs/a.md")],
+            [
+                SimpleNamespace(returncode=0),
+                SimpleNamespace(returncode=0, stdout=b"auto_tests/example.py\0"),
+                SimpleNamespace(returncode=2),
+            ],
         ):
             with (
                 self.subTest(response=response),
@@ -293,17 +300,54 @@ class OfflineSelectionTests(unittest.TestCase):
                         "run",
                         side_effect=[
                             SimpleNamespace(returncode=0),
+                            SimpleNamespace(returncode=0, stdout=b"auto_tests/example.py\0"),
                             SimpleNamespace(returncode=diff_code),
                         ],
                     ) as git,
                 ):
                     self.assertEqual(qemu_required(event, pr_base, before), expected)
-                    diff = git.call_args_list[1].args[0]
+                    names = git.call_args_list[1].args[0]
+                    self.assertEqual(
+                        names,
+                        ["git", "diff", "--name-only", "-z", "--no-renames", valid, "HEAD", "--"],
+                    )
+                    diff = git.call_args_list[2].args[0]
                     self.assertIn("--no-renames", diff)
                     self.assertEqual(diff[4:7], [valid, "HEAD", "--"])
                     self.assertEqual(
                         set(diff[7:]), {f":(top,literal){path}" for path in RELEVANT_PATHS}
                     )
+
+    def test_only_markdown_in_docs_skips_but_mixed_changes_use_existing_gate(self):
+        valid = "b" * 40
+        for event, pr_base, before in (
+            ("pull_request", valid, ""),
+            ("push", "", valid),
+        ):
+            for paths, diff_code, expected in (
+                (
+                    b"docs/CI_VM_EVIDENCE_INDEX.md\0docs/distro-backends/SHARED_CONTRACTS.md\0",
+                    None,
+                    False,
+                ),
+                (b"docs/CI_VM_EVIDENCE_INDEX.md\0auto_tests/installer_observer/a.py\0", 1, True),
+                (b"docs/CI_VM_EVIDENCE_INDEX.md\0auto_tests/unrelated.py\0", 1, True),
+                (b"docs/CI_VM_EVIDENCE_INDEX.md\0README.md\0", 1, True),
+                (b"docs/CI_VM_EVIDENCE_INDEX.md\0docs/fixture.json\0", 1, True),
+                (b"docs/new.md\0auto_tests/old.py\0", 1, True),
+            ):
+                responses = [
+                    SimpleNamespace(returncode=0),
+                    SimpleNamespace(returncode=0, stdout=paths),
+                ]
+                if diff_code is not None:
+                    responses.append(SimpleNamespace(returncode=diff_code))
+                with (
+                    self.subTest(event=event, paths=paths),
+                    patch.object(subprocess, "run", side_effect=responses) as git,
+                ):
+                    self.assertEqual(qemu_required(event, pr_base, before), expected)
+                    self.assertEqual(git.call_count, len(responses))
 
     def test_relevance_covers_dedicated_workflow_trigger_paths(self):
         for path in (

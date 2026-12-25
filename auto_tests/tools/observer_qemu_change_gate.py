@@ -61,6 +61,18 @@ def qemu_required(event, pr_base, push_before):
         )
         if common.returncode != 0:
             return True
+        changed = subprocess.run(
+            ["git", "diff", "--name-only", "-z", "--no-renames", base, "HEAD", "--"],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            timeout=45,
+            check=False,
+        )
+        if changed.returncode != 0 or not changed.stdout.endswith(b"\0"):
+            return True
+        paths = changed.stdout[:-1].split(b"\0")
+        if all(path.startswith(b"docs/") and path.endswith(b".md") for path in paths):
+            return False
         diff = subprocess.run(
             [
                 "git",
