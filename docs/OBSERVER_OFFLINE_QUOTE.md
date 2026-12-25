@@ -43,4 +43,25 @@ atomically. Custom or legacy guards fail closed; an old SQLite replay database
 without identity binding is refused and is not silently migrated or deleted.
 The requirements files now install the verifier's dependencies, and the
 workflow includes relevant `dev` pushes and PRs. These fixes require
-independent review and candidate-specific Linux validation.
+independent review.
+
+On 2026-12-25 06:01 UTC, [run 51736151545](https://github.com/LMhdez/gaslux/actions/runs/51736151545)
+passed at `cf285845e177716cdff416e0d8e2a8aabc751b04`: 70 quote/response
+tests, requirements installation, frozen dependency check, Ruff and the
+disposable swtpm probe. This does not validate later changes or prove a
+guest, boot, host/FD binding or independent attestation.
+
+Subsequent review identified that the remote frame verifier imposed the
+local screenshot validator's 2 MiB limit despite the response envelope
+allowing up to 8 MiB. The candidate uses the envelope budget for remote
+frames, including base64 and JSON overhead, while retaining the 4096-by-4096
+and 8-million-pixel bounds and full PNG validation. Other screenshot consumers
+retain their default 2 MiB limit. The request and verifier may impose smaller
+envelope budgets. This follow-up has not yet been independently reviewed.
+
+On 2026-12-25 UTC, the follow-up passed 91 quote, response and screenshot
+tests locally under Linux WSL (Python 3.12.16, pytest 9.2.0, cryptography
+50.0.2, Pillow 12.3.0). The command was
+`python -m pytest -s -q --basetemp "$PWD/.fix-work/linux-pytest" auto_tests/tests/test_observer_guest_attestation.py auto_tests/tests/test_observer_remote_verifier.py auto_tests/tests/test_observer_screenshot_dev_integration.py`.
+This was not GitHub Actions CI and did not run the swtpm probe. The follow-up
+still requires candidate-specific CI and independent review.
