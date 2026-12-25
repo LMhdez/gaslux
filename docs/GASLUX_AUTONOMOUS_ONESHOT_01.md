@@ -851,3 +851,33 @@ reproduction does not establish why Qwen omitted the required edit or
 whether historical responses trickled headers. Connect/send, cloud transport,
 client delivery, scheduling and upstream computation cancellation remain
 outside this proof; an accepted native candidate is still unproven.
+
+### Header deadline Ubuntu CI follow-up — 2026-12-25 10:12 UTC
+
+The [adversarial contracts job](https://github.com/LMhdez/gaslux/actions/runs/51768231168/job/160039180097)
+passed on Ubuntu 24.04 for #605 head
+`bbcefb9d45b82bde530995b7dc26d178a5d5c67e`. Checkout used synthetic merge
+`9e7d06f22903e9f84fbf641838a837329fd0be76`, whose parents were main
+`e4095d4bcc4238fe0c82618256757f93ed21447c` and that head. GitHub Contents
+API comparisons confirmed identical blobs between the head and merge:
+
+| File | Git blob |
+| --- | --- |
+| `auto_tests/tools/gaslux_opencode_model_proxy.py` | `0b3da37481d6637cb3dfaa5a8c833287c7ad15ff` |
+| `auto_tests/tests/test_gaslux_opencode_dev_generator.py` | `7873330ae1450cf9952a38b8e1ee718766dc8e18` |
+| `auto_tests/tests/test_gaslux_opencode_body_deadline.py` | `d7370f13663d828943593fabb714a20c52a75154` |
+| `.github/workflows/gaslux-agent-integrator.yml` | `ae946c166ca4f825c62ea40dbfb508cd594c4b3c` |
+
+- `python3 -B -m unittest discover -s auto_tests/tests -p test_gaslux_opencode_dev_generator.py -v`:
+  **85 tests, OK (1 skip)**, 1.712 seconds. The skipped
+  `test_import_statements_reject_host_unavailable_platform_module` requires
+  `posix` to be unavailable; it was available on this runner.
+- `python3 -B -m unittest discover -s auto_tests/tests -p test_gaslux_opencode_body_deadline.py -v`:
+  **5 tests, OK (1 skip)**, 1.635 seconds. The installed-OpenCode consumer
+  test was skipped because its opt-in was absent.
+
+This is Linux evidence for the offline contracts and synthetic socket peers,
+not an OpenCode consumer run, Qwen inference, successful native witness,
+accepted candidate or recovery proof. The separate untracked witness
+experiment remains unverified. These results belong to the cited head and
+merge composition, not to this later documentation-only commit.
