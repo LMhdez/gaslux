@@ -331,7 +331,7 @@ usa a ISO fixada
 comprova instalação, primeiro boot Linux, regeneração initramfs/GRUB, reboot,
 rollback EFI e integridade de ficheiros Windows sintéticos. A atualização foi
 `PASS_NO_VERSION_CHANGE`, a desinstalação completa `NOT_TESTED_IN_LAB_SCRIPT`
-e o arranque Windows genuíno `BLOCKED` pela mídia privada Windows 11. É
+e o arranque Windows genuíno não foi demonstrado neste run. É
 evidência de guest Nobara numa QCOW2 descartável, não de dual boot Windows,
 update efetivo, uninstall, #619 ou produção.
 
@@ -352,9 +352,9 @@ ruleset `28200894` com bypass `always`. Não houve alteração do ruleset nem
 elevação de permissões. O bypass não foi usado para dispensar DCO ou evidência
 técnica. Uma busca direcionada de PRs abertas não-Draft encontrou apenas
 [#431](https://github.com/LMhdez/gaslux/pull/431), um probe de laboratório em
-base `lab/gaslux-review-probe-v1-base` com dois checks pendentes; não havia
-candidato de produto pronto para merge. A auditoria A1 anterior continua sem
-issue com critérios completos de fecho.
+base `lab/gaslux-review-probe-v1-base`, não um candidato de produto. Correção
+em 2026-12-25 02:51 UTC: os dois status contexts de #431 estavam SUCCESS, não
+pendentes. A auditoria A1 é um snapshot anterior ao fecho de #425 acima.
 
 Na fotografia das 21:13 UTC de 2026-12-24, as atualizações documentais de
 CI/Nobara, matriz de ciclo, AC01–25 e autonomia tinham sido validadas localmente,
