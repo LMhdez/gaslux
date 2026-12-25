@@ -39,7 +39,7 @@ def probe_popos(
         distinst_plan = select_popos_bootloader(firmware, partition_style, secure_boot_enabled)
     except ValueError as exc:
         raise ProbeRefusal(str(exc)) from exc
-    if distinst_plan["bootloader"] != bootloader:
+    if type(bootloader) is not str or distinst_plan["bootloader"] != bootloader:
         raise ProbeRefusal("Bootloader does not match Pop!_OS distinst layout contract")
     result = diagnostic(
         iso_path=iso_path,
