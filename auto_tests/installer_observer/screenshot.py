@@ -2,10 +2,12 @@ from __future__ import annotations
 
 import io
 from dataclasses import dataclass
-
-from PIL import Image
+from typing import TYPE_CHECKING
 
 from .evidence import Refusal, digest
+
+if TYPE_CHECKING:
+    from PIL import Image
 
 Box = tuple[int, int, int, int]
 Size = tuple[int, int]
@@ -44,6 +46,9 @@ class Screenshot:
         checksum = digest(png)
         if expected is not None and checksum != expected:
             raise Refusal("Screenshot SHA-256 mismatch")
+        # Pillow is an optional dev dependency; only decoding a PNG needs it.
+        from PIL import Image
+
         try:
             with Image.open(io.BytesIO(png), formats=["PNG"]) as src:
                 if src.size != size or src.width * src.height > 8_000_000 or src.n_frames != 1:

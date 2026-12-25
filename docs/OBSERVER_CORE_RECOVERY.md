@@ -18,6 +18,11 @@ credential is part of this recovery.
 `screenshot.py`; `state_machine` uses only those three modules. The only edits
 to the recovered files are line wrapping for the repository ruff limit.
 
+`screenshot.py` keeps its public API and now imports Pillow inside `decode()`
+instead of at module import. Pillow stays an optional dev dependency, so the
+minimal offline job can import the core modules and run the new tests without
+it. The tests use in-memory frame stubs and never decode a real PNG.
+
 ## What this does not prove
 
 These tests are static and synthetic. They do not show that an installer screen

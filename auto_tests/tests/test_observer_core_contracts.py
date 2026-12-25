@@ -1,16 +1,14 @@
 """Fail-closed contracts for the recovered observer core.
 
-Offline and synthetic: no QEMU, no guest, no disk and no network. Screenshots are
-built in memory with Pillow; the transport is a local stub.
+Offline and synthetic: no QEMU, no guest, no disk, no network and no Pillow.
+Screenshots are in-memory stubs, and `Screenshot.decode` is replaced per test.
 """
 
 from __future__ import annotations
 
-import io
 from dataclasses import replace
 
 import pytest
-from PIL import Image
 
 from auto_tests.installer_observer.evidence import Refusal, digest
 from auto_tests.installer_observer.locators import (
@@ -47,16 +45,28 @@ BOX: Box = (20, 20, 80, 60)
 DOCUMENT = b'{"schema":1,"note":"synthetic map"}'
 
 
-def make_png(marker: tuple[int, int, int] = (0, 0, 0)) -> bytes:
-    image = Image.new("RGB", SIZE, (255, 255, 255))
-    image.putpixel((1, 1), marker)
-    buffer = io.BytesIO()
-    image.save(buffer, format="PNG")
-    return buffer.getvalue()
+class StubCrop:
+    def __init__(self, pixels: bytes) -> None:
+        self.pixels = pixels
+
+    def tobytes(self) -> bytes:
+        return self.pixels
 
 
-def make_screenshot() -> Screenshot:
-    return Screenshot.decode(make_png(), SIZE)
+class StubImage:
+    """Minimal stand-in for a decoded frame; never a real screenshot."""
+
+    def __init__(self, pixels: bytes) -> None:
+        self.size = SIZE
+        self.pixels = pixels
+
+    def crop(self, box: Box) -> StubCrop:
+        return StubCrop(self.pixels)
+
+
+def make_screenshot(pixels: bytes = b"pixels-1") -> Screenshot:
+    png = b"png-" + pixels
+    return Screenshot(png, digest(png), StubImage(pixels))
 
 
 def identity() -> DistributionIdentity:
@@ -113,7 +123,7 @@ def surface_with(**overrides) -> Surface:
 
 
 class Transport:
-    """Synthetic transport: replays local frames and records failed authorizations."""
+    """Synthetic transport: replays local frames and records authorized clicks."""
 
     def __init__(self, frames: list[Frame]) -> None:
         self.frames = frames
@@ -147,9 +157,7 @@ def test_distribution_identity_refuses_truncated_iso(tmp_path):
 
 
 def test_surface_unproven_beats_supported():
-    surface = Surface(
-        (), frozenset({Method.TEXT}), frozenset({Method.TEXT}),
-    )
+    surface = Surface((), frozenset({Method.TEXT}), frozenset({Method.TEXT}))
     assert surface.status(Method.TEXT) is Availability.UNPROVEN
     assert surface.status(Method.OCR) is Availability.UNAVAILABLE
 
@@ -193,10 +201,7 @@ def test_resolve_refuses_point_outside_control():
     shot = make_screenshot()
     surface = surface_with(supported=frozenset({Method.POINT}))
     with pytest.raises(Refusal, match="Point outside authorized control"):
-        resolve(
-            shot, surface, target(shot.roi(BOX), point=(199, 119)),
-            (Method.POINT,), 5.0,
-        )
+        resolve(shot, surface, target(shot.roi(BOX), point=(199, 119)), (Method.POINT,), 5.0)
 
 
 def test_resolve_returns_point_for_reviewed_control():
@@ -315,15 +320,17 @@ def test_state_machine_halts_on_unknown_edge():
     assert machine.halted is True
 
 
-def test_state_machine_completes_one_guarded_transition_and_refuses_replay():
+def test_state_machine_completes_one_guarded_transition_and_refuses_replay(monkeypatch):
     mapping = make_mapping()
-    first = make_screenshot()
-    second = Screenshot.decode(make_png((1, 2, 3)), SIZE)
+    first = make_screenshot(b"pixels-1")
+    second = make_screenshot(b"pixels-2")
+    frames = {first.png: first, second.png: second}
+    monkeypatch.setattr(
+        Screenshot, "decode",
+        classmethod(lambda cls, png, size, expected=None: frames[png]),
+    )
     surface = Surface((Candidate("Next", "button", BOX),), frozenset({Method.TEXT}))
-    transport = Transport([
-        make_frame(first, surface),
-        make_frame(second, surface),
-    ])
+    transport = Transport([make_frame(first, surface), make_frame(second, surface)])
     policy = make_policy(
         mapping, grants=(Grant("welcome", "finished", target(first.roi(BOX))),)
     )
@@ -337,4 +344,5 @@ def test_state_machine_completes_one_guarded_transition_and_refuses_replay():
     assert machine.current == "finished"
     assert transport.clicked == [(50, 40)]
     replay = machine.step("e1")
+    assert replay.passed is False
     assert replay.errors == ("Transition outside current state",)
