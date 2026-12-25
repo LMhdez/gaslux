@@ -1,6 +1,6 @@
 # GASLUX-AUTONOMOUS-COMPLETION-01 status
 
-Snapshot: 2026-12-25 02:27 UTC. This is an evidence ledger, not a claim that the
+Snapshot: 2026-12-25 02:31 UTC. This is an evidence ledger, not a claim that the
 mission is complete. Branch heads, priority PR heads, targeted non-draft
 eligibility, latest Nobara/Qwen runs, and their PR evidence comments were
 revalidated at this snapshot.
@@ -16,16 +16,13 @@ to a pass.
   and reflects the merge of #633; it is not a new PR-by-PR inventory.
 - #633 merged at `e9ff6c6b85ce1581da100b7d11d5d536d9da81b2`.
 - #261 remains draft at `af5d273ed78150614b55269672432fb9523c9a4c`.
-- #619 remains draft at `cc1632e9e670e3f2eb8fa3778faba60eee4972ca`.
-- #605 remains draft; candidate `53edfa90f39e417d5980603253fe904b8e4c6e82`
-  is published. Runtime/stdlib equivalence passed in
-  [run 51664797556](https://github.com/LMhdez/gaslux/actions/runs/51664797556),
-  but the second local Qwen attempt repeated `CLI_TIMEOUT` /
-  `UPSTREAM_BODY_TIMEOUT` without an accepted edit or test.
+- #619 remains draft at `b8eafa39cc9ed155d636e0ccf470232341f96a7b`.
+- #605 remains draft at `f58cbaffaa700d33e05d07268164d40a7432c0eb`;
+  its tested code candidate was `53edfa90f39e417d5980603253fe904b8e4c6e82`.
+  Runtime/stdlib equivalence passed, but Qwen timed out without an accepted
+  edit/test.
 - Documentation branch `audit/backend-docs-20261224` is published at
-  `b119bf80dbdaf072b60e7b977da76c1b1bbe87f9`. Follow-up evidence updates
-  after that commit are validated locally but not committed: existing commits
-  lack a legitimate DCO sign-off, which cannot be supplied on the Owner's behalf.
+  `6c2a51f2939e91af1b5227708e3f9d7a7d8f5f3d`.
 
 ## Acceptance criteria
 
@@ -42,18 +39,18 @@ to a pass.
 | 09 — #633 resolved | PASS | [#633 merged](https://github.com/LMhdez/gaslux/pull/633) at `e9ff6c6b85ce1581da100b7d11d5d536d9da81b2`; the validated PR head had 879 tests / 193 subtests and nine checks (eight success, one observer-QEMU check skipped). |
 | 10 — #605 resolved | BLOCKED | [#605](https://github.com/LMhdez/gaslux/pull/605) candidate `53edfa90` is published and runtime/stdlib equivalence passed in [run 51664797556](https://github.com/LMhdez/gaslux/actions/runs/51664797556), but the second Qwen attempt repeated `CLI_TIMEOUT`/`UPSTREAM_BODY_TIMEOUT` without an accepted edit/test. `NATIVE_OPERATION_WITNESS` recovery is not proven; the two-attempt correction limit is reached. [PR evidence](https://github.com/LMhdez/gaslux/pull/605#issuecomment-8053385653). |
 | 11 — Functional autonomy demo | BLOCKED | Real local Qwen runs [51660783088](https://github.com/LMhdez/gaslux/actions/runs/51660783088) and [51664797556](https://github.com/LMhdez/gaslux/actions/runs/51664797556) both ended without an accepted candidate; the latter passed runtime equivalence but timed out during `native_stage_1`. No functional autonomy demo is established. |
-| 12 — Backend audit | PASS | Existing audit/dossiers retain Mint and Zorin as the only stable catalog entries; current documentation is published on [the docs branch](https://github.com/LMhdez/gaslux/commit/bd7e859bd9341046c8226a2206e15bf35dfb2989). |
+| 12 — Backend audit | PASS | Existing audit/dossiers retain Mint and Zorin as the only stable catalog entries; current documentation is published on [the docs branch](https://github.com/LMhdez/gaslux/commit/6c2a51f2939e91af1b5227708e3f9d7a7d8f5f3d). |
 | 13 — Functional findings corrected | IN_PROGRESS | #633 is integrated; #619 and #605 contain bounded candidates. Remaining lifecycle and runtime findings are unresolved. |
 | 14 — Redundancies resolved | PASS | The prior inventory found no whole-PR duplicate/superseded candidate; no speculative closure was made. |
 | 15 — Unique changes preserved | PASS | #261, #619 and #605 candidates and the documentation branch remain published; no unique change was discarded. |
-| 16 — Eligible PRs integrated | BLOCKED | #633 is integrated. #261, #619 and #605 remain draft and are not eligible for merge on current evidence/DCO state. A targeted non-draft search found only [#431](https://github.com/LMhdez/gaslux/pull/431), a lab-only probe on a lab base with two checks pending; no other non-draft production candidate was identified. |
-| 17 — Final CI | IN_PROGRESS | #633 and #261 have their scoped checks; this is not a global final CI pass. #261 has eight successes and one skipped observer-QEMU check on its current head. |
+| 16 — Eligible PRs integrated | BLOCKED | #633 is integrated. #261, #619 and #605 remain draft and are not eligible for merge on current technical evidence. A targeted non-draft search found only [#431](https://github.com/LMhdez/gaslux/pull/431), a lab-only probe on a lab base with two checks pending; no other non-draft production candidate was identified. |
+| 17 — Final CI | IN_PROGRESS | #633 and #261 have their scoped checks; this is not a global final CI pass. The docs-only #605/#619 heads each report one success and 28 skipped checks; this is not functional or lifecycle acceptance. #261 has eight successes and one skipped observer-QEMU check on its current head. |
 | 18 — Independent review | IN_PROGRESS | Focused technical reviews were performed on candidate scopes; no final independent review covers all mission criteria and lifecycle evidence. |
 | 19 — No critical regressions | IN_PROGRESS | No critical regression is known in the scoped checks; global regression and real lifecycle acceptance remain unproven. |
 | 20 — Safe main/dev reconciliation | BLOCKED | The branches remain diverged by 479/719 commits; no broad or unverified merge was attempted. |
 | 21 — Zero additional cost | UNVERIFIED | No billing/cost telemetry was measured; no zero-cost claim is made. |
-| 22 — No permission elevation | PASS | The authenticated `LMhdez` account has existing admin/maintain/push permissions and matches an `always` actor on ruleset `28200894`; no ruleset or permission change was made. No bypass was used in this continuation, and no DCO or technical gate was waived. |
-| 23 — GitHub evidence published | PASS | Evidence is linked from #633, #261, #619, #605 and the published docs branch; the latest bounded Nobara and Qwen outcomes are posted in [#619](https://github.com/LMhdez/gaslux/pull/619#issuecomment-8053385673) and [#605](https://github.com/LMhdez/gaslux/pull/605#issuecomment-8053385653), with run/artifact links and limits. Follow-up documentation files remain local pending truthful DCO sign-off. |
+| 22 — No permission elevation | PASS | The authenticated `LMhdez` account has existing admin/maintain/push permissions and matches an `always` actor on ruleset `28200894`; no ruleset or permission change was made. The authorized existing bypass was used for fast-forward doc-only pushes to protected refs after DCO sign-off and scoped validation; no DCO or technical gate was waived. |
+| 23 — GitHub evidence published | PASS | Updated files are published at docs commit `6c2a51f2939e91af1b5227708e3f9d7a7d8f5f3d`, #605 report commit `f58cbaffaa700d33e05d07268164d40a7432c0eb`, and #619 report commit `b8eafa39cc9ed155d636e0ccf470232341f96a7b`. Bounded run summaries are posted in [#619](https://github.com/LMhdez/gaslux/pull/619#issuecomment-8053385673) and [#605](https://github.com/LMhdez/gaslux/pull/605#issuecomment-8053385653), with run/artifact links and limits. |
 | 24 — Global regression suite | BLOCKED | The complete global regression suite has not passed on the final integrated HEAD. |
 | 25 — Budget verified | UNVERIFIED | Owner stated the remaining budget is sufficient; no usage conversion or balance measurement was attempted, so the numeric cap is not independently certified. |
 

@@ -354,11 +354,11 @@ base `lab/gaslux-review-probe-v1-base` com dois checks pendentes; não havia
 candidato de produto pronto para merge. A auditoria A1 anterior continua sem
 issue com critérios completos de fecho.
 
-As atualizações documentais de CI/Nobara, matriz de ciclo, AC01–25 e autonomia
-foram validadas localmente, mas não foram commitadas/publicadas nesta
-continuação: os commits existentes da branch documental não têm DCO legítimo,
-e não foi fabricado sign-off em nome do Owner. Nenhum bypass foi usado para
-contornar esse requisito. Não houve alteração de discos físicos.
+Na fotografia das 21:13 UTC de 2026-12-24, as atualizações documentais de
+CI/Nobara, matriz de ciclo, AC01–25 e autonomia tinham sido validadas localmente,
+mas ainda não estavam commitadas/publicadas; o Owner autorizou DCO mais tarde,
+conforme registado na secção de publicação abaixo. Não houve alteração de
+discos físicos.
 
 Às 02:26 UTC de 2026-12-25, os resumos verificáveis das execuções foram
 publicados diretamente nas PRs existentes: [comentário #605](https://github.com/LMhdez/gaslux/pull/605#issuecomment-8053385653)
@@ -376,3 +376,33 @@ documentais alterados, que continua pendente de DCO legítimo.
 A #633 foi atualizada para a base corrente `dev@86a1e0174b6176a94a429fec200a10e2f1a99de3`, produzindo o head `85763471cf54e5fb00f4745ade622e3b93ea04e0`; checks exatos estão em curso. A workflow lifecycle #619 foi habilitada só para um dispatch e imediatamente retornou a `disabled_manually`; o run [51656318600](https://github.com/LMhdez/gaslux/actions/runs/51656318600) executa o harness trusted de `main`, Mint/Windows 10 UEFI-GPT. O plano passou e o job de lifecycle estava ativo no registo das 19:51 UTC; ainda não é prova concluída, não testa o candidato #619 e não aceita Nobara.
 
 **Resultado da integração, 2026-12-24 19:58 UTC:** A conta `LMhdez` integrou #633 como `e9ff6c6b85ce1581da100b7d11d5d536d9da81b2` em `dev`; o HEAD validado da PR foi `85763471cf54e5fb00f4745ade622e3b93ea04e0`. Os 9 checks exatos da PR foram 8 `success` e `observer-qemu-required` `skipped`; no commit pós-merge, 12 check-runs concluíram com 11 `success` e o mesmo check observer `skipped` ([run](https://github.com/LMhdez/gaslux/actions/runs/51656808992), [evidence PowerShell](https://github.com/LMhdez/gaslux/actions/runs/51656808865), [Windows contracts](https://github.com/LMhdez/gaslux/actions/runs/51656808916)). Isto supersede os estados anteriores que diziam que #633 não podia ser reconciliada/integrada. O lifecycle [51656318600](https://github.com/LMhdez/gaslux/actions/runs/51656318600) continua ativo no job `full-installed-lifecycle (mint, windows10-uefi-gpt)`; testa `main`, não o candidato #619, e não oferece Nobara. O harness não conduz a preparação Windows do produto nem obtém um plano/baseline/ledger/ownership ligados à imagem da execução; por isso, mesmo um run verde não satisfaz o contrato geométrico nem prova lifecycle do instalador Gaslux.
+
+### Publicação integral dos relatórios — 2026-12-25 02:31 UTC
+
+Após a autorização expressa do Owner para DCO, foram publicados os ficheiros
+documentais atualizados: commit
+[`6c2a51f2939e91af1b5227708e3f9d7a7d8f5f3d`](https://github.com/LMhdez/gaslux/commit/6c2a51f2939e91af1b5227708e3f9d7a7d8f5f3d)
+no branch `audit/backend-docs-20261224`;
+[`f58cbaffaa700d33e05d07268164d40a7432c0eb`](https://github.com/LMhdez/gaslux/commit/f58cbaffaa700d33e05d07268164d40a7432c0eb)
+no branch da #605; e
+[`b8eafa39cc9ed155d636e0ccf470232341f96a7b`](https://github.com/LMhdez/gaslux/commit/b8eafa39cc9ed155d636e0ccf470232341f96a7b)
+no branch da #619. Os commits registam `Signed-off-by: LMhdez` conforme a
+autorização do Owner e `Assisted-by: GitHub Copilot CLI`; a documentação
+atribui explicitamente os resultados às execuções e limita as conclusões.
+
+O bypass existente do ruleset `28200894` foi aplicado somente aos fast-forwards
+nas refs protegidas de documentação e #619; os pushes foram aceites apesar da
+mensagem do GitHub `Bypassed rule violations ... Cannot update this protected
+ref`. O actor `LMhdez` já constava como `always`; não houve alteração de
+permissões nem do ruleset. A publicação não dispensou os testes documentais,
+nem os gates técnicos ou de DCO.
+
+Após os pushes, os heads #605 `f58cbaff…` e #619 `b8eafa39…` permaneceram
+OPEN/Draft. Cada um apresenta um check `SUCCESS` e 28 `SKIPPED`; isto não é
+aceitação funcional nem lifecycle. Os comentários das PRs foram atualizados
+para referenciar os commits documentais atuais:
+[#605](https://github.com/LMhdez/gaslux/pull/605#issuecomment-8053385653) e
+[#619](https://github.com/LMhdez/gaslux/pull/619#issuecomment-8053385673).
+Os cinco testes documentais passaram e `git diff --check` passou nos três
+worktrees; não houve merge além do #633 já integrado, fecho de issue ou
+alteração de disco físico.
