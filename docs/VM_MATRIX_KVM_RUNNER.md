@@ -1516,3 +1516,13 @@ fails closed.
 
 New tests: capture refuses an exited process by default, accepts it with the
 flag and records it, and a live process is recorded as alive.
+
+### R4o: the probe copies OVMF code into its owned workspace (2026-12-25)
+
+Run [51854432276](https://github.com/LMhdez/gaslux/actions/runs/51854432276)
+(r4n, `0f60a5e`) passed the exited-process check and failed closed with
+`checkpoint_file_unowned: /usr/share/OVMF/OVMF_CODE_4M.fd`. The controller
+records the hash of an owned regular file, and the packaged firmware code is
+root-owned. The probe now copies the firmware code into its private workspace
+(`OVMF_CODE.fd`, mode 0444) and passes that copy to QEMU and to the capture,
+like the OVMF vars copy. The ownership rule of the controller is unchanged.

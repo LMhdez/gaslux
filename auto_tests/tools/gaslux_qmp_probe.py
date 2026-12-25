@@ -344,7 +344,11 @@ def run_probe(work: Path, iso: Path, iso_sha256: str) -> dict[str, Any]:
     _run(["qemu-img", "create", "-f", "qcow2", str(base), "8G"])
     _run(["qemu-img", "create", "-f", "qcow2", "-b", str(base), "-F", "qcow2", str(overlay)])
 
-    ovmf_code = _find_ovmf(OVMF_CODE_CANDIDATES, "OVMF_CODE")
+    # Copy the firmware code into the owned workspace: the system file is
+    # root-owned, and the checkpoint records a hash of an owned regular file.
+    ovmf_code = work / "OVMF_CODE.fd"
+    ovmf_code.write_bytes(_find_ovmf(OVMF_CODE_CANDIDATES, "OVMF_CODE").read_bytes())
+    os.chmod(ovmf_code, 0o444)
     ovmf_vars = work / "OVMF_VARS.fd"
     ovmf_vars.write_bytes(_find_ovmf(OVMF_VARS_CANDIDATES, "OVMF_VARS").read_bytes())
     os.chmod(ovmf_vars, 0o600)
