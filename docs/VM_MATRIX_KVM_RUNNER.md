@@ -1344,6 +1344,23 @@ R4i keeps the same gate and rules, and adds:
 The images are evidence only; no code decision reads pixels, and a guest
 without a kernel in 120 s still fails as `guest_boot_timeout` with no cut.
 
+Run [51839043465](https://github.com/LMhdez/gaslux/actions/runs/51839043465)
+(r4i, `c0fd2e6b`) failed closed with `guest_boot_timeout` again, but its artifact
+settles the root cause. `source-boot-010.ppm` and `source-boot-030.ppm` (taken
+at retries 10 and 30) are byte-identical and show the **Linux Mint boot
+splash**, not the GRUB menu: one of the three channels selected the entry and
+the guest booted. The serial log is still the 3911-byte GRUB menu and no more,
+because this live ISO boots the kernel with a graphical console only and never
+writes a kernel line or a login prompt to `ttyS0`.
+
+So the boot itself works and the remaining blocker is the proof channel: the
+mandated `Linux version` / `linux login:` marker cannot appear on this media.
+The next step is to add `console=ttyS0,115200n8` at the GRUB menu (press `e`,
+append the argument on the `linux` line, Ctrl+X) before waiting for the serial
+login, and then type the poweroff on that serial login. That needs one more
+dispatch; it was not taken here because the mandate allows three attempts per
+step and all three were used.
+
 ### R5: one host transaction id, one checkpoint barrier (2026-12-25)
 
 Product change. The host owns the transaction id and every later document
