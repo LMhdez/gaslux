@@ -762,8 +762,12 @@ def offline_bcd(overlay: Path, esp_hash: str) -> str:
 
 
 @contextmanager
-def windows_monitor(path: Path):
-    """Subscribe before collection so even a fast shutdown stays observable."""
+def windows_monitor(path: Path, proc: subprocess.Popen[Any]):
+    """Subscribe to the launched QEMU's monitor before collection."""
+    if os.name != "posix" or not hasattr(socket, "SO_PEERCRED") or not hasattr(os, "getuid"):
+        raise HarnessError("QMP process identity requires Linux peer credentials")
+    if not isinstance(proc.pid, int) or proc.pid <= 0 or proc.poll() is not None:
+        raise HarnessError("QEMU process is not running")
     deadline = time.monotonic() + 15
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
         sock.settimeout(15)
@@ -775,6 +779,13 @@ def windows_monitor(path: Path):
                 if time.monotonic() >= deadline:
                     raise
                 time.sleep(0.05)
+        try:
+            peer = sock.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("3i"))
+            pid, uid, _ = struct.unpack("3i", peer)
+        except (OSError, struct.error) as exc:
+            raise HarnessError("Cannot verify QMP peer credentials") from exc
+        if pid != proc.pid or uid != os.getuid() or proc.poll() is not None:
+            raise HarnessError("QMP peer is not the launched QEMU process")
         with sock.makefile("rb") as reader:
             if "QMP" not in json.loads(reader.readline()):
                 raise HarnessError("Invalid QMP greeting")
@@ -1403,7 +1414,7 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
                     )
                     apply_console = SerialConsole(apply_proc, apply_log)
                     try:
-                        with windows_monitor(apply_sock) as apply_monitor:
+                        with windows_monitor(apply_sock, apply_proc) as apply_monitor:
                             apply_info = _drive_linux_phase(
                                 phase_name="update_apply",
                                 console=apply_console,
@@ -1478,7 +1489,7 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
                 shutdown_event = None
                 exited_before_shutdown = False
                 try:
-                    with windows_monitor(qmp_socket) as monitor:
+                    with windows_monitor(qmp_socket, proc) as monitor:
                         if use_stdio and not windows and console is not None:
                             driver_phase = (
                                 "update_verify" if phase.name == "update_and_reboot" else phase.name
@@ -1691,7 +1702,7 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
                             if coordinate_windows else None
                         )
                         try:
-                            with windows_monitor(pu_sock) as pu_monitor:
+                            with windows_monitor(pu_sock, pu_proc) as pu_monitor:
                                 if pu_console is not None:
                                     request_windows_collector_phase(
                                         pu_console, "post_uninstall", run_id,

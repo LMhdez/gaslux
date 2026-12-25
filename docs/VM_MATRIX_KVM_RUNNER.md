@@ -2,6 +2,30 @@
 
 This document describes how `.github/workflows/gaslux-vm-matrix.yml` executes disposable QEMU/KVM validation against the private Windows 11 Enterprise LTSC 2024 Evaluation base image stored in Cloudflare R2.
 
+## QMP process identity follow-up (2026-12-25 09:20 UTC)
+
+On the local child of [#619 head `96a707f98b17828e8aa49a1614c1480014115183`](https://github.com/LMhdez/gaslux/pull/619),
+all three lifecycle QMP consumers require Linux `SO_PEERCRED` to match the
+live child QEMU PID and host UID before the QMP handshake. Missing credentials,
+another process or UID, and an exited child fail closed. This is a local
+process/monitor association, not proof of QEMU executable provenance, image
+ownership, SSH/VNC endpoint identity, guest identity, or transaction binding.
+It does not protect against a malicious process with the same UID.
+
+On Windows Python, the four offline mocked QMP identity and shutdown tests
+passed: `python -m unittest
+auto_tests.tests.test_gaslux_vm_lifecycle_runner.VmLifecycleRunnerTests.test_monitor_requires_launched_qemu_peer_before_qmp_handshake
+auto_tests.tests.test_gaslux_vm_lifecycle_runner.VmLifecycleRunnerTests.test_monitor_fails_closed_without_peer_credentials
+auto_tests.tests.test_gaslux_vm_lifecycle_runner.VmLifecycleRunnerTests.test_qmp_requires_guest_shutdown_and_normal_exit
+auto_tests.tests.test_gaslux_vm_lifecycle_runner.VmLifecycleRunnerTests.test_confirm_guest_shutdown_handles_reset_and_forced_exit`.
+No Linux peer-credential integration, QEMU, private media or guest was run.
+The [prior Linux run 51738856075](https://github.com/LMhdez/gaslux/actions/runs/51738856075)
+tested the parent, not this change. SSH/VNC binding and a consistent overlay
+plus OVMF checkpoint before `reboot-ready` remain missing; the unconditional
+`trusted_transaction_binding_unavailable` handoff gate remains closed.
+No reboot-ready acknowledgement or lifecycle completion is authorized by this
+change. Mint/Zorin production paths and release gates are unchanged.
+
 ## Current verified baseline ($0.00/month)
 
 - **Media storage:** Private Cloudflare R2 bucket `gaslux-private-windows-media` (`WEUR`, `Standard`, public `r2.dev` disabled).

@@ -13,6 +13,7 @@ import struct
 import subprocess
 import tempfile
 import time
+from types import SimpleNamespace
 import unittest
 from unittest import mock
 
@@ -20,6 +21,56 @@ from auto_tests.tools import gaslux_vm_lifecycle_runner as runner
 
 
 class VmLifecycleRunnerTests(unittest.TestCase):
+    def test_monitor_requires_launched_qemu_peer_before_qmp_handshake(self):
+        proc = mock.Mock(pid=1234)
+        proc.poll.return_value = None
+        fake_os = mock.Mock(name="posix")
+        fake_os.name = "posix"
+        fake_os.getuid.return_value = 1000
+        fake_socket = mock.MagicMock()
+        fake_socket.SO_PEERCRED = 17
+        sock = fake_socket.socket.return_value.__enter__.return_value
+
+        for credentials, exited, accepted in (
+            (struct.pack("3i", 1234, 1000, 1000), False, True),
+            (struct.pack("3i", 4321, 1000, 1000), False, False),
+            (struct.pack("3i", 1234, 1001, 1000), False, False),
+            (b"short", False, False),
+            (OSError("unavailable"), False, False),
+            (struct.pack("3i", 1234, 1000, 1000), True, False),
+        ):
+            with self.subTest(credentials=credentials, exited=exited):
+                sock.reset_mock()
+                sock.getsockopt.side_effect = credentials if isinstance(credentials, Exception) else None
+                sock.getsockopt.return_value = credentials
+                sock.makefile.return_value.__enter__.return_value = io.BytesIO(
+                    b'{"QMP":{}}\n{"return":{}}\n'
+                )
+                proc.poll.side_effect = [None, 0 if exited else None]
+                with mock.patch.object(runner, "os", fake_os), \
+                     mock.patch.object(runner, "socket", fake_socket):
+                    if accepted:
+                        with runner.windows_monitor(Path("monitor.sock"), proc):
+                            pass
+                        sock.sendall.assert_called_once()
+                    else:
+                        with self.assertRaises(runner.HarnessError):
+                            with runner.windows_monitor(Path("monitor.sock"), proc):
+                                self.fail("unverified peer accepted")
+                        sock.sendall.assert_not_called()
+                        sock.makefile.assert_not_called()
+
+    def test_monitor_fails_closed_without_peer_credentials(self):
+        proc = mock.Mock(pid=1234)
+        proc.poll.return_value = None
+        fake_os = SimpleNamespace(name="posix", getuid=lambda: 1000)
+        fake_socket = SimpleNamespace()
+        with mock.patch.object(runner, "os", fake_os), \
+             mock.patch.object(runner, "socket", fake_socket), \
+             self.assertRaisesRegex(runner.HarnessError, "requires Linux peer credentials"):
+            with runner.windows_monitor(Path("monitor.sock"), proc):
+                self.fail("unverified peer accepted")
+
     @staticmethod
     def qcow_header(backing=None, *, virtual_size=16 * 1024 * 1024, format_name=b"qcow2"):
         data = bytearray(512)
