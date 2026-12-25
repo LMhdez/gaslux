@@ -81,7 +81,12 @@ The locally supplied request can still be a mapping;
 this is not a guarantee about an independently received request's wire form.
 This is a breaking response API change; the offline test consumers were
 adapted, and there is no production consumer in this slice. This follow-up
-awaits candidate-specific Linux CI and independent review.
+awaits independent review.
+
+On 2026-12-25 06:26 UTC, [run 51739321317](https://github.com/LMhdez/gaslux/actions/runs/51739321317)
+passed at `c1e92ccd99dd43fad963f379aa4ded671af33360`: 112 tests, frozen
+dependency check, Ruff and the ephemeral swtpm probe. This does not establish
+wire provenance, guest identity, boot or independent attestation.
 
 On 2026-12-25 UTC, the follow-up passed 91 quote, response and screenshot
 tests locally under Linux WSL (Python 3.12.16, pytest 9.2.0, cryptography
