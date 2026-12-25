@@ -436,6 +436,43 @@ finally:
                         with path.open("ab") as stream:
                             stream.write(b"after")
 
+    def test_owned_state_checkpoint_binds_overlay_and_ovmf_cut(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            overlay = root / "overlay.qcow2"
+            ovmf_vars = root / "OVMF_VARS.fd"
+            overlay.write_bytes(b"stopped-overlay-state")
+            ovmf_vars.write_bytes(b"stopped-firmware-state")
+            checkpoint = runner.capture_owned_state_checkpoint(overlay, ovmf_vars)
+            runner.verify_owned_state_checkpoint(checkpoint, overlay, ovmf_vars)
+            self.assertEqual(checkpoint.receipt()["schema"], runner.CHECKPOINT_SCHEMA)
+            self.assertEqual(len(checkpoint.overlay_sha256), 64)
+            self.assertEqual(len(checkpoint.ovmf_vars_sha256 or ""), 64)
+            self.assertNotEqual(
+                checkpoint, runner.capture_owned_state_checkpoint(overlay, None)
+            )
+            with self.assertRaises(runner.HarnessError):
+                runner.verify_owned_state_checkpoint(checkpoint, overlay, None)
+
+            overlay.write_bytes(b"moved-overlay-state")
+            with self.assertRaises(runner.HarnessError):
+                runner.verify_owned_state_checkpoint(checkpoint, overlay, ovmf_vars)
+            overlay.write_bytes(b"stopped-overlay-state")
+            ovmf_vars.write_bytes(b"moved-firmware-state")
+            with self.assertRaises(runner.HarnessError):
+                runner.verify_owned_state_checkpoint(checkpoint, overlay, ovmf_vars)
+
+            link = root / "link.fd"
+            if hasattr(os, "symlink"):
+                link.symlink_to(ovmf_vars)
+                with self.assertRaises(runner.HarnessError):
+                    runner.capture_owned_state_checkpoint(overlay, link)
+            with self.assertRaises(runner.HarnessError):
+                runner.capture_owned_state_checkpoint(Path("relative-overlay.qcow2"), ovmf_vars)
+            ovmf_vars.unlink()
+            with self.assertRaises(runner.HarnessError):
+                runner.capture_owned_state_checkpoint(overlay, ovmf_vars)
+
     def test_preparation_rejects_bad_backing_before_create_customize_or_qemu(self):
         with tempfile.TemporaryDirectory() as tmp, ExitStack() as stack:
             root = Path(tmp).resolve()

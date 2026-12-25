@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+from dataclasses import dataclass
 import hashlib
 import json
 from pathlib import Path
@@ -935,8 +936,93 @@ def parse_windows_storage_snapshot(
         return None, ["invalid_storage_snapshot"]
 
 
+TRANSACTION_OBSERVATION_FIELDS: tuple[str, ...] = (
+    "recoveryRunId", "transactionSha256", "planSha256", "ledgerSha256", "baselineSha256",
+)
+TRANSACTION_BINDING_SCHEMA = "gaslux-vm-transaction-binding-v1"
+
+
+@dataclass(frozen=True)
+class TransactionBinding:
+    """Product transaction identity observed in two independent guest phases.
+
+    This is a fail-closed guest claim bound to one run. It is not product
+    authorization and it does not authenticate the guest.
+    """
+
+    run_id: str
+    baseline_phase: str
+    compared_phase: str
+    recovery_run_id: str
+    transaction_sha256: str
+    plan_sha256: str
+    ledger_sha256: str
+    baseline_sha256: str
+
+    @property
+    def digest(self) -> str:
+        canonical = "\n".join((
+            self.run_id, self.baseline_phase, self.compared_phase, self.recovery_run_id,
+            self.transaction_sha256, self.plan_sha256, self.ledger_sha256, self.baseline_sha256,
+        ))
+        return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+    def receipt(self) -> dict[str, Any]:
+        return {
+            "schema": TRANSACTION_BINDING_SCHEMA,
+            "run_id": self.run_id,
+            "baseline_phase": self.baseline_phase,
+            "compared_phase": self.compared_phase,
+            "recovery_run_id": self.recovery_run_id,
+            "transaction_sha256": self.transaction_sha256,
+            "plan_sha256": self.plan_sha256,
+            "ledger_sha256": self.ledger_sha256,
+            "baseline_sha256": self.baseline_sha256,
+            "binding_sha256": self.digest,
+            "guest_authenticated": False,
+        }
+
+
+def require_transaction_binding(
+    baseline_text: str, other_text: str, *, run_id: str, phase: str = "return"
+) -> TransactionBinding:
+    """Bind two guest snapshots to one product transaction, or raise."""
+    if not run_id or phase not in WINDOWS_PHASE_MARKERS or phase == "baseline":
+        raise ValueError("transaction binding requires a run id and a comparison phase")
+    baseline, baseline_errors = parse_windows_storage_snapshot(
+        baseline_text, phase="baseline", run_id=run_id
+    )
+    other, other_errors = parse_windows_storage_snapshot(other_text, phase=phase, run_id=run_id)
+    if baseline is None or baseline_errors or other is None or other_errors:
+        raise ValueError("transaction binding requires two valid storage snapshots")
+    observed = baseline["transactionObservation"]
+    other_observed = other["transactionObservation"]
+    if observed is None or other_observed is None:
+        raise ValueError("transaction observation missing")
+    if observed != other_observed:
+        raise ValueError("transaction observation changed between phases")
+    if (baseline["windowsDiskNumber"] != other["windowsDiskNumber"]
+            or baseline["windowsPartitionGuid"] != other["windowsPartitionGuid"]):
+        raise ValueError("Windows selector changed between phases")
+    return TransactionBinding(
+        run_id=run_id,
+        baseline_phase="baseline",
+        compared_phase=phase,
+        recovery_run_id=observed["recoveryRunId"],
+        transaction_sha256=observed["transactionSha256"],
+        plan_sha256=observed["planSha256"],
+        ledger_sha256=observed["ledgerSha256"],
+        baseline_sha256=observed["baselineSha256"],
+    )
+
+
 def verify_windows_geometry(
-    baseline_text: str, other_text: str, *, run_id: str = "", phase: str = "return"
+    baseline_text: str,
+    other_text: str,
+    *,
+    run_id: str = "",
+    phase: str = "return",
+    binding: TransactionBinding | None = None,
 ) -> tuple[bool, list[str]]:
     """Reject geometry until a trusted transaction binding is available."""
     b_kv, b_err = parse_kv_markers(baseline_text)
@@ -957,7 +1043,21 @@ def verify_windows_geometry(
     _, baseline_errors = parse_windows_storage_snapshot(baseline_text, phase="baseline", run_id=run_id)
     _, other_errors = parse_windows_storage_snapshot(other_text, phase=phase, run_id=run_id)
     errors.extend(baseline_errors + other_errors)
-    errors.append("trusted_transaction_binding_unavailable")
+    if binding is None:
+        errors.append("trusted_transaction_binding_unavailable")
+    elif (not isinstance(binding, TransactionBinding) or binding.run_id != run_id
+            or binding.baseline_phase != "baseline" or binding.compared_phase != phase):
+        errors.append("trusted_transaction_binding_mismatch")
+    else:
+        try:
+            expected = require_transaction_binding(
+                baseline_text, other_text, run_id=run_id, phase=phase
+            )
+        except ValueError:
+            errors.append("trusted_transaction_binding_mismatch")
+        else:
+            if expected != binding:
+                errors.append("trusted_transaction_binding_mismatch")
     return not errors, errors
 
 

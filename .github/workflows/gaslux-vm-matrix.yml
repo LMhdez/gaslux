@@ -68,6 +68,7 @@ jobs:
             auto_tests.tests.test_gaslux_vm_lifecycle_runner.VmLifecycleRunnerTests.test_owned_chain_rejects_symlink_and_nonprivate_workspace \
             auto_tests.tests.test_gaslux_vm_lifecycle_runner.VmLifecycleRunnerTests.test_owned_chain_accepts_fresh_qemu_images \
             auto_tests.tests.test_gaslux_vm_lifecycle_runner.VmLifecycleRunnerTests.test_owned_chain_detects_mutation_substitution_and_hardlinks \
+            auto_tests.tests.test_gaslux_vm_lifecycle_runner.VmLifecycleRunnerTests.test_owned_state_checkpoint_binds_overlay_and_ovmf_cut \
             auto_tests.tests.test_gaslux_vm_lifecycle_runner.VmLifecycleRunnerTests.test_preparation_rejects_bad_backing_before_create_customize_or_qemu \
             auto_tests.tests.test_gaslux_vm_lifecycle_runner.VmLifecycleRunnerTests.test_preparation_rejects_bad_overlay_before_customize_or_qemu \
             auto_tests.tests.test_gaslux_vm_lifecycle_runner.VmLifecycleRunnerTests.test_created_invalid_overlay_stops_before_customize_and_guest \

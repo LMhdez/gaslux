@@ -222,6 +222,74 @@ def revalidate_owned_image_chain(witness: OwnedImageChain) -> None:
         raise HarnessError("Owned image chain changed during guest execution")
 
 
+CHECKPOINT_SCHEMA = "gaslux-vm-owned-state-checkpoint-v1"
+
+
+@dataclass(frozen=True)
+class OwnedStateCheckpoint:
+    """Digest of the stopped guest's mutable state: overlay plus disposable OVMF vars."""
+
+    overlay_sha256: str
+    overlay_size: int
+    ovmf_vars_sha256: str | None
+    ovmf_vars_size: int | None
+
+    def receipt(self) -> dict[str, Any]:
+        return {
+            "schema": CHECKPOINT_SCHEMA,
+            "overlay_sha256": self.overlay_sha256,
+            "overlay_size": self.overlay_size,
+            "ovmf_vars_sha256": self.ovmf_vars_sha256,
+            "ovmf_vars_size": self.ovmf_vars_size,
+        }
+
+
+def _checkpoint_digest(path: Path, label: str) -> tuple[str, int]:
+    if not path.is_absolute() or path.is_symlink():
+        raise HarnessError(f"{label} checkpoint requires an absolute, non-symlink file")
+    try:
+        fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+    except OSError as exc:
+        raise HarnessError(f"{label} checkpoint target is unavailable") from exc
+    try:
+        opened = os.fstat(fd)
+        current = path.lstat()
+        if (not stat.S_ISREG(opened.st_mode)
+                or (opened.st_dev, opened.st_ino) != (current.st_dev, current.st_ino)):
+            raise HarnessError(f"{label} checkpoint target is not an owned regular file")
+        if os.name == "posix" and opened.st_uid != os.getuid():
+            raise HarnessError(f"{label} checkpoint target is not owned by this user")
+        digest = hashlib.sha256()
+        with os.fdopen(fd, "rb", closefd=False) as stream:
+            for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+                digest.update(chunk)
+        after = os.fstat(fd)
+        current = path.lstat()
+        if ((after.st_dev, after.st_ino) != (current.st_dev, current.st_ino)
+                or (after.st_size, after.st_mtime_ns, after.st_ctime_ns)
+                != (opened.st_size, opened.st_mtime_ns, opened.st_ctime_ns)):
+            raise HarnessError(f"{label} checkpoint target changed while hashing")
+    finally:
+        os.close(fd)
+    return digest.hexdigest(), opened.st_size
+
+
+def capture_owned_state_checkpoint(overlay: Path, ovmf_vars: Path | None) -> OwnedStateCheckpoint:
+    """Capture the cut of a stopped guest before any offline audit accepts it."""
+    overlay_sha256, overlay_size = _checkpoint_digest(overlay, "overlay")
+    if ovmf_vars is None:
+        return OwnedStateCheckpoint(overlay_sha256, overlay_size, None, None)
+    vars_sha256, vars_size = _checkpoint_digest(ovmf_vars, "OVMF vars")
+    return OwnedStateCheckpoint(overlay_sha256, overlay_size, vars_sha256, vars_size)
+
+
+def verify_owned_state_checkpoint(
+    checkpoint: OwnedStateCheckpoint, overlay: Path, ovmf_vars: Path | None
+) -> None:
+    if capture_owned_state_checkpoint(overlay, ovmf_vars) != checkpoint:
+        raise HarnessError("Owned overlay/OVMF checkpoint changed after the cut")
+
+
 def create_owned_overlay(overlay: Path, backing: Path) -> None:
     workspace, _, base_identity, base_hash, base_size = _capture_owned_backing(overlay, backing)
     fd = os.open(overlay, os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW, 0o600)
@@ -1383,6 +1451,9 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
 
         phase_results: list[dict[str, Any]] = []
         offline: dict[str, str] = {}
+        checkpoints: dict[str, OwnedStateCheckpoint] = {}
+        checkpoint_verified = False
+        transaction_binding: guest_seed.TransactionBinding | None = None
         installed_root_uuid: str | None = None
         first_boot_id: str | None = None
         post_update_boot_id: str | None = None
@@ -1673,6 +1744,10 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
                         revalidate_owned_image_chain(owned_chain)
                         if phase.name == "base_windows_boot":
                             baseline_chain_revalidated = True
+                    checkpoint = capture_owned_state_checkpoint(
+                        overlay, ovmf_vars_copy if args.firmware == "uefi-gpt" else None,
+                    )
+                    checkpoints[phase.name] = checkpoint
                     try:
                         identity_observation = verify_windows_identity(
                             serial_log.read_text(encoding="utf-8", errors="replace"), overlay,
@@ -1695,6 +1770,10 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
                     offline[phase.name] = offline_bcd(overlay, guest_hashes["esp"])
                     if offline[phase.name] != offline["base_windows_boot"]:
                         raise HarnessError("Offline BCD changed after Windows return")
+                    verify_owned_state_checkpoint(
+                        checkpoint, overlay, ovmf_vars_copy if args.firmware == "uefi-gpt" else None,
+                    )
+                    checkpoint_verified = True
                 except Exception as exc:
                     matched_all = False
                     if identity_error:
@@ -1865,8 +1944,16 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
                                     encoding="utf-8", errors="replace"
                                 )
                                 pu_text = pu_log.read_text(encoding="utf-8", errors="replace")
+                                pu_binding = None
+                                try:
+                                    pu_binding = guest_seed.require_transaction_binding(
+                                        base_text, pu_text, run_id=run_id, phase="post_uninstall"
+                                    )
+                                except ValueError:
+                                    pu_binding = None
                                 pu_geom_ok, pu_geom_errs = guest_seed.verify_windows_geometry(
-                                    base_text, pu_text, run_id=run_id, phase="post_uninstall"
+                                    base_text, pu_text, run_id=run_id, phase="post_uninstall",
+                                    binding=pu_binding,
                                 )
                                 if not all(pu_flags.values()) or not pu_geom_ok:
                                     raise HarnessError(
@@ -1909,9 +1996,18 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
             )
             base_text = base_log.read_text(encoding="utf-8", errors="replace") if base_log.is_file() else ""
             ret_text = ret_log.read_text(encoding="utf-8", errors="replace") if ret_log.is_file() else ""
+            try:
+                transaction_binding = guest_seed.require_transaction_binding(
+                    base_text, ret_text, run_id=run_id, phase="return"
+                )
+            except ValueError:
+                transaction_binding = None
             geometry_verified, _ = guest_seed.verify_windows_geometry(
-                base_text, ret_text, run_id=run_id, phase="return"
+                base_text, ret_text, run_id=run_id, phase="return", binding=transaction_binding
             )
+            checkpoint_verified = checkpoint_verified and set(checkpoints) >= {
+                "base_windows_boot", "windows_return_boot",
+            }
 
         post_uninstall_verified = bool(
             not args.dry_run
@@ -1926,6 +2022,8 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
             all_phases_ok
             and all(integrity_flags.values())
             and geometry_verified
+            and transaction_binding is not None
+            and checkpoint_verified
             and bool(update_evidence.get("verified"))
             and post_uninstall_verified
         )
@@ -1951,8 +2049,12 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
                 "after_baseline_checked": baseline_chain_revalidated,
                 "qcow_virtual_size_bytes": owned_chain.virtual_size if owned_chain is not None else None,
                 "source_authenticated": False,
-                "transaction_binding_verified": False,
-                "checkpoint_verified": False,
+                "transaction_binding_verified": transaction_binding is not None,
+                "transaction_binding": (
+                    transaction_binding.receipt() if transaction_binding is not None else None
+                ),
+                "checkpoint_verified": checkpoint_verified,
+                "checkpoints": {name: item.receipt() for name, item in checkpoints.items()},
             },
             "iso_sha256_verified": iso_sha_verified,
             "installed_root_uuid": installed_root_uuid,

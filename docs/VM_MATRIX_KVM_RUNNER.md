@@ -171,6 +171,34 @@ overlay/OVMF checkpoint before `reboot-ready` remain missing; the Linux
 handoff gate stays closed. This result is not proof of installation,
 Windows return, rollback, or release readiness.
 
+### Two-phase transaction binding and stopped-state checkpoint (2026-12-25 UTC)
+
+Two fail-closed contracts were added to `fix/611-lifecycle-complete`:
+
+- `gaslux_vm_guest_seed.require_transaction_binding` binds the `baseline` and
+  comparison guest storage snapshots to one run, one Windows selector and one
+  identical `transactionObservation` (`recoveryRunId`, `transactionSha256`,
+  `planSha256`, `ledgerSha256`, `baselineSha256`). `verify_windows_geometry`
+  accepts a binding only when it recomputes from the same snapshots; anything
+  else returns `trusted_transaction_binding_unavailable` or
+  `trusted_transaction_binding_mismatch`.
+- `gaslux_vm_lifecycle_runner.capture_owned_state_checkpoint` hashes the
+  stopped guest's overlay and disposable OVMF vars as one cut, with absolute
+  paths, `O_NOFOLLOW`, single-link regular files, same-UID ownership on POSIX and
+  a before/after inode and timestamp comparison. The runner captures the cut
+  after the Windows guest exits and revalidates it after the offline BCD audit;
+  `verify_owned_state_checkpoint` rejects any change. The receipt records
+  `checkpoint_verified`, `transaction_binding_verified` and the digests.
+
+The `owned_qcow2_contracts` job now includes
+`test_owned_state_checkpoint_binds_overlay_and_ovmf_cut`.
+
+Limits: the checkpoint is local, same-UID TOCTOU remains, the product still
+runs no host controller and no real SSH/VNC binding exists. No guest, Windows
+media or protected run was executed, so no lifecycle, checkpoint or binding
+claim is made; `full_lifecycle_verified` stays false and
+`trusted_transaction_binding_unavailable` still blocks Linux handoff.
+
 ## Current verified baseline ($0.00/month)
 
 - **Media storage:** Private Cloudflare R2 bucket `gaslux-private-windows-media` (`WEUR`, `Standard`, public `r2.dev` disabled).
