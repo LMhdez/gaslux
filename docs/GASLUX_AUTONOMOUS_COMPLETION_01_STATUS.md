@@ -7,6 +7,25 @@ revalidated at this snapshot.
 `PASS` applies only to the stated scope; pending or skipped work is not promoted
 to a pass.
 
+## Current snapshot — 2026-12-25 05:16 UTC
+
+- `dev`: `779aeeaf46a17d81f1131423e5309ff17d65a89f`; `main`:
+  `e4095d4bcc4238fe0c82618256757f93ed21447c`. [main...dev](https://github.com/LMhdez/gaslux/compare/main...dev)
+  is 482 ahead / 719 behind. GitHub search returned 74 open PRs and 13 open
+  issues; these are aggregate counts, not a renewed inventory.
+- [#619](https://github.com/LMhdez/gaslux/pull/619) `ecddbe61f7ab854056b2fa8c50dbc17087481e1d`,
+  [#605](https://github.com/LMhdez/gaslux/pull/605) `470d66902b0cc4a87d50f607cdd60c004990da45`
+  and [#258](https://github.com/LMhdez/gaslux/pull/258) `590941206186ad07207b60cea016781d47f5d5ec`
+  remain open drafts.
+- [#637](https://github.com/LMhdez/gaslux/pull/637) merged at `779aeeaf46a17d81f1131423e5309ff17d65a89f`;
+  its tree matches `04cf91970b1791ac39f910404a88b9571087f331`.
+  The 12 reported post-merge check-runs succeeded
+  ([evidence](https://github.com/LMhdez/gaslux/pull/637#issuecomment-8055415875));
+  this is not global regression or lifecycle acceptance.
+- Workflow [427105188](https://api.github.com/repos/LMhdez/gaslux/actions/workflows/427105188)
+  and workflow [427057385](https://api.github.com/repos/LMhdez/gaslux/actions/workflows/427057385)
+  are `disabled_manually`; no autonomous scheduled updater is implied.
+
 ## Historical baseline — 2026-12-25 02:31 UTC
 
 - `main`: `e4095d4bcc4238fe0c82618256757f93ed21447c`
@@ -173,6 +192,40 @@ completion; consult each AC's evidence and limits above.
 
 ## Evidence boundaries
 
+- **#259 Observer revalidation, 2026-12-25 05:22 UTC:** the original
+  [PR](https://github.com/LMhdez/gaslux/pull/259) remains draft at
+  `e9055bf6e9d83d5c758b69a3a77a8c4a6fd48748`. GitHub reports five successful
+  [check-runs](https://github.com/LMhdez/gaslux/commit/e9055bf6e9d83d5c758b69a3a77a8c4a6fd48748/checks)
+  on that historical head, including
+  [QEMU read-only witness](https://github.com/LMhdez/gaslux/actions/runs/44895918298)
+  and [Observer contracts](https://github.com/LMhdez/gaslux/actions/runs/44895918259);
+  these are not new executions on `dev`. The original
+  [evidence](https://github.com/LMhdez/gaslux/pull/259#issuecomment-7061488495)
+  is diagnostic only and does not establish independent guest attestation,
+  authorize input or production writing, or prove Windows recovery.
+- **#258 Q4OS candidate, 2026-12-25 05:15 UTC:** isolated candidate
+  [`2d478ff9113f16e912f203663e7e0262858ff50b`](https://github.com/LMhdez/gaslux/commit/2d478ff9113f16e912f203663e7e0262858ff50b)
+  contains reviewed corrections including distinct schema IDs. Its code
+  parent `760bd7022e14521f494b348eb4cf2d3dab1e2856` passed
+  [Linux UI contracts](https://github.com/LMhdez/gaslux/actions/runs/51730111581);
+  the subsequent candidate commit changes only documentation. The
+  [review](https://github.com/LMhdez/gaslux/pull/258#issuecomment-8056868542)
+  found no significant issue in the schema-ID correction's reviewed scope.
+  The historical crosscheck still requires artifacts from
+  [44641233701](https://github.com/LMhdez/gaslux/actions/runs/44641233701),
+  whose artifact endpoint returned `total_count=0`; no new visual validation
+  occurred. #258 remains draft at `590941206186ad07207b60cea016781d47f5d5ec`,
+  separate from this candidate. No gate or release authority changed.
+- **#619 handoff gate, 2026-12-25 04:14 UTC:** draft
+  [`ecddbe61f7ab854056b2fa8c50dbc17087481e1d`](https://github.com/LMhdez/gaslux/commit/ecddbe61f7ab854056b2fa8c50dbc17087481e1d)
+  fails closed before launching Linux QEMU when trusted transaction binding
+  is unavailable. The [report](https://github.com/LMhdez/gaslux/pull/619#issuecomment-8055614484)
+  records two focused tests passed and 39 compatible tests passed with one
+  skip, excluding three Windows-inapplicable cases. The real product
+  `reboot-ready` checkpoint/controller and trusted producer/image binding
+  remain unimplemented; guest claims are not authenticated. No guest rerun
+  or protected workflow was executed, and `full_lifecycle_verified` remains
+  false. This gate does not establish recovery or authorize storage writes.
 - **#261 finding follow-up, 2026-12-25 03:42 UTC:** the cleanup fix
   `07d6f5f8e7d51ed40792757972398405763b3bf6` and the indeterminate
   `findmnt` fix `6ee3eeef31f2d6c520313a11fc4000739a814801` are present in
