@@ -1562,6 +1562,10 @@ class NativeWorkspace(unittest.TestCase):
                 native.native_events(stream(rows[:-1] + [bad_bash]), task)
         with self.assertRaisesRegex(ValueError, "NATIVE_OPERATION_WITNESS"):
             native.native_events(stream(rows[:2] + rows[-1:]), task)
+        with self.assertRaisesRegex(ValueError, "NATIVE_OPERATION_WITNESS"):
+            native.native_events(stream(rows[1:]), task)
+        with self.assertRaisesRegex(ValueError, "NATIVE_OPERATION_WITNESS"):
+            native.native_events(stream(rows[:-1]), task)
         with self.assertRaisesRegex(ValueError, "NATIVE_TOOL_SCOPE"):
             native.native_events(stream(rows + [event("webfetch", {})]), task)
 
@@ -1909,6 +1913,77 @@ class OneShotDevelopment(unittest.TestCase):
         self.assertIn("/scratch/project/auto_tests/tests/test_demo_preflight.py", prompt)
         self.assertIn("Do not search, glob, grep", prompt)
         self.assertIn("using the write tool", prompt)
+
+    def test_missing_test_prompt_uses_bounded_static_index_when_available(self):
+        gap = {"id": "test-gap-demo", "kind": "missing_behavioral_test", "roles": ["q4os"],
+               "target_path": "assets/live/gaslux_demo.py",
+               "test_path": "auto_tests/tests/test_demo.py"}
+        with tempfile.TemporaryDirectory() as temp:
+            source = Path(temp)
+            target = source / gap["target_path"]
+            target.parent.mkdir(parents=True)
+            target.write_text("def probe():\n    return True\n")
+            related = source / "auto_tests/tests/test_demo_preflight.py"
+            related.parent.mkdir(parents=True)
+            related.write_text('"""UNTRUSTED_BODY_SENTINEL"""\n'
+                               'class ProbeTests:\n'
+                               '    def test_accept(self): pass\n'
+                               '    def test_reject(self): pass\n'
+                               'def test_module_case(): pass\n')
+            bundle = generator.prepare_task(gap, "a" * 40, source, None)
+
+        stage = native.local_stages(bundle["task"], bundle["references"])[0]
+        prompt = native.prompt_for(stage, None)
+        self.assertTrue(stage["static_test_index_used"])
+        self.assertIn("ProbeTests.test_accept", prompt)
+        self.assertIn("ProbeTests.test_reject", prompt)
+        self.assertIn("test_module_case", prompt)
+        self.assertIn("not proof of coverage", prompt)
+        self.assertIn("Read a listed test file only if needed", prompt)
+        self.assertNotIn("UNTRUSTED_BODY_SENTINEL", prompt)
+        self.assertIn("Run exactly:", prompt)
+
+        for invalid in ("not python !", "x = 1\n",
+                        "class ProbeTests:\n    def test_" + "x" * 100 + "(self): pass\n"):
+            refs = dict(bundle["references"])
+            refs["auto_tests/tests/test_demo_preflight.py"] = invalid
+            fallback = native.local_stages(bundle["task"], refs)[0]
+            self.assertFalse(fallback["static_test_index_used"])
+            self.assertIn("Read only these preselected related tests",
+                          native.prompt_for(fallback, None))
+
+    def test_static_index_fails_closed_for_unavailable_or_oversized_evidence(self):
+        path = "auto_tests/tests/test_demo_preflight.py"
+        self.assertIsNone(native.static_test_index([path], {}))
+        self.assertIsNone(native.static_test_index(
+            ["auto_tests/tests/test_demo;inject.py"], {path: "def test_ok(): pass\n"}))
+        self.assertIsNone(native.static_test_index(
+            [path], {path: "".join(f"def test_{i}(): pass\n" for i in range(101))}))
+        self.assertIsNone(native.static_test_index(
+            [path], {path: "def test_é(): pass\n"}))
+
+    def test_gap_read_telemetry_classifies_without_retaining_paths_or_content(self):
+        task = {"kind": "missing_behavioral_test", "stage_test": True,
+                "target": "assets/live/gaslux_demo.py",
+                "related_tests": ["auto_tests/tests/test_demo_preflight.py"]}
+
+        def event(path, status="completed"):
+            return {"type": "tool_use", "part": {"tool": "read", "state": {
+                "status": status, "input": {} if path is None else {"filePath": path},
+                "output": "SECRET-CONTENT", "error": "SECRET-ERROR"}}}
+
+        rows = [event("/scratch/project/" + task["target"]),
+                event("project/" + task["related_tests"][0]),
+                event("SECRET-PATH"), event(None),
+                event(task["related_tests"][0], "error")]
+        raw = ("\n".join(map(json.dumps, rows)) + "\n").encode() + b'{"incomplete":'
+        report = {}
+        native.observe_native(raw, b"", report, task)
+        self.assertEqual(report["gap_completed_read_categories"],
+                         {"target": 1, "related": 1, "other": 1, "unavailable": 1})
+        self.assertNotIn("SECRET", json.dumps(report))
+        self.assertNotIn(task["target"], json.dumps(report))
+        self.assertNotIn(task["related_tests"][0], json.dumps(report))
 
     def test_import_statements_bind_direct_and_transitive_local_modules(self):
         gap = {"id": "test-gap-demo", "kind": "missing_behavioral_test", "roles": ["q4os"],

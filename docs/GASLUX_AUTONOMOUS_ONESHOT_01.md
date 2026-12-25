@@ -897,3 +897,58 @@ The local branch and worktree remained at `8cce40db` after deletion, with
 the pre-existing untracked witness test and investigation directory
 preserved. This is repository cleanup only: no merge, native-witness
 validation or inference is implied.
+
+### Qwen context-cost hypothesis — 2026-12-25 10:27 UTC
+
+Copilot CLI re-examined the existing
+[51299425337](https://github.com/LMhdez/gaslux/actions/runs/51299425337),
+[51660783088](https://github.com/LMhdez/gaslux/actions/runs/51660783088) and
+[51664797556](https://github.com/LMhdez/gaslux/actions/runs/51664797556)
+receipts; no new inference was run. In the last run, for
+`test-gap-q4os-preflight` on dev `e9ff6c6b85ce1581da100b7d11d5d536d9da81b2`,
+the first completed call reported 4,140 prompt tokens and 338.001 seconds of
+prompt evaluation; the second reported 52.745 seconds. Forwarded request
+sizes were 15,465, 18,359 and 27,693 bytes. The third response had 4,409
+body bytes but no final usage before timeout; its cost cannot be attributed
+to prefill, decoding or transport from that receipt. The earlier prompt
+narrowing was already present in this run.
+
+**Testable hypothesis:** for this gap, avoiding an optional read of a
+preselected related test may save a tool turn and reduce subsequent request
+context and CPU prefill time. The receipts do not identify which file produced
+the 9,334-byte third-request increase and do not establish this hypothesis.
+At the failed run's dev SHA, the preselected related test was 4,270 bytes;
+at observed dev `32ef2b895030e67e0af872026cec1a278db4b5f4` it was 16,752
+bytes (SHA-256
+`7d581e0e10660c9e9dfd3590d780749ea392821691165ff5da13791bda90b2`).
+The deterministic static-name indexes are 299 and 676 bytes respectively.
+For the current input the isolated stage prompt grew from 715 to 1,417
+bytes. These are bytes, not token counts or measured inference savings.
+
+For missing-behavioral-test stages only, the controller now supplies a
+bounded, sanitized index of static test names from already bound references.
+It explicitly labels the index incomplete and not proof of coverage, and
+the agent may still inspect a related file when necessary. Missing, invalid
+or oversized evidence falls back to the earlier prompt. Aggregate completed
+read-event categories and an index-used flag permit a future probe to
+distinguish target/related/other reads without retaining paths or contents;
+these are untrusted CLI events, not independent proof of filesystem reads.
+Permissions, session budgets, exact test command, independent validation and
+`NATIVE_OPERATION_WITNESS` are unchanged.
+
+A single future local Qwen probe can use the same gap and a pinned dev SHA,
+then inspect the index flag, read categories, per-call request-byte components,
+reported prompt timing and the existing skill/edit/test witness. A related
+read means the proposed avoidance did not occur; a lower duration alone is
+not causal proof because runner, model cache and source bytes can differ.
+Successful native editing, test execution and independent acceptance remain
+separate gates.
+
+Ten focused unit tests passed on Windows CPython 3.15 with import and
+filesystem shims, including missing-index fallback, sanitized telemetry and
+the unchanged witness's missing-skill/edit/test rejections. The existing
+deadline suite passed four tests and skipped the opt-in OpenCode consumer.
+Ruff `--select F,E4,E7,E9` and `git diff --check` passed. These checks do not prove
+Linux isolation or model behavior. The existing Qwen workflow was
+`disabled_manually`; the local Linux/Docker runtime was unavailable. It was
+not enabled or dispatched, and no Qwen retry or accepted candidate is claimed.

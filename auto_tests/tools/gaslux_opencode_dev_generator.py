@@ -1075,7 +1075,7 @@ def staged_native(binary, ripgrep, route, bundle, source, root, timeout, result)
                 or any(type(text) is not str for text in investigation["seeds"].values())
                 or investigation["diagnosis"] not in native.TEST_FEEDBACK):
             raise ValueError("NATIVE_STAGE_SCOPE")
-    stages = native.local_stages(bundle["task"])
+    stages = native.local_stages(bundle["task"], bundle.get("references"))
     deadline = time.monotonic() + timeout
     product = root / "checkpoint-product"
     shutil.copytree(source, product, copy_function=shutil.copyfile)
