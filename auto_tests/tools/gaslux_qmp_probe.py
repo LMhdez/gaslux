@@ -408,6 +408,8 @@ def run_probe(work: Path, iso: Path, iso_sha256: str) -> dict[str, Any]:
             "ssh": {"used": True, "verified": True, "inode": first["ssh_inode"]},
         },
         source_sha256=controller.sha256_file(base),
+        # The source guest shut down cleanly, so its QEMU process has exited.
+        allow_exited_process=True,
     )
     controller.verify_pre_linux_checkpoint(
         checkpoint, run_id=run_id, candidate_head=candidate_head,
