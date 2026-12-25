@@ -293,7 +293,15 @@ and a stalled local HTTP body. It requires a bodyless `502` and exactly one
 `UPSTREAM_BODY_TIMEOUT`, with no completed inference. On Windows with
 import-only shims, it passes with the fix and times out as expected when the
 deadline helper is disabled. Supported Linux validation of this additional
-test is recorded separately after execution.
+test passed on Ubuntu 24.04 in
+[51713706133](https://github.com/LMhdez/gaslux/actions/runs/51713706133/job/159863619526),
+alongside the original deadline test and all 37 workspace tests. The run's
+head was `17944efade647fadd915155fde5a1e293031d224`, its checked-out merge
+composition was `a970d56dd1718c46761dcfbd4611442c1423b5b3`, and the proxy
+and test blobs matched the head. Model and publication jobs were skipped;
+the feature-factory workflow was restored to `disabled_manually`, and CLOCK
+remained disabled. This validates the offline boundary, not real Qwen
+recovery, Linux isolation under the model, or a full installer transaction.
 
 Implementação parcial, sujeita a Safety independente e integração. A Definition of Done
 integral **não está satisfeita**: falta uma comparação funcional real com estas alterações.
