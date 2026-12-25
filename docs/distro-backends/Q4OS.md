@@ -2,6 +2,8 @@
 
 **Revisão:** 2026-11-19. **Maturidade:** EXPERIMENTAL / PENDENTE: não autorizado para catálogo estável. Ver [contratos gerais](SHARED_CONTRACTS.md). **Não usar este documento como autorização de escrita.**
 
+**Observação 2026-12-25 04:06 UTC:** a tentativa Summary [44645487403](https://github.com/LMhdez/gaslux/actions/runs/44645487403), HEAD `8896445d2284b3161f96e911373f89df27bb0e47`, falhou nos dois jobs. A execução posterior [44648406729](https://github.com/LMhdez/gaslux/actions/runs/44648406729), HEAD `0a7cd7cd21e53ac09f6ec77db45d93e818e93853`, terminou com sucesso nos dois jobs; os artefactos deixaram de estar listados e não foram revalidados. Consultar a retificação no [mapa histórico](boot-maps/q4os.md). Nenhum destes resultados comprova instalação ou recuperação.
+
 ## 1. Resumo executivo e estado
 Teste QMP teclado com Windows DVD bloqueado no prompt não demonstra Windows Setup; não repetir esperas cegas. O objectivo é uma instalação nativa automatizada ao lado do Windows, com prova independente dos dois boots e recuperação. Compatibilidade upstream não equivale a suporte validado no Gaslux.
 

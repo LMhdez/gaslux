@@ -2,6 +2,8 @@
 
 > **Estado em 20-11-2026:** COMPROVADOS 9 estados e 8 transições em **duas VMs oficiais distintas** com SHA de PNGs e verificação visual independente. Nenhuma instalação, conta persistida, Windows, ESP ou NVRAM do host foi alterada. A extensão não destrutiva Users → Summary decorre separadamente em [Actions #44645487403](https://github.com/LMhdez/gaslux/actions/runs/44645487403).
 
+**Retificação, observação de 2026-12-25 04:06 UTC:** a execução [44645487403](https://github.com/LMhdez/gaslux/actions/runs/44645487403), HEAD `8896445d2284b3161f96e911373f89df27bb0e47`, terminou **failure** nos dois jobs; o relato acima é histórico e não é prova de sucesso dessa tentativa. Uma execução posterior, [44648406729](https://github.com/LMhdez/gaslux/actions/runs/44648406729), HEAD `0a7cd7cd21e53ac09f6ec77db45d93e818e93853`, terminou **success** nos dois jobs, conforme a secção 9. Os artefactos originais já não apareciam no endpoint da execução quando consultado; os seus conteúdos não foram revalidados nesta observação. O resultado de CI não prova instalação, arranque instalado, Windows, actualizações ou rollback.
+
 ## 1. Meios e cadeia de confiança
 
 | Campo | Contrato exacto |
