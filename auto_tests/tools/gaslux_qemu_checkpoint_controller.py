@@ -749,6 +749,72 @@ def request_console_poweroff(sock: socket.socket, *,
             "acpi_used": False}
 
 
+SERIAL_PASSWORD_PROMPT = "Password:"
+SERIAL_LOGIN_PROMPT = "login:"
+SERIAL_SHELL_MARKERS = ("$ ", "# ")
+
+
+def serial_console_poweroff(send, read_text, *, username: str = "mint",
+                             command: str = "sudo systemctl poweroff",
+                             step_timeout: float = 45.0,
+                             poll_seconds: float = 1.0,
+                             clock=time.monotonic, sleep=time.sleep) -> dict[str, Any]:
+    """Log in on the serial console that showed the login prompt and power off.
+
+    The caller must already have seen the login prompt. The helper types the
+    live user name, an empty password only when asked and the normal poweroff
+    command only after a shell prompt. It never forces and never kills QEMU.
+    A missing password prompt or shell prompt stops before any poweroff command.
+    """
+    _require(callable(send) and callable(read_text), "serial_console_io_invalid")
+    _require(isinstance(username, str)
+             and re.fullmatch(r"[a-z][a-z0-9_-]{0,31}", username) is not None,
+             "serial_console_user_invalid", str(username))
+    _require(isinstance(command, str) and 1 <= len(command) <= 200
+             and "\n" not in command and "\r" not in command,
+             "serial_console_command_invalid", str(command))
+    _require(isinstance(step_timeout, (int, float)) and step_timeout > 0,
+             "serial_console_timeout_invalid", str(step_timeout))
+    _require(isinstance(poll_seconds, (int, float)) and poll_seconds > 0,
+             "serial_console_poll_invalid", str(poll_seconds))
+
+    def wait_after(start: int, markers: tuple[str, ...]) -> str | None:
+        deadline = clock() + float(step_timeout)
+        while True:
+            window = read_text()[start:]
+            for marker in markers:
+                if marker in window:
+                    return marker
+            if clock() >= deadline:
+                return None
+            sleep(poll_seconds)
+
+    receipt: dict[str, Any] = {
+        "channel": "serial-ttyS0", "login_prompt_seen": False,
+        "password_prompt_seen": False, "shell_prompt_seen": False,
+        "poweroff_command_sent": False, "acpi_used": False,
+    }
+    if SERIAL_LOGIN_PROMPT not in read_text():
+        return receipt
+    receipt["login_prompt_seen"] = True
+
+    start = len(read_text())
+    send((username + "\r").encode("ascii"))
+    seen = wait_after(start, (SERIAL_PASSWORD_PROMPT, *SERIAL_SHELL_MARKERS,
+                              "Login incorrect", SERIAL_LOGIN_PROMPT))
+    if seen == SERIAL_PASSWORD_PROMPT:
+        receipt["password_prompt_seen"] = True
+        start = len(read_text())
+        send(b"\r")
+        seen = wait_after(start, (*SERIAL_SHELL_MARKERS,
+                                  "Login incorrect", SERIAL_LOGIN_PROMPT))
+    if seen in SERIAL_SHELL_MARKERS:
+        receipt["shell_prompt_seen"] = True
+        send((command + "\r").encode("ascii"))
+        receipt["poweroff_command_sent"] = True
+    return receipt
+
+
 # --------------------------------------------------------------------------
 # SSH: QEMU hostfwd on loopback, per-run host key, pinned fingerprint
 # --------------------------------------------------------------------------

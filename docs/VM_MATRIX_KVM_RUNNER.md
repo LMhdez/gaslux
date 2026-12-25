@@ -1406,3 +1406,39 @@ The new `product_windows_acceptance` job at the end of
 the local VM has no .NET Framework 4.8 toolchain. GitHub only dispatches a
 workflow that already exists on the default branch, so the job lives in the
 existing matrix workflow instead of a new file.
+
+### R4k: the live bootstrap disk gives the guest a serial console (2026-12-25)
+
+The R4i note above is wrong on one point, and this step fixes the cause. The
+frames `source-boot-010/020/030.ppm` are byte-identical and show the Linux Mint
+plymouth splash: the guest did boot. The serial log stuck at the 3911-byte GRUB
+menu because the ISO boot entry uses `quiet splash` with a graphical console
+only. A booted guest without `console=ttyS0` can never print `Linux version` or
+`linux login:`.
+
+R4k boots the same verified ISO kernel with a serial console, using the
+existing, already-tested `build_live_boot_efi_disk` from
+`gaslux_vm_lifecycle_runner.py` (run 51714971866 showed `Linux version` and
+`linux login:` with it):
+
+- a disposable GPT EFI disk with `grub-mkstandalone` and a grub.cfg that sets
+  `timeout=0` and passes `console=tty0 console=ttyS0,115200n8`,
+  `systemd.log_target=console` and `systemd.wants=serial-getty@ttyS0.service`
+  to the ISO `casper/vmlinuz`;
+- the disk is attached at `ide.3` with `bootindex=1` and `snapshot=on` (its
+  writes are discarded), the ISO at `ide.1` `bootindex=2` and the OS overlay at
+  `ide.0` `bootindex=3`;
+- the boot wait sends no key and waits for `Linux version` and `linux login:`
+  on the serial socket;
+- after the login prompt the probe logs in as `mint` on ttyS0 and types
+  `sudo systemctl poweroff` only after the shell prompt; the VNC text console
+  is the fallback when no shell prompt appears, and ACPI stays the last
+  alternative after 90 s. A guest that does not stop still fails closed with
+  `guest_clean_shutdown_unverified` and no cut;
+- the child gate covers both media: the ISO and the bootstrap disk appear in
+  the child command line only after the checkpoint verified.
+
+The probe job installs `grub-common grub-efi-amd64-bin mtools dosfstools gdisk`
+for the bootstrap disk. New tests: the grub.cfg content, the device boot order,
+no key during the boot wait, the serial login and poweroff sequence, the empty
+password path, the login failure stop and no command before the login prompt.

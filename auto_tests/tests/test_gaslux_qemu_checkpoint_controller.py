@@ -649,6 +649,64 @@ class ControllerTests(unittest.TestCase):
             controller.vnc_keysym("\u00e9")
         self.assertEqual(ctx.exception.reason, "vnc_keysym_unsupported")
 
+    def test_serial_console_poweroff_logs_in_and_powers_off(self):
+        text = ["Linux version 6.8.0\n\nlinux login: "]
+        sent: list[bytes] = []
+
+        def send(payload: bytes) -> None:
+            sent.append(payload)
+            if payload == b"mint\r":
+                text.append("mint\r\nPassword: ")
+            elif payload == b"\r":
+                text.append("\r\nmint@linux:~$ ")
+
+        receipt = controller.serial_console_poweroff(send, lambda: "".join(text))
+        self.assertTrue(receipt["login_prompt_seen"])
+        self.assertTrue(receipt["password_prompt_seen"])
+        self.assertTrue(receipt["shell_prompt_seen"])
+        self.assertTrue(receipt["poweroff_command_sent"])
+        self.assertFalse(receipt["acpi_used"])
+        self.assertEqual(sent, [b"mint\r", b"\r", b"sudo systemctl poweroff\r"])
+
+    def test_serial_console_poweroff_never_types_before_the_login_prompt(self):
+        sent: list[bytes] = []
+        receipt = controller.serial_console_poweroff(
+            sent.append, lambda: "GNU GRUB\nLinux version 6.8.0\n")
+        self.assertFalse(receipt["login_prompt_seen"])
+        self.assertFalse(receipt["poweroff_command_sent"])
+        self.assertEqual(sent, [])
+
+    def test_serial_console_poweroff_stops_when_the_login_fails(self):
+        text = ["linux login: "]
+        sent: list[bytes] = []
+
+        def send(payload: bytes) -> None:
+            sent.append(payload)
+            if payload == b"mint\r":
+                text.append("mint\r\nPassword: ")
+            else:
+                text.append("Login incorrect\nlinux login: ")
+
+        receipt = controller.serial_console_poweroff(send, lambda: "".join(text))
+        self.assertFalse(receipt["shell_prompt_seen"])
+        self.assertFalse(receipt["poweroff_command_sent"])
+        self.assertNotIn(b"sudo systemctl poweroff\r", sent)
+
+    def test_serial_console_poweroff_accepts_a_shell_without_a_password(self):
+        text = ["linux login: "]
+        sent: list[bytes] = []
+
+        def send(payload: bytes) -> None:
+            sent.append(payload)
+            if payload == b"mint\r":
+                text.append("mint\r\nmint@linux:~$ ")
+
+        receipt = controller.serial_console_poweroff(send, lambda: "".join(text))
+        self.assertTrue(receipt["shell_prompt_seen"])
+        self.assertTrue(receipt["poweroff_command_sent"])
+        self.assertFalse(receipt["password_prompt_seen"])
+        self.assertEqual(sent, [b"mint\r", b"sudo systemctl poweroff\r"])
+
     def test_boot_menu_enter_selects_the_default_entry(self):
         sent: list[bytes] = []
         sock = mock.Mock()
@@ -775,43 +833,31 @@ class ProbeBootTests(unittest.TestCase):
         return written, written.append
 
     def test_kernel_seen_sends_no_key(self):
-        self.serial.write_text("GNU GRUB\nLinux version 6.8.0-generic\n")
+        self.serial.write_text("Linux version 6.8.0-generic\n")
         clock, sleep = self.fake_clock()
-        written, write = self.writer()
-        stage = probe._wait_for_kernel(write, self.serial, clock=clock, sleep=sleep)
+        stage = probe._wait_for_kernel(self.serial, clock=clock, sleep=sleep)
         self.assertTrue(stage["kernel_seen"])
         self.assertEqual(stage["enter_attempts"], 0)
-        self.assertEqual(written, [])
 
-    def test_enter_is_retried_on_the_serial_until_the_kernel_appears(self):
-        clock, sleep = self.fake_clock()
-        sleeps = []
-        original = sleep
+    def test_live_bootstrap_boots_the_iso_kernel_with_a_serial_console(self):
+        cfg = runner.build_live_boot_grub_cfg(
+            "mint", kernel="casper/vmlinuz", initrd="casper/initrd.lz",
+            boot_args="boot=casper live-media-path=/casper")
+        self.assertIn("serial --unit=0 --speed=115200", cfg)
+        self.assertIn("terminal_input serial", cfg)
+        self.assertIn("terminal_output serial", cfg)
+        self.assertIn("set timeout=0", cfg)
+        self.assertIn("console=tty0 console=ttyS0,115200n8", cfg)
+        self.assertIn("systemd.wants=serial-getty@ttyS0.service", cfg)
+        self.assertIn("linux ($source)/casper/vmlinuz", cfg)
+        self.assertIn("initrd ($source)/casper/initrd.lz", cfg)
 
-        def sleep_then_boot(seconds):
-            original(seconds)
-            sleeps.append(seconds)
-            if len(sleeps) == 2:
-                self.serial.write_text("GNU GRUB\nLinux version 6.8.0-generic\n")
-
-        written, write = self.writer()
-        vnc, qmp = mock.Mock(), mock.Mock()
-        stage = probe._wait_for_kernel(write, self.serial, clock=clock,
-                                       sleep=sleep_then_boot,
-                                       press_vnc=vnc, press_qmp=qmp)
-        self.assertTrue(stage["kernel_seen"])
-        self.assertEqual(stage["enter_attempts"], 1)
-        self.assertEqual(written, [b"\r"])
-        self.assertEqual(vnc.call_count, 1)
-        self.assertEqual(qmp.call_count, 1)
-
-    def test_retries_keep_periodic_screen_evidence(self):
+    def test_boot_wait_keeps_periodic_screen_evidence(self):
         clock, sleep = self.fake_clock()
         seen = []
-        _, write = self.writer()
         with self.assertRaises(probe.controller.CheckpointError):
-            probe._wait_for_kernel(write, self.serial, clock=clock, sleep=sleep,
-                                   on_attempt=seen.append)
+            probe._wait_for_kernel(self.serial, clock=clock, sleep=sleep,
+                                   on_poll=seen.append)
         self.assertGreater(len(seen), 1)
         self.assertEqual(seen[0], 1)
 
@@ -829,14 +875,12 @@ class ProbeBootTests(unittest.TestCase):
             controller.vnc_request_update(sock, 0, 800)
         self.assertEqual(ctx.exception.reason, "vnc_framebuffer_size_invalid")
 
-    def test_missing_kernel_is_a_boot_timeout_with_no_shutdown(self):
+    def test_missing_kernel_is_a_boot_timeout_with_no_key(self):
         clock, sleep = self.fake_clock()
-        written, write = self.writer()
         with self.assertRaises(probe.controller.CheckpointError) as ctx:
-            probe._wait_for_kernel(write, self.serial, clock=clock, sleep=sleep)
+            probe._wait_for_kernel(self.serial, clock=clock, sleep=sleep)
         self.assertEqual(ctx.exception.reason, "guest_boot_timeout")
-        self.assertTrue(written)
-        self.assertTrue(all(item == b"\r" for item in written))
+        self.assertEqual(clock(), probe.BOOT_TIMEOUT_SECONDS)
 
     def test_serial_port_is_a_bidirectional_chardev(self):
         argv = self.build_argv()
@@ -861,6 +905,7 @@ class ProbeBootTests(unittest.TestCase):
         os.chmod(workspace, 0o700)
         return probe._boot_argv(
             overlay=workspace / "overlay.qcow2", iso=workspace / "mint.iso",
+            live_efi=workspace / "live-efi-mint.img",
             serial_socket=workspace / "source-serial.sock",
             ovmf_code=workspace / "CODE.fd",
             ovmf_vars=workspace / "VARS.fd",
@@ -873,6 +918,14 @@ class ProbeBootTests(unittest.TestCase):
     def test_boot_argv_reserves_memory_for_the_live_session(self):
         argv = self.build_argv()
         self.assertEqual(argv[argv.index("-m") + 1], "4096")
+
+    def test_boot_argv_boots_the_bootstrap_disk_before_the_iso(self):
+        argv = self.build_argv()
+        live = argv[argv.index("ide-hd,drive=liveefi,bus=ide.3,bootindex=1") - 2]
+        self.assertEqual(live, "if=none,id=liveefi,file=" + str(Path(self._tmp.name).resolve()
+                         / "live-efi-mint.img") + ",format=raw,snapshot=on")
+        self.assertIn("ide-cd,drive=installiso,bus=ide.1,bootindex=2", argv)
+        self.assertIn("ide-hd,drive=osdisk,bus=ide.0,bootindex=3", argv)
 
 
 if __name__ == "__main__":

@@ -427,7 +427,8 @@ jobs:
           set -euo pipefail
           sudo apt-get update -qq
           sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-            qemu-system-x86 qemu-utils ovmf openssh-client util-linux
+            qemu-system-x86 qemu-utils ovmf openssh-client util-linux \
+            grub-common grub-efi-amd64-bin mtools dosfstools gdisk
           command -v qemu-system-x86_64
           command -v qemu-img
           command -v ssh-keygen
