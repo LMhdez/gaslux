@@ -321,6 +321,93 @@ class WorkspaceTests(unittest.TestCase):
                 self.assertEqual(server.completed, sum(case[3] for case in cases))
                 self.assertEqual(server.denied, sum(not case[3] for case in cases))
 
+    def test_local_response_read_uses_remaining_deadline(self):
+        import http.client
+        import socket
+        import time
+        from types import SimpleNamespace
+
+        reader, writer = socket.socketpair()
+        try:
+            writer.sendall(b"HTTP/1.0 200 OK\r\nContent-Length: 2\r\n\r\na")
+            response = http.client.HTTPResponse(reader)
+            response.begin()
+            deadline = time.monotonic() + 0.2
+            proxy.bound_local_response_read(response, deadline)
+            self.assertEqual(response.read1(1), b"a")
+            proxy.bound_local_response_read(response, deadline)
+            with self.assertRaises(TimeoutError):
+                response.read1(1)
+            response.close()
+        finally:
+            reader.close()
+            writer.close()
+
+        with self.assertRaisesRegex(ValueError, "RESPONSE_DEADLINE_UNAVAILABLE"):
+            proxy.bound_local_response_read(SimpleNamespace(isclosed=lambda: False),
+                                            time.monotonic() + 1)
+        with self.assertRaises(TimeoutError):
+            proxy.bound_local_response_read(SimpleNamespace(isclosed=lambda: True),
+                                            time.monotonic() - 1)
+
+    def test_proxy_rejects_stalled_local_body_before_session_deadline_overrun(self):
+        import http.client
+        import socket
+        import threading
+        import time
+        from types import SimpleNamespace
+        from unittest.mock import patch
+
+        upstream, producer = socket.socketpair()
+        client, peer = socket.socketpair()
+        thread = None
+        try:
+            upstream.settimeout(2)
+            producer.sendall(b"HTTP/1.0 200 OK\r\nContent-Type: application/json\r\n"
+                             b"Content-Length: 2\r\n\r\na")
+            response = http.client.HTTPResponse(upstream)
+            response.begin()
+            server = SimpleNamespace(
+                calls=0, deadline=time.monotonic() + 0.5, route=None, compact_tools=False,
+                client_model=proxy.MODEL, tools=proxy.ALLOWED_TOOLS, max_output=proxy.MAX_OUTPUT,
+                retry_after=0, local_timeout=False, checkpoint_gate=None, forwarded=0,
+                completed=0, denied=0, denial_categories={}, request_bytes=[], output_limits=[],
+                inference_seconds=[], response_bytes=[], token_usage=[], finish_reasons=[],
+                gemini_signatures=None,
+            )
+
+            def record_denial(category):
+                server.denied += 1
+                server.denial_categories[category] = server.denial_categories.get(category, 0) + 1
+
+            server.record_denial = record_denial
+            body = json.dumps({"model": proxy.MODEL, "messages": [
+                {"role": "user", "content": "fixture"}]}).encode()
+            request = (b"POST /v1/chat/completions HTTP/1.0\r\nContent-Type: application/json\r\n"
+                       + b"Content-Length: " + str(len(body)).encode() + b"\r\n\r\n" + body)
+            with patch.object(proxy.http.client, "HTTPConnection") as connection:
+                connection.return_value.getresponse.return_value = response
+                thread = threading.Thread(target=proxy.Handler, args=(peer, ("local", 0), server))
+                thread.start()
+                client.settimeout(1.5)
+                client.sendall(request)
+                received = http.client.HTTPResponse(client)
+                received.begin()
+                response_body = received.read()
+                thread.join(1)
+            self.assertFalse(thread.is_alive())
+            self.assertEqual(received.status, 502)
+            self.assertEqual(response_body, b"")
+            self.assertEqual((server.forwarded, server.completed, server.denied), (1, 0, 1))
+            self.assertEqual(server.denial_categories, {"UPSTREAM_BODY_TIMEOUT": 1})
+        finally:
+            producer.close()
+            client.close()
+            peer.close()
+            upstream.close()
+            if thread is not None:
+                thread.join(2)
+
     def test_isolated_proxy_profile_is_fixed_and_does_not_relax_request_scope(self):
         body = {"model": proxy.MODEL, "messages": [{"role": "user", "content": "fixture"}],
                 "reasoning_effort": "high", "temperature": 0.9, "parallel_tool_calls": True}
