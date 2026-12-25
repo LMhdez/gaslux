@@ -98,8 +98,25 @@ def local_stages(task):
         if target in editable and target != test:
             goals.append((target, task["instructions"] + " Wire the existing adapter into this "
                           "consumer only; do not rewrite the adapter."))
-        goals.append((test, "Add concise behavior tests for " + target + ". Read only its relevant "
-                      "implementation and existing tests if needed. " + task["instructions"]))
+        if task.get("kind") == "missing_behavioral_test":
+            related_tests = task.get("related_tests", [])
+            references = (
+                " Read only these preselected related tests: "
+                + ", ".join("/scratch/project/" + path for path in related_tests) + "."
+                if related_tests else
+                " No related test files were preselected; do not search for more."
+            )
+            goal = (
+                "Add concise behavior tests for " + target
+                + ". Read its implementation once at /scratch/project/" + target + "."
+                + references
+                + " Do not search, glob, grep, or read unrelated files. "
+                + task["instructions"]
+            )
+        else:
+            goal = ("Add concise behavior tests for " + target + ". Read only its relevant "
+                    "implementation and existing tests if needed. " + task["instructions"])
+        goals.append((test, goal))
     if {path for path, _ in goals} != editable or len(goals) != len(editable):
         raise ValueError("NATIVE_STAGE_SCOPE")
     return [dict(task, editable=[path], stage=number, stage_goal=goal,
@@ -565,6 +582,12 @@ def prompt_for(task, upstream):
                 "Write the test file only; do not read files or run commands. "
                 "The controller executes all tests independently. Stop after the write.")
     if "stage_goal" in task:
+        if task.get("kind") == "missing_behavioral_test" and task.get("stage_test"):
+            return ("Call skill with name gaslux-history-reuse exactly once. "
+                    + task["stage_goal"] + "\nWrite only /scratch/project/"
+                    + task["editable"][0] + " using the write tool. Run exactly: "
+                    + test_command(task) + "; repair failures. No other file changes. "
+                    "Do not glob or grep. Stop after the test passes.")
         return ("Load gaslux-history-reuse; controller already selected task and source. "
                 + task["stage_goal"] + "\nOnly edit: /scratch/project/" + task["editable"][0]
                 + ("\nRun exactly: " + test_command(task) + "; repair failures."
@@ -816,6 +839,16 @@ def run_native(binary, ripgrep, route, task_bundle, source, root, report, timeou
     if read_range is not None:
         task = dict(task, consumer_read_range=read_range)
         report["consumer_read_range"] = {"offset": read_range[0], "limit": read_range[1]}
+    prompt = prompt_for(task, task.get("upstream", {}).get("file"))
+    contract = task.get("contract")
+    if contract:
+        # Retain mission identity across small isolated sessions without
+        # repeating source bytes or upstream research in each prompt.
+        prompt += ("\nMission " + task["id"] + " at " + task["base"]
+                   + "; current stage " + str(task.get("stage", 1))
+                   + ". Coordinated scope: " + ", ".join(contract["ready"]["editable"])
+                   + ". Done only after independent tests and contracts, Safety and Integrator. "
+                   + "Current session may edit only its admitted file; no publication authority.")
     scratch = root / "scratch"
     scratch.mkdir(mode=0o700)
     project = scratch / "project"
@@ -873,7 +906,7 @@ def run_native(binary, ripgrep, route, task_bundle, source, root, report, timeou
         for key, value in env.items():
             argv += ["--setenv", key, value]
         argv += ["--chdir", "/scratch", "/usr/bin/python3", "-I", "-B", "/opt/relay.py",
-                 "launch", json.dumps(data, sort_keys=True), prompt_for(task, upstream)]
+                 "launch", json.dumps(data, sort_keys=True), prompt]
         worker = threading.Thread(target=serve, daemon=True)
         worker.start()
         try:

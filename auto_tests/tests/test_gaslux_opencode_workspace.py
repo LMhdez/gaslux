@@ -321,6 +321,35 @@ class WorkspaceTests(unittest.TestCase):
                 self.assertEqual(server.completed, sum(case[3] for case in cases))
                 self.assertEqual(server.denied, sum(not case[3] for case in cases))
 
+    def test_local_response_read_uses_remaining_deadline(self):
+        import http.client
+        import socket
+        import time
+        from types import SimpleNamespace
+
+        reader, writer = socket.socketpair()
+        try:
+            writer.sendall(b"HTTP/1.0 200 OK\r\nContent-Length: 2\r\n\r\na")
+            response = http.client.HTTPResponse(reader)
+            response.begin()
+            deadline = time.monotonic() + 0.2
+            proxy.bound_local_response_read(response, deadline)
+            self.assertEqual(response.read1(1), b"a")
+            proxy.bound_local_response_read(response, deadline)
+            with self.assertRaises(TimeoutError):
+                response.read1(1)
+            response.close()
+        finally:
+            reader.close()
+            writer.close()
+
+        with self.assertRaisesRegex(ValueError, "RESPONSE_DEADLINE_UNAVAILABLE"):
+            proxy.bound_local_response_read(SimpleNamespace(isclosed=lambda: False),
+                                            time.monotonic() + 1)
+        with self.assertRaises(TimeoutError):
+            proxy.bound_local_response_read(SimpleNamespace(isclosed=lambda: True),
+                                            time.monotonic() - 1)
+
     def test_isolated_proxy_profile_is_fixed_and_does_not_relax_request_scope(self):
         body = {"model": proxy.MODEL, "messages": [{"role": "user", "content": "fixture"}],
                 "reasoning_effort": "high", "temperature": 0.9, "parallel_tool_calls": True}
