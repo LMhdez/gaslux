@@ -1,5 +1,7 @@
 # Pop!_OS — ONE-SHOT backend dossier
 
+> **Candidato offline (25-12-2026 UTC):** extração isolada F-04 de [#296](https://github.com/LMhdez/gaslux/pull/296) `abeb45b2779160181ec68ab1003210c7d38c4127` e [#298](https://github.com/LMhdez/gaslux/pull/298) `fa2ffe35ae0398e2df83f6ee5aa948e0577686cb`, sobre `dev` `f4780483d8dcd14e4f73a5d9e36c070bb6a8325c`. O [parecer Safety](https://github.com/LMhdez/gaslux/pull/298#issuecomment-7078280916) e [Actions históricos](https://github.com/LMhdez/gaslux/actions/runs/45008842451) aplicam-se ao HEAD histórico, não ao candidato. O novo contrato só classifica JSON sintético não autenticado; não executa QEMU, prova vazio/rollback ou autoriza escrita. Não substitui os restantes trabalhos exclusivos nem expõe um backend.
+
 > **Atualização de navegação (22-11-2026):** este dossier mantém a análise histórica de 19-11. Revalidar HEADs, PRs/merges, media e artefactos antes de usar as propostas. Ver [histórico e instruções por agente](../AGENT_HISTORICAL_PLAYBOOK.md), [índice GitHub Actions/VM](../CI_VM_EVIDENCE_INDEX.md) e [contratos partilhados](SHARED_CONTRACTS.md). Propostas antigas de criação de branch/PR não substituem a regra atual de reutilização e consolidação; testes QEMU descartáveis têm autorização delimitada em [AGENTS](../../AGENTS.md).
 
 **Revisão:** 2026-11-19. **Maturidade:** EXPERIMENTAL / PENDENTE: não autorizado para catálogo estável. Ver [contratos gerais](SHARED_CONTRACTS.md). **Não usar este documento como autorização de escrita.**
