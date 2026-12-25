@@ -106,6 +106,22 @@ def find_mounts(mountpoint: Path) -> list[dict[str, Any]]:
     return filesystems
 
 
+def find_source_mounts(loop_device: str) -> list[dict[str, Any]]:
+    result = command(
+        ["findmnt", "--json", "--source", loop_device, "--output", "SOURCE,TARGET"],
+        check=False,
+    )
+    if result.returncode == 1 and not result.stdout.strip():
+        return []
+    if result.returncode != 0:
+        raise RuntimeError(f"Cannot establish loop device mount state: {result.stderr.strip()}")
+    payload = json.loads(result.stdout)
+    filesystems = payload.get("filesystems")
+    if not isinstance(filesystems, list):
+        raise RuntimeError("findmnt returned an invalid source mount collection")
+    return filesystems
+
+
 def validate_real_mount(
     filesystems: list[dict[str, Any]], mountpoint: Path, loop_device: str
 ) -> dict[str, Any]:
@@ -236,7 +252,7 @@ def require_disposable_vm() -> None:
         raise RuntimeError("Only the explicitly opted-in GitHub-hosted Linux lab is permitted")
     event_ref = (os.environ.get("GITHUB_EVENT_NAME"), os.environ.get("GITHUB_REF"))
     if event_ref not in {
-        ("push", "refs/heads/safety/ntfs-261-hosted-lab-v2-20261225"),
+        ("push", "refs/heads/safety/ntfs-261-hosted-lab-v3-20261225"),
         ("workflow_dispatch", "refs/heads/dev"),
     }:
         raise RuntimeError("GitHub event and ref are not authorized for this lab")
@@ -319,6 +335,12 @@ def verify_baseline(baseline: Path, expected: os.stat_result, digest: str) -> No
         or sha256_file(baseline) != digest
     ):
         raise RuntimeError("Baseline snapshot identity or contents changed")
+
+
+def verify_loop_detached(loop_device: str) -> None:
+    backing = Path("/sys/class/block") / Path(loop_device).name / "loop/backing_file"
+    if backing.exists() and backing.read_text(encoding="utf-8").strip():
+        raise RuntimeError("Loop device still reports a backing file after detach")
 
 
 def main() -> int:
@@ -475,6 +497,7 @@ def main() -> int:
                         raise RuntimeError(
                             "Refusing to unmount a mount not proven to belong to this test"
                         )
+                    prove_owned_loop(loop_device, image, original_stat)
                     command(["umount", str(mountpoint)])
                 if mountpoint.exists() and find_mounts(mountpoint):
                     raise RuntimeError("Test mount remains active; preserving temporary resources")
@@ -485,9 +508,22 @@ def main() -> int:
                         raise RuntimeError(
                             "strace did not exit after the test mount was detached"
                         ) from error
+                    if trace_process.returncode is None:
+                        raise RuntimeError("Cannot prove the mount process has exited")
                     if trace_process.returncode != 0:
-                        raise RuntimeError(
+                        process_error = RuntimeError(
                             f"strace/mount exited with {trace_process.returncode}: {stderr[-2000:]}"
+                        )
+                        result["mountProcessError"] = str(process_error)
+                        if failure is None:
+                            failure = process_error
+                    if not mountpoint.exists():
+                        raise RuntimeError(
+                            "Cannot revalidate the test mountpoint after process exit"
+                        )
+                    if find_mounts(mountpoint):
+                        raise RuntimeError(
+                            "Test mount appeared after process exit; preserving resources"
                         )
                 if hash_before is not None:
                     hash_after = sha256_file(image)
@@ -499,11 +535,11 @@ def main() -> int:
                         )
                 if baseline_stat is not None and baseline_digest is not None:
                     verify_baseline(baseline, baseline_stat, baseline_digest)
+                if find_source_mounts(loop_device):
+                    raise RuntimeError("Loop device remains mounted; preserving resources")
                 prove_owned_loop(loop_device, image, original_stat)
                 command(["losetup", "--detach", loop_device])
-                backing = Path("/sys/class/block") / Path(loop_device).name / "loop/backing_file"
-                if backing.exists() and backing.read_text(encoding="utf-8").strip():
-                    raise RuntimeError("Loop device still reports a backing file after detach")
+                verify_loop_detached(loop_device)
                 detached = True
             except Exception as error:
                 cleanup_errors.append(str(error))

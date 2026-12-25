@@ -3,7 +3,7 @@ name: NTFS 261 hosted disposable loopback lab
 on:
   push:
     branches:
-      - safety/ntfs-261-hosted-lab-v2-20261225
+      - safety/ntfs-261-hosted-lab-v3-20261225
   workflow_dispatch:
     inputs:
       guest_destructive_opt_in:
@@ -47,7 +47,7 @@ jobs:
           test "$GITHUB_REPOSITORY" = LMhdez/gaslux
           test "$GITHUB_ACTIONS" = true
           case "$GITHUB_EVENT_NAME:$GITHUB_REF" in
-            push:refs/heads/safety/ntfs-261-hosted-lab-v2-20261225|workflow_dispatch:refs/heads/dev) ;;
+            push:refs/heads/safety/ntfs-261-hosted-lab-v3-20261225|workflow_dispatch:refs/heads/dev) ;;
             *) echo "Ref/event not authorized for this lab" >&2; exit 1 ;;
           esac
           test "$RUNNER_ENVIRONMENT" = github-hosted

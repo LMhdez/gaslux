@@ -1,9 +1,117 @@
+import json
+import stat
 from pathlib import Path, PurePosixPath
 from subprocess import CompletedProcess
+from types import SimpleNamespace
 
 import pytest
 import tools.ntfs3g_loopback_integration as probe
 import yaml
+
+
+@pytest.mark.parametrize("unsafe_state", ["none", "remount", "source", "ownership"])
+def test_failed_mount_detaches_only_when_cleanup_is_proven_safe(
+    monkeypatch, tmp_path, capsys, unsafe_state
+):
+    workspace = tmp_path / ".gaslux-ntfs-loopback-lab"
+    events = []
+    cleanup_started = False
+    find_calls = 0
+    real_lstat = Path.lstat
+    real_ftruncate = probe.os.ftruncate
+
+    def lstat(path, *args, **kwargs):
+        value = real_lstat(path, *args, **kwargs)
+        if path == workspace:
+            return SimpleNamespace(st_mode=stat.S_IFDIR | 0o700, st_uid=0)
+        return value
+
+    def baseline(_image, snapshot):
+        snapshot.write_bytes(b"baseline")
+        return snapshot.stat(), "digest"
+
+    def command(arguments, **kwargs):
+        events.append(tuple(arguments))
+        if arguments[:3] == ["losetup", "--find", "--show"]:
+            return CompletedProcess(arguments, 0, "/dev/loop7\n", "")
+        return CompletedProcess(arguments, 0, "", "")
+
+    def prove(*args):
+        events.append("prove")
+        if cleanup_started and unsafe_state == "ownership":
+            raise RuntimeError("ownership lost")
+
+    def find_mounts(_mountpoint):
+        nonlocal find_calls
+        find_calls += 1
+        events.append("findmnt")
+        if unsafe_state == "remount" and find_calls == 4:
+            return [{"target": "unexpected"}]
+        return []
+
+    def find_source_mounts(_loop_device):
+        events.append("findsource")
+        return [{"target": "other mount"}] if unsafe_state == "source" else []
+
+    class FailedProcess:
+        returncode = 1
+
+        def poll(self):
+            nonlocal cleanup_started
+            cleanup_started = True
+            return 1
+
+        def communicate(self, timeout=None):
+            return "", "simulated mount failure"
+
+    monkeypatch.setattr(probe.os, "geteuid", lambda: 0, raising=False)
+    monkeypatch.setattr(probe, "require_disposable_vm", lambda: None)
+    monkeypatch.setattr(Path, "cwd", staticmethod(lambda: tmp_path))
+    monkeypatch.setattr(Path, "lstat", lstat)
+    monkeypatch.setattr(probe.os, "ftruncate", lambda fd, size: real_ftruncate(fd, 16))
+    monkeypatch.setattr(probe, "create_verified_baseline", baseline)
+    monkeypatch.setattr(probe, "verify_baseline", lambda *args: None)
+    monkeypatch.setattr(probe, "sha256_file", lambda *args: "digest")
+    monkeypatch.setattr(probe, "prove_owned_loop", prove)
+    monkeypatch.setattr(probe, "command", command)
+    monkeypatch.setattr(probe, "find_mounts", find_mounts)
+    monkeypatch.setattr(probe, "find_source_mounts", find_source_mounts)
+    monkeypatch.setattr(probe.shutil, "which", lambda name: "/usr/sbin/mkfs.ntfs")
+    monkeypatch.setattr(probe, "production_mount_command", lambda *args: ("mount",))
+    monkeypatch.setattr(probe.subprocess, "Popen", lambda *args, **kwargs: FailedProcess())
+    monkeypatch.setattr(probe, "verify_loop_detached", lambda device: events.append("detached"))
+
+    assert probe.main() == 1
+    result = json.loads(capsys.readouterr().out)
+    assert "strace/mount exited without creating the expected mount" in result["error"]
+    assert "simulated mount failure" in result["mountProcessError"]
+    detach = ("losetup", "--detach", "/dev/loop7")
+    if unsafe_state == "none":
+        assert detach in events
+        assert events.index("findsource") < events.index(detach)
+        assert events.index(detach) > max(i for i, event in enumerate(events) if event == "prove")
+        assert result["loopDetached"] is True
+        assert result["temporaryResourcesRemoved"] is True
+        assert not workspace.exists()
+    else:
+        assert detach not in events
+        assert result["loopDetached"] is False
+        assert result["cleanupErrors"]
+        assert (workspace / "ntfs-baseline.img").read_bytes() == b"baseline"
+
+
+@pytest.mark.parametrize(
+    ("returncode", "output"),
+    [(1, "unexpected output"), (2, ""), (0, "{}"), (0, '{"filesystems":null}')],
+)
+def test_unverifiable_loop_source_mount_state_is_rejected(monkeypatch, returncode, output):
+    monkeypatch.setattr(
+        probe,
+        "command",
+        lambda *args, **kwargs: CompletedProcess([], returncode, output, "unavailable"),
+    )
+    with pytest.raises(RuntimeError):
+        probe.find_source_mounts("/dev/loop7")
 
 
 def test_workflow_requires_explicit_dispatch_opt_in_and_disables_dev_push():
@@ -14,7 +122,7 @@ def test_workflow_requires_explicit_dispatch_opt_in_and_disables_dev_push():
         ),
         Loader=yaml.BaseLoader,
     )
-    assert workflow["on"]["push"]["branches"] == ["safety/ntfs-261-hosted-lab-v2-20261225"]
+    assert workflow["on"]["push"]["branches"] == ["safety/ntfs-261-hosted-lab-v3-20261225"]
     opt_in = workflow["on"]["workflow_dispatch"]["inputs"]["guest_destructive_opt_in"]
     assert opt_in["type"] == "boolean"
     assert opt_in["default"] == "false"
@@ -66,7 +174,7 @@ def test_hosted_lab_context_rejects_mismatches_before_commands(monkeypatch, key,
         "GITHUB_ACTIONS": "true",
         "GITHUB_REPOSITORY": "LMhdez/gaslux",
         "GITHUB_EVENT_NAME": "push",
-        "GITHUB_REF": "refs/heads/safety/ntfs-261-hosted-lab-v2-20261225",
+        "GITHUB_REF": "refs/heads/safety/ntfs-261-hosted-lab-v3-20261225",
         "RUNNER_ENVIRONMENT": "github-hosted",
         "RUNNER_OS": "Linux",
     }
@@ -83,7 +191,7 @@ def test_hosted_lab_context_rejects_mismatches_before_commands(monkeypatch, key,
     [
         ("push", "refs/heads/dev"),
         ("workflow_dispatch", "refs/heads/main"),
-        ("workflow_dispatch", "refs/heads/safety/ntfs-261-hosted-lab-v2-20261225"),
+        ("workflow_dispatch", "refs/heads/safety/ntfs-261-hosted-lab-v3-20261225"),
         ("pull_request", "refs/heads/dev"),
     ],
 )
@@ -158,7 +266,7 @@ def test_baseline_refuses_corrupt_restore(tmp_path, monkeypatch):
 @pytest.mark.parametrize(
     ("event", "ref"),
     [
-        ("push", "refs/heads/safety/ntfs-261-hosted-lab-v2-20261225"),
+        ("push", "refs/heads/safety/ntfs-261-hosted-lab-v3-20261225"),
         ("workflow_dispatch", "refs/heads/dev"),
     ],
 )
