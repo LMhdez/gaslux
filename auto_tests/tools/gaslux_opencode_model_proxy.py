@@ -651,16 +651,17 @@ class Handler(BaseHTTPRequestHandler):
         timeout = min(route.timeout if route else TIMEOUT, remaining)
         deadline = min(self.server.deadline, began + timeout)
         upstream = http.client.HTTPConnection("127.0.0.1", 11434, timeout=timeout) if local else None
-        self.server.request_bytes.append(len(body))
-        if local and getattr(self.server, "component_metrics", False):
-            self.server.request_components.append({
-                "validated": components_before, "forwarded": request_component_bytes(body),
-            })
-        self.server.output_limits.append(json.loads(body).get("max_tokens") if local else None)
+        request_size = len(body)
+        components_enabled = local and getattr(self.server, "component_metrics", False)
+        components = ({
+            "validated": components_before, "forwarded": request_component_bytes(body),
+        } if components_enabled else None)
+        output_limit = json.loads(body).get("max_tokens") if local else None
         response_size = 0
         usage = None
         receipt = {}
         started = False
+        forwarded = False
         stage = "UPSTREAM_REQUEST"
         try:
             now = time.monotonic()
@@ -674,6 +675,7 @@ class Handler(BaseHTTPRequestHandler):
             if local:
                 upstream.timeout = remaining
             self.server.forwarded += 1
+            forwarded = True
             if local:
                 upstream.request("POST", path, body=body, headers=headers)
             stage = "UPSTREAM_HEADERS"
@@ -772,10 +774,15 @@ class Handler(BaseHTTPRequestHandler):
                 # A truncated stream is a failed request, never synthetic success.
                 self.server.record_denial(category)
         finally:
-            self.server.inference_seconds.append(round(time.monotonic() - began, 2))
-            self.server.response_bytes.append(response_size)
-            self.server.token_usage.append(usage)
-            self.server.finish_reasons.append(receipt.get("finish_reason"))
+            if forwarded:
+                self.server.request_bytes.append(request_size)
+                if components_enabled:
+                    self.server.request_components.append(components)
+                self.server.output_limits.append(output_limit)
+                self.server.inference_seconds.append(round(time.monotonic() - began, 2))
+                self.server.response_bytes.append(response_size)
+                self.server.token_usage.append(usage)
+                self.server.finish_reasons.append(receipt.get("finish_reason"))
             if upstream is not None:
                 upstream.close()
 

@@ -13,6 +13,7 @@ import gaslux_opencode_iterative as i
 import gaslux_opencode_parent_boundary as parent
 import gaslux_opencode_model_proxy as proxy
 import gaslux_opencode_native_dev as native
+import gaslux_opencode_dev_generator as generator
 
 
 def correct(role="mint"):
@@ -510,6 +511,9 @@ class WorkspaceTests(unittest.TestCase):
             self.assertEqual(response_body, b"")
             self.assertEqual((server.forwarded, server.completed, server.denied), (1, 0, 1))
             self.assertEqual(server.denial_categories, {"UPSTREAM_BODY_TIMEOUT": 1})
+            self.assertEqual(server.token_usage, [None])
+            self.assertEqual(len(server.inference_seconds), 1)
+            self.assertEqual(len(server.request_bytes), 1)
             self.assertEqual(server.request_components[0]["forwarded"]["total"],
                              server.request_bytes[0])
             self.assertNotIn("fixture", json.dumps(server.request_components))
@@ -674,6 +678,7 @@ class WorkspaceTests(unittest.TestCase):
                 client, peer = socket.socketpair()
                 thread = None
                 clock = [100.0]
+                clock_calls = [0]
                 captured = []
                 response = MagicMock()
                 response.__enter__.return_value = response
@@ -689,16 +694,17 @@ class WorkspaceTests(unittest.TestCase):
                     route.request = lambda row: (json.dumps(row).encode(), {})
                     route.open = MagicMock(return_value=response)
 
-                class AdvancingMetric(list):
-                    def append(self, value):
-                        super().append(value)
+                def monotonic():
+                    clock_calls[0] += 1
+                    if clock_calls[0] == 3:
                         clock[0] += elapsed
+                    return clock[0]
 
                 server = SimpleNamespace(
                     calls=0, deadline=110.0, route=route, compact_tools=False,
                     client_model=proxy.MODEL, tools=proxy.ALLOWED_TOOLS, max_output=proxy.MAX_OUTPUT,
                     retry_after=0, local_timeout=False, checkpoint_gate=None, forwarded=0,
-                    completed=0, denied=0, denial_categories={}, request_bytes=AdvancingMetric(),
+                    completed=0, denied=0, denial_categories={}, request_bytes=[],
                     output_limits=[], inference_seconds=[], response_bytes=[], token_usage=[],
                     finish_reasons=[], gemini_signatures=None, component_metrics=True,
                     request_components=[], upstream_http_errors=[],
@@ -710,7 +716,7 @@ class WorkspaceTests(unittest.TestCase):
 
                 server.record_denial = record_denial
                 try:
-                    with patch.object(proxy, "time", SimpleNamespace(monotonic=lambda: clock[0])), \
+                    with patch.object(proxy, "time", SimpleNamespace(monotonic=monotonic)), \
                          patch.object(proxy.http.client, "HTTPConnection") as factory:
                         connection = factory.return_value
                         connection.getresponse.return_value = response
@@ -733,11 +739,99 @@ class WorkspaceTests(unittest.TestCase):
                         self.assertEqual(server.forwarded, 0 if expected is None else 1)
                         category = "CALL_OR_SESSION_BUDGET" if elapsed >= 10 else "UPSTREAM_REQUEST_TIMEOUT"
                         self.assertEqual(server.denial_categories, {category: 1} if expected is None else {})
+                        for name in ("request_bytes", "output_limits", "inference_seconds",
+                                     "response_bytes", "token_usage", "finish_reasons"):
+                            self.assertEqual(len(getattr(server, name)), server.forwarded, name)
+                        self.assertEqual(len(server.request_components),
+                                         server.forwarded if kind != "cloud" else 0)
                 finally:
                     client.close()
                     peer.close()
                     if thread is not None:
                         thread.join(2)
+
+    def test_expired_request_preserves_prior_forwarded_metrics(self):
+        import http.client
+        import socket
+        import threading
+        from types import SimpleNamespace
+        from unittest.mock import MagicMock
+
+        payload = (b'{"choices":[{"index":0,"message":{},"finish_reason":"stop"}],'
+                   b'"usage":{"prompt_tokens":7,"completion_tokens":3}}')
+        body = json.dumps({"model": proxy.MODEL, "messages": [
+            {"role": "user", "content": "fixture"}]}).encode()
+        request = (b"POST /v1/chat/completions HTTP/1.0\r\nContent-Type: application/json\r\n"
+                   + b"Content-Length: " + str(len(body)).encode() + b"\r\n\r\n" + body)
+        clock, calls = [100.0], [0]
+        server = SimpleNamespace(
+            calls=0, deadline=110.0, route=None, compact_tools=False,
+            client_model=proxy.MODEL, tools=proxy.ALLOWED_TOOLS, max_output=proxy.MAX_OUTPUT,
+            retry_after=0, local_timeout=False, checkpoint_gate=None, forwarded=0,
+            completed=0, denied=0, denial_categories={}, request_bytes=[], output_limits=[],
+            inference_seconds=[], response_bytes=[], token_usage=[], finish_reasons=[],
+            gemini_signatures=None, component_metrics=True, request_components=[],
+        )
+
+        def record_denial(category):
+            server.denied += 1
+            server.denial_categories[category] = server.denial_categories.get(category, 0) + 1
+
+        component_counts = proxy.request_component_bytes
+
+        def timed_components(raw):
+            calls[0] += 1
+            if calls[0] == 4:
+                clock[0] = 111.0
+            return component_counts(raw)
+
+        response = MagicMock()
+        response.__enter__.return_value = response
+        response.status = 200
+        response.headers.get_content_type.return_value = "application/json"
+        response.getheader.return_value = str(len(payload))
+        response.read1.side_effect = [payload, b""]
+        response.isclosed.return_value = True
+        server.record_denial = record_denial
+        with patch.object(proxy, "time", SimpleNamespace(monotonic=lambda: clock[0])), \
+             patch.object(proxy, "request_component_bytes", side_effect=timed_components), \
+             patch.object(proxy.http.client, "HTTPConnection") as factory:
+            factory.return_value.getresponse.return_value = response
+            for expected_status in (200, 429):
+                client, peer = socket.socketpair()
+                thread = None
+                try:
+                    thread = threading.Thread(target=proxy.Handler, args=(peer, ("local", 0), server))
+                    thread.start()
+                    client.settimeout(2)
+                    client.sendall(request)
+                    received = http.client.HTTPResponse(client)
+                    received.begin()
+                    self.assertEqual(received.status, expected_status)
+                    self.assertEqual(received.read(), payload if expected_status == 200 else b"")
+                    thread.join(1)
+                    self.assertFalse(thread.is_alive())
+                finally:
+                    client.close()
+                    peer.close()
+                    if thread is not None:
+                        thread.join(2)
+                if expected_status == 200:
+                    clock[0] = 102.0
+
+            self.assertEqual(factory.return_value.request.call_count, 1)
+            self.assertEqual((server.calls, server.forwarded, server.completed, server.denied),
+                             (2, 1, 1, 1))
+            self.assertEqual(server.denial_categories, {"CALL_OR_SESSION_BUDGET": 1})
+            for name in ("request_bytes", "request_components", "output_limits", "inference_seconds",
+                         "response_bytes", "token_usage", "finish_reasons"):
+                self.assertEqual(len(getattr(server, name)), 1, name)
+            metrics = generator.execution_metrics({
+                "proxy": {"forwarded": server.forwarded},
+                "proxy_diagnostics": {"token_usage": server.token_usage,
+                                      "inference_seconds": server.inference_seconds},
+            })
+            self.assertEqual((metrics["prompt_tokens"], metrics["completion_tokens"]), (7, 3))
 
     def test_isolated_proxy_profile_is_fixed_and_does_not_relax_request_scope(self):
         body = {"model": proxy.MODEL, "messages": [{"role": "user", "content": "fixture"}],

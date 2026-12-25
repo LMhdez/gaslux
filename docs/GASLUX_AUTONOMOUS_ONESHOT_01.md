@@ -324,6 +324,23 @@ the Landlock negative probe. Its merge composition
 as the candidate. Model and publication jobs were skipped; the workflow was
 restored to `disabled_manually`.
 
+### Forwarded-only metrics — 2026-12-25 UTC
+
+Review found that a request denied by the pre-send deadline check still added
+request and inference entries in `finally`, including a `None` token-usage
+row. That could make the real `execution_metrics` consumer reject otherwise
+complete usage from earlier calls. Metric values are now prepared before the
+deadline check but appended only for a counted upstream attempt. A forwarded
+attempt that subsequently fails still records missing usage as `None`; an
+attempt count does not prove that the provider received the request.
+
+A deterministic real-handler test completes one request with numeric usage,
+then expires the next during component accounting. It verifies all
+per-attempt metric arrays remain aligned with `forwarded` and that the actual
+consumer retains the prior token totals. Seven focused tests passed on local
+Linux WSL2 with checksum-verified CPython 3.13.18. This accounting fix does
+not identify the cause of the historical Qwen timeouts; no inference was run.
+
 ### Sanitized read failure observation — 2026-12-25 UTC
 
 The pinned OpenCode
