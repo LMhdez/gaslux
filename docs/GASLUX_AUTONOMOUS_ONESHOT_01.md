@@ -198,9 +198,25 @@ The runtime check now records per-module `find_spec` origins and search
 locations and compares those with interpreter/version/stdlib identity fields,
 while retaining the venv-specific path as diagnostic evidence. Missing
 resolution or any actual module/path mismatch still fails closed. This fix
-has not yet run on Actions. No Qwen execution occurred in run 51664016490.
-The next local-only probe will also run the existing read-only contract suite,
-including `test_gaslux_opencode_dev_generator.py`, on the exact candidate SHA.
+was verified on the exact candidate in run 51664797556: the artifact reports
+`equivalent: true` for generator and sandbox Python 3.14.4, CPython, stdlib,
+extension-directory and module-resolution evidence. No Qwen execution occurred
+in run 51664016490.
+
+### Second local Qwen recovery probe — 2026-12-24 UTC
+
+Run [51664797556](https://github.com/LMhdez/gaslux/actions/runs/51664797556)
+used exact head `53edfa90f39e417d5980603253fe904b8e4c6e82`. The
+`publisher_contracts` job passed, and the runtime-equivalence check passed.
+The local `ollama/qwen3.5:9b` generation then timed out after 959.94 seconds
+at `native_stage_1` with `CLI_TIMEOUT`; the proxy recorded one denied request
+with `UPSTREAM_BODY_TIMEOUT`. The trace contains bounded skill/read operations
+but no accepted edit or test, and `probe-local-candidate.json` remains `idle`.
+The required-candidate gate failed, so this is a real Qwen invocation but not
+a successful coding demonstration. It repeats the timeout failure from
+51660783088 after the prompt correction; the two-attempt correction limit is
+reached, and no further Qwen retry is warranted without a concrete new cause.
+The bounded result and artifact links were also posted on [PR #605](https://github.com/LMhdez/gaslux/pull/605#issuecomment-8053385653).
 
 Implementação parcial, sujeita a Safety independente e integração. A Definition of Done
 integral **não está satisfeita**: falta uma comparação funcional real com estas alterações.
