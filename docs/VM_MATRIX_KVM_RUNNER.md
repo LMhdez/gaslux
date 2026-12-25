@@ -589,6 +589,21 @@ remains protected; there has been no guest rerun after that correction, and it
 is not evidence that the kernel or login was reached. The unchanged lifecycle
 geometry gate still denies without trusted host transaction binding.
 
+On 2026-12-25 UTC, review identified that `snapshot=on` alone does not bind
+the writable temporary overlay to the owned workspace. For example, upstream
+[QEMU 8.2.2 `create_tmp_file`](https://github.com/qemu/qemu/blob/v8.2.2/block.c)
+uses GLib's temporary directory and substitutes `/var/tmp` for the default
+`/tmp`; the actual hosted runner's destination must be measured, not inferred
+from this source. The candidate lifecycle workflow now creates its private
+work directory under `GITHUB_WORKSPACE`, validates the directory and overlay
+identity, sets `TMPDIR` to an owned mode-0700 child, checks the EFI source hash
+after QEMU, and verifies cleanup of that exact workspace. The secret-free
+candidate probe also sets this `TMPDIR` and records QEMU's live `vl.*` file
+descriptors and EFI source hashes; it fails if the snapshot location is not
+observed inside the owned directory or the source changes. The workflow
+cleanup checks that the owned guest directory is gone. These guards are
+candidate code and have not yet been demonstrated in the credentialed job.
+
 ### Nobara guest lifecycle follow-up (2026-12-24 20:34 UTC)
 
 The existing [Nobara lab workflow](https://github.com/LMhdez/gaslux/actions/runs/51662571893)

@@ -65,6 +65,7 @@ jobs:
           test "$(git rev-parse HEAD)" = 9fe3e6c6213bb67ddd35be8a06c4730fc39df378
           test ! -e "$GITHUB_WORKSPACE/.gaslux-619-efi-probe"
           mkdir -p "$GITHUB_WORKSPACE/.gaslux-619-efi-probe/evidence"
+          mkdir -m 0700 "$GITHUB_WORKSPACE/.gaslux-619-efi-probe/qemu-tmp"
           test "$(df -Pk "$GITHUB_WORKSPACE" | awk 'NR==2 {print $4}')" -gt 6291456
       - name: Install existing UEFI live-boot dependencies
         run: |
@@ -84,7 +85,7 @@ jobs:
           chmod 0444 "$iso"
       - name: Exercise candidate EFI helper and QEMU handoff without Windows media
         env:
-          TMPDIR: ${{ github.workspace }}/.gaslux-619-efi-probe
+          TMPDIR: ${{ github.workspace }}/.gaslux-619-efi-probe/qemu-tmp
         shell: bash
         run: |
           set -euo pipefail
@@ -102,6 +103,11 @@ jobs:
           root = Path(os.environ["GITHUB_WORKSPACE"])
           work = root / ".gaslux-619-efi-probe"
           evidence = work / "evidence"
+          tmpdir = work / "qemu-tmp"
+          if (tmpdir.is_symlink() or not tmpdir.is_dir()
+                  or tmpdir.resolve().parent != work.resolve()
+                  or Path(os.environ["TMPDIR"]).resolve() != tmpdir.resolve()):
+              raise SystemExit("Unowned QEMU temporary directory")
           sys.path.insert(0, str(root / "auto_tests/tools"))
           import gaslux_vm_lifecycle_runner as lifecycle
           from gaslux_vm_boot_harness import find_ovmf_file, DEFAULT_OVMF_CODE_CANDIDATES, DEFAULT_OVMF_VARS_CANDIDATES
@@ -122,6 +128,7 @@ jobs:
           if efi != work / "live-efi-mint.img" or efi.is_symlink() or not efi.is_file():
               raise SystemExit("Candidate EFI helper did not produce its owned regular file")
           efi.chmod(0o444)
+          efi_before = hashlib.sha256(efi.read_bytes()).hexdigest()
           code = find_ovmf_file(None, DEFAULT_OVMF_CODE_CANDIDATES, "OVMF_CODE")
           vars_source = find_ovmf_file(None, DEFAULT_OVMF_VARS_CANDIDATES, "OVMF_VARS")
           vars_copy = work / "OVMF_VARS.fd"
@@ -137,10 +144,20 @@ jobs:
           (evidence / "qemu-command.json").write_text(json.dumps(cmd, indent=2) + "\n")
           start = time.monotonic()
           found = False
+          snapshot_fds = set()
           with (evidence / "qemu-stderr.log").open("wb") as stderr:
               proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=stderr)
               try:
                   while time.monotonic() - start < 360 and proc.poll() is None:
+                      fd_dir = Path("/proc") / str(proc.pid) / "fd"
+                      if fd_dir.is_dir():
+                          for fd in fd_dir.iterdir():
+                              try:
+                                  target = os.readlink(fd)
+                              except OSError:
+                                  continue
+                              if Path(target.removesuffix(" (deleted)")).name.startswith("vl."):
+                                  snapshot_fds.add(target)
                       text = serial.read_text(errors="replace") if serial.exists() else ""
                       if re.search(r"Linux version|Freeing unused kernel|systemd\[1\]", text, re.I) and re.search(
                           r"(^|[^A-Za-z])login:", text, re.I
@@ -157,6 +174,11 @@ jobs:
                           proc.kill()
                           proc.wait()
           after = hashlib.sha256(disk.read_bytes()).hexdigest()
+          efi_after = hashlib.sha256(efi.read_bytes()).hexdigest()
+          snapshot_inside = bool(snapshot_fds) and all(
+              Path(path.removesuffix(" (deleted)")).parent == tmpdir.resolve()
+              for path in snapshot_fds
+          )
           result = {
               "candidate_sha": "9fe3e6c6213bb67ddd35be8a06c4730fc39df378",
               "iso_sha256": iso_sha,
@@ -164,6 +186,11 @@ jobs:
               "disk_virtual_size": info["virtual-size"],
               "blank_disk_sha256_before": before,
               "blank_disk_sha256_after": after,
+              "efi_source_sha256_before": efi_before,
+              "efi_source_sha256_after": efi_after,
+              "qemu_tmpdir": str(tmpdir),
+              "snapshot_fds": sorted(snapshot_fds),
+              "snapshot_location_verified": snapshot_inside,
               "qemu_exit_code": proc.returncode,
               "elapsed_seconds": round(time.monotonic() - start, 2),
               "live_kernel_and_login": found,
@@ -174,6 +201,8 @@ jobs:
           }
           (evidence / "receipt.json").write_text(json.dumps(result, indent=2) + "\n")
           print(json.dumps(result, sort_keys=True))
+          if efi_before != efi_after or not snapshot_inside:
+              raise SystemExit("EFI source changed or QEMU snapshot location was not verified")
           if not found:
               raise SystemExit("Candidate EFI handoff did not reach a Mint live kernel and serial login")
           PY
@@ -188,7 +217,13 @@ jobs:
           retention-days: 14
       - name: Remove owned guest workspace
         if: always()
-        run: rm -rf -- "$GITHUB_WORKSPACE/.gaslux-619-efi-probe"
+        run: |
+          set -euo pipefail
+          work="$GITHUB_WORKSPACE/.gaslux-619-efi-probe"
+          test ! -L "$work"
+          rm -rf -- "$work"
+          test ! -e "$work" && test ! -L "$work"
+          echo "Owned candidate workspace and snapshot files removed"
 
   workflow_contract:
     if: github.repository == 'LMhdez/gaslux' && (github.event_name == 'pull_request' || github.event_name == 'push')
@@ -692,7 +727,11 @@ jobs:
           sudo apt-get install -y -qq qemu-utils qemu-system-x86 ovmf grub-common grub-efi-amd64-bin \
             mtools dosfstools gdisk curl ca-certificates zstd jq guestfs-tools python3-guestfs rhsrvany >/dev/null
 
-          workdir=$(mktemp -d "$RUNNER_TEMP/gaslux-full-vm.XXXXXXXX")
+          [[ "$GITHUB_RUN_ID" =~ ^[0-9]+$ && "$GITHUB_RUN_ATTEMPT" =~ ^[0-9]+$ ]]
+          workspace=$(realpath -e "$GITHUB_WORKSPACE")
+          workdir="$workspace/.gaslux-full-vm-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          test ! -e "$workdir" && test ! -L "$workdir"
+          mkdir -m 0700 -- "$workdir"
           echo "workdir=$workdir" >> "$GITHUB_OUTPUT"
           base_img="$workdir/windows-base.qcow2"
           overlay_img="$workdir/overlay-${ROLE}-${PLATFORM}.qcow2"
@@ -741,6 +780,18 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          [[ "$GITHUB_RUN_ID" =~ ^[0-9]+$ && "$GITHUB_RUN_ATTEMPT" =~ ^[0-9]+$ ]]
+          workspace=$(realpath -e "$GITHUB_WORKSPACE")
+          expected="$workspace/.gaslux-full-vm-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          test "$WORKDIR" = "$expected" && test -d "$WORKDIR" && test ! -L "$WORKDIR"
+          test "$(realpath -e "$WORKDIR")" = "$expected"
+          test "$OVERLAY_IMG" = "$WORKDIR/overlay-${ROLE}-${PLATFORM}.qcow2"
+          test -f "$OVERLAY_IMG" && test ! -L "$OVERLAY_IMG"
+          mkdir -m 0700 -- "$WORKDIR/qemu-tmp"
+          export TMPDIR="$WORKDIR/qemu-tmp"
+          test "$(realpath -e "$TMPDIR")" = "$WORKDIR/qemu-tmp"
+          test "$(stat -c %u "$TMPDIR")" = "$(id -u)"
+          test "$(stat -c %a "$TMPDIR")" = 700
           iso_img="$WORKDIR/${ROLE}.iso"
           curl --fail --location --silent --show-error --continue-at - --retry 5 --retry-delay 5 --retry-all-errors \
             --connect-timeout 30 --max-time 3600 "$ISO_URL" -o "$iso_img"
@@ -748,6 +799,7 @@ jobs:
           echo "${ISO_SHA256}  $iso_img" | sha256sum -c -
           mkdir -p evidence
           live_efi_disk=""
+          live_efi_sha=""
           if [[ "$FIRMWARE" == "uefi-gpt" && ( "$ROLE" == "mint" || "$ROLE" == "zorin" ) ]]; then
             ROLE="$ROLE" ISO_PATH="$iso_img" WORKDIR="$WORKDIR" /usr/bin/python3 -I - <<'PY'
           import os
@@ -768,6 +820,7 @@ jobs:
             live_efi_disk="$WORKDIR/live-efi-${ROLE}.img"
             test -f "$live_efi_disk" && test ! -L "$live_efi_disk"
             chmod 0444 "$live_efi_disk"
+            live_efi_sha=$(sha256sum "$live_efi_disk" | awk '{print $1}')
           fi
           # Installing qemu-system-x86 can trigger udev rules that reset /dev/kvm to root:kvm 0660.
           if [[ -e /dev/kvm ]]; then
@@ -859,13 +912,31 @@ jobs:
           if [[ -n "$live_efi_disk" ]]; then
             runner_args+=(--live-efi-disk "$live_efi_disk")
           fi
-          /usr/bin/python3 -I auto_tests/tools/gaslux_vm_lifecycle_runner.py "${runner_args[@]}"
+          runner_rc=0
+          /usr/bin/python3 -I auto_tests/tools/gaslux_vm_lifecycle_runner.py "${runner_args[@]}" || runner_rc=$?
+          if [[ -n "$live_efi_disk" ]]; then
+            test -f "$live_efi_disk" && test ! -L "$live_efi_disk"
+            test "$(sha256sum "$live_efi_disk" | awk '{print $1}')" = "$live_efi_sha"
+            echo "Owned EFI source SHA-256 unchanged: $live_efi_sha"
+          fi
+          exit "$runner_rc"
       - name: Clean up disposable VM workspace
         if: always() && steps.media.outputs.workdir != ''
         env:
           WORKDIR: ${{ steps.media.outputs.workdir }}
         shell: bash
-        run: rm -rf "$WORKDIR"
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_RUN_ID" =~ ^[0-9]+$ && "$GITHUB_RUN_ATTEMPT" =~ ^[0-9]+$ ]]
+          workspace=$(realpath -e "$GITHUB_WORKSPACE")
+          expected="$workspace/.gaslux-full-vm-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          test "$WORKDIR" = "$expected" && test ! -L "$WORKDIR"
+          if [[ -e "$WORKDIR" ]]; then
+            test -d "$WORKDIR" && test "$(realpath -e "$WORKDIR")" = "$expected"
+            rm -rf -- "$WORKDIR"
+          fi
+          test ! -e "$WORKDIR" && test ! -L "$WORKDIR"
+          echo "Owned lifecycle workspace and snapshot files removed"
       - name: Upload full VM lifecycle artifact
         if: always() && hashFiles('evidence/lifecycle-receipt.json') != ''
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
