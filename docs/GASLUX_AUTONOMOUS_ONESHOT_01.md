@@ -326,6 +326,15 @@ prefill work or per-component timing. Earlier artifacts cannot be
 retroactively decomposed, and no new inference or successful recovery is
 claimed from these counters.
 
+On candidate `b310a14c14d0f1322494be60711d1f6809e42412`,
+[Linux contracts 51716003718](https://github.com/LMhdez/gaslux/actions/runs/51716003718/job/159871102984)
+passed all 39 workspace tests, including aggregate-only accounting, compaction,
+real Unix proxy forwarding and timeout rejection. The tested merge composition
+was `5dbed2bf2e2d3d00caa2da5570f69d7311cb4b8c`; proxy, native-runtime and
+workspace-test blobs matched the candidate. Model and publication jobs were
+skipped; the feature-factory workflow was restored to `disabled_manually`.
+This is offline contract evidence, not a model measurement.
+
 Implementação parcial, sujeita a Safety independente e integração. A Definition of Done
 integral **não está satisfeita**: falta uma comparação funcional real com estas alterações.
 Agente: OpenAI Codex; conta GitHub da execução: `Dinisiho`. Não há promoção de backend.
