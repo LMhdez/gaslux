@@ -71,6 +71,12 @@ jobs:
           assert '--iso ' in lifecycle_section and '--iso-sha256 ' in lifecycle_section, (
               'gaslux_vm_lifecycle_runner.py must be invoked with verified --iso and --iso-sha256'
           )
+          assert 'build_live_boot_efi_disk' in lifecycle_section and '--live-efi-disk' in lifecycle_section, (
+              'Mint/Zorin UEFI lifecycle must use the deterministic verified-ISO EFI bootstrap'
+          )
+          assert 'grub-efi-amd64-bin' in lifecycle_section and 'mtools dosfstools gdisk' in lifecycle_section, (
+              'the deterministic EFI bootstrap tools must be installed by the trusted job'
+          )
           print('Six read-only backend roles have no GitHub write authority; #578 P0 contracts hold')
           PY
       - name: Realize disposable seed disks on QEMU q35 and pc
@@ -531,7 +537,8 @@ jobs:
           test -n "$MEDIA_SHA256"
           sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc || true
           sudo apt-get update -qq
-          sudo apt-get install -y -qq qemu-utils qemu-system-x86 ovmf dosfstools mtools curl ca-certificates zstd jq guestfs-tools python3-guestfs rhsrvany >/dev/null
+          sudo apt-get install -y -qq qemu-utils qemu-system-x86 ovmf grub-common grub-efi-amd64-bin \
+            mtools dosfstools gdisk curl ca-certificates zstd jq guestfs-tools python3-guestfs rhsrvany >/dev/null
 
           workdir=$(mktemp -d "$RUNNER_TEMP/gaslux-full-vm.XXXXXXXX")
           echo "workdir=$workdir" >> "$GITHUB_OUTPUT"
@@ -588,6 +595,28 @@ jobs:
           test "$(stat -c %s "$iso_img")" = "$ISO_SIZE_BYTES"
           echo "${ISO_SHA256}  $iso_img" | sha256sum -c -
           mkdir -p evidence
+          live_efi_disk=""
+          if [[ "$FIRMWARE" == "uefi-gpt" && ( "$ROLE" == "mint" || "$ROLE" == "zorin" ) ]]; then
+            ROLE="$ROLE" ISO_PATH="$iso_img" WORKDIR="$WORKDIR" /usr/bin/python3 -I - <<'PY'
+          import os
+          import sys
+          from pathlib import Path
+
+          sys.path.insert(0, str(Path("auto_tests/tools").resolve()))
+          import gaslux_vm_lifecycle_runner as lifecycle
+
+          role = os.environ["ROLE"]
+          created = lifecycle.build_live_boot_efi_disk(
+              role, Path(os.environ["ISO_PATH"]), Path(os.environ["WORKDIR"])
+          )
+          expected = Path(os.environ["WORKDIR"]) / f"live-efi-{role}.img"
+          if created != expected or not created.is_file() or created.is_symlink():
+              raise SystemExit("Live EFI bootstrap did not produce the expected regular file")
+          PY
+            live_efi_disk="$WORKDIR/live-efi-${ROLE}.img"
+            test -f "$live_efi_disk" && test ! -L "$live_efi_disk"
+            chmod 0444 "$live_efi_disk"
+          fi
           # Installing qemu-system-x86 can trigger udev rules that reset /dev/kvm to root:kvm 0660.
           if [[ -e /dev/kvm ]]; then
             sudo chmod 666 /dev/kvm || true
@@ -674,6 +703,9 @@ jobs:
           )
           if [[ -n "$candidate_head" ]]; then
             runner_args+=(--candidate-head "$candidate_head")
+          fi
+          if [[ -n "$live_efi_disk" ]]; then
+            runner_args+=(--live-efi-disk "$live_efi_disk")
           fi
           /usr/bin/python3 -I auto_tests/tools/gaslux_vm_lifecycle_runner.py "${runner_args[@]}"
       - name: Clean up disposable VM workspace

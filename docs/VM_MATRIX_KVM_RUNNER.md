@@ -495,6 +495,48 @@ integrity are all unverified; `full_lifecycle_verified=false`,
 `release_eligible=false`, and `physical_disk_touched=false`. This run proves
 neither installation nor the #619 candidate.
 
+### #619 lifecycle failure comparison and bounded handoff correction (2026-12-25 UTC)
+
+Direct inspection of [run 51454444033](https://github.com/LMhdez/gaslux/actions/runs/51454444033)
+and [run 51656318600](https://github.com/LMhdez/gaslux/actions/runs/51656318600)
+shows the same immediate Mint UEFI handoff failure on Windows 11 and Windows 10,
+respectively. Both are `dispatch_only` runs of trusted `main`
+`e4095d4bcc4238fe0c82618256757f93ed21447c`, with `candidate_head=null`;
+neither exercised the #619 PR code. Each receipt verifies the pinned Mint ISO
+SHA-256 `a081ab202cfda17f6924128dbd2de8b63518ac0531bcfe3f1a1b88097c459bd4`
+and records a successful Windows baseline boot/clean shutdown. The ISO was
+present and hash-verified, so these results do not support a claim that media
+was missing.
+
+In both runs the `linux_install_handoff` phase waited 300.11 seconds and did
+not observe `GASLUX_INSTALL_OK`. The 3,831-byte handoff serial logs have the
+same SHA-256 (`b28d442bef74bd0778385bfb0a1ecc2708bb07e1ed3bdcfa757919fd0328558e`):
+OVMF starts the UEFI DVD, GRUB prints
+`error: can't find command 'grub_platform'`, then remains at the Linux Mint
+GRUB 2.12 menu. The receipt classifies this as `markers_missing_timeout`;
+the later installed-Linux, Windows-return, update/reboot and rollback phases
+are skipped, and all Windows integrity checks remain false. This is the
+specific cause of `full_lifecycle_verified=false` in these two receipts.
+
+The #619 candidate now wires the existing deterministic EFI bootstrap into
+the trusted workflow for UEFI Mint/Zorin: after ISO size and SHA-256 checks it
+builds a separate GRUB EFI disk from the pinned kernel/initrd paths, attaches
+that disk read-only for the install-handoff phase only, and leaves the verified
+ISO read-only. Its QEMU boot indices select that bootstrap before the ISO and
+Windows overlay. Focused tests require the workflow to install the helper
+tools and pass the bootstrap disk; this is a candidate correction, not yet a
+guest-run result. A new real boot would still need to show the subsequent login
+and installer marker before any lifecycle phase could pass.
+
+Geometry remains deliberately fail-closed. The candidate verifier rejects
+even a well-formed guest-reported storage snapshot with
+`trusted_transaction_binding_unavailable`; guest-reported transaction digests
+are observations, not host authorization. No authenticated host-side binding
+from the actual Windows preparation plan/ledger and exact disposable image to
+the guest geometry is available in these runs. The focused regression test
+keeps that denial in place; it does not promote geometry or lifecycle
+acceptance. The workflow's `full_lifecycle_verified` gate remains unchanged.
+
 ### Nobara guest lifecycle follow-up (2026-12-24 20:34 UTC)
 
 The existing [Nobara lab workflow](https://github.com/LMhdez/gaslux/actions/runs/51662571893)

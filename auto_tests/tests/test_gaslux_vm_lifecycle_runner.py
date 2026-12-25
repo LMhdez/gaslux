@@ -650,6 +650,10 @@ class VmLifecycleRunnerTests(unittest.TestCase):
         lifecycle_section = text.split("\n  full-installed-lifecycle:\n", 1)[1]
         self.assertIn("--run-id ", lifecycle_section)
         self.assertIn("--interactive-linux", lifecycle_section)
+        self.assertIn("build_live_boot_efi_disk", lifecycle_section)
+        self.assertIn('--live-efi-disk "$live_efi_disk"', lifecycle_section)
+        self.assertIn("grub-efi-amd64-bin", lifecycle_section)
+        self.assertIn("mtools dosfstools gdisk", lifecycle_section)
         self.assertIn(".windows_geometry_verified == true", lifecycle_section)
         self.assertIn(".update_evidence.verified == true", lifecycle_section)
         self.assertIn(".post_uninstall_windows_verified == true", lifecycle_section)

@@ -2,6 +2,8 @@
 """Unit tests for real VM guest instrumentation seed and serial integrity verifier."""
 from __future__ import annotations
 
+import base64
+import json
 from pathlib import Path
 import tempfile
 import unittest
@@ -264,6 +266,79 @@ class VmGuestSeedTests(unittest.TestCase):
         self.assertFalse(ok_miss)
         self.assertIn("missing_disk_id", errs_miss)
         self.assertIn("missing_part_geometry", errs_miss)
+
+    def test_geometry_denies_guest_snapshot_without_host_transaction_binding(self):
+        disk_guid = "11111111-2222-3333-4444-555555555555"
+        windows_partition_guid = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+        windows_type_guid = "ebd0a0a2-b9e5-4433-87c0-68b6b72699c7"
+
+        def guest_log(phase: str) -> str:
+            observation = None
+            if phase != "baseline":
+                observation = {
+                    "recoveryRunId": "0123456789abcdef0123456789abcdef",
+                    "transactionSha256": "a" * 64,
+                    "planSha256": "b" * 64,
+                    "ledgerSha256": "c" * 64,
+                    "baselineSha256": "d" * 64,
+                }
+            snapshot = {
+                "schemaVersion": 1,
+                "phase": phase,
+                "runId": "run-1",
+                "windowsDiskNumber": 0,
+                "windowsPartitionGuid": windows_partition_guid,
+                "transactionObservation": observation,
+                "disks": [{
+                    "number": 0,
+                    "uniqueId": "guest-reported-disk",
+                    "guid": disk_guid,
+                    "signature": 0,
+                    "sizeBytes": 8 * 1024 * 1024,
+                    "partitionStyle": "GPT",
+                    "logicalSectorSizeBytes": 512,
+                    "physicalSectorSizeBytes": 4096,
+                    "partitions": [{
+                        "number": 1,
+                        "offsetBytes": 1024 * 1024,
+                        "sizeBytes": 4 * 1024 * 1024,
+                        "guid": windows_partition_guid,
+                        "gptType": windows_type_guid,
+                        "mbrType": 0,
+                        "isActive": False,
+                        "isHidden": False,
+                        "isReadOnly": False,
+                        "noDefaultDriveLetter": False,
+                    }],
+                }],
+            }
+            encoded = base64.b64encode(json.dumps(snapshot).encode("utf-8")).decode("ascii")
+            return (
+                "GASLUX_RUN_ID=run-1\n"
+                f"GASLUX_DISK_ID=GPT:{disk_guid}:guest-reported-disk:8388608\n"
+                f"GASLUX_PART_GEOMETRY=1:1048576:4194304:{windows_type_guid}\n"
+                f"GASLUX_STORAGE_SNAPSHOT_V1={encoded}\n"
+            )
+
+        baseline = guest_log("baseline")
+        returned = guest_log("return")
+        parsed_base, base_errors = seed.parse_windows_storage_snapshot(
+            baseline, phase="baseline", run_id="run-1"
+        )
+        parsed_return, return_errors = seed.parse_windows_storage_snapshot(
+            returned, phase="return", run_id="run-1"
+        )
+        self.assertEqual(base_errors, [])
+        self.assertEqual(return_errors, [])
+        self.assertIsNotNone(parsed_base)
+        self.assertIsNotNone(parsed_return)
+
+        verified, errors = seed.verify_windows_geometry(
+            baseline, returned, run_id="run-1", phase="return"
+        )
+        self.assertFalse(verified)
+        self.assertIn("trusted_transaction_binding_unavailable", errors)
+        self.assertNotIn("invalid_storage_snapshot", errors)
 
     def test_linux_collector_strict_pkg_update_and_mint_os_release(self):
         import os
