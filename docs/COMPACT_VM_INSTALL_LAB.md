@@ -57,7 +57,14 @@ Unlike the smaller 384-MiB ENOSPC fixture, the full-scale test **preallocates** 
 
 ## Candidato de restauração #360/#383 sobre baseline #369 — 2026-12-25 UTC
 
-O candidato `3595daa1e548b1fd564b4d52d5779c16820af896`, baseado em `dev@9b7ba167782fe4feb770d6df7cb05d98e149623b`, estende o workflow compacto existente. A nova fixture usa somente uma baseline QCOW2 sintética de 16 MiB, um overlay privado e cópias de OVMF_VARS dentro do `RUNNER_TEMP`; hashes verificam baseline e firmware antes/depois, e são testados reset do overlay, identidade/backing, imagem corrompida, backing estrangeiro, symlink e recusa por capacidade. A workflow não inicia guest nem concede autoridade de escrita a um guest.
+**NÃO PRONTO — BLOQUEADO; não integrar.** A revisão independente comunicada em 2026-12-25 identificou quatro problemas no código `3595daa1e548b1fd564b4d52d5779c16820af896`, candidato documental `abdcabb5c97676905ec4468330cc0d80410c96fc`. Ver o [registo na #360](https://github.com/LMhdez/gaslux/pull/360#issuecomment-8059439124):
+
+1. **HIGH — operações por caminhos substituíveis:** criações, cópias e utilitários QEMU usam paths entre validações; não há garantia de mesma identidade contra substituição concorrente pelo mesmo UID.
+2. **HIGH — cleanup por caminho:** `shutil.rmtree(work)` não vincula o diretório removido à identidade originalmente criada; a troca do diretório pelo mesmo UID não está excluída.
+3. **MEDIUM — capacidade:** `insufficient_capacity_rejected` testa apenas `plan(available_bytes=0)` após as escritas da fixture; não prova recusa prévia às escritas de `prove_restore_fixture`.
+4. **MEDIUM — portabilidade Windows:** a suite completa falhou por `os.getuid` indisponível e por ausência de privilégio para criar symlinks.
+
+O candidato, baseado em `dev@9b7ba167782fe4feb770d6df7cb05d98e149623b`, estende o workflow compacto existente. A nova fixture usa uma baseline QCOW2 sintética de 16 MiB, um overlay privado e cópias de OVMF_VARS dentro do `RUNNER_TEMP`; hashes verificam baseline e firmware antes/depois, e são testados reset do overlay, identidade/backing, imagem corrompida, backing estrangeiro e symlink estático. Estes testes não demonstram isolamento contra corridas. O workflow não inicia guest nem concede autoridade de escrita a um guest.
 
 **Ações 51744732723 — SUCCESS no SHA exato:** [run](https://github.com/LMhdez/gaslux/actions/runs/51744732723), [artefacto JSON #17831853802](https://github.com/LMhdez/gaslux/actions/runs/51744732723/artifacts/17831853802). A fixture reportou hashes iguais para a baseline (`9d7932…c175a`) e OVMF_VARS (`e25af2…5f6b`) após restauro. O mesmo workflow verificou uma reserva de 60 GiB feita num ficheiro regular/ext4 loop privado; essa fixture não é uma baseline Windows nem prova quota para overlay de guest.
 
