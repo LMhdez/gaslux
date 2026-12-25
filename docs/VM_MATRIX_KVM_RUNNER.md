@@ -1442,3 +1442,31 @@ The probe job installs `grub-common grub-efi-amd64-bin mtools dosfstools gdisk`
 for the bootstrap disk. New tests: the grub.cfg content, the device boot order,
 no key during the boot wait, the serial login and poweroff sequence, the empty
 password path, the login failure stop and no command before the login prompt.
+
+### R4l: serial login and QMP wait fixes after the first bootstrap run (2026-12-25)
+
+Run [51847258016](https://github.com/LMhdez/gaslux/actions/runs/51847258016)
+(r4k, `f738553`) booted the live ISO kernel with `console=ttyS0`: the serial log
+shows `Linux version 6.14.0-37-generic`, the full command line, the userspace
+boot and `linux login:`. The guest and the serial console now work. The run
+failed closed (no cut) for two reasons found in the job log:
+
+1. `mint` on ttyS0 got `Password:` then `Login incorrect` for the empty
+   password. The probe sent the Enter at once, and `login` may flush its input
+   queue right after it prints the prompt, so the Enter was lost. `mint` is the
+   live user with an empty password (Linux Mint 22 release notes). The helper
+   now sleeps 2 s before sending the empty password and retries the login once
+   only when getty shows a fresh `linux login:` prompt.
+2. The 90 s ACPI fallback raised `qmp_read_failed: system_powerdown: cannot
+   read from timed out object`. `socket.makefile()` is poisoned by a read
+   timeout, so the reader could not send the fallback or read the later
+   SHUTDOWN event. `QmpLineReader` keeps its own buffer over the socket, so a
+   timeout no longer breaks the next read or command.
+
+Also: the bootstrap build runs with file descriptor 1 on `/dev/null`, because
+`sgdisk` and `mkfs` wrote into the tee'd `evidence-probe.json` (the R4k artifact
+held 496 bytes of warnings instead of the receipt).
+
+New tests: QMP reader after a read timeout, ACPI fallback after a read timeout,
+the 2 s password delay, the one-retry login and the retry refusal without a new
+prompt.

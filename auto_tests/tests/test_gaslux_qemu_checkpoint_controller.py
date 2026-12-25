@@ -25,6 +25,15 @@ from auto_tests.tools import gaslux_vm_lifecycle_runner as runner
 HAS_TOOLS = all(shutil.which(tool) for tool in ("ssh-keygen",))
 
 
+def fake_clock():
+    now = [0.0]
+
+    def sleep(seconds):
+        now[0] += seconds
+
+    return (lambda: now[0]), sleep
+
+
 def qcow_header(backing: Path | str | None, *, virtual_size: int = 16 * 1024 * 1024) -> bytes:
     data = bytearray(512)
     data[:4] = b"QFI\xfb"
@@ -650,6 +659,7 @@ class ControllerTests(unittest.TestCase):
         self.assertEqual(ctx.exception.reason, "vnc_keysym_unsupported")
 
     def test_serial_console_poweroff_logs_in_and_powers_off(self):
+        clock, sleep = fake_clock()
         text = ["Linux version 6.8.0\n\nlinux login: "]
         sent: list[bytes] = []
 
@@ -660,23 +670,30 @@ class ControllerTests(unittest.TestCase):
             elif payload == b"\r":
                 text.append("\r\nmint@linux:~$ ")
 
-        receipt = controller.serial_console_poweroff(send, lambda: "".join(text))
+        receipt = controller.serial_console_poweroff(
+            send, lambda: "".join(text), clock=clock, sleep=sleep)
         self.assertTrue(receipt["login_prompt_seen"])
         self.assertTrue(receipt["password_prompt_seen"])
         self.assertTrue(receipt["shell_prompt_seen"])
         self.assertTrue(receipt["poweroff_command_sent"])
         self.assertFalse(receipt["acpi_used"])
+        self.assertEqual(receipt["attempts"], 1)
         self.assertEqual(sent, [b"mint\r", b"\r", b"sudo systemctl poweroff\r"])
+        # The empty password is sent after a delay, not in the same instant.
+        self.assertGreaterEqual(clock(), 2.0)
 
     def test_serial_console_poweroff_never_types_before_the_login_prompt(self):
+        clock, sleep = fake_clock()
         sent: list[bytes] = []
         receipt = controller.serial_console_poweroff(
-            sent.append, lambda: "GNU GRUB\nLinux version 6.8.0\n")
+            sent.append, lambda: "GNU GRUB\nLinux version 6.8.0\n",
+            clock=clock, sleep=sleep)
         self.assertFalse(receipt["login_prompt_seen"])
         self.assertFalse(receipt["poweroff_command_sent"])
         self.assertEqual(sent, [])
 
-    def test_serial_console_poweroff_stops_when_the_login_fails(self):
+    def test_serial_console_poweroff_retries_once_then_stops(self):
+        clock, sleep = fake_clock()
         text = ["linux login: "]
         sent: list[bytes] = []
 
@@ -687,12 +704,37 @@ class ControllerTests(unittest.TestCase):
             else:
                 text.append("Login incorrect\nlinux login: ")
 
-        receipt = controller.serial_console_poweroff(send, lambda: "".join(text))
+        receipt = controller.serial_console_poweroff(
+            send, lambda: "".join(text), clock=clock, sleep=sleep)
         self.assertFalse(receipt["shell_prompt_seen"])
         self.assertFalse(receipt["poweroff_command_sent"])
+        self.assertEqual(receipt["attempts"], 2)
+        self.assertEqual(sent.count(b"mint\r"), 2)
         self.assertNotIn(b"sudo systemctl poweroff\r", sent)
 
+    def test_serial_console_poweroff_retries_after_an_empty_password_is_refused(self):
+        clock, sleep = fake_clock()
+        text = ["linux login: "]
+        sent: list[bytes] = []
+        replies = ["Login incorrect\nlinux login: ", "\r\nmint@linux:~$ "]
+
+        def send(payload: bytes) -> None:
+            sent.append(payload)
+            if payload == b"mint\r":
+                text.append("mint\r\nPassword: ")
+            elif payload == b"\r":
+                text.append(replies.pop(0))
+
+        receipt = controller.serial_console_poweroff(
+            send, lambda: "".join(text), clock=clock, sleep=sleep)
+        self.assertTrue(receipt["shell_prompt_seen"])
+        self.assertTrue(receipt["poweroff_command_sent"])
+        self.assertEqual(receipt["attempts"], 2)
+        self.assertEqual(sent, [b"mint\r", b"\r", b"mint\r", b"\r",
+                                b"sudo systemctl poweroff\r"])
+
     def test_serial_console_poweroff_accepts_a_shell_without_a_password(self):
+        clock, sleep = fake_clock()
         text = ["linux login: "]
         sent: list[bytes] = []
 
@@ -701,11 +743,61 @@ class ControllerTests(unittest.TestCase):
             if payload == b"mint\r":
                 text.append("mint\r\nmint@linux:~$ ")
 
-        receipt = controller.serial_console_poweroff(send, lambda: "".join(text))
+        receipt = controller.serial_console_poweroff(
+            send, lambda: "".join(text), clock=clock, sleep=sleep)
         self.assertTrue(receipt["shell_prompt_seen"])
         self.assertTrue(receipt["poweroff_command_sent"])
         self.assertFalse(receipt["password_prompt_seen"])
         self.assertEqual(sent, [b"mint\r", b"sudo systemctl poweroff\r"])
+
+    def test_qmp_reader_survives_a_read_timeout(self):
+        left, right = socket.socketpair()
+        try:
+            left.settimeout(0.05)
+            reader = controller.QmpLineReader(left)
+            with self.assertRaises(controller.CheckpointError) as ctx:
+                controller._qmp_read_line(left, reader, command="wait")
+            self.assertEqual(ctx.exception.reason, "qmp_read_timeout")
+            right.sendall(b'{"event":"SHUTDOWN"}\n')
+            left.settimeout(1)
+            self.assertEqual(reader.readline(), b'{"event":"SHUTDOWN"}\n')
+        finally:
+            left.close()
+            right.close()
+
+    def test_acpi_fallback_works_after_a_qmp_read_timeout(self):
+        proc = mock.Mock()
+        proc.wait.return_value = 0
+        left, right = socket.socketpair()
+        commands: list[bytes] = []
+
+        def peer() -> None:
+            data = b""
+            while b"\n" not in data:
+                chunk = right.recv(4096)
+                if not chunk:
+                    return
+                data += chunk
+            commands.append(data)
+            right.sendall(b'{"return":{}}\n'
+                          b'{"event":"SHUTDOWN","data":{"guest":true,'
+                          b'"reason":"guest-shutdown"}}\n')
+
+        worker = threading.Thread(target=peer, daemon=True)
+        worker.start()
+        try:
+            left.settimeout(0.1)
+            receipt = controller.request_clean_shutdown(
+                proc, (left, controller.QmpLineReader(left)), self.process,
+                timeout_seconds=5, clean_shutdown_requested=True,
+                acpi_fallback_after_seconds=0.05)
+            self.assertTrue(receipt["acpi_fallback_used"])
+            self.assertEqual(len(commands), 1)
+            self.assertIn(b"system_powerdown", commands[0])
+        finally:
+            worker.join(timeout=2)
+            left.close()
+            right.close()
 
     def test_boot_menu_enter_selects_the_default_entry(self):
         sent: list[bytes] = []
