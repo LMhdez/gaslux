@@ -299,6 +299,23 @@ Model and publishing jobs were skipped. The workflow was restored to
 `disabled_manually`; the Ubuntu result does not explain the separate WSL
 Landlock failure.
 
+### Pre-send budget revalidation — 2026-12-25 UTC
+
+Review found that the fractional-budget check still preceded request metrics
+and JSON processing. Those operations could consume the remaining budget
+before the upstream call. The proxy now rechecks the original, unchanged
+session/per-route deadline immediately before forwarding: expired requests
+are denied without calling the upstream or incrementing `forwarded`; otherwise
+the local connection or cloud opener receives only the remaining time. It
+does not restart or extend the per-route window.
+
+A deterministic clock and metrics test exercises session and per-route expiry
+and remaining budgets through the actual handler, including local, Ollama and
+cloud routes. Six focused tests passed on local Linux WSL2 with
+checksum-verified CPython 3.13.18, including the real Unix proxy transport.
+This does not prove a hard wall-clock bound for trickled HTTP data or identify
+the cause of either historical Qwen timeout. No inference was repeated.
+
 ### Sanitized read failure observation — 2026-12-25 UTC
 
 The pinned OpenCode

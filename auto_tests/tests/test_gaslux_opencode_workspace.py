@@ -655,6 +655,90 @@ class WorkspaceTests(unittest.TestCase):
             if thread is not None:
                 thread.join(2)
 
+    def test_proxy_rechecks_deadline_after_metrics_before_forwarding(self):
+        import http.client
+        import socket
+        import threading
+        from types import SimpleNamespace
+        from unittest.mock import MagicMock
+
+        payload = b'{"choices":[{"index":0,"message":{},"finish_reason":"stop"}]}'
+        body = json.dumps({"model": proxy.MODEL, "messages": [
+            {"role": "user", "content": "fixture"}]}).encode()
+        request = (b"POST /v1/chat/completions HTTP/1.0\r\nContent-Type: application/json\r\n"
+                   + b"Content-Length: " + str(len(body)).encode() + b"\r\n\r\n" + body)
+        for kind, elapsed, expected in (("local", 11, None), ("local", 4, 6),
+                                        ("ollama", 4, 1), ("ollama", 6, None),
+                                        ("cloud", 4, 1), ("cloud", 6, None)):
+            with self.subTest(kind=kind, elapsed=elapsed):
+                client, peer = socket.socketpair()
+                thread = None
+                clock = [100.0]
+                captured = []
+                response = MagicMock()
+                response.__enter__.return_value = response
+                response.status = 200
+                response.headers.get_content_type.return_value = "application/json"
+                response.getheader.return_value = str(len(payload))
+                response.read1.side_effect = [payload, b""]
+                response.isclosed.return_value = True
+                route = None
+                if kind != "local":
+                    route = SimpleNamespace(provider="ollama" if kind == "ollama" else "cloud",
+                                            path=proxy.PATH, timeout=5)
+                    route.request = lambda row: (json.dumps(row).encode(), {})
+                    route.open = MagicMock(return_value=response)
+
+                class AdvancingMetric(list):
+                    def append(self, value):
+                        super().append(value)
+                        clock[0] += elapsed
+
+                server = SimpleNamespace(
+                    calls=0, deadline=110.0, route=route, compact_tools=False,
+                    client_model=proxy.MODEL, tools=proxy.ALLOWED_TOOLS, max_output=proxy.MAX_OUTPUT,
+                    retry_after=0, local_timeout=False, checkpoint_gate=None, forwarded=0,
+                    completed=0, denied=0, denial_categories={}, request_bytes=AdvancingMetric(),
+                    output_limits=[], inference_seconds=[], response_bytes=[], token_usage=[],
+                    finish_reasons=[], gemini_signatures=None, component_metrics=True,
+                    request_components=[], upstream_http_errors=[],
+                )
+
+                def record_denial(category):
+                    server.denied += 1
+                    server.denial_categories[category] = server.denial_categories.get(category, 0) + 1
+
+                server.record_denial = record_denial
+                try:
+                    with patch.object(proxy, "time", SimpleNamespace(monotonic=lambda: clock[0])), \
+                         patch.object(proxy.http.client, "HTTPConnection") as factory:
+                        connection = factory.return_value
+                        connection.getresponse.return_value = response
+                        connection.request.side_effect = lambda *a, **k: captured.append(connection.timeout)
+                        if route is not None:
+                            route.open.side_effect = lambda body, headers, timeout: (
+                                captured.append(timeout) or response)
+                        thread = threading.Thread(target=proxy.Handler, args=(peer, ("local", 0), server))
+                        thread.start()
+                        client.settimeout(2)
+                        client.sendall(request)
+                        received = http.client.HTTPResponse(client)
+                        received.begin()
+                        status = 200 if expected is not None else (429 if elapsed >= 10 else 422)
+                        self.assertEqual(received.status, status)
+                        self.assertEqual(received.read(), b"" if expected is None else payload)
+                        thread.join(1)
+                        self.assertFalse(thread.is_alive())
+                        self.assertEqual(captured, [] if expected is None else [expected])
+                        self.assertEqual(server.forwarded, 0 if expected is None else 1)
+                        category = "CALL_OR_SESSION_BUDGET" if elapsed >= 10 else "UPSTREAM_REQUEST_TIMEOUT"
+                        self.assertEqual(server.denial_categories, {category: 1} if expected is None else {})
+                finally:
+                    client.close()
+                    peer.close()
+                    if thread is not None:
+                        thread.join(2)
+
     def test_isolated_proxy_profile_is_fixed_and_does_not_relax_request_scope(self):
         body = {"model": proxy.MODEL, "messages": [{"role": "user", "content": "fixture"}],
                 "reasoning_effort": "high", "temperature": 0.9, "parallel_tool_calls": True}

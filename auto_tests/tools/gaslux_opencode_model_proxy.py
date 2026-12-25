@@ -663,6 +663,16 @@ class Handler(BaseHTTPRequestHandler):
         started = False
         stage = "UPSTREAM_REQUEST"
         try:
+            now = time.monotonic()
+            remaining = deadline - now
+            if remaining <= 0:
+                if now >= self.server.deadline:
+                    self.deny(429, "CALL_OR_SESSION_BUDGET")
+                else:
+                    self.deny(422 if route else 502, "UPSTREAM_REQUEST_TIMEOUT")
+                return
+            if local:
+                upstream.timeout = remaining
             self.server.forwarded += 1
             if local:
                 upstream.request("POST", path, body=body, headers=headers)
@@ -674,7 +684,7 @@ class Handler(BaseHTTPRequestHandler):
                 if upstream.sock is None:
                     raise ValueError("RESPONSE_DEADLINE_UNAVAILABLE")
                 upstream.sock.settimeout(remaining)
-            with (upstream.getresponse() if local else route.open(body, headers, timeout)) as response:
+            with (upstream.getresponse() if local else route.open(body, headers, remaining)) as response:
                 if response.status != 200:
                     category = "UPSTREAM_HTTP_STATUS"
                     if route:
