@@ -192,6 +192,17 @@ completion; consult each AC's evidence and limits above.
 
 ## Evidence boundaries
 
+- **#259 Observer revalidation, 2026-12-25 05:22 UTC:** the original
+  [PR](https://github.com/LMhdez/gaslux/pull/259) remains draft at
+  `e9055bf6e9d83d5c758b69a3a77a8c4a6fd48748`. GitHub reports five successful
+  [check-runs](https://github.com/LMhdez/gaslux/commit/e9055bf6e9d83d5c758b69a3a77a8c4a6fd48748/checks)
+  on that historical head, including
+  [QEMU read-only witness](https://github.com/LMhdez/gaslux/actions/runs/44895918298)
+  and [Observer contracts](https://github.com/LMhdez/gaslux/actions/runs/44895918259);
+  these are not new executions on `dev`. The original
+  [evidence](https://github.com/LMhdez/gaslux/pull/259#issuecomment-7061488495)
+  is diagnostic only and does not establish independent guest attestation,
+  authorize input or production writing, or prove Windows recovery.
 - **#258 Q4OS candidate, 2026-12-25 05:15 UTC:** isolated candidate
   [`2d478ff9113f16e912f203663e7e0262858ff50b`](https://github.com/LMhdez/gaslux/commit/2d478ff9113f16e912f203663e7e0262858ff50b)
   contains reviewed corrections including distinct schema IDs. Its code
