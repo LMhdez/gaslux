@@ -631,6 +631,38 @@ unexecuted protected workflow. No Windows media, install, return, update,
 uninstall, rollback or full lifecycle was exercised. The geometry gate still
 fails closed without trusted host transaction/image binding.
 
+#### Protected runner confinement follow-up (2026-12-25 03:23 UTC)
+
+Inspection of #619 at `e0f4acbf52d48e9fab407eb7f6aa8c209d98b11f`
+confirms that its protected shell exports the owned `TMPDIR` before invoking
+`python3 -I`; isolated mode does not remove that OS environment variable.
+The runner's QEMU subprocesses previously inherited it, but its
+`TemporaryDirectory` relied on Python's default-directory selection. Also,
+the original long QMP paths would exceed Linux's 107-byte pathname limit in
+a typical hosted workspace: with run ID `51714971866`, the baseline and
+post-uninstall paths would be 123 and 133 bytes. The live-only probe did not
+exercise those lifecycle QMP paths.
+
+The follow-up requires the live-EFI snapshot directory to be an absolute,
+non-symlink, mode-0700 owned sibling of the disposable overlay and EFI image;
+otherwise it refuses before producing evidence or starting QEMU. The runner
+passes that directory explicitly to `TemporaryDirectory` and in each lifecycle
+QEMU subprocess environment. Short QMP names reduce those example paths to 90
+bytes; both a protected-step preflight and the QEMU command builder reject
+overlong paths. This preserves the existing source-hash and workspace cleanup
+guards, and does not change the geometry gate.
+
+On Windows, six focused unittest cases for confinement, the QMP byte limit,
+dry-run phases, EFI command construction, workflow isolation and the geometry
+gate passed; the intercepted subprocess test did not launch QEMU. YAML parse,
+protected-step `bash -n`, Python AST parsing and `git diff --check` passed.
+The broader runner unittest command had one unrelated existing Windows failure:
+its `/dev/...` path test assumes POSIX path semantics; its QEMU test was skipped
+because QEMU was unavailable. POSIX ownership/mode enforcement and the
+protected lifecycle itself have not been executed in this follow-up. No new
+guest run, installation, Windows return, update, uninstall or rollback is
+claimed, and the protected workflow remains unvalidated at runtime.
+
 ### Nobara guest lifecycle follow-up (2026-12-24 20:34 UTC)
 
 The existing [Nobara lab workflow](https://github.com/LMhdez/gaslux/actions/runs/51662571893)

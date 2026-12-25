@@ -792,6 +792,15 @@ jobs:
           test "$(realpath -e "$TMPDIR")" = "$WORKDIR/qemu-tmp"
           test "$(stat -c %u "$TMPDIR")" = "$(id -u)"
           test "$(stat -c %a "$TMPDIR")" = 700
+          /usr/bin/python3 -I - <<'PY'
+          import os, sys, tempfile
+          from pathlib import Path
+          sys.path.insert(0, str(Path("auto_tests/tools").resolve()))
+          import gaslux_vm_lifecycle_runner as lifecycle
+          with tempfile.TemporaryDirectory(prefix="gl-", dir=os.environ["TMPDIR"]) as tmp:
+              for name in ("p0.sock", "ua.sock", "pu.sock"):
+                  lifecycle.validate_qmp_socket_path(Path(tmp) / name)
+          PY
           iso_img="$WORKDIR/${ROLE}.iso"
           curl --fail --location --silent --show-error --continue-at - --retry 5 --retry-delay 5 --retry-all-errors \
             --connect-timeout 30 --max-time 3600 "$ISO_URL" -o "$iso_img"

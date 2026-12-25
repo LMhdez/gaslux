@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -542,6 +543,71 @@ class VmLifecycleRunnerTests(unittest.TestCase):
         self.assertIn("set timeout=0", cfg)
         self.assertIn("console=ttyS0,115200n8", cfg)
         self.assertIn("search --no-floppy --file --set=source /casper/vmlinuz", cfg)
+
+    def test_live_efi_requires_controlled_snapshot_directory_before_outputs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            overlay = root / "overlay.qcow2"
+            live_efi = root / "live.img"
+            overlay.touch()
+            live_efi.touch()
+            controlled = root / "qemu-tmp"
+            controlled.mkdir(mode=0o700)
+            elsewhere = root / "elsewhere"
+            elsewhere.mkdir()
+            foreign_efi = elsewhere / "live.img"
+            foreign_efi.touch()
+            with self.assertRaisesRegex(runner.HarnessError, "workspace child"):
+                runner.validate_snapshot_tmpdir(overlay, foreign_efi, str(controlled))
+            if os.name == "posix":
+                controlled.chmod(0o755)
+                with self.assertRaisesRegex(runner.HarnessError, "mode 0700"):
+                    runner.validate_snapshot_tmpdir(overlay, live_efi, str(controlled))
+                controlled.chmod(0o700)
+            args = runner.parse_args([
+                "--overlay", str(overlay), "--firmware", "uefi-gpt", "--distro", "mint",
+                "--live-efi-disk", str(live_efi), "--force-tcg",
+                "--evidence-dir", str(root / "evidence"), "--receipt", str(root / "receipt.json"),
+            ])
+            for value in ("", "relative", str(root)):
+                with self.subTest(tmpdir=value), mock.patch.dict(os.environ, {"TMPDIR": value}):
+                    with mock.patch.object(runner.subprocess, "Popen") as spawn:
+                        with self.assertRaises(runner.HarnessError):
+                            runner.run_lifecycle(args)
+                        spawn.assert_not_called()
+                    self.assertFalse((root / "evidence").exists())
+
+            with mock.patch.dict(os.environ, {"TMPDIR": str(controlled)}), \
+                 mock.patch.object(runner.tempfile, "TemporaryDirectory",
+                                   wraps=tempfile.TemporaryDirectory) as temp_factory, \
+                 mock.patch.object(runner.boot_harness, "find_ovmf_file",
+                                   side_effect=runner.HarnessError("stop before QEMU")):
+                with self.assertRaisesRegex(runner.HarnessError, "stop before QEMU"):
+                    runner.run_lifecycle(args)
+                temp_factory.assert_called_once_with(prefix="gl-", dir=controlled)
+            self.assertEqual(list(controlled.iterdir()), [])
+
+            with mock.patch.dict(os.environ, {"TMPDIR": str(controlled)}), \
+                 mock.patch.object(runner.boot_harness, "find_ovmf_file", return_value=overlay), \
+                 mock.patch.object(runner.subprocess, "Popen",
+                                   side_effect=runner.HarnessError("intercept QEMU")) as spawn:
+                with self.assertRaisesRegex(runner.HarnessError, "intercept QEMU"):
+                    runner.run_lifecycle(args)
+                self.assertEqual(spawn.call_args.kwargs["env"]["TMPDIR"], str(controlled))
+                qmp_arg = next(arg for arg in spawn.call_args.args[0] if arg.startswith("unix:"))
+                self.assertTrue(qmp_arg.startswith(f"unix:{controlled}{os.sep}gl-"))
+            self.assertEqual(list(controlled.iterdir()), [])
+
+    def test_qmp_socket_path_linux_limit_is_checked_in_bytes(self):
+        short = Path("/" + "a" * 106)
+        long = Path("/" + "a" * 107)
+        multibyte = Path("/" + "é" * 54)
+        with mock.patch.object(runner.os, "name", "posix"):
+            runner.validate_qmp_socket_path(short)
+            for path in (long, multibyte):
+                with self.subTest(path=path):
+                    with self.assertRaisesRegex(runner.HarnessError, "sun_path"):
+                        runner.validate_qmp_socket_path(path)
 
     def test_select_boot_entry_number_deterministic_and_fail_closed(self):
         efi = (

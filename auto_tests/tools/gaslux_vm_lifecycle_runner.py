@@ -171,6 +171,32 @@ def verify_iso_sha256(iso_path: Path, expected_sha256: str) -> str:
     return actual
 
 
+def validate_snapshot_tmpdir(overlay: Path, live_efi_disk: Path, raw_tmpdir: str | None) -> Path:
+    """Require the QEMU snapshot directory to belong to the image workspace."""
+    if not raw_tmpdir:
+        raise HarnessError("TMPDIR is required for the live EFI snapshot")
+    tmpdir = Path(raw_tmpdir)
+    if (not overlay.is_absolute() or not live_efi_disk.is_absolute() or not tmpdir.is_absolute()
+            or overlay.is_symlink() or live_efi_disk.is_symlink() or tmpdir.is_symlink()
+            or not tmpdir.is_dir()):
+        raise HarnessError("Invalid live EFI snapshot workspace or TMPDIR")
+    workspace = overlay.parent.resolve(strict=True)
+    if (live_efi_disk.resolve(strict=True).parent != workspace
+            or tmpdir.resolve(strict=True).parent != workspace
+            or tmpdir.resolve(strict=True) != tmpdir):
+        raise HarnessError("Live EFI snapshot TMPDIR must be an owned workspace child")
+    if os.name == "posix":
+        tmpstat = tmpdir.stat()
+        if tmpstat.st_uid != os.getuid() or stat.S_IMODE(tmpstat.st_mode) != 0o700:
+            raise HarnessError("Live EFI snapshot TMPDIR must be owned and mode 0700")
+    return tmpdir
+
+
+def validate_qmp_socket_path(path: Path) -> None:
+    if os.name == "posix" and len(os.fsencode(str(path))) >= 108:
+        raise HarnessError("QMP Unix socket path exceeds the Linux sun_path limit")
+
+
 def build_live_boot_grub_cfg(distro: str, *, kernel: str, initrd: str, boot_args: str) -> str:
     """Build deterministic serial-enabled GRUB config for live ISO bootstrap only."""
     return (
@@ -439,6 +465,7 @@ def build_phase_qemu_command(
             )
 
     if qmp_socket is not None:
+        validate_qmp_socket_path(qmp_socket)
         cmd.extend(["-qmp", f"unix:{qmp_socket},server,nowait"])
 
     return cmd
@@ -896,8 +923,11 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
         validate_regular_file_path(seed_disk, "seed_disk", must_exist=not args.dry_run)
 
     live_efi_disk = Path(args.live_efi_disk) if getattr(args, "live_efi_disk", None) else None
+    snapshot_tmpdir: Path | None = None
     if live_efi_disk is not None:
         validate_regular_file_path(live_efi_disk, "live_efi_disk", must_exist=not args.dry_run)
+        if not args.dry_run:
+            snapshot_tmpdir = validate_snapshot_tmpdir(overlay, live_efi_disk, os.environ.get("TMPDIR"))
 
     run_id = (getattr(args, "run_id", None) or "").strip() or uuid.uuid4().hex
     interactive_linux = bool(getattr(args, "interactive_linux", False))
@@ -912,7 +942,10 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
     kvm_available = False if args.force_tcg else boot_harness.detect_kvm_available()
     persist_overlay = bool(args.persist_overlay)
 
-    with tempfile.TemporaryDirectory(prefix="gaslux-lifecycle-") as tmp:
+    qemu_env = os.environ.copy()
+    if snapshot_tmpdir is not None:
+        qemu_env["TMPDIR"] = str(snapshot_tmpdir)
+    with tempfile.TemporaryDirectory(prefix="gl-", dir=snapshot_tmpdir) as tmp:
         tmp_dir = Path(tmp)
         ovmf_code: Path | None = None
         ovmf_vars_copy: Path | None = None
@@ -940,11 +973,11 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
         post_uninstall_result: dict[str, Any] | None = None
         prior_ok = True
 
-        for phase in LIFECYCLE_PHASES:
+        for phase_index, phase in enumerate(LIFECYCLE_PHASES):
             serial_log = evidence_dir / f"{phase.name}-serial.log"
             if not args.dry_run:
                 serial_log.unlink(missing_ok=True)
-            qmp_socket = tmp_dir / f"{phase.name}-qmp.sock"
+            qmp_socket = tmp_dir / f"p{phase_index}.sock"
             phase_iso = iso_path if phase.requires_iso else None
             phase_live_efi = live_efi_disk if phase.boot_from_cdrom else None
             windows = phase.name in {"base_windows_boot", "windows_return_boot"}
@@ -1017,7 +1050,7 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
                 # (2) boot natively a second time to verify changed boot_id + version persistence.
                 apply_log = evidence_dir / "update_apply-serial.log"
                 apply_log.unlink(missing_ok=True)
-                apply_sock = tmp_dir / "update_apply-qmp.sock"
+                apply_sock = tmp_dir / "ua.sock"
                 apply_cmd = build_phase_qemu_command(
                     overlay=overlay,
                     firmware=args.firmware,
@@ -1042,6 +1075,7 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
                         stdin=subprocess.PIPE,
                         stdout=subprocess.PIPE,
                         text=False,
+                        env=qemu_env,
                     )
                     apply_console = SerialConsole(apply_proc, apply_log)
                     try:
@@ -1108,6 +1142,7 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
                     "stdin": subprocess.PIPE if use_stdio else None,
                     "stdout": subprocess.PIPE if use_stdio else subprocess.DEVNULL,
                     "text": not use_stdio,
+                    "env": qemu_env,
                 }
                 proc = subprocess.Popen(cmd, **popen_kwargs)
                 console = SerialConsole(proc, serial_log) if use_stdio else None
@@ -1282,7 +1317,7 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
                     # AC6: Independent post-uninstall Windows boot verification.
                     pu_log = evidence_dir / "post_uninstall_windows_boot-serial.log"
                     pu_log.unlink(missing_ok=True)
-                    pu_sock = tmp_dir / "post_uninstall_windows_boot-qmp.sock"
+                    pu_sock = tmp_dir / "pu.sock"
                     pu_cmd = build_phase_qemu_command(
                         overlay=overlay,
                         firmware=args.firmware,
@@ -1303,7 +1338,8 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
                     pu_bcd: str | None = None
                     with tempfile.TemporaryFile(dir=tmp_dir) as pu_stderr:
                         pu_proc = subprocess.Popen(
-                            pu_cmd, stdout=subprocess.DEVNULL, stderr=pu_stderr, text=True
+                            pu_cmd, stdout=subprocess.DEVNULL, stderr=pu_stderr, text=True,
+                            env=qemu_env,
                         )
                         try:
                             with windows_monitor(pu_sock) as pu_monitor:
