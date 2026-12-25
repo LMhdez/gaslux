@@ -51,7 +51,7 @@ Transições **COMPROVADAS independentemente em duas VMs**, cada uma com screens
 
 ## 5. Reprodutibilidade e evidência por VM
 
-- [Actions #44640026059](https://github.com/LMhdez/gaslux/actions/runs/44640026059) — execução inicial de duas VMs de Q4OS com matrix `replica: [1,2]`; **SUCCESS** nas duas réplicas, cada uma com 9 PNGs de estado, 8 transições visualmente validadas e um manifesto SHA-256.
+- [Actions #44640026059](https://github.com/LMhdez/gaslux/actions/runs/44640026059), HEAD `9ee10bcd499cb9327afe35fde59ba302a95ca1b3` — **FAILURE** nos dois jobs. A execução posterior [#44641233701](https://github.com/LMhdez/gaslux/actions/runs/44641233701), HEAD `91ed606c56a680619847fc6758fcf405731255b2`, terminou **SUCCESS** nos dois jobs; o relato de 9 PNGs e 8 transições é histórico e não foi revalidado a partir dos artefactos, que já não aparecem no endpoint.
 - O workflow descarrega e confirma SHA/tamanho *antes* da VM, extrai Calamares sem executar instalação e produz `native-calamares-audit.json`, `calamares-package-version.txt`, `ui-screenshots-report.json`, `evidence.sha256`, PNGs originais e OCR por estado.
 - Testes de estrutura e evidência: [`test_q4os_ui_map_contract.py`](https://github.com/LMhdez/gaslux/blob/docs/distro-one-shot-playbooks-20261119/auto_tests/tests/test_q4os_ui_map_contract.py) com [JSON Schema do mapa](https://github.com/LMhdez/gaslux/blob/docs/distro-one-shot-playbooks-20261119/schemas/distro-ui-map.schema.json) e [do manifesto](https://github.com/LMhdez/gaslux/blob/docs/distro-one-shot-playbooks-20261119/schemas/distro-ui-evidence.schema.json).
 

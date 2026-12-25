@@ -11,6 +11,14 @@ on:
       - 'auto_tests/tools/gaslux_q4os_summary_readonly_hook.sh'
       - 'auto_tests/tools/gaslux_q4os_patch_summary_lab.py'
       - 'auto_tests/tests/test_q4os_summary_gate.py'
+  pull_request:
+    paths:
+      - '.github/workflows/q4os-summary-contracts.yml'
+      - '.github/workflows/q4os-summary-repro-2vm.yml'
+      - 'auto_tests/tools/gaslux_q4os_summary_visual_gate.py'
+      - 'auto_tests/tools/gaslux_q4os_summary_readonly_hook.sh'
+      - 'auto_tests/tools/gaslux_q4os_patch_summary_lab.py'
+      - 'auto_tests/tests/test_q4os_summary_gate.py'
 permissions:
   contents: read
 jobs:

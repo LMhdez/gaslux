@@ -180,6 +180,84 @@ def test_extended_counts_require_two_summary_runs(
         jsonschema.validate(bogus, schema)
 
 
+@pytest.mark.parametrize(
+    "problem",
+    [
+        "duplicated_failed_empty",
+        "duplicate_replica",
+        "failed_replica",
+        "no_artifact",
+        "duplicate_artifact",
+        "wrong_run",
+        "missing_archive",
+        "wrong_archive_hash",
+        "unverified_iso",
+        "unaudited_policy",
+        "no_screenshots",
+        "wrong_screenshot_state",
+        "wrong_screenshot_path",
+        "wrong_screenshot_hash",
+        "unverified_screenshot",
+        "no_transitions",
+        "wrong_transition",
+        "unchanged_transition",
+    ],
+)
+def test_extended_claim_rejects_unproven_summary_runs(problem: str) -> None:
+    evidence = read_json(DOCS / "evidence/q4os-manifest.json")
+    schema = read_json(ROOT / "schemas/distro-ui-evidence.schema.json")
+    first, second = evidence["summaryRuns"]
+    if problem == "duplicated_failed_empty":
+        first["result"] = "failure"
+        first["screenshots"] = []
+        first["transitions"] = []
+        evidence["summaryRuns"][1] = copy.deepcopy(first)
+    elif problem == "duplicate_replica":
+        second["replica"] = first["replica"]
+    elif problem == "failed_replica":
+        second["result"] = "failure"
+    elif problem == "no_artifact":
+        second["artifactId"] = None
+        second["artifactUrl"] = None
+    elif problem == "duplicate_artifact":
+        second["artifactId"] = first["artifactId"]
+    elif problem == "wrong_run":
+        second["runId"] = "123"
+    elif problem == "missing_archive":
+        evidence["archives"][2]["artifactId"] = 123
+    elif problem == "wrong_archive_hash":
+        evidence["archives"][2]["archiveSha256"] = "0" * 64
+    elif problem == "unverified_iso":
+        first["isoHashVerified"] = False
+    elif problem == "unaudited_policy":
+        first["calamaresPolicyAudited"] = False
+    elif problem == "no_screenshots":
+        first["screenshots"] = []
+    elif problem == "wrong_screenshot_state":
+        first["screenshots"][-1]["state"] = "unrelated-state"
+    elif problem == "wrong_screenshot_path":
+        first["screenshots"][-1]["path"] = "unrelated.png"
+    elif problem == "wrong_screenshot_hash":
+        first["screenshots"][-1]["sha256"] = "0" * 64
+    elif problem == "unverified_screenshot":
+        first["screenshots"][-1]["visualGatePassed"] = False
+    elif problem == "no_transitions":
+        first["transitions"] = []
+    elif problem == "wrong_transition":
+        first["transitions"][-1]["to"] = "unrelated-state"
+    elif problem == "unchanged_transition":
+        first["transitions"][-1]["centralRegionChanged"] = False
+    with pytest.raises(jsonschema.ValidationError):
+        jsonschema.validate(evidence, schema)
+
+
+def test_extended_claim_accepts_either_replica_order() -> None:
+    evidence = read_json(DOCS / "evidence/q4os-manifest.json")
+    evidence["summaryRuns"].reverse()
+    schema = read_json(ROOT / "schemas/distro-ui-evidence.schema.json")
+    jsonschema.validate(evidence, schema)
+
+
 def test_current_map_schema_preserves_historical_guards(documents: tuple[dict, dict]) -> None:
     mapping, _ = documents
     schema = read_json(ROOT / "schemas/distro-ui-map.schema.json")

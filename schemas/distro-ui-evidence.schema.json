@@ -39,8 +39,159 @@
           }
         }
       }
+    },
+    {
+      "if": {
+        "anyOf": [
+          {"properties": {"stateCountVerifiedInTwoGuests": {"minimum": 10}}},
+          {"properties": {"transitionCountVerifiedInTwoGuests": {"minimum": 9}}}
+        ]
+      },
+      "then": {
+        "required": ["summaryRuns", "archives"],
+        "properties": {
+          "summaryRuns": {
+            "minItems": 2,
+            "allOf": [
+              {"contains": {"$ref": "#/$defs/summaryReplica1"}},
+              {"contains": {"$ref": "#/$defs/summaryReplica2"}}
+            ]
+          },
+          "archives": {
+            "allOf": [
+              {"contains": {"$ref": "#/$defs/summaryArchive1"}},
+              {"contains": {"$ref": "#/$defs/summaryArchive2"}}
+            ]
+          }
+        }
+      }
     }
   ],
+  "$defs": {
+    "verifiedSummaryRun": {
+      "required": ["replica", "runId", "attempt", "result", "artifactId", "artifactUrl", "isoHashVerified", "calamaresPolicyAudited", "screenshots", "transitions"],
+      "properties": {
+        "runId": {"const": "44648406729"},
+        "attempt": {"const": 1},
+        "result": {"const": "success"},
+        "isoHashVerified": {"const": true},
+        "calamaresPolicyAudited": {"const": true},
+        "screenshots": {
+          "minItems": 11,
+          "maxItems": 11,
+          "allOf": [{"items": {"properties": {"visualGatePassed": {"const": true}}}}],
+          "prefixItems": [
+            {"properties": {"state": {"const": "desktop-before-launch"}, "path": {"const": "vnc-before-icon-click.png"}}},
+            {"properties": {"state": {"const": "calamares-welcome"}, "path": {"const": "vnc-after-installer-icon.png"}}},
+            {"properties": {"state": {"const": "calamares-location"}, "path": {"const": "vnc-location-page.png"}}},
+            {"properties": {"state": {"const": "calamares-keyboard"}, "path": {"const": "vnc-keyboard-page.png"}}},
+            {"properties": {"state": {"const": "calamares-software-unselected"}, "path": {"const": "vnc-software-page.png"}}},
+            {"properties": {"state": {"const": "calamares-software-desktop-selected"}, "path": {"const": "vnc-software-selected.png"}}},
+            {"properties": {"state": {"const": "calamares-partitions"}, "path": {"const": "vnc-partitions-page.png"}}},
+            {"properties": {"state": {"const": "calamares-partitions-proposal-only"}, "path": {"const": "vnc-partitions-radio-selected.png"}}},
+            {"properties": {"state": {"const": "calamares-users-unfilled"}, "path": {"const": "vnc-users-page.png"}}},
+            {"properties": {"state": {"const": "calamares-users-filled"}, "path": {"const": "vnc-users-dummy-filled.png"}}},
+            {"properties": {"state": {"const": "calamares-summary"}, "path": {"const": "vnc-summary-page.png"}}}
+          ]
+        },
+        "transitions": {
+          "minItems": 10,
+          "maxItems": 10,
+          "allOf": [{"items": {"properties": {"centralRegionChanged": {"const": true}}}}],
+          "prefixItems": [
+            {"properties": {"from": {"const": "desktop-before-launch"}, "to": {"const": "calamares-welcome"}}},
+            {"properties": {"from": {"const": "calamares-welcome"}, "to": {"const": "calamares-location"}}},
+            {"properties": {"from": {"const": "calamares-location"}, "to": {"const": "calamares-keyboard"}}},
+            {"properties": {"from": {"const": "calamares-keyboard"}, "to": {"const": "calamares-software-unselected"}}},
+            {"properties": {"from": {"const": "calamares-software-unselected"}, "to": {"const": "calamares-software-desktop-selected"}}},
+            {"properties": {"from": {"const": "calamares-software-desktop-selected"}, "to": {"const": "calamares-partitions"}}},
+            {"properties": {"from": {"const": "calamares-partitions"}, "to": {"const": "calamares-partitions-proposal-only"}}},
+            {"properties": {"from": {"const": "calamares-partitions-proposal-only"}, "to": {"const": "calamares-users-unfilled"}}},
+            {"properties": {"from": {"const": "calamares-users-unfilled"}, "to": {"const": "calamares-users-filled"}}},
+            {"properties": {"from": {"const": "calamares-users-filled"}, "to": {"const": "calamares-summary"}}}
+          ]
+        }
+      }
+    },
+    "summaryReplica1": {
+      "allOf": [{"$ref": "#/$defs/verifiedSummaryRun"}],
+      "properties": {
+        "replica": {"const": 1},
+        "artifactId": {"const": 14590616864},
+        "artifactUrl": {"const": "https://github.com/LMhdez/gaslux/actions/runs/44648406729/artifacts/14590616864"},
+        "screenshots": {
+          "prefixItems": [
+            {"properties": {"sha256": {"const": "9f5498603ade10d38c51c498d50ba383d82125a268fbf8e938320bbfadc0394d"}}},
+            {"properties": {"sha256": {"const": "e3bc73397bdc9a759128d50beacddfca062475161e566548d5f9a9f539b2abcf"}}},
+            {"properties": {"sha256": {"const": "f1255b7551b524ffd49d84db132faa160d1c65d0e335dd2b44b0aab249958e67"}}},
+            {"properties": {"sha256": {"const": "21a25eb4baeea033114ee0a04e401b6aab029c8860675fbd5db31962723880f5"}}},
+            {"properties": {"sha256": {"const": "2019b052420d8911033697210c0a10e41f93b47765920b1a9f8413e501bfbbf4"}}},
+            {"properties": {"sha256": {"const": "59350e92c1ab4eb9fa5d97b9ce9cd10b4f4df6790e23b6f6202de6c5547eab35"}}},
+            {"properties": {"sha256": {"const": "f6642b6989746ac10ac9a6abc173a80e6593bf02582466e4e3ecdba4ec8e8665"}}},
+            {"properties": {"sha256": {"const": "43dae24d4a5ba2cc11b53a36cde2d478a8d761d5a0d97112c7fdbaff2706ecb9"}}},
+            {"properties": {"sha256": {"const": "201309226db419647d7c27c6b9b8fcc6751c40785bd5b55a6a02957d5cdd7b24"}}},
+            {"properties": {"sha256": {"const": "4bdcdff75da26734c18fd0319a1d9c8f353ac34babaa597b35ac22ea46538400"}}},
+            {"properties": {"sha256": {"const": "12f1738adfa5ace802e63487799e0e629dab86701d66d0141b7808eb4ecb3a30"}}}
+          ]
+        }
+      }
+    },
+    "summaryReplica2": {
+      "allOf": [{"$ref": "#/$defs/verifiedSummaryRun"}],
+      "properties": {
+        "replica": {"const": 2},
+        "artifactId": {"const": 14589299655},
+        "artifactUrl": {"const": "https://github.com/LMhdez/gaslux/actions/runs/44648406729/artifacts/14589299655"},
+        "screenshots": {
+          "prefixItems": [
+            {"properties": {"sha256": {"const": "e0d9ca842d10d985648e0bdf734d9105cad0d94a508e14acd8f5dcf871bb7c9b"}}},
+            {"properties": {"sha256": {"const": "733e163f8f60b85c87949a2906d6ba76e889f304a1e567baa749dab07575083f"}}},
+            {"properties": {"sha256": {"const": "dd53c34811174f4717249d494c75b213dfbdc0ce9fba800d092d3e990396b9c7"}}},
+            {"properties": {"sha256": {"const": "f30d85ccb54fb2a7c2669452490dd6994ac4d278d8693343d9041cf2cec87edb"}}},
+            {"properties": {"sha256": {"const": "eb42b7327fa60e9b6eb295313235a324606f48c1edb69f31a17979c9f1f5701b"}}},
+            {"properties": {"sha256": {"const": "1537f571d19b212f85e0fd47ef23ff3b21d547920ac34756b36eaf0baa786a48"}}},
+            {"properties": {"sha256": {"const": "26b76c300c74de412cb32b058b1a10fa08e5039f6fc19fd60d23b1a43c5817d7"}}},
+            {"properties": {"sha256": {"const": "d06b0410d4bf1d337fcf19a6cd0b376200081309bdc2abf89c91a182087c51c3"}}},
+            {"properties": {"sha256": {"const": "5818b14efd912b9f8a4ef7a3fac11add2424328a3be914e9f934d8b127fc0517"}}},
+            {"properties": {"sha256": {"const": "2bacbf6419d7a5cee1f7446360de43c80b37e1796c7bf23d5b43e665b895e375"}}},
+            {"properties": {"sha256": {"const": "bf7c95bd27237a3f907698967d792881a040d571bbdebf2d4e5d9860ef8c94b8"}}}
+          ]
+        }
+      }
+    },
+    "summaryArchive1": {
+      "required": ["artifactId", "name", "workflowCommit", "archiveSha256", "reports"],
+      "properties": {
+        "artifactId": {"const": 14590616864},
+        "name": {"const": "q4os-summary-only-replica-1-44648406729"},
+        "workflowCommit": {"const": "0a7cd7cd21e53ac09f6ec77db45d93e818e93853"},
+        "archiveSha256": {"const": "504efa01c0ee019b7766ee1008bddda8c381389006e4a89a60457bd6b503f06d"},
+        "reports": {
+          "required": ["ui-screenshots-report.json", "summary-experiment.json"],
+          "properties": {
+            "ui-screenshots-report.json": {"const": "3ede253baf0029ab4c76ca3a5872c001f06bba0f80f17ebe2d2d28f927091095"},
+            "summary-experiment.json": {"const": "e946a77e082742052fd53b40101bee4d0eab8b6ec61ee1136238d55caf7285e8"}
+          }
+        }
+      }
+    },
+    "summaryArchive2": {
+      "required": ["artifactId", "name", "workflowCommit", "archiveSha256", "reports"],
+      "properties": {
+        "artifactId": {"const": 14589299655},
+        "name": {"const": "q4os-summary-only-replica-2-44648406729"},
+        "workflowCommit": {"const": "0a7cd7cd21e53ac09f6ec77db45d93e818e93853"},
+        "archiveSha256": {"const": "b564a769fb8dd2177d0ea0b117bd114a29675ae670d51c85599662527ec6c096"},
+        "reports": {
+          "required": ["ui-screenshots-report.json", "summary-experiment.json"],
+          "properties": {
+            "ui-screenshots-report.json": {"const": "83dce1265b47950c1f2260d9cc4521a79a97bd5c3087764faa1cf0973b6e4d80"},
+            "summary-experiment.json": {"const": "48ea54086939ca1101390acd1cbcdd2f8bdc5d83ef2941760ea875072cb4eb3b"}
+          }
+        }
+      }
+    }
+  },
   "properties": {
     "schemaVersion": {
       "const": 1
