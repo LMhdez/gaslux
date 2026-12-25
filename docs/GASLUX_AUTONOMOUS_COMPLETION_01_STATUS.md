@@ -151,6 +151,14 @@ completion; consult each AC's evidence and limits above.
 
 ## Evidence boundaries
 
+- **#261 cleanup finding, 2026-12-25 03:29 UTC:** an independent technical
+  review of [head `24cc050be9421569053014baba0cf836e66a5dc0`](https://github.com/LMhdez/gaslux/commit/24cc050be9421569053014baba0cf836e66a5dc0)
+  found that a failed mount/trace process can raise during cleanup before the
+  owned loop is detached, leaving the loop, image and baseline behind. This
+  is an open failure-path finding, not evidence that a physical disk was
+  touched or a formal GitHub approval. The previous successful loopback run
+  does not prove this negative path. Resolution requires a fix SHA, a negative
+  regression and a candidate run with scoped cleanup evidence.
 - **#619 EFI probe, 2026-12-25 03:19 UTC:** [run 51714971866](https://github.com/LMhdez/gaslux/actions/runs/51714971866/job/159867727986)
   used workflow head `e308ba771a28031536f0fed0f7f894d918c85195` to exercise
   candidate `9fe3e6c6213bb67ddd35be8a06c4730fc39df378` with pinned public
