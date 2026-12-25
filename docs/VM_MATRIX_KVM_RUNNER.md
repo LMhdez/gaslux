@@ -106,11 +106,10 @@ regular-file image. That would exercise a libguestfs appliance, not a Windows
 boot. A suitable pinned, verified hive fixture and isolation/resource checks
 would still be required. The public upstream Hivex `minimal` fixture is
 [documented as derived from a Windows 2003 hive](https://github.com/libguestfs/hivex/blob/d971aebb0f6ffb29d21e4d789df2d0d878f6ecca/images/README),
-so it must not be described as a wholly synthetic hive. No such CI change or
-real-hive test was made: this job checks out its dispatched SHA, and the
-requested no-push boundary prevents executing a changed candidate workflow.
-The local host has no available Linux/libguestfs runtime. The real-API and
-real-hive integration gap therefore remains open; no gate changed.
+so it must not be described as a wholly synthetic hive. No CI change or
+real-hive test was performed. The local host has no available Linux/libguestfs
+runtime. The real-API and real-hive integration gap therefore remains open;
+no gate changed.
 
 ## QMP process identity follow-up (2026-12-25 09:20 UTC)
 
