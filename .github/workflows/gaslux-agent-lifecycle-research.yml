@@ -704,7 +704,7 @@ jobs:
           authkey: ${{ secrets.TAILSCALE_AUTHKEY }}
           tags: tag:ci
           args: --accept-dns=false
-      - name: Download and verify private Windows base image and create disposable overlay
+      - name: Download and verify private Windows base image
         id: media
         env:
           ROLE: ${{ matrix.role }}
@@ -763,12 +763,12 @@ jobs:
           if [[ "$is_zst" == "true" ]]; then
             zstd -d -T0 --rm "$download_target" -o "$base_img"
           fi
-          qemu-img create -f qcow2 -b "$base_img" -F qcow2 "$overlay_img" >/dev/null
           echo "overlay_img=$overlay_img" >> "$GITHUB_OUTPUT"
       - name: Download pinned Linux ISO and run disposable QEMU 6-phase lifecycle harness (no media secrets)
         env:
           ROLE: ${{ matrix.role }}
           FIRMWARE: ${{ matrix.firmware }}
+          PLATFORM: ${{ matrix.platform }}
           WORKDIR: ${{ steps.media.outputs.workdir }}
           OVERLAY_IMG: ${{ steps.media.outputs.overlay_img }}
           ISO_URL: ${{ steps.iso.outputs.url }}
@@ -786,7 +786,6 @@ jobs:
           test "$WORKDIR" = "$expected" && test -d "$WORKDIR" && test ! -L "$WORKDIR"
           test "$(realpath -e "$WORKDIR")" = "$expected"
           test "$OVERLAY_IMG" = "$WORKDIR/overlay-${ROLE}-${PLATFORM}.qcow2"
-          test -f "$OVERLAY_IMG" && test ! -L "$OVERLAY_IMG"
           mkdir -m 0700 -- "$WORKDIR/qemu-tmp"
           export TMPDIR="$WORKDIR/qemu-tmp"
           test "$(realpath -e "$TMPDIR")" = "$WORKDIR/qemu-tmp"
@@ -797,6 +796,8 @@ jobs:
           from pathlib import Path
           sys.path.insert(0, str(Path("auto_tests/tools").resolve()))
           import gaslux_vm_lifecycle_runner as lifecycle
+          workdir = Path(os.environ["WORKDIR"])
+          lifecycle.create_owned_overlay(Path(os.environ["OVERLAY_IMG"]), workdir / "windows-base.qcow2")
           with tempfile.TemporaryDirectory(prefix="gl-", dir=os.environ["TMPDIR"]) as tmp:
               for name in ("p0.sock", "ua.sock", "pu.sock"):
                   lifecycle.validate_qmp_socket_path(Path(tmp) / name)
@@ -895,9 +896,16 @@ jobs:
             sudo install -m 0600 -o "$(id -u)" "/boot/vmlinuz-$kernel" "$WORKDIR/vmlinuz"
             export SUPERMIN_KERNEL="$WORKDIR/vmlinuz" SUPERMIN_KERNEL_VERSION="$kernel" \
               SUPERMIN_MODULES="/lib/modules/$kernel"
-            virt-customize --no-network --format qcow2 -a "$OVERLAY_IMG" \
-              --upload evidence/guest-seed/collect-windows-integrity.ps1:/Windows/GasluxIntegrity.ps1 \
-              --firstboot-command "powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File C:\\Windows\\GasluxIntegrity.ps1 -Phase baseline -ScheduleReturn -ShutdownAfterCollection -RequireHostPhaseRequest -RunId ${run_id}"
+            RUN_ID="$run_id" /usr/bin/python3 -I - <<'PY'
+          import os, sys
+          from pathlib import Path
+          sys.path.insert(0, str(Path("auto_tests/tools").resolve()))
+          import gaslux_vm_lifecycle_runner as lifecycle
+          lifecycle.prepare_owned_windows_collector(
+              Path(os.environ["OVERLAY_IMG"]), Path(os.environ["WORKDIR"]) / "windows-base.qcow2",
+              Path("evidence/guest-seed/collect-windows-integrity.ps1"), os.environ["RUN_ID"]
+          )
+          PY
           fi
           runner_args=(
             --overlay "$OVERLAY_IMG"

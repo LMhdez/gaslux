@@ -114,6 +114,99 @@ class VmLifecycleRunnerTests(unittest.TestCase):
                         with path.open("ab") as stream:
                             stream.write(b"after")
 
+    def test_preparation_rejects_bad_backing_before_create_customize_or_qemu(self):
+        with tempfile.TemporaryDirectory() as tmp, ExitStack() as stack:
+            root = Path(tmp).resolve()
+            overlay, backing = root / "overlay.qcow2", root / "base.qcow2"
+            backing.write_bytes(self.qcow_header(root / "unowned.qcow2"))
+            if os.name != "posix":
+                stack.enter_context(mock.patch.object(
+                    runner, "_private_chain_workspace", return_value=(root, backing.stat().st_uid)
+                ))
+                stack.enter_context(mock.patch.object(runner.os, "O_NOFOLLOW", 0, create=True))
+            stack.enter_context(mock.patch.object(runner.subprocess, "Popen"))
+            run = stack.enter_context(mock.patch.object(runner.subprocess, "run"))
+            for content in (self.qcow_header(root / "unowned.qcow2"), b"invalid"):
+                with self.subTest(content=content[:4]):
+                    backing.write_bytes(content)
+                    with self.assertRaises(runner.HarnessError):
+                        runner.create_owned_overlay(overlay, backing)
+            run.assert_not_called()
+            runner.subprocess.Popen.assert_not_called()
+            self.assertFalse(overlay.exists())
+
+    def test_preparation_rejects_bad_overlay_before_customize_or_qemu(self):
+        with tempfile.TemporaryDirectory() as tmp, ExitStack() as stack:
+            root = Path(tmp).resolve()
+            overlay, backing, collector = root / "overlay.qcow2", root / "base.qcow2", root / "collector.ps1"
+            backing.write_bytes(self.qcow_header())
+            overlay.write_bytes(self.qcow_header(root / "unowned.qcow2"))
+            collector.write_text("collector", encoding="utf-8")
+            if os.name != "posix":
+                stack.enter_context(mock.patch.object(
+                    runner, "_private_chain_workspace", return_value=(root, backing.stat().st_uid)
+                ))
+                stack.enter_context(mock.patch.object(runner.os, "O_NOFOLLOW", 0, create=True))
+            stack.enter_context(mock.patch.object(runner.subprocess, "Popen"))
+            run = stack.enter_context(mock.patch.object(runner.subprocess, "run"))
+            with self.assertRaises(runner.HarnessError):
+                runner.prepare_owned_windows_collector(overlay, backing, collector, "run-1")
+            run.assert_not_called()
+            runner.subprocess.Popen.assert_not_called()
+
+    def test_created_invalid_overlay_stops_before_customize_and_guest(self):
+        with tempfile.TemporaryDirectory() as tmp, ExitStack() as stack:
+            root = Path(tmp).resolve()
+            overlay, backing, collector = root / "overlay.qcow2", root / "base.qcow2", root / "collector.ps1"
+            backing.write_bytes(self.qcow_header())
+            collector.write_text("collector", encoding="utf-8")
+            if os.name != "posix":
+                stack.enter_context(mock.patch.object(
+                    runner, "_private_chain_workspace", return_value=(root, backing.stat().st_uid)
+                ))
+                stack.enter_context(mock.patch.object(runner.os, "O_NOFOLLOW", 0, create=True))
+
+            def create(command, **kwargs):
+                self.assertEqual(command[0], "qemu-img")
+                overlay.write_bytes(self.qcow_header(root / "unowned.qcow2"))
+
+            with mock.patch.object(runner.subprocess, "run", side_effect=create) as commands, \
+                 mock.patch.object(runner.subprocess, "Popen") as qemu:
+                with self.assertRaises(runner.HarnessError):
+                    runner.create_owned_overlay(overlay, backing)
+                    runner.prepare_owned_windows_collector(overlay, backing, collector, "run-1")
+                commands.assert_called_once()
+                qemu.assert_not_called()
+
+    def test_preparation_checks_chain_before_and_after_customization(self):
+        with tempfile.TemporaryDirectory() as tmp, ExitStack() as stack:
+            root = Path(tmp).resolve()
+            overlay, backing, collector = root / "overlay.qcow2", root / "base.qcow2", root / "collector.ps1"
+            backing.write_bytes(self.qcow_header())
+            collector.write_text("collector", encoding="utf-8")
+            if os.name != "posix":
+                stack.enter_context(mock.patch.object(
+                    runner, "_private_chain_workspace", return_value=(root, backing.stat().st_uid)
+                ))
+                stack.enter_context(mock.patch.object(runner.os, "O_NOFOLLOW", 0, create=True))
+
+            def create(command, **kwargs):
+                self.assertEqual(command[0], "qemu-img")
+                overlay.write_bytes(self.qcow_header(backing))
+
+            with mock.patch.object(runner.subprocess, "run", side_effect=create):
+                runner.create_owned_overlay(overlay, backing)
+            with mock.patch.object(runner.subprocess, "run") as customize:
+                runner.prepare_owned_windows_collector(overlay, backing, collector, "run-1")
+                self.assertEqual(customize.call_args.args[0][0], "virt-customize")
+            def tamper(command, **kwargs):
+                backing.write_bytes(self.qcow_header() + b"changed")
+            with mock.patch.object(runner.subprocess, "run", side_effect=tamper), \
+                 mock.patch.object(runner.subprocess, "Popen") as qemu:
+                with self.assertRaises(runner.HarnessError):
+                    runner.prepare_owned_windows_collector(overlay, backing, collector, "run-1")
+                qemu.assert_not_called()
+
     @unittest.skipUnless(os.name == "posix", "Private workspace enforcement requires POSIX")
     def test_owned_chain_rejects_symlink_and_nonprivate_workspace(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -139,8 +232,7 @@ class VmLifecycleRunnerTests(unittest.TestCase):
             backing = root / "base.qcow2"
             overlay = root / "overlay.qcow2"
             subprocess.run(["qemu-img", "create", "-q", "-f", "qcow2", str(backing), "16M"], check=True)
-            subprocess.run(["qemu-img", "create", "-q", "-f", "qcow2", "-F", "qcow2",
-                            "-b", str(backing), str(overlay)], check=True)
+            runner.create_owned_overlay(overlay, backing)
             witness = runner.capture_owned_image_chain(overlay, backing)
             self.assertEqual(witness.virtual_size, 16 * 1024 * 1024)
             runner.revalidate_owned_image_chain(witness)
@@ -916,10 +1008,12 @@ class VmLifecycleRunnerTests(unittest.TestCase):
             1,
         )[1].split("      - name: Clean up disposable VM workspace\n", 1)[0]
         self.assertNotIn("secrets.", runner_step)
-        self.assertIn('virt-customize --no-network --format qcow2 -a "$OVERLAY_IMG"', runner_step)
-        self.assertIn("--firstboot-command", runner_step)
-        self.assertIn("-Phase baseline -ScheduleReturn -ShutdownAfterCollection", runner_step)
-        self.assertIn("-RequireHostPhaseRequest -RunId", runner_step)
+        self.assertIn("set -euo pipefail", runner_step)
+        self.assertIn("PLATFORM: ${{ matrix.platform }}", runner_step)
+        self.assertLess(runner_step.index("lifecycle.create_owned_overlay("),
+                        runner_step.index("lifecycle.prepare_owned_windows_collector("))
+        self.assertLess(runner_step.index("lifecycle.prepare_owned_windows_collector("),
+                        runner_step.index("auto_tests/tools/gaslux_vm_lifecycle_runner.py"))
         self.assertIn("--coordinate-windows-collector", runner_step)
         self.assertIn('--owned-backing-image "$WORKDIR/windows-base.qcow2"', runner_step)
         collector = runner.guest_seed.WINDOWS_COLLECTOR_PS1

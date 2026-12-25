@@ -905,6 +905,32 @@ images; the runner consumer uses mocked QEMU. No protected workflow or guest
 was run, and this is not boot, recovery or lifecycle evidence. The protected
 workflow remained manually disabled at observation.
 
+#### Pre-customization image-chain checks (2026-12-25 UTC)
+
+The #619 candidate after
+[`c10a744c4677327b02863d9662178c2fc40efab3`](https://github.com/LMhdez/gaslux/commit/c10a744c4677327b02863d9662178c2fc40efab3)
+checks the owned backing header and local identity before creating the new
+overlay, exclusively reserves the overlay path, and checks the resulting
+two-layer chain before continuing. In the secret-free lifecycle step, it
+checks the chain immediately before `virt-customize`, rechecks after that
+command, and invokes the runner only on success. The runner retains its
+pre-QEMU and post-baseline checks. The workflow now supplies the platform
+environment variable used to validate the expected overlay name.
+
+The image download/decompression and creation of a new empty overlay are not
+guest installations; this does not authenticate the decompressed source,
+verify all QCOW2 metadata, close same-UID TOCTOU races, validate firmware or
+prove a checkpoint or product transaction. It neither grants Linux handoff nor
+changes the unconditional `trusted_transaction_binding_unavailable` gate.
+The protected workflow still checks out trusted main, not this draft.
+
+Windows offline tests use synthetic headers and mocked processes; negative
+cases reject invalid base headers/backing and invalid overlay backing before
+`virt-customize` or a QEMU guest launch. The filtered lifecycle, guest-seed and
+collector suite ran 66 tests: 54 passed, 12 skipped, with three Linux `/dev`
+or `sh` cases excluded. POSIX ownership and real `qemu-img` coverage remain
+unexecuted locally. No protected workflow or guest was run.
+
 ### Nobara guest lifecycle follow-up (2026-12-24 20:34 UTC)
 
 The existing [Nobara lab workflow](https://github.com/LMhdez/gaslux/actions/runs/51662571893)

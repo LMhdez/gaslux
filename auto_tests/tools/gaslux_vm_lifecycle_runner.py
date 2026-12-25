@@ -193,7 +193,7 @@ def _owned_chain_file(path: Path, uid: int):
         os.close(fd)
 
 
-def capture_owned_image_chain(overlay: Path, backing: Path) -> OwnedImageChain:
+def _capture_owned_backing(overlay: Path, backing: Path):
     workspace, uid = _private_chain_workspace(overlay, backing)
     with _owned_chain_file(backing, uid) as (base_stream, base_stat):
         base_size = _qcow2_header(base_stream, base_stat.st_size, None)
@@ -201,14 +201,18 @@ def capture_owned_image_chain(overlay: Path, backing: Path) -> OwnedImageChain:
         digest = hashlib.sha256()
         for chunk in iter(lambda: base_stream.read(1024 * 1024), b""):
             digest.update(chunk)
+    return workspace, uid, (base_stat.st_dev, base_stat.st_ino), digest.hexdigest(), base_size
+
+
+def capture_owned_image_chain(overlay: Path, backing: Path) -> OwnedImageChain:
+    workspace, uid, base_identity, base_hash, base_size = _capture_owned_backing(overlay, backing)
     with _owned_chain_file(overlay, uid) as (overlay_stream, overlay_stat):
         overlay_size = _qcow2_header(overlay_stream, overlay_stat.st_size, backing)
     if overlay_size != base_size:
         raise HarnessError("Overlay and backing virtual sizes differ")
     return OwnedImageChain(
         workspace, overlay, backing,
-        (overlay_stat.st_dev, overlay_stat.st_ino), (base_stat.st_dev, base_stat.st_ino),
-        digest.hexdigest(), base_size,
+        (overlay_stat.st_dev, overlay_stat.st_ino), base_identity, base_hash, base_size,
     )
 
 
@@ -216,6 +220,39 @@ def revalidate_owned_image_chain(witness: OwnedImageChain) -> None:
     current = capture_owned_image_chain(witness.overlay, witness.backing)
     if current != witness:
         raise HarnessError("Owned image chain changed during guest execution")
+
+
+def create_owned_overlay(overlay: Path, backing: Path) -> None:
+    workspace, _, base_identity, base_hash, base_size = _capture_owned_backing(overlay, backing)
+    fd = os.open(overlay, os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW, 0o600)
+    try:
+        info = os.fstat(fd)
+        overlay_identity = (info.st_dev, info.st_ino)
+    finally:
+        os.close(fd)
+    subprocess.run(["qemu-img", "create", "-f", "qcow2", "-b", str(backing),
+                    "-F", "qcow2", str(overlay)], check=True, stdout=subprocess.DEVNULL)
+    chain = capture_owned_image_chain(overlay, backing)
+    if (chain.workspace != workspace or chain.overlay_identity != overlay_identity
+            or chain.backing_identity != base_identity or chain.backing_sha256 != base_hash
+            or chain.virtual_size != base_size):
+        raise HarnessError("Image chain changed during overlay creation")
+
+
+def prepare_owned_windows_collector(overlay: Path, backing: Path, collector: Path, run_id: str) -> None:
+    if not RUN_ID_RE.fullmatch(run_id):
+        raise HarnessError("Windows collector coordination requires a safe run ID")
+    validate_regular_file_path(collector, "collector", must_exist=True)
+    chain = capture_owned_image_chain(overlay, backing)
+    subprocess.run([
+        "virt-customize", "--no-network", "--format", "qcow2", "-a", str(overlay),
+        "--upload", f"{collector}:/Windows/GasluxIntegrity.ps1",
+        "--firstboot-command",
+        "powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass "
+        "-File C:\\Windows\\GasluxIntegrity.ps1 -Phase baseline -ScheduleReturn "
+        f"-ShutdownAfterCollection -RequireHostPhaseRequest -RunId {run_id}",
+    ], check=True)
+    revalidate_owned_image_chain(chain)
 
 
 class SerialConsole:
