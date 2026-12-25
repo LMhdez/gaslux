@@ -9,13 +9,16 @@ from __future__ import annotations
 import argparse
 import hashlib
 import http.client
-from http.server import BaseHTTPRequestHandler
 import json
 import os
-from pathlib import Path
+import socket
 import socketserver
 import stat
+import threading
 import time
+from contextlib import contextmanager, nullcontext, suppress
+from http.server import BaseHTTPRequestHandler
+from pathlib import Path
 
 MODEL = "qwen3.5:9b"
 MAX_REQUEST = 512 * 1024
@@ -531,6 +534,43 @@ def bound_local_response_read(response, deadline):
         raise ValueError("RESPONSE_DEADLINE_UNAVAILABLE") from None
 
 
+@contextmanager
+def local_body_deadline(response, deadline):
+    """Interrupt internal chunk/trailer reads even when bytes keep arriving."""
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise TimeoutError("RESPONSE_DEADLINE")
+    if response.isclosed():
+        yield
+        return
+    try:
+        sock = response.fp.raw._sock
+    except AttributeError:
+        raise ValueError("RESPONSE_DEADLINE_UNAVAILABLE") from None
+    expired = threading.Event()
+
+    def interrupt():
+        expired.set()
+        with suppress(OSError):
+            sock.shutdown(socket.SHUT_RDWR)
+
+    timer = threading.Timer(remaining, interrupt)
+    timer.daemon = True
+    timer.start()
+    try:
+        try:
+            yield
+        except (OSError, http.client.HTTPException):
+            if expired.is_set():
+                raise TimeoutError("RESPONSE_DEADLINE") from None
+            raise
+        if expired.is_set() or time.monotonic() >= deadline:
+            raise TimeoutError("RESPONSE_DEADLINE")
+    finally:
+        timer.cancel()
+        timer.join()
+
+
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.0"
     server_version = "GasluxModelBoundary"
@@ -727,20 +767,21 @@ class Handler(BaseHTTPRequestHandler):
                 # must never be delivered as HTTP 200 or counted as completed.
                 stage = "UPSTREAM_BODY"
                 payload = bytearray()
-                while True:
-                    if time.monotonic() >= deadline:
-                        raise TimeoutError("RESPONSE_DEADLINE")
-                    if local:
-                        bound_local_response_read(response, deadline)
-                    data = response.read1(min(65536, MAX_RESPONSE + 1 - len(payload)))
-                    if time.monotonic() >= deadline:
-                        raise TimeoutError("RESPONSE_DEADLINE")
-                    if not data:
-                        break
-                    payload.extend(data)
-                    response_size = len(payload)
-                    if len(payload) > MAX_RESPONSE:
-                        raise ValueError("RESPONSE_LIMIT")
+                with local_body_deadline(response, deadline) if local else nullcontext():
+                    while True:
+                        if time.monotonic() >= deadline:
+                            raise TimeoutError("RESPONSE_DEADLINE")
+                        if local:
+                            bound_local_response_read(response, deadline)
+                        data = response.read1(min(65536, MAX_RESPONSE + 1 - len(payload)))
+                        if time.monotonic() >= deadline:
+                            raise TimeoutError("RESPONSE_DEADLINE")
+                        if not data:
+                            break
+                        payload.extend(data)
+                        response_size = len(payload)
+                        if len(payload) > MAX_RESPONSE:
+                            raise ValueError("RESPONSE_LIMIT")
                 if declared is not None and len(payload) != int(declared):
                     raise ValueError("RESPONSE_TRUNCATED")
                 stage = "RESPONSE_VALIDATION"
