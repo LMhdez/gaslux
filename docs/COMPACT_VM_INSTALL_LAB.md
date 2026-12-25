@@ -28,6 +28,14 @@ This implementation provisions **one private sparse 60-GiB QEMU target disk**, n
 - `.github/workflows/compact-ovmf-target-disk.yml` executes the actual program on ephemeral GitHub-hosted Ubuntu, tests negative cases, independently re-reads the disk geometry, deletes only the image-owned private directory and uploads **JSON evidence only**, never the virtual disk or ISO.
 - **No guest receives read/write access**; no Windows/Mint boot, partitioning, BCD/ESP/WinRE, installation, update, uninstall or rollback operation is executed here. No stable catalog or production runtime changes.
 
+## No-guest QCOW2/OVMF restore fixture — recovered 2026-12-25 UTC
+
+`auto_tests/tools/compact_ovmf_target.py` now carries `prove_restore_fixture()`, recovered from PR #383, head `f6c79778b780`. It builds a private 16-MiB QCOW2 baseline, a pinned two-entry backing chain, a real `qemu-io` canary write/read, an overlay discard and recreation, and a separate installed `OVMF_VARS` template/copy reset checked by SHA-256. It refuses unowned, aliased or non-regular fixtures, a foreign backing identity, a corrupt QCOW2 that `qemu-img info` auto-detects as RAW with exit code 0, and does all file work inside a fresh 0700 temporary directory. Five matching offline regression tests were recovered with it.
+
+**Claim boundary.** All writes stay in disposable private files; **no QEMU guest is launched** and the 60-GiB target stays unattached. Restoring a synthetic fixture is not installed Windows recovery, an enforceable overlay quota, Windows media identity or a Mint boot. `quota_verified`, `lab_writer_admitted` and `windows_guest_booted` stay false.
+
+**Not carried from #383:** the `compact-ovmf-target-disk.yml` step that runs this fixture, the `qemu-img measure` physical-bound step, and the matching `docs/CI_VM_EVIDENCE_INDEX.md` entry. CI workflow surface stays out of this reconcile, so the historical run links in that PR are provenance only and are not evidence for this tree. Local verification is offline unit tests only.
+
 ## Private hard-quota ENOSPC fixture (separate proposed change)
 
 The same existing compact workflow builds a **384-MiB exclusively owned sparse file**, formats it as ext4 and mounts only its exact loop-device mapping under a private runner workspace. It creates a **real** QCOW2 baseline and overlay on this bounded filesystem. The fixture verifies backing-chain ownership, then fills ext4 to leave a measured 3-MiB reserve. A real `qemu-io` write must fail specifically with **ENOSPC**. Baseline SHA-256 must remain unchanged; the fixture deletes only its owned overlay and filler, recreates the overlay, and verifies the baseline canary after restoration. Foreign loop sources, symlinked workspaces, unrelated write failures, insufficient host reserve, or failed unmount **fail closed**. A failed unmount leaves the workspace intact instead of traversing a mounted directory.
