@@ -73,6 +73,11 @@ jobs:
           sudo apt-get install -y --no-install-recommends tesseract-ocr
       - name: Install observer validation dependencies
         run: python -m pip install 'pytest>=9,<10' 'pillow>=11,<13' 'jsonschema>=4,<5' 'rfc8785>=0.1.4,<1' 'cryptography>=50,<51' 'ruff>=0.8,<1'
+      - name: Check frozen project dependencies
+        run: |
+          python -m pip install 'uv==0.14.0'
+          cd auto_tests
+          python -m uv run --frozen --no-dev python -c "import rfc8785, jsonschema"
       - name: Validate reviewed Q4OS map and manifest JSON Schemas
         shell: bash
         run: |

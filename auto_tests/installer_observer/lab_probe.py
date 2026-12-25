@@ -209,7 +209,9 @@ def _one(evidence_root: Path) -> dict:
             # read; it does not relax any identity or input validation.
             for candidate in RESOLUTIONS:
                 try:
-                    png = RfbReader(unix_socket=vnc).read_png(time.monotonic() + 4, candidate)
+                    png = RfbReader(unix_socket=vnc).read_png(
+                        time.monotonic() + 4, candidate, sealed_peer=seal.process
+                    )
                     resolution = candidate
                     break
                 except Refusal:

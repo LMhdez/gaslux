@@ -397,20 +397,33 @@ def test_remote_vnc_endpoint_never_dialed():
         reader.read_png(99999999999.0, (2, 2))
 
 
-def test_observation_only_transport_refuses_any_click_and_checks_attestor(pictures, mapping):
+def test_observation_only_transport_refuses_any_click_and_checks_attestor(
+    pictures, mapping, monkeypatch
+):
+    from pathlib import Path
+    from types import SimpleNamespace
+
+    import auto_tests.installer_observer.transport_vnc as transport_module
+
     identity = LabAuthority("run", mapping.identity, mapping.lab_commit, "snap", True, False)
     events = []
-
-    class Reader:
-        def read_png(self, _deadline, _size):
-            return pictures[0]
+    endpoint = Path("/sealed/rfb.sock")
+    process = object()
 
     class Attestor:
+        seal = SimpleNamespace(vnc_socket=endpoint, process=process)
+
         def verify(self, _deadline):
             return identity
 
+    def read_bound(_reader, _deadline, _size, *, sealed_peer):
+        assert sealed_peer is process
+        return pictures[0]
+
+    monkeypatch.setattr(transport_module, "LocalQemuAttestor", Attestor)
+    monkeypatch.setattr(RfbReader, "read_png", read_bound)
     transport = ReadOnlyVncTransport(
-        Reader(),
+        RfbReader(unix_socket=endpoint),
         Attestor(),
         identity,
         mapping.resolution,
@@ -424,20 +437,125 @@ def test_observation_only_transport_refuses_any_click_and_checks_attestor(pictur
     assert events[-1] == "vnc-input-refused"
 
 
-def test_transport_snapshot_swap_never_returns_frame(pictures, mapping):
-    identity = LabAuthority("run", mapping.identity, mapping.lab_commit, "snap", True, False)
+def test_transport_snapshot_swap_never_returns_frame(pictures, mapping, monkeypatch):
+    from pathlib import Path
+    from types import SimpleNamespace
 
-    class Reader:
-        def read_png(self, _deadline, _size):
-            return pictures[0]
+    import auto_tests.installer_observer.transport_vnc as transport_module
+
+    identity = LabAuthority("run", mapping.identity, mapping.lab_commit, "snap", True, False)
+    endpoint = Path("/sealed/rfb.sock")
 
     class Attestor:
         count = 0
+        seal = SimpleNamespace(vnc_socket=endpoint, process=object())
 
         def verify(self, _deadline):
             self.count += 1
             return identity if self.count == 1 else replace(identity, snapshot_id="swap")
 
-    transport = ReadOnlyVncTransport(Reader(), Attestor(), identity, mapping.resolution)
+    monkeypatch.setattr(transport_module, "LocalQemuAttestor", Attestor)
+    monkeypatch.setattr(RfbReader, "read_png", lambda *_args, **_kwargs: pictures[0])
+    transport = ReadOnlyVncTransport(
+        RfbReader(unix_socket=endpoint), Attestor(), identity, mapping.resolution
+    )
     with pytest.raises(Refusal):
         transport.capture(99999999999.0)
+
+
+def test_transport_rejects_unbound_reader_and_endpoint(mapping, monkeypatch):
+    from pathlib import Path
+    from types import SimpleNamespace
+
+    import auto_tests.installer_observer.transport_vnc as transport_module
+
+    identity = LabAuthority("run", mapping.identity, mapping.lab_commit, "snap", True, False)
+    endpoint = Path("/sealed/rfb.sock")
+
+    class Attestor:
+        seal = SimpleNamespace(vnc_socket=endpoint, process=object())
+
+        def verify(self, _deadline):
+            pytest.fail("unbound source reached attestation")
+
+    class ForgedReader:
+        def read_png(self, *_args):
+            pytest.fail("unbound reader was used")
+
+    monkeypatch.setattr(transport_module, "LocalQemuAttestor", Attestor)
+    for reader in (ForgedReader(), RfbReader(), RfbReader(unix_socket=Path("/other/rfb.sock"))):
+        with pytest.raises(Refusal):
+            ReadOnlyVncTransport(reader, Attestor(), identity, mapping.resolution).capture(
+                99999999999.0
+            )
+
+
+def test_transport_rejects_caller_supplied_attestor(mapping):
+    identity = LabAuthority("run", mapping.identity, mapping.lab_commit, "snap", True, False)
+
+    class ForgedAttestor:
+        def verify(self, _deadline):
+            pytest.fail("untrusted attestor was used")
+
+    with pytest.raises(Refusal, match="sealed local QEMU attestor"):
+        ReadOnlyVncTransport(RfbReader(), ForgedAttestor(), identity, mapping.resolution).capture(
+            99999999999.0
+        )
+
+
+@pytest.mark.skipif(os.name != "posix", reason="Linux Unix peer credentials required")
+@pytest.mark.parametrize("wrong_peer", [False, True])
+def test_rfb_authenticates_the_framebuffer_socket_itself(tmp_path, monkeypatch, wrong_peer):
+    import socket
+    import threading
+    import time
+
+    import auto_tests.installer_observer.transport_vnc as transport_module
+    from auto_tests.installer_observer.lab_identity import ProcessSeal
+
+    if not hasattr(socket, "SO_PEERCRED"):
+        pytest.skip("SO_PEERCRED unavailable")
+    endpoint = tmp_path / "rfb.sock"
+    listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    listener.bind(str(endpoint))
+    listener.listen(1)
+    listener.settimeout(5)
+    pixel = b"\x00\x00\xff\x00" * 2
+    init = struct.pack(">HH", 2, 1) + b"\x00" * 16 + struct.pack(">I", 1) + b"Q"
+    update = b"\x00\x00" + struct.pack(">H", 1) + struct.pack(">HHHHi", 0, 0, 2, 1, 0)
+    payload = b"RFB 003.008\n" + b"\x01\x01" + b"\x00" * 4 + init + update + pixel
+    received = []
+
+    def serve():
+        with listener.accept()[0] as connection:
+            connection.settimeout(5)
+            if not wrong_peer:
+                connection.sendall(payload)
+            while True:
+                data = connection.recv(4096)
+                if not data:
+                    break
+                received.append(data)
+
+    worker = threading.Thread(target=serve)
+    worker.start()
+    seal = ProcessSeal(os.getpid() + int(wrong_peer), os.getuid(), 1, "x", 1, 1)
+    monkeypatch.setattr(transport_module, "process_seal", lambda _pid: seal)
+    try:
+        reader = RfbReader(unix_socket=endpoint)
+        if wrong_peer:
+            with pytest.raises(Refusal, match="RFB peer"):
+                reader.read_png(time.monotonic() + 5, (2, 1), sealed_peer=seal)
+        else:
+            shot = Screenshot.decode(
+                reader.read_png(time.monotonic() + 5, (2, 1), sealed_peer=seal), (2, 1)
+            )
+            assert shot.image.getpixel((1, 0)) == (255, 0, 0)
+    finally:
+        worker.join(timeout=6)
+        listener.close()
+    assert not worker.is_alive()
+    if wrong_peer:
+        assert received == []
+    else:
+        assert received

@@ -40,6 +40,19 @@ Summary replicas tied to the recorded ISO, harness and archive identities.
 These checks do not retrieve or revalidate expired Actions artifacts. The
 candidate remains not ready for integration.
 
+On 2026-12-25 UTC, candidate `35883b808e41b0f44d5e2b2bb7f636524cd5c97a`
+passed the Linux [offline HOST/FD contracts](https://github.com/LMhdez/gaslux/actions/runs/51732879336)
+and [Observer contracts and fixture replay](https://github.com/LMhdez/gaslux/actions/runs/51732879469).
+These runs used synthetic inputs and checked-in fixtures, not a Linux guest boot,
+independent guest identity, physical disks, or a fresh download of expired artifacts.
+
+An independent review identified that the earlier transport did not bind its
+actual framebuffer socket to the sealed QEMU peer. This candidate now requires
+the sealed Unix endpoint and checks `SO_PEERCRED` on the same connection before
+RFB traffic. Same-UID interference and guest identity remain outside that proof;
+guest input remains refused. The frozen `uv` lock was also synchronized with the
+project's declared dependencies. Both changes require validation on their own SHA.
+
 This component audits installer UI evidence without running an installer, modifying
 disks or modifying Windows. It continues the Q4OS Calamares investigation of
 [#258](https://github.com/LMhdez/gaslux/pull/258). It is **not** a production

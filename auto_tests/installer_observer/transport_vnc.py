@@ -13,23 +13,14 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Protocol
 
 from PIL import Image
 
 from .evidence import Refusal
+from .lab_identity import LocalQemuAttestor, ProcessSeal, process_seal
 from .locators import Surface
 from .screenshot import Screenshot, Size
 from .state_machine import Frame, LabAuthority
-
-
-class LabAttestor(Protocol):
-    def verify(self, deadline: float) -> LabAuthority:
-        """Return independently verified VM, snapshot, media and disk provenance."""
-
-
-class FrameReader(Protocol):
-    def read_png(self, deadline: float, size: Size) -> bytes: ...
 
 
 @dataclass
@@ -42,7 +33,13 @@ class RfbReader:
     clock: Callable[[], float] = time.monotonic
     unix_socket: Path | None = None
 
-    def read_png(self, deadline: float, size: Size) -> bytes:
+    def read_png(
+        self, deadline: float, size: Size, *, sealed_peer: ProcessSeal | None = None
+    ) -> bytes:
+        if sealed_peer is not None and (
+            self.unix_socket is None or not hasattr(socket, "SO_PEERCRED")
+        ):
+            raise Refusal("A sealed RFB observation requires Linux Unix peer credentials")
         if self.unix_socket is None and (
             self.host not in ("127.0.0.1", "::1")
             or type(self.port) is not int
@@ -72,6 +69,14 @@ class RfbReader:
                     connection.close()
                     raise
             with connection as sock:
+                if sealed_peer is not None:
+                    peer_pid, peer_uid, _ = struct.unpack(
+                        "3i", sock.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12)
+                    )
+                    if (peer_pid, peer_uid) != (sealed_peer.pid, sealed_peer.uid) or process_seal(
+                        sealed_peer.pid
+                    ) != sealed_peer:
+                        raise Refusal("RFB peer is not the sealed QEMU process")
 
                 def take(n: int) -> bytes:
                     if self.clock() >= deadline:
@@ -139,12 +144,12 @@ class RfbReader:
 class ReadOnlyVncTransport:
     """LabTransport-compatible observation; click is unconditionally refused.
 
-    An actual QEMU attestor is NOT provided. Calling code must supply independent
-    provenance; the caller's assertion or a JSON flag is not an attestation.
+    The framebuffer connection itself must have the sealed QEMU peer credentials.
+    This does not establish guest identity or authorize input.
     """
 
-    reader: FrameReader
-    attestor: LabAttestor
+    reader: RfbReader
+    attestor: LocalQemuAttestor
     expected: LabAuthority
     resolution: Size
     audit: Callable[[str], None] = lambda _message: None
@@ -161,9 +166,14 @@ class ReadOnlyVncTransport:
             or self.expected.physical_disk_attached is not False
         ):
             raise Refusal("Missing disposable lab authorization")
+        if type(self.attestor) is not LocalQemuAttestor or type(self.reader) is not RfbReader:
+            raise Refusal("A sealed local QEMU attestor and RFB reader are required")
+        seal = self.attestor.seal
+        if seal.vnc_socket is None or self.reader.unix_socket != seal.vnc_socket:
+            raise Refusal("RFB endpoint differs from the sealed Unix socket")
         if self.attestor.verify(deadline) != self.expected:
             raise Refusal("VM, snapshot, ISO or disk provenance changed")
-        raw = self.reader.read_png(deadline, self.resolution)
+        raw = RfbReader.read_png(self.reader, deadline, self.resolution, sealed_peer=seal.process)
         shot = Screenshot.decode(raw, self.resolution)
         # QEMU may keep a just-closed RFB connection in query-vnc until the
         # main loop processes disconnect. This bounded wait is observation-only
