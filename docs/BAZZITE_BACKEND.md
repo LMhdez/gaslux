@@ -23,19 +23,31 @@ Requires `feature/multidistro-lab-media-probe` as shared, read-only base.
   `osReleaseId=bazzite` currently needs reconciliation against real
   images before release; do not bypass the mismatch.
 
-## Unimplemented
+## Read-only contract helpers vs. unimplemented runtime
 
-Native installer and custom partition layout capability (especially the
-current new-installer manual-partitioning limitation), authenticated
-handoff, Atomic ostree/bootc image deployment, EFI bootloader,
-updates/rollback ownership, Windows coexistence, Windows first boot,
-uninstall and host-independent Windows recovery evidence.
+`assets/live/gaslux_bazzite_bootc_adapter.py` enforces hard UEFI/GPT-only
+admission, strict lowercase `sha256:<64-hex>` image digest validation,
+active/unmeasured Secure Boot rejection, dedicated-Linux-ESP policy checks
+(reflecting the upstream Dec 2026 live-ISO first-ESP placement warning),
+atomic update version/digest delta validation (including `bootupd` and
+`composefs` caveats), ownership-bounded rollback/uninstall checks, and
+deny-only native route classification (`auto_tests/bazzite_native_route_readback.py`,
+ported from draft PR #320).
+
+Still **unimplemented and unverified**: live installer automation with a
+proven exact write-set, authenticated handoff, actual `ostree`/`bootc` image
+deployment, EFI bootloader writes, post-update reboot evidence, Windows
+coexistence, Windows first boot, uninstall execution, and host-independent
+Windows recovery evidence.
 
 Only disposable QEMU/OVMF virtual disks may be used for future writing
 tests with explicit authorization and verified snapshots. The current
 synthetic tests do not install or boot Bazzite.
 
 Upstream references:
+- https://docs.bazzite.gg/General/Installation_Guide/manual_partitioning/
 - https://docs.bazzite.gg/General/Installation_Guide/legacy-install/
 - https://docs.bazzite.gg/General/Installation_Guide/troubleshoot_guide/
 - https://docs.bazzite.gg/General/FAQ/
+- https://bootc.dev/bootc/bootc-bootloaders.7.html
+- https://bootc.dev/bootc/bootc-composefs.7.html

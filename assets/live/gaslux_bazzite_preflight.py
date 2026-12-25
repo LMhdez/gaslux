@@ -3,7 +3,11 @@
 
 from __future__ import annotations
 
-from gaslux_bazzite_bootc_adapter import validate_bazzite_bootc_plan
+from gaslux_bazzite_bootc_adapter import (
+    CONTRACT_VERSION,
+    require_secure_boot_off,
+    validate_bazzite_bootc_plan,
+)
 from gaslux_lab_media_probe import ProbeRefusal, diagnostic, read_os_release_evidence
 
 ATOMIC_BOOTLOADERS = {"uefi/gpt": "grub"}
@@ -31,14 +35,13 @@ def probe_bazzite(
     a signed image identity. The separate Atomic installer must prove its
     edition, bootc/OSTree deployment and boot chain before any release.
     """
+    if type(iso_sha256) is not str:
+        raise ProbeRefusal("Missing or invalid pinned ISO SHA-256")
     try:
         validate_bazzite_bootc_plan(firmware, partition_style, f"sha256:{iso_sha256}")
+        require_secure_boot_off(secure_boot_enabled)
     except ValueError as exc:
         raise ProbeRefusal(str(exc)) from exc
-    if type(secure_boot_enabled) is not bool:
-        raise ProbeRefusal("Secure Boot state must be measured")
-    if secure_boot_enabled:
-        raise ProbeRefusal("Unattended MOK key enrollment is not supported")
     if (
         type(ram_mib) is not int
         or ram_mib < 8192
@@ -67,9 +70,11 @@ def probe_bazzite(
         backend="fedora-atomic",
         allowed_modes=ATOMIC_BOOTLOADERS,
     )
+    result["bootcContractVersion"] = CONTRACT_VERSION
     result["atomicDeploymentVerified"] = False
     result["nativeInstallerVerified"] = False
     result["manualKeyEnrollmentSupported"] = False
+    result["sharedEspFirstPartitionRisk"] = True
     return result
 
 
