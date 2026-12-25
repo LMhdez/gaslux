@@ -316,6 +316,14 @@ checksum-verified CPython 3.13.18, including the real Unix proxy transport.
 This does not prove a hard wall-clock bound for trickled HTTP data or identify
 the cause of either historical Qwen timeout. No inference was repeated.
 
+On candidate `06814b57aadd3b46d6970c07d83e70c196bc8c7b`, the existing
+Ubuntu 24.04 [contracts job](https://github.com/LMhdez/gaslux/actions/runs/51747593889/job/159972820568)
+passed all 44 workspace tests, including the new deterministic regression and
+the Landlock negative probe. Its merge composition
+`ef4a4bde4e3c8783ad921f83eed55fb01baf0fc6` has the same proxy and test blobs
+as the candidate. Model and publication jobs were skipped; the workflow was
+restored to `disabled_manually`.
+
 ### Sanitized read failure observation — 2026-12-25 UTC
 
 The pinned OpenCode
