@@ -1,0 +1,475 @@
+# GASLUX — AUTONOMOUS-ONESHOT-01
+
+## Candidate reconciliation observation — 2026-12-24 UTC
+
+At the reconciliation check, [#605](https://github.com/LMhdez/gaslux/pull/605)
+was open at `854f34ac3fb4d557af475a3c2418875eced74ed9`, with its two
+commits retained, and [#609](https://github.com/LMhdez/gaslux/issues/609)
+remained open. Main was `e4095d4bcc4238fe0c82618256757f93ed21447c`;
+dev was `86a1e0174b6176a94a429fec200a10e2f1a99de3`. The latter lacks
+the historical OpenCode generator paths, so this follow-up is based on the
+preserved #605 head, not an asserted dev-equivalent implementation.
+
+The candidate prevents summing a partial token-usage list as a complete
+session total: every model session must have a proxy receipt count matching
+its forwarded calls; individual missing or invalid token fields remain
+unknown. Warmup remains separate. These counts do not measure monetary cost.
+The repetition gate still checks revalidated checkpoints before blocking
+new inference; its static AST checks are readiness hints, not acceptance.
+The existing dependency inventory scans `from ... import ...` but not plain
+`import gaslux_dependency`; this unresolved limitation can omit a dependency
+from the mission binding. Do not treat the mission binding as complete.
+
+On Windows, six focused tests passed with import-only compatibility shims;
+these do not establish Linux sandbox behavior. The full one-shot test class
+could not run its dependency test because Windows lacks `O_NOFOLLOW`; the
+unmodified normal import also fails because Windows lacks `resource`.
+The original [failed generator job](https://github.com/LMhdez/gaslux/actions/runs/51299425337/job/158476218841)
+on exact head `854f34ac3fb4d557af475a3c2418875eced74ed9` recorded six Qwen
+calls: one skill, two globs and three reads (one read error), with no edit or
+test command. The generator rejected the absent native-operation witness as
+designed. The trace does not establish why Qwen stopped or why the read failed;
+no deterministic harness defect was demonstrated. The witness contract test
+and two focused usage-metrics tests passed with Windows import shims, but this
+does not prove real Qwen recovery or measure monetary cost.
+Independent Safety review, Linux execution and functional acceptance remain
+unresolved. No new model, CI, QEMU, or physical-disk test was performed by
+this follow-up.
+
+### Import-binding follow-up — 2026-12-24 UTC
+
+The candidate now inventories static `import` and `from` statements in the
+target and recursively in discovered local `.py` modules. It binds their exact
+bytes and rejects absent, ambiguous, oversized or unbound modules, relative
+imports, and local packages/dotted imports rather than guessing. A missing
+editable module also fails closed. Discovery is capped at 64 local files and
+half `MAX_TASK` bytes. This supersedes the plain-import limitation above, not
+the other acceptance blockers.
+
+This is not a complete Python import resolver: it checks local files in the
+source root and `assets/live`. Remaining standard-library names must have a
+top-level root listed by the running interpreter, resolve component-by-
+component with non-executing import finders, and, unless built-in or frozen,
+originate under that interpreter's `stdlib`, `platstdlib` or configured
+`DESTSHARED` paths. Each `from module import name` must resolve to a safe
+submodule, an attribute already present in a verified loaded standard-library
+module, or a static top-level binding in the module source; local modules use
+the static-source check. Standard-library source reads are bounded by
+`MAX_TASK`; unavailable, oversized or unresolved names and star imports fail
+closed.
+This rejects absent submodules such as `json.no_such_submodule`, modules
+unavailable on this runtime (for example, `posix` on Windows), and names
+shadowed outside its standard-library paths. It proves availability only for
+the generator's current Python runtime, not a different target runtime. The
+current Windows Python reports no `DESTSHARED` while placing extensions such
+as `select` under `DLLs`; Windows extension availability is therefore not
+claimed. The documented test host is Linux. Unknown third-party modules,
+conditional or optional imports, relative imports and local packages can be
+rejected even when a real environment could resolve them. Dynamic imports,
+conditional or runtime-generated exports not already present in a verified
+loaded module, runtime path changes and custom import hooks are not proved by
+this inventory; the mission hash must not be described as a complete runtime
+dependency proof.
+
+Independent reviews found stdlib host-availability and dotted-import gaps.
+The local candidate now resolves each import component using `BuiltinImporter`,
+`FrozenImporter` and `PathFinder` without importing parent packages, then
+requires standard-library origins and validates imported names without running
+the parent package. Nine focused import-binding `OneShotDevelopment` tests
+passed using Windows compatibility shims for unavailable POSIX APIs and a
+mocked bounded reader. Coverage includes unavailable specs, out-of-root
+origins, host-unavailable `posix`, invalid dotted modules and from-list names,
+static local exports, configured extension directories and an untrusted
+`urllib` parent whose code must not execute. Two focused usage-metrics tests
+and the native-operation witness test also passed with Windows shims. The
+ordinary unittest import remains blocked because Windows lacks `resource`;
+the shims do not validate Linux sandbox behavior.
+`py_compile`, `ruff check --select F,E4,E7,E9` and `git diff --check` passed.
+Full Ruff checks remain red, but comparison with `854f34ac` found no additional
+Ruff diagnostics in the two Python files; formatter checks were already red on
+the baseline files. Supported Linux execution, full dependency suite, real
+Qwen recovery and functional acceptance remain unverified. These edits are
+uncommitted on top of `854f34ac3fb4d557af475a3c2418875eced74ed9`; no PR head,
+merge or issue state was changed.
+
+Before the fix, the focused positive test errored and six negative cases
+failed to reject. The Windows follow-up used import-only `resource`,
+`ctypes.CDLL(None)` and Unix-socket shims and a mocked bounded file reader;
+it therefore does not validate `O_NOFOLLOW`, Landlock or Linux isolation.
+No supported Linux Python was available in the local WSL distribution; Docker
+was not running. Real Qwen recovery remains unverified.
+
+### Runtime and workflow recheck — 2026-12-24 UTC
+
+The existing CLOCK workflow was reported `disabled_manually` by the Actions
+workflow API. The repository Actions-permissions API returned HTTP 403:
+`Resource not accessible by personal access token`. This does not establish
+which other permissions the account has. No dispatch or permission change was
+attempted. The candidate remains local on `854f34ac3fb4d557af475a3c2418875eced74ed9`;
+the earlier failed Qwen run was not repeated.
+
+The generator's venv Python and the sandbox's `/usr/bin/python3` have not been
+shown equivalent on Ubuntu 26.04, and the workflow contract tests run separately
+on Ubuntu 24.04. Consequently the current host-based standard-library check is
+not proof of sandbox availability. Comparing interpreter identities, versions,
+standard-library paths and module specs in the actual environments remains
+necessary before treating that gap as closed.
+
+### Focused local recheck — 2026-12-24 UTC
+
+The requester reported that an Owner-account Actions dispatch also returned
+HTTP 403 `Resource not accessible by personal access token`. This follow-up
+did not independently retry or verify that dispatch. The disabled workflow and
+unavailable supported local Linux Python leave interpreter equivalence and
+real Qwen recovery unverified. The existing failure shows no completed edit;
+the evidence does not establish a deterministic witness-harness defect.
+
+Four focused tests passed on Windows with import shims and a mocked bounded
+reader: unavailable host stdlib, unavailable stdlib specs, untrusted parent
+package non-execution, and the native edit/test witness contract. These tests
+do not validate Linux isolation, target interpreter equivalence or Qwen.
+No code, workflow, PR or remote ref was changed in this recheck.
+
+### Candidate dispatch preflight — 2026-12-24 20:18 UTC
+
+The local candidate is now commit `f6996f608aac95438e633ddbac867a62966713f6`,
+whose parent is the preserved #605 head
+`854f34ac3fb4d557af475a3c2418875eced74ed9`. At this observation #605 still
+pointed to that parent; main was `e4095d4bcc4238fe0c82618256757f93ed21447c`
+and dev was `e9ff6c6b85ce1581da100b7d11d5d536d9da81b2`. The candidate
+branch was not present among the queried remote heads.
+
+The CLOCK workflow API still reported `disabled_manually`; the main workflow
+blob was `33e9236af20bcac1d5923a3194b20c3a2b779a56`. For a non-main
+`opencode-probe` with `probe_provider=local`, the candidate workflow's cloud
+steps and publisher paths are gated off; the read-only progress job may run.
+Enabling the workflow is global, however, and its schedule can separately start
+main-branch jobs, including paths with write authority. The requester previously
+reported an Owner dispatch HTTP 403. No permission failure was retried.
+
+No workflow was enabled or dispatched: the candidate was not published and
+has not passed supported-Linux validation. No new Qwen result or artifact
+exists. The prior witness failure and target-runtime equivalence remain open.
+
+### Local Qwen probe result — 2026-12-24 20:36 UTC
+
+Run [51660783088](https://github.com/LMhdez/gaslux/actions/runs/51660783088)
+used candidate `f6996f608aac95438e633ddbac867a62966713f6`, before the later
+runtime-equivalence workflow change. Its local-only artifact shows the pinned
+`ollama/qwen3.5:9b` route ran for 703.85 seconds, then failed `CLI_TIMEOUT` in
+`native_stage_1`. The proxy recorded four completed calls and one denied call
+with `UPSTREAM_BODY_TIMEOUT`; the native tool trace contains skill/search/read
+activity but no edit or test. `probe-local-candidate.json` is `idle` with no
+updates, so the witness correctly rejected this run. It is evidence of a real
+local Qwen invocation, not a successful coding demonstration. Cloud and
+publisher paths did not run.
+
+At the current #605 head
+`a9bac4425c97764764cfcf1ecb87d2321c8e0a89`, the new generator-versus-sandbox
+Python identity check remains unexercised. A6 reviewed its exact diff and found
+no high-confidence defect. The identity fields establish same-installation
+equivalence on the runner, not standard-library content hashes or per-module
+resolution; a probe failing before both identities are collected also leaves
+no structured identity JSON.
+
+The timeout trace showed the generic missing-test prompt spent native calls
+glob-searching for context already preselected by the generator. The candidate
+now passes those exact related-test paths into a bounded prompt, which directs
+Qwen to read only the implementation and preselected tests before writing the
+test file and running its exact test command. A focused regression test covers
+that routing. Local Python AST parsing and `git diff --check` passed; the
+focused unittest could not import on Windows because the test runtime requires
+the POSIX-only `resource` module. Linux Actions validation and a probe of the
+latest workflow head remain pending.
+
+### Runtime-equivalence probe — 2026-12-24 20:45 UTC
+
+Run [51664016490](https://github.com/LMhdez/gaslux/actions/runs/51664016490)
+used `ce3056af5716e51f17f528769506155904533f17`. The identity artifact shows
+both interpreters resolve to `/usr/bin/python3.14`, CPython 3.14.4, the same
+stdlib root, extension directory and module-name set. The only reported
+difference is `sysconfig.get_path("platstdlib")`: the generator runs inside a
+venv, so its configured path is the venv directory rather than `/usr/lib`.
+Strict whole-object equality stopped the workflow before Ollama/Qwen ran. The
+later candidate-required step also ran without generator evidence; it is now
+guarded on successful Ollama startup to avoid that derivative failure.
+
+The runtime check now records per-module `find_spec` origins and search
+locations and compares those with interpreter/version/stdlib identity fields,
+while retaining the venv-specific path as diagnostic evidence. Missing
+resolution or any actual module/path mismatch still fails closed. This fix
+was verified on the exact candidate in run 51664797556: the artifact reports
+`equivalent: true` for generator and sandbox Python 3.14.4, CPython, stdlib,
+extension-directory and module-resolution evidence. No Qwen execution occurred
+in run 51664016490.
+
+### Second local Qwen recovery probe — 2026-12-24 UTC
+
+Run [51664797556](https://github.com/LMhdez/gaslux/actions/runs/51664797556)
+used exact head `53edfa90f39e417d5980603253fe904b8e4c6e82`. The
+`publisher_contracts` job passed, and the runtime-equivalence check passed.
+The local `ollama/qwen3.5:9b` generation then timed out after 959.94 seconds
+at `native_stage_1` with `CLI_TIMEOUT`; the proxy recorded one denied request
+with `UPSTREAM_BODY_TIMEOUT`. The trace contains bounded skill/read operations
+but no accepted edit or test, and `probe-local-candidate.json` remains `idle`.
+The required-candidate gate failed, so this is a real Qwen invocation but not
+a successful coding demonstration. It repeats the timeout failure from
+51660783088 after the prompt correction; the two-attempt correction limit is
+reached, and no further Qwen retry is warranted without a concrete new cause.
+The bounded result and artifact links were also posted on [PR #605](https://github.com/LMhdez/gaslux/pull/605#issuecomment-8053385653).
+
+### Deadline follow-up — 2026-12-25 UTC
+
+On #605 head `f58cbaffaa700d33e05d07268164d40a7432c0eb`, the three
+generator artifacts were re-examined without repeating inference. In
+[51299425337](https://github.com/LMhdez/gaslux/actions/runs/51299425337),
+the CLI exited normally after six calls, the last with finish reason `stop`.
+The fixed telemetry records a skill, reads and globs, but **no edit or test**;
+`NATIVE_OPERATION_WITNESS` therefore correctly rejects it. The evidence does
+not identify why the model stopped or why one read failed.
+
+In [51660783088](https://github.com/LMhdez/gaslux/actions/runs/51660783088),
+four completed calls consumed 539.73 seconds and the remaining request was
+denied with `UPSTREAM_BODY_TIMEOUT`; the session budget was 690 seconds.
+The first prompt evaluation alone was 334.703 seconds. In
+[51664797556](https://github.com/LMhdez/gaslux/actions/runs/51664797556),
+the first two completed calls took 345.54 and 76.82 seconds, including
+338.001 and 52.745 seconds of reported prompt evaluation. The third body read
+took 523.46 seconds and timed out; its usage is unknown. The CPU-only model
+snapshot reported `size_vram: 0`. These observations identify budget
+exhaustion during an incomplete body read, with costly measured prompt
+evaluation, but do not establish why the unfinished inference was slow or
+attribute the timeout exclusively to any one component.
+
+There was also a distinct deadline-enforcement defect: the proxy set the
+socket inactivity timeout once, before the request, while the body loop only
+checked its absolute deadline before and after `read1`. A late read could
+therefore block beyond the remaining session budget; the controller waits for
+that worker during cleanup. The local proxy now sets the next body read's
+socket timeout to the remaining deadline, failing closed if the CPython
+response socket is unavailable. It does not shorten or raise any configured
+budget, alter acceptance or claim to stop Ollama computation. Socket inactivity
+timeouts do not prove a hard wall-clock limit for trickled HTTP headers or
+internally repeated reads. Cloud transport is unchanged.
+
+The existing runtime/stdlib equivalence artifact from
+[51664797556](https://github.com/LMhdez/gaslux/actions/runs/51664797556/artifacts/17801263347)
+is reused for that run's CPython 3.14.4 environments; it is not a validation
+of these later proxy bytes. A socketpair regression and request-scope and witness
+tests ran on Windows Python 3.15 with import-only POSIX/socket-server shims;
+they are not Linux sandbox or end-to-end inference evidence. The normal
+Windows suite cannot import `resource`; Linux validation remains pending.
+This fix bounds an identified overrun, not the model's prefill or a successful
+edit. No new Qwen attempt was made: a causal explanation for the missing edit
+and a tested hypothesis capable of producing one remain open. No acceptance
+gate is relaxed.
+
+### Linux validation request — 2026-12-25 UTC
+
+The Owner authorized a controlled enable/restore of an existing workflow.
+The existing feature-factory pull-request `contracts` job runs the workspace
+suite on Ubuntu 24.04, including the local response deadline regression.
+Its model and publishing jobs do not run for #605's pull-request event.
+The exact PR merge composition must be checked against the candidate proxy
+and test blobs; a green general integrator check is not a substitute.
+Enabling the workflow also exposes its scheduled main-branch path, so the
+enable window must be short and restored before its next scheduled execution.
+No new Qwen attempt is justified by the deadline fix alone: it addresses
+cleanup overrun, not an evidenced cause of the missing model edit.
+
+The controlled pull-request run
+[51713374221](https://github.com/LMhdez/gaslux/actions/runs/51713374221/job/159862576629)
+passed the existing Ubuntu 24.04 `contracts` job on head
+`a45c6cf32950a31d014a60a96e0fa2224a9773fc` and merge composition
+`412ce50066d1285fbe7534b37578d3aa9b4351d7`. The composition's proxy and
+workspace-test blobs matched that head. All 36 workspace tests, including
+the socket deadline regression, passed; Qwen, model, publisher and other
+non-contract jobs were skipped. The workflow was restored to
+`disabled_manually`; CLOCK remained disabled. The run did not execute a
+model or establish successful generation.
+
+A subsequent regression exercises the proxy handler itself with socketpairs
+and a stalled local HTTP body. It requires a bodyless `502` and exactly one
+`UPSTREAM_BODY_TIMEOUT`, with no completed inference. On Windows with
+import-only shims, it passes with the fix and times out as expected when the
+deadline helper is disabled. Supported Linux validation of this additional
+test passed on Ubuntu 24.04 in
+[51713706133](https://github.com/LMhdez/gaslux/actions/runs/51713706133/job/159863619526),
+alongside the original deadline test and all 37 workspace tests. The run's
+head was `17944efade647fadd915155fde5a1e293031d224`, its checked-out merge
+composition was `a970d56dd1718c46761dcfbd4611442c1423b5b3`, and the proxy
+and test blobs matched the head. Model and publication jobs were skipped;
+the feature-factory workflow was restored to `disabled_manually`, and CLOCK
+remained disabled. This validates the offline boundary, not real Qwen
+recovery, Linux isolation under the model, or a full installer transaction.
+
+Implementação parcial, sujeita a Safety independente e integração. A Definition of Done
+integral **não está satisfeita**: falta uma comparação funcional real com estas alterações.
+Agente: OpenAI Codex; conta GitHub da execução: `Dinisiho`. Não há promoção de backend.
+
+## Baselines e investigação
+
+Checkout observado: `main@07885afb86a48ad44aeefefabaa342aa3bfa495b`;
+produto: `dev@b65d5127facef5fd065b972ea0b76222c9c7691e`.
+Foram consultados AGENTS.md, AI_POLICY.md, CONTRIBUTING.md, ARCHITECTURE.md,
+RELEASES.md, as skills context-management/failure-analysis/task-planning/history-reuse,
+os contratos funcionais, os quatro workflows de agentes e os módulos de isolamento,
+progresso, routing, checkpoint, geração e publicação relevantes.
+
+A [PR #601](https://github.com/LMhdez/gaslux/pull/601) é referência metodológica,
+não uma baseline de instalação completa. Usa mídia exata, pesquisa upstream,
+reutilização do laboratório Q4OS/Hop, diagnóstico do log série real e controlos
+negativos. Distingue live boot de instalação, retorno ao Windows e recuperação.
+O gerador atual já tem isolamento, escopos multificheiro, oráculos, migração de
+checkpoints como propostas não confiáveis e feedback limitado. Reutiliza-se isso.
+Não se repete o desenvolvimento Nobara.
+
+Observações verificadas:
+
+| Evidência | Resultado e implicação |
+|---|---|
+| [CLOCK #51288015909](https://github.com/LMhdez/gaslux/actions/runs/51288015909), log lido | 74 PRs de produto abertas antes/depois, redução zero, `ORPHAN_BRANCH` na #431. CI verde não mediu entrega funcional. |
+| [Factory #51293772366](https://github.com/LMhdez/gaslux/actions/runs/51293772366), log lido | `no_unclaimed_historical_reconciliation`; um ciclo pode terminar sem trabalho elegível. |
+| [Probe #51156466002](https://github.com/LMhdez/gaslux/actions/runs/51156466002), jobs/steps | Falhou no requisito de candidato Qwen aceite; o passo de geração terminou verde. Os logs/artefactos desse job devolveram HTTP 403, pelo que a causa interna não foi inferida. |
+| [PR #600](https://github.com/LMhdez/gaslux/pull/600), descrição e diff integrados | Documenta escrita seguida de timeout e leituras de ficheiro inexistente. O fence e o conselho para escrever diretamente já estão em main; não são reimplementados. |
+| Histórico #597 e execuções CLOCK recentes | O trigger inverso Integrator→CLOCK já foi removido. Cancelamentos de runs pendentes não provam cancelamento do modelo ativo: GitHub conserva apenas um pending por grupo, mesmo com `cancel-in-progress: false`. |
+
+As falhas têm causas de contrato, contexto, agendamento, elegibilidade e runtime,
+além do comportamento do modelo. As lacunas gerais descobertas por nome de módulo
+continuam a ter objetivos menos específicos que os contratos registados; este patch
+não certifica a conclusão funcional desses objetivos amplos.
+
+Documentação oficial consultada:
+
+- OpenCode [CLI](https://github.com/anomalyco/opencode/blob/v1.19.6/packages/web/src/content/docs/cli.mdx)
+  e [Zen](https://github.com/anomalyco/opencode/blob/v1.19.6/packages/web/src/content/docs/zen.mdx),
+  na versão usada. `--session`/`--continue` conservam sessões, mas não substituem a
+  revalidação externa dos bytes; não se restaura scratch arbitrário.
+- Ollama [context length](https://docs.ollama.com/context-length): contexto aumenta memória;
+  mantém-se o contexto revisto de 16384, não o máximo anunciado pelo modelo.
+- Catálogo Zen corrente e regras de admissão existentes: preço zero e ferramentas.
+  A documentação web OpenRouter devolveu HTTP 403; não se assumiu disponibilidade.
+- GitHub Actions [limites](https://docs.github.com/en/actions/reference/limits) e
+  [concorrência](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency).
+  Permanecem runners standard, limites existentes e serviços gratuitos admitidos.
+
+## Alterações integradas no mecanismo existente
+
+`prepare_task` produz um contrato antes da inferência: identidade/base, hash do objetivo,
+preimages/dependências, escopo, comando de aceitação, mínimo de casos e guardrails.
+Uma dependência GASLUX importada e ausente fora do escopo admitido bloqueia a geração.
+O objetivo textual não é duplicado no contexto. As sessões nativas conservam uma
+referência compacta à missão completa e ao papel da etapa atual.
+
+O orçamento de sessão usa a velocidade de descodificação medida no warmup e nas
+chamadas reais, com margem e estimativa menor para as duas edições de consumer dos
+contratos registados. Amostras inválidas usam os limites anteriores. Nenhuma medida
+pode aumentar os tetos de chamada, sessão ou job. O preflight de isolamento local
+passa a preceder o carregamento do modelo.
+
+Três rejeições consecutivas da mesma categoria no mesmo binding bloqueiam nova
+inferência. A segunda repetição já seleciona a reconstrução existente; o bloqueio
+fica fundamentado no relatório e no feedback persistido. Mudanças de contexto
+invalidam esse binding. Um checkpoint continua a ser revalidado antes desse bloqueio;
+aceitação, scope, AST, testes, Safety e Publisher mantêm-se separados.
+
+Cada tentativa recebe `mission_sha256` e métricas: sessões do modelo, checkpoints
+revalidados, tempo observado das chamadas de inferência, tempo de validação,
+tokens reportados e aceitação funcional do candidato. Uso de tokens ausente é `null`,
+nunca zero. Warmup permanece no campo próprio. Tempos de inferência incluem transporte;
+tempos de validação incluem verificações determinísticas, não apenas CPU de testes.
+Um checkpoint não conta como conclusão, e aceitação do gerador não significa integração.
+
+O piloto PR existente é autorizado também para a branch exata desta missão, com a
+lacuna real pendente `test-gap-q4os-preflight`. Continua local, sem credenciais cloud,
+sem Publisher e sem merge. Os gates de main dos jobs privilegiados não mudam.
+Não se criam workflows, agentes, serviços ou dependências de produção.
+
+## Validação reproduzível e limites
+
+```sh
+python3 -B -m unittest discover -s auto_tests/tests -p test_gaslux_opencode_dev_generator.py
+python3 -B -m unittest discover -s auto_tests/tests -p test_gaslux_dev_autonomy.py
+python3 -B -m unittest discover -s auto_tests/tests -p test_gaslux_agent_trusted_publish.py
+GASLUX_FUNCTIONAL_TEST_SOURCE=/path/to/2dcbca09531e2eed8860de366d1de5f17feed8e5 \
+  python3 -B -m unittest discover -s auto_tests/tests -p test_gaslux_functional_contracts.py
+python3 -B -m unittest discover -s auto_tests/tests -p test_gaslux_opencode_workspace.py
+```
+
+Passaram 72 testes de geração, 93 de autonomia, 17 do Publisher e 4 dos contratos
+com a fixture fixada pelo workflow. O dev atual já contém as funções e não serve
+como fixture de pré-implementação desses três contratos. A suíte workspace tem
+35 testes, com 2 falhas e 2 erros neste kernel sem Landlock; o resultado foi
+reproduzido no main base sem alterações. Não se omitiram esses testes.
+Sintaxe Python e `git diff --check` passam. Ruff não aponta problemas nas linhas
+acrescentadas; os ficheiros base já têm dívida de lint/formatação.
+Actionlint 1.7.7 valida o workflow com a exceção local da etiqueta `ubuntu-26.04`,
+que essa versão antiga não conhece e que os jobs reais já utilizam.
+
+Uma tentativa real com OpenCode 1.19.6, catálogo Zen corrente e dev exato recusou
+`LANDLOCK_UNAVAILABLE` em 0.02s, antes de inferência ou execução de testes.
+O ambiente não foi desprotegido para contornar essa recusa.
+A comparação real foi iniciada no CLOCK existente:
+[run #51296294107](https://github.com/LMhdez/gaslux/actions/runs/51296294107),
+`role=opencode-probe`, `probe_gap=test-gap-q4os-preflight`, `probe_provider=compare`.
+Usa main base, não este patch; o resultado e o ensaio PR posterior devem ser lidos
+nos checks dos respetivos SHAs. Não se infere um candidato aceite do estado do job.
+
+Não existe ainda um ganho de produtividade medido antes/depois. Para comparar,
+usar mesma missão, base, versões e critérios, e os receipts `gen-cloud.json` e
+`gen-local.json` do CLOCK. Comparar aceitação funcional, elapsed, tokens (ou
+indisponível), sessões/tentativas, revalidações, repetição e saídas do backlog.
+Não usar número de commits/PRs como produtividade. Os ensaios desta sessão não
+publicam candidatos nem introduzem intervenção humana dentro da geração;
+esta intervenção de engenharia não é contabilizada como autonomia do sistema.
+Não há estimativa inventada de tokens, taxa de sucesso ou custo faturado.
+
+## Critérios de aceitação
+
+| ID | Estado desta entrega |
+|---|---|
+| AC-01 | Contrato e dependências antes da inferência; objetivos gerais ainda exigem especificação funcional mais completa. |
+| AC-02 | Escopo multificheiro existente preservado e testes verdes; ensaio real multificheiro deste patch não demonstrado. |
+| AC-03 | Checkpoints existentes continuam sujeitos a revalidação; testes de recuperação verdes. Sem nova prova real de interrupção. |
+| AC-04 | Rotas/cooldown/fallback existentes preservados; prova real de recuperação deste patch pendente. |
+| AC-05 | Diagnósticos e reparação limitada preservados; testes verdes. |
+| AC-06 | Novo bloqueio de repetição com binding exato testado; reconstrução existente preservada. |
+| AC-07 | Testes de rejeição de scope, bytes, sintaxe, casos insuficientes e oráculos verdes; isolamento local bloqueado corretamente. |
+| AC-08 | Deduplicação existente preservada; suíte de autonomia verde. Sem publicação neste ensaio. |
+| AC-09 | Encaminhamento ao Safety/Integrator existente pela PR; integração não demonstrada. |
+| AC-10 | Serviços gratuitos admitidos e limites mantidos; sem hardware ou dependência paga novos. |
+| AC-11 | Pendente: o run real [51299425337](https://github.com/LMhdez/gaslux/actions/runs/51299425337/job/158476218841) terminou em `NATIVE_OPERATION_WITNESS`; seis chamadas Qwen não produziram edição nem teste. Não há recuperação funcional demonstrada. |
+| AC-12 | Pendente: o run cloud [51296294107](https://github.com/LMhdez/gaslux/actions/runs/51296294107) terminou sem candidato aceite (`UPSTREAM_UNAVAILABLE`/503 e quota 429); não prova disponibilidade ou aceitação atual. |
+| AC-13 | Não demonstrado: métricas foram acrescentadas, mas não existe comparação controlada antes/depois no mesmo runtime e missão. |
+| AC-14 | Os 186 testes principais reportados e os quatro testes focados mais recentes passaram localmente; as 4 falhas/erros da suíte workspace são baseline. Linux, CI no candidato atual, Safety independente e aceitação funcional permanecem pendentes. |
+
+A regra ativa `gaslux-production-target-confinement` impede atualizações de branches
+fora de main/dev/stable. Não se altera a regra nem se usa bypass. Resultados posteriores
+podem ser anexados ao corpo da PR sem modificar os bytes testados. Não há autorização
+para stable, discos físicos ou para o implementador aprovar o próprio Safety.
+
+Este dossier contém apenas AC-01 a AC-14. Não foi localizada definição canónica para
+AC-15 a AC-25 no material local nem na pesquisa direcionada por `AC01`, `AC-25` ou
+`GASLUX-AUTONOMOUS-COMPLETION-01`; não se inventam critérios ou estados para os 11 itens.
+O conteúdo AC disponível e esta atualização permanecem locais, sem permissão de push.
+
+## Adenda dos logs reais após a primeira publicação
+
+O conector GitHub da mesma conta conseguiu ler o job histórico cujo download CLI
+fora recusado. O run #51156466002 durou 401.56s na geração local e recusou
+`NATIVE_COMMAND_SCOPE`, com cinco erros bash e dois read. A observação inicial de
+HTTP 403 continua a descrever o cliente CLI, não indisponibilidade absoluta da prova.
+
+O run #51296294107 terminou em falha. A cloud gastou 25.27s, com Gemini recusado
+por `UPSTREAM_UNAVAILABLE`/HTTP 503 após chamadas completadas e OpenRouter por
+quota HTTP 429; ambos sem candidato aceite. A fallback local gastou 699.75s e
+recusou `CLI_TIMEOUT`/`UPSTREAM_HEADERS_TIMEOUT`. No primeiro request nativo,
+325.987s foram avaliação do prompt e 7.029s descodificação: atribuir a duração
+apenas à velocidade de geração seria um diagnóstico errado.
+
+Estes logs motivaram uma correção local: `token_usage` pode conter `null` em
+chamadas interrompidas. A primeira publicação não tratava esse valor no resumo.
+O resumo corrigido mantém consumo desconhecido e a estimativa de sessão acrescenta
+o tempo de avaliação dos prompts observado, sempre sob os mesmos tetos.
+Os testes de regressão incluem ambos os casos. O corpo da PR identifica separadamente
+o HEAD remoto e a correção local se a regra nativa impedir a atualização normal.
