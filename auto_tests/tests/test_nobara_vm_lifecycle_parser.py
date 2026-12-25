@@ -1,4 +1,5 @@
 """Tests for strict VM lifecycle receipt parsing (N08 negative controls)."""
+
 from __future__ import annotations
 
 import sys
@@ -19,8 +20,7 @@ BOOT_ID_2 = "11111111-2222-3333-4444-555555555555"
 
 def test_parse_phase_receipt_rejects_command_echo():
     echoed = (
-        'echo "GASLUX_RECEIPT_FIRST_BOOT_OS_ID=nobara"\n'
-        'echo "GASLUX_RECEIPT_FIRST_BOOT_RC=0"\n'
+        'echo "GASLUX_RECEIPT_FIRST_BOOT_OS_ID=nobara"\necho "GASLUX_RECEIPT_FIRST_BOOT_RC=0"\n'
     )
     with pytest.raises(LifecycleReceiptError):
         parse_phase_receipt(echoed, phase="FIRST_BOOT")
@@ -198,10 +198,7 @@ def test_disposable_plan_and_state_pass_real_validators(tmp_path: Path):
 def test_parse_phase_receipt_rejects_duplicate_keys():
     from gaslux_nobara_vm_lifecycle import LifecycleReceiptError, parse_phase_receipt
 
-    dup_log = (
-        "GASLUX_RECEIPT_INSTALL_RC=0\n"
-        "GASLUX_RECEIPT_INSTALL_RC=1\n"
-    )
+    dup_log = "GASLUX_RECEIPT_INSTALL_RC=0\nGASLUX_RECEIPT_INSTALL_RC=1\n"
     with pytest.raises(LifecycleReceiptError, match="duplicate receipt key"):
         parse_phase_receipt(dup_log, phase="INSTALL")
 
@@ -213,3 +210,164 @@ def test_preflight_runner_environment_rejects_missing_tool(monkeypatch, tmp_path
     with pytest.raises(SystemExit, match="Missing required host tools"):
         preflight_runner_environment(tmp_path)
 
+
+@pytest.mark.parametrize(
+    ("status", "pkg_before", "pkg_after", "changed_count", "gpg_verified", "rc"),
+    [
+        (
+            "PASS_NO_VERSION_CHANGE",
+            "nobara-release-44-8.fc44.noarch",
+            "nobara-release-44-8.fc44.noarch",
+            "0",
+            "true",
+            "0",
+        ),
+        (
+            "PASS_NO_VERSION_CHANGE",
+            "nobara-release-44-8.fc44.noarch",
+            "nobara-release-44-9.fc44.noarch",
+            "1",
+            "true",
+            "0",
+        ),
+        (
+            "SKIPPED_OFFLINE",
+            "nobara-release-44-8.fc44.noarch",
+            "nobara-release-44-8.fc44.noarch",
+            "0",
+            "false",
+            "0",
+        ),
+        (
+            "FAIL_NO_VERSION_CHANGE",
+            "nobara-release-44-8.fc44.noarch",
+            "nobara-release-44-8.fc44.noarch",
+            "0",
+            "true",
+            "1",
+        ),
+        ("FAIL_OFFLINE", "unknown", "unknown", "0", "false", "1"),
+        (
+            "PASS_VERSION_CHANGED",
+            "nobara-release-44-8.fc44.noarch",
+            "nobara-release-44-8.fc44.noarch",
+            "1",
+            "true",
+            "0",
+        ),
+        (
+            "PASS_VERSION_CHANGED",
+            "nobara-release-44-8.fc44.noarch",
+            "nobara-release-44-9.fc44.noarch",
+            "0",
+            "true",
+            "0",
+        ),
+        (
+            "PASS_VERSION_CHANGED",
+            "nobara-release-44-8.fc44.noarch",
+            "nobara-release-44-9.fc44.noarch",
+            "1",
+            "false",
+            "0",
+        ),
+        ("PASS_VERSION_CHANGED", "unknown", "nobara-release-44-9.fc44.noarch", "1", "true", "0"),
+    ],
+)
+def test_parse_update_receipt_rejects_no_change_offline_and_unverified(
+    status: str,
+    pkg_before: str,
+    pkg_after: str,
+    changed_count: str,
+    gpg_verified: str,
+    rc: str,
+):
+    log = (
+        f"GASLUX_RECEIPT_UPDATE_PKG_BEFORE={pkg_before}\n"
+        f"GASLUX_RECEIPT_UPDATE_PKG_AFTER={pkg_after}\n"
+        f"GASLUX_RECEIPT_UPDATE_CHANGED_RPM_COUNT={changed_count}\n"
+        f"GASLUX_RECEIPT_UPDATE_GPG_VERIFIED={gpg_verified}\n"
+        f"GASLUX_RECEIPT_UPDATE_STATUS={status}\n"
+        f"GASLUX_RECEIPT_UPDATE_RC={rc}\n"
+    )
+    with pytest.raises(LifecycleReceiptError):
+        parse_phase_receipt(log, phase="UPDATE")
+
+
+def test_parse_update_receipt_accepts_real_version_change_and_kernel_change():
+    pkg_log = (
+        "GASLUX_RECEIPT_UPDATE_PKG_NAME=tzdata.noarch\n"
+        "GASLUX_RECEIPT_UPDATE_PKG_BEFORE=tzdata-2026a-1.fc44.noarch\n"
+        "GASLUX_RECEIPT_UPDATE_PKG_AFTER=tzdata-2026b-1.fc44.noarch\n"
+        "GASLUX_RECEIPT_UPDATE_KERNEL_BEFORE=7.3.8-201.nobara.fc44.x86_64\n"
+        "GASLUX_RECEIPT_UPDATE_KERNEL_AFTER=7.3.8-201.nobara.fc44.x86_64\n"
+        "GASLUX_RECEIPT_UPDATE_CHANGED_RPM_COUNT=1\n"
+        "GASLUX_RECEIPT_UPDATE_GPG_VERIFIED=true\n"
+        "GASLUX_RECEIPT_UPDATE_STATUS=PASS_VERSION_CHANGED\n"
+        "GASLUX_RECEIPT_UPDATE_RC=0\n"
+    )
+    parsed = parse_phase_receipt(pkg_log, phase="UPDATE")
+    assert parsed["STATUS"] == "PASS_VERSION_CHANGED"
+    assert parsed["PKG_AFTER"] == "tzdata-2026b-1.fc44.noarch"
+
+    kernel_log = (
+        "GASLUX_RECEIPT_UPDATE_PKG_NAME=kernel-core.x86_64\n"
+        "GASLUX_RECEIPT_UPDATE_PKG_BEFORE=kernel-core-7.3.8-201.nobara.fc44.x86_64\n"
+        "GASLUX_RECEIPT_UPDATE_PKG_AFTER=kernel-core-7.3.8-201.nobara.fc44.x86_64\n"
+        "GASLUX_RECEIPT_UPDATE_KERNEL_BEFORE=7.3.8-201.nobara.fc44.x86_64\n"
+        "GASLUX_RECEIPT_UPDATE_KERNEL_AFTER=7.3.9-201.nobara.fc44.x86_64\n"
+        "GASLUX_RECEIPT_UPDATE_CHANGED_RPM_COUNT=2\n"
+        "GASLUX_RECEIPT_UPDATE_GPG_VERIFIED=true\n"
+        "GASLUX_RECEIPT_UPDATE_STATUS=PASS_VERSION_CHANGED\n"
+        "GASLUX_RECEIPT_UPDATE_RC=0\n"
+    )
+    parsed_k = parse_phase_receipt(kernel_log, phase="UPDATE")
+    assert parsed_k["KERNEL_AFTER"] == "7.3.9-201.nobara.fc44.x86_64"
+
+
+def test_parse_update_receipt_rejects_command_echo():
+    echoed = (
+        'echo "GASLUX_RECEIPT_UPDATE_STATUS=PASS_VERSION_CHANGED"\n'
+        'echo "GASLUX_RECEIPT_UPDATE_RC=0"\n'
+    )
+    with pytest.raises(LifecycleReceiptError):
+        parse_phase_receipt(echoed, phase="UPDATE")
+
+
+def test_parse_rollback_and_persistence_receipts():
+    valid_rb = (
+        "GASLUX_RECEIPT_ROLLBACK_BOOTNEXT_CLEARED=true\n"
+        "GASLUX_RECEIPT_ROLLBACK_WIN_BOOT_FIRST=true\n"
+        "GASLUX_RECEIPT_ROLLBACK_RC=0\n"
+    )
+    assert parse_phase_receipt(valid_rb, phase="ROLLBACK")["RC"] == "0"
+
+    for bad_rb in (
+        "GASLUX_RECEIPT_ROLLBACK_RC=0\n",
+        "GASLUX_RECEIPT_ROLLBACK_BOOTNEXT_CLEARED=false\nGASLUX_RECEIPT_ROLLBACK_WIN_BOOT_FIRST=true\nGASLUX_RECEIPT_ROLLBACK_RC=0\n",
+        "GASLUX_RECEIPT_ROLLBACK_BOOTNEXT_CLEARED=true\nGASLUX_RECEIPT_ROLLBACK_WIN_BOOT_FIRST=false\nGASLUX_RECEIPT_ROLLBACK_RC=0\n",
+    ):
+        with pytest.raises(LifecycleReceiptError):
+            parse_phase_receipt(bad_rb, phase="ROLLBACK")
+
+    assert (
+        parse_phase_receipt("GASLUX_RECEIPT_PERSISTENCE_RC=0\n", phase="PERSISTENCE")["RC"] == "0"
+    )
+    with pytest.raises(LifecycleReceiptError):
+        parse_phase_receipt("GASLUX_RECEIPT_PERSISTENCE_RC=1\n", phase="PERSISTENCE")
+
+
+def test_parse_update_receipt_rejects_bogus_kernel_release():
+    bogus_kernel_log = (
+        "GASLUX_RECEIPT_UPDATE_PKG_NAME=kernel-core.x86_64\n"
+        "GASLUX_RECEIPT_UPDATE_PKG_BEFORE=kernel-core-7.3.8-201.nobara.fc44.x86_64\n"
+        "GASLUX_RECEIPT_UPDATE_PKG_AFTER=kernel-core-7.3.8-201.nobara.fc44.x86_64\n"
+        "GASLUX_RECEIPT_UPDATE_KERNEL_BEFORE=foo\n"
+        "GASLUX_RECEIPT_UPDATE_KERNEL_AFTER=bar\n"
+        "GASLUX_RECEIPT_UPDATE_CHANGED_RPM_COUNT=1\n"
+        "GASLUX_RECEIPT_UPDATE_GPG_VERIFIED=true\n"
+        "GASLUX_RECEIPT_UPDATE_STATUS=PASS_VERSION_CHANGED\n"
+        "GASLUX_RECEIPT_UPDATE_RC=0\n"
+    )
+    with pytest.raises(LifecycleReceiptError, match="valid kernel release"):
+        parse_phase_receipt(bogus_kernel_log, phase="UPDATE")

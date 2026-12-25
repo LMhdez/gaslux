@@ -14,16 +14,28 @@ sys.path.insert(0, str(ROOT / "assets/live"))
 from gaslux_lab_media_probe import ProbeRefusal  # noqa: E402
 from gaslux_nobara_calamares_adapter import (  # noqa: E402
     GASLUX_BOOT_LOADER,
+    NOBARA_PINNED_CHECKSUM_URL,
     NOBARA_PINNED_ISO_FILES,
+    NOBARA_PINNED_ISO_NAME,
+    NOBARA_PINNED_ISO_SHA256,
+    NOBARA_PINNED_ISO_SIZE_BYTES,
+    NOBARA_PINNED_ISO_URL,
     assert_no_calamares_nvram_writes,
+    compute_restored_boot_order,
     format_owned_efi_marker,
     grub_esp_stub_config,
     plan_nobara_efi_nvram_delegation,
+    plan_nobara_full_uninstall,
     plan_nobara_rollback,
     plan_nobara_update_persistence,
     validate_nobara_geometry,
     verify_nobara_calamares_iso_files,
+    verify_nobara_esp_nvram_rollback,
+    verify_nobara_full_uninstall,
+    verify_nobara_iso_provenance,
+    verify_nobara_package_update_delta,
     verify_nobara_premounted_target,
+    verify_nobara_rpm_gpg_policy,
 )
 
 ROOT_UUID = "12345678-1234-1234-1234-123456789abc"
@@ -159,12 +171,18 @@ def test_nobara_efi_adapter_rejects_foreign_or_unowned_efi_dir_before_write(tmp_
             "bash",
             str(adapter),
             "--apply-lab-vm",
-            "--esp-mount", str(esp),
-            "--root-uuid", ROOT_UUID,
-            "--recovery-run-id", RUN_ID,
-            "--esp-num", "1",
-            "--esp-guid", ESP_GUID,
-            "--efi-stage-dir", str(stage_dir),
+            "--esp-mount",
+            str(esp),
+            "--root-uuid",
+            ROOT_UUID,
+            "--recovery-run-id",
+            RUN_ID,
+            "--esp-num",
+            "1",
+            "--esp-guid",
+            ESP_GUID,
+            "--efi-stage-dir",
+            str(stage_dir),
         ],
         env={**os.environ, "GASLUX_NOBARA_LAB_VM_WRITE_OPT_IN": "1"},
         capture_output=True,
@@ -439,6 +457,7 @@ def test_nobara_efi_rollback_refuses_nvram_mutation_before_ownership_proof(tmp_p
     efi_dir.mkdir(parents=True)
     ms_dir.mkdir(parents=True)
     (ms_dir / "bootmgfw.efi").write_text("MZ_SYNTHETIC", encoding="utf-8")
+    (ms_dir / "BCD").write_text("SYNTHETIC_BCD", encoding="utf-8")
     (efi_dir / ".libertix-owner").write_text(
         format_owned_efi_marker(
             recovery_run_id=RUN_ID,
@@ -456,7 +475,7 @@ def test_nobara_efi_rollback_refuses_nvram_mutation_before_ownership_proof(tmp_p
     fake_efi.write_text(
         "#!/bin/bash\n"
         f"echo \"$*\" >> '{calls_log}'\n"
-        "if [[ \"$1\" == \"-v\" ]]; then\n"
+        'if [[ "$1" == "-v" ]]; then\n'
         "  printf 'Boot0002* Libertix\\tHD(1,GPT,"
         + ESP_GUID
         + ",0x800,0x32000)/\\\\EFI\\\\Libertix\\\\shimx64.efi\\n'\n"
@@ -586,7 +605,7 @@ def test_nobara_efi_bridge_rejects_bad_esp_mount_and_disk_identity(tmp_path: Pat
     fake_efi.write_text(
         "#!/bin/bash\n"
         f"echo \"$*\" >> '{calls_log}'\n"
-        "if [[ \"$1\" == \"-v\" ]]; then exit 0; fi\n"
+        'if [[ "$1" == "-v" ]]; then exit 0; fi\n'
         "exit 99\n",
         encoding="utf-8",
     )
@@ -595,9 +614,9 @@ def test_nobara_efi_bridge_rejects_bad_esp_mount_and_disk_identity(tmp_path: Pat
     fake_findmnt = fake_bin / "findmnt"
     fake_findmnt.write_text(
         "#!/bin/bash\n"
-        "if [[ \"$*\" == *\"SOURCE\"* ]]; then echo /dev/loop99p1; exit 0; fi\n"
-        "if [[ \"$*\" == *\"FSTYPE\"* ]]; then echo ext4; exit 0; fi\n"
-        "if [[ \"$*\" == *\"OPTIONS\"* ]]; then echo rw,relatime; exit 0; fi\n"
+        'if [[ "$*" == *"SOURCE"* ]]; then echo /dev/loop99p1; exit 0; fi\n'
+        'if [[ "$*" == *"FSTYPE"* ]]; then echo ext4; exit 0; fi\n'
+        'if [[ "$*" == *"OPTIONS"* ]]; then echo rw,relatime; exit 0; fi\n'
         "exit 1\n",
         encoding="utf-8",
     )
@@ -653,18 +672,24 @@ def test_synthetic_bcd_guard_confined_to_nobara_fixture(tmp_path: Path) -> None:
     env["GASLUX_LAB_SYNTHETIC_ESP"] = "1"
     env["GASLUX_NOBARA_LAB_VM_WRITE_OPT_IN"] = "1"
     # Even with all flags set, non-SYNTHETIC_BCD content must NOT take the bypass.
-    res = subprocess.run(["bash", "-c", script], env=env, capture_output=True, text=True, check=False)
+    res = subprocess.run(
+        ["bash", "-c", script], env=env, capture_output=True, text=True, check=False
+    )
     assert "skipping BCD hive edit" not in (res.stdout + res.stderr)
 
     # With non-nobara distro, even SYNTHETIC_BCD must NOT take the bypass.
     bcd.write_text("SYNTHETIC_BCD", encoding="utf-8")
     env["DISTRIBUTION_ID"] = "mint"
-    res2 = subprocess.run(["bash", "-c", script], env=env, capture_output=True, text=True, check=False)
+    res2 = subprocess.run(
+        ["bash", "-c", script], env=env, capture_output=True, text=True, check=False
+    )
     assert "skipping BCD hive edit" not in (res2.stdout + res2.stderr)
 
     # Valid Nobara synthetic fixture takes the bypass cleanly.
     env["DISTRIBUTION_ID"] = "nobara"
-    res3 = subprocess.run(["bash", "-c", script], env=env, capture_output=True, text=True, check=False)
+    res3 = subprocess.run(
+        ["bash", "-c", script], env=env, capture_output=True, text=True, check=False
+    )
     assert res3.returncode == 0
     assert "skipping BCD hive edit" in (res3.stdout + res3.stderr)
 
@@ -673,7 +698,7 @@ def test_nobara_early_admission_denies_without_rollback(tmp_path: Path) -> None:
     src = (ROOT / "assets/live/libertix-install-main.sh").read_text(encoding="utf-8")
     fn_start = src.index("assert_nobara_early_write_admission_or_exit() {")
     fn_end = src.index(
-        "\nif [ \"$DISTRIBUTION_ID\" = \"nobara\" ]; then\n"
+        '\nif [ "$DISTRIBUTION_ID" = "nobara" ]; then\n'
         "    assert_nobara_early_write_admission_or_exit",
         fn_start,
     )
@@ -709,13 +734,16 @@ def test_nobara_early_admission_denies_without_rollback(tmp_path: Path) -> None:
         script = (
             f"die() {{ echo CALLED_DIE >> '{sentinel}'; exit 99; }}\n"
             f"fail_and_exit() {{ echo CALLED_FAIL >> '{sentinel}'; exit 99; }}\n"
-            f"rollback_windows_layout_best_effort() {{ echo CALLED_ROLLBACK >> '{sentinel}'; exit 99; }}\n"
+            f"rollback_windows_layout_best_effort() "
+            f"{{ echo CALLED_ROLLBACK >> '{sentinel}'; exit 99; }}\n"
             f"{traps_text}\n"
             "trap on_exit EXIT\n"
             f"{fn_text}\n"
             "assert_nobara_early_write_admission_or_exit\n"
         )
-        return subprocess.run(["bash", "-c", script], env=env, capture_output=True, text=True, check=False)
+        return subprocess.run(
+            ["bash", "-c", script], env=env, capture_output=True, text=True, check=False
+        )
 
     # Negative: missing opt-in must NOT trigger on_exit -> fail_and_exit / rollback
     r1 = _run_gate(GASLUX_NOBARA_LAB_VM_WRITE_OPT_IN="0")
@@ -737,7 +765,7 @@ def test_nobara_early_admission_denies_without_rollback(tmp_path: Path) -> None:
     assert r4.returncode == 1 and "NOBARA_ADMISSION_DENIED" in r4.stderr
     assert not sentinel.exists()
 
-    # Negative: unexpected early exit while Nobara admission is still pending (even with inherited env=authorized)
+    # Negative: unexpected early exit while Nobara admission is pending (even with env=authorized).
     pending_err = subprocess.run(
         [
             "bash",
@@ -816,7 +844,9 @@ def test_nobara_efi_plan_binding_canonical_fields(tmp_path: Path) -> None:
     plan_file.write_text(json.dumps(plan), encoding="utf-8")
 
     sh_src = (ROOT / "assets/live/gaslux-nobara-efi-adapter.sh").read_text(encoding="utf-8")
-    py_start = sh_src.index("python3 - <<'PY' || die \"Refusing EFI operation: ESP mount or disk identity")
+    py_start = sh_src.index(
+        "python3 - <<'PY' || die \"Refusing EFI operation: ESP mount or disk identity"
+    )
     py_body_start = sh_src.index("import json\n", py_start)
     py_body_end = sh_src.index("\nPY\n", py_body_start)
     py_snippet = sh_src[py_body_start:py_body_end]
@@ -829,7 +859,13 @@ def test_nobara_efi_plan_binding_canonical_fields(tmp_path: Path) -> None:
         "GASLUX_ESP_START": str(1048576),
         "GASLUX_DISK_PTUUID": disk_guid,
     }
-    ok = subprocess.run([sys.executable, "-c", py_snippet], env=base_env, capture_output=True, text=True, check=False)
+    ok = subprocess.run(
+        [sys.executable, "-c", py_snippet],
+        env=base_env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
     assert ok.returncode == 0, ok.stderr
 
     for bad_key, bad_val in (
@@ -863,7 +899,7 @@ def test_nobara_efi_bridge_requires_disk_and_canonical_parent(tmp_path: Path) ->
     fake_efi.write_text(
         "#!/bin/bash\n"
         f"echo \"$*\" >> '{calls_log}'\n"
-        "if [[ \"$1\" == \"-v\" ]]; then exit 0; fi\n"
+        'if [[ "$1" == "-v" ]]; then exit 0; fi\n'
         "exit 99\n",
         encoding="utf-8",
     )
@@ -947,3 +983,457 @@ def test_plan_nobara_rollback_rejects_incomplete_marker() -> None:
             owner_marker_text=f"{RUN_ID}\n",
             require_windows_entry=False,
         )
+
+
+def test_verify_nobara_iso_provenance_enforces_pinned_metadata() -> None:
+    ok = verify_nobara_iso_provenance(
+        iso_name=NOBARA_PINNED_ISO_NAME,
+        iso_url=NOBARA_PINNED_ISO_URL,
+        size_bytes=NOBARA_PINNED_ISO_SIZE_BYTES,
+        sha256=NOBARA_PINNED_ISO_SHA256,
+        checksum_url=NOBARA_PINNED_CHECKSUM_URL,
+    )
+    assert ok["provenanceVerified"] is True
+    assert ok["detachedIsoSignatureAvailable"] is False
+    assert ok["writeAuthorized"] is False
+
+    for kwargs in (
+        {"iso_name": "Nobara-44-Official-2026-08-28.iso"},
+        {"iso_url": f"http://nobara-images.nobaraproject.org/{NOBARA_PINNED_ISO_NAME}"},
+        {"iso_url": f"https://mirror.example.invalid/{NOBARA_PINNED_ISO_NAME}"},
+        {"size_bytes": NOBARA_PINNED_ISO_SIZE_BYTES + 1},
+        {"sha256": "0" * 64},
+        {"checksum_url": "https://mirror.example.invalid/checksum.sha256sum"},
+    ):
+        params = {
+            "iso_name": NOBARA_PINNED_ISO_NAME,
+            "iso_url": NOBARA_PINNED_ISO_URL,
+            "size_bytes": NOBARA_PINNED_ISO_SIZE_BYTES,
+            "sha256": NOBARA_PINNED_ISO_SHA256,
+            "checksum_url": NOBARA_PINNED_CHECKSUM_URL,
+            **kwargs,
+        }
+        with pytest.raises(ProbeRefusal):
+            verify_nobara_iso_provenance(**params)
+
+
+def test_verify_nobara_rpm_gpg_policy(tmp_path: Path) -> None:
+    rootfs = tmp_path / "nobara-root"
+    gpg_dir = rootfs / "etc/pki/rpm-gpg"
+    repos_dir = rootfs / "etc/yum.repos.d"
+    gpg_dir.mkdir(parents=True)
+    repos_dir.mkdir(parents=True)
+
+    (gpg_dir / "RPM-GPG-KEY-nobara-pubkey").write_text("KEY-NOBARA", encoding="utf-8")
+    (gpg_dir / "RPM-GPG-KEY-fedora-44-primary").write_text("KEY-FEDORA-44", encoding="utf-8")
+    # Safe internal symlink should be accepted.
+    (gpg_dir / "RPM-GPG-KEY-fedora-44-x86_64").symlink_to("RPM-GPG-KEY-fedora-44-primary")
+    (repos_dir / "nobara.repo").write_text(
+        "[nobara]\nenabled=1\ngpgcheck=1\nrepo_gpgcheck=0\n"
+        "[nobara-disabled]\nenabled=0\ngpgcheck=0\n",
+        encoding="utf-8",
+    )
+
+    res = verify_nobara_rpm_gpg_policy(rootfs)
+    assert res["rpmGpgPolicyVerified"] is True
+    assert res["writeAuthorized"] is False
+
+    # Disabled gpgcheck in an enabled repo must fail closed.
+    (repos_dir / "bad.repo").write_text("[bad]\nenabled=1\ngpgcheck=0\n", encoding="utf-8")
+    with pytest.raises(ProbeRefusal, match="disables RPM GPG checking"):
+        verify_nobara_rpm_gpg_policy(rootfs)
+    (repos_dir / "bad.repo").unlink()
+
+    # Missing gpgcheck without [main] default must fail closed.
+    (repos_dir / "omit.repo").write_text("[omit]\nenabled=1\n", encoding="utf-8")
+    with pytest.raises(ProbeRefusal, match="omits gpgcheck=1"):
+        verify_nobara_rpm_gpg_policy(rootfs)
+
+    # With [main] gpgcheck=1 default, omitted per-repo gpgcheck passes.
+    (rootfs / "etc/dnf").mkdir(parents=True)
+    (rootfs / "etc/dnf/dnf.conf").write_text("[main]\ngpgcheck=True\n", encoding="utf-8")
+    assert verify_nobara_rpm_gpg_policy(rootfs)["rpmGpgPolicyVerified"] is True
+    (repos_dir / "omit.repo").unlink()
+
+    # Symlink escaping /etc/pki/rpm-gpg must fail closed.
+    outside = tmp_path / "outside-key"
+    outside.write_text("OUTSIDE", encoding="utf-8")
+    (gpg_dir / "RPM-GPG-KEY-nobara-escape").symlink_to(outside)
+    with pytest.raises(ProbeRefusal, match="Symlink escapes"):
+        verify_nobara_rpm_gpg_policy(rootfs)
+    (gpg_dir / "RPM-GPG-KEY-nobara-escape").unlink()
+
+    # Missing Nobara key must fail closed.
+    (gpg_dir / "RPM-GPG-KEY-nobara-pubkey").unlink()
+    with pytest.raises(ProbeRefusal, match="RPM-GPG-KEY-nobara-"):
+        verify_nobara_rpm_gpg_policy(rootfs)
+
+
+def test_verify_nobara_package_update_delta_rejects_false_pass() -> None:
+    ok_pkg = verify_nobara_package_update_delta(
+        update_status="PASS_VERSION_CHANGED",
+        pkg_before="tzdata-2026a-1.fc44.noarch",
+        pkg_after="tzdata-2026b-1.fc44.noarch",
+        gpg_verified=True,
+    )
+    assert ok_pkg["packageVersionChanged"] is True
+    assert ok_pkg["changedPackageCount"] == 1
+    assert ok_pkg["writeAuthorized"] is False
+
+    ok_multi = verify_nobara_package_update_delta(
+        update_status="PASS_VERSION_CHANGED",
+        updated_packages=[
+            ("tzdata", "tzdata-2026a-1.fc44.noarch", "tzdata-2026b-1.fc44.noarch"),
+            ("curl", "curl-8.10.0-1.fc44.x86_64", "curl-8.10.1-1.fc44.x86_64"),
+        ],
+        gpg_verified=True,
+    )
+    assert ok_multi["changedPackageCount"] == 2
+
+    ok_kernel = verify_nobara_package_update_delta(
+        update_status="PASS_VERSION_CHANGED",
+        kernel_before="7.3.8-201.nobara.fc44.x86_64",
+        kernel_after="7.3.9-201.nobara.fc44.x86_64",
+        gpg_verified=True,
+    )
+    assert ok_kernel["kernelVersionChanged"] is True
+
+    # Negative controls: PASS_NO_VERSION_CHANGE, offline, unverified GPG, unchanged NEVRA.
+    for kwargs in (
+        {
+            "update_status": "PASS_NO_VERSION_CHANGE",
+            "pkg_before": "nobara-release-44-8.fc44.noarch",
+            "pkg_after": "nobara-release-44-8.fc44.noarch",
+        },
+        {
+            "update_status": "SKIPPED_OFFLINE",
+            "pkg_before": "nobara-release-44-8.fc44.noarch",
+            "pkg_after": "nobara-release-44-9.fc44.noarch",
+        },
+        {
+            "update_status": "PASS_VERSION_CHANGED",
+            "repo_offline": True,
+            "pkg_before": "nobara-release-44-8.fc44.noarch",
+            "pkg_after": "nobara-release-44-9.fc44.noarch",
+        },
+        {
+            "update_status": "PASS_VERSION_CHANGED",
+            "gpg_verified": False,
+            "pkg_before": "nobara-release-44-8.fc44.noarch",
+            "pkg_after": "nobara-release-44-9.fc44.noarch",
+        },
+        {
+            "update_status": "PASS_VERSION_CHANGED",
+            "pkg_before": "nobara-release-44-8.fc44.noarch",
+            "pkg_after": "nobara-release-44-8.fc44.noarch",
+        },
+        {
+            "update_status": "PASS_VERSION_CHANGED",
+            "updated_packages": [
+                ("tzdata", "tzdata-2026a-1.fc44.noarch", "tzdata-2026a-1.fc44.noarch")
+            ],
+        },
+        {
+            "update_status": "PASS_VERSION_CHANGED",
+            "pkg_before": "unknown",
+            "pkg_after": "nobara-release-44-9.fc44.noarch",
+        },
+        {"update_status": "FAIL_NO_VERSION_CHANGE"},
+    ):
+        with pytest.raises(ProbeRefusal):
+            verify_nobara_package_update_delta(**kwargs)
+
+
+def test_compute_restored_boot_order() -> None:
+    assert compute_restored_boot_order(
+        ["0002", "0003", "0001", "0000", "0003"],
+        remove_bootnums={"0002"},
+        windows_bootnum="0001",
+    ) == ("0001", "0003", "0000")
+    with pytest.raises(ProbeRefusal, match="Refusing to remove Windows Boot Manager"):
+        compute_restored_boot_order(
+            ["0002", "0001"],
+            remove_bootnums={"0001"},
+            windows_bootnum="0001",
+        )
+
+
+def test_plan_and_verify_nobara_full_uninstall() -> None:
+    marker = format_owned_efi_marker(
+        recovery_run_id=RUN_ID,
+        bootnum="0002",
+        esp_partition_number=1,
+        esp_partition_guid=ESP_GUID,
+    )
+    nvram_before = "BootNext: 0002\nBootOrder: 0002,0000,0001\n" + EFIBOOTMGR_SAMPLE
+    plan = plan_nobara_full_uninstall(
+        efibootmgr_verbose_output=nvram_before,
+        recovery_run_id=RUN_ID,
+        esp_partition_number=1,
+        esp_partition_guid=ESP_GUID,
+        owner_marker_text=marker,
+        root_owner_marker_text=f"{RUN_ID}\n",
+        root_partition_number=4,
+        windows_partition_number=2,
+        recovery_partition_number=3,
+        root_partition_mounted=False,
+        root_partition_extent_matches_plan=True,
+        windows_boot_manager_present=True,
+        windows_bcd_present=True,
+    )
+    assert plan["deleteOwnedBootNum"] == "0002"
+    assert plan["clearBootNext"] is True
+    assert plan["restoredBootOrder"] == ("0001", "0000")
+    assert plan["removeRootPartitionNumber"] == 4
+    assert plan["preservePartitions"] == (1, 2, 3)
+    assert plan["writeAuthorized"] is False
+
+    # Negative planning cases.
+    base_plan_kwargs = {
+        "efibootmgr_verbose_output": nvram_before,
+        "recovery_run_id": RUN_ID,
+        "esp_partition_number": 1,
+        "esp_partition_guid": ESP_GUID,
+        "owner_marker_text": marker,
+        "root_owner_marker_text": RUN_ID,
+        "root_partition_number": 4,
+        "windows_partition_number": 2,
+        "recovery_partition_number": 3,
+        "root_partition_mounted": False,
+        "root_partition_extent_matches_plan": True,
+        "windows_boot_manager_present": True,
+        "windows_bcd_present": True,
+    }
+    for overrides in (
+        {"root_owner_marker_text": "f" * 32},
+        {"root_partition_number": 1},
+        {"root_partition_number": 2},
+        {"root_partition_number": 3},
+        {"root_partition_mounted": True},
+        {"root_partition_extent_matches_plan": False},
+        {"windows_boot_manager_present": False},
+        {"windows_bcd_present": False},
+    ):
+        with pytest.raises(ProbeRefusal):
+            plan_nobara_full_uninstall(**{**base_plan_kwargs, **overrides})
+
+    # Post-uninstall verification.
+    sha_a = "a" * 64
+    sha_b = "b" * 64
+    nvram_after = (
+        "BootOrder: 0001,0000\n"
+        f"Boot0001* Windows Boot Manager\tHD(1,GPT,{ESP_GUID},0x800,0x32000)"
+        r"/File(\EFI\Microsoft\Boot\bootmgfw.efi)"
+        "\n"
+    )
+    verified_esp = verify_nobara_esp_nvram_rollback(
+        efibootmgr_verbose_output=nvram_after,
+        deleted_owned_bootnum="0002",
+        esp_partition_number=1,
+        esp_partition_guid=ESP_GUID,
+        owned_efi_dir_exists=False,
+        temp_efi_dir_exists=False,
+        windows_bootmgfw_sha256_before=sha_a,
+        windows_bootmgfw_sha256_after=sha_a,
+        windows_bcd_sha256_before=sha_b,
+        windows_bcd_sha256_after=sha_b,
+    )
+    assert verified_esp["espNvramRollbackVerified"] is True
+    assert verified_esp["windowsBootManagerFirst"] is True
+
+    verified = verify_nobara_full_uninstall(
+        efibootmgr_verbose_output=nvram_after,
+        deleted_owned_bootnum="0002",
+        esp_partition_number=1,
+        esp_partition_guid=ESP_GUID,
+        owned_efi_dir_exists=False,
+        temp_efi_dir_exists=False,
+        root_partition_still_exists=False,
+        windows_bootmgfw_sha256_before=sha_a,
+        windows_bootmgfw_sha256_after=sha_a,
+        windows_bcd_sha256_before=sha_b,
+        windows_bcd_sha256_after=sha_b,
+        esp_partition_extent_preserved=True,
+        windows_partition_extent_preserved=True,
+        winre_partition_extent_preserved=True,
+    )
+    assert verified["fullUninstallVerified"] is True
+    assert verified["writeAuthorized"] is False
+
+    # Negative post-uninstall cases: partial uninstall, BootNext, BootOrder, tamper, extent drift.
+    base_verify_kwargs = {
+        "efibootmgr_verbose_output": nvram_after,
+        "deleted_owned_bootnum": "0002",
+        "esp_partition_number": 1,
+        "esp_partition_guid": ESP_GUID,
+        "owned_efi_dir_exists": False,
+        "temp_efi_dir_exists": False,
+        "root_partition_still_exists": False,
+        "windows_bootmgfw_sha256_before": sha_a,
+        "windows_bootmgfw_sha256_after": sha_a,
+        "windows_bcd_sha256_before": sha_b,
+        "windows_bcd_sha256_after": sha_b,
+        "esp_partition_extent_preserved": True,
+        "windows_partition_extent_preserved": True,
+        "winre_partition_extent_preserved": True,
+    }
+    for overrides in (
+        {"efibootmgr_verbose_output": "BootOrder: 0002,0001\n" + EFIBOOTMGR_SAMPLE},
+        {"efibootmgr_verbose_output": "BootNext: 0002\n" + nvram_after},
+        {
+            "efibootmgr_verbose_output": "BootOrder: 0000,0001\n"
+            + nvram_after.splitlines()[1]
+            + "\n"
+        },
+        {"efibootmgr_verbose_output": "BootOrder: 0000\n"},
+        {
+            "efibootmgr_verbose_output": "BootOrder: 0002,0001\n"
+            + nvram_after.splitlines()[1]
+            + "\n"
+        },
+        {"owned_efi_dir_exists": True},
+        {"temp_efi_dir_exists": True},
+        {"root_partition_still_exists": True},
+        {"windows_bootmgfw_sha256_after": "c" * 64},
+        {"windows_bcd_sha256_after": "d" * 64},
+        {"esp_partition_extent_preserved": False},
+        {"windows_partition_extent_preserved": False},
+        {"winre_partition_extent_preserved": False},
+    ):
+        with pytest.raises(ProbeRefusal):
+            verify_nobara_full_uninstall(**{**base_verify_kwargs, **overrides})
+
+
+def test_a7_qa_negative_controls_gpg_kernel_bootorder_and_symlinks(tmp_path: Path) -> None:
+    from gaslux_nobara_calamares_adapter import _parse_boot_order
+
+    # gpg_verified must be strictly True (reject None, False, 1, "true").
+    for bad_gpg in (None, False, 0, 1, "true"):
+        with pytest.raises(ProbeRefusal):
+            verify_nobara_package_update_delta(
+                update_status="PASS_VERSION_CHANGED",
+                pkg_before="tzdata-2026a-1.fc44.noarch",
+                pkg_after="tzdata-2026b-1.fc44.noarch",
+                gpg_verified=bad_gpg,  # type: ignore[arg-type]
+            )
+
+    # repo_offline must be strictly bool.
+    with pytest.raises(ProbeRefusal):
+        verify_nobara_package_update_delta(
+            update_status="PASS_VERSION_CHANGED",
+            pkg_before="tzdata-2026a-1.fc44.noarch",
+            pkg_after="tzdata-2026b-1.fc44.noarch",
+            gpg_verified=True,
+            repo_offline="false",  # type: ignore[arg-type]
+        )
+
+    # Bogus kernel versions must fail closed.
+    with pytest.raises(ProbeRefusal, match="valid kernel release"):
+        verify_nobara_package_update_delta(
+            update_status="PASS_VERSION_CHANGED",
+            kernel_before="foo",
+            kernel_after="bar",
+            gpg_verified=True,
+        )
+
+    # Trailing newlines must fail \Z-anchored regex checks.
+    with pytest.raises(ProbeRefusal):
+        format_owned_efi_marker(
+            recovery_run_id=RUN_ID + "\n",
+            bootnum="0002",
+            esp_partition_number=1,
+            esp_partition_guid=ESP_GUID,
+        )
+    with pytest.raises(ProbeRefusal):
+        verify_nobara_iso_provenance(
+            iso_name=NOBARA_PINNED_ISO_NAME,
+            iso_url=NOBARA_PINNED_ISO_URL,
+            size_bytes=NOBARA_PINNED_ISO_SIZE_BYTES,
+            sha256=NOBARA_PINNED_ISO_SHA256 + "\n",
+        )
+
+    # Duplicate [main] gpgcheck: last directive wins, and ';' comments are ignored.
+    rootfs = tmp_path / "dup-gpg-root"
+    (rootfs / "etc/pki/rpm-gpg").mkdir(parents=True)
+    (rootfs / "etc/yum.repos.d").mkdir(parents=True)
+    (rootfs / "etc/dnf").mkdir(parents=True)
+    (rootfs / "etc/pki/rpm-gpg/RPM-GPG-KEY-nobara-pubkey").write_text("KEY-N", encoding="utf-8")
+    (rootfs / "etc/pki/rpm-gpg/RPM-GPG-KEY-fedora-44-primary").write_text("KEY-F", encoding="utf-8")
+    (rootfs / "etc/yum.repos.d/nobara.repo").write_text(
+        "; semicolon comment\n[nobara]\nenabled=1\n; gpgcheck=0\n",
+        encoding="utf-8",
+    )
+    (rootfs / "etc/dnf/dnf.conf").write_text(
+        "[main]\ngpgcheck=1\ngpgcheck=0\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(ProbeRefusal, match="omits gpgcheck=1"):
+        verify_nobara_rpm_gpg_policy(rootfs)
+
+    (rootfs / "etc/dnf/dnf.conf").write_text(
+        "[main]\ngpgcheck=0\n; gpgcheck=0\ngpgcheck=1\n",
+        encoding="utf-8",
+    )
+    assert verify_nobara_rpm_gpg_policy(rootfs)["rpmGpgPolicyVerified"] is True
+
+    # BootOrder-wipe safeguards: missing/empty BootOrder fails closed.
+    with pytest.raises(ProbeRefusal, match="BootOrder line missing"):
+        _parse_boot_order(EFIBOOTMGR_SAMPLE, require_present=True)
+    with pytest.raises(ProbeRefusal, match="BootOrder line is empty"):
+        _parse_boot_order("BootOrder: \n", require_present=True)
+    with pytest.raises(ProbeRefusal, match="non-empty list"):
+        compute_restored_boot_order([], remove_bootnums={"0002"}, windows_bootnum="0001")
+
+    marker = format_owned_efi_marker(
+        recovery_run_id=RUN_ID,
+        bootnum="0002",
+        esp_partition_number=1,
+        esp_partition_guid=ESP_GUID,
+    )
+    with pytest.raises(ProbeRefusal, match="BootOrder line missing"):
+        plan_nobara_full_uninstall(
+            efibootmgr_verbose_output=EFIBOOTMGR_SAMPLE,
+            recovery_run_id=RUN_ID,
+            esp_partition_number=1,
+            esp_partition_guid=ESP_GUID,
+            owner_marker_text=marker,
+            root_owner_marker_text=RUN_ID,
+            root_partition_number=4,
+            windows_partition_number=2,
+            recovery_partition_number=3,
+            root_partition_mounted=False,
+            root_partition_extent_matches_plan=True,
+            windows_boot_manager_present=True,
+            windows_bcd_present=True,
+        )
+
+    sha_a = "a" * 64
+    nvram_no_order = (
+        f"Boot0001* Windows Boot Manager\tHD(1,GPT,{ESP_GUID},0x800,0x32000)"
+        r"/File(\EFI\Microsoft\Boot\bootmgfw.efi)"
+        "\n"
+    )
+    with pytest.raises(ProbeRefusal, match="BootOrder line missing"):
+        verify_nobara_esp_nvram_rollback(
+            efibootmgr_verbose_output=nvram_no_order,
+            deleted_owned_bootnum="0002",
+            esp_partition_number=1,
+            esp_partition_guid=ESP_GUID,
+            owned_efi_dir_exists=False,
+            temp_efi_dir_exists=False,
+            windows_bootmgfw_sha256_before=sha_a,
+            windows_bootmgfw_sha256_after=sha_a,
+            windows_bcd_sha256_before=sha_a,
+            windows_bcd_sha256_after=sha_a,
+        )
+
+    # EFI rollback script must guard dangling symlinks, BootOrder parsing, and matching BootNext.
+    sh_src = (ROOT / "assets/live/gaslux-nobara-efi-adapter.sh").read_text(encoding="utf-8")
+    assert '[[ ! -e "$efi_dir" && ! -L "$efi_dir" ]]' in sh_src
+    assert '[[ ! -e "$temp_efi_dir" && ! -L "$temp_efi_dir" ]]' in sh_src
+    assert "_parse_boot_order(nvram_text, require_present=True)" in sh_src
+    assert '"${current_boot_next^^}" == "${rollback_bootnum^^}"' in sh_src
+    assert '[[ -f "$win_bootmgfw" && -s "$win_bootmgfw" && ! -L "$win_bootmgfw" ]]' in sh_src
+    assert '[[ -f "$win_bcd" && -s "$win_bcd" && ! -L "$win_bcd" ]]' in sh_src
+    assert 'owned_efi_dir_exists=(os.environ["GASLUX_OWNED_EFI_EXISTS"] == "True")' in sh_src
+    assert 'temp_efi_dir_exists=(os.environ["GASLUX_TEMP_EFI_EXISTS"] == "True")' in sh_src
