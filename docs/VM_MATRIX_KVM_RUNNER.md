@@ -552,6 +552,26 @@ on the exact SHA completed with `adversarial_contracts` success; its other
 jobs were skipped, and it did not execute the VM workflow contract or a guest
 boot. No protected-main dispatch or merge was attempted.
 
+### #619 exact-candidate guest probe boundary (2026-12-25 UTC)
+
+The protected `full-installed-lifecycle` workflow on main
+`e4095d4bcc4238fe0c82618256757f93ed21447c` permits dispatch only on main and
+always checks out main for the credentialed job. A qualifying bot PR can
+contribute head metadata, but the job still runs trusted main code. Neither
+route can exercise `f0b45e3d64708297421736700360512f8a94cf7b` in the
+private-media job. The existing VM-matrix workflow also requires main.
+
+The existing lifecycle workflow therefore has a separately selected,
+secret-free candidate probe on the #619 branch. It checks out that exact SHA
+without persisted checkout credentials, verifies the pinned public Mint ISO,
+uses a fresh regular-file blank QCOW2 without a backing file, and exercises
+the candidate EFI helper and QEMU handoff with guest networking disabled.
+It uploads only the command, serial, stderr and bounded receipt, not the ISO,
+blank disk or firmware variables. This cannot prove a Windows boot, install,
+update, rollback, or `full_lifecycle_verified`; the private-media and geometry
+gates are unchanged. Its job is dispatch-only and never uses an environment
+or secrets. Results must be reported from an actual run, not inferred here.
+
 ### Nobara guest lifecycle follow-up (2026-12-24 20:34 UTC)
 
 The existing [Nobara lab workflow](https://github.com/LMhdez/gaslux/actions/runs/51662571893)

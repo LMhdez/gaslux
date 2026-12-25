@@ -659,6 +659,25 @@ class VmLifecycleRunnerTests(unittest.TestCase):
         self.assertIn(".post_uninstall_windows_verified == true", lifecycle_section)
         self.assertIn("all(.phases[]; .executed == true and .verified == true)", lifecycle_section)
 
+    def test_candidate_mint_probe_is_isolated_from_private_lifecycle(self):
+        wf_path = Path(__file__).resolve().parents[2] / ".github" / "workflows" / "gaslux-agent-lifecycle-research.yml"
+        text = wf_path.read_text(encoding="utf-8")
+        probe = text.split("\n  candidate-mint-efi-probe:\n", 1)[1].split("\n  workflow_contract:\n", 1)[0]
+        self.assertIn("github.event_name == 'workflow_dispatch'", probe)
+        self.assertIn("github.ref == 'refs/heads/fix/611-lifecycle-complete'", probe)
+        self.assertIn("inputs.candidate_mint_boot_probe == true", probe)
+        self.assertIn("ref: f0b45e3d64708297421736700360512f8a94cf7b", probe)
+        self.assertIn("persist-credentials: false", probe)
+        self.assertNotIn("secrets.", probe)
+        self.assertNotIn("environment:", probe)
+        self.assertIn('cmd.extend(["-nic", "none", "-no-reboot"])', probe)
+        self.assertIn('"windows_media_used": False', probe)
+        self.assertIn('"full_lifecycle_verified": False', probe)
+        lifecycle = text.split("\n  full-installed-lifecycle:\n", 1)[1]
+        self.assertIn("ref: main", lifecycle)
+        self.assertIn(".windows_geometry_verified == true", lifecycle)
+        self.assertNotIn("github.event.pull_request.head.sha", lifecycle)
+
 
 if __name__ == "__main__":
     unittest.main()
