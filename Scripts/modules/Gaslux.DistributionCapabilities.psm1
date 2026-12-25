@@ -16,6 +16,7 @@ function Assert-GasluxDistributionCapabilities {
         cachyos = @('cachyos', 'archiso-cachyos', 'archiso', 'unsupported', 'grub', 'grub')
         popos = @('pop', 'system76', 'pop-live', 'unsupported', 'grub', 'systemd-boot')
         q4os = @('q4os', 'q4os-native', 'q4os-native-iso', 'unsupported', 'grub', 'grub')
+        nobara = @('nobara', 'nobara-calamares', 'fedora-dracut-iso', 'unsupported', 'none', 'grub')
         bazzite = @('bazzite', 'fedora-atomic', 'fedora-atomic-iso', 'manual-enrollment', 'none', 'grub')
     }
     $expected = $profiles[$Id]
@@ -74,4 +75,19 @@ function Assert-GasluxDistributionCapabilities {
     return $Capabilities.status -ceq 'released'
 }
 
-Export-ModuleMember -Function Assert-GasluxDistributionCapabilities
+if (-not (Get-Command Test-GasluxHopCatalogEntry -ErrorAction SilentlyContinue)) {
+    Import-Module (Join-Path $PSScriptRoot 'Gaslux.HopCatalogAdapter.psm1')
+}
+
+function Assert-GasluxCatalogEntry {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)][hashtable]$Entry
+    )
+    if (-not (Test-GasluxHopCatalogEntry -Entry $Entry)) {
+        throw 'Catalog entry failed Hop adapter validation.'
+    }
+    return $true
+}
+
+Export-ModuleMember -Function Assert-GasluxDistributionCapabilities, Assert-GasluxCatalogEntry

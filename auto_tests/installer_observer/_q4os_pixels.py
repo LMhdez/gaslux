@@ -235,5 +235,3 @@ def verified_native_calamares_users(screen: Image.Image) -> bool:
             _CALAMARES_USERS_DISABLED_NEXT,
         )
     )
-
-

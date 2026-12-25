@@ -2,6 +2,40 @@
 
 ## Scope and status
 
+**Non-ready reconciliation candidate, 2026-12-25 UTC:** composing #259
+`e9055bf6e9d83d5c758b69a3a77a8c4a6fd48748` with
+`dev@779aeeaf46a17d81f1131423e5309ff17d65a89f` resolved all eleven
+conflicts. The Observer `evidence.py` and `screenshot.py` and eight backend
+dossiers retain the dev blobs; both original parents remain in Git history.
+Current dev authority policy is unchanged. The retained historic dossier
+instructions supplement, rather than override, current policy.
+
+On Windows, 41 synthetic Observer boundary/protocol tests and 17 Q4OS/schema/
+documentation tests passed (102 subtests). Another evidence/screenshot run had
+24 passes, 18 subtests and three Linux-only skips; the runner rejected incomplete
+outcomes. The broader mock run reported 66 passes, one failure because Tesseract
+was unavailable, and one POSIX-only skip. The HOST/FD suite could not be
+collected because Windows Python lacks `fcntl`. Remote-verifier tests had 22
+passes and two failures (POSIX-only replay guard and unavailable symlink
+privilege). The guest-attestation/quote-binding run had 25 passes and 24
+quote-binding failures; its first failure was the POSIX `os.getuid` dependency.
+No Linux HOST/FD, durable replay or quote-binding result, successful Tesseract
+replay or CI result is claimed for this composition.
+
+The historical `StateMachine` accepts a caller-supplied `LabTransport` and
+`LabAuthority`; its mock input is not proof of guest authority. The provided
+`ReadOnlyVncTransport` refuses clicks. The historical `LocalQemuAttestor`
+corroborates local process, file and QMP observations, not an independent guest
+identity or a verified QEMU-backend-to-FD binding. Preserve the current dev
+HOST/FD/QMP deny-only boundary; no input-capable adapter or installer action is
+authorized by this attempt. Q4OS historical Actions artifact endpoints returned
+zero items; versioned fixtures do not revalidate those original downloads.
+This composition does not incorporate the separate #258 candidate fixes: its
+current 11/10 map is not the 9/8 map expected by the historical crosscheck,
+and its dev evidence schema has not received that candidate's strengthened
+Summary identity checks. The crosscheck is unchanged and remains blocked;
+the candidate is not ready for integration.
+
 This component audits installer UI evidence without running an installer, modifying
 disks or modifying Windows. It continues the Q4OS Calamares investigation of
 [#258](https://github.com/LMhdez/gaslux/pull/258). It is **not** a production
