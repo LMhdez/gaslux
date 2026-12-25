@@ -28,4 +28,13 @@ On 2026-12-25 06:31 UTC,
 [run 51740079807](https://github.com/LMhdez/gaslux/actions/runs/51740079807)
 passed at `b153b128e70ebd3cd661796968849180feda1dab`: 26 tests, Ruff and the
 ephemeral swtpm probe. The probe reported `NOT_INDEPENDENT`, replay refusal
-and corrupted-signature refusal. Independent review remains required.
+and corrupted-signature refusal. At that point independent review was pending.
+
+On 2026-12-25 06:33 UTC,
+[run 51740255900](https://github.com/LMhdez/gaslux/actions/runs/51740255900)
+passed at `25445cb97008caee4a9637eebd055eb636528e4f`: 26 tests, Ruff and the
+ephemeral swtpm probe. Independent review communicated in this session found
+no findings within its assessed scope and confirmed that consumption is
+limited to the probe; it is not a formal GitHub approval. This laboratory
+does not establish guest identity, boot, independent attestation, production
+input authority or any HOST/FD/QMP trust extension.

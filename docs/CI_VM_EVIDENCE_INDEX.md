@@ -2,6 +2,10 @@
 
 > Inventário de referência: 2026-11-22 UTC. Obtido por inspeção dos **19 workflows existentes em dev** e de YAMLs referenciados nas PRs históricas/abertas. Não é uma garantia de execução recente, nem um inventário completo de todas as branches antigas. Para cada trabalho, ler o YAML **no HEAD exato da PR** e os scripts chamados; vários títulos mencionam QEMU sem executar um guest.
 
+## #259 — laboratório swtpm isolado, sem guest (2026-12-25 UTC)
+
+**Observado em 2026-12-25 06:35 UTC:** fatia CI-only derivada da [#259](https://github.com/LMhdez/gaslux/pull/259), no candidato `25445cb97008caee4a9637eebd055eb636528e4f` sobre `dev@6770d3c34caa96d3dd9820613ecf4c50aaa7e0b0`. O [run 51740255900](https://github.com/LMhdez/gaslux/actions/runs/51740255900) passou no SHA exato: 26 testes, Ruff e probe com swtpm efémero. O probe consome o verificador de quotes e reporta `NOT_INDEPENDENT`, recusando replay e assinatura corrompida. Uma revisão independente comunicada nesta sessão não encontrou findings no âmbito avaliado e confirmou consumo limitado ao probe; não é aprovação formal GitHub. A branch histórica permanece separada. Sem QEMU, guest, input ou discos físicos: não prova identidade guest, boot, atestação independente, recuperação, nem altera os limites HOST/FD/QMP. Ver [dossier do laboratório](OBSERVER_OFFLINE_QUOTE.md).
+
 ## PR #261 — montagem NTFS-3G somente de leitura em loopback (2026-12-25 UTC)
 
 **Observado em 2026-12-25 02:46 UTC:** PR [#261](https://github.com/LMhdez/gaslux/pull/261) aberta e draft, `dev` em `e9ff6c6b85ce1581da100b7d11d5d536d9da81b2`, candidato em `af5d273ed78150614b55269672432fb9523c9a4c`. A execução Linux abaixo foi no commit `bb0aa86aed8ceef04e26466cd2c4079bffd14709`; a comparação dos ficheiros da PR confirma que, entre esses SHAs, só o workflow mudou. O HEAD candidato atual mantém, portanto, o mesmo helper, harness e testes exercitados, mas não recebeu uma nova execução privilegiada no SHA exato `af5d273`.
