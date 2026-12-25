@@ -16,7 +16,7 @@ on:
         type: boolean
         default: false
       candidate_mint_boot_probe:
-        description: Run the secret-free PR 619 f0b45e3 Mint EFI handoff probe only
+        description: Run the secret-free PR 619 9fe3e6c6 Mint EFI handoff probe only
         type: boolean
         default: false
       vm_role:
@@ -56,13 +56,13 @@ jobs:
       - name: Checkout the exact candidate without credentials
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: f0b45e3d64708297421736700360512f8a94cf7b
+          ref: 9fe3e6c6213bb67ddd35be8a06c4730fc39df378
           persist-credentials: false
       - name: Verify the exact candidate and prepare isolated workspace
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = f0b45e3d64708297421736700360512f8a94cf7b
+          test "$(git rev-parse HEAD)" = 9fe3e6c6213bb67ddd35be8a06c4730fc39df378
           test ! -e "$GITHUB_WORKSPACE/.gaslux-619-efi-probe"
           mkdir -p "$GITHUB_WORKSPACE/.gaslux-619-efi-probe/evidence"
           test "$(df -Pk "$GITHUB_WORKSPACE" | awk 'NR==2 {print $4}')" -gt 6291456
@@ -83,6 +83,8 @@ jobs:
           echo "a081ab202cfda17f6924128dbd2de8b63518ac0531bcfe3f1a1b88097c459bd4  $iso" | sha256sum -c -
           chmod 0444 "$iso"
       - name: Exercise candidate EFI helper and QEMU handoff without Windows media
+        env:
+          TMPDIR: ${{ github.workspace }}/.gaslux-619-efi-probe
         shell: bash
         run: |
           set -euo pipefail
@@ -156,7 +158,7 @@ jobs:
                           proc.wait()
           after = hashlib.sha256(disk.read_bytes()).hexdigest()
           result = {
-              "candidate_sha": "f0b45e3d64708297421736700360512f8a94cf7b",
+              "candidate_sha": "9fe3e6c6213bb67ddd35be8a06c4730fc39df378",
               "iso_sha256": iso_sha,
               "disk_format": info["format"],
               "disk_virtual_size": info["virtual-size"],
@@ -179,7 +181,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: pr619-f0b45e3-mint-efi-handoff
+          name: pr619-9fe3e6c6-mint-efi-handoff
           path: .gaslux-619-efi-probe/evidence/
           include-hidden-files: true
           if-no-files-found: warn
