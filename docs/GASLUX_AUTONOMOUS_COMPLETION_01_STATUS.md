@@ -204,3 +204,16 @@ completion; consult each AC's evidence and limits above.
   installation, Linux boots, EFI rollback and synthetic Windows-file
   preservation only; no effective version update, full uninstall, genuine
   Windows boot, dual boot or complete Windows integrity is claimed.
+
+## Candidate follow-up — 2026-12-25 03:24 UTC
+
+- [#619 `c1c14919db54578b03af7989b34ade757d7cb248`](https://github.com/LMhdez/gaslux/commit/c1c14919db54578b03af7989b34ade757d7cb248)
+  confines lifecycle snapshot `TMPDIR` and shortens and checks QMP paths.
+  [Six focused Windows tests](https://github.com/LMhdez/gaslux/pull/619#issuecomment-8054594058)
+  passed; protected lifecycle execution and POSIX ownership enforcement
+  have not been runtime-validated. The earlier live-only probe does not
+  establish trusted geometry binding, installed lifecycle or recovery.
+- [#605 `470d66902b0cc4a87d50f607cdd60c004990da45`](https://github.com/LMhdez/gaslux/commit/470d66902b0cc4a87d50f607cdd60c004990da45)
+  includes aggregate prompt-component byte counts, which remain metadata.
+  Its [Linux contracts job](https://github.com/LMhdez/gaslux/actions/runs/51716397928/job/159872391644)
+  passed 39 workspace tests; no new Qwen inference or accepted edit is claimed.
