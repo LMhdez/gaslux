@@ -2,6 +2,14 @@
 
 > Inventário de referência: 2026-11-22 UTC. Obtido por inspeção dos **19 workflows existentes em dev** e de YAMLs referenciados nas PRs históricas/abertas. Não é uma garantia de execução recente, nem um inventário completo de todas as branches antigas. Para cada trabalho, ler o YAML **no HEAD exato da PR** e os scripts chamados; vários títulos mencionam QEMU sem executar um guest.
 
+## PR #261 — montagem NTFS-3G somente de leitura em loopback (2026-12-25 UTC)
+
+**Observado em 2026-12-25 02:46 UTC:** PR [#261](https://github.com/LMhdez/gaslux/pull/261) aberta e draft, `dev` em `e9ff6c6b85ce1581da100b7d11d5d536d9da81b2`, candidato em `af5d273ed78150614b55269672432fb9523c9a4c`. A execução Linux abaixo foi no commit `bb0aa86aed8ceef04e26466cd2c4079bffd14709`; a comparação dos ficheiros da PR confirma que, entre esses SHAs, só o workflow mudou. O HEAD candidato atual mantém, portanto, o mesmo helper, harness e testes exercitados, mas não recebeu uma nova execução privilegiada no SHA exato `af5d273`.
+
+**Prova real em runner Linux descartável:** [Actions #51658245160](https://github.com/LMhdez/gaslux/actions/runs/51658245160), `workflow_dispatch`, 2026-12-24 20:05 UTC, job `159680834020`, sucesso. O artefacto [gaslux-ntfs3g-loopback-evidence](https://github.com/LMhdez/gaslux/actions/runs/51658245160/artifacts/17797463652) regista imagem regular de 128 MiB em `RUNNER_TEMP`, identidade e geometria do `/dev/loop0` verificadas contra essa imagem, montagem `fuseblk` com opção observada `ro`, e `strace` a confirmar `mount.ntfs-3g` recebeu `ro,norecover` para o loop device e mountpoint exatos. SHA-256 antes/depois idêntico (`344dae2254f42e60ffdde9993fdd4cce3e0edd287fc3694740138fc978df06e3`); loop destacado, recursos temporários removidos e nenhum erro de limpeza.
+
+No HEAD candidato observado, a workflow foi reconciliada para ser **offline/static-only**, sem `workflow_dispatch` nem operações loopback privilegiadas. A execução PR [#51659083172](https://github.com/LMhdez/gaslux/actions/runs/51659083172) passou `ntfs-sharing-static-only`; os demais checks aplicáveis da PR também passaram, com `observer-qemu-required` intencionalmente skipped. O artefacto de #51658245160 continua disponível e prova somente a operação NTFS-3G read-only sobre a imagem loopback descartável. Não prova leitura de um volume NTFS Windows real, boot dual, instalação, rollback nem segurança em disco físico.
+
 ## Nobara 44 — ciclo experimental UEFI/GPT
 
 - **Integração de acompanhamento #612**: o diff documental/de critérios foi integrado em `dev` no commit `ee7f4c3b51d69f5de5a1f35b6a9a589799f22f23`, a partir do HEAD `1123ede00dde91ed0bf248c313506834ad0c1a7d`. Os dez checks do HEAD da PR e os dez checks pós-merge passaram; esta integração não acrescenta evidência de VM ou de Windows genuíno. [PR #612](https://github.com/LMhdez/gaslux/pull/612) · [Checks do commit integrado](https://github.com/LMhdez/gaslux/commit/ee7f4c3b51d69f5de5a1f35b6a9a589799f22f23/checks)
