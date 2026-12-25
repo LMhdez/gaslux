@@ -23,3 +23,11 @@ The slice requires independent review and is not an integration approval.
 The source candidate passed the unrelated broader Observer fixture replay at
 [51733919882](https://github.com/LMhdez/gaslux/actions/runs/51733919882);
 that result is not a test of this dev-based composition.
+
+On 2026-12-25 05:51 UTC, [run 51734881345](https://github.com/LMhdez/gaslux/actions/runs/51734881345)
+passed at candidate `29c85930b240391df4f3c055d3f2b4c9715f9751`: 49
+quote/response tests, frozen dependency installation and the disposable swtpm
+probe. Its [public laboratory artifact](https://github.com/LMhdez/gaslux/actions/runs/51734881345/artifacts/17828817341)
+was available at observation time. The probe reported `NOT_INDEPENDENT`, zero
+guest inputs, and refusal of replay and a corrupted signature; this is not
+proof of a guest, host/FD binding or a trusted TPM.
