@@ -1,0 +1,25 @@
+# Offline Observer quote laboratory
+
+Candidate based on `dev@6770d3c34caa96d3dd9820613ecf4c50aaa7e0b0`, extracted
+from #259 candidate `c31c9ea162aa1ec65e39bf859596fe360e4c06fa` on
+2026-12-25 UTC. It does not import, alter, disable or claim to satisfy the
+separate #258 Q4OS crosscheck. Its historical artifacts remain unavailable.
+
+`guest_attestation.py` verifies quote consistency against caller-provided
+policy; `swtpm_probe.py` actually consumes it with disposable lab keys and an
+ephemeral software TPM. `remote_verifier.py`, the read-only request/response
+schemas and its tests are required by the original cross-verifier regression
+tests. No production installer or existing dev Observer path consumes them.
+The existing swtpm workflow runs both suites, the frozen dependency command and
+the probe. It does not start QEMU, access host block devices or send guest input.
+
+The quote and controller signature are separate observations. `NOT_INDEPENDENT`,
+guest-attestation-unverified and the existing HOST/FD/QMP boundaries remain
+unchanged. Runner-owned keys and policies are not trust anchors; an in-memory
+laboratory replay guard is not durable replay protection. These tests do not
+prove guest identity, measured boot, input authority, Linux boot or recovery.
+The slice requires independent review and is not an integration approval.
+
+The source candidate passed the unrelated broader Observer fixture replay at
+[51733919882](https://github.com/LMhdez/gaslux/actions/runs/51733919882);
+that result is not a test of this dev-based composition.
