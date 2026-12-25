@@ -151,6 +151,14 @@ completion; consult each AC's evidence and limits above.
 
 ## Evidence boundaries
 
+- **#261 mount-state finding, 2026-12-25 03:36 UTC:** the
+  [independent review](https://github.com/LMhdez/gaslux/pull/261#issuecomment-8054840139)
+  found that `find_source_mounts` treats `findmnt` exit 1 with empty stdout and
+  error stderr as no mounts rather than indeterminate state. This finding is
+  open; indeterminate ownership requires fail-closed preservation. The review
+  found that `07d6f5f8e7d51ed40792757972398405763b3bf6` corrected the
+  previously identified mount-process cleanup path, but that finding is not
+  declared fully resolved without an exact-candidate run.
 - **#619 producer and parser finding, 2026-12-25 03:32 UTC:** the
   [assessment](https://github.com/LMhdez/gaslux/pull/619#issuecomment-8054752864)
   documented at `5a9a69c4362ea316ad0c2c9599eb327321db1fba` finds that
@@ -216,9 +224,10 @@ completion; consult each AC's evidence and limits above.
   both ended in `CLI_TIMEOUT`/`UPSTREAM_BODY_TIMEOUT` with no accepted candidate.
   The second run proves Python runtime/stdlib equivalence, but does not resolve
   witness recovery; no additional retry is planned without a new cause.
-- A targeted search of open non-draft PRs found only #431, a lab-only probe
-  on a lab base; its two status contexts were SUCCESS on 2026-12-25 02:51 UTC.
-  It is not a product PR.
+- [#431](https://github.com/LMhdez/gaslux/pull/431), head
+  `afdf58873cd862c6a8bf359824d6b6fb11b168f0`, is an inert lab-only fixture
+  on a lab base. Its body prohibits merging into main/dev/stable and requires
+  a dedicated laboratory gate not yet verified. It is not a product quick win.
 - No physical disk was modified. Run 51662571893 claims disposable-VM Nobara
   installation, Linux boots, EFI rollback and synthetic Windows-file
   preservation only; no effective version update, full uninstall, genuine
