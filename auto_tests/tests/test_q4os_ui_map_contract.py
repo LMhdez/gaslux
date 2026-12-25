@@ -12,9 +12,9 @@ import pytest
 ROOT = Path(__file__).resolve().parents[2]
 DOCS = ROOT / "docs/distro-backends"
 MAP_FILE = DOCS / "ui-maps/q4os.json"
-EVIDENCE_FILE = DOCS / "evidence/q4os-manifest.json"
-MAP_SCHEMA = ROOT / "schemas/distro-ui-map.schema.json"
-EVIDENCE_SCHEMA = ROOT / "schemas/distro-ui-evidence.schema.json"
+EVIDENCE_FILE = DOCS / "evidence/q4os-258-manifest.json"
+MAP_SCHEMA = ROOT / "schemas/distro-ui-map-258.schema.json"
+EVIDENCE_SCHEMA = ROOT / "schemas/distro-ui-evidence-258.schema.json"
 LAB_SOURCE = "6b6d5521dbd4c2c26712fb57cb6ae5b29e0c69bb"
 ISO_SHA = "1df141eaa342bbfd0092791a60f1ae9cf5230e8ebb472f87fcb463203e3eb95d"
 
@@ -133,6 +133,57 @@ def test_schema_rejects_invalid_sha_and_install_claim(documents: tuple[dict, dic
     bogus["iso"]["sha256"] = "fake-sha256"
     with pytest.raises(jsonschema.ValidationError):
         jsonschema.validate(bogus, schema)
+    bogus = copy.deepcopy(mapping)
+    bogus["stopBoundary"]["nativeCalamaresInstallExecuted"] = True
+    with pytest.raises(jsonschema.ValidationError):
+        jsonschema.validate(bogus, schema)
+    bogus = copy.deepcopy(mapping)
+    bogus["transitions"][0]["locator"]["type"] = "unguarded-click"
+    with pytest.raises(jsonschema.ValidationError):
+        jsonschema.validate(bogus, schema)
+
+
+def test_current_schema_accepts_both_evidence_generations(documents: tuple[dict, dict]) -> None:
+    _, historical = documents
+    current = read_json(DOCS / "evidence/q4os-manifest.json")
+    schema = read_json(ROOT / "schemas/distro-ui-evidence.schema.json")
+    for evidence in (historical, current):
+        jsonschema.validate(evidence, schema)
+        bogus = copy.deepcopy(evidence)
+        bogus["iso"]["upstreamGpgSignatureVerified"] = True
+        with pytest.raises(jsonschema.ValidationError):
+            jsonschema.validate(bogus, schema)
+        bogus = copy.deepcopy(evidence)
+        bogus["iso"]["sha256"] = "not-a-hash"
+        with pytest.raises(jsonschema.ValidationError):
+            jsonschema.validate(bogus, schema)
+
+
+@pytest.mark.parametrize("summary_count", [0, 1])
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [("stateCountVerifiedInTwoGuests", 10), ("transitionCountVerifiedInTwoGuests", 9)],
+)
+def test_extended_counts_require_two_summary_runs(
+    documents: tuple[dict, dict], summary_count: int, field: str, value: int
+) -> None:
+    _, historical = documents
+    schema = read_json(ROOT / "schemas/distro-ui-evidence.schema.json")
+    current = read_json(DOCS / "evidence/q4os-manifest.json")
+    bogus = copy.deepcopy(historical)
+    bogus[field] = value
+    bogus["summaryRuns"] = current["summaryRuns"][:summary_count]
+    with pytest.raises(jsonschema.ValidationError):
+        jsonschema.validate(bogus, schema)
+    del bogus["summaryRuns"]
+    with pytest.raises(jsonschema.ValidationError):
+        jsonschema.validate(bogus, schema)
+
+
+def test_current_map_schema_preserves_historical_guards(documents: tuple[dict, dict]) -> None:
+    mapping, _ = documents
+    schema = read_json(ROOT / "schemas/distro-ui-map.schema.json")
+    jsonschema.validate(mapping, schema)
     bogus = copy.deepcopy(mapping)
     bogus["stopBoundary"]["nativeCalamaresInstallExecuted"] = True
     with pytest.raises(jsonschema.ValidationError):

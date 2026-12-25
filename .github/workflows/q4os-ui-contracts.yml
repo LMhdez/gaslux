@@ -11,8 +11,11 @@ on:
       - 'auto_tests/tools/q4os_ui_pair_verify.py'
       - 'schemas/distro-ui-map.schema.json'
       - 'schemas/distro-ui-evidence.schema.json'
+      - 'schemas/distro-ui-map-258.schema.json'
+      - 'schemas/distro-ui-evidence-258.schema.json'
       - 'docs/distro-backends/ui-maps/q4os.json'
       - 'docs/distro-backends/evidence/q4os-manifest.json'
+      - 'docs/distro-backends/evidence/q4os-258-manifest.json'
   pull_request:
     paths:
       - '.github/workflows/q4os-ui-contracts.yml'
@@ -22,8 +25,11 @@ on:
       - 'auto_tests/tools/q4os_ui_pair_verify.py'
       - 'schemas/distro-ui-map.schema.json'
       - 'schemas/distro-ui-evidence.schema.json'
+      - 'schemas/distro-ui-map-258.schema.json'
+      - 'schemas/distro-ui-evidence-258.schema.json'
       - 'docs/distro-backends/ui-maps/q4os.json'
       - 'docs/distro-backends/evidence/q4os-manifest.json'
+      - 'docs/distro-backends/evidence/q4os-258-manifest.json'
 permissions:
   contents: read
 jobs:

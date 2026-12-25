@@ -89,7 +89,8 @@
       "additionalProperties": false,
       "oneOf": [
         { "properties": { "id": { "const": "mint" }, "osReleaseId": { "const": "linuxmint" } } },
-        { "properties": { "id": { "const": "zorin" }, "osReleaseId": { "const": "zorin" } } }
+        { "properties": { "id": { "const": "zorin" }, "osReleaseId": { "const": "zorin" } } },
+        { "properties": { "id": { "const": "nobara" }, "osReleaseId": { "const": "nobara" } } }
       ],
       "required": [
         "id",
@@ -635,6 +636,29 @@
                   "uefi-firmware-boot-order"
                 ]
               }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "distribution": {
+            "properties": {
+              "id": { "const": "nobara" }
+            },
+            "required": ["id"]
+          }
+        },
+        "required": ["distribution"]
+      },
+      "then": {
+        "properties": {
+          "firmware": { "const": "uefi" },
+          "runtime": {
+            "properties": {
+              "secureBootEnabled": { "const": false }
             }
           }
         }

@@ -5,6 +5,7 @@ on:
       - docs/distro-one-shot-playbooks-20261119
     paths:
       - 'docs/distro-backends/evidence/q4os-manifest.json'
+      - 'docs/distro-backends/evidence/q4os-258-manifest.json'
   workflow_dispatch:
 permissions:
   contents: read
@@ -31,7 +32,7 @@ jobs:
           run="$(python3 - <<'PY'
           import json
           from pathlib import Path
-          doc=json.loads(Path('docs/distro-backends/evidence/q4os-manifest.json').read_text())
+          doc=json.loads(Path('docs/distro-backends/evidence/q4os-258-manifest.json').read_text())
           assert doc['status']=='two-vm-verified'
           assert len(doc['runs'])==2
           assert doc['runs'][0]['runId']==doc['runs'][1]['runId']
@@ -67,7 +68,7 @@ jobs:
           raw=(base/"two-vm-independent-verification.log").read_text().strip()
           assert raw.startswith("Q4OS_TWO_VM_PROOF=")
           data=json.loads(raw.split("=",1)[1])
-          docs=json.loads(Path("docs/distro-backends/evidence/q4os-manifest.json").read_text())
+          docs=json.loads(Path("docs/distro-backends/evidence/q4os-258-manifest.json").read_text())
           assert docs["status"]=="two-vm-verified"
           assert docs["stateCountVerifiedInTwoGuests"]==data["stateCountVerifiedInTwoGuests"]==9
           assert docs["transitionCountVerifiedInTwoGuests"]==data["transitionCountVerifiedInTwoGuests"]==8
