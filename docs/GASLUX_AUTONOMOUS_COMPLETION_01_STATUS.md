@@ -264,15 +264,24 @@ completion; consult each AC's evidence and limits above.
 
 ## Evidence boundaries
 
+- **#360 documentation follow-up, 2026-12-25 08:04 UTC:** local-only
+  documentation commit `2e84efc3de57134a6aea22729bd7aa4cdf6d4976` remains
+  unpublished. The reported publication attempt failed with
+  `Permission to LMhdez/gaslux.git denied to lhernandez_deloitte` / HTTP 403;
+  it was not retried. The [#360 Safety comment](https://github.com/LMhdez/gaslux/pull/360#issuecomment-8059439124)
+  remains the published source for the open candidate findings, not proof of
+  this local commit's publication or a resolution.
 - **#365 Safety finding, 2026-12-25 08:00 UTC:** draft
   [#365](https://github.com/LMhdez/gaslux/pull/365) remains unmerged at
   `fed90d3c4d9725cc38a249c452e800bcbe540f00`. The
   [technical review](https://github.com/LMhdez/gaslux/pull/365#issuecomment-8060418349)
   reports a MEDIUM finding: the privileged publisher verifies the target blob
   but does not bind the proposed branch's commit, parent and complete diff;
-  concurrent updates could alter a bot-attributed draft PR. Integration is
-  blocked pending a fail-closed fix and adversarial tests. The review is not
-  formal approval or evidence of a publication run.
+  concurrent updates could alter a bot-attributed draft PR. Its PR API request
+  uses a branch name without an exact-SHA precondition; no fix for this finding
+  is implemented on the reviewed head. Integration is blocked pending a
+  fail-closed fix and adversarial tests. The review is not formal approval or
+  evidence of a publication run.
 - **#259 Observer revalidation, 2026-12-25 05:22 UTC:** the original
   [PR](https://github.com/LMhdez/gaslux/pull/259) remains draft at
   `e9055bf6e9d83d5c758b69a3a77a8c4a6fd48748`. GitHub reports five successful
