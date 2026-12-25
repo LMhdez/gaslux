@@ -151,6 +151,11 @@ completion; consult each AC's evidence and limits above.
 
 ## Evidence boundaries
 
+- **#636, 2026-12-25 03:17 UTC:** [the Pop synthetic-classifier draft](https://github.com/LMhdez/gaslux/pull/636)
+  closed without merge at `6cf4bfc0912cb94b2cd7d1567ed63f8befc68869`.
+  [Review](https://github.com/LMhdez/gaslux/pull/636#issuecomment-8054341622)
+  found no consumer outside its tests, not writer authority. Its branch and
+  unique #296/#298 work remain preserved; no backend acceptance follows.
 - **Later issue disposition:** [#425](https://github.com/LMhdez/gaslux/issues/425)
   closed at 2026-12-25 02:49:49 UTC after the documented
   [technical disposition](https://github.com/LMhdez/gaslux/issues/425#issuecomment-8053876898).
