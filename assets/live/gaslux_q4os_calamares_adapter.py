@@ -11,10 +11,11 @@ import itertools
 import re
 from pathlib import Path
 
+from gaslux_contract_utils import SHA256_RE as _SHA256_RE
+from gaslux_contract_utils import UUID_RE as _UUID_RE
+from gaslux_contract_utils import normalize_relative_path
 from gaslux_lab_media_probe import ProbeRefusal
 
-_UUID_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\Z")
-_SHA256_RE = re.compile(r"[0-9a-f]{64}\Z")
 _Q4OS_VERSION_RE = re.compile(r"6\.[0-9]+-deb13u[0-9]+\Z")
 _TX_ID_RE = re.compile(r"[A-Za-z0-9._-]{8,64}\Z")
 _STABLE_DISK_ID_RE = re.compile(
@@ -81,20 +82,7 @@ def _is_safe_kernel_name(name: object, prefixes: tuple[str, ...]) -> bool:
 
 def _normalize_rel_path(path: object) -> str:
     """Strictly normalize a relative artifact/ESP path or refuse traversal/control chars."""
-    if type(path) is not str or not path:
-        raise ProbeRefusal("Invalid artifact path")
-    if path != path.strip():
-        raise ProbeRefusal("Artifact path must not contain leading or trailing whitespace")
-    if any(ord(ch) < 32 or ord(ch) == 127 for ch in path):
-        raise ProbeRefusal("Artifact path contains control or NUL characters")
-    unified = path.replace("\\", "/")
-    if unified.startswith("/") or unified.endswith("/"):
-        raise ProbeRefusal("Artifact path must be relative without leading or trailing slash")
-    segments = unified.split("/")
-    for segment in segments:
-        if segment in {"", ".", ".."}:
-            raise ProbeRefusal("Artifact path contains empty or traversal segment")
-    return "/".join(segments).lower()
+    return normalize_relative_path(path, exc_type=ProbeRefusal)
 
 
 def _is_protected_windows_path(path: object) -> bool:

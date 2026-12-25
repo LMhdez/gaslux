@@ -13,7 +13,6 @@ MBR, BCD, WinRE, or NVRAM, and never grants write/release authorization.
 from __future__ import annotations
 
 import errno
-import fcntl
 import hashlib
 import os
 import re
@@ -23,9 +22,10 @@ from datetime import datetime
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-_HEX64 = re.compile(r"[0-9a-f]{64}\Z")
+from gaslux_contract_utils import SHA256_RE as _HEX64
+from gaslux_contract_utils import reject_opath_fd as _shared_reject_opath_fd
+
 _TX = re.compile(r"[A-Za-z0-9_-]{12,100}\Z")
-_VFAT = re.compile(r"[0-9A-F]{4}-[0-9A-F]{4}\Z")
 _MBR_SIG = re.compile(r"0x[0-9a-f]{8}\Z")
 _BOOTNUM = re.compile(r"[0-9A-F]{4}\Z")
 _FILE_PATH = re.compile(r"/(?:[A-Za-z0-9_.+-]+/)*[A-Za-z0-9_.+-]+\Z")
@@ -150,10 +150,12 @@ def _is_protected_efi_path(path: str) -> bool:
 
 
 def _reject_opath_fd(fd: int) -> None:
-    flags = fcntl.fcntl(fd, fcntl.F_GETFL)
-    o_path = getattr(os, "O_PATH", 0)
-    _require(not (o_path and (flags & o_path)), "O_PATH_FD_REFUSED")
-    _require((flags & os.O_ACCMODE) in {os.O_RDONLY, os.O_RDWR}, "NON_READABLE_FD_REFUSED")
+    _shared_reject_opath_fd(
+        fd,
+        exc_type=WriteSetError,
+        opath_message="O_PATH_FD_REFUSED",
+        mode_message="NON_READABLE_FD_REFUSED",
+    )
 
 
 def check_esp_write_proposal(

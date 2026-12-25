@@ -8,10 +8,8 @@ without authorizing writes or bypassing per-backend VM/Safety gates.
 
 from __future__ import annotations
 
-import re
-
-_UUID = re.compile(r"[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\Z")
-_FAT_UUID = re.compile(r"[0-9A-F]{4}-[0-9A-F]{4}\Z")
+from gaslux_contract_utils import FAT_UUID_RE as _FAT_UUID
+from gaslux_contract_utils import UUID_RE as _UUID
 
 
 class ProvisioningContractError(ValueError):

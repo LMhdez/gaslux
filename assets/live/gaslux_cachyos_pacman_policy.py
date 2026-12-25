@@ -11,18 +11,19 @@ to disks.
 
 from __future__ import annotations
 
-import errno
-import fcntl
 import hashlib
 import os
 import re
-import stat
 import subprocess
 import tempfile
 from collections.abc import Callable
 from pathlib import Path, PurePosixPath
 from typing import Any
 from urllib.parse import urlsplit
+
+from gaslux_contract_utils import SHA256_RE as _HEX64
+from gaslux_contract_utils import UUID_RE as _UUID
+from gaslux_contract_utils import read_regular_owned_file, write_private_file
 
 _ALLOWED_SIGLEVEL = frozenset(
     {
@@ -62,8 +63,6 @@ _HOSTNAME = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\Z")
 _LOCALE = re.compile(r"[a-z]{2,3}_[A-Z]{2}\.UTF-8\Z")
 _TIMEZONE = re.compile(r"[A-Za-z0-9_+-]+(?:/[A-Za-z0-9_+-]+)+\Z")
 _SHA512_CRYPT = re.compile(r"\$6\$[A-Za-z0-9./]{1,16}\$[A-Za-z0-9./]{40,120}\Z")
-_UUID = re.compile(r"[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\Z")
-_HEX64 = re.compile(r"[0-9a-f]{64}\Z")
 # ALPM version: optional epoch:, ASCII pkgver (alnum/._+), -pkgrel (int or dotted).
 _ALPM_VER = re.compile(r"(?:([0-9]+):)?([A-Za-z0-9._+]+)-([0-9]+(?:\.[0-9]+)?)\Z", re.ASCII)
 _ALPM_SEGMENTS = re.compile(r"[0-9]+|[A-Za-z]+", re.ASCII)
@@ -79,60 +78,25 @@ def _require(ok: bool, reason: str) -> None:
 
 
 def _write_private_file(directory: Path, name: str, data: bytes) -> Path:
-    dest = directory / name
-    fd = os.open(dest, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-    try:
-        view = memoryview(data)
-        written = 0
-        while written < len(data):
-            chunk = os.write(fd, view[written:])
-            _require(chunk > 0, "short write to private temp file")
-            written += chunk
-    finally:
-        os.close(fd)
-    return dest
+    return write_private_file(
+        directory,
+        name,
+        data,
+        exc_type=PacmanPolicyError,
+        label="private temp file",
+    )
 
 
 def _read_regular_config(path: Path, *, max_bytes: int = 2_000_000) -> bytes:
     """Single-read O_NOFOLLOW/O_PATH-safe reader with before/after fstat checks."""
-    _require(
-        isinstance(path, Path) and path.is_absolute() and ".." not in path.parts,
-        "pacman configuration must be a regular explicit absolute file",
+    return read_regular_owned_file(
+        path,
+        max_bytes=max_bytes,
+        max_bytes_inclusive=False,
+        canonical=True,
+        exc_type=PacmanPolicyError,
+        label="pacman configuration",
     )
-    _require(path.resolve() == path, "pacman configuration is not a canonical path")
-    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
-    try:
-        fd = os.open(path, flags)
-    except OSError as error:
-        if error.errno == errno.ELOOP:
-            raise PacmanPolicyError("symlinked pacman configuration refused") from error
-        raise PacmanPolicyError("missing or unreadable pacman configuration") from error
-    try:
-        fl = fcntl.fcntl(fd, fcntl.F_GETFL)
-        o_path = getattr(os, "O_PATH", 0)
-        _require(not (o_path and (fl & o_path)), "O_PATH pacman configuration fd refused")
-        before = os.fstat(fd)
-        _require(
-            stat.S_ISREG(before.st_mode) and before.st_nlink == 1,
-            "pacman configuration must be a single-link regular file",
-        )
-        _require(0 < before.st_size < max_bytes, "invalid pacman configuration size")
-        chunks: list[bytes] = []
-        remaining = before.st_size
-        while remaining > 0:
-            block = os.read(fd, min(remaining, 65536))
-            _require(bool(block), "pacman configuration short read")
-            chunks.append(block)
-            remaining -= len(block)
-        after = os.fstat(fd)
-        _require(
-            (before.st_dev, before.st_ino, before.st_size, before.st_mtime_ns, before.st_ctime_ns)
-            == (after.st_dev, after.st_ino, after.st_size, after.st_mtime_ns, after.st_ctime_ns),
-            "pacman configuration changed during read",
-        )
-        return b"".join(chunks)
-    finally:
-        os.close(fd)
 
 
 def verify_siglevel_tokens(value: str, *, label: str) -> list[str]:
