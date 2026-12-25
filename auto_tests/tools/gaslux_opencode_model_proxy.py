@@ -491,6 +491,20 @@ class ModelServer(socketserver.UnixStreamServer):
         self.record_denial("SERVER_TRANSPORT")
 
 
+def bound_local_response_read(response, deadline):
+    """Apply the remaining absolute deadline to the next local socket read."""
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise TimeoutError("RESPONSE_DEADLINE")
+    if response.isclosed():
+        return
+    try:
+        # HTTPResponse may detach the connection after HTTP/1.0 headers.
+        response.fp.raw._sock.settimeout(remaining)
+    except (AttributeError, OSError):
+        raise ValueError("RESPONSE_DEADLINE_UNAVAILABLE") from None
+
+
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.0"
     server_version = "GasluxModelBoundary"
@@ -661,6 +675,8 @@ class Handler(BaseHTTPRequestHandler):
                 while True:
                     if time.monotonic() >= deadline:
                         raise TimeoutError("RESPONSE_DEADLINE")
+                    if local:
+                        bound_local_response_read(response, deadline)
                     data = response.read1(min(65536, MAX_RESPONSE + 1 - len(payload)))
                     if time.monotonic() >= deadline:
                         raise TimeoutError("RESPONSE_DEADLINE")
