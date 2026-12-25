@@ -165,6 +165,19 @@ completion; consult each AC's evidence and limits above.
 
 ## Evidence boundaries
 
+- **#258 Q4OS candidate, 2026-12-25 05:15 UTC:** isolated candidate
+  [`2d478ff9113f16e912f203663e7e0262858ff50b`](https://github.com/LMhdez/gaslux/commit/2d478ff9113f16e912f203663e7e0262858ff50b)
+  contains reviewed corrections including distinct schema IDs. Its code
+  parent `760bd7022e14521f494b348eb4cf2d3dab1e2856` passed
+  [Linux UI contracts](https://github.com/LMhdez/gaslux/actions/runs/51730111581);
+  the subsequent candidate commit changes only documentation. The
+  [review](https://github.com/LMhdez/gaslux/pull/258#issuecomment-8056868542)
+  found no significant issue in the schema-ID correction's reviewed scope.
+  The historical crosscheck still requires artifacts from
+  [44641233701](https://github.com/LMhdez/gaslux/actions/runs/44641233701),
+  whose artifact endpoint returned `total_count=0`; no new visual validation
+  occurred. #258 remains draft at `590941206186ad07207b60cea016781d47f5d5ec`,
+  separate from this candidate. No gate or release authority changed.
 - **#619 handoff gate, 2026-12-25 04:14 UTC:** draft
   [`ecddbe61f7ab854056b2fa8c50dbc17087481e1d`](https://github.com/LMhdez/gaslux/commit/ecddbe61f7ab854056b2fa8c50dbc17087481e1d)
   fails closed before launching Linux QEMU when trusted transaction binding
