@@ -151,6 +151,20 @@ completion; consult each AC's evidence and limits above.
 
 ## Evidence boundaries
 
+- **#261 finding follow-up, 2026-12-25 03:42 UTC:** the cleanup fix
+  `07d6f5f8e7d51ed40792757972398405763b3bf6` and the indeterminate
+  `findmnt` fix `6ee3eeef31f2d6c520313a11fc4000739a814801` are present in
+  [candidate `85c083bd894186fd50430b55a4b8d07cadbff006`](https://github.com/LMhdez/gaslux/commit/85c083bd894186fd50430b55a4b8d07cadbff006).
+  Recovery reports 50 local docs/NTFS tests and Ruff passing, including
+  negative source/target stderr and cleanup preservation cases. Its
+  [exact-head hosted run](https://github.com/LMhdez/gaslux/actions/runs/51718537499)
+  passed contracts and a disposable NTFS loopback lab. The
+  [artifact](https://github.com/LMhdez/gaslux/actions/runs/51718537499/artifacts/17822058548)
+  records unchanged image, verified baseline and restore, detached loop,
+  removed temporary resources and no cleanup errors. These address the two
+  findings for this candidate and tested scope; the lab uses an empty image
+  and does not prove Windows recovery or dual boot. Runner observations are
+  not cryptographic attestation.
 - **#619 parser follow-up, 2026-12-25 03:38 UTC:** candidate
   [`00ba02e5520de44bc11e2cc1cea0339466897bf1`](https://github.com/LMhdez/gaslux/commit/00ba02e5520de44bc11e2cc1cea0339466897bf1)
   uses the canonical live ledger validator. The
