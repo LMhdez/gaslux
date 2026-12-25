@@ -881,3 +881,19 @@ not an OpenCode consumer run, Qwen inference, successful native witness,
 accepted candidate or recovery proof. The separate untracked witness
 experiment remains unverified. These results belong to the cited head and
 merge composition, not to this later documentation-only commit.
+
+### Redundant candidate ref cleanup — 2026-12-25 10:16 UTC
+
+Copilot CLI, using the authorized `LMhdez` account, deleted only the remote
+`fix/opencode-605-body-deadline-20261225` ref with an exact
+`--force-with-lease` precondition on
+`bbcefb9d45b82bde530995b7dc26d178a5d5c67e`. The deletion succeeded and
+`git ls-remote --heads` subsequently returned no matching ref. The commit
+remained an ancestor of open draft #605 head
+`8cce40dbf0d0b344f40f41ee17ef1dba9ace9523`. No open PR referenced the
+candidate as head or base; a post-deletion recheck covered 66 open PRs.
+
+The local branch and worktree remained at `8cce40db` after deletion, with
+the pre-existing untracked witness test and investigation directory
+preserved. This is repository cleanup only: no merge, native-witness
+validation or inference is implied.
