@@ -44,6 +44,24 @@ VM jobs excluded on that ref. The combined job has not run on this candidate;
 it can be validated after a permitted fast-forward of #619. The earlier run
 does not validate the combined job or the candidate commit.
 
+### Combined offline result (2026-12-25 09:32 UTC)
+
+[#619](https://github.com/LMhdez/gaslux/pull/619) was fast-forwarded to
+`f69038b57703637c8f03b9ad433cd8b42697867c`. On that exact SHA,
+[run 51763303287](https://github.com/LMhdez/gaslux/actions/runs/51763303287/job/160023334829)
+passed all 19 `owned_qcow2_contracts` tests with no skips, including real
+Unix-socket peer PID/UID checks and synthetic `qemu-img` chain contracts.
+`plan_matrix` and `vm_preflight` were skipped; no guest, private media or
+lifecycle ran. The mismatched expected UID was mocked, not a different-UID
+process. The [PR evidence comment](https://github.com/LMhdez/gaslux/pull/619#issuecomment-8062349561)
+records the result.
+
+The local QMP peer check does not authenticate the guest, image, SSH/VNC
+endpoint or transaction. Trusted transaction binding and a consistent
+overlay/OVMF checkpoint before `reboot-ready` remain missing; the Linux
+handoff gate stays closed. This result is not proof of installation,
+Windows return, rollback, or release readiness.
+
 ## Current verified baseline ($0.00/month)
 
 - **Media storage:** Private Cloudflare R2 bucket `gaslux-private-windows-media` (`WEUR`, `Standard`, public `r2.dev` disabled).
