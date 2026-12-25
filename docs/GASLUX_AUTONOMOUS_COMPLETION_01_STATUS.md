@@ -46,6 +46,14 @@ Post-merge CI was still in progress at this observation, not a final pass.
 `main` remained `e4095d4bcc4238fe0c82618256757f93ed21447c`. This is not
 proof of Windows recovery, installation, dual boot or release readiness.
 
+**Post-merge follow-up — 2026-12-25 03:52 UTC:** all 13
+[reported check-runs](https://github.com/LMhdez/gaslux/commit/195afde658ef8dfd94c1116316b615b797f58a7b/checks)
+on `195afde658ef8dfd94c1116316b615b797f58a7b` completed successfully,
+including [dev contracts](https://github.com/LMhdez/gaslux/actions/runs/51719769904)
+and [evidence](https://github.com/LMhdez/gaslux/actions/runs/51719769891).
+This updates the earlier in-progress snapshot, not global regression or
+lifecycle acceptance.
+
 ## Subsequent evidence — 2026-12-25 03:03 UTC
 
 The baseline and counts above are the earlier snapshot, not current counts.
@@ -124,7 +132,7 @@ on that commit were successful. This is not global lifecycle acceptance.
 | 14 — Redundancies resolved | PARTIAL | The prior inventory found no whole-PR duplicate/superseded candidate; no speculative closure was made. This does not establish that all redundancies are resolved. |
 | 15 — Unique changes preserved | PARTIAL | #261 is integrated; #619 and #605 candidates and the documentation branch remain published. Preservation of all unique work has not been established. |
 | 16 — Eligible PRs integrated | BLOCKED | #633 and #261 are integrated. #619 and #605 remain draft; remaining eligible work and gates are not fully resolved. The earlier targeted non-draft search found only lab-only [#431](https://github.com/LMhdez/gaslux/pull/431); its 02:51 UTC checks are a historical snapshot, not production eligibility. |
-| 17 — Final CI | IN_PROGRESS | At the earlier snapshot, #633 and #261 had scoped checks; this is not a global final CI pass. The then-docs-only #605/#619 heads reported one success and 28 skipped checks; #261 then had eight successes and one skipped observer-QEMU check. These results do not validate later heads. |
+| 17 — Final CI | IN_PROGRESS | All 13 reported check-runs passed on post-merge `195afde6`; this is not a global final CI or lifecycle pass. Earlier #605/#619 snapshots and checks do not validate later heads. |
 | 18 — Independent review | IN_PROGRESS | Focused technical reviews were performed on candidate scopes; no final independent review covers all mission criteria and lifecycle evidence. |
 | 19 — No critical regressions | IN_PROGRESS | No critical regression is known in the scoped checks; global regression and real lifecycle acceptance remain unproven. |
 | 20 — Safe main/dev reconciliation | BLOCKED | Divergence was 479/719 at 02:31 and 480/719 at 03:08; no broad or unverified merge was attempted. |
@@ -150,7 +158,7 @@ completion; consult each AC's evidence and limits above.
 | M06 — #619 | AC04, AC13 |
 | M07 — Windows/Mint | AC05, AC07 |
 | M08 — Windows/Nobara | AC06, AC07 |
-| M09 — #261 | AC15, AC16 and AC17 record integration and scoped checks; post-merge CI was still in progress at the integration snapshot |
+| M09 — #261 | AC15, AC16 and AC17 record integration and scoped checks, including the later 13/13 post-merge check-runs |
 | M10 — Qwen timeout | AC10, AC11 |
 | M11 — witness/#605 | AC10, AC13 |
 | M12 — autonomy | AC10, AC11 |
