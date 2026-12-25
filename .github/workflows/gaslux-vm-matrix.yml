@@ -407,7 +407,7 @@ jobs:
     if: >-
       github.repository == 'LMhdez/gaslux' &&
       github.event_name == 'workflow_dispatch' &&
-      contains(fromJSON('["refs/heads/fix/611-lifecycle-transaction-binding-20261225","refs/heads/fix/611-lifecycle-controller-r4-20261225"]'), github.ref)
+      (github.ref == 'refs/heads/fix/611-lifecycle-transaction-binding-20261225' || startsWith(github.ref, 'refs/heads/fix/611-lifecycle-controller-r4'))
     runs-on: ubuntu-24.04
     timeout-minutes: 50
     permissions:
