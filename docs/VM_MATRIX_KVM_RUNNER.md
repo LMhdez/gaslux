@@ -663,6 +663,62 @@ protected lifecycle itself have not been executed in this follow-up. No new
 guest run, installation, Windows return, update, uninstall or rollback is
 claimed, and the protected workflow remains unvalidated at runtime.
 
+#### Host transaction provenance reassessment (2026-12-25 03:31 UTC)
+
+At #619 head
+[`c1c14919db54578b03af7989b34ade757d7cb248`](https://github.com/LMhdez/gaslux/commit/c1c14919db54578b03af7989b34ade757d7cb248),
+the proposed typed host-side plan/ledger-to-geometry binding remains blocked:
+the protected job checks out `main`, injects only its Windows integrity
+collector, and directly starts the live installer. It does **not** drive the
+Windows product preparation that creates a new plan, storage baseline and
+ledger. The current collector's matching transaction IDs and hashes are
+guest-origin observations, not proof of producer, run or image provenance.
+The host `run-binding.json` does not contain those artifacts, and the
+read-only libguestfs operation independently checks only ESP/BCD. The workflow
+does not pass the runner a verified backing-chain identity. An offline read
+alone could establish bytes on an image, not which process produced them.
+
+The actual UEFI producer creates a fresh 32-hex recovery/plan ID and runs
+`InitializeInstallationContextAsync` before starting the storage adapter.
+The existing unattended `installation-started` acknowledgement precedes
+creation of these artifacts; `reboot-ready` follows preparation. Neither is
+an authenticated pre-mutation capture boundary. Moreover, the host lifecycle
+run ID is a separate Actions run/attempt string. The plan/ledger therefore
+cannot be bound by equating it with the guest recovery ID, and the final
+partition GUID cannot be inferred from the staging GUID after offline
+relocation.
+
+A non-mutating in-memory comparison also exposed a separate ledger mismatch:
+the canonical live validator accepts a synthetic schema-valid ledger with
+`status=succeeded`, `phase=complete` and the complete ordered step list, while
+`parse_transaction_ledger` rejects it. Conversely, that parser accepts a
+synthetic `completed`/`completed` ledger with a guest-asserted
+`recoveryRunId` that the canonical validator rejects. The schema contains no
+`recoveryRunId` property. The existing parser test passes against that
+noncanonical fixture; this is **not** producer evidence or a safe basis for
+binding. This mismatch and the optional serial-ledger path remain unresolved.
+
+Four existing focused unittest cases passed: typed snapshot parsing followed
+by the explicit deny, malformed geometry, replay/conflicting markers, and
+the current ledger-parser fixture. The in-memory canonical-versus-parser
+comparison above passed as a diagnostic; its inputs were synthetic. No
+product install, VM, workflow dispatch or physical disk operation occurred.
+No authorizing contract was added: the geometry gate still reports
+`trusted_transaction_binding_unavailable`.
+
+```text
+python -m unittest auto_tests.tests.test_gaslux_vm_guest_seed.VmGuestSeedTests.test_geometry_denies_guest_snapshot_without_host_transaction_binding auto_tests.tests.test_gaslux_vm_guest_seed.VmGuestSeedTests.test_verify_windows_geometry auto_tests.tests.test_gaslux_vm_guest_seed.VmGuestSeedTests.test_parse_kv_markers_rejects_echo_conflict_and_replay auto_tests.tests.test_gaslux_vm_lifecycle_runner.VmLifecycleRunnerTests.test_parse_transaction_ledger_positive_and_negative
+```
+
+The next safe implementation requires a controlled real Windows product
+preparation and a consistent host-owned pre-storage checkpoint, a verified
+disposable image/backing chain and disk topology, and independent acquisition
+and validation of the plan, baseline and ledger. It must state and establish
+its producer trust boundary rather than treating guest IDs, digests, ACKs or
+schema validity as authentication; later phases also need separately
+revalidated ownership and exact geometry. The present infrastructure does not
+demonstrate those prerequisites.
+
 ### Nobara guest lifecycle follow-up (2026-12-24 20:34 UTC)
 
 The existing [Nobara lab workflow](https://github.com/LMhdez/gaslux/actions/runs/51662571893)
