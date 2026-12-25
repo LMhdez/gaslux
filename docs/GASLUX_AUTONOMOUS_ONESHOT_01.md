@@ -341,6 +341,14 @@ consumer retains the prior token totals. Seven focused tests passed on local
 Linux WSL2 with checksum-verified CPython 3.13.18. This accounting fix does
 not identify the cause of the historical Qwen timeouts; no inference was run.
 
+On candidate `8d3b5febe72db44695b68bb5ed21a3ec4ed51a76`, the existing
+Ubuntu 24.04 [contracts job](https://github.com/LMhdez/gaslux/actions/runs/51748290460/job/159975019437)
+passed all 45 workspace tests, including the new accounting regression and
+Landlock negative probe. Merge composition
+`11f7da9f35f14391a300f7146c94db98b9f149c1` has the same proxy and test blobs
+as the candidate. Model and publication jobs were skipped; the workflow was
+restored to `disabled_manually`.
+
 ### Sanitized read failure observation — 2026-12-25 UTC
 
 The pinned OpenCode
