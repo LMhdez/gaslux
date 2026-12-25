@@ -19,6 +19,7 @@ import unittest
 from unittest import mock
 
 from auto_tests.tools import gaslux_qemu_checkpoint_controller as controller
+from auto_tests.tools import gaslux_qmp_probe as probe
 from auto_tests.tools import gaslux_vm_lifecycle_runner as runner
 
 HAS_TOOLS = all(shutil.which(tool) for tool in ("ssh-keygen",))
@@ -657,12 +658,142 @@ class ControllerTests(unittest.TestCase):
         self.assertEqual([payload[1] for payload in sent], [1, 0])
         self.assertTrue(all(int.from_bytes(p[6:10], "big") == 0xFF0D for p in sent))
 
+    def test_acpi_is_only_the_alternative_after_the_console_request(self):
+        proc = mock.Mock()
+        proc.wait.return_value = 0
+        event = (b'{"return":{}}\n'
+                 b'{"event":"SHUTDOWN","data":{"guest":true,"reason":"guest-shutdown"}}\n')
+
+        class SilentReader:
+            def readline(self, *_args):
+                return b'{"return":{}}\n'
+
+        sock = mock.Mock()
+        with self.assertRaises(controller.CheckpointError) as ctx:
+            controller.request_clean_shutdown(
+                proc, (sock, SilentReader()), self.process,
+                timeout_seconds=0.3, clean_shutdown_requested=True,
+                acpi_fallback_after_seconds=0.05)
+        self.assertEqual(ctx.exception.reason, "guest_clean_shutdown_unverified")
+        acpi = [call for call in sock.sendall.call_args_list
+                if b"system_powerdown" in call[0][0]]
+        self.assertEqual(len(acpi), 1)
+
+        clean = mock.Mock()
+        with self.assertRaises(controller.CheckpointError):
+            controller.request_clean_shutdown(
+                proc, (clean, SilentReader()), self.process,
+                timeout_seconds=0.1, clean_shutdown_requested=True)
+        self.assertFalse(clean.sendall.called)
+
+        seen = controller.request_clean_shutdown(
+            proc, (mock.Mock(), io.BytesIO(event)), self.process,
+            timeout_seconds=5, clean_shutdown_requested=True)
+        self.assertFalse(seen["acpi_fallback_used"])
+
+        with self.assertRaises(controller.CheckpointError) as ctx:
+            controller.request_clean_shutdown(
+                proc, (mock.Mock(), io.BytesIO(event)), self.process,
+                timeout_seconds=5, clean_shutdown_requested=True,
+                acpi_fallback_after_seconds=0)
+        self.assertEqual(ctx.exception.reason, "acpi_fallback_invalid")
+
     def test_host_plan_transaction_binding_stays_closed(self):
         self.assertFalse(controller.host_plan_binds_transaction(None, "txn"))
         self.assertFalse(controller.host_plan_binds_transaction({}, "txn"))
         self.assertFalse(controller.host_plan_binds_transaction(
             {"transactionId": "other"}, "txn"))
         self.assertTrue(controller.host_plan_binds_transaction({"transactionId": "txn"}, "txn"))
+
+
+class ProbeBootTests(unittest.TestCase):
+    """The probe sends no key before it sees the kernel and the login prompt."""
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.serial = Path(self._tmp.name) / "serial.log"
+        self.serial.write_text("GNU GRUB version 2.12\n")
+        self.sent: list[bytes] = []
+        self.sock = mock.Mock()
+        self.sock.sendall.side_effect = self.sent.append
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def monitor(self):
+        return (self.sock, io.BytesIO(b'{"return":{}}\n' * 64))
+
+    def make_key(self, path: Path) -> Path:
+        path.write_text("key")
+        os.chmod(path, 0o600)
+        return path
+
+    def fake_clock(self):
+        now = [0.0]
+
+        def sleep(seconds):
+            now[0] += seconds
+
+        return (lambda: now[0]), sleep
+
+    def test_kernel_seen_sends_no_key(self):
+        self.serial.write_text("GNU GRUB\nLinux version 6.8.0-generic\n")
+        clock, sleep = self.fake_clock()
+        stage = probe._wait_for_kernel(self.monitor(), self.serial, clock=clock, sleep=sleep)
+        self.assertTrue(stage["kernel_seen"])
+        self.assertEqual(stage["enter_attempts"], 0)
+        self.assertFalse(self.sock.sendall.called)
+
+    def test_enter_is_retried_until_the_kernel_appears(self):
+        clock, sleep = self.fake_clock()
+        sleeps = []
+        original = sleep
+
+        def sleep_then_boot(seconds):
+            original(seconds)
+            sleeps.append(seconds)
+            if len(sleeps) == 2:
+                self.serial.write_text("GNU GRUB\nLinux version 6.8.0-generic\n")
+
+        stage = probe._wait_for_kernel(self.monitor(), self.serial, clock=clock,
+                                       sleep=sleep_then_boot)
+        self.assertTrue(stage["kernel_seen"])
+        self.assertEqual(stage["enter_attempts"], 1)
+        presses = [call for call in self.sock.sendall.call_args_list
+                   if b"send-key" in call[0][0]]
+        self.assertEqual(len(presses), 1)
+        self.assertIn(b'"ret"', presses[0][0][0])
+
+    def test_missing_kernel_is_a_boot_timeout_with_no_shutdown(self):
+        clock, sleep = self.fake_clock()
+        with self.assertRaises(probe.controller.CheckpointError) as ctx:
+            probe._wait_for_kernel(self.monitor(), self.serial, clock=clock, sleep=sleep)
+        self.assertEqual(ctx.exception.reason, "guest_boot_timeout")
+        self.assertNotIn(b"system_powerdown", b"".join(self.sent))
+
+    def test_login_prompt_gates_the_poweroff_keys(self):
+        clock, sleep = self.fake_clock()
+        self.assertFalse(
+            probe._wait_for_login(self.serial, clock=clock, sleep=sleep)
+            ["login_prompt_seen"])
+        self.serial.write_text("Linux version 6.8.0\n\nlinux login: ")
+        self.assertTrue(
+            probe._wait_for_login(self.serial, clock=clock, sleep=sleep)
+            ["login_prompt_seen"])
+
+    def test_boot_argv_reserves_memory_for_the_live_session(self):
+        workspace = Path(self._tmp.name).resolve()
+        os.chmod(workspace, 0o700)
+        argv = probe._boot_argv(
+            overlay=workspace / "overlay.qcow2", iso=workspace / "mint.iso",
+            serial=workspace / "serial.log", ovmf_code=workspace / "CODE.fd",
+            ovmf_vars=workspace / "VARS.fd",
+            qmp=controller.QmpEndpoint(socket_path=workspace / "qmp.sock", workspace=workspace),
+            vnc=controller.VncEndpoint(kind="unix", address=str(workspace / "vnc.sock")),
+            ssh=controller.SshEndpoint(port=2222, host_key=self.make_key(workspace / "k"),
+                                       known_hosts=self.make_key(workspace / "kh")),
+        )
+        self.assertEqual(argv[argv.index("-m") + 1], "4096")
 
 
 if __name__ == "__main__":

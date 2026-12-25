@@ -35,6 +35,12 @@ import gaslux_qemu_checkpoint_controller as controller  # noqa: E402
 from gaslux_vm_boot_harness import HarnessError  # noqa: E402
 
 PROBE_SCHEMA = "gaslux-qemu-controller-probe-v1"
+KERNEL_MARKER = "Linux version"
+LOGIN_MARKER = "linux login:"
+BOOT_GRACE_SECONDS = 10.0
+BOOT_TIMEOUT_SECONDS = 120.0
+BOOT_RETRY_SECONDS = 3.0
+LOGIN_TIMEOUT_SECONDS = 300.0
 OVMF_CODE_CANDIDATES = (
     "/usr/share/OVMF/OVMF_CODE_4M.fd",
     "/usr/share/OVMF/OVMF_CODE.fd",
@@ -67,7 +73,7 @@ def _boot_argv(*, overlay: Path, iso: Path, serial: Path, ovmf_code: Path,
         "-accel", "tcg,thread=multi",
         "-cpu", "max",
         "-smp", "2",
-        "-m", "2048",
+        "-m", "4096",
         "-machine", "q35",
         "-vga", "std",
         "-monitor", "none",
@@ -92,10 +98,67 @@ def _serial_tail(path: Path, limit: int = 1500) -> str:
     return data[-limit:].decode("utf-8", errors="replace")
 
 
-def _wait_exit(proc: subprocess.Popen[Any], seconds: float) -> None:
-    deadline = time.monotonic() + seconds
-    while time.monotonic() < deadline and proc.poll() is None:
-        time.sleep(2)
+def _serial_text(path: Path) -> str:
+    try:
+        return Path(path).read_bytes().decode("utf-8", errors="replace")
+    except OSError:
+        return ""
+
+
+def _press_boot_enter(monitor) -> dict[str, Any]:
+    """Press Enter on the guest display through QMP after the handshake.
+
+    No key reaches the guest during the RFB handshake. Only a guest whose
+    serial console shows no kernel gets this retry, once every 3 s.
+    """
+    controller.qmp_send(
+        monitor[0], monitor[1], "send-key",
+        {"keys": [{"type": "qcode", "data": "ret"}], "hold-time": 100},
+    )
+    return {"send_key": "ret"}
+
+
+def _wait_for_kernel(monitor, serial: Path, *, timeout: float = BOOT_TIMEOUT_SECONDS,
+                     grace_seconds: float = BOOT_GRACE_SECONDS,
+                     retry_seconds: float = BOOT_RETRY_SECONDS,
+                     clock=time.monotonic, sleep=time.sleep) -> dict[str, Any]:
+    """Wait for the kernel on the serial console, retrying Enter every 3 s.
+
+    The menu waits for input, so a guest without a kernel gets one Enter every
+    retry_seconds. No kernel inside timeout_seconds fails closed as
+    guest_boot_timeout, which means no shutdown and no cut.
+    """
+    deadline = clock() + timeout
+    attempts = 0
+    if grace_seconds > 0:
+        sleep(grace_seconds)
+    while True:
+        if KERNEL_MARKER in _serial_text(serial):
+            return {"kernel_seen": True, "enter_attempts": attempts}
+        if clock() >= deadline:
+            raise controller.CheckpointError(
+                "guest_boot_timeout",
+                f"no {KERNEL_MARKER!r} on the serial console in {int(timeout)}s")
+        _press_boot_enter(monitor)
+        attempts += 1
+        sleep(retry_seconds)
+
+
+def _wait_for_login(serial: Path, *, timeout: float = LOGIN_TIMEOUT_SECONDS,
+                    poll_seconds: float = 5.0,
+                    clock=time.monotonic, sleep=time.sleep) -> dict[str, Any]:
+    """Wait for the guest login prompt on the serial console.
+
+    The poweroff keys are typed only after this prompt. A guest without it is
+    reported as not proven and only gets the ACPI alternative.
+    """
+    deadline = clock() + timeout
+    while True:
+        if LOGIN_MARKER in _serial_text(serial):
+            return {"login_prompt_seen": True}
+        if clock() >= deadline:
+            return {"login_prompt_seen": False}
+        sleep(poll_seconds)
 
 
 def _screen_dump(monitor, path: Path) -> bool:
@@ -109,13 +172,16 @@ def _screen_dump(monitor, path: Path) -> bool:
 
 
 def _prove_and_shut_down(*, argv: list[str], qmp, vnc, ssh,
-                         settle_seconds: int, serial: Path,
-                         frames_dir: Path, frame_prefix: str) -> dict[str, Any]:
+                         serial: Path, frames_dir: Path,
+                         frame_prefix: str) -> dict[str, Any]:
     """Launch one QEMU, prove all three endpoints, then require a clean poweroff.
 
-    The guest is asked to power off on its own console first. ACPI is only the
-    fallback for a guest without a reachable console, and a guest that never
-    stops fails closed as guest_clean_shutdown_unverified with no cut.
+    No key is sent during the RFB handshake. The probe waits for the kernel on
+    the serial console and retries Enter over QMP every 3 s only while the
+    serial shows no kernel. The poweroff keys are typed on the guest console
+    only after the serial login prompt; ACPI is the alternative for a guest
+    without it. A guest that never stops fails closed as
+    guest_clean_shutdown_unverified with no cut.
     """
     stderr = subprocess.PIPE
     proc = subprocess.Popen(argv, stdout=subprocess.DEVNULL, stderr=stderr)
@@ -130,25 +196,26 @@ def _prove_and_shut_down(*, argv: list[str], qmp, vnc, ssh,
             with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
                 client.connect(vnc.address)
                 handshake = controller.vnc_console_client(client, timeout=30)
-                stages["menu_enter"] = controller.vnc_boot_default_entry(client)
-                time.sleep(max(0, settle_seconds))
+                stages["kernel"] = _wait_for_kernel(monitor, serial)
+                stages["login"] = _wait_for_login(serial)
                 stages["booted_frame"] = _screen_dump(
                     monitor, frames_dir / f"{frame_prefix}-booted.ppm")
-                controller.qmp_send(monitor[0], monitor[1], "system_powerdown")
-                _wait_exit(proc, 90)
-                stages["acpi_stopped_guest"] = proc.poll() is not None
-                if proc.poll() is None:
+                console_requested = bool(stages["login"]["login_prompt_seen"])
+                if console_requested:
                     stages["console"] = controller.request_console_poweroff(
                         client, settle_seconds=10)
-                    _wait_exit(proc, 120)
-                if proc.poll() is None:
-                    controller.vnc_boot_default_entry(client)
-                    _wait_exit(proc, 60)
+                if proc.poll() is not None:
+                    raise controller.CheckpointError(
+                        "guest_clean_shutdown_unverified",
+                        "qemu exited before the shutdown event")
+                shutdown = controller.request_clean_shutdown(
+                    proc, monitor, identity,
+                    timeout_seconds=240,
+                    clean_shutdown_requested=console_requested,
+                    acpi_fallback_after_seconds=90 if console_requested else None,
+                )
+                stages["acpi_fallback_used"] = bool(shutdown.get("acpi_fallback_used"))
                 _screen_dump(monitor, frames_dir / f"{frame_prefix}-final.ppm")
-                controller.request_clean_shutdown(proc, monitor, identity,
-                                                  timeout_seconds=240,
-                                                  clean_shutdown_requested=True,
-                                                  )
         rc = proc.wait(timeout=60)
         if rc != 0:
             raise controller.CheckpointError("shutdown_exit_nonzero", str(rc))
@@ -216,7 +283,7 @@ def run_probe(work: Path, iso: Path, iso_sha256: str) -> dict[str, Any]:
     first = _prove_and_shut_down(
         argv=_boot_argv(overlay=overlay, iso=iso, serial=work / "source-serial.log",
                         ovmf_code=ovmf_code, ovmf_vars=ovmf_vars, qmp=qmp, vnc=vnc, ssh=ssh),
-        qmp=qmp, vnc=vnc, ssh=ssh, settle_seconds=300,
+        qmp=qmp, vnc=vnc, ssh=ssh,
         serial=work / "source-serial.log",
         frames_dir=work, frame_prefix="source",
     )
@@ -265,7 +332,7 @@ def run_probe(work: Path, iso: Path, iso_sha256: str) -> dict[str, Any]:
     # The child guest receives the ISO only because the checkpoint verified first.
     controller.assert_guest_media_gated(child_argv, [iso], checkpoint_verified=True)
     second = _prove_and_shut_down(
-        argv=child_argv, qmp=child_qmp, vnc=child_vnc, ssh=ssh, settle_seconds=240,
+        argv=child_argv, qmp=child_qmp, vnc=child_vnc, ssh=ssh,
         serial=work / "child-serial.log",
         frames_dir=work, frame_prefix="child",
     )
@@ -281,8 +348,8 @@ def run_probe(work: Path, iso: Path, iso_sha256: str) -> dict[str, Any]:
             "source": first["stages"],
             "child": second["stages"],
         },
-        "guest_shutdown_acpi_used": bool(first["stages"].get("acpi_stopped_guest")
-                                         or second["stages"].get("acpi_stopped_guest")),
+        "guest_shutdown_acpi_used": bool(first["stages"].get("acpi_fallback_used")
+                                         or second["stages"].get("acpi_fallback_used")),
         "ssh_forward_owner_verified": True,
         "ssh_host_key_fingerprint_pinned": True,
         "ssh_password_authentication_used": False,

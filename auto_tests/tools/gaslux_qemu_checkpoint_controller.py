@@ -462,29 +462,51 @@ def qmp_connect(endpoint: QmpEndpoint, identity: ProcessIdentity,
 def request_clean_shutdown(proc: subprocess.Popen[Any], monitor: tuple[socket.socket, Any],
                            identity: ProcessIdentity, *,
                            timeout_seconds: float = 90.0,
-                           clean_shutdown_requested: bool = False) -> dict[str, Any]:
+                           clean_shutdown_requested: bool = False,
+                           acpi_fallback_after_seconds: float | None = None) -> dict[str, Any]:
     """Require a guest-initiated shutdown and QEMU exit 0.
 
     The caller asks for the poweroff on the guest console first (SSH or serial
     console) and sets clean_shutdown_requested. ACPI system_powerdown is sent
-    only when no clean request was made, so it stays the fallback path. A guest
+    only when no clean request was made, or as the alternative after
+    acpi_fallback_after_seconds without a patch (a booted guest only). A guest
     that does not stop raises guest_clean_shutdown_unverified: no cut happens.
     """
     sock, reader = monitor
     assert_process_identity(identity)
+    acpi_used = False
     if not clean_shutdown_requested:
         qmp_send(sock, reader, "system_powerdown")
+        acpi_used = True
+    if acpi_fallback_after_seconds is not None and not (
+            isinstance(acpi_fallback_after_seconds, (int, float)) and
+            acpi_fallback_after_seconds > 0):
+        raise CheckpointError("acpi_fallback_invalid", str(acpi_fallback_after_seconds))
+    fallback_at = (
+        time.monotonic() + float(acpi_fallback_after_seconds)
+        if acpi_fallback_after_seconds is not None else None)
     deadline = time.monotonic() + timeout_seconds
     while True:
-        remaining = deadline - time.monotonic()
+        now = time.monotonic()
+        remaining = deadline - now
         if remaining <= 0:
             raise CheckpointError("guest_clean_shutdown_unverified",
                                   f"no guest-shutdown event in {int(timeout_seconds)}s")
-        sock.settimeout(remaining)
+        if fallback_at is not None and not acpi_used and now >= fallback_at:
+            qmp_send(sock, reader, "system_powerdown")
+            acpi_used = True
+            fallback_at = None
+            continue
+        wait = remaining
+        if fallback_at is not None and not acpi_used:
+            wait = min(wait, max(0.01, fallback_at - now))
+        sock.settimeout(wait)
         try:
             line = _qmp_read_line(sock, reader, command="shutdown_wait")
         except CheckpointError as exc:
             if exc.reason == "qmp_read_timeout":
+                if fallback_at is not None and not acpi_used:
+                    continue
                 raise CheckpointError("guest_clean_shutdown_unverified",
                                       f"no guest-shutdown event in {int(timeout_seconds)}s") from exc
             raise CheckpointError("qmp_disconnected_before_shutdown") from exc
@@ -499,7 +521,7 @@ def request_clean_shutdown(proc: subprocess.Popen[Any], monitor: tuple[socket.so
         except subprocess.TimeoutExpired as exc:
             raise CheckpointError("guest_clean_shutdown_unverified", "qemu exit") from exc
         _require(rc == 0, "shutdown_exit_nonzero", str(rc))
-        return event
+        return {**event, "acpi_fallback_used": acpi_used}
 
 
 # --------------------------------------------------------------------------

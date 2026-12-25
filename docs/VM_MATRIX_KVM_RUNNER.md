@@ -1273,10 +1273,28 @@ an ACPI power button sent while the guest is still in GRUB does nothing. The
 Enter sent over VNC did not select the entry. The guest never reached a
 console, so no clean shutdown and no cut could be proven.
 
-Next step needed: a keyboard path the menu accepts (GRUB also prints its menu to
-the serial port, so a writable serial socket chardev, or QMP `send-key`), and an
-ACPI retry loop that starts only after the live desktop is up. Until then R4
-stays unproven and `transaction_binding_verified` stays false.
+### R4g: serial-gated boot and console poweroff (2026-12-25)
+
+Probe change only; the controller keeps the same gate.
+
+- The RFB handshake sends no key. The guest boots with `-m 4096`, and the probe
+  waits on the serial log for `Linux version` for up to 120 s. Only while the
+  serial log has no kernel does it press Enter over QMP `send-key`
+  (`qcode: ret`), once every 3 s. No kernel in 120 s raises
+  `guest_boot_timeout`: no shutdown and no cut.
+- The poweroff keys (Ctrl+Alt+F2, `mint`, Enter, empty password, Enter,
+  `sudo systemctl poweroff`, Enter) go to the VNC text console only after
+  `linux login:` appears in the serial log. A guest without that prompt gets
+  ACPI `system_powerdown` only, and the receipt reports
+  `acpi_fallback_used`.
+- `request_clean_shutdown` accepts `acpi_fallback_after_seconds`: with a
+  console request pending and no `SHUTDOWN` event in that window it sends one
+  ACPI `system_powerdown` and keeps waiting for the guest event. An invalid
+  window is `acpi_fallback_invalid`. A guest that never stops still raises
+  `guest_clean_shutdown_unverified` with no cut.
+- New negative tests: no key before the kernel, Enter retry until the kernel,
+  boot timeout with no shutdown, login prompt gates the poweroff keys, single
+  ACPI fallback, invalid fallback window, and 4096 MiB of guest memory.
 
 Left for R5 and R6:
 
