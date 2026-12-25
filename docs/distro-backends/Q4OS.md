@@ -10,6 +10,12 @@ Os contratos Summary Linux existentes [#51728911946](https://github.com/LMhdez/g
 
 Em `2026-12-25T07:26:20Z`, o primeiro candidato isolado `68c76aaccacfd0dd918fbe16e5dc5c1b602c95c0` falhou no [run #51747225459](https://github.com/LMhdez/gaslux/actions/runs/51747225459) somente na nova asserção de trigger: a extração de texto removia o `\n` final, embora o workflow tivesse `workflow_dispatch`. Ruff, formatação e Bash passaram. A branch sucessora `candidate/pr258-summary-lab-dev-20261225-fix` ajusta a asserção sem alterar o workflow de VM; ler o seu próprio check para o resultado Linux. Nenhum QEMU foi executado.
 
+### Atualização CI/dispatch — 2026-12-25 07:36 UTC
+
+No candidato de continuação `candidate/pr258-summary-ci-20261225`, adiciona-se `pillow>=11,<13` ao venv do `gaslux-dev-autonomy-ci.yml`, em linha com `auto_tests/requirements.txt`, para executar `test_q4os_summary_gate.py` sem remover ou enfraquecer o teste. O branch de push é específico ao candidato; o primeiro push resolve o baseline por merge-base com `origin/dev`.
+
+`q4os-summary-repro-2vm.yml` declara `workflow_dispatch`, mas não está em `main@e4095d4bcc4238fe0c82618256757f93ed21447c`, logo GitHub não disponibiliza o dispatch enquanto não existir no default branch. `main` permanece inalterado. Isto não inicia o replay Summary. A mudança do workflow geral ativa a gate Observer QEMU; a revisão estática confirma execução somente de QEMU pausado (`-S`), sem guest, sem rede, com imagens regulares sintéticas privadas do runner e sem `/dev` físico. Este teste separado é evidência HOST/FD/QMP limitada, não boot, instalação ou rollback. Ver [índice CI/VM](../CI_VM_EVIDENCE_INDEX.md) para a análise e os limites.
+
 > **Atualização de navegação (22-11-2026):** este dossier mantém a análise histórica de 19-11. Revalidar HEADs, PRs/merges, media e artefactos antes de usar as propostas. Ver [histórico e instruções por agente](../AGENT_HISTORICAL_PLAYBOOK.md), [índice GitHub Actions/VM](../CI_VM_EVIDENCE_INDEX.md) e [contratos partilhados](SHARED_CONTRACTS.md). Propostas antigas de criação de branch/PR não substituem a regra atual de reutilização e consolidação; testes QEMU descartáveis têm autorização delimitada em [AGENTS](../../AGENTS.md).
 
 **Revisão:** 2026-11-19. **Maturidade:** EXPERIMENTAL / PENDENTE: não autorizado para catálogo estável. Ver [contratos gerais](SHARED_CONTRACTS.md). **Não usar este documento como autorização de escrita.**
