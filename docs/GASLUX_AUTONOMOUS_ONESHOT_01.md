@@ -647,4 +647,13 @@ estava ativo, portanto a suíte Linux não foi executada neste commit. O run
 `adversarial_contracts`, mas não executou a suíte do gerador. O run Linux
 anterior [51748290460](https://github.com/LMhdez/gaslux/actions/runs/51748290460)
 passou os 45 testes no head `8d3b5febe72db44695b68bb5ed21a3ec4ed51a76`, antes
- desta alteração. Não se repetiu inferência Qwen nem se provou causalidade.
+desta alteração. Não se repetiu inferência Qwen nem se provou causalidade.
+
+
+### Linux validation path check - 2026-12-25 UTC
+
+The remote PR branch HEAD was confirmed as `51c95a309557ff8a4b06f1b08aa4bbbd4da08209`; #605 remains open and draft. The relevant command is `python3 -B -m unittest discover -s auto_tests/tests -p test_gaslux_opencode_dev_generator.py -v`.
+
+No safe active GitHub path for that suite was available. `gaslux-agent-clock.yml` includes the generator suite but is `disabled_manually`; its probe path can also run `dev_generator`/Qwen. `gaslux-agent-feature-factory.yml` is also `disabled_manually` and does not run the generator suite. Neither workflow was enabled or dispatched. The active PR run [51754338154](https://github.com/LMhdez/gaslux/actions/runs/51754338154) succeeded at the exact HEAD but only ran `adversarial_contracts`; it is not generator test evidence. The last relevant Linux result [51748290460](https://github.com/LMhdez/gaslux/actions/runs/51748290460) passed 45 tests on the earlier SHA `8d3b5febe72db44695b68bb5ed21a3ec4ed51a76`.
+
+Four focused metric tests passed locally with Windows import-only shims; this does not establish Linux behavior. No Qwen inference or merge was performed. Attempts to add a PR comment failed because the Enterprise Managed User token returned HTTP 403 for both GraphQL `addComment` and REST issue comments; this evidence is therefore recorded in the PR's dossier instead.
