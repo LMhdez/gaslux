@@ -3,11 +3,31 @@ from subprocess import CompletedProcess
 
 import pytest
 import tools.ntfs3g_loopback_integration as probe
+import yaml
+
+
+def test_workflow_requires_explicit_dispatch_opt_in_and_disables_dev_push():
+    root = Path(__file__).resolve().parents[2]
+    workflow = yaml.load(
+        (root / ".github" / "workflows" / "ntfs261-hosted-disposable-lab.yml").read_text(
+            encoding="utf-8"
+        ),
+        Loader=yaml.BaseLoader,
+    )
+    assert workflow["on"]["push"]["branches"] == ["safety/ntfs-261-hosted-lab-v2-20261225"]
+    opt_in = workflow["on"]["workflow_dispatch"]["inputs"]["guest_destructive_opt_in"]
+    assert opt_in["type"] == "boolean"
+    assert opt_in["default"] == "false"
+    assert opt_in["required"] == "true"
+    lab = workflow["jobs"]["ntfs261-hosted-lab"]
+    assert lab["needs"] == "ntfs261-contract"
+    assert "inputs.guest_destructive_opt_in == true" in lab["if"]
+    assert workflow["permissions"] == {"contents": "read"}
 
 
 @pytest.mark.parametrize(
     ("opt_in", "message"),
-    [(None, "opt-in"), ("true", "opt-in"), ("1", "GitHub-hosted Linux lab")],
+    [(None, "opt-in"), ("true", "opt-in"), ("1", "not authorized")],
 )
 def test_mutation_refused_before_workspace_creation_without_verified_vm(
     monkeypatch, tmp_path, opt_in, message
@@ -16,6 +36,8 @@ def test_mutation_refused_before_workspace_creation_without_verified_vm(
     monkeypatch.setenv("RUNNER_TEMP", str(tmp_path))
     monkeypatch.setenv("GITHUB_ACTIONS", "true")
     monkeypatch.setenv("RUNNER_ENVIRONMENT", "github-hosted")
+    monkeypatch.setenv("GITHUB_REPOSITORY", "LMhdez/gaslux")
+    monkeypatch.setenv("RUNNER_OS", "Linux")
     if opt_in is None:
         monkeypatch.delenv("GASLUX_NTFS_LOOPBACK_DISPOSABLE_VM", raising=False)
     else:
@@ -44,7 +66,7 @@ def test_hosted_lab_context_rejects_mismatches_before_commands(monkeypatch, key,
         "GITHUB_ACTIONS": "true",
         "GITHUB_REPOSITORY": "LMhdez/gaslux",
         "GITHUB_EVENT_NAME": "push",
-        "GITHUB_REF": "refs/heads/safety/ntfs-261-hosted-lab-20261225",
+        "GITHUB_REF": "refs/heads/safety/ntfs-261-hosted-lab-v2-20261225",
         "RUNNER_ENVIRONMENT": "github-hosted",
         "RUNNER_OS": "Linux",
     }
@@ -52,7 +74,33 @@ def test_hosted_lab_context_rejects_mismatches_before_commands(monkeypatch, key,
         monkeypatch.setenv(name, setting)
     monkeypatch.setenv(key, value)
     monkeypatch.setattr(probe, "command", lambda *args, **kwargs: pytest.fail("command reached"))
-    with pytest.raises(RuntimeError, match="GitHub-hosted Linux lab"):
+    with pytest.raises(RuntimeError, match="GitHub-hosted Linux lab|not authorized"):
+        probe.require_disposable_vm()
+
+
+@pytest.mark.parametrize(
+    ("event", "ref"),
+    [
+        ("push", "refs/heads/dev"),
+        ("workflow_dispatch", "refs/heads/main"),
+        ("workflow_dispatch", "refs/heads/safety/ntfs-261-hosted-lab-v2-20261225"),
+        ("pull_request", "refs/heads/dev"),
+    ],
+)
+def test_hosted_lab_refuses_unauthorized_event_ref_pairs(monkeypatch, event, ref):
+    variables = {
+        "GASLUX_NTFS_LOOPBACK_DISPOSABLE_VM": "1",
+        "GITHUB_ACTIONS": "true",
+        "GITHUB_REPOSITORY": "LMhdez/gaslux",
+        "GITHUB_EVENT_NAME": event,
+        "GITHUB_REF": ref,
+        "RUNNER_ENVIRONMENT": "github-hosted",
+        "RUNNER_OS": "Linux",
+    }
+    for name, setting in variables.items():
+        monkeypatch.setenv(name, setting)
+    monkeypatch.setattr(probe, "command", lambda *args, **kwargs: pytest.fail("command reached"))
+    with pytest.raises(RuntimeError, match="not authorized"):
         probe.require_disposable_vm()
 
 
@@ -107,15 +155,22 @@ def test_baseline_refuses_corrupt_restore(tmp_path, monkeypatch):
         (0, "kvm\n", 0, "docker\n", False),
     ],
 )
+@pytest.mark.parametrize(
+    ("event", "ref"),
+    [
+        ("push", "refs/heads/safety/ntfs-261-hosted-lab-v2-20261225"),
+        ("workflow_dispatch", "refs/heads/dev"),
+    ],
+)
 def test_hosted_claim_requires_vm_detection(
-    monkeypatch, exit_code, output, container_code, container_output, accepted
+    monkeypatch, exit_code, output, container_code, container_output, accepted, event, ref
 ):
     variables = {
         "GASLUX_NTFS_LOOPBACK_DISPOSABLE_VM": "1",
         "GITHUB_ACTIONS": "true",
         "GITHUB_REPOSITORY": "LMhdez/gaslux",
-        "GITHUB_EVENT_NAME": "push",
-        "GITHUB_REF": "refs/heads/safety/ntfs-261-hosted-lab-20261225",
+        "GITHUB_EVENT_NAME": event,
+        "GITHUB_REF": ref,
         "RUNNER_ENVIRONMENT": "github-hosted",
         "RUNNER_OS": "Linux",
         "GITHUB_WORKSPACE": str(Path.cwd()),

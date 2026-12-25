@@ -3,7 +3,14 @@ name: NTFS 261 hosted disposable loopback lab
 on:
   push:
     branches:
-      - safety/ntfs-261-hosted-lab-20261225
+      - safety/ntfs-261-hosted-lab-v2-20261225
+  workflow_dispatch:
+    inputs:
+      guest_destructive_opt_in:
+        description: "Allow NTFS formatting on a fresh owned disposable loopback image"
+        required: true
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -17,7 +24,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Install test dependencies
-        run: python3 -m pip install 'pytest==9.0.2' 'jsonschema==4.25.1' 'ruff==0.13.3'
+        run: python3 -m pip install 'pytest==9.0.2' 'jsonschema==4.25.1' 'ruff==0.13.3' 'pyyaml==6.0.2'
       - name: Lint and test contracts without privileged operations
         run: |
           python3 -m ruff check --config auto_tests/pyproject.toml auto_tests/tools/ntfs3g_loopback_integration.py auto_tests/tests/test_ntfs3g_loopback_integration.py
@@ -26,6 +33,7 @@ jobs:
 
   ntfs261-hosted-lab:
     needs: ntfs261-contract
+    if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.guest_destructive_opt_in == true)
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -38,8 +46,10 @@ jobs:
           set -Eeuo pipefail
           test "$GITHUB_REPOSITORY" = LMhdez/gaslux
           test "$GITHUB_ACTIONS" = true
-          test "$GITHUB_EVENT_NAME" = push
-          test "$GITHUB_REF" = refs/heads/safety/ntfs-261-hosted-lab-20261225
+          case "$GITHUB_EVENT_NAME:$GITHUB_REF" in
+            push:refs/heads/safety/ntfs-261-hosted-lab-v2-20261225|workflow_dispatch:refs/heads/dev) ;;
+            *) echo "Ref/event not authorized for this lab" >&2; exit 1 ;;
+          esac
           test "$RUNNER_ENVIRONMENT" = github-hosted
           test "$RUNNER_OS" = Linux
           test "$(uname -m)" = x86_64
