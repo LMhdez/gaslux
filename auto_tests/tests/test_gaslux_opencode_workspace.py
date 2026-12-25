@@ -204,6 +204,60 @@ class WorkspaceTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 proxy.validate_request(invalid)
 
+    def test_request_component_bytes_are_aggregate_and_content_free(self):
+        messages = [
+            {"role": "system", "content": "private-\u00e7"},
+            {"role": "user", "content": "private task"},
+            {"role": "assistant", "content": "", "tool_calls": [
+                {"id": "private-id", "type": "function",
+                 "function": {"name": "skill", "arguments": "{}"}}]},
+            {"role": "tool", "tool_call_id": "private-id", "content": "private result"},
+        ]
+        raw = json.dumps({"model": proxy.MODEL, "messages": messages,
+                          "tools": [{"type": "function", "function": {"name": "skill"}}]},
+                         ensure_ascii=True, separators=(",", ":")).encode()
+        counts = proxy.request_component_bytes(raw)
+        self.assertEqual(set(counts), {"system", "developer", "user", "assistant", "tool",
+                                      "tools", "other", "total"})
+        self.assertEqual(counts["total"], len(raw))
+        self.assertEqual(sum(value for key, value in counts.items() if key != "total"), len(raw))
+        for role in ("system", "user", "assistant", "tool"):
+            message = next(message for message in messages if message["role"] == role)
+            self.assertEqual(counts[role], len(json.dumps(message, ensure_ascii=True,
+                                                         separators=(",", ":")).encode()))
+        self.assertGreater(counts["tools"], 0)
+        self.assertEqual(counts["developer"], 0)
+        self.assertNotIn("private", json.dumps(counts))
+        self.assertIsNone(proxy.request_component_bytes(b'{"messages":[{"role":"secret"}]}'))
+        self.assertIsNone(proxy.request_component_bytes(b"not-json"))
+
+    def test_component_counts_measure_local_compaction_without_retaining_text(self):
+        import gaslux_opencode_providers as providers
+
+        value = "sensitive unique content " * 20
+        messages = [
+            {"role": "user", "content": "private task"},
+            {"role": "assistant", "content": "", "tool_calls": [
+                {"id": "one-private-id", "type": "function",
+                 "function": {"name": "read", "arguments": "{}"}},
+                {"id": "two-private-id", "type": "function",
+                 "function": {"name": "read", "arguments": "{}"}}]},
+            {"role": "tool", "tool_call_id": "one-private-id", "content": value},
+            {"role": "tool", "tool_call_id": "two-private-id", "content": value},
+        ]
+        raw = json.dumps({"model": providers.CLIENT_MODEL, "messages": messages}).encode()
+        validated = proxy.validate_request(raw, model=providers.CLIENT_MODEL,
+                                           tools=frozenset({"read"}), ollama_output=True)
+        forwarded, _ = providers.routes("local")[0].request(json.loads(validated))
+        before = proxy.request_component_bytes(validated)
+        after = proxy.request_component_bytes(forwarded)
+        self.assertLess(after["tool"], before["tool"])
+        self.assertEqual(after["user"], before["user"])
+        self.assertEqual(after["assistant"], before["assistant"])
+        self.assertEqual(after["total"], len(forwarded))
+        self.assertNotIn("private", json.dumps({"before": before, "after": after}))
+        self.assertNotIn("sensitive", json.dumps({"before": before, "after": after}))
+
     def test_model_proxy_unix_endpoint_denies_non_model_routes(self):
         import socket
         import threading
@@ -271,7 +325,7 @@ class WorkspaceTests(unittest.TestCase):
         )
         with tempfile.TemporaryDirectory() as tmp:
             endpoint = Path(tmp) / "model.sock"
-            with proxy.ModelServer(endpoint, proxy.Handler) as server:
+            with proxy.ModelServer(endpoint, proxy.Handler, component_metrics=True) as server:
                 server.timeout = 2
                 # Use a test-only call budget to exercise all fixtures over
                 # the real Unix transport; production MAX_CALLS is unchanged.
@@ -316,6 +370,12 @@ class WorkspaceTests(unittest.TestCase):
                                 self.assertEqual(sent["max_tokens"], 128)
                                 self.assertNotIn("max_completion_tokens", sent)
                                 self.assertEqual(server.output_limits[-1], 128)
+                                components = server.request_components[-1]
+                                self.assertEqual(components["forwarded"]["total"], len(kwargs["body"]))
+                                self.assertEqual(components["validated"]["user"],
+                                                 components["forwarded"]["user"])
+                                self.assertNotIn("fixture", json.dumps(components))
+                                self.assertNotIn("MUST-NOT-FORWARD", json.dumps(components))
                                 self.assertEqual(server.completed, before + int(valid))
                 self.assertEqual(server.forwarded, len(cases))
                 self.assertEqual(server.completed, sum(case[3] for case in cases))
@@ -373,7 +433,7 @@ class WorkspaceTests(unittest.TestCase):
                 retry_after=0, local_timeout=False, checkpoint_gate=None, forwarded=0,
                 completed=0, denied=0, denial_categories={}, request_bytes=[], output_limits=[],
                 inference_seconds=[], response_bytes=[], token_usage=[], finish_reasons=[],
-                gemini_signatures=None,
+                gemini_signatures=None, component_metrics=True, request_components=[],
             )
 
             def record_denial(category):
@@ -400,6 +460,9 @@ class WorkspaceTests(unittest.TestCase):
             self.assertEqual(response_body, b"")
             self.assertEqual((server.forwarded, server.completed, server.denied), (1, 0, 1))
             self.assertEqual(server.denial_categories, {"UPSTREAM_BODY_TIMEOUT": 1})
+            self.assertEqual(server.request_components[0]["forwarded"]["total"],
+                             server.request_bytes[0])
+            self.assertNotIn("fixture", json.dumps(server.request_components))
         finally:
             producer.close()
             client.close()

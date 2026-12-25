@@ -870,7 +870,7 @@ def run_native(binary, ripgrep, route, task_bundle, source, root, report, timeou
     report["failure_stage"] = "native_namespace"
     with proxy.ModelServer(endpoint, proxy.Handler, compact_tools=True, route=route,
                            client_model=providers.CLIENT_MODEL, tools=NATIVE_TOOLS, max_output=stage_output(task),
-                           checkpoint_gate=checkpoint) as model:
+                           checkpoint_gate=checkpoint, component_metrics=True) as model:
         endpoint.chmod(0o600)
         model.timeout = 0.25
         model.deadline = time.monotonic() + timeout
@@ -924,6 +924,7 @@ def run_native(binary, ripgrep, route, task_bundle, source, root, report, timeou
                 "profile": "native-workspace-v1", "denial_categories": dict(model.denial_categories),
                 "inference_seconds": list(model.inference_seconds),
                 "token_usage": list(model.token_usage), "request_bytes": list(model.request_bytes),
+                "request_components": list(model.request_components),
                 "response_bytes": list(model.response_bytes),
                 "output_limits": list(model.output_limits),
                 "finish_reasons": list(model.finish_reasons),

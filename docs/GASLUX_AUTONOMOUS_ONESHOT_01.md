@@ -303,6 +303,29 @@ the feature-factory workflow was restored to `disabled_manually`, and CLOCK
 remained disabled. This validates the offline boundary, not real Qwen
 recovery, Linux isolation under the model, or a full installer transaction.
 
+### Content-free prompt accounting — 2026-12-25 UTC
+
+The native local proxy receipt now records `request_components` for each
+forwarded call. Each entry contains `validated` and `forwarded` byte counts
+for fixed categories `system`, `developer`, `user`, `assistant`, `tool`,
+`tools`, `other` and `total`. Role categories sum the serialized JSON message
+objects, including their metadata; `tools` is the serialized declaration
+array, and `other` includes JSON structure and remaining request fields.
+The component counts sum to `total`; the forwarded total matches the existing
+`request_bytes` measurement. Counts before routing/compaction and on the
+forwarded body make those changes measurable without retaining strings,
+tool names, identifiers, paths, credentials, headers or message content.
+An unavailable count is `null`, not zero. Exact aggregate lengths still
+disclose sizes, so this is not a claim of zero information leakage.
+
+The accounting is enabled only on the existing native local path, after
+request validation; it does not change request bytes, tools, timeouts,
+permissions, acceptance, witness or isolation. It records no denied request
+that was not forwarded. Bytes do not determine tokens, cache reuse, actual
+prefill work or per-component timing. Earlier artifacts cannot be
+retroactively decomposed, and no new inference or successful recovery is
+claimed from these counters.
+
 Implementação parcial, sujeita a Safety independente e integração. A Definition of Done
 integral **não está satisfeita**: falta uma comparação funcional real com estas alterações.
 Agente: OpenAI Codex; conta GitHub da execução: `Dinisiho`. Não há promoção de backend.
