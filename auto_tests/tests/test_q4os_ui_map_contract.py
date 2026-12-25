@@ -258,6 +258,37 @@ def test_extended_claim_accepts_either_replica_order() -> None:
     jsonschema.validate(evidence, schema)
 
 
+@pytest.mark.parametrize("field", ["iso", "labSourceCommit"])
+@pytest.mark.parametrize(("states", "transitions"), [(11, 10), (10, 8), (9, 9)])
+def test_extended_claim_requires_historical_media_and_harness(
+    field: str, states: int, transitions: int
+) -> None:
+    evidence = read_json(DOCS / "evidence/q4os-manifest.json")
+    evidence["stateCountVerifiedInTwoGuests"] = states
+    evidence["transitionCountVerifiedInTwoGuests"] = transitions
+    if field == "iso":
+        evidence["iso"]["sha256"] = "0" * 64
+    else:
+        evidence["labSourceCommit"] = "0" * 40
+    schema = read_json(ROOT / "schemas/distro-ui-evidence.schema.json")
+    with pytest.raises(jsonschema.ValidationError):
+        jsonschema.validate(evidence, schema)
+
+
+@pytest.mark.parametrize("field", ["iso", "labSourceCommit"])
+def test_historical_counts_do_not_require_summary_identity(
+    documents: tuple[dict, dict], field: str
+) -> None:
+    _, historical = documents
+    evidence = copy.deepcopy(historical)
+    if field == "iso":
+        evidence["iso"]["sha256"] = "0" * 64
+    else:
+        evidence["labSourceCommit"] = "0" * 40
+    schema = read_json(ROOT / "schemas/distro-ui-evidence.schema.json")
+    jsonschema.validate(evidence, schema)
+
+
 def test_current_map_schema_preserves_historical_guards(documents: tuple[dict, dict]) -> None:
     mapping, _ = documents
     schema = read_json(ROOT / "schemas/distro-ui-map.schema.json")

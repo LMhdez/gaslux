@@ -50,6 +50,12 @@
       "then": {
         "required": ["summaryRuns", "archives"],
         "properties": {
+          "iso": {
+            "properties": {
+              "sha256": {"const": "1df141eaa342bbfd0092791a60f1ae9cf5230e8ebb472f87fcb463203e3eb95d"}
+            }
+          },
+          "labSourceCommit": {"const": "6b6d5521dbd4c2c26712fb57cb6ae5b29e0c69bb"},
           "summaryRuns": {
             "minItems": 2,
             "allOf": [
