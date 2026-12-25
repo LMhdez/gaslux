@@ -1,5 +1,21 @@
 # Q4OS — ONE-SHOT backend dossier
 
+## Estado atual do candidato Summary — 2026-12-25 UTC
+
+Observado em `2026-12-25T07:23:54Z`; preparação isolada sobre `dev@9b7ba167782fe4feb770d6df7cb05d98e149623b`, usando o candidato publicado `2d478ff9113f16e912f203663e7e0262858ff50b` e o seu candidato de código `760bd7022e14521f494b348eb4cf2d3dab1e2856`.
+
+O workflow de duas réplicas é acionado somente por alterações em `dev` nos seus quatro caminhos de runtime, ou manualmente; não por eventos de PR. Os PRs que alterem estes contratos podem executar `q4os-summary-contracts.yml`, que não inicia QEMU. A revisão de código do harness fixado confirmou ISO verificada por SHA, mídia ISO read-only, imagem sintética regular de 32 GiB pertencente ao runner, GPT/ESP exatos, overlay COW e snapshot restaurado/comparado ao backing, `-net none`, sem disco Windows/host e sem ação `Install`. A chave Ed25519 é efémera e a chave pública co-localizada; prova consistência do job, não confiança independente. O relatório deixa `guestVisibleSerialVerifiedInLive=false` e `rollbackVerified=false`; estes itens não foram comprovados. **Nenhuma VM foi executada nesta preparação.**
+
+Os contratos Summary Linux existentes [#51728911946](https://github.com/LMhdez/gaslux/actions/runs/51728911946) passaram no SHA `6e287505ed2d9a05a111f28b4e4df97da54a9b55`; o contrato de registry [#51730111581](https://github.com/LMhdez/gaslux/actions/runs/51730111581) passou em `760bd7022e14521f494b348eb4cf2d3dab1e2856`. Nenhum destes é prova de screenshots válidos no candidato isolado. O crosscheck dos artefactos históricos do run #44641233701 continua bloqueado: a API devolveu zero artefactos; não se alterou o gate nem se alegou revalidação de imagem/hash visual. Instalação, recovery, dual boot e retorno ao Windows continuam não comprovados.
+
+Em `2026-12-25T07:26:20Z`, o primeiro candidato isolado `68c76aaccacfd0dd918fbe16e5dc5c1b602c95c0` falhou no [run #51747225459](https://github.com/LMhdez/gaslux/actions/runs/51747225459) somente na nova asserção de trigger: a extração de texto removia o `\n` final, embora o workflow tivesse `workflow_dispatch`. Ruff, formatação e Bash passaram. A branch sucessora `candidate/pr258-summary-lab-dev-20261225-fix` ajusta a asserção sem alterar o workflow de VM; ler o seu próprio check para o resultado Linux. Nenhum QEMU foi executado.
+
+### Atualização CI/dispatch — 2026-12-25 07:36 UTC
+
+No candidato de continuação `candidate/pr258-summary-ci-20261225`, adiciona-se `pillow>=11,<13` ao venv do `gaslux-dev-autonomy-ci.yml`, em linha com `auto_tests/requirements.txt`, para executar `test_q4os_summary_gate.py` sem remover ou enfraquecer o teste. O branch de push é específico ao candidato; o primeiro push resolve o baseline por merge-base com `origin/dev`.
+
+`q4os-summary-repro-2vm.yml` declara `workflow_dispatch`, mas não está em `main@e4095d4bcc4238fe0c82618256757f93ed21447c`, logo GitHub não disponibiliza o dispatch enquanto não existir no default branch. `main` permanece inalterado. Isto não inicia o replay Summary. A mudança do workflow geral ativa a gate Observer QEMU; a revisão estática confirma execução somente de QEMU pausado (`-S`), sem guest, sem rede, com imagens regulares sintéticas privadas do runner e sem `/dev` físico. Este teste separado é evidência HOST/FD/QMP limitada, não boot, instalação ou rollback. Ver [índice CI/VM](../CI_VM_EVIDENCE_INDEX.md) para a análise e os limites.
+
 > **Atualização de navegação (22-11-2026):** este dossier mantém a análise histórica de 19-11. Revalidar HEADs, PRs/merges, media e artefactos antes de usar as propostas. Ver [histórico e instruções por agente](../AGENT_HISTORICAL_PLAYBOOK.md), [índice GitHub Actions/VM](../CI_VM_EVIDENCE_INDEX.md) e [contratos partilhados](SHARED_CONTRACTS.md). Propostas antigas de criação de branch/PR não substituem a regra atual de reutilização e consolidação; testes QEMU descartáveis têm autorização delimitada em [AGENTS](../../AGENTS.md).
 
 **Revisão:** 2026-11-19. **Maturidade:** EXPERIMENTAL / PENDENTE: não autorizado para catálogo estável. Ver [contratos gerais](SHARED_CONTRACTS.md). **Não usar este documento como autorização de escrita.**
