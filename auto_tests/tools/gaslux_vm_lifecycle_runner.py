@@ -47,6 +47,7 @@ if str(TOOLS_DIR) not in sys.path:
 import gaslux_vm_boot_harness as boot_harness  # noqa: E402
 from gaslux_vm_boot_harness import HarnessError  # noqa: E402
 import gaslux_vm_guest_seed as guest_seed  # noqa: E402
+import gaslux_qemu_checkpoint_controller as checkpoint_controller  # noqa: E402
 
 
 @dataclass(frozen=True)
@@ -654,6 +655,33 @@ def parse_transaction_ledger(ledger_text: str) -> dict[str, Any]:
     return state
 
 
+def load_verified_checkpoint(
+    checkpoint_dir: Path,
+    *,
+    run_id: str,
+    candidate_head: str | None,
+    platform: str | None,
+    distro: str,
+    iso_sha256: str | None,
+) -> checkpoint_controller.PreLinuxCheckpoint:
+    """Load and verify the pre-Linux cut; any gap keeps the handoff closed."""
+    if not candidate_head or not platform or not iso_sha256:
+        raise checkpoint_controller.CheckpointError(
+            "checkpoint_binding_inputs_missing",
+            f"head={candidate_head} platform={platform} iso={iso_sha256}",
+        )
+    checkpoint = checkpoint_controller.load_verified_checkpoint(checkpoint_dir)
+    checkpoint_controller.verify_pre_linux_checkpoint(
+        checkpoint,
+        run_id=run_id,
+        candidate_head=candidate_head,
+        platform=platform,
+        distro=distro,
+        iso_sha256=iso_sha256,
+    )
+    return checkpoint
+
+
 def build_phase_qemu_command(
     *,
     overlay: Path,
@@ -671,6 +699,8 @@ def build_phase_qemu_command(
     boot_from_cdrom: bool = False,
     snapshot: bool = False,
     serial_stdio: bool = False,
+    pre_linux_checkpoint: Any | None = None,
+    require_pre_linux_checkpoint: bool = False,
 ) -> list[str]:
     boot_harness.validate_overlay_path(overlay) if overlay.exists() else validate_regular_file_path(
         overlay, "overlay", must_exist=False
@@ -792,6 +822,13 @@ def build_phase_qemu_command(
     if qmp_socket is not None:
         validate_qmp_socket_path(qmp_socket)
         cmd.extend(["-qmp", f"unix:{qmp_socket},server,nowait"])
+
+    if require_pre_linux_checkpoint:
+        checkpoint_controller.assert_guest_media_gated(
+            cmd,
+            [path for path in (iso_path, live_efi_disk) if path is not None],
+            checkpoint_verified=pre_linux_checkpoint is not None,
+        )
 
     return cmd
 
@@ -1414,6 +1451,13 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
     linux_user = getattr(args, "linux_user", None) or "gaslux"
     linux_password = getattr(args, "linux_password", None) or ""
 
+    candidate_head = args.candidate_head.strip().lower() if args.candidate_head else None
+    base_sha = args.base_sha.strip().lower() if args.base_sha else None
+    if candidate_head is not None and not SHA40_RE.fullmatch(candidate_head):
+        raise HarnessError(f"Invalid --candidate-head SHA: {args.candidate_head!r}")
+    if base_sha is not None and not SHA40_RE.fullmatch(base_sha):
+        raise HarnessError(f"Invalid --base-sha SHA: {args.base_sha!r}")
+
     if backing_image and not args.dry_run:
         try:
             owned_chain = capture_owned_image_chain(overlay, Path(backing_image))
@@ -1453,6 +1497,14 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
         offline: dict[str, str] = {}
         checkpoints: dict[str, OwnedStateCheckpoint] = {}
         checkpoint_verified = False
+        checkpoint_dir = evidence_dir / "pre-linux-checkpoint"
+        pre_linux_checkpoint: checkpoint_controller.PreLinuxCheckpoint | None = None
+        pre_linux_verified = False
+        pre_linux_blocker: str | None = None
+        linux_child: checkpoint_controller.LinuxChildOverlay | None = None
+        linux_child_blocker: str | None = None
+        active_overlay = overlay
+        process_identity: checkpoint_controller.ProcessIdentity | None = None
         transaction_binding: guest_seed.TransactionBinding | None = None
         installed_root_uuid: str | None = None
         first_boot_id: str | None = None
@@ -1469,8 +1521,39 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
             if not args.dry_run:
                 serial_log.unlink(missing_ok=True)
             qmp_socket = tmp_dir / f"p{phase_index}.sock"
-            phase_iso = iso_path if phase.requires_iso else None
-            phase_live_efi = live_efi_disk if phase.boot_from_cdrom else None
+            handoff_checkpoint: checkpoint_controller.PreLinuxCheckpoint | None = None
+            if phase.name == "linux_install_handoff" and not args.dry_run:
+                try:
+                    handoff_checkpoint = load_verified_checkpoint(
+                        checkpoint_dir,
+                        run_id=run_id,
+                        candidate_head=candidate_head,
+                        platform=platform,
+                        distro=args.distro,
+                        iso_sha256=iso_sha_verified,
+                    )
+                except HarnessError as exc:
+                    pre_linux_blocker = getattr(exc, "reason", type(exc).__name__)
+                else:
+                    try:
+                        linux_child = checkpoint_controller.create_linux_child_overlay(
+                            handoff_checkpoint,
+                            overlay.parent / f"linux-child-{run_id}.qcow2",
+                        )
+                    except HarnessError as exc:
+                        handoff_checkpoint = None
+                        linux_child_blocker = getattr(exc, "reason", type(exc).__name__)
+                    else:
+                        active_overlay = linux_child.path
+            guest_overlay = active_overlay
+            # Guest media may be referenced only once the pre-Linux cut passed.
+            media_ready = (
+                args.dry_run
+                or phase.name != "linux_install_handoff"
+                or handoff_checkpoint is not None
+            )
+            phase_iso = iso_path if (phase.requires_iso and media_ready) else None
+            phase_live_efi = live_efi_disk if (phase.boot_from_cdrom and media_ready) else None
             windows = phase.name in {"base_windows_boot", "windows_return_boot"}
             coordinated_phase = (
                 ("baseline" if phase.name == "base_windows_boot" else "return")
@@ -1479,7 +1562,7 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
             use_stdio = (interactive_linux and not windows or coordinated_phase is not None) and not args.dry_run
 
             cmd = build_phase_qemu_command(
-                overlay=overlay,
+                overlay=guest_overlay,
                 firmware=args.firmware,
                 kvm_available=kvm_available,
                 memory_mb=args.memory_mb,
@@ -1494,6 +1577,10 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
                 boot_from_cdrom=phase.boot_from_cdrom,
                 snapshot=not persist_overlay,
                 serial_stdio=use_stdio,
+                pre_linux_checkpoint=handoff_checkpoint,
+                require_pre_linux_checkpoint=(
+                    phase.name == "linux_install_handoff" and not args.dry_run
+                ),
             )
 
             if args.dry_run:
@@ -1532,13 +1619,17 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
                 prior_ok = False
                 continue
 
-            if phase.name == "linux_install_handoff":
+            if phase.name == "linux_install_handoff" and handoff_checkpoint is None:
                 phase_results.append(
                     {
                         "phase": phase.name,
                         "executed": False,
                         "verified": False,
                         "skip_reason": "trusted_transaction_binding_unavailable",
+                        "handoff_blocker": (
+                            pre_linux_blocker or linux_child_blocker
+                            or "pre_linux_checkpoint_unverified"
+                        ),
                         "required_markers": list(phase.default_markers),
                         "matched_markers": [],
                         "missing_markers": list(phase.default_markers),
@@ -1562,7 +1653,7 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
                 apply_log.unlink(missing_ok=True)
                 apply_sock = tmp_dir / "ua.sock"
                 apply_cmd = build_phase_qemu_command(
-                    overlay=overlay,
+                    overlay=guest_overlay,
                     firmware=args.firmware,
                     kvm_available=kvm_available,
                     memory_mb=args.memory_mb,
@@ -1665,6 +1756,11 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
                 exited_before_shutdown = False
                 try:
                     with windows_monitor(qmp_socket, proc) as monitor:
+                        try:
+                            process_identity = checkpoint_controller.read_process_identity(proc.pid)
+                        except HarnessError:
+                            # Without a stable process identity the cut stays closed.
+                            process_identity = None
                         if use_stdio and not windows and console is not None:
                             driver_phase = (
                                 "update_verify" if phase.name == "update_and_reboot" else phase.name
@@ -1745,12 +1841,12 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
                         if phase.name == "base_windows_boot":
                             baseline_chain_revalidated = True
                     checkpoint = capture_owned_state_checkpoint(
-                        overlay, ovmf_vars_copy if args.firmware == "uefi-gpt" else None,
+                        guest_overlay, ovmf_vars_copy if args.firmware == "uefi-gpt" else None,
                     )
                     checkpoints[phase.name] = checkpoint
                     try:
                         identity_observation = verify_windows_identity(
-                            serial_log.read_text(encoding="utf-8", errors="replace"), overlay,
+                            serial_log.read_text(encoding="utf-8", errors="replace"), guest_overlay,
                             platform=platform, run_id=run_id,
                             phase="baseline" if phase.name == "base_windows_boot" else "return",
                             baseline=(
@@ -1767,13 +1863,71 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
                         serial_log.read_text(encoding="utf-8", errors="replace"))
                     if not all(key in guest_hashes for key in guest_seed.GUEST_FIELDS):
                         raise HarnessError("Incomplete final guest evidence")
-                    offline[phase.name] = offline_bcd(overlay, guest_hashes["esp"])
+                    offline[phase.name] = offline_bcd(guest_overlay, guest_hashes["esp"])
                     if offline[phase.name] != offline["base_windows_boot"]:
                         raise HarnessError("Offline BCD changed after Windows return")
                     verify_owned_state_checkpoint(
-                        checkpoint, overlay, ovmf_vars_copy if args.firmware == "uefi-gpt" else None,
+                        checkpoint, guest_overlay,
+                        ovmf_vars_copy if args.firmware == "uefi-gpt" else None,
                     )
                     checkpoint_verified = True
+                    if phase.name == "base_windows_boot" and process_identity is None:
+                        pre_linux_blocker = "checkpoint_process_identity_missing"
+                    if phase.name == "base_windows_boot" and process_identity is not None:
+                        try:
+                            pre_linux_checkpoint = (
+                                checkpoint_controller.capture_pre_linux_checkpoint(
+                                    overlay=guest_overlay,
+                                    checkpoint_dir=checkpoint_dir,
+                                    run_id=run_id,
+                                    candidate_head=candidate_head or "",
+                                    platform=platform or "",
+                                    distro=args.distro,
+                                    iso_sha256=iso_sha_verified or "",
+                                    ovmf_vars=(
+                                        ovmf_vars_copy
+                                        if args.firmware == "uefi-gpt" else None
+                                    ),
+                                    ovmf_code=ovmf_code,
+                                    process=process_identity,
+                                    transport={
+                                        "qmp": {
+                                            "socket": str(qmp_socket),
+                                            "peer_pid": process_identity.pid,
+                                            "peer_uid": process_identity.uid,
+                                            "start_time_ticks": process_identity.start_time_ticks,
+                                        },
+                                        "vnc": {"used": False},
+                                        "ssh": {"used": False},
+                                    },
+                                    source_sha256=getattr(
+                                        args, "decompressed_backing_sha256", None
+                                    ),
+                                )
+                            )
+                            checkpoint_controller.verify_pre_linux_checkpoint(
+                                pre_linux_checkpoint,
+                                run_id=run_id,
+                                candidate_head=candidate_head or "",
+                                platform=platform or "",
+                                distro=args.distro,
+                                iso_sha256=iso_sha_verified or "",
+                            )
+                        except HarnessError as exc:
+                            pre_linux_checkpoint = None
+                            pre_linux_verified = False
+                            pre_linux_blocker = getattr(exc, "reason", type(exc).__name__)
+                        else:
+                            pre_linux_verified = True
+                            # The temporary OVMF vars copy is replaced by the
+                            # checkpointed bytes, so later boots start from the cut.
+                            cut_vars = (
+                                checkpoint_dir
+                                / checkpoint_controller.CHECKPOINT_OVMF_VARS_NAME
+                            )
+                            if cut_vars.is_file() and ovmf_vars_copy is not None:
+                                os.unlink(ovmf_vars_copy)
+                                shutil.copy2(cut_vars, ovmf_vars_copy)
                 except Exception as exc:
                     matched_all = False
                     if identity_error:
@@ -1879,7 +2033,7 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
                     pu_log.unlink(missing_ok=True)
                     pu_sock = tmp_dir / "pu.sock"
                     pu_cmd = build_phase_qemu_command(
-                        overlay=overlay,
+                        overlay=guest_overlay,
                         firmware=args.firmware,
                         kvm_available=kvm_available,
                         memory_mb=args.memory_mb,
@@ -1925,10 +2079,11 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
                                 if not matched_pu:
                                     raise HarnessError(f"Post-uninstall Windows markers missing: {pu_missing}")
                                 pu_bcd = post_uninstall_offline_bcd(
-                                    pu_proc, pu_monitor, pu_log, overlay, pu_console, owned_chain
+                                    pu_proc, pu_monitor, pu_log, guest_overlay, pu_console, owned_chain
                                 )
                                 verify_windows_identity(
-                                    pu_log.read_text(encoding="utf-8", errors="replace"), overlay,
+                                    pu_log.read_text(encoding="utf-8", errors="replace"),
+                                    guest_overlay,
                                     platform=platform, run_id=run_id, phase="post_uninstall",
                                     baseline=baseline_windows_identity,
                                 )
@@ -1973,13 +2128,6 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
                         "error": pu_error,
                     }
 
-        candidate_head = args.candidate_head.strip().lower() if args.candidate_head else None
-        base_sha = args.base_sha.strip().lower() if args.base_sha else None
-        if candidate_head is not None and not SHA40_RE.fullmatch(candidate_head):
-            raise HarnessError(f"Invalid --candidate-head SHA: {args.candidate_head!r}")
-        if base_sha is not None and not SHA40_RE.fullmatch(base_sha):
-            raise HarnessError(f"Invalid --base-sha SHA: {args.base_sha!r}")
-
         if args.dry_run:
             integrity_flags = {field: False for field in guest_seed.INTEGRITY_FIELDS}
             baseline_hashes: dict[str, str] = {}
@@ -2005,9 +2153,21 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
             geometry_verified, _ = guest_seed.verify_windows_geometry(
                 base_text, ret_text, run_id=run_id, phase="return", binding=transaction_binding
             )
-            checkpoint_verified = checkpoint_verified and set(checkpoints) >= {
-                "base_windows_boot", "windows_return_boot",
-            }
+            checkpoint_verified = (
+                checkpoint_verified
+                and pre_linux_verified
+                and pre_linux_checkpoint is not None
+                and set(checkpoints) >= {"base_windows_boot", "windows_return_boot"}
+            )
+            if linux_child is not None and pre_linux_verified:
+                try:
+                    checkpoint_controller.verify_linux_child_overlay(
+                        linux_child, pre_linux_checkpoint
+                    )
+                except HarnessError as exc:
+                    pre_linux_verified = False
+                    checkpoint_verified = False
+                    linux_child_blocker = getattr(exc, "reason", type(exc).__name__)
 
         post_uninstall_verified = bool(
             not args.dry_run
@@ -2048,8 +2208,13 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
                 "before_boot_checked": owned_chain is not None,
                 "after_baseline_checked": baseline_chain_revalidated,
                 "qcow_virtual_size_bytes": owned_chain.virtual_size if owned_chain is not None else None,
-                "source_authenticated": False,
-                "transaction_binding_verified": transaction_binding is not None,
+                "source_authenticated": bool(
+                    pre_linux_checkpoint is not None
+                    and pre_linux_checkpoint.source.get("authenticated")
+                ),
+                "transaction_binding_verified": checkpoint_controller.host_plan_binds_transaction(
+                    None, transaction_binding.recovery_run_id if transaction_binding else None
+                ),
                 "transaction_binding": (
                     transaction_binding.receipt() if transaction_binding is not None else None
                 ),
@@ -2057,6 +2222,15 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
                 "checkpoints": {name: item.receipt() for name, item in checkpoints.items()},
             },
             "iso_sha256_verified": iso_sha_verified,
+            "pre_linux_checkpoint": (
+                pre_linux_checkpoint.receipt() if pre_linux_checkpoint is not None else None
+            ),
+            "pre_linux_checkpoint_verified": bool(
+                pre_linux_verified and pre_linux_checkpoint is not None
+            ),
+            "pre_linux_checkpoint_blocker": pre_linux_blocker,
+            "linux_child_overlay": linux_child.receipt() if linux_child is not None else None,
+            "linux_child_overlay_blocker": linux_child_blocker,
             "installed_root_uuid": installed_root_uuid,
             "first_boot_id": first_boot_id,
             "post_update_boot_id": post_update_boot_id,
@@ -2105,6 +2279,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
                         help="Request return collectors only during their intended Windows phases.")
     parser.add_argument("--linux-user", default="gaslux")
     parser.add_argument("--linux-password", default="")
+    parser.add_argument(
+        "--decompressed-backing-sha256",
+        help="SHA-256 of the decompressed backing image; required to authenticate "
+             "the pre-Linux checkpoint source. Missing means source_authenticated=false.",
+    )
     parser.add_argument("--persist-overlay", action="store_true")
     parser.add_argument("--force-tcg", action="store_true")
     parser.add_argument("--dry-run", action="store_true")

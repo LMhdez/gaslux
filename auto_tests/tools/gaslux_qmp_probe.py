@@ -1,0 +1,261 @@
+#!/usr/bin/env python3
+"""Secret-free host probe for the QEMU controller and the pre-Linux cut.
+
+The probe drives one disposable live Linux guest twice under QEMU TCG:
+
+1. Source guest: the live ISO boots a plain QCOW2 overlay. The probe proves
+   that QMP, VNC and the SSH hostfwd belong to the launched QEMU process, asks
+   for a guest-initiated poweroff, and requires QEMU exit 0.
+2. Offline cut: overlay, backing chain and OVMF_VARS are copied into a private
+   checkpoint directory and a canonical manifest is verified.
+3. Child guest: the child overlay of the checkpoint copy boots with the live
+   ISO attached only because the checkpoint verified first.
+
+No secret, no product code, no Windows media and no physical disk is used. The
+probe reports only what it proved; a guest login and product installation are
+out of scope and reported as unverified.
+"""
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+import socket
+import subprocess
+import sys
+import time
+from typing import Any
+
+TOOLS_DIR = Path(__file__).resolve().parent
+if str(TOOLS_DIR) not in sys.path:
+    sys.path.insert(0, str(TOOLS_DIR))
+
+import gaslux_qemu_checkpoint_controller as controller  # noqa: E402
+from gaslux_vm_boot_harness import HarnessError  # noqa: E402
+
+PROBE_SCHEMA = "gaslux-qemu-controller-probe-v1"
+OVMF_CODE_CANDIDATES = (
+    "/usr/share/OVMF/OVMF_CODE_4M.fd",
+    "/usr/share/OVMF/OVMF_CODE.fd",
+    "/usr/share/edk2/ovmf/OVMF_CODE.fd",
+)
+OVMF_VARS_CANDIDATES = (
+    "/usr/share/OVMF/OVMF_VARS_4M.fd",
+    "/usr/share/OVMF/OVMF_VARS.fd",
+    "/usr/share/edk2/ovmf/OVMF_VARS.fd",
+)
+
+
+def _find_ovmf(candidates: tuple[str, ...], label: str) -> Path:
+    for candidate in candidates:
+        path = Path(candidate)
+        if path.is_file():
+            return path
+    raise controller.CheckpointError("ovmf_missing", label)
+
+
+def _run(argv: list[str]) -> None:
+    subprocess.run(argv, check=True, stdout=subprocess.DEVNULL)
+
+
+def _boot_argv(*, overlay: Path, iso: Path, serial: Path, ovmf_code: Path,
+               ovmf_vars: Path, qmp, vnc, ssh) -> list[str]:
+    return [
+        "qemu-system-x86_64",
+        "-name", "gaslux-controller-probe",
+        "-accel", "tcg,thread=multi",
+        "-cpu", "max",
+        "-smp", "2",
+        "-m", "2048",
+        "-machine", "q35",
+        "-vga", "std",
+        "-monitor", "none",
+        "-drive", f"if=pflash,format=raw,readonly=on,file={ovmf_code}",
+        "-drive", f"if=pflash,format=raw,file={ovmf_vars}",
+        "-drive", f"if=none,id=osdisk,file={overlay},format=qcow2",
+        "-device", "ide-hd,drive=osdisk,bus=ide.0",
+        "-drive", f"if=none,id=installiso,file={iso},media=cdrom,readonly=on",
+        "-device", "ide-cd,drive=installiso,bus=ide.1,bootindex=1",
+        "-serial", f"file:{serial}",
+        *qmp.qemu_args(),
+        *vnc.qemu_args(),
+        *ssh.qemu_args(),
+    ]
+
+
+def _prove_and_shut_down(*, argv: list[str], qmp, vnc, ssh,
+                         settle_seconds: int) -> dict[str, Any]:
+    """Launch one QEMU, prove all three endpoints, then require a clean poweroff."""
+    stderr = subprocess.PIPE
+    proc = subprocess.Popen(argv, stdout=subprocess.DEVNULL, stderr=stderr)
+    try:
+        identity = controller.read_process_identity(proc.pid)
+        with controller.qmp_connect(qmp, identity, timeout=120):
+            pass
+        vnc_info = controller.verify_vnc_peer(vnc, identity, timeout=30)
+        ssh_inode = controller.verify_ssh_forward_owner(ssh, identity)
+        if vnc.kind != "unix":
+            raise controller.CheckpointError("vnc_kind_invalid", vnc.kind)
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
+            client.connect(vnc.address)
+            handshake = controller.vnc_handshake(client, timeout=30)
+        time.sleep(max(0, settle_seconds))
+        with controller.qmp_connect(qmp, identity, timeout=120) as monitor:
+            controller.request_clean_shutdown(proc, monitor, identity,
+                                              timeout_seconds=420)
+        rc = proc.wait(timeout=60)
+        if rc != 0:
+            raise controller.CheckpointError("shutdown_exit_nonzero", str(rc))
+        return {
+            "identity": identity,
+            "vnc": vnc_info,
+            "ssh_inode": ssh_inode,
+            "handshake": handshake,
+        }
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+        proc.wait(timeout=30)
+        if proc.stderr is not None:
+            proc.stderr.close()
+
+
+def run_probe(work: Path, iso: Path, iso_sha256: str) -> dict[str, Any]:
+    """Run the full secret-free probe and return its receipt."""
+    work = Path(work).resolve()
+    controller._owned_private_dir(work, create=False)
+    iso = Path(iso)
+    if not iso.is_file() or iso.is_symlink():
+        raise controller.CheckpointError("probe_iso_missing", str(iso))
+    if controller.sha256_file(iso) != iso_sha256:
+        raise controller.CheckpointError("probe_iso_sha256_mismatch", str(iso))
+
+    run_id = f"probe-{os.environ.get('GITHUB_RUN_ID', 'local')}-{os.getpid()}"
+    candidate_head = os.environ.get("GITHUB_SHA", "0" * 40).strip().lower()
+    if not controller.SHA40_RE.fullmatch(candidate_head):
+        raise controller.CheckpointError("probe_candidate_invalid", candidate_head)
+
+    base = work / "base.qcow2"
+    overlay = work / "overlay.qcow2"
+    _run(["qemu-img", "create", "-f", "qcow2", str(base), "8G"])
+    _run(["qemu-img", "create", "-f", "qcow2", "-b", str(base), "-F", "qcow2", str(overlay)])
+
+    ovmf_code = _find_ovmf(OVMF_CODE_CANDIDATES, "OVMF_CODE")
+    ovmf_vars = work / "OVMF_VARS.fd"
+    ovmf_vars.write_bytes(_find_ovmf(OVMF_VARS_CANDIDATES, "OVMF_VARS").read_bytes())
+    os.chmod(ovmf_vars, 0o600)
+
+    keys = work / "keys"
+    os.mkdir(keys, 0o700)
+    host_key, host_public = controller.generate_run_host_key(keys)
+    fingerprint = controller.host_key_fingerprint(host_public)
+    port = controller.allocate_loopback_port()
+    known_hosts = keys / "known_hosts"
+    controller.write_pinned_known_hosts(known_hosts, port=port,
+                                        public_key=host_public, fingerprint=fingerprint)
+    ssh = controller.SshEndpoint(port=port, host_key=host_key,
+                                 known_hosts=known_hosts, client_key=host_key)
+
+    qmp = controller.QmpEndpoint(socket_path=work / "qmp.sock", workspace=work)
+    vnc = controller.unix_vnc_endpoint(work, "vnc.sock")
+    if (work / "qmp.sock").exists() or (work / "vnc.sock").exists():
+        raise controller.CheckpointError("probe_socket_exists")
+
+    first = _prove_and_shut_down(
+        argv=_boot_argv(overlay=overlay, iso=iso, serial=work / "source-serial.log",
+                        ovmf_code=ovmf_code, ovmf_vars=ovmf_vars, qmp=qmp, vnc=vnc, ssh=ssh),
+        qmp=qmp, vnc=vnc, ssh=ssh, settle_seconds=240,
+    )
+    identity = first["identity"]
+
+    checkpoint = controller.capture_pre_linux_checkpoint(
+        overlay=overlay,
+        checkpoint_dir=work / "pre-linux-checkpoint",
+        run_id=run_id,
+        candidate_head=candidate_head,
+        platform="linux-live-uefi-gpt",
+        distro="mint",
+        iso_sha256=iso_sha256,
+        ovmf_vars=ovmf_vars,
+        ovmf_code=ovmf_code,
+        process=identity,
+        transport={
+            "qmp": {
+                "socket": str(qmp.socket_path),
+                "peer_pid": identity.pid,
+                "peer_uid": identity.uid,
+                "start_time_ticks": identity.start_time_ticks,
+            },
+            "vnc": {**first["vnc"], "used": True},
+            "ssh": {"used": True, "verified": True, "inode": first["ssh_inode"]},
+        },
+        source_sha256=controller.sha256_file(base),
+    )
+    controller.verify_pre_linux_checkpoint(
+        checkpoint, run_id=run_id, candidate_head=candidate_head,
+        platform="linux-live-uefi-gpt", distro="mint", iso_sha256=iso_sha256,
+    )
+    child = controller.create_linux_child_overlay(checkpoint, work / "linux-child.qcow2")
+    controller.verify_linux_child_overlay(child, checkpoint)
+
+    child_qmp = controller.QmpEndpoint(socket_path=work / "qmp-child.sock", workspace=work)
+    child_vnc = controller.unix_vnc_endpoint(work, "vnc-child.sock")
+    child_vars = work / "child-OVMF_VARS.fd"
+    child_vars.write_bytes(
+        (checkpoint.directory / controller.CHECKPOINT_OVMF_VARS_NAME).read_bytes()
+    )
+    os.chmod(child_vars, 0o600)
+    child_argv = _boot_argv(overlay=child.path, iso=iso,
+                            serial=work / "child-serial.log", ovmf_code=ovmf_code,
+                            ovmf_vars=child_vars, qmp=child_qmp, vnc=child_vnc, ssh=ssh)
+    # The child guest receives the ISO only because the checkpoint verified first.
+    controller.assert_guest_media_gated(child_argv, [iso], checkpoint_verified=True)
+    second = _prove_and_shut_down(
+        argv=child_argv, qmp=child_qmp, vnc=child_vnc, ssh=ssh, settle_seconds=120,
+    )
+
+    controller.verify_linux_child_overlay(child, checkpoint)
+    controller.verify_checkpoint_copies(checkpoint)
+    return {
+        "schema": PROBE_SCHEMA,
+        "qmp_peer_verified": True,
+        "vnc_peer_verified": True,
+        "vnc_framebuffer_trusted": False,
+        "ssh_forward_owner_verified": True,
+        "ssh_host_key_fingerprint_pinned": True,
+        "ssh_password_authentication_used": False,
+        "source_guest_clean_shutdown": True,
+        "child_guest_clean_shutdown": True,
+        "qemu_exit_zero": True,
+        "checkpoint_id": checkpoint.checkpoint_id,
+        "checkpoint_layers": len(checkpoint.layers),
+        "checkpoint_verified": True,
+        "child_overlay_verified": True,
+        "child_received_iso_after_cut": True,
+        "source_digest_scope": "local_base_image_digest_not_pinned_upstream_source",
+        "guest_login_verified": False,
+        "product_installed": False,
+        "physical_disk_touched": False,
+        "release_eligible": False,
+    }
+
+
+def main(argv: list[str] | None = None) -> int:
+    import argparse
+
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--workspace", required=True)
+    parser.add_argument("--iso", required=True)
+    parser.add_argument("--iso-sha256", required=True)
+    args = parser.parse_args(argv)
+    try:
+        result = run_probe(Path(args.workspace), Path(args.iso), args.iso_sha256)
+    except HarnessError as exc:
+        print(f"GASLUX_CONTROLLER_PROBE_ERROR: {exc}", file=sys.stderr)
+        return 2
+    print(json.dumps(result, indent=2, sort_keys=True))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -1184,3 +1184,69 @@ Windows/Nobara dual boot, full uninstall, or acceptance of #619.
 [Run 51662571893](https://github.com/LMhdez/gaslux/actions/runs/51662571893) ·
 [Evidence artifact](https://github.com/LMhdez/gaslux/actions/runs/51662571893/artifacts/17799574169) ·
 [PR evidence comment](https://github.com/LMhdez/gaslux/pull/619#issuecomment-8053385673)
+
+### Host QEMU controller and pre-Linux cut, R4 (2026-12-25)
+
+Host-only change on the stacked branch
+`fix/611-lifecycle-transaction-binding-20261225`. PR #619 stays a draft and
+base `main`; product C#, the protected job, `release-config.json`, the catalog
+and the AC01-25 ledger are untouched.
+
+New module `auto_tests/tools/gaslux_qemu_checkpoint_controller.py`:
+
+- QMP keeps the `SO_PEERCRED` PID/UID proof and adds the process start time
+  (`/proc/<pid>/stat`) and an optional pidfd, so a recycled PID cannot answer.
+- VNC is allowed on a Unix socket inside the private 0700 workspace, or on
+  `127.0.0.1` only when the listening socket inode belongs to the QEMU process.
+  `0.0.0.0` and remote hosts are rejected. The RFB client accepts only security
+  type None and treats the framebuffer as untrusted input (no pixel parsing).
+- SSH uses a QEMU hostfwd on `127.0.0.1` with a host-chosen port, a per-run
+  ED25519 host key injected into the overlay with `virt-customize`, and a
+  pinned `known_hosts` line. `ssh_command` forces `StrictHostKeyChecking=yes`,
+  public-key only and `BatchMode=yes`; `validate_ssh_options` rejects
+  trust-on-first-use and password options.
+- Media gate: `assert_guest_media_gated` and
+  `build_phase_qemu_command(require_pre_linux_checkpoint=True)` refuse an ISO or
+  live EFI disk in the QEMU command before the checkpoint verifies. The ACK is
+  coordination only; this gate is the penhor.
+- Cut: `capture_pre_linux_checkpoint` copies the overlay, the whole backing
+  chain and `OVMF_VARS.fd` into an own 0700 directory (outside the deleted
+  tmp), with dev/ino, size, SHA-256, QCOW2 header version, backing path and
+  virtual size, plus the process and endpoint identity. `checkpoint_id` is the
+  SHA-256 of the canonical manifest. `load_verified_checkpoint`,
+  `verify_pre_linux_checkpoint`, `verify_checkpoint_copies` and
+  `revalidate_checkpoint_sources` fail closed on any missing or divergent
+  field, on a post-cut write, and on a missing decompressed source digest
+  (`source_authenticated=false`).
+- `create_linux_child_overlay` / `verify_linux_child_overlay` build the child of
+  the checkpoint copy; the Linux guest boots only from that child.
+
+Runner integration (`gaslux_vm_lifecycle_runner.py`):
+
+- `load_verified_checkpoint` replaces the unconditional handoff skip. Without
+  a verified checkpoint the handoff still skips with
+  `skip_reason=trusted_transaction_binding_unavailable` and adds
+  `handoff_blocker`. With a verified checkpoint the handoff (and later phases)
+  use the child overlay, and only then is the ISO or live EFI disk referenced.
+- The base Windows phase cuts the checkpoint after the clean QMP shutdown, and
+  the temporary OVMF vars copy is replaced by the checkpointed bytes.
+- The receipt adds `pre_linux_checkpoint`, `pre_linux_checkpoint_verified`,
+  `pre_linux_checkpoint_blocker`, `linux_child_overlay` and real
+  `checkpoint_verified` (true only with the complete object).
+  `transaction_binding_verified` stays false until R5 binds the host artifact
+  plan. `full_lifecycle_verified` and the workflow gate are unchanged (R6).
+
+Probe: the dispatch-only job `qemu_controller_probe` at the end of
+`.github/workflows/gaslux-vm-matrix.yml` runs only on
+`fix/611-lifecycle-transaction-binding-20261225`. It uses the pinned Mint 22.3
+ISO, QEMU TCG, no secrets and no product, and has not been dispatched yet. The
+probe digest in `source_digest_scope` is the local base image digest, not the
+pinned decompressed upstream source. Guest login is not verified by the probe.
+
+Left for R5 and R6:
+
+- R5: `transaction_binding_verified` needs the host artifact plan to carry the
+  transaction id; `source_authenticated` needs the pinned SHA-256 of the
+  decompressed backing source from the media manifest.
+- R6: `full_lifecycle_verified`, the protected job, the final gate and
+  `release_eligible` stay closed.

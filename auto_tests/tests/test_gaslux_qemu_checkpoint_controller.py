@@ -1,0 +1,604 @@
+#!/usr/bin/env python3
+"""Offline negative-first tests for auto_tests/tools/gaslux_qemu_checkpoint_controller.py."""
+from __future__ import annotations
+
+import dataclasses
+import io
+import json
+import os
+import shutil
+import socket
+import struct
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from pathlib import Path
+import unittest
+from unittest import mock
+
+from auto_tests.tools import gaslux_qemu_checkpoint_controller as controller
+from auto_tests.tools import gaslux_vm_lifecycle_runner as runner
+
+HAS_TOOLS = all(shutil.which(tool) for tool in ("ssh-keygen",))
+
+
+def qcow_header(backing: Path | str | None, *, virtual_size: int = 16 * 1024 * 1024) -> bytes:
+    data = bytearray(512)
+    data[:4] = b"QFI\xfb"
+    struct.pack_into(">I", data, 4, 3)
+    struct.pack_into(">I", data, 20, 9)
+    struct.pack_into(">Q", data, 24, virtual_size)
+    struct.pack_into(">I", data, 100, 104)
+    if backing is not None:
+        name = os.fsencode(str(backing))
+        struct.pack_into(">Q", data, 8, 256)
+        struct.pack_into(">I", data, 16, len(name))
+        struct.pack_into(">II", data, 104, 0xE2792ACA, 5)
+        data[112:117] = b"qcow2"
+        data[256:256 + len(name)] = name
+    return bytes(data)
+
+
+class ControllerTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self._tmp.name).resolve()
+        self.workspace = self.root / "ws"
+        os.mkdir(self.workspace, 0o700)
+        self.process = controller.ProcessIdentity(
+            pid=os.getpid(), uid=os.getuid(), start_time_ticks=controller.proc_start_time_ticks(os.getpid())
+        )
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    # -- fixtures -------------------------------------------------------
+    def make_chain(self) -> tuple[Path, Path]:
+        backing = self.workspace / "base.qcow2"
+        overlay = self.workspace / "overlay.qcow2"
+        backing.write_bytes(qcow_header(None))
+        overlay.write_bytes(qcow_header(backing))
+        return overlay, backing
+
+    def make_ovmf(self) -> tuple[Path, Path]:
+        code = self.root / "OVMF_CODE.fd"
+        code.write_bytes(b"code" * 1024)
+        vars_copy = self.root / "OVMF_VARS.fd"
+        vars_copy.write_bytes(b"vars" * 1024)
+        return code, vars_copy
+
+    def capture(self, *, source_sha256: str | None = "a" * 64, transport=None,
+                checkpoint_dir: Path | None = None, head: str = "b" * 40):
+        overlay, _ = self.make_chain()
+        code, vars_copy = self.make_ovmf()
+        return controller.capture_pre_linux_checkpoint(
+            overlay=overlay,
+            checkpoint_dir=checkpoint_dir or (self.root / "cp"),
+            run_id="run-1",
+            candidate_head=head,
+            platform="windows11-uefi-gpt",
+            distro="mint",
+            iso_sha256="c" * 64,
+            ovmf_vars=vars_copy,
+            ovmf_code=code,
+            process=self.process,
+            transport=transport or {
+                "qmp": {"peer_pid": os.getpid(), "peer_uid": os.getuid()},
+                "vnc": {"used": False},
+                "ssh": {"used": False},
+            },
+            source_sha256=source_sha256,
+        )
+
+    def verify(self, checkpoint, **overrides):
+        kwargs = dict(run_id="run-1", candidate_head="b" * 40,
+                      platform="windows11-uefi-gpt", distro="mint", iso_sha256="c" * 64)
+        kwargs.update(overrides)
+        return controller.verify_pre_linux_checkpoint(checkpoint, **kwargs)
+
+    # -- process identity ----------------------------------------------
+    def test_peer_pid_reuse_and_uid_mismatch_fail_closed(self):
+        live = controller.read_process_identity(os.getpid())
+        self.assertEqual(live.pid, os.getpid())
+        with mock.patch.object(controller, "proc_start_time_ticks", return_value=live.start_time_ticks + 1):
+            with self.assertRaisesRegex(controller.CheckpointError, "process_pid_reused"):
+                controller.assert_process_identity(live)
+        with mock.patch.object(controller, "proc_start_time_ticks", return_value=live.start_time_ticks):
+            with mock.patch.object(controller.os, "getuid", return_value=os.getuid() + 1):
+                with self.assertRaises(controller.CheckpointError) as ctx:
+                    controller.assert_process_identity(live)
+                self.assertEqual(ctx.exception.reason, "process_identity_uid_mismatch")
+
+        sock = mock.Mock()
+        sock.getsockopt.return_value = struct.pack("3i", os.getpid() + 1, os.getuid(), 0)
+        with self.assertRaises(controller.CheckpointError) as ctx:
+            controller.assert_peer_credentials(sock, live)
+        self.assertEqual(ctx.exception.reason, "peer_pid_mismatch")
+        sock.getsockopt.return_value = b"short"
+        with self.assertRaises(controller.CheckpointError) as ctx:
+            controller.assert_peer_credentials(sock, live)
+        self.assertEqual(ctx.exception.reason, "peer_credentials_unavailable")
+
+    def test_qmp_rejects_wrong_peer_and_bad_socket_path(self):
+        qmp = controller.QmpEndpoint(socket_path=self.workspace / "qmp.sock", workspace=self.workspace)
+        qmp.validate()
+        relative = controller.QmpEndpoint(socket_path=Path("qmp.sock"), workspace=self.workspace)
+        with self.assertRaises(controller.CheckpointError) as ctx:
+            relative.validate()
+        self.assertEqual(ctx.exception.reason, "qmp_path_invalid")
+        outside = controller.QmpEndpoint(socket_path=self.root / "qmp.sock", workspace=self.workspace)
+        with self.assertRaises(controller.CheckpointError) as ctx:
+            outside.validate()
+        self.assertEqual(ctx.exception.reason, "qmp_path_outside_workspace")
+        with self.assertRaises(controller.CheckpointError) as ctx:
+            with controller.qmp_connect(qmp, self.process, timeout=0.2):
+                self.fail("missing QMP socket accepted")
+        self.assertEqual(ctx.exception.reason, "qmp_connect_timeout")
+
+    # -- loopback ownership --------------------------------------------
+    def test_loopback_listener_must_belong_to_qemu(self):
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
+            listener.bind(("127.0.0.1", 0))
+            listener.listen(1)
+            port = listener.getsockname()[1]
+            inode = controller.verify_loopback_listener_owner("127.0.0.1", port, self.process)
+            self.assertIsInstance(inode, int)
+            other = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(20)"])
+            try:
+                foreign = controller.read_process_identity(other.pid)
+                with self.assertRaises(controller.CheckpointError) as ctx:
+                    controller.verify_loopback_listener_owner("127.0.0.1", port, foreign)
+                self.assertEqual(ctx.exception.reason, "endpoint_not_owned_by_qemu")
+            finally:
+                other.kill()
+                other.wait(timeout=5)
+        with self.assertRaises(controller.CheckpointError) as ctx:
+            controller.verify_loopback_listener_owner("0.0.0.0", port, self.process)
+        self.assertEqual(ctx.exception.reason, "endpoint_not_loopback")
+        closed = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        closed.bind(("127.0.0.1", 0))
+        free_port = closed.getsockname()[1]
+        closed.close()
+        with self.assertRaises(controller.CheckpointError) as ctx:
+            controller.verify_loopback_listener_owner("127.0.0.1", free_port, self.process)
+        self.assertEqual(ctx.exception.reason, "endpoint_not_listening")
+
+    # -- VNC ------------------------------------------------------------
+    def test_vnc_endpoint_rejects_wildcard_and_foreign_socket(self):
+        with self.assertRaises(controller.CheckpointError) as ctx:
+            controller.assert_vnc_endpoint_allowed(
+                controller.VncEndpoint(kind="tcp", address="0.0.0.0", port=5901)
+            )
+        self.assertEqual(ctx.exception.reason, "vnc_not_loopback")
+        self.assertEqual(controller.loopback_vnc_endpoint(5901).qemu_args(), ["-vnc", "127.0.0.1:1"])
+        outside = controller.VncEndpoint(kind="unix", address=str(self.root / "v.sock"),
+                                         workspace=self.workspace)
+        with self.assertRaises(controller.CheckpointError) as ctx:
+            controller.assert_vnc_endpoint_allowed(outside)
+        self.assertEqual(ctx.exception.reason, "vnc_path_outside_workspace")
+
+        path = self.workspace / "vnc.sock"
+        server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        server.bind(str(path))
+        server.listen(1)
+        other = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(20)"])
+        try:
+            foreign = controller.read_process_identity(other.pid)
+            core = threading.Thread(target=lambda: server.accept()[0].close(), daemon=True)
+            core.start()
+            with self.assertRaises(controller.CheckpointError) as ctx:
+                controller.verify_vnc_peer(
+                    controller.unix_vnc_endpoint(self.workspace), foreign, timeout=5
+                )
+            self.assertEqual(ctx.exception.reason, "peer_pid_mismatch")
+        finally:
+            server.close()
+            other.kill()
+            other.wait(timeout=5)
+
+    def test_vnc_handshake_accepts_only_unauthenticated_rfb(self):
+        path = self.workspace / "vnc.sock"
+        server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        server.bind(str(path))
+        server.listen(1)
+        seen: list[dict] = []
+
+        def serve(listener, version: bytes, types: bytes, name: bytes = b"gaslux") -> None:
+            try:
+                _serve_once(listener, version, types, name)
+            except OSError:
+                return
+
+        def _serve_once(listener, version: bytes, types: bytes, name: bytes) -> None:
+            peer, _ = listener.accept()
+            with peer:
+                peer.sendall(version)
+                peer.recv(12)
+                if version == b"RFB 003.008\n":
+                    peer.sendall(bytes([len(types)]) + types)
+                    chosen = peer.recv(1)
+                else:
+                    chosen = b""
+                peer.sendall(struct.pack(">I", 0 if types and types[0] == 1 else 2))
+                seen.append({"chosen": chosen})
+                if types and types[0] == 1:
+                    peer.recv(1)
+                    peer.sendall(struct.pack(">HH", 1024, 768) + bytes(16)
+                                 + struct.pack(">I", len(name)) + name)
+                    peer.recv(8)
+                    seen[-1]["pointer"] = True
+
+        thread = threading.Thread(
+            target=serve, args=(server, b"RFB 003.008\n", b"\x01"), daemon=True
+        )
+        thread.start()
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
+            client.connect(str(path))
+            info = controller.vnc_handshake(client, timeout=5)
+            controller.vnc_send_pointer(client, 10, 20)
+            self.assertFalse(info["framebuffer_trusted"])
+        thread.join(timeout=5)
+        self.assertEqual(info["width"], 1024)
+        self.assertTrue(seen and seen[0]["pointer"])
+
+        shutil.rmtree(self.workspace)
+        os.mkdir(self.workspace, 0o700)
+        server2 = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        server2.bind(str(path))
+        server2.listen(1)
+        thread = threading.Thread(
+            target=serve, args=(server2, b"RFB 003.008\n", b"\x02"), daemon=True
+        )
+        thread.start()
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
+            client.connect(str(path))
+            with self.assertRaises(controller.CheckpointError) as ctx:
+                controller.vnc_handshake(client, timeout=5)
+            self.assertEqual(ctx.exception.reason, "vnc_security_none")
+        thread.join(timeout=5)
+        server.close()
+        server2.close()
+
+    # -- SSH -----------------------------------------------------------
+    @unittest.skipUnless(HAS_TOOLS, "ssh-keygen is required")
+    def test_ssh_host_key_fingerprint_and_pinning(self):
+        keys = self.root / "keys"
+        os.mkdir(keys, 0o700)
+        private, public = controller.generate_run_host_key(keys)
+        fingerprint = controller.host_key_fingerprint(public)
+        self.assertTrue(controller.SSH_FINGERPRINT_RE.fullmatch(fingerprint))
+        known = keys / "known_hosts"
+        controller.write_pinned_known_hosts(known, port=2222, public_key=public,
+                                            fingerprint=fingerprint)
+        controller.assert_pinned_known_hosts(known, fingerprint=fingerprint, port=2222)
+        with self.assertRaises(controller.CheckpointError) as ctx:
+            controller.assert_pinned_known_hosts(known, fingerprint="SHA256:" + "A" * 43, port=2222)
+        self.assertEqual(ctx.exception.reason, "ssh_host_key_unknown")
+        with self.assertRaises(controller.CheckpointError) as ctx:
+            controller.assert_pinned_known_hosts(known, fingerprint=fingerprint, port=2223)
+        self.assertEqual(ctx.exception.reason, "ssh_known_hosts_host_mismatch")
+        endpoint = controller.SshEndpoint(
+            port=2222, host_key=private, known_hosts=known, client_key=private
+        )
+        argv = controller.ssh_command(endpoint, "true")
+        self.assertIn("StrictHostKeyChecking=yes", argv)
+        self.assertIn("PasswordAuthentication=no", argv)
+        self.assertIn("PreferredAuthentications=publickey", argv)
+        self.assertIn(f"UserKnownHostsFile={known}", argv)
+        args = endpoint.qemu_args()
+        self.assertIn("hostfwd=tcp:127.0.0.1:2222-:22", " ".join(args))
+        self.assertNotIn("0.0.0.0", " ".join(args))
+
+        for insecure in (
+            ["ssh", "-oStrictHostKeyChecking=no", "host"],
+            ["ssh", "-o", "StrictHostKeyChecking=accept-new", "host"],
+            ["ssh", "-oPreferredAuthentications=password", "host"],
+            ["ssh", "-oUserKnownHostsFile=/dev/null", "host"],
+            ["ssh", "-oPasswordAuthentication=yes", "host"],
+        ):
+            with self.subTest(argv=insecure):
+                with self.assertRaises(controller.CheckpointError) as ctx:
+                    controller.validate_ssh_options(insecure)
+                self.assertEqual(ctx.exception.reason, "ssh_insecure_option")
+        with self.assertRaises(controller.CheckpointError) as ctx:
+            controller.validate_ssh_options(["ssh", "-o"])
+        self.assertEqual(ctx.exception.reason, "ssh_option_incomplete")
+
+        # An unknown host key must be rejected even when the pin is well formed.
+        other_keys = self.root / "keys2"
+        os.mkdir(other_keys, 0o700)
+        _, other_public = controller.generate_run_host_key(other_keys)
+        other_fingerprint = controller.host_key_fingerprint(other_public)
+        self.assertNotEqual(fingerprint, other_fingerprint)
+        controller.write_pinned_known_hosts(
+            keys / "known2", port=2222, public_key=other_public,
+            fingerprint=other_fingerprint,
+        )
+        with self.assertRaises(controller.CheckpointError) as ctx:
+            controller.assert_pinned_known_hosts(keys / "known2", fingerprint=fingerprint,
+                                                 port=2222)
+        self.assertEqual(ctx.exception.reason, "ssh_host_key_unknown")
+
+    # -- checkpoint capture and verification ---------------------------
+    def test_capture_writes_chain_manifest_and_verifies(self):
+        checkpoint = self.capture()
+        self.assertTrue(controller.SHA256_RE.fullmatch(checkpoint.checkpoint_id))
+        self.assertEqual(checkpoint.computed_id(), checkpoint.checkpoint_id)
+        self.assertEqual([layer.role for layer in checkpoint.layers], ["overlay", "backing-1"])
+        self.assertEqual(checkpoint.layers[0].backing_path,
+                         str(self.workspace / "base.qcow2"))
+        for name in ("layer-0.qcow2", "layer-1.qcow2", "OVMF_VARS.fd", "manifest.json"):
+            self.assertTrue((self.root / "cp" / name).is_file(), name)
+        loaded = controller.load_verified_checkpoint(self.root / "cp")
+        self.assertEqual(loaded.checkpoint_id, checkpoint.checkpoint_id)
+        self.assertEqual(self.verify(loaded)["checkpoint_id"], checkpoint.checkpoint_id)
+
+    def test_capture_rejects_relative_symlink_missing_and_bad_chain(self):
+        overlay, backing = self.make_chain()
+        code, vars_copy = self.make_ovmf()
+        common = dict(run_id="run-1", candidate_head="b" * 40,
+                      platform="windows11-uefi-gpt", distro="mint",
+                      iso_sha256="c" * 64, ovmf_code=code, process=self.process,
+                      transport={"qmp": {"peer_pid": os.getpid()}, "vnc": {"used": False},
+                                 "ssh": {"used": False}})
+
+        link = self.workspace / "link.qcow2"
+        link.symlink_to(overlay)
+        with self.assertRaises(controller.CheckpointError) as ctx:
+            controller.capture_pre_linux_checkpoint(
+                overlay=link, checkpoint_dir=self.root / "cp1", ovmf_vars=vars_copy, **common
+            )
+        self.assertEqual(ctx.exception.reason, "checkpoint_symlink")
+
+        with self.assertRaises(controller.CheckpointError) as ctx:
+            controller.capture_pre_linux_checkpoint(
+                overlay=Path("overlay.qcow2"), checkpoint_dir=self.root / "cp2",
+                ovmf_vars=vars_copy, **common
+            )
+        self.assertEqual(ctx.exception.reason, "checkpoint_relative_path")
+
+        missing = self.workspace / "missing.qcow2"
+        with self.assertRaises(controller.CheckpointError) as ctx:
+            controller.capture_pre_linux_checkpoint(
+                overlay=missing, checkpoint_dir=self.root / "cp3",
+                ovmf_vars=vars_copy, **common
+            )
+        self.assertEqual(ctx.exception.reason, "checkpoint_file_missing")
+
+        relative_backing = self.workspace / "rel.qcow2"
+        relative_backing.write_bytes(qcow_header("base.qcow2"))
+        with self.assertRaises(controller.CheckpointError) as ctx:
+            controller.capture_pre_linux_checkpoint(
+                overlay=relative_backing, checkpoint_dir=self.root / "cp4",
+                ovmf_vars=vars_copy, **common
+            )
+        self.assertEqual(ctx.exception.reason, "checkpoint_chain_relative")
+
+        cut = self.capture(checkpoint_dir=self.root / "cp5")
+        (self.root / "cp5" / "layer-1.qcow2").write_bytes(b"tampered")
+        with self.assertRaises(controller.CheckpointError) as ctx:
+            self.verify(cut)
+        self.assertEqual(ctx.exception.reason, "checkpoint_layer_changed")
+
+        (self.root / "cp5" / "layer-1.qcow2").unlink()
+        with self.assertRaises(controller.CheckpointError) as ctx:
+            self.verify(cut)
+        self.assertEqual(ctx.exception.reason, "checkpoint_layer_missing")
+
+    def test_overlay_and_ovmf_writes_after_cut_fail_closed(self):
+        cut = self.capture()
+        overlay = Path(cut.layers[0].source_path)
+        with overlay.open("ab") as handle:
+            handle.write(b"post-cut write")
+        with self.assertRaises(controller.CheckpointError) as ctx:
+            self.verify(cut)
+        self.assertEqual(ctx.exception.reason, "checkpoint_overlay_changed_after_cut")
+
+        shutil.rmtree(self.root / "ws")
+        os.mkdir(self.root / "ws", 0o700)
+        cut2 = self.capture(checkpoint_dir=self.root / "cp2")
+        (self.root / "cp2" / "OVMF_VARS.fd").write_bytes(b"changed vars")
+        with self.assertRaises(controller.CheckpointError) as ctx:
+            self.verify(cut2)
+        self.assertEqual(ctx.exception.reason, "checkpoint_ovmf_changed")
+
+        os.unlink(self.root / "cp2" / "OVMF_VARS.fd")
+        with self.assertRaises(controller.CheckpointError) as ctx:
+            self.verify(cut2)
+        self.assertEqual(ctx.exception.reason, "checkpoint_ovmf_missing")
+
+    def test_divergent_source_and_binding_fail_closed(self):
+        cut = self.capture(source_sha256=None)
+        with self.assertRaises(controller.CheckpointError) as ctx:
+            self.verify(cut)
+        self.assertEqual(ctx.exception.reason, "checkpoint_source_unauthenticated")
+        with self.assertRaises(controller.CheckpointError) as ctx:
+            self.capture(checkpoint_dir=self.root / "cp2", source_sha256="not-a-digest")
+        self.assertEqual(ctx.exception.reason, "checkpoint_source_hash_invalid")
+
+        shutil.rmtree(self.root / "ws")
+        os.mkdir(self.root / "ws", 0o700)
+        cut2 = self.capture(checkpoint_dir=self.root / "cp3")
+        for override, reason in (
+            ({"run_id": "run-2"}, "checkpoint_run_mismatch"),
+            ({"candidate_head": "d" * 40}, "checkpoint_candidate_mismatch"),
+            ({"platform": "windows10-uefi-gpt"}, "checkpoint_platform_mismatch"),
+            ({"distro": "zorin"}, "checkpoint_distro_mismatch"),
+            ({"iso_sha256": "e" * 64}, "checkpoint_iso_mismatch"),
+        ):
+            with self.subTest(override=override), self.assertRaises(controller.CheckpointError) as ctx:
+                self.verify(cut2, **override)
+            self.assertEqual(ctx.exception.reason, reason)
+
+    def test_manifest_tampering_and_incomplete_transport_fail_closed(self):
+        cut = self.capture()
+        manifest_path = self.root / "cp" / "manifest.json"
+        raw = json.loads(manifest_path.read_text())
+        raw["run_id"] = "run-2"
+        manifest_path.write_text(json.dumps(raw))
+        with self.assertRaises(controller.CheckpointError) as ctx:
+            controller.load_verified_checkpoint(self.root / "cp")
+        self.assertEqual(ctx.exception.reason, "checkpoint_id_mismatch")
+
+        manifest_path.unlink()
+        with self.assertRaises(controller.CheckpointError) as ctx:
+            controller.load_verified_checkpoint(self.root / "cp")
+        self.assertEqual(ctx.exception.reason, "checkpoint_file_missing")
+
+        transport = {
+            "qmp": {"peer_pid": os.getpid()},
+            "vnc": {"used": True, "verified": False},
+            "ssh": {"used": False},
+        }
+        shutil.rmtree(self.root / "ws")
+        os.mkdir(self.root / "ws", 0o700)
+        cut2 = self.capture(checkpoint_dir=self.root / "cp2", transport=transport)
+        with self.assertRaises(controller.CheckpointError) as ctx:
+            self.verify(cut2)
+        self.assertEqual(ctx.exception.reason, "checkpoint_endpoint_unverified")
+
+        shutil.rmtree(self.root / "ws")
+        os.mkdir(self.root / "ws", 0o700)
+        cut3 = self.capture(checkpoint_dir=self.root / "cp3")
+        mismatched = dataclasses.replace(
+            cut3,
+            transport={"qmp": {"peer_pid": os.getpid() + 1}, "vnc": {"used": False},
+                       "ssh": {"used": False}},
+            checkpoint_id="",
+        )
+        mismatched = dataclasses.replace(mismatched,
+                                         checkpoint_id=mismatched.computed_id())
+        with self.assertRaises(controller.CheckpointError) as ctx:
+            self.verify(mismatched)
+        self.assertEqual(ctx.exception.reason, "checkpoint_transport_incomplete")
+
+    # -- child overlay -------------------------------------------------
+    def _fake_qemu_img(self, backing_for_child):
+        def run(argv, **kwargs):
+            target = Path(argv[-1])
+            parent = backing_for_child or Path(argv[argv.index("-b") + 1])
+            target.write_bytes(qcow_header(parent, virtual_size=32 * 1024 * 1024))
+            return subprocess.CompletedProcess(argv, 0)
+        return run
+
+    def test_child_overlay_must_reference_checkpoint_copy(self):
+        cut = self.capture()
+        child = self.workspace / "child.qcow2"
+        wrong = self.workspace / "other.qcow2"
+        wrong.write_bytes(qcow_header(None))
+        with mock.patch.object(controller.shutil, "which", return_value="/bin/qemu-img"), \
+             mock.patch.object(controller.subprocess, "run",
+                               side_effect=self._fake_qemu_img(wrong)):
+            with self.assertRaises(controller.CheckpointError) as ctx:
+                controller.create_linux_child_overlay(cut, child)
+        self.assertEqual(ctx.exception.reason, "linux_child_backing_mismatch")
+
+        child.unlink(missing_ok=True)
+        with mock.patch.object(controller.shutil, "which", return_value="/bin/qemu-img"), \
+             mock.patch.object(controller.subprocess, "run",
+                               side_effect=self._fake_qemu_img(None)):
+            with self.assertRaises(controller.CheckpointError) as ctx:
+                controller.create_linux_child_overlay(cut, child)
+        self.assertEqual(ctx.exception.reason, "linux_child_size_mismatch")
+
+        child.unlink(missing_ok=True)
+        parent = cut.directory / cut.layers[0].copy_name
+
+        def correct(argv, **kwargs):
+            Path(argv[-1]).write_bytes(qcow_header(parent))
+            return subprocess.CompletedProcess(argv, 0)
+
+        with mock.patch.object(controller.shutil, "which", return_value="/bin/qemu-img"), \
+             mock.patch.object(controller.subprocess, "run", side_effect=correct):
+            overlay = controller.create_linux_child_overlay(cut, child)
+        controller.verify_linux_child_overlay(overlay, cut)
+        (cut.directory / cut.layers[0].copy_name).write_bytes(
+            qcow_header(parent.parent / "elsewhere.qcow2")
+        )
+        with self.assertRaises(controller.CheckpointError):
+            controller.verify_linux_child_overlay(overlay, cut)
+
+    # -- media gate and shutdown ---------------------------------------
+    def test_guest_media_requires_verified_checkpoint(self):
+        iso = self.root / "mint.iso"
+        iso.write_bytes(b"iso")
+        live_efi = self.root / "live.img"
+        live_efi.write_bytes(b"efi")
+        overlay = self.root / "overlay.qcow2"
+        overlay.write_bytes(b"placeholder")
+        ovmf_code = self.root / "CODE.fd"
+        ovmf_vars_copy = self.root / "VARS.fd"
+        ovmf_code.write_bytes(b"code")
+        ovmf_vars_copy.write_bytes(b"vars")
+        ovmf = {"ovmf_code": ovmf_code, "ovmf_vars_copy": ovmf_vars_copy}
+        with self.assertRaisesRegex(runner.HarnessError, "guest_media_before_checkpoint"):
+            runner.build_phase_qemu_command(
+                overlay=overlay, firmware="uefi-gpt", kvm_available=False, memory_mb=1024,
+                cpus=1, serial_log=self.root / "serial.log", iso_path=iso,
+                live_efi_disk=live_efi, boot_from_cdrom=True,
+                require_pre_linux_checkpoint=True, **ovmf,
+            )
+        with mock.patch.object(runner, "validate_regular_file_path"):
+            argv = runner.build_phase_qemu_command(
+                overlay=overlay, firmware="uefi-gpt", kvm_available=False, memory_mb=1024,
+                cpus=1, serial_log=self.root / "serial.log", iso_path=iso,
+                live_efi_disk=live_efi, boot_from_cdrom=True,
+                pre_linux_checkpoint=object(), require_pre_linux_checkpoint=True, **ovmf,
+            )
+        self.assertIn(str(iso), " ".join(argv))
+        # An ACK is coordination only: without the cut the media gate stays shut.
+        with self.assertRaises(controller.CheckpointError) as ctx:
+            controller.assert_guest_media_gated(
+                ["qemu-system-x86_64", f"file={iso}"], [iso], checkpoint_verified=False
+            )
+        self.assertEqual(ctx.exception.reason, "guest_media_before_checkpoint")
+        controller.assert_guest_media_gated([], [iso], checkpoint_verified=False)
+
+    def test_shutdown_requires_guest_shutdown_and_zero_exit(self):
+        def monitor(stream):
+            return mock.Mock(), io.BytesIO(stream)
+
+        proc = mock.Mock()
+        proc.wait.return_value = 0
+        event = (b'{"return":{}}\n'
+                 b'{"event":"SHUTDOWN","data":{"guest":true,"reason":"guest-shutdown"}}\n')
+        seen = controller.request_clean_shutdown(proc, monitor(event), self.process, timeout_seconds=5)
+        self.assertEqual(seen["data"]["reason"], "guest-shutdown")
+
+        for stream, reason in (
+            (b'{"return":{}}\n{"event":"SHUTDOWN","data":{"guest":false,'
+             b'"reason":"host-signal"}}\n', "shutdown_not_guest_initiated"),
+            (b'{"return":{}}\n{"event":"RESET"}\n', "qmp_disconnected_before_shutdown"),
+        ):
+            with self.subTest(reason=reason), self.assertRaises(controller.CheckpointError) as ctx:
+                controller.request_clean_shutdown(proc, monitor(stream), self.process,
+                                                 timeout_seconds=5)
+            self.assertEqual(ctx.exception.reason, reason)
+
+        with self.assertRaises(controller.CheckpointError) as ctx:
+            controller.request_clean_shutdown(proc, monitor(b'{"return":{}}\n'),
+                                              self.process, timeout_seconds=0)
+        self.assertEqual(ctx.exception.reason, "shutdown_timeout")
+
+        proc.wait.return_value = 1
+        with self.assertRaises(controller.CheckpointError) as ctx:
+            controller.request_clean_shutdown(proc, monitor(event), self.process, timeout_seconds=5)
+        self.assertEqual(ctx.exception.reason, "shutdown_exit_nonzero")
+
+        proc.wait.side_effect = subprocess.TimeoutExpired("qemu", 1)
+        with self.assertRaises(controller.CheckpointError) as ctx:
+            controller.request_clean_shutdown(proc, monitor(event), self.process, timeout_seconds=5)
+        self.assertEqual(ctx.exception.reason, "shutdown_timeout")
+
+    def test_host_plan_transaction_binding_stays_closed(self):
+        self.assertFalse(controller.host_plan_binds_transaction(None, "txn"))
+        self.assertFalse(controller.host_plan_binds_transaction({}, "txn"))
+        self.assertFalse(controller.host_plan_binds_transaction(
+            {"transactionId": "other"}, "txn"))
+        self.assertTrue(controller.host_plan_binds_transaction({"transactionId": "txn"}, "txn"))
+
+
+if __name__ == "__main__":
+    unittest.main()
