@@ -10,18 +10,26 @@ on its own, and never authorizes production installation.
 
 from __future__ import annotations
 
-import errno
-import fcntl
 import hashlib
 import json
 import os
 import re
-import stat
 import subprocess
 import tempfile
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
+
+from gaslux_contract_utils import FAT_UUID_RE as _FAT_UUID
+from gaslux_contract_utils import SHA256_RE as _SHA256
+from gaslux_contract_utils import UUID_RE as _UUID
+from gaslux_contract_utils import (
+    read_regular_owned_file,
+    write_private_file,
+)
+from gaslux_contract_utils import (
+    reject_opath_fd as _reject_opath_fd,
+)
 
 UEFI_KEYS = frozenset(
     {
@@ -70,11 +78,8 @@ BIOS_KEYS = frozenset(
 )
 CMDLINE_ARGS = frozenset({"gaslux.run", "gaslux.nonce", "gaslux.plan_sha256", "gaslux.key_sha256"})
 
-_SHA256 = re.compile(r"[0-9a-f]{64}\Z")
 _NONCE = re.compile(r"[0-9a-f]{32}\Z")
 _RUN_ID = re.compile(r"[A-Za-z0-9_-]{12,100}\Z")
-_UUID = re.compile(r"[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\Z")
-_FAT_UUID = re.compile(r"[0-9A-F]{4}-[0-9A-F]{4}\Z")
 _NTFS_UUID = re.compile(r"[0-9A-F]{16}\Z")
 _MBR_SIG = re.compile(r"0x[0-9a-f]{8}\Z")
 _DISK_ID = re.compile(r"[A-Za-z0-9_:.+-]{12,128}\Z")
@@ -102,61 +107,17 @@ def reject_opath_fd(fd: int) -> None:
     On Linux, ``F_GETFL & O_ACCMODE`` returns ``O_RDONLY`` (0) for ``O_PATH``
     descriptors, so callers must explicitly mask out ``O_PATH``.
     """
-    flags = fcntl.fcntl(fd, fcntl.F_GETFL)
-    o_path = getattr(os, "O_PATH", 0)
-    _require(not (o_path and (flags & o_path)), "O_PATH descriptor is not readable")
-    _require((flags & os.O_ACCMODE) in {os.O_RDONLY, os.O_RDWR}, "descriptor is not readable")
+    _reject_opath_fd(fd, exc_type=HandoffAuthError)
 
 
 def load_regular_bytes(path: Path, *, max_bytes: int) -> bytes:
     """Read a regular non-symlink file via O_NOFOLLOW with before/after fstat check."""
-    _require(
-        isinstance(path, Path) and path.is_absolute() and ".." not in path.parts,
-        "handoff artifact path must be absolute without traversal",
+    return read_regular_owned_file(
+        path,
+        max_bytes=max_bytes,
+        exc_type=HandoffAuthError,
+        label="handoff artifact",
     )
-    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
-    try:
-        fd = os.open(path, flags)
-    except OSError as error:
-        if error.errno == errno.ELOOP:
-            raise HandoffAuthError("symlinked handoff artifact refused") from error
-        raise HandoffAuthError("missing or unreadable handoff artifact") from error
-    try:
-        reject_opath_fd(fd)
-        before = os.fstat(fd)
-        _require(
-            stat.S_ISREG(before.st_mode) and before.st_nlink == 1,
-            "handoff artifact must be a single-link regular file",
-        )
-        _require(0 < before.st_size <= max_bytes, "handoff artifact size invalid")
-        chunks: list[bytes] = []
-        remaining = before.st_size
-        while remaining > 0:
-            block = os.read(fd, min(remaining, 65536))
-            _require(bool(block), "handoff artifact short read")
-            chunks.append(block)
-            remaining -= len(block)
-        after = os.fstat(fd)
-        _require(
-            (
-                before.st_dev,
-                before.st_ino,
-                before.st_size,
-                before.st_mtime_ns,
-                before.st_ctime_ns,
-            )
-            == (
-                after.st_dev,
-                after.st_ino,
-                after.st_size,
-                after.st_mtime_ns,
-                after.st_ctime_ns,
-            ),
-            "handoff artifact changed during read",
-        )
-        return b"".join(chunks)
-    finally:
-        os.close(fd)
 
 
 def parse_cmdline_anchors(cmdline: str) -> dict[str, str]:
@@ -332,27 +293,17 @@ def verify_signed_handoff(
         "handoff firmware/partition layout differs from expected host state",
     )
 
-    def _write_private(directory: Path, name: str, data: bytes) -> Path:
-        dest = directory / name
-        fd = os.open(dest, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-        try:
-            view = memoryview(data)
-            written = 0
-            while written < len(data):
-                chunk = os.write(fd, view[written:])
-                _require(chunk > 0, "short write to private staging file")
-                written += chunk
-        finally:
-            os.close(fd)
-        return dest
-
     try:
         with tempfile.TemporaryDirectory(prefix="gaslux-ed25519-") as tmpdir:
             tmp_root = Path(tmpdir)
             os.chmod(tmp_root, 0o700)
-            staged_env = _write_private(tmp_root, "envelope.json", raw)
-            staged_sig = _write_private(tmp_root, "envelope.sig", sig)
-            staged_key = _write_private(tmp_root, "signer.pub", key)
+            staged_env = write_private_file(
+                tmp_root, "envelope.json", raw, exc_type=HandoffAuthError
+            )
+            staged_sig = write_private_file(
+                tmp_root, "envelope.sig", sig, exc_type=HandoffAuthError
+            )
+            staged_key = write_private_file(tmp_root, "signer.pub", key, exc_type=HandoffAuthError)
             result = run(
                 [
                     "openssl",

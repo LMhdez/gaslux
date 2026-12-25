@@ -11,6 +11,8 @@ from __future__ import annotations
 import re
 import uuid
 
+from gaslux_contract_utils import UUID_RE as _CANONICAL_GUID
+
 # Upstream reference commit verified via GitHub API:
 # ci: Attest build provenance of the release archives (2026-12-05).
 UPSTREAM_SOURCE = (
@@ -22,7 +24,6 @@ UPSTREAM_SOURCE = (
 
 CONTRACT_VERSION = 1
 _SHA256_DIGEST = re.compile(r"sha256:[0-9a-f]{64}\Z")
-_CANONICAL_GUID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\Z")
 _TX_ID = re.compile(r"[A-Za-z0-9_.:-]{1,128}\Z")
 _TOKEN = re.compile(r"[A-Za-z0-9_.:/@+-]{1,128}\Z")
 
