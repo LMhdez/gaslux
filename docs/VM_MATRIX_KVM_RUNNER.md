@@ -1243,6 +1243,41 @@ ISO, QEMU TCG, no secrets and no product, and has not been dispatched yet. The
 probe digest in `source_digest_scope` is the local base image digest, not the
 pinned decompressed upstream source. Guest login is not verified by the probe.
 
+### R4c-R4e: shutdown attempts and probe evidence (2026-12-25)
+
+Three dispatches of `qemu_controller_probe`, all failed closed with
+`guest_clean_shutdown_unverified` and no cut:
+
+| Run | Head | Result |
+| --- | --- | --- |
+| [51815346038](https://github.com/LMhdez/gaslux/actions/runs/51815346038) | `8f3ba532` | QMP read timeout became the typed `qmp_read_timeout`; ACPI `system_powerdown` was ignored for 420 s |
+| [51818577325](https://github.com/LMhdez/gaslux/actions/runs/51818577325) | `67c63fe2` | Enter on the default menu entry before the settle did not boot the menu |
+| [51823671571](https://github.com/LMhdez/gaslux/actions/runs/51823671571) | `dcb9e8d3` | Screen frames kept; the guest is still on the GNU GRUB menu at t=300 s |
+
+What the code now guarantees:
+
+- A socket read timeout on QMP is `CheckpointError("qmp_read_timeout")`, never a
+  raw `TimeoutError`, at the greeting, a command and the shutdown wait.
+- Clean shutdown is guest-initiated: `request_console_poweroff` types
+  `systemctl poweroff` on the guest text console over VNC key events, and ACPI
+  is only the fallback. `request_clean_shutdown(clean_shutdown_requested=True)`
+  does not send ACPI; a guest that does not stop raises
+  `guest_clean_shutdown_unverified` and no checkpoint is captured.
+- The probe stores `source-*.ppm` / `child-*.ppm` screenshots through QMP
+  `screendump` and both serial logs as a workflow artifact. The images are
+  evidence only; no code decision reads pixels.
+
+Root cause observed in the evidence: the pinned Mint 22.3 ISO stops at its GRUB
+menu. The menu waits for input, the serial log stops at the menu drawing, and
+an ACPI power button sent while the guest is still in GRUB does nothing. The
+Enter sent over VNC did not select the entry. The guest never reached a
+console, so no clean shutdown and no cut could be proven.
+
+Next step needed: a keyboard path the menu accepts (GRUB also prints its menu to
+the serial port, so a writable serial socket chardev, or QMP `send-key`), and an
+ACPI retry loop that starts only after the live desktop is up. Until then R4
+stays unproven and `transaction_binding_verified` stays false.
+
 Left for R5 and R6:
 
 - R5: `transaction_binding_verified` needs the host artifact plan to carry the
