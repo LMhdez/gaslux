@@ -1159,27 +1159,32 @@ def wait_for_serial_markers(
         time.sleep(poll_interval)
 
 
-def _package_update_command(distro: str) -> str:
+def _package_name(distro: str) -> str:
     key = distro.strip().lower()
     if key == "nobara":
-        return (
-            "PKG_BEFORE=$(rpm -q nobara-release 2>/dev/null || echo ''); "
-            "dnf -y upgrade --setopt=retries=2 --setopt=timeout=30 nobara-release; "
-            "UPDATE_RC=$?; "
-            "PKG_AFTER=$(rpm -q nobara-release 2>/dev/null || echo '')"
-        )
+        return "nobara-release"
     if key in ("mint", "zorin", "popos", "q4os"):
-        return (
-            "PKG_BEFORE=$(dpkg-query -W -f='${Version}' gaslux-update-fixture 2>/dev/null || "
-            "dpkg-query -W -f='${Version}' base-files 2>/dev/null || echo ''); "
-            "DEBIAN_FRONTEND=noninteractive apt-get update -qq && "
-            "DEBIAN_FRONTEND=noninteractive apt-get -y --only-upgrade install "
-            "$(dpkg-query -W -f='${Package}' gaslux-update-fixture 2>/dev/null || echo base-files); "
-            "UPDATE_RC=$?; "
-            "PKG_AFTER=$(dpkg-query -W -f='${Version}' gaslux-update-fixture 2>/dev/null || "
-            "dpkg-query -W -f='${Version}' base-files 2>/dev/null || echo '')"
-        )
+        return "base-files"
     raise HarnessError(f"No package update command configured for distro: {distro!r}")
+
+
+def _package_update_command(distro: str) -> str:
+    key = distro.strip().lower()
+    package = _package_name(distro)
+    if key == "nobara":
+        return (
+            f"PKG_BEFORE=$(rpm -q --qf '%{{VERSION}}-%{{RELEASE}}' {package} 2>/dev/null || echo ''); "
+            f"dnf -y upgrade --setopt=retries=2 --setopt=timeout=30 {package}; "
+            "UPDATE_RC=$?; "
+            f"PKG_AFTER=$(rpm -q --qf '%{{VERSION}}-%{{RELEASE}}' {package} 2>/dev/null || echo '')"
+        )
+    return (
+        f"PKG_BEFORE=$(dpkg-query -W -f='${{Version}}' {package} 2>/dev/null || echo ''); "
+        "DEBIAN_FRONTEND=noninteractive apt-get update -qq && "
+        f"DEBIAN_FRONTEND=noninteractive apt-get -y --only-upgrade install {package}; "
+        "UPDATE_RC=$?; "
+        f"PKG_AFTER=$(dpkg-query -W -f='${{Version}}' {package} 2>/dev/null || echo '')"
+    )
 
 
 def _drive_linux_phase(
@@ -1232,12 +1237,18 @@ def _drive_linux_phase(
         info["installer_exit_code"] = rc
         if rc != "0":
             raise HarnessError(f"Installer exited non-zero: {rc!r}")
+        marker_ok, _, marker_missing = wait_for_serial_markers(
+            console.log_path, ("GASLUX_INSTALL_OK",), timeout_seconds=0
+        )
+        if not marker_ok:
+            raise HarnessError(f"Install handoff success marker missing: {marker_missing}")
         ledger_raw = kv.get("GASLUX_LEDGER_JSON")
-        if ledger_raw:
-            ledger = parse_transaction_ledger(ledger_raw)
-            info["ledger_status"] = ledger.get("status")
-            info["plan_id"] = ledger.get("planId")
-            info["ledger_source"] = "guest_serial_untrusted"
+        if not ledger_raw:
+            raise HarnessError("Installation ledger missing from install handoff")
+        ledger = parse_transaction_ledger(ledger_raw)
+        info["ledger_status"] = ledger.get("status")
+        info["plan_id"] = ledger.get("planId")
+        info["ledger_source"] = "guest_serial_untrusted"
         console.sendline("systemctl poweroff || poweroff")
         return info
 
@@ -1285,6 +1296,7 @@ def _drive_linux_phase(
     if phase_name == "update_apply":
         update_cmd = _package_update_command(distro)
         console.sendline(
+            f"printf 'GASLUX_%s=%s\\n' RUN_ID '{run_id}'; "
             f"{update_cmd}; "
             "printf 'GASLUX_%s=%s\\n' PKG_BEFORE \"$PKG_BEFORE\"; "
             "printf 'GASLUX_%s=%s\\n' PKG_AFTER \"$PKG_AFTER\"; "
@@ -1293,7 +1305,9 @@ def _drive_linux_phase(
         console.read_until([b"GASLUX_UPDATE_RC="], timeout_s=timeout_s)
         console.drain(0.5)
         text = console.log_path.read_text(encoding="utf-8", errors="replace")
-        kv, _ = guest_seed.parse_kv_markers(text)
+        kv, kv_errors = guest_seed.parse_kv_markers(text, run_id=run_id)
+        if kv_errors:
+            raise HarnessError(f"Invalid update-apply serial markers: {kv_errors}")
         info["update_exit_code"] = kv.get("GASLUX_UPDATE_RC", "")
         info["pkg_before"] = kv.get("GASLUX_PKG_BEFORE", "")
         info["pkg_after"] = kv.get("GASLUX_PKG_AFTER", "")
@@ -1309,14 +1323,22 @@ def _drive_linux_phase(
             raise HarnessError(f"{phase_name} requires previous_boot_id and expected_root_uuid")
         if not pkg_before or not pkg_after or pkg_before == pkg_after:
             raise HarnessError(f"{phase_name} requires changed pkg_before/pkg_after versions")
+        pkg_name = _package_name(distro)
         console.sendline(
             f"GASLUX_RUN_ID={run_id} GASLUX_PREV_BOOT_ID={previous_boot_id} "
             f'GASLUX_PKG_BEFORE="{pkg_before}" GASLUX_PKG_AFTER="{pkg_after}" '
+            f"GASLUX_PKG_NAME={pkg_name} "
             f"GASLUX_REQUIRE_PKG_UPDATE=1 sh /mnt/seed/collect-linux-evidence.sh update_reboot {os_release_id}; "
             "printf 'GASLUX_%s=%s\\n' UPDATE_VERIFY_RC \"$?\""
         )
         console.read_until([b"GASLUX_UPDATE_VERIFY_RC="], timeout_s=min(timeout_s, 120.0))
         console.drain(0.5)
+        text = console.log_path.read_text(encoding="utf-8", errors="replace")
+        kv, _ = guest_seed.parse_kv_markers(text, run_id=run_id)
+        if kv.get("GASLUX_UPDATE_VERIFY_RC") != "0":
+            raise HarnessError(
+                f"Update verify collector failed: {kv.get('GASLUX_UPDATE_VERIFY_RC')!r}"
+            )
         console.sendline("systemctl poweroff || poweroff")
         return info
 
@@ -1346,16 +1368,22 @@ def _drive_linux_phase(
             "firmware_restore_boot_state_best_effort'; "
             "ROLLBACK_RC=$?; "
             "fi; "
+            f"printf 'GASLUX_%s=%s\\n' RUN_ID '{run_id}'; "
             "printf 'GASLUX_%s=%s\\n' ROLLBACK_RC \"$ROLLBACK_RC\"; "
             "test ! -e /boot/efi/EFI/Libertix && printf 'GASLUX_%s=1\\n' EFI_REMOVED || printf 'GASLUX_%s=0\\n' EFI_REMOVED; "
             "efibootmgr -v | grep -Fq 'Windows Boot Manager' && printf 'GASLUX_%s=1\\n' WIN_ENTRY_OK || printf 'GASLUX_%s=0\\n' WIN_ENTRY_OK; "
             "printf 'GASLUX_%s\\n' ROLLBACK_DONE; "
+            "if [ \"$ROLLBACK_RC\" = 0 ] && [ ! -e /boot/efi/EFI/Libertix ] && "
+            "efibootmgr -v | grep -Fq 'Windows Boot Manager'; then "
+            "printf 'GASLUX_%s\\n' ROLLBACK_OK; fi; "
             "systemctl poweroff || poweroff"
         )
-        console.read_until([b"GASLUX_ROLLBACK_DONE"], timeout_s=timeout_s)
+        console.read_until([b"GASLUX_ROLLBACK_OK"], timeout_s=timeout_s)
         console.drain(0.5)
         text = console.log_path.read_text(encoding="utf-8", errors="replace")
-        kv, _ = guest_seed.parse_kv_markers(text)
+        kv, kv_errors = guest_seed.parse_kv_markers(text, run_id=run_id)
+        if kv_errors:
+            raise HarnessError(f"Invalid rollback serial markers: {kv_errors}")
         info["rollback_exit_code"] = kv.get("GASLUX_ROLLBACK_RC", "")
         info["efi_removed"] = kv.get("GASLUX_EFI_REMOVED") == "1"
         info["win_entry_ok"] = kv.get("GASLUX_WIN_ENTRY_OK") == "1"
@@ -1782,8 +1810,20 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
                                 installed_root_uuid = driver_info.get("root_uuid")
                                 first_boot_id = driver_info.get("boot_id")
                             shutdown_event = confirm_guest_shutdown(proc, monitor)
+                            markers_ok, actual_matched, actual_missing = (
+                                wait_for_serial_markers(
+                                    serial_log,
+                                    phase.default_markers,
+                                    timeout_seconds=0,
+                                    proc=proc,
+                                )
+                            )
+                            if not markers_ok:
+                                raise HarnessError(
+                                    f"Linux phase markers missing: {actual_missing}"
+                                )
                             matched_all = True
-                            matched = list(phase.default_markers)
+                            matched = actual_matched
                             missing = []
                         else:
                             if coordinated_phase is not None and console is not None:
@@ -2318,7 +2358,13 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 def main(argv: list[str] | None = None) -> int:
     try:
         args = parse_args(argv)
-        run_lifecycle(args)
+        receipt = run_lifecycle(args)
+        if not args.dry_run and receipt.get("full_lifecycle_verified") is not True:
+            print(
+                "GASLUX_LIFECYCLE_ERROR: real lifecycle is incomplete or unverified",
+                file=sys.stderr,
+            )
+            return 3
         return 0
     except HarnessError as exc:
         print(f"GASLUX_LIFECYCLE_ERROR: {exc}", file=sys.stderr)
