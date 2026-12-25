@@ -151,6 +151,14 @@ completion; consult each AC's evidence and limits above.
 
 ## Evidence boundaries
 
+- **#619 parser follow-up, 2026-12-25 03:38 UTC:** candidate
+  [`00ba02e5520de44bc11e2cc1cea0339466897bf1`](https://github.com/LMhdez/gaslux/commit/00ba02e5520de44bc11e2cc1cea0339466897bf1)
+  uses the canonical live ledger validator. The
+  [report](https://github.com/LMhdez/gaslux/pull/619#issuecomment-8054879516)
+  records five focused tests and three canonical state tests passed, with
+  YAML, Bash syntax and diff checks; Ubuntu dependency installation was not
+  exercised. This parses untrusted observation only: the provenance gate
+  remains fail-closed, and no guest or protected workflow was executed.
 - **#261 mount-state finding, 2026-12-25 03:36 UTC:** the
   [independent review](https://github.com/LMhdez/gaslux/pull/261#issuecomment-8054840139)
   found that `find_source_mounts` treats `findmnt` exit 1 with empty stdout and
