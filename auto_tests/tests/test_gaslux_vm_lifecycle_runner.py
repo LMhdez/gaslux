@@ -1621,7 +1621,7 @@ finally:
 
         with tempfile.TemporaryDirectory() as tmp:
             log = Path(tmp) / "serial.log"
-            log.write_text("GASLUX_INSTALLER_RC=0\nGASLUX_LEDGER_JSON=" +
+            log.write_text("GASLUX_INSTALL_OK\nGASLUX_INSTALLER_RC=0\nGASLUX_LEDGER_JSON=" +
                            json.dumps(valid) + "\n", encoding="utf-8")
             console = mock.Mock(log_path=log)
             info = runner._drive_linux_phase(
@@ -1630,6 +1630,38 @@ finally:
             )
             self.assertEqual(info["plan_id"], "a" * 32)
             self.assertEqual(info["ledger_source"], "guest_serial_untrusted")
+
+            for label, text in (
+                ("missing_ledger", "GASLUX_INSTALL_OK\nGASLUX_INSTALLER_RC=0\n"),
+                ("missing_success_marker", "GASLUX_INSTALLER_RC=0\nGASLUX_LEDGER_JSON=" +
+                 json.dumps(valid) + "\n"),
+                ("invalid_ledger", "GASLUX_INSTALL_OK\nGASLUX_INSTALLER_RC=0\n"
+                 "GASLUX_LEDGER_JSON={\"status\":\"completed\"}\n"),
+            ):
+                with self.subTest(label=label):
+                    log.write_text(text, encoding="utf-8")
+                    with self.assertRaises(runner.HarnessError):
+                        runner._drive_linux_phase(
+                            phase_name="linux_install_handoff", console=console, distro="mint",
+                            run_id="51714971866-1", linux_user="gaslux", linux_password="",
+                            timeout_s=1,
+                        )
+
+    def test_main_returns_nonzero_for_incomplete_real_lifecycle(self):
+        argv = [
+            "--overlay", "/tmp/overlay.qcow2", "--firmware", "uefi-gpt",
+            "--distro", "mint", "--evidence-dir", "/tmp/evidence",
+            "--receipt", "/tmp/receipt.json",
+        ]
+        with mock.patch.object(runner, "run_lifecycle",
+                               return_value={"full_lifecycle_verified": False}):
+            self.assertEqual(runner.main(argv), 3)
+        with mock.patch.object(runner, "run_lifecycle",
+                               return_value={"full_lifecycle_verified": False}):
+            self.assertEqual(runner.main(argv + ["--dry-run"]), 0)
+        with mock.patch.object(runner, "run_lifecycle",
+                               return_value={"full_lifecycle_verified": True}):
+            self.assertEqual(runner.main(argv), 0)
 
     def test_parse_transaction_ledger_rejects_noncanonical_fixture(self):
         noncanonical = json.dumps({
@@ -1692,8 +1724,13 @@ finally:
 
     def test_package_update_command_selection(self):
         self.assertIn("dnf -y upgrade", runner._package_update_command("nobara"))
+        self.assertIn("nobara-release", runner._package_update_command("nobara"))
         self.assertIn("apt-get -y --only-upgrade install", runner._package_update_command("mint"))
         self.assertIn("apt-get -y --only-upgrade install", runner._package_update_command("zorin"))
+        self.assertIn("base-files", runner._package_update_command("mint"))
+        self.assertNotIn("gaslux-update-fixture", runner._package_update_command("mint"))
+        self.assertEqual(runner._package_name("mint"), "base-files")
+        self.assertEqual(runner._package_name("nobara"), "nobara-release")
         with self.assertRaises(runner.HarnessError):
             runner._package_update_command("unknown-distro")
 
@@ -1711,6 +1748,16 @@ finally:
         self.assertIn(".update_evidence.verified == true", lifecycle_section)
         self.assertIn(".post_uninstall_windows_verified == true", lifecycle_section)
         self.assertIn("all(.phases[]; .executed == true and .verified == true)", lifecycle_section)
+        # Exact run/head binding in the final fail-closed gate.
+        self.assertIn("GASLUX_EXPECTED_RUN_ID=$run_id", lifecycle_section)
+        self.assertIn(".run_id == $expected_run", lifecycle_section)
+        self.assertIn("((.candidate_head // \"\") == $expected_candidate)", lifecycle_section)
+        self.assertIn(".base_sha == $expected_base", lifecycle_section)
+        # Credentialed jobs use an immutable action pin and bounded downloads.
+        self.assertIn("tailscale/github-action@6cae46e2d796f265265cfcf628b72a32b4d7cade", lifecycle_section)
+        self.assertNotIn("tailscale/github-action@v3", lifecycle_section)
+        self.assertIn("--max-time 2400", lifecycle_section)
+        self.assertNotIn("--max-time 6600", lifecycle_section)
 
     def test_candidate_mint_probe_is_isolated_from_private_lifecycle(self):
         wf_path = Path(__file__).resolve().parents[2] / ".github" / "workflows" / "gaslux-agent-lifecycle-research.yml"
