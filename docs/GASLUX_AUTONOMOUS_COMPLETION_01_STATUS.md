@@ -7,7 +7,66 @@ revalidated at this snapshot.
 `PASS` applies only to the stated scope; pending or skipped work is not promoted
 to a pass.
 
-## Current snapshot — 2026-12-25 07:57 UTC
+## Current snapshot — 2026-12-25 UTC (multidistro consolidation)
+
+Prepared at `dev@803d6ac` (`release-config.json` unchanged; Mint 22.3 Cinnamon
+and Zorin OS 18.1 Core remain the only production entries; no backend promoted
+to release-ready and no physical-disk writes):
+
+- **Mint / Zorin — [PR #642](https://github.com/LMhdez/gaslux/pull/642):**
+  merged at `d8313b4` (commit `24bdb03`); `152` combined tests passed, Ruff
+  clean; `release-config.json` unchanged. Scoped to live adapter cleanup and
+  unit tests; does not prove Windows dual boot, updates or rollback.
+- **Pop!_OS — [PR #643](https://github.com/LMhdez/gaslux/pull/643):** merged at
+  `eb25595` (commit `50d4e72`); `121` tests passed including Draft 2020-12
+  `jsonschema`, Ruff clean. Live finding `SOURCE_TO_ELF_UNPROVEN`:
+  `apt.pop-os.org` serves `282dfc4` ELF `90e57579...` / Build ID `613748a8...`,
+  correcting `#353` timeline for `143114f7`. `DENY_NO_WRITER`; not release-ready.
+- **Nobara 44 — [PR #644](https://github.com/LMhdez/gaslux/pull/644):** merged
+  at `803d6ac` (validated code `b3d4e2e` == `4655224` functionally; docs-only
+  delta from `e98ab45` confirmed). **Live QEMU/OVMF/KVM run
+  [51760354738](https://github.com/LMhdez/gaslux/actions/runs/51760354738)
+  (artifact `17840013669`):** `install=PASS`, `linux_first_boot=PASS`
+  (`bootId=c521f9cd-a1f6-45be-91b4-d8948d3d6dea`, `/dev/vda4`,
+  `0b6451e9-7281-4822-b233-57135d830bc4`), `initramfs_grub_regen=PASS`,
+  `package_update=PASS_VERSION_CHANGED`
+  (`cardwire-0.12.3-3.fc44.x86_64` → `cardwire-0.12.5-1.fc44.x86_64`,
+  `changedRpmCount=3`, `gpgVerified=true`), `update_persistence=PASS`
+  (`Boot0004` preserved after removing `bootindex=1` on `targetdisk`),
+  `post_update_reboot=PASS` (`bootId=0edcf989-08a2-42dd-a871-c96fd07efc1c`),
+  `efi_rollback=PASS`, `full_uninstall=PASS` (disposable VM scope: ESP/NVRAM +
+  `p4` removed; Windows/WinRE/BCD/`bootmgfw.efi` extents and SHA-256 preserved),
+  `windows_fixture_integrity=PASS`. **Scope note:** fixture integrity is **not**
+  genuine Windows boot. Private Windows 10/11 base media **already exists and is
+  accessible** in the protected lab (runs `51656318600` and `51454444033`);
+  genuine Windows dual-boot acceptance is **not** blocked by missing media — it
+  depends on integration with the protected Windows harness currently owned by
+  Copilot ([PR #619](https://github.com/LMhdez/gaslux/pull/619)).
+- **Bazzite — [PR #646](https://github.com/LMhdez/gaslux/pull/646)
+  (`#646` / `5199dde`):** `198` tests passed, Ruff clean;
+  `cosign.pub` byte-identical, `.sig` HTTP 200, `DENY_NO_WRITER` (pending merge /
+  CI completion; not release-ready).
+- **CachyOS — [PR #647](https://github.com/LMhdez/gaslux/pull/647) (`fe66947`):** `58` tests passed / `1`
+  env-gated skipped, Ruff clean; official RSA key `F3B607488DB35A47`,
+  `DENY_NO_WRITER` (not release-ready).
+- **Q4OS — [PR #648](https://github.com/LMhdez/gaslux/pull/648) (`5e981a6`):** `158` tests passed, Ruff clean; `#558`
+  source authenticity classifier (no detached GPG ISO signatures upstream,
+  `6.11-r2` live, `6.10-r2` HTTP 404, WinSetup rejected; not release-ready).
+- **Cross-backend DRY — [PR #649](https://github.com/LMhdez/gaslux/pull/649) (`32ef2b8`):** `gaslux_contract_utils.py`
+  + unified Casper helper, ~197 duplicated lines removed, `714` tests passed.
+- **Closed historical PRs (9 total, zero Copilot activity, provenance posted):**
+  consolidated (`ALREADY_IN_DEV`) — `#388` (`4e71639`/`#481`), `#328`
+  (`8abc645`), `#281` (`8abc645`), `#351` (`#628`/`#632`), `#345`
+  (`#628`/`#632`), `#357` (`#626`/`#630`); superseded — `#276` (absorbed by
+  `#278`), `#204` (base `#197` closed unmerged), `#231` (base `#189` closed
+  unmerged, `CONFLICTING`).
+- **Intentionally kept open (unique unmerged files/tests):** `#296`, `#293`,
+  `#353`, `#343`, `#324`, `#358`, `#349`, `#314`, `#205`, `#42`, `#279`, `#56`,
+  `#383`, `#320`, `#262`, `#280`, `#329`, `#338`, etc.
+- **Copilot-active / excluded PRs untouched:** `#619`, `#605`, `#365`, `#259`,
+  `#258`, `#360`.
+
+## Snapshot — 2026-12-25 07:57 UTC
 
 - [#640](https://github.com/LMhdez/gaslux/pull/640) merged at
   `9b7ba167782fe4feb770d6df7cb05d98e149623b`, with the same tree as

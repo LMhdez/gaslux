@@ -2,6 +2,25 @@
 
 > Revisão: 2026-11-22 UTC. **Este documento é um índice histórico e um procedimento de trabalho, não um certificado de estabilidade.** As referências de PR, HEAD, CI e integração mudam rapidamente; consultar novamente o GitHub antes de agir. A política executável e de segurança continua em [AGENTS.md](../AGENTS.md), [AI_POLICY.md](../AI_POLICY.md), [ARCHITECTURE.md](ARCHITECTURE.md), [CONTRIBUTING.md](../CONTRIBUTING.md) e nos schemas.
 
+## Consolidação multidistro e higiene de backlog — 2026-12-25 UTC
+
+Snapshot em `dev@803d6ac` (`release-config.json` inalterado; apenas Mint 22.3 e Zorin 18.1 permanecem no catálogo de produção; nenhum backend adicional foi promovido a estável):
+
+- **Integradas em `dev`:**
+  - Mint/Zorin: [PR #642](https://github.com/LMhdez/gaslux/pull/642) (`d8313b4`, commit `24bdb03`; `152` testes combinados PASS, Ruff limpo).
+  - Pop!_OS: [PR #643](https://github.com/LMhdez/gaslux/pull/643) (`eb25595`, commit `50d4e72`; `121` testes PASS incl. Draft 2020-12 `jsonschema`, Ruff limpo; `SOURCE_TO_ELF_UNPROVEN`: `apt.pop-os.org` serve `282dfc4` ELF `90e57579...` / Build ID `613748a8...`, corrigindo a cronologia de `#353` para `143114f7`).
+  - Nobara 44: [PR #644](https://github.com/LMhdez/gaslux/pull/644) (`803d6ac`, código validado `b3d4e2e` == `4655224` funcionalmente; delta apenas documental face a `e98ab45`). Execução live QEMU/OVMF/KVM [51760354738](https://github.com/LMhdez/gaslux/actions/runs/51760354738) (artefacto `17840013669`): `install`, `linux_first_boot` (`c521f9cd-a1f6-45be-91b4-d8948d3d6dea`), `initramfs_grub_regen`, `package_update=PASS_VERSION_CHANGED` (`cardwire-0.12.3-3.fc44.x86_64` → `cardwire-0.12.5-1.fc44.x86_64`, `changedRpmCount=3`, `gpgVerified=true`), `update_persistence` (`Boot0004` preservado sem `bootindex=1` em `targetdisk`), `post_update_reboot` (`0edcf989-08a2-42dd-a871-c96fd07efc1c`), `efi_rollback`, `full_uninstall` (VM descartável) e `windows_fixture_integrity=PASS`. A mídia privada Windows 10/11 **já existe e está acessível** (`51656318600`, `51454444033`); dual-boot Windows genuíno depende da integração com o harness Windows protegido do Copilot ([PR #619](https://github.com/LMhdez/gaslux/pull/619)), não de falta de mídia nem se confunde com fixture sintética.
+- **Em fila de consolidação (tokens a preencher após merge):**
+  - Bazzite: [PR #646](https://github.com/LMhdez/gaslux/pull/646) (`#646` / `5199dde`, `198` testes PASS, Ruff limpo; `cosign.pub` idêntico byte a byte, `.sig` HTTP 200, `DENY_NO_WRITER`).
+  - CachyOS: `#647` (`fe66947`, `58` testes PASS / `1` skipped por env gate, Ruff limpo; RSA `F3B607488DB35A47`, `DENY_NO_WRITER`).
+  - Q4OS: `#648` (`5e981a6`, `158` testes PASS, Ruff limpo; `#558`, sem GPG destacado para ISOs upstream, `6.11-r2` live, `6.10-r2` HTTP 404, WinSetup rejeitado).
+  - Cross-backend DRY: `#649` (`32ef2b8`, `gaslux_contract_utils.py` + helper Casper unificado, ~197 linhas duplicadas removidas, `714` testes PASS).
+- **PRs históricas fechadas (9 no total, zero atividade Copilot, comentários de proveniência publicados):**
+  - Consolidadas (`ALREADY_IN_DEV`): `#388` (`4e71639`/`#481`), `#328` (`8abc645`), `#281` (`8abc645`), `#351` (`#628`/`#632`), `#345` (`#628`/`#632`), `#357` (`#626`/`#630`).
+  - Substituídas: `#276` (absorvida por `#278`), `#204` (base `#197` fechada sem merge), `#231` (base `#189` fechada sem merge, `CONFLICTING`).
+- **PRs mantidas abertas intencionalmente (ficheiros/testes únicos não integrados):** `#296`, `#293`, `#353`, `#343`, `#324`, `#358`, `#349`, `#314`, `#205`, `#42`, `#279`, `#56`, `#383`, `#320`, `#262`, `#280`, `#329`, `#338`, etc.
+- **PRs Copilot/excluídas intocadas:** `#619`, `#605`, `#365`, `#259`, `#258`, `#360`.
+
 **Candidato agrupado local, 24-12-2026 UTC:** após o merge de [#629](https://github.com/LMhdez/gaslux/pull/629) em `196ac018a721fb1b8d2cec591c30e6ac7bf096c5`, as drafts [#625](https://github.com/LMhdez/gaslux/pull/625), [#627](https://github.com/LMhdez/gaslux/pull/627) e [#628](https://github.com/LMhdez/gaslux/pull/628) ficaram atrás de `dev`. A composição local inicial preservou esses três HEADs e o de [#624](https://github.com/LMhdez/gaslux/pull/624), ancestral de #625. Uma composição posterior preserva ainda os HEADs de [#622](https://github.com/LMhdez/gaslux/pull/622), [#626](https://github.com/LMhdez/gaslux/pull/626) e [#630](https://github.com/LMhdez/gaslux/pull/630): sete fontes no total. Isso não representa integração, CI exato ou encerramento. As extrações são parciais: as stacks originais Zorin, Observer, Pop!_OS, Q4OS e Bazzite mantêm trabalho e dependências próprios. Não inferir autorização de escrita, boot, rollback ou promoção estável.
 
 Na revisão dessa composição, o teste Observer de dois QEMU podia deixar o primeiro processo ativo se o segundo falhasse ao arrancar. O candidato local coloca ambos os encerramentos em `finally` aninhados; um teste com mocks passou em Windows, sem executar QEMU. A validação Linux/QEMU da composição continua pendente.
