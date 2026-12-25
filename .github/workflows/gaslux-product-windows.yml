@@ -1,0 +1,58 @@
+name: GASLUX-PRODUCT-WINDOWS - compile and test the WPF product
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  product_windows_acceptance:
+    # Read-only compile and unit-test of the product line on a throwaway
+    # Windows runner. No media, no disk and no VM. It is the R5 evidence job:
+    # it builds the real WPF installer and runs Libertix.Tests.
+    if: >-
+      github.repository == 'LMhdez/gaslux' &&
+      github.event_name == 'workflow_dispatch'
+    runs-on: windows-2022
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Refuse checkout SHA mismatch
+        env:
+          EXPECTED_HEAD: ${{ github.sha }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $actual = (& git rev-parse HEAD).Trim()
+          if ($LASTEXITCODE -ne 0 -or $actual -ne $env:EXPECTED_HEAD) {
+            throw 'Wrong candidate HEAD selected'
+          }
+      - uses: microsoft/setup-msbuild@v2
+      - name: Compile the Gaslux WPF installer
+        shell: pwsh
+        run: |
+          msbuild Libertix.sln /restore /m /p:Configuration=Release '/p:Platform=Any CPU'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Run the C# product contract tests
+        shell: pwsh
+        run: |
+          dotnet test Libertix.Tests/Libertix.Tests.csproj --configuration Release --no-restore --no-build
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Record the tested head
+        if: always()
+        shell: pwsh
+        run: |
+          "GASLUX_PRODUCT_HEAD=${{ github.sha }}" | Out-File -FilePath product-head.txt -Encoding utf8
+      - name: Upload the head marker
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: gaslux-product-windows-${{ github.run_id }}
+          path: product-head.txt
+          retention-days: 14

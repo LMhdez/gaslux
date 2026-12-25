@@ -317,7 +317,14 @@ namespace Libertix
                     options.DevelopmentSshStaticIpv4PrefixLength + ".");
             }
             if (options.Unattended != null)
-                ApplicationLogger.Write("Unattended development workflow enabled.");
+            {
+                // The host owns the transaction id. The plan, the durable state
+                // ledger and every unattended status and acknowledgement carry it.
+                UnattendedWorkflow.BindTransaction(Guid.NewGuid().ToString("N"));
+                ApplicationLogger.Write(
+                    "Unattended development workflow enabled for transaction " +
+                    UnattendedWorkflow.TransactionId + ".");
+            }
             if (options.ForceOfflineNtfsResize)
                 ApplicationLogger.Write("Forced offline NTFS resize development workflow enabled.");
             return true;

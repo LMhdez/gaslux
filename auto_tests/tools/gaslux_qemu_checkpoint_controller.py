@@ -1393,8 +1393,49 @@ def verify_linux_child_overlay(child: LinuxChildOverlay,
 
 
 def host_plan_binds_transaction(plan: dict[str, Any] | None, transaction_id: str | None) -> bool:
-    """R5 will authenticate the host artifact plan; today this stays closed."""
+    """One host transaction id in the plan, the state ledger and the ACK.
+
+    The product writes the same 32-hex transaction id into installation-plan
+    (planId), installation-state (planId) and every unattended status and
+    acknowledgement (transactionId). A missing or divergent value stays closed.
+    """
     if plan is None or not transaction_id:
         return False
-    plan_txn = plan.get("transactionId") or plan.get("transaction_id")
+    plan_txn = plan.get("transactionId") or plan.get("planId")
     return isinstance(plan_txn, str) and plan_txn == transaction_id
+
+
+TRANSACTION_ID_RE = re.compile(r"^[0-9a-f]{32}$")
+CHECKPOINT_ID_RE = re.compile(r"^[0-9a-f]{64}$")
+
+
+def host_transaction_binding(plan: dict[str, Any] | None,
+                             state: dict[str, Any] | None,
+                             acknowledgement: dict[str, Any] | None,
+                             ) -> dict[str, Any]:
+    """Report whether the host documents carry one bound transaction.
+
+    The plan and the durable state ledger must hold the same 32-hex planId, and
+    the structured acknowledgement must name that transaction. A verified
+    checkpoint id in the acknowledgement is reported, never invented.
+    """
+    plan_id = plan.get("planId") if isinstance(plan, dict) else None
+    state_id = state.get("planId") if isinstance(state, dict) else None
+    ack_id = acknowledgement.get("transactionId") if isinstance(acknowledgement, dict) else None
+    checkpoint_id = (
+        acknowledgement.get("checkpointId") if isinstance(acknowledgement, dict) else None
+    )
+    plan_valid = isinstance(plan_id, str) and bool(TRANSACTION_ID_RE.fullmatch(plan_id))
+    state_matches = plan_valid and state_id == plan_id
+    ack_matches = plan_valid and ack_id == plan_id
+    checkpoint_valid = (
+        isinstance(checkpoint_id, str) and bool(CHECKPOINT_ID_RE.fullmatch(checkpoint_id))
+    )
+    return {
+        "plan_id": plan_id,
+        "state_matches": state_matches,
+        "acknowledgement_matches": ack_matches,
+        "checkpoint_id": checkpoint_id if checkpoint_valid else None,
+        "checkpoint_verified": checkpoint_valid,
+        "verified": bool(plan_valid and state_matches and ack_matches),
+    }

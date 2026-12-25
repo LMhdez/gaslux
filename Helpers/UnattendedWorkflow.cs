@@ -143,21 +143,165 @@ namespace Libertix.Helpers
     {
         // VNC capture retries can exceed 45 seconds before the controller can acknowledge.
         private const int AcknowledgementTimeoutSeconds = 180;
+        private const int TransactionIdLength = 32;
+        private const int CheckpointIdLength = 64;
         private static readonly object Sync = new object();
         private static int _sequence;
+        private static string _transactionId;
+        private static string _checkpointId;
 
         public static UnattendedOptions Current =>
             ((App)System.Windows.Application.Current).RuntimeOptions.Unattended;
 
         public static bool IsEnabled => Current != null;
 
-        public static async Task PublishStageAndWaitAsync(
+        public static string TransactionId
+        {
+            get
+            {
+                lock (Sync)
+                    return _transactionId;
+            }
+        }
+
+        public static bool CheckpointIsVerified
+        {
+            get
+            {
+                lock (Sync)
+                    return _checkpointId != null;
+            }
+        }
+
+        internal static bool IsLowercaseHex(string value, int length)
+        {
+            if (value == null || value.Length != length)
+                return false;
+            foreach (char character in value)
+            {
+                if (!((character >= '0' && character <= '9') ||
+                    (character >= 'a' && character <= 'f')))
+                    return false;
+            }
+            return true;
+        }
+
+        internal static void BindTransaction(string transactionId)
+        {
+            if (!IsLowercaseHex(transactionId, TransactionIdLength))
+                throw new ArgumentException(
+                    "The installation transaction id must be 32 lowercase hexadecimal characters.",
+                    nameof(transactionId));
+            lock (Sync)
+            {
+                if (_transactionId != null &&
+                    !string.Equals(_transactionId, transactionId, StringComparison.Ordinal))
+                    throw new InvalidOperationException(
+                        "The unattended workflow is already bound to a different installation transaction.");
+                _transactionId = transactionId;
+            }
+        }
+
+        internal static bool TransactionIsBoundTo(string transactionId)
+        {
+            return IsLowercaseHex(transactionId, TransactionIdLength) &&
+                string.Equals(TransactionId, transactionId, StringComparison.Ordinal);
+        }
+
+        internal static void BindVerifiedCheckpoint(string checkpointId)
+        {
+            if (!IsLowercaseHex(checkpointId, CheckpointIdLength))
+                throw new ArgumentException(
+                    "A verified pre-Linux checkpoint id must be 64 lowercase hexadecimal characters.",
+                    nameof(checkpointId));
+            lock (Sync)
+            {
+                if (_checkpointId != null &&
+                    !string.Equals(_checkpointId, checkpointId, StringComparison.Ordinal))
+                    throw new InvalidOperationException(
+                        "The unattended workflow already consumed a different verified checkpoint.");
+                _checkpointId = checkpointId;
+            }
+        }
+
+        internal static string BuildStatusDocument(int sequence, string stage)
+        {
+            string transactionId = TransactionId;
+            if (transactionId == null)
+                throw new InvalidOperationException(
+                    "The unattended workflow has no installation transaction binding.");
+            var status = new Dictionary<string, object>
+            {
+                ["schemaVersion"] = 1,
+                ["sequence"] = sequence,
+                ["stage"] = stage,
+                ["transactionId"] = transactionId,
+                ["updatedAtUtc"] = DateTime.UtcNow.ToString("O", CultureInfo.InvariantCulture)
+            };
+            string checkpointId = _checkpointId;
+            if (checkpointId != null)
+                status["checkpointId"] = checkpointId;
+            return JsonSerializer.Serialize(status);
+        }
+
+        /// <summary>
+        /// Accept only a structured acknowledgement that covers this sequence and
+        /// this installation transaction. A bare integer, another transaction or a
+        /// malformed document does not acknowledge the stage.
+        /// </summary>
+        internal static bool TryReadAcknowledgement(
+            string text,
+            int sequence,
+            out string checkpointId)
+        {
+            checkpointId = null;
+            string transactionId = TransactionId;
+            if (string.IsNullOrWhiteSpace(text) || transactionId == null)
+                return false;
+            try
+            {
+                using (JsonDocument document = JsonDocument.Parse(text))
+                {
+                    JsonElement root = document.RootElement;
+                    if (root.ValueKind != JsonValueKind.Object)
+                        return false;
+                    if (!root.TryGetProperty("schemaVersion", out JsonElement schema) ||
+                        schema.ValueKind != JsonValueKind.Number ||
+                        !schema.TryGetInt32(out int schemaVersion) || schemaVersion != 1)
+                        return false;
+                    if (!root.TryGetProperty("sequence", out JsonElement acknowledgedElement) ||
+                        acknowledgedElement.ValueKind != JsonValueKind.Number ||
+                        !acknowledgedElement.TryGetInt32(out int acknowledged) ||
+                        acknowledged < sequence)
+                        return false;
+                    if (!root.TryGetProperty("transactionId", out JsonElement transactionElement) ||
+                        transactionElement.ValueKind != JsonValueKind.String ||
+                        !string.Equals(transactionElement.GetString(), transactionId,
+                            StringComparison.Ordinal))
+                        return false;
+                    if (root.TryGetProperty("checkpointId", out JsonElement checkpointElement))
+                    {
+                        if (checkpointElement.ValueKind != JsonValueKind.String ||
+                            !IsLowercaseHex(checkpointElement.GetString(), CheckpointIdLength))
+                            return false;
+                        checkpointId = checkpointElement.GetString();
+                    }
+                    return true;
+                }
+            }
+            catch (JsonException)
+            {
+                return false;
+            }
+        }
+
+        public static async Task<string> PublishStageAndWaitAsync(
             string stage,
             int timeoutSeconds = AcknowledgementTimeoutSeconds)
         {
             UnattendedOptions options = Current;
             if (options == null)
-                return;
+                return null;
             if (timeoutSeconds <= 0)
                 throw new ArgumentOutOfRangeException(nameof(timeoutSeconds));
 
@@ -167,20 +311,14 @@ namespace Libertix.Helpers
                 sequence = ++_sequence;
             }
 
-            var status = new Dictionary<string, object>
-            {
-                ["schemaVersion"] = 1,
-                ["sequence"] = sequence,
-                ["stage"] = stage,
-                ["updatedAtUtc"] = DateTime.UtcNow.ToString("O", CultureInfo.InvariantCulture)
-            };
+            string document = BuildStatusDocument(sequence, stage);
             DateTime deadline = DateTime.UtcNow.AddSeconds(timeoutSeconds);
             while (true)
             {
                 try
                 {
                     await Task.Run(() => AtomicJsonFile.Write(
-                        options.StatusPath, JsonSerializer.Serialize(status))).ConfigureAwait(true);
+                        options.StatusPath, document)).ConfigureAwait(true);
                     break;
                 }
                 catch (IOException ex) when (
@@ -203,14 +341,12 @@ namespace Libertix.Helpers
                 try
                 {
                     if (File.Exists(options.AcknowledgementPath) &&
-                        int.TryParse(
+                        TryReadAcknowledgement(
                             ReadCoordinationFile(options.AcknowledgementPath).Trim(),
-                            NumberStyles.None,
-                            CultureInfo.InvariantCulture,
-                            out int acknowledged) &&
-                        acknowledged >= sequence)
+                            sequence,
+                            out string checkpointId))
                     {
-                        return;
+                        return checkpointId;
                     }
                 }
                 catch (IOException)
@@ -223,7 +359,8 @@ namespace Libertix.Helpers
             }
 
             throw new TimeoutException(
-                "The unattended controller did not acknowledge stage " + stage + ".");
+                "The unattended controller did not acknowledge stage " + stage +
+                " for transaction " + TransactionId + ".");
         }
 
         private static string ReadCoordinationFile(string path)
@@ -272,6 +409,8 @@ namespace Libertix.Helpers
                     ["errorMessage"] = safeMessage,
                     ["updatedAtUtc"] = DateTime.UtcNow.ToString("O", CultureInfo.InvariantCulture)
                 };
+                if (TransactionId != null)
+                    status["transactionId"] = TransactionId;
                 AtomicJsonFile.Write(options.StatusPath, JsonSerializer.Serialize(status));
                 ApplicationLogger.Write(
                     string.Format(
@@ -296,6 +435,11 @@ namespace Libertix.Helpers
 
             DeleteCoordinationFile(options.StatusPath);
             DeleteCoordinationFile(options.AcknowledgementPath);
+            lock (Sync)
+            {
+                _transactionId = null;
+                _checkpointId = null;
+            }
             ((App)System.Windows.Application.Current)
                 .RuntimeOptions.CompleteUnattendedWorkflow();
         }

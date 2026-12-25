@@ -48,6 +48,7 @@
     <Compile Include="FallbackLifecycleTests.cs" />
     <Compile Include="HttpCatalogTests.cs" />
     <Compile Include="StartupValidationTests.cs" />
+    <Compile Include="UnattendedTransactionBindingTests.cs" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.12.0" />
