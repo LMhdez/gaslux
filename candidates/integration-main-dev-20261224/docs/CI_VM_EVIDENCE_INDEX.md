@@ -12,7 +12,7 @@ No commit, push, PR, protected-branch merge, Actions dispatch or disk/boot opera
 This entry is an unpublished local candidate, not a change to repository policy
 on GitHub or an assertion of release readiness.
 
-- Detached worktree: `C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224`.
+- Detached worktree: `C:\Users\[user]\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224`.
   `git merge --no-commit --no-ff` was run with hooks and rerere disabled.
   `HEAD` remains main; `MERGE_HEAD` remains dev. Only `AGENTS.md` and
   `AI_POLICY.md` conflicted. Their resolution retains the common safety,
