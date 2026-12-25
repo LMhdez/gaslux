@@ -944,6 +944,17 @@ class ProbeBootTests(unittest.TestCase):
         self.assertIn("linux ($source)/casper/vmlinuz", cfg)
         self.assertIn("initrd ($source)/casper/initrd.lz", cfg)
 
+    def test_live_bootstrap_disables_the_casper_medium_prompt(self):
+        cfg = runner.build_live_boot_grub_cfg(
+            "mint", kernel="casper/vmlinuz", initrd="casper/initrd.lz",
+            boot_args="boot=casper live-media-path=/casper "
+                       + probe.LIVE_BOOT_EXTRA_ARGS)
+        self.assertIn("noprompt", cfg)
+        with self.assertRaises(runner.HarnessError):
+            runner.build_live_boot_efi_disk(
+                "mint", Path(self._tmp.name) / "mint.iso", Path(self._tmp.name),
+                extra_boot_args="noprompt; rm -rf /")
+
     def test_boot_wait_keeps_periodic_screen_evidence(self):
         clock, sleep = self.fake_clock()
         seen = []
