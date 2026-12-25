@@ -95,6 +95,8 @@ def find_mounts(mountpoint: Path) -> list[dict[str, Any]]:
         ],
         check=False,
     )
+    if result.stderr.strip():
+        raise RuntimeError(f"Cannot establish mount state: {result.stderr.strip()}")
     if result.returncode == 1 and not result.stdout.strip():
         return []
     if result.returncode != 0:
@@ -111,6 +113,8 @@ def find_source_mounts(loop_device: str) -> list[dict[str, Any]]:
         ["findmnt", "--json", "--source", loop_device, "--output", "SOURCE,TARGET"],
         check=False,
     )
+    if result.stderr.strip():
+        raise RuntimeError(f"Cannot establish loop device mount state: {result.stderr.strip()}")
     if result.returncode == 1 and not result.stdout.strip():
         return []
     if result.returncode != 0:

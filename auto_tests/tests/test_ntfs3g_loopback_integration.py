@@ -9,7 +9,7 @@ import tools.ntfs3g_loopback_integration as probe
 import yaml
 
 
-@pytest.mark.parametrize("unsafe_state", ["none", "remount", "source", "ownership"])
+@pytest.mark.parametrize("unsafe_state", ["none", "remount", "source", "source_error", "ownership"])
 def test_failed_mount_detaches_only_when_cleanup_is_proven_safe(
     monkeypatch, tmp_path, capsys, unsafe_state
 ):
@@ -19,6 +19,7 @@ def test_failed_mount_detaches_only_when_cleanup_is_proven_safe(
     find_calls = 0
     real_lstat = Path.lstat
     real_ftruncate = probe.os.ftruncate
+    real_find_source_mounts = probe.find_source_mounts
 
     def lstat(path, *args, **kwargs):
         value = real_lstat(path, *args, **kwargs)
@@ -34,6 +35,8 @@ def test_failed_mount_detaches_only_when_cleanup_is_proven_safe(
         events.append(tuple(arguments))
         if arguments[:3] == ["losetup", "--find", "--show"]:
             return CompletedProcess(arguments, 0, "/dev/loop7\n", "")
+        if arguments[:3] == ["findmnt", "--json", "--source"]:
+            return CompletedProcess(arguments, 1, "", "mount table unavailable")
         return CompletedProcess(arguments, 0, "", "")
 
     def prove(*args):
@@ -51,6 +54,8 @@ def test_failed_mount_detaches_only_when_cleanup_is_proven_safe(
 
     def find_source_mounts(_loop_device):
         events.append("findsource")
+        if unsafe_state == "source_error":
+            return real_find_source_mounts(_loop_device)
         return [{"target": "other mount"}] if unsafe_state == "source" else []
 
     class FailedProcess:
@@ -97,21 +102,43 @@ def test_failed_mount_detaches_only_when_cleanup_is_proven_safe(
         assert detach not in events
         assert result["loopDetached"] is False
         assert result["cleanupErrors"]
+        if unsafe_state == "source_error":
+            assert "mount table unavailable" in result["cleanupErrors"][0]
         assert (workspace / "ntfs-baseline.img").read_bytes() == b"baseline"
 
 
 @pytest.mark.parametrize(
-    ("returncode", "output"),
-    [(1, "unexpected output"), (2, ""), (0, "{}"), (0, '{"filesystems":null}')],
+    ("returncode", "output", "stderr"),
+    [
+        (1, "", "mount table unavailable"),
+        (0, '{"filesystems":[]}', "mount table unavailable"),
+        (1, "unexpected output", ""),
+        (2, "", ""),
+        (0, "{}", ""),
+        (0, '{"filesystems":null}', ""),
+    ],
 )
-def test_unverifiable_loop_source_mount_state_is_rejected(monkeypatch, returncode, output):
+@pytest.mark.parametrize("query", ["source", "target"])
+def test_unverifiable_mount_state_is_rejected(monkeypatch, returncode, output, stderr, query):
     monkeypatch.setattr(
         probe,
         "command",
-        lambda *args, **kwargs: CompletedProcess([], returncode, output, "unavailable"),
+        lambda *args, **kwargs: CompletedProcess([], returncode, output, stderr),
     )
     with pytest.raises(RuntimeError):
-        probe.find_source_mounts("/dev/loop7")
+        if query == "source":
+            probe.find_source_mounts("/dev/loop7")
+        else:
+            probe.find_mounts(Path("mount"))
+
+
+@pytest.mark.parametrize("query", ["source", "target"])
+def test_clean_findmnt_no_match_is_not_an_error(monkeypatch, query):
+    monkeypatch.setattr(probe, "command", lambda *args, **kwargs: CompletedProcess([], 1, "", ""))
+    if query == "source":
+        assert probe.find_source_mounts("/dev/loop7") == []
+    else:
+        assert probe.find_mounts(Path("mount")) == []
 
 
 def test_workflow_requires_explicit_dispatch_opt_in_and_disables_dev_push():
