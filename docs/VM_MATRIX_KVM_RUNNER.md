@@ -88,6 +88,30 @@ The targeted Windows unittest selection (six identity/phase/workflow cases
 and `test_gaslux_vm_matrix_workflow`) passed all 14 tests. These use mocked
 libguestfs and do not close the real-hive validation gap.
 
+#### Exact-head Linux offline result (2026-12-25 10:30 UTC)
+
+[Run 51770555824](https://github.com/LMhdez/gaslux/actions/runs/51770555824)
+was dispatched at #619 head
+[`daa5e794eb171206ead8e93458a4d10cccb84f8f`](https://github.com/LMhdez/gaslux/commit/daa5e794eb171206ead8e93458a4d10cccb84f8f).
+The [`owned_qcow2_contracts` job](https://github.com/LMhdez/gaslux/actions/runs/51770555824/job/160046672042)
+passed **23 tests, zero skips**, including real `qemu-img` synthetic image
+contracts and Linux Unix-socket peer checks. `plan_matrix` and `vm_preflight`
+were skipped. The new Windows identity and offline registry tests used mocks;
+there was no guest boot, real libguestfs hive, Windows media, lifecycle or
+checkpoint evidence.
+
+The existing secret-free hosted job could in principle install the relevant
+libguestfs packages and test Hivex against an owned, workspace-confined
+regular-file image. That would exercise a libguestfs appliance, not a Windows
+boot. A suitable pinned, verified hive fixture and isolation/resource checks
+would still be required. The public upstream Hivex `minimal` fixture is
+[documented as derived from a Windows 2003 hive](https://github.com/libguestfs/hivex/blob/d971aebb0f6ffb29d21e4d789df2d0d878f6ecca/images/README),
+so it must not be described as a wholly synthetic hive. No such CI change or
+real-hive test was made: this job checks out its dispatched SHA, and the
+requested no-push boundary prevents executing a changed candidate workflow.
+The local host has no available Linux/libguestfs runtime. The real-API and
+real-hive integration gap therefore remains open; no gate changed.
+
 ## QMP process identity follow-up (2026-12-25 09:20 UTC)
 
 On the local child of [#619 head `96a707f98b17828e8aa49a1614c1480014115183`](https://github.com/LMhdez/gaslux/pull/619),
