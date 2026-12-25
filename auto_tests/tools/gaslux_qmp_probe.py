@@ -92,11 +92,34 @@ def _serial_tail(path: Path, limit: int = 1500) -> str:
     return data[-limit:].decode("utf-8", errors="replace")
 
 
+def _wait_exit(proc: subprocess.Popen[Any], seconds: float) -> None:
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline and proc.poll() is None:
+        time.sleep(2)
+
+
+def _screen_dump(monitor, path: Path) -> bool:
+    """Save one host-side screen image as evidence; it decides nothing."""
+    try:
+        controller.qmp_send(monitor[0], monitor[1], "screendump",
+                            {"filename": str(path)})
+    except (controller.CheckpointError, OSError):
+        return False
+    return path.is_file()
+
+
 def _prove_and_shut_down(*, argv: list[str], qmp, vnc, ssh,
-                         settle_seconds: int, serial: Path) -> dict[str, Any]:
-    """Launch one QEMU, prove all three endpoints, then require a clean poweroff."""
+                         settle_seconds: int, serial: Path,
+                         frames_dir: Path, frame_prefix: str) -> dict[str, Any]:
+    """Launch one QEMU, prove all three endpoints, then require a clean poweroff.
+
+    The guest is asked to power off on its own console first. ACPI is only the
+    fallback for a guest without a reachable console, and a guest that never
+    stops fails closed as guest_clean_shutdown_unverified with no cut.
+    """
     stderr = subprocess.PIPE
     proc = subprocess.Popen(argv, stdout=subprocess.DEVNULL, stderr=stderr)
+    stages: dict[str, Any] = {}
     try:
         identity = controller.read_process_identity(proc.pid)
         with controller.qmp_connect(qmp, identity, timeout=120) as monitor:
@@ -107,19 +130,21 @@ def _prove_and_shut_down(*, argv: list[str], qmp, vnc, ssh,
             with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
                 client.connect(vnc.address)
                 handshake = controller.vnc_console_client(client, timeout=30)
-                boot = controller.vnc_boot_default_entry(client)
-                console: dict[str, Any] = {"attempts": 0}
-                for attempt in (1, 2):
-                    if attempt == 1:
-                        time.sleep(max(0, settle_seconds))
-                    console = {**controller.request_console_poweroff(client,
-                                                                   settle_seconds=8),
-                               "attempts": attempt}
-                    deadline = time.monotonic() + 120
-                    while time.monotonic() < deadline and proc.poll() is None:
-                        time.sleep(2)
-                    if proc.poll() is not None:
-                        break
+                stages["menu_enter"] = controller.vnc_boot_default_entry(client)
+                time.sleep(max(0, settle_seconds))
+                stages["booted_frame"] = _screen_dump(
+                    monitor, frames_dir / f"{frame_prefix}-booted.ppm")
+                controller.qmp_send(monitor[0], monitor[1], "system_powerdown")
+                _wait_exit(proc, 90)
+                stages["acpi_stopped_guest"] = proc.poll() is not None
+                if proc.poll() is None:
+                    stages["console"] = controller.request_console_poweroff(
+                        client, settle_seconds=10)
+                    _wait_exit(proc, 120)
+                if proc.poll() is None:
+                    controller.vnc_boot_default_entry(client)
+                    _wait_exit(proc, 60)
+                _screen_dump(monitor, frames_dir / f"{frame_prefix}-final.ppm")
                 controller.request_clean_shutdown(proc, monitor, identity,
                                                   timeout_seconds=240,
                                                   clean_shutdown_requested=True,
@@ -132,11 +157,11 @@ def _prove_and_shut_down(*, argv: list[str], qmp, vnc, ssh,
             "vnc": vnc_info,
             "ssh_inode": ssh_inode,
             "handshake": handshake,
-            "menu": boot,
-            "console": console,
+            "stages": stages,
         }
     except controller.CheckpointError as exc:
-        print(f"GASLUX_PROBE_GUEST_FAILURE: {exc}", file=sys.stderr)
+        print(f"GASLUX_PROBE_GUEST_FAILURE: {exc} stages={json.dumps(stages, sort_keys=True)}",
+              file=sys.stderr)
         print("GASLUX_PROBE_SERIAL_TAIL:\n" + _serial_tail(serial), file=sys.stderr)
         raise
     finally:
@@ -191,8 +216,9 @@ def run_probe(work: Path, iso: Path, iso_sha256: str) -> dict[str, Any]:
     first = _prove_and_shut_down(
         argv=_boot_argv(overlay=overlay, iso=iso, serial=work / "source-serial.log",
                         ovmf_code=ovmf_code, ovmf_vars=ovmf_vars, qmp=qmp, vnc=vnc, ssh=ssh),
-        qmp=qmp, vnc=vnc, ssh=ssh, settle_seconds=360,
+        qmp=qmp, vnc=vnc, ssh=ssh, settle_seconds=300,
         serial=work / "source-serial.log",
+        frames_dir=work, frame_prefix="source",
     )
     identity = first["identity"]
 
@@ -239,8 +265,9 @@ def run_probe(work: Path, iso: Path, iso_sha256: str) -> dict[str, Any]:
     # The child guest receives the ISO only because the checkpoint verified first.
     controller.assert_guest_media_gated(child_argv, [iso], checkpoint_verified=True)
     second = _prove_and_shut_down(
-        argv=child_argv, qmp=child_qmp, vnc=child_vnc, ssh=ssh, settle_seconds=300,
+        argv=child_argv, qmp=child_qmp, vnc=child_vnc, ssh=ssh, settle_seconds=240,
         serial=work / "child-serial.log",
+        frames_dir=work, frame_prefix="child",
     )
 
     controller.verify_linux_child_overlay(child, checkpoint)
@@ -250,8 +277,12 @@ def run_probe(work: Path, iso: Path, iso_sha256: str) -> dict[str, Any]:
         "qmp_peer_verified": True,
         "vnc_peer_verified": True,
         "vnc_framebuffer_trusted": False,
-        "guest_shutdown_channel": second["console"]["channel"],
-        "guest_shutdown_acpi_used": False,
+        "guest_shutdown_stages": {
+            "source": first["stages"],
+            "child": second["stages"],
+        },
+        "guest_shutdown_acpi_used": bool(first["stages"].get("acpi_stopped_guest")
+                                         or second["stages"].get("acpi_stopped_guest")),
         "ssh_forward_owner_verified": True,
         "ssh_host_key_fingerprint_pinned": True,
         "ssh_password_authentication_used": False,

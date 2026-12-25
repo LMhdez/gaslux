@@ -704,11 +704,13 @@ def request_console_poweroff(sock: socket.socket, *,
     _require(settle_seconds >= 0, "vnc_settle_invalid", str(settle_seconds))
     vnc_press_chord(sock, VNC_CTRL_L, VNC_ALT_L, VNC_F2)
     time.sleep(settle_seconds)
-    vnc_type_text(sock, "mint\n")
-    time.sleep(settle_seconds)
-    vnc_type_text(sock, "\n")
+    vnc_type_text(sock, "\n", delay=0.11)
     time.sleep(settle_seconds / 2)
-    vnc_type_text(sock, "sudo systemctl poweroff\n")
+    vnc_type_text(sock, "mint\n", delay=0.11)
+    time.sleep(settle_seconds)
+    vnc_type_text(sock, "\n", delay=0.11)
+    time.sleep(settle_seconds / 2)
+    vnc_type_text(sock, "sudo systemctl poweroff\n", delay=0.11)
     return {"channel": "vnc-text-console", "virtual_terminal": 2,
             "acpi_used": False}
 
