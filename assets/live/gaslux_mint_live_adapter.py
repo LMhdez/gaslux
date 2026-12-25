@@ -1,6 +1,3 @@
-import re
-
-
 def boot_paths(metadata):
     if type(metadata) is not dict:
         raise ValueError
