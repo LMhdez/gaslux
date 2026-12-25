@@ -1,9 +1,7 @@
 from pathlib import Path, PurePosixPath
 
 import pytest
-from tools.ntfs3g_loopback_integration import verify_ntfs3g_execve
-
-from tools import ntfs3g_loopback_integration as probe
+import tools.ntfs3g_loopback_integration as probe
 
 
 @pytest.mark.parametrize(
@@ -48,7 +46,7 @@ def test_mount_frontend_execve_does_not_prove_helper_received_options(tmp_path):
     )
 
     with pytest.raises(RuntimeError, match="NTFS-3G helper"):
-        verify_ntfs3g_execve(trace, device, mountpoint)
+        probe.verify_ntfs3g_execve(trace, device, mountpoint)
 
 
 def test_successful_helper_execve_proves_exact_device_target_and_options(tmp_path):
@@ -60,7 +58,7 @@ def test_successful_helper_execve_proves_exact_device_target_and_options(tmp_pat
     )
     trace = write_trace(tmp_path, helper + "\n")
 
-    assert verify_ntfs3g_execve(trace, device, mountpoint) == helper
+    assert probe.verify_ntfs3g_execve(trace, device, mountpoint) == helper
 
 
 def test_failed_helper_execve_does_not_prove_options_reached_helper(tmp_path):
@@ -76,7 +74,7 @@ def test_failed_helper_execve_does_not_prove_options_reached_helper(tmp_path):
     )
 
     with pytest.raises(RuntimeError, match="NTFS-3G helper"):
-        verify_ntfs3g_execve(trace, device, mountpoint)
+        probe.verify_ntfs3g_execve(trace, device, mountpoint)
 
 
 def test_helper_execve_must_include_both_readonly_and_norecover_options(tmp_path):
@@ -91,4 +89,4 @@ def test_helper_execve_must_include_both_readonly_and_norecover_options(tmp_path
     )
 
     with pytest.raises(RuntimeError, match="NTFS-3G helper"):
-        verify_ntfs3g_execve(trace, device, mountpoint)
+        probe.verify_ntfs3g_execve(trace, device, mountpoint)
