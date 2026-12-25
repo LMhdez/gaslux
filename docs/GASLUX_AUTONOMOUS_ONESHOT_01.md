@@ -218,6 +218,52 @@ a successful coding demonstration. It repeats the timeout failure from
 reached, and no further Qwen retry is warranted without a concrete new cause.
 The bounded result and artifact links were also posted on [PR #605](https://github.com/LMhdez/gaslux/pull/605#issuecomment-8053385653).
 
+### Deadline follow-up — 2026-12-25 UTC
+
+On #605 head `f58cbaffaa700d33e05d07268164d40a7432c0eb`, the three
+generator artifacts were re-examined without repeating inference. In
+[51299425337](https://github.com/LMhdez/gaslux/actions/runs/51299425337),
+the CLI exited normally after six calls, the last with finish reason `stop`.
+The fixed telemetry records a skill, reads and globs, but **no edit or test**;
+`NATIVE_OPERATION_WITNESS` therefore correctly rejects it. The evidence does
+not identify why the model stopped or why one read failed.
+
+In [51660783088](https://github.com/LMhdez/gaslux/actions/runs/51660783088),
+four completed calls consumed 539.73 seconds and the remaining request was
+denied with `UPSTREAM_BODY_TIMEOUT`; the session budget was 690 seconds.
+The first prompt evaluation alone was 334.703 seconds. In
+[51664797556](https://github.com/LMhdez/gaslux/actions/runs/51664797556),
+the first two completed calls took 345.54 and 76.82 seconds, including
+338.001 and 52.745 seconds of reported prompt evaluation. The third body read
+took 523.46 seconds and timed out; its usage is unknown. The CPU-only model
+snapshot reported `size_vram: 0`. These observations identify budget
+exhaustion during an incomplete body read, with costly measured prompt
+evaluation, but do not establish why the unfinished inference was slow or
+attribute the timeout exclusively to any one component.
+
+There was also a distinct deadline-enforcement defect: the proxy set the
+socket inactivity timeout once, before the request, while the body loop only
+checked its absolute deadline before and after `read1`. A late read could
+therefore block beyond the remaining session budget; the controller waits for
+that worker during cleanup. The local proxy now sets the next body read's
+socket timeout to the remaining deadline, failing closed if the CPython
+response socket is unavailable. It does not shorten or raise any configured
+budget, alter acceptance or claim to stop Ollama computation. Socket inactivity
+timeouts do not prove a hard wall-clock limit for trickled HTTP headers or
+internally repeated reads. Cloud transport is unchanged.
+
+The existing runtime/stdlib equivalence artifact from
+[51664797556](https://github.com/LMhdez/gaslux/actions/runs/51664797556/artifacts/17801263347)
+is reused for that run's CPython 3.14.4 environments; it is not a validation
+of these later proxy bytes. A socketpair regression and request-scope and witness
+tests ran on Windows Python 3.15 with import-only POSIX/socket-server shims;
+they are not Linux sandbox or end-to-end inference evidence. The normal
+Windows suite cannot import `resource`; Linux validation remains pending.
+This fix bounds an identified overrun, not the model's prefill or a successful
+edit. No new Qwen attempt was made: a causal explanation for the missing edit
+and a tested hypothesis capable of producing one remain open. No acceptance
+gate is relaxed.
+
 Implementação parcial, sujeita a Safety independente e integração. A Definition of Done
 integral **não está satisfeita**: falta uma comparação funcional real com estas alterações.
 Agente: OpenAI Codex; conta GitHub da execução: `Dinisiho`. Não há promoção de backend.
