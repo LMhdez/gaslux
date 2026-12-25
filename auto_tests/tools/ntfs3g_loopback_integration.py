@@ -221,9 +221,17 @@ def production_mount_command(loop_device: str, mountpoint: Path) -> tuple[str, .
     return readonly_ntfs3g_mount_command(Path(loop_device), mountpoint)
 
 
+def require_disposable_vm() -> None:
+    if os.environ.get("GASLUX_NTFS_LOOPBACK_DISPOSABLE_VM") != "1":
+        raise RuntimeError("Explicit disposable-VM opt-in is required for NTFS loopback mutation")
+    # Environment claims and hypervisor detection cannot attest a disposable VM or snapshot.
+    raise RuntimeError("NTFS loopback mutation disabled: disposable VM and snapshot not verified")
+
+
 def main() -> int:
     if os.geteuid() != 0:
         raise RuntimeError("Run this integration test as root; it must not invoke sudo internally")
+    require_disposable_vm()
     runner_temp_value = os.environ.get("RUNNER_TEMP")
     if not runner_temp_value:
         raise RuntimeError("RUNNER_TEMP is required; refusing to create an image elsewhere")

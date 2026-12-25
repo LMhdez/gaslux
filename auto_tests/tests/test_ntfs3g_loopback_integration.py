@@ -3,6 +3,32 @@ from pathlib import Path, PurePosixPath
 import pytest
 from tools.ntfs3g_loopback_integration import verify_ntfs3g_execve
 
+from tools import ntfs3g_loopback_integration as probe
+
+
+@pytest.mark.parametrize(
+    ("opt_in", "message"),
+    [(None, "opt-in"), ("true", "opt-in"), ("1", "disposable VM and snapshot not verified")],
+)
+def test_mutation_refused_before_workspace_creation_without_verified_vm(
+    monkeypatch, tmp_path, opt_in, message
+):
+    monkeypatch.setattr(probe.os, "geteuid", lambda: 0, raising=False)
+    monkeypatch.setenv("RUNNER_TEMP", str(tmp_path))
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    monkeypatch.setenv("RUNNER_ENVIRONMENT", "github-hosted")
+    if opt_in is None:
+        monkeypatch.delenv("GASLUX_NTFS_LOOPBACK_DISPOSABLE_VM", raising=False)
+    else:
+        monkeypatch.setenv("GASLUX_NTFS_LOOPBACK_DISPOSABLE_VM", opt_in)
+    monkeypatch.setattr(
+        probe.tempfile, "mkdtemp", lambda **kwargs: pytest.fail("workspace creation reached")
+    )
+    monkeypatch.setattr(probe, "command", lambda *args, **kwargs: pytest.fail("command reached"))
+    with pytest.raises(RuntimeError, match=message):
+        probe.main()
+    assert not list(tmp_path.iterdir())
+
 
 def write_trace(tmp_path: Path, line: str) -> Path:
     trace = tmp_path / "execve.trace"

@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - integration/ntfs-existing-mount-deny-only-dev-20261122
+      - safety/ntfs-261-admission-20261225
       - dev
     paths:
       - 'assets/live/libertix_windows_sharing.py'
