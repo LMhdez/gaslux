@@ -99,7 +99,11 @@ def _object(
         ) as exc:
             raise VerificationRefused("json-invalid", f"{label} is not a JSON object") from exc
     elif isinstance(value, str):
-        return _object(value.encode("utf-8"), limit=limit, label=label)
+        try:
+            encoded = value.encode("utf-8")
+        except UnicodeEncodeError as exc:
+            raise VerificationRefused("json-invalid", f"{label} is invalid UTF-8 text") from exc
+        return _object(encoded, limit=limit, label=label)
     elif isinstance(value, bytes):
         if len(value) > limit:
             _refuse("limit-exceeded", f"{label} exceeds its byte limit")
@@ -503,7 +507,7 @@ class RemoteResponseVerifier:
     def verify(
         self,
         request: bytes | str | Mapping[str, Any],
-        response: bytes | str | Mapping[str, Any],
+        response: bytes | str,
         *,
         deadline: datetime,
         now: datetime | None = None,
@@ -528,6 +532,8 @@ class RemoteResponseVerifier:
             raise VerificationRefused(
                 "schema-invalid", "Request or response schema validation failed"
             ) from exc
+        if not isinstance(response, (bytes, str)):
+            _refuse("response-wire-required", "Response must be original bytes or UTF-8 text")
         response_value, _ = _object(
             response,
             limit=min(request_value["max_response_bytes"], self.max_response_bytes),

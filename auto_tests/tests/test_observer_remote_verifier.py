@@ -8,9 +8,11 @@ import io
 import json
 import random
 import sqlite3
+from collections import UserDict
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import MappingProxyType
 
 import pytest
 import rfc8785
@@ -201,12 +203,68 @@ def assert_refused(code, callable_):
 
 
 def verify_one(v, request, response, *, deadline=None):
+    if isinstance(response, dict):
+        response = rfc8785.dumps(response)
     return v.verify(
         request,
         response,
         deadline=deadline or NOW + timedelta(seconds=4),
         now=NOW,
     )
+
+
+@pytest.mark.parametrize("mapping_type", [dict, UserDict, MappingProxyType])
+@pytest.mark.parametrize("guard_kind", ["memory", "sqlite"])
+def test_preparsed_response_cannot_bypass_wire_validation(mapping_type, guard_kind, tmp_path):
+    private, store = trusted_material()
+    request = make_request()
+    signed = rfc8785.dumps(make_response(private, request))
+    duplicate = b'{"protocol":1,' + signed[1:]
+    parsed = mapping_type(json.loads(duplicate))
+    guard = (
+        InMemoryReplayGuard()
+        if guard_kind == "memory"
+        else SQLiteReplayGuard(tmp_path / "wire.sqlite3")
+    )
+    v = verifier(store, guard)
+    assert_refused(
+        "response-wire-required",
+        lambda: v.verify(request, parsed, deadline=NOW + timedelta(seconds=4), now=NOW),
+    )
+    assert_refused("json-duplicate-property", lambda: verify_one(v, request, duplicate))
+    verify_one(v, request, signed)
+    assert_refused("replay", lambda: verify_one(v, request, signed))
+
+
+def test_preparsed_oversized_body_is_not_accepted_as_verified():
+    private, store = trusted_material()
+    request = make_request()
+    request["max_response_bytes"] = 4096
+    signed = rfc8785.dumps(make_response(private, request))
+    parsed = json.loads(signed + b" " * 4096)
+    v = verifier(store)
+    assert_refused(
+        "response-wire-required",
+        lambda: v.verify(request, parsed, deadline=NOW + timedelta(seconds=4), now=NOW),
+    )
+    verify_one(v, request, signed)
+
+
+@pytest.mark.parametrize("response", [None, []])
+def test_nonwire_response_types_are_refused(response):
+    _, store = trusted_material()
+    assert_refused(
+        "response-wire-required",
+        lambda: verify_one(verifier(store), make_request(), response),
+    )
+
+
+def test_response_text_must_be_valid_utf8():
+    private, store = trusted_material()
+    request = make_request()
+    v = verifier(store)
+    assert_refused("json-invalid", lambda: verify_one(v, request, "\ud800"))
+    verify_one(v, request, make_response(private, request))
 
 
 def test_valid_signed_response_verifies_separate_trust_dimensions():
@@ -344,7 +402,7 @@ def test_caller_deadline_is_enforced():
     assert_refused(
         "deadline-exceeded",
         lambda: verifier(store).verify(
-            request, response, deadline=NOW - timedelta(seconds=1), now=NOW
+            request, rfc8785.dumps(response), deadline=NOW - timedelta(seconds=1), now=NOW
         ),
     )
 
@@ -355,7 +413,7 @@ def test_deadline_equal_to_current_time_is_expired():
     response = make_response(private, request)
     assert_refused(
         "deadline-exceeded",
-        lambda: verifier(store).verify(request, response, deadline=NOW, now=NOW),
+        lambda: verifier(store).verify(request, rfc8785.dumps(response), deadline=NOW, now=NOW),
     )
 
 
@@ -764,7 +822,7 @@ def test_duplicate_json_properties_are_refused():
     assert_refused(
         "json-duplicate-property",
         lambda: verifier(store).verify(
-            request, response, deadline=NOW + timedelta(seconds=4), now=NOW
+            request, rfc8785.dumps(response), deadline=NOW + timedelta(seconds=4), now=NOW
         ),
     )
 

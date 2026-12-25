@@ -63,13 +63,25 @@ On 2026-12-25 UTC, review identified that the requested response budget
 previously counted canonical JSON but not whitespace in the received body.
 For byte or text responses, the candidate now enforces the smaller request
 and verifier budget on the UTF-8 body before JSON parsing as well as on
-canonical JSON. A pre-parsed mapping has no original wire bytes to measure;
-callers requiring a wire-size guarantee must pass bytes or text. The request
-schema is validated before its budget is used. On 2026-12-25 06:20 UTC,
+canonical JSON. That version still accepted pre-parsed response mappings
+without original wire bytes. The request schema is validated before its
+budget is used. On 2026-12-25 06:20 UTC,
 [run 51738583824](https://github.com/LMhdez/gaslux/actions/runs/51738583824)
 passed at `1c94b08308c2c2a520ffb8837f17b7c564a1e6ad`: 102 tests, frozen
 dependency check, Ruff and the ephemeral swtpm probe. This does not prove a
 guest, boot or independent attestation. The change awaits independent review.
+
+Subsequent review identified that a pre-parsed response mapping could not
+prove the original byte count or reveal duplicate JSON keys, yet received the
+same verified status. The candidate now requires the original response bytes
+or UTF-8 text and rejects mappings and other non-wire response types before
+consuming replay state. Callers must forward the original body without
+parsing and reserializing it; its provenance cannot be inferred from its type.
+The locally supplied request can still be a mapping;
+this is not a guarantee about an independently received request's wire form.
+This is a breaking response API change; the offline test consumers were
+adapted, and there is no production consumer in this slice. This follow-up
+awaits candidate-specific Linux CI and independent review.
 
 On 2026-12-25 UTC, the follow-up passed 91 quote, response and screenshot
 tests locally under Linux WSL (Python 3.12.16, pytest 9.2.0, cryptography
