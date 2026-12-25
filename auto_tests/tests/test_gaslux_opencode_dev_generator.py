@@ -3,8 +3,8 @@
 import json
 import os
 import sys
-import threading
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -1883,6 +1883,423 @@ class DevWorkspace(unittest.TestCase):
             controller.passing = ({"a.py": "tampered\n"}, 1)
             with self.assertRaisesRegex(ValueError, "DEV_TEST_BINDING"):
                 generator.verify_journal(state, operations, controller, {})
+
+
+
+
+class OneShotDevelopment(unittest.TestCase):
+    def test_missing_behavioral_test_prompt_uses_preselected_files_without_search(self):
+        gap = {"id": "test-gap-demo", "kind": "missing_behavioral_test", "roles": ["q4os"],
+               "target_path": "assets/live/gaslux_demo.py",
+               "test_path": "auto_tests/tests/test_demo.py"}
+        with tempfile.TemporaryDirectory() as temp:
+            source = Path(temp)
+            target = source / gap["target_path"]
+            target.parent.mkdir(parents=True)
+            target.write_text("def probe():\n    return True\n")
+            related = source / "auto_tests/tests/test_demo_preflight.py"
+            related.parent.mkdir(parents=True)
+            related.write_text("class ExistingTests:\n    pass\n")
+            bundle = generator.prepare_task(gap, "a" * 40, source, None)
+
+        self.assertEqual(bundle["task"]["related_tests"], ["auto_tests/tests/test_demo_preflight.py"])
+        stage = native.local_stages(bundle["task"])[0]
+        prompt = native.prompt_for(stage, None)
+        self.assertIn("/scratch/project/assets/live/gaslux_demo.py", prompt)
+        self.assertIn("/scratch/project/auto_tests/tests/test_demo_preflight.py", prompt)
+        self.assertIn("Do not search, glob, grep", prompt)
+        self.assertIn("using the write tool", prompt)
+
+    def test_import_statements_bind_direct_and_transitive_local_modules(self):
+        gap = {"id": "test-gap-demo", "kind": "missing_behavioral_test", "roles": ["q4os"],
+               "target_path": "assets/live/gaslux_demo.py",
+               "test_path": "auto_tests/tests/test_demo.py"}
+        with tempfile.TemporaryDirectory() as temp:
+            source = Path(temp)
+            live = source / "assets/live"
+            live.mkdir(parents=True)
+            (live / "gaslux_demo.py").write_text(
+                "import json, gaslux_dependency as dep\n"
+                "from pathlib import Path\n"
+                "from urllib import request\n"
+                "from urllib.request import Request\n"
+            )
+            (live / "gaslux_dependency.py").write_text(
+                "value = 1\nimport gaslux_nested\n"
+            )
+            nested = live / "gaslux_nested.py"
+            nested.write_text("from gaslux_dependency import value\nvalue = 1\n")
+            bundle = generator.prepare_task(gap, "a" * 40, source, None)
+            deps = bundle["task"]["contract"]["ready"]["dependencies"]
+            self.assertEqual(
+                deps["assets/live/gaslux_dependency.py"],
+                workspace.digest((live / "gaslux_dependency.py").read_bytes().decode("utf-8")),
+            )
+            self.assertEqual(deps["assets/live/gaslux_nested.py"],
+                             workspace.digest(nested.read_bytes().decode("utf-8")))
+            self.assertNotIn("assets/live/json.py", deps)
+            nested.write_text("value = 2\n")
+            changed = generator.prepare_task(gap, "a" * 40, source, None)
+            self.assertNotEqual(deps, changed["task"]["contract"]["ready"]["dependencies"])
+
+    def test_import_statements_reject_unbound_and_unsupported_modules(self):
+        gap = {"id": "test-gap-demo", "kind": "missing_behavioral_test", "roles": ["q4os"],
+               "target_path": "assets/live/gaslux_demo.py",
+               "test_path": "auto_tests/tests/test_demo.py"}
+        for text in (
+            "import gaslux_missing\n",
+            "import gaslux_missing as alias\n",
+            "from gaslux_missing import helper\n",
+            "import gaslux_missing.submodule\n",
+            "from gaslux_missing.submodule import helper\n",
+            "import json.no_such_submodule\n",
+            "from json import no_such_submodule\n",
+            "from json import no_such_attribute\n",
+            "from json import *\n",
+            "from . import gaslux_missing\n",
+            "import unavailable_third_party_package\n",
+        ):
+            with self.subTest(text=text), tempfile.TemporaryDirectory() as temp:
+                source = Path(temp)
+                target = source / gap["target_path"]
+                target.parent.mkdir(parents=True)
+                target.write_text(text)
+                with self.assertRaisesRegex(ValueError, "TASK_DEPENDENCY_UNAVAILABLE"):
+                    generator.prepare_task(gap, "a" * 40, source, None)
+
+    def test_from_import_requires_verified_exports(self):
+        with patch.dict(generator.sys.modules, {"reprlib": None}):
+            self.assertTrue(
+                generator._runtime_stdlib_module_exports_name("reprlib", "Repr")
+            )
+            self.assertFalse(
+                generator._runtime_stdlib_module_exports_name("reprlib", "missing_name")
+            )
+        with patch.dict(generator.sys.modules, {"typing": None}):
+            self.assertTrue(generator._runtime_stdlib_module_exports_name("typing", "Any"))
+        gap = {
+            "id": "test-gap-demo",
+            "kind": "missing_behavioral_test",
+            "roles": ["q4os"],
+            "target_path": "assets/live/gaslux_demo.py",
+            "test_path": "auto_tests/tests/test_demo.py",
+        }
+        with tempfile.TemporaryDirectory() as temp:
+            source = Path(temp)
+            live = source / "assets/live"
+            live.mkdir(parents=True)
+            target = live / "gaslux_demo.py"
+            target.write_text("from gaslux_dependency import helper as imported\n")
+            dependency = live / "gaslux_dependency.py"
+            dependency.write_text("def helper():\n    return True\n")
+            generator.prepare_task(gap, "a" * 40, source, None)
+            target.write_text("from gaslux_dependency import missing\n")
+            with self.assertRaisesRegex(ValueError, "TASK_DEPENDENCY_UNAVAILABLE"):
+                generator.prepare_task(gap, "a" * 40, source, None)
+
+    def test_import_statements_accept_stdlib_extension_locations(self):
+        gap = {
+            "id": "test-gap-demo",
+            "kind": "missing_behavioral_test",
+            "roles": ["q4os"],
+            "target_path": "assets/live/gaslux_demo.py",
+            "test_path": "auto_tests/tests/test_demo.py",
+        }
+        with tempfile.TemporaryDirectory() as temp:
+            source = Path(temp) / "source"
+            destination = Path(temp) / "DLLs"
+            destination.mkdir()
+            target = source / gap["target_path"]
+            target.parent.mkdir(parents=True)
+            target.write_text("import select\n")
+            origin = Path(destination) / "select.pyd"
+            find_spec = generator.importlib.machinery.PathFinder.find_spec
+
+            def extension_spec(name, path=None, target=None):
+                if name == "select":
+                    return SimpleNamespace(origin=str(origin))
+                return find_spec(name, path, target)
+
+            with (
+                patch.object(generator.sysconfig, "get_config_var", return_value=str(destination)),
+                patch.object(
+                    generator.importlib.machinery.PathFinder,
+                    "find_spec",
+                    side_effect=extension_spec,
+                ),
+            ):
+                bundle = generator.prepare_task(gap, "a" * 40, source, None)
+        self.assertNotIn("assets/live/select.py",
+                         bundle["task"]["contract"]["ready"]["dependencies"])
+
+    def test_import_statements_reject_unavailable_standard_library_modules(self):
+        gap = {
+            "id": "test-gap-demo",
+            "kind": "missing_behavioral_test",
+            "roles": ["q4os"],
+            "target_path": "assets/live/gaslux_demo.py",
+            "test_path": "auto_tests/tests/test_demo.py",
+        }
+        with tempfile.TemporaryDirectory() as temp:
+            source = Path(temp)
+            target = source / gap["target_path"]
+            target.parent.mkdir(parents=True)
+            target.write_text("import json\n")
+            with (
+                patch.object(generator.importlib.machinery.PathFinder, "find_spec", return_value=None),
+                self.assertRaisesRegex(ValueError, "TASK_DEPENDENCY_UNAVAILABLE"),
+            ):
+                generator.prepare_task(gap, "a" * 40, source, None)
+            with tempfile.TemporaryDirectory() as outside_temp:
+                outside = Path(outside_temp) / "json.py"
+                outside.write_text("pass\n")
+                with (
+                    patch.object(
+                        generator.importlib.machinery.PathFinder,
+                        "find_spec",
+                        return_value=SimpleNamespace(origin=str(outside)),
+                    ),
+                    self.assertRaisesRegex(ValueError, "TASK_DEPENDENCY_UNAVAILABLE"),
+                ):
+                    generator.prepare_task(gap, "a" * 40, source, None)
+
+    def test_import_statements_reject_host_unavailable_platform_module(self):
+        if (
+            "posix" not in sys.stdlib_module_names
+            or generator._runtime_stdlib_module_available("posix")
+        ):
+            self.skipTest("posix is available in this runtime")
+        gap = {
+            "id": "test-gap-demo",
+            "kind": "missing_behavioral_test",
+            "roles": ["q4os"],
+            "target_path": "assets/live/gaslux_demo.py",
+            "test_path": "auto_tests/tests/test_demo.py",
+        }
+        with tempfile.TemporaryDirectory() as temp:
+            source = Path(temp)
+            target = source / gap["target_path"]
+            target.parent.mkdir(parents=True)
+            target.write_text("import posix\n")
+            with self.assertRaisesRegex(ValueError, "TASK_DEPENDENCY_UNAVAILABLE"):
+                generator.prepare_task(gap, "a" * 40, source, None)
+
+    def test_stdlib_lookup_does_not_execute_untrusted_parent_packages(self):
+        gap = {
+            "id": "test-gap-demo",
+            "kind": "missing_behavioral_test",
+            "roles": ["q4os"],
+            "target_path": "assets/live/gaslux_demo.py",
+            "test_path": "auto_tests/tests/test_demo.py",
+        }
+        with tempfile.TemporaryDirectory() as temp:
+            source = Path(temp) / "source"
+            target = source / gap["target_path"]
+            target.parent.mkdir(parents=True)
+            target.write_text("import urllib.request\n")
+            untrusted = Path(temp) / "untrusted"
+            package = untrusted / "urllib"
+            package.mkdir(parents=True)
+            marker = Path(temp) / "parent-executed"
+            (package / "__init__.py").write_text(
+                "from pathlib import Path\n"
+                f"Path({str(marker)!r}).write_text('executed')\n"
+            )
+            with (
+                patch.object(generator.sys, "path", [str(untrusted), *sys.path]),
+                self.assertRaisesRegex(ValueError, "TASK_DEPENDENCY_UNAVAILABLE"),
+            ):
+                generator.prepare_task(gap, "a" * 40, source, None)
+            self.assertFalse(marker.exists())
+
+    def test_import_statements_reject_unbound_transitive_or_ambiguous_modules(self):
+        gap = {"id": "test-gap-demo", "kind": "missing_behavioral_test", "roles": ["q4os"],
+               "target_path": "assets/live/gaslux_demo.py",
+               "test_path": "auto_tests/tests/test_demo.py"}
+        with tempfile.TemporaryDirectory() as temp:
+            source = Path(temp)
+            live = source / "assets/live"
+            live.mkdir(parents=True)
+            (live / "gaslux_demo.py").write_text("import gaslux_dependency\n")
+            dependency = live / "gaslux_dependency.py"
+            dependency.write_text("import gaslux_missing\n")
+            with self.assertRaisesRegex(ValueError, "TASK_DEPENDENCY_UNAVAILABLE"):
+                generator.prepare_task(gap, "a" * 40, source, None)
+            dependency.write_text("import json\n")
+            (source / "gaslux_dependency.py").write_text("pass\n")
+            with self.assertRaisesRegex(ValueError, "TASK_DEPENDENCY_UNAVAILABLE"):
+                generator.prepare_task(gap, "a" * 40, source, None)
+            (source / "gaslux_dependency.py").unlink()
+            shadow = live / "json.py"
+            shadow.write_text("import gaslux_missing\n")
+            with self.assertRaisesRegex(ValueError, "TASK_DEPENDENCY_UNAVAILABLE"):
+                generator.prepare_task(gap, "a" * 40, source, None)
+
+    def test_editable_import_must_already_be_bound(self):
+        gap = {"id": "test-gap-demo", "kind": "missing_distro_capability", "roles": ["q4os"],
+               "target_path": "assets/live/gaslux_demo.py",
+               "expected_module": "assets/live/gaslux_new.py",
+               "test_path": "auto_tests/tests/test_demo.py"}
+        with tempfile.TemporaryDirectory() as temp:
+            source = Path(temp)
+            target = source / gap["target_path"]
+            target.parent.mkdir(parents=True)
+            target.write_text("import gaslux_new\n")
+            with self.assertRaisesRegex(ValueError, "TASK_DEPENDENCY_UNAVAILABLE"):
+                generator.prepare_task(gap, "a" * 40, source, None)
+
+    def test_mission_ready_binds_exact_dependencies_and_stays_outside_edit_scope(self):
+        gap = {"id": "test-gap-demo", "kind": "missing_behavioral_test", "roles": ["q4os"],
+               "target_path": "assets/live/gaslux_demo.py",
+               "test_path": "auto_tests/tests/test_demo.py"}
+        with tempfile.TemporaryDirectory() as temp:
+            source = Path(temp)
+            target = source / gap["target_path"]
+            target.parent.mkdir(parents=True)
+            target.write_text("from gaslux_dependency import helper\n")
+            with self.assertRaisesRegex(ValueError, "TASK_DEPENDENCY_UNAVAILABLE"):
+                generator.prepare_task(gap, "a" * 40, source, None)
+            dependency = target.with_name("gaslux_dependency.py")
+            dependency.write_text("def helper():\n    return False\n")
+            bundle = generator.prepare_task(gap, "a" * 40, source, None)
+            contract = bundle["task"]["contract"]
+            self.assertEqual(contract["ready"]["editable"], [gap["test_path"]])
+            self.assertEqual(contract["ready"]["dependencies"]["assets/live/gaslux_dependency.py"],
+                             workspace.digest(dependency.read_bytes().decode("utf-8")))
+            self.assertEqual(contract["acceptance"]["minimum_cases"], 1)
+            dependency.write_text("def helper():\n    return True\n")
+            changed = generator.prepare_task(gap, "a" * 40, source, None)
+            self.assertNotEqual(contract, changed["task"]["contract"])
+            self.assertNotIn("contract", bundle["task"]["editable"])
+
+    def test_adaptive_budget_uses_speed_and_stage_complexity_with_hard_caps(self):
+        import gaslux_functional_contracts as functional
+
+        row = functional.SPECS["mint-live-installer-integration"]
+        task = {"id": row["task"], "target": row["consumer"], "test": row["test"],
+                "editable": sorted(functional.paths(row))}
+        stages = native.local_stages(task)
+        fast = [{"completion_tokens": 100, "predicted_ms": 1000}]
+        medium = [{"completion_tokens": 100, "predicted_ms": 20000}]
+        slow = [{"completion_tokens": 100, "predicted_ms": 100000}]
+        budget = generator.local_session_budget
+        self.assertLess(budget(stages[0], 2000, fast)["session_seconds"],
+                        budget(stages[0], 2000, slow)["session_seconds"])
+        self.assertLess(budget(stages[1], 2000, medium)["session_seconds"],
+                        budget(stages[0], 2000, medium)["session_seconds"])
+        self.assertEqual(budget(stages[2], 2000, slow)["session_seconds"],
+                         generator.MAX_REGISTERED_TEST_SESSION)
+        self.assertEqual(budget(stages[2], 40, slow)["call_seconds"], 40)
+        prefill = [dict(fast[0], prompt_ms=500000)]
+        self.assertGreater(budget(stages[1], 2000, prefill)["session_seconds"],
+                           budget(stages[1], 2000, fast)["session_seconds"])
+        for usage in ([], [None], [{"completion_tokens": True, "predicted_ms": 1}],
+                      [{"completion_tokens": 10, "predicted_ms": float("nan")}],
+                      [{"completion_tokens": 10, "predicted_ms": float("inf")}]):
+            self.assertEqual(budget(stages[0], 2000, usage)["basis"], "bounded_default")
+
+    def test_metrics_keep_missing_usage_unknown_and_checkpoint_distinct_from_completion(self):
+        report = {"accepted": False, "validation_seconds": 7.5, "stages": [{"attempts": [
+            {"origin": "cache_revalidated", "accepted": True},
+            {"origin": "native", "accepted": False, "proxy_diagnostics": {
+                "inference_seconds": [10, 5], "token_usage": [
+                    {"prompt_tokens": 100, "completion_tokens": 10}, None]}},
+            {"origin": "blocked", "accepted": False},
+        ]}]}
+        metrics = generator.execution_metrics(report)
+        self.assertEqual(metrics["revalidated_checkpoints"], 1)
+        self.assertEqual(metrics["model_sessions"], 1)
+        self.assertEqual(metrics["inference_seconds"], 15)
+        self.assertEqual(metrics["validation_seconds"], 7.5)
+        self.assertIsNone(metrics["completion_tokens"])
+        self.assertFalse(metrics["functional_completion"])
+
+    def test_metrics_do_not_sum_partial_session_usage(self):
+        complete = {"origin": "native", "proxy": {"forwarded": 1},
+                    "proxy_diagnostics": {"token_usage": [
+                        {"prompt_tokens": 100, "completion_tokens": 10}]}}
+        for interrupted in (
+            {"origin": "native"},
+            {"origin": "native", "proxy": {"forwarded": 1},
+             "proxy_diagnostics": {"token_usage": []}},
+            {"origin": "native", "proxy": {"forwarded": True},
+             "proxy_diagnostics": {"token_usage": []}},
+        ):
+            with self.subTest(interrupted=interrupted):
+                report = {"stages": [{"attempts": [complete, interrupted]}]}
+                metrics = generator.execution_metrics(report)
+                self.assertIsNone(metrics["prompt_tokens"])
+                self.assertIsNone(metrics["completion_tokens"])
+        idle = {"origin": "native", "proxy": {"forwarded": 0},
+                "proxy_diagnostics": {"token_usage": []}}
+        metrics = generator.execution_metrics({"stages": [{"attempts": [complete, idle]}]})
+        self.assertEqual(metrics["prompt_tokens"], 100)
+        self.assertEqual(metrics["completion_tokens"], 10)
+        incomplete = {"origin": "native", "proxy": {"forwarded": 1},
+                      "proxy_diagnostics": {"token_usage": [
+                          {"prompt_tokens": 20, "completion_tokens": None}]}}
+        metrics = generator.execution_metrics({"stages": [{"attempts": [complete, incomplete]}]})
+        self.assertEqual(metrics["prompt_tokens"], 120)
+        self.assertIsNone(metrics["completion_tokens"])
+
+    def test_failed_validation_time_is_retained(self):
+        report = {}
+        with patch.object(generator.time, "monotonic", side_effect=[10, 12.5]), \
+             self.assertRaisesRegex(ValueError, "failure"):
+            generator.measured(report, "validation_seconds", lambda: (_ for _ in ()).throw(
+                ValueError("failure")))
+        self.assertEqual(report, {"validation_seconds": 2.5})
+
+    def test_missing_isolation_never_warms_or_invokes_local_model(self):
+        result = {"accepted": False}
+        with tempfile.TemporaryDirectory() as temp, \
+             patch.object(generator.boundary, "namespace_preflight"), \
+             patch.object(generator.broker, "landlock_abi",
+                          side_effect=ValueError("LANDLOCK_UNAVAILABLE")), \
+             patch.object(generator, "warm_local_model") as warm, \
+             patch.object(native, "run_native") as run:
+            candidate, report = generator.native_attempt(
+                None, None, providers.routes("local")[0], {"task": {"id": "test-gap"}},
+                Path(temp), Path(temp), 120, result, generator.time.monotonic())
+        self.assertIsNone(candidate)
+        self.assertEqual(report["failure_stage"], "isolation_preflight")
+        self.assertEqual(report["metrics"]["model_sessions"], 0)
+        warm.assert_not_called()
+        run.assert_not_called()
+
+    def test_repeated_reconstruction_failure_blocks_next_cycle_on_exact_binding(self):
+        import gaslux_functional_contracts as functional
+
+        row = functional.SPECS["mint-live-installer-integration"]
+        task = {"id": row["task"], "base": "a" * 40, "target": row["consumer"],
+                "test": row["test"], "editable": sorted(functional.paths(row)),
+                "upstream": {"file": "pinned", "license": "MIT"}}
+        bundle = {"task": task, "references": {"pinned": "verified upstream"}}
+        route = providers.routes("local")[0]
+        stage = native.local_stages(task)[0]
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            source = root / "source"
+            source.mkdir()
+            with patch.dict(os.environ, {"GASLUX_CHECKPOINT_DIR": str(root / "cache")}):
+                feedback = generator.feedback_file(bundle, stage)
+                binding = generator.checkpoint_binding(bundle, stage, route, {})
+                allowed = generator.feedback_codes(task, stage)
+                for _ in range(3):
+                    generator.save_feedback(feedback, binding, "METADATA_KEYS", allowed)
+                session = root / "session"
+                session.mkdir()
+                with patch.object(native, "run_native") as run:
+                    result = {}
+                    with self.assertRaisesRegex(ValueError, "NATIVE_REPEATED_FAILURE"):
+                        generator.staged_native(
+                            None, None, route, bundle, source, session, 120, result)
+                    run.assert_not_called()
+                self.assertEqual(result["stages"][0]["attempts"][0]["origin"], "blocked")
+                self.assertEqual(generator.load_feedback_history(feedback, binding, allowed),
+                                 ("METADATA_KEYS",) * 3)
+                self.assertEqual(generator.load_feedback_history(
+                    feedback, dict(binding, base="b" * 40), allowed), ())
 
 
 if __name__ == "__main__":

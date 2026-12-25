@@ -48,6 +48,29 @@ def reject_constant(_):
     raise ValueError("NON_JSON_CONSTANT")
 
 
+def request_component_bytes(body):
+    """Count canonical JSON bytes only; never retain message or tool contents."""
+    try:
+        row = json.loads(body)
+        sizes = dict.fromkeys(("system", "developer", "user", "assistant", "tool",
+                               "tools", "other", "total"), 0)
+        for message in row["messages"]:
+            role = message["role"]
+            if role not in ("system", "developer", "user", "assistant", "tool"):
+                return None
+            sizes[role] += len(json.dumps(message, ensure_ascii=True, allow_nan=False,
+                                          separators=(",", ":")).encode())
+        if "tools" in row:
+            sizes["tools"] = len(json.dumps(row["tools"], ensure_ascii=True, allow_nan=False,
+                                            separators=(",", ":")).encode())
+        sizes["total"] = len(body)
+        sizes["other"] = sizes["total"] - sum(sizes[key] for key in
+                                                ("system", "developer", "user", "assistant", "tool", "tools"))
+        return sizes if sizes["other"] >= 0 else None
+    except (ValueError, TypeError, KeyError, UnicodeError, RecursionError):
+        return None
+
+
 def validate_request(raw, *, compact_tools=False, model=MODEL, tools=ALLOWED_TOOLS,
                      max_output=MAX_OUTPUT, ollama_output=False):
     if not 0 < len(raw) <= MAX_REQUEST:
@@ -449,8 +472,10 @@ class ModelServer(socketserver.UnixStreamServer):
     # A serial server deliberately prevents parallel inference through this
     # capability. Requests and responses are never logged or retained.
     def __init__(self, path, handler, *, compact_tools=False, route=None, client_model=MODEL,
-                 tools=ALLOWED_TOOLS, max_output=MAX_OUTPUT, checkpoint_gate=None):
+                 tools=ALLOWED_TOOLS, max_output=MAX_OUTPUT, checkpoint_gate=None,
+                 component_metrics=False):
         self.checkpoint_gate = checkpoint_gate
+        self.component_metrics = component_metrics
         self.checkpoint_cancelled = 0
         self.calls = 0
         self.forwarded = 0
@@ -466,6 +491,7 @@ class ModelServer(socketserver.UnixStreamServer):
         self.denial_categories = {}
         self.inference_seconds = []
         self.request_bytes = []
+        self.request_components = []
         self.response_bytes = []
         self.output_limits = []
         self.token_usage = []
@@ -489,6 +515,20 @@ class ModelServer(socketserver.UnixStreamServer):
     def handle_error(self, request, client_address):
         # Do not emit request text, model output or host paths.
         self.record_denial("SERVER_TRANSPORT")
+
+
+def bound_local_response_read(response, deadline):
+    """Apply the remaining absolute deadline to the next local socket read."""
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise TimeoutError("RESPONSE_DEADLINE")
+    if response.isclosed():
+        return
+    try:
+        # HTTPResponse may detach the connection after HTTP/1.0 headers.
+        response.fp.raw._sock.settimeout(remaining)
+    except (AttributeError, OSError):
+        raise ValueError("RESPONSE_DEADLINE_UNAVAILABLE") from None
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -555,6 +595,8 @@ class Handler(BaseHTTPRequestHandler):
         except (ValueError, TypeError, UnicodeError, RecursionError, OSError) as error:
             self.deny(category=fixed_category(error, REQUEST_FAILURES, "REQUEST_PARSE"))
             return
+        components_before = (request_component_bytes(body)
+                             if local and getattr(self.server, "component_metrics", False) else None)
         if self.server.retry_after:
             self.deny(422, "UPSTREAM_COOLDOWN")
             return
@@ -604,6 +646,10 @@ class Handler(BaseHTTPRequestHandler):
                 self.deny(422, "UPSTREAM_REQUEST_METADATA")
                 return
         self.server.request_bytes.append(len(body))
+        if local and getattr(self.server, "component_metrics", False):
+            self.server.request_components.append({
+                "validated": components_before, "forwarded": request_component_bytes(body),
+            })
         self.server.output_limits.append(json.loads(body).get("max_tokens") if local else None)
         response_size = 0
         usage = None
@@ -661,6 +707,8 @@ class Handler(BaseHTTPRequestHandler):
                 while True:
                     if time.monotonic() >= deadline:
                         raise TimeoutError("RESPONSE_DEADLINE")
+                    if local:
+                        bound_local_response_read(response, deadline)
                     data = response.read1(min(65536, MAX_RESPONSE + 1 - len(payload)))
                     if time.monotonic() >= deadline:
                         raise TimeoutError("RESPONSE_DEADLINE")
