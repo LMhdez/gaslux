@@ -7,7 +7,45 @@ revalidated at this snapshot.
 `PASS` applies only to the stated scope; pending or skipped work is not promoted
 to a pass.
 
-## Current snapshot — 2026-12-25 06:46 UTC
+## Current snapshot — 2026-12-25 07:57 UTC
+
+- [#640](https://github.com/LMhdez/gaslux/pull/640) merged at
+  `9b7ba167782fe4feb770d6df7cb05d98e149623b`, with the same tree as
+  `937f9e0001b7e065462121a3a539a28f197b58d5`. All 12 reported
+  [post-merge checks](https://github.com/LMhdez/gaslux/pull/640#issuecomment-8059111862)
+  succeeded; the QEMU contract used stopped QEMU and does not prove guest
+  boot, recovery or global regression.
+- [#605](https://github.com/LMhdez/gaslux/pull/605) remains draft at
+  `bf8cef91479505f5b98d186f2f98d90131e5801b`. The
+  [review](https://github.com/LMhdez/gaslux/pull/605#issuecomment-8060328234)
+  considered deadline and telemetry findings resolved within its scope;
+  [45 Linux workspace tests](https://github.com/LMhdez/gaslux/actions/runs/51748290460/job/159975019437)
+  passed at `8d3b5febe72db44695b68bb5ed21a3ec4ed51a76`. The subsequent
+  commit is documentation-only; model and publication jobs were skipped. No
+  inference was repeated or cause assigned to historical timeouts; the
+  deadline does not guarantee an absolute bound on multi-read network calls.
+- [#619](https://github.com/LMhdez/gaslux/pull/619) remains draft at
+  `96a707f98b17828e8aa49a1614c1480014115183`; its
+  [Linux contract run](https://github.com/LMhdez/gaslux/actions/runs/51738856075)
+  passed 16 tests including POSIX and synthetic `qemu-img` cases, while
+  `plan_matrix` and `vm_preflight` were skipped. Trusted product binding and
+  checkpoint/controller remain absent; no lifecycle is proved.
+- [#258](https://github.com/LMhdez/gaslux/pull/258) remains draft;
+  [review](https://github.com/LMhdez/gaslux/pull/258#issuecomment-8060116273)
+  blocks Summary candidate `0c466e019a79f76eb1a0b43c7ae4225714d3f783`:
+  writes precede ownership/snapshot validation and guest overlay is writable.
+  The original [crosscheck artifacts](https://github.com/LMhdez/gaslux/actions/runs/44641233701)
+  remain unavailable (`total_count=0`); no new visual validation is claimed.
+- [#360](https://github.com/LMhdez/gaslux/pull/360) remains draft;
+  [review](https://github.com/LMhdez/gaslux/pull/360#issuecomment-8059439124)
+  blocks compact candidate `abdcabb5c97676905ec4468330cc0d80410c96fc`
+  over same-UID path/cleanup races, capacity evidence after fixture writes,
+  Windows test portability and unresolved earlier safety/protection findings.
+  [Linux CI](https://github.com/LMhdez/gaslux/actions/runs/51744732723) passed
+  on code `3595daa1e548b1fd564b4d52d5779c16820af896`, not those race or
+  Windows recovery claims. No new AC is promoted on this evidence.
+
+## Snapshot — 2026-12-25 06:46 UTC
 
 - [#638](https://github.com/LMhdez/gaslux/pull/638) merged at
   `6770d3c34caa96d3dd9820613ecf4c50aaa7e0b0`, identical in tree to
@@ -184,8 +222,8 @@ on that commit were successful. This is not global lifecycle acceptance.
 | 13 — Functional findings corrected | IN_PROGRESS | #633 is integrated; #619 and #605 contain bounded candidates. Remaining lifecycle and runtime findings are unresolved. |
 | 14 — Redundancies resolved | PARTIAL | The prior inventory found no whole-PR duplicate/superseded candidate; no speculative closure was made. This does not establish that all redundancies are resolved. |
 | 15 — Unique changes preserved | PARTIAL | #261 is integrated; #619 and #605 candidates and the documentation branch remain published. Preservation of all unique work has not been established. |
-| 16 — Eligible PRs integrated | BLOCKED | #633, #261, #638 and #639 are integrated. #619 and #605 remain draft; remaining eligible work and gates are not fully resolved. The earlier targeted non-draft search found only lab-only [#431](https://github.com/LMhdez/gaslux/pull/431); its 02:51 UTC checks are a historical snapshot, not production eligibility. |
-| 17 — Final CI | IN_PROGRESS | All 13 reported check-runs passed on post-merge `56b602a9`; this is not a global final CI or lifecycle pass. Earlier #605/#619 snapshots and checks do not validate later heads. |
+| 16 — Eligible PRs integrated | BLOCKED | #633, #261 and #638–#640 are integrated. #619 and #605 remain draft; #258 and #360 have scoped blockers in the 07:57 snapshot. Remaining eligible work and gates are not fully resolved. The earlier targeted non-draft search found only lab-only [#431](https://github.com/LMhdez/gaslux/pull/431); its 02:51 UTC checks are a historical snapshot, not production eligibility. |
+| 17 — Final CI | IN_PROGRESS | All 12 reported check-runs passed on post-merge `9b7ba167`; this is not a global final CI or lifecycle pass. Earlier #605/#619 snapshots and checks do not validate later heads. |
 | 18 — Independent review | IN_PROGRESS | Focused technical reviews were performed on candidate scopes; no final independent review covers all mission criteria and lifecycle evidence. |
 | 19 — No critical regressions | IN_PROGRESS | No critical regression is known in the scoped checks; global regression and real lifecycle acceptance remain unproven. |
 | 20 — Safe main/dev reconciliation | BLOCKED | Divergence was 479/719 at 02:31 and 480/719 at 03:08; no broad or unverified merge was attempted. |
@@ -226,6 +264,24 @@ completion; consult each AC's evidence and limits above.
 
 ## Evidence boundaries
 
+- **#360 documentation follow-up, 2026-12-25 08:04 UTC:** local-only
+  documentation commit `2e84efc3de57134a6aea22729bd7aa4cdf6d4976` remains
+  unpublished. The reported publication attempt failed with
+  `Permission to LMhdez/gaslux.git denied to lhernandez_deloitte` / HTTP 403;
+  it was not retried. The [#360 Safety comment](https://github.com/LMhdez/gaslux/pull/360#issuecomment-8059439124)
+  remains the published source for the open candidate findings, not proof of
+  this local commit's publication or a resolution.
+- **#365 Safety finding, 2026-12-25 08:00 UTC:** draft
+  [#365](https://github.com/LMhdez/gaslux/pull/365) remains unmerged at
+  `fed90d3c4d9725cc38a249c452e800bcbe540f00`. The
+  [technical review](https://github.com/LMhdez/gaslux/pull/365#issuecomment-8060418349)
+  reports a MEDIUM finding: the privileged publisher verifies the target blob
+  but does not bind the proposed branch's commit, parent and complete diff;
+  concurrent updates could alter a bot-attributed draft PR. Its PR API request
+  uses a branch name without an exact-SHA precondition; no fix for this finding
+  is implemented on the reviewed head. Integration is blocked pending a
+  fail-closed fix and adversarial tests. The review is not formal approval or
+  evidence of a publication run.
 - **#259 Observer revalidation, 2026-12-25 05:22 UTC:** the original
   [PR](https://github.com/LMhdez/gaslux/pull/259) remains draft at
   `e9055bf6e9d83d5c758b69a3a77a8c4a6fd48748`. GitHub reports five successful
