@@ -151,6 +151,16 @@ completion; consult each AC's evidence and limits above.
 
 ## Evidence boundaries
 
+- **#619 EFI probe, 2026-12-25 03:19 UTC:** [run 51714971866](https://github.com/LMhdez/gaslux/actions/runs/51714971866/job/159867727986)
+  used workflow head `e308ba771a28031536f0fed0f7f894d918c85195` to exercise
+  candidate `9fe3e6c6213bb67ddd35be8a06c4730fc39df378` with pinned public
+  Mint media and a blank QCOW2. The
+  [receipt](https://github.com/LMhdez/gaslux/actions/runs/51714971866/artifacts/17821057664)
+  records Mint live kernel and serial login, a snapshot FD in the workspace,
+  stable source and blank-disk hashes, and no Windows media or installation.
+  `full_lifecycle_verified=false`; the main lifecycle jobs were skipped.
+  This does not establish trusted geometry binding, Windows return or recovery.
+  #619 remained draft at `e0f4acbf52d48e9fab407eb7f6aa8c209d98b11f`.
 - **#261 candidate, 2026-12-25 03:17 UTC:** [run 51715361582](https://github.com/LMhdez/gaslux/actions/runs/51715361582)
   passed contracts and hosted loopback on separate candidate
   `cb6b572cf518218b442666b6d7b22a498ff84613`, not the still-draft PR head
