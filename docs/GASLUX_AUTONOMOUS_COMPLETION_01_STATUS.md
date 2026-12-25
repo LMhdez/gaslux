@@ -71,7 +71,9 @@ on that commit were successful. This is not global lifecycle acceptance.
   disposable blank QCOW2 and no Windows media. It failed: QEMU exited 1 after
   two seconds without reaching a Mint live kernel or login. No installation
   was attempted; this is not evidence that the EFI fix works or that a
-  particular guest-side cause was established.
+  particular guest-side cause was established. At 03:06 UTC #619 advanced to
+  `9fe3e6c6213bb67ddd35be8a06c4730fc39df378`, which adds a disposable writable
+  EFI bootstrap overlay; its commit reports no guest rerun at publication.
 - #605 advanced to `2fa1d880f3ed16fc25dd72f647236059f5f3baba`. Its
   [Linux contracts job](https://github.com/LMhdez/gaslux/actions/runs/51713871765/job/159864159014)
   passed 37 workspace tests, including the proxy deadline regression. This
