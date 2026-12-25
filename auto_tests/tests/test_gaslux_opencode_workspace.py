@@ -5,12 +5,14 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 import gaslux_opencode_workspace as b
 import gaslux_opencode_iterative as i
 import gaslux_opencode_parent_boundary as parent
 import gaslux_opencode_model_proxy as proxy
+import gaslux_opencode_native_dev as native
 
 
 def correct(role="mint"):
@@ -22,6 +24,54 @@ def correct(role="mint"):
 
 
 class WorkspaceTests(unittest.TestCase):
+    def test_native_read_error_categories_are_fixed_and_payload_free(self):
+        secret = "PRIVATE-path-prompt-response-token-id"
+
+        def event(tool, error, status="error"):
+            return {"type": "tool_use", "part": {"tool": tool, "state": {
+                "status": status, "error": error, "input": {"filePath": secret},
+                "output": secret}, "callID": secret}}
+
+        rows = [
+            event("read", "File not found: /" + secret + "\nDid you mean " + secret),
+            event("read", "Cannot read binary file: " + secret),
+            event("read", "Offset 900 is out of range for this file (12 lines)"),
+            event("read", "The user rejected permission to use this specific tool call: " + secret),
+            event("read", secret),
+            event("read", {"message": secret}),
+            event("read", None),
+            event("write", "File not found: " + secret),
+            event("read", "File not found: " + secret, "completed"),
+        ]
+        raw = ("\n".join(map(json.dumps, rows)) + "\n").encode()
+        report = {}
+        native.observe_native(raw + b'{"incomplete":', secret.encode(), report)
+        self.assertEqual(report["read_error_categories"], {
+            "NOT_FOUND": 1, "BINARY": 1, "OFFSET": 1, "PRE_EXEC_DENIAL": 1,
+            "OTHER": 1, "UNAVAILABLE": 2,
+        })
+        self.assertNotIn(secret, json.dumps(report))
+        native.observe_native(raw, b"", report)
+        self.assertEqual(sum(report["read_error_categories"].values()), 7)
+
+    @unittest.skipIf(os.name == "nt", "bounded_process requires POSIX")
+    def test_native_read_error_observed_on_real_process_exit(self):
+        secret = "PRIVATE-path-prompt-response-token-id"
+        row = {"type": "tool_use", "part": {"tool": "read", "state": {
+            "status": "error", "error": "File not found: " + secret,
+            "input": {"filePath": secret}}}}
+        program = "print(" + repr(json.dumps(row)) + ", flush=True)"
+        report = {}
+        with patch.object(native.trial, "check_scratch"):
+            code, raw, _ = native.trial.bounded_process(
+                [sys.executable, "-c", program], Path.cwd(), {"PATH": os.defpath},
+                timeout=5, observe=lambda out, err: native.observe_native(out, err, report))
+        self.assertEqual(code, 0)
+        self.assertEqual(report["read_error_categories"], {"NOT_FOUND": 1})
+        self.assertNotIn(secret, json.dumps(report))
+        with self.assertRaisesRegex(ValueError, "NATIVE_OPERATION_WITNESS"):
+            native.native_events(raw, {"stage_test": True})
+
     def workspace(self, path):
         return b.Workspace(path, {"role": "mint"}, tester=lambda role, src:
                            "RED" if src == b.seed_source(role) else "PASS")

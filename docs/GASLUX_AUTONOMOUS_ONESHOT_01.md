@@ -264,6 +264,27 @@ edit. No new Qwen attempt was made: a causal explanation for the missing edit
 and a tested hypothesis capable of producing one remain open. No acceptance
 gate is relaxed.
 
+### Sanitized read failure observation — 2026-12-25 UTC
+
+The pinned OpenCode
+[CLI](https://github.com/anomalyco/opencode/blob/f4e363c8295fa90a03dddc451882fffe8fbce357/packages/opencode/src/cli/cmd/run.ts#L710-L715)
+emits the complete tool part for an error, and its
+[processor](https://github.com/anomalyco/opencode/blob/f4e363c8295fa90a03dddc451882fffe8fbce357/packages/opencode/src/session/processor.ts#L186-L197)
+sets `state.error` to an error message. The harness already receives this
+event in memory but previously discarded the message. Its existing native
+observation now counts only fixed read-error categories: the pinned read
+tool's [not-found, binary and offset messages](https://github.com/anomalyco/opencode/blob/f4e363c8295fa90a03dddc451882fffe8fbce357/packages/opencode/src/tool/read.ts),
+the existing pre-execution-denial signatures, `OTHER`, or `UNAVAILABLE`
+for a missing/non-string message. No error text, paths, prompts, responses,
+IDs or credentials are retained. Classification is a message-signature hint,
+not independent proof of a cause; unknown or attacker-controlled messages can
+produce `OTHER` or imitate a signature. Counts are recomputed from complete
+events and do not alter any acceptance, sandbox or witness rule.
+
+The historical receipt did not retain the message, so this cannot identify
+the failed read in run 51299425337 retrospectively or explain why Qwen stopped.
+No new inference is implied or authorized by this diagnostic.
+
 ### Linux validation request — 2026-12-25 UTC
 
 The Owner authorized a controlled enable/restore of an existing workflow.

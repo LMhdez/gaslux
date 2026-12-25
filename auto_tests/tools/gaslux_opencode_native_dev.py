@@ -11,6 +11,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import stat
 import tempfile
@@ -615,7 +616,7 @@ def observe_native(raw, stderr, report):
     }
     for key, marker in witnesses.items():
         report[key] = marker in stderr.splitlines(keepends=True)
-    counts, tools = {}, {}
+    counts, tools, read_errors = {}, {}, {}
     for line in raw.splitlines(keepends=True):
         if not line.endswith(b"\n") or not line.strip():
             continue
@@ -634,8 +635,24 @@ def observe_native(raw, stderr, report):
             status = status if status in ("completed", "error") else "other"
             key = name + ":" + status
             tools[key] = tools.get(key, 0) + 1
+            if name == "read" and status == "error":
+                error = state.get("error")
+                if type(error) is not str:
+                    category = "UNAVAILABLE"
+                elif error.startswith("File not found: "):
+                    category = "NOT_FOUND"
+                elif error.startswith("Cannot read binary file: "):
+                    category = "BINARY"
+                elif re.fullmatch(r"Offset [0-9]+ is out of range for this file \([0-9]+ lines\)", error):
+                    category = "OFFSET"
+                elif any(error.lower().startswith(prefix) for prefix in _OPENCODE_PRE_EXEC_DENIAL_PREFIXES):
+                    category = "PRE_EXEC_DENIAL"
+                else:
+                    category = "OTHER"
+                read_errors[category] = read_errors.get(category, 0) + 1
     report["event_counts"] = counts
     report["tool_counts"] = tools
+    report["read_error_categories"] = read_errors
 
 
 def checkpoint_proxy_complete(stats):
