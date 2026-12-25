@@ -17,6 +17,54 @@ POWERSHELL = shutil.which("powershell.exe") or shutil.which("pwsh")
 
 @unittest.skipUnless(POWERSHELL, "Requires PowerShell")
 class CollectorSchedulingTests(unittest.TestCase):
+    def test_host_phase_request_is_exact_bounded_and_closes_port(self):
+        source = seed.WINDOWS_COLLECTOR_PS1
+        start = source.index("function Wait-HostPhaseRequest(")
+        end = source.index('$stage = "start"', start)
+        mocks = r"""
+$RunId = 'run-123'
+$SerialPort = 'COM1'
+function New-Object {
+  $p = [pscustomobject]@{ NewLine = ''; ReadTimeout = 0 }
+  $p | Add-Member ScriptMethod Open { Write-Host 'PORT_OPENED' }
+  $p | Add-Member ScriptMethod Close { Write-Host 'PORT_CLOSED' }
+  $p | Add-Member ScriptMethod WriteLine { param($line) Write-Host $line }
+  $p | Add-Member ScriptMethod ReadLine {
+    if ($env:GASLUX_TEST_LINE -eq 'TIMEOUT') {
+      Start-Sleep -Milliseconds 100
+      throw [TimeoutException]::new()
+    }
+    return $env:GASLUX_TEST_LINE
+  }
+  return $p
+}
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            script = Path(tmp) / "phase-request.ps1"
+            script.write_text(
+                mocks + source[start:end]
+                + "\n$result = Wait-HostPhaseRequest 'return' 1\nWrite-Host \"RESULT=$result\"\n",
+                encoding="utf-8",
+            )
+            for request, accepted in (
+                ("GASLUX_COLLECTOR_REQUEST=return:run-123", True),
+                ("GASLUX_COLLECTOR_REQUEST=return:old-run", False),
+                ("GASLUX_COLLECTOR_REQUEST=post_uninstall:run-123", False),
+                ("gaslux_collector_request=return:run-123", False),
+                ("TIMEOUT", False),
+            ):
+                with self.subTest(request=request):
+                    env = os.environ.copy()
+                    env["GASLUX_TEST_LINE"] = request
+                    result = subprocess.run(
+                        [POWERSHELL, "-NoProfile", "-NonInteractive", "-File", str(script)],
+                        capture_output=True, text=True, timeout=10, env=env,
+                    )
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertIn("GASLUX_COLLECTOR_WAIT=return:run-123", result.stdout)
+                    self.assertIn(f"RESULT={accepted}", result.stdout)
+                    self.assertIn("PORT_CLOSED", result.stdout)
+
     def test_scheduled_startup_advances_return_to_post_uninstall(self):
         mocks = r"""
 function Send-Serial([string]$Line) {
@@ -33,6 +81,11 @@ function Get-CanaryHash { 'c' * 64 }
 function Write-DiskGeometry {}
 function Write-StorageSnapshot {
   if ($env:GASLUX_TEST_STORAGE_FAIL -eq '1') { throw 'storage read failed' }
+}
+function Wait-HostPhaseRequest([string]$RequestedPhase) {
+  Write-Host "WAIT_PHASE=$RequestedPhase"
+  if ($env:GASLUX_TEST_HOST_REQUEST -eq 'FAULT') { throw 'serial failure' }
+  return ($env:GASLUX_TEST_HOST_REQUEST -ceq "$($RequestedPhase):$RunId")
 }
 function New-ScheduledTaskAction { param($Execute, $Argument) @{Argument=$Argument} }
 function New-ScheduledTaskTrigger { param([switch]$AtStartup) 'startup' }
@@ -54,11 +107,13 @@ function Register-ScheduledTask {
             source = source.replace(shutdown, "throw 'test blocked shutdown'", 1)
             script.write_text(source.replace(anchor, mocks + "\n" + anchor, 1), encoding="utf-8")
 
-            def invoke(arguments, *, fail_registration=False, fail_hash=False, fail_storage=False):
+            def invoke(arguments, *, fail_registration=False, fail_hash=False, fail_storage=False,
+                       host_request=""):
                 env = os.environ.copy()
                 env["GASLUX_TEST_REGISTER_FAIL"] = "1" if fail_registration else "0"
                 env["GASLUX_TEST_HASH_FAIL"] = "1" if fail_hash else "0"
                 env["GASLUX_TEST_STORAGE_FAIL"] = "1" if fail_storage else "0"
+                env["GASLUX_TEST_HOST_REQUEST"] = host_request
                 return subprocess.run(
                     [POWERSHELL, "-NoProfile", "-NonInteractive", "-File", str(script), *arguments],
                     capture_output=True, text=True, timeout=30, env=env,
@@ -70,32 +125,61 @@ function Register-ScheduledTask {
                 self.assertEqual(len(actions), 1, result.stdout + result.stderr)
                 return actions[0].split(" -File ", 1)[1].split()[1:]
 
-            baseline = invoke(["-Phase", "baseline", "-ScheduleReturn",
-                               "-ShutdownAfterCollection", "-RunId", "run-123"])
+            baseline = invoke(["-Phase", "baseline", "-ScheduleReturn", "-RequireHostPhaseRequest",
+                               "-ShutdownAfterCollection", "-RunId", "run-123"],
+                              host_request="baseline:run-123")
             return_args = scheduled_args(baseline)
             self.assertIn("TASK_TRIGGER=startup USER=SYSTEM LEVEL=Highest FORCE=False", baseline.stdout)
             self.assertIn("-SchedulePostUninstall", return_args)
+            self.assertIn("-RequireHostPhaseRequest", return_args)
             self.assertIn("GASLUX_SHUTDOWN_REQUEST=baseline", baseline.stdout)
-            returned = invoke(return_args)
+            deferred_baseline = invoke(
+                ["-Phase", "baseline", "-ScheduleReturn", "-RequireHostPhaseRequest",
+                 "-ShutdownAfterCollection", "-RunId", "run-123"]
+            )
+            self.assertIn("GASLUX_COLLECTOR_DEFERRED=baseline", deferred_baseline.stdout)
+            self.assertNotIn("TASK_ARGUMENT=", deferred_baseline.stdout)
+            self.assertNotIn("GASLUX_SHUTDOWN_REQUEST=", deferred_baseline.stdout)
+            for run_id in ("", "not a run", "bad;argument"):
+                invalid = invoke(["-Phase", "baseline", "-ScheduleReturn",
+                                  "-RequireHostPhaseRequest", "-ShutdownAfterCollection",
+                                  "-RunId", run_id])
+                self.assertIn("GASLUX_COLLECTOR_ERROR=baseline/start", invalid.stdout)
+                self.assertNotIn("TASK_ARGUMENT=", invalid.stdout)
+                self.assertNotIn("GASLUX_SHUTDOWN_REQUEST=", invalid.stdout)
+            for request in ("", "return:old-run", "post_uninstall:run-123"):
+                deferred = invoke(return_args, host_request=request)
+                self.assertIn("GASLUX_COLLECTOR_DEFERRED=return", deferred.stdout)
+                self.assertNotIn("TASK_ARGUMENT=", deferred.stdout)
+                self.assertNotIn("GASLUX_WINDOWS_RETURN_OK", deferred.stdout)
+                self.assertNotIn("GASLUX_SHUTDOWN_REQUEST=", deferred.stdout)
+            failed = invoke(return_args, host_request="FAULT")
+            self.assertIn("GASLUX_COLLECTOR_ERROR=return/host_phase_request", failed.stdout)
+            self.assertNotIn("GASLUX_SHUTDOWN_REQUEST=", failed.stdout)
+            returned = invoke(return_args, host_request="return:run-123")
             post_args = scheduled_args(returned)
             self.assertIn("TASK_TRIGGER=startup USER=SYSTEM LEVEL=Highest FORCE=True", returned.stdout)
             self.assertEqual(post_args[post_args.index("-Phase") + 1], "post_uninstall")
             self.assertIn("-ShutdownAfterCollection", post_args)
+            self.assertIn("-RequireHostPhaseRequest", post_args)
             self.assertEqual(post_args[post_args.index("-RunId") + 1], "run-123")
             self.assertIn("GASLUX_WINDOWS_RETURN_OK", returned.stdout)
             self.assertIn("GASLUX_SHUTDOWN_REQUEST=return", returned.stdout)
-            post = invoke(post_args)
+            deferred = invoke(post_args, host_request="return:run-123")
+            self.assertIn("GASLUX_COLLECTOR_DEFERRED=post_uninstall", deferred.stdout)
+            self.assertNotIn("GASLUX_SHUTDOWN_REQUEST=", deferred.stdout)
+            post = invoke(post_args, host_request="post_uninstall:run-123")
             self.assertNotIn("TASK_ARGUMENT=", post.stdout)
             self.assertIn("GASLUX_WINDOWS_UNINSTALL_OK", post.stdout)
             self.assertIn("GASLUX_SHUTDOWN_REQUEST=post_uninstall", post.stdout)
-            failed = invoke(return_args, fail_registration=True)
+            failed = invoke(return_args, fail_registration=True, host_request="return:run-123")
             self.assertIn("GASLUX_COLLECTOR_ERROR=return/schedule", failed.stdout)
             self.assertNotIn("GASLUX_WINDOWS_RETURN_OK", failed.stdout)
-            failed = invoke(return_args, fail_hash=True)
+            failed = invoke(return_args, fail_hash=True, host_request="return:run-123")
             self.assertIn("GASLUX_COLLECTOR_ERROR=return/esp", failed.stdout)
             self.assertNotIn("TASK_ARGUMENT=", failed.stdout)
             self.assertNotIn("GASLUX_WINDOWS_RETURN_OK", failed.stdout)
-            failed = invoke(return_args, fail_storage=True)
+            failed = invoke(return_args, fail_storage=True, host_request="return:run-123")
             self.assertIn("GASLUX_COLLECTOR_ERROR=return/storage", failed.stdout)
             self.assertNotIn("GASLUX_WINDOWS_RETURN_OK", failed.stdout)
 

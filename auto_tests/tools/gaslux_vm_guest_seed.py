@@ -95,6 +95,7 @@ param(
   [switch]$ScheduleReturn,
   [switch]$SchedulePostUninstall,
   [switch]$ShutdownAfterCollection,
+  [switch]$RequireHostPhaseRequest,
   [string]$SerialPort = "COM1",
   [string]$CanaryPath = "C:\ProgramData\Gaslux\canary.txt",
   [string]$RunId = ""
@@ -335,9 +336,35 @@ function Register-NextCollector([string]$NextPhase, [switch]$Replace) {
   $arguments = "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File C:\Windows\GasluxIntegrity.ps1 -Phase $NextPhase"
   if ($NextPhase -eq "return") { $arguments += ' -SchedulePostUninstall' }
   if ($ShutdownAfterCollection) { $arguments += ' -ShutdownAfterCollection' }
+  if ($RequireHostPhaseRequest) { $arguments += ' -RequireHostPhaseRequest' }
   if ($RunId) { $arguments += " -RunId $RunId" }
   $action = New-ScheduledTaskAction -Execute "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -Argument $arguments
   Register-ScheduledTask -TaskName GasluxIntegrityReturn -Action $action -Trigger (New-ScheduledTaskTrigger -AtStartup) -User SYSTEM -RunLevel Highest -Force:$Replace | Out-Null
+}
+
+function Wait-HostPhaseRequest([string]$RequestedPhase, [int]$TimeoutSeconds = 30) {
+  if ($TimeoutSeconds -lt 1 -or $TimeoutSeconds -gt 30) {
+    throw "Invalid host phase request timeout"
+  }
+  $port = New-Object System.IO.Ports.SerialPort $SerialPort, 115200, "None", 8, "One"
+  $port.NewLine = "`n"
+  $port.ReadTimeout = 1000
+  $port.Open()
+  try {
+    $port.WriteLine("GASLUX_COLLECTOR_WAIT=${RequestedPhase}:${RunId}")
+    $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
+    while ([DateTime]::UtcNow -lt $deadline) {
+      try {
+        $line = $port.ReadLine().TrimEnd([char]13)
+        return $line -ceq "GASLUX_COLLECTOR_REQUEST=${RequestedPhase}:${RunId}"
+      } catch {
+        if ($_.Exception.GetBaseException() -isnot [TimeoutException]) { throw }
+      }
+    }
+    return $false
+  } finally {
+    $port.Close()
+  }
 }
 
 $stage = "start"
@@ -349,6 +376,19 @@ trap {
 Send-Serial "GASLUX_COLLECTOR_START=$Phase"
 if ($RunId) {
   Send-Serial "GASLUX_RUN_ID=$RunId"
+}
+if ($RequireHostPhaseRequest) {
+  if ($RunId -cnotmatch '^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$') {
+    throw "Host phase coordination requires a safe, nonempty run ID"
+  }
+  if ($Phase -eq "baseline" -and -not $ScheduleReturn) {
+    throw "Host phase coordination requires a scheduled return collector"
+  }
+  $stage = "host_phase_request"
+  if (-not (Wait-HostPhaseRequest $Phase)) {
+    Send-Serial "GASLUX_COLLECTOR_DEFERRED=$Phase"
+    exit 0
+  }
 }
 if ($SchedulePostUninstall -and ($Phase -ne "return" -or $ScheduleReturn)) {
   throw "Invalid post-uninstall scheduling phase"

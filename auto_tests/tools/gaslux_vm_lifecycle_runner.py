@@ -34,6 +34,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from typing import Any
 import uuid
@@ -67,9 +68,11 @@ LIFECYCLE_PHASES: tuple[LifecyclePhase, ...] = (
 VALID_PLATFORMS = ("windows10-bios-mbr", "windows10-uefi-gpt", "windows11-uefi-gpt")
 SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 SHA40_RE = re.compile(r"^[0-9a-f]{40}$")
+RUN_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 BOOT_NUM_RE = re.compile(r"^Boot([0-9A-Fa-f]{4})\*?\s+(.+)$")
 SHELL_ECHO_RE = re.compile(r"^(?:[\w.@:-]+[~/$#]*\s*[#$>]\s+|(?:echo|printf)\s+)")
 GPT_ESP_TYPE = "c12a7328-f81f-11d2-ba4b-00a0c93ec93b"
+WINDOWS_SERIAL_LIMIT = 8 * 1024 * 1024
 
 
 class SerialConsole:
@@ -78,11 +81,21 @@ class SerialConsole:
     Reuses the proven pattern from origin/dev:auto_tests/tools/gaslux_nobara_vm_lifecycle.py.
     """
 
-    def __init__(self, proc: subprocess.Popen[bytes], log_path: Path) -> None:
+    def __init__(
+        self, proc: subprocess.Popen[bytes], log_path: Path, *, max_bytes: int | None = None
+    ) -> None:
         self.proc = proc
         self.log_path = log_path
         self.log_fh = log_path.open("ab")
         self.buf = bytearray()
+        self.max_bytes = max_bytes
+
+    def _record(self, chunk: bytes) -> None:
+        if self.max_bytes is not None and len(self.buf) + len(chunk) > self.max_bytes:
+            raise HarnessError("Serial output exceeds the configured limit")
+        self.log_fh.write(chunk)
+        self.log_fh.flush()
+        self.buf.extend(chunk)
 
     def read_until(
         self,
@@ -104,9 +117,7 @@ class SerialConsole:
                 chunk = os.read(fd, 4096)
                 if not chunk:
                     break
-                self.log_fh.write(chunk)
-                self.log_fh.flush()
-                self.buf.extend(chunk)
+                self._record(chunk)
             elif self.proc.poll() is not None:
                 break
         tail = self.buf[-2000:].decode("utf-8", errors="replace")
@@ -137,9 +148,28 @@ class SerialConsole:
             chunk = os.read(fd, 4096)
             if not chunk:
                 break
-            self.log_fh.write(chunk)
-            self.log_fh.flush()
-            self.buf.extend(chunk)
+            self._record(chunk)
+
+    def drain_until_eof(
+        self, timeout_s: float = 100.0, stop_event: threading.Event | None = None
+    ) -> None:
+        if self.proc.stdout is None:
+            raise HarnessError("Serial drain requires a QEMU stdout pipe")
+        fd = self.proc.stdout.fileno()
+        deadline = time.monotonic() + timeout_s
+        while time.monotonic() < deadline:
+            if stop_event is not None and stop_event.is_set():
+                raise HarnessError("Serial drain interrupted before EOF")
+            readable, _, _ = select.select(
+                [fd], [], [], max(0.0, min(0.5, deadline - time.monotonic()))
+            )
+            if not readable:
+                continue
+            chunk = os.read(fd, 4096)
+            if not chunk:
+                return
+            self._record(chunk)
+        raise HarnessError("Serial stream did not reach EOF")
 
     def close(self) -> None:
         if not self.log_fh.closed:
@@ -147,6 +177,40 @@ class SerialConsole:
                 self.log_fh.flush()
             finally:
                 self.log_fh.close()
+
+
+def request_windows_collector_phase(
+    console: SerialConsole, phase: str, run_id: str, *, timeout_s: float
+) -> None:
+    if phase not in {"baseline", "return", "post_uninstall"} or not RUN_ID_RE.fullmatch(run_id):
+        raise HarnessError("Invalid Windows collector phase or run ID")
+    deadline = time.monotonic() + timeout_s
+
+    def await_line(line: str) -> None:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError("Windows collector phase request timed out")
+        encoded = line.encode("ascii")
+        try:
+            matched = console.read_until(
+                (encoded + b"\n", encoded + b"\r\n",
+                 b"GASLUX_COLLECTOR_ERROR=", b"GASLUX_COLLECTOR_DEFERRED="),
+                timeout_s=remaining,
+            )
+        except TimeoutError as exc:
+            raise TimeoutError("Windows collector phase marker timed out") from exc
+        if matched.startswith((b"GASLUX_COLLECTOR_ERROR=", b"GASLUX_COLLECTOR_DEFERRED=")):
+            raise HarnessError("Windows collector failed or deferred")
+        lines = bytes(console.buf).decode("utf-8", errors="replace").splitlines()
+        if (lines.count(line) != 1 or any(
+            item.startswith(("GASLUX_COLLECTOR_ERROR=", "GASLUX_COLLECTOR_DEFERRED="))
+            for item in lines
+        )):
+            raise HarnessError("Missing or ambiguous Windows collector phase marker")
+
+    await_line(f"GASLUX_COLLECTOR_WAIT={phase}:{run_id}")
+    console.sendline(f"GASLUX_COLLECTOR_REQUEST={phase}:{run_id}")
+    await_line(f"GASLUX_SHUTDOWN_REQUEST={phase}")
 
 
 def validate_regular_file_path(path: Path, label: str, *, must_exist: bool = True) -> None:
@@ -607,6 +671,31 @@ def confirm_windows_shutdown(proc: subprocess.Popen[Any], monitor) -> dict:
     return confirm_guest_shutdown(proc, monitor, timeout_seconds=90.0, expect_reset=False)
 
 
+def confirm_windows_shutdown_with_console(proc, monitor, console: SerialConsole) -> dict:
+    stop = threading.Event()
+    errors: list[Exception] = []
+
+    def drain() -> None:
+        try:
+            console.drain_until_eof(stop_event=stop)
+        except Exception as exc:
+            errors.append(exc)
+
+    thread = threading.Thread(target=drain, daemon=True)
+    thread.start()
+    try:
+        event = confirm_windows_shutdown(proc, monitor)
+        thread.join(timeout=10)
+        if thread.is_alive():
+            raise HarnessError("Serial stream did not close after QEMU shutdown")
+        if errors:
+            raise HarnessError(f"Serial stream drain failed: {type(errors[0]).__name__}")
+        return event
+    finally:
+        stop.set()
+        thread.join(timeout=2)
+
+
 def verify_windows_shutdown_request(serial_text: str, phase: str, ready_marker: str) -> None:
     """Require the collector's phase-specific request after its completion marker."""
     lines = serial_text.splitlines()
@@ -618,8 +707,13 @@ def verify_windows_shutdown_request(serial_text: str, phase: str, ready_marker: 
         raise HarnessError("Missing or failed guest shutdown request")
 
 
-def post_uninstall_offline_bcd(proc, monitor, serial_log: Path, overlay: Path) -> str:
-    confirm_windows_shutdown(proc, monitor)
+def post_uninstall_offline_bcd(
+    proc, monitor, serial_log: Path, overlay: Path, console: SerialConsole | None = None
+) -> str:
+    if console is None:
+        confirm_windows_shutdown(proc, monitor)
+    else:
+        confirm_windows_shutdown_with_console(proc, monitor, console)
     text = serial_log.read_text(encoding="utf-8", errors="replace")
     verify_windows_shutdown_request(text, "post_uninstall", "GASLUX_WINDOWS_UNINSTALL_OK")
     hashes = guest_seed.parse_windows_integrity_markers(text)
@@ -944,6 +1038,9 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
             snapshot_tmpdir = validate_snapshot_tmpdir(overlay, live_efi_disk, os.environ.get("TMPDIR"))
 
     run_id = (getattr(args, "run_id", None) or "").strip() or uuid.uuid4().hex
+    coordinate_windows = bool(getattr(args, "coordinate_windows_collector", False))
+    if coordinate_windows and not RUN_ID_RE.fullmatch(run_id):
+        raise HarnessError("Windows collector coordination requires a safe run ID")
     interactive_linux = bool(getattr(args, "interactive_linux", False))
     linux_user = getattr(args, "linux_user", None) or "gaslux"
     linux_password = getattr(args, "linux_password", None) or ""
@@ -995,7 +1092,11 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
             phase_iso = iso_path if phase.requires_iso else None
             phase_live_efi = live_efi_disk if phase.boot_from_cdrom else None
             windows = phase.name in {"base_windows_boot", "windows_return_boot"}
-            use_stdio = interactive_linux and not windows and not args.dry_run
+            coordinated_phase = (
+                ("baseline" if phase.name == "base_windows_boot" else "return")
+                if coordinate_windows and windows else None
+            )
+            use_stdio = (interactive_linux and not windows or coordinated_phase is not None) and not args.dry_run
 
             cmd = build_phase_qemu_command(
                 overlay=overlay,
@@ -1174,12 +1275,17 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
                     "env": qemu_env,
                 }
                 proc = subprocess.Popen(cmd, **popen_kwargs)
-                console = SerialConsole(proc, serial_log) if use_stdio else None
+                console = (
+                    SerialConsole(
+                        proc, serial_log,
+                        max_bytes=WINDOWS_SERIAL_LIMIT if coordinated_phase is not None else None,
+                    ) if use_stdio else None
+                )
                 shutdown_event = None
                 exited_before_shutdown = False
                 try:
                     with windows_monitor(qmp_socket) as monitor:
-                        if use_stdio and console is not None:
+                        if use_stdio and not windows and console is not None:
                             driver_phase = (
                                 "update_verify" if phase.name == "update_and_reboot" else phase.name
                             )
@@ -1204,16 +1310,25 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
                             matched = list(phase.default_markers)
                             missing = []
                         else:
+                            if coordinated_phase is not None and console is not None:
+                                request_windows_collector_phase(
+                                    console, coordinated_phase, run_id, timeout_s=args.phase_timeout_seconds
+                                )
                             matched_all, matched, missing = wait_for_serial_markers(
                                 serial_log,
                                 phase.default_markers,
-                                timeout_seconds=args.phase_timeout_seconds,
+                                timeout_seconds=0 if coordinated_phase is not None else args.phase_timeout_seconds,
                                 proc=proc,
                                 require_windows_integrity=windows,
                             )
                             exited_before_shutdown = proc.poll() is not None
                             if windows and matched_all:
-                                shutdown_event = confirm_windows_shutdown(proc, monitor)
+                                if coordinated_phase is not None and console is not None:
+                                    shutdown_event = confirm_windows_shutdown_with_console(
+                                        proc, monitor, console
+                                    )
+                                else:
+                                    shutdown_event = confirm_windows_shutdown(proc, monitor)
                                 phase_id = "baseline" if phase.name == "base_windows_boot" else "return"
                                 verify_windows_shutdown_request(
                                     serial_log.read_text(encoding="utf-8", errors="replace"),
@@ -1361,27 +1476,41 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
                         seed_disk=seed_disk,
                         boot_from_cdrom=False,
                         snapshot=not persist_overlay,
+                        serial_stdio=coordinate_windows,
                     )
                     pu_ok = False
                     pu_error: str | None = None
                     pu_bcd: str | None = None
                     with tempfile.TemporaryFile(dir=tmp_dir) as pu_stderr:
                         pu_proc = subprocess.Popen(
-                            pu_cmd, stdout=subprocess.DEVNULL, stderr=pu_stderr, text=True,
+                            pu_cmd, stdin=subprocess.PIPE if coordinate_windows else None,
+                            stdout=subprocess.PIPE if coordinate_windows else subprocess.DEVNULL,
+                            stderr=pu_stderr, text=not coordinate_windows,
                             env=qemu_env,
+                        )
+                        pu_console = (
+                            SerialConsole(pu_proc, pu_log, max_bytes=WINDOWS_SERIAL_LIMIT)
+                            if coordinate_windows else None
                         )
                         try:
                             with windows_monitor(pu_sock) as pu_monitor:
+                                if pu_console is not None:
+                                    request_windows_collector_phase(
+                                        pu_console, "post_uninstall", run_id,
+                                        timeout_s=args.phase_timeout_seconds,
+                                    )
                                 matched_pu, _, pu_missing = wait_for_serial_markers(
                                     pu_log,
                                     ("GASLUX_WINDOWS_UNINSTALL_OK",),
-                                    timeout_seconds=args.phase_timeout_seconds,
+                                    timeout_seconds=0 if coordinate_windows else args.phase_timeout_seconds,
                                     proc=pu_proc,
                                     require_windows_integrity=True,
                                 )
                                 if not matched_pu:
                                     raise HarnessError(f"Post-uninstall Windows markers missing: {pu_missing}")
-                                pu_bcd = post_uninstall_offline_bcd(pu_proc, pu_monitor, pu_log, overlay)
+                                pu_bcd = post_uninstall_offline_bcd(
+                                    pu_proc, pu_monitor, pu_log, overlay, pu_console
+                                )
                                 if pu_bcd != offline.get("base_windows_boot"):
                                     raise HarnessError("Offline BCD changed after uninstall")
                                 pu_flags, _, _ = guest_seed.verify_windows_integrity_pair(
@@ -1405,6 +1534,8 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
                         except (HarnessError, OSError, ValueError, TimeoutError, subprocess.TimeoutExpired) as exc:
                             pu_error = f"{type(exc).__name__}: {exc}"
                         finally:
+                            if pu_console is not None:
+                                pu_console.close()
                             _terminate_process(pu_proc)
                     post_uninstall_result = {
                         "verified": pu_ok,
@@ -1511,6 +1642,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--ovmf-code")
     parser.add_argument("--ovmf-vars")
     parser.add_argument("--interactive-linux", action="store_true")
+    parser.add_argument("--coordinate-windows-collector", action="store_true",
+                        help="Request return collectors only during their intended Windows phases.")
     parser.add_argument("--linux-user", default="gaslux")
     parser.add_argument("--linux-password", default="")
     parser.add_argument("--persist-overlay", action="store_true")

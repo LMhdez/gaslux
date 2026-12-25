@@ -839,6 +839,41 @@ passed both tests. Running both complete lifecycle/geometry modules on Windows
 failed one Linux `/dev`-specific test and two tests requiring `sh`; rerunning
 with those three excluded passed 39 tests with one existing skip.
 
+#### Windows return-collector phase coordination (2026-12-25 UTC)
+
+At #619 parent
+[`ecddbe61f7ab854056b2fa8c50dbc17087481e1d`](https://github.com/LMhdez/gaslux/commit/ecddbe61f7ab854056b2fa8c50dbc17087481e1d),
+the baseline registered `GasluxIntegrityReturn` at every Windows startup with
+`-ShutdownAfterCollection`. An additional Windows preparation boot would
+therefore be mistaken for the post-Linux return and shut down prematurely.
+
+The candidate makes host-phase coordination an explicit paired opt-in in the
+research workflow and runner. The collector schedules the return and
+post-uninstall tasks with a bounded serial wait; without the exact phase and
+run ID request, the task defers without collecting, rescheduling or requesting
+shutdown. The same opt-in makes the already-consumed baseline collector wait
+for its own request before it registers the return task. The runner requests
+each collector only in its corresponding Windows phase. It drains serial
+output through EOF while waiting for the existing guest-initiated QMP shutdown
+and zero QEMU exit, then rejects late
+collector errors before offline BCD inspection. Coordinated Windows serial
+output is capped at 8 MiB; overflow or missing EOF fails the phase.
+
+This serial exchange is **timing coordination only**: it is neither an
+authenticated guest producer nor transaction/image-chain validation. It does
+not launch the product, prove `reboot-ready`, capture a checkpoint, or enable
+Linux handoff. The unconditional `trusted_transaction_binding_unavailable`
+gate remains closed. The future controller still needs independently verified
+owned image/backing/geometry, product provenance and recovery, as well as an
+authenticated guest transport. The protected workflow checks out trusted main,
+not this candidate, and remains manually disabled; no real VM was run.
+
+Local Windows PowerShell/Python tests exercised the generated collector with
+mock serial/scheduler operations and the runner with mocked QEMU/QMP. A
+platform-filtered run of the lifecycle, guest-seed and collector modules
+completed 56 tests with 10 skips; the three excluded cases require Linux
+`/dev` or `sh`. These tests do not establish guest boot or recovery evidence.
+
 ### Nobara guest lifecycle follow-up (2026-12-24 20:34 UTC)
 
 The existing [Nobara lab workflow](https://github.com/LMhdez/gaslux/actions/runs/51662571893)

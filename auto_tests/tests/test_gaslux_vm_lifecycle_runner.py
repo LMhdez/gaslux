@@ -407,6 +407,186 @@ class VmLifecycleRunnerTests(unittest.TestCase):
                 self.assertFalse(receipt["full_lifecycle_verified"])
                 self.assertFalse(any(row["executed"] for row in receipt["phases"][1:]))
 
+    def test_windows_collector_phase_request_rejects_stale_or_ambiguous_markers(self):
+        class FakeConsole:
+            def __init__(self, chunks):
+                self.chunks = iter(chunks)
+                self.buf = bytearray()
+                self.sent = []
+
+            def read_until(self, patterns, timeout_s):
+                self.buf.extend(next(self.chunks, b""))
+                for pattern in patterns:
+                    if pattern in self.buf:
+                        return pattern
+                raise TimeoutError("marker missing")
+
+            def sendline(self, line):
+                self.sent.append(line)
+
+        for phase in ("baseline", "return", "post_uninstall"):
+            marker = f"GASLUX_COLLECTOR_WAIT={phase}:run-123\n".encode()
+            shutdown = f"GASLUX_SHUTDOWN_REQUEST={phase}\n".encode()
+            console = FakeConsole([marker, shutdown])
+            runner.request_windows_collector_phase(console, phase, "run-123", timeout_s=2)
+            self.assertEqual(console.sent, [f"GASLUX_COLLECTOR_REQUEST={phase}:run-123"])
+
+            for first in (b"", b"GASLUX_COLLECTOR_WAIT=return:stale\n", marker + marker,
+                          b"prefix" + marker, b"GASLUX_COLLECTOR_ERROR=return/start\n" + marker,
+                          b"GASLUX_COLLECTOR_DEFERRED=return\n"):
+                console = FakeConsole([first])
+                with self.assertRaises((runner.HarnessError, TimeoutError)):
+                    runner.request_windows_collector_phase(console, phase, "run-123", timeout_s=2)
+                self.assertEqual(console.sent, [])
+
+            console = FakeConsole([marker, b""])
+            with self.assertRaisesRegex(TimeoutError, "^Windows collector phase marker timed out$"):
+                runner.request_windows_collector_phase(console, phase, "run-123", timeout_s=2)
+            console = FakeConsole([marker, b"GASLUX_COLLECTOR_ERROR=return/storage\n"])
+            with self.assertRaises(runner.HarnessError):
+                runner.request_windows_collector_phase(console, phase, "run-123", timeout_s=2)
+        with self.assertRaises(runner.HarnessError):
+            runner.request_windows_collector_phase(FakeConsole([]), "return", "bad id", timeout_s=2)
+
+    def test_serial_drain_reads_through_eof_and_fails_on_incomplete_stream(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            proc = mock.Mock()
+            proc.stdout.fileno.return_value = 19
+            proc.poll.return_value = 0
+            path = Path(tmp) / "serial.log"
+            console = runner.SerialConsole(proc, path)
+            try:
+                with mock.patch.object(runner.select, "select", return_value=([19], [], [])), \
+                     mock.patch.object(runner.os, "read", side_effect=[b"late error\n", b""]):
+                    console.drain_until_eof()
+                self.assertEqual(path.read_bytes(), b"late error\n")
+                with self.assertRaises(runner.HarnessError):
+                    console.drain_until_eof(timeout_s=0)
+                proc.stdout = None
+                with self.assertRaises(runner.HarnessError):
+                    console.drain_until_eof()
+            finally:
+                console.close()
+            limited = runner.SerialConsole(mock.Mock(), Path(tmp) / "limited.log", max_bytes=2)
+            try:
+                with self.assertRaises(runner.HarnessError):
+                    limited._record(b"large")
+                self.assertEqual(limited.log_path.read_bytes(), b"")
+            finally:
+                limited.close()
+
+    def test_missing_baseline_phase_request_blocks_offline_and_handoff(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            overlay = root / "overlay.qcow2"
+            overlay.touch()
+            args = runner.parse_args([
+                "--overlay", str(overlay), "--persist-overlay", "--force-tcg",
+                "--firmware", "uefi-gpt", "--distro", "mint", "--run-id", "run-123",
+                "--ovmf-code", str(overlay), "--ovmf-vars", str(overlay),
+                "--coordinate-windows-collector", "--evidence-dir", tmp,
+                "--receipt", str(root / "receipt.json"),
+            ])
+            proc = mock.Mock(returncode=0)
+            proc.poll.return_value = 0
+            with mock.patch.object(runner.subprocess, "Popen", return_value=proc) as spawn, \
+                 mock.patch.object(runner, "windows_monitor"), \
+                 mock.patch.object(runner, "request_windows_collector_phase", side_effect=TimeoutError), \
+                 mock.patch.object(runner, "confirm_windows_shutdown") as shutdown, \
+                 mock.patch.object(runner, "offline_bcd") as audit:
+                receipt = runner.run_lifecycle(args)
+            self.assertEqual(spawn.call_count, 1)
+            shutdown.assert_not_called()
+            audit.assert_not_called()
+            self.assertFalse(receipt["phases"][0]["verified"])
+            self.assertFalse(any(row["executed"] for row in receipt["phases"][1:]))
+            self.assertFalse(receipt["full_lifecycle_verified"])
+
+    def test_return_consumer_requires_clean_qmp_shutdown_before_offline_audit(self):
+        for clean, late_failure in ((False, ""), (True, ""), (True, "error"), (True, "no-eof")):
+            with self.subTest(clean=clean, late_failure=late_failure), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                overlay = root / "overlay.qcow2"
+                overlay.touch()
+                args = runner.parse_args([
+                    "--overlay", str(overlay), "--persist-overlay", "--force-tcg",
+                    "--firmware", "uefi-gpt", "--distro", "mint", "--run-id", "run-123",
+                    "--ovmf-code", str(overlay), "--ovmf-vars", str(overlay),
+                    "--coordinate-windows-collector", "--evidence-dir", tmp,
+                    "--receipt", str(root / "receipt.json"),
+                ])
+                commands = []
+                sent = []
+
+                def start(cmd, **kwargs):
+                    commands.append(cmd)
+                    if len(commands) == 1:
+                        (root / "base_windows_boot-serial.log").write_text(
+                            "GASLUX_WIN_READY\nGASLUX_SHUTDOWN_REQUEST=baseline\n"
+                            + "".join(f"GASLUX_INTEGRITY_{key}={'a'*64}\n"
+                                      for key in ("ESP", "WINRE", "DATA")),
+                            encoding="utf-8",
+                        )
+                    proc = mock.Mock(returncode=0)
+                    proc.poll.side_effect = [None, 0]
+                    return proc
+
+                class FakeConsole:
+                    def __init__(self, proc, path, *, max_bytes=None):
+                        self.buf = bytearray()
+                        self.path = path
+                        self.phase = "baseline" if path.name.startswith("base_") else "return"
+                        self.reads = 0
+
+                    def read_until(self, patterns, timeout_s):
+                        self.reads += 1
+                        if self.reads == 1:
+                            chunk = f"GASLUX_COLLECTOR_WAIT={self.phase}:run-123\n".encode()
+                        else:
+                            ready = "GASLUX_WIN_READY" if self.phase == "baseline" else "GASLUX_WINDOWS_RETURN_OK"
+                            chunk = (
+                                ready + "\n"
+                                + "".join(f"GASLUX_INTEGRITY_{key}={'a'*64}\n"
+                                          for key in ("ESP", "WINRE", "DATA"))
+                                + f"GASLUX_SHUTDOWN_REQUEST={self.phase}\n"
+                            ).encode()
+                        self.buf.extend(chunk)
+                        self.path.write_bytes(self.buf)
+                        return next(pattern for pattern in patterns if pattern in self.buf)
+
+                    def sendline(self, line):
+                        sent.append(line)
+
+                    def drain_until_eof(self, stop_event=None):
+                        if self.phase == "return" and late_failure == "no-eof":
+                            raise runner.HarnessError("Serial stream did not reach EOF")
+                        if self.phase == "return" and late_failure == "error":
+                            self.buf.extend(b"GASLUX_COLLECTOR_ERROR=return/shutdown\n")
+                            self.path.write_bytes(self.buf)
+
+                    def close(self):
+                        pass
+
+                event = {"event": "SHUTDOWN", "data": {"guest": True, "reason": "guest-shutdown"}}
+                shutdown = [event, event if clean else runner.HarnessError("abnormal QEMU exit")]
+                phases = (runner.LIFECYCLE_PHASES[0], runner.LIFECYCLE_PHASES[3])
+                with mock.patch.object(runner, "LIFECYCLE_PHASES", phases), \
+                     mock.patch.object(runner.subprocess, "Popen", side_effect=start), \
+                     mock.patch.object(runner, "windows_monitor"), \
+                     mock.patch.object(runner, "SerialConsole", FakeConsole), \
+                     mock.patch.object(runner, "confirm_windows_shutdown", side_effect=shutdown), \
+                     mock.patch.object(runner, "offline_bcd", return_value="b" * 64) as audit:
+                    receipt = runner.run_lifecycle(args)
+
+                self.assertEqual(len(commands), 2)
+                self.assertIn("stdio", commands[0])
+                self.assertIn("stdio", commands[1])
+                self.assertEqual(sent, ["GASLUX_COLLECTOR_REQUEST=baseline:run-123",
+                                        "GASLUX_COLLECTOR_REQUEST=return:run-123"])
+                self.assertEqual(audit.call_count, 2 if clean and not late_failure else 1)
+                self.assertEqual(receipt["phases"][1]["verified"], clean and not late_failure)
+                self.assertFalse(receipt["full_lifecycle_verified"])
+
     def test_linux_handoff_never_starts_without_host_transaction_binding(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -439,12 +619,17 @@ class VmLifecycleRunnerTests(unittest.TestCase):
                 proc.poll.side_effect = [None, 0]
                 return proc
 
-            for interactive in (False, True):
-                with self.subTest(interactive=interactive):
+            for interactive, coordinated in ((False, False), (True, False), (False, True), (True, True)):
+                with self.subTest(interactive=interactive, coordinated=coordinated):
                     args.interactive_linux = interactive
+                    args.coordinate_windows_collector = coordinated
                     spawned.clear()
                     with mock.patch.object(runner.subprocess, "Popen", side_effect=start) as spawn, \
                          mock.patch.object(runner, "windows_monitor"), \
+                         mock.patch.object(runner, "request_windows_collector_phase"), \
+                         mock.patch.object(runner, "confirm_windows_shutdown_with_console", return_value={
+                             "event": "SHUTDOWN", "data": {"guest": True, "reason": "guest-shutdown"},
+                         }), \
                          mock.patch.object(runner, "confirm_windows_shutdown", return_value={
                              "event": "SHUTDOWN", "data": {"guest": True, "reason": "guest-shutdown"},
                          }), \
@@ -540,6 +725,8 @@ class VmLifecycleRunnerTests(unittest.TestCase):
         self.assertIn('virt-customize --no-network --format qcow2 -a "$OVERLAY_IMG"', runner_step)
         self.assertIn("--firstboot-command", runner_step)
         self.assertIn("-Phase baseline -ScheduleReturn -ShutdownAfterCollection", runner_step)
+        self.assertIn("-RequireHostPhaseRequest -RunId", runner_step)
+        self.assertIn("--coordinate-windows-collector", runner_step)
         collector = runner.guest_seed.WINDOWS_COLLECTOR_PS1
         self.assertIn("New-ScheduledTaskTrigger -AtStartup", collector)
         self.assertLess(collector.index('Register-NextCollector "return"'), collector.index("GASLUX_WIN_READY"))
