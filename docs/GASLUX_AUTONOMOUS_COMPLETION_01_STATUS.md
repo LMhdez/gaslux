@@ -63,6 +63,21 @@ on that commit were successful. This is not global lifecycle acceptance.
   in the [Q4OS dossier](distro-backends/Q4OS.md), not a substitute for the
   PR's remaining work or installation evidence.
 
+### Later candidate checks — 2026-12-25 03:05 UTC
+
+- #619 advanced to `ae6f5bc742558e9f49acf935ba5097b9348bb855`. The isolated
+  [EFI probe 51713812368](https://github.com/LMhdez/gaslux/actions/runs/51713812368/job/159863976643)
+  tested candidate `f0b45e3d64708297421736700360512f8a94cf7b` with a
+  disposable blank QCOW2 and no Windows media. It failed: QEMU exited 1 after
+  two seconds without reaching a Mint live kernel or login. No installation
+  was attempted; this is not evidence that the EFI fix works or that a
+  particular guest-side cause was established.
+- #605 advanced to `2fa1d880f3ed16fc25dd72f647236059f5f3baba`. Its
+  [Linux contracts job](https://github.com/LMhdez/gaslux/actions/runs/51713871765/job/159864159014)
+  passed 37 workspace tests, including the proxy deadline regression. This
+  supersedes the earlier lack of Linux validation for that scoped suite only;
+  Qwen inference, an accepted edit/test and witness recovery remain unproven.
+
 ## Acceptance criteria
 
 | AC | Status | Evidence and limits |
