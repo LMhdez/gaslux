@@ -65,8 +65,11 @@ For byte or text responses, the candidate now enforces the smaller request
 and verifier budget on the UTF-8 body before JSON parsing as well as on
 canonical JSON. A pre-parsed mapping has no original wire bytes to measure;
 callers requiring a wire-size guarantee must pass bytes or text. The request
-schema is validated before its budget is used. This change awaits its own
-candidate-specific Linux CI and independent review.
+schema is validated before its budget is used. On 2026-12-25 06:20 UTC,
+[run 51738583824](https://github.com/LMhdez/gaslux/actions/runs/51738583824)
+passed at `1c94b08308c2c2a520ffb8837f17b7c564a1e6ad`: 102 tests, frozen
+dependency check, Ruff and the ephemeral swtpm probe. This does not prove a
+guest, boot or independent attestation. The change awaits independent review.
 
 On 2026-12-25 UTC, the follow-up passed 91 quote, response and screenshot
 tests locally under Linux WSL (Python 3.12.16, pytest 9.2.0, cryptography
