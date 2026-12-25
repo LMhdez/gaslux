@@ -151,6 +151,18 @@ completion; consult each AC's evidence and limits above.
 
 ## Evidence boundaries
 
+- **#261 candidate, 2026-12-25 03:17 UTC:** [run 51715361582](https://github.com/LMhdez/gaslux/actions/runs/51715361582)
+  passed contracts and hosted loopback on separate candidate
+  `cb6b572cf518218b442666b6d7b22a498ff84613`, not the still-draft PR head
+  `3af4bfee37b8c1aa5bf140ae75d12256c9838908`. Its
+  [receipt](https://github.com/LMhdez/gaslux/actions/runs/51715361582/artifacts/17821535233)
+  records a regular 128 MiB image, restored blank baseline, read-only NTFS
+  mount, unchanged image and cleanup. Environment/VM claims are locally
+  forgeable; the result depends on hosted infrastructure and does not prove
+  Windows recovery. The explicit `dev` dispatch requires the workflow to
+  exist on default `main`, where it is not registered; no main change is
+  authorized by this result. The original-head Safety finding remains scoped
+  to that head until the corrected composition is reviewed and integrated.
 - **#636, 2026-12-25 03:17 UTC:** [the Pop synthetic-classifier draft](https://github.com/LMhdez/gaslux/pull/636)
   closed without merge at `6cf4bfc0912cb94b2cd7d1567ed63f8befc68869`.
   [Review](https://github.com/LMhdez/gaslux/pull/636#issuecomment-8054341622)
