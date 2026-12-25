@@ -245,6 +245,8 @@ A [PR #393](https://github.com/LMhdez/gaslux/pull/393) foi integrada em `dev` no
 
 ## Reconciliação e suspensão de integrações — 2026-12-24 UTC
 
+**Disposição posterior de #425 — 2026-12-25 02:49 UTC:** a [issue #425](https://github.com/LMhdez/gaslux/issues/425) foi fechada às 02:49:49 UTC após [disposição técnica independente](https://github.com/LMhdez/gaslux/issues/425#issuecomment-8053876898). A evidência anterior compara o helper original com a formatação `d68d2c42dbd38ade09a42b8cbebc46c7c4b3d897` pelo mesmo AST; [#461](https://github.com/LMhdez/gaslux/pull/461), merge `62b9f811c876e20f8e6655da1f3bd7f464fc482a`, é ancestral de `dev@e9ff6c6b85ce1581da100b7d11d5d536d9da81b2` e preserva os oito gates e flags falsas para dicionários comuns. O contrato integrado rejeita subclasses de `dict` e objetos com `.get`, restringindo fail-closed a execução de métodos arbitrários; não há equivalência universal. A disposição não é aprovação formal GitHub nem evidência de instalação, VM, recuperação ou release. As observações de estado anteriores permanecem snapshots históricos.
+
 Observação remota posterior às integrações: `dev` `81b4e86c93fe59ebf4b8e47d70310f96478c92f9`, `main` `e4095d4bcc4238fe0c82618256757f93ed21447c`, **75 PRs abertas, 14 issues abertas e zero releases**. Estes números são um checkpoint, não um estado final do produto.
 
 - [#629](https://github.com/LMhdez/gaslux/pull/629) integrou a correção da preservação de branches no commit `196ac018a721fb1b8d2cec591c30e6ac7bf096c5`; #623 ficou integrada por ancestralidade.

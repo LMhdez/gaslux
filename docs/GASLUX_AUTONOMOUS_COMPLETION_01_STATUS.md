@@ -56,6 +56,15 @@ to a pass.
 
 ## Evidence boundaries
 
+- **M01–M20 crosswalk:** unresolved. Definitions for M01–M20 were not found in
+  the repository, searchable session history, or GitHub issue/PR search on
+  2026-12-25. No mapping to AC01–25, equivalence of numbering, or completion
+  status can be established without the original criteria.
+- **Later issue disposition:** [#425](https://github.com/LMhdez/gaslux/issues/425)
+  closed at 2026-12-25 02:49:49 UTC after the documented
+  [technical disposition](https://github.com/LMhdez/gaslux/issues/425#issuecomment-8053876898).
+  This does not establish installation, recovery, release or formal GitHub
+  approval evidence; the open-work counts above remain the earlier snapshot.
 - [#261 Linux loopback run 51658245160](https://github.com/LMhdez/gaslux/actions/runs/51658245160)
   exercised a disposable 128 MiB regular-file loopback and read-only
   `mount.ntfs-3g`; it did not prove installation or recovery and ran before the
