@@ -963,3 +963,46 @@ skip: installed OpenCode was not opted in). These are offline tests, not a
 native inference or isolation proof. At observation, the main branch ref
 also pointed to `e4095d4`; the PR API's base SHA field instead reported
 `07885afb86a48ad44aeefefabaa342aa3bfa495b`.
+
+### Qwen execution-route recheck — 2026-12-25 10:35 UTC
+
+Authenticated as `LMhdez`, the Actions
+[workflow API](https://api.github.com/repos/LMhdez/gaslux/actions/workflows/427057385)
+returned **HTTP 200** with this response body:
+
+```json
+{"id":427057385,"node_id":"W_kwDOVwhDG84ZdGDp","name":"Gaslux autonomous GitHub agents","path":".github/workflows/gaslux-agent-clock.yml","state":"disabled_manually","created_at":"2026-11-22T18:49:47.000+00:00","updated_at":"2026-12-24T20:50:36.000+00:00","url":"https://api.github.com/repos/LMhdez/gaslux/actions/workflows/427057385","html_url":"https://github.com/LMhdez/gaslux/blob/main/.github/workflows/gaslux-agent-clock.yml","badge_url":"https://github.com/LMhdez/gaslux/workflows/Gaslux%20autonomous%20GitHub%20agents/badge.svg"}
+```
+
+`disabled_manually` is distinct from GitHub's
+[`disabled_inactivity`](https://docs.github.com/en/rest/actions/workflows#get-a-workflow)
+state; GitHub also assigns it when its disable API is called. It establishes
+the reported disablement category, not who disabled it or whether the motive
+was a security gate; the response and existing run history do not establish
+that reason. Treat the pause as intentional and do not bypass it. The exact
+main and #605 workflow files include a 15-minute schedule and `workflow_run`
+triggers in addition to the local-only dispatch, so enabling the workflow
+would expose more than a single probe. Its Ollama setup also writes to `/tmp`,
+which is prohibited for this task.
+
+At this observation, #605 was `d31fb443d7945bece78fea75bcbb8250c56744de`,
+main was `e4095d4bcc4238fe0c82618256757f93ed21447c`, and dev was
+`32ef2b895030e67e0af872026cec1a278db4b5f4`. The separate feature-factory and
+builder workflow resources were also `disabled_manually`. GitHub reported
+the research-model and observer-rank resources active, but those workflow
+files were absent from both observed main and #605 and present on dev. The
+dev research-model workflow runs two model variants for a different JSON
+patch task and uses `/tmp`; the observer workflow targets a different ranking
+task and also uses `/tmp`. Neither tests this native OpenCode hypothesis.
+Active integrator CI is offline only. Resource state alone is not proof that
+a workflow is dispatchable on the intended ref.
+
+The local pinned Ollama model was unavailable, Docker's Linux daemon was not
+running, and WSL listed only a stopped Docker Desktop distribution. No workflow,
+probe or permission was enabled or dispatched; no inference was repeated.
+A concrete future route is a separately reviewed, explicitly authorized
+single-shot Linux runner for this exact gap and pinned candidate/dev/model,
+with project-local scratch, no Publisher credentials, and the existing
+Bubblewrap, Landlock, proxy, budgets, witness and independent acceptance
+unchanged. Its `/tmp` usage must first be resolved without weakening those
+boundaries; no such ready route was established by this check.
