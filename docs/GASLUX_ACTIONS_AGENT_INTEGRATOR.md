@@ -43,3 +43,15 @@ The Integrator also listens to GitHub's `workflow_run: completed` notification f
 
 The job still performs its own read-only source/PR selection, complete Windows WPF build + MSTest on the exact immutable candidate, and a final privileged dev-only merge gate. A GitHub event notification is not an approval, and cannot bypass either acceptance step.
 
+## Linux generator and proxy contracts update (2026-12-25 UTC)
+
+The existing Ubuntu `adversarial_contracts` job on PRs also runs
+`python3 -B -m unittest discover -s auto_tests/tests -p test_gaslux_opencode_dev_generator.py -v`.
+This is the offline contract suite for the dev generator and its native model
+proxy; it does not invoke a model. The job retains the workflow's existing
+`contents: read` permission, and its trigger, job conditions, Windows
+acceptance and privileged Integrator merge gate are unchanged. Validation on
+PR #605 head `87f4f2664f005bb84200043a95b55d1624957572` passed 85 tests
+(one skipped) in 1.408 seconds: run
+https://github.com/LMhdez/gaslux/actions/runs/51756763539.
+
