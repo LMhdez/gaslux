@@ -7,6 +7,25 @@ revalidated at this snapshot.
 `PASS` applies only to the stated scope; pending or skipped work is not promoted
 to a pass.
 
+## Current snapshot — 2026-12-25 05:16 UTC
+
+- `dev`: `779aeeaf46a17d81f1131423e5309ff17d65a89f`; `main`:
+  `e4095d4bcc4238fe0c82618256757f93ed21447c`. [main...dev](https://github.com/LMhdez/gaslux/compare/main...dev)
+  is 482 ahead / 719 behind. GitHub search returned 74 open PRs and 13 open
+  issues; these are aggregate counts, not a renewed inventory.
+- [#619](https://github.com/LMhdez/gaslux/pull/619) `ecddbe61f7ab854056b2fa8c50dbc17087481e1d`,
+  [#605](https://github.com/LMhdez/gaslux/pull/605) `470d66902b0cc4a87d50f607cdd60c004990da45`
+  and [#258](https://github.com/LMhdez/gaslux/pull/258) `590941206186ad07207b60cea016781d47f5d5ec`
+  remain open drafts.
+- [#637](https://github.com/LMhdez/gaslux/pull/637) merged at `779aeeaf46a17d81f1131423e5309ff17d65a89f`;
+  its tree matches `04cf91970b1791ac39f910404a88b9571087f331`.
+  The 12 reported post-merge check-runs succeeded
+  ([evidence](https://github.com/LMhdez/gaslux/pull/637#issuecomment-8055415875));
+  this is not global regression or lifecycle acceptance.
+- Workflow [427105188](https://api.github.com/repos/LMhdez/gaslux/actions/workflows/427105188)
+  and workflow [427057385](https://api.github.com/repos/LMhdez/gaslux/actions/workflows/427057385)
+  are `disabled_manually`; no autonomous scheduled updater is implied.
+
 ## Historical baseline — 2026-12-25 02:31 UTC
 
 - `main`: `e4095d4bcc4238fe0c82618256757f93ed21447c`
