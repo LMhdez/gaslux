@@ -952,3 +952,14 @@ Ruff `--select F,E4,E7,E9` and `git diff --check` passed. These checks do not pr
 Linux isolation or model behavior. The existing Qwen workflow was
 `disabled_manually`; the local Linux/Docker runtime was unavailable. It was
 not enabled or dispatched, and no Qwen retry or accepted candidate is claimed.
+
+At 2026-12-25 10:31 UTC, Linux
+[CI job 160047596913](https://github.com/LMhdez/gaslux/actions/runs/51770845022/job/160047596913)
+passed on synthetic merge `72427375627d2f7d60d6608270165321531d1b38`,
+with parents main `e4095d4bcc4238fe0c82618256757f93ed21447c` and candidate
+`535a05baff93a004e9b10fb8bf1121797129ae0d`. The generator suite ran 88 tests
+(one skip because `posix` is available); the deadline suite ran five (one
+skip: installed OpenCode was not opted in). These are offline tests, not a
+native inference or isolation proof. At observation, the main branch ref
+also pointed to `e4095d4`; the PR API's base SHA field instead reported
+`07885afb86a48ad44aeefefabaa342aa3bfa495b`.
