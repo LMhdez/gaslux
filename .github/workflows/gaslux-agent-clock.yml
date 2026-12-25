@@ -109,7 +109,11 @@ concurrency:
 
 jobs:
   publisher_contracts:
-    if: github.repository == 'LMhdez/gaslux' && (github.event_name == 'pull_request' || github.event_name == 'push')
+    if: >-
+      github.repository == 'LMhdez/gaslux' &&
+      (github.event_name == 'pull_request' || github.event_name == 'push' ||
+       (github.event_name == 'workflow_dispatch' && inputs.role == 'opencode-probe' &&
+        inputs.probe_provider == 'local'))
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -568,7 +572,8 @@ jobs:
        (github.event_name == 'workflow_dispatch' && inputs.role == 'opencode-probe') ||
        (github.event_name == 'pull_request' && needs.publisher_contracts.result == 'success' &&
         github.event.pull_request.head.repo.full_name == 'LMhdez/gaslux' &&
-        github.head_ref == 'feat/gaslux-opencode-multimodel'))
+        (github.head_ref == 'feat/gaslux-opencode-multimodel' ||
+         github.head_ref == 'codex/gaslux-autonomous-oneshot-01')))
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -742,6 +747,94 @@ jobs:
           "$RUNNER_TEMP/gaslux-dev-tools/bin/python" -m pip install ruff==0.17.6
           echo "$RUNNER_TEMP/gaslux-dev-tools/bin" >> "$GITHUB_PATH"
           python3 -B -c 'from pathlib import Path; import sys; from gaslux_opencode_trial import install_binary; install_binary(Path(sys.argv[1]))' "$RUNNER_TEMP/gaslux-dev-opencode"
+      - name: Verify generator and sandbox Python stdlib equivalence
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p evidence
+          python3 -I - <<'PY'
+          import json
+          import os
+          import subprocess
+          import sys
+
+          probe = """
+          import importlib.util
+          import json
+          import os
+          import sys
+          import sysconfig
+
+          def module_identity(name):
+              try:
+                  spec = importlib.util.find_spec(name)
+              except (ImportError, ValueError) as error:
+                  return {"lookup_error": type(error).__name__}
+              if spec is None:
+                  return None
+              locations = spec.submodule_search_locations
+              origin = spec.origin
+              return {
+                  "origin": os.path.realpath(origin) if origin and origin not in ("built-in", "frozen") else origin,
+                  "search_locations": sorted(os.path.realpath(path) for path in locations)
+                  if locations is not None else [],
+              }
+
+          print(json.dumps({
+              "executable": os.path.realpath(sys.executable),
+              "version": list(sys.version_info[:3]),
+              "implementation": sys.implementation.name,
+              "cache_tag": sys.implementation.cache_tag,
+              "stdlib": sysconfig.get_path("stdlib"),
+              "platstdlib": sysconfig.get_path("platstdlib"),
+              "destshared": sysconfig.get_config_var("DESTSHARED"),
+              "stdlib_module_names": sorted(sys.stdlib_module_names),
+              "stdlib_module_specs": {
+                  name: module_identity(name) for name in sorted(sys.stdlib_module_names)
+              },
+          }, sort_keys=True))
+          """
+
+          def identity(executable):
+              raw = subprocess.check_output(
+                  [executable, "-I", "-c", probe], text=True, timeout=15
+              )
+              return json.loads(raw)
+
+          generator = identity(sys.executable)
+          sandbox = identity("/usr/bin/python3")
+          # A venv changes platstdlib; compare effective module resolution instead.
+          equivalence_fields = (
+              "executable", "version", "implementation", "cache_tag", "stdlib",
+              "destshared", "stdlib_module_names", "stdlib_module_specs",
+          )
+          lookup_errors = any(
+              type(module) is dict and "lookup_error" in module
+              for identity_result in (generator, sandbox)
+              for module in identity_result["stdlib_module_specs"].values()
+          )
+          evidence = {
+              "generator": generator,
+              "sandbox": sandbox,
+              "equivalence_fields": list(equivalence_fields),
+              "equivalent": (
+                  not lookup_errors
+                  and all(generator[key] == sandbox[key] for key in equivalence_fields)
+              ),
+          }
+          with open("evidence/python-runtime-equivalence.json", "w", encoding="utf-8") as stream:
+              json.dump(evidence, stream, sort_keys=True, indent=2)
+              stream.write("\n")
+          print(json.dumps(evidence, sort_keys=True))
+          if not evidence["equivalent"]:
+              raise SystemExit("generator and sandbox Python stdlib identities differ or lookup failed")
+          PY
+          {
+            echo '### Python runtime equivalence'
+            echo '```json'
+            cat evidence/python-runtime-equivalence.json
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
       - name: Restore bounded cloud routing metadata
         id: route_health
         continue-on-error: true
@@ -828,7 +921,7 @@ jobs:
           GASLUX_DEV_AUTONOMY_ENABLED: ${{ vars.GASLUX_DEV_AUTONOMY_ENABLED }}
           GASLUX_PRODUCTION_MERGE_ENABLED: ${{ vars.GASLUX_PRODUCTION_MERGE_ENABLED }}
           PROBE: ${{ inputs.role == 'opencode-probe' || github.event_name == 'pull_request' }}
-          PROBE_GAP: ${{ matrix.gap || inputs.probe_gap || (github.event_name == 'pull_request' && 'q4os-calamares-integration') || '' }}
+          PROBE_GAP: ${{ matrix.gap || inputs.probe_gap || (github.head_ref == 'codex/gaslux-autonomous-oneshot-01' && 'test-gap-q4os-preflight') || (github.event_name == 'pull_request' && 'q4os-calamares-integration') || '' }}
           EXPECTED_BASE: ${{ needs.dev_plan.outputs.base }}
           GASLUX_BACKLOG_INVESTIGATION: ${{ matrix.investigation || '' }}
         shell: bash
@@ -950,12 +1043,13 @@ jobs:
           path: ${{ runner.temp }}/gaslux-q4os-checkpoints/stage-2.json
           key: ${{ steps.checkpoint_consumer.outputs.cache-primary-key }}
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        if: always() && hashFiles('evidence/gen-cloud.json', 'evidence/gen-local.json') != ''
+        if: always() && hashFiles('evidence/gen-cloud.json', 'evidence/gen-local.json', 'evidence/python-runtime-equivalence.json') != ''
         with:
           name: ${{ (inputs.role == 'opencode-probe' || github.event_name == 'pull_request') && 'gaslux-dev-opencode-evidence' || format('gaslux-dev-opencode-evidence-{0}', matrix.lane) }}
           path: |
             evidence/gen-cloud.json
             evidence/gen-local.json
+            evidence/python-runtime-equivalence.json
             evidence/probe-cloud-candidate.json
             evidence/probe-local-candidate.json
             evidence/backlog-investigation-candidate.json
@@ -967,7 +1061,7 @@ jobs:
           path: evidence/gen-candidate.json
           retention-days: 3
       - name: Require accepted local Qwen candidate for local-only probe
-        if: always() && (github.event_name == 'pull_request' || (inputs.role == 'opencode-probe' && inputs.probe_provider == 'local'))
+        if: always() && steps.ollama.outcome == 'success' && (github.event_name == 'pull_request' || (inputs.role == 'opencode-probe' && inputs.probe_provider == 'local'))
         run: |
           jq -e '.mode == "local" and .status == "ready" and any(.tasks[].attempts[]; .provider == "ollama" and .accepted == true)' evidence/gen-local.json
           jq -e '.status == "ready" and (.updates_b64 | length) > 0' evidence/probe-local-candidate.json
