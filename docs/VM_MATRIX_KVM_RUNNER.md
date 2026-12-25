@@ -2,6 +2,32 @@
 
 This document describes how `.github/workflows/gaslux-vm-matrix.yml` executes disposable QEMU/KVM validation against the private Windows 11 Enterprise LTSC 2024 Evaluation base image stored in Cloudflare R2.
 
+## Lifecycle platform identity limitation (2026-12-25 10:01 UTC)
+
+A direct read of the lifecycle artifacts from
+[run 51454444033](https://github.com/LMhdez/gaslux/actions/runs/51454444033)
+and [run 51656318600](https://github.com/LMhdez/gaslux/actions/runs/51656318600)
+found that the artifacts labelled Windows 11 and Windows 10 respectively have
+byte-identical 950-byte baseline serial logs, SHA-256
+`63eab9f8b61a7931f8afefff4ed9153faf88cbef971acdaab653daa579f1904d`.
+Their ESP, WinRE and DATA baseline hashes also match; their BCD hashes differ.
+Both 3,831-byte Mint handoff logs match SHA-256
+`b28d442bef74bd0778385bfb0a1ecc2708bb07e1ed3bdcfa757919fd0328558e`.
+The downloaded logs were hashed and matched their respective receipts.
+
+Both runs used trusted main
+`e4095d4bcc4238fe0c82618256757f93ed21447c`, not #619. Its lifecycle
+workflow uses the same configured private-media secret names for every
+platform; the platform label selects firmware and the overlay name, not a
+separately authenticated Windows version. The baseline serial logs and
+receipts do not establish Windows edition, version or build. Identical
+observations do not prove that the private image or secret values were
+identical across runs, but the labels alone cannot prove distinct Windows 10
+and Windows 11 coverage. Each claimed platform requires authenticated media
+identity and independently verified guest OS identity bound to the run.
+This is in addition to the missing product transaction binding and consistent
+overlay/OVMF checkpoint; it does not authorize guest writes or Linux handoff.
+
 ## QMP process identity follow-up (2026-12-25 09:20 UTC)
 
 On the local child of [#619 head `96a707f98b17828e8aa49a1614c1480014115183`](https://github.com/LMhdez/gaslux/pull/619),
