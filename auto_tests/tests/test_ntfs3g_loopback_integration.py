@@ -1,4 +1,5 @@
 from pathlib import Path, PurePosixPath
+from subprocess import CompletedProcess
 
 import pytest
 import tools.ntfs3g_loopback_integration as probe
@@ -6,7 +7,7 @@ import tools.ntfs3g_loopback_integration as probe
 
 @pytest.mark.parametrize(
     ("opt_in", "message"),
-    [(None, "opt-in"), ("true", "opt-in"), ("1", "disposable VM and snapshot not verified")],
+    [(None, "opt-in"), ("true", "opt-in"), ("1", "GitHub-hosted Linux lab")],
 )
 def test_mutation_refused_before_workspace_creation_without_verified_vm(
     monkeypatch, tmp_path, opt_in, message
@@ -19,13 +20,122 @@ def test_mutation_refused_before_workspace_creation_without_verified_vm(
         monkeypatch.delenv("GASLUX_NTFS_LOOPBACK_DISPOSABLE_VM", raising=False)
     else:
         monkeypatch.setenv("GASLUX_NTFS_LOOPBACK_DISPOSABLE_VM", opt_in)
-    monkeypatch.setattr(
-        probe.tempfile, "mkdtemp", lambda **kwargs: pytest.fail("workspace creation reached")
-    )
+    monkeypatch.delenv("GITHUB_REF", raising=False)
+    monkeypatch.setattr(Path, "mkdir", lambda *args, **kwargs: pytest.fail("workspace reached"))
     monkeypatch.setattr(probe, "command", lambda *args, **kwargs: pytest.fail("command reached"))
     with pytest.raises(RuntimeError, match=message):
         probe.main()
     assert not list(tmp_path.iterdir())
+
+
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [
+        ("GITHUB_ACTIONS", "false"),
+        ("RUNNER_ENVIRONMENT", "self-hosted"),
+        ("GITHUB_EVENT_NAME", "pull_request"),
+        ("GITHUB_REF", "refs/heads/dev"),
+        ("GITHUB_REPOSITORY", "other/repo"),
+    ],
+)
+def test_hosted_lab_context_rejects_mismatches_before_commands(monkeypatch, key, value):
+    variables = {
+        "GASLUX_NTFS_LOOPBACK_DISPOSABLE_VM": "1",
+        "GITHUB_ACTIONS": "true",
+        "GITHUB_REPOSITORY": "LMhdez/gaslux",
+        "GITHUB_EVENT_NAME": "push",
+        "GITHUB_REF": "refs/heads/safety/ntfs-261-hosted-lab-20261225",
+        "RUNNER_ENVIRONMENT": "github-hosted",
+        "RUNNER_OS": "Linux",
+    }
+    for name, setting in variables.items():
+        monkeypatch.setenv(name, setting)
+    monkeypatch.setenv(key, value)
+    monkeypatch.setattr(probe, "command", lambda *args, **kwargs: pytest.fail("command reached"))
+    with pytest.raises(RuntimeError, match="GitHub-hosted Linux lab"):
+        probe.require_disposable_vm()
+
+
+def test_baseline_is_independent_and_tampering_is_refused(tmp_path):
+    image = tmp_path / "image"
+    baseline = tmp_path / "baseline"
+    image.write_bytes(b"fresh disposable image")
+    snapshot, digest = probe.create_verified_baseline(image, baseline)
+    probe.verify_baseline(baseline, snapshot, digest)
+    assert baseline.stat().st_ino != image.stat().st_ino
+    assert not (tmp_path / "ntfs-restore-check.img").exists()
+    baseline.write_bytes(b"tampered")
+    with pytest.raises(RuntimeError, match="Baseline snapshot"):
+        probe.verify_baseline(baseline, snapshot, digest)
+
+
+def test_baseline_refuses_to_replace_unowned_restore_file(tmp_path):
+    image = tmp_path / "image"
+    image.write_bytes(b"fresh disposable image")
+    unowned = tmp_path / "ntfs-restore-check.img"
+    unowned.write_bytes(b"preserve")
+    with pytest.raises(FileExistsError):
+        probe.create_verified_baseline(image, tmp_path / "baseline")
+    assert unowned.read_bytes() == b"preserve"
+
+
+def test_baseline_refuses_corrupt_restore(tmp_path, monkeypatch):
+    image = tmp_path / "image"
+    image.write_bytes(b"fresh disposable image")
+    copy = probe.shutil.copyfileobj
+    calls = 0
+
+    def corrupt_restored_copy(source, target, length):
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            target.write(b"corrupt")
+        else:
+            copy(source, target, length)
+
+    monkeypatch.setattr(probe.shutil, "copyfileobj", corrupt_restored_copy)
+    with pytest.raises(RuntimeError, match="restore verification"):
+        probe.create_verified_baseline(image, tmp_path / "baseline")
+    assert not (tmp_path / "ntfs-restore-check.img").exists()
+
+
+@pytest.mark.parametrize(
+    ("exit_code", "output", "container_code", "container_output", "accepted"),
+    [
+        (0, "microsoft\n", 1, "none\n", True),
+        (1, "", 1, "none\n", False),
+        (0, "kvm\n", 0, "docker\n", False),
+    ],
+)
+def test_hosted_claim_requires_vm_detection(
+    monkeypatch, exit_code, output, container_code, container_output, accepted
+):
+    variables = {
+        "GASLUX_NTFS_LOOPBACK_DISPOSABLE_VM": "1",
+        "GITHUB_ACTIONS": "true",
+        "GITHUB_REPOSITORY": "LMhdez/gaslux",
+        "GITHUB_EVENT_NAME": "push",
+        "GITHUB_REF": "refs/heads/safety/ntfs-261-hosted-lab-20261225",
+        "RUNNER_ENVIRONMENT": "github-hosted",
+        "RUNNER_OS": "Linux",
+        "GITHUB_WORKSPACE": str(Path.cwd()),
+    }
+    for name, setting in variables.items():
+        monkeypatch.setenv(name, setting)
+    monkeypatch.setattr(probe.platform, "system", lambda: "Linux")
+    monkeypatch.setattr(probe.platform, "machine", lambda: "x86_64")
+
+    def detect(arguments, **kwargs):
+        if arguments[-1] == "--container":
+            return CompletedProcess([], container_code, container_output, "")
+        return CompletedProcess([], exit_code, output, "")
+
+    monkeypatch.setattr(probe, "command", detect)
+    if accepted:
+        probe.require_disposable_vm()
+    else:
+        with pytest.raises(RuntimeError, match="virtual machine|Container"):
+            probe.require_disposable_vm()
 
 
 def write_trace(tmp_path: Path, line: str) -> Path:

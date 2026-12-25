@@ -12,12 +12,12 @@ import ast
 import hashlib
 import json
 import os
+import platform
 import re
 import shutil
 import stat
 import subprocess
 import sys
-import tempfile
 import time
 from pathlib import Path, PurePath, PurePosixPath
 from typing import Any
@@ -67,7 +67,9 @@ def prove_owned_loop(loop_device: str, image: Path, original_stat: os.stat_resul
     ).stdout.strip()
     if kind != "loop":
         raise RuntimeError(f"Block device type is not loop: {kind!r}")
-    current = image.stat()
+    current = image.lstat()
+    if not stat.S_ISREG(current.st_mode) or current.st_nlink != 1:
+        raise RuntimeError("Backing image is not a private regular file")
     if (current.st_dev, current.st_ino, current.st_size) != (
         original_stat.st_dev,
         original_stat.st_ino,
@@ -224,29 +226,120 @@ def production_mount_command(loop_device: str, mountpoint: Path) -> tuple[str, .
 def require_disposable_vm() -> None:
     if os.environ.get("GASLUX_NTFS_LOOPBACK_DISPOSABLE_VM") != "1":
         raise RuntimeError("Explicit disposable-VM opt-in is required for NTFS loopback mutation")
-    # Environment claims and hypervisor detection cannot attest a disposable VM or snapshot.
-    raise RuntimeError("NTFS loopback mutation disabled: disposable VM and snapshot not verified")
+    expected = {
+        "GITHUB_ACTIONS": "true",
+        "GITHUB_REPOSITORY": "LMhdez/gaslux",
+        "GITHUB_EVENT_NAME": "push",
+        "GITHUB_REF": "refs/heads/safety/ntfs-261-hosted-lab-20261225",
+        "RUNNER_ENVIRONMENT": "github-hosted",
+        "RUNNER_OS": "Linux",
+    }
+    if any(os.environ.get(key) != value for key, value in expected.items()):
+        raise RuntimeError("Only the explicitly opted-in GitHub-hosted Linux lab is permitted")
+    if platform.system() != "Linux" or platform.machine() != "x86_64":
+        raise RuntimeError("Unsupported runner platform")
+    workspace = os.environ.get("GITHUB_WORKSPACE", "")
+    if not workspace or Path(workspace).resolve(strict=True) != Path.cwd().resolve(strict=True):
+        raise RuntimeError("Current directory is not the GitHub checkout workspace")
+    vm = command(["systemd-detect-virt", "--vm"], check=False)
+    if vm.returncode != 0 or not vm.stdout.strip() or vm.stdout.strip() == "none":
+        raise RuntimeError("Runner did not report a virtual machine")
+    container = command(["systemd-detect-virt", "--container"], check=False)
+    if container.returncode != 1 or container.stdout.strip() != "none":
+        raise RuntimeError("Container or unknown runner isolation is not permitted")
+
+
+def create_verified_baseline(image: Path, baseline: Path) -> tuple[os.stat_result, str]:
+    original = image.lstat()
+    if not stat.S_ISREG(original.st_mode) or original.st_nlink != 1 or original.st_size <= 0:
+        raise RuntimeError("Image is not a newly created private regular file")
+    with image.open("rb") as source:
+        descriptor = os.open(baseline, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+        with os.fdopen(descriptor, "wb") as target:
+            shutil.copyfileobj(source, target, 1024 * 1024)
+            target.flush()
+            os.fsync(target.fileno())
+    snapshot = baseline.lstat()
+    if (
+        not stat.S_ISREG(snapshot.st_mode)
+        or snapshot.st_nlink != 1
+        or snapshot.st_size != original.st_size
+        or (snapshot.st_dev, snapshot.st_ino) == (original.st_dev, original.st_ino)
+    ):
+        raise RuntimeError("Baseline is not an independent regular-file snapshot")
+    digest = sha256_file(image)
+    current = image.lstat()
+    if (
+        sha256_file(baseline) != digest
+        or not stat.S_ISREG(current.st_mode)
+        or current.st_nlink != 1
+        or (current.st_dev, current.st_ino, current.st_size)
+        != (original.st_dev, original.st_ino, original.st_size)
+    ):
+        raise RuntimeError("Baseline does not match the owned image")
+    restored = baseline.parent / "ntfs-restore-check.img"
+    restored_created = False
+    try:
+        descriptor = os.open(restored, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+        restored_created = True
+        with os.fdopen(descriptor, "wb") as target, baseline.open("rb") as source:
+            shutil.copyfileobj(source, target, 1024 * 1024)
+            target.flush()
+            os.fsync(target.fileno())
+        restored_stat = restored.lstat()
+        if (
+            not stat.S_ISREG(restored_stat.st_mode)
+            or restored_stat.st_nlink != 1
+            or restored_stat.st_size != original.st_size
+            or (restored_stat.st_dev, restored_stat.st_ino)
+            in {
+                (snapshot.st_dev, snapshot.st_ino),
+                (original.st_dev, original.st_ino),
+            }
+            or sha256_file(restored) != digest
+        ):
+            raise RuntimeError("Baseline restore verification failed")
+    finally:
+        if restored_created:
+            restored.unlink()
+    return snapshot, digest
+
+
+def verify_baseline(baseline: Path, expected: os.stat_result, digest: str) -> None:
+    current = baseline.lstat()
+    if (
+        not stat.S_ISREG(current.st_mode)
+        or current.st_nlink != 1
+        or (current.st_dev, current.st_ino, current.st_size)
+        != (expected.st_dev, expected.st_ino, expected.st_size)
+        or sha256_file(baseline) != digest
+    ):
+        raise RuntimeError("Baseline snapshot identity or contents changed")
 
 
 def main() -> int:
     if os.geteuid() != 0:
         raise RuntimeError("Run this integration test as root; it must not invoke sudo internally")
     require_disposable_vm()
-    runner_temp_value = os.environ.get("RUNNER_TEMP")
-    if not runner_temp_value:
-        raise RuntimeError("RUNNER_TEMP is required; refusing to create an image elsewhere")
-    runner_temp = Path(runner_temp_value).resolve(strict=True)
-    if not runner_temp.is_dir():
-        raise RuntimeError("RUNNER_TEMP is not a directory")
-
-    workspace = Path(tempfile.mkdtemp(prefix="gaslux-ntfs-loopback-", dir=runner_temp))
-    if workspace.parent != runner_temp:
-        raise RuntimeError("Temporary workspace escaped RUNNER_TEMP")
+    checkout_root = Path.cwd().resolve(strict=True)
+    workspace = checkout_root / ".gaslux-ntfs-loopback-lab"
+    workspace.mkdir(mode=0o700)
+    workspace_stat = workspace.lstat()
+    if (
+        not stat.S_ISDIR(workspace_stat.st_mode)
+        or workspace_stat.st_uid != 0
+        or stat.S_IMODE(workspace_stat.st_mode) != 0o700
+    ):
+        raise RuntimeError("Lab workspace is not a private root-owned directory")
     image = workspace / "ntfs-test.img"
+    baseline = workspace / "ntfs-baseline.img"
     mountpoint = workspace / "mount"
     loop_device: str | None = None
     loop_owned = False
+    allocation_attempted = False
     original_stat: os.stat_result | None = None
+    baseline_stat: os.stat_result | None = None
+    baseline_digest: str | None = None
     hash_before: str | None = None
     mount_verified = False
     mount_command_succeeded = False
@@ -256,8 +349,9 @@ def main() -> int:
     result: dict[str, Any] = {
         "status": "FAILED",
         "scope": "disposable-loopback-only",
-        "runnerTemp": str(runner_temp),
+        "checkoutRoot": str(checkout_root),
         "image": str(image),
+        "temporaryResourcesRemoved": False,
     }
     failure: Exception | None = None
 
@@ -269,7 +363,12 @@ def main() -> int:
         finally:
             os.close(descriptor)
         original_stat = image.stat()
+        baseline_stat, baseline_digest = create_verified_baseline(image, baseline)
+        result["baselineSha256"] = baseline_digest
+        result["baselineVerified"] = True
+        result["baselineRestoreVerified"] = True
 
+        allocation_attempted = True
         loop_device = command(["losetup", "--find", "--show", str(image)]).stdout.strip()
         prove_owned_loop(loop_device, image, original_stat)
         loop_owned = True
@@ -284,12 +383,18 @@ def main() -> int:
         formatter = shutil.which("mkfs.ntfs") or shutil.which("mkntfs")
         if not formatter:
             raise RuntimeError("ntfs-3g package did not provide mkfs.ntfs/mkntfs")
+        verify_baseline(baseline, baseline_stat, baseline_digest)
+        prove_owned_loop(loop_device, image, original_stat)
+        if sha256_file(image) != baseline_digest:
+            raise RuntimeError("Owned image differs from the verified baseline before format")
         command([formatter, "-F", "-Q", "-L", "GASLUX_TEST", loop_device])
         prove_owned_loop(loop_device, image, original_stat)
         hash_before = sha256_file(image)
         result["sha256Before"] = hash_before
 
         mountpoint.mkdir(mode=0o700)
+        verify_baseline(baseline, baseline_stat, baseline_digest)
+        prove_owned_loop(loop_device, image, original_stat)
         trace_path = workspace / "ntfs3g-execve.trace"
         mount_command = production_mount_command(loop_device, mountpoint)
         trace_process = subprocess.Popen(
@@ -388,6 +493,8 @@ def main() -> int:
                         failure = RuntimeError(
                             "Backing image SHA-256 changed across the read-only mount"
                         )
+                if baseline_stat is not None and baseline_digest is not None:
+                    verify_baseline(baseline, baseline_stat, baseline_digest)
                 prove_owned_loop(loop_device, image, original_stat)
                 command(["losetup", "--detach", loop_device])
                 backing = Path("/sys/class/block") / Path(loop_device).name / "loop/backing_file"
@@ -399,6 +506,10 @@ def main() -> int:
         elif loop_device and not loop_owned:
             cleanup_errors.append(
                 "Loop ownership could not be proven; device and image were left untouched"
+            )
+        elif not loop_device and allocation_attempted:
+            cleanup_errors.append(
+                "Loop allocation state is uncertain; image and baseline were left untouched"
             )
         elif loop_device is None:
             try:
@@ -412,6 +523,8 @@ def main() -> int:
                     trace_path.unlink()
                 if image.exists():
                     image.unlink()
+                if baseline.exists():
+                    baseline.unlink()
                 workspace.rmdir()
                 result["temporaryResourcesRemoved"] = True
             except Exception as error:
@@ -430,6 +543,8 @@ def main() -> int:
                         trace_path.unlink()
                 if image.exists():
                     image.unlink()
+                if baseline.exists():
+                    baseline.unlink()
                 remaining = sorted(entry.name for entry in workspace.iterdir())
                 if remaining:
                     raise RuntimeError(
@@ -439,9 +554,6 @@ def main() -> int:
                 result["temporaryResourcesRemoved"] = True
             except Exception as error:
                 cleanup_errors.append(f"Temporary cleanup failed: {error}")
-        else:
-            result["temporaryResourcesRemoved"] = False
-
         result["loopDetached"] = detached
         result["cleanupErrors"] = cleanup_errors
 
