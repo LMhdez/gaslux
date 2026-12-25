@@ -521,6 +521,140 @@ class WorkspaceTests(unittest.TestCase):
             if thread is not None:
                 thread.join(2)
 
+    def test_proxy_bounds_stalled_headers_by_subsecond_session_budget(self):
+        import http.client
+        import socket
+        import threading
+        import time
+        from types import SimpleNamespace
+
+        upstream, producer = socket.socketpair()
+        client, peer = socket.socketpair()
+        thread = None
+        real_connection = http.client.HTTPConnection
+        timeouts = []
+        try:
+            server = SimpleNamespace(
+                calls=0, deadline=time.monotonic() + 0.4, route=None, compact_tools=False,
+                client_model=proxy.MODEL, tools=proxy.ALLOWED_TOOLS, max_output=proxy.MAX_OUTPUT,
+                retry_after=0, local_timeout=False, checkpoint_gate=None, forwarded=0,
+                completed=0, denied=0, denial_categories={}, request_bytes=[], output_limits=[],
+                inference_seconds=[], response_bytes=[], token_usage=[], finish_reasons=[],
+                gemini_signatures=None, component_metrics=False,
+            )
+
+            def record_denial(category):
+                server.denied += 1
+                server.denial_categories[category] = server.denial_categories.get(category, 0) + 1
+
+            def connection(host, port, timeout):
+                timeouts.append(timeout)
+                conn = real_connection(host, port, timeout=timeout)
+                upstream.settimeout(timeout)
+                class RecordedSocket:
+                    def settimeout(self, value):
+                        timeouts.append(value)
+                        upstream.settimeout(value)
+
+                    def __getattr__(self, name):
+                        return getattr(upstream, name)
+
+                conn.sock = RecordedSocket()
+                send = conn.request
+
+                def delayed_send(*args, **kwargs):
+                    send(*args, **kwargs)
+                    time.sleep(0.1)
+
+                conn.request = delayed_send
+                return conn
+
+            server.record_denial = record_denial
+            body = json.dumps({"model": proxy.MODEL, "messages": [
+                {"role": "user", "content": "fixture"}]}).encode()
+            request = (b"POST /v1/chat/completions HTTP/1.0\r\nContent-Type: application/json\r\n"
+                       + b"Content-Length: " + str(len(body)).encode() + b"\r\n\r\n" + body)
+            started = time.monotonic()
+            with patch.object(proxy.http.client, "HTTPConnection", side_effect=connection):
+                thread = threading.Thread(target=proxy.Handler, args=(peer, ("local", 0), server))
+                thread.start()
+                client.settimeout(2)
+                client.sendall(request)
+                received = http.client.HTTPResponse(client)
+                received.begin()
+                self.assertEqual(received.status, 502)
+                self.assertEqual(received.read(), b"")
+                thread.join(1)
+            self.assertFalse(thread.is_alive())
+            self.assertEqual((server.forwarded, server.completed, server.denied), (1, 0, 1))
+            self.assertEqual(server.denial_categories, {"UPSTREAM_HEADERS_TIMEOUT": 1})
+            self.assertEqual(len(timeouts), 2)
+            self.assertGreater(timeouts[0], 0)
+            self.assertLessEqual(timeouts[0], 0.4)
+            self.assertGreater(timeouts[1], 0)
+            self.assertLess(timeouts[1], timeouts[0] - 0.08)
+            self.assertLess(time.monotonic() - started, 0.9)
+        finally:
+            producer.close()
+            client.close()
+            peer.close()
+            upstream.close()
+            if thread is not None:
+                thread.join(2)
+
+    def test_proxy_does_not_forward_when_checkpoint_spends_session_budget(self):
+        import http.client
+        import socket
+        import threading
+        import time
+        from types import SimpleNamespace
+
+        client, peer = socket.socketpair()
+        thread = None
+        try:
+            server = SimpleNamespace(
+                calls=0, deadline=time.monotonic() + 5, route=None, compact_tools=False,
+                client_model=proxy.MODEL, tools=proxy.ALLOWED_TOOLS, max_output=proxy.MAX_OUTPUT,
+                retry_after=0, local_timeout=False, native_output_limited=False,
+                forwarded=0, denied=0, denial_categories={}, gemini_signatures=None,
+                component_metrics=False,
+            )
+
+            def checkpoint(body, deadline):
+                server.deadline = time.monotonic() - 1
+                return "forward"
+
+            def record_denial(category):
+                server.denied += 1
+                server.denial_categories[category] = server.denial_categories.get(category, 0) + 1
+
+            server.checkpoint_gate = SimpleNamespace(before_forward=checkpoint,
+                                                     compact_request=lambda body: body)
+            server.record_denial = record_denial
+            body = json.dumps({"model": proxy.MODEL, "messages": [
+                {"role": "user", "content": "fixture"}]}).encode()
+            request = (b"POST /v1/chat/completions HTTP/1.0\r\nContent-Type: application/json\r\n"
+                       + b"Content-Length: " + str(len(body)).encode() + b"\r\n\r\n" + body)
+            with patch.object(proxy.http.client, "HTTPConnection") as connection:
+                thread = threading.Thread(target=proxy.Handler, args=(peer, ("local", 0), server))
+                thread.start()
+                client.settimeout(2)
+                client.sendall(request)
+                received = http.client.HTTPResponse(client)
+                received.begin()
+                self.assertEqual(received.status, 429)
+                self.assertEqual(received.read(), b"")
+                thread.join(1)
+                connection.assert_not_called()
+            self.assertFalse(thread.is_alive())
+            self.assertEqual(server.forwarded, 0)
+            self.assertEqual(server.denial_categories, {"CALL_OR_SESSION_BUDGET": 1})
+        finally:
+            client.close()
+            peer.close()
+            if thread is not None:
+                thread.join(2)
+
     def test_isolated_proxy_profile_is_fixed_and_does_not_relax_request_scope(self):
         body = {"model": proxy.MODEL, "messages": [{"role": "user", "content": "fixture"}],
                 "reasoning_effort": "high", "temperature": 0.9, "parallel_tool_calls": True}

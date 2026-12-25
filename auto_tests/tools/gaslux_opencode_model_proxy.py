@@ -627,12 +627,10 @@ class Handler(BaseHTTPRequestHandler):
                 return
         # Fixed destination, fixed path, no incoming headers/URLs/credentials.
         route = self.server.route
-        timeout = min(route.timeout if route else TIMEOUT, max(1, self.server.deadline - time.monotonic()))
         path = PATH
         headers = {"Content-Type": "application/json", "Accept": "application/json, text/event-stream",
                    "Connection": "close"}
         local = route is None or route.provider == "ollama"
-        upstream = http.client.HTTPConnection("127.0.0.1", 11434, timeout=timeout) if local else None
         if route:
             path = route.path
             try:
@@ -645,6 +643,14 @@ class Handler(BaseHTTPRequestHandler):
             except (ValueError, TypeError, KeyError, RecursionError):
                 self.deny(422, "UPSTREAM_REQUEST_METADATA")
                 return
+        began = time.monotonic()
+        remaining = self.server.deadline - began
+        if remaining <= 0:
+            self.deny(429, "CALL_OR_SESSION_BUDGET")
+            return
+        timeout = min(route.timeout if route else TIMEOUT, remaining)
+        deadline = min(self.server.deadline, began + timeout)
+        upstream = http.client.HTTPConnection("127.0.0.1", 11434, timeout=timeout) if local else None
         self.server.request_bytes.append(len(body))
         if local and getattr(self.server, "component_metrics", False):
             self.server.request_components.append({
@@ -655,13 +661,19 @@ class Handler(BaseHTTPRequestHandler):
         usage = None
         receipt = {}
         started = False
-        began = time.monotonic()
         stage = "UPSTREAM_REQUEST"
         try:
             self.server.forwarded += 1
             if local:
                 upstream.request("POST", path, body=body, headers=headers)
             stage = "UPSTREAM_HEADERS"
+            if local:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise TimeoutError("RESPONSE_DEADLINE")
+                if upstream.sock is None:
+                    raise ValueError("RESPONSE_DEADLINE_UNAVAILABLE")
+                upstream.sock.settimeout(remaining)
             with (upstream.getresponse() if local else route.open(body, headers, timeout)) as response:
                 if response.status != 200:
                     category = "UPSTREAM_HTTP_STATUS"
@@ -703,7 +715,6 @@ class Handler(BaseHTTPRequestHandler):
                 # must never be delivered as HTTP 200 or counted as completed.
                 stage = "UPSTREAM_BODY"
                 payload = bytearray()
-                deadline = min(self.server.deadline, began + timeout)
                 while True:
                     if time.monotonic() >= deadline:
                         raise TimeoutError("RESPONSE_DEADLINE")

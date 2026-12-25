@@ -264,6 +264,32 @@ edit. No new Qwen attempt was made: a causal explanation for the missing edit
 and a tested hypothesis capable of producing one remain open. No acceptance
 gate is relaxed.
 
+### Fractional session budget — 2026-12-25 UTC
+
+The timeout investigations exposed a separate deterministic budget defect:
+the proxy rounded the remaining session budget **up to one second** when
+opening an upstream request. If less than one second remained, an idle
+upstream header read could therefore outlast the session. A socketpair test
+using the real handler and `HTTPConnection` reproduced a one-second timeout
+with a 0.4-second session; it failed on the previous code.
+
+The proxy now refuses to forward if the budget is exhausted after checkpoint
+or request preparation, otherwise passes the actual remaining fractional
+budget and reapplies it to the local socket after sending the request.
+The existing response-body deadline and fail-closed witness remain in force.
+This only bounds an individual idle socket wait: trickled headers, writes,
+cloud transport and multi-read library operations do not have a proven
+hard wall-clock bound.
+
+On local Linux WSL2, five focused socket and real Unix-proxy tests passed
+using checksum-verified CPython 3.13.18. A wider 43-test workspace run had
+42 passes and one failure in `test_landlock_read_write_network_negative_probes`
+(`b'FAIL' != b'PASS'`); this WSL environment is not evidence that the
+Landlock boundary works. Historical runs 51660783088 and 51664797556 report
+body timeouts, not this header edge case; their telemetry does not establish
+that the fractional-budget defect occurred or caused either failure. No
+new Qwen inference or recovery is claimed.
+
 ### Sanitized read failure observation — 2026-12-25 UTC
 
 The pinned OpenCode
