@@ -21,6 +21,7 @@ out of scope and reported as unverified.
 """
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 from pathlib import Path
@@ -68,6 +69,26 @@ def _find_ovmf(candidates: tuple[str, ...], label: str) -> Path:
 
 def _run(argv: list[str]) -> None:
     subprocess.run(argv, check=True, stdout=subprocess.DEVNULL)
+
+
+@contextlib.contextmanager
+def _quiet_fd_stdout():
+    """Send child-process stdout to /dev/null; the probe JSON owns stdout.
+
+    sgdisk and mkfs print to file descriptor 1 directly, so redirect_stdout
+    cannot stop them. The workflow tees stdout into evidence-probe.json, which
+    must hold only the probe receipt.
+    """
+    sys.stdout.flush()
+    saved = os.dup(1)
+    devnull = os.open(os.devnull, os.O_WRONLY)
+    try:
+        os.dup2(devnull, 1)
+        yield
+    finally:
+        os.dup2(saved, 1)
+        os.close(devnull)
+        os.close(saved)
 
 
 def _boot_argv(*, overlay: Path, iso: Path, live_efi: Path, serial_socket: Path,
@@ -347,7 +368,8 @@ def run_probe(work: Path, iso: Path, iso_sha256: str) -> dict[str, Any]:
             raise controller.CheckpointError("live_bootstrap_tool_missing", tool)
     bootstrap_dir = work / "live-bootstrap"
     os.mkdir(bootstrap_dir, 0o700)
-    live_efi = lifecycle.build_live_boot_efi_disk("mint", iso, bootstrap_dir)
+    with _quiet_fd_stdout():
+        live_efi = lifecycle.build_live_boot_efi_disk("mint", iso, bootstrap_dir)
 
     first = _prove_and_shut_down(
         argv=_boot_argv(overlay=overlay, iso=iso, live_efi=live_efi,

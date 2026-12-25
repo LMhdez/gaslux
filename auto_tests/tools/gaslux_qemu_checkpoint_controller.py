@@ -400,6 +400,36 @@ class QmpEndpoint:
             raise CheckpointError("qmp_path_too_long", str(self.socket_path))
 
 
+class QmpLineReader:
+    """Line reader over a QMP socket that survives a socket read timeout.
+
+    socket.makefile() poisons itself after a read timeout ("cannot read from
+    timed out object"), so a waiting reader could never send the ACPI fallback
+    or read the later SHUTDOWN event. This reader keeps its own buffer: a
+    timeout returns no data and the next read continues with the same buffer.
+    """
+
+    def __init__(self, sock: socket.socket) -> None:
+        self._sock = sock
+        self._buffer = bytearray()
+
+    def readline(self) -> bytes:
+        while True:
+            index = self._buffer.find(b"\n")
+            if index >= 0:
+                line = bytes(self._buffer[:index + 1])
+                del self._buffer[:index + 1]
+                return line
+            chunk = self._sock.recv(65536)
+            if not chunk:
+                if self._buffer:
+                    line = bytes(self._buffer)
+                    self._buffer.clear()
+                    return line
+                return b""
+            self._buffer.extend(chunk)
+
+
 def _qmp_read_line(sock: socket.socket, reader, *, command: str) -> bytes:
     """Read one QMP line; a socket read timeout is a typed controller error."""
     try:
@@ -450,11 +480,11 @@ def qmp_connect(endpoint: QmpEndpoint, identity: ProcessIdentity,
                     raise CheckpointError("qmp_connect_timeout", str(endpoint.socket_path)) from exc
                 time.sleep(0.05)
         assert_peer_credentials(sock, identity)
-        with sock.makefile("rb") as reader:
-            greeting = json.loads(_qmp_read_line(sock, reader, command="greeting"))
-            _require("QMP" in greeting, "qmp_greeting_invalid")
-            qmp_send(sock, reader, "qmp_capabilities")
-            yield sock, reader
+        reader = QmpLineReader(sock)
+        greeting = json.loads(_qmp_read_line(sock, reader, command="greeting"))
+        _require("QMP" in greeting, "qmp_greeting_invalid")
+        qmp_send(sock, reader, "qmp_capabilities")
+        yield sock, reader
     finally:
         sock.close()
 
@@ -758,13 +788,16 @@ def serial_console_poweroff(send, read_text, *, username: str = "mint",
                              command: str = "sudo systemctl poweroff",
                              step_timeout: float = 45.0,
                              poll_seconds: float = 1.0,
+                             password_delay_seconds: float = 2.0,
+                             attempts: int = 2,
                              clock=time.monotonic, sleep=time.sleep) -> dict[str, Any]:
     """Log in on the serial console that showed the login prompt and power off.
 
     The caller must already have seen the login prompt. The helper types the
-    live user name, an empty password only when asked and the normal poweroff
-    command only after a shell prompt. It never forces and never kills QEMU.
-    A missing password prompt or shell prompt stops before any poweroff command.
+    live user name, waits before it sends the empty password so login has
+    flushed its input queue, and types the normal poweroff command only after
+    a shell prompt. A failed login is retried only when getty shows a fresh
+    login prompt. It never forces and never kills QEMU.
     """
     _require(callable(send) and callable(read_text), "serial_console_io_invalid")
     _require(isinstance(username, str)
@@ -777,6 +810,11 @@ def serial_console_poweroff(send, read_text, *, username: str = "mint",
              "serial_console_timeout_invalid", str(step_timeout))
     _require(isinstance(poll_seconds, (int, float)) and poll_seconds > 0,
              "serial_console_poll_invalid", str(poll_seconds))
+    _require(isinstance(password_delay_seconds, (int, float))
+             and password_delay_seconds >= 0,
+             "serial_console_delay_invalid", str(password_delay_seconds))
+    _require(isinstance(attempts, int) and 1 <= attempts <= 3,
+             "serial_console_attempts_invalid", str(attempts))
 
     def wait_after(start: int, markers: tuple[str, ...]) -> str | None:
         deadline = clock() + float(step_timeout)
@@ -792,26 +830,37 @@ def serial_console_poweroff(send, read_text, *, username: str = "mint",
     receipt: dict[str, Any] = {
         "channel": "serial-ttyS0", "login_prompt_seen": False,
         "password_prompt_seen": False, "shell_prompt_seen": False,
-        "poweroff_command_sent": False, "acpi_used": False,
+        "poweroff_command_sent": False, "acpi_used": False, "attempts": 0,
     }
     if SERIAL_LOGIN_PROMPT not in read_text():
         return receipt
     receipt["login_prompt_seen"] = True
 
-    start = len(read_text())
-    send((username + "\r").encode("ascii"))
-    seen = wait_after(start, (SERIAL_PASSWORD_PROMPT, *SERIAL_SHELL_MARKERS,
-                              "Login incorrect", SERIAL_LOGIN_PROMPT))
-    if seen == SERIAL_PASSWORD_PROMPT:
-        receipt["password_prompt_seen"] = True
+    for attempt in range(1, attempts + 1):
+        receipt["attempts"] = attempt
+        if attempt > 1:
+            text = read_text()
+            index = text.rfind("Login incorrect")
+            start = index + len("Login incorrect") if index >= 0 else len(text)
+            if wait_after(start, (SERIAL_LOGIN_PROMPT,)) is None:
+                break
         start = len(read_text())
-        send(b"\r")
-        seen = wait_after(start, (*SERIAL_SHELL_MARKERS,
+        send((username + "\r").encode("ascii"))
+        seen = wait_after(start, (SERIAL_PASSWORD_PROMPT, *SERIAL_SHELL_MARKERS,
                                   "Login incorrect", SERIAL_LOGIN_PROMPT))
-    if seen in SERIAL_SHELL_MARKERS:
-        receipt["shell_prompt_seen"] = True
-        send((command + "\r").encode("ascii"))
-        receipt["poweroff_command_sent"] = True
+        if seen == SERIAL_PASSWORD_PROMPT:
+            receipt["password_prompt_seen"] = True
+            if password_delay_seconds > 0:
+                sleep(float(password_delay_seconds))
+            start = len(read_text())
+            send(b"\r")
+            seen = wait_after(start, (*SERIAL_SHELL_MARKERS,
+                                      "Login incorrect", SERIAL_LOGIN_PROMPT))
+        if seen in SERIAL_SHELL_MARKERS:
+            receipt["shell_prompt_seen"] = True
+            send((command + "\r").encode("ascii"))
+            receipt["poweroff_command_sent"] = True
+            return receipt
     return receipt
 
 
