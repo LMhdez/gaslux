@@ -638,6 +638,13 @@ Isto torna a medição existente utilizável pelo consumidor de relatórios e pe
 comparar composição entre execuções sem conservar conteúdo, nomes de ferramentas
 ou strings. Não converte bytes em tokens, não altera orçamentos, prompts,
 encaminhamento ou aceitação, e não fornece hipótese causal para os timeouts
-históricos. Não foi executada nova inferência Qwen. Os testes e o commit serão
-identificados no relatório de execução; as alegações de causalidade permanecem
-inexistentes.
+históricos. Não foi executada nova inferência Qwen. Commit publicado: `493a6e6e366d52bc41070fb01cea07cba705dfe7` (DCO sign-off).
+Os quatro testes focados de métricas passaram localmente em Windows CPython 3.15
+com shims de importação POSIX; não exercitam isolamento Linux. `py_compile` e
+`git diff --check` passaram. O WSL disponível não tem `python3` e Docker não
+estava ativo, portanto a suíte Linux não foi executada neste commit. O run
+[51754128414](https://github.com/LMhdez/gaslux/actions/runs/51754128414) passou
+`adversarial_contracts`, mas não executou a suíte do gerador. O run Linux
+anterior [51748290460](https://github.com/LMhdez/gaslux/actions/runs/51748290460)
+passou os 45 testes no head `8d3b5febe72db44695b68bb5ed21a3ec4ed51a76`, antes
+ desta alteração. Não se repetiu inferência Qwen nem se provou causalidade.
