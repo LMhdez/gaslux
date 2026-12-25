@@ -348,6 +348,10 @@ def validate_existing_readonly_ntfs_mount(filesystems: Any) -> Path:
     return Path(target)
 
 
+def readonly_ntfs3g_mount_command(device: Path, directory: Path) -> tuple[str, ...]:
+    return ("mount", "-t", "ntfs-3g", "-o", "ro,norecover", str(device), str(directory))
+
+
 @contextmanager
 def readonly_volume(device: Path):
     mounted = run(
@@ -359,7 +363,7 @@ def readonly_volume(device: Path):
         return
     run("ntfs-3g.probe", "--readwrite", str(device))
     with tempfile.TemporaryDirectory(prefix="libertix-sharing-", dir="/run") as directory:
-        run("mount", "-t", "ntfs-3g", "-o", "ro,norecover", str(device), directory)
+        run(*readonly_ntfs3g_mount_command(device, Path(directory)))
         try:
             yield Path(directory)
         finally:
