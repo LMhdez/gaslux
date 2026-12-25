@@ -22,5 +22,10 @@ The larger source candidate passed
 [run 51739321317](https://github.com/LMhdez/gaslux/actions/runs/51739321317)
 at `c1e92ccd99dd43fad963f379aa4ded671af33360` on 2026-12-25 06:26 UTC,
 including the ephemeral swtpm probe. That was **not** a test of this extracted
-slice. Candidate-specific Linux validation and independent review remain
-required.
+slice.
+
+On 2026-12-25 06:31 UTC,
+[run 51740079807](https://github.com/LMhdez/gaslux/actions/runs/51740079807)
+passed at `b153b128e70ebd3cd661796968849180feda1dab`: 26 tests, Ruff and the
+ephemeral swtpm probe. The probe reported `NOT_INDEPENDENT`, replay refusal
+and corrupted-signature refusal. Independent review remains required.
