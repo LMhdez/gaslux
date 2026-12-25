@@ -205,3 +205,28 @@ catalog. It does **not** incorporate the unique QMP/FD and QEMU work from
 directory work from closed #256. Those layers are not proven redundant or
 reviewed by this extraction, and would require separate reconciliation
 and Safety review before any use.
+
+## 25 December 2026 — upstream check and #558 provenance classifier
+
+Live read-only checks against `q4os.org/downloads1.html`, SourceForge
+`/projects/q4os/files/stable/`, `mirror.velden.media/isos/q4os/stable/`,
+and the Q4OS forum (`viewtopic.php?id=6390`, 2026-12-04) confirmed:
+
+- **No detached GPG signature exists** for Q4OS native ISOs yet; upstream
+  states image signing is *"a task in progress"*. Only `md5sum.txt` and
+  SourceForge HTTPS SHA-256 metadata are published.
+- **6.10 r2 removed from `/stable/`**: `downloads.sourceforge.net/project/q4os/stable/q4os-6.10-x64.r2.iso`
+  returns HTTP **404** (its MD5 remains listed in `md5sum.txt`).
+- **6.11 r1** remains HTTP 200 (`Content-Length: 1855488000`, SourceForge SHA-256
+  `e29032193ac73f97184e520935ce6af24dbb2cd3bbf813fe25d4c33b89775463`).
+- **6.11 r2** (released 24 December 2026) is HTTP 200 (`Content-Length: 1847296000`,
+  SourceForge SHA-256 `b2bfb7dcc51be15526a1b0d62ac1e448ffd78fcad93e954d9a758115f2c5fef0`).
+- `q4os-winsetup-6.11-r2.zip` is Windows filesystem-contained setup media and
+  remains **strictly rejected** under `AGENTS.md`.
+- No ISO bytes were downloaded or locally hashed in this check; `schemaVersion: 2`
+  reports and existing `q4os_6_10_r2_unsigned_catalog_candidate.json` invariants
+  remain intact.
+- `classify_provenance_for_report()` in `q4os_official_iso_provenance.py`
+  delegates to `assets/live/gaslux_q4os_preflight.py:classify_q4os_source_provenance()`
+  so HTTPS-only SHA-256 matches are never upgraded to cryptographically signed
+  status and never authorize installation or release.

@@ -283,6 +283,44 @@ def report_for_inspection(iso: Path, mounted_root: Path) -> dict:
     }
 
 
+def classify_provenance_for_report(
+    report: dict,
+    *,
+    detached_signature_verified: bool = False,
+    signature_scope: str | None = None,
+    publisher_key_fingerprint: str | None = None,
+    trusted_keyring_fingerprints: tuple[str, ...] = (),
+) -> dict:
+    """Classify an offline provenance readback report under #558 fail-closed rules.
+
+    Does not mutate `report` and never upgrades HTTPS-only checksums to
+    cryptographically signed releases.
+    """
+    media = report.get("media") if type(report) is dict else None
+    candidate = report.get("candidateCatalogFieldsUnsigned") if type(report) is dict else None
+    if type(media) is not dict or type(candidate) is not dict:
+        refuse("MEDIA_INSPECT_BAD_CONFIGURATION")
+    # Import locally so standalone schema tests remain decoupled from assets/live.
+    import sys
+
+    assets_live = str(Path(__file__).resolve().parents[2] / "assets" / "live")
+    if assets_live not in sys.path:
+        sys.path.insert(0, assets_live)
+    from gaslux_q4os_preflight import classify_q4os_source_provenance
+
+    return classify_q4os_source_provenance(
+        source_kind="native-live-calamares",
+        file_name=media.get("filename"),
+        source_url=candidate.get("isoInstaller"),
+        sha256=media.get("sha256"),
+        size_bytes=media.get("sizeBytes"),
+        detached_signature_verified=detached_signature_verified,
+        signature_scope=signature_scope,
+        publisher_key_fingerprint=publisher_key_fingerprint,
+        trusted_keyring_fingerprints=trusted_keyring_fingerprints,
+    )
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Q4OS read-only ISO inspection, no QEMU")
     parser.add_argument("--iso", required=True, type=Path)
