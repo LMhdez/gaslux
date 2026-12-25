@@ -311,6 +311,62 @@ Para #261, a PR remota continua Draft/Conflicting no head original; o candidato 
 
 O estado remoto revalidado mantém #633 OPEN/BEHIND no head `6ed8c800a2fb87bc5d9c9e7e4b034987edb51a81`, com base `dev@86a1e0174b6176a94a429fec200a10e2f1a99de3`; os nove checks/879 testes/193 subtests não cobrem a composição atual. A conta `LMhdez` usada neste contexto não tem permissão de push/admin, logo não pode reconciliar ou integrar #633 nem publicar os três documentos/candidatos locais. No worktree `backend-docs`, a suíte documental passou (5 testes) e `git diff --check` passou; esta atualização permanece local.
 
+### Revalidação final de runs e reconciliação — 2026-12-24 21:13 UTC
+
+O baseline continua `main@e4095d4bcc4238fe0c82618256757f93ed21447c` e
+`dev@e9ff6c6b85ce1581da100b7d11d5d536d9da81b2`, com 479 commits ahead e 719
+behind. #633 continua integrada. As PRs prioritárias permanecem draft:
+#261 em `af5d273ed78150614b55269672432fb9523c9a4c`, #619 em
+`cc1632e9e670e3f2eb8fa3778faba60eee4972ca`, e #605 em
+`53edfa90f39e417d5980603253fe904b8e4c6e82`.
+
+A execução [Nobara 51662571893](https://github.com/LMhdez/gaslux/actions/runs/51662571893)
+concluiu `success` às 20:53:54 UTC em `dev@e9ff6c6…`. O recibo do artefacto
+[`17799574169`](https://github.com/LMhdez/gaslux/actions/runs/51662571893/artifacts/17799574169)
+usa a ISO fixada
+`Nobara-44-Desktop-2026-12-11.iso`
+(`a52d86db184c71b3ad8e407ee26019b12af4866f00691668213ad8c13d7542af`) e
+comprova instalação, primeiro boot Linux, regeneração initramfs/GRUB, reboot,
+rollback EFI e integridade de ficheiros Windows sintéticos. A atualização foi
+`PASS_NO_VERSION_CHANGE`, a desinstalação completa `NOT_TESTED_IN_LAB_SCRIPT`
+e o arranque Windows genuíno `BLOCKED` pela mídia privada Windows 11. É
+evidência de guest Nobara numa QCOW2 descartável, não de dual boot Windows,
+update efetivo, uninstall, #619 ou produção.
+
+O run local Qwen [51664797556](https://github.com/LMhdez/gaslux/actions/runs/51664797556)
+terminou `failure` às 21:08:23 UTC no head exato #605
+`53edfa90f39e417d5980603253fe904b8e4c6e82`. `publisher_contracts` e a
+equivalência runtime/stdlib passaram; Qwen `ollama/qwen3.5:9b` falhou após
+959,94 s em `native_stage_1` (`CLI_TIMEOUT`, com uma recusa
+`UPSTREAM_BODY_TIMEOUT`), sem edição/teste aceite; o recibo do candidato está
+`idle`. Com a execução anterior
+[51660783088](https://github.com/LMhdez/gaslux/actions/runs/51660783088), esta
+foi a segunda tentativa corrigida; não será despachada outra sem uma causa
+nova e concreta.
+
+Revalidação da conta explicitamente autenticada: `LMhdez` corresponde ao actor
+ID `156089838`, tem permissões de repositório admin/maintain/push, e consta no
+ruleset `28200894` com bypass `always`. Não houve alteração do ruleset nem
+elevação de permissões. O bypass não foi usado para dispensar DCO ou evidência
+técnica. Uma busca direcionada de PRs abertas não-Draft encontrou apenas
+[#431](https://github.com/LMhdez/gaslux/pull/431), um probe de laboratório em
+base `lab/gaslux-review-probe-v1-base` com dois checks pendentes; não havia
+candidato de produto pronto para merge. A auditoria A1 anterior continua sem
+issue com critérios completos de fecho.
+
+As atualizações documentais de CI/Nobara, matriz de ciclo, AC01–25 e autonomia
+foram validadas localmente, mas não foram commitadas/publicadas nesta
+continuação: os commits existentes da branch documental não têm DCO legítimo,
+e não foi fabricado sign-off em nome do Owner. Nenhum bypass foi usado para
+contornar esse requisito. Não houve alteração de discos físicos.
+
+Às 02:26 UTC de 2026-12-25, os resumos verificáveis das execuções foram
+publicados diretamente nas PRs existentes: [comentário #605](https://github.com/LMhdez/gaslux/pull/605#issuecomment-8053385653)
+e [comentário #619](https://github.com/LMhdez/gaslux/pull/619#issuecomment-8053385673).
+Os artefactos permanecem anexados aos respetivos Actions runs. Isto publica a
+evidência e os seus limites, mas não substitui a publicação dos ficheiros
+documentais alterados, que continua pendente de DCO legítimo.
+
 **Follow-up local #619, 2026-12-24 19:42 UTC:** A2 implementou o commit `694686eb9a2f4a26db08b88861e52e36a7bee1bc` na branch `fix/lifecycle-observation-deny-20261224`: o coletor passa a registar identidades estáveis de discos/partições e digests transacionais; parsing tipado recusa observações incompletas e a verificação geométrica falha fechada. Os 9 testes focados reportados passaram. O binding host-side confiável de plano, ledger, baseline e ownership continua ausente, portanto a mudança não autoriza shrink nem prova lifecycle; nenhum guest/CI executou. A afirmação das 19:22 UTC de que nenhum código tinha sido alterado fica supersedida apenas quanto a este novo commit; os achados de ausência de binding e o bloqueio de publicação permanecem. Revisão independente A6: sem finding acionável neste estreito deny-path; o verificador sempre inclui `trusted_transaction_binding_unavailable`. Os 9 testes cobrem a recusa, não a proveniência do coletor/artefactos reais; hashes e observações continuam originados no guest. A revisão foi read-only e não executou guest/CI.
 
 **Matriz de aceitação da missão:** A pesquisa direcionada no repositório e GitHub não encontrou uma matriz canónica `AC01–25` nem definições para AC-15–AC-25. O único quadro local encontrado é o dossier do candidato #605, com AC-01–AC-14; esses itens foram atualizados localmente com os runs e limites verificáveis, mas não publicados. Não foram inventados estados para os 11 critérios ausentes. A conta `LMhdez` não tem `push`/`admin`, portanto nenhuma atualização de critério pode ser publicada nesta execução.
