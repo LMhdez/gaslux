@@ -537,6 +537,21 @@ the guest geometry is available in these runs. The focused regression test
 keeps that denial in place; it does not promote geometry or lifecycle
 acceptance. The workflow's `full_lifecycle_verified` gate remains unchanged.
 
+The bounded change is published on #619 at
+[`f0b45e3d64708297421736700360512f8a94cf7b`](https://github.com/LMhdez/gaslux/commit/f0b45e3d64708297421736700360512f8a94cf7b).
+On that exact tree, five focused geometry/bootstrap tests passed with:
+
+```text
+python -m unittest auto_tests.tests.test_gaslux_vm_lifecycle_runner.VmLifecycleRunnerTests.test_live_efi_disk_guardrail_and_no_bootindex_mixing auto_tests.tests.test_gaslux_vm_lifecycle_runner.VmLifecycleRunnerTests.test_lifecycle_workflow_p0_contracts auto_tests.tests.test_gaslux_vm_lifecycle_runner.VmLifecycleRunnerTests.test_lifecycle_workflow_p0_contracts_extended auto_tests.tests.test_gaslux_vm_guest_seed.VmGuestSeedTests.test_geometry_denies_guest_snapshot_without_host_transaction_binding auto_tests.tests.test_gaslux_vm_guest_seed.VmGuestSeedTests.test_verify_windows_geometry -v
+```
+
+`py_compile` for the two VM tools and two tests, YAML parsing, Git Bash
+`bash -n` for the lifecycle run step, and `git diff --check` also passed.
+[Actions run 51713039218](https://github.com/LMhdez/gaslux/actions/runs/51713039218)
+on the exact SHA completed with `adversarial_contracts` success; its other
+jobs were skipped, and it did not execute the VM workflow contract or a guest
+boot. No protected-main dispatch or merge was attempted.
+
 ### Nobara guest lifecycle follow-up (2026-12-24 20:34 UTC)
 
 The existing [Nobara lab workflow](https://github.com/LMhdez/gaslux/actions/runs/51662571893)
