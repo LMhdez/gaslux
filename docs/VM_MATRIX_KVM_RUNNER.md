@@ -26,6 +26,17 @@ plus OVMF checkpoint before `reboot-ready` remain missing; the unconditional
 No reboot-ready acknowledgement or lifecycle completion is authorized by this
 change. Mint/Zorin production paths and release gates are unchanged.
 
+The follow-up adds a Linux-only Unix-socket subprocess test to the existing
+VM matrix's isolated `qmp_peer_contract` job. It checks the kernel-reported
+PID and UID for the real socket server and rejects a different live process.
+It also rejects the real peer UID against a mocked different expected UID;
+it does not run a process under a different UID or require privileges. The
+job is restricted to this follow-up branch, uses
+read-only checkout credentials, and launches no guest or private-media job.
+Consult the exact commit's Actions run and commit comment for its result; the
+parent run above does not cover this test. None of these checks authenticates
+the guest or closes the transaction and checkpoint gaps.
+
 ## Current verified baseline ($0.00/month)
 
 - **Media storage:** Private Cloudflare R2 bucket `gaslux-private-windows-media` (`WEUR`, `Standard`, public `r2.dev` disabled).

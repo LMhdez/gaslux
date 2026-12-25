@@ -27,6 +27,33 @@ permissions:
   contents: read
 
 jobs:
+  qmp_peer_contract:
+    if: >-
+      github.repository == 'LMhdez/gaslux' &&
+      github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/session/pr619-qemu-checkpoint-20261225'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Test real Linux Unix peer credentials without a guest
+        env:
+          EXPECTED_HEAD: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          python3 -c 'import socket, sys; assert sys.platform.startswith("linux") and hasattr(socket, "SO_PEERCRED")'
+          python3 -B -m unittest -v \
+            auto_tests.tests.test_gaslux_vm_lifecycle_runner.VmLifecycleRunnerTests.test_monitor_real_unix_peer_pid_and_uid \
+            auto_tests.tests.test_gaslux_vm_lifecycle_runner.VmLifecycleRunnerTests.test_monitor_requires_launched_qemu_peer_before_qmp_handshake \
+            auto_tests.tests.test_gaslux_vm_lifecycle_runner.VmLifecycleRunnerTests.test_monitor_fails_closed_without_peer_credentials \
+            auto_tests.tests.test_gaslux_vm_matrix_workflow.VmMatrixWorkflowTests.test_qmp_peer_job_is_isolated
+
   owned_qcow2_contracts:
     if: >-
       github.repository == 'LMhdez/gaslux' &&

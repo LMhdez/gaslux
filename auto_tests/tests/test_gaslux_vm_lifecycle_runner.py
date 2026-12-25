@@ -6,21 +6,97 @@ import hashlib
 import io
 import json
 import os
+import socket
 from contextlib import ExitStack
 from pathlib import Path
 import shutil
 import struct
 import subprocess
+import sys
 import tempfile
 import time
 from types import SimpleNamespace
 import unittest
 from unittest import mock
+import uuid
 
 from auto_tests.tools import gaslux_vm_lifecycle_runner as runner
 
 
 class VmLifecycleRunnerTests(unittest.TestCase):
+    @unittest.skipUnless(sys.platform.startswith("linux") and hasattr(socket, "SO_PEERCRED"),
+                         "requires Linux Unix peer credentials")
+    def test_monitor_real_unix_peer_pid_and_uid(self):
+        server = r"""
+import os, socket, sys
+path = sys.argv[1]
+listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+bound = False
+try:
+    listener.bind(path)
+    bound = True
+    listener.listen(1)
+    listener.settimeout(10)
+    print("ready", flush=True)
+    peer, _ = listener.accept()
+    with peer:
+        peer.settimeout(10)
+        try:
+            peer.sendall(b'{"QMP":{}}\n')
+            request = peer.recv(4096)
+            if request == b'{"execute":"qmp_capabilities"}\n':
+                peer.sendall(b'{"return":{}}\n')
+                print("handshake", flush=True)
+            elif not request:
+                print("rejected", flush=True)
+            else:
+                raise RuntimeError("unexpected QMP request")
+        except (BrokenPipeError, ConnectionResetError):
+            print("rejected", flush=True)
+finally:
+    listener.close()
+    if bound:
+        os.unlink(path)
+"""
+        for case in ("match", "wrong_pid", "wrong_expected_uid"):
+            with self.subTest(case=case):
+                path = Path.cwd() / f".qmp-peer-{uuid.uuid4().hex}.sock"
+                runner.validate_qmp_socket_path(path)
+                proc = subprocess.Popen(
+                    [sys.executable, "-c", server, str(path)],
+                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                )
+                other = None
+                try:
+                    self.assertEqual(proc.stdout.readline().strip(), "ready")
+                    expected = proc
+                    if case == "wrong_pid":
+                        other = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(20)"])
+                        expected = other
+                    if case == "match":
+                        with runner.windows_monitor(path, expected) as (peer, _):
+                            pid, uid, _ = struct.unpack(
+                                "3i", peer.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12)
+                            )
+                            self.assertEqual((pid, uid), (proc.pid, os.getuid()))
+                    else:
+                        with ExitStack() as stack:
+                            if case == "wrong_expected_uid":
+                                stack.enter_context(mock.patch.object(runner.os, "getuid", return_value=os.getuid() + 1))
+                            with self.assertRaisesRegex(runner.HarnessError, "not the launched QEMU"):
+                                with runner.windows_monitor(path, expected):
+                                    self.fail("mismatched peer accepted")
+                    stdout, stderr = proc.communicate(timeout=15)
+                    self.assertEqual(proc.returncode, 0, stderr)
+                    self.assertEqual(stdout.strip(), "handshake" if case == "match" else "rejected")
+                finally:
+                    for child in (other, proc):
+                        if child is not None and child.poll() is None:
+                            child.kill()
+                            child.wait(timeout=5)
+                    if path.is_socket():
+                        path.unlink()
+
     def test_monitor_requires_launched_qemu_peer_before_qmp_handshake(self):
         proc = mock.Mock(pid=1234)
         proc.poll.return_value = None
