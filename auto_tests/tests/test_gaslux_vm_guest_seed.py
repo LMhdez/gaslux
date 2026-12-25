@@ -340,6 +340,108 @@ class VmGuestSeedTests(unittest.TestCase):
         self.assertIn("trusted_transaction_binding_unavailable", errors)
         self.assertNotIn("invalid_storage_snapshot", errors)
 
+    def test_transaction_binding_requires_identical_two_phase_observation(self):
+        disk_guid = "11111111-2222-3333-4444-555555555555"
+        windows_partition_guid = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+        windows_type_guid = "ebd0a0a2-b9e5-4433-87c0-68b6b72699c7"
+        observation = {
+            "recoveryRunId": "0123456789abcdef0123456789abcdef",
+            "transactionSha256": "a" * 64,
+            "planSha256": "b" * 64,
+            "ledgerSha256": "c" * 64,
+            "baselineSha256": "d" * 64,
+        }
+
+        def guest_log(phase: str, observed=observation) -> str:
+            snapshot = {
+                "schemaVersion": 1,
+                "phase": phase,
+                "runId": "run-1",
+                "windowsDiskNumber": 0,
+                "windowsPartitionGuid": windows_partition_guid,
+                "transactionObservation": observed,
+                "disks": [{
+                    "number": 0,
+                    "uniqueId": "guest-reported-disk",
+                    "guid": disk_guid,
+                    "signature": 0,
+                    "sizeBytes": 8 * 1024 * 1024,
+                    "partitionStyle": "GPT",
+                    "logicalSectorSizeBytes": 512,
+                    "physicalSectorSizeBytes": 4096,
+                    "partitions": [{
+                        "number": 1,
+                        "offsetBytes": 1024 * 1024,
+                        "sizeBytes": 4 * 1024 * 1024,
+                        "guid": windows_partition_guid,
+                        "gptType": windows_type_guid,
+                        "mbrType": 0,
+                        "isActive": False,
+                        "isHidden": False,
+                        "isReadOnly": False,
+                        "noDefaultDriveLetter": False,
+                    }],
+                }],
+            }
+            encoded = base64.b64encode(json.dumps(snapshot).encode("utf-8")).decode("ascii")
+            return (
+                "GASLUX_RUN_ID=run-1\n"
+                f"GASLUX_DISK_ID=GPT:{disk_guid}:guest-reported-disk:8388608\n"
+                f"GASLUX_PART_GEOMETRY=1:1048576:4194304:{windows_type_guid}\n"
+                f"GASLUX_STORAGE_SNAPSHOT_V1={encoded}\n"
+            )
+
+        baseline = guest_log("baseline")
+        returned = guest_log("return")
+        binding = seed.require_transaction_binding(baseline, returned, run_id="run-1")
+        self.assertEqual(binding.recovery_run_id, observation["recoveryRunId"])
+        self.assertEqual(len(binding.digest), 64)
+        self.assertFalse(binding.receipt()["guest_authenticated"])
+
+        verified, errors = seed.verify_windows_geometry(
+            baseline, returned, run_id="run-1", phase="return", binding=binding
+        )
+        self.assertTrue(verified, errors)
+        self.assertEqual(errors, [])
+
+        for label, expected, other in (
+            ("wrong_run", "trusted_transaction_binding_mismatch",
+             seed.require_transaction_binding(baseline, returned, run_id="run-1")),
+            ("missing", "trusted_transaction_binding_unavailable", None),
+            ("wrong_phase", "trusted_transaction_binding_mismatch", seed.TransactionBinding(
+                run_id="run-1", baseline_phase="baseline", compared_phase="post_uninstall",
+                recovery_run_id=binding.recovery_run_id,
+                transaction_sha256=binding.transaction_sha256, plan_sha256=binding.plan_sha256,
+                ledger_sha256=binding.ledger_sha256, baseline_sha256=binding.baseline_sha256,
+            )),
+        ):
+            with self.subTest(label=label):
+                ok, errs = seed.verify_windows_geometry(
+                    baseline, returned, run_id="other-run", phase="return", binding=other
+                )
+                self.assertFalse(ok)
+                self.assertIn(expected, errs)
+
+        self.assertFalse(seed.verify_windows_geometry(
+            baseline, returned, run_id="run-1", phase="return")[0])
+        changed = dict(observation, transactionSha256="e" * 64)
+        with self.assertRaises(ValueError):
+            seed.require_transaction_binding(baseline, guest_log("return", changed), run_id="run-1")
+        self.assertFalse(seed.verify_windows_geometry(
+            baseline, guest_log("return", changed), run_id="run-1", phase="return",
+            binding=binding,
+        )[0])
+        missing_observation = {
+            "schemaVersion": 1, "phase": "return", "runId": "run-1", "windowsDiskNumber": 0,
+            "windowsPartitionGuid": windows_partition_guid, "transactionObservation": None,
+            "disks": [],
+        }
+        encoded = base64.b64encode(json.dumps(missing_observation).encode("utf-8")).decode("ascii")
+        with self.assertRaises(ValueError):
+            seed.require_transaction_binding(
+                baseline, "GASLUX_STORAGE_SNAPSHOT_V1=" + encoded, run_id="run-1"
+            )
+
     def test_linux_collector_strict_pkg_update_and_mint_os_release(self):
         import os
         import subprocess

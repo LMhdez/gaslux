@@ -171,6 +171,34 @@ overlay/OVMF checkpoint before `reboot-ready` remain missing; the Linux
 handoff gate stays closed. This result is not proof of installation,
 Windows return, rollback, or release readiness.
 
+### Two-phase transaction binding and stopped-state checkpoint (2026-12-25 UTC)
+
+Two fail-closed contracts were added to `fix/611-lifecycle-complete`:
+
+- `gaslux_vm_guest_seed.require_transaction_binding` binds the `baseline` and
+  comparison guest storage snapshots to one run, one Windows selector and one
+  identical `transactionObservation` (`recoveryRunId`, `transactionSha256`,
+  `planSha256`, `ledgerSha256`, `baselineSha256`). `verify_windows_geometry`
+  accepts a binding only when it recomputes from the same snapshots; anything
+  else returns `trusted_transaction_binding_unavailable` or
+  `trusted_transaction_binding_mismatch`.
+- `gaslux_vm_lifecycle_runner.capture_owned_state_checkpoint` hashes the
+  stopped guest's overlay and disposable OVMF vars as one cut, with absolute
+  paths, `O_NOFOLLOW`, single-link regular files, same-UID ownership on POSIX and
+  a before/after inode and timestamp comparison. The runner captures the cut
+  after the Windows guest exits and revalidates it after the offline BCD audit;
+  `verify_owned_state_checkpoint` rejects any change. The receipt records
+  `checkpoint_verified`, `transaction_binding_verified` and the digests.
+
+The `owned_qcow2_contracts` job now includes
+`test_owned_state_checkpoint_binds_overlay_and_ovmf_cut`.
+
+Limits: the checkpoint is local, same-UID TOCTOU remains, the product still
+runs no host controller and no real SSH/VNC binding exists. No guest, Windows
+media or protected run was executed, so no lifecycle, checkpoint or binding
+claim is made; `full_lifecycle_verified` stays false and
+`trusted_transaction_binding_unavailable` still blocks Linux handoff.
+
 ## Current verified baseline ($0.00/month)
 
 - **Media storage:** Private Cloudflare R2 bucket `gaslux-private-windows-media` (`WEUR`, `Standard`, public `r2.dev` disabled).
@@ -1156,3 +1184,104 @@ Windows/Nobara dual boot, full uninstall, or acceptance of #619.
 [Run 51662571893](https://github.com/LMhdez/gaslux/actions/runs/51662571893) ·
 [Evidence artifact](https://github.com/LMhdez/gaslux/actions/runs/51662571893/artifacts/17799574169) ·
 [PR evidence comment](https://github.com/LMhdez/gaslux/pull/619#issuecomment-8053385673)
+
+### Host QEMU controller and pre-Linux cut, R4 (2026-12-25)
+
+Host-only change on the stacked branch
+`fix/611-lifecycle-transaction-binding-20261225`. PR #619 stays a draft and
+base `main`; product C#, the protected job, `release-config.json`, the catalog
+and the AC01-25 ledger are untouched.
+
+New module `auto_tests/tools/gaslux_qemu_checkpoint_controller.py`:
+
+- QMP keeps the `SO_PEERCRED` PID/UID proof and adds the process start time
+  (`/proc/<pid>/stat`) and an optional pidfd, so a recycled PID cannot answer.
+- VNC is allowed on a Unix socket inside the private 0700 workspace, or on
+  `127.0.0.1` only when the listening socket inode belongs to the QEMU process.
+  `0.0.0.0` and remote hosts are rejected. The RFB client accepts only security
+  type None and treats the framebuffer as untrusted input (no pixel parsing).
+- SSH uses a QEMU hostfwd on `127.0.0.1` with a host-chosen port, a per-run
+  ED25519 host key injected into the overlay with `virt-customize`, and a
+  pinned `known_hosts` line. `ssh_command` forces `StrictHostKeyChecking=yes`,
+  public-key only and `BatchMode=yes`; `validate_ssh_options` rejects
+  trust-on-first-use and password options.
+- Media gate: `assert_guest_media_gated` and
+  `build_phase_qemu_command(require_pre_linux_checkpoint=True)` refuse an ISO or
+  live EFI disk in the QEMU command before the checkpoint verifies. The ACK is
+  coordination only; this gate is the penhor.
+- Cut: `capture_pre_linux_checkpoint` copies the overlay, the whole backing
+  chain and `OVMF_VARS.fd` into an own 0700 directory (outside the deleted
+  tmp), with dev/ino, size, SHA-256, QCOW2 header version, backing path and
+  virtual size, plus the process and endpoint identity. `checkpoint_id` is the
+  SHA-256 of the canonical manifest. `load_verified_checkpoint`,
+  `verify_pre_linux_checkpoint`, `verify_checkpoint_copies` and
+  `revalidate_checkpoint_sources` fail closed on any missing or divergent
+  field, on a post-cut write, and on a missing decompressed source digest
+  (`source_authenticated=false`).
+- `create_linux_child_overlay` / `verify_linux_child_overlay` build the child of
+  the checkpoint copy; the Linux guest boots only from that child.
+
+Runner integration (`gaslux_vm_lifecycle_runner.py`):
+
+- `load_verified_checkpoint` replaces the unconditional handoff skip. Without
+  a verified checkpoint the handoff still skips with
+  `skip_reason=trusted_transaction_binding_unavailable` and adds
+  `handoff_blocker`. With a verified checkpoint the handoff (and later phases)
+  use the child overlay, and only then is the ISO or live EFI disk referenced.
+- The base Windows phase cuts the checkpoint after the clean QMP shutdown, and
+  the temporary OVMF vars copy is replaced by the checkpointed bytes.
+- The receipt adds `pre_linux_checkpoint`, `pre_linux_checkpoint_verified`,
+  `pre_linux_checkpoint_blocker`, `linux_child_overlay` and real
+  `checkpoint_verified` (true only with the complete object).
+  `transaction_binding_verified` stays false until R5 binds the host artifact
+  plan. `full_lifecycle_verified` and the workflow gate are unchanged (R6).
+
+Probe: the dispatch-only job `qemu_controller_probe` at the end of
+`.github/workflows/gaslux-vm-matrix.yml` runs only on
+`fix/611-lifecycle-transaction-binding-20261225`. It uses the pinned Mint 22.3
+ISO, QEMU TCG, no secrets and no product, and has not been dispatched yet. The
+probe digest in `source_digest_scope` is the local base image digest, not the
+pinned decompressed upstream source. Guest login is not verified by the probe.
+
+### R4c-R4e: shutdown attempts and probe evidence (2026-12-25)
+
+Three dispatches of `qemu_controller_probe`, all failed closed with
+`guest_clean_shutdown_unverified` and no cut:
+
+| Run | Head | Result |
+| --- | --- | --- |
+| [51815346038](https://github.com/LMhdez/gaslux/actions/runs/51815346038) | `8f3ba532` | QMP read timeout became the typed `qmp_read_timeout`; ACPI `system_powerdown` was ignored for 420 s |
+| [51818577325](https://github.com/LMhdez/gaslux/actions/runs/51818577325) | `67c63fe2` | Enter on the default menu entry before the settle did not boot the menu |
+| [51823671571](https://github.com/LMhdez/gaslux/actions/runs/51823671571) | `dcb9e8d3` | Screen frames kept; the guest is still on the GNU GRUB menu at t=300 s |
+
+What the code now guarantees:
+
+- A socket read timeout on QMP is `CheckpointError("qmp_read_timeout")`, never a
+  raw `TimeoutError`, at the greeting, a command and the shutdown wait.
+- Clean shutdown is guest-initiated: `request_console_poweroff` types
+  `systemctl poweroff` on the guest text console over VNC key events, and ACPI
+  is only the fallback. `request_clean_shutdown(clean_shutdown_requested=True)`
+  does not send ACPI; a guest that does not stop raises
+  `guest_clean_shutdown_unverified` and no checkpoint is captured.
+- The probe stores `source-*.ppm` / `child-*.ppm` screenshots through QMP
+  `screendump` and both serial logs as a workflow artifact. The images are
+  evidence only; no code decision reads pixels.
+
+Root cause observed in the evidence: the pinned Mint 22.3 ISO stops at its GRUB
+menu. The menu waits for input, the serial log stops at the menu drawing, and
+an ACPI power button sent while the guest is still in GRUB does nothing. The
+Enter sent over VNC did not select the entry. The guest never reached a
+console, so no clean shutdown and no cut could be proven.
+
+Next step needed: a keyboard path the menu accepts (GRUB also prints its menu to
+the serial port, so a writable serial socket chardev, or QMP `send-key`), and an
+ACPI retry loop that starts only after the live desktop is up. Until then R4
+stays unproven and `transaction_binding_verified` stays false.
+
+Left for R5 and R6:
+
+- R5: `transaction_binding_verified` needs the host artifact plan to carry the
+  transaction id; `source_authenticated` needs the pinned SHA-256 of the
+  decompressed backing source from the media manifest.
+- R6: `full_lifecycle_verified`, the protected job, the final gate and
+  `release_eligible` stay closed.
