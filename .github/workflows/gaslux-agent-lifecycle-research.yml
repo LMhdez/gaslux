@@ -901,6 +901,7 @@ jobs:
           fi
           runner_args=(
             --overlay "$OVERLAY_IMG"
+            --owned-backing-image "$WORKDIR/windows-base.qcow2"
             --firmware "$FIRMWARE"
             --distro "$ROLE"
             --run-id "$run_id"

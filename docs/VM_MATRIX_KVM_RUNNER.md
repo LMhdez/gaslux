@@ -874,6 +874,37 @@ platform-filtered run of the lifecycle, guest-seed and collector modules
 completed 56 tests with 10 skips; the three excluded cases require Linux
 `/dev` or `sh`. These tests do not establish guest boot or recovery evidence.
 
+#### QCOW2 header and identity witness (2026-12-25 05:45 UTC)
+
+The #619 candidate after
+[`6bd9571d7fcd797596f562e8f295d4b8800acc7e`](https://github.com/LMhdez/gaslux/commit/6bd9571d7fcd797596f562e8f295d4b8800acc7e)
+adds a limited host-side witness, consumed by the research lifecycle runner.
+When the optional backing-image argument is supplied, the runner inspects a
+two-layer QCOW2 header chain in an owned, mode-0700 POSIX workspace, records
+file identities and a locally computed backing hash before launching QEMU, and
+revalidates them after a clean baseline shutdown before offline BCD inspection.
+Unexpected backing references, unsupported header features, file substitution,
+hardlinks and observed backing changes fail closed. The workflow supplies the
+backing image; its pre-existing `virt-customize` operation happens **before**
+this witness and is not protected by it. The receipt explicitly reports source
+authentication, transaction binding and checkpoint verification as false.
+
+This is **not** authenticated image provenance, a complete QCOW2 integrity or
+guest-partition geometry check, a product transaction binding, a coordinated
+disk/OVMF checkpoint, or authorization for Linux handoff. The source hash is
+captured locally, not authenticated against the downloaded media; the witness
+does not validate firmware or seed images. Same-UID filesystem races between
+inspection and later use remain possible. The unconditional
+`trusted_transaction_binding_unavailable` gate remains closed.
+
+On Windows, the platform-filtered lifecycle, guest-seed and Windows collector
+modules ran 62 tests: 50 passed and 12 skipped. Three Linux `/dev` or `sh`
+tests were excluded; the skipped cases include actual POSIX workspace and real
+`qemu-img` coverage. Positive/negative header and mutation cases use synthetic
+images; the runner consumer uses mocked QEMU. No protected workflow or guest
+was run, and this is not boot, recovery or lifecycle evidence. The protected
+workflow remained manually disabled at observation.
+
 ### Nobara guest lifecycle follow-up (2026-12-24 20:34 UTC)
 
 The existing [Nobara lab workflow](https://github.com/LMhdez/gaslux/actions/runs/51662571893)

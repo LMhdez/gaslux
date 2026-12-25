@@ -31,6 +31,7 @@ import select
 import shutil
 import socket
 import stat
+import struct
 import subprocess
 import sys
 import tempfile
@@ -73,6 +74,148 @@ BOOT_NUM_RE = re.compile(r"^Boot([0-9A-Fa-f]{4})\*?\s+(.+)$")
 SHELL_ECHO_RE = re.compile(r"^(?:[\w.@:-]+[~/$#]*\s*[#$>]\s+|(?:echo|printf)\s+)")
 GPT_ESP_TYPE = "c12a7328-f81f-11d2-ba4b-00a0c93ec93b"
 WINDOWS_SERIAL_LIMIT = 8 * 1024 * 1024
+
+
+@dataclass(frozen=True)
+class OwnedImageChain:
+    workspace: Path
+    overlay: Path
+    backing: Path
+    overlay_identity: tuple[int, int]
+    backing_identity: tuple[int, int]
+    backing_sha256: str
+    virtual_size: int
+
+
+def _qcow2_header(stream, file_size: int, expected_backing: Path | None) -> int:
+    """Inspect only the first QCOW2 cluster, without opening referenced paths."""
+    header = stream.read(104)
+    if len(header) < 72 or header[:4] != b"QFI\xfb":
+        raise HarnessError("Invalid QCOW2 header")
+    version = struct.unpack_from(">I", header, 4)[0]
+    offset = struct.unpack_from(">Q", header, 8)[0]
+    length = struct.unpack_from(">I", header, 16)[0]
+    cluster_bits = struct.unpack_from(">I", header, 20)[0]
+    virtual_size = struct.unpack_from(">Q", header, 24)[0]
+    crypt_method = struct.unpack_from(">I", header, 32)[0]
+    if version not in (2, 3) or not 9 <= cluster_bits <= 21 or not virtual_size or crypt_method:
+        raise HarnessError("Unsupported QCOW2 header")
+    cluster_size = 1 << cluster_bits
+    if file_size < cluster_size:
+        raise HarnessError("Truncated QCOW2 first cluster")
+    header_length = 72
+    if version == 3:
+        if len(header) < 104:
+            raise HarnessError("Truncated QCOW2 v3 header")
+        incompatible, compatible, autoclear = struct.unpack_from(">QQQ", header, 72)
+        header_length = struct.unpack_from(">I", header, 100)[0]
+        if (incompatible or compatible & ~1 or autoclear & ~1
+                or header_length < 104 or header_length % 8):
+            raise HarnessError("Unsupported QCOW2 features")
+    if header_length + 8 > cluster_size:
+        raise HarnessError("Invalid QCOW2 header length")
+    if expected_backing is None:
+        if offset or length:
+            raise HarnessError("Backing image must not have a backing file")
+        end = cluster_size
+    else:
+        if not offset or not 0 < length <= 1023 or offset + length > cluster_size:
+            raise HarnessError("Invalid QCOW2 backing reference")
+        end = offset
+    if end < header_length + 8:
+        raise HarnessError("Invalid QCOW2 extension area")
+    stream.seek(0)
+    cluster = stream.read(cluster_size)
+    if len(cluster) != cluster_size:
+        raise HarnessError("Truncated QCOW2 first cluster")
+    if expected_backing is not None and cluster[offset:offset + length] != os.fsencode(expected_backing):
+        raise HarnessError("QCOW2 backing path does not match the owned image")
+    cursor = header_length
+    backing_format = None
+    seen: set[int] = set()
+    while cursor + 8 <= end:
+        kind, size = struct.unpack_from(">II", cluster, cursor)
+        cursor += 8
+        if kind == 0:
+            if size:
+                raise HarnessError("Invalid QCOW2 extension terminator")
+            break
+        padded = (size + 7) & ~7
+        if kind in seen or cursor + padded > end or kind not in (0xE2792ACA, 0x6803F857, 0x23852875):
+            raise HarnessError("Unsupported or malformed QCOW2 extension")
+        seen.add(kind)
+        if kind == 0xE2792ACA:
+            backing_format = cluster[cursor:cursor + size]
+        cursor += padded
+    else:
+        raise HarnessError("Missing QCOW2 extension terminator")
+    if backing_format != (b"qcow2" if expected_backing is not None else None):
+        raise HarnessError("Unexpected QCOW2 backing format")
+    return virtual_size
+
+
+def _private_chain_workspace(overlay: Path, backing: Path) -> tuple[Path, int]:
+    if os.name != "posix" or not hasattr(os, "O_NOFOLLOW"):
+        raise HarnessError("Owned image-chain validation requires POSIX file ownership")
+    if not overlay.is_absolute() or not backing.is_absolute() or overlay.parent != backing.parent:
+        raise HarnessError("Image chain must use absolute paths in one private workspace")
+    workspace = overlay.parent
+    if (workspace.resolve(strict=True) != workspace or overlay == backing
+            or any("," in str(path) or "\n" in str(path) for path in (overlay, backing))):
+        raise HarnessError("Invalid image-chain workspace or path")
+    info = workspace.stat()
+    uid = os.getuid()
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != uid or stat.S_IMODE(info.st_mode) != 0o700:
+        raise HarnessError("Image-chain workspace must be owned and mode 0700")
+    return workspace, uid
+
+
+@contextmanager
+def _owned_chain_file(path: Path, uid: int):
+    flags = os.O_RDONLY | os.O_NOFOLLOW | getattr(os, "O_NONBLOCK", 0)
+    fd = os.open(path, flags)
+    try:
+        opened = os.fstat(fd)
+        current = path.lstat()
+        if (not stat.S_ISREG(opened.st_mode) or opened.st_uid != uid or opened.st_nlink != 1
+                or (opened.st_dev, opened.st_ino) != (current.st_dev, current.st_ino)):
+            raise HarnessError("Image-chain file is not an owned, single-link regular file")
+        with os.fdopen(fd, "rb", closefd=False) as stream:
+            yield stream, opened
+        after = os.fstat(fd)
+        current = path.lstat()
+        if ((after.st_dev, after.st_ino) != (current.st_dev, current.st_ino)
+                or after.st_nlink != 1 or after.st_uid != uid
+                or (after.st_size, after.st_mtime_ns, after.st_ctime_ns)
+                != (opened.st_size, opened.st_mtime_ns, opened.st_ctime_ns)):
+            raise HarnessError("Image-chain file changed during inspection")
+    finally:
+        os.close(fd)
+
+
+def capture_owned_image_chain(overlay: Path, backing: Path) -> OwnedImageChain:
+    workspace, uid = _private_chain_workspace(overlay, backing)
+    with _owned_chain_file(backing, uid) as (base_stream, base_stat):
+        base_size = _qcow2_header(base_stream, base_stat.st_size, None)
+        base_stream.seek(0)
+        digest = hashlib.sha256()
+        for chunk in iter(lambda: base_stream.read(1024 * 1024), b""):
+            digest.update(chunk)
+    with _owned_chain_file(overlay, uid) as (overlay_stream, overlay_stat):
+        overlay_size = _qcow2_header(overlay_stream, overlay_stat.st_size, backing)
+    if overlay_size != base_size:
+        raise HarnessError("Overlay and backing virtual sizes differ")
+    return OwnedImageChain(
+        workspace, overlay, backing,
+        (overlay_stat.st_dev, overlay_stat.st_ino), (base_stat.st_dev, base_stat.st_ino),
+        digest.hexdigest(), base_size,
+    )
+
+
+def revalidate_owned_image_chain(witness: OwnedImageChain) -> None:
+    current = capture_owned_image_chain(witness.overlay, witness.backing)
+    if current != witness:
+        raise HarnessError("Owned image chain changed during guest execution")
 
 
 class SerialConsole:
@@ -708,7 +851,8 @@ def verify_windows_shutdown_request(serial_text: str, phase: str, ready_marker: 
 
 
 def post_uninstall_offline_bcd(
-    proc, monitor, serial_log: Path, overlay: Path, console: SerialConsole | None = None
+    proc, monitor, serial_log: Path, overlay: Path, console: SerialConsole | None = None,
+    owned_chain: OwnedImageChain | None = None,
 ) -> str:
     if console is None:
         confirm_windows_shutdown(proc, monitor)
@@ -719,6 +863,10 @@ def post_uninstall_offline_bcd(
     hashes = guest_seed.parse_windows_integrity_markers(text)
     if "esp" not in hashes:
         raise HarnessError("Missing or ambiguous post-uninstall ESP hash")
+    if owned_chain is not None:
+        if owned_chain.overlay != overlay:
+            raise HarnessError("Image-chain witness does not match the offline overlay")
+        revalidate_owned_image_chain(owned_chain)
     return offline_bcd(overlay, hashes["esp"])
 
 
@@ -1015,6 +1163,8 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
         )
     overlay = Path(args.overlay)
     validate_regular_file_path(overlay, "overlay", must_exist=not args.dry_run)
+    owned_chain: OwnedImageChain | None = None
+    backing_image = getattr(args, "owned_backing_image", None)
 
     iso_path = Path(args.iso) if args.iso else None
     iso_sha_verified: str | None = None
@@ -1044,6 +1194,12 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
     interactive_linux = bool(getattr(args, "interactive_linux", False))
     linux_user = getattr(args, "linux_user", None) or "gaslux"
     linux_password = getattr(args, "linux_password", None) or ""
+
+    if backing_image and not args.dry_run:
+        try:
+            owned_chain = capture_owned_image_chain(overlay, Path(backing_image))
+        except (OSError, ValueError) as exc:
+            raise HarnessError("Owned image-chain inspection failed") from exc
 
     evidence_dir = Path(args.evidence_dir)
     evidence_dir.mkdir(parents=True, exist_ok=True)
@@ -1083,6 +1239,7 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
         rollback_evidence: dict[str, Any] = {"verified": False}
         post_uninstall_result: dict[str, Any] | None = None
         prior_ok = True
+        baseline_chain_revalidated = False
 
         for phase_index, phase in enumerate(LIFECYCLE_PHASES):
             serial_log = evidence_dir / f"{phase.name}-serial.log"
@@ -1358,6 +1515,10 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
                 try:
                     if not persist_overlay:
                         raise HarnessError("Offline verification requires persistent overlay")
+                    if owned_chain is not None:
+                        revalidate_owned_image_chain(owned_chain)
+                        if phase.name == "base_windows_boot":
+                            baseline_chain_revalidated = True
                     guest_hashes = guest_seed.parse_windows_integrity_markers(
                         serial_log.read_text(encoding="utf-8", errors="replace"))
                     if not all(key in guest_hashes for key in guest_seed.GUEST_FIELDS):
@@ -1509,7 +1670,7 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
                                 if not matched_pu:
                                     raise HarnessError(f"Post-uninstall Windows markers missing: {pu_missing}")
                                 pu_bcd = post_uninstall_offline_bcd(
-                                    pu_proc, pu_monitor, pu_log, overlay, pu_console
+                                    pu_proc, pu_monitor, pu_log, overlay, pu_console, owned_chain
                                 )
                                 if pu_bcd != offline.get("base_windows_boot"):
                                     raise HarnessError("Offline BCD changed after uninstall")
@@ -1601,6 +1762,15 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
             "qemu_accel": "kvm" if kvm_available else "tcg",
             "qemu_cpu_model": "host" if kvm_available else "max",
             "persist_overlay": persist_overlay,
+            "owned_image_chain": {
+                "requested": bool(backing_image),
+                "before_boot_checked": owned_chain is not None,
+                "after_baseline_checked": baseline_chain_revalidated,
+                "qcow_virtual_size_bytes": owned_chain.virtual_size if owned_chain is not None else None,
+                "source_authenticated": False,
+                "transaction_binding_verified": False,
+                "checkpoint_verified": False,
+            },
             "iso_sha256_verified": iso_sha_verified,
             "installed_root_uuid": installed_root_uuid,
             "first_boot_id": first_boot_id,
@@ -1625,6 +1795,8 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--overlay", required=True, help="Path to disposable QCOW2 overlay file.")
+    parser.add_argument("--owned-backing-image",
+                        help="Optional QCOW2 backing file in the overlay's private workspace.")
     parser.add_argument("--firmware", required=True, choices=boot_harness.SUPPORTED_FIRMWARES)
     parser.add_argument("--distro", required=True)
     parser.add_argument("--run-id", help="Optional unique run identifier bound into guest evidence.")

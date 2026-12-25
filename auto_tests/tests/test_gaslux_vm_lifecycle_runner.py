@@ -6,8 +6,10 @@ import hashlib
 import io
 import json
 import os
+from contextlib import ExitStack
 from pathlib import Path
 import shutil
+import struct
 import subprocess
 import tempfile
 import time
@@ -18,6 +20,131 @@ from auto_tests.tools import gaslux_vm_lifecycle_runner as runner
 
 
 class VmLifecycleRunnerTests(unittest.TestCase):
+    @staticmethod
+    def qcow_header(backing=None, *, virtual_size=16 * 1024 * 1024, format_name=b"qcow2"):
+        data = bytearray(512)
+        data[:4] = b"QFI\xfb"
+        struct.pack_into(">I", data, 4, 3)
+        struct.pack_into(">I", data, 20, 9)
+        struct.pack_into(">Q", data, 24, virtual_size)
+        struct.pack_into(">I", data, 100, 104)
+        if backing is not None:
+            name = os.fsencode(backing)
+            struct.pack_into(">Q", data, 8, 256)
+            struct.pack_into(">I", data, 16, len(name))
+            struct.pack_into(">II", data, 104, 0xE2792ACA, len(format_name))
+            data[112:112 + len(format_name)] = format_name
+            data[256:256 + len(name)] = name
+        return data
+
+    def test_qcow_header_rejects_unowned_and_unsupported_references(self):
+        backing = Path("owned-base.qcow2")
+        base = self.qcow_header()
+        overlay = self.qcow_header(backing)
+        self.assertEqual(runner._qcow2_header(io.BytesIO(base), len(base), None), 16 * 1024 * 1024)
+        self.assertEqual(
+            runner._qcow2_header(io.BytesIO(overlay), len(overlay), backing), 16 * 1024 * 1024
+        )
+        with self.assertRaises(runner.HarnessError):
+            runner._qcow2_header(io.BytesIO(overlay), len(overlay), Path("wrong.qcow2"))
+        with self.assertRaises(runner.HarnessError):
+            runner._qcow2_header(io.BytesIO(overlay), len(overlay), None)
+        with self.assertRaises(runner.HarnessError):
+            runner._qcow2_header(io.BytesIO(base), len(base), backing)
+        malformed_base = self.qcow_header()
+        struct.pack_into(">I", malformed_base, 16, 1)
+        with self.assertRaises(runner.HarnessError):
+            runner._qcow2_header(io.BytesIO(malformed_base), len(malformed_base), None)
+        wrong_format = self.qcow_header(backing, format_name=b"raw")
+        with self.assertRaises(runner.HarnessError):
+            runner._qcow2_header(io.BytesIO(wrong_format), len(wrong_format), backing)
+        external = self.qcow_header()
+        struct.pack_into(">Q", external, 72, 1 << 2)
+        with self.assertRaises(runner.HarnessError):
+            runner._qcow2_header(io.BytesIO(external), len(external), None)
+        unknown_extension = self.qcow_header()
+        struct.pack_into(">II", unknown_extension, 104, 0x44415441, 4)
+        with self.assertRaises(runner.HarnessError):
+            runner._qcow2_header(io.BytesIO(unknown_extension), len(unknown_extension), None)
+        with self.assertRaises(runner.HarnessError):
+            runner._qcow2_header(io.BytesIO(base[:120]), 120, None)
+
+    def test_owned_chain_detects_mutation_substitution_and_hardlinks(self):
+        with tempfile.TemporaryDirectory() as tmp, ExitStack() as stack:
+            root = Path(tmp).resolve()
+            root.chmod(0o700)
+            backing = root / "base.qcow2"
+            overlay = root / "overlay.qcow2"
+            backing.write_bytes(self.qcow_header())
+            overlay.write_bytes(self.qcow_header(backing))
+            if os.name != "posix":
+                stack.enter_context(mock.patch.object(
+                    runner, "_private_chain_workspace", return_value=(root, backing.stat().st_uid)
+                ))
+                stack.enter_context(mock.patch.object(runner.os, "O_NOFOLLOW", 0, create=True))
+            witness = runner.capture_owned_image_chain(overlay, backing)
+            runner.revalidate_owned_image_chain(witness)
+            overlay.write_bytes(self.qcow_header(backing, virtual_size=32 * 1024 * 1024))
+            with self.assertRaises(runner.HarnessError):
+                runner.capture_owned_image_chain(overlay, backing)
+            overlay.write_bytes(self.qcow_header(backing))
+            with backing.open("ab") as stream:
+                stream.write(b"changed")
+            with self.assertRaises(runner.HarnessError):
+                runner.revalidate_owned_image_chain(witness)
+            backing.write_bytes(self.qcow_header())
+            witness = runner.capture_owned_image_chain(overlay, backing)
+            replacement = root / "replacement.qcow2"
+            replacement.write_bytes(self.qcow_header(backing))
+            replacement.replace(overlay)
+            with self.assertRaises(runner.HarnessError):
+                runner.revalidate_owned_image_chain(witness)
+            hardlink = root / "linked.qcow2"
+            os.link(backing, hardlink)
+            with self.assertRaises(runner.HarnessError):
+                runner.capture_owned_image_chain(overlay, backing)
+
+    def test_owned_file_detects_change_during_inspection(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "base.qcow2"
+            path.write_bytes(b"before")
+            with mock.patch.object(runner.os, "O_NOFOLLOW", getattr(os, "O_NOFOLLOW", 0), create=True):
+                with self.assertRaises(runner.HarnessError):
+                    with runner._owned_chain_file(path, path.stat().st_uid):
+                        with path.open("ab") as stream:
+                            stream.write(b"after")
+
+    @unittest.skipUnless(os.name == "posix", "Private workspace enforcement requires POSIX")
+    def test_owned_chain_rejects_symlink_and_nonprivate_workspace(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            root.chmod(0o700)
+            backing = root / "base.qcow2"
+            overlay = root / "overlay.qcow2"
+            backing.write_bytes(self.qcow_header())
+            overlay.write_bytes(self.qcow_header(backing))
+            link = root / "link.qcow2"
+            link.symlink_to(backing)
+            with self.assertRaises((OSError, runner.HarnessError)):
+                runner.capture_owned_image_chain(overlay, link)
+            root.chmod(0o755)
+            with self.assertRaises(runner.HarnessError):
+                runner.capture_owned_image_chain(overlay, backing)
+
+    @unittest.skipUnless(os.name == "posix" and shutil.which("qemu-img"), "Requires POSIX qemu-img")
+    def test_owned_chain_accepts_fresh_qemu_images(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            root.chmod(0o700)
+            backing = root / "base.qcow2"
+            overlay = root / "overlay.qcow2"
+            subprocess.run(["qemu-img", "create", "-q", "-f", "qcow2", str(backing), "16M"], check=True)
+            subprocess.run(["qemu-img", "create", "-q", "-f", "qcow2", "-F", "qcow2",
+                            "-b", str(backing), str(overlay)], check=True)
+            witness = runner.capture_owned_image_chain(overlay, backing)
+            self.assertEqual(witness.virtual_size, 16 * 1024 * 1024)
+            runner.revalidate_owned_image_chain(witness)
+
     @unittest.skipUnless(
         shutil.which("qemu-system-x86_64") and shutil.which("qemu-img"),
         "QEMU device realization requires qemu-system-x86_64 and qemu-img",
@@ -354,6 +481,17 @@ class VmLifecycleRunnerTests(unittest.TestCase):
                 )
                 self.assertEqual(shutdown.call_count, 4)
                 offline.assert_called_once_with(overlay, "a" * 64)
+                offline.reset_mock()
+                witness = runner.OwnedImageChain(
+                    Path(tmp), overlay, Path(tmp) / "base", (1, 2), (1, 3), "a" * 64, 4096
+                )
+                with mock.patch.object(runner, "revalidate_owned_image_chain",
+                                       side_effect=runner.HarnessError("chain changed")):
+                    with self.assertRaises(runner.HarnessError):
+                        runner.post_uninstall_offline_bcd(
+                            mock.Mock(), mock.Mock(), log, overlay, owned_chain=witness
+                        )
+                offline.assert_not_called()
                 shutdown.side_effect = runner.HarnessError("unclean shutdown")
                 offline.reset_mock()
                 with self.assertRaises(runner.HarnessError):
@@ -474,6 +612,62 @@ class VmLifecycleRunnerTests(unittest.TestCase):
                 self.assertEqual(limited.log_path.read_bytes(), b"")
             finally:
                 limited.close()
+
+    def test_owned_chain_witness_guards_baseline_and_offline_audit(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            overlay = root / "overlay.qcow2"
+            backing = root / "base.qcow2"
+            overlay.touch()
+            backing.touch()
+            args = runner.parse_args([
+                "--overlay", str(overlay), "--owned-backing-image", str(backing),
+                "--persist-overlay", "--force-tcg", "--firmware", "uefi-gpt",
+                "--distro", "mint", "--ovmf-code", str(overlay), "--ovmf-vars", str(overlay),
+                "--evidence-dir", tmp, "--receipt", str(root / "receipt.json"),
+            ])
+            with mock.patch.object(runner, "capture_owned_image_chain",
+                                   side_effect=runner.HarnessError("bad backing")), \
+                 mock.patch.object(runner.subprocess, "Popen") as spawn:
+                with self.assertRaises(runner.HarnessError):
+                    runner.run_lifecycle(args)
+                spawn.assert_not_called()
+
+            witness = runner.OwnedImageChain(root, overlay, backing, (1, 2), (1, 3), "a" * 64, 4096)
+
+            def start(*args, **kwargs):
+                (root / "base_windows_boot-serial.log").write_text(
+                    "GASLUX_WIN_READY\nGASLUX_SHUTDOWN_REQUEST=baseline\n"
+                    + "".join(f"GASLUX_INTEGRITY_{key}={'a'*64}\n"
+                              for key in ("ESP", "WINRE", "DATA")),
+                    encoding="utf-8",
+                )
+                proc = mock.Mock(returncode=0)
+                proc.poll.side_effect = [None, 0]
+                return proc
+
+            for changed in (False, True):
+                with self.subTest(changed=changed), \
+                     mock.patch.object(runner, "capture_owned_image_chain", return_value=witness), \
+                     mock.patch.object(runner, "revalidate_owned_image_chain",
+                                       side_effect=runner.HarnessError("changed") if changed else None) as verify, \
+                     mock.patch.object(runner.subprocess, "Popen", side_effect=start) as spawn, \
+                     mock.patch.object(runner, "windows_monitor"), \
+                     mock.patch.object(runner, "confirm_windows_shutdown", return_value={
+                         "event": "SHUTDOWN", "data": {"guest": True, "reason": "guest-shutdown"},
+                     }), \
+                     mock.patch.object(runner, "offline_bcd", return_value="b" * 64) as audit:
+                    receipt = runner.run_lifecycle(args)
+                verify.assert_called_once_with(witness)
+                self.assertEqual(spawn.call_count, 1)
+                self.assertEqual(audit.call_count, 0 if changed else 1)
+                self.assertEqual(receipt["phases"][0]["verified"], not changed)
+                self.assertEqual(receipt["owned_image_chain"]["after_baseline_checked"], not changed)
+                self.assertFalse(receipt["owned_image_chain"]["source_authenticated"])
+                self.assertFalse(receipt["owned_image_chain"]["transaction_binding_verified"])
+                self.assertFalse(receipt["owned_image_chain"]["checkpoint_verified"])
+                self.assertFalse(any(row["executed"] for row in receipt["phases"][1:]))
+                self.assertFalse(receipt["full_lifecycle_verified"])
 
     def test_missing_baseline_phase_request_blocks_offline_and_handoff(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -727,6 +921,7 @@ class VmLifecycleRunnerTests(unittest.TestCase):
         self.assertIn("-Phase baseline -ScheduleReturn -ShutdownAfterCollection", runner_step)
         self.assertIn("-RequireHostPhaseRequest -RunId", runner_step)
         self.assertIn("--coordinate-windows-collector", runner_step)
+        self.assertIn('--owned-backing-image "$WORKDIR/windows-base.qcow2"', runner_step)
         collector = runner.guest_seed.WINDOWS_COLLECTOR_PS1
         self.assertIn("New-ScheduledTaskTrigger -AtStartup", collector)
         self.assertLess(collector.index('Register-NextCollector "return"'), collector.index("GASLUX_WIN_READY"))
