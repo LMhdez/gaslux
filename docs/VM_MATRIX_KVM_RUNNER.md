@@ -1322,6 +1322,28 @@ New tests: the serial chardev is bidirectional and never a `file:` chardev, no
 key before the kernel, one serial Enter per retry, boot timeout with no
 shutdown.
 
+### R4i: three keyboard channels and periodic screen evidence (2026-12-25)
+
+Run [51834607360](https://github.com/LMhdez/gaslux/actions/runs/51834607360)
+(r4h, `8ef05f81`) also failed closed with `guest_boot_timeout` after 120 s. Its
+`source-serial.log` is byte-identical to the r4g artifact (3911 bytes): the
+serial `\r` produced no guest output at all, so GRUB did not consume it either.
+Two independent input paths were accepted by the host and ignored by the guest,
+and the probe had no screenshot of the wait to tell a booted guest from a stuck
+menu.
+
+R4i keeps the same gate and rules, and adds:
+
+- one Enter per retry on all three channels: the serial line, the RFB client
+  (after a real framebuffer update request) and QMP `send-key`;
+- `vnc_request_update`, so the RFB client behaves like a viewer that asks for
+  pictures instead of a silent socket;
+- a `screendump` every ten retries during the boot wait, saved as
+  `source-boot-<n>.ppm` / `child-boot-<n>.ppm` and uploaded with the artifact.
+
+The images are evidence only; no code decision reads pixels, and a guest
+without a kernel in 120 s still fails as `guest_boot_timeout` with no cut.
+
 ### R5: one host transaction id, one checkpoint barrier (2026-12-25)
 
 Product change. The host owns the transaction id and every later document

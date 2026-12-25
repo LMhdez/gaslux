@@ -648,6 +648,18 @@ def vnc_handshake(sock: socket.socket, *, timeout: float = 15.0) -> dict[str, An
     }
 
 
+def vnc_request_update(sock: socket.socket, width: int, height: int,
+                       *, incremental: bool = True) -> None:
+    """Ask for one framebuffer update; a real viewer always does this.
+
+    The update is never decoded here. Asking for it keeps the client in the
+    state QEMU expects from a live viewer, so key events are processed.
+    """
+    _require(0 < width <= 0xFFFF and 0 < height <= 0xFFFF,
+             "vnc_framebuffer_size_invalid", f"{width}x{height}")
+    sock.sendall(struct.pack(">BBHHHH", 3, 1 if incremental else 0, 0, 0, width, height))
+
+
 def vnc_send_pointer(sock: socket.socket, x: int, y: int, buttons: int = 0) -> None:
     _require(0 <= x < 65536 and 0 <= y < 65536 and 0 <= buttons <= 0xFF,
              "vnc_pointer_invalid", f"{x},{y},{buttons}")
