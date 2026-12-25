@@ -368,6 +368,10 @@ O workflow [Windows x64 two-stage firstboot](https://github.com/LMhdez/gaslux/bl
 
 Comparadores, preparação mockada e chaves geradas nos testes não provam origem do dispositivo, boot guest, writers, instalação, update, remoção ou recovery. Nenhum destes resultados promove distro experimental ao catálogo estável ou fornece assinatura/artifactos de release.
 
+## #619 — probe Mint EFI público, 2026-12-25 03:19 UTC
+
+O [run 51714971866](https://github.com/LMhdez/gaslux/actions/runs/51714971866/job/159867727986), workflow `e308ba771a28031536f0fed0f7f894d918c85195`, testou o candidato `9fe3e6c6213bb67ddd35be8a06c4730fc39df378` com ISO Mint pública fixada e QCOW2 vazio. O [artefacto](https://github.com/LMhdez/gaslux/actions/runs/51714971866/artifacts/17821057664) regista kernel live e login série, FD de snapshot no workspace, hashes estáveis do bootstrap e do disco, sem mídia Windows ou tentativa de instalação. `full_lifecycle_verified=false`; os jobs principais de lifecycle foram pulados. O resultado não prova binding host-side, boot Windows, instalação, atualização ou recuperação.
+
 ## #261 — candidato hosted isolado, 2026-12-25 03:17 UTC
 
 O [run 51715361582](https://github.com/LMhdez/gaslux/actions/runs/51715361582), evento `push` no candidato separado `cb6b572cf518218b442666b6d7b22a498ff84613`, passou os jobs de contratos e laboratório hosted. O [artefacto](https://github.com/LMhdez/gaslux/actions/runs/51715361582/artifacts/17821535233) regista ficheiro regular de 128 MiB, baseline e cópia de restauro verificados antes da formatação, montagem NTFS-3G com `ro,norecover`, hash do NTFS formatado inalterado, loop destacado e limpeza sem erros. A cópia comprova apenas a recuperação do baseline vazio, não recuperação Windows. Os checks de ambiente e VM são alegações locais falsificáveis; a descartabilidade depende da infraestrutura hosted e integridade do runner, não de atestação criptográfica ou proteção contra root hostil.
