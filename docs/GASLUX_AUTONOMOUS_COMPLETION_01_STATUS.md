@@ -23,8 +23,8 @@ to a pass.
   global regression.
 - [#619](https://github.com/LMhdez/gaslux/pull/619) remains draft at
   `96a707f98b17828e8aa49a1614c1480014115183`. Its
-  [POSIX contract run](https://github.com/LMhdez/gaslux/actions/runs/51738856075)
-  passed 16 tests including synthetic `qemu-img` cases; matrix planning and VM
+  [Linux contract run](https://github.com/LMhdez/gaslux/actions/runs/51738856075)
+  passed 16 tests including POSIX and synthetic `qemu-img` cases; matrix planning and VM
   preflight were skipped. No guest or protected workflow ran; product
   transaction binding and a guest-consistent checkpoint/controller remain
   absent, and the handoff gate remains closed.
@@ -172,7 +172,7 @@ on that commit were successful. This is not global lifecycle acceptance.
 | 01 — Current baseline | PASS | The 02:31 historical snapshot and revalidated 03:08 baseline are separately recorded above. |
 | 02 — PR inventory | PARTIAL | The earlier 76-PR inventory is retained; the 02:31 snapshot had 75 open after #633 merged. No repeat inventory was performed. |
 | 03 — Divergence explained | PASS | The 02:31 snapshot was 479 ahead / 719 behind; the [03:08 comparison](https://github.com/LMhdez/gaslux/compare/main...dev) is 480 / 719. No global merge was attempted. |
-| 04 — #619 audited/corrected | IN_PROGRESS | [#619](https://github.com/LMhdez/gaslux/pull/619) contains a fail-closed candidate; the 06:46 snapshot records its scoped POSIX tests. Trusted host-side binding of Windows-produced geometry to the exact run/image is still absent. |
+| 04 — #619 audited/corrected | IN_PROGRESS | [#619](https://github.com/LMhdez/gaslux/pull/619) contains a fail-closed candidate; the 06:46 snapshot records its scoped Linux contract tests. Trusted host-side binding of Windows-produced geometry to the exact run/image is still absent. |
 | 05 — Windows/Mint lifecycle | BLOCKED | [Run 51656318600](https://github.com/LMhdez/gaslux/actions/runs/51656318600) executed Windows base boot and attempted Mint handoff; the separate `official_mint_live_guest` job was skipped. Handoff failed, and the harness does not prove trusted Windows preparation/ownership binding. |
 | 06 — Windows/Nobara lifecycle | BLOCKED | [Run 51662571893](https://github.com/LMhdez/gaslux/actions/runs/51662571893) on `dev@e9ff6c6b85ce1581da100b7d11d5d536d9da81b2` proves disposable-QCOW2 Nobara install, native Linux boots, EFI rollback and synthetic Windows-file integrity only. `PASS_NO_VERSION_CHANGE`, full uninstall not tested, genuine Windows boot not demonstrated in this run; no real Windows/Nobara lifecycle. [PR evidence](https://github.com/LMhdez/gaslux/pull/619#issuecomment-8053385673). |
 | 07 — Windows integrity | BLOCKED | No complete real guest lifecycle proves BCD, ESP/MBR, WinRE and Windows data preservation. |
