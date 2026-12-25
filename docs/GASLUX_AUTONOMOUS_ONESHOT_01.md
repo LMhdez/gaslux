@@ -620,3 +620,24 @@ O resumo corrigido mantém consumo desconhecido e a estimativa de sessão acresc
 o tempo de avaliação dos prompts observado, sempre sob os mesmos tetos.
 Os testes de regressão incluem ambos os casos. O corpo da PR identifica separadamente
 o HEAD remoto e a correção local se a regra nativa impedir a atualização normal.
+
+
+### Consumidor de bytes por componente — 2026-12-25 UTC
+
+No HEAD remoto `bf8cef91479505f5b98d186f2f98d90131e5801b`, o proxy já emitia
+recibos `request_components`, mas `execution_metrics` não os consumia. A alteração
+Esta alteração agrega, no relatório final do gerador, bytes validados e encaminhados por
+categoria fixa (`system`, `developer`, `user`, `assistant`, `tool`, `tools`,
+`other`, `total`). O consumidor só marca a amostra completa quando cada recibo
+está presente, corresponde ao número de pedidos encaminhados, contém inteiros
+limitados e as categorias somam o total; caso contrário os agregados são `null`,
+nunca totais parciais apresentados como completos. Uma sessão sem pedidos e com
+recibo vazio válido reporta zero; ausência de recibo continua desconhecida.
+
+Isto torna a medição existente utilizável pelo consumidor de relatórios e permite
+comparar composição entre execuções sem conservar conteúdo, nomes de ferramentas
+ou strings. Não converte bytes em tokens, não altera orçamentos, prompts,
+encaminhamento ou aceitação, e não fornece hipótese causal para os timeouts
+históricos. Não foi executada nova inferência Qwen. Os testes e o commit serão
+identificados no relatório de execução; as alegações de causalidade permanecem
+inexistentes.

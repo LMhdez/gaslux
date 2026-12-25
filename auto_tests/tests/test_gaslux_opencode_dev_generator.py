@@ -2242,6 +2242,61 @@ class OneShotDevelopment(unittest.TestCase):
         self.assertEqual(metrics["prompt_tokens"], 120)
         self.assertIsNone(metrics["completion_tokens"])
 
+    def test_metrics_consume_complete_request_component_receipts(self):
+        categories = ("system", "developer", "user", "assistant", "tool",
+                      "tools", "other", "total")
+        validated = dict.fromkeys(categories, 0)
+        validated.update(system=12, user=8, other=3, total=23)
+        forwarded = dict.fromkeys(categories, 0)
+        forwarded.update(system=12, user=4, other=3, total=19)
+        attempt = {
+            "origin": "native",
+            "proxy": {"forwarded": 1},
+            "proxy_diagnostics": {"request_components": [{
+                "validated": validated, "forwarded": forwarded,
+            }]},
+        }
+        metrics = generator.execution_metrics({"stages": [{"attempts": [attempt]}]})
+        self.assertEqual(metrics["request_component_bytes"], {
+            "measured_requests": 1,
+            "complete": True,
+            "validated": validated,
+            "forwarded": forwarded,
+        })
+
+    def test_component_byte_metrics_keep_missing_or_invalid_receipts_unknown(self):
+        categories = ("system", "developer", "user", "assistant", "tool",
+                      "tools", "other", "total")
+        sizes = dict.fromkeys(categories, 0)
+        sizes.update(user=5, total=5)
+        valid_row = {"validated": sizes, "forwarded": sizes}
+        attempts = (
+            {"origin": "native", "proxy": {"forwarded": 1},
+             "proxy_diagnostics": {}},
+            {"origin": "native", "proxy": {"forwarded": 2},
+             "proxy_diagnostics": {"request_components": [valid_row]}},
+            {"origin": "native", "proxy": {"forwarded": 1},
+             "proxy_diagnostics": {"request_components": [{
+                 "validated": {**sizes, "total": True}, "forwarded": sizes,
+             }]}},
+        )
+        for attempt in attempts:
+            with self.subTest(attempt=attempt):
+                metrics = generator.execution_metrics({
+                    "stages": [{"attempts": [attempt]}]})["request_component_bytes"]
+                self.assertFalse(metrics["complete"])
+                self.assertIsNone(metrics["validated"])
+                self.assertIsNone(metrics["forwarded"])
+        idle = {"origin": "native", "proxy": {"forwarded": 0},
+                "proxy_diagnostics": {"request_components": []}}
+        self.assertEqual(generator.execution_metrics({
+            "stages": [{"attempts": [idle]}]})["request_component_bytes"], {
+                "measured_requests": 0,
+                "complete": True,
+                "validated": dict.fromkeys(categories, 0),
+                "forwarded": dict.fromkeys(categories, 0),
+            })
+
     def test_failed_validation_time_is_retained(self):
         report = {}
         with patch.object(generator.time, "monotonic", side_effect=[10, 12.5]), \

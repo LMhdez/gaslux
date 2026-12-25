@@ -436,6 +436,44 @@ def execution_metrics(report):
         sessions = [report] if "proxy_diagnostics" in report else []
     diagnostics = [item.get("proxy_diagnostics", {}) for item in sessions]
     usage = [row for item in diagnostics for row in item.get("token_usage", [])]
+    component_keys = ("system", "developer", "user", "assistant", "tool",
+                      "tools", "other", "total")
+    component_totals = {side: dict.fromkeys(component_keys, 0)
+                        for side in ("validated", "forwarded")}
+    measured_component_requests = 0
+    complete_components = bool(sessions)
+    for item, diagnostic in zip(sessions, diagnostics):
+        receipt = item.get("proxy")
+        count = receipt.get("forwarded") if type(receipt) is dict else None
+        rows = diagnostic.get("request_components") if type(diagnostic) is dict else None
+        if (type(count) is not int or count < 0 or type(rows) is not list
+                or len(rows) != count):
+            complete_components = False
+            continue
+        for row in rows:
+            if type(row) is not dict:
+                complete_components = False
+                continue
+            counts = {}
+            for side in ("validated", "forwarded"):
+                values = row.get(side)
+                if type(values) is not dict or set(values) != set(component_keys):
+                    complete_components = False
+                    break
+                if (any(type(values[key]) is not int or values[key] < 0
+                        or values[key] > 512 * 1024 for key in component_keys)
+                        or not 0 < values["total"] <= 512 * 1024
+                        or sum(values[key] for key in component_keys if key != "total")
+                        != values["total"]):
+                    complete_components = False
+                    break
+                counts[side] = values
+            if len(counts) != 2:
+                continue
+            for side in ("validated", "forwarded"):
+                for key in component_keys:
+                    component_totals[side][key] += counts[side][key]
+            measured_component_requests += 1
     complete_usage = all(
         type(item.get("proxy")) is dict
         and type(item["proxy"].get("forwarded")) is int
@@ -458,6 +496,12 @@ def execution_metrics(report):
             "validation_seconds": round(report.get("validation_seconds", 0), 3),
             "prompt_tokens": tokens("prompt_tokens"),
             "completion_tokens": tokens("completion_tokens"),
+            "request_component_bytes": {
+                "measured_requests": measured_component_requests,
+                "complete": complete_components,
+                "validated": component_totals["validated"] if complete_components else None,
+                "forwarded": component_totals["forwarded"] if complete_components else None,
+            },
             "functional_completion": report.get("accepted") is True}
 
 
