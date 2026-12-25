@@ -663,3 +663,102 @@ Four focused metric tests passed locally with Windows import-only shims; this do
 The earlier note above recorded that no safe active Linux test route was available. This is superseded by a narrow addition to the existing `.github/workflows/gaslux-agent-integrator.yml` `adversarial_contracts` job: on `ubuntu-24.04`, it runs `python3 -B -m unittest discover -s auto_tests/tests -p test_gaslux_opencode_dev_generator.py -v`. The suite covers generator and native model-proxy contracts offline; it does not invoke Qwen or access model credentials. Workflow/job permissions, triggers, existing job conditions, and merge/release gates were not changed.
 
 Run [51756763539](https://github.com/LMhdez/gaslux/actions/runs/51756763539) on exact code HEAD `87f4f2664f005bb84200043a95b55d1624957572` passed the added Linux step: 85 tests in 1.408 seconds, `OK (skipped=1)`. The PR remains open/draft; no inference or merge occurred.
+
+### Local chunk/trailer deadline investigation — 2026-12-25 09:38 UTC
+
+Executing agent: Copilot CLI, under the Owner's explicit LMhdez delegation.
+Independent worktree/branch `fix/opencode-605-body-deadline-20261225`, based on
+#605 head `cf86f62b75e3be6aa2da4e830df86614e51408c0`; correction and tests:
+[`62785309b4daf1021603a0758b8408827c0a4488`](https://github.com/LMhdez/gaslux/commit/62785309b4daf1021603a0758b8408827c0a4488).
+Live recheck: #605 open/draft, unchanged; main
+`e4095d4bcc4238fe0c82618256757f93ed21447c`, dev
+`e98ab45fa8d41ac81283336002a38bcbd365faaf`. Earlier snapshots and commits,
+including their identities, are preserved; no history rewrite or merge.
+
+Downloaded existing `gaslux-dev-opencode-evidence` artifacts and recomputed
+numeric aggregates from `gen-local.json`, without prompts or inference:
+
+| Run / exact source head | Complete calls | Proxy wall / provider prompt / provider decode (seconds) | Incomplete call |
+| --- | --- | --- | --- |
+| [51299425337](https://github.com/LMhdez/gaslux/actions/runs/51299425337) / `854f34ac3fb4d557af475a3c2418875eced74ed9` | 6/6 | 535.600 / 455.392 / 79.880 | None; normal CLI exit, witness rejected |
+| [51660783088](https://github.com/LMhdez/gaslux/actions/runs/51660783088) / `f6996f608aac95438e633ddbac867a62966713f6` | 4/5 | 539.730 / 494.765 / 44.737 | 148.89 s, 414 body bytes, no final usage |
+| [51664797556](https://github.com/LMhdez/gaslux/actions/runs/51664797556) / `53edfa90f39e417d5980603253fe904b8e4c6e82` | 2/3 | 422.360 / 390.746 / 31.378 | 523.46 s, 4,409 body bytes, no final usage |
+
+The complete-call residuals are 0.328, 0.228 and 0.236 seconds respectively:
+they include transport, scheduling, processing and rounding, **not isolated
+network measurements**. Provider timings show expensive prompt evaluation in
+the completed calls. `UPSTREAM_BODY_TIMEOUT` and partial bytes place the later
+failures after successful upstream HTTP headers/body progress; they are not
+connection-establishment failures. They cannot distinguish unfinished prefill,
+decode, provider stall or transport stall. `size_vram=0` is reported allocation,
+not a complete hardware/CPU-contention diagnosis. Existing runtime/stdlib
+equivalence is reused, not retested. No context/tokenizer or prompt change is
+causally justified by these receipts.
+
+**One reproducible correction:** CPython `HTTPResponse.read1()` on chunked
+HTTP can internally read a chunk-size line or trailers repeatedly. A peer
+trickling bytes every 40 ms keeps those reads active beyond the socket timeout;
+the outer deadline checks cannot run until the method returns. Real TCP peers
+reproduced 1.321 s and 1.213 s waits with a 0.35 s budget when the new watchdog
+was removed. This demonstrates a current transport overrun mechanism, **not
+that those historical Ollama responses used that framing or caused the missing
+edit**; the receipts do not record HTTP transfer framing.
+
+The local body guard now shuts down only its captured upstream socket at the
+unchanged deadline, interrupting internal reads, classifying deadline expiry
+as `UPSTREAM_BODY_TIMEOUT`, cancelling/joining its timer before leaving the
+response context. A partial body never becomes HTTP 200 or a completed call.
+Normal complete chunked SSE remains byte-identical. No budget, witness,
+acceptance, cloud route, catalog, disk, firmware or recovery gate changes.
+Header trickling, connect/send, client delivery, thread-scheduling latency and
+actual Ollama computation cancellation remain outside this proof.
+
+**Validation on the correction bytes (Linux WSL2/docker-desktop, CPython
+3.12.16 restored from existing local APKs):**
+
+- `python3 -B -m unittest discover -s auto_tests/tests -p test_gaslux_opencode_body_deadline.py -v`:
+  **3 PASS with `GASLUX_OPENCODE_BIN` pointing to real OpenCode 1.19.6**.
+  The pinned musl release archive SHA-256 was
+  `2a22da39d0b69681272f4daeb51316244eda5c3d606d9e507d61bbf5c1b868a2`,
+  checked against the GitHub release asset digest. OpenCode consumed the real
+  handler's Ollama-route 422, emitted a JSON error and no text/step-finish.
+  Only loopback synthetic responses were used; no Ollama server or weights.
+- Combined new suite and seven existing workspace tests: **10 PASS**, including
+  stalled-body/header budgets, checkpoint and metrics expiry, preserved
+  accounting and actual Unix-proxy forwarding/truncation. Run with
+  `PYTHONPATH=auto_tests/tests`, the three-test module above plus
+  `test_gaslux_opencode_workspace.WorkspaceTests.` selectors:
+  `test_local_response_read_uses_remaining_deadline`,
+  `test_proxy_rejects_stalled_local_body_before_session_deadline_overrun`,
+  `test_proxy_bounds_stalled_headers_by_subsecond_session_budget`,
+  `test_proxy_does_not_forward_when_checkpoint_spends_session_budget`,
+  `test_proxy_rechecks_deadline_after_metrics_before_forwarding`,
+  `test_expired_request_preserves_prior_forwarded_metrics`,
+  `test_model_proxy_actual_unix_forwarding_and_truncation`.
+- Negative control, replacing only the guard with `nullcontext`: **three
+  expected failures**, both trickling cases and the real OpenCode case (generic
+  `UPSTREAM_BODY` instead of timeout). The guard, not a model/prompt change,
+  causes the tested improvement.
+- Full `test_gaslux_opencode_workspace.py`: **43 PASS / 2 FAIL**. The identical
+  Landlock negative-probe failure and native subprocess exit 127 reproduced
+  with the untouched #605 proxy in this restored environment. The initial
+  longer scratch path also exceeded AF_UNIX's path limit; using the worktree
+  as `TMPDIR` resolved those three transport-test errors. These are not Ubuntu
+  CI or native sandbox-admission proofs.
+- `python -m ruff check auto_tests/tests/test_gaslux_opencode_body_deadline.py`,
+  proxy `ruff check --select F,I`, and `git diff --check`: **PASS**.
+  Broad proxy lint retains unrelated pre-existing style findings.
+- Existing CI command
+  `python3 -B -m unittest discover -s auto_tests/tests -p test_gaslux_opencode_dev_generator.py -v`:
+  **83 PASS / 1 SKIP / 1 FAIL** in this restored environment; the checkpoint
+  subprocess test received exit 127 rather than its expected controller stop.
+  This is not a successful local execution of the whole existing CI step.
+
+Windows OpenCode 1.18.34 and verified 1.19.6 synthetic attempts stalled during
+startup/tool initialization; no successful Windows consumer result is claimed.
+The existing integrator offline step now discovers this regression suite;
+without the explicit installed-consumer environment variable, that one test
+skips rather than downloading a CLI. No workflow was enabled/dispatched and no
+new Actions success is claimed. Qwen was never retried; successful editing,
+native witness, accepted candidate, recovery and a full autonomy cycle remain
+unproven.
