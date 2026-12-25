@@ -285,6 +285,15 @@ The historical receipt did not retain the message, so this cannot identify
 the failed read in run 51299425337 retrospectively or explain why Qwen stopped.
 No new inference is implied or authorized by this diagnostic.
 
+On candidate `87fb3e236a2357a96fe103e3d296ba60edfcaa1a`, the existing
+feature-factory [Linux contracts job](https://github.com/LMhdez/gaslux/actions/runs/51731927373/job/159922742433)
+passed all 41 workspace tests, including the privacy and real subprocess
+observer tests. Its checkout was merge composition
+`e76b083207286a63134b489884259d7ef687ae0e`; the candidate and composition
+have identical native observer and workspace test blobs. The model and
+publication jobs were skipped. The workflow was restored to
+`disabled_manually`; this is not an OpenCode or Qwen inference test.
+
 ### Linux validation request — 2026-12-25 UTC
 
 The Owner authorized a controlled enable/restore of an existing workflow.
