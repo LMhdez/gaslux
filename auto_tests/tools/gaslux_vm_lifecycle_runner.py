@@ -373,10 +373,11 @@ def build_phase_qemu_command(
         )
         if live_efi_disk is not None:
             validate_regular_file_path(live_efi_disk, "live_efi_disk", must_exist=False)
+            # IDE disks require a writable top layer; discard it after the handoff.
             cmd.extend(
                 [
                     "-drive",
-                    f"if=none,id=liveefi,file={live_efi_disk},format=raw,readonly=on",
+                    f"if=none,id=liveefi,file={live_efi_disk},format=raw,snapshot=on",
                     "-device",
                     "ide-hd,drive=liveefi,bus=ide.3,bootindex=1",
                 ]

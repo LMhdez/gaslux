@@ -521,8 +521,8 @@ specific cause of `full_lifecycle_verified=false` in these two receipts.
 The #619 candidate now wires the existing deterministic EFI bootstrap into
 the trusted workflow for UEFI Mint/Zorin: after ISO size and SHA-256 checks it
 builds a separate GRUB EFI disk from the pinned kernel/initrd paths, attaches
-that disk read-only for the install-handoff phase only, and leaves the verified
-ISO read-only. Its QEMU boot indices select that bootstrap before the ISO and
+that disk for the install-handoff phase only, and leaves the verified ISO
+read-only. Its QEMU boot indices select that bootstrap before the ISO and
 Windows overlay. Focused tests require the workflow to install the helper
 tools and pass the bootstrap disk; this is a candidate correction, not yet a
 guest-run result. A new real boot would still need to show the subsequent login
@@ -571,6 +571,23 @@ blank disk or firmware variables. This cannot prove a Windows boot, install,
 update, rollback, or `full_lifecycle_verified`; the private-media and geometry
 gates are unchanged. Its job is dispatch-only and never uses an environment
 or secrets. Results must be reported from an actual run, not inferred here.
+
+The first isolated [probe 51713812368](https://github.com/LMhdez/gaslux/actions/runs/51713812368)
+checked out exact candidate `f0b45e3d64708297421736700360512f8a94cf7b`,
+verified the pinned ISO and the fresh 64 MiB unbacked QCOW2, and launched
+the candidate QEMU command with guest networking disabled. QEMU exited 1
+before guest boot: `-device ide-hd,drive=liveefi,bus=ide.3,bootindex=1:
+Block node is read-only`. The [artifact](https://github.com/LMhdez/gaslux/actions/runs/51713812368/artifacts/17819349509)
+contains the command, error and receipt; serial is empty and the blank disk's
+before/after SHA-256 matches. No Windows image, installation or lifecycle
+acceptance was involved. All non-probe jobs were skipped and the workflow
+was restored to `disabled_manually`.
+
+A follow-up uses QEMU's disposable `snapshot=on` writable top layer for the
+IDE EFI disk, as already used for the seed disk. The owned source EFI image
+remains protected; there has been no guest rerun after that correction, and it
+is not evidence that the kernel or login was reached. The unchanged lifecycle
+geometry gate still denies without trusted host transaction binding.
 
 ### Nobara guest lifecycle follow-up (2026-12-24 20:34 UTC)
 

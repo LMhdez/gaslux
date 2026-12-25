@@ -528,6 +528,7 @@ class VmLifecycleRunnerTests(unittest.TestCase):
             self.assertNotIn("-boot", cmd)
             self.assertIn("stdio", cmd)
             self.assertTrue(any("id=liveefi" in c for c in cmd))
+            self.assertTrue(any("id=liveefi" in c and "snapshot=on" in c for c in cmd))
             self.assertTrue(any("bootindex=1" in c and "liveefi" in c for c in cmd))
             self.assertTrue(any("bootindex=2" in c and "installiso" in c for c in cmd))
             self.assertTrue(any("bootindex=3" in c and "osdisk" in c for c in cmd))
