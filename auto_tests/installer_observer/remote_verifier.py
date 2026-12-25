@@ -16,16 +16,18 @@ import stat
 import threading
 from collections.abc import Mapping
 from contextlib import closing
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import MappingProxyType
-from typing import Any, Protocol
+from typing import Any
 
 import rfc8785
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 from jsonschema import Draft202012Validator, FormatChecker, ValidationError
+
+from .screenshot import MAX_PNG, Screenshot
 
 _ROOT = Path(__file__).resolve().parents[2]
 _REQUEST_SCHEMA = json.loads(
@@ -238,24 +240,6 @@ class TrustStore:
                 raise ValueError("Trust-store map key must equal the pinned controller key ID")
 
 
-class ReplayGuard(Protocol):
-    """Atomic replay/session state; implementations must fail closed on storage errors."""
-
-    def consume(
-        self,
-        *,
-        operation: str,
-        status: str,
-        session_id: str | None,
-        transaction_id: str,
-        request_id: str,
-        nonce: str,
-        sequence: int,
-        now: datetime,
-        session_expires_at: datetime | None,
-    ) -> None: ...
-
-
 class InMemoryReplayGuard:
     """Thread-safe process-lifetime replay guard, intended for tests and short-lived tools."""
 
@@ -277,8 +261,11 @@ class InMemoryReplayGuard:
         sequence: int,
         now: datetime,
         session_expires_at: datetime | None,
+        identity_binding: str,
     ) -> None:
         with self._lock:
+            if not _is_sha256(identity_binding):
+                _refuse("session-binding-failed", "Session identity binding is invalid")
             if nonce in self._nonces or request_id in self._request_ids:
                 _refuse("replay", "Nonce or request ID has already been consumed")
             if operation == "session.identify":
@@ -292,6 +279,7 @@ class InMemoryReplayGuard:
                         _refuse("session-expired", "New session expiry is missing or expired")
                     self._sessions[session_id] = {
                         "transaction_id": transaction_id,
+                        "identity_binding": identity_binding,
                         "last_sequence": 0,
                         "expires_at": session_expires_at,
                         "closed": False,
@@ -306,6 +294,8 @@ class InMemoryReplayGuard:
                     _refuse("stale-session", "Session is closed or expired")
                 if session["transaction_id"] != transaction_id:
                     _refuse("transaction-mismatch", "Session belongs to another transaction")
+                if session["identity_binding"] != identity_binding:
+                    _refuse("session-binding-failed", "Session identity changed")
                 if sequence != session["last_sequence"] + 1:
                     _refuse("replay", "Session sequence is not strictly monotonic")
                 session["last_sequence"] = sequence
@@ -365,8 +355,15 @@ class SQLiteReplayGuard:
                     "CREATE TABLE IF NOT EXISTS sessions ("
                     "session_id TEXT PRIMARY KEY, transaction_id TEXT NOT NULL, "
                     "last_sequence INTEGER NOT NULL, expires_at TEXT NOT NULL, "
-                    "closed INTEGER NOT NULL)"
+                    "closed INTEGER NOT NULL, identity_binding TEXT NOT NULL)"
                 )
+                columns = {row[1]: row for row in connection.execute("PRAGMA table_info(sessions)")}
+                if (
+                    "identity_binding" not in columns
+                    or columns["identity_binding"][2].upper() != "TEXT"
+                    or columns["identity_binding"][3] != 1
+                ):
+                    raise ValueError("Replay database lacks a required session identity binding")
                 connection.execute(
                     "CREATE TABLE IF NOT EXISTS consumed ("
                     "nonce TEXT PRIMARY KEY, request_id TEXT NOT NULL UNIQUE)"
@@ -386,8 +383,11 @@ class SQLiteReplayGuard:
         sequence: int,
         now: datetime,
         session_expires_at: datetime | None,
+        identity_binding: str,
     ) -> None:
         try:
+            if not _is_sha256(identity_binding):
+                _refuse("session-binding-failed", "Session identity binding is invalid")
             with closing(self._connect()) as connection:
                 connection.execute("BEGIN IMMEDIATE")
                 if connection.execute(
@@ -402,8 +402,15 @@ class SQLiteReplayGuard:
                         if session_expires_at <= now:
                             _refuse("session-expired", "New session expiry is expired")
                         connection.execute(
-                            "INSERT INTO sessions VALUES (?, ?, 0, ?, 0)",
-                            (session_id, transaction_id, session_expires_at.isoformat()),
+                            "INSERT INTO sessions "
+                            "(session_id, transaction_id, last_sequence, expires_at, closed, "
+                            "identity_binding) VALUES (?, ?, 0, ?, 0, ?)",
+                            (
+                                session_id,
+                                transaction_id,
+                                session_expires_at.isoformat(),
+                                identity_binding,
+                            ),
                         )
                     elif session_id is not None:
                         _refuse(
@@ -412,17 +419,20 @@ class SQLiteReplayGuard:
                         )
                 else:
                     row = connection.execute(
-                        "SELECT transaction_id, last_sequence, expires_at, closed "
+                        "SELECT transaction_id, last_sequence, expires_at, closed, "
+                        "identity_binding "
                         "FROM sessions WHERE session_id = ?",
                         (session_id,),
                     ).fetchone()
                     if row is None:
                         _refuse("stale-session", "Session is unknown to the durable replay guard")
-                    stored_transaction, last_sequence, expires_at, closed = row
+                    stored_transaction, last_sequence, expires_at, closed, stored_binding = row
                     if closed or now >= _parse_time(expires_at, "stored session expiry"):
                         _refuse("stale-session", "Session is closed or expired")
                     if stored_transaction != transaction_id:
                         _refuse("transaction-mismatch", "Session belongs to another transaction")
+                    if stored_binding != identity_binding:
+                        _refuse("session-binding-failed", "Session identity changed")
                     if sequence != last_sequence + 1:
                         _refuse("replay", "Session sequence is not strictly monotonic")
                     connection.execute(
@@ -476,7 +486,7 @@ class RemoteResponseVerifier:
     def __init__(
         self,
         trust_store: TrustStore | None,
-        replay_guard: ReplayGuard | None,
+        replay_guard: InMemoryReplayGuard | SQLiteReplayGuard | None,
         *,
         require_guest_attestation: bool = True,
         clock_skew: timedelta = timedelta(seconds=5),
@@ -500,8 +510,10 @@ class RemoteResponseVerifier:
     ) -> VerifiedRemoteResponse:
         if self.trust_store is None or not self.trust_store.controllers:
             _refuse("trust-anchor-missing", "No independently provisioned controller trust anchor")
-        if self.replay_guard is None:
-            _refuse("replay-state-unavailable", "No replay guard is configured")
+        if type(self.replay_guard) not in (InMemoryReplayGuard, SQLiteReplayGuard):
+            _refuse(
+                "replay-state-unavailable", "A supported session-binding replay guard is required"
+            )
         current = _aware(now or datetime.now(UTC), "now")
         absolute_deadline = _aware(deadline, "deadline")
         if current >= absolute_deadline:
@@ -638,17 +650,37 @@ class RemoteResponseVerifier:
         if response_value["status"] == "ok":
             self._verify_guest(guest, distribution, trusted)
 
-        self.replay_guard.consume(
-            operation=operation,
-            status=response_value["status"],
-            session_id=response_value["session_id"],
-            transaction_id=response_value["transaction_id"],
-            request_id=response_value["request_id"],
-            nonce=response_value["nonce"],
-            sequence=response_value["sequence"],
-            now=current,
-            session_expires_at=session_expires_at,
+        policy = asdict(trusted)
+        policy["public_key_raw"] = trusted.public_key_raw.hex()
+        identity_binding = _sha256(
+            _canonical(
+                {
+                    "policy": policy,
+                    "vm_uuid": guest["vm_uuid"],
+                    "distribution": guest["distribution"],
+                    "qemu_process": guest["qemu_process"],
+                }
+            )
         )
+        try:
+            self.replay_guard.consume(
+                operation=operation,
+                status=response_value["status"],
+                session_id=response_value["session_id"],
+                transaction_id=response_value["transaction_id"],
+                request_id=response_value["request_id"],
+                nonce=response_value["nonce"],
+                sequence=response_value["sequence"],
+                now=current,
+                session_expires_at=session_expires_at,
+                identity_binding=identity_binding,
+            )
+        except VerificationRefused:
+            raise
+        except Exception as exc:
+            raise VerificationRefused(
+                "replay-state-unavailable", "Replay guard could not bind session identity"
+            ) from exc
 
         attestation = guest["attestation"]
         attestation_assertion = (
@@ -757,7 +789,20 @@ class RemoteResponseVerifier:
             raise VerificationRefused("frame-invalid", "Framebuffer is not valid base64") from exc
         if base64.b64encode(data).decode("ascii") != result["data"]:
             _refuse("frame-invalid", "Framebuffer base64 encoding is not canonical")
-        if not data.startswith(b"\x89PNG\r\n\x1a\n"):
-            _refuse("frame-invalid", "Framebuffer is not a PNG image")
-        if len(data) > _MAX_RESPONSE_BYTES or _sha256(data) != result["sha256"]:
+        if _sha256(data) != result["sha256"]:
             _refuse("frame-integrity-failed", "Framebuffer size or SHA-256 is invalid")
+        if (
+            len(data) < 24
+            or len(data) > MAX_PNG
+            or not data.startswith(b"\x89PNG\r\n\x1a\n")
+            or data[12:16] != b"IHDR"
+        ):
+            _refuse("frame-invalid", "Framebuffer is not a bounded PNG image")
+        width = int.from_bytes(data[16:20], "big")
+        height = int.from_bytes(data[20:24], "big")
+        if not 0 < width <= 4096 or not 0 < height <= 4096 or width * height > 8_000_000:
+            _refuse("frame-invalid", "Framebuffer dimensions exceed the permitted bounds")
+        try:
+            Screenshot.decode(data, (width, height), expected=result["sha256"])
+        except (ValueError, OSError, SyntaxError) as exc:
+            raise VerificationRefused("frame-invalid", "Framebuffer PNG failed validation") from exc

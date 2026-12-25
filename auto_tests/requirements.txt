@@ -1,9 +1,11 @@
 cryptography>=50,<51
 fastapi>=0.115,<1
 httpx>=0.27,<1
+jsonschema>=4,<5
 paramiko>=5,<6
 pillow>=11,<13
 pydantic-settings>=2.6,<3
 python-json-logger>=2.0,<4
+rfc8785>=0.1.4,<1
 uvicorn[standard]>=0.30,<1
 vncdotool>=1.2,<2

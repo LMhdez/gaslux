@@ -31,3 +31,16 @@ probe. Its [public laboratory artifact](https://github.com/LMhdez/gaslux/actions
 was available at observation time. The probe reported `NOT_INDEPENDENT`, zero
 guest inputs, and refusal of replay and a corrupted signature; this is not
 proof of a guest, host/FD binding or a trusted TPM.
+
+On 2026-12-25 UTC, independent review of
+`28883603f7f8b1a16752840605e6fc6b3821d34e` identified session identity,
+truncated PNG, requirements and workflow trigger gaps. This candidate binds
+each session to the pinned controller/collector policy and signed VM,
+distribution and QEMU process identity. It checks bounded PNG structure and
+decoding using the existing screenshot validator; neither mechanism proves
+that a guest claim is true. Both supplied replay guards enforce the binding
+atomically. Custom or legacy guards fail closed; an old SQLite replay database
+without identity binding is refused and is not silently migrated or deleted.
+The requirements files now install the verifier's dependencies, and the
+workflow includes relevant `dev` pushes and PRs. These fixes require
+independent review and candidate-specific Linux validation.

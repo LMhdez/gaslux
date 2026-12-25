@@ -4,14 +4,19 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import io
 import json
+import sqlite3
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 import pytest
 import rfc8785
+import yaml
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from PIL import Image
 
 from auto_tests.installer_observer.remote_verifier import (
     InMemoryReplayGuard,
@@ -28,6 +33,7 @@ TRANSACTION_ID = "22222222-2222-4222-8222-222222222222"
 REQUEST_ID = "33333333-3333-4333-8333-333333333333"
 VM_UUID = "44444444-4444-4444-8444-444444444444"
 KEY_ID = "observer-test-key-01"
+ROOT = Path(__file__).resolve().parents[2]
 
 
 def sha(value: bytes) -> str:
@@ -93,7 +99,7 @@ def make_result(operation="session.identify", *, frame=None):
             "snapshot": {"distribution": "q4os", "screen": "summary", "read_only": True},
         }
     if operation == "frame.read":
-        image = frame or b"\x89PNG\r\n\x1a\nsynthetic"
+        image = frame if frame is not None else png_bytes()
         return {
             "kind": "frame",
             "media_type": "image/png",
@@ -102,6 +108,12 @@ def make_result(operation="session.identify", *, frame=None):
             "sha256": sha(image),
         }
     return {"kind": "session", "closed": True, "session_expires_at": None}
+
+
+def png_bytes() -> bytes:
+    encoded = io.BytesIO()
+    Image.new("RGB", (2, 2), "red").save(encoded, format="PNG")
+    return encoded.getvalue()
 
 
 def make_response(private_key, request, *, operation=None, mutate=None, alternate_signing=False):
@@ -310,6 +322,143 @@ def test_session_mismatch_is_refused_after_session_creation():
     )
 
 
+@pytest.mark.parametrize("operation", ["state.read", "session.close"])
+@pytest.mark.parametrize("guard_kind", ["memory", "sqlite"])
+def test_session_cannot_change_authorized_controller_or_guest(operation, guard_kind, tmp_path):
+    private_a, store_a = trusted_material()
+    private_b, store_b = trusted_material()
+    controller_b = replace(
+        store_b.controllers[KEY_ID],
+        key_id="controller-b-key",
+        controller_id="controller-b",
+        vm_uuid="55555555-5555-4555-8555-555555555555",
+    )
+    store = TrustStore({KEY_ID: store_a.controllers[KEY_ID], controller_b.key_id: controller_b})
+    guard = InMemoryReplayGuard() if guard_kind == "memory" else SQLiteReplayGuard(tmp_path / "db")
+    v = verifier(store, guard)
+    identify = make_request()
+    verify_one(v, identify, make_response(private_a, identify))
+    if guard_kind == "sqlite":
+        v = verifier(store, SQLiteReplayGuard(tmp_path / "db"))
+    request = make_request(operation, sequence=1, nonce=nonce_for(1))
+
+    def switch_identity(response):
+        response["controller"]["key_id"] = controller_b.key_id
+        response["controller"]["controller_id"] = controller_b.controller_id
+        response["guest"]["vm_uuid"] = controller_b.vm_uuid
+
+    response = make_response(private_b, request, mutate=switch_identity)
+    response["signature"]["key_id"] = controller_b.key_id
+    assert_refused("session-binding-failed", lambda: verify_one(v, request, response))
+    verify_one(v, request, make_response(private_a, request))
+
+
+@pytest.mark.parametrize("field", ["pid", "start_ticks"])
+@pytest.mark.parametrize("guard_kind", ["memory", "sqlite"])
+def test_session_cannot_change_qemu_process(field, guard_kind, tmp_path):
+    private, store = trusted_material()
+    guard = InMemoryReplayGuard() if guard_kind == "memory" else SQLiteReplayGuard(tmp_path / "db")
+    v = verifier(store, guard)
+    identify = make_request()
+    verify_one(v, identify, make_response(private, identify))
+    if guard_kind == "sqlite":
+        v = verifier(store, SQLiteReplayGuard(tmp_path / "db"))
+    request = make_request("state.read", sequence=1, nonce=nonce_for(1))
+
+    def switch_process(response):
+        response["guest"]["qemu_process"][field] += 1
+
+    assert_refused(
+        "session-binding-failed",
+        lambda: verify_one(v, request, make_response(private, request, mutate=switch_process)),
+    )
+    verify_one(v, request, make_response(private, request))
+
+
+@pytest.mark.parametrize("guard_kind", ["memory", "sqlite"])
+def test_refusal_cannot_change_session_guest(guard_kind, tmp_path):
+    private, store = trusted_material()
+    guard = InMemoryReplayGuard() if guard_kind == "memory" else SQLiteReplayGuard(tmp_path / "db")
+    v = verifier(store, guard)
+    identify = make_request()
+    verify_one(v, identify, make_response(private, identify))
+    if guard_kind == "sqlite":
+        v = verifier(store, SQLiteReplayGuard(tmp_path / "db"))
+    request = make_request("state.read", sequence=1, nonce=nonce_for(1))
+
+    def refuse_from_other_guest(response):
+        response["status"] = "refused"
+        response["guest"]["vm_uuid"] = "55555555-5555-4555-8555-555555555555"
+        response["result"] = {"kind": "refusal", "code": "unauthorized", "message": "Denied"}
+        response["result_sha256"] = sha(rfc8785.dumps(response["result"]))
+
+    assert_refused(
+        "session-binding-failed",
+        lambda: verify_one(
+            v, request, make_response(private, request, mutate=refuse_from_other_guest)
+        ),
+    )
+    verify_one(v, request, make_response(private, request))
+
+
+@pytest.mark.parametrize("guard_kind", ["memory", "sqlite"])
+def test_session_cannot_change_pinned_policy(guard_kind, tmp_path):
+    private, store = trusted_material()
+    guard = InMemoryReplayGuard() if guard_kind == "memory" else SQLiteReplayGuard(tmp_path / "db")
+    identify = make_request()
+    verify_one(verifier(store, guard), identify, make_response(private, identify))
+    changed = replace(store.controllers[KEY_ID], policy_sha256="9" * 64)
+    if guard_kind == "sqlite":
+        guard = SQLiteReplayGuard(tmp_path / "db")
+    request = make_request("state.read", sequence=1, nonce=nonce_for(1))
+
+    def switch_policy(response):
+        response["controller"]["policy_sha256"] = changed.policy_sha256
+
+    assert_refused(
+        "session-binding-failed",
+        lambda: verify_one(
+            verifier(TrustStore({KEY_ID: changed}), guard),
+            request,
+            make_response(private, request, mutate=switch_policy),
+        ),
+    )
+    verify_one(verifier(store, guard), request, make_response(private, request))
+
+
+def test_caller_supplied_legacy_replay_guard_fails_closed():
+    private, store = trusted_material()
+    request = make_request()
+
+    class LegacyGuard:
+        def consume(
+            self,
+            *,
+            operation,
+            status,
+            session_id,
+            transaction_id,
+            request_id,
+            nonce,
+            sequence,
+            now,
+            session_expires_at,
+        ):
+            pytest.fail("Legacy guard must not handle a bound session")
+
+    class PermissiveGuard:
+        def consume(self, **_kwargs):
+            pytest.fail("Unverified guard must not handle a bound session")
+
+    for guard in (LegacyGuard(), PermissiveGuard()):
+        assert_refused(
+            "replay-state-unavailable",
+            lambda guard=guard: verify_one(
+                verifier(store, guard), request, make_response(private, request)
+            ),
+        )
+
+
 def test_sequence_must_advance_monotonically():
     private, store = trusted_material()
     v = verifier(store)
@@ -456,6 +605,44 @@ def test_framebuffer_content_hash_is_checked():
     )
 
 
+@pytest.mark.parametrize(
+    "problem", ["signature-only", "truncated", "trailing", "bad-crc", "huge", "animated"]
+)
+def test_invalid_png_is_refused_even_when_signed_and_hashed(problem):
+    private, store = trusted_material()
+    v = verifier(store)
+    identify = make_request()
+    verify_one(v, identify, make_response(private, identify))
+    request = make_request("frame.read", sequence=1, nonce=nonce_for(1))
+    frame = png_bytes()
+    if problem == "signature-only":
+        frame = b"\x89PNG\r\n\x1a\n"
+    elif problem == "truncated":
+        frame = frame[:-1]
+    elif problem == "trailing":
+        frame += b"trailing"
+    elif problem == "bad-crc":
+        frame = frame[:29] + bytes([frame[29] ^ 1]) + frame[30:]
+    elif problem == "huge":
+        frame = frame[:16] + (100_000).to_bytes(4, "big") + frame[20:]
+    else:
+        buffer = io.BytesIO()
+        Image.new("RGB", (2, 2), "red").save(
+            buffer, format="PNG", save_all=True, append_images=[Image.new("RGB", (2, 2), "blue")]
+        )
+        frame = buffer.getvalue()
+
+    def replace_frame(response):
+        response["result"] = make_result("frame.read", frame=frame)
+        response["result_sha256"] = sha(rfc8785.dumps(response["result"]))
+
+    assert_refused(
+        "frame-invalid",
+        lambda: verify_one(v, request, make_response(private, request, mutate=replace_frame)),
+    )
+    verify_one(v, request, make_response(private, request))
+
+
 def test_duplicate_json_properties_are_refused():
     private, store = trusted_material()
     request = b'{"protocol":1,"protocol":1}'
@@ -486,6 +673,42 @@ def test_durable_replay_guard_refuses_symlink_database(tmp_path):
     link.symlink_to(target)
     with pytest.raises(ValueError, match="symlinks"):
         SQLiteReplayGuard(link)
+
+
+def test_legacy_replay_database_without_binding_is_refused(tmp_path):
+    path = tmp_path / "legacy.sqlite3"
+    with sqlite3.connect(path) as connection:
+        connection.execute(
+            "CREATE TABLE sessions (session_id TEXT PRIMARY KEY, transaction_id TEXT NOT NULL, "
+            "last_sequence INTEGER NOT NULL, expires_at TEXT NOT NULL, closed INTEGER NOT NULL)"
+        )
+        connection.execute("INSERT INTO sessions VALUES ('old', 'txn', 1, '2026-01-01', 0)")
+    with pytest.raises(ValueError, match="binding"):
+        SQLiteReplayGuard(path)
+    with sqlite3.connect(path) as connection:
+        assert connection.execute("SELECT session_id FROM sessions").fetchall() == [("old",)]
+        assert "identity_binding" not in {
+            row[1] for row in connection.execute("PRAGMA table_info(sessions)")
+        }
+
+
+def test_observer_workflow_gates_dev_push_and_pull_request():
+    workflow = yaml.load(
+        (ROOT / ".github/workflows/installer-observer-swtpm.yml").read_text(encoding="utf-8"),
+        Loader=yaml.BaseLoader,
+    )
+    expected = {
+        "auto_tests/installer_observer/remote_verifier.py",
+        "auto_tests/installer_observer/screenshot.py",
+        "auto_tests/tests/test_observer_remote_verifier.py",
+        "auto_tests/requirements.txt",
+        "auto_tests/requirements-dev.txt",
+        ".github/workflows/installer-observer-swtpm.yml",
+    }
+    for event in ("push", "pull_request"):
+        trigger = workflow["on"][event]
+        assert "dev" in trigger["branches"]
+        assert expected <= set(trigger["paths"])
 
 
 def test_signed_broker_refusal_is_returned_as_refusal_not_success():

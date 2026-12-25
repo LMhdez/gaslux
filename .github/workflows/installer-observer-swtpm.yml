@@ -2,17 +2,40 @@ name: Installer Observer offline swtpm quote (no guest input)
 on:
   push:
     branches:
+      - dev
       - feature/installer-observer-engine
       - candidate/pr259-offline-quote-dev-20261225
     paths:
       - 'auto_tests/installer_observer/guest_attestation.py'
       - 'auto_tests/installer_observer/swtpm_probe.py'
       - 'auto_tests/installer_observer/remote_verifier.py'
+      - 'auto_tests/installer_observer/evidence.py'
+      - 'auto_tests/installer_observer/screenshot.py'
       - 'auto_tests/tests/test_observer_guest_attestation.py'
       - 'auto_tests/tests/test_observer_remote_verifier.py'
       - 'schemas/observer-readonly-*.schema.json'
       - 'auto_tests/pyproject.toml'
       - 'auto_tests/uv.lock'
+      - 'auto_tests/requirements.txt'
+      - 'auto_tests/requirements-dev.txt'
+      - 'docs/OBSERVER_OFFLINE_QUOTE.md'
+      - '.github/workflows/installer-observer-swtpm.yml'
+  pull_request:
+    branches:
+      - dev
+    paths:
+      - 'auto_tests/installer_observer/guest_attestation.py'
+      - 'auto_tests/installer_observer/swtpm_probe.py'
+      - 'auto_tests/installer_observer/remote_verifier.py'
+      - 'auto_tests/installer_observer/evidence.py'
+      - 'auto_tests/installer_observer/screenshot.py'
+      - 'auto_tests/tests/test_observer_guest_attestation.py'
+      - 'auto_tests/tests/test_observer_remote_verifier.py'
+      - 'schemas/observer-readonly-*.schema.json'
+      - 'auto_tests/pyproject.toml'
+      - 'auto_tests/uv.lock'
+      - 'auto_tests/requirements.txt'
+      - 'auto_tests/requirements-dev.txt'
       - 'docs/OBSERVER_OFFLINE_QUOTE.md'
       - '.github/workflows/installer-observer-swtpm.yml'
   workflow_dispatch:
@@ -35,7 +58,7 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends swtpm tpm2-tools libtss2-tcti-swtpm0
-          python -m pip install 'cryptography>=50,<51' 'ruff>=0.8,<1' 'pytest>=9,<10' 'jsonschema>=4,<5' 'rfc8785>=0.1.4,<1' 'uv==0.14.0'
+          python -m pip install -r auto_tests/requirements-dev.txt 'uv==0.14.0'
       - name: Validate frozen project dependencies
         run: |
           cd auto_tests
