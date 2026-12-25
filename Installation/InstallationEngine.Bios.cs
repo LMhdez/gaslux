@@ -310,7 +310,7 @@ namespace Libertix.Installation
                 // The live must consume the same validated plan that authorized the
                 // Windows-side disk changes; no second shell contract is generated.
                 UpdateProgress(BiosProgress.InstallationContextReady, Localized("ApplyChangesWritingConfiguration", "Writing configuration..."));
-                await Task.Run(() => PublishInstallationContextToLive(BiosInstallerRoot));
+                await PublishInstallationContextToLiveGuardedAsync(BiosInstallerRoot);
                 Log($"Installation plan published to {BiosInstallerRoot}installation-plan.json.");
                 await Task.Run(() => CompleteExecutionStep(InstallationStep.WindowsLiveMediaPrepared));
                 return true;

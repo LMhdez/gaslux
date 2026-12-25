@@ -45,9 +45,29 @@ namespace Libertix.Installation
             string passwordHashWindowsPath = Path.Combine(persistenceRoot, "account-secret.env");
             string passwordHash = LinuxPasswordHasher.Hash(account.Password);
 
-            string planId = !string.IsNullOrWhiteSpace(recoveryRunId)
-                ? recoveryRunId
-                : Guid.NewGuid().ToString("N");
+            // The unattended host binds one transaction id before any plan exists.
+            // The plan and the durable ledger then carry the same value, and a
+            // recovery run id that disagrees with it fails closed.
+            string unattendedTransactionId = UnattendedWorkflow.TransactionId;
+            string planId;
+            if (!string.IsNullOrWhiteSpace(recoveryRunId))
+            {
+                if (unattendedTransactionId != null &&
+                    !UnattendedWorkflow.TransactionIsBoundTo(recoveryRunId))
+                {
+                    throw new InvalidOperationException(
+                        "The recovery run id does not match the unattended transaction binding.");
+                }
+                planId = recoveryRunId;
+            }
+            else if (unattendedTransactionId != null)
+            {
+                planId = unattendedTransactionId;
+            }
+            else
+            {
+                planId = Guid.NewGuid().ToString("N");
+            }
             ProtectDirectoryForInstallerAndSystem(persistenceRoot);
             InstallationPreferenceMigration preferenceMigration =
                 PrepareWindowsPreferenceMigrationBundle(persistenceRoot, planId);
@@ -96,6 +116,12 @@ namespace Libertix.Installation
             _executionLedger = InstallationExecutionLedger.Create(
                 planId,
                 Path.Combine(persistenceRoot, InstallationStateFileName));
+            if (UnattendedWorkflow.IsEnabled &&
+                !UnattendedWorkflow.TransactionIsBoundTo(_executionLedger.State.PlanId))
+            {
+                throw new InvalidOperationException(
+                    "The installation ledger is not bound to the unattended transaction.");
+            }
             // The protected hash and validated plan are now durable. Keeping
             // the clear-text password referenced cannot help recovery or retry.
             account.ClearPassword();
@@ -179,6 +205,12 @@ namespace Libertix.Installation
             InstallationPlanValidator.Validate(_installationPlan);
             InstallationPlanSerializer.WriteAtomic(_installationPlanPath, _installationPlan);
             Log($"NTFS resize mode selected: {resizeMode}.");
+        }
+
+        private async Task PublishInstallationContextToLiveGuardedAsync(string liveRoot)
+        {
+            await RequireLinuxMediaCheckpointBarrierAsync().ConfigureAwait(true);
+            PublishInstallationContextToLive(liveRoot);
         }
 
         private void PublishInstallationContextToLive(string liveRoot)

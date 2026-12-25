@@ -965,11 +965,16 @@ jobs:
           path: evidence/
           retention-days: 14
       - name: Require full_lifecycle_verified=true (fail closed)
+        # R6 gate: a full lifecycle needs the host transaction binding and the
+        # verified pre-Linux checkpoint, not only a green status line.
         run: >-
           jq -e '.full_lifecycle_verified == true
           and .windows_geometry_verified == true
           and .update_evidence.verified == true
           and .post_uninstall_windows_verified == true
+          and .owned_image_chain.transaction_binding_verified == true
+          and .owned_image_chain.checkpoint_verified == true
+          and .pre_linux_checkpoint_verified == true
           and (.phases | length == 6)
           and all(.phases[]; .executed == true and .verified == true)'
           evidence/lifecycle-receipt.json

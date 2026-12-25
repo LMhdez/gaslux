@@ -2178,11 +2178,20 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
             and geometry_verified
         )
         all_phases_ok = (not args.dry_run) and all(item["verified"] for item in phase_results)
+        # R5/R6: the host documents must carry one transaction id in the plan,
+        # the durable state ledger and the structured acknowledgement. The
+        # receipt never asserts a binding that the documents do not prove.
+        host_binding = checkpoint_controller.host_transaction_binding(
+            _read_optional_json(getattr(args, "installation_plan", None)),
+            _read_optional_json(getattr(args, "installation_state", None)),
+            _read_optional_json(getattr(args, "acknowledgement", None)),
+        )
         full_verified = (
             all_phases_ok
             and all(integrity_flags.values())
             and geometry_verified
             and transaction_binding is not None
+            and host_binding["verified"]
             and checkpoint_verified
             and bool(update_evidence.get("verified"))
             and post_uninstall_verified
@@ -2212,9 +2221,8 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
                     pre_linux_checkpoint is not None
                     and pre_linux_checkpoint.source.get("authenticated")
                 ),
-                "transaction_binding_verified": checkpoint_controller.host_plan_binds_transaction(
-                    None, transaction_binding.recovery_run_id if transaction_binding else None
-                ),
+                "transaction_binding_verified": bool(host_binding["verified"]),
+                "transaction_binding_report": host_binding,
                 "transaction_binding": (
                     transaction_binding.receipt() if transaction_binding is not None else None
                 ),
@@ -2251,6 +2259,17 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
         return receipt
 
 
+def _read_optional_json(path: str | None) -> dict[str, Any] | None:
+    """Read one optional coordination document; a missing file proves nothing."""
+    if not path:
+        return None
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--overlay", required=True, help="Path to disposable QCOW2 overlay file.")
@@ -2277,6 +2296,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--interactive-linux", action="store_true")
     parser.add_argument("--coordinate-windows-collector", action="store_true",
                         help="Request return collectors only during their intended Windows phases.")
+    parser.add_argument("--installation-plan",
+                        help="Optional host installation-plan.json for the transaction binding.")
+    parser.add_argument("--installation-state",
+                        help="Optional durable installation-state.json for the same binding.")
+    parser.add_argument("--acknowledgement",
+                        help="Optional structured unattended acknowledgement document.")
     parser.add_argument("--linux-user", default="gaslux")
     parser.add_argument("--linux-password", default="")
     parser.add_argument(

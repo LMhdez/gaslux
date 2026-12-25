@@ -1296,10 +1296,45 @@ Probe change only; the controller keeps the same gate.
   boot timeout with no shutdown, login prompt gates the poweroff keys, single
   ACPI fallback, invalid fallback window, and 4096 MiB of guest memory.
 
-Left for R5 and R6:
+### R5: one host transaction id, one checkpoint barrier (2026-12-25)
 
-- R5: `transaction_binding_verified` needs the host artifact plan to carry the
-  transaction id; `source_authenticated` needs the pinned SHA-256 of the
-  decompressed backing source from the media manifest.
-- R6: `full_lifecycle_verified`, the protected job, the final gate and
-  `release_eligible` stay closed.
+Product change. The host owns the transaction id and every later document
+carries the same 32-hex value.
+
+- `App.xaml.cs` binds one transaction id at unattended startup
+  (`UnattendedWorkflow.BindTransaction`). A second different id is refused.
+- `InstallationEngine.Plan.cs` uses that id as the plan id when there is no
+  recovery run id, refuses a recovery run id that disagrees with it, creates the
+  durable ledger with the same value and checks `state.planId`.
+- `InstallationEngine.Cancellation.cs` adds the Linux media barrier
+  `RequireLinuxMediaCheckpointBarrierAsync`: before the plan is published to the
+  live root, the plan must be bound to the transaction and the controller must
+  acknowledge the `checkpoint-required` stage with a 64-hex `checkpointId`. A
+  missing or malformed checkpoint publishes `linux-media-checkpoint-barrier` and
+  stops. `InstallationEngine.Bios.cs` calls the guarded publish.
+- `Helpers/UnattendedWorkflow.cs` writes `transactionId` in every status, reads a
+  structured acknowledgement (`schemaVersion`, `sequence`, `transactionId`,
+  optional `checkpointId`) and still keeps the 180 s deadline. A bare integer, a
+  malformed document or another transaction never acknowledges a stage. The
+  checkpoint id is bound once and cannot change.
+- `Libertix.Tests/UnattendedTransactionBindingTests.cs` covers the id format,
+  the rebind refusal, the status document, the structured acknowledgement, the
+  checkpoint format and the unbound refusal.
+
+Python side: `host_transaction_binding` proves one id in the plan, the state
+ledger and the acknowledgement, and reports a checkpoint id only when it is
+well formed. The lifecycle runner takes `--installation-plan`,
+`--installation-state` and `--acknowledgement`, writes
+`owned_image_chain.transaction_binding_verified` and
+`transaction_binding_report`, and requires that binding for
+`full_lifecycle_verified`.
+
+R6: the protected job's `full_lifecycle_verified` gate now also requires
+`owned_image_chain.transaction_binding_verified`, 
+`owned_image_chain.checkpoint_verified` and `pre_linux_checkpoint_verified`.
+Product and per-run SSH key injection into that job, the integrated probe and
+`release_eligible` remain open until the probe is green.
+
+New `GASLUX-PRODUCT-WINDOWS` dispatch workflow compiles `Libertix.sln` with
+MSBuild on `windows-2022` and runs `Libertix.Tests`. It is the R5 build and test
+evidence; the local VM has no .NET Framework 4.8 toolchain.

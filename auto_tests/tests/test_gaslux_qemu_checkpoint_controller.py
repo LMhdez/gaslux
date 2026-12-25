@@ -704,6 +704,43 @@ class ControllerTests(unittest.TestCase):
         self.assertFalse(controller.host_plan_binds_transaction(
             {"transactionId": "other"}, "txn"))
         self.assertTrue(controller.host_plan_binds_transaction({"transactionId": "txn"}, "txn"))
+        self.assertTrue(controller.host_plan_binds_transaction({"planId": "txn"}, "txn"))
+
+    def test_host_transaction_binding_needs_the_plan_state_and_ack(self):
+        plan_id = "0123456789abcdef0123456789abcdef"
+        checkpoint = "a" * 64
+        plan = {"planId": plan_id}
+        state = {"planId": plan_id}
+        ack = {"schemaVersion": 1, "sequence": 3, "transactionId": plan_id,
+               "checkpointId": checkpoint}
+
+        report = controller.host_transaction_binding(plan, state, ack)
+        self.assertTrue(report["verified"])
+        self.assertTrue(report["checkpoint_verified"])
+        self.assertEqual(report["checkpoint_id"], checkpoint)
+
+        for broken_plan, broken_state, broken_ack, reason in (
+            (None, state, ack, "missing plan"),
+            ({"planId": "not-hex"}, state, ack, "invalid plan id"),
+            (plan, {"planId": "b" * 32}, ack, "state diverges"),
+            (plan, None, ack, "missing state"),
+            (plan, state, None, "missing ack"),
+            (plan, state, {"transactionId": "b" * 32}, "ack diverges"),
+        ):
+            with self.subTest(reason=reason):
+                self.assertFalse(
+                    controller.host_transaction_binding(
+                        broken_plan, broken_state, broken_ack)["verified"])
+
+        no_checkpoint = controller.host_transaction_binding(
+            plan, state, {"transactionId": plan_id})
+        self.assertTrue(no_checkpoint["verified"])
+        self.assertFalse(no_checkpoint["checkpoint_verified"])
+        self.assertIsNone(no_checkpoint["checkpoint_id"])
+
+        bad_checkpoint = controller.host_transaction_binding(
+            plan, state, {"transactionId": plan_id, "checkpointId": "abc"})
+        self.assertFalse(bad_checkpoint["checkpoint_verified"])
 
 
 class ProbeBootTests(unittest.TestCase):
