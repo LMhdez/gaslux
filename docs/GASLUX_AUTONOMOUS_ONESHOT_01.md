@@ -290,6 +290,15 @@ body timeouts, not this header edge case; their telemetry does not establish
 that the fractional-budget defect occurred or caused either failure. No
 new Qwen inference or recovery is claimed.
 
+The existing Ubuntu 24.04 [contracts job](https://github.com/LMhdez/gaslux/actions/runs/51746908446/job/159970596296)
+subsequently passed all 43 workspace tests, including both new regressions and
+the Landlock negative probe, on candidate `923b7e4b7045934749e5757bd3317375bdef56de`.
+It checked out merge composition `ba69200e82c05759c51b74561f1c7ff92c5e9fce`;
+the candidate and composition have identical proxy and workspace-test blobs.
+Model and publishing jobs were skipped. The workflow was restored to
+`disabled_manually`; the Ubuntu result does not explain the separate WSL
+Landlock failure.
+
 ### Sanitized read failure observation — 2026-12-25 UTC
 
 The pinned OpenCode
