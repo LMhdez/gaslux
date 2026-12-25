@@ -3,14 +3,17 @@
 
 The probe drives one disposable live Linux guest twice under QEMU TCG:
 
-1. Source guest: the live ISO boots a plain QCOW2 overlay. The probe proves
-   that QMP, VNC and the SSH hostfwd belong to the launched QEMU process, types
-   a real systemctl poweroff on the guest text console over VNC keyboard events
-   (ACPI is only the fallback), and requires QEMU exit 0.
+1. Source guest: a disposable GPT EFI bootstrap disk built from the verified
+   live ISO boots the ISO kernel and initrd with console=ttyS0 (timeout 0, no
+   menu) over a plain QCOW2 overlay. The probe proves that QMP, VNC and the SSH
+   hostfwd belong to the launched QEMU process, waits for the kernel and the
+   login prompt on the serial console, logs in on that serial console and types
+   a real systemctl poweroff (the VNC text console and ACPI are only the
+   alternatives), and requires QEMU exit 0.
 2. Offline cut: overlay, backing chain and OVMF_VARS are copied into a private
    checkpoint directory and a canonical manifest is verified.
 3. Child guest: the child overlay of the checkpoint copy boots with the live
-   ISO attached only because the checkpoint verified first.
+   ISO and bootstrap disk attached only because the checkpoint verified first.
 
 No secret, no product code, no Windows media and no physical disk is used. The
 probe reports only what it proved; a guest login and product installation are
@@ -21,6 +24,7 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
+import shutil
 import socket
 import subprocess
 import sys
@@ -34,13 +38,13 @@ if str(TOOLS_DIR) not in sys.path:
 
 import gaslux_qemu_checkpoint_controller as controller  # noqa: E402
 from gaslux_vm_boot_harness import HarnessError  # noqa: E402
+import gaslux_vm_lifecycle_runner as lifecycle  # noqa: E402
 
 PROBE_SCHEMA = "gaslux-qemu-controller-probe-v1"
 KERNEL_MARKER = "Linux version"
 LOGIN_MARKER = "linux login:"
 BOOT_GRACE_SECONDS = 10.0
 BOOT_TIMEOUT_SECONDS = 120.0
-BOOT_RETRY_SECONDS = 3.0
 LOGIN_TIMEOUT_SECONDS = 300.0
 OVMF_CODE_CANDIDATES = (
     "/usr/share/OVMF/OVMF_CODE_4M.fd",
@@ -66,8 +70,8 @@ def _run(argv: list[str]) -> None:
     subprocess.run(argv, check=True, stdout=subprocess.DEVNULL)
 
 
-def _boot_argv(*, overlay: Path, iso: Path, serial_socket: Path, ovmf_code: Path,
-               ovmf_vars: Path, qmp, vnc, ssh) -> list[str]:
+def _boot_argv(*, overlay: Path, iso: Path, live_efi: Path, serial_socket: Path,
+               ovmf_code: Path, ovmf_vars: Path, qmp, vnc, ssh) -> list[str]:
     return [
         "qemu-system-x86_64",
         "-name", "gaslux-controller-probe",
@@ -81,12 +85,17 @@ def _boot_argv(*, overlay: Path, iso: Path, serial_socket: Path, ovmf_code: Path
         "-drive", f"if=pflash,format=raw,readonly=on,file={ovmf_code}",
         "-drive", f"if=pflash,format=raw,file={ovmf_vars}",
         "-drive", f"if=none,id=osdisk,file={overlay},format=qcow2",
-        "-device", "ide-hd,drive=osdisk,bus=ide.0",
+        "-device", "ide-hd,drive=osdisk,bus=ide.0,bootindex=3",
+        # The disposable bootstrap disk carries GRUB and a grub.cfg that boots
+        # the verified ISO kernel with console=ttyS0 and timeout 0. Its writes
+        # are discarded; the OS overlay above is the only persisted disk.
+        "-drive", f"if=none,id=liveefi,file={live_efi},format=raw,snapshot=on",
+        "-device", "ide-hd,drive=liveefi,bus=ide.3,bootindex=1",
         "-drive", f"if=none,id=installiso,file={iso},media=cdrom,readonly=on",
-        "-device", "ide-cd,drive=installiso,bus=ide.1,bootindex=1",
-        # The live ISO GRUB menu reads its keys from the serial terminal, so the
-        # serial port is a socket the probe tees to the evidence log and writes
-        # Enter into while the serial shows no kernel.
+        "-device", "ide-cd,drive=installiso,bus=ide.1,bootindex=2",
+        # The serial port is the guest console (console=ttyS0). It is a socket
+        # that the probe tees to the evidence log and writes the console login
+        # and the poweroff command into after the login prompt appears.
         "-chardev", f"socket,id=serial0,path={serial_socket},server=on,wait=off",
         "-serial", "chardev:serial0",
         *qmp.qemu_args(),
@@ -142,51 +151,32 @@ def _tee_serial(client: socket.socket, log_path: Path, stop: threading.Event) ->
             log.write(data)
 
 
-def _press_boot_enter(write, press_vnc=None, press_qmp=None) -> dict[str, Any]:
-    """Send one Enter to every guest keyboard channel.
-
-    The live ISO GRUB menu ignores a single channel on some hosts: the serial
-    terminal only sees the menu, and the display path may drop keys when no
-    viewer asked for an update. One retry therefore types Enter on the serial
-    line, on the RFB client and with QMP send-key. No key reaches the guest
-    during the RFB handshake or once the serial shows the kernel.
-    """
-    write(b"\r")
-    if press_vnc is not None:
-        press_vnc()
-    if press_qmp is not None:
-        press_qmp()
-    return {"serial_enter": True, "vnc_enter": press_vnc is not None,
-            "qmp_send_key": press_qmp is not None}
-
-
-def _wait_for_kernel(write, serial: Path, *, timeout: float = BOOT_TIMEOUT_SECONDS,
+def _wait_for_kernel(serial: Path, *, timeout: float = BOOT_TIMEOUT_SECONDS,
                      grace_seconds: float = BOOT_GRACE_SECONDS,
-                     retry_seconds: float = BOOT_RETRY_SECONDS,
-                     press_vnc=None, press_qmp=None, on_attempt=None,
+                     poll_seconds: float = 5.0, on_poll=None,
                      clock=time.monotonic, sleep=time.sleep) -> dict[str, Any]:
-    """Wait for the kernel on the serial console, retrying Enter every 3 s.
+    """Wait for the kernel on the serial console. No key is sent.
 
-    The menu waits for input, so a guest without a kernel gets one serial
-    Enter every retry_seconds. No kernel inside timeout_seconds fails closed as
-    guest_boot_timeout, which means no shutdown and no cut.
+    The bootstrap grub.cfg boots the ISO kernel with timeout 0 and
+    console=ttyS0, so no input reaches the guest during the wait. No kernel
+    inside timeout_seconds fails closed as guest_boot_timeout, which means no
+    shutdown and no cut.
     """
     deadline = clock() + timeout
-    attempts = 0
+    polls = 0
     if grace_seconds > 0:
         sleep(grace_seconds)
     while True:
         if KERNEL_MARKER in _serial_text(serial):
-            return {"kernel_seen": True, "enter_attempts": attempts}
+            return {"kernel_seen": True, "enter_attempts": 0}
         if clock() >= deadline:
             raise controller.CheckpointError(
                 "guest_boot_timeout",
                 f"no {KERNEL_MARKER!r} on the serial console in {int(timeout)}s")
-        _press_boot_enter(write, press_vnc, press_qmp)
-        attempts += 1
-        if on_attempt is not None:
-            on_attempt(attempts)
-        sleep(retry_seconds)
+        polls += 1
+        if on_poll is not None:
+            on_poll(polls)
+        sleep(poll_seconds)
 
 
 def _wait_for_login(serial: Path, *, timeout: float = LOGIN_TIMEOUT_SECONDS,
@@ -221,12 +211,12 @@ def _prove_and_shut_down(*, argv: list[str], qmp, vnc, ssh,
                          frames_dir: Path, frame_prefix: str) -> dict[str, Any]:
     """Launch one QEMU, prove all three endpoints, then require a clean poweroff.
 
-    No key is sent during the RFB handshake. The probe waits for the kernel on
-    the serial console and retries Enter over QMP every 3 s only while the
-    serial shows no kernel. The poweroff keys are typed on the guest console
-    only after the serial login prompt; ACPI is the alternative for a guest
-    without it. A guest that never stops fails closed as
-    guest_clean_shutdown_unverified with no cut.
+    No key is sent during the RFB handshake. The probe waits for the kernel and
+    the login prompt on the serial console without typing. Only after the login
+    prompt does it log in on ttyS0 and send the normal poweroff command. A guest
+    without a usable serial login prompt falls back to the VNC text console,
+    and ACPI stays the last alternative. A guest that never stops fails closed
+    as guest_clean_shutdown_unverified with no cut.
     """
     stderr = subprocess.PIPE
     proc = subprocess.Popen(argv, stdout=subprocess.DEVNULL, stderr=stderr)
@@ -249,34 +239,27 @@ def _prove_and_shut_down(*, argv: list[str], qmp, vnc, ssh,
             with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
                 client.connect(vnc.address)
                 handshake = controller.vnc_console_client(client, timeout=30)
-                def press_vnc() -> None:
-                    controller.vnc_request_update(
-                        client, handshake["width"], handshake["height"])
-                    controller.vnc_send_key(client, controller.VNC_KEYSYMS["\n"], True)
-                    controller.vnc_send_key(client, controller.VNC_KEYSYMS["\n"], False)
 
-                def press_qmp() -> None:
-                    controller.qmp_send(
-                        monitor[0], monitor[1], "send-key",
-                        {"keys": [{"type": "qcode", "data": "ret"}],
-                         "hold-time": 100})
-
-                def dump_attempt(attempt: int) -> None:
-                    if attempt % 10 == 0:
+                def dump_poll(count: int) -> None:
+                    if count % 12 == 0:
                         _screen_dump(
                             monitor,
-                            frames_dir / f"{frame_prefix}-boot-{attempt:03d}.ppm")
+                            frames_dir / f"{frame_prefix}-boot-{count:03d}.ppm")
 
-                stages["kernel"] = _wait_for_kernel(
-                    serial_client.sendall, serial,
-                    press_vnc=press_vnc, press_qmp=press_qmp, on_attempt=dump_attempt)
+                stages["kernel"] = _wait_for_kernel(serial, on_poll=dump_poll)
                 stages["login"] = _wait_for_login(serial)
                 stages["booted_frame"] = _screen_dump(
                     monitor, frames_dir / f"{frame_prefix}-booted.ppm")
-                console_requested = bool(stages["login"]["login_prompt_seen"])
-                if console_requested:
-                    stages["console"] = controller.request_console_poweroff(
-                        client, settle_seconds=10)
+                console_requested = False
+                if stages["login"]["login_prompt_seen"]:
+                    stages["serial_console"] = controller.serial_console_poweroff(
+                        serial_client.sendall, lambda: _serial_text(serial))
+                    console_requested = bool(
+                        stages["serial_console"]["poweroff_command_sent"])
+                    if not console_requested:
+                        stages["console"] = controller.request_console_poweroff(
+                            client, settle_seconds=10)
+                        console_requested = True
                 if proc.poll() is not None:
                     raise controller.CheckpointError(
                         "guest_clean_shutdown_unverified",
@@ -358,8 +341,16 @@ def run_probe(work: Path, iso: Path, iso_sha256: str) -> dict[str, Any]:
     if (work / "qmp.sock").exists() or (work / "vnc.sock").exists():
         raise controller.CheckpointError("probe_socket_exists")
 
+    for tool in ("grub-mkstandalone", "sgdisk", "mkfs.vfat", "mmd", "mcopy",
+                 "truncate", "dd"):
+        if shutil.which(tool) is None:
+            raise controller.CheckpointError("live_bootstrap_tool_missing", tool)
+    bootstrap_dir = work / "live-bootstrap"
+    os.mkdir(bootstrap_dir, 0o700)
+    live_efi = lifecycle.build_live_boot_efi_disk("mint", iso, bootstrap_dir)
+
     first = _prove_and_shut_down(
-        argv=_boot_argv(overlay=overlay, iso=iso,
+        argv=_boot_argv(overlay=overlay, iso=iso, live_efi=live_efi,
                         serial_socket=work / "source-serial.sock",
                         ovmf_code=ovmf_code, ovmf_vars=ovmf_vars, qmp=qmp, vnc=vnc, ssh=ssh),
         qmp=qmp, vnc=vnc, ssh=ssh,
@@ -406,12 +397,14 @@ def run_probe(work: Path, iso: Path, iso_sha256: str) -> dict[str, Any]:
         (checkpoint.directory / controller.CHECKPOINT_OVMF_VARS_NAME).read_bytes()
     )
     os.chmod(child_vars, 0o600)
-    child_argv = _boot_argv(overlay=child.path, iso=iso,
+    child_argv = _boot_argv(overlay=child.path, iso=iso, live_efi=live_efi,
                             serial_socket=work / "child-serial.sock",
                             ovmf_code=ovmf_code,
                             ovmf_vars=child_vars, qmp=child_qmp, vnc=child_vnc, ssh=ssh)
-    # The child guest receives the ISO only because the checkpoint verified first.
-    controller.assert_guest_media_gated(child_argv, [iso], checkpoint_verified=True)
+    # The child guest receives the ISO and bootstrap disk only because the
+    # checkpoint verified first.
+    controller.assert_guest_media_gated(child_argv, [iso, live_efi],
+                                        checkpoint_verified=True)
     second = _prove_and_shut_down(
         argv=child_argv, qmp=child_qmp, vnc=child_vnc, ssh=ssh,
         serial=work / "child-serial.log",
