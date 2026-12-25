@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://github.com/LMhdez/gaslux/blob/dev/schemas/distro-ui-evidence.schema.json",
+  "$id": "https://github.com/LMhdez/gaslux/blob/dev/schemas/distro-ui-evidence-258.schema.json",
   "title": "Gaslux Q4OS independent screenshot evidence manifest v1",
   "type": "object",
   "additionalProperties": false,

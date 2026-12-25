@@ -8,6 +8,7 @@ from pathlib import Path
 
 import jsonschema
 import pytest
+from referencing import Registry, Resource
 
 ROOT = Path(__file__).resolve().parents[2]
 DOCS = ROOT / "docs/distro-backends"
@@ -157,6 +158,37 @@ def test_current_schema_accepts_both_evidence_generations(documents: tuple[dict,
         bogus["iso"]["sha256"] = "not-a-hash"
         with pytest.raises(jsonschema.ValidationError):
             jsonschema.validate(bogus, schema)
+
+
+@pytest.mark.parametrize("kind", ["map", "evidence"])
+@pytest.mark.parametrize("reverse", [False, True])
+def test_schema_registry_keeps_generations_distinct(
+    documents: tuple[dict, dict], kind: str, reverse: bool
+) -> None:
+    mapping, historical_evidence = documents
+    schemas = [
+        read_json(ROOT / f"schemas/distro-ui-{kind}-258.schema.json"),
+        read_json(ROOT / f"schemas/distro-ui-{kind}.schema.json"),
+    ]
+    assert schemas[0]["$id"] != schemas[1]["$id"]
+    resources = [(schema["$id"], Resource.from_contents(schema)) for schema in schemas]
+    registry = Registry().with_resources(reversed(resources) if reverse else resources)
+    if kind == "map":
+        historical = mapping
+        extended = copy.deepcopy(mapping)
+        extended["transitions"][0]["proofs"][0]["observedDurationMs"] = 1
+    else:
+        historical = historical_evidence
+        extended = read_json(DOCS / "evidence/q4os-manifest.json")
+    validators = [
+        jsonschema.Draft202012Validator({"$ref": schema["$id"]}, registry=registry)
+        for schema in schemas
+    ]
+    for validator in validators:
+        validator.validate(historical)
+    validators[1].validate(extended)
+    with pytest.raises(jsonschema.ValidationError):
+        validators[0].validate(extended)
 
 
 @pytest.mark.parametrize("summary_count", [0, 1])

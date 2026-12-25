@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://github.com/LMhdez/gaslux/blob/dev/schemas/distro-ui-map.schema.json",
+  "$id": "https://github.com/LMhdez/gaslux/blob/dev/schemas/distro-ui-map-258.schema.json",
   "title": "Gaslux evidence-gated no-write UI map v1",
   "type": "object",
   "additionalProperties": false,
