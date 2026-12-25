@@ -4,6 +4,7 @@ on:
     branches:
       - dev
       - candidate/pr258-summary-lab-dev-20261225
+      - candidate/pr258-summary-lab-dev-20261225-fix
     paths:
       - '.github/workflows/q4os-summary-contracts.yml'
       - '.github/workflows/q4os-summary-repro-2vm.yml'
