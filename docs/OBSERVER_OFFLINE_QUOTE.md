@@ -63,5 +63,10 @@ On 2026-12-25 UTC, the follow-up passed 91 quote, response and screenshot
 tests locally under Linux WSL (Python 3.12.16, pytest 9.2.0, cryptography
 50.0.2, Pillow 12.3.0). The command was
 `python -m pytest -s -q --basetemp "$PWD/.fix-work/linux-pytest" auto_tests/tests/test_observer_guest_attestation.py auto_tests/tests/test_observer_remote_verifier.py auto_tests/tests/test_observer_screenshot_dev_integration.py`.
-This was not GitHub Actions CI and did not run the swtpm probe. The follow-up
-still requires candidate-specific CI and independent review.
+This was not GitHub Actions CI and did not run the swtpm probe.
+
+On 2026-12-25 06:14 UTC, [run 51737833208](https://github.com/LMhdez/gaslux/actions/runs/51737833208)
+passed at `5346a86a183f19ecdc1d6162181a811dc71e5a76`: 91 tests, frozen
+dependency check, Ruff and the ephemeral swtpm probe. The probe does not
+prove guest identity, Linux boot or independent attestation. The follow-up
+still requires independent review.
