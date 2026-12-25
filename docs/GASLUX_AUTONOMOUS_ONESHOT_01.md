@@ -768,15 +768,17 @@ unproven.
 Copilot CLI rechecked the existing
 [run 51764949029 / job 160028594847](https://github.com/LMhdez/gaslux/actions/runs/51764949029/job/160028594847)
 without rerunning CI. #605 is now open/draft at
-`b7c1bee1c84ccf15c5af1329f211ed547ea049cc`, following the Owner's
-fast-forward; this agent did not modify that PR branch. Main remains
+`b7c1bee1c84ccf15c5af1329f211ed547ea049cc`, following the fast-forward
+executed by the coordinating agent under the Owner's delegation, not by the
+Owner personally; this agent did not modify that PR branch. Main remains
 `e4095d4bcc4238fe0c82618256757f93ed21447c`; observed dev is
 `803d6acaf51f865fb7facf252107acf81486aa18`.
 
 The successful `adversarial_contracts` job checked out synthetic merge
 `430ce85e37ef1f44dfb191ac5bf9109ac53d877b`, combining candidate `b7c1bee1`
 with main `e4095d4`. Existing checkout logs identify that exact composition.
-Fetching the merge object and comparing it with `b7c1bee1` confirmed identical
+The coordinating agent compared the composition with `b7c1bee1` using the
+GitHub Contents API, not a fetch of the merge object, and confirmed identical
 blobs for `gaslux_opencode_model_proxy.py`,
 `test_gaslux_opencode_dev_generator.py`, `test_gaslux_opencode_body_deadline.py`
 and `.github/workflows/gaslux-agent-integrator.yml`.
