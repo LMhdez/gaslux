@@ -7,7 +7,7 @@ revalidated at this snapshot.
 `PASS` applies only to the stated scope; pending or skipped work is not promoted
 to a pass.
 
-## Current baseline
+## Historical baseline — 2026-12-25 02:31 UTC
 
 - `main`: `e4095d4bcc4238fe0c82618256757f93ed21447c`
 - `dev`: `e9ff6c6b85ce1581da100b7d11d5d536d9da81b2`
@@ -23,6 +23,14 @@ to a pass.
   edit/test.
 - Documentation branch `audit/backend-docs-20261224` is published at
   `6c2a51f2939e91af1b5227708e3f9d7a7d8f5f3d`.
+
+## Current baseline — 2026-12-25 03:08 UTC
+
+- `main`: `e4095d4bcc4238fe0c82618256757f93ed21447c`;
+  `dev`: `f4780483d8dcd14e4f73a5d9e36c070bb6a8325c`.
+- [main...dev](https://github.com/LMhdez/gaslux/compare/main...dev):
+  480 commits ahead / 719 behind. GitHub search returned 75 open PRs and
+  13 open issues; these are aggregate counts, not a renewed inventory.
 
 ## Subsequent evidence — 2026-12-25 03:03 UTC
 
@@ -78,15 +86,17 @@ on that commit were successful. This is not global lifecycle acceptance.
   [Linux contracts job](https://github.com/LMhdez/gaslux/actions/runs/51713871765/job/159864159014)
   passed 37 workspace tests, including the proxy deadline regression. This
   supersedes the earlier lack of Linux validation for that scoped suite only;
-  Qwen inference, an accepted edit/test and witness recovery remain unproven.
+  No Qwen inference has been demonstrated on the corrected candidate;
+  earlier runs did perform real inference without an accepted edit/test.
+  Witness recovery remains unproven.
 
 ## Acceptance criteria
 
 | AC | Status | Evidence and limits |
 |---|---|---|
-| 01 — Current baseline | PASS | Exact `main`/`dev` SHAs, divergence and open counts above. |
-| 02 — PR inventory | PARTIAL | The earlier 76-PR inventory is retained; current open count is 75 after #633 merged. No repeat inventory was performed. |
-| 03 — Divergence explained | PASS | [Current comparison](https://github.com/LMhdez/gaslux/compare/main...dev) is 479 ahead / 719 behind. No global merge was attempted. |
+| 01 — Current baseline | PASS | The 02:31 historical snapshot and revalidated 03:08 baseline are separately recorded above. |
+| 02 — PR inventory | PARTIAL | The earlier 76-PR inventory is retained; the 02:31 snapshot had 75 open after #633 merged. No repeat inventory was performed. |
+| 03 — Divergence explained | PASS | The 02:31 snapshot was 479 ahead / 719 behind; the [03:08 comparison](https://github.com/LMhdez/gaslux/compare/main...dev) is 480 / 719. No global merge was attempted. |
 | 04 — #619 audited/corrected | IN_PROGRESS | [#619](https://github.com/LMhdez/gaslux/pull/619) contains a fail-closed candidate. Trusted host-side binding of Windows-produced geometry to the exact run/image is still absent. |
 | 05 — Windows/Mint lifecycle | BLOCKED | [Run 51656318600](https://github.com/LMhdez/gaslux/actions/runs/51656318600) executed Windows base boot and attempted Mint handoff; the separate `official_mint_live_guest` job was skipped. Handoff failed, and the harness does not prove trusted Windows preparation/ownership binding. |
 | 06 — Windows/Nobara lifecycle | BLOCKED | [Run 51662571893](https://github.com/LMhdez/gaslux/actions/runs/51662571893) on `dev@e9ff6c6b85ce1581da100b7d11d5d536d9da81b2` proves disposable-QCOW2 Nobara install, native Linux boots, EFI rollback and synthetic Windows-file integrity only. `PASS_NO_VERSION_CHANGE`, full uninstall not tested, genuine Windows boot not demonstrated in this run; no real Windows/Nobara lifecycle. [PR evidence](https://github.com/LMhdez/gaslux/pull/619#issuecomment-8053385673). |
@@ -103,7 +113,7 @@ on that commit were successful. This is not global lifecycle acceptance.
 | 17 — Final CI | IN_PROGRESS | At the earlier snapshot, #633 and #261 had scoped checks; this is not a global final CI pass. The then-docs-only #605/#619 heads reported one success and 28 skipped checks; #261 then had eight successes and one skipped observer-QEMU check. These results do not validate later heads. |
 | 18 — Independent review | IN_PROGRESS | Focused technical reviews were performed on candidate scopes; no final independent review covers all mission criteria and lifecycle evidence. |
 | 19 — No critical regressions | IN_PROGRESS | No critical regression is known in the scoped checks; global regression and real lifecycle acceptance remain unproven. |
-| 20 — Safe main/dev reconciliation | BLOCKED | The branches remain diverged by 479/719 commits; no broad or unverified merge was attempted. |
+| 20 — Safe main/dev reconciliation | BLOCKED | Divergence was 479/719 at 02:31 and 480/719 at 03:08; no broad or unverified merge was attempted. |
 | 21 — Zero additional cost | UNVERIFIED | No billing/cost telemetry was measured; no zero-cost claim is made. |
 | 22 — No permission elevation | PASS | The authenticated `LMhdez` account has existing admin/maintain/push permissions and matches an `always` actor on ruleset `28200894`; no ruleset or permission change was made. The authorized existing bypass was used for fast-forward doc-only pushes to protected refs after DCO sign-off and scoped validation; no DCO or technical gate was waived. |
 | 23 — GitHub evidence published | PASS | Updated files are published at docs commit `6c2a51f2939e91af1b5227708e3f9d7a7d8f5f3d`, #605 report commit `f58cbaffaa700d33e05d07268164d40a7432c0eb`, and #619 report commit `b8eafa39cc9ed155d636e0ccf470232341f96a7b`. Bounded run summaries are posted in [#619](https://github.com/LMhdez/gaslux/pull/619#issuecomment-8053385673) and [#605](https://github.com/LMhdez/gaslux/pull/605#issuecomment-8053385653), with run/artifact links and limits. |
