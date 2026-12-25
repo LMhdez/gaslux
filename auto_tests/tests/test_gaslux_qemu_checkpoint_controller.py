@@ -397,6 +397,38 @@ class ControllerTests(unittest.TestCase):
             self.verify(cut)
         self.assertEqual(ctx.exception.reason, "checkpoint_layer_missing")
 
+    def test_capture_refuses_an_exited_process_unless_the_caller_states_it(self):
+        overlay, _ = self.make_chain()
+        code, vars_copy = self.make_ovmf()
+        dead_pid = 4194303
+        self.assertFalse(Path(f"/proc/{dead_pid}").exists())
+        retired = controller.ProcessIdentity(
+            pid=dead_pid, uid=os.getuid(), start_time_ticks=12345)
+        common = dict(
+            overlay=overlay, checkpoint_dir=self.root / "cp-exited",
+            run_id="run-1", candidate_head="b" * 40,
+            platform="windows11-uefi-gpt", distro="mint",
+            iso_sha256="c" * 64, ovmf_code=code, ovmf_vars=vars_copy,
+            process=retired, source_sha256="a" * 64,
+            transport={"qmp": {"peer_pid": dead_pid}, "vnc": {"used": False},
+                       "ssh": {"used": False}},
+        )
+        with self.assertRaises(controller.CheckpointError) as ctx:
+            controller.capture_pre_linux_checkpoint(**common)
+        self.assertEqual(ctx.exception.reason, "process_unavailable")
+
+        checkpoint = controller.capture_pre_linux_checkpoint(
+            allow_exited_process=True, **common)
+        self.assertTrue(checkpoint.process["exited_at_capture"])
+        self.assertEqual(checkpoint.process["pid"], dead_pid)
+        loaded = controller.load_verified_checkpoint(self.root / "cp-exited")
+        self.assertEqual(loaded.checkpoint_id, checkpoint.checkpoint_id)
+        self.assertEqual(self.verify(loaded)["checkpoint_id"], checkpoint.checkpoint_id)
+
+    def test_capture_records_a_live_process_at_capture(self):
+        checkpoint = self.capture(checkpoint_dir=self.root / "cp-live")
+        self.assertFalse(checkpoint.process["exited_at_capture"])
+
     def test_overlay_and_ovmf_writes_after_cut_fail_closed(self):
         cut = self.capture()
         overlay = Path(cut.layers[0].source_path)

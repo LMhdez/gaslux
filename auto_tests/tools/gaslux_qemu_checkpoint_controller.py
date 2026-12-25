@@ -304,6 +304,31 @@ def assert_process_identity(identity: ProcessIdentity) -> None:
              "process_pid_reused", str(identity.pid))
 
 
+def assert_process_identity_retired(identity: ProcessIdentity) -> bool:
+    """Accept a proven QEMU identity whose process exited cleanly.
+
+    The guest shuts down before the cut, so the QEMU process is normally gone
+    at capture time. A missing /proc entry is accepted; a live PID must still
+    match the recorded start time (no PID reuse). Returns True when the process
+    is still live, False when it exited.
+    """
+    _require(isinstance(identity, ProcessIdentity), "process_identity_missing")
+    _require(identity.pid > 0 and identity.start_time_ticks > 0,
+             "process_identity_incomplete", repr(identity))
+    if os.name == "posix":
+        _require(identity.uid == os.getuid(), "process_identity_uid_mismatch",
+                 str(identity.uid))
+    try:
+        current = proc_start_time_ticks(identity.pid)
+    except CheckpointError as exc:
+        if exc.reason == "process_unavailable":
+            return False
+        raise
+    _require(current == identity.start_time_ticks, "process_pid_reused",
+             str(identity.pid))
+    return True
+
+
 def assert_peer_credentials(sock: socket.socket, identity: ProcessIdentity) -> dict[str, int]:
     """SO_PEERCRED plus start time: the socket peer is this QEMU instance."""
     assert_process_identity(identity)
@@ -1219,8 +1244,15 @@ def capture_pre_linux_checkpoint(
     process: ProcessIdentity,
     transport: dict[str, Any],
     source_sha256: str | None = None,
+    allow_exited_process: bool = False,
 ) -> PreLinuxCheckpoint:
-    """Copy the stopped guest chain and OVMF vars into a private directory."""
+    """Copy the stopped guest chain and OVMF vars into a private directory.
+
+    With allow_exited_process the caller states that the recorded QEMU process
+    already exited after the verified clean shutdown; a missing PID is accepted
+    and a live PID must still match the recorded start time. The manifest
+    records whether the process was alive at capture.
+    """
     _require(bool(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}", run_id or "")),
              "checkpoint_run_invalid", run_id)
     _require(SHA40_RE.fullmatch(candidate_head or "") is not None,
@@ -1229,7 +1261,12 @@ def capture_pre_linux_checkpoint(
              "checkpoint_iso_invalid", iso_sha256 or "")
     _require(bool(distro), "checkpoint_distro_invalid")
     _require(bool(platform), "checkpoint_platform_invalid")
-    assert_process_identity(process)
+    _require(isinstance(allow_exited_process, bool), "checkpoint_process_flag_invalid")
+    if allow_exited_process:
+        process_alive = assert_process_identity_retired(process)
+    else:
+        assert_process_identity(process)
+        process_alive = True
     _require(isinstance(transport, dict) and "qmp" in transport,
              "checkpoint_transport_incomplete")
     _require(transport["qmp"].get("peer_pid") == process.pid,
@@ -1286,6 +1323,8 @@ def capture_pre_linux_checkpoint(
                  "checkpoint_source_hash_invalid", source_sha256)
         source = {"authenticated": True, "sha256": source_sha256, "reason": None}
 
+    process_receipt = process.receipt()
+    process_receipt["exited_at_capture"] = not process_alive
     checkpoint = PreLinuxCheckpoint(
         run_id=run_id,
         candidate_head=candidate_head.lower(),
@@ -1295,7 +1334,7 @@ def capture_pre_linux_checkpoint(
         layers=tuple(layers),
         ovmf=ovmf,
         transport=transport,
-        process=process.receipt(),
+        process=process_receipt,
         source=source,
         directory=checkpoint_dir,
         checkpoint_id="",

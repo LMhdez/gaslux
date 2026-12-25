@@ -1493,3 +1493,26 @@ arguments must be plain tokens; anything else raises `HarnessError`.
 
 New tests: the grub.cfg carries `noprompt` and a crafted extra argument is
 refused.
+
+### R4n: the cut accepts the exited QEMU after the clean shutdown (2026-12-25)
+
+Run [51852555019](https://github.com/LMhdez/gaslux/actions/runs/51852555019)
+(r4m, `58457ba`) completed the first full guest clean shutdown of the probe.
+The serial log shows the command line with `noprompt console=tty0
+console=ttyS0,115200n8`, `Linux version 6.14.0-37-generic`, `linux login:`,
+the two serial login attempts with `Login incorrect`, the tty2 console
+request, then `systemd-poweroff.service - System Power Off`, `Powering off.`
+and `reboot: Power down` at 273 s. QEMU exited with code 0 and the probe
+reached the cut.
+
+It then failed closed with `process_unavailable: 4424`: the checkpoint capture
+called `assert_process_identity` on the source QEMU, which had just exited
+because the guest powered off. The capture now takes `allow_exited_process`
+(default False). With it, a missing `/proc/<pid>` is accepted and a live PID
+must still match the recorded start time (no PID reuse); the manifest records
+`process.exited_at_capture`. The probe sets the flag because the clean
+shutdown already proved the process. Without the flag a missing process still
+fails closed.
+
+New tests: capture refuses an exited process by default, accepts it with the
+flag and records it, and a live process is recorded as alive.
