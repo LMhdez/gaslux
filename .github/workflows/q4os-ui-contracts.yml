@@ -3,6 +3,7 @@ on:
   push:
     branches:
       - docs/distro-one-shot-playbooks-20261119
+      - candidate/pr258-q4os-reconcile-not-ready-20261225
     paths:
       - '.github/workflows/q4os-ui-contracts.yml'
       - '.github/workflows/q4os-ui-repro-2vm.yml'
