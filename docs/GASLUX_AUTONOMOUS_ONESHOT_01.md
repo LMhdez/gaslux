@@ -264,6 +264,19 @@ edit. No new Qwen attempt was made: a causal explanation for the missing edit
 and a tested hypothesis capable of producing one remain open. No acceptance
 gate is relaxed.
 
+### Linux validation request — 2026-12-25 UTC
+
+The Owner authorized a controlled enable/restore of an existing workflow.
+The existing feature-factory pull-request `contracts` job runs the workspace
+suite on Ubuntu 24.04, including the local response deadline regression.
+Its model and publishing jobs do not run for #605's pull-request event.
+The exact PR merge composition must be checked against the candidate proxy
+and test blobs; a green general integrator check is not a substitute.
+Enabling the workflow also exposes its scheduled main-branch path, so the
+enable window must be short and restored before its next scheduled execution.
+No new Qwen attempt is justified by the deadline fix alone: it addresses
+cleanup overrun, not an evidenced cause of the missing model edit.
+
 Implementação parcial, sujeita a Safety independente e integração. A Definition of Done
 integral **não está satisfeita**: falta uma comparação funcional real com estas alterações.
 Agente: OpenAI Codex; conta GitHub da execução: `Dinisiho`. Não há promoção de backend.
