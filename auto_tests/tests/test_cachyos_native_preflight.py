@@ -71,3 +71,21 @@ def test_untrusted_linux_identity_fails(media):
     Path(media["os_release_path"]).write_text("ID=arch\n")
     with pytest.raises(ProbeRefusal, match="identity"):
         probe_cachyos(**media)
+
+
+def test_archiso_metadata_passthrough_and_rejection(media):
+    valid_meta = {
+        "label": "CACHYOS_2611",
+        "basedir": "arch",
+        "rootImage": "arch/x86_64/airootfs.sfs",
+    }
+    outcome = probe_cachyos(**media, archiso_metadata=valid_meta)
+    assert outcome["archisoRootImagePath"] == "arch/x86_64/airootfs.sfs"
+    assert outcome["installationAuthorized"] is False
+    bad_meta = {
+        "label": "CACHYOS_2611",
+        "basedir": "arch",
+        "rootImage": "../escape.sfs",
+    }
+    with pytest.raises(ValueError):
+        probe_cachyos(**media, archiso_metadata=bad_meta)

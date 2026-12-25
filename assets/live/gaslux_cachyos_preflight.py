@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """CachyOS Archiso candidate diagnostics. Never runs pacstrap or writes disks."""
 
 from __future__ import annotations
