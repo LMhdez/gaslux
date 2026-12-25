@@ -18,19 +18,6 @@ class VmMatrixWorkflowTests(unittest.TestCase):
         self.assertNotIn("pull_request:", self.text)
         self.assertNotIn("\n  push:", self.text)
 
-    def test_qmp_peer_job_is_isolated(self):
-        job = self.text.split("\n  qmp_peer_contract:\n", 1)[1].split(
-            "\n  owned_qcow2_contracts:\n", 1
-        )[0]
-        self.assertIn("github.event_name == 'workflow_dispatch'", job)
-        self.assertIn("github.ref == 'refs/heads/session/pr619-qemu-checkpoint-20261225'", job)
-        self.assertIn("ref: ${{ github.sha }}", job)
-        self.assertIn('test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"', job)
-        self.assertIn("persist-credentials: false", job)
-        self.assertIn("test_monitor_real_unix_peer_pid_and_uid", job)
-        for forbidden in ("secrets.", "environment:", "/dev/", "qemu-system", "sudo "):
-            self.assertNotIn(forbidden, job)
-
     def test_synthetic_chain_job_cannot_access_private_matrix(self):
         chain_job = self.text.split("\n  owned_qcow2_contracts:\n", 1)[1].split(
             "\n  plan_matrix:\n", 1
@@ -46,6 +33,9 @@ class VmMatrixWorkflowTests(unittest.TestCase):
         self.assertIn("persist-credentials: false", chain_job)
         self.assertIn('export TMPDIR="$scratch"', chain_job)
         self.assertIn("test_owned_chain_accepts_fresh_qemu_images", chain_job)
+        self.assertIn("test_monitor_real_unix_peer_pid_and_uid", chain_job)
+        self.assertIn("test_monitor_requires_launched_qemu_peer_before_qmp_handshake", chain_job)
+        self.assertIn("test_monitor_fails_closed_without_peer_credentials", chain_job)
         self.assertNotIn("secrets.", chain_job)
         self.assertNotIn("environment:", chain_job)
         self.assertNotIn("qemu-system", chain_job)
