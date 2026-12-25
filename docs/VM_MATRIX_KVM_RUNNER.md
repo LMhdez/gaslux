@@ -1296,6 +1296,32 @@ Probe change only; the controller keeps the same gate.
   boot timeout with no shutdown, login prompt gates the poweroff keys, single
   ACPI fallback, invalid fallback window, and 4096 MiB of guest memory.
 
+### R4h: the serial port is a socket, GRUB reads its keys there (2026-12-25)
+
+Run [51830352623](https://github.com/LMhdez/gaslux/actions/runs/51830352623)
+(r4g, `36ceb0bb`) failed closed with `guest_boot_timeout` after 120 s. The
+artifact `source-serial.log` shows the GNU GRUB 2.12 menu with
+`Start Linux Mint 22.3 Cinnamon 64-bit` highlighted and no kernel line. QMP
+`send-key` with `qcode: ret` was accepted (about 35 retries) but GRUB ignored
+every key: this live ISO takes its menu keys from the serial terminal, and the
+serial port was a write-only `file:` chardev.
+
+R4h therefore:
+
+- starts the guest serial port as a writable chardev socket
+  (`-chardev socket,id=serial0,path=<work>/source-serial.sock,server=on,wait=off`
+  with `-serial chardev:serial0`), one per guest;
+- connects to it, tees every byte to `source-serial.log` / `child-serial.log` so
+  the evidence file is unchanged, and sends Enter as `\r` on that line;
+- keeps every other rule: no key during the RFB handshake, Enter only while the
+  serial shows no kernel, 120 s boot timeout, poweroff keys only after the
+  serial login prompt, ACPI only as the alternative, no cut for a guest that
+  does not stop.
+
+New tests: the serial chardev is bidirectional and never a `file:` chardev, no
+key before the kernel, one serial Enter per retry, boot timeout with no
+shutdown.
+
 ### R5: one host transaction id, one checkpoint barrier (2026-12-25)
 
 Product change. The host owns the transaction id and every later document
