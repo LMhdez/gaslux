@@ -1,5 +1,14 @@
 # Gaslux — índice de GitHub Actions, QEMU e níveis de evidência
 
+## 2026-12-25 UTC — candidato isolado Q4OS Summary, sem nova VM
+
+Observado em `2026-12-25T07:23:54Z`. A preparação isolada parte de `dev@9b7ba167782fe4feb770d6df7cb05d98e149623b` e seleciona apenas o workflow Summary, os três auxiliares consumidos, o teste de contrato e o workflow Linux de contratos do candidato de código `760bd7022e14521f494b348eb4cf2d3dab1e2856`, documentado pelo candidato publicado `2d478ff9113f16e912f203663e7e0262858ff50b`.
+
+- `q4os-summary-repro-2vm.yml` é limitado a `push` em `dev` com caminhos de runtime explícitos, ou execução manual. Não tem evento `pull_request`; PRs relevantes executam apenas os contratos offline do `q4os-summary-contracts.yml`.
+- Resultados Linux já existentes: [Summary contracts #51728911946](https://github.com/LMhdez/gaslux/actions/runs/51728911946), SUCCESS no SHA `6e287505ed2d9a05a111f28b4e4df97da54a9b55`; e [schema/registry UI #51730111581](https://github.com/LMhdez/gaslux/actions/runs/51730111581), SUCCESS no SHA `760bd7022e14521f494b348eb4cf2d3dab1e2856`. São contratos, não validação visual. O resultado Linux desta extração deve ser lido no check do SHA exato da branch `candidate/pr258-summary-lab-dev-20261225`; não se infere dos runs anteriores.
+- Revisão estática anterior à VM do harness fixado `6b6d5521dbd4c2c26712fb57cb6ae5b29e0c69bb`: ISO por SHA, mídia ISO read-only, imagem sintética regular de 32 GiB pertencente ao runner, GPT/ESP exatos, overlay COW e snapshot restaurado/comparado ao backing antes/depois; rede QEMU desativada, sem disco Windows/host e sem clique `Install`. O plano e manifesto usam chave Ed25519 efémera gerada no próprio job e guardam a chave pública junto aos dados: isto dá consistência de execução, não uma raiz de confiança independente. A auditoria indica `guestVisibleSerialVerifiedInLive=false` e `rollbackVerified=false`; não alegamos esses resultados. Revisão estática não é execução. Nenhuma VM foi lançada neste trabalho.
+- O crosscheck visual histórico permanece **bloqueado e inalterado**: a API de artefactos do run [#44641233701](https://github.com/LMhdez/gaslux/actions/runs/44641233701) respondeu `total_count=0`. Não foram recuperados nem revalidados PNGs ou hashes visuais. Instalação, dual boot, Windows return e recovery continuam sem prova.
+
 > Inventário de referência: 2026-11-22 UTC. Obtido por inspeção dos **19 workflows existentes em dev** e de YAMLs referenciados nas PRs históricas/abertas. Não é uma garantia de execução recente, nem um inventário completo de todas as branches antigas. Para cada trabalho, ler o YAML **no HEAD exato da PR** e os scripts chamados; vários títulos mencionam QEMU sem executar um guest.
 
 ## #259 — laboratório swtpm isolado, sem guest (2026-12-25 UTC)
