@@ -266,8 +266,8 @@ completion; consult each AC's evidence and limits above.
 
 - **#360 documentation follow-up, 2026-12-25 08:04 UTC:** local-only
   documentation commit `2e84efc3de57134a6aea22729bd7aa4cdf6d4976` remains
-  unpublished. The reported publication attempt failed with
-  `Permission to LMhdez/gaslux.git denied to lhernandez_deloitte` / HTTP 403;
+  unpublished. The reported publication attempt using an alternative
+  credential failed with HTTP 403;
   it was not retried. The [#360 Safety comment](https://github.com/LMhdez/gaslux/pull/360#issuecomment-8059439124)
   remains the published source for the open candidate findings, not proof of
   this local commit's publication or a resolution.
