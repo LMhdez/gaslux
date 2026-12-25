@@ -19,6 +19,7 @@ import stat
 import subprocess
 from pathlib import Path
 
+from gaslux_bazzite_bootc_adapter import require_secure_boot_off, require_uefi_gpt
 from gaslux_lab_media_probe import ProbeRefusal, verify_iso_header_and_hash
 
 _ISO_NAME = re.compile(r"bazzite(?:-[a-z0-9]+)*-(?:stable|testing|unstable)-live-amd64\.iso\Z")
@@ -67,10 +68,11 @@ def verify_bazzite_iso_blob(
     Cosign detached-key verification can work without Rekor; therefore this
     establishes signature authenticity, NOT transparency-log provenance.
     """
-    if firmware != "uefi" or partition_style != "gpt":
-        raise ProbeRefusal("Bazzite is UEFI/GPT-only; BIOS/MBR is forbidden")
-    if type(secure_boot_enabled) is not bool or secure_boot_enabled:
-        raise ProbeRefusal("Unattended Secure Boot enrollment is not supported")
+    try:
+        require_uefi_gpt(firmware, partition_style)
+        require_secure_boot_off(secure_boot_enabled)
+    except ValueError as exc:
+        raise ProbeRefusal(str(exc)) from exc
     if (
         type(trusted_key_sha256) is not str
         or not _SHA.fullmatch(trusted_key_sha256)
