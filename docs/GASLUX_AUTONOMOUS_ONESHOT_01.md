@@ -762,3 +762,39 @@ skips rather than downloading a CLI. No workflow was enabled/dispatched and no
 new Actions success is claimed. Qwen was never retried; successful editing,
 native witness, accepted candidate, recovery and a full autonomy cycle remain
 unproven.
+
+### Exact-candidate Ubuntu CI follow-up — 2026-12-25 09:46 UTC
+
+Copilot CLI rechecked the existing
+[run 51764949029 / job 160028594847](https://github.com/LMhdez/gaslux/actions/runs/51764949029/job/160028594847)
+without rerunning CI. #605 is now open/draft at
+`b7c1bee1c84ccf15c5af1329f211ed547ea049cc`, following the Owner's
+fast-forward; this agent did not modify that PR branch. Main remains
+`e4095d4bcc4238fe0c82618256757f93ed21447c`; observed dev is
+`803d6acaf51f865fb7facf252107acf81486aa18`.
+
+The successful `adversarial_contracts` job checked out synthetic merge
+`430ce85e37ef1f44dfb191ac5bf9109ac53d877b`, combining candidate `b7c1bee1`
+with main `e4095d4`. Existing checkout logs identify that exact composition.
+Fetching the merge object and comparing it with `b7c1bee1` confirmed identical
+blobs for `gaslux_opencode_model_proxy.py`,
+`test_gaslux_opencode_dev_generator.py`, `test_gaslux_opencode_body_deadline.py`
+and `.github/workflows/gaslux-agent-integrator.yml`.
+
+On Ubuntu 24.04, the existing offline step recorded:
+
+- `python3 -B -m unittest discover -s auto_tests/tests -p test_gaslux_opencode_dev_generator.py -v`:
+  **85 tests, OK (1 skip)**, 1.307 seconds.
+- `python3 -B -m unittest discover -s auto_tests/tests -p test_gaslux_opencode_body_deadline.py -v`:
+  **3 tests, OK (1 skip)**, 0.830 seconds. The skipped test was explicitly
+  `test_installed_opencode_observes_timeout_without_partial_success`,
+  requiring the installed-OpenCode opt-in.
+
+This supersedes the earlier absence of Actions evidence for these correction
+bytes, not the dated local failures or their limitations. CI validates the
+offline proxy regression and generator contracts on the tested composition;
+it **does not add a real OpenCode consumer invocation**, Qwen inference,
+successful editing, witness, accepted candidate or recovery proof. The earlier
+local Linux OpenCode 1.19.6 synthetic-consumer result remains separate evidence.
+This follow-up is documentation-only on the agent's own branch; no CI dispatch,
+#605 comment, PR-head modification, merge or history rewrite was performed.
