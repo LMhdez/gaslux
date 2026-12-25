@@ -604,6 +604,33 @@ observed inside the owned directory or the source changes. The workflow
 cleanup checks that the owned guest directory is gone. These guards are
 candidate code and have not yet been demonstrated in the credentialed job.
 
+#### Exact snapshot-fix probe result (2026-12-25 03:17 UTC)
+
+The single requested rerun,
+[51714971866](https://github.com/LMhdez/gaslux/actions/runs/51714971866)
+([artifact](https://github.com/LMhdez/gaslux/actions/runs/51714971866/artifacts/17821057664)),
+ran workflow head `e308ba771a28031536f0fed0f7f894d918c85195` and checked out
+candidate `9fe3e6c6213bb67ddd35be8a06c4730fc39df378` without persisted
+credentials. The pinned Mint ISO hash was verified; QEMU used TCG/q35,
+`-nic none` and a fresh unbacked 64 MiB QCOW2. The real Mint live kernel
+`6.14.0-37-generic` and `linux login:` appeared on serial after 130.32 seconds.
+The host then terminated QEMU; this is a live handoff probe, not installation.
+
+The receipt shows an open QEMU snapshot descriptor at
+`.gaslux-619-efi-probe/qemu-tmp/vl.8RGL03 (deleted)`, inside the explicitly
+controlled `TMPDIR`; `snapshot_location_verified=true`. The EFI source hash
+before and after was
+`845d496f625a14c027f421940761da9855592e82e2ab8f1c2eea67fcc8fec48b`,
+and the blank disk hash remained
+`1b7af784841125887e688254229e282829e17245d0e47fe7280da9b68a30d9e1`.
+The workflow cleanup step verified removal of the owned probe workspace.
+All other jobs, including the credentialed lifecycle, were skipped; the
+workflow was restored to `disabled_manually`. This confirms snapshot placement
+and source preservation only for this isolated hosted-runner attempt, not the
+unexecuted protected workflow. No Windows media, install, return, update,
+uninstall, rollback or full lifecycle was exercised. The geometry gate still
+fails closed without trusted host transaction/image binding.
+
 ### Nobara guest lifecycle follow-up (2026-12-24 20:34 UTC)
 
 The existing [Nobara lab workflow](https://github.com/LMhdez/gaslux/actions/runs/51662571893)
