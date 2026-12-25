@@ -11,13 +11,13 @@ jobs:
   apply:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: fix/611-protected-acceptance-20261225
-          fetch-depth: 1
       - name: Apply staged acceptance patch
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          git clone -q --depth 1 --branch fix/611-protected-acceptance-20261225 --single-branch "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" repo
+          cd repo
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git apply --check .gaslux-acceptance/patches/0001.patch
@@ -25,5 +25,5 @@ jobs:
           rm -rf .gaslux-acceptance
           rm .github/workflows/gaslux-611-apply-patch.yml
           git add -A
-          git commit -m "fix(vm): harden protected lifecycle evidence, geometry and gates for #611"
-          git push origin HEAD:refs/heads/fix/611-protected-acceptance-20261225-patched
+          git commit -q -m "fix(vm): harden protected lifecycle evidence, geometry and gates for #611"
+          git push origin HEAD:refs/heads/fix/611-protected-acceptance-20261225-patched 2>&1 | tail -20
