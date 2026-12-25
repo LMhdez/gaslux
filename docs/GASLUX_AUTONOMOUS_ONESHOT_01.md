@@ -277,6 +277,24 @@ enable window must be short and restored before its next scheduled execution.
 No new Qwen attempt is justified by the deadline fix alone: it addresses
 cleanup overrun, not an evidenced cause of the missing model edit.
 
+The controlled pull-request run
+[51713374221](https://github.com/LMhdez/gaslux/actions/runs/51713374221/job/159862576629)
+passed the existing Ubuntu 24.04 `contracts` job on head
+`a45c6cf32950a31d014a60a96e0fa2224a9773fc` and merge composition
+`412ce50066d1285fbe7534b37578d3aa9b4351d7`. The composition's proxy and
+workspace-test blobs matched that head. All 36 workspace tests, including
+the socket deadline regression, passed; Qwen, model, publisher and other
+non-contract jobs were skipped. The workflow was restored to
+`disabled_manually`; CLOCK remained disabled. The run did not execute a
+model or establish successful generation.
+
+A subsequent regression exercises the proxy handler itself with socketpairs
+and a stalled local HTTP body. It requires a bodyless `502` and exactly one
+`UPSTREAM_BODY_TIMEOUT`, with no completed inference. On Windows with
+import-only shims, it passes with the fix and times out as expected when the
+deadline helper is disabled. Supported Linux validation of this additional
+test is recorded separately after execution.
+
 Implementação parcial, sujeita a Safety independente e integração. A Definition of Done
 integral **não está satisfeita**: falta uma comparação funcional real com estas alterações.
 Agente: OpenAI Codex; conta GitHub da execução: `Dinisiho`. Não há promoção de backend.
