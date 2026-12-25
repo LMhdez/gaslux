@@ -378,6 +378,8 @@ Comparadores, preparação mockada e chaves geradas nos testes não provam orige
 
 ## #619 — probe Mint EFI público, 2026-12-25 03:19 UTC
 
+**Proveniência e ledger — 2026-12-25 03:32 UTC:** a [avaliação #619](https://github.com/LMhdez/gaslux/pull/619#issuecomment-8054752864), publicada em `5a9a69c4362ea316ad0c2c9599eb327321db1fba`, conclui que o workflow não executa a preparação Windows real do produto nem estabelece checkpoint host autenticado pré-storage e binding da imagem/backing. Um diagnóstico sintético em memória observou que o parser lifecycle rejeita ledger canónico `succeeded`/`complete` aceite pelo validador live e aceita fixture não canónica `completed`/`completed` rejeitada pelo schema. `trusted_transaction_binding_unavailable` continua a recusar autorização. Uma eventual correção de parsing não autentica a proveniência nem autoriza escrita; não houve guest, workflow privado ou disco físico nesta avaliação.
+
 O [run 51714971866](https://github.com/LMhdez/gaslux/actions/runs/51714971866/job/159867727986), workflow `e308ba771a28031536f0fed0f7f894d918c85195`, testou o candidato `9fe3e6c6213bb67ddd35be8a06c4730fc39df378` com ISO Mint pública fixada e QCOW2 vazio. O [artefacto](https://github.com/LMhdez/gaslux/actions/runs/51714971866/artifacts/17821057664) regista kernel live e login série, FD de snapshot no workspace, hashes estáveis do bootstrap e do disco, sem mídia Windows ou tentativa de instalação. `full_lifecycle_verified=false`; os jobs principais de lifecycle foram pulados. O resultado não prova binding host-side, boot Windows, instalação, atualização ou recuperação.
 
 ## #261 — candidato hosted isolado, 2026-12-25 03:17 UTC

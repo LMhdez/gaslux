@@ -151,6 +151,17 @@ completion; consult each AC's evidence and limits above.
 
 ## Evidence boundaries
 
+- **#619 producer and parser finding, 2026-12-25 03:32 UTC:** the
+  [assessment](https://github.com/LMhdez/gaslux/pull/619#issuecomment-8054752864)
+  documented at `5a9a69c4362ea316ad0c2c9599eb327321db1fba` finds that
+  the protected lifecycle does not run real Windows product preparation or
+  establish an authenticated host-controlled pre-storage checkpoint and
+  image/backing binding. An in-memory diagnostic found that the lifecycle
+  parser rejects a canonical `succeeded`/`complete` ledger accepted by the
+  live validator, while accepting a noncanonical `completed`/`completed`
+  fixture rejected by the schema. `trusted_transaction_binding_unavailable`
+  remains fail-closed. A parsing-only correction is under consideration;
+  it does not authenticate provenance or authorize writes.
 - **#261 cleanup finding, 2026-12-25 03:29 UTC:** an independent technical
   review of [head `24cc050be9421569053014baba0cf836e66a5dc0`](https://github.com/LMhdez/gaslux/commit/24cc050be9421569053014baba0cf836e66a5dc0)
   found that a failed mount/trace process can raise during cleanup before the
