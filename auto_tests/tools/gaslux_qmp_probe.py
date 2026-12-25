@@ -5,7 +5,7 @@ The probe drives one disposable live Linux guest twice under QEMU TCG:
 
 1. Source guest: a disposable GPT EFI bootstrap disk built from the verified
    live ISO boots the ISO kernel and initrd with console=ttyS0 (timeout 0, no
-   menu) over a plain QCOW2 overlay. The probe proves that QMP, VNC and the SSH
+   menu, noprompt) over a plain QCOW2 overlay. The probe proves that QMP, VNC and the SSH
    hostfwd belong to the launched QEMU process, waits for the kernel and the
    login prompt on the serial console, logs in on that serial console and types
    a real systemctl poweroff (the VNC text console and ACPI are only the
@@ -42,6 +42,9 @@ from gaslux_vm_boot_harness import HarnessError  # noqa: E402
 import gaslux_vm_lifecycle_runner as lifecycle  # noqa: E402
 
 PROBE_SCHEMA = "gaslux-qemu-controller-probe-v1"
+# A casper live guest waits for ENTER ("remove the installation medium") on
+# shutdown; noprompt lets the verified shutdown finish without a key press.
+LIVE_BOOT_EXTRA_ARGS = "noprompt"
 KERNEL_MARKER = "Linux version"
 LOGIN_MARKER = "linux login:"
 BOOT_GRACE_SECONDS = 10.0
@@ -369,7 +372,8 @@ def run_probe(work: Path, iso: Path, iso_sha256: str) -> dict[str, Any]:
     bootstrap_dir = work / "live-bootstrap"
     os.mkdir(bootstrap_dir, 0o700)
     with _quiet_fd_stdout():
-        live_efi = lifecycle.build_live_boot_efi_disk("mint", iso, bootstrap_dir)
+        live_efi = lifecycle.build_live_boot_efi_disk(
+            "mint", iso, bootstrap_dir, extra_boot_args=LIVE_BOOT_EXTRA_ARGS)
 
     first = _prove_and_shut_down(
         argv=_boot_argv(overlay=overlay, iso=iso, live_efi=live_efi,

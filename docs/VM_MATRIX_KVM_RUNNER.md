@@ -1470,3 +1470,26 @@ held 496 bytes of warnings instead of the receipt).
 New tests: QMP reader after a read timeout, ACPI fallback after a read timeout,
 the 2 s password delay, the one-retry login and the retry refusal without a new
 prompt.
+
+### R4m: noprompt lets the verified live shutdown finish (2026-12-25)
+
+Run [51850650422](https://github.com/LMhdez/gaslux/actions/runs/51850650422)
+(r4l, `2711cfe`) got the Mint kernel and `linux login:` on ttyS0 and started a
+real systemd shutdown: the serial tail shows
+`Reached target shutdown.target - System Shutdown`, then `casper.service`
+printed `Please remove the installation medium, then press ENTER:` and waited.
+The guest never powered off, so no QMP SHUTDOWN event came in 240 s and the
+probe failed closed with `guest_clean_shutdown_unverified` (no cut). The serial
+login with the empty `mint` password still got `Login incorrect` on both
+attempts; the VNC text console request and the 90 s ACPI fallback are the
+channels that started the shutdown. The QMP reader fix worked: no
+`qmp_read_failed` this time.
+
+R4m adds `extra_boot_args: str = ""` to `build_live_boot_efi_disk` and passes
+`noprompt` from the probe, so the casper shutdown does not wait for a key. The
+serial login attempts stay, the VNC console stays the fallback, ACPI stays the
+last alternative after 90 s and any ACPI use is reported in the receipt. Extra
+arguments must be plain tokens; anything else raises `HarnessError`.
+
+New tests: the grub.cfg carries `noprompt` and a crafted extra argument is
+refused.

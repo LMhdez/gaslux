@@ -532,13 +532,20 @@ def build_live_boot_grub_cfg(distro: str, *, kernel: str, initrd: str, boot_args
     )
 
 
-def build_live_boot_efi_disk(distro: str, iso_path: Path, work_dir: Path) -> Path:
+def build_live_boot_efi_disk(distro: str, iso_path: Path, work_dir: Path,
+                             *, extra_boot_args: str = "") -> Path:
     """Create a disposable GPT EFI disk that deterministically boots a verified live ISO.
 
     Reuses the Casper/Nobara pattern from origin/dev:gaslux_candidate_live_boot.sh
     and gaslux_nobara_vm_lifecycle.py. Intended ONLY for linux_install_handoff;
     must NEVER be attached during native installed Linux or Windows boot phases.
+    `extra_boot_args` appends fixed tokens (for example `noprompt`, so a casper
+    live guest shuts down without waiting for the medium to be removed).
     """
+    if extra_boot_args:
+        if (not isinstance(extra_boot_args, str) or len(extra_boot_args) > 120
+                or not re.fullmatch(r"[A-Za-z0-9=_.-]+( [A-Za-z0-9=_.-]+)*", extra_boot_args)):
+            raise HarnessError(f"Invalid extra live boot arguments: {extra_boot_args!r}")
     validate_regular_file_path(iso_path, "iso", must_exist=True)
     for tool in ("sgdisk", "mkfs.vfat", "mmd", "mcopy", "grub-mkstandalone"):
         if shutil.which(tool) is None:
@@ -553,6 +560,8 @@ def build_live_boot_efi_disk(distro: str, iso_path: Path, work_dir: Path) -> Pat
         kernel = "casper/vmlinuz"
         initrd = "casper/initrd.lz"
         boot_args = "boot=casper live-media-path=/casper"
+        if extra_boot_args:
+            boot_args = f"{boot_args} {extra_boot_args}"
     elif key == "popos":
         raise HarnessError("Pop!_OS live EFI bootstrap requires per-build casper discovery from mounted ISO")
     else:
