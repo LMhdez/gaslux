@@ -810,6 +810,35 @@ handoff. Existing guest serial or a newly added wrapper alone cannot supply
 this boundary; using an existing shared Proxmox VM or running candidate code
 with private-media secrets is not an acceptable shortcut.
 
+#### Fail-closed pre-Linux handoff (2026-12-25 04:12 UTC)
+
+At #619 parent
+[`61f2d7ce59daea3c61fa8d933bdbdbb965ba912f`](https://github.com/LMhdez/gaslux/commit/61f2d7ce59daea3c61fa8d933bdbdbb965ba912f),
+the geometry receipt was denied but the runner could still launch Linux after
+a successful baseline. This follow-up denies the actual handoff before QEMU
+starts, with `trusted_transaction_binding_unavailable`; subsequent phases
+remain unexecuted. Dry-run command construction remains available and does
+not verify or authorize a lifecycle.
+
+The change is a safety gate, **not** the requested product checkpoint. The
+baseline collector neither runs nor authenticates the product, and no
+`reboot-ready` checkpoint has been captured. A real controller must connect
+the product's bounded status/ACK sequence to this particular QEMU process,
+verify the complete owned image chain and firmware state, and establish a
+coordinated disk/NVRAM cut with a defensible guest-filesystem consistency
+protocol. Pausing QEMU and copying files while Windows is running does not
+alone establish that consistency. The status/ACK or guest serial cannot
+authenticate producer identity or authorize Linux handoff. No guest or
+protected workflow was run for this follow-up.
+
+The focused unit test uses a simulated baseline and asserts that even a
+successful baseline and guest-asserted transaction marker cannot start Linux,
+in either interactive mode. It is not guest-boot evidence. On Windows,
+`python -m unittest auto_tests.tests.test_gaslux_vm_lifecycle_runner.VmLifecycleRunnerTests.test_linux_handoff_never_starts_without_host_transaction_binding auto_tests.tests.test_gaslux_vm_lifecycle_runner.VmLifecycleRunnerTests.test_offline_audit_requires_clean_exit_and_blocks_handoff_on_failure`
+passed both tests. Running both complete lifecycle/geometry modules on Windows
+failed one Linux `/dev`-specific test and two tests requiring `sh`; rerunning
+with those three excluded passed 39 tests with one existing skip.
+
 ### Nobara guest lifecycle follow-up (2026-12-24 20:34 UTC)
 
 The existing [Nobara lab workflow](https://github.com/LMhdez/gaslux/actions/runs/51662571893)

@@ -407,6 +407,58 @@ class VmLifecycleRunnerTests(unittest.TestCase):
                 self.assertFalse(receipt["full_lifecycle_verified"])
                 self.assertFalse(any(row["executed"] for row in receipt["phases"][1:]))
 
+    def test_linux_handoff_never_starts_without_host_transaction_binding(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            overlay = root / "overlay.qcow2"
+            overlay.touch()
+            iso = root / "mint.iso"
+            iso.write_bytes(b"fixture")
+            args = runner.parse_args([
+                "--overlay", str(overlay), "--persist-overlay", "--force-tcg",
+                "--firmware", "uefi-gpt", "--distro", "mint",
+                "--ovmf-code", str(overlay), "--ovmf-vars", str(overlay),
+                "--iso", str(iso), "--iso-sha256", hashlib.sha256(b"fixture").hexdigest(),
+                "--evidence-dir", tmp, "--receipt", str(root / "receipt.json"),
+            ])
+
+            spawned = []
+
+            def start(*args, **kwargs):
+                if spawned:
+                    raise AssertionError("Linux QEMU must not start")
+                spawned.append(True)
+                (root / "base_windows_boot-serial.log").write_text(
+                    "GASLUX_WIN_READY\nGASLUX_SHUTDOWN_REQUEST=baseline\n"
+                    "GASLUX_INSTALL_OK\nGASLUX_TRANSACTION_ID=guest-assertion\n"
+                    + "".join(f"GASLUX_INTEGRITY_{key}={'a'*64}\n"
+                              for key in ("ESP", "WINRE", "DATA")),
+                    encoding="utf-8",
+                )
+                proc = mock.Mock(returncode=0)
+                proc.poll.side_effect = [None, 0]
+                return proc
+
+            for interactive in (False, True):
+                with self.subTest(interactive=interactive):
+                    args.interactive_linux = interactive
+                    spawned.clear()
+                    with mock.patch.object(runner.subprocess, "Popen", side_effect=start) as spawn, \
+                         mock.patch.object(runner, "windows_monitor"), \
+                         mock.patch.object(runner, "confirm_windows_shutdown", return_value={
+                             "event": "SHUTDOWN", "data": {"guest": True, "reason": "guest-shutdown"},
+                         }), \
+                         mock.patch.object(runner, "offline_bcd", return_value="b" * 64):
+                        receipt = runner.run_lifecycle(args)
+
+                    self.assertEqual(spawn.call_count, 1)
+                    self.assertTrue(receipt["phases"][0]["verified"])
+                    handoff = receipt["phases"][1]
+                    self.assertFalse(handoff["executed"])
+                    self.assertEqual(handoff["skip_reason"], "trusted_transaction_binding_unavailable")
+                    self.assertFalse(any(row["executed"] for row in receipt["phases"][1:]))
+                    self.assertFalse(receipt["full_lifecycle_verified"])
+
     def test_offline_bcd_uses_only_original_readonly_esp(self):
         module = mock.Mock()
         guest = module.GuestFS.return_value

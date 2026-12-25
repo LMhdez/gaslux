@@ -1051,6 +1051,21 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
                 prior_ok = False
                 continue
 
+            if phase.name == "linux_install_handoff":
+                phase_results.append(
+                    {
+                        "phase": phase.name,
+                        "executed": False,
+                        "verified": False,
+                        "skip_reason": "trusted_transaction_binding_unavailable",
+                        "required_markers": list(phase.default_markers),
+                        "matched_markers": [],
+                        "missing_markers": list(phase.default_markers),
+                    }
+                )
+                prior_ok = False
+                continue
+
             phase_started = time.monotonic()
             matched_all = False
             matched: list[str] = []
