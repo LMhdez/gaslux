@@ -51,11 +51,15 @@ actual framebuffer socket to the sealed QEMU peer. This candidate now requires
 the sealed Unix endpoint and checks `SO_PEERCRED` on the same connection before
 RFB traffic. Same-UID interference and guest identity remain outside that proof;
 guest input remains refused. The frozen `uv` lock was also synchronized with the
-project's declared dependencies. Both changes require validation on their own SHA.
+project's declared dependencies.
 Linux [run 51733476252](https://github.com/LMhdez/gaslux/actions/runs/51733476252)
 on `eef3dcc1f1bf7173b4c9b155b62838369f7d0421` passed the frozen dependency
 step but failed the wrong-peer regression: the refusal was wrapped as a generic
-`ValueError`. The subsequent fix preserves the refusal and requires a new run.
+`ValueError`. The fix preserves the refusal; Linux
+[run 51733689541](https://github.com/LMhdez/gaslux/actions/runs/51733689541)
+passed at `9bfc67ce4eef151208a0c247a4834fde0bd8cb30`, including the frozen
+dependency command, Unix peer regressions and Tesseract fixture replay. That
+run did not boot a guest or revalidate expired Actions downloads.
 
 This component audits installer UI evidence without running an installer, modifying
 disks or modifying Windows. It continues the Q4OS Calamares investigation of
