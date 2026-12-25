@@ -1335,6 +1335,9 @@ R6: the protected job's `full_lifecycle_verified` gate now also requires
 Product and per-run SSH key injection into that job, the integrated probe and
 `release_eligible` remain open until the probe is green.
 
-New `GASLUX-PRODUCT-WINDOWS` dispatch workflow compiles `Libertix.sln` with
-MSBuild on `windows-2022` and runs `Libertix.Tests`. It is the R5 build and test
-evidence; the local VM has no .NET Framework 4.8 toolchain.
+The new `product_windows_acceptance` job at the end of
+`.github/workflows/gaslux-vm-matrix.yml` compiles `Libertix.sln` with MSBuild on
+`windows-2022` and runs `Libertix.Tests`. It is the R5 build and test evidence;
+the local VM has no .NET Framework 4.8 toolchain. GitHub only dispatches a
+workflow that already exists on the default branch, so the job lives in the
+existing matrix workflow instead of a new file.
