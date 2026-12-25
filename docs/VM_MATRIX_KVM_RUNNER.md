@@ -931,6 +931,25 @@ collector suite ran 66 tests: 54 passed, 12 skipped, with three Linux `/dev`
 or `sh` cases excluded. POSIX ownership and real `qemu-img` coverage remain
 unexecuted locally. No protected workflow or guest was run.
 
+#### Synthetic image contracts in the existing VM matrix (2026-12-25 UTC)
+
+The #619 candidate after
+[`1b81095afc1f03c51b05257e46f52ace22a1ff1a`](https://github.com/LMhdez/gaslux/commit/1b81095afc1f03c51b05257e46f52ace22a1ff1a)
+adds a branch-specific, dispatch-only offline contract job to the existing
+active VM matrix workflow. It checks out the dispatch SHA without persisted
+credentials and runs POSIX ownership, synthetic `qemu-img` and fail-closed
+handoff tests inside a private workspace directory. It does not launch a guest,
+access host block devices, or use media secrets. The pre-existing private-media
+matrix still depends on the main-only plan and is skipped for this branch.
+This job tests local structure and identity only; it cannot establish media
+provenance, product binding, a checkpoint, or lifecycle completion.
+
+The workflow and isolation assertions passed 11 local Windows tests; YAML
+parsing confirmed the dispatch-only trigger and private-job dependency. Linux
+and real `qemu-img` results require a run on the exact candidate SHA; no such
+result is implied by these local tests. The disabled lifecycle workflow and
+the unconditional Linux-handoff gate remain unchanged.
+
 ### Nobara guest lifecycle follow-up (2026-12-24 20:34 UTC)
 
 The existing [Nobara lab workflow](https://github.com/LMhdez/gaslux/actions/runs/51662571893)

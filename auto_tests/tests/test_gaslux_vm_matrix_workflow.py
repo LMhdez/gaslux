@@ -18,6 +18,26 @@ class VmMatrixWorkflowTests(unittest.TestCase):
         self.assertNotIn("pull_request:", self.text)
         self.assertNotIn("\n  push:", self.text)
 
+    def test_synthetic_chain_job_cannot_access_private_matrix(self):
+        chain_job = self.text.split("\n  owned_qcow2_contracts:\n", 1)[1].split(
+            "\n  plan_matrix:\n", 1
+        )[0]
+        plan = self.text.split("\n  plan_matrix:\n", 1)[1].split(
+            "\n  vm_preflight:\n", 1
+        )[0]
+        self.assertIn("github.event_name == 'workflow_dispatch'", chain_job)
+        self.assertIn("github.ref == 'refs/heads/fix/611-lifecycle-complete'", chain_job)
+        self.assertIn("github.ref == 'refs/heads/main'", plan)
+        self.assertIn("needs: plan_matrix", self.text)
+        self.assertIn("ref: ${{ github.sha }}", chain_job)
+        self.assertIn("persist-credentials: false", chain_job)
+        self.assertIn('export TMPDIR="$scratch"', chain_job)
+        self.assertIn("test_owned_chain_accepts_fresh_qemu_images", chain_job)
+        self.assertNotIn("secrets.", chain_job)
+        self.assertNotIn("environment:", chain_job)
+        self.assertNotIn("qemu-system", chain_job)
+        self.assertNotIn("/dev/", chain_job)
+
     def test_safety_and_tailscale_contracts(self):
         self.assertIn("environment: gaslux-private-windows-media", self.text)
         self.assertIn("tailscale/github-action@v3", self.text)

@@ -27,6 +27,50 @@ permissions:
   contents: read
 
 jobs:
+  owned_qcow2_contracts:
+    if: >-
+      github.repository == 'LMhdez/gaslux' &&
+      github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/fix/611-lifecycle-complete'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Install QCOW2 utilities
+        run: |
+          sudo apt-get update -qq
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends qemu-utils
+      - name: Test owned synthetic image contracts without a guest
+        shell: bash
+        env:
+          EXPECTED_HEAD: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          workspace=$(realpath -e "$GITHUB_WORKSPACE")
+          scratch="$workspace/.gaslux-619-qcow-contracts"
+          test ! -e "$scratch" && test ! -L "$scratch"
+          mkdir -m 0700 -- "$scratch"
+          trap 'rm -rf -- "$scratch"' EXIT
+          test "$(realpath -e "$scratch")" = "$scratch"
+          export TMPDIR="$scratch"
+          command -v qemu-img
+          python3 -B -m unittest -v \
+            auto_tests.tests.test_gaslux_vm_lifecycle_runner.VmLifecycleRunnerTests.test_owned_chain_rejects_symlink_and_nonprivate_workspace \
+            auto_tests.tests.test_gaslux_vm_lifecycle_runner.VmLifecycleRunnerTests.test_owned_chain_accepts_fresh_qemu_images \
+            auto_tests.tests.test_gaslux_vm_lifecycle_runner.VmLifecycleRunnerTests.test_owned_chain_detects_mutation_substitution_and_hardlinks \
+            auto_tests.tests.test_gaslux_vm_lifecycle_runner.VmLifecycleRunnerTests.test_preparation_rejects_bad_backing_before_create_customize_or_qemu \
+            auto_tests.tests.test_gaslux_vm_lifecycle_runner.VmLifecycleRunnerTests.test_preparation_rejects_bad_overlay_before_customize_or_qemu \
+            auto_tests.tests.test_gaslux_vm_lifecycle_runner.VmLifecycleRunnerTests.test_created_invalid_overlay_stops_before_customize_and_guest \
+            auto_tests.tests.test_gaslux_vm_lifecycle_runner.VmLifecycleRunnerTests.test_preparation_checks_chain_before_and_after_customization \
+            auto_tests.tests.test_gaslux_vm_lifecycle_runner.VmLifecycleRunnerTests.test_linux_handoff_never_starts_without_host_transaction_binding \
+            auto_tests.tests.test_gaslux_vm_matrix_workflow
+
   plan_matrix:
     if: github.repository == 'LMhdez/gaslux' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
