@@ -10,6 +10,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -48,6 +49,55 @@ def find_bash():
 
 
 class OfflineSelectionTests(unittest.TestCase):
+    @contextlib.contextmanager
+    def real_git_repo(self, files):
+        temp_root = os.environ.get("GASLUX_SELECTOR_TEST_TMPDIR") or os.environ.get("RUNNER_TEMP")
+        with tempfile.TemporaryDirectory(dir=temp_root, prefix="gaslux-selector-git-") as temp:
+            repo = Path(temp)
+
+            def git(*args):
+                command = ["git", *args]
+                if args and args[0] in {"commit", "commit-tree"}:
+                    command[1:1] = ["-c", "commit.gpgsign=false"]
+                return subprocess.run(
+                    command,
+                    cwd=repo,
+                    check=True,
+                    capture_output=True,
+                    timeout=30,
+                )
+
+            git("init", "--quiet")
+            git("config", "user.name", "LMhdez")
+            git("config", "user.email", "156089838+LMhdez@users.noreply.github.com")
+            for name, content in files.items():
+                path = repo / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(content, encoding="utf-8")
+            git("add", "--all")
+            git("commit", "--quiet", "-m", "base")
+            identity = git("show", "-s", "--format=%an <%ae>", "HEAD").stdout.decode().strip()
+            self.assertEqual(identity, "LMhdez <156089838+LMhdez@users.noreply.github.com>")
+            base = git("rev-parse", "HEAD").stdout.decode().strip()
+            old_cwd = Path.cwd()
+            os.chdir(repo)
+            try:
+                yield repo, git, base
+            finally:
+                os.chdir(old_cwd)
+
+    @staticmethod
+    def _commit_changes(git, message="candidate"):
+        git("add", "--all")
+        git("commit", "--quiet", "-m", message)
+
+    @staticmethod
+    def _qemu_required_for_both_events(base):
+        return (
+            qemu_required("pull_request", base, ""),
+            qemu_required("push", "", base),
+        )
+
     def test_shell_propagates_selector_failure(self):
         steps = load_workflow(OFFLINE)["jobs"]["gaslux-dev-offline"]["steps"]
         run = next(
@@ -331,10 +381,10 @@ class OfflineSelectionTests(unittest.TestCase):
                     False,
                 ),
                 (b"docs/CI_VM_EVIDENCE_INDEX.md\0auto_tests/installer_observer/a.py\0", 1, True),
-                (b"docs/CI_VM_EVIDENCE_INDEX.md\0auto_tests/unrelated.py\0", 1, True),
-                (b"docs/CI_VM_EVIDENCE_INDEX.md\0README.md\0", 1, True),
-                (b"docs/CI_VM_EVIDENCE_INDEX.md\0docs/fixture.json\0", 1, True),
-                (b"docs/new.md\0auto_tests/old.py\0", 1, True),
+                (b"docs/CI_VM_EVIDENCE_INDEX.md\0auto_tests/unrelated.py\0", 0, False),
+                (b"docs/CI_VM_EVIDENCE_INDEX.md\0README.md\0", 0, False),
+                (b"docs/CI_VM_EVIDENCE_INDEX.md\0docs/fixture.json\0", 0, False),
+                (b"docs/new.md\0auto_tests/old.py\0", 0, False),
             ):
                 responses = [
                     SimpleNamespace(returncode=0),
@@ -348,6 +398,103 @@ class OfflineSelectionTests(unittest.TestCase):
                 ):
                     self.assertEqual(qemu_required(event, pr_base, before), expected)
                     self.assertEqual(git.call_count, len(responses))
+
+    def test_real_git_docs_only_and_mixed_changes(self):
+        with self.real_git_repo({"docs/base.md": "base\n"}) as (repo, git, base):
+            (repo / "docs" / "change.md").write_text("docs-only\n", encoding="utf-8")
+            self._commit_changes(git, "docs-only")
+            self.assertEqual(self._qemu_required_for_both_events(base), (False, False))
+
+        with self.real_git_repo({"docs/base.md": "base\n"}) as (repo, git, base):
+            source = repo / "auto_tests" / "installer_observer" / "change.py"
+            source.parent.mkdir(parents=True)
+            source.write_text("changed = True\n", encoding="utf-8")
+            (repo / "docs" / "change.md").write_text("mixed\n", encoding="utf-8")
+            self._commit_changes(git, "mixed docs and relevant code")
+            self.assertEqual(self._qemu_required_for_both_events(base), (True, True))
+
+        with self.real_git_repo({"docs/base.md": "base\n"}) as (repo, git, base):
+            (repo / "docs" / "change.md").write_text("docs\n", encoding="utf-8")
+            (repo / "README.md").write_text("unrelated\n", encoding="utf-8")
+            self._commit_changes(git, "docs and unrelated file")
+            self.assertEqual(self._qemu_required_for_both_events(base), (False, False))
+
+    def test_real_git_docs_rename_and_delete_are_listed_without_renames(self):
+        with self.real_git_repo(
+            {
+                "docs/rename.md": "rename\n",
+                "docs/delete.md": "delete\n",
+            }
+        ) as (repo, git, base):
+            git("mv", "docs/rename.md", "docs/renamed.md")
+            git("rm", "--quiet", "docs/delete.md")
+            self._commit_changes(git, "docs rename and delete")
+            changed = git(
+                "diff", "--name-only", "-z", "--no-renames", base, "HEAD", "--"
+            ).stdout.split(b"\0")
+            self.assertEqual(
+                set(changed[:-1]),
+                {b"docs/rename.md", b"docs/renamed.md", b"docs/delete.md"},
+            )
+            self.assertEqual(self._qemu_required_for_both_events(base), (False, False))
+
+    def test_real_git_source_rename_into_docs_and_source_delete_require_qemu(self):
+        with self.real_git_repo(
+            {
+                "auto_tests/installer_observer/rename.py": "rename\n",
+                "auto_tests/installer_observer/delete.py": "delete\n",
+            }
+        ) as (repo, git, base):
+            (repo / "docs").mkdir()
+            git("mv", "auto_tests/installer_observer/rename.py", "docs/renamed.md")
+            git("rm", "--quiet", "auto_tests/installer_observer/delete.py")
+            self._commit_changes(git, "source rename and delete")
+            changed = git(
+                "diff", "--name-only", "-z", "--no-renames", base, "HEAD", "--"
+            ).stdout.split(b"\0")
+            self.assertEqual(
+                set(changed[:-1]),
+                {
+                    b"auto_tests/installer_observer/rename.py",
+                    b"docs/renamed.md",
+                    b"auto_tests/installer_observer/delete.py",
+                },
+            )
+            self.assertEqual(self._qemu_required_for_both_events(base), (True, True))
+
+    def test_real_git_invalid_nonancestor_base_requires_qemu(self):
+        with self.real_git_repo({"docs/base.md": "base\n"}) as (repo, git, base):
+            (repo / "docs" / "change.md").write_text("docs-only\n", encoding="utf-8")
+            self._commit_changes(git, "docs-only")
+            tree = git("rev-parse", "HEAD^{tree}").stdout.decode().strip()
+            disconnected = git("commit-tree", tree, "-m", "unrelated root").stdout.decode().strip()
+            self.assertEqual(len(disconnected), 40)
+            self.assertEqual(
+                subprocess.run(
+                    ["git", "merge-base", "--is-ancestor", disconnected, "HEAD"],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    timeout=30,
+                    check=False,
+                ).returncode,
+                1,
+            )
+            invalid = "f" * 40
+            self.assertNotEqual(
+                subprocess.run(
+                    ["git", "merge-base", "--is-ancestor", invalid, "HEAD"],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    timeout=30,
+                    check=False,
+                ).returncode,
+                0,
+            )
+            self.assertTrue(qemu_required("pull_request", disconnected, ""))
+            self.assertTrue(qemu_required("push", "", disconnected))
+            self.assertTrue(qemu_required("pull_request", invalid, ""))
+            self.assertTrue(qemu_required("push", "", invalid))
+            self.assertTrue(qemu_required("pull_request", "not-a-sha", ""))
 
     def test_relevance_covers_dedicated_workflow_trigger_paths(self):
         for path in (
