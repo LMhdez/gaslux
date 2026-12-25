@@ -2,6 +2,14 @@
 
 > Inventário de referência: 2026-11-22 UTC. Obtido por inspeção dos **19 workflows existentes em dev** e de YAMLs referenciados nas PRs históricas/abertas. Não é uma garantia de execução recente, nem um inventário completo de todas as branches antigas. Para cada trabalho, ler o YAML **no HEAD exato da PR** e os scripts chamados; vários títulos mencionam QEMU sem executar um guest.
 
+## Evidência e limites posteriores — 2026-12-25 03:03 UTC
+
+- [#635](https://github.com/LMhdez/gaslux/pull/635) integrou a documentação em `dev@f4780483d8dcd14e4f73a5d9e36c070bb6a8325c`, com 11 checks pré-merge PASS. Às 03:04 UTC os 12 checks pós-merge então reportados também passaram; não se infere aceitação de instalação.
+- Os recibos de [51454444033](https://github.com/LMhdez/gaslux/actions/runs/51454444033/artifacts/17713458815) e [51656318600](https://github.com/LMhdez/gaslux/actions/runs/51656318600/artifacts/17797788921), ambos em trusted `main@e4095d4bcc4238fe0c82618256757f93ed21447c`, registam boot Windows inicial com `GASLUX_WIN_READY`, seguido de timeout no handoff Mint. O serial apresenta erro `grub_platform` e menu GRUB sem `GASLUX_INSTALL_OK`; Linux instalado, regresso Windows, update e rollback foram pulados. A correção EFI `f0b45e3d64708297421736700360512f8a94cf7b` da #619 tem [checks offline limitados](https://github.com/LMhdez/gaslux/actions/runs/51713039218), não boot guest validado. O binding host confiável continua ausente.
+- A [revisão #261](https://github.com/LMhdez/gaslux/pull/261#issuecomment-8054052065) reporta falta de opt-in destrutivo e fronteira VM descartável no harness de loopback invocado diretamente; o workflow atual é offline e nenhum toque em disco físico foi reportado. [51658245160](https://github.com/LMhdez/gaslux/actions/runs/51658245160) refere-se a código anterior, não ao futuro fix.
+- Na [#605](https://github.com/LMhdez/gaslux/pull/605), o fix local `07ad74a3fdcc5f5320cd0e122b3daa8eddafd0e0` teve testes Windows com shims, sem validação Linux ou demonstração Qwen. Os timeouts anteriores não demonstram uma alteração aceite.
+- Na [#258](https://github.com/LMhdez/gaslux/pull/258#issuecomment-8054091416), `44640026059` falhou; os endpoints das três execuções posteriores bem-sucedidas retornaram zero artefactos. Indisponibilidade não prova expiração ou instalação. Os detalhes e os SHAs estão no [dossier Q4OS](distro-backends/Q4OS.md).
+
 ## Nobara 44 — ciclo experimental UEFI/GPT
 
 - **Integração de acompanhamento #612**: o diff documental/de critérios foi integrado em `dev` no commit `ee7f4c3b51d69f5de5a1f35b6a9a589799f22f23`, a partir do HEAD `1123ede00dde91ed0bf248c313506834ad0c1a7d`. Os dez checks do HEAD da PR e os dez checks pós-merge passaram; esta integração não acrescenta evidência de VM ou de Windows genuíno. [PR #612](https://github.com/LMhdez/gaslux/pull/612) · [Checks do commit integrado](https://github.com/LMhdez/gaslux/commit/ee7f4c3b51d69f5de5a1f35b6a9a589799f22f23/checks)
