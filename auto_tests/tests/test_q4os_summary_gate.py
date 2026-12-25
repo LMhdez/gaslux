@@ -86,5 +86,5 @@ def test_two_vm_workflow_is_dev_push_or_manual_only() -> None:
     workflow = (ROOT / ".github/workflows/q4os-summary-repro-2vm.yml").read_text()
     trigger = workflow.split("\npermissions:", maxsplit=1)[0]
     assert "  push:\n    branches:\n      - dev\n    paths:\n" in trigger
-    assert "  workflow_dispatch:\n" in trigger
+    assert trigger.endswith("  workflow_dispatch:")
     assert "\n  pull_request:" not in trigger
