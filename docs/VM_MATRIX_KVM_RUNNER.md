@@ -755,6 +755,61 @@ comparison nor `full_lifecycle_verified` can succeed without the independent
 host binding described above. No VM, protected workflow or physical disk was
 used.
 
+#### Windows product preparation and pre-Linux checkpoint (2026-12-25 04:07 UTC)
+
+At #619 head
+[`00ba02e5520de44bc11e2cc1cea0339466897bf1`](https://github.com/LMhdez/gaslux/commit/00ba02e5520de44bc11e2cc1cea0339466897bf1),
+the current protected lifecycle still starts its integrity collector in
+Windows and then boots the live ISO; it has no phase that launches the Windows
+product. Its private-media job checks out `main`, not the #619 candidate.
+The host runner neither consumes the verified backing image's identity nor
+independently binds its overlay chain and raw partition geometry to the plan.
+In particular, when compressed media are used the checked digest is for the
+compressed input, not a separately verified decompressed backing image.
+
+The existing product unattended protocol's `reboot-ready` stage is **after**
+Windows preparation and before the requested live boot, so it is a useful
+sequencing point for a *pre-Linux* checkpoint; it is not a pre-Windows-write
+checkpoint or an authenticated, frozen host capture. The existing automation
+service deploys the product and drives the wizard over Windows SSH and VNC,
+but it is coupled to configured, allowlisted Proxmox VMs and snapshot
+restoration. It acknowledges `reboot-ready` and requests reboot through VNC;
+it has no consumer that freezes and independently captures this Actions QEMU
+overlay before Linux starts. The lifecycle QEMU invocation has no configured
+SSH forwarding or VNC endpoint for that controller. Guest status/ACK and
+collector hashes do not authenticate the emitting process.
+
+Historical Windows labs are not a substitute: the
+[`windows-x64-two-stage-firstboot` workflow](https://github.com/LMhdez/gaslux/blob/c26db28473520d8d43d4833a5f9c98eceef363e4/.github/workflows/windows-x64-two-stage-firstboot.yml)
+exercises genuine Windows installation/boot and disposable COW experiments,
+not the Windows Libertix preparation; its own job excludes Linux installation
+and recovery claims. The experimental
+[Windows transaction bridge](https://github.com/LMhdez/gaslux/blob/a4e089bf921a92fa9fd412308874e66c0933c589/auto_tests/tools/cachyos_windows_transaction_bridge.py)
+cross-checks supplied documents read-only and expressly does not establish
+their provenance or authorize writes.
+
+Four existing focused unittest cases passed: the valid guest snapshot still
+denies absent host binding, candidate/private-job isolation, lifecycle dry-run
+and BIOS rejection before QEMU. No product, guest, protected workflow or
+physical disk was executed, and no catalog or runtime authority was changed.
+This is a blocked implementation, not evidence that media are unavailable.
+
+```text
+python -m unittest auto_tests.tests.test_gaslux_vm_guest_seed.VmGuestSeedTests.test_geometry_denies_guest_snapshot_without_host_transaction_binding auto_tests.tests.test_gaslux_vm_lifecycle_runner.VmLifecycleRunnerTests.test_candidate_mint_probe_is_isolated_from_private_lifecycle auto_tests.tests.test_gaslux_vm_lifecycle_runner.VmLifecycleRunnerTests.test_dry_run_builds_all_six_phases_and_stays_unverified auto_tests.tests.test_gaslux_vm_lifecycle_runner.VmLifecycleRunnerTests.test_bios_lifecycle_rejected_before_outputs_or_qemu
+```
+
+The concrete dependency is an integrated disposable-QEMU controller that
+can run a pinned, independently verified actual product through its real
+interactive/acknowledgement path, stop it before any Linux boot, and acquire
+a consistent host-owned overlay **and** OVMF checkpoint. It must validate the
+regular-file ownership and full backing chain, independently read disk
+identity/geometry and the actual generated plan, baseline, ledger and
+transaction, and bind them to the controlled run under an explicit producer
+trust model. Only then can a consumer enforce the pre-Linux checkpoint before
+handoff. Existing guest serial or a newly added wrapper alone cannot supply
+this boundary; using an existing shared Proxmox VM or running candidate code
+with private-media secrets is not an acceptable shortcut.
+
 ### Nobara guest lifecycle follow-up (2026-12-24 20:34 UTC)
 
 The existing [Nobara lab workflow](https://github.com/LMhdez/gaslux/actions/runs/51662571893)
