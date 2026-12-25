@@ -256,7 +256,7 @@ def require_disposable_vm() -> None:
         raise RuntimeError("Only the explicitly opted-in GitHub-hosted Linux lab is permitted")
     event_ref = (os.environ.get("GITHUB_EVENT_NAME"), os.environ.get("GITHUB_REF"))
     if event_ref not in {
-        ("push", "refs/heads/safety/ntfs-261-hosted-lab-v3-20261225"),
+        ("push", "refs/heads/safety/ntfs-261-hosted-lab-v4-20261225"),
         ("workflow_dispatch", "refs/heads/dev"),
     }:
         raise RuntimeError("GitHub event and ref are not authorized for this lab")

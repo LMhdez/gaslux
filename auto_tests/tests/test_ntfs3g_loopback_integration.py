@@ -149,7 +149,7 @@ def test_workflow_requires_explicit_dispatch_opt_in_and_disables_dev_push():
         ),
         Loader=yaml.BaseLoader,
     )
-    assert workflow["on"]["push"]["branches"] == ["safety/ntfs-261-hosted-lab-v3-20261225"]
+    assert workflow["on"]["push"]["branches"] == ["safety/ntfs-261-hosted-lab-v4-20261225"]
     opt_in = workflow["on"]["workflow_dispatch"]["inputs"]["guest_destructive_opt_in"]
     assert opt_in["type"] == "boolean"
     assert opt_in["default"] == "false"
@@ -201,7 +201,7 @@ def test_hosted_lab_context_rejects_mismatches_before_commands(monkeypatch, key,
         "GITHUB_ACTIONS": "true",
         "GITHUB_REPOSITORY": "LMhdez/gaslux",
         "GITHUB_EVENT_NAME": "push",
-        "GITHUB_REF": "refs/heads/safety/ntfs-261-hosted-lab-v3-20261225",
+        "GITHUB_REF": "refs/heads/safety/ntfs-261-hosted-lab-v4-20261225",
         "RUNNER_ENVIRONMENT": "github-hosted",
         "RUNNER_OS": "Linux",
     }
@@ -218,7 +218,7 @@ def test_hosted_lab_context_rejects_mismatches_before_commands(monkeypatch, key,
     [
         ("push", "refs/heads/dev"),
         ("workflow_dispatch", "refs/heads/main"),
-        ("workflow_dispatch", "refs/heads/safety/ntfs-261-hosted-lab-v3-20261225"),
+        ("workflow_dispatch", "refs/heads/safety/ntfs-261-hosted-lab-v4-20261225"),
         ("pull_request", "refs/heads/dev"),
     ],
 )
@@ -293,7 +293,7 @@ def test_baseline_refuses_corrupt_restore(tmp_path, monkeypatch):
 @pytest.mark.parametrize(
     ("event", "ref"),
     [
-        ("push", "refs/heads/safety/ntfs-261-hosted-lab-v3-20261225"),
+        ("push", "refs/heads/safety/ntfs-261-hosted-lab-v4-20261225"),
         ("workflow_dispatch", "refs/heads/dev"),
     ],
 )
