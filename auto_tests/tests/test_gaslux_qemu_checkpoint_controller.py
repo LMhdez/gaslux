@@ -580,7 +580,7 @@ class ControllerTests(unittest.TestCase):
         with self.assertRaises(controller.CheckpointError) as ctx:
             controller.request_clean_shutdown(proc, monitor(b'{"return":{}}\n'),
                                               self.process, timeout_seconds=0)
-        self.assertEqual(ctx.exception.reason, "shutdown_timeout")
+        self.assertEqual(ctx.exception.reason, "guest_clean_shutdown_unverified")
 
         proc.wait.return_value = 1
         with self.assertRaises(controller.CheckpointError) as ctx:
@@ -590,7 +590,63 @@ class ControllerTests(unittest.TestCase):
         proc.wait.side_effect = subprocess.TimeoutExpired("qemu", 1)
         with self.assertRaises(controller.CheckpointError) as ctx:
             controller.request_clean_shutdown(proc, monitor(event), self.process, timeout_seconds=5)
-        self.assertEqual(ctx.exception.reason, "shutdown_timeout")
+        self.assertEqual(ctx.exception.reason, "guest_clean_shutdown_unverified")
+
+    def test_shutdown_uses_acpi_only_without_a_clean_channel(self):
+        proc = mock.Mock()
+        proc.wait.return_value = 0
+        event = (b'{"return":{}}\n'
+                 b'{"event":"SHUTDOWN","data":{"guest":true,"reason":"guest-shutdown"}}\n')
+
+        acpi = mock.Mock()
+        controller.request_clean_shutdown(proc, (acpi, io.BytesIO(event)), self.process,
+                                          timeout_seconds=5)
+        self.assertIn(b"system_powerdown", acpi.sendall.call_args[0][0])
+
+        clean = mock.Mock()
+        controller.request_clean_shutdown(proc, (clean, io.BytesIO(event)), self.process,
+                                          timeout_seconds=5, clean_shutdown_requested=True)
+        self.assertFalse(clean.sendall.called)
+
+    def test_shutdown_read_timeout_is_a_typed_qmp_error(self):
+        class SlowReader:
+            def readline(self, *_args):
+                raise TimeoutError("timed out")
+
+        proc = mock.Mock()
+        with self.assertRaises(controller.CheckpointError) as ctx:
+            controller.qmp_send(mock.Mock(), SlowReader(), "query-status", timeout=0.1)
+        self.assertEqual(ctx.exception.reason, "qmp_read_timeout")
+
+        with self.assertRaises(controller.CheckpointError) as ctx:
+            controller.request_clean_shutdown(proc, (mock.Mock(), SlowReader()), self.process,
+                                              timeout_seconds=5, clean_shutdown_requested=True)
+        self.assertEqual(ctx.exception.reason, "guest_clean_shutdown_unverified")
+        self.assertIn("no guest-shutdown event", str(ctx.exception))
+
+    def test_console_poweroff_types_the_clean_shutdown_over_vnc(self):
+        sent: list[bytes] = []
+        sock = mock.Mock()
+        sock.sendall.side_effect = sent.append
+        with mock.patch.object(controller.time, "sleep"):
+            receipt = controller.request_console_poweroff(sock, settle_seconds=1)
+        self.assertEqual(receipt["channel"], "vnc-text-console")
+        self.assertFalse(receipt["acpi_used"])
+
+        typed = "".join(
+            chr(int.from_bytes(payload[6:10], "big"))
+            for payload in sent
+            if len(payload) == 8 and payload[0] == 4 and payload[1] == 1
+            and int.from_bytes(payload[6:10], "big") < 128
+        )
+        self.assertIn("mint", typed)
+        self.assertIn("sudo systemctl poweroff", typed)
+        self.assertNotIn("poweroff -f", typed)
+        self.assertNotIn("kill", typed)
+
+        with self.assertRaises(controller.CheckpointError) as ctx:
+            controller.vnc_keysym("\u00e9")
+        self.assertEqual(ctx.exception.reason, "vnc_keysym_unsupported")
 
     def test_host_plan_transaction_binding_stays_closed(self):
         self.assertFalse(controller.host_plan_binds_transaction(None, "txn"))

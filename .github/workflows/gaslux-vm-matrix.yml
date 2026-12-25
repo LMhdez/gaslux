@@ -462,6 +462,26 @@ jobs:
           iso_sha = os.environ["MINT_SHA"]
           print(json.dumps(probe.run_probe(work, iso, iso_sha), sort_keys=True))
           PY
+      - name: Collect probe evidence
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p evidence-probe
+          if [ -f evidence-probe.json ]; then cp evidence-probe.json evidence-probe/; fi
+          for log in source-serial.log child-serial.log; do
+            if [ -f "${PROBE_WORKSPACE:-/nonexistent}/$log" ]; then
+              cp "${PROBE_WORKSPACE}/$log" "evidence-probe/$log"
+            fi
+          done
+          ls -la evidence-probe
+      - name: Upload probe evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: gaslux-qemu-controller-probe-${{ github.run_id }}
+          path: evidence-probe/
+          retention-days: 14
       - name: Remove scratch media
         if: always()
         shell: bash

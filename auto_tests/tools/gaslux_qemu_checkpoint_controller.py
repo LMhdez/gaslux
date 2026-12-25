@@ -12,6 +12,10 @@ prove on its own:
    a per-run host key, and a pinned fingerprint. Password and
    trust-on-first-use are rejected.
 
+   The guest is stopped by a clean, guest-initiated shutdown only: the probe
+   types the poweroff on the guest console, and ACPI is the fallback. A read
+   timeout on QMP is a typed qmp_read_timeout error, never a raw TimeoutError.
+
 2. Media gate. The guest may receive the live ISO and the live EFI disk only
    after the pre-Linux checkpoint passes. Before that the QEMU command must not
    reference them. The ACK is coordination; this gate is the penhor.
@@ -396,6 +400,19 @@ class QmpEndpoint:
             raise CheckpointError("qmp_path_too_long", str(self.socket_path))
 
 
+def _qmp_read_line(sock: socket.socket, reader, *, command: str) -> bytes:
+    """Read one QMP line; a socket read timeout is a typed controller error."""
+    try:
+        line = reader.readline()
+    except TimeoutError as exc:
+        raise CheckpointError("qmp_read_timeout", command) from exc
+    except OSError as exc:
+        raise CheckpointError("qmp_read_failed", f"{command}: {exc}") from exc
+    if not line:
+        raise CheckpointError("qmp_disconnected", command)
+    return line
+
+
 def qmp_send(sock: socket.socket, reader, command: str,
              arguments: dict[str, Any] | None = None, *, timeout: float = 15.0) -> dict[str, Any]:
     payload: dict[str, Any] = {"execute": command}
@@ -405,9 +422,7 @@ def qmp_send(sock: socket.socket, reader, command: str,
     sock.sendall((json.dumps(payload) + "\n").encode("utf-8"))
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
-        line = reader.readline()
-        if not line:
-            raise CheckpointError("qmp_disconnected", command)
+        line = _qmp_read_line(sock, reader, command=command)
         message = json.loads(line)
         if "error" in message:
             raise CheckpointError("qmp_error", f"{command}: {message['error']}")
@@ -436,7 +451,7 @@ def qmp_connect(endpoint: QmpEndpoint, identity: ProcessIdentity,
                 time.sleep(0.05)
         assert_peer_credentials(sock, identity)
         with sock.makefile("rb") as reader:
-            greeting = json.loads(reader.readline())
+            greeting = json.loads(_qmp_read_line(sock, reader, command="greeting"))
             _require("QMP" in greeting, "qmp_greeting_invalid")
             qmp_send(sock, reader, "qmp_capabilities")
             yield sock, reader
@@ -446,20 +461,33 @@ def qmp_connect(endpoint: QmpEndpoint, identity: ProcessIdentity,
 
 def request_clean_shutdown(proc: subprocess.Popen[Any], monitor: tuple[socket.socket, Any],
                            identity: ProcessIdentity, *,
-                           timeout_seconds: float = 90.0) -> dict[str, Any]:
-    """Ask for ACPI shutdown by QMP, then require guest-shutdown and exit 0."""
+                           timeout_seconds: float = 90.0,
+                           clean_shutdown_requested: bool = False) -> dict[str, Any]:
+    """Require a guest-initiated shutdown and QEMU exit 0.
+
+    The caller asks for the poweroff on the guest console first (SSH or serial
+    console) and sets clean_shutdown_requested. ACPI system_powerdown is sent
+    only when no clean request was made, so it stays the fallback path. A guest
+    that does not stop raises guest_clean_shutdown_unverified: no cut happens.
+    """
     sock, reader = monitor
     assert_process_identity(identity)
-    qmp_send(sock, reader, "system_powerdown")
+    if not clean_shutdown_requested:
+        qmp_send(sock, reader, "system_powerdown")
     deadline = time.monotonic() + timeout_seconds
     while True:
         remaining = deadline - time.monotonic()
         if remaining <= 0:
-            raise CheckpointError("shutdown_timeout", f"{int(timeout_seconds)}s")
+            raise CheckpointError("guest_clean_shutdown_unverified",
+                                  f"no guest-shutdown event in {int(timeout_seconds)}s")
         sock.settimeout(remaining)
-        line = reader.readline()
-        if not line:
-            raise CheckpointError("qmp_disconnected_before_shutdown")
+        try:
+            line = _qmp_read_line(sock, reader, command="shutdown_wait")
+        except CheckpointError as exc:
+            if exc.reason == "qmp_read_timeout":
+                raise CheckpointError("guest_clean_shutdown_unverified",
+                                      f"no guest-shutdown event in {int(timeout_seconds)}s") from exc
+            raise CheckpointError("qmp_disconnected_before_shutdown") from exc
         event = json.loads(line)
         if event.get("event") != "SHUTDOWN":
             continue
@@ -469,7 +497,7 @@ def request_clean_shutdown(proc: subprocess.Popen[Any], monitor: tuple[socket.so
         try:
             rc = proc.wait(timeout=max(0.0, deadline - time.monotonic()))
         except subprocess.TimeoutExpired as exc:
-            raise CheckpointError("shutdown_timeout", "qemu exit") from exc
+            raise CheckpointError("guest_clean_shutdown_unverified", "qemu exit") from exc
         _require(rc == 0, "shutdown_exit_nonzero", str(rc))
         return event
 
@@ -607,6 +635,75 @@ def vnc_send_pointer(sock: socket.socket, x: int, y: int, buttons: int = 0) -> N
 def vnc_send_key(sock: socket.socket, keysym: int, down: bool) -> None:
     _require(isinstance(keysym, int) and 0 <= keysym <= 0xFFFFFFFF, "vnc_keysym_invalid")
     sock.sendall(struct.pack(">BBxxI", 4, 1 if down else 0, keysym))
+
+
+VNC_KEYSYMS = {
+    "\n": 0xFF0D,
+    " ": 0x20,
+    "-": 0x2D,
+    ".": 0x2E,
+    "/": 0x2F,
+    "_": 0x5F,
+}
+VNC_CTRL_L = 0xFFE3
+VNC_ALT_L = 0xFFE9
+VNC_F2 = 0xFFBF
+
+
+def vnc_keysym(char: str) -> int:
+    """Map one printable ASCII character of a console command to a keysym."""
+    if char in VNC_KEYSYMS:
+        return VNC_KEYSYMS[char]
+    if len(char) == 1 and ("a" <= char <= "z" or "0" <= char <= "9"):
+        return ord(char)
+    raise CheckpointError("vnc_keysym_unsupported", repr(char))
+
+
+def vnc_type_text(sock: socket.socket, text: str, *, delay: float = 0.05) -> None:
+    """Type ASCII text with RFB key events; no pixel data is read."""
+    for char in text:
+        keysym = vnc_keysym(char)
+        vnc_send_key(sock, keysym, True)
+        vnc_send_key(sock, keysym, False)
+        if delay > 0:
+            time.sleep(delay)
+
+
+def vnc_press_chord(sock: socket.socket, *keysyms: int) -> None:
+    for keysym in keysyms:
+        vnc_send_key(sock, keysym, True)
+    for keysym in reversed(keysyms):
+        vnc_send_key(sock, keysym, False)
+
+
+def vnc_console_client(sock: socket.socket, *, timeout: float = 15.0) -> dict[str, Any]:
+    """Complete the RFB handshake and declare a key-event-only client."""
+    info = vnc_handshake(sock, timeout=timeout)
+    sock.settimeout(timeout)
+    sock.sendall(struct.pack(">B3xBBBBHHHBBB3x", 0, 32, 24, 0, 1, 0xFF, 0xFF, 0xFF, 16, 8, 0))
+    sock.sendall(struct.pack(">BBH", 2, 0, 0))
+    return info
+
+
+def request_console_poweroff(sock: socket.socket, *,
+                             settle_seconds: float = 10.0) -> dict[str, Any]:
+    """Ask for a clean poweroff on the guest text console over VNC.
+
+    The Mint live session logs in as mint with an empty password and runs sudo
+    without a password, so a text console reaches systemctl poweroff without
+    any ACPI event. The command is a normal poweroff: never force and never a
+    host-side kill.
+    """
+    _require(settle_seconds >= 0, "vnc_settle_invalid", str(settle_seconds))
+    vnc_press_chord(sock, VNC_CTRL_L, VNC_ALT_L, VNC_F2)
+    time.sleep(settle_seconds)
+    vnc_type_text(sock, "mint\n")
+    time.sleep(settle_seconds)
+    vnc_type_text(sock, "\n")
+    time.sleep(settle_seconds / 2)
+    vnc_type_text(sock, "sudo systemctl poweroff\n")
+    return {"channel": "vnc-text-console", "virtual_terminal": 2,
+            "acpi_used": False}
 
 
 # --------------------------------------------------------------------------

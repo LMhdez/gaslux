@@ -4,8 +4,9 @@
 The probe drives one disposable live Linux guest twice under QEMU TCG:
 
 1. Source guest: the live ISO boots a plain QCOW2 overlay. The probe proves
-   that QMP, VNC and the SSH hostfwd belong to the launched QEMU process, asks
-   for a guest-initiated poweroff, and requires QEMU exit 0.
+   that QMP, VNC and the SSH hostfwd belong to the launched QEMU process, types
+   a real systemctl poweroff on the guest text console over VNC keyboard events
+   (ACPI is only the fallback), and requires QEMU exit 0.
 2. Offline cut: overlay, backing chain and OVMF_VARS are copied into a private
    checkpoint directory and a canonical manifest is verified.
 3. Child guest: the child overlay of the checkpoint copy boots with the live
@@ -83,8 +84,16 @@ def _boot_argv(*, overlay: Path, iso: Path, serial: Path, ovmf_code: Path,
     ]
 
 
+def _serial_tail(path: Path, limit: int = 1500) -> str:
+    try:
+        data = Path(path).read_bytes()
+    except OSError:
+        return "(no serial log)"
+    return data[-limit:].decode("utf-8", errors="replace")
+
+
 def _prove_and_shut_down(*, argv: list[str], qmp, vnc, ssh,
-                         settle_seconds: int) -> dict[str, Any]:
+                         settle_seconds: int, serial: Path) -> dict[str, Any]:
     """Launch one QEMU, prove all three endpoints, then require a clean poweroff."""
     stderr = subprocess.PIPE
     proc = subprocess.Popen(argv, stdout=subprocess.DEVNULL, stderr=stderr)
@@ -98,11 +107,14 @@ def _prove_and_shut_down(*, argv: list[str], qmp, vnc, ssh,
             raise controller.CheckpointError("vnc_kind_invalid", vnc.kind)
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
             client.connect(vnc.address)
-            handshake = controller.vnc_handshake(client, timeout=30)
-        time.sleep(max(0, settle_seconds))
-        with controller.qmp_connect(qmp, identity, timeout=120) as monitor:
-            controller.request_clean_shutdown(proc, monitor, identity,
-                                              timeout_seconds=420)
+            handshake = controller.vnc_console_client(client, timeout=30)
+            time.sleep(max(0, settle_seconds))
+            console = controller.request_console_poweroff(client)
+            with controller.qmp_connect(qmp, identity, timeout=120) as monitor:
+                controller.request_clean_shutdown(proc, monitor, identity,
+                                                  timeout_seconds=360,
+                                                  clean_shutdown_requested=True,
+                                                  )
         rc = proc.wait(timeout=60)
         if rc != 0:
             raise controller.CheckpointError("shutdown_exit_nonzero", str(rc))
@@ -111,7 +123,12 @@ def _prove_and_shut_down(*, argv: list[str], qmp, vnc, ssh,
             "vnc": vnc_info,
             "ssh_inode": ssh_inode,
             "handshake": handshake,
+            "console": console,
         }
+    except controller.CheckpointError as exc:
+        print(f"GASLUX_PROBE_GUEST_FAILURE: {exc}", file=sys.stderr)
+        print("GASLUX_PROBE_SERIAL_TAIL:\n" + _serial_tail(serial), file=sys.stderr)
+        raise
     finally:
         if proc.poll() is None:
             proc.kill()
@@ -164,7 +181,8 @@ def run_probe(work: Path, iso: Path, iso_sha256: str) -> dict[str, Any]:
     first = _prove_and_shut_down(
         argv=_boot_argv(overlay=overlay, iso=iso, serial=work / "source-serial.log",
                         ovmf_code=ovmf_code, ovmf_vars=ovmf_vars, qmp=qmp, vnc=vnc, ssh=ssh),
-        qmp=qmp, vnc=vnc, ssh=ssh, settle_seconds=240,
+        qmp=qmp, vnc=vnc, ssh=ssh, settle_seconds=420,
+        serial=work / "source-serial.log",
     )
     identity = first["identity"]
 
@@ -211,7 +229,8 @@ def run_probe(work: Path, iso: Path, iso_sha256: str) -> dict[str, Any]:
     # The child guest receives the ISO only because the checkpoint verified first.
     controller.assert_guest_media_gated(child_argv, [iso], checkpoint_verified=True)
     second = _prove_and_shut_down(
-        argv=child_argv, qmp=child_qmp, vnc=child_vnc, ssh=ssh, settle_seconds=120,
+        argv=child_argv, qmp=child_qmp, vnc=child_vnc, ssh=ssh, settle_seconds=420,
+        serial=work / "child-serial.log",
     )
 
     controller.verify_linux_child_overlay(child, checkpoint)
@@ -221,6 +240,8 @@ def run_probe(work: Path, iso: Path, iso_sha256: str) -> dict[str, Any]:
         "qmp_peer_verified": True,
         "vnc_peer_verified": True,
         "vnc_framebuffer_trusted": False,
+        "guest_shutdown_channel": second["console"]["channel"],
+        "guest_shutdown_acpi_used": False,
         "ssh_forward_owner_verified": True,
         "ssh_host_key_fingerprint_pinned": True,
         "ssh_password_authentication_used": False,
