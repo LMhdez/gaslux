@@ -2,6 +2,7 @@
 """Offline unit tests for auto_tests/tools/gaslux_vm_lifecycle_runner.py."""
 from __future__ import annotations
 
+import base64
 import hashlib
 import io
 import json
@@ -24,6 +25,194 @@ from auto_tests.tools import gaslux_vm_lifecycle_runner as runner
 
 
 class VmLifecycleRunnerTests(unittest.TestCase):
+    def test_windows_identity_requires_phase_binding_offline_agreement_and_platform(self):
+        def serial(build="26100", edition="Enterprise", *, phase="baseline", run_id="run-123"):
+            claim = {"phase": phase, "runId": run_id, "build": build,
+                     "edition": edition, "productType": 1}
+            payload = base64.b64encode(json.dumps(claim).encode()).decode()
+            ready = runner.guest_seed.WINDOWS_PHASE_MARKERS[phase]
+            return (f"GASLUX_COLLECTOR_START={phase}\nGASLUX_RUN_ID={run_id}\n"
+                    f"GASLUX_COLLECTOR_WAIT={phase}:{run_id}\n"
+                    f"GASLUX_WINDOWS_IDENTITY_V1={payload}\n{ready}\n")
+
+        with mock.patch.object(runner, "offline_windows_identity",
+                               return_value={"build": "26100", "edition": "Enterprise"}) as offline:
+            identity = runner.verify_windows_identity(
+                serial(), Path("unused"), platform="windows11-uefi-gpt",
+                run_id="run-123", phase="baseline",
+            )
+            self.assertEqual(identity, {"build": "26100", "edition": "Enterprise"})
+            for text, platform, phase, baseline in (
+                (serial(), "windows10-uefi-gpt", "baseline", None),
+                (serial(build="19045"), "windows11-uefi-gpt", "baseline", None),
+                (serial(edition="Professional"), "windows11-uefi-gpt", "baseline", None),
+                (serial(run_id="old-run"), "windows11-uefi-gpt", "baseline", None),
+                (serial() + serial(), "windows11-uefi-gpt", "baseline", None),
+                (serial().replace("GASLUX_RUN_ID=run-123\n",
+                                  "GASLUX_RUN_ID=run-123\nGASLUX_RUN_ID=old-run\n"),
+                 "windows11-uefi-gpt", "baseline", None),
+                (serial().replace("GASLUX_WIN_READY\n",
+                                  "GASLUX_WINDOWS_RETURN_OK\nGASLUX_WIN_READY\n"),
+                 "windows11-uefi-gpt", "baseline", None),
+                (serial().replace("GASLUX_COLLECTOR_WAIT=baseline:run-123\n", ""),
+                 "windows11-uefi-gpt", "baseline", None),
+                (serial(phase="return"), "windows11-uefi-gpt", "return",
+                 {"build": "26100", "edition": "Professional"}),
+                (serial(phase="return"), "windows11-uefi-gpt", "return", None),
+            ):
+                with self.subTest(text=text, platform=platform, phase=phase, baseline=baseline), \
+                     self.assertRaises(runner.HarnessError):
+                    runner.verify_windows_identity(
+                        text, Path("unused"), platform=platform, run_id="run-123",
+                        phase=phase, baseline=baseline,
+                    )
+            self.assertGreater(offline.call_count, 1)
+        with mock.patch.object(runner, "offline_windows_identity",
+                               return_value={"build": "19045", "edition": "Professional"}):
+            base = runner.verify_windows_identity(
+                serial(build="19045", edition="Professional"), Path("unused"),
+                platform="windows10-uefi-gpt", run_id="run-123", phase="baseline",
+            )
+            returned = runner.verify_windows_identity(
+                serial(build="19045", edition="Professional", phase="return"), Path("unused"),
+                platform="windows10-uefi-gpt", run_id="run-123", phase="return", baseline=base,
+            )
+            self.assertEqual(returned, base)
+
+    def test_identity_preconditions_reject_before_qemu(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            overlay = root / "overlay.qcow2"
+            overlay.touch()
+            args = runner.parse_args([
+                "--overlay", str(overlay), "--firmware", "uefi-gpt", "--distro", "mint",
+                "--evidence-dir", tmp, "--receipt", str(root / "receipt.json"),
+            ])
+            for platform, coordinated, backing in (
+                (None, True, str(overlay)), ("windows11-uefi-gpt", False, str(overlay)),
+                ("windows11-uefi-gpt", True, None), ("windows10-bios-mbr", True, str(overlay)),
+            ):
+                with self.subTest(platform=platform, coordinated=coordinated, backing=backing), \
+                     mock.patch.object(runner.subprocess, "Popen") as spawn:
+                    args.platform = platform
+                    args.coordinate_windows_collector = coordinated
+                    args.owned_backing_image = backing
+                    with self.assertRaises(runner.HarnessError):
+                        runner.run_lifecycle(args)
+                    spawn.assert_not_called()
+                    self.assertFalse((root / "receipt.json").exists())
+
+    def test_offline_windows_identity_reads_owned_guest_registry_readonly(self):
+        guest = mock.Mock()
+        guest.inspect_os.return_value = ["/dev/sda3"]
+        guest.inspect_get_type.return_value = "windows"
+        guest.inspect_get_windows_systemroot.return_value = "/Windows"
+        guest.case_sensitive_path.side_effect = lambda value: value
+        guest.hivex_root.return_value = 1
+        guest.hivex_node_get_child.return_value = 2
+        guest.hivex_node_get_value.side_effect = lambda node, key: key
+        guest.hivex_value_string.side_effect = lambda value: {
+            "CurrentBuildNumber": "26100", "EditionID": "Enterprise", "ProductType": "WinNT",
+        }[value]
+        guest.hivex_value_type.side_effect = lambda value: 4 if value == "Current" else 1
+        guest.hivex_value_value.return_value = b"\x01\x00\x00\x00"
+        module = mock.Mock()
+        module.GuestFS.return_value = guest
+        with tempfile.TemporaryDirectory() as tmp, \
+             mock.patch.dict(sys.modules, {"guestfs": module}):
+            overlay = Path(tmp) / "disk.qcow2"
+            overlay.touch()
+            self.assertEqual(runner.offline_windows_identity(overlay),
+                             {"build": "26100", "edition": "Enterprise"})
+            guest.add_drive_opts.assert_called_once_with(
+                str(overlay), format="qcow2", readonly=True
+            )
+            guest.mount_ro.assert_called_once_with("/dev/sda3", "/")
+            self.assertEqual(guest.hivex_close.call_count, 4)
+            guest.hivex_value_string.side_effect = lambda value: {
+                "CurrentBuildNumber": "26100", "EditionID": "Enterprise", "ProductType": "ServerNT",
+            }[value]
+            with self.assertRaises(runner.HarnessError):
+                runner.offline_windows_identity(overlay)
+            guest.hivex_value_type.return_value = 3
+            guest.hivex_value_type.side_effect = None
+            with self.assertRaises(runner.HarnessError):
+                runner.offline_windows_identity(overlay)
+            guest.inspect_os.return_value = ["/dev/sda3", "/dev/sdb2"]
+            with self.assertRaises(runner.HarnessError):
+                runner.offline_windows_identity(overlay)
+
+    def test_baseline_consumes_identity_and_blocks_handoff_on_mismatch(self):
+        for claim_build, offline_build, valid in (
+            ("26100", "26100", True),
+            ("26100", "19045", False),
+            ("19045", "19045", False),
+        ):
+            with self.subTest(claim_build=claim_build, offline_build=offline_build), \
+                 tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                overlay = root / "overlay.qcow2"
+                overlay.touch()
+                iso = root / "mint.iso"
+                iso.write_bytes(b"fixture")
+                args = runner.parse_args([
+                    "--overlay", str(overlay), "--owned-backing-image", str(overlay),
+                    "--persist-overlay", "--force-tcg",
+                    "--firmware", "uefi-gpt", "--distro", "mint", "--run-id", "run-123",
+                    "--platform", "windows11-uefi-gpt", "--coordinate-windows-collector",
+                    "--ovmf-code", str(overlay), "--ovmf-vars", str(overlay),
+                    "--iso", str(iso), "--iso-sha256", hashlib.sha256(b"fixture").hexdigest(),
+                    "--evidence-dir", tmp, "--receipt", str(root / "receipt.json"),
+                ])
+                claim = {"phase": "baseline", "runId": "run-123", "build": claim_build,
+                         "edition": "Enterprise", "productType": 1}
+                payload = base64.b64encode(json.dumps(claim).encode()).decode()
+
+                def start(*args, _root=root, _payload=payload, **kwargs):
+                    (_root / "base_windows_boot-serial.log").write_text(
+                        "GASLUX_COLLECTOR_START=baseline\nGASLUX_RUN_ID=run-123\n"
+                        "GASLUX_COLLECTOR_WAIT=baseline:run-123\n"
+                        f"GASLUX_WINDOWS_IDENTITY_V1={_payload}\nGASLUX_WIN_READY\n"
+                        "GASLUX_SHUTDOWN_REQUEST=baseline\n"
+                        + "".join(f"GASLUX_INTEGRITY_{key}={'a'*64}\n"
+                                  for key in ("ESP", "WINRE", "DATA")),
+                        encoding="utf-8",
+                    )
+                    proc = mock.Mock(returncode=0)
+                    proc.poll.side_effect = [None, 0]
+                    return proc
+
+                with mock.patch.object(runner.subprocess, "Popen", side_effect=start) as spawn, \
+                     mock.patch.object(runner, "capture_owned_image_chain",
+                                       return_value=mock.Mock(virtual_size=4096)), \
+                     mock.patch.object(runner, "revalidate_owned_image_chain"), \
+                     mock.patch.object(runner, "windows_monitor"), \
+                     mock.patch.object(runner, "SerialConsole"), \
+                     mock.patch.object(runner, "request_windows_collector_phase"), \
+                     mock.patch.object(
+                         runner, "confirm_windows_shutdown_with_console",
+                         return_value={"event": "SHUTDOWN",
+                                       "data": {"guest": True, "reason": "guest-shutdown"}},
+                     ), \
+                     mock.patch.object(
+                         runner, "offline_windows_identity",
+                         return_value={"build": offline_build, "edition": "Enterprise"},
+                     ), \
+                     mock.patch.object(runner, "offline_bcd", return_value="b" * 64) as bcd:
+                    receipt = runner.run_lifecycle(args)
+                self.assertEqual(spawn.call_count, 1)
+                self.assertEqual(receipt["phases"][0]["verified"], valid)
+                self.assertEqual(bcd.call_count, int(valid))
+                self.assertFalse(receipt["windows_identity_authenticated"])
+                self.assertFalse(receipt["full_lifecycle_verified"])
+                if valid:
+                    self.assertEqual(receipt["phases"][1]["skip_reason"],
+                                     "trusted_transaction_binding_unavailable")
+                else:
+                    self.assertEqual(receipt["phases"][0]["failure_diagnosis"],
+                                     "windows_identity_failed")
+                self.assertFalse(any(row["executed"] for row in receipt["phases"][1:]))
+
     @unittest.skipUnless(sys.platform.startswith("linux") and hasattr(socket, "SO_PEERCRED"),
                          "requires Linux Unix peer credentials")
     def test_monitor_real_unix_peer_pid_and_uid(self):
@@ -724,8 +913,10 @@ finally:
                 disk = root / "overlay.qcow2"
                 disk.touch()
                 args = runner.parse_args([
-                    "--overlay", str(disk), "--persist-overlay", "--force-tcg",
+                    "--overlay", str(disk), "--owned-backing-image", str(disk),
+                    "--persist-overlay", "--force-tcg",
                     "--firmware", "uefi-gpt", "--distro", "mint",
+                    "--platform", "windows11-uefi-gpt", "--coordinate-windows-collector",
                     "--ovmf-code", str(disk), "--ovmf-vars", str(disk),
                     "--evidence-dir", tmp, "--receipt", str(root / "receipt.json"),
                 ])
@@ -752,8 +943,15 @@ finally:
                     raise runner.HarnessError("missing BCD")
 
                 with mock.patch.object(runner.subprocess, "Popen", start), \
+                     mock.patch.object(runner, "capture_owned_image_chain",
+                                       return_value=mock.Mock(virtual_size=4096)), \
+                     mock.patch.object(runner, "revalidate_owned_image_chain"), \
                      mock.patch.object(runner, "windows_monitor"), \
-                     mock.patch.object(runner, "confirm_windows_shutdown", shutdown), \
+                     mock.patch.object(runner, "SerialConsole"), \
+                     mock.patch.object(runner, "request_windows_collector_phase"), \
+                     mock.patch.object(runner, "confirm_windows_shutdown_with_console", shutdown), \
+                     mock.patch.object(runner, "verify_windows_identity",
+                                       return_value={"build": "26100", "edition": "Enterprise"}), \
                      mock.patch.object(runner, "offline_bcd", inspect):
                     receipt = runner.run_lifecycle(args)
                 self.assertEqual(events, ["shutdown", "offline"] if clean and requested else ["shutdown"])
@@ -843,6 +1041,7 @@ finally:
                 "--overlay", str(overlay), "--owned-backing-image", str(backing),
                 "--persist-overlay", "--force-tcg", "--firmware", "uefi-gpt",
                 "--distro", "mint", "--ovmf-code", str(overlay), "--ovmf-vars", str(overlay),
+                "--platform", "windows11-uefi-gpt", "--coordinate-windows-collector",
                 "--evidence-dir", tmp, "--receipt", str(root / "receipt.json"),
             ])
             with mock.patch.object(runner, "capture_owned_image_chain",
@@ -872,9 +1071,15 @@ finally:
                                        side_effect=runner.HarnessError("changed") if changed else None) as verify, \
                      mock.patch.object(runner.subprocess, "Popen", side_effect=start) as spawn, \
                      mock.patch.object(runner, "windows_monitor"), \
-                     mock.patch.object(runner, "confirm_windows_shutdown", return_value={
-                         "event": "SHUTDOWN", "data": {"guest": True, "reason": "guest-shutdown"},
-                     }), \
+                     mock.patch.object(runner, "SerialConsole"), \
+                     mock.patch.object(runner, "request_windows_collector_phase"), \
+                     mock.patch.object(runner, "verify_windows_identity",
+                                       return_value={"build": "26100", "edition": "Enterprise"}), \
+                     mock.patch.object(
+                         runner, "confirm_windows_shutdown_with_console",
+                         return_value={"event": "SHUTDOWN",
+                                       "data": {"guest": True, "reason": "guest-shutdown"}},
+                     ), \
                      mock.patch.object(runner, "offline_bcd", return_value="b" * 64) as audit:
                     receipt = runner.run_lifecycle(args)
                 verify.assert_called_once_with(witness)
@@ -894,8 +1099,10 @@ finally:
             overlay = root / "overlay.qcow2"
             overlay.touch()
             args = runner.parse_args([
-                "--overlay", str(overlay), "--persist-overlay", "--force-tcg",
+                "--overlay", str(overlay), "--owned-backing-image", str(overlay),
+                "--persist-overlay", "--force-tcg",
                 "--firmware", "uefi-gpt", "--distro", "mint", "--run-id", "run-123",
+                "--platform", "windows11-uefi-gpt",
                 "--ovmf-code", str(overlay), "--ovmf-vars", str(overlay),
                 "--coordinate-windows-collector", "--evidence-dir", tmp,
                 "--receipt", str(root / "receipt.json"),
@@ -903,6 +1110,8 @@ finally:
             proc = mock.Mock(returncode=0)
             proc.poll.return_value = 0
             with mock.patch.object(runner.subprocess, "Popen", return_value=proc) as spawn, \
+                 mock.patch.object(runner, "capture_owned_image_chain",
+                                   return_value=mock.Mock(virtual_size=4096)), \
                  mock.patch.object(runner, "windows_monitor"), \
                  mock.patch.object(runner, "request_windows_collector_phase", side_effect=TimeoutError), \
                  mock.patch.object(runner, "confirm_windows_shutdown") as shutdown, \
@@ -922,8 +1131,10 @@ finally:
                 overlay = root / "overlay.qcow2"
                 overlay.touch()
                 args = runner.parse_args([
-                    "--overlay", str(overlay), "--persist-overlay", "--force-tcg",
+                    "--overlay", str(overlay), "--owned-backing-image", str(overlay),
+                    "--persist-overlay", "--force-tcg",
                     "--firmware", "uefi-gpt", "--distro", "mint", "--run-id", "run-123",
+                    "--platform", "windows11-uefi-gpt",
                     "--ovmf-code", str(overlay), "--ovmf-vars", str(overlay),
                     "--coordinate-windows-collector", "--evidence-dir", tmp,
                     "--receipt", str(root / "receipt.json"),
@@ -984,10 +1195,15 @@ finally:
                 shutdown = [event, event if clean else runner.HarnessError("abnormal QEMU exit")]
                 phases = (runner.LIFECYCLE_PHASES[0], runner.LIFECYCLE_PHASES[3])
                 with mock.patch.object(runner, "LIFECYCLE_PHASES", phases), \
+                     mock.patch.object(runner, "capture_owned_image_chain",
+                                       return_value=mock.Mock(virtual_size=4096)), \
+                     mock.patch.object(runner, "revalidate_owned_image_chain"), \
                      mock.patch.object(runner.subprocess, "Popen", side_effect=start), \
                      mock.patch.object(runner, "windows_monitor"), \
                      mock.patch.object(runner, "SerialConsole", FakeConsole), \
                      mock.patch.object(runner, "confirm_windows_shutdown", side_effect=shutdown), \
+                     mock.patch.object(runner, "verify_windows_identity",
+                                       return_value={"build": "26100", "edition": "Enterprise"}), \
                      mock.patch.object(runner, "offline_bcd", return_value="b" * 64) as audit:
                     receipt = runner.run_lifecycle(args)
 
@@ -1008,8 +1224,10 @@ finally:
             iso = root / "mint.iso"
             iso.write_bytes(b"fixture")
             args = runner.parse_args([
-                "--overlay", str(overlay), "--persist-overlay", "--force-tcg",
+                "--overlay", str(overlay), "--owned-backing-image", str(overlay),
+                "--persist-overlay", "--force-tcg",
                 "--firmware", "uefi-gpt", "--distro", "mint",
+                "--platform", "windows11-uefi-gpt",
                 "--ovmf-code", str(overlay), "--ovmf-vars", str(overlay),
                 "--iso", str(iso), "--iso-sha256", hashlib.sha256(b"fixture").hexdigest(),
                 "--evidence-dir", tmp, "--receipt", str(root / "receipt.json"),
@@ -1032,14 +1250,24 @@ finally:
                 proc.poll.side_effect = [None, 0]
                 return proc
 
-            for interactive, coordinated in ((False, False), (True, False), (False, True), (True, True)):
+            for interactive, coordinated in ((False, True), (True, True)):
                 with self.subTest(interactive=interactive, coordinated=coordinated):
                     args.interactive_linux = interactive
                     args.coordinate_windows_collector = coordinated
                     spawned.clear()
                     with mock.patch.object(runner.subprocess, "Popen", side_effect=start) as spawn, \
+                         mock.patch.object(
+                             runner, "capture_owned_image_chain",
+                             return_value=mock.Mock(virtual_size=4096),
+                         ), \
+                         mock.patch.object(runner, "revalidate_owned_image_chain"), \
                          mock.patch.object(runner, "windows_monitor"), \
+                    mock.patch.object(runner, "SerialConsole"), \
                          mock.patch.object(runner, "request_windows_collector_phase"), \
+                         mock.patch.object(
+                             runner, "verify_windows_identity",
+                             return_value={"build": "26100", "edition": "Enterprise"},
+                         ), \
                          mock.patch.object(runner, "confirm_windows_shutdown_with_console", return_value={
                              "event": "SHUTDOWN", "data": {"guest": True, "reason": "guest-shutdown"},
                          }), \
@@ -1221,6 +1449,8 @@ finally:
                 controlled.chmod(0o700)
             args = runner.parse_args([
                 "--overlay", str(overlay), "--firmware", "uefi-gpt", "--distro", "mint",
+                "--owned-backing-image", str(overlay), "--platform", "windows11-uefi-gpt",
+                "--coordinate-windows-collector",
                 "--live-efi-disk", str(live_efi), "--force-tcg",
                 "--evidence-dir", str(root / "evidence"), "--receipt", str(root / "receipt.json"),
             ])
@@ -1233,6 +1463,8 @@ finally:
                     self.assertFalse((root / "evidence").exists())
 
             with mock.patch.dict(os.environ, {"TMPDIR": str(controlled)}), \
+                 mock.patch.object(runner, "capture_owned_image_chain",
+                                   return_value=mock.Mock(virtual_size=4096)), \
                  mock.patch.object(runner.tempfile, "TemporaryDirectory",
                                    wraps=tempfile.TemporaryDirectory) as temp_factory, \
                  mock.patch.object(runner.boot_harness, "find_ovmf_file",
@@ -1243,6 +1475,8 @@ finally:
             self.assertEqual(list(controlled.iterdir()), [])
 
             with mock.patch.dict(os.environ, {"TMPDIR": str(controlled)}), \
+                 mock.patch.object(runner, "capture_owned_image_chain",
+                                   return_value=mock.Mock(virtual_size=4096)), \
                  mock.patch.object(runner.boot_harness, "find_ovmf_file", return_value=overlay), \
                  mock.patch.object(runner.subprocess, "Popen",
                                    side_effect=runner.HarnessError("intercept QEMU")) as spawn:

@@ -113,6 +113,23 @@ function Send-Serial([string]$Line) {
   }
 }
 
+function Write-WindowsIdentityObservation {
+  $os = Get-CimInstance Win32_OperatingSystem -ErrorAction Stop
+  $version = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion' -ErrorAction Stop
+  $build = [string]$os.BuildNumber
+  $edition = [string]$version.EditionID
+  if ([int]$os.ProductType -ne 1 -or $build -cnotmatch '^[1-9][0-9]{4,5}$' -or
+      $build -cne [string]$version.CurrentBuildNumber -or
+      $edition -cnotmatch '^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$') {
+    throw "Invalid Windows client identity observation"
+  }
+  $observation = [ordered]@{
+    phase = $Phase; runId = $RunId; build = $build; edition = $edition; productType = 1
+  } | ConvertTo-Json -Compress
+  $encoded = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($observation))
+  Send-Serial "GASLUX_WINDOWS_IDENTITY_V1=$encoded"
+}
+
 function Get-FileSha256Lower([string]$Path) {
   $share = [IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete
   $stream = [IO.File]::Open($Path, [IO.FileMode]::Open, [IO.FileAccess]::Read, $share)
@@ -390,6 +407,8 @@ if ($RequireHostPhaseRequest) {
     exit 0
   }
 }
+$stage = "windows_identity"
+Write-WindowsIdentityObservation
 if ($SchedulePostUninstall -and ($Phase -ne "return" -or $ScheduleReturn)) {
   throw "Invalid post-uninstall scheduling phase"
 }
@@ -664,6 +683,61 @@ def parse_kv_markers(
         elif observed != run_id:
             errors.append(f"run_id_mismatch:{observed}!={run_id}")
     return found, errors
+
+
+def parse_windows_identity_observation(
+    serial_text: str, *, run_id: str, phase: str,
+) -> dict[str, Any]:
+    """Parse a phase-bound guest claim; this does not authenticate the guest."""
+    ready = WINDOWS_PHASE_MARKERS.get(phase)
+    if not ready or not run_id:
+        raise ValueError("Invalid Windows identity context")
+    lines = serial_text.splitlines()
+    prefix = "GASLUX_WINDOWS_IDENTITY_V1="
+    positions = [i for i, line in enumerate(lines) if line.startswith(prefix)]
+    start = f"GASLUX_COLLECTOR_START={phase}"
+    run = f"GASLUX_RUN_ID={run_id}"
+    wait = f"GASLUX_COLLECTOR_WAIT={phase}:{run_id}"
+    expected_lines = {
+        "GASLUX_COLLECTOR_START=": start,
+        "GASLUX_RUN_ID=": run,
+        "GASLUX_COLLECTOR_WAIT=": wait,
+    }
+    if (len(positions) != 1
+            or any([line for line in lines if line.startswith(prefix)] != [expected]
+                   for prefix, expected in expected_lines.items())
+            or any(lines.count(line) != (1 if line == ready else 0)
+                   for line in WINDOWS_PHASE_MARKERS.values())
+            or not (lines.index(start) < lines.index(run) < lines.index(wait)
+                    < positions[0] < lines.index(ready))):
+        raise ValueError("Ambiguous or out-of-phase Windows identity observation")
+    encoded = lines[positions[0]][len(prefix):]
+    if not encoded or len(encoded) > 4096:
+        raise ValueError("Invalid Windows identity size")
+
+    def unique_pairs(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+        result: dict[str, Any] = {}
+        for key, value in pairs:
+            if key in result:
+                raise ValueError("Duplicate Windows identity field")
+            result[key] = value
+        return result
+
+    try:
+        value = json.loads(base64.b64decode(encoded, validate=True).decode("utf-8"),
+                           object_pairs_hook=unique_pairs)
+    except (ValueError, UnicodeError, binascii.Error) as exc:
+        raise ValueError("Malformed Windows identity observation") from exc
+    if (not isinstance(value, dict)
+            or set(value) != {"phase", "runId", "build", "edition", "productType"}
+            or value["phase"] != phase or value["runId"] != run_id
+            or type(value["productType"]) is not int or value["productType"] != 1
+            or not isinstance(value["build"], str)
+            or not re.fullmatch(r"[1-9][0-9]{4,5}", value["build"])
+            or not isinstance(value["edition"], str)
+            or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}", value["edition"])):
+        raise ValueError("Invalid Windows client identity observation")
+    return value
 
 
 def parse_windows_integrity_markers(serial_text: str) -> dict[str, str]:

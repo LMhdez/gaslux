@@ -28,6 +28,37 @@ identity and independently verified guest OS identity bound to the run.
 This is in addition to the missing product transaction binding and consistent
 overlay/OVMF checkpoint; it does not authorize guest writes or Linux handoff.
 
+### Candidate Windows identity cross-check (2026-12-25 UTC)
+
+The local candidate based on #619
+`a3ccb96f7f06e9b4b40a93bfdbba97492db4c950` requires the requested platform,
+owned backing-chain witness and coordinated collector outside dry-run. After
+each Windows phase's clean QMP shutdown and chain revalidation, the runner
+compares the phase/run-bound guest-reported client build and edition against
+the stopped overlay's read-only Windows SOFTWARE and SYSTEM registry hives.
+It rejects non-client ProductType, disagreement, missing or ambiguous phase
+evidence, and builds inconsistent with the requested platform (Windows 10
+19041–21999, Windows 11 22000 or newer). Return and post-uninstall must also
+match the baseline build and edition. The platform selects a Windows family,
+not a specific edition; the reported edition is compared, not pre-authorized.
+
+The registry is a second observation of guest-controlled state, **not an
+authenticated independent identity**. Guest compromise, unauthenticated
+backing provenance and same-UID races remain outside this check. Collector
+preparation and baseline work can occur before the post-shutdown comparison.
+The receipt explicitly records `windows_identity_authenticated=false`;
+`trusted_transaction_binding_unavailable` and the existing checkpoint and
+release gates remain closed. These changes have not been tested with a real
+Windows guest, libguestfs registry hive or protected workflow.
+On the Windows development host, the lifecycle, guest-seed, Windows collector
+and VM-matrix workflow unittest selection ran 82 tests: 69 passed and 13
+skipped; three POSIX-only cases were excluded. The new offline registry tests
+mock libguestfs, and the collector test mocks Windows identity APIs. The
+existing dispatch-only `owned_qcow2_contracts` job now selects the new Python
+tests, but has not run on this candidate.
+Full-file Ruff reported 146 findings; a line-based diff check found none
+starting on changed lines. This is not a clean full-file lint result.
+
 ## QMP process identity follow-up (2026-12-25 09:20 UTC)
 
 On the local child of [#619 head `96a707f98b17828e8aa49a1614c1480014115183`](https://github.com/LMhdez/gaslux/pull/619),

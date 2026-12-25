@@ -761,6 +761,103 @@ def offline_bcd(overlay: Path, esp_hash: str) -> str:
             guest.close()
 
 
+def offline_windows_identity(overlay: Path) -> dict[str, str]:
+    """Read Windows client identity from the stopped overlay, not from serial."""
+    validate_regular_file_path(overlay, "overlay", must_exist=True)
+    import guestfs
+
+    guest = guestfs.GuestFS(python_return_dict=True)
+    hive_open = False
+    try:
+        guest.add_drive_opts(str(overlay), format="qcow2", readonly=True)
+        guest.launch()
+        roots = guest.inspect_os()
+        if len(roots) != 1 or guest.inspect_get_type(roots[0]) != "windows":
+            raise HarnessError("Expected exactly one offline Windows installation")
+        guest.mount_ro(roots[0], "/")
+        systemroot = guest.inspect_get_windows_systemroot(roots[0])
+        if (not systemroot.startswith("/") or "\\" in systemroot
+                or any(part in (".", "..") for part in systemroot.split("/"))):
+            raise HarnessError("Invalid offline Windows system root")
+
+        def registry_value(hive: str, keys: tuple[str, ...], name: str, *, integer: bool = False):
+            nonlocal hive_open
+            path = guest.case_sensitive_path(f"{systemroot}/System32/config/{hive}")
+            guest.hivex_open(path)
+            hive_open = True
+            try:
+                node = guest.hivex_root()
+                for key in keys:
+                    node = guest.hivex_node_get_child(node, key)
+                    if not node:
+                        raise HarnessError("Missing offline Windows registry key")
+                value = guest.hivex_node_get_value(node, name)
+                if not value:
+                    raise HarnessError("Missing offline Windows registry value")
+                if guest.hivex_value_type(value) != (4 if integer else 1):
+                    raise HarnessError("Unexpected offline Windows registry value type")
+                if integer:
+                    raw = guest.hivex_value_value(value)
+                    if not isinstance(raw, bytes) or len(raw) != 4:
+                        raise HarnessError("Invalid offline Windows registry DWORD")
+                    return int.from_bytes(raw, "little")
+                return guest.hivex_value_string(value)
+            finally:
+                guest.hivex_close()
+                hive_open = False
+
+        version_key = ("Microsoft", "Windows NT", "CurrentVersion")
+        build = registry_value("SOFTWARE", version_key, "CurrentBuildNumber")
+        edition = registry_value("SOFTWARE", version_key, "EditionID")
+        control = registry_value("SYSTEM", ("Select",), "Current", integer=True)
+        if not isinstance(control, int) or not 1 <= control <= 999:
+            raise HarnessError("Invalid offline Windows control set")
+        product = registry_value(
+            "SYSTEM", (f"ControlSet{control:03d}", "Control", "ProductOptions"), "ProductType"
+        )
+        if (not isinstance(build, str) or not re.fullmatch(r"[1-9][0-9]{4,5}", build)
+                or not isinstance(edition, str)
+                or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}", edition)
+                or not isinstance(product, str) or product.casefold() != "winnt"):
+            raise HarnessError("Invalid offline Windows client identity")
+        return {"build": build, "edition": edition}
+    finally:
+        if hive_open:
+            guest.hivex_close()
+        try:
+            guest.shutdown()
+        finally:
+            guest.close()
+
+
+def verify_windows_identity(
+    serial_text: str, overlay: Path, *, platform: str, run_id: str, phase: str,
+    baseline: dict[str, str] | None = None,
+) -> dict[str, str]:
+    """Compare a phase-bound guest claim to a read-only offline registry observation."""
+    try:
+        claim = guest_seed.parse_windows_identity_observation(
+            serial_text, run_id=run_id, phase=phase
+        )
+    except ValueError as exc:
+        raise HarnessError("Invalid Windows identity claim") from exc
+    if platform not in VALID_PLATFORMS:
+        raise HarnessError("Invalid requested Windows platform")
+    if phase != "baseline" and baseline is None:
+        raise HarnessError("Missing baseline Windows identity")
+    offline = offline_windows_identity(overlay)
+    if (claim["build"] != offline["build"]
+            or claim["edition"].casefold() != offline["edition"].casefold()):
+        raise HarnessError("Guest and offline Windows identity disagree")
+    build = int(offline["build"])
+    if ((platform.startswith("windows10-") and not 19041 <= build < 22000)
+            or (platform.startswith("windows11-") and build < 22000)):
+        raise HarnessError("Windows build does not match requested platform")
+    if baseline is not None and offline != baseline:
+        raise HarnessError("Windows identity changed since baseline")
+    return offline
+
+
 @contextmanager
 def windows_monitor(path: Path, proc: subprocess.Popen[Any]):
     """Subscribe to the launched QEMU's monitor before collection."""
@@ -1237,6 +1334,12 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
 
     run_id = (getattr(args, "run_id", None) or "").strip() or uuid.uuid4().hex
     coordinate_windows = bool(getattr(args, "coordinate_windows_collector", False))
+    platform = getattr(args, "platform", None)
+    if not args.dry_run and (
+        platform not in VALID_PLATFORMS or not platform.endswith(args.firmware)
+        or not coordinate_windows or not backing_image
+    ):
+        raise HarnessError("Windows platform, owned backing and coordinated collector are required")
     if coordinate_windows and not RUN_ID_RE.fullmatch(run_id):
         raise HarnessError("Windows collector coordination requires a safe run ID")
     interactive_linux = bool(getattr(args, "interactive_linux", False))
@@ -1288,6 +1391,7 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
         post_uninstall_result: dict[str, Any] | None = None
         prior_ok = True
         baseline_chain_revalidated = False
+        baseline_windows_identity: dict[str, str] | None = None
 
         for phase_index, phase in enumerate(LIFECYCLE_PHASES):
             serial_log = evidence_dir / f"{phase.name}-serial.log"
@@ -1559,6 +1663,8 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
 
             guest_ok = windows and matched_all and shutdown_event is not None
             offline_error = None
+            identity_error = None
+            identity_observation: dict[str, str] | None = None
             if guest_ok:
                 try:
                     if not persist_overlay:
@@ -1567,6 +1673,21 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
                         revalidate_owned_image_chain(owned_chain)
                         if phase.name == "base_windows_boot":
                             baseline_chain_revalidated = True
+                    try:
+                        identity_observation = verify_windows_identity(
+                            serial_log.read_text(encoding="utf-8", errors="replace"), overlay,
+                            platform=platform, run_id=run_id,
+                            phase="baseline" if phase.name == "base_windows_boot" else "return",
+                            baseline=(
+                                baseline_windows_identity
+                                if phase.name != "base_windows_boot" else None
+                            ),
+                        )
+                        if phase.name == "base_windows_boot":
+                            baseline_windows_identity = identity_observation
+                    except Exception as exc:
+                        identity_error = f"{type(exc).__name__}: {exc}"
+                        raise
                     guest_hashes = guest_seed.parse_windows_integrity_markers(
                         serial_log.read_text(encoding="utf-8", errors="replace"))
                     if not all(key in guest_hashes for key in guest_seed.GUEST_FIELDS):
@@ -1575,9 +1696,12 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
                     if offline[phase.name] != offline["base_windows_boot"]:
                         raise HarnessError("Offline BCD changed after Windows return")
                 except Exception as exc:
-                    offline_error = f"{type(exc).__name__}: {exc}"
                     matched_all = False
-                    missing.append("offline_bcd")
+                    if identity_error:
+                        missing.append("windows_identity")
+                    else:
+                        offline_error = f"{type(exc).__name__}: {exc}"
+                        missing.append("offline_bcd")
 
             elapsed_seconds = round(time.monotonic() - phase_started, 2)
             serial_bytes = serial_log.stat().st_size if serial_log.is_file() else 0
@@ -1588,6 +1712,8 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
             )
             if matched_all:
                 diagnosis = "ok"
+            elif identity_error:
+                diagnosis = "windows_identity_failed"
             elif offline_error:
                 diagnosis = "offline_bcd_failed"
             elif "windows_clean_shutdown" in missing:
@@ -1616,6 +1742,8 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
                         "qmp_shutdown_event": shutdown_event,
                         "offline_bcd_sha256": offline.get(phase.name),
                         "offline_error": offline_error,
+                        "windows_identity_observation": identity_observation,
+                        "windows_identity_error": identity_error,
                     } if windows else {}),
                     **({"clean_shutdown_verified": matched_all and shutdown_event is not None,
                         "qmp_shutdown_event": shutdown_event,
@@ -1720,6 +1848,11 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
                                 pu_bcd = post_uninstall_offline_bcd(
                                     pu_proc, pu_monitor, pu_log, overlay, pu_console, owned_chain
                                 )
+                                verify_windows_identity(
+                                    pu_log.read_text(encoding="utf-8", errors="replace"), overlay,
+                                    platform=platform, run_id=run_id, phase="post_uninstall",
+                                    baseline=baseline_windows_identity,
+                                )
                                 if pu_bcd != offline.get("base_windows_boot"):
                                     raise HarnessError("Offline BCD changed after uninstall")
                                 pu_flags, _, _ = guest_seed.verify_windows_integrity_pair(
@@ -1802,6 +1935,8 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
             "distro": args.distro,
             "os_release_id": guest_seed.expected_os_release_id(args.distro),
             "firmware": args.firmware,
+            "windows_platform_requested": platform,
+            "windows_identity_authenticated": False,
             "candidate_head": candidate_head,
             "base_sha": base_sha,
             "status": "dry_run_validated" if args.dry_run else (
@@ -1846,6 +1981,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--owned-backing-image",
                         help="Optional QCOW2 backing file in the overlay's private workspace.")
     parser.add_argument("--firmware", required=True, choices=boot_harness.SUPPORTED_FIRMWARES)
+    parser.add_argument("--platform", choices=VALID_PLATFORMS,
+                        help="Requested Windows client platform; required outside dry-run.")
     parser.add_argument("--distro", required=True)
     parser.add_argument("--run-id", help="Optional unique run identifier bound into guest evidence.")
     parser.add_argument("--candidate-head", help="Optional 40-hex exact candidate HEAD SHA to bind.")

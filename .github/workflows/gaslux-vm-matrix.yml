@@ -72,6 +72,10 @@ jobs:
             auto_tests.tests.test_gaslux_vm_lifecycle_runner.VmLifecycleRunnerTests.test_preparation_rejects_bad_overlay_before_customize_or_qemu \
             auto_tests.tests.test_gaslux_vm_lifecycle_runner.VmLifecycleRunnerTests.test_created_invalid_overlay_stops_before_customize_and_guest \
             auto_tests.tests.test_gaslux_vm_lifecycle_runner.VmLifecycleRunnerTests.test_preparation_checks_chain_before_and_after_customization \
+            auto_tests.tests.test_gaslux_vm_lifecycle_runner.VmLifecycleRunnerTests.test_windows_identity_requires_phase_binding_offline_agreement_and_platform \
+            auto_tests.tests.test_gaslux_vm_lifecycle_runner.VmLifecycleRunnerTests.test_offline_windows_identity_reads_owned_guest_registry_readonly \
+            auto_tests.tests.test_gaslux_vm_lifecycle_runner.VmLifecycleRunnerTests.test_baseline_consumes_identity_and_blocks_handoff_on_mismatch \
+            auto_tests.tests.test_gaslux_vm_lifecycle_runner.VmLifecycleRunnerTests.test_identity_preconditions_reject_before_qemu \
             auto_tests.tests.test_gaslux_vm_lifecycle_runner.VmLifecycleRunnerTests.test_linux_handoff_never_starts_without_host_transaction_binding \
             auto_tests.tests.test_gaslux_vm_matrix_workflow
 

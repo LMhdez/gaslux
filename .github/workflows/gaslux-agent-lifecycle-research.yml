@@ -911,6 +911,7 @@ jobs:
             --overlay "$OVERLAY_IMG"
             --owned-backing-image "$WORKDIR/windows-base.qcow2"
             --firmware "$FIRMWARE"
+            --platform "$PLATFORM"
             --distro "$ROLE"
             --run-id "$run_id"
             --base-sha "$base_sha"

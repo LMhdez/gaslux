@@ -78,6 +78,7 @@ function Read-PartitionHash {
 }
 function Get-WinREHash { 'b' * 64 }
 function Get-CanaryHash { 'c' * 64 }
+function Write-WindowsIdentityObservation {}
 function Write-DiskGeometry {}
 function Write-StorageSnapshot {
   if ($env:GASLUX_TEST_STORAGE_FAIL -eq '1') { throw 'storage read failed' }
@@ -156,6 +157,7 @@ function Register-ScheduledTask {
             failed = invoke(return_args, host_request="FAULT")
             self.assertIn("GASLUX_COLLECTOR_ERROR=return/host_phase_request", failed.stdout)
             self.assertNotIn("GASLUX_SHUTDOWN_REQUEST=", failed.stdout)
+
             returned = invoke(return_args, host_request="return:run-123")
             post_args = scheduled_args(returned)
             self.assertIn("TASK_TRIGGER=startup USER=SYSTEM LEVEL=Highest FORCE=True", returned.stdout)
@@ -182,6 +184,51 @@ function Register-ScheduledTask {
             failed = invoke(return_args, fail_storage=True, host_request="return:run-123")
             self.assertIn("GASLUX_COLLECTOR_ERROR=return/storage", failed.stdout)
             self.assertNotIn("GASLUX_WINDOWS_RETURN_OK", failed.stdout)
+
+    def test_windows_identity_collector_rejects_nonclient_and_inconsistent_build(self):
+        source = seed.WINDOWS_COLLECTOR_PS1
+        start = source.index("function Write-WindowsIdentityObservation {")
+        end = source.index("function Get-FileSha256Lower", start)
+        mocks = r"""
+$ErrorActionPreference = 'Stop'
+$Phase = 'baseline'
+$RunId = 'run-123'
+function Send-Serial([string]$Line) { Write-Host $Line }
+function Get-CimInstance {
+  [pscustomobject]@{ ProductType=[int]$env:TEST_PRODUCT; BuildNumber=$env:TEST_BUILD }
+}
+function Get-ItemProperty {
+  [pscustomobject]@{ EditionID='Enterprise'; CurrentBuildNumber=$env:TEST_REG_BUILD }
+}
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            script = Path(tmp) / "identity.ps1"
+            script.write_text(
+                mocks + source[start:end] + "\nWrite-WindowsIdentityObservation\n", encoding="utf-8"
+            )
+            for product, build, reg_build, accepted in (
+                ("1", "26100", "26100", True),
+                ("3", "26100", "26100", False),
+                ("1", "26100", "19045", False),
+                ("1", "invalid", "invalid", False),
+            ):
+                with self.subTest(product=product, build=build, reg_build=reg_build):
+                    env = os.environ.copy()
+                    env.update(TEST_PRODUCT=product, TEST_BUILD=build, TEST_REG_BUILD=reg_build)
+                    result = subprocess.run(
+                        [POWERSHELL, "-NoProfile", "-NonInteractive", "-File", str(script)],
+                        capture_output=True, text=True, timeout=30, env=env,
+                    )
+                    self.assertEqual(
+                        result.returncode == 0, accepted, result.stdout + result.stderr
+                    )
+                    if accepted:
+                        encoded = result.stdout.strip().split("=", 1)[1]
+                        value = json.loads(base64.b64decode(encoded))
+                        self.assertEqual(value, {
+                            "phase": "baseline", "runId": "run-123", "build": "26100",
+                            "edition": "Enterprise", "productType": 1,
+                        })
 
     def test_storage_snapshot_collects_both_disks_and_binds_windows_selector(self):
         source = seed.WINDOWS_COLLECTOR_PS1
