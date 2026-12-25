@@ -719,6 +719,42 @@ schema validity as authentication; later phases also need separately
 revalidated ownership and exact geometry. The present infrastructure does not
 demonstrate those prerequisites.
 
+#### Canonical ledger parser follow-up (2026-12-25 03:37 UTC)
+
+The follow-up to #619 parent
+[`5a9a69c4362ea316ad0c2c9599eb327321db1fba`](https://github.com/LMhdez/gaslux/commit/5a9a69c4362ea316ad0c2c9599eb327321db1fba)
+loads the existing live state validator and schema, then requires its actual
+`succeeded`/`complete` terminal state. It rejects the former noncanonical
+fixture, incomplete or reordered steps, unexpected fields, malformed states
+and duplicate JSON keys. Missing/unusable validator dependencies fail closed.
+The host Actions run ID is no longer compared to a nonexistent ledger
+`recoveryRunId`; the returned plan ID and status are explicitly labeled
+`guest_serial_untrusted`. The protected job installs `python3-jsonschema` for
+its system Python, but that job was **not run** in this follow-up.
+
+RED: the two focused parser tests against `5a9a69c4` showed the canonical
+synthetic ledger rejected and the old noncanonical fixture accepted. GREEN:
+both parser tests, the valid guest-snapshot deny test, malformed-geometry
+test and lifecycle dry-run test passed (five unittest cases). Three existing
+live-state tests for ordering, forged terminal states and unknown fields also
+passed. YAML parsing, both modified protected-job Bash blocks' `bash -n`, and
+`git diff --check` passed. Ruff still reports pre-existing violations in both
+Python files, with no increase in rule counts.
+
+```text
+python -m unittest auto_tests.tests.test_gaslux_vm_lifecycle_runner.VmLifecycleRunnerTests.test_parse_transaction_ledger_positive_and_negative auto_tests.tests.test_gaslux_vm_lifecycle_runner.VmLifecycleRunnerTests.test_parse_transaction_ledger_rejects_noncanonical_fixture auto_tests.tests.test_gaslux_vm_guest_seed.VmGuestSeedTests.test_geometry_denies_guest_snapshot_without_host_transaction_binding auto_tests.tests.test_gaslux_vm_guest_seed.VmGuestSeedTests.test_verify_windows_geometry auto_tests.tests.test_gaslux_vm_lifecycle_runner.VmLifecycleRunnerTests.test_dry_run_builds_all_six_phases_and_stays_unverified
+python -m pytest -q -p no:cacheprovider auto_tests/tests/test_installation_contracts.py::test_live_state_rejects_out_of_order_and_incomplete_success auto_tests/tests/test_installation_contracts.py::test_live_state_rejects_forged_incomplete_terminal_states auto_tests/tests/test_installation_contracts.py::test_live_state_runtime_rejects_properties_outside_the_shared_schema
+```
+
+Local Windows `python -I` excluded the user-site `jsonschema` and correctly
+failed closed; with that local dependency explicitly added for the test,
+isolated parser/schema loading passed. This does not demonstrate Ubuntu's
+package installation or guest execution. Schema validation is not producer
+authentication, the serial ledger remains optional, and neither geometry
+comparison nor `full_lifecycle_verified` can succeed without the independent
+host binding described above. No VM, protected workflow or physical disk was
+used.
+
 ### Nobara guest lifecycle follow-up (2026-12-24 20:34 UTC)
 
 The existing [Nobara lab workflow](https://github.com/LMhdez/gaslux/actions/runs/51662571893)

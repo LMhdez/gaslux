@@ -628,32 +628,85 @@ class VmLifecycleRunnerTests(unittest.TestCase):
             runner.select_boot_entry_number(dup_efi, "Windows Boot Manager")
 
     def test_parse_transaction_ledger_positive_and_negative(self):
-        valid = json.dumps({
+        valid = {
             "schemaVersion": 1,
             "planId": "a" * 32,
-            "status": "completed",
-            "phase": "completed",
-            "completedSteps": ["windows.preflight-verified", "linux.completed"],
+            "revision": 28,
+            "status": "succeeded",
+            "phase": "complete",
+            "activeStep": None,
+            "completedSteps": [
+                "windows.preflight-verified",
+                "windows.artifacts-verified",
+                "windows.recovery-armed",
+                "windows.system-volume-shrunk",
+                "windows.installer-partition-created",
+                "windows.live-media-prepared",
+                "windows.temporary-boot-prepared",
+                "live.preflight-verified",
+                "live.installer-partition-expanded",
+                "live.target-filesystem-created",
+                "live.distribution-extracted",
+                "target.system-configured",
+                "target.bootloader-installed",
+                "target.installation-verified",
+            ],
+            "compensatedSteps": [],
             "failure": None,
-            "recoveryRunId": "run-1",
-        })
-        parsed = runner.parse_transaction_ledger(valid, expected_run_id="run-1")
-        self.assertEqual(parsed["status"], "completed")
+            "updatedAtUtc": "2026-12-25T03:00:00Z",
+        }
+        parsed = runner.parse_transaction_ledger(json.dumps(valid))
+        self.assertEqual(parsed, valid)
 
         for label, bad in (
             ("invalid_json", "{not-json"),
             ("not_object", "[]"),
-            ("incomplete_status", json.dumps({"status": "running", "phase": "completed", "completedSteps": ["a"]})),
-            ("incomplete_phase", json.dumps({"status": "completed", "phase": "live", "completedSteps": ["a"]})),
-            ("has_failure", json.dumps({"status": "completed", "phase": "completed", "completedSteps": ["a"], "failure": {"msg": "boom"}})),
-            ("empty_steps", json.dumps({"status": "completed", "phase": "completed", "completedSteps": []})),
-            ("wrong_run_id", valid),
+            ("duplicate_json_key", json.dumps(valid)[:-1] + ', "planId": "' + "a" * 32 + '"}'),
+            ("wrong_status", json.dumps({**valid, "status": "running"})),
+            ("wrong_phase", json.dumps({**valid, "phase": "live"})),
+            ("unknown_property", json.dumps({**valid, "recoveryRunId": "a" * 32})),
+            ("missing_revision", json.dumps({k: v for k, v in valid.items() if k != "revision"})),
+            ("invalid_plan_id", json.dumps({**valid, "planId": "run-1"})),
+            ("missing_step", json.dumps({**valid, "completedSteps": valid["completedSteps"][:-1]})),
+            ("duplicate_step", json.dumps({
+                **valid, "completedSteps": valid["completedSteps"] + [valid["completedSteps"][0]],
+            })),
+            ("out_of_order", json.dumps({**valid, "completedSteps": valid["completedSteps"][::-1]})),
+            ("active_step", json.dumps({**valid, "activeStep": "target.installation-verified"})),
+            ("invalid_time", json.dumps({**valid, "updatedAtUtc": "not-a-time"})),
+            ("has_failure", json.dumps({
+                **valid, "failure": {"code": "x", "message": "failure", "component": "live"},
+            })),
         ):
-            with self.subTest(label=label):
-                with self.assertRaises(runner.HarnessError):
-                    runner.parse_transaction_ledger(
-                        bad, expected_run_id="run-999" if label == "wrong_run_id" else "run-1"
-                    )
+            with self.subTest(label=label), self.assertRaises(runner.HarnessError):
+                runner.parse_transaction_ledger(bad)
+
+        with mock.patch.object(
+            runner.importlib.util, "spec_from_file_location", return_value=None
+        ), self.assertRaisesRegex(runner.HarnessError, "validator"):
+            runner.parse_transaction_ledger(json.dumps(valid))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            log = Path(tmp) / "serial.log"
+            log.write_text("GASLUX_INSTALLER_RC=0\nGASLUX_LEDGER_JSON=" +
+                           json.dumps(valid) + "\n", encoding="utf-8")
+            console = mock.Mock(log_path=log)
+            info = runner._drive_linux_phase(
+                phase_name="linux_install_handoff", console=console, distro="mint",
+                run_id="51714971866-1", linux_user="gaslux", linux_password="", timeout_s=1,
+            )
+            self.assertEqual(info["plan_id"], "a" * 32)
+            self.assertEqual(info["ledger_source"], "guest_serial_untrusted")
+
+    def test_parse_transaction_ledger_rejects_noncanonical_fixture(self):
+        noncanonical = json.dumps({
+            "schemaVersion": 1, "planId": "a" * 32, "status": "completed",
+            "phase": "completed",
+            "completedSteps": ["windows.preflight-verified", "linux.completed"],
+            "failure": None, "recoveryRunId": "run-1",
+        })
+        with self.assertRaises(runner.HarnessError):
+            runner.parse_transaction_ledger(noncanonical)
 
     def test_confirm_guest_shutdown_handles_reset_and_forced_exit(self):
         def evt(name, **data):

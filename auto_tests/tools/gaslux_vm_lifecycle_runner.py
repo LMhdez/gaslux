@@ -22,6 +22,7 @@ import argparse
 from contextlib import contextmanager
 from dataclasses import dataclass
 import hashlib
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -305,28 +306,40 @@ def select_boot_entry_number(efibootmgr_output: str, target_substring: str) -> s
     return matches[0]
 
 
-def parse_transaction_ledger(ledger_text: str, *, expected_run_id: str | None = None) -> dict[str, Any]:
-    """Validate an installation-state.json ledger snapshot fail-closed."""
+def parse_transaction_ledger(ledger_text: str) -> dict[str, Any]:
+    """Validate a guest ledger observation, without authenticating its origin."""
+    def reject_duplicate_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+        result: dict[str, Any] = {}
+        for key, value in pairs:
+            if key in result:
+                raise ValueError(f"duplicate JSON key: {key}")
+            result[key] = value
+        return result
+
     try:
-        data = json.loads(ledger_text)
-    except (ValueError, TypeError) as exc:
+        data = json.loads(ledger_text, object_pairs_hook=reject_duplicate_keys)
+    except (ValueError, TypeError, RecursionError) as exc:
         raise HarnessError(f"Invalid installation ledger JSON: {exc}") from exc
-    if not isinstance(data, dict):
-        raise HarnessError("Installation ledger must be a JSON object")
-    status = str(data.get("status", "")).strip().lower()
-    phase = str(data.get("phase", "")).strip().lower()
-    completed = data.get("completedSteps")
-    if status != "completed" or phase != "completed":
-        raise HarnessError(f"Incomplete installation ledger: status={status!r} phase={phase!r}")
-    if data.get("failure") is not None:
-        raise HarnessError(f"Installation ledger records failure: {data.get('failure')!r}")
-    if not isinstance(completed, list) or not completed:
-        raise HarnessError("Installation ledger has no completedSteps")
-    if expected_run_id is not None and data.get("recoveryRunId") not in (None, expected_run_id):
+    live_dir = TOOLS_DIR.parent.parent / "assets" / "live"
+    validator_path = live_dir / "libertix-installation-state.py"
+    try:
+        spec = importlib.util.spec_from_file_location("gaslux_live_state_validator", validator_path)
+        if spec is None or spec.loader is None:
+            raise ImportError("cannot load canonical installation-state validator")
+        validator = importlib.util.module_from_spec(spec)
+        sys.path.insert(0, str(live_dir))
+        try:
+            spec.loader.exec_module(validator)
+        finally:
+            sys.path.remove(str(live_dir))
+        state = validator.validate_state(data)
+    except Exception as exc:
         raise HarnessError(
-            f"Ledger recoveryRunId mismatch: {data.get('recoveryRunId')!r} != {expected_run_id!r}"
-        )
-    return data
+            f"Invalid or unavailable canonical installation ledger validator: {exc}"
+        ) from exc
+    if state["status"] != "succeeded" or state["phase"] != "complete":
+        raise HarnessError("Installation ledger is not in the succeeded/complete state")
+    return state
 
 
 def build_phase_qemu_command(
@@ -729,9 +742,10 @@ def _drive_linux_phase(
             raise HarnessError(f"Installer exited non-zero: {rc!r}")
         ledger_raw = kv.get("GASLUX_LEDGER_JSON")
         if ledger_raw:
-            ledger = parse_transaction_ledger(ledger_raw, expected_run_id=run_id)
+            ledger = parse_transaction_ledger(ledger_raw)
             info["ledger_status"] = ledger.get("status")
             info["plan_id"] = ledger.get("planId")
+            info["ledger_source"] = "guest_serial_untrusted"
         console.sendline("systemctl poweroff || poweroff")
         return info
 
