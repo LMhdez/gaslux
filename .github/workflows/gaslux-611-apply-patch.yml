@@ -1,0 +1,29 @@
+name: gaslux-611-apply-patch
+on:
+  push:
+    branches:
+      - fix/611-protected-acceptance-20261225
+    paths:
+      - '.github/workflows/gaslux-611-apply-patch.yml'
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: fix/611-protected-acceptance-20261225
+          fetch-depth: 0
+      - name: Apply staged acceptance patch
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git apply --check .gaslux-acceptance/patches/0001.patch
+          git apply .gaslux-acceptance/patches/0001.patch
+          rm -rf .gaslux-acceptance
+          rm .github/workflows/gaslux-611-apply-patch.yml
+          git add -A
+          git commit -m "fix(vm): harden protected lifecycle evidence, geometry and gates for #611"
+          git push origin HEAD:refs/heads/fix/611-protected-acceptance-20261225
