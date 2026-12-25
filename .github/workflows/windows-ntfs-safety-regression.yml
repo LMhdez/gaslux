@@ -8,6 +8,9 @@ on:
     paths:
       - 'assets/live/libertix_windows_sharing.py'
       - 'auto_tests/tests/test_windows_sharing_inventory.py'
+      - 'auto_tests/tools/ntfs3g_loopback_integration.py'
+      - 'auto_tests/tests/test_ntfs3g_loopback_integration.py'
+      - 'auto_tests/pyproject.toml'
       - '.github/workflows/windows-ntfs-safety-regression.yml'
   pull_request:
     branches:
@@ -15,6 +18,9 @@ on:
     paths:
       - 'assets/live/libertix_windows_sharing.py'
       - 'auto_tests/tests/test_windows_sharing_inventory.py'
+      - 'auto_tests/tools/ntfs3g_loopback_integration.py'
+      - 'auto_tests/tests/test_ntfs3g_loopback_integration.py'
+      - 'auto_tests/pyproject.toml'
       - '.github/workflows/windows-ntfs-safety-regression.yml'
 
 permissions:
@@ -32,9 +38,9 @@ jobs:
         run: python3 -m pip install 'pytest==9.0.2' 'jsonschema==4.25.1' 'ruff==0.13.3' 'pyyaml==6.0.2'
       - name: Compile and lint static-only sharing gate
         run: |
-          python3 -m compileall -q assets/live/libertix_windows_sharing.py auto_tests/tests/test_windows_sharing_inventory.py
-          python3 -m ruff check --config auto_tests/pyproject.toml assets/live/libertix_windows_sharing.py auto_tests/tests/test_windows_sharing_inventory.py
-          python3 -m ruff format --check --config auto_tests/pyproject.toml assets/live/libertix_windows_sharing.py auto_tests/tests/test_windows_sharing_inventory.py
+          python3 -m compileall -q assets/live/libertix_windows_sharing.py auto_tests/tests/test_windows_sharing_inventory.py auto_tests/tools/ntfs3g_loopback_integration.py auto_tests/tests/test_ntfs3g_loopback_integration.py
+          python3 -m ruff check --config auto_tests/pyproject.toml assets/live/libertix_windows_sharing.py auto_tests/tests/test_windows_sharing_inventory.py auto_tests/tools/ntfs3g_loopback_integration.py auto_tests/tests/test_ntfs3g_loopback_integration.py
+          python3 -m ruff format --check --config auto_tests/pyproject.toml assets/live/libertix_windows_sharing.py auto_tests/tests/test_windows_sharing_inventory.py auto_tests/tools/ntfs3g_loopback_integration.py auto_tests/tests/test_ntfs3g_loopback_integration.py
           python3 - <<'PY'
           from pathlib import Path
           import yaml
@@ -52,4 +58,4 @@ jobs:
           print('OFFLINE_ONLY: no privileged loopback or QEMU operations')
           PY
       - name: Actual NTFS sharing and plan-contract unit tests
-        run: python3 -m pytest -q auto_tests/tests/test_windows_sharing_inventory.py auto_tests/tests/test_installation_contracts.py
+        run: python3 -m pytest -q auto_tests/tests/test_windows_sharing_inventory.py auto_tests/tests/test_installation_contracts.py auto_tests/tests/test_ntfs3g_loopback_integration.py

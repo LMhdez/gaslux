@@ -335,6 +335,31 @@ def test_existing_windows_mount_requires_readonly_norecover_and_known_options(
     assert calls[0][-1] == "TARGET,FSTYPE,OPTIONS"
 
 
+def test_new_readonly_mount_uses_the_shared_ntfs3g_command(sharing, monkeypatch, tmp_path):
+    calls = []
+
+    class TemporaryDirectory:
+        def __enter__(self):
+            return str(tmp_path)
+
+        def __exit__(self, exc_type, exc_value, traceback):
+            return False
+
+    def fake_run(*arguments, **kwargs):
+        calls.append(arguments)
+        return ""
+
+    device = Path("/dev/mock")
+    monkeypatch.setattr(sharing, "run", fake_run)
+    monkeypatch.setattr(
+        sharing.tempfile, "TemporaryDirectory", lambda **kwargs: TemporaryDirectory()
+    )
+    with sharing.readonly_volume(device) as mount:
+        assert mount == tmp_path
+
+    assert ("mount", "-t", "ntfs-3g", "-o", "ro,norecover", str(device), str(tmp_path)) in calls
+
+
 def test_existing_windows_mount_rejects_ambiguous_findmnt_state(sharing, monkeypatch, tmp_path):
     def fake_run(*arguments, **kwargs):
         assert arguments[:4] == ("findmnt", "-J", "-S", "/dev/mock")
