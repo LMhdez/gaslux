@@ -136,6 +136,8 @@ class RfbReader:
                 encoded = io.BytesIO()
                 canvas.save(encoded, format="PNG")
                 return encoded.getvalue()
+        except Refusal:
+            raise
         except (OSError, struct.error, ValueError) as exc:
             raise Refusal(f"VNC observation refused: {type(exc).__name__}") from exc
 

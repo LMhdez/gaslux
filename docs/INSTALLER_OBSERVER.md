@@ -52,6 +52,10 @@ the sealed Unix endpoint and checks `SO_PEERCRED` on the same connection before
 RFB traffic. Same-UID interference and guest identity remain outside that proof;
 guest input remains refused. The frozen `uv` lock was also synchronized with the
 project's declared dependencies. Both changes require validation on their own SHA.
+Linux [run 51733476252](https://github.com/LMhdez/gaslux/actions/runs/51733476252)
+on `eef3dcc1f1bf7173b4c9b155b62838369f7d0421` passed the frozen dependency
+step but failed the wrong-peer regression: the refusal was wrapped as a generic
+`ValueError`. The subsequent fix preserves the refusal and requires a new run.
 
 This component audits installer UI evidence without running an installer, modifying
 disks or modifying Windows. It continues the Q4OS Calamares investigation of
