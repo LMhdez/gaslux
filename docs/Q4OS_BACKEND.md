@@ -45,3 +45,35 @@ Official Q4OS sources:
 - https://q4os.org/blog.html
 - https://q4os.org/dqa007.html
 - https://www.q4os.org/forum/viewtopic.php?pid=35537
+- https://www.q4os.org/forum/viewtopic.php?id=6390
+
+## 2026-12-25 update — #558 source authenticity & Calamares contract hardening
+
+- Upstream release shift: Q4OS released **6.11 r2** on 24 December 2026
+  (`q4os-6.11-x64.r2.iso`, HTTP `Content-Length: 1847296000`, SourceForge SHA-256
+  `b2bfb7dcc51be15526a1b0d62ac1e448ffd78fcad93e954d9a758115f2c5fef0`).
+  `q4os-6.11-x64.r1.iso` remains available (`1855488000` bytes, SHA-256
+  `e29032193ac73f97184e520935ce6af24dbb2cd3bbf813fe25d4c33b89775463`), while
+  `q4os-6.10-x64.r2.iso` now returns HTTP 404 on SourceForge `/stable/`.
+  No ISO bytes were downloaded or locally hashed in this update.
+- Detached GPG signatures: **none published** for Q4OS ISOs as of 2026-12-25
+  (`q4os.org/downloads1.html`, SourceForge `/stable/`, and
+  `mirror.velden.media/isos/q4os/stable/` publish `md5sum.txt` only; SourceForge
+  metadata exposes HTTPS SHA-256). Q4OS forum thread `id=6390` (2026-12-04)
+  states ISO signing is still *"a task in progress"*. APT repo keys do not
+  authenticate ISOs.
+- `assets/live/gaslux_q4os_preflight.py` now provides
+  `classify_q4os_source_provenance()` and `PINNED_NATIVE_RELEASES` (#558),
+  separating `CRYPTOGRAPHIC_GPG_SIGNED`, `HTTPS_SHA256_CHECKSUM_ONLY`,
+  `LEGACY_MD5_ONLY`, `REJECTED_WINSETUP_MEDIA`, and `UNVERIFIED_MEDIA`.
+  It never fabricates a key or grants installation/release authority.
+- `assets/live/gaslux_q4os_calamares_adapter.py` now includes fail-closed
+  contract validators for live handoff, BIOS/MBR & UEFI/GPT target plans
+  (including exact sector-size MBR LBA bounds, `installEFIFallback=false`,
+  protected Windows ESP/BCD/WinRE paths, and historical hook hazard reporting),
+  update persistence, and uninstall/rollback baseline verification.
+- Historical PRs audited: `#351` and `#345` code/tests/schemas are already in
+  `dev` (hardened v2 via `#628`/`#632`); `#338`/`#318`/`#299`/`#266` retain
+  unreviewed QEMU/QMP/boundary layers pending independent Safety review; `#231`
+  is obsolete and conflicting.
+- All release, boot, install, dual-boot, and rollback gates remain **false**.
