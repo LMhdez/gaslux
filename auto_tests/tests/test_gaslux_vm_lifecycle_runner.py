@@ -110,11 +110,12 @@ class VmLifecycleRunnerTests(unittest.TestCase):
         guest.case_sensitive_path.side_effect = lambda value: value
         guest.hivex_root.return_value = 1
         guest.hivex_node_get_child.return_value = 2
-        guest.hivex_node_get_value.side_effect = lambda node, key: key
+        handles = {"CurrentBuildNumber": 3, "EditionID": 4, "ProductType": 5, "Current": 6}
+        guest.hivex_node_get_value.side_effect = lambda node, key: handles[key]
         guest.hivex_value_string.side_effect = lambda value: {
-            "CurrentBuildNumber": "26100", "EditionID": "Enterprise", "ProductType": "WinNT",
+            3: "26100", 4: "Enterprise", 5: "WinNT",
         }[value]
-        guest.hivex_value_type.side_effect = lambda value: 4 if value == "Current" else 1
+        guest.hivex_value_type.side_effect = lambda value: 4 if value == 6 else 1
         guest.hivex_value_value.return_value = b"\x01\x00\x00\x00"
         module = mock.Mock()
         module.GuestFS.return_value = guest
@@ -130,7 +131,7 @@ class VmLifecycleRunnerTests(unittest.TestCase):
             guest.mount_ro.assert_called_once_with("/dev/sda3", "/")
             self.assertEqual(guest.hivex_close.call_count, 4)
             guest.hivex_value_string.side_effect = lambda value: {
-                "CurrentBuildNumber": "26100", "EditionID": "Enterprise", "ProductType": "ServerNT",
+                3: "26100", 4: "Enterprise", 5: "ServerNT",
             }[value]
             with self.assertRaises(runner.HarnessError):
                 runner.offline_windows_identity(overlay)
@@ -138,6 +139,11 @@ class VmLifecycleRunnerTests(unittest.TestCase):
             guest.hivex_value_type.side_effect = None
             with self.assertRaises(runner.HarnessError):
                 runner.offline_windows_identity(overlay)
+            guest.hivex_value_type.side_effect = lambda value: 4 if value == 6 else 1
+            for raw in (b"", b"\x01", b"\x01\x00\x00\x00\x00", "1", bytearray(b"\x01\0\0\0")):
+                guest.hivex_value_value.return_value = raw
+                with self.subTest(raw=raw), self.assertRaises(runner.HarnessError):
+                    runner.offline_windows_identity(overlay)
             guest.inspect_os.return_value = ["/dev/sda3", "/dev/sdb2"]
             with self.assertRaises(runner.HarnessError):
                 runner.offline_windows_identity(overlay)
@@ -1370,6 +1376,7 @@ finally:
         self.assertLess(runner_step.index("lifecycle.prepare_owned_windows_collector("),
                         runner_step.index("auto_tests/tools/gaslux_vm_lifecycle_runner.py"))
         self.assertIn("--coordinate-windows-collector", runner_step)
+        self.assertIn('--platform "$PLATFORM"', runner_step)
         self.assertIn('--owned-backing-image "$WORKDIR/windows-base.qcow2"', runner_step)
         collector = runner.guest_seed.WINDOWS_COLLECTOR_PS1
         self.assertIn("New-ScheduledTaskTrigger -AtStartup", collector)

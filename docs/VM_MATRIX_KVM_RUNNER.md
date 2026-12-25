@@ -59,6 +59,35 @@ tests, but has not run on this candidate.
 Full-file Ruff reported 146 findings; a line-based diff check found none
 starting on changed lines. This is not a clean full-file lint result.
 
+#### Python binding and invocation review (2026-12-25 10:25 UTC)
+
+Static inspection of the upstream libguestfs v1.52.2 source at
+[`4fab007be2bdd0622f992b9799b597fee0b6df5d`](https://github.com/libguestfs/libguestfs/commit/4fab007be2bdd0622f992b9799b597fee0b6df5d)
+found [`hivex_value_type` returns `RInt64`, `hivex_value_value` returns
+`RBufferOut`, and `hivex_value_string` returns `RString`](https://github.com/libguestfs/libguestfs/blob/4fab007be2bdd0622f992b9799b597fee0b6df5d/generator/actions_hivex.ml);
+the [Python generator](https://github.com/libguestfs/libguestfs/blob/4fab007be2bdd0622f992b9799b597fee0b6df5d/generator/python.ml)
+converts `RInt64` to a Python integer and `RBufferOut` to bytes. This agrees
+with the candidate's type checks. That source also specifies `RInt64` handles
+for `hivex_root`, `hivex_node_get_child` and `hivex_node_get_value`; the
+mocked test now uses integer handles and rejects malformed DWORD buffers. This
+is source evidence, not execution against the runner's installed package or a
+real hive.
+
+The only tracked non-test invocation of `run_lifecycle` is the protected
+workflow's CLI call, which passes `--platform "$PLATFORM"` from the matrix,
+the owned backing path and collector coordination. Other workflow imports use
+helper functions rather than invoking the lifecycle; dry-run remains exempt
+from these runtime arguments. A workflow-contract assertion now checks the
+platform argument. Local Windows has no libguestfs/QEMU tools; the only WSL
+distribution is stopped Docker Desktop, and its Docker daemon is unavailable.
+The existing Actions job checks out its dispatched SHA, so the unpublished
+candidate cannot be exercised there without publishing it. No Linux/libguestfs
+integration or hive test was run, and no workflow, host block device or secret
+was used.
+The targeted Windows unittest selection (six identity/phase/workflow cases
+and `test_gaslux_vm_matrix_workflow`) passed all 14 tests. These use mocked
+libguestfs and do not close the real-hive validation gap.
+
 ## QMP process identity follow-up (2026-12-25 09:20 UTC)
 
 On the local child of [#619 head `96a707f98b17828e8aa49a1614c1480014115183`](https://github.com/LMhdez/gaslux/pull/619),
