@@ -55,4 +55,12 @@ Unlike the smaller 384-MiB ENOSPC fixture, the full-scale test **preallocates** 
 
 **Relation to other work:** PR #368 is read-only host capacity admission. This change is the **next distinct step**, producing a real disposable QCOW2 while refusing all guest writes, and does not supersede #368. PR #350 remains a historical expanded forensic scenario. No Proxmox or Oracle VM is presumed.
 
+## Candidato de restauração #360/#383 sobre baseline #369 — 2026-12-25 UTC
+
+O candidato `3595daa1e548b1fd564b4d52d5779c16820af896`, baseado em `dev@9b7ba167782fe4feb770d6df7cb05d98e149623b`, estende o workflow compacto existente. A nova fixture usa somente uma baseline QCOW2 sintética de 16 MiB, um overlay privado e cópias de OVMF_VARS dentro do `RUNNER_TEMP`; hashes verificam baseline e firmware antes/depois, e são testados reset do overlay, identidade/backing, imagem corrompida, backing estrangeiro, symlink e recusa por capacidade. A workflow não inicia guest nem concede autoridade de escrita a um guest.
+
+**Ações 51744732723 — SUCCESS no SHA exato:** [run](https://github.com/LMhdez/gaslux/actions/runs/51744732723), [artefacto JSON #17831853802](https://github.com/LMhdez/gaslux/actions/runs/51744732723/artifacts/17831853802). A fixture reportou hashes iguais para a baseline (`9d7932…c175a`) e OVMF_VARS (`e25af2…5f6b`) após restauro. O mesmo workflow verificou uma reserva de 60 GiB feita num ficheiro regular/ext4 loop privado; essa fixture não é uma baseline Windows nem prova quota para overlay de guest.
+
+**Limites:** o relatório de capacidade conservador mediu défice zero para uma imagem QCOW2 totalmente alocada + reservas, mas défice de 55.694.565.376 bytes para baseline + overlay sem limite. A quota de overlay não foi verificada (`quota_verified=false`, `overlay_growth_limit_verified=false`). A mídia Windows continuou `BLOCKED_MEDIA`; nenhum Windows/Mint guest arrancou ou foi instalado. Não foram demonstrados dual boot, recovery Windows, release eligibility, escrita em dispositivo host ou disco físico. Evidência `SYNTHETIC_DISK_RESTORE_ONLY`; ver o [índice CI/VM](CI_VM_EVIDENCE_INDEX.md) para os resultados completos e limites.
+
 Generated-by: GPT-6.
