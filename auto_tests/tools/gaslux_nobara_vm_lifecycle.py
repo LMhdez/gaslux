@@ -1161,7 +1161,7 @@ def run_lifecycle(iso_path: Path, expected_sha256: str, evidence_dir: Path) -> d
             "-drive",
             f"if=none,id=targetdisk,file={qcow2},format=qcow2",
             "-device",
-            "virtio-blk-pci,drive=targetdisk,bootindex=1",
+            "virtio-blk-pci,drive=targetdisk",
             "-drive",
             f"if=none,id=seeddisk,file={seed_img},format=raw,readonly=on",
             "-device",
