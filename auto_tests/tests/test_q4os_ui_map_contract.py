@@ -9,6 +9,7 @@ from pathlib import Path
 
 import jsonschema
 import pytest
+from referencing import Registry, Resource
 
 ROOT = Path(__file__).resolve().parents[2]
 DOCS = ROOT / "docs/distro-backends"
@@ -184,3 +185,129 @@ def test_preserve_original_experiment_and_bind_summary_replicas(documents):
         assert proof["observedDurationMs"] == duration
         assert proof["beforeSha256"] == run["screenshots"][-2]["sha256"]
         assert proof["afterSha256"] == run["screenshots"][-1]["sha256"]
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_historical_and_current_evidence_schema_registry(reverse: bool) -> None:
+    historical = read_json(DOCS / "evidence/q4os-258-manifest.json")
+    current = read_json(EVIDENCE_FILE)
+    schemas = [
+        read_json(ROOT / "schemas/distro-ui-evidence-258.schema.json"),
+        read_json(EVIDENCE_SCHEMA),
+    ]
+    assert schemas[0]["$id"] != schemas[1]["$id"]
+    resources = [(schema["$id"], Resource.from_contents(schema)) for schema in schemas]
+    registry = Registry().with_resources(reversed(resources) if reverse else resources)
+    validators = [
+        jsonschema.Draft202012Validator({"$ref": schema["$id"]}, registry=registry)
+        for schema in schemas
+    ]
+    for validator in validators:
+        validator.validate(historical)
+    validators[1].validate(current)
+    with pytest.raises(jsonschema.ValidationError):
+        validators[0].validate(current)
+
+
+@pytest.mark.parametrize(
+    "problem",
+    [
+        "duplicate_failed_empty",
+        "duplicate_replica",
+        "failed_replica",
+        "wrong_run",
+        "missing_artifact",
+        "wrong_archive_hash",
+        "unverified_iso",
+        "unaudited_policy",
+        "missing_screenshots",
+        "wrong_screenshot_state",
+        "wrong_screenshot_hash",
+        "unverified_screenshot",
+        "missing_transitions",
+        "wrong_transition",
+        "unchanged_transition",
+        "wrong_iso",
+        "wrong_harness",
+    ],
+)
+def test_extended_evidence_rejects_invalid_summary(problem: str) -> None:
+    evidence = read_json(EVIDENCE_FILE)
+    first, second = evidence["summaryRuns"]
+    if problem == "duplicate_failed_empty":
+        first["result"] = "failure"
+        first["screenshots"] = []
+        first["transitions"] = []
+        evidence["summaryRuns"][1] = copy.deepcopy(first)
+    elif problem == "duplicate_replica":
+        second["replica"] = first["replica"]
+    elif problem == "failed_replica":
+        second["result"] = "failure"
+    elif problem == "wrong_run":
+        second["runId"] = "123"
+    elif problem == "missing_artifact":
+        second["artifactId"] = second["artifactUrl"] = None
+    elif problem == "wrong_archive_hash":
+        evidence["archives"][2]["archiveSha256"] = "0" * 64
+    elif problem == "unverified_iso":
+        first["isoHashVerified"] = False
+    elif problem == "unaudited_policy":
+        first["calamaresPolicyAudited"] = False
+    elif problem == "missing_screenshots":
+        first["screenshots"] = []
+    elif problem == "wrong_screenshot_state":
+        first["screenshots"][-1]["state"] = "unrelated-state"
+    elif problem == "wrong_screenshot_hash":
+        first["screenshots"][-1]["sha256"] = "0" * 64
+    elif problem == "unverified_screenshot":
+        first["screenshots"][-1]["visualGatePassed"] = False
+    elif problem == "missing_transitions":
+        first["transitions"] = []
+    elif problem == "wrong_transition":
+        first["transitions"][-1]["to"] = "unrelated-state"
+    elif problem == "unchanged_transition":
+        first["transitions"][-1]["centralRegionChanged"] = False
+    elif problem == "wrong_iso":
+        evidence["iso"]["sha256"] = "0" * 64
+    elif problem == "wrong_harness":
+        evidence["labSourceCommit"] = "0" * 40
+    with pytest.raises(jsonschema.ValidationError):
+        jsonschema.validate(evidence, read_json(EVIDENCE_SCHEMA))
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [("stateCountVerifiedInTwoGuests", 10), ("transitionCountVerifiedInTwoGuests", 9)],
+)
+@pytest.mark.parametrize("summary_count", [None, 0, 1])
+def test_extended_counts_require_both_summary_replicas(
+    field: str, value: int, summary_count: int | None
+) -> None:
+    historical = read_json(DOCS / "evidence/q4os-258-manifest.json")
+    historical[field] = value
+    if summary_count is not None:
+        historical["summaryRuns"] = read_json(EVIDENCE_FILE)["summaryRuns"][:summary_count]
+    with pytest.raises(jsonschema.ValidationError):
+        jsonschema.validate(historical, read_json(EVIDENCE_SCHEMA))
+
+
+def test_extended_evidence_accepts_reversed_replica_order() -> None:
+    evidence = read_json(EVIDENCE_FILE)
+    evidence["summaryRuns"].reverse()
+    jsonschema.validate(evidence, read_json(EVIDENCE_SCHEMA))
+
+
+@pytest.mark.parametrize(("states", "transitions"), [(11, 10), (10, 8), (9, 9)])
+@pytest.mark.parametrize("field", ["iso", "labSourceCommit"])
+def test_extended_counts_require_recorded_identity(
+    states: int, transitions: int, field: str
+) -> None:
+    evidence = read_json(EVIDENCE_FILE)
+    evidence["stateCountVerifiedInTwoGuests"] = states
+    evidence["transitionCountVerifiedInTwoGuests"] = transitions
+    if field == "iso":
+        evidence["iso"]["sha256"] = "0" * 64
+    else:
+        evidence["labSourceCommit"] = "0" * 40
+    with pytest.raises(jsonschema.ValidationError):
+        jsonschema.validate(evidence, read_json(EVIDENCE_SCHEMA))

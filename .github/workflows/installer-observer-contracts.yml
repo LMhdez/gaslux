@@ -3,6 +3,7 @@ on:
   push:
     branches:
       - feature/installer-observer-engine
+      - candidate/pr259-observer-reconcile-not-ready-20261225
     paths:
       - 'auto_tests/installer_observer/**'
       - 'auto_tests/tests/test_installer_observer.py'

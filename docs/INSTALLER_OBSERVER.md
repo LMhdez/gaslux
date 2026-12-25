@@ -30,11 +30,15 @@ identity or a verified QEMU-backend-to-FD binding. Preserve the current dev
 HOST/FD/QMP deny-only boundary; no input-capable adapter or installer action is
 authorized by this attempt. Q4OS historical Actions artifact endpoints returned
 zero items; versioned fixtures do not revalidate those original downloads.
-This composition does not incorporate the separate #258 candidate fixes: its
+This composition does not incorporate all separate #258 candidate fixes: its
 current 11/10 map is not the 9/8 map expected by the historical crosscheck,
-and its dev evidence schema has not received that candidate's strengthened
-Summary identity checks. The crosscheck is unchanged and remains blocked;
-the candidate is not ready for integration.
+and the crosscheck is unchanged and remains blocked. On 2026-12-25 UTC this
+candidate adopted the separately reviewed #258 Summary identity constraints:
+the historical 9/8 evidence and current 11/10 evidence have distinct test
+fixtures and schema identities; extended claims require two distinct successful
+Summary replicas tied to the recorded ISO, harness and archive identities.
+These checks do not retrieve or revalidate expired Actions artifacts. The
+candidate remains not ready for integration.
 
 This component audits installer UI evidence without running an installer, modifying
 disks or modifying Windows. It continues the Q4OS Calamares investigation of

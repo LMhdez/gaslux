@@ -6,6 +6,7 @@ on:
       - dev
       - integration/observer-host-fd-offline-dev-20261122
       - fix/observer-host-fd-import-boundary-20261122
+      - candidate/pr259-observer-reconcile-not-ready-20261225
     paths:
       - '.github/workflows/observer-host-fd-import-dev.yml'
       - 'auto_tests/installer_observer/host_fd_boundary.py'
