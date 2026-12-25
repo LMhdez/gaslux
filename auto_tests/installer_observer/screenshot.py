@@ -29,8 +29,10 @@ class Screenshot:
     image: Image.Image
 
     @classmethod
-    def decode(cls, png: bytes, size: Size, expected: str | None = None) -> Screenshot:
-        if not 0 < len(png) <= MAX_PNG or not png.endswith(IEND):
+    def decode(
+        cls, png: bytes, size: Size, expected: str | None = None, *, max_png_bytes: int = MAX_PNG
+    ) -> Screenshot:
+        if not 0 < len(png) <= max_png_bytes or not png.endswith(IEND):
             raise Refusal("Oversized, truncated or trailing PNG data")
         offset = 8
         while offset < len(png):

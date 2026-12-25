@@ -6,6 +6,7 @@ import base64
 import hashlib
 import io
 import json
+import random
 import sqlite3
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
@@ -18,6 +19,7 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from PIL import Image
 
+from auto_tests.installer_observer.evidence import Refusal
 from auto_tests.installer_observer.remote_verifier import (
     InMemoryReplayGuard,
     RemoteResponseVerifier,
@@ -26,6 +28,7 @@ from auto_tests.installer_observer.remote_verifier import (
     TrustStore,
     VerificationRefused,
 )
+from auto_tests.installer_observer.screenshot import Screenshot
 
 NOW = datetime(2026, 11, 20, 13, 0, tzinfo=UTC)
 SESSION_ID = "11111111-1111-4111-8111-111111111111"
@@ -113,6 +116,13 @@ def make_result(operation="session.identify", *, frame=None):
 def png_bytes() -> bytes:
     encoded = io.BytesIO()
     Image.new("RGB", (2, 2), "red").save(encoded, format="PNG")
+    return encoded.getvalue()
+
+
+def large_png_bytes(size: tuple[int, int]) -> bytes:
+    encoded = io.BytesIO()
+    pixels = random.Random(12345).randbytes(size[0] * size[1] * 3)
+    Image.frombytes("RGB", size, pixels).save(encoded, format="PNG")
     return encoded.getvalue()
 
 
@@ -603,6 +613,52 @@ def test_framebuffer_content_hash_is_checked():
         "frame-integrity-failed",
         lambda: verify_one(verifier(store), request, response),
     )
+
+
+def test_large_valid_frame_is_accepted_within_envelope_budget():
+    private, store = trusted_material()
+    v = verifier(store)
+    identify = make_request()
+    verify_one(v, identify, make_response(private, identify))
+    frame = large_png_bytes((1024, 768))
+    assert 2 * 1024 * 1024 < len(frame) < 8 * 1024 * 1024
+    with pytest.raises(Refusal):
+        Screenshot.decode(frame, (1024, 768))
+    request = make_request("frame.read", sequence=1, nonce=nonce_for(1))
+    request["max_response_bytes"] = 8 * 1024 * 1024
+
+    def replace_frame(response):
+        response["result"] = make_result("frame.read", frame=frame)
+        response["result_sha256"] = sha(rfc8785.dumps(response["result"]))
+
+    response = make_response(private, request, mutate=replace_frame)
+    assert len(rfc8785.dumps(response)) < request["max_response_bytes"]
+    verify_one(v, request, response)
+
+
+@pytest.mark.parametrize("budget", ["request", "verifier", "maximum"])
+def test_frame_over_envelope_budget_is_refused_without_consuming_session(budget):
+    private, store = trusted_material()
+    frame = large_png_bytes((1800, 1200) if budget == "maximum" else (1024, 768))
+    v = RemoteResponseVerifier(
+        store,
+        InMemoryReplayGuard(),
+        max_response_bytes=3 * 1024 * 1024 if budget == "verifier" else 8 * 1024 * 1024,
+    )
+    identify = make_request()
+    verify_one(v, identify, make_response(private, identify))
+    request = make_request("frame.read", sequence=1, nonce=nonce_for(1))
+    request["max_response_bytes"] = 3 * 1024 * 1024 if budget == "request" else 8 * 1024 * 1024
+
+    def replace_frame(response):
+        response["result"] = make_result("frame.read", frame=frame)
+        response["result_sha256"] = sha(rfc8785.dumps(response["result"]))
+
+    response = make_response(private, request, mutate=replace_frame)
+    limit = min(request["max_response_bytes"], v.max_response_bytes)
+    assert len(rfc8785.dumps(response)) > limit
+    assert_refused("limit-exceeded", lambda: verify_one(v, request, response))
+    verify_one(v, request, make_response(private, request))
 
 
 @pytest.mark.parametrize(

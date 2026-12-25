@@ -13,6 +13,7 @@ on:
       - 'auto_tests/installer_observer/screenshot.py'
       - 'auto_tests/tests/test_observer_guest_attestation.py'
       - 'auto_tests/tests/test_observer_remote_verifier.py'
+      - 'auto_tests/tests/test_observer_screenshot_dev_integration.py'
       - 'schemas/observer-readonly-*.schema.json'
       - 'auto_tests/pyproject.toml'
       - 'auto_tests/uv.lock'
@@ -31,6 +32,7 @@ on:
       - 'auto_tests/installer_observer/screenshot.py'
       - 'auto_tests/tests/test_observer_guest_attestation.py'
       - 'auto_tests/tests/test_observer_remote_verifier.py'
+      - 'auto_tests/tests/test_observer_screenshot_dev_integration.py'
       - 'schemas/observer-readonly-*.schema.json'
       - 'auto_tests/pyproject.toml'
       - 'auto_tests/uv.lock'
@@ -65,11 +67,11 @@ jobs:
           python -m uv run --frozen --no-dev python -c "import rfc8785, jsonschema, cryptography"
       - name: Compile and lint isolated offline verifier probe
         run: |
-          python -m py_compile auto_tests/installer_observer/guest_attestation.py auto_tests/installer_observer/swtpm_probe.py auto_tests/installer_observer/remote_verifier.py
-          python -m ruff check --config auto_tests/pyproject.toml auto_tests/installer_observer/guest_attestation.py auto_tests/installer_observer/swtpm_probe.py auto_tests/installer_observer/remote_verifier.py auto_tests/tests/test_observer_guest_attestation.py auto_tests/tests/test_observer_remote_verifier.py
-          python -m ruff format --check --config auto_tests/pyproject.toml auto_tests/installer_observer/guest_attestation.py auto_tests/installer_observer/swtpm_probe.py auto_tests/installer_observer/remote_verifier.py auto_tests/tests/test_observer_guest_attestation.py auto_tests/tests/test_observer_remote_verifier.py
+          python -m py_compile auto_tests/installer_observer/guest_attestation.py auto_tests/installer_observer/swtpm_probe.py auto_tests/installer_observer/remote_verifier.py auto_tests/installer_observer/screenshot.py
+          python -m ruff check --config auto_tests/pyproject.toml auto_tests/installer_observer/guest_attestation.py auto_tests/installer_observer/swtpm_probe.py auto_tests/installer_observer/remote_verifier.py auto_tests/installer_observer/screenshot.py auto_tests/tests/test_observer_guest_attestation.py auto_tests/tests/test_observer_remote_verifier.py auto_tests/tests/test_observer_screenshot_dev_integration.py
+          python -m ruff format --check --config auto_tests/pyproject.toml auto_tests/installer_observer/guest_attestation.py auto_tests/installer_observer/swtpm_probe.py auto_tests/installer_observer/remote_verifier.py auto_tests/installer_observer/screenshot.py auto_tests/tests/test_observer_guest_attestation.py auto_tests/tests/test_observer_remote_verifier.py auto_tests/tests/test_observer_screenshot_dev_integration.py
       - name: Adversarial quote and signed-response contracts
-        run: python -m pytest -q --basetemp "$GITHUB_WORKSPACE/.observer-quote-pytest" auto_tests/tests/test_observer_guest_attestation.py auto_tests/tests/test_observer_remote_verifier.py
+        run: python -m pytest -q --basetemp "$GITHUB_WORKSPACE/.observer-quote-pytest" auto_tests/tests/test_observer_guest_attestation.py auto_tests/tests/test_observer_remote_verifier.py auto_tests/tests/test_observer_screenshot_dev_integration.py
       - name: Generate genuine ephemeral swtpm quote and verify it offline
         shell: bash
         run: |

@@ -27,7 +27,7 @@ from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 from jsonschema import Draft202012Validator, FormatChecker, ValidationError
 
-from .screenshot import MAX_PNG, Screenshot
+from .screenshot import Screenshot
 
 _ROOT = Path(__file__).resolve().parents[2]
 _REQUEST_SCHEMA = json.loads(
@@ -793,7 +793,7 @@ class RemoteResponseVerifier:
             _refuse("frame-integrity-failed", "Framebuffer size or SHA-256 is invalid")
         if (
             len(data) < 24
-            or len(data) > MAX_PNG
+            or len(data) > _MAX_RESPONSE_BYTES
             or not data.startswith(b"\x89PNG\r\n\x1a\n")
             or data[12:16] != b"IHDR"
         ):
@@ -803,6 +803,8 @@ class RemoteResponseVerifier:
         if not 0 < width <= 4096 or not 0 < height <= 4096 or width * height > 8_000_000:
             _refuse("frame-invalid", "Framebuffer dimensions exceed the permitted bounds")
         try:
-            Screenshot.decode(data, (width, height), expected=result["sha256"])
+            Screenshot.decode(
+                data, (width, height), expected=result["sha256"], max_png_bytes=_MAX_RESPONSE_BYTES
+            )
         except (ValueError, OSError, SyntaxError) as exc:
             raise VerificationRefused("frame-invalid", "Framebuffer PNG failed validation") from exc
