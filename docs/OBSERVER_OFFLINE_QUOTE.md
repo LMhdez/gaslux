@@ -59,6 +59,15 @@ and 8-million-pixel bounds and full PNG validation. Other screenshot consumers
 retain their default 2 MiB limit. The request and verifier may impose smaller
 envelope budgets. This follow-up has not yet been independently reviewed.
 
+On 2026-12-25 UTC, review identified that the requested response budget
+previously counted canonical JSON but not whitespace in the received body.
+For byte or text responses, the candidate now enforces the smaller request
+and verifier budget on the UTF-8 body before JSON parsing as well as on
+canonical JSON. A pre-parsed mapping has no original wire bytes to measure;
+callers requiring a wire-size guarantee must pass bytes or text. The request
+schema is validated before its budget is used. This change awaits its own
+candidate-specific Linux CI and independent review.
+
 On 2026-12-25 UTC, the follow-up passed 91 quote, response and screenshot
 tests locally under Linux WSL (Python 3.12.16, pytest 9.2.0, cryptography
 50.0.2, Pillow 12.3.0). The command was

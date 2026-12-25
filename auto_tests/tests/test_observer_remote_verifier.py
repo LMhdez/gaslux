@@ -224,6 +224,64 @@ def test_valid_signed_response_verifies_separate_trust_dimensions():
     assert verified.distribution_id == "q4os"
 
 
+@pytest.mark.parametrize("representation", ["bytes", "text"])
+@pytest.mark.parametrize("budget", ["request", "verifier"])
+def test_wire_response_budget_counts_whitespace_at_exact_boundary(representation, budget):
+    private, store = trusted_material()
+    request = make_request()
+    request["max_response_bytes"] = 4096 if budget == "request" else 8192
+    response = rfc8785.dumps(make_response(private, request))
+    assert len(response) < 4096
+    at_limit = response + b" " * (4096 - len(response))
+    over_limit = at_limit + b" "
+    if representation == "text":
+        at_limit = at_limit.decode("utf-8")
+        over_limit = over_limit.decode("utf-8")
+    v = RemoteResponseVerifier(
+        store, InMemoryReplayGuard(), max_response_bytes=4096 if budget == "verifier" else 8192
+    )
+    assert_refused("limit-exceeded", lambda: verify_one(v, request, over_limit))
+    verify_one(v, request, at_limit)
+
+
+@pytest.mark.parametrize("representation", ["bytes", "text"])
+def test_request_budget_rejects_oversized_wire_body_before_json_parse(representation):
+    _, store = trusted_material()
+    request = make_request()
+    request["max_response_bytes"] = 4096
+    invalid_json = b" " * 4096 + b"{"
+    if representation == "text":
+        invalid_json = invalid_json.decode("utf-8")
+    assert_refused("limit-exceeded", lambda: verify_one(verifier(store), request, invalid_json))
+
+
+def test_text_wire_budget_counts_utf8_bytes_not_characters():
+    private, store = trusted_material()
+    controller_id = "contrôleur"
+    policy = replace(store.controllers[KEY_ID], controller_id=controller_id)
+    v = verifier(TrustStore({KEY_ID: policy}))
+    request = make_request()
+    request["max_response_bytes"] = 4096
+
+    def change_controller(response):
+        response["controller"]["controller_id"] = controller_id
+
+    response = rfc8785.dumps(make_response(private, request, mutate=change_controller))
+    at_limit = response + b" " * (4096 - len(response))
+    over_limit = (at_limit + b" ").decode("utf-8")
+    assert len(over_limit) <= 4096 < len(over_limit.encode("utf-8"))
+    assert_refused("limit-exceeded", lambda: verify_one(v, request, over_limit))
+    verify_one(v, request, at_limit.decode("utf-8"))
+
+
+@pytest.mark.parametrize("invalid", [True, "4096", 1023, 8388609])
+def test_invalid_request_budget_is_rejected_by_schema(invalid):
+    _, store = trusted_material()
+    request = make_request()
+    request["max_response_bytes"] = invalid
+    assert_refused("schema-invalid", lambda: verify_one(verifier(store), request, {}))
+
+
 def test_missing_trust_anchor_is_always_refused():
     private, store = trusted_material()
     request = make_request()

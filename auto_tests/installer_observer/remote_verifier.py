@@ -522,11 +522,18 @@ class RemoteResponseVerifier:
         request_value, request_canonical = _object(
             request, limit=_MAX_REQUEST_BYTES, label="request"
         )
-        response_value, response_canonical = _object(
-            response, limit=self.max_response_bytes, label="response"
-        )
         try:
             _REQUEST_VALIDATOR.validate(request_value)
+        except (ValidationError, RecursionError) as exc:
+            raise VerificationRefused(
+                "schema-invalid", "Request or response schema validation failed"
+            ) from exc
+        response_value, _ = _object(
+            response,
+            limit=min(request_value["max_response_bytes"], self.max_response_bytes),
+            label="response",
+        )
+        try:
             _RESPONSE_VALIDATOR.validate(response_value)
         except (ValidationError, RecursionError) as exc:
             raise VerificationRefused(
@@ -537,11 +544,6 @@ class RemoteResponseVerifier:
         timeout_ms = request_value["timeout_ms"]
         if absolute_deadline - current > timedelta(milliseconds=timeout_ms) + self.clock_skew:
             _refuse("deadline-invalid", "Caller deadline exceeds the request timeout")
-        if len(response_canonical) > min(
-            request_value["max_response_bytes"], self.max_response_bytes
-        ):
-            _refuse("limit-exceeded", "Response exceeds the request or verifier byte limit")
-
         operation = request_value["operation"]
         if response_value["operation"] != operation:
             _refuse("operation-mismatch", "Response operation does not match the request")
