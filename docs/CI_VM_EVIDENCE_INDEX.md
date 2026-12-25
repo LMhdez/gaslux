@@ -12,6 +12,8 @@
 
 **Atualização 03:05 UTC:** no head #619 `ae6f5bc742558e9f49acf935ba5097b9348bb855`, o [probe EFI](https://github.com/LMhdez/gaslux/actions/runs/51713812368/job/159863976643) do candidato `f0b45e3d64708297421736700360512f8a94cf7b` terminou `failure`, QEMU exit 1 em dois segundos, sem live kernel/login ou instalação. A [#605](https://github.com/LMhdez/gaslux/actions/runs/51713871765/job/159864159014), head `2fa1d880f3ed16fc25dd72f647236059f5f3baba`, passou 37 testes Linux de workspace incluindo o proxy; não demonstrou inferência Qwen ou recuperação do witness.
 
+Às 03:06 UTC, #619 avançou para `9fe3e6c6213bb67ddd35be8a06c4730fc39df378`, que acrescenta um overlay gravável descartável para o bootstrap EFI; o commit reporta que ainda não houve rerun guest dessa alteração.
+
 ## Nobara 44 — ciclo experimental UEFI/GPT
 
 - **Integração de acompanhamento #612**: o diff documental/de critérios foi integrado em `dev` no commit `ee7f4c3b51d69f5de5a1f35b6a9a589799f22f23`, a partir do HEAD `1123ede00dde91ed0bf248c313506834ad0c1a7d`. Os dez checks do HEAD da PR e os dez checks pós-merge passaram; esta integração não acrescenta evidência de VM ou de Windows genuíno. [PR #612](https://github.com/LMhdez/gaslux/pull/612) · [Checks do commit integrado](https://github.com/LMhdez/gaslux/commit/ee7f4c3b51d69f5de5a1f35b6a9a589799f22f23/checks)
