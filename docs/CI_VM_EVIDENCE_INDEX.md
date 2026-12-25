@@ -2,6 +2,33 @@
 
 > Inventário de referência: 2026-11-22 UTC. Obtido por inspeção dos **19 workflows existentes em dev** e de YAMLs referenciados nas PRs históricas/abertas. Não é uma garantia de execução recente, nem um inventário completo de todas as branches antigas. Para cada trabalho, ler o YAML **no HEAD exato da PR** e os scripts chamados; vários títulos mencionam QEMU sem executar um guest.
 
+## Caminho crítico — 2026-12-25 10:40 UTC
+
+- [#651](https://github.com/LMhdez/gaslux/pull/651) foi integrada por
+  fast-forward em `dev@448d3f3e305505ba515576654ec28e4d38906fb2`, com oito
+  checks da PR PASS e árvore idêntica à composição testada. O
+  [run 51771332816](https://github.com/LMhdez/gaslux/actions/runs/51771332816)
+  executou o gate Observer QEMU e contratos offline; não prova guest boot.
+  CI pós-integração estava em curso. O seletor docs-only foi testado com
+  repositórios Git reais; não há medição de tempo poupado ou cache ISO novo.
+  Às 10:42 UTC os 20 check-runs então reportados no SHA, incluindo PR e push,
+  tinham sucesso; [dev contracts pós-integração](https://github.com/LMhdez/gaslux/actions/runs/51771866361)
+  passou os três jobs. Não é aceitação global ou prova de lifecycle.
+  A branch remota integrada foi eliminada após verificação de SHA e de
+  inexistência de PRs dependentes; o worktree local foi preservado.
+- [#619](https://github.com/LMhdez/gaslux/pull/619) permanece draft em
+  `70948893a90d98401472f4f70cf973996a55868a`. O
+  [run 51770555824](https://github.com/LMhdez/gaslux/actions/runs/51770555824)
+  passou 23 testes offline em `daa5e794eb171206ead8e93458a4d10cccb84f8f`;
+  os dois commits seguintes são documentais. A identidade Windows usa mocks
+  nesse run; não há hive real, guest, binding autenticado ou checkpoint provado.
+- [#605](https://github.com/LMhdez/gaslux/pull/605) permanece draft em
+  `cf0f81a7f6a962755fa2cf2705c926d6e9a194ec`. No
+  [run 51771155388](https://github.com/LMhdez/gaslux/actions/runs/51771155388),
+  o gerador passou 88 testes e o deadline cinco, cada suite com um skip, em
+  `d31fb443d7945bece78fea75bcbb8250c56744de`; o avanço posterior é documental.
+  Não houve nova inferência Qwen ou recuperação do witness.
+
 ## #259 — laboratório swtpm isolado, sem guest (2026-12-25 UTC)
 
 **Finding #365 — 2026-12-25 08:00 UTC, detalhe 08:04 UTC:** a [revisão Safety](https://github.com/LMhdez/gaslux/pull/365#issuecomment-8060418349) do head draft `fed90d3c4d9725cc38a249c452e800bcbe540f00` encontrou MEDIUM no publisher privilegiado: a verificação do blob alvo não vincula commit, parent e diff completo da branch proposta; uma atualização concorrente pode alterar o conteúdo de uma draft atribuída ao bot. A API de criação da PR usa o nome da branch sem precondição de SHA exato; não existe correção deste finding no head revisto. #365 não está integrada; correção fail-closed e testes adversariais estão pendentes. Não é aprovação formal nem execução de publicação.

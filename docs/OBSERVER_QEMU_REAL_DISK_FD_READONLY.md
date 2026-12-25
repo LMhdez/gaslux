@@ -1,5 +1,19 @@
 # GASLUX-OBSERVER — QEMU host → FD aberto → imagem virtual
 
+## 2026-12-25 10:40 UTC: selector integrated
+
+[#651](https://github.com/LMhdez/gaslux/pull/651) integrated the selector and
+real-Git tests in `dev@448d3f3e305505ba515576654ec28e4d38906fb2`. Its eight PR
+checks passed, including the [Observer QEMU and offline workflow](https://github.com/LMhdez/gaslux/actions/runs/51771332816);
+the tested merge tree matched the integrated tree. Post-integration CI was
+still running. This run exercised stopped QEMU, not a guest boot. Docs-only
+behavior was tested with Git fixtures; elapsed-time savings and ISO caching
+remain unmeasured.
+
+At 10:42 UTC, [post-integration dev contracts](https://github.com/LMhdez/gaslux/actions/runs/51771866361)
+passed all three jobs. All 20 PR and push check-runs then reported for the SHA
+were successful; this is not global lifecycle acceptance.
+
 ## 2026-12-25 UTC: candidate documentation-only gate
 
 At 09:58 UTC, `dev` was `5e981a6e6327ab841dee401161a634a76ae38f80`;

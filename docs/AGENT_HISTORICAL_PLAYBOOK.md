@@ -18,6 +18,25 @@ Responsáveis: Orquestrador/Prompt Engineer corrige instruções e dependências
 
 **Critério de conclusão:** se uma decisão alterou o estado documentado, atualizar e verificar o documento antes de declarar sucesso; quando não se alterou nenhuma conclusão, uma revalidação não exige reescrita artificial. Se faltar capacidade ou acesso, indicar o ficheiro desatualizado e o bloqueio concreto. Não inventar uma atualização automática agendada: este dever é executado pelos agentes em cada evento relevante. Ver [AGENTS.md](../AGENTS.md) e [AI_POLICY.md](../AI_POLICY.md).
 
+## Seletor Observer integrado — 2026-12-25 10:40 UTC
+
+A [#651](https://github.com/LMhdez/gaslux/pull/651) foi integrada em `dev` por
+fast-forward de `32ef2b895030e67e0af872026cec1a278db4b5f4` para
+`448d3f3e305505ba515576654ec28e4d38906fb2`, preservando a identidade dos dois
+commits e a árvore da composição CI. Os oito checks da PR passaram; a CI
+pós-integração estava em curso. O seletor evita o job Observer QEMU para diffs
+não vazios exclusivamente de Markdown em `docs/`, mantendo o filtro anterior
+nos restantes casos e falhando fechado em erros. Os testes usam Git real;
+não demonstram poupança medida, boot guest, recovery ou cache de ISOs. Ver
+[índice CI/VM](CI_VM_EVIDENCE_INDEX.md) e
+[ledger AC01–25](GASLUX_AUTONOMOUS_COMPLETION_01_STATUS.md).
+
+Às 10:42 UTC os 20 check-runs então reportados em `448d3f3e` tinham sucesso,
+incluindo [dev contracts pós-integração](https://github.com/LMhdez/gaslux/actions/runs/51771866361).
+O total inclui checks da PR e do push, não prova lifecycle global. A branch
+remota integrada foi eliminada após confirmar o tip e ausência de dependentes;
+o worktree local foi preservado.
+
 ## NOBARA-612-DEV-INTEGRATION-01 — integração verificada em 24-12-2026 UTC
 
 - A [PR #612](https://github.com/LMhdez/gaslux/pull/612) foi integrada em `dev` pelo método `merge`, sem bypass, a partir do HEAD `1123ede00dde91ed0bf248c313506834ad0c1a7d` e do `dev` anterior `6420463b88dca15ce8442049f749ffcfc0e461e5`. O merge commit é [`ee7f4c3b51d69f5de5a1f35b6a9a589799f22f23`](https://github.com/LMhdez/gaslux/commit/ee7f4c3b51d69f5de5a1f35b6a9a589799f22f23), com esses dois pais.

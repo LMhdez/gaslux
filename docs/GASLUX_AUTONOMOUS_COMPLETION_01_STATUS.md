@@ -7,6 +7,38 @@ revalidated at this snapshot.
 `PASS` applies only to the stated scope; pending or skipped work is not promoted
 to a pass.
 
+## Critical-path snapshot — 2026-12-25 10:40 UTC
+
+- [#651](https://github.com/LMhdez/gaslux/pull/651) was integrated by
+  fast-forward into `dev@448d3f3e305505ba515576654ec28e4d38906fb2` from
+  `32ef2b895030e67e0af872026cec1a278db4b5f4`. Eight PR checks passed; the
+  [dev-contract run](https://github.com/LMhdez/gaslux/actions/runs/51771332816)
+  included stopped-QEMU and offline tests, not a guest lifecycle. The CI
+  merge tree matched the integrated tree. Post-integration CI was in progress
+  at this observation. Docs-only QEMU skipping was exercised by real Git
+  fixture tests; no production timing reduction has yet been measured.
+  At 10:42 UTC all 20 check-runs then reported for this SHA had succeeded,
+  including the [post-integration dev-contract run](https://github.com/LMhdez/gaslux/actions/runs/51771866361).
+  This includes PR and push checks, not global lifecycle acceptance. The
+  merged source branch was deleted after confirming its exact tip and no open
+  dependent PR; the local worktree was preserved.
+- [#619](https://github.com/LMhdez/gaslux/pull/619) remained draft on
+  `70948893a90d98401472f4f70cf973996a55868a`. Its code candidate
+  `daa5e794eb171206ead8e93458a4d10cccb84f8f` passed
+  [23 Linux offline tests](https://github.com/LMhdez/gaslux/actions/runs/51770555824);
+  later commits only document that result. The new guest/offline Windows
+  identity comparison uses mocked registry access in that run; it does not
+  authenticate the guest. The transaction-binding gate and consistent
+  QCOW2/OVMF checkpoint remain unresolved; no real lifecycle is claimed.
+- [#605](https://github.com/LMhdez/gaslux/pull/605) remained draft on
+  `cf0f81a7f6a962755fa2cf2705c926d6e9a194ec`. The bounded context candidate
+  passed [Linux offline tests](https://github.com/LMhdez/gaslux/actions/runs/51771155388)
+  at `d31fb443d7945bece78fea75bcbb8250c56744de`: 88 generator tests and five
+  deadline tests, with one skip in each. Later changes were documentary.
+  No new Qwen inference or witness recovery is established. The existing
+  [CLOCK workflow](https://api.github.com/repos/LMhdez/gaslux/actions/workflows/427057385)
+  was observed `disabled_manually`; the reason is not established.
+
 ## Current snapshot — 2026-12-25 07:57 UTC
 
 - [#640](https://github.com/LMhdez/gaslux/pull/640) merged at
@@ -210,25 +242,25 @@ on that commit were successful. This is not global lifecycle acceptance.
 | 01 — Current baseline | PASS | The 02:31 historical snapshot and revalidated 03:08 baseline are separately recorded above. |
 | 02 — PR inventory | PARTIAL | The earlier 76-PR inventory is retained; the 02:31 snapshot had 75 open after #633 merged. No repeat inventory was performed. |
 | 03 — Divergence explained | PASS | The 02:31 snapshot was 479 ahead / 719 behind; the [03:08 comparison](https://github.com/LMhdez/gaslux/compare/main...dev) is 480 / 719. No global merge was attempted. |
-| 04 — #619 audited/corrected | IN_PROGRESS | [#619](https://github.com/LMhdez/gaslux/pull/619) contains a fail-closed candidate; the 06:46 snapshot records its scoped Linux contract tests. Trusted host-side binding of Windows-produced geometry to the exact run/image is still absent. |
+| 04 — #619 audited/corrected | IN_PROGRESS | [#619](https://github.com/LMhdez/gaslux/pull/619) has 23 passing [offline Linux tests](https://github.com/LMhdez/gaslux/actions/runs/51770555824) on `daa5e794`; identity access is mocked. Trusted transaction binding and a consistent checkpoint remain absent. |
 | 05 — Windows/Mint lifecycle | BLOCKED | [Run 51656318600](https://github.com/LMhdez/gaslux/actions/runs/51656318600) executed Windows base boot and attempted Mint handoff; the separate `official_mint_live_guest` job was skipped. Handoff failed, and the harness does not prove trusted Windows preparation/ownership binding. |
 | 06 — Windows/Nobara lifecycle | BLOCKED | [Run 51662571893](https://github.com/LMhdez/gaslux/actions/runs/51662571893) on `dev@e9ff6c6b85ce1581da100b7d11d5d536d9da81b2` proves disposable-QCOW2 Nobara install, native Linux boots, EFI rollback and synthetic Windows-file integrity only. `PASS_NO_VERSION_CHANGE`, full uninstall not tested, genuine Windows boot not demonstrated in this run; no real Windows/Nobara lifecycle. [PR evidence](https://github.com/LMhdez/gaslux/pull/619#issuecomment-8053385673). |
 | 07 — Windows integrity | BLOCKED | No complete real guest lifecycle proves BCD, ESP/MBR, WinRE and Windows data preservation. |
 | 08 — #634 real QEMU | BLOCKED | No qualifying real guest-install/lifecycle evidence is recorded for #634. |
 | 09 — #633 resolved | PASS | [#633 merged](https://github.com/LMhdez/gaslux/pull/633) at `e9ff6c6b85ce1581da100b7d11d5d536d9da81b2`; the validated PR head had 879 tests / 193 subtests and nine checks (eight success, one observer-QEMU check skipped). |
-| 10 — #605 resolved | BLOCKED | [#605](https://github.com/LMhdez/gaslux/pull/605) candidate `53edfa90` is published and runtime/stdlib equivalence passed in [run 51664797556](https://github.com/LMhdez/gaslux/actions/runs/51664797556), but the second Qwen attempt repeated `CLI_TIMEOUT`/`UPSTREAM_BODY_TIMEOUT` without an accepted edit/test. `NATIVE_OPERATION_WITNESS` recovery is not proven; the two-attempt correction limit is reached. [PR evidence](https://github.com/LMhdez/gaslux/pull/605#issuecomment-8053385653). The 06:46 snapshot records later scoped diagnostics, not recovery. |
+| 10 — #605 resolved | BLOCKED | [#605](https://github.com/LMhdez/gaslux/pull/605) retains the prior [runtime/stdlib evidence](https://github.com/LMhdez/gaslux/actions/runs/51664797556) and has newer [offline context/deadline tests](https://github.com/LMhdez/gaslux/actions/runs/51771155388). Neither proves a real Qwen candidate, the historical timeout cause, or `NATIVE_OPERATION_WITNESS` recovery. |
 | 11 — Functional autonomy demo | BLOCKED | Real local Qwen runs [51660783088](https://github.com/LMhdez/gaslux/actions/runs/51660783088) and [51664797556](https://github.com/LMhdez/gaslux/actions/runs/51664797556) both ended without an accepted candidate; the latter passed runtime equivalence but timed out during `native_stage_1`. No functional autonomy demo is established. |
 | 12 — Backend audit | PASS | Existing audit/dossiers retain Mint and Zorin as the only stable catalog entries; current documentation is published on [the docs branch](https://github.com/LMhdez/gaslux/commit/6c2a51f2939e91af1b5227708e3f9d7a7d8f5f3d). |
 | 13 — Functional findings corrected | IN_PROGRESS | #633 is integrated; #619 and #605 contain bounded candidates. Remaining lifecycle and runtime findings are unresolved. |
 | 14 — Redundancies resolved | PARTIAL | The prior inventory found no whole-PR duplicate/superseded candidate; no speculative closure was made. This does not establish that all redundancies are resolved. |
 | 15 — Unique changes preserved | PARTIAL | #261 is integrated; #619 and #605 candidates and the documentation branch remain published. Preservation of all unique work has not been established. |
-| 16 — Eligible PRs integrated | BLOCKED | #633, #261 and #638–#640 are integrated. #619 and #605 remain draft; #258 and #360 have scoped blockers in the 07:57 snapshot. Remaining eligible work and gates are not fully resolved. The earlier targeted non-draft search found only lab-only [#431](https://github.com/LMhdez/gaslux/pull/431); its 02:51 UTC checks are a historical snapshot, not production eligibility. |
-| 17 — Final CI | IN_PROGRESS | All 12 reported check-runs passed on post-merge `9b7ba167`; this is not a global final CI or lifecycle pass. Earlier #605/#619 snapshots and checks do not validate later heads. |
+| 16 — Eligible PRs integrated | BLOCKED | #633, #261, #638–#640 and [#651](https://github.com/LMhdez/gaslux/pull/651) are integrated. #619 and #605 remain draft; #258 and #360 have scoped blockers in the 07:57 snapshot. Remaining eligible work and gates are not fully resolved. |
+| 17 — Final CI | IN_PROGRESS | The eight #651 PR checks passed on a tree identical to integrated `448d3f3e`. At 10:42 UTC all 20 PR/push check-runs then reported for that SHA passed, including [dev contracts](https://github.com/LMhdez/gaslux/actions/runs/51771866361); this is not global final CI or lifecycle acceptance. |
 | 18 — Independent review | IN_PROGRESS | Focused technical reviews were performed on candidate scopes; no final independent review covers all mission criteria and lifecycle evidence. |
 | 19 — No critical regressions | IN_PROGRESS | No critical regression is known in the scoped checks; global regression and real lifecycle acceptance remain unproven. |
 | 20 — Safe main/dev reconciliation | BLOCKED | Divergence was 479/719 at 02:31 and 480/719 at 03:08; no broad or unverified merge was attempted. |
 | 21 — Zero additional cost | UNVERIFIED | No billing/cost telemetry was measured; no zero-cost claim is made. |
-| 22 — No permission elevation | PASS | The authenticated `LMhdez` account has existing admin/maintain/push permissions and matches an `always` actor on ruleset `28200894`; no ruleset or permission change was made. The authorized existing bypass was used for fast-forward doc-only pushes to protected refs after DCO sign-off and scoped validation; no DCO or technical gate was waived. |
+| 22 — No permission elevation | PASS | The authenticated `LMhdez` account has existing admin/maintain/push permissions and matches an `always` actor on ruleset `28200894`; no ruleset or permission change was made. The authorized existing bypass was used for protected-ref fast-forwards, including #651 after exact-tree checks; no DCO or technical gate was waived. |
 | 23 — GitHub evidence published | PASS | Updated files are published at docs commit `6c2a51f2939e91af1b5227708e3f9d7a7d8f5f3d`, #605 report commit `f58cbaffaa700d33e05d07268164d40a7432c0eb`, and #619 report commit `b8eafa39cc9ed155d636e0ccf470232341f96a7b`. Bounded run summaries are posted in [#619](https://github.com/LMhdez/gaslux/pull/619#issuecomment-8053385673) and [#605](https://github.com/LMhdez/gaslux/pull/605#issuecomment-8053385653), with run/artifact links and limits. |
 | 24 — Global regression suite | BLOCKED | The complete global regression suite has not passed on the final integrated HEAD. |
 | 25 — Budget verified | UNVERIFIED | Owner stated the remaining budget is sufficient; no usage conversion or balance measurement was attempted, so the numeric cap is not independently certified. |
@@ -261,6 +293,24 @@ completion; consult each AC's evidence and limits above.
 | M18 — Safety/Windows | AC07, AC18, AC19 |
 | M19 — zero paid dependencies | No direct AC entry; AC21 concerns cost and is not equivalent |
 | M20 — independent work | No direct AC entry |
+
+### Critical-path crosswalk
+
+These are pointers into the existing AC ledger, not additional acceptance
+criteria or claims that an AC has passed.
+
+| Critical path | Related AC entries and limits |
+|---|---|
+| CP01 — #619 integration | AC04, AC13, AC16 |
+| CP02 — real Windows/Linux lifecycle | AC05, AC06 |
+| CP03 — Windows integrity | AC07 |
+| CP04 — reusable protected lab | AC04, AC13, AC18; reuse across seven backends is unproven |
+| CP05 — measured lab speed | AC13, AC17; no direct timing acceptance or measurement |
+| CP06 — redundant QEMU/downloads | AC13, AC17; #651 covers a docs-only selector, not ISO caching |
+| CP07 — #605 integration | AC10, AC13, AC16 |
+| CP08 — real Qwen autonomy | AC11 |
+| CP09 — net PR backlog | AC02, AC16; net reduction is not established by #651 alone |
+| CP10 — safety, cost and identity | AC18, AC19, AC21–23; global acceptance remains unproven |
 
 ## Evidence boundaries
 
