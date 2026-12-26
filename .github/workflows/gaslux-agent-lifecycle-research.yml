@@ -15,6 +15,10 @@ on:
         description: Run the 6-phase disposable QEMU full-installed-lifecycle harness for a single distro/platform
         type: boolean
         default: false
+      candidate_mint_boot_probe:
+        description: Run the secret-free PR 619 9fe3e6c6 Mint EFI handoff probe only
+        type: boolean
+        default: false
       vm_role:
         description: Distribution role for workflow_dispatch full-installed-lifecycle (mint, zorin, cachyos, popos, q4os, bazzite)
         type: string
@@ -38,6 +42,189 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  candidate-mint-efi-probe:
+    if: >-
+      github.repository == 'LMhdez/gaslux' &&
+      github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/fix/611-lifecycle-complete' &&
+      inputs.candidate_mint_boot_probe == true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout the exact candidate without credentials
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 9fe3e6c6213bb67ddd35be8a06c4730fc39df378
+          persist-credentials: false
+      - name: Verify the exact candidate and prepare isolated workspace
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 9fe3e6c6213bb67ddd35be8a06c4730fc39df378
+          test ! -e "$GITHUB_WORKSPACE/.gaslux-619-efi-probe"
+          mkdir -p "$GITHUB_WORKSPACE/.gaslux-619-efi-probe/evidence"
+          mkdir -m 0700 "$GITHUB_WORKSPACE/.gaslux-619-efi-probe/qemu-tmp"
+          test "$(df -Pk "$GITHUB_WORKSPACE" | awk 'NR==2 {print $4}')" -gt 6291456
+      - name: Install existing UEFI live-boot dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            qemu-system-x86 qemu-utils ovmf grub-common grub-efi-amd64-bin mtools dosfstools gdisk curl
+      - name: Download and verify official pinned Mint media
+        shell: bash
+        run: |
+          set -euo pipefail
+          iso="$GITHUB_WORKSPACE/.gaslux-619-efi-probe/mint.iso"
+          curl --fail --location --silent --show-error --retry 5 --connect-timeout 30 \
+            --max-time 1200 https://pub.linuxmint.io/stable/22.3/linuxmint-22.3-cinnamon-64bit.iso -o "$iso"
+          test -f "$iso" && test ! -L "$iso"
+          test "$(stat -c %s "$iso")" = 3091660800
+          echo "a081ab202cfda17f6924128dbd2de8b63518ac0531bcfe3f1a1b88097c459bd4  $iso" | sha256sum -c -
+          chmod 0444 "$iso"
+      - name: Exercise candidate EFI helper and QEMU handoff without Windows media
+        env:
+          TMPDIR: ${{ github.workspace }}/.gaslux-619-efi-probe/qemu-tmp
+        shell: bash
+        run: |
+          set -euo pipefail
+          /usr/bin/python3 -I - <<'PY'
+          import hashlib
+          import json
+          import os
+          import re
+          import shutil
+          import subprocess
+          import sys
+          import time
+          from pathlib import Path
+
+          root = Path(os.environ["GITHUB_WORKSPACE"])
+          work = root / ".gaslux-619-efi-probe"
+          evidence = work / "evidence"
+          tmpdir = work / "qemu-tmp"
+          if (tmpdir.is_symlink() or not tmpdir.is_dir()
+                  or tmpdir.resolve().parent != work.resolve()
+                  or Path(os.environ["TMPDIR"]).resolve() != tmpdir.resolve()):
+              raise SystemExit("Unowned QEMU temporary directory")
+          sys.path.insert(0, str(root / "auto_tests/tools"))
+          import gaslux_vm_lifecycle_runner as lifecycle
+          from gaslux_vm_boot_harness import find_ovmf_file, DEFAULT_OVMF_CODE_CANDIDATES, DEFAULT_OVMF_VARS_CANDIDATES
+
+          iso = work / "mint.iso"
+          iso_sha = lifecycle.verify_iso_sha256(
+              iso, "a081ab202cfda17f6924128dbd2de8b63518ac0531bcfe3f1a1b88097c459bd4"
+          )
+          disk = work / "blank.qcow2"
+          subprocess.run(["qemu-img", "create", "-f", "qcow2", str(disk), "64M"], check=True)
+          info = json.loads(subprocess.check_output(["qemu-img", "info", "--output=json", str(disk)]))
+          if (disk.is_symlink() or not disk.is_file() or info.get("format") != "qcow2"
+                  or info.get("virtual-size") != 64 * 1024 * 1024
+                  or "backing-filename" in info or "full-backing-filename" in info):
+              raise SystemExit("Synthetic disk identity or backing validation failed")
+          before = hashlib.sha256(disk.read_bytes()).hexdigest()
+          efi = lifecycle.build_live_boot_efi_disk("mint", iso, work)
+          if efi != work / "live-efi-mint.img" or efi.is_symlink() or not efi.is_file():
+              raise SystemExit("Candidate EFI helper did not produce its owned regular file")
+          efi.chmod(0o444)
+          efi_before = hashlib.sha256(efi.read_bytes()).hexdigest()
+          code = find_ovmf_file(None, DEFAULT_OVMF_CODE_CANDIDATES, "OVMF_CODE")
+          vars_source = find_ovmf_file(None, DEFAULT_OVMF_VARS_CANDIDATES, "OVMF_VARS")
+          vars_copy = work / "OVMF_VARS.fd"
+          shutil.copyfile(vars_source, vars_copy)
+          serial = evidence / "serial.log"
+          cmd = lifecycle.build_phase_qemu_command(
+              overlay=disk, firmware="uefi-gpt", kvm_available=False,
+              memory_mb=4096, cpus=2, serial_log=serial, ovmf_code=code,
+              ovmf_vars_copy=vars_copy, iso_path=iso, live_efi_disk=efi,
+              boot_from_cdrom=True, snapshot=False,
+          )
+          cmd.extend(["-nic", "none", "-no-reboot"])
+          (evidence / "qemu-command.json").write_text(json.dumps(cmd, indent=2) + "\n")
+          start = time.monotonic()
+          found = False
+          snapshot_fds = set()
+          with (evidence / "qemu-stderr.log").open("wb") as stderr:
+              proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=stderr)
+              try:
+                  while time.monotonic() - start < 360 and proc.poll() is None:
+                      fd_dir = Path("/proc") / str(proc.pid) / "fd"
+                      if fd_dir.is_dir():
+                          for fd in fd_dir.iterdir():
+                              try:
+                                  target = os.readlink(fd)
+                              except OSError:
+                                  continue
+                              if Path(target.removesuffix(" (deleted)")).name.startswith("vl."):
+                                  snapshot_fds.add(target)
+                      text = serial.read_text(errors="replace") if serial.exists() else ""
+                      if re.search(r"Linux version|Freeing unused kernel|systemd\[1\]", text, re.I) and re.search(
+                          r"(^|[^A-Za-z])login:", text, re.I
+                      ):
+                          found = True
+                          break
+                      time.sleep(2)
+              finally:
+                  if proc.poll() is None:
+                      proc.terminate()
+                      try:
+                          proc.wait(timeout=10)
+                      except subprocess.TimeoutExpired:
+                          proc.kill()
+                          proc.wait()
+          after = hashlib.sha256(disk.read_bytes()).hexdigest()
+          efi_after = hashlib.sha256(efi.read_bytes()).hexdigest()
+          snapshot_inside = bool(snapshot_fds) and all(
+              Path(path.removesuffix(" (deleted)")).parent == tmpdir.resolve()
+              for path in snapshot_fds
+          )
+          result = {
+              "candidate_sha": "9fe3e6c6213bb67ddd35be8a06c4730fc39df378",
+              "iso_sha256": iso_sha,
+              "disk_format": info["format"],
+              "disk_virtual_size": info["virtual-size"],
+              "blank_disk_sha256_before": before,
+              "blank_disk_sha256_after": after,
+              "efi_source_sha256_before": efi_before,
+              "efi_source_sha256_after": efi_after,
+              "qemu_tmpdir": str(tmpdir),
+              "snapshot_fds": sorted(snapshot_fds),
+              "snapshot_location_verified": snapshot_inside,
+              "qemu_exit_code": proc.returncode,
+              "elapsed_seconds": round(time.monotonic() - start, 2),
+              "live_kernel_and_login": found,
+              "windows_media_used": False,
+              "installation_attempted": False,
+              "full_lifecycle_verified": False,
+              "release_eligible": False,
+          }
+          (evidence / "receipt.json").write_text(json.dumps(result, indent=2) + "\n")
+          print(json.dumps(result, sort_keys=True))
+          if efi_before != efi_after or not snapshot_inside:
+              raise SystemExit("EFI source changed or QEMU snapshot location was not verified")
+          if not found:
+              raise SystemExit("Candidate EFI handoff did not reach a Mint live kernel and serial login")
+          PY
+      - name: Upload bounded public-media guest evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pr619-9fe3e6c6-mint-efi-handoff
+          path: .gaslux-619-efi-probe/evidence/
+          include-hidden-files: true
+          if-no-files-found: warn
+          retention-days: 14
+      - name: Remove owned guest workspace
+        if: always()
+        run: |
+          set -euo pipefail
+          work="$GITHUB_WORKSPACE/.gaslux-619-efi-probe"
+          test ! -L "$work"
+          rm -rf -- "$work"
+          test ! -e "$work" && test ! -L "$work"
+          echo "Owned candidate workspace and snapshot files removed"
+
   workflow_contract:
     if: github.repository == 'LMhdez/gaslux' && (github.event_name == 'pull_request' || github.event_name == 'push')
     runs-on: ubuntu-24.04
@@ -70,6 +257,12 @@ jobs:
           )
           assert '--iso ' in lifecycle_section and '--iso-sha256 ' in lifecycle_section, (
               'gaslux_vm_lifecycle_runner.py must be invoked with verified --iso and --iso-sha256'
+          )
+          assert 'build_live_boot_efi_disk' in lifecycle_section and '--live-efi-disk' in lifecycle_section, (
+              'Mint/Zorin UEFI lifecycle must use the deterministic verified-ISO EFI bootstrap'
+          )
+          assert 'grub-efi-amd64-bin' in lifecycle_section and 'mtools dosfstools gdisk' in lifecycle_section, (
+              'the deterministic EFI bootstrap tools must be installed by the trusted job'
           )
           print('Six read-only backend roles have no GitHub write authority; #578 P0 contracts hold')
           PY
@@ -114,7 +307,7 @@ jobs:
           bash -n auto_tests/tools/gaslux_candidate_live_boot.sh
 
   backend_research:
-    if: vars.GASLUX_AUTONOMY_PAUSED != 'true' && github.repository == 'LMhdez/gaslux' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+    if: vars.GASLUX_AUTONOMY_PAUSED != 'true' && github.repository == 'LMhdez/gaslux' && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.candidate_mint_boot_probe != true))
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     strategy:
@@ -240,7 +433,7 @@ jobs:
           retention-days: 14
 
   compact_vm_admission:
-    if: vars.GASLUX_AUTONOMY_PAUSED != 'true' && github.repository == 'LMhdez/gaslux' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+    if: vars.GASLUX_AUTONOMY_PAUSED != 'true' && github.repository == 'LMhdez/gaslux' && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.candidate_mint_boot_probe != true))
     runs-on: ubuntu-24.04
     timeout-minutes: 8
     steps:
@@ -410,9 +603,81 @@ jobs:
               fh.write(f"pr_base_sha={pr_base_sha}\n")
           PY
 
+  product_candidate_build:
+    # R6: compile and test the real product at the exact run SHA on a throwaway
+    # Windows runner with no GitHub credentials. The protected lifecycle job
+    # consumes only this SHA-bound artifact and verifies its hash again.
+    if: >-
+      vars.GASLUX_AUTONOMY_PAUSED != 'true' &&
+      github.repository == 'LMhdez/gaslux' &&
+      ((github.event_name == 'pull_request' &&
+        github.event.pull_request.head.repo.full_name == 'LMhdez/gaslux' &&
+        startsWith(github.head_ref, 'bot/gaslux-pins-')) ||
+       (github.event_name == 'workflow_dispatch' &&
+        github.ref == 'refs/heads/main' &&
+        inputs.run_vm_lifecycle == true))
+    runs-on: windows-2022
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    env:
+      CANDIDATE_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
+    steps:
+      - name: Checkout the exact candidate for the throwaway product build
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ env.CANDIDATE_SHA }}
+          persist-credentials: false
+      - name: Refuse checkout SHA mismatch
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $actual = (& git rev-parse HEAD).Trim().ToLowerInvariant()
+          if ($LASTEXITCODE -ne 0 -or $actual -ne $env:CANDIDATE_SHA.ToLowerInvariant()) {
+            throw 'Wrong candidate SHA selected for the product build'
+          }
+      - uses: microsoft/setup-msbuild@v2
+      - name: Compile the Gaslux WPF installer at the candidate SHA
+        shell: pwsh
+        run: |
+          msbuild Libertix.sln /restore /m /p:Configuration=Release '/p:Platform=Any CPU'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (-not (Test-Path 'Standalone/bin/Release/Libertix.exe')) {
+            throw 'Libertix.exe was not produced'
+          }
+      - name: Run the C# product contract tests
+        shell: pwsh
+        run: |
+          dotnet test Libertix.Tests/Libertix.Tests.csproj --configuration Release --no-restore --no-build
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Write the SHA-bound product manifest
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $exe = 'Standalone/bin/Release/Libertix.exe'
+          $hash = (Get-FileHash -Algorithm SHA256 -Path $exe).Hash.ToLowerInvariant()
+          New-Item -ItemType Directory -Force -Path product-build | Out-Null
+          Copy-Item $exe product-build/Libertix.exe
+          $manifest = [ordered]@{
+            schema = 'gaslux-product-build-v1'
+            candidate_sha = $env:CANDIDATE_SHA.ToLowerInvariant()
+            exe_sha256 = $hash
+            exe_path = $exe
+            workflow_run_id = $env:GITHUB_RUN_ID
+          }
+          $manifest | ConvertTo-Json | Set-Content -Encoding utf8 product-build/product-build.json
+          Get-Content product-build/product-build.json
+      - name: Upload the compiled product artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: gaslux-product-candidate
+          path: product-build/
+          if-no-files-found: error
+          retention-days: 14
+
   full-installed-lifecycle:
     name: full-installed-lifecycle (${{ matrix.role }}, ${{ matrix.platform }})
-    needs: plan_vm_acceptance
+    needs: [plan_vm_acceptance, product_candidate_build]
     if: >-
       vars.GASLUX_AUTONOMY_PAUSED != 'true' &&
       github.repository == 'LMhdez/gaslux' &&
@@ -504,14 +769,14 @@ jobs:
           fi
       - name: Connect Tailscale media transport if required
         if: steps.probe.outputs.use_tailscale == 'true'
-        uses: tailscale/github-action@v3
+        uses: tailscale/github-action@6cae46e2d796f265265cfcf628b72a32b4d7cade
         with:
           oauth-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
           oauth-secret: ${{ secrets.TS_OAUTH_SECRET }}
           authkey: ${{ secrets.TAILSCALE_AUTHKEY }}
           tags: tag:ci
           args: --accept-dns=false
-      - name: Download and verify private Windows base image and create disposable overlay
+      - name: Download and verify private Windows base image
         id: media
         env:
           ROLE: ${{ matrix.role }}
@@ -520,6 +785,7 @@ jobs:
           MEDIA_URL: ${{ secrets.GASLUX_PRIVATE_WIN_MEDIA_URL }}
           MEDIA_SHA256: ${{ secrets.GASLUX_PRIVATE_WIN_MEDIA_SHA256 }}
           MEDIA_TOKEN: ${{ secrets.GASLUX_PRIVATE_WIN_MEDIA_TOKEN }}
+          MEDIA_DECOMPRESSED_SHA256: ${{ secrets.GASLUX_PRIVATE_WIN_DECOMPRESSED_SHA256 }}
           R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
           R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
@@ -531,9 +797,14 @@ jobs:
           test -n "$MEDIA_SHA256"
           sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc || true
           sudo apt-get update -qq
-          sudo apt-get install -y -qq qemu-utils qemu-system-x86 ovmf dosfstools mtools curl ca-certificates zstd jq guestfs-tools python3-guestfs rhsrvany >/dev/null
+          sudo apt-get install -y -qq qemu-utils qemu-system-x86 ovmf grub-common grub-efi-amd64-bin \
+            mtools dosfstools gdisk curl ca-certificates zstd jq guestfs-tools python3-guestfs python3-jsonschema rhsrvany openssh-client >/dev/null
 
-          workdir=$(mktemp -d "$RUNNER_TEMP/gaslux-full-vm.XXXXXXXX")
+          [[ "$GITHUB_RUN_ID" =~ ^[0-9]+$ && "$GITHUB_RUN_ATTEMPT" =~ ^[0-9]+$ ]]
+          workspace=$(realpath -e "$GITHUB_WORKSPACE")
+          workdir="$workspace/.gaslux-full-vm-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          test ! -e "$workdir" && test ! -L "$workdir"
+          mkdir -m 0700 -- "$workdir"
           echo "workdir=$workdir" >> "$GITHUB_OUTPUT"
           base_img="$workdir/windows-base.qcow2"
           overlay_img="$workdir/overlay-${ROLE}-${PLATFORM}.qcow2"
@@ -555,7 +826,7 @@ jobs:
             [[ "$url_path" == *.zst ]] && is_zst=true
             download_target="$base_img"
             [[ "$is_zst" == "true" ]] && download_target="${base_img}.zst"
-            curl_args=(--fail --location --silent --show-error --continue-at - --retry 5 --retry-delay 5 --retry-all-errors --connect-timeout 30 --max-time 6600)
+            curl_args=(--fail --location --silent --show-error --continue-at - --retry 5 --retry-delay 5 --retry-all-errors --connect-timeout 30 --max-time 2400)
             if [[ -n "$MEDIA_TOKEN" ]]; then
               curl_args+=(-H "Authorization: Bearer $MEDIA_TOKEN")
             fi
@@ -565,12 +836,41 @@ jobs:
           if [[ "$is_zst" == "true" ]]; then
             zstd -d -T0 --rm "$download_target" -o "$base_img"
           fi
-          qemu-img create -f qcow2 -b "$base_img" -F qcow2 "$overlay_img" >/dev/null
+          # R6 provenance: recompute the SHA-256 of the decompressed base image
+          # and compare it with the trusted reference digest. A compressed
+          # image needs GASLUX_PRIVATE_WIN_DECOMPRESSED_SHA256; a raw QCOW2
+          # base image is its own verified media reference.
+          base_sha=$(sha256sum "$base_img" | awk '{print $1}')
+          if [[ "$is_zst" == "true" ]]; then
+            decompressed_ref=$(printf '%s' "${MEDIA_DECOMPRESSED_SHA256:-}" | tr 'A-F' 'a-f' | tr -d '[:space:]')
+            if ! [[ "$decompressed_ref" =~ ^[0-9a-f]{64}$ ]]; then
+              echo "::error::Compressed Windows media requires GASLUX_PRIVATE_WIN_DECOMPRESSED_SHA256 as the trusted decompressed reference digest."
+              exit 1
+            fi
+            if [[ "$base_sha" != "$decompressed_ref" ]]; then
+              echo "::error::Decompressed Windows base image SHA-256 does not match the trusted reference digest."
+              exit 1
+            fi
+          else
+            if [[ "$base_sha" != "$MEDIA_SHA256" ]]; then
+              echo "::error::Windows base image SHA-256 does not match the verified media reference."
+              exit 1
+            fi
+          fi
+          printf '%s\n' "$base_sha" > "$workdir/decompressed-reference.sha256"
+          chmod 0444 "$workdir/decompressed-reference.sha256"
+          echo "decompressed_backing_sha256=$base_sha" >> "$GITHUB_OUTPUT"
           echo "overlay_img=$overlay_img" >> "$GITHUB_OUTPUT"
+      - name: Download the SHA-bound compiled product
+        uses: actions/download-artifact@v4
+        with:
+          name: gaslux-product-candidate
+          path: product-build
       - name: Download pinned Linux ISO and run disposable QEMU 6-phase lifecycle harness (no media secrets)
         env:
           ROLE: ${{ matrix.role }}
           FIRMWARE: ${{ matrix.firmware }}
+          PLATFORM: ${{ matrix.platform }}
           WORKDIR: ${{ steps.media.outputs.workdir }}
           OVERLAY_IMG: ${{ steps.media.outputs.overlay_img }}
           ISO_URL: ${{ steps.iso.outputs.url }}
@@ -579,15 +879,67 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           PR_HEAD_SHA: ${{ needs.plan_vm_acceptance.outputs.pr_head_sha }}
           PR_BASE_SHA: ${{ needs.plan_vm_acceptance.outputs.pr_base_sha }}
+          PRODUCT_BUILD_DIR: ${{ github.workspace }}/product-build
+          DECOMPRESSED_REFERENCE: ${{ steps.media.outputs.decompressed_backing_sha256 }}
         shell: bash
         run: |
           set -euo pipefail
+          [[ "$GITHUB_RUN_ID" =~ ^[0-9]+$ && "$GITHUB_RUN_ATTEMPT" =~ ^[0-9]+$ ]]
+          test -d "$PRODUCT_BUILD_DIR" && test ! -L "$PRODUCT_BUILD_DIR"
+          test -f "$PRODUCT_BUILD_DIR/Libertix.exe" && test ! -L "$PRODUCT_BUILD_DIR/Libertix.exe"
+          test -f "$PRODUCT_BUILD_DIR/product-build.json"
+          printf '%s' "$DECOMPRESSED_REFERENCE" | grep -Eq '^[0-9a-f]{64}$'
+          workspace=$(realpath -e "$GITHUB_WORKSPACE")
+          expected="$workspace/.gaslux-full-vm-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          test "$WORKDIR" = "$expected" && test -d "$WORKDIR" && test ! -L "$WORKDIR"
+          test "$(realpath -e "$WORKDIR")" = "$expected"
+          test "$OVERLAY_IMG" = "$WORKDIR/overlay-${ROLE}-${PLATFORM}.qcow2"
+          mkdir -m 0700 -- "$WORKDIR/qemu-tmp"
+          export TMPDIR="$WORKDIR/qemu-tmp"
+          test "$(realpath -e "$TMPDIR")" = "$WORKDIR/qemu-tmp"
+          test "$(stat -c %u "$TMPDIR")" = "$(id -u)"
+          test "$(stat -c %a "$TMPDIR")" = 700
+          /usr/bin/python3 -I - <<'PY'
+          import os, sys, tempfile
+          from pathlib import Path
+          sys.path.insert(0, str(Path("auto_tests/tools").resolve()))
+          import gaslux_vm_lifecycle_runner as lifecycle
+          workdir = Path(os.environ["WORKDIR"])
+          lifecycle.create_owned_overlay(Path(os.environ["OVERLAY_IMG"]), workdir / "windows-base.qcow2")
+          with tempfile.TemporaryDirectory(prefix="gl-", dir=os.environ["TMPDIR"]) as tmp:
+              for name in ("p0.sock", "ua.sock", "pu.sock"):
+                  lifecycle.validate_qmp_socket_path(Path(tmp) / name)
+          PY
           iso_img="$WORKDIR/${ROLE}.iso"
           curl --fail --location --silent --show-error --continue-at - --retry 5 --retry-delay 5 --retry-all-errors \
-            --connect-timeout 30 --max-time 3600 "$ISO_URL" -o "$iso_img"
+            --connect-timeout 30 --max-time 1800 "$ISO_URL" -o "$iso_img"
           test "$(stat -c %s "$iso_img")" = "$ISO_SIZE_BYTES"
           echo "${ISO_SHA256}  $iso_img" | sha256sum -c -
           mkdir -p evidence
+          live_efi_disk=""
+          live_efi_sha=""
+          if [[ "$FIRMWARE" == "uefi-gpt" && ( "$ROLE" == "mint" || "$ROLE" == "zorin" ) ]]; then
+            ROLE="$ROLE" ISO_PATH="$iso_img" WORKDIR="$WORKDIR" /usr/bin/python3 -I - <<'PY'
+          import os
+          import sys
+          from pathlib import Path
+
+          sys.path.insert(0, str(Path("auto_tests/tools").resolve()))
+          import gaslux_vm_lifecycle_runner as lifecycle
+
+          role = os.environ["ROLE"]
+          created = lifecycle.build_live_boot_efi_disk(
+              role, Path(os.environ["ISO_PATH"]), Path(os.environ["WORKDIR"])
+          )
+          expected = Path(os.environ["WORKDIR"]) / f"live-efi-{role}.img"
+          if created != expected or not created.is_file() or created.is_symlink():
+              raise SystemExit("Live EFI bootstrap did not produce the expected regular file")
+          PY
+            live_efi_disk="$WORKDIR/live-efi-${ROLE}.img"
+            test -f "$live_efi_disk" && test ! -L "$live_efi_disk"
+            chmod 0444 "$live_efi_disk"
+            live_efi_sha=$(sha256sum "$live_efi_disk" | awk '{print $1}')
+          fi
           # Installing qemu-system-x86 can trigger udev rules that reset /dev/kvm to root:kvm 0660.
           if [[ -e /dev/kvm ]]; then
             sudo chmod 666 /dev/kvm || true
@@ -608,8 +960,22 @@ jobs:
             candidate_head=""
             base_sha="$harness_sha"
           fi
-          echo "Launching 6-phase lifecycle (run_kind=$run_kind harness_sha=$harness_sha base_sha=$base_sha vm_cpus=$vm_cpus vm_mem_mb=$vm_mem_mb)"
-          ROLE="$ROLE" FIRMWARE="$FIRMWARE" CANDIDATE_HEAD="$candidate_head" BASE_SHA="$base_sha" HARNESS_SHA="$harness_sha" RUN_KIND="$run_kind" python3 -I - <<'PY'
+          run_id="${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT:-1}"
+          product_dir="$WORKDIR/product"
+          test ! -e "$product_dir" && test ! -L "$product_dir"
+          mkdir -m 0700 "$product_dir"
+          cp "$PRODUCT_BUILD_DIR/Libertix.exe" "$product_dir/Libertix.exe"
+          cp "$PRODUCT_BUILD_DIR/product-build.json" "$product_dir/product-build.json"
+          chmod 0444 "$product_dir/Libertix.exe" "$product_dir/product-build.json"
+          product_sha=$(sha256sum "$product_dir/Libertix.exe" | awk '{print $1}')
+          test "$(jq -r .exe_sha256 "$product_dir/product-build.json")" = "$product_sha"
+          {
+            echo "GASLUX_EXPECTED_RUN_ID=$run_id"
+            echo "GASLUX_EXPECTED_CANDIDATE_HEAD=$candidate_head"
+            echo "GASLUX_EXPECTED_BASE_SHA=$base_sha"
+          } >> "$GITHUB_ENV"
+          echo "Launching 6-phase lifecycle (run_kind=$run_kind run_id=$run_id harness_sha=$harness_sha base_sha=$base_sha vm_cpus=$vm_cpus vm_mem_mb=$vm_mem_mb)"
+          ROLE="$ROLE" FIRMWARE="$FIRMWARE" CANDIDATE_HEAD="$candidate_head" BASE_SHA="$base_sha" HARNESS_SHA="$harness_sha" RUN_KIND="$run_kind" RUN_ID="$run_id" python3 -I - <<'PY'
           import json, os, sys
           from pathlib import Path
           sys.path.insert(0, str(Path("auto_tests/tools").resolve()))
@@ -620,10 +986,12 @@ jobs:
               distro=os.environ["ROLE"],
               firmware=os.environ["FIRMWARE"],
               candidate_head=cand,
+              run_id=os.environ["RUN_ID"],
           )
           Path("evidence/guest-seed/run-binding.json").write_text(
               json.dumps({
                   "run_kind": os.environ["RUN_KIND"],
+                  "run_id": os.environ["RUN_ID"],
                   "trusted_harness_sha": os.environ["HARNESS_SHA"],
                   "base_sha": os.environ["BASE_SHA"],
                   "candidate_head": cand,
@@ -637,6 +1005,8 @@ jobs:
           mcopy -i "$seed_disk" evidence/guest-seed/collect-windows-integrity.ps1 ::/collect-windows-integrity.ps1
           mcopy -i "$seed_disk" evidence/guest-seed/collect-linux-evidence.sh ::/collect-linux-evidence.sh
           mcopy -i "$seed_disk" evidence/guest-seed/seed-manifest.json ::/seed-manifest.json
+          test "$(stat -c %s "$product_dir/Libertix.exe")" -lt 12000000
+          mcopy -i "$seed_disk" "$product_dir/Libertix.exe" ::/Libertix.exe
           mdir -i "$seed_disk" ::/ >/dev/null
           chmod 0444 "$seed_disk"
           # A FAT disk cannot start PowerShell. Install only trusted harness
@@ -649,34 +1019,72 @@ jobs:
             sudo install -m 0600 -o "$(id -u)" "/boot/vmlinuz-$kernel" "$WORKDIR/vmlinuz"
             export SUPERMIN_KERNEL="$WORKDIR/vmlinuz" SUPERMIN_KERNEL_VERSION="$kernel" \
               SUPERMIN_MODULES="/lib/modules/$kernel"
-            virt-customize --no-network --format qcow2 -a "$OVERLAY_IMG" \
-              --upload evidence/guest-seed/collect-windows-integrity.ps1:/Windows/GasluxIntegrity.ps1 \
-              --firstboot-command 'powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File C:\Windows\GasluxIntegrity.ps1 -Phase baseline -ScheduleReturn -ShutdownAfterCollection'
+            RUN_ID="$run_id" /usr/bin/python3 -I - <<'PY'
+          import os, sys
+          from pathlib import Path
+          sys.path.insert(0, str(Path("auto_tests/tools").resolve()))
+          import gaslux_vm_lifecycle_runner as lifecycle
+          lifecycle.prepare_owned_windows_collector(
+              Path(os.environ["OVERLAY_IMG"]), Path(os.environ["WORKDIR"]) / "windows-base.qcow2",
+              Path("evidence/guest-seed/collect-windows-integrity.ps1"), os.environ["RUN_ID"]
+          )
+          PY
           fi
           runner_args=(
             --overlay "$OVERLAY_IMG"
+            --owned-backing-image "$WORKDIR/windows-base.qcow2"
             --firmware "$FIRMWARE"
+            --platform "$PLATFORM"
             --distro "$ROLE"
+            --run-id "$run_id"
             --base-sha "$base_sha"
             --iso "$iso_img"
             --iso-sha256 "$ISO_SHA256"
             --seed-disk "$seed_disk"
+            --interactive-linux
+            --coordinate-windows-collector
             --memory-mb "$vm_mem_mb"
             --cpus "$vm_cpus"
             --evidence-dir evidence/serial
             --receipt evidence/lifecycle-receipt.json
+            --decompressed-backing-sha256 "$DECOMPRESSED_REFERENCE"
+            --product-exe "$product_dir/Libertix.exe"
+            --product-manifest "$product_dir/product-build.json"
+            --product-sha256 "$product_sha"
+            --ssh-run-keys
             --persist-overlay
           )
           if [[ -n "$candidate_head" ]]; then
             runner_args+=(--candidate-head "$candidate_head")
           fi
-          /usr/bin/python3 -I auto_tests/tools/gaslux_vm_lifecycle_runner.py "${runner_args[@]}"
+          if [[ -n "$live_efi_disk" ]]; then
+            runner_args+=(--live-efi-disk "$live_efi_disk")
+          fi
+          runner_rc=0
+          /usr/bin/python3 -I auto_tests/tools/gaslux_vm_lifecycle_runner.py "${runner_args[@]}" || runner_rc=$?
+          if [[ -n "$live_efi_disk" ]]; then
+            test -f "$live_efi_disk" && test ! -L "$live_efi_disk"
+            test "$(sha256sum "$live_efi_disk" | awk '{print $1}')" = "$live_efi_sha"
+            echo "Owned EFI source SHA-256 unchanged: $live_efi_sha"
+          fi
+          exit "$runner_rc"
       - name: Clean up disposable VM workspace
         if: always() && steps.media.outputs.workdir != ''
         env:
           WORKDIR: ${{ steps.media.outputs.workdir }}
         shell: bash
-        run: rm -rf "$WORKDIR"
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_RUN_ID" =~ ^[0-9]+$ && "$GITHUB_RUN_ATTEMPT" =~ ^[0-9]+$ ]]
+          workspace=$(realpath -e "$GITHUB_WORKSPACE")
+          expected="$workspace/.gaslux-full-vm-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          test "$WORKDIR" = "$expected" && test ! -L "$WORKDIR"
+          if [[ -e "$WORKDIR" ]]; then
+            test -d "$WORKDIR" && test "$(realpath -e "$WORKDIR")" = "$expected"
+            rm -rf -- "$WORKDIR"
+          fi
+          test ! -e "$WORKDIR" && test ! -L "$WORKDIR"
+          echo "Owned lifecycle workspace and snapshot files removed"
       - name: Upload full VM lifecycle artifact
         if: always() && hashFiles('evidence/lifecycle-receipt.json') != ''
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -685,5 +1093,30 @@ jobs:
           path: evidence/
           retention-days: 14
       - name: Require full_lifecycle_verified=true (fail closed)
-        run: jq -e '.full_lifecycle_verified == true' evidence/lifecycle-receipt.json
-
+        # R6 gate: a full lifecycle needs the host transaction binding, the
+        # verified pre-Linux checkpoint and exact run/head binding, not only a
+        # green status line.
+        run: >-
+          jq -e --arg expected_run "$GASLUX_EXPECTED_RUN_ID"
+          --arg expected_candidate "$GASLUX_EXPECTED_CANDIDATE_HEAD"
+          --arg expected_base "$GASLUX_EXPECTED_BASE_SHA" '
+          .run_id == $expected_run
+          and ((.candidate_head // "") == $expected_candidate)
+          and .base_sha == $expected_base
+          and .full_lifecycle_verified == true
+          and .windows_geometry_verified == true
+          and .update_evidence.verified == true
+          and .post_uninstall_windows_verified == true
+          and .owned_image_chain.transaction_binding_verified == true
+          and .owned_image_chain.transaction_binding_report.checkpoint_verified == true
+          and .owned_image_chain.checkpoint_verified == true
+          and .owned_image_chain.source_authenticated == true
+          and .pre_linux_checkpoint_verified == true
+          and .pre_linux_checkpoint.transaction_id != null
+          and .guest_authentication.authenticated == true
+          and .product.verified == true
+          and .ssh_transport.fingerprint_pinned == true
+          and .ssh_transport.forward_owner_verified == true
+          and (.phases | length == 6)
+          and all(.phases[]; .executed == true and .verified == true)'
+          evidence/lifecycle-receipt.json

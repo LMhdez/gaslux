@@ -95,6 +95,42 @@ namespace Libertix.Installation
             }
         }
 
+        /// <summary>
+        /// Refuse to publish any Linux media until the host transaction id and a
+        /// verified pre-Linux checkpoint are both bound. The controller returns the
+        /// checkpoint id in its structured acknowledgement, and only that value is
+        /// accepted as proof.
+        /// </summary>
+        private async Task RequireLinuxMediaCheckpointBarrierAsync()
+        {
+            if (!UnattendedWorkflow.IsEnabled)
+                return;
+            string planId = _installationPlan?.PlanId;
+            if (!UnattendedWorkflow.TransactionIsBoundTo(planId))
+            {
+                PublishUnattendedFailure(
+                    "linux-media-checkpoint-barrier",
+                    "The Linux media barrier is closed: the plan is not bound to the unattended transaction.");
+                throw new InvalidOperationException(
+                    "The Linux media barrier is closed: the plan is not bound to the unattended transaction.");
+            }
+            if (UnattendedWorkflow.CheckpointIsVerified)
+                return;
+
+            string checkpointId = await UnattendedWorkflow
+                .PublishStageAndWaitAsync("checkpoint-required")
+                .ConfigureAwait(true);
+            if (string.IsNullOrEmpty(checkpointId))
+            {
+                PublishUnattendedFailure(
+                    "linux-media-checkpoint-barrier",
+                    "The Linux media barrier is closed: no verified pre-Linux checkpoint was acknowledged.");
+                throw new InvalidOperationException(
+                    "The Linux media barrier is closed: no verified pre-Linux checkpoint was acknowledged.");
+            }
+            UnattendedWorkflow.BindVerifiedCheckpoint(checkpointId);
+        }
+
         private void ThrowIfCancellationRequested()
         {
             _installationCancellation.Token.ThrowIfCancellationRequested();

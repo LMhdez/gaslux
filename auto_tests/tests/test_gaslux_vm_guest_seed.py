@@ -2,6 +2,8 @@
 """Unit tests for real VM guest instrumentation seed and serial integrity verifier."""
 from __future__ import annotations
 
+import base64
+import json
 from pathlib import Path
 import tempfile
 import unittest
@@ -94,6 +96,7 @@ class VmGuestSeedTests(unittest.TestCase):
                     GASLUX_OS_RELEASE=str(os_release),
                     GASLUX_FSTAB_PATH=str(fstab),
                     GASLUX_BOOT_DIR=str(boot_dir),
+                    GASLUX_KERNEL_RELEASE_OVERRIDE="6.8.0",
                     GASLUX_BOOT_ID_PATH=str(boot_id),
                     **extra,
                 )
@@ -124,6 +127,541 @@ class VmGuestSeedTests(unittest.TestCase):
             rc, out = run_phase("update_reboot", {"GASLUX_ROOT_DEV_OVERRIDE": "/dev/vda5", "GASLUX_ROOT_FSTYPE_OVERRIDE": "ext4", "GASLUX_PREV_BOOT_ID": "old-boot-id"})
             self.assertEqual(rc, 0)
             self.assertIn("GASLUX_UPDATE_REBOOT_OK", out)
+
+    def test_expected_os_release_id_mapping(self):
+        self.assertEqual(seed.expected_os_release_id("mint"), "linuxmint")
+        self.assertEqual(seed.expected_os_release_id("zorin"), "zorin")
+        self.assertEqual(seed.expected_os_release_id("nobara"), "nobara")
+        self.assertEqual(seed.expected_os_release_id("popos"), "pop")
+        self.assertEqual(seed.expected_os_release_id("q4os"), "debian")
+        self.assertEqual(seed.expected_os_release_id("cachyos"), "cachyos")
+        self.assertEqual(seed.expected_os_release_id("bazzite"), "bazzite")
+
+    def test_parse_kv_markers_rejects_echo_conflict_and_replay(self):
+        text = (
+            "root@vm:~# GASLUX_LINUX_ID=wrong\n"
+            "echo GASLUX_ROOT_FSTYPE=ext4\n"
+            "printf GASLUX_RUN_ID=stale\n"
+            "GASLUX_RUN_ID=run-123\n"
+            "GASLUX_LINUX_ID=linuxmint\n"
+            "GASLUX_ROOT_FSTYPE=ext4\n"
+        )
+        kv, errs = seed.parse_kv_markers(text, run_id="run-123")
+        self.assertEqual(errs, [])
+        self.assertEqual(kv["GASLUX_LINUX_ID"], "linuxmint")
+        self.assertEqual(kv["GASLUX_ROOT_FSTYPE"], "ext4")
+
+        # Replay from prior run rejected.
+        _, replay_errs = seed.parse_kv_markers(text, run_id="run-999")
+        self.assertTrue(any("run_id_mismatch" in e for e in replay_errs))
+
+        # Missing run_id rejected when expected.
+        _, missing_errs = seed.parse_kv_markers("GASLUX_LINUX_ID=linuxmint\n", run_id="run-123")
+        self.assertIn("missing_run_id", missing_errs)
+
+        # Conflicting duplicate key rejected and omitted.
+        dup_kv, dup_errs = seed.parse_kv_markers(
+            "GASLUX_ROOT_UUID=aaaa-bbbb\nGASLUX_ROOT_UUID=cccc-dddd\n"
+        )
+        self.assertNotIn("GASLUX_ROOT_UUID", dup_kv)
+        self.assertIn("duplicate_conflicting_marker:GASLUX_ROOT_UUID", dup_errs)
+
+    def test_progress_markers_do_not_conflict_with_kv_markers(self):
+        text = (
+            "GASLUX_RUN_ID=r1\n"
+            "GASLUX_COLLECTOR_READ=baseline/ESP\n"
+            "GASLUX_COLLECTOR_READ=baseline/WINRE\n"
+            "GASLUX_COLLECTOR_READ=baseline/DATA\n"
+            "GASLUX_WINRE_STATE=baseline/disabled staged=True\n"
+            "GASLUX_WINRE_STATE=baseline/enable-requested\n"
+            "GASLUX_COLLECTOR_DETAIL=baseline/ESP type code message\n"
+            "GASLUX_COLLECTOR_DETAIL=baseline/WINRE other code message\n"
+            "GASLUX_DISK_ID=GPT:abc:disk:100\n"
+            "GASLUX_RUN_ID=r1\n"
+        )
+        kv, errs = seed.parse_kv_markers(text, run_id="r1")
+        self.assertEqual(errs, [])
+        self.assertEqual(kv["GASLUX_DISK_ID"], "GPT:abc:disk:100")
+        for key in seed.PROGRESS_MARKER_KEYS:
+            self.assertNotIn(key, kv)
+
+    def test_verify_linux_boot_evidence_positive_and_negative(self):
+        ksha = "a" * 64
+        valid = (
+            "GASLUX_RUN_ID=r1\n"
+            "GASLUX_LINUX_ID=linuxmint\n"
+            "GASLUX_ROOT_DEV=/dev/sda5\n"
+            "GASLUX_ROOT_FSTYPE=ext4\n"
+            "GASLUX_ROOT_UUID=12345678-1234-1234-1234-1234567890ab\n"
+            f"GASLUX_KERNEL_SHA256={ksha}\n"
+            "GASLUX_BOOT_ID=boot-1\n"
+            "GASLUX_BOOTLOADER_OK=1\n"
+            "GASLUX_ACCOUNT_OK=1\n"
+            "GASLUX_LINUX_BOOT_OK\n"
+        )
+        ok, kv, errs = seed.verify_linux_boot_evidence(
+            valid,
+            expected_distro="mint",
+            expected_root_uuid="12345678-1234-1234-1234-1234567890ab",
+            run_id="r1",
+        )
+        self.assertTrue(ok, errs)
+        self.assertEqual(kv["GASLUX_LINUX_ID"], "linuxmint")
+
+        # Negative matrix: wrong distro, live roots, wrong UUID, bootloader/account fail, replay.
+        for label, bad_text in (
+            ("wrong_distro", valid.replace("linuxmint", "mint")),
+            ("live_overlay", valid.replace("ext4", "overlay")),
+            ("live_squashfs", valid.replace("ext4", "squashfs")),
+            ("live_tmpfs", valid.replace("ext4", "tmpfs")),
+            ("wrong_uuid", valid.replace("12345678-", "99999999-")),
+            ("no_kernel_sha", valid.replace(ksha, "not-a-sha")),
+            ("bootloader_fail", valid.replace("GASLUX_BOOTLOADER_OK=1", "GASLUX_BOOTLOADER_OK=0")),
+            ("account_fail", valid.replace("GASLUX_ACCOUNT_OK=1", "GASLUX_ACCOUNT_OK=0")),
+            ("replayed_run", valid.replace("GASLUX_RUN_ID=r1", "GASLUX_RUN_ID=old")),
+            ("collector_err", valid + "GASLUX_ERROR=distro_mismatch\n"),
+        ):
+            with self.subTest(label=label):
+                ok_bad, _, _ = seed.verify_linux_boot_evidence(
+                    bad_text,
+                    expected_distro="mint",
+                    expected_root_uuid="12345678-1234-1234-1234-1234567890ab",
+                    run_id="r1",
+                )
+                self.assertFalse(ok_bad)
+
+    def test_verify_update_reboot_evidence_positive_and_negative(self):
+        ksha = "b" * 64
+        valid = (
+            "GASLUX_RUN_ID=r2\n"
+            "GASLUX_LINUX_ID=linuxmint\n"
+            "GASLUX_ROOT_FSTYPE=ext4\n"
+            "GASLUX_ROOT_UUID=11111111-2222-3333-4444-555555555555\n"
+            f"GASLUX_KERNEL_SHA256={ksha}\n"
+            "GASLUX_BOOT_ID=boot-2\n"
+            "GASLUX_PKG_BEFORE=1.0.0\n"
+            "GASLUX_PKG_AFTER=1.0.1\n"
+            "GASLUX_PKG_NAME=base-files\n"
+            "GASLUX_PKG_INSTALLED=1.0.1\n"
+            "GASLUX_UPDATE_REBOOT_OK\n"
+        )
+        ok, _, errs = seed.verify_update_reboot_evidence(
+            valid,
+            expected_distro="mint",
+            expected_root_uuid="11111111-2222-3333-4444-555555555555",
+            previous_boot_id="boot-1",
+            run_id="r2",
+        )
+        self.assertTrue(ok, errs)
+
+        for label, bad_text in (
+            ("same_boot_id", valid.replace("boot-2", "boot-1")),
+            ("no_version_change", valid.replace("1.0.1", "1.0.0")),
+            ("missing_version", valid.replace("GASLUX_PKG_AFTER=1.0.1\n", "")),
+            ("missing_installed_version", valid.replace("GASLUX_PKG_INSTALLED=1.0.1\n", "")),
+            ("installed_version_mismatch", valid.replace("GASLUX_PKG_INSTALLED=1.0.1", "GASLUX_PKG_INSTALLED=9.9.9")),
+            ("installed_equals_before", valid.replace("GASLUX_PKG_INSTALLED=1.0.1", "GASLUX_PKG_INSTALLED=1.0.0")),
+            ("wrong_uuid", valid.replace("11111111-", "aaaaaaaa-")),
+            ("live_root", valid.replace("ext4", "squashfs")),
+            ("replayed_run", valid.replace("r2", "r0")),
+        ):
+            with self.subTest(label=label):
+                ok_bad, _, _ = seed.verify_update_reboot_evidence(
+                    bad_text,
+                    expected_distro="mint",
+                    expected_root_uuid="11111111-2222-3333-4444-555555555555",
+                    previous_boot_id="boot-1",
+                    run_id="r2",
+                )
+                self.assertFalse(ok_bad)
+
+    def test_verify_windows_geometry(self):
+        base = "GASLUX_DISK_ID=GPT:abc:disk0:100\nGASLUX_PART_GEOMETRY=1:2048:100:esp;2:4096:500:win\n"
+        ok_legacy, _ = seed.verify_windows_geometry(base, base)
+        self.assertFalse(ok_legacy)
+        malformed = "GASLUX_DISK_ID=x\nGASLUX_PART_GEOMETRY=garbage\n"
+        self.assertFalse(seed.verify_windows_geometry(malformed, malformed)[0])
+        ok_disk, errs_disk = seed.verify_windows_geometry(base, base.replace("abc", "xyz"))
+        self.assertFalse(ok_disk)
+        self.assertTrue(any("disk_id_mismatch" in e for e in errs_disk))
+        ok_geom, errs_geom = seed.verify_windows_geometry(base, base.replace("500", "400"))
+        self.assertFalse(ok_geom)
+        self.assertIn("part_geometry_mismatch", errs_geom)
+        ok_miss, errs_miss = seed.verify_windows_geometry(base, "")
+        self.assertFalse(ok_miss)
+        self.assertIn("missing_disk_id", errs_miss)
+        self.assertIn("missing_part_geometry", errs_miss)
+
+    def test_geometry_denies_guest_snapshot_without_host_transaction_binding(self):
+        disk_guid = "11111111-2222-3333-4444-555555555555"
+        windows_partition_guid = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+        windows_type_guid = "ebd0a0a2-b9e5-4433-87c0-68b6b72699c7"
+
+        def guest_log(phase: str) -> str:
+            observation = None
+            if phase != "baseline":
+                observation = {
+                    "recoveryRunId": "0123456789abcdef0123456789abcdef",
+                    "transactionSha256": "a" * 64,
+                    "planSha256": "b" * 64,
+                    "ledgerSha256": "c" * 64,
+                    "baselineSha256": "d" * 64,
+                }
+            snapshot = {
+                "schemaVersion": 1,
+                "phase": phase,
+                "runId": "run-1",
+                "windowsDiskNumber": 0,
+                "windowsPartitionGuid": windows_partition_guid,
+                "transactionObservation": observation,
+                "disks": [{
+                    "number": 0,
+                    "uniqueId": "guest-reported-disk",
+                    "guid": disk_guid,
+                    "signature": 0,
+                    "sizeBytes": 8 * 1024 * 1024,
+                    "partitionStyle": "GPT",
+                    "logicalSectorSizeBytes": 512,
+                    "physicalSectorSizeBytes": 4096,
+                    "partitions": [{
+                        "number": 1,
+                        "offsetBytes": 1024 * 1024,
+                        "sizeBytes": 4 * 1024 * 1024,
+                        "guid": windows_partition_guid,
+                        "gptType": windows_type_guid,
+                        "mbrType": 0,
+                        "isActive": False,
+                        "isHidden": False,
+                        "isReadOnly": False,
+                        "noDefaultDriveLetter": False,
+                    }],
+                }],
+            }
+            encoded = base64.b64encode(json.dumps(snapshot).encode("utf-8")).decode("ascii")
+            return (
+                "GASLUX_RUN_ID=run-1\n"
+                f"GASLUX_DISK_ID=GPT:{disk_guid}:guest-reported-disk:8388608\n"
+                f"GASLUX_PART_GEOMETRY=1:1048576:4194304:{windows_type_guid}\n"
+                f"GASLUX_STORAGE_SNAPSHOT_V1={encoded}\n"
+            )
+
+        baseline = guest_log("baseline")
+        returned = guest_log("return")
+        parsed_base, base_errors = seed.parse_windows_storage_snapshot(
+            baseline, phase="baseline", run_id="run-1"
+        )
+        parsed_return, return_errors = seed.parse_windows_storage_snapshot(
+            returned, phase="return", run_id="run-1"
+        )
+        self.assertEqual(base_errors, [])
+        self.assertEqual(return_errors, [])
+        self.assertIsNotNone(parsed_base)
+        self.assertIsNotNone(parsed_return)
+
+        verified, errors = seed.verify_windows_geometry(
+            baseline, returned, run_id="run-1", phase="return"
+        )
+        self.assertFalse(verified)
+        self.assertIn("trusted_transaction_binding_unavailable", errors)
+        self.assertNotIn("invalid_storage_snapshot", errors)
+
+    def test_geometry_allows_linux_partition_on_return_and_requires_full_restore_after_uninstall(self):
+        disk_guid = "11111111-2222-3333-4444-555555555555"
+        esp_guid = "aaaaaaaa-0000-4000-8000-000000000001"
+        msr_guid = "aaaaaaaa-0000-4000-8000-000000000002"
+        win_guid = "aaaaaaaa-0000-4000-8000-000000000003"
+        rec_guid = "aaaaaaaa-0000-4000-8000-000000000004"
+        linux_guid = "aaaaaaaa-0000-4000-8000-000000000005"
+        esp_type = "c12a7328-f81f-11d2-ba4b-00a0c93ec93b"
+        msr_type = "e3c9e316-0b5c-4db8-817d-f92df00215ae"
+        win_type = "ebd0a0a2-b9e5-4433-87c0-68b6b72699c7"
+        rec_type = "de94bba4-06d1-4d40-a16a-bfd50179d6ac"
+        linux_type = "0fc63daf-8483-4772-8e79-3d69d8477de4"
+        observation = {
+            "recoveryRunId": "0123456789abcdef0123456789abcdef",
+            "transactionSha256": "a" * 64,
+            "planSha256": "b" * 64,
+            "ledgerSha256": "c" * 64,
+            "baselineSha256": "d" * 64,
+        }
+
+        def part(number, offset_mb, size_mb, guid, gpt_type):
+            return {
+                "number": number, "offsetBytes": offset_mb * 1024 * 1024,
+                "sizeBytes": size_mb * 1024 * 1024, "guid": guid,
+                "gptType": gpt_type, "mbrType": 0, "isActive": False,
+                "isHidden": False, "isReadOnly": False, "noDefaultDriveLetter": False,
+            }
+
+        protected = [
+            part(1, 1, 1, esp_guid, esp_type),
+            part(2, 2, 1, msr_guid, msr_type),
+            part(3, 4, 10, win_guid, win_type),
+            part(4, 20, 2, rec_guid, rec_type),
+        ]
+        linux_part = part(5, 30, 10, linux_guid, linux_type)
+
+        def guest_log(phase, partitions, observed=observation):
+            snapshot = {
+                "schemaVersion": 1, "phase": phase, "runId": "run-1",
+                "windowsDiskNumber": 0, "windowsPartitionGuid": win_guid,
+                "transactionObservation": observed,
+                "disks": [{
+                    "number": 0, "uniqueId": "disk-unique-1", "guid": disk_guid,
+                    "signature": 0, "sizeBytes": 100 * 1024 * 1024,
+                    "partitionStyle": "GPT", "logicalSectorSizeBytes": 512,
+                    "physicalSectorSizeBytes": 4096, "partitions": partitions,
+                }],
+            }
+            encoded = base64.b64encode(json.dumps(snapshot).encode("utf-8")).decode("ascii")
+            geometry = ";".join(
+                f"{p['number']}:{p['offsetBytes']}:{p['sizeBytes']}:{p['gptType']}"
+                for p in partitions
+            )
+            return (
+                "GASLUX_RUN_ID=run-1\n"
+                f"GASLUX_DISK_ID=GPT:{disk_guid}:disk-unique-1:{100 * 1024 * 1024}\n"
+                f"GASLUX_PART_GEOMETRY={geometry}\n"
+                f"GASLUX_STORAGE_SNAPSHOT_V1={encoded}\n"
+            )
+
+        baseline = guest_log("baseline", protected)
+        dual_boot = guest_log("return", protected + [linux_part])
+        binding = seed.require_transaction_binding(baseline, dual_boot, run_id="run-1")
+        ok, errs = seed.verify_windows_geometry(
+            baseline, dual_boot, run_id="run-1", phase="return", binding=binding
+        )
+        self.assertTrue(ok, errs)
+
+        # Return cannot move or resize a protected Windows partition.
+        moved = [dict(protected[0], sizeBytes=protected[0]["sizeBytes"] - 512)]
+        bad_return = guest_log("return", moved + protected[1:] + [linux_part])
+        bad_binding = seed.require_transaction_binding(baseline, bad_return, run_id="run-1")
+        ok_moved, moved_errs = seed.verify_windows_geometry(
+            baseline, bad_return, run_id="run-1", phase="return", binding=bad_binding
+        )
+        self.assertFalse(ok_moved)
+        self.assertIn("part_geometry_mismatch", moved_errs)
+
+        # Post-uninstall must restore the complete baseline layout; a leftover
+        # Linux partition is rejected even when every protected partition matches.
+        leftover = guest_log("post_uninstall", protected + [linux_part])
+        leftover_binding = seed.require_transaction_binding(
+            baseline, leftover, run_id="run-1", phase="post_uninstall"
+        )
+        ok_leftover, leftover_errs = seed.verify_windows_geometry(
+            baseline, leftover, run_id="run-1", phase="post_uninstall", binding=leftover_binding
+        )
+        self.assertFalse(ok_leftover)
+        self.assertIn("partitions_not_restored", leftover_errs)
+
+        restored = guest_log("post_uninstall", protected)
+        restored_binding = seed.require_transaction_binding(
+            baseline, restored, run_id="run-1", phase="post_uninstall"
+        )
+        ok_restored, restored_errs = seed.verify_windows_geometry(
+            baseline, restored, run_id="run-1", phase="post_uninstall", binding=restored_binding
+        )
+        self.assertTrue(ok_restored, restored_errs)
+
+    def test_transaction_binding_requires_identical_two_phase_observation(self):
+        disk_guid = "11111111-2222-3333-4444-555555555555"
+        windows_partition_guid = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+        windows_type_guid = "ebd0a0a2-b9e5-4433-87c0-68b6b72699c7"
+        observation = {
+            "recoveryRunId": "0123456789abcdef0123456789abcdef",
+            "transactionSha256": "a" * 64,
+            "planSha256": "b" * 64,
+            "ledgerSha256": "c" * 64,
+            "baselineSha256": "d" * 64,
+        }
+
+        def guest_log(phase: str, observed=observation) -> str:
+            snapshot = {
+                "schemaVersion": 1,
+                "phase": phase,
+                "runId": "run-1",
+                "windowsDiskNumber": 0,
+                "windowsPartitionGuid": windows_partition_guid,
+                "transactionObservation": observed,
+                "disks": [{
+                    "number": 0,
+                    "uniqueId": "guest-reported-disk",
+                    "guid": disk_guid,
+                    "signature": 0,
+                    "sizeBytes": 8 * 1024 * 1024,
+                    "partitionStyle": "GPT",
+                    "logicalSectorSizeBytes": 512,
+                    "physicalSectorSizeBytes": 4096,
+                    "partitions": [{
+                        "number": 1,
+                        "offsetBytes": 1024 * 1024,
+                        "sizeBytes": 4 * 1024 * 1024,
+                        "guid": windows_partition_guid,
+                        "gptType": windows_type_guid,
+                        "mbrType": 0,
+                        "isActive": False,
+                        "isHidden": False,
+                        "isReadOnly": False,
+                        "noDefaultDriveLetter": False,
+                    }],
+                }],
+            }
+            encoded = base64.b64encode(json.dumps(snapshot).encode("utf-8")).decode("ascii")
+            return (
+                "GASLUX_RUN_ID=run-1\n"
+                f"GASLUX_DISK_ID=GPT:{disk_guid}:guest-reported-disk:8388608\n"
+                f"GASLUX_PART_GEOMETRY=1:1048576:4194304:{windows_type_guid}\n"
+                f"GASLUX_STORAGE_SNAPSHOT_V1={encoded}\n"
+            )
+
+        baseline = guest_log("baseline")
+        returned = guest_log("return")
+        binding = seed.require_transaction_binding(baseline, returned, run_id="run-1")
+        self.assertEqual(binding.recovery_run_id, observation["recoveryRunId"])
+        self.assertEqual(len(binding.digest), 64)
+        self.assertFalse(binding.receipt()["guest_authenticated"])
+
+        verified, errors = seed.verify_windows_geometry(
+            baseline, returned, run_id="run-1", phase="return", binding=binding
+        )
+        self.assertTrue(verified, errors)
+        self.assertEqual(errors, [])
+
+        for label, expected, other in (
+            ("wrong_run", "trusted_transaction_binding_mismatch",
+             seed.require_transaction_binding(baseline, returned, run_id="run-1")),
+            ("missing", "trusted_transaction_binding_unavailable", None),
+            ("wrong_phase", "trusted_transaction_binding_mismatch", seed.TransactionBinding(
+                run_id="run-1", baseline_phase="baseline", compared_phase="post_uninstall",
+                recovery_run_id=binding.recovery_run_id,
+                transaction_sha256=binding.transaction_sha256, plan_sha256=binding.plan_sha256,
+                ledger_sha256=binding.ledger_sha256, baseline_sha256=binding.baseline_sha256,
+            )),
+        ):
+            with self.subTest(label=label):
+                ok, errs = seed.verify_windows_geometry(
+                    baseline, returned, run_id="other-run", phase="return", binding=other
+                )
+                self.assertFalse(ok)
+                self.assertIn(expected, errs)
+
+        self.assertFalse(seed.verify_windows_geometry(
+            baseline, returned, run_id="run-1", phase="return")[0])
+        changed = dict(observation, transactionSha256="e" * 64)
+        with self.assertRaises(ValueError):
+            seed.require_transaction_binding(baseline, guest_log("return", changed), run_id="run-1")
+        self.assertFalse(seed.verify_windows_geometry(
+            baseline, guest_log("return", changed), run_id="run-1", phase="return",
+            binding=binding,
+        )[0])
+        missing_observation = {
+            "schemaVersion": 1, "phase": "return", "runId": "run-1", "windowsDiskNumber": 0,
+            "windowsPartitionGuid": windows_partition_guid, "transactionObservation": None,
+            "disks": [],
+        }
+        encoded = base64.b64encode(json.dumps(missing_observation).encode("utf-8")).decode("ascii")
+        with self.assertRaises(ValueError):
+            seed.require_transaction_binding(
+                baseline, "GASLUX_STORAGE_SNAPSHOT_V1=" + encoded, run_id="run-1"
+            )
+
+    def test_linux_collector_strict_pkg_update_and_mint_os_release(self):
+        import hashlib
+        import os
+        import subprocess
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            script = root / "collect-linux-evidence.sh"
+            script.write_text(seed.LINUX_COLLECTOR_SH, encoding="utf-8")
+            script.chmod(0o755)
+            serial = root / "serial.log"
+            os_release = root / "os-release"
+            os_release.write_text("ID=linuxmint\n", encoding="utf-8")
+            boot_dir = root / "boot"
+            boot_dir.mkdir()
+            (boot_dir / "vmlinuz-6.8.0").write_bytes(b"running-kernel-bytes")
+            (boot_dir / "vmlinuz-9.99.0").write_bytes(b"unrelated-later-kernel")
+            boot_id = root / "boot_id"
+            boot_id.write_text("boot-new\n", encoding="utf-8")
+            # Native package query stand-in: proves the collector reads the
+            # installed version instead of echoing a supplied value.
+            fake_bin = root / "bin"
+            fake_bin.mkdir()
+            installed_file = root / "installed-version"
+            dpkg_query = fake_bin / "dpkg-query"
+            dpkg_query.write_text(
+                "#!/bin/sh\ncat \"$FAKE_INSTALLED_FILE\"\n", encoding="utf-8"
+            )
+            dpkg_query.chmod(0o755)
+
+            def run(expected_distro: str, extra: dict[str, str], installed: str = "1.1"):
+                serial.write_text("", encoding="utf-8")
+                installed_file.write_text(installed, encoding="utf-8")
+                env = dict(
+                    os.environ,
+                    GASLUX_SERIAL_DEV=str(serial),
+                    GASLUX_OS_RELEASE=str(os_release),
+                    GASLUX_BOOT_DIR=str(boot_dir),
+                    GASLUX_BOOT_ID_PATH=str(boot_id),
+                    GASLUX_KERNEL_RELEASE_OVERRIDE="6.8.0",
+                    GASLUX_ROOT_DEV_OVERRIDE="/dev/sda5",
+                    GASLUX_ROOT_FSTYPE_OVERRIDE="ext4",
+                    GASLUX_PREV_BOOT_ID="boot-old",
+                    GASLUX_REQUIRE_PKG_UPDATE="1",
+                    GASLUX_PKG_NAME="base-files",
+                    FAKE_INSTALLED_FILE=str(installed_file),
+                    PATH=f"{fake_bin}:{os.environ.get('PATH', '')}",
+                    **extra,
+                )
+                proc = subprocess.run(["sh", str(script), "update_reboot", expected_distro], env=env, check=False)
+                return proc.returncode, serial.read_text(encoding="utf-8")
+
+            rc_bad_id, out_bad_id = run("mint", {"GASLUX_PKG_BEFORE": "1.0", "GASLUX_PKG_AFTER": "1.1"})
+            self.assertEqual(rc_bad_id, 1)
+            self.assertIn("distro_mismatch:linuxmint!=mint", out_bad_id)
+
+            rc_same, out_same = run("linuxmint", {"GASLUX_PKG_BEFORE": "1.0", "GASLUX_PKG_AFTER": "1.0"})
+            self.assertEqual(rc_same, 3)
+            self.assertIn("GASLUX_ERROR=update_no_version_change", out_same)
+            self.assertNotIn("GASLUX_UPDATE_REBOOT_OK", out_same)
+
+            rc_mismatch, out_mismatch = run(
+                "linuxmint", {"GASLUX_PKG_BEFORE": "1.0", "GASLUX_PKG_AFTER": "1.1"}, installed="1.0"
+            )
+            self.assertEqual(rc_mismatch, 3)
+            self.assertIn("GASLUX_ERROR=update_pkg_version_mismatch", out_mismatch)
+            self.assertNotIn("GASLUX_UPDATE_REBOOT_OK", out_mismatch)
+
+            rc_missing, out_missing = run(
+                "linuxmint", {"GASLUX_PKG_BEFORE": "1.0", "GASLUX_PKG_AFTER": "1.1"}, installed=""
+            )
+            self.assertEqual(rc_missing, 3)
+            self.assertIn("GASLUX_ERROR=update_pkg_query_failed", out_missing)
+
+            rc_ok, out_ok = run("linuxmint", {"GASLUX_PKG_BEFORE": "1.0", "GASLUX_PKG_AFTER": "1.1"})
+            self.assertEqual(rc_ok, 0)
+            self.assertIn("GASLUX_UPDATE_REBOOT_OK", out_ok)
+            self.assertIn("GASLUX_PKG_AFTER=1.1", out_ok)
+            self.assertIn("GASLUX_PKG_INSTALLED=1.1", out_ok)
+            running_sha = hashlib.sha256(b"running-kernel-bytes").hexdigest()
+            self.assertIn(f"GASLUX_KERNEL_SHA256={running_sha}", out_ok)
+            self.assertIn("GASLUX_KERNEL_RELEASE=6.8.0", out_ok)
+            self.assertNotEqual(
+                running_sha, hashlib.sha256(b"unrelated-later-kernel").hexdigest()
+            )
+
+    def test_write_guest_seed_bundle_includes_os_release_and_run_id(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            manifest = seed.write_guest_seed_bundle(
+                Path(tmp),
+                distro="mint",
+                firmware="uefi-gpt",
+                candidate_head="c" * 40,
+                run_id="run-42",
+            )
+            self.assertEqual(manifest["os_release_id"], "linuxmint")
+            self.assertEqual(manifest["run_id"], "run-42")
 
 
 if __name__ == "__main__":

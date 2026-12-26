@@ -1,5 +1,8 @@
 """Offline PowerShell checks. No Windows receipts are published by these tests."""
 import hashlib
+import base64
+import copy
+import json
 import os
 from pathlib import Path
 import shutil
@@ -8,6 +11,371 @@ import tempfile
 import unittest
 
 from auto_tests.tools import gaslux_vm_guest_seed as seed
+
+POWERSHELL = shutil.which("powershell.exe") or shutil.which("pwsh")
+
+
+@unittest.skipUnless(POWERSHELL, "Requires PowerShell")
+class CollectorSchedulingTests(unittest.TestCase):
+    def test_host_phase_request_is_exact_bounded_and_closes_port(self):
+        source = seed.WINDOWS_COLLECTOR_PS1
+        start = source.index("function Wait-HostPhaseRequest(")
+        end = source.index('$stage = "start"', start)
+        mocks = r"""
+$RunId = 'run-123'
+$SerialPort = 'COM1'
+function New-Object {
+  $p = [pscustomobject]@{ NewLine = ''; ReadTimeout = 0 }
+  $p | Add-Member ScriptMethod Open { Write-Host 'PORT_OPENED' }
+  $p | Add-Member ScriptMethod Close { Write-Host 'PORT_CLOSED' }
+  $p | Add-Member ScriptMethod WriteLine { param($line) Write-Host $line }
+  $p | Add-Member ScriptMethod ReadLine {
+    if ($env:GASLUX_TEST_LINE -eq 'TIMEOUT') {
+      Start-Sleep -Milliseconds 100
+      throw [TimeoutException]::new()
+    }
+    return $env:GASLUX_TEST_LINE
+  }
+  return $p
+}
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            script = Path(tmp) / "phase-request.ps1"
+            script.write_text(
+                mocks + source[start:end]
+                + "\n$result = Wait-HostPhaseRequest 'return' 1\nWrite-Host \"RESULT=$result\"\n",
+                encoding="utf-8",
+            )
+            for request, accepted in (
+                ("GASLUX_COLLECTOR_REQUEST=return:run-123", True),
+                ("GASLUX_COLLECTOR_REQUEST=return:old-run", False),
+                ("GASLUX_COLLECTOR_REQUEST=post_uninstall:run-123", False),
+                ("gaslux_collector_request=return:run-123", False),
+                ("TIMEOUT", False),
+            ):
+                with self.subTest(request=request):
+                    env = os.environ.copy()
+                    env["GASLUX_TEST_LINE"] = request
+                    result = subprocess.run(
+                        [POWERSHELL, "-NoProfile", "-NonInteractive", "-File", str(script)],
+                        capture_output=True, text=True, timeout=10, env=env,
+                    )
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertIn("GASLUX_COLLECTOR_WAIT=return:run-123", result.stdout)
+                    self.assertIn(f"RESULT={accepted}", result.stdout)
+                    self.assertIn("PORT_CLOSED", result.stdout)
+
+    def test_scheduled_startup_advances_return_to_post_uninstall(self):
+        mocks = r"""
+function Send-Serial([string]$Line) {
+  Write-Host $Line
+  if ($Line -like 'GASLUX_SHUTDOWN_REQUEST=*') { throw 'test stopped before shutdown' }
+}
+function Get-Partition { @{IsSystem=$true; GptType='{c12a7328-f81f-11d2-ba4b-00a0c93ec93b}'} }
+function Read-PartitionHash {
+  if ($env:GASLUX_TEST_HASH_FAIL -eq '1') { throw 'integrity read failed' }
+  'a' * 64
+}
+function Get-WinREHash { 'b' * 64 }
+function Get-CanaryHash { 'c' * 64 }
+function Write-WindowsIdentityObservation {}
+function Write-DiskGeometry {}
+function Write-StorageSnapshot {
+  if ($env:GASLUX_TEST_STORAGE_FAIL -eq '1') { throw 'storage read failed' }
+}
+function Wait-HostPhaseRequest([string]$RequestedPhase) {
+  Write-Host "WAIT_PHASE=$RequestedPhase"
+  if ($env:GASLUX_TEST_HOST_REQUEST -eq 'FAULT') { throw 'serial failure' }
+  return ($env:GASLUX_TEST_HOST_REQUEST -ceq "$($RequestedPhase):$RunId")
+}
+function New-ScheduledTaskAction { param($Execute, $Argument) @{Argument=$Argument} }
+function New-ScheduledTaskTrigger { param([switch]$AtStartup) 'startup' }
+function Register-ScheduledTask {
+  param($TaskName, $Action, $Trigger, $User, $RunLevel, [switch]$Force)
+  if ($env:GASLUX_TEST_REGISTER_FAIL -eq '1') { throw 'registration failed' }
+  Write-Host "TASK_NAME=$TaskName"
+  Write-Host "TASK_TRIGGER=$Trigger USER=$User LEVEL=$RunLevel FORCE=$Force"
+  Write-Host "TASK_ARGUMENT=$($Action.Argument)"
+}
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            script = Path(tmp) / "collector.ps1"
+            source = seed.WINDOWS_COLLECTOR_PS1
+            anchor = '$stage = "start"'
+            shutdown = '& "$env:SystemRoot\\System32\\shutdown.exe" /s /t 0'
+            self.assertEqual(source.count(anchor), 1)
+            self.assertEqual(source.count(shutdown), 1)
+            source = source.replace(shutdown, "throw 'test blocked shutdown'", 1)
+            script.write_text(source.replace(anchor, mocks + "\n" + anchor, 1), encoding="utf-8")
+
+            def invoke(arguments, *, fail_registration=False, fail_hash=False, fail_storage=False,
+                       host_request=""):
+                env = os.environ.copy()
+                env["GASLUX_TEST_REGISTER_FAIL"] = "1" if fail_registration else "0"
+                env["GASLUX_TEST_HASH_FAIL"] = "1" if fail_hash else "0"
+                env["GASLUX_TEST_STORAGE_FAIL"] = "1" if fail_storage else "0"
+                env["GASLUX_TEST_HOST_REQUEST"] = host_request
+                return subprocess.run(
+                    [POWERSHELL, "-NoProfile", "-NonInteractive", "-File", str(script), *arguments],
+                    capture_output=True, text=True, timeout=30, env=env,
+                )
+
+            def scheduled_args(result):
+                actions = [line.partition("=")[2] for line in result.stdout.splitlines()
+                           if line.startswith("TASK_ARGUMENT=")]
+                self.assertEqual(len(actions), 1, result.stdout + result.stderr)
+                return actions[0].split(" -File ", 1)[1].split()[1:]
+
+            baseline = invoke(["-Phase", "baseline", "-ScheduleReturn", "-RequireHostPhaseRequest",
+                               "-ShutdownAfterCollection", "-RunId", "run-123"],
+                              host_request="baseline:run-123")
+            return_args = scheduled_args(baseline)
+            self.assertIn("TASK_TRIGGER=startup USER=SYSTEM LEVEL=Highest FORCE=False", baseline.stdout)
+            self.assertIn("-SchedulePostUninstall", return_args)
+            self.assertIn("-RequireHostPhaseRequest", return_args)
+            self.assertIn("GASLUX_SHUTDOWN_REQUEST=baseline", baseline.stdout)
+            deferred_baseline = invoke(
+                ["-Phase", "baseline", "-ScheduleReturn", "-RequireHostPhaseRequest",
+                 "-ShutdownAfterCollection", "-RunId", "run-123"]
+            )
+            self.assertIn("GASLUX_COLLECTOR_DEFERRED=baseline", deferred_baseline.stdout)
+            self.assertNotIn("TASK_ARGUMENT=", deferred_baseline.stdout)
+            self.assertNotIn("GASLUX_SHUTDOWN_REQUEST=", deferred_baseline.stdout)
+            for run_id in ("", "not a run", "bad;argument"):
+                invalid = invoke(["-Phase", "baseline", "-ScheduleReturn",
+                                  "-RequireHostPhaseRequest", "-ShutdownAfterCollection",
+                                  "-RunId", run_id])
+                self.assertIn("GASLUX_COLLECTOR_ERROR=baseline/start", invalid.stdout)
+                self.assertNotIn("TASK_ARGUMENT=", invalid.stdout)
+                self.assertNotIn("GASLUX_SHUTDOWN_REQUEST=", invalid.stdout)
+            for request in ("", "return:old-run", "post_uninstall:run-123"):
+                deferred = invoke(return_args, host_request=request)
+                self.assertIn("GASLUX_COLLECTOR_DEFERRED=return", deferred.stdout)
+                self.assertNotIn("TASK_ARGUMENT=", deferred.stdout)
+                self.assertNotIn("GASLUX_WINDOWS_RETURN_OK", deferred.stdout)
+                self.assertNotIn("GASLUX_SHUTDOWN_REQUEST=", deferred.stdout)
+            failed = invoke(return_args, host_request="FAULT")
+            self.assertIn("GASLUX_COLLECTOR_ERROR=return/host_phase_request", failed.stdout)
+            self.assertNotIn("GASLUX_SHUTDOWN_REQUEST=", failed.stdout)
+
+            returned = invoke(return_args, host_request="return:run-123")
+            post_args = scheduled_args(returned)
+            self.assertIn("TASK_TRIGGER=startup USER=SYSTEM LEVEL=Highest FORCE=True", returned.stdout)
+            self.assertEqual(post_args[post_args.index("-Phase") + 1], "post_uninstall")
+            self.assertIn("-ShutdownAfterCollection", post_args)
+            self.assertIn("-RequireHostPhaseRequest", post_args)
+            self.assertEqual(post_args[post_args.index("-RunId") + 1], "run-123")
+            self.assertIn("GASLUX_WINDOWS_RETURN_OK", returned.stdout)
+            self.assertIn("GASLUX_SHUTDOWN_REQUEST=return", returned.stdout)
+            deferred = invoke(post_args, host_request="return:run-123")
+            self.assertIn("GASLUX_COLLECTOR_DEFERRED=post_uninstall", deferred.stdout)
+            self.assertNotIn("GASLUX_SHUTDOWN_REQUEST=", deferred.stdout)
+            post = invoke(post_args, host_request="post_uninstall:run-123")
+            self.assertNotIn("TASK_ARGUMENT=", post.stdout)
+            self.assertIn("GASLUX_WINDOWS_UNINSTALL_OK", post.stdout)
+            self.assertIn("GASLUX_SHUTDOWN_REQUEST=post_uninstall", post.stdout)
+            failed = invoke(return_args, fail_registration=True, host_request="return:run-123")
+            self.assertIn("GASLUX_COLLECTOR_ERROR=return/schedule", failed.stdout)
+            self.assertNotIn("GASLUX_WINDOWS_RETURN_OK", failed.stdout)
+            failed = invoke(return_args, fail_hash=True, host_request="return:run-123")
+            self.assertIn("GASLUX_COLLECTOR_ERROR=return/esp", failed.stdout)
+            self.assertNotIn("TASK_ARGUMENT=", failed.stdout)
+            self.assertNotIn("GASLUX_WINDOWS_RETURN_OK", failed.stdout)
+            failed = invoke(return_args, fail_storage=True, host_request="return:run-123")
+            self.assertIn("GASLUX_COLLECTOR_ERROR=return/storage", failed.stdout)
+            self.assertNotIn("GASLUX_WINDOWS_RETURN_OK", failed.stdout)
+
+    def test_windows_identity_collector_rejects_nonclient_and_inconsistent_build(self):
+        source = seed.WINDOWS_COLLECTOR_PS1
+        start = source.index("function Write-WindowsIdentityObservation {")
+        end = source.index("function Get-FileSha256Lower", start)
+        mocks = r"""
+$ErrorActionPreference = 'Stop'
+$Phase = 'baseline'
+$RunId = 'run-123'
+function Send-Serial([string]$Line) { Write-Host $Line }
+function Get-CimInstance {
+  [pscustomobject]@{ ProductType=[int]$env:TEST_PRODUCT; BuildNumber=$env:TEST_BUILD }
+}
+function Get-ItemProperty {
+  [pscustomobject]@{ EditionID='Enterprise'; CurrentBuildNumber=$env:TEST_REG_BUILD }
+}
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            script = Path(tmp) / "identity.ps1"
+            script.write_text(
+                mocks + source[start:end] + "\nWrite-WindowsIdentityObservation\n", encoding="utf-8"
+            )
+            for product, build, reg_build, accepted in (
+                ("1", "26100", "26100", True),
+                ("3", "26100", "26100", False),
+                ("1", "26100", "19045", False),
+                ("1", "invalid", "invalid", False),
+            ):
+                with self.subTest(product=product, build=build, reg_build=reg_build):
+                    env = os.environ.copy()
+                    env.update(TEST_PRODUCT=product, TEST_BUILD=build, TEST_REG_BUILD=reg_build)
+                    result = subprocess.run(
+                        [POWERSHELL, "-NoProfile", "-NonInteractive", "-File", str(script)],
+                        capture_output=True, text=True, timeout=30, env=env,
+                    )
+                    self.assertEqual(
+                        result.returncode == 0, accepted, result.stdout + result.stderr
+                    )
+                    if accepted:
+                        encoded = result.stdout.strip().split("=", 1)[1]
+                        value = json.loads(base64.b64decode(encoded))
+                        self.assertEqual(value, {
+                            "phase": "baseline", "runId": "run-123", "build": "26100",
+                            "edition": "Enterprise", "productType": 1,
+                        })
+
+    def test_storage_snapshot_collects_both_disks_and_binds_windows_selector(self):
+        source = seed.WINDOWS_COLLECTOR_PS1
+        start = source.index("function Write-StorageSnapshot {")
+        end = source.index("function Write-CollectorFailure", start)
+        mocks = r"""
+$Phase = 'return'
+$RunId = 'run-123'
+$env:SystemDrive = 'C:'
+function Send-Serial([string]$Line) { Write-Host $Line }
+function Get-TransactionObservation {
+  [ordered]@{
+    recoveryRunId=('a' * 32); transactionSha256=('1' * 64); planSha256=('2' * 64)
+    ledgerSha256=('3' * 64); baselineSha256=('4' * 64)
+  }
+}
+function Get-Disk {
+  0..1 | ForEach-Object {
+    [pscustomobject]@{
+      Number=$_; UniqueId="disk-$_"; Guid="12345678-1234-1234-1234-12345678900$_"
+      Signature=0; Size=1048576; PartitionStyle='GPT'
+      LogicalSectorSize=512; PhysicalSectorSize=4096
+    }
+  }
+}
+function Get-Partition {
+  param($DriveLetter, $DiskNumber)
+  $n = if ($null -ne $DriveLetter) { 0 } else { [int]$DiskNumber }
+  [pscustomobject]@{
+    DiskNumber=$n; PartitionNumber=1; Offset=4096; Size=102400
+    Guid="abcdef00-1234-1234-1234-12345678900$n"
+    GptType='{ebd0a0a2-b9e5-4433-87c0-68b6b72699c7}'; MbrType=0
+    IsActive=$false; IsHidden=$false; IsReadOnly=$false; NoDefaultDriveLetter=$false
+  }
+}
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            script = Path(tmp) / "snapshot.ps1"
+            script.write_text(mocks + source[start:end] + "\nWrite-StorageSnapshot\n", encoding="utf-8")
+            result = subprocess.run(
+                [POWERSHELL, "-NoProfile", "-NonInteractive", "-File", str(script)],
+                capture_output=True, text=True, timeout=30,
+            )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        snapshot, errors = seed.parse_windows_storage_snapshot(result.stdout, phase="return", run_id="run-123")
+        self.assertEqual(errors, [])
+        self.assertEqual([d["uniqueId"] for d in snapshot["disks"]], ["disk-0", "disk-1"])
+        self.assertEqual(snapshot["windowsDiskNumber"], 0)
+        self.assertEqual(snapshot["windowsPartitionGuid"], snapshot["disks"][0]["partitions"][0]["guid"])
+        self.assertFalse(seed.verify_windows_geometry(result.stdout, result.stdout, run_id="run-123")[0])
+        snapshot["transactionObservation"] = {
+            "recoveryRunId": "a" * 32, "transactionSha256": "1" * 64,
+            "planSha256": "2" * 64, "ledgerSha256": "3" * 64, "baselineSha256": "4" * 64,
+        }
+        def serial_for(phase, data=snapshot):
+            payload = dict(data, phase=phase)
+            encoded = base64.b64encode(json.dumps(payload).encode()).decode()
+            return ("GASLUX_DISK_ID=legacy\nGASLUX_PART_GEOMETRY=legacy\n"
+                    "GASLUX_STORAGE_SNAPSHOT_V1=" + encoded + "\n")
+        for phase in ("return", "post_uninstall"):
+            ok, errors = seed.verify_windows_geometry(
+                serial_for("baseline"), serial_for(phase), run_id="run-123", phase=phase)
+            self.assertFalse(ok)
+            self.assertEqual(errors, ["trusted_transaction_binding_unavailable"])
+        changed = copy.deepcopy(snapshot)
+        changed["disks"][0]["partitions"][0]["sizeBytes"] -= 512
+        self.assertFalse(seed.verify_windows_geometry(
+            serial_for("baseline"), serial_for("return", changed), run_id="run-123")[0])
+        changed["disks"][1]["partitions"][0]["isHidden"] = True
+        self.assertFalse(seed.verify_windows_geometry(
+            serial_for("baseline"), serial_for("post_uninstall", changed),
+            run_id="run-123", phase="post_uninstall")[0])
+        self.assertIsNone(seed.parse_windows_storage_snapshot(result.stdout, phase="return", run_id="other")[0])
+        self.assertIsNone(seed.parse_windows_storage_snapshot(result.stdout * 2, phase="return", run_id="run-123")[0])
+        for mutation in ("missing_transaction", "missing_disk_id", "missing_partition_guid", "duplicate_disk", "duplicate_guid",
+                         "bad_selector", "bad_geometry", "invalid_attributes", "windows_mbr"):
+            bad = copy.deepcopy(snapshot)
+            if mutation == "missing_transaction":
+                bad["transactionObservation"] = None
+            elif mutation == "missing_disk_id":
+                bad["disks"][1]["uniqueId"] = ""
+            elif mutation == "missing_partition_guid":
+                bad["disks"][0]["partitions"][0]["guid"] = ""
+            elif mutation == "duplicate_disk":
+                bad["disks"][1]["number"] = 0
+            elif mutation == "duplicate_guid":
+                bad["disks"][1]["partitions"][0]["guid"] = bad["disks"][0]["partitions"][0]["guid"]
+            elif mutation == "bad_selector":
+                bad["windowsPartitionGuid"] = bad["disks"][1]["partitions"][0]["guid"]
+            elif mutation == "bad_geometry":
+                bad["disks"][1]["partitions"][0]["sizeBytes"] = 1048576
+            elif mutation == "windows_mbr":
+                bad["disks"][0]["partitionStyle"] = "MBR"
+            else:
+                bad["disks"][0]["partitions"][0]["isHidden"] = "false"
+            encoded = base64.b64encode(json.dumps(bad).encode()).decode()
+            with self.subTest(mutation=mutation):
+                self.assertIsNone(seed.parse_windows_storage_snapshot(
+                    "GASLUX_STORAGE_SNAPSHOT_V1=" + encoded, phase="return", run_id="run-123")[0])
+        self.assertIsNone(seed.parse_windows_storage_snapshot(
+            "GASLUX_STORAGE_SNAPSHOT_V1=garbage", phase="return", run_id="run-123")[0])
+
+    def test_artifact_observation_uses_product_transaction_binding(self):
+        source = seed.WINDOWS_COLLECTOR_PS1
+        start = source.index("function Get-TransactionObservation {")
+        end = source.index("function Write-StorageSnapshot", start)
+        run_id = "a" * 32
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            recovery_base = root / "recovery"
+            recovery = recovery_base / run_id
+            recovery.mkdir(parents=True)
+            transaction = root / "transaction.json"
+            transaction.write_text(json.dumps({
+                "RecoveryRunId": run_id, "RecoveryRoot": str(recovery)}), encoding="utf-8")
+            plan = recovery / "installation-plan.json"
+            plan.write_text(json.dumps({
+                "planId": run_id, "runtime": {"recoveryRunId": run_id}}), encoding="utf-8")
+            ledger = recovery / "installation-state.json"
+            ledger.write_text(json.dumps({"planId": run_id}), encoding="utf-8")
+            baseline = recovery / "storage-before-installation.json"
+            baseline.write_text(json.dumps({"planId": run_id}), encoding="utf-8")
+            script = root / "artifacts.ps1"
+            quote = lambda value: str(value).replace("'", "''")
+            script.write_text(
+                "$ErrorActionPreference='Stop'\n" + source[start:end] +
+                "\nGet-TransactionObservation -TransactionPath '" + quote(transaction) +
+                "' -RecoveryBase '" + quote(recovery_base) + "' | ConvertTo-Json -Compress\n",
+                encoding="utf-8")
+
+            def invoke():
+                return subprocess.run(
+                    [POWERSHELL, "-NoProfile", "-NonInteractive", "-File", str(script)],
+                    capture_output=True, text=True, timeout=30)
+
+            result = invoke()
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            observed = json.loads(result.stdout)
+            self.assertEqual(observed["recoveryRunId"], run_id)
+            self.assertEqual(observed["planSha256"], hashlib.sha256(plan.read_bytes()).hexdigest())
+            self.assertEqual(observed["baselineSha256"], hashlib.sha256(baseline.read_bytes()).hexdigest())
+            ledger.write_text(json.dumps({"planId": "b" * 32}), encoding="utf-8")
+            self.assertNotEqual(invoke().returncode, 0)
+            ledger.write_text(json.dumps({"planId": run_id}), encoding="utf-8")
+            transaction.write_text(json.dumps({
+                "RecoveryRunId": run_id, "RecoveryRoot": str(root)}), encoding="utf-8")
+            self.assertNotEqual(invoke().returncode, 0)
 
 
 # Stub the device boundary only. Exercise the generated PS, actual FileStream
@@ -50,7 +418,8 @@ class CollectorTests(unittest.TestCase):
             self.files[key].write_bytes(key.encode() * 8192)
 
     def collect(self, phase, extra="", expected=0):
-        source = seed.WINDOWS_COLLECTOR_PS1
+        source = seed.WINDOWS_COLLECTOR_PS1.replace(
+            "\nWrite-StorageSnapshot\n", "\n# Exercised separately with storage mocks.\n", 1)
         script = self.root / "collector.ps1"
         script.write_text(source[:source.index("function Send-Serial")] + DEVICES + extra +
                           "\n" + source[source.index("function Get-FileSha256Lower"):])

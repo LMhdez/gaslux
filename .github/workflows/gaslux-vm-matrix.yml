@@ -27,6 +27,59 @@ permissions:
   contents: read
 
 jobs:
+  owned_qcow2_contracts:
+    if: >-
+      github.repository == 'LMhdez/gaslux' &&
+      github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/fix/611-lifecycle-complete'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Install QCOW2 utilities
+        run: |
+          sudo apt-get update -qq
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends qemu-utils
+      - name: Test owned synthetic image contracts without a guest
+        shell: bash
+        env:
+          EXPECTED_HEAD: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          workspace=$(realpath -e "$GITHUB_WORKSPACE")
+          scratch="$workspace/.gaslux-619-qcow-contracts"
+          test ! -e "$scratch" && test ! -L "$scratch"
+          mkdir -m 0700 -- "$scratch"
+          trap 'rm -rf -- "$scratch"' EXIT
+          test "$(realpath -e "$scratch")" = "$scratch"
+          export TMPDIR="$scratch"
+          command -v qemu-img
+          python3 -c 'import socket, sys; assert sys.platform.startswith("linux") and hasattr(socket, "SO_PEERCRED")'
+          python3 -B -m unittest -v \
+            auto_tests.tests.test_gaslux_vm_lifecycle_runner.VmLifecycleRunnerTests.test_monitor_real_unix_peer_pid_and_uid \
+            auto_tests.tests.test_gaslux_vm_lifecycle_runner.VmLifecycleRunnerTests.test_monitor_requires_launched_qemu_peer_before_qmp_handshake \
+            auto_tests.tests.test_gaslux_vm_lifecycle_runner.VmLifecycleRunnerTests.test_monitor_fails_closed_without_peer_credentials \
+            auto_tests.tests.test_gaslux_vm_lifecycle_runner.VmLifecycleRunnerTests.test_owned_chain_rejects_symlink_and_nonprivate_workspace \
+            auto_tests.tests.test_gaslux_vm_lifecycle_runner.VmLifecycleRunnerTests.test_owned_chain_accepts_fresh_qemu_images \
+            auto_tests.tests.test_gaslux_vm_lifecycle_runner.VmLifecycleRunnerTests.test_owned_chain_detects_mutation_substitution_and_hardlinks \
+            auto_tests.tests.test_gaslux_vm_lifecycle_runner.VmLifecycleRunnerTests.test_owned_state_checkpoint_binds_overlay_and_ovmf_cut \
+            auto_tests.tests.test_gaslux_vm_lifecycle_runner.VmLifecycleRunnerTests.test_preparation_rejects_bad_backing_before_create_customize_or_qemu \
+            auto_tests.tests.test_gaslux_vm_lifecycle_runner.VmLifecycleRunnerTests.test_preparation_rejects_bad_overlay_before_customize_or_qemu \
+            auto_tests.tests.test_gaslux_vm_lifecycle_runner.VmLifecycleRunnerTests.test_created_invalid_overlay_stops_before_customize_and_guest \
+            auto_tests.tests.test_gaslux_vm_lifecycle_runner.VmLifecycleRunnerTests.test_preparation_checks_chain_before_and_after_customization \
+            auto_tests.tests.test_gaslux_vm_lifecycle_runner.VmLifecycleRunnerTests.test_windows_identity_requires_phase_binding_offline_agreement_and_platform \
+            auto_tests.tests.test_gaslux_vm_lifecycle_runner.VmLifecycleRunnerTests.test_offline_windows_identity_reads_owned_guest_registry_readonly \
+            auto_tests.tests.test_gaslux_vm_lifecycle_runner.VmLifecycleRunnerTests.test_baseline_consumes_identity_and_blocks_handoff_on_mismatch \
+            auto_tests.tests.test_gaslux_vm_lifecycle_runner.VmLifecycleRunnerTests.test_identity_preconditions_reject_before_qemu \
+            auto_tests.tests.test_gaslux_vm_lifecycle_runner.VmLifecycleRunnerTests.test_linux_handoff_never_starts_without_host_transaction_binding \
+            auto_tests.tests.test_gaslux_vm_matrix_workflow
+
   plan_matrix:
     if: github.repository == 'LMhdez/gaslux' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
@@ -164,7 +217,7 @@ jobs:
 
       - name: Connect to private Tailnet (Pi media host)
         if: steps.compat.outputs.rejected != 'true' && steps.probe.outputs.use_tailscale == 'true'
-        uses: tailscale/github-action@v3
+        uses: tailscale/github-action@6cae46e2d796f265265cfcf628b72a32b4d7cade
         with:
           oauth-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
           oauth-secret: ${{ secrets.TS_OAUTH_SECRET }}
@@ -227,7 +280,10 @@ jobs:
             [[ "$url_path" == *.zst ]] && is_zst=true
             download_target="$base_img"
             [[ "$is_zst" == "true" ]] && download_target="${base_img}.zst"
-            curl_args=(--fail --location --silent --show-error --continue-at - --retry 5 --retry-delay 5 --retry-all-errors --connect-timeout 30 --max-time 6600)
+            # 2400 s matches the protected lifecycle job: a compressed base image
+            # must sustain enough throughput for its real size; partial files
+            # resume across the three attempts below.
+            curl_args=(--fail --location --silent --show-error --continue-at - --retry 5 --retry-delay 5 --retry-all-errors --connect-timeout 30 --max-time 2400)
             if [[ -n "$MEDIA_TOKEN" ]]; then
               curl_args+=(-H "Authorization: Bearer $MEDIA_TOKEN")
             fi
@@ -343,4 +399,169 @@ jobs:
         with:
           name: gaslux-vm-matrix-${{ matrix.distro }}-${{ matrix.firmware }}
           path: evidence/
+          retention-days: 14
+
+  qemu_controller_probe:
+    # Read-only host probe: no secrets, no product, no Windows media.
+    # It proves QMP/SSH/VNC endpoint ownership against the launched QEMU
+    # process, one clean guest-initiated shutdown, one real offline cut of the
+    # guest overlay and OVMF vars, manifest verification, and a child-overlay
+    # boot that receives the ISO only after the cut passed.
+    if: >-
+      github.repository == 'LMhdez/gaslux' &&
+      github.event_name == 'workflow_dispatch' &&
+      (github.ref == 'refs/heads/fix/611-lifecycle-transaction-binding-20261225' || startsWith(github.ref, 'refs/heads/fix/611-lifecycle-controller-r4'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    permissions:
+      contents: read
+    env:
+      MINT_SHA: a081ab202cfda17f6924128dbd2de8b63518ac0531bcfe3f1a1b88097c459bd4
+      MINT_BYTES: '3091660800'
+      MINT_SOURCE: https://pub.linuxmint.io/stable/22.3/linuxmint-22.3-cinnamon-64bit.iso
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Install QEMU, OVMF and pinned ISO
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            qemu-system-x86 qemu-utils ovmf openssh-client util-linux \
+            grub-common grub-efi-amd64-bin mtools dosfstools gdisk
+          command -v qemu-system-x86_64
+          command -v qemu-img
+          command -v ssh-keygen
+          test "$(git rev-parse HEAD)" = "${{ github.sha }}"
+          scratch="$(realpath -e "$GITHUB_WORKSPACE")/.gaslux-r4-probe-${{ github.run_id }}"
+          test ! -e "$scratch" && test ! -L "$scratch"
+          mkdir -m 0700 -- "$scratch"
+          test "$(realpath -e "$scratch")" = "$scratch"
+          curl --fail --location --silent --show-error --retry 5 --retry-delay 5 \
+            --connect-timeout 30 --max-time 2400 "$MINT_SOURCE" -o "$scratch/mint.iso"
+          test "$(stat -c %s "$scratch/mint.iso")" = "$MINT_BYTES"
+          printf '%s  %s\n' "$MINT_SHA" "$scratch/mint.iso" | sha256sum -c -
+          echo "PROBE_WORKSPACE=$scratch" >> "$GITHUB_ENV"
+      - name: Prove controller endpoints, clean shutdown, cut, and child boot
+        shell: bash
+        run: |
+          set -euo pipefail
+          /usr/bin/python3 -I - <<'PY' | tee evidence-probe.json
+          import json
+          import os
+          import subprocess
+          import sys
+          import tempfile
+          import time
+          from pathlib import Path
+
+          sys.path.insert(0, str(Path("auto_tests/tools").resolve()))
+          import gaslux_qmp_probe as probe
+
+          work = Path(os.environ["PROBE_WORKSPACE"])
+          iso = work / "mint.iso"
+          iso_sha = os.environ["MINT_SHA"]
+          print(json.dumps(probe.run_probe(work, iso, iso_sha), sort_keys=True))
+          PY
+      - name: Collect probe evidence
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p evidence-probe
+          if [ -f evidence-probe.json ]; then cp evidence-probe.json evidence-probe/; fi
+          shopt -s nullglob
+          extra=()
+          for candidate in "${PROBE_WORKSPACE:-/nonexistent}"/source-boot-*.ppm \
+                           "${PROBE_WORKSPACE:-/nonexistent}"/child-boot-*.ppm; do
+            extra+=( "$(basename -- "$candidate")" )
+          done
+          for file in "${extra[@]}" source-serial.log child-serial.log source-booted.ppm \
+                      source-final.ppm child-booted.ppm child-final.ppm; do
+            if [ -f "${PROBE_WORKSPACE:-/nonexistent}/$file" ]; then
+              cp "${PROBE_WORKSPACE}/$file" "evidence-probe/$file"
+            fi
+          done
+          ls -la evidence-probe
+      - name: Upload probe evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: gaslux-qemu-controller-probe-${{ github.run_id }}
+          path: evidence-probe/
+          retention-days: 14
+      - name: Remove scratch media
+        if: always()
+        shell: bash
+        run: rm -rf -- "${PROBE_WORKSPACE:-/nonexistent}"
+
+  product_windows_acceptance:
+    # Read-only compile and unit test of the product line on a throwaway
+    # Windows runner. No media, no disk and no VM. It is the R5 evidence job.
+    if: >-
+      github.repository == 'LMhdez/gaslux' &&
+      github.event_name == 'workflow_dispatch' &&
+      (startsWith(github.ref, 'refs/heads/fix/611-lifecycle-controller-r4') ||
+       startsWith(github.ref, 'refs/heads/fix/611-lifecycle-controller-r5') ||
+       startsWith(github.ref, 'refs/heads/fix/611-lifecycle-final-r6'))
+    runs-on: windows-2022
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Refuse checkout SHA mismatch
+        env:
+          EXPECTED_HEAD: ${{ github.sha }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $actual = (& git rev-parse HEAD).Trim()
+          if ($LASTEXITCODE -ne 0 -or $actual -ne $env:EXPECTED_HEAD) {
+            throw 'Wrong candidate HEAD selected'
+          }
+      - uses: microsoft/setup-msbuild@v2
+      - name: Compile the Gaslux WPF installer
+        shell: pwsh
+        run: |
+          msbuild Libertix.sln /restore /m /p:Configuration=Release '/p:Platform=Any CPU'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Run the C# product contract tests
+        shell: pwsh
+        run: |
+          dotnet test Libertix.Tests/Libertix.Tests.csproj --configuration Release --no-restore --no-build
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Write the SHA-bound product build manifest
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $exe = 'Standalone/bin/Release/Libertix.exe'
+          if (-not (Test-Path $exe)) { throw 'Libertix.exe was not produced' }
+          $hash = (Get-FileHash -Algorithm SHA256 -Path $exe).Hash.ToLowerInvariant()
+          $candidate = $env:GITHUB_SHA.ToLowerInvariant()
+          $actual = (& git rev-parse HEAD).Trim().ToLowerInvariant()
+          if ($LASTEXITCODE -ne 0 -or $actual -ne $candidate) { throw 'Product build SHA mismatch' }
+          New-Item -ItemType Directory -Force -Path product-build | Out-Null
+          Copy-Item $exe product-build/Libertix.exe
+          $manifest = [ordered]@{
+            schema = 'gaslux-product-build-v1'
+            candidate_sha = $candidate
+            exe_sha256 = $hash
+            exe_path = $exe
+            workflow_run_id = $env:GITHUB_RUN_ID
+          }
+          $manifest | ConvertTo-Json | Set-Content -Encoding utf8 product-build/product-build.json
+          Get-Content product-build/product-build.json
+      - name: Upload the SHA-bound compiled product
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: gaslux-product-build
+          path: product-build/
+          if-no-files-found: error
           retention-days: 14

@@ -4,34 +4,58 @@
 This module provides the missing guest-side instrumentation contract for
 `auto_tests/tools/gaslux_vm_lifecycle_runner.py`:
 - Windows PowerShell collector (`collect-windows-integrity.ps1`) that reads real
-  ESP/WinRE/canary-data SHA-256 digests and writes structured markers to COM1.
+  ESP/WinRE/canary-data SHA-256 digests, disk identity, and protected partition
+  geometry and writes structured markers to COM1. Supports `baseline`, `return`,
+  and `post_uninstall` phases.
 - Linux POSIX collector (`collect-linux-evidence.sh`) that reads real `/etc/os-release`,
-  kernel/initrd digests, and root mount state and writes structured markers to the
-  serial console.
-- Fail-closed parser (`verify_windows_integrity_pair`) that ONLY marks
-  `esp`, `bcd`, `winre`, and `windows_data` verified when BOTH baseline and
-  windows-return measurements (including offline BCD) contain valid 64-hex SHA-256 digests that match
-  byte-for-byte.
+  kernel/initrd digests, root mount/UUID state, boot ID, bootloader/account checks,
+  and package update transitions and writes structured markers to the serial console.
+- Fail-closed parsers and verifiers (`verify_windows_integrity_pair`,
+  `verify_windows_geometry`, `parse_kv_markers`, `verify_linux_boot_evidence`,
+  `verify_update_reboot_evidence`) that reject missing, ambiguous, echoed,
+  duplicate, or replayed markers.
 
 No simulated/default markers are ever emitted.
 """
 from __future__ import annotations
 
+import base64
+import binascii
+from dataclasses import dataclass
 import hashlib
 import json
 from pathlib import Path
 import re
 from typing import Any
+import uuid
 
 SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
+UUID_RE = re.compile(r"^[0-9a-fA-F-]{8,64}$")
 
 INTEGRITY_FIELDS: tuple[str, ...] = ("esp", "bcd", "winre", "windows_data")
 
 GUEST_FIELDS = ("esp", "winre", "windows_data")
 
+LIVE_FSTYPES = frozenset({"overlay", "tmpfs", "squashfs", "ramfs", "aufs", ""})
+
+DISTRO_OS_RELEASE_MAP: dict[str, str] = {
+    "mint": "linuxmint",
+    "zorin": "zorin",
+    "nobara": "nobara",
+    "popos": "pop",
+    "q4os": "debian",
+    "cachyos": "cachyos",
+    "bazzite": "bazzite",
+}
+
 INTEGRITY_MARKER_RE = re.compile(
     r"^GASLUX_INTEGRITY_(ESP|WINRE|DATA)=([0-9a-fA-F]{64})\s*$",
     re.MULTILINE,
+)
+
+KV_MARKER_RE = re.compile(r"^(GASLUX_[A-Z0-9_]+)=(.+?)\s*$")
+SHELL_ECHO_PREFIX_RE = re.compile(
+    r"^(?:[\w.@:-]+[~/$#]*\s*[#$>]\s+|(?:echo|printf)\s+)"
 )
 
 FIELD_MAP = {
@@ -40,14 +64,55 @@ FIELD_MAP = {
     "DATA": "windows_data",
 }
 
+# Informational progress lines that legitimately repeat with different values
+# in one serial log (for example one GASLUX_COLLECTOR_READ per integrity field).
+PROGRESS_MARKER_KEYS = frozenset({
+    "GASLUX_COLLECTOR_READ",
+    "GASLUX_WINRE_STATE",
+    "GASLUX_COLLECTOR_DETAIL",
+})
+GPT_PROTECTED_TYPES = frozenset({
+    "c12a7328-f81f-11d2-ba4b-00a0c93ec93b",  # EFI system partition
+    "e3c9e316-0b5c-4db8-817d-f92df00215ae",  # Microsoft reserved partition
+    "de94bba4-06d1-4d40-a16a-bfd50179d6ac",  # Windows recovery partition
+})
+
+WINDOWS_PHASE_MARKERS = {
+    "baseline": "GASLUX_WIN_READY",
+    "return": "GASLUX_WINDOWS_RETURN_OK",
+    "post_uninstall": "GASLUX_WINDOWS_UNINSTALL_OK",
+}
+
+
+def expected_os_release_id(distro: str, release_config_path: Path | None = None) -> str:
+    """Resolve the expected /etc/os-release ID for a catalog distro ID."""
+    key = distro.strip().lower()
+    if release_config_path is None:
+        release_config_path = Path(__file__).resolve().parents[2] / "release-config.json"
+    if release_config_path.is_file():
+        try:
+            data = json.loads(release_config_path.read_text(encoding="utf-8"))
+            for row in data.get("distributions", []):
+                if str(row.get("id", "")).strip().lower() == key:
+                    os_id = str(row.get("osReleaseId", "")).strip().lower()
+                    if os_id:
+                        return os_id
+        except (OSError, ValueError, TypeError):
+            pass
+    return DISTRO_OS_RELEASE_MAP.get(key, key)
+
+
 WINDOWS_COLLECTOR_PS1 = r"""# Gaslux disposable-VM guest integrity collector
 param(
-  [ValidateSet("baseline", "return")]
+  [ValidateSet("baseline", "return", "post_uninstall")]
   [string]$Phase = "baseline",
   [switch]$ScheduleReturn,
+  [switch]$SchedulePostUninstall,
   [switch]$ShutdownAfterCollection,
+  [switch]$RequireHostPhaseRequest,
   [string]$SerialPort = "COM1",
-  [string]$CanaryPath = "C:\ProgramData\Gaslux\canary.txt"
+  [string]$CanaryPath = "C:\ProgramData\Gaslux\canary.txt",
+  [string]$RunId = ""
 )
 $ErrorActionPreference = "Stop"
 
@@ -60,6 +125,23 @@ function Send-Serial([string]$Line) {
   } finally {
     $port.Close()
   }
+}
+
+function Write-WindowsIdentityObservation {
+  $os = Get-CimInstance Win32_OperatingSystem -ErrorAction Stop
+  $version = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion' -ErrorAction Stop
+  $build = [string]$os.BuildNumber
+  $edition = [string]$version.EditionID
+  if ([int]$os.ProductType -ne 1 -or $build -cnotmatch '^[1-9][0-9]{4,5}$' -or
+      $build -cne [string]$version.CurrentBuildNumber -or
+      $edition -cnotmatch '^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$') {
+    throw "Invalid Windows client identity observation"
+  }
+  $observation = [ordered]@{
+    phase = $Phase; runId = $RunId; build = $build; edition = $edition; productType = 1
+  } | ConvertTo-Json -Compress
+  $encoded = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($observation))
+  Send-Serial "GASLUX_WINDOWS_IDENTITY_V1=$encoded"
 }
 
 function Get-FileSha256Lower([string]$Path) {
@@ -166,6 +248,112 @@ function Get-CanaryHash {
   Get-FileSha256Lower $CanaryPath
 }
 
+function Write-DiskGeometry {
+  if (-not (Get-Command Get-Disk -ErrorAction SilentlyContinue)) { return }
+  try {
+    $osDrive = $env:SystemDrive.TrimEnd(':')
+    $osPart = Get-Partition -DriveLetter $osDrive -ErrorAction Stop
+    $disk = Get-Disk -Number $osPart.DiskNumber -ErrorAction Stop
+    $diskId = "$($disk.PartitionStyle):$($disk.Guid):$($disk.UniqueId):$($disk.Size)"
+    Send-Serial "GASLUX_DISK_ID=$diskId"
+    $parts = @(Get-Partition -DiskNumber $osPart.DiskNumber -ErrorAction Stop | Sort-Object PartitionNumber | ForEach-Object {
+      "$($_.PartitionNumber):$($_.Offset):$($_.Size):$($_.GptType)"
+    })
+    if ($parts.Count -gt 0) {
+      Send-Serial "GASLUX_PART_GEOMETRY=$($parts -join ';')"
+    }
+  } catch {
+    Send-Serial "GASLUX_GEOMETRY_WARN=$($_.Exception.Message -replace '[\r\n\x00-\x1f]', ' ')"
+  }
+}
+
+function Get-TransactionObservation {
+  param(
+    [string]$TransactionPath = (Join-Path ($env:SystemDrive + '\') 'LibertixTools\uefi-transaction.json'),
+    [string]$RecoveryBase = (Join-Path $env:ProgramData 'Libertix\UefiRecovery')
+  )
+  if (-not (Test-Path -LiteralPath $TransactionPath -PathType Leaf)) { return $null }
+  function Read-ObservedJson([string]$Path) {
+    $item = Get-Item -LiteralPath $Path -ErrorAction Stop
+    if ($item.Length -le 0 -or $item.Length -gt 2097152) { throw "Invalid observed artifact size" }
+    $bytes = [IO.File]::ReadAllBytes($Path)
+    if ($bytes.Length -ne $item.Length) { throw "Observed artifact changed while reading" }
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try { $digest = ([BitConverter]::ToString($sha.ComputeHash($bytes))).Replace('-', '').ToLowerInvariant() }
+    finally { $sha.Dispose() }
+    [pscustomobject]@{
+      document = ([Text.Encoding]::UTF8.GetString($bytes) | ConvertFrom-Json -ErrorAction Stop)
+      sha256 = $digest
+    }
+  }
+  $transaction = Read-ObservedJson $TransactionPath
+  $id = [string]$transaction.document.RecoveryRunId
+  if ($id -cnotmatch '^[0-9a-f]{32}$') { throw "Invalid observed recovery ID" }
+  $root = [IO.Path]::GetFullPath((Join-Path $RecoveryBase $id))
+  if (-not $root.Equals([IO.Path]::GetFullPath([string]$transaction.document.RecoveryRoot),
+      [StringComparison]::OrdinalIgnoreCase)) { throw "Observed recovery root mismatch" }
+  $plan = Read-ObservedJson (Join-Path $root 'installation-plan.json')
+  $ledger = Read-ObservedJson (Join-Path $root 'installation-state.json')
+  $baseline = Read-ObservedJson (Join-Path $root 'storage-before-installation.json')
+  if ([string]$plan.document.planId -cne $id -or
+      [string]$plan.document.runtime.recoveryRunId -cne $id -or
+      [string]$ledger.document.planId -cne $id -or
+      [string]$baseline.document.planId -cne $id) { throw "Observed transaction ID mismatch" }
+  return [ordered]@{
+    recoveryRunId = $id
+    transactionSha256 = $transaction.sha256
+    planSha256 = $plan.sha256
+    ledgerSha256 = $ledger.sha256
+    baselineSha256 = $baseline.sha256
+  }
+}
+
+function Write-StorageSnapshot {
+  $osParts = @(Get-Partition -DriveLetter $env:SystemDrive.TrimEnd(':') -ErrorAction Stop)
+  if ($osParts.Count -ne 1) { throw "Windows partition is missing or ambiguous" }
+  $osPart = $osParts[0]
+  $disks = @(Get-Disk -ErrorAction Stop | ForEach-Object {
+    $disk = $_
+    $parts = @(Get-Partition -DiskNumber $disk.Number -ErrorAction Stop | ForEach-Object {
+      [ordered]@{
+        number = [int]$_.PartitionNumber
+        offsetBytes = [long]$_.Offset
+        sizeBytes = [long]$_.Size
+        guid = [string]$_.Guid
+        gptType = [string]$_.GptType
+        mbrType = [int]$_.MbrType
+        isActive = [bool]$_.IsActive
+        isHidden = [bool]$_.IsHidden
+        isReadOnly = [bool]$_.IsReadOnly
+        noDefaultDriveLetter = [bool]$_.NoDefaultDriveLetter
+      }
+    })
+    [ordered]@{
+      number = [int]$disk.Number
+      uniqueId = ([string]$disk.UniqueId).Trim()
+      guid = [string]$disk.Guid
+      signature = [uint32]$disk.Signature
+      sizeBytes = [long]$disk.Size
+      partitionStyle = [string]$disk.PartitionStyle
+      logicalSectorSizeBytes = [int]$disk.LogicalSectorSize
+      physicalSectorSizeBytes = [int]$disk.PhysicalSectorSize
+      partitions = $parts
+    }
+  })
+  $snapshot = [ordered]@{
+    schemaVersion = 1
+    phase = $Phase
+    runId = $RunId
+    windowsDiskNumber = [int]$osPart.DiskNumber
+    windowsPartitionGuid = [string]$osPart.Guid
+    transactionObservation = Get-TransactionObservation
+    disks = $disks
+  }
+  $bytes = [Text.Encoding]::UTF8.GetBytes(($snapshot | ConvertTo-Json -Depth 8 -Compress))
+  if ($bytes.Length -gt 65536) { throw "Storage snapshot exceeds the size limit" }
+  Send-Serial ("GASLUX_STORAGE_SNAPSHOT_V1=" + [Convert]::ToBase64String($bytes))
+}
+
 function Write-CollectorFailure($Stage, $Record) {
   $cause = $Record.Exception.GetBaseException()
   # Keep the outer message (file path) as well as the native cause.
@@ -175,6 +363,41 @@ function Write-CollectorFailure($Stage, $Record) {
   Send-Serial "GASLUX_COLLECTOR_DETAIL=$Phase/$Stage $($cause.GetType().FullName) $code $message | $detail"
 }
 
+function Register-NextCollector([string]$NextPhase, [switch]$Replace) {
+  $arguments = "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File C:\Windows\GasluxIntegrity.ps1 -Phase $NextPhase"
+  if ($NextPhase -eq "return") { $arguments += ' -SchedulePostUninstall' }
+  if ($ShutdownAfterCollection) { $arguments += ' -ShutdownAfterCollection' }
+  if ($RequireHostPhaseRequest) { $arguments += ' -RequireHostPhaseRequest' }
+  if ($RunId) { $arguments += " -RunId $RunId" }
+  $action = New-ScheduledTaskAction -Execute "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -Argument $arguments
+  Register-ScheduledTask -TaskName GasluxIntegrityReturn -Action $action -Trigger (New-ScheduledTaskTrigger -AtStartup) -User SYSTEM -RunLevel Highest -Force:$Replace | Out-Null
+}
+
+function Wait-HostPhaseRequest([string]$RequestedPhase, [int]$TimeoutSeconds = 30) {
+  if ($TimeoutSeconds -lt 1 -or $TimeoutSeconds -gt 30) {
+    throw "Invalid host phase request timeout"
+  }
+  $port = New-Object System.IO.Ports.SerialPort $SerialPort, 115200, "None", 8, "One"
+  $port.NewLine = "`n"
+  $port.ReadTimeout = 1000
+  $port.Open()
+  try {
+    $port.WriteLine("GASLUX_COLLECTOR_WAIT=${RequestedPhase}:${RunId}")
+    $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
+    while ([DateTime]::UtcNow -lt $deadline) {
+      try {
+        $line = $port.ReadLine().TrimEnd([char]13)
+        return $line -ceq "GASLUX_COLLECTOR_REQUEST=${RequestedPhase}:${RunId}"
+      } catch {
+        if ($_.Exception.GetBaseException() -isnot [TimeoutException]) { throw }
+      }
+    }
+    return $false
+  } finally {
+    $port.Close()
+  }
+}
+
 $stage = "start"
 trap {
   Write-CollectorFailure $stage $_
@@ -182,13 +405,31 @@ trap {
   exit 1
 }
 Send-Serial "GASLUX_COLLECTOR_START=$Phase"
+if ($RunId) {
+  Send-Serial "GASLUX_RUN_ID=$RunId"
+}
+if ($RequireHostPhaseRequest) {
+  if ($RunId -cnotmatch '^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$') {
+    throw "Host phase coordination requires a safe, nonempty run ID"
+  }
+  if ($Phase -eq "baseline" -and -not $ScheduleReturn) {
+    throw "Host phase coordination requires a scheduled return collector"
+  }
+  $stage = "host_phase_request"
+  if (-not (Wait-HostPhaseRequest $Phase)) {
+    Send-Serial "GASLUX_COLLECTOR_DEFERRED=$Phase"
+    exit 0
+  }
+}
+$stage = "windows_identity"
+Write-WindowsIdentityObservation
+if ($SchedulePostUninstall -and ($Phase -ne "return" -or $ScheduleReturn)) {
+  throw "Invalid post-uninstall scheduling phase"
+}
 if ($ScheduleReturn) {
   $stage = "schedule"
   if ($Phase -ne "baseline") { throw "Invalid scheduling phase" }
-  $arguments = '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File C:\Windows\GasluxIntegrity.ps1 -Phase return'
-  if ($ShutdownAfterCollection) { $arguments += ' -ShutdownAfterCollection' }
-  $action = New-ScheduledTaskAction -Execute "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -Argument $arguments
-  Register-ScheduledTask -TaskName GasluxIntegrityReturn -Action $action -Trigger (New-ScheduledTaskTrigger -AtStartup) -User SYSTEM -RunLevel Highest | Out-Null
+  Register-NextCollector "return"
 }
 
 # Measure every field before reporting a terminal error. The host stops
@@ -221,12 +462,21 @@ if ($failed.Count) {
   Send-Serial "GASLUX_COLLECTOR_ERROR=$Phase/$($failed[0])"
   exit 1
 }
+Write-DiskGeometry
+$stage = "storage"
+Write-StorageSnapshot
 foreach ($field in $checks.Keys) {
   Send-Serial "GASLUX_INTEGRITY_$field=$($hashes[$field])"
 }
 
+if ($SchedulePostUninstall) {
+  $stage = "schedule"
+  Register-NextCollector "post_uninstall" -Replace
+}
 if ($Phase -eq "baseline") {
   Send-Serial "GASLUX_WIN_READY"
+} elseif ($Phase -eq "post_uninstall") {
+  Send-Serial "GASLUX_WINDOWS_UNINSTALL_OK"
 } else {
   Send-Serial "GASLUX_WINDOWS_RETURN_OK"
 }
@@ -249,10 +499,21 @@ OS_RELEASE="${GASLUX_OS_RELEASE:-/etc/os-release}"
 FSTAB_PATH="${GASLUX_FSTAB_PATH:-/etc/fstab}"
 BOOT_ID_PATH="${GASLUX_BOOT_ID_PATH:-/proc/sys/kernel/random/boot_id}"
 BOOT_DIR="${GASLUX_BOOT_DIR:-/boot}"
+RUN_ID="${GASLUX_RUN_ID:-}"
+SHUTDOWN_AFTER="${GASLUX_SHUTDOWN_AFTER:-0}"
+REQUIRE_PKG_UPDATE="${GASLUX_REQUIRE_PKG_UPDATE:-0}"
+
+if [ "${3:-}" = "--shutdown" ]; then
+  SHUTDOWN_AFTER=1
+fi
 
 emit() {
-  printf '%s\n' "$1" > "$SERIAL_DEV"
+  printf '%s\n' "$1" >> "$SERIAL_DEV"
 }
+
+if [ -n "$RUN_ID" ]; then
+  emit "GASLUX_RUN_ID=${RUN_ID}"
+fi
 
 if [ ! -r "$OS_RELEASE" ]; then
   emit "GASLUX_ERROR=missing_os_release"
@@ -271,11 +532,22 @@ fi
 
 ROOT_DEV="${GASLUX_ROOT_DEV_OVERRIDE:-$(findmnt -n -o SOURCE / 2>/dev/null || true)}"
 ROOT_FSTYPE="${GASLUX_ROOT_FSTYPE_OVERRIDE:-$(findmnt -n -o FSTYPE / 2>/dev/null || true)}"
-KERNEL_PATH="$(ls -1 "$BOOT_DIR"/vmlinuz-* 2>/dev/null | sort | tail -n 1 || true)"
+ROOT_UUID="${GASLUX_ROOT_UUID_OVERRIDE:-$(findmnt -n -o UUID / 2>/dev/null || true)}"
+if [ -z "$ROOT_UUID" ] && [ -n "$ROOT_DEV" ] && command -v blkid >/dev/null 2>&1; then
+  ROOT_UUID="$(blkid -s UUID -o value "$ROOT_DEV" 2>/dev/null || true)"
+fi
+KERNEL_RELEASE="${GASLUX_KERNEL_RELEASE_OVERRIDE:-$(uname -r 2>/dev/null || true)}"
+KERNEL_PATH=""
+if [ -n "$KERNEL_RELEASE" ]; then
+  KERNEL_PATH="${BOOT_DIR}/vmlinuz-${KERNEL_RELEASE}"
+fi
 KERNEL_SHA=""
 if [ -n "$KERNEL_PATH" ] && [ -r "$KERNEL_PATH" ]; then
   KERNEL_SHA="$(sha256sum "$KERNEL_PATH" | awk '{print $1}')"
   emit "GASLUX_KERNEL_SHA256=${KERNEL_SHA}"
+fi
+if [ -n "$KERNEL_RELEASE" ]; then
+  emit "GASLUX_KERNEL_RELEASE=${KERNEL_RELEASE}"
 fi
 if [ -n "$ROOT_DEV" ]; then
   emit "GASLUX_ROOT_DEV=${ROOT_DEV}"
@@ -283,12 +555,52 @@ fi
 if [ -n "$ROOT_FSTYPE" ]; then
   emit "GASLUX_ROOT_FSTYPE=${ROOT_FSTYPE}"
 fi
+if [ -n "$ROOT_UUID" ]; then
+  emit "GASLUX_ROOT_UUID=${ROOT_UUID}"
+fi
+
+CUR_BOOT_ID=""
+if [ -r "$BOOT_ID_PATH" ]; then
+  CUR_BOOT_ID="$(tr -d ' \t\r\n' < "$BOOT_ID_PATH")"
+fi
+if [ -n "$CUR_BOOT_ID" ]; then
+  emit "GASLUX_BOOT_ID=${CUR_BOOT_ID}"
+fi
 
 is_live_fs() {
   case "${ROOT_FSTYPE}" in
     overlay|tmpfs|squashfs|ramfs|aufs|"") return 0 ;;
     *) return 1 ;;
   esac
+}
+
+check_bootloader_state() {
+  if [ -n "${GASLUX_BOOTLOADER_OK_OVERRIDE:-}" ]; then
+    [ "$GASLUX_BOOTLOADER_OK_OVERRIDE" = "1" ]
+    return $?
+  fi
+  [ -f /boot/efi/EFI/Libertix/grub.cfg ] || [ -f /boot/efi/EFI/Libertix/shimx64.efi ] || [ -f /boot/grub/grub.cfg ]
+}
+
+check_account_state() {
+  if [ -n "${GASLUX_ACCOUNT_OK_OVERRIDE:-}" ]; then
+    [ "$GASLUX_ACCOUNT_OK_OVERRIDE" = "1" ]
+    return $?
+  fi
+  awk -F: '$3 >= 1000 && $3 < 65534 && $1 != "liveuser" { found=1 } END { exit !found }' /etc/passwd 2>/dev/null
+}
+
+request_clean_shutdown() {
+  phase_name="$1"
+  if [ "$SHUTDOWN_AFTER" != "1" ]; then
+    return 0
+  fi
+  emit "GASLUX_SHUTDOWN_REQUEST=${phase_name}"
+  if command -v systemctl >/dev/null 2>&1; then
+    systemctl poweroff
+  else
+    poweroff
+  fi
 }
 
 case "$PHASE" in
@@ -299,26 +611,70 @@ case "$PHASE" in
     fi
     emit "GASLUX_INSTALL_STATE_VERIFIED=1"
     emit "GASLUX_INSTALL_OK"
+    request_clean_shutdown "install_handoff"
     ;;
   first_boot)
     if is_live_fs || [ -z "$ROOT_DEV" ] || [ -z "$KERNEL_SHA" ]; then
       emit "GASLUX_UNVERIFIED_PHASE=first_boot"
       exit 3
     fi
+    if check_bootloader_state; then
+      emit "GASLUX_BOOTLOADER_OK=1"
+    else
+      emit "GASLUX_BOOTLOADER_OK=0"
+    fi
+    if check_account_state; then
+      emit "GASLUX_ACCOUNT_OK=1"
+    else
+      emit "GASLUX_ACCOUNT_OK=0"
+    fi
     emit "GASLUX_LINUX_BOOT_OK"
+    request_clean_shutdown "first_boot"
     ;;
   update_reboot)
     PREV_BOOT_ID="${GASLUX_PREV_BOOT_ID:-}"
-    CUR_BOOT_ID=""
-    if [ -r "$BOOT_ID_PATH" ]; then
-      CUR_BOOT_ID="$(tr -d ' \t\r\n' < "$BOOT_ID_PATH")"
-    fi
+    PKG_BEFORE="${GASLUX_PKG_BEFORE:-}"
+    PKG_AFTER="${GASLUX_PKG_AFTER:-}"
+    PKG_NAME="${GASLUX_PKG_NAME:-}"
+    PKG_INSTALLED="${GASLUX_PKG_INSTALLED_OVERRIDE:-}"
     if is_live_fs || [ -z "$KERNEL_SHA" ] || [ -z "$PREV_BOOT_ID" ] || [ -z "$CUR_BOOT_ID" ] || [ "$CUR_BOOT_ID" = "$PREV_BOOT_ID" ]; then
       emit "GASLUX_UNVERIFIED_PHASE=update_reboot"
       exit 3
     fi
-    emit "GASLUX_BOOT_ID=${CUR_BOOT_ID}"
+    if [ -z "$PKG_INSTALLED" ] && [ -n "$PKG_NAME" ]; then
+      if command -v dpkg-query >/dev/null 2>&1; then
+        PKG_INSTALLED="$(dpkg-query -W -f='${Version}' "$PKG_NAME" 2>/dev/null || true)"
+      elif command -v rpm >/dev/null 2>&1; then
+        PKG_INSTALLED="$(rpm -q --qf '%{VERSION}-%{RELEASE}' "$PKG_NAME" 2>/dev/null || true)"
+      elif command -v pacman >/dev/null 2>&1; then
+        PKG_INSTALLED="$(pacman -Q "$PKG_NAME" 2>/dev/null | awk '{print $2}' || true)"
+      fi
+    fi
+    if [ "$REQUIRE_PKG_UPDATE" = "1" ] || [ -n "$PKG_BEFORE" ] || [ -n "$PKG_AFTER" ]; then
+      if [ -z "$PKG_BEFORE" ] || [ -z "$PKG_AFTER" ] || [ "$PKG_BEFORE" = "$PKG_AFTER" ]; then
+        emit "GASLUX_ERROR=update_no_version_change"
+        emit "GASLUX_UNVERIFIED_PHASE=update_reboot"
+        exit 3
+      fi
+      if [ -z "$PKG_INSTALLED" ]; then
+        emit "GASLUX_ERROR=update_pkg_query_failed"
+        emit "GASLUX_UNVERIFIED_PHASE=update_reboot"
+        exit 3
+      fi
+      if [ "$PKG_INSTALLED" != "$PKG_AFTER" ] || [ "$PKG_INSTALLED" = "$PKG_BEFORE" ]; then
+        emit "GASLUX_ERROR=update_pkg_version_mismatch"
+        emit "GASLUX_UNVERIFIED_PHASE=update_reboot"
+        exit 3
+      fi
+      emit "GASLUX_PKG_BEFORE=${PKG_BEFORE}"
+      emit "GASLUX_PKG_AFTER=${PKG_AFTER}"
+      if [ -n "$PKG_NAME" ]; then
+        emit "GASLUX_PKG_NAME=${PKG_NAME}"
+      fi
+      emit "GASLUX_PKG_INSTALLED=${PKG_INSTALLED}"
+    fi
     emit "GASLUX_UPDATE_REBOOT_OK"
+    request_clean_shutdown "update_reboot"
     ;;
   rollback)
     # Rollback cannot be self-certified solely by passing phase=rollback from a
@@ -332,6 +688,100 @@ case "$PHASE" in
     ;;
 esac
 """
+
+
+def parse_kv_markers(
+    serial_text: str,
+    *,
+    run_id: str | None = None,
+) -> tuple[dict[str, str], list[str]]:
+    """Parse exact line-anchored GASLUX_*=value markers, ignoring echoed commands.
+
+    Returns (markers, errors). Conflicting duplicate keys and mismatched
+    GASLUX_RUN_ID values are reported in errors and omitted from markers.
+    """
+    found: dict[str, str] = {}
+    errors: list[str] = []
+    conflicting: set[str] = set()
+    for raw_line in serial_text.splitlines():
+        line = raw_line.strip("\r")
+        if SHELL_ECHO_PREFIX_RE.match(line):
+            continue
+        match = KV_MARKER_RE.match(line)
+        if not match:
+            continue
+        key, val = match.group(1), match.group(2).strip()
+        if key in PROGRESS_MARKER_KEYS:
+            continue
+        if key in found and found[key] != val:
+            conflicting.add(key)
+            errors.append(f"duplicate_conflicting_marker:{key}")
+            continue
+        found[key] = val
+    for key in conflicting:
+        found.pop(key, None)
+    if run_id is not None:
+        observed = found.get("GASLUX_RUN_ID")
+        if observed is None:
+            errors.append("missing_run_id")
+        elif observed != run_id:
+            errors.append(f"run_id_mismatch:{observed}!={run_id}")
+    return found, errors
+
+
+def parse_windows_identity_observation(
+    serial_text: str, *, run_id: str, phase: str,
+) -> dict[str, Any]:
+    """Parse a phase-bound guest claim; this does not authenticate the guest."""
+    ready = WINDOWS_PHASE_MARKERS.get(phase)
+    if not ready or not run_id:
+        raise ValueError("Invalid Windows identity context")
+    lines = serial_text.splitlines()
+    prefix = "GASLUX_WINDOWS_IDENTITY_V1="
+    positions = [i for i, line in enumerate(lines) if line.startswith(prefix)]
+    start = f"GASLUX_COLLECTOR_START={phase}"
+    run = f"GASLUX_RUN_ID={run_id}"
+    wait = f"GASLUX_COLLECTOR_WAIT={phase}:{run_id}"
+    expected_lines = {
+        "GASLUX_COLLECTOR_START=": start,
+        "GASLUX_RUN_ID=": run,
+        "GASLUX_COLLECTOR_WAIT=": wait,
+    }
+    if (len(positions) != 1
+            or any([line for line in lines if line.startswith(prefix)] != [expected]
+                   for prefix, expected in expected_lines.items())
+            or any(lines.count(line) != (1 if line == ready else 0)
+                   for line in WINDOWS_PHASE_MARKERS.values())
+            or not (lines.index(start) < lines.index(run) < lines.index(wait)
+                    < positions[0] < lines.index(ready))):
+        raise ValueError("Ambiguous or out-of-phase Windows identity observation")
+    encoded = lines[positions[0]][len(prefix):]
+    if not encoded or len(encoded) > 4096:
+        raise ValueError("Invalid Windows identity size")
+
+    def unique_pairs(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+        result: dict[str, Any] = {}
+        for key, value in pairs:
+            if key in result:
+                raise ValueError("Duplicate Windows identity field")
+            result[key] = value
+        return result
+
+    try:
+        value = json.loads(base64.b64decode(encoded, validate=True).decode("utf-8"),
+                           object_pairs_hook=unique_pairs)
+    except (ValueError, UnicodeError, binascii.Error) as exc:
+        raise ValueError("Malformed Windows identity observation") from exc
+    if (not isinstance(value, dict)
+            or set(value) != {"phase", "runId", "build", "edition", "productType"}
+            or value["phase"] != phase or value["runId"] != run_id
+            or type(value["productType"]) is not int or value["productType"] != 1
+            or not isinstance(value["build"], str)
+            or not re.fullmatch(r"[1-9][0-9]{4,5}", value["build"])
+            or not isinstance(value["edition"], str)
+            or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}", value["edition"])):
+        raise ValueError("Invalid Windows client identity observation")
+    return value
 
 
 def parse_windows_integrity_markers(serial_text: str) -> dict[str, str]:
@@ -391,12 +841,429 @@ def verify_windows_integrity_pair(
     return verified, baseline, returned
 
 
+def parse_windows_storage_snapshot(
+    text: str, *, phase: str, run_id: str
+) -> tuple[dict[str, Any] | None, list[str]]:
+    """Parse untrusted observations, never installation authorization."""
+    prefix = "GASLUX_STORAGE_SNAPSHOT_V1="
+    lines = [line.rstrip("\r") for line in text.splitlines() if line.startswith(prefix)]
+    if (len(lines) != 1 or len(lines[0]) > len(prefix) + 87384
+            or phase not in WINDOWS_PHASE_MARKERS or not run_id):
+        return None, ["storage_snapshot_missing_ambiguous_or_unbound"]
+
+    def unique_object(pairs):
+        result = {}
+        for key, value in pairs:
+            if key in result:
+                raise ValueError("duplicate key")
+            result[key] = value
+        return result
+
+    def integer(value, *, minimum=0):
+        return type(value) is int and minimum <= value <= (2**63 - 1)
+
+    def guid(value):
+        if (not isinstance(value, str) or not re.fullmatch(
+                r"(?:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"
+                r"|\{[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\})",
+                value)):
+            return None
+        try:
+            parsed = uuid.UUID(value.strip("{}"))
+            return parsed if parsed.int else None
+        except ValueError:
+            return None
+
+    def text_value(value):
+        return (isinstance(value, str) and 0 < len(value) <= 2048
+                and not any(ord(c) < 32 for c in value))
+
+    try:
+        raw = base64.b64decode(lines[0][len(prefix):], validate=True)
+        if len(raw) > 65536:
+            raise ValueError("snapshot too large")
+        snapshot = json.loads(raw.decode("utf-8"), object_pairs_hook=unique_object)
+        if not isinstance(snapshot, dict) or set(snapshot) != {
+            "schemaVersion", "phase", "runId", "windowsDiskNumber",
+            "windowsPartitionGuid", "transactionObservation", "disks",
+        }:
+            raise ValueError("snapshot fields")
+        if (type(snapshot["schemaVersion"]) is not int or snapshot["schemaVersion"] != 1
+                or snapshot["phase"] != phase or snapshot["runId"] != run_id
+                or not integer(snapshot["windowsDiskNumber"])
+                or guid(snapshot["windowsPartitionGuid"]) is None):
+            raise ValueError("snapshot binding")
+        observed = snapshot["transactionObservation"]
+        if phase != "baseline" and observed is None:
+            raise ValueError("transaction observation missing")
+        if observed is not None:
+            if (not isinstance(observed, dict) or set(observed) != {
+                "recoveryRunId", "transactionSha256", "planSha256",
+                "ledgerSha256", "baselineSha256",
+            } or not isinstance(observed["recoveryRunId"], str)
+                    or not re.fullmatch(r"[0-9a-f]{32}", observed["recoveryRunId"])
+                    or any(not isinstance(observed[k], str) or not SHA256_RE.fullmatch(observed[k])
+                           for k in ("transactionSha256", "planSha256", "ledgerSha256", "baselineSha256"))):
+                raise ValueError("transaction observation")
+        disks = snapshot["disks"]
+        if not isinstance(disks, list) or not 1 <= len(disks) <= 128:
+            raise ValueError("disk inventory")
+        numbers, identities, disk_guids, partition_guids = set(), set(), set(), set()
+        windows_matches = 0
+        for disk in disks:
+            if not isinstance(disk, dict) or set(disk) != {
+                "number", "uniqueId", "guid", "signature", "sizeBytes", "partitionStyle",
+                "logicalSectorSizeBytes", "physicalSectorSizeBytes", "partitions",
+            }:
+                raise ValueError("disk fields")
+            number, identity, style = disk["number"], disk["uniqueId"], disk["partitionStyle"]
+            disk_guid = guid(disk["guid"])
+            if (not integer(number) or not text_value(identity) or identity != identity.strip()
+                    or identity.casefold() in identities
+                    or number in numbers or style not in ("GPT", "MBR")
+                    or (number == snapshot["windowsDiskNumber"] and style != "GPT")
+                    or not integer(disk["signature"]) or disk["signature"] > 0xffffffff
+                    or not integer(disk["sizeBytes"], minimum=1)
+                    or disk["logicalSectorSizeBytes"] not in (512, 4096)
+                    or type(disk["logicalSectorSizeBytes"]) is not int
+                    or not integer(disk["physicalSectorSizeBytes"], minimum=1)
+                    or disk["physicalSectorSizeBytes"] % disk["logicalSectorSizeBytes"] != 0
+                    or disk["sizeBytes"] % disk["logicalSectorSizeBytes"] != 0
+                    or (style == "GPT" and (disk_guid is None or disk_guid in disk_guids))
+                    or not isinstance(disk["guid"], str)):
+                raise ValueError("disk identity")
+            numbers.add(number)
+            identities.add(identity.casefold())
+            if disk_guid is not None:
+                disk_guids.add(disk_guid)
+            parts = disk["partitions"]
+            if not isinstance(parts, list) or len(parts) > 128:
+                raise ValueError("partition inventory")
+            part_numbers, offsets, extents = set(), set(), []
+            for part in parts:
+                if not isinstance(part, dict) or set(part) != {
+                    "number", "offsetBytes", "sizeBytes", "guid", "gptType", "mbrType",
+                    "isActive", "isHidden", "isReadOnly", "noDefaultDriveLetter",
+                }:
+                    raise ValueError("partition fields")
+                part_guid = guid(part["guid"])
+                if (not integer(part["number"], minimum=1) or part["number"] in part_numbers
+                        or not integer(part["offsetBytes"], minimum=1)
+                        or part["offsetBytes"] in offsets
+                        or not integer(part["sizeBytes"], minimum=1)
+                        or part["offsetBytes"] + part["sizeBytes"] > disk["sizeBytes"]
+                        or part["offsetBytes"] % disk["logicalSectorSizeBytes"] != 0
+                        or part["sizeBytes"] % disk["logicalSectorSizeBytes"] != 0
+                        or not integer(part["mbrType"]) or part["mbrType"] > 255
+                        or not isinstance(part["guid"], str) or not isinstance(part["gptType"], str)
+                        or any(type(part[k]) is not bool for k in (
+                            "isActive", "isHidden", "isReadOnly", "noDefaultDriveLetter"))
+                        or (style == "GPT" and (part_guid is None or guid(part["gptType"]) is None))
+                        or (part_guid is not None and part_guid in partition_guids)):
+                    raise ValueError("partition identity")
+                part_numbers.add(part["number"])
+                offsets.add(part["offsetBytes"])
+                extents.append((part["offsetBytes"], part["offsetBytes"] + part["sizeBytes"]))
+                if part_guid is not None:
+                    partition_guids.add(part_guid)
+                if (number == snapshot["windowsDiskNumber"] and
+                        part_guid == guid(snapshot["windowsPartitionGuid"])):
+                    windows_matches += 1
+            extents.sort()
+            if style == "GPT" and any(a[1] > b[0] for a, b in zip(extents, extents[1:])):
+                raise ValueError("overlapping GPT partitions")
+        if windows_matches != 1:
+            raise ValueError("Windows selector")
+        return snapshot, []
+    except (ValueError, TypeError, UnicodeError, binascii.Error, RecursionError):
+        return None, ["invalid_storage_snapshot"]
+
+
+TRANSACTION_OBSERVATION_FIELDS: tuple[str, ...] = (
+    "recoveryRunId", "transactionSha256", "planSha256", "ledgerSha256", "baselineSha256",
+)
+TRANSACTION_BINDING_SCHEMA = "gaslux-vm-transaction-binding-v1"
+
+
+@dataclass(frozen=True)
+class TransactionBinding:
+    """Product transaction identity observed in two independent guest phases.
+
+    This is a fail-closed guest claim bound to one run. It is not product
+    authorization and it does not authenticate the guest.
+    """
+
+    run_id: str
+    baseline_phase: str
+    compared_phase: str
+    recovery_run_id: str
+    transaction_sha256: str
+    plan_sha256: str
+    ledger_sha256: str
+    baseline_sha256: str
+
+    @property
+    def digest(self) -> str:
+        canonical = "\n".join((
+            self.run_id, self.baseline_phase, self.compared_phase, self.recovery_run_id,
+            self.transaction_sha256, self.plan_sha256, self.ledger_sha256, self.baseline_sha256,
+        ))
+        return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+    def receipt(self) -> dict[str, Any]:
+        return {
+            "schema": TRANSACTION_BINDING_SCHEMA,
+            "run_id": self.run_id,
+            "baseline_phase": self.baseline_phase,
+            "compared_phase": self.compared_phase,
+            "recovery_run_id": self.recovery_run_id,
+            "transaction_sha256": self.transaction_sha256,
+            "plan_sha256": self.plan_sha256,
+            "ledger_sha256": self.ledger_sha256,
+            "baseline_sha256": self.baseline_sha256,
+            "binding_sha256": self.digest,
+            "guest_authenticated": False,
+        }
+
+
+def require_transaction_binding(
+    baseline_text: str, other_text: str, *, run_id: str, phase: str = "return"
+) -> TransactionBinding:
+    """Bind two guest snapshots to one product transaction, or raise."""
+    if not run_id or phase not in WINDOWS_PHASE_MARKERS or phase == "baseline":
+        raise ValueError("transaction binding requires a run id and a comparison phase")
+    baseline, baseline_errors = parse_windows_storage_snapshot(
+        baseline_text, phase="baseline", run_id=run_id
+    )
+    other, other_errors = parse_windows_storage_snapshot(other_text, phase=phase, run_id=run_id)
+    if baseline is None or baseline_errors or other is None or other_errors:
+        raise ValueError("transaction binding requires two valid storage snapshots")
+    observed = baseline["transactionObservation"]
+    other_observed = other["transactionObservation"]
+    if observed is None or other_observed is None:
+        raise ValueError("transaction observation missing")
+    if observed != other_observed:
+        raise ValueError("transaction observation changed between phases")
+    if (baseline["windowsDiskNumber"] != other["windowsDiskNumber"]
+            or baseline["windowsPartitionGuid"] != other["windowsPartitionGuid"]):
+        raise ValueError("Windows selector changed between phases")
+    return TransactionBinding(
+        run_id=run_id,
+        baseline_phase="baseline",
+        compared_phase=phase,
+        recovery_run_id=observed["recoveryRunId"],
+        transaction_sha256=observed["transactionSha256"],
+        plan_sha256=observed["planSha256"],
+        ledger_sha256=observed["ledgerSha256"],
+        baseline_sha256=observed["baselineSha256"],
+    )
+
+
+def _windows_disk(snapshot: dict[str, Any]) -> dict[str, Any]:
+    return next(
+        disk for disk in snapshot["disks"]
+        if disk["number"] == snapshot["windowsDiskNumber"]
+    )
+
+
+def _partition_identity(part: dict[str, Any]) -> tuple[Any, ...]:
+    return (
+        part["number"], part["offsetBytes"], part["sizeBytes"],
+        part["guid"].strip("{}").lower(), part["gptType"].strip("{}").lower(),
+    )
+
+
+def _protected_partitions(snapshot: dict[str, Any]) -> list[dict[str, Any]]:
+    selector = snapshot["windowsPartitionGuid"].strip("{}").lower()
+    return [
+        part for part in _windows_disk(snapshot)["partitions"]
+        if part["gptType"].strip("{}").lower() in GPT_PROTECTED_TYPES
+        or part["guid"].strip("{}").lower() == selector
+    ]
+
+
+def verify_windows_geometry(
+    baseline_text: str,
+    other_text: str,
+    *,
+    run_id: str = "",
+    phase: str = "return",
+    binding: TransactionBinding | None = None,
+) -> tuple[bool, list[str]]:
+    """Compare Windows geometry against baseline and require a trusted binding.
+
+    A native dual-boot return may add Linux partitions, so the protected
+    Windows partitions (ESP, MSR, recovery, and the Windows selector) must keep
+    their number, offset, size, GUID and type, while added partitions are
+    allowed. Post-uninstall must restore the complete baseline partition list.
+    """
+    b_kv, b_err = parse_kv_markers(baseline_text)
+    o_kv, o_err = parse_kv_markers(other_text)
+    errors = list(b_err) + list(o_err)
+    b_disk = b_kv.get("GASLUX_DISK_ID")
+    o_disk = o_kv.get("GASLUX_DISK_ID")
+    b_geom = b_kv.get("GASLUX_PART_GEOMETRY")
+    o_geom = o_kv.get("GASLUX_PART_GEOMETRY")
+    if not b_disk or not o_disk:
+        errors.append("missing_disk_id")
+    elif b_disk != o_disk:
+        errors.append(f"disk_id_mismatch:{b_disk}!={o_disk}")
+    if not b_geom or not o_geom:
+        errors.append("missing_part_geometry")
+    baseline_snapshot, baseline_errors = parse_windows_storage_snapshot(
+        baseline_text, phase="baseline", run_id=run_id
+    )
+    other_snapshot, other_errors = parse_windows_storage_snapshot(
+        other_text, phase=phase, run_id=run_id
+    )
+    errors.extend(baseline_errors + other_errors)
+    if b_geom and o_geom and b_geom != o_geom:
+        b_parts = b_geom.split(";")
+        o_parts = o_geom.split(";")
+        if phase == "post_uninstall" or len(o_parts) <= len(b_parts):
+            errors.append("part_geometry_mismatch")
+    if baseline_snapshot is not None and other_snapshot is not None:
+        b_disk_snap = _windows_disk(baseline_snapshot)
+        o_disk_snap = _windows_disk(other_snapshot)
+        for key in ("uniqueId", "guid", "sizeBytes", "partitionStyle"):
+            if b_disk_snap[key] != o_disk_snap[key]:
+                errors.append(f"disk_identity_changed:{key}")
+        other_by_guid = {
+            part["guid"].strip("{}").lower(): part
+            for part in o_disk_snap["partitions"]
+        }
+        for protected in _protected_partitions(baseline_snapshot):
+            guid = protected["guid"].strip("{}").lower()
+            observed = other_by_guid.get(guid)
+            if observed is None or _partition_identity(observed) != _partition_identity(protected):
+                errors.append(f"protected_partition_mismatch:{guid}")
+                errors.append("part_geometry_mismatch")
+        if phase == "post_uninstall":
+            baseline_layout = sorted(
+                _partition_identity(part) for part in b_disk_snap["partitions"]
+            )
+            other_layout = sorted(
+                _partition_identity(part) for part in o_disk_snap["partitions"]
+            )
+            if baseline_layout != other_layout:
+                errors.append("partitions_not_restored")
+                errors.append("part_geometry_mismatch")
+    if binding is None:
+        errors.append("trusted_transaction_binding_unavailable")
+    elif (not isinstance(binding, TransactionBinding) or binding.run_id != run_id
+            or binding.baseline_phase != "baseline" or binding.compared_phase != phase):
+        errors.append("trusted_transaction_binding_mismatch")
+    else:
+        try:
+            expected = require_transaction_binding(
+                baseline_text, other_text, run_id=run_id, phase=phase
+            )
+        except ValueError:
+            errors.append("trusted_transaction_binding_mismatch")
+        else:
+            if expected != binding:
+                errors.append("trusted_transaction_binding_mismatch")
+    return not errors, errors
+
+
+def verify_linux_boot_evidence(
+    serial_text: str,
+    *,
+    expected_distro: str,
+    expected_root_uuid: str | None = None,
+    run_id: str | None = None,
+    require_bootloader: bool = True,
+    require_account: bool = True,
+) -> tuple[bool, dict[str, str], list[str]]:
+    """Fail-closed verifier for native installed Linux boot serial evidence (AC3)."""
+    kv, errors = parse_kv_markers(serial_text, run_id=run_id)
+    lines = {line.strip("\r") for line in serial_text.splitlines()}
+    if "GASLUX_LINUX_BOOT_OK" not in lines:
+        errors.append("missing_linux_boot_ok")
+    if any(line.startswith("GASLUX_ERROR=") for line in lines):
+        errors.append("linux_collector_error")
+    if "GASLUX_UNVERIFIED_PHASE=first_boot" in lines:
+        errors.append("unverified_first_boot")
+    expected_os_id = expected_os_release_id(expected_distro)
+    actual_os_id = kv.get("GASLUX_LINUX_ID", "").lower()
+    if actual_os_id != expected_os_id:
+        errors.append(f"distro_mismatch:{actual_os_id or 'missing'}!={expected_os_id}")
+    fstype = kv.get("GASLUX_ROOT_FSTYPE", "").lower()
+    if fstype in LIVE_FSTYPES:
+        errors.append(f"live_or_invalid_root_fstype:{fstype or 'missing'}")
+    if not kv.get("GASLUX_ROOT_DEV"):
+        errors.append("missing_root_dev")
+    root_uuid = kv.get("GASLUX_ROOT_UUID", "")
+    if not root_uuid or not UUID_RE.fullmatch(root_uuid):
+        errors.append("missing_or_invalid_root_uuid")
+    elif expected_root_uuid and root_uuid.lower() != expected_root_uuid.lower():
+        errors.append(f"root_uuid_mismatch:{root_uuid}!={expected_root_uuid}")
+    if not SHA256_RE.fullmatch(kv.get("GASLUX_KERNEL_SHA256", "").lower()):
+        errors.append("missing_or_invalid_kernel_sha256")
+    if not kv.get("GASLUX_BOOT_ID"):
+        errors.append("missing_boot_id")
+    if require_bootloader and kv.get("GASLUX_BOOTLOADER_OK") != "1":
+        errors.append("bootloader_not_verified")
+    if require_account and kv.get("GASLUX_ACCOUNT_OK") != "1":
+        errors.append("account_not_verified")
+    return not errors, kv, errors
+
+
+def verify_update_reboot_evidence(
+    serial_text: str,
+    *,
+    expected_distro: str,
+    expected_root_uuid: str,
+    previous_boot_id: str,
+    run_id: str | None = None,
+) -> tuple[bool, dict[str, str], list[str]]:
+    """Fail-closed verifier for real Linux update + native reboot evidence (AC5)."""
+    kv, errors = parse_kv_markers(serial_text, run_id=run_id)
+    lines = {line.strip("\r") for line in serial_text.splitlines()}
+    if "GASLUX_UPDATE_REBOOT_OK" not in lines:
+        errors.append("missing_update_reboot_ok")
+    if any(line.startswith("GASLUX_ERROR=") for line in lines):
+        errors.append("linux_collector_error")
+    if "GASLUX_UNVERIFIED_PHASE=update_reboot" in lines:
+        errors.append("unverified_update_reboot")
+    expected_os_id = expected_os_release_id(expected_distro)
+    actual_os_id = kv.get("GASLUX_LINUX_ID", "").lower()
+    if actual_os_id != expected_os_id:
+        errors.append(f"distro_mismatch:{actual_os_id or 'missing'}!={expected_os_id}")
+    fstype = kv.get("GASLUX_ROOT_FSTYPE", "").lower()
+    if fstype in LIVE_FSTYPES:
+        errors.append(f"live_or_invalid_root_fstype:{fstype or 'missing'}")
+    root_uuid = kv.get("GASLUX_ROOT_UUID", "")
+    if not root_uuid or root_uuid.lower() != expected_root_uuid.lower():
+        errors.append(f"root_uuid_mismatch:{root_uuid or 'missing'}!={expected_root_uuid}")
+    new_boot_id = kv.get("GASLUX_BOOT_ID", "")
+    if not new_boot_id:
+        errors.append("missing_boot_id")
+    elif not previous_boot_id or new_boot_id == previous_boot_id:
+        errors.append("boot_id_unchanged")
+    pkg_before = kv.get("GASLUX_PKG_BEFORE", "")
+    pkg_after = kv.get("GASLUX_PKG_AFTER", "")
+    pkg_installed = kv.get("GASLUX_PKG_INSTALLED", "")
+    if not pkg_before or not pkg_after or pkg_before == pkg_after:
+        errors.append("update_no_version_change")
+    if not pkg_installed:
+        errors.append("missing_installed_pkg_version")
+    elif pkg_installed != pkg_after:
+        errors.append("installed_pkg_version_mismatch")
+    elif pkg_installed == pkg_before:
+        errors.append("update_no_version_change")
+    if not SHA256_RE.fullmatch(kv.get("GASLUX_KERNEL_SHA256", "").lower()):
+        errors.append("missing_or_invalid_kernel_sha256")
+    return not errors, kv, errors
+
+
 def write_guest_seed_bundle(
     output_dir: Path,
     *,
     distro: str,
     firmware: str,
     candidate_head: str | None = None,
+    run_id: str | None = None,
 ) -> dict[str, Any]:
     """Write the disposable VM guest instrumentation bundle and manifest with SHA-256 digests."""
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -410,8 +1277,10 @@ def write_guest_seed_bundle(
     manifest = {
         "schema": "gaslux-vm-guest-seed-v1",
         "distro": distro,
+        "os_release_id": expected_os_release_id(distro),
         "firmware": firmware,
         "candidate_head": candidate_head,
+        "run_id": run_id,
         "files": {
             ps1_path.name: hashlib.sha256(ps1_bytes).hexdigest(),
             sh_path.name: hashlib.sha256(sh_bytes).hexdigest(),
