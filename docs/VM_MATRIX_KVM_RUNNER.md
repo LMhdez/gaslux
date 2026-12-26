@@ -1745,6 +1745,14 @@ Guest network and the real Linux update:
 - The protected job brings Tailscale down after the media download and
   verifies `BackendState == "Stopped"` before any QEMU process starts, so the
   guest cannot reach the private tailnet.
+- The hosted runner also starts `sshd` on `0.0.0.0:22` and `[::]:22`, which
+  the guest could reach through `10.0.2.2`. The protected job stops, disables
+  and masks `ssh.service` and `ssh.socket` (and the `sshd` aliases) before the
+  harness runs, because this throwaway runner needs no inbound SSH. It then
+  audits the same loopback listener table as the harness and fails closed if
+  any listener outside the DNS allowlist remains. Port 22 is never added to
+  that allowlist. A failure after the media step prints only sanitized
+  diagnostics: the host listener table and the per-phase gate results.
 - ISO download on the host happens before the checkpoint, but boot and
   installation remain gated: media is attached only for
   `linux_install_handoff`, only with a verified pre-Linux checkpoint, from the
