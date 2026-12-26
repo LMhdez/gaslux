@@ -1526,3 +1526,94 @@ records the hash of an owned regular file, and the packaged firmware code is
 root-owned. The probe now copies the firmware code into its private workspace
 (`OVMF_CODE.fd`, mode 0444) and passes that copy to QEMU and to the capture,
 like the OVMF vars copy. The ownership rule of the controller is unchanged.
+
+### R6: protected-job integration and stack convergence (2026-12-26)
+
+The R4o probe receipt is published on #619 (comment 8090370564). The final
+candidate branch `fix/611-lifecycle-final-r6-20261226` merges the #668
+acceptance hardening and adds the R6 protected-job integration. No protected
+run exists for this commit yet; `full_lifecycle_verified` and
+`release_eligible` remain false until that real run passes.
+
+Binding finding fixed (`gaslux_qemu_checkpoint_controller.py`):
+
+- A 64-hex `checkpointId` in the ACK is no longer proof of a checkpoint.
+  `host_transaction_binding(plan, state, ack, checkpoint=..., run_id=...)`
+  verifies that the ACK checkpoint id equals the checkpoint the controller
+  captured and verified, that the checkpoint carries the same 32-hex
+  `transaction_id`, and that the checkpoint belongs to the same run.
+- The checkpoint manifest stores `transaction_id` (set at capture from the
+  plan/state/ACK that agree); `verify_pre_linux_checkpoint(...,
+  transaction_id=...)` refuses a missing or different value.
+- `host_transaction_id()` reports an id only when plan, durable state and ACK
+  agree. New negative tests cover a valid-but-forged checkpoint id, a missing
+  captured checkpoint, a checkpoint from another run, a checkpoint without a
+  transaction id and a divergent ACK transaction.
+
+Product bound to the exact SHA:
+
+- New `product_candidate_build` job (windows-2022, no credentials) compiles
+  `Libertix.sln` and runs `Libertix.Tests` at the exact run SHA, writes
+  `product-build.json` (`schema=gaslux-product-build-v1`, `candidate_sha`,
+  `exe_sha256`) and uploads `gaslux-product-candidate`.
+- The protected lifecycle job downloads that artifact, copies it to its
+  private workspace, passes `--product-exe/--product-manifest/--product-sha256`
+  to the runner, and writes the executable to the seed disk. The runner
+  recomputes the executable SHA-256 and requires manifest SHA = pinned SHA =
+  actual SHA and manifest candidate = run SHA. The receipt carries `.product`.
+- The matrix workflow's `product_windows_acceptance` job now also writes the
+  same manifest and uploads `gaslux-product-build`.
+
+Per-run SSH keys and guest authentication:
+
+- `--ssh-run-keys` prepares a per-run ED25519 host key and client key, pins the
+  host key in `known_hosts`, and passes a loopback-only QEMU `hostfwd` to the
+  Linux phases. `SshEndpoint.validate()` refuses a missing pin or unknown host
+  key. The runner checks the forwarding listener owner for each Linux phase and
+  reports `.ssh_transport`.
+- `prove_ssh_guest_authenticated()` is the controller helper for key-only,
+  pinned-host SSH login with a per-run token and run id; it refuses
+  trust-on-first-use, unknown hosts and password authentication. It is tested
+  with real keygen and a fake SSH client. The protected Mint/Zorin flow does
+  not assume `sshd` is present in the installed guest, so the gate does not
+  claim SSH guest login.
+- Effective guest authentication is proven on the serial console: after login
+  and `sudo -i`, the guest must print
+  `GASLUX_GUEST_AUTH=<effective user>:<boot id>:<run id>` from a split printf
+  command. The runner requires effective user `root` and the exact run id. The
+  receipt carries `.guest_authentication` (methods, proofs, run id) and the
+  gate requires `.guest_authentication.authenticated == true`.
+
+Source provenance:
+
+- The private-media download step recomputes the SHA-256 of the decompressed
+  base image. A raw QCOW2 base image must equal `GASLUX_PRIVATE_WIN_MEDIA_SHA256`.
+  A compressed `.zst` image must equal the new trusted reference secret
+  `GASLUX_PRIVATE_WIN_DECOMPRESSED_SHA256`; a missing reference fails closed
+  before QEMU. The runner recomputes the backing SHA-256 again against
+  `--decompressed-backing-sha256` and stores it in the checkpoint, so
+  `source_authenticated` is real for that run.
+
+Barrier, downloads and the final gate:
+
+- `assert_guest_media_gated` is tested on both `uefi-gpt` and `bios-mbr`
+  command builders; the runner still rejects BIOS/MBR before any guest starts.
+- The matrix workflow pins `tailscale/github-action` to
+  `6cae46e2d796f265265cfcf628b72a32b4d7cade` and bounds the private-media
+  download to 2400 s (three resumable attempts). The Mint ISO download keeps
+  1800 s for 3,091,660,800 bytes (>= 1.72 MB/s); the private base image needs
+  the same 2400 s as the protected job and resumes partial files.
+- The protected job's `jq` gate additionally requires
+  `.owned_image_chain.source_authenticated == true`,
+  `.owned_image_chain.transaction_binding_report.checkpoint_verified == true`,
+  `.pre_linux_checkpoint.transaction_id != null`,
+  `.guest_authentication.authenticated == true`, `.product.verified == true`,
+  `.ssh_transport.fingerprint_pinned == true` and
+  `.ssh_transport.forward_owner_verified == true`, together with the run/head/
+  base binding from #668.
+
+Local checks: `test_gaslux_qemu_checkpoint_controller`,
+`test_gaslux_vm_lifecycle_runner`, `test_gaslux_vm_guest_seed` and
+`test_gaslux_vm_matrix_workflow` = 123 tests OK (skipped=2: need `qemu-img` /
+`qemu-system-x86_64`, which the `workflow_contract` job on a PR to `main`
+installs and runs).

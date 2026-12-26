@@ -603,9 +603,81 @@ jobs:
               fh.write(f"pr_base_sha={pr_base_sha}\n")
           PY
 
+  product_candidate_build:
+    # R6: compile and test the real product at the exact run SHA on a throwaway
+    # Windows runner with no GitHub credentials. The protected lifecycle job
+    # consumes only this SHA-bound artifact and verifies its hash again.
+    if: >-
+      vars.GASLUX_AUTONOMY_PAUSED != 'true' &&
+      github.repository == 'LMhdez/gaslux' &&
+      ((github.event_name == 'pull_request' &&
+        github.event.pull_request.head.repo.full_name == 'LMhdez/gaslux' &&
+        startsWith(github.head_ref, 'bot/gaslux-pins-')) ||
+       (github.event_name == 'workflow_dispatch' &&
+        github.ref == 'refs/heads/main' &&
+        inputs.run_vm_lifecycle == true))
+    runs-on: windows-2022
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    env:
+      CANDIDATE_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
+    steps:
+      - name: Checkout the exact candidate for the throwaway product build
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ env.CANDIDATE_SHA }}
+          persist-credentials: false
+      - name: Refuse checkout SHA mismatch
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $actual = (& git rev-parse HEAD).Trim().ToLowerInvariant()
+          if ($LASTEXITCODE -ne 0 -or $actual -ne $env:CANDIDATE_SHA.ToLowerInvariant()) {
+            throw 'Wrong candidate SHA selected for the product build'
+          }
+      - uses: microsoft/setup-msbuild@v2
+      - name: Compile the Gaslux WPF installer at the candidate SHA
+        shell: pwsh
+        run: |
+          msbuild Libertix.sln /restore /m /p:Configuration=Release '/p:Platform=Any CPU'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (-not (Test-Path 'Standalone/bin/Release/Libertix.exe')) {
+            throw 'Libertix.exe was not produced'
+          }
+      - name: Run the C# product contract tests
+        shell: pwsh
+        run: |
+          dotnet test Libertix.Tests/Libertix.Tests.csproj --configuration Release --no-restore --no-build
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Write the SHA-bound product manifest
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $exe = 'Standalone/bin/Release/Libertix.exe'
+          $hash = (Get-FileHash -Algorithm SHA256 -Path $exe).Hash.ToLowerInvariant()
+          New-Item -ItemType Directory -Force -Path product-build | Out-Null
+          Copy-Item $exe product-build/Libertix.exe
+          $manifest = [ordered]@{
+            schema = 'gaslux-product-build-v1'
+            candidate_sha = $env:CANDIDATE_SHA.ToLowerInvariant()
+            exe_sha256 = $hash
+            exe_path = $exe
+            workflow_run_id = $env:GITHUB_RUN_ID
+          }
+          $manifest | ConvertTo-Json | Set-Content -Encoding utf8 product-build/product-build.json
+          Get-Content product-build/product-build.json
+      - name: Upload the compiled product artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: gaslux-product-candidate
+          path: product-build/
+          if-no-files-found: error
+          retention-days: 14
+
   full-installed-lifecycle:
     name: full-installed-lifecycle (${{ matrix.role }}, ${{ matrix.platform }})
-    needs: plan_vm_acceptance
+    needs: [plan_vm_acceptance, product_candidate_build]
     if: >-
       vars.GASLUX_AUTONOMY_PAUSED != 'true' &&
       github.repository == 'LMhdez/gaslux' &&
@@ -713,6 +785,7 @@ jobs:
           MEDIA_URL: ${{ secrets.GASLUX_PRIVATE_WIN_MEDIA_URL }}
           MEDIA_SHA256: ${{ secrets.GASLUX_PRIVATE_WIN_MEDIA_SHA256 }}
           MEDIA_TOKEN: ${{ secrets.GASLUX_PRIVATE_WIN_MEDIA_TOKEN }}
+          MEDIA_DECOMPRESSED_SHA256: ${{ secrets.GASLUX_PRIVATE_WIN_DECOMPRESSED_SHA256 }}
           R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
           R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
@@ -725,7 +798,7 @@ jobs:
           sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc || true
           sudo apt-get update -qq
           sudo apt-get install -y -qq qemu-utils qemu-system-x86 ovmf grub-common grub-efi-amd64-bin \
-            mtools dosfstools gdisk curl ca-certificates zstd jq guestfs-tools python3-guestfs python3-jsonschema rhsrvany >/dev/null
+            mtools dosfstools gdisk curl ca-certificates zstd jq guestfs-tools python3-guestfs python3-jsonschema rhsrvany openssh-client >/dev/null
 
           [[ "$GITHUB_RUN_ID" =~ ^[0-9]+$ && "$GITHUB_RUN_ATTEMPT" =~ ^[0-9]+$ ]]
           workspace=$(realpath -e "$GITHUB_WORKSPACE")
@@ -763,7 +836,36 @@ jobs:
           if [[ "$is_zst" == "true" ]]; then
             zstd -d -T0 --rm "$download_target" -o "$base_img"
           fi
+          # R6 provenance: recompute the SHA-256 of the decompressed base image
+          # and compare it with the trusted reference digest. A compressed
+          # image needs GASLUX_PRIVATE_WIN_DECOMPRESSED_SHA256; a raw QCOW2
+          # base image is its own verified media reference.
+          base_sha=$(sha256sum "$base_img" | awk '{print $1}')
+          if [[ "$is_zst" == "true" ]]; then
+            decompressed_ref=$(printf '%s' "${MEDIA_DECOMPRESSED_SHA256:-}" | tr 'A-F' 'a-f' | tr -d '[:space:]')
+            if ! [[ "$decompressed_ref" =~ ^[0-9a-f]{64}$ ]]; then
+              echo "::error::Compressed Windows media requires GASLUX_PRIVATE_WIN_DECOMPRESSED_SHA256 as the trusted decompressed reference digest."
+              exit 1
+            fi
+            if [[ "$base_sha" != "$decompressed_ref" ]]; then
+              echo "::error::Decompressed Windows base image SHA-256 does not match the trusted reference digest."
+              exit 1
+            fi
+          else
+            if [[ "$base_sha" != "$MEDIA_SHA256" ]]; then
+              echo "::error::Windows base image SHA-256 does not match the verified media reference."
+              exit 1
+            fi
+          fi
+          printf '%s\n' "$base_sha" > "$workdir/decompressed-reference.sha256"
+          chmod 0444 "$workdir/decompressed-reference.sha256"
+          echo "decompressed_backing_sha256=$base_sha" >> "$GITHUB_OUTPUT"
           echo "overlay_img=$overlay_img" >> "$GITHUB_OUTPUT"
+      - name: Download the SHA-bound compiled product
+        uses: actions/download-artifact@v4
+        with:
+          name: gaslux-product-candidate
+          path: product-build
       - name: Download pinned Linux ISO and run disposable QEMU 6-phase lifecycle harness (no media secrets)
         env:
           ROLE: ${{ matrix.role }}
@@ -777,10 +879,16 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           PR_HEAD_SHA: ${{ needs.plan_vm_acceptance.outputs.pr_head_sha }}
           PR_BASE_SHA: ${{ needs.plan_vm_acceptance.outputs.pr_base_sha }}
+          PRODUCT_BUILD_DIR: ${{ github.workspace }}/product-build
+          DECOMPRESSED_REFERENCE: ${{ steps.media.outputs.decompressed_backing_sha256 }}
         shell: bash
         run: |
           set -euo pipefail
           [[ "$GITHUB_RUN_ID" =~ ^[0-9]+$ && "$GITHUB_RUN_ATTEMPT" =~ ^[0-9]+$ ]]
+          test -d "$PRODUCT_BUILD_DIR" && test ! -L "$PRODUCT_BUILD_DIR"
+          test -f "$PRODUCT_BUILD_DIR/Libertix.exe" && test ! -L "$PRODUCT_BUILD_DIR/Libertix.exe"
+          test -f "$PRODUCT_BUILD_DIR/product-build.json"
+          printf '%s' "$DECOMPRESSED_REFERENCE" | grep -Eq '^[0-9a-f]{64}$'
           workspace=$(realpath -e "$GITHUB_WORKSPACE")
           expected="$workspace/.gaslux-full-vm-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
           test "$WORKDIR" = "$expected" && test -d "$WORKDIR" && test ! -L "$WORKDIR"
@@ -853,6 +961,14 @@ jobs:
             base_sha="$harness_sha"
           fi
           run_id="${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT:-1}"
+          product_dir="$WORKDIR/product"
+          test ! -e "$product_dir" && test ! -L "$product_dir"
+          mkdir -m 0700 "$product_dir"
+          cp "$PRODUCT_BUILD_DIR/Libertix.exe" "$product_dir/Libertix.exe"
+          cp "$PRODUCT_BUILD_DIR/product-build.json" "$product_dir/product-build.json"
+          chmod 0444 "$product_dir/Libertix.exe" "$product_dir/product-build.json"
+          product_sha=$(sha256sum "$product_dir/Libertix.exe" | awk '{print $1}')
+          test "$(jq -r .exe_sha256 "$product_dir/product-build.json")" = "$product_sha"
           {
             echo "GASLUX_EXPECTED_RUN_ID=$run_id"
             echo "GASLUX_EXPECTED_CANDIDATE_HEAD=$candidate_head"
@@ -889,6 +1005,8 @@ jobs:
           mcopy -i "$seed_disk" evidence/guest-seed/collect-windows-integrity.ps1 ::/collect-windows-integrity.ps1
           mcopy -i "$seed_disk" evidence/guest-seed/collect-linux-evidence.sh ::/collect-linux-evidence.sh
           mcopy -i "$seed_disk" evidence/guest-seed/seed-manifest.json ::/seed-manifest.json
+          test "$(stat -c %s "$product_dir/Libertix.exe")" -lt 12000000
+          mcopy -i "$seed_disk" "$product_dir/Libertix.exe" ::/Libertix.exe
           mdir -i "$seed_disk" ::/ >/dev/null
           chmod 0444 "$seed_disk"
           # A FAT disk cannot start PowerShell. Install only trusted harness
@@ -929,6 +1047,11 @@ jobs:
             --cpus "$vm_cpus"
             --evidence-dir evidence/serial
             --receipt evidence/lifecycle-receipt.json
+            --decompressed-backing-sha256 "$DECOMPRESSED_REFERENCE"
+            --product-exe "$product_dir/Libertix.exe"
+            --product-manifest "$product_dir/product-build.json"
+            --product-sha256 "$product_sha"
+            --ssh-run-keys
             --persist-overlay
           )
           if [[ -n "$candidate_head" ]]; then
@@ -985,8 +1108,15 @@ jobs:
           and .update_evidence.verified == true
           and .post_uninstall_windows_verified == true
           and .owned_image_chain.transaction_binding_verified == true
+          and .owned_image_chain.transaction_binding_report.checkpoint_verified == true
           and .owned_image_chain.checkpoint_verified == true
+          and .owned_image_chain.source_authenticated == true
           and .pre_linux_checkpoint_verified == true
+          and .pre_linux_checkpoint.transaction_id != null
+          and .guest_authentication.authenticated == true
+          and .product.verified == true
+          and .ssh_transport.fingerprint_pinned == true
+          and .ssh_transport.forward_owner_verified == true
           and (.phases | length == 6)
           and all(.phases[]; .executed == true and .verified == true)'
           evidence/lifecycle-receipt.json

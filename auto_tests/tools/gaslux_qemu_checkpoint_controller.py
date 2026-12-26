@@ -898,6 +898,7 @@ class SshEndpoint:
     host_key: Path
     known_hosts: Path
     client_key: Path | None = None
+    fingerprint: str | None = None
 
     def qemu_args(self, netdev_id: str = "sshfwd") -> list[str]:
         self.validate()
@@ -918,12 +919,19 @@ class SshEndpoint:
                  "ssh_known_hosts_path_invalid", str(self.known_hosts))
         if self.client_key is not None:
             _owned_regular(self.client_key)
+        if self.fingerprint is not None:
+            _require(SSH_FINGERPRINT_RE.fullmatch(self.fingerprint) is not None,
+                     "ssh_fingerprint_invalid", self.fingerprint)
+            assert_pinned_known_hosts(self.known_hosts, fingerprint=self.fingerprint,
+                                      port=self.port)
 
     def receipt(self) -> dict[str, Any]:
         return {
             "host": LOOPBACK_HOST,
             "port": self.port,
             "hostfwd": f"tcp:{LOOPBACK_HOST}:{self.port}-:22",
+            "host_key_fingerprint": self.fingerprint,
+            "fingerprint_pinned": self.fingerprint is not None,
             "password_authentication_allowed": False,
             "trust_on_first_use_allowed": False,
         }
@@ -1104,6 +1112,103 @@ def inject_guest_host_key(overlay: Path, public_key: Path, private_key: Path,
     }
 
 
+def generate_run_client_key(directory: Path, *,
+                            name: str = "ssh_client_ed25519_key") -> tuple[Path, Path]:
+    """Create the per-run ED25519 client key; never a stored or shared key."""
+    return generate_run_host_key(directory, name=name, comment="gaslux-run-client")
+
+
+def inject_guest_ssh_access(overlay: Path, host_private_key: Path,
+                            host_public_key: Path, client_public_key: Path, *,
+                            user: str) -> dict[str, Any]:
+    """Install the per-run host key and one authorized client key offline.
+
+    Used only on a disposable overlay before the installed Linux guest boots.
+    No password, no shared key and no trust-on-first-use is written.
+    """
+    _owned_regular(overlay)
+    _owned_regular(host_private_key)
+    _owned_regular(host_public_key)
+    _owned_regular(client_public_key)
+    _require(isinstance(user, str)
+             and re.fullmatch(r"[a-z_][a-z0-9_-]{0,31}", user) is not None,
+             "ssh_user_invalid", str(user))
+    _require(host_key_fingerprint(host_public_key) == host_key_fingerprint(host_private_key),
+             "ssh_host_key_pair_mismatch")
+    if shutil.which("virt-customize") is None:
+        raise CheckpointError("virt_customize_missing")
+    home = f"/home/{user}/.ssh"
+    subprocess.run(
+        [
+            "virt-customize", "--no-network", "--format", "qcow2", "-a", str(overlay),
+            "--mkdir", "/etc/ssh",
+            "--upload", f"{host_private_key}:/etc/ssh/ssh_host_ed25519_key",
+            "--upload", f"{host_public_key}:/etc/ssh/ssh_host_ed25519_key.pub",
+            "--chmod", "0600:/etc/ssh/ssh_host_ed25519_key",
+            "--chmod", "0644:/etc/ssh/ssh_host_ed25519_key.pub",
+            "--mkdir", home,
+            "--upload", f"{client_public_key}:{home}/authorized_keys",
+            "--chmod", f"0700:{home}",
+            "--chmod", f"0600:{home}/authorized_keys",
+            "--run-command", f"chown -R {user} {home}",
+        ],
+        check=True, stdout=subprocess.DEVNULL,
+    )
+    return {
+        "user": user,
+        "host_key_fingerprint": host_key_fingerprint(host_public_key),
+        "client_public_key_sha256": sha256_file(client_public_key),
+        "authorized_keys_path": f"{home}/authorized_keys",
+        "password_authentication_allowed": False,
+    }
+
+
+def prove_ssh_guest_authenticated(endpoint: SshEndpoint, *, user: str,
+                                  expected_token: str, run_id: str,
+                                  timeout: float = 120.0) -> dict[str, Any]:
+    """Authenticate to the guest over SSH with the pinned per-run key.
+
+    The host key fingerprint is pinned in known_hosts, so ssh refuses any other
+    host key. Key-only authentication is enforced by ssh_command. The guest
+    must return the per-run token, the run id and the expected user name in one
+    line; otherwise this fails closed as ssh_guest_authentication_failed.
+    """
+    endpoint.validate()
+    if endpoint.client_key is None or endpoint.fingerprint is None:
+        raise CheckpointError("ssh_guest_auth_unprepared")
+    _require(isinstance(user, str) and re.fullmatch(r"[a-z_][a-z0-9_-]{0,31}", user),
+             "ssh_user_invalid", str(user))
+    _require(isinstance(expected_token, str)
+             and re.fullmatch(r"[A-Za-z0-9_.-]{1,64}", expected_token) is not None,
+             "ssh_guest_token_invalid", str(expected_token))
+    _require(isinstance(run_id, str) and bool(run_id)
+             and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}", run_id),
+             "ssh_guest_run_invalid", str(run_id))
+    command = (
+        "printf 'GASLUX_SSH_AUTH=%s:%s:%s\\n' "
+        f"'{expected_token}' '{run_id}' \"$(id -un)\""
+    )
+    result = ssh_exec(endpoint, command, user=user, timeout=timeout)
+    expected_line = f"GASLUX_SSH_AUTH={expected_token}:{run_id}:{user}"
+    lines = [line.strip() for line in result.stdout.splitlines()]
+    if result.returncode != 0 or expected_line not in lines:
+        raise CheckpointError(
+            "ssh_guest_authentication_failed",
+            f"rc={result.returncode} stderr={result.stderr.strip()[:120]}",
+        )
+    return {
+        "authenticated": True,
+        "method": "ssh-key-pinned",
+        "user": user,
+        "run_id": run_id,
+        "token": expected_token,
+        "host_key_fingerprint": endpoint.fingerprint,
+        "fingerprint_pinned": True,
+        "password_authentication_used": False,
+        "trust_on_first_use_used": False,
+    }
+
+
 # --------------------------------------------------------------------------
 # Guest media gate
 # --------------------------------------------------------------------------
@@ -1153,7 +1258,7 @@ class CheckpointLayer:
 
 MANIFEST_KEYS = frozenset({
     "schema", "run_id", "candidate_head", "platform", "distro", "iso_sha256",
-    "layers", "ovmf", "transport", "process", "source",
+    "transaction_id", "layers", "ovmf", "transport", "process", "source",
 })
 LAYER_KEYS = frozenset({
     "index", "role", "source_path", "copy_name", "dev", "ino", "size", "sha256",
@@ -1177,6 +1282,7 @@ class PreLinuxCheckpoint:
     source: dict[str, Any]
     directory: Path
     checkpoint_id: str
+    transaction_id: str | None = None
 
     def manifest(self) -> dict[str, Any]:
         return {
@@ -1186,6 +1292,7 @@ class PreLinuxCheckpoint:
             "platform": self.platform,
             "distro": self.distro,
             "iso_sha256": self.iso_sha256,
+            "transaction_id": self.transaction_id,
             "layers": [layer.receipt() for layer in self.layers],
             "ovmf": self.ovmf,
             "transport": self.transport,
@@ -1245,6 +1352,7 @@ def capture_pre_linux_checkpoint(
     transport: dict[str, Any],
     source_sha256: str | None = None,
     allow_exited_process: bool = False,
+    transaction_id: str | None = None,
 ) -> PreLinuxCheckpoint:
     """Copy the stopped guest chain and OVMF vars into a private directory.
 
@@ -1262,6 +1370,10 @@ def capture_pre_linux_checkpoint(
     _require(bool(distro), "checkpoint_distro_invalid")
     _require(bool(platform), "checkpoint_platform_invalid")
     _require(isinstance(allow_exited_process, bool), "checkpoint_process_flag_invalid")
+    _require(transaction_id is None
+             or (isinstance(transaction_id, str)
+                 and TRANSACTION_ID_RE.fullmatch(transaction_id) is not None),
+             "checkpoint_transaction_invalid", repr(transaction_id))
     if allow_exited_process:
         process_alive = assert_process_identity_retired(process)
     else:
@@ -1338,6 +1450,7 @@ def capture_pre_linux_checkpoint(
         source=source,
         directory=checkpoint_dir,
         checkpoint_id="",
+        transaction_id=transaction_id,
     )
     checkpoint_id = checkpoint.computed_id()
     checkpoint = PreLinuxCheckpoint(**{**checkpoint.__dict__, "checkpoint_id": checkpoint_id})
@@ -1390,6 +1503,11 @@ def load_verified_checkpoint(directory: Path) -> PreLinuxCheckpoint:
             raise CheckpointError("checkpoint_manifest_incomplete", field_name)
     if not isinstance(stored_id, str) or not SHA256_RE.fullmatch(stored_id):
         raise CheckpointError("checkpoint_id_missing")
+    transaction_id = raw["transaction_id"]
+    _require(transaction_id is None
+             or (isinstance(transaction_id, str)
+                 and TRANSACTION_ID_RE.fullmatch(transaction_id) is not None),
+             "checkpoint_transaction_invalid", repr(transaction_id))
     checkpoint = PreLinuxCheckpoint(
         run_id=raw["run_id"],
         candidate_head=raw["candidate_head"],
@@ -1403,6 +1521,7 @@ def load_verified_checkpoint(directory: Path) -> PreLinuxCheckpoint:
         source=raw["source"],
         directory=directory,
         checkpoint_id=stored_id,
+        transaction_id=transaction_id,
     )
     if checkpoint.computed_id() != stored_id:
         raise CheckpointError("checkpoint_id_mismatch", checkpoint.computed_id())
@@ -1446,9 +1565,17 @@ def verify_pre_linux_checkpoint(
     platform: str,
     distro: str,
     iso_sha256: str,
+    transaction_id: str | None = None,
 ) -> dict[str, Any]:
     """Fail closed on any missing, divergent or unauthenticated manifestation."""
     _require(isinstance(checkpoint, PreLinuxCheckpoint), "checkpoint_missing")
+    if transaction_id is not None:
+        _require(TRANSACTION_ID_RE.fullmatch(transaction_id) is not None,
+                 "checkpoint_transaction_invalid", transaction_id)
+        _require(checkpoint.transaction_id is not None,
+                 "checkpoint_transaction_missing")
+        _require(checkpoint.transaction_id == transaction_id,
+                 "checkpoint_transaction_mismatch", str(checkpoint.transaction_id))
     _require(checkpoint.run_id == run_id, "checkpoint_run_mismatch", checkpoint.run_id)
     _require(checkpoint.candidate_head == (candidate_head or "").lower(),
              "checkpoint_candidate_mismatch", checkpoint.candidate_head)
@@ -1578,12 +1705,18 @@ CHECKPOINT_ID_RE = re.compile(r"^[0-9a-f]{64}$")
 def host_transaction_binding(plan: dict[str, Any] | None,
                              state: dict[str, Any] | None,
                              acknowledgement: dict[str, Any] | None,
+                             *,
+                             checkpoint: PreLinuxCheckpoint | None = None,
+                             run_id: str | None = None,
                              ) -> dict[str, Any]:
-    """Report whether the host documents carry one bound transaction.
+    """Bind one host transaction to the checkpoint the controller captured.
 
-    The plan and the durable state ledger must hold the same 32-hex planId, and
-    the structured acknowledgement must name that transaction. A verified
-    checkpoint id in the acknowledgement is reported, never invented.
+    The plan and the durable state ledger must hold the same 32-hex planId, the
+    structured acknowledgement must name that transaction, and the ack
+    checkpointId must equal the checkpoint captured and verified by the
+    controller in this same run. A well-formed hexadecimal checkpointId alone
+    proves nothing: without a captured, verified checkpoint that also carries
+    the same transaction and run id, the binding stays closed.
     """
     plan_id = plan.get("planId") if isinstance(plan, dict) else None
     state_id = state.get("planId") if isinstance(state, dict) else None
@@ -1594,14 +1727,52 @@ def host_transaction_binding(plan: dict[str, Any] | None,
     plan_valid = isinstance(plan_id, str) and bool(TRANSACTION_ID_RE.fullmatch(plan_id))
     state_matches = plan_valid and state_id == plan_id
     ack_matches = plan_valid and ack_id == plan_id
-    checkpoint_valid = (
+    checkpoint_format_valid = (
         isinstance(checkpoint_id, str) and bool(CHECKPOINT_ID_RE.fullmatch(checkpoint_id))
+    )
+    errors: list[str] = []
+    if not checkpoint_format_valid:
+        errors.append("ack_checkpoint_id_missing")
+    if not isinstance(checkpoint, PreLinuxCheckpoint):
+        errors.append("captured_checkpoint_missing")
+    else:
+        if checkpoint.computed_id() != checkpoint.checkpoint_id:
+            errors.append("captured_checkpoint_id_mismatch")
+        if not run_id or checkpoint.run_id != run_id:
+            errors.append("captured_checkpoint_run_mismatch")
+        if not plan_valid or checkpoint.transaction_id != plan_id:
+            errors.append("captured_checkpoint_transaction_mismatch")
+        if checkpoint_format_valid and checkpoint.checkpoint_id != checkpoint_id:
+            errors.append("ack_checkpoint_mismatch")
+    checkpoint_bound = (
+        checkpoint_format_valid
+        and isinstance(checkpoint, PreLinuxCheckpoint)
+        and not errors
     )
     return {
         "plan_id": plan_id,
         "state_matches": state_matches,
         "acknowledgement_matches": ack_matches,
-        "checkpoint_id": checkpoint_id if checkpoint_valid else None,
-        "checkpoint_verified": checkpoint_valid,
-        "verified": bool(plan_valid and state_matches and ack_matches),
+        "run_id": run_id,
+        "checkpoint_id": checkpoint_id if checkpoint_format_valid else None,
+        "captured_checkpoint_id": (
+            checkpoint.checkpoint_id if isinstance(checkpoint, PreLinuxCheckpoint) else None
+        ),
+        "checkpoint_verified": checkpoint_bound,
+        "checkpoint_binding_errors": errors,
+        "verified": bool(plan_valid and state_matches and ack_matches and checkpoint_bound),
     }
+
+
+def host_transaction_id(plan: dict[str, Any] | None,
+                       state: dict[str, Any] | None,
+                       acknowledgement: dict[str, Any] | None) -> str | None:
+    """Return the one 32-hex transaction id that all host documents agree on."""
+    plan_id = plan.get("planId") if isinstance(plan, dict) else None
+    if not isinstance(plan_id, str) or TRANSACTION_ID_RE.fullmatch(plan_id) is None:
+        return None
+    if not isinstance(state, dict) or state.get("planId") != plan_id:
+        return None
+    if not isinstance(acknowledgement, dict) or acknowledgement.get("transactionId") != plan_id:
+        return None
+    return plan_id

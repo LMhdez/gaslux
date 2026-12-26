@@ -217,7 +217,7 @@ jobs:
 
       - name: Connect to private Tailnet (Pi media host)
         if: steps.compat.outputs.rejected != 'true' && steps.probe.outputs.use_tailscale == 'true'
-        uses: tailscale/github-action@v3
+        uses: tailscale/github-action@6cae46e2d796f265265cfcf628b72a32b4d7cade
         with:
           oauth-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
           oauth-secret: ${{ secrets.TS_OAUTH_SECRET }}
@@ -280,7 +280,10 @@ jobs:
             [[ "$url_path" == *.zst ]] && is_zst=true
             download_target="$base_img"
             [[ "$is_zst" == "true" ]] && download_target="${base_img}.zst"
-            curl_args=(--fail --location --silent --show-error --continue-at - --retry 5 --retry-delay 5 --retry-all-errors --connect-timeout 30 --max-time 6600)
+            # 2400 s matches the protected lifecycle job: a compressed base image
+            # must sustain enough throughput for its real size; partial files
+            # resume across the three attempts below.
+            curl_args=(--fail --location --silent --show-error --continue-at - --retry 5 --retry-delay 5 --retry-all-errors --connect-timeout 30 --max-time 2400)
             if [[ -n "$MEDIA_TOKEN" ]]; then
               curl_args+=(-H "Authorization: Bearer $MEDIA_TOKEN")
             fi
@@ -502,7 +505,8 @@ jobs:
       github.repository == 'LMhdez/gaslux' &&
       github.event_name == 'workflow_dispatch' &&
       (startsWith(github.ref, 'refs/heads/fix/611-lifecycle-controller-r4') ||
-       startsWith(github.ref, 'refs/heads/fix/611-lifecycle-controller-r5'))
+       startsWith(github.ref, 'refs/heads/fix/611-lifecycle-controller-r5') ||
+       startsWith(github.ref, 'refs/heads/fix/611-lifecycle-final-r6'))
     runs-on: windows-2022
     timeout-minutes: 30
     permissions:
@@ -533,3 +537,31 @@ jobs:
         run: |
           dotnet test Libertix.Tests/Libertix.Tests.csproj --configuration Release --no-restore --no-build
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Write the SHA-bound product build manifest
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $exe = 'Standalone/bin/Release/Libertix.exe'
+          if (-not (Test-Path $exe)) { throw 'Libertix.exe was not produced' }
+          $hash = (Get-FileHash -Algorithm SHA256 -Path $exe).Hash.ToLowerInvariant()
+          $candidate = $env:GITHUB_SHA.ToLowerInvariant()
+          $actual = (& git rev-parse HEAD).Trim().ToLowerInvariant()
+          if ($LASTEXITCODE -ne 0 -or $actual -ne $candidate) { throw 'Product build SHA mismatch' }
+          New-Item -ItemType Directory -Force -Path product-build | Out-Null
+          Copy-Item $exe product-build/Libertix.exe
+          $manifest = [ordered]@{
+            schema = 'gaslux-product-build-v1'
+            candidate_sha = $candidate
+            exe_sha256 = $hash
+            exe_path = $exe
+            workflow_run_id = $env:GITHUB_RUN_ID
+          }
+          $manifest | ConvertTo-Json | Set-Content -Encoding utf8 product-build/product-build.json
+          Get-Content product-build/product-build.json
+      - name: Upload the SHA-bound compiled product
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: gaslux-product-build
+          path: product-build/
+          if-no-files-found: error
+          retention-days: 14

@@ -308,6 +308,45 @@ def create_owned_overlay(overlay: Path, backing: Path) -> None:
         raise HarnessError("Image chain changed during overlay creation")
 
 
+def verify_product_binding(exe_path: Path, manifest_path: Path, expected_sha256: str,
+                           *, candidate_head: str | None, base_sha: str | None) -> dict[str, Any]:
+    """Bind the compiled product executable to the exact candidate and SHA.
+
+    The manifest is written by the uncredentialed Windows build job. The hash
+    is recomputed from the executable bytes and must equal both the manifest
+    and the caller's pin; the candidate SHA must equal the run SHA.
+    """
+    validate_regular_file_path(exe_path, "product", must_exist=True)
+    validate_regular_file_path(manifest_path, "product_manifest", must_exist=True)
+    expected = (expected_sha256 or "").strip().lower()
+    if not SHA256_RE.fullmatch(expected):
+        raise HarnessError("Invalid expected product SHA-256")
+    try:
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise HarnessError("Product build manifest is not valid JSON") from exc
+    if not isinstance(manifest, dict) or manifest.get("schema") != "gaslux-product-build-v1":
+        raise HarnessError("Product build manifest schema is invalid")
+    bound_sha = (candidate_head or base_sha or "").strip().lower()
+    if not SHA40_RE.fullmatch(bound_sha):
+        raise HarnessError("Product binding requires the run candidate or base SHA")
+    actual = boot_harness.sha256_file(exe_path)
+    manifest_sha = str(manifest.get("exe_sha256", "")).lower()
+    if actual != expected or manifest_sha != expected:
+        raise HarnessError(
+            f"Product SHA-256 mismatch: expected {expected}, manifest {manifest_sha}, actual {actual}"
+        )
+    if str(manifest.get("candidate_sha", "")).lower() != bound_sha:
+        raise HarnessError("Product build is bound to a different candidate SHA")
+    return {
+        "verified": True,
+        "path": str(exe_path),
+        "sha256": actual,
+        "candidate_sha": bound_sha,
+        "manifest": str(manifest_path),
+    }
+
+
 def prepare_owned_windows_collector(overlay: Path, backing: Path, collector: Path, run_id: str) -> None:
     if not RUN_ID_RE.fullmatch(run_id):
         raise HarnessError("Windows collector coordination requires a safe run ID")
@@ -705,6 +744,7 @@ def build_phase_qemu_command(
     iso_path: Path | None = None,
     seed_disk: Path | None = None,
     live_efi_disk: Path | None = None,
+    ssh_endpoint: Any | None = None,
     boot_from_cdrom: bool = False,
     snapshot: bool = False,
     serial_stdio: bool = False,
@@ -831,6 +871,9 @@ def build_phase_qemu_command(
     if qmp_socket is not None:
         validate_qmp_socket_path(qmp_socket)
         cmd.extend(["-qmp", f"unix:{qmp_socket},server,nowait"])
+
+    if ssh_endpoint is not None:
+        cmd.extend(ssh_endpoint.qemu_args())
 
     if require_pre_linux_checkpoint:
         checkpoint_controller.assert_guest_media_gated(
@@ -1196,6 +1239,56 @@ def _package_update_command(distro: str) -> str:
     )
 
 
+GUEST_AUTH_MARKER = "GASLUX_GUEST_AUTH="
+GUEST_AUTH_RE = re.compile(
+    r"GASLUX_GUEST_AUTH=([a-z_][a-z0-9_-]{0,31}):([0-9a-f-]{8,64}):([A-Za-z0-9][A-Za-z0-9._-]{0,127})"
+)
+
+
+def _prove_guest_console_auth(
+    console: SerialConsole, info: dict[str, Any], *, phase_name: str,
+    login_user: str, expected_user: str, run_id: str, timeout_s: float,
+) -> dict[str, Any]:
+    """Prove an effective guest login on the serial console, bound to this run.
+
+    The guest prints a line with the split printf format, so the echo of the
+    typed command can never satisfy the marker. The proof records the logged
+    in login user, the effective shell user, the fresh kernel boot id and the
+    run id; a mismatch fails the phase closed.
+    """
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}", run_id or ""):
+        raise HarnessError("Guest authentication requires a safe run id")
+    console.clear_buf()
+    console.sendline(
+        "printf 'GASLUX_%s=%s:%s:%s\\n' GUEST_AUTH \"$(id -un)\" "
+        "\"$(tr -d '\\n' < /proc/sys/kernel/random/boot_id)\" "
+        f"'{run_id}'"
+    )
+    console.read_until([GUEST_AUTH_MARKER.encode("ascii")], timeout_s=min(timeout_s, 60.0))
+    console.drain(0.3)
+    text = console.log_path.read_text(encoding="utf-8", errors="replace")
+    matches = GUEST_AUTH_RE.findall(text)
+    if not matches:
+        raise HarnessError("Guest console authentication proof marker missing")
+    user, boot_id, bound_run = matches[-1]
+    if user != expected_user or bound_run != run_id or not re.fullmatch(
+            r"[0-9a-f-]{8,64}", boot_id):
+        raise HarnessError("Guest console authentication proof mismatch")
+    proof = {
+        "method": "serial-console-login",
+        "phase": phase_name,
+        "login_user": login_user,
+        "effective_user": user,
+        "boot_id": boot_id,
+        "run_id": bound_run,
+        "authenticated": True,
+    }
+    info["guest_authenticated"] = True
+    info["guest_auth"] = proof
+    console.clear_buf()
+    return proof
+
+
 def _drive_linux_phase(
     *,
     phase_name: str,
@@ -1227,6 +1320,10 @@ def _drive_linux_phase(
         console.sendline("sudo -i")
         console.read_until([b"# "], timeout_s=30.0)
         console.clear_buf()
+        _prove_guest_console_auth(
+            console, info, phase_name=phase_name, login_user=live_user,
+            expected_user="root", run_id=run_id, timeout_s=timeout_s,
+        )
         console.sendline(
             "mkdir -p /mnt/seed && mount -o ro LABEL=GASLUXSEED /mnt/seed && "
             f"GASLUX_RUN_ID={run_id} LIBERTIX_FIRMWARE_MODE=uefi "
@@ -1273,6 +1370,10 @@ def _drive_linux_phase(
     console.sendline("sudo -i")
     console.read_until([b"# "], timeout_s=30.0)
     console.clear_buf()
+    _prove_guest_console_auth(
+        console, info, phase_name=phase_name, login_user=linux_user,
+        expected_user="root", run_id=run_id, timeout_s=timeout_s,
+    )
     console.sendline("mkdir -p /mnt/seed && mount -o ro LABEL=GASLUXSEED /mnt/seed 2>/dev/null || true")
     console.read_until([b"# "], timeout_s=30.0)
     console.clear_buf()
@@ -1501,6 +1602,41 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
         except (OSError, ValueError) as exc:
             raise HarnessError("Owned image-chain inspection failed") from exc
 
+    plan_doc = _read_optional_json(getattr(args, "installation_plan", None))
+    state_doc = _read_optional_json(getattr(args, "installation_state", None))
+    ack_doc = _read_optional_json(getattr(args, "acknowledgement", None))
+    transaction_id = checkpoint_controller.host_transaction_id(plan_doc, state_doc, ack_doc)
+
+    product_report: dict[str, Any] = {"verified": False, "reason": "product_not_supplied"}
+    if getattr(args, "product_exe", None):
+        if args.dry_run:
+            validate_regular_file_path(Path(args.product_exe), "product", must_exist=False)
+            product_report = {"verified": False, "reason": "dry_run"}
+        else:
+            if not getattr(args, "product_manifest", None) or not getattr(args, "product_sha256", None):
+                raise HarnessError("Product binding requires --product-manifest and --product-sha256")
+            product_report = verify_product_binding(
+                Path(args.product_exe), Path(args.product_manifest), args.product_sha256,
+                candidate_head=candidate_head, base_sha=base_sha,
+            )
+    elif getattr(args, "product_manifest", None) or getattr(args, "product_sha256", None):
+        raise HarnessError("Product manifest/sha require --product-exe")
+
+    decompressed_backing_sha = getattr(args, "decompressed_backing_sha256", None)
+    if decompressed_backing_sha is not None and not args.dry_run:
+        decompressed_backing_sha = decompressed_backing_sha.strip().lower()
+        if not SHA256_RE.fullmatch(decompressed_backing_sha):
+            raise HarnessError("Invalid --decompressed-backing-sha256 digest")
+        if not backing_image:
+            raise HarnessError("--decompressed-backing-sha256 requires --owned-backing-image")
+        actual_backing = boot_harness.sha256_file(Path(backing_image))
+        if owned_chain is not None and owned_chain.backing_sha256 != actual_backing:
+            raise HarnessError("Owned backing digest disagrees with the recomputed SHA-256")
+        if actual_backing != decompressed_backing_sha:
+            raise HarnessError(
+                "Decompressed backing SHA-256 does not match the trusted reference digest"
+            )
+
     evidence_dir = Path(args.evidence_dir)
     evidence_dir.mkdir(parents=True, exist_ok=True)
     receipt_path = Path(args.receipt)
@@ -1530,6 +1666,24 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
                 ovmf_vars_copy = tmp_dir / "OVMF_VARS.fd"
                 shutil.copy2(src_vars, ovmf_vars_copy)
 
+        ssh_endpoint: checkpoint_controller.SshEndpoint | None = None
+        if not args.dry_run and getattr(args, "ssh_run_keys", False):
+            ssh_keys_dir = tmp_dir / "keys"
+            os.mkdir(ssh_keys_dir, 0o700)
+            host_key, host_public = checkpoint_controller.generate_run_host_key(ssh_keys_dir)
+            client_key, _ = checkpoint_controller.generate_run_client_key(ssh_keys_dir)
+            ssh_fingerprint = checkpoint_controller.host_key_fingerprint(host_public)
+            ssh_port = checkpoint_controller.allocate_loopback_port()
+            ssh_known_hosts = ssh_keys_dir / "known_hosts"
+            checkpoint_controller.write_pinned_known_hosts(
+                ssh_known_hosts, port=ssh_port, public_key=host_public,
+                fingerprint=ssh_fingerprint,
+            )
+            ssh_endpoint = checkpoint_controller.SshEndpoint(
+                port=ssh_port, host_key=host_key, known_hosts=ssh_known_hosts,
+                client_key=client_key, fingerprint=ssh_fingerprint,
+            )
+
         phase_results: list[dict[str, Any]] = []
         offline: dict[str, str] = {}
         checkpoints: dict[str, OwnedStateCheckpoint] = {}
@@ -1552,6 +1706,9 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
         prior_ok = True
         baseline_chain_revalidated = False
         baseline_windows_identity: dict[str, str] | None = None
+        guest_auth_proofs: list[dict[str, Any]] = []
+        ssh_forward_proofs: list[dict[str, Any]] = []
+        ssh_forward_blockers: list[str] = []
 
         for phase_index, phase in enumerate(LIFECYCLE_PHASES):
             serial_log = evidence_dir / f"{phase.name}-serial.log"
@@ -1614,6 +1771,7 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
                 boot_from_cdrom=phase.boot_from_cdrom,
                 snapshot=not persist_overlay,
                 serial_stdio=use_stdio,
+                ssh_endpoint=(ssh_endpoint if (ssh_endpoint is not None and not windows) else None),
                 pre_linux_checkpoint=handoff_checkpoint,
                 require_pre_linux_checkpoint=(
                     phase.name == "linux_install_handoff" and not args.dry_run
@@ -1701,6 +1859,7 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
                     qmp_socket=apply_sock,
                     iso_path=None,
                     seed_disk=seed_disk,
+                    ssh_endpoint=ssh_endpoint,
                     boot_from_cdrom=False,
                     snapshot=not persist_overlay,
                     serial_stdio=True,
@@ -1727,6 +1886,8 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
                                 linux_password=linux_password,
                                 timeout_s=args.phase_timeout_seconds,
                             )
+                            if isinstance(apply_info.get("guest_auth"), dict):
+                                guest_auth_proofs.append(apply_info["guest_auth"])
                             pkg_b = apply_info.get("pkg_before", "")
                             pkg_a = apply_info.get("pkg_after", "")
                             update_evidence.update(
@@ -1798,6 +1959,17 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
                         except HarnessError:
                             # Without a stable process identity the cut stays closed.
                             process_identity = None
+                        if (ssh_endpoint is not None and not windows
+                                and process_identity is not None):
+                            try:
+                                ssh_inode = checkpoint_controller.verify_ssh_forward_owner(
+                                    ssh_endpoint, process_identity)
+                            except HarnessError as exc:
+                                ssh_forward_blockers.append(
+                                    f"{phase.name}: {getattr(exc, 'reason', type(exc).__name__)}")
+                            else:
+                                ssh_forward_proofs.append(
+                                    {"phase": phase.name, "inode": ssh_inode})
                         if use_stdio and not windows and console is not None:
                             driver_phase = (
                                 "update_verify" if phase.name == "update_and_reboot" else phase.name
@@ -1815,6 +1987,8 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
                                 pkg_before=update_evidence.get("pkg_before"),
                                 pkg_after=update_evidence.get("pkg_after"),
                             )
+                            if isinstance(driver_info.get("guest_auth"), dict):
+                                guest_auth_proofs.append(driver_info["guest_auth"])
                             if phase.name == "installed_linux_boot":
                                 installed_root_uuid = driver_info.get("root_uuid")
                                 first_boot_id = driver_info.get("boot_id")
@@ -1949,9 +2123,8 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
                                         "vnc": {"used": False},
                                         "ssh": {"used": False},
                                     },
-                                    source_sha256=getattr(
-                                        args, "decompressed_backing_sha256", None
-                                    ),
+                                    source_sha256=decompressed_backing_sha,
+                                    transaction_id=transaction_id,
                                 )
                             )
                             checkpoint_controller.verify_pre_linux_checkpoint(
@@ -1961,6 +2134,7 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
                                 platform=platform or "",
                                 distro=args.distro,
                                 iso_sha256=iso_sha_verified or "",
+                                transaction_id=transaction_id,
                             )
                         except HarnessError as exc:
                             pre_linux_checkpoint = None
@@ -2231,9 +2405,29 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
         # the durable state ledger and the structured acknowledgement. The
         # receipt never asserts a binding that the documents do not prove.
         host_binding = checkpoint_controller.host_transaction_binding(
-            _read_optional_json(getattr(args, "installation_plan", None)),
-            _read_optional_json(getattr(args, "installation_state", None)),
-            _read_optional_json(getattr(args, "acknowledgement", None)),
+            plan_doc,
+            state_doc,
+            ack_doc,
+            checkpoint=(
+                pre_linux_checkpoint
+                if (pre_linux_verified and pre_linux_checkpoint is not None) else None
+            ),
+            run_id=run_id,
+        )
+        guest_authentication = {
+            "authenticated": bool(guest_auth_proofs),
+            "method": "serial-console-login",
+            "run_id": run_id,
+            "proofs": guest_auth_proofs,
+        }
+        ssh_transport = (
+            {
+                **ssh_endpoint.receipt(),
+                "forward_owner_verified": bool(ssh_forward_proofs),
+                "forward_owner_proofs": ssh_forward_proofs,
+                "forward_owner_blockers": ssh_forward_blockers,
+            }
+            if ssh_endpoint is not None else None
         )
         full_verified = (
             all_phases_ok
@@ -2242,6 +2436,11 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
             and transaction_binding is not None
             and host_binding["verified"]
             and checkpoint_verified
+            and bool(guest_authentication["authenticated"])
+            and ssh_transport is not None
+            and bool(ssh_transport.get("fingerprint_pinned"))
+            and bool(ssh_transport.get("forward_owner_verified"))
+            and bool(product_report.get("verified"))
             and bool(update_evidence.get("verified"))
             and post_uninstall_verified
         )
@@ -2288,6 +2487,9 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
             "pre_linux_checkpoint_blocker": pre_linux_blocker,
             "linux_child_overlay": linux_child.receipt() if linux_child is not None else None,
             "linux_child_overlay_blocker": linux_child_blocker,
+            "product": product_report,
+            "guest_authentication": guest_authentication,
+            "ssh_transport": ssh_transport,
             "installed_root_uuid": installed_root_uuid,
             "first_boot_id": first_boot_id,
             "post_update_boot_id": post_update_boot_id,
@@ -2358,6 +2560,14 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="SHA-256 of the decompressed backing image; required to authenticate "
              "the pre-Linux checkpoint source. Missing means source_authenticated=false.",
     )
+    parser.add_argument("--product-exe",
+                        help="Compiled product executable bound to the candidate SHA.")
+    parser.add_argument("--product-manifest",
+                        help="Product build manifest written by the build job.")
+    parser.add_argument("--product-sha256",
+                        help="Expected SHA-256 of the compiled product executable.")
+    parser.add_argument("--ssh-run-keys", action="store_true",
+                        help="Prepare per-run SSH host/client keys and a pinned known_hosts.")
     parser.add_argument("--persist-overlay", action="store_true")
     parser.add_argument("--force-tcg", action="store_true")
     parser.add_argument("--dry-run", action="store_true")

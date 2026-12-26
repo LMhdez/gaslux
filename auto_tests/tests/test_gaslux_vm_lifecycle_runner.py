@@ -1621,8 +1621,10 @@ finally:
 
         with tempfile.TemporaryDirectory() as tmp:
             log = Path(tmp) / "serial.log"
-            log.write_text("GASLUX_INSTALL_OK\nGASLUX_INSTALLER_RC=0\nGASLUX_LEDGER_JSON=" +
-                           json.dumps(valid) + "\n", encoding="utf-8")
+            log.write_text(
+                "GASLUX_GUEST_AUTH=root:8f1c2d3e-4a5b-4c6d-8e7f-90a1b2c3d4e5:51714971866-1\n"
+                "GASLUX_INSTALL_OK\nGASLUX_INSTALLER_RC=0\nGASLUX_LEDGER_JSON=" +
+                json.dumps(valid) + "\n", encoding="utf-8")
             console = mock.Mock(log_path=log)
             info = runner._drive_linux_phase(
                 phase_name="linux_install_handoff", console=console, distro="mint",
@@ -1630,6 +1632,9 @@ finally:
             )
             self.assertEqual(info["plan_id"], "a" * 32)
             self.assertEqual(info["ledger_source"], "guest_serial_untrusted")
+            self.assertTrue(info["guest_authenticated"])
+            self.assertEqual(info["guest_auth"]["login_user"], "mint")
+            self.assertEqual(info["guest_auth"]["run_id"], "51714971866-1")
 
             for label, text in (
                 ("missing_ledger", "GASLUX_INSTALL_OK\nGASLUX_INSTALLER_RC=0\n"),
@@ -1646,6 +1651,38 @@ finally:
                             run_id="51714971866-1", linux_user="gaslux", linux_password="",
                             timeout_s=1,
                         )
+
+    def test_guest_console_auth_proof_fails_closed_on_mismatch(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            log = Path(tmp) / "serial.log"
+            console = mock.Mock(log_path=log)
+            for text, reason in (
+                ("", "marker missing"),
+                ("GASLUX_GUEST_AUTH=mint:8f1c2d3e-4a5b-4c6d-8e7f-90a1b2c3d4e5:run-1\n",
+                 "wrong effective user"),
+                ("GASLUX_GUEST_AUTH=root:8f1c2d3e-4a5b-4c6d-8e7f-90a1b2c3d4e5:other-run\n",
+                 "wrong run id"),
+            ):
+                with self.subTest(reason=reason):
+                    log.write_text(text, encoding="utf-8")
+                    with self.assertRaises(runner.HarnessError):
+                        runner._prove_guest_console_auth(
+                            console, {}, phase_name="installed_linux_boot",
+                            login_user="gaslux", expected_user="root",
+                            run_id="run-1", timeout_s=1,
+                        )
+            log.write_text(
+                "GASLUX_GUEST_AUTH=root:8f1c2d3e-4a5b-4c6d-8e7f-90a1b2c3d4e5:run-1\n",
+                encoding="utf-8",
+            )
+            info = {}
+            proof = runner._prove_guest_console_auth(
+                console, info, phase_name="installed_linux_boot",
+                login_user="gaslux", expected_user="root", run_id="run-1", timeout_s=1,
+            )
+            self.assertTrue(proof["authenticated"])
+            self.assertEqual(proof["login_user"], "gaslux")
+            self.assertEqual(info["guest_auth"], proof)
 
     def test_main_returns_nonzero_for_incomplete_real_lifecycle(self):
         argv = [
@@ -1734,6 +1771,81 @@ finally:
         with self.assertRaises(runner.HarnessError):
             runner._package_update_command("unknown-distro")
 
+    def test_media_barrier_holds_on_uefi_and_bios_paths(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            overlay = root / "overlay.qcow2"
+            iso = root / "mint.iso"
+            live_efi = root / "live.img"
+            ovmf_code = root / "CODE.fd"
+            ovmf_vars = root / "VARS.fd"
+            for path in (overlay, iso, live_efi, ovmf_code, ovmf_vars):
+                path.write_bytes(b"fixture")
+            common = dict(
+                overlay=overlay, kvm_available=False, memory_mb=1024, cpus=1,
+                serial_log=root / "serial.log", iso_path=iso,
+            )
+            for firmware in ("uefi-gpt", "bios-mbr"):
+                with self.subTest(firmware=firmware):
+                    extra = (
+                        dict(ovmf_code=ovmf_code, ovmf_vars_copy=ovmf_vars, live_efi_disk=live_efi)
+                        if firmware == "uefi-gpt" else {}
+                    )
+                    with self.assertRaisesRegex(
+                        runner.HarnessError, "guest_media_before_checkpoint"
+                    ):
+                        runner.build_phase_qemu_command(
+                            firmware=firmware, boot_from_cdrom=True,
+                            require_pre_linux_checkpoint=True, **common, **extra,
+                        )
+                    with mock.patch.object(runner, "validate_regular_file_path"):
+                        argv = runner.build_phase_qemu_command(
+                            firmware=firmware, boot_from_cdrom=True,
+                            pre_linux_checkpoint=object(),
+                            require_pre_linux_checkpoint=True, **common, **extra,
+                        )
+                    self.assertIn(str(iso), " ".join(argv))
+
+    def test_product_binding_verifies_sha_and_candidate(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            exe = root / "Libertix.exe"
+            exe.write_bytes(b"compiled-product")
+            exe_sha = hashlib.sha256(b"compiled-product").hexdigest()
+            head = "a" * 40
+            manifest = root / "product-build.json"
+            manifest.write_text(json.dumps({
+                "schema": "gaslux-product-build-v1",
+                "candidate_sha": head,
+                "exe_sha256": exe_sha,
+            }), encoding="utf-8")
+            receipt = runner.verify_product_binding(
+                exe, manifest, exe_sha, candidate_head=head, base_sha="b" * 40,
+            )
+            self.assertTrue(receipt["verified"])
+            self.assertEqual(receipt["sha256"], exe_sha)
+            self.assertEqual(receipt["candidate_sha"], head)
+
+            with self.assertRaisesRegex(runner.HarnessError, "SHA-256 mismatch"):
+                runner.verify_product_binding(
+                    exe, manifest, "c" * 64, candidate_head=head, base_sha=None)
+            with self.assertRaisesRegex(runner.HarnessError, "different candidate SHA"):
+                runner.verify_product_binding(
+                    exe, manifest, exe_sha, candidate_head="d" * 40, base_sha=head)
+            forged = root / "forged.json"
+            forged.write_text(json.dumps({
+                "schema": "gaslux-product-build-v1",
+                "candidate_sha": head,
+                "exe_sha256": "e" * 64,
+            }), encoding="utf-8")
+            with self.assertRaisesRegex(runner.HarnessError, "SHA-256 mismatch"):
+                runner.verify_product_binding(
+                    exe, forged, "e" * 64, candidate_head=head, base_sha=None)
+            exe.write_bytes(b"tampered-product")
+            with self.assertRaisesRegex(runner.HarnessError, "SHA-256 mismatch"):
+                runner.verify_product_binding(
+                    exe, manifest, exe_sha, candidate_head=head, base_sha=None)
+
     def test_lifecycle_workflow_p0_contracts_extended(self):
         wf_path = Path(__file__).resolve().parents[2] / ".github" / "workflows" / "gaslux-agent-lifecycle-research.yml"
         text = wf_path.read_text(encoding="utf-8")
@@ -1758,6 +1870,53 @@ finally:
         self.assertNotIn("tailscale/github-action@v3", lifecycle_section)
         self.assertIn("--max-time 2400", lifecycle_section)
         self.assertNotIn("--max-time 6600", lifecycle_section)
+
+    def test_protected_workflow_r6_product_provenance_and_guest_auth(self):
+        wf_path = Path(__file__).resolve().parents[2] / ".github" / "workflows" / "gaslux-agent-lifecycle-research.yml"
+        text = wf_path.read_text(encoding="utf-8")
+        lifecycle_section = text.split("\n  full-installed-lifecycle:\n", 1)[1]
+        product = text.split("\n  product_candidate_build:\n", 1)[1].split(
+            "\n  full-installed-lifecycle:\n", 1
+        )[0]
+        self.assertIn("needs: [plan_vm_acceptance, product_candidate_build]", lifecycle_section)
+        self.assertIn("name: gaslux-product-candidate", product)
+        self.assertIn("gaslux-product-build-v1", product)
+        self.assertIn("Get-FileHash -Algorithm SHA256", product)
+        self.assertIn("actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02", product)
+        self.assertNotIn("secrets.", product)
+        self.assertNotIn("environment:", product)
+        self.assertIn("github.event.pull_request.head.sha", product)
+        self.assertNotIn("github.event.pull_request.head.sha", lifecycle_section)
+        self.assertIn("actions/download-artifact@v4", lifecycle_section)
+        for needle in (
+            '--product-exe "$product_dir/Libertix.exe"',
+            '--product-manifest "$product_dir/product-build.json"',
+            '--product-sha256 "$product_sha"',
+            "--ssh-run-keys",
+            '--decompressed-backing-sha256 "$DECOMPRESSED_REFERENCE"',
+            "GASLUX_PRIVATE_WIN_DECOMPRESSED_SHA256",
+            "decompressed-reference.sha256",
+            "openssh-client",
+            "mtools dosfstools gdisk",
+        ):
+            self.assertIn(needle, lifecycle_section)
+        for gate in (
+            ".owned_image_chain.source_authenticated == true",
+            ".owned_image_chain.transaction_binding_report.checkpoint_verified == true",
+            ".pre_linux_checkpoint.transaction_id != null",
+            ".guest_authentication.authenticated == true",
+            ".product.verified == true",
+            ".ssh_transport.fingerprint_pinned == true",
+            ".ssh_transport.forward_owner_verified == true",
+            ".run_id == $expected_run",
+            ".base_sha == $expected_base",
+        ):
+            self.assertIn(gate, lifecycle_section)
+        runner_step = lifecycle_section.split(
+            "      - name: Download pinned Linux ISO and run disposable QEMU 6-phase lifecycle harness (no media secrets)\n",
+            1,
+        )[1].split("      - name: Clean up disposable VM workspace\n", 1)[0]
+        self.assertNotIn("secrets.", runner_step)
 
     def test_candidate_mint_probe_is_isolated_from_private_lifecycle(self):
         wf_path = Path(__file__).resolve().parents[2] / ".github" / "workflows" / "gaslux-agent-lifecycle-research.yml"

@@ -80,10 +80,12 @@ class ControllerTests(unittest.TestCase):
         return code, vars_copy
 
     def capture(self, *, source_sha256: str | None = "a" * 64, transport=None,
-                checkpoint_dir: Path | None = None, head: str = "b" * 40):
+                checkpoint_dir: Path | None = None, head: str = "b" * 40,
+                transaction_id: str | None = None):
         overlay, _ = self.make_chain()
         code, vars_copy = self.make_ovmf()
         return controller.capture_pre_linux_checkpoint(
+            transaction_id=transaction_id,
             overlay=overlay,
             checkpoint_dir=checkpoint_dir or (self.root / "cp"),
             run_id="run-1",
@@ -330,6 +332,96 @@ class ControllerTests(unittest.TestCase):
             controller.assert_pinned_known_hosts(keys / "known2", fingerprint=fingerprint,
                                                  port=2222)
         self.assertEqual(ctx.exception.reason, "ssh_host_key_unknown")
+
+    @unittest.skipUnless(HAS_TOOLS, "ssh-keygen is required")
+    def test_ssh_guest_auth_requires_pinned_host_key_and_per_run_client_key(self):
+        keys = self.root / "guest-auth-keys"
+        os.mkdir(keys, 0o700)
+        host_key, host_public = controller.generate_run_host_key(keys)
+        client_key, client_public = controller.generate_run_client_key(keys)
+        self.assertNotEqual(client_key, host_key)
+        fingerprint = controller.host_key_fingerprint(host_public)
+        known = keys / "known_hosts"
+        controller.write_pinned_known_hosts(
+            known, port=2222, public_key=host_public, fingerprint=fingerprint)
+        endpoint = controller.SshEndpoint(
+            port=2222, host_key=host_key, known_hosts=known,
+            client_key=client_key, fingerprint=fingerprint,
+        )
+        endpoint.validate()
+        self.assertTrue(endpoint.receipt()["fingerprint_pinned"])
+        self.assertEqual(endpoint.receipt()["host_key_fingerprint"], fingerprint)
+
+        wrong_pin = controller.SshEndpoint(
+            port=2222, host_key=host_key, known_hosts=known,
+            client_key=client_key, fingerprint="SHA256:" + "A" * 43,
+        )
+        with self.assertRaises(controller.CheckpointError) as ctx:
+            wrong_pin.validate()
+        self.assertEqual(ctx.exception.reason, "ssh_host_key_unknown")
+
+        unpinned = controller.SshEndpoint(
+            port=2222, host_key=host_key, known_hosts=known, client_key=client_key)
+        with self.assertRaises(controller.CheckpointError) as ctx:
+            controller.prove_ssh_guest_authenticated(
+                unpinned, user="gaslux", expected_token="tok-1", run_id="run-1")
+        self.assertEqual(ctx.exception.reason, "ssh_guest_auth_unprepared")
+
+        completed = subprocess.CompletedProcess(
+            ["ssh"], 0,
+            stdout="GASLUX_SSH_AUTH=tok-1:run-1:gaslux\n", stderr="")
+        with mock.patch.object(controller, "ssh_exec", return_value=completed) as call:
+            proof = controller.prove_ssh_guest_authenticated(
+                endpoint, user="gaslux", expected_token="tok-1", run_id="run-1")
+        self.assertEqual(call.call_args.args[0], endpoint)
+        self.assertIn("GASLUX_SSH_AUTH", call.call_args.args[1])
+        argv = controller.ssh_command(endpoint, call.call_args.args[1], user="gaslux")
+        self.assertIn("StrictHostKeyChecking=yes", argv)
+        self.assertIn("PreferredAuthentications=publickey", argv)
+        self.assertIn("PasswordAuthentication=no", argv)
+        self.assertTrue(proof["authenticated"])
+        self.assertTrue(proof["fingerprint_pinned"])
+        self.assertEqual(proof["host_key_fingerprint"], fingerprint)
+        self.assertFalse(proof["trust_on_first_use_used"])
+
+        for stdout, rc, reason in (
+            ("GASLUX_SSH_AUTH=tok-1:run-1:mint\n", 0, "other user"),
+            ("GASLUX_SSH_AUTH=tok-1:run-2:gaslux\n", 0, "other run"),
+            ("GASLUX_SSH_AUTH=tok-1:run-1:gaslux\n", 255, "ssh rejected host key"),
+        ):
+            with self.subTest(reason=reason), mock.patch.object(
+                controller, "ssh_exec",
+                return_value=subprocess.CompletedProcess(["ssh"], rc, stdout=stdout, stderr="x"),
+            ), self.assertRaises(controller.CheckpointError) as ctx:
+                controller.prove_ssh_guest_authenticated(
+                    endpoint, user="gaslux", expected_token="tok-1", run_id="run-1")
+            self.assertEqual(ctx.exception.reason, "ssh_guest_authentication_failed")
+
+        overlay, _ = self.make_chain()
+        captured: list[list[str]] = []
+        real_run = subprocess.run
+
+        def fake_run(argv, **kwargs):
+            if argv and argv[0] == "virt-customize":
+                captured.append(list(argv))
+                return subprocess.CompletedProcess(argv, 0)
+            return real_run(argv, **kwargs)
+
+        with mock.patch.object(controller.shutil, "which", return_value="/usr/bin/virt-customize"), \
+             mock.patch.object(controller.subprocess, "run", side_effect=fake_run):
+            receipt = controller.inject_guest_ssh_access(
+                overlay, host_key, host_public, client_public, user="gaslux")
+        self.assertEqual(len(captured), 1)
+        joined = " ".join(captured[0])
+        self.assertIn("/etc/ssh/ssh_host_ed25519_key", joined)
+        self.assertIn("/home/gaslux/.ssh/authorized_keys", joined)
+        self.assertIn("chown -R gaslux /home/gaslux/.ssh", joined)
+        self.assertNotIn("PasswordAuthentication yes", joined)
+        self.assertEqual(receipt["host_key_fingerprint"], fingerprint)
+        with self.assertRaises(controller.CheckpointError) as ctx:
+            controller.inject_guest_ssh_access(
+                overlay, host_key, host_public, client_public, user="Bad User")
+        self.assertEqual(ctx.exception.reason, "ssh_user_invalid")
 
     # -- checkpoint capture and verification ---------------------------
     def test_capture_writes_chain_manifest_and_verifies(self):
@@ -888,18 +980,22 @@ class ControllerTests(unittest.TestCase):
         self.assertTrue(controller.host_plan_binds_transaction({"transactionId": "txn"}, "txn"))
         self.assertTrue(controller.host_plan_binds_transaction({"planId": "txn"}, "txn"))
 
-    def test_host_transaction_binding_needs_the_plan_state_and_ack(self):
+    def test_host_transaction_binding_needs_the_plan_state_ack_and_captured_checkpoint(self):
         plan_id = "0123456789abcdef0123456789abcdef"
-        checkpoint = "a" * 64
+        cut = self.capture(checkpoint_dir=self.root / "cp-bind", transaction_id=plan_id)
+        run_id = "run-1"
         plan = {"planId": plan_id}
         state = {"planId": plan_id}
         ack = {"schemaVersion": 1, "sequence": 3, "transactionId": plan_id,
-               "checkpointId": checkpoint}
+               "checkpointId": cut.checkpoint_id}
 
-        report = controller.host_transaction_binding(plan, state, ack)
+        report = controller.host_transaction_binding(
+            plan, state, ack, checkpoint=cut, run_id=run_id)
         self.assertTrue(report["verified"])
         self.assertTrue(report["checkpoint_verified"])
-        self.assertEqual(report["checkpoint_id"], checkpoint)
+        self.assertEqual(report["checkpoint_id"], cut.checkpoint_id)
+        self.assertEqual(controller.host_transaction_id(plan, state, ack), plan_id)
+        self.assertIsNone(controller.host_transaction_id(plan, state, {**ack, "transactionId": "b" * 32}))
 
         for broken_plan, broken_state, broken_ack, reason in (
             (None, state, ack, "missing plan"),
@@ -907,22 +1003,70 @@ class ControllerTests(unittest.TestCase):
             (plan, {"planId": "b" * 32}, ack, "state diverges"),
             (plan, None, ack, "missing state"),
             (plan, state, None, "missing ack"),
-            (plan, state, {"transactionId": "b" * 32}, "ack diverges"),
+            (plan, state, {"transactionId": "b" * 32, "checkpointId": cut.checkpoint_id},
+             "ack diverges"),
         ):
             with self.subTest(reason=reason):
                 self.assertFalse(
                     controller.host_transaction_binding(
-                        broken_plan, broken_state, broken_ack)["verified"])
+                        broken_plan, broken_state, broken_ack,
+                        checkpoint=cut, run_id=run_id)["verified"])
 
+    def test_host_transaction_binding_rejects_a_well_formed_but_unproven_checkpoint(self):
+        plan_id = "0123456789abcdef0123456789abcdef"
+        cut = self.capture(checkpoint_dir=self.root / "cp-bind2", transaction_id=plan_id)
+        plan = {"planId": plan_id}
+        state = {"planId": plan_id}
+        forged = "a" * 64
+        valid_ack = {"transactionId": plan_id, "checkpointId": cut.checkpoint_id}
+
+        # A valid 64-hex checkpointId is not proof without the captured checkpoint.
         no_checkpoint = controller.host_transaction_binding(
-            plan, state, {"transactionId": plan_id})
-        self.assertTrue(no_checkpoint["verified"])
+            plan, state, valid_ack, run_id="run-1")
+        self.assertFalse(no_checkpoint["verified"])
         self.assertFalse(no_checkpoint["checkpoint_verified"])
-        self.assertIsNone(no_checkpoint["checkpoint_id"])
+        self.assertIn("captured_checkpoint_missing", no_checkpoint["checkpoint_binding_errors"])
+
+        ack_mismatch = controller.host_transaction_binding(
+            plan, state, {"transactionId": plan_id, "checkpointId": forged},
+            checkpoint=cut, run_id="run-1")
+        self.assertFalse(ack_mismatch["verified"])
+        self.assertIn("ack_checkpoint_mismatch", ack_mismatch["checkpoint_binding_errors"])
+
+        other_run = controller.host_transaction_binding(
+            plan, state, valid_ack, checkpoint=cut, run_id="run-2")
+        self.assertFalse(other_run["verified"])
+        self.assertIn("captured_checkpoint_run_mismatch", other_run["checkpoint_binding_errors"])
+
+        # A checkpoint captured without a transaction id never binds.
+        untagged = self.capture(checkpoint_dir=self.root / "cp-bind3")
+        untagged_binding = controller.host_transaction_binding(
+            plan, state, {"transactionId": plan_id, "checkpointId": untagged.checkpoint_id},
+            checkpoint=untagged, run_id="run-1")
+        self.assertFalse(untagged_binding["verified"])
+        self.assertIn("captured_checkpoint_transaction_mismatch",
+                      untagged_binding["checkpoint_binding_errors"])
+
+        no_id = controller.host_transaction_binding(
+            plan, state, {"transactionId": plan_id}, checkpoint=cut, run_id="run-1")
+        self.assertFalse(no_id["verified"])
+        self.assertFalse(no_id["checkpoint_verified"])
 
         bad_checkpoint = controller.host_transaction_binding(
-            plan, state, {"transactionId": plan_id, "checkpointId": "abc"})
+            plan, state, {"transactionId": plan_id, "checkpointId": "abc"},
+            checkpoint=cut, run_id="run-1")
         self.assertFalse(bad_checkpoint["checkpoint_verified"])
+
+        # The capture and verification refuse a malformed transaction id.
+        with self.assertRaises(controller.CheckpointError) as ctx:
+            self.capture(checkpoint_dir=self.root / "cp-bad-txn", transaction_id="not-hex")
+        self.assertEqual(ctx.exception.reason, "checkpoint_transaction_invalid")
+        with self.assertRaises(controller.CheckpointError) as ctx:
+            self.verify(cut, transaction_id="b" * 32)
+        self.assertEqual(ctx.exception.reason, "checkpoint_transaction_mismatch")
+        with self.assertRaises(controller.CheckpointError) as ctx:
+            self.verify(untagged, transaction_id=plan_id)
+        self.assertEqual(ctx.exception.reason, "checkpoint_transaction_missing")
 
 
 class ProbeBootTests(unittest.TestCase):

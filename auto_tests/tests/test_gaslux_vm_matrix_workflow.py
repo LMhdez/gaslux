@@ -43,11 +43,15 @@ class VmMatrixWorkflowTests(unittest.TestCase):
 
     def test_safety_and_tailscale_contracts(self):
         self.assertIn("environment: gaslux-private-windows-media", self.text)
-        self.assertIn("tailscale/github-action@v3", self.text)
+        self.assertIn(
+            "tailscale/github-action@6cae46e2d796f265265cfcf628b72a32b4d7cade", self.text
+        )
+        self.assertNotIn("tailscale/github-action@v3", self.text)
         self.assertIn("steps.probe.outputs.use_tailscale == 'true'", self.text)
         self.assertIn("args: --accept-dns=false", self.text)
         self.assertIn("timeout-minutes: 120", self.text)
-        self.assertIn("--max-time 6600", self.text)
+        self.assertIn("--max-time 2400", self.text)
+        self.assertNotIn("--max-time 6600", self.text)
         self.assertIn("sha256sum -c -", self.text)
         self.assertIn("qemu-img create -f qcow2 -b", self.text)
         self.assertIn('"physical_disk_touched": False', self.text)
@@ -67,6 +71,20 @@ class VmMatrixWorkflowTests(unittest.TestCase):
         self.assertLess(sha_pos, zstd_pos)
         self.assertIn('"media_transport": os.environ["MEDIA_TRANSPORT"]', self.text)
         self.assertIn('"compressed_zst": os.environ["IS_ZST"] == "true"', self.text)
+
+    def test_product_build_is_bound_to_the_exact_sha(self):
+        job = self.text.split("\n  product_windows_acceptance:\n", 1)[1]
+        self.assertIn("msbuild Libertix.sln /restore /m /p:Configuration=Release", job)
+        self.assertIn("dotnet test Libertix.Tests/Libertix.Tests.csproj", job)
+        self.assertIn("gaslux-product-build-v1", job)
+        self.assertIn("candidate_sha = $candidate", job)
+        self.assertIn("exe_sha256 = $hash", job)
+        self.assertIn("Get-FileHash -Algorithm SHA256", job)
+        self.assertIn("if ($LASTEXITCODE -ne 0 -or $actual -ne $candidate)", job)
+        self.assertIn("name: gaslux-product-build", job)
+        self.assertIn(
+            "actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02", job
+        )
 
     def test_rejects_bazzite_bios_mbr(self):
         self.assertIn('if [[ "$DISTRO" == "bazzite" && "$FIRMWARE" == "bios-mbr" ]]; then', self.text)
