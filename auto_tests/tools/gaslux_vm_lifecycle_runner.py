@@ -1847,6 +1847,7 @@ class LifecycleProgress:
         self.phase = "verify_inputs"
         self.last = "runner_started"
         self.accel = "pending"
+        self.accel_confirmed = False
         self.checkpoint = None
         self.stop = threading.Event()
 
@@ -1856,7 +1857,8 @@ class LifecycleProgress:
             "event": event, "phase": self.phase, "last_confirmed": self.last,
             "elapsed_seconds": round(now - self.phase_started, 2),
             "total_seconds": round(now - self.started, 2),
-            "accel": self.accel, "checkpoint": self.checkpoint, **fields,
+            "accel": self.accel, "accel_confirmed": self.accel_confirmed,
+            "checkpoint": self.checkpoint, **fields,
         }), flush=True)
 
     def advance(self, phase: str, last: str) -> None:
@@ -2501,8 +2503,9 @@ def _run_lifecycle(args: argparse.Namespace, progress: LifecycleProgress) -> dic
                             active_kvm = checkpoint_controller.qmp_send(*monitor, "query-kvm")["return"]
                             if active_kvm.get("enabled") is not kvm_available:
                                 raise HarnessError("QEMU acceleration differs from the selected mode")
+                        progress.accel_confirmed = accel_confirmed
                         progress.last = "qmp_peer_connected"
-                        progress.emit("milestone", acceleration_confirmed=accel_confirmed)
+                        progress.emit("milestone")
                         try:
                             process_identity = checkpoint_controller.read_process_identity(proc.pid)
                         except HarnessError:
@@ -2638,6 +2641,7 @@ def _run_lifecycle(args: argparse.Namespace, progress: LifecycleProgress) -> dic
                         serial_log.read_text(encoding="utf-8", errors="replace"))
                     if not all(key in guest_hashes for key in guest_seed.GUEST_FIELDS):
                         raise HarnessError("Incomplete final guest evidence")
+                    progress.advance("verify_windows_offline", "windows_identity_verified")
                     offline[phase.name] = offline_bcd(guest_overlay, guest_hashes["esp"])
                     if offline[phase.name] != offline["base_windows_boot"]:
                         raise HarnessError("Offline BCD changed after Windows return")
@@ -2664,6 +2668,7 @@ def _run_lifecycle(args: argparse.Namespace, progress: LifecycleProgress) -> dic
                     if phase.name == "base_windows_boot" and process_identity is None:
                         pre_linux_blocker = "checkpoint_process_identity_missing"
                     if phase.name == "base_windows_boot" and process_identity is not None:
+                        progress.advance("capture_checkpoint", "windows_offline_integrity_verified")
                         try:
                             pre_linux_checkpoint = (
                                 checkpoint_controller.capture_pre_linux_checkpoint(
@@ -2710,6 +2715,8 @@ def _run_lifecycle(args: argparse.Namespace, progress: LifecycleProgress) -> dic
                             pre_linux_blocker = getattr(exc, "reason", type(exc).__name__)
                         else:
                             pre_linux_verified = True
+                            progress.checkpoint = pre_linux_checkpoint.checkpoint_id
+                            progress.advance("verify_product_transaction", "disk_and_ovmf_checkpoint_verified")
                             if run_product and product_run is not None:
                                 if owned_chain is None:
                                     raise HarnessError(
@@ -3153,6 +3160,7 @@ def _run_lifecycle(args: argparse.Namespace, progress: LifecycleProgress) -> dic
             ),
             "qemu_accel": "kvm" if kvm_available else "tcg",
             "qemu_cpu_model": "host" if kvm_available else "max",
+            "qemu_accel_confirmed": progress.accel_confirmed,
             "persist_overlay": persist_overlay,
             "owned_image_chain": {
                 "requested": bool(backing_image),

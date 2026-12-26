@@ -822,7 +822,9 @@ jobs:
         run: |
           set -euo pipefail
           phase_started=$SECONDS
+          media_started=$phase_started
           phase=runner_dependencies
+          echo "VM phase=$phase"
           trap 'echo "::error::VM media phase ${phase} failed after $((SECONDS-phase_started))s"' ERR
           test -n "$MEDIA_SHA256"
           sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc || true
@@ -840,6 +842,7 @@ jobs:
           overlay_img="$workdir/overlay-${ROLE}-${PLATFORM}.qcow2"
           echo "VM timing phase=$phase seconds=$((SECONDS-phase_started))"
           phase=windows_download; phase_started=$SECONDS
+          echo "VM phase=$phase"
           is_zst=false
           if [[ "$MEDIA_TRANSPORT" == "r2-s3" ]]; then
             [[ "$R2_OBJECT_KEY" == *.zst ]] && is_zst=true
@@ -902,6 +905,7 @@ jobs:
           chmod 0444 "$workdir/decompressed-reference.sha256"
           echo "decompressed_backing_sha256=$base_sha" >> "$GITHUB_OUTPUT"
           echo "overlay_img=$overlay_img" >> "$GITHUB_OUTPUT"
+          echo "windows_preparation_seconds=$((SECONDS-media_started))" >> "$GITHUB_OUTPUT"
       - name: End private network access before any guest runs
         # The media arrived over Tailscale. The guest NIC is egress-only user
         # networking and QEMU maps its gateway 10.0.2.2 to the host loopback,
@@ -976,10 +980,12 @@ jobs:
           PRODUCT_BUILD_DIR: ${{ github.workspace }}/product-build
           DECOMPRESSED_REFERENCE: ${{ steps.media.outputs.decompressed_backing_sha256 }}
           BENCHMARK_TARGETED: ${{ github.event_name == 'workflow_dispatch' && inputs.benchmark_targeted }}
+          WINDOWS_PREPARATION_SECONDS: ${{ steps.media.outputs.windows_preparation_seconds }}
         shell: bash
         run: |
           set -euo pipefail
           phase=owned_overlay; phase_started=$SECONDS
+          preparation_started=$phase_started
           trap 'echo "::error::VM preparation phase ${phase} failed after $((SECONDS-phase_started))s"' ERR
           [[ "$GITHUB_RUN_ID" =~ ^[0-9]+$ && "$GITHUB_RUN_ATTEMPT" =~ ^[0-9]+$ ]]
           test -d "$PRODUCT_BUILD_DIR" && test ! -L "$PRODUCT_BUILD_DIR"
@@ -1009,6 +1015,7 @@ jobs:
           PY
           echo "VM timing phase=$phase seconds=$((SECONDS-phase_started))"
           phase=linux_iso_download; phase_started=$SECONDS
+          echo "VM phase=$phase"
           iso_img="$WORKDIR/${ROLE}.iso"
           curl --fail --location --silent --show-error --continue-at - --retry 5 --retry-delay 5 --retry-all-errors \
             --connect-timeout 30 --max-time 1800 "$ISO_URL" -o "$iso_img"
@@ -1184,7 +1191,8 @@ jobs:
             runner_args+=(--live-efi-disk "$live_efi_disk")
           fi
           echo "VM timing phase=$phase seconds=$((SECONDS-phase_started))"
-          phase=lifecycle
+          phase=lifecycle; phase_started=$SECONDS
+          linux_preparation_seconds=$((phase_started-preparation_started))
           capture_args=()
           if [[ "$BENCHMARK_TARGETED" == true ]]; then
             capture_args+=(--save-targeted-checkpoint)
@@ -1208,11 +1216,15 @@ jobs:
                 --receipt "$WORKDIR/targeted/sample-$sample.json" || targeted_rc=$?
             done
             jq -n --slurpfile cold evidence/lifecycle-receipt.json \
+              --argjson windows_preparation_seconds "$WINDOWS_PREPARATION_SECONDS" \
+              --argjson linux_preparation_seconds "$linux_preparation_seconds" \
               --slurpfile s1 "$WORKDIR/targeted/sample-1.json" \
               --slurpfile s2 "$WORKDIR/targeted/sample-2.json" \
               --slurpfile s3 "$WORKDIR/targeted/sample-3.json" '
                 {distro: $cold[0].distro, acceleration: $cold[0].qemu_accel,
                  cold_through_handoff_seconds: $cold[0].phases[1].finished_at_seconds,
+                 windows_preparation_seconds: $windows_preparation_seconds,
+                 linux_preparation_seconds: $linux_preparation_seconds,
                  warm_samples: ([$s1[0],$s2[0],$s3[0]] | map({elapsed_seconds, targeted_verified}))}
                 | if all(.warm_samples[]; .targeted_verified) then
                     .warm_median_seconds = ([.warm_samples[].elapsed_seconds] | sort | .[1])
