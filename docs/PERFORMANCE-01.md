@@ -8,9 +8,9 @@ A inspeção usou o commit `51e53387d2803e4e931d2becba47532878c9fca2`. Os tempos
 | --- | ---: | ---: | ---: | --- |
 | [51971409004](https://github.com/LMhdez/gaslux/actions/runs/51971409004) | 145 s | 373 s | 118,64 s, falhou no collector | KVM |
 | [51974141990](https://github.com/LMhdez/gaslux/actions/runs/51974141990) | 266 s | 777 s | 101,94 s, falhou no collector | KVM |
-| [51982134952](https://github.com/LMhdez/gaslux/actions/runs/51982134952) | 226 s | Em execução na inspeção | Recibo indisponível na inspeção | Pendente |
+| [51982134952](https://github.com/LMhdez/gaslux/actions/runs/51982134952) | 226 s | 5 382 s | 4 200,12 s, timeout antes da resposta do collector | KVM |
 
-A mediana do passo Windows foi 226 s. Os dois recibos usam a opção explícita `-accel kvm`, chegaram ao collector e não têm fallback TCG na linha de comando. Nenhum destes dois recibos contém uma medição bem-sucedida de instalação, reinício Linux, atualização ou rollback. O passo agregado inclui download da ISO, bootstrap e seed, além de QEMU. A diferença entre o passo e a fase Windows não permite atribuir segundos a cada operação. Nenhum valor desta tabela é uma amostra de uma iteração que chegou ao handoff.
+A mediana do passo Windows foi 226 s. Os três recibos usam a opção explícita `-accel kvm`, sem fallback TCG na linha de comando. O terceiro serial só mostra o arranque em OVMF. A espera pelo primeiro marcador fica agora limitada ao timeout normal da fase, por omissão 300 s, com os 4 200 s reservados à execução do produto após o collector responder. Nenhum destes recibos contém uma medição bem-sucedida de instalação, reinício Linux, atualização ou rollback. O passo agregado inclui download da ISO, bootstrap e seed, além de QEMU. A diferença entre o passo e a fase Windows não permite atribuir segundos a cada operação. Nenhum valor desta tabela é uma amostra de uma iteração que chegou ao handoff.
 
 O workflow mede agora download, hash de transporte, descompressão e hash QCOW2 em separado. Mede também download da ISO, preparação EFI e preparação do guest. O runner emite o hash e as fases do guest com tempo monotónico, confirma a aceleração com QMP e repete o último marco confirmado a cada 30 segundos. A fase de atualização divide a aplicação e a verificação após reboot. O boot Windows pós-uninstall tem uma fase própria.
 

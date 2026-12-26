@@ -497,12 +497,17 @@ class SerialConsole:
                 self.log_fh.close()
 
 
+class WindowsCollectorStartupTimeout(TimeoutError):
+    """The guest never reached its collector request boundary."""
+
+
 def request_windows_collector_phase(
-    console: SerialConsole, phase: str, run_id: str, *, timeout_s: float
+    console: SerialConsole, phase: str, run_id: str, *, timeout_s: float,
+    startup_timeout_s: float | None = None, on_ready=None,
 ) -> None:
     if phase not in {"baseline", "return", "post_uninstall"} or not RUN_ID_RE.fullmatch(run_id):
         raise HarnessError("Invalid Windows collector phase or run ID")
-    deadline = time.monotonic() + timeout_s
+    deadline = time.monotonic() + (timeout_s if startup_timeout_s is None else startup_timeout_s)
 
     def await_line(line: str) -> None:
         remaining = deadline - time.monotonic()
@@ -526,7 +531,14 @@ def request_windows_collector_phase(
         )):
             raise HarnessError("Missing or ambiguous Windows collector phase marker")
 
-    await_line(f"GASLUX_COLLECTOR_WAIT={phase}:{run_id}")
+    try:
+        await_line(f"GASLUX_COLLECTOR_WAIT={phase}:{run_id}")
+    except TimeoutError as exc:
+        raise WindowsCollectorStartupTimeout("Windows collector startup did not reach its ready marker") from exc
+    if startup_timeout_s is not None:
+        deadline = time.monotonic() + timeout_s
+    if on_ready is not None:
+        on_ready("windows_collector_ready", "collector_run_and_phase_matched")
     console.sendline(f"GASLUX_COLLECTOR_REQUEST={phase}:{run_id}")
     await_line(f"GASLUX_SHUTDOWN_REQUEST={phase}")
 
@@ -627,7 +639,7 @@ def build_live_boot_efi_disk(distro: str, iso_path: Path, work_dir: Path,
         boot_args = "root=live:LABEL=Nobara-44 rd.live.image ro"
     elif key in ("mint", "zorin"):
         kernel = "casper/vmlinuz"
-        initrd = "casper/initrd.lz"
+        initrd = "casper/initrd.zstd" if key == "zorin" else "casper/initrd.lz"
         boot_args = "boot=casper live-media-path=/casper"
         if extra_boot_args:
             boot_args = f"{boot_args} {extra_boot_args}"
@@ -2563,7 +2575,10 @@ def _run_lifecycle(args: argparse.Namespace, progress: LifecycleProgress) -> dic
                         else:
                             if coordinated_phase is not None and console is not None:
                                 request_windows_collector_phase(
-                                    console, coordinated_phase, run_id, timeout_s=phase_timeout
+                                    console, coordinated_phase, run_id, timeout_s=phase_timeout,
+                                    startup_timeout_s=(args.phase_timeout_seconds
+                                                       if coordinated_phase == "baseline" and run_product else None),
+                                    on_ready=progress.advance,
                                 )
                             matched_all, matched, missing = wait_for_serial_markers(
                                 serial_log,
@@ -2788,6 +2803,8 @@ def _run_lifecycle(args: argparse.Namespace, progress: LifecycleProgress) -> dic
                 diagnosis = "windows_identity_failed"
             elif offline_error:
                 diagnosis = "offline_bcd_failed"
+            elif "windows_collector_startup" in missing:
+                diagnosis = "windows_collector_startup_timeout"
             elif "windows_clean_shutdown" in missing:
                 diagnosis = "windows_shutdown_failed"
             elif "linux_clean_shutdown" in missing:
