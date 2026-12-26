@@ -81,6 +81,15 @@ namespace Libertix
                 return;
             }
 
+            // An unattended session has no user to answer a close confirmation.
+            // The controller owns the process lifetime from here.
+            if (UnattendedWorkflow.IsEnabled)
+            {
+                _allowClose = true;
+                base.OnClosing(e);
+                return;
+            }
+
             if (_installationState.IsInstallationRunning)
             {
                 e.Cancel = true;

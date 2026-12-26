@@ -566,6 +566,52 @@ finally:
                     runner.prepare_owned_windows_collector(overlay, backing, collector, "run-1")
                 qemu.assert_not_called()
 
+    def test_collector_command_pins_the_expected_product_digest(self):
+        with tempfile.TemporaryDirectory() as tmp, ExitStack() as stack:
+            root = Path(tmp).resolve()
+            overlay, backing, collector = root / "overlay.qcow2", root / "base.qcow2", root / "collector.ps1"
+            backing.write_bytes(self.qcow_header())
+            collector.write_text("collector", encoding="utf-8")
+            if os.name != "posix":
+                stack.enter_context(mock.patch.object(
+                    runner, "_private_chain_workspace", return_value=(root, backing.stat().st_uid)
+                ))
+                stack.enter_context(mock.patch.object(runner.os, "O_NOFOLLOW", 0, create=True))
+
+            def create(command, **kwargs):
+                if command[0] == "qemu-img":
+                    overlay.write_bytes(self.qcow_header(backing))
+
+            product = {
+                "run_product": True,
+                "distribution": "mint",
+                "linux_size_gib": 32,
+                "linux_username": "gaslux",
+                "linux_password": "Gaslux-" + "a" * 32,
+                "computer_name": "gaslux-lab",
+            }
+            with mock.patch.object(runner.subprocess, "run", side_effect=create):
+                runner.create_owned_overlay(overlay, backing)
+            with mock.patch.object(runner.subprocess, "run", side_effect=create) as customize:
+                runner.prepare_owned_windows_collector(
+                    overlay, backing, collector, "run-1",
+                    expected_product_sha256="b" * 64, **product,
+                )
+                command = customize.call_args.args[0]
+                self.assertEqual(command[0], "virt-customize")
+                firstboot = command[command.index("--firstboot-command") + 1]
+                self.assertIn("-ExpectedProductSha256 " + "b" * 64, firstboot)
+
+            with mock.patch.object(runner.subprocess, "run") as run:
+                with self.assertRaisesRegex(
+                    runner.HarnessError, "Invalid unattended product parameters"
+                ):
+                    runner.prepare_owned_windows_collector(
+                        overlay, backing, collector, "run-1",
+                        expected_product_sha256="", **product,
+                    )
+                run.assert_not_called()
+
     @unittest.skipUnless(os.name == "posix", "Private workspace enforcement requires POSIX")
     def test_owned_chain_rejects_symlink_and_nonprivate_workspace(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -1945,5 +1991,381 @@ finally:
         self.assertNotIn("github.event.pull_request.head.sha", lifecycle)
 
 
+class ExecutedProductTests(unittest.TestCase):
+    GIB = 1024 ** 3
+
+    def _plan(self) -> dict:
+        return {
+            "schemaVersion": 5,
+            "planId": "a" * 32,
+            "firmware": "uefi",
+            "distribution": {"id": "mint"},
+            "runtime": {"recoveryRunId": "a" * 32},
+            "disk": {
+                "number": 0,
+                "sizeBytes": 100 * self.GIB,
+                "logicalSectorSizeBytes": 512,
+                "partitionStyle": "GPT",
+                "windows": {"number": 3, "offsetBytes": 1 << 20, "sizeBytes": 60 * self.GIB},
+                "boot": {
+                    "number": 1,
+                    "offsetBytes": 60 * self.GIB + (1 << 20),
+                    "sizeBytes": 100 << 20,
+                },
+                "recovery": {"number": 4, "offsetBytes": 61 * self.GIB, "sizeBytes": self.GIB},
+                "installer": {
+                    "finalOffsetBytes": 62 * self.GIB,
+                    "finalSizeBytes": 32 * self.GIB,
+                    "stagingSizeBytes": 34 * self.GIB,
+                    "resizeMode": "windows-online",
+                },
+            },
+            "allocation": {"sizeBytes": 100 * self.GIB},
+        }
+
+    def _run(self) -> dict:
+        ack = {"schemaVersion": 1, "sequence": 2, "transactionId": "a" * 32}
+        raw = json.dumps(ack, separators=(",", ":")).encode("utf-8")
+        return {
+            "executed": True,
+            "transaction_id": "a" * 32,
+            "exe_sha256": "b" * 64,
+            "sequence": 2,
+            "product_exit_code": 0,
+            "ack_consumed": True,
+            "stages": ["compatibility-running", "reboot-ready"],
+            "ack": ack,
+            "ack_sha256": hashlib.sha256(raw).hexdigest(),
+            "ack_raw_b64": base64.b64encode(raw).decode("ascii"),
+            "plan_sha256": "2" * 64,
+            "ledger_sha256": "3" * 64,
+            "baseline_sha256": "4" * 64,
+            "observation": {"recoveryRunId": "a" * 32},
+        }
+
+    def _documents(self, plan: dict | None = None, state: dict | None = None) -> dict:
+        plan = plan or self._plan()
+        state = state or {"planId": "a" * 32, "status": "in-progress"}
+        baseline = {"planId": "a" * 32}
+        claims = {
+            "plan": ("2" * 64, plan),
+            "state": ("3" * 64, state),
+            "baseline": ("4" * 64, baseline),
+        }
+        return {
+            key: {
+                "name": name,
+                "sha256": digest,
+                "text": json.dumps(document),
+            }
+            for key, (digest, document) in claims.items()
+            for name in (key,)
+        }
+
+    def test_executed_product_binds_offline_plan_and_ledger(self):
+        report = runner.verify_executed_product(
+            self._run(),
+            self._documents(),
+            expected_exe_sha256="b" * 64,
+            expected_distro="mint",
+            disk_size_bytes=100 * self.GIB,
+        )
+        self.assertTrue(report["executed"])
+        self.assertTrue(report["plan_geometry_verified"])
+        self.assertEqual(report["transaction_id"], "a" * 32)
+        self.assertEqual(report["plan"]["planId"], "a" * 32)
+
+    def test_executed_product_rejects_tampered_or_unbound_documents(self):
+        documents = self._documents()
+        documents["plan"] = {**documents["plan"], "sha256": "9" * 64}
+        with self.assertRaisesRegex(runner.HarnessError, "digest differs"):
+            runner.verify_executed_product(
+                self._run(), documents, expected_exe_sha256="b" * 64,
+                expected_distro="mint", disk_size_bytes=100 * self.GIB,
+            )
+        with self.assertRaisesRegex(runner.HarnessError, "executable"):
+            runner.verify_executed_product(
+                self._run(), self._documents(), expected_exe_sha256="c" * 64,
+                expected_distro="mint", disk_size_bytes=100 * self.GIB,
+            )
+        with self.assertRaisesRegex(runner.HarnessError, "distribution"):
+            runner.verify_executed_product(
+                self._run(), self._documents(), expected_exe_sha256="b" * 64,
+                expected_distro="zorin", disk_size_bytes=100 * self.GIB,
+            )
+        with self.assertRaisesRegex(runner.HarnessError, "does not fit"):
+            runner.verify_executed_product(
+                self._run(), self._documents(), expected_exe_sha256="b" * 64,
+                expected_distro="mint", disk_size_bytes=90 * self.GIB,
+            )
+
+    def test_guest_network_is_egress_only_and_only_when_requested(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            base = dict(
+                overlay=root / "overlay.qcow2",
+                firmware="uefi-gpt",
+                kvm_available=False,
+                memory_mb=1024,
+                cpus=1,
+                serial_log=root / "s.log",
+                ovmf_code=root / "CODE.fd",
+                ovmf_vars_copy=root / "VARS.fd",
+            )
+            self.assertNotIn("gasluxnet", runner.build_phase_qemu_command(**base))
+            cmd = runner.build_phase_qemu_command(**base, guest_network=True)
+            self.assertIn("user,id=gasluxnet", cmd)
+            self.assertFalse(any("hostfwd" in item for item in cmd))
+
+
 if __name__ == "__main__":
     unittest.main()
+
+
+class CheckpointChainTests(unittest.TestCase):
+    """The product ACK and the controller receipt are separate documents."""
+
+    RUN_ID = "run-20261226-01"
+    TXN = "0123456789abcdef0123456789abcdef"
+    ACK_SHA = "a" * 64
+    PLAN_SHA = "b" * 64
+    LEDGER_SHA = "c" * 64
+    BASELINE_SHA = "d" * 64
+
+    def _checkpoint(self, tmp_path: Path):
+        controller = runner.checkpoint_controller
+        layer = controller.CheckpointLayer(
+            index=0, role="top", source_path="/w/overlay.qcow2",
+            copy_name="overlay.qcow2", dev=1, ino=2, size=3,
+            sha256="e" * 64, header_version=3, virtual_size=1 << 30,
+            backing_path=None,
+        )
+        checkpoint = controller.PreLinuxCheckpoint(
+            run_id=self.RUN_ID, candidate_head="f" * 40, platform="linux",
+            distro="mint", iso_sha256="1" * 64, layers=(layer,),
+            ovmf={"vars": None, "code_sha256": None}, transport={},
+            process={}, source={"authenticated": True, "sha256": "2" * 64,
+                                "reason": None},
+            directory=tmp_path, checkpoint_id="", transaction_id=self.TXN,
+        )
+        return controller.PreLinuxCheckpoint(
+            **{**checkpoint.__dict__, "checkpoint_id": checkpoint.computed_id()}
+        )
+
+    def _plan(self):
+        return {
+            "planId": self.TXN,
+            "runtime": {"recoveryRunId": self.TXN},
+            "disk": {"number": 0, "uniqueId": "0123456789abcdef"},
+        }
+
+    def _state(self):
+        return {"planId": self.TXN}
+
+    def _ack(self):
+        return {"schemaVersion": 1, "sequence": 4, "transactionId": self.TXN}
+
+    def _product(self, checkpoint):
+        controller = runner.checkpoint_controller
+        ack = self._ack()
+        raw = json.dumps(ack, separators=(",", ":")).encode("utf-8")
+        ack_sha = hashlib.sha256(raw).hexdigest()
+        product = {
+            "executed": True,
+            "transaction_id": self.TXN,
+            "accepted_ack": ack,
+            "accepted_ack_sha256": ack_sha,
+            "accepted_ack_raw_b64": base64.b64encode(raw).decode("ascii"),
+            "plan_sha256": self.PLAN_SHA,
+            "ledger_sha256": self.LEDGER_SHA,
+            "baseline_sha256": self.BASELINE_SHA,
+            "product_exit_code": 0,
+            "ack_consumed": True,
+        }
+        receipt = controller.build_controller_checkpoint_ack(
+            run_id=self.RUN_ID, accepted_ack=ack,
+            accepted_ack_sha256=ack_sha, plan=self._plan(),
+            state=self._state(), checkpoint=checkpoint,
+            plan_sha256=self.PLAN_SHA, ledger_sha256=self.LEDGER_SHA,
+            baseline_sha256=self.BASELINE_SHA,
+        )
+        return product, receipt
+
+    def test_chain_binds_product_ack_to_the_later_controller_receipt(self):
+        controller = runner.checkpoint_controller
+        with tempfile.TemporaryDirectory() as raw_dir:
+            checkpoint = self._checkpoint(Path(raw_dir))
+            product, receipt = self._product(checkpoint)
+            self.assertNotIn("checkpointId", product["accepted_ack"])
+            self.assertEqual(receipt["checkpoint_id"], checkpoint.checkpoint_id)
+            self.assertTrue(receipt["linux_media_authorized"])
+            self.assertEqual(
+                receipt["accepted_product_ack"]["sha256"],
+                product["accepted_ack_sha256"],
+            )
+            chain = controller.verify_checkpoint_chain(
+                run_id=self.RUN_ID, product=product, controller_ack=receipt,
+                plan=self._plan(), state=self._state(), checkpoint=checkpoint,
+            )
+            self.assertTrue(chain["verified"], chain["steps"])
+            self.assertGreaterEqual(len(chain["steps"]), 7)
+
+            # An enriched product ACK is refused: the host must not present its
+            # own document as accepted by the product.
+            enriched = {**product["accepted_ack"], "checkpointId": checkpoint.checkpoint_id}
+            with self.assertRaises(Exception):
+                controller.build_controller_checkpoint_ack(
+                    run_id=self.RUN_ID, accepted_ack=enriched,
+                    accepted_ack_sha256=product["accepted_ack_sha256"],
+                    plan=self._plan(), state=self._state(), checkpoint=checkpoint,
+                    plan_sha256=self.PLAN_SHA, ledger_sha256=self.LEDGER_SHA,
+                    baseline_sha256=self.BASELINE_SHA,
+                )
+
+    def test_chain_rejects_a_receipt_that_quotes_another_ack(self):
+        controller = runner.checkpoint_controller
+        with tempfile.TemporaryDirectory() as raw_dir:
+            checkpoint = self._checkpoint(Path(raw_dir))
+            product, receipt = self._product(checkpoint)
+            receipt["accepted_product_ack"]["sha256"] = "9" * 64
+            chain = controller.verify_checkpoint_chain(
+                run_id=self.RUN_ID, product=product, controller_ack=receipt,
+                plan=self._plan(), state=self._state(), checkpoint=checkpoint,
+            )
+            self.assertFalse(chain["verified"])
+            failed = {step["step"] for step in chain["steps"] if not step["verified"]}
+            self.assertIn("controller_receipt_quotes_ack", failed)
+
+    def test_chain_requires_a_consumed_ack_and_a_clean_product_exit(self):
+        controller = runner.checkpoint_controller
+        with tempfile.TemporaryDirectory() as raw_dir:
+            checkpoint = self._checkpoint(Path(raw_dir))
+            product, receipt = self._product(checkpoint)
+            for change in (
+                {"ack_consumed": False},
+                {"product_exit_code": 1},
+                {"ack_consumed": None, "product_exit_code": None},
+            ):
+                with self.subTest(change=change):
+                    chain = controller.verify_checkpoint_chain(
+                        run_id=self.RUN_ID, product={**product, **change},
+                        controller_ack=receipt, plan=self._plan(),
+                        state=self._state(), checkpoint=checkpoint,
+                    )
+                    self.assertFalse(chain["verified"])
+                    failed = {
+                        step["step"] for step in chain["steps"] if not step["verified"]
+                    }
+                    self.assertIn("product_ack_consumed", failed)
+
+    def test_chain_rejects_another_run_or_transaction(self):
+        controller = runner.checkpoint_controller
+        with tempfile.TemporaryDirectory() as raw_dir:
+            checkpoint = self._checkpoint(Path(raw_dir))
+            product, receipt = self._product(checkpoint)
+            other_run = controller.verify_checkpoint_chain(
+                run_id="run-other", product=product, controller_ack=receipt,
+                plan=self._plan(), state=self._state(), checkpoint=checkpoint,
+            )
+            self.assertFalse(other_run["verified"])
+            self.assertIn(
+                "checkpoint_binding",
+                {step["step"] for step in other_run["steps"] if not step["verified"]},
+            )
+            other_txn = {**product, "transaction_id": "3" * 32}
+            wrong = controller.verify_checkpoint_chain(
+                run_id=self.RUN_ID, product=other_txn, controller_ack=receipt,
+                plan=self._plan(), state=self._state(), checkpoint=checkpoint,
+            )
+            self.assertFalse(wrong["verified"])
+
+
+class GuestNetworkIsolationTests(unittest.TestCase):
+
+    def test_audit_accepts_only_dns_stubs_and_fails_closed(self):
+        with mock.patch.object(
+            runner, "host_loopback_listeners",
+            return_value=["127.0.0.53:53", "127.0.0.54:53"],
+        ):
+            audit = runner.audit_guest_network_isolation()
+        self.assertTrue(audit["isolated"])
+        self.assertEqual(audit["unexpected_host_loopback_listeners"], [])
+        self.assertFalse(audit["host_forwarding"])
+        self.assertEqual(audit["inbound_ports"], [])
+
+        with mock.patch.object(
+            runner, "host_loopback_listeners",
+            return_value=["127.0.0.53:53", "127.0.0.1:22"],
+        ):
+            audit = runner.audit_guest_network_isolation()
+        self.assertFalse(audit["isolated"])
+        self.assertEqual(audit["unexpected_host_loopback_listeners"], ["127.0.0.1:22"])
+
+    def test_listener_audit_parses_proc_net_tcp(self):
+        tcp = (
+            "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n"
+            "   0: 0100007F:0016 00000000:0000 0A 00000000:00000000 00:00000000 00000000     0        0 1 1\n"
+            "   1: 3500007F:0035 00000000:0000 0A 00000000:00000000 00:00000000 00000000     0        0 2 1\n"
+            "   2: 0100007F:1F90 0100007F:D431 01 00000000:00000000 00:00000000 00000000     0        0 3 1\n"
+        )
+        real_read_text = Path.read_text
+
+        def fake_read_text(self, *args, **kwargs):
+            if str(self) == "/proc/net/tcp":
+                return tcp
+            if str(self) == "/proc/net/tcp6":
+                return tcp.splitlines()[0] + "\n"
+            return real_read_text(self, *args, **kwargs)
+
+        with mock.patch.object(Path, "read_text", fake_read_text):
+            listeners = runner.host_loopback_listeners()
+        self.assertEqual(listeners, ["127.0.0.1:22", "127.0.0.53:53"])
+
+    def test_audit_fails_closed_when_the_listener_table_is_unreadable(self):
+        real_read_text = Path.read_text
+
+        def denied(self, *args, **kwargs):
+            if str(self) in ("/proc/net/tcp", "/proc/net/tcp6"):
+                raise OSError("permission denied")
+            return real_read_text(self, *args, **kwargs)
+
+        with mock.patch.object(Path, "read_text", denied):
+            with self.assertRaisesRegex(runner.HarnessError, "cannot read"):
+                runner.audit_guest_network_isolation()
+
+    def test_audit_fails_closed_on_a_malformed_listener_row(self):
+        real_read_text = Path.read_text
+
+        def malformed(self, *args, **kwargs):
+            if str(self) == "/proc/net/tcp":
+                return "  sl  local_address rem_address   st\n   0: broken\n"
+            if str(self) == "/proc/net/tcp6":
+                return "  sl  local_address rem_address   st\n"
+            return real_read_text(self, *args, **kwargs)
+
+        with mock.patch.object(Path, "read_text", malformed):
+            with self.assertRaisesRegex(runner.HarnessError, "malformed"):
+                runner.audit_guest_network_isolation()
+
+    def test_audit_rejects_host_forwarding_and_extra_netdevs(self):
+        qemu = [
+            "qemu-system-x86_64",
+            "-netdev", "user,id=gasluxnet",
+            "-device", "virtio-net-pci,netdev=gasluxnet",
+        ]
+        with mock.patch.object(runner, "host_loopback_listeners", return_value=[]):
+            audit = runner.audit_guest_network_isolation(qemu_command=qemu)
+            self.assertTrue(audit["isolated"])
+            self.assertFalse(audit["host_forwarding"])
+
+            forwarded = qemu + ["-netdev", "user,id=ssh,hostfwd=tcp:127.0.0.1:2222-:22"]
+            audit = runner.audit_guest_network_isolation(qemu_command=forwarded)
+            self.assertFalse(audit["isolated"])
+            self.assertTrue(audit["host_forwarding"])
+            self.assertIn("hostfwd=", audit["inbound_ports"])
+
+            shared = qemu + ["-virtfs", "local,path=/,mount_tag=host"]
+            audit = runner.audit_guest_network_isolation(qemu_command=shared)
+            self.assertFalse(audit["isolated"])
+            self.assertFalse(runner.verify_guest_network_command(shared)["verified"])
+            self.assertTrue(runner.verify_guest_network_command(qemu)["verified"])

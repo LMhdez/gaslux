@@ -86,6 +86,10 @@ namespace Libertix.Installation
             {
                 await UnattendedWorkflow.PublishStageAndWaitAsync("reboot-ready");
                 _view.SetRebootEnabled(true);
+                // No interactive user exists. Close the product window so the
+                // controller's clean Windows shutdown cannot be blocked by the
+                // application's cancel-closing guard.
+                UnattendedWorkflow.RequestProcessExit();
             }
             catch (Exception ex)
             {

@@ -1617,3 +1617,193 @@ Local checks: `test_gaslux_qemu_checkpoint_controller`,
 `test_gaslux_vm_matrix_workflow` = 123 tests OK (skipped=2: need `qemu-img` /
 `qemu-system-x86_64`, which the `workflow_contract` job on a PR to `main`
 installs and runs).
+
+### AC2 — the real product runs inside the Windows guest (2026-12-26 UTC)
+
+The protected job no longer only copies `Libertix.exe` to the seed disk. The
+same guest collector that already emits the integrity markers starts the real
+compiled product in the baseline Windows boot:
+
+1. The collector locates `Libertix.exe` on the `GASLUXSEED` volume, hashes it
+   and requires the size and the bound SHA-256. The expected digest comes from
+   the verified build manifest as `-ExpectedProductSha256`, and a mismatch
+   throws before `Start-Process` runs the product. The guest also normalises
+   the real `SystemDrive` form (`C:` and `C:\`) before it reads the system
+   disk for the destructive consent; `PowerShell.Tests/LinuxMediaConsent.Tests.ps1`
+   exercises both behaviours with mocks.
+2. It writes `%ProgramData%\Libertix\Automation\gaslux-unattended.json` and
+   starts `Libertix.exe --unattended --unattended-config <path>`.
+3. It polls `gaslux-unattended.status.json`. Each new stage must increment the
+   sequence by exactly one. The collector writes the matching structured
+   acknowledgement, so the product never waits on a human click. The only
+   dialog in the unattended path, the destructive-install warning, does **not**
+   treat the stage ACK as consent. At `warning-ready` the ACK must also carry
+   `consent {transactionId, disk, operation: "destructive-install"}`. The guest
+   reads the disk number and `UniqueId` of the system disk (the same source as
+   the compatibility preflight) and the product compares that value with its
+   own verified system disk. The consent is bound once. A missing, wrong,
+   different-transaction or repeated consent keeps the dialog open until the
+   deadline and then fails the run. The interactive keyboard path is unchanged.
+4. At `reboot-ready` the collector emits the transaction id and the written
+   ACK. A written ACK is not an accepted ACK: the collector waits for the
+   product to exit, requires exit code 0, requires that the final status is
+   still this `reboot-ready` sequence (no `failed` stage) and only then emits
+   `GASLUX_PRODUCT_EXIT_CODE=0`, `GASLUX_PRODUCT_ACK_CONSUMED=1` and one
+   `GASLUX_PRODUCT_OBSERVATION_V1` receipt that holds the product executable
+   SHA-256, the acceptance fields and the SHA-256 of the plan, the ledger, the
+   baseline and the transaction file read from the guest volume.
+   `parse_product_run` and `verify_executed_product` reject a run without the
+   clean exit and the consumed ACK.
+5. The guest then requests its explicit clean shutdown. The host verifies the
+   QMP shutdown, the normal exit, the offline BCD, and captures the verified
+   pre-Linux checkpoint with the guest transaction id.
+6. After the QEMU process has exited, the runner reads
+   `%ProgramData%\Libertix\UefiRecovery\<id>\installation-plan.json`,
+   `installation-state.json` and `storage-before-installation.json` from the
+   stopped overlay with libguestfs (read-only). The digests must equal the
+   guest receipt, both documents must carry the same `planId`, the plan
+   `runtime.recoveryRunId` must match, and the plan must fit the qcow2 virtual
+   disk size (`verify_plan_geometry`).
+7. The host keeps two separate documents. `product-reboot-ready-ack.json` is
+   the exact ACK the product accepted: it has exactly `schemaVersion`,
+   `sequence` and `transactionId`, is written byte for byte from the guest
+   ACK and is published with its SHA-256. `controller-checkpoint-ack.json` is
+   the later host receipt: schema `gaslux-controller-checkpoint-ack-v1`, run
+   id, transaction id, plan id, plan/ledger/baseline digests, the quoted ACK
+   sequence and SHA-256, the captured `checkpointId` and
+   `linuxMediaAuthorized: true`. The receipt never claims it was accepted by
+   the product, and the product ACK never contains a checkpoint field.
+   `build_controller_checkpoint_ack` refuses an ACK with any extra field.
+   `verify_checkpoint_chain` recomputes each causal step from the documents
+   (`product_ack_exact`, `product_transaction`, `plan_binding`,
+   `ledger_binding`, `product_ack_consumed`, `controller_receipt_quotes_ack`,
+   `checkpoint_binding`, `linux_media_authorization`, `no_circular_dependency`)
+   and the gate
+   requires `checkpoint_chain.verified` and
+   `network_isolation_verified`. `host_transaction_binding` still checks the
+   receipt against the captured checkpoint and the run id.
+
+Ordering has no circular dependency on the supported UEFI path:
+
+- Windows preparation, plan and ledger creation, and `reboot-ready` finish
+  **before** the clean Windows shutdown. The `reboot-ready` ACK does not need
+  a checkpoint id.
+- The checkpoint is cut **after** that shutdown, from a stopped guest, so its
+  bytes are consistent. It carries the transaction id but no Linux media has
+  booted yet.
+- The checkpoint ACK is produced **after** the capture and verification. The
+  product does not need it to prepare Windows.
+- Linux media reaches a QEMU process only for the `linux_install_handoff`
+  phase, from the child overlay of the verified checkpoint
+  (`assert_guest_media_gated`).
+- The product's own `checkpoint-required` barrier stays a BIOS-path gate. The
+  harness rejects BIOS/MBR before any guest starts, so it cannot deadlock the
+  supported path. If a future BIOS harness needs it, the cut has to become a
+  live QMP snapshot before the in-Windows publish; that is not claimed here.
+
+Provenance of the private Windows media:
+
+- `GASLUX_PRIVATE_WIN_MEDIA_SHA256` pins the downloaded object. If that object
+  is a raw QCOW2 file, it is also the decompressed reference and no second
+  secret is needed.
+- If the object is `.zst`, the compressed digest cannot yield the decompressed
+  digest. No other trusted reference for the decompressed image exists in the
+  repository, so `GASLUX_PRIVATE_WIN_DECOMPRESSED_SHA256` is necessary for
+  that transport. It is not a duplicate: it pins the bytes QEMU actually
+  opens. Storing the media as raw QCOW2 removes the need for it.
+
+SSH and serial proof are distinct:
+
+- The serial `GASLUX_GUEST_AUTH=root:<boot id>:<run id>` marker proves the
+  effective guest user after a console login. It is not cryptographic guest
+  authentication and it is not shown to the Windows guest.
+- `prove_ssh_guest_authenticated` is the cryptographic path: per-run ED25519
+  client key, pinned host key in `known_hosts`, loopback-only forwarding and a
+  run-bound token. The Mint/Zorin guest is not assumed to run `sshd`, so the
+  receipt keeps the two facts separate and the gate requires the serial proof
+  for the Linux phase.
+
+Guest network and the real Linux update:
+
+- The Windows product needs the signed catalog and the ISO download, and the
+  installed Linux update needs its package repositories. Only
+  `base_windows_boot` (product) and `update_apply` (package update) receive a
+  NIC. Both use QEMU user networking with no host forwarding, no inbound port
+  and no host filesystem export. No other phase has a NIC.
+- QEMU user networking maps the guest gateway `10.0.2.2` to the host loopback.
+  Before an egress phase starts, `audit_guest_network_isolation` reads
+  `/proc/net/tcp{,6}` and fails closed if a host loopback listener exists other
+  than the local DNS stubs (`127.0.0.53:53`, `127.0.0.54:53`, `[::1]:53`). An
+  unreadable table or a malformed row also fails closed; the audit never
+  reports isolation it did not read.
+- The same audit checks the real QEMU arguments: exactly one
+  `user,id=gasluxnet` netdev, the matching virtio device, and no `hostfwd`,
+  `guestfwd`, `-virtfs`, `-fsdev`, `-redir`, `-smb`, tap or bridge argument.
+  The audit runs again right after QEMU starts, so a listener that appears
+  while the guest NIC is live also fails the phase. Both audits are recorded
+  per phase and `network_isolation_verified` is required by the gate.
+- The protected job brings Tailscale down after the media download and
+  verifies `BackendState == "Stopped"` before any QEMU process starts, so the
+  guest cannot reach the private tailnet.
+- ISO download on the host happens before the checkpoint, but boot and
+  installation remain gated: media is attached only for
+  `linux_install_handoff`, only with a verified pre-Linux checkpoint, from the
+  child overlay (`assert_guest_media_gated`). The Windows product only stages
+  the ISO on a data partition; it does not boot it.
+- The update is a real `apt` upgrade on the installed system
+  (`update_apply`), and `update_verify` requires a changed package version and
+  a new boot id. Nothing is simulated.
+
+Windows geometry and the authorized resize:
+
+- The plan is created by the product from the live Windows geometry. The host
+  now re-checks it against the observed disk: `disk.sizeBytes` and
+  `allocation.sizeBytes` must equal the qcow2 virtual size, every protected
+  extent must be sector aligned and inside the disk, the installer extent must
+  not overlap Windows, boot or recovery, staging must be at least the final
+  size, and the Linux size must be at least the policy minimum. A plan that
+  cannot exist on the disk stops the run before any Linux boot.
+
+Remaining unverified items (honest limits):
+
+- No protected run has executed this path yet: it needs the enabled workflow,
+  the private media and the run secrets. The WPF product launched by a SYSTEM
+  startup task in session 0, the in-guest download time and the five-phase
+  budget are proven only by that run.
+- The Windows guest gets egress-only user networking for the baseline product
+  phase, because the product downloads its signed catalog and ISO. There is no
+  host forwarding and no inbound port. This is a deliberate change from the
+  network-free probe and is limited to that phase.
+- `release_eligible` stays false.
+
+CI result of the previously ignored PowerShell tests (run 51943276611,
+2026-12-26): `test_windows_integrity_collector` passed on windows-2022. The
+Pester suite ran and reported 7 pre-existing failures in the BootGuardian,
+native-taskkill and offline-registry helper tests. They are reported with
+`continue-on-error` and are not caused by the lifecycle code; the collector
+and product contracts stay blocking. They need a separate fix before the
+Pester suite can become a gate.
+
+### AC2b — Pester baseline and session 0 (2026-12-26 UTC)
+
+The seven Pester failures were compared with `main`: `PowerShell.Tests/`,
+`BootGuardian/` and `Scripts/` are byte-identical to `origin/main`
+(`git diff origin/main -- PowerShell.Tests BootGuardian Scripts` is empty), so
+the failures are pre-existing and not caused by #611. The cause is the host:
+the suite compiles embedded firmware fixtures with CodeDom and loads the native
+sharing helper with `Add-Type`, which needs .NET Framework. The step ran under
+`pwsh` (PowerShell 7). It now runs under Windows PowerShell 5.1 with Pester
+5.7.1 and no `continue-on-error`. The suite is a required step.
+
+Unattended session 0:
+
+- `SupportReportDialog` logs and returns instead of opening a modal window.
+- `MainWindow.OnClosing` allows the close without the confirmation dialog, so
+  the shutdown triggered after `reboot-ready` is not blocked.
+- After the controller accepts `reboot-ready`, the product requests its own
+  clean exit. Plan, state and ACK files remain on disk for the offline audit.
+- The destructive warning requires the explicit consent described above; the
+  plan creation re-checks that the bound consent covers the plan id and the
+  plan's own system disk.
+- Timeouts stay as they are: 3600 s product deadline, 4200 s phase deadline,
+  240 min job timeout. The real values are only proven in the protected run.

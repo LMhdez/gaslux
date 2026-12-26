@@ -139,6 +139,20 @@ namespace Libertix.Helpers
         }
     }
 
+    /// <summary>
+    /// Explicit authorization for one destructive operation. The unattended
+    /// acknowledgement alone is never consent: the controller must name this
+    /// transaction, the verified system disk and the destructive operation.
+    /// </summary>
+    public sealed class DestructiveConsent
+    {
+        public const string DestructiveOperation = "destructive-install";
+
+        public string TransactionId { get; set; }
+        public string Disk { get; set; }
+        public string Operation { get; set; }
+    }
+
     public static class UnattendedWorkflow
     {
         // VNC capture retries can exceed 45 seconds before the controller can acknowledge.
@@ -149,6 +163,7 @@ namespace Libertix.Helpers
         private static int _sequence;
         private static string _transactionId;
         private static string _checkpointId;
+        private static DestructiveConsent _destructiveConsent;
 
         public static UnattendedOptions Current =>
             ((App)System.Windows.Application.Current).RuntimeOptions.Unattended;
@@ -224,6 +239,106 @@ namespace Libertix.Helpers
             }
         }
 
+        internal static string DiskConsentKey(int diskNumber, string diskUniqueId)
+        {
+            if (diskNumber < 0 || string.IsNullOrWhiteSpace(diskUniqueId) ||
+                diskUniqueId.Length > 256 ||
+                !Regex.IsMatch(diskUniqueId, "^[A-Za-z0-9][A-Za-z0-9._:{}-]{1,255}$"))
+                throw new ArgumentException(
+                    "The verified system disk identity cannot be bound to a destructive consent.",
+                    nameof(diskUniqueId));
+            return string.Format(
+                CultureInfo.InvariantCulture, "{0}:{1}", diskNumber, diskUniqueId);
+        }
+
+        internal static bool IsWellFormedConsentDisk(string disk)
+        {
+            return !string.IsNullOrWhiteSpace(disk) && disk.Length <= 300 &&
+                Regex.IsMatch(disk, "^[0-9]{1,5}:[A-Za-z0-9][A-Za-z0-9._:{}-]{1,256}$");
+        }
+
+        /// <summary>
+        /// Binds exactly one destructive consent for this transaction. A second
+        /// binding, even with the same values, is refused so a replayed
+        /// acknowledgement can never authorize a further destructive step.
+        /// </summary>
+        internal static void BindDestructiveConsent(DestructiveConsent consent)
+        {
+            if (consent == null)
+                throw new ArgumentNullException(nameof(consent));
+            if (!IsLowercaseHex(consent.TransactionId, TransactionIdLength) ||
+                !TransactionIsBoundTo(consent.TransactionId))
+                throw new InvalidOperationException(
+                    "The destructive consent does not cover this installation transaction.");
+            if (!string.Equals(
+                consent.Operation, DestructiveConsent.DestructiveOperation, StringComparison.Ordinal))
+                throw new InvalidOperationException(
+                    "The destructive consent does not authorize the destructive installation operation.");
+            if (!IsWellFormedConsentDisk(consent.Disk))
+                throw new InvalidOperationException(
+                    "The destructive consent does not name a verified system disk.");
+            lock (Sync)
+            {
+                if (_destructiveConsent != null)
+                    throw new InvalidOperationException(
+                        "The unattended workflow already consumed a destructive consent.");
+                _destructiveConsent = new DestructiveConsent
+                {
+                    TransactionId = consent.TransactionId,
+                    Disk = consent.Disk,
+                    Operation = consent.Operation
+                };
+            }
+        }
+
+        internal static bool HasDestructiveConsent
+        {
+            get
+            {
+                lock (Sync)
+                    return _destructiveConsent != null;
+            }
+        }
+
+        internal static bool ConsentAuthorizes(
+            DestructiveConsent consent,
+            int diskNumber,
+            string diskUniqueId)
+        {
+            if (consent == null || diskUniqueId == null)
+                return false;
+            string diskKey;
+            try
+            {
+                diskKey = DiskConsentKey(diskNumber, diskUniqueId);
+            }
+            catch (ArgumentException)
+            {
+                return false;
+            }
+            return string.Equals(
+                    consent.TransactionId, TransactionId, StringComparison.Ordinal) &&
+                string.Equals(
+                    consent.Operation, DestructiveConsent.DestructiveOperation, StringComparison.Ordinal) &&
+                string.Equals(consent.Disk, diskKey, StringComparison.Ordinal);
+        }
+
+        /// <summary>
+        /// The plan may execute only when the single consumed consent covers this
+        /// plan id and the plan's own verified system disk.
+        /// </summary>
+        internal static bool PlanIsAuthorized(string planId, int diskNumber, string diskUniqueId)
+        {
+            if (!IsEnabled || planId == null)
+                return false;
+            DestructiveConsent consent;
+            lock (Sync)
+                consent = _destructiveConsent;
+            return consent != null &&
+                string.Equals(planId, TransactionId, StringComparison.Ordinal) &&
+                ConsentAuthorizes(consent, diskNumber, diskUniqueId);
+        }
+
         internal static string BuildStatusDocument(int sequence, string stage)
         {
             string transactionId = TransactionId;
@@ -254,7 +369,17 @@ namespace Libertix.Helpers
             int sequence,
             out string checkpointId)
         {
+            return TryReadAcknowledgement(text, sequence, out checkpointId, out _);
+        }
+
+        internal static bool TryReadAcknowledgement(
+            string text,
+            int sequence,
+            out string checkpointId,
+            out DestructiveConsent consent)
+        {
             checkpointId = null;
+            consent = null;
             string transactionId = TransactionId;
             if (string.IsNullOrWhiteSpace(text) || transactionId == null)
                 return false;
@@ -286,6 +411,31 @@ namespace Libertix.Helpers
                             return false;
                         checkpointId = checkpointElement.GetString();
                     }
+                    if (root.TryGetProperty("consent", out JsonElement consentElement))
+                    {
+                        if (consentElement.ValueKind != JsonValueKind.Object)
+                            return false;
+                        if (!consentElement.TryGetProperty("transactionId", out JsonElement consentTransaction) ||
+                            consentTransaction.ValueKind != JsonValueKind.String ||
+                            !string.Equals(consentTransaction.GetString(), transactionId,
+                                StringComparison.Ordinal))
+                            return false;
+                        if (!consentElement.TryGetProperty("disk", out JsonElement consentDisk) ||
+                            consentDisk.ValueKind != JsonValueKind.String ||
+                            !IsWellFormedConsentDisk(consentDisk.GetString()))
+                            return false;
+                        if (!consentElement.TryGetProperty("operation", out JsonElement consentOperation) ||
+                            consentOperation.ValueKind != JsonValueKind.String ||
+                            !string.Equals(consentOperation.GetString(),
+                                DestructiveConsent.DestructiveOperation, StringComparison.Ordinal))
+                            return false;
+                        consent = new DestructiveConsent
+                        {
+                            TransactionId = consentTransaction.GetString(),
+                            Disk = consentDisk.GetString(),
+                            Operation = consentOperation.GetString()
+                        };
+                    }
                     return true;
                 }
             }
@@ -298,6 +448,98 @@ namespace Libertix.Helpers
         public static async Task<string> PublishStageAndWaitAsync(
             string stage,
             int timeoutSeconds = AcknowledgementTimeoutSeconds)
+        {
+            StageWaiter waiter = await PublishStageAsync(stage, timeoutSeconds).ConfigureAwait(true);
+            if (waiter == null)
+                return null;
+            AcknowledgementResult result =
+                await waiter.WaitAsync(requireConsent: false).ConfigureAwait(true);
+            return result.CheckpointId;
+        }
+
+        /// <summary>
+        /// Publishes the warning stage and accepts only an acknowledgement that
+        /// also carries an explicit destructive consent for this transaction.
+        /// An acknowledgement without consent does not release the dialog.
+        /// </summary>
+        internal static async Task<DestructiveConsent> PublishDestructiveConsentStageAsync(
+            string stage,
+            int timeoutSeconds = AcknowledgementTimeoutSeconds)
+        {
+            StageWaiter waiter = await PublishStageAsync(stage, timeoutSeconds).ConfigureAwait(true);
+            if (waiter == null)
+                throw new InvalidOperationException(
+                    "The unattended workflow is not enabled for this process.");
+            AcknowledgementResult result =
+                await waiter.WaitAsync(requireConsent: true).ConfigureAwait(true);
+            return result.Consent;
+        }
+
+        private sealed class StageWaiter
+        {
+            private readonly UnattendedOptions _options;
+            private readonly int _sequence;
+            private readonly DateTime _deadline;
+            private readonly string _stage;
+
+            internal StageWaiter(
+                UnattendedOptions options, int sequence, DateTime deadline, string stage)
+            {
+                _options = options;
+                _sequence = sequence;
+                _deadline = deadline;
+                _stage = stage;
+            }
+
+            internal async Task<AcknowledgementResult> WaitAsync(bool requireConsent)
+            {
+                while (DateTime.UtcNow < _deadline)
+                {
+                    try
+                    {
+                        if (File.Exists(_options.AcknowledgementPath) &&
+                            TryReadAcknowledgement(
+                                ReadCoordinationFile(_options.AcknowledgementPath).Trim(),
+                                _sequence,
+                                out string checkpointId,
+                                out DestructiveConsent consent) &&
+                            (!requireConsent || consent != null))
+                        {
+                            return new AcknowledgementResult(checkpointId, consent);
+                        }
+                    }
+                    catch (IOException)
+                    {
+                    }
+                    catch (UnauthorizedAccessException)
+                    {
+                    }
+                    await Task.Delay(100).ConfigureAwait(true);
+                }
+
+                throw new TimeoutException(
+                    (requireConsent
+                        ? "The unattended controller did not authorize the destructive operation for stage "
+                        : "The unattended controller did not acknowledge stage ") + _stage +
+                    " for transaction " + TransactionId + ".");
+            }
+        }
+
+        private sealed class AcknowledgementResult
+        {
+            internal AcknowledgementResult(string checkpointId, DestructiveConsent consent)
+            {
+                CheckpointId = checkpointId;
+                Consent = consent;
+            }
+
+            internal string CheckpointId { get; }
+            internal DestructiveConsent Consent { get; }
+        }
+
+        private static async Task<StageWaiter> PublishStageAsync(
+            string stage,
+            int timeoutSeconds)
         {
             UnattendedOptions options = Current;
             if (options == null)
@@ -336,31 +578,21 @@ namespace Libertix.Helpers
                     sequence,
                     stage));
 
-            while (DateTime.UtcNow < deadline)
-            {
-                try
-                {
-                    if (File.Exists(options.AcknowledgementPath) &&
-                        TryReadAcknowledgement(
-                            ReadCoordinationFile(options.AcknowledgementPath).Trim(),
-                            sequence,
-                            out string checkpointId))
-                    {
-                        return checkpointId;
-                    }
-                }
-                catch (IOException)
-                {
-                }
-                catch (UnauthorizedAccessException)
-                {
-                }
-                await Task.Delay(100).ConfigureAwait(true);
-            }
+            return new StageWaiter(options, sequence, deadline, stage);
+        }
 
-            throw new TimeoutException(
-                "The unattended controller did not acknowledge stage " + stage +
-                " for transaction " + TransactionId + ".");
+        /// <summary>
+        /// Ends the product process after the controller accepted reboot-ready. Windows
+        /// can then shut down at once; no interactive dialog keeps the session open.
+        /// </summary>
+        public static void RequestProcessExit()
+        {
+            System.Windows.Application application = System.Windows.Application.Current;
+            if (application == null)
+                return;
+            application.Dispatcher.BeginInvoke(
+                new Action(() => application.Shutdown(0)),
+                System.Windows.Threading.DispatcherPriority.Background);
         }
 
         private static string ReadCoordinationFile(string path)
@@ -439,6 +671,7 @@ namespace Libertix.Helpers
             {
                 _transactionId = null;
                 _checkpointId = null;
+                _destructiveConsent = null;
             }
             ((App)System.Windows.Application.Current)
                 .RuntimeOptions.CompleteUnattendedWorkflow();

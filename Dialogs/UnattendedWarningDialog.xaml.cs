@@ -41,6 +41,32 @@ namespace Libertix.Dialogs
             dialog.Show();
             try
             {
+                if (UnattendedWorkflow.IsEnabled)
+                {
+                    // No interactive user exists in the automated guest. The
+                    // controller must send an explicit destructive consent that
+                    // names this transaction, the verified system disk and the
+                    // operation. The ACK of the stage alone is not consent, and
+                    // the dialog closes as accepted only after the consent is
+                    // bound exactly once.
+                    DestructiveConsent consent =
+                        await UnattendedWorkflow.PublishDestructiveConsentStageAsync(
+                            "warning-ready");
+                    CompatibilityInfo compatibility = state.Compatibility;
+                    if (compatibility == null ||
+                        !UnattendedWorkflow.ConsentAuthorizes(
+                            consent,
+                            compatibility.SystemDiskNumber,
+                            compatibility.SystemDiskUniqueId))
+                    {
+                        throw new InvalidOperationException(
+                            "The unattended destructive consent does not cover this transaction and the verified system disk.");
+                    }
+                    UnattendedWorkflow.BindDestructiveConsent(consent);
+                    dialog._decision.TrySetResult(true);
+                    return true;
+                }
+
                 const int maximumAttempts = 3;
                 for (int attempt = 1; attempt <= maximumAttempts; attempt++)
                 {

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
 from pathlib import Path
 import tempfile
@@ -662,6 +663,174 @@ class VmGuestSeedTests(unittest.TestCase):
             )
             self.assertEqual(manifest["os_release_id"], "linuxmint")
             self.assertEqual(manifest["run_id"], "run-42")
+
+
+_GIB = 1024 ** 3
+
+
+def _product_log(
+    *,
+    run_id: str = "1234-1",
+    transaction_id: str = "a" * 32,
+    exe_sha256: str = "b" * 64,
+    stages: tuple[str, ...] = ("compatibility-running", "reboot-ready"),
+    sequence: int | None = None,
+    ack_extra: dict | None = None,
+    duplicate_ack: bool = False,
+    observation_run_id: str | None = None,
+    product_exit_code: int = 0,
+    ack_consumed: bool = True,
+    omit_exit_markers: bool = False,
+) -> str:
+    sequence = len(stages) if sequence is None else sequence
+    observation = {
+        "schemaVersion": 1,
+        "phase": "baseline",
+        "runId": observation_run_id or run_id,
+        "recoveryRunId": transaction_id,
+        "transactionSha256": "1" * 64,
+        "planSha256": "2" * 64,
+        "ledgerSha256": "3" * 64,
+        "baselineSha256": "4" * 64,
+        "exeSha256": exe_sha256,
+        "sequence": sequence,
+        "productExitCode": product_exit_code,
+        "ackConsumed": ack_consumed,
+    }
+    ack = {
+        "schemaVersion": 1,
+        "sequence": sequence,
+        "transactionId": transaction_id,
+        **(ack_extra or {}),
+    }
+    encode = lambda value: base64.b64encode(
+        json.dumps(value, separators=(",", ":")).encode("utf-8")
+    ).decode("ascii")
+    lines = [
+        f"GASLUX_PRODUCT_EXE_SHA256={exe_sha256}",
+        "GASLUX_PRODUCT_STARTING=1",
+        *(f"GASLUX_PRODUCT_STAGE={stage}" for stage in stages),
+        f"GASLUX_PRODUCT_TXN={transaction_id}",
+        f"GASLUX_PRODUCT_SEQUENCE={sequence}",
+        f"GASLUX_PRODUCT_ACK_V1={encode(ack)}",
+    ]
+    if not omit_exit_markers:
+        lines.extend((
+            "GASLUX_PRODUCT_EXIT_CODE=0",
+            "GASLUX_PRODUCT_ACK_CONSUMED=1",
+        ))
+    lines.extend((
+        f"GASLUX_PRODUCT_OBSERVATION_V1={encode(observation)}",
+        "GASLUX_PRODUCT_READY=1",
+    ))
+    if duplicate_ack:
+        lines.append(lines[6])
+    return "\n".join(lines) + "\n"
+
+
+def _valid_plan() -> dict:
+    return {
+        "schemaVersion": 5,
+        "planId": "a" * 32,
+        "firmware": "uefi",
+        "distribution": {"id": "mint"},
+        "runtime": {"recoveryRunId": "a" * 32},
+        "disk": {
+            "number": 0,
+            "sizeBytes": 100 * _GIB,
+            "logicalSectorSizeBytes": 512,
+            "partitionStyle": "GPT",
+            "windows": {"number": 3, "offsetBytes": 1 * 1024 * 1024, "sizeBytes": 60 * _GIB},
+            "boot": {"number": 1, "offsetBytes": 60 * _GIB + 1024 * 1024, "sizeBytes": 100 * 1024 * 1024},
+            "recovery": {"number": 4, "offsetBytes": 61 * _GIB, "sizeBytes": 1 * _GIB},
+            "installer": {
+                "finalOffsetBytes": 62 * _GIB,
+                "finalSizeBytes": 32 * _GIB,
+                "stagingSizeBytes": 34 * _GIB,
+                "resizeMode": "windows-online",
+            },
+        },
+        "allocation": {"sizeBytes": 100 * _GIB},
+    }
+
+
+class ProductRunTests(unittest.TestCase):
+    def test_parse_product_run_binds_stage_sequence_ack_and_digests(self):
+        parsed, errors = seed.parse_product_run(_product_log(), run_id="1234-1")
+        self.assertEqual(errors, [])
+        self.assertTrue(parsed["executed"])
+        self.assertEqual(parsed["transaction_id"], "a" * 32)
+        self.assertEqual(parsed["sequence"], 2)
+        self.assertEqual(parsed["stages"], ["compatibility-running", "reboot-ready"])
+        self.assertEqual(parsed["ack"], {
+            "schemaVersion": 1, "sequence": 2, "transactionId": "a" * 32,
+        })
+        self.assertEqual(parsed["observation"]["planSha256"], "2" * 64)
+        self.assertEqual(parsed["product_exit_code"], 0)
+        self.assertTrue(parsed["ack_consumed"])
+        raw = base64.b64decode(parsed["ack_raw_b64"], validate=True)
+        self.assertEqual(parsed["ack_sha256"], hashlib.sha256(raw).hexdigest())
+        self.assertEqual(len(parsed["ack_sha256"]), 64)
+
+    def test_collector_sends_destructive_consent_only_for_the_warning_stage(self):
+        script = seed.WINDOWS_COLLECTOR_PS1
+        self.assertIn("function Get-SystemDiskConsentKey", script)
+        self.assertIn("operation = 'destructive-install'", script)
+        self.assertIn(
+            "$consentDisk = if ($stageName -ceq 'warning-ready') { Get-SystemDiskConsentKey } else { $null }",
+            script,
+        )
+        self.assertIn("Write-AckFile $ackPath $sequence $transaction $consentDisk", script)
+        # The consent key must normalise the real SystemDrive form 'C:'.
+        self.assertIn("ConvertTo-GasluxDriveLetter $env:SystemDrive", script)
+        self.assertNotIn(".TrimEnd('\\')", script)
+        self.assertIn("$productSha -cne $ExpectedProductSha256", script)
+
+    def test_parse_product_run_rejects_replay_ambiguity_and_forged_ack(self):
+        cases = {
+            "duplicate_ack": (_product_log(duplicate_ack=True), "1234-1"),
+            "checkpoint_in_ack": (
+                _product_log(ack_extra={"checkpointId": "c" * 64}), "1234-1"
+            ),
+            "consent_in_reboot_ack": (
+                _product_log(ack_extra={"consent": {
+                    "transactionId": "a" * 32, "disk": "0:abc",
+                    "operation": "destructive-install",
+                }}), "1234-1"
+            ),
+            "sequence_skip": (
+                _product_log(stages=("a", "reboot-ready"), sequence=5), "1234-1"
+            ),
+            "no_reboot_ready": (_product_log(stages=("a", "b")), "1234-1"),
+            "run_mismatch": (_product_log(observation_run_id="other"), "1234-1"),
+            # A written ACK is not an accepted ACK: the product must exit
+            # normally and the log must say it consumed the ACK.
+            "product_exit_failed": (_product_log(product_exit_code=1), "1234-1"),
+            "ack_not_consumed": (_product_log(ack_consumed=False), "1234-1"),
+            "exit_markers_missing": (_product_log(omit_exit_markers=True), "1234-1"),
+        }
+        for name, (text, run_id) in cases.items():
+            with self.subTest(name=name):
+                parsed, errors = seed.parse_product_run(text, run_id=run_id)
+                self.assertIsNone(parsed)
+                self.assertTrue(errors)
+
+    def test_verify_plan_geometry_accepts_resize_only_when_it_fits(self):
+        plan = _valid_plan()
+        ok, errors = seed.verify_plan_geometry(plan, disk_size_bytes=100 * _GIB)
+        self.assertTrue(ok, errors)
+        ok, errors = seed.verify_plan_geometry(plan, disk_size_bytes=90 * _GIB)
+        self.assertFalse(ok)
+        self.assertIn("plan_disk_size_mismatch", errors)
+        plan["disk"]["installer"]["finalSizeBytes"] = 40 * _GIB
+        ok, errors = seed.verify_plan_geometry(plan, disk_size_bytes=100 * _GIB)
+        self.assertFalse(ok)
+        self.assertIn("plan_installer_overflows_disk", errors)
+        plan = _valid_plan()
+        plan["disk"]["installer"]["finalSizeBytes"] = 4 * _GIB
+        ok, errors = seed.verify_plan_geometry(plan, disk_size_bytes=100 * _GIB)
+        self.assertFalse(ok)
+        self.assertIn("plan_linux_size_too_small", errors)
 
 
 if __name__ == "__main__":

@@ -54,6 +54,7 @@ INTEGRITY_MARKER_RE = re.compile(
 )
 
 KV_MARKER_RE = re.compile(r"^(GASLUX_[A-Z0-9_]+)=(.+?)\s*$")
+PRODUCT_STAGE_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
 SHELL_ECHO_PREFIX_RE = re.compile(
     r"^(?:[\w.@:-]+[~/$#]*\s*[#$>]\s+|(?:echo|printf)\s+)"
 )
@@ -112,7 +113,15 @@ param(
   [switch]$RequireHostPhaseRequest,
   [string]$SerialPort = "COM1",
   [string]$CanaryPath = "C:\ProgramData\Gaslux\canary.txt",
-  [string]$RunId = ""
+  [string]$RunId = "",
+  [switch]$RunProduct,
+  [string]$Distribution = "",
+  [int]$LinuxSizeGiB = 0,
+  [string]$LinuxUsername = "",
+  [string]$LinuxPassword = "",
+  [string]$ComputerName = "",
+  [string]$ExpectedProductSha256 = "",
+  [int]$ProductDeadlineSeconds = 3600
 )
 $ErrorActionPreference = "Stop"
 
@@ -398,6 +407,198 @@ function Wait-HostPhaseRequest([string]$RequestedPhase, [int]$TimeoutSeconds = 3
   }
 }
 
+function Get-SeedDriveRoot {
+  foreach ($volume in Get-Volume -ErrorAction SilentlyContinue) {
+    if ($volume.FileSystemLabel -eq 'GASLUXSEED' -and $volume.DriveLetter) {
+      return "$($volume.DriveLetter):\"
+    }
+  }
+  throw "GASLUX seed volume was not found"
+}
+
+function ConvertTo-GasluxDriveLetter([string]$SystemDrive) {
+  # SystemDrive is normally 'C:' but trailing separators must not survive.
+  if ([string]::IsNullOrWhiteSpace($SystemDrive)) { throw "Invalid system drive letter" }
+  if ($SystemDrive.Trim() -cnotmatch '^(?<letter>[A-Za-z]):?\\?$') {
+    throw "Invalid system drive letter"
+  }
+  return $Matches['letter'].ToUpperInvariant()
+}
+
+function Get-SystemDiskConsentKey {
+  # The consent names the disk the product itself verified, read here in the
+  # same guest through the same preflight source (Get-Disk.UniqueId). The
+  # product independently rejects a consent that does not match its plan.
+  $letter = ConvertTo-GasluxDriveLetter $env:SystemDrive
+  $partition = Get-Partition -DriveLetter $letter -ErrorAction Stop
+  $disk = Get-Disk -Number $partition.DiskNumber -ErrorAction Stop
+  $uniqueId = [string]$disk.UniqueId
+  if ([string]::IsNullOrWhiteSpace($uniqueId)) { $uniqueId = [string]$disk.SerialNumber }
+  if ($uniqueId -cnotmatch '^[A-Za-z0-9][A-Za-z0-9._:{}-]{1,255}$') {
+    throw "The verified system disk identity cannot be bound to a destructive consent"
+  }
+  return ("{0}:{1}" -f [int]$disk.Number, $uniqueId)
+}
+
+function Write-AckFile([string]$Path, [int]$Sequence, [string]$TransactionId, [string]$ConsentDisk) {
+  $ack = [ordered]@{
+    schemaVersion = 1; sequence = $Sequence; transactionId = $TransactionId
+  }
+  if (-not [string]::IsNullOrWhiteSpace($ConsentDisk)) {
+    # Only the warning stage carries an explicit destructive consent. The
+    # reboot-ready ACK stays exactly the document the product accepted.
+    $ack['consent'] = [ordered]@{
+      transactionId = $TransactionId; disk = $ConsentDisk; operation = 'destructive-install'
+    }
+  }
+  $temporary = "$Path.tmp"
+  [IO.File]::WriteAllText(
+    $temporary, ($ack | ConvertTo-Json -Compress), (New-Object Text.UTF8Encoding($false)))
+  Move-Item -LiteralPath $temporary -Destination $Path -Force
+}
+
+function Start-GasluxProduct {
+  # Run the real compiled product in unattended mode and act as its
+  # structured stage controller. Every acknowledgement is derived from the
+  # product's own status document; a skip, replay or echo fails closed.
+  if ($Distribution -cnotmatch '^[a-z0-9][a-z0-9._-]{0,62}$') {
+    throw "Invalid unattended distribution"
+  }
+  if ([string]::IsNullOrWhiteSpace($LinuxUsername) -or
+      [string]::IsNullOrEmpty($LinuxPassword) -or
+      [string]::IsNullOrWhiteSpace($ComputerName)) {
+    throw "Unattended product credentials are incomplete"
+  }
+  if ($ProductDeadlineSeconds -lt 60 -or $ProductDeadlineSeconds -gt 7200) {
+    throw "Invalid product deadline"
+  }
+  if ($ExpectedProductSha256 -cnotmatch '^[0-9a-f]{64}$') {
+    throw "A pinned product SHA-256 is required before the product can run"
+  }
+  $seedRoot = Get-SeedDriveRoot
+  $productPath = Join-Path $seedRoot 'Libertix.exe'
+  if (-not (Test-Path -LiteralPath $productPath -PathType Leaf)) {
+    throw "The compiled product is missing from the seed disk"
+  }
+  $productInfo = Get-Item -LiteralPath $productPath -ErrorAction Stop
+  if ($productInfo.Length -lt 1048576 -or $productInfo.Length -gt 12000000) {
+    throw "Invalid compiled product size"
+  }
+  $productSha = Get-FileSha256Lower $productPath
+  if ($productSha -cne $ExpectedProductSha256) {
+    throw "The compiled product digest does not match the pinned build"
+  }
+  Send-Serial "GASLUX_PRODUCT_EXE_SHA256=$productSha"
+
+  $automation = Join-Path $env:ProgramData 'Libertix\Automation'
+  [IO.Directory]::CreateDirectory($automation) | Out-Null
+  $configPath = Join-Path $automation 'gaslux-unattended.json'
+  $statusPath = Join-Path $automation 'gaslux-unattended.status.json'
+  $ackPath = Join-Path $automation 'gaslux-unattended.ack'
+  $config = [ordered]@{
+    schemaVersion = 1
+    distribution = $Distribution
+    linuxSizeGiB = $LinuxSizeGiB
+    installationTarget = 'windows'
+    linuxUsername = $LinuxUsername
+    linuxPassword = $LinuxPassword
+    computerName = $ComputerName
+    shareWindowsFilesInLinux = $false
+    shareLinuxFilesInWindows = $false
+    migrateWindowsPreferences = $false
+  }
+  [IO.File]::WriteAllText(
+    $configPath, ($config | ConvertTo-Json -Compress), (New-Object Text.UTF8Encoding($false)))
+  Remove-Item -LiteralPath $statusPath -Force -ErrorAction SilentlyContinue
+  Remove-Item -LiteralPath $ackPath -Force -ErrorAction SilentlyContinue
+
+  Send-Serial "GASLUX_PRODUCT_STARTING=1"
+  $product = Start-Process -FilePath $productPath -PassThru -WindowStyle Hidden `
+    -ArgumentList @('--unattended', '--unattended-config', $configPath)
+  if ($null -eq $product) { throw "The compiled product did not start" }
+
+  $deadline = [DateTime]::UtcNow.AddSeconds($ProductDeadlineSeconds)
+  $lastSequence = 0
+  while ([DateTime]::UtcNow -lt $deadline) {
+    if ($product.HasExited) {
+      throw "The product exited before the verified reboot-ready stage"
+    }
+    if (Test-Path -LiteralPath $statusPath -PathType Leaf) {
+      $status = $null
+      try {
+        $status = [IO.File]::ReadAllText($statusPath) | ConvertFrom-Json -ErrorAction Stop
+      } catch {
+        Start-Sleep -Milliseconds 200
+        continue
+      }
+      $sequence = [int]$status.sequence
+      $stageName = [string]$status.stage
+      $transaction = [string]$status.transactionId
+      if ($transaction -cnotmatch '^[0-9a-f]{32}$') { throw "Invalid product transaction id" }
+      if ($stageName -ceq 'failed') { throw "The product published a terminal failure" }
+      if ($stageName -cnotmatch '^[a-z0-9][a-z0-9-]{0,63}$') { throw "Invalid product stage" }
+      if ($sequence -gt $lastSequence) {
+        if ($sequence -ne $lastSequence + 1) { throw "Product stage sequence skipped" }
+        $lastSequence = $sequence
+        Send-Serial "GASLUX_PRODUCT_STAGE=$stageName"
+        $consentDisk = if ($stageName -ceq 'warning-ready') { Get-SystemDiskConsentKey } else { $null }
+        Write-AckFile $ackPath $sequence $transaction $consentDisk
+        if ($stageName -ceq 'reboot-ready') {
+          $ackText = [IO.File]::ReadAllText($ackPath)
+          Send-Serial "GASLUX_PRODUCT_TXN=$transaction"
+          Send-Serial "GASLUX_PRODUCT_SEQUENCE=$sequence"
+          Send-Serial ("GASLUX_PRODUCT_ACK_V1=" + [Convert]::ToBase64String(
+            [Text.Encoding]::UTF8.GetBytes($ackText)))
+          # A written ACK is not an accepted ACK. Acceptance has an observable
+          # effect: the product enables the reboot and exits with code 0
+          # without publishing a failure or a further stage.
+          $remaining = [int][Math]::Floor(($deadline - [DateTime]::UtcNow).TotalSeconds)
+          if ($remaining -lt 1) { throw "No time remains for the product to consume the reboot-ready ACK" }
+          if (-not $product.WaitForExit([Math]::Min($remaining, 120) * 1000)) {
+            throw "The product did not accept the reboot-ready ACK before the exit deadline"
+          }
+          if ($product.ExitCode -ne 0) {
+            throw "The product exited with code $($product.ExitCode) after the reboot-ready ACK"
+          }
+          if (Test-Path -LiteralPath $statusPath -PathType Leaf) {
+            $finalStatus = [IO.File]::ReadAllText($statusPath) | ConvertFrom-Json -ErrorAction Stop
+            if ([string]$finalStatus.stage -ceq 'failed' -or [int]$finalStatus.sequence -ne $sequence) {
+              throw "The product changed its stage after accepting the reboot-ready ACK"
+            }
+          }
+          Send-Serial "GASLUX_PRODUCT_EXIT_CODE=0"
+          Send-Serial "GASLUX_PRODUCT_ACK_CONSUMED=1"
+          $observation = Get-TransactionObservation
+          if ($null -eq $observation -or $observation.recoveryRunId -cne $transaction) {
+            throw "The product transaction is not observable on disk"
+          }
+          $receipt = [ordered]@{
+            schemaVersion = 1
+            phase = $Phase
+            runId = $RunId
+            recoveryRunId = $observation.recoveryRunId
+            transactionSha256 = $observation.transactionSha256
+            planSha256 = $observation.planSha256
+            ledgerSha256 = $observation.ledgerSha256
+            baselineSha256 = $observation.baselineSha256
+            exeSha256 = $productSha
+            sequence = $sequence
+            productExitCode = 0
+            ackConsumed = $true
+          }
+          $bytes = [Text.Encoding]::UTF8.GetBytes(($receipt | ConvertTo-Json -Compress))
+          if ($bytes.Length -gt 4096) { throw "Product observation is too large" }
+          Send-Serial ("GASLUX_PRODUCT_OBSERVATION_V1=" + [Convert]::ToBase64String($bytes))
+          Send-Serial "GASLUX_PRODUCT_READY=1"
+          return
+        }
+      }
+    }
+    Start-Sleep -Milliseconds 250
+  }
+  throw "The product did not reach reboot-ready before the deadline"
+}
+
 $stage = "start"
 trap {
   Write-CollectorFailure $stage $_
@@ -465,6 +666,11 @@ if ($failed.Count) {
 Write-DiskGeometry
 $stage = "storage"
 Write-StorageSnapshot
+if ($RunProduct) {
+  $stage = "product"
+  if ($Phase -ne 'baseline') { throw "The product runs only in the baseline phase" }
+  Start-GasluxProduct
+}
 foreach ($field in $checks.Keys) {
   Send-Serial "GASLUX_INTEGRITY_$field=$($hashes[$field])"
 }
@@ -1026,10 +1232,163 @@ class TransactionBinding:
         }
 
 
+def parse_product_run(
+    text: str, *, run_id: str
+) -> tuple[dict[str, Any] | None, list[str]]:
+    """Parse the in-guest evidence of one real unattended product run.
+
+    This is still a guest claim. It binds the product executable digest, the
+    stage sequence the in-guest controller acknowledged, the transaction id
+    and the on-disk plan/ledger/baseline digests. Duplicate, echoed, replayed
+    or out-of-order markers fail closed.
+    """
+    errors: list[str] = []
+    if not run_id or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}", run_id):
+        return None, ["invalid_run_id"]
+
+    observation_prefix = "GASLUX_PRODUCT_OBSERVATION_V1="
+    ack_prefix = "GASLUX_PRODUCT_ACK_V1="
+    observation_lines = [line.rstrip("\r") for line in text.splitlines()
+                         if line.startswith(observation_prefix)]
+    ack_lines = [line.rstrip("\r") for line in text.splitlines()
+                 if line.startswith(ack_prefix)]
+    if len(observation_lines) != 1:
+        errors.append("product_observation_missing_or_ambiguous")
+    if len(ack_lines) != 1:
+        errors.append("product_ack_missing_or_ambiguous")
+    if errors:
+        return None, errors
+
+    def unique_object(pairs):
+        result = {}
+        for key, value in pairs:
+            if key in result:
+                raise ValueError("duplicate key")
+            result[key] = value
+        return result
+
+    expected_fields = {
+        "schemaVersion", "phase", "runId", "recoveryRunId", "transactionSha256",
+        "planSha256", "ledgerSha256", "baselineSha256", "exeSha256", "sequence",
+        "productExitCode", "ackConsumed",
+    }
+    try:
+        raw = base64.b64decode(observation_lines[0][len(observation_prefix):], validate=True)
+        if not 0 < len(raw) <= 4096:
+            raise ValueError("observation size")
+        observation = json.loads(raw.decode("utf-8"), object_pairs_hook=unique_object)
+        if not isinstance(observation, dict) or set(observation) != expected_fields:
+            raise ValueError("observation fields")
+        if (type(observation["schemaVersion"]) is not int
+                or observation["schemaVersion"] != 1
+                or observation["phase"] != "baseline"
+                or observation["runId"] != run_id
+                or type(observation["sequence"]) is not int
+                or observation["sequence"] < 1):
+            raise ValueError("observation binding")
+        # A written ACK is not an accepted ACK: the product must have closed
+        # the stage with a normal exit and no failure stage.
+        if (type(observation["productExitCode"]) is not int
+                or observation["productExitCode"] != 0
+                or observation["ackConsumed"] is not True):
+            raise ValueError("observation acknowledgement acceptance")
+        for key in ("transactionSha256", "planSha256", "ledgerSha256",
+                    "baselineSha256", "exeSha256"):
+            if not isinstance(observation[key], str) or not SHA256_RE.fullmatch(observation[key]):
+                raise ValueError(f"observation digest {key}")
+        if (not isinstance(observation["recoveryRunId"], str)
+                or not re.fullmatch(r"[0-9a-f]{32}", observation["recoveryRunId"])):
+            raise ValueError("observation transaction")
+    except (ValueError, TypeError, UnicodeError, binascii.Error, RecursionError):
+        return None, ["invalid_product_observation"]
+
+    transaction_id = observation["recoveryRunId"]
+    try:
+        ack_raw = base64.b64decode(ack_lines[0][len(ack_prefix):], validate=True)
+        if not 0 < len(ack_raw) <= 4096:
+            raise ValueError("ack size")
+        ack = json.loads(ack_raw.decode("utf-8"), object_pairs_hook=unique_object)
+        if not isinstance(ack, dict):
+            raise ValueError("ack object")
+        if (ack.get("schemaVersion") != 1
+                or ack.get("sequence") != observation["sequence"]
+                or ack.get("transactionId") != transaction_id
+                or set(ack) != {"schemaVersion", "sequence", "transactionId"}):
+            raise ValueError("ack binding")
+    except (ValueError, TypeError, UnicodeError, binascii.Error, RecursionError):
+        return None, ["invalid_product_ack"]
+
+    spaced = [line.strip() for line in text.splitlines()]
+    def single(marker: str, value_pattern: str) -> str:
+        values = [line[len(marker):] for line in spaced if line.startswith(marker)]
+        if len(values) != 1 or not re.fullmatch(value_pattern, values[0]):
+            raise ValueError(marker)
+        return values[0]
+
+    try:
+        exe_sha = single("GASLUX_PRODUCT_EXE_SHA256=", r"[0-9a-f]{64}")
+        transaction = single("GASLUX_PRODUCT_TXN=", r"[0-9a-f]{32}")
+        sequence_text = single("GASLUX_PRODUCT_SEQUENCE=", r"[1-9][0-9]{0,5}")
+        single("GASLUX_PRODUCT_EXIT_CODE=", r"0")
+        single("GASLUX_PRODUCT_ACK_CONSUMED=", r"1")
+        single("GASLUX_PRODUCT_READY=", r"1")
+        single("GASLUX_PRODUCT_STARTING=", r"1")
+    except ValueError as exc:
+        return None, [f"product_marker_invalid:{exc}"]
+    if (exe_sha != observation["exeSha256"] or transaction != transaction_id
+            or int(sequence_text) != observation["sequence"]):
+        return None, ["product_marker_disagrees_with_observation"]
+
+    stages = [line[len("GASLUX_PRODUCT_STAGE="):] for line in spaced
+              if line.startswith("GASLUX_PRODUCT_STAGE=")]
+    if (not stages or any(not PRODUCT_STAGE_RE.fullmatch(stage) for stage in stages)
+            or len(stages) != observation["sequence"]
+            or len(set(stages)) != len(stages)
+            or stages[-1] != "reboot-ready"
+            or "failed" in stages):
+        return None, ["product_stages_invalid"]
+
+    return {
+        "executed": True,
+        "phase": "baseline",
+        "run_id": run_id,
+        "transaction_id": transaction_id,
+        "transaction_sha256": observation["transactionSha256"],
+        "plan_sha256": observation["planSha256"],
+        "ledger_sha256": observation["ledgerSha256"],
+        "baseline_sha256": observation["baselineSha256"],
+        "exe_sha256": exe_sha,
+        "sequence": observation["sequence"],
+        "product_exit_code": observation["productExitCode"],
+        "ack_consumed": True,
+        "stages": stages,
+        "ack": ack,
+        "ack_sha256": hashlib.sha256(ack_raw).hexdigest(),
+        "ack_raw_b64": base64.b64encode(ack_raw).decode("ascii"),
+        "observation": {
+            "recoveryRunId": transaction_id,
+            "transactionSha256": observation["transactionSha256"],
+            "planSha256": observation["planSha256"],
+            "ledgerSha256": observation["ledgerSha256"],
+            "baselineSha256": observation["baselineSha256"],
+        },
+    }, []
+
+
 def require_transaction_binding(
-    baseline_text: str, other_text: str, *, run_id: str, phase: str = "return"
+    baseline_text: str,
+    other_text: str,
+    *,
+    run_id: str,
+    phase: str = "return",
+    baseline_observation: dict[str, Any] | None = None,
 ) -> TransactionBinding:
-    """Bind two guest snapshots to one product transaction, or raise."""
+    """Bind two guest snapshots to one product transaction, or raise.
+
+    The baseline storage snapshot is taken before the product runs, so the
+    caller may supply the product's own post-run observation instead. It must
+    be a complete transaction observation and still match the later phase.
+    """
     if not run_id or phase not in WINDOWS_PHASE_MARKERS or phase == "baseline":
         raise ValueError("transaction binding requires a run id and a comparison phase")
     baseline, baseline_errors = parse_windows_storage_snapshot(
@@ -1039,6 +1398,10 @@ def require_transaction_binding(
     if baseline is None or baseline_errors or other is None or other_errors:
         raise ValueError("transaction binding requires two valid storage snapshots")
     observed = baseline["transactionObservation"]
+    if observed is None:
+        observed = baseline_observation
+    elif baseline_observation is not None and observed != baseline_observation:
+        raise ValueError("baseline transaction observations disagree")
     other_observed = other["transactionObservation"]
     if observed is None or other_observed is None:
         raise ValueError("transaction observation missing")
@@ -1089,6 +1452,7 @@ def verify_windows_geometry(
     run_id: str = "",
     phase: str = "return",
     binding: TransactionBinding | None = None,
+    baseline_observation: dict[str, Any] | None = None,
 ) -> tuple[bool, list[str]]:
     """Compare Windows geometry against baseline and require a trusted binding.
 
@@ -1156,13 +1520,91 @@ def verify_windows_geometry(
     else:
         try:
             expected = require_transaction_binding(
-                baseline_text, other_text, run_id=run_id, phase=phase
+                baseline_text, other_text, run_id=run_id, phase=phase,
+                baseline_observation=baseline_observation,
             )
         except ValueError:
             errors.append("trusted_transaction_binding_mismatch")
         else:
             if expected != binding:
                 errors.append("trusted_transaction_binding_mismatch")
+    return not errors, errors
+
+
+def verify_plan_geometry(plan: dict[str, Any], *, disk_size_bytes: int) -> tuple[bool, list[str]]:
+    """Check that the product plan fits the disk it was created on.
+
+    The plan is authoritative for the shrink and the new partitions. This
+    rejects a plan whose allocation, Windows extent, protected partitions or
+    installer extent cannot exist on the observed disk, so the resize is
+    authorized by geometry that actually exists.
+    """
+    errors: list[str] = []
+    if not isinstance(plan, dict):
+        return False, ["plan_not_object"]
+    if not isinstance(disk_size_bytes, int) or disk_size_bytes <= 0:
+        return False, ["disk_size_invalid"]
+    disk = plan.get("disk")
+    if not isinstance(disk, dict):
+        return False, ["plan_disk_missing"]
+    sectors = disk.get("logicalSectorSizeBytes")
+    if disk.get("partitionStyle") != "GPT":
+        errors.append("plan_partition_style")
+    if sectors not in (512, 4096) or type(sectors) is not int:
+        errors.append("plan_sector_size")
+    if disk.get("sizeBytes") != disk_size_bytes:
+        errors.append("plan_disk_size_mismatch")
+    allocation = plan.get("allocation")
+    if isinstance(allocation, dict) and allocation.get("sizeBytes") != disk_size_bytes:
+        errors.append("plan_allocation_size_mismatch")
+
+    def extent(value: Any, label: str) -> tuple[int, int] | None:
+        if not isinstance(value, dict):
+            errors.append(f"plan_{label}_missing")
+            return None
+        number, offset, size = value.get("number"), value.get("offsetBytes"), value.get("sizeBytes")
+        if (type(number) is not int or number < 1
+                or type(offset) is not int or offset <= 0
+                or type(size) is not int or size <= 0
+                or offset + size > disk_size_bytes
+                or (isinstance(sectors, int) and sectors in (512, 4096)
+                    and (offset % sectors or size % sectors))):
+            errors.append(f"plan_{label}_extent_invalid")
+            return None
+        return offset, offset + size
+
+    windows = extent(disk.get("windows"), "windows")
+    boot = extent(disk.get("boot"), "boot")
+    recovery = extent(disk.get("recovery"), "recovery")
+    installer = disk.get("installer")
+    if not isinstance(installer, dict):
+        errors.append("plan_installer_missing")
+        return False, errors
+    final_offset = installer.get("finalOffsetBytes")
+    final_size = installer.get("finalSizeBytes")
+    staging_size = installer.get("stagingSizeBytes")
+    if (type(final_offset) is not int or final_offset <= 0
+            or type(final_size) is not int or final_size <= 0
+            or type(staging_size) is not int or staging_size <= 0):
+        errors.append("plan_installer_extent_invalid")
+    else:
+        if final_offset + final_size > disk_size_bytes:
+            errors.append("plan_installer_overflows_disk")
+        if staging_size < final_size:
+            errors.append("plan_staging_smaller_than_final")
+        if installer.get("resizeMode") not in ("windows-online", "live-offline"):
+            errors.append("plan_resize_mode_invalid")
+        if windows is not None and final_offset < windows[1]:
+            errors.append("plan_installer_overlaps_windows")
+        for label, item in (("boot", boot), ("recovery", recovery)):
+            if item is not None and not (final_offset >= item[1] or final_offset + final_size <= item[0]):
+                errors.append(f"plan_installer_overlaps_{label}")
+    known = [value for value in (windows, boot, recovery) if value is not None]
+    if len({start for start, _ in known}) != len(known):
+        errors.append("plan_protected_overlap")
+    final_size_gib = (final_size or 0) / (1024 ** 3)
+    if final_size_gib < 8:
+        errors.append("plan_linux_size_too_small")
     return not errors, errors
 
 

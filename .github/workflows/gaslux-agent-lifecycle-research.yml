@@ -688,7 +688,7 @@ jobs:
         github.ref == 'refs/heads/main' &&
         inputs.run_vm_lifecycle == true))
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    timeout-minutes: 240
     environment: gaslux-private-windows-media
     strategy:
       fail-fast: false
@@ -861,6 +861,21 @@ jobs:
           chmod 0444 "$workdir/decompressed-reference.sha256"
           echo "decompressed_backing_sha256=$base_sha" >> "$GITHUB_OUTPUT"
           echo "overlay_img=$overlay_img" >> "$GITHUB_OUTPUT"
+      - name: End private network access before any guest runs
+        # The media arrived over Tailscale. The guest NIC is egress-only user
+        # networking and QEMU maps its gateway 10.0.2.2 to the host loopback,
+        # so the private tailnet must be gone before QEMU starts. The runner
+        # also refuses to start an egress phase while an unexpected loopback
+        # listener exists.
+        if: steps.probe.outputs.use_tailscale == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo tailscale down
+          if ! tailscale status --json | jq -e '.BackendState == "Stopped"' >/dev/null; then
+            echo 'Tailscale did not stop; refusing to expose it to the guest' >&2
+            exit 1
+          fi
       - name: Download the SHA-bound compiled product
         uses: actions/download-artifact@v4
         with:
@@ -962,6 +977,8 @@ jobs:
           fi
           run_id="${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT:-1}"
           product_dir="$WORKDIR/product"
+          unattended_password="Gaslux-$(head -c 16 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+          export UNATTENDED_PASSWORD="$unattended_password"
           test ! -e "$product_dir" && test ! -L "$product_dir"
           mkdir -m 0700 "$product_dir"
           cp "$PRODUCT_BUILD_DIR/Libertix.exe" "$product_dir/Libertix.exe"
@@ -1019,14 +1036,21 @@ jobs:
             sudo install -m 0600 -o "$(id -u)" "/boot/vmlinuz-$kernel" "$WORKDIR/vmlinuz"
             export SUPERMIN_KERNEL="$WORKDIR/vmlinuz" SUPERMIN_KERNEL_VERSION="$kernel" \
               SUPERMIN_MODULES="/lib/modules/$kernel"
-            RUN_ID="$run_id" /usr/bin/python3 -I - <<'PY'
+            RUN_ID="$run_id" PRODUCT_SHA256="$product_sha" /usr/bin/python3 -I - <<'PY'
           import os, sys
           from pathlib import Path
           sys.path.insert(0, str(Path("auto_tests/tools").resolve()))
           import gaslux_vm_lifecycle_runner as lifecycle
           lifecycle.prepare_owned_windows_collector(
               Path(os.environ["OVERLAY_IMG"]), Path(os.environ["WORKDIR"]) / "windows-base.qcow2",
-              Path("evidence/guest-seed/collect-windows-integrity.ps1"), os.environ["RUN_ID"]
+              Path("evidence/guest-seed/collect-windows-integrity.ps1"), os.environ["RUN_ID"],
+              run_product=True,
+              distribution=os.environ["ROLE"],
+              linux_size_gib=32,
+              linux_username="gaslux",
+              linux_password=os.environ["UNATTENDED_PASSWORD"],
+              computer_name="gaslux-lab",
+              expected_product_sha256=os.environ["PRODUCT_SHA256"],
           )
           PY
           fi
@@ -1051,6 +1075,7 @@ jobs:
             --product-exe "$product_dir/Libertix.exe"
             --product-manifest "$product_dir/product-build.json"
             --product-sha256 "$product_sha"
+            --run-product
             --ssh-run-keys
             --persist-overlay
           )
@@ -1115,6 +1140,21 @@ jobs:
           and .pre_linux_checkpoint.transaction_id != null
           and .guest_authentication.authenticated == true
           and .product.verified == true
+          and .product.executed == true
+          and (.product.transaction_id | type) == "string"
+          and (.product.transaction_id | test("^[0-9a-f]{32}$"))
+          and .product.plan_geometry_verified == true
+          and .product.ack_consumed == true
+          and .product.product_exit_code == 0
+          and .windows_plan_geometry_verified == true
+          and (.product.controller_checkpoint_id == .pre_linux_checkpoint.checkpoint_id)
+          and .checkpoint_chain.verified == true
+          and .network_isolation_verified == true
+          and (.product.accepted_ack | has("checkpointId") | not)
+          and (.product.accepted_ack_sha256 | test("^[0-9a-f]{64}$"))
+          and (.product.controller_checkpoint_ack.accepted_product_ack.sha256 == .product.accepted_ack_sha256)
+          and .product.controller_checkpoint_ack.linux_media_authorized == true
+          and .checkpoint_chain.steps | all(.verified == true)
           and .ssh_transport.fingerprint_pinned == true
           and .ssh_transport.forward_owner_verified == true
           and (.phases | length == 6)
