@@ -246,16 +246,20 @@ function Get-TransactionObservation {
   }
 }
 function Get-Disk {
-  0..1 | ForEach-Object {
+  0..2 | ForEach-Object {
+    $style = if ($_ -eq 2) { 'RAW' } else { 'GPT' }
     [pscustomobject]@{
       Number=$_; UniqueId="disk-$_"; Guid="12345678-1234-1234-1234-12345678900$_"
-      Signature=0; Size=1048576; PartitionStyle='GPT'
+      Signature=0; Size=1048576; PartitionStyle=$style
       LogicalSectorSize=512; PhysicalSectorSize=4096
     }
   }
 }
 function Get-Partition {
   param($DriveLetter, $DiskNumber)
+  if ($null -eq $DriveLetter -and [int]$DiskNumber -eq 2) {
+    throw "No MSFT_Partition objects found with property 'DiskNumber' equal to '2'."
+  }
   $n = if ($null -ne $DriveLetter) { 0 } else { [int]$DiskNumber }
   [pscustomobject]@{
     DiskNumber=$n; PartitionNumber=1; Offset=4096; Size=102400
@@ -275,6 +279,8 @@ function Get-Partition {
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         snapshot, errors = seed.parse_windows_storage_snapshot(result.stdout, phase="return", run_id="run-123")
         self.assertEqual(errors, [])
+        # Disk 2 is the raw harness seed image: no partition table, so it is
+        # not part of the protected Windows geometry inventory.
         self.assertEqual([d["uniqueId"] for d in snapshot["disks"]], ["disk-0", "disk-1"])
         self.assertEqual(snapshot["windowsDiskNumber"], 0)
         self.assertEqual(snapshot["windowsPartitionGuid"], snapshot["disks"][0]["partitions"][0]["guid"])
