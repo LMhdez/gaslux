@@ -2020,6 +2020,8 @@ finally:
         # closed with 'GASLUX seed volume was not found' (run 51974141990).
         self.assertIn("sfdisk -q", harness_step)
         self.assertIn("label: dos", harness_step)
+        # A data volume must not carry the MBR active flag.
+        self.assertNotIn(", bootable\n'", harness_step)
         self.assertIn('mkfs.vfat -n GASLUXSEED --offset="$seed_offset_sectors"', harness_step)
         self.assertIn('mcopy -i "$seed_disk@@$seed_offset_bytes"', harness_step)
 
