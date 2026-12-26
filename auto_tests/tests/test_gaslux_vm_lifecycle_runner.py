@@ -2463,3 +2463,23 @@ class GuestNetworkIsolationTests(unittest.TestCase):
             self.assertFalse(audit["isolated"])
             self.assertFalse(runner.verify_guest_network_command(shared)["verified"])
             self.assertTrue(runner.verify_guest_network_command(qemu)["verified"])
+
+
+class OvmfPairTests(unittest.TestCase):
+    def test_ovmf_pair_refuses_mixed_builds_and_malformed_images(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            code = root / "OVMF_CODE_4M.fd"
+            vars_4m = root / "OVMF_VARS_4M.fd"
+            vars_2m = root / "OVMF_VARS.fd"
+            for image in (code, vars_4m, vars_2m):
+                image.write_bytes(b"\0" * 4096)
+            runner.boot_harness.verify_ovmf_pair(code, vars_4m)
+            with self.assertRaises(runner.boot_harness.HarnessError):
+                runner.boot_harness.verify_ovmf_pair(code, vars_2m)
+            unaligned = root / "OVMF_VARS_4M_partial.fd"
+            unaligned.write_bytes(b"\0" * 4097)
+            with self.assertRaises(runner.boot_harness.HarnessError):
+                runner.boot_harness.verify_ovmf_pair(code, unaligned)
+            with self.assertRaises(runner.boot_harness.HarnessError):
+                runner.boot_harness.verify_ovmf_pair(root / "missing-code.fd", vars_4m)

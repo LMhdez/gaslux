@@ -131,10 +131,15 @@ function Test-FirmwareVariableRoundTrip {
   # a later run reset the guest right after the product reached
   # compatibility-running. This probe reports, one step per serial line, which
   # firmware variable operations the QEMU/OVMF guest accepts: the privilege,
-  # reads of BootCurrent/BootNext/BootOrder, a new non-volatile variable, an
-  # in-place rewrite, a volatile variable, a boot-service-only variable, the
-  # cleanup, and finally the product's own BootNext write. Each step is best
-  # effort and never decides the phase.
+  # reads of BootCurrent/BootNext/BootOrder with their stored attributes, a new
+  # NV|BS|RT variable in the global namespace, an in-place rewrite of it, the
+  # same write in a private vendor namespace, a volatile BS|RT variable, the
+  # cleanup, and finally the product's own BootNext write with its read-back.
+  # Only runtime-valid attribute sets are used: a variable without
+  # EFI_VARIABLE_RUNTIME_ACCESS cannot be written after ExitBootServices, so its
+  # rejection would prove nothing about OVMF. A begin marker precedes every
+  # write, so the last line before a reset names the exact call. Each step is
+  # best effort and never decides the phase.
   $previous = $ErrorActionPreference
   $ErrorActionPreference = 'Continue'
   $global = '{8BE4DF61-93CA-11D2-AA0D-00E098032B8C}'
@@ -226,38 +231,50 @@ public static class GasluxFirmwareProbe {
       }
     }
 
-    $probes = @(
-      @{ Step = 'write_new_attr7'; Name = 'GasluxProbeNv'; Value = [byte[]](0x47, 0x4C); Attributes = [uint32]7 },
-      @{ Step = 'rewrite_attr7'; Name = 'GasluxProbeNv'; Value = [byte[]](0x47, 0x4C, 0x32); Attributes = [uint32]7 },
-      @{ Step = 'write_new_attr6'; Name = 'GasluxProbeVol'; Value = [byte[]](0x47, 0x4C); Attributes = [uint32]6 },
-      @{ Step = 'write_new_attr3'; Name = 'GasluxProbeBs'; Value = [byte[]](0x47, 0x4C); Attributes = [uint32]3 }
-    )
+    # A private vendor namespace separates a global-namespace rejection from a
+    # store-wide write failure.
+    $vendor = '{3E1F5C42-9B7A-4C5D-8E10-6A2B4D9F0C31}'
     $firstError = $null
+    $probes = @(
+      @{ Step = 'new_global_attr7'; Name = 'GasluxProbeNv'; Guid = $global; Value = [byte[]](0x47, 0x4C); Attributes = [uint32]7 },
+      @{ Step = 'rewrite_global_attr7'; Name = 'GasluxProbeNv'; Guid = $global; Value = [byte[]](0x47, 0x4C, 0x32); Attributes = [uint32]7 },
+      @{ Step = 'new_vendor_attr7'; Name = 'GasluxProbeNv'; Guid = $vendor; Value = [byte[]](0x47, 0x4C); Attributes = [uint32]7 },
+      @{ Step = 'new_global_attr6'; Name = 'GasluxProbeVol'; Guid = $global; Value = [byte[]](0x47, 0x4C); Attributes = [uint32]6 }
+    )
     foreach ($probe in $probes) {
+      Send-Serial ("GASLUX_NVRAM_PROBE=begin_" + $probe.Step)
       $code = [GasluxFirmwareProbe]::SetVariable(
-        $probe.Name, $global, $probe.Value, [uint32]$probe.Value.Length, $probe.Attributes)
+        $probe.Name, $probe.Guid, $probe.Value, [uint32]$probe.Value.Length, $probe.Attributes)
       & $report $probe.Step (Format-Code $code)
       if ($code -ne 0 -and $null -eq $firstError) {
         $firstError = "$($probe.Step) failed with Win32 error $code"
       }
     }
     foreach ($cleanup in @(
-      @{ Name = 'GasluxProbeNv'; Attributes = [uint32]7 },
-      @{ Name = 'GasluxProbeVol'; Attributes = [uint32]6 },
-      @{ Name = 'GasluxProbeBs'; Attributes = [uint32]3 })) {
-      $code = [GasluxFirmwareProbe]::SetVariable($cleanup.Name, $global, $null, 0, $cleanup.Attributes)
-      & $report ("delete_" + $cleanup.Name) (Format-Code $code)
+      @{ Step = 'delete_nv_global'; Name = 'GasluxProbeNv'; Guid = $global; Attributes = [uint32]7 },
+      @{ Step = 'delete_nv_vendor'; Name = 'GasluxProbeNv'; Guid = $vendor; Attributes = [uint32]7 },
+      @{ Step = 'delete_vol_global'; Name = 'GasluxProbeVol'; Guid = $global; Attributes = [uint32]6 })) {
+      $code = [GasluxFirmwareProbe]::SetVariable($cleanup.Name, $cleanup.Guid, $null, 0, $cleanup.Attributes)
+      & $report $cleanup.Step (Format-Code $code)
     }
 
     $bootCurrent = $known['BootCurrent']
     $bootNext = $known['BootNext']
     if ($null -ne $bootCurrent -and $bootCurrent.Length -eq 2) {
-      # The product's own operation, last: a reset right after this marker points
-      # at the BootNext update and not at any other probe step.
-      Send-Serial 'GASLUX_NVRAM_PROBE=bootnext_attempt'
+      # The product's own operation, last: a reset right after this begin marker
+      # points at the BootNext write and not at any other probe step. The write
+      # only selects the entry the guest is already running, so a consumed
+      # BootNext cannot change the next boot.
+      Send-Serial 'GASLUX_NVRAM_PROBE=begin_write_bootnext'
       $code = [GasluxFirmwareProbe]::SetVariable('BootNext', $global, $bootCurrent, 2, [uint32]7)
       & $report 'write_bootnext' (Format-Code $code)
       if ($code -eq 0) {
+        $buffer = New-Object byte[] 65536
+        $size = [uint32]0
+        $attributes = [uint32]0
+        $readCode = [GasluxFirmwareProbe]::GetVariable(
+          'BootNext', $global, $buffer, [ref]$size, [ref]$attributes)
+        & $report 'read_back_bootnext' ("code=$readCode bytes=$size")
         $restore = if ($null -eq $bootNext) {
           [GasluxFirmwareProbe]::SetVariable('BootNext', $global, $null, 0, [uint32]7)
         } elseif ($bootNext.Length -gt 0) {
@@ -275,6 +292,53 @@ public static class GasluxFirmwareProbe {
     else { Send-Serial ("GASLUX_NVRAM_PROBE=failed:" + $firstError) }
   } catch {
     try { Send-Serial ("GASLUX_NVRAM_PROBE=failed:" + $_.Exception.Message) } catch { }
+  } finally {
+    $ErrorActionPreference = $previous
+  }
+}
+
+function Write-BootForensics {
+  # A reset is only understood when the guest reports why the previous boot
+  # ended. Windows writes event 1074 when a process requested the restart,
+  # events 41/1001 when it bugchecked, and 41 with a zero bugcheck code or 6008
+  # when the machine reset without a Windows shutdown. This runs on every boot,
+  # before the host phase request, so a reset in the middle of a phase is still
+  # explained on the next boot. It publishes codes and process names only.
+  $previous = $ErrorActionPreference
+  $ErrorActionPreference = 'Continue'
+  try {
+    $rows = @()
+    try {
+      $events = @(Get-WinEvent -FilterHashtable @{
+          LogName = 'System'
+          Id = 41, 1001, 1074, 6008, 6005, 6006, 6013
+          StartTime = (Get-Date).ToUniversalTime().AddHours(-12)
+        } -MaxEvents 12 -ErrorAction Stop)
+    } catch { $events = @() }
+    foreach ($event in $events) {
+      $row = [ordered]@{
+        id = [int]$event.Id
+        time = $event.TimeCreated.ToUniversalTime().ToString('o')
+        provider = [string]$event.ProviderName
+      }
+      $properties = @($event.Properties)
+      for ($index = 0; $index -lt [Math]::Min($properties.Count, 3); $index++) {
+        $value = [string]$properties[$index].Value
+        if ($value.Length -le 120) { $row["p$index"] = $value }
+      }
+      $rows += $row
+    }
+    $payload = [ordered]@{
+      schemaVersion = 1
+      phase = $Phase
+      uptimeSeconds = [int]([Environment]::TickCount64 / 1000)
+      events = $rows
+    } | ConvertTo-Json -Compress -Depth 4
+    $bytes = [Text.Encoding]::UTF8.GetBytes($payload)
+    if ($bytes.Length -le 3000) {
+      Send-Serial ('GASLUX_BOOT_FORENSICS_V1=' + [Convert]::ToBase64String($bytes))
+    }
+  } catch {
   } finally {
     $ErrorActionPreference = $previous
   }
@@ -802,6 +866,7 @@ Send-Serial "GASLUX_COLLECTOR_START=$Phase"
 if ($RunId) {
   Send-Serial "GASLUX_RUN_ID=$RunId"
 }
+Write-BootForensics
 if ($RequireHostPhaseRequest) {
   if ($RunId -cnotmatch '^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$') {
     throw "Host phase coordination requires a safe, nonempty run ID"

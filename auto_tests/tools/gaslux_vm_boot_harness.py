@@ -89,6 +89,31 @@ def find_ovmf_file(explicit: str | None, candidates: tuple[str, ...], label: str
     raise HarnessError(f"Unable to locate {label} in {candidates}")
 
 
+def verify_ovmf_pair(code: Path, vars_image: Path) -> None:
+    """Refuse a CODE/VARS pair from different OVMF builds.
+
+    OVMF maps the writable variable store at the end of the CODE image, so the
+    code and the vars template must come from the same build (4 MiB with 4 MiB,
+    Secure Boot with Secure Boot). A mixed pair gives the guest a variable store
+    the code does not describe, and runtime writes then fail or fault.
+    """
+    for image, label in ((code, "OVMF code"), (vars_image, "OVMF vars")):
+        if image.is_symlink() or not image.is_file():
+            raise HarnessError(f"{label} must be a regular file: {image}")
+        if image.stat().st_size % 4096:
+            raise HarnessError(f"{label} is not a whole number of 4 KiB pages: {image}")
+
+    def variant(path: Path) -> tuple[bool, bool]:
+        name = path.name.lower()
+        return ("4m" in name, "secboot" in name)
+
+    if variant(code) != variant(vars_image):
+        raise HarnessError(
+            "OVMF code and vars images come from different builds: "
+            f"{code.name} with {vars_image.name}"
+        )
+
+
 def build_qemu_command(
     *,
     overlay: Path,
@@ -222,6 +247,7 @@ def run_harness(args: argparse.Namespace) -> dict[str, Any]:
             else:
                 ovmf_code = find_ovmf_file(args.ovmf_code, DEFAULT_OVMF_CODE_CANDIDATES, "OVMF_CODE")
                 src_vars = find_ovmf_file(args.ovmf_vars, DEFAULT_OVMF_VARS_CANDIDATES, "OVMF_VARS")
+                verify_ovmf_pair(ovmf_code, src_vars)
                 ovmf_vars_copy = tmp_dir / "OVMF_VARS.fd"
                 shutil.copy2(src_vars, ovmf_vars_copy)
 
