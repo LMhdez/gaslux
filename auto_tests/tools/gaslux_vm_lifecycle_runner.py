@@ -347,18 +347,44 @@ def verify_product_binding(exe_path: Path, manifest_path: Path, expected_sha256:
     }
 
 
-def prepare_owned_windows_collector(overlay: Path, backing: Path, collector: Path, run_id: str) -> None:
+def prepare_owned_windows_collector(
+    overlay: Path,
+    backing: Path,
+    collector: Path,
+    run_id: str,
+    *,
+    run_product: bool = False,
+    distribution: str = "",
+    linux_size_gib: int = 0,
+    linux_username: str = "",
+    linux_password: str = "",
+    computer_name: str = "",
+) -> None:
     if not RUN_ID_RE.fullmatch(run_id):
         raise HarnessError("Windows collector coordination requires a safe run ID")
     validate_regular_file_path(collector, "collector", must_exist=True)
+    command = (
+        "powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass "
+        "-File C:\\Windows\\GasluxIntegrity.ps1 -Phase baseline -ScheduleReturn "
+        f"-ShutdownAfterCollection -RequireHostPhaseRequest -RunId {run_id}"
+    )
+    if run_product:
+        if (not re.fullmatch(r"[a-z0-9][a-z0-9._-]{0,62}", distribution)
+                or type(linux_size_gib) is not int or not 8 <= linux_size_gib <= 2048
+                or not re.fullmatch(r"[a-z][a-z0-9_-]{0,31}", linux_username)
+                or not re.fullmatch(r"[A-Za-z0-9._@-]{12,64}", linux_password)
+                or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9-]{0,14}", computer_name)):
+            raise HarnessError("Invalid unattended product parameters for the Windows collector")
+        command += (
+            f" -RunProduct -Distribution {distribution} -LinuxSizeGiB {linux_size_gib}"
+            f" -LinuxUsername {linux_username} -LinuxPassword {linux_password}"
+            f" -ComputerName {computer_name}"
+        )
     chain = capture_owned_image_chain(overlay, backing)
     subprocess.run([
         "virt-customize", "--no-network", "--format", "qcow2", "-a", str(overlay),
         "--upload", f"{collector}:/Windows/GasluxIntegrity.ps1",
-        "--firstboot-command",
-        "powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass "
-        "-File C:\\Windows\\GasluxIntegrity.ps1 -Phase baseline -ScheduleReturn "
-        f"-ShutdownAfterCollection -RequireHostPhaseRequest -RunId {run_id}",
+        "--firstboot-command", command,
     ], check=True)
     revalidate_owned_image_chain(chain)
 
@@ -750,6 +776,7 @@ def build_phase_qemu_command(
     serial_stdio: bool = False,
     pre_linux_checkpoint: Any | None = None,
     require_pre_linux_checkpoint: bool = False,
+    guest_network: bool = False,
 ) -> list[str]:
     boot_harness.validate_overlay_path(overlay) if overlay.exists() else validate_regular_file_path(
         overlay, "overlay", must_exist=False
@@ -872,6 +899,15 @@ def build_phase_qemu_command(
         validate_qmp_socket_path(qmp_socket)
         cmd.extend(["-qmp", f"unix:{qmp_socket},server,nowait"])
 
+    if guest_network:
+        # Egress-only user networking for the unattended Windows product run:
+        # the product downloads its signed catalog and ISO artifacts. No host
+        # forwarding, no inbound port and no host filesystem exposure.
+        cmd.extend([
+            "-netdev", "user,id=gasluxnet",
+            "-device", "virtio-net-pci,netdev=gasluxnet",
+        ])
+
     if ssh_endpoint is not None:
         cmd.extend(ssh_endpoint.qemu_args())
 
@@ -883,6 +919,131 @@ def build_phase_qemu_command(
         )
 
     return cmd
+
+
+def offline_recovery_documents(overlay: Path, transaction_id: str) -> dict[str, dict[str, Any]]:
+    """Read the product plan, ledger and baseline from the stopped overlay.
+
+    The QEMU guest has exited before this read, so the files are offline and
+    the observed digests can be compared with the guest claim.
+    """
+    validate_regular_file_path(overlay, "overlay", must_exist=True)
+    if not isinstance(transaction_id, str) or (
+        checkpoint_controller.TRANSACTION_ID_RE.fullmatch(transaction_id) is None
+    ):
+        raise HarnessError("Recovery document read requires a 32-hex transaction id")
+    import guestfs
+
+    guest = guestfs.GuestFS(python_return_dict=True)
+    try:
+        guest.add_drive_opts(str(overlay), format="qcow2", readonly=True)
+        guest.launch()
+        roots = guest.inspect_os()
+        if len(roots) != 1 or guest.inspect_get_type(roots[0]) != "windows":
+            raise HarnessError("Expected exactly one offline Windows installation")
+        guest.mount_ro(roots[0], "/")
+        documents: dict[str, dict[str, Any]] = {}
+        for name, key in (
+            ("installation-plan.json", "plan"),
+            ("installation-state.json", "state"),
+            ("storage-before-installation.json", "baseline"),
+        ):
+            path = guest.case_sensitive_path(
+                f"/ProgramData/Libertix/UefiRecovery/{transaction_id}/{name}"
+            )
+            if not guest.is_file(path):
+                raise HarnessError(f"Missing product recovery document: {name}")
+            size = guest.filesize(path)
+            if size <= 0 or size > 2 * 1024 * 1024:
+                raise HarnessError(f"Invalid product recovery document size: {name}")
+            raw = guest.read_file(path)
+            if not isinstance(raw, bytes) or len(raw) != size:
+                raise HarnessError(f"Incomplete product recovery document: {name}")
+            documents[key] = {
+                "name": name,
+                "size": size,
+                "sha256": hashlib.sha256(raw).hexdigest(),
+                "text": raw.decode("utf-8", errors="strict"),
+            }
+        return documents
+    except UnicodeDecodeError as exc:
+        raise HarnessError("A product recovery document is not UTF-8") from exc
+    finally:
+        try:
+            guest.shutdown()
+        finally:
+            guest.close()
+
+
+def _reject_duplicate_json(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    result: dict[str, Any] = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError(f"duplicate JSON key: {key}")
+        result[key] = value
+    return result
+
+
+def verify_executed_product(
+    product_run: dict[str, Any],
+    documents: dict[str, dict[str, Any]],
+    *,
+    expected_exe_sha256: str,
+    expected_distro: str,
+    disk_size_bytes: int,
+) -> dict[str, Any]:
+    """Bind the in-guest product run to the plan and ledger read offline."""
+    transaction_id = product_run["transaction_id"]
+    report: dict[str, Any] = {
+        "executed": True,
+        "transaction_id": transaction_id,
+        "exe_sha256": product_run["exe_sha256"],
+        "sequence": product_run["sequence"],
+        "stages": list(product_run["stages"]),
+        "acknowledgement": product_run["ack"],
+        "plan_sha256": None,
+        "ledger_sha256": None,
+        "baseline_sha256": None,
+        "plan_geometry_verified": False,
+    }
+    if product_run["exe_sha256"] != expected_exe_sha256:
+        raise HarnessError("The in-guest product executable does not match the bound build")
+    for key, claimed in (
+        ("plan", product_run["plan_sha256"]),
+        ("state", product_run["ledger_sha256"]),
+        ("baseline", product_run["baseline_sha256"]),
+    ):
+        document = documents.get(key)
+        if not isinstance(document, dict) or document.get("sha256") != claimed:
+            raise HarnessError(f"Offline product {key} digest differs from the guest claim")
+        report[f"{key if key != 'state' else 'ledger'}_sha256"] = claimed
+    try:
+        plan = json.loads(documents["plan"]["text"], object_pairs_hook=_reject_duplicate_json)
+        state = json.loads(documents["state"]["text"], object_pairs_hook=_reject_duplicate_json)
+        baseline = json.loads(documents["baseline"]["text"], object_pairs_hook=_reject_duplicate_json)
+    except (ValueError, TypeError) as exc:
+        raise HarnessError(f"A product recovery document is not valid JSON: {exc}") from exc
+    for name, document in (("plan", plan), ("state", state), ("baseline", baseline)):
+        if not isinstance(document, dict):
+            raise HarnessError(f"The product {name} document is not an object")
+        if document.get("planId") != transaction_id:
+            raise HarnessError(f"The product {name} document is not bound to the transaction")
+    runtime = plan.get("runtime")
+    if not isinstance(runtime, dict) or runtime.get("recoveryRunId") != transaction_id:
+        raise HarnessError("The product plan runtime recovery id does not match")
+    distribution = plan.get("distribution")
+    if not isinstance(distribution, dict) or distribution.get("id") != expected_distro:
+        raise HarnessError("The product plan distribution does not match the requested role")
+    geometry_ok, geometry_errors = guest_seed.verify_plan_geometry(
+        plan, disk_size_bytes=disk_size_bytes
+    )
+    if not geometry_ok:
+        raise HarnessError(f"The product plan does not fit the disk: {geometry_errors}")
+    report["plan_geometry_verified"] = True
+    report["plan"] = plan
+    report["state"] = state
+    report["baseline"] = baseline
+    return report
 
 
 def offline_bcd(overlay: Path, esp_hash: str) -> str:
@@ -1621,6 +1782,9 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
             )
     elif getattr(args, "product_manifest", None) or getattr(args, "product_sha256", None):
         raise HarnessError("Product manifest/sha require --product-exe")
+    run_product = bool(getattr(args, "run_product", False))
+    if run_product and not getattr(args, "product_exe", None):
+        raise HarnessError("--run-product requires the bound --product-exe")
 
     decompressed_backing_sha = getattr(args, "decompressed_backing_sha256", None)
     if decompressed_backing_sha is not None and not args.dry_run:
@@ -1697,6 +1861,9 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
         active_overlay = overlay
         process_identity: checkpoint_controller.ProcessIdentity | None = None
         transaction_binding: guest_seed.TransactionBinding | None = None
+        product_run: dict[str, Any] | None = None
+        executed_product: dict[str, Any] | None = None
+        controller_ack: dict[str, Any] | None = None
         installed_root_uuid: str | None = None
         first_boot_id: str | None = None
         post_update_boot_id: str | None = None
@@ -1776,6 +1943,7 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
                 require_pre_linux_checkpoint=(
                     phase.name == "linux_install_handoff" and not args.dry_run
                 ),
+                guest_network=(run_product and phase.name == "base_windows_boot"),
             )
 
             if args.dry_run:
@@ -1834,6 +2002,11 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
                 continue
 
             phase_started = time.monotonic()
+            phase_timeout = args.phase_timeout_seconds
+            if run_product and phase.name == "base_windows_boot":
+                # The product downloads and verifies its own ISO in the guest
+                # before the verified reboot-ready stage. The collector waits.
+                phase_timeout = max(phase_timeout, 4200)
             matched_all = False
             matched: list[str] = []
             missing = list(phase.default_markers)
@@ -2011,12 +2184,12 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
                         else:
                             if coordinated_phase is not None and console is not None:
                                 request_windows_collector_phase(
-                                    console, coordinated_phase, run_id, timeout_s=args.phase_timeout_seconds
+                                    console, coordinated_phase, run_id, timeout_s=phase_timeout
                                 )
                             matched_all, matched, missing = wait_for_serial_markers(
                                 serial_log,
                                 phase.default_markers,
-                                timeout_seconds=0 if coordinated_phase is not None else args.phase_timeout_seconds,
+                                timeout_seconds=0 if coordinated_phase is not None else phase_timeout,
                                 proc=proc,
                                 require_windows_integrity=windows,
                             )
@@ -2094,6 +2267,21 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
                         ovmf_vars_copy if args.firmware == "uefi-gpt" else None,
                     )
                     checkpoint_verified = True
+                    if phase.name == "base_windows_boot" and run_product:
+                        product_run, product_errors = guest_seed.parse_product_run(
+                            serial_log.read_text(encoding="utf-8", errors="replace"),
+                            run_id=run_id,
+                        )
+                        if product_run is None:
+                            raise HarnessError(
+                                f"Unverified in-guest product run: {product_errors}"
+                            )
+                        if transaction_id is None:
+                            transaction_id = product_run["transaction_id"]
+                        elif transaction_id != product_run["transaction_id"]:
+                            raise HarnessError(
+                                "Host documents disagree with the in-guest transaction"
+                            )
                     if phase.name == "base_windows_boot" and process_identity is None:
                         pre_linux_blocker = "checkpoint_process_identity_missing"
                     if phase.name == "base_windows_boot" and process_identity is not None:
@@ -2142,6 +2330,25 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
                             pre_linux_blocker = getattr(exc, "reason", type(exc).__name__)
                         else:
                             pre_linux_verified = True
+                            if run_product and product_run is not None:
+                                if owned_chain is None:
+                                    raise HarnessError(
+                                        "A product run requires the owned backing image"
+                                    )
+                                documents = offline_recovery_documents(
+                                    guest_overlay, product_run["transaction_id"]
+                                )
+                                executed_product = verify_executed_product(
+                                    product_run,
+                                    documents,
+                                    expected_exe_sha256=product_report["exe_sha256"],
+                                    expected_distro=args.distro,
+                                    disk_size_bytes=owned_chain.virtual_size,
+                                )
+                                controller_ack = {
+                                    **executed_product["acknowledgement"],
+                                    "checkpointId": pre_linux_checkpoint.checkpoint_id,
+                                }
                             # The temporary OVMF vars copy is replaced by the
                             # checkpointed bytes, so later boots start from the cut.
                             cut_vars = (
@@ -2323,15 +2530,21 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
                                 )
                                 pu_text = pu_log.read_text(encoding="utf-8", errors="replace")
                                 pu_binding = None
+                                product_observation = (
+                                    executed_product["observation"]
+                                    if executed_product is not None else None
+                                )
                                 try:
                                     pu_binding = guest_seed.require_transaction_binding(
-                                        base_text, pu_text, run_id=run_id, phase="post_uninstall"
+                                        base_text, pu_text, run_id=run_id, phase="post_uninstall",
+                                        baseline_observation=product_observation,
                                     )
                                 except ValueError:
                                     pu_binding = None
                                 pu_geom_ok, pu_geom_errs = guest_seed.verify_windows_geometry(
                                     base_text, pu_text, run_id=run_id, phase="post_uninstall",
                                     binding=pu_binding,
+                                    baseline_observation=product_observation,
                                 )
                                 if not all(pu_flags.values()) or not pu_geom_ok:
                                     raise HarnessError(
@@ -2367,14 +2580,20 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
             )
             base_text = base_log.read_text(encoding="utf-8", errors="replace") if base_log.is_file() else ""
             ret_text = ret_log.read_text(encoding="utf-8", errors="replace") if ret_log.is_file() else ""
+            product_observation = (
+                executed_product["observation"] if executed_product is not None else None
+            )
             try:
                 transaction_binding = guest_seed.require_transaction_binding(
-                    base_text, ret_text, run_id=run_id, phase="return"
+                    base_text, ret_text, run_id=run_id, phase="return",
+                    baseline_observation=product_observation,
                 )
             except ValueError:
                 transaction_binding = None
             geometry_verified, _ = guest_seed.verify_windows_geometry(
-                base_text, ret_text, run_id=run_id, phase="return", binding=transaction_binding
+                base_text, ret_text, run_id=run_id, phase="return",
+                binding=transaction_binding,
+                baseline_observation=product_observation,
             )
             checkpoint_verified = (
                 checkpoint_verified
@@ -2401,6 +2620,34 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
             and geometry_verified
         )
         all_phases_ok = (not args.dry_run) and all(item["verified"] for item in phase_results)
+        product_report = {"executed": False, **product_report}
+        if executed_product is not None:
+            # The host quotes the product's own acknowledged transaction and
+            # adds the checkpoint it captured and verified after the clean cut.
+            plan_doc = executed_product["plan"]
+            state_doc = executed_product["state"]
+            ack_doc = controller_ack
+            product_dir = evidence_dir / "product"
+            product_dir.mkdir(parents=True, exist_ok=True)
+            for name, document in (
+                ("installation-plan.json", plan_doc),
+                ("installation-state.json", state_doc),
+                ("controller-checkpoint-ack.json", ack_doc),
+            ):
+                (product_dir / name).write_text(
+                    json.dumps(document, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+                )
+            product_report = {
+                **product_report,
+                **{
+                    key: value for key, value in executed_product.items()
+                    if key not in ("plan", "state", "baseline", "acknowledgement")
+                },
+                "controller_checkpoint_id": (
+                    controller_ack.get("checkpointId") if controller_ack else None
+                ),
+                "evidence_directory": str(product_dir),
+            }
         # R5/R6: the host documents must carry one transaction id in the plan,
         # the durable state ledger and the structured acknowledgement. The
         # receipt never asserts a binding that the documents do not prove.
@@ -2441,6 +2688,8 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
             and bool(ssh_transport.get("fingerprint_pinned"))
             and bool(ssh_transport.get("forward_owner_verified"))
             and bool(product_report.get("verified"))
+            and bool(product_report.get("executed"))
+            and bool(product_report.get("plan_geometry_verified"))
             and bool(update_evidence.get("verified"))
             and post_uninstall_verified
         )
@@ -2495,6 +2744,9 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
             "post_update_boot_id": post_update_boot_id,
             "windows_integrity_verified": integrity_flags,
             "windows_geometry_verified": geometry_verified,
+            "windows_plan_geometry_verified": bool(
+                product_report.get("plan_geometry_verified")
+            ),
             "windows_baseline_hashes": baseline_hashes,
             "windows_return_hashes": return_hashes,
             "update_evidence": update_evidence,
@@ -2566,6 +2818,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
                         help="Product build manifest written by the build job.")
     parser.add_argument("--product-sha256",
                         help="Expected SHA-256 of the compiled product executable.")
+    parser.add_argument("--run-product", action="store_true",
+                        help="Run the bound compiled product unattended in the Windows guest "
+                             "and require its plan, ledger and acknowledged checkpoint.")
     parser.add_argument("--ssh-run-keys", action="store_true",
                         help="Prepare per-run SSH host/client keys and a pinned known_hosts.")
     parser.add_argument("--persist-overlay", action="store_true")

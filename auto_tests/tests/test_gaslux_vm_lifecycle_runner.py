@@ -1945,5 +1945,126 @@ finally:
         self.assertNotIn("github.event.pull_request.head.sha", lifecycle)
 
 
+class ExecutedProductTests(unittest.TestCase):
+    GIB = 1024 ** 3
+
+    def _plan(self) -> dict:
+        return {
+            "schemaVersion": 5,
+            "planId": "a" * 32,
+            "firmware": "uefi",
+            "distribution": {"id": "mint"},
+            "runtime": {"recoveryRunId": "a" * 32},
+            "disk": {
+                "number": 0,
+                "sizeBytes": 100 * self.GIB,
+                "logicalSectorSizeBytes": 512,
+                "partitionStyle": "GPT",
+                "windows": {"number": 3, "offsetBytes": 1 << 20, "sizeBytes": 60 * self.GIB},
+                "boot": {
+                    "number": 1,
+                    "offsetBytes": 60 * self.GIB + (1 << 20),
+                    "sizeBytes": 100 << 20,
+                },
+                "recovery": {"number": 4, "offsetBytes": 61 * self.GIB, "sizeBytes": self.GIB},
+                "installer": {
+                    "finalOffsetBytes": 62 * self.GIB,
+                    "finalSizeBytes": 32 * self.GIB,
+                    "stagingSizeBytes": 34 * self.GIB,
+                    "resizeMode": "windows-online",
+                },
+            },
+            "allocation": {"sizeBytes": 100 * self.GIB},
+        }
+
+    def _run(self) -> dict:
+        return {
+            "executed": True,
+            "transaction_id": "a" * 32,
+            "exe_sha256": "b" * 64,
+            "sequence": 2,
+            "stages": ["compatibility-running", "reboot-ready"],
+            "ack": {"schemaVersion": 1, "sequence": 2, "transactionId": "a" * 32},
+            "plan_sha256": "2" * 64,
+            "ledger_sha256": "3" * 64,
+            "baseline_sha256": "4" * 64,
+            "observation": {"recoveryRunId": "a" * 32},
+        }
+
+    def _documents(self, plan: dict | None = None, state: dict | None = None) -> dict:
+        plan = plan or self._plan()
+        state = state or {"planId": "a" * 32, "status": "in-progress"}
+        baseline = {"planId": "a" * 32}
+        claims = {
+            "plan": ("2" * 64, plan),
+            "state": ("3" * 64, state),
+            "baseline": ("4" * 64, baseline),
+        }
+        return {
+            key: {
+                "name": name,
+                "sha256": digest,
+                "text": json.dumps(document),
+            }
+            for key, (digest, document) in claims.items()
+            for name in (key,)
+        }
+
+    def test_executed_product_binds_offline_plan_and_ledger(self):
+        report = runner.verify_executed_product(
+            self._run(),
+            self._documents(),
+            expected_exe_sha256="b" * 64,
+            expected_distro="mint",
+            disk_size_bytes=100 * self.GIB,
+        )
+        self.assertTrue(report["executed"])
+        self.assertTrue(report["plan_geometry_verified"])
+        self.assertEqual(report["transaction_id"], "a" * 32)
+        self.assertEqual(report["plan"]["planId"], "a" * 32)
+
+    def test_executed_product_rejects_tampered_or_unbound_documents(self):
+        documents = self._documents()
+        documents["plan"] = {**documents["plan"], "sha256": "9" * 64}
+        with self.assertRaisesRegex(runner.HarnessError, "digest differs"):
+            runner.verify_executed_product(
+                self._run(), documents, expected_exe_sha256="b" * 64,
+                expected_distro="mint", disk_size_bytes=100 * self.GIB,
+            )
+        with self.assertRaisesRegex(runner.HarnessError, "executable"):
+            runner.verify_executed_product(
+                self._run(), self._documents(), expected_exe_sha256="c" * 64,
+                expected_distro="mint", disk_size_bytes=100 * self.GIB,
+            )
+        with self.assertRaisesRegex(runner.HarnessError, "distribution"):
+            runner.verify_executed_product(
+                self._run(), self._documents(), expected_exe_sha256="b" * 64,
+                expected_distro="zorin", disk_size_bytes=100 * self.GIB,
+            )
+        with self.assertRaisesRegex(runner.HarnessError, "does not fit"):
+            runner.verify_executed_product(
+                self._run(), self._documents(), expected_exe_sha256="b" * 64,
+                expected_distro="mint", disk_size_bytes=90 * self.GIB,
+            )
+
+    def test_guest_network_is_egress_only_and_only_when_requested(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            base = dict(
+                overlay=root / "overlay.qcow2",
+                firmware="uefi-gpt",
+                kvm_available=False,
+                memory_mb=1024,
+                cpus=1,
+                serial_log=root / "s.log",
+                ovmf_code=root / "CODE.fd",
+                ovmf_vars_copy=root / "VARS.fd",
+            )
+            self.assertNotIn("gasluxnet", runner.build_phase_qemu_command(**base))
+            cmd = runner.build_phase_qemu_command(**base, guest_network=True)
+            self.assertIn("user,id=gasluxnet", cmd)
+            self.assertFalse(any("hostfwd" in item for item in cmd))
+
+
 if __name__ == "__main__":
     unittest.main()

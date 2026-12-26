@@ -63,6 +63,15 @@ namespace Libertix.Dialogs
                     }
 
                     await acknowledgement;
+                    if (UnattendedWorkflow.IsEnabled)
+                    {
+                        // No interactive user exists in the automated guest. The
+                        // controller's structured, transaction-bound
+                        // acknowledgement is the consent for this destructive run.
+                        // The dialog closes as accepted without a key press.
+                        dialog._decision.TrySetResult(true);
+                        return true;
+                    }
                     completed = await Task.WhenAny(
                         dialog._decision.Task,
                         Task.Delay(TimeSpan.FromSeconds(3)));

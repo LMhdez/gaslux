@@ -86,6 +86,21 @@ class VmMatrixWorkflowTests(unittest.TestCase):
             "actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02", job
         )
 
+    def test_secret_free_powershell_and_contract_jobs(self):
+        job = self.text.split("\n  product_windows_acceptance:\n", 1)[1].split(
+            "\n  lifecycle_contract:\n", 1
+        )[0]
+        self.assertIn("test_windows_integrity_collector", job)
+        self.assertIn("Invoke-Pester -Path './PowerShell.Tests'", job)
+        self.assertIn("FailedCount -ne 0", job)
+        contract = self.text.split("\n  lifecycle_contract:\n", 1)[1]
+        self.assertIn("github.event_name == 'workflow_dispatch'", contract)
+        self.assertIn("startsWith(github.ref, 'refs/heads/fix/611-lifecycle-final-r6')", contract)
+        self.assertIn("test_gaslux_vm_*.py", contract)
+        self.assertIn("gaslux-agent-lifecycle-research.yml", contract)
+        self.assertNotIn("secrets.", contract)
+        self.assertNotIn("environment:", contract)
+
     def test_rejects_bazzite_bios_mbr(self):
         self.assertIn('if [[ "$DISTRO" == "bazzite" && "$FIRMWARE" == "bios-mbr" ]]; then', self.text)
         self.assertIn("REJECTED_UNSUPPORTED_COMBINATION", self.text)
@@ -111,6 +126,29 @@ class VmMatrixWorkflowTests(unittest.TestCase):
         self.assertIn("vm_mem_mb=$(( host_mem_mb >= 12000 ? 8192 : 4096 ))", self.text)
         self.assertIn('--memory-mb "$vm_mem_mb"', self.text)
         self.assertIn('--cpus "$vm_cpus"', self.text)
+
+
+    def test_protected_workflow_runs_the_real_product_and_requires_it(self):
+        text = Path(__file__).resolve().parents[2].joinpath(
+            ".github/workflows/gaslux-agent-lifecycle-research.yml"
+        ).read_text(encoding="utf-8")
+        lifecycle = text.split("\n  full-installed-lifecycle:\n", 1)[1]
+        self.assertIn("--run-product", lifecycle)
+        self.assertIn("run_product=True", lifecycle)
+        self.assertIn("linux_password=os.environ[\"UNATTENDED_PASSWORD\"]", lifecycle)
+        self.assertIn(".product.executed == true", lifecycle)
+        self.assertIn(".product.plan_geometry_verified == true", lifecycle)
+        self.assertIn(".windows_plan_geometry_verified == true", lifecycle)
+        self.assertIn(
+            "(.product.controller_checkpoint_id == .pre_linux_checkpoint.checkpoint_id)",
+            lifecycle,
+        )
+        # The product must be launched only after the clean Windows cut that
+        # the harness verifies, never before the host-owned checkpoint.
+        self.assertLess(
+            lifecycle.index("lifecycle.prepare_owned_windows_collector("),
+            lifecycle.index("--run-product"),
+        )
 
 
 if __name__ == "__main__":

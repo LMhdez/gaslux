@@ -688,7 +688,7 @@ jobs:
         github.ref == 'refs/heads/main' &&
         inputs.run_vm_lifecycle == true))
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    timeout-minutes: 240
     environment: gaslux-private-windows-media
     strategy:
       fail-fast: false
@@ -962,6 +962,8 @@ jobs:
           fi
           run_id="${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT:-1}"
           product_dir="$WORKDIR/product"
+          unattended_password="Gaslux-$(head -c 16 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+          export UNATTENDED_PASSWORD="$unattended_password"
           test ! -e "$product_dir" && test ! -L "$product_dir"
           mkdir -m 0700 "$product_dir"
           cp "$PRODUCT_BUILD_DIR/Libertix.exe" "$product_dir/Libertix.exe"
@@ -1026,7 +1028,13 @@ jobs:
           import gaslux_vm_lifecycle_runner as lifecycle
           lifecycle.prepare_owned_windows_collector(
               Path(os.environ["OVERLAY_IMG"]), Path(os.environ["WORKDIR"]) / "windows-base.qcow2",
-              Path("evidence/guest-seed/collect-windows-integrity.ps1"), os.environ["RUN_ID"]
+              Path("evidence/guest-seed/collect-windows-integrity.ps1"), os.environ["RUN_ID"],
+              run_product=True,
+              distribution=os.environ["ROLE"],
+              linux_size_gib=32,
+              linux_username="gaslux",
+              linux_password=os.environ["UNATTENDED_PASSWORD"],
+              computer_name="gaslux-lab",
           )
           PY
           fi
@@ -1051,6 +1059,7 @@ jobs:
             --product-exe "$product_dir/Libertix.exe"
             --product-manifest "$product_dir/product-build.json"
             --product-sha256 "$product_sha"
+            --run-product
             --ssh-run-keys
             --persist-overlay
           )
@@ -1115,6 +1124,12 @@ jobs:
           and .pre_linux_checkpoint.transaction_id != null
           and .guest_authentication.authenticated == true
           and .product.verified == true
+          and .product.executed == true
+          and (.product.transaction_id | type) == "string"
+          and (.product.transaction_id | test("^[0-9a-f]{32}$"))
+          and .product.plan_geometry_verified == true
+          and .windows_plan_geometry_verified == true
+          and (.product.controller_checkpoint_id == .pre_linux_checkpoint.checkpoint_id)
           and .ssh_transport.fingerprint_pinned == true
           and .ssh_transport.forward_owner_verified == true
           and (.phases | length == 6)

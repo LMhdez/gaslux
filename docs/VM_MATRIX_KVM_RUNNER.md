@@ -1617,3 +1617,100 @@ Local checks: `test_gaslux_qemu_checkpoint_controller`,
 `test_gaslux_vm_matrix_workflow` = 123 tests OK (skipped=2: need `qemu-img` /
 `qemu-system-x86_64`, which the `workflow_contract` job on a PR to `main`
 installs and runs).
+
+### AC2 — the real product runs inside the Windows guest (2026-12-26 UTC)
+
+The protected job no longer only copies `Libertix.exe` to the seed disk. The
+same guest collector that already emits the integrity markers starts the real
+compiled product in the baseline Windows boot:
+
+1. The collector locates `Libertix.exe` on the `GASLUXSEED` volume, hashes it
+   and requires the size and the bound SHA-256.
+2. It writes `%ProgramData%\Libertix\Automation\gaslux-unattended.json` and
+   starts `Libertix.exe --unattended --unattended-config <path>`.
+3. It polls `gaslux-unattended.status.json`. Each new stage must increment the
+   sequence by exactly one. The collector writes the matching structured
+   acknowledgement, so the product never waits on a human click. The only
+   dialog in the unattended path, the destructive-install warning, treats the
+   controller acknowledgement as consent and closes without a key press.
+4. At `reboot-ready` the collector emits the transaction id, the accepted ACK
+   and one `GASLUX_PRODUCT_OBSERVATION_V1` receipt that holds the product
+   executable SHA-256 and the SHA-256 of the plan, the ledger, the baseline
+   and the transaction file read from the guest volume.
+5. The guest then requests its explicit clean shutdown. The host verifies the
+   QMP shutdown, the normal exit, the offline BCD, and captures the verified
+   pre-Linux checkpoint with the guest transaction id.
+6. After the QEMU process has exited, the runner reads
+   `%ProgramData%\Libertix\UefiRecovery\<id>\installation-plan.json`,
+   `installation-state.json` and `storage-before-installation.json` from the
+   stopped overlay with libguestfs (read-only). The digests must equal the
+   guest receipt, both documents must carry the same `planId`, the plan
+   `runtime.recoveryRunId` must match, and the plan must fit the qcow2 virtual
+   disk size (`verify_plan_geometry`).
+7. The host accepts the product's ACK for the verified checkpoint: the ACK is
+   the accepted `reboot-ready` document, and the host adds the captured
+   `checkpointId`. `host_transaction_binding` then requires the plan, the
+   ledger, the ACK, the captured checkpoint transaction and the run id to
+   agree.
+
+Ordering has no circular dependency on the supported UEFI path:
+
+- Windows preparation, plan and ledger creation, and `reboot-ready` finish
+  **before** the clean Windows shutdown. The `reboot-ready` ACK does not need
+  a checkpoint id.
+- The checkpoint is cut **after** that shutdown, from a stopped guest, so its
+  bytes are consistent. It carries the transaction id but no Linux media has
+  booted yet.
+- The checkpoint ACK is produced **after** the capture and verification. The
+  product does not need it to prepare Windows.
+- Linux media reaches a QEMU process only for the `linux_install_handoff`
+  phase, from the child overlay of the verified checkpoint
+  (`assert_guest_media_gated`).
+- The product's own `checkpoint-required` barrier stays a BIOS-path gate. The
+  harness rejects BIOS/MBR before any guest starts, so it cannot deadlock the
+  supported path. If a future BIOS harness needs it, the cut has to become a
+  live QMP snapshot before the in-Windows publish; that is not claimed here.
+
+Provenance of the private Windows media:
+
+- `GASLUX_PRIVATE_WIN_MEDIA_SHA256` pins the downloaded object. If that object
+  is a raw QCOW2 file, it is also the decompressed reference and no second
+  secret is needed.
+- If the object is `.zst`, the compressed digest cannot yield the decompressed
+  digest. No other trusted reference for the decompressed image exists in the
+  repository, so `GASLUX_PRIVATE_WIN_DECOMPRESSED_SHA256` is necessary for
+  that transport. It is not a duplicate: it pins the bytes QEMU actually
+  opens. Storing the media as raw QCOW2 removes the need for it.
+
+SSH and serial proof are distinct:
+
+- The serial `GASLUX_GUEST_AUTH=root:<boot id>:<run id>` marker proves the
+  effective guest user after a console login. It is not cryptographic guest
+  authentication and it is not shown to the Windows guest.
+- `prove_ssh_guest_authenticated` is the cryptographic path: per-run ED25519
+  client key, pinned host key in `known_hosts`, loopback-only forwarding and a
+  run-bound token. The Mint/Zorin guest is not assumed to run `sshd`, so the
+  receipt keeps the two facts separate and the gate requires the serial proof
+  for the Linux phase.
+
+Windows geometry and the authorized resize:
+
+- The plan is created by the product from the live Windows geometry. The host
+  now re-checks it against the observed disk: `disk.sizeBytes` and
+  `allocation.sizeBytes` must equal the qcow2 virtual size, every protected
+  extent must be sector aligned and inside the disk, the installer extent must
+  not overlap Windows, boot or recovery, staging must be at least the final
+  size, and the Linux size must be at least the policy minimum. A plan that
+  cannot exist on the disk stops the run before any Linux boot.
+
+Remaining unverified items (honest limits):
+
+- No protected run has executed this path yet: it needs the enabled workflow,
+  the private media and the run secrets. The WPF product launched by a SYSTEM
+  startup task in session 0, the in-guest download time and the five-phase
+  budget are proven only by that run.
+- The Windows guest gets egress-only user networking for the baseline product
+  phase, because the product downloads its signed catalog and ISO. There is no
+  host forwarding and no inbound port. This is a deliberate change from the
+  network-free probe and is limited to that phase.
+- `release_eligible` stays false.

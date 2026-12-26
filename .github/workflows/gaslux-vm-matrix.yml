@@ -537,6 +537,24 @@ jobs:
         run: |
           dotnet test Libertix.Tests/Libertix.Tests.csproj --configuration Release --no-restore --no-build
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Run the previously skipped PowerShell collector contract tests
+        shell: pwsh
+        run: |
+          python -m unittest auto_tests.tests.test_windows_integrity_collector -v
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Run the PowerShell/Pester safety suite
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $pester = Get-Module -ListAvailable -Name Pester |
+            Where-Object { $_.Version -ge [version]'5.0' } | Select-Object -First 1
+          if (-not $pester) {
+            Install-Module Pester -MinimumVersion 5.7.1 -Force -SkipPublisherCheck -Scope CurrentUser
+          }
+          $result = Invoke-Pester -Path './PowerShell.Tests' -PassThru -Output Detailed
+          if ($result.FailedCount -ne 0) {
+            throw "$($result.FailedCount) PowerShell/Pester tests failed"
+          }
       - name: Write the SHA-bound product build manifest
         shell: pwsh
         run: |
@@ -565,3 +583,48 @@ jobs:
           path: product-build/
           if-no-files-found: error
           retention-days: 14
+
+  lifecycle_contract:
+    # Secret-free contract job: validates the protected lifecycle workflow and
+    # runs the whole VM harness suite, including the QEMU-dependent cases that
+    # are skipped on a machine without qemu-img/qemu-system-x86_64. It uses no
+    # media, no environment and no protected credential.
+    if: >-
+      github.repository == 'LMhdez/gaslux' &&
+      github.event_name == 'workflow_dispatch' &&
+      (startsWith(github.ref, 'refs/heads/fix/611-lifecycle-controller-r4') ||
+       startsWith(github.ref, 'refs/heads/fix/611-lifecycle-controller-r5') ||
+       startsWith(github.ref, 'refs/heads/fix/611-lifecycle-final-r6'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Refuse checkout SHA mismatch
+        env:
+          EXPECTED_HEAD: ${{ github.sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+      - name: Install QEMU and YAML tooling
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends qemu-utils qemu-system-x86 ovmf python3-yaml
+      - name: Parse both workflows and run every VM harness contract
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import yaml
+          for path in (
+              '.github/workflows/gaslux-agent-lifecycle-research.yml',
+              '.github/workflows/gaslux-vm-matrix.yml',
+          ):
+              yaml.safe_load(open(path, encoding='utf-8'))
+          PY
+          python3 -B -m unittest discover -s auto_tests/tests -p 'test_gaslux_vm_*.py' -v
