@@ -2610,6 +2610,19 @@ def _run_lifecycle(args: argparse.Namespace, progress: LifecycleProgress) -> dic
                     qmp_error = f"{type(exc).__name__}: {exc}"
                     matched_all = False
                     missing.append("windows_clean_shutdown" if windows else "linux_clean_shutdown")
+                    # A marker timeout or QMP error can leave the guest silent
+                    # before it writes anything, so the serial log alone cannot
+                    # show what it was doing. Keep one host-side screen image in
+                    # the private artifact; it decides nothing and is never
+                    # published.
+                    if screendump_path is None:
+                        dump = evidence_dir / f"{phase.name}-failure.ppm"
+                        try:
+                            captured = qmp_screendump(monitor, dump)
+                        except (HarnessError, OSError, TypeError, ValueError):
+                            captured = False
+                        if captured:
+                            screendump_path = str(dump)
                 finally:
                     if console is not None:
                         console.close()
