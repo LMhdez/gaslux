@@ -530,7 +530,8 @@ jobs:
       - name: Compile the Gaslux WPF installer
         shell: pwsh
         run: |
-          msbuild Libertix.sln /restore /m /p:Configuration=Release '/p:Platform=Any CPU'
+          msbuild Libertix.sln /restore /m /p:Configuration=Release '/p:Platform=Any CPU' `
+            '/clp:ErrorsOnly;Summary'
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Run the C# product contract tests
         shell: pwsh
