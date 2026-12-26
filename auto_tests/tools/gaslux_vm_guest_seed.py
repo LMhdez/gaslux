@@ -381,11 +381,11 @@ function Stop-LabGuestRestarts {
         Set-Service -Name $service -StartupType Disabled -ErrorAction Stop
       } catch { }
     }
-    foreach ($name in @('TrustedInstaller', 'TiWorker')) {
-      try {
-        Get-Process -Name $name -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
-      } catch { }
-    }
+    # Do not kill servicing processes here: killing TrustedInstaller/TiWorker
+    # mid-operation can leave a stale handle on Winre.wim and make the WinRE
+    # hash fail with a sharing violation. Stopping the service and waiting lets
+    # it release its handles; the task/service disables above prevent restarts.
+    Start-Sleep -Seconds 5
     # Disable every task in the update/servicing/install folders, not only the
     # ones whose names mention a reboot: the planned restart can be requested
     # by an orchestrator or install task.
@@ -1008,7 +1008,17 @@ foreach ($field in $checks.Keys) {
       if ($system.Count -ne 1) { throw "Expected one system ESP, found $($system.Count)" }
       $espPart = $system[0]
     }
-    $hashes[$field] = & $checks[$field]
+    $attempt = 0
+    while ($true) {
+      $attempt++
+      try {
+        $hashes[$field] = & $checks[$field]
+        break
+      } catch {
+        if ($attempt -ge 3) { throw }
+        Start-Sleep -Seconds 5
+      }
+    }
     Send-Serial "GASLUX_COLLECTOR_READ=$Phase/$field"
   } catch {
     $failed += $field.ToLowerInvariant()
