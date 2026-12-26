@@ -399,7 +399,22 @@ class VmGuestSeedTests(unittest.TestCase):
             part(3, 4, 10, win_guid, win_type),
             part(4, 20, 2, rec_guid, rec_type),
         ]
-        linux_part = part(5, 30, 10, linux_guid, linux_type)
+        shrunk_windows = part(3, 4, 6, win_guid, win_type)
+        linux_part = part(5, 10, 4, linux_guid, linux_type)
+        plan = {
+            "disk": {
+                "uniqueId": "disk-unique-1",
+                "partitionTableId": disk_guid,
+                "windows": {"number": 3, "offsetBytes": 4 * 1024 * 1024,
+                            "sizeBytes": 10 * 1024 * 1024},
+                "installer": {
+                    "finalSizeBytes": 4 * 1024 * 1024,
+                    "stagingSizeBytes": 4 * 1024 * 1024,
+                    "finalOffsetBytes": 10 * 1024 * 1024,
+                    "offsetBytes": 10 * 1024 * 1024,
+                },
+            }
+        }
 
         def guest_log(phase, partitions, observed=observation):
             snapshot = {
@@ -426,31 +441,58 @@ class VmGuestSeedTests(unittest.TestCase):
             )
 
         baseline = guest_log("baseline", protected)
-        dual_boot = guest_log("return", protected + [linux_part])
+        dual_boot = guest_log("return", [protected[0], protected[1], shrunk_windows,
+                                           protected[3], linux_part])
         binding = seed.require_transaction_binding(baseline, dual_boot, run_id="run-1")
-        ok, errs = seed.verify_windows_geometry(
+        # An unplanned Windows resize or Linux extent is rejected even with a valid transaction.
+        ok_unplanned, unplanned_errs = seed.verify_windows_geometry(
             baseline, dual_boot, run_id="run-1", phase="return", binding=binding
         )
+        self.assertFalse(ok_unplanned)
+        self.assertIn("trusted_planned_geometry_unavailable", unplanned_errs)
+        # The planned shrink and installer extent are accepted.
+        ok, errs = seed.verify_windows_geometry(
+            baseline, dual_boot, run_id="run-1", phase="return", binding=binding,
+            plan=plan,
+        )
         self.assertTrue(ok, errs)
+        # A resize not authorized by the plan is rejected.
+        unauthorized = guest_log("return", [protected[0], protected[1],
+                                              part(3, 4, 5, win_guid, win_type),
+                                              protected[3], part(5, 9, 5, linux_guid, linux_type)])
+        unauthorized_binding = seed.require_transaction_binding(
+            baseline, unauthorized, run_id="run-1"
+        )
+        ok_unauthorized, unauthorized_errs = seed.verify_windows_geometry(
+            baseline, unauthorized, run_id="run-1", phase="return",
+            binding=unauthorized_binding, plan=plan,
+        )
+        self.assertFalse(ok_unauthorized)
+        self.assertIn("windows_resize_not_authorized_by_plan", unauthorized_errs)
 
-        # Return cannot move or resize a protected Windows partition.
-        moved = [dict(protected[0], sizeBytes=protected[0]["sizeBytes"] - 512)]
-        bad_return = guest_log("return", moved + protected[1:] + [linux_part])
+        # Return cannot move or resize a protected non-Windows partition.
+        moved = dict(protected[0], sizeBytes=protected[0]["sizeBytes"] - 512)
+        bad_return = guest_log("return",
+                               [moved, protected[1], shrunk_windows, protected[3], linux_part])
         bad_binding = seed.require_transaction_binding(baseline, bad_return, run_id="run-1")
         ok_moved, moved_errs = seed.verify_windows_geometry(
-            baseline, bad_return, run_id="run-1", phase="return", binding=bad_binding
+            baseline, bad_return, run_id="run-1", phase="return", binding=bad_binding,
+            plan=plan,
         )
         self.assertFalse(ok_moved)
         self.assertIn("part_geometry_mismatch", moved_errs)
 
         # Post-uninstall must restore the complete baseline layout; a leftover
         # Linux partition is rejected even when every protected partition matches.
-        leftover = guest_log("post_uninstall", protected + [linux_part])
+        leftover = guest_log("post_uninstall",
+                             [protected[0], protected[1], shrunk_windows,
+                              protected[3], linux_part])
         leftover_binding = seed.require_transaction_binding(
             baseline, leftover, run_id="run-1", phase="post_uninstall"
         )
         ok_leftover, leftover_errs = seed.verify_windows_geometry(
-            baseline, leftover, run_id="run-1", phase="post_uninstall", binding=leftover_binding
+            baseline, leftover, run_id="run-1", phase="post_uninstall",
+            binding=leftover_binding, plan=plan,
         )
         self.assertFalse(ok_leftover)
         self.assertIn("partitions_not_restored", leftover_errs)

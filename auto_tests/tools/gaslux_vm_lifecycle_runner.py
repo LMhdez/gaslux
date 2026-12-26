@@ -19,6 +19,7 @@ Safety invariants (per AGENTS.md):
 from __future__ import annotations
 
 import argparse
+import base64
 from contextlib import contextmanager
 from dataclasses import dataclass
 import hashlib
@@ -308,19 +309,69 @@ def create_owned_overlay(overlay: Path, backing: Path) -> None:
         raise HarnessError("Image chain changed during overlay creation")
 
 
-def prepare_owned_windows_collector(overlay: Path, backing: Path, collector: Path, run_id: str) -> None:
+def _allocate_vnc_display() -> int:
+    for display in range(10, 90):
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+            try:
+                probe.bind(("127.0.0.1", 5900 + display))
+            except OSError:
+                continue
+        return display
+    raise HarnessError("No free loopback VNC display for the Windows product phase")
+
+
+def prepare_owned_windows_collector(
+    overlay: Path,
+    backing: Path,
+    collector: Path,
+    run_id: str,
+    *,
+    product_exe: Path | None = None,
+    product_launcher_script: Path | None = None,
+    product_launcher_config: Path | None = None,
+    product_filepool: Path | None = None,
+    product_sha256: str | None = None,
+) -> None:
     if not RUN_ID_RE.fullmatch(run_id):
         raise HarnessError("Windows collector coordination requires a safe run ID")
     validate_regular_file_path(collector, "collector", must_exist=True)
+    product_paths = (product_exe, product_launcher_script, product_launcher_config,
+                     product_filepool, product_sha256)
+    if any(item is not None for item in product_paths):
+        if any(item is None for item in product_paths):
+            raise HarnessError("Product injection requires exe, launcher, config, filepool and SHA-256")
+        validate_regular_file_path(product_exe, "product_exe", must_exist=True)
+        validate_regular_file_path(product_launcher_script, "product_launcher_script", must_exist=True)
+        validate_regular_file_path(product_launcher_config, "product_launcher_config", must_exist=True)
+        if not product_filepool.is_dir() or product_filepool.is_symlink():
+            raise HarnessError("Product filepool must be a directory")
+        if not PRODUCT_SHA256_RE.fullmatch(product_sha256):
+            raise HarnessError("Invalid product SHA-256 for injection")
     chain = capture_owned_image_chain(overlay, backing)
-    subprocess.run([
+    command = [
         "virt-customize", "--no-network", "--format", "qcow2", "-a", str(overlay),
         "--upload", f"{collector}:/Windows/GasluxIntegrity.ps1",
-        "--firstboot-command",
+    ]
+    firstboot = (
         "powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass "
         "-File C:\\Windows\\GasluxIntegrity.ps1 -Phase baseline -ScheduleReturn "
-        f"-ShutdownAfterCollection -RequireHostPhaseRequest -RunId {run_id}",
-    ], check=True)
+        f"-ShutdownAfterCollection -RequireHostPhaseRequest -RunId {run_id}"
+    )
+    if product_exe is not None:
+        command.extend([
+            "--upload", f"{product_exe}:/GasluxProduct/Libertix.exe",
+            "--upload", f"{product_launcher_script}:/GasluxProduct/launch_libertix_elevated.ps1",
+            "--upload", f"{product_launcher_config}:/GasluxProduct/launch-config.json",
+            "--upload", f"{product_filepool}:/GasluxProduct/filepool",
+        ])
+        firstboot += (
+            " -RunProduct -ProductExe C:\\GasluxProduct\\Libertix.exe"
+            " -ProductLauncherScript C:\\GasluxProduct\\launch_libertix_elevated.ps1"
+            " -ProductLauncherConfig C:\\GasluxProduct\\launch-config.json"
+            f" -ProductSha256 {product_sha256}"
+        )
+    command.extend(["--firstboot-command", firstboot])
+    subprocess.run(command, check=True)
     revalidate_owned_image_chain(chain)
 
 
@@ -429,7 +480,8 @@ class SerialConsole:
 
 
 def request_windows_collector_phase(
-    console: SerialConsole, phase: str, run_id: str, *, timeout_s: float
+    console: SerialConsole, phase: str, run_id: str, *, timeout_s: float,
+    return_after_request: bool = False,
 ) -> None:
     if phase not in {"baseline", "return", "post_uninstall"} or not RUN_ID_RE.fullmatch(run_id):
         raise HarnessError("Invalid Windows collector phase or run ID")
@@ -459,6 +511,8 @@ def request_windows_collector_phase(
 
     await_line(f"GASLUX_COLLECTOR_WAIT={phase}:{run_id}")
     console.sendline(f"GASLUX_COLLECTOR_REQUEST={phase}:{run_id}")
+    if return_after_request:
+        return
     await_line(f"GASLUX_SHUTDOWN_REQUEST={phase}")
 
 
@@ -682,6 +736,327 @@ def load_verified_checkpoint(
     return checkpoint
 
 
+PRODUCT_PROVENANCE_SCHEMA = "gaslux-product-provenance-v1"
+PRODUCT_SHA256_RE = re.compile(r"[0-9a-f]{64}\Z")
+PRODUCT_TRANSACTION_RE = re.compile(r"[0-9a-f]{32}\Z")
+PRODUCT_ACK_TIMEOUT_SECONDS = 240.0
+
+
+def load_product_inputs(
+    *,
+    product_exe: Path | None,
+    provenance_path: Path | None,
+    launcher_config: Path | None,
+    filepool_dir: Path | None,
+    candidate_head: str | None,
+) -> dict[str, Any] | None:
+    """Verify the compiled product against its build manifest and candidate SHA."""
+    if product_exe is None and provenance_path is None and launcher_config is None:
+        return None
+    if product_exe is None or provenance_path is None or launcher_config is None:
+        raise HarnessError("Product execution requires --product-exe, --product-provenance and --product-config")
+    if filepool_dir is None:
+        raise HarnessError("Product execution requires --product-filepool")
+    validate_regular_file_path(product_exe, "product_exe", must_exist=True)
+    validate_regular_file_path(provenance_path, "product_provenance", must_exist=True)
+    validate_regular_file_path(launcher_config, "product_config", must_exist=True)
+    if not filepool_dir.is_dir() or filepool_dir.is_symlink():
+        raise HarnessError("Product filepool must be an owned directory")
+    try:
+        manifest = json.loads(provenance_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise HarnessError("Product provenance manifest is not valid JSON") from exc
+    if (not isinstance(manifest, dict)
+            or manifest.get("schema") != PRODUCT_PROVENANCE_SCHEMA):
+        raise HarnessError("Product provenance schema is invalid")
+    head = manifest.get("candidateHead")
+    if not isinstance(head, str) or not SHA40_RE.fullmatch(head) or head != candidate_head:
+        raise HarnessError("Product provenance candidate head does not match --candidate-head")
+    expected_sha = manifest.get("productSha256")
+    expected_size = manifest.get("productSizeBytes")
+    if (not isinstance(expected_sha, str) or not PRODUCT_SHA256_RE.fullmatch(expected_sha)
+            or not isinstance(expected_size, int) or expected_size <= 0):
+        raise HarnessError("Product provenance digest or size is invalid")
+    actual_sha = boot_harness.sha256_file(product_exe)
+    actual_size = product_exe.stat().st_size
+    if actual_sha != expected_sha or actual_size != expected_size:
+        raise HarnessError("Product executable does not match its provenance manifest")
+    try:
+        config = json.loads(launcher_config.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise HarnessError("Product launcher config is not valid JSON") from exc
+    unattended = config.get("unattended") if isinstance(config, dict) else None
+    if (not isinstance(unattended, dict) or unattended.get("schemaVersion") != 1
+            or not isinstance(unattended.get("distribution"), str)
+            or not isinstance(unattended.get("linuxUsername"), str)
+            or not isinstance(unattended.get("linuxPassword"), str)
+            or len(unattended.get("linuxPassword", "")) < 8
+            or not isinstance(unattended.get("computerName"), str)
+            or not isinstance(unattended.get("linuxSizeGiB"), int)
+            or unattended.get("linuxSizeGiB") <= 0):
+        raise HarnessError("Product launcher config lacks a valid unattended configuration")
+    if config.get("task_name") != "GasluxProductRun" or not config.get("local_filepool"):
+        raise HarnessError("Product launcher config is not bound to the harness task and local filepool")
+    return {
+        "exe": product_exe,
+        "provenance": provenance_path,
+        "launcher_config": launcher_config,
+        "filepool": filepool_dir,
+        "sha256": actual_sha,
+        "size_bytes": actual_size,
+        "candidate_head": head,
+        "manifest": manifest,
+    }
+
+
+def decode_product_document(kind: str, encoded: str) -> dict[str, Any]:
+    if kind not in {"plan", "state"} or not encoded or len(encoded) > 2_000_000:
+        raise HarnessError("Invalid product document marker")
+    try:
+        raw = base64.b64decode(encoded, validate=True)
+        value = json.loads(raw.decode("utf-8"))
+    except (ValueError, UnicodeDecodeError) as exc:
+        raise HarnessError(f"Product {kind} document is not valid JSON") from exc
+    if not isinstance(value, dict):
+        raise HarnessError(f"Product {kind} document is not an object")
+    return value
+
+
+def _qmp_snapshot_overlay(monitor: Any, overlay: Path, run_id: str) -> Path:
+    snapshot = overlay.parent / f"pre-linux-barrier-{run_id}.qcow2"
+    if snapshot.exists() or snapshot.is_symlink():
+        raise HarnessError("Pre-Linux snapshot overlay already exists")
+    sock, reader = monitor
+    checkpoint_controller.qmp_send(sock, reader, "stop")
+    try:
+        checkpoint_controller.qmp_send(
+            sock, reader, "blockdev-snapshot-sync",
+            {"device": "gaslux-osdisk", "snapshot-file": str(snapshot),
+             "format": "qcow2", "mode": "external"},
+        )
+    except Exception:
+        try:
+            checkpoint_controller.qmp_send(sock, reader, "cont")
+        except Exception:
+            pass
+        raise
+    return snapshot
+
+
+def drive_windows_product_phase(
+    *,
+    console: SerialConsole,
+    proc: subprocess.Popen[Any],
+    monitor: Any,
+    serial_log: Path,
+    run_id: str,
+    timeout_s: float,
+    overlay: Path,
+    checkpoint_dir: Path,
+    checkpoint_kwargs: dict[str, Any],
+    process_identity: checkpoint_controller.ProcessIdentity | None,
+    product_sha256: str,
+    vnc_port: int | None,
+) -> dict[str, Any]:
+    """Relay product status, capture the checkpoint barrier and return host docs."""
+    position = 0
+    partial = ""
+    last_sequence = 0
+    transaction_id: str | None = None
+    documents: dict[str, dict[str, Any]] = {}
+    checkpoint_ack: dict[str, Any] | None = None
+    checkpoint_obj: Any = None
+    snapshot_overlay: Path | None = None
+    checkpoint_id: str | None = None
+    reboot_ready = False
+    complete = False
+    deadline = time.monotonic() + timeout_s
+    stages = {
+        "compatibility-running", "compatibility-passed",
+        "configuration-distribution-applied", "configuration-disk-size-applied",
+        "configuration-sharing-applied", "configuration-account-applied",
+        "warning-ready", "installation-started", "checkpoint-required",
+        "reboot-ready", "failed",
+    }
+
+    def abort(reason: str) -> None:
+        try:
+            console.sendline("GASLUX_PRODUCT_ABORT=" + reason[:80])
+        except Exception:
+            pass
+
+    def accept_warning_over_vnc() -> None:
+        if vnc_port is None:
+            raise HarnessError("Product warning requires a VNC endpoint")
+        time.sleep(0.25)
+        with socket.create_connection(("127.0.0.1", vnc_port), timeout=10) as sock:
+            checkpoint_controller.vnc_console_client(sock, timeout=10)
+            checkpoint_controller.vnc_send_key(sock, 0xFF09, True)  # Tab -> Yes
+            checkpoint_controller.vnc_send_key(sock, 0xFF09, False)
+            time.sleep(0.15)
+            checkpoint_controller.vnc_send_key(sock, 0xFF0D, True)  # Enter
+            checkpoint_controller.vnc_send_key(sock, 0xFF0D, False)
+
+    while time.monotonic() < deadline:
+        if serial_log.is_file():
+            data = serial_log.read_bytes()
+            if len(data) > position:
+                chunk = data[position:]
+                position = len(data)
+                partial += chunk.decode("utf-8", errors="replace")
+                lines = partial.split("\n")
+                partial = lines.pop()
+                for raw_line in lines:
+                    line = raw_line.strip("\r")
+                    if not line.startswith("GASLUX_"):
+                        continue
+                    if line.startswith(("GASLUX_COLLECTOR_ERROR=", "GASLUX_PRODUCT_ERROR=")):
+                        abort("product-error")
+                        raise HarnessError(f"Windows product/collector error: {line}")
+                    if line.startswith("GASLUX_PRODUCT_EXE_SHA256="):
+                        observed_sha = line.split("=", 1)[1]
+                        if observed_sha != product_sha256:
+                            abort("product-hash-mismatch")
+                            raise HarnessError("Guest product executable SHA-256 does not match provenance")
+                        continue
+                    if line.startswith("GASLUX_PRODUCT_STATUS_V1="):
+                        encoded = line.split("=", 1)[1]
+                        try:
+                            status = json.loads(base64.b64decode(encoded, validate=True).decode("utf-8"))
+                        except (ValueError, UnicodeDecodeError) as exc:
+                            abort("status-invalid")
+                            raise HarnessError("Product status is not valid JSON") from exc
+                        if (not isinstance(status, dict) or status.get("schemaVersion") != 1
+                                or not isinstance(status.get("sequence"), int)
+                                or status.get("sequence") != last_sequence + 1
+                                or status.get("stage") not in stages
+                                or not isinstance(status.get("transactionId"), str)
+                                or not PRODUCT_TRANSACTION_RE.fullmatch(status["transactionId"])):
+                            abort("status-contract")
+                            raise HarnessError("Product status violates the unattended contract")
+                        if transaction_id is not None and status["transactionId"] != transaction_id:
+                            abort("transaction-changed")
+                            raise HarnessError("Product transaction id changed between stages")
+                        transaction_id = status["transactionId"]
+                        stage = status["stage"]
+                        if stage == "failed":
+                            abort("product-failed")
+                            raise HarnessError(
+                                "Product reported failure: " + str(status.get("errorCode")))
+                        ack = {"schemaVersion": 1, "sequence": status["sequence"],
+                               "transactionId": transaction_id}
+                        if stage == "checkpoint-required":
+                            if checkpoint_obj is not None or process_identity is None:
+                                abort("checkpoint-duplicate")
+                                raise HarnessError("Checkpoint barrier lacks a single stable QEMU identity")
+                            if overlay != checkpoint_kwargs["overlay"]:
+                                abort("checkpoint-overlay")
+                                raise HarnessError("Checkpoint barrier overlay changed unexpectedly")
+                            try:
+                                snapshot_overlay = _qmp_snapshot_overlay(monitor, overlay, run_id)
+                                checkpoint_obj = checkpoint_controller.capture_pre_linux_checkpoint(
+                                    overlay=overlay,
+                                    checkpoint_dir=checkpoint_dir,
+                                    run_id=run_id,
+                                    candidate_head=checkpoint_kwargs["candidate_head"],
+                                    platform=checkpoint_kwargs["platform"],
+                                    distro=checkpoint_kwargs["distro"],
+                                    iso_sha256=checkpoint_kwargs["iso_sha256"],
+                                    ovmf_vars=checkpoint_kwargs["ovmf_vars"],
+                                    ovmf_code=checkpoint_kwargs["ovmf_code"],
+                                    process=process_identity,
+                                    transport={
+                                        "qmp": {
+                                            "socket": str(checkpoint_kwargs["qmp_socket"]),
+                                            "peer_pid": process_identity.pid,
+                                            "peer_uid": process_identity.uid,
+                                            "start_time_ticks": process_identity.start_time_ticks,
+                                        },
+                                        "vnc": {"used": False}, "ssh": {"used": False},
+                                    },
+                                    source_sha256=checkpoint_kwargs.get("source_sha256"),
+                                )
+                                checkpoint_controller.verify_pre_linux_checkpoint(
+                                    checkpoint_obj,
+                                    run_id=run_id,
+                                    candidate_head=checkpoint_kwargs["candidate_head"],
+                                    platform=checkpoint_kwargs["platform"],
+                                    distro=checkpoint_kwargs["distro"],
+                                    iso_sha256=checkpoint_kwargs["iso_sha256"],
+                                )
+                            except Exception as exc:
+                                try:
+                                    checkpoint_controller.qmp_send(*monitor, "cont")
+                                except Exception:
+                                    pass
+                                abort("checkpoint-failed")
+                                raise HarnessError(
+                                    f"Pre-Linux checkpoint capture failed: {type(exc).__name__}: {exc}"
+                                ) from exc
+                            finally:
+                                try:
+                                    checkpoint_controller.qmp_send(*monitor, "cont")
+                                except Exception:
+                                    pass
+                            checkpoint_id = checkpoint_obj.checkpoint_id
+                            ack["checkpointId"] = checkpoint_id
+                            checkpoint_ack = {"schemaVersion": 1,
+                                              "sequence": status["sequence"],
+                                              "transactionId": transaction_id,
+                                              "checkpointId": checkpoint_id}
+                        time.sleep(0.15)
+                        encoded_ack = base64.b64encode(
+                            json.dumps(ack, separators=(",", ":")).encode("utf-8")
+                        ).decode("ascii")
+                        console.sendline("GASLUX_PRODUCT_ACK_V1=" + encoded_ack)
+                        last_sequence = status["sequence"]
+                        if stage == "warning-ready":
+                            accept_warning_over_vnc()
+                        if stage == "reboot-ready":
+                            reboot_ready = True
+                        continue
+                    if line.startswith("GASLUX_PRODUCT_DOCUMENT_V1="):
+                        payload = line.split("=", 1)[1]
+                        kind, separator, encoded = payload.partition(":")
+                        if not separator:
+                            raise HarnessError("Malformed product document marker")
+                        documents[kind] = decode_product_document(kind, encoded)
+                        continue
+                    if line.startswith("GASLUX_PRODUCT_COMPLETE="):
+                        complete = True
+                        continue
+                    if line == "GASLUX_SHUTDOWN_REQUEST=baseline" and reboot_ready and complete:
+                        break
+                else:
+                    continue
+                break
+        if proc.poll() is not None:
+            raise HarnessError("QEMU exited before the product completed its checkpoint barrier")
+        time.sleep(0.1)
+    else:
+        abort("timeout")
+        raise HarnessError("Timed out driving the Windows product phase")
+    if (transaction_id is None or checkpoint_obj is None or checkpoint_ack is None
+            or snapshot_overlay is None or not reboot_ready or not complete
+            or set(documents) != {"plan", "state"}):
+        abort("incomplete")
+        raise HarnessError("Product phase ended without complete transaction documents and checkpoint")
+    plan = documents["plan"]
+    state = documents["state"]
+    if plan.get("planId") != transaction_id or state.get("planId") != transaction_id:
+        abort("binding-mismatch")
+        raise HarnessError("Product plan/state are not bound to the unattended transaction")
+    return {
+        "transaction_id": transaction_id,
+        "checkpoint_id": checkpoint_id,
+        "checkpoint": checkpoint_obj,
+        "snapshot_overlay": snapshot_overlay,
+        "plan": plan,
+        "state": state,
+        "acknowledgement": checkpoint_ack,
+    }
+
+
 def build_phase_qemu_command(
     *,
     overlay: Path,
@@ -701,6 +1076,7 @@ def build_phase_qemu_command(
     serial_stdio: bool = False,
     pre_linux_checkpoint: Any | None = None,
     require_pre_linux_checkpoint: bool = False,
+    vnc_display: int | None = None,
 ) -> list[str]:
     boot_harness.validate_overlay_path(overlay) if overlay.exists() else validate_regular_file_path(
         overlay, "overlay", must_exist=False
@@ -733,6 +1109,10 @@ def build_phase_qemu_command(
     ]
     if snapshot:
         cmd.append("-snapshot")
+    if vnc_display is not None:
+        if not isinstance(vnc_display, int) or not 0 <= vnc_display < 100:
+            raise HarnessError("Invalid VNC display number")
+        cmd.extend(["-vnc", f"127.0.0.1:{vnc_display}"])
 
     if firmware == "uefi-gpt":
         if ovmf_code is None or ovmf_vars_copy is None:
@@ -747,7 +1127,7 @@ def build_phase_qemu_command(
                 "-drive",
                 f"if=pflash,format=raw,file={ovmf_vars_copy}",
                 "-drive",
-                f"if=none,id=osdisk,file={overlay},format=qcow2",
+                f"if=none,id=osdisk,node-name=gaslux-osdisk,file={overlay},format=qcow2",
                 "-device",
                 f"ide-hd,drive=osdisk,bus=ide.0{osdisk_boot}",
             ]
@@ -1169,21 +1549,32 @@ def _package_name(distro: str) -> str:
 
 
 def _package_update_command(distro: str) -> str:
+    """Pick a genuine available upgrade; never force a downgrade or a fixture."""
     key = distro.strip().lower()
-    package = _package_name(distro)
     if key == "nobara":
         return (
-            f"PKG_BEFORE=$(rpm -q --qf '%{{VERSION}}-%{{RELEASE}}' {package} 2>/dev/null || echo ''); "
-            f"dnf -y upgrade --setopt=retries=2 --setopt=timeout=30 {package}; "
+            "dnf -q check-update --refresh >/dev/null 2>&1; "
+            "PKG_NAME=$(dnf -q check-update 2>/dev/null | awk 'NF >= 3 && $1 ~ /^[A-Za-z0-9]/ {print $1}' | "
+            "LC_ALL=C sort -u | head -n 1); "
+            "if [ -z \"$PKG_NAME\" ]; then echo 'No genuine RPM update is available'; UPDATE_RC=1; "
+            "PKG_BEFORE=; PKG_AFTER=; else "
+            "PKG_BEFORE=$(rpm -q --qf '%{VERSION}-%{RELEASE}' \"$PKG_NAME\" 2>/dev/null || echo ''); "
+            "dnf -y upgrade --setopt=retries=2 --setopt=timeout=30 \"$PKG_NAME\"; "
             "UPDATE_RC=$?; "
-            f"PKG_AFTER=$(rpm -q --qf '%{{VERSION}}-%{{RELEASE}}' {package} 2>/dev/null || echo '')"
+            "PKG_AFTER=$(rpm -q --qf '%{VERSION}-%{RELEASE}' \"$PKG_NAME\" 2>/dev/null || echo ''); fi"
         )
+    if key not in ("mint", "zorin", "popos", "q4os"):
+        raise HarnessError(f"No package update command configured for distro: {distro!r}")
     return (
-        f"PKG_BEFORE=$(dpkg-query -W -f='${{Version}}' {package} 2>/dev/null || echo ''); "
-        "DEBIAN_FRONTEND=noninteractive apt-get update -qq && "
-        f"DEBIAN_FRONTEND=noninteractive apt-get -y --only-upgrade install {package}; "
+        "DEBIAN_FRONTEND=noninteractive apt-get update -qq >/dev/null 2>&1; "
+        "PKG_NAME=$(apt list --upgradable 2>/dev/null | awk -F/ 'NR > 1 && $1 !~ /^Listing/ {print $1}' | "
+        "LC_ALL=C sort -u | head -n 1); "
+        "if [ -z \"$PKG_NAME\" ]; then echo 'No genuine APT upgrade is available'; UPDATE_RC=1; "
+        "PKG_BEFORE=; PKG_AFTER=; else "
+        "PKG_BEFORE=$(dpkg-query -W -f='${Version}' \"$PKG_NAME\" 2>/dev/null || echo ''); "
+        "DEBIAN_FRONTEND=noninteractive apt-get -y --only-upgrade install \"$PKG_NAME\"; "
         "UPDATE_RC=$?; "
-        f"PKG_AFTER=$(dpkg-query -W -f='${{Version}}' {package} 2>/dev/null || echo '')"
+        "PKG_AFTER=$(dpkg-query -W -f='${Version}' \"$PKG_NAME\" 2>/dev/null || echo ''); fi"
     )
 
 
@@ -1200,6 +1591,7 @@ def _drive_linux_phase(
     expected_root_uuid: str | None = None,
     pkg_before: str | None = None,
     pkg_after: str | None = None,
+    pkg_name: str | None = None,
 ) -> dict[str, Any]:
     """Actively drive an interactive Linux guest lifecycle phase over serial.
 
@@ -1299,6 +1691,7 @@ def _drive_linux_phase(
             f"printf 'GASLUX_%s=%s\\n' RUN_ID '{run_id}'; "
             f"{update_cmd}; "
             "printf 'GASLUX_%s=%s\\n' PKG_BEFORE \"$PKG_BEFORE\"; "
+            "printf 'GASLUX_%s=%s\\n' PKG_NAME \"$PKG_NAME\"; "
             "printf 'GASLUX_%s=%s\\n' PKG_AFTER \"$PKG_AFTER\"; "
             "printf 'GASLUX_%s=%s\\n' UPDATE_RC \"$UPDATE_RC\""
         )
@@ -1311,9 +1704,12 @@ def _drive_linux_phase(
         info["update_exit_code"] = kv.get("GASLUX_UPDATE_RC", "")
         info["pkg_before"] = kv.get("GASLUX_PKG_BEFORE", "")
         info["pkg_after"] = kv.get("GASLUX_PKG_AFTER", "")
+        info["pkg_name"] = kv.get("GASLUX_PKG_NAME", "")
         if info["update_exit_code"] != "0":
             raise HarnessError(f"Package update exited non-zero: {info['update_exit_code']!r}")
-        if not info["pkg_before"] or not info["pkg_after"] or info["pkg_before"] == info["pkg_after"]:
+        if not info["pkg_name"]:
+            raise HarnessError("No genuine package update candidate was selected")
+        if not info["pkg_before"] or not info["pkg_after"] or info["pkg_after"] == info["pkg_before"]:
             raise HarnessError("Package update did not change installed version")
         console.sendline("systemctl poweroff || poweroff")
         return info
@@ -1323,7 +1719,8 @@ def _drive_linux_phase(
             raise HarnessError(f"{phase_name} requires previous_boot_id and expected_root_uuid")
         if not pkg_before or not pkg_after or pkg_before == pkg_after:
             raise HarnessError(f"{phase_name} requires changed pkg_before/pkg_after versions")
-        pkg_name = _package_name(distro)
+        if not pkg_name or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9+._-]{0,127}", pkg_name):
+            raise HarnessError(f"{phase_name} requires the selected package name")
         console.sendline(
             f"GASLUX_RUN_ID={run_id} GASLUX_PREV_BOOT_ID={previous_boot_id} "
             f'GASLUX_PKG_BEFORE="{pkg_before}" GASLUX_PKG_AFTER="{pkg_after}" '
@@ -1485,6 +1882,20 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
         raise HarnessError(f"Invalid --candidate-head SHA: {args.candidate_head!r}")
     if base_sha is not None and not SHA40_RE.fullmatch(base_sha):
         raise HarnessError(f"Invalid --base-sha SHA: {args.base_sha!r}")
+    product_inputs = load_product_inputs(
+        product_exe=Path(args.product_exe) if getattr(args, "product_exe", None) else None,
+        provenance_path=(
+            Path(args.product_provenance) if getattr(args, "product_provenance", None) else None
+        ),
+        launcher_config=(
+            Path(args.product_config) if getattr(args, "product_config", None) else None
+        ),
+        filepool_dir=(
+            Path(args.product_filepool) if getattr(args, "product_filepool", None) else None
+        ),
+        candidate_head=candidate_head,
+    )
+    product_enabled = product_inputs is not None and not args.dry_run
 
     if backing_image and not args.dry_run:
         try:
@@ -1543,6 +1954,8 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
         prior_ok = True
         baseline_chain_revalidated = False
         baseline_windows_identity: dict[str, str] | None = None
+        product_result: dict[str, Any] | None = None
+        product_verified = False
 
         for phase_index, phase in enumerate(LIFECYCLE_PHASES):
             serial_log = evidence_dir / f"{phase.name}-serial.log"
@@ -1588,6 +2001,11 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
                 if coordinate_windows and windows else None
             )
             use_stdio = (interactive_linux and not windows or coordinated_phase is not None) and not args.dry_run
+            vnc_display = (
+                _allocate_vnc_display()
+                if product_enabled and phase.name == "base_windows_boot"
+                else None
+            )
 
             cmd = build_phase_qemu_command(
                 overlay=guest_overlay,
@@ -1609,6 +2027,7 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
                 require_pre_linux_checkpoint=(
                     phase.name == "linux_install_handoff" and not args.dry_run
                 ),
+                vnc_display=vnc_display,
             )
 
             if args.dry_run:
@@ -1724,6 +2143,7 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
                                 {
                                     "pkg_before": pkg_b,
                                     "pkg_after": pkg_a,
+                                    "pkg_name": apply_info.get("pkg_name"),
                                     "update_exit_code": apply_info.get("update_exit_code"),
                                     "version_changed": bool(pkg_b and pkg_a and pkg_b != pkg_a),
                                 }
@@ -1805,6 +2225,7 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
                                 expected_root_uuid=installed_root_uuid,
                                 pkg_before=update_evidence.get("pkg_before"),
                                 pkg_after=update_evidence.get("pkg_after"),
+                                pkg_name=update_evidence.get("pkg_name"),
                             )
                             if phase.name == "installed_linux_boot":
                                 installed_root_uuid = driver_info.get("root_uuid")
@@ -1828,8 +2249,48 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
                         else:
                             if coordinated_phase is not None and console is not None:
                                 request_windows_collector_phase(
-                                    console, coordinated_phase, run_id, timeout_s=args.phase_timeout_seconds
+                                    console, coordinated_phase, run_id,
+                                    timeout_s=args.phase_timeout_seconds,
+                                    return_after_request=(
+                                        product_enabled and phase.name == "base_windows_boot"
+                                    ),
                                 )
+                            if (product_enabled and phase.name == "base_windows_boot"
+                                    and console is not None and product_inputs is not None):
+                                if not persist_overlay:
+                                    raise HarnessError("Product barrier requires a persistent overlay")
+                                product_result = drive_windows_product_phase(
+                                    console=console,
+                                    proc=proc,
+                                    monitor=monitor,
+                                    serial_log=serial_log,
+                                    run_id=run_id,
+                                    timeout_s=float(args.phase_timeout_seconds),
+                                    overlay=guest_overlay,
+                                    checkpoint_dir=checkpoint_dir,
+                                    checkpoint_kwargs={
+                                        "overlay": guest_overlay,
+                                        "candidate_head": candidate_head or "",
+                                        "platform": platform or "",
+                                        "distro": args.distro,
+                                        "iso_sha256": iso_sha_verified or "",
+                                        "ovmf_vars": (
+                                            ovmf_vars_copy if args.firmware == "uefi-gpt" else None
+                                        ),
+                                        "ovmf_code": ovmf_code,
+                                        "qmp_socket": qmp_socket,
+                                        "source_sha256": getattr(
+                                            args, "decompressed_backing_sha256", None
+                                        ),
+                                    },
+                                    process_identity=process_identity,
+                                    product_sha256=product_inputs["sha256"],
+                                    vnc_port=(5900 + vnc_display) if vnc_display is not None else None,
+                                )
+                                pre_linux_checkpoint = product_result["checkpoint"]
+                                pre_linux_verified = True
+                                active_overlay = product_result["snapshot_overlay"]
+                                guest_overlay = active_overlay
                             matched_all, matched, missing = wait_for_serial_markers(
                                 serial_log,
                                 phase.default_markers,
@@ -1913,7 +2374,15 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
                     checkpoint_verified = True
                     if phase.name == "base_windows_boot" and process_identity is None:
                         pre_linux_blocker = "checkpoint_process_identity_missing"
-                    if phase.name == "base_windows_boot" and process_identity is not None:
+                    if (phase.name == "base_windows_boot" and pre_linux_checkpoint is not None):
+                        # The barrier already captured the pre-Linux cut live.
+                        # Later boots must start from its OVMF vars bytes.
+                        cut_vars = checkpoint_dir / checkpoint_controller.CHECKPOINT_OVMF_VARS_NAME
+                        if cut_vars.is_file() and ovmf_vars_copy is not None:
+                            os.unlink(ovmf_vars_copy)
+                            shutil.copy2(cut_vars, ovmf_vars_copy)
+                    if (phase.name == "base_windows_boot" and process_identity is not None
+                            and pre_linux_checkpoint is None):
                         try:
                             pre_linux_checkpoint = (
                                 checkpoint_controller.capture_pre_linux_checkpoint(
@@ -2149,6 +2618,8 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
                                 pu_geom_ok, pu_geom_errs = guest_seed.verify_windows_geometry(
                                     base_text, pu_text, run_id=run_id, phase="post_uninstall",
                                     binding=pu_binding,
+                                    plan=(product_result["plan"] if product_result is not None else
+                                          _read_optional_json(getattr(args, "installation_plan", None))),
                                 )
                                 if not all(pu_flags.values()) or not pu_geom_ok:
                                     raise HarnessError(
@@ -2168,6 +2639,12 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
                         "error": pu_error,
                     }
 
+        product_plan = product_result["plan"] if product_result is not None else None
+        product_state = product_result["state"] if product_result is not None else None
+        product_ack = product_result["acknowledgement"] if product_result is not None else None
+        host_plan = product_plan or _read_optional_json(getattr(args, "installation_plan", None))
+        host_state = product_state or _read_optional_json(getattr(args, "installation_state", None))
+        host_ack = product_ack or _read_optional_json(getattr(args, "acknowledgement", None))
         if args.dry_run:
             integrity_flags = {field: False for field in guest_seed.INTEGRITY_FIELDS}
             baseline_hashes: dict[str, str] = {}
@@ -2191,7 +2668,8 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
             except ValueError:
                 transaction_binding = None
             geometry_verified, _ = guest_seed.verify_windows_geometry(
-                base_text, ret_text, run_id=run_id, phase="return", binding=transaction_binding
+                base_text, ret_text, run_id=run_id, phase="return",
+                binding=transaction_binding, plan=host_plan,
             )
             checkpoint_verified = (
                 checkpoint_verified
@@ -2222,16 +2700,35 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
         # the durable state ledger and the structured acknowledgement. The
         # receipt never asserts a binding that the documents do not prove.
         host_binding = checkpoint_controller.host_transaction_binding(
-            _read_optional_json(getattr(args, "installation_plan", None)),
-            _read_optional_json(getattr(args, "installation_state", None)),
-            _read_optional_json(getattr(args, "acknowledgement", None)),
+            host_plan, host_state, host_ack,
         )
+        product_verified = bool(
+            product_enabled
+            and product_result is not None
+            and pre_linux_verified
+            and pre_linux_checkpoint is not None
+            and product_result["checkpoint"] is pre_linux_checkpoint
+            and host_binding["verified"]
+            and host_binding["checkpoint_verified"]
+        )
+        if product_result is not None:
+            product_dir = evidence_dir / "product"
+            product_dir.mkdir(parents=True, exist_ok=True)
+            for name, value in (
+                ("plan", product_result["plan"]),
+                ("state", product_result["state"]),
+                ("acknowledgement", product_result["acknowledgement"]),
+            ):
+                (product_dir / f"{name}.json").write_text(
+                    json.dumps(value, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+                )
         full_verified = (
             all_phases_ok
             and all(integrity_flags.values())
             and geometry_verified
             and transaction_binding is not None
             and host_binding["verified"]
+            and product_verified
             and checkpoint_verified
             and bool(update_evidence.get("verified"))
             and post_uninstall_verified
@@ -2286,6 +2783,28 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
             "windows_geometry_verified": geometry_verified,
             "windows_baseline_hashes": baseline_hashes,
             "windows_return_hashes": return_hashes,
+            "product_execution": {
+                "configured": product_inputs is not None,
+                "verified": product_verified,
+                "candidate_head": (
+                    product_inputs["candidate_head"] if product_inputs is not None else None
+                ),
+                "product_sha256": (
+                    product_inputs["sha256"] if product_inputs is not None else None
+                ),
+                "product_size_bytes": (
+                    product_inputs["size_bytes"] if product_inputs is not None else None
+                ),
+                "transaction_id": (
+                    product_result["transaction_id"] if product_result is not None else None
+                ),
+                "checkpoint_id": (
+                    product_result["checkpoint_id"] if product_result is not None else None
+                ),
+                "provenance_manifest": (
+                    product_inputs["manifest"] if product_inputs is not None else None
+                ),
+            },
             "update_evidence": update_evidence,
             "rollback_evidence": rollback_evidence,
             "post_uninstall_windows_boot": post_uninstall_result,
@@ -2342,6 +2861,14 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
                         help="Optional durable installation-state.json for the same binding.")
     parser.add_argument("--acknowledgement",
                         help="Optional structured unattended acknowledgement document.")
+    parser.add_argument("--product-exe",
+                        help="Compiled standalone Libertix.exe matching the candidate head.")
+    parser.add_argument("--product-provenance",
+                        help="Build provenance manifest binding the executable to the candidate head.")
+    parser.add_argument("--product-config",
+                        help="Launcher config with the existing unattended installation options.")
+    parser.add_argument("--product-filepool",
+                        help="Local filepool directory injected beside the product executable.")
     parser.add_argument("--linux-user", default="gaslux")
     parser.add_argument("--linux-password", default="")
     parser.add_argument(

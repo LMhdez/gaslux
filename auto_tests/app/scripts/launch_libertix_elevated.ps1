@@ -316,6 +316,10 @@ $forceOfflineNtfsResize = (
     $config.PSObject.Properties.Name -contains "force_offline_ntfs_resize" -and
     [bool]$config.force_offline_ntfs_resize
 )
+$developmentMode = (
+    $config.PSObject.Properties.Name -contains "development_mode" -and
+    [bool]$config.development_mode
+)
 $unattendedConfigPath = ""
 $unattendedStatusPath = ""
 $unattendedAcknowledgementPath = ""
@@ -435,6 +439,10 @@ if (-not [string]::IsNullOrEmpty($developmentStaticIpv4)) {
     foreach ($dnsServer in $developmentDnsServers) {
         $applicationArguments += ' --dev-ssh-dns "{0}"' -f $dnsServer
     }
+}
+if ($developmentMode) {
+    $localFilepoolDirectory = Join-Path (Split-Path -Parent $exe) "filepool"
+    $applicationArguments += ' --dev --local-filepool-dir "{0}"' -f $localFilepoolDirectory
 }
 if ($null -ne $unattended) {
     $applicationArguments += ' --unattended --unattended-config "{0}"' -f $unattendedConfigPath

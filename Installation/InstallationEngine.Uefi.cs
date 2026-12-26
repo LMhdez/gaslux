@@ -252,6 +252,10 @@ namespace Libertix.Installation
 
                 UpdateProgress(100, Localized("ApplyChangesComplete", "Partitioning complete!"));
                 Log("UEFI installation preparation completed successfully.");
+                // The host must capture the verified pre-Linux checkpoint after
+                // Windows preparation and before the live Linux boot is requested.
+                // The plan and ledger already carry the unattended transaction.
+                await RequireLinuxMediaCheckpointBarrierAsync().ConfigureAwait(true);
                 _view.ShowRebootAction();
                 await PublishUnattendedRebootReadyAsync();
             }

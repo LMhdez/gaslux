@@ -112,7 +112,12 @@ param(
   [switch]$RequireHostPhaseRequest,
   [string]$SerialPort = "COM1",
   [string]$CanaryPath = "C:\ProgramData\Gaslux\canary.txt",
-  [string]$RunId = ""
+  [string]$RunId = "",
+  [switch]$RunProduct,
+  [string]$ProductExe = "",
+  [string]$ProductLauncherScript = "",
+  [string]$ProductLauncherConfig = "",
+  [string]$ProductSha256 = ""
 )
 $ErrorActionPreference = "Stop"
 
@@ -398,6 +403,132 @@ function Wait-HostPhaseRequest([string]$RequestedPhase, [int]$TimeoutSeconds = 3
   }
 }
 
+function Wait-ProductHostAck {
+  $port = New-Object System.IO.Ports.SerialPort $SerialPort, 115200, "None", 8, "One"
+  $port.NewLine = "`n"
+  $port.ReadTimeout = 1000
+  $port.Open()
+  try {
+    $deadline = [DateTime]::UtcNow.AddSeconds(240)
+    while ([DateTime]::UtcNow -lt $deadline) {
+      try {
+        $line = $port.ReadLine().TrimEnd([char]13)
+      } catch {
+        if ($_.Exception.GetBaseException() -isnot [TimeoutException]) { throw }
+        continue
+      }
+      if ($line.StartsWith('GASLUX_PRODUCT_ABORT=')) { throw "Host aborted product coordination" }
+      if ($line.StartsWith('GASLUX_PRODUCT_ACK_V1=')) {
+        $encoded = $line.Substring('GASLUX_PRODUCT_ACK_V1='.Length)
+        return [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($encoded))
+      }
+    }
+    throw "Timed out waiting for the host acknowledgement"
+  } finally {
+    $port.Close()
+  }
+}
+
+function Send-ProductDocuments {
+  $transactionPath = Join-Path ($env:SystemDrive + '\') 'LibertixTools\uefi-transaction.json'
+  if (-not (Test-Path -LiteralPath $transactionPath -PathType Leaf)) {
+    throw "The product transaction observation file is missing"
+  }
+  $transaction = [IO.File]::ReadAllText($transactionPath) | ConvertFrom-Json
+  $root = [IO.Path]::GetFullPath([string]$transaction.RecoveryRoot)
+  foreach ($entry in @(@('plan', 'installation-plan.json'), @('state', 'installation-state.json'))) {
+    $path = Join-Path $root $entry[1]
+    $bytes = [IO.File]::ReadAllBytes($path)
+    if ($bytes.Length -le 0 -or $bytes.Length -gt 1048576) { throw "Invalid product document size" }
+    Send-Serial ("GASLUX_PRODUCT_DOCUMENT_V1=" + $entry[0] + ":" +
+      [Convert]::ToBase64String($bytes))
+  }
+}
+
+function Invoke-ProductRun {
+  if (-not (Test-Path -LiteralPath $ProductExe -PathType Leaf)) { throw "Product executable is missing" }
+  if (-not (Test-Path -LiteralPath $ProductLauncherScript -PathType Leaf)) { throw "Product launcher is missing" }
+  if (-not (Test-Path -LiteralPath $ProductLauncherConfig -PathType Leaf)) { throw "Product launcher config is missing" }
+  if ($ProductSha256 -cnotmatch '^[0-9a-f]{64}$') { throw "Invalid expected product SHA-256" }
+  $actual = (Get-FileHash -Algorithm SHA256 -LiteralPath $ProductExe).Hash.ToLowerInvariant()
+  if ($actual -cne $ProductSha256) { throw "Product executable SHA-256 mismatch" }
+  Send-Serial "GASLUX_PRODUCT_EXE_SHA256=$actual"
+  $started = [DateTime]::UtcNow.AddSeconds(-1)
+  $launcherOut = Join-Path $env:TEMP 'gaslux-product-launcher.out'
+  $launcherErr = Join-Path $env:TEMP 'gaslux-product-launcher.err'
+  $launcher = Start-Process -FilePath "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" `
+    -ArgumentList @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
+      '-File', $ProductLauncherScript, '-ConfigPath', $ProductLauncherConfig) `
+    -RedirectStandardOutput $launcherOut -RedirectStandardError $launcherErr -PassThru -WindowStyle Hidden
+  $deadline = [DateTime]::UtcNow.AddSeconds(900)
+  $lastSequence = 0
+  $transactionId = ""
+  $automationRoot = Join-Path $env:ProgramData 'Libertix\Automation'
+  while ([DateTime]::UtcNow -lt $deadline) {
+    $status = $null
+    $statusPath = ""
+    if (Test-Path -LiteralPath $automationRoot -PathType Container) {
+      foreach ($candidate in @(Get-ChildItem -LiteralPath $automationRoot -Filter 'unattended-*.status.json' `
+          -File -ErrorAction SilentlyContinue |
+          Where-Object { $_.LastWriteTimeUtc -ge $started } |
+          Sort-Object LastWriteTimeUtc -Descending)) {
+        try {
+          $raw = [IO.File]::ReadAllText($candidate.FullName)
+          $parsed = $raw | ConvertFrom-Json -ErrorAction Stop
+        } catch { continue }
+        if ([int]$parsed.sequence -gt $lastSequence) {
+          $status = $parsed
+          $statusPath = $candidate.FullName
+          break
+        }
+      }
+    }
+    if ($null -eq $status) {
+      if ($launcher.HasExited -and $launcher.ExitCode -ne 0) {
+        throw ("Product launcher exited early with code " + $launcher.ExitCode)
+      }
+      Start-Sleep -Milliseconds 100
+      continue
+    }
+    $sequence = [int]$status.sequence
+    if ($sequence -ne $lastSequence + 1) { throw "Product status sequence is not contiguous" }
+    if ([string]$status.schemaVersion -ne '1') { throw "Unsupported product status schema" }
+    $currentTransaction = [string]$status.transactionId
+    if ($currentTransaction -cnotmatch '^[0-9a-f]{32}$') { throw "Invalid product transaction id" }
+    if ($transactionId -and $currentTransaction -cne $transactionId) {
+      throw "Product transaction id changed during unattended run"
+    }
+    $transactionId = $currentTransaction
+    $stage = [string]$status.stage
+    if ($stage -ceq 'failed') { throw ("Product reported failure: " + [string]$status.errorCode) }
+    $encoded = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($raw.Trim()))
+    Send-Serial ("GASLUX_PRODUCT_STATUS_V1=" + $encoded)
+    $ackText = Wait-ProductHostAck
+    $ack = $ackText | ConvertFrom-Json -ErrorAction Stop
+    if ([string]$ack.schemaVersion -ne '1' -or [int]$ack.sequence -ne $sequence -or
+        [string]$ack.transactionId -cne $transactionId) {
+      throw "Invalid structured host acknowledgement"
+    }
+    if ($stage -ceq 'checkpoint-required') {
+      if ([string]$ack.checkpointId -cnotmatch '^[0-9a-f]{64}$') {
+        throw "checkpoint-required acknowledgement lacks a verified checkpoint id"
+      }
+    }
+    $ackPath = $statusPath -replace '\.status\.json$', '.ack'
+    $temporary = "$ackPath.tmp-$PID"
+    [IO.File]::WriteAllText($temporary, (($ack | ConvertTo-Json -Depth 4 -Compress) + "`n"),
+      [Text.UTF8Encoding]::new($false))
+    Move-Item -LiteralPath $temporary -Destination $ackPath -Force
+    $lastSequence = $sequence
+    if ($stage -ceq 'reboot-ready') {
+      Send-ProductDocuments
+      Send-Serial "GASLUX_PRODUCT_COMPLETE=$transactionId"
+      return
+    }
+  }
+  throw "Product unattended run timed out"
+}
+
 $stage = "start"
 trap {
   Write-CollectorFailure $stage $_
@@ -475,6 +606,10 @@ if ($SchedulePostUninstall) {
 }
 if ($Phase -eq "baseline") {
   Send-Serial "GASLUX_WIN_READY"
+  if ($RunProduct) {
+    $stage = "product"
+    Invoke-ProductRun
+  }
 } elseif ($Phase -eq "post_uninstall") {
   Send-Serial "GASLUX_WINDOWS_UNINSTALL_OK"
 } else {
@@ -1082,6 +1217,63 @@ def _protected_partitions(snapshot: dict[str, Any]) -> list[dict[str, Any]]:
     ]
 
 
+def _validate_planned_windows_geometry(
+    plan: dict[str, Any] | None, baseline_snapshot: dict[str, Any], observed: dict[str, Any]
+) -> tuple[bool, set[int], list[str]]:
+    """Allow only the Windows shrink and extents authorized by the product plan."""
+    if not isinstance(plan, dict) or not isinstance(plan.get("disk"), dict):
+        return False, set(), ["trusted_planned_geometry_unavailable"]
+    errors: list[str] = []
+    disk = plan["disk"]
+    baseline_disk = _windows_disk(baseline_snapshot)
+    if str(disk.get("uniqueId", "")) != baseline_disk["uniqueId"]:
+        errors.append("plan_disk_identity_mismatch")
+    if str(disk.get("partitionTableId", "")).strip("{}").lower() != str(
+        baseline_disk["guid"]
+    ).strip("{}").lower():
+        errors.append("plan_partition_table_mismatch")
+    selector = str(baseline_snapshot["windowsPartitionGuid"]).strip("{}").lower()
+    baseline_windows = next(
+        (part for part in baseline_disk["partitions"]
+         if part["guid"].strip("{}").lower() == selector), None)
+    if baseline_windows is None:
+        return False, set(), errors + ["plan_baseline_windows_missing"]
+    windows = disk.get("windows") if isinstance(disk.get("windows"), dict) else {}
+    for key, observed_key in (("number", "number"), ("offsetBytes", "offsetBytes"),
+                              ("sizeBytes", "sizeBytes")):
+        if windows.get(key) != baseline_windows[observed_key]:
+            errors.append(f"plan_windows_{key}_mismatch")
+    installer = disk.get("installer") if isinstance(disk.get("installer"), dict) else {}
+    final_size = installer.get("finalSizeBytes")
+    staging_size = installer.get("stagingSizeBytes")
+    final_offset = installer.get("finalOffsetBytes")
+    staging_offset = installer.get("offsetBytes")
+    win_offset = baseline_windows["offsetBytes"]
+    win_end = win_offset + baseline_windows["sizeBytes"]
+    if (not isinstance(final_size, int) or final_size <= 0
+            or not isinstance(staging_size, int) or staging_size <= 0
+            or not isinstance(final_offset, int) or final_offset <= win_offset
+            or final_offset + final_size > win_end):
+        errors.append("plan_installer_extent_invalid")
+    if not isinstance(staging_offset, int) or staging_offset < final_offset or staging_offset >= win_end:
+        errors.append("plan_staging_offset_invalid")
+    allowed_windows_sizes: set[int] = set()
+    if isinstance(staging_offset, int):
+        allowed_windows_sizes.add(staging_offset - win_offset)
+    if isinstance(final_offset, int):
+        allowed_windows_sizes.add(final_offset - win_offset)
+    observed_disk = _windows_disk(observed)
+    observed_windows = next(
+        (part for part in observed_disk["partitions"]
+         if part["guid"].strip("{}").lower() == selector), None)
+    if observed_windows is None:
+        errors.append("observed_windows_missing")
+    else:
+        if observed_windows["sizeBytes"] not in allowed_windows_sizes:
+            errors.append("windows_resize_not_authorized_by_plan")
+    return not errors, allowed_windows_sizes, errors
+
+
 def verify_windows_geometry(
     baseline_text: str,
     other_text: str,
@@ -1089,13 +1281,14 @@ def verify_windows_geometry(
     run_id: str = "",
     phase: str = "return",
     binding: TransactionBinding | None = None,
+    plan: dict[str, Any] | None = None,
 ) -> tuple[bool, list[str]]:
-    """Compare Windows geometry against baseline and require a trusted binding.
+    """Compare Windows geometry against baseline and the product plan.
 
-    A native dual-boot return may add Linux partitions, so the protected
-    Windows partitions (ESP, MSR, recovery, and the Windows selector) must keep
-    their number, offset, size, GUID and type, while added partitions are
-    allowed. Post-uninstall must restore the complete baseline partition list.
+    The protected Windows partitions keep their identity. Only the Windows
+    selector partition may shrink to a size explicitly authorized by the
+    installation plan, and added Linux partitions must stay inside the original
+    Windows extent. Post-uninstall must restore the complete baseline list.
     """
     b_kv, b_err = parse_kv_markers(baseline_text)
     o_kv, o_err = parse_kv_markers(other_text)
@@ -1117,11 +1310,9 @@ def verify_windows_geometry(
         other_text, phase=phase, run_id=run_id
     )
     errors.extend(baseline_errors + other_errors)
-    if b_geom and o_geom and b_geom != o_geom:
-        b_parts = b_geom.split(";")
-        o_parts = o_geom.split(";")
-        if phase == "post_uninstall" or len(o_parts) <= len(b_parts):
-            errors.append("part_geometry_mismatch")
+    if (b_geom and o_geom and b_geom != o_geom
+            and (baseline_snapshot is None or other_snapshot is None)):
+        errors.append("part_geometry_mismatch")
     if baseline_snapshot is not None and other_snapshot is not None:
         b_disk_snap = _windows_disk(baseline_snapshot)
         o_disk_snap = _windows_disk(other_snapshot)
@@ -1132,11 +1323,68 @@ def verify_windows_geometry(
             part["guid"].strip("{}").lower(): part
             for part in o_disk_snap["partitions"]
         }
-        for protected in _protected_partitions(baseline_snapshot):
+        selector_guid = str(baseline_snapshot["windowsPartitionGuid"]).strip("{}").lower()
+        baseline_protected = _protected_partitions(baseline_snapshot)
+        baseline_guids = {
+            part["guid"].strip("{}").lower() for part in b_disk_snap["partitions"]
+        }
+        geometry_changed = False
+        for protected in baseline_protected:
             guid = protected["guid"].strip("{}").lower()
             observed = other_by_guid.get(guid)
-            if observed is None or _partition_identity(observed) != _partition_identity(protected):
+            if observed is not None and _partition_identity(observed) != _partition_identity(protected):
+                geometry_changed = True
+                if (phase != "return" or guid != selector_guid
+                        or observed["number"] != protected["number"]
+                        or observed["offsetBytes"] != protected["offsetBytes"]
+                        or observed["gptType"].strip("{}").lower()
+                        != protected["gptType"].strip("{}").lower()
+                        or observed["sizeBytes"] >= protected["sizeBytes"]):
+                    errors.append(f"protected_partition_mismatch:{guid}")
+                    errors.append("part_geometry_mismatch")
+            elif observed is None:
                 errors.append(f"protected_partition_mismatch:{guid}")
+                errors.append("part_geometry_mismatch")
+        added_partitions = [
+            part for part in o_disk_snap["partitions"]
+            if part["guid"].strip("{}").lower() not in baseline_guids
+        ]
+        if added_partitions:
+            geometry_changed = True
+            if phase != "return":
+                errors.append("partitions_not_restored")
+                errors.append("part_geometry_mismatch")
+        if geometry_changed:
+            planned_ok, _, planned_errors = _validate_planned_windows_geometry(
+                plan, baseline_snapshot, other_snapshot
+            )
+            if not planned_ok:
+                errors.extend(planned_errors)
+                errors.append("unescaped_geometry_change")
+            baseline_windows = next(
+                (part for part in b_disk_snap["partitions"]
+                 if part["guid"].strip("{}").lower() == selector_guid), None)
+            if baseline_windows is not None:
+                win_offset = baseline_windows["offsetBytes"]
+                win_end = win_offset + baseline_windows["sizeBytes"]
+                for part in added_partitions:
+                    if (part["offsetBytes"] < win_offset
+                            or part["offsetBytes"] + part["sizeBytes"] > win_end):
+                        errors.append("added_partition_outside_planned_extent")
+                observed_windows = other_by_guid.get(selector_guid)
+                if observed_windows is not None and (
+                        observed_windows["offsetBytes"] < win_offset
+                        or observed_windows["offsetBytes"]
+                        + observed_windows["sizeBytes"] > win_end):
+                    errors.append("windows_extent_outside_baseline")
+                if observed_windows is not None:
+                    for part in added_partitions:
+                        if (part["offsetBytes"] < observed_windows["offsetBytes"]
+                                + observed_windows["sizeBytes"]
+                                and part["offsetBytes"] + part["sizeBytes"]
+                                > observed_windows["offsetBytes"]):
+                            errors.append("added_partition_overlaps_windows")
+            if errors:
                 errors.append("part_geometry_mismatch")
         if phase == "post_uninstall":
             baseline_layout = sorted(

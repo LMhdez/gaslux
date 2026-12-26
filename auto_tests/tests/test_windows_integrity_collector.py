@@ -382,6 +382,7 @@ function Get-Partition {
 # reads, canary creation, and the same marker parser used by the VM runner.
 DEVICES = r"""
 function Send-Serial($Line) { Write-Host $Line }
+function Write-WindowsIdentityObservation { }
 function Get-Partition($DiskNumber, $PartitionNumber) {
   if ($PSBoundParameters.Count) {
     if ($DiskNumber -ne 3 -or $PartitionNumber -ne 4) { throw 'Wrong WinRE partition' }
