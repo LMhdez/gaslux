@@ -205,7 +205,8 @@ def _wait_for_kernel(serial: Path, *, timeout: float = BOOT_TIMEOUT_SECONDS,
 
 def _wait_for_login(serial: Path, *, timeout: float = LOGIN_TIMEOUT_SECONDS,
                     poll_seconds: float = 5.0,
-                    clock=time.monotonic, sleep=time.sleep) -> dict[str, Any]:
+                    clock=time.monotonic, sleep=time.sleep,
+                    login_marker: str = LOGIN_MARKER) -> dict[str, Any]:
     """Wait for the guest login prompt on the serial console.
 
     The poweroff keys are typed only after this prompt. A guest without it is
@@ -213,7 +214,7 @@ def _wait_for_login(serial: Path, *, timeout: float = LOGIN_TIMEOUT_SECONDS,
     """
     deadline = clock() + timeout
     while True:
-        if LOGIN_MARKER in _serial_text(serial):
+        if login_marker in _serial_text(serial):
             return {"login_prompt_seen": True}
         if clock() >= deadline:
             return {"login_prompt_seen": False}
@@ -232,7 +233,8 @@ def _screen_dump(monitor, path: Path) -> bool:
 
 def _prove_and_shut_down(*, argv: list[str], qmp, vnc, ssh,
                          serial: Path, serial_socket: Path,
-                         frames_dir: Path, frame_prefix: str) -> dict[str, Any]:
+                         frames_dir: Path, frame_prefix: str,
+                         ready_for_acpi: str | None = None) -> dict[str, Any]:
     """Launch one QEMU, prove all three endpoints, then require a clean poweroff.
 
     No key is sent during the RFB handshake. The probe waits for the kernel and
@@ -242,12 +244,17 @@ def _prove_and_shut_down(*, argv: list[str], qmp, vnc, ssh,
     and ACPI stays the last alternative. A guest that never stops fails closed
     as guest_clean_shutdown_unverified with no cut.
     """
+    progress = lifecycle.LifecycleProgress(stream=sys.stderr)
+    progress.accel = "tcg"
+    progress.phase = f"{frame_prefix}_qmp"
+    reporter = threading.Thread(target=progress.heartbeat, daemon=True)
     stderr = subprocess.PIPE
     proc = subprocess.Popen(argv, stdout=subprocess.DEVNULL, stderr=stderr)
     stages: dict[str, Any] = {}
     stop_serial = threading.Event()
     serial_client = None
     serial_reader = None
+    reporter.start()
     try:
         identity = controller.read_process_identity(proc.pid)
         with controller.qmp_connect(qmp, identity, timeout=120) as monitor:
@@ -270,12 +277,16 @@ def _prove_and_shut_down(*, argv: list[str], qmp, vnc, ssh,
                             monitor,
                             frames_dir / f"{frame_prefix}-boot-{count:03d}.ppm")
 
+                progress.advance(f"{frame_prefix}_kernel", "qmp_vnc_ssh_peers_verified")
                 stages["kernel"] = _wait_for_kernel(serial, on_poll=dump_poll)
-                stages["login"] = _wait_for_login(serial)
+                progress.advance(f"{frame_prefix}_guest_ready", "kernel_confirmed")
+                stages["login"] = _wait_for_login(serial, login_marker=ready_for_acpi or LOGIN_MARKER)
+                if ready_for_acpi and not stages["login"]["login_prompt_seen"]:
+                    raise controller.CheckpointError("live_guest_not_ready_for_acpi")
                 stages["booted_frame"] = _screen_dump(
                     monitor, frames_dir / f"{frame_prefix}-booted.ppm")
                 console_requested = False
-                if stages["login"]["login_prompt_seen"]:
+                if stages["login"]["login_prompt_seen"] and ready_for_acpi is None:
                     stages["serial_console"] = controller.serial_console_poweroff(
                         serial_client.sendall, lambda: _serial_text(serial))
                     console_requested = bool(
@@ -288,6 +299,7 @@ def _prove_and_shut_down(*, argv: list[str], qmp, vnc, ssh,
                     raise controller.CheckpointError(
                         "guest_clean_shutdown_unverified",
                         "qemu exited before the shutdown event")
+                progress.advance(f"{frame_prefix}_shutdown", "live_guest_ready")
                 shutdown = controller.request_clean_shutdown(
                     proc, monitor, identity,
                     timeout_seconds=240,
@@ -299,6 +311,7 @@ def _prove_and_shut_down(*, argv: list[str], qmp, vnc, ssh,
         rc = proc.wait(timeout=60)
         if rc != 0:
             raise controller.CheckpointError("shutdown_exit_nonzero", str(rc))
+        progress.emit("finished", result="guest_shutdown_verified")
         return {
             "identity": identity,
             "vnc": vnc_info,
@@ -307,11 +320,14 @@ def _prove_and_shut_down(*, argv: list[str], qmp, vnc, ssh,
             "stages": stages,
         }
     except controller.CheckpointError as exc:
+        progress.emit("failed", reason=exc.reason)
         print(f"GASLUX_PROBE_GUEST_FAILURE: {exc} stages={json.dumps(stages, sort_keys=True)}",
               file=sys.stderr)
         print("GASLUX_PROBE_SERIAL_TAIL:\n" + _serial_tail(serial), file=sys.stderr)
         raise
     finally:
+        progress.stop.set()
+        reporter.join()
         stop_serial.set()
         if serial_client is not None:
             serial_client.close()
@@ -324,7 +340,8 @@ def _prove_and_shut_down(*, argv: list[str], qmp, vnc, ssh,
             proc.stderr.close()
 
 
-def run_probe(work: Path, iso: Path, iso_sha256: str, *, distro: str = "mint") -> dict[str, Any]:
+def run_probe(work: Path, iso: Path, iso_sha256: str, *, distro: str = "mint",
+              benchmark_started: float | None = None) -> dict[str, Any]:
     """Run the full secret-free probe and return its receipt."""
     started = time.monotonic()
     work = Path(work).resolve()
@@ -418,45 +435,65 @@ def run_probe(work: Path, iso: Path, iso_sha256: str, *, distro: str = "mint") -
         # The source guest shut down cleanly, so its QEMU process has exited.
         allow_exited_process=True,
     )
-    controller.verify_pre_linux_checkpoint(
-        checkpoint, run_id=run_id, candidate_head=candidate_head,
-        platform="linux-live-uefi-gpt", distro=distro, iso_sha256=iso_sha256,
-    )
-    child = controller.create_linux_child_overlay(checkpoint, work / "linux-child.qcow2")
-    controller.verify_linux_child_overlay(child, checkpoint)
+    def boot_child(prefix: str, *, ready_for_acpi: str | None = None) -> tuple[dict, float]:
+        loaded = controller.load_verified_checkpoint(checkpoint.directory)
+        controller.verify_pre_linux_checkpoint(
+            loaded, run_id=run_id, candidate_head=candidate_head,
+            platform="linux-live-uefi-gpt", distro=distro, iso_sha256=iso_sha256,
+        )
+        child = controller.create_linux_child_overlay(loaded, work / f"{prefix}.qcow2")
+        controller.verify_linux_child_overlay(child, loaded)
+        child_qmp = controller.QmpEndpoint(socket_path=work / f"{prefix}-qmp.sock", workspace=work)
+        child_vnc = controller.unix_vnc_endpoint(work, f"{prefix}-vnc.sock")
+        child_vars = work / f"{prefix}-vars.fd"
+        controller._copy_owned(
+            loaded.directory / controller.CHECKPOINT_OVMF_VARS_NAME,
+            child_vars, loaded.ovmf["vars"]["sha256"],
+        )
+        serial_socket = work / f"{prefix}-serial.sock"
+        child_argv = _boot_argv(
+            overlay=child.path, iso=iso, live_efi=live_efi, serial_socket=serial_socket,
+            ovmf_code=ovmf_code, ovmf_vars=child_vars, qmp=child_qmp, vnc=child_vnc, ssh=ssh,
+        )
+        controller.assert_guest_media_gated(child_argv, [iso, live_efi], checkpoint_verified=True)
+        child_started = time.monotonic()
+        result = _prove_and_shut_down(
+            argv=child_argv, qmp=child_qmp, vnc=child_vnc, ssh=ssh,
+            serial=work / f"{prefix}-serial.log", serial_socket=serial_socket,
+            frames_dir=work, frame_prefix=prefix, ready_for_acpi=ready_for_acpi,
+        )
+        elapsed = time.monotonic() - child_started
+        controller.verify_linux_child_overlay(child, loaded, after_guest_writes=True)
+        controller.revalidate_checkpoint_sources(loaded)
+        return result, elapsed
 
-    child_qmp = controller.QmpEndpoint(socket_path=work / "qmp-child.sock", workspace=work)
-    child_vnc = controller.unix_vnc_endpoint(work, "vnc-child.sock")
-    child_vars = work / "child-OVMF_VARS.fd"
-    child_vars.write_bytes(
-        (checkpoint.directory / controller.CHECKPOINT_OVMF_VARS_NAME).read_bytes()
-    )
-    os.chmod(child_vars, 0o600)
-    child_argv = _boot_argv(overlay=child.path, iso=iso, live_efi=live_efi,
-                            serial_socket=work / "child-serial.sock",
-                            ovmf_code=ovmf_code,
-                            ovmf_vars=child_vars, qmp=child_qmp, vnc=child_vnc, ssh=ssh)
-    # The child guest receives the ISO and bootstrap disk only because the
-    # checkpoint verified first.
-    controller.assert_guest_media_gated(child_argv, [iso, live_efi],
-                                        checkpoint_verified=True)
-    child_started = time.monotonic()
-    second = _prove_and_shut_down(
-        argv=child_argv, qmp=child_qmp, vnc=child_vnc, ssh=ssh,
-        serial=work / "child-serial.log",
-        serial_socket=work / "child-serial.sock",
-        frames_dir=work, frame_prefix="child",
-    )
-
-    child_seconds = time.monotonic() - child_started
-    controller.verify_linux_child_overlay(child, checkpoint, after_guest_writes=True)
-    controller.revalidate_checkpoint_sources(checkpoint)
+    second, child_seconds = boot_child("child")
+    cold_end = time.monotonic()
+    benchmark = None
+    if benchmark_started is not None:
+        warm_started = time.monotonic()
+        if controller.sha256_file(iso) != iso_sha256:
+            raise controller.CheckpointError("probe_iso_sha256_mismatch")
+        third, warm_boot_seconds = boot_child(
+            "warm", ready_for_acpi="zorin login:" if distro == "zorin" else LOGIN_MARKER,
+        )
+        benchmark = {
+            "cold_end_to_end_seconds": round(cold_end - benchmark_started, 3),
+            "cold_preparation_transfer_seconds": round(started - benchmark_started, 3),
+            "cold_target_boot_seconds": round(child_seconds, 3),
+            "warm_end_to_end_seconds": round(time.monotonic() - warm_started, 3),
+            "warm_transfer_seconds": 0,
+            "warm_target_boot_seconds": round(warm_boot_seconds, 3),
+            "warm_target": third["stages"],
+            "release_eligible": False,
+        }
     return {
         "distro": distro,
         "accel": "tcg",
         "source_boot_shutdown_seconds": round(source_seconds, 2),
         "child_boot_shutdown_seconds": round(child_seconds, 2),
-        "total_seconds": round(time.monotonic() - started, 2),
+        "total_seconds": round(cold_end - started, 2),
+        "benchmark": benchmark,
         "schema": PROBE_SCHEMA,
         "qmp_peer_verified": True,
         "vnc_peer_verified": True,

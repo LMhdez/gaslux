@@ -1854,7 +1854,8 @@ def _terminate_process(proc: subprocess.Popen[Any]) -> None:
 class LifecycleProgress:
     """Emit host-confirmed milestones without forwarding guest output or secrets."""
 
-    def __init__(self) -> None:
+    def __init__(self, *, stream=None) -> None:
+        self.stream = stream
         self.started = self.phase_started = time.monotonic()
         self.phase = "verify_inputs"
         self.last = "runner_started"
@@ -1871,7 +1872,7 @@ class LifecycleProgress:
             "total_seconds": round(now - self.started, 2),
             "accel": self.accel, "accel_confirmed": self.accel_confirmed,
             "checkpoint": self.checkpoint, **fields,
-        }), flush=True)
+        }), file=self.stream, flush=True)
 
     def advance(self, phase: str, last: str) -> None:
         self.emit("phase_end", result=last)

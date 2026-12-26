@@ -3,6 +3,10 @@ name: GASLUX-VM-MATRIX - disposable QEMU/KVM matrix (R2 / Tailscale private medi
 on:
   workflow_dispatch:
     inputs:
+      performance_benchmark:
+        description: Run three paired public Zorin iterations on the existing performance probe
+        type: boolean
+        default: false
       performance_live_probe:
         description: Run the public Mint and Zorin checkpoint probe on a performance branch
         type: boolean
@@ -416,22 +420,26 @@ jobs:
       github.event_name == 'workflow_dispatch' &&
       (github.ref == 'refs/heads/fix/611-lifecycle-transaction-binding-20261225' ||
        startsWith(github.ref, 'refs/heads/fix/611-lifecycle-controller-r4') ||
-       (startsWith(github.ref, 'refs/heads/perf/lifecycle-') && inputs.performance_live_probe == true))
+       (startsWith(github.ref, 'refs/heads/perf/lifecycle-') && (inputs.performance_live_probe == true || inputs.performance_benchmark == true)))
     runs-on: ubuntu-24.04
     timeout-minutes: 50
     strategy:
       fail-fast: false
       max-parallel: 2
       matrix:
-        distro: ${{ fromJSON(startsWith(github.ref, 'refs/heads/perf/lifecycle-') && '["mint","zorin"]' || '["mint"]') }}
+        include: ${{ fromJSON(inputs.performance_benchmark && '[{"distro":"zorin","sample":1},{"distro":"zorin","sample":2},{"distro":"zorin","sample":3}]' || (startsWith(github.ref, 'refs/heads/perf/lifecycle-') && '[{"distro":"mint"},{"distro":"zorin"}]' || '[{"distro":"mint"}]')) }}
     permissions:
       contents: read
     env:
       DISTRO: ${{ matrix.distro }}
+      BENCHMARK_SAMPLE: ${{ matrix.sample }}
       MINT_SHA: a081ab202cfda17f6924128dbd2de8b63518ac0531bcfe3f1a1b88097c459bd4
       MINT_BYTES: '3091660800'
       MINT_SOURCE: https://pub.linuxmint.io/stable/22.3/linuxmint-22.3-cinnamon-64bit.iso
     steps:
+      - name: Start elapsed benchmark clock
+        if: inputs.performance_benchmark == true
+        run: echo "BENCHMARK_STARTED=$(python3 -c 'import time; print(time.monotonic())')" >> "$GITHUB_ENV"
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           ref: ${{ github.sha }}
@@ -443,7 +451,7 @@ jobs:
           sudo apt-get update -qq
           sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
             qemu-system-x86 qemu-utils ovmf openssh-client util-linux \
-            grub-common grub-efi-amd64-bin mtools dosfstools gdisk
+            grub-common grub-efi-amd64-bin mtools dosfstools gdisk aria2
           command -v qemu-system-x86_64
           command -v qemu-img
           command -v ssh-keygen
@@ -465,8 +473,14 @@ jobs:
           [[ "$source" == https://* && "$sha" =~ ^[0-9a-f]{64}$ && "$bytes" =~ ^[1-9][0-9]*$ ]]
           echo "PROBE_WORKSPACE=$scratch" >> "$GITHUB_ENV"
           echo "PROBE_ISO_SHA=$sha" >> "$GITHUB_ENV"
-          time curl --fail --location --silent --show-error --retry 5 --retry-delay 5 \
-            --connect-timeout 30 --max-time 2400 "$source" -o "$scratch/live.iso"
+          if [[ -n "$BENCHMARK_SAMPLE" ]]; then
+            time timeout 2400 aria2c --file-allocation=none --split=4 --max-connection-per-server=4 \
+              --max-tries=4 --retry-wait=10 --connect-timeout=30 --timeout=90 --summary-interval=30 \
+              --dir="$scratch" --out=live.iso "$source"
+          else
+            time curl --fail --location --silent --show-error --retry 5 --retry-delay 5 \
+              --connect-timeout 30 --max-time 2400 "$source" -o "$scratch/live.iso"
+          fi
           test "$(stat -c %s "$scratch/live.iso")" = "$bytes"
       - name: Prove controller endpoints, clean shutdown, cut, and child boot
         shell: bash
@@ -487,7 +501,11 @@ jobs:
           work = Path(os.environ["PROBE_WORKSPACE"])
           iso = work / "live.iso"
           iso_sha = os.environ["PROBE_ISO_SHA"]
-          print(json.dumps(probe.run_probe(work, iso, iso_sha, distro=os.environ["DISTRO"]), sort_keys=True))
+          benchmark_started = os.environ.get("BENCHMARK_STARTED")
+          print(json.dumps(probe.run_probe(
+              work, iso, iso_sha, distro=os.environ["DISTRO"],
+              benchmark_started=float(benchmark_started) if benchmark_started else None,
+          ), sort_keys=True))
           PY
       - name: Collect probe evidence
         if: always()
@@ -513,7 +531,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: gaslux-qemu-controller-probe-${{ github.run_id }}-${{ matrix.distro }}
+          name: gaslux-qemu-controller-probe-${{ github.run_id }}-${{ matrix.distro }}${{ matrix.sample && format('-{0}', matrix.sample) || '' }}
           path: evidence-probe/
           retention-days: 14
       - name: Remove scratch media
