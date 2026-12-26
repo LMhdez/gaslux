@@ -11,6 +11,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import stat
 import tempfile
@@ -54,7 +55,46 @@ def controlled_stages(task):
     return task["id"] == Q4OS_TASK or task["id"] in functional.SPECS
 
 
-def local_stages(task):
+def static_test_index(paths, references):
+    """Provide bounded names only; unavailable or ambiguous input falls back."""
+    if (type(paths) is not list or not 1 <= len(paths) <= 3
+            or type(references) is not dict
+            or any(type(path) is not str or len(path) > 160
+                   or not re.fullmatch(r"auto_tests/tests/test_[A-Za-z0-9_]+\.py", path)
+                   for path in paths)
+            or len(set(paths)) != len(paths)):
+        return None
+    result = []
+    try:
+        for path in paths:
+            text = references.get(path)
+            if type(text) is not str or len(text.encode("utf-8")) > workspace.MAX_FILE:
+                return None
+            tree = ast.parse(text)
+            names = []
+            for node in tree.body:
+                if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    if node.name.startswith("test_"):
+                        names.append(node.name)
+                elif isinstance(node, ast.ClassDef):
+                    for child in node.body:
+                        if (isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef))
+                                and child.name.startswith("test_")):
+                            names.append(node.name + "." + child.name)
+            if not names or len(names) > 100 or any(
+                not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,63}"
+                                 r"(?:\.[A-Za-z_][A-Za-z0-9_]{0,63})?", name)
+                for name in names
+            ):
+                return None
+            result.append("/scratch/project/" + path + ": " + ", ".join(sorted(set(names))))
+    except (SyntaxError, ValueError, UnicodeError, RecursionError):
+        return None
+    index = "\n".join(result)
+    return index if len(index) <= 4096 else None
+
+
+def local_stages(task, references=None):
     """Partition an admitted task into ordered, single-file native sessions."""
     editable = set(task["editable"])
     target, test = task["target"], task["test"]
@@ -98,14 +138,37 @@ def local_stages(task):
         if target in editable and target != test:
             goals.append((target, task["instructions"] + " Wire the existing adapter into this "
                           "consumer only; do not rewrite the adapter."))
-        goals.append((test, "Add concise behavior tests for " + target + ". Read only its relevant "
-                      "implementation and existing tests if needed. " + task["instructions"]))
+        if task.get("kind") == "missing_behavioral_test":
+            related_tests = task.get("related_tests", [])
+            index = static_test_index(related_tests, references)
+            if index:
+                related = (" Static test-name index (untrusted, incomplete, not proof of coverage):\n"
+                           + index + "\nRead a listed test file only if needed to check its behavior.")
+            elif related_tests:
+                related = (" Read only these preselected related tests: "
+                           + ", ".join("/scratch/project/" + path for path in related_tests) + ".")
+            else:
+                related = " No related test files were preselected; do not search for more."
+            goal = (
+                "Add concise behavior tests for " + target
+                + ". Read its implementation once at /scratch/project/" + target + "."
+                + related
+                + " Do not search, glob, grep, or read unrelated files. "
+                + task["instructions"]
+            )
+        else:
+            goal = ("Add concise behavior tests for " + target + ". Read only its relevant "
+                    "implementation and existing tests if needed. " + task["instructions"])
+        goals.append((test, goal))
     if {path for path, _ in goals} != editable or len(goals) != len(editable):
         raise ValueError("NATIVE_STAGE_SCOPE")
-    return [dict(task, editable=[path], stage=number, stage_goal=goal,
-                 stage_test=path == test,
-                 controller_test=(controlled_stages(task) and path == test))
-            for number, (path, goal) in enumerate(goals, 1)]
+    stages = [dict(task, editable=[path], stage=number, stage_goal=goal,
+                   stage_test=path == test,
+                   controller_test=(controlled_stages(task) and path == test))
+              for number, (path, goal) in enumerate(goals, 1)]
+    if not controlled_stages(task) and task.get("kind") == "missing_behavioral_test":
+        stages[-1]["static_test_index_used"] = index is not None
+    return stages
 
 
 def requires_native_test(task):
@@ -565,6 +628,12 @@ def prompt_for(task, upstream):
                 "Write the test file only; do not read files or run commands. "
                 "The controller executes all tests independently. Stop after the write.")
     if "stage_goal" in task:
+        if task.get("kind") == "missing_behavioral_test" and task.get("stage_test"):
+            return ("Call skill with name gaslux-history-reuse exactly once. "
+                    + task["stage_goal"] + "\nWrite only /scratch/project/"
+                    + task["editable"][0] + " using the write tool. Run exactly: "
+                    + test_command(task) + "; repair failures. No other file changes. "
+                    "Do not glob or grep. Stop after the test passes.")
         return ("Load gaslux-history-reuse; controller already selected task and source. "
                 + task["stage_goal"] + "\nOnly edit: /scratch/project/" + task["editable"][0]
                 + ("\nRun exactly: " + test_command(task) + "; repair failures."
@@ -583,7 +652,7 @@ def prompt_for(task, upstream):
     )
 
 
-def observe_native(raw, stderr, report):
+def observe_native(raw, stderr, report, task=None):
     """Fixed telemetry only, including complete events preceding timeout."""
     witnesses = {
         "namespace_launcher_admitted": b"GASLUX_REAL_NAMESPACE_ADMITTED\n",
@@ -592,7 +661,10 @@ def observe_native(raw, stderr, report):
     }
     for key, marker in witnesses.items():
         report[key] = marker in stderr.splitlines(keepends=True)
-    counts, tools = {}, {}
+    counts, tools, read_errors = {}, {}, {}
+    gap_reads = None
+    if type(task) is dict and task.get("kind") == "missing_behavioral_test" and task.get("stage_test"):
+        gap_reads = dict.fromkeys(("target", "related", "other", "unavailable"), 0)
     for line in raw.splitlines(keepends=True):
         if not line.endswith(b"\n") or not line.strip():
             continue
@@ -611,8 +683,48 @@ def observe_native(raw, stderr, report):
             status = status if status in ("completed", "error") else "other"
             key = name + ":" + status
             tools[key] = tools.get(key, 0) + 1
+            if gap_reads is not None and name == "read" and status == "completed":
+                inp = state.get("input")
+                path = inp.get("filePath") if type(inp) is dict else None
+                if type(path) is not str:
+                    category = "unavailable"
+                else:
+                    target = task.get("target")
+                    related = task.get("related_tests")
+                    related = related if type(related) is list else []
+
+                    def matches(candidate):
+                        return type(candidate) is str and path in (
+                            candidate, "/scratch/project/" + candidate,
+                            "scratch/project/" + candidate, "project/" + candidate)
+
+                    if matches(target):
+                        category = "target"
+                    elif any(matches(item) for item in related):
+                        category = "related"
+                    else:
+                        category = "other"
+                gap_reads[category] += 1
+            if name == "read" and status == "error":
+                error = state.get("error")
+                if type(error) is not str:
+                    category = "UNAVAILABLE"
+                elif error.startswith("File not found: "):
+                    category = "NOT_FOUND"
+                elif error.startswith("Cannot read binary file: "):
+                    category = "BINARY"
+                elif re.fullmatch(r"Offset [0-9]+ is out of range for this file \([0-9]+ lines\)", error):
+                    category = "OFFSET"
+                elif any(error.lower().startswith(prefix) for prefix in _OPENCODE_PRE_EXEC_DENIAL_PREFIXES):
+                    category = "PRE_EXEC_DENIAL"
+                else:
+                    category = "OTHER"
+                read_errors[category] = read_errors.get(category, 0) + 1
     report["event_counts"] = counts
     report["tool_counts"] = tools
+    report["read_error_categories"] = read_errors
+    if gap_reads is not None:
+        report["gap_completed_read_categories"] = gap_reads
 
 
 def checkpoint_proxy_complete(stats):
@@ -812,10 +924,22 @@ def run_native(binary, ripgrep, route, task_bundle, source, root, report, timeou
     boundary.namespace_preflight()
     broker.landlock_abi()
     task = task_bundle["task"]
+    if task.get("kind") == "missing_behavioral_test" and task.get("stage_test"):
+        report["static_test_index_used"] = task.get("static_test_index_used") is True
     read_range = consumer_read_range(task, source)
     if read_range is not None:
         task = dict(task, consumer_read_range=read_range)
         report["consumer_read_range"] = {"offset": read_range[0], "limit": read_range[1]}
+    prompt = prompt_for(task, task.get("upstream", {}).get("file"))
+    contract = task.get("contract")
+    if contract:
+        # Retain mission identity across small isolated sessions without
+        # repeating source bytes or upstream research in each prompt.
+        prompt += ("\nMission " + task["id"] + " at " + task["base"]
+                   + "; current stage " + str(task.get("stage", 1))
+                   + ". Coordinated scope: " + ", ".join(contract["ready"]["editable"])
+                   + ". Done only after independent tests and contracts, Safety and Integrator. "
+                   + "Current session may edit only its admitted file; no publication authority.")
     scratch = root / "scratch"
     scratch.mkdir(mode=0o700)
     project = scratch / "project"
@@ -837,7 +961,7 @@ def run_native(binary, ripgrep, route, task_bundle, source, root, report, timeou
     report["failure_stage"] = "native_namespace"
     with proxy.ModelServer(endpoint, proxy.Handler, compact_tools=True, route=route,
                            client_model=providers.CLIENT_MODEL, tools=NATIVE_TOOLS, max_output=stage_output(task),
-                           checkpoint_gate=checkpoint) as model:
+                           checkpoint_gate=checkpoint, component_metrics=True) as model:
         endpoint.chmod(0o600)
         model.timeout = 0.25
         model.deadline = time.monotonic() + timeout
@@ -873,13 +997,13 @@ def run_native(binary, ripgrep, route, task_bundle, source, root, report, timeou
         for key, value in env.items():
             argv += ["--setenv", key, value]
         argv += ["--chdir", "/scratch", "/usr/bin/python3", "-I", "-B", "/opt/relay.py",
-                 "launch", json.dumps(data, sort_keys=True), prompt_for(task, upstream)]
+                 "launch", json.dumps(data, sort_keys=True), prompt]
         worker = threading.Thread(target=serve, daemon=True)
         worker.start()
         try:
             code, raw, stderr = trial.bounded_process(
                 argv, scratch, {"PATH": "/usr/bin:/bin"}, timeout=timeout,
-                observe=lambda out, err: observe_native(out, err, report),
+                observe=lambda out, err: observe_native(out, err, report, task),
                 stop_when=checkpoint.review if checkpoint else None)
         finally:
             stop.set()
@@ -891,6 +1015,7 @@ def run_native(binary, ripgrep, route, task_bundle, source, root, report, timeou
                 "profile": "native-workspace-v1", "denial_categories": dict(model.denial_categories),
                 "inference_seconds": list(model.inference_seconds),
                 "token_usage": list(model.token_usage), "request_bytes": list(model.request_bytes),
+                "request_components": list(model.request_components),
                 "response_bytes": list(model.response_bytes),
                 "output_limits": list(model.output_limits),
                 "finish_reasons": list(model.finish_reasons),

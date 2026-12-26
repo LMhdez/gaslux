@@ -5,12 +5,15 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 import gaslux_opencode_workspace as b
 import gaslux_opencode_iterative as i
 import gaslux_opencode_parent_boundary as parent
 import gaslux_opencode_model_proxy as proxy
+import gaslux_opencode_native_dev as native
+import gaslux_opencode_dev_generator as generator
 
 
 def correct(role="mint"):
@@ -22,6 +25,54 @@ def correct(role="mint"):
 
 
 class WorkspaceTests(unittest.TestCase):
+    def test_native_read_error_categories_are_fixed_and_payload_free(self):
+        secret = "PRIVATE-path-prompt-response-token-id"
+
+        def event(tool, error, status="error"):
+            return {"type": "tool_use", "part": {"tool": tool, "state": {
+                "status": status, "error": error, "input": {"filePath": secret},
+                "output": secret}, "callID": secret}}
+
+        rows = [
+            event("read", "File not found: /" + secret + "\nDid you mean " + secret),
+            event("read", "Cannot read binary file: " + secret),
+            event("read", "Offset 900 is out of range for this file (12 lines)"),
+            event("read", "The user rejected permission to use this specific tool call: " + secret),
+            event("read", secret),
+            event("read", {"message": secret}),
+            event("read", None),
+            event("write", "File not found: " + secret),
+            event("read", "File not found: " + secret, "completed"),
+        ]
+        raw = ("\n".join(map(json.dumps, rows)) + "\n").encode()
+        report = {}
+        native.observe_native(raw + b'{"incomplete":', secret.encode(), report)
+        self.assertEqual(report["read_error_categories"], {
+            "NOT_FOUND": 1, "BINARY": 1, "OFFSET": 1, "PRE_EXEC_DENIAL": 1,
+            "OTHER": 1, "UNAVAILABLE": 2,
+        })
+        self.assertNotIn(secret, json.dumps(report))
+        native.observe_native(raw, b"", report)
+        self.assertEqual(sum(report["read_error_categories"].values()), 7)
+
+    @unittest.skipIf(os.name == "nt", "bounded_process requires POSIX")
+    def test_native_read_error_observed_on_real_process_exit(self):
+        secret = "PRIVATE-path-prompt-response-token-id"
+        row = {"type": "tool_use", "part": {"tool": "read", "state": {
+            "status": "error", "error": "File not found: " + secret,
+            "input": {"filePath": secret}}}}
+        program = "print(" + repr(json.dumps(row)) + ", flush=True)"
+        report = {}
+        with patch.object(native.trial, "check_scratch"):
+            code, raw, _ = native.trial.bounded_process(
+                [sys.executable, "-c", program], Path.cwd(), {"PATH": os.defpath},
+                timeout=5, observe=lambda out, err: native.observe_native(out, err, report))
+        self.assertEqual(code, 0)
+        self.assertEqual(report["read_error_categories"], {"NOT_FOUND": 1})
+        self.assertNotIn(secret, json.dumps(report))
+        with self.assertRaisesRegex(ValueError, "NATIVE_OPERATION_WITNESS"):
+            native.native_events(raw, {"stage_test": True})
+
     def workspace(self, path):
         return b.Workspace(path, {"role": "mint"}, tester=lambda role, src:
                            "RED" if src == b.seed_source(role) else "PASS")
@@ -204,6 +255,60 @@ class WorkspaceTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 proxy.validate_request(invalid)
 
+    def test_request_component_bytes_are_aggregate_and_content_free(self):
+        messages = [
+            {"role": "system", "content": "private-\u00e7"},
+            {"role": "user", "content": "private task"},
+            {"role": "assistant", "content": "", "tool_calls": [
+                {"id": "private-id", "type": "function",
+                 "function": {"name": "skill", "arguments": "{}"}}]},
+            {"role": "tool", "tool_call_id": "private-id", "content": "private result"},
+        ]
+        raw = json.dumps({"model": proxy.MODEL, "messages": messages,
+                          "tools": [{"type": "function", "function": {"name": "skill"}}]},
+                         ensure_ascii=True, separators=(",", ":")).encode()
+        counts = proxy.request_component_bytes(raw)
+        self.assertEqual(set(counts), {"system", "developer", "user", "assistant", "tool",
+                                      "tools", "other", "total"})
+        self.assertEqual(counts["total"], len(raw))
+        self.assertEqual(sum(value for key, value in counts.items() if key != "total"), len(raw))
+        for role in ("system", "user", "assistant", "tool"):
+            message = next(message for message in messages if message["role"] == role)
+            self.assertEqual(counts[role], len(json.dumps(message, ensure_ascii=True,
+                                                         separators=(",", ":")).encode()))
+        self.assertGreater(counts["tools"], 0)
+        self.assertEqual(counts["developer"], 0)
+        self.assertNotIn("private", json.dumps(counts))
+        self.assertIsNone(proxy.request_component_bytes(b'{"messages":[{"role":"secret"}]}'))
+        self.assertIsNone(proxy.request_component_bytes(b"not-json"))
+
+    def test_component_counts_measure_local_compaction_without_retaining_text(self):
+        import gaslux_opencode_providers as providers
+
+        value = "sensitive unique content " * 20
+        messages = [
+            {"role": "user", "content": "private task"},
+            {"role": "assistant", "content": "", "tool_calls": [
+                {"id": "one-private-id", "type": "function",
+                 "function": {"name": "read", "arguments": "{}"}},
+                {"id": "two-private-id", "type": "function",
+                 "function": {"name": "read", "arguments": "{}"}}]},
+            {"role": "tool", "tool_call_id": "one-private-id", "content": value},
+            {"role": "tool", "tool_call_id": "two-private-id", "content": value},
+        ]
+        raw = json.dumps({"model": providers.CLIENT_MODEL, "messages": messages}).encode()
+        validated = proxy.validate_request(raw, model=providers.CLIENT_MODEL,
+                                           tools=frozenset({"read"}), ollama_output=True)
+        forwarded, _ = providers.routes("local")[0].request(json.loads(validated))
+        before = proxy.request_component_bytes(validated)
+        after = proxy.request_component_bytes(forwarded)
+        self.assertLess(after["tool"], before["tool"])
+        self.assertEqual(after["user"], before["user"])
+        self.assertEqual(after["assistant"], before["assistant"])
+        self.assertEqual(after["total"], len(forwarded))
+        self.assertNotIn("private", json.dumps({"before": before, "after": after}))
+        self.assertNotIn("sensitive", json.dumps({"before": before, "after": after}))
+
     def test_model_proxy_unix_endpoint_denies_non_model_routes(self):
         import socket
         import threading
@@ -271,7 +376,7 @@ class WorkspaceTests(unittest.TestCase):
         )
         with tempfile.TemporaryDirectory() as tmp:
             endpoint = Path(tmp) / "model.sock"
-            with proxy.ModelServer(endpoint, proxy.Handler) as server:
+            with proxy.ModelServer(endpoint, proxy.Handler, component_metrics=True) as server:
                 server.timeout = 2
                 # Use a test-only call budget to exercise all fixtures over
                 # the real Unix transport; production MAX_CALLS is unchanged.
@@ -316,10 +421,417 @@ class WorkspaceTests(unittest.TestCase):
                                 self.assertEqual(sent["max_tokens"], 128)
                                 self.assertNotIn("max_completion_tokens", sent)
                                 self.assertEqual(server.output_limits[-1], 128)
+                                components = server.request_components[-1]
+                                self.assertEqual(components["forwarded"]["total"], len(kwargs["body"]))
+                                self.assertEqual(components["validated"]["user"],
+                                                 components["forwarded"]["user"])
+                                self.assertNotIn("fixture", json.dumps(components))
+                                self.assertNotIn("MUST-NOT-FORWARD", json.dumps(components))
                                 self.assertEqual(server.completed, before + int(valid))
                 self.assertEqual(server.forwarded, len(cases))
                 self.assertEqual(server.completed, sum(case[3] for case in cases))
                 self.assertEqual(server.denied, sum(not case[3] for case in cases))
+
+    def test_local_response_read_uses_remaining_deadline(self):
+        import http.client
+        import socket
+        import time
+        from types import SimpleNamespace
+
+        reader, writer = socket.socketpair()
+        try:
+            writer.sendall(b"HTTP/1.0 200 OK\r\nContent-Length: 2\r\n\r\na")
+            response = http.client.HTTPResponse(reader)
+            response.begin()
+            deadline = time.monotonic() + 0.2
+            proxy.bound_local_response_read(response, deadline)
+            self.assertEqual(response.read1(1), b"a")
+            proxy.bound_local_response_read(response, deadline)
+            with self.assertRaises(TimeoutError):
+                response.read1(1)
+            response.close()
+        finally:
+            reader.close()
+            writer.close()
+
+        with self.assertRaisesRegex(ValueError, "RESPONSE_DEADLINE_UNAVAILABLE"):
+            proxy.bound_local_response_read(SimpleNamespace(isclosed=lambda: False),
+                                            time.monotonic() + 1)
+        with self.assertRaises(TimeoutError):
+            proxy.bound_local_response_read(SimpleNamespace(isclosed=lambda: True),
+                                            time.monotonic() - 1)
+
+    def test_proxy_rejects_stalled_local_body_before_session_deadline_overrun(self):
+        import http.client
+        import socket
+        import threading
+        import time
+        from types import SimpleNamespace
+        from unittest.mock import patch
+
+        upstream, producer = socket.socketpair()
+        client, peer = socket.socketpair()
+        thread = None
+        try:
+            upstream.settimeout(2)
+            producer.sendall(b"HTTP/1.0 200 OK\r\nContent-Type: application/json\r\n"
+                             b"Content-Length: 2\r\n\r\na")
+            response = http.client.HTTPResponse(upstream)
+            response.begin()
+            server = SimpleNamespace(
+                calls=0, deadline=time.monotonic() + 0.5, route=None, compact_tools=False,
+                client_model=proxy.MODEL, tools=proxy.ALLOWED_TOOLS, max_output=proxy.MAX_OUTPUT,
+                retry_after=0, local_timeout=False, checkpoint_gate=None, forwarded=0,
+                completed=0, denied=0, denial_categories={}, request_bytes=[], output_limits=[],
+                inference_seconds=[], response_bytes=[], token_usage=[], finish_reasons=[],
+                gemini_signatures=None, component_metrics=True, request_components=[],
+            )
+
+            def record_denial(category):
+                server.denied += 1
+                server.denial_categories[category] = server.denial_categories.get(category, 0) + 1
+
+            server.record_denial = record_denial
+            body = json.dumps({"model": proxy.MODEL, "messages": [
+                {"role": "user", "content": "fixture"}]}).encode()
+            request = (b"POST /v1/chat/completions HTTP/1.0\r\nContent-Type: application/json\r\n"
+                       + b"Content-Length: " + str(len(body)).encode() + b"\r\n\r\n" + body)
+            with patch.object(proxy.http.client, "HTTPConnection") as connection:
+                connection.return_value.getresponse.return_value = response
+                thread = threading.Thread(target=proxy.Handler, args=(peer, ("local", 0), server))
+                thread.start()
+                client.settimeout(1.5)
+                client.sendall(request)
+                received = http.client.HTTPResponse(client)
+                received.begin()
+                response_body = received.read()
+                thread.join(1)
+            self.assertFalse(thread.is_alive())
+            self.assertEqual(received.status, 502)
+            self.assertEqual(response_body, b"")
+            self.assertEqual((server.forwarded, server.completed, server.denied), (1, 0, 1))
+            self.assertEqual(server.denial_categories, {"UPSTREAM_BODY_TIMEOUT": 1})
+            self.assertEqual(server.token_usage, [None])
+            self.assertEqual(len(server.inference_seconds), 1)
+            self.assertEqual(len(server.request_bytes), 1)
+            self.assertEqual(server.request_components[0]["forwarded"]["total"],
+                             server.request_bytes[0])
+            self.assertNotIn("fixture", json.dumps(server.request_components))
+        finally:
+            producer.close()
+            client.close()
+            peer.close()
+            upstream.close()
+            if thread is not None:
+                thread.join(2)
+
+    def test_proxy_bounds_stalled_headers_by_subsecond_session_budget(self):
+        import http.client
+        import socket
+        import threading
+        import time
+        from types import SimpleNamespace
+
+        upstream, producer = socket.socketpair()
+        client, peer = socket.socketpair()
+        thread = None
+        real_connection = http.client.HTTPConnection
+        timeouts = []
+        try:
+            server = SimpleNamespace(
+                calls=0, deadline=time.monotonic() + 0.4, route=None, compact_tools=False,
+                client_model=proxy.MODEL, tools=proxy.ALLOWED_TOOLS, max_output=proxy.MAX_OUTPUT,
+                retry_after=0, local_timeout=False, checkpoint_gate=None, forwarded=0,
+                completed=0, denied=0, denial_categories={}, request_bytes=[], output_limits=[],
+                inference_seconds=[], response_bytes=[], token_usage=[], finish_reasons=[],
+                gemini_signatures=None, component_metrics=False,
+            )
+
+            def record_denial(category):
+                server.denied += 1
+                server.denial_categories[category] = server.denial_categories.get(category, 0) + 1
+
+            def connection(host, port, timeout):
+                timeouts.append(timeout)
+                conn = real_connection(host, port, timeout=timeout)
+                upstream.settimeout(timeout)
+                class RecordedSocket:
+                    def settimeout(self, value):
+                        timeouts.append(value)
+                        upstream.settimeout(value)
+
+                    def __getattr__(self, name):
+                        return getattr(upstream, name)
+
+                conn.sock = RecordedSocket()
+                send = conn.request
+
+                def delayed_send(*args, **kwargs):
+                    send(*args, **kwargs)
+                    time.sleep(0.1)
+
+                conn.request = delayed_send
+                return conn
+
+            server.record_denial = record_denial
+            body = json.dumps({"model": proxy.MODEL, "messages": [
+                {"role": "user", "content": "fixture"}]}).encode()
+            request = (b"POST /v1/chat/completions HTTP/1.0\r\nContent-Type: application/json\r\n"
+                       + b"Content-Length: " + str(len(body)).encode() + b"\r\n\r\n" + body)
+            started = time.monotonic()
+            with patch.object(proxy.http.client, "HTTPConnection", side_effect=connection):
+                thread = threading.Thread(target=proxy.Handler, args=(peer, ("local", 0), server))
+                thread.start()
+                client.settimeout(2)
+                client.sendall(request)
+                received = http.client.HTTPResponse(client)
+                received.begin()
+                self.assertEqual(received.status, 502)
+                self.assertEqual(received.read(), b"")
+                thread.join(1)
+            self.assertFalse(thread.is_alive())
+            self.assertEqual((server.forwarded, server.completed, server.denied), (1, 0, 1))
+            self.assertEqual(server.denial_categories, {"UPSTREAM_HEADERS_TIMEOUT": 1})
+            self.assertEqual(len(timeouts), 2)
+            self.assertGreater(timeouts[0], 0)
+            self.assertLessEqual(timeouts[0], 0.4)
+            self.assertGreater(timeouts[1], 0)
+            self.assertLess(timeouts[1], timeouts[0] - 0.08)
+            self.assertLess(time.monotonic() - started, 0.9)
+        finally:
+            producer.close()
+            client.close()
+            peer.close()
+            upstream.close()
+            if thread is not None:
+                thread.join(2)
+
+    def test_proxy_does_not_forward_when_checkpoint_spends_session_budget(self):
+        import http.client
+        import socket
+        import threading
+        import time
+        from types import SimpleNamespace
+
+        client, peer = socket.socketpair()
+        thread = None
+        try:
+            server = SimpleNamespace(
+                calls=0, deadline=time.monotonic() + 5, route=None, compact_tools=False,
+                client_model=proxy.MODEL, tools=proxy.ALLOWED_TOOLS, max_output=proxy.MAX_OUTPUT,
+                retry_after=0, local_timeout=False, native_output_limited=False,
+                forwarded=0, denied=0, denial_categories={}, gemini_signatures=None,
+                component_metrics=False,
+            )
+
+            def checkpoint(body, deadline):
+                server.deadline = time.monotonic() - 1
+                return "forward"
+
+            def record_denial(category):
+                server.denied += 1
+                server.denial_categories[category] = server.denial_categories.get(category, 0) + 1
+
+            server.checkpoint_gate = SimpleNamespace(before_forward=checkpoint,
+                                                     compact_request=lambda body: body)
+            server.record_denial = record_denial
+            body = json.dumps({"model": proxy.MODEL, "messages": [
+                {"role": "user", "content": "fixture"}]}).encode()
+            request = (b"POST /v1/chat/completions HTTP/1.0\r\nContent-Type: application/json\r\n"
+                       + b"Content-Length: " + str(len(body)).encode() + b"\r\n\r\n" + body)
+            with patch.object(proxy.http.client, "HTTPConnection") as connection:
+                thread = threading.Thread(target=proxy.Handler, args=(peer, ("local", 0), server))
+                thread.start()
+                client.settimeout(2)
+                client.sendall(request)
+                received = http.client.HTTPResponse(client)
+                received.begin()
+                self.assertEqual(received.status, 429)
+                self.assertEqual(received.read(), b"")
+                thread.join(1)
+                connection.assert_not_called()
+            self.assertFalse(thread.is_alive())
+            self.assertEqual(server.forwarded, 0)
+            self.assertEqual(server.denial_categories, {"CALL_OR_SESSION_BUDGET": 1})
+        finally:
+            client.close()
+            peer.close()
+            if thread is not None:
+                thread.join(2)
+
+    def test_proxy_rechecks_deadline_after_metrics_before_forwarding(self):
+        import http.client
+        import socket
+        import threading
+        from types import SimpleNamespace
+        from unittest.mock import MagicMock
+
+        payload = b'{"choices":[{"index":0,"message":{},"finish_reason":"stop"}]}'
+        body = json.dumps({"model": proxy.MODEL, "messages": [
+            {"role": "user", "content": "fixture"}]}).encode()
+        request = (b"POST /v1/chat/completions HTTP/1.0\r\nContent-Type: application/json\r\n"
+                   + b"Content-Length: " + str(len(body)).encode() + b"\r\n\r\n" + body)
+        for kind, elapsed, expected in (("local", 11, None), ("local", 4, 6),
+                                        ("ollama", 4, 1), ("ollama", 6, None),
+                                        ("cloud", 4, 1), ("cloud", 6, None)):
+            with self.subTest(kind=kind, elapsed=elapsed):
+                client, peer = socket.socketpair()
+                thread = None
+                clock = [100.0]
+                clock_calls = [0]
+                captured = []
+                response = MagicMock()
+                response.__enter__.return_value = response
+                response.status = 200
+                response.headers.get_content_type.return_value = "application/json"
+                response.getheader.return_value = str(len(payload))
+                response.read1.side_effect = [payload, b""]
+                response.isclosed.return_value = True
+                route = None
+                if kind != "local":
+                    route = SimpleNamespace(provider="ollama" if kind == "ollama" else "cloud",
+                                            path=proxy.PATH, timeout=5)
+                    route.request = lambda row: (json.dumps(row).encode(), {})
+                    route.open = MagicMock(return_value=response)
+
+                def monotonic():
+                    clock_calls[0] += 1
+                    if clock_calls[0] == 3:
+                        clock[0] += elapsed
+                    return clock[0]
+
+                server = SimpleNamespace(
+                    calls=0, deadline=110.0, route=route, compact_tools=False,
+                    client_model=proxy.MODEL, tools=proxy.ALLOWED_TOOLS, max_output=proxy.MAX_OUTPUT,
+                    retry_after=0, local_timeout=False, checkpoint_gate=None, forwarded=0,
+                    completed=0, denied=0, denial_categories={}, request_bytes=[],
+                    output_limits=[], inference_seconds=[], response_bytes=[], token_usage=[],
+                    finish_reasons=[], gemini_signatures=None, component_metrics=True,
+                    request_components=[], upstream_http_errors=[],
+                )
+
+                def record_denial(category):
+                    server.denied += 1
+                    server.denial_categories[category] = server.denial_categories.get(category, 0) + 1
+
+                server.record_denial = record_denial
+                try:
+                    with patch.object(proxy, "time", SimpleNamespace(monotonic=monotonic)), \
+                         patch.object(proxy.http.client, "HTTPConnection") as factory:
+                        connection = factory.return_value
+                        connection.getresponse.return_value = response
+                        connection.request.side_effect = lambda *a, **k: captured.append(connection.timeout)
+                        if route is not None:
+                            route.open.side_effect = lambda body, headers, timeout: (
+                                captured.append(timeout) or response)
+                        thread = threading.Thread(target=proxy.Handler, args=(peer, ("local", 0), server))
+                        thread.start()
+                        client.settimeout(2)
+                        client.sendall(request)
+                        received = http.client.HTTPResponse(client)
+                        received.begin()
+                        status = 200 if expected is not None else (429 if elapsed >= 10 else 422)
+                        self.assertEqual(received.status, status)
+                        self.assertEqual(received.read(), b"" if expected is None else payload)
+                        thread.join(1)
+                        self.assertFalse(thread.is_alive())
+                        self.assertEqual(captured, [] if expected is None else [expected])
+                        self.assertEqual(server.forwarded, 0 if expected is None else 1)
+                        category = "CALL_OR_SESSION_BUDGET" if elapsed >= 10 else "UPSTREAM_REQUEST_TIMEOUT"
+                        self.assertEqual(server.denial_categories, {category: 1} if expected is None else {})
+                        for name in ("request_bytes", "output_limits", "inference_seconds",
+                                     "response_bytes", "token_usage", "finish_reasons"):
+                            self.assertEqual(len(getattr(server, name)), server.forwarded, name)
+                        self.assertEqual(len(server.request_components),
+                                         server.forwarded if kind != "cloud" else 0)
+                finally:
+                    client.close()
+                    peer.close()
+                    if thread is not None:
+                        thread.join(2)
+
+    def test_expired_request_preserves_prior_forwarded_metrics(self):
+        import http.client
+        import socket
+        import threading
+        from types import SimpleNamespace
+        from unittest.mock import MagicMock
+
+        payload = (b'{"choices":[{"index":0,"message":{},"finish_reason":"stop"}],'
+                   b'"usage":{"prompt_tokens":7,"completion_tokens":3}}')
+        body = json.dumps({"model": proxy.MODEL, "messages": [
+            {"role": "user", "content": "fixture"}]}).encode()
+        request = (b"POST /v1/chat/completions HTTP/1.0\r\nContent-Type: application/json\r\n"
+                   + b"Content-Length: " + str(len(body)).encode() + b"\r\n\r\n" + body)
+        clock, calls = [100.0], [0]
+        server = SimpleNamespace(
+            calls=0, deadline=110.0, route=None, compact_tools=False,
+            client_model=proxy.MODEL, tools=proxy.ALLOWED_TOOLS, max_output=proxy.MAX_OUTPUT,
+            retry_after=0, local_timeout=False, checkpoint_gate=None, forwarded=0,
+            completed=0, denied=0, denial_categories={}, request_bytes=[], output_limits=[],
+            inference_seconds=[], response_bytes=[], token_usage=[], finish_reasons=[],
+            gemini_signatures=None, component_metrics=True, request_components=[],
+        )
+
+        def record_denial(category):
+            server.denied += 1
+            server.denial_categories[category] = server.denial_categories.get(category, 0) + 1
+
+        component_counts = proxy.request_component_bytes
+
+        def timed_components(raw):
+            calls[0] += 1
+            if calls[0] == 4:
+                clock[0] = 111.0
+            return component_counts(raw)
+
+        response = MagicMock()
+        response.__enter__.return_value = response
+        response.status = 200
+        response.headers.get_content_type.return_value = "application/json"
+        response.getheader.return_value = str(len(payload))
+        response.read1.side_effect = [payload, b""]
+        response.isclosed.return_value = True
+        server.record_denial = record_denial
+        with patch.object(proxy, "time", SimpleNamespace(monotonic=lambda: clock[0])), \
+             patch.object(proxy, "request_component_bytes", side_effect=timed_components), \
+             patch.object(proxy.http.client, "HTTPConnection") as factory:
+            factory.return_value.getresponse.return_value = response
+            for expected_status in (200, 429):
+                client, peer = socket.socketpair()
+                thread = None
+                try:
+                    thread = threading.Thread(target=proxy.Handler, args=(peer, ("local", 0), server))
+                    thread.start()
+                    client.settimeout(2)
+                    client.sendall(request)
+                    received = http.client.HTTPResponse(client)
+                    received.begin()
+                    self.assertEqual(received.status, expected_status)
+                    self.assertEqual(received.read(), payload if expected_status == 200 else b"")
+                    thread.join(1)
+                    self.assertFalse(thread.is_alive())
+                finally:
+                    client.close()
+                    peer.close()
+                    if thread is not None:
+                        thread.join(2)
+                if expected_status == 200:
+                    clock[0] = 102.0
+
+            self.assertEqual(factory.return_value.request.call_count, 1)
+            self.assertEqual((server.calls, server.forwarded, server.completed, server.denied),
+                             (2, 1, 1, 1))
+            self.assertEqual(server.denial_categories, {"CALL_OR_SESSION_BUDGET": 1})
+            for name in ("request_bytes", "request_components", "output_limits", "inference_seconds",
+                         "response_bytes", "token_usage", "finish_reasons"):
+                self.assertEqual(len(getattr(server, name)), 1, name)
+            metrics = generator.execution_metrics({
+                "proxy": {"forwarded": server.forwarded},
+                "proxy_diagnostics": {"token_usage": server.token_usage,
+                                      "inference_seconds": server.inference_seconds},
+            })
+            self.assertEqual((metrics["prompt_tokens"], metrics["completion_tokens"]), (7, 3))
 
     def test_isolated_proxy_profile_is_fixed_and_does_not_relax_request_scope(self):
         body = {"model": proxy.MODEL, "messages": [{"role": "user", "content": "fixture"}],

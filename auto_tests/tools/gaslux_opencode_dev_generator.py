@@ -5,12 +5,15 @@ from __future__ import annotations
 import ast
 from dataclasses import replace
 import hashlib
+import importlib.machinery
 import json
+import math
 import os
 import re
 import shutil
 import subprocess
 import sys
+import sysconfig
 import tempfile
 import time
 from pathlib import Path
@@ -41,6 +44,152 @@ MAX_REGISTERED_TEST_SESSION = 820
 MAX_REGISTERED_TEST_CALL = 650  # existing Ollama route limit; global budget is unchanged
 MAX_LOCAL_WARMUP = 90
 MAX_LOCAL_SECONDS = MAX_LOCAL_FIRST_SESSION + 2 * MAX_LOCAL_SESSION + 90
+
+
+def _runtime_stdlib_module_spec(name):
+    parts = name.split(".")
+    if (not name or parts[0] not in sys.stdlib_module_names
+            or any(not part.isidentifier() for part in parts)):
+        return None
+    roots = []
+    for root_path in (
+        sysconfig.get_path("stdlib"),
+        sysconfig.get_path("platstdlib"),
+        sysconfig.get_config_var("DESTSHARED"),
+    ):
+        if root_path:
+            try:
+                roots.append(Path(root_path).resolve())
+            except (OSError, RuntimeError, ValueError):
+                continue
+    if not roots:
+        return None
+
+    def is_stdlib_path(path):
+        try:
+            candidate = Path(path).resolve()
+        except (OSError, RuntimeError, ValueError):
+            return False
+        for root in roots:
+            try:
+                candidate.relative_to(root)
+            except (OSError, RuntimeError, ValueError):
+                continue
+            return True
+        return False
+
+    search_path = sys.path
+    for index in range(len(parts)):
+        fullname = ".".join(parts[:index + 1])
+        try:
+            spec = importlib.machinery.BuiltinImporter.find_spec(fullname)
+            if spec is None:
+                spec = importlib.machinery.FrozenImporter.find_spec(fullname)
+            if spec is None:
+                spec = importlib.machinery.PathFinder.find_spec(fullname, search_path)
+        except (ImportError, OSError, RuntimeError, ValueError):
+            return None
+        if spec is None:
+            return None
+        if spec.origin in {"built-in", "frozen"}:
+            if index < len(parts) - 1:
+                search_path = spec.submodule_search_locations
+                if not search_path:
+                    return None
+            continue
+        if spec.origin:
+            if not is_stdlib_path(spec.origin):
+                return None
+        else:
+            locations = spec.submodule_search_locations
+            if not locations or any(not is_stdlib_path(path) for path in locations):
+                return None
+        if index < len(parts) - 1:
+            search_path = spec.submodule_search_locations
+            if not search_path:
+                return None
+    return spec
+
+
+def _runtime_stdlib_module_available(name):
+    return _runtime_stdlib_module_spec(name) is not None
+
+
+def _source_exports_name(source, name):
+    if name == "*":
+        return False
+    try:
+        tree = ast.parse(source)
+    except (SyntaxError, ValueError):
+        return False
+
+    def target_names(target):
+        if isinstance(target, ast.Name):
+            return {target.id}
+        if isinstance(target, (ast.Tuple, ast.List)):
+            return set().union(*(target_names(item) for item in target.elts))
+        if isinstance(target, ast.Starred):
+            return target_names(target.value)
+        return set()
+
+    for node in tree.body:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            if node.name == name:
+                return True
+        elif isinstance(node, ast.Assign):
+            if any(name in target_names(target) for target in node.targets):
+                return True
+        elif isinstance(node, ast.AnnAssign):
+            if name in target_names(node.target):
+                return True
+        elif isinstance(node, ast.Import):
+            if any((alias.asname or alias.name.split(".", 1)[0]) == name
+                   for alias in node.names):
+                return True
+        elif isinstance(node, ast.ImportFrom):
+            if any(alias.name != "*" and (alias.asname or alias.name) == name
+                   for alias in node.names):
+                return True
+    return False
+
+
+def _loaded_stdlib_module_exports_name(name, spec, member):
+    module = sys.modules.get(name)
+    if type(module) is not type(sys):
+        return False
+    loaded_spec = module.__dict__.get("__spec__")
+    return (
+        loaded_spec is not None
+        and loaded_spec.origin == spec.origin
+        and member in module.__dict__
+    )
+
+
+def _runtime_stdlib_module_exports_name(module_name, member):
+    if member == "*" or not member.isidentifier():
+        return False
+    spec = _runtime_stdlib_module_spec(module_name)
+    if spec is None:
+        return False
+    if _loaded_stdlib_module_exports_name(module_name, spec, member):
+        return True
+    if _runtime_stdlib_module_available(module_name + "." + member):
+        return True
+    if spec.origin in {"built-in", "frozen"}:
+        return False
+    if not spec.origin or not spec.origin.endswith(".py"):
+        return False
+    source_path = Path(spec.origin)
+    try:
+        if (source_path.is_symlink() or not source_path.is_file()
+                or source_path.stat().st_size > workspace.MAX_TASK):
+            return False
+        source = broker.read_bounded(source_path, workspace.MAX_TASK).decode("utf-8")
+    except (OSError, RuntimeError, UnicodeDecodeError, ValueError):
+        return False
+    return _source_exports_name(source, member)
+
+
 PROMPT = (
     "Load gaslux-history-reuse with the skill tool, then inspect the real exact-dev task. "
     "Use the complete editable preimages and SHA values returned by inspect_task; do not reread them. "
@@ -80,6 +229,74 @@ LOCAL_PROMPT = (
 )
 
 
+def local_import_references(source, target):
+    """Bind bounded local Python modules without importing or executing them."""
+    references = {}
+    pending = [target]
+    while pending:
+        path = pending.pop()
+        if path in references:
+            continue
+        if len(references) >= 64:
+            raise ValueError("TASK_DEPENDENCY_UNAVAILABLE")
+        file = source / path
+        if (file.is_symlink() or not file.is_file()
+                or file.stat().st_size > workspace.MAX_FILE):
+            raise ValueError("TASK_DEPENDENCY_UNAVAILABLE")
+        raw = broker.read_bounded(file, workspace.MAX_FILE)
+        if (
+            sum(len(text.encode("utf-8")) for text in references.values()) + len(raw)
+            > workspace.MAX_TASK // 2
+        ):
+            raise ValueError("TASK_DEPENDENCY_UNAVAILABLE")
+        text = raw.decode("utf-8")
+        references[path] = text
+        for node in ast.walk(ast.parse(text)):
+            if isinstance(node, ast.Import):
+                imports = [(alias.name, ()) for alias in node.names]
+            elif isinstance(node, ast.ImportFrom):
+                if node.level or not node.module:
+                    raise ValueError("TASK_DEPENDENCY_UNAVAILABLE")
+                imports = [(node.module, tuple(alias.name for alias in node.names))]
+            else:
+                continue
+            for name, imported_names in imports:
+                root = name.split(".", 1)[0]
+                candidates = [source / (root + ".py"), source / "assets/live" / (root + ".py")]
+                packages = [source / root, source / "assets/live" / root]
+                found = [item for item in candidates if item.exists() or item.is_symlink()]
+                if any(item.exists() or item.is_symlink() for item in packages):
+                    raise ValueError("TASK_DEPENDENCY_UNAVAILABLE")
+                if found:
+                    if len(found) != 1 or "." in name:
+                        raise ValueError("TASK_DEPENDENCY_UNAVAILABLE")
+                    dependency = found[0].relative_to(source).as_posix()
+                    if not resolver.is_allowed_path(dependency):
+                        raise ValueError("TASK_DEPENDENCY_UNAVAILABLE")
+                    if imported_names:
+                        try:
+                            dependency_source = broker.read_bounded(
+                                found[0], workspace.MAX_FILE
+                            ).decode("utf-8")
+                        except (OSError, UnicodeDecodeError, ValueError):
+                            raise ValueError("TASK_DEPENDENCY_UNAVAILABLE") from None
+                        if not all(
+                            _source_exports_name(dependency_source, member)
+                            for member in imported_names
+                        ):
+                            raise ValueError("TASK_DEPENDENCY_UNAVAILABLE")
+                    pending.append(dependency)
+                elif (
+                    not _runtime_stdlib_module_available(name)
+                    or any(
+                        not _runtime_stdlib_module_exports_name(name, member)
+                        for member in imported_names
+                    )
+                ):
+                    raise ValueError("TASK_DEPENDENCY_UNAVAILABLE")
+    return references
+
+
 def prepare_task(gap, base, source, upstream):
     target, test = gap["target_path"], gap["test_path"]
     # Keep test-only inventory tasks from editing the product or any existing
@@ -93,18 +310,19 @@ def prepare_task(gap, base, source, upstream):
         raise ValueError("TASK_PATH_SCOPE")
     paths = editable | {target}
     target_file = source / target
-    if target_file.is_file():
-        dependencies = ast.parse(broker.read_bounded(target_file, workspace.MAX_FILE))
-        paths.update(
-            f"assets/live/{node.module}.py"
-            for node in ast.walk(dependencies)
-            if isinstance(node, ast.ImportFrom) and node.module and node.module.isidentifier()
-        )
-    stem = Path(target).stem.removeprefix("gaslux_")
-    tests = (source / "auto_tests/tests").glob("test_" + stem.split("_")[0] + "*preflight*.py")
-    paths.update(path.relative_to(source).as_posix() for path in sorted(tests)[:3])
     references = {}
+    if target_file.is_file():
+        references = local_import_references(source, target)
+        paths.update(references)
+    stem = Path(target).stem.removeprefix("gaslux_")
+    tests = sorted((source / "auto_tests/tests").glob(
+        "test_" + stem.split("_")[0] + "*preflight*.py"
+    ))[:3]
+    related_tests = [path.relative_to(source).as_posix() for path in tests]
+    paths.update(related_tests)
     for path in sorted(paths):
+        if path in references:
+            continue
         item = source / path
         if item.is_file() and item.stat().st_size <= workspace.MAX_FILE:
             references[path] = broker.read_bounded(item, workspace.MAX_FILE).decode("utf-8")
@@ -118,8 +336,9 @@ def prepare_task(gap, base, source, upstream):
         "target": target,
         "test": test,
         "editable": sorted(editable),
+        "related_tests": related_tests,
         "instructions": (
-            "Add missing behavioral coverage. Investigate related tests to avoid duplication."
+            "Add missing behavioral coverage. Use preselected related tests to avoid duplication."
             if gap["kind"] == "missing_behavioral_test"
             else "Adapt read-only upstream behavior. Add and wire the module and test it. "
             "Preserve failure handling and authority checks. "
@@ -135,7 +354,155 @@ def prepare_task(gap, base, source, upstream):
         identifier = f"upstream:{upstream['repository']}@{upstream['commit']}:{upstream['path']}"
         task["upstream"] = {"file": identifier, "license": upstream["license"]["spdx"]}
         references[identifier] = upstream["bytes"].decode("utf-8", errors="replace")
+    # This is data for the already admitted scope, never a grant to expand it.
+    # Bind the mission to exact dependency bytes before spending model quota.
+    if target not in references:
+        raise ValueError("TASK_TARGET_UNAVAILABLE")
+    independent = row is not None or gap["id"] == "q4os-calamares-integration"
+    task["contract"] = {
+        "objective_field": "instructions",
+        "objective_sha256": workspace.digest(task["instructions"]),
+        "ready": {"base": base, "dependencies": {
+            path: workspace.digest(text) for path, text in sorted(references.items())
+        }, "editable": task["editable"]},
+        "done": ["all admitted files coordinated", "behavioral tests pass on extracted bytes",
+                 "independent scope and functional contracts pass",
+                 "Safety and Integrator required"],
+        "acceptance": {"test": test,
+                       "command": ["/usr/bin/python3", "-B", "-m", "unittest", "-v", test],
+                       "minimum_cases": 5 if independent else 1,
+                       "independent_contract": gap["id"] if independent else None},
+        "guardrails": ["read-only product diagnostics", "no physical disk or boot writes",
+                       "no release authority", "validators and publication outside agent scope"],
+    }
+    for path in paths - editable:
+        if Path(path).name.startswith("gaslux_") and path not in references:
+            raise ValueError("TASK_DEPENDENCY_UNAVAILABLE")
     return {"task": task, "references": references}
+
+
+def measured(report, key, function, *args, **kwargs):
+    """Charge deterministic validation separately, including failed checks."""
+    started = time.monotonic()
+    try:
+        return function(*args, **kwargs)
+    finally:
+        report[key] = round(report.get(key, 0) + time.monotonic() - started, 3)
+
+
+def local_session_budget(stage, remaining, measurements):
+    """Adapt within existing ceilings using measured decoding, not model size.
+
+    Short warmup is conservative; later real calls refine its estimate.
+    No telemetry may enlarge the reviewed session, call or job ceilings.
+    """
+    import gaslux_functional_contracts as functional
+    import gaslux_opencode_native_dev as native
+
+    ceiling = MAX_LOCAL_FIRST_SESSION if stage["stage"] == 1 else MAX_LOCAL_SESSION
+    call = MAX_LOCAL_CALL
+    if stage.get("controller_test") and stage["id"] in functional.SPECS:
+        ceiling, call = MAX_REGISTERED_TEST_SESSION, MAX_REGISTERED_TEST_CALL
+    samples = []
+    prompt_seconds = []
+    for row in measurements[-8:]:
+        if type(row) is not dict:
+            continue
+        count, milliseconds = row.get("completion_tokens"), row.get("predicted_ms")
+        prompt = row.get("prompt_ms")
+        if (type(prompt) in (int, float) and math.isfinite(prompt)
+                and 0 <= prompt <= 10**7):
+            prompt_seconds.append(prompt / 1000)
+        if (type(count) is int and count >= 4 and type(milliseconds) in (int, float)
+                and math.isfinite(milliseconds) and 0 < milliseconds <= 10**7):
+            samples.append(milliseconds / (1000 * count))
+    estimate = ceiling
+    if samples:
+        # Consumer wiring is two short edits; helpers/tests use the full output cap.
+        tokens = (512 if stage["stage"] == 2 and native.controlled_stages(stage)
+                  else native.stage_output(stage))
+        estimate = max(120, math.ceil(tokens * max(samples) * 1.25
+                                     + sum(prompt_seconds) + 90))
+    session = min(ceiling, remaining, estimate)
+    return {"session_seconds": session, "call_seconds": min(call, session),
+            "basis": "measured_decode" if samples else "bounded_default"}
+
+
+def execution_metrics(report):
+    """Summarize controller observations without claiming missing usage is zero."""
+    attempts = [item for stage in report.get("stages", []) for item in stage["attempts"]]
+    sessions = [item for item in attempts if item.get("origin") == "native"]
+    if not attempts:
+        sessions = [report] if "proxy_diagnostics" in report else []
+    diagnostics = [item.get("proxy_diagnostics", {}) for item in sessions]
+    usage = [row for item in diagnostics for row in item.get("token_usage", [])]
+    component_keys = ("system", "developer", "user", "assistant", "tool",
+                      "tools", "other", "total")
+    component_totals = {side: dict.fromkeys(component_keys, 0)
+                        for side in ("validated", "forwarded")}
+    measured_component_requests = 0
+    complete_components = bool(sessions)
+    for item, diagnostic in zip(sessions, diagnostics):
+        receipt = item.get("proxy")
+        count = receipt.get("forwarded") if type(receipt) is dict else None
+        rows = diagnostic.get("request_components") if type(diagnostic) is dict else None
+        if (type(count) is not int or count < 0 or type(rows) is not list
+                or len(rows) != count):
+            complete_components = False
+            continue
+        for row in rows:
+            if type(row) is not dict:
+                complete_components = False
+                continue
+            counts = {}
+            for side in ("validated", "forwarded"):
+                values = row.get(side)
+                if type(values) is not dict or set(values) != set(component_keys):
+                    complete_components = False
+                    break
+                if (any(type(values[key]) is not int or values[key] < 0
+                        or values[key] > 512 * 1024 for key in component_keys)
+                        or not 0 < values["total"] <= 512 * 1024
+                        or sum(values[key] for key in component_keys if key != "total")
+                        != values["total"]):
+                    complete_components = False
+                    break
+                counts[side] = values
+            if len(counts) != 2:
+                continue
+            for side in ("validated", "forwarded"):
+                for key in component_keys:
+                    component_totals[side][key] += counts[side][key]
+            measured_component_requests += 1
+    complete_usage = all(
+        type(item.get("proxy")) is dict
+        and type(item["proxy"].get("forwarded")) is int
+        and item["proxy"]["forwarded"] >= 0
+        and type(item.get("proxy_diagnostics")) is dict
+        and type(item["proxy_diagnostics"].get("token_usage")) is list
+        and len(item["proxy_diagnostics"]["token_usage"]) == item["proxy"]["forwarded"]
+        for item in sessions
+    )
+    def tokens(key):
+        values = [row.get(key) if type(row) is dict else None for row in usage]
+        return (sum(values) if complete_usage and values
+                and all(type(v) is int and v >= 0 for v in values) else None)
+    return {"model_sessions": len(sessions),
+            "revalidated_checkpoints": sum(
+                item.get("origin") == "cache_revalidated" and item.get("accepted") is True
+                for item in attempts),
+            "inference_seconds": round(sum(
+                value for item in diagnostics for value in item.get("inference_seconds", [])), 3),
+            "validation_seconds": round(report.get("validation_seconds", 0), 3),
+            "prompt_tokens": tokens("prompt_tokens"),
+            "completion_tokens": tokens("completion_tokens"),
+            "request_component_bytes": {
+                "measured_requests": measured_component_requests,
+                "complete": complete_components,
+                "validated": component_totals["validated"] if complete_components else None,
+                "forwarded": component_totals["forwarded"] if complete_components else None,
+            },
+            "functional_completion": report.get("accepted") is True}
 
 
 def bounded_result(status, diagnosis, **extra):
@@ -271,6 +638,7 @@ class TestController:
         self.observed = []
         self.verdicts = []
         self.passing = None
+        self.timings = {}
 
     def serve(self, channel):
         with channel.makefile("rb") as stream:
@@ -291,7 +659,8 @@ class TestController:
                     )
                 ):
                     raise ValueError("TEST_REQUEST_SCOPE")
-                result = candidate_tests(updates, self.task, self.source, self.root)
+                result = measured(self.timings, "validation_seconds", candidate_tests,
+                                  updates, self.task, self.source, self.root)
                 self.observed.append((workspace.revision(updates), result["status"]))
                 self.verdicts.append({"status": result["status"], "cases": result["cases"],
                                       "diagnosis": result["diagnosis"],
@@ -706,11 +1075,14 @@ def staged_native(binary, ripgrep, route, bundle, source, root, timeout, result)
                 or any(type(text) is not str for text in investigation["seeds"].values())
                 or investigation["diagnosis"] not in native.TEST_FEEDBACK):
             raise ValueError("NATIVE_STAGE_SCOPE")
-    stages = native.local_stages(bundle["task"])
+    stages = native.local_stages(bundle["task"], bundle.get("references"))
     deadline = time.monotonic() + timeout
     product = root / "checkpoint-product"
     shutil.copytree(source, product, copy_function=shutil.copyfile)
     updates = {}
+    warmup = result.get("warmup", {}).get("metrics", {})
+    measurements = [{"completion_tokens": warmup.get("eval_count"),
+                     "predicted_ms": warmup.get("eval_duration", 0) / 10**6}]
     result["stages"] = []
     for stage in stages:
         report = {"stage": stage["stage"], "editable": stage["editable"], "accepted": False,
@@ -758,11 +1130,8 @@ def staged_native(binary, ripgrep, route, bundle, source, root, timeout, result)
             remaining = int(deadline - time.monotonic())
             if remaining < 35:
                 raise ValueError("NATIVE_STAGE_BUDGET")
-            cap = MAX_LOCAL_FIRST_SESSION if stage["stage"] == 1 else MAX_LOCAL_SESSION
-            call_cap = MAX_LOCAL_CALL
-            if row and stage.get("controller_test"):
-                cap, call_cap = MAX_REGISTERED_TEST_SESSION, MAX_REGISTERED_TEST_CALL
-            stage_route = replace(route, timeout=min(route.timeout, call_cap, cap))
+            budget = local_session_budget(stage, remaining, measurements)
+            stage_route = replace(route, timeout=min(route.timeout, budget["call_seconds"]))
             attempt_report = {"origin": ("investigation_seed" if seeded else "cache_revalidated")
                               if cached is not None else "native", "accepted": False}
             report["attempts"].append(attempt_report)
@@ -777,13 +1146,24 @@ def staged_native(binary, ripgrep, route, bundle, source, root, timeout, result)
                         attempt_report["previous_base"] = previous_base
                         attempt_report["compatibility"] = "untrusted_proposal_revalidated"
             else:
+                # The earlier second rejection already changed the prompt to
+                # reconstruction. A third identical failure on this exact
+                # binding blocks further model spend until context changes.
+                if len(history) >= 3 and len(set(history[-3:])) == 1:
+                    attempt_report.update(origin="blocked", diagnosis=history[-1],
+                                          strategy="blocked_repeated_failure")
+                    raise ValueError("NATIVE_REPEATED_FAILURE")
                 native_attempts += 1
                 repair_task = dict(stage, correction=correction, correction_history=history)
                 attempt_report["repair_strategy"] = native.repair_strategy(repair_task)
+                attempt_report["budget"] = budget
                 with tempfile.TemporaryDirectory(prefix="native-stage-", dir=root) as temp:
                     edits = native.run_native(binary, ripgrep, stage_route,
                                               dict(bundle, task=repair_task),
-                                              product, Path(temp), attempt_report, min(cap, remaining))
+                                              product, Path(temp), attempt_report,
+                                              budget["session_seconds"])
+                measurements.extend(
+                    attempt_report.get("proxy_diagnostics", {}).get("token_usage", []))
             if set(edits) != set(stage["editable"]) or set(edits) & updates.keys():
                 raise ValueError("NATIVE_STAGE_SCOPE")
             try:
@@ -819,13 +1199,16 @@ def staged_native(binary, ripgrep, route, bundle, source, root, timeout, result)
                         destination = check_product / path
                         destination.parent.mkdir(parents=True, exist_ok=True)
                         destination.write_text(text, encoding="utf-8")
-                    verdict = native.q4os_check(check_product, root, helper_only=stage["stage"] == 1)
+                    verdict = measured(result, "validation_seconds", native.q4os_check,
+                                       check_product, root, helper_only=stage["stage"] == 1)
                 attempt_report["checkpoint_contract"] = verdict
             elif row and not stage["stage_test"]:
-                verdict = registered_checkpoint(row, stage["stage"], proposal, source, root)
+                verdict = measured(result, "validation_seconds", registered_checkpoint,
+                                   row, stage["stage"], proposal, source, root)
                 attempt_report["checkpoint_contract"] = verdict
             if stage.get("controller_test"):
-                check = candidate_tests(proposal, bundle["task"], source, root)
+                check = measured(result, "validation_seconds", candidate_tests,
+                                 proposal, bundle["task"], source, root)
                 attempt_report["checkpoint_tests"] = {key: check[key] for key in ("status", "diagnosis", "cases")}
                 if "observation" in check:
                     attempt_report["checkpoint_tests"]["observation"] = check["observation"]
@@ -947,6 +1330,10 @@ def native_attempt(binary, ripgrep, route, task, source, root, timeout, result, 
 
     candidate = None
     try:
+        # Reject unavailable isolation before loading a multi-gigabyte model.
+        result["failure_stage"] = "isolation_preflight"
+        boundary.namespace_preflight()
+        broker.landlock_abi()
         if task["task"]["id"] == native.Q4OS_TASK:
             result["independent_baseline"] = native.q4os_check(source, root)
             if result["independent_baseline"] != "MISSING_CONTRACT":
@@ -960,7 +1347,8 @@ def native_attempt(binary, ripgrep, route, task, source, root, timeout, result, 
         if remaining < 35:
             raise ValueError("NATIVE_STAGE_BUDGET")
         updates = staged_native(binary, ripgrep, route, task, source, root, remaining, result)
-        updates, cases = validate_final_candidate(updates, task["task"], source, root, result)
+        updates, cases = measured(result, "validation_seconds", validate_final_candidate,
+                                  updates, task["task"], source, root, result)
         snapshot = trial.model_snapshot()
         result["ollama_loaded_model"] = snapshot
         if not snapshot or snapshot.get("context_length", 0) < providers.CONTEXT:
@@ -976,11 +1364,13 @@ def native_attempt(binary, ripgrep, route, task, source, root, timeout, result, 
                  "NATIVE_BOUNDARY_REJECTED", "NATIVE_BASELINE_SCOPE", "NATIVE_TEST_REJECTED",
                  "NATIVE_CONTRACT_REJECTED", "NATIVE_CLI_ERROR", "NATIVE_TEST_SCOPE",
                  "NATIVE_STAGE_SCOPE", "NATIVE_STAGE_BUDGET", "NATIVE_STAGE_CONTRACT", "NATIVE_FORMAT_REJECTED",
-                 "LOCAL_WARMUP_FAILED", "LOCAL_WARMUP_CONTEXT", "NATIVE_OUTPUT_LIMIT"}
+                 "LOCAL_WARMUP_FAILED", "LOCAL_WARMUP_CONTEXT", "NATIVE_OUTPUT_LIMIT",
+                 "NATIVE_REPEATED_FAILURE"}
         result["failure"] = str(error) if type(error) is ValueError and str(error) in fixed else iterative.fixed_failure(error)
         if isinstance(error, (trial.TrialFailure, boundary.BoundaryFailure)):
             result["failure_detail"] = getattr(error, "detail", None) or str(error)
     result["elapsed_seconds"] = round(time.monotonic() - started, 2)
+    result["metrics"] = execution_metrics(result)
     return candidate, result
 
 
@@ -1016,7 +1406,7 @@ def attempt(binary, ripgrep, route, task, source, root, timeout):
         )
         updates, cases = verify_journal(state, events, controller, task["references"])
         # Revalidate and format only extracted bytes, never the mutable agent scratch.
-        normalized, cases = validate_final_candidate(
+        normalized, cases = measured(result, "validation_seconds", validate_final_candidate,
             {path: raw.decode("utf-8") for path, raw in updates.items()},
             task["task"], source, root, result, expected_cases=cases,
         )
@@ -1035,7 +1425,10 @@ def attempt(binary, ripgrep, route, task, source, root, timeout):
         if isinstance(error, (trial.TrialFailure, boundary.BoundaryFailure)):
             result["failure_detail"] = getattr(error, "detail", None) or str(error)
     result["test_verdicts"] = controller.verdicts
+    result["validation_seconds"] = round(result.get("validation_seconds", 0)
+                                          + controller.timings.get("validation_seconds", 0), 3)
     result["elapsed_seconds"] = round(time.monotonic() - started, 2)
+    result["metrics"] = execution_metrics(result)
     return updates, result
 
 
@@ -1064,6 +1457,8 @@ def generate(
                 updates, report = attempt(
                     binary, ripgrep, route, task, source, Path(session), min(cap, remaining)
                 )
+            report["mission_sha256"] = workspace.digest(
+                json.dumps(task["task"]["contract"], sort_keys=True))
             observations.append(report)
             router.observe(route, report)
             if report.get("retry_after_seconds"):
