@@ -1970,7 +1970,7 @@ finally:
         probe = text.split("\n  media_digest_probe:\n", 1)[1]
         self.assertIn("inputs.media_digest_probe == true", probe)
         self.assertIn("github.ref == 'refs/heads/main'", probe)
-        self.assertIn("environment: gasmux-private-windows-media", probe)
+        self.assertIn("environment: gaslux-private-windows-media", probe)
         self.assertIn('echo "${MEDIA_SHA256}  $target" | sha256sum -c -', probe)
         self.assertIn('zstd -dc -- "$target" | sha256sum', probe)
         self.assertIn('echo "decompressed_sha256=$digest"', probe)
