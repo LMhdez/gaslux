@@ -506,7 +506,7 @@ jobs:
       github.event_name == 'workflow_dispatch' &&
       (startsWith(github.ref, 'refs/heads/fix/611-lifecycle-controller-r4') ||
        startsWith(github.ref, 'refs/heads/fix/611-lifecycle-controller-r5') ||
-       startsWith(github.ref, 'refs/heads/fix/611-lifecycle-final-r6'))
+       startsWith(github.ref, 'refs/heads/fix/611-lifecycle-final-r'))
     runs-on: windows-2022
     timeout-minutes: 30
     permissions:
@@ -606,7 +606,7 @@ jobs:
       github.event_name == 'workflow_dispatch' &&
       (startsWith(github.ref, 'refs/heads/fix/611-lifecycle-controller-r4') ||
        startsWith(github.ref, 'refs/heads/fix/611-lifecycle-controller-r5') ||
-       startsWith(github.ref, 'refs/heads/fix/611-lifecycle-final-r6'))
+       startsWith(github.ref, 'refs/heads/fix/611-lifecycle-final-r'))
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:

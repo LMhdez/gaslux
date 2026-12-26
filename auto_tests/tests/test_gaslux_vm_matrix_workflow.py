@@ -100,7 +100,7 @@ class VmMatrixWorkflowTests(unittest.TestCase):
         self.assertIn("Install-Module Pester -RequiredVersion 5.7.1", job)
         contract = self.text.split("\n  lifecycle_contract:\n", 1)[1]
         self.assertIn("github.event_name == 'workflow_dispatch'", contract)
-        self.assertIn("startsWith(github.ref, 'refs/heads/fix/611-lifecycle-final-r6')", contract)
+        self.assertIn("startsWith(github.ref, 'refs/heads/fix/611-lifecycle-final-r')", contract)
         self.assertIn("test_gaslux_vm_*.py", contract)
         self.assertIn("gaslux-agent-lifecycle-research.yml", contract)
         self.assertNotIn("secrets.", contract)
