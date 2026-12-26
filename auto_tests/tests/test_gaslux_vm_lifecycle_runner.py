@@ -1964,6 +1964,21 @@ finally:
         )[1].split("      - name: Clean up disposable VM workspace\n", 1)[0]
         self.assertNotIn("secrets.", runner_step)
 
+    def test_media_digest_probe_emits_only_the_verified_decompressed_digest(self):
+        wf_path = Path(__file__).resolve().parents[2] / ".github" / "workflows" / "gaslux-agent-lifecycle-research.yml"
+        text = wf_path.read_text(encoding="utf-8")
+        probe = text.split("\n  media_digest_probe:\n", 1)[1]
+        self.assertIn("inputs.media_digest_probe == true", probe)
+        self.assertIn("github.ref == 'refs/heads/main'", probe)
+        self.assertIn("environment: gasmux-private-windows-media", probe)
+        self.assertIn('echo "${MEDIA_SHA256}  $target" | sha256sum -c -', probe)
+        self.assertIn('zstd -dc -- "$target" | sha256sum', probe)
+        self.assertIn('echo "decompressed_sha256=$digest"', probe)
+        self.assertIn("trap 'rm -rf -- \"$workdir\"' EXIT", probe)
+        self.assertNotIn("upload-artifact", probe)
+        self.assertNotIn("--run-product", probe)
+        self.assertNotIn("qemu-system", probe)
+
     def test_candidate_mint_probe_is_isolated_from_private_lifecycle(self):
         wf_path = Path(__file__).resolve().parents[2] / ".github" / "workflows" / "gaslux-agent-lifecycle-research.yml"
         text = wf_path.read_text(encoding="utf-8")
