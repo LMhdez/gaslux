@@ -16,6 +16,10 @@ on:
         description: Run the public Mint and Zorin checkpoint probe on a performance branch
         type: boolean
         default: false
+      performance_cross_runner_probe:
+        description: Run the secret-free synthetic two-runner QEMU portable checkpoint proof
+        type: boolean
+        default: false
       distro:
         description: 'Target distribution (or all)'
         type: choice
@@ -698,3 +702,271 @@ jobs:
           python3 -B -m unittest auto_tests.tests.test_gaslux_qemu_checkpoint_controller -v
           command -v pwsh
           python3 -B -m unittest auto_tests.tests.test_windows_integrity_collector -v
+
+  portable_checkpoint_export:
+    if: >-
+      github.repository == 'LMhdez/gaslux' &&
+      github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/perf/lifecycle-iterations' &&
+      inputs.performance_cross_runner_probe
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Install QEMU, OVMF, and zstd
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends qemu-utils qemu-system-x86 ovmf zstd
+      - name: Capture synthetic checkpoint on Runner A and export portable bundle
+        shell: bash
+        env:
+          EXPECTED_HEAD: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          mkdir -m 0700 -p "$RUNNER_TEMP/portable-a" "$RUNNER_TEMP/portable-out"
+          python3 -B - <<'PY'
+          import json, os, shutil, socket, subprocess, time
+          from pathlib import Path
+          from auto_tests.tools import gaslux_vm_lifecycle_runner as runner
+          controller = runner.checkpoint_controller
+          boot = runner.boot_harness
+
+          root = Path(os.environ["RUNNER_TEMP"]) / "portable-a"
+          out = Path(os.environ["RUNNER_TEMP"]) / "portable-out"
+          backing = root / "base.qcow2"
+          overlay = root / "overlay.qcow2"
+          subprocess.run(["qemu-img", "create", "-f", "qcow2", str(backing), "64M"], check=True)
+          runner.create_owned_overlay(overlay, backing)
+          code = root / "OVMF_CODE.fd"
+          variables = root / "OVMF_VARS.fd"
+          for target, candidates in (
+              (code, boot.DEFAULT_OVMF_CODE_CANDIDATES),
+              (variables, boot.DEFAULT_OVMF_VARS_CANDIDATES),
+          ):
+              shutil.copyfile(boot.find_ovmf_file(None, candidates, target.name), target)
+
+          t_boot0 = time.monotonic()
+          endpoint = controller.QmpEndpoint(root / "source.sock", root)
+          cmd = runner.build_phase_qemu_command(
+              overlay=overlay, firmware="uefi-gpt", kvm_available=False,
+              memory_mb=128, cpus=1, serial_log=root / "source.log",
+              ovmf_code=code, ovmf_vars_copy=variables, qmp_socket=endpoint.socket_path,
+          )
+          with subprocess.Popen([*cmd, "-S"], stderr=subprocess.DEVNULL) as proc:
+              identity = controller.read_process_identity(proc.pid)
+              with controller.qmp_connect(endpoint, identity) as mon:
+                  controller.qmp_send(*mon, "query-kvm")
+                  controller.qmp_send(*mon, "quit")
+              assert proc.wait(timeout=15) == 0
+          capture_boot_s = round(time.monotonic() - t_boot0, 4)
+
+          source_sha = controller.sha256_file(backing)
+          ovmf_code_sha = controller.sha256_file(code)
+          cut_dir = root / "cut"
+          binding = {
+              "run_id": f"cross-runner-{os.environ['GITHUB_RUN_ID']}",
+              "candidate_head": os.environ["EXPECTED_HEAD"],
+              "platform": "uefi-synthetic-contract",
+              "distro": "zorin",
+              "iso_sha256": "c" * 64,
+              "transaction_id": "f" * 32,
+          }
+          t_cap0 = time.monotonic()
+          cut = controller.capture_pre_linux_checkpoint(
+              overlay=overlay, checkpoint_dir=cut_dir, ovmf_vars=variables, ovmf_code=code,
+              process=identity, transport={"qmp": {"peer_pid": identity.pid},
+                                           "vnc": {"used": False}, "ssh": {"used": False}},
+              source_sha256=source_sha, allow_exited_process=True, **binding,
+          )
+          capture_s = round(time.monotonic() - t_cap0, 4)
+
+          bundle = out / "synthetic-checkpoint.tar.zst"
+          export_receipt = controller.export_portable_checkpoint(cut, bundle, compression="zstd")
+          quota = controller.evaluate_r2_quota_budget(
+              existing_bytes=0, bundle_bytes=export_receipt["bundle_size_bytes"],
+              retention_days=1.0, max_retained=1,
+          )
+          meta = {
+              "runner_a_hostname": socket.gethostname(),
+              "runner_a_layer0_ino": cut.layers[0].ino,
+              "runner_a_layer0_dev": cut.layers[0].dev,
+              "capture_boot_seconds": capture_boot_s,
+              "capture_seconds": capture_s,
+              "binding": binding,
+              "source_sha256": source_sha,
+              "ovmf_code_sha256": ovmf_code_sha,
+              "export": export_receipt,
+              "r2_quota_check": quota,
+              "export_finished_unix": time.time(),
+          }
+          (out / "export-meta.json").write_text(json.dumps(meta, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+          print(json.dumps({
+              "stage": "runner_a_export_done",
+              "hostname": meta["runner_a_hostname"],
+              "layer0_ino": meta["runner_a_layer0_ino"],
+              "bundle_size_bytes": export_receipt["bundle_size_bytes"],
+              "uncompressed_bytes": export_receipt["uncompressed_bytes"],
+              "compression_ratio": export_receipt["compression_ratio"],
+              "timings": export_receipt["timings"],
+              "r2_additional_cost_usd": quota["additional_cost_usd"],
+          }, sort_keys=True))
+          PY
+      - name: Upload synthetic portable checkpoint (no private Windows media)
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: synthetic-portable-checkpoint-${{ github.run_id }}
+          path: |
+            ${{ runner.temp }}/portable-out/synthetic-checkpoint.tar.zst
+            ${{ runner.temp }}/portable-out/export-meta.json
+          retention-days: 1
+          if-no-files-found: error
+
+  portable_checkpoint_import:
+    if: >-
+      github.repository == 'LMhdez/gaslux' &&
+      github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/perf/lifecycle-iterations' &&
+      inputs.performance_cross_runner_probe
+    needs: portable_checkpoint_export
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Install QEMU, OVMF, and zstd
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends qemu-utils qemu-system-x86 ovmf zstd
+      - name: Record download start timestamp
+        run: python3 -c "import time, pathlib, os; pathlib.Path(os.environ['RUNNER_TEMP'], 'dl_start.txt').write_text(str(time.monotonic()))"
+      - name: Download synthetic portable checkpoint onto Runner B
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: synthetic-portable-checkpoint-${{ github.run_id }}
+          path: ${{ runner.temp }}/portable-in
+      - name: Import, authenticate, rebind local inodes, and resume in real QEMU on Runner B
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -m 0700 -p "$RUNNER_TEMP/portable-b" "$RUNNER_TEMP/portable-receipt"
+          python3 -B - <<'PY'
+          import json, os, shutil, socket, subprocess, time
+          from pathlib import Path
+          from auto_tests.tools import gaslux_vm_lifecycle_runner as runner
+          controller = runner.checkpoint_controller
+          boot = runner.boot_harness
+
+          dl_start = float(Path(os.environ["RUNNER_TEMP"], "dl_start.txt").read_text())
+          download_seconds = round(time.monotonic() - dl_start, 4)
+
+          inp = Path(os.environ["RUNNER_TEMP"]) / "portable-in"
+          root = Path(os.environ["RUNNER_TEMP"]) / "portable-b"
+          out = Path(os.environ["RUNNER_TEMP"]) / "portable-receipt"
+          meta = json.loads((inp / "export-meta.json").read_text(encoding="utf-8"))
+          bundle = inp / "synthetic-checkpoint.tar.zst"
+          os.chmod(bundle, 0o600)
+
+          import_dir = root / "imported-cut"
+          os.mkdir(import_dir, 0o700)
+          cut_b, import_receipt = controller.import_portable_checkpoint(
+              bundle, import_dir,
+              expected_bundle_sha256=meta["export"]["bundle_sha256"],
+              expected_content_id=meta["export"]["content_id"],
+              expected_transaction_id=meta["binding"]["transaction_id"],
+              expected_candidate_head=meta["binding"]["candidate_head"],
+              expected_platform=meta["binding"]["platform"],
+              expected_distro=meta["binding"]["distro"],
+              expected_iso_sha256=meta["binding"]["iso_sha256"],
+              expected_source_sha256=meta["source_sha256"],
+              expected_ovmf_code_sha256=meta["ovmf_code_sha256"],
+          )
+
+          # Same-runner verification MUST fail closed on Runner B.
+          same_runner_rejected = False
+          try:
+              controller.verify_pre_linux_checkpoint(cut_b, **meta["binding"])
+          except controller.CheckpointError as exc:
+              same_runner_rejected = exc.reason == "checkpoint_file_missing"
+          assert same_runner_rejected, "same-runner verification must fail on a distinct runner"
+
+          verified = controller.verify_pre_linux_checkpoint_portable(cut_b, **meta["binding"])
+          local_layer0 = next(f for f in import_receipt["local_files"] if f["copy_name"] == "layer-0.qcow2")
+
+          # Resume child overlay in REAL QEMU/QMP on Runner B.
+          t_resume0 = time.monotonic()
+          code_b = root / "OVMF_CODE.fd"
+          shutil.copyfile(boot.find_ovmf_file(None, boot.DEFAULT_OVMF_CODE_CANDIDATES, code_b.name), code_b)
+          child = controller.create_portable_child_overlay(cut_b, root / "child.qcow2")
+          child_vars = root / "child-OVMF_VARS.fd"
+          shutil.copyfile(import_dir / controller.CHECKPOINT_OVMF_VARS_NAME, child_vars)
+          endpoint = controller.QmpEndpoint(root / "resume.sock", root)
+          cmd = runner.build_phase_qemu_command(
+              overlay=child.path, firmware="uefi-gpt", kvm_available=False,
+              memory_mb=128, cpus=1, serial_log=root / "resume.log",
+              ovmf_code=code_b, ovmf_vars_copy=child_vars, qmp_socket=endpoint.socket_path,
+          )
+          with subprocess.Popen([*cmd, "-S"], stderr=subprocess.DEVNULL) as proc:
+              identity = controller.read_process_identity(proc.pid)
+              with controller.qmp_connect(endpoint, identity) as mon:
+                  accel = controller.qmp_send(*mon, "query-kvm")["return"]
+                  block = controller.qmp_send(*mon, "query-block")["return"]
+                  assert any(d.get("inserted", {}).get("file") == str(child.path) for d in block)
+                  controller.qmp_send(*mon, "quit")
+              assert proc.wait(timeout=15) == 0
+          subprocess.run(
+              ["qemu-io", "-f", "qcow2", "-c", "write -P 42 0 512", str(child.path)],
+              check=True, stdout=subprocess.DEVNULL,
+          )
+          controller.verify_portable_child_overlay(child, cut_b, after_guest_writes=True)
+          controller.verify_pre_linux_checkpoint_portable(cut_b, **meta["binding"])
+          resume_seconds = round(time.monotonic() - t_resume0, 4)
+
+          receipt = {
+              "schema": "gaslux-cross-runner-proof-v1",
+              "synthetic_only": True,
+              "private_media_exposed": False,
+              "runner_a_hostname": meta["runner_a_hostname"],
+              "runner_b_hostname": socket.gethostname(),
+              "runner_a_layer0_ino": meta["runner_a_layer0_ino"],
+              "runner_b_layer0_ino": local_layer0["ino"],
+              "distinct_inodes": local_layer0["ino"] != meta["runner_a_layer0_ino"],
+              "same_runner_check_rejected_on_b": same_runner_rejected,
+              "portable_verified": verified["local_identity_verified"],
+              "content_id": import_receipt["content_id"],
+              "checkpoint_id": cut_b.checkpoint_id,
+              "bundle_size_bytes": meta["export"]["bundle_size_bytes"],
+              "uncompressed_bytes": meta["export"]["uncompressed_bytes"],
+              "compression_ratio": meta["export"]["compression_ratio"],
+              "r2_quota_check": meta["r2_quota_check"],
+              "timings": {
+                  "runner_a_capture_boot_seconds": meta["capture_boot_seconds"],
+                  "runner_a_capture_seconds": meta["capture_seconds"],
+                  "export": meta["export"]["timings"],
+                  "download_seconds": download_seconds,
+                  "import": import_receipt["timings"],
+                  "resume_qemu_seconds": resume_seconds,
+              },
+              "kvm_enabled": bool(accel["enabled"]),
+          }
+          (out / "cross-runner-receipt.json").write_text(
+              json.dumps(receipt, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+          )
+          print(json.dumps(receipt, indent=2, sort_keys=True))
+          PY
+      - name: Upload sanitized cross-runner receipt JSON
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: cross-runner-receipt-${{ github.run_id }}
+          path: ${{ runner.temp }}/portable-receipt/cross-runner-receipt.json
+          retention-days: 7
+          if-no-files-found: error
