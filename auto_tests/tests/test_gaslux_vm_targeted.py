@@ -1,0 +1,104 @@
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+import unittest
+
+from auto_tests.tools import gaslux_vm_lifecycle_runner as runner
+
+controller = runner.checkpoint_controller
+boot = runner.boot_harness
+
+
+@unittest.skipUnless(
+    os.name == "posix" and all(shutil.which(name) for name in (
+        "qemu-system-x86_64", "qemu-img", "qemu-io",
+    )),
+    "requires the existing Linux QEMU contract runner",
+)
+class TargetedCheckpointTests(unittest.TestCase):
+    def launch_paused(self, root, disk, code, variables, name):
+        endpoint = controller.QmpEndpoint(root / f"{name}.sock", root)
+        cmd = runner.build_phase_qemu_command(
+            overlay=disk, firmware="uefi-gpt", kvm_available=False,
+            memory_mb=128, cpus=1, serial_log=root / f"{name}.log",
+            ovmf_code=code, ovmf_vars_copy=variables, qmp_socket=endpoint.socket_path,
+        )
+        with subprocess.Popen([*cmd, "-S"], stderr=subprocess.DEVNULL) as process:
+            try:
+                identity = controller.read_process_identity(process.pid)
+                with controller.qmp_connect(endpoint, identity) as monitor:
+                    accel = controller.qmp_send(*monitor, "query-kvm")["return"]
+                    self.assertFalse(accel["enabled"])
+                    block = controller.qmp_send(*monitor, "query-block")["return"]
+                    self.assertTrue(any(device.get("inserted", {}).get("file") == str(disk)
+                                        for device in block))
+                    controller.qmp_send(*monitor, "quit")
+                self.assertEqual(process.wait(timeout=15), 0)
+            finally:
+                if process.poll() is None:
+                    process.kill()
+            return identity
+
+    def test_exact_cut_reopens_in_real_qemu_and_rejects_mismatches(self):
+        with tempfile.TemporaryDirectory(prefix="gltest-", dir="/tmp") as tmp:
+            root = Path(tmp)
+            backing = root / "base.qcow2"
+            overlay = root / "overlay.qcow2"
+            subprocess.run(["qemu-img", "create", "-f", "qcow2", str(backing), "64M"], check=True)
+            runner.create_owned_overlay(overlay, backing)
+            code = root / "code.fd"
+            variables = root / "vars.fd"
+            for target, candidates in ((code, boot.DEFAULT_OVMF_CODE_CANDIDATES),
+                                       (variables, boot.DEFAULT_OVMF_VARS_CANDIDATES)):
+                shutil.copyfile(boot.find_ovmf_file(None, candidates, target.name), target)
+            identity = self.launch_paused(root, overlay, code, variables, "source")
+            binding = {
+                "run_id": "contract", "candidate_head": "1" * 40, "platform": "uefi-test",
+                "distro": "mint", "iso_sha256": "b" * 64, "transaction_id": "a" * 32,
+            }
+            source = controller.sha256_file(backing)
+            directory = root / "cut"
+            cut = controller.capture_pre_linux_checkpoint(
+                overlay=overlay, checkpoint_dir=directory, ovmf_vars=variables, ovmf_code=code,
+                process=identity, transport={"qmp": {"peer_pid": identity.pid},
+                                             "vnc": {"used": False}, "ssh": {"used": False}},
+                source_sha256=source, allow_exited_process=True, **binding,
+            )
+            log = root / "source.log"
+            log.write_text("test-only Windows reference", encoding="utf-8")
+            inputs = {"source_sha": source, "media": {"ovmf_code": controller.sha256_file(code)}}
+            token = runner.save_targeted_cut(directory, cut, inputs, log, "reference", {})
+            call = {"directory": directory, "token": token, "inputs": inputs,
+                    "overlay": overlay, "backing": backing, **binding}
+            call["iso_sha"] = call.pop("iso_sha256")
+            for changes, error in (
+                ({"token": "0" * 64}, "token mismatch"),
+                ({"transaction_id": "0" * 32}, "transaction changed"),
+                ({"inputs": {**inputs, "cpus": 4}}, "inputs"),
+                ({"candidate_head": "2" * 40}, "candidate_mismatch"),
+                ({"iso_sha": "0" * 64}, "iso_mismatch"),
+            ):
+                with self.subTest(changes=changes):
+                    with self.assertRaisesRegex(runner.HarnessError, error):
+                        runner.open_targeted_cut(**{**call, **changes})
+
+            verified_cut, _ = runner.open_targeted_cut(**call)
+            for index in range(2):
+                child = controller.create_linux_child_overlay(verified_cut, root / f"child-{index}.qcow2")
+                controller.verify_linux_child_overlay(child, cut)
+                child_vars = root / f"child-{index}.fd"
+                shutil.copyfile(directory / controller.CHECKPOINT_OVMF_VARS_NAME, child_vars)
+                self.launch_paused(root, child.path, code, child_vars, f"child-{index}")
+                subprocess.run(
+                    ["qemu-io", "-f", "qcow2", "-c", "write -P 23 0 512", str(child.path)],
+                    check=True, stdout=subprocess.DEVNULL,
+                )
+                controller.verify_linux_child_overlay(child, cut, after_guest_writes=True)
+                with self.assertRaisesRegex(runner.HarnessError, "linux_child_changed"):
+                    controller.verify_linux_child_overlay(child, cut)
+            runner.open_targeted_cut(**call)
+            (directory / controller.CHECKPOINT_OVMF_VARS_NAME).write_bytes(b"tampered")
+            with self.assertRaisesRegex(runner.HarnessError, "ovmf_changed"):
+                runner.open_targeted_cut(**call)
