@@ -555,3 +555,46 @@ function reagentc {
         log = self.collect("baseline", "function Get-WindowsImage { @{ImageIndex=1; ImageName='Setup'} }", expected=1)
         self.assertIn("Not a Windows recovery image", log)
         self.assertNotIn("GASLUX_WIN_READY", log)
+
+    def test_firmware_variable_probe_reports_every_read_write_and_privilege_step(self):
+        source = seed.WINDOWS_COLLECTOR_PS1
+        start = source.index("function Test-FirmwareVariableRoundTrip {")
+        end = source.index("function Stop-LabGuestRestarts {", start)
+        probe = source[start:end]
+        for step in (
+            "$variable in @('BootCurrent', 'BootNext', 'BootOrder')",
+            '"read_" + $variable',
+            "new_global_attr7", "rewrite_global_attr7", "new_vendor_attr7",
+            "new_global_attr6", "delete_nv_global", "delete_nv_vendor",
+            "delete_vol_global", "begin_write_bootnext", "write_bootnext",
+            "read_back_bootnext", "restore_bootnext",
+            "EnableSystemEnvironmentPrivilege",
+        ):
+            self.assertIn(step, probe)
+        # Only runtime-valid attribute sets are probed: RT is required after
+        # ExitBootServices, so a BS-only or NV-only rejection proves nothing.
+        self.assertNotIn("Attributes = [uint32]3", probe)
+        self.assertNotIn("Attributes = [uint32]1", probe)
+        self.assertIn("Attributes = [uint32]7", probe)
+        self.assertIn("Attributes = [uint32]6", probe)
+        # A begin marker precedes every probe write.
+        self.assertIn('Send-Serial ("GASLUX_NVRAM_PROBE=begin_" + $probe.Step)', probe)
+        # Each wrapper reports the Win32 error from its own managed frame, so a
+        # later PowerShell command cannot overwrite the last-error value.
+        self.assertEqual(probe.count("Marshal.GetLastWin32Error()"), 6)
+        self.assertNotIn("[GasluxFirmwareProbe]::GetLastError()", probe)
+        self.assertIn("'GASLUX_NVRAM_PROBE=ok'", probe)
+        self.assertIn('"GASLUX_NVRAM_PROBE=failed:"', probe)
+
+    def test_boot_forensics_reports_why_the_previous_boot_ended(self):
+        source = seed.WINDOWS_COLLECTOR_PS1
+        start = source.index("function Write-BootForensics {")
+        end = source.index("function Stop-LabGuestRestarts {", start)
+        forensic = source[start:end]
+        for marker in ("Id = 41, 1001, 1074, 6008, 6005, 6006, 6013",
+                       "GASLUX_BOOT_FORENSICS_V1=", "TickCount64"):
+            self.assertIn(marker, forensic)
+        # It runs on every boot before the host phase request, so a reset in a
+        # phase is still explained by the next boot.
+        main = source[source.index('$stage = "start"'):]
+        self.assertLess(main.index("Write-BootForensics"), main.index("Wait-HostPhaseRequest"))
