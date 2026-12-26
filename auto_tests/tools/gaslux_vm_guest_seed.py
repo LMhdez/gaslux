@@ -354,12 +354,35 @@ function Stop-LabGuestRestarts {
   $ErrorActionPreference = 'Continue'
   try {
     try { & "$env:SystemRoot\System32\shutdown.exe" /a *> $null } catch { }
-    foreach ($service in @('UsoSvc', 'WaaSMedicSvc', 'wuauserv')) {
+    # The reset observed in run 52015807625 was a planned servicing restart
+    # requested by winlogon.exe (event 1074, reason "Operating System: Upgrade
+    # (Planned)"). Stop the servicing engine and the scheduled tasks that
+    # request such a restart, and tell Windows never to auto-reboot while a
+    # user is logged on, which is the case during a phase.
+    foreach ($service in @('UsoSvc', 'WaaSMedicSvc', 'wuauserv', 'TrustedInstaller')) {
       try {
         Stop-Service -Name $service -Force -ErrorAction Stop
         Set-Service -Name $service -StartupType Disabled -ErrorAction Stop
       } catch { }
     }
+    foreach ($taskPath in @('\Microsoft\Windows\UpdateOrchestrator\', '\Microsoft\Windows\WindowsUpdate\')) {
+      try {
+        Get-ScheduledTask -TaskPath $taskPath -ErrorAction Stop | Where-Object {
+          $_.TaskName -match 'Reboot|Schedule Scan|sih'
+        } | ForEach-Object {
+          try {
+            Disable-ScheduledTask -TaskName $_.TaskName -TaskPath $_.TaskPath -ErrorAction Stop | Out-Null
+          } catch { }
+        }
+      } catch { }
+    }
+    try {
+      $auPath = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU'
+      if (-not (Test-Path -LiteralPath $auPath)) {
+        New-Item -Path $auPath -Force -ErrorAction Stop | Out-Null
+      }
+      Set-ItemProperty -Path $auPath -Name NoAutoRebootWithLoggedOnUsers -Value 1 -Type DWord -ErrorAction Stop
+    } catch { }
     try {
       Set-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\CrashControl' `
         -Name AutoReboot -Value 0 -Type DWord -ErrorAction Stop
@@ -770,6 +793,18 @@ function Start-GasluxProduct {
   Remove-Item -LiteralPath $ackPath -Force -ErrorAction SilentlyContinue
 
   Send-Serial "GASLUX_PRODUCT_STARTING=1"
+  # A planned servicing restart (event 1074, reason "Operating System: Upgrade
+  # (Planned)") aborted run 52015807625 right after compatibility-running.
+  # Abort any shutdown the OS initiates while the product runs; the guard is
+  # an in-process job, so it dies with the collector if the collector exits.
+  $restartGuard = Start-Job -ScriptBlock {
+    while ($true) {
+      & "$env:SystemRoot\System32\shutdown.exe" /a *> $null
+      Start-Sleep -Seconds 2
+    }
+  } -ErrorAction SilentlyContinue
+  Send-Serial "GASLUX_RESTART_GUARD=started"
+  try {
   $product = Start-Process -FilePath $productPath -PassThru -WindowStyle Hidden `
     -ArgumentList @('--unattended', '--unattended-config', $configPath)
   if ($null -eq $product) { throw "The compiled product did not start" }
@@ -854,6 +889,13 @@ function Start-GasluxProduct {
     Start-Sleep -Milliseconds 250
   }
   throw "The product did not reach reboot-ready before the deadline"
+  } finally {
+    if ($restartGuard) {
+      try { Stop-Job -Job $restartGuard -ErrorAction Stop } catch { }
+      try { Remove-Job -Job $restartGuard -Force -ErrorAction Stop } catch { }
+    }
+    Send-Serial "GASLUX_RESTART_GUARD=stopped"
+  }
 }
 
 $stage = "start"
