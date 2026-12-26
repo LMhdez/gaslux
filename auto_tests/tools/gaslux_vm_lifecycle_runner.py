@@ -2877,7 +2877,6 @@ def _run_lifecycle(args: argparse.Namespace, progress: LifecycleProgress) -> dic
                         "driver_info": driver_info} if not windows else {}),
                     "exit_code": proc.returncode,
                     "elapsed_seconds": elapsed_seconds,
-                    "finished_at_seconds": round(time.monotonic() - progress.started, 2),
                     "required_markers": list(phase.default_markers),
                     "matched_markers": matched,
                     "missing_markers": missing,
@@ -2928,6 +2927,7 @@ def _run_lifecycle(args: argparse.Namespace, progress: LifecycleProgress) -> dic
                     pu_log = evidence_dir / "post_uninstall_windows_boot-serial.log"
                     progress.serial = pu_log
                     progress.advance("post_uninstall_windows_boot", "linux_rollback_verified")
+                    pu_started = time.monotonic()
                     pu_log.unlink(missing_ok=True)
                     pu_sock = tmp_dir / "pu.sock"
                     pu_cmd = build_phase_qemu_command(
@@ -3028,7 +3028,12 @@ def _run_lifecycle(args: argparse.Namespace, progress: LifecycleProgress) -> dic
                         "offline_bcd_sha256": pu_bcd,
                         "serial_log": str(pu_log),
                         "error": pu_error,
+                        "elapsed_seconds": round(time.monotonic() - pu_started, 2),
                     }
+
+            phase_end = time.monotonic()
+            phase_results[-1]["elapsed_seconds"] = round(phase_end - phase_started, 2)
+            phase_results[-1]["finished_at_seconds"] = round(phase_end - progress.started, 2)
 
         progress.serial = None
         progress.advance("verify_results", phase_results[-1].get("failure_diagnosis") or "phase_skipped")

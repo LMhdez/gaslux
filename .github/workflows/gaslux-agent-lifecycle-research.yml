@@ -28,9 +28,14 @@ on:
         type: string
         default: ''
       benchmark_targeted:
-        description: Repeat the verified Linux handoff from the private checkpoint three times after FULL
+        description: Repeat a verified downstream phase from the private checkpoint three times after FULL
         type: boolean
         default: false
+      benchmark_phase:
+        description: Final phase of each TARGETED benchmark iteration
+        type: choice
+        default: linux_install_handoff
+        options: [linux_install_handoff, installed_linux_boot, windows_return_boot, update_and_reboot, uninstall_and_rollback]
       media_digest_probe:
         description: Recompute the decompressed private Windows media SHA-256 only (no guest, no product, no media publication)
         type: boolean
@@ -983,6 +988,7 @@ jobs:
           PRODUCT_BUILD_DIR: ${{ github.workspace }}/product-build
           DECOMPRESSED_REFERENCE: ${{ steps.media.outputs.decompressed_backing_sha256 }}
           BENCHMARK_TARGETED: ${{ github.event_name == 'workflow_dispatch' && inputs.benchmark_targeted }}
+          BENCHMARK_PHASE: ${{ inputs.benchmark_phase }}
           WINDOWS_PREPARATION_SECONDS: ${{ steps.media.outputs.windows_preparation_seconds }}
         shell: bash
         run: |
@@ -1208,12 +1214,16 @@ jobs:
           runner_started=$(python3 -c 'import time; print(time.monotonic())')
           /usr/bin/python3 -I auto_tests/tools/gaslux_vm_lifecycle_runner.py "${runner_args[@]}" "${capture_args[@]}" || runner_rc=$?
           if [[ "$BENCHMARK_TARGETED" == true ]]; then
-            phase=targeted_handoff_benchmark; phase_started=$SECONDS
+            phase=targeted_benchmark; phase_started=$SECONDS
             token=$(jq -er '.targeted_checkpoint_token | select(test("^[a-f0-9]{64}$"))' evidence/lifecycle-receipt.json)
             transaction=$(jq -er '.pre_linux_checkpoint.transaction_id | select(test("^[a-f0-9]{32}$"))' evidence/lifecycle-receipt.json)
-            jq -e 'any(.phases[]; .phase == "linux_install_handoff" and .verified)' evidence/lifecycle-receipt.json >/dev/null
+            jq -e --arg target "$BENCHMARK_PHASE" '
+              any(.phases[]; .phase == $target and .verified)
+              and (if $target == "uninstall_and_rollback" then .post_uninstall_windows_verified
+                   elif $target == "update_and_reboot" then .update_evidence.verified
+                   elif $target == "windows_return_boot" then .windows_geometry_verified
+                   else true end)' evidence/lifecycle-receipt.json >/dev/null
             # Same verified R2 media, ISO, seed and product in one private workspace.
-            # Its warm measurements describe the handoff dependency chain only.
             mkdir -m 0700 -- "$WORKDIR/targeted"
             targeted_rc=0
             # This clock starts before spawning Python and includes validation,
@@ -1222,7 +1232,7 @@ jobs:
               warm_started=$(python3 -c 'import time; print(time.monotonic())')
               /usr/bin/python3 -I auto_tests/tools/gaslux_vm_lifecycle_runner.py "${runner_args[@]}" \
                 --resume-targeted "$token" --checkpoint-transaction-id "$transaction" \
-                --target-phase linux_install_handoff \
+                --target-phase "$BENCHMARK_PHASE" \
                 --evidence-dir "$WORKDIR/targeted/run-$sample" \
                 --receipt "$WORKDIR/targeted/sample-$sample.json" || targeted_rc=$?
               python3 -c 'import sys, time; print(time.monotonic()-float(sys.argv[1]))' "$warm_started" \
@@ -1230,16 +1240,17 @@ jobs:
             done
             jq -n --slurpfile cold evidence/lifecycle-receipt.json \
               --slurpfile elapsed "$WORKDIR/targeted/wall-seconds.jsonl" \
+              --arg target "$BENCHMARK_PHASE" \
               --argjson cold_started "$GASLUX_COLD_START" --argjson runner_started "$runner_started" \
               --argjson windows_preparation_seconds "$WINDOWS_PREPARATION_SECONDS" \
               --argjson linux_preparation_seconds "$linux_preparation_seconds" \
               --slurpfile s1 "$WORKDIR/targeted/sample-1.json" \
               --slurpfile s2 "$WORKDIR/targeted/sample-2.json" \
               --slurpfile s3 "$WORKDIR/targeted/sample-3.json" '
-                {distro: $cold[0].distro, acceleration: $cold[0].qemu_accel,
-                 cold_through_handoff_wall_seconds:
-                   ($runner_started - $cold_started + $cold[0].phases[1].finished_at_seconds),
-                 cold_runner_through_handoff_seconds: $cold[0].phases[1].finished_at_seconds,
+                ($cold[0].phases[] | select(.phase == $target).finished_at_seconds) as $cold_runner
+                | {distro: $cold[0].distro, acceleration: $cold[0].qemu_accel, phase: $target,
+                 cold_wall_seconds: ($runner_started - $cold_started + $cold_runner),
+                 cold_runner_seconds: $cold_runner,
                  windows_preparation_seconds: $windows_preparation_seconds,
                  linux_preparation_seconds: $linux_preparation_seconds,
                  warm_samples: ([$s1[0],$s2[0],$s3[0]] | to_entries |
@@ -1249,10 +1260,10 @@ jobs:
                 | if all(.warm_samples[]; .targeted_verified) then
                     .warm_median_seconds = ([.warm_samples[].wall_seconds] | sort | .[1])
                     | .warm_vs_single_cold_reduction_pct =
-                        (100 * (1 - .warm_median_seconds / .cold_through_handoff_wall_seconds))
+                        (100 * (1 - .warm_median_seconds / .cold_wall_seconds))
                   else . end
-              ' > evidence/targeted-handoff-timing.json
-            cat evidence/targeted-handoff-timing.json
+              ' > evidence/targeted-timing.json
+            cat evidence/targeted-timing.json
             [[ "$targeted_rc" == 0 ]]
           fi
           if [[ -n "$live_efi_disk" ]]; then
@@ -1331,8 +1342,8 @@ jobs:
             phases: [.phases[] | {phase, executed, verified, skip_reason, failure_diagnosis,
                                   elapsed_seconds, finished_at_seconds}]
           }' evidence/lifecycle-receipt.json > public-vm-evidence/lifecycle-receipt.json
-          if [[ -f evidence/targeted-handoff-timing.json ]]; then
-            cp evidence/targeted-handoff-timing.json public-vm-evidence/
+          if [[ -f evidence/targeted-timing.json ]]; then
+            cp evidence/targeted-timing.json public-vm-evidence/
           fi
       - name: Upload full VM lifecycle artifact
         if: always() && hashFiles('evidence/lifecycle-receipt.json') != ''
