@@ -14,7 +14,7 @@ A mediana do passo Windows foi 226 s. Os três recibos usam a opção explícita
 
 O workflow mede agora download, hash de transporte, descompressão e hash QCOW2 em separado. Mede também download da ISO, preparação EFI e preparação do guest. O runner emite o hash e as fases do guest com tempo monotónico, confirma a aceleração com QMP e repete o último marco confirmado a cada 10 segundos com o volume e a inatividade do serial. A fase de atualização divide a aplicação e a verificação após reboot. O boot Windows pós-uninstall tem uma fase própria.
 
-Depois da #684, o [run 51996913504](https://github.com/LMhdez/gaslux/actions/runs/51996913504) mediu 195 s no passo de preparação Windows e 577 s no passo que combina a preparação Linux e o lifecycle. Em KVM, o collector respondeu e o produto chegou a `compatibility-running`. A fase Windows falhou aos 285,27 s e nenhuma fase Linux foi executada. O run serve para diagnóstico da aceitação, fora da amostra de iterações bem-sucedidas.
+Depois da #684, o [run 51996913504](https://github.com/LMhdez/gaslux/actions/runs/51996913504) mediu 195 s no passo de preparação Windows e 577 s no passo que combina a preparação Linux e o lifecycle. Em KVM, o collector respondeu e o produto chegou a `compatibility-running`. A fase Windows falhou aos 285,27 s e nenhuma fase Linux foi executada. Após a #685, o [run 52001413179](https://github.com/LMhdez/gaslux/actions/runs/52001413179) voltou a falhar na fase Windows em KVM aos 279,37 s, depois de `compatibility-running` e antes de criar um corte verificado. Estes runs servem para diagnóstico da aceitação, fora da amostra de iterações bem-sucedidas.
 
 ## Três níveis
 
@@ -32,7 +32,7 @@ O produto valida a ISO pela publicação assinada e usa um caminho de download p
 
 ## Benchmark protegido
 
-No `main` autorizado, despachar `gaslux-agent-lifecycle-research.yml` com `run_vm_lifecycle=true`, `benchmark_targeted=true`, `vm_platform=windows11-uefi-gpt` e `vm_role=mint` ou `mint+zorin`. Após o FULL, o workflow mede três iterações quentes na mesma máquina até `benchmark_phase`, por omissão o handoff Linux. O relógio frio arranca antes do checkout do harness protegido e termina na fase selecionada, desde que esta seja verificada. Inclui preparação, transferências, verificação de media, arranque e corte Windows, validação do checkpoint e execução. Cada relógio quente começa antes de lançar o runner e acaba depois da verificação e limpeza. A transferência adicional é zero quando a media já está no mesmo runner. O JSON inclui o tempo de parede, os totais separados de preparação Windows e Linux e as medições por fase.
+O relógio começa com o candidato já compilado e exclui a fila e o job anterior de build, comuns ao candidato exato. No `main` autorizado, despachar `gaslux-agent-lifecycle-research.yml` com `run_vm_lifecycle=true`, `benchmark_targeted=true`, `vm_platform=windows11-uefi-gpt` e `vm_role=mint` ou `mint+zorin`. Após o FULL, o workflow mede três iterações quentes na mesma máquina até `benchmark_phase`, por omissão o handoff Linux. O relógio frio arranca antes do checkout do harness protegido e termina na fase selecionada, desde que esta seja verificada. Inclui preparação, transferências, verificação de media, arranque e corte Windows, validação do checkpoint e execução. Cada relógio quente começa antes de lançar o runner e acaba depois da verificação e limpeza. A transferência adicional é zero quando a media já está no mesmo runner. O JSON inclui o tempo de parede, os totais separados de preparação Windows e Linux e as medições por fase.
 
 Cada job fornece uma amostra fria. Para verificar a meta de 70%, recolher pelo menos três jobs bem-sucedidos por cenário e comparar as medianas frias e quentes com a mesma combinação de distro, Windows, produto, runner e aceleração. Um collector que falha por timeout não entra na amostra. A contenção de esperas em falhas aparece apenas como diagnóstico. Em TARGETED, a verificação de preparação calcula SHA-256 uma vez por cópia imutável do checkpoint e rejeita alteração da identidade, tamanho, mtime ou ctime antes do arranque. Após QEMU, o controlador volta a ler e verificar criptograficamente o corte e a origem. FULL conserva a verificação independente.
 
@@ -46,13 +46,24 @@ O formato atual vincula os inodes e os caminhos locais das camadas à origem. Um
 
 ## Benchmark independente
 
-No workflow existente `gaslux-vm-matrix.yml`, o input `performance_benchmark=true` executa três pares Zorin em runners padrão, com um máximo de dois em simultâneo. Cada par mede a preparação e transferência da ISO, a origem e o handoff inicial, depois retoma o mesmo corte num novo overlay. Ambos os handoffs exigem kernel observado, QMP/VNC/SSH ligados ao processo correto e um evento QMP de shutdown limpo iniciado pelo guest com saída zero. Na retoma, o marcador real `zorin login:` permite pedir o shutdown ACPI imediatamente. Os timeouts do probe mantêm-se. Estes pares usam Linux real e medem o percurso de prova do controlador. O benchmark do produto precisa do corte Windows genuíno no laboratório protegido.
+No workflow existente `gaslux-vm-matrix.yml`, o input `performance_benchmark=true` executa três pares Zorin em runners padrão. A série TCG usa até dois jobs em simultâneo e a série `performance_benchmark_accel=kvm` usa um. A segunda exige KVM confirmado por QMP em todos os boots e usa o mesmo marcador e protocolo de shutdown nos dois lados. Cada par mede a preparação e transferência da ISO, a origem e o handoff inicial, depois retoma o mesmo corte num novo overlay. Ambos os handoffs exigem kernel observado, QMP/VNC/SSH ligados ao processo correto e um evento QMP de shutdown limpo iniciado pelo guest com saída zero. Na retoma, o marcador real `zorin login:` permite pedir o shutdown ACPI imediatamente. Os timeouts do probe mantêm-se. Estes pares usam Linux real e medem o percurso de prova do controlador. O benchmark do produto precisa do corte Windows genuíno no laboratório protegido.
 
 ## Evidência do controlador
 
 | Distro | QEMU | Arranque e shutdown da origem | Arranque e shutdown da derivação | Resultado |
 | --- | --- | ---: | ---: | --- |
-| Mint 22.3 | TCG | 270,73 s | 280,05 s | [Corte e derivação verificados](https://github.com/LMhdez/gaslux/actions/runs/51992801187/job/160754718141) |
+| Mint 22.3 | TCG | 394,30 s | 389,10 s | [Corte e derivação verificados](https://github.com/LMhdez/gaslux/actions/runs/51994003278/job/160758546565) |
 | Zorin 18.1 | TCG | 387,12 s | 387,19 s | [Corte e derivação verificados](https://github.com/LMhdez/gaslux/actions/runs/51994003278/job/160758546260) |
 
-A [matriz de prova pública](https://github.com/LMhdez/gaslux/actions/runs/51994003278) despachou as duas distribuições em paralelo. Os [contratos do harness](https://github.com/LMhdez/gaslux/actions/runs/51995185153/job/160762286862) passaram 154 testes, incluindo duas aberturas de um checkpoint em QEMU real e testes negativos de token, transação, commit, media e OVMF. O benchmark de 70% continua por demonstrar.
+A [matriz de prova pública](https://github.com/LMhdez/gaslux/actions/runs/51994003278) executou as duas distribuições em paralelo e terminou com sucesso em ambas.
+
+| Série pública Zorin | Pares bem-sucedidos | Mediana fria | Mediana de retoma | Redução |
+| --- | ---: | ---: | ---: | ---: |
+| [TCG, caminho inicial do probe](https://github.com/LMhdez/gaslux/actions/runs/51998303748) | 3 | 842,51 s | 296,68 s | 64,79% |
+| [KVM, protocolo de shutdown igual](https://github.com/LMhdez/gaslux/actions/runs/52000756376) | 3 | 180,89 s | 56,69 s | 68,66% |
+
+| [KVM, observação de prontidão sem espera fixa na retoma](https://github.com/LMhdez/gaslux/actions/runs/52002354846) | 3 | 215,53 s | 59,94 s | 72,19% |
+
+A redução é `1 − mediana(retoma) / mediana(execução a frio)`. Na série KVM final, os pares a frio e em retoma foram 203,417/59,942 s, 215,528/67,006 s e 356,176/56,693 s. As três retomas concluíram o arranque da derivação e o shutdown limpo. A transferência adicional na retoma local foi zero. Os tempos frios de preparação e transferência foram 82,006 s, 79,590 s e 241,192 s.
+
+A série final ultrapassou os 70% no cenário público com preparação e transferência completas a frio. Com media e preparação já disponíveis, a mediana fria é 121,41 s e a redução é 50,63%. A retoma da série final foi mais lenta do que a retoma da primeira série KVM. A diferença entre as séries não demonstra um ganho isolado da frequência de observação. O benchmark Windows genuíno continua sem amostras válidas.
