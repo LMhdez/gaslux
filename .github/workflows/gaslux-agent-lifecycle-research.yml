@@ -1074,15 +1074,23 @@ jobs:
               encoding="utf-8",
           )
           PY
+          # Windows mounts the seed only through a real partition table. A bare
+          # FAT "superfloppy" has no MSFT_Partition and no drive letter, so the
+          # guest collector could not find GASLUXSEED. The image is a small MBR
+          # disk with one FAT16 LBA partition, and mtools writes at its offset.
           seed_disk="$WORKDIR/gaslux-seed.img"
-          truncate -s 16M "$seed_disk"
-          mkfs.vfat -n GASLUXSEED "$seed_disk" >/dev/null
-          mcopy -i "$seed_disk" evidence/guest-seed/collect-windows-integrity.ps1 ::/collect-windows-integrity.ps1
-          mcopy -i "$seed_disk" evidence/guest-seed/collect-linux-evidence.sh ::/collect-linux-evidence.sh
-          mcopy -i "$seed_disk" evidence/guest-seed/seed-manifest.json ::/seed-manifest.json
+          seed_offset_sectors=2048
+          seed_offset_bytes=$((seed_offset_sectors * 512))
+          truncate -s 32M "$seed_disk"
+          printf 'label: dos\nstart=%s, type=0e, bootable\n' "$seed_offset_sectors" \
+            | sfdisk -q "$seed_disk"
+          mkfs.vfat -n GASLUXSEED --offset="$seed_offset_sectors" "$seed_disk" >/dev/null
+          mcopy -i "$seed_disk@@$seed_offset_bytes" evidence/guest-seed/collect-windows-integrity.ps1 ::/collect-windows-integrity.ps1
+          mcopy -i "$seed_disk@@$seed_offset_bytes" evidence/guest-seed/collect-linux-evidence.sh ::/collect-linux-evidence.sh
+          mcopy -i "$seed_disk@@$seed_offset_bytes" evidence/guest-seed/seed-manifest.json ::/seed-manifest.json
           test "$(stat -c %s "$product_dir/Libertix.exe")" -lt 12000000
-          mcopy -i "$seed_disk" "$product_dir/Libertix.exe" ::/Libertix.exe
-          mdir -i "$seed_disk" ::/ >/dev/null
+          mcopy -i "$seed_disk@@$seed_offset_bytes" "$product_dir/Libertix.exe" ::/Libertix.exe
+          mdir -i "$seed_disk@@$seed_offset_bytes" ::/ >/dev/null
           chmod 0444 "$seed_disk"
           # A FAT disk cannot start PowerShell. Install only trusted harness
           # code into the disposable Windows overlay, without guest networking.

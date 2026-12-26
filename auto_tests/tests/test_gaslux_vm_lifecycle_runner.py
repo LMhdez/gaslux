@@ -2007,6 +2007,22 @@ finally:
         # The isolation gate keeps its allowlist: port 22 is never allowlisted.
         self.assertNotIn(":22", " ".join(sorted(runner.LOOPBACK_LISTENER_ALLOWLIST)))
 
+    def test_seed_volume_is_a_partitioned_disk_the_guest_can_mount(self):
+        wf_path = Path(__file__).resolve().parents[2] / ".github" / "workflows" / "gaslux-agent-lifecycle-research.yml"
+        text = wf_path.read_text(encoding="utf-8")
+        lifecycle_section = text.split("\n  full-installed-lifecycle:\n", 1)[1]
+        harness_step = lifecycle_section.split(
+            "      - name: Download pinned Linux ISO and run disposable QEMU 6-phase lifecycle harness (no media secrets)\n",
+            1,
+        )[1]
+        # Windows gives a drive letter only to a partition. A bare FAT
+        # superfloppy reported no MSFT_Partition and the product phase failed
+        # closed with 'GASLUX seed volume was not found' (run 51974141990).
+        self.assertIn("sfdisk -q", harness_step)
+        self.assertIn("label: dos", harness_step)
+        self.assertIn('mkfs.vfat -n GASLUXSEED --offset="$seed_offset_sectors"', harness_step)
+        self.assertIn('mcopy -i "$seed_disk@@$seed_offset_bytes"', harness_step)
+
     def test_failed_lifecycle_preserves_sanitized_diagnostics(self):
         wf_path = Path(__file__).resolve().parents[2] / ".github" / "workflows" / "gaslux-agent-lifecycle-research.yml"
         text = wf_path.read_text(encoding="utf-8")

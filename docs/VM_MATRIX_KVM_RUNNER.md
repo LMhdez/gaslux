@@ -1625,6 +1625,8 @@ same guest collector that already emits the integrity markers starts the real
 compiled product in the baseline Windows boot:
 
 1. The collector locates `Libertix.exe` on the `GASLUXSEED` volume, hashes it
+   (the seed image is a small MBR disk with one FAT16 LBA partition: Windows
+   gives a drive letter only to a partition, not to a bare superfloppy)
    and requires the size and the bound SHA-256. The expected digest comes from
    the verified build manifest as `-ExpectedProductSha256`, and a mismatch
    throws before `Start-Process` runs the product. The guest also normalises
