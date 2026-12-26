@@ -112,10 +112,16 @@ class TargetedCheckpointTests(unittest.TestCase):
                     with self.assertRaisesRegex(runner.HarnessError, error):
                         runner.open_targeted_cut(**{**call, **changes})
 
-            verified_cut, _ = runner.open_targeted_cut(**call)
             for index in range(2):
-                child = controller.create_linux_child_overlay(verified_cut, root / f"child-{index}.qcow2")
-                controller.verify_linux_child_overlay(child, cut)
+                preparation = controller.CheckpointPreparationHashes()
+                with mock.patch.object(controller, "sha256_file", wraps=controller.sha256_file) as digest:
+                    verified_cut, _ = runner.open_targeted_cut(**call, preparation=preparation)
+                    child = controller.create_linux_child_overlay(
+                        verified_cut, root / f"child-{index}.qcow2", preparation=preparation,
+                    )
+                    controller.verify_linux_child_overlay(child, cut, preparation=preparation)
+                for layer in cut.layers:
+                    self.assertEqual(digest.call_args_list.count(mock.call(directory / layer.copy_name)), 1)
                 child_vars = root / f"child-{index}.fd"
                 shutil.copyfile(directory / controller.CHECKPOINT_OVMF_VARS_NAME, child_vars)
                 self.launch_paused(root, child.path, code, child_vars, f"child-{index}")
@@ -127,6 +133,13 @@ class TargetedCheckpointTests(unittest.TestCase):
                 with self.assertRaisesRegex(runner.HarnessError, "linux_child_changed"):
                     controller.verify_linux_child_overlay(child, cut)
             runner.open_targeted_cut(**call)
+            # Byte-for-byte restoration on a different runner cannot recreate
+            # the source inode bound to the stopped Windows transaction.
+            saved = overlay.rename(root / "retained-source.qcow2")
+            shutil.copyfile(saved, overlay)
+            with self.assertRaisesRegex(runner.HarnessError, "overlay_changed_after_cut"):
+                runner.open_targeted_cut(**call)
+            saved.replace(overlay)
             (directory / controller.CHECKPOINT_OVMF_VARS_NAME).write_bytes(b"tampered")
             with self.assertRaisesRegex(runner.HarnessError, "ovmf_changed"):
                 runner.open_targeted_cut(**call)
