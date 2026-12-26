@@ -1979,6 +1979,67 @@ finally:
         self.assertNotIn("--run-product", probe)
         self.assertNotIn("qemu-system", probe)
 
+    def test_host_ssh_is_stopped_before_the_guest_nic(self):
+        wf_path = Path(__file__).resolve().parents[2] / ".github" / "workflows" / "gaslux-agent-lifecycle-research.yml"
+        text = wf_path.read_text(encoding="utf-8")
+        lifecycle_section = text.split("\n  full-installed-lifecycle:\n", 1)[1]
+        harness_step = "      - name: Download pinned Linux ISO and run disposable QEMU 6-phase lifecycle harness (no media secrets)\n"
+        ssh_step = lifecycle_section.split(
+            "      - name: Stop host SSH service and socket activation before any guest gets a NIC\n",
+            1,
+        )[1].split("      - name: Download the SHA-bound compiled product\n", 1)[0]
+        # The hosted runner's sshd listens on 0.0.0.0:22 and [::]:22, which the
+        # guest reaches through the user-net gateway 10.0.2.2. Stop, disable
+        # and mask both the service and its socket activation before QEMU.
+        self.assertIn("ssh.service", ssh_step)
+        self.assertIn("ssh.socket", ssh_step)
+        self.assertIn('sudo systemctl stop "$unit"', ssh_step)
+        self.assertIn('sudo systemctl disable "$unit"', ssh_step)
+        self.assertIn('sudo systemctl mask "$unit"', ssh_step)
+        self.assertIn("test \"$ssh_units\" -gt 0", ssh_step)
+        self.assertIn('lifecycle.host_loopback_listeners()', ssh_step)
+        self.assertIn("unexpected host loopback listeners before the guest NIC", ssh_step)
+        self.assertNotIn("secrets.", ssh_step)
+        self.assertLess(
+            lifecycle_section.index("Stop host SSH service and socket activation"),
+            lifecycle_section.index(harness_step),
+        )
+        # The isolation gate keeps its allowlist: port 22 is never allowlisted.
+        self.assertNotIn(":22", " ".join(sorted(runner.LOOPBACK_LISTENER_ALLOWLIST)))
+
+    def test_failed_lifecycle_preserves_sanitized_diagnostics(self):
+        wf_path = Path(__file__).resolve().parents[2] / ".github" / "workflows" / "gaslux-agent-lifecycle-research.yml"
+        text = wf_path.read_text(encoding="utf-8")
+        lifecycle_section = text.split("\n  full-installed-lifecycle:\n", 1)[1]
+        diagnostics = lifecycle_section.split(
+            "      - name: Preserve sanitized lifecycle diagnostics on failure\n",
+            1,
+        )[1].split("      - name: Clean up disposable VM workspace\n", 1)[0]
+        self.assertIn("if: failure() && steps.media.outputs.workdir != ''", diagnostics)
+        self.assertIn("ss -ltn", diagnostics)
+        self.assertIn("evidence/lifecycle-receipt.json", diagnostics)
+        self.assertIn("network_isolation_verified", diagnostics)
+        self.assertIn("missing_markers", diagnostics)
+        # Diagnostics stay sanitized: no credential, media URL or image path.
+        self.assertNotIn("secrets.", diagnostics)
+        self.assertNotIn("MEDIA_URL", diagnostics)
+        self.assertNotIn("R2_", diagnostics)
+        self.assertNotIn(".qcow2", diagnostics)
+        self.assertNotIn("upload-artifact", diagnostics)
+
+    def test_workflow_contract_step_installs_the_ledger_validator(self):
+        wf_path = Path(__file__).resolve().parents[2] / ".github" / "workflows" / "gaslux-agent-lifecycle-research.yml"
+        text = wf_path.read_text(encoding="utf-8")
+        contract = text.split("\n  workflow_contract:\n", 1)[1]
+        seed_step = contract.split("      - name: Realize disposable seed disks on QEMU q35 and pc\n", 1)[1].split(
+            "      - name: Validate real current-dev research entrypoints", 1
+        )[0]
+        self.assertIn("python3-jsonschema", seed_step)
+        self.assertLess(
+            seed_step.index("python3-jsonschema"),
+            seed_step.index("test_gaslux_vm_*.py"),
+        )
+
     def test_candidate_mint_probe_is_isolated_from_private_lifecycle(self):
         wf_path = Path(__file__).resolve().parents[2] / ".github" / "workflows" / "gaslux-agent-lifecycle-research.yml"
         text = wf_path.read_text(encoding="utf-8")

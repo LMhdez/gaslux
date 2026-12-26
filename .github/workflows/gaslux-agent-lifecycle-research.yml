@@ -273,12 +273,28 @@ jobs:
       - name: Realize disposable seed disks on QEMU q35 and pc
         if: github.event_name == 'pull_request' && github.base_ref == 'main'
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils ovmf
+          # Keep the apt transcript out of the log so a failing test stays
+          # inside the visible window of the job output.
+          sudo apt-get update -qq >/dev/null
+          sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils ovmf \
+            python3-jsonschema >/dev/null
           command -v qemu-system-x86_64 qemu-img
-          python3 -B -m unittest discover -s auto_tests/tests -p 'test_gaslux_vm_*.py' -v
-          command -v pwsh
-          python3 -B -m unittest auto_tests.tests.test_windows_integrity_collector -v
+          if command -v pwsh; then echo "pwsh present"; else echo "::error::pwsh is missing"; exit 1; fi
+          # Keep the job log short: a verbose 107-test run plus a 17-package
+          # apt transcript pushes the real failure out of the visible window.
+          # The full transcript is still printed when a test fails.
+          vm_status=0
+          {
+            python3 -B -m unittest discover -s auto_tests/tests -p 'test_gaslux_vm_*.py' -v
+            python3 -B -m unittest auto_tests.tests.test_windows_integrity_collector -v
+          } > /tmp/gaslux-vm-tests.log 2>&1 || vm_status=$?
+          if [[ "$vm_status" -ne 0 ]]; then
+            grep -n -E '^(FAIL|ERROR):|^Traceback|^Ran |^(FAILED|OK)\b|Error|assert' \
+              /tmp/gaslux-vm-tests.log | tail -n 80 || tail -n 120 /tmp/gaslux-vm-tests.log
+            echo "::error::VM contract tests failed with exit code $vm_status"
+            exit "$vm_status"
+          fi
+          tail -n 3 /tmp/gaslux-vm-tests.log
       - name: Validate real current-dev research entrypoints before enabling scheduler
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -880,6 +896,44 @@ jobs:
             echo 'Tailscale did not stop; refusing to expose it to the guest' >&2
             exit 1
           fi
+      - name: Stop host SSH service and socket activation before any guest gets a NIC
+        # QEMU user networking maps the guest gateway 10.0.2.2 to the host
+        # loopback. The hosted runner starts sshd on 0.0.0.0:22 and [::]:22,
+        # which the guest could reach. This throwaway runner needs no inbound
+        # SSH, so stop, disable and mask both the unit and its socket
+        # activation, then audit the same listener table the harness audits.
+        shell: bash
+        run: |
+          set -euo pipefail
+          ssh_units=0
+          for unit in ssh.service ssh.socket sshd.service sshd.socket; do
+            if systemctl cat "$unit" >/dev/null 2>&1; then
+              ssh_units=$((ssh_units + 1))
+              sudo systemctl stop "$unit" || true
+              sudo systemctl disable "$unit" || true
+              sudo systemctl mask "$unit" || true
+            fi
+          done
+          test "$ssh_units" -gt 0
+          /usr/bin/python3 -I - <<'PY'
+          import sys
+          from pathlib import Path
+
+          sys.path.insert(0, str(Path("auto_tests/tools").resolve()))
+          import gaslux_vm_lifecycle_runner as lifecycle
+
+          listeners = lifecycle.host_loopback_listeners()
+          unexpected = [
+              item for item in listeners
+              if item not in lifecycle.LOOPBACK_LISTENER_ALLOWLIST
+          ]
+          print("host_loopback_listeners=" + (",".join(listeners) or "none"))
+          if unexpected:
+              raise SystemExit(
+                  "unexpected host loopback listeners before the guest NIC: "
+                  + ", ".join(unexpected)
+              )
+          PY
       - name: Download the SHA-bound compiled product
         uses: actions/download-artifact@v4
         with:
@@ -1097,6 +1151,37 @@ jobs:
             echo "Owned EFI source SHA-256 unchanged: $live_efi_sha"
           fi
           exit "$runner_rc"
+      - name: Preserve sanitized lifecycle diagnostics on failure
+        # Keep only host-side facts that cannot expose the private media: the
+        # loopback listener table and the per-phase gate results. Never print
+        # the media URL, R2 keys, tokens, unattended passwords or any image.
+        if: failure() && steps.media.outputs.workdir != ''
+        shell: bash
+        run: |
+          set -uo pipefail
+          echo "::group::Host loopback listeners after the failure"
+          ss -ltn || true
+          echo "::endgroup::"
+          if [[ -f evidence/lifecycle-receipt.json ]]; then
+            jq '{
+              status,
+              distro,
+              firmware,
+              full_lifecycle_verified,
+              network_isolation_verified,
+              product: {
+                executed: .product.executed,
+                verified: .product.verified,
+                ack_consumed: .product.ack_consumed,
+                product_exit_code: .product.product_exit_code
+              },
+              phases: [.phases[] | {
+                phase, executed, verified, skip_reason, missing_markers
+              }]
+            }' evidence/lifecycle-receipt.json || true
+          else
+            echo "no lifecycle receipt was written"
+          fi
       - name: Clean up disposable VM workspace
         if: always() && steps.media.outputs.workdir != ''
         env:
