@@ -61,7 +61,6 @@ A [matriz de prova pública](https://github.com/LMhdez/gaslux/actions/runs/51994
 | --- | ---: | ---: | ---: | ---: |
 | [TCG, caminho inicial do probe](https://github.com/LMhdez/gaslux/actions/runs/51998303748) | 3 | 842,51 s | 296,68 s | 64,79% |
 | [KVM, protocolo de shutdown igual](https://github.com/LMhdez/gaslux/actions/runs/52000756376) | 3 | 180,89 s | 56,69 s | 68,66% |
-
 | [KVM, observação de prontidão sem espera fixa na retoma](https://github.com/LMhdez/gaslux/actions/runs/52002354846) | 3 | 215,53 s | 59,94 s | 72,19% |
 
 A redução é `1 − mediana(retoma) / mediana(execução a frio)`. Na série KVM final, os pares a frio e em retoma foram 203,417/59,942 s, 215,528/67,006 s e 356,176/56,693 s. As três retomas concluíram o arranque da derivação e o shutdown limpo. A transferência adicional na retoma local foi zero. Os tempos frios de preparação e transferência foram 82,006 s, 79,590 s e 241,192 s.
