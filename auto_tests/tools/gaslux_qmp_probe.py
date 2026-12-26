@@ -236,7 +236,7 @@ def _prove_and_shut_down(*, argv: list[str], qmp, vnc, ssh,
                          serial: Path, serial_socket: Path,
                          frames_dir: Path, frame_prefix: str,
                          ready_for_acpi: str | None = None, accel: str = "tcg",
-                         checkpoint_id: str | None = None) -> dict[str, Any]:
+                         checkpoint_id: str | None = None, resume: bool = False) -> dict[str, Any]:
     """Launch one QEMU, prove all three endpoints, then require a clean poweroff.
 
     No key is sent during the RFB handshake. The probe waits for the kernel and
@@ -279,16 +279,23 @@ def _prove_and_shut_down(*, argv: list[str], qmp, vnc, ssh,
                 client.connect(vnc.address)
                 handshake = controller.vnc_console_client(client, timeout=30)
 
+                poll_seconds = 1.0 if resume else 5.0
+
                 def dump_poll(count: int) -> None:
-                    if count % 12 == 0:
+                    if count % int(60 / poll_seconds) == 0:
                         _screen_dump(
                             monitor,
                             frames_dir / f"{frame_prefix}-boot-{count:03d}.ppm")
 
                 progress.advance(f"{frame_prefix}_kernel", "qmp_vnc_ssh_peers_verified")
-                stages["kernel"] = _wait_for_kernel(serial, on_poll=dump_poll)
+                stages["kernel"] = _wait_for_kernel(
+                    serial, on_poll=dump_poll, poll_seconds=poll_seconds,
+                    grace_seconds=0.0 if resume else BOOT_GRACE_SECONDS,
+                )
                 progress.advance(f"{frame_prefix}_guest_ready", "kernel_confirmed")
-                stages["login"] = _wait_for_login(serial, login_marker=ready_for_acpi or LOGIN_MARKER)
+                stages["login"] = _wait_for_login(
+                    serial, login_marker=ready_for_acpi or LOGIN_MARKER, poll_seconds=poll_seconds,
+                )
                 if ready_for_acpi and not stages["login"]["login_prompt_seen"]:
                     raise controller.CheckpointError("live_guest_not_ready_for_acpi")
                 stages["booted_frame"] = _screen_dump(
@@ -456,7 +463,8 @@ def run_probe(work: Path, iso: Path, iso_sha256: str, *, distro: str = "mint",
         # The source guest shut down cleanly, so its QEMU process has exited.
         allow_exited_process=True,
     )
-    def boot_child(prefix: str, *, ready_for_acpi: str | None = None) -> tuple[dict, float]:
+    def boot_child(prefix: str, *, ready_for_acpi: str | None = None,
+                   resume: bool = False) -> tuple[dict, float]:
         loaded = controller.load_verified_checkpoint(checkpoint.directory)
         controller.verify_pre_linux_checkpoint(
             loaded, run_id=run_id, candidate_head=candidate_head,
@@ -483,7 +491,7 @@ def run_probe(work: Path, iso: Path, iso_sha256: str, *, distro: str = "mint",
             argv=child_argv, qmp=child_qmp, vnc=child_vnc, ssh=ssh,
             serial=work / f"{prefix}-serial.log", serial_socket=serial_socket,
             frames_dir=work, frame_prefix=prefix, ready_for_acpi=ready_for_acpi, accel=benchmark_accel,
-            checkpoint_id=loaded.checkpoint_id,
+            checkpoint_id=loaded.checkpoint_id, resume=resume,
         )
         elapsed = time.monotonic() - child_started
         controller.verify_linux_child_overlay(child, loaded, after_guest_writes=True)
@@ -498,7 +506,7 @@ def run_probe(work: Path, iso: Path, iso_sha256: str, *, distro: str = "mint",
         if controller.sha256_file(iso) != iso_sha256:
             raise controller.CheckpointError("probe_iso_sha256_mismatch")
         third, warm_boot_seconds = boot_child(
-            "warm", ready_for_acpi=login_marker,
+            "warm", ready_for_acpi=login_marker, resume=True,
         )
         benchmark = {
             "cold_end_to_end_seconds": round(cold_end - benchmark_started, 3),
