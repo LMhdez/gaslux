@@ -1,0 +1,35 @@
+# PERFORMANCE-01
+
+## Baseline
+
+Base inspecionada: `51e53387d2803e4e931d2becba47532878c9fca2`. Os tempos abaixo são a duração dos passos registada pela API de Actions e, quando indicado, o relógio monotónico do recibo do harness. Todos os runs pediram Windows 11 UEFI/GPT e Mint.
+
+| Run | Preparar, descarregar e verificar Windows | Passo Linux ISO e lifecycle | Fase Windows no recibo | Aceleração |
+| --- | ---: | ---: | ---: | --- |
+| [51971409004](https://github.com/LMhdez/gaslux/actions/runs/51971409004) | 145 s | 373 s | 118,64 s, falhou no collector | KVM |
+| [51974141990](https://github.com/LMhdez/gaslux/actions/runs/51974141990) | 266 s | 777 s | 101,94 s, falhou no collector | KVM |
+| [51982134952](https://github.com/LMhdez/gaslux/actions/runs/51982134952) | 226 s | Em execução na inspeção | Recibo indisponível na inspeção | Pendente |
+
+A mediana do passo Windows foi 226 s. Os dois recibos usam a opção explícita `-accel kvm`, chegaram ao collector e não têm fallback TCG na linha de comando. Nenhum destes dois recibos contém uma medição bem-sucedida de instalação, reinício Linux, atualização ou rollback. O passo agregado inclui download da ISO, bootstrap e seed, além de QEMU. A diferença entre o passo e a fase Windows não permite atribuir segundos a cada operação. Nenhum valor desta tabela é uma amostra de uma iteração que chegou ao handoff.
+
+O workflow mede agora download, hash de transporte, descompressão e hash QCOW2 em separado. Mede também download da ISO, preparação EFI e preparação do guest. O runner emite o hash e as fases do guest com tempo monotónico, confirma a aceleração com QMP e repete o último marco confirmado a cada 30 segundos. A fase de atualização divide a aplicação e a verificação após reboot. O boot Windows pós-uninstall tem uma fase própria.
+
+## Três níveis
+
+- **FAST** executa `python3 -B -m unittest discover -s auto_tests/tests -p 'test_gaslux_vm_*.py' -v` e `python3 -B -m unittest auto_tests.tests.test_gaslux_qemu_checkpoint_controller -v` no job `lifecycle_contract` do workflow existente `gaslux-vm-matrix.yml`. Os contratos abrem duas derivações reais com QEMU/QMP e testam rejeições de token, transação, configuração, commit, ISO e OVMF.
+- **TARGETED** usa o corte anterior ao handoff Linux. A opção `--save-targeted-checkpoint` conserva o corte que passou o binding do produto real, o ACK, os documentos offline e a verificação de identidade e geometria Windows. Usar `--resume-targeted TOKEN --checkpoint-transaction-id ID --target-phase FASE` com os mesmos argumentos de origem e um novo diretório de evidência. Executa a sequência real desde `linux_install_handoff` até à fase pedida, inclusive. Windows, atualização e rollback executam as verificações normais quando fazem parte da sequência. A referência histórica serve à comparação de integridade e é mantida fora dos resultados executados. Cada tentativa tem um ID e um overlay próprios.
+- **FULL** é o caminho por omissão de `gaslux_vm_lifecycle_runner.py`. Arranca com Windows, executa as seis fases e aplica os gates já existentes para release. O workflow protegido aceita `vm_role=mint+zorin` com UEFI/GPT para usar dois runners padrão. BIOS/MBR continua fora do lifecycle instrumentado. A matriz segue o catálogo atual e não habilita novos backends.
+
+O token SHA-256 fixa os metadados privados e o manifesto do controlador. O runner rejeita divergências no commit do produto e do harness, media, firmware, seed, perfil QEMU, dependências instaladas, identidade de origem ou transação. O checkout de harness tem de ter os ficheiros rastreados limpos. O corte continua no workspace do runner que o criou. O controlador verifica as cópias e a cadeia de origem. Cada tentativa grava num overlay derivado e numa cópia de OVMF VARS. A limpeza do job remove o workspace privado. A concorrência entre distribuições fica limitada a dois runners públicos padrão, uma VM por runner.
+
+## Media
+
+O R2 e o transporte alternativo continuam no ambiente protegido existente. A imagem Windows, os seus overlays e os checkpoints ficam no workspace privado. O upload do job protegido é restrito a JSON produzido pelo workflow. O objeto comprimido mantém a sua própria verificação e a QCOW2 descomprimida tem de corresponder à referência confiável. Para media já em QCOW2, o mesmo hash calculado no transporte serve de referência; o runner volta a verificar a cadeia antes do arranque. A ISO Linux fica local ao runner e volta a ser verificada pelo runner em cada tentativa. O bootstrap apenas constrói o disco GRUB e prescinde da leitura do ficheiro ISO.
+
+O produto valida a ISO pela publicação assinada e usa um caminho de download pertencente ao plano. O harness resolve outro ponto de entrada a partir do catálogo do checkout confiável. Partilhar bytes entre os dois exige provar que tamanho, SHA-256 e identidade do artefacto coincidem, e manter a verificação independente dos dois consumidores. A revisão não introduz uma montagem host↔Windows nem modifica o downloader do produto. Os jobs de distribuições distintas continuam a obter a imagem Windows separadamente para manter a proveniência e o isolamento nos runners efémeros.
+
+## Benchmark protegido
+
+No `main` autorizado, despachar `gaslux-agent-lifecycle-research.yml` com `run_vm_lifecycle=true`, `benchmark_targeted=true`, `vm_platform=windows11-uefi-gpt` e `vm_role=mint` ou `mint+zorin`. Após o FULL, o workflow corre três handoffs quentes na mesma máquina e exporta apenas as medições resumidas. O comparador por job usa o tempo de runner da única amostra fria até ao handoff e a mediana das três quentes. Para testar a meta de 70%, recolher pelo menos três jobs válidos por cenário e comparar as medianas frias e quentes com a mesma combinação de distro, Windows, produto, runner e aceleração. Medir a preparação externa à parte e só somar tempos quando o cenário correspondente realmente os repetir.
+
+O job privado só executa harness do `main` confiável. O job público de contratos da branch tem autorização para arrancar QEMU com discos de teste. A prova de live boot usa as ISOs públicas reais de Mint e Zorin e não conta para a redução de tempo do lifecycle Windows. A aceitação operacional exige o FULL protegido.

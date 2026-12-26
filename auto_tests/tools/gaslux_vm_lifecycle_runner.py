@@ -2198,11 +2198,9 @@ def _run_lifecycle(args: argparse.Namespace, progress: LifecycleProgress) -> dic
             )]
 
         for phase_index, phase in enumerate(phases):
-            progress.advance(
-                phase.name,
-                (phase_results[-1].get("failure_diagnosis") or phase_results[-1].get("reason") or
-                 "phase_skipped") if phase_results else "guest_prepared",
-            )
+            previous = phase_results[-1] if phase_results else {}
+            progress.advance(phase.name, previous.get("failure_diagnosis") or
+                             previous.get("skip_reason") or "guest_prepared")
             serial_log = evidence_dir / f"{phase.name}-serial.log"
             if not args.dry_run:
                 serial_log.unlink(missing_ok=True)
@@ -3298,6 +3296,11 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     except HarnessError as exc:
         print(f"GASLUX_LIFECYCLE_ERROR: {exc}", file=sys.stderr)
+        return 2
+    except (OSError, ValueError, subprocess.SubprocessError) as exc:
+        # Host errors can include command arguments or path details. Report the
+        # type here and retain the current phase in the progress stream.
+        print(f"GASLUX_LIFECYCLE_ERROR: {type(exc).__name__}", file=sys.stderr)
         return 2
 
 
