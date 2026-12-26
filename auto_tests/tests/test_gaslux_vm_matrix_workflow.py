@@ -93,7 +93,11 @@ class VmMatrixWorkflowTests(unittest.TestCase):
         self.assertIn("test_windows_integrity_collector", job)
         self.assertIn("Invoke-Pester -Path './PowerShell.Tests'", job)
         self.assertIn("FailedCount -ne 0", job)
-        self.assertIn("continue-on-error: true", job)
+        self.assertNotIn("continue-on-error", job)
+        # The safety suite needs .NET Framework: CodeDom fixture compilation
+        # and Add-Type of the native helper fail on a pwsh host.
+        self.assertIn("shell: powershell", job)
+        self.assertIn("Install-Module Pester -RequiredVersion 5.7.1", job)
         contract = self.text.split("\n  lifecycle_contract:\n", 1)[1]
         self.assertIn("github.event_name == 'workflow_dispatch'", contract)
         self.assertIn("startsWith(github.ref, 'refs/heads/fix/611-lifecycle-final-r6')", contract)
@@ -140,6 +144,9 @@ class VmMatrixWorkflowTests(unittest.TestCase):
         self.assertIn(".product.executed == true", lifecycle)
         self.assertIn(".product.plan_geometry_verified == true", lifecycle)
         self.assertIn(".windows_plan_geometry_verified == true", lifecycle)
+        self.assertIn(".checkpoint_chain.verified == true", lifecycle)
+        self.assertIn('(.product.accepted_ack | has("checkpointId") | not)', lifecycle)
+        self.assertIn("controller_checkpoint_ack.accepted_product_ack.sha256", lifecycle)
         self.assertIn(
             "(.product.controller_checkpoint_id == .pre_linux_checkpoint.checkpoint_id)",
             lifecycle,

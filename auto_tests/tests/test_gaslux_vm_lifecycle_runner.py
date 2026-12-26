@@ -1978,13 +1978,17 @@ class ExecutedProductTests(unittest.TestCase):
         }
 
     def _run(self) -> dict:
+        ack = {"schemaVersion": 1, "sequence": 2, "transactionId": "a" * 32}
+        raw = json.dumps(ack, separators=(",", ":")).encode("utf-8")
         return {
             "executed": True,
             "transaction_id": "a" * 32,
             "exe_sha256": "b" * 64,
             "sequence": 2,
             "stages": ["compatibility-running", "reboot-ready"],
-            "ack": {"schemaVersion": 1, "sequence": 2, "transactionId": "a" * 32},
+            "ack": ack,
+            "ack_sha256": hashlib.sha256(raw).hexdigest(),
+            "ack_raw_b64": base64.b64encode(raw).decode("ascii"),
             "plan_sha256": "2" * 64,
             "ledger_sha256": "3" * 64,
             "baseline_sha256": "4" * 64,
@@ -2068,3 +2072,179 @@ class ExecutedProductTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CheckpointChainTests(unittest.TestCase):
+    """The product ACK and the controller receipt are separate documents."""
+
+    RUN_ID = "run-20261226-01"
+    TXN = "0123456789abcdef0123456789abcdef"
+    ACK_SHA = "a" * 64
+    PLAN_SHA = "b" * 64
+    LEDGER_SHA = "c" * 64
+    BASELINE_SHA = "d" * 64
+
+    def _checkpoint(self, tmp_path: Path):
+        controller = runner.checkpoint_controller
+        layer = controller.CheckpointLayer(
+            index=0, role="top", source_path="/w/overlay.qcow2",
+            copy_name="overlay.qcow2", dev=1, ino=2, size=3,
+            sha256="e" * 64, header_version=3, virtual_size=1 << 30,
+            backing_path=None,
+        )
+        checkpoint = controller.PreLinuxCheckpoint(
+            run_id=self.RUN_ID, candidate_head="f" * 40, platform="linux",
+            distro="mint", iso_sha256="1" * 64, layers=(layer,),
+            ovmf={"vars": None, "code_sha256": None}, transport={},
+            process={}, source={"authenticated": True, "sha256": "2" * 64,
+                                "reason": None},
+            directory=tmp_path, checkpoint_id="", transaction_id=self.TXN,
+        )
+        return controller.PreLinuxCheckpoint(
+            **{**checkpoint.__dict__, "checkpoint_id": checkpoint.computed_id()}
+        )
+
+    def _plan(self):
+        return {
+            "planId": self.TXN,
+            "runtime": {"recoveryRunId": self.TXN},
+            "disk": {"number": 0, "uniqueId": "0123456789abcdef"},
+        }
+
+    def _state(self):
+        return {"planId": self.TXN}
+
+    def _ack(self):
+        return {"schemaVersion": 1, "sequence": 4, "transactionId": self.TXN}
+
+    def _product(self, checkpoint):
+        controller = runner.checkpoint_controller
+        ack = self._ack()
+        raw = json.dumps(ack, separators=(",", ":")).encode("utf-8")
+        ack_sha = hashlib.sha256(raw).hexdigest()
+        product = {
+            "executed": True,
+            "transaction_id": self.TXN,
+            "accepted_ack": ack,
+            "accepted_ack_sha256": ack_sha,
+            "accepted_ack_raw_b64": base64.b64encode(raw).decode("ascii"),
+            "plan_sha256": self.PLAN_SHA,
+            "ledger_sha256": self.LEDGER_SHA,
+            "baseline_sha256": self.BASELINE_SHA,
+        }
+        receipt = controller.build_controller_checkpoint_ack(
+            run_id=self.RUN_ID, accepted_ack=ack,
+            accepted_ack_sha256=ack_sha, plan=self._plan(),
+            state=self._state(), checkpoint=checkpoint,
+            plan_sha256=self.PLAN_SHA, ledger_sha256=self.LEDGER_SHA,
+            baseline_sha256=self.BASELINE_SHA,
+        )
+        return product, receipt
+
+    def test_chain_binds_product_ack_to_the_later_controller_receipt(self):
+        controller = runner.checkpoint_controller
+        with tempfile.TemporaryDirectory() as raw_dir:
+            checkpoint = self._checkpoint(Path(raw_dir))
+            product, receipt = self._product(checkpoint)
+            self.assertNotIn("checkpointId", product["accepted_ack"])
+            self.assertEqual(receipt["checkpoint_id"], checkpoint.checkpoint_id)
+            self.assertTrue(receipt["linux_media_authorized"])
+            self.assertEqual(
+                receipt["accepted_product_ack"]["sha256"],
+                product["accepted_ack_sha256"],
+            )
+            chain = controller.verify_checkpoint_chain(
+                run_id=self.RUN_ID, product=product, controller_ack=receipt,
+                plan=self._plan(), state=self._state(), checkpoint=checkpoint,
+            )
+            self.assertTrue(chain["verified"], chain["steps"])
+            self.assertGreaterEqual(len(chain["steps"]), 7)
+
+            # An enriched product ACK is refused: the host must not present its
+            # own document as accepted by the product.
+            enriched = {**product["accepted_ack"], "checkpointId": checkpoint.checkpoint_id}
+            with self.assertRaises(Exception):
+                controller.build_controller_checkpoint_ack(
+                    run_id=self.RUN_ID, accepted_ack=enriched,
+                    accepted_ack_sha256=product["accepted_ack_sha256"],
+                    plan=self._plan(), state=self._state(), checkpoint=checkpoint,
+                    plan_sha256=self.PLAN_SHA, ledger_sha256=self.LEDGER_SHA,
+                    baseline_sha256=self.BASELINE_SHA,
+                )
+
+    def test_chain_rejects_a_receipt_that_quotes_another_ack(self):
+        controller = runner.checkpoint_controller
+        with tempfile.TemporaryDirectory() as raw_dir:
+            checkpoint = self._checkpoint(Path(raw_dir))
+            product, receipt = self._product(checkpoint)
+            receipt["accepted_product_ack"]["sha256"] = "9" * 64
+            chain = controller.verify_checkpoint_chain(
+                run_id=self.RUN_ID, product=product, controller_ack=receipt,
+                plan=self._plan(), state=self._state(), checkpoint=checkpoint,
+            )
+            self.assertFalse(chain["verified"])
+            failed = {step["step"] for step in chain["steps"] if not step["verified"]}
+            self.assertIn("controller_receipt_quotes_ack", failed)
+
+    def test_chain_rejects_another_run_or_transaction(self):
+        controller = runner.checkpoint_controller
+        with tempfile.TemporaryDirectory() as raw_dir:
+            checkpoint = self._checkpoint(Path(raw_dir))
+            product, receipt = self._product(checkpoint)
+            other_run = controller.verify_checkpoint_chain(
+                run_id="run-other", product=product, controller_ack=receipt,
+                plan=self._plan(), state=self._state(), checkpoint=checkpoint,
+            )
+            self.assertFalse(other_run["verified"])
+            self.assertIn(
+                "checkpoint_binding",
+                {step["step"] for step in other_run["steps"] if not step["verified"]},
+            )
+            other_txn = {**product, "transaction_id": "3" * 32}
+            wrong = controller.verify_checkpoint_chain(
+                run_id=self.RUN_ID, product=other_txn, controller_ack=receipt,
+                plan=self._plan(), state=self._state(), checkpoint=checkpoint,
+            )
+            self.assertFalse(wrong["verified"])
+
+
+class GuestNetworkIsolationTests(unittest.TestCase):
+
+    def test_audit_accepts_only_dns_stubs_and_fails_closed(self):
+        with mock.patch.object(
+            runner, "host_loopback_listeners",
+            return_value=["127.0.0.53:53", "127.0.0.54:53"],
+        ):
+            audit = runner.audit_guest_network_isolation()
+        self.assertTrue(audit["isolated"])
+        self.assertEqual(audit["unexpected_host_loopback_listeners"], [])
+        self.assertFalse(audit["host_forwarding"])
+        self.assertEqual(audit["inbound_ports"], [])
+
+        with mock.patch.object(
+            runner, "host_loopback_listeners",
+            return_value=["127.0.0.53:53", "127.0.0.1:22"],
+        ):
+            audit = runner.audit_guest_network_isolation()
+        self.assertFalse(audit["isolated"])
+        self.assertEqual(audit["unexpected_host_loopback_listeners"], ["127.0.0.1:22"])
+
+    def test_listener_audit_parses_proc_net_tcp(self):
+        tcp = (
+            "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n"
+            "   0: 0100007F:0016 00000000:0000 0A 00000000:00000000 00:00000000 00000000     0        0 1 1\n"
+            "   1: 3500007F:0035 00000000:0000 0A 00000000:00000000 00:00000000 00000000     0        0 2 1\n"
+            "   2: 0100007F:1F90 0100007F:D431 01 00000000:00000000 00:00000000 00000000     0        0 3 1\n"
+        )
+        real_read_text = Path.read_text
+
+        def fake_read_text(self, *args, **kwargs):
+            if str(self) == "/proc/net/tcp":
+                return tcp
+            if str(self) == "/proc/net/tcp6":
+                return tcp.splitlines()[0] + "\n"
+            return real_read_text(self, *args, **kwargs)
+
+        with mock.patch.object(Path, "read_text", fake_read_text):
+            listeners = runner.host_loopback_listeners()
+        self.assertEqual(listeners, ["127.0.0.1:22", "127.0.0.53:53"])

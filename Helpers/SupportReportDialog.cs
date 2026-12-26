@@ -10,6 +10,16 @@ namespace Libertix.Support
     {
         public static void Show(string title, string message)
         {
+            // An unattended session has no user who could close a modal window.
+            // Log the report and return so the product can exit or publish its
+            // failure instead of hanging in session 0.
+            App app = System.Windows.Application.Current as App;
+            if (app?.RuntimeOptions?.Unattended != null)
+            {
+                Libertix.Helpers.ApplicationLogger.Write(
+                    "Support dialog suppressed for unattended automation: " + title + " " + message);
+                return;
+            }
             var labels = SupportReport.Labels(CultureInfo.CurrentUICulture.TwoLetterISOLanguageName);
             using (var dialog = new Form { Text = title, Width = 780, Height = 520,
                 StartPosition = FormStartPosition.CenterScreen, MinimizeBox = false })

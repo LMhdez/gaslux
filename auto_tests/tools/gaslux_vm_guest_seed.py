@@ -415,9 +415,32 @@ function Get-SeedDriveRoot {
   throw "GASLUX seed volume was not found"
 }
 
-function Write-AckFile([string]$Path, [int]$Sequence, [string]$TransactionId) {
+function Get-SystemDiskConsentKey {
+  # The consent names the disk the product itself verified, read here in the
+  # same guest through the same preflight source (Get-Disk.UniqueId). The
+  # product independently rejects a consent that does not match its plan.
+  $letter = ($env:SystemDrive).TrimEnd('\')
+  if ($letter -cnotmatch '^[A-Z]$') { throw "Invalid system drive letter" }
+  $partition = Get-Partition -DriveLetter $letter -ErrorAction Stop
+  $disk = Get-Disk -Number $partition.DiskNumber -ErrorAction Stop
+  $uniqueId = [string]$disk.UniqueId
+  if ([string]::IsNullOrWhiteSpace($uniqueId)) { $uniqueId = [string]$disk.SerialNumber }
+  if ($uniqueId -cnotmatch '^[A-Za-z0-9][A-Za-z0-9._:{}-]{1,255}$') {
+    throw "The verified system disk identity cannot be bound to a destructive consent"
+  }
+  return ("{0}:{1}" -f [int]$disk.Number, $uniqueId)
+}
+
+function Write-AckFile([string]$Path, [int]$Sequence, [string]$TransactionId, [string]$ConsentDisk) {
   $ack = [ordered]@{
     schemaVersion = 1; sequence = $Sequence; transactionId = $TransactionId
+  }
+  if (-not [string]::IsNullOrWhiteSpace($ConsentDisk)) {
+    # Only the warning stage carries an explicit destructive consent. The
+    # reboot-ready ACK stays exactly the document the product accepted.
+    $ack['consent'] = [ordered]@{
+      transactionId = $TransactionId; disk = $ConsentDisk; operation = 'destructive-install'
+    }
   }
   $temporary = "$Path.tmp"
   [IO.File]::WriteAllText(
@@ -503,7 +526,8 @@ function Start-GasluxProduct {
         if ($sequence -ne $lastSequence + 1) { throw "Product stage sequence skipped" }
         $lastSequence = $sequence
         Send-Serial "GASLUX_PRODUCT_STAGE=$stageName"
-        Write-AckFile $ackPath $sequence $transaction
+        $consentDisk = if ($stageName -ceq 'warning-ready') { Get-SystemDiskConsentKey } else { $null }
+        Write-AckFile $ackPath $sequence $transaction $consentDisk
         if ($stageName -ceq 'reboot-ready') {
           $ackText = [IO.File]::ReadAllText($ackPath)
           Send-Serial "GASLUX_PRODUCT_TXN=$transaction"
@@ -1292,6 +1316,8 @@ def parse_product_run(
         "sequence": observation["sequence"],
         "stages": stages,
         "ack": ack,
+        "ack_sha256": hashlib.sha256(ack_raw).hexdigest(),
+        "ack_raw_b64": base64.b64encode(ack_raw).decode("ascii"),
         "observation": {
             "recoveryRunId": transaction_id,
             "transactionSha256": observation["transactionSha256"],

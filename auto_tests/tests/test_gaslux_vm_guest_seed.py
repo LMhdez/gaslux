@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
 from pathlib import Path
 import tempfile
@@ -753,12 +754,31 @@ class ProductRunTests(unittest.TestCase):
             "schemaVersion": 1, "sequence": 2, "transactionId": "a" * 32,
         })
         self.assertEqual(parsed["observation"]["planSha256"], "2" * 64)
+        raw = base64.b64decode(parsed["ack_raw_b64"], validate=True)
+        self.assertEqual(parsed["ack_sha256"], hashlib.sha256(raw).hexdigest())
+        self.assertEqual(len(parsed["ack_sha256"]), 64)
+
+    def test_collector_sends_destructive_consent_only_for_the_warning_stage(self):
+        script = seed.WINDOWS_COLLECTOR_PS1
+        self.assertIn("function Get-SystemDiskConsentKey", script)
+        self.assertIn("operation = 'destructive-install'", script)
+        self.assertIn(
+            "$consentDisk = if ($stageName -ceq 'warning-ready') { Get-SystemDiskConsentKey } else { $null }",
+            script,
+        )
+        self.assertIn("Write-AckFile $ackPath $sequence $transaction $consentDisk", script)
 
     def test_parse_product_run_rejects_replay_ambiguity_and_forged_ack(self):
         cases = {
             "duplicate_ack": (_product_log(duplicate_ack=True), "1234-1"),
             "checkpoint_in_ack": (
                 _product_log(ack_extra={"checkpointId": "c" * 64}), "1234-1"
+            ),
+            "consent_in_reboot_ack": (
+                _product_log(ack_extra={"consent": {
+                    "transactionId": "a" * 32, "disk": "0:abc",
+                    "operation": "destructive-install",
+                }}), "1234-1"
             ),
             "sequence_skip": (
                 _product_log(stages=("a", "reboot-ready"), sequence=5), "1234-1"

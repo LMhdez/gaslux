@@ -19,6 +19,7 @@ Safety invariants (per AGENTS.md):
 from __future__ import annotations
 
 import argparse
+import base64
 from contextlib import contextmanager
 from dataclasses import dataclass
 import hashlib
@@ -921,6 +922,75 @@ def build_phase_qemu_command(
     return cmd
 
 
+LOOPBACK_LISTENER_ALLOWLIST = frozenset({
+    "127.0.0.53:53",
+    "127.0.0.54:53",
+    "[::1]:53",
+})
+
+
+def host_loopback_listeners() -> list[str]:
+    """Return the host TCP listeners a QEMU user-net guest can reach.
+
+    QEMU (slirp) maps the guest gateway 10.0.2.2 to the host's loopback, so any
+    listener here would be reachable from the guest. The audit is read from
+    /proc and needs no privileges.
+    """
+    found: set[str] = set()
+    for path, is_v6 in (("/proc/net/tcp", False), ("/proc/net/tcp6", True)):
+        try:
+            lines = Path(path).read_text(encoding="ascii").splitlines()[1:]
+        except (OSError, UnicodeDecodeError):
+            continue
+        for line in lines:
+            fields = line.split()
+            if len(fields) < 4 or fields[3] != "0A":
+                continue
+            try:
+                address, port_text = fields[1].split(":")
+                port = int(port_text, 16)
+            except ValueError:
+                continue
+            if not is_v6:
+                if len(address) != 8:
+                    continue
+                octets = [str(int(address[index:index + 2], 16)) for index in (6, 4, 2, 0)]
+                ip = ".".join(octets)
+                if ip != "0.0.0.0" and not ip.startswith("127."):
+                    continue
+                found.add(f"{ip}:{port}")
+            else:
+                if address not in (
+                    "0" * 32,
+                    "0000000000000000FFFF00000100007F",
+                    "00000000000000000000000001000000",
+                ):
+                    continue
+                found.add(f"[::1]:{port}" if address.endswith("01000000") else f"[::]:{port}")
+    return sorted(found)
+
+
+def audit_guest_network_isolation() -> dict[str, Any]:
+    """Prove the guest NIC cannot reach a protected host service.
+
+    The only allowed host loopback listeners are the local DNS stubs that the
+    guest needs to resolve the catalog and package repositories. Any other
+    listener fails the phase closed before QEMU starts.
+    """
+    listeners = host_loopback_listeners()
+    unexpected = [item for item in listeners if item not in LOOPBACK_LISTENER_ALLOWLIST]
+    return {
+        "egress_only": True,
+        "host_forwarding": False,
+        "inbound_ports": [],
+        "guest_gateway": "10.0.2.2",
+        "host_loopback_listeners": listeners,
+        "allowed_host_loopback_listeners": sorted(LOOPBACK_LISTENER_ALLOWLIST),
+        "unexpected_host_loopback_listeners": unexpected,
+        "isolated": not unexpected,
+    }
+
+
 def offline_recovery_documents(overlay: Path, transaction_id: str) -> dict[str, dict[str, Any]]:
     """Read the product plan, ledger and baseline from the stopped overlay.
 
@@ -1000,7 +1070,12 @@ def verify_executed_product(
         "exe_sha256": product_run["exe_sha256"],
         "sequence": product_run["sequence"],
         "stages": list(product_run["stages"]),
-        "acknowledgement": product_run["ack"],
+        # The ACK is quoted exactly as the in-guest collector wrote it and the
+        # product accepted it. The controller receipt is a separate document
+        # produced later; this one never receives host fields.
+        "accepted_ack": product_run["ack"],
+        "accepted_ack_sha256": product_run["ack_sha256"],
+        "accepted_ack_raw_b64": product_run["ack_raw_b64"],
         "plan_sha256": None,
         "ledger_sha256": None,
         "baseline_sha256": None,
@@ -1864,6 +1939,7 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
         product_run: dict[str, Any] | None = None
         executed_product: dict[str, Any] | None = None
         controller_ack: dict[str, Any] | None = None
+        checkpoint_chain: dict[str, Any] | None = None
         installed_root_uuid: str | None = None
         first_boot_id: str | None = None
         post_update_boot_id: str | None = None
@@ -1922,6 +1998,23 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
             )
             use_stdio = (interactive_linux and not windows or coordinated_phase is not None) and not args.dry_run
 
+            # Only two phases use the guest NIC: the real Windows product needs
+            # the signed catalog and ISO download, and the installed Linux
+            # update needs its package repositories. Both are egress-only user
+            # networking with no host forwarding.
+            guest_network = (
+                phase.name == "update_apply"
+                or (run_product and phase.name == "base_windows_boot")
+            )
+            network_isolation = None
+            if guest_network and not args.dry_run:
+                network_isolation = audit_guest_network_isolation()
+                if not network_isolation["isolated"]:
+                    raise HarnessError(
+                        "A host loopback listener is reachable from the guest: "
+                        + ", ".join(network_isolation["unexpected_host_loopback_listeners"])
+                    )
+
             cmd = build_phase_qemu_command(
                 overlay=guest_overlay,
                 firmware=args.firmware,
@@ -1943,7 +2036,7 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
                 require_pre_linux_checkpoint=(
                     phase.name == "linux_install_handoff" and not args.dry_run
                 ),
-                guest_network=(run_product and phase.name == "base_windows_boot"),
+                guest_network=guest_network,
             )
 
             if args.dry_run:
@@ -1956,6 +2049,7 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
                         "matched_markers": [],
                         "missing_markers": list(phase.default_markers),
                         "qemu_command": cmd,
+                        "network_isolation": network_isolation,
                     }
                 )
                 continue
@@ -2345,10 +2439,25 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
                                     expected_distro=args.distro,
                                     disk_size_bytes=owned_chain.virtual_size,
                                 )
-                                controller_ack = {
-                                    **executed_product["acknowledgement"],
-                                    "checkpointId": pre_linux_checkpoint.checkpoint_id,
-                                }
+                                controller_ack = checkpoint_controller.build_controller_checkpoint_ack(
+                                    run_id=run_id,
+                                    accepted_ack=executed_product["accepted_ack"],
+                                    accepted_ack_sha256=executed_product["accepted_ack_sha256"],
+                                    plan=executed_product["plan"],
+                                    state=executed_product["state"],
+                                    checkpoint=pre_linux_checkpoint,
+                                    plan_sha256=executed_product["plan_sha256"],
+                                    ledger_sha256=executed_product["ledger_sha256"],
+                                    baseline_sha256=executed_product["baseline_sha256"],
+                                )
+                                checkpoint_chain = checkpoint_controller.verify_checkpoint_chain(
+                                    run_id=run_id,
+                                    product=executed_product,
+                                    controller_ack=controller_ack,
+                                    plan=executed_product["plan"],
+                                    state=executed_product["state"],
+                                    checkpoint=pre_linux_checkpoint,
+                                )
                             # The temporary OVMF vars copy is replaced by the
                             # checkpointed bytes, so later boots start from the cut.
                             cut_vars = (
@@ -2422,6 +2531,7 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
                     "screendump": screendump_path,
                     "qmp_error": qmp_error,
                     "stderr_tail": stderr_tail,
+                    "network_isolation": network_isolation,
                 }
             )
             prior_ok = bool(matched_all)
@@ -2626,6 +2736,8 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
             # adds the checkpoint it captured and verified after the clean cut.
             plan_doc = executed_product["plan"]
             state_doc = executed_product["state"]
+            # The receipt is the only document with a checkpointId. The product
+            # ACK is preserved byte for byte as the product accepted it.
             ack_doc = controller_ack
             product_dir = evidence_dir / "product"
             product_dir.mkdir(parents=True, exist_ok=True)
@@ -2633,19 +2745,30 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
                 ("installation-plan.json", plan_doc),
                 ("installation-state.json", state_doc),
                 ("controller-checkpoint-ack.json", ack_doc),
+                ("checkpoint-chain.json", checkpoint_chain),
             ):
                 (product_dir / name).write_text(
                     json.dumps(document, indent=2, sort_keys=True) + "\n", encoding="utf-8"
                 )
+            accepted_ack_bytes = base64.b64decode(
+                executed_product["accepted_ack_raw_b64"], validate=True
+            )
+            (product_dir / "product-reboot-ready-ack.json").write_bytes(accepted_ack_bytes)
             product_report = {
                 **product_report,
                 **{
                     key: value for key, value in executed_product.items()
-                    if key not in ("plan", "state", "baseline", "acknowledgement")
+                    if key not in (
+                        "plan", "state", "baseline",
+                        "accepted_ack", "accepted_ack_raw_b64",
+                    )
                 },
+                "accepted_ack": executed_product["accepted_ack"],
+                "controller_checkpoint_ack": controller_ack,
                 "controller_checkpoint_id": (
-                    controller_ack.get("checkpointId") if controller_ack else None
+                    controller_ack.get("checkpoint_id") if controller_ack else None
                 ),
+                "checkpoint_chain": checkpoint_chain,
                 "evidence_directory": str(product_dir),
             }
         # R5/R6: the host documents must carry one transaction id in the plan,
@@ -2676,8 +2799,19 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
             }
             if ssh_endpoint is not None else None
         )
+        # Every phase that receives a NIC was audited before QEMU started and
+        # no unexpected host loopback listener was reachable from the guest.
+        network_isolation_verified = bool(
+            not args.dry_run
+            and any(item.get("network_isolation") for item in phase_results)
+            and all(
+                item["network_isolation"]["isolated"]
+                for item in phase_results if item.get("network_isolation")
+            )
+        )
         full_verified = (
             all_phases_ok
+            and network_isolation_verified
             and all(integrity_flags.values())
             and geometry_verified
             and transaction_binding is not None
@@ -2690,6 +2824,7 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
             and bool(product_report.get("verified"))
             and bool(product_report.get("executed"))
             and bool(product_report.get("plan_geometry_verified"))
+            and bool(checkpoint_chain and checkpoint_chain.get("verified"))
             and bool(update_evidence.get("verified"))
             and post_uninstall_verified
         )
@@ -2737,6 +2872,7 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
             "linux_child_overlay": linux_child.receipt() if linux_child is not None else None,
             "linux_child_overlay_blocker": linux_child_blocker,
             "product": product_report,
+            "checkpoint_chain": checkpoint_chain,
             "guest_authentication": guest_authentication,
             "ssh_transport": ssh_transport,
             "installed_root_uuid": installed_root_uuid,
@@ -2747,6 +2883,7 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
             "windows_plan_geometry_verified": bool(
                 product_report.get("plan_geometry_verified")
             ),
+            "network_isolation_verified": network_isolation_verified,
             "windows_baseline_hashes": baseline_hashes,
             "windows_return_hashes": return_hashes,
             "update_evidence": update_evidence,

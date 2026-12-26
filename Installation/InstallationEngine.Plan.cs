@@ -97,6 +97,18 @@ namespace Libertix.Installation
                 RecoveryRootWindows = recoveryRoot,
                 RecoveryRunId = recoveryRunId
             });
+            // An unattended run may prepare a destructive installation only for
+            // the transaction and the system disk the controller authorized in
+            // the warning stage. Missing, wrong or replayed consent fails closed.
+            if (UnattendedWorkflow.IsEnabled &&
+                !UnattendedWorkflow.PlanIsAuthorized(
+                    _installationPlan.PlanId,
+                    _installationPlan.Disk.Number,
+                    _installationPlan.Disk.UniqueId))
+            {
+                throw new InvalidOperationException(
+                    "The unattended destructive consent does not authorize this plan and system disk.");
+            }
 
             // The live reads this file as a POSIX line. A Windows CRLF leaves
             // a carriage return in the crypt hash after Bash strips only LF.

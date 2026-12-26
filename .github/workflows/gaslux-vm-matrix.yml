@@ -542,21 +542,26 @@ jobs:
         run: |
           python -m unittest auto_tests.tests.test_windows_integrity_collector -v
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Run the PowerShell/Pester safety suite (reported, not a lifecycle gate)
-        # These pre-existing tests cover the BootGuardian, native process and
-        # offline registry helpers. They were ignored before this job existed
-        # and currently fail for reasons outside the #611 lifecycle code. Run
-        # them, publish the result, and do not let them mask the collector and
-        # product contract results above. Fixing them is separate work.
-        continue-on-error: true
-        shell: pwsh
+      - name: Run the PowerShell/Pester safety suite (required)
+        # These helpers (BootGuardian firmware fixtures, bounded taskkill and
+        # offline registry hives) must run under Windows PowerShell 5.1. The
+        # suite compiles embedded fixtures with CodeDom and loads a native
+        # helper with Add-Type; both need .NET Framework, so a pwsh host fails
+        # before it can exercise the code under test. The files are unchanged
+        # from main, so the old failure set was the host, not the helpers.
+        shell: powershell
         run: |
           $ErrorActionPreference = 'Stop'
+          $required = [version]'5.7.1'
           $pester = Get-Module -ListAvailable -Name Pester |
-            Where-Object { $_.Version -ge [version]'5.0' } | Select-Object -First 1
+            Where-Object { $_.Version -ge $required } | Select-Object -First 1
           if (-not $pester) {
-            Install-Module Pester -MinimumVersion 5.7.1 -Force -SkipPublisherCheck -Scope CurrentUser
+            Install-PackageProvider -Name NuGet -MinimumVersion 2.8.5.201 -Force `
+              -Scope CurrentUser | Out-Null
+            Install-Module Pester -RequiredVersion 5.7.1 -Force `
+              -SkipPublisherCheck -Scope CurrentUser
           }
+          Import-Module Pester -MinimumVersion 5.7.1 -Force
           $result = Invoke-Pester -Path './PowerShell.Tests' -PassThru -Output Detailed
           if ($result.FailedCount -ne 0) {
             throw "$($result.FailedCount) PowerShell/Pester tests failed"

@@ -1764,6 +1764,238 @@ def host_transaction_binding(plan: dict[str, Any] | None,
     }
 
 
+CONTROLLER_CHECKPOINT_ACK_SCHEMA = "gaslux-controller-checkpoint-ack-v1"
+PRODUCT_ACK_FIELDS = frozenset({"schemaVersion", "sequence", "transactionId"})
+
+
+def build_controller_checkpoint_ack(
+    *,
+    run_id: str,
+    accepted_ack: dict[str, Any],
+    accepted_ack_sha256: str,
+    plan: dict[str, Any],
+    state: dict[str, Any],
+    checkpoint: "PreLinuxCheckpoint",
+    plan_sha256: str,
+    ledger_sha256: str,
+    baseline_sha256: str,
+) -> dict[str, Any]:
+    """Build the controller's checkpoint receipt after the product ACK exists.
+
+    The receipt is a host-produced document. It never claims that the product
+    accepted it: it quotes the exact product ACK (fields, sequence and SHA-256)
+    and adds the checkpoint the controller captured and verified afterwards.
+    """
+    _require(
+        isinstance(accepted_ack, dict) and set(accepted_ack) == PRODUCT_ACK_FIELDS,
+        "controller_receipt_product_ack_fields",
+        "the product ACK must contain exactly schemaVersion, sequence and transactionId",
+    )
+    _require(
+        type(accepted_ack.get("schemaVersion")) is int
+        and accepted_ack["schemaVersion"] == 1
+        and type(accepted_ack.get("sequence")) is int
+        and accepted_ack["sequence"] >= 1,
+        "controller_receipt_product_ack_schema",
+    )
+    transaction_id = accepted_ack.get("transactionId")
+    _require(
+        isinstance(transaction_id, str)
+        and TRANSACTION_ID_RE.fullmatch(transaction_id) is not None,
+        "controller_receipt_transaction",
+    )
+    _require(
+        isinstance(accepted_ack_sha256, str)
+        and CHECKPOINT_ID_RE.fullmatch(accepted_ack_sha256) is not None,
+        "controller_receipt_product_ack_digest",
+    )
+    plan_id = plan.get("planId") if isinstance(plan, dict) else None
+    state_id = state.get("planId") if isinstance(state, dict) else None
+    _require(plan_id == transaction_id, "controller_receipt_plan_binding")
+    _require(state_id == transaction_id, "controller_receipt_ledger_binding")
+    runtime = plan.get("runtime")
+    _require(
+        isinstance(runtime, dict) and runtime.get("recoveryRunId") == transaction_id,
+        "controller_receipt_recovery_run",
+    )
+    for name, digest in (
+        ("plan", plan_sha256),
+        ("ledger", ledger_sha256),
+        ("baseline", baseline_sha256),
+    ):
+        _require(
+            isinstance(digest, str) and CHECKPOINT_ID_RE.fullmatch(digest) is not None,
+            f"controller_receipt_{name}_digest",
+        )
+    _require(isinstance(checkpoint, PreLinuxCheckpoint), "controller_receipt_checkpoint_missing")
+    _require(
+        checkpoint.computed_id() == checkpoint.checkpoint_id,
+        "controller_receipt_checkpoint_id_mismatch",
+    )
+    _require(
+        checkpoint.transaction_id == transaction_id,
+        "controller_receipt_checkpoint_transaction_mismatch",
+    )
+    _require(
+        bool(run_id) and checkpoint.run_id == run_id,
+        "controller_receipt_checkpoint_run_mismatch",
+    )
+    return {
+        "schema": CONTROLLER_CHECKPOINT_ACK_SCHEMA,
+        "producer": "gaslux-vm-lifecycle-runner",
+        "run_id": run_id,
+        "transaction_id": transaction_id,
+        "plan_id": plan_id,
+        "plan_sha256": plan_sha256,
+        "ledger_sha256": ledger_sha256,
+        "baseline_sha256": baseline_sha256,
+        "accepted_product_ack": {
+            "schemaVersion": accepted_ack["schemaVersion"],
+            "sequence": accepted_ack["sequence"],
+            "sha256": accepted_ack_sha256,
+        },
+        "checkpoint_id": checkpoint.checkpoint_id,
+        "linux_media_authorized": True,
+    }
+
+
+def verify_checkpoint_chain(
+    *,
+    run_id: str,
+    product: dict[str, Any],
+    controller_ack: dict[str, Any] | None,
+    plan: dict[str, Any] | None,
+    state: dict[str, Any] | None,
+    checkpoint: "PreLinuxCheckpoint" | None,
+) -> dict[str, Any]:
+    """Recompute the causal chain product ACK -> checkpoint -> media gate.
+
+    Each step is checked from the documents, never from a receipt flag. The
+    product ACK carries no controller field, so acceptance cannot depend on the
+    checkpoint that the controller produces later (no circular dependency).
+    """
+    import base64
+
+    steps: list[dict[str, Any]] = []
+
+    def step(name: str, verified: bool, expected: Any = None, actual: Any = None) -> None:
+        steps.append({
+            "step": name,
+            "verified": bool(verified),
+            "expected": expected,
+            "actual": actual,
+        })
+
+    accepted = product.get("accepted_ack")
+    raw_b64 = product.get("accepted_ack_raw_b64")
+    claimed_ack_sha = product.get("accepted_ack_sha256")
+    try:
+        raw = base64.b64decode(raw_b64, validate=True) if isinstance(raw_b64, str) else b""
+        raw_sha = hashlib.sha256(raw).hexdigest()
+        raw_document = json.loads(raw.decode("utf-8")) if raw else None
+    except (ValueError, TypeError, UnicodeError):
+        raw, raw_sha, raw_document = b"", "", None
+    step(
+        "product_ack_exact",
+        isinstance(accepted, dict)
+        and set(accepted) == PRODUCT_ACK_FIELDS
+        and raw_document == accepted
+        and raw_sha == claimed_ack_sha,
+        sorted(PRODUCT_ACK_FIELDS),
+        sorted(accepted) if isinstance(accepted, dict) else None,
+    )
+    transaction_id = product.get("transaction_id")
+    step(
+        "product_transaction",
+        isinstance(accepted, dict)
+        and isinstance(transaction_id, str)
+        and accepted.get("transactionId") == transaction_id,
+        transaction_id,
+        accepted.get("transactionId") if isinstance(accepted, dict) else None,
+    )
+    plan_id = plan.get("planId") if isinstance(plan, dict) else None
+    runtime = plan.get("runtime") if isinstance(plan, dict) else None
+    step(
+        "plan_binding",
+        plan_id == transaction_id
+        and isinstance(runtime, dict)
+        and runtime.get("recoveryRunId") == transaction_id
+        and isinstance(product.get("plan_sha256"), str)
+        and CHECKPOINT_ID_RE.fullmatch(product["plan_sha256"]) is not None,
+        transaction_id,
+        plan_id,
+    )
+    state_id = state.get("planId") if isinstance(state, dict) else None
+    step(
+        "ledger_binding",
+        state_id == transaction_id and bool(product.get("ledger_sha256")),
+        transaction_id,
+        state_id,
+    )
+    receipt = controller_ack if isinstance(controller_ack, dict) else {}
+    accepted_receipt = receipt.get("accepted_product_ack")
+    receipt_ok = (
+        receipt.get("schema") == CONTROLLER_CHECKPOINT_ACK_SCHEMA
+        and receipt.get("run_id") == run_id
+        and receipt.get("transaction_id") == transaction_id
+        and receipt.get("plan_id") == plan_id
+        and receipt.get("plan_sha256") == product.get("plan_sha256")
+        and receipt.get("ledger_sha256") == product.get("ledger_sha256")
+        and receipt.get("baseline_sha256") == product.get("baseline_sha256")
+        and isinstance(accepted_receipt, dict)
+        and accepted_receipt.get("sha256") == claimed_ack_sha
+        and accepted_receipt.get("sequence")
+        == (accepted.get("sequence") if isinstance(accepted, dict) else None)
+        and set(receipt) >= {
+            "schema", "run_id", "transaction_id", "accepted_product_ack", "checkpoint_id"
+        }
+    )
+    step("controller_receipt_quotes_ack", receipt_ok, claimed_ack_sha,
+         accepted_receipt.get("sha256") if isinstance(accepted_receipt, dict) else None)
+    captured_id = (
+        checkpoint.checkpoint_id if isinstance(checkpoint, PreLinuxCheckpoint) else None
+    )
+    computed_id = (
+        checkpoint.computed_id() if isinstance(checkpoint, PreLinuxCheckpoint) else None
+    )
+    checkpoint_ok = (
+        isinstance(checkpoint, PreLinuxCheckpoint)
+        and captured_id is not None
+        and computed_id == captured_id
+        and checkpoint.transaction_id == transaction_id
+        and checkpoint.run_id == run_id
+        and receipt.get("checkpoint_id") == captured_id
+    )
+    step("checkpoint_binding", checkpoint_ok, captured_id, receipt.get("checkpoint_id"))
+    step(
+        "linux_media_authorization",
+        checkpoint_ok
+        and receipt.get("linux_media_authorized") is True
+        and receipt.get("checkpoint_id") == captured_id,
+        captured_id,
+        receipt.get("checkpoint_id"),
+    )
+    step(
+        "no_circular_dependency",
+        isinstance(accepted, dict)
+        and "checkpointId" not in accepted
+        and "checkpoint_id" not in accepted
+        and accepted_receipt.get("sha256") == claimed_ack_sha
+        and raw_document == accepted,
+        "product ACK without checkpoint fields",
+        sorted(accepted) if isinstance(accepted, dict) else None,
+    )
+    return {
+        "schema": "gaslux-checkpoint-chain-v1",
+        "run_id": run_id,
+        "transaction_id": transaction_id,
+        "product_ack_sha256": claimed_ack_sha,
+        "checkpoint_id": captured_id,
+        "verified": all(item["verified"] for item in steps),
+        "steps": steps,
+    }
+
+
 def host_transaction_id(plan: dict[str, Any] | None,
                        state: dict[str, Any] | None,
                        acknowledgement: dict[str, Any] | None) -> str | None:
