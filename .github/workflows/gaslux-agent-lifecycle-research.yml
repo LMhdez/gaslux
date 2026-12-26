@@ -1038,7 +1038,8 @@ jobs:
 
           role = os.environ["ROLE"]
           created = lifecycle.build_live_boot_efi_disk(
-              role, Path(os.environ["ISO_PATH"]), Path(os.environ["WORKDIR"])
+              role, Path(os.environ["ISO_PATH"]), Path(os.environ["WORKDIR"]),
+              extra_boot_args="noprompt",
           )
           expected = Path(os.environ["WORKDIR"]) / f"live-efi-{role}.img"
           if created != expected or not created.is_file() or created.is_symlink():
@@ -1295,12 +1296,22 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p public-vm-evidence
-          jq 'del(.product.path, .product.manifest, .product.accepted_ack,
-                  .pre_linux_checkpoint.layers, .pre_linux_checkpoint.ovmf,
-                  .targeted_checkpoint_token)
-              | .phases |= map(del(.stderr_tail, .qmp_error, .offline_error,
-                                   .windows_identity_error, .driver_info, .screendump))' \
-            evidence/lifecycle-receipt.json > public-vm-evidence/lifecycle-receipt.json
+          jq '{
+            schema, run_id, level, distro, firmware, windows_platform_requested,
+            candidate_head, base_sha, status, elapsed_seconds, qemu_accel, qemu_accel_confirmed,
+            checkpoint_id: .pre_linux_checkpoint.checkpoint_id,
+            pre_linux_checkpoint_verified, pre_linux_checkpoint_blocker,
+            checkpoint_chain_verified: .checkpoint_chain.verified,
+            transaction_binding_verified: .owned_image_chain.transaction_binding_verified,
+            windows_integrity_verified, windows_geometry_verified,
+            network_isolation_verified, full_lifecycle_verified, post_uninstall_windows_verified,
+            product: (.product | {verified, executed, plan_geometry_verified,
+                                  ack_consumed, product_exit_code}),
+            update_verified: .update_evidence.verified,
+            rollback_verified: .rollback_evidence.verified,
+            phases: [.phases[] | {phase, executed, verified, skip_reason, failure_diagnosis,
+                                  elapsed_seconds, finished_at_seconds}]
+          }' evidence/lifecycle-receipt.json > public-vm-evidence/lifecycle-receipt.json
           if [[ -f evidence/targeted-handoff-timing.json ]]; then
             cp evidence/targeted-handoff-timing.json public-vm-evidence/
           fi
