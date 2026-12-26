@@ -321,22 +321,35 @@ function Write-StorageSnapshot {
   $osParts = @(Get-Partition -DriveLetter $env:SystemDrive.TrimEnd(':') -ErrorAction Stop)
   if ($osParts.Count -ne 1) { throw "Windows partition is missing or ambiguous" }
   $osPart = $osParts[0]
-  $disks = @(Get-Disk -ErrorAction Stop | ForEach-Object {
+  # Only disks with a real partition table carry geometry the host can
+  # compare. The harness seed disk is a raw FAT image without one, so it is
+  # not part of the protected Windows inventory.
+  $disks = @(Get-Disk -ErrorAction Stop | Where-Object {
+    $_.PartitionStyle -in @('GPT', 'MBR')
+  } | ForEach-Object {
     $disk = $_
-    $parts = @(Get-Partition -DiskNumber $disk.Number -ErrorAction Stop | ForEach-Object {
-      [ordered]@{
-        number = [int]$_.PartitionNumber
-        offsetBytes = [long]$_.Offset
-        sizeBytes = [long]$_.Size
-        guid = [string]$_.Guid
-        gptType = [string]$_.GptType
-        mbrType = [int]$_.MbrType
-        isActive = [bool]$_.IsActive
-        isHidden = [bool]$_.IsHidden
-        isReadOnly = [bool]$_.IsReadOnly
-        noDefaultDriveLetter = [bool]$_.NoDefaultDriveLetter
+    $parts = @()
+    try {
+      $parts = @(Get-Partition -DiskNumber $disk.Number -ErrorAction Stop | ForEach-Object {
+        [ordered]@{
+          number = [int]$_.PartitionNumber
+          offsetBytes = [long]$_.Offset
+          sizeBytes = [long]$_.Size
+          guid = [string]$_.Guid
+          gptType = [string]$_.GptType
+          mbrType = [int]$_.MbrType
+          isActive = [bool]$_.IsActive
+          isHidden = [bool]$_.IsHidden
+          isReadOnly = [bool]$_.IsReadOnly
+          noDefaultDriveLetter = [bool]$_.NoDefaultDriveLetter
+        }
+      })
+    } catch {
+      # A disk with a partition table may still hold no partitions yet.
+      if ("$($_.Exception.Message)" -notmatch 'No MSFT_Partition objects found') {
+        throw
       }
-    })
+    }
     [ordered]@{
       number = [int]$disk.Number
       uniqueId = ([string]$disk.UniqueId).Trim()
