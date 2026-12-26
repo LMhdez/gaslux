@@ -354,22 +354,44 @@ function Stop-LabGuestRestarts {
   $ErrorActionPreference = 'Continue'
   try {
     try { & "$env:SystemRoot\System32\shutdown.exe" /a *> $null } catch { }
+    # Diagnostic: capture the pending reboot state before we change anything,
+    # so a failed lifecycle still explains why the guest restarted.
+    try {
+      $pending = @()
+      foreach ($key in @(
+        'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending',
+        'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootInProgress',
+        'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update\RebootRequired'
+      )) {
+        if (Test-Path -LiteralPath $key) { $pending += ($key -split '\\')[-1] }
+      }
+      $procs = @(Get-Process -Name TrustedInstaller,TiWorker -ErrorAction SilentlyContinue |
+        Select-Object -ExpandProperty ProcessName)
+      Send-Serial ("GASLUX_REBOOT_DIAG=pending=" + ($pending -join ',') +
+        ";procs=" + ($procs -join ','))
+    } catch { }
     # The reset observed in run 52015807625 was a planned servicing restart
     # requested by winlogon.exe (event 1074, reason "Operating System: Upgrade
     # (Planned)"). Stop the servicing engine and the scheduled tasks that
     # request such a restart, and tell Windows never to auto-reboot while a
     # user is logged on, which is the case during a phase.
-    foreach ($service in @('UsoSvc', 'WaaSMedicSvc', 'wuauserv', 'TrustedInstaller')) {
+    foreach ($service in @('UsoSvc', 'WaaSMedicSvc', 'wuauserv', 'TrustedInstaller', 'InstallService', 'BITS')) {
       try {
         Stop-Service -Name $service -Force -ErrorAction Stop
         Set-Service -Name $service -StartupType Disabled -ErrorAction Stop
       } catch { }
     }
-    foreach ($taskPath in @('\Microsoft\Windows\UpdateOrchestrator\', '\Microsoft\Windows\WindowsUpdate\')) {
+    foreach ($name in @('TrustedInstaller', 'TiWorker')) {
       try {
-        Get-ScheduledTask -TaskPath $taskPath -ErrorAction Stop | Where-Object {
-          $_.TaskName -match 'Reboot|Schedule Scan|sih'
-        } | ForEach-Object {
+        Get-Process -Name $name -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+      } catch { }
+    }
+    # Disable every task in the update/servicing/install folders, not only the
+    # ones whose names mention a reboot: the planned restart can be requested
+    # by an orchestrator or install task.
+    foreach ($taskPath in @('\Microsoft\Windows\UpdateOrchestrator\', '\Microsoft\Windows\WindowsUpdate\', '\Microsoft\Windows\Servicing\', '\Microsoft\Windows\InstallService\')) {
+      try {
+        Get-ScheduledTask -TaskPath $taskPath -ErrorAction Stop | ForEach-Object {
           try {
             Disable-ScheduledTask -TaskName $_.TaskName -TaskPath $_.TaskPath -ErrorAction Stop | Out-Null
           } catch { }
@@ -377,15 +399,45 @@ function Stop-LabGuestRestarts {
       } catch { }
     }
     try {
+      Get-ScheduledTask -ErrorAction SilentlyContinue | Where-Object {
+        $_.TaskName -match 'Reboot|Schedule Scan|sih|UpdateOrchestrator|WindowsUpdate|InstallService'
+      } | ForEach-Object {
+        try {
+          Disable-ScheduledTask -TaskName $_.TaskName -TaskPath $_.TaskPath -ErrorAction Stop | Out-Null
+        } catch { }
+      }
+    } catch { }
+    try {
       $auPath = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU'
       if (-not (Test-Path -LiteralPath $auPath)) {
         New-Item -Path $auPath -Force -ErrorAction Stop | Out-Null
       }
       Set-ItemProperty -Path $auPath -Name NoAutoRebootWithLoggedOnUsers -Value 1 -Type DWord -ErrorAction Stop
+      Set-ItemProperty -Path $auPath -Name NoAutoUpdate -Value 1 -Type DWord -ErrorAction Stop
+      Set-ItemProperty -Path $auPath -Name AUOptions -Value 1 -Type DWord -ErrorAction Stop
     } catch { }
     try {
       Set-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\CrashControl' `
         -Name AutoReboot -Value 0 -Type DWord -ErrorAction Stop
+    } catch { }
+    # Clear any already-queued servicing reboot so it cannot fire mid-phase.
+    foreach ($key in @(
+      'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending',
+      'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootInProgress',
+      'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update\RebootRequired'
+    )) {
+      try {
+        if (Test-Path -LiteralPath $key) {
+          Remove-Item -LiteralPath $key -Recurse -Force -ErrorAction Stop
+        }
+      } catch { }
+    }
+    try {
+      $wuAccess = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate'
+      if (-not (Test-Path -LiteralPath $wuAccess)) {
+        New-Item -Path $wuAccess -Force -ErrorAction Stop | Out-Null
+      }
+      Set-ItemProperty -Path $wuAccess -Name DisableWindowsUpdateAccess -Value 1 -Type DWord -ErrorAction Stop
     } catch { }
   } finally {
     $ErrorActionPreference = $previous
