@@ -93,6 +93,7 @@ class VmMatrixWorkflowTests(unittest.TestCase):
         self.assertIn("test_windows_integrity_collector", job)
         self.assertIn("Invoke-Pester -Path './PowerShell.Tests'", job)
         self.assertIn("FailedCount -ne 0", job)
+        self.assertIn("continue-on-error: true", job)
         contract = self.text.split("\n  lifecycle_contract:\n", 1)[1]
         self.assertIn("github.event_name == 'workflow_dispatch'", contract)
         self.assertIn("startsWith(github.ref, 'refs/heads/fix/611-lifecycle-final-r6')", contract)

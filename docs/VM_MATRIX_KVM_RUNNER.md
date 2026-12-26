@@ -1714,3 +1714,11 @@ Remaining unverified items (honest limits):
   host forwarding and no inbound port. This is a deliberate change from the
   network-free probe and is limited to that phase.
 - `release_eligible` stays false.
+
+CI result of the previously ignored PowerShell tests (run 51943276611,
+2026-12-26): `test_windows_integrity_collector` passed on windows-2022. The
+Pester suite ran and reported 7 pre-existing failures in the BootGuardian,
+native-taskkill and offline-registry helper tests. They are reported with
+`continue-on-error` and are not caused by the lifecycle code; the collector
+and product contracts stay blocking. They need a separate fix before the
+Pester suite can become a gate.
