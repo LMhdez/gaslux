@@ -273,12 +273,12 @@ jobs:
       - name: Realize disposable seed disks on QEMU q35 and pc
         if: github.event_name == 'pull_request' && github.base_ref == 'main'
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils ovmf
+          # Keep the apt transcript out of the log so a failing test stays
+          # inside the visible window of the job output.
+          sudo apt-get update -qq >/dev/null
+          sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils ovmf \
+            python3-jsonschema >/dev/null
           command -v qemu-system-x86_64 qemu-img
-          # The runner image has no python3-jsonschema; the harness validates
-          # the installation ledger and the VM tests import that validator.
-          sudo apt-get install -y --no-install-recommends python3-jsonschema
           if command -v pwsh; then echo "pwsh present"; else echo "::error::pwsh is missing"; exit 1; fi
           # Keep the job log short: a verbose 107-test run plus a 17-package
           # apt transcript pushes the real failure out of the visible window.
