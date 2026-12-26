@@ -125,6 +125,31 @@ param(
 )
 $ErrorActionPreference = "Stop"
 
+function Stop-LabGuestRestarts {
+  # A disposable lab guest must not restart on its own in the middle of a
+  # phase. Windows Update, the Update Orchestrator and a bugcheck auto-reboot
+  # can all end the phase before the collector reports. Every step is best
+  # effort: this only removes self-restart triggers, it never changes the
+  # installation result.
+  $previous = $ErrorActionPreference
+  $ErrorActionPreference = 'Continue'
+  try {
+    try { & "$env:SystemRoot\System32\shutdown.exe" /a *> $null } catch { }
+    foreach ($service in @('UsoSvc', 'WaaSMedicSvc', 'wuauserv')) {
+      try {
+        Stop-Service -Name $service -Force -ErrorAction Stop
+        Set-Service -Name $service -StartupType Disabled -ErrorAction Stop
+      } catch { }
+    }
+    try {
+      Set-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\CrashControl' `
+        -Name AutoReboot -Value 0 -Type DWord -ErrorAction Stop
+    } catch { }
+  } finally {
+    $ErrorActionPreference = $previous
+  }
+}
+
 function Send-Serial([string]$Line) {
   $port = New-Object System.IO.Ports.SerialPort $SerialPort, 115200, "None", 8, "One"
   $port.NewLine = "`n"
@@ -634,6 +659,9 @@ if ($RequireHostPhaseRequest) {
     Send-Serial "GASLUX_COLLECTOR_DEFERRED=$Phase"
     exit 0
   }
+}
+if ($Phase -eq 'baseline') {
+  Stop-LabGuestRestarts
 }
 $stage = "windows_identity"
 Write-WindowsIdentityObservation
