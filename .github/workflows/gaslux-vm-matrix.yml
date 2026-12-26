@@ -696,3 +696,5 @@ jobs:
           PY
           python3 -B -m unittest discover -s auto_tests/tests -p 'test_gaslux_vm_*.py' -v
           python3 -B -m unittest auto_tests.tests.test_gaslux_qemu_checkpoint_controller -v
+          command -v pwsh
+          python3 -B -m unittest auto_tests.tests.test_windows_integrity_collector -v
