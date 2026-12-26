@@ -279,9 +279,22 @@ jobs:
           # The runner image has no python3-jsonschema; the harness validates
           # the installation ledger and the VM tests import that validator.
           sudo apt-get install -y --no-install-recommends python3-jsonschema
-          python3 -B -m unittest discover -s auto_tests/tests -p 'test_gaslux_vm_*.py' -v
-          command -v pwsh
-          python3 -B -m unittest auto_tests.tests.test_windows_integrity_collector -v
+          if command -v pwsh; then echo "pwsh present"; else echo "::error::pwsh is missing"; exit 1; fi
+          # Keep the job log short: a verbose 107-test run plus a 17-package
+          # apt transcript pushes the real failure out of the visible window.
+          # The full transcript is still printed when a test fails.
+          vm_status=0
+          {
+            python3 -B -m unittest discover -s auto_tests/tests -p 'test_gaslux_vm_*.py' -v
+            python3 -B -m unittest auto_tests.tests.test_windows_integrity_collector -v
+          } > /tmp/gaslux-vm-tests.log 2>&1 || vm_status=$?
+          if [[ "$vm_status" -ne 0 ]]; then
+            grep -n -E '^(FAIL|ERROR):|^Traceback|^Ran |^(FAILED|OK)\b|Error|assert' \
+              /tmp/gaslux-vm-tests.log | tail -n 80 || tail -n 120 /tmp/gaslux-vm-tests.log
+            echo "::error::VM contract tests failed with exit code $vm_status"
+            exit "$vm_status"
+          fi
+          tail -n 3 /tmp/gaslux-vm-tests.log
       - name: Validate real current-dev research entrypoints before enabling scheduler
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
