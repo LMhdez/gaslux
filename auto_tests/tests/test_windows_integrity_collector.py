@@ -598,3 +598,22 @@ function reagentc {
         # phase is still explained by the next boot.
         main = source[source.index('$stage = "start"'):]
         self.assertLess(main.index("Write-BootForensics"), main.index("Wait-HostPhaseRequest"))
+
+    def test_restart_guard_disables_servicing_and_aborts_shutdown(self):
+        source = seed.WINDOWS_COLLECTOR_PS1
+        start = source.index("function Stop-LabGuestRestarts {")
+        end = source.index("function Send-Serial(", start)
+        guard = source[start:end]
+        # The reset seen in run 52015807625 was a planned servicing restart,
+        # so the servicing engine and the reboot-requesting tasks must be
+        # disabled, and Windows must not auto-reboot while a user is logged on.
+        self.assertIn("'TrustedInstaller'", guard)
+        self.assertIn("UpdateOrchestrator", guard)
+        self.assertIn("NoAutoRebootWithLoggedOnUsers", guard)
+        # The product run is wrapped in an abort loop, so a shutdown initiated
+        # during the phase is cancelled before it can reboot the guest.
+        product = source[source.index("function Start-GasluxProduct {"):]
+        self.assertIn('GASLUX_RESTART_GUARD=started', product)
+        self.assertIn('GASLUX_RESTART_GUARD=stopped', product)
+        self.assertIn('Start-Job', product)
+        self.assertIn('shutdown.exe" /a', product)
