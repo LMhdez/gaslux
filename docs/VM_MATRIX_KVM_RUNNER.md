@@ -1636,11 +1636,17 @@ compiled product in the baseline Windows boot:
    exercises both behaviours with mocks.
 2. It writes `%ProgramData%\Libertix\Automation\gaslux-unattended.json` and
    starts `Libertix.exe --unattended --unattended-config <path>`.
-3. Before it runs the product, the baseline collector cancels any pending Windows
+3. Before it runs the product, the baseline collector proves the firmware variable
+   write path on its own throwaway variable and prints `GASLUX_NVRAM_PROBE` with
+   the Win32 error when it fails. Two protected runs reset the guest during the
+   product's `BootNext` preflight probe, so a reset after
+   `GASLUX_NVRAM_PROBE=start` points at the QEMU/OVMF variable store, not at the
+   product.
+4. Before it runs the product, the baseline collector cancels any pending Windows
    restart and disables the update services and the bugcheck auto-reboot, so the
    disposable guest cannot restart in the middle of the phase. Every step is best
    effort and changes no installation result.
-4. It polls `gaslux-unattended.status.json`. Each new stage must increment the
+5. It polls `gaslux-unattended.status.json`. Each new stage must increment the
    sequence by exactly one. The collector writes the matching structured
    acknowledgement, so the product never waits on a human click. The only
    dialog in the unattended path, the destructive-install warning, does **not**
