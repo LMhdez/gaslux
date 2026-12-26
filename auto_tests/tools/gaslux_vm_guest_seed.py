@@ -64,6 +64,19 @@ FIELD_MAP = {
     "DATA": "windows_data",
 }
 
+# Informational progress lines that legitimately repeat with different values
+# in one serial log (for example one GASLUX_COLLECTOR_READ per integrity field).
+PROGRESS_MARKER_KEYS = frozenset({
+    "GASLUX_COLLECTOR_READ",
+    "GASLUX_WINRE_STATE",
+    "GASLUX_COLLECTOR_DETAIL",
+})
+GPT_PROTECTED_TYPES = frozenset({
+    "c12a7328-f81f-11d2-ba4b-00a0c93ec93b",  # EFI system partition
+    "e3c9e316-0b5c-4db8-817d-f92df00215ae",  # Microsoft reserved partition
+    "de94bba4-06d1-4d40-a16a-bfd50179d6ac",  # Windows recovery partition
+})
+
 WINDOWS_PHASE_MARKERS = {
     "baseline": "GASLUX_WIN_READY",
     "return": "GASLUX_WINDOWS_RETURN_OK",
@@ -523,8 +536,11 @@ ROOT_UUID="${GASLUX_ROOT_UUID_OVERRIDE:-$(findmnt -n -o UUID / 2>/dev/null || tr
 if [ -z "$ROOT_UUID" ] && [ -n "$ROOT_DEV" ] && command -v blkid >/dev/null 2>&1; then
   ROOT_UUID="$(blkid -s UUID -o value "$ROOT_DEV" 2>/dev/null || true)"
 fi
-KERNEL_PATH="$(ls -1 "$BOOT_DIR"/vmlinuz-* 2>/dev/null | sort | tail -n 1 || true)"
 KERNEL_RELEASE="${GASLUX_KERNEL_RELEASE_OVERRIDE:-$(uname -r 2>/dev/null || true)}"
+KERNEL_PATH=""
+if [ -n "$KERNEL_RELEASE" ]; then
+  KERNEL_PATH="${BOOT_DIR}/vmlinuz-${KERNEL_RELEASE}"
+fi
 KERNEL_SHA=""
 if [ -n "$KERNEL_PATH" ] && [ -r "$KERNEL_PATH" ]; then
   KERNEL_SHA="$(sha256sum "$KERNEL_PATH" | awk '{print $1}')"
@@ -619,9 +635,20 @@ case "$PHASE" in
     PREV_BOOT_ID="${GASLUX_PREV_BOOT_ID:-}"
     PKG_BEFORE="${GASLUX_PKG_BEFORE:-}"
     PKG_AFTER="${GASLUX_PKG_AFTER:-}"
+    PKG_NAME="${GASLUX_PKG_NAME:-}"
+    PKG_INSTALLED="${GASLUX_PKG_INSTALLED_OVERRIDE:-}"
     if is_live_fs || [ -z "$KERNEL_SHA" ] || [ -z "$PREV_BOOT_ID" ] || [ -z "$CUR_BOOT_ID" ] || [ "$CUR_BOOT_ID" = "$PREV_BOOT_ID" ]; then
       emit "GASLUX_UNVERIFIED_PHASE=update_reboot"
       exit 3
+    fi
+    if [ -z "$PKG_INSTALLED" ] && [ -n "$PKG_NAME" ]; then
+      if command -v dpkg-query >/dev/null 2>&1; then
+        PKG_INSTALLED="$(dpkg-query -W -f='${Version}' "$PKG_NAME" 2>/dev/null || true)"
+      elif command -v rpm >/dev/null 2>&1; then
+        PKG_INSTALLED="$(rpm -q --qf '%{VERSION}-%{RELEASE}' "$PKG_NAME" 2>/dev/null || true)"
+      elif command -v pacman >/dev/null 2>&1; then
+        PKG_INSTALLED="$(pacman -Q "$PKG_NAME" 2>/dev/null | awk '{print $2}' || true)"
+      fi
     fi
     if [ "$REQUIRE_PKG_UPDATE" = "1" ] || [ -n "$PKG_BEFORE" ] || [ -n "$PKG_AFTER" ]; then
       if [ -z "$PKG_BEFORE" ] || [ -z "$PKG_AFTER" ] || [ "$PKG_BEFORE" = "$PKG_AFTER" ]; then
@@ -629,8 +656,22 @@ case "$PHASE" in
         emit "GASLUX_UNVERIFIED_PHASE=update_reboot"
         exit 3
       fi
+      if [ -z "$PKG_INSTALLED" ]; then
+        emit "GASLUX_ERROR=update_pkg_query_failed"
+        emit "GASLUX_UNVERIFIED_PHASE=update_reboot"
+        exit 3
+      fi
+      if [ "$PKG_INSTALLED" != "$PKG_AFTER" ] || [ "$PKG_INSTALLED" = "$PKG_BEFORE" ]; then
+        emit "GASLUX_ERROR=update_pkg_version_mismatch"
+        emit "GASLUX_UNVERIFIED_PHASE=update_reboot"
+        exit 3
+      fi
       emit "GASLUX_PKG_BEFORE=${PKG_BEFORE}"
       emit "GASLUX_PKG_AFTER=${PKG_AFTER}"
+      if [ -n "$PKG_NAME" ]; then
+        emit "GASLUX_PKG_NAME=${PKG_NAME}"
+      fi
+      emit "GASLUX_PKG_INSTALLED=${PKG_INSTALLED}"
     fi
     emit "GASLUX_UPDATE_REBOOT_OK"
     request_clean_shutdown "update_reboot"
@@ -670,6 +711,8 @@ def parse_kv_markers(
         if not match:
             continue
         key, val = match.group(1), match.group(2).strip()
+        if key in PROGRESS_MARKER_KEYS:
+            continue
         if key in found and found[key] != val:
             conflicting.add(key)
             errors.append(f"duplicate_conflicting_marker:{key}")
@@ -1016,6 +1059,29 @@ def require_transaction_binding(
     )
 
 
+def _windows_disk(snapshot: dict[str, Any]) -> dict[str, Any]:
+    return next(
+        disk for disk in snapshot["disks"]
+        if disk["number"] == snapshot["windowsDiskNumber"]
+    )
+
+
+def _partition_identity(part: dict[str, Any]) -> tuple[Any, ...]:
+    return (
+        part["number"], part["offsetBytes"], part["sizeBytes"],
+        part["guid"].strip("{}").lower(), part["gptType"].strip("{}").lower(),
+    )
+
+
+def _protected_partitions(snapshot: dict[str, Any]) -> list[dict[str, Any]]:
+    selector = snapshot["windowsPartitionGuid"].strip("{}").lower()
+    return [
+        part for part in _windows_disk(snapshot)["partitions"]
+        if part["gptType"].strip("{}").lower() in GPT_PROTECTED_TYPES
+        or part["guid"].strip("{}").lower() == selector
+    ]
+
+
 def verify_windows_geometry(
     baseline_text: str,
     other_text: str,
@@ -1024,7 +1090,13 @@ def verify_windows_geometry(
     phase: str = "return",
     binding: TransactionBinding | None = None,
 ) -> tuple[bool, list[str]]:
-    """Reject geometry until a trusted transaction binding is available."""
+    """Compare Windows geometry against baseline and require a trusted binding.
+
+    A native dual-boot return may add Linux partitions, so the protected
+    Windows partitions (ESP, MSR, recovery, and the Windows selector) must keep
+    their number, offset, size, GUID and type, while added partitions are
+    allowed. Post-uninstall must restore the complete baseline partition list.
+    """
     b_kv, b_err = parse_kv_markers(baseline_text)
     o_kv, o_err = parse_kv_markers(other_text)
     errors = list(b_err) + list(o_err)
@@ -1038,11 +1110,44 @@ def verify_windows_geometry(
         errors.append(f"disk_id_mismatch:{b_disk}!={o_disk}")
     if not b_geom or not o_geom:
         errors.append("missing_part_geometry")
-    elif b_geom != o_geom:
-        errors.append("part_geometry_mismatch")
-    _, baseline_errors = parse_windows_storage_snapshot(baseline_text, phase="baseline", run_id=run_id)
-    _, other_errors = parse_windows_storage_snapshot(other_text, phase=phase, run_id=run_id)
+    baseline_snapshot, baseline_errors = parse_windows_storage_snapshot(
+        baseline_text, phase="baseline", run_id=run_id
+    )
+    other_snapshot, other_errors = parse_windows_storage_snapshot(
+        other_text, phase=phase, run_id=run_id
+    )
     errors.extend(baseline_errors + other_errors)
+    if b_geom and o_geom and b_geom != o_geom:
+        b_parts = b_geom.split(";")
+        o_parts = o_geom.split(";")
+        if phase == "post_uninstall" or len(o_parts) <= len(b_parts):
+            errors.append("part_geometry_mismatch")
+    if baseline_snapshot is not None and other_snapshot is not None:
+        b_disk_snap = _windows_disk(baseline_snapshot)
+        o_disk_snap = _windows_disk(other_snapshot)
+        for key in ("uniqueId", "guid", "sizeBytes", "partitionStyle"):
+            if b_disk_snap[key] != o_disk_snap[key]:
+                errors.append(f"disk_identity_changed:{key}")
+        other_by_guid = {
+            part["guid"].strip("{}").lower(): part
+            for part in o_disk_snap["partitions"]
+        }
+        for protected in _protected_partitions(baseline_snapshot):
+            guid = protected["guid"].strip("{}").lower()
+            observed = other_by_guid.get(guid)
+            if observed is None or _partition_identity(observed) != _partition_identity(protected):
+                errors.append(f"protected_partition_mismatch:{guid}")
+                errors.append("part_geometry_mismatch")
+        if phase == "post_uninstall":
+            baseline_layout = sorted(
+                _partition_identity(part) for part in b_disk_snap["partitions"]
+            )
+            other_layout = sorted(
+                _partition_identity(part) for part in o_disk_snap["partitions"]
+            )
+            if baseline_layout != other_layout:
+                errors.append("partitions_not_restored")
+                errors.append("part_geometry_mismatch")
     if binding is None:
         errors.append("trusted_transaction_binding_unavailable")
     elif (not isinstance(binding, TransactionBinding) or binding.run_id != run_id
@@ -1138,7 +1243,14 @@ def verify_update_reboot_evidence(
         errors.append("boot_id_unchanged")
     pkg_before = kv.get("GASLUX_PKG_BEFORE", "")
     pkg_after = kv.get("GASLUX_PKG_AFTER", "")
+    pkg_installed = kv.get("GASLUX_PKG_INSTALLED", "")
     if not pkg_before or not pkg_after or pkg_before == pkg_after:
+        errors.append("update_no_version_change")
+    if not pkg_installed:
+        errors.append("missing_installed_pkg_version")
+    elif pkg_installed != pkg_after:
+        errors.append("installed_pkg_version_mismatch")
+    elif pkg_installed == pkg_before:
         errors.append("update_no_version_change")
     if not SHA256_RE.fullmatch(kv.get("GASLUX_KERNEL_SHA256", "").lower()):
         errors.append("missing_or_invalid_kernel_sha256")

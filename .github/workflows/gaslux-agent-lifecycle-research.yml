@@ -697,7 +697,7 @@ jobs:
           fi
       - name: Connect Tailscale media transport if required
         if: steps.probe.outputs.use_tailscale == 'true'
-        uses: tailscale/github-action@v3
+        uses: tailscale/github-action@6cae46e2d796f265265cfcf628b72a32b4d7cade
         with:
           oauth-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
           oauth-secret: ${{ secrets.TS_OAUTH_SECRET }}
@@ -753,7 +753,7 @@ jobs:
             [[ "$url_path" == *.zst ]] && is_zst=true
             download_target="$base_img"
             [[ "$is_zst" == "true" ]] && download_target="${base_img}.zst"
-            curl_args=(--fail --location --silent --show-error --continue-at - --retry 5 --retry-delay 5 --retry-all-errors --connect-timeout 30 --max-time 6600)
+            curl_args=(--fail --location --silent --show-error --continue-at - --retry 5 --retry-delay 5 --retry-all-errors --connect-timeout 30 --max-time 2400)
             if [[ -n "$MEDIA_TOKEN" ]]; then
               curl_args+=(-H "Authorization: Bearer $MEDIA_TOKEN")
             fi
@@ -804,7 +804,7 @@ jobs:
           PY
           iso_img="$WORKDIR/${ROLE}.iso"
           curl --fail --location --silent --show-error --continue-at - --retry 5 --retry-delay 5 --retry-all-errors \
-            --connect-timeout 30 --max-time 3600 "$ISO_URL" -o "$iso_img"
+            --connect-timeout 30 --max-time 1800 "$ISO_URL" -o "$iso_img"
           test "$(stat -c %s "$iso_img")" = "$ISO_SIZE_BYTES"
           echo "${ISO_SHA256}  $iso_img" | sha256sum -c -
           mkdir -p evidence
@@ -853,6 +853,11 @@ jobs:
             base_sha="$harness_sha"
           fi
           run_id="${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT:-1}"
+          {
+            echo "GASLUX_EXPECTED_RUN_ID=$run_id"
+            echo "GASLUX_EXPECTED_CANDIDATE_HEAD=$candidate_head"
+            echo "GASLUX_EXPECTED_BASE_SHA=$base_sha"
+          } >> "$GITHUB_ENV"
           echo "Launching 6-phase lifecycle (run_kind=$run_kind run_id=$run_id harness_sha=$harness_sha base_sha=$base_sha vm_cpus=$vm_cpus vm_mem_mb=$vm_mem_mb)"
           ROLE="$ROLE" FIRMWARE="$FIRMWARE" CANDIDATE_HEAD="$candidate_head" BASE_SHA="$base_sha" HARNESS_SHA="$harness_sha" RUN_KIND="$run_kind" RUN_ID="$run_id" python3 -I - <<'PY'
           import json, os, sys
@@ -965,10 +970,17 @@ jobs:
           path: evidence/
           retention-days: 14
       - name: Require full_lifecycle_verified=true (fail closed)
-        # R6 gate: a full lifecycle needs the host transaction binding and the
-        # verified pre-Linux checkpoint, not only a green status line.
+        # R6 gate: a full lifecycle needs the host transaction binding, the
+        # verified pre-Linux checkpoint and exact run/head binding, not only a
+        # green status line.
         run: >-
-          jq -e '.full_lifecycle_verified == true
+          jq -e --arg expected_run "$GASLUX_EXPECTED_RUN_ID"
+          --arg expected_candidate "$GASLUX_EXPECTED_CANDIDATE_HEAD"
+          --arg expected_base "$GASLUX_EXPECTED_BASE_SHA" '
+          .run_id == $expected_run
+          and ((.candidate_head // "") == $expected_candidate)
+          and .base_sha == $expected_base
+          and .full_lifecycle_verified == true
           and .windows_geometry_verified == true
           and .update_evidence.verified == true
           and .post_uninstall_windows_verified == true
@@ -978,4 +990,3 @@ jobs:
           and (.phases | length == 6)
           and all(.phases[]; .executed == true and .verified == true)'
           evidence/lifecycle-receipt.json
-
