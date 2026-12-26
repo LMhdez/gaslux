@@ -7,6 +7,11 @@ on:
         description: Run three paired public Zorin iterations on the existing performance probe
         type: boolean
         default: false
+      performance_benchmark_accel:
+        description: Acceleration for both sides of the paired performance probe
+        type: choice
+        default: tcg
+        options: [tcg, kvm]
       performance_live_probe:
         description: Run the public Mint and Zorin checkpoint probe on a performance branch
         type: boolean
@@ -425,7 +430,7 @@ jobs:
     timeout-minutes: 50
     strategy:
       fail-fast: false
-      max-parallel: 2
+      max-parallel: ${{ inputs.performance_benchmark && inputs.performance_benchmark_accel == 'kvm' && 1 || 2 }}
       matrix:
         include: ${{ fromJSON(inputs.performance_benchmark && '[{"distro":"zorin","sample":1},{"distro":"zorin","sample":2},{"distro":"zorin","sample":3}]' || (startsWith(github.ref, 'refs/heads/perf/lifecycle-') && '[{"distro":"mint"},{"distro":"zorin"}]' || '[{"distro":"mint"}]')) }}
     permissions:
@@ -433,6 +438,7 @@ jobs:
     env:
       DISTRO: ${{ matrix.distro }}
       BENCHMARK_SAMPLE: ${{ matrix.sample }}
+      BENCHMARK_ACCEL: ${{ inputs.performance_benchmark && inputs.performance_benchmark_accel || 'tcg' }}
       MINT_SHA: a081ab202cfda17f6924128dbd2de8b63518ac0531bcfe3f1a1b88097c459bd4
       MINT_BYTES: '3091660800'
       MINT_SOURCE: https://pub.linuxmint.io/stable/22.3/linuxmint-22.3-cinnamon-64bit.iso
@@ -455,6 +461,12 @@ jobs:
           command -v qemu-system-x86_64
           command -v qemu-img
           command -v ssh-keygen
+          if [[ "$BENCHMARK_ACCEL" == kvm ]]; then
+            test -c /dev/kvm
+            sudo chgrp "$(id -g)" /dev/kvm
+            sudo chmod g+rw /dev/kvm
+            test -r /dev/kvm && test -w /dev/kvm
+          fi
           test "$(git rev-parse HEAD)" = "${{ github.sha }}"
           scratch="$(realpath -e "$GITHUB_WORKSPACE")/.gaslux-r4-probe-${{ github.run_id }}"
           test ! -e "$scratch" && test ! -L "$scratch"
@@ -505,6 +517,7 @@ jobs:
           print(json.dumps(probe.run_probe(
               work, iso, iso_sha, distro=os.environ["DISTRO"],
               benchmark_started=float(benchmark_started) if benchmark_started else None,
+              benchmark_accel=os.environ["BENCHMARK_ACCEL"],
           ), sort_keys=True))
           PY
       - name: Collect probe evidence

@@ -95,12 +95,13 @@ def _quiet_fd_stdout():
 
 
 def _boot_argv(*, overlay: Path, iso: Path, live_efi: Path, serial_socket: Path,
-               ovmf_code: Path, ovmf_vars: Path, qmp, vnc, ssh) -> list[str]:
+               ovmf_code: Path, ovmf_vars: Path, qmp, vnc, ssh,
+               accel: str = "tcg") -> list[str]:
     return [
         "qemu-system-x86_64",
         "-name", "gaslux-controller-probe",
-        "-accel", "tcg,thread=multi",
-        "-cpu", "max",
+        "-accel", "kvm" if accel == "kvm" else "tcg,thread=multi",
+        "-cpu", "host" if accel == "kvm" else "max",
         "-smp", "2",
         "-m", "4096",
         "-machine", "q35",
@@ -234,7 +235,7 @@ def _screen_dump(monitor, path: Path) -> bool:
 def _prove_and_shut_down(*, argv: list[str], qmp, vnc, ssh,
                          serial: Path, serial_socket: Path,
                          frames_dir: Path, frame_prefix: str,
-                         ready_for_acpi: str | None = None) -> dict[str, Any]:
+                         ready_for_acpi: str | None = None, accel: str = "tcg") -> dict[str, Any]:
     """Launch one QEMU, prove all three endpoints, then require a clean poweroff.
 
     No key is sent during the RFB handshake. The probe waits for the kernel and
@@ -245,7 +246,7 @@ def _prove_and_shut_down(*, argv: list[str], qmp, vnc, ssh,
     as guest_clean_shutdown_unverified with no cut.
     """
     progress = lifecycle.LifecycleProgress(stream=sys.stderr)
-    progress.accel = "tcg"
+    progress.accel = accel
     progress.phase = f"{frame_prefix}_qmp"
     progress.serial = serial
     reporter = threading.Thread(target=progress.heartbeat, daemon=True)
@@ -259,6 +260,10 @@ def _prove_and_shut_down(*, argv: list[str], qmp, vnc, ssh,
     try:
         identity = controller.read_process_identity(proc.pid)
         with controller.qmp_connect(qmp, identity, timeout=120) as monitor:
+            enabled = controller.qmp_send(*monitor, "query-kvm")["return"]["enabled"]
+            if enabled is not (accel == "kvm"):
+                raise controller.CheckpointError("probe_acceleration_mismatch")
+            progress.accel_confirmed = True
             vnc_info = controller.verify_vnc_peer(vnc, identity, timeout=30)
             ssh_inode = controller.verify_ssh_forward_owner(ssh, identity)
             if vnc.kind != "unix":
@@ -342,9 +347,17 @@ def _prove_and_shut_down(*, argv: list[str], qmp, vnc, ssh,
 
 
 def run_probe(work: Path, iso: Path, iso_sha256: str, *, distro: str = "mint",
-              benchmark_started: float | None = None) -> dict[str, Any]:
+              benchmark_started: float | None = None, benchmark_accel: str = "tcg") -> dict[str, Any]:
     """Run the full secret-free probe and return its receipt."""
     started = time.monotonic()
+    if benchmark_accel not in {"tcg", "kvm"} or (benchmark_started is None and benchmark_accel != "tcg"):
+        raise controller.CheckpointError("probe_invalid_benchmark_acceleration")
+    if benchmark_accel == "kvm" and not lifecycle.boot_harness.detect_kvm_available():
+        raise controller.CheckpointError("probe_benchmark_kvm_unavailable")
+    login_marker = "zorin login:" if distro == "zorin" else LOGIN_MARKER
+    # In the matched KVM benchmark both cold and warm runs use exactly the
+    # same guest readiness and clean-shutdown protocol.
+    cold_ready = login_marker if benchmark_accel == "kvm" else None
     work = Path(work).resolve()
     controller._owned_private_dir(work, create=False)
     iso = Path(iso)
@@ -402,11 +415,12 @@ def run_probe(work: Path, iso: Path, iso_sha256: str, *, distro: str = "mint",
     first = _prove_and_shut_down(
         argv=_boot_argv(overlay=overlay, iso=iso, live_efi=live_efi,
                         serial_socket=work / "source-serial.sock",
-                        ovmf_code=ovmf_code, ovmf_vars=ovmf_vars, qmp=qmp, vnc=vnc, ssh=ssh),
+                        ovmf_code=ovmf_code, ovmf_vars=ovmf_vars, qmp=qmp, vnc=vnc, ssh=ssh,
+                        accel=benchmark_accel),
         qmp=qmp, vnc=vnc, ssh=ssh,
         serial=work / "source-serial.log",
         serial_socket=work / "source-serial.sock",
-        frames_dir=work, frame_prefix="source",
+        frames_dir=work, frame_prefix="source", ready_for_acpi=cold_ready, accel=benchmark_accel,
     )
     source_seconds = time.monotonic() - source_started
     identity = first["identity"]
@@ -455,20 +469,21 @@ def run_probe(work: Path, iso: Path, iso_sha256: str, *, distro: str = "mint",
         child_argv = _boot_argv(
             overlay=child.path, iso=iso, live_efi=live_efi, serial_socket=serial_socket,
             ovmf_code=ovmf_code, ovmf_vars=child_vars, qmp=child_qmp, vnc=child_vnc, ssh=ssh,
+            accel=benchmark_accel,
         )
         controller.assert_guest_media_gated(child_argv, [iso, live_efi], checkpoint_verified=True)
         child_started = time.monotonic()
         result = _prove_and_shut_down(
             argv=child_argv, qmp=child_qmp, vnc=child_vnc, ssh=ssh,
             serial=work / f"{prefix}-serial.log", serial_socket=serial_socket,
-            frames_dir=work, frame_prefix=prefix, ready_for_acpi=ready_for_acpi,
+            frames_dir=work, frame_prefix=prefix, ready_for_acpi=ready_for_acpi, accel=benchmark_accel,
         )
         elapsed = time.monotonic() - child_started
         controller.verify_linux_child_overlay(child, loaded, after_guest_writes=True)
         controller.revalidate_checkpoint_sources(loaded)
         return result, elapsed
 
-    second, child_seconds = boot_child("child")
+    second, child_seconds = boot_child("child", ready_for_acpi=cold_ready)
     cold_end = time.monotonic()
     benchmark = None
     if benchmark_started is not None:
@@ -476,7 +491,7 @@ def run_probe(work: Path, iso: Path, iso_sha256: str, *, distro: str = "mint",
         if controller.sha256_file(iso) != iso_sha256:
             raise controller.CheckpointError("probe_iso_sha256_mismatch")
         third, warm_boot_seconds = boot_child(
-            "warm", ready_for_acpi="zorin login:" if distro == "zorin" else LOGIN_MARKER,
+            "warm", ready_for_acpi=login_marker,
         )
         benchmark = {
             "cold_end_to_end_seconds": round(cold_end - benchmark_started, 3),
@@ -486,11 +501,12 @@ def run_probe(work: Path, iso: Path, iso_sha256: str, *, distro: str = "mint",
             "warm_transfer_seconds": 0,
             "warm_target_boot_seconds": round(warm_boot_seconds, 3),
             "warm_target": third["stages"],
+            "matched_shutdown_protocol": cold_ready is not None,
             "release_eligible": False,
         }
     return {
         "distro": distro,
-        "accel": "tcg",
+        "accel": benchmark_accel,
         "source_boot_shutdown_seconds": round(source_seconds, 2),
         "child_boot_shutdown_seconds": round(child_seconds, 2),
         "total_seconds": round(cold_end - started, 2),
