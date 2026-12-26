@@ -1637,11 +1637,17 @@ compiled product in the baseline Windows boot:
 2. It writes `%ProgramData%\Libertix\Automation\gaslux-unattended.json` and
    starts `Libertix.exe --unattended --unattended-config <path>`.
 3. Before it runs the product, the baseline collector proves the firmware variable
-   write path on its own throwaway variable and prints `GASLUX_NVRAM_PROBE` with
-   the Win32 error when it fails. Two protected runs reset the guest during the
-   product's `BootNext` preflight probe, so a reset after
-   `GASLUX_NVRAM_PROBE=start` points at the QEMU/OVMF variable store, not at the
-   product.
+   path on its own throwaway variables and prints one `GASLUX_NVRAM_PROBE` line
+   per step: the `SeSystemEnvironmentPrivilege` result (`privilege`), the reads of
+   `BootCurrent`, `BootNext` and `BootOrder` with their stored attributes, a new
+   `NV|BS|RT` variable, an in-place rewrite, a volatile `BS|RT` variable, a
+   `NV|BS` variable, the deletes, and finally the product's own `BootNext` write
+   under `bootnext_attempt`. Every P/Invoke reports the Win32 error from inside
+   its own managed frame, so a later PowerShell command cannot replace the
+   last-error value. A protected run failed the write with Win32 error 87
+   (`ERROR_INVALID_PARAMETER`), and a later run reset the guest right after the
+   product reached `compatibility-running`, so the last line before a reset
+   names the exact firmware call and not the product.
 4. Before it runs the product, the baseline collector cancels any pending Windows
    restart and disables the update services and the bugcheck auto-reboot, so the
    disposable guest cannot restart in the middle of the phase. Every step is best

@@ -126,13 +126,18 @@ param(
 $ErrorActionPreference = "Stop"
 
 function Test-FirmwareVariableRoundTrip {
-  # Isolate the firmware variable write path. The product's compatibility
-  # preflight writes BootNext, and two protected runs reset the guest at that
-  # point. This probe only writes, reads back and deletes its own throwaway
-  # variable, so a reset here points at the QEMU/OVMF variable store instead of
-  # the product. It reports evidence and never decides the phase.
+  # Isolate the firmware variable write path. A protected run failed the
+  # product's BootNext write with Win32 error 87 (ERROR_INVALID_PARAMETER) and
+  # a later run reset the guest right after the product reached
+  # compatibility-running. This probe reports, one step per serial line, which
+  # firmware variable operations the QEMU/OVMF guest accepts: the privilege,
+  # reads of BootCurrent/BootNext/BootOrder, a new non-volatile variable, an
+  # in-place rewrite, a volatile variable, a boot-service-only variable, the
+  # cleanup, and finally the product's own BootNext write. Each step is best
+  # effort and never decides the phase.
   $previous = $ErrorActionPreference
   $ErrorActionPreference = 'Continue'
+  $global = '{8BE4DF61-93CA-11D2-AA0D-00E098032B8C}'
   try {
     Send-Serial 'GASLUX_NVRAM_PROBE=start'
     if (-not ('GasluxFirmwareProbe' -as [type])) {
@@ -145,47 +150,129 @@ public static class GasluxFirmwareProbe {
   [StructLayout(LayoutKind.Sequential)]
   public struct TokenPrivileges { public uint Count; public Luid Luid; public uint Attributes; }
   [DllImport("advapi32.dll", SetLastError = true)]
-  public static extern bool OpenProcessToken(IntPtr process, uint access, out IntPtr token);
+  private static extern bool OpenProcessToken(IntPtr process, uint access, out IntPtr token);
   [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
-  public static extern bool LookupPrivilegeValue(string system, string name, out Luid luid);
+  private static extern bool LookupPrivilegeValue(string system, string name, out Luid luid);
   [DllImport("advapi32.dll", SetLastError = true)]
-  public static extern bool AdjustTokenPrivileges(IntPtr token, bool disableAll,
+  private static extern bool AdjustTokenPrivileges(IntPtr token, bool disableAll,
     ref TokenPrivileges state, uint length, IntPtr previous, IntPtr returnLength);
-  [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
-  public static extern bool SetFirmwareEnvironmentVariableEx(
-    string name, string guid, byte[] value, uint size, uint attributes);
+  [DllImport("kernel32.dll")]
+  private static extern IntPtr GetCurrentProcess();
   [DllImport("kernel32.dll", SetLastError = true)]
-  public static extern int GetLastError();
+  private static extern bool CloseHandle(IntPtr handle);
+  [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+  public static extern uint GetFirmwareEnvironmentVariableEx(
+    string name, string guid, byte[] buffer, uint size, out uint attributes);
+  [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+  private static extern bool SetFirmwareEnvironmentVariableEx(
+    string name, string guid, byte[] value, uint size, uint attributes);
+  // Every wrapper returns the Win32 error from inside the same managed frame,
+  // so a later PowerShell command cannot overwrite the last-error value.
+  public static int EnableSystemEnvironmentPrivilege() {
+    IntPtr token;
+    if (!OpenProcessToken(GetCurrentProcess(), 0x28, out token))
+      return Marshal.GetLastWin32Error();
+    try {
+      Luid luid;
+      if (!LookupPrivilegeValue(null, "SeSystemEnvironmentPrivilege", out luid))
+        return Marshal.GetLastWin32Error();
+      TokenPrivileges state = new TokenPrivileges();
+      state.Count = 1; state.Luid = luid; state.Attributes = 2;
+      if (!AdjustTokenPrivileges(token, false, ref state, 0, IntPtr.Zero, IntPtr.Zero))
+        return Marshal.GetLastWin32Error();
+      return Marshal.GetLastWin32Error();
+    } finally { CloseHandle(token); }
+  }
+  public static int GetVariable(string name, string guid, byte[] buffer,
+    out uint size, out uint attributes) {
+    size = GetFirmwareEnvironmentVariableEx(name, guid, buffer,
+      (uint)buffer.Length, out attributes);
+    return size > 0 ? 0 : Marshal.GetLastWin32Error();
+  }
+  public static int SetVariable(string name, string guid, byte[] value,
+    uint size, uint attributes) {
+    return SetFirmwareEnvironmentVariableEx(name, guid, value, size, attributes)
+      ? 0 : Marshal.GetLastWin32Error();
+  }
 }
 '@
     }
-    $token = [IntPtr]::Zero
-    if (-not [GasluxFirmwareProbe]::OpenProcessToken([IntPtr](-1), 40, [ref]$token)) {
-      throw "OpenProcessToken failed with Win32 error $([GasluxFirmwareProbe]::GetLastError())."
+    $report = {
+      param([string]$Step, [string]$Result)
+      Send-Serial ("GASLUX_NVRAM_PROBE=" + $Step + "=" + $Result)
     }
-    $luid = New-Object GasluxFirmwareProbe+Luid
-    if (-not [GasluxFirmwareProbe]::LookupPrivilegeValue($null, 'SeSystemEnvironmentPrivilege', [ref]$luid)) {
-      throw "LookupPrivilegeValue failed with Win32 error $([GasluxFirmwareProbe]::GetLastError())."
+    function Format-Code([int]$code) {
+      if ($code -eq 0) { return 'ok' }
+      if ($code -eq 1300) { return 'not_assigned' }
+      return "error=$code"
     }
-    $privileges = New-Object GasluxFirmwareProbe+TokenPrivileges
-    $privileges.Count = 1
-    $privileges.Luid = $luid
-    $privileges.Attributes = 2
-    if (-not [GasluxFirmwareProbe]::AdjustTokenPrivileges(
-        $token, $false, [ref]$privileges, 0, [IntPtr]::Zero, [IntPtr]::Zero)) {
-      throw "AdjustTokenPrivileges failed with Win32 error $([GasluxFirmwareProbe]::GetLastError())."
+    $privilegeCode = [GasluxFirmwareProbe]::EnableSystemEnvironmentPrivilege()
+    & $report 'privilege' (Format-Code $privilegeCode)
+
+    $known = @{}
+    foreach ($variable in @('BootCurrent', 'BootNext', 'BootOrder')) {
+      $buffer = New-Object byte[] 65536
+      $size = [uint32]0
+      $attributes = [uint32]0
+      $code = [GasluxFirmwareProbe]::GetVariable(
+        $variable, $global, $buffer, [ref]$size, [ref]$attributes)
+      if ($code -eq 0) {
+        $bytes = New-Object byte[] ([int]$size)
+        [Array]::Copy($buffer, $bytes, [int]$size)
+        $known[$variable] = $bytes
+        & $report ("read_" + $variable) ("ok bytes=" + $bytes.Length + " attrs=0x" + $attributes.ToString('X'))
+      } else {
+        & $report ("read_" + $variable) (Format-Code $code)
+      }
     }
-    $global = '{8BE4DF61-93CA-11D2-AA0D-00E098032B8C}'
-    $value = [byte[]](0x47, 0x4C)
-    if (-not [GasluxFirmwareProbe]::SetFirmwareEnvironmentVariableEx(
-        'GasluxLifecycleProbe', $global, $value, [uint32]$value.Length, 7)) {
-      throw "SetFirmwareEnvironmentVariableEx failed with Win32 error $([GasluxFirmwareProbe]::GetLastError())."
+
+    $probes = @(
+      @{ Step = 'write_new_attr7'; Name = 'GasluxProbeNv'; Value = [byte[]](0x47, 0x4C); Attributes = [uint32]7 },
+      @{ Step = 'rewrite_attr7'; Name = 'GasluxProbeNv'; Value = [byte[]](0x47, 0x4C, 0x32); Attributes = [uint32]7 },
+      @{ Step = 'write_new_attr6'; Name = 'GasluxProbeVol'; Value = [byte[]](0x47, 0x4C); Attributes = [uint32]6 },
+      @{ Step = 'write_new_attr3'; Name = 'GasluxProbeBs'; Value = [byte[]](0x47, 0x4C); Attributes = [uint32]3 }
+    )
+    $firstError = $null
+    foreach ($probe in $probes) {
+      $code = [GasluxFirmwareProbe]::SetVariable(
+        $probe.Name, $global, $probe.Value, [uint32]$probe.Value.Length, $probe.Attributes)
+      & $report $probe.Step (Format-Code $code)
+      if ($code -ne 0 -and $null -eq $firstError) {
+        $firstError = "$($probe.Step) failed with Win32 error $code"
+      }
     }
-    if (-not [GasluxFirmwareProbe]::SetFirmwareEnvironmentVariableEx(
-        'GasluxLifecycleProbe', $global, $null, 0, 7)) {
-      throw "Firmware variable delete failed with Win32 error $([GasluxFirmwareProbe]::GetLastError())."
+    foreach ($cleanup in @(
+      @{ Name = 'GasluxProbeNv'; Attributes = [uint32]7 },
+      @{ Name = 'GasluxProbeVol'; Attributes = [uint32]6 },
+      @{ Name = 'GasluxProbeBs'; Attributes = [uint32]3 })) {
+      $code = [GasluxFirmwareProbe]::SetVariable($cleanup.Name, $global, $null, 0, $cleanup.Attributes)
+      & $report ("delete_" + $cleanup.Name) (Format-Code $code)
     }
-    Send-Serial 'GASLUX_NVRAM_PROBE=ok'
+
+    $bootCurrent = $known['BootCurrent']
+    $bootNext = $known['BootNext']
+    if ($null -ne $bootCurrent -and $bootCurrent.Length -eq 2) {
+      # The product's own operation, last: a reset right after this marker points
+      # at the BootNext update and not at any other probe step.
+      Send-Serial 'GASLUX_NVRAM_PROBE=bootnext_attempt'
+      $code = [GasluxFirmwareProbe]::SetVariable('BootNext', $global, $bootCurrent, 2, [uint32]7)
+      & $report 'write_bootnext' (Format-Code $code)
+      if ($code -eq 0) {
+        $restore = if ($null -eq $bootNext) {
+          [GasluxFirmwareProbe]::SetVariable('BootNext', $global, $null, 0, [uint32]7)
+        } elseif ($bootNext.Length -gt 0) {
+          [GasluxFirmwareProbe]::SetVariable('BootNext', $global, $bootNext, [uint32]$bootNext.Length, [uint32]7)
+        } else { 0 }
+        & $report 'restore_bootnext' (Format-Code $restore)
+      } elseif ($null -eq $firstError) {
+        $firstError = "write_bootnext failed with Win32 error $code"
+      }
+    } else {
+      & $report 'write_bootnext' 'skipped_no_bootcurrent'
+    }
+
+    if ($null -eq $firstError) { Send-Serial 'GASLUX_NVRAM_PROBE=ok' }
+    else { Send-Serial ("GASLUX_NVRAM_PROBE=failed:" + $firstError) }
   } catch {
     try { Send-Serial ("GASLUX_NVRAM_PROBE=failed:" + $_.Exception.Message) } catch { }
   } finally {

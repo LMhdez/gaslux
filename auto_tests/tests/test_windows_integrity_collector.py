@@ -555,3 +555,25 @@ function reagentc {
         log = self.collect("baseline", "function Get-WindowsImage { @{ImageIndex=1; ImageName='Setup'} }", expected=1)
         self.assertIn("Not a Windows recovery image", log)
         self.assertNotIn("GASLUX_WIN_READY", log)
+
+    def test_firmware_variable_probe_reports_every_read_write_and_privilege_step(self):
+        source = seed.WINDOWS_COLLECTOR_PS1
+        start = source.index("function Test-FirmwareVariableRoundTrip {")
+        end = source.index("function Stop-LabGuestRestarts {", start)
+        probe = source[start:end]
+        for step in (
+            "$variable in @('BootCurrent', 'BootNext', 'BootOrder')",
+            '"read_" + $variable',
+            "write_new_attr7", "rewrite_attr7", "write_new_attr6", "write_new_attr3",
+            "GasluxProbeNv", "GasluxProbeVol", "GasluxProbeBs",
+            '"delete_" + $cleanup.Name',
+            "bootnext_attempt", "write_bootnext", "restore_bootnext",
+            "EnableSystemEnvironmentPrivilege",
+        ):
+            self.assertIn(step, probe)
+        # Each wrapper reports the Win32 error from its own managed frame, so a
+        # later PowerShell command cannot overwrite the last-error value.
+        self.assertEqual(probe.count("Marshal.GetLastWin32Error()"), 6)
+        self.assertNotIn("[GasluxFirmwareProbe]::GetLastError()", probe)
+        self.assertIn("'GASLUX_NVRAM_PROBE=ok'", probe)
+        self.assertIn('"GASLUX_NVRAM_PROBE=failed:"', probe)
