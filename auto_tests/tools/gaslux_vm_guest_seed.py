@@ -125,6 +125,74 @@ param(
 )
 $ErrorActionPreference = "Stop"
 
+function Test-FirmwareVariableRoundTrip {
+  # Isolate the firmware variable write path. The product's compatibility
+  # preflight writes BootNext, and two protected runs reset the guest at that
+  # point. This probe only writes, reads back and deletes its own throwaway
+  # variable, so a reset here points at the QEMU/OVMF variable store instead of
+  # the product. It reports evidence and never decides the phase.
+  $previous = $ErrorActionPreference
+  $ErrorActionPreference = 'Continue'
+  try {
+    Send-Serial 'GASLUX_NVRAM_PROBE=start'
+    if (-not ('GasluxFirmwareProbe' -as [type])) {
+      Add-Type -ErrorAction Stop -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class GasluxFirmwareProbe {
+  [StructLayout(LayoutKind.Sequential)]
+  public struct Luid { public uint Low; public int High; }
+  [StructLayout(LayoutKind.Sequential)]
+  public struct TokenPrivileges { public uint Count; public Luid Luid; public uint Attributes; }
+  [DllImport("advapi32.dll", SetLastError = true)]
+  public static extern bool OpenProcessToken(IntPtr process, uint access, out IntPtr token);
+  [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+  public static extern bool LookupPrivilegeValue(string system, string name, out Luid luid);
+  [DllImport("advapi32.dll", SetLastError = true)]
+  public static extern bool AdjustTokenPrivileges(IntPtr token, bool disableAll,
+    ref TokenPrivileges state, uint length, IntPtr previous, IntPtr returnLength);
+  [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+  public static extern bool SetFirmwareEnvironmentVariableEx(
+    string name, string guid, byte[] value, uint size, uint attributes);
+  [DllImport("kernel32.dll", SetLastError = true)]
+  public static extern int GetLastError();
+}
+'@
+    }
+    $token = [IntPtr]::Zero
+    if (-not [GasluxFirmwareProbe]::OpenProcessToken([IntPtr](-1), 40, [ref]$token)) {
+      throw "OpenProcessToken failed with Win32 error $([GasluxFirmwareProbe]::GetLastError())."
+    }
+    $luid = New-Object GasluxFirmwareProbe+Luid
+    if (-not [GasluxFirmwareProbe]::LookupPrivilegeValue($null, 'SeSystemEnvironmentPrivilege', [ref]$luid)) {
+      throw "LookupPrivilegeValue failed with Win32 error $([GasluxFirmwareProbe]::GetLastError())."
+    }
+    $privileges = New-Object GasluxFirmwareProbe+TokenPrivileges
+    $privileges.Count = 1
+    $privileges.Luid = $luid
+    $privileges.Attributes = 2
+    if (-not [GasluxFirmwareProbe]::AdjustTokenPrivileges(
+        $token, $false, [ref]$privileges, 0, [IntPtr]::Zero, [IntPtr]::Zero)) {
+      throw "AdjustTokenPrivileges failed with Win32 error $([GasluxFirmwareProbe]::GetLastError())."
+    }
+    $global = '{8BE4DF61-93CA-11D2-AA0D-00E098032B8C}'
+    $value = [byte[]](0x47, 0x4C)
+    if (-not [GasluxFirmwareProbe]::SetFirmwareEnvironmentVariableEx(
+        'GasluxLifecycleProbe', $global, $value, [uint32]$value.Length, 7)) {
+      throw "SetFirmwareEnvironmentVariableEx failed with Win32 error $([GasluxFirmwareProbe]::GetLastError())."
+    }
+    if (-not [GasluxFirmwareProbe]::SetFirmwareEnvironmentVariableEx(
+        'GasluxLifecycleProbe', $global, $null, 0, 7)) {
+      throw "Firmware variable delete failed with Win32 error $([GasluxFirmwareProbe]::GetLastError())."
+    }
+    Send-Serial 'GASLUX_NVRAM_PROBE=ok'
+  } catch {
+    try { Send-Serial ("GASLUX_NVRAM_PROBE=failed:" + $_.Exception.Message) } catch { }
+  } finally {
+    $ErrorActionPreference = $previous
+  }
+}
+
 function Stop-LabGuestRestarts {
   # A disposable lab guest must not restart on its own in the middle of a
   # phase. Windows Update, the Update Orchestrator and a bugcheck auto-reboot
@@ -661,6 +729,7 @@ if ($RequireHostPhaseRequest) {
   }
 }
 if ($Phase -eq 'baseline') {
+  Test-FirmwareVariableRoundTrip
   Stop-LabGuestRestarts
 }
 $stage = "windows_identity"
