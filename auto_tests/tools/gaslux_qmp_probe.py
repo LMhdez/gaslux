@@ -324,8 +324,9 @@ def _prove_and_shut_down(*, argv: list[str], qmp, vnc, ssh,
             proc.stderr.close()
 
 
-def run_probe(work: Path, iso: Path, iso_sha256: str) -> dict[str, Any]:
+def run_probe(work: Path, iso: Path, iso_sha256: str, *, distro: str = "mint") -> dict[str, Any]:
     """Run the full secret-free probe and return its receipt."""
+    started = time.monotonic()
     work = Path(work).resolve()
     controller._owned_private_dir(work, create=False)
     iso = Path(iso)
@@ -377,8 +378,9 @@ def run_probe(work: Path, iso: Path, iso_sha256: str) -> dict[str, Any]:
     os.mkdir(bootstrap_dir, 0o700)
     with _quiet_fd_stdout():
         live_efi = lifecycle.build_live_boot_efi_disk(
-            "mint", iso, bootstrap_dir, extra_boot_args=LIVE_BOOT_EXTRA_ARGS)
+            distro, iso, bootstrap_dir, extra_boot_args=LIVE_BOOT_EXTRA_ARGS)
 
+    source_started = time.monotonic()
     first = _prove_and_shut_down(
         argv=_boot_argv(overlay=overlay, iso=iso, live_efi=live_efi,
                         serial_socket=work / "source-serial.sock",
@@ -388,6 +390,7 @@ def run_probe(work: Path, iso: Path, iso_sha256: str) -> dict[str, Any]:
         serial_socket=work / "source-serial.sock",
         frames_dir=work, frame_prefix="source",
     )
+    source_seconds = time.monotonic() - source_started
     identity = first["identity"]
 
     checkpoint = controller.capture_pre_linux_checkpoint(
@@ -396,7 +399,7 @@ def run_probe(work: Path, iso: Path, iso_sha256: str) -> dict[str, Any]:
         run_id=run_id,
         candidate_head=candidate_head,
         platform="linux-live-uefi-gpt",
-        distro="mint",
+        distro=distro,
         iso_sha256=iso_sha256,
         ovmf_vars=ovmf_vars,
         ovmf_code=ovmf_code,
@@ -417,7 +420,7 @@ def run_probe(work: Path, iso: Path, iso_sha256: str) -> dict[str, Any]:
     )
     controller.verify_pre_linux_checkpoint(
         checkpoint, run_id=run_id, candidate_head=candidate_head,
-        platform="linux-live-uefi-gpt", distro="mint", iso_sha256=iso_sha256,
+        platform="linux-live-uefi-gpt", distro=distro, iso_sha256=iso_sha256,
     )
     child = controller.create_linux_child_overlay(checkpoint, work / "linux-child.qcow2")
     controller.verify_linux_child_overlay(child, checkpoint)
@@ -437,6 +440,7 @@ def run_probe(work: Path, iso: Path, iso_sha256: str) -> dict[str, Any]:
     # checkpoint verified first.
     controller.assert_guest_media_gated(child_argv, [iso, live_efi],
                                         checkpoint_verified=True)
+    child_started = time.monotonic()
     second = _prove_and_shut_down(
         argv=child_argv, qmp=child_qmp, vnc=child_vnc, ssh=ssh,
         serial=work / "child-serial.log",
@@ -444,9 +448,15 @@ def run_probe(work: Path, iso: Path, iso_sha256: str) -> dict[str, Any]:
         frames_dir=work, frame_prefix="child",
     )
 
-    controller.verify_linux_child_overlay(child, checkpoint)
-    controller.verify_checkpoint_copies(checkpoint)
+    child_seconds = time.monotonic() - child_started
+    controller.verify_linux_child_overlay(child, checkpoint, after_guest_writes=True)
+    controller.revalidate_checkpoint_sources(checkpoint)
     return {
+        "distro": distro,
+        "accel": "tcg",
+        "source_boot_shutdown_seconds": round(source_seconds, 2),
+        "child_boot_shutdown_seconds": round(child_seconds, 2),
+        "total_seconds": round(time.monotonic() - started, 2),
         "schema": PROBE_SCHEMA,
         "qmp_peer_verified": True,
         "vnc_peer_verified": True,

@@ -1671,16 +1671,18 @@ def create_linux_child_overlay(checkpoint: PreLinuxCheckpoint, child: Path) -> L
     )
 
 
-def verify_linux_child_overlay(child: LinuxChildOverlay,
-                               checkpoint: PreLinuxCheckpoint) -> None:
-    """Re-validate the child chain before the Linux guest may use it."""
+def verify_linux_child_overlay(child: LinuxChildOverlay, checkpoint: PreLinuxCheckpoint,
+                               *, after_guest_writes: bool = False) -> None:
+    """Verify ownership and backing, plus unchanged child bytes before boot."""
     info = _owned_regular(child.path)
     if (info.st_dev, info.st_ino) != child.identity:
         raise CheckpointError("linux_child_replaced", str(child.path))
     facts = read_qcow2_header(child.path)
     if facts["backing_path"] != str(checkpoint.directory / checkpoint.layers[0].copy_name):
         raise CheckpointError("linux_child_backing_mismatch", str(facts["backing_path"]))
-    if sha256_file(child.path) != child.sha256:
+    if facts["virtual_size"] != child.virtual_size:
+        raise CheckpointError("linux_child_size_mismatch", str(facts["virtual_size"]))
+    if not after_guest_writes and sha256_file(child.path) != child.sha256:
         raise CheckpointError("linux_child_changed", str(child.path))
     verify_checkpoint_copies(checkpoint)
 
