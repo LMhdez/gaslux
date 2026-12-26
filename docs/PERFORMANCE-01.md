@@ -24,7 +24,7 @@ O token SHA-256 fixa os metadados privados e o manifesto do controlador. O runne
 
 ## Media
 
-O R2 e o transporte alternativo continuam no ambiente protegido existente. A imagem Windows, os seus overlays e os checkpoints ficam no workspace privado. O upload do job protegido é restrito a JSON produzido pelo workflow. O objeto comprimido mantém a sua própria verificação e a QCOW2 descomprimida tem de corresponder à referência confiável. Para media já em QCOW2, o mesmo hash calculado no transporte serve de referência; o runner volta a verificar a cadeia antes do arranque. A ISO Linux fica local ao runner e volta a ser verificada pelo runner em cada tentativa. O bootstrap apenas constrói o disco GRUB e prescinde da leitura do ficheiro ISO.
+O R2 e o transporte alternativo continuam no ambiente protegido existente. A imagem Windows, os seus overlays e os checkpoints ficam no workspace privado. O upload do job protegido é restrito a JSON produzido pelo workflow. O objeto comprimido mantém a sua própria verificação e a QCOW2 descomprimida tem de corresponder à referência confiável. Para media já em QCOW2, o mesmo hash calculado no transporte serve de referência. O runner volta a verificar a cadeia antes do arranque. A ISO Linux fica local ao runner e volta a ser verificada pelo runner em cada tentativa. O bootstrap apenas constrói o disco GRUB e prescinde da leitura do ficheiro ISO.
 
 O produto valida a ISO pela publicação assinada e usa um caminho de download pertencente ao plano. O harness resolve outro ponto de entrada a partir do catálogo do checkout confiável. Partilhar bytes entre os dois exige provar que tamanho, SHA-256 e identidade do artefacto coincidem, e manter a verificação independente dos dois consumidores. A revisão não introduz uma montagem host↔Windows nem modifica o downloader do produto. Os jobs de distribuições distintas continuam a obter a imagem Windows separadamente para manter a proveniência e o isolamento nos runners efémeros.
 
@@ -32,4 +32,13 @@ O produto valida a ISO pela publicação assinada e usa um caminho de download p
 
 No `main` autorizado, despachar `gaslux-agent-lifecycle-research.yml` com `run_vm_lifecycle=true`, `benchmark_targeted=true`, `vm_platform=windows11-uefi-gpt` e `vm_role=mint` ou `mint+zorin`. Após o FULL, o workflow corre três handoffs quentes na mesma máquina e exporta apenas as medições resumidas. O comparador por job usa o tempo de runner da única amostra fria até ao handoff e a mediana das três quentes. O JSON inclui também os totais separados de preparação Windows e Linux. Para testar a meta de 70%, recolher pelo menos três jobs válidos por cenário e comparar as medianas frias e quentes com a mesma combinação de distro, Windows, produto, runner e aceleração. Medir a preparação externa à parte e só somar tempos quando o cenário correspondente realmente os repetir.
 
-O job privado só executa harness do `main` confiável. O job público de contratos da branch tem autorização para arrancar QEMU com discos de teste. A prova de live boot usa as ISOs públicas reais de Mint e Zorin e não conta para a redução de tempo do lifecycle Windows. A aceitação operacional exige o FULL protegido.
+O job privado só executa harness do `main` confiável. O job público de contratos da branch tem autorização para arrancar QEMU com discos de teste. A prova de live boot usa as ISOs públicas reais de Mint e Zorin. A redução do tempo do lifecycle Windows e a aceitação operacional exigem evidência do laboratório protegido.
+
+## Evidência do controlador
+
+| Distro | QEMU | Arranque e shutdown da origem | Arranque e shutdown da derivação | Resultado |
+| --- | --- | ---: | ---: | --- |
+| Mint 22.3 | TCG | 270,73 s | 280,05 s | [Corte e derivação verificados](https://github.com/LMhdez/gaslux/actions/runs/51992801187/job/160754718141) |
+| Zorin 18.1 | TCG | 387,12 s | 387,19 s | [Corte e derivação verificados](https://github.com/LMhdez/gaslux/actions/runs/51994003278/job/160758546260) |
+
+A [matriz de prova pública](https://github.com/LMhdez/gaslux/actions/runs/51994003278) despachou as duas distribuições em paralelo. Os [contratos do harness](https://github.com/LMhdez/gaslux/actions/runs/51995185153/job/160762286862) passaram 154 testes, incluindo duas aberturas de um checkpoint em QEMU real e testes negativos de token, transação, commit, media e OVMF. O benchmark de 70% continua por demonstrar.
