@@ -1625,7 +1625,12 @@ same guest collector that already emits the integrity markers starts the real
 compiled product in the baseline Windows boot:
 
 1. The collector locates `Libertix.exe` on the `GASLUXSEED` volume, hashes it
-   and requires the size and the bound SHA-256.
+   and requires the size and the bound SHA-256. The expected digest comes from
+   the verified build manifest as `-ExpectedProductSha256`, and a mismatch
+   throws before `Start-Process` runs the product. The guest also normalises
+   the real `SystemDrive` form (`C:` and `C:\`) before it reads the system
+   disk for the destructive consent; `PowerShell.Tests/LinuxMediaConsent.Tests.ps1`
+   exercises both behaviours with mocks.
 2. It writes `%ProgramData%\Libertix\Automation\gaslux-unattended.json` and
    starts `Libertix.exe --unattended --unattended-config <path>`.
 3. It polls `gaslux-unattended.status.json`. Each new stage must increment the
@@ -1639,10 +1644,16 @@ compiled product in the baseline Windows boot:
    own verified system disk. The consent is bound once. A missing, wrong,
    different-transaction or repeated consent keeps the dialog open until the
    deadline and then fails the run. The interactive keyboard path is unchanged.
-4. At `reboot-ready` the collector emits the transaction id, the accepted ACK
-   and one `GASLUX_PRODUCT_OBSERVATION_V1` receipt that holds the product
-   executable SHA-256 and the SHA-256 of the plan, the ledger, the baseline
-   and the transaction file read from the guest volume.
+4. At `reboot-ready` the collector emits the transaction id and the written
+   ACK. A written ACK is not an accepted ACK: the collector waits for the
+   product to exit, requires exit code 0, requires that the final status is
+   still this `reboot-ready` sequence (no `failed` stage) and only then emits
+   `GASLUX_PRODUCT_EXIT_CODE=0`, `GASLUX_PRODUCT_ACK_CONSUMED=1` and one
+   `GASLUX_PRODUCT_OBSERVATION_V1` receipt that holds the product executable
+   SHA-256, the acceptance fields and the SHA-256 of the plan, the ledger, the
+   baseline and the transaction file read from the guest volume.
+   `parse_product_run` and `verify_executed_product` reject a run without the
+   clean exit and the consumed ACK.
 5. The guest then requests its explicit clean shutdown. The host verifies the
    QMP shutdown, the normal exit, the offline BCD, and captures the verified
    pre-Linux checkpoint with the guest transaction id.
@@ -1665,8 +1676,9 @@ compiled product in the baseline Windows boot:
    `build_controller_checkpoint_ack` refuses an ACK with any extra field.
    `verify_checkpoint_chain` recomputes each causal step from the documents
    (`product_ack_exact`, `product_transaction`, `plan_binding`,
-   `ledger_binding`, `controller_receipt_quotes_ack`, `checkpoint_binding`,
-   `linux_media_authorization`, `no_circular_dependency`) and the gate
+   `ledger_binding`, `product_ack_consumed`, `controller_receipt_quotes_ack`,
+   `checkpoint_binding`, `linux_media_authorization`, `no_circular_dependency`)
+   and the gate
    requires `checkpoint_chain.verified` and
    `network_isolation_verified`. `host_transaction_binding` still checks the
    receipt against the captured checkpoint and the run id.
@@ -1721,9 +1733,15 @@ Guest network and the real Linux update:
 - QEMU user networking maps the guest gateway `10.0.2.2` to the host loopback.
   Before an egress phase starts, `audit_guest_network_isolation` reads
   `/proc/net/tcp{,6}` and fails closed if a host loopback listener exists other
-  than the local DNS stubs (`127.0.0.53:53`, `127.0.0.54:53`, `[::1]:53`). The
-  qemu command has no `hostfwd` in these phases. The audit is recorded per
-  phase and `network_isolation_verified` is required by the gate.
+  than the local DNS stubs (`127.0.0.53:53`, `127.0.0.54:53`, `[::1]:53`). An
+  unreadable table or a malformed row also fails closed; the audit never
+  reports isolation it did not read.
+- The same audit checks the real QEMU arguments: exactly one
+  `user,id=gasluxnet` netdev, the matching virtio device, and no `hostfwd`,
+  `guestfwd`, `-virtfs`, `-fsdev`, `-redir`, `-smb`, tap or bridge argument.
+  The audit runs again right after QEMU starts, so a listener that appears
+  while the guest NIC is live also fails the phase. Both audits are recorded
+  per phase and `network_isolation_verified` is required by the gate.
 - The protected job brings Tailscale down after the media download and
   verifies `BackendState == "Stopped"` before any QEMU process starts, so the
   guest cannot reach the private tailnet.

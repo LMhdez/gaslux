@@ -1932,6 +1932,15 @@ def verify_checkpoint_chain(
         transaction_id,
         state_id,
     )
+    step(
+        "product_ack_consumed",
+        product.get("ack_consumed") is True and product.get("product_exit_code") == 0,
+        {"ack_consumed": True, "product_exit_code": 0},
+        {
+            "ack_consumed": product.get("ack_consumed"),
+            "product_exit_code": product.get("product_exit_code"),
+        },
+    )
     receipt = controller_ack if isinstance(controller_ack, dict) else {}
     accepted_receipt = receipt.get("accepted_product_ack")
     receipt_ok = (

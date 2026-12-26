@@ -566,6 +566,52 @@ finally:
                     runner.prepare_owned_windows_collector(overlay, backing, collector, "run-1")
                 qemu.assert_not_called()
 
+    def test_collector_command_pins_the_expected_product_digest(self):
+        with tempfile.TemporaryDirectory() as tmp, ExitStack() as stack:
+            root = Path(tmp).resolve()
+            overlay, backing, collector = root / "overlay.qcow2", root / "base.qcow2", root / "collector.ps1"
+            backing.write_bytes(self.qcow_header())
+            collector.write_text("collector", encoding="utf-8")
+            if os.name != "posix":
+                stack.enter_context(mock.patch.object(
+                    runner, "_private_chain_workspace", return_value=(root, backing.stat().st_uid)
+                ))
+                stack.enter_context(mock.patch.object(runner.os, "O_NOFOLLOW", 0, create=True))
+
+            def create(command, **kwargs):
+                if command[0] == "qemu-img":
+                    overlay.write_bytes(self.qcow_header(backing))
+
+            product = {
+                "run_product": True,
+                "distribution": "mint",
+                "linux_size_gib": 32,
+                "linux_username": "gaslux",
+                "linux_password": "Gaslux-" + "a" * 32,
+                "computer_name": "gaslux-lab",
+            }
+            with mock.patch.object(runner.subprocess, "run", side_effect=create):
+                runner.create_owned_overlay(overlay, backing)
+            with mock.patch.object(runner.subprocess, "run", side_effect=create) as customize:
+                runner.prepare_owned_windows_collector(
+                    overlay, backing, collector, "run-1",
+                    expected_product_sha256="b" * 64, **product,
+                )
+                command = customize.call_args.args[0]
+                self.assertEqual(command[0], "virt-customize")
+                firstboot = command[command.index("--firstboot-command") + 1]
+                self.assertIn("-ExpectedProductSha256 " + "b" * 64, firstboot)
+
+            with mock.patch.object(runner.subprocess, "run") as run:
+                with self.assertRaisesRegex(
+                    runner.HarnessError, "Invalid unattended product parameters"
+                ):
+                    runner.prepare_owned_windows_collector(
+                        overlay, backing, collector, "run-1",
+                        expected_product_sha256="", **product,
+                    )
+                run.assert_not_called()
+
     @unittest.skipUnless(os.name == "posix", "Private workspace enforcement requires POSIX")
     def test_owned_chain_rejects_symlink_and_nonprivate_workspace(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -1985,6 +2031,8 @@ class ExecutedProductTests(unittest.TestCase):
             "transaction_id": "a" * 32,
             "exe_sha256": "b" * 64,
             "sequence": 2,
+            "product_exit_code": 0,
+            "ack_consumed": True,
             "stages": ["compatibility-running", "reboot-ready"],
             "ack": ack,
             "ack_sha256": hashlib.sha256(raw).hexdigest(),
@@ -2131,6 +2179,8 @@ class CheckpointChainTests(unittest.TestCase):
             "plan_sha256": self.PLAN_SHA,
             "ledger_sha256": self.LEDGER_SHA,
             "baseline_sha256": self.BASELINE_SHA,
+            "product_exit_code": 0,
+            "ack_consumed": True,
         }
         receipt = controller.build_controller_checkpoint_ack(
             run_id=self.RUN_ID, accepted_ack=ack,
@@ -2185,6 +2235,28 @@ class CheckpointChainTests(unittest.TestCase):
             self.assertFalse(chain["verified"])
             failed = {step["step"] for step in chain["steps"] if not step["verified"]}
             self.assertIn("controller_receipt_quotes_ack", failed)
+
+    def test_chain_requires_a_consumed_ack_and_a_clean_product_exit(self):
+        controller = runner.checkpoint_controller
+        with tempfile.TemporaryDirectory() as raw_dir:
+            checkpoint = self._checkpoint(Path(raw_dir))
+            product, receipt = self._product(checkpoint)
+            for change in (
+                {"ack_consumed": False},
+                {"product_exit_code": 1},
+                {"ack_consumed": None, "product_exit_code": None},
+            ):
+                with self.subTest(change=change):
+                    chain = controller.verify_checkpoint_chain(
+                        run_id=self.RUN_ID, product={**product, **change},
+                        controller_ack=receipt, plan=self._plan(),
+                        state=self._state(), checkpoint=checkpoint,
+                    )
+                    self.assertFalse(chain["verified"])
+                    failed = {
+                        step["step"] for step in chain["steps"] if not step["verified"]
+                    }
+                    self.assertIn("product_ack_consumed", failed)
 
     def test_chain_rejects_another_run_or_transaction(self):
         controller = runner.checkpoint_controller
@@ -2248,3 +2320,52 @@ class GuestNetworkIsolationTests(unittest.TestCase):
         with mock.patch.object(Path, "read_text", fake_read_text):
             listeners = runner.host_loopback_listeners()
         self.assertEqual(listeners, ["127.0.0.1:22", "127.0.0.53:53"])
+
+    def test_audit_fails_closed_when_the_listener_table_is_unreadable(self):
+        real_read_text = Path.read_text
+
+        def denied(self, *args, **kwargs):
+            if str(self) in ("/proc/net/tcp", "/proc/net/tcp6"):
+                raise OSError("permission denied")
+            return real_read_text(self, *args, **kwargs)
+
+        with mock.patch.object(Path, "read_text", denied):
+            with self.assertRaisesRegex(runner.HarnessError, "cannot read"):
+                runner.audit_guest_network_isolation()
+
+    def test_audit_fails_closed_on_a_malformed_listener_row(self):
+        real_read_text = Path.read_text
+
+        def malformed(self, *args, **kwargs):
+            if str(self) == "/proc/net/tcp":
+                return "  sl  local_address rem_address   st\n   0: broken\n"
+            if str(self) == "/proc/net/tcp6":
+                return "  sl  local_address rem_address   st\n"
+            return real_read_text(self, *args, **kwargs)
+
+        with mock.patch.object(Path, "read_text", malformed):
+            with self.assertRaisesRegex(runner.HarnessError, "malformed"):
+                runner.audit_guest_network_isolation()
+
+    def test_audit_rejects_host_forwarding_and_extra_netdevs(self):
+        qemu = [
+            "qemu-system-x86_64",
+            "-netdev", "user,id=gasluxnet",
+            "-device", "virtio-net-pci,netdev=gasluxnet",
+        ]
+        with mock.patch.object(runner, "host_loopback_listeners", return_value=[]):
+            audit = runner.audit_guest_network_isolation(qemu_command=qemu)
+            self.assertTrue(audit["isolated"])
+            self.assertFalse(audit["host_forwarding"])
+
+            forwarded = qemu + ["-netdev", "user,id=ssh,hostfwd=tcp:127.0.0.1:2222-:22"]
+            audit = runner.audit_guest_network_isolation(qemu_command=forwarded)
+            self.assertFalse(audit["isolated"])
+            self.assertTrue(audit["host_forwarding"])
+            self.assertIn("hostfwd=", audit["inbound_ports"])
+
+            shared = qemu + ["-virtfs", "local,path=/,mount_tag=host"]
+            audit = runner.audit_guest_network_isolation(qemu_command=shared)
+            self.assertFalse(audit["isolated"])
+            self.assertFalse(runner.verify_guest_network_command(shared)["verified"])
+            self.assertTrue(runner.verify_guest_network_command(qemu)["verified"])

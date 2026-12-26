@@ -360,6 +360,7 @@ def prepare_owned_windows_collector(
     linux_username: str = "",
     linux_password: str = "",
     computer_name: str = "",
+    expected_product_sha256: str = "",
 ) -> None:
     if not RUN_ID_RE.fullmatch(run_id):
         raise HarnessError("Windows collector coordination requires a safe run ID")
@@ -374,12 +375,14 @@ def prepare_owned_windows_collector(
                 or type(linux_size_gib) is not int or not 8 <= linux_size_gib <= 2048
                 or not re.fullmatch(r"[a-z][a-z0-9_-]{0,31}", linux_username)
                 or not re.fullmatch(r"[A-Za-z0-9._@-]{12,64}", linux_password)
-                or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9-]{0,14}", computer_name)):
+                or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9-]{0,14}", computer_name)
+                or SHA256_RE.fullmatch(expected_product_sha256 or "") is None):
             raise HarnessError("Invalid unattended product parameters for the Windows collector")
         command += (
             f" -RunProduct -Distribution {distribution} -LinuxSizeGiB {linux_size_gib}"
             f" -LinuxUsername {linux_username} -LinuxPassword {linux_password}"
             f" -ComputerName {computer_name}"
+            f" -ExpectedProductSha256 {expected_product_sha256}"
         )
     chain = capture_owned_image_chain(overlay, backing)
     subprocess.run([
@@ -928,32 +931,58 @@ LOOPBACK_LISTENER_ALLOWLIST = frozenset({
     "[::1]:53",
 })
 
+# Arguments that would expose a host service or path to the guest. The product
+# phase must have exactly one egress-only user netdev named gasluxnet.
+GUEST_NETWORK_FORBIDDEN_TOKENS = (
+    "hostfwd=",
+    "guestfwd=",
+    "-virtfs",
+    "-fsdev",
+    "-redir",
+    "-smb",
+    "netdev=tap",
+    "netdev=bridge",
+)
+GUEST_NETWORK_NETDEV = "user,id=gasluxnet"
+
 
 def host_loopback_listeners() -> list[str]:
     """Return the host TCP listeners a QEMU user-net guest can reach.
 
     QEMU (slirp) maps the guest gateway 10.0.2.2 to the host's loopback, so any
     listener here would be reachable from the guest. The audit is read from
-    /proc and needs no privileges.
+    /proc and needs no privileges. An unreadable or unparsable table fails the
+    audit closed instead of reporting an empty, apparently isolated host.
     """
     found: set[str] = set()
     for path, is_v6 in (("/proc/net/tcp", False), ("/proc/net/tcp6", True)):
         try:
-            lines = Path(path).read_text(encoding="ascii").splitlines()[1:]
-        except (OSError, UnicodeDecodeError):
-            continue
-        for line in lines:
+            text = Path(path).read_text(encoding="ascii")
+        except (OSError, UnicodeDecodeError) as exc:
+            raise HarnessError(f"Host listener audit cannot read {path}") from exc
+        lines = text.splitlines()
+        if not lines or "local_address" not in lines[0]:
+            raise HarnessError(f"Host listener audit found an invalid header in {path}")
+        for line in lines[1:]:
+            if not line.strip():
+                continue
             fields = line.split()
-            if len(fields) < 4 or fields[3] != "0A":
+            if len(fields) < 4:
+                raise HarnessError(f"Host listener audit found a malformed row in {path}")
+            if fields[3] != "0A":
                 continue
             try:
                 address, port_text = fields[1].split(":")
                 port = int(port_text, 16)
-            except ValueError:
-                continue
+            except ValueError as exc:
+                raise HarnessError(
+                    f"Host listener audit found a malformed address in {path}"
+                ) from exc
             if not is_v6:
                 if len(address) != 8:
-                    continue
+                    raise HarnessError(
+                        f"Host listener audit found an unsupported IPv4 address in {path}"
+                    )
                 octets = [str(int(address[index:index + 2], 16)) for index in (6, 4, 2, 0)]
                 ip = ".".join(octets)
                 if ip != "0.0.0.0" and not ip.startswith("127."):
@@ -970,24 +999,49 @@ def host_loopback_listeners() -> list[str]:
     return sorted(found)
 
 
-def audit_guest_network_isolation() -> dict[str, Any]:
+def verify_guest_network_command(command: list[str]) -> dict[str, Any]:
+    """Check the real QEMU arguments expose no host service to the guest."""
+    joined = " ".join(command)
+    forbidden = [token for token in GUEST_NETWORK_FORBIDDEN_TOKENS if token in joined]
+    netdevs = [arg for arg in command if arg.startswith("user,")]
+    verified = (
+        not forbidden
+        and netdevs == [GUEST_NETWORK_NETDEV]
+        and "-device virtio-net-pci,netdev=gasluxnet" in joined
+    )
+    return {
+        "verified": verified,
+        "netdevs": netdevs,
+        "forbidden_arguments": forbidden,
+    }
+
+
+def audit_guest_network_isolation(
+    *, qemu_command: list[str] | None = None
+) -> dict[str, Any]:
     """Prove the guest NIC cannot reach a protected host service.
 
     The only allowed host loopback listeners are the local DNS stubs that the
     guest needs to resolve the catalog and package repositories. Any other
-    listener fails the phase closed before QEMU starts.
+    listener, an unreadable listener table or a QEMU command that forwards a
+    host port fails the phase closed.
     """
     listeners = host_loopback_listeners()
     unexpected = [item for item in listeners if item not in LOOPBACK_LISTENER_ALLOWLIST]
+    command_audit = verify_guest_network_command(qemu_command) if qemu_command else None
     return {
-        "egress_only": True,
-        "host_forwarding": False,
-        "inbound_ports": [],
+        "egress_only": command_audit is None or command_audit["verified"],
+        "host_forwarding": bool(command_audit and command_audit["forbidden_arguments"]),
+        "inbound_ports": list(command_audit["forbidden_arguments"]) if command_audit else [],
         "guest_gateway": "10.0.2.2",
         "host_loopback_listeners": listeners,
         "allowed_host_loopback_listeners": sorted(LOOPBACK_LISTENER_ALLOWLIST),
         "unexpected_host_loopback_listeners": unexpected,
-        "isolated": not unexpected,
+        "qemu_network_command": command_audit,
+        "isolated": (
+            not unexpected
+            and (command_audit is None or command_audit["verified"])
+        ),
     }
 
 
@@ -1069,6 +1123,8 @@ def verify_executed_product(
         "transaction_id": transaction_id,
         "exe_sha256": product_run["exe_sha256"],
         "sequence": product_run["sequence"],
+        "product_exit_code": product_run["product_exit_code"],
+        "ack_consumed": product_run["ack_consumed"],
         "stages": list(product_run["stages"]),
         # The ACK is quoted exactly as the in-guest collector wrote it and the
         # product accepted it. The controller receipt is a separate document
@@ -1083,6 +1139,10 @@ def verify_executed_product(
     }
     if product_run["exe_sha256"] != expected_exe_sha256:
         raise HarnessError("The in-guest product executable does not match the bound build")
+    # A written ACK is not an accepted ACK: the product must have exited
+    # normally and published no failure stage after reboot-ready.
+    if product_run.get("ack_consumed") is not True or product_run.get("product_exit_code") != 0:
+        raise HarnessError("The product did not consume the reboot-ready ACK with a clean exit")
     for key, claimed in (
         ("plan", product_run["plan_sha256"]),
         ("state", product_run["ledger_sha256"]),
@@ -2007,14 +2067,6 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
                 or (run_product and phase.name == "base_windows_boot")
             )
             network_isolation = None
-            if guest_network and not args.dry_run:
-                network_isolation = audit_guest_network_isolation()
-                if not network_isolation["isolated"]:
-                    raise HarnessError(
-                        "A host loopback listener is reachable from the guest: "
-                        + ", ".join(network_isolation["unexpected_host_loopback_listeners"])
-                    )
-
             cmd = build_phase_qemu_command(
                 overlay=guest_overlay,
                 firmware=args.firmware,
@@ -2038,6 +2090,18 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
                 ),
                 guest_network=guest_network,
             )
+            if guest_network and not args.dry_run:
+                # Audit the real QEMU arguments and the host loopback table
+                # before the guest can boot with a NIC.
+                network_isolation = audit_guest_network_isolation(qemu_command=cmd)
+                if not network_isolation["isolated"]:
+                    raise HarnessError(
+                        "The guest network is not isolated: "
+                        + ", ".join(
+                            network_isolation["unexpected_host_loopback_listeners"]
+                            + network_isolation["inbound_ports"]
+                        )
+                    )
 
             if args.dry_run:
                 phase_results.append(
@@ -2217,6 +2281,23 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
                         max_bytes=WINDOWS_SERIAL_LIMIT if coordinated_phase is not None else None,
                     ) if use_stdio else None
                 )
+                if network_isolation is not None:
+                    # Re-audit while the guest NIC is live: a listener that
+                    # appeared after the pre-start snapshot is still reachable.
+                    runtime_audit = audit_guest_network_isolation(qemu_command=cmd)
+                    network_isolation["runtime_audit"] = runtime_audit
+                    network_isolation["isolated"] = bool(
+                        network_isolation["isolated"] and runtime_audit["isolated"]
+                    )
+                    if not runtime_audit["isolated"]:
+                        _terminate_process(proc)
+                        raise HarnessError(
+                            "The guest network lost isolation while the guest was active: "
+                            + ", ".join(
+                                runtime_audit["unexpected_host_loopback_listeners"]
+                                + runtime_audit["inbound_ports"]
+                            )
+                        )
                 shutdown_event = None
                 exited_before_shutdown = False
                 try:
@@ -2824,6 +2905,8 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
             and bool(product_report.get("verified"))
             and bool(product_report.get("executed"))
             and bool(product_report.get("plan_geometry_verified"))
+            and product_report.get("ack_consumed") is True
+            and product_report.get("product_exit_code") == 0
             and bool(checkpoint_chain and checkpoint_chain.get("verified"))
             and bool(update_evidence.get("verified"))
             and post_uninstall_verified

@@ -120,6 +120,7 @@ param(
   [string]$LinuxUsername = "",
   [string]$LinuxPassword = "",
   [string]$ComputerName = "",
+  [string]$ExpectedProductSha256 = "",
   [int]$ProductDeadlineSeconds = 3600
 )
 $ErrorActionPreference = "Stop"
@@ -415,12 +416,20 @@ function Get-SeedDriveRoot {
   throw "GASLUX seed volume was not found"
 }
 
+function ConvertTo-GasluxDriveLetter([string]$SystemDrive) {
+  # SystemDrive is normally 'C:' but trailing separators must not survive.
+  if ([string]::IsNullOrWhiteSpace($SystemDrive)) { throw "Invalid system drive letter" }
+  if ($SystemDrive.Trim() -cnotmatch '^(?<letter>[A-Za-z]):?\\?$') {
+    throw "Invalid system drive letter"
+  }
+  return $Matches['letter'].ToUpperInvariant()
+}
+
 function Get-SystemDiskConsentKey {
   # The consent names the disk the product itself verified, read here in the
   # same guest through the same preflight source (Get-Disk.UniqueId). The
   # product independently rejects a consent that does not match its plan.
-  $letter = ($env:SystemDrive).TrimEnd('\')
-  if ($letter -cnotmatch '^[A-Z]$') { throw "Invalid system drive letter" }
+  $letter = ConvertTo-GasluxDriveLetter $env:SystemDrive
   $partition = Get-Partition -DriveLetter $letter -ErrorAction Stop
   $disk = Get-Disk -Number $partition.DiskNumber -ErrorAction Stop
   $uniqueId = [string]$disk.UniqueId
@@ -463,6 +472,9 @@ function Start-GasluxProduct {
   if ($ProductDeadlineSeconds -lt 60 -or $ProductDeadlineSeconds -gt 7200) {
     throw "Invalid product deadline"
   }
+  if ($ExpectedProductSha256 -cnotmatch '^[0-9a-f]{64}$') {
+    throw "A pinned product SHA-256 is required before the product can run"
+  }
   $seedRoot = Get-SeedDriveRoot
   $productPath = Join-Path $seedRoot 'Libertix.exe'
   if (-not (Test-Path -LiteralPath $productPath -PathType Leaf)) {
@@ -473,6 +485,9 @@ function Start-GasluxProduct {
     throw "Invalid compiled product size"
   }
   $productSha = Get-FileSha256Lower $productPath
+  if ($productSha -cne $ExpectedProductSha256) {
+    throw "The compiled product digest does not match the pinned build"
+  }
   Send-Serial "GASLUX_PRODUCT_EXE_SHA256=$productSha"
 
   $automation = Join-Path $env:ProgramData 'Libertix\Automation'
@@ -534,6 +549,25 @@ function Start-GasluxProduct {
           Send-Serial "GASLUX_PRODUCT_SEQUENCE=$sequence"
           Send-Serial ("GASLUX_PRODUCT_ACK_V1=" + [Convert]::ToBase64String(
             [Text.Encoding]::UTF8.GetBytes($ackText)))
+          # A written ACK is not an accepted ACK. Acceptance has an observable
+          # effect: the product enables the reboot and exits with code 0
+          # without publishing a failure or a further stage.
+          $remaining = [int][Math]::Floor(($deadline - [DateTime]::UtcNow).TotalSeconds)
+          if ($remaining -lt 1) { throw "No time remains for the product to consume the reboot-ready ACK" }
+          if (-not $product.WaitForExit([Math]::Min($remaining, 120) * 1000)) {
+            throw "The product did not accept the reboot-ready ACK before the exit deadline"
+          }
+          if ($product.ExitCode -ne 0) {
+            throw "The product exited with code $($product.ExitCode) after the reboot-ready ACK"
+          }
+          if (Test-Path -LiteralPath $statusPath -PathType Leaf) {
+            $finalStatus = [IO.File]::ReadAllText($statusPath) | ConvertFrom-Json -ErrorAction Stop
+            if ([string]$finalStatus.stage -ceq 'failed' -or [int]$finalStatus.sequence -ne $sequence) {
+              throw "The product changed its stage after accepting the reboot-ready ACK"
+            }
+          }
+          Send-Serial "GASLUX_PRODUCT_EXIT_CODE=0"
+          Send-Serial "GASLUX_PRODUCT_ACK_CONSUMED=1"
           $observation = Get-TransactionObservation
           if ($null -eq $observation -or $observation.recoveryRunId -cne $transaction) {
             throw "The product transaction is not observable on disk"
@@ -549,6 +583,8 @@ function Start-GasluxProduct {
             baselineSha256 = $observation.baselineSha256
             exeSha256 = $productSha
             sequence = $sequence
+            productExitCode = 0
+            ackConsumed = $true
           }
           $bytes = [Text.Encoding]::UTF8.GetBytes(($receipt | ConvertTo-Json -Compress))
           if ($bytes.Length -gt 4096) { throw "Product observation is too large" }
@@ -1234,6 +1270,7 @@ def parse_product_run(
     expected_fields = {
         "schemaVersion", "phase", "runId", "recoveryRunId", "transactionSha256",
         "planSha256", "ledgerSha256", "baselineSha256", "exeSha256", "sequence",
+        "productExitCode", "ackConsumed",
     }
     try:
         raw = base64.b64decode(observation_lines[0][len(observation_prefix):], validate=True)
@@ -1249,6 +1286,12 @@ def parse_product_run(
                 or type(observation["sequence"]) is not int
                 or observation["sequence"] < 1):
             raise ValueError("observation binding")
+        # A written ACK is not an accepted ACK: the product must have closed
+        # the stage with a normal exit and no failure stage.
+        if (type(observation["productExitCode"]) is not int
+                or observation["productExitCode"] != 0
+                or observation["ackConsumed"] is not True):
+            raise ValueError("observation acknowledgement acceptance")
         for key in ("transactionSha256", "planSha256", "ledgerSha256",
                     "baselineSha256", "exeSha256"):
             if not isinstance(observation[key], str) or not SHA256_RE.fullmatch(observation[key]):
@@ -1286,6 +1329,8 @@ def parse_product_run(
         exe_sha = single("GASLUX_PRODUCT_EXE_SHA256=", r"[0-9a-f]{64}")
         transaction = single("GASLUX_PRODUCT_TXN=", r"[0-9a-f]{32}")
         sequence_text = single("GASLUX_PRODUCT_SEQUENCE=", r"[1-9][0-9]{0,5}")
+        single("GASLUX_PRODUCT_EXIT_CODE=", r"0")
+        single("GASLUX_PRODUCT_ACK_CONSUMED=", r"1")
         single("GASLUX_PRODUCT_READY=", r"1")
         single("GASLUX_PRODUCT_STARTING=", r"1")
     except ValueError as exc:
@@ -1314,6 +1359,8 @@ def parse_product_run(
         "baseline_sha256": observation["baselineSha256"],
         "exe_sha256": exe_sha,
         "sequence": observation["sequence"],
+        "product_exit_code": observation["productExitCode"],
+        "ack_consumed": True,
         "stages": stages,
         "ack": ack,
         "ack_sha256": hashlib.sha256(ack_raw).hexdigest(),

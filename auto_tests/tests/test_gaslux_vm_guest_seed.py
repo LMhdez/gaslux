@@ -678,6 +678,9 @@ def _product_log(
     ack_extra: dict | None = None,
     duplicate_ack: bool = False,
     observation_run_id: str | None = None,
+    product_exit_code: int = 0,
+    ack_consumed: bool = True,
+    omit_exit_markers: bool = False,
 ) -> str:
     sequence = len(stages) if sequence is None else sequence
     observation = {
@@ -691,6 +694,8 @@ def _product_log(
         "baselineSha256": "4" * 64,
         "exeSha256": exe_sha256,
         "sequence": sequence,
+        "productExitCode": product_exit_code,
+        "ackConsumed": ack_consumed,
     }
     ack = {
         "schemaVersion": 1,
@@ -708,9 +713,16 @@ def _product_log(
         f"GASLUX_PRODUCT_TXN={transaction_id}",
         f"GASLUX_PRODUCT_SEQUENCE={sequence}",
         f"GASLUX_PRODUCT_ACK_V1={encode(ack)}",
+    ]
+    if not omit_exit_markers:
+        lines.extend((
+            "GASLUX_PRODUCT_EXIT_CODE=0",
+            "GASLUX_PRODUCT_ACK_CONSUMED=1",
+        ))
+    lines.extend((
         f"GASLUX_PRODUCT_OBSERVATION_V1={encode(observation)}",
         "GASLUX_PRODUCT_READY=1",
-    ]
+    ))
     if duplicate_ack:
         lines.append(lines[6])
     return "\n".join(lines) + "\n"
@@ -754,6 +766,8 @@ class ProductRunTests(unittest.TestCase):
             "schemaVersion": 1, "sequence": 2, "transactionId": "a" * 32,
         })
         self.assertEqual(parsed["observation"]["planSha256"], "2" * 64)
+        self.assertEqual(parsed["product_exit_code"], 0)
+        self.assertTrue(parsed["ack_consumed"])
         raw = base64.b64decode(parsed["ack_raw_b64"], validate=True)
         self.assertEqual(parsed["ack_sha256"], hashlib.sha256(raw).hexdigest())
         self.assertEqual(len(parsed["ack_sha256"]), 64)
@@ -767,6 +781,10 @@ class ProductRunTests(unittest.TestCase):
             script,
         )
         self.assertIn("Write-AckFile $ackPath $sequence $transaction $consentDisk", script)
+        # The consent key must normalise the real SystemDrive form 'C:'.
+        self.assertIn("ConvertTo-GasluxDriveLetter $env:SystemDrive", script)
+        self.assertNotIn(".TrimEnd('\\')", script)
+        self.assertIn("$productSha -cne $ExpectedProductSha256", script)
 
     def test_parse_product_run_rejects_replay_ambiguity_and_forged_ack(self):
         cases = {
@@ -785,6 +803,11 @@ class ProductRunTests(unittest.TestCase):
             ),
             "no_reboot_ready": (_product_log(stages=("a", "b")), "1234-1"),
             "run_mismatch": (_product_log(observation_run_id="other"), "1234-1"),
+            # A written ACK is not an accepted ACK: the product must exit
+            # normally and the log must say it consumed the ACK.
+            "product_exit_failed": (_product_log(product_exit_code=1), "1234-1"),
+            "ack_not_consumed": (_product_log(ack_consumed=False), "1234-1"),
+            "exit_markers_missing": (_product_log(omit_exit_markers=True), "1234-1"),
         }
         for name, (text, run_id) in cases.items():
             with self.subTest(name=name):

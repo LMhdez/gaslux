@@ -1036,7 +1036,7 @@ jobs:
             sudo install -m 0600 -o "$(id -u)" "/boot/vmlinuz-$kernel" "$WORKDIR/vmlinuz"
             export SUPERMIN_KERNEL="$WORKDIR/vmlinuz" SUPERMIN_KERNEL_VERSION="$kernel" \
               SUPERMIN_MODULES="/lib/modules/$kernel"
-            RUN_ID="$run_id" /usr/bin/python3 -I - <<'PY'
+            RUN_ID="$run_id" PRODUCT_SHA256="$product_sha" /usr/bin/python3 -I - <<'PY'
           import os, sys
           from pathlib import Path
           sys.path.insert(0, str(Path("auto_tests/tools").resolve()))
@@ -1050,6 +1050,7 @@ jobs:
               linux_username="gaslux",
               linux_password=os.environ["UNATTENDED_PASSWORD"],
               computer_name="gaslux-lab",
+              expected_product_sha256=os.environ["PRODUCT_SHA256"],
           )
           PY
           fi
@@ -1143,6 +1144,8 @@ jobs:
           and (.product.transaction_id | type) == "string"
           and (.product.transaction_id | test("^[0-9a-f]{32}$"))
           and .product.plan_geometry_verified == true
+          and .product.ack_consumed == true
+          and .product.product_exit_code == 0
           and .windows_plan_geometry_verified == true
           and (.product.controller_checkpoint_id == .pre_linux_checkpoint.checkpoint_id)
           and .checkpoint_chain.verified == true
