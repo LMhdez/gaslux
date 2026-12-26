@@ -153,6 +153,37 @@ def sha256_file(path: Path) -> str:
     return digest.hexdigest()
 
 
+class CheckpointPreparationHashes:
+    """Reuse SHA-256 reads within one pre-launch pass on owned files.
+
+    A changed file always fails the pass. Callers discard this object before
+    running the guest and perform independent verification after shutdown.
+    """
+
+    def __init__(self) -> None:
+        self._files: dict[Path, tuple[tuple[int, ...], str]] = {}
+
+    @staticmethod
+    def _identity(path: Path) -> tuple[int, ...]:
+        info = _owned_regular(path)
+        return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
+
+    def digest(self, path: Path) -> str:
+        # Windows ctime denotes creation time. Only reuse reads where Linux
+        # supplies inode change time, including on explicit mtime restoration.
+        if not sys.platform.startswith("linux"):
+            return sha256_file(path)
+        identity = self._identity(path)
+        previous = self._files.get(path)
+        if previous is not None:
+            _require(previous[0] == identity, "checkpoint_changed_during_preparation", str(path))
+            return previous[1]
+        digest = sha256_file(path)
+        _require(identity == self._identity(path), "checkpoint_changed_during_preparation", str(path))
+        self._files[path] = (identity, digest)
+        return digest
+
+
 def _copy_owned(source: Path, target: Path, expected_sha256: str | None = None) -> str:
     """Copy one owned file into the checkpoint directory and hash the copy."""
     _owned_regular(source)
@@ -1528,21 +1559,23 @@ def load_verified_checkpoint(directory: Path) -> PreLinuxCheckpoint:
     return checkpoint
 
 
-def verify_checkpoint_copies(checkpoint: PreLinuxCheckpoint) -> None:
-    """Re-hash every copy in the checkpoint directory."""
+def verify_checkpoint_copies(checkpoint: PreLinuxCheckpoint,
+                             *, preparation: CheckpointPreparationHashes | None = None) -> None:
+    """Verify every copy in the checkpoint directory."""
+    digest = preparation.digest if preparation else sha256_file
     _owned_private_dir(checkpoint.directory, create=False)
     for layer in checkpoint.layers:
         copy = checkpoint.directory / layer.copy_name
         if not copy.exists():
             raise CheckpointError("checkpoint_layer_missing", layer.copy_name)
-        if sha256_file(copy) != layer.sha256:
+        if digest(copy) != layer.sha256:
             raise CheckpointError("checkpoint_layer_changed", layer.copy_name)
     vars_entry = checkpoint.ovmf.get("vars")
     if vars_entry:
         copy = checkpoint.directory / str(vars_entry.get("copy_name", ""))
         if not copy.exists():
             raise CheckpointError("checkpoint_ovmf_missing", copy.name)
-        if sha256_file(copy) != vars_entry.get("sha256"):
+        if digest(copy) != vars_entry.get("sha256"):
             raise CheckpointError("checkpoint_ovmf_changed", copy.name)
 
 
@@ -1566,6 +1599,7 @@ def verify_pre_linux_checkpoint(
     distro: str,
     iso_sha256: str,
     transaction_id: str | None = None,
+    preparation: CheckpointPreparationHashes | None = None,
 ) -> dict[str, Any]:
     """Fail closed on any missing, divergent or unauthenticated manifestation."""
     _require(isinstance(checkpoint, PreLinuxCheckpoint), "checkpoint_missing")
@@ -1609,7 +1643,7 @@ def verify_pre_linux_checkpoint(
                  "checkpoint_transport_incomplete", name)
         if entry["used"]:
             _require(entry.get("verified") is True, "checkpoint_endpoint_unverified", name)
-    verify_checkpoint_copies(checkpoint)
+    verify_checkpoint_copies(checkpoint, preparation=preparation)
     revalidate_checkpoint_sources(checkpoint)
     return checkpoint.receipt()
 
@@ -1638,9 +1672,10 @@ class LinuxChildOverlay:
         }
 
 
-def create_linux_child_overlay(checkpoint: PreLinuxCheckpoint, child: Path) -> LinuxChildOverlay:
+def create_linux_child_overlay(checkpoint: PreLinuxCheckpoint, child: Path,
+                               *, preparation: CheckpointPreparationHashes | None = None) -> LinuxChildOverlay:
     """Create the child of the checkpoint copy; the Linux guest boots from it."""
-    verify_checkpoint_copies(checkpoint)
+    verify_checkpoint_copies(checkpoint, preparation=preparation)
     parent = checkpoint.directory / checkpoint.layers[0].copy_name
     _require(parent.resolve().parent == checkpoint.directory,
              "linux_child_parent_outside_checkpoint", str(parent))
@@ -1659,7 +1694,8 @@ def create_linux_child_overlay(checkpoint: PreLinuxCheckpoint, child: Path) -> L
              str(facts["backing_path"]))
     _require(facts["virtual_size"] == checkpoint.layers[0].virtual_size,
              "linux_child_size_mismatch", str(facts["virtual_size"]))
-    _require(sha256_file(parent) == checkpoint.layers[0].sha256,
+    digest = preparation.digest if preparation else sha256_file
+    _require(digest(parent) == checkpoint.layers[0].sha256,
              "linux_child_parent_changed")
     return LinuxChildOverlay(
         path=child,
@@ -1672,7 +1708,8 @@ def create_linux_child_overlay(checkpoint: PreLinuxCheckpoint, child: Path) -> L
 
 
 def verify_linux_child_overlay(child: LinuxChildOverlay, checkpoint: PreLinuxCheckpoint,
-                               *, after_guest_writes: bool = False) -> None:
+                               *, after_guest_writes: bool = False,
+                               preparation: CheckpointPreparationHashes | None = None) -> None:
     """Verify ownership and backing, plus unchanged child bytes before boot."""
     info = _owned_regular(child.path)
     if (info.st_dev, info.st_ino) != child.identity:
@@ -1684,7 +1721,8 @@ def verify_linux_child_overlay(child: LinuxChildOverlay, checkpoint: PreLinuxChe
         raise CheckpointError("linux_child_size_mismatch", str(facts["virtual_size"]))
     if not after_guest_writes and sha256_file(child.path) != child.sha256:
         raise CheckpointError("linux_child_changed", str(child.path))
-    verify_checkpoint_copies(checkpoint)
+    _require(not (after_guest_writes and preparation), "checkpoint_post_boot_requires_fresh_hash")
+    verify_checkpoint_copies(checkpoint, preparation=preparation)
 
 
 def host_plan_binds_transaction(plan: dict[str, Any] | None, transaction_id: str | None) -> bool:

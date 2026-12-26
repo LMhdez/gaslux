@@ -722,6 +722,9 @@ jobs:
       max-parallel: ${{ inputs.vm_role == 'mint+zorin' && 2 || 1 }}
       matrix: ${{ fromJSON(needs.plan_vm_acceptance.outputs.matrix) }}
     steps:
+      - name: Start protected iteration clock
+        if: inputs.benchmark_targeted == true
+        run: echo "GASLUX_COLD_START=$(python3 -c 'import time; print(time.monotonic())')" >> "$GITHUB_ENV"
       - name: Checkout trusted main harness (never candidate PR head code with media secrets)
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -1202,6 +1205,7 @@ jobs:
             capture_args+=(--save-targeted-checkpoint)
           fi
           runner_rc=0
+          runner_started=$(python3 -c 'import time; print(time.monotonic())')
           /usr/bin/python3 -I auto_tests/tools/gaslux_vm_lifecycle_runner.py "${runner_args[@]}" "${capture_args[@]}" || runner_rc=$?
           if [[ "$BENCHMARK_TARGETED" == true ]]; then
             phase=targeted_handoff_benchmark; phase_started=$SECONDS
@@ -1212,28 +1216,40 @@ jobs:
             # Its warm measurements describe the handoff dependency chain only.
             mkdir -m 0700 -- "$WORKDIR/targeted"
             targeted_rc=0
+            # This clock starts before spawning Python and includes validation,
+            # fresh overlay/OVMF preparation, real execution and teardown.
             for sample in 1 2 3; do
+              warm_started=$(python3 -c 'import time; print(time.monotonic())')
               /usr/bin/python3 -I auto_tests/tools/gaslux_vm_lifecycle_runner.py "${runner_args[@]}" \
                 --resume-targeted "$token" --checkpoint-transaction-id "$transaction" \
                 --target-phase linux_install_handoff \
                 --evidence-dir "$WORKDIR/targeted/run-$sample" \
                 --receipt "$WORKDIR/targeted/sample-$sample.json" || targeted_rc=$?
+              python3 -c 'import sys, time; print(time.monotonic()-float(sys.argv[1]))' "$warm_started" \
+                >> "$WORKDIR/targeted/wall-seconds.jsonl"
             done
             jq -n --slurpfile cold evidence/lifecycle-receipt.json \
+              --slurpfile elapsed "$WORKDIR/targeted/wall-seconds.jsonl" \
+              --argjson cold_started "$GASLUX_COLD_START" --argjson runner_started "$runner_started" \
               --argjson windows_preparation_seconds "$WINDOWS_PREPARATION_SECONDS" \
               --argjson linux_preparation_seconds "$linux_preparation_seconds" \
               --slurpfile s1 "$WORKDIR/targeted/sample-1.json" \
               --slurpfile s2 "$WORKDIR/targeted/sample-2.json" \
               --slurpfile s3 "$WORKDIR/targeted/sample-3.json" '
                 {distro: $cold[0].distro, acceleration: $cold[0].qemu_accel,
-                 cold_through_handoff_seconds: $cold[0].phases[1].finished_at_seconds,
+                 cold_through_handoff_wall_seconds:
+                   ($runner_started - $cold_started + $cold[0].phases[1].finished_at_seconds),
+                 cold_runner_through_handoff_seconds: $cold[0].phases[1].finished_at_seconds,
                  windows_preparation_seconds: $windows_preparation_seconds,
                  linux_preparation_seconds: $linux_preparation_seconds,
-                 warm_samples: ([$s1[0],$s2[0],$s3[0]] | map({elapsed_seconds, targeted_verified}))}
+                 warm_samples: ([$s1[0],$s2[0],$s3[0]] | to_entries |
+                    map({wall_seconds: $elapsed[.key], runner_seconds: .value.elapsed_seconds,
+                         transfer_seconds: 0, targeted_verified: .value.targeted_verified,
+                         phases: [.value.phases[] | {phase, elapsed_seconds, verified}]}))}
                 | if all(.warm_samples[]; .targeted_verified) then
-                    .warm_median_seconds = ([.warm_samples[].elapsed_seconds] | sort | .[1])
+                    .warm_median_seconds = ([.warm_samples[].wall_seconds] | sort | .[1])
                     | .warm_vs_single_cold_reduction_pct =
-                        (100 * (1 - .warm_median_seconds / .cold_through_handoff_seconds))
+                        (100 * (1 - .warm_median_seconds / .cold_through_handoff_wall_seconds))
                   else . end
               ' > evidence/targeted-handoff-timing.json
             cat evidence/targeted-handoff-timing.json

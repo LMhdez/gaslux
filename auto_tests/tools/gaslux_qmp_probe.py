@@ -247,6 +247,7 @@ def _prove_and_shut_down(*, argv: list[str], qmp, vnc, ssh,
     progress = lifecycle.LifecycleProgress(stream=sys.stderr)
     progress.accel = "tcg"
     progress.phase = f"{frame_prefix}_qmp"
+    progress.serial = serial
     reporter = threading.Thread(target=progress.heartbeat, daemon=True)
     stderr = subprocess.PIPE
     proc = subprocess.Popen(argv, stdout=subprocess.DEVNULL, stderr=stderr)

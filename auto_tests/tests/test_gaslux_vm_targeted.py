@@ -2,13 +2,41 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
+from unittest import mock
 
 from auto_tests.tools import gaslux_vm_lifecycle_runner as runner
 
 controller = runner.checkpoint_controller
 boot = runner.boot_harness
+
+
+@unittest.skipUnless(sys.platform.startswith("linux"), "requires Linux inode change time")
+class CheckpointPreparationTests(unittest.TestCase):
+    def test_hash_reuse_rejects_file_replacement_and_same_size_change(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp).resolve()
+            original = directory / "original"
+            original.write_bytes(b"before")
+            preparation = controller.CheckpointPreparationHashes()
+            with mock.patch.object(controller, "sha256_file", wraps=controller.sha256_file) as digest:
+                self.assertEqual(preparation.digest(original), preparation.digest(original))
+                digest.assert_called_once_with(original)
+            before = original.stat()
+            original.write_bytes(b"edited")
+            os.utime(original, ns=(before.st_atime_ns, before.st_mtime_ns))
+            with self.assertRaisesRegex(runner.HarnessError, "changed_during_preparation"):
+                preparation.digest(original)
+
+            copy = directory / "copy"
+            copy.write_bytes(b"edited")
+            preparation = controller.CheckpointPreparationHashes()
+            preparation.digest(original)
+            copy.replace(original)
+            with self.assertRaisesRegex(runner.HarnessError, "changed_during_preparation"):
+                preparation.digest(original)
 
 
 @unittest.skipUnless(

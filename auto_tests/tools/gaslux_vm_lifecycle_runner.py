@@ -1325,7 +1325,8 @@ def verify_windows_identity(
 
 
 @contextmanager
-def windows_monitor(path: Path, proc: subprocess.Popen[Any]):
+def windows_monitor(path: Path, proc: subprocess.Popen[Any],
+                    *, failure_dump: Path | None = None):
     """Subscribe to the launched QEMU's monitor before collection."""
     if os.name != "posix" or not hasattr(socket, "SO_PEERCRED") or not hasattr(os, "getuid"):
         raise HarnessError("QMP process identity requires Linux peer credentials")
@@ -1355,7 +1356,16 @@ def windows_monitor(path: Path, proc: subprocess.Popen[Any]):
             sock.sendall(b'{"execute":"qmp_capabilities"}\n')
             if "return" not in json.loads(reader.readline()):
                 raise HarnessError("QMP subscription failed")
-            yield sock, reader
+            try:
+                yield sock, reader
+            except Exception:
+                # The authenticated QMP connection is still open here.
+                if failure_dump is not None:
+                    try:
+                        qmp_screendump((sock, reader), failure_dump)
+                    except (HarnessError, OSError, TypeError, ValueError):
+                        pass
+                raise
 
 
 def qmp_screendump(monitor, output_path: Path) -> bool:
@@ -1862,10 +1872,20 @@ class LifecycleProgress:
         self.accel = "pending"
         self.accel_confirmed = False
         self.checkpoint = None
+        self.serial: Path | None = None
         self.stop = threading.Event()
 
     def emit(self, event: str, **fields: Any) -> None:
         now = time.monotonic()
+        serial = self.serial
+        if serial is not None:
+            try:
+                info = serial.stat()
+            except FileNotFoundError:
+                fields["serial_bytes"] = 0
+            else:
+                fields["serial_bytes"] = info.st_size
+                fields["serial_idle_seconds"] = round(max(0, time.time() - info.st_mtime), 1)
         print("GASLUX_PROGRESS " + json.dumps({
             "event": event, "phase": self.phase, "last_confirmed": self.last,
             "elapsed_seconds": round(now - self.phase_started, 2),
@@ -1880,7 +1900,7 @@ class LifecycleProgress:
         self.emit("phase_start")
 
     def heartbeat(self) -> None:
-        while not self.stop.wait(30):
+        while not self.stop.wait(10):
             self.emit("heartbeat")
 
 
@@ -1927,7 +1947,7 @@ def save_targeted_cut(directory, checkpoint, inputs, serial_log, baseline_bcd, i
 
 
 def open_targeted_cut(directory, token, inputs, *, run_id, candidate_head, platform,
-                      distro, iso_sha, transaction_id, overlay, backing):
+                      distro, iso_sha, transaction_id, overlay, backing, preparation=None):
     checkpoint_controller._owned_private_dir(directory, create=False)
     record = directory / "targeted.json"
     encoded = record.read_bytes() if checkpoint_controller._owned_regular(record).st_size <= 65536 else b""
@@ -1947,6 +1967,7 @@ def open_targeted_cut(directory, token, inputs, *, run_id, candidate_head, platf
     checkpoint_controller.verify_pre_linux_checkpoint(
         checkpoint, run_id=run_id, candidate_head=candidate_head,
         platform=platform, distro=distro, iso_sha256=iso_sha, transaction_id=transaction_id,
+        preparation=preparation,
     )
     if checkpoint_controller.sha256_file(directory / "baseline.serial") != data["serial_sha"]:
         raise HarnessError("TARGETED Windows reference evidence changed")
@@ -2185,12 +2206,14 @@ def _run_lifecycle(args: argparse.Namespace, progress: LifecycleProgress) -> dic
         phases = LIFECYCLE_PHASES
         base_log = evidence_dir / "base_windows_boot-serial.log"
         reference_product = None
+        preparation_hashes = checkpoint_controller.CheckpointPreparationHashes() if resume else None
         if resume:
             progress.advance("verify_checkpoint", "guest_configuration_verified")
             pre_linux_checkpoint, cut_data = open_targeted_cut(
                 checkpoint_dir, resume, cut_inputs, run_id=run_id, candidate_head=checkpoint_head,
                 platform=platform, distro=args.distro, iso_sha=iso_sha_verified,
                 transaction_id=transaction_id, overlay=overlay, backing=Path(backing_image),
+                preparation=preparation_hashes,
             )
             pre_linux_verified = True
             progress.checkpoint = pre_linux_checkpoint.checkpoint_id
@@ -2217,6 +2240,7 @@ def _run_lifecycle(args: argparse.Namespace, progress: LifecycleProgress) -> dic
             progress.advance(phase.name, previous.get("failure_diagnosis") or
                              previous.get("skip_reason") or "guest_prepared")
             serial_log = evidence_dir / f"{phase.name}-serial.log"
+            progress.serial = serial_log
             if not args.dry_run:
                 serial_log.unlink(missing_ok=True)
             qmp_socket = tmp_dir / f"p{phase_index}.sock"
@@ -2239,9 +2263,12 @@ def _run_lifecycle(args: argparse.Namespace, progress: LifecycleProgress) -> dic
                         if resume:
                             stack.callback(child_path.unlink, missing_ok=True)
                         linux_child = checkpoint_controller.create_linux_child_overlay(
-                            handoff_checkpoint, child_path,
+                            handoff_checkpoint, child_path, preparation=preparation_hashes,
                         )
-                        checkpoint_controller.verify_linux_child_overlay(linux_child, handoff_checkpoint)
+                        checkpoint_controller.verify_linux_child_overlay(
+                            linux_child, handoff_checkpoint, preparation=preparation_hashes,
+                        )
+                        preparation_hashes = None
                         progress.checkpoint = handoff_checkpoint.checkpoint_id
                     except HarnessError as exc:
                         handoff_checkpoint = None
@@ -2401,6 +2428,7 @@ def _run_lifecycle(args: argparse.Namespace, progress: LifecycleProgress) -> dic
                     snapshot=not persist_overlay,
                     serial_stdio=True,
                 )
+                progress.serial = apply_log
                 progress.advance("update_apply", "update_boot_prepared")
                 apply_ok = False
                 with tempfile.TemporaryFile(dir=tmp_dir) as apply_stderr:
@@ -2474,6 +2502,7 @@ def _run_lifecycle(args: argparse.Namespace, progress: LifecycleProgress) -> dic
                     continue
 
             if phase.name == "update_and_reboot" and use_stdio:
+                progress.serial = serial_log
                 progress.advance("update_verify", "package_updated_and_guest_powered_off")
             with tempfile.TemporaryFile(dir=tmp_dir) as stderr:
                 popen_kwargs: dict[str, Any] = {
@@ -2510,7 +2539,9 @@ def _run_lifecycle(args: argparse.Namespace, progress: LifecycleProgress) -> dic
                 shutdown_event = None
                 exited_before_shutdown = False
                 try:
-                    with windows_monitor(qmp_socket, proc) as monitor:
+                    with windows_monitor(
+                        qmp_socket, proc, failure_dump=evidence_dir / f"{phase.name}-failure.ppm",
+                    ) as monitor:
                         accel_confirmed = isinstance(monitor[0], socket.socket)
                         if accel_confirmed:
                             active_kvm = checkpoint_controller.qmp_send(*monitor, "query-kvm")["return"]
@@ -2610,20 +2641,13 @@ def _run_lifecycle(args: argparse.Namespace, progress: LifecycleProgress) -> dic
                 except (HarnessError, OSError, ValueError, TimeoutError, subprocess.TimeoutExpired) as exc:
                     qmp_error = f"{type(exc).__name__}: {exc}"
                     matched_all = False
-                    missing.append("windows_clean_shutdown" if windows else "linux_clean_shutdown")
-                    # A marker timeout or QMP error can leave the guest silent
-                    # before it writes anything, so the serial log alone cannot
-                    # show what it was doing. Keep one host-side screen image in
-                    # the private artifact; it decides nothing and is never
-                    # published.
-                    if screendump_path is None:
-                        dump = evidence_dir / f"{phase.name}-failure.ppm"
-                        try:
-                            captured = qmp_screendump(monitor, dump)
-                        except (HarnessError, OSError, TypeError, ValueError):
-                            captured = False
-                        if captured:
-                            screendump_path = str(dump)
+                    if isinstance(exc, WindowsCollectorStartupTimeout):
+                        missing.append("windows_collector_startup")
+                    else:
+                        missing.append("windows_clean_shutdown" if windows else "linux_clean_shutdown")
+                    dump = evidence_dir / f"{phase.name}-failure.ppm"
+                    if dump.is_file():
+                        screendump_path = str(dump)
                 finally:
                     if console is not None:
                         console.close()
@@ -2901,8 +2925,9 @@ def _run_lifecycle(args: argparse.Namespace, progress: LifecycleProgress) -> dic
                 }
                 if rollback_evidence["verified"] and interactive_linux:
                     # AC6: Independent post-uninstall Windows boot verification.
-                    progress.advance("post_uninstall_windows_boot", "linux_rollback_verified")
                     pu_log = evidence_dir / "post_uninstall_windows_boot-serial.log"
+                    progress.serial = pu_log
+                    progress.advance("post_uninstall_windows_boot", "linux_rollback_verified")
                     pu_log.unlink(missing_ok=True)
                     pu_sock = tmp_dir / "pu.sock"
                     pu_cmd = build_phase_qemu_command(
@@ -3005,6 +3030,7 @@ def _run_lifecycle(args: argparse.Namespace, progress: LifecycleProgress) -> dic
                         "error": pu_error,
                     }
 
+        progress.serial = None
         progress.advance("verify_results", phase_results[-1].get("failure_diagnosis") or "phase_skipped")
         if args.dry_run:
             integrity_flags = {field: False for field in guest_seed.INTEGRITY_FIELDS}
