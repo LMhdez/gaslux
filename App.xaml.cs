@@ -305,6 +305,11 @@ namespace Libertix
             }
 
             RuntimeOptions = options;
+            if (options.Unattended != null)
+            {
+                // No user can close a modal support window in session 0.
+                Support.SupportReportDialog.SuppressForAutomation = true;
+            }
             ApplicationLogger.Write($"Filepool base URL: {Filepool.BaseUrl}");
             if (Filepool.LocalDirectory != null)
                 ApplicationLogger.Write("Local filepool selected: " + Filepool.LocalDirectory);

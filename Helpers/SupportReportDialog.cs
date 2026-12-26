@@ -8,16 +8,20 @@ namespace Libertix.Support
 {
     public static class SupportReportDialog
     {
+        /// <summary>
+        /// An unattended session has no user who could close a modal window.
+        /// The WPF application sets this once it accepted an unattended run, so
+        /// a startup failure logs and exits instead of hanging in session 0.
+        /// This file is also compiled into the WinForms launcher, so it must not
+        /// reference WPF types.
+        /// </summary>
+        public static bool SuppressForAutomation { get; set; }
+
         public static void Show(string title, string message)
         {
-            // An unattended session has no user who could close a modal window.
-            // Log the report and return so the product can exit or publish its
-            // failure instead of hanging in session 0.
-            App app = System.Windows.Application.Current as App;
-            if (app?.RuntimeOptions?.Unattended != null)
+            if (SuppressForAutomation)
             {
-                Libertix.Helpers.ApplicationLogger.Write(
-                    "Support dialog suppressed for unattended automation: " + title + " " + message);
+                Console.Error.WriteLine(title + ": " + message);
                 return;
             }
             var labels = SupportReport.Labels(CultureInfo.CurrentUICulture.TwoLetterISOLanguageName);
