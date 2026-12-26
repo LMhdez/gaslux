@@ -382,6 +382,9 @@ function Get-Partition {
 # reads, canary creation, and the same marker parser used by the VM runner.
 DEVICES = r"""
 function Send-Serial($Line) { Write-Host $Line }
+# The identity probe reads WMI and the registry, so this test stubs it like
+# every other device boundary. Its contract has dedicated tests above.
+function Write-WindowsIdentityObservation {}
 function Get-Partition($DiskNumber, $PartitionNumber) {
   if ($PSBoundParameters.Count) {
     if ($DiskNumber -ne 3 -or $PartitionNumber -ne 4) { throw 'Wrong WinRE partition' }
