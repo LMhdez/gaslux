@@ -235,7 +235,8 @@ def _screen_dump(monitor, path: Path) -> bool:
 def _prove_and_shut_down(*, argv: list[str], qmp, vnc, ssh,
                          serial: Path, serial_socket: Path,
                          frames_dir: Path, frame_prefix: str,
-                         ready_for_acpi: str | None = None, accel: str = "tcg") -> dict[str, Any]:
+                         ready_for_acpi: str | None = None, accel: str = "tcg",
+                         checkpoint_id: str | None = None) -> dict[str, Any]:
     """Launch one QEMU, prove all three endpoints, then require a clean poweroff.
 
     No key is sent during the RFB handshake. The probe waits for the kernel and
@@ -249,6 +250,7 @@ def _prove_and_shut_down(*, argv: list[str], qmp, vnc, ssh,
     progress.accel = accel
     progress.phase = f"{frame_prefix}_qmp"
     progress.serial = serial
+    progress.checkpoint = checkpoint_id
     reporter = threading.Thread(target=progress.heartbeat, daemon=True)
     stderr = subprocess.PIPE
     proc = subprocess.Popen(argv, stdout=subprocess.DEVNULL, stderr=stderr)
@@ -305,7 +307,11 @@ def _prove_and_shut_down(*, argv: list[str], qmp, vnc, ssh,
                     raise controller.CheckpointError(
                         "guest_clean_shutdown_unverified",
                         "qemu exited before the shutdown event")
-                progress.advance(f"{frame_prefix}_shutdown", "live_guest_ready")
+                progress.advance(
+                    f"{frame_prefix}_shutdown",
+                    "live_guest_ready" if stages["login"]["login_prompt_seen"]
+                    else "kernel_confirmed_no_login_marker",
+                )
                 shutdown = controller.request_clean_shutdown(
                     proc, monitor, identity,
                     timeout_seconds=240,
@@ -477,6 +483,7 @@ def run_probe(work: Path, iso: Path, iso_sha256: str, *, distro: str = "mint",
             argv=child_argv, qmp=child_qmp, vnc=child_vnc, ssh=ssh,
             serial=work / f"{prefix}-serial.log", serial_socket=serial_socket,
             frames_dir=work, frame_prefix=prefix, ready_for_acpi=ready_for_acpi, accel=benchmark_accel,
+            checkpoint_id=loaded.checkpoint_id,
         )
         elapsed = time.monotonic() - child_started
         controller.verify_linux_child_overlay(child, loaded, after_guest_writes=True)
