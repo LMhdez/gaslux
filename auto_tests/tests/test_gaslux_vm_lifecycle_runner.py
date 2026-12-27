@@ -1506,15 +1506,7 @@ finally:
             self.assertTrue(any("bootindex=1" in c and "liveefi" in c for c in cmd))
             self.assertTrue(any("bootindex=2" in c and "installiso" in c for c in cmd))
             self.assertTrue(any("bootindex=3" in c and "osdisk" in c for c in cmd))
-            # The disposable Windows disk needs a clean ATA serial: a
-            # space-padded model string cannot be bound to a consent.
-            self.assertTrue(
-                any(
-                    "ide-hd,drive=osdisk" in c
-                    and f"serial={runner.GUEST_OS_DISK_SERIAL}" in c
-                    for c in cmd
-                )
-            )
+
 
         cfg = runner.build_live_boot_grub_cfg(
             "mint",

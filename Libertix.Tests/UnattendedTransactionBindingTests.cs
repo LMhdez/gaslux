@@ -222,8 +222,14 @@ namespace Libertix.Tests
                 }, 0, "0123456789abcdef"));
             Assert.AreEqual("0:0123456789abcdef",
                 UnattendedWorkflow.DiskConsentKey(0, "0123456789abcdef"));
+            // ATA disks report an identity with an interior space; the plan
+            // stores it trimmed and the consent must bind exactly that value.
+            Assert.AreEqual("0:ATAQEMU HARDDISK",
+                UnattendedWorkflow.DiskConsentKey(0, " ATAQEMU HARDDISK "));
             Assert.ThrowsException<ArgumentException>(
                 () => UnattendedWorkflow.DiskConsentKey(0, " "));
+            Assert.ThrowsException<ArgumentException>(
+                () => UnattendedWorkflow.DiskConsentKey(0, "ATA\u0000QEMU"));
         }
 
         [TestMethod]
