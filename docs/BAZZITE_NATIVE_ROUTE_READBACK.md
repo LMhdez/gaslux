@@ -176,7 +176,7 @@ identidade de objeto Git dos ficheiros oficiais inteiros (com hash
 | `install.rs: install_to_filesystem` | `--replace=wipe` | `remove_all_in_dir_no_xdev` apaga conteúdo do root selecionado | **REJEITAR** |
 | `install.rs: clean_boot_directories` | `--replace=alongside`, EFI | Remonta/limpa `/boot`, monta ESP e chama `clean_esp_bootloader_dirs` | **REJEITAR** |
 | `install.rs: clean_esp_bootloader_dirs` | ESP acessível no percurso anterior | `remove_dir_no_xdev` aplicado a `EFI` e `loader` inteiros | **RISCO CONCRETO para Windows Boot Manager** |
-| `install.rs: initialize_ostree_root` | Root vazio/novo, backend OSTree | `ostree admin init-fs --modern .` e reconfiguração do repositório | Primeira mutação de root visível neste ramo, não autorizada |
+| `install.rs: initialize_ostree_root` | Root vazio/novo, backend OSTree | `ostree admin init-fs --modern .` e reconfiguração do repositório | Primeira mutação de root vis�uvel neste ramo, não autorizada |
 | `install.rs: install_container` | Depois de inicializar OSTree | Importação de camadas OCI, commit e deployment OSTree | Identidade do deployment instalado ainda não observada |
 | `bootloader.rs: install_via_bootupd` | Backend OSTree e GRUB detetado | `bootupctl backend install`, escolha por `--filesystem` ou `--device`, possível `--update-firmware --auto` | EFI e NVRAM fora do write-set comprovado |
 | `bootloader.rs: install_systemd_boot` | Backend composefs/systemd-boot | `bootctl install`; `--no-variables` só no ramo `generic_image`, cópia de chaves possível | EFI/NVRAM/Secure Boot não autorizados |
