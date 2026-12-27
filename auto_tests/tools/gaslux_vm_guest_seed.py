@@ -381,15 +381,27 @@ function Stop-LabGuestRestarts {
         Set-Service -Name $service -StartupType Disabled -ErrorAction Stop
       } catch { }
     }
-    # Do not kill servicing processes here: killing TrustedInstaller/TiWorker
-    # mid-operation can leave a stale handle on Winre.wim and make the WinRE
-    # hash fail with a sharing violation. Stopping the service and waiting lets
-    # it release its handles; the task/service disables above prevent restarts.
-    Start-Sleep -Seconds 5
+      # Keep the TrustedInstaller service stopped (do not kill the service
+  # process: that left a stale Winre.wim handle before). The TiWorker.exe
+  # worker is what completes a queued update and can trigger the planned
+  # restart, so terminate only that process, then wait for handles to drop.
+  # Also stop the Update Medic, which can re-enable disabled update services.
+  foreach ($name in @('TiWorker', 'WaaSMedicSvc')) {
+    try {
+      Get-Process -Name $name -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+    } catch { }
+  }
+  # Stop the Task Scheduler itself so no disabled task can be re-enabled or
+  # fired by the scheduler during the phase (disposable VM, phase-scoped).
+  try {
+    Stop-Service -Name Schedule -Force -ErrorAction SilentlyContinue
+    Set-Service -Name Schedule -StartupType Disabled -ErrorAction SilentlyContinue
+  } catch { }
+  Start-Sleep -Seconds 5
     # Disable every task in the update/servicing/install folders, not only the
     # ones whose names mention a reboot: the planned restart can be requested
     # by an orchestrator or install task.
-    foreach ($taskPath in @('\Microsoft\Windows\UpdateOrchestrator\', '\Microsoft\Windows\WindowsUpdate\', '\Microsoft\Windows\Servicing\', '\Microsoft\Windows\InstallService\')) {
+    foreach ($taskPath in @('\Microsoft\Windows\UpdateOrchestrator\', '\Microsoft\Windows\WindowsUpdate\', '\Microsoft\Windows\Servicing\', '\Microsoft\Windows\InstallService\', '\Microsoft\Windows\WaaSMedic\')) {
       try {
         Get-ScheduledTask -TaskPath $taskPath -ErrorAction Stop | ForEach-Object {
           try {
