@@ -8,12 +8,16 @@ on:
       - '.github/workflows/bazzite-native-route-readback.yml'
       - 'auto_tests/bazzite_native_route_readback.py'
       - 'auto_tests/tests/test_bazzite_native_route_readback.py'
+      - 'auto_tests/bazzite_deployment_provenance_boundary.py'
+      - 'auto_tests/tests/test_bazzite_deployment_provenance_boundary.py'
       - 'docs/BAZZITE_NATIVE_ROUTE_READBACK.md'
   pull_request:
     paths:
       - '.github/workflows/bazzite-native-route-readback.yml'
       - 'auto_tests/bazzite_native_route_readback.py'
       - 'auto_tests/tests/test_bazzite_native_route_readback.py'
+      - 'auto_tests/bazzite_deployment_provenance_boundary.py'
+      - 'auto_tests/tests/test_bazzite_deployment_provenance_boundary.py'
       - 'docs/BAZZITE_NATIVE_ROUTE_READBACK.md'
 
 permissions:
@@ -96,6 +100,15 @@ jobs:
           assert result['anacondaDbusObserved'] is False
           print('PASS: independent official source readback, no guest authority')
           PY
+      - name: Offline deployment-boundary refusals (no historical artifact)
+        shell: bash
+        env:
+          GASLUX_PINNED_OCI_REPORT: ${{ runner.temp }}/absent-bazzite-bootc-oci-readback.json
+        run: |
+          set -Eeuo pipefail
+          python -m pytest -q \
+            -k 'substituted_source_bytes or duplicate_json_key' \
+            auto_tests/tests/test_bazzite_deployment_provenance_boundary.py
       - name: Publish bounded readback evidence
         if: always()
         uses: actions/upload-artifact@v4
