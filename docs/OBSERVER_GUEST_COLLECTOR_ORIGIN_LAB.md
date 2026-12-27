@@ -16,7 +16,10 @@ LocalSessionPins and LocalTransportWitness; no controller from experimental
    the test kernel, then a boot UUID on a separate serial console, followed
    by a matching response containing that boot UUID. The banner is checked
    because the kernel prints it before any guest code runs, so a forged init
-   marker alone cannot pass as a boot.
+   marker alone cannot pass as a boot. The kernel command line sets
+   `console=ttyS0`, `rdinit=/init`, `panic=1` and `loglevel=7`. The banner is
+   a KERN_INFO message (level 6), so a lower console loglevel hides it; an
+   offline test fails if the level drops below 6.
 2. guestCollectorExecutedObserved: the initramfs /init invokes the test
    collector and a collector-side serial marker is observed. The collector is
    a fixed shell script, not an arbitrary command dispatcher.
@@ -53,12 +56,12 @@ diskWritesAuthorized=false, productionInstallationAuthorized=false.
 
 ## Negative cases
 
-The offline suite has 23 cases. They cover: A HOST_PROXY_SPOOF, B
+The offline suite has 24 cases. They cover: A HOST_PROXY_SPOOF, B
 OLD_NONCE_REPLAY, C WRONG_VM_SESSION, D COLLECTOR_HASH_MISMATCH, E
 TRANSPORT_DISCONNECT, F TRUNCATED_RESPONSE, G FORGED_GUEST_CLAIMS, H
 WRONG_QEMU_PROCESS, I WRONG_DISK_FD, J SESSION_REUSED, K
 STAGED_KERNEL_EXISTS, L STAGED_KERNEL_UNSAFE, M PACKAGE_KERNEL_UNAVAILABLE
-and GUEST_KERNEL_VERSION_INVALID.
+and GUEST_KERNEL_VERSION_INVALID, N GUEST_KERNEL_LOGLEVEL_HIDES_BANNER.
 
 - J: a session that comes back with a different nonce is refused, both on
   the live ledger and after reopening it.
@@ -67,6 +70,8 @@ and GUEST_KERNEL_VERSION_INVALID.
 - L: the staged kernel is refused when its permissions are open, when it is
   a symlink and when it has a hardlink.
 - M: staging needs a real package kernel with a valid release name.
+- N: the QEMU kernel command line must keep a console loglevel of at least 6,
+  because the kernel prints the `Linux version ` banner at KERN_INFO.
 
 HOST process/disk checks also reuse the already integrated QEMU/FD witness.
 These cases prove parser and local-contract refusal, not independent Guest

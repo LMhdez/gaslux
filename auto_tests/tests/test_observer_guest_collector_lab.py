@@ -5,10 +5,13 @@ The real Linux Guest boot is a separate, non-parallel GitHub Actions step.
 
 from __future__ import annotations
 
+import inspect
 import os
+import re
 
 import pytest
 
+from auto_tests.installer_observer import guest_collector_lab as lab
 from auto_tests.installer_observer.guest_collector_lab import (
     GuestCollectorRefused,
     LabNonceLedger,
@@ -232,3 +235,16 @@ def test_m_staged_kernel_needs_a_package_kernel(tmp_path):
         "GUEST_KERNEL_VERSION_INVALID",
         lambda: stage_kernel(odd, tmp_path / "gaslux-owned-test-kernel"),
     )
+
+
+def test_n_console_loglevel_keeps_the_kernel_banner_visible():
+    """The 'Linux version' banner is KERN_INFO (level 6), so loglevel=4 hides it."""
+    match = re.search(r"\bloglevel=(\d+)\b", lab._GUEST_KERNEL_APPEND)
+    assert match is not None, "the guest kernel append line must set a console loglevel"
+    assert int(match.group(1)) >= lab._KERNEL_BANNER_LEVEL
+    assert "console=ttyS0" in lab._GUEST_KERNEL_APPEND
+    assert "rdinit=/init" in lab._GUEST_KERNEL_APPEND
+    # The QEMU command must reuse the shared constant, never a private copy.
+    command = inspect.getsource(lab.run_lab)
+    assert "_GUEST_KERNEL_APPEND" in command
+    assert not re.search(r"loglevel=\d+", command)
