@@ -4038,6 +4038,17 @@ def test_bios_storage_uses_the_same_alignment_geometry_as_uefi() -> None:
     assert "-Alignment $partitionAlignmentBytes" in script
 
 
+def test_uefi_recovery_session_reuses_the_unattended_transaction() -> None:
+    uefi = read("Installation/InstallationEngine.Uefi.cs")
+    session = uefi.split("private UefiRecoveryState CreateUefiRecoverySession", 1)[1]
+
+    # The consent names the unattended transaction, so the UEFI recovery
+    # session, its plan and its ledger must all carry that same id.
+    assert 'string runId = UnattendedWorkflow.TransactionId ?? Guid.NewGuid().ToString("N");' in session
+    assert "RunId = runId" in session
+    assert "PlanId = runId" in session
+
+
 def test_uefi_preparation_failure_distinguishes_verified_and_incomplete_rollback() -> None:
     source = read("Installation/InstallationEngine.Uefi.cs")
     exit_failure = source.split(
