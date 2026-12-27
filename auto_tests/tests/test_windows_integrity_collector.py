@@ -832,6 +832,10 @@ function Set-DnsClientServerAddress {
   Write-Host "REPAIRED=$($ServerAddresses -join ',')"
 }
 function Clear-DnsClientCache { param($ErrorAction) }
+function Get-PnpDevice {
+  param($Class, $ErrorAction)
+  [pscustomobject]@{ FriendlyName = 'Intel(R) PRO/1000 MT Desktop Adapter'; Status = 'OK' }
+}
 function Resolve-DnsName {
   param($Name, $Type, [switch]$DnsOnly, [switch]$QuickTimeout)
   if ($env:T_RESOLVE -eq 'fail' -and -not $script:mockRepaired) {

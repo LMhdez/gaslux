@@ -826,7 +826,12 @@ function Initialize-GuestNetwork {
     $dns = @($adapters | ForEach-Object {
       @((Get-DnsClientServerAddress -InterfaceIndex $_.ifIndex -AddressFamily IPv4 -ErrorAction SilentlyContinue).ServerAddresses)
     }) -join ','
-    Send-Serial "GASLUX_NET_STATE=adapters=$($adapters.Count);ipv4=$ipv4;dns=$dns"
+    # Also report what the OS sees in the network device class, so a missing
+    # driver (device present, no adapter) is distinguishable from no device.
+    $pnp = @(Get-PnpDevice -Class Net -ErrorAction SilentlyContinue | ForEach-Object {
+      ("{0}={1}" -f [string]$_.FriendlyName, [string]$_.Status) -replace '[\r\n\x00-\x1f]', ' '
+    }) -join ';'
+    Send-Serial "GASLUX_NET_STATE=adapters=$($adapters.Count);ipv4=$ipv4;dns=$dns;pnp=$pnp"
     $resolution = Test-GuestDnsResolution
     Send-Serial "GASLUX_NET_RESOLVE=$resolution"
     if ($resolution -like 'fail:*' -and $adapters.Count -gt 0) {
