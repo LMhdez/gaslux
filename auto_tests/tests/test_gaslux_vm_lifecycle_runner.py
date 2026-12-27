@@ -2445,12 +2445,23 @@ class GuestNetworkIsolationTests(unittest.TestCase):
         qemu = [
             "qemu-system-x86_64",
             "-netdev", "user,id=gasluxnet",
-            "-device", "virtio-net-pci,netdev=gasluxnet",
+            "-device", "e1000,netdev=gasluxnet",
         ]
         with mock.patch.object(runner, "host_loopback_listeners", return_value=[]):
             audit = runner.audit_guest_network_isolation(qemu_command=qemu)
             self.assertTrue(audit["isolated"])
+            self.assertEqual(audit["qemu_network_command"]["nic_model"], "e1000")
             self.assertFalse(audit["host_forwarding"])
+
+            # A NIC model outside the allowlist, or two NICs on the netdev,
+            # fails the command audit even with the correct egress-only netdev.
+            unsupported = [
+                "qemu-system-x86_64", "-netdev", "user,id=gasluxnet",
+                "-device", "vmxnet3,netdev=gasluxnet",
+            ]
+            self.assertFalse(runner.verify_guest_network_command(unsupported)["verified"])
+            doubled = qemu + ["-device", "virtio-net-pci,netdev=gasluxnet"]
+            self.assertFalse(runner.verify_guest_network_command(doubled)["verified"])
 
             forwarded = qemu + ["-netdev", "user,id=ssh,hostfwd=tcp:127.0.0.1:2222-:22"]
             audit = runner.audit_guest_network_isolation(qemu_command=forwarded)
