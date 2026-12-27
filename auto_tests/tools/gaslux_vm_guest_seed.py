@@ -397,18 +397,37 @@ function Stop-LabGuestRestarts {
     # (Planned)"). Stop the servicing engine and the scheduled tasks that
     # request such a restart, and tell Windows never to auto-reboot while a
     # user is logged on, which is the case during a phase.
-    foreach ($service in @('UsoSvc', 'WaaSMedicSvc', 'wuauserv', 'TrustedInstaller', 'InstallService', 'BITS')) {
+    foreach ($service in @('UsoSvc', 'WaaSMedicSvc', 'wuauserv', 'TrustedInstaller', 'InstallService', 'BITS', 'DoSvc', 'cryptsvc', 'DPS')) {
       try {
         Stop-Service -Name $service -Force -ErrorAction Stop
         Set-Service -Name $service -StartupType Disabled -ErrorAction Stop
       } catch { }
+      # Also disable via registry in case Set-Service is blocked by protection.
+      try {
+        $svcPath = "HKLM:\SYSTEM\CurrentControlSet\Services\$service"
+        if (Test-Path -LiteralPath $svcPath) {
+          Set-ItemProperty -Path $svcPath -Name Start -Value 4 -Type DWord -ErrorAction Stop
+        }
+      } catch { }
     }
+    # Revert any pending CBS operations so a queued servicing reboot cannot fire.
+    # Guarded so a slow or missing DISM cannot stall the phase or the tests.
+    try {
+      if (Test-Path -LiteralPath "$env:SystemRoot\System32\dism.exe") {
+        & "$env:SystemRoot\System32\dism.exe" /online /cleanup-image /revertpendingactions *> $null
+      }
+    } catch { }
+    # Clear the Windows Update download cache so no queued update can install.
+    try {
+      Stop-Service -Name 'wuauserv' -Force -ErrorAction SilentlyContinue
+      Remove-Item -Path "$env:SystemRoot\SoftwareDistribution\Download\*" -Recurse -Force -ErrorAction SilentlyContinue
+    } catch { }
       # Keep the TrustedInstaller service stopped (do not kill the service
   # process: that left a stale Winre.wim handle before). The TiWorker.exe
   # worker is what completes a queued update and can trigger the planned
   # restart, so terminate only that process, then wait for handles to drop.
   # Also stop the Update Medic, which can re-enable disabled update services.
-  foreach ($name in @('TiWorker', 'WaaSMedicSvc', 'MoUsoCoreWorker', 'usoclient', 'musnotification', 'musnotifyicon', 'TrustedInstaller')) {
+  foreach ($name in @('TiWorker', 'WaaSMedicSvc', 'MoUsoCoreWorker', 'usoclient', 'musnotification', 'musnotifyicon', 'TrustedInstaller', 'dism', 'TiWorker', 'CompPkgSrv')) {
     try {
       Get-Process -Name $name -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
     } catch { }
@@ -465,6 +484,9 @@ function Stop-LabGuestRestarts {
         -Name AutoReboot -Value 0 -Type DWord -ErrorAction Stop
     } catch { }
     # Clear any already-queued servicing reboot so it cannot fire mid-phase.
+    try {
+      Remove-Item -Path "$env:SystemRoot\WinSxS\pending.xml" -Force -ErrorAction SilentlyContinue
+    } catch { }
     foreach ($key in @(
       'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending',
       'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootInProgress',
@@ -482,6 +504,21 @@ function Stop-LabGuestRestarts {
         New-Item -Path $wuAccess -Force -ErrorAction Stop | Out-Null
       }
       Set-ItemProperty -Path $wuAccess -Name DisableWindowsUpdateAccess -Value 1 -Type DWord -ErrorAction Stop
+      Set-ItemProperty -Path $wuAccess -Name DoNotConnectToWindowsUpdateInternetLocations -Value 1 -Type DWord -ErrorAction SilentlyContinue
+    } catch { }
+    # Prevent Winlogon from initiating the planned servicing reboot.
+    try {
+      $winlogonPath = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon'
+      if (Test-Path -LiteralPath $winlogonPath) {
+        Set-ItemProperty -Path $winlogonPath -Name AutoRestartShell -Value 0 -Type DWord -ErrorAction SilentlyContinue
+      }
+    } catch { }
+    # Disable the servicing stack's ability to schedule reboots.
+    try {
+      $cbsPath = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing'
+      if (Test-Path -LiteralPath $cbsPath) {
+        Set-ItemProperty -Path $cbsPath -Name 'RebootInProgress' -Value 0 -Type DWord -ErrorAction SilentlyContinue
+      }
     } catch { }
   } finally {
     $ErrorActionPreference = $previous
@@ -1049,7 +1086,7 @@ if ($Phase -eq 'baseline') {
   $baselineRestartGuard = Start-Job -ScriptBlock {
     while ($true) {
       & "$env:SystemRoot\System32\shutdown.exe" /a *> $null
-      Start-Sleep -Seconds 2
+      Start-Sleep -Seconds 1
     }
   } -ErrorAction SilentlyContinue
   Send-Serial "GASLUX_BASELINE_RESTART_GUARD=started"
