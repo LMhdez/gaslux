@@ -1187,6 +1187,14 @@ jobs:
               firmware,
               full_lifecycle_verified,
               network_isolation_verified,
+              pre_linux_checkpoint_blocker,
+              pre_linux_checkpoint_verified,
+              linux_child_overlay_blocker,
+              owned_image_chain: {
+                checkpoint_verified: .owned_image_chain.checkpoint_verified,
+                transaction_binding_verified: .owned_image_chain.transaction_binding_verified,
+                transaction_binding_report: .owned_image_chain.transaction_binding_report
+              },
               product: {
                 executed: .product.executed,
                 verified: .product.verified,
