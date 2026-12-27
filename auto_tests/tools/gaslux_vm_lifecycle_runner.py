@@ -827,12 +827,11 @@ def build_phase_qemu_command(
                 "-drive",
                 f"if=pflash,format=raw,file={ovmf_vars_copy}",
                 "-drive",
-                # A deterministic ATA serial keeps Get-Disk.UniqueId a clean
-                # token instead of a model string padded with spaces, which
-                # the product cannot bind to a destructive consent.
-                f"if=none,id=osdisk,file={overlay},format=qcow2,serial={GUEST_OS_DISK_SERIAL}",
+                # The serial belongs to the IDE device, not the qcow2 block
+                # driver; QEMU rejects serial= on a format that cannot store it.
+                f"if=none,id=osdisk,file={overlay},format=qcow2",
                 "-device",
-                f"ide-hd,drive=osdisk,bus=ide.0{osdisk_boot}",
+                f"ide-hd,drive=osdisk,bus=ide.0{osdisk_boot},serial={GUEST_OS_DISK_SERIAL}",
             ]
         )
         if live_efi_disk is not None:
@@ -2369,6 +2368,7 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
                         )
                 shutdown_event = None
                 exited_before_shutdown = False
+                monitor = None
                 try:
                     with windows_monitor(qmp_socket, proc) as monitor:
                         try:
@@ -2463,6 +2463,19 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
                                 screendump_path = str(dump)
                 except (HarnessError, OSError, ValueError, TimeoutError, subprocess.TimeoutExpired) as exc:
                     qmp_error = f"{type(exc).__name__}: {exc}"
+                    if monitor is None:
+                        # QMP never came up. Report why QEMU stopped so the
+                        # sanitized harness log explains the crash instead of
+                        # only a refused socket.
+                        stderr.flush()
+                        size = stderr.seek(0, os.SEEK_END)
+                        stderr.seek(max(0, size - 2000))
+                        qemu_tail = stderr.read().decode("utf-8", errors="replace")
+                        print(
+                            "GASLUX_QEMU_STDERR="
+                            + " | ".join(qemu_tail.splitlines())[:1500],
+                            flush=True,
+                        )
                     matched_all = False
                     missing.append("windows_clean_shutdown" if windows else "linux_clean_shutdown")
                     # A marker timeout or QMP error can leave the guest silent
@@ -2470,7 +2483,7 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
                     # show what it was doing. Keep one host-side screen image in
                     # the private artifact; it decides nothing and is never
                     # published.
-                    if screendump_path is None:
+                    if screendump_path is None and monitor is not None:
                         dump = evidence_dir / f"{phase.name}-failure.ppm"
                         try:
                             captured = qmp_screendump(monitor, dump)

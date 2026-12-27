@@ -1510,7 +1510,8 @@ finally:
             # space-padded model string cannot be bound to a consent.
             self.assertTrue(
                 any(
-                    "id=osdisk" in c and f"serial={runner.GUEST_OS_DISK_SERIAL}" in c
+                    "ide-hd,drive=osdisk" in c
+                    and f"serial={runner.GUEST_OS_DISK_SERIAL}" in c
                     for c in cmd
                 )
             )
