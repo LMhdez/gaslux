@@ -1154,8 +1154,15 @@ jobs:
           if [[ -n "$live_efi_disk" ]]; then
             runner_args+=(--live-efi-disk "$live_efi_disk")
           fi
+          # A crash before the receipt is written must still leave evidence:
+          # keep the harness output and upload it with the sanitized artifact.
+          export GASLUX_RUN_LOG="evidence/lifecycle-run.log"
           runner_rc=0
-          /usr/bin/python3 -I auto_tests/tools/gaslux_vm_lifecycle_runner.py "${runner_args[@]}" || runner_rc=$?
+          set +e
+          /usr/bin/python3 -I auto_tests/tools/gaslux_vm_lifecycle_runner.py "${runner_args[@]}" 2>&1 \
+            | tee "$GASLUX_RUN_LOG"
+          runner_rc=${PIPESTATUS[0]}
+          set -e
           if [[ -n "$live_efi_disk" ]]; then
             test -f "$live_efi_disk" && test ! -L "$live_efi_disk"
             test "$(sha256sum "$live_efi_disk" | awk '{print $1}')" = "$live_efi_sha"
@@ -1211,7 +1218,12 @@ jobs:
           test ! -e "$WORKDIR" && test ! -L "$WORKDIR"
           echo "Owned lifecycle workspace and snapshot files removed"
       - name: Upload full VM lifecycle artifact
-        if: always() && hashFiles('evidence/lifecycle-receipt.json') != ''
+        # The harness log is uploaded too, so a crash before the receipt still
+        # leaves a diagnosable trail inside the sanitized artifact.
+        if: >-
+          always() &&
+          (hashFiles('evidence/lifecycle-receipt.json') != '' ||
+           hashFiles('evidence/lifecycle-run.log') != '')
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: gaslux-full-vm-${{ matrix.role }}-${{ matrix.platform }}
