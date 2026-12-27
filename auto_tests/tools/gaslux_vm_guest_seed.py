@@ -962,26 +962,79 @@ function Start-GasluxProduct {
   }
 }
 
+function Get-WindowsInitializationState {
+  # Return explicit reasons Windows setup/OOBE/servicing is not yet finalized.
+  # Both Boot 1 (decide whether to settle) and Boot 2 (prove settle completed)
+  # evaluate this exact contract so hostname alone is never treated as proof.
+  $reasons = @()
+  if ($env:COMPUTERNAME -ceq 'MINWINPC') {
+    $reasons += 'computername_minwinpc'
+  }
+  $setupPath = 'HKLM:\SYSTEM\Setup'
+  if (Test-Path -LiteralPath $setupPath) {
+    try {
+      $setup = Get-ItemProperty -LiteralPath $setupPath -ErrorAction Stop
+      if ($null -ne $setup.SystemSetupInProgress -and [int]$setup.SystemSetupInProgress -ne 0) {
+        $reasons += 'system_setup_in_progress'
+      }
+      if ($null -ne $setup.OOBEInProgress -and [int]$setup.OOBEInProgress -ne 0) {
+        $reasons += 'oobe_in_progress'
+      }
+    } catch { }
+  }
+  $statePath = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Setup\State'
+  if (Test-Path -LiteralPath $statePath) {
+    try {
+      $state = Get-ItemProperty -LiteralPath $statePath -ErrorAction Stop
+      if (-not [string]::IsNullOrWhiteSpace([string]$state.ImageState) -and
+          [string]$state.ImageState -cne 'IMAGE_STATE_COMPLETE') {
+        $reasons += ('image_state_' + ([string]$state.ImageState).ToLowerInvariant())
+      }
+    } catch { }
+  }
+  foreach ($entry in @(
+    @{ Path = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending'; Name = 'cbs_reboot_pending' },
+    @{ Path = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootInProgress'; Name = 'cbs_reboot_in_progress' },
+    @{ Path = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update\RebootRequired'; Name = 'wu_reboot_required' }
+  )) {
+    if (Test-Path -LiteralPath $entry.Path) {
+      $reasons += $entry.Name
+    }
+  }
+  return $reasons
+}
+
 $stage = "start"
 trap {
   Write-CollectorFailure $stage $_
   Send-Serial "GASLUX_COLLECTOR_ERROR=$Phase/$stage"
   exit 1
 }
-if ($Phase -eq 'baseline' -and -not $SkipFirstBootSettle -and $env:COMPUTERNAME -ceq 'MINWINPC') {
-  $stage = "firstboot_settle"
-  if ($RequireHostPhaseRequest -and $RunId -cnotmatch '^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$') {
-    throw "Host phase coordination requires a safe, nonempty run ID"
+if ($Phase -eq 'baseline') {
+  $initPending = @(Get-WindowsInitializationState)
+  if ($initPending.Count -gt 0) {
+    $stage = "firstboot_settle"
+    $reasonList = $initPending -join ','
+    if ($SkipFirstBootSettle) {
+      Send-Serial "GASLUX_FIRSTBOOT_SETTLE=incomplete reasons=$reasonList"
+      throw "Windows initialization did not complete after settle reboot: $reasonList"
+    }
+    if ($RequireHostPhaseRequest -and $RunId -cnotmatch '^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$') {
+      throw "Host phase coordination requires a safe, nonempty run ID"
+    }
+    Register-FirstBootSettle
+    Send-Serial "GASLUX_FIRSTBOOT_SETTLE=rearmed reasons=$reasonList"
+    # Let Windows finish its one-time specialize reboot naturally
+    # (observed at 91-134s across runs 52015807625-52052876160). Fall back to
+    # a clean reboot only if it has not restarted after 240s.
+    Start-Sleep -Seconds 240
+    Send-Serial "GASLUX_FIRSTBOOT_SETTLE=fallback_reboot"
+    & "$env:SystemRoot\System32\shutdown.exe" /r /t 0
+    exit 0
   }
-  Register-FirstBootSettle
-  Send-Serial "GASLUX_FIRSTBOOT_SETTLE=rearmed"
-  # Let Windows finish its one-time MINWINPC specialize reboot naturally
-  # (observed at 91-134s across runs 52015807625-52052876160). Fall back to
-  # a clean reboot only if it has not restarted after 240s.
-  Start-Sleep -Seconds 240
-  Send-Serial "GASLUX_FIRSTBOOT_SETTLE=fallback_reboot"
-  & "$env:SystemRoot\System32\shutdown.exe" /r /t 0
-  exit 0
+  if ($SkipFirstBootSettle) {
+    Send-Serial "GASLUX_FIRSTBOOT_SETTLE=settled"
+  }
 }
 Send-Serial "GASLUX_COLLECTOR_START=$Phase"
 if ($RunId) {

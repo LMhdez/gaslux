@@ -2483,3 +2483,73 @@ class OvmfPairTests(unittest.TestCase):
                 runner.boot_harness.verify_ovmf_pair(code, unaligned)
             with self.assertRaises(runner.boot_harness.HarnessError):
                 runner.boot_harness.verify_ovmf_pair(root / "missing-code.fd", vars_4m)
+
+
+class FirstBootSettleResetTests(unittest.TestCase):
+    def test_allowed_windows_settle_resets_requires_strict_ordered_proof(self):
+        valid = "\n".join([
+            "GASLUX_FIRSTBOOT_SETTLE=rearmed reasons=computername_minwinpc",
+            "GASLUX_FIRSTBOOT_SETTLE=settled",
+            "GASLUX_COLLECTOR_START=baseline",
+        ])
+        self.assertEqual(runner.allowed_windows_settle_resets(valid, "baseline"), 1)
+        self.assertEqual(runner.allowed_windows_settle_resets(valid, "return"), 0)
+        self.assertEqual(runner.allowed_windows_settle_resets("GASLUX_COLLECTOR_START=baseline\n", "baseline"), 0)
+        # Missing settled proof must fail closed to 0 resets.
+        no_settled = "GASLUX_FIRSTBOOT_SETTLE=rearmed reasons=computername_minwinpc\nGASLUX_COLLECTOR_START=baseline\n"
+        self.assertEqual(runner.allowed_windows_settle_resets(no_settled, "baseline"), 0)
+        # Incomplete proof must fail closed to 0 resets.
+        incomplete = valid + "\nGASLUX_FIRSTBOOT_SETTLE=incomplete reasons=oobe_in_progress\n"
+        self.assertEqual(runner.allowed_windows_settle_resets(incomplete, "baseline"), 0)
+        # Out-of-order or duplicated markers must fail closed to 0 resets.
+        reversed_order = "\n".join([
+            "GASLUX_FIRSTBOOT_SETTLE=settled",
+            "GASLUX_FIRSTBOOT_SETTLE=rearmed reasons=computername_minwinpc",
+            "GASLUX_COLLECTOR_START=baseline",
+        ])
+        self.assertEqual(runner.allowed_windows_settle_resets(reversed_order, "baseline"), 0)
+        duplicated = valid + "\nGASLUX_FIRSTBOOT_SETTLE=rearmed reasons=computername_minwinpc\n"
+        self.assertEqual(runner.allowed_windows_settle_resets(duplicated, "baseline"), 0)
+
+    def test_confirm_guest_shutdown_enforces_allowed_guest_resets_bound(self):
+        def make_monitor(events):
+            class _Sock:
+                def settimeout(self, _value):
+                    pass
+
+            class _Reader:
+                def __init__(self, rows):
+                    self._rows = iter(rows)
+
+                def readline(self):
+                    return next(self._rows, "")
+
+            return _Sock(), _Reader([json.dumps(evt) + "\n" for evt in events])
+
+        class _Proc:
+            def wait(self, timeout=None):
+                return 0
+
+        guest_reset = {"event": "RESET", "data": {"guest": True, "reason": "guest-reset"}}
+        host_reset = {"event": "RESET", "data": {"guest": False, "reason": "host-reset"}}
+        clean_shutdown = {"event": "SHUTDOWN", "data": {"guest": True, "reason": "guest-shutdown"}}
+
+        # Default (0 allowed): rejects RESET.
+        with self.assertRaises(runner.HarnessError):
+            runner.confirm_guest_shutdown(_Proc(), make_monitor([guest_reset, clean_shutdown]))
+        # 1 allowed: accepts exactly 1 guest-initiated RESET followed by clean SHUTDOWN.
+        evt = runner.confirm_guest_shutdown(
+            _Proc(), make_monitor([guest_reset, clean_shutdown]), allowed_guest_resets=1,
+        )
+        self.assertEqual(evt["event"], "SHUTDOWN")
+        # 2 guest resets when only 1 allowed: rejects.
+        with self.assertRaises(runner.HarnessError):
+            runner.confirm_guest_shutdown(
+                _Proc(), make_monitor([guest_reset, guest_reset, clean_shutdown]),
+                allowed_guest_resets=1,
+            )
+        # Non-guest reset: always rejects.
+        with self.assertRaises(runner.HarnessError):
+            runner.confirm_guest_shutdown(
+                _Proc(), make_monitor([host_reset, clean_shutdown]), allowed_guest_resets=1,
+            )

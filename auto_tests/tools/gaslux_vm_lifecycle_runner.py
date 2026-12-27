@@ -1374,6 +1374,7 @@ def confirm_guest_shutdown(
     *,
     timeout_seconds: float = 90.0,
     expect_reset: bool = False,
+    allowed_guest_resets: int = 0,
 ) -> dict:
     """Confirm explicit guest-initiated shutdown (or expected RESET) via QMP.
 
@@ -1382,6 +1383,7 @@ def confirm_guest_shutdown(
     """
     sock, reader = monitor
     deadline = time.monotonic() + timeout_seconds
+    resets_seen = 0
     while True:
         remaining = deadline - time.monotonic()
         if remaining <= 0:
@@ -1395,6 +1397,10 @@ def confirm_guest_shutdown(
         if evt_name == "RESET":
             if expect_reset:
                 return event
+            data = event.get("data", {})
+            if data.get("guest") is True and resets_seen < allowed_guest_resets:
+                resets_seen += 1
+                continue
             raise HarnessError("Guest restarted unexpectedly (QMP RESET)")
         if evt_name != "SHUTDOWN":
             continue
@@ -1407,12 +1413,19 @@ def confirm_guest_shutdown(
         return event
 
 
-def confirm_windows_shutdown(proc: subprocess.Popen[Any], monitor) -> dict:
+def confirm_windows_shutdown(
+    proc: subprocess.Popen[Any], monitor, *, allowed_guest_resets: int = 0,
+) -> dict:
     """Only guest power-off followed by normal QEMU exit permits offline access."""
-    return confirm_guest_shutdown(proc, monitor, timeout_seconds=90.0, expect_reset=False)
+    return confirm_guest_shutdown(
+        proc, monitor, timeout_seconds=90.0, expect_reset=False,
+        allowed_guest_resets=allowed_guest_resets,
+    )
 
 
-def confirm_windows_shutdown_with_console(proc, monitor, console: SerialConsole) -> dict:
+def confirm_windows_shutdown_with_console(
+    proc, monitor, console: SerialConsole, *, allowed_guest_resets: int = 0,
+) -> dict:
     stop = threading.Event()
     errors: list[Exception] = []
 
@@ -1425,7 +1438,9 @@ def confirm_windows_shutdown_with_console(proc, monitor, console: SerialConsole)
     thread = threading.Thread(target=drain, daemon=True)
     thread.start()
     try:
-        event = confirm_windows_shutdown(proc, monitor)
+        event = confirm_windows_shutdown(
+            proc, monitor, allowed_guest_resets=allowed_guest_resets,
+        )
         thread.join(timeout=10)
         if thread.is_alive():
             raise HarnessError("Serial stream did not close after QEMU shutdown")
@@ -1435,6 +1450,38 @@ def confirm_windows_shutdown_with_console(proc, monitor, console: SerialConsole)
     finally:
         stop.set()
         thread.join(timeout=2)
+
+
+def allowed_windows_settle_resets(serial_text: str, phase: str) -> int:
+    """Allow exactly one guest-initiated QMP RESET during verified baseline settle.
+
+    Requires both GASLUX_FIRSTBOOT_SETTLE=rearmed (Boot 1) and
+    GASLUX_FIRSTBOOT_SETTLE=settled (Boot 2 proving zero pending init flags)
+    exactly once, strictly before GASLUX_COLLECTOR_START=baseline.
+    """
+    if phase != "baseline":
+        return 0
+    lines = [line.strip("\r") for line in serial_text.splitlines()]
+    rearmed = [
+        i for i, line in enumerate(lines)
+        if line.startswith("GASLUX_FIRSTBOOT_SETTLE=rearmed")
+    ]
+    settled = [
+        i for i, line in enumerate(lines)
+        if line == "GASLUX_FIRSTBOOT_SETTLE=settled"
+    ]
+    starts = [
+        i for i, line in enumerate(lines)
+        if line == "GASLUX_COLLECTOR_START=baseline"
+    ]
+    if (len(rearmed) == 1 and len(settled) == 1 and len(starts) == 1
+            and rearmed[0] < settled[0] < starts[0]
+            and not any(
+                line.startswith("GASLUX_FIRSTBOOT_SETTLE=incomplete")
+                for line in lines
+            )):
+        return 1
+    return 0
 
 
 def verify_windows_shutdown_request(serial_text: str, phase: str, ready_marker: str) -> None:
@@ -2371,13 +2418,18 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
                             )
                             exited_before_shutdown = proc.poll() is not None
                             if windows and matched_all:
+                                phase_id = "baseline" if phase.name == "base_windows_boot" else "return"
+                                pre_shutdown_serial = serial_log.read_text(encoding="utf-8", errors="replace")
+                                allowed_resets = allowed_windows_settle_resets(pre_shutdown_serial, phase_id)
+                                kwargs = {"allowed_guest_resets": allowed_resets} if allowed_resets else {}
                                 if coordinated_phase is not None and console is not None:
                                     shutdown_event = confirm_windows_shutdown_with_console(
-                                        proc, monitor, console
+                                        proc, monitor, console, **kwargs,
                                     )
                                 else:
-                                    shutdown_event = confirm_windows_shutdown(proc, monitor)
-                                phase_id = "baseline" if phase.name == "base_windows_boot" else "return"
+                                    shutdown_event = confirm_windows_shutdown(
+                                        proc, monitor, **kwargs,
+                                    )
                                 verify_windows_shutdown_request(
                                     serial_log.read_text(encoding="utf-8", errors="replace"),
                                     phase_id, phase.default_markers[0],
