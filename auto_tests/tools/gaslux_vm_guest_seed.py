@@ -115,6 +115,8 @@ param(
   [string]$CanaryPath = "C:\ProgramData\Gaslux\canary.txt",
   [string]$RunId = "",
   [switch]$RunProduct,
+  [switch]$SkipFirstBootSettle,
+  [switch]$RunNvramProbe,
   [string]$Distribution = "",
   [int]$LinuxSizeGiB = 0,
   [string]$LinuxUsername = "",
@@ -367,17 +369,17 @@ function Write-BootForensics {
 }
 
 function Stop-LabGuestRestarts {
-  # A disposable lab guest must not restart on its own in the middle of a
-  # phase. Windows Update, the Update Orchestrator and a bugcheck auto-reboot
-  # can all end the phase before the collector reports. Every step is best
-  # effort: this only removes self-restart triggers, it never changes the
-  # installation result.
+  # Keep the disposable lab guest genuine and unmodified: do not run DISM
+  # revertpendingactions, delete pending.xml, kill TrustedInstaller/TiWorker,
+  # disable core Windows services, or disable all scheduled tasks. Those
+  # interventions did not stop winlogon.exe (MINWINPC) first-boot
+  # finalization and caused regressions (WinRE sharing violation 0x80070020,
+  # Task Scheduler failure 0x80131500, and the 3770s hang in run 52052876160).
+  # Only record pending-reboot diagnostics and apply standard lab policies
+  # that avoid surprise automatic restarts after first-boot settle completes.
   $previous = $ErrorActionPreference
   $ErrorActionPreference = 'Continue'
   try {
-    try { & "$env:SystemRoot\System32\shutdown.exe" /a *> $null } catch { }
-    # Diagnostic: capture the pending reboot state before we change anything,
-    # so a failed lifecycle still explains why the guest restarted.
     try {
       $pending = @()
       foreach ($key in @(
@@ -392,84 +394,6 @@ function Stop-LabGuestRestarts {
       Send-Serial ("GASLUX_REBOOT_DIAG=pending=" + ($pending -join ',') +
         ";procs=" + ($procs -join ','))
     } catch { }
-    # The reset observed in run 52015807625 was a planned servicing restart
-    # requested by winlogon.exe (event 1074, reason "Operating System: Upgrade
-    # (Planned)"). Stop the servicing engine and the scheduled tasks that
-    # request such a restart, and tell Windows never to auto-reboot while a
-    # user is logged on, which is the case during a phase.
-    foreach ($service in @('UsoSvc', 'WaaSMedicSvc', 'wuauserv', 'TrustedInstaller', 'InstallService', 'BITS', 'DoSvc', 'cryptsvc', 'DPS')) {
-      try {
-        Stop-Service -Name $service -Force -ErrorAction Stop
-        Set-Service -Name $service -StartupType Disabled -ErrorAction Stop
-      } catch { }
-      # Also disable via registry in case Set-Service is blocked by protection.
-      try {
-        $svcPath = "HKLM:\SYSTEM\CurrentControlSet\Services\$service"
-        if (Test-Path -LiteralPath $svcPath) {
-          Set-ItemProperty -Path $svcPath -Name Start -Value 4 -Type DWord -ErrorAction Stop
-        }
-      } catch { }
-    }
-    # Revert any pending CBS operations so a queued servicing reboot cannot fire.
-    # Guarded so a slow or missing DISM cannot stall the phase or the tests.
-    try {
-      if (Test-Path -LiteralPath "$env:SystemRoot\System32\dism.exe") {
-        & "$env:SystemRoot\System32\dism.exe" /online /cleanup-image /revertpendingactions *> $null
-      }
-    } catch { }
-    # Clear the Windows Update download cache so no queued update can install.
-    try {
-      Stop-Service -Name 'wuauserv' -Force -ErrorAction SilentlyContinue
-      Remove-Item -Path "$env:SystemRoot\SoftwareDistribution\Download\*" -Recurse -Force -ErrorAction SilentlyContinue
-    } catch { }
-      # Keep the TrustedInstaller service stopped (do not kill the service
-  # process: that left a stale Winre.wim handle before). The TiWorker.exe
-  # worker is what completes a queued update and can trigger the planned
-  # restart, so terminate only that process, then wait for handles to drop.
-  # Also stop the Update Medic, which can re-enable disabled update services.
-  foreach ($name in @('TiWorker', 'WaaSMedicSvc', 'MoUsoCoreWorker', 'usoclient', 'musnotification', 'musnotifyicon', 'TrustedInstaller', 'dism', 'TiWorker', 'CompPkgSrv')) {
-    try {
-      Get-Process -Name $name -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
-    } catch { }
-  }
-  # Disable every scheduled task except the collector's own return task, so no
-  # update/servicing/maintenance task can request a planned reboot during the
-  # phase. The collector registers GasluxIntegrityReturn separately afterwards.
-  try {
-    Get-ScheduledTask -ErrorAction SilentlyContinue | Where-Object {
-      $_.TaskName -ne 'GasluxIntegrityReturn'
-    } | ForEach-Object {
-      try {
-        Disable-ScheduledTask -TaskName $_.TaskName -TaskPath $_.TaskPath -ErrorAction Stop | Out-Null
-      } catch { }
-    }
-  } catch { }
-  # Do NOT stop the Task Scheduler service: the collector registers its own
-  # scheduled task (GasluxIntegrityReturn) for the return phase, and disabling
-  # the scheduler would prevent that task from running on the next boot. The
-  # update/servicing tasks above are disabled individually instead.
-  Start-Sleep -Seconds 5
-    # Disable every task in the update/servicing/install folders, not only the
-    # ones whose names mention a reboot: the planned restart can be requested
-    # by an orchestrator or install task.
-    foreach ($taskPath in @('\Microsoft\Windows\UpdateOrchestrator\', '\Microsoft\Windows\WindowsUpdate\', '\Microsoft\Windows\Servicing\', '\Microsoft\Windows\InstallService\', '\Microsoft\Windows\WaaSMedic\')) {
-      try {
-        Get-ScheduledTask -TaskPath $taskPath -ErrorAction Stop | ForEach-Object {
-          try {
-            Disable-ScheduledTask -TaskName $_.TaskName -TaskPath $_.TaskPath -ErrorAction Stop | Out-Null
-          } catch { }
-        }
-      } catch { }
-    }
-    try {
-      Get-ScheduledTask -ErrorAction SilentlyContinue | Where-Object {
-        $_.TaskName -match 'Reboot|Schedule Scan|sih|UpdateOrchestrator|WindowsUpdate|InstallService'
-      } | ForEach-Object {
-        try {
-          Disable-ScheduledTask -TaskName $_.TaskName -TaskPath $_.TaskPath -ErrorAction Stop | Out-Null
-        } catch { }
-      }
-    } catch { }
     try {
       $auPath = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU'
       if (-not (Test-Path -LiteralPath $auPath)) {
@@ -477,48 +401,10 @@ function Stop-LabGuestRestarts {
       }
       Set-ItemProperty -Path $auPath -Name NoAutoRebootWithLoggedOnUsers -Value 1 -Type DWord -ErrorAction Stop
       Set-ItemProperty -Path $auPath -Name NoAutoUpdate -Value 1 -Type DWord -ErrorAction Stop
-      Set-ItemProperty -Path $auPath -Name AUOptions -Value 1 -Type DWord -ErrorAction Stop
     } catch { }
     try {
       Set-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\CrashControl' `
         -Name AutoReboot -Value 0 -Type DWord -ErrorAction Stop
-    } catch { }
-    # Clear any already-queued servicing reboot so it cannot fire mid-phase.
-    try {
-      Remove-Item -Path "$env:SystemRoot\WinSxS\pending.xml" -Force -ErrorAction SilentlyContinue
-    } catch { }
-    foreach ($key in @(
-      'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending',
-      'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootInProgress',
-      'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update\RebootRequired'
-    )) {
-      try {
-        if (Test-Path -LiteralPath $key) {
-          Remove-Item -LiteralPath $key -Recurse -Force -ErrorAction Stop
-        }
-      } catch { }
-    }
-    try {
-      $wuAccess = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate'
-      if (-not (Test-Path -LiteralPath $wuAccess)) {
-        New-Item -Path $wuAccess -Force -ErrorAction Stop | Out-Null
-      }
-      Set-ItemProperty -Path $wuAccess -Name DisableWindowsUpdateAccess -Value 1 -Type DWord -ErrorAction Stop
-      Set-ItemProperty -Path $wuAccess -Name DoNotConnectToWindowsUpdateInternetLocations -Value 1 -Type DWord -ErrorAction SilentlyContinue
-    } catch { }
-    # Prevent Winlogon from initiating the planned servicing reboot.
-    try {
-      $winlogonPath = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon'
-      if (Test-Path -LiteralPath $winlogonPath) {
-        Set-ItemProperty -Path $winlogonPath -Name AutoRestartShell -Value 0 -Type DWord -ErrorAction SilentlyContinue
-      }
-    } catch { }
-    # Disable the servicing stack's ability to schedule reboots.
-    try {
-      $cbsPath = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing'
-      if (Test-Path -LiteralPath $cbsPath) {
-        Set-ItemProperty -Path $cbsPath -Name 'RebootInProgress' -Value 0 -Type DWord -ErrorAction SilentlyContinue
-      }
     } catch { }
   } finally {
     $ErrorActionPreference = $previous
@@ -795,6 +681,26 @@ function Register-NextCollector([string]$NextPhase, [switch]$Replace) {
   Register-ScheduledTask -TaskName GasluxIntegrityReturn -Action $action -Trigger (New-ScheduledTaskTrigger -AtStartup) -User SYSTEM -RunLevel Highest -Force:$Replace | Out-Null
 }
 
+function Register-FirstBootSettle {
+  # Re-arm this collector as baseline with -SkipFirstBootSettle before emitting
+  # any phase-bound markers so a pre-finalized MINWINPC image finishes its
+  # one-time specialize reboot cleanly and Boot 2 runs on a settled OS.
+  $arguments = "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File C:\Windows\GasluxIntegrity.ps1 -Phase baseline -SkipFirstBootSettle"
+  if ($ScheduleReturn) { $arguments += ' -ScheduleReturn' }
+  if ($ShutdownAfterCollection) { $arguments += ' -ShutdownAfterCollection' }
+  if ($RequireHostPhaseRequest) { $arguments += ' -RequireHostPhaseRequest' }
+  if ($RunId) { $arguments += " -RunId $RunId" }
+  if ($RunNvramProbe) { $arguments += ' -RunNvramProbe' }
+  if ($RunProduct) {
+    $arguments += " -RunProduct -Distribution $Distribution -LinuxSizeGiB $LinuxSizeGiB"
+    $arguments += " -LinuxUsername $LinuxUsername -LinuxPassword $LinuxPassword"
+    $arguments += " -ComputerName $ComputerName -ExpectedProductSha256 $ExpectedProductSha256"
+    $arguments += " -ProductDeadlineSeconds $ProductDeadlineSeconds"
+  }
+  $action = New-ScheduledTaskAction -Execute "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -Argument $arguments
+  Register-ScheduledTask -TaskName GasluxIntegrityReturn -Action $action -Trigger (New-ScheduledTaskTrigger -AtStartup) -User SYSTEM -RunLevel Highest -Force | Out-Null
+}
+
 function Wait-HostPhaseRequest([string]$RequestedPhase, [int]$TimeoutSeconds = 30) {
   if ($TimeoutSeconds -lt 1 -or $TimeoutSeconds -gt 30) {
     throw "Invalid host phase request timeout"
@@ -1062,6 +968,21 @@ trap {
   Send-Serial "GASLUX_COLLECTOR_ERROR=$Phase/$stage"
   exit 1
 }
+if ($Phase -eq 'baseline' -and -not $SkipFirstBootSettle -and $env:COMPUTERNAME -ceq 'MINWINPC') {
+  $stage = "firstboot_settle"
+  if ($RequireHostPhaseRequest -and $RunId -cnotmatch '^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$') {
+    throw "Host phase coordination requires a safe, nonempty run ID"
+  }
+  Register-FirstBootSettle
+  Send-Serial "GASLUX_FIRSTBOOT_SETTLE=rearmed"
+  # Let Windows finish its one-time MINWINPC specialize reboot naturally
+  # (observed at 91-134s across runs 52015807625-52052876160). Fall back to
+  # a clean reboot only if it has not restarted after 240s.
+  Start-Sleep -Seconds 240
+  Send-Serial "GASLUX_FIRSTBOOT_SETTLE=fallback_reboot"
+  & "$env:SystemRoot\System32\shutdown.exe" /r /t 0
+  exit 0
+}
 Send-Serial "GASLUX_COLLECTOR_START=$Phase"
 if ($RunId) {
   Send-Serial "GASLUX_RUN_ID=$RunId"
@@ -1081,15 +1002,10 @@ if ($RequireHostPhaseRequest) {
   }
 }
 if ($Phase -eq 'baseline') {
-  Test-FirmwareVariableRoundTrip
+  if ($RunNvramProbe) {
+    Test-FirmwareVariableRoundTrip
+  }
   Stop-LabGuestRestarts
-  $baselineRestartGuard = Start-Job -ScriptBlock {
-    while ($true) {
-      & "$env:SystemRoot\System32\shutdown.exe" /a *> $null
-      Start-Sleep -Seconds 1
-    }
-  } -ErrorAction SilentlyContinue
-  Send-Serial "GASLUX_BASELINE_RESTART_GUARD=started"
 }
 $stage = "windows_identity"
 Write-WindowsIdentityObservation
@@ -1099,11 +1015,7 @@ if ($SchedulePostUninstall -and ($Phase -ne "return" -or $ScheduleReturn)) {
 if ($ScheduleReturn) {
   $stage = "schedule"
   if ($Phase -ne "baseline") { throw "Invalid scheduling phase" }
-  Register-NextCollector "return"
-  # Keep the Task Scheduler service running for the rest of the phase: the
-  # product and the recovery-task registration during install need it, and
-  # all update/servicing tasks were already disabled in Stop-LabGuestRestarts.
-  Send-Serial "GASLUX_TASK_SCHEDULER_LEFT_RUNNING=1"
+  Register-NextCollector "return" -Replace:$SkipFirstBootSettle
 }
 
 # Measure every field before reporting a terminal error. The host stops

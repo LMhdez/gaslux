@@ -599,21 +599,43 @@ function reagentc {
         main = source[source.index('$stage = "start"'):]
         self.assertLess(main.index("Write-BootForensics"), main.index("Wait-HostPhaseRequest"))
 
-    def test_restart_guard_disables_servicing_and_aborts_shutdown(self):
+    def test_restart_guard_is_nondestructive_and_settles_minwinpc_first_boot(self):
         source = seed.WINDOWS_COLLECTOR_PS1
         start = source.index("function Stop-LabGuestRestarts {")
         end = source.index("function Send-Serial(", start)
         guard = source[start:end]
-        # The reset seen in run 52015807625 was a planned servicing restart,
-        # so the servicing engine and the reboot-requesting tasks must be
-        # disabled, and Windows must not auto-reboot while a user is logged on.
-        self.assertIn("'TrustedInstaller'", guard)
-        self.assertIn("UpdateOrchestrator", guard)
-        self.assertIn("NoAutoRebootWithLoggedOnUsers", guard)
-        # The product run is wrapped in an abort loop, so a shutdown initiated
-        # during the phase is cancelled before it can reboot the guest.
-        product = source[source.index("function Start-GasluxProduct {"):]
-        self.assertIn('GASLUX_RESTART_GUARD=started', product)
-        self.assertIn('GASLUX_RESTART_GUARD=stopped', product)
-        self.assertIn('Start-Job', product)
-        self.assertIn('shutdown.exe" /a', product)
+        # Keep read-only diagnostics and non-destructive lab auto-reboot policies.
+        for expected in (
+            "GASLUX_REBOOT_DIAG=pending=",
+            "NoAutoRebootWithLoggedOnUsers",
+            "NoAutoUpdate",
+            "AutoReboot -Value 0",
+        ):
+            self.assertIn(expected, guard)
+        # Ensure destructive servicing/OS mutations from PRs #690-#698 stay removed.
+        for forbidden in (
+            "revertpendingactions",
+            "pending.xml",
+            "Stop-Service",
+            "Stop-Process",
+            "Disable-ScheduledTask",
+            "cryptsvc",
+            "DoSvc",
+            "'DPS'",
+            "AutoRestartShell",
+            "SoftwareDistribution",
+        ):
+            self.assertNotIn(forbidden, guard)
+        # First-boot settle runs BEFORE phase-bound markers so Boot 2 emits every
+        # marker exactly once and parse_windows_identity_observation stays strict.
+        main = source[source.index('$stage = "start"'):]
+        settle_pos = main.index("GASLUX_FIRSTBOOT_SETTLE=rearmed")
+        start_pos = main.index('Send-Serial "GASLUX_COLLECTOR_START=$Phase"')
+        self.assertLess(settle_pos, start_pos)
+        self.assertIn("Register-FirstBootSettle", main)
+        self.assertIn("-SkipFirstBootSettle", source)
+        self.assertIn('Register-NextCollector "return" -Replace:$SkipFirstBootSettle', main)
+        # NVRAM probe stays opt-in rather than mutating EFI variables on every boot.
+        self.assertIn("if ($RunNvramProbe)", main)
+        # Baseline shutdown /a busy-loop is removed.
+        self.assertNotIn("GASLUX_BASELINE_RESTART_GUARD", source)
