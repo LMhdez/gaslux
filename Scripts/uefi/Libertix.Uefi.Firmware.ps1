@@ -881,7 +881,15 @@ function Test-LibertixSecureBootCompatibility {
     try {
         $secureBootEnabled = Confirm-SecureBootUEFI
     } catch {
-        throw "Cannot read Secure Boot state. Refusing to continue on an unknown UEFI state: $($_.Exception.Message)"
+        # A firmware without Secure Boot has no SecureBoot variable, and the
+        # cmdlet reports exactly 0xC0000100 (variable not found). That is the
+        # disabled state, not an unknown one. Any other error still refuses.
+        if ("$($_.Exception.Message)" -match '0xC0000100') {
+            Write-Log "The firmware has no Secure Boot variable; treating Secure Boot as disabled." "Yellow"
+            $secureBootEnabled = $false
+        } else {
+            throw "Cannot read Secure Boot state. Refusing to continue on an unknown UEFI state: $($_.Exception.Message)"
+        }
     }
 
     if (-not $secureBootEnabled) {
