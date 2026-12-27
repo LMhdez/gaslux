@@ -743,7 +743,9 @@ def load_verified_checkpoint(
     iso_sha256: str | None,
 ) -> checkpoint_controller.PreLinuxCheckpoint:
     """Load and verify the pre-Linux cut; any gap keeps the handoff closed."""
-    if not candidate_head or not platform or not iso_sha256:
+    # A workflow_dispatch run has no candidate head: the trusted harness commit
+    # is the base, and the checkpoint records an empty candidate head too.
+    if not platform or not iso_sha256:
         raise checkpoint_controller.CheckpointError(
             "checkpoint_binding_inputs_missing",
             f"head={candidate_head} platform={platform} iso={iso_sha256}",
@@ -752,7 +754,7 @@ def load_verified_checkpoint(
     checkpoint_controller.verify_pre_linux_checkpoint(
         checkpoint,
         run_id=run_id,
-        candidate_head=candidate_head,
+        candidate_head=candidate_head or "",
         platform=platform,
         distro=distro,
         iso_sha256=iso_sha256,
@@ -2092,7 +2094,10 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
                         iso_sha256=iso_sha_verified,
                     )
                 except HarnessError as exc:
-                    pre_linux_blocker = getattr(exc, "reason", type(exc).__name__)
+                    # Keep the first blocker: the capture failure is the cause,
+                    # not the later handoff that re-uses it.
+                    if pre_linux_blocker is None:
+                        pre_linux_blocker = getattr(exc, "reason", type(exc).__name__)
                 else:
                     try:
                         linux_child = checkpoint_controller.create_linux_child_overlay(
