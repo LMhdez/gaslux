@@ -89,7 +89,7 @@ jobs:
           python -m ruff check --config auto_tests/pyproject.toml auto_tests/installer_observer/guest_collector_lab.py auto_tests/tests/test_observer_guest_collector_lab.py
           python -m ruff format --check --config auto_tests/pyproject.toml auto_tests/installer_observer/guest_collector_lab.py auto_tests/tests/test_observer_guest_collector_lab.py
           sh -n auto_tests/installer_observer/guest_collector_init.sh
-      - name: A-I adversarial offline contract tests
+      - name: A-N adversarial offline contract tests
         run: python -m pytest -q auto_tests/tests/test_observer_guest_collector_lab.py
       - name: REAL one-Guest RAM-only Linux boot over existing virtio-serial
         shell: bash
