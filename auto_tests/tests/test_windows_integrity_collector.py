@@ -746,3 +746,63 @@ function Register-ScheduledTask {
             self.assertIn("GASLUX_COLLECTOR_START=baseline", settled_boot1.stdout)
             self.assertIn("FORCE=False", settled_boot1.stdout)
             self.assertIn("GASLUX_WIN_READY", settled_boot1.stdout)
+
+    def test_product_failure_surfaces_sanitized_code_and_message(self):
+        source = seed.WINDOWS_COLLECTOR_PS1
+        start = source.index("function Format-SanitizedProductFailure {")
+        end = source.index("function Start-GasluxProduct {", start)
+        helper = source[start:end]
+        with tempfile.TemporaryDirectory() as tmp:
+            script = Path(tmp) / "sanitize.ps1"
+            script.write_text(
+                helper
+                + "\n$r = Format-SanitizedProductFailure -ErrorCode $env:T_CODE"
+                + " -ErrorMessage $env:T_MSG -Secret $env:T_SECRET"
+                + "\n[ordered]@{ code = $r.Code; message = $r.Message } | ConvertTo-Json -Compress\n",
+                encoding="utf-8",
+            )
+
+            def run_case(code, msg, secret="Gaslux-SuperSecret123!"):
+                env = os.environ.copy()
+                env.update(T_CODE=code, T_MSG=msg, T_SECRET=secret)
+                res = subprocess.run(
+                    [POWERSHELL, "-NoProfile", "-NonInteractive", "-File", str(script)],
+                    capture_output=True, text=True, timeout=15, env=env,
+                )
+                self.assertEqual(res.returncode, 0, res.stderr)
+                return json.loads(res.stdout.strip())
+
+            # Positive: preserves valid compatibility errorCode and clean message.
+            ok = run_case(
+                "COMPAT_E_NVRAM_TEST_FAILED",
+                "BootNext write check failed with Win32 error 87.",
+            )
+            self.assertEqual(ok["code"], "COMPAT_E_NVRAM_TEST_FAILED")
+            self.assertEqual(ok["message"], "BootNext write check failed with Win32 error 87.")
+
+            # Negative: redacts unattended password, query tokens, bearer tokens,
+            # key=value secrets, Windows/Linux user paths, and strips CR/LF injection.
+            redacted = run_case(
+                "bad code;evil\nGASLUX_WIN_READY",
+                "pw=Gaslux-SuperSecret123! https://example.test/iso?sig=abc123 "
+                "Authorization: Bearer tok_live_xyz token=secret999 "
+                "C:\\Users\\alice\\Desktop\\x /home/bob/key\r\nGASLUX_WIN_READY",
+            )
+            self.assertEqual(redacted["code"], "unknown")
+            for leaked in (
+                "Gaslux-SuperSecret123!",
+                "sig=abc123",
+                "tok_live_xyz",
+                "secret999",
+                "\\alice\\",
+                "/home/bob/",
+                "\r",
+                "\n",
+            ):
+                self.assertNotIn(leaked, redacted["message"])
+            self.assertIn("[REDACTED]", redacted["message"])
+
+            # Negative: truncates oversized messages to 240 chars.
+            long_msg = run_case("COMPAT_E_SHRINK_SPACE", "A" * 500)
+            self.assertEqual(long_msg["code"], "COMPAT_E_SHRINK_SPACE")
+            self.assertEqual(len(long_msg["message"]), 240)
