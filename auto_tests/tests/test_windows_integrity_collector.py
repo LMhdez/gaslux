@@ -511,7 +511,7 @@ function reagentc {
 
     def test_disabled_staged_image_rechecked_and_never_repaired_on_return(self):
         devices = r"""
-function Test-Path { $true }
+function Test-Path([string]$LiteralPath) { return ($LiteralPath -like '*Winre.wim') }
 function reagentc {
   $global:LASTEXITCODE = 0
   if ($args[0] -eq '/enable') { Write-Host 'activated'; $global:enabled=$true }
@@ -599,21 +599,150 @@ function reagentc {
         main = source[source.index('$stage = "start"'):]
         self.assertLess(main.index("Write-BootForensics"), main.index("Wait-HostPhaseRequest"))
 
-    def test_restart_guard_disables_servicing_and_aborts_shutdown(self):
+    def test_restart_guard_is_nondestructive_and_settles_minwinpc_first_boot(self):
         source = seed.WINDOWS_COLLECTOR_PS1
         start = source.index("function Stop-LabGuestRestarts {")
         end = source.index("function Send-Serial(", start)
-        guard = source[start:end]
-        # The reset seen in run 52015807625 was a planned servicing restart,
-        # so the servicing engine and the reboot-requesting tasks must be
-        # disabled, and Windows must not auto-reboot while a user is logged on.
-        self.assertIn("'TrustedInstaller'", guard)
-        self.assertIn("UpdateOrchestrator", guard)
-        self.assertIn("NoAutoRebootWithLoggedOnUsers", guard)
-        # The product run is wrapped in an abort loop, so a shutdown initiated
-        # during the phase is cancelled before it can reboot the guest.
-        product = source[source.index("function Start-GasluxProduct {"):]
-        self.assertIn('GASLUX_RESTART_GUARD=started', product)
-        self.assertIn('GASLUX_RESTART_GUARD=stopped', product)
-        self.assertIn('Start-Job', product)
-        self.assertIn('shutdown.exe" /a', product)
+        guard_lines = [
+            line for line in source[start:end].splitlines()
+            if not line.lstrip().startswith("#")
+        ]
+        guard_code = "\n".join(guard_lines)
+        # Keep read-only diagnostics and non-destructive lab auto-reboot policies.
+        for expected in (
+            "GASLUX_REBOOT_DIAG=pending=",
+            "NoAutoRebootWithLoggedOnUsers",
+            "NoAutoUpdate",
+            "AutoReboot -Value 0",
+        ):
+            self.assertIn(expected, guard_code)
+        # Ensure destructive servicing/OS mutations from PRs #690-#698 stay removed
+        # in executable code (comments explaining why are excluded above).
+        for forbidden in (
+            "revertpendingactions",
+            "pending.xml",
+            "Stop-Service",
+            "Stop-Process",
+            "Disable-ScheduledTask",
+            "cryptsvc",
+            "DoSvc",
+            "'DPS'",
+            "AutoRestartShell",
+            "SoftwareDistribution",
+        ):
+            self.assertNotIn(forbidden, guard_code)
+        # First-boot settle runs BEFORE phase-bound markers so Boot 2 emits every
+        # marker exactly once and parse_windows_identity_observation stays strict.
+        main = source[source.index('$stage = "start"'):]
+        settle_pos = main.index("GASLUX_FIRSTBOOT_SETTLE=rearmed")
+        start_pos = main.index('Send-Serial "GASLUX_COLLECTOR_START=$Phase"')
+        self.assertLess(settle_pos, start_pos)
+        self.assertIn("Get-WindowsInitializationState", source)
+        self.assertIn("Register-FirstBootSettle", main)
+        self.assertIn("-SkipFirstBootSettle", source)
+        self.assertIn('Register-NextCollector "return" -Replace:$SkipFirstBootSettle', main)
+        # NVRAM probe stays opt-in rather than mutating EFI variables on every boot.
+        self.assertIn("if ($RunNvramProbe)", main)
+        # Baseline shutdown /a busy-loop is removed.
+        self.assertNotIn("GASLUX_BASELINE_RESTART_GUARD", source)
+
+    def test_first_boot_settle_enforces_initialization_completion_in_pwsh(self):
+        mocks = r"""
+function Send-Serial([string]$Line) {
+  Write-Host $Line
+  if ($Line -like 'GASLUX_SHUTDOWN_REQUEST=*') { throw 'test stopped before shutdown' }
+}
+function Get-WindowsInitializationState {
+  if ([string]::IsNullOrEmpty($env:GASLUX_TEST_INIT_PENDING)) { return @() }
+  return @($env:GASLUX_TEST_INIT_PENDING -split ',')
+}
+function Start-Sleep { param([int]$Seconds) Write-Host "SLEEP=$Seconds" }
+function Get-Partition { @{IsSystem=$true; GptType='{c12a7328-f81f-11d2-ba4b-00a0c93ec93b}'} }
+function Read-PartitionHash { 'a' * 64 }
+function Get-WinREHash { 'b' * 64 }
+function Get-CanaryHash { 'c' * 64 }
+function Write-WindowsIdentityObservation {}
+function Write-DiskGeometry {}
+function Write-StorageSnapshot {}
+function Stop-LabGuestRestarts {}
+function Write-BootForensics {}
+function Wait-HostPhaseRequest([string]$RequestedPhase) {
+  return ($RequestedPhase -ceq 'baseline')
+}
+function New-ScheduledTaskAction { param($Execute, $Argument) @{Argument=$Argument} }
+function New-ScheduledTaskTrigger { param([switch]$AtStartup) 'startup' }
+function Register-ScheduledTask {
+  param($TaskName, $Action, $Trigger, $User, $RunLevel, [switch]$Force)
+  Write-Host "TASK_NAME=$TaskName FORCE=$Force"
+  Write-Host "TASK_ARGUMENT=$($Action.Argument)"
+}
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            script = Path(tmp) / "collector.ps1"
+            source = seed.WINDOWS_COLLECTOR_PS1
+            anchor = '$stage = "start"'
+            reboot = '& "$env:SystemRoot\\System32\\shutdown.exe" /r /t 0'
+            shutdown = '& "$env:SystemRoot\\System32\\shutdown.exe" /s /t 0'
+            self.assertEqual(source.count(anchor), 1)
+            self.assertEqual(source.count(reboot), 1)
+            self.assertEqual(source.count(shutdown), 1)
+            patched = (
+                source
+                .replace(reboot, "Write-Host 'MOCK_REBOOT'", 1)
+                .replace(shutdown, "throw 'test blocked shutdown'", 1)
+                .replace(anchor, mocks + "\n" + anchor, 1)
+            )
+            script.write_text(patched, encoding="utf-8")
+
+            def invoke(extra_args, pending=""):
+                env = os.environ.copy()
+                env["GASLUX_TEST_INIT_PENDING"] = pending
+                return subprocess.run(
+                    [
+                        POWERSHELL, "-NoProfile", "-NonInteractive", "-File", str(script),
+                        "-Phase", "baseline", "-ScheduleReturn", "-RequireHostPhaseRequest",
+                        "-ShutdownAfterCollection", "-RunId", "run-123", *extra_args,
+                    ],
+                    capture_output=True, text=True, timeout=30, env=env,
+                )
+
+            # 1. Boot 1 with pending init flags: re-arms baseline with -SkipFirstBootSettle
+            #    and emits NO phase-bound markers.
+            unsettled_boot1 = invoke([], pending="computername_minwinpc,system_setup_in_progress")
+            self.assertEqual(unsettled_boot1.returncode, 0, unsettled_boot1.stdout + unsettled_boot1.stderr)
+            self.assertIn(
+                "GASLUX_FIRSTBOOT_SETTLE=rearmed reasons=computername_minwinpc,system_setup_in_progress",
+                unsettled_boot1.stdout,
+            )
+            self.assertIn("-Phase baseline -SkipFirstBootSettle", unsettled_boot1.stdout)
+            self.assertIn("FORCE=True", unsettled_boot1.stdout)
+            self.assertIn("MOCK_REBOOT", unsettled_boot1.stdout)
+            self.assertNotIn("GASLUX_COLLECTOR_START=", unsettled_boot1.stdout)
+            self.assertNotIn("GASLUX_RUN_ID=", unsettled_boot1.stdout)
+
+            # 2. Boot 2 STILL reporting pending init flags: fails closed (no loop!).
+            incomplete_boot2 = invoke(["-SkipFirstBootSettle"], pending="image_state_image_state_specialize_reseal_to_oobe")
+            self.assertNotEqual(incomplete_boot2.returncode, 0, incomplete_boot2.stdout)
+            self.assertIn(
+                "GASLUX_FIRSTBOOT_SETTLE=incomplete reasons=image_state_image_state_specialize_reseal_to_oobe",
+                incomplete_boot2.stdout,
+            )
+            self.assertIn("GASLUX_COLLECTOR_ERROR=baseline/firstboot_settle", incomplete_boot2.stdout)
+            self.assertNotIn("GASLUX_COLLECTOR_START=", incomplete_boot2.stdout)
+            self.assertNotIn("TASK_ARGUMENT=", incomplete_boot2.stdout)
+
+            # 3. Boot 2 settled: emits settled marker, replaces task with FORCE=True, completes.
+            settled_boot2 = invoke(["-SkipFirstBootSettle"], pending="")
+            self.assertIn("GASLUX_FIRSTBOOT_SETTLE=settled", settled_boot2.stdout)
+            self.assertIn("GASLUX_COLLECTOR_START=baseline", settled_boot2.stdout)
+            self.assertIn("FORCE=True", settled_boot2.stdout)
+            self.assertIn("-Phase return -SchedulePostUninstall", settled_boot2.stdout)
+            self.assertIn("GASLUX_WIN_READY", settled_boot2.stdout)
+            self.assertIn("GASLUX_SHUTDOWN_REQUEST=baseline", settled_boot2.stdout)
+
+            # 4. Already-settled image on Boot 1: no settle reboot, FORCE=False.
+            settled_boot1 = invoke([], pending="")
+            self.assertNotIn("GASLUX_FIRSTBOOT_SETTLE=", settled_boot1.stdout)
+            self.assertIn("GASLUX_COLLECTOR_START=baseline", settled_boot1.stdout)
+            self.assertIn("FORCE=False", settled_boot1.stdout)
+            self.assertIn("GASLUX_WIN_READY", settled_boot1.stdout)
