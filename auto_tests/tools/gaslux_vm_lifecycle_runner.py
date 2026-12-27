@@ -827,7 +827,10 @@ def build_phase_qemu_command(
                 "-drive",
                 f"if=pflash,format=raw,file={ovmf_vars_copy}",
                 "-drive",
-                f"if=none,id=osdisk,file={overlay},format=qcow2",
+                # A deterministic ATA serial keeps Get-Disk.UniqueId a clean
+                # token instead of a model string padded with spaces, which
+                # the product cannot bind to a destructive consent.
+                f"if=none,id=osdisk,file={overlay},format=qcow2,serial={GUEST_OS_DISK_SERIAL}",
                 "-device",
                 f"ide-hd,drive=osdisk,bus=ide.0{osdisk_boot}",
             ]
@@ -953,6 +956,10 @@ GUEST_NETWORK_NETDEV = "user,id=gasluxnet"
 # in-box e1000 driver; virtio-net needs a driver the private image lacks.
 GUEST_NETWORK_NIC_MODEL = "e1000"
 GUEST_NETWORK_NIC_MODELS = frozenset({GUEST_NETWORK_NIC_MODEL, "virtio-net-pci"})
+# Deterministic ATA serial for the disposable Windows disk. A disk without an
+# explicit serial reports a vendor model string padded with spaces, and the
+# product cannot bind such an identity to its destructive consent.
+GUEST_OS_DISK_SERIAL = "GASLUX-OSDISK"
 
 
 def host_loopback_listeners() -> list[str]:

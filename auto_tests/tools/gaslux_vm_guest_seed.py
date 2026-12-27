@@ -751,10 +751,16 @@ function Get-SystemDiskConsentKey {
   $letter = ConvertTo-GasluxDriveLetter $env:SystemDrive
   $partition = Get-Partition -DriveLetter $letter -ErrorAction Stop
   $disk = Get-Disk -Number $partition.DiskNumber -ErrorAction Stop
-  $uniqueId = [string]$disk.UniqueId
-  if ([string]::IsNullOrWhiteSpace($uniqueId)) { $uniqueId = [string]$disk.SerialNumber }
+  # ATA disks report the identity space-padded, and the plan stores the same
+  # value trimmed; bind the trimmed form so both sides agree.
+  $uniqueId = ([string]$disk.UniqueId).Trim()
+  if ([string]::IsNullOrWhiteSpace($uniqueId)) { $uniqueId = ([string]$disk.SerialNumber).Trim() }
   if ($uniqueId -cnotmatch '^[A-Za-z0-9][A-Za-z0-9._:{}-]{1,255}$') {
-    throw "The verified system disk identity cannot be bound to a destructive consent"
+    # Report the shape only, never the private image identity itself.
+    $shape = $uniqueId -creplace '[^A-Za-z0-9._:{}-]', '_'
+    if ($shape.Length -gt 32) { $shape = $shape.Substring(0, 32) }
+    throw ("The verified system disk identity cannot be bound to a destructive consent" +
+      " (length={0};shape={1})" -f $uniqueId.Length, $shape)
   }
   return ("{0}:{1}" -f [int]$disk.Number, $uniqueId)
 }
