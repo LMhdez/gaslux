@@ -117,7 +117,56 @@ https://github.com/LMhdez/gaslux/pull/320#issuecomment-7080109724,
 classifica destino e recuperação como INSUFFICIENT_EVIDENCE.
 O próximo passo de execução depende de um controlador independente
 Safety/Observer, prova de ownership do QCOW2/FD e um checkpoint de
-recuperação; não reinterpetar JSON ou fixtures como prova de deploy.
+recuperação; não reinterpretar JSON ou fixtures como prova de deploy.
+
+
+## BZD-QCOW2-DEPLOYMENT-READBACK-01 — 22/11/2026 UTC
+
+**Inventário operacional verificado, sem imagem instalada:** foram consultados os
+artefactos da CI de origem Bazzite #45030530822 e #45024613641
+(ambos contêm apenas JSON de OCI/RPM e hashes), Safety BZD-DEST-01
+#45030191718/#45030196771 (sem artefacto QCOW2) e Observer QEMU real parado
+#45030813901/#45030818339 (pequenos manifestos host-only, sem exportação
+de disco instalado, sem guest arrancado). Nenhum contém um QCOW2 autenticamente
+associado a instalação Fedora Atomic concluída, e não existe uma transação
+identificada com checkpoint, backing chain validado e guest readback
+independente. Uma imagem usada no laboratório QEMU host para observar FDs
+não é deployment Bazzite.
+
+**Código experimental:** \`auto_tests/bazzite_qcow2_deployment_readback.py\`
+contém \`inspect_qcow2_fd(fd)\`, que lê um descritor O_RDONLY **já aberto**
+e mede o cabeçalho QCOW2, o inode e o SHA-256 dos bytes armazenados
+(arquivo regular, um único hardlink, limite 16 GiB, verificação fstat inicial
+e final); não recebe pathname e não abre QEMU, guest, sistemas de ficheiros,
+blocos de partição nem backing. Imagens com backing, encriptação, snapshots,
+feature incompatível, tamanho fora dos limites ou FD gravável são recusadas.
+A leitura do cabeçalho **não** descodifica setores virtuais do QCOW2; a
+geometria lógica GPT/ESP/Btrfs permanece por observar. Os testes de estrutura
+utilizam apenas ficheiros mínimos de cabeçalho, **sem GPT ou OS**.
+
+\`assess()\` compara medições locais com reivindicações, mas todas estas
+últimas são \`CLAIMED\`: não faz delas fonte de confiança externa.
+Mesmo no caso coerente, devolve
+\`BLOCKED_NO_AUTHENTICATED_DEPLOYMENT_QCOW2\`; não há estado ACCEPT.
+As negativas A–J rejeitam ou sinalizam como não provados swaps de QCOW2,
+backing, GUID/sector GPT, versões RPM/bootc, OSTree, EFI, BIOS/MBR e ausência
+de checkpoint. Não há \`bootc install\`, Anaconda, mount ou escritor.
+
+**Ligação pendente (Integrador 2/Safety):** um contrato partilhado
+\`assess_authenticated_destination(...)\`, ainda inexistente, deverá fornecer
+prova de origem e propriedade do QCOW2, host FD/process seal/QMP,
+backing graph, leitura dos setores virtuais autenticados e GPT primária/
+secundária pelo parser canónico, partições e filesystems Btrfs, arquivos OSTree
+e bootc/RPM lidos por um canal de bytes fiável, FAT32 ESP/EFI e checkpoint.
+Só depois poderá este backend implementar um consumidor de bytes do deployment
+ancorado no mesmo QCOW2. Identidade da OCI e RPM é origem estática, não
+instalação, boot, manutenção ou rollback.
+
+**Permissões inalteradas:** somente UEFI/GPT, todos os flags de instalação,
+partição, canal guest, Linux/Windows boot, dual boot e rollback são \`false\`.
+A existência de SHA local, claim JSON ou resultado HOST/FD \`LOCALLY_MEASURED\`
+não substitui um controlador autenticado nem autoriza um writer. PR #320
+permanece Draft.
 
 
 ## BZD-QCOW2-DEPLOYMENT-READBACK-01 — CLI de diagnóstico sem escrita
@@ -130,8 +179,7 @@ instalação. Esta foi uma lacuna concreta na superfície de diagnóstico,
 não evidência de que algum disco real tenha sido alterado.
 
 O CLI devolve agora exclusivamente o JSON de recusa em **stdout** e código
-de saída 3.
-`--output`, `--image` e quaisquer argumentos adicionais são
+de saída 3. `--output`, `--image` e quaisquer argumentos adicionais são
 rejeitados por `argparse` antes de qualquer tentativa de abertura de
 ficheiros. A API `inspect_qcow2_fd(fd)` permanece estritamente O_RDONLY
 e não aceita pathnames; as suas limitações de origem, detach de QEMU,
@@ -145,13 +193,12 @@ continua dependência experimental para o contrato partilhado e não concede
 autorização para escrita.
 
 
-## BZD-BOOTC-PREWIRE-SOURCE-01 — fonte upstream bootc v1.17.1
+## BZD-BOOTC-PREWRITE-SOURCE-01 — upstream bootc v1.17.1
 
-**Inspecção estática de fonte oficial por commit imutável; nenhuma execução
+**Inspeção estática de fonte oficial por commit imutável; nenhuma execução
 de bootc, não é uma autorização de escrita.**
 
-- Fonte: `bootc-dev/bootc`, tag
-  `v1.17.1` com objeto anotado
+- Fonte: `bootc-dev/bootc`, tag `v1.17.1` com objeto anotado
   `434e0e7e1b2631c65babd0eee4c456fd77fa9070`, apontando para
   commit `d01e723ae9480fa53aa9db09a7eff0439548e9f6`.
   A assinatura PGP do tag aparece como `unknown_key` nos metadados GitHub:
@@ -160,23 +207,23 @@ de bootc, não é uma autorização de escrita.**
   `bootc-0:1.17.1-1.fc45.x86_64` e ELF SHA-256 anteriormente medido.
   **Igualdade do número de versão não autentica** patches do SRPM Fedora,
   flags de build, compilação nem a correspondência de bytes deste commit com
-  o ELF OCI. Não usar esta fonte pin para autorizar o binário.
-- Implementação: `auto_tests/bazzite_bootc_prewire_source.py` verifica
-identidade de objeto Git dos ficheiros oficiais inteiros (com hash
+  o ELF OCI. Não usar este source pin para autorizar o binário.
+- Implementação: `auto_tests/bazzite_bootc_prewrite_source.py` verifica
+  identidade de objeto Git dos ficheiros oficiais inteiros (com hash
   SHA-256 adicional para registo), confirma os pontos críticos do fluxo e
-  emite `PREWIRE_UNPROVEN` (exit 2). Ficheiro alterado/erro = exit 3.
+  emite `PREWRITE_UNPROVEN` (exit 2). Ficheiro alterado/erro = exit 3.
   O resultado é sempre deny-only, mesmo num candidato estruturalmente coerente.
 
 ### Mapa causal de operações (fonte upstream, não writes observados)
 
 | Ficheiro / função | Condição | Efeito potencial | Juízo Gaslux |
-|---|---|---|---|
+| --- | --- | --- | --- |
 | `install.rs: install_to_filesystem` | `targeting_host_root` e falta de `/target` | `std::fs::create_dir("/target")` no host, antes de `prepare_install` | Caminho de host existente/ausente não autenticado |
 | `install.rs: prepare_install` | Inicialização do contexto | Pode montar `/tmp`, `/sys` e `efivarfs`; SELinux pode reexecutar processo | Estado/efeitos do host não reconciliados |
 | `install.rs: install_to_filesystem` | `--replace=wipe` | `remove_all_in_dir_no_xdev` apaga conteúdo do root selecionado | **REJEITAR** |
 | `install.rs: clean_boot_directories` | `--replace=alongside`, EFI | Remonta/limpa `/boot`, monta ESP e chama `clean_esp_bootloader_dirs` | **REJEITAR** |
 | `install.rs: clean_esp_bootloader_dirs` | ESP acessível no percurso anterior | `remove_dir_no_xdev` aplicado a `EFI` e `loader` inteiros | **RISCO CONCRETO para Windows Boot Manager** |
-| `install.rs: initialize_ostree_root` | Root vazio/novo, backend OSTree | `ostree admin init-fs --modern .` e reconfiguração do repositório | Primeira mutação de root vis�uvel neste ramo, não autorizada |
+| `install.rs: initialize_ostree_root` | Root vazio/novo, backend OSTree | `ostree admin init-fs --modern .` e reconfiguração do repositório | Primeira mutação de root visível neste ramo, não autorizada |
 | `install.rs: install_container` | Depois de inicializar OSTree | Importação de camadas OCI, commit e deployment OSTree | Identidade do deployment instalado ainda não observada |
 | `bootloader.rs: install_via_bootupd` | Backend OSTree e GRUB detetado | `bootupctl backend install`, escolha por `--filesystem` ou `--device`, possível `--update-firmware --auto` | EFI e NVRAM fora do write-set comprovado |
 | `bootloader.rs: install_systemd_boot` | Backend composefs/systemd-boot | `bootctl install`; `--no-variables` só no ramo `generic_image`, cópia de chaves possível | EFI/NVRAM/Secure Boot não autorizados |
