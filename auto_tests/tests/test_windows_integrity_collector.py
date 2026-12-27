@@ -829,7 +829,7 @@ function Set-DnsClientServerAddress {
 }
 function Clear-DnsClientCache { param($ErrorAction) }
 function Resolve-DnsName {
-  param($Name, $Type, $DnsOnly, $QuickTimeout, $ErrorAction)
+  param($Name, $Type, [switch]$DnsOnly, [switch]$QuickTimeout)
   if ($env:T_RESOLVE -eq 'fail') { throw 'The remote name could not be resolved' }
   [pscustomobject]@{ IPAddress = '185.199.108.153' }
 }
