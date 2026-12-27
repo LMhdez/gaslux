@@ -391,12 +391,10 @@ function Stop-LabGuestRestarts {
       Get-Process -Name $name -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
     } catch { }
   }
-  # Stop the Task Scheduler itself so no disabled task can be re-enabled or
-  # fired by the scheduler during the phase (disposable VM, phase-scoped).
-  try {
-    Stop-Service -Name Schedule -Force -ErrorAction SilentlyContinue
-    Set-Service -Name Schedule -StartupType Disabled -ErrorAction SilentlyContinue
-  } catch { }
+  # Do NOT stop the Task Scheduler service: the collector registers its own
+  # scheduled task (GasluxIntegrityReturn) for the return phase, and disabling
+  # the scheduler would prevent that task from running on the next boot. The
+  # update/servicing tasks above are disabled individually instead.
   Start-Sleep -Seconds 5
     # Disable every task in the update/servicing/install folders, not only the
     # ones whose names mention a reboot: the planned restart can be requested
@@ -989,6 +987,13 @@ if ($RequireHostPhaseRequest) {
 if ($Phase -eq 'baseline') {
   Test-FirmwareVariableRoundTrip
   Stop-LabGuestRestarts
+  $baselineRestartGuard = Start-Job -ScriptBlock {
+    while ($true) {
+      & "$env:SystemRoot\System32\shutdown.exe" /a *> $null
+      Start-Sleep -Seconds 2
+    }
+  } -ErrorAction SilentlyContinue
+  Send-Serial "GASLUX_BASELINE_RESTART_GUARD=started"
 }
 $stage = "windows_identity"
 Write-WindowsIdentityObservation
@@ -999,6 +1004,14 @@ if ($ScheduleReturn) {
   $stage = "schedule"
   if ($Phase -ne "baseline") { throw "Invalid scheduling phase" }
   Register-NextCollector "return"
+  # Now that our return task is registered, stop the Task Scheduler service
+  # (without disabling it) so no other task can fire during the rest of the
+  # phase. Startup type stays Automatic, so the service starts at the next
+  # boot and runs GasluxIntegrityReturn.
+  try {
+    Stop-Service -Name Schedule -Force -ErrorAction SilentlyContinue
+  } catch { }
+  Send-Serial "GASLUX_TASK_SCHEDULER_STOPPED_AFTER_SCHEDULE=1"
 }
 
 # Measure every field before reporting a terminal error. The host stops
