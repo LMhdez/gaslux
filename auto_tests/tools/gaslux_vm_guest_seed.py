@@ -891,7 +891,14 @@ function Start-GasluxProduct {
       $stageName = [string]$status.stage
       $transaction = [string]$status.transactionId
       if ($transaction -cnotmatch '^[0-9a-f]{32}$') { throw "Invalid product transaction id" }
-      if ($stageName -ceq 'failed') { throw "The product published a terminal failure" }
+      if ($stageName -ceq 'failed') {
+        $errCode = ([string]$status.errorCode -replace '[\r\n]', ' ').Trim()
+        $errMsg = ([string]$status.errorMessage -replace '[\r\n]', ' ').Trim()
+        if ($errCode.Length -gt 80) { $errCode = $errCode.Substring(0, 80) }
+        if ($errMsg.Length -gt 300) { $errMsg = $errMsg.Substring(0, 300) }
+        Send-Serial "GASLUX_PRODUCT_FAILURE=code=$errCode;message=$errMsg"
+        throw "The product published a terminal failure ($errCode): $errMsg"
+      }
       if ($stageName -cnotmatch '^[a-z0-9][a-z0-9-]{0,63}$') { throw "Invalid product stage" }
       if ($sequence -gt $lastSequence) {
         if ($sequence -ne $lastSequence + 1) { throw "Product stage sequence skipped" }

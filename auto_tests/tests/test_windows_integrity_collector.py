@@ -746,3 +746,15 @@ function Register-ScheduledTask {
             self.assertIn("GASLUX_COLLECTOR_START=baseline", settled_boot1.stdout)
             self.assertIn("FORCE=False", settled_boot1.stdout)
             self.assertIn("GASLUX_WIN_READY", settled_boot1.stdout)
+
+    def test_product_failure_surfaces_sanitized_code_and_message(self):
+        source = seed.WINDOWS_COLLECTOR_PS1
+        start = source.index("function Start-GasluxProduct {")
+        end = source.index("function Get-WindowsInitializationState {", start)
+        product = source[start:end]
+        for expected in (
+            "$status.errorCode",
+            "$status.errorMessage",
+            "GASLUX_PRODUCT_FAILURE=code=$errCode;message=$errMsg",
+        ):
+            self.assertIn(expected, product)
