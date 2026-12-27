@@ -19,7 +19,8 @@ bootc docs source:
 https://github.com/bootc-dev/bootc/commit/0fe7b14f29f1a8e6868462a170b165611992e901
 
 Historical Bazzite 45.20261117.1 ISO signature, OCI signature and embedded
-payload readback already exist in Actions #44759529218. They are not rerun
+payload readback already exist in Actions #44759529218.
+They are not rerun
 or used as a grant of trust by this source-only job.
 
 ## Grounded conclusions
@@ -27,17 +28,17 @@ or used as a grant of trust by this source-only job.
 - ISO45: Bazzite documents only automatic partitioning in modern live
   installers; selecting a whole drive is warned as erasing its content.
   It documents a misleading Windows EFI format label. There is no
-  demonstrated custom GPT 4-6 route or exact EFI write-set.
+demonstrated custom GPT 4-6 route or exact EFI write-set.
 - ISO45 automatic Windows dual boot: officially described with pre-shrink
   in Windows, but not demonstrated safe under Gaslux transaction and
   recovery requirements.
 - Legacy ISO: Bazzite documents Blivet-GUI manual partitioning. The exact
-  legacy ISO42 in the Gaslux historical lab has no independent upstream
+legacy ISO42 in the Gaslux historical lab has no independent upstream
   signature and cannot be promoted by signed ISO45 evidence.
 - Generic bootc to-disk: its official manual states the entire selected
   device is wiped. Not suitable for Windows-preserving dual boot.
 - Generic bootc to-existing-root: upstream states it wipes /boot. Not
-  suitable as a conversion of an existing system or Windows partition.
+suitable as a conversion of an existing system or Windows partition.
 - Generic bootc to-filesystem: can install into externally mounted and
   prepared filesystems and ESP, but its compatibility with the exact
   Bazzite OCI, Btrfs layout, bootloader, updates and dual boot remains
@@ -87,19 +88,25 @@ Artefacto original #14755572085: ZIP SHA-256
 A presença de uma página de manual bootc-install-to-filesystem não comprova
 a operação runtime nem um deployment Atomic.
 
-NOVO CONTRATO DE FRONTEIRA (DENY ONLY): o módulo
-auto_tests/bazzite_deployment_provenance_boundary.py valida o JSON original
-do artefacto anterior, fixado pelo seu SHA-256
+CONTRATO DE FRONTEIRA (DENY ONLY): o módulo
+auto_tests/bazzite_deployment_provenance_boundary.py valida o JSON do
+artefacto histórico fixado pelo seu SHA-256
 03790bd39a06943d3d9abc6dcd86dfb0c88ca52508e4ee2df9a9ce5bb156a4c9,
-e não promove alegações do guest/runner a provas. O workflow
-.github/workflows/bazzite-deployment-provenance-readonly.yml descarrega
-somente o pequeno artefacto histórico e verifica também a identidade do
-run, HEAD, ID e ZIP digest registados pela API GitHub. Não executa QEMU,
-bootc, Anaconda, disk writer ou bootloader. Resultado esperado:
+e não promove alegações do guest/runner a provas. Não executa QEMU, bootc,
+Anaconda, disk writer ou bootloader. Resultado esperado:
 SOURCE_ARTIFACT_MATCHED_DEPLOYMENT_UNPROVEN (exit 2, não autorização).
 Relatório autoafirmado: BLOCKED_UNAUTHENTICATED_DEPLOYMENT (exit 3).
-Esta repetição de bytes não revalida independentemente as assinaturas neste
-novo job; herda a prova do run de origem.
+
+REPETIÇÃO HISTÓRICA RETIRADA (27/12/2026): o artefacto #14755572085 já não
+existe; a API GitHub devolve 404. O workflow
+.github/workflows/bazzite-deployment-provenance-readonly.yml foi removido
+e já não descarrega nada. O módulo e os testes offline mantêm-se no
+repositório. O workflow
+.github/workflows/bazzite-native-route-readback.yml corre agora os testes
+de recusa que não precisam do artefacto
+(`test_substituted_source_bytes_never_count_as_signed_oci` e
+`test_duplicate_json_key_rejected`). Esta repetição de bytes herdava a prova
+do run de origem e não revalidava as assinaturas.
 
 BLOQUEADO: não existe testemunho autenticado de instalação nativa
 Fedora Atomic, QCOW2 pós-escrita, identidade FD-QEMU/disk GUID, deployment
@@ -124,7 +131,8 @@ artefactos da CI de origem Bazzite #45030530822 e #45024613641
 de disco instalado, sem guest arrancado). Nenhum contém um QCOW2 autenticamente
 associado a instalação Fedora Atomic concluída, e não existe uma transação
 identificada com checkpoint, backing chain validado e guest readback
-independente. Uma imagem usada no laboratório QEMU host para observar FDs
+independente.
+Uma imagem usada no laboratório QEMU host para observar FDs
 não é deployment Bazzite.
 
 **Código experimental:** \`auto_tests/bazzite_qcow2_deployment_readback.py\`
@@ -144,7 +152,8 @@ Mesmo no caso coerente, devolve
 \`BLOCKED_NO_AUTHENTICATED_DEPLOYMENT_QCOW2\`; não há estado ACCEPT.
 As negativas A–J rejeitam ou sinalizam como não provados swaps de QCOW2,
 backing, GUID/sector GPT, versões RPM/bootc, OSTree, EFI, BIOS/MBR e ausência
-de checkpoint. Não há \`bootc install\`, Anaconda, mount ou escritor.
+de checkpoint.
+Não há \`bootc install\`, Anaconda, mount ou escritor.
 
 **Ligação pendente (Integrador 2/Safety):** um contrato partilhado
 \`assess_authenticated_destination(...)\`, ainda inexistente, deverá fornecer
@@ -159,7 +168,8 @@ instalação, boot, manutenção ou rollback.
 **Permissões inalteradas:** somente UEFI/GPT, todos os flags de instalação,
 partição, canal guest, Linux/Windows boot, dual boot e rollback são \`false\`.
 A existência de SHA local, claim JSON ou resultado HOST/FD \`LOCALLY_MEASURED\`
-não substitui um controlador autenticado nem autoriza um writer. PR #320
+não substitui um controlador autenticado nem autoriza um writer.
+PR #320
 permanece Draft.
 
 
@@ -173,7 +183,8 @@ instalação. Esta foi uma lacuna concreta na superfície de diagnóstico,
 não evidência de que algum disco real tenha sido alterado.
 
 O CLI devolve agora exclusivamente o JSON de recusa em **stdout** e código
-de saída 3. `--output`, `--image` e quaisquer argumentos adicionais são
+de saída 3.
+`--output`, `--image` e quaisquer argumentos adicionais são
 rejeitados por `argparse` antes de qualquer tentativa de abertura de
 ficheiros. A API `inspect_qcow2_fd(fd)` permanece estritamente O_RDONLY
 e não aceita pathnames; as suas limitações de origem, detach de QEMU,
@@ -192,18 +203,19 @@ autorização para escrita.
 **Inspeção estática de fonte oficial por commit imutável; nenhuma execução
 de bootc, não é uma autorização de escrita.**
 
-- Fonte: `bootc-dev/bootc`, tag `v1.17.1` com objeto anotado
+- Fonte: `bootc-dev/bootc`, tag
+`v1.17.1` com objeto anotado
   `434e0e7e1b2631c65babd0eee4c456fd77fa9070`, apontando para
   commit `d01e723ae9480fa53aa9db09a7eff0439548e9f6`.
   A assinatura PGP do tag aparece como `unknown_key` nos metadados GitHub:
   **não foi validada criptograficamente nesta experiência**.
 - O RPM existente na OCI Bazzite tem NEVRA
-  `bootc-0:1.17.1-1.fc45.x86_64` e ELF SHA-256 anteriormente medido.
+`bootc-0:1.17.1-1.fc45.x86_64` e ELF SHA-256 anteriormente medido.
   **Igualdade do número de versão não autentica** patches do SRPM Fedora,
   flags de build, compilação nem a correspondência de bytes deste commit com
   o ELF OCI. Não usar este source pin para autorizar o binário.
 - Implementação: `auto_tests/bazzite_bootc_prewrite_source.py` verifica
-  identidade de objeto Git dos ficheiros oficiais inteiros (com hash
+identidade de objeto Git dos ficheiros oficiais inteiros (com hash
   SHA-256 adicional para registo), confirma os pontos críticos do fluxo e
   emite `PREWRITE_UNPROVEN` (exit 2). Ficheiro alterado/erro = exit 3.
   O resultado é sempre deny-only, mesmo num candidato estruturalmente coerente.
@@ -212,16 +224,24 @@ de bootc, não é uma autorização de escrita.**
 
 | Ficheiro / função | Condição | Efeito potencial | Juízo Gaslux |
 | --- | --- | --- | --- |
-| `install.rs: install_to_filesystem` | `targeting_host_root` e falta de `/target` | `std::fs::create_dir("/target")` no host, antes de `prepare_install` | Caminho de host existente/ausente não autenticado |
-| `install.rs: prepare_install` | Inicialização do contexto | Pode montar `/tmp`, `/sys` e `efivarfs`; SELinux pode reexecutar processo | Estado/efeitos do host não reconciliados |
+|
+`install.rs: install_to_filesystem` | `targeting_host_root` e falta de `/target` | `std::fs::create_dir("/target")` no host, antes de `prepare_install` | Caminho de host existente/ausente não autenticado |
+|
+`install.rs: prepare_install` | Inicialização do contexto | Pode montar `/tmp`, `/sys` e `efivarfs`; SELinux pode reexecutar processo | Estado/efeitos do host não reconciliados |
 | `install.rs: install_to_filesystem` | `--replace=wipe` | `remove_all_in_dir_no_xdev` apaga conteúdo do root selecionado | **REJEITAR** |
-| `install.rs: clean_boot_directories` | `--replace=alongside`, EFI | Remonta/limpa `/boot`, monta ESP e chama `clean_esp_bootloader_dirs` | **REJEITAR** |
+|
+`install.rs: clean_boot_directories` | `--replace=alongside`, EFI | Remonta/limpa `/boot`, monta ESP e chama `clean_esp_bootloader_dirs` | **REJEITAR** |
 | `install.rs: clean_esp_bootloader_dirs` | ESP acessível no percurso anterior | `remove_dir_no_xdev` aplicado a `EFI` e `loader` inteiros | **RISCO CONCRETO para Windows Boot Manager** |
-| `install.rs: initialize_ostree_root` | Root vazio/novo, backend OSTree | `ostree admin init-fs --modern .` e reconfiguração do repositório | Primeira mutação de root visível neste ramo, não autorizada |
-| `install.rs: install_container` | Depois de inicializar OSTree | Importação de camadas OCI, commit e deployment OSTree | Identidade do deployment instalado ainda não observada |
-| `bootloader.rs: install_via_bootupd` | Backend OSTree e GRUB detetado | `bootupctl backend install`, escolha por `--filesystem` ou `--device`, possível `--update-firmware --auto` | EFI e NVRAM fora do write-set comprovado |
-| `bootloader.rs: install_systemd_boot` | Backend composefs/systemd-boot | `bootctl install`; `--no-variables` só no ramo `generic_image`, cópia de chaves possível | EFI/NVRAM/Secure Boot não autorizados |
-| `install/baseline.rs` | `to-disk` e particionamento pelo próprio bootc | `wipefs`, `mkfs`, `systemd-repart` | Não atribuir estas operações ao `to-filesystem` sem chamada real |
+|
+`install.rs: initialize_ostree_root` | Root vazio/novo, backend OSTree | `ostree admin init-fs --modern .` e reconfiguração do repositório | Primeira mutação de root visível neste ramo, não autorizada |
+|
+`install.rs: install_container` | Depois de inicializar OSTree | Importação de camadas OCI, commit e deployment OSTree | Identidade do deployment instalado ainda não observada |
+|
+`bootloader.rs: install_via_bootupd` | Backend OSTree e GRUB detetado | `bootupctl backend install`, escolha por `--filesystem` ou `--device`, possível `--update-firmware --auto` | EFI e NVRAM fora do write-set comprovado |
+|
+`bootloader.rs: install_systemd_boot` | Backend composefs/systemd-boot | `bootctl install`; `--no-variables` só no ramo `generic_image`, cópia de chaves possível | EFI/NVRAM/Secure Boot não autorizados |
+|
+`install/baseline.rs` | `to-disk` e particionamento pelo próprio bootc | `wipefs`, `mkfs`, `systemd-repart` | Não atribuir estas operações ao `to-filesystem` sem chamada real |
 
 As funções `to-filesystem` exigem filesystem raiz e partições de
 plataforma **preparados e montados externamente**. A fonte inspecionada
@@ -255,19 +275,18 @@ contratos, seguida de prova de correspondência SRPM Fedora/patches/ELF
 e reconciliação read-only do destino, antes de discutir execução
 de instalador. Nenhum merge ou ativação em catálogo.
 
-
 ### Updates — dois ramos de implementação, não uma prova de Bazzite instalado
 
 A leitura estática adicional do mesmo commit bootc v1.17.1 cobre:
 
 - `crates/lib/src/deploy.rs: deploy`: `ostree.stage_tree_with_options`
   prepara um novo deployment OSTree. É uma chamada potencialmente persistente
-  que exige uma instância de sysroot instalada; a fonte não comprova a
+que exige uma instância de sysroot instalada; a fonte não comprova a
   preservação da entrada Windows após upgrades.
 - `crates/lib/src/bootc_composefs/update.rs: do_upgrade`: após preparar
   o novo estado, chama `write_composefs_state`, `composefs_gc`
   (`dry_run: false`, `prune_repo: true`) e `apply_upgrade`.
-  Estas são escritas de estado e manutenção de deployments; o ramo depende
+Estas são escritas de estado e manutenção de deployments; o ramo depende
   de o sistema usar composefs.
 
 A escolha real OSTree/composefs, chaves de bootloader, entrada NVRAM,
