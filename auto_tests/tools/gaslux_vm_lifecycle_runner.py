@@ -906,10 +906,14 @@ def build_phase_qemu_command(
     if guest_network:
         # Egress-only user networking for the unattended Windows product run:
         # the product downloads its signed catalog and ISO artifacts. No host
-        # forwarding, no inbound port and no host filesystem exposure.
+        # forwarding, no inbound port and no host filesystem exposure. The NIC
+        # model is an Intel e1000, which Windows 11 already has an in-box
+        # driver for; the private base image has no virtio-net driver, so a
+        # virtio-net-pci device left the guest with zero network adapters and
+        # no DNS servers.
         cmd.extend([
             "-netdev", "user,id=gasluxnet",
-            "-device", "virtio-net-pci,netdev=gasluxnet",
+            "-device", f"{GUEST_NETWORK_NIC_MODEL},netdev=gasluxnet",
         ])
 
     if ssh_endpoint is not None:
@@ -944,6 +948,11 @@ GUEST_NETWORK_FORBIDDEN_TOKENS = (
     "netdev=bridge",
 )
 GUEST_NETWORK_NETDEV = "user,id=gasluxnet"
+# The product phase may use only these NIC models, each with the single
+# egress-only gasluxnet netdev and no host forwarding. Windows 11 has an
+# in-box e1000 driver; virtio-net needs a driver the private image lacks.
+GUEST_NETWORK_NIC_MODEL = "e1000"
+GUEST_NETWORK_NIC_MODELS = frozenset({GUEST_NETWORK_NIC_MODEL, "virtio-net-pci"})
 
 
 def host_loopback_listeners() -> list[str]:
@@ -1004,14 +1013,19 @@ def verify_guest_network_command(command: list[str]) -> dict[str, Any]:
     joined = " ".join(command)
     forbidden = [token for token in GUEST_NETWORK_FORBIDDEN_TOKENS if token in joined]
     netdevs = [arg for arg in command if arg.startswith("user,")]
+    nic_devices = [
+        arg for arg in command if ",netdev=gasluxnet" in arg and not arg.startswith("user,")
+    ]
+    nic_model = nic_devices[0].split(",", 1)[0] if len(nic_devices) == 1 else None
     verified = (
         not forbidden
         and netdevs == [GUEST_NETWORK_NETDEV]
-        and "-device virtio-net-pci,netdev=gasluxnet" in joined
+        and nic_model in GUEST_NETWORK_NIC_MODELS
     )
     return {
         "verified": verified,
         "netdevs": netdevs,
+        "nic_model": nic_model,
         "forbidden_arguments": forbidden,
     }
 
