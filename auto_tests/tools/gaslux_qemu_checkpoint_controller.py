@@ -1363,7 +1363,10 @@ def capture_pre_linux_checkpoint(
     """
     _require(bool(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}", run_id or "")),
              "checkpoint_run_invalid", run_id)
-    _require(SHA40_RE.fullmatch(candidate_head or "") is not None,
+    # A workflow_dispatch run has no candidate head: the trusted harness commit
+    # is the base, and the manifest records the empty head like the final gate.
+    _require((candidate_head or "") == ""
+             or SHA40_RE.fullmatch(candidate_head or "") is not None,
              "checkpoint_candidate_invalid", candidate_head or "")
     _require(SHA256_RE.fullmatch(iso_sha256 or "") is not None,
              "checkpoint_iso_invalid", iso_sha256 or "")
