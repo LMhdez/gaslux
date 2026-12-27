@@ -776,6 +776,30 @@ function Write-AckFile([string]$Path, [int]$Sequence, [string]$TransactionId, [s
   Move-Item -LiteralPath $temporary -Destination $Path -Force
 }
 
+function Format-SanitizedProductFailure {
+  param(
+    [AllowNull()][string]$ErrorCode,
+    [AllowNull()][string]$ErrorMessage,
+    [AllowNull()][string]$Secret = ""
+  )
+  $code = (([string]$ErrorCode) -replace '[\x00-\x1F\x7F]', '').Trim()
+  if ($code -cnotmatch '^[A-Za-z0-9][A-Za-z0-9._:-]{0,79}$') {
+    $code = 'unknown'
+  }
+  $msg = (([string]$ErrorMessage) -replace '[\x00-\x1F\x7F]', ' ').Trim()
+  if (-not [string]::IsNullOrEmpty($Secret)) {
+    $msg = $msg.Replace($Secret, '[REDACTED]')
+  }
+  $msg = [regex]::Replace($msg, '(?i)(https?://[^\s?]+)\?[^\s]*', '$1?[REDACTED]')
+  $msg = [regex]::Replace($msg, '(?i)\b(bearer)\s+\S+', '$1 [REDACTED]')
+  $msg = [regex]::Replace($msg, '(?i)\b(password|passwd|secret|token|apikey|api_key|key)\s*([=:])\s*("[^"]*"|''[^'']*''|\S+)', '$1$2[REDACTED]')
+  $msg = [regex]::Replace($msg, '(?i)\b([A-Za-z]:\\Users\\)[^\\/\s]+', '$1[REDACTED]')
+  $msg = [regex]::Replace($msg, '(/home/)[^/\s]+', '$1[REDACTED]')
+  $msg = ($msg -replace '\s+', ' ').Trim()
+  if ($msg.Length -gt 240) { $msg = $msg.Substring(0, 240) }
+  [pscustomobject]@{ Code = $code; Message = $msg }
+}
+
 function Start-GasluxProduct {
   # Run the real compiled product in unattended mode and act as its
   # structured stage controller. Every acknowledgement is derived from the
@@ -892,12 +916,10 @@ function Start-GasluxProduct {
       $transaction = [string]$status.transactionId
       if ($transaction -cnotmatch '^[0-9a-f]{32}$') { throw "Invalid product transaction id" }
       if ($stageName -ceq 'failed') {
-        $errCode = ([string]$status.errorCode -replace '[\r\n]', ' ').Trim()
-        $errMsg = ([string]$status.errorMessage -replace '[\r\n]', ' ').Trim()
-        if ($errCode.Length -gt 80) { $errCode = $errCode.Substring(0, 80) }
-        if ($errMsg.Length -gt 300) { $errMsg = $errMsg.Substring(0, 300) }
-        Send-Serial "GASLUX_PRODUCT_FAILURE=code=$errCode;message=$errMsg"
-        throw "The product published a terminal failure ($errCode): $errMsg"
+        $diag = Format-SanitizedProductFailure -ErrorCode ([string]$status.errorCode) `
+          -ErrorMessage ([string]$status.errorMessage) -Secret $LinuxPassword
+        Send-Serial "GASLUX_PRODUCT_FAILURE=code=$($diag.Code);message=$($diag.Message)"
+        throw "The product published a terminal failure ($($diag.Code)): $($diag.Message)"
       }
       if ($stageName -cnotmatch '^[a-z0-9][a-z0-9-]{0,63}$') { throw "Invalid product stage" }
       if ($sequence -gt $lastSequence) {
