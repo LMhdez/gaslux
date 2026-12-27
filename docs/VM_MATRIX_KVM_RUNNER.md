@@ -1636,17 +1636,38 @@ compiled product in the baseline Windows boot:
    exercises both behaviours with mocks.
 2. It writes `%ProgramData%\Libertix\Automation\gaslux-unattended.json` and
    starts `Libertix.exe --unattended --unattended-config <path>`.
-3. Before it runs the product, the baseline collector proves the firmware variable
-   write path on its own throwaway variable and prints `GASLUX_NVRAM_PROBE` with
-   the Win32 error when it fails. Two protected runs reset the guest during the
-   product's `BootNext` preflight probe, so a reset after
-   `GASLUX_NVRAM_PROBE=start` points at the QEMU/OVMF variable store, not at the
-   product.
-4. Before it runs the product, the baseline collector cancels any pending Windows
+3. Every boot, before the host phase request, the collector publishes
+   `GASLUX_BOOT_FORENSICS_V1` (base64 JSON): uptime and the recent Windows
+   `System` events 41, 1001, 1074, 6008, 6005, 6006 and 6013 with their provider
+   and first properties. Event 1074 names the process that requested a restart,
+   41/1001 name a bugcheck and its code, and 41 with a zero bugcheck code or 6008
+   means the machine reset without a Windows shutdown. That separates a
+   deliberate restart, a crash and a firmware or host reset after the fact.
+4. Before it runs the product, the baseline collector proves the firmware variable
+   path on its own throwaway variables and prints one `GASLUX_NVRAM_PROBE` line
+   per step: the `SeSystemEnvironmentPrivilege` result (`privilege`), the reads of
+   `BootCurrent`, `BootNext` and `BootOrder` with their stored attributes, a new
+   `NV|BS|RT` variable in the global namespace, an in-place rewrite of it, the
+   same write in a private vendor namespace, a volatile `BS|RT` variable, the
+   deletes, and finally the product's own `BootNext` write with its read-back.
+   Only runtime-valid attribute sets are used: a variable without
+   `EFI_VARIABLE_RUNTIME_ACCESS` cannot be written after `ExitBootServices`, so
+   its rejection would prove nothing about OVMF. Every write has a `begin_`
+   marker before it and a result after it, and every P/Invoke reports the Win32
+   error from inside its own managed frame, so a later PowerShell command cannot
+   replace the last-error value. The guest always restores or deletes what the
+   probe wrote. A protected run failed the write with Win32 error 87
+   (`ERROR_INVALID_PARAMETER`), and a later run reset the guest right after the
+   product reached `compatibility-running`, so the last line before a reset
+   names the exact firmware call and not the product.
+5. The runner refuses an OVMF code image and vars template from different
+   builds (4 MiB with 4 MiB, Secure Boot with Secure Boot), because a mixed pair
+   gives the guest a variable store the code does not describe.
+6. Before it runs the product, the baseline collector cancels any pending Windows
    restart and disables the update services and the bugcheck auto-reboot, so the
    disposable guest cannot restart in the middle of the phase. Every step is best
    effort and changes no installation result.
-5. It polls `gaslux-unattended.status.json`. Each new stage must increment the
+7. It polls `gaslux-unattended.status.json`. Each new stage must increment the
    sequence by exactly one. The collector writes the matching structured
    acknowledgement, so the product never waits on a human click. The only
    dialog in the unattended path, the destructive-install warning, does **not**

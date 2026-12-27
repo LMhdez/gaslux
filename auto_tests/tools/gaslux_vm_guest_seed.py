@@ -115,6 +115,8 @@ param(
   [string]$CanaryPath = "C:\ProgramData\Gaslux\canary.txt",
   [string]$RunId = "",
   [switch]$RunProduct,
+  [switch]$SkipFirstBootSettle,
+  [switch]$RunNvramProbe,
   [string]$Distribution = "",
   [int]$LinuxSizeGiB = 0,
   [string]$LinuxUsername = "",
@@ -126,13 +128,23 @@ param(
 $ErrorActionPreference = "Stop"
 
 function Test-FirmwareVariableRoundTrip {
-  # Isolate the firmware variable write path. The product's compatibility
-  # preflight writes BootNext, and two protected runs reset the guest at that
-  # point. This probe only writes, reads back and deletes its own throwaway
-  # variable, so a reset here points at the QEMU/OVMF variable store instead of
-  # the product. It reports evidence and never decides the phase.
+  # Isolate the firmware variable write path. A protected run failed the
+  # product's BootNext write with Win32 error 87 (ERROR_INVALID_PARAMETER) and
+  # a later run reset the guest right after the product reached
+  # compatibility-running. This probe reports, one step per serial line, which
+  # firmware variable operations the QEMU/OVMF guest accepts: the privilege,
+  # reads of BootCurrent/BootNext/BootOrder with their stored attributes, a new
+  # NV|BS|RT variable in the global namespace, an in-place rewrite of it, the
+  # same write in a private vendor namespace, a volatile BS|RT variable, the
+  # cleanup, and finally the product's own BootNext write with its read-back.
+  # Only runtime-valid attribute sets are used: a variable without
+  # EFI_VARIABLE_RUNTIME_ACCESS cannot be written after ExitBootServices, so its
+  # rejection would prove nothing about OVMF. A begin marker precedes every
+  # write, so the last line before a reset names the exact call. Each step is
+  # best effort and never decides the phase.
   $previous = $ErrorActionPreference
   $ErrorActionPreference = 'Continue'
+  $global = '{8BE4DF61-93CA-11D2-AA0D-00E098032B8C}'
   try {
     Send-Serial 'GASLUX_NVRAM_PROBE=start'
     if (-not ('GasluxFirmwareProbe' -as [type])) {
@@ -145,47 +157,141 @@ public static class GasluxFirmwareProbe {
   [StructLayout(LayoutKind.Sequential)]
   public struct TokenPrivileges { public uint Count; public Luid Luid; public uint Attributes; }
   [DllImport("advapi32.dll", SetLastError = true)]
-  public static extern bool OpenProcessToken(IntPtr process, uint access, out IntPtr token);
+  private static extern bool OpenProcessToken(IntPtr process, uint access, out IntPtr token);
   [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
-  public static extern bool LookupPrivilegeValue(string system, string name, out Luid luid);
+  private static extern bool LookupPrivilegeValue(string system, string name, out Luid luid);
   [DllImport("advapi32.dll", SetLastError = true)]
-  public static extern bool AdjustTokenPrivileges(IntPtr token, bool disableAll,
+  private static extern bool AdjustTokenPrivileges(IntPtr token, bool disableAll,
     ref TokenPrivileges state, uint length, IntPtr previous, IntPtr returnLength);
-  [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
-  public static extern bool SetFirmwareEnvironmentVariableEx(
-    string name, string guid, byte[] value, uint size, uint attributes);
+  [DllImport("kernel32.dll")]
+  private static extern IntPtr GetCurrentProcess();
   [DllImport("kernel32.dll", SetLastError = true)]
-  public static extern int GetLastError();
+  private static extern bool CloseHandle(IntPtr handle);
+  [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+  public static extern uint GetFirmwareEnvironmentVariableEx(
+    string name, string guid, byte[] buffer, uint size, out uint attributes);
+  [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+  private static extern bool SetFirmwareEnvironmentVariableEx(
+    string name, string guid, byte[] value, uint size, uint attributes);
+  // Every wrapper returns the Win32 error from inside the same managed frame,
+  // so a later PowerShell command cannot overwrite the last-error value.
+  public static int EnableSystemEnvironmentPrivilege() {
+    IntPtr token;
+    if (!OpenProcessToken(GetCurrentProcess(), 0x28, out token))
+      return Marshal.GetLastWin32Error();
+    try {
+      Luid luid;
+      if (!LookupPrivilegeValue(null, "SeSystemEnvironmentPrivilege", out luid))
+        return Marshal.GetLastWin32Error();
+      TokenPrivileges state = new TokenPrivileges();
+      state.Count = 1; state.Luid = luid; state.Attributes = 2;
+      if (!AdjustTokenPrivileges(token, false, ref state, 0, IntPtr.Zero, IntPtr.Zero))
+        return Marshal.GetLastWin32Error();
+      return Marshal.GetLastWin32Error();
+    } finally { CloseHandle(token); }
+  }
+  public static int GetVariable(string name, string guid, byte[] buffer,
+    out uint size, out uint attributes) {
+    size = GetFirmwareEnvironmentVariableEx(name, guid, buffer,
+      (uint)buffer.Length, out attributes);
+    return size > 0 ? 0 : Marshal.GetLastWin32Error();
+  }
+  public static int SetVariable(string name, string guid, byte[] value,
+    uint size, uint attributes) {
+    return SetFirmwareEnvironmentVariableEx(name, guid, value, size, attributes)
+      ? 0 : Marshal.GetLastWin32Error();
+  }
 }
 '@
     }
-    $token = [IntPtr]::Zero
-    if (-not [GasluxFirmwareProbe]::OpenProcessToken([IntPtr](-1), 40, [ref]$token)) {
-      throw "OpenProcessToken failed with Win32 error $([GasluxFirmwareProbe]::GetLastError())."
+    $report = {
+      param([string]$Step, [string]$Result)
+      Send-Serial ("GASLUX_NVRAM_PROBE=" + $Step + "=" + $Result)
     }
-    $luid = New-Object GasluxFirmwareProbe+Luid
-    if (-not [GasluxFirmwareProbe]::LookupPrivilegeValue($null, 'SeSystemEnvironmentPrivilege', [ref]$luid)) {
-      throw "LookupPrivilegeValue failed with Win32 error $([GasluxFirmwareProbe]::GetLastError())."
+    function Format-Code([int]$code) {
+      if ($code -eq 0) { return 'ok' }
+      if ($code -eq 1300) { return 'not_assigned' }
+      return "error=$code"
     }
-    $privileges = New-Object GasluxFirmwareProbe+TokenPrivileges
-    $privileges.Count = 1
-    $privileges.Luid = $luid
-    $privileges.Attributes = 2
-    if (-not [GasluxFirmwareProbe]::AdjustTokenPrivileges(
-        $token, $false, [ref]$privileges, 0, [IntPtr]::Zero, [IntPtr]::Zero)) {
-      throw "AdjustTokenPrivileges failed with Win32 error $([GasluxFirmwareProbe]::GetLastError())."
+    $privilegeCode = [GasluxFirmwareProbe]::EnableSystemEnvironmentPrivilege()
+    & $report 'privilege' (Format-Code $privilegeCode)
+
+    $known = @{}
+    foreach ($variable in @('BootCurrent', 'BootNext', 'BootOrder')) {
+      $buffer = New-Object byte[] 65536
+      $size = [uint32]0
+      $attributes = [uint32]0
+      $code = [GasluxFirmwareProbe]::GetVariable(
+        $variable, $global, $buffer, [ref]$size, [ref]$attributes)
+      if ($code -eq 0) {
+        $bytes = New-Object byte[] ([int]$size)
+        [Array]::Copy($buffer, $bytes, [int]$size)
+        $known[$variable] = $bytes
+        & $report ("read_" + $variable) ("ok bytes=" + $bytes.Length + " attrs=0x" + $attributes.ToString('X'))
+      } else {
+        & $report ("read_" + $variable) (Format-Code $code)
+      }
     }
-    $global = '{8BE4DF61-93CA-11D2-AA0D-00E098032B8C}'
-    $value = [byte[]](0x47, 0x4C)
-    if (-not [GasluxFirmwareProbe]::SetFirmwareEnvironmentVariableEx(
-        'GasluxLifecycleProbe', $global, $value, [uint32]$value.Length, 7)) {
-      throw "SetFirmwareEnvironmentVariableEx failed with Win32 error $([GasluxFirmwareProbe]::GetLastError())."
+
+    # A private vendor namespace separates a global-namespace rejection from a
+    # store-wide write failure.
+    $vendor = '{3E1F5C42-9B7A-4C5D-8E10-6A2B4D9F0C31}'
+    $firstError = $null
+    $probes = @(
+      @{ Step = 'new_global_attr7'; Name = 'GasluxProbeNv'; Guid = $global; Value = [byte[]](0x47, 0x4C); Attributes = [uint32]7 },
+      @{ Step = 'rewrite_global_attr7'; Name = 'GasluxProbeNv'; Guid = $global; Value = [byte[]](0x47, 0x4C, 0x32); Attributes = [uint32]7 },
+      @{ Step = 'new_vendor_attr7'; Name = 'GasluxProbeNv'; Guid = $vendor; Value = [byte[]](0x47, 0x4C); Attributes = [uint32]7 },
+      @{ Step = 'new_global_attr6'; Name = 'GasluxProbeVol'; Guid = $global; Value = [byte[]](0x47, 0x4C); Attributes = [uint32]6 }
+    )
+    foreach ($probe in $probes) {
+      Send-Serial ("GASLUX_NVRAM_PROBE=begin_" + $probe.Step)
+      $code = [GasluxFirmwareProbe]::SetVariable(
+        $probe.Name, $probe.Guid, $probe.Value, [uint32]$probe.Value.Length, $probe.Attributes)
+      & $report $probe.Step (Format-Code $code)
+      if ($code -ne 0 -and $null -eq $firstError) {
+        $firstError = "$($probe.Step) failed with Win32 error $code"
+      }
     }
-    if (-not [GasluxFirmwareProbe]::SetFirmwareEnvironmentVariableEx(
-        'GasluxLifecycleProbe', $global, $null, 0, 7)) {
-      throw "Firmware variable delete failed with Win32 error $([GasluxFirmwareProbe]::GetLastError())."
+    foreach ($cleanup in @(
+      @{ Step = 'delete_nv_global'; Name = 'GasluxProbeNv'; Guid = $global; Attributes = [uint32]7 },
+      @{ Step = 'delete_nv_vendor'; Name = 'GasluxProbeNv'; Guid = $vendor; Attributes = [uint32]7 },
+      @{ Step = 'delete_vol_global'; Name = 'GasluxProbeVol'; Guid = $global; Attributes = [uint32]6 })) {
+      $code = [GasluxFirmwareProbe]::SetVariable($cleanup.Name, $cleanup.Guid, $null, 0, $cleanup.Attributes)
+      & $report $cleanup.Step (Format-Code $code)
     }
-    Send-Serial 'GASLUX_NVRAM_PROBE=ok'
+
+    $bootCurrent = $known['BootCurrent']
+    $bootNext = $known['BootNext']
+    if ($null -ne $bootCurrent -and $bootCurrent.Length -eq 2) {
+      # The product's own operation, last: a reset right after this begin marker
+      # points at the BootNext write and not at any other probe step. The write
+      # only selects the entry the guest is already running, so a consumed
+      # BootNext cannot change the next boot.
+      Send-Serial 'GASLUX_NVRAM_PROBE=begin_write_bootnext'
+      $code = [GasluxFirmwareProbe]::SetVariable('BootNext', $global, $bootCurrent, 2, [uint32]7)
+      & $report 'write_bootnext' (Format-Code $code)
+      if ($code -eq 0) {
+        $buffer = New-Object byte[] 65536
+        $size = [uint32]0
+        $attributes = [uint32]0
+        $readCode = [GasluxFirmwareProbe]::GetVariable(
+          'BootNext', $global, $buffer, [ref]$size, [ref]$attributes)
+        & $report 'read_back_bootnext' ("code=$readCode bytes=$size")
+        $restore = if ($null -eq $bootNext) {
+          [GasluxFirmwareProbe]::SetVariable('BootNext', $global, $null, 0, [uint32]7)
+        } elseif ($bootNext.Length -gt 0) {
+          [GasluxFirmwareProbe]::SetVariable('BootNext', $global, $bootNext, [uint32]$bootNext.Length, [uint32]7)
+        } else { 0 }
+        & $report 'restore_bootnext' (Format-Code $restore)
+      } elseif ($null -eq $firstError) {
+        $firstError = "write_bootnext failed with Win32 error $code"
+      }
+    } else {
+      & $report 'write_bootnext' 'skipped_no_bootcurrent'
+    }
+
+    if ($null -eq $firstError) { Send-Serial 'GASLUX_NVRAM_PROBE=ok' }
+    else { Send-Serial ("GASLUX_NVRAM_PROBE=failed:" + $firstError) }
   } catch {
     try { Send-Serial ("GASLUX_NVRAM_PROBE=failed:" + $_.Exception.Message) } catch { }
   } finally {
@@ -193,22 +299,109 @@ public static class GasluxFirmwareProbe {
   }
 }
 
-function Stop-LabGuestRestarts {
-  # A disposable lab guest must not restart on its own in the middle of a
-  # phase. Windows Update, the Update Orchestrator and a bugcheck auto-reboot
-  # can all end the phase before the collector reports. Every step is best
-  # effort: this only removes self-restart triggers, it never changes the
-  # installation result.
+function Write-BootForensics {
+  # A reset is only understood when the guest reports why the previous boot
+  # ended. Windows writes event 1074 when a process requested the restart,
+  # events 41/1001 when it bugchecked, and 41 with a zero bugcheck code or 6008
+  # when the machine reset without a Windows shutdown. This runs on every boot,
+  # before the host phase request, so a reset in the middle of a phase is still
+  # explained on the next boot. It publishes codes and process names only.
   $previous = $ErrorActionPreference
   $ErrorActionPreference = 'Continue'
   try {
-    try { & "$env:SystemRoot\System32\shutdown.exe" /a *> $null } catch { }
-    foreach ($service in @('UsoSvc', 'WaaSMedicSvc', 'wuauserv')) {
-      try {
-        Stop-Service -Name $service -Force -ErrorAction Stop
-        Set-Service -Name $service -StartupType Disabled -ErrorAction Stop
-      } catch { }
+    $rows = @()
+    try {
+      $events = @(Get-WinEvent -FilterHashtable @{
+          LogName = 'System'
+          Id = 41, 1001, 1074, 6008, 6005, 6006, 6013
+          StartTime = (Get-Date).ToUniversalTime().AddHours(-12)
+        } -MaxEvents 12 -ErrorAction Stop)
+    } catch { $events = @() }
+    foreach ($event in $events) {
+      $row = [ordered]@{
+        id = [int]$event.Id
+        time = $event.TimeCreated.ToUniversalTime().ToString('o')
+        provider = [string]$event.ProviderName
+      }
+      $properties = @($event.Properties)
+      for ($index = 0; $index -lt [Math]::Min($properties.Count, 3); $index++) {
+        $value = [string]$properties[$index].Value
+        if ($value.Length -le 120) { $row["p$index"] = $value }
+      }
+      $rows += $row
     }
+    # Extra context: Task Scheduler (102/103/129/200/201) and Windows Update
+    # (19/20/43/44) events around the reset help identify the initiator.
+    try {
+      $extraEvents = @(Get-WinEvent -FilterHashtable @{
+          LogName = 'System'
+          Id = 102, 103, 129, 200, 201, 19, 20, 43, 44
+          StartTime = (Get-Date).ToUniversalTime().AddHours(-12)
+        } -MaxEvents 20 -ErrorAction SilentlyContinue)
+      foreach ($event in $extraEvents) {
+        $row = [ordered]@{
+          id = [int]$event.Id
+          time = $event.TimeCreated.ToUniversalTime().ToString('o')
+          provider = [string]$event.ProviderName
+        }
+        $properties = @($event.Properties)
+        for ($index = 0; $index -lt [Math]::Min($properties.Count, 3); $index++) {
+          $value = [string]$properties[$index].Value
+          if ($value.Length -le 120) { $row["p$index"] = $value }
+        }
+        $rows += $row
+      }
+    } catch { }
+    $payload = [ordered]@{
+      schemaVersion = 1
+      phase = $Phase
+      uptimeSeconds = [int]([Environment]::TickCount64 / 1000)
+      events = $rows
+    } | ConvertTo-Json -Compress -Depth 4
+    $bytes = [Text.Encoding]::UTF8.GetBytes($payload)
+    if ($bytes.Length -le 3000) {
+      Send-Serial ('GASLUX_BOOT_FORENSICS_V1=' + [Convert]::ToBase64String($bytes))
+    }
+  } catch {
+  } finally {
+    $ErrorActionPreference = $previous
+  }
+}
+
+function Stop-LabGuestRestarts {
+  # Keep the disposable lab guest genuine and unmodified: do not run DISM
+  # revertpendingactions, delete pending.xml, kill TrustedInstaller/TiWorker,
+  # disable core Windows services, or disable all scheduled tasks. Those
+  # interventions did not stop winlogon.exe (MINWINPC) first-boot
+  # finalization and caused regressions (WinRE sharing violation 0x80070020,
+  # Task Scheduler failure 0x80131500, and the 3770s hang in run 52052876160).
+  # Only record pending-reboot diagnostics and apply standard lab policies
+  # that avoid surprise automatic restarts after first-boot settle completes.
+  $previous = $ErrorActionPreference
+  $ErrorActionPreference = 'Continue'
+  try {
+    try {
+      $pending = @()
+      foreach ($key in @(
+        'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending',
+        'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootInProgress',
+        'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update\RebootRequired'
+      )) {
+        if (Test-Path -LiteralPath $key) { $pending += ($key -split '\\')[-1] }
+      }
+      $procs = @(Get-Process -Name TrustedInstaller,TiWorker -ErrorAction SilentlyContinue |
+        Select-Object -ExpandProperty ProcessName)
+      Send-Serial ("GASLUX_REBOOT_DIAG=pending=" + ($pending -join ',') +
+        ";procs=" + ($procs -join ','))
+    } catch { }
+    try {
+      $auPath = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU'
+      if (-not (Test-Path -LiteralPath $auPath)) {
+        New-Item -Path $auPath -Force -ErrorAction Stop | Out-Null
+      }
+      Set-ItemProperty -Path $auPath -Name NoAutoRebootWithLoggedOnUsers -Value 1 -Type DWord -ErrorAction Stop
+      Set-ItemProperty -Path $auPath -Name NoAutoUpdate -Value 1 -Type DWord -ErrorAction Stop
+    } catch { }
     try {
       Set-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\CrashControl' `
         -Name AutoReboot -Value 0 -Type DWord -ErrorAction Stop
@@ -488,6 +681,26 @@ function Register-NextCollector([string]$NextPhase, [switch]$Replace) {
   Register-ScheduledTask -TaskName GasluxIntegrityReturn -Action $action -Trigger (New-ScheduledTaskTrigger -AtStartup) -User SYSTEM -RunLevel Highest -Force:$Replace | Out-Null
 }
 
+function Register-FirstBootSettle {
+  # Re-arm this collector as baseline with -SkipFirstBootSettle before emitting
+  # any phase-bound markers so a pre-finalized MINWINPC image finishes its
+  # one-time specialize reboot cleanly and Boot 2 runs on a settled OS.
+  $arguments = "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File C:\Windows\GasluxIntegrity.ps1 -Phase baseline -SkipFirstBootSettle"
+  if ($ScheduleReturn) { $arguments += ' -ScheduleReturn' }
+  if ($ShutdownAfterCollection) { $arguments += ' -ShutdownAfterCollection' }
+  if ($RequireHostPhaseRequest) { $arguments += ' -RequireHostPhaseRequest' }
+  if ($RunId) { $arguments += " -RunId $RunId" }
+  if ($RunNvramProbe) { $arguments += ' -RunNvramProbe' }
+  if ($RunProduct) {
+    $arguments += " -RunProduct -Distribution $Distribution -LinuxSizeGiB $LinuxSizeGiB"
+    $arguments += " -LinuxUsername $LinuxUsername -LinuxPassword $LinuxPassword"
+    $arguments += " -ComputerName $ComputerName -ExpectedProductSha256 $ExpectedProductSha256"
+    $arguments += " -ProductDeadlineSeconds $ProductDeadlineSeconds"
+  }
+  $action = New-ScheduledTaskAction -Execute "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -Argument $arguments
+  Register-ScheduledTask -TaskName GasluxIntegrityReturn -Action $action -Trigger (New-ScheduledTaskTrigger -AtStartup) -User SYSTEM -RunLevel Highest -Force | Out-Null
+}
+
 function Wait-HostPhaseRequest([string]$RequestedPhase, [int]$TimeoutSeconds = 30) {
   if ($TimeoutSeconds -lt 1 -or $TimeoutSeconds -gt 30) {
     throw "Invalid host phase request timeout"
@@ -619,15 +832,52 @@ function Start-GasluxProduct {
   Remove-Item -LiteralPath $ackPath -Force -ErrorAction SilentlyContinue
 
   Send-Serial "GASLUX_PRODUCT_STARTING=1"
+  # A planned servicing restart (event 1074, reason "Operating System: Upgrade
+  # (Planned)") aborted run 52015807625 right after compatibility-running.
+  # Abort any shutdown the OS initiates while the product runs; the guard is
+  # an in-process job, so it dies with the collector if the collector exits.
+  $restartGuard = Start-Job -ScriptBlock {
+    while ($true) {
+      & "$env:SystemRoot\System32\shutdown.exe" /a *> $null
+      Start-Sleep -Seconds 2
+    }
+  } -ErrorAction SilentlyContinue
+  Send-Serial "GASLUX_RESTART_GUARD=started"
+  try {
   $product = Start-Process -FilePath $productPath -PassThru -WindowStyle Hidden `
     -ArgumentList @('--unattended', '--unattended-config', $configPath)
   if ($null -eq $product) { throw "The compiled product did not start" }
 
   $deadline = [DateTime]::UtcNow.AddSeconds($ProductDeadlineSeconds)
   $lastSequence = 0
+  $lastRebootTriggerCheck = [DateTime]::UtcNow
+  $lastRebootEventTime = $null
   while ([DateTime]::UtcNow -lt $deadline) {
     if ($product.HasExited) {
       throw "The product exited before the verified reboot-ready stage"
+    }
+    # Continuously watch for a planned servicing reboot (event 1074) while the
+    # product runs, so the last serial line before a reset names the trigger.
+    if (([DateTime]::UtcNow - $lastRebootTriggerCheck).TotalSeconds -ge 5) {
+      $lastRebootTriggerCheck = [DateTime]::UtcNow
+      try {
+        $recentEvents = @(Get-WinEvent -FilterHashtable @{
+            LogName = 'System'; Id = 1074
+            StartTime = (Get-Date).ToUniversalTime().AddSeconds(-30)
+          } -MaxEvents 5 -ErrorAction SilentlyContinue)
+        foreach ($ev in $recentEvents) {
+          if ($null -eq $lastRebootEventTime -or $ev.TimeCreated -gt $lastRebootEventTime) {
+            $lastRebootEventTime = $ev.TimeCreated
+            $proc = ''
+            $reason = ''
+            try { $proc = [string]$ev.Properties[0].Value } catch { }
+            try { $reason = [string]$ev.Properties[2].Value } catch { }
+            Send-Serial ("GASLUX_REBOOT_TRIGGER=" + $ev.TimeCreated.ToUniversalTime().ToString('o') +
+              " proc=" + ($proc -replace '[\r\n]', ' ') +
+              " reason=" + ($reason -replace '[\r\n]', ' '))
+          }
+        }
+      } catch { }
     }
     if (Test-Path -LiteralPath $statusPath -PathType Leaf) {
       $status = $null
@@ -703,6 +953,55 @@ function Start-GasluxProduct {
     Start-Sleep -Milliseconds 250
   }
   throw "The product did not reach reboot-ready before the deadline"
+  } finally {
+    if ($restartGuard) {
+      try { Stop-Job -Job $restartGuard -ErrorAction Stop } catch { }
+      try { Remove-Job -Job $restartGuard -Force -ErrorAction Stop } catch { }
+    }
+    Send-Serial "GASLUX_RESTART_GUARD=stopped"
+  }
+}
+
+function Get-WindowsInitializationState {
+  # Return explicit reasons Windows setup/OOBE/servicing is not yet finalized.
+  # Both Boot 1 (decide whether to settle) and Boot 2 (prove settle completed)
+  # evaluate this exact contract so hostname alone is never treated as proof.
+  $reasons = @()
+  if ($env:COMPUTERNAME -ceq 'MINWINPC') {
+    $reasons += 'computername_minwinpc'
+  }
+  $setupPath = 'HKLM:\SYSTEM\Setup'
+  if (Test-Path -LiteralPath $setupPath) {
+    try {
+      $setup = Get-ItemProperty -LiteralPath $setupPath -ErrorAction Stop
+      if ($null -ne $setup.SystemSetupInProgress -and [int]$setup.SystemSetupInProgress -ne 0) {
+        $reasons += 'system_setup_in_progress'
+      }
+      if ($null -ne $setup.OOBEInProgress -and [int]$setup.OOBEInProgress -ne 0) {
+        $reasons += 'oobe_in_progress'
+      }
+    } catch { }
+  }
+  $statePath = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Setup\State'
+  if (Test-Path -LiteralPath $statePath) {
+    try {
+      $state = Get-ItemProperty -LiteralPath $statePath -ErrorAction Stop
+      if (-not [string]::IsNullOrWhiteSpace([string]$state.ImageState) -and
+          [string]$state.ImageState -cne 'IMAGE_STATE_COMPLETE') {
+        $reasons += ('image_state_' + ([string]$state.ImageState).ToLowerInvariant())
+      }
+    } catch { }
+  }
+  foreach ($entry in @(
+    @{ Path = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending'; Name = 'cbs_reboot_pending' },
+    @{ Path = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootInProgress'; Name = 'cbs_reboot_in_progress' },
+    @{ Path = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update\RebootRequired'; Name = 'wu_reboot_required' }
+  )) {
+    if (Test-Path -LiteralPath $entry.Path) {
+      $reasons += $entry.Name
+    }
+  }
+  return $reasons
 }
 
 $stage = "start"
@@ -711,10 +1010,37 @@ trap {
   Send-Serial "GASLUX_COLLECTOR_ERROR=$Phase/$stage"
   exit 1
 }
+if ($Phase -eq 'baseline') {
+  $initPending = @(Get-WindowsInitializationState)
+  if ($initPending.Count -gt 0) {
+    $stage = "firstboot_settle"
+    $reasonList = $initPending -join ','
+    if ($SkipFirstBootSettle) {
+      Send-Serial "GASLUX_FIRSTBOOT_SETTLE=incomplete reasons=$reasonList"
+      throw "Windows initialization did not complete after settle reboot: $reasonList"
+    }
+    if ($RequireHostPhaseRequest -and $RunId -cnotmatch '^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$') {
+      throw "Host phase coordination requires a safe, nonempty run ID"
+    }
+    Register-FirstBootSettle
+    Send-Serial "GASLUX_FIRSTBOOT_SETTLE=rearmed reasons=$reasonList"
+    # Let Windows finish its one-time specialize reboot naturally
+    # (observed at 91-134s across runs 52015807625-52052876160). Fall back to
+    # a clean reboot only if it has not restarted after 240s.
+    Start-Sleep -Seconds 240
+    Send-Serial "GASLUX_FIRSTBOOT_SETTLE=fallback_reboot"
+    & "$env:SystemRoot\System32\shutdown.exe" /r /t 0
+    exit 0
+  }
+  if ($SkipFirstBootSettle) {
+    Send-Serial "GASLUX_FIRSTBOOT_SETTLE=settled"
+  }
+}
 Send-Serial "GASLUX_COLLECTOR_START=$Phase"
 if ($RunId) {
   Send-Serial "GASLUX_RUN_ID=$RunId"
 }
+Write-BootForensics
 if ($RequireHostPhaseRequest) {
   if ($RunId -cnotmatch '^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$') {
     throw "Host phase coordination requires a safe, nonempty run ID"
@@ -729,7 +1055,9 @@ if ($RequireHostPhaseRequest) {
   }
 }
 if ($Phase -eq 'baseline') {
-  Test-FirmwareVariableRoundTrip
+  if ($RunNvramProbe) {
+    Test-FirmwareVariableRoundTrip
+  }
   Stop-LabGuestRestarts
 }
 $stage = "windows_identity"
@@ -740,7 +1068,7 @@ if ($SchedulePostUninstall -and ($Phase -ne "return" -or $ScheduleReturn)) {
 if ($ScheduleReturn) {
   $stage = "schedule"
   if ($Phase -ne "baseline") { throw "Invalid scheduling phase" }
-  Register-NextCollector "return"
+  Register-NextCollector "return" -Replace:$SkipFirstBootSettle
 }
 
 # Measure every field before reporting a terminal error. The host stops
@@ -762,7 +1090,17 @@ foreach ($field in $checks.Keys) {
       if ($system.Count -ne 1) { throw "Expected one system ESP, found $($system.Count)" }
       $espPart = $system[0]
     }
-    $hashes[$field] = & $checks[$field]
+    $attempt = 0
+    while ($true) {
+      $attempt++
+      try {
+        $hashes[$field] = & $checks[$field]
+        break
+      } catch {
+        if ($attempt -ge 3) { throw }
+        Start-Sleep -Seconds 5
+      }
+    }
     Send-Serial "GASLUX_COLLECTOR_READ=$Phase/$field"
   } catch {
     $failed += $field.ToLowerInvariant()
