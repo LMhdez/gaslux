@@ -1999,7 +1999,7 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
                 "Decompressed backing SHA-256 does not match the trusted reference digest"
             )
 
-    evidence_dir = Path(args.evidence_dir)
+    evidence_dir = Path(args.evidence_dir).resolve()
     evidence_dir.mkdir(parents=True, exist_ok=True)
     receipt_path = Path(args.receipt)
     receipt_path.parent.mkdir(parents=True, exist_ok=True)
