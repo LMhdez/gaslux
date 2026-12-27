@@ -12,8 +12,11 @@ LocalSessionPins and LocalTransportWitness; no controller from experimental
 
 ## Evidence tiers
 
-1. guestBooted: the test kernel produces a boot UUID on a separate serial
-   console, followed by a matching response containing that boot UUID.
+1. guestBooted: the serial log shows the `Linux version ` banner printed by
+   the test kernel, then a boot UUID on a separate serial console, followed
+   by a matching response containing that boot UUID. The banner is checked
+   because the kernel prints it before any guest code runs, so a forged init
+   marker alone cannot pass as a boot.
 2. guestCollectorExecutedObserved: the initramfs /init invokes the test
    collector and a collector-side serial marker is observed. The collector is
    a fixed shell script, not an arbitrary command dispatcher.
