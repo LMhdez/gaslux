@@ -503,36 +503,54 @@ class WindowsCollectorStartupTimeout(TimeoutError):
 
 def request_windows_collector_phase(
     console: SerialConsole, phase: str, run_id: str, *, timeout_s: float,
-    startup_timeout_s: float | None = None, on_ready=None,
+    startup_timeout_s: float | None = None, on_ready=None, on_settle=None,
 ) -> None:
     if phase not in {"baseline", "return", "post_uninstall"} or not RUN_ID_RE.fullmatch(run_id):
         raise HarnessError("Invalid Windows collector phase or run ID")
-    deadline = time.monotonic() + (timeout_s if startup_timeout_s is None else startup_timeout_s)
+    startup_limit = timeout_s if startup_timeout_s is None else startup_timeout_s
+    deadline = time.monotonic() + startup_limit
+    settle_seen = False
 
-    def await_line(line: str) -> None:
-        remaining = deadline - time.monotonic()
-        if remaining <= 0:
-            raise TimeoutError("Windows collector phase request timed out")
+    def await_line(line: str, *, allow_firstboot_settle: bool = False) -> None:
+        nonlocal deadline, settle_seen
         encoded = line.encode("ascii")
-        try:
-            matched = console.read_until(
-                (encoded + b"\n", encoded + b"\r\n",
-                 b"GASLUX_COLLECTOR_ERROR=", b"GASLUX_COLLECTOR_DEFERRED="),
-                timeout_s=remaining,
-            )
-        except TimeoutError as exc:
-            raise TimeoutError("Windows collector phase marker timed out") from exc
-        if matched.startswith((b"GASLUX_COLLECTOR_ERROR=", b"GASLUX_COLLECTOR_DEFERRED=")):
-            raise HarnessError("Windows collector failed or deferred")
-        lines = bytes(console.buf).decode("utf-8", errors="replace").splitlines()
-        if (lines.count(line) != 1 or any(
-            item.startswith(("GASLUX_COLLECTOR_ERROR=", "GASLUX_COLLECTOR_DEFERRED="))
-            for item in lines
-        )):
-            raise HarnessError("Missing or ambiguous Windows collector phase marker")
+        tokens = [encoded + b"\n", encoded + b"\r\n",
+                  b"GASLUX_COLLECTOR_ERROR=", b"GASLUX_COLLECTOR_DEFERRED="]
+        if allow_firstboot_settle:
+            tokens.append(b"GASLUX_FIRSTBOOT_SETTLE=rearmed")
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError("Windows collector phase request timed out")
+            try:
+                matched = console.read_until(tuple(tokens), timeout_s=remaining)
+            except TimeoutError as exc:
+                raise TimeoutError("Windows collector phase marker timed out") from exc
+            if matched.startswith((b"GASLUX_COLLECTOR_ERROR=", b"GASLUX_COLLECTOR_DEFERRED=")):
+                raise HarnessError("Windows collector failed or deferred")
+            if allow_firstboot_settle and matched == b"GASLUX_FIRSTBOOT_SETTLE=rearmed":
+                if settle_seen:
+                    raise HarnessError("Repeated Windows first-boot settle marker")
+                settle_seen = True
+                tokens.remove(b"GASLUX_FIRSTBOOT_SETTLE=rearmed")
+                # Grant Boot 2 one bounded startup window (never exceeding timeout_s).
+                deadline = time.monotonic() + min(startup_limit, timeout_s)
+                if on_settle is not None:
+                    on_settle("windows_firstboot_settle_rearmed")
+                continue
+            lines = bytes(console.buf).decode("utf-8", errors="replace").splitlines()
+            if (lines.count(line) != 1 or any(
+                item.startswith(("GASLUX_COLLECTOR_ERROR=", "GASLUX_COLLECTOR_DEFERRED="))
+                for item in lines
+            )):
+                raise HarnessError("Missing or ambiguous Windows collector phase marker")
+            return
 
     try:
-        await_line(f"GASLUX_COLLECTOR_WAIT={phase}:{run_id}")
+        await_line(
+            f"GASLUX_COLLECTOR_WAIT={phase}:{run_id}",
+            allow_firstboot_settle=(phase == "baseline" and startup_timeout_s is not None),
+        )
     except TimeoutError as exc:
         raise WindowsCollectorStartupTimeout("Windows collector startup did not reach its ready marker") from exc
     if startup_timeout_s is not None:
@@ -2659,6 +2677,7 @@ def _run_lifecycle(args: argparse.Namespace, progress: LifecycleProgress) -> dic
                                     startup_timeout_s=(args.phase_timeout_seconds
                                                        if coordinated_phase == "baseline" and run_product else None),
                                     on_ready=progress.advance,
+                                    on_settle=lambda marker: progress.emit("milestone", last_confirmed=marker),
                                 )
                             matched_all, matched, missing = wait_for_serial_markers(
                                 serial_log,

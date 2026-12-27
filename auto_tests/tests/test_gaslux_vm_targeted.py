@@ -143,3 +143,61 @@ class TargetedCheckpointTests(unittest.TestCase):
             (directory / controller.CHECKPOINT_OVMF_VARS_NAME).write_bytes(b"tampered")
             with self.assertRaisesRegex(runner.HarnessError, "ovmf_changed"):
                 runner.open_targeted_cut(**call)
+
+
+class FirstBootSettleStartupTests(unittest.TestCase):
+    class _FakeConsole:
+        def __init__(self, script):
+            self.script = list(script)
+            self.buf = bytearray()
+            self.sent = []
+
+        def read_until(self, markers, *, timeout_s):
+            if not self.script:
+                raise TimeoutError("script exhausted")
+            chunk, raise_timeout = self.script.pop(0)
+            if raise_timeout:
+                raise TimeoutError("simulated timeout")
+            self.buf.extend(chunk)
+            for marker in markers:
+                if marker in chunk:
+                    return marker
+            raise TimeoutError("marker not found in chunk")
+
+        def sendline(self, line):
+            self.sent.append(line)
+
+    def test_firstboot_settle_rearmed_grants_one_bounded_boot2_window(self):
+        run_id = "settle-test-1"
+        console = self._FakeConsole([
+            (b"GASLUX_FIRSTBOOT_SETTLE=rearmed\r\n", False),
+            (f"GASLUX_FIRSTBOOT_SETTLE=settled\r\nGASLUX_COLLECTOR_WAIT=baseline:{run_id}\r\n".encode(), False),
+            (b"GASLUX_SHUTDOWN_REQUEST=baseline\r\n", False),
+        ])
+        settled = []
+        ready = []
+        runner.request_windows_collector_phase(
+            console, "baseline", run_id, timeout_s=60.0, startup_timeout_s=10.0,
+            on_ready=lambda phase, last: ready.append((phase, last)),
+            on_settle=settled.append,
+        )
+        self.assertEqual(settled, ["windows_firstboot_settle_rearmed"])
+        self.assertEqual(ready, [("windows_collector_ready", "collector_run_and_phase_matched")])
+        self.assertEqual(console.sent, [f"GASLUX_COLLECTOR_REQUEST=baseline:{run_id}"])
+
+    def test_firstboot_settle_still_times_out_if_boot2_stalls(self):
+        console = self._FakeConsole([
+            (b"GASLUX_FIRSTBOOT_SETTLE=rearmed\r\n", False),
+            (b"", True),
+        ])
+        settled = []
+        ready = []
+        with self.assertRaises(runner.WindowsCollectorStartupTimeout):
+            runner.request_windows_collector_phase(
+                console, "baseline", "settle-test-2", timeout_s=60.0, startup_timeout_s=10.0,
+                on_ready=lambda phase, last: ready.append((phase, last)),
+                on_settle=settled.append,
+            )
+        self.assertEqual(settled, ["windows_firstboot_settle_rearmed"])
+        self.assertEqual(ready, [])
+
