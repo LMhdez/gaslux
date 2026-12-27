@@ -5,11 +5,10 @@ temporary 64 MiB sparse regular-file RAW image opened by QEMU with
 readonly=on; no installer, Windows, deployment, partitioning, QGA, guest
 shell API, network or physical device. NOT_INDEPENDENT / DIAGNOSTIC_ONLY.
 
-Dependency: PR #331 (https://github.com/LMhdez/gaslux/pull/331), which
-documents a real stopped QEMU and a QEMU-host SO_PEERCRED socket endpoint.
-This branch deliberately does not modify its existing paused-QEMU workflow.
-It reuses integrated ProcessSeal, QemuLocalDiskWitness, LocalSessionPins
-and LocalTransportWitness; no controller from experimental #259.
+Base: `dev`. This branch is rebased onto `dev` and no longer depends on #331,
+which is closed. It reuses integrated ProcessSeal, QemuLocalDiskWitness,
+LocalSessionPins and LocalTransportWitness; no controller from experimental
+#259. It deliberately does not modify the existing paused-QEMU workflow.
 
 ## Evidence tiers
 
@@ -51,12 +50,24 @@ diskWritesAuthorized=false, productionInstallationAuthorized=false.
 
 ## Negative cases
 
-The offline tests cover: A HOST_PROXY_SPOOF, B OLD_NONCE_REPLAY,
-C WRONG_VM_SESSION, D COLLECTOR_HASH_MISMATCH, E TRANSPORT_DISCONNECT,
-F TRUNCATED_RESPONSE, G FORGED_GUEST_CLAIMS, H WRONG_QEMU_PROCESS,
-I WRONG_DISK_FD. HOST process/disk checks also reuse the already integrated
-QEMU/FD witness. These test cases prove parser and local-contract refusal,
-not independent Guest provenance.
+The offline suite has 23 cases. They cover: A HOST_PROXY_SPOOF, B
+OLD_NONCE_REPLAY, C WRONG_VM_SESSION, D COLLECTOR_HASH_MISMATCH, E
+TRANSPORT_DISCONNECT, F TRUNCATED_RESPONSE, G FORGED_GUEST_CLAIMS, H
+WRONG_QEMU_PROCESS, I WRONG_DISK_FD, J SESSION_REUSED, K
+STAGED_KERNEL_EXISTS, L STAGED_KERNEL_UNSAFE, M PACKAGE_KERNEL_UNAVAILABLE
+and GUEST_KERNEL_VERSION_INVALID.
+
+- J: a session that comes back with a different nonce is refused, both on
+  the live ledger and after reopening it.
+- K: the staged kernel is a private 0600 copy with one link and cannot be
+  staged twice.
+- L: the staged kernel is refused when its permissions are open, when it is
+  a symlink and when it has a hardlink.
+- M: staging needs a real package kernel with a valid release name.
+
+HOST process/disk checks also reuse the already integrated QEMU/FD witness.
+These cases prove parser and local-contract refusal, not independent Guest
+provenance.
 
 CI uses one QEMU boot in a single job, never concurrently with the paused
 QEMU workflow in the same branch. The private disk is checked byte-identical
