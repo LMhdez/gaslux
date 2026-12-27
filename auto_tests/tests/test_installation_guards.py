@@ -5233,6 +5233,19 @@ def test_compatibility_preflight_forces_utf8_console_codepage() -> None:
     assert "Encoding.GetEncoding(1252).GetBytes(line)" not in runner
 
 
+def test_preflight_reads_an_absent_secure_boot_variable_as_disabled_only() -> None:
+    preflight = read("Scripts/libertix-compatibility-preflight.ps1")
+    start = preflight.index("Confirm-SecureBootUEFI -ErrorAction Stop")
+    block = preflight[start:preflight.index("Get-SecureBootDbCertificates", start)]
+    # Only the exact "variable not found" status of a firmware without Secure
+    # Boot is accepted as disabled. Any other failure still stops closed.
+    assert '-match \'0xC0000100\'' in block
+    assert 'Write-LocalizedWarning "SECURE_BOOT_VARIABLE_ABSENT"' in block
+    assert "$secureBootEnabled = $false" in block
+    assert 'Stop-Compatibility "COMPAT_E_SECURE_BOOT_STATE"' in block
+    assert block.index("0xC0000100") < block.index("COMPAT_E_SECURE_BOOT_STATE")
+
+
 def test_compatibility_preflight_imports_the_central_installation_policy() -> None:
     preflight = read("Scripts/libertix-compatibility-preflight.ps1")
 
