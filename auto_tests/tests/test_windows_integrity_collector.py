@@ -806,3 +806,61 @@ function Register-ScheduledTask {
             long_msg = run_case("COMPAT_E_SHRINK_SPACE", "A" * 500)
             self.assertEqual(long_msg["code"], "COMPAT_E_SHRINK_SPACE")
             self.assertEqual(len(long_msg["message"]), 240)
+
+    def test_guest_network_probe_repairs_dns_only_after_failure(self):
+        source = seed.WINDOWS_COLLECTOR_PS1
+        start = source.index("function Test-GuestDnsResolution {")
+        end = source.index("function Start-GasluxProduct {", start)
+        helper = source[start:end]
+        mocks = r"""
+function Send-Serial { param($Line) Write-Host "SERIAL=$Line" }
+function Get-NetAdapter { [pscustomobject]@{ ifIndex = 7; Status = 'Up' } }
+function Get-NetIPAddress {
+  param($InterfaceIndex, $AddressFamily, $ErrorAction)
+  [pscustomobject]@{ IPAddress = '10.0.2.15' }
+}
+function Get-DnsClientServerAddress {
+  param($InterfaceIndex, $AddressFamily, $ErrorAction)
+  [pscustomobject]@{ ServerAddresses = @($env:T_DNS) }
+}
+function Set-DnsClientServerAddress {
+  param($InterfaceIndex, $ServerAddresses, $ErrorAction)
+  Write-Host "REPAIRED=$($ServerAddresses -join ',')"
+}
+function Clear-DnsClientCache { param($ErrorAction) }
+function Resolve-DnsName {
+  param($Name, $Type, $DnsOnly, $QuickTimeout, $ErrorAction)
+  if ($env:T_RESOLVE -eq 'fail') { throw 'The remote name could not be resolved' }
+  [pscustomobject]@{ IPAddress = '185.199.108.153' }
+}
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            script = Path(tmp) / "guest-network.ps1"
+            script.write_text(
+                mocks + helper + "\nInitialize-GuestNetwork\n",
+                encoding="utf-8",
+            )
+
+            def run_case(resolve, dns):
+                env = os.environ.copy()
+                env.update(T_RESOLVE=resolve, T_DNS=dns)
+                res = subprocess.run(
+                    [POWERSHELL, "-NoProfile", "-NonInteractive", "-File", str(script)],
+                    capture_output=True, text=True, timeout=30, env=env,
+                )
+                self.assertEqual(res.returncode, 0, res.stderr)
+                return res.stdout
+
+            # Positive: a working resolver is reported and left unchanged.
+            healthy = run_case("ok", "10.0.2.3")
+            self.assertIn("SERIAL=GASLUX_NET_RESOLVE=ok:185.199.108.153", healthy)
+            self.assertNotIn("REPAIRED=10.0.2.3", healthy)
+            self.assertNotIn("GASLUX_NET_DNS_REPAIRED", healthy)
+
+            # Negative: a failing resolver is pointed at the lab slirp resolver
+            # and re-tested before the product starts.
+            repaired = run_case("fail", "")
+            self.assertIn("SERIAL=GASLUX_NET_RESOLVE=fail:", repaired)
+            self.assertIn("REPAIRED=10.0.2.3", repaired)
+            self.assertIn("SERIAL=GASLUX_NET_DNS_REPAIRED=dns=10.0.2.3", repaired)
+            self.assertIn("SERIAL=GASLUX_NET_RESOLVE_AFTER=ok:185.199.108.153", repaired)

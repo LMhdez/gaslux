@@ -800,6 +800,53 @@ function Format-SanitizedProductFailure {
   [pscustomobject]@{ Code = $code; Message = $msg }
 }
 
+function Test-GuestDnsResolution {
+  try {
+    $answer = @(Resolve-DnsName -Name 'ekimiateam.github.io' -Type A -DnsOnly -QuickTimeout -ErrorAction Stop)
+    return "ok:$($answer[0].IPAddress)"
+  } catch {
+    $reason = $_.Exception.Message -replace '[\r\n\x00-\x1f]', ' '
+    return "fail:$reason"
+  }
+}
+
+function Initialize-GuestNetwork {
+  # The guest NIC is QEMU user networking: 10.0.2.15 with gateway 10.0.2.2 and
+  # the slirp resolver at 10.0.2.3. The product's compatibility check resolves
+  # and fetches its signed catalog, so a stale or empty resolver inherited from
+  # the Windows base image stops the product before it starts. Report the fast
+  # state, repair the resolver only when resolution fails, and report again.
+  # This changes no installation result and weakens no gate.
+  try {
+    $adapters = @(Get-NetAdapter -ErrorAction Stop | Where-Object { $_.Status -eq 'Up' })
+    $ipv4 = @($adapters | ForEach-Object {
+      @(Get-NetIPAddress -InterfaceIndex $_.ifIndex -AddressFamily IPv4 -ErrorAction SilentlyContinue |
+        ForEach-Object { $_.IPAddress })
+    }) -join ','
+    $dns = @($adapters | ForEach-Object {
+      @((Get-DnsClientServerAddress -InterfaceIndex $_.ifIndex -AddressFamily IPv4 -ErrorAction SilentlyContinue).ServerAddresses)
+    }) -join ','
+    Send-Serial "GASLUX_NET_STATE=adapters=$($adapters.Count);ipv4=$ipv4;dns=$dns"
+    $resolution = Test-GuestDnsResolution
+    Send-Serial "GASLUX_NET_RESOLVE=$resolution"
+    if ($resolution -like 'fail:*' -and $adapters.Count -gt 0) {
+      foreach ($adapter in $adapters) {
+        Set-DnsClientServerAddress -InterfaceIndex $adapter.ifIndex `
+          -ServerAddresses 10.0.2.3 -ErrorAction SilentlyContinue
+      }
+      Clear-DnsClientCache -ErrorAction SilentlyContinue
+      $dnsAfter = @($adapters | ForEach-Object {
+        @((Get-DnsClientServerAddress -InterfaceIndex $_.ifIndex -AddressFamily IPv4 -ErrorAction SilentlyContinue).ServerAddresses)
+      }) -join ','
+      Send-Serial "GASLUX_NET_DNS_REPAIRED=dns=$dnsAfter"
+      Send-Serial "GASLUX_NET_RESOLVE_AFTER=$(Test-GuestDnsResolution)"
+    }
+  } catch {
+    $reason = $_.Exception.Message -replace '[\r\n\x00-\x1f]', ' '
+    Send-Serial "GASLUX_NET_STATE=error:$reason"
+  }
+}
+
 function Start-GasluxProduct {
   # Run the real compiled product in unattended mode and act as its
   # structured stage controller. Every acknowledgement is derived from the
@@ -867,6 +914,7 @@ function Start-GasluxProduct {
     }
   } -ErrorAction SilentlyContinue
   Send-Serial "GASLUX_RESTART_GUARD=started"
+  Initialize-GuestNetwork
   try {
   $product = Start-Process -FilePath $productPath -PassThru -WindowStyle Hidden `
     -ArgumentList @('--unattended', '--unattended-config', $configPath)
