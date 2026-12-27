@@ -1229,6 +1229,18 @@ jobs:
           name: gaslux-full-vm-${{ matrix.role }}-${{ matrix.platform }}
           path: evidence/
           retention-days: 14
+      - name: Upload lifecycle receipt only
+        if: >-
+          always() &&
+          (hashFiles('evidence/lifecycle-receipt.json') != '' ||
+           hashFiles('evidence/lifecycle-run.log') != '')
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: gaslux-lifecycle-receipt-${{ matrix.role }}-${{ matrix.platform }}
+          path: |
+            evidence/lifecycle-receipt.json
+            evidence/lifecycle-run.log
+          retention-days: 14
       - name: Require full_lifecycle_verified=true (fail closed)
         # R6 gate: a full lifecycle needs the host transaction binding, the
         # verified pre-Linux checkpoint and exact run/head binding, not only a
