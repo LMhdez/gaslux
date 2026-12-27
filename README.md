@@ -250,3 +250,4 @@ Additional acknowledgements:
 ## License
 
 Gaslux inherits and preserves the **GNU General Public License v3.0** terms of the original codebase. See [LICENSE](LICENSE) and [THIRD_PARTY.md](THIRD_PARTY.md). Source provenance and third-party attributions must be retained through future rebranding and distribution changes.
+# test
