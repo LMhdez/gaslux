@@ -2587,6 +2587,7 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
                                     },
                                     source_sha256=decompressed_backing_sha,
                                     transaction_id=transaction_id,
+                                    allow_exited_process=True,
                                 )
                             )
                             checkpoint_controller.verify_pre_linux_checkpoint(
