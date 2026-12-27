@@ -819,18 +819,24 @@ function Get-NetIPAddress {
   param($InterfaceIndex, $AddressFamily, $ErrorAction)
   [pscustomobject]@{ IPAddress = '10.0.2.15' }
 }
+$script:mockDns = @($env:T_DNS)
+$script:mockRepaired = $false
 function Get-DnsClientServerAddress {
   param($InterfaceIndex, $AddressFamily, $ErrorAction)
-  [pscustomobject]@{ ServerAddresses = @($env:T_DNS) }
+  [pscustomobject]@{ ServerAddresses = $script:mockDns }
 }
 function Set-DnsClientServerAddress {
   param($InterfaceIndex, $ServerAddresses, $ErrorAction)
+  $script:mockDns = @($ServerAddresses)
+  $script:mockRepaired = $true
   Write-Host "REPAIRED=$($ServerAddresses -join ',')"
 }
 function Clear-DnsClientCache { param($ErrorAction) }
 function Resolve-DnsName {
   param($Name, $Type, [switch]$DnsOnly, [switch]$QuickTimeout)
-  if ($env:T_RESOLVE -eq 'fail') { throw 'The remote name could not be resolved' }
+  if ($env:T_RESOLVE -eq 'fail' -and -not $script:mockRepaired) {
+    throw 'The remote name could not be resolved'
+  }
   [pscustomobject]@{ IPAddress = '185.199.108.153' }
 }
 """
