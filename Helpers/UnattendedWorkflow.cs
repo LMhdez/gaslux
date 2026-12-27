@@ -241,20 +241,24 @@ namespace Libertix.Helpers
 
         internal static string DiskConsentKey(int diskNumber, string diskUniqueId)
         {
-            if (diskNumber < 0 || string.IsNullOrWhiteSpace(diskUniqueId) ||
-                diskUniqueId.Length > 256 ||
-                !Regex.IsMatch(diskUniqueId, "^[A-Za-z0-9][A-Za-z0-9._:{}-]{1,255}$"))
+            // ATA disks report an identity such as "ATAQEMU HARDDISK": it is
+            // what the plan stores after Trim(), spaces included, so the key
+            // must bind exactly that value. Control characters and an empty
+            // identity still fail closed.
+            string identity = (diskUniqueId ?? string.Empty).Trim();
+            if (diskNumber < 0 || identity.Length < 2 || identity.Length > 255 ||
+                !Regex.IsMatch(identity, "^[A-Za-z0-9][A-Za-z0-9 ._:{}-]{1,254}$"))
                 throw new ArgumentException(
                     "The verified system disk identity cannot be bound to a destructive consent.",
                     nameof(diskUniqueId));
             return string.Format(
-                CultureInfo.InvariantCulture, "{0}:{1}", diskNumber, diskUniqueId);
+                CultureInfo.InvariantCulture, "{0}:{1}", diskNumber, identity);
         }
 
         internal static bool IsWellFormedConsentDisk(string disk)
         {
             return !string.IsNullOrWhiteSpace(disk) && disk.Length <= 300 &&
-                Regex.IsMatch(disk, "^[0-9]{1,5}:[A-Za-z0-9][A-Za-z0-9._:{}-]{1,256}$");
+                Regex.IsMatch(disk, "^[0-9]{1,5}:[A-Za-z0-9][A-Za-z0-9 ._:{}-]{1,256}$");
         }
 
         /// <summary>

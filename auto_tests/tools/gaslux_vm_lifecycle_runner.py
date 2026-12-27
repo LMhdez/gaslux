@@ -827,11 +827,9 @@ def build_phase_qemu_command(
                 "-drive",
                 f"if=pflash,format=raw,file={ovmf_vars_copy}",
                 "-drive",
-                # The serial belongs to the IDE device, not the qcow2 block
-                # driver; QEMU rejects serial= on a format that cannot store it.
                 f"if=none,id=osdisk,file={overlay},format=qcow2",
                 "-device",
-                f"ide-hd,drive=osdisk,bus=ide.0{osdisk_boot},serial={GUEST_OS_DISK_SERIAL}",
+                f"ide-hd,drive=osdisk,bus=ide.0{osdisk_boot}",
             ]
         )
         if live_efi_disk is not None:
@@ -955,10 +953,6 @@ GUEST_NETWORK_NETDEV = "user,id=gasluxnet"
 # in-box e1000 driver; virtio-net needs a driver the private image lacks.
 GUEST_NETWORK_NIC_MODEL = "e1000"
 GUEST_NETWORK_NIC_MODELS = frozenset({GUEST_NETWORK_NIC_MODEL, "virtio-net-pci"})
-# Deterministic ATA serial for the disposable Windows disk. A disk without an
-# explicit serial reports a vendor model string padded with spaces, and the
-# product cannot bind such an identity to its destructive consent.
-GUEST_OS_DISK_SERIAL = "GASLUX-OSDISK"
 
 
 def host_loopback_listeners() -> list[str]:

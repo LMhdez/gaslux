@@ -755,7 +755,7 @@ function Get-SystemDiskConsentKey {
   # value trimmed; bind the trimmed form so both sides agree.
   $uniqueId = ([string]$disk.UniqueId).Trim()
   if ([string]::IsNullOrWhiteSpace($uniqueId)) { $uniqueId = ([string]$disk.SerialNumber).Trim() }
-  if ($uniqueId -cnotmatch '^[A-Za-z0-9][A-Za-z0-9._:{}-]{1,255}$') {
+  if ($uniqueId -cnotmatch '^[A-Za-z0-9][A-Za-z0-9 ._:{}-]{1,254}$') {
     # Report the shape only, never the private image identity itself.
     $shape = $uniqueId -creplace '[^A-Za-z0-9._:{}-]', '_'
     if ($shape.Length -gt 32) { $shape = $shape.Substring(0, 32) }
