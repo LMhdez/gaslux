@@ -328,6 +328,28 @@ function Write-BootForensics {
       }
       $rows += $row
     }
+    # Extra context: Task Scheduler (102/103/129/200/201) and Windows Update
+    # (19/20/43/44) events around the reset help identify the initiator.
+    try {
+      $extraEvents = @(Get-WinEvent -FilterHashtable @{
+          LogName = 'System'
+          Id = 102, 103, 129, 200, 201, 19, 20, 43, 44
+          StartTime = (Get-Date).ToUniversalTime().AddHours(-12)
+        } -MaxEvents 20 -ErrorAction SilentlyContinue)
+      foreach ($event in $extraEvents) {
+        $row = [ordered]@{
+          id = [int]$event.Id
+          time = $event.TimeCreated.ToUniversalTime().ToString('o')
+          provider = [string]$event.ProviderName
+        }
+        $properties = @($event.Properties)
+        for ($index = 0; $index -lt [Math]::Min($properties.Count, 3); $index++) {
+          $value = [string]$properties[$index].Value
+          if ($value.Length -le 120) { $row["p$index"] = $value }
+        }
+        $rows += $row
+      }
+    } catch { }
     $payload = [ordered]@{
       schemaVersion = 1
       phase = $Phase
@@ -386,11 +408,23 @@ function Stop-LabGuestRestarts {
   # worker is what completes a queued update and can trigger the planned
   # restart, so terminate only that process, then wait for handles to drop.
   # Also stop the Update Medic, which can re-enable disabled update services.
-  foreach ($name in @('TiWorker', 'WaaSMedicSvc')) {
+  foreach ($name in @('TiWorker', 'WaaSMedicSvc', 'MoUsoCoreWorker', 'usoclient', 'musnotification', 'musnotifyicon', 'TrustedInstaller')) {
     try {
       Get-Process -Name $name -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
     } catch { }
   }
+  # Disable every scheduled task except the collector's own return task, so no
+  # update/servicing/maintenance task can request a planned reboot during the
+  # phase. The collector registers GasluxIntegrityReturn separately afterwards.
+  try {
+    Get-ScheduledTask -ErrorAction SilentlyContinue | Where-Object {
+      $_.TaskName -ne 'GasluxIntegrityReturn'
+    } | ForEach-Object {
+      try {
+        Disable-ScheduledTask -TaskName $_.TaskName -TaskPath $_.TaskPath -ErrorAction Stop | Out-Null
+      } catch { }
+    }
+  } catch { }
   # Do NOT stop the Task Scheduler service: the collector registers its own
   # scheduled task (GasluxIntegrityReturn) for the return phase, and disabling
   # the scheduler would prevent that task from running on the next boot. The
@@ -873,9 +907,34 @@ function Start-GasluxProduct {
 
   $deadline = [DateTime]::UtcNow.AddSeconds($ProductDeadlineSeconds)
   $lastSequence = 0
+  $lastRebootTriggerCheck = [DateTime]::UtcNow
+  $lastRebootEventTime = $null
   while ([DateTime]::UtcNow -lt $deadline) {
     if ($product.HasExited) {
       throw "The product exited before the verified reboot-ready stage"
+    }
+    # Continuously watch for a planned servicing reboot (event 1074) while the
+    # product runs, so the last serial line before a reset names the trigger.
+    if (([DateTime]::UtcNow - $lastRebootTriggerCheck).TotalSeconds -ge 5) {
+      $lastRebootTriggerCheck = [DateTime]::UtcNow
+      try {
+        $recentEvents = @(Get-WinEvent -FilterHashtable @{
+            LogName = 'System'; Id = 1074
+            StartTime = (Get-Date).ToUniversalTime().AddSeconds(-30)
+          } -MaxEvents 5 -ErrorAction SilentlyContinue)
+        foreach ($ev in $recentEvents) {
+          if ($null -eq $lastRebootEventTime -or $ev.TimeCreated -gt $lastRebootEventTime) {
+            $lastRebootEventTime = $ev.TimeCreated
+            $proc = ''
+            $reason = ''
+            try { $proc = [string]$ev.Properties[0].Value } catch { }
+            try { $reason = [string]$ev.Properties[2].Value } catch { }
+            Send-Serial ("GASLUX_REBOOT_TRIGGER=" + $ev.TimeCreated.ToUniversalTime().ToString('o') +
+              " proc=" + ($proc -replace '[\r\n]', ' ') +
+              " reason=" + ($reason -replace '[\r\n]', ' '))
+          }
+        }
+      } catch { }
     }
     if (Test-Path -LiteralPath $statusPath -PathType Leaf) {
       $status = $null
@@ -1004,14 +1063,10 @@ if ($ScheduleReturn) {
   $stage = "schedule"
   if ($Phase -ne "baseline") { throw "Invalid scheduling phase" }
   Register-NextCollector "return"
-  # Now that our return task is registered, stop the Task Scheduler service
-  # (without disabling it) so no other task can fire during the rest of the
-  # phase. Startup type stays Automatic, so the service starts at the next
-  # boot and runs GasluxIntegrityReturn.
-  try {
-    Stop-Service -Name Schedule -Force -ErrorAction SilentlyContinue
-  } catch { }
-  Send-Serial "GASLUX_TASK_SCHEDULER_STOPPED_AFTER_SCHEDULE=1"
+  # Keep the Task Scheduler service running for the rest of the phase: the
+  # product and the recovery-task registration during install need it, and
+  # all update/servicing tasks were already disabled in Stop-LabGuestRestarts.
+  Send-Serial "GASLUX_TASK_SCHEDULER_LEFT_RUNNING=1"
 }
 
 # Measure every field before reporting a terminal error. The host stops
