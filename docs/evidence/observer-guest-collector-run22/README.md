@@ -44,4 +44,4 @@ diskSha256Before equals diskSha256After. observerPeerPid equals qemuPid.
 
 Diagnostic lab record only. Not independent attestation, not a disk write
 authorization, not an OS install, dual boot or rollback proof. Do not merge or
-authorize writes from this evidence. GASLX-SAFETY review is required.
+authorize writes from this evidence. GASLUX-SAFETY review is required.
