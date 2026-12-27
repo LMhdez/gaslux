@@ -14,14 +14,15 @@ artifact expires on 2027-01-03. This committed copy does not expire.
 - Artifact: gaslux-guest-collector-origin-diagnostic-only, id 17983927274, 1205 bytes
 - Artifact ZIP SHA-256 (GitHub digest): cb59c530a8d2c2986c16769e8db4fef5a96653dfb0b1da87fd1c522b43bbdab3
 - Copy taken: 2026-12-27 UTC
+- Fixed snapshot: commit 339b865851cb2b6db42eee0b25718a922fdbb644, https://github.com/LMhdez/gaslux/tree/339b865851cb2b6db42eee0b25718a922fdbb644/docs/evidence/observer-guest-collector-run22
 
-This branch is for evidence only. It is not the PR head and it changes nothing
+This snapshot is for evidence only. It is not the PR head and it changes nothing
 in the PR tree or its CI result.
 
 ## Files
 
-- manifest.json (1564 bytes), SHA-256 250e5bd505e5ca65c26b9c5b53ada1ec75cc955dcb9f890484a8e22d9c538ad1
-- manifest.sha256, same digest, as produced by the workflow
+- [manifest.json](https://github.com/LMhdez/gaslux/blob/339b865851cb2b6db42eee0b25718a922fdbb644/docs/evidence/observer-guest-collector-run22/manifest.json) (1564 bytes), SHA-256 250e5bd505e5ca65c26b9c5b53ada1ec75cc955dcb9f890484a8e22d9c538ad1
+- [manifest.sha256](https://github.com/LMhdez/gaslux/blob/339b865851cb2b6db42eee0b25718a922fdbb644/docs/evidence/observer-guest-collector-run22/manifest.sha256), same digest, as produced by the workflow
 
 The manifest is a byte-for-byte copy of the artifact manifest. It is not signed
 and not independently attested. Same-runner evidence only.
