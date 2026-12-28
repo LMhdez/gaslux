@@ -360,31 +360,117 @@ def test_installer_iso_provenance_separates_distro_iso_and_enforces_commit_bindi
     assert conflict["commit_conflict"] is True
     assert conflict["verified"] is False
 
-    # Exact log line format emitted by Scripts/uefi/Libertix.Uefi.Staging.ps1:381.
-    staging_ok = runner._extract_installer_iso_provenance(
+    # Genuine cross-OS evidence transport: Windows log line read from
+    # documents["windows_install_log"] -> verify_executed_product() ->
+    # product_report["installer_mini_iso_sha256"] -> _extract_installer_iso_provenance()
+    # paired with Linux serial source_commit/build.
+    import base64 as _b64
+    import hashlib as _hl
+
+    tx_id = "a" * 32
+    gib = 1024**3
+    plan_doc = {
+        "schemaVersion": 5,
+        "planId": tx_id,
+        "firmware": "uefi",
+        "distribution": {
+            "id": "mint",
+            "liveIsoSha256": mini_sha,
+            "installerIsoSha256": mint_sha,
+        },
+        "runtime": {"recoveryRunId": tx_id},
+        "disk": {
+            "number": 0,
+            "sizeBytes": 100 * gib,
+            "logicalSectorSizeBytes": 512,
+            "partitionStyle": "GPT",
+            "windows": {"number": 3, "offsetBytes": 1 << 20, "sizeBytes": 60 * gib},
+            "boot": {"number": 1, "offsetBytes": 60 * gib + (1 << 20), "sizeBytes": 100 << 20},
+            "recovery": {"number": 4, "offsetBytes": 61 * gib, "sizeBytes": gib},
+            "installer": {
+                "finalOffsetBytes": 62 * gib,
+                "finalSizeBytes": 32 * gib,
+                "stagingSizeBytes": 34 * gib,
+                "resizeMode": "windows-online",
+            },
+        },
+        "allocation": {"sizeBytes": 100 * gib},
+    }
+    state_doc = {"planId": tx_id, "status": "in-progress"}
+    baseline_doc = {"planId": tx_id}
+    plan_raw = json.dumps(plan_doc).encode("utf-8")
+    state_raw = json.dumps(state_doc).encode("utf-8")
+    baseline_raw = json.dumps(baseline_doc).encode("utf-8")
+    ack = {"schemaVersion": 1, "sequence": 2, "transactionId": tx_id}
+    ack_raw = json.dumps(ack, separators=(",", ":")).encode("utf-8")
+    win_log_text = f"INFO Downloading...\nLibertix UEFI ISO SHA256: {mini_sha}\n"
+    docs = {
+        "plan": {"name": "installation-plan.json", "sha256": _hl.sha256(plan_raw).hexdigest(), "text": plan_raw.decode("utf-8")},
+        "state": {"name": "installation-state.json", "sha256": _hl.sha256(state_raw).hexdigest(), "text": state_raw.decode("utf-8")},
+        "baseline": {"name": "storage-before-installation.json", "sha256": _hl.sha256(baseline_raw).hexdigest(), "text": baseline_raw.decode("utf-8")},
+        "windows_install_log": {"name": "libertix-exe-test.log", "sha256": _hl.sha256(win_log_text.encode("utf-8")).hexdigest(), "text": win_log_text},
+    }
+    product_run = {
+        "executed": True,
+        "transaction_id": tx_id,
+        "exe_sha256": "e" * 64,
+        "sequence": 2,
+        "product_exit_code": 0,
+        "ack_consumed": True,
+        "stages": ["compatibility-running", "reboot-ready"],
+        "ack": ack,
+        "ack_sha256": _hl.sha256(ack_raw).hexdigest(),
+        "ack_raw_b64": _b64.b64encode(ack_raw).decode("ascii"),
+        "plan_sha256": docs["plan"]["sha256"],
+        "ledger_sha256": docs["state"]["sha256"],
+        "baseline_sha256": docs["baseline"]["sha256"],
+        "observation": {"recoveryRunId": tx_id},
+    }
+    verified_report = runner.verify_executed_product(
+        product_run,
+        docs,
+        expected_exe_sha256="e" * 64,
+        expected_distro="mint",
+        disk_size_bytes=100 * gib,
+    )
+    assert verified_report["installer_mini_iso_sha256"] == mini_sha
+
+    # Linux handoff carries ONLY Linux build/source_commit (never Windows log text).
+    e2e_transport = runner._extract_installer_iso_provenance(
         [
             {
                 "phase": "linux_install_handoff",
-                "qmp_error": (
-                    f"build=20261228-102000-1019a7c source_commit={head} "
-                    f"Libertix UEFI ISO SHA256: {mini_sha}"
-                ),
+                "qmp_error": f"LIBERTIX stage=140-install-bootloader build=20261228-102000-1019a7c source_commit={head}",
             }
         ],
         distro_iso_sha256=mint_sha,
         candidate_head=None,
         base_sha=head,
-        product_report={
-            "plan": {
-                "distribution": {
-                    "liveIsoSha256": mini_sha,
-                    "installerIsoSha256": mint_sha,
-                }
-            }
-        },
+        product_report=verified_report,
     )
-    assert staging_ok["installer_mini_iso_sha256"] == mini_sha
-    assert staging_ok["verified"] is True
+    assert e2e_transport["installer_mini_iso_sha256"] == mini_sha
+    assert e2e_transport["plan_live_iso_sha256"] == mini_sha
+    assert e2e_transport["verified"] is True
+
+    # Mismatched Windows log hash must fail closed inside verify_executed_product().
+    bad_log_text = f"Libertix UEFI ISO SHA256: {'9' * 64}\n"
+    docs["windows_install_log"] = {
+        "name": "libertix-exe-bad.log",
+        "sha256": _hl.sha256(bad_log_text.encode("utf-8")).hexdigest(),
+        "text": bad_log_text,
+    }
+    try:
+        runner.verify_executed_product(
+            product_run,
+            docs,
+            expected_exe_sha256="e" * 64,
+            expected_distro="mint",
+            disk_size_bytes=100 * gib,
+        )
+    except runner.HarnessError as error:
+        assert "mini-ISO SHA-256" in str(error)
+    else:
+        raise AssertionError("mismatched Windows install log mini-ISO SHA-256 was accepted")
 
 
 def test_end_to_end_release_pipeline_with_disposable_key(tmp_path: Path) -> None:

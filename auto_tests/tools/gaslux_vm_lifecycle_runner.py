@@ -1105,6 +1105,32 @@ def offline_recovery_documents(overlay: Path, transaction_id: str) -> dict[str, 
                 "sha256": hashlib.sha256(raw).hexdigest(),
                 "text": raw.decode("utf-8", errors="strict"),
             }
+        # Transport the actual Windows-side mini-ISO SHA-256 measurement
+        # produced by Scripts/uefi/Libertix.Uefi.Staging.ps1 from the offline
+        # Windows NTFS log rather than trusting any Linux-side echo.
+        try:
+            log_dir = guest.case_sensitive_path("/LibertixInstallLogs/Windows")
+            if guest.is_dir(log_dir):
+                candidates = sorted(
+                    entry
+                    for entry in guest.ls(log_dir)
+                    if entry.startswith("libertix-exe-") and entry.endswith(".log")
+                )
+                if candidates:
+                    chosen = candidates[-1]
+                    log_path = f"{log_dir}/{chosen}"
+                    log_size = guest.filesize(log_path)
+                    if 0 < log_size <= 2 * 1024 * 1024:
+                        log_raw = guest.read_file(log_path)
+                        if isinstance(log_raw, bytes) and len(log_raw) == log_size:
+                            documents["windows_install_log"] = {
+                                "name": chosen,
+                                "size": log_size,
+                                "sha256": hashlib.sha256(log_raw).hexdigest(),
+                                "text": log_raw.decode("utf-8", errors="replace"),
+                            }
+        except RuntimeError:
+            pass
         return documents
     except UnicodeDecodeError as exc:
         raise HarnessError("A product recovery document is not UTF-8") from exc
@@ -1196,6 +1222,20 @@ def verify_executed_product(
         raise HarnessError("The product plan liveIsoSha256 must differ from installerIsoSha256")
     report["live_iso_sha256"] = live_iso_sha.lower()
     report["installer_iso_sha256"] = installer_iso_sha.lower()
+    win_log = documents.get("windows_install_log")
+    if isinstance(win_log, dict) and isinstance(win_log.get("text"), str):
+        log_match = re.search(
+            r"Libertix\s+UEFI\s+ISO\s+SHA256:\s*([0-9a-fA-F]{64})\b",
+            win_log["text"],
+        )
+        if log_match:
+            measured_mini_iso_sha = log_match.group(1).lower()
+            if measured_mini_iso_sha != live_iso_sha.lower():
+                raise HarnessError(
+                    "Windows installation log mini-ISO SHA-256 does not match plan liveIsoSha256"
+                )
+            report["installer_mini_iso_sha256"] = measured_mini_iso_sha
+            report["windows_install_log_sha256"] = win_log.get("sha256")
     geometry_ok, geometry_errors = guest_seed.verify_plan_geometry(
         plan, disk_size_bytes=disk_size_bytes
     )
