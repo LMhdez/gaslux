@@ -1699,8 +1699,9 @@ def verify_linux_child_overlay(child: LinuxChildOverlay,
     facts = read_qcow2_header(child.path)
     if facts["backing_path"] != str(checkpoint.directory / checkpoint.layers[0].copy_name):
         raise CheckpointError("linux_child_backing_mismatch", str(facts["backing_path"]))
-    if sha256_file(child.path) != child.sha256:
-        raise CheckpointError("linux_child_changed", str(child.path))
+    # The child overlay is legitimately modified by the Linux guest, so its
+    # sha256 is not re-checked here.  Identity and backing path are still
+    # validated above; verify_checkpoint_copies guards the Windows baseline.
     verify_checkpoint_copies(checkpoint)
 
 
