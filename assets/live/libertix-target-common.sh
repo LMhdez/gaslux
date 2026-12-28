@@ -13,7 +13,7 @@ mount_target_runtime_filesystems() {
     mount --bind /dev/pts /mnt/target/dev/pts
     # EFI variable filesystem must be available inside the chroot so that
     # mokutil can read the Secure Boot state during EFI synchronization.
-    if [ -d /sys/firmware/efi/efivars ]; then
+    if [ -d /sys/firmware/efi ]; then
         mkdir -p /mnt/target/sys/firmware/efi/efivars
         mount -t efivarfs none /mnt/target/sys/firmware/efi/efivars 2>/dev/null || true
     fi
