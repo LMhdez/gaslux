@@ -1172,6 +1172,8 @@ jobs:
         # loopback listener table and the per-phase gate results. Never print
         # the media URL, R2 keys, tokens, unattended passwords or any image.
         if: failure() && steps.media.outputs.workdir != ''
+        env:
+          WORKDIR: ${{ steps.media.outputs.workdir }}
         shell: bash
         run: |
           set -uo pipefail
@@ -1200,12 +1202,25 @@ jobs:
                 product_exit_code: .product.product_exit_code
               },
               phases: [.phases[] | {
-                phase, executed, verified, skip_reason, missing_markers
+                phase, executed, verified, skip_reason, missing_markers,
+                failure_diagnosis, exit_code, elapsed_seconds, qmp_error
               }]
             }' evidence/lifecycle-receipt.json || true
           else
             echo "no lifecycle receipt was written"
           fi
+          echo "::group::Sanitized installer stage and error markers"
+          if [[ -d "$WORKDIR/serial" ]]; then
+            find "$WORKDIR/serial" -maxdepth 2 -type f -name '*.log' | sort | while IFS= read -r slog; do
+              echo "--- $(basename "$slog") ---"
+              grep -aE 'LIBERTIX_INSTALL_STAGE=|LIBERTIX_INSTALL_RC=|STAGE: |ERROR:|FINAL VERIFY|INSTALLATION COMPLETED|mokutil|sbverify|efibootmgr|dpkg-query|secure-boot|is required|missing or unverified|failed firmware trust|could not be read' "$slog" \
+                | grep -viE 'password|secret|token|https?://|bearer|akia|private_key' \
+                | tail -n 80 || true
+            done
+          else
+            echo "no serial directory present"
+          fi
+          echo "::endgroup::"
       - name: Clean up disposable VM workspace
         if: always() && steps.media.outputs.workdir != ''
         env:
@@ -1237,7 +1252,7 @@ jobs:
               windows_install_log_sha256, installer_mini_iso_sha256,
               installer_mini_iso_source_commit, ack_consumed, product_exit_code
             }),
-            phases: [.phases[] | {phase, executed, verified, skip_reason, missing_markers}]
+            phases: [.phases[] | {phase, executed, verified, skip_reason, missing_markers, failure_diagnosis, exit_code, elapsed_seconds}]
           }' evidence/lifecycle-receipt.json > evidence/lifecycle-public-receipt.json
       - name: Upload lifecycle receipt only
         if: always() && hashFiles('evidence/lifecycle-receipt.json') != ''
