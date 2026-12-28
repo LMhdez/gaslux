@@ -66,9 +66,19 @@ def sign_files(private_key_path: Path, public_key_path: Path, manifests: list[Pa
                 os.unlink(temporary_name)
 
 
+def verify_files(public_key_path: Path, manifests: list[Path]) -> None:
+    public_key = load_application_public_numbers(public_key_path).public_key()
+    for manifest in manifests:
+        signature_path = Path(str(manifest) + ".sig")
+        signature = base64.b64decode(signature_path.read_bytes().strip(), validate=True)
+        public_key.verify(signature, manifest.read_bytes(), padding.PKCS1v15(), hashes.SHA256())
+
+
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--private-key", type=Path, required=True)
+    operation = parser.add_mutually_exclusive_group(required=True)
+    operation.add_argument("--private-key", type=Path)
+    operation.add_argument("--verify", action="store_true")
     parser.add_argument("--public-key", type=Path, default=DEFAULT_PUBLIC_KEY)
     parser.add_argument("manifests", nargs="+", type=Path)
     return parser.parse_args()
@@ -76,7 +86,10 @@ def parse_args() -> argparse.Namespace:
 
 def main() -> None:
     args = parse_args()
-    sign_files(args.private_key, args.public_key, args.manifests)
+    if args.verify:
+        verify_files(args.public_key, args.manifests)
+    else:
+        sign_files(args.private_key, args.public_key, args.manifests)
 
 
 if __name__ == "__main__":

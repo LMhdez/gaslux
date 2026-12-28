@@ -422,3 +422,131 @@ def test_efi_sync_releases_only_its_own_mount(
     assert state.exists() == (initially_mounted or unmount_fails)
     if owner != "valid":
         assert (efi / "shimx64.efi").read_text(encoding="ascii") == "old-shimx64.efi\n"
+
+
+@pytest.mark.parametrize(
+    ("mode", "expected_message"),
+    [
+        ("missing", "mokutil is required"),
+        ("exit_error", "could not be read"),
+        ("empty", "is empty"),
+        ("ambiguous", "is ambiguous"),
+    ],
+)
+def test_efi_sync_fails_closed_on_unverifiable_mokutil_state(
+    tmp_path: Path, mode: str, expected_message: str
+) -> None:
+    environment, efi, _shim = create_efi_sync_fixture(
+        tmp_path,
+        secure_boot_enabled=False,
+        trusted=["2011"],
+        supported=["2011"],
+        firmware_authorities=["2011"],
+    )
+    commands = Path(environment["PATH"].split(os.pathsep, 1)[0])
+    mokutil = commands / "mokutil"
+    if mode == "missing":
+        # Mirror PATH without mokutil so system shims (such as pyenv python3)
+        # keep working while command -v mokutil fails.
+        restricted_bin = tmp_path / "restricted-bin"
+        restricted_bin.mkdir()
+        for directory in os.environ["PATH"].split(os.pathsep):
+            dir_path = Path(directory)
+            if not dir_path.is_dir():
+                continue
+            for entry in dir_path.iterdir():
+                if entry.name == "mokutil":
+                    continue
+                link = restricted_bin / entry.name
+                if not link.exists():
+                    link.symlink_to(entry)
+        mokutil.unlink()
+        environment["PATH"] = f"{commands}:{restricted_bin}"
+    elif mode == "exit_error":
+        write_executable(mokutil, "#!/bin/sh\nexit 1\n")
+    elif mode == "empty":
+        write_executable(mokutil, "#!/bin/sh\nexit 0\n")
+    elif mode == "ambiguous":
+        write_executable(mokutil, "#!/bin/sh\nprintf 'Platform is in Setup Mode\\n'\n")
+
+    # When PATH is restricted to test missing mokutil, invoke bash by absolute path.
+    result = subprocess.run(
+        ["/bin/bash", str(ROOT / "assets/live/libertix-sync-efi.sh")],
+        env=environment,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert result.returncode != 0
+    assert expected_message in result.stdout + result.stderr
+    assert (efi / "shimx64.efi").read_text(encoding="ascii") == "old-shimx64.efi\n"
+    assert not list((tmp_path / "history").iterdir())
+
+
+def test_target_mount_runtime_filesystems_bind_mounts_efivars_and_fails_closed() -> None:
+    source = (ROOT / "assets/live/libertix-target-common.sh").read_text(encoding="utf-8")
+    assert "mount --bind /sys/firmware/efi/efivars /mnt/target/sys/firmware/efi/efivars" in source
+    assert 'elif [ "${LIBERTIX_FIRMWARE_MODE:-}" = "uefi" ]; then' in source
+    assert "Host /sys/firmware/efi/efivars is missing in UEFI mode" in source
+    assert "2>/dev/null || true" not in source.split("mount_target_runtime_filesystems()", 1)[1].split(
+        "\n}", 1
+    )[0]
+
+
+@pytest.mark.parametrize(
+    ("plan_sb", "efivars_mounted", "mokutil_msg", "expect_ok"),
+    [
+        (False, True, "This system doesn't support Secure Boot", True),
+        (False, False, "This system doesn't support Secure Boot", False),
+        (True, True, "This system doesn't support Secure Boot", False),
+        (False, True, "EFI variables are not supported on this system", False),
+        (False, True, "This system doesn't support Secure Boot\nSecureBoot enabled", False),
+    ],
+)
+def test_efi_sync_non_secboot_ovmf_compatibility_stays_fail_closed(
+    tmp_path: Path,
+    plan_sb: bool,
+    efivars_mounted: bool,
+    mokutil_msg: str,
+    expect_ok: bool,
+) -> None:
+    environment, efi, shim = create_efi_sync_fixture(
+        tmp_path,
+        secure_boot_enabled=plan_sb,
+        trusted=["2011"],
+        supported=["2011"],
+        firmware_authorities=["2011"],
+    )
+    commands = Path(environment["PATH"].split(os.pathsep, 1)[0])
+    fake_efivars = tmp_path / "efivars"
+    fake_efivars.mkdir()
+    environment["LIBERTIX_EFIVARS_MOUNT"] = str(fake_efivars)
+    write_executable(
+        commands / "mokutil",
+        f"#!/bin/sh\nprintf '%s\\n' \"{mokutil_msg}\" >&2\nexit 255\n",
+    )
+    write_executable(
+        commands / "mountpoint",
+        f"""#!/bin/sh
+if [ "$2" = "{fake_efivars}" ]; then
+  exit {0 if efivars_mounted else 1}
+fi
+exit 0
+""",
+    )
+
+    result = subprocess.run(
+        ["bash", str(ROOT / "assets/live/libertix-sync-efi.sh")],
+        env=environment,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert (result.returncode == 0) == expect_ok
+    if expect_ok:
+        assert (efi / "shimx64.efi").read_bytes() == (shim / "shimx64.efi.signed.2011").read_bytes()
+    else:
+        assert (efi / "shimx64.efi").read_text(encoding="ascii") == "old-shimx64.efi\n"
+

@@ -1016,6 +1016,11 @@ function Start-GasluxProduct {
           if ($null -eq $observation -or $observation.recoveryRunId -cne $transaction) {
             throw "The product transaction is not observable on disk"
           }
+          $mediaLog = Join-Path (Join-Path $env:ProgramData "Libertix\UefiRecovery\$transaction") 'windows-install-media.json'
+          $mediaLogInfo = Get-Item -LiteralPath $mediaLog -ErrorAction Stop
+          if ($mediaLogInfo.Length -le 0 -or $mediaLogInfo.Length -gt 4096) {
+            throw "Invalid Windows installation media log size"
+          }
           $receipt = [ordered]@{
             schemaVersion = 1
             phase = $Phase
@@ -1025,6 +1030,7 @@ function Start-GasluxProduct {
             planSha256 = $observation.planSha256
             ledgerSha256 = $observation.ledgerSha256
             baselineSha256 = $observation.baselineSha256
+            mediaLogSha256 = (Get-FileHash -LiteralPath $mediaLog -Algorithm SHA256).Hash.ToLowerInvariant()
             exeSha256 = $productSha
             sequence = $sequence
             productExitCode = 0
@@ -1805,7 +1811,7 @@ def parse_product_run(
 
     expected_fields = {
         "schemaVersion", "phase", "runId", "recoveryRunId", "transactionSha256",
-        "planSha256", "ledgerSha256", "baselineSha256", "exeSha256", "sequence",
+        "planSha256", "ledgerSha256", "baselineSha256", "mediaLogSha256", "exeSha256", "sequence",
         "productExitCode", "ackConsumed",
     }
     try:
@@ -1829,7 +1835,7 @@ def parse_product_run(
                 or observation["ackConsumed"] is not True):
             raise ValueError("observation acknowledgement acceptance")
         for key in ("transactionSha256", "planSha256", "ledgerSha256",
-                    "baselineSha256", "exeSha256"):
+                    "baselineSha256", "mediaLogSha256", "exeSha256"):
             if not isinstance(observation[key], str) or not SHA256_RE.fullmatch(observation[key]):
                 raise ValueError(f"observation digest {key}")
         if (not isinstance(observation["recoveryRunId"], str)
@@ -1893,6 +1899,7 @@ def parse_product_run(
         "plan_sha256": observation["planSha256"],
         "ledger_sha256": observation["ledgerSha256"],
         "baseline_sha256": observation["baselineSha256"],
+        "media_log_sha256": observation["mediaLogSha256"],
         "exe_sha256": exe_sha,
         "sequence": observation["sequence"],
         "product_exit_code": observation["productExitCode"],

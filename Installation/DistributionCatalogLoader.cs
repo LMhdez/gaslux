@@ -33,6 +33,8 @@ namespace Libertix.Installation
                 ? await DownloadCatalogAsync(filepool)
                 : ReadLocalCatalog(filepool);
             DistributionCatalogJson catalog = ParseCatalog(manifest);
+            if (filepool.RequiresCatalogSignature)
+                ValidatePublishedArtifactOrigins(catalog.Artifacts);
             return CreateDistributions(catalog, filepool);
         }
 
@@ -45,6 +47,8 @@ namespace Libertix.Installation
 
             byte[] localManifest = ReadLocalCatalog(filepool);
             DistributionCatalogJson catalog = ParseCatalog(localManifest);
+            if (filepool.RequiresCatalogSignature)
+                ValidatePublishedArtifactOrigins(catalog.Artifacts);
             if (!filepool.SkipWebCatalogComparison)
             {
                 byte[] onlineManifest = await DownloadCatalogAsync(filepool);
@@ -301,6 +305,22 @@ namespace Libertix.Installation
             {
                 throw new InvalidOperationException(
                     "Distribution catalog contains invalid artifact metadata.");
+            }
+        }
+
+        internal static void ValidatePublishedArtifactOrigins(DistributionCatalogArtifactsJson artifacts)
+        {
+            const string releaseBase = "https://github.com/LMhdez/gaslux/releases/download/";
+            string tag = artifacts.Wpf.FileName.Substring("Libertix-".Length,
+                artifacts.Wpf.FileName.Length - "Libertix-.zip".Length);
+            string expectedPrefix = releaseBase + tag + "/";
+            if (tag == "wpf" ||
+                !string.Equals(artifacts.Wpf.Url, expectedPrefix + artifacts.Wpf.FileName, StringComparison.Ordinal) ||
+                !string.Equals(artifacts.MiniIso.Bios.Url, expectedPrefix + artifacts.MiniIso.Bios.FileName, StringComparison.Ordinal) ||
+                !string.Equals(artifacts.MiniIso.Uefi.Url, expectedPrefix + artifacts.MiniIso.Uefi.FileName, StringComparison.Ordinal))
+            {
+                throw new InvalidDataException(
+                    "Executable artifacts in the signed catalogue must use the same Gaslux release.");
             }
         }
 

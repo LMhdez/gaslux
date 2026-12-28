@@ -138,15 +138,15 @@ namespace Libertix.Tests
             FilepoolConfig filepool = FilepoolConfig.ForBuild(build);
 
             Assert.AreEqual(
-                "https://ekimiateam.github.io/libertix/main/catalog.json",
+                "https://lmhdez.github.io/gaslux/main/catalog.json",
                 filepool.CatalogUrl);
             Assert.AreEqual(
-                "https://ekimiateam.github.io/libertix/main/releases.json",
+                "https://lmhdez.github.io/gaslux/main/releases.json",
                 filepool.ReleasesUrl);
             Assert.IsTrue(filepool.RequiresCatalogSignature);
             Assert.IsFalse(filepool.IsDevelopmentMode);
             Assert.AreEqual(
-                "https://ekimiateam.github.io/libertix/main/catalog.json.sig",
+                "https://lmhdez.github.io/gaslux/main/catalog.json.sig",
                 filepool.CatalogSignatureUrl);
             Assert.IsTrue(build.RequiresPublishedVersionCheck);
             Assert.IsFalse(build.AllowsDevelopmentFilepoolOverride);
@@ -161,7 +161,7 @@ namespace Libertix.Tests
             Assert.AreEqual("dev", build.Channel);
             Assert.AreEqual("a881918", build.ReleaseTag);
             Assert.AreEqual(
-                "https://ekimiateam.github.io/libertix/dev/catalog.json",
+                "https://lmhdez.github.io/gaslux/dev/catalog.json",
                 filepool.CatalogUrl);
             Assert.IsTrue(filepool.RequiresCatalogSignature);
             Assert.IsFalse(filepool.IsDevelopmentMode);
@@ -260,12 +260,45 @@ namespace Libertix.Tests
             string json = "{\"schemaVersion\":1,\"channel\":\"main\",\"latest\":{" +
                 "\"version\":\"0.1\",\"tag\":\"0.1\"," +
                 "\"commit\":\"" + new string('a', 40) + "\"," +
-                "\"releaseUrl\":\"https://github.com/ekimiateam/libertix/releases/tag/0.1\"}}";
+                "\"releaseUrl\":\"https://github.com/LMhdez/gaslux/releases/tag/0.1\"}}";
 
             ReleaseMetadata metadata = ReleaseMetadataClient.ParseAndValidate(
                 System.Text.Encoding.UTF8.GetBytes(json));
 
             Assert.AreEqual("0.1", metadata.Latest.Version);
+        }
+
+        [DataTestMethod]
+        [DataRow("https://github.com/LMhdez/gaslux/releases/download/abcdef0/", true)]
+        [DataRow("https://github.com/ekimiateam/libertix/releases/download/abcdef0/", false)]
+        [DataRow("https://github.com/LMhdez/gaslux/releases/download/fedcba9/", false)]
+        public void PublishedCatalogueRequiresBothMiniIsosFromTheGasluxExecutableRelease(
+            string uefiBase, bool accepted)
+        {
+            const string release = "https://github.com/LMhdez/gaslux/releases/download/abcdef0/";
+            var artifacts = new DistributionCatalogArtifactsJson
+            {
+                Wpf = new CatalogArtifactJson
+                {
+                    FileName = "Libertix-abcdef0.zip", Url = release + "Libertix-abcdef0.zip"
+                },
+                MiniIso = new MiniIsoArtifactsJson
+                {
+                    Bios = new CatalogArtifactJson
+                    {
+                        FileName = "libertix-installer-bios.iso", Url = release + "libertix-installer-bios.iso"
+                    },
+                    Uefi = new CatalogArtifactJson
+                    {
+                        FileName = "libertix-installer-uefi.iso", Url = uefiBase + "libertix-installer-uefi.iso"
+                    }
+                }
+            };
+            if (accepted)
+                DistributionCatalogLoader.ValidatePublishedArtifactOrigins(artifacts);
+            else
+                Assert.ThrowsException<InvalidDataException>(() =>
+                    DistributionCatalogLoader.ValidatePublishedArtifactOrigins(artifacts));
         }
 
         [TestMethod]

@@ -10,15 +10,15 @@ OUTPUT="filepool"
 # Copy of Scripts/config/Libertix.CatalogPublicKey.xml, the key Libertix itself uses
 # to verify catalog.json. Update both together if the signing key ever changes.
 CATALOG_PUBLIC_KEY='-----BEGIN PUBLIC KEY-----
-MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEApFvbBspLzX/TS1BoIYOc
-ILD1/VnEL/wYjN3wQAYXDsDeWuW52RFnBXoezrI6ulw8kuowfPvy913+jztUETMl
-LLabfNB/EXD9ZFjyC4A49HNq6o3L1Z0cTT7GLlWEAyBniZJJ3S5NqR6Zv+1kdE+S
-tWzEm9LD6Ml/f4mR2IJLYxDC8j89jQAueJnFFP8OvTAdnkHECkqilUM8WTuaoZ6F
-Zn8SfCMbYu/ZgoFPjvUl0eP6Z1xMScO6udK9W23JHN6M52Xz99Z7N55p1eItkrTj
-wSJvO73pAlga7UrUI6BK3uLOAYibzn0mIT3mUwrwXPDFTQ8qIOon7L06yF0fFEOS
-G9gxAQcf7nlsng2daAq2BqzFQ/oKNosG6IPvTP+ChHB9hgNnbXpZEj9gFC98fl0I
-l/EH3DVUQ8dwsV1Dij9PzpZyj7c2EmzqE2udCLP8hsqHHmMl4iV9hTjXo1eknORm
-yYOmK5DJk/Bzwmq4vmxm6iGqyj+BI6Luk0qLeBdT+Xg1AgMBAAE=
+MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEAwmjATat/gaGtA3Ch9EtW
+ysxRzDSPfPQl2KyKlqPPkYS5ZEhYZ9avSOthiYposAsIv0iAgnBOmCP6qoCMPEHT
+bO5BqTxR77N9wP0UBwtu++xfkrIIrIa6fo2BxrErUjjqSZevpQafbCyoQX+lLpJ6
+MygGG1X1QzemJ/iB/C29TA7NfSjrfxb9+Fg6nMsYdeT0B/84oySd5UlfOH33Rog+
+/4vB1SQzkKqHr9hsmvRdsZcCNznyPtTeTPFrztUlexoz5j7R2I4nSO5LwbgEcU6g
+K9e1DI7/XOv4ZZ7KtBaB8pAspljz325gmZTTMt30u3SUMZqnRNTcjUeosiKuzKMa
+wGXVQMTAwty3lbCI/0yLpwRmyrhcSB/0wnx+X7/haETNJk+ncRItutSSqgGYXrQa
+JbriqGaPBuFtO4SCLpAnhL0fZagqB3wzCYUxAnEYeA9MI8NuAysc6C6SEXYrsG0G
+D7HJQnVyPuvXK3QNHcXPpCaMCjqTHz/MAiBtIn7f2eY/AgMBAAE=
 -----END PUBLIC KEY-----'
 
 usage() {

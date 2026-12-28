@@ -262,17 +262,22 @@ install_live_installer_assets() {
 }
 
 write_build_id() {
-    local build_git build_id
+    local build_git build_commit build_id
     build_git="$(git -C "$ROOT_DIR" rev-parse --short HEAD 2>/dev/null || echo nogit)"
+    build_commit="$(git -C "$ROOT_DIR" rev-parse HEAD 2>/dev/null || echo nogit)"
     if [ -n "$(git -C "$ROOT_DIR" status --porcelain --untracked-files=normal 2>/dev/null)" ]; then
         build_git="${build_git}-dirty"
+        build_commit="${build_commit}-dirty"
     fi
     build_id="$(date -u +%Y%m%d-%H%M%S)-${build_git}"
 
     echo "$build_id" > "$WORKDIR/chroot/etc/libertix-build-id"
     echo "$build_id" > "$WORKDIR/iso_build/libertix-build-id.txt"
+    echo "$build_commit" > "$WORKDIR/chroot/etc/libertix-source-commit"
+    echo "$build_commit" > "$WORKDIR/iso_build/libertix-source-commit.txt"
     cat > "$WORKDIR/chroot/etc/motd" <<EOF
 Libertix build: $build_id
+Libertix source commit: $build_commit
 EOF
     chroot "$WORKDIR/chroot" dpkg-query -W -f='${Package}=${Version}\n' \
         | LC_ALL=C sort > "$WORKDIR/iso_build/libertix-packages.txt"

@@ -55,7 +55,7 @@ def test_published_dev_release_is_signed_hashed_and_extracted(
     tag = "a881918"
     commit = tag + "0" * 33
     release_url = (
-        f"https://github.com/ekimiateam/libertix/releases/download/{tag}/Libertix-{tag}.zip"
+        f"https://github.com/LMhdez/gaslux/releases/download/{tag}/Libertix-{tag}.zip"
     )
     releases, releases_signature = _signed(
         private_key,
@@ -157,7 +157,7 @@ def test_published_dev_release_rejects_an_archive_with_exposed_sidecars(
     tag = "a881918"
     commit = tag + "0" * 33
     release_url = (
-        f"https://github.com/ekimiateam/libertix/releases/download/{tag}/Libertix-{tag}.zip"
+        f"https://github.com/LMhdez/gaslux/releases/download/{tag}/Libertix-{tag}.zip"
     )
     releases, releases_signature = _signed(
         private_key,

@@ -1083,14 +1083,16 @@ def offline_recovery_documents(overlay: Path, transaction_id: str) -> dict[str, 
             raise HarnessError("Expected exactly one offline Windows installation")
         guest.mount_ro(roots[0], "/")
         documents: dict[str, dict[str, Any]] = {}
-        for name, key in (
-            ("installation-plan.json", "plan"),
-            ("installation-state.json", "state"),
-            ("storage-before-installation.json", "baseline"),
+        recovery_root = f"/ProgramData/Libertix/UefiRecovery/{transaction_id}"
+        for relative_path, key in (
+            (f"{recovery_root}/installation-plan.json", "plan"),
+            (f"{recovery_root}/installation-state.json", "state"),
+            (f"{recovery_root}/storage-before-installation.json", "baseline"),
+            ("/LibertixTools/uefi-transaction.json", "transaction"),
+            (f"{recovery_root}/windows-install-media.json", "windows_install_log"),
         ):
-            path = guest.case_sensitive_path(
-                f"/ProgramData/Libertix/UefiRecovery/{transaction_id}/{name}"
-            )
+            name = relative_path.rsplit("/", 1)[-1]
+            path = guest.case_sensitive_path(relative_path)
             if not guest.is_file(path):
                 raise HarnessError(f"Missing product recovery document: {name}")
             size = guest.filesize(path)
@@ -1130,10 +1132,16 @@ def verify_executed_product(
     *,
     expected_exe_sha256: str,
     expected_distro: str,
+    expected_source_commit: str,
+    expected_distro_iso_sha256: str,
     disk_size_bytes: int,
 ) -> dict[str, Any]:
     """Bind the in-guest product run to the plan and ledger read offline."""
-    transaction_id = product_run["transaction_id"]
+    transaction_id = product_run.get("transaction_id")
+    if not isinstance(transaction_id, str) or not checkpoint_controller.TRANSACTION_ID_RE.fullmatch(
+        transaction_id
+    ):
+        raise HarnessError("The product observation is missing a valid transaction id")
     report: dict[str, Any] = {
         "executed": True,
         "transaction_id": transaction_id,
@@ -1160,21 +1168,34 @@ def verify_executed_product(
     # normally and published no failure stage after reboot-ready.
     if product_run.get("ack_consumed") is not True or product_run.get("product_exit_code") != 0:
         raise HarnessError("The product did not consume the reboot-ready ACK with a clean exit")
-    for key, claimed in (
-        ("plan", product_run["plan_sha256"]),
-        ("state", product_run["ledger_sha256"]),
-        ("baseline", product_run["baseline_sha256"]),
+    verified_documents = {}
+    for key, claim_key in (
+        ("plan", "plan_sha256"),
+        ("state", "ledger_sha256"),
+        ("baseline", "baseline_sha256"),
+        ("transaction", "transaction_sha256"),
+        ("windows_install_log", "media_log_sha256"),
     ):
         document = documents.get(key)
-        if not isinstance(document, dict) or document.get("sha256") != claimed:
+        claimed = product_run.get(claim_key)
+        if not isinstance(claimed, str) or not re.fullmatch(r"[0-9a-f]{64}", claimed):
+            raise HarnessError(f"The product observation is missing the {key} digest")
+        raw = document.get("text") if isinstance(document, dict) else None
+        if (
+            not isinstance(raw, str)
+            or document.get("sha256") != claimed
+            or hashlib.sha256(raw.encode("utf-8")).hexdigest() != claimed
+        ):
             raise HarnessError(f"Offline product {key} digest differs from the guest claim")
-        report[f"{key if key != 'state' else 'ledger'}_sha256"] = claimed
-    try:
-        plan = json.loads(documents["plan"]["text"], object_pairs_hook=_reject_duplicate_json)
-        state = json.loads(documents["state"]["text"], object_pairs_hook=_reject_duplicate_json)
-        baseline = json.loads(documents["baseline"]["text"], object_pairs_hook=_reject_duplicate_json)
-    except (ValueError, TypeError) as exc:
-        raise HarnessError(f"A product recovery document is not valid JSON: {exc}") from exc
+        try:
+            verified_documents[key] = json.loads(raw, object_pairs_hook=_reject_duplicate_json)
+        except (ValueError, TypeError, RecursionError) as exc:
+            raise HarnessError(f"Offline product {key} is not valid JSON") from exc
+        report[claim_key] = claimed
+    plan, state, baseline = (verified_documents[k] for k in ("plan", "state", "baseline"))
+    transaction = verified_documents["transaction"]
+    if not isinstance(transaction, dict) or transaction.get("RecoveryRunId") != transaction_id:
+        raise HarnessError("The offline Windows transaction does not match the product observation")
     for name, document in (("plan", plan), ("state", state), ("baseline", baseline)):
         if not isinstance(document, dict):
             raise HarnessError(f"The product {name} document is not an object")
@@ -1186,6 +1207,37 @@ def verify_executed_product(
     distribution = plan.get("distribution")
     if not isinstance(distribution, dict) or distribution.get("id") != expected_distro:
         raise HarnessError("The product plan distribution does not match the requested role")
+    live_iso_sha = distribution.get("liveIsoSha256")
+    installer_iso_sha = distribution.get("installerIsoSha256")
+    if not isinstance(live_iso_sha, str) or not re.fullmatch(r"[0-9a-fA-F]{64}", live_iso_sha):
+        raise HarnessError("The product plan is missing a valid distribution.liveIsoSha256")
+    if not isinstance(installer_iso_sha, str) or not re.fullmatch(r"[0-9a-fA-F]{64}", installer_iso_sha):
+        raise HarnessError("The product plan is missing a valid distribution.installerIsoSha256")
+    if live_iso_sha.lower() == installer_iso_sha.lower():
+        raise HarnessError("The product plan liveIsoSha256 must differ from installerIsoSha256")
+    report["live_iso_sha256"] = live_iso_sha.lower()
+    report["installer_iso_sha256"] = installer_iso_sha.lower()
+    if installer_iso_sha.lower() != expected_distro_iso_sha256:
+        raise HarnessError("The product plan distribution ISO differs from the verified host ISO")
+    measurement = verified_documents["windows_install_log"]
+    if (
+        not isinstance(measurement, dict)
+        or set(measurement) != {"schemaVersion", "transactionId", "miniIsoSha256", "sourceCommit"}
+        or type(measurement["schemaVersion"]) is not int
+        or measurement["schemaVersion"] != 1
+        or measurement["transactionId"] != transaction_id
+    ):
+        raise HarnessError("Windows installation media log is not bound to the transaction")
+    if measurement["miniIsoSha256"] != live_iso_sha.lower():
+        raise HarnessError("Windows installation media log mini-ISO SHA-256 does not match plan")
+    if (
+        not re.fullmatch(r"[0-9a-f]{40}", expected_source_commit)
+        or measurement["sourceCommit"] != expected_source_commit
+    ):
+        raise HarnessError("Windows installation media log source does not match the authorized revision")
+    report["installer_mini_iso_sha256"] = measurement["miniIsoSha256"]
+    report["installer_mini_iso_source_commit"] = measurement["sourceCommit"]
+    report["windows_install_log_sha256"] = report.pop("media_log_sha256")
     geometry_ok, geometry_errors = guest_seed.verify_plan_geometry(
         plan, disk_size_bytes=disk_size_bytes
     )
@@ -2502,6 +2554,7 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
             guest_ok = windows and matched_all and shutdown_event is not None
             offline_error = None
             identity_error = None
+            product_provenance_pending = False
             identity_observation: dict[str, str] | None = None
             if guest_ok:
                 try:
@@ -2543,6 +2596,7 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
                     )
                     checkpoint_verified = True
                     if phase.name == "base_windows_boot" and run_product:
+                        product_provenance_pending = True
                         product_run, product_errors = guest_seed.parse_product_run(
                             serial_log.read_text(encoding="utf-8", errors="replace"),
                             run_id=run_id,
@@ -2557,6 +2611,19 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
                             raise HarnessError(
                                 "Host documents disagree with the in-guest transaction"
                             )
+                        if owned_chain is None:
+                            raise HarnessError("A product run requires the owned backing image")
+                        documents = offline_recovery_documents(guest_overlay, transaction_id)
+                        executed_product = verify_executed_product(
+                            product_run,
+                            documents,
+                            expected_exe_sha256=product_report["sha256"],
+                            expected_distro=args.distro,
+                            expected_source_commit=candidate_head or base_sha or "",
+                            expected_distro_iso_sha256=iso_sha_verified or "",
+                            disk_size_bytes=owned_chain.virtual_size,
+                        )
+                        product_provenance_pending = False
                     if phase.name == "base_windows_boot" and process_identity is None:
                         pre_linux_blocker = "checkpoint_process_identity_missing"
                     if phase.name == "base_windows_boot" and process_identity is not None:
@@ -2606,21 +2673,7 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
                             pre_linux_blocker = getattr(exc, "reason", type(exc).__name__)
                         else:
                             pre_linux_verified = True
-                            if run_product and product_run is not None:
-                                if owned_chain is None:
-                                    raise HarnessError(
-                                        "A product run requires the owned backing image"
-                                    )
-                                documents = offline_recovery_documents(
-                                    guest_overlay, product_run["transaction_id"]
-                                )
-                                executed_product = verify_executed_product(
-                                    product_run,
-                                    documents,
-                                    expected_exe_sha256=product_report["sha256"],
-                                    expected_distro=args.distro,
-                                    disk_size_bytes=owned_chain.virtual_size,
-                                )
+                            if executed_product is not None:
                                 controller_ack = checkpoint_controller.build_controller_checkpoint_ack(
                                     run_id=run_id,
                                     accepted_ack=executed_product["accepted_ack"],
@@ -2653,6 +2706,9 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
                     matched_all = False
                     if identity_error:
                         missing.append("windows_identity")
+                    elif product_provenance_pending:
+                        pre_linux_blocker = "product_provenance_failed"
+                        missing.append(pre_linux_blocker)
                     else:
                         offline_error = f"{type(exc).__name__}: {exc}"
                         missing.append("offline_bcd")
@@ -2668,6 +2724,8 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
                 diagnosis = "ok"
             elif identity_error:
                 diagnosis = "windows_identity_failed"
+            elif product_provenance_pending:
+                diagnosis = "product_provenance_failed"
             elif offline_error:
                 diagnosis = "offline_bcd_failed"
             elif "windows_clean_shutdown" in missing:
@@ -2991,6 +3049,13 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
                 for item in phase_results if item.get("network_isolation")
             )
         )
+        installer_iso_provenance = _extract_installer_iso_provenance(
+            phase_results,
+            distro_iso_sha256=iso_sha_verified,
+            candidate_head=candidate_head,
+            base_sha=base_sha,
+            product_report=product_report,
+        )
         full_verified = (
             all_phases_ok
             and network_isolation_verified
@@ -3009,6 +3074,7 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
             and product_report.get("ack_consumed") is True
             and product_report.get("product_exit_code") == 0
             and bool(checkpoint_chain and checkpoint_chain.get("verified"))
+            and bool(installer_iso_provenance.get("verified"))
             and bool(update_evidence.get("verified"))
             and post_uninstall_verified
         )
@@ -3046,6 +3112,8 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
                 "checkpoints": {name: item.receipt() for name, item in checkpoints.items()},
             },
             "iso_sha256_verified": iso_sha_verified,
+            "distro_iso_sha256": iso_sha_verified,
+            "installer_iso_provenance": installer_iso_provenance,
             "pre_linux_checkpoint": (
                 pre_linux_checkpoint.receipt() if pre_linux_checkpoint is not None else None
             ),
@@ -3081,6 +3149,120 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
         }
         receipt_path.write_text(json.dumps(receipt, indent=2, sort_keys=True) + "\n", encoding="utf-8")
         return receipt
+
+
+def _extract_installer_iso_provenance(
+    phase_results: list[dict[str, Any]],
+    *,
+    distro_iso_sha256: str | None,
+    candidate_head: str | None,
+    base_sha: str | None,
+    product_report: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Bind actual Libertix mini-ISO provenance to the authenticated plan.
+
+    Reuses ``product_report["plan"]["distribution"]["liveIsoSha256"]`` produced
+    by ``offline_recovery_documents()`` + ``verify_executed_product()`` rather
+    than accepting an optional parallel digest parameter. Never substitutes
+    ``distro_iso_sha256`` (e.g. Linux Mint ISO) for mini-ISO provenance.
+    """
+    build_record = re.compile(
+        r"^LIBERTIX stage=[a-z0-9-]+ build=([0-9]{8}-[0-9]{6}-[0-9a-f]{7,40})"
+        r" source_commit=([0-9a-f]{40})\s*$",
+        re.MULTILINE,
+    )
+    embedded_records: set[tuple[str, str]] = set()
+    installer_mini_iso_sha256: str | None = None
+    report = product_report if isinstance(product_report, dict) else {}
+    plan = report.get("plan") if isinstance(report.get("plan"), dict) else {}
+    distribution = plan.get("distribution") if isinstance(plan.get("distribution"), dict) else {}
+
+    raw_plan_live_sha = distribution.get("liveIsoSha256") or report.get("live_iso_sha256")
+    plan_live_iso_sha256 = (
+        raw_plan_live_sha.lower()
+        if isinstance(raw_plan_live_sha, str)
+        and re.fullmatch(r"[0-9a-fA-F]{64}", raw_plan_live_sha)
+        else None
+    )
+    raw_report_mini_sha = report.get("installer_mini_iso_sha256")
+    if isinstance(raw_report_mini_sha, str) and re.fullmatch(
+        r"[0-9a-fA-F]{64}", raw_report_mini_sha
+    ):
+        installer_mini_iso_sha256 = raw_report_mini_sha.lower()
+
+    for phase in phase_results:
+        if phase.get("phase") != "linux_install_handoff":
+            continue
+        serial_log = phase.get("serial_log")
+        if isinstance(serial_log, str):
+            try:
+                text = Path(serial_log).read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                continue
+            embedded_records.update(build_record.findall(text))
+    embedded_build_id, embedded_source_commit = (
+        next(iter(embedded_records)) if len(embedded_records) == 1 else (None, None)
+    )
+
+    authorized_source_commit = (
+        (candidate_head or "").strip()
+        or (str(report.get("candidate_sha") or "").strip())
+        or (base_sha or "").strip()
+        or None
+    )
+    commit_conflict = bool(
+        candidate_head
+        and report.get("candidate_sha")
+        and str(report.get("candidate_sha")).lower() != candidate_head.lower()
+    )
+    build_commit_suffix = (
+        embedded_build_id.rsplit("-", 1)[-1] if embedded_build_id else None
+    )
+    full_commit_match = bool(
+        not commit_conflict
+        and embedded_source_commit
+        and authorized_source_commit
+        and re.fullmatch(r"[0-9a-f]{40}", authorized_source_commit.lower())
+        and embedded_source_commit == authorized_source_commit.lower()
+    )
+    matches_authorized_commit = bool(
+        full_commit_match
+        and build_commit_suffix
+        and len(build_commit_suffix) >= 7
+        and authorized_source_commit
+        and authorized_source_commit.lower().startswith(build_commit_suffix.lower())
+    )
+    matches_plan_live_iso_sha256 = bool(
+        plan_live_iso_sha256
+        and installer_mini_iso_sha256
+        and installer_mini_iso_sha256 == plan_live_iso_sha256
+    )
+    verified = bool(
+        matches_plan_live_iso_sha256
+        and matches_authorized_commit
+        and report.get("installer_mini_iso_source_commit") == authorized_source_commit
+        and bool(report.get("windows_install_log_sha256"))
+        and (
+            distro_iso_sha256 is None
+            or installer_mini_iso_sha256.lower() != distro_iso_sha256.lower()
+        )
+    )
+    return {
+        "distro_iso_sha256": distro_iso_sha256,
+        "plan_live_iso_sha256": plan_live_iso_sha256,
+        "installer_mini_iso_sha256": installer_mini_iso_sha256,
+        "matches_plan_live_iso_sha256": matches_plan_live_iso_sha256,
+        "authorized_source_commit": authorized_source_commit,
+        "embedded_source_commit": embedded_source_commit,
+        "full_commit_match": full_commit_match,
+        "candidate_head": candidate_head,
+        "base_sha": base_sha,
+        "embedded_build_id": embedded_build_id,
+        "build_commit_suffix": build_commit_suffix,
+        "matches_authorized_commit": matches_authorized_commit,
+        "commit_conflict": commit_conflict or len(embedded_records) > 1,
+        "verified": verified,
+    }
 
 
 def _read_optional_json(path: str | None) -> dict[str, Any] | None:

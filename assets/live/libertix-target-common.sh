@@ -13,9 +13,21 @@ mount_target_runtime_filesystems() {
     mount --bind /dev/pts /mnt/target/dev/pts
     # EFI variable filesystem must be available inside the chroot so that
     # mokutil can read the Secure Boot state during EFI synchronization.
-    if [ -d /sys/firmware/efi ]; then
+    if [ -d /sys/firmware/efi/efivars ]; then
+        mountpoint -q /sys/firmware/efi/efivars || {
+            echo "Host efivars is not mounted" >&2
+            return 1
+        }
         mkdir -p /mnt/target/sys/firmware/efi/efivars
-        mount -t efivarfs none /mnt/target/sys/firmware/efi/efivars 2>/dev/null || true
+        if ! mountpoint -q /mnt/target/sys/firmware/efi/efivars; then
+            mount --bind /sys/firmware/efi/efivars /mnt/target/sys/firmware/efi/efivars || {
+                echo "Failed to bind-mount efivars into target chroot" >&2
+                return 1
+            }
+        fi
+    elif [ "${LIBERTIX_FIRMWARE_MODE:-}" = "uefi" ]; then
+        echo "Host /sys/firmware/efi/efivars is missing in UEFI mode" >&2
+        return 1
     fi
 }
 
@@ -186,7 +198,7 @@ run_target_configuration() {
 
 configure_target_system() {
     mark "130-target-system-config"
-    mount_target_runtime_filesystems
+    mount_target_runtime_filesystems || return 1
     write_target_fstab_or_die
     mount_target_windows_partitions_read_only
     install_target_configuration_payload
