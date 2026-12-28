@@ -422,3 +422,244 @@ def test_efi_sync_releases_only_its_own_mount(
     assert state.exists() == (initially_mounted or unmount_fails)
     if owner != "valid":
         assert (efi / "shimx64.efi").read_text(encoding="ascii") == "old-shimx64.efi\n"
+
+
+@pytest.mark.parametrize(
+    ("mode", "expected_message"),
+    [
+        ("missing", "mokutil is required"),
+        ("exit_error", "could not be read"),
+        ("empty", "is empty"),
+        ("ambiguous", "is ambiguous"),
+    ],
+)
+def test_efi_sync_fails_closed_on_unverifiable_mokutil_state(
+    tmp_path: Path, mode: str, expected_message: str
+) -> None:
+    environment, efi, _shim = create_efi_sync_fixture(
+        tmp_path,
+        secure_boot_enabled=False,
+        trusted=["2011"],
+        supported=["2011"],
+        firmware_authorities=["2011"],
+    )
+    commands = Path(environment["PATH"].split(os.pathsep, 1)[0])
+    mokutil = commands / "mokutil"
+    if mode == "missing":
+        # Mirror PATH without mokutil so system shims (such as pyenv python3)
+        # keep working while command -v mokutil fails.
+        restricted_bin = tmp_path / "restricted-bin"
+        restricted_bin.mkdir()
+        for directory in os.environ["PATH"].split(os.pathsep):
+            dir_path = Path(directory)
+            if not dir_path.is_dir():
+                continue
+            for entry in dir_path.iterdir():
+                if entry.name == "mokutil":
+                    continue
+                link = restricted_bin / entry.name
+                if not link.exists():
+                    link.symlink_to(entry)
+        mokutil.unlink()
+        environment["PATH"] = f"{commands}:{restricted_bin}"
+    elif mode == "exit_error":
+        write_executable(mokutil, "#!/bin/sh\nexit 1\n")
+    elif mode == "empty":
+        write_executable(mokutil, "#!/bin/sh\nexit 0\n")
+    elif mode == "ambiguous":
+        write_executable(mokutil, "#!/bin/sh\nprintf 'Platform is in Setup Mode\\n'\n")
+
+    # When PATH is restricted to test missing mokutil, invoke bash by absolute path.
+    result = subprocess.run(
+        ["/bin/bash", str(ROOT / "assets/live/libertix-sync-efi.sh")],
+        env=environment,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert result.returncode != 0
+    assert expected_message in result.stdout + result.stderr
+    assert (efi / "shimx64.efi").read_text(encoding="ascii") == "old-shimx64.efi\n"
+    assert not list((tmp_path / "history").iterdir())
+
+
+def _extract_efi_staging_block() -> str:
+    source = (ROOT / "assets/live/libertix-install-main.sh").read_text(encoding="utf-8")
+    start = source.index('if [ "${LIBERTIX_FIRMWARE_MODE:-}" = "uefi" ]; then\n')
+    end = source.index("\numount /mnt/iso", start)
+    return source[start:end]
+
+
+@pytest.mark.parametrize(
+    "scenario",
+    [
+        "all_installed",
+        "stage_missing_ok",
+        "missing_from_pool",
+        "multiple_pool_matches",
+        "copy_fails",
+        "sha_mismatch",
+    ],
+)
+def test_efi_package_staging_skips_installed_and_fails_closed(
+    tmp_path: Path, scenario: str
+) -> None:
+    block = _extract_efi_staging_block()
+    assert "grub-efi-amd64-unsigned" not in block
+    assert "2>/dev/null || true" not in block.split("find /mnt/iso/pool", 1)[1]
+    assert "cp --" in block
+
+    target = tmp_path / "mnt" / "target"
+    pool = tmp_path / "mnt" / "iso" / "pool" / "main"
+    target.mkdir(parents=True)
+    pool.mkdir(parents=True)
+    commands = tmp_path / "bin"
+    commands.mkdir()
+
+    deb_a = pool / "sbsigntool_0.9.4-1_amd64.deb"
+    deb_b = pool / "sbsigntool_0.9.4-2_amd64.deb"
+    if scenario in {"stage_missing_ok", "multiple_pool_matches", "copy_fails", "sha_mismatch"}:
+        deb_a.write_bytes(b"deb-payload-a")
+    if scenario == "multiple_pool_matches":
+        deb_b.write_bytes(b"deb-payload-b")
+
+    installed = (
+        {"shim-signed", "grub-efi-amd64-bin", "grub-efi-amd64-signed", "sbsigntool", "mokutil"}
+        if scenario == "all_installed"
+        else {"shim-signed", "grub-efi-amd64-bin", "grub-efi-amd64-signed", "mokutil"}
+    )
+    write_executable(
+        commands / "chroot",
+        f"""#!/bin/sh
+pkg="$5"
+case " {' '.join(sorted(installed))} " in
+  *" $pkg "*) printf 'install ok installed' ;;
+  *) printf 'unknown ok not-installed' ;;
+esac
+""",
+    )
+    if scenario == "copy_fails":
+        write_executable(commands / "cp", "#!/bin/sh\nexit 1\n")
+    elif scenario == "sha_mismatch":
+        write_executable(
+            commands / "sha256sum",
+            '#!/bin/sh\ncase "$1" in */debs/*) printf "deadbeef  %s\\n" "$1";; '
+            '*) printf "cafebabe  %s\\n" "$1";; esac\n',
+        )
+
+    rewritten = block.replace("/mnt/target", str(target)).replace("/mnt/iso", str(tmp_path / "mnt" / "iso"))
+    script = f"""#!/bin/bash
+set -Eeuo pipefail
+die() {{ echo "DIE: $*" >&2; exit 1; }}
+{rewritten}
+"""
+    environment = {
+        **os.environ,
+        "PATH": f"{commands}:{os.environ['PATH']}",
+        "LIBERTIX_FIRMWARE_MODE": "uefi",
+    }
+    result = subprocess.run(
+        ["/bin/bash", "-c", script],
+        env=environment,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    if scenario == "all_installed":
+        assert result.returncode == 0
+        assert not (target / "debs").exists()
+    elif scenario == "stage_missing_ok":
+        assert result.returncode == 0
+        assert (target / "debs" / deb_a.name).read_bytes() == b"deb-payload-a"
+        assert (target / "debs" / ".staged-packages").read_text(encoding="utf-8") == "sbsigntool\n"
+    else:
+        assert result.returncode != 0
+        assert "DIE:" in result.stderr
+
+
+@pytest.mark.parametrize(
+    ("firmware_mode", "esp_mounted", "dpkg_i_rc", "dpkg_cfg_rc", "post_status", "expect_ok"),
+    [
+        ("bios", True, 1, 1, "not-installed", True),
+        ("uefi", True, 0, 0, "install ok installed", False),
+        ("uefi", False, 1, 0, "install ok installed", False),
+        ("uefi", False, 0, 1, "install ok installed", False),
+        ("uefi", False, 0, 0, "install ok half-configured", False),
+        ("uefi", False, 0, 0, "install ok installed", True),
+    ],
+)
+def test_install_staged_efi_packages_fails_closed(
+    tmp_path: Path,
+    firmware_mode: str,
+    esp_mounted: bool,
+    dpkg_i_rc: int,
+    dpkg_cfg_rc: int,
+    post_status: str,
+    expect_ok: bool,
+) -> None:
+    source = (ROOT / "assets/live/configure-target-main.sh").read_text(encoding="utf-8")
+    func_start = source.index("install_staged_efi_packages() {")
+    func_end = source.index("\nmain() {", func_start)
+    func = source[func_start:func_end]
+    assert "|| echo \"WARNING" not in func
+    assert "2>/dev/null || true" not in func.replace(
+        "dpkg-query -W -f='${Status}' \"$pkg\" 2>/dev/null || true", ""
+    )
+
+    debs = tmp_path / "debs"
+    debs.mkdir()
+    (debs / "sbsigntool_0.9.4-1_amd64.deb").write_bytes(b"fake")
+    (debs / ".staged-packages").write_text("sbsigntool\n", encoding="utf-8")
+    commands = tmp_path / "bin"
+    commands.mkdir()
+    write_executable(
+        commands / "mountpoint",
+        f"#!/bin/sh\nexit {0 if esp_mounted else 1}\n",
+    )
+    write_executable(
+        commands / "dpkg",
+        f"""#!/bin/sh
+case "$1" in
+  -i) exit {dpkg_i_rc} ;;
+  --configure) exit {dpkg_cfg_rc} ;;
+  *) exit 1 ;;
+esac
+""",
+    )
+    write_executable(
+        commands / "dpkg-query",
+        f"#!/bin/sh\nprintf '{post_status}'\n",
+    )
+    rewritten = func.replace("/debs", str(debs))
+    script = f"#!/bin/bash\nset -Eeuo pipefail\n{rewritten}\ninstall_staged_efi_packages\n"
+    environment = {
+        **os.environ,
+        "PATH": f"{commands}:{os.environ['PATH']}",
+        "LIBERTIX_FIRMWARE_MODE": firmware_mode,
+    }
+    result = subprocess.run(
+        ["/bin/bash", "-c", script],
+        env=environment,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert (result.returncode == 0) == expect_ok
+    if firmware_mode == "uefi" and expect_ok:
+        assert not debs.exists()
+    else:
+        assert debs.exists()
+
+
+def test_target_mount_runtime_filesystems_bind_mounts_efivars_and_fails_closed() -> None:
+    source = (ROOT / "assets/live/libertix-target-common.sh").read_text(encoding="utf-8")
+    assert "mount --bind /sys/firmware/efi/efivars /mnt/target/sys/firmware/efi/efivars" in source
+    assert 'elif [ "${LIBERTIX_FIRMWARE_MODE:-}" = "uefi" ]; then' in source
+    assert "Host /sys/firmware/efi/efivars is missing in UEFI mode" in source
+    assert "2>/dev/null || true" not in source.split("mount_target_runtime_filesystems()", 1)[1].split(
+        "\n}", 1
+    )[0]
+
