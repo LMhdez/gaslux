@@ -408,6 +408,16 @@ if command -v stdbuf >/dev/null 2>&1; then
 else
     run_logged unsquashfs -f -d /mnt/target "$distribution_rootfs"
 fi
+if [ "$LIBERTIX_FIRMWARE_MODE" = "uefi" ] && [ -d /mnt/iso/pool ]; then
+    echo "Staging UEFI boot packages from installer ISO pool..."
+    mkdir -p /mnt/target/debs
+    find /mnt/iso/pool -type f \( \
+        -name 'shim-signed*.deb' \
+        -o -name 'grub-efi-amd64*.deb' \
+        -o -name 'sbsigntool*.deb' \
+        -o -name 'mokutil*.deb' \
+    \) -exec cp -f -- {} /mnt/target/debs/ \;
+fi
 umount /mnt/iso
 umount /mnt/windows
 complete_installation_state_step "live.distribution-extracted"
