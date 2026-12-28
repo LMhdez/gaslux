@@ -501,6 +501,7 @@ def test_target_mount_runtime_filesystems_bind_mounts_efivars_and_fails_closed()
         (False, False, "This system doesn't support Secure Boot", False),
         (True, True, "This system doesn't support Secure Boot", False),
         (False, True, "EFI variables are not supported on this system", False),
+        (False, True, "This system doesn't support Secure Boot\nSecureBoot enabled", False),
     ],
 )
 def test_efi_sync_non_secboot_ovmf_compatibility_stays_fail_closed(

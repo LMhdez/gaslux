@@ -1,11 +1,13 @@
 from __future__ import annotations
 
 import base64
+import hashlib
 import importlib.util
 import json
 from pathlib import Path
 
 import jsonschema
+import pytest
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import padding, rsa
 
@@ -19,6 +21,53 @@ def load_script(name: str, filename: str):
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
+
+
+def test_release_retry_reuses_verified_assets_and_rejects_conflicts(tmp_path, monkeypatch):
+    publisher = load_script("publish_release_assets", "publish-release-assets.py")
+    commit = "ab" * 20
+    tag = commit[:7]
+    filenames = ("libertix-installer-bios.iso", "libertix-installer-uefi.iso", f"Libertix-{tag}.zip")
+    files = [tmp_path / name for name in filenames]
+    for file in files:
+        file.write_bytes(file.name.encode())
+
+    def verified_asset(file):
+        digest = hashlib.sha256(file.read_bytes()).hexdigest()
+        return {"name": file.name, "state": "uploaded", "digest": f"sha256:{digest}"}
+
+    release = {
+        "id": 5, "tag_name": tag, "target_commitish": commit, "prerelease": True,
+        "draft": True, "assets": [verified_asset(files[0])],
+    }
+    writes = []
+
+    def api(*args):
+        if args[0] == "api":
+            return json.dumps([[release]])
+        writes.append(args[1])
+        if args[1] == "upload":
+            release["assets"].append(verified_asset(Path(args[-1])))
+        elif args[1] == "edit":
+            release["draft"] = False
+        else:
+            pytest.fail(f"unexpected release operation {args[1]}")
+        return ""
+
+    def remote(*args, **kwargs):
+        return "" if release["draft"] else f"{commit}\trefs/tags/{tag}\n"
+
+    monkeypatch.setattr(publisher, "gh", api)
+    monkeypatch.setattr(publisher.subprocess, "check_output", remote)
+    publisher.ensure_release("LMhdez/gaslux", tag, commit, "dev", files)
+    assert writes == ["upload", "upload", "edit"]
+    writes.clear()
+    publisher.ensure_release("LMhdez/gaslux", tag, commit, "dev", files)
+    assert not writes
+    release["assets"][0]["digest"] = "sha256:" + "0" * 64
+    with pytest.raises(RuntimeError, match="conflicting asset"):
+        publisher.ensure_release("LMhdez/gaslux", tag, commit, "dev", files)
+    assert not writes
 
 
 def test_release_config_matches_schema_and_packages_every_grub_icon() -> None:
@@ -182,7 +231,7 @@ def test_versioned_catalog_signature_is_pkcs1_sha256() -> None:
     )
 
 
-def test_installer_iso_provenance_separates_distro_iso_and_enforces_commit_binding() -> None:
+def test_installer_iso_provenance_separates_distro_iso_and_enforces_commit_binding(tmp_path: Path) -> None:
     import sys
 
     runner_path = REPO_ROOT / "auto_tests/tools/gaslux_vm_lifecycle_runner.py"
@@ -221,7 +270,7 @@ def test_installer_iso_provenance_separates_distro_iso_and_enforces_commit_bindi
         base_sha=None,
     )
     assert missing_mini["installer_mini_iso_sha256"] is None
-    assert missing_mini["matches_authorized_commit"] is True
+    assert missing_mini["matches_authorized_commit"] is False
     assert missing_mini["verified"] is False
 
     # Short build suffix WITHOUT full 40-char source_commit must fail closed.
@@ -301,15 +350,17 @@ def test_installer_iso_provenance_separates_distro_iso_and_enforces_commit_bindi
     assert no_plan_digest["matches_plan_live_iso_sha256"] is False
     assert no_plan_digest["verified"] is False
 
+    observed_serial = tmp_path / "handoff.serial"
+    observed_serial.write_text(
+        f"LIBERTIX stage=140-install-bootloader build=20261228-102000-1019a7c source_commit={head}\n",
+        encoding="utf-8",
+    )
     # Protected main run (candidate_head=None, base_sha=<commit>) must verify when bound to plan.
     main_ok = runner._extract_installer_iso_provenance(
         [
             {
                 "phase": "linux_install_handoff",
-                "qmp_error": (
-                    f"build=20261228-102000-1019a7c source_commit={head} "
-                    f"LIBERTIX_MINI_ISO_SHA256={mini_sha}"
-                ),
+                "serial_log": str(observed_serial),
             }
         ],
         distro_iso_sha256=mint_sha,
@@ -452,7 +503,7 @@ def test_installer_iso_provenance_separates_distro_iso_and_enforces_commit_bindi
         [
             {
                 "phase": "linux_install_handoff",
-                "qmp_error": f"LIBERTIX stage=140-install-bootloader build=20261228-102000-1019a7c source_commit={head}",
+                "serial_log": str(observed_serial),
             }
         ],
         distro_iso_sha256=mint_sha,

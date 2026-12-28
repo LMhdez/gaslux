@@ -188,6 +188,9 @@ Existing CI, unit tests, signed contracts, mocked ISOs and isolated QEMU/OVMF bo
 
 The upstream Libertix application and its releases are separate from Gaslux; see [the original Libertix project](https://github.com/ekimiateam/libertix). This repository currently still contains upstream-named executables, build artifacts and release settings while the product transition is in progress.
 
+Reusing local ISO files still requires the signed catalogue. The installer verifies
+`catalog.json` and its detached signature before trusting the expected hashes.
+
 ## Development and testing
 
 For the new visual identity, original logo, diagrams and suggested repository metadata, see the [Gaslux brand kit](docs/brand/README.md) and [brand metadata](docs/brand/metadata.json). These are documentation assets and do not rename the inherited Windows executable.

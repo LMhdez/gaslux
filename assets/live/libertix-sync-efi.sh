@@ -176,9 +176,9 @@ if [ "$mokutil_rc" -ne 0 ]; then
     # Non-SecureBoot OVMF firmware exposes real efivarfs (mounted) while
     # mokutil exits 255 with this exact message. Accept ONLY when efivarfs is
     # mounted AND the validated installation plan confirms Secure Boot is off.
-    if [ "$plan_secure_boot_enabled" = false ] \
+    if [ "$mokutil_rc" -eq 255 ] && [ "$plan_secure_boot_enabled" = false ] \
         && mountpoint -q "$efivars_mount" \
-        && grep -Fq "This system doesn't support Secure Boot" <<< "$secure_boot_state"; then
+        && [ "$secure_boot_state" = "This system doesn't support Secure Boot" ]; then
         echo "Firmware reports no Secure Boot support with efivarfs mounted and plan secureBootEnabled=false"
         secure_boot_enabled=false
     else
@@ -188,12 +188,16 @@ if [ "$mokutil_rc" -ne 0 ]; then
 elif [ -z "$secure_boot_state" ]; then
     echo "The active Secure Boot state is empty" >&2
     exit 1
-elif grep -Fqi "SecureBoot enabled" <<< "$secure_boot_state"; then
+elif [ "$secure_boot_state" = "SecureBoot enabled" ]; then
     secure_boot_enabled=true
-elif grep -Fqi "SecureBoot disabled" <<< "$secure_boot_state"; then
+elif [ "$secure_boot_state" = "SecureBoot disabled" ]; then
     secure_boot_enabled=false
 else
     echo "The active Secure Boot state is ambiguous: $secure_boot_state" >&2
+    exit 1
+fi
+if [ "$secure_boot_enabled" != "$plan_secure_boot_enabled" ]; then
+    echo "The active Secure Boot state differs from the validated installation plan" >&2
     exit 1
 fi
 

@@ -555,6 +555,9 @@ try {
     exit 1
 } finally {
     if ($verifiedLiveMedia) {
+        if ($verifiedLiveMedia.Mounted) {
+            Dismount-DiskImage -ImagePath $verifiedLiveMedia.Path -ErrorAction SilentlyContinue | Out-Null
+        }
         $verifiedLiveMedia.Stream.Dispose()
         Remove-Item -LiteralPath $verifiedLiveMedia.Path -Force -ErrorAction SilentlyContinue
     }

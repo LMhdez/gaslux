@@ -3162,10 +3162,12 @@ def _extract_installer_iso_provenance(
     than accepting an optional parallel digest parameter. Never substitutes
     ``distro_iso_sha256`` (e.g. Linux Mint ISO) for mini-ISO provenance.
     """
-    build_pattern = re.compile(r"\bbuild=([0-9]{8}-[0-9]{6}-[0-9a-f]{7,40})\b")
-    full_commit_pattern = re.compile(r"\bsource_commit=([0-9a-f]{40})\b")
-    embedded_build_id: str | None = None
-    embedded_source_commit: str | None = None
+    build_record = re.compile(
+        r"^LIBERTIX stage=[a-z0-9-]+ build=([0-9]{8}-[0-9]{6}-[0-9a-f]{7,40})"
+        r" source_commit=([0-9a-f]{40})\s*$",
+        re.MULTILINE,
+    )
+    embedded_records: set[tuple[str, str]] = set()
     installer_mini_iso_sha256: str | None = None
     report = product_report if isinstance(product_report, dict) else {}
     plan = report.get("plan") if isinstance(report.get("plan"), dict) else {}
@@ -3187,26 +3189,16 @@ def _extract_installer_iso_provenance(
     for phase in phase_results:
         if phase.get("phase") != "linux_install_handoff":
             continue
-        texts: list[str] = []
-        for field in (phase.get("qmp_error"), phase.get("stderr_tail")):
-            if isinstance(field, str):
-                texts.append(field)
-        if isinstance(phase.get("serial_log"), str):
-            log_path = Path(phase["serial_log"])
-            if log_path.is_file():
-                try:
-                    texts.append(log_path.read_text(encoding="utf-8", errors="replace"))
-                except OSError:
-                    pass
-        for text in texts:
-            if embedded_build_id is None:
-                match = build_pattern.search(text)
-                if match:
-                    embedded_build_id = match.group(1)
-            if embedded_source_commit is None:
-                commit_match = full_commit_pattern.search(text)
-                if commit_match:
-                    embedded_source_commit = commit_match.group(1).lower()
+        serial_log = phase.get("serial_log")
+        if isinstance(serial_log, str):
+            try:
+                text = Path(serial_log).read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                continue
+            embedded_records.update(build_record.findall(text))
+    embedded_build_id, embedded_source_commit = (
+        next(iter(embedded_records)) if len(embedded_records) == 1 else (None, None)
+    )
 
     authorized_source_commit = (
         (candidate_head or "").strip()
@@ -3264,7 +3256,7 @@ def _extract_installer_iso_provenance(
         "embedded_build_id": embedded_build_id,
         "build_commit_suffix": build_commit_suffix,
         "matches_authorized_commit": matches_authorized_commit,
-        "commit_conflict": commit_conflict,
+        "commit_conflict": commit_conflict or len(embedded_records) > 1,
         "verified": verified,
     }
 

@@ -31,6 +31,34 @@ env:
   SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
 
 jobs:
+  isolated_contracts:
+    name: Installation, provenance and release contracts
+    if: >-
+      github.event_name == 'pull_request' &&
+      github.event.pull_request.head.repo.full_name == 'LMhdez/gaslux' &&
+      github.event.pull_request.number == 726
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ env.SOURCE_SHA }}
+          persist-credentials: false
+      - name: Run release, firmware and installation safety regressions
+        run: |
+          python3 -m pip install 'pytest==9.0.2' 'cryptography>=50,<51' \
+            jsonschema rfc3339-validator pyyaml pydantic-settings httpx
+          python3 -m pytest -q \
+            auto_tests/tests/test_release_metadata.py \
+            auto_tests/tests/test_published_release.py \
+            auto_tests/tests/test_installation_guards.py \
+            auto_tests/tests/test_installation_contracts.py \
+            auto_tests/tests/test_boot_maintenance.py \
+            auto_tests/tests/test_secure_boot_chain.py \
+            auto_tests/tests/test_preferred_boot_path.py
+
   build_isos:
     name: Build BIOS and UEFI mini-ISOs
     if: >-
@@ -40,6 +68,7 @@ jobs:
         github.event.pull_request.head.repo.full_name == 'LMhdez/gaslux' &&
         github.event.pull_request.number == 726))
     runs-on: ubuntu-24.04
+    timeout-minutes: 45
     permissions:
       contents: read
     outputs:
@@ -107,6 +136,7 @@ jobs:
         github.event.pull_request.head.repo.full_name == 'LMhdez/gaslux' &&
         github.event.pull_request.number == 726))
     runs-on: windows-2022
+    timeout-minutes: 25
     permissions:
       contents: read
     steps:
@@ -170,6 +200,17 @@ jobs:
         shell: powershell
         run: |
           $ErrorActionPreference = 'Stop'
+          if ($PSVersionTable.PSEdition -ne 'Desktop' -or
+              $PSVersionTable.PSVersion.Major -ne 5 -or $PSVersionTable.PSVersion.Minor -ne 1) {
+            throw 'Windows PowerShell 5.1 is required for the native safety contracts'
+          }
+          Get-ChildItem Scripts -Recurse -File -Include '*.ps1','*.psm1' | ForEach-Object {
+            $tokens = $null
+            $parseErrors = $null
+            $null = [System.Management.Automation.Language.Parser]::ParseFile(
+              $_.FullName, [ref]$tokens, [ref]$parseErrors)
+            if ($parseErrors) { throw ($parseErrors -join "`n") }
+          }
           $required = [version]'5.7.1'
           $pester = Get-Module -ListAvailable -Name Pester |
             Where-Object { $_.Version -ge $required } | Select-Object -First 1
@@ -215,6 +256,69 @@ jobs:
           path: ${{ runner.temp }}/wpf-out/Libertix-${{ steps.version.outputs.tag }}.zip
           if-no-files-found: error
           retention-days: 7
+
+  isolated_mini_iso_boot:
+    name: Boot the built mini-ISO with ${{ matrix.firmware }}
+    if: github.event_name == 'pull_request'
+    needs: build_isos
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        firmware: [bios, uefi, secureboot]
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: gaslux-mini-isos-${{ needs.build_isos.outputs.tag }}
+          path: ${{ runner.temp }}/iso-out
+      - name: Require the installer runner to start under real firmware
+        env:
+          FIRMWARE: ${{ matrix.firmware }}
+          COMMIT: ${{ needs.build_isos.outputs.commit }}
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends qemu-system-x86 ovmf
+          cd "$RUNNER_TEMP/iso-out"
+          sha256sum -c SHA256SUMS
+          options=()
+          iso=libertix-installer-bios.iso
+          case "$FIRMWARE" in
+            uefi)
+              iso=libertix-installer-uefi.iso
+              cp /usr/share/OVMF/OVMF_VARS_4M.fd vars.fd
+              options=(-drive if=pflash,format=raw,unit=0,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd
+                       -drive if=pflash,format=raw,unit=1,file=vars.fd)
+              ;;
+            secureboot)
+              iso=libertix-installer-uefi.iso
+              cp /usr/share/OVMF/OVMF_VARS_4M.ms.fd vars.fd
+              options=(-global driver=cfi.pflash01,property=secure,value=on
+                       -drive if=pflash,format=raw,unit=0,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.secboot.fd
+                       -drive if=pflash,format=raw,unit=1,file=vars.fd)
+              ;;
+          esac
+          accel=tcg
+          if [[ -r /dev/kvm && -w /dev/kvm ]]; then accel=kvm; fi
+          echo "Starting $FIRMWARE under $accel with no writable guest disk"
+          qemu-system-x86_64 -machine q35,smm=on -accel "$accel" -m 4096 -smp 2 \
+            -display none -monitor none -serial file:boot.serial -nic none \
+            -boot order=d -cdrom "$iso" "${options[@]}" &
+          qemu_pid=$!
+          trap 'kill "$qemu_pid" 2>/dev/null || true; wait "$qemu_pid" || true' EXIT
+          for attempt in {1..120}; do
+            if grep -Eq "^LIBERTIX stage=[^ ]+ build=[^ ]+ source_commit=$COMMIT\s*$" boot.serial 2>/dev/null; then
+              grep -m1 "^LIBERTIX .*source_commit=$COMMIT" boot.serial
+              exit 0
+            fi
+            kill -0 "$qemu_pid"
+            sleep 2
+          done
+          tail -n 40 boot.serial
+          exit 1
 
   isolated_publication:
     name: Sign real build artifacts and verify isolated Pages recovery
