@@ -117,6 +117,10 @@ build_id() {
     cat /etc/libertix-build-id 2>/dev/null || echo "unknown"
 }
 
+source_commit() {
+    cat /etc/libertix-source-commit 2>/dev/null || echo "unknown"
+}
+
 stage_label() {
     libertix_stage_label "$1"
 }
@@ -268,7 +272,7 @@ render_serial_status() {
     lines="$(important_tail)"
     [ -n "$lines" ] || lines="$(tail -8 "$LOG" 2>/dev/null || true)"
     {
-        printf 'LIBERTIX stage=%s build=%s\n' "$(current_stage)" "$(build_id)"
+        printf 'LIBERTIX stage=%s build=%s source_commit=%s\n' "$(current_stage)" "$(build_id)" "$(source_commit)"
         printf '%s\n' "$lines"
     } > /dev/ttyS0 2>/dev/null || true
 }

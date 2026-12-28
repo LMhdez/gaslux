@@ -74,7 +74,7 @@ jobs:
           retention-days: 7
 
   build_wpf:
-    name: Build Windows executable archive
+    name: Build, test and package Windows standalone executable
     if: github.ref == 'refs/heads/main'
     needs: build_isos
     runs-on: windows-2022
@@ -87,7 +87,7 @@ jobs:
           ref: ${{ needs.build_isos.outputs.commit }}
           persist-credentials: false
 
-      - name: Build Libertix.exe with exact version stamp
+      - name: Stamp source revision in the executable
         env:
           CHANNEL: ${{ inputs.channel }}
           TAG: ${{ needs.build_isos.outputs.tag }}
@@ -95,16 +95,51 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $version = if ($env:CHANNEL -eq 'dev') { "dev_$env:TAG" } else { $env:TAG }
+          foreach ($file in @('Properties\AssemblyInfo.cs', 'Standalone\AssemblyInfo.cs')) {
+            $text = [IO.File]::ReadAllText($file)
+            $expected = 'AssemblyInformationalVersion("dev_0000000")'
+            if (-not $text.Contains($expected)) {
+              throw "Version placeholder missing in $file"
+            }
+            $updated = $text.Replace($expected, "AssemblyInformationalVersion(`"$version`")")
+            [IO.File]::WriteAllText($file, $updated)
+          }
+
+      - name: Build solution and run C# contract tests
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
           $msbuild = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" `
             -latest -requires Microsoft.Component.MSBuild -find MSBuild\**\Bin\MSBuild.exe | Select-Object -First 1
           if (-not $msbuild) { throw "MSBuild not found" }
-          & $msbuild Libertix.csproj /p:Configuration=Release /p:InformationalVersion=$version /restore
+          & $msbuild Libertix.sln /p:Configuration=Release /restore
+          if ($LASTEXITCODE -ne 0) { throw "MSBuild failed" }
+          dotnet test Libertix.Tests\Libertix.Tests.csproj -c Release --no-build --nologo
+          if ($LASTEXITCODE -ne 0) { throw "Libertix.Tests failed" }
+
+      - name: Package standalone Libertix.exe and verify archive
+        env:
+          TAG: ${{ needs.build_isos.outputs.tag }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $exe = 'Standalone\bin\Release\Libertix.exe'
+          if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) {
+            throw "Standalone executable missing: $exe"
+          }
           $outDir = Join-Path $env:RUNNER_TEMP 'wpf-out'
           New-Item -ItemType Directory -Force -Path $outDir | Out-Null
-          $exe = Join-Path 'bin\Release' 'Libertix.exe'
-          if (-not (Test-Path -LiteralPath $exe)) { throw "Built Libertix.exe missing" }
           $zip = Join-Path $outDir "Libertix-$env:TAG.zip"
-          Compress-Archive -Path $exe -DestinationPath $zip -Force
+          Compress-Archive -LiteralPath $exe -DestinationPath $zip -Force
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $archive = [IO.Compression.ZipFile]::OpenRead($zip)
+          try {
+            if ($archive.Entries.Count -ne 1 -or $archive.Entries[0].FullName -ne 'Libertix.exe') {
+              throw "Unexpected archive entries: $($archive.Entries.FullName -join ', ')"
+            }
+          } finally {
+            $archive.Dispose()
+          }
 
       - name: Upload real Windows archive
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -115,7 +150,7 @@ jobs:
           retention-days: 7
 
   sign_and_publish:
-    name: Generate, sign and publish release metadata
+    name: Generate, sign and publish release and GitHub Pages metadata
     if: github.ref == 'refs/heads/main'
     needs: [build_isos, build_wpf]
     runs-on: ubuntu-24.04
@@ -142,11 +177,14 @@ jobs:
           name: gaslux-wpf-${{ needs.build_isos.outputs.tag }}
           path: ${{ runner.temp }}/release-in/wpf
 
-      - name: Verify support artifacts and mini-ISO checksums
+      - name: Verify mini-ISO checksums and stage verified support artifacts
         run: |
           set -euo pipefail
           (cd "$RUNNER_TEMP/release-in/isos" && sha256sum -c SHA256SUMS)
-          python3 iso-tools/prepare-support-artifacts.py --verify-only
+          python3 iso-tools/prepare-support-artifacts.py \
+            --catalog Scripts/config/Libertix.Artifacts.json \
+            --source-dir auto_tests/app/filepool \
+            --output-dir "$RUNNER_TEMP/release-support"
 
       - name: Generate and sign catalog.json and releases.json
         env:
@@ -173,10 +211,10 @@ jobs:
             --bios-iso "$RUNNER_TEMP/release-in/isos/libertix-installer-bios.iso" \
             --uefi-iso "$RUNNER_TEMP/release-in/isos/libertix-installer-uefi.iso" \
             --wpf-zip "$RUNNER_TEMP/release-in/wpf/Libertix-$TAG.zip" \
-            --aria2-archive auto_tests/app/filepool/aria2-64.zip \
-            --ext4-driver auto_tests/app/filepool/ext4-win-driver.exe \
-            --grub4dos-loader auto_tests/app/filepool/grldr \
-            --grub4dos-mbr auto_tests/app/filepool/grldr.mbr \
+            --aria2-archive "$RUNNER_TEMP/release-support/aria2-64.zip" \
+            --ext4-driver "$RUNNER_TEMP/release-support/ext4-win-driver.exe" \
+            --grub4dos-loader "$RUNNER_TEMP/release-support/grldr" \
+            --grub4dos-mbr "$RUNNER_TEMP/release-support/grldr.mbr" \
             --output-dir "$RUNNER_TEMP/release-metadata"
 
           python3 iso-tools/sign-release-metadata.py \
@@ -197,7 +235,7 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-      - name: Publish GitHub Release assets
+      - name: Publish immutable GitHub Release assets
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.build_isos.outputs.tag }}
@@ -205,6 +243,10 @@ jobs:
           COMMIT: ${{ needs.build_isos.outputs.commit }}
         run: |
           set -euo pipefail
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release tag $TAG already exists; refusing to overwrite immutable release" >&2
+            exit 1
+          fi
           prerelease_flag=()
           if [ "$CHANNEL" = "dev" ]; then
             prerelease_flag=(--prerelease)
@@ -217,3 +259,37 @@ jobs:
             "$RUNNER_TEMP/release-in/isos/libertix-installer-bios.iso" \
             "$RUNNER_TEMP/release-in/isos/libertix-installer-uefi.iso" \
             "$RUNNER_TEMP/release-in/wpf/Libertix-$TAG.zip"
+
+      - name: Publish signed channel metadata and support files to gh-pages
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          CHANNEL: ${{ inputs.channel }}
+          COMMIT: ${{ needs.build_isos.outputs.commit }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/pages-branch"
+          if git ls-remote --exit-code --heads origin gh-pages >/dev/null 2>&1; then
+            git fetch --depth=1 origin gh-pages
+            git worktree add "$RUNNER_TEMP/pages-branch" FETCH_HEAD
+            git -C "$RUNNER_TEMP/pages-branch" checkout -B gh-pages
+          else
+            git worktree add --detach "$RUNNER_TEMP/pages-branch"
+            git -C "$RUNNER_TEMP/pages-branch" checkout --orphan gh-pages
+            git -C "$RUNNER_TEMP/pages-branch" rm -rf . >/dev/null 2>&1 || true
+          fi
+          install -d -m 0755 "$RUNNER_TEMP/pages-branch/$CHANNEL"
+          for file in aria2-64.zip ext4-win-driver.exe grldr grldr.mbr; do
+            install -m 0644 "$RUNNER_TEMP/release-support/$file" "$RUNNER_TEMP/pages-branch/$CHANNEL/$file"
+          done
+          for file in catalog.json catalog.json.sig releases.json releases.json.sig; do
+            install -m 0644 "$RUNNER_TEMP/release-metadata/$file" "$RUNNER_TEMP/pages-branch/$CHANNEL/$file"
+          done
+          git -C "$RUNNER_TEMP/pages-branch" config user.name "github-actions[bot]"
+          git -C "$RUNNER_TEMP/pages-branch" config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git -C "$RUNNER_TEMP/pages-branch" add -- "$CHANNEL"
+          if ! git -C "$RUNNER_TEMP/pages-branch" diff --cached --quiet; then
+            git -C "$RUNNER_TEMP/pages-branch" commit -m "Publish $CHANNEL metadata for $COMMIT"
+            git -C "$RUNNER_TEMP/pages-branch" push origin gh-pages
+          fi
+          gh api --method POST "repos/$GH_REPO/pages/builds"

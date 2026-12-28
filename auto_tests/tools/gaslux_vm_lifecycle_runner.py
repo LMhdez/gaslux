@@ -3100,17 +3100,22 @@ def _extract_installer_iso_provenance(
     candidate_head: str | None,
     base_sha: str | None,
     product_report: dict[str, Any] | None = None,
+    expected_mini_iso_sha256: str | None = None,
 ) -> dict[str, Any]:
     """Capture actual Libertix mini-ISO provenance separately from distro ISO digest.
 
     Never substitutes ``distro_iso_sha256`` (e.g. Linux Mint ISO) for the
-    Libertix installer mini-ISO digest.
+    Libertix installer mini-ISO digest. Requires full 40-character commit
+    identity (a short build suffix alone is insufficient proof) and validates
+    against ``expected_mini_iso_sha256`` when provided by a trusted catalogue.
     """
     build_pattern = re.compile(r"\bbuild=([0-9]{8}-[0-9]{6}-[0-9a-f]{7,40})\b")
+    full_commit_pattern = re.compile(r"\bsource_commit=([0-9a-f]{40})\b")
     mini_iso_sha_pattern = re.compile(
         r"\b(?:LIBERTIX_MINI_ISO_SHA256|installer_mini_iso_sha256)=([0-9a-fA-F]{64})\b"
     )
     embedded_build_id: str | None = None
+    embedded_source_commit: str | None = None
     installer_mini_iso_sha256: str | None = None
     report = product_report if isinstance(product_report, dict) else {}
     raw_report_mini_sha = report.get("installer_mini_iso_sha256")
@@ -3138,6 +3143,10 @@ def _extract_installer_iso_provenance(
                 match = build_pattern.search(text)
                 if match:
                     embedded_build_id = match.group(1)
+            if embedded_source_commit is None:
+                commit_match = full_commit_pattern.search(text)
+                if commit_match:
+                    embedded_source_commit = commit_match.group(1).lower()
             if installer_mini_iso_sha256 is None:
                 sha_match = mini_iso_sha_pattern.search(text)
                 if sha_match:
@@ -3153,23 +3162,41 @@ def _extract_installer_iso_provenance(
     )
     commit_conflict = bool(
         candidate_head
-        and base_sha
         and report.get("candidate_sha")
         and str(report.get("candidate_sha")).lower() != candidate_head.lower()
     )
     build_commit_suffix = (
         embedded_build_id.rsplit("-", 1)[-1] if embedded_build_id else None
     )
-    matches_authorized_commit = bool(
+    full_commit_match = bool(
         not commit_conflict
+        and embedded_source_commit
+        and authorized_source_commit
+        and re.fullmatch(r"[0-9a-f]{40}", authorized_source_commit.lower())
+        and embedded_source_commit == authorized_source_commit.lower()
+    )
+    matches_authorized_commit = bool(
+        full_commit_match
         and build_commit_suffix
         and len(build_commit_suffix) >= 7
         and authorized_source_commit
         and authorized_source_commit.lower().startswith(build_commit_suffix.lower())
     )
+    expected_norm = (
+        expected_mini_iso_sha256.lower()
+        if isinstance(expected_mini_iso_sha256, str)
+        and re.fullmatch(r"[0-9a-fA-F]{64}", expected_mini_iso_sha256)
+        else None
+    )
+    matches_expected_catalog_digest = (
+        installer_mini_iso_sha256 == expected_norm
+        if expected_norm is not None
+        else True
+    )
     verified = bool(
         installer_mini_iso_sha256
         and matches_authorized_commit
+        and matches_expected_catalog_digest
         and (
             distro_iso_sha256 is None
             or installer_mini_iso_sha256.lower() != distro_iso_sha256.lower()
@@ -3178,7 +3205,13 @@ def _extract_installer_iso_provenance(
     return {
         "distro_iso_sha256": distro_iso_sha256,
         "installer_mini_iso_sha256": installer_mini_iso_sha256,
+        "expected_mini_iso_sha256": expected_norm,
+        "matches_expected_catalog_digest": (
+            matches_expected_catalog_digest if expected_norm is not None else None
+        ),
         "authorized_source_commit": authorized_source_commit,
+        "embedded_source_commit": embedded_source_commit,
+        "full_commit_match": full_commit_match,
         "candidate_head": candidate_head,
         "base_sha": base_sha,
         "embedded_build_id": embedded_build_id,

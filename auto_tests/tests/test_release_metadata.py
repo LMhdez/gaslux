@@ -210,7 +210,12 @@ def test_installer_iso_provenance_separates_distro_iso_and_enforces_commit_bindi
 
     # Missing mini-ISO digest must NOT fall back to distro_iso_sha256.
     missing_mini = runner._extract_installer_iso_provenance(
-        [{"phase": "linux_install_handoff", "qmp_error": "build=20261228-102000-1019a7c"}],
+        [
+            {
+                "phase": "linux_install_handoff",
+                "qmp_error": f"build=20261228-102000-1019a7c source_commit={head}",
+            }
+        ],
         distro_iso_sha256=mint_sha,
         candidate_head=head,
         base_sha=None,
@@ -219,12 +224,30 @@ def test_installer_iso_provenance_separates_distro_iso_and_enforces_commit_bindi
     assert missing_mini["matches_authorized_commit"] is True
     assert missing_mini["verified"] is False
 
+    # Short build suffix WITHOUT full 40-char source_commit must fail closed.
+    short_only = runner._extract_installer_iso_provenance(
+        [
+            {
+                "phase": "linux_install_handoff",
+                "qmp_error": f"build=20261228-102000-1019a7c LIBERTIX_MINI_ISO_SHA256={mini_sha}",
+            }
+        ],
+        distro_iso_sha256=mint_sha,
+        candidate_head=head,
+        base_sha=None,
+    )
+    assert short_only["full_commit_match"] is False
+    assert short_only["verified"] is False
+
     # Colliding distro and mini-ISO digests must fail closed.
     colliding = runner._extract_installer_iso_provenance(
         [
             {
                 "phase": "linux_install_handoff",
-                "qmp_error": f"build=20261228-102000-1019a7c LIBERTIX_MINI_ISO_SHA256={mint_sha}",
+                "qmp_error": (
+                    f"build=20261228-102000-1019a7c source_commit={head} "
+                    f"LIBERTIX_MINI_ISO_SHA256={mint_sha}"
+                ),
             }
         ],
         distro_iso_sha256=mint_sha,
@@ -233,21 +256,47 @@ def test_installer_iso_provenance_separates_distro_iso_and_enforces_commit_bindi
     )
     assert colliding["verified"] is False
 
+    # Digest mismatch against trusted catalogue expected_mini_iso_sha256 must fail closed.
+    wrong_catalog = runner._extract_installer_iso_provenance(
+        [
+            {
+                "phase": "linux_install_handoff",
+                "qmp_error": (
+                    f"build=20261228-102000-1019a7c source_commit={head} "
+                    f"LIBERTIX_MINI_ISO_SHA256={mini_sha}"
+                ),
+            }
+        ],
+        distro_iso_sha256=mint_sha,
+        candidate_head=head,
+        base_sha=None,
+        expected_mini_iso_sha256="f" * 64,
+    )
+    assert wrong_catalog["matches_expected_catalog_digest"] is False
+    assert wrong_catalog["verified"] is False
+
     # Protected main run (candidate_head=None, base_sha=<commit>) must verify when bound.
     main_ok = runner._extract_installer_iso_provenance(
         [
             {
                 "phase": "linux_install_handoff",
-                "qmp_error": f"build=20261228-102000-1019a7c LIBERTIX_MINI_ISO_SHA256={mini_sha}",
+                "qmp_error": (
+                    f"build=20261228-102000-1019a7c source_commit={head} "
+                    f"LIBERTIX_MINI_ISO_SHA256={mini_sha}"
+                ),
             }
         ],
         distro_iso_sha256=mint_sha,
         candidate_head=None,
         base_sha=head,
+        expected_mini_iso_sha256=mini_sha,
     )
     assert main_ok["authorized_source_commit"] == head
+    assert main_ok["embedded_source_commit"] == head
+    assert main_ok["full_commit_match"] is True
     assert main_ok["installer_mini_iso_sha256"] == mini_sha
     assert main_ok["distro_iso_sha256"] == mint_sha
+    assert main_ok["matches_expected_catalog_digest"] is True
     assert main_ok["verified"] is True
 
     # Conflicting candidate_head vs product_report.candidate_sha must fail closed.
@@ -255,7 +304,10 @@ def test_installer_iso_provenance_separates_distro_iso_and_enforces_commit_bindi
         [
             {
                 "phase": "linux_install_handoff",
-                "qmp_error": f"build=20261228-102000-1019a7c LIBERTIX_MINI_ISO_SHA256={mini_sha}",
+                "qmp_error": (
+                    f"build=20261228-102000-1019a7c source_commit={head} "
+                    f"LIBERTIX_MINI_ISO_SHA256={mini_sha}"
+                ),
             }
         ],
         distro_iso_sha256=mint_sha,
@@ -265,6 +317,76 @@ def test_installer_iso_provenance_separates_distro_iso_and_enforces_commit_bindi
     )
     assert conflict["commit_conflict"] is True
     assert conflict["verified"] is False
+
+
+def test_end_to_end_release_pipeline_with_disposable_key(tmp_path: Path) -> None:
+    prep = load_script("prepare_support_e2e", "prepare-support-artifacts.py")
+    gen = load_script("generate_meta_e2e", "generate-release-metadata.py")
+    signer = load_script("sign_meta_e2e", "sign-release-metadata.py")
+
+    support_dir = tmp_path / "support"
+    staged = prep.stage_support_artifacts(
+        REPO_ROOT / "Scripts/config/Libertix.Artifacts.json",
+        REPO_ROOT / "auto_tests/app/filepool",
+        support_dir,
+    )
+    assert len(staged) == 4
+
+    bios = tmp_path / "libertix-installer-bios.iso"
+    uefi = tmp_path / "libertix-installer-uefi.iso"
+    wpf = tmp_path / "Libertix-a881918.zip"
+    bios.write_bytes(b"bios-e2e")
+    uefi.write_bytes(b"uefi-e2e")
+    wpf.write_bytes(b"wpf-e2e")
+    commit = "a881918" + "0" * 33
+
+    config = gen.load_config(REPO_ROOT / "release-config.json")
+    catalog, releases = gen.generate_metadata(
+        config,
+        channel="dev",
+        tag="a881918",
+        commit=commit,
+        bios_iso=bios,
+        uefi_iso=uefi,
+        wpf_zip=wpf,
+        aria2_archive=support_dir / "aria2-64.zip",
+        ext4_driver=support_dir / "ext4-win-driver.exe",
+        grub4dos_loader=support_dir / "grldr",
+        grub4dos_mbr=support_dir / "grldr.mbr",
+        published_at="2026-12-28T11:00:00Z",
+    )
+    out = tmp_path / "meta"
+    gen.write_json(out / "catalog.json", catalog)
+    gen.write_json(out / "releases.json", releases)
+
+    private_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    nums = private_key.public_key().public_numbers()
+    pub_xml = (
+        "<RSAKeyValue><Modulus>"
+        + base64.b64encode(nums.n.to_bytes((nums.n.bit_length() + 7) // 8, "big")).decode("ascii")
+        + "</Modulus><Exponent>"
+        + base64.b64encode(nums.e.to_bytes((nums.e.bit_length() + 7) // 8, "big")).decode("ascii")
+        + "</Exponent></RSAKeyValue>"
+    )
+    priv_path = tmp_path / "disp-priv.pem"
+    pub_path = tmp_path / "disp-pub.xml"
+    priv_path.write_bytes(
+        private_key.private_bytes(
+            serialization.Encoding.PEM,
+            serialization.PrivateFormat.PKCS8,
+            serialization.NoEncryption(),
+        )
+    )
+    pub_path.write_text(pub_xml, encoding="utf-8")
+
+    signer.sign_files(priv_path, pub_path, [out / "catalog.json", out / "releases.json"])
+    for name in ("catalog.json", "releases.json"):
+        sig = base64.b64decode((out / f"{name}.sig").read_text(encoding="ascii").strip(), validate=True)
+        private_key.public_key().verify(
+            sig, (out / name).read_bytes(), padding.PKCS1v15(), hashes.SHA256()
+        )
+    assert "LMhdez/gaslux" in (out / "catalog.json").read_text(encoding="utf-8")
+    assert "ekimiateam/libertix" not in (out / "catalog.json").read_text(encoding="utf-8")
 
 
 def test_tampered_catalog_payload_fails_signature_verification() -> None:
