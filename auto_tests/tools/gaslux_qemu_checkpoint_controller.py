@@ -2039,6 +2039,11 @@ def host_transaction_id(plan: dict[str, Any] | None,
         return None
     if not isinstance(state, dict) or state.get("planId") != plan_id:
         return None
-    if not isinstance(acknowledgement, dict) or acknowledgement.get("transactionId") != plan_id:
+    if not isinstance(acknowledgement, dict):
+        return None
+    ack_id = acknowledgement.get("transactionId")
+    if ack_id is None:
+        ack_id = acknowledgement.get("transaction_id")
+    if ack_id != plan_id:
         return None
     return plan_id

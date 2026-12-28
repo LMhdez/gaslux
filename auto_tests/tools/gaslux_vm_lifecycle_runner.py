@@ -2616,7 +2616,7 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
                                 executed_product = verify_executed_product(
                                     product_run,
                                     documents,
-                                    expected_exe_sha256=product_report["exe_sha256"],
+                                    expected_exe_sha256=product_report["sha256"],
                                     expected_distro=args.distro,
                                     disk_size_bytes=owned_chain.virtual_size,
                                 )
