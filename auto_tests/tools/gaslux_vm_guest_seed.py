@@ -1159,11 +1159,6 @@ Write-WindowsIdentityObservation
 if ($SchedulePostUninstall -and ($Phase -ne "return" -or $ScheduleReturn)) {
   throw "Invalid post-uninstall scheduling phase"
 }
-if ($ScheduleReturn) {
-  $stage = "schedule"
-  if ($Phase -ne "baseline") { throw "Invalid scheduling phase" }
-  Register-NextCollector "return" -Replace:$SkipFirstBootSettle
-}
 
 # Measure every field before reporting a terminal error. The host stops
 # QEMU on GASLUX_COLLECTOR_ERROR, so send all diagnostic details first.
@@ -1217,6 +1212,11 @@ foreach ($field in $checks.Keys) {
   Send-Serial "GASLUX_INTEGRITY_$field=$($hashes[$field])"
 }
 
+if ($ScheduleReturn) {
+  $stage = "schedule"
+  if ($Phase -ne "baseline") { throw "Invalid scheduling phase" }
+  Register-NextCollector "return" -Replace:$SkipFirstBootSettle
+}
 if ($SchedulePostUninstall) {
   $stage = "schedule"
   Register-NextCollector "post_uninstall" -Replace
