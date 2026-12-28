@@ -477,8 +477,18 @@ enable_first_boot_resize() {
     systemctl enable first-boot-resize.service
 }
 
+install_staged_efi_packages() {
+    [ -d /debs ] || return 0
+    ls /debs/*.deb >/dev/null 2>&1 || return 0
+    echo "Installing staged UEFI EFI packages from the installer ISO..."
+    dpkg -i /debs/*.deb || echo "WARNING: some staged EFI packages failed to install" >&2
+    dpkg --configure -a 2>/dev/null || true
+    rm -rf /debs
+}
+
 main() {
     assert_target_distribution_identity
+    install_staged_efi_packages
     configure_user
     configure_windows_mount
     configure_windows_readonly_request

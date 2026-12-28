@@ -408,6 +408,20 @@ if command -v stdbuf >/dev/null 2>&1; then
 else
     run_logged unsquashfs -f -d /mnt/target "$distribution_rootfs"
 fi
+# Stage UEFI EFI packages from the installer ISO pool before unmounting,
+# so the target has shim-signed, grub-efi-amd64-signed and sbsigntool
+# available when libertix-sync-efi runs in the target chroot.
+if [ "${LIBERTIX_FIRMWARE_MODE:-}" = "uefi" ]; then
+    echo "Staging UEFI EFI packages from the installer ISO pool..."
+    mkdir -p /mnt/target/debs
+    for pkg in shim-signed grub-efi-amd64 grub-efi-amd64-bin \
+               grub-efi-amd64-unsigned grub-efi-amd64-signed \
+               sbsigntool mokutil; do
+        find /mnt/iso/pool -type f -name "${pkg}_*.deb" \
+            -exec cp -t /mnt/target/debs/ {} + 2>/dev/null || true
+    done
+    echo "Staged $(ls /mnt/target/debs/*.deb 2>/dev/null | wc -l) EFI package(s)"
+fi
 umount /mnt/iso
 umount /mnt/windows
 complete_installation_state_step "live.distribution-extracted"
