@@ -79,7 +79,7 @@ class Settings(BaseSettings):
     release_dir_name: str = "Libertix-release"
     filepool_dir_name: str = "Libertix-filepool"
     filepool_base_url: str
-    published_dev_metadata_base_url: str = "https://ekimiateam.github.io/libertix/dev"
+    published_dev_metadata_base_url: str = "https://lmhdez.github.io/gaslux/dev"
     development_static_ipv4_prefix_length: int = Field(ge=1, le=30)
     development_static_ipv4_gateway: str
     development_dns_servers: tuple[str, ...] = Field(min_length=1)

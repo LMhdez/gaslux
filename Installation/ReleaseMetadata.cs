@@ -165,7 +165,7 @@ namespace Libertix.Installation
                 string.Equals(uri.Host, "github.com", StringComparison.OrdinalIgnoreCase) &&
                 string.Equals(
                     uri.AbsolutePath,
-                    "/ekimiateam/libertix/releases/tag/" + Uri.EscapeDataString(tag),
+                    "/LMhdez/gaslux/releases/tag/" + Uri.EscapeDataString(tag),
                     StringComparison.Ordinal) &&
                 string.IsNullOrEmpty(uri.Query) &&
                 string.IsNullOrEmpty(uri.Fragment) &&

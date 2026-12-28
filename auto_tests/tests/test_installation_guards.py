@@ -3292,7 +3292,7 @@ def test_filepool_defaults_to_a_signed_build_channel_and_supports_an_override() 
     app = read("App.xaml.cs")
     launch = read("auto_tests/app/scripts/launch_libertix_elevated.ps1")
 
-    assert 'GitHubPagesBaseUrl = "https://ekimiateam.github.io/libertix"' in build
+    assert 'GitHubPagesBaseUrl = "https://lmhdez.github.io/gaslux"' in build
     assert "return new FilepoolConfig(\n                build.MetadataBaseUrl," in filepool
     assert 'FilepoolOption = "--filepool-base-url"' in startup
     assert 'DevelopmentSshStaticIpOption = "--dev-ssh-static-ip"' in startup

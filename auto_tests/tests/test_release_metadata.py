@@ -93,7 +93,20 @@ def test_metadata_generator_separates_dev_and_main_channels(tmp_path: Path) -> N
     assert main_releases["latest"]["version"] == main_version
     assert main_releases["latest"]["notes"] == config["mainRelease"]["notes"]
     assert "/a881918/" in dev_catalog["artifacts"]["miniIso"]["bios"]["url"]
+    assert dev_catalog["artifacts"]["miniIso"]["uefi"]["url"].startswith(
+        "https://github.com/LMhdez/gaslux/releases/download/a881918/"
+    )
+    assert dev_releases["latest"]["releaseUrl"] == (
+        "https://github.com/LMhdez/gaslux/releases/tag/a881918"
+    )
     assert f"/{main_version}/" in main_catalog["artifacts"]["miniIso"]["bios"]["url"]
+    assert main_catalog["artifacts"]["miniIso"]["uefi"]["url"].startswith(
+        f"https://github.com/LMhdez/gaslux/releases/download/{main_version}/"
+    )
+    assert "ekimiateam/libertix" not in json.dumps(dev_catalog)
+    assert "ekimiateam/libertix" not in json.dumps(dev_releases)
+    assert "ekimiateam/libertix" not in json.dumps(main_catalog)
+    assert "ekimiateam/libertix" not in json.dumps(main_releases)
     assert (
         dev_catalog["artifacts"]["miniIso"]["bios"]["sha256"]
         == main_catalog["artifacts"]["miniIso"]["bios"]["sha256"]

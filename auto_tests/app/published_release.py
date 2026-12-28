@@ -111,7 +111,7 @@ def _validate_wpf_artifact(catalog: dict[str, object], tag: str) -> tuple[str, s
     size_bytes = wpf.get("sizeBytes")
     parsed = urlsplit(url) if isinstance(url, str) else None
     expected_name = f"Libertix-{tag}.zip"
-    expected_path = f"/ekimiateam/libertix/releases/download/{tag}/{expected_name}"
+    expected_path = f"/LMhdez/gaslux/releases/download/{tag}/{expected_name}"
     if (
         wpf.get("fileName") != expected_name
         or parsed is None

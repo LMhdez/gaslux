@@ -3046,6 +3046,9 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
                 "checkpoints": {name: item.receipt() for name, item in checkpoints.items()},
             },
             "iso_sha256_verified": iso_sha_verified,
+            "installer_iso_provenance": _extract_installer_iso_provenance(
+                phase_results, iso_sha_verified, candidate_head
+            ),
             "pre_linux_checkpoint": (
                 pre_linux_checkpoint.receipt() if pre_linux_checkpoint is not None else None
             ),
@@ -3081,6 +3084,52 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
         }
         receipt_path.write_text(json.dumps(receipt, indent=2, sort_keys=True) + "\n", encoding="utf-8")
         return receipt
+
+
+def _extract_installer_iso_provenance(
+    phase_results: list[dict[str, Any]],
+    iso_sha_verified: str | None,
+    candidate_head: str | None,
+) -> dict[str, Any]:
+    """Capture the embedded installer ISO build stamp seen during handoff."""
+    build_pattern = re.compile(r"\bbuild=([0-9]{8}-[0-9]{6}-[0-9a-f]{7,40})\b")
+    embedded_build_id: str | None = None
+    for phase in phase_results:
+        if phase.get("phase") != "linux_install_handoff":
+            continue
+        for field in (phase.get("qmp_error"), phase.get("stderr_tail")):
+            if isinstance(field, str):
+                match = build_pattern.search(field)
+                if match:
+                    embedded_build_id = match.group(1)
+                    break
+        if embedded_build_id is None and isinstance(phase.get("serial_log"), str):
+            log_path = Path(phase["serial_log"])
+            if log_path.is_file():
+                try:
+                    match = build_pattern.search(
+                        log_path.read_text(encoding="utf-8", errors="replace")
+                    )
+                    if match:
+                        embedded_build_id = match.group(1)
+                except OSError:
+                    pass
+    build_commit_suffix = (
+        embedded_build_id.rsplit("-", 1)[-1] if embedded_build_id else None
+    )
+    matches_candidate_head = bool(
+        build_commit_suffix
+        and candidate_head
+        and candidate_head.lower().startswith(build_commit_suffix.lower())
+    )
+    return {
+        "iso_sha256": iso_sha_verified,
+        "source_commit": candidate_head,
+        "embedded_build_id": embedded_build_id,
+        "build_commit_suffix": build_commit_suffix,
+        "matches_candidate_head": matches_candidate_head,
+        "verified": bool(iso_sha_verified and matches_candidate_head),
+    }
 
 
 def _read_optional_json(path: str | None) -> dict[str, Any] | None:

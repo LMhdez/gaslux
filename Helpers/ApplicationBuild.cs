@@ -6,7 +6,7 @@ namespace Libertix.Helpers
 {
     public sealed class ApplicationBuild
     {
-        public const string GitHubPagesBaseUrl = "https://ekimiateam.github.io/libertix";
+        public const string GitHubPagesBaseUrl = "https://lmhdez.github.io/gaslux";
         private static readonly Regex DevelopmentVersionPattern = new Regex(
             "^dev_(?<tag>[0-9a-f]{7})$",
             RegexOptions.CultureInvariant);
