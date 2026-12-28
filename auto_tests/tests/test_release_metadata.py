@@ -256,7 +256,7 @@ def test_installer_iso_provenance_separates_distro_iso_and_enforces_commit_bindi
     )
     assert colliding["verified"] is False
 
-    # Digest mismatch against trusted catalogue expected_mini_iso_sha256 must fail closed.
+    # Digest mismatch against authenticated plan distribution.liveIsoSha256 must fail closed.
     wrong_catalog = runner._extract_installer_iso_provenance(
         [
             {
@@ -270,12 +270,38 @@ def test_installer_iso_provenance_separates_distro_iso_and_enforces_commit_bindi
         distro_iso_sha256=mint_sha,
         candidate_head=head,
         base_sha=None,
-        expected_mini_iso_sha256="f" * 64,
+        product_report={
+            "plan": {
+                "distribution": {
+                    "liveIsoSha256": "f" * 64,
+                    "installerIsoSha256": mint_sha,
+                }
+            }
+        },
     )
-    assert wrong_catalog["matches_expected_catalog_digest"] is False
+    assert wrong_catalog["matches_plan_live_iso_sha256"] is False
     assert wrong_catalog["verified"] is False
 
-    # Protected main run (candidate_head=None, base_sha=<commit>) must verify when bound.
+    # Missing authenticated plan liveIsoSha256 must fail closed (no unauthenticated pass).
+    no_plan_digest = runner._extract_installer_iso_provenance(
+        [
+            {
+                "phase": "linux_install_handoff",
+                "qmp_error": (
+                    f"build=20261228-102000-1019a7c source_commit={head} "
+                    f"LIBERTIX_MINI_ISO_SHA256={mini_sha}"
+                ),
+            }
+        ],
+        distro_iso_sha256=mint_sha,
+        candidate_head=head,
+        base_sha=None,
+    )
+    assert no_plan_digest["plan_live_iso_sha256"] is None
+    assert no_plan_digest["matches_plan_live_iso_sha256"] is False
+    assert no_plan_digest["verified"] is False
+
+    # Protected main run (candidate_head=None, base_sha=<commit>) must verify when bound to plan.
     main_ok = runner._extract_installer_iso_provenance(
         [
             {
@@ -289,14 +315,22 @@ def test_installer_iso_provenance_separates_distro_iso_and_enforces_commit_bindi
         distro_iso_sha256=mint_sha,
         candidate_head=None,
         base_sha=head,
-        expected_mini_iso_sha256=mini_sha,
+        product_report={
+            "plan": {
+                "distribution": {
+                    "liveIsoSha256": mini_sha,
+                    "installerIsoSha256": mint_sha,
+                }
+            }
+        },
     )
     assert main_ok["authorized_source_commit"] == head
     assert main_ok["embedded_source_commit"] == head
     assert main_ok["full_commit_match"] is True
+    assert main_ok["plan_live_iso_sha256"] == mini_sha
     assert main_ok["installer_mini_iso_sha256"] == mini_sha
     assert main_ok["distro_iso_sha256"] == mint_sha
-    assert main_ok["matches_expected_catalog_digest"] is True
+    assert main_ok["matches_plan_live_iso_sha256"] is True
     assert main_ok["verified"] is True
 
     # Conflicting candidate_head vs product_report.candidate_sha must fail closed.
@@ -313,7 +347,15 @@ def test_installer_iso_provenance_separates_distro_iso_and_enforces_commit_bindi
         distro_iso_sha256=mint_sha,
         candidate_head=head,
         base_sha="c" * 40,
-        product_report={"candidate_sha": "d" * 40},
+        product_report={
+            "candidate_sha": "d" * 40,
+            "plan": {
+                "distribution": {
+                    "liveIsoSha256": mini_sha,
+                    "installerIsoSha256": mint_sha,
+                }
+            },
+        },
     )
     assert conflict["commit_conflict"] is True
     assert conflict["verified"] is False

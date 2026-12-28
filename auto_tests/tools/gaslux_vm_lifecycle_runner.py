@@ -1186,6 +1186,16 @@ def verify_executed_product(
     distribution = plan.get("distribution")
     if not isinstance(distribution, dict) or distribution.get("id") != expected_distro:
         raise HarnessError("The product plan distribution does not match the requested role")
+    live_iso_sha = distribution.get("liveIsoSha256")
+    installer_iso_sha = distribution.get("installerIsoSha256")
+    if not isinstance(live_iso_sha, str) or not re.fullmatch(r"[0-9a-fA-F]{64}", live_iso_sha):
+        raise HarnessError("The product plan is missing a valid distribution.liveIsoSha256")
+    if not isinstance(installer_iso_sha, str) or not re.fullmatch(r"[0-9a-fA-F]{64}", installer_iso_sha):
+        raise HarnessError("The product plan is missing a valid distribution.installerIsoSha256")
+    if live_iso_sha.lower() == installer_iso_sha.lower():
+        raise HarnessError("The product plan liveIsoSha256 must differ from installerIsoSha256")
+    report["live_iso_sha256"] = live_iso_sha.lower()
+    report["installer_iso_sha256"] = installer_iso_sha.lower()
     geometry_ok, geometry_errors = guest_seed.verify_plan_geometry(
         plan, disk_size_bytes=disk_size_bytes
     )
@@ -3100,14 +3110,13 @@ def _extract_installer_iso_provenance(
     candidate_head: str | None,
     base_sha: str | None,
     product_report: dict[str, Any] | None = None,
-    expected_mini_iso_sha256: str | None = None,
 ) -> dict[str, Any]:
-    """Capture actual Libertix mini-ISO provenance separately from distro ISO digest.
+    """Bind actual Libertix mini-ISO provenance to the authenticated plan.
 
-    Never substitutes ``distro_iso_sha256`` (e.g. Linux Mint ISO) for the
-    Libertix installer mini-ISO digest. Requires full 40-character commit
-    identity (a short build suffix alone is insufficient proof) and validates
-    against ``expected_mini_iso_sha256`` when provided by a trusted catalogue.
+    Reuses ``product_report["plan"]["distribution"]["liveIsoSha256"]`` produced
+    by ``offline_recovery_documents()`` + ``verify_executed_product()`` rather
+    than accepting an optional parallel digest parameter. Never substitutes
+    ``distro_iso_sha256`` (e.g. Linux Mint ISO) for mini-ISO provenance.
     """
     build_pattern = re.compile(r"\bbuild=([0-9]{8}-[0-9]{6}-[0-9a-f]{7,40})\b")
     full_commit_pattern = re.compile(r"\bsource_commit=([0-9a-f]{40})\b")
@@ -3118,6 +3127,16 @@ def _extract_installer_iso_provenance(
     embedded_source_commit: str | None = None
     installer_mini_iso_sha256: str | None = None
     report = product_report if isinstance(product_report, dict) else {}
+    plan = report.get("plan") if isinstance(report.get("plan"), dict) else {}
+    distribution = plan.get("distribution") if isinstance(plan.get("distribution"), dict) else {}
+
+    raw_plan_live_sha = distribution.get("liveIsoSha256") or report.get("live_iso_sha256")
+    plan_live_iso_sha256 = (
+        raw_plan_live_sha.lower()
+        if isinstance(raw_plan_live_sha, str)
+        and re.fullmatch(r"[0-9a-fA-F]{64}", raw_plan_live_sha)
+        else None
+    )
     raw_report_mini_sha = report.get("installer_mini_iso_sha256")
     if isinstance(raw_report_mini_sha, str) and re.fullmatch(
         r"[0-9a-fA-F]{64}", raw_report_mini_sha
@@ -3152,8 +3171,6 @@ def _extract_installer_iso_provenance(
                 if sha_match:
                     installer_mini_iso_sha256 = sha_match.group(1).lower()
 
-    # Bind to the exact authorized product source commit: candidate_head on
-    # candidate runs, or base_sha on protected main runs.
     authorized_source_commit = (
         (candidate_head or "").strip()
         or (str(report.get("candidate_sha") or "").strip())
@@ -3182,21 +3199,14 @@ def _extract_installer_iso_provenance(
         and authorized_source_commit
         and authorized_source_commit.lower().startswith(build_commit_suffix.lower())
     )
-    expected_norm = (
-        expected_mini_iso_sha256.lower()
-        if isinstance(expected_mini_iso_sha256, str)
-        and re.fullmatch(r"[0-9a-fA-F]{64}", expected_mini_iso_sha256)
-        else None
-    )
-    matches_expected_catalog_digest = (
-        installer_mini_iso_sha256 == expected_norm
-        if expected_norm is not None
-        else True
+    matches_plan_live_iso_sha256 = bool(
+        plan_live_iso_sha256
+        and installer_mini_iso_sha256
+        and installer_mini_iso_sha256 == plan_live_iso_sha256
     )
     verified = bool(
-        installer_mini_iso_sha256
+        matches_plan_live_iso_sha256
         and matches_authorized_commit
-        and matches_expected_catalog_digest
         and (
             distro_iso_sha256 is None
             or installer_mini_iso_sha256.lower() != distro_iso_sha256.lower()
@@ -3204,11 +3214,9 @@ def _extract_installer_iso_provenance(
     )
     return {
         "distro_iso_sha256": distro_iso_sha256,
+        "plan_live_iso_sha256": plan_live_iso_sha256,
         "installer_mini_iso_sha256": installer_mini_iso_sha256,
-        "expected_mini_iso_sha256": expected_norm,
-        "matches_expected_catalog_digest": (
-            matches_expected_catalog_digest if expected_norm is not None else None
-        ),
+        "matches_plan_live_iso_sha256": matches_plan_live_iso_sha256,
         "authorized_source_commit": authorized_source_commit,
         "embedded_source_commit": embedded_source_commit,
         "full_commit_match": full_commit_match,

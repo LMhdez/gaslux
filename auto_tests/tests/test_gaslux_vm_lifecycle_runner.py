@@ -2094,7 +2094,11 @@ class ExecutedProductTests(unittest.TestCase):
             "schemaVersion": 5,
             "planId": "a" * 32,
             "firmware": "uefi",
-            "distribution": {"id": "mint"},
+            "distribution": {
+                "id": "mint",
+                "liveIsoSha256": "5" * 64,
+                "installerIsoSha256": "6" * 64,
+            },
             "runtime": {"recoveryRunId": "a" * 32},
             "disk": {
                 "number": 0,
