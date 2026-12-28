@@ -1192,7 +1192,7 @@ jobs:
           if [[ -d "$WORKDIR/serial" ]]; then
             find "$WORKDIR/serial" -maxdepth 2 -type f -name '*.log' | sort | while IFS= read -r slog; do
               echo "--- $(basename "$slog") ---"
-              grep -aE 'GASLUX_COLLECTOR_|GASLUX_SHUTDOWN_|GASLUX_PRODUCT_|GASLUX_WIN_|GASLUX_REBOOT_TRIGGER=|GASLUX_RESTART_GUARD=|GASLUX_FIRSTBOOT_|LIBERTIX_INSTALL_STAGE=|LIBERTIX_INSTALL_RC=|STAGE: |ERROR:|WARNING:|FINAL VERIFY|INSTALLATION COMPLETED|mokutil|sbverify|efibootmgr|dpkg-query|secure-boot|is required|missing or unverified|failed firmware trust|could not be read|Staging missing|already installed' "$slog" \
+              grep -aE 'GASLUX_BOOT_FORENSICS_V1=|GASLUX_COLLECTOR_|GASLUX_SHUTDOWN_|GASLUX_PRODUCT_|GASLUX_WIN_|GASLUX_REBOOT_TRIGGER=|GASLUX_RESTART_GUARD=|GASLUX_FIRSTBOOT_|LIBERTIX_INSTALL_STAGE=|LIBERTIX_INSTALL_RC=|STAGE: |ERROR:|WARNING:|FINAL VERIFY|INSTALLATION COMPLETED|mokutil|sbverify|efibootmgr|dpkg-query|secure-boot|is required|missing or unverified|failed firmware trust|could not be read|Staging missing|already installed' "$slog" \
                 | grep -viE 'password|secret|token|https?://|bearer|akia|private_key' \
                 | tail -n 80 || true
             done
