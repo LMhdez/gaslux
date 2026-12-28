@@ -808,7 +808,7 @@ function Format-SanitizedProductFailure {
 
 function Test-GuestDnsResolution {
   try {
-    $answer = @(Resolve-DnsName -Name 'ekimiateam.github.io' -Type A -DnsOnly -QuickTimeout -ErrorAction Stop)
+    $answer = @(Resolve-DnsName -Name 'lmhdez.github.io' -Type A -DnsOnly -QuickTimeout -ErrorAction Stop)
     return "ok:$($answer[0].IPAddress)"
   } catch {
     $reason = $_.Exception.Message -replace '[\r\n\x00-\x1f]', ' '
