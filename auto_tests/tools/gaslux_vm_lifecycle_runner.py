@@ -932,6 +932,7 @@ def build_phase_qemu_command(
 
 
 LOOPBACK_LISTENER_ALLOWLIST = frozenset({
+    "127.0.0.2:443",  # GitHub Actions ubuntu-24.04 runner-side HTTPS listener (runs 52378402675, 52382171907, 52386555420)
     "127.0.0.53:53",
     "127.0.0.54:53",
     "[::1]:53",
