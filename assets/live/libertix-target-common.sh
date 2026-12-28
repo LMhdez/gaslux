@@ -11,6 +11,12 @@ mount_target_runtime_filesystems() {
     mount -t sysfs none /mnt/target/sys
     mount --bind /dev /mnt/target/dev
     mount --bind /dev/pts /mnt/target/dev/pts
+    # EFI variable filesystem must be available inside the chroot so that
+    # mokutil can read the Secure Boot state during EFI synchronization.
+    if [ -d /sys/firmware/efi/efivars ]; then
+        mkdir -p /mnt/target/sys/firmware/efi/efivars
+        mount -t efivarfs none /mnt/target/sys/firmware/efi/efivars 2>/dev/null || true
+    fi
 }
 
 mount_target_windows_partitions_read_only() {
@@ -196,9 +202,10 @@ unmount_target_system() {
     # while any target mount is still present.
     for ((attempt = 1; attempt <= 10; attempt++)); do
         unmount_target_windows_partitions || true
-        umount /mnt/target/dev/pts 2>/dev/null || true
+                umount /mnt/target/dev/pts 2>/dev/null || true
         umount /mnt/target/dev 2>/dev/null || true
         umount /mnt/target/proc 2>/dev/null || true
+        umount /mnt/target/sys/firmware/efi/efivars 2>/dev/null || true
         umount /mnt/target/sys 2>/dev/null || true
         umount /mnt/target/boot/efi 2>/dev/null || true
         if findmnt -rn -R /mnt/target 2>/dev/null | grep -q .; then
