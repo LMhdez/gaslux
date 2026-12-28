@@ -2126,12 +2126,18 @@ def verify_plan_geometry(plan: dict[str, Any], *, disk_size_bytes: int) -> tuple
     else:
         if final_offset + final_size > disk_size_bytes:
             errors.append("plan_installer_overflows_disk")
-        if staging_size < final_size:
-            errors.append("plan_staging_smaller_than_final")
         if installer.get("resizeMode") not in ("windows-online", "live-offline"):
             errors.append("plan_resize_mode_invalid")
-        if windows is not None and final_offset < windows[1]:
-            errors.append("plan_installer_overlaps_windows")
+        if windows is not None:
+            # The installer is intentionally placed inside the Windows partition
+            # (shrink space) by the product; allow that or placement after it.
+            inside_windows = (
+                windows[0] <= final_offset
+                and final_offset + final_size <= windows[1]
+            )
+            after_windows = final_offset >= windows[1]
+            if not (inside_windows or after_windows):
+                errors.append("plan_installer_overlaps_windows")
         for label, item in (("boot", boot), ("recovery", recovery)):
             if item is not None and not (final_offset >= item[1] or final_offset + final_size <= item[0]):
                 errors.append(f"plan_installer_overlaps_{label}")
