@@ -1184,6 +1184,23 @@ jobs:
               "${{ steps.media.outputs.workdir }}/lifecycle-run.log" | tail -n 60 || true
             echo "::endgroup::"
           fi
+          if [[ -f evidence/linux_install_handoff-serial.log ]]; then
+            echo "::group::Sanitized linux_install_handoff serial markers"
+            python3 - <<'PY' || true
+import pathlib, re
+p = pathlib.Path("evidence/linux_install_handoff-serial.log")
+raw = p.read_text(encoding="utf-8", errors="replace").splitlines()
+secret_re = re.compile(r"(?i)(password|passwd|secret|token|apikey|api_key|\$6\$|https?://|bearer)")
+keep_re = re.compile(r"(?i)(LIBERTIX_INSTALL_|GASLUX_INSTALL|GASLUX_LEDGER|Staging UEFI|Installing |dpkg|sbverify|ERROR|WARNING|FAIL|fatal|missing|cannot |No such |exit |rc=|\b140-|\b120-|\b110-|os-release|mismatch|not found|command not found)")
+matched = [re.sub(r"[^\x20-\x7e]", "", line)[:200] for line in raw if keep_re.search(line) and not secret_re.search(line)]
+print(f"total_lines={len(raw)} matched_lines={len(matched)}")
+for line in matched[-80:]:
+    print(line)
+PY
+            echo "::endgroup::"
+          else
+            echo "evidence/linux_install_handoff-serial.log does not exist"
+          fi
           if [[ -f evidence/lifecycle-receipt.json ]]; then
             jq '{
               status,
