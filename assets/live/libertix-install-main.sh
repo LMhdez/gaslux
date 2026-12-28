@@ -409,14 +409,31 @@ else
     run_logged unsquashfs -f -d /mnt/target "$distribution_rootfs"
 fi
 if [ "$LIBERTIX_FIRMWARE_MODE" = "uefi" ] && [ -d /mnt/iso/pool ]; then
-    echo "Staging UEFI boot packages from installer ISO pool..."
-    mkdir -p /mnt/target/debs
-    find /mnt/iso/pool -type f \( \
-        -name 'shim-signed*.deb' \
-        -o -name 'grub-efi-amd64*.deb' \
-        -o -name 'sbsigntool*.deb' \
-        -o -name 'mokutil*.deb' \
-    \) -exec cp -f -- {} /mnt/target/debs/ \;
+    required_efi_packages=(
+        shim-signed
+        grub-efi-amd64-bin
+        grub-efi-amd64-signed
+        sbsigntool
+        mokutil
+    )
+    missing_efi_packages=()
+    for pkg in "${required_efi_packages[@]}"; do
+        pkg_status="$(chroot /mnt/target dpkg-query -W -f='${Status}' "$pkg" 2>/dev/null || true)"
+        if [ "$pkg_status" != "install ok installed" ]; then
+            missing_efi_packages+=("$pkg")
+        fi
+    done
+    if [ "${#missing_efi_packages[@]}" -gt 0 ]; then
+        echo "Staging missing UEFI boot package(s) from installer ISO pool: ${missing_efi_packages[*]}"
+        rm -rf -- /mnt/target/debs
+        mkdir -p /mnt/target/debs
+        for pkg in "${missing_efi_packages[@]}"; do
+            find /mnt/iso/pool -type f -name "${pkg}_*_amd64.deb" \
+                -exec cp -f -- {} /mnt/target/debs/ \;
+        done
+    else
+        echo "All required UEFI boot packages are already installed in target squashfs."
+    fi
 fi
 umount /mnt/iso
 umount /mnt/windows
