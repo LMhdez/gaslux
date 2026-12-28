@@ -921,7 +921,7 @@ function Start-GasluxProduct {
   $restartGuard = Start-Job -ScriptBlock {
     while ($true) {
       & "$env:SystemRoot\System32\shutdown.exe" /a *> $null
-      Start-Sleep -Seconds 2
+      Start-Sleep -Milliseconds 250
     }
   } -ErrorAction SilentlyContinue
   Send-Serial "GASLUX_RESTART_GUARD=started"
