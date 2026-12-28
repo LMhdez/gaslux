@@ -3121,7 +3121,7 @@ def _extract_installer_iso_provenance(
     build_pattern = re.compile(r"\bbuild=([0-9]{8}-[0-9]{6}-[0-9a-f]{7,40})\b")
     full_commit_pattern = re.compile(r"\bsource_commit=([0-9a-f]{40})\b")
     mini_iso_sha_pattern = re.compile(
-        r"\b(?:LIBERTIX_MINI_ISO_SHA256|installer_mini_iso_sha256)=([0-9a-fA-F]{64})\b"
+        r"(?:\b(?:LIBERTIX_MINI_ISO_SHA256|installer_mini_iso_sha256)=|Libertix\s+UEFI\s+ISO\s+SHA256:\s*)([0-9a-fA-F]{64})\b"
     )
     embedded_build_id: str | None = None
     embedded_source_commit: str | None = None

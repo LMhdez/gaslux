@@ -360,6 +360,32 @@ def test_installer_iso_provenance_separates_distro_iso_and_enforces_commit_bindi
     assert conflict["commit_conflict"] is True
     assert conflict["verified"] is False
 
+    # Exact log line format emitted by Scripts/uefi/Libertix.Uefi.Staging.ps1:381.
+    staging_ok = runner._extract_installer_iso_provenance(
+        [
+            {
+                "phase": "linux_install_handoff",
+                "qmp_error": (
+                    f"build=20261228-102000-1019a7c source_commit={head} "
+                    f"Libertix UEFI ISO SHA256: {mini_sha}"
+                ),
+            }
+        ],
+        distro_iso_sha256=mint_sha,
+        candidate_head=None,
+        base_sha=head,
+        product_report={
+            "plan": {
+                "distribution": {
+                    "liveIsoSha256": mini_sha,
+                    "installerIsoSha256": mint_sha,
+                }
+            }
+        },
+    )
+    assert staging_ok["installer_mini_iso_sha256"] == mini_sha
+    assert staging_ok["verified"] is True
+
 
 def test_end_to_end_release_pipeline_with_disposable_key(tmp_path: Path) -> None:
     prep = load_script("prepare_support_e2e", "prepare-support-artifacts.py")
