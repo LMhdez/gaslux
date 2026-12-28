@@ -23,7 +23,10 @@ def load_script(name: str, filename: str):
     return module
 
 
-def test_release_retry_reuses_verified_assets_and_rejects_conflicts(tmp_path, monkeypatch):
+@pytest.mark.parametrize("partial_draft", [True, False])
+def test_release_retry_reuses_verified_assets_and_rejects_conflicts(
+    tmp_path, monkeypatch, partial_draft
+):
     publisher = load_script("publish_release_assets", "publish-release-assets.py")
     commit = "ab" * 20
     tag = commit[:7]
@@ -38,15 +41,24 @@ def test_release_retry_reuses_verified_assets_and_rejects_conflicts(tmp_path, mo
 
     release = {
         "id": 5, "tag_name": tag, "target_commitish": commit, "prerelease": True,
-        "draft": True, "assets": [verified_asset(files[0])],
+        "draft": True, "assets": [verified_asset(files[0])] if partial_draft else [],
     }
     writes = []
+    created = partial_draft
+    lookup_lag = 0
 
     def api(*args):
+        nonlocal created, lookup_lag
         if args[0] == "api":
+            if not created or lookup_lag:
+                lookup_lag = max(0, lookup_lag - 1)
+                return "[[]]"
             return json.dumps([[release]])
         writes.append(args[1])
-        if args[1] == "upload":
+        if args[1] == "create":
+            created = True
+            lookup_lag = 1
+        elif args[1] == "upload":
             release["assets"].append(verified_asset(Path(args[-1])))
         elif args[1] == "edit":
             release["draft"] = False
@@ -59,8 +71,14 @@ def test_release_retry_reuses_verified_assets_and_rejects_conflicts(tmp_path, mo
 
     monkeypatch.setattr(publisher, "gh", api)
     monkeypatch.setattr(publisher.subprocess, "check_output", remote)
+    monkeypatch.setattr(publisher.time, "sleep", lambda _: None)
     publisher.ensure_release("LMhdez/gaslux", tag, commit, "dev", files)
-    assert writes == ["upload", "upload", "edit"]
+    expected_writes = (
+        ["upload", "upload", "edit"]
+        if partial_draft
+        else ["create", "upload", "upload", "upload", "edit"]
+    )
+    assert writes == expected_writes
     writes.clear()
     publisher.ensure_release("LMhdez/gaslux", tag, commit, "dev", files)
     assert not writes

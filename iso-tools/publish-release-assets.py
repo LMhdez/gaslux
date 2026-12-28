@@ -6,6 +6,7 @@ import hashlib
 import json
 import re
 import subprocess
+import time
 from pathlib import Path
 
 
@@ -64,6 +65,19 @@ def ensure_release(repo: str, tag: str, commit: str, channel: str, assets: list[
             raise RuntimeError("Published release assets are incomplete")
         return missing
 
+    def confirm_release(*, complete: bool = False, published: bool = False) -> dict:
+        # GitHub can acknowledge a write before the release listing reflects it.
+        # Retry reads only. A conflicting asset still fails immediately.
+        for delay in (1, 2, 4, 8, 0):
+            current = lookup()
+            if current is not None:
+                missing = verify_assets(current)
+                if (not complete or not missing) and (not published or not current["draft"]):
+                    return current
+            if delay:
+                time.sleep(delay)
+        raise RuntimeError("GitHub did not confirm the expected release state")
+
     verify_tag(required=False)
     release = lookup()
     if release is None:
@@ -71,22 +85,16 @@ def ensure_release(repo: str, tag: str, commit: str, channel: str, assets: list[
         gh("release", "create", tag, "--repo", repo, "--draft", "--target", commit,
            "--title", f"Gaslux {tag}", "--notes", f"Built and signed from commit {commit}.",
            *prerelease)
-        release = lookup()
-    if release is None:
-        raise RuntimeError("Created release could not be verified")
+        release = confirm_release()
     missing = verify_assets(release)
     for path in assets:
         if path.name in missing:
             gh("release", "upload", tag, "--repo", repo, str(path))
-    release = lookup()
-    if release is None or verify_assets(release):
-        raise RuntimeError("Release assets could not be verified before publication")
+    release = confirm_release(complete=True)
     verify_tag(required=not release["draft"])
     if release["draft"]:
         gh("release", "edit", tag, "--repo", repo, "--draft=false")
-    release = lookup()
-    if release is None or release["draft"] or verify_assets(release):
-        raise RuntimeError("Published release could not be verified")
+    release = confirm_release(complete=True, published=True)
     verify_tag(required=True)
     print(json.dumps({"tag": tag, "commit": commit, "release_id": release["id"], "assets": expected}))
 
