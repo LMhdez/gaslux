@@ -1178,7 +1178,7 @@ jobs:
         run: |
           set -uo pipefail
           echo "::group::Host loopback listeners after the failure"
-          ss -ltn || true
+          sudo ss -ltnp || ss -ltn || true
           echo "::endgroup::"
           if [[ -f "$WORKDIR/lifecycle-run.log" ]]; then
             echo "::group::Sanitized install stage markers from lifecycle-run.log"
