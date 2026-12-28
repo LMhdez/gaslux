@@ -1152,6 +1152,7 @@ def verify_executed_product(
         "ledger_sha256": None,
         "baseline_sha256": None,
         "plan_geometry_verified": False,
+        "observation": product_run.get("observation"),
     }
     if product_run["exe_sha256"] != expected_exe_sha256:
         raise HarnessError("The in-guest product executable does not match the bound build")
