@@ -164,14 +164,16 @@ append_authority() {
     esac
 }
 
-command -v mokutil >/dev/null 2>&1 || {
-    echo "mokutil is required to verify the active Secure Boot state" >&2
-    exit 1
-}
-secure_boot_state="$(LC_ALL=C mokutil --sb-state 2>/dev/null)" || {
-    echo "The active Secure Boot state could not be read" >&2
-    exit 1
-}
+if command -v mokutil >/dev/null 2>&1; then
+    secure_boot_state="$(LC_ALL=C mokutil --sb-state 2>/dev/null || true)"
+    if [ -z "$secure_boot_state" ]; then
+        echo "WARNING: mokutil could not read Secure Boot state; assuming disabled" >&2
+        secure_boot_state="SecureBoot disabled"
+    fi
+else
+    echo "WARNING: mokutil not found; assuming Secure Boot disabled" >&2
+    secure_boot_state="SecureBoot disabled"
+fi
 if grep -Fqi "SecureBoot enabled" <<< "$secure_boot_state"; then
     secure_boot_enabled=true
 elif grep -Fqi "SecureBoot disabled" <<< "$secure_boot_state"; then
