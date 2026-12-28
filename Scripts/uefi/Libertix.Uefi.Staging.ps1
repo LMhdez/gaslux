@@ -339,11 +339,7 @@ function Get-ReusablePreparedInstallerPartition {
     }
 }
 
-function Install-LibertixIsoToPartition {
-    param(
-        [Parameter(Mandatory = $true)][string]$PartitionDrive
-    )
-
+function Get-VerifiedLibertixLiveMedia {
     if ($RecoveryRunId -notmatch '^[0-9a-f]{32}$') {
         throw "A valid recovery run identifier is required for live-media staging."
     }
@@ -354,8 +350,9 @@ function Install-LibertixIsoToPartition {
 
     $isoPath = Join-Path $tmpDir $InstallerIsoName
 
+    $image = $null
     try {
-        Write-LibertixProgress -Stage "live-iso-download" -Percent 62
+        Write-LibertixProgress -Stage "live-iso-download" -Percent 48
         if ([string]::IsNullOrWhiteSpace($LocalFilepoolDirectory)) {
             Write-Log "Downloading Libertix UEFI ISO..." "Cyan"
         } else {
@@ -377,15 +374,36 @@ function Install-LibertixIsoToPartition {
             throw "ISO download failed."
         }
 
-        $actualIsoHash = (Get-FileHash -Algorithm SHA256 -Path $isoPath).Hash.ToLowerInvariant()
+        $image = [IO.File]::Open($isoPath, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
+        $actualIsoHash = (Get-FileHash -Algorithm SHA256 -InputStream $image).Hash.ToLowerInvariant()
         Write-Log "Libertix UEFI ISO SHA256: $actualIsoHash" "Gray"
         if ($actualIsoHash -ne $InstallerIsoSha256) {
             throw "Downloaded Libertix UEFI ISO hash mismatch. Expected $InstallerIsoSha256, got $actualIsoHash"
         }
 
+        return @{ Path = $isoPath; Stream = $image; Sha256 = $actualIsoHash }
+    } catch {
+        if ($image) { $image.Dispose() }
+        Remove-Item -LiteralPath $isoPath -Force -ErrorAction SilentlyContinue
+        throw
+    }
+}
+
+function Install-LibertixIsoToPartition {
+    param(
+        [Parameter(Mandatory = $true)][string]$PartitionDrive,
+        [Parameter(Mandatory = $true)][hashtable]$LiveMedia
+    )
+
+    $isoPath = $LiveMedia.Path
+    try {
         Write-Log "Mounting ISO..." "Cyan"
-        Mount-DiskImage -ImagePath $isoPath -PassThru | Out-Null
+        Mount-DiskImage -ImagePath $isoPath -Access ReadOnly -PassThru | Out-Null
         $isoDrive = Get-MountedIsoDrive -ImagePath $isoPath
+        $sourceCommit = [IO.File]::ReadAllText("$isoDrive\libertix-source-commit.txt").Trim()
+        if ($sourceCommit -cnotmatch '^[0-9a-f]{40}$') {
+            throw "The verified live media is missing its full source commit."
+        }
 
         $src = "$isoDrive\*"
         $dst = "$PartitionDrive\"
@@ -499,6 +517,21 @@ function Install-LibertixIsoToPartition {
         } finally {
             Write-Log "UEFI copy phase=dismount end elapsedMs=$($phaseClock.ElapsedMilliseconds)"
         }
+        $measurement = [ordered]@{
+            schemaVersion = 1
+            transactionId = $RecoveryRunId
+            miniIsoSha256 = $LiveMedia.Sha256
+            sourceCommit = $sourceCommit
+        }
+        $logPath = Join-Path $RecoveryRoot "windows-install-media.json"
+        $temporary = "$logPath.$([Guid]::NewGuid().ToString('N')).tmp"
+        try {
+            [IO.File]::WriteAllText($temporary, ($measurement | ConvertTo-Json -Compress),
+                (New-Object Text.UTF8Encoding($false)))
+            [IO.File]::Move($temporary, $logPath)
+        } finally {
+            Remove-Item -LiteralPath $temporary -Force -ErrorAction SilentlyContinue
+        }
         Write-Log "Libertix UEFI installer copied." "Green"
     } finally {
         $phaseClock = [Diagnostics.Stopwatch]::StartNew()
@@ -512,10 +545,6 @@ function Install-LibertixIsoToPartition {
             Write-Log "UEFI copy phase=cleanup-dismount end elapsedMs=$($phaseClock.ElapsedMilliseconds)"
         }
 
-        $phaseClock.Restart()
-        Write-Log "UEFI copy phase=temporary-cleanup begin"
-        Remove-Item -Path $tmpDir -Recurse -Force -ErrorAction SilentlyContinue
-        Write-Log "UEFI copy phase=temporary-cleanup end elapsedMs=$($phaseClock.ElapsedMilliseconds)"
     }
 }
 

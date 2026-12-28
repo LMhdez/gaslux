@@ -316,6 +316,9 @@ def test_installer_iso_provenance_separates_distro_iso_and_enforces_commit_bindi
         candidate_head=None,
         base_sha=head,
         product_report={
+            "installer_mini_iso_sha256": mini_sha,
+            "installer_mini_iso_source_commit": head,
+            "windows_install_log_sha256": "1" * 64,
             "plan": {
                 "distribution": {
                     "liveIsoSha256": mini_sha,
@@ -403,12 +406,17 @@ def test_installer_iso_provenance_separates_distro_iso_and_enforces_commit_bindi
     baseline_raw = json.dumps(baseline_doc).encode("utf-8")
     ack = {"schemaVersion": 1, "sequence": 2, "transactionId": tx_id}
     ack_raw = json.dumps(ack, separators=(",", ":")).encode("utf-8")
-    win_log_text = f"INFO Downloading...\nLibertix UEFI ISO SHA256: {mini_sha}\n"
+    win_log_text = json.dumps({
+        "schemaVersion": 1, "transactionId": tx_id, "miniIsoSha256": mini_sha,
+        "sourceCommit": head,
+    })
+    transaction_text = json.dumps({"RecoveryRunId": tx_id})
     docs = {
         "plan": {"name": "installation-plan.json", "sha256": _hl.sha256(plan_raw).hexdigest(), "text": plan_raw.decode("utf-8")},
         "state": {"name": "installation-state.json", "sha256": _hl.sha256(state_raw).hexdigest(), "text": state_raw.decode("utf-8")},
         "baseline": {"name": "storage-before-installation.json", "sha256": _hl.sha256(baseline_raw).hexdigest(), "text": baseline_raw.decode("utf-8")},
-        "windows_install_log": {"name": "libertix-exe-test.log", "sha256": _hl.sha256(win_log_text.encode("utf-8")).hexdigest(), "text": win_log_text},
+        "transaction": {"sha256": _hl.sha256(transaction_text.encode()).hexdigest(), "text": transaction_text},
+        "windows_install_log": {"name": "windows-install-media.json", "sha256": _hl.sha256(win_log_text.encode("utf-8")).hexdigest(), "text": win_log_text},
     }
     product_run = {
         "executed": True,
@@ -424,6 +432,8 @@ def test_installer_iso_provenance_separates_distro_iso_and_enforces_commit_bindi
         "plan_sha256": docs["plan"]["sha256"],
         "ledger_sha256": docs["state"]["sha256"],
         "baseline_sha256": docs["baseline"]["sha256"],
+        "transaction_sha256": docs["transaction"]["sha256"],
+        "media_log_sha256": docs["windows_install_log"]["sha256"],
         "observation": {"recoveryRunId": tx_id},
     }
     verified_report = runner.verify_executed_product(
@@ -431,6 +441,8 @@ def test_installer_iso_provenance_separates_distro_iso_and_enforces_commit_bindi
         docs,
         expected_exe_sha256="e" * 64,
         expected_distro="mint",
+        expected_source_commit=head,
+        expected_distro_iso_sha256=mint_sha,
         disk_size_bytes=100 * gib,
     )
     assert verified_report["installer_mini_iso_sha256"] == mini_sha
@@ -452,7 +464,7 @@ def test_installer_iso_provenance_separates_distro_iso_and_enforces_commit_bindi
     assert e2e_transport["plan_live_iso_sha256"] == mini_sha
     assert e2e_transport["verified"] is True
 
-    # Mismatched Windows log hash must fail closed inside verify_executed_product().
+    # Changed bytes must fail even when the offline document supplies its own hash.
     bad_log_text = f"Libertix UEFI ISO SHA256: {'9' * 64}\n"
     docs["windows_install_log"] = {
         "name": "libertix-exe-bad.log",
@@ -465,10 +477,12 @@ def test_installer_iso_provenance_separates_distro_iso_and_enforces_commit_bindi
             docs,
             expected_exe_sha256="e" * 64,
             expected_distro="mint",
+        expected_source_commit=head,
+        expected_distro_iso_sha256=mint_sha,
             disk_size_bytes=100 * gib,
         )
     except runner.HarnessError as error:
-        assert "mini-ISO SHA-256" in str(error)
+        assert "digest differs" in str(error)
     else:
         raise AssertionError("mismatched Windows install log mini-ISO SHA-256 was accepted")
 

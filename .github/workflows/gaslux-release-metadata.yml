@@ -1,6 +1,13 @@
 name: GASLUX-RELEASE - build, sign and publish artifacts
 
 on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/gaslux-release-metadata.yml'
+      - 'iso-tools/**'
+      - 'Scripts/uefi/**'
+      - 'assets/live/**'
   workflow_dispatch:
     inputs:
       channel:
@@ -16,13 +23,22 @@ permissions:
   contents: read
 
 concurrency:
-  group: gaslux-release-publication
+  group: gaslux-release-${{ github.event_name == 'pull_request' && github.event.pull_request.number || 'publication' }}
   cancel-in-progress: false
+
+env:
+  RELEASE_CHANNEL: ${{ inputs.channel || 'dev' }}
+  SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
 
 jobs:
   build_isos:
     name: Build BIOS and UEFI mini-ISOs
-    if: github.ref == 'refs/heads/main'
+    if: >-
+      github.repository == 'LMhdez/gaslux' &&
+      ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+       (github.event_name == 'pull_request' &&
+        github.event.pull_request.head.repo.full_name == 'LMhdez/gaslux' &&
+        github.event.pull_request.number == 726))
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -33,16 +49,17 @@ jobs:
       - name: Checkout exact authorized revision
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: ${{ github.sha }}
+          ref: ${{ env.SOURCE_SHA }}
           persist-credentials: false
 
       - name: Resolve release identity
         id: identity
         env:
-          CHANNEL: ${{ inputs.channel }}
+          CHANNEL: ${{ env.RELEASE_CHANNEL }}
         run: |
           set -euo pipefail
           commit="$(git rev-parse HEAD)"
+          test "$commit" = "$SOURCE_SHA"
           if [ "$CHANNEL" = "dev" ]; then
             tag="${commit:0:7}"
           else
@@ -52,15 +69,22 @@ jobs:
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
 
       - name: Build BIOS and UEFI mini-ISOs from exact revision
+        env:
+          COMMIT: ${{ steps.identity.outputs.commit }}
         run: |
           set -euo pipefail
+          sudo apt-get install -y --no-install-recommends xorriso
           mkdir -p "$RUNNER_TEMP/iso-out" "$RUNNER_TEMP/iso-logs"
           LIBERTIX_ISO_FILEPOOL_DIR="$RUNNER_TEMP/iso-out" \
             LIBERTIX_ISO_BUILD_LOG_DIR="$RUNNER_TEMP/iso-logs" \
             bash iso-tools/build-isos-docker.sh all
-          sha256sum "$RUNNER_TEMP/iso-out/libertix-installer-bios.iso" \
-            "$RUNNER_TEMP/iso-out/libertix-installer-uefi.iso" \
-            > "$RUNNER_TEMP/iso-out/SHA256SUMS"
+          cd "$RUNNER_TEMP/iso-out"
+          for firmware in bios uefi; do
+            xorriso -osirrox on -indev "libertix-installer-$firmware.iso" \
+              -extract /libertix-source-commit.txt "$RUNNER_TEMP/source-$firmware.txt"
+            test "$(cat "$RUNNER_TEMP/source-$firmware.txt")" = "$COMMIT"
+          done
+          sha256sum libertix-installer-bios.iso libertix-installer-uefi.iso | tee SHA256SUMS
 
       - name: Upload built mini-ISOs
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -71,12 +95,17 @@ jobs:
             ${{ runner.temp }}/iso-out/libertix-installer-uefi.iso
             ${{ runner.temp }}/iso-out/SHA256SUMS
           if-no-files-found: error
-          retention-days: 7
+          compression-level: 0
+          retention-days: 3
 
   build_wpf:
     name: Build, test and package Windows standalone executable
-    if: github.ref == 'refs/heads/main'
-    needs: build_isos
+    if: >-
+      github.repository == 'LMhdez/gaslux' &&
+      ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+       (github.event_name == 'pull_request' &&
+        github.event.pull_request.head.repo.full_name == 'LMhdez/gaslux' &&
+        github.event.pull_request.number == 726))
     runs-on: windows-2022
     permissions:
       contents: read
@@ -84,17 +113,23 @@ jobs:
       - name: Checkout exact authorized revision
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: ${{ needs.build_isos.outputs.commit }}
+          ref: ${{ env.SOURCE_SHA }}
           persist-credentials: false
 
       - name: Stamp source revision in the executable
+        id: version
         env:
-          CHANNEL: ${{ inputs.channel }}
-          TAG: ${{ needs.build_isos.outputs.tag }}
+          CHANNEL: ${{ env.RELEASE_CHANNEL }}
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $version = if ($env:CHANNEL -eq 'dev') { "dev_$env:TAG" } else { $env:TAG }
+          $commit = (& git rev-parse HEAD).Trim()
+          if ($LASTEXITCODE -ne 0 -or $commit -cne $env:SOURCE_SHA) { throw 'Wrong product source revision' }
+          $tag = if ($env:CHANNEL -eq 'dev') { $commit.Substring(0, 7) } else {
+            (Get-Content -Raw release-config.json | ConvertFrom-Json).mainRelease.version
+          }
+          $version = if ($env:CHANNEL -eq 'dev') { "dev_$tag" } else { $tag }
+          "tag=$tag" >> $env:GITHUB_OUTPUT
           foreach ($file in @('Properties\AssemblyInfo.cs', 'Standalone\AssemblyInfo.cs')) {
             $text = [IO.File]::ReadAllText($file)
             $expected = 'AssemblyInformationalVersion("dev_0000000")'
@@ -120,9 +155,38 @@ jobs:
           & $vstest '.\Libertix.Tests\bin\Release\Libertix.Tests.dll' '/Logger:console;verbosity=normal'
           if ($LASTEXITCODE -ne 0) { throw "C# contract tests failed: $LASTEXITCODE" }
 
+      - name: Run the previously skipped PowerShell collector contract tests
+        shell: pwsh
+        run: |
+          python -m unittest auto_tests.tests.test_windows_integrity_collector -v
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Run the PowerShell/Pester safety suite (required)
+        # These helpers (BootGuardian firmware fixtures, bounded taskkill and
+        # offline registry hives) must run under Windows PowerShell 5.1. The
+        # suite compiles embedded fixtures with CodeDom and loads a native
+        # helper with Add-Type; both need .NET Framework, so a pwsh host fails
+        # before it can exercise the code under test. The files are unchanged
+        # from main, so the old failure set was the host, not the helpers.
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $required = [version]'5.7.1'
+          $pester = Get-Module -ListAvailable -Name Pester |
+            Where-Object { $_.Version -ge $required } | Select-Object -First 1
+          if (-not $pester) {
+            Install-PackageProvider -Name NuGet -MinimumVersion 2.8.5.201 -Force `
+              -Scope CurrentUser | Out-Null
+            Install-Module Pester -RequiredVersion 5.7.1 -Force `
+              -SkipPublisherCheck -Scope CurrentUser
+          }
+          Import-Module Pester -MinimumVersion 5.7.1 -Force
+          $result = Invoke-Pester -Path './PowerShell.Tests' -PassThru -Output Detailed
+          if ($result.FailedCount -ne 0) {
+            throw "$($result.FailedCount) PowerShell/Pester tests failed"
+          }
       - name: Package standalone Libertix.exe and verify archive
         env:
-          TAG: ${{ needs.build_isos.outputs.tag }}
+          TAG: ${{ steps.version.outputs.tag }}
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -147,26 +211,87 @@ jobs:
       - name: Upload real Windows archive
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: gaslux-wpf-${{ needs.build_isos.outputs.tag }}
-          path: ${{ runner.temp }}/wpf-out/Libertix-${{ needs.build_isos.outputs.tag }}.zip
+          name: gaslux-wpf-${{ steps.version.outputs.tag }}
+          path: ${{ runner.temp }}/wpf-out/Libertix-${{ steps.version.outputs.tag }}.zip
           if-no-files-found: error
           retention-days: 7
 
+  isolated_publication:
+    name: Sign real build artifacts and verify isolated Pages recovery
+    if: github.event_name == 'pull_request'
+    needs: [build_isos, build_wpf]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ needs.build_isos.outputs.commit }}
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: gaslux-mini-isos-${{ needs.build_isos.outputs.tag }}
+          path: ${{ runner.temp }}/release-in/isos
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: gaslux-wpf-${{ needs.build_isos.outputs.tag }}
+          path: ${{ runner.temp }}/release-in/wpf
+      - name: Assemble, sign, publish and retry against a disposable Git remote
+        env:
+          TAG: ${{ needs.build_isos.outputs.tag }}
+          COMMIT: ${{ needs.build_isos.outputs.commit }}
+        run: |
+          set -euo pipefail
+          python3 -m pip install --quiet cryptography
+          metadata="$RUNNER_TEMP/lab-metadata"
+          remote="$RUNNER_TEMP/lab-pages.git"
+          bash iso-tools/stage-release-metadata.sh dev "$TAG" "$COMMIT" "$RUNNER_TEMP/release-in" "$metadata"
+          python3 iso-tools/test-release-signing.py "$metadata"
+          git init --bare "$remote"
+          printf '#!/bin/sh\nexit 1\n' > "$remote/hooks/pre-receive"
+          chmod +x "$remote/hooks/pre-receive"
+          if bash iso-tools/publish-release-pages.sh dev "$COMMIT" "$metadata" "$RUNNER_TEMP/failed-pages" "$remote"; then
+            echo "Injected Pages write failure was ignored" >&2
+            exit 1
+          fi
+          test -z "$(git --git-dir="$remote" for-each-ref)"
+          chmod -x "$remote/hooks/pre-receive"
+          bash iso-tools/publish-release-pages.sh dev "$COMMIT" "$metadata" "$RUNNER_TEMP/retried-pages" "$remote"
+          first="$(git --git-dir="$remote" rev-parse refs/heads/gh-pages)"
+          bash iso-tools/publish-release-pages.sh dev "$COMMIT" "$metadata" "$RUNNER_TEMP/replayed-pages" "$remote"
+          test "$first" = "$(git --git-dir="$remote" rev-parse refs/heads/gh-pages)"
+          for file in "$metadata"/*; do
+            git --git-dir="$remote" show "refs/heads/gh-pages:dev/${file##*/}" | cmp "$file" -
+          done
+      - name: Retain isolated signed metadata
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: gaslux-isolated-metadata-${{ needs.build_isos.outputs.tag }}
+          path: |
+            ${{ runner.temp }}/lab-metadata/catalog.json
+            ${{ runner.temp }}/lab-metadata/catalog.json.sig
+            ${{ runner.temp }}/lab-metadata/releases.json
+            ${{ runner.temp }}/lab-metadata/releases.json.sig
+          if-no-files-found: error
+          retention-days: 3
+
   sign_and_publish:
     name: Generate, sign and publish release and GitHub Pages metadata
-    if: github.ref == 'refs/heads/main'
+    if: >-
+      github.repository == 'LMhdez/gaslux' &&
+      github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     needs: [build_isos, build_wpf]
     runs-on: ubuntu-24.04
     environment: gaslux-main-publisher
     permissions:
-      contents: write
-      pages: write
+      contents: read
     steps:
       - name: Checkout exact authorized revision
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           ref: ${{ needs.build_isos.outputs.commit }}
           persist-credentials: false
+          fetch-depth: 0
 
       - name: Download built mini-ISOs
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
@@ -180,20 +305,19 @@ jobs:
           name: gaslux-wpf-${{ needs.build_isos.outputs.tag }}
           path: ${{ runner.temp }}/release-in/wpf
 
-      - name: Verify mini-ISO checksums and stage verified support artifacts
-        run: |
-          set -euo pipefail
-          (cd "$RUNNER_TEMP/release-in/isos" && sha256sum -c SHA256SUMS)
-          python3 iso-tools/prepare-support-artifacts.py \
-            --catalog Scripts/config/Libertix.Artifacts.json \
-            --source-dir auto_tests/app/filepool \
-            --output-dir "$RUNNER_TEMP/release-support"
-
-      - name: Generate and sign catalog.json and releases.json
+      - name: Verify and assemble release metadata and support files
         env:
-          CHANNEL: ${{ inputs.channel }}
+          CHANNEL: ${{ env.RELEASE_CHANNEL }}
           TAG: ${{ needs.build_isos.outputs.tag }}
           COMMIT: ${{ needs.build_isos.outputs.commit }}
+        run: |
+          set -euo pipefail
+          bash iso-tools/stage-release-metadata.sh "$CHANNEL" "$TAG" "$COMMIT" \
+            "$RUNNER_TEMP/release-in" "$RUNNER_TEMP/release-metadata"
+          python3 -m pip install --quiet cryptography
+
+      - name: Sign release metadata with the configured catalogue authority
+        env:
           LIBERTIX_SIGNING_PRIVATE_KEY: ${{ secrets.LIBERTIX_SIGNING_PRIVATE_KEY }}
         run: |
           set -euo pipefail
@@ -203,28 +327,11 @@ jobs:
           }
           key_file="$(mktemp "$RUNNER_TEMP/catalog-signing-XXXXXX.pem")"
           trap 'rm -f -- "$key_file"' EXIT
-          chmod 0600 "$key_file"
           printf '%s\n' "$LIBERTIX_SIGNING_PRIVATE_KEY" > "$key_file"
-
-          python3 -m pip install --quiet cryptography
-          python3 iso-tools/generate-release-metadata.py \
-            --channel "$CHANNEL" \
-            --tag "$TAG" \
-            --commit "$COMMIT" \
-            --bios-iso "$RUNNER_TEMP/release-in/isos/libertix-installer-bios.iso" \
-            --uefi-iso "$RUNNER_TEMP/release-in/isos/libertix-installer-uefi.iso" \
-            --wpf-zip "$RUNNER_TEMP/release-in/wpf/Libertix-$TAG.zip" \
-            --aria2-archive "$RUNNER_TEMP/release-support/aria2-64.zip" \
-            --ext4-driver "$RUNNER_TEMP/release-support/ext4-win-driver.exe" \
-            --grub4dos-loader "$RUNNER_TEMP/release-support/grldr" \
-            --grub4dos-mbr "$RUNNER_TEMP/release-support/grldr.mbr" \
-            --output-dir "$RUNNER_TEMP/release-metadata"
-
-          python3 iso-tools/sign-release-metadata.py \
-            --private-key "$key_file" \
+          unset LIBERTIX_SIGNING_PRIVATE_KEY
+          python3 iso-tools/sign-release-metadata.py --private-key "$key_file" \
             "$RUNNER_TEMP/release-metadata/catalog.json" \
             "$RUNNER_TEMP/release-metadata/releases.json"
-          rm -f -- "$key_file"
 
       - name: Upload signed release metadata artifact
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -238,61 +345,52 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-      - name: Publish immutable GitHub Release assets
+      - name: Mint the existing repository-scoped Publisher identity
+        id: publisher
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc
+        with:
+          client-id: ${{ vars.GASLUX_PUBLISH_APP_CLIENT_ID }}
+          private-key: ${{ secrets.GASLUX_PUBLISH_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: gaslux
+          permission-contents: write
+
+      - name: Publish or verify immutable release assets
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ steps.publisher.outputs.token }}
+          GH_REPO: ${{ github.repository }}
           TAG: ${{ needs.build_isos.outputs.tag }}
-          CHANNEL: ${{ inputs.channel }}
+          CHANNEL: ${{ env.RELEASE_CHANNEL }}
           COMMIT: ${{ needs.build_isos.outputs.commit }}
         run: |
           set -euo pipefail
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            echo "Release tag $TAG already exists; refusing to overwrite immutable release" >&2
-            exit 1
-          fi
-          prerelease_flag=()
-          if [ "$CHANNEL" = "dev" ]; then
-            prerelease_flag=(--prerelease)
-          fi
-          gh release create "$TAG" \
-            --target "$COMMIT" \
-            --title "Gaslux $TAG" \
-            --notes "Built and signed from commit $COMMIT." \
-            "${prerelease_flag[@]}" \
+          gh auth setup-git --hostname github.com
+          python3 iso-tools/publish-release-assets.py --repo "$GH_REPO" --tag "$TAG" \
+            --commit "$COMMIT" --channel "$CHANNEL" \
             "$RUNNER_TEMP/release-in/isos/libertix-installer-bios.iso" \
             "$RUNNER_TEMP/release-in/isos/libertix-installer-uefi.iso" \
             "$RUNNER_TEMP/release-in/wpf/Libertix-$TAG.zip"
 
       - name: Publish signed channel metadata and support files to gh-pages
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ steps.publisher.outputs.token }}
           GH_REPO: ${{ github.repository }}
-          CHANNEL: ${{ inputs.channel }}
+          CHANNEL: ${{ env.RELEASE_CHANNEL }}
           COMMIT: ${{ needs.build_isos.outputs.commit }}
         run: |
           set -euo pipefail
-          mkdir -p "$RUNNER_TEMP/pages-branch"
-          if git ls-remote --exit-code --heads origin gh-pages >/dev/null 2>&1; then
-            git fetch --depth=1 origin gh-pages
-            git worktree add "$RUNNER_TEMP/pages-branch" FETCH_HEAD
-            git -C "$RUNNER_TEMP/pages-branch" checkout -B gh-pages
-          else
-            git worktree add --detach "$RUNNER_TEMP/pages-branch"
-            git -C "$RUNNER_TEMP/pages-branch" checkout --orphan gh-pages
-            git -C "$RUNNER_TEMP/pages-branch" rm -rf . >/dev/null 2>&1 || true
-          fi
-          install -d -m 0755 "$RUNNER_TEMP/pages-branch/$CHANNEL"
-          for file in aria2-64.zip ext4-win-driver.exe grldr grldr.mbr; do
-            install -m 0644 "$RUNNER_TEMP/release-support/$file" "$RUNNER_TEMP/pages-branch/$CHANNEL/$file"
+          bash iso-tools/publish-release-pages.sh "$CHANNEL" "$COMMIT" \
+            "$RUNNER_TEMP/release-metadata" "$RUNNER_TEMP/pages-branch" \
+            "https://github.com/$GH_REPO.git"
+          base_url="https://lmhdez.github.io/gaslux/$CHANNEL"
+          for delay in 1 2 4 8 15 30 30 30 30 30; do
+            if curl --silent --fail --max-time 10 "$base_url/catalog.json" -o "$RUNNER_TEMP/served-catalog.json" &&
+               cmp -s "$RUNNER_TEMP/served-catalog.json" "$RUNNER_TEMP/release-metadata/catalog.json" &&
+               curl --silent --fail --max-time 10 "$base_url/catalog.json.sig" -o "$RUNNER_TEMP/served-catalog.sig" &&
+               cmp -s "$RUNNER_TEMP/served-catalog.sig" "$RUNNER_TEMP/release-metadata/catalog.json.sig"; then
+              exit 0
+            fi
+            sleep "$delay"
           done
-          for file in catalog.json catalog.json.sig releases.json releases.json.sig; do
-            install -m 0644 "$RUNNER_TEMP/release-metadata/$file" "$RUNNER_TEMP/pages-branch/$CHANNEL/$file"
-          done
-          git -C "$RUNNER_TEMP/pages-branch" config user.name "github-actions[bot]"
-          git -C "$RUNNER_TEMP/pages-branch" config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git -C "$RUNNER_TEMP/pages-branch" add -- "$CHANNEL"
-          if ! git -C "$RUNNER_TEMP/pages-branch" diff --cached --quiet; then
-            git -C "$RUNNER_TEMP/pages-branch" commit -m "Publish $CHANNEL metadata for $COMMIT"
-            git -C "$RUNNER_TEMP/pages-branch" push origin gh-pages
-          fi
-          gh api --method POST "repos/$GH_REPO/pages/builds"
+          echo "GitHub Pages did not serve the signed channel catalogue" >&2
+          exit 1

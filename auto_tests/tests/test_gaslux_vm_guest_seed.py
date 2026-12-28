@@ -692,6 +692,7 @@ def _product_log(
         "planSha256": "2" * 64,
         "ledgerSha256": "3" * 64,
         "baselineSha256": "4" * 64,
+        "mediaLogSha256": "6" * 64,
         "exeSha256": exe_sha256,
         "sequence": sequence,
         "productExitCode": product_exit_code,

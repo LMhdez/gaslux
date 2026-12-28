@@ -420,6 +420,7 @@ if (-not $Force) {
     }
 }
 
+$verifiedLiveMedia = $null
 try {
     if ($ReusePreparedInstaller) {
         if ($BootStrategy -ne "FirmwareBootOrder") {
@@ -454,6 +455,7 @@ try {
     Assert-LibertixAllocationMatchesCurrentStorage
     Test-LibertixSecureBootCompatibility -InstallationPlan $installationPlan
     Assert-LibertixTransactionRecoveryRunId -ExpectedRecoveryRunId $RecoveryRunId
+    $verifiedLiveMedia = Get-VerifiedLibertixLiveMedia
     if (-not (Get-TransactionPartitionState)) {
         Save-TransactionPreparationState -SystemPartition (Get-Partition -DriveLetter $SystemDriveLetter -ErrorAction Stop)
     }
@@ -477,7 +479,7 @@ try {
     $installerPartitionNumber = [int]$info["PartitionNumber"]
 
     Start-LibertixTrackedStep -Step "windows.live-media-prepared"
-    Install-LibertixIsoToPartition -PartitionDrive $drive
+    Install-LibertixIsoToPartition -PartitionDrive $drive -LiveMedia $verifiedLiveMedia
     Publish-LibertixInstallationContext -PartitionDrive $drive
     Complete-LibertixTrackedStep -Step "windows.live-media-prepared"
 
@@ -551,4 +553,9 @@ try {
         if ($revertError.Exception.Message -like "*PROCESS_TREE_NOT_STOPPED*") { exit 173 }
     }
     exit 1
+} finally {
+    if ($verifiedLiveMedia) {
+        $verifiedLiveMedia.Stream.Dispose()
+        Remove-Item -LiteralPath $verifiedLiveMedia.Path -Force -ErrorAction SilentlyContinue
+    }
 }

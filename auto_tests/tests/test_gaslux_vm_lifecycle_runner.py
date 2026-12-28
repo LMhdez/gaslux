@@ -2136,9 +2136,14 @@ class ExecutedProductTests(unittest.TestCase):
             "ack": ack,
             "ack_sha256": hashlib.sha256(raw).hexdigest(),
             "ack_raw_b64": base64.b64encode(raw).decode("ascii"),
-            "plan_sha256": "2" * 64,
-            "ledger_sha256": "3" * 64,
-            "baseline_sha256": "4" * 64,
+            **{
+                claim: self._documents()[key]["sha256"]
+                for key, claim in (
+                    ("plan", "plan_sha256"), ("state", "ledger_sha256"),
+                    ("baseline", "baseline_sha256"), ("transaction", "transaction_sha256"),
+                    ("windows_install_log", "media_log_sha256"),
+                )
+            },
             "observation": {"recoveryRunId": "a" * 32},
         }
 
@@ -2146,23 +2151,34 @@ class ExecutedProductTests(unittest.TestCase):
         plan = plan or self._plan()
         state = state or {"planId": "a" * 32, "status": "in-progress"}
         baseline = {"planId": "a" * 32}
-        claims = {
-            "plan": ("2" * 64, plan),
-            "state": ("3" * 64, state),
-            "baseline": ("4" * 64, baseline),
+        measurements = {
+            "schemaVersion": 1,
+            "transactionId": "a" * 32,
+            "miniIsoSha256": plan["distribution"]["liveIsoSha256"],
+            "sourceCommit": "d" * 40,
         }
         return {
-            key: {
-                "name": name,
-                "sha256": digest,
-                "text": json.dumps(document),
-            }
-            for key, (digest, document) in claims.items()
-            for name in (key,)
+            key: {"name": key, "sha256": hashlib.sha256(text.encode()).hexdigest(), "text": text}
+            for key, document in (
+                ("plan", plan), ("state", state), ("baseline", baseline),
+                ("transaction", {"RecoveryRunId": "a" * 32}),
+                ("windows_install_log", measurements),
+            )
+            for text in (json.dumps(document),)
         }
 
+    def _verify_product(self, product, documents, *, expected_exe_sha256,
+                        expected_distro, disk_size_bytes):
+        return runner.verify_executed_product(
+            product, documents, expected_exe_sha256=expected_exe_sha256,
+            expected_distro=expected_distro,
+            expected_source_commit="d" * 40,
+            expected_distro_iso_sha256=self._plan()["distribution"]["installerIsoSha256"],
+            disk_size_bytes=disk_size_bytes,
+        )
+
     def test_executed_product_binds_offline_plan_and_ledger(self):
-        report = runner.verify_executed_product(
+        report = self._verify_product(
             self._run(),
             self._documents(),
             expected_exe_sha256="b" * 64,
@@ -2178,25 +2194,51 @@ class ExecutedProductTests(unittest.TestCase):
         documents = self._documents()
         documents["plan"] = {**documents["plan"], "sha256": "9" * 64}
         with self.assertRaisesRegex(runner.HarnessError, "digest differs"):
-            runner.verify_executed_product(
+            self._verify_product(
                 self._run(), documents, expected_exe_sha256="b" * 64,
                 expected_distro="mint", disk_size_bytes=100 * self.GIB,
             )
         with self.assertRaisesRegex(runner.HarnessError, "executable"):
-            runner.verify_executed_product(
+            self._verify_product(
                 self._run(), self._documents(), expected_exe_sha256="c" * 64,
                 expected_distro="mint", disk_size_bytes=100 * self.GIB,
             )
         with self.assertRaisesRegex(runner.HarnessError, "distribution"):
-            runner.verify_executed_product(
+            self._verify_product(
                 self._run(), self._documents(), expected_exe_sha256="b" * 64,
                 expected_distro="zorin", disk_size_bytes=100 * self.GIB,
             )
         with self.assertRaisesRegex(runner.HarnessError, "does not fit"):
-            runner.verify_executed_product(
+            self._verify_product(
                 self._run(), self._documents(), expected_exe_sha256="b" * 64,
                 expected_distro="mint", disk_size_bytes=90 * self.GIB,
             )
+
+    def test_executed_product_rejects_missing_replayed_or_conflicting_provenance(self):
+        for field in ("transaction_id", "transaction_sha256", "media_log_sha256"):
+            product = self._run()
+            del product[field]
+            with self.subTest(field=field), self.assertRaises(runner.HarnessError):
+                self._verify_product(product, self._documents(), expected_exe_sha256="b" * 64,
+                                     expected_distro="mint", disk_size_bytes=100 * self.GIB)
+        for field, value in (("transactionId", "b" * 32), ("miniIsoSha256", None),
+                             ("miniIsoSha256", "9" * 64), ("sourceCommit", "f" * 40)):
+            product = self._run()
+            documents = self._documents()
+            measurement = json.loads(documents["windows_install_log"]["text"])
+            measurement[field] = value
+            text = json.dumps(measurement)
+            digest = hashlib.sha256(text.encode()).hexdigest()
+            documents["windows_install_log"] = {"text": text, "sha256": digest}
+            product["media_log_sha256"] = digest
+            with self.subTest(field=field, value=value), self.assertRaises(runner.HarnessError):
+                self._verify_product(product, documents, expected_exe_sha256="b" * 64,
+                                     expected_distro="mint", disk_size_bytes=100 * self.GIB)
+        documents = self._documents()
+        del documents["windows_install_log"]
+        with self.assertRaises(runner.HarnessError):
+            self._verify_product(self._run(), documents, expected_exe_sha256="b" * 64,
+                                 expected_distro="mint", disk_size_bytes=100 * self.GIB)
 
     def test_guest_network_is_egress_only_and_only_when_requested(self):
         with tempfile.TemporaryDirectory() as tmp:

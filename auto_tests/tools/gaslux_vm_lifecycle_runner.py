@@ -1083,14 +1083,16 @@ def offline_recovery_documents(overlay: Path, transaction_id: str) -> dict[str, 
             raise HarnessError("Expected exactly one offline Windows installation")
         guest.mount_ro(roots[0], "/")
         documents: dict[str, dict[str, Any]] = {}
-        for name, key in (
-            ("installation-plan.json", "plan"),
-            ("installation-state.json", "state"),
-            ("storage-before-installation.json", "baseline"),
+        recovery_root = f"/ProgramData/Libertix/UefiRecovery/{transaction_id}"
+        for relative_path, key in (
+            (f"{recovery_root}/installation-plan.json", "plan"),
+            (f"{recovery_root}/installation-state.json", "state"),
+            (f"{recovery_root}/storage-before-installation.json", "baseline"),
+            ("/LibertixTools/uefi-transaction.json", "transaction"),
+            (f"{recovery_root}/windows-install-media.json", "windows_install_log"),
         ):
-            path = guest.case_sensitive_path(
-                f"/ProgramData/Libertix/UefiRecovery/{transaction_id}/{name}"
-            )
+            name = relative_path.rsplit("/", 1)[-1]
+            path = guest.case_sensitive_path(relative_path)
             if not guest.is_file(path):
                 raise HarnessError(f"Missing product recovery document: {name}")
             size = guest.filesize(path)
@@ -1105,38 +1107,6 @@ def offline_recovery_documents(overlay: Path, transaction_id: str) -> dict[str, 
                 "sha256": hashlib.sha256(raw).hexdigest(),
                 "text": raw.decode("utf-8", errors="strict"),
             }
-        # Transport the actual Windows-side mini-ISO SHA-256 measurement
-        # produced by Scripts/uefi/Libertix.Uefi.Staging.ps1 from the offline
-        # Windows NTFS log rather than trusting any Linux-side echo.
-        try:
-            log_dir = guest.case_sensitive_path("/LibertixInstallLogs/Windows")
-            if guest.is_dir(log_dir):
-                candidates = sorted(
-                    entry
-                    for entry in guest.ls(log_dir)
-                    if entry.startswith("libertix-exe-") and entry.endswith(".log")
-                )
-                for chosen in reversed(candidates):
-                    log_path = f"{log_dir}/{chosen}"
-                    log_size = guest.filesize(log_path)
-                    if not (0 < log_size <= 2 * 1024 * 1024):
-                        continue
-                    log_raw = guest.read_file(log_path)
-                    if not isinstance(log_raw, bytes) or len(log_raw) != log_size:
-                        continue
-                    log_text = log_raw.decode("utf-8", errors="replace")
-                    if transaction_id not in log_text:
-                        continue
-                    documents["windows_install_log"] = {
-                        "name": chosen,
-                        "size": log_size,
-                        "sha256": hashlib.sha256(log_raw).hexdigest(),
-                        "transaction_id": transaction_id,
-                        "text": log_text,
-                    }
-                    break
-        except RuntimeError:
-            pass
         return documents
     except UnicodeDecodeError as exc:
         raise HarnessError("A product recovery document is not UTF-8") from exc
@@ -1162,10 +1132,16 @@ def verify_executed_product(
     *,
     expected_exe_sha256: str,
     expected_distro: str,
+    expected_source_commit: str,
+    expected_distro_iso_sha256: str,
     disk_size_bytes: int,
 ) -> dict[str, Any]:
     """Bind the in-guest product run to the plan and ledger read offline."""
-    transaction_id = product_run["transaction_id"]
+    transaction_id = product_run.get("transaction_id")
+    if not isinstance(transaction_id, str) or not checkpoint_controller.TRANSACTION_ID_RE.fullmatch(
+        transaction_id
+    ):
+        raise HarnessError("The product observation is missing a valid transaction id")
     report: dict[str, Any] = {
         "executed": True,
         "transaction_id": transaction_id,
@@ -1192,21 +1168,34 @@ def verify_executed_product(
     # normally and published no failure stage after reboot-ready.
     if product_run.get("ack_consumed") is not True or product_run.get("product_exit_code") != 0:
         raise HarnessError("The product did not consume the reboot-ready ACK with a clean exit")
-    for key, claimed in (
-        ("plan", product_run["plan_sha256"]),
-        ("state", product_run["ledger_sha256"]),
-        ("baseline", product_run["baseline_sha256"]),
+    verified_documents = {}
+    for key, claim_key in (
+        ("plan", "plan_sha256"),
+        ("state", "ledger_sha256"),
+        ("baseline", "baseline_sha256"),
+        ("transaction", "transaction_sha256"),
+        ("windows_install_log", "media_log_sha256"),
     ):
         document = documents.get(key)
-        if not isinstance(document, dict) or document.get("sha256") != claimed:
+        claimed = product_run.get(claim_key)
+        if not isinstance(claimed, str) or not re.fullmatch(r"[0-9a-f]{64}", claimed):
+            raise HarnessError(f"The product observation is missing the {key} digest")
+        raw = document.get("text") if isinstance(document, dict) else None
+        if (
+            not isinstance(raw, str)
+            or document.get("sha256") != claimed
+            or hashlib.sha256(raw.encode("utf-8")).hexdigest() != claimed
+        ):
             raise HarnessError(f"Offline product {key} digest differs from the guest claim")
-        report[f"{key if key != 'state' else 'ledger'}_sha256"] = claimed
-    try:
-        plan = json.loads(documents["plan"]["text"], object_pairs_hook=_reject_duplicate_json)
-        state = json.loads(documents["state"]["text"], object_pairs_hook=_reject_duplicate_json)
-        baseline = json.loads(documents["baseline"]["text"], object_pairs_hook=_reject_duplicate_json)
-    except (ValueError, TypeError) as exc:
-        raise HarnessError(f"A product recovery document is not valid JSON: {exc}") from exc
+        try:
+            verified_documents[key] = json.loads(raw, object_pairs_hook=_reject_duplicate_json)
+        except (ValueError, TypeError, RecursionError) as exc:
+            raise HarnessError(f"Offline product {key} is not valid JSON") from exc
+        report[claim_key] = claimed
+    plan, state, baseline = (verified_documents[k] for k in ("plan", "state", "baseline"))
+    transaction = verified_documents["transaction"]
+    if not isinstance(transaction, dict) or transaction.get("RecoveryRunId") != transaction_id:
+        raise HarnessError("The offline Windows transaction does not match the product observation")
     for name, document in (("plan", plan), ("state", state), ("baseline", baseline)):
         if not isinstance(document, dict):
             raise HarnessError(f"The product {name} document is not an object")
@@ -1228,23 +1217,27 @@ def verify_executed_product(
         raise HarnessError("The product plan liveIsoSha256 must differ from installerIsoSha256")
     report["live_iso_sha256"] = live_iso_sha.lower()
     report["installer_iso_sha256"] = installer_iso_sha.lower()
-    win_log = documents.get("windows_install_log")
-    if isinstance(win_log, dict) and isinstance(win_log.get("text"), str):
-        log_tx = win_log.get("transaction_id")
-        if log_tx is not None and log_tx != transaction_id:
-            raise HarnessError("Windows installation log is not bound to the transaction")
-        log_match = re.search(
-            r"Libertix\s+UEFI\s+ISO\s+SHA256:\s*([0-9a-fA-F]{64})\b",
-            win_log["text"],
-        )
-        if log_match:
-            measured_mini_iso_sha = log_match.group(1).lower()
-            if measured_mini_iso_sha != live_iso_sha.lower():
-                raise HarnessError(
-                    "Windows installation log mini-ISO SHA-256 does not match plan liveIsoSha256"
-                )
-            report["installer_mini_iso_sha256"] = measured_mini_iso_sha
-            report["windows_install_log_sha256"] = win_log.get("sha256")
+    if installer_iso_sha.lower() != expected_distro_iso_sha256:
+        raise HarnessError("The product plan distribution ISO differs from the verified host ISO")
+    measurement = verified_documents["windows_install_log"]
+    if (
+        not isinstance(measurement, dict)
+        or set(measurement) != {"schemaVersion", "transactionId", "miniIsoSha256", "sourceCommit"}
+        or type(measurement["schemaVersion"]) is not int
+        or measurement["schemaVersion"] != 1
+        or measurement["transactionId"] != transaction_id
+    ):
+        raise HarnessError("Windows installation media log is not bound to the transaction")
+    if measurement["miniIsoSha256"] != live_iso_sha.lower():
+        raise HarnessError("Windows installation media log mini-ISO SHA-256 does not match plan")
+    if (
+        not re.fullmatch(r"[0-9a-f]{40}", expected_source_commit)
+        or measurement["sourceCommit"] != expected_source_commit
+    ):
+        raise HarnessError("Windows installation media log source does not match the authorized revision")
+    report["installer_mini_iso_sha256"] = measurement["miniIsoSha256"]
+    report["installer_mini_iso_source_commit"] = measurement["sourceCommit"]
+    report["windows_install_log_sha256"] = report.pop("media_log_sha256")
     geometry_ok, geometry_errors = guest_seed.verify_plan_geometry(
         plan, disk_size_bytes=disk_size_bytes
     )
@@ -2678,6 +2671,8 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
                                     documents,
                                     expected_exe_sha256=product_report["sha256"],
                                     expected_distro=args.distro,
+                                    expected_source_commit=candidate_head or base_sha or "",
+                                    expected_distro_iso_sha256=iso_sha_verified or "",
                                     disk_size_bytes=owned_chain.virtual_size,
                                 )
                                 controller_ack = checkpoint_controller.build_controller_checkpoint_ack(
@@ -3169,9 +3164,6 @@ def _extract_installer_iso_provenance(
     """
     build_pattern = re.compile(r"\bbuild=([0-9]{8}-[0-9]{6}-[0-9a-f]{7,40})\b")
     full_commit_pattern = re.compile(r"\bsource_commit=([0-9a-f]{40})\b")
-    mini_iso_sha_pattern = re.compile(
-        r"(?:\b(?:LIBERTIX_MINI_ISO_SHA256|installer_mini_iso_sha256)=|Libertix\s+UEFI\s+ISO\s+SHA256:\s*)([0-9a-fA-F]{64})\b"
-    )
     embedded_build_id: str | None = None
     embedded_source_commit: str | None = None
     installer_mini_iso_sha256: str | None = None
@@ -3215,10 +3207,6 @@ def _extract_installer_iso_provenance(
                 commit_match = full_commit_pattern.search(text)
                 if commit_match:
                     embedded_source_commit = commit_match.group(1).lower()
-            if installer_mini_iso_sha256 is None:
-                sha_match = mini_iso_sha_pattern.search(text)
-                if sha_match:
-                    installer_mini_iso_sha256 = sha_match.group(1).lower()
 
     authorized_source_commit = (
         (candidate_head or "").strip()
@@ -3256,6 +3244,8 @@ def _extract_installer_iso_provenance(
     verified = bool(
         matches_plan_live_iso_sha256
         and matches_authorized_commit
+        and report.get("installer_mini_iso_source_commit") == authorized_source_commit
+        and bool(report.get("windows_install_log_sha256"))
         and (
             distro_iso_sha256 is None
             or installer_mini_iso_sha256.lower() != distro_iso_sha256.lower()

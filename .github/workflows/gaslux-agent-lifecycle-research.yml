@@ -1138,7 +1138,7 @@ jobs:
             --coordinate-windows-collector
             --memory-mb "$vm_mem_mb"
             --cpus "$vm_cpus"
-            --evidence-dir evidence/serial
+            --evidence-dir "$WORKDIR/serial"
             --receipt evidence/lifecycle-receipt.json
             --decompressed-backing-sha256 "$DECOMPRESSED_REFERENCE"
             --product-exe "$product_dir/Libertix.exe"
@@ -1156,7 +1156,7 @@ jobs:
           fi
           # A crash before the receipt is written must still leave evidence:
           # keep the harness output and upload it with the sanitized artifact.
-          export GASLUX_RUN_LOG="evidence/lifecycle-run.log"
+          export GASLUX_RUN_LOG="$WORKDIR/lifecycle-run.log"
           runner_rc=0
           set +e
           /usr/bin/python3 -I auto_tests/tools/gaslux_vm_lifecycle_runner.py "${runner_args[@]}" 2>&1 \
@@ -1225,29 +1225,12 @@ jobs:
           fi
           test ! -e "$WORKDIR" && test ! -L "$WORKDIR"
           echo "Owned lifecycle workspace and snapshot files removed"
-      - name: Upload full VM lifecycle artifact
-        # The harness log is uploaded too, so a crash before the receipt still
-        # leaves a diagnosable trail inside the sanitized artifact.
-        if: >-
-          always() &&
-          (hashFiles('evidence/lifecycle-receipt.json') != '' ||
-           hashFiles('evidence/lifecycle-run.log') != '')
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: gaslux-full-vm-${{ matrix.role }}-${{ matrix.platform }}
-          path: evidence/
-          retention-days: 14
       - name: Upload lifecycle receipt only
-        if: >-
-          always() &&
-          (hashFiles('evidence/lifecycle-receipt.json') != '' ||
-           hashFiles('evidence/lifecycle-run.log') != '')
+        if: always() && hashFiles('evidence/lifecycle-receipt.json') != ''
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: gaslux-lifecycle-receipt-${{ matrix.role }}-${{ matrix.platform }}
-          path: |
-            evidence/lifecycle-receipt.json
-            evidence/lifecycle-run.log
+          path: evidence/lifecycle-receipt.json
           retention-days: 14
       - name: Require full_lifecycle_verified=true (fail closed)
         # R6 gate: a full lifecycle needs the host transaction binding, the
@@ -1276,6 +1259,9 @@ jobs:
           and (.product.transaction_id | type) == "string"
           and (.product.transaction_id | test("^[0-9a-f]{32}$"))
           and .product.plan_geometry_verified == true
+          and (.product.windows_install_log_sha256 | test("^[0-9a-f]{64}$"))
+          and .installer_iso_provenance.verified == true
+          and .installer_iso_provenance.embedded_source_commit == (if $expected_candidate == "" then $expected_base else $expected_candidate end)
           and .product.ack_consumed == true
           and .product.product_exit_code == 0
           and .windows_plan_geometry_verified == true
