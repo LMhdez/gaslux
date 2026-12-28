@@ -1,0 +1,33 @@
+{
+  "schemaVersion": 1,
+  "channel": "dev",
+  "latest": {
+    "version": "dev_9cbb62d",
+    "tag": "9cbb62d",
+    "commit": "9cbb62d0699f0381a3f8373abeae9ddb3aee0888",
+    "title": "Alpha 9cbb62d",
+    "notes": "Automated Libertix alpha build for commit 9cbb62d.",
+    "publishedAt": "2026-12-28T18:29:57Z",
+    "releaseUrl": "https://github.com/LMhdez/gaslux/releases/tag/9cbb62d",
+    "wpf": {
+      "url": "https://github.com/LMhdez/gaslux/releases/download/9cbb62d/Libertix-9cbb62d.zip",
+      "sha256": "5e29d201e1b66de5d07e427befdd4469874ddecb5233b131ac9b3bb9eda8c3f9",
+      "sizeBytes": 4151952,
+      "fileName": "Libertix-9cbb62d.zip"
+    },
+    "miniIso": {
+      "bios": {
+        "url": "https://github.com/LMhdez/gaslux/releases/download/9cbb62d/libertix-installer-bios.iso",
+        "sha256": "53078f456999c222c2320f1f9089edf4d98775c88868bdea0a300990b3a1fd53",
+        "sizeBytes": 540016640,
+        "fileName": "libertix-installer-bios.iso"
+      },
+      "uefi": {
+        "url": "https://github.com/LMhdez/gaslux/releases/download/9cbb62d/libertix-installer-uefi.iso",
+        "sha256": "4d96646c21c63fbf7018eb6d01b47e248d377bfddbc1383e4d630686998f5afa",
+        "sizeBytes": 575668224,
+        "fileName": "libertix-installer-uefi.iso"
+      }
+    }
+  }
+}
