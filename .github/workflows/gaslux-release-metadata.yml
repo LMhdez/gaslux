@@ -248,6 +248,8 @@ jobs:
           } finally {
             $archive.Dispose()
           }
+          Get-FileHash -LiteralPath $exe,$zip -Algorithm SHA256 |
+            ForEach-Object { "$($_.Hash.ToLowerInvariant())  $([IO.Path]::GetFileName($_.Path))" }
 
       - name: Upload real Windows archive
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -302,7 +304,13 @@ jobs:
               ;;
           esac
           accel=tcg
+          if [[ -c /dev/kvm ]]; then sudo chgrp "$(id -gn)" /dev/kvm; sudo chmod g+rw /dev/kvm; fi
           if [[ -r /dev/kvm && -w /dev/kvm ]]; then accel=kvm; fi
+          case "$FIRMWARE" in
+            bios) firmware_marker='^LIBERTIX firmware=bios' ;;
+            uefi) firmware_marker='^LIBERTIX firmware=uefi secure_boot=(disabled|unavailable)' ;;
+            secureboot) firmware_marker='^LIBERTIX firmware=uefi secure_boot=enabled' ;;
+          esac
           echo "Starting $FIRMWARE under $accel with no writable guest disk"
           qemu-system-x86_64 -machine q35,smm=on -accel "$accel" -m 4096 -smp 2 \
             -display none -monitor none -serial file:boot.serial -nic none \
@@ -310,11 +318,13 @@ jobs:
           qemu_pid=$!
           trap 'kill "$qemu_pid" 2>/dev/null || true; wait "$qemu_pid" || true' EXIT
           for attempt in {1..120}; do
-            if grep -Eq "^LIBERTIX stage=[^ ]+ build=[^ ]+ source_commit=$COMMIT\s*$" boot.serial 2>/dev/null; then
+            if grep -Eq "^LIBERTIX stage=[^ ]+ build=[^ ]+ source_commit=$COMMIT\s*$" boot.serial 2>/dev/null &&
+               grep -Eq "$firmware_marker" boot.serial; then
               grep -m1 "^LIBERTIX .*source_commit=$COMMIT" boot.serial
+              grep -E "$firmware_marker" boot.serial
               exit 0
             fi
-            kill -0 "$qemu_pid"
+            if ! kill -0 "$qemu_pid"; then break; fi
             sleep 2
           done
           tail -n 40 boot.serial
@@ -376,8 +386,69 @@ jobs:
             ${{ runner.temp }}/lab-metadata/catalog.json.sig
             ${{ runner.temp }}/lab-metadata/releases.json
             ${{ runner.temp }}/lab-metadata/releases.json.sig
+            ${{ runner.temp }}/lab-catalog-public-key.xml
           if-no-files-found: error
           retention-days: 3
+
+  isolated_catalogue_consumer:
+    name: Verify the isolated signed catalogue with the packaged application
+    if: github.event_name == 'pull_request'
+    needs: [build_isos, build_wpf, isolated_publication]
+    runs-on: windows-2022
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: gaslux-wpf-${{ needs.build_isos.outputs.tag }}
+          path: ${{ runner.temp }}/release-wpf
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: gaslux-isolated-metadata-${{ needs.build_isos.outputs.tag }}
+          path: ${{ runner.temp }}/release-metadata
+      - name: Verify the detached signature and resolve the catalogue with the real app assembly
+        shell: powershell
+        env:
+          TAG: ${{ needs.build_isos.outputs.tag }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $archive = Join-Path $env:RUNNER_TEMP "release-wpf\Libertix-$env:TAG.zip"
+          $launcherDir = Join-Path $env:RUNNER_TEMP 'launcher'
+          [IO.Compression.ZipFile]::ExtractToDirectory($archive, $launcherDir)
+          $launcher = [Reflection.Assembly]::LoadFrom((Join-Path $launcherDir 'Libertix.exe'))
+          $payload = $launcher.GetManifestResourceStream('Libertix.Standalone.Payload.zip')
+          if (!$payload) { throw 'Packaged runtime payload is missing' }
+          $payloadPath = Join-Path $env:RUNNER_TEMP 'payload.zip'
+          $output = [IO.File]::Create($payloadPath)
+          try { $payload.CopyTo($output) } finally { $output.Dispose(); $payload.Dispose() }
+          $runtime = Join-Path $env:RUNNER_TEMP 'extracted-runtime'
+          [IO.Compression.ZipFile]::ExtractToDirectory($payloadPath, $runtime)
+          $app = [Reflection.Assembly]::LoadFrom((Join-Path $runtime 'Libertix.exe'))
+          $metadata = Join-Path $env:RUNNER_TEMP 'release-metadata'
+          $catalogue = Join-Path $metadata 'lab-metadata\catalog.json'
+          $bytes = [IO.File]::ReadAllBytes($catalogue)
+          $signature = [IO.File]::ReadAllText("$catalogue.sig")
+          $key = Join-Path $metadata 'lab-catalog-public-key.xml'
+          $trust = $app.GetType('Libertix.Installation.DistributionCatalogTrust', $true)
+          $trust.GetMethod('Verify').Invoke($null, @($bytes, $signature, $key))
+          $loader = $app.GetType('Libertix.Installation.DistributionCatalogLoader', $true)
+          $binding = [Reflection.BindingFlags]'Static,NonPublic'
+          $parsed = $loader.GetMethod('ParseCatalog', $binding).Invoke($null, @(,$bytes))
+          $loader.GetMethod('ValidatePublishedArtifactOrigins', $binding).Invoke($null, @($parsed.Artifacts))
+          $applicationBuild = $app.GetType('Libertix.Helpers.ApplicationBuild', $true)
+          $build = $applicationBuild.GetProperty('Current').GetValue($null)
+          if ($build.ReleaseTag -cne $env:TAG) { throw 'Packaged application release tag differs' }
+          $config = $app.GetType('Libertix.Helpers.FilepoolConfig', $true)
+          $pool = $config.GetMethod('ForBuild').Invoke($null, @($build))
+          $selected = $loader.GetMethod('CreateDistributions', $binding).Invoke($null, @($parsed, $pool))
+          $mint = $selected | Where-Object { $_.Id -ceq 'mint' }
+          if (!$mint -or $mint.UefiIsoSha256 -cne $parsed.Artifacts.MiniIso.Uefi.Sha256 -or
+              $mint.IsoInstallerSha256 -ceq $mint.UefiIsoSha256) {
+            throw 'The packaged application did not consume the authenticated Mint artifact pair'
+          }
+          Write-Host "Verified signed catalogue and resolved Mint media from the packaged application"
 
   sign_and_publish:
     name: Generate, sign and publish release and GitHub Pages metadata

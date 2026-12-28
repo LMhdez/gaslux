@@ -4,7 +4,7 @@ Libertix publishes two independent channels from one repository and one configur
 
 | Branch | WPF version | Release tag | Pages directory | Retention |
 |---|---|---|---|---|
-| `dev` | `dev_<sha7>` | `<sha7>` | `/dev` | Three newest SHA prereleases |
+| `dev` | `dev_<sha7>` | `<sha7>` | `/dev` | Immutable commit-tagged release |
 | `main` | `mainRelease.version` | `mainRelease.version` | `/main` | Every stable release |
 
 The channels never share generated files. A `dev` workflow changes only the `dev/` directory on
@@ -24,38 +24,43 @@ plain release number such as `0.1` or `0.1.0`.
 
 ## Automated workflow
 
-For a push to `dev` or `main`, [the CI workflow](../.github/workflows/ci.yml) performs these steps:
+Dispatch [the release workflow](../.github/workflows/gaslux-release-metadata.yml)
+from `main` after the applicable independent approvals. Select `dev` for the
+commit-tagged development release or `main` for the approved stable version.
+Windows and Linux runners build from the same exact Git revision. The ISO job reads
+the embedded full revision from both images. The Windows job runs VSTest and the
+PowerShell 5.1 safety contracts and verifies the standalone archive layout.
 
-1. Resolve the channel, release tag and WPF informational version.
-2. Run source-quality, Python, PowerShell and C# tests and build `Libertix.exe`.
-3. Rebuild and verify the generic BIOS and UEFI mini-ISO images.
-4. Package the WPF output and verify the pinned aria2, ext4 and GRUB4DOS support files against
-   `Scripts/config/Libertix.Artifacts.json`.
-5. Generate `catalog.json` and `releases.json` from the one configuration and the built artifacts.
-6. Sign both JSON files with RSA/SHA-256 and verify that the private key matches the public key
-   embedded in Libertix.
-7. Publish only `Libertix-<version-or-sha7>.zip` and both mini-ISO files in a GitHub Release.
-8. Commit the JSON/signature files and the four runtime support files to only the selected channel
-   on `gh-pages`, then request a GitHub Pages build. Every published SHA-256 is stored once in the
-   signed catalogue.
+The protected publication job verifies the ISO hashes and pinned support files,
+generates both metadata documents and signs them with the existing catalogue
+authority. The repository-scoped Publisher app uploads the three executable assets.
+The job checks the exact tag target and GitHub's SHA-256 for each asset before writing
+signed metadata and support files to the selected Pages channel. Publication requires
+the served catalogue and its detached signature to match the staged bytes.
 
-Dev release creation is safe to rerun for the same commit. A main run fails before publication if
-its stable tag already exists; update `mainRelease.version` before publishing another stable release.
-No stable release or tag is deleted automatically.
+If publication stops after an upload, rerun the failed job while its original build
+artifacts are retained. The job checks each existing asset before resuming the draft,
+or verifies the existing release before retrying Pages. It rejects conflicting bytes,
+a tag pointing to another revision, or replacement of a newer channel. A new stable
+release requires an approved version change in `release-config.json`.
 
 ## Required repository setup
 
-Create one Actions repository secret named `LIBERTIX_SIGNING_PRIVATE_KEY`. Its value is the complete
-PEM RSA private key matching `Scripts/config/Libertix.CatalogPublicKey.xml`. Never add the private
-key to Git, workflow artifacts, Pages or release assets.
+Configure `LIBERTIX_SIGNING_PRIVATE_KEY` in the existing main-only
+`gaslux-main-publisher` environment. It must match
+`Scripts/config/Libertix.CatalogPublicKey.xml`. Keep the private key out of Git,
+workflow artifacts, Pages and release assets. The configured Publisher app needs its
+existing repository-scoped contents write permission.
 
-GitHub Pages must use `Deploy from a branch`, branch `gh-pages`, directory `/ (root)`. The workflow
-needs `contents: write` to update that branch and `pages: write` to request the branch deployment.
-Repository workflow permissions must allow the workflow token to write repository contents.
+Configure GitHub Pages to deploy from the root of `gh-pages`. The branch must exist
+to select it in Pages settings. The Owner can initialize that branch as part of the
+first approved publication. Following a production publication, execute the independent
+protected lifecycle gate for the same source revision before recording operational
+acceptance.
 
 ## Runtime behavior
 
-A stamped dev executable reads `https://ekimiateam.github.io/libertix/dev/catalog.json`, verifies
+A stamped dev executable reads `https://lmhdez.github.io/gaslux/dev/catalog.json`, verifies
 its signature and downloads its mini-ISO from the release tagged with its SHA. It does not fetch
 `releases.json` and never blocks because a newer dev commit exists.
 

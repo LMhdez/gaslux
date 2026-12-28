@@ -64,6 +64,8 @@ namespace Libertix.Installation
                     DeleteDownloadDirectoryBestEffort(tempIsoDirectory, "Libertix BIOS ISO transaction");
                     if (File.Exists(tempIsoPath) || Directory.Exists(tempIsoDirectory))
                         Log("WARNING: Libertix BIOS ISO transaction cleanup could not be verified.");
+                    else
+                        Log("Libertix BIOS ISO transaction cleanup verified.");
                 });
             }
 
@@ -193,7 +195,7 @@ namespace Libertix.Installation
             }
 
             UpdateProgress(BiosProgress.ShrinkWindows, Localized("ApplyChangesStep1", "Shrinking Windows partition..."));
-            Log($"Step 2: Shrinking Windows by {windowsShrinkMB / 1024:N0}GB for the reusable live/Linux partition...");
+            Log($"Step 3: Shrinking Windows by {windowsShrinkMB / 1024:N0}GB for the reusable live/Linux partition...");
             string installerIsoPath = _installationPlan.Distribution.InstallerIsoWindowsPath;
             var installerIso = new FileInfo(installerIsoPath);
             const FileAttributes unsafeReclaimableAttributes =
@@ -227,8 +229,8 @@ namespace Libertix.Installation
                 Localized("ApplyChangesStep2", "Creating FAT32 boot partition..."));
             Log(
                 biosStagingMB < requestedLinuxMB
-                    ? $"Step 3: Creating {biosStagingMB / 1024:N0}GB FAT32 staging partition; the live will prepare the final {_linuxSizeGB:N0}GB slot..."
-                    : $"Step 3: Creating FAT32 live partition at final size ({_linuxSizeGB:N0}GB)...");
+                    ? $"Step 4: Creating {biosStagingMB / 1024:N0}GB FAT32 staging partition; the live will prepare the final {_linuxSizeGB:N0}GB slot..."
+                    : $"Step 4: Creating FAT32 live partition at final size ({_linuxSizeGB:N0}GB)...");
 
             StartExecutionStep(InstallationStep.WindowsInstallerPartitionCreated);
             _biosInstallerDriveLetter = await CreateFat32PartitionSimpleAsync(biosStagingMB);
@@ -258,7 +260,7 @@ namespace Libertix.Installation
                 return false;
             }
 
-            Log("Step 4: No second shrink needed; live partition will become the Linux partition.");
+            Log("Step 5: No second shrink needed; live partition will become the Linux partition.");
             UpdateProgress(BiosProgress.PartitionReady, Localized("ApplyChangesWaitDisk", "Waiting for disk update..."));
             return true;
         }
@@ -271,7 +273,7 @@ namespace Libertix.Installation
                 return FailBiosBeforeMutation("No ISO URL found for selected distribution");
 
             UpdateProgress(BiosProgress.DistributionReady, Localized("ApplyChangesDownloadingIso", "Downloading ISO..."));
-            Log($"Downloading verified live media from {isoUrl}...");
+            Log($"Step 2: Downloading ISO from {isoUrl}...");
             Directory.CreateDirectory(Path.GetDirectoryName(tempIsoPath));
             string localIsoName = Path.GetFileName(new Uri(isoUrl).LocalPath);
             string localIsoPath = LocalArtifactPath(localIsoName);

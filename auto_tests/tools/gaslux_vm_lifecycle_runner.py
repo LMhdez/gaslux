@@ -2554,6 +2554,7 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
             guest_ok = windows and matched_all and shutdown_event is not None
             offline_error = None
             identity_error = None
+            product_provenance_pending = False
             identity_observation: dict[str, str] | None = None
             if guest_ok:
                 try:
@@ -2595,6 +2596,7 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
                     )
                     checkpoint_verified = True
                     if phase.name == "base_windows_boot" and run_product:
+                        product_provenance_pending = True
                         product_run, product_errors = guest_seed.parse_product_run(
                             serial_log.read_text(encoding="utf-8", errors="replace"),
                             run_id=run_id,
@@ -2609,6 +2611,19 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
                             raise HarnessError(
                                 "Host documents disagree with the in-guest transaction"
                             )
+                        if owned_chain is None:
+                            raise HarnessError("A product run requires the owned backing image")
+                        documents = offline_recovery_documents(guest_overlay, transaction_id)
+                        executed_product = verify_executed_product(
+                            product_run,
+                            documents,
+                            expected_exe_sha256=product_report["sha256"],
+                            expected_distro=args.distro,
+                            expected_source_commit=candidate_head or base_sha or "",
+                            expected_distro_iso_sha256=iso_sha_verified or "",
+                            disk_size_bytes=owned_chain.virtual_size,
+                        )
+                        product_provenance_pending = False
                     if phase.name == "base_windows_boot" and process_identity is None:
                         pre_linux_blocker = "checkpoint_process_identity_missing"
                     if phase.name == "base_windows_boot" and process_identity is not None:
@@ -2658,23 +2673,7 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
                             pre_linux_blocker = getattr(exc, "reason", type(exc).__name__)
                         else:
                             pre_linux_verified = True
-                            if run_product and product_run is not None:
-                                if owned_chain is None:
-                                    raise HarnessError(
-                                        "A product run requires the owned backing image"
-                                    )
-                                documents = offline_recovery_documents(
-                                    guest_overlay, product_run["transaction_id"]
-                                )
-                                executed_product = verify_executed_product(
-                                    product_run,
-                                    documents,
-                                    expected_exe_sha256=product_report["sha256"],
-                                    expected_distro=args.distro,
-                                    expected_source_commit=candidate_head or base_sha or "",
-                                    expected_distro_iso_sha256=iso_sha_verified or "",
-                                    disk_size_bytes=owned_chain.virtual_size,
-                                )
+                            if executed_product is not None:
                                 controller_ack = checkpoint_controller.build_controller_checkpoint_ack(
                                     run_id=run_id,
                                     accepted_ack=executed_product["accepted_ack"],
@@ -2707,6 +2706,9 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
                     matched_all = False
                     if identity_error:
                         missing.append("windows_identity")
+                    elif product_provenance_pending:
+                        pre_linux_blocker = "product_provenance_failed"
+                        missing.append(pre_linux_blocker)
                     else:
                         offline_error = f"{type(exc).__name__}: {exc}"
                         missing.append("offline_bcd")
@@ -2722,6 +2724,8 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
                 diagnosis = "ok"
             elif identity_error:
                 diagnosis = "windows_identity_failed"
+            elif product_provenance_pending:
+                diagnosis = "product_provenance_failed"
             elif offline_error:
                 diagnosis = "offline_bcd_failed"
             elif "windows_clean_shutdown" in missing:

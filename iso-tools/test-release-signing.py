@@ -27,7 +27,7 @@ with tempfile.TemporaryDirectory() as temporary:
     private.write_bytes(key.private_bytes(
         serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption(),
     ))
-    public = Path(temporary) / "key.xml"
+    public = pages.parent / "lab-catalog-public-key.xml"
     public.write_text(
         f"<RSAKeyValue><Modulus>{encode(numbers.n)}</Modulus>"
         f"<Exponent>{encode(numbers.e)}</Exponent></RSAKeyValue>",

@@ -2018,7 +2018,7 @@ def test_forced_offline_ntfs_resize_is_explicit_and_development_only() -> None:
 def test_unattended_acknowledgement_reader_does_not_lock_out_the_controller() -> None:
     unattended = read("Helpers/UnattendedWorkflow.cs")
 
-    assert "ReadCoordinationFile(options.AcknowledgementPath).Trim()" in unattended
+    assert "ReadCoordinationFile(_options.AcknowledgementPath).Trim()" in unattended
     assert "FileShare.ReadWrite | FileShare.Delete" in unattended
 
 
@@ -4358,10 +4358,10 @@ def test_bios_preparation_log_steps_follow_execution_order() -> None:
     bios = read("Installation/InstallationEngine.Bios.cs")
     messages = [
         "Step 1: Downloading Linux installer",
-        "Step 2: Shrinking Windows",
-        "Step 3: Creating",
-        "Step 4: No second shrink needed",
-        "Step 5: Downloading ISO",
+        "Step 2: Downloading ISO",
+        "Step 3: Shrinking Windows",
+        "Step 4: Creating",
+        "Step 5: No second shrink needed",
         "Step 6: Mounting ISO",
         "Step 7: Downloading GRUB4DOS",
         "Step 8: Configuring GRUB4DOS",
@@ -4369,6 +4369,10 @@ def test_bios_preparation_log_steps_follow_execution_order() -> None:
     for message in messages:
         assert message in bios
     assert "Step 9:" not in bios
+    execute = bios.split("private async Task<bool> PrepareBiosPartitionAsync", 1)[0]
+    assert execute.index("DownloadBiosLiveMediaAsync") < execute.index("VerifySha256Async")
+    assert execute.index("VerifySha256Async") < execute.index("PrepareBiosPartitionAsync")
+    assert execute.index("PrepareBiosPartitionAsync") < execute.index("PrepareBiosLiveMediaAsync")
 
 
 def test_windows_pages_share_the_wow64_safe_powershell_resolver() -> None:
