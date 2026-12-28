@@ -1,5 +1,6 @@
 #!/bin/bash
 set -Eeuo pipefail
+# Debug: trigger check run
 
 readonly plan="${LIBERTIX_PLAN_PATH:-/etc/libertix/installation-plan.json}"
 readonly esp_mount="${LIBERTIX_ESP_MOUNT:-/boot/efi}"
