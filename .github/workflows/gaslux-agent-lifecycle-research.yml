@@ -1172,35 +1172,34 @@ jobs:
         # loopback listener table and the per-phase gate results. Never print
         # the media URL, R2 keys, tokens, unattended passwords or any image.
         if: failure() && steps.media.outputs.workdir != ''
+        env:
+          WORKDIR: ${{ steps.media.outputs.workdir }}
         shell: bash
         run: |
           set -uo pipefail
           echo "::group::Host loopback listeners after the failure"
           ss -ltn || true
           echo "::endgroup::"
-          if [[ -f "${{ steps.media.outputs.workdir }}/lifecycle-run.log" ]]; then
+          if [[ -f "$WORKDIR/lifecycle-run.log" ]]; then
             echo "::group::Sanitized install stage markers from lifecycle-run.log"
             grep -aE '^(LIBERTIX_INSTALL_STAGE=|LIBERTIX_INSTALL_RC=|GASLUX_INSTALL|GASLUX_LIFECYCLE_ERROR:|ERROR:|WARNING:)' \
-              "${{ steps.media.outputs.workdir }}/lifecycle-run.log" | tail -n 60 || true
+              "$WORKDIR/lifecycle-run.log" \
+              | grep -viE 'password|secret|token|https?://|bearer|akia|private_key' \
+              | tail -n 60 || true
             echo "::endgroup::"
           fi
-          if [[ -f evidence/linux_install_handoff-serial.log ]]; then
-            echo "::group::Sanitized linux_install_handoff serial markers"
-            python3 - <<'PY' || true
-import pathlib, re
-p = pathlib.Path("evidence/linux_install_handoff-serial.log")
-raw = p.read_text(encoding="utf-8", errors="replace").splitlines()
-secret_re = re.compile(r"(?i)(password|passwd|secret|token|apikey|api_key|\$6\$|https?://|bearer)")
-keep_re = re.compile(r"(?i)(LIBERTIX_INSTALL_|GASLUX_INSTALL|GASLUX_LEDGER|Staging UEFI|Installing |dpkg|sbverify|ERROR|WARNING|FAIL|fatal|missing|cannot |No such |exit |rc=|\b140-|\b120-|\b110-|os-release|mismatch|not found|command not found)")
-matched = [re.sub(r"[^\x20-\x7e]", "", line)[:200] for line in raw if keep_re.search(line) and not secret_re.search(line)]
-print(f"total_lines={len(raw)} matched_lines={len(matched)}")
-for line in matched[-80:]:
-    print(line)
-PY
-            echo "::endgroup::"
+          echo "::group::Sanitized installer stage and error markers from serial logs"
+          if [[ -d "$WORKDIR/serial" ]]; then
+            find "$WORKDIR/serial" -maxdepth 2 -type f -name '*.log' | sort | while IFS= read -r slog; do
+              echo "--- $(basename "$slog") ---"
+              grep -aE 'LIBERTIX_INSTALL_STAGE=|LIBERTIX_INSTALL_RC=|STAGE: |ERROR:|WARNING:|FINAL VERIFY|INSTALLATION COMPLETED|mokutil|sbverify|efibootmgr|dpkg-query|secure-boot|is required|missing or unverified|failed firmware trust|could not be read|Staging missing|already installed' "$slog" \
+                | grep -viE 'password|secret|token|https?://|bearer|akia|private_key' \
+                | tail -n 80 || true
+            done
           else
-            echo "evidence/linux_install_handoff-serial.log does not exist"
+            echo "no serial directory present"
           fi
+          echo "::endgroup::"
           if [[ -f evidence/lifecycle-receipt.json ]]; then
             jq '{
               status,
@@ -1223,7 +1222,8 @@ PY
                 product_exit_code: .product.product_exit_code
               },
               phases: [.phases[] | {
-                phase, executed, verified, skip_reason, missing_markers
+                phase, executed, verified, skip_reason, missing_markers,
+                failure_diagnosis, exit_code, elapsed_seconds, qmp_error
               }]
             }' evidence/lifecycle-receipt.json || true
           else
@@ -1260,7 +1260,7 @@ PY
               windows_install_log_sha256, installer_mini_iso_sha256,
               installer_mini_iso_source_commit, ack_consumed, product_exit_code
             }),
-            phases: [.phases[] | {phase, executed, verified, skip_reason, missing_markers}]
+            phases: [.phases[] | {phase, executed, verified, skip_reason, missing_markers, failure_diagnosis, exit_code, elapsed_seconds}]
           }' evidence/lifecycle-receipt.json > evidence/lifecycle-public-receipt.json
       - name: Upload lifecycle receipt only
         if: always() && hashFiles('evidence/lifecycle-receipt.json') != ''
