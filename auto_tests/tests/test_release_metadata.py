@@ -180,3 +180,111 @@ def test_versioned_catalog_signature_is_pkcs1_sha256() -> None:
         padding.PKCS1v15(),
         hashes.SHA256(),
     )
+
+
+def test_installer_iso_provenance_separates_distro_iso_and_enforces_commit_binding() -> None:
+    import sys
+
+    runner_path = REPO_ROOT / "auto_tests/tools/gaslux_vm_lifecycle_runner.py"
+    spec = importlib.util.spec_from_file_location("lifecycle_runner_prov", runner_path)
+    assert spec is not None and spec.loader is not None
+    runner = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = runner
+    spec.loader.exec_module(runner)
+
+    mint_sha = "a" * 64
+    mini_sha = "b" * 64
+    head = "1019a7c" + "0" * 33
+
+    # Stale upstream 63ffbc4 build must fail closed.
+    stale = runner._extract_installer_iso_provenance(
+        [{"phase": "linux_install_handoff", "qmp_error": "build=20261101-212606-63ffbc4"}],
+        distro_iso_sha256=mint_sha,
+        candidate_head=head,
+        base_sha=None,
+    )
+    assert stale["distro_iso_sha256"] == mint_sha
+    assert stale["installer_mini_iso_sha256"] is None
+    assert stale["matches_authorized_commit"] is False
+    assert stale["verified"] is False
+
+    # Missing mini-ISO digest must NOT fall back to distro_iso_sha256.
+    missing_mini = runner._extract_installer_iso_provenance(
+        [{"phase": "linux_install_handoff", "qmp_error": "build=20261228-102000-1019a7c"}],
+        distro_iso_sha256=mint_sha,
+        candidate_head=head,
+        base_sha=None,
+    )
+    assert missing_mini["installer_mini_iso_sha256"] is None
+    assert missing_mini["matches_authorized_commit"] is True
+    assert missing_mini["verified"] is False
+
+    # Colliding distro and mini-ISO digests must fail closed.
+    colliding = runner._extract_installer_iso_provenance(
+        [
+            {
+                "phase": "linux_install_handoff",
+                "qmp_error": f"build=20261228-102000-1019a7c LIBERTIX_MINI_ISO_SHA256={mint_sha}",
+            }
+        ],
+        distro_iso_sha256=mint_sha,
+        candidate_head=head,
+        base_sha=None,
+    )
+    assert colliding["verified"] is False
+
+    # Protected main run (candidate_head=None, base_sha=<commit>) must verify when bound.
+    main_ok = runner._extract_installer_iso_provenance(
+        [
+            {
+                "phase": "linux_install_handoff",
+                "qmp_error": f"build=20261228-102000-1019a7c LIBERTIX_MINI_ISO_SHA256={mini_sha}",
+            }
+        ],
+        distro_iso_sha256=mint_sha,
+        candidate_head=None,
+        base_sha=head,
+    )
+    assert main_ok["authorized_source_commit"] == head
+    assert main_ok["installer_mini_iso_sha256"] == mini_sha
+    assert main_ok["distro_iso_sha256"] == mint_sha
+    assert main_ok["verified"] is True
+
+    # Conflicting candidate_head vs product_report.candidate_sha must fail closed.
+    conflict = runner._extract_installer_iso_provenance(
+        [
+            {
+                "phase": "linux_install_handoff",
+                "qmp_error": f"build=20261228-102000-1019a7c LIBERTIX_MINI_ISO_SHA256={mini_sha}",
+            }
+        ],
+        distro_iso_sha256=mint_sha,
+        candidate_head=head,
+        base_sha="c" * 40,
+        product_report={"candidate_sha": "d" * 40},
+    )
+    assert conflict["commit_conflict"] is True
+    assert conflict["verified"] is False
+
+
+def test_tampered_catalog_payload_fails_signature_verification() -> None:
+    module = load_script("sign_release_metadata_tamper", "sign-release-metadata.py")
+    manifest = (REPO_ROOT / "auto_tests/app/filepool/catalog.json").read_bytes()
+    tampered = manifest + b" "
+    signature = base64.b64decode(
+        (REPO_ROOT / "auto_tests/app/filepool/catalog.json.sig")
+        .read_text(encoding="ascii")
+        .strip(),
+        validate=True,
+    )
+    public_numbers = module.load_application_public_numbers(
+        REPO_ROOT / "Scripts/config/Libertix.CatalogPublicKey.xml"
+    )
+    try:
+        public_numbers.public_key().verify(
+            signature, tampered, padding.PKCS1v15(), hashes.SHA256()
+        )
+    except Exception:
+        pass
+    else:
+        raise AssertionError("tampered catalog payload passed signature verification")

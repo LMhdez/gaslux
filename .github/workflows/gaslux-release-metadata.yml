@@ -1,0 +1,219 @@
+name: GASLUX-RELEASE - build, sign and publish artifacts
+
+on:
+  workflow_dispatch:
+    inputs:
+      channel:
+        description: Target metadata channel (dev or main)
+        type: choice
+        required: true
+        default: dev
+        options:
+          - dev
+          - main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: gaslux-release-publication
+  cancel-in-progress: false
+
+jobs:
+  build_isos:
+    name: Build BIOS and UEFI mini-ISOs
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    outputs:
+      commit: ${{ steps.identity.outputs.commit }}
+      tag: ${{ steps.identity.outputs.tag }}
+    steps:
+      - name: Checkout exact authorized revision
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Resolve release identity
+        id: identity
+        env:
+          CHANNEL: ${{ inputs.channel }}
+        run: |
+          set -euo pipefail
+          commit="$(git rev-parse HEAD)"
+          if [ "$CHANNEL" = "dev" ]; then
+            tag="${commit:0:7}"
+          else
+            tag="$(python3 -c 'import json; print(json.load(open("release-config.json"))["mainRelease"]["version"])')"
+          fi
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+      - name: Build BIOS and UEFI mini-ISOs from exact revision
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/iso-out" "$RUNNER_TEMP/iso-logs"
+          LIBERTIX_ISO_FILEPOOL_DIR="$RUNNER_TEMP/iso-out" \
+            LIBERTIX_ISO_BUILD_LOG_DIR="$RUNNER_TEMP/iso-logs" \
+            bash iso-tools/build-isos-docker.sh all
+          sha256sum "$RUNNER_TEMP/iso-out/libertix-installer-bios.iso" \
+            "$RUNNER_TEMP/iso-out/libertix-installer-uefi.iso" \
+            > "$RUNNER_TEMP/iso-out/SHA256SUMS"
+
+      - name: Upload built mini-ISOs
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: gaslux-mini-isos-${{ steps.identity.outputs.tag }}
+          path: |
+            ${{ runner.temp }}/iso-out/libertix-installer-bios.iso
+            ${{ runner.temp }}/iso-out/libertix-installer-uefi.iso
+            ${{ runner.temp }}/iso-out/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 7
+
+  build_wpf:
+    name: Build Windows executable archive
+    if: github.ref == 'refs/heads/main'
+    needs: build_isos
+    runs-on: windows-2022
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout exact authorized revision
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ needs.build_isos.outputs.commit }}
+          persist-credentials: false
+
+      - name: Build Libertix.exe with exact version stamp
+        env:
+          CHANNEL: ${{ inputs.channel }}
+          TAG: ${{ needs.build_isos.outputs.tag }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = if ($env:CHANNEL -eq 'dev') { "dev_$env:TAG" } else { $env:TAG }
+          $msbuild = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" `
+            -latest -requires Microsoft.Component.MSBuild -find MSBuild\**\Bin\MSBuild.exe | Select-Object -First 1
+          if (-not $msbuild) { throw "MSBuild not found" }
+          & $msbuild Libertix.csproj /p:Configuration=Release /p:InformationalVersion=$version /restore
+          $outDir = Join-Path $env:RUNNER_TEMP 'wpf-out'
+          New-Item -ItemType Directory -Force -Path $outDir | Out-Null
+          $exe = Join-Path 'bin\Release' 'Libertix.exe'
+          if (-not (Test-Path -LiteralPath $exe)) { throw "Built Libertix.exe missing" }
+          $zip = Join-Path $outDir "Libertix-$env:TAG.zip"
+          Compress-Archive -Path $exe -DestinationPath $zip -Force
+
+      - name: Upload real Windows archive
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: gaslux-wpf-${{ needs.build_isos.outputs.tag }}
+          path: ${{ runner.temp }}/wpf-out/Libertix-${{ needs.build_isos.outputs.tag }}.zip
+          if-no-files-found: error
+          retention-days: 7
+
+  sign_and_publish:
+    name: Generate, sign and publish release metadata
+    if: github.ref == 'refs/heads/main'
+    needs: [build_isos, build_wpf]
+    runs-on: ubuntu-24.04
+    environment: gaslux-main-publisher
+    permissions:
+      contents: write
+      pages: write
+    steps:
+      - name: Checkout exact authorized revision
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ needs.build_isos.outputs.commit }}
+          persist-credentials: false
+
+      - name: Download built mini-ISOs
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: gaslux-mini-isos-${{ needs.build_isos.outputs.tag }}
+          path: ${{ runner.temp }}/release-in/isos
+
+      - name: Download real Windows archive
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: gaslux-wpf-${{ needs.build_isos.outputs.tag }}
+          path: ${{ runner.temp }}/release-in/wpf
+
+      - name: Verify support artifacts and mini-ISO checksums
+        run: |
+          set -euo pipefail
+          (cd "$RUNNER_TEMP/release-in/isos" && sha256sum -c SHA256SUMS)
+          python3 iso-tools/prepare-support-artifacts.py --verify-only
+
+      - name: Generate and sign catalog.json and releases.json
+        env:
+          CHANNEL: ${{ inputs.channel }}
+          TAG: ${{ needs.build_isos.outputs.tag }}
+          COMMIT: ${{ needs.build_isos.outputs.commit }}
+          LIBERTIX_SIGNING_PRIVATE_KEY: ${{ secrets.LIBERTIX_SIGNING_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          test -n "${LIBERTIX_SIGNING_PRIVATE_KEY:-}" || {
+            echo "LIBERTIX_SIGNING_PRIVATE_KEY secret is required in environment gaslux-main-publisher" >&2
+            exit 1
+          }
+          key_file="$(mktemp "$RUNNER_TEMP/catalog-signing-XXXXXX.pem")"
+          trap 'rm -f -- "$key_file"' EXIT
+          chmod 0600 "$key_file"
+          printf '%s\n' "$LIBERTIX_SIGNING_PRIVATE_KEY" > "$key_file"
+
+          python3 -m pip install --quiet cryptography
+          python3 iso-tools/generate-release-metadata.py \
+            --channel "$CHANNEL" \
+            --tag "$TAG" \
+            --commit "$COMMIT" \
+            --bios-iso "$RUNNER_TEMP/release-in/isos/libertix-installer-bios.iso" \
+            --uefi-iso "$RUNNER_TEMP/release-in/isos/libertix-installer-uefi.iso" \
+            --wpf-zip "$RUNNER_TEMP/release-in/wpf/Libertix-$TAG.zip" \
+            --aria2-archive auto_tests/app/filepool/aria2-64.zip \
+            --ext4-driver auto_tests/app/filepool/ext4-win-driver.exe \
+            --grub4dos-loader auto_tests/app/filepool/grldr \
+            --grub4dos-mbr auto_tests/app/filepool/grldr.mbr \
+            --output-dir "$RUNNER_TEMP/release-metadata"
+
+          python3 iso-tools/sign-release-metadata.py \
+            --private-key "$key_file" \
+            "$RUNNER_TEMP/release-metadata/catalog.json" \
+            "$RUNNER_TEMP/release-metadata/releases.json"
+          rm -f -- "$key_file"
+
+      - name: Upload signed release metadata artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: gaslux-signed-metadata-${{ needs.build_isos.outputs.tag }}
+          path: |
+            ${{ runner.temp }}/release-metadata/catalog.json
+            ${{ runner.temp }}/release-metadata/catalog.json.sig
+            ${{ runner.temp }}/release-metadata/releases.json
+            ${{ runner.temp }}/release-metadata/releases.json.sig
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Publish GitHub Release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.build_isos.outputs.tag }}
+          CHANNEL: ${{ inputs.channel }}
+          COMMIT: ${{ needs.build_isos.outputs.commit }}
+        run: |
+          set -euo pipefail
+          prerelease_flag=()
+          if [ "$CHANNEL" = "dev" ]; then
+            prerelease_flag=(--prerelease)
+          fi
+          gh release create "$TAG" \
+            --target "$COMMIT" \
+            --title "Gaslux $TAG" \
+            --notes "Built and signed from commit $COMMIT." \
+            "${prerelease_flag[@]}" \
+            "$RUNNER_TEMP/release-in/isos/libertix-installer-bios.iso" \
+            "$RUNNER_TEMP/release-in/isos/libertix-installer-uefi.iso" \
+            "$RUNNER_TEMP/release-in/wpf/Libertix-$TAG.zip"

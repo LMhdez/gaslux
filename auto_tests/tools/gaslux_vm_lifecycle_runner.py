@@ -2991,6 +2991,13 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
                 for item in phase_results if item.get("network_isolation")
             )
         )
+        installer_iso_provenance = _extract_installer_iso_provenance(
+            phase_results,
+            distro_iso_sha256=iso_sha_verified,
+            candidate_head=candidate_head,
+            base_sha=base_sha,
+            product_report=product_report,
+        )
         full_verified = (
             all_phases_ok
             and network_isolation_verified
@@ -3009,6 +3016,7 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
             and product_report.get("ack_consumed") is True
             and product_report.get("product_exit_code") == 0
             and bool(checkpoint_chain and checkpoint_chain.get("verified"))
+            and bool(installer_iso_provenance.get("verified"))
             and bool(update_evidence.get("verified"))
             and post_uninstall_verified
         )
@@ -3046,9 +3054,8 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
                 "checkpoints": {name: item.receipt() for name, item in checkpoints.items()},
             },
             "iso_sha256_verified": iso_sha_verified,
-            "installer_iso_provenance": _extract_installer_iso_provenance(
-                phase_results, iso_sha_verified, candidate_head
-            ),
+            "distro_iso_sha256": iso_sha_verified,
+            "installer_iso_provenance": installer_iso_provenance,
             "pre_linux_checkpoint": (
                 pre_linux_checkpoint.receipt() if pre_linux_checkpoint is not None else None
             ),
@@ -3088,47 +3095,97 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
 
 def _extract_installer_iso_provenance(
     phase_results: list[dict[str, Any]],
-    iso_sha_verified: str | None,
+    *,
+    distro_iso_sha256: str | None,
     candidate_head: str | None,
+    base_sha: str | None,
+    product_report: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Capture the embedded installer ISO build stamp seen during handoff."""
+    """Capture actual Libertix mini-ISO provenance separately from distro ISO digest.
+
+    Never substitutes ``distro_iso_sha256`` (e.g. Linux Mint ISO) for the
+    Libertix installer mini-ISO digest.
+    """
     build_pattern = re.compile(r"\bbuild=([0-9]{8}-[0-9]{6}-[0-9a-f]{7,40})\b")
+    mini_iso_sha_pattern = re.compile(
+        r"\b(?:LIBERTIX_MINI_ISO_SHA256|installer_mini_iso_sha256)=([0-9a-fA-F]{64})\b"
+    )
     embedded_build_id: str | None = None
+    installer_mini_iso_sha256: str | None = None
+    report = product_report if isinstance(product_report, dict) else {}
+    raw_report_mini_sha = report.get("installer_mini_iso_sha256")
+    if isinstance(raw_report_mini_sha, str) and re.fullmatch(
+        r"[0-9a-fA-F]{64}", raw_report_mini_sha
+    ):
+        installer_mini_iso_sha256 = raw_report_mini_sha.lower()
+
     for phase in phase_results:
         if phase.get("phase") != "linux_install_handoff":
             continue
+        texts: list[str] = []
         for field in (phase.get("qmp_error"), phase.get("stderr_tail")):
             if isinstance(field, str):
-                match = build_pattern.search(field)
-                if match:
-                    embedded_build_id = match.group(1)
-                    break
-        if embedded_build_id is None and isinstance(phase.get("serial_log"), str):
+                texts.append(field)
+        if isinstance(phase.get("serial_log"), str):
             log_path = Path(phase["serial_log"])
             if log_path.is_file():
                 try:
-                    match = build_pattern.search(
-                        log_path.read_text(encoding="utf-8", errors="replace")
-                    )
-                    if match:
-                        embedded_build_id = match.group(1)
+                    texts.append(log_path.read_text(encoding="utf-8", errors="replace"))
                 except OSError:
                     pass
+        for text in texts:
+            if embedded_build_id is None:
+                match = build_pattern.search(text)
+                if match:
+                    embedded_build_id = match.group(1)
+            if installer_mini_iso_sha256 is None:
+                sha_match = mini_iso_sha_pattern.search(text)
+                if sha_match:
+                    installer_mini_iso_sha256 = sha_match.group(1).lower()
+
+    # Bind to the exact authorized product source commit: candidate_head on
+    # candidate runs, or base_sha on protected main runs.
+    authorized_source_commit = (
+        (candidate_head or "").strip()
+        or (str(report.get("candidate_sha") or "").strip())
+        or (base_sha or "").strip()
+        or None
+    )
+    commit_conflict = bool(
+        candidate_head
+        and base_sha
+        and report.get("candidate_sha")
+        and str(report.get("candidate_sha")).lower() != candidate_head.lower()
+    )
     build_commit_suffix = (
         embedded_build_id.rsplit("-", 1)[-1] if embedded_build_id else None
     )
-    matches_candidate_head = bool(
-        build_commit_suffix
-        and candidate_head
-        and candidate_head.lower().startswith(build_commit_suffix.lower())
+    matches_authorized_commit = bool(
+        not commit_conflict
+        and build_commit_suffix
+        and len(build_commit_suffix) >= 7
+        and authorized_source_commit
+        and authorized_source_commit.lower().startswith(build_commit_suffix.lower())
+    )
+    verified = bool(
+        installer_mini_iso_sha256
+        and matches_authorized_commit
+        and (
+            distro_iso_sha256 is None
+            or installer_mini_iso_sha256.lower() != distro_iso_sha256.lower()
+        )
     )
     return {
-        "iso_sha256": iso_sha_verified,
-        "source_commit": candidate_head,
+        "distro_iso_sha256": distro_iso_sha256,
+        "installer_mini_iso_sha256": installer_mini_iso_sha256,
+        "authorized_source_commit": authorized_source_commit,
+        "candidate_head": candidate_head,
+        "base_sha": base_sha,
         "embedded_build_id": embedded_build_id,
         "build_commit_suffix": build_commit_suffix,
-        "matches_candidate_head": matches_candidate_head,
-        "verified": bool(iso_sha_verified and matches_candidate_head),
+        "matches_authorized_commit": matches_authorized_commit,
+        "commit_conflict": commit_conflict,
+        "verified": verified,
     }
 
 
