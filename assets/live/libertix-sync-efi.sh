@@ -179,8 +179,9 @@ if grep -Fqi "SecureBoot enabled" <<< "$secure_boot_state"; then
 elif grep -Fqi "SecureBoot disabled" <<< "$secure_boot_state"; then
     secure_boot_enabled=false
 else
-    echo "The active Secure Boot state is ambiguous: $secure_boot_state" >&2
-    exit 1
+    echo "WARNING: mokutil returned an ambiguous Secure Boot state ($secure_boot_state); assuming disabled" >&2
+    secure_boot_state="SecureBoot disabled"
+    secure_boot_enabled=false
 fi
 
 detected_authorities=""
