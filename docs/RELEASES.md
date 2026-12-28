@@ -34,15 +34,14 @@ PowerShell 5.1 safety contracts and verifies the standalone archive layout.
 The protected publication job verifies the ISO hashes and pinned support files,
 generates both metadata documents and signs them with the existing catalogue
 authority. The repository-scoped Publisher app uploads the three executable assets.
-The job checks the exact tag target and GitHub's SHA-256 for each asset before writing
-signed metadata and support files to the selected Pages channel. Publication requires
-the served catalogue and its detached signature to match the staged bytes.
+The job checks the exact tag target and GitHub's SHA-256 for each asset before
+uploading the `gaslux-pages-stage-<tag>` bundle, which includes the release identity.
 
 If publication stops after an upload, rerun the failed job while its original build
 artifacts are retained. The job checks each existing asset before resuming the draft,
-or verifies the existing release before retrying Pages. It rejects conflicting bytes,
-a tag pointing to another revision, or replacement of a newer channel. A new stable
-release requires an approved version change in `release-config.json`.
+or verifies the existing release before preparing the Pages bundle again. It rejects
+conflicting bytes or a tag pointing to another revision. A new stable release requires
+an approved version change in `release-config.json`.
 
 ## Required repository setup
 
@@ -52,11 +51,25 @@ Configure `LIBERTIX_SIGNING_PRIVATE_KEY` in the existing main-only
 workflow artifacts, Pages and release assets. The configured Publisher app needs its
 existing repository-scoped contents write permission.
 
-Configure GitHub Pages to deploy from the root of `gh-pages`. The branch must exist
-to select it in Pages settings. The Owner can initialize that branch as part of the
-first approved publication. Following a production publication, execute the independent
-protected lifecycle gate for the same source revision before recording operational
-acceptance.
+The production target-confinement ruleset gives an authorized Owner the existing
+`gh-pages` write authority. The Publisher app stages the bundle for that Owner.
+After verifying the successful workflow ran on the authorized `main` revision,
+the Owner downloads its exact bundle and publishes from a local checkout of that
+revision. Use the existing GitHub authentication for the Owner account.
+
+```bash
+gh run download "$RUN_ID" --repo LMhdez/gaslux --name "gaslux-pages-stage-$TAG" --dir "$STAGED"
+gh auth setup-git --hostname github.com
+bash iso-tools/publish-release-pages.sh "$CHANNEL" "$COMMIT" "$STAGED" "$PAGES_WORK" \
+  https://github.com/LMhdez/gaslux.git
+```
+
+The script verifies both signatures with the embedded catalogue key, checks the
+channel and source revision and verifies all four support files. It refuses to replace
+a newer or unrelated channel. Configure GitHub Pages to deploy from the root of
+`gh-pages` if branch publication does not configure it automatically. Compare the
+eight served files with the staged bundle before running the independent protected
+lifecycle for the same source revision.
 
 ## Runtime behavior
 

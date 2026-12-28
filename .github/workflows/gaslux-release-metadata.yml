@@ -361,20 +361,21 @@ jobs:
           python3 -m pip install --quiet cryptography
           metadata="$RUNNER_TEMP/lab-metadata"
           remote="$RUNNER_TEMP/lab-pages.git"
+          public_key="$RUNNER_TEMP/lab-catalog-public-key.xml"
           bash iso-tools/stage-release-metadata.sh dev "$TAG" "$COMMIT" "$RUNNER_TEMP/release-in" "$metadata"
           python3 iso-tools/test-release-signing.py "$metadata"
           git init --bare "$remote"
           printf '#!/bin/sh\nexit 1\n' > "$remote/hooks/pre-receive"
           chmod +x "$remote/hooks/pre-receive"
-          if bash iso-tools/publish-release-pages.sh dev "$COMMIT" "$metadata" "$RUNNER_TEMP/failed-pages" "$remote"; then
+          if bash iso-tools/publish-release-pages.sh dev "$COMMIT" "$metadata" "$RUNNER_TEMP/failed-pages" "$remote" "$public_key"; then
             echo "Injected Pages write failure was ignored" >&2
             exit 1
           fi
           test -z "$(git --git-dir="$remote" for-each-ref)"
           chmod -x "$remote/hooks/pre-receive"
-          bash iso-tools/publish-release-pages.sh dev "$COMMIT" "$metadata" "$RUNNER_TEMP/retried-pages" "$remote"
+          bash iso-tools/publish-release-pages.sh dev "$COMMIT" "$metadata" "$RUNNER_TEMP/retried-pages" "$remote" "$public_key"
           first="$(git --git-dir="$remote" rev-parse refs/heads/gh-pages)"
-          bash iso-tools/publish-release-pages.sh dev "$COMMIT" "$metadata" "$RUNNER_TEMP/replayed-pages" "$remote"
+          bash iso-tools/publish-release-pages.sh dev "$COMMIT" "$metadata" "$RUNNER_TEMP/replayed-pages" "$remote" "$public_key"
           test "$first" = "$(git --git-dir="$remote" rev-parse refs/heads/gh-pages)"
           for file in "$metadata"/*; do
             git --git-dir="$remote" show "refs/heads/gh-pages:dev/${file##*/}" | cmp "$file" -
@@ -477,18 +478,6 @@ jobs:
             "$RUNNER_TEMP/release-metadata/catalog.json" \
             "$RUNNER_TEMP/release-metadata/releases.json"
 
-      - name: Upload signed release metadata artifact
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: gaslux-signed-metadata-${{ needs.build_isos.outputs.tag }}
-          path: |
-            ${{ runner.temp }}/release-metadata/catalog.json
-            ${{ runner.temp }}/release-metadata/catalog.json.sig
-            ${{ runner.temp }}/release-metadata/releases.json
-            ${{ runner.temp }}/release-metadata/releases.json.sig
-          if-no-files-found: error
-          retention-days: 14
-
       - name: Mint the existing repository-scoped Publisher identity
         id: publisher
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc
@@ -513,28 +502,22 @@ jobs:
             --commit "$COMMIT" --channel "$CHANNEL" \
             "$RUNNER_TEMP/release-in/isos/libertix-installer-bios.iso" \
             "$RUNNER_TEMP/release-in/isos/libertix-installer-uefi.iso" \
-            "$RUNNER_TEMP/release-in/wpf/Libertix-$TAG.zip"
+            "$RUNNER_TEMP/release-in/wpf/Libertix-$TAG.zip" \
+            | tee "$RUNNER_TEMP/release-metadata/release-identity.json"
 
-      - name: Publish signed channel metadata and support files to gh-pages
-        env:
-          GH_TOKEN: ${{ steps.publisher.outputs.token }}
-          GH_REPO: ${{ github.repository }}
-          CHANNEL: ${{ env.RELEASE_CHANNEL }}
-          COMMIT: ${{ needs.build_isos.outputs.commit }}
-        run: |
-          set -euo pipefail
-          bash iso-tools/publish-release-pages.sh "$CHANNEL" "$COMMIT" \
-            "$RUNNER_TEMP/release-metadata" "$RUNNER_TEMP/pages-branch" \
-            "https://github.com/$GH_REPO.git"
-          base_url="https://lmhdez.github.io/gaslux/$CHANNEL"
-          for delay in 1 2 4 8 15 30 30 30 30 30; do
-            if curl --silent --fail --max-time 10 "$base_url/catalog.json" -o "$RUNNER_TEMP/served-catalog.json" &&
-               cmp -s "$RUNNER_TEMP/served-catalog.json" "$RUNNER_TEMP/release-metadata/catalog.json" &&
-               curl --silent --fail --max-time 10 "$base_url/catalog.json.sig" -o "$RUNNER_TEMP/served-catalog.sig" &&
-               cmp -s "$RUNNER_TEMP/served-catalog.sig" "$RUNNER_TEMP/release-metadata/catalog.json.sig"; then
-              exit 0
-            fi
-            sleep "$delay"
-          done
-          echo "GitHub Pages did not serve the signed channel catalogue" >&2
-          exit 1
+      - name: Stage signed Pages files for the authorized Owner
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: gaslux-pages-stage-${{ needs.build_isos.outputs.tag }}
+          path: |
+            ${{ runner.temp }}/release-metadata/catalog.json
+            ${{ runner.temp }}/release-metadata/catalog.json.sig
+            ${{ runner.temp }}/release-metadata/releases.json
+            ${{ runner.temp }}/release-metadata/releases.json.sig
+            ${{ runner.temp }}/release-metadata/aria2-64.zip
+            ${{ runner.temp }}/release-metadata/ext4-win-driver.exe
+            ${{ runner.temp }}/release-metadata/grldr
+            ${{ runner.temp }}/release-metadata/grldr.mbr
+            ${{ runner.temp }}/release-metadata/release-identity.json
+          if-no-files-found: error
+          retention-days: 7

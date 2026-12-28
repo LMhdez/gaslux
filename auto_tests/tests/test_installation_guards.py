@@ -4543,7 +4543,9 @@ def test_release_metadata_is_generated_signed_and_isolated_by_channel() -> None:
     assert "release-metadata/catalog.json" in workflow
     assert "release-metadata/releases.json" in workflow
     assert 'install -d -m 0755 "$repository/$channel"' in pages
-    assert "https://lmhdez.github.io/gaslux/$CHANNEL" in workflow
+    assert "gaslux-pages-stage-" in workflow
+    assert "--verify --public-key" in pages
+    assert "gaslux-main-publisher" in workflow
     assert "git merge-base --is-ancestor" in pages
     assert 'if channel == "dev":' in generator
     assert 'build_version = f"dev_{tag}"' in generator
