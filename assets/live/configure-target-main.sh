@@ -477,49 +477,8 @@ enable_first_boot_resize() {
     systemctl enable first-boot-resize.service
 }
 
-install_staged_efi_packages() {
-    [ "${LIBERTIX_FIRMWARE_MODE:-}" = "uefi" ] || return 0
-    [ -d /debs ] || return 0
-    local -a staged_debs=()
-    shopt -s nullglob
-    staged_debs=(/debs/*.deb)
-    shopt -u nullglob
-    [ "${#staged_debs[@]}" -gt 0 ] || return 0
-
-    if mountpoint -q /boot/efi; then
-        echo "Refusing to install staged UEFI packages while /boot/efi is mounted" >&2
-        return 1
-    fi
-
-    echo "Installing staged UEFI EFI packages from the installer ISO..."
-    # Run noninteractively with no suppressed errors; abort immediately if any
-    # dependency is unsatisfied or any maintainer script fails.
-    DEBIAN_FRONTEND=noninteractive dpkg -i -- "${staged_debs[@]}" || {
-        echo "Failed to install staged UEFI EFI packages" >&2
-        return 1
-    }
-    DEBIAN_FRONTEND=noninteractive dpkg --configure -a || {
-        echo "Failed to configure staged UEFI EFI packages" >&2
-        return 1
-    }
-
-    if [ -f /debs/.staged-packages ]; then
-        local pkg pkg_status
-        while IFS= read -r pkg; do
-            [ -n "$pkg" ] || continue
-            pkg_status="$(dpkg-query -W -f='${Status}' "$pkg" 2>/dev/null || true)"
-            if [ "$pkg_status" != "install ok installed" ]; then
-                echo "Required UEFI package '$pkg' is not installed after dpkg (status: ${pkg_status:-missing})" >&2
-                return 1
-            fi
-        done < /debs/.staged-packages
-    fi
-    rm -rf -- /debs
-}
-
 main() {
     assert_target_distribution_identity
-    install_staged_efi_packages
     configure_user
     configure_windows_mount
     configure_windows_readonly_request

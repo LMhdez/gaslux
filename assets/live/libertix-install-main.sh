@@ -408,61 +408,6 @@ if command -v stdbuf >/dev/null 2>&1; then
 else
     run_logged unsquashfs -f -d /mnt/target "$distribution_rootfs"
 fi
-# Only stage required UEFI packages from the installer ISO pool when they are
-# not already installed in the extracted target squashfs. Mint 22.3 already
-# ships shim-signed, grub-efi-amd64-bin, grub-efi-amd64-signed, sbsigntool and
-# mokutil installed; reinstalling them unconditionally triggers maintainer
-# scripts (update-secureboot-policy, grub-install) and grub-efi-amd64 conflicts
-# with grub-pc.
-if [ "${LIBERTIX_FIRMWARE_MODE:-}" = "uefi" ]; then
-    required_efi_packages=(
-        shim-signed
-        grub-efi-amd64-bin
-        grub-efi-amd64-signed
-        sbsigntool
-        mokutil
-    )
-    missing_efi_packages=()
-    for pkg in "${required_efi_packages[@]}"; do
-        pkg_status="$(chroot /mnt/target dpkg-query -W -f='${Status}' "$pkg" 2>/dev/null || true)"
-        if [ "$pkg_status" != "install ok installed" ]; then
-            missing_efi_packages+=("$pkg")
-        fi
-    done
-    if [ "${#missing_efi_packages[@]}" -gt 0 ]; then
-        echo "Staging missing UEFI EFI package(s) from the installer ISO pool: ${missing_efi_packages[*]}"
-        rm -rf /mnt/target/debs
-        mkdir -p /mnt/target/debs
-        staged_count=0
-        for pkg in "${missing_efi_packages[@]}"; do
-            pool_output="$(find /mnt/iso/pool -type f -name "${pkg}_*_amd64.deb" | sort -V)" || \
-                die "failed to search installer ISO pool for required UEFI package '$pkg'"
-            pool_matches=()
-            if [ -n "$pool_output" ]; then
-                mapfile -t pool_matches <<< "$pool_output"
-            fi
-            if [ "${#pool_matches[@]}" -eq 0 ]; then
-                die "required UEFI package '$pkg' is missing from both the target squashfs and the installer ISO pool"
-            fi
-            if [ "${#pool_matches[@]}" -gt 1 ]; then
-                die "multiple pool candidates found for required UEFI package '$pkg': ${pool_matches[*]}"
-            fi
-            src_deb="${pool_matches[0]}"
-            dst_deb="/mnt/target/debs/$(basename "$src_deb")"
-            cp -- "$src_deb" "$dst_deb" || \
-                die "failed to copy required UEFI package '$src_deb' to target"
-            src_sha="$(sha256sum "$src_deb" | awk '{print $1}')"
-            dst_sha="$(sha256sum "$dst_deb" | awk '{print $1}')"
-            [ -n "$src_sha" ] && [ "$src_sha" = "$dst_sha" ] || \
-                die "SHA-256 verification failed after copying '$src_deb' to target"
-            printf '%s\n' "$pkg" >> /mnt/target/debs/.staged-packages
-            staged_count=$((staged_count + 1))
-        done
-        echo "Staged and verified $staged_count missing UEFI EFI package(s)"
-    else
-        echo "All required UEFI EFI packages are already installed in the target squashfs"
-    fi
-fi
 umount /mnt/iso
 umount /mnt/windows
 complete_installation_state_step "live.distribution-extracted"
