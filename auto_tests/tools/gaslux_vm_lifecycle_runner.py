@@ -1116,19 +1116,25 @@ def offline_recovery_documents(overlay: Path, transaction_id: str) -> dict[str, 
                     for entry in guest.ls(log_dir)
                     if entry.startswith("libertix-exe-") and entry.endswith(".log")
                 )
-                if candidates:
-                    chosen = candidates[-1]
+                for chosen in reversed(candidates):
                     log_path = f"{log_dir}/{chosen}"
                     log_size = guest.filesize(log_path)
-                    if 0 < log_size <= 2 * 1024 * 1024:
-                        log_raw = guest.read_file(log_path)
-                        if isinstance(log_raw, bytes) and len(log_raw) == log_size:
-                            documents["windows_install_log"] = {
-                                "name": chosen,
-                                "size": log_size,
-                                "sha256": hashlib.sha256(log_raw).hexdigest(),
-                                "text": log_raw.decode("utf-8", errors="replace"),
-                            }
+                    if not (0 < log_size <= 2 * 1024 * 1024):
+                        continue
+                    log_raw = guest.read_file(log_path)
+                    if not isinstance(log_raw, bytes) or len(log_raw) != log_size:
+                        continue
+                    log_text = log_raw.decode("utf-8", errors="replace")
+                    if transaction_id not in log_text:
+                        continue
+                    documents["windows_install_log"] = {
+                        "name": chosen,
+                        "size": log_size,
+                        "sha256": hashlib.sha256(log_raw).hexdigest(),
+                        "transaction_id": transaction_id,
+                        "text": log_text,
+                    }
+                    break
         except RuntimeError:
             pass
         return documents
@@ -1224,6 +1230,9 @@ def verify_executed_product(
     report["installer_iso_sha256"] = installer_iso_sha.lower()
     win_log = documents.get("windows_install_log")
     if isinstance(win_log, dict) and isinstance(win_log.get("text"), str):
+        log_tx = win_log.get("transaction_id")
+        if log_tx is not None and log_tx != transaction_id:
+            raise HarnessError("Windows installation log is not bound to the transaction")
         log_match = re.search(
             r"Libertix\s+UEFI\s+ISO\s+SHA256:\s*([0-9a-fA-F]{64})\b",
             win_log["text"],
