@@ -2601,6 +2601,31 @@ class MiniIsoInstallResultTests(unittest.TestCase):
             self.assertEqual(missing3, [])
             self.assertEqual(len(drain_calls), 2)
 
+    def test_patch_grub_for_lab_serial_boot(self):
+        cfg = (
+            "set timeout=-1\n"
+            "menuentry 'Linux Mint' {\n"
+            "  linux /boot/vmlinuz-6.8 root=UUID=1234 ro quiet splash\n"
+            "}\n"
+        )
+        patched = runner._patch_grub_cfg_for_lab_serial(cfg)
+        self.assertIn("set timeout=1\n", patched)
+        self.assertIn("console=ttyS0,115200n8", patched)
+        # Idempotent on repeated application.
+        self.assertEqual(runner._patch_grub_cfg_for_lab_serial(patched), patched)
+
+        default_grub = (
+            "GRUB_DEFAULT=0\n"
+            "GRUB_TIMEOUT=-1\n"
+            "GRUB_RECORDFAIL_TIMEOUT=-1\n"
+            'GRUB_CMDLINE_LINUX=""\n'
+        )
+        patched_def = runner._patch_default_grub_for_lab_serial(default_grub)
+        self.assertIn("GRUB_TIMEOUT=1\n", patched_def)
+        self.assertIn("GRUB_RECORDFAIL_TIMEOUT=1\n", patched_def)
+        self.assertIn('GRUB_CMDLINE_LINUX="console=ttyS0,115200n8"\n', patched_def)
+        self.assertEqual(runner._patch_default_grub_for_lab_serial(patched_def), patched_def)
+
 
 class FirstBootSettleResetTests(unittest.TestCase):
     def test_allowed_windows_settle_resets_requires_strict_ordered_proof(self):

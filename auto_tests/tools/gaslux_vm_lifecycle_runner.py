@@ -1597,6 +1597,118 @@ def post_uninstall_offline_bcd(
     return offline_bcd(overlay, hashes["esp"])
 
 
+def _patch_grub_cfg_for_lab_serial(text: str) -> str:
+    """Set finite timeout and add console=ttyS0,115200n8 to Linux kernel lines."""
+    updated = re.sub(r"(?m)^(\s*set\s+timeout=)-1\b", r"\g<1>1", text)
+    updated = re.sub(
+        r"(?m)^(\s*linux(?:efi)?\s+[^\r\n]*)$",
+        lambda m: m.group(1) if "console=ttyS0" in m.group(1) else m.group(1) + " console=ttyS0,115200n8",
+        updated,
+    )
+    return updated
+
+
+def _patch_default_grub_for_lab_serial(text: str) -> str:
+    """Keep lab-only serial console and finite timeout if update-grub runs."""
+    updated = re.sub(r"(?m)^GRUB_TIMEOUT=-1[ \t]*$", "GRUB_TIMEOUT=1", text)
+    updated = re.sub(r"(?m)^GRUB_RECORDFAIL_TIMEOUT=-1[ \t]*$", "GRUB_RECORDFAIL_TIMEOUT=1", updated)
+
+    def _add_console(match: re.Match[str]) -> str:
+        val = match.group(1)
+        if "console=ttyS0" in val:
+            return match.group(0)
+        new_val = (val + " console=ttyS0,115200n8").strip()
+        return f'GRUB_CMDLINE_LINUX="{new_val}"'
+
+    updated = re.sub(r'(?m)^GRUB_CMDLINE_LINUX="([^"]*)"[ \t]*$', _add_console, updated)
+    return updated
+
+
+def prepare_installed_linux_serial_boot(overlay: Path, tmp_dir: Path) -> str:
+    """Enable serial console and finite GRUB timeout on the disposable lab overlay.
+
+    Production installs keep GRUB_TIMEOUT=-1 and quiet splash with no ttyS0
+    console so real users see the graphical dual-boot menu. Only the disposable
+    QEMU CI overlay needs console=ttyS0,115200n8 + timeout=1 to drive
+    installed_linux_boot, update_apply, and update_and_reboot over serial.
+    Leaves the ESP, EFI binaries, and Windows partitions untouched.
+    """
+    parts_proc = subprocess.run(
+        ["guestfish", "--ro", "--format=qcow2", "-a", str(overlay), "run", ":", "list-partitions"],
+        check=True, capture_output=True, text=True, timeout=180,
+    )
+    ext4_roots: list[str] = []
+    for raw in parts_proc.stdout.splitlines():
+        part = raw.strip()
+        if not part.startswith("/dev/"):
+            continue
+        probe = subprocess.run(
+            [
+                "guestfish", "--ro", "--format=qcow2", "-a", str(overlay),
+                "run", ":", "vfs-type", part,
+            ],
+            check=False, capture_output=True, text=True, timeout=120,
+        )
+        if probe.returncode != 0 or probe.stdout.strip() != "ext4":
+            continue
+        check_cfg = subprocess.run(
+            [
+                "guestfish", "--ro", "--format=qcow2", "-a", str(overlay),
+                "run", ":", "mount", part, "/", ":",
+                "is-file", "/boot/grub/grub.cfg", ":",
+                "is-file", "/etc/os-release",
+            ],
+            check=False, capture_output=True, text=True, timeout=120,
+        )
+        if check_cfg.returncode == 0 and check_cfg.stdout.strip().splitlines() == ["true", "true"]:
+            ext4_roots.append(part)
+    if len(ext4_roots) != 1:
+        raise HarnessError(
+            f"Expected exactly 1 installed Linux ext4 root partition, found {len(ext4_roots)}: {ext4_roots}"
+        )
+    root_part = ext4_roots[0]
+    work = tmp_dir / "lab-serial-grub"
+    work.mkdir(parents=True, exist_ok=True)
+    grub_cfg_local = work / "grub.cfg"
+    subprocess.run(
+        [
+            "guestfish", "--ro", "--format=qcow2", "-a", str(overlay),
+            "run", ":", "mount", root_part, "/", ":",
+            "download", "/boot/grub/grub.cfg", str(grub_cfg_local),
+        ],
+        check=True, timeout=180,
+    )
+    patched_cfg = _patch_grub_cfg_for_lab_serial(grub_cfg_local.read_text(encoding="utf-8", errors="replace"))
+    grub_cfg_local.write_text(patched_cfg, encoding="utf-8")
+    upload_cmd = [
+        "guestfish", "--rw", "--format=qcow2", "-a", str(overlay),
+        "run", ":", "mount", root_part, "/", ":",
+        "upload", str(grub_cfg_local), "/boot/grub/grub.cfg",
+    ]
+    for remote_path, local_name in (
+        ("/etc/default/grub", "default-grub"),
+        ("/etc/default/grub.d/99-libertix.cfg", "99-libertix.cfg"),
+    ):
+        local_path = work / local_name
+        dl = subprocess.run(
+            [
+                "guestfish", "--ro", "--format=qcow2", "-a", str(overlay),
+                "run", ":", "mount", root_part, "/", ":",
+                "download", remote_path, str(local_path),
+            ],
+            check=False, capture_output=True, text=True, timeout=120,
+        )
+        if dl.returncode == 0 and local_path.is_file():
+            patched_def = _patch_default_grub_for_lab_serial(
+                local_path.read_text(encoding="utf-8", errors="replace")
+            )
+            local_path.write_text(patched_def, encoding="utf-8")
+            upload_cmd.extend([":", "upload", str(local_path), remote_path])
+    subprocess.run(upload_cmd, check=True, timeout=180)
+    print(f"GASLUX_LINUX_SERIAL_BOOT_PREPARED={root_part}", flush=True)
+    return root_part
+
+
 def wait_for_mini_iso_install_result(
     serial_log: Path,
     *,
@@ -2225,6 +2337,9 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
             )
             phase_iso = iso_path if (phase.requires_iso and media_ready) else None
             phase_live_efi = live_efi_disk if (phase.boot_from_cdrom and media_ready) else None
+            if (run_product and phase.name == "installed_linux_boot"
+                    and not args.dry_run):
+                prepare_installed_linux_serial_boot(active_overlay, tmp_dir)
             windows = phase.name in {"base_windows_boot", "windows_return_boot"}
             coordinated_phase = (
                 ("baseline" if phase.name == "base_windows_boot" else "return")
