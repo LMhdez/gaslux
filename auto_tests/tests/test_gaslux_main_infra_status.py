@@ -135,6 +135,76 @@ class MainInfraStatusTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 M.emit_and_verify(cfg, api=api)
 
+    def test_idempotent_reconciliation_same_bot_and_rejects_foreign_actor(self):
+        with patch.dict(os.environ, base_env(), clear=True):
+            cfg = M.validate_context()
+        desc = f"GASLUX main infra PR=438 base={BASE[:12]}"
+
+        def make_api(prior_actor_id, prior_desc=desc):
+            def api(method, path, body=None):
+                if method == "GET" and path.startswith("/pulls/"):
+                    return {
+                        "number": 438,
+                        "state": "open",
+                        "merged": False,
+                        "base": {"ref": "main", "sha": BASE, "repo": {"full_name": M.REPO}},
+                        "head": {"sha": HEAD, "repo": {"full_name": M.REPO}},
+                    }
+                if method == "GET" and path.endswith("/check-runs?per_page=100"):
+                    return {
+                        "check_runs": [
+                            {
+                                "id": 999,
+                                "name": M.REQUIRED_CHECK_NAME,
+                                "status": "completed",
+                                "conclusion": "success",
+                                "completed_at": "2026-12-21T20:00:00Z",
+                                "app": {"id": 15368},
+                            }
+                        ]
+                    }
+                if method == "POST" and path == f"/statuses/{HEAD}":
+                    return {
+                        "id": 888,
+                        "state": body["state"],
+                        "context": body["context"],
+                        "description": body["description"],
+                        "creator": {"id": M.EXPECTED_ACTOR_ID, "type": "Bot", "login": "gaslux-main-infra[bot]"},
+                    }
+                if method == "GET" and path.endswith("/status?per_page=100"):
+                    return {
+                        "statuses": [
+                            {
+                                "id": 555,
+                                "context": M.STATUS_CONTEXT,
+                                "state": "success",
+                                "description": prior_desc,
+                            }
+                        ]
+                    }
+                if method == "GET" and path.endswith("/statuses?per_page=100"):
+                    return [
+                        {
+                            "id": 555,
+                            "context": M.STATUS_CONTEXT,
+                            "state": "success",
+                            "description": prior_desc,
+                            "creator": {"id": prior_actor_id, "type": "Bot", "login": "gaslux-main-infra[bot]"},
+                        }
+                    ]
+                raise AssertionError(f"Unexpected call: {method} {path}")
+            return api
+
+        receipt = M.emit_and_verify(cfg, api=make_api(M.EXPECTED_ACTOR_ID))
+        self.assertEqual(receipt["status_id"], 555)
+        self.assertTrue(receipt["idempotent_reconciled"])
+        self.assertFalse(receipt["merge_authorized"])
+
+        with self.assertRaises(ValueError):
+            M.emit_and_verify(cfg, api=make_api(999999))
+        with self.assertRaises(ValueError):
+            M.emit_and_verify(cfg, api=make_api(M.EXPECTED_ACTOR_ID, prior_desc="GASLUX main infra PR=438 base=000000000000"))
+
     def test_workflow_contract(self):
         w = (Path(__file__).resolve().parents[2] / ".github/workflows/gaslux-agent-integrator.yml").read_text()
         self.assertEqual(w.count("  main_infra_status:\n"), 1)

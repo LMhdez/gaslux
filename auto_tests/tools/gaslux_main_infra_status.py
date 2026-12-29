@@ -148,18 +148,44 @@ def emit_and_verify(cfg: dict, *, api=api_request) -> dict:
     effective = [s for s in statuses if isinstance(s, dict) and s.get("context") == STATUS_CONTEXT]
     require(len(effective) == 1, "Expected single effective status for context")
     row = effective[0]
-    require(
-        row.get("id") == status_id
+    idempotent_reconciled = False
+    if (
+        row.get("id") != status_id
         and row.get("state") == "success"
-        and row.get("description") == description,
-        "Effective status readback mismatch",
-    )
+        and row.get("description") == description
+    ):
+        row_creator = row.get("creator")
+        if not isinstance(row_creator, dict):
+            history = api("GET", f"/commits/{cfg['head_sha']}/statuses?per_page=100")
+            if isinstance(history, list):
+                matched = [
+                    item for item in history
+                    if isinstance(item, dict) and item.get("id") == row.get("id")
+                ]
+                if len(matched) == 1 and isinstance(matched[0].get("creator"), dict):
+                    row_creator = matched[0]["creator"]
+        require(
+            isinstance(row_creator, dict)
+            and row_creator.get("id") == cfg["actor_id"]
+            and row_creator.get("type") == "Bot",
+            "Effective status readback mismatch",
+        )
+        status_id = int(row["id"])
+        idempotent_reconciled = True
+    else:
+        require(
+            row.get("id") == status_id
+            and row.get("state") == "success"
+            and row.get("description") == description,
+            "Effective status readback mismatch",
+        )
 
     return {
         "schema": "gaslux-main-infra-status-v1",
         "context": STATUS_CONTEXT,
         "state": "success",
         "status_id": status_id,
+        "idempotent_reconciled": idempotent_reconciled,
         "actor_id": creator["id"],
         "actor_login": creator.get("login"),
         "pr": cfg["pr_number"],
