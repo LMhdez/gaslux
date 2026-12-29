@@ -66,5 +66,7 @@ $sourcePath = Join-Path $env:RUNNER_TEMP 'VerifyCatalogue.cs'
 & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:exe "/reference:$appPath" "/out:$probe" $sourcePath
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 Copy-Item -LiteralPath "$appPath.config" -Destination "$probe.config"
-& $probe (Join-Path $env:RUNNER_TEMP 'release-metadata\lab-metadata\catalog.json') (Join-Path $env:RUNNER_TEMP 'release-metadata\lab-catalog-public-key.xml') $env:TAG
+$catalogPath = if ($env:CATALOG_PATH) { $env:CATALOG_PATH } else { Join-Path $env:RUNNER_TEMP 'release-metadata\lab-metadata\catalog.json' }
+$publicKeyPath = if ($env:PUBLIC_KEY_PATH) { $env:PUBLIC_KEY_PATH } else { Join-Path $env:RUNNER_TEMP 'release-metadata\lab-catalog-public-key.xml' }
+& $probe $catalogPath $publicKeyPath $env:TAG
 exit $LASTEXITCODE

@@ -454,9 +454,10 @@ function Assert-LibertixPlanDistribution {
     }
     Assert-LibertixPlanProperty -Object $distribution -Name 'secureBootMicrosoftAuthorities' `
         -Path 'distribution.secureBootMicrosoftAuthorities' | Out-Null
-    $null = Assert-LibertixMicrosoftUefiAuthorities `
+    $distributionAuthorities = @(Assert-LibertixMicrosoftUefiAuthorities `
         -Value $distribution.secureBootMicrosoftAuthorities `
-        -Path "distribution.secureBootMicrosoftAuthorities"
+        -Path "distribution.secureBootMicrosoftAuthorities" `
+        -AllowEmpty)
     foreach ($name in @("installerIsoUrl", "liveIsoUrl")) {
         [Uri]$uri = $null
         $value = [string]$distribution.$name
@@ -895,6 +896,15 @@ function Assert-LibertixInstallationPlan {
     }
     if ($firmware -eq "bios" -and $secureBootEnabled) {
         throw "A BIOS installation plan must not enable Secure Boot."
+    }
+    if ($secureBootEnabled) {
+        $distributionAuthorities = @($Plan.distribution.secureBootMicrosoftAuthorities)
+        $compatibleAuthorities = @($distributionAuthorities | Where-Object {
+            $trustedMicrosoftUefiAuthorities -contains $_
+        })
+        if ($distributionAuthorities.Count -eq 0 -or $compatibleAuthorities.Count -eq 0) {
+            throw "Secure Boot is enabled, but distribution.secureBootMicrosoftAuthorities has no authority trusted by this firmware."
+        }
     }
 
     $recoveryRoot = Assert-LibertixPlanProperty -Object $runtime -Name "recoveryRootWindows" -Path "runtime.recoveryRootWindows"

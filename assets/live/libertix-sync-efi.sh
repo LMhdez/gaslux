@@ -49,15 +49,17 @@ if not isinstance(recovery_run_id, str) or len(recovery_run_id) != 32:
     raise SystemExit("installation plan recovery id is invalid")
 if not isinstance(trusted, list) or any(item not in {"2011", "2023"} for item in trusted):
     raise SystemExit("installation plan firmware authority list is invalid")
-if not isinstance(supported, list) or not supported or any(
-    item not in {"2011", "2023"} for item in supported
-):
-    raise SystemExit("installation plan distribution authority list is invalid")
-print("uefi")
-print(recovery_run_id)
 secure_boot_enabled = runtime.get("secureBootEnabled")
 if not isinstance(secure_boot_enabled, bool):
     raise SystemExit("installation plan Secure Boot state is invalid")
+if not isinstance(supported, list) or any(
+    item not in {"2011", "2023"} for item in supported
+):
+    raise SystemExit("installation plan distribution authority list is invalid")
+if secure_boot_enabled and (not supported or not (set(supported) & set(trusted))):
+    raise SystemExit("Secure Boot is enabled without a mutually trusted Microsoft UEFI authority")
+print("uefi")
+print(recovery_run_id)
 print("true" if secure_boot_enabled else "false")
 print(";".join(supported))
 PY

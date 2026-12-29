@@ -236,10 +236,10 @@ def validate_plan(plan: Any, *, require_installer: bool = False) -> dict[str, An
         raise PlanValidationError(
             "distribution.grubDisplayName contains unsupported GRUB label characters"
         )
-    require_microsoft_uefi_authorities(
+    distribution_authorities = require_microsoft_uefi_authorities(
         distribution.get("secureBootMicrosoftAuthorities"),
         "distribution.secureBootMicrosoftAuthorities",
-        allow_empty=False,
+        allow_empty=True,
     )
     if "/" in distribution["installerIsoFileName"] or "\\" in distribution["installerIsoFileName"]:
         raise PlanValidationError("distribution.installerIsoFileName must not contain a path")
@@ -524,6 +524,13 @@ def validate_plan(plan: Any, *, require_installer: bool = False) -> dict[str, An
         raise PlanValidationError("a BIOS plan must not contain trusted Microsoft UEFI authorities")
     if firmware == "bios" and runtime["secureBootEnabled"]:
         raise PlanValidationError("a BIOS plan must not enable Secure Boot")
+    if runtime["secureBootEnabled"]:
+        compatible_authorities = set(distribution_authorities) & set(trusted_authorities)
+        if not distribution_authorities or not compatible_authorities:
+            raise PlanValidationError(
+                "Secure Boot is enabled, but distribution.secureBootMicrosoftAuthorities "
+                "has no authority trusted by this firmware"
+            )
     recovery_root = require_property(runtime, "recoveryRootWindows", "runtime")
     recovery_id = require_property(runtime, "recoveryRunId", "runtime")
     if (recovery_root is None) != (recovery_id is None):
