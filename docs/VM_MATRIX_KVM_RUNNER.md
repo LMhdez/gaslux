@@ -1872,3 +1872,14 @@ SHA-bound product, a consumed product acknowledgment and exit code 0.
 All five downstream phases were skipped. `full_lifecycle_verified` is
 false: this is not Linux installation, Windows return, recovery or release
 evidence. The local FULL repair was not used by this baseline run.
+
+The startup hard-cap test added in #764 used a positional sequence of
+monotonic-clock values. #769 added a clock read before the first serial
+poll, so the fixture advanced past the startup deadline before delivering
+its heartbeat. The same failure was visible in
+[#773 run 52624035898](https://github.com/LMhdez/gaslux/actions/runs/52624035898)
+and [#774 run 52639086263](https://github.com/LMhdez/gaslux/actions/runs/52639086263).
+Later #773 results masked it when the second suite exited successfully.
+The revised test advances a fake clock during serial reads and checks that
+the heartbeat extends the startup wait only to the overall cap. No runtime
+deadline, servicing budget or authority changes.
