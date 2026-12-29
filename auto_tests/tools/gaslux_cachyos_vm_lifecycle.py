@@ -838,8 +838,8 @@ def run_lifecycle(iso_path: Path, expected_sha256: str, evidence_dir: Path) -> d
             c2.sendline(
                 "pacman -Sy --noconfirm >/dev/null && "
                 "pkg_name=$(pacman -Qu | awk 'NR==1{print $1}'); "
-                "if [ -z \"$pkg_name\" ]; then pkg_name=tzdata; fi; "
-                "pkg_before=$(pacman -Q \"$pkg_name\" | awk '{print $2}'); "
+                "if [ -z \"$pkg_name\" ]; then for cand in jq tree bc ncdu htop; do if ! pacman -Q \"$cand\" >/dev/null 2>&1; then pkg_name=\"$cand\"; break; fi; done; fi; "
+                "pkg_before=$(pacman -Q \"$pkg_name\" 2>/dev/null | awk '{print $2}' || echo none); "
                 "pacman -S --noconfirm \"$pkg_name\"; "
                 "pkg_after=$(pacman -Q \"$pkg_name\" | awk '{print $2}'); "
                 "echo \"GASLUX_RECEIPT_UPDATE_PKG_NAME=$pkg_name\"; "
@@ -861,7 +861,7 @@ def run_lifecycle(iso_path: Path, expected_sha256: str, evidence_dir: Path) -> d
         update_receipt = parse_phase_receipt(p2_text, phase="UPDATE")
         results["phases"]["update"] = {
             "status": "PASS",
-            "pkgName": update_receipt.get("PKG_NAME", "tzdata"),
+            "pkgName": update_receipt.get("PKG_NAME", "jq"),
             "pkgBefore": update_receipt["PKG_BEFORE"],
             "pkgAfter": update_receipt["PKG_AFTER"],
         }
