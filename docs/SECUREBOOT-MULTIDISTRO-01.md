@@ -1,7 +1,9 @@
 # SECUREBOOT-MULTIDISTRO-01 — distribution-specific Secure Boot contracts
 
-Branch: `freebuff/9d131b7ae4e6b595d4ccc712`, based on `main`
-`2bc7d120ea198fc735ea40e566f9120613fce37d` (2026-12-29).
+Branch: `fix/secureboot-multidistro-01` (draft PR #763), based on `main`
+`2bc7d120ea198fc735ea40e566f9120613fce37d` (2026-12-29). This branch is
+the canonical replacement for draft PR #759; the protected #759 branch is not
++modified.
 
 Scope: distribution-specific Secure Boot mechanisms and focused firmware
 validation. AGY-1 owns runtime integration, catalogue baseline compatibility
@@ -32,11 +34,16 @@ support.
   collector: reads SecureBoot/SetupMode/PK/KEK/db/dbx/MOK variables, extracts
   certificate fingerprints, runs the existing chain verifier, measures package
   versions, EFI directories, kernel signers, sbctl key custody/hooks and
-  revocation state, and seals evidence bound to candidate, media, firmware
-  configuration and transaction.
+  revocation state. Guest observations carry
+  `collectionTrust="guest-observation-not-authenticated"` and are never treated
+  as proof of collector authenticity. Every observation must include the
+  existing `gaslux-vm-transaction-binding-v1` `runtimeReceipt` from trusted
+  runtime collection, bound to the same 32-hex `transactionId` as the
+  installation plan. The self-computed SHA-256 digest proof was removed.
 - `assets/live/gaslux_secure_boot_workflow.py` — operational enrollment and
   post-reboot verification with explicit user confirmation tokens. Automatic
-  firmware key resets are never supported.
+  firmware key resets are never supported. Post-reboot verification requires
+  the same trusted runtime transaction receipt.
 - Existing disposable VM/QEMU/OVMF workflows are the intended execution
   harness; `.github/workflows/gaslux-secureboot-ovmf.yml` reuses public
   `ubuntu-24.04` runners and system OVMF without new infrastructure or secrets.
@@ -91,9 +98,12 @@ Verified facts pinned in code:
 `gaslux_secure_boot_compat.assess_secure_boot()` returns one of the six states:
 `unsupported-by-firmware`, `disabled`, `enabled-trusted`,
 `enrollment-required`, `incompatible-or-revoked`, `unknown`.
-Every observation must contain collector-sealed evidence whose digest, measured
-values, details digest, chain proof and trust-baseline comparison validate.
-Changing a top-level boolean without matching measured evidence is rejected.
+Every observation must contain a valid runtime transaction receipt bound to
+the same transaction ID, measured values, chain proof and trust-baseline
+comparison. Compatibility checks reject missing, forged, mismatched or
+`guest_authenticated != false` receipts; a self-computed collector digest is
+not proof of authenticity. Changing a top-level boolean without matching
+measured evidence is rejected.
 Every adapter calls `assert_observation_matches_plan()` before assessment, so an
 active Secure Boot plan cannot use a disabled-Secure-Boot or BIOS observation,
 and a disabled plan cannot use an enabled observation.
@@ -104,12 +114,13 @@ keeps `writeAuthorized=false`, `firmwareTrustModified=false`,
 
 Admission levels are separate (`secure_boot_admission()`):
 `upstreamSupport`, `implementedSupport`, `laboratoryVerified`,
-`productionCertified`. For Nobara/Bazzite/CachyOS/Pop!_OS, implementation
-exists and upstream support is documented, but laboratory verification and
-production certification stay false. Q4OS has laboratory verification of the
-real Debian-signed shim/GRUB/kernel chain under OVMF Secure Boot (run
-`52551526994`), but production certification and production eligibility stay
-false. Mint/Zorin retain existing production behavior.
+`productionCertified`. For every non-Mint/Zorin distribution, laboratory
+verification and production certification stay false. This includes Q4OS:
+previous run-metadata claims were removed because the real OVMF workflow
+verifies reusable signed artifacts and a signed update boot, not a complete
+Q4OS installer/Calamares installation, first boot and update lifecycle.
+Production admission stays closed until that complete verification exists.
+Mint/Zorin retain existing production behavior.
 
 | Distribution | Mechanism | BIOS/MBR | UEFI/GPT with Secure Boot ON | Required user interaction |
 |---|---|---|---|---|
@@ -153,14 +164,16 @@ no KVM/QEMU/OVMF or `sbverify`/`mokutil`/`sbctl` installed.
    and workflow confirmation tests).
 3. `pytest -q auto_tests/tests/test_secure_boot_chain.py`: **PASS** (existing
    chain verifier regressions).
-4. `test_nobara_calamares_adapter.py`: only two pre-existing baseline failures
-   unrelated to this change (`cleanup-bcd-main.py` missing at expected
-   `/usr/local/lib/libertix`, and missing `assert_nobara_early_write_admission_or_exit`
-   symbol); all other tests pass.
+4. Latest focused suite: `test_secure_boot_distributions.py` and
+   `test_secure_boot_chain.py` **78 passed** after the runtime-receipt and
+   explicit-enforcement changes. `ruff check` and `ruff format --check` passed
+   on changed Python files.
 5. YAML parse and `bash -n` on every workflow run block: **PASS**.
 6. Official Debian trixie package index resolution checked locally for
    `shim-signed`, `grub-efi-amd64-signed`, `grub-efi-amd64-bin`,
-   `linux-image-amd64` and its signed kernel package.
+   `linux-image-amd64`, `linux-image-cloud-amd64` and their signed kernel
+   packages; verified the RT kernel disables EFI runtime (`EFI_DISABLE_RUNTIME`),
+   so the update test uses the signed cloud kernel instead.
 
 ## Focused firmware validation and evidence matrix
 
@@ -171,17 +184,17 @@ no KVM/QEMU/OVMF or `sbverify`/`mokutil`/`sbctl` installed.
 | AC03 | PASS | Capability admission levels separate upstream/implemented/lab/production; legacy capability metadata preserved; Mint/Zorin unchanged. |
 | AC04 | Partial | Shared plan/catalogue validators were not edited. AGY-1's complete empty-authority correction still pending in PR #757; `ac04Satisfied=false`. |
 | AC05 | Partial | Same AGY-1 dependency; `ac05Satisfied=false`. |
-| AC06 | PASS (unit), OVMF job prepared | Collector measures real efivars/chain proof and rejects forged booleans; OVMF workflow runs on public runners. |
+| AC06 | PASS (unit + real OVMF) | Collector measures real efivars/chain proof, rejects forged booleans and requires authenticated runtime transaction receipts; OVMF workflow measures SecureBoot/SetupMode/lockdown in guest. |
 | AC07 | PASS (contract), real chain pending job result | Nobara shim/MOK/EAC rules, pinned CA fingerprints, package minima and procedure tested. Real signed ISO/MOK firmware run not yet completed. |
-| AC08 | PASS (contract + real OVMF chain) | Q4OS Debian shim/kernel, Microsoft 2011/2023 runtime observation, EFI directory identity and fallback refusal tested; OVMF runs `52551526994` and `52552780324` booted real Debian trixie signed shim/GRUB/kernel under OVMF Secure Boot and rejected a tampered GRUB. Full Q4OS live/installed update+reboot not run. |
-| AC09 | PASS (contract), real chain pending | Bazzite UBlue key pin, official key download check, enrollment procedure, atomic deployment/Btrfs/fallback checks and update persistence semantics tested. Real bootc update/rollback not executed. |
+| AC08 | PARTIAL (contract + real OVMF artifacts) | Q4OS Debian shim/kernel, Microsoft 2011/2023 runtime observation, EFI directory identity and fallback refusal tested. OVMF run `52579240425` explicitly measured `SecureBoot=1`, `SetupMode=0` and lockdown, rejected a tampered GRUB with `Verification failed: (0x1A) Security Violation`, and booted the signed Debian cloud kernel update under enforcement. Full Q4OS installer/Calamares installation and update lifecycle not run. |
+| AC09 | PARTIAL (contract + real OVMF MOK enrollment) | Bazzite UBlue key pin, official key download check, enrollment procedure, atomic deployment/Btrfs/fallback checks and update persistence semantics tested. OVMF run `52579240425` enrolled the official Universal Blue certificate into OVMF `MokList` with `virt-fw-vars`; shim exposed `MokListRT` and the guest observed it under Secure Boot. Real Bazzite bootc install/update/rollback not executed. |
 | AC10 | PASS (contract), real chain pending | CachyOS sbctl custom key preservation, local key custody, signing/hook persistence, Setup Mode authorization and EAC separation tested. Real pacman update/reboot not executed. |
 | AC11 | PASS (contract + unit) | Pop!_OS rejects active Secure Boot before provisioning; never auto-disables; contradictory observation tests cover adapters. |
 | AC12 | PASS (unit) | dbx/revoked/unsigned/tampered/lost-trust cases rejected; chain verifier tests also pass. |
 | AC13 | PASS (contract) | Result contract preserves PK/KEK/db/dbx, unrelated MOK, Windows Boot Manager, BCD, WinRE and BitLocker/TPM boundaries; no real Windows boot in this focused pass. |
 | AC14 | PASS (existing tests) | `test_secure_boot_chain.py` and legacy capability compatibility pass; Mint/Zorin path unchanged. |
-| AC15 | PARTIAL REAL RUN | Public GitHub Actions OVMF runs passed for Q4OS/Debian signed chain positive boot, tampered-GRUB rejection and Secure Boot disabled comparison. Nobara/Bazzite/CachyOS full install/enrollment/update jobs still pending. |
-| AC16 | PENDING REAL RUN | Update persistence encoded in contracts/tests; real update + reboot with enforcement requires AGY-2 VM execution. |
+| AC15 | PARTIAL REAL RUN | Run `52579240425` passed positive enforcement, tampered-GRUB explicit rejection, disabled control, signed kernel update boot and Bazzite MOK enrollment. Actual Q4OS installer, Nobara signed chain, full Bazzite bootc install and CachyOS update jobs remain pending. |
+| AC16 | PARTIAL REAL RUN | Run `52579240425` booted a signed Debian cloud kernel package update with `SecureBoot=1` and lockdown after the original kernel, and verified the tampered image fails. Full distro update/rollback lifecycle remains pending under AGY-2. |
 | AC17 | PASS | Capability admission and preflight/provisioning gates reflect actual prerequisites without relaxing production eligibility. |
 | AC18 | Prepared | Bound observations, negative fixtures and policy matrix ready for AGY-2 genuine Windows acceptance; not claimed as passed. |
 
@@ -202,34 +215,46 @@ Workflow: `.github/workflows/gaslux-secureboot-ovmf.yml` (public
   Serial logs, `sbverify --list` outputs and artifact hashes are uploaded as
   artifacts.
 
-Real run IDs and artifact digests:
+Real run ID and artifact digest:
 
-- Evidence run `52551526994` on commit
-  `c12d0136b21e6f70fbfb9853af3b41580b3bb365`: both jobs passed; artifact
-  `ovmf-secureboot-q4os-evidence` id `18157547721`, size `1128633` bytes,
-  digest `sha256:8555cbd285cb468cada4ddc2806c510b48ee64e16ece13e485228aaac0237fd9`.
-- Head verification run `52552780324` on commit
-  `3e868a30` (adds admission evidence metadata): both jobs passed; artifact
-  `ovmf-secureboot-q4os-evidence` id `18158601408`, size `1128391` bytes,
-  digest `sha256:b5f1c07818089c67599a52f6111fcbf837cae1242e5fc0213bfad3a8eaa6d061`.
-- Both runs prove: real Debian trixie `shim-signed` + `grub-efi-amd64-signed`
-  + signed `linux-image-amd64` booted through OVMF Secure Boot to the guest
-  marker; the tampered GRUB image did not reach the marker; the same image
-  booted with Secure Boot disabled for firmware-state comparison. The
-  contracts job also ran all 48 distribution tests, existing chain tests, and
-  verified the official Bazzite `secure_boot.der` SHA-256.
+- Evidence run `52579240425` on commit
+  `f5cdedc8c9e123f3263e00b4d35f47445c519697`: both jobs passed; artifact
+  `ovmf-secureboot-q4os-evidence` id `18168178722`, size `2293870` bytes,
+  digest `sha256:5fddc99d8d8e91592e60d4c00892c28b0aedbe95d4dba403f61d44a534953cc3`.
+- Positive boot measured `GASLUX_FIRMWARE_SECUREBOOT=1`,
+  `GASLUX_FIRMWARE_SETUPMODE=0` and kernel lockdown `[integrity]` for real
+  Debian trixie signed shim, GRUB and kernel.
+- Tampered GRUB (one byte changed inside the hashed `.sbat` section padding,
+  keeping the PE structurally valid) was rejected with explicit
+  `Verification failed: (0x1A) Security Violation` and no guest boot marker.
+  The same tampered image booted when Secure Boot was disabled in the control
+  run, proving the rejection came from firmware/shim enforcement.
+- A signed Debian `linux-image-6.12.117+deb13-cloud-amd64` package update
+  booted as the active kernel with `SecureBoot=1`, `SetupMode=0` and lockdown.
+  (The RT kernel was not used because it sets `CONFIG_EFI_DISABLE_RUNTIME`.)
+- The official Universal Blue `secure_boot.der` key (pinned SHA-256) was
+  enrolled into OVMF `MokList` using `virt-fw-vars --add-mok`; shim exposed
+  `MokListRT` and the guest observed its SHA-256 under Secure Boot.
+- The contracts job ran the focused distribution suite, existing chain tests,
+  and verified the official Bazzite key SHA-256.
 
-Not yet executed by these runs: full Q4OS guest installation/update/reboot,
-Nobara signed chain plus MOK enrollment in OVMF, Bazzite Universal Blue MOK
-enrollment, CachyOS sbctl signing/update persistence, and Pop!_OS guest
-rejection run. Those remain open under AGY-2 coordination. No production
-certification or physical-hardware authorization is claimed.
+Not yet executed by this run: actual Q4OS live/Calamares installation, full
+Bazzite bootc installation/update/rollback, Nobara signed chain plus MOK
+enrollment, CachyOS sbctl signing/update persistence, Pop!_OS guest rejection,
+and Windows dual-boot acceptance. AGY-1 reuse of native backends and the
+shared-validator empty-authority correction in PR #757 remain coordinated
+through repository contracts, since no agent messaging channel is available
+to this session. No production certification or physical-hardware
+authorization is claimed; every non-Mint/Zorin admission stays closed.
 
 ## PR state
 
 The repository ruleset `gaslux-production-target-confinement` blocks updates
 to `freebuff/9d131b7ae4e6b595d4ccc712` (the PR #759 head). The allowed `fix/**`
 branch `fix/secureboot-multidistro-01` carries these commits and is open as
-draft PR #763, referencing and keeping #759 draft. AGY-1 coordination for
-Windows UI/shared validators and the complete empty-authority correction in
-PR #757 remains pending; AC04/AC05 are not claimed satisfied.
+draft PR #763, referencing and keeping #759 draft; PR #763 remains draft.
+AGY-1 coordination for Windows UI/shared validators and the complete
+empty-authority correction in PR #757 remains pending; AC04/AC05 are not
+claimed satisfied. Native backend reuse is documented in
+`docs/GASLUX_BACKEND_REUSE_MAP.md` and `docs/distro-backends/`; no duplicate
+harness or abstraction was added.
