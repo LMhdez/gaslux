@@ -121,16 +121,16 @@ jobs:
           mok="$(find "$work/root" -name mmx64.efi.signed | head -n 1 || true)"
           kernel="$(find "$work/root/boot" -name 'vmlinuz-*' | head -n 1)"
           grub_modules="$(find "$work/root/usr/lib/grub" -maxdepth 1 -type d -name 'x86_64-efi' | head -n 1)"
-          rt_meta="$(pkg_filename linux-image-rt-amd64)"
-          test -n "$rt_meta"
-          curl -fsSL --retry 3 --retry-delay 3 "$base/$rt_meta" -o linux-rt-meta.deb
-          rt_kernel_pkg="$(dpkg-deb -f linux-rt-meta.deb Depends \
+          cloud_meta="$(pkg_filename linux-image-cloud-amd64)"
+          test -n "$cloud_meta"
+          curl -fsSL --retry 3 --retry-delay 3 "$base/$cloud_meta" -o linux-cloud-meta.deb
+          cloud_kernel_pkg="$(dpkg-deb -f linux-cloud-meta.deb Depends \
             | tr ',' '\n' | sed 's/^ *//' \
             | grep -oE '^linux-image-[0-9][^ ]*' | head -n 1)"
-          test -n "$rt_kernel_pkg"
-          rt_kernel_file="$(pkg_filename "$rt_kernel_pkg")"
-          test -n "$rt_kernel_file"
-          curl -fsSL --retry 3 --retry-delay 3 "$base/$rt_kernel_file" -o update-kernel.deb
+          test -n "$cloud_kernel_pkg"
+          cloud_kernel_file="$(pkg_filename "$cloud_kernel_pkg")"
+          test -n "$cloud_kernel_file"
+          curl -fsSL --retry 3 --retry-delay 3 "$base/$cloud_kernel_file" -o update-kernel.deb
           mkdir -p "$work/root-update"
           dpkg-deb -x update-kernel.deb "$work/root-update"
           updated_kernel="$(find "$work/root-update/boot" -name 'vmlinuz-*' | head -n 1)"
