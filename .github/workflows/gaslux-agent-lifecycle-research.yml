@@ -20,7 +20,7 @@ on:
         type: boolean
         default: false
       vm_role:
-        description: Distribution role for FULL (mint, zorin, mint+zorin, cachyos, popos, q4os, bazzite)
+        description: Distribution role for FULL (mint, zorin, mint+zorin, nobara, cachyos, popos, q4os, bazzite)
         type: string
         default: ''
       vm_platform:
@@ -600,7 +600,7 @@ jobs:
           if os.environ["EVENT_NAME"] == "workflow_dispatch":
               role = os.environ["VM_ROLE"].strip().lower()
               platform = os.environ["VM_PLATFORM"].strip().lower()
-              if role not in {"mint", "zorin", "mint+zorin", "cachyos", "popos", "q4os", "bazzite"}:
+              if role not in {"mint", "zorin", "mint+zorin", "nobara", "cachyos", "popos", "q4os", "bazzite"}:
                   raise SystemExit(f"Unsupported vm_role for VM lifecycle dispatch: {role!r}")
               if platform not in PLATFORM_FW:
                   raise SystemExit(f"Unsupported vm_platform for VM lifecycle dispatch: {platform!r}")
@@ -611,7 +611,7 @@ jobs:
               include = [{"role": distro, "platform": platform, "firmware": PLATFORM_FW[platform]}
                          for distro in role.split("+")]
           else:
-              m = re.fullmatch(r"bot/gaslux-pins-(mint|zorin|cachyos|popos|q4os|bazzite)-[0-9a-f]{12}", os.environ["HEAD_REF"])
+              m = re.fullmatch(r"bot/gaslux-pins-(mint|zorin|nobara|cachyos|popos|q4os|bazzite)-[0-9a-f]{12}", os.environ["HEAD_REF"])
               if not m:
                   raise SystemExit(f"Unsupported head ref for VM acceptance: {os.environ['HEAD_REF']}")
               role = m.group(1)

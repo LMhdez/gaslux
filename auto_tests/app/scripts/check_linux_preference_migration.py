@@ -174,7 +174,7 @@ def run_checks(args: argparse.Namespace) -> None:
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--distribution", choices=("mint", "zorin"), required=True)
+    parser.add_argument("--distribution", choices=("mint", "zorin", "nobara"), required=True)
     parser.add_argument("--username", required=True)
     parser.add_argument("--wallpaper-sha256", required=True)
     parser.add_argument("--wallpaper-mode", choices=("custom", "windows-default"), default="custom")

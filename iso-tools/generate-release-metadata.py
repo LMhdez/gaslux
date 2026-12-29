@@ -110,7 +110,6 @@ def load_config(path: Path) -> dict[str, object]:
         authorities = distribution["secureBootMicrosoftAuthorities"]
         if (
             not isinstance(authorities, list)
-            or not authorities
             or len(authorities) != len(set(authorities))
             or any(authority not in {"2011", "2023"} for authority in authorities)
         ):
