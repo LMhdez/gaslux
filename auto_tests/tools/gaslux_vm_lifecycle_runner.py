@@ -551,7 +551,7 @@ def request_windows_collector_phase(
     startup_timeout_s: float | None = None, on_ready=None, on_settle=None,
     on_servicing=None, servicing_budget_s: float = 360.0,
     max_servicing_heartbeats: int = 12,
-    servicing_extension_s: float = 90.0,
+    servicing_extension_s: float = 180.0,
 ) -> None:
     if phase not in {"baseline", "return", "post_uninstall"} or not RUN_ID_RE.fullmatch(run_id):
         raise HarnessError("Invalid Windows collector phase or run ID")
@@ -679,7 +679,11 @@ def request_windows_collector_phase(
             allow_firstboot_settle=(phase == "baseline" and startup_timeout_s is not None),
         )
     except TimeoutError as exc:
-        raise WindowsCollectorStartupTimeout("Windows collector startup did not reach its ready marker") from exc
+        raise WindowsCollectorStartupTimeout(
+            f"Windows collector startup did not reach its ready marker "
+            f"(settle_seen={settle_seen}, servicing_heartbeats={servicing_heartbeats}, "
+            f"serial_bytes={len(console.buf)})"
+        ) from exc
     if startup_timeout_s is not None:
         deadline = time.monotonic() + timeout_s
     # Reject any shutdown marker already present before the host sends its request.
@@ -3706,6 +3710,7 @@ def _run_lifecycle(args: argparse.Namespace, progress: LifecycleProgress) -> dic
                                                        if coordinated_phase == "baseline" and run_product else None),
                                     on_ready=progress.advance,
                                     on_settle=lambda marker: progress.emit("milestone", last_confirmed=marker),
+                                    on_servicing=lambda marker: progress.emit("milestone", last_confirmed=marker),
                                 )
                             matched_all, matched, missing = wait_for_serial_markers(
                                 serial_log,
