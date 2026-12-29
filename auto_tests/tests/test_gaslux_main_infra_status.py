@@ -40,6 +40,7 @@ def fake_api_factory(*, state="open", base_ref="main", head_sha=HEAD, base_sha=B
 
     def fake_api(method, path, body=None):
         calls.append((method, path, body))
+        posted = any(c[0] == "POST" for c in calls)
         if method == "GET" and path.startswith("/pulls/"):
             return {
                 "number": 438,
@@ -70,6 +71,8 @@ def fake_api_factory(*, state="open", base_ref="main", head_sha=HEAD, base_sha=B
                 "creator": {"id": actor_id, "type": "Bot", "login": "gaslux-main-infra[bot]"},
             }
         if method == "GET" and path.endswith("/status?per_page=100"):
+            if not posted:
+                return {"statuses": []}
             return {
                 "statuses": [
                     {
@@ -135,13 +138,16 @@ class MainInfraStatusTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 M.emit_and_verify(cfg, api=api)
 
-    def test_idempotent_reconciliation_same_bot_and_rejects_foreign_actor(self):
+    def test_idempotent_pre_post_and_multi_row_reconciliation(self):
         with patch.dict(os.environ, base_env(), clear=True):
             cfg = M.validate_context()
         desc = f"GASLUX main infra PR=438 base={BASE[:12]}"
 
-        def make_api(prior_actor_id, prior_desc=desc):
+        def make_api(rows, history_rows, *, post_id=888):
+            calls = []
+
             def api(method, path, body=None):
+                calls.append((method, path, body))
                 if method == "GET" and path.startswith("/pulls/"):
                     return {
                         "number": 438,
@@ -165,45 +171,78 @@ class MainInfraStatusTests(unittest.TestCase):
                     }
                 if method == "POST" and path == f"/statuses/{HEAD}":
                     return {
-                        "id": 888,
+                        "id": post_id,
                         "state": body["state"],
                         "context": body["context"],
                         "description": body["description"],
                         "creator": {"id": M.EXPECTED_ACTOR_ID, "type": "Bot", "login": "gaslux-main-infra[bot]"},
                     }
                 if method == "GET" and path.endswith("/status?per_page=100"):
-                    return {
-                        "statuses": [
-                            {
-                                "id": 555,
-                                "context": M.STATUS_CONTEXT,
-                                "state": "success",
-                                "description": prior_desc,
-                            }
-                        ]
-                    }
+                    return {"statuses": rows}
                 if method == "GET" and path.endswith("/statuses?per_page=100"):
-                    return [
-                        {
-                            "id": 555,
-                            "context": M.STATUS_CONTEXT,
-                            "state": "success",
-                            "description": prior_desc,
-                            "creator": {"id": prior_actor_id, "type": "Bot", "login": "gaslux-main-infra[bot]"},
-                        }
-                    ]
+                    return history_rows
                 raise AssertionError(f"Unexpected call: {method} {path}")
-            return api
 
-        receipt = M.emit_and_verify(cfg, api=make_api(M.EXPECTED_ACTOR_ID))
-        self.assertEqual(receipt["status_id"], 555)
-        self.assertTrue(receipt["idempotent_reconciled"])
-        self.assertFalse(receipt["merge_authorized"])
+            return api, calls
 
+        # Repeated invocation: valid existing status skips POST entirely (0 POST calls).
+        api, calls = make_api(
+            [
+                {"id": 555, "context": M.STATUS_CONTEXT, "state": "success", "description": desc},
+                {"id": 666, "context": M.STATUS_CONTEXT, "state": "success", "description": desc},
+            ],
+            [
+                {"id": 555, "creator": {"id": M.EXPECTED_ACTOR_ID, "type": "Bot", "login": "gaslux-main-infra[bot]"}},
+                {"id": 666, "creator": {"id": M.EXPECTED_ACTOR_ID, "type": "Bot", "login": "gaslux-main-infra[bot]"}},
+            ],
+        )
+        receipt = M.emit_and_verify(cfg, api=api)
+        self.assertEqual(receipt["status_id"], 666)
+        self.assertTrue(receipt["idempotent_reused"])
+        self.assertEqual(receipt["effective_status_count"], 2)
+        self.assertEqual([c for c in calls if c[0] == "POST"], [])
+
+        # Foreign actor in multi-row history fails closed.
+        bad_actor_api, _ = make_api(
+            [
+                {"id": 555, "context": M.STATUS_CONTEXT, "state": "success", "description": desc},
+                {"id": 666, "context": M.STATUS_CONTEXT, "state": "success", "description": desc},
+            ],
+            [
+                {"id": 555, "creator": {"id": M.EXPECTED_ACTOR_ID, "type": "Bot"}},
+                {"id": 666, "creator": {"id": 999999, "type": "Bot"}},
+            ],
+        )
         with self.assertRaises(ValueError):
-            M.emit_and_verify(cfg, api=make_api(999999))
+            M.emit_and_verify(cfg, api=bad_actor_api)
+
+        # Conflicting description (wrong base) fails closed.
+        bad_desc_api, _ = make_api(
+            [{"id": 555, "context": M.STATUS_CONTEXT, "state": "success", "description": "GASLUX main infra PR=438 base=000000000000"}],
+            [{"id": 555, "creator": {"id": M.EXPECTED_ACTOR_ID, "type": "Bot"}}],
+        )
         with self.assertRaises(ValueError):
-            M.emit_and_verify(cfg, api=make_api(M.EXPECTED_ACTOR_ID, prior_desc="GASLUX main infra PR=438 base=000000000000"))
+            M.emit_and_verify(cfg, api=bad_desc_api)
+
+        # Eventual-consistency readback after POST returns an earlier identical authorized status.
+        ec_state = {"calls": 0}
+        base_api, _ = make_api(
+            [],
+            [{"id": 444, "creator": {"id": M.EXPECTED_ACTOR_ID, "type": "Bot", "login": "gaslux-main-infra[bot]"}}],
+        )
+
+        def ec_api(method, path, body=None):
+            if method == "GET" and path.endswith("/status?per_page=100"):
+                ec_state["calls"] += 1
+                if ec_state["calls"] == 1:
+                    return {"statuses": []}
+                return {"statuses": [{"id": 444, "context": M.STATUS_CONTEXT, "state": "success", "description": desc}]}
+            return base_api(method, path, body)
+
+        ec_receipt = M.emit_and_verify(cfg, api=ec_api)
+        self.assertEqual(ec_receipt["status_id"], 444)
+        self.assertFalse(ec_receipt["idempotent_reused"])
+        self.assertTrue(ec_receipt["idempotent_reconciled"])
 
     def test_workflow_contract(self):
         w = (Path(__file__).resolve().parents[2] / ".github/workflows/gaslux-agent-integrator.yml").read_text()

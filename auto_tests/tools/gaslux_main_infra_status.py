@@ -123,9 +123,94 @@ def verify_pr_and_checks(cfg: dict, *, api=api_request) -> dict:
     }
 
 
+def _resolve_creator(row: dict, cfg: dict, *, api, history_cache: list | None) -> tuple[dict | None, list | None]:
+    creator = row.get("creator")
+    if isinstance(creator, dict):
+        return creator, history_cache
+    if history_cache is None:
+        raw = api("GET", f"/commits/{cfg['head_sha']}/statuses?per_page=100")
+        history_cache = raw if isinstance(raw, list) else []
+    matched = [
+        item for item in history_cache
+        if isinstance(item, dict) and item.get("id") == row.get("id")
+    ]
+    if len(matched) == 1 and isinstance(matched[0].get("creator"), dict):
+        return matched[0]["creator"], history_cache
+    return None, history_cache
+
+
+def _reconcile_effective_status(
+    statuses: list,
+    cfg: dict,
+    description: str,
+    *,
+    api,
+    expected_status_id: int | None = None,
+) -> dict | None:
+    """Validate effective status rows for STATUS_CONTEXT.
+
+    Returns the canonical matching row when every row for STATUS_CONTEXT is an
+    identical success status from the authorized Bot, or None when no row exists.
+    Raises ValueError on any foreign actor, conflicting state, or mismatched
+    PR/base description.
+    """
+    matching = [s for s in statuses if isinstance(s, dict) and s.get("context") == STATUS_CONTEXT]
+    if not matching:
+        return None
+    history_cache: list | None = None
+    verified_rows: list[tuple[dict, dict]] = []
+    for row in matching:
+        if expected_status_id is not None and row.get("id") == expected_status_id:
+            require(
+                row.get("state") == "success" and row.get("description") == description,
+                "Effective status readback mismatch",
+            )
+            verified_rows.append((row, {"id": cfg["actor_id"], "type": "Bot"}))
+            continue
+        require(
+            row.get("state") == "success" and row.get("description") == description,
+            "Effective status readback mismatch",
+        )
+        creator, history_cache = _resolve_creator(row, cfg, api=api, history_cache=history_cache)
+        require(
+            isinstance(creator, dict)
+            and creator.get("id") == cfg["actor_id"]
+            and creator.get("type") == "Bot",
+            "Effective status readback mismatch",
+        )
+        verified_rows.append((row, creator))
+    canonical_row, canonical_creator = max(verified_rows, key=lambda pair: int(pair[0].get("id") or 0))
+    return {"row": canonical_row, "creator": canonical_creator, "count": len(verified_rows)}
+
+
 def emit_and_verify(cfg: dict, *, api=api_request) -> dict:
     verified = verify_pr_and_checks(cfg, api=api)
     description = f"GASLUX main infra PR={cfg['pr_number']} base={cfg['base_sha'][:12]}"
+
+    # True idempotency: check effective status BEFORE issuing POST.
+    pre_combined = api("GET", f"/commits/{cfg['head_sha']}/status?per_page=100")
+    pre_statuses = (pre_combined or {}).get("statuses")
+    require(isinstance(pre_statuses, list), "Malformed combined status payload")
+    existing = _reconcile_effective_status(pre_statuses, cfg, description, api=api)
+    if existing is not None:
+        return {
+            "schema": "gaslux-main-infra-status-v1",
+            "context": STATUS_CONTEXT,
+            "state": "success",
+            "status_id": int(existing["row"]["id"]),
+            "idempotent_reused": True,
+            "idempotent_reconciled": True,
+            "effective_status_count": existing["count"],
+            "actor_id": existing["creator"]["id"],
+            "actor_login": existing["creator"].get("login"),
+            "pr": cfg["pr_number"],
+            "base_ref": verified["base_ref"],
+            "base_sha": cfg["base_sha"],
+            "head_sha": cfg["head_sha"],
+            "check_run_id": verified["check_run_id"],
+            "merge_authorized": False,
+        }
+
     created = api(
         "POST",
         f"/statuses/{cfg['head_sha']}",
@@ -145,47 +230,23 @@ def emit_and_verify(cfg: dict, *, api=api_request) -> dict:
     combined = api("GET", f"/commits/{cfg['head_sha']}/status?per_page=100")
     statuses = (combined or {}).get("statuses")
     require(isinstance(statuses, list), "Malformed combined status payload")
-    effective = [s for s in statuses if isinstance(s, dict) and s.get("context") == STATUS_CONTEXT]
-    require(len(effective) == 1, "Expected single effective status for context")
-    row = effective[0]
-    idempotent_reconciled = False
-    if (
-        row.get("id") != status_id
-        and row.get("state") == "success"
-        and row.get("description") == description
-    ):
-        row_creator = row.get("creator")
-        if not isinstance(row_creator, dict):
-            history = api("GET", f"/commits/{cfg['head_sha']}/statuses?per_page=100")
-            if isinstance(history, list):
-                matched = [
-                    item for item in history
-                    if isinstance(item, dict) and item.get("id") == row.get("id")
-                ]
-                if len(matched) == 1 and isinstance(matched[0].get("creator"), dict):
-                    row_creator = matched[0]["creator"]
-        require(
-            isinstance(row_creator, dict)
-            and row_creator.get("id") == cfg["actor_id"]
-            and row_creator.get("type") == "Bot",
-            "Effective status readback mismatch",
-        )
-        status_id = int(row["id"])
-        idempotent_reconciled = True
-    else:
-        require(
-            row.get("id") == status_id
-            and row.get("state") == "success"
-            and row.get("description") == description,
-            "Effective status readback mismatch",
-        )
+    reconciled = _reconcile_effective_status(
+        statuses,
+        cfg,
+        description,
+        api=api,
+        expected_status_id=status_id,
+    )
+    require(reconciled is not None, "Effective status readback mismatch")
 
     return {
         "schema": "gaslux-main-infra-status-v1",
         "context": STATUS_CONTEXT,
         "state": "success",
-        "status_id": status_id,
-        "idempotent_reconciled": idempotent_reconciled,
+        "status_id": int(reconciled["row"]["id"]),
+        "idempotent_reused": False,
+        "idempotent_reconciled": reconciled["row"].get("id") != status_id or reconciled["count"] > 1,
+        "effective_status_count": reconciled["count"],
         "actor_id": creator["id"],
         "actor_login": creator.get("login"),
         "pr": cfg["pr_number"],
