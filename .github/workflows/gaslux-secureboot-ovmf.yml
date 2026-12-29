@@ -169,9 +169,17 @@ jobs:
           /bin/mount -t proc proc /proc
           /bin/mount -t sysfs sysfs /sys
           /bin/mount -t devtmpfs devtmpfs /dev 2>/dev/null || true
-          [ -f /efivarfs.ko ] && /bin/insmod /efivarfs.ko 2>/dev/null || true
+          efivarfs_hash=missing
+          insmod_rc=skipped
+          if [ -f /efivarfs.ko ]; then
+            set -- $(sha256sum /efivarfs.ko)
+            efivarfs_hash=$1
+            /bin/insmod /efivarfs.ko 2>/dev/null
+            insmod_rc=$?
+          fi
           mkdir -p /sys/firmware/efi/efivars /sys/kernel/security
-          mount -t efivarfs efivarfs /sys/firmware/efi/efivars 2>/dev/null || true
+          mount -t efivarfs efivarfs /sys/firmware/efi/efivars 2>/dev/null
+          mount_rc=$?
           mount -t securityfs securityfs /sys/kernel/security 2>/dev/null || true
           efi_byte() {
             for f in /sys/firmware/efi/efivars/"$1"-8be4df61-93ca-11d2-aa0d-00e098032b8c; do
@@ -197,6 +205,9 @@ jobs:
           /bin/echo "GASLUX_FIRMWARE_SETUPMODE=$sm"
           /bin/echo "GASLUX_KERNEL_LOCKDOWN=$lockdown"
           /bin/echo "GASLUX_MOK_LIST_SHA256=$mok_hash"
+          /bin/echo "GASLUX_EFIVARFS_KO_SHA256=$efivarfs_hash"
+          /bin/echo "GASLUX_EFIVARFS_INSMOD_RC=$insmod_rc"
+          /bin/echo "GASLUX_EFIVARFS_MOUNT_RC=$mount_rc"
           /bin/sleep 1
           /bin/poweroff -f
           EOF
