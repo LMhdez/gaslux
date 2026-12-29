@@ -265,14 +265,126 @@ class FirstBootSettleStartupTests(unittest.TestCase):
         console = self._FakeConsole([
             (b"GASLUX_FIRSTBOOT_SETTLE=rearmed\r\n", False),
             (b"GASLUX_FIRSTBOOT_SETTLE=rearmed\r\n", False),
+            (b"GASLUX_COLLECTOR_WAIT=baseline:settle-repeat-1\r\n", False),
         ])
         settled = []
-        with self.assertRaises(runner.WindowsCollectorStartupTimeout):
+        with self.assertRaisesRegex(runner.HarnessError, "Repeated Windows first-boot settle"):
             runner.request_windows_collector_phase(
                 console, "baseline", "settle-repeat-1", timeout_s=60.0, startup_timeout_s=10.0,
                 on_settle=settled.append,
             )
         self.assertEqual(settled, ["windows_firstboot_settle_rearmed"])
+        self.assertEqual(console.sent, [])
+
+    def test_shutdown_marker_preceding_host_request_is_rejected(self):
+        run_id = "stale-shutdown-1"
+        console = self._FakeConsole([
+            (
+                f"GASLUX_SHUTDOWN_REQUEST=baseline\r\nGASLUX_COLLECTOR_WAIT=baseline:{run_id}\r\n".encode(),
+                False,
+            ),
+        ])
+        with self.assertRaisesRegex(runner.HarnessError, "preceded host request"):
+            runner.request_windows_collector_phase(
+                console, "baseline", run_id, timeout_s=60.0, startup_timeout_s=10.0,
+            )
+        self.assertEqual(console.sent, [])
+
+    def test_real_serial_console_cursor_fragmented_stale_dup_and_mixed(self):
+        class _DummyPipe:
+            def fileno(self):
+                return 42
+
+        class _DummyProc:
+            def __init__(self):
+                self.stdout = _DummyPipe()
+                self.stdin = self
+                self.sent = bytearray()
+
+            def poll(self):
+                return None
+
+            def write(self, data):
+                self.sent.extend(data)
+
+            def flush(self):
+                pass
+
+        run_id = "real-cursor-1"
+        # Feed fragmented chunks mixing a stale marker before start_offset,
+        # split servicing heartbeat, duplicated heartbeat, ready marker, and shutdown.
+        chunks = [
+            b"GASLUX_REBOOT_DIAG=wait_servicing=active procs=TiWor",
+            b"ker,TrustedInstaller\r\nGASLUX_REBOOT_DIAG=wait_servicing=",
+            b"active procs=TrustedInstaller\r\n",
+            f"GASLUX_COLLECTOR_WAIT=baseline:{run_id[:5]}".encode(),
+            f"{run_id[5:]}\r\n".encode(),
+            b"GASLUX_SHUTDOWN_REQU",
+            b"EST=baseline\r\n",
+        ]
+        chunk_iter = iter(chunks)
+
+        def fake_select(rlist, wlist, xlist, timeout):
+            return (rlist, [], [])
+
+        def fake_read(fd, n):
+            return next(chunk_iter, b"")
+
+        proc = _DummyProc()
+        with tempfile.TemporaryDirectory() as td:
+            log_path = Path(td) / "serial.log"
+            console = runner.SerialConsole(proc, log_path)
+            try:
+                heartbeats = []
+                with mock.patch.object(runner.select, "select", side_effect=fake_select), \
+                        mock.patch.object(runner.os, "read", side_effect=fake_read):
+                    runner.request_windows_collector_phase(
+                        console, "baseline", run_id,
+                        timeout_s=60.0, startup_timeout_s=10.0,
+                        max_servicing_heartbeats=2,
+                        on_servicing=heartbeats.append,
+                    )
+                self.assertEqual(
+                    heartbeats,
+                    ["windows_servicing_heartbeat:1", "windows_servicing_heartbeat:2"],
+                )
+                self.assertIn(
+                    f"GASLUX_COLLECTOR_REQUEST=baseline:{run_id}\n".encode(),
+                    bytes(proc.sent),
+                )
+            finally:
+                console.close()
+
+    def test_real_serial_console_read_until_after_skips_stale_and_dup(self):
+        class _DummyPipe:
+            def fileno(self):
+                return 43
+
+        class _DummyProc:
+            def __init__(self):
+                self.stdout = _DummyPipe()
+                self.stdin = None
+
+            def poll(self):
+                return None
+
+        chunks = [
+            b"MARKER=one\r\nMARKER=one\r\nMARKER=two\r\n",
+        ]
+        chunk_iter = iter(chunks)
+        with tempfile.TemporaryDirectory() as td:
+            console = runner.SerialConsole(_DummyProc(), Path(td) / "s.log")
+            try:
+                with mock.patch.object(runner.select, "select", side_effect=lambda r, w, x, t: (r, [], [])), \
+                        mock.patch.object(runner.os, "read", side_effect=lambda fd, n: next(chunk_iter, b"")):
+                    m1, off1 = console.read_until_after((b"MARKER=one", b"MARKER=two"), start_offset=0, timeout_s=5.0)
+                    m2, off2 = console.read_until_after((b"MARKER=one", b"MARKER=two"), start_offset=off1, timeout_s=5.0)
+                    m3, off3 = console.read_until_after((b"MARKER=one", b"MARKER=two"), start_offset=off2, timeout_s=5.0)
+                self.assertEqual((m1, m2, m3), (b"MARKER=one", b"MARKER=one", b"MARKER=two"))
+                self.assertLess(off1, off2)
+                self.assertLess(off2, off3)
+            finally:
+                console.close()
 
     def test_normal_startup_without_servicing_succeeds(self):
         run_id = "normal-1"
@@ -311,12 +423,13 @@ class FirstBootSettleStartupTests(unittest.TestCase):
 
             def sendline(self, line):
                 self.sent.append(line)
+                if line.startswith("GASLUX_COLLECTOR_REQUEST=baseline:"):
+                    self.buf.extend(b"GASLUX_SHUTDOWN_REQUEST=baseline\r\n")
 
         run_id = "cursor-1"
         payload = (
             b"GASLUX_REBOOT_DIAG=wait_servicing=active procs=TiWorker,TrustedInstaller\r\n"
             + f"GASLUX_COLLECTOR_WAIT=baseline:{run_id}\r\n".encode()
-            + b"GASLUX_SHUTDOWN_REQUEST=baseline\r\n"
         )
         console = _CursorConsole(payload)
         heartbeats = []

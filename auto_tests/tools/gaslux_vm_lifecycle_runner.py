@@ -565,7 +565,9 @@ def request_windows_collector_phase(
     settle_seen = False
     servicing_heartbeats = 0
 
-    def await_line(line: str, *, allow_firstboot_settle: bool = False) -> None:
+    def await_line(
+        line: str, *, allow_firstboot_settle: bool = False, start_offset: int = 0
+    ) -> int:
         nonlocal deadline, servicing_cap, settle_seen, servicing_heartbeats
         encoded = line.encode("ascii")
         servicing_prefix = b"GASLUX_REBOOT_DIAG=wait_servicing=active"
@@ -574,7 +576,7 @@ def request_windows_collector_phase(
         if allow_firstboot_settle:
             tokens.append(b"GASLUX_FIRSTBOOT_SETTLE=rearmed")
             tokens.append(servicing_prefix)
-        offset = 0
+        offset = start_offset
         has_cursor = hasattr(console, "read_until_after")
         while True:
             now = time.monotonic()
@@ -636,7 +638,12 @@ def request_windows_collector_phase(
                 if settle_seen:
                     raise HarnessError("Repeated Windows first-boot settle marker")
                 settle_seen = True
-                tokens.remove(b"GASLUX_FIRSTBOOT_SETTLE=rearmed")
+                # Keep the rearm token in ``tokens`` so any subsequent rearm is
+                # explicitly rejected even if a valid ready marker later arrives.
+                if has_cursor:
+                    nl_idx = console.buf.find(b"\n", offset)
+                    if nl_idx != -1:
+                        offset = nl_idx + 1
                 # Grant Boot 2 one bounded startup window (never exceeding overall_cap).
                 boot2_start = time.monotonic()
                 if boot2_start >= overall_cap:
@@ -653,21 +660,38 @@ def request_windows_collector_phase(
                 for item in lines
             )):
                 raise HarnessError("Missing or ambiguous Windows collector phase marker")
-            return
+            if start_offset > 0:
+                if has_cursor:
+                    prior_lines = bytes(console.buf[:start_offset]).decode(
+                        "utf-8", errors="replace"
+                    ).splitlines()
+                    if line in prior_lines:
+                        raise HarnessError(
+                            f"Windows collector marker preceded host request: {line}"
+                        )
+            return offset
 
+    ready_line = f"GASLUX_COLLECTOR_WAIT={phase}:{run_id}"
+    shutdown_line = f"GASLUX_SHUTDOWN_REQUEST={phase}"
     try:
-        await_line(
-            f"GASLUX_COLLECTOR_WAIT={phase}:{run_id}",
+        ready_offset = await_line(
+            ready_line,
             allow_firstboot_settle=(phase == "baseline" and startup_timeout_s is not None),
         )
     except TimeoutError as exc:
         raise WindowsCollectorStartupTimeout("Windows collector startup did not reach its ready marker") from exc
     if startup_timeout_s is not None:
         deadline = time.monotonic() + timeout_s
+    # Reject any shutdown marker already present before the host sends its request.
+    pre_request_lines = bytes(console.buf).decode("utf-8", errors="replace").splitlines()
+    if shutdown_line in pre_request_lines:
+        raise HarnessError(
+            f"Windows shutdown marker preceded host request: {shutdown_line}"
+        )
     if on_ready is not None:
         on_ready("windows_collector_ready", "collector_run_and_phase_matched")
     console.sendline(f"GASLUX_COLLECTOR_REQUEST={phase}:{run_id}")
-    await_line(f"GASLUX_SHUTDOWN_REQUEST={phase}")
+    await_line(shutdown_line, start_offset=ready_offset)
 
 
 def validate_regular_file_path(path: Path, label: str, *, must_exist: bool = True) -> None:
@@ -2202,23 +2226,63 @@ def _package_update_command(distro: str) -> str:
     key = distro.strip().lower()
     package = _package_name(distro)
     if key == "nobara":
-        return (
-            f"PKG_BEFORE=$(rpm -q --qf '%{{VERSION}}-%{{RELEASE}}' {package} 2>/dev/null || echo ''); "
-            f"dnf -y upgrade --setopt=retries=2 --setopt=timeout=30 {package}; "
-            "UPDATE_RC=$?; "
-            f"PKG_AFTER=$(rpm -q --qf '%{{VERSION}}-%{{RELEASE}}' {package} 2>/dev/null || echo '')"
-        )
-    if key == "cachyos":
-        # Never perform partial upgrades (pacman -Sy && pacman -S <pkg>): enforce
-        # strict signature checks matching gaslux_cachyos_pacman_policy.py, run
-        # a coherent full upgrade (pacman -Syu), verify changed package version,
-        # and regenerate/check initramfs and GRUB config.
+        # Match PR #644 (gaslux_nobara_vm_lifecycle.py): enforce gpgcheck=1,
+        # prefer a genuinely upgradable package from check-upgrade rather than
+        # relying exclusively on nobara-release, and verify RPM version change.
         return (
             f"PKG_NAME={package}; "
-            "SIGLEVEL=$(pacman-conf SigLevel 2>/dev/null || echo ''); "
-            "case \" $SIGLEVEL \" in *\" Required \"*|*\" PackageRequired \"*) ;; "
-            "*) echo 'GASLUX_ERROR=pacman_siglevel_weak'; UPDATE_RC=9; PKG_BEFORE=''; PKG_AFTER='' ;; esac; "
-            "if [ \"${UPDATE_RC:-0}\" -ne 9 ]; then "
+            "UPDATE_RC=1; "
+            "PKG_BEFORE=$(rpm -q --qf '%{VERSION}-%{RELEASE}' \"$PKG_NAME\" 2>/dev/null || echo ''); "
+            "if dnf -q makecache --setopt=gpgcheck=1 --setopt=retries=3 --setopt=timeout=30; then "
+            "dnf check-upgrade --setopt=gpgcheck=1 --setopt=retries=3 --setopt=timeout=30 "
+            "> /tmp/gaslux-dnf-avail.txt 2>&1; CHECK_RC=$?; "
+            "if [ \"$CHECK_RC\" -eq 100 ]; then "
+            "CAND=''; "
+            "for pref in tzdata ca-certificates curl bash nobara-release; do "
+            "CAND=$(awk -v p=\"$pref\" '$1 ~ \"^\"p\"(\\\\.|$)\" {print $1; exit}' /tmp/gaslux-dnf-avail.txt); "
+            "[ -n \"$CAND\" ] && break; done; "
+            "if [ -z \"$CAND\" ]; then "
+            "CAND=$(awk '/^Obsoleting/{exit} NF>=3 && $1 !~ /^(Security|Last|Updating|Installed)/ && "
+            "$1 ~ /\\.[A-Za-z0-9_]+$/ {print $1; exit}' /tmp/gaslux-dnf-avail.txt); fi; "
+            "if [ -n \"$CAND\" ]; then PKG_NAME=\"${CAND%.*}\"; fi; "
+            "PKG_BEFORE=$(rpm -q --qf '%{VERSION}-%{RELEASE}' \"$PKG_NAME\" 2>/dev/null || echo ''); "
+            "dnf -y upgrade --setopt=gpgcheck=1 --setopt=retries=3 --setopt=timeout=60 \"$PKG_NAME\"; "
+            "UPDATE_RC=$?; "
+            "else UPDATE_RC=0; fi; fi; "
+            "PKG_AFTER=$(rpm -q --qf '%{VERSION}-%{RELEASE}' \"$PKG_NAME\" 2>/dev/null || echo '')"
+        )
+    if key == "cachyos":
+        # Reuse the full gaslux_cachyos_pacman_policy.py per-repository SigLevel
+        # contract (global + every configured repository + required core/extra/cachyos).
+        # Never perform partial upgrades (pacman -Sy && pacman -S <pkg>): run a
+        # coherent pacman -Syu, verify mkinitcpio + GRUB script, and record a
+        # genuinely upgraded package version from pacman -Q before/after snapshots.
+        return (
+            f"PKG_NAME={package}; "
+            "POLICY_RC=1; "
+            "if [ -f /usr/local/lib/libertix/gaslux_cachyos_pacman_policy.py ] && command -v python3 >/dev/null 2>&1; then "
+            "python3 -c \"import sys; from pathlib import Path; "
+            "sys.path.insert(0, '/usr/local/lib/libertix'); "
+            "import gaslux_cachyos_pacman_policy as p; "
+            "p.assess_pacman_policy(Path('/etc/pacman.conf'))\"; POLICY_RC=$?; "
+            "else "
+            "POLICY_RC=0; "
+            "for tok in $(pacman-conf SigLevel 2>/dev/null || echo ''); do "
+            "case \"$tok\" in Required|PackageRequired|DatabaseRequired|DatabaseOptional|TrustedOnly|PackageTrustedOnly|DatabaseTrustedOnly) ;; "
+            "*) POLICY_RC=9 ;; esac; done; "
+            "case \" $(pacman-conf SigLevel 2>/dev/null || echo '') \" in *\" Required \"*|*\" PackageRequired \"*) ;; *) POLICY_RC=9 ;; esac; "
+            "REPOS=$(pacman-conf --repo-list 2>/dev/null || echo ''); "
+            "for req in core extra cachyos; do printf '%s\\n' \"$REPOS\" | grep -qx \"$req\" || POLICY_RC=9; done; "
+            "for r in $REPOS; do "
+            "RL=$(pacman-conf --repo \"$r\" SigLevel 2>/dev/null || echo ''); "
+            "for tok in $RL; do "
+            "case \"$tok\" in Required|PackageRequired|DatabaseRequired|DatabaseOptional|TrustedOnly|PackageTrustedOnly|DatabaseTrustedOnly) ;; "
+            "*) POLICY_RC=9 ;; esac; done; "
+            "case \" $RL \" in *\" Required \"*|*\" PackageRequired \"*) ;; *) POLICY_RC=9 ;; esac; "
+            "done; fi; "
+            "if [ \"$POLICY_RC\" -ne 0 ]; then "
+            "echo 'GASLUX_ERROR=pacman_policy_invalid'; UPDATE_RC=9; PKG_BEFORE=''; PKG_AFTER=''; "
+            "else "
             "pacman -Q | sort > /tmp/gaslux-pkg-before.txt; "
             "PKG_BEFORE=$(pacman -Q \"$PKG_NAME\" 2>/dev/null | awk '{print $2}'); "
             "pacman -Syu --noconfirm; "
