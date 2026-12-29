@@ -106,8 +106,9 @@ def parse_phase_receipt(
 ) -> dict[str, str]:
     prefix = f"GASLUX_RECEIPT_{phase}_"
     fields: dict[str, str] = {}
+    ansi_osc_re = re.compile(r"\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b\[[0-9;?]*[ -/]*[@-~]")
     for raw_line in serial_text.splitlines():
-        line = raw_line.strip()
+        line = ansi_osc_re.sub("", raw_line).strip()
         if not line.startswith(prefix):
             continue
         if any(tok in line for tok in ("echo ", "printf ", "bash ", "$", ";", "&&")):
