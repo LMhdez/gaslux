@@ -2098,11 +2098,23 @@ def _package_update_command(distro: str) -> str:
             f"PKG_AFTER=$(rpm -q --qf '%{{VERSION}}-%{{RELEASE}}' {package} 2>/dev/null || echo '')"
         )
     return (
-        f"PKG_BEFORE=$(dpkg-query -W -f='${{Version}}' {package} 2>/dev/null || echo ''); "
+        f"PKG_NAME={package}; "
+        "PKG_BEFORE=$(dpkg-query -W -f='${Version}' \"$PKG_NAME\" 2>/dev/null || echo ''); "
         "DEBIAN_FRONTEND=noninteractive apt-get update -qq && "
-        f"DEBIAN_FRONTEND=noninteractive apt-get -y --only-upgrade install {package}; "
+        "DEBIAN_FRONTEND=noninteractive apt-get -y --only-upgrade install "
+        f"{package}; "
         "UPDATE_RC=$?; "
-        f"PKG_AFTER=$(dpkg-query -W -f='${{Version}}' {package} 2>/dev/null || echo '')"
+        "PKG_AFTER=$(dpkg-query -W -f='${Version}' \"$PKG_NAME\" 2>/dev/null || echo ''); "
+        "if [ \"$UPDATE_RC\" -eq 0 ] && [ \"$PKG_BEFORE\" = \"$PKG_AFTER\" ]; then "
+        "ALT_PKG=$(apt-get -s -o Debug::NoLocking=1 upgrade 2>/dev/null "
+        "| awk '/^Inst / {print $2; exit}'); "
+        "if [ -n \"$ALT_PKG\" ]; then "
+        "PKG_NAME=\"$ALT_PKG\"; "
+        "PKG_BEFORE=$(dpkg-query -W -f='${Version}' \"$PKG_NAME\" 2>/dev/null || echo ''); "
+        "DEBIAN_FRONTEND=noninteractive apt-get -y --only-upgrade install \"$PKG_NAME\"; "
+        "UPDATE_RC=$?; "
+        "PKG_AFTER=$(dpkg-query -W -f='${Version}' \"$PKG_NAME\" 2>/dev/null || echo ''); "
+        "fi; fi"
     )
 
 
@@ -2169,6 +2181,7 @@ def _drive_linux_phase(
     expected_root_uuid: str | None = None,
     pkg_before: str | None = None,
     pkg_after: str | None = None,
+    pkg_name: str | None = None,
 ) -> dict[str, Any]:
     """Actively drive an interactive Linux guest lifecycle phase over serial.
 
@@ -2279,6 +2292,7 @@ def _drive_linux_phase(
         console.sendline(
             f"printf 'GASLUX_%s=%s\\n' RUN_ID '{run_id}'; "
             f"{update_cmd}; "
+            "printf 'GASLUX_%s=%s\\n' PKG_NAME \"${PKG_NAME:-" + _package_name(distro) + "}\"; "
             "printf 'GASLUX_%s=%s\\n' PKG_BEFORE \"$PKG_BEFORE\"; "
             "printf 'GASLUX_%s=%s\\n' PKG_AFTER \"$PKG_AFTER\"; "
             "printf 'GASLUX_%s=%s\\n' UPDATE_RC \"$UPDATE_RC\""
@@ -2290,12 +2304,15 @@ def _drive_linux_phase(
         if kv_errors:
             raise HarnessError(f"Invalid update-apply serial markers: {kv_errors}")
         info["update_exit_code"] = kv.get("GASLUX_UPDATE_RC", "")
+        info["pkg_name"] = kv.get("GASLUX_PKG_NAME") or _package_name(distro)
         info["pkg_before"] = kv.get("GASLUX_PKG_BEFORE", "")
         info["pkg_after"] = kv.get("GASLUX_PKG_AFTER", "")
         if info["update_exit_code"] != "0":
             raise HarnessError(f"Package update exited non-zero: {info['update_exit_code']!r}")
         if not info["pkg_before"] or not info["pkg_after"] or info["pkg_before"] == info["pkg_after"]:
-            raise HarnessError("Package update did not change installed version")
+            raise HarnessError(
+                f"Package update did not change installed version (pkg={info['pkg_name']!r} before={info['pkg_before']!r} after={info['pkg_after']!r})"
+            )
         console.sendline("systemctl poweroff || poweroff")
         return info
 
@@ -2304,12 +2321,12 @@ def _drive_linux_phase(
             raise HarnessError(f"{phase_name} requires previous_boot_id and expected_root_uuid")
         if not pkg_before or not pkg_after or pkg_before == pkg_after:
             raise HarnessError(f"{phase_name} requires changed pkg_before/pkg_after versions")
-        pkg_name = _package_name(distro)
+        effective_pkg_name = pkg_name or _package_name(distro)
         console.sendline(
             "sleep 0.2; printf '\\n' > /dev/ttyS0; "
             f"env GASLUX_RUN_ID={run_id} GASLUX_PREV_BOOT_ID={previous_boot_id} "
             f'GASLUX_PKG_BEFORE="{pkg_before}" GASLUX_PKG_AFTER="{pkg_after}" '
-            f"GASLUX_PKG_NAME={pkg_name} "
+            f"GASLUX_PKG_NAME={effective_pkg_name} "
             f"GASLUX_REQUIRE_PKG_UPDATE=1 sh /mnt/seed/collect-linux-evidence.sh update_reboot {os_release_id}; "
             "printf 'GASLUX_%s=%s\\n' UPDATE_VERIFY_RC \"$?\""
         )
@@ -3039,6 +3056,7 @@ def _run_lifecycle(args: argparse.Namespace, progress: LifecycleProgress) -> dic
                             pkg_a = apply_info.get("pkg_after", "")
                             update_evidence.update(
                                 {
+                                    "pkg_name": apply_info.get("pkg_name") or _package_name(args.distro),
                                     "pkg_before": pkg_b,
                                     "pkg_after": pkg_a,
                                     "update_exit_code": apply_info.get("update_exit_code"),
@@ -3193,6 +3211,7 @@ def _run_lifecycle(args: argparse.Namespace, progress: LifecycleProgress) -> dic
                                     expected_root_uuid=installed_root_uuid,
                                     pkg_before=update_evidence.get("pkg_before"),
                                     pkg_after=update_evidence.get("pkg_after"),
+                                    pkg_name=update_evidence.get("pkg_name"),
                                 )
                                 if isinstance(driver_info.get("guest_auth"), dict):
                                     guest_auth_proofs.append(driver_info["guest_auth"])
