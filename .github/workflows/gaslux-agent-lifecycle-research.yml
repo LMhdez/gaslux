@@ -1224,7 +1224,8 @@ jobs:
               },
               phases: [.phases[] | {
                 phase, executed, verified, skip_reason, missing_markers,
-                failure_diagnosis, exit_code, elapsed_seconds, qmp_error
+                failure_diagnosis, exit_code, elapsed_seconds, qmp_error,
+                windows_identity_error
               }]
             }' evidence/lifecycle-receipt.json || true
           else

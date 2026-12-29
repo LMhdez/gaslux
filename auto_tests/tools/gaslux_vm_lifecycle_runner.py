@@ -1295,10 +1295,14 @@ def offline_windows_identity(overlay: Path) -> dict[str, str]:
         guest.add_drive_opts(str(overlay), format="qcow2", readonly=True)
         guest.launch()
         roots = guest.inspect_os()
-        if len(roots) != 1 or guest.inspect_get_type(roots[0]) != "windows":
+        windows_roots = [
+            root for root in roots if guest.inspect_get_type(root) == "windows"
+        ]
+        if len(windows_roots) != 1:
             raise HarnessError("Expected exactly one offline Windows installation")
-        guest.mount_ro(roots[0], "/")
-        systemroot = guest.inspect_get_windows_systemroot(roots[0])
+        windows_root = windows_roots[0]
+        guest.mount_ro(windows_root, "/")
+        systemroot = guest.inspect_get_windows_systemroot(windows_root)
         if (not systemroot.startswith("/") or "\\" in systemroot
                 or any(part in (".", "..") for part in systemroot.split("/"))):
             raise HarnessError("Invalid offline Windows system root")
