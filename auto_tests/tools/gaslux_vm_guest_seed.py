@@ -123,7 +123,8 @@ param(
   [string]$LinuxPassword = "",
   [string]$ComputerName = "",
   [string]$ExpectedProductSha256 = "",
-  [int]$ProductDeadlineSeconds = 3600
+  [int]$ProductDeadlineSeconds = 3600,
+  [int]$ProductStageIdleSeconds = 600
 )
 $ErrorActionPreference = "Stop"
 
@@ -455,6 +456,15 @@ function Get-FileSha256Lower([string]$Path) {
   }
 }
 
+function Send-CollectorOpOnce([string]$Op) {
+  if (-not $script:EmittedCollectorOps) { $script:EmittedCollectorOps = @{} }
+  $key = "$Phase/$Op"
+  if (-not $script:EmittedCollectorOps.ContainsKey($key)) {
+    $script:EmittedCollectorOps[$key] = $true
+    Send-Serial "GASLUX_COLLECTOR_OP=$key"
+  }
+}
+
 function Read-PartitionHash($Part, [string]$RelativePath, [switch]$Recovery, [switch]$RegisterRecovery) {
   # DriveLetter can be NUL. Avoid PowerShell provider caching after mounting.
   $letter = [string]$Part.DriveLetter
@@ -464,27 +474,96 @@ function Read-PartitionHash($Part, [string]$RelativePath, [switch]$Recovery, [sw
     $letter = [char[]]([int][char]'S'..[int][char]'Z') |
       Where-Object { "$($_):\" -notin $used } | Select-Object -First 1
     if (-not $letter) { throw "No free drive letter for integrity inspection" }
+    if ($Recovery -or $RegisterRecovery) { Send-CollectorOpOnce "winre_mount" }
     Add-PartitionAccessPath -InputObject $Part -AccessPath "${letter}:\" | Out-Null
   }
   try {
     $path = "${letter}:\$RelativePath"
-    if ($Recovery -or $RegisterRecovery) { Assert-RecoveryImage $path }
+    if ($Recovery -or $RegisterRecovery) {
+      Send-CollectorOpOnce "winre_dism"
+      Assert-RecoveryImage $path
+    }
     if ($RegisterRecovery) {
       reagentc /setreimage /path ([IO.Path]::GetDirectoryName($path)) | Out-Null
       if ($LASTEXITCODE -ne 0) { throw "reagentc /setreimage exited $LASTEXITCODE" }
       return
     }
+    if ($Recovery) { Send-CollectorOpOnce "winre_hash" }
     Get-FileSha256Lower $path
   } finally {
     if ($temporary) {
+      if ($Recovery -or $RegisterRecovery) { Send-CollectorOpOnce "winre_unmount" }
       Remove-PartitionAccessPath -InputObject $Part -AccessPath "${letter}:\" | Out-Null
     }
   }
 }
 
-function Assert-RecoveryImage([string]$Path) {
+function Invoke-BoundedProcess([string]$FileName, [string]$Arguments, [int]$TimeoutSeconds = 120) {
+  if ($TimeoutSeconds -lt 1 -or $TimeoutSeconds -gt 300) {
+    throw "Invalid bounded process timeout: $TimeoutSeconds"
+  }
+  $psi = New-Object System.Diagnostics.ProcessStartInfo
+  $psi.FileName = $FileName
+  $psi.Arguments = $Arguments
+  $psi.UseShellExecute = $false
+  $psi.RedirectStandardOutput = $true
+  $psi.RedirectStandardError = $true
+  $psi.CreateNoWindow = $true
+  $proc = New-Object System.Diagnostics.Process
+  $proc.StartInfo = $psi
+  try {
+    if (-not $proc.Start()) {
+      throw "Failed to start bounded process: $FileName"
+    }
+    $stdoutTask = $proc.StandardOutput.ReadToEndAsync()
+    $stderrTask = $proc.StandardError.ReadToEndAsync()
+    if (-not $proc.WaitForExit($TimeoutSeconds * 1000)) {
+      $terminated = $false
+      try {
+        if ($env:OS -eq 'Windows_NT' -and (Test-Path -LiteralPath "$env:SystemRoot\System32\taskkill.exe")) {
+          & "$env:SystemRoot\System32\taskkill.exe" /T /F /PID $proc.Id *> $null
+        } else {
+          $proc.Kill()
+        }
+        $terminated = $proc.WaitForExit(5000)
+      } catch {
+        try { $proc.Kill(); $terminated = $proc.WaitForExit(5000) } catch { }
+      }
+      throw "GASLUX_DISM_TIMEOUT: $FileName timed out after ${TimeoutSeconds}s (terminated=$terminated)"
+    }
+    [void]$stdoutTask.Wait(5000)
+    [void]$stderrTask.Wait(5000)
+    $out = if ($stdoutTask.IsCompleted) { [string]$stdoutTask.Result } else { "" }
+    $err = if ($stderrTask.IsCompleted) { [string]$stderrTask.Result } else { "" }
+    return [pscustomobject]@{ ExitCode = [int]$proc.ExitCode; StdOut = $out; StdErr = $err }
+  } finally {
+    $proc.Dispose()
+  }
+}
+
+function Assert-RecoveryImage([string]$Path, [int]$TimeoutSeconds = 120) {
   # DISM must be able to open the image and enumerate its recovery index.
-  $image = Get-WindowsImage -ImagePath $Path -Index 1 -ErrorAction Stop
+  # Run the real cmdlet in a killable child process so a wedged DISM/CBS
+  # provider can be tree-terminated cleanly within TimeoutSeconds.
+  $cmd = Get-Command Get-WindowsImage -ErrorAction Stop
+  if ($cmd.CommandType -eq 'Function') {
+    $image = Get-WindowsImage -ImagePath $Path -Index 1 -ErrorAction Stop
+  } else {
+    $psExe = if ($env:OS -eq 'Windows_NT') {
+      "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
+    } else {
+      "pwsh"
+    }
+    $escaped = $Path.Replace("'", "''")
+    $script = "`$ErrorActionPreference='Stop'; `$img=Get-WindowsImage -ImagePath '$escaped' -Index 1 -ErrorAction Stop; [pscustomobject]@{ImageIndex=[int]`$img.ImageIndex;ImageName=[string]`$img.ImageName} | ConvertTo-Json -Compress"
+    $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($script))
+    $res = Invoke-BoundedProcess -FileName $psExe -Arguments "-NoProfile -NonInteractive -EncodedCommand $encoded" -TimeoutSeconds $TimeoutSeconds
+    if ($res.ExitCode -ne 0) {
+      $detail = if (-not [string]::IsNullOrWhiteSpace($res.StdErr)) { $res.StdErr.Trim() } else { $res.StdOut.Trim() }
+      throw "DISM Get-WindowsImage failed (exit=$($res.ExitCode)): $detail"
+    }
+    $image = $res.StdOut | ConvertFrom-Json -ErrorAction Stop
+  }
   if ($image.ImageIndex -ne 1 -or $image.ImageName -notmatch 'Windows Recovery Environment|Windows RE') {
     throw "Not a Windows recovery image: $Path"
   }
@@ -706,6 +785,7 @@ function Register-FirstBootSettle {
     $arguments += " -LinuxUsername $LinuxUsername -LinuxPassword $LinuxPassword"
     $arguments += " -ComputerName $ComputerName -ExpectedProductSha256 $ExpectedProductSha256"
     $arguments += " -ProductDeadlineSeconds $ProductDeadlineSeconds"
+    $arguments += " -ProductStageIdleSeconds $ProductStageIdleSeconds"
   }
   $action = New-ScheduledTaskAction -Execute "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -Argument $arguments
   Register-ScheduledTask -TaskName GasluxIntegrityReturn -Action $action -Trigger (New-ScheduledTaskTrigger -AtStartup) -User SYSTEM -RunLevel Highest -Force | Out-Null
@@ -969,6 +1049,25 @@ function Invoke-GasluxProductUninstall {
   }
 }
 
+function Write-SanitizedInstallerTail([string]$Txn, [string]$Secret = "") {
+  if ([string]::IsNullOrWhiteSpace($Txn) -or $Txn -cnotmatch '^[0-9a-f]{32}$') { return }
+  $txnDir = Join-Path $env:ProgramData "Libertix\UefiRecovery\$Txn"
+  if (-not (Test-Path -LiteralPath $txnDir -PathType Container)) { return }
+  try {
+    $logs = @(Get-ChildItem -LiteralPath $txnDir -Filter '*.log' -File -ErrorAction SilentlyContinue |
+      Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 1)
+    if ($logs.Count -eq 1) {
+      $tail = @(Get-Content -LiteralPath $logs[0].FullName -Tail 3 -ErrorAction SilentlyContinue)
+      foreach ($line in $tail) {
+        if (-not [string]::IsNullOrWhiteSpace($line)) {
+          $san = Format-SanitizedProductFailure -ErrorCode "installer-tail" -ErrorMessage $line -Secret $Secret
+          Send-Serial "GASLUX_PRODUCT_DIAG=$($san.Message)"
+        }
+      }
+    }
+  } catch { }
+}
+
 function Start-GasluxProduct {
   # Run the real compiled product in unattended mode and act as its
   # structured stage controller. Every acknowledgement is derived from the
@@ -983,6 +1082,9 @@ function Start-GasluxProduct {
   }
   if ($ProductDeadlineSeconds -lt 60 -or $ProductDeadlineSeconds -gt 7200) {
     throw "Invalid product deadline"
+  }
+  if ($ProductStageIdleSeconds -lt 30 -or $ProductStageIdleSeconds -gt $ProductDeadlineSeconds) {
+    throw "Invalid product stage idle deadline"
   }
   if ($ExpectedProductSha256 -cnotmatch '^[0-9a-f]{64}$') {
     throw "A pinned product SHA-256 is required before the product can run"
@@ -1042,13 +1144,93 @@ function Start-GasluxProduct {
     -ArgumentList @('--unattended', '--unattended-config', $configPath)
   if ($null -eq $product) { throw "The compiled product did not start" }
 
-  $deadline = [DateTime]::UtcNow.AddSeconds($ProductDeadlineSeconds)
+  $startTime = [DateTime]::UtcNow
+  $deadline = $startTime.AddSeconds($ProductDeadlineSeconds)
+  $lastProgressTime = $startTime
+  $lastProductHeartbeat = $startTime
+  $lastLedgerPoll = $startTime
+  $lastLedgerRevision = -1
+  $lastDownloadBytes = [int64]0
+  $activeTxn = ""
+  $activePlanId = ""
+  $lastLedgerStage = ""
   $lastSequence = 0
-  $lastRebootTriggerCheck = [DateTime]::UtcNow
+  $lastStageName = "starting"
+  $lastRebootTriggerCheck = $startTime
   $lastRebootEventTime = $null
   while ([DateTime]::UtcNow -lt $deadline) {
     if ($product.HasExited) {
-      throw "The product exited before the verified reboot-ready stage"
+      Write-SanitizedInstallerTail -Txn $activeTxn -Secret $LinuxPassword
+      throw "The product exited before the verified reboot-ready stage (exitCode=$($product.ExitCode), lastStage=$lastStageName, seq=$lastSequence, rev=$lastLedgerRevision, bytes=$lastDownloadBytes)"
+    }
+    $nowUtc = [DateTime]::UtcNow
+    if ($activeTxn -and ($nowUtc - $lastLedgerPoll).TotalSeconds -ge 2) {
+      $lastLedgerPoll = $nowUtc
+      $txnDir = Join-Path $env:ProgramData "Libertix\UefiRecovery\$activeTxn"
+      if (-not $activePlanId) {
+        $planPath = Join-Path $txnDir 'installation-plan.json'
+        if (Test-Path -LiteralPath $planPath -PathType Leaf) {
+          try {
+            $planDoc = [IO.File]::ReadAllText($planPath) | ConvertFrom-Json -ErrorAction Stop
+            if ($planDoc.planId -and [string]$planDoc.recoveryRunId -ceq $activeTxn) {
+              $activePlanId = [string]$planDoc.planId
+            }
+          } catch { }
+        }
+      }
+      $ledgerPath = Join-Path $txnDir 'installation-state.json'
+      if ($activePlanId -and (Test-Path -LiteralPath $ledgerPath -PathType Leaf)) {
+        try {
+          $ledger = [IO.File]::ReadAllText($ledgerPath) | ConvertFrom-Json -ErrorAction Stop
+          if ([int]$ledger.schemaVersion -eq 1 -and [string]$ledger.planId -ceq $activePlanId) {
+            $rev = [int]$ledger.revision
+            if ($rev -gt $lastLedgerRevision) {
+              $lastLedgerRevision = $rev
+              $lastProgressTime = $nowUtc
+              $lastProductHeartbeat = $nowUtc
+              $lStage = if ($ledger.progress -and $ledger.progress.stage) { [string]$ledger.progress.stage } else { [string]$ledger.status }
+              $lStage = ($lStage -creplace '[^A-Za-z0-9._-]', '_')
+              if ($lStage.Length -gt 64) { $lStage = $lStage.Substring(0, 64) }
+              if ([string]::IsNullOrWhiteSpace($lStage)) { $lStage = "unknown" }
+              $lastLedgerStage = $lStage
+              $lPct = if ($ledger.progress -and $null -ne $ledger.progress.overallPercent) { [int]$ledger.progress.overallPercent } else { 0 }
+              Send-Serial "GASLUX_PRODUCT_LEDGER=rev=$rev;stage=$lStage;pct=$lPct"
+            }
+          }
+        } catch { }
+      }
+      $dlDir = Join-Path $env:SystemDrive 'LibertixTools\downloads'
+      if (Test-Path -LiteralPath $dlDir -PathType Container) {
+        try {
+          $dlTotal = [int64]0
+          foreach ($f in (Get-ChildItem -LiteralPath $dlDir -File -ErrorAction SilentlyContinue)) {
+            if ($f.Name -notlike '*.aria2') {
+              $dlTotal += [int64]$f.Length
+            }
+          }
+          if ($dlTotal -gt $lastDownloadBytes) {
+            $delta = $dlTotal - $lastDownloadBytes
+            $lastDownloadBytes = $dlTotal
+            $lastProgressTime = $nowUtc
+            $dlStage = if ($lastLedgerStage) { $lastLedgerStage } else { $lastStageName }
+            Send-Serial "GASLUX_PRODUCT_BYTES=bytes=$dlTotal;delta=$delta;stage=$dlStage"
+          }
+        } catch { }
+      }
+    }
+    $idleSeconds = [int][Math]::Floor(($nowUtc - $lastProgressTime).TotalSeconds)
+    if ($idleSeconds -ge $ProductStageIdleSeconds) {
+      Write-SanitizedInstallerTail -Txn $activeTxn -Secret $LinuxPassword
+      $diag = Format-SanitizedProductFailure -ErrorCode "stage-idle-timeout" `
+        -ErrorMessage "stage=$lastStageName seq=$lastSequence rev=$lastLedgerRevision bytes=$lastDownloadBytes idle=${idleSeconds}s" -Secret $LinuxPassword
+      Send-Serial "GASLUX_PRODUCT_FAILURE=code=$($diag.Code);message=$($diag.Message)"
+      throw "The product stalled in stage $lastStageName (seq=$lastSequence, rev=$lastLedgerRevision, bytes=$lastDownloadBytes) for ${idleSeconds}s"
+    }
+    if (($nowUtc - $lastProductHeartbeat).TotalSeconds -ge 30) {
+      $lastProductHeartbeat = $nowUtc
+      $elapsedSeconds = [int][Math]::Floor(($nowUtc - $startTime).TotalSeconds)
+      $alive = (-not $product.HasExited).ToString().ToLowerInvariant()
+      Send-Serial "GASLUX_PRODUCT_HEARTBEAT=stage=$lastStageName;seq=$lastSequence;rev=$lastLedgerRevision;bytes=$lastDownloadBytes;elapsed=$elapsedSeconds;idle=$idleSeconds;alive=$alive"
     }
     # Continuously watch for a planned servicing reboot (event 1074) while the
     # product runs, so the last serial line before a reset names the trigger.
@@ -1085,6 +1267,7 @@ function Start-GasluxProduct {
       $stageName = [string]$status.stage
       $transaction = [string]$status.transactionId
       if ($transaction -cnotmatch '^[0-9a-f]{32}$') { throw "Invalid product transaction id" }
+      $activeTxn = $transaction
       if ($stageName -ceq 'failed') {
         $diag = Format-SanitizedProductFailure -ErrorCode ([string]$status.errorCode) `
           -ErrorMessage ([string]$status.errorMessage) -Secret $LinuxPassword
@@ -1095,6 +1278,9 @@ function Start-GasluxProduct {
       if ($sequence -gt $lastSequence) {
         if ($sequence -ne $lastSequence + 1) { throw "Product stage sequence skipped" }
         $lastSequence = $sequence
+        $lastStageName = $stageName
+        $lastProgressTime = [DateTime]::UtcNow
+        $lastProductHeartbeat = $lastProgressTime
         Send-Serial "GASLUX_PRODUCT_STAGE=$stageName"
         $consentDisk = if ($stageName -ceq 'warning-ready') { Get-SystemDiskConsentKey } else { $null }
         Write-AckFile $ackPath $sequence $transaction $consentDisk
@@ -1276,6 +1462,7 @@ if ($RequireHostPhaseRequest) {
     Send-Serial "GASLUX_COLLECTOR_DEFERRED=$Phase"
     exit 0
   }
+  Send-Serial "GASLUX_COLLECTOR_ACK=${Phase}:${RunId}"
 }
 if ($Phase -eq 'baseline') {
   if ($RunNvramProbe) {
@@ -1284,6 +1471,7 @@ if ($Phase -eq 'baseline') {
   Stop-LabGuestRestarts
 }
 $stage = "windows_identity"
+Send-Serial "GASLUX_COLLECTOR_OP=$Phase/$stage"
 Write-WindowsIdentityObservation
 if ($SchedulePostUninstall -and ($Phase -ne "return" -or $ScheduleReturn)) {
   throw "Invalid post-uninstall scheduling phase"
@@ -1302,11 +1490,13 @@ $checks = [ordered]@{
 # post-uninstall OS state rather than pre-uninstall state.
 if ($RunProduct -and $Phase -eq 'post_uninstall') {
   $stage = "product_uninstall"
+  Send-Serial "GASLUX_COLLECTOR_OP=$Phase/$stage"
   Invoke-GasluxProductUninstall
 }
 $hashes = @{}
 $failed = @()
 foreach ($field in $checks.Keys) {
+  Send-CollectorOpOnce "integrity_$field"
   try {
     if ($field -eq 'ESP') {
       $system = @(Get-Partition | Where-Object {
@@ -1322,7 +1512,8 @@ foreach ($field in $checks.Keys) {
         $hashes[$field] = & $checks[$field]
         break
       } catch {
-        if ($attempt -ge 3) { throw }
+        # Never retry a confirmed DISM timeout — fail fast with its diagnostic.
+        if ($_.Exception.Message -like 'GASLUX_DISM_TIMEOUT:*' -or $attempt -ge 3) { throw }
         Start-Sleep -Seconds 5
       }
     }
@@ -1336,12 +1527,15 @@ if ($failed.Count) {
   Send-Serial "GASLUX_COLLECTOR_ERROR=$Phase/$($failed[0])"
   exit 1
 }
+Send-Serial "GASLUX_COLLECTOR_OP=$Phase/disk_geometry"
 Write-DiskGeometry
 $stage = "storage"
+Send-Serial "GASLUX_COLLECTOR_OP=$Phase/$stage"
 Write-StorageSnapshot
 
 if ($RunProduct -and $Phase -eq 'baseline') {
   $stage = "product"
+  Send-Serial "GASLUX_COLLECTOR_OP=$Phase/$stage"
   Start-GasluxProduct
 }
 foreach ($field in $checks.Keys) {
