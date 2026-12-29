@@ -1051,27 +1051,51 @@ function Start-GasluxProduct {
   $deadline = $startTime.AddSeconds($ProductDeadlineSeconds)
   $lastProgressTime = $startTime
   $lastProductHeartbeat = $startTime
+  $lastLedgerPoll = $startTime
+  $lastLedgerRevision = -1
+  $activeTxn = ""
   $lastSequence = 0
   $lastStageName = "starting"
   $lastRebootTriggerCheck = $startTime
   $lastRebootEventTime = $null
   while ([DateTime]::UtcNow -lt $deadline) {
     if ($product.HasExited) {
-      throw "The product exited before the verified reboot-ready stage (exitCode=$($product.ExitCode), lastStage=$lastStageName, seq=$lastSequence)"
+      throw "The product exited before the verified reboot-ready stage (exitCode=$($product.ExitCode), lastStage=$lastStageName, seq=$lastSequence, rev=$lastLedgerRevision)"
     }
     $nowUtc = [DateTime]::UtcNow
+    if ($activeTxn -and ($nowUtc - $lastLedgerPoll).TotalSeconds -ge 2) {
+      $lastLedgerPoll = $nowUtc
+      $ledgerPath = Join-Path (Join-Path $env:ProgramData "Libertix\UefiRecovery\$activeTxn") 'installation-state.json'
+      if (Test-Path -LiteralPath $ledgerPath -PathType Leaf) {
+        try {
+          $ledger = [IO.File]::ReadAllText($ledgerPath) | ConvertFrom-Json -ErrorAction Stop
+          $rev = [int]$ledger.revision
+          if ($rev -gt $lastLedgerRevision) {
+            $lastLedgerRevision = $rev
+            $lastProgressTime = $nowUtc
+            $lastProductHeartbeat = $nowUtc
+            $lStage = if ($ledger.progress -and $ledger.progress.stage) { [string]$ledger.progress.stage } else { [string]$ledger.status }
+            $lStage = ($lStage -creplace '[^A-Za-z0-9._-]', '_')
+            if ($lStage.Length -gt 64) { $lStage = $lStage.Substring(0, 64) }
+            if ([string]::IsNullOrWhiteSpace($lStage)) { $lStage = "unknown" }
+            $lPct = if ($ledger.progress -and $null -ne $ledger.progress.overallPercent) { [int]$ledger.progress.overallPercent } else { 0 }
+            Send-Serial "GASLUX_PRODUCT_LEDGER=rev=$rev;stage=$lStage;pct=$lPct"
+          }
+        } catch { }
+      }
+    }
     $idleSeconds = [int][Math]::Floor(($nowUtc - $lastProgressTime).TotalSeconds)
     if ($idleSeconds -ge $ProductStageIdleSeconds) {
       $diag = Format-SanitizedProductFailure -ErrorCode "stage-idle-timeout" `
-        -ErrorMessage "stage=$lastStageName seq=$lastSequence idle=${idleSeconds}s" -Secret $LinuxPassword
+        -ErrorMessage "stage=$lastStageName seq=$lastSequence rev=$lastLedgerRevision idle=${idleSeconds}s" -Secret $LinuxPassword
       Send-Serial "GASLUX_PRODUCT_FAILURE=code=$($diag.Code);message=$($diag.Message)"
-      throw "The product stalled in stage $lastStageName (seq=$lastSequence) for ${idleSeconds}s"
+      throw "The product stalled in stage $lastStageName (seq=$lastSequence, rev=$lastLedgerRevision) for ${idleSeconds}s"
     }
     if (($nowUtc - $lastProductHeartbeat).TotalSeconds -ge 30) {
       $lastProductHeartbeat = $nowUtc
       $elapsedSeconds = [int][Math]::Floor(($nowUtc - $startTime).TotalSeconds)
       $alive = (-not $product.HasExited).ToString().ToLowerInvariant()
-      Send-Serial "GASLUX_PRODUCT_HEARTBEAT=stage=$lastStageName;seq=$lastSequence;elapsed=$elapsedSeconds;idle=$idleSeconds;alive=$alive"
+      Send-Serial "GASLUX_PRODUCT_HEARTBEAT=stage=$lastStageName;seq=$lastSequence;rev=$lastLedgerRevision;elapsed=$elapsedSeconds;idle=$idleSeconds;alive=$alive"
     }
     # Continuously watch for a planned servicing reboot (event 1074) while the
     # product runs, so the last serial line before a reset names the trigger.
@@ -1108,6 +1132,7 @@ function Start-GasluxProduct {
       $stageName = [string]$status.stage
       $transaction = [string]$status.transactionId
       if ($transaction -cnotmatch '^[0-9a-f]{32}$') { throw "Invalid product transaction id" }
+      $activeTxn = $transaction
       if ($stageName -ceq 'failed') {
         $diag = Format-SanitizedProductFailure -ErrorCode ([string]$status.errorCode) `
           -ErrorMessage ([string]$status.errorMessage) -Secret $LinuxPassword

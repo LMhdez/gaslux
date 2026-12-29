@@ -605,6 +605,10 @@ def request_windows_collector_phase(
     ack_seen = False
     last_guest_op = ""
     last_product_stage = ""
+    last_ledger_rev = -1
+    seen_ops: set[str] = set()
+    seen_reads: set[str] = set()
+    seen_stages: set[str] = set()
     phase_ready_marker = {
         "baseline": "GASLUX_WIN_READY",
         "return": "GASLUX_WINDOWS_RETURN_OK",
@@ -627,13 +631,14 @@ def request_windows_collector_phase(
         track_execution: bool = False, start_offset: int = 0
     ) -> int:
         nonlocal deadline, servicing_cap, settle_seen, servicing_heartbeats
-        nonlocal ack_seen, last_guest_op, last_product_stage
+        nonlocal ack_seen, last_guest_op, last_product_stage, last_ledger_rev
         encoded = line.encode("ascii")
         servicing_prefix = b"GASLUX_REBOOT_DIAG=wait_servicing=active"
         ack_token = f"GASLUX_COLLECTOR_ACK={phase}:{run_id}".encode("ascii")
         op_prefix = b"GASLUX_COLLECTOR_OP="
         read_prefix = b"GASLUX_COLLECTOR_READ="
         stage_prefix = b"GASLUX_PRODUCT_STAGE="
+        ledger_prefix = b"GASLUX_PRODUCT_LEDGER="
         prod_hb_prefix = b"GASLUX_PRODUCT_HEARTBEAT="
         tokens = [encoded + b"\n", encoded + b"\r\n",
                   b"GASLUX_COLLECTOR_ERROR=", b"GASLUX_COLLECTOR_DEFERRED="]
@@ -646,6 +651,7 @@ def request_windows_collector_phase(
                 op_prefix,
                 read_prefix,
                 stage_prefix,
+                ledger_prefix,
                 prod_hb_prefix,
             ])
         offset = start_offset
@@ -720,34 +726,81 @@ def request_windows_collector_phase(
             if matched.startswith((b"GASLUX_COLLECTOR_ERROR=", b"GASLUX_COLLECTOR_DEFERRED=")):
                 raise HarnessError("Windows collector failed or deferred")
             if track_execution and matched == ack_token:
+                rest, offset = _read_rest_of_line(offset, max(0.0, deadline - time.monotonic()))
+                if rest:
+                    raise HarnessError(
+                        f"Malformed Windows collector ACK trailing bytes: {rest!r}"
+                    )
+                if ack_seen:
+                    raise HarnessError(f"Duplicate Windows collector ACK for {phase}:{run_id}")
                 ack_seen = True
                 last_progress_time = time.monotonic()
                 if on_progress is not None:
                     on_progress(f"collector_ack:{phase}")
                 continue
-            if track_execution and matched in (op_prefix, read_prefix, stage_prefix, prod_hb_prefix):
+            if track_execution and matched in (op_prefix, read_prefix, stage_prefix, ledger_prefix, prod_hb_prefix):
                 rest, offset = _read_rest_of_line(offset, max(0.0, deadline - time.monotonic()))
                 val = rest.decode("utf-8", errors="replace").strip()
                 if matched == prod_hb_prefix:
-                    # Heartbeat is diagnostic only: do NOT reset idle deadline.
+                    # Heartbeat is diagnostic only: NEVER marks ack_seen and NEVER resets idle deadline.
                     if on_progress is not None:
                         on_progress(f"product_heartbeat:{val[:80]}")
                     continue
-                ack_seen = True
-                last_progress_time = time.monotonic()
+                if not ack_seen:
+                    raise HarnessError(
+                        f"Windows collector emitted progress before transaction ACK: {val!r}"
+                    )
                 if matched == op_prefix:
+                    if not val.startswith(f"{phase}/") or val in seen_ops:
+                        raise HarnessError(
+                            f"Invalid or duplicate Windows collector op for phase={phase}: {val!r}"
+                        )
+                    seen_ops.add(val)
                     last_guest_op = val
+                    last_progress_time = time.monotonic()
                     if on_progress is not None:
                         on_progress(f"collector_op:{val}")
                 elif matched == read_prefix:
+                    if not val.startswith(f"{phase}/") or val in seen_reads:
+                        raise HarnessError(
+                            f"Invalid or duplicate Windows collector read for phase={phase}: {val!r}"
+                        )
+                    seen_reads.add(val)
                     last_guest_op = val
+                    last_progress_time = time.monotonic()
                     if on_progress is not None:
                         on_progress(f"collector_read:{val}")
                 elif matched == stage_prefix:
+                    if phase != "baseline" or not val or val in seen_stages:
+                        raise HarnessError(
+                            f"Invalid or duplicate Windows product stage for phase={phase}: {val!r}"
+                        )
+                    seen_stages.add(val)
                     last_product_stage = val
                     last_guest_op = f"product:{val}"
+                    last_progress_time = time.monotonic()
                     if on_progress is not None:
                         on_progress(f"product_stage:{val}")
+                elif matched == ledger_prefix:
+                    if phase != "baseline":
+                        raise HarnessError(
+                            f"Unexpected Windows product ledger event in phase={phase}: {val!r}"
+                        )
+                    m_led = re.fullmatch(
+                        r"rev=([0-9]+);stage=([A-Za-z0-9._-]+);pct=([0-9]+)", val
+                    )
+                    if not m_led:
+                        raise HarnessError(f"Malformed Windows product ledger event: {val!r}")
+                    rev_num = int(m_led.group(1))
+                    if rev_num <= last_ledger_rev:
+                        raise HarnessError(
+                            f"Stale or duplicate Windows product ledger revision: {rev_num} <= {last_ledger_rev}"
+                        )
+                    last_ledger_rev = rev_num
+                    last_guest_op = f"ledger:{m_led.group(2)}:{m_led.group(3)}%"
+                    last_progress_time = time.monotonic()
+                    if on_progress is not None:
+                        on_progress(f"product_ledger:rev={rev_num}:{m_led.group(2)}:{m_led.group(3)}%")
                 continue
             if allow_firstboot_settle and matched == servicing_prefix:
                 # Consume full line when cursor-capable so the same line can never re-match.
@@ -3509,6 +3562,9 @@ def _run_lifecycle(args: argparse.Namespace, progress: LifecycleProgress) -> dic
                                 request_windows_collector_phase(
                                     pu_console, "post_uninstall", run_id,
                                     timeout_s=args.phase_timeout_seconds,
+                                    on_progress=lambda marker: progress.emit("milestone", last_confirmed=marker),
+                                    request_ack_timeout_s=min(60.0, float(args.phase_timeout_seconds)),
+                                    operation_idle_timeout_s=min(720.0, float(args.phase_timeout_seconds)),
                                 )
                             matched_pu, _, pu_missing = wait_for_serial_markers(
                                 pu_log,
@@ -3878,6 +3934,7 @@ def _run_lifecycle(args: argparse.Namespace, progress: LifecycleProgress) -> dic
                                     on_servicing=lambda marker: progress.emit("milestone", last_confirmed=marker),
                                     on_progress=lambda marker: progress.emit("milestone", last_confirmed=marker),
                                     qmp_reset_probe=lambda: _drain_qmp_reset_count(monitor),
+                                    request_ack_timeout_s=min(60.0, float(phase_timeout)),
                                     operation_idle_timeout_s=min(720.0, float(phase_timeout)),
                                 )
                             matched_all, matched, missing = wait_for_serial_markers(
@@ -4285,6 +4342,9 @@ def _run_lifecycle(args: argparse.Namespace, progress: LifecycleProgress) -> dic
                                     request_windows_collector_phase(
                                         pu_console, "post_uninstall", run_id,
                                         timeout_s=args.phase_timeout_seconds,
+                                        on_progress=lambda marker: progress.emit("milestone", last_confirmed=marker),
+                                        request_ack_timeout_s=min(60.0, float(args.phase_timeout_seconds)),
+                                        operation_idle_timeout_s=min(720.0, float(args.phase_timeout_seconds)),
                                     )
                                 matched_pu, _, pu_missing = wait_for_serial_markers(
                                     pu_log,

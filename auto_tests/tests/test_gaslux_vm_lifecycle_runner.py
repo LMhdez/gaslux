@@ -1224,7 +1224,8 @@ finally:
         self.assertNotIsInstance(ctx_sd.exception, runner.WindowsCollectorOperationStalled)
         self.assertIn("GASLUX_WIN_READY", str(ctx_sd.exception))
 
-        # 5. Normal complete handshake with progress events succeeds.
+        # 5. Normal complete handshake with monotonic execution-ledger progress
+        #    extending the idle deadline across a long-running operation.
         c_ok = CursorFakeConsole([
             (0.1, wait_line),
             (0.2, ack_line),
@@ -1232,25 +1233,74 @@ finally:
             (0.2, b"GASLUX_COLLECTOR_READ=baseline/ESP\n"),
             (0.2, op_prod),
             (0.2, stage_inst),
-            (5.0, hb_line),
+            (8.0, b"GASLUX_PRODUCT_LEDGER=rev=2;stage=installer-iso-download;pct=30\n"),
+            (8.0, hb_line),
+            (6.0, b"GASLUX_PRODUCT_LEDGER=rev=3;stage=staging-partition;pct=52\n"),
+            (8.0, b"GASLUX_PRODUCT_LEDGER=rev=4;stage=temporary-boot;pct=90\n"),
             (5.0, b"GASLUX_PRODUCT_STAGE=reboot-ready\n"),
             (0.5, win_ready),
             (0.2, shutdown_line),
         ])
         ok_events = []
         run_with_fake_clock(
-            c_ok, timeout_s=60, request_ack_timeout_s=10,
+            c_ok, timeout_s=120, request_ack_timeout_s=10,
             operation_idle_timeout_s=15, on_progress=ok_events.append,
         )
         self.assertIn("collector_read:baseline/ESP", ok_events)
+        self.assertIn("product_ledger:rev=2:installer-iso-download:30%", ok_events)
+        self.assertIn("product_ledger:rev=4:temporary-boot:90%", ok_events)
         self.assertIn("product_stage:reboot-ready", ok_events)
 
-        # 6. Guest collector script contract includes ACK, stage idle timeout, and heartbeat.
+        # 5b. Progress before explicit ACK is rejected.
+        c_early_op = CursorFakeConsole([
+            (0.1, wait_line),
+            (0.2, op_prod),
+        ])
+        with self.assertRaisesRegex(runner.HarnessError, "before transaction ACK"):
+            run_with_fake_clock(
+                c_early_op, timeout_s=60, request_ack_timeout_s=10, operation_idle_timeout_s=15,
+            )
+
+        # 5c. Duplicate ACK is rejected.
+        c_dup_ack = CursorFakeConsole([
+            (0.1, wait_line),
+            (0.2, ack_line),
+            (0.2, ack_line),
+        ])
+        with self.assertRaisesRegex(runner.HarnessError, "Duplicate Windows collector ACK"):
+            run_with_fake_clock(
+                c_dup_ack, timeout_s=60, request_ack_timeout_s=10, operation_idle_timeout_s=15,
+            )
+
+        # 5d. Duplicate / wrong-phase OP and READ and duplicate STAGE are rejected.
+        for bad_seq, msg in [
+            ([op_prod, op_prod], "Invalid or duplicate Windows collector op"),
+            ([b"GASLUX_COLLECTOR_OP=return/windows_identity\n"], "Invalid or duplicate Windows collector op"),
+            ([b"GASLUX_COLLECTOR_READ=baseline/ESP\n", b"GASLUX_COLLECTOR_READ=baseline/ESP\n"], "Invalid or duplicate Windows collector read"),
+            ([stage_inst, stage_inst], "Invalid or duplicate Windows product stage"),
+            ([b"GASLUX_PRODUCT_LEDGER=rev=5;stage=a;pct=10\n", b"GASLUX_PRODUCT_LEDGER=rev=5;stage=a;pct=10\n"], "Stale or duplicate Windows product ledger"),
+            ([b"GASLUX_PRODUCT_LEDGER=rev=5;stage=a;pct=10\n", b"GASLUX_PRODUCT_LEDGER=rev=4;stage=b;pct=20\n"], "Stale or duplicate Windows product ledger"),
+        ]:
+            c_bad = CursorFakeConsole([(0.1, wait_line), (0.2, ack_line)] + [(0.2, s) for s in bad_seq])
+            with self.assertRaisesRegex(runner.HarnessError, msg):
+                run_with_fake_clock(
+                    c_bad, timeout_s=60, request_ack_timeout_s=10, operation_idle_timeout_s=15,
+                )
+
+        # 6. Guest collector script contract includes ACK, ledger polling, stage idle timeout, and heartbeat.
         script = runner.guest_seed.WINDOWS_COLLECTOR_PS1
         self.assertIn("GASLUX_COLLECTOR_ACK=${Phase}:${RunId}", script)
+        self.assertIn("GASLUX_PRODUCT_LEDGER=rev=", script)
+        self.assertIn("installation-state.json", script)
         self.assertIn("ProductStageIdleSeconds", script)
         self.assertIn("GASLUX_PRODUCT_HEARTBEAT=", script)
         self.assertIn("stage-idle-timeout", script)
+
+        # 7. Every real runtime call site activates request_ack_timeout_s & operation_idle_timeout_s.
+        runner_src = (Path(__file__).resolve().parents[1] / "tools" / "gaslux_vm_lifecycle_runner.py").read_text(encoding="utf-8")
+        self.assertEqual(runner_src.count("request_windows_collector_phase("), 4)  # 1 def + 3 call sites
+        self.assertEqual(runner_src.count("request_ack_timeout_s=min(60.0,"), 3)
+        self.assertEqual(runner_src.count("operation_idle_timeout_s=min(720.0,"), 3)
 
     def test_serial_drain_reads_through_eof_and_fails_on_incomplete_stream(self):
         with tempfile.TemporaryDirectory() as tmp:
