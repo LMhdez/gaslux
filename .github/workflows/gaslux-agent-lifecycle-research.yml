@@ -1157,7 +1157,8 @@ jobs:
           export GASLUX_RUN_LOG="$WORKDIR/lifecycle-run.log"
           runner_rc=0
           set +e
-          /usr/bin/python3 -I auto_tests/tools/gaslux_vm_lifecycle_runner.py "${runner_args[@]}" 2>&1 \
+          GASLUX_UNATTENDED_LINUX_PASSWORD="$UNATTENDED_PASSWORD" \
+            /usr/bin/python3 -I auto_tests/tools/gaslux_vm_lifecycle_runner.py "${runner_args[@]}" 2>&1 \
             | tee "$GASLUX_RUN_LOG"
           runner_rc=${PIPESTATUS[0]}
           set -e

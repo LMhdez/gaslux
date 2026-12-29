@@ -1959,7 +1959,10 @@ def _drive_linux_phase(
         raise HarnessError(f"Failed to log in to installed Linux as {linux_user!r}") from exc
     console.clear_buf()
     console.sendline("sudo -i")
-    console.read_until([b"# "], timeout_s=30.0)
+    sudo_tok = console.read_until([b"password for ", b"Password:", b"# "], timeout_s=30.0)
+    if b"password for " in sudo_tok or b"Password:" in sudo_tok:
+        console.sendline(linux_password)
+        console.read_until([b"# "], timeout_s=30.0)
     console.clear_buf()
     _prove_guest_console_auth(
         console, info, phase_name=phase_name, login_user=linux_user,
@@ -2178,7 +2181,10 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
         raise HarnessError("Windows collector coordination requires a safe run ID")
     interactive_linux = bool(getattr(args, "interactive_linux", False))
     linux_user = getattr(args, "linux_user", None) or "gaslux"
-    linux_password = getattr(args, "linux_password", None) or ""
+    linux_password = (
+        getattr(args, "linux_password", None)
+        or os.environ.get("GASLUX_UNATTENDED_LINUX_PASSWORD", "")
+    )
 
     candidate_head = args.candidate_head.strip().lower() if args.candidate_head else None
     base_sha = args.base_sha.strip().lower() if args.base_sha else None
