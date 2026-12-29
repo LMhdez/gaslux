@@ -202,6 +202,11 @@ EOF
     printf '%%sudo ALL=(ALL:ALL) ALL\n' > /mnt/target/etc/sudoers.d/10-gaslux-sudo
     chmod 0440 /mnt/target/etc/sudoers.d/10-gaslux-sudo
     if [ ! -f /mnt/target/usr/lib/grub/x86_64-efi/modinfo.sh ]; then
+        if ! grep -rqE '^[[:space:]]*deb[[:space:]]+https?://' /mnt/target/etc/apt/sources.list /mnt/target/etc/apt/sources.list.d/ 2>/dev/null; then
+            mkdir -p /mnt/target/etc/apt/sources.list.d
+            printf 'deb http://deb.debian.org/debian trixie main\ndeb http://deb.debian.org/debian-security trixie-security main\n' \
+                > /mnt/target/etc/apt/sources.list.d/gaslux-debian-trixie.list
+        fi
         run_logged env DEBIAN_FRONTEND=noninteractive chroot /mnt/target apt-get update -qq
         run_logged env DEBIAN_FRONTEND=noninteractive chroot /mnt/target apt-get install -y --no-install-recommends grub-efi-amd64 grub-efi-amd64-bin efibootmgr
     fi
@@ -220,6 +225,8 @@ EOF
         --bootloader-id="$Q4OS_BOOT_DESC" \
         --no-nvram \
         --recheck
+    [ -f "$Q4OS_EFI_OWNER_DIR/grubx64.efi" ] || \
+        die "grub-install did not produce $Q4OS_EFI_OWNER_DIR/grubx64.efi"
     run_logged chroot /mnt/target update-grub
 
     win_sha_after="$(sha256sum -- "$win_bootmgfw" | awk '{print $1}')"
