@@ -4,6 +4,8 @@ import importlib.util
 import json
 from pathlib import Path
 
+import pytest
+
 REPO_ROOT = Path(__file__).parents[2]
 
 
@@ -88,6 +90,68 @@ def test_partial_checksum_sync_preserves_other_runtime_firmware_hash(tmp_path: P
     mini_iso = json.loads(metadata.read_text(encoding="utf-8"))["artifacts"]["miniIso"]
     assert mini_iso["bios"]["sha256"] == module.sha256(bios_iso)
     assert mini_iso["uefi"]["sha256"] == "f" * 64
+
+
+@pytest.mark.parametrize("first", ["bios", "uefi"])
+@pytest.mark.parametrize("has_legacy", [False, True])
+def test_generated_catalogue_waits_for_both_branded_builds(
+    tmp_path: Path, first: str, has_legacy: bool
+) -> None:
+    module = load_checksum_module()
+    template = module.DEFAULT_TEMPLATE
+    original = template.read_bytes()
+    signature_path = template.with_name("catalog.json.sig")
+    signature = signature_path.read_bytes()
+    metadata = tmp_path / "catalog.json"
+    historical = json.loads(original)["artifacts"]
+    if has_legacy:
+        metadata.write_bytes(original)
+    paths = {}
+    for firmware in ("bios", "uefi"):
+        output_dir = tmp_path / firmware
+        output_dir.mkdir()
+        paths[firmware] = output_dir / f"gaslux-installer-{firmware}.iso"
+
+    def build(firmware: str, payload: bytes) -> None:
+        paths[firmware].write_bytes(payload)
+        module.update_metadata(
+            metadata,
+            paths["bios"] if firmware == "bios" else None,
+            paths["uefi"] if firmware == "uefi" else None,
+            template_path=template,
+        )
+
+    build(first, b"first branded build")
+    if has_legacy:
+        assert metadata.read_bytes() == original
+    else:
+        assert not metadata.exists()
+
+    second = "uefi" if first == "bios" else "bios"
+    build(second, b"second branded build")
+
+    completed = json.loads(metadata.read_bytes())["artifacts"]
+    for firmware, path in paths.items():
+        assert completed["miniIso"][firmware] == {
+            "fileName": path.name,
+            "url": path.name,
+            "sha256": module.sha256(path),
+            "sizeBytes": path.stat().st_size,
+        }
+    assert completed["wpf"] == historical["wpf"]
+
+    build(first, b"rebuilt first firmware")
+    rebuilt = json.loads(metadata.read_bytes())["artifacts"]["miniIso"]
+    assert rebuilt[first]["sha256"] == module.sha256(paths[first])
+    assert rebuilt[first]["sha256"] != completed["miniIso"][first]["sha256"]
+    assert rebuilt[second] == completed["miniIso"][second]
+
+    published = metadata.read_bytes()
+    paths[second].unlink()
+    build(first, b"another incomplete build")
+    assert metadata.read_bytes() == published
+    assert template.read_bytes() == original
+    assert signature_path.read_bytes() == signature
 
 
 def test_signed_catalog_fixture_matches_the_served_catalog() -> None:

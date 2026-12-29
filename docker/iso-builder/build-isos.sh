@@ -95,8 +95,12 @@ case "$mode" in
         ;;
 esac
 
-chown "$host_uid:$host_gid" \
-    "${outputs[@]}" \
-    /workspace/auto_tests/runtime/filepool \
-    /workspace/auto_tests/runtime/filepool/catalog.json
+runtime_filepool=/workspace/auto_tests/runtime/filepool
+runtime_outputs=("$runtime_filepool")
+for name in catalog.json .catalog.json.inputs; do
+    if [ -f "$runtime_filepool/$name" ]; then
+        runtime_outputs+=("$runtime_filepool/$name")
+    fi
+done
+chown "$host_uid:$host_gid" "${outputs[@]}" "${runtime_outputs[@]}"
 sha256sum "${outputs[@]}"

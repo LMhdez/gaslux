@@ -216,9 +216,39 @@ namespace Libertix.Tests
             Assert.AreEqual(3909091328L, catalog.Distributions[1].IsoInstallerSizeBytes);
             Assert.AreEqual(20d, catalog.Distributions[1].SizeInGB);
             Assert.AreEqual(
-                "gaslux-installer-bios.iso",
+                "libertix-installer-bios.iso",
                 catalog.Artifacts.MiniIso.Bios.FileName);
             Assert.AreEqual("aria2-64.zip", catalog.Artifacts.Support.Aria2Archive.FileName);
+        }
+
+        [DataTestMethod]
+        [DataRow("https://github.com/ekimiateam/libertix/releases/download/0.1/", true)]
+        [DataRow("https://example.test/", false)]
+        public async System.Threading.Tasks.Task DevelopmentCatalogueAcceptsOnlyTheKnownLegacyArchivePlaceholder(
+            string archiveBase, bool accepted)
+        {
+            string testData = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "TestData");
+            string manifest = File.ReadAllText(Path.Combine(testData, "catalog.json"))
+                .Replace("libertix-installer-", "gaslux-installer-")
+                .Replace("https://github.com/ekimiateam/libertix/releases/download/0.1/", archiveBase);
+            string directory = Path.Combine(Path.GetTempPath(), "Libertix-tests", Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(directory);
+            try
+            {
+                File.WriteAllText(Path.Combine(directory, "catalog.json"), manifest);
+                Assert.IsTrue(FilepoolConfig.TryCreate(
+                    "http://127.0.0.1:8000", out FilepoolConfig config, out string error), error);
+                var filepool = config.WithLocalDirectory(directory, skipWebCatalogComparison: true);
+                if (accepted)
+                    Assert.AreEqual(2, (await DistributionCatalogLoader.LoadAsync(filepool)).Count);
+                else
+                    await Assert.ThrowsExceptionAsync<InvalidOperationException>(
+                        () => DistributionCatalogLoader.LoadAsync(filepool));
+            }
+            finally
+            {
+                Directory.Delete(directory, recursive: true);
+            }
         }
 
         [TestMethod]

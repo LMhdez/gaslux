@@ -32,7 +32,7 @@ namespace Libertix.Installation
             byte[] manifest = filepool.LocalDirectory == null
                 ? await DownloadCatalogAsync(filepool)
                 : ReadLocalCatalog(filepool);
-            DistributionCatalogJson catalog = ParseCatalog(manifest);
+            DistributionCatalogJson catalog = ParseCatalog(manifest, filepool.IsDevelopmentMode);
             if (filepool.RequiresCatalogSignature)
                 ValidatePublishedArtifactOrigins(catalog.Artifacts);
             return CreateDistributions(catalog, filepool);
@@ -46,7 +46,7 @@ namespace Libertix.Installation
                 throw new ArgumentException("A local filepool must be selected.", nameof(filepool));
 
             byte[] localManifest = ReadLocalCatalog(filepool);
-            DistributionCatalogJson catalog = ParseCatalog(localManifest);
+            DistributionCatalogJson catalog = ParseCatalog(localManifest, filepool.IsDevelopmentMode);
             if (filepool.RequiresCatalogSignature)
                 ValidatePublishedArtifactOrigins(catalog.Artifacts);
             if (!filepool.SkipWebCatalogComparison)
@@ -167,7 +167,7 @@ namespace Libertix.Installation
             }
         }
 
-        private static DistributionCatalogJson ParseCatalog(byte[] manifest)
+        private static DistributionCatalogJson ParseCatalog(byte[] manifest, bool isDevelopmentMode)
         {
             var options = new JsonSerializerOptions
             {
@@ -176,11 +176,11 @@ namespace Libertix.Installation
             var catalog = JsonSerializer.Deserialize<DistributionCatalogJson>(
                 Encoding.UTF8.GetString(manifest),
                 options);
-            ValidateCatalog(catalog);
+            ValidateCatalog(catalog, isDevelopmentMode);
             return catalog;
         }
 
-        private static void ValidateCatalog(DistributionCatalogJson catalog)
+        private static void ValidateCatalog(DistributionCatalogJson catalog, bool isDevelopmentMode)
         {
             if (catalog == null ||
                 catalog.SchemaVersion != 1 ||
@@ -193,7 +193,7 @@ namespace Libertix.Installation
                     "Distribution catalog JSON is empty or invalid.");
             }
 
-            ValidateWpfArtifact(catalog.Artifacts.Wpf);
+            ValidateWpfArtifact(catalog.Artifacts.Wpf, isDevelopmentMode);
             ValidateArtifact(
                 catalog.Artifacts.MiniIso.Bios,
                 "gaslux-installer-bios.iso");
@@ -333,12 +333,16 @@ namespace Libertix.Installation
             }
         }
 
-        private static void ValidateWpfArtifact(CatalogArtifactJson artifact)
+        private static void ValidateWpfArtifact(CatalogArtifactJson artifact, bool isDevelopmentMode)
         {
+            // Development filepools inherit this optional archive entry from the signed fixture.
+            bool isDevelopmentPlaceholder = isDevelopmentMode &&
+                artifact?.FileName == "Libertix-wpf.zip" &&
+                artifact.Url == "https://github.com/ekimiateam/libertix/releases/download/0.1/Libertix-wpf.zip";
             if (artifact == null ||
-                !Regex.IsMatch(
+                (!isDevelopmentPlaceholder && !Regex.IsMatch(
                     artifact.FileName ?? string.Empty,
-                    "^GASLUX-(?:[0-9a-f]{7}|(?:0|[1-9][0-9]*)(?:\\.(?:0|[1-9][0-9]*)){1,2}(?:-[0-9A-Za-z.-]+)?)-windows-x64\\.zip$") ||
+                    "^GASLUX-(?:[0-9a-f]{7}|(?:0|[1-9][0-9]*)(?:\\.(?:0|[1-9][0-9]*)){1,2}(?:-[0-9A-Za-z.-]+)?)-windows-x64\\.zip$")) ||
                 string.IsNullOrWhiteSpace(artifact.Url) ||
                 !artifact.Url.EndsWith("/" + artifact.FileName, StringComparison.Ordinal) ||
                 !Regex.IsMatch(artifact.Sha256 ?? string.Empty, "^[0-9a-fA-F]{64}$") ||

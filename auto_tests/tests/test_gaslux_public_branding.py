@@ -88,8 +88,6 @@ def test_public_artifact_names_are_gaslux_everywhere() -> None:
 def test_release_metadata_generates_consistent_gaslux_artifacts(tmp_path: Path) -> None:
     module = _load_script("generate_release_metadata_branding", "generate-release-metadata.py")
     config = module.load_config(REPO_ROOT / "release-config.json")
-    assert config["mainRelease"]["title"] == "GASLUX 0.4"
-
     tag = "a881918"
     commit = tag + "0" * 33
     main_version = config["mainRelease"]["version"]
@@ -120,7 +118,7 @@ def test_release_metadata_generates_consistent_gaslux_artifacts(tmp_path: Path) 
         grub4dos_mbr=files["grldr_mbr"],
         published_at="2026-08-10T00:00:00Z",
     )
-    main_catalog, _ = module.generate_metadata(
+    main_catalog, main_releases = module.generate_metadata(
         config,
         channel="main",
         tag=main_version,
@@ -152,6 +150,7 @@ def test_release_metadata_generates_consistent_gaslux_artifacts(tmp_path: Path) 
     assert dev_releases["latest"]["notes"] == (
         f"Automated GASLUX alpha build for commit {tag}."
     )
+    assert main_releases["latest"]["title"] == f"GASLUX {main_version}"
 
     with_old_name = tmp_path / f"Libertix-{tag}.zip"
     with_old_name.write_bytes(b"old")

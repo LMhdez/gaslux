@@ -41,7 +41,7 @@ internal static class VerifyCatalogue
         Type loader = typeof(DistributionCatalogLoader);
         const BindingFlags methods = BindingFlags.Static | BindingFlags.NonPublic;
         var catalogue = (DistributionCatalogJson) loader.GetMethod("ParseCatalog", methods)
-            .Invoke(null, new object[] { manifest });
+            .Invoke(null, new object[] { manifest, false });
         loader.GetMethod("ValidatePublishedArtifactOrigins", methods)
             .Invoke(null, new object[] { catalogue.Artifacts });
         var distributions = (IEnumerable) loader.GetMethod("CreateDistributions", methods)
