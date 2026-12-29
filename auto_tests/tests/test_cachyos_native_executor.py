@@ -62,7 +62,11 @@ class CachyOSNativeExecutorTests(unittest.TestCase):
         # CACHY-761-03: no pipe+heredoc stdin collision
         self.assertNotIn('"$CACHYOS_UEFI_CFG_PY" "$cfg_json" |', installer)
         self.assertIn('render_cachyos_uefi_configs_from_json_file', installer)
-        # CACHY-761-04: reuses full TOCTOU-safe assess_pacman_policy + signed handoff
+        # Mandatory signed handoff (never optional) + real hardware/plan ESP ownership
+        self.assertIn("verify_cachyos_handoff_or_die", installer)
+        self.assertNotIn("verify_cachyos_handoff_if_present_or_die", installer)
+        self.assertIn("verify_cachyos_esp_ownership_and_writeset_or_die", installer)
+        self.assertIn("disk.boot.offsetBytes mismatch against live ESP", installer)
         self.assertIn("from gaslux_cachyos_pacman_policy import assess_pacman_policy", installer)
         self.assertIn("from gaslux_cachyos_handoff_auth import verify_signed_handoff", installer)
         # CACHY-761-05: writeset check + EFI ownership + --no-nvram + NVRAM rollback + Windows hash check

@@ -64,18 +64,16 @@ if not result.get("ok") or not result.get("packageSignaturesMandatory"):
 PY
 }
 
-verify_cachyos_handoff_if_present_or_die() {
+verify_cachyos_handoff_or_die() {
     local root_uuid="$1"
     local env_path="${GASLUX_CACHYOS_HANDOFF_ENVELOPE:-}"
     local sig_path="${GASLUX_CACHYOS_HANDOFF_SIG:-}"
     local key_path="${GASLUX_CACHYOS_HANDOFF_PUBKEY:-}"
     local cmdline_text
 
-    if [ -z "$env_path" ] && [ -z "$sig_path" ] && [ -z "$key_path" ]; then
-        return 0
-    fi
+    # Mandatory fail-closed authenticated Archiso handoff: missing material always aborts.
     [ -n "$env_path" ] && [ -n "$sig_path" ] && [ -n "$key_path" ] || \
-        die "Incomplete Archiso signed handoff parameters"
+        die "Mandatory Archiso signed handoff material missing (envelope/signature/public key)"
     cmdline_text="$(cat /proc/cmdline 2>/dev/null || true)"
     PYTHONPATH="$CACHYOS_LIB_DIR" \
     ENV_PATH="$env_path" \
@@ -102,17 +100,49 @@ verify_signed_handoff(
 PY
 }
 
-verify_cachyos_esp_writeset_or_die() {
-    local esp_guid="$1"
+verify_cachyos_esp_ownership_and_writeset_or_die() {
+    local esp_part="$1"
+    local esp_num="$2"
+    local esp_guid="$3"
+    local actual_start_sectors actual_start_bytes actual_pk actual_disk actual_ptuuid
+
+    # Verify real block-device geometry matches the validated installation plan
+    # (check_esp_write_proposal is a deny-only classifier with authorization=False).
+    actual_start_sectors="$(cat "/sys/class/block/$(basename "$esp_part")/start" 2>/dev/null || echo "")"
+    [[ "$actual_start_sectors" =~ ^[0-9]+$ ]] || \
+        die "Cannot read ESP start sector for $esp_part"
+    actual_start_bytes="$((actual_start_sectors * 512))"
+    actual_pk="$(lsblk -dnro PKNAME "$esp_part" 2>/dev/null | head -n1 || true)"
+    [ -n "$actual_pk" ] || die "Cannot resolve parent disk for $esp_part"
+    actual_disk="$(readlink -f "/dev/$actual_pk" 2>/dev/null || true)"
+    [ -b "$actual_disk" ] || die "Parent disk is not a block device: /dev/$actual_pk"
+    actual_ptuuid="$(blkid -s PTUUID -o value "$actual_disk" 2>/dev/null | tr '[:upper:]' '[:lower:]' || true)"
+    [ -n "$actual_ptuuid" ] || die "Cannot read GPT PTUUID for $actual_disk"
+
     PYTHONPATH="$CACHYOS_LIB_DIR" \
+    PLAN_PATH="$INSTALLATION_PLAN_PATH" \
     TX_ID="$RECOVERY_RUN_ID" \
+    ESP_NUM="$esp_num" \
+    ESP_START="$actual_start_bytes" \
     ESP_GUID="$esp_guid" \
-    python3 - <<'PY' || die "CachyOS ESP write proposal rejected by gaslux_cachyos_uefi_writeset"
+    DISK_PTUUID="$actual_ptuuid" \
+    python3 - <<'PY' || die "CachyOS ESP ownership or write-set verification failed"
+import json
 import os
 from gaslux_cachyos_uefi_writeset import check_esp_write_proposal
 
+with open(os.environ["PLAN_PATH"], encoding="utf-8") as fh:
+    plan = json.load(fh)
 tx_id = os.environ["TX_ID"]
 esp_guid = os.environ["ESP_GUID"]
+boot = plan["disk"]["boot"]
+if int(boot["number"]) != int(os.environ["ESP_NUM"]):
+    raise SystemExit("disk.boot.number mismatch against live ESP")
+if int(boot["offsetBytes"]) != int(os.environ["ESP_START"]):
+    raise SystemExit("disk.boot.offsetBytes mismatch against live ESP")
+expected_table = f"gpt:{os.environ['DISK_PTUUID'].lower()}"
+if str(plan["disk"]["partitionTableId"]).lower() != expected_table:
+    raise SystemExit("disk.partitionTableId mismatch against live GPT disk")
 for op, path in (
     ("CREATE_DIRECTORY", "/boot/efi/EFI/Gaslux-CachyOS"),
     ("CREATE", "/boot/efi/EFI/Gaslux-CachyOS/.gaslux-owner"),
@@ -267,7 +297,7 @@ install_cachyos_target_and_bootloader_or_die() {
 
     root_uuid="$(blkid -s UUID -o value "$NEW_PART" 2>/dev/null || true)"
     [ -n "$root_uuid" ] || die "CachyOS root ext4 UUID is missing"
-    verify_cachyos_handoff_if_present_or_die "$root_uuid"
+    verify_cachyos_handoff_or_die "$root_uuid"
     esp_part="$(find_esp_partition || true)"
     [ -n "$esp_part" ] && [ -b "$esp_part" ] || die "UEFI ESP not found for CachyOS"
     esp_num="$(partition_number "$esp_part")"
@@ -275,7 +305,7 @@ install_cachyos_target_and_bootloader_or_die() {
     [ -n "$esp_guid" ] || die "UEFI ESP PARTUUID is missing"
     esp_uuid="$(blkid -s UUID -o value "$esp_part" 2>/dev/null | tr '[:lower:]' '[:upper:]' || true)"
     [ -n "$esp_uuid" ] || die "UEFI ESP UUID is missing"
-    verify_cachyos_esp_writeset_or_die "$esp_guid"
+    verify_cachyos_esp_ownership_and_writeset_or_die "$esp_part" "$esp_num" "$esp_guid"
 
     secret_file="$(mktemp /run/gaslux-cachyos-hash-XXXXXX)"
     cfg_json="$(mktemp /run/gaslux-cachyos-uefi-XXXXXX.json)"
