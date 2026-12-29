@@ -817,9 +817,11 @@ def run_lifecycle(iso_path: Path, expected_sha256: str, evidence_dir: Path) -> d
             c2.sendline(TEST_PASSWORD_PLAIN)
             c2.read_until([b"$ ", b"# "], timeout_s=30)
             c2.sendline("sudo -i")
-            c2.read_until([b"password", b"# "], timeout_s=30)
-            c2.sendline(TEST_PASSWORD_PLAIN)
-            c2.read_until([b"# "], timeout_s=30)
+            c2.read_until([b"[sudo] password for", b"root@"], timeout_s=30)
+            if b"[sudo] password for" in c2._buf:
+                time.sleep(0.5)
+                c2.sendline(TEST_PASSWORD_PLAIN)
+                c2.read_until([b"root@"], timeout_s=30)
             c2.clear_buf()
             c2.sendline(
                 "echo \"GASLUX_RECEIPT_FIRST_BOOT_OS_ID=$(awk -F= '$1==\"ID\"{gsub(/\"/,\"\",$2);print $2}' /etc/os-release)\"; "
@@ -868,9 +870,11 @@ def run_lifecycle(iso_path: Path, expected_sha256: str, evidence_dir: Path) -> d
             c3.sendline(TEST_PASSWORD_PLAIN)
             c3.read_until([b"$ ", b"# "], timeout_s=30)
             c3.sendline("sudo -i")
-            c3.read_until([b"password", b"# "], timeout_s=30)
-            c3.sendline(TEST_PASSWORD_PLAIN)
-            c3.read_until([b"# "], timeout_s=30)
+            c3.read_until([b"[sudo] password for", b"root@"], timeout_s=30)
+            if b"[sudo] password for" in c3._buf:
+                time.sleep(0.5)
+                c3.sendline(TEST_PASSWORD_PLAIN)
+                c3.read_until([b"root@"], timeout_s=30)
             c3.clear_buf()
             c3.sendline(
                 "echo \"GASLUX_RECEIPT_POST_UPDATE_REBOOT_OS_ID=$(awk -F= '$1==\"ID\"{gsub(/\"/,\"\",$2);print $2}' /etc/os-release)\"; "
