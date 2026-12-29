@@ -1408,7 +1408,16 @@ case "$PHASE" in
       exit 3
     fi
     if [ -z "$PKG_INSTALLED" ] && [ -n "$PKG_NAME" ]; then
-      if command -v dpkg-query >/dev/null 2>&1; then
+      if [ "$PKG_NAME" = "bazzite-deployment" ] || [ "$OS_ID" = "bazzite" ]; then
+        if command -v bootc >/dev/null 2>&1; then
+          PKG_INSTALLED="$(bootc status --json 2>/dev/null | python3 -c "import json,sys; d=json.load(sys.stdin); print((d.get('status',{}).get('booted') or {}).get('image',{}).get('imageDigest') or '')" 2>/dev/null || true)"
+        elif command -v rpm-ostree >/dev/null 2>&1; then
+          PKG_INSTALLED="$(rpm-ostree status --json 2>/dev/null | python3 -c "import json,sys; deps=json.load(sys.stdin).get('deployments',[]); print(next((x.get('checksum','') for x in deps if x.get('booted')), ''))" 2>/dev/null || true)"
+        fi
+        if [ -n "$PKG_INSTALLED" ]; then
+          emit "GASLUX_BOOTED_DEPLOYMENT_ID=${PKG_INSTALLED}"
+        fi
+      elif command -v dpkg-query >/dev/null 2>&1; then
         PKG_INSTALLED="$(dpkg-query -W -f='${Version}' "$PKG_NAME" 2>/dev/null || true)"
       elif command -v rpm >/dev/null 2>&1; then
         PKG_INSTALLED="$(rpm -q --qf '%{VERSION}-%{RELEASE}' "$PKG_NAME" 2>/dev/null || true)"
@@ -2261,6 +2270,14 @@ def verify_update_reboot_evidence(
         errors.append("installed_pkg_version_mismatch")
     elif pkg_installed == pkg_before:
         errors.append("update_no_version_change")
+    if expected_os_id == "bazzite":
+        booted_dep = kv.get("GASLUX_BOOTED_DEPLOYMENT_ID", "")
+        if not booted_dep:
+            errors.append("missing_booted_deployment_id")
+        elif booted_dep != pkg_after:
+            errors.append("booted_deployment_mismatch")
+        elif booted_dep == pkg_before:
+            errors.append("deployment_did_not_advance")
     if not SHA256_RE.fullmatch(kv.get("GASLUX_KERNEL_SHA256", "").lower()):
         errors.append("missing_or_invalid_kernel_sha256")
     return not errors, kv, errors

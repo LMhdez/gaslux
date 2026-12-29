@@ -1868,12 +1868,75 @@ finally:
         self.assertIn("grub-script-check /boot/grub/grub.cfg", runner._package_update_command("q4os"))
         prod_rb = runner._rollback_shell_command("run-rb-1", run_product=True)
         self.assertNotIn("rm -rf /boot/efi/EFI/Libertix", prod_rb)
-        self.assertIn("production_rollback_unavailable", prod_rb)
-        self.assertIn("ROLLBACK_MODE=production_missing", prod_rb)
+        self.assertNotIn("--rollback-lab-vm", prod_rb)
+        self.assertIn("production_windows_uninstall_required", prod_rb)
+        self.assertIn("ROLLBACK_MODE=production_windows_required", prod_rb)
         lab_rb = runner._rollback_shell_command("run-rb-1", run_product=False)
         self.assertIn("ROLLBACK_MODE=lab_only_cleanup", lab_rb)
+        self.assertIn("ROLLBACK_MODE=lab_adapter", lab_rb)
+        # Verify production Windows uninstall contract symbols exist in UninstallLinux.xaml.cs.
+        uninstall_cs = (
+            Path(__file__).resolve().parents[2] / "Pages" / "UninstallLinux.xaml.cs"
+        ).read_text(encoding="utf-8")
+        for sym in (
+            "RecoveryCodeUpgrade.Prepare",
+            "-VerifiedUninstall",
+            "InstallationStateMachine.GetRollbackProgressPercent",
+            "InstalledLinuxRecoveryLocator.VerifyRollbackResult",
+        ):
+            self.assertIn(sym, uninstall_cs)
         with self.assertRaises(runner.HarnessError):
             runner._package_update_command("unknown-distro")
+
+    def test_bazzite_update_reboot_verifies_booted_deployment_identity(self):
+        before = "sha256:" + "1" * 64
+        after = "sha256:" + "2" * 64
+        base_lines = [
+            "GASLUX_RUN_ID=bazz-1",
+            "GASLUX_LINUX_ID=bazzite",
+            "GASLUX_ROOT_FSTYPE=btrfs",
+            "GASLUX_ROOT_UUID=11111111-2222-3333-4444-555555555555",
+            "GASLUX_BOOT_ID=new-boot-id-2",
+            f"GASLUX_PKG_BEFORE={before}",
+            f"GASLUX_PKG_AFTER={after}",
+            f"GASLUX_KERNEL_SHA256={'a' * 64}",
+            "GASLUX_UPDATE_REBOOT_OK",
+        ]
+        # 1. Genuine booted new deployment passes.
+        ok, _, errs = runner.guest_seed.verify_update_reboot_evidence(
+            "\n".join(base_lines + [
+                f"GASLUX_PKG_INSTALLED={after}",
+                f"GASLUX_BOOTED_DEPLOYMENT_ID={after}",
+            ]),
+            expected_distro="bazzite",
+            expected_root_uuid="11111111-2222-3333-4444-555555555555",
+            previous_boot_id="old-boot-id-1",
+            run_id="bazz-1",
+        )
+        self.assertTrue(ok, errs)
+        # 2. Staged-but-unbooted deployment (booted == before) fails closed.
+        ok, _, errs = runner.guest_seed.verify_update_reboot_evidence(
+            "\n".join(base_lines + [
+                f"GASLUX_PKG_INSTALLED={after}",
+                f"GASLUX_BOOTED_DEPLOYMENT_ID={before}",
+            ]),
+            expected_distro="bazzite",
+            expected_root_uuid="11111111-2222-3333-4444-555555555555",
+            previous_boot_id="old-boot-id-1",
+            run_id="bazz-1",
+        )
+        self.assertFalse(ok)
+        self.assertIn("booted_deployment_mismatch", errs)
+        # 3. Missing booted deployment identity fails closed.
+        ok, _, errs = runner.guest_seed.verify_update_reboot_evidence(
+            "\n".join(base_lines + [f"GASLUX_PKG_INSTALLED={after}"]),
+            expected_distro="bazzite",
+            expected_root_uuid="11111111-2222-3333-4444-555555555555",
+            previous_boot_id="old-boot-id-1",
+            run_id="bazz-1",
+        )
+        self.assertFalse(ok)
+        self.assertIn("missing_booted_deployment_id", errs)
 
     def test_media_barrier_holds_on_uefi_and_bios_paths(self):
         with tempfile.TemporaryDirectory() as tmp:

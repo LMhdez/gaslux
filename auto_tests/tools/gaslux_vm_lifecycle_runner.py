@@ -2355,13 +2355,28 @@ def _rollback_shell_command(run_id: str, *, run_product: bool) -> str:
     """Build the guest rollback command.
 
     Production FULL acceptance paths (``run_product=True``) MUST NOT substitute
-    laboratory-only ``rm -rf /boot/efi/EFI/Libertix`` cleanup for the actual
-    transaction-bound product uninstall/rollback implementation.
+    either laboratory-only ``rm -rf /boot/efi/EFI/Libertix`` cleanup OR
+    ``--rollback-lab-vm`` for the actual Windows-side product uninstall path
+    (``Pages/UninstallLinux.xaml.cs`` -> ``RecoveryCodeUpgrade.Prepare`` ->
+    ``-VerifiedUninstall`` -> ``InstallationStateMachine`` ->
+    ``InstalledLinuxRecoveryLocator.VerifyRollbackResult``).
     """
+    if run_product:
+        return (
+            "ROLLBACK_RC=127; ROLLBACK_MODE=production_windows_required; "
+            "echo 'GASLUX_ERROR=production_windows_uninstall_required'; "
+            f"printf 'GASLUX_%s=%s\\n' RUN_ID '{run_id}'; "
+            "printf 'GASLUX_%s=%s\\n' ROLLBACK_MODE \"$ROLLBACK_MODE\"; "
+            "printf 'GASLUX_%s=%s\\n' ROLLBACK_RC \"$ROLLBACK_RC\"; "
+            "printf 'GASLUX_%s=0\\n' EFI_REMOVED; "
+            "printf 'GASLUX_%s=0\\n' WIN_ENTRY_OK; "
+            "printf 'GASLUX_%s\\n' ROLLBACK_DONE; "
+            "systemctl poweroff || poweroff"
+        )
     adapter_block = (
         "ROLLBACK_RC=1; ROLLBACK_MODE=unknown; "
         "if [ -f /usr/local/lib/libertix/gaslux-nobara-efi-adapter.sh ]; then "
-        "ROLLBACK_MODE=transaction_adapter; "
+        "ROLLBACK_MODE=lab_adapter; "
         "esp_dev=$(findmnt -n -o SOURCE /boot/efi); "
         "esp_pk=$(lsblk -dnro PKNAME \"$esp_dev\"); "
         "esp_num=$(cat /sys/class/block/$(basename \"$esp_dev\")/partition); "
@@ -2375,37 +2390,28 @@ def _rollback_shell_command(run_id: str, *, run_product: bool) -> str:
         f"--recovery-run-id {run_id} --esp-num \"$esp_num\" --esp-guid \"$esp_guid\"; "
         "ROLLBACK_RC=$?; "
     )
-    if run_product:
-        fallback_block = (
-            "else "
-            "ROLLBACK_MODE=production_missing; "
-            "echo 'GASLUX_ERROR=production_rollback_unavailable'; "
-            "ROLLBACK_RC=127; "
-            "fi; "
-        )
-    else:
-        fallback_block = (
-            "elif [ -d /boot/efi/EFI/Libertix ]; then "
-            "ROLLBACK_MODE=lab_only_cleanup; "
-            "bash -c 'set -euo pipefail; "
-            "rm -rf /boot/efi/EFI/Libertix; "
-            "while read -r num; do "
-            "[ -n \"$num\" ] && efibootmgr -b \"$num\" -B >/dev/null || true; "
-            "done < <(efibootmgr -v | awk \"/Libertix/ && /^Boot[0-9A-Fa-f]{4}/ {print substr(\\$1,5,4)}\"); "
-            "win_num=$(efibootmgr -v | awk \"/Windows Boot Manager/ && /^Boot[0-9A-Fa-f]{4}/ {print substr(\\$1,5,4); exit}\"); "
-            "[ -n \"$win_num\" ]; "
-            "cur_order=$(efibootmgr | awk -F\": \" \"/^BootOrder:/ {print \\$2; exit}\"); "
-            "new_order=\"$win_num\"; "
-            "IFS=\",\" read -ra parts <<< \"$cur_order\"; "
-            "for p in \"${parts[@]}\"; do "
-            "[ -n \"$p\" ] && [ \"$p\" != \"$win_num\" ] && new_order=\"$new_order,$p\"; "
-            "done; "
-            "efibootmgr -o \"$new_order\" >/dev/null; "
-            "efibootmgr --bootnext \"$win_num\" >/dev/null; "
-            "sync'; "
-            "ROLLBACK_RC=$?; "
-            "fi; "
-        )
+    fallback_block = (
+        "elif [ -d /boot/efi/EFI/Libertix ]; then "
+        "ROLLBACK_MODE=lab_only_cleanup; "
+        "bash -c 'set -euo pipefail; "
+        "rm -rf /boot/efi/EFI/Libertix; "
+        "while read -r num; do "
+        "[ -n \"$num\" ] && efibootmgr -b \"$num\" -B >/dev/null || true; "
+        "done < <(efibootmgr -v | awk \"/Libertix/ && /^Boot[0-9A-Fa-f]{4}/ {print substr(\\$1,5,4)}\"); "
+        "win_num=$(efibootmgr -v | awk \"/Windows Boot Manager/ && /^Boot[0-9A-Fa-f]{4}/ {print substr(\\$1,5,4); exit}\"); "
+        "[ -n \"$win_num\" ]; "
+        "cur_order=$(efibootmgr | awk -F\": \" \"/^BootOrder:/ {print \\$2; exit}\"); "
+        "new_order=\"$win_num\"; "
+        "IFS=\",\" read -ra parts <<< \"$cur_order\"; "
+        "for p in \"${parts[@]}\"; do "
+        "[ -n \"$p\" ] && [ \"$p\" != \"$win_num\" ] && new_order=\"$new_order,$p\"; "
+        "done; "
+        "efibootmgr -o \"$new_order\" >/dev/null; "
+        "efibootmgr --bootnext \"$win_num\" >/dev/null; "
+        "sync'; "
+        "ROLLBACK_RC=$?; "
+        "fi; "
+    )
     return (
         adapter_block
         + fallback_block
@@ -2658,9 +2664,11 @@ def _drive_linux_phase(
         info["rollback_mode"] = kv.get("GASLUX_ROLLBACK_MODE", "unknown")
         info["efi_removed"] = kv.get("GASLUX_EFI_REMOVED") == "1"
         info["win_entry_ok"] = kv.get("GASLUX_WIN_ENTRY_OK") == "1"
-        if run_product and info["rollback_mode"] != "transaction_adapter":
+        if run_product and info["rollback_mode"] != "windows_product_uninstall":
             raise HarnessError(
-                f"Production FULL rollback refused non-transaction mode: {info['rollback_mode']!r}"
+                f"Production FULL rollback requires Windows-side product uninstall "
+                f"(Pages/UninstallLinux.xaml.cs / drive_installed_linux_uninstall.ps1), "
+                f"refusing mode: {info['rollback_mode']!r}"
             )
         if info["rollback_exit_code"] != "0" or not (info["efi_removed"] and info["win_entry_ok"]):
             raise HarnessError(f"Rollback verification incomplete: {info}")
