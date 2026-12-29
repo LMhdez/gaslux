@@ -181,7 +181,7 @@ jobs:
                   self.buf = bytearray()
                   self.proc = subprocess.Popen([
                       "qemu-system-x86_64", "-machine", "q35", "-accel", accel, "-cpu", cpu,
-                      "-smp", "4", "-m", "8192", "-display", "none", "-monitor", "none", "-no-reboot",
+                      "-smp", "4", "-m", "8192", "-display", "none", "-monitor", "none",
                       "-netdev", "user,id=net0", "-device", "virtio-net-pci,netdev=net0",
                       "-drive", "if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd",
                       "-drive", f"if=pflash,format=raw,file={nvram}",
@@ -246,10 +246,10 @@ jobs:
                   f'echo "GASLUX_BAZZ_{phase}_DIGEST=$d"; echo "GASLUX_BAZZ_{phase}_BOOT_ID=$b"; echo GASLUX_BAZZ_{phase}_RC=0'
               )
 
-          # Boot 1: verify DIGEST_A + switch -> DIGEST_B
+          # Boot 1: verify DIGEST_A + switch -> DIGEST_B (allow one automatic first-boot reboot)
           c1 = Console(ev / "boot1-switch.serial.log")
           try:
-              c1.read_until([b"# "], 240)
+              c1.read_until([b"# "], 360)
               c1.buf.clear(); c1.send(query_status_cmd("BOOT1"))
               c1.read_until([b"\nGASLUX_BAZZ_BOOT1_RC=0"], 60)
               c1.buf.clear()
