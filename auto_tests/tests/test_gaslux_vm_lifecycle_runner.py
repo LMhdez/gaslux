@@ -1840,6 +1840,9 @@ finally:
         self.assertNotIn("gaslux-update-fixture", runner._package_update_command("mint"))
         self.assertEqual(runner._package_name("mint"), "base-files")
         self.assertEqual(runner._package_name("nobara"), "nobara-release")
+        self.assertEqual(runner._package_name("cachyos"), "cachyos-release")
+        self.assertIn("pacman -Sy --noconfirm", runner._package_update_command("cachyos"))
+        self.assertIn("pacman -Qu", runner._package_update_command("cachyos"))
         with self.assertRaises(runner.HarnessError):
             runner._package_update_command("unknown-distro")
 

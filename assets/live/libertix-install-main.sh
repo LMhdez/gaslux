@@ -408,7 +408,7 @@ if command -v stdbuf >/dev/null 2>&1; then
 else
     run_logged unsquashfs -f -d /mnt/target "$distribution_rootfs"
 fi
-if [ "$LIBERTIX_FIRMWARE_MODE" = "uefi" ] && [ -d /mnt/iso/pool ]; then
+if [ "$LIBERTIX_FIRMWARE_MODE" = "uefi" ] && [ -d /mnt/iso/pool ] && [ -f /mnt/target/var/lib/dpkg/status ]; then
     required_efi_packages=(
         shim-signed
         grub-efi-amd64-bin

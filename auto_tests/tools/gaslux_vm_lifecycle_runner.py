@@ -2082,6 +2082,8 @@ def _package_name(distro: str) -> str:
     key = distro.strip().lower()
     if key == "nobara":
         return "nobara-release"
+    if key == "cachyos":
+        return "cachyos-release"
     if key in ("mint", "zorin", "popos", "q4os"):
         return "base-files"
     raise HarnessError(f"No package update command configured for distro: {distro!r}")
@@ -2096,6 +2098,23 @@ def _package_update_command(distro: str) -> str:
             f"dnf -y upgrade --setopt=retries=2 --setopt=timeout=30 {package}; "
             "UPDATE_RC=$?; "
             f"PKG_AFTER=$(rpm -q --qf '%{{VERSION}}-%{{RELEASE}}' {package} 2>/dev/null || echo '')"
+        )
+    if key == "cachyos":
+        return (
+            f"PKG_NAME={package}; "
+            "PKG_BEFORE=$(pacman -Q \"$PKG_NAME\" 2>/dev/null | awk '{print $2}'); "
+            "pacman -Sy --noconfirm && pacman -S --noconfirm --needed \"$PKG_NAME\"; "
+            "UPDATE_RC=$?; "
+            "PKG_AFTER=$(pacman -Q \"$PKG_NAME\" 2>/dev/null | awk '{print $2}'); "
+            "if [ \"$UPDATE_RC\" -eq 0 ] && [ \"$PKG_BEFORE\" = \"$PKG_AFTER\" ]; then "
+            "ALT_PKG=$(pacman -Qu 2>/dev/null | awk '{print $1; exit}'); "
+            "if [ -n \"$ALT_PKG\" ]; then "
+            "PKG_NAME=\"$ALT_PKG\"; "
+            "PKG_BEFORE=$(pacman -Q \"$PKG_NAME\" 2>/dev/null | awk '{print $2}'); "
+            "pacman -S --noconfirm \"$PKG_NAME\"; "
+            "UPDATE_RC=$?; "
+            "PKG_AFTER=$(pacman -Q \"$PKG_NAME\" 2>/dev/null | awk '{print $2}'); "
+            "fi; fi"
         )
     return (
         f"PKG_NAME={package}; "
