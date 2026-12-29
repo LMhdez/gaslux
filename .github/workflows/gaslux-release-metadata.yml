@@ -420,8 +420,8 @@ jobs:
           TAG: ${{ needs.build_isos.outputs.tag }}
         run: ./iso-tools/Test-PackagedCatalogue.ps1
 
-  sign_and_publish:
-    name: Generate, sign and publish release and GitHub Pages metadata
+  stage_and_sign:
+    name: Generate and sign release metadata (pre-publication stage)
     if: >-
       github.repository == 'LMhdez/gaslux' &&
       github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
@@ -478,6 +478,91 @@ jobs:
             "$RUNNER_TEMP/release-metadata/catalog.json" \
             "$RUNNER_TEMP/release-metadata/releases.json"
 
+      - name: Stage signed Pages files pending consumer verification
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: gaslux-pages-stage-${{ needs.build_isos.outputs.tag }}
+          path: |
+            ${{ runner.temp }}/release-metadata/catalog.json
+            ${{ runner.temp }}/release-metadata/catalog.json.sig
+            ${{ runner.temp }}/release-metadata/releases.json
+            ${{ runner.temp }}/release-metadata/releases.json.sig
+            ${{ runner.temp }}/release-metadata/aria2-64.zip
+            ${{ runner.temp }}/release-metadata/ext4-win-driver.exe
+            ${{ runner.temp }}/release-metadata/grldr
+            ${{ runner.temp }}/release-metadata/grldr.mbr
+          if-no-files-found: error
+          retention-days: 7
+
+  verify_release_catalogue:
+    name: Verify signed release catalogue with embedded key (mandatory pre-publish gate)
+    if: >-
+      !cancelled() &&
+      github.repository == 'LMhdez/gaslux' &&
+      github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    needs: [build_isos, build_wpf, stage_and_sign]
+    runs-on: windows-2022
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout exact authorized revision
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ needs.build_isos.outputs.commit }}
+          persist-credentials: false
+
+      - name: Download built Windows package
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: gaslux-wpf-${{ needs.build_isos.outputs.tag }}
+          path: ${{ runner.temp }}/release-wpf
+
+      - name: Download staged signed metadata
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: gaslux-pages-stage-${{ needs.build_isos.outputs.tag }}
+          path: ${{ runner.temp }}/release-metadata
+
+      - name: Verify every signed catalogue entry with packaged Libertix.exe embedded trust key
+        shell: powershell
+        env:
+          TAG: ${{ needs.build_isos.outputs.tag }}
+          CATALOG_PATH: ${{ runner.temp }}\release-metadata\catalog.json
+          USE_EMBEDDED_KEY: '1'
+        run: ./iso-tools/Test-PackagedCatalogue.ps1
+
+  publish_release:
+    name: Publish immutable release assets after consumer gate passes
+    if: >-
+      !cancelled() && success() &&
+      github.repository == 'LMhdez/gaslux' &&
+      github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    needs: [build_isos, build_wpf, stage_and_sign, verify_release_catalogue]
+    runs-on: ubuntu-24.04
+    environment: gaslux-main-publisher
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout exact authorized revision
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ needs.build_isos.outputs.commit }}
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Download built mini-ISOs
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: gaslux-mini-isos-${{ needs.build_isos.outputs.tag }}
+          path: ${{ runner.temp }}/release-in/isos
+
+      - name: Download real Windows archive
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: gaslux-wpf-${{ needs.build_isos.outputs.tag }}
+          path: ${{ runner.temp }}/release-in/wpf
+
       - name: Mint the existing repository-scoped Publisher identity
         id: publisher
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc
@@ -505,57 +590,10 @@ jobs:
             "$RUNNER_TEMP/release-in/wpf/Libertix-$TAG.zip" \
             | tee "$RUNNER_TEMP/release-metadata/release-identity.json"
 
-      - name: Stage signed Pages files for the authorized Owner
+      - name: Upload immutable release identity receipt
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: gaslux-pages-stage-${{ needs.build_isos.outputs.tag }}
-          path: |
-            ${{ runner.temp }}/release-metadata/catalog.json
-            ${{ runner.temp }}/release-metadata/catalog.json.sig
-            ${{ runner.temp }}/release-metadata/releases.json
-            ${{ runner.temp }}/release-metadata/releases.json.sig
-            ${{ runner.temp }}/release-metadata/aria2-64.zip
-            ${{ runner.temp }}/release-metadata/ext4-win-driver.exe
-            ${{ runner.temp }}/release-metadata/grldr
-            ${{ runner.temp }}/release-metadata/grldr.mbr
-            ${{ runner.temp }}/release-metadata/release-identity.json
+          name: gaslux-release-identity-${{ needs.build_isos.outputs.tag }}
+          path: ${{ runner.temp }}/release-metadata/release-identity.json
           if-no-files-found: error
           retention-days: 7
-
-  verify_release_catalogue:
-    name: Verify signed release catalogue with packaged application (mandatory gate)
-    if: >-
-      !cancelled() &&
-      github.repository == 'LMhdez/gaslux' &&
-      github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
-    needs: [build_isos, build_wpf, sign_and_publish]
-    runs-on: windows-2022
-    timeout-minutes: 10
-    permissions:
-      contents: read
-    steps:
-      - name: Checkout exact authorized revision
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        with:
-          ref: ${{ needs.build_isos.outputs.commit }}
-          persist-credentials: false
-
-      - name: Download built Windows package
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
-        with:
-          name: gaslux-wpf-${{ needs.build_isos.outputs.tag }}
-          path: ${{ runner.temp }}/release-wpf
-
-      - name: Download staged signed metadata
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
-        with:
-          name: gaslux-pages-stage-${{ needs.build_isos.outputs.tag }}
-          path: ${{ runner.temp }}/release-metadata
-
-      - name: Verify every signed catalogue entry with packaged Libertix.exe
-        shell: powershell
-        env:
-          TAG: ${{ needs.build_isos.outputs.tag }}
-          CATALOG_PATH: ${{ runner.temp }}\release-metadata\catalog.json
-          PUBLIC_KEY_PATH: ${{ github.workspace }}\Scripts\config\Libertix.CatalogPublicKey.xml
-        run: ./iso-tools/Test-PackagedCatalogue.ps1

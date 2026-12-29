@@ -175,6 +175,38 @@ wait_for_prereqs
 mark "010-read-config"
 load_libertix_live_context "$LIBERTIX_FIRMWARE_MODE" || die "installation plan could not be loaded"
 
+# Fail-closed backend admission MUST run strictly before any preflight cleanup,
+# NTFS resize, resizepart, wipefs, or mkfs.ext4 mutation (RUNTIME-757-01/02).
+INSTALL_FIRMWARE_LAYOUT="uefi/gpt"
+[ "$LIBERTIX_FIRMWARE_MODE" = "bios" ] && INSTALL_FIRMWARE_LAYOUT="bios/mbr"
+INSTALL_BACKEND="$(python3 - "$DISTRIBUTION_ID" "$INSTALL_FIRMWARE_LAYOUT" <<'PY'
+import sys
+sys.path.insert(0, "/usr/local/lib/libertix")
+from gaslux_backend_provisioning import resolve_backend_profile
+print(resolve_backend_profile(sys.argv[1], sys.argv[2])["backend"])
+PY
+)" || die "Could not resolve backend profile for $DISTRIBUTION_ID ($INSTALL_FIRMWARE_LAYOUT)"
+case "$INSTALL_BACKEND" in
+    debian-squashfs|nobara-calamares)
+        echo "Admitted backend profile before destructive steps: $INSTALL_BACKEND (distro=$DISTRIBUTION_ID, layout=$INSTALL_FIRMWARE_LAYOUT)"
+        ;;
+    archiso-cachyos)
+        die "CachyOS native pacstrap backend is not yet wired into live execution; copying the Archiso live root is forbidden"
+        ;;
+    system76)
+        die "Pop!_OS native distinst backend is not yet wired into live execution; generic Debian extraction is forbidden"
+        ;;
+    q4os-native)
+        die "Q4OS native Calamares backend (with EFI fallback guard) is not yet wired into live execution; generic Debian extraction is forbidden"
+        ;;
+    fedora-atomic)
+        die "Bazzite Atomic/bootc backend requires Btrfs + native bootc deployment; Debian ext4 single-root extraction is forbidden"
+        ;;
+    *)
+        die "Unsupported backend profile: $INSTALL_BACKEND"
+        ;;
+esac
+
 if [ "$WINDOWS_PREFERENCE_MIGRATION_ENABLED" = true ]; then
     WINDOWS_PREFERENCE_BUNDLE_RUNTIME_PATH="${LOG_DIR}-private/$WINDOWS_PREFERENCE_BUNDLE_FILE_NAME"
     [ -f "$WINDOWS_PREFERENCE_BUNDLE_RUNTIME_PATH" ] || \
@@ -393,21 +425,10 @@ echo "Verifying installer ISO integrity..."
 verify_file_sha256 "$ISO_SOURCE" "$ISO_SHA256" || \
     die "installer ISO SHA-256 does not match the validated installation plan"
 
-INSTALL_FIRMWARE_LAYOUT="uefi/gpt"
-[ "$LIBERTIX_FIRMWARE_MODE" = "bios" ] && INSTALL_FIRMWARE_LAYOUT="bios/mbr"
-INSTALL_BACKEND="$(python3 - "$DISTRIBUTION_ID" "$INSTALL_FIRMWARE_LAYOUT" <<'PY'
-import sys
-sys.path.insert(0, "/usr/local/lib/libertix")
-from gaslux_backend_provisioning import resolve_backend_profile
-print(resolve_backend_profile(sys.argv[1], sys.argv[2])["backend"])
-PY
-)" || die "Could not resolve backend profile for $DISTRIBUTION_ID ($INSTALL_FIRMWARE_LAYOUT)"
-echo "Resolved backend profile: $INSTALL_BACKEND (distro=$DISTRIBUTION_ID, layout=$INSTALL_FIRMWARE_LAYOUT)"
-
 echo "Mounting installer ISO from Windows workspace..."
 mark "110-loop-mount-installer-iso"
 case "$INSTALL_BACKEND" in
-    debian-squashfs|q4os-native|system76)
+    debian-squashfs)
         run_logged mount -o loop,ro "$ISO_SOURCE" /mnt/iso
         distribution_rootfs="$(resolve_distribution_rootfs_or_die /mnt/iso)" || \
             die "installer ISO does not expose one unambiguous squashfs root filesystem"
