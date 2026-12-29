@@ -402,7 +402,19 @@ try {
     $nvramSkipped = $false
     if ($firmware -eq "UEFI") {
         try { $secureBootEnabled = [bool](Confirm-SecureBootUEFI -ErrorAction Stop) }
-        catch { Stop-Compatibility "COMPAT_E_SECURE_BOOT_STATE" @($_.Exception.Message) }
+        catch {
+            # A UEFI firmware that does not implement Secure Boot has no
+            # SecureBoot variable, and the cmdlet reports exactly
+            # 0xC0000100 (variable not found). That state is "disabled", not
+            # unreadable. Every other failure still stops the run closed.
+            if ("$($_.Exception.Message)" -match '0xC0000100') {
+                Write-LocalizedWarning "SECURE_BOOT_VARIABLE_ABSENT"
+                $secureBootEnabled = $false
+            }
+            else {
+                Stop-Compatibility "COMPAT_E_SECURE_BOOT_STATE" @($_.Exception.Message)
+            }
+        }
         try {
             $subjects = @(Get-SecureBootDbCertificates | ForEach-Object { $_.Subject })
             if (@($subjects | Where-Object {

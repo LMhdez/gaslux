@@ -68,8 +68,10 @@ fi
 mapfile -t plan_values <<< "$plan_values_output"
 [ "${plan_values[0]:-}" = uefi ] || exit 0
 recovery_run_id="${plan_values[1]:-}"
-secure_boot_enabled="${plan_values[2]:-}"
+plan_secure_boot_enabled="${plan_values[2]:-}"
+secure_boot_enabled="$plan_secure_boot_enabled"
 plan_supported_authorities="${plan_values[3]:-}"
+readonly efivars_mount="${LIBERTIX_EFIVARS_MOUNT:-/sys/firmware/efi/efivars}"
 
 install -d -m 0755 "$(dirname "$log")" "$history_root" "$(dirname "$lock_path")"
 touch "$log"
@@ -168,16 +170,34 @@ command -v mokutil >/dev/null 2>&1 || {
     echo "mokutil is required to verify the active Secure Boot state" >&2
     exit 1
 }
-secure_boot_state="$(LC_ALL=C mokutil --sb-state 2>/dev/null)" || {
-    echo "The active Secure Boot state could not be read" >&2
+mokutil_rc=0
+secure_boot_state="$(LC_ALL=C mokutil --sb-state 2>&1)" || mokutil_rc=$?
+if [ "$mokutil_rc" -ne 0 ]; then
+    # Non-SecureBoot OVMF firmware exposes real efivarfs (mounted) while
+    # mokutil exits 255 with this exact message. Accept ONLY when efivarfs is
+    # mounted AND the validated installation plan confirms Secure Boot is off.
+    if [ "$mokutil_rc" -eq 255 ] && [ "$plan_secure_boot_enabled" = false ] \
+        && mountpoint -q "$efivars_mount" \
+        && [ "$secure_boot_state" = "This system doesn't support Secure Boot" ]; then
+        echo "Firmware reports no Secure Boot support with efivarfs mounted and plan secureBootEnabled=false"
+        secure_boot_enabled=false
+    else
+        echo "The active Secure Boot state could not be read: ${secure_boot_state:-exit $mokutil_rc}" >&2
+        exit 1
+    fi
+elif [ -z "$secure_boot_state" ]; then
+    echo "The active Secure Boot state is empty" >&2
     exit 1
-}
-if grep -Fqi "SecureBoot enabled" <<< "$secure_boot_state"; then
+elif [ "$secure_boot_state" = "SecureBoot enabled" ]; then
     secure_boot_enabled=true
-elif grep -Fqi "SecureBoot disabled" <<< "$secure_boot_state"; then
+elif [ "$secure_boot_state" = "SecureBoot disabled" ]; then
     secure_boot_enabled=false
 else
     echo "The active Secure Boot state is ambiguous: $secure_boot_state" >&2
+    exit 1
+fi
+if [ "$secure_boot_enabled" != "$plan_secure_boot_enabled" ]; then
+    echo "The active Secure Boot state differs from the validated installation plan" >&2
     exit 1
 fi
 

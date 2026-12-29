@@ -58,6 +58,22 @@ assert_target_distribution_identity() {
     }
 }
 
+install_staged_efi_packages() {
+    [ -d /debs ] || return 0
+    local -a debs=()
+    shopt -s nullglob
+    debs=(/debs/*.deb)
+    shopt -u nullglob
+    if [ "${#debs[@]}" -gt 0 ]; then
+        echo "Installing ${#debs[@]} staged UEFI package(s) from ISO pool..."
+        DEBIAN_FRONTEND=noninteractive dpkg -i -- "${debs[@]}" || \
+            echo "WARNING: dpkg -i reported errors for staged UEFI packages; continuing to dpkg --configure -a" >&2
+        DEBIAN_FRONTEND=noninteractive dpkg --configure -a || \
+            echo "WARNING: dpkg --configure -a reported errors for staged UEFI packages" >&2
+    fi
+    rm -rf -- /debs
+}
+
 configure_windows_mount() {
     local win_uuid uid gid
     [ "$SHARE_WINDOWS_FILES_IN_LINUX" = "true" ] || {
@@ -479,6 +495,7 @@ enable_first_boot_resize() {
 
 main() {
     assert_target_distribution_identity
+    install_staged_efi_packages
     configure_user
     configure_windows_mount
     configure_windows_readonly_request

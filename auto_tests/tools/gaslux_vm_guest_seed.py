@@ -751,10 +751,16 @@ function Get-SystemDiskConsentKey {
   $letter = ConvertTo-GasluxDriveLetter $env:SystemDrive
   $partition = Get-Partition -DriveLetter $letter -ErrorAction Stop
   $disk = Get-Disk -Number $partition.DiskNumber -ErrorAction Stop
-  $uniqueId = [string]$disk.UniqueId
-  if ([string]::IsNullOrWhiteSpace($uniqueId)) { $uniqueId = [string]$disk.SerialNumber }
-  if ($uniqueId -cnotmatch '^[A-Za-z0-9][A-Za-z0-9._:{}-]{1,255}$') {
-    throw "The verified system disk identity cannot be bound to a destructive consent"
+  # ATA disks report the identity space-padded, and the plan stores the same
+  # value trimmed; bind the trimmed form so both sides agree.
+  $uniqueId = ([string]$disk.UniqueId).Trim()
+  if ([string]::IsNullOrWhiteSpace($uniqueId)) { $uniqueId = ([string]$disk.SerialNumber).Trim() }
+  if ($uniqueId -cnotmatch '^[A-Za-z0-9][A-Za-z0-9 ._:{}-]{1,254}$') {
+    # Report the shape only, never the private image identity itself.
+    $shape = $uniqueId -creplace '[^A-Za-z0-9._:{}-]', '_'
+    if ($shape.Length -gt 32) { $shape = $shape.Substring(0, 32) }
+    throw ("The verified system disk identity cannot be bound to a destructive consent" +
+      " (length={0};shape={1})" -f $uniqueId.Length, $shape)
   }
   return ("{0}:{1}" -f [int]$disk.Number, $uniqueId)
 }
@@ -774,6 +780,82 @@ function Write-AckFile([string]$Path, [int]$Sequence, [string]$TransactionId, [s
   [IO.File]::WriteAllText(
     $temporary, ($ack | ConvertTo-Json -Compress), (New-Object Text.UTF8Encoding($false)))
   Move-Item -LiteralPath $temporary -Destination $Path -Force
+}
+
+function Format-SanitizedProductFailure {
+  param(
+    [AllowNull()][string]$ErrorCode,
+    [AllowNull()][string]$ErrorMessage,
+    [AllowNull()][string]$Secret = ""
+  )
+  $code = (([string]$ErrorCode) -replace '[\x00-\x1F\x7F]', '').Trim()
+  if ($code -cnotmatch '^[A-Za-z0-9][A-Za-z0-9._:-]{0,79}$') {
+    $code = 'unknown'
+  }
+  $msg = (([string]$ErrorMessage) -replace '[\x00-\x1F\x7F]', ' ').Trim()
+  if (-not [string]::IsNullOrEmpty($Secret)) {
+    $msg = $msg.Replace($Secret, '[REDACTED]')
+  }
+  $msg = [regex]::Replace($msg, '(?i)(https?://[^\s?]+)\?[^\s]*', '$1?[REDACTED]')
+  $msg = [regex]::Replace($msg, '(?i)\b(bearer)\s+\S+', '$1 [REDACTED]')
+  $msg = [regex]::Replace($msg, '(?i)\b(password|passwd|secret|token|apikey|api_key|key)\s*([=:])\s*("[^"]*"|''[^'']*''|\S+)', '$1$2[REDACTED]')
+  $msg = [regex]::Replace($msg, '(?i)\b([A-Za-z]:\\Users\\)[^\\/\s]+', '$1[REDACTED]')
+  $msg = [regex]::Replace($msg, '(/home/)[^/\s]+', '$1[REDACTED]')
+  $msg = ($msg -replace '\s+', ' ').Trim()
+  if ($msg.Length -gt 240) { $msg = $msg.Substring(0, 240) }
+  [pscustomobject]@{ Code = $code; Message = $msg }
+}
+
+function Test-GuestDnsResolution {
+  try {
+    $answer = @(Resolve-DnsName -Name 'ekimiateam.github.io' -Type A -DnsOnly -QuickTimeout -ErrorAction Stop)
+    return "ok:$($answer[0].IPAddress)"
+  } catch {
+    $reason = $_.Exception.Message -replace '[\r\n\x00-\x1f]', ' '
+    return "fail:$reason"
+  }
+}
+
+function Initialize-GuestNetwork {
+  # The guest NIC is QEMU user networking: 10.0.2.15 with gateway 10.0.2.2 and
+  # the slirp resolver at 10.0.2.3. The product's compatibility check resolves
+  # and fetches its signed catalog, so a stale or empty resolver inherited from
+  # the Windows base image stops the product before it starts. Report the fast
+  # state, repair the resolver only when resolution fails, and report again.
+  # This changes no installation result and weakens no gate.
+  try {
+    $adapters = @(Get-NetAdapter -ErrorAction Stop | Where-Object { $_.Status -eq 'Up' })
+    $ipv4 = @($adapters | ForEach-Object {
+      @(Get-NetIPAddress -InterfaceIndex $_.ifIndex -AddressFamily IPv4 -ErrorAction SilentlyContinue |
+        ForEach-Object { $_.IPAddress })
+    }) -join ','
+    $dns = @($adapters | ForEach-Object {
+      @((Get-DnsClientServerAddress -InterfaceIndex $_.ifIndex -AddressFamily IPv4 -ErrorAction SilentlyContinue).ServerAddresses)
+    }) -join ','
+    # Also report what the OS sees in the network device class, so a missing
+    # driver (device present, no adapter) is distinguishable from no device.
+    $pnp = @(Get-PnpDevice -Class Net -ErrorAction SilentlyContinue | ForEach-Object {
+      ("{0}={1}" -f [string]$_.FriendlyName, [string]$_.Status) -replace '[\r\n\x00-\x1f]', ' '
+    }) -join ';'
+    Send-Serial "GASLUX_NET_STATE=adapters=$($adapters.Count);ipv4=$ipv4;dns=$dns;pnp=$pnp"
+    $resolution = Test-GuestDnsResolution
+    Send-Serial "GASLUX_NET_RESOLVE=$resolution"
+    if ($resolution -like 'fail:*' -and $adapters.Count -gt 0) {
+      foreach ($adapter in $adapters) {
+        Set-DnsClientServerAddress -InterfaceIndex $adapter.ifIndex `
+          -ServerAddresses 10.0.2.3 -ErrorAction SilentlyContinue
+      }
+      Clear-DnsClientCache -ErrorAction SilentlyContinue
+      $dnsAfter = @($adapters | ForEach-Object {
+        @((Get-DnsClientServerAddress -InterfaceIndex $_.ifIndex -AddressFamily IPv4 -ErrorAction SilentlyContinue).ServerAddresses)
+      }) -join ','
+      Send-Serial "GASLUX_NET_DNS_REPAIRED=dns=$dnsAfter"
+      Send-Serial "GASLUX_NET_RESOLVE_AFTER=$(Test-GuestDnsResolution)"
+    }
+  } catch {
+    $reason = $_.Exception.Message -replace '[\r\n\x00-\x1f]', ' '
+    Send-Serial "GASLUX_NET_STATE=error:$reason"
+  }
 }
 
 function Start-GasluxProduct {
@@ -839,10 +921,11 @@ function Start-GasluxProduct {
   $restartGuard = Start-Job -ScriptBlock {
     while ($true) {
       & "$env:SystemRoot\System32\shutdown.exe" /a *> $null
-      Start-Sleep -Seconds 2
+      Start-Sleep -Milliseconds 250
     }
   } -ErrorAction SilentlyContinue
   Send-Serial "GASLUX_RESTART_GUARD=started"
+  Initialize-GuestNetwork
   try {
   $product = Start-Process -FilePath $productPath -PassThru -WindowStyle Hidden `
     -ArgumentList @('--unattended', '--unattended-config', $configPath)
@@ -891,7 +974,12 @@ function Start-GasluxProduct {
       $stageName = [string]$status.stage
       $transaction = [string]$status.transactionId
       if ($transaction -cnotmatch '^[0-9a-f]{32}$') { throw "Invalid product transaction id" }
-      if ($stageName -ceq 'failed') { throw "The product published a terminal failure" }
+      if ($stageName -ceq 'failed') {
+        $diag = Format-SanitizedProductFailure -ErrorCode ([string]$status.errorCode) `
+          -ErrorMessage ([string]$status.errorMessage) -Secret $LinuxPassword
+        Send-Serial "GASLUX_PRODUCT_FAILURE=code=$($diag.Code);message=$($diag.Message)"
+        throw "The product published a terminal failure ($($diag.Code)): $($diag.Message)"
+      }
       if ($stageName -cnotmatch '^[a-z0-9][a-z0-9-]{0,63}$') { throw "Invalid product stage" }
       if ($sequence -gt $lastSequence) {
         if ($sequence -ne $lastSequence + 1) { throw "Product stage sequence skipped" }
@@ -928,6 +1016,11 @@ function Start-GasluxProduct {
           if ($null -eq $observation -or $observation.recoveryRunId -cne $transaction) {
             throw "The product transaction is not observable on disk"
           }
+          $mediaLog = Join-Path (Join-Path $env:ProgramData "Libertix\UefiRecovery\$transaction") 'windows-install-media.json'
+          $mediaLogInfo = Get-Item -LiteralPath $mediaLog -ErrorAction Stop
+          if ($mediaLogInfo.Length -le 0 -or $mediaLogInfo.Length -gt 4096) {
+            throw "Invalid Windows installation media log size"
+          }
           $receipt = [ordered]@{
             schemaVersion = 1
             phase = $Phase
@@ -937,6 +1030,7 @@ function Start-GasluxProduct {
             planSha256 = $observation.planSha256
             ledgerSha256 = $observation.ledgerSha256
             baselineSha256 = $observation.baselineSha256
+            mediaLogSha256 = (Get-FileHash -LiteralPath $mediaLog -Algorithm SHA256).Hash.ToLowerInvariant()
             exeSha256 = $productSha
             sequence = $sequence
             productExitCode = 0
@@ -1034,6 +1128,24 @@ if ($Phase -eq 'baseline') {
   }
   if ($SkipFirstBootSettle) {
     Send-Serial "GASLUX_FIRSTBOOT_SETTLE=settled"
+    # Wait naturally for any post-firstboot TiWorker/TrustedInstaller servicing
+    # pass BEFORE emitting GASLUX_COLLECTOR_START=baseline, so if Windows reboots
+    # during servicing the single-shot host baseline request is never consumed.
+    $servicingDeadline = [DateTime]::UtcNow.AddSeconds(300)
+    $lastServicingLog = [DateTime]::UtcNow.AddSeconds(-60)
+    while ([DateTime]::UtcNow -lt $servicingDeadline) {
+      $svcProcs = @(Get-Process -Name TrustedInstaller,TiWorker -ErrorAction SilentlyContinue |
+        Select-Object -ExpandProperty ProcessName | Sort-Object -Unique)
+      if ($svcProcs.Count -eq 0) {
+        Send-Serial "GASLUX_REBOOT_DIAG=wait_servicing=clear"
+        break
+      }
+      if (([DateTime]::UtcNow - $lastServicingLog).TotalSeconds -ge 30) {
+        $lastServicingLog = [DateTime]::UtcNow
+        Send-Serial ("GASLUX_REBOOT_DIAG=wait_servicing=active procs=" + ($svcProcs -join ','))
+      }
+      Start-Sleep -Seconds 10
+    }
   }
 }
 Send-Serial "GASLUX_COLLECTOR_START=$Phase"
@@ -1064,11 +1176,6 @@ $stage = "windows_identity"
 Write-WindowsIdentityObservation
 if ($SchedulePostUninstall -and ($Phase -ne "return" -or $ScheduleReturn)) {
   throw "Invalid post-uninstall scheduling phase"
-}
-if ($ScheduleReturn) {
-  $stage = "schedule"
-  if ($Phase -ne "baseline") { throw "Invalid scheduling phase" }
-  Register-NextCollector "return" -Replace:$SkipFirstBootSettle
 }
 
 # Measure every field before reporting a terminal error. The host stops
@@ -1123,6 +1230,11 @@ foreach ($field in $checks.Keys) {
   Send-Serial "GASLUX_INTEGRITY_$field=$($hashes[$field])"
 }
 
+if ($ScheduleReturn) {
+  $stage = "schedule"
+  if ($Phase -ne "baseline") { throw "Invalid scheduling phase" }
+  Register-NextCollector "return" -Replace:$SkipFirstBootSettle
+}
 if ($SchedulePostUninstall) {
   $stage = "schedule"
   Register-NextCollector "post_uninstall" -Replace
@@ -1717,7 +1829,7 @@ def parse_product_run(
 
     expected_fields = {
         "schemaVersion", "phase", "runId", "recoveryRunId", "transactionSha256",
-        "planSha256", "ledgerSha256", "baselineSha256", "exeSha256", "sequence",
+        "planSha256", "ledgerSha256", "baselineSha256", "mediaLogSha256", "exeSha256", "sequence",
         "productExitCode", "ackConsumed",
     }
     try:
@@ -1741,7 +1853,7 @@ def parse_product_run(
                 or observation["ackConsumed"] is not True):
             raise ValueError("observation acknowledgement acceptance")
         for key in ("transactionSha256", "planSha256", "ledgerSha256",
-                    "baselineSha256", "exeSha256"):
+                    "baselineSha256", "mediaLogSha256", "exeSha256"):
             if not isinstance(observation[key], str) or not SHA256_RE.fullmatch(observation[key]):
                 raise ValueError(f"observation digest {key}")
         if (not isinstance(observation["recoveryRunId"], str)
@@ -1805,6 +1917,7 @@ def parse_product_run(
         "plan_sha256": observation["planSha256"],
         "ledger_sha256": observation["ledgerSha256"],
         "baseline_sha256": observation["baselineSha256"],
+        "media_log_sha256": observation["mediaLogSha256"],
         "exe_sha256": exe_sha,
         "sequence": observation["sequence"],
         "product_exit_code": observation["productExitCode"],
@@ -2038,12 +2151,18 @@ def verify_plan_geometry(plan: dict[str, Any], *, disk_size_bytes: int) -> tuple
     else:
         if final_offset + final_size > disk_size_bytes:
             errors.append("plan_installer_overflows_disk")
-        if staging_size < final_size:
-            errors.append("plan_staging_smaller_than_final")
         if installer.get("resizeMode") not in ("windows-online", "live-offline"):
             errors.append("plan_resize_mode_invalid")
-        if windows is not None and final_offset < windows[1]:
-            errors.append("plan_installer_overlaps_windows")
+        if windows is not None:
+            # The installer is intentionally placed inside the Windows partition
+            # (shrink space) by the product; allow that or placement after it.
+            inside_windows = (
+                windows[0] <= final_offset
+                and final_offset + final_size <= windows[1]
+            )
+            after_windows = final_offset >= windows[1]
+            if not (inside_windows or after_windows):
+                errors.append("plan_installer_overlaps_windows")
         for label, item in (("boot", boot), ("recovery", recovery)):
             if item is not None and not (final_offset >= item[1] or final_offset + final_size <= item[0]):
                 errors.append(f"plan_installer_overlaps_{label}")

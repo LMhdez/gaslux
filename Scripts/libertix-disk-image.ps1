@@ -16,7 +16,7 @@ if ($Action -eq "Dismount") {
     exit 0
 }
 
-$diskImage = Mount-DiskImage -ImagePath $ImagePath -PassThru -ErrorAction Stop
+$diskImage = Mount-DiskImage -ImagePath $ImagePath -Access ReadOnly -PassThru -ErrorAction Stop
 for ($attempt = 0; $attempt -lt 120; $attempt++) {
     $volume = $diskImage | Get-Volume -ErrorAction SilentlyContinue |
         Where-Object DriveLetter |

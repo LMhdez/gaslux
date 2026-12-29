@@ -692,6 +692,7 @@ def _product_log(
         "planSha256": "2" * 64,
         "ledgerSha256": "3" * 64,
         "baselineSha256": "4" * 64,
+        "mediaLogSha256": "6" * 64,
         "exeSha256": exe_sha256,
         "sequence": sequence,
         "productExitCode": product_exit_code,
@@ -784,6 +785,11 @@ class ProductRunTests(unittest.TestCase):
         # The consent key must normalise the real SystemDrive form 'C:'.
         self.assertIn("ConvertTo-GasluxDriveLetter $env:SystemDrive", script)
         self.assertNotIn(".TrimEnd('\\')", script)
+        # The plan stores the identity trimmed, so the consent key must too,
+        # and a rejected identity may only expose its shape for diagnosis.
+        self.assertIn("$uniqueId = ([string]$disk.UniqueId).Trim()", script)
+        self.assertIn("if ([string]::IsNullOrWhiteSpace($uniqueId)) { $uniqueId = ([string]$disk.SerialNumber).Trim() }", script)
+        self.assertIn("$shape = $uniqueId -creplace '[^A-Za-z0-9._:{}-]', '_'", script)
         self.assertIn("$productSha -cne $ExpectedProductSha256", script)
 
     def test_parse_product_run_rejects_replay_ambiguity_and_forged_ack(self):

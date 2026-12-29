@@ -30,13 +30,47 @@ namespace Libertix.Installation
             InstallationSizes installationSizes =
                 InstallationSizePolicy.FromRequestedGigabytes(_linuxSizeGB);
 
-            if (!await PrepareBiosDistributionIsoAsync(distribution) ||
-                !await PrepareBiosPartitionAsync(installationSizes) ||
-                !await PrepareBiosLiveMediaAsync(distribution) ||
-                !await PrepareBiosTemporaryBootAsync())
+            string tempIsoDirectory = InstallationTemporaryArtifacts.GetLiveMediaDirectory(
+                (_installationPlan.Disk.SystemDrive ?? WindowsSystemDrive) + @"\",
+                _installationPlan.PlanId);
+            string tempIsoPath = Path.Combine(tempIsoDirectory, "bios-live.iso");
+            try
             {
-                return;
+                if (!await PrepareBiosDistributionIsoAsync(distribution) ||
+                    !await DownloadBiosLiveMediaAsync(distribution, tempIsoPath))
+                    return;
+
+                // Hold a read-only share from verification through the staging copy.
+                using (File.Open(tempIsoPath, FileMode.Open, FileAccess.Read, FileShare.Read))
+                {
+                    if (!await VerifySha256Async(tempIsoPath, distribution.LiveIsoSha256, "Libertix BIOS ISO"))
+                    {
+                        FailBiosBeforeMutation("Libertix BIOS ISO integrity verification failed");
+                        return;
+                    }
+
+                    ThrowIfCancellationRequested();
+                    CompleteExecutionStep(InstallationStep.WindowsArtifactsVerified);
+                    if (!await PrepareBiosPartitionAsync(installationSizes) ||
+                        !await PrepareBiosLiveMediaAsync(tempIsoPath))
+                        return;
+                }
             }
+            finally
+            {
+                await Task.Run(() =>
+                {
+                    DeleteDownloadArtifactBestEffort(tempIsoPath, "Libertix BIOS ISO");
+                    DeleteDownloadDirectoryBestEffort(tempIsoDirectory, "Libertix BIOS ISO transaction");
+                    if (File.Exists(tempIsoPath) || Directory.Exists(tempIsoDirectory))
+                        Log("WARNING: Libertix BIOS ISO transaction cleanup could not be verified.");
+                    else
+                        Log("Libertix BIOS ISO transaction cleanup verified.");
+                });
+            }
+
+            if (!await PrepareBiosTemporaryBootAsync())
+                return;
 
             UpdateProgress(BiosProgress.Complete, Localized("ApplyChangesComplete", "Partitioning complete!"));
             Log("Installation preparation completed successfully!");
@@ -161,7 +195,7 @@ namespace Libertix.Installation
             }
 
             UpdateProgress(BiosProgress.ShrinkWindows, Localized("ApplyChangesStep1", "Shrinking Windows partition..."));
-            Log($"Step 2: Shrinking Windows by {windowsShrinkMB / 1024:N0}GB for the reusable live/Linux partition...");
+            Log($"Step 3: Shrinking Windows by {windowsShrinkMB / 1024:N0}GB for the reusable live/Linux partition...");
             string installerIsoPath = _installationPlan.Distribution.InstallerIsoWindowsPath;
             var installerIso = new FileInfo(installerIsoPath);
             const FileAttributes unsafeReclaimableAttributes =
@@ -195,8 +229,8 @@ namespace Libertix.Installation
                 Localized("ApplyChangesStep2", "Creating FAT32 boot partition..."));
             Log(
                 biosStagingMB < requestedLinuxMB
-                    ? $"Step 3: Creating {biosStagingMB / 1024:N0}GB FAT32 staging partition; the live will prepare the final {_linuxSizeGB:N0}GB slot..."
-                    : $"Step 3: Creating FAT32 live partition at final size ({_linuxSizeGB:N0}GB)...");
+                    ? $"Step 4: Creating {biosStagingMB / 1024:N0}GB FAT32 staging partition; the live will prepare the final {_linuxSizeGB:N0}GB slot..."
+                    : $"Step 4: Creating FAT32 live partition at final size ({_linuxSizeGB:N0}GB)...");
 
             StartExecutionStep(InstallationStep.WindowsInstallerPartitionCreated);
             _biosInstallerDriveLetter = await CreateFat32PartitionSimpleAsync(biosStagingMB);
@@ -226,109 +260,68 @@ namespace Libertix.Installation
                 return false;
             }
 
-            Log("Step 4: No second shrink needed; live partition will become the Linux partition.");
+            Log("Step 5: No second shrink needed; live partition will become the Linux partition.");
             UpdateProgress(BiosProgress.PartitionReady, Localized("ApplyChangesWaitDisk", "Waiting for disk update..."));
             return true;
         }
 
-        private async Task<bool> PrepareBiosLiveMediaAsync(
-            InstallationDistribution distribution)
+        private async Task<bool> DownloadBiosLiveMediaAsync(
+            InstallationDistribution distribution, string tempIsoPath)
         {
             string isoUrl = distribution.LiveIsoUrl;
             if (string.IsNullOrEmpty(isoUrl))
+                return FailBiosBeforeMutation("No ISO URL found for selected distribution");
+
+            UpdateProgress(BiosProgress.DistributionReady, Localized("ApplyChangesDownloadingIso", "Downloading ISO..."));
+            Log($"Step 2: Downloading ISO from {isoUrl}...");
+            Directory.CreateDirectory(Path.GetDirectoryName(tempIsoPath));
+            string localIsoName = Path.GetFileName(new Uri(isoUrl).LocalPath);
+            string localIsoPath = LocalArtifactPath(localIsoName);
+            if (Filepool.LocalDirectory != null || File.Exists(localIsoPath))
             {
-                await FailBiosPreparationAndRollbackAsync(
-                    "No ISO URL found for selected distribution");
+                Log($"Found local ISO: {localIsoName}, copying...");
+                await Task.Run(() => File.Copy(localIsoPath, tempIsoPath, true));
+                ThrowIfCancellationRequested();
+                return true;
+            }
+
+            bool downloaded = await DownloadIsoAsync(isoUrl, tempIsoPath);
+            ThrowIfCancellationRequested();
+            return downloaded || FailBiosBeforeMutation("Failed to download ISO");
+        }
+
+        private async Task<bool> PrepareBiosLiveMediaAsync(string tempIsoPath)
+        {
+            StartExecutionStep(InstallationStep.WindowsLiveMediaPrepared);
+            UpdateProgress(BiosProgress.LiveMediaCopy, Localized("ApplyChangesCopyingIsoContents", "Copying ISO contents..."));
+            Log($"Step 6: Mounting ISO and copying contents to {BiosInstallerRoot}...");
+            // The process waits are asynchronous, but the surrounding filesystem
+            // operations can also stall on slow media. Keep the whole copy off the UI thread.
+            bool copySucceeded = await Task.Run(() => MountAndCopyIsoAsync(tempIsoPath));
+            ThrowIfCancellationRequested();
+            if (!copySucceeded)
+            {
+                await FailBiosPreparationAndRollbackAsync("Failed to copy ISO contents");
                 return false;
             }
 
-            UpdateProgress(BiosProgress.LiveDownload, Localized("ApplyChangesDownloadingIso", "Downloading ISO..."));
-            Log($"Step 5: Downloading ISO from {isoUrl}...");
-            StartExecutionStep(InstallationStep.WindowsLiveMediaPrepared);
-
-            string tempIsoDirectory = InstallationTemporaryArtifacts.GetLiveMediaDirectory(
-                (_installationPlan.Disk.SystemDrive ?? WindowsSystemDrive) + @"\",
-                _installationPlan.PlanId);
-            Directory.CreateDirectory(tempIsoDirectory);
-            string tempIsoPath = Path.Combine(tempIsoDirectory, "bios-live.iso");
-            try
+            bool lowMemoryMode =
+                _installationState.Compatibility is CompatibilityInfo compatibility &&
+                compatibility.LowMemoryMode;
+            if (lowMemoryMode && !await Task.Run(() => ConfigureBiosLowMemoryBoot()))
             {
-                string localIsoName = Path.GetFileName(new Uri(isoUrl).LocalPath);
-                string localIsoPath = LocalArtifactPath(localIsoName);
-                bool downloadSuccess;
-                if (Filepool.LocalDirectory != null || File.Exists(localIsoPath))
-                {
-                    Log($"Found local ISO: {localIsoName}, copying...");
-                    await Task.Run(() => File.Copy(localIsoPath, tempIsoPath, true));
-                    ThrowIfCancellationRequested();
-                    downloadSuccess = true;
-                    UpdateProgress(BiosProgress.LiveMediaCopy, Localized("ApplyChangesIsoCopied", "ISO copied from local folder"));
-                }
-                else
-                {
-                    downloadSuccess = await DownloadIsoAsync(isoUrl, tempIsoPath);
-                }
-                ThrowIfCancellationRequested();
-
-                if (!downloadSuccess)
-                {
-                    await FailBiosPreparationAndRollbackAsync("Failed to download ISO");
-                    return false;
-                }
-                if (!await VerifySha256Async(
-                    tempIsoPath,
-                    distribution.LiveIsoSha256,
-                    "Libertix BIOS ISO"))
-                {
-                    await FailBiosPreparationAndRollbackAsync(
-                        "Libertix BIOS ISO integrity verification failed");
-                    return false;
-                }
-                ThrowIfCancellationRequested();
-                UpdateProgress(BiosProgress.LiveMediaCopy, Localized("ApplyChangesCopyingIsoContents", "Copying ISO contents..."));
-                Log($"Step 6: Mounting ISO and copying contents to {BiosInstallerRoot}...");
-                // The process waits are asynchronous, but the surrounding filesystem
-                // operations can also stall on slow media. Keep the whole copy off the UI thread.
-                bool copySucceeded = await Task.Run(() => MountAndCopyIsoAsync(tempIsoPath));
-                ThrowIfCancellationRequested();
-                if (!copySucceeded)
-                {
-                    await FailBiosPreparationAndRollbackAsync("Failed to copy ISO contents");
-                    return false;
-                }
-
-                bool lowMemoryMode =
-                    _installationState.Compatibility is CompatibilityInfo compatibility &&
-                    compatibility.LowMemoryMode;
-                if (lowMemoryMode && !await Task.Run(() => ConfigureBiosLowMemoryBoot()))
-                {
-                    await FailBiosPreparationAndRollbackAsync(
-                        "Failed to configure low-memory live boot");
-                    return false;
-                }
-
-                // The live must consume the same validated plan that authorized the
-                // Windows-side disk changes; no second shell contract is generated.
-                UpdateProgress(BiosProgress.InstallationContextReady, Localized("ApplyChangesWritingConfiguration", "Writing configuration..."));
-                await PublishInstallationContextToLiveGuardedAsync(BiosInstallerRoot);
-                Log($"Installation plan published to {BiosInstallerRoot}installation-plan.json.");
-                await Task.Run(() => CompleteExecutionStep(InstallationStep.WindowsLiveMediaPrepared));
-                return true;
+                await FailBiosPreparationAndRollbackAsync(
+                    "Failed to configure low-memory live boot");
+                return false;
             }
-            finally
-            {
-                await Task.Run(() =>
-                {
-                    DeleteDownloadArtifactBestEffort(tempIsoPath, "Libertix BIOS ISO");
-                    DeleteDownloadDirectoryBestEffort(
-                        tempIsoDirectory,
-                        "Libertix BIOS ISO transaction");
-                    if (File.Exists(tempIsoPath) || Directory.Exists(tempIsoDirectory))
-                        Log("WARNING: Libertix BIOS ISO transaction cleanup could not be verified.");
-                    else
-                        Log("Libertix BIOS ISO transaction cleanup verified.");
-                });
-            }
+
+            // The live must consume the same validated plan that authorized the
+            // Windows-side disk changes; no second shell contract is generated.
+            UpdateProgress(BiosProgress.InstallationContextReady, Localized("ApplyChangesWritingConfiguration", "Writing configuration..."));
+            await PublishInstallationContextToLiveGuardedAsync(BiosInstallerRoot);
+            Log($"Installation plan published to {BiosInstallerRoot}installation-plan.json.");
+            await Task.Run(() => CompleteExecutionStep(InstallationStep.WindowsLiveMediaPrepared));
+            return true;
         }
 
         private string TryReusePreviousDistributionIso(InstallationDistribution distribution)
@@ -418,7 +411,6 @@ namespace Libertix.Installation
             }
             ThrowIfCancellationRequested();
             Log($"Linux installer saved to {installerPath}");
-            CompleteExecutionStep(InstallationStep.WindowsArtifactsVerified);
             return true;
         }
 

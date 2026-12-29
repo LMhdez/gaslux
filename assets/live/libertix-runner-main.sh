@@ -40,11 +40,35 @@ GUI_VT=7
 LOG_COPY_STATUS="not-attempted"
 LIBERTIX_FIRMWARE_MODE="${LIBERTIX_FIRMWARE_MODE:?LIBERTIX_FIRMWARE_MODE is required}"
 
+build_id() {
+    cat /etc/libertix-build-id 2>/dev/null || echo "unknown"
+}
+
+source_commit() {
+    cat /etc/libertix-source-commit 2>/dev/null || echo "unknown"
+}
+
 . /usr/local/lib/libertix/libertix-installation-plan.sh
 . /usr/local/lib/libertix/libertix-live-context.sh
 . /usr/local/lib/libertix/libertix-i18n.sh
 mkdir -p "$LOG_DIR"
 touch "$DEBUG_LOG" "$FAIL_FILE"
+if [ -c /dev/ttyS0 ]; then
+    {
+        printf 'LIBERTIX stage=runner-start build=%s source_commit=%s\n' "$(build_id)" "$(source_commit)"
+        if [ -d /sys/firmware/efi ]; then
+            secure_boot_byte="$(od -An -tu1 -j4 -N1 \
+                /sys/firmware/efi/efivars/SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c 2>/dev/null)"
+            case "${secure_boot_byte//[[:space:]]/}" in
+                1) echo 'LIBERTIX firmware=uefi secure_boot=enabled' ;;
+                0) echo 'LIBERTIX firmware=uefi secure_boot=disabled' ;;
+                *) echo 'LIBERTIX firmware=uefi secure_boot=unavailable' ;;
+            esac
+        else
+            echo 'LIBERTIX firmware=bios'
+        fi
+    } > /dev/ttyS0 2>/dev/null || true
+fi
 _context_error_file="$LOG_DIR/context-load-error"
 if ! load_libertix_live_context_with_retry \
     "$LIBERTIX_FIRMWARE_MODE" 30 "$_context_error_file"; then
@@ -111,10 +135,6 @@ prepare_terminal_ui() {
     sleep 0.25
     printf '\033[?25l\033[H\033[2J' > /dev/tty1 2>/dev/null || true
     rm -f "$TTY_SCREEN_LAST"
-}
-
-build_id() {
-    cat /etc/libertix-build-id 2>/dev/null || echo "unknown"
 }
 
 stage_label() {
@@ -268,7 +288,7 @@ render_serial_status() {
     lines="$(important_tail)"
     [ -n "$lines" ] || lines="$(tail -8 "$LOG" 2>/dev/null || true)"
     {
-        printf 'LIBERTIX stage=%s build=%s\n' "$(current_stage)" "$(build_id)"
+        printf 'LIBERTIX stage=%s build=%s source_commit=%s\n' "$(current_stage)" "$(build_id)" "$(source_commit)"
         printf '%s\n' "$lines"
     } > /dev/ttyS0 2>/dev/null || true
 }

@@ -13,7 +13,7 @@ from urllib.parse import quote
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_CONFIG = REPOSITORY_ROOT / "release-config.json"
-REPOSITORY_URL = "https://github.com/ekimiateam/libertix"
+REPOSITORY_URL = "https://github.com/LMhdez/gaslux"
 RELEASE_DOWNLOAD_BASE = REPOSITORY_URL + "/releases/download"
 SHA7_PATTERN = re.compile(r"^[0-9a-f]{7}$")
 VERSION_PATTERN = re.compile(r"^(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){1,2}(?:-[0-9A-Za-z.-]+)?$")

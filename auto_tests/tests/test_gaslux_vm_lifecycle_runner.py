@@ -147,6 +147,17 @@ class VmLifecycleRunnerTests(unittest.TestCase):
             guest.inspect_os.return_value = ["/dev/sda3", "/dev/sdb2"]
             with self.assertRaises(runner.HarnessError):
                 runner.offline_windows_identity(overlay)
+            # On a dual-boot disk after Linux install, exactly one Windows root
+            # alongside a Linux root is accepted.
+            guest.inspect_os.return_value = ["/dev/sda3", "/dev/sda5"]
+            guest.inspect_get_type.side_effect = lambda root: "windows" if root == "/dev/sda3" else "linux"
+            guest.hivex_value_type.side_effect = lambda value: 4 if value == 6 else 1
+            guest.hivex_value_value.return_value = (1).to_bytes(4, "little")
+            guest.hivex_value_string.side_effect = lambda value: {
+                3: "26100", 4: "Enterprise", 5: "WinNT",
+            }[value]
+            self.assertEqual(runner.offline_windows_identity(overlay),
+                             {"build": "26100", "edition": "Enterprise"})
 
     def test_baseline_consumes_identity_and_blocks_handoff_on_mismatch(self):
         for claim_build, offline_build, valid in (
@@ -1521,6 +1532,7 @@ finally:
             self.assertTrue(any("bootindex=2" in c and "installiso" in c for c in cmd))
             self.assertTrue(any("bootindex=3" in c and "osdisk" in c for c in cmd))
 
+
         cfg = runner.build_live_boot_grub_cfg(
             "mint",
             kernel="casper/vmlinuz",
@@ -2107,7 +2119,11 @@ class ExecutedProductTests(unittest.TestCase):
             "schemaVersion": 5,
             "planId": "a" * 32,
             "firmware": "uefi",
-            "distribution": {"id": "mint"},
+            "distribution": {
+                "id": "mint",
+                "liveIsoSha256": "5" * 64,
+                "installerIsoSha256": "6" * 64,
+            },
             "runtime": {"recoveryRunId": "a" * 32},
             "disk": {
                 "number": 0,
@@ -2145,9 +2161,14 @@ class ExecutedProductTests(unittest.TestCase):
             "ack": ack,
             "ack_sha256": hashlib.sha256(raw).hexdigest(),
             "ack_raw_b64": base64.b64encode(raw).decode("ascii"),
-            "plan_sha256": "2" * 64,
-            "ledger_sha256": "3" * 64,
-            "baseline_sha256": "4" * 64,
+            **{
+                claim: self._documents()[key]["sha256"]
+                for key, claim in (
+                    ("plan", "plan_sha256"), ("state", "ledger_sha256"),
+                    ("baseline", "baseline_sha256"), ("transaction", "transaction_sha256"),
+                    ("windows_install_log", "media_log_sha256"),
+                )
+            },
             "observation": {"recoveryRunId": "a" * 32},
         }
 
@@ -2155,23 +2176,34 @@ class ExecutedProductTests(unittest.TestCase):
         plan = plan or self._plan()
         state = state or {"planId": "a" * 32, "status": "in-progress"}
         baseline = {"planId": "a" * 32}
-        claims = {
-            "plan": ("2" * 64, plan),
-            "state": ("3" * 64, state),
-            "baseline": ("4" * 64, baseline),
+        measurements = {
+            "schemaVersion": 1,
+            "transactionId": "a" * 32,
+            "miniIsoSha256": plan["distribution"]["liveIsoSha256"],
+            "sourceCommit": "d" * 40,
         }
         return {
-            key: {
-                "name": name,
-                "sha256": digest,
-                "text": json.dumps(document),
-            }
-            for key, (digest, document) in claims.items()
-            for name in (key,)
+            key: {"name": key, "sha256": hashlib.sha256(text.encode()).hexdigest(), "text": text}
+            for key, document in (
+                ("plan", plan), ("state", state), ("baseline", baseline),
+                ("transaction", {"RecoveryRunId": "a" * 32}),
+                ("windows_install_log", measurements),
+            )
+            for text in (json.dumps(document),)
         }
 
+    def _verify_product(self, product, documents, *, expected_exe_sha256,
+                        expected_distro, disk_size_bytes):
+        return runner.verify_executed_product(
+            product, documents, expected_exe_sha256=expected_exe_sha256,
+            expected_distro=expected_distro,
+            expected_source_commit="d" * 40,
+            expected_distro_iso_sha256=self._plan()["distribution"]["installerIsoSha256"],
+            disk_size_bytes=disk_size_bytes,
+        )
+
     def test_executed_product_binds_offline_plan_and_ledger(self):
-        report = runner.verify_executed_product(
+        report = self._verify_product(
             self._run(),
             self._documents(),
             expected_exe_sha256="b" * 64,
@@ -2187,25 +2219,51 @@ class ExecutedProductTests(unittest.TestCase):
         documents = self._documents()
         documents["plan"] = {**documents["plan"], "sha256": "9" * 64}
         with self.assertRaisesRegex(runner.HarnessError, "digest differs"):
-            runner.verify_executed_product(
+            self._verify_product(
                 self._run(), documents, expected_exe_sha256="b" * 64,
                 expected_distro="mint", disk_size_bytes=100 * self.GIB,
             )
         with self.assertRaisesRegex(runner.HarnessError, "executable"):
-            runner.verify_executed_product(
+            self._verify_product(
                 self._run(), self._documents(), expected_exe_sha256="c" * 64,
                 expected_distro="mint", disk_size_bytes=100 * self.GIB,
             )
         with self.assertRaisesRegex(runner.HarnessError, "distribution"):
-            runner.verify_executed_product(
+            self._verify_product(
                 self._run(), self._documents(), expected_exe_sha256="b" * 64,
                 expected_distro="zorin", disk_size_bytes=100 * self.GIB,
             )
         with self.assertRaisesRegex(runner.HarnessError, "does not fit"):
-            runner.verify_executed_product(
+            self._verify_product(
                 self._run(), self._documents(), expected_exe_sha256="b" * 64,
                 expected_distro="mint", disk_size_bytes=90 * self.GIB,
             )
+
+    def test_executed_product_rejects_missing_replayed_or_conflicting_provenance(self):
+        for field in ("transaction_id", "transaction_sha256", "media_log_sha256"):
+            product = self._run()
+            del product[field]
+            with self.subTest(field=field), self.assertRaises(runner.HarnessError):
+                self._verify_product(product, self._documents(), expected_exe_sha256="b" * 64,
+                                     expected_distro="mint", disk_size_bytes=100 * self.GIB)
+        for field, value in (("transactionId", "b" * 32), ("miniIsoSha256", None),
+                             ("miniIsoSha256", "9" * 64), ("sourceCommit", "f" * 40)):
+            product = self._run()
+            documents = self._documents()
+            measurement = json.loads(documents["windows_install_log"]["text"])
+            measurement[field] = value
+            text = json.dumps(measurement)
+            digest = hashlib.sha256(text.encode()).hexdigest()
+            documents["windows_install_log"] = {"text": text, "sha256": digest}
+            product["media_log_sha256"] = digest
+            with self.subTest(field=field, value=value), self.assertRaises(runner.HarnessError):
+                self._verify_product(product, documents, expected_exe_sha256="b" * 64,
+                                     expected_distro="mint", disk_size_bytes=100 * self.GIB)
+        documents = self._documents()
+        del documents["windows_install_log"]
+        with self.assertRaises(runner.HarnessError):
+            self._verify_product(self._run(), documents, expected_exe_sha256="b" * 64,
+                                 expected_distro="mint", disk_size_bytes=100 * self.GIB)
 
     def test_guest_network_is_egress_only_and_only_when_requested(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -2459,12 +2517,23 @@ class GuestNetworkIsolationTests(unittest.TestCase):
         qemu = [
             "qemu-system-x86_64",
             "-netdev", "user,id=gasluxnet",
-            "-device", "virtio-net-pci,netdev=gasluxnet",
+            "-device", "e1000,netdev=gasluxnet",
         ]
         with mock.patch.object(runner, "host_loopback_listeners", return_value=[]):
             audit = runner.audit_guest_network_isolation(qemu_command=qemu)
             self.assertTrue(audit["isolated"])
+            self.assertEqual(audit["qemu_network_command"]["nic_model"], "e1000")
             self.assertFalse(audit["host_forwarding"])
+
+            # A NIC model outside the allowlist, or two NICs on the netdev,
+            # fails the command audit even with the correct egress-only netdev.
+            unsupported = [
+                "qemu-system-x86_64", "-netdev", "user,id=gasluxnet",
+                "-device", "vmxnet3,netdev=gasluxnet",
+            ]
+            self.assertFalse(runner.verify_guest_network_command(unsupported)["verified"])
+            doubled = qemu + ["-device", "virtio-net-pci,netdev=gasluxnet"]
+            self.assertFalse(runner.verify_guest_network_command(doubled)["verified"])
 
             forwarded = qemu + ["-netdev", "user,id=ssh,hostfwd=tcp:127.0.0.1:2222-:22"]
             audit = runner.audit_guest_network_isolation(qemu_command=forwarded)
@@ -2499,6 +2568,90 @@ class OvmfPairTests(unittest.TestCase):
                 runner.boot_harness.verify_ovmf_pair(root / "missing-code.fd", vars_4m)
 
 
+class MiniIsoInstallResultTests(unittest.TestCase):
+    def test_wait_for_mini_iso_install_result_contracts(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            log = Path(tmp) / "serial.log"
+            log.write_text(
+                "STAGE: 150-final-verify\n"
+                "FINAL VERIFY: success\n"
+                "LIBERTIX_INSTALL_STAGE=150-final-verify\n"
+                "LIBERTIX_INSTALL_RC=0\n"
+                "LIBERTIX_INSTALL_STAGE=installer-success\n",
+                encoding="utf-8",
+            )
+            ok, matched, missing = runner.wait_for_mini_iso_install_result(
+                log, timeout_seconds=0.1
+            )
+            self.assertTrue(ok)
+            self.assertEqual(missing, [])
+            self.assertIn("LIBERTIX_INSTALL_STAGE=installer-success", matched)
+            self.assertIn("LIBERTIX_INSTALL_RC=0", matched)
+
+            log.write_text(
+                "LIBERTIX_INSTALL_STAGE=installer-success\n",
+                encoding="utf-8",
+            )
+            ok2, _matched2, missing2 = runner.wait_for_mini_iso_install_result(
+                log, timeout_seconds=0.05
+            )
+            self.assertFalse(ok2)
+            self.assertEqual(missing2, ["LIBERTIX_INSTALL_RC=0"])
+
+            log.write_text(
+                "LIBERTIX_INSTALL_SUCCESS=false\n"
+                "LIBERTIX_INSTALL_RC=1\n",
+                encoding="utf-8",
+            )
+            with self.assertRaises(runner.HarnessError):
+                runner.wait_for_mini_iso_install_result(log, timeout_seconds=0.1)
+
+            # Verify console.drain() is pumped on each poll iteration when provided.
+            log.write_text("", encoding="utf-8")
+            drain_calls = []
+
+            class _FakeConsole:
+                def drain(self, _timeout_s):
+                    drain_calls.append(1)
+                    if len(drain_calls) == 2:
+                        log.write_text(
+                            "LIBERTIX_INSTALL_STAGE=installer-success\nLIBERTIX_INSTALL_RC=0\n",
+                            encoding="utf-8",
+                        )
+
+            ok3, _matched3, missing3 = runner.wait_for_mini_iso_install_result(
+                log, timeout_seconds=2.0, console=_FakeConsole(), poll_interval=0.05
+            )
+            self.assertTrue(ok3)
+            self.assertEqual(missing3, [])
+            self.assertEqual(len(drain_calls), 2)
+
+    def test_patch_grub_for_lab_serial_boot(self):
+        cfg = (
+            "set timeout=-1\n"
+            "menuentry 'Linux Mint' {\n"
+            "  linux /boot/vmlinuz-6.8 root=UUID=1234 ro quiet splash\n"
+            "}\n"
+        )
+        patched = runner._patch_grub_cfg_for_lab_serial(cfg)
+        self.assertIn("set timeout=1\n", patched)
+        self.assertIn("console=ttyS0,115200n8", patched)
+        # Idempotent on repeated application.
+        self.assertEqual(runner._patch_grub_cfg_for_lab_serial(patched), patched)
+
+        default_grub = (
+            "GRUB_DEFAULT=0\n"
+            "GRUB_TIMEOUT=-1\n"
+            "GRUB_RECORDFAIL_TIMEOUT=-1\n"
+            'GRUB_CMDLINE_LINUX=""\n'
+        )
+        patched_def = runner._patch_default_grub_for_lab_serial(default_grub)
+        self.assertIn("GRUB_TIMEOUT=1\n", patched_def)
+        self.assertIn("GRUB_RECORDFAIL_TIMEOUT=1\n", patched_def)
+        self.assertIn('GRUB_CMDLINE_LINUX="console=ttyS0,115200n8"\n', patched_def)
+        self.assertEqual(runner._patch_default_grub_for_lab_serial(patched_def), patched_def)
+
+
 class FirstBootSettleResetTests(unittest.TestCase):
     def test_allowed_windows_settle_resets_requires_strict_ordered_proof(self):
         valid = "\n".join([
@@ -2524,6 +2677,38 @@ class FirstBootSettleResetTests(unittest.TestCase):
         self.assertEqual(runner.allowed_windows_settle_resets(reversed_order, "baseline"), 0)
         duplicated = valid + "\nGASLUX_FIRSTBOOT_SETTLE=rearmed reasons=computername_minwinpc\n"
         self.assertEqual(runner.allowed_windows_settle_resets(duplicated, "baseline"), 0)
+        # One additional pre-baseline reboot during active TiWorker/TrustedInstaller
+        # servicing allows exactly 2 resets when wait_servicing=active is between
+        # the two settled markers and strictly before baseline starts.
+        servicing_reboot = "\n".join([
+            "GASLUX_FIRSTBOOT_SETTLE=rearmed reasons=system_setup_in_progress",
+            "GASLUX_FIRSTBOOT_SETTLE=settled",
+            "GASLUX_REBOOT_DIAG=wait_servicing=active procs=TiWorker,TrustedInstaller",
+            "GASLUX_FIRSTBOOT_SETTLE=settled",
+            "GASLUX_REBOOT_DIAG=wait_servicing=clear",
+            "GASLUX_COLLECTOR_START=baseline",
+        ])
+        self.assertEqual(runner.allowed_windows_settle_resets(servicing_reboot, "baseline"), 2)
+        self.assertEqual(runner.allowed_windows_settle_resets(servicing_reboot, "return"), 0)
+        # Two settled markers WITHOUT active servicing proof fail closed to 0.
+        unproven_double_settled = "\n".join([
+            "GASLUX_FIRSTBOOT_SETTLE=rearmed reasons=system_setup_in_progress",
+            "GASLUX_FIRSTBOOT_SETTLE=settled",
+            "GASLUX_FIRSTBOOT_SETTLE=settled",
+            "GASLUX_COLLECTOR_START=baseline",
+        ])
+        self.assertEqual(runner.allowed_windows_settle_resets(unproven_double_settled, "baseline"), 0)
+        # Three settled markers exceed the bound and fail closed to 0.
+        triple_settled = "\n".join([
+            "GASLUX_FIRSTBOOT_SETTLE=rearmed reasons=system_setup_in_progress",
+            "GASLUX_FIRSTBOOT_SETTLE=settled",
+            "GASLUX_REBOOT_DIAG=wait_servicing=active procs=TiWorker,TrustedInstaller",
+            "GASLUX_FIRSTBOOT_SETTLE=settled",
+            "GASLUX_REBOOT_DIAG=wait_servicing=active procs=TiWorker,TrustedInstaller",
+            "GASLUX_FIRSTBOOT_SETTLE=settled",
+            "GASLUX_COLLECTOR_START=baseline",
+        ])
+        self.assertEqual(runner.allowed_windows_settle_resets(triple_settled, "baseline"), 0)
 
     def test_confirm_guest_shutdown_enforces_allowed_guest_resets_bound(self):
         def make_monitor(events):

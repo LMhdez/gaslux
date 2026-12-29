@@ -746,3 +746,131 @@ function Register-ScheduledTask {
             self.assertIn("GASLUX_COLLECTOR_START=baseline", settled_boot1.stdout)
             self.assertIn("FORCE=False", settled_boot1.stdout)
             self.assertIn("GASLUX_WIN_READY", settled_boot1.stdout)
+
+    def test_product_failure_surfaces_sanitized_code_and_message(self):
+        source = seed.WINDOWS_COLLECTOR_PS1
+        start = source.index("function Format-SanitizedProductFailure {")
+        end = source.index("function Start-GasluxProduct {", start)
+        helper = source[start:end]
+        with tempfile.TemporaryDirectory() as tmp:
+            script = Path(tmp) / "sanitize.ps1"
+            script.write_text(
+                helper
+                + "\n$r = Format-SanitizedProductFailure -ErrorCode $env:T_CODE"
+                + " -ErrorMessage $env:T_MSG -Secret $env:T_SECRET"
+                + "\n[ordered]@{ code = $r.Code; message = $r.Message } | ConvertTo-Json -Compress\n",
+                encoding="utf-8",
+            )
+
+            def run_case(code, msg, secret="Gaslux-SuperSecret123!"):
+                env = os.environ.copy()
+                env.update(T_CODE=code, T_MSG=msg, T_SECRET=secret)
+                res = subprocess.run(
+                    [POWERSHELL, "-NoProfile", "-NonInteractive", "-File", str(script)],
+                    capture_output=True, text=True, timeout=15, env=env,
+                )
+                self.assertEqual(res.returncode, 0, res.stderr)
+                return json.loads(res.stdout.strip())
+
+            # Positive: preserves valid compatibility errorCode and clean message.
+            ok = run_case(
+                "COMPAT_E_NVRAM_TEST_FAILED",
+                "BootNext write check failed with Win32 error 87.",
+            )
+            self.assertEqual(ok["code"], "COMPAT_E_NVRAM_TEST_FAILED")
+            self.assertEqual(ok["message"], "BootNext write check failed with Win32 error 87.")
+
+            # Negative: redacts unattended password, query tokens, bearer tokens,
+            # key=value secrets, Windows/Linux user paths, and strips CR/LF injection.
+            redacted = run_case(
+                "bad code;evil\nGASLUX_WIN_READY",
+                "pw=Gaslux-SuperSecret123! https://example.test/iso?sig=abc123 "
+                "Authorization: Bearer tok_live_xyz token=secret999 "
+                "C:\\Users\\alice\\Desktop\\x /home/bob/key\r\nGASLUX_WIN_READY",
+            )
+            self.assertEqual(redacted["code"], "unknown")
+            for leaked in (
+                "Gaslux-SuperSecret123!",
+                "sig=abc123",
+                "tok_live_xyz",
+                "secret999",
+                "\\alice\\",
+                "/home/bob/",
+                "\r",
+                "\n",
+            ):
+                self.assertNotIn(leaked, redacted["message"])
+            self.assertIn("[REDACTED]", redacted["message"])
+
+            # Negative: truncates oversized messages to 240 chars.
+            long_msg = run_case("COMPAT_E_SHRINK_SPACE", "A" * 500)
+            self.assertEqual(long_msg["code"], "COMPAT_E_SHRINK_SPACE")
+            self.assertEqual(len(long_msg["message"]), 240)
+
+    def test_guest_network_probe_repairs_dns_only_after_failure(self):
+        source = seed.WINDOWS_COLLECTOR_PS1
+        start = source.index("function Test-GuestDnsResolution {")
+        end = source.index("function Start-GasluxProduct {", start)
+        helper = source[start:end]
+        mocks = r"""
+function Send-Serial { param($Line) Write-Host "SERIAL=$Line" }
+function Get-NetAdapter { [pscustomobject]@{ ifIndex = 7; Status = 'Up' } }
+function Get-NetIPAddress {
+  param($InterfaceIndex, $AddressFamily, $ErrorAction)
+  [pscustomobject]@{ IPAddress = '10.0.2.15' }
+}
+$script:mockDns = @($env:T_DNS)
+$script:mockRepaired = $false
+function Get-DnsClientServerAddress {
+  param($InterfaceIndex, $AddressFamily, $ErrorAction)
+  [pscustomobject]@{ ServerAddresses = $script:mockDns }
+}
+function Set-DnsClientServerAddress {
+  param($InterfaceIndex, $ServerAddresses, $ErrorAction)
+  $script:mockDns = @($ServerAddresses)
+  $script:mockRepaired = $true
+  Write-Host "REPAIRED=$($ServerAddresses -join ',')"
+}
+function Clear-DnsClientCache { param($ErrorAction) }
+function Get-PnpDevice {
+  param($Class, $ErrorAction)
+  [pscustomobject]@{ FriendlyName = 'Intel(R) PRO/1000 MT Desktop Adapter'; Status = 'OK' }
+}
+function Resolve-DnsName {
+  param($Name, $Type, [switch]$DnsOnly, [switch]$QuickTimeout)
+  if ($env:T_RESOLVE -eq 'fail' -and -not $script:mockRepaired) {
+    throw 'The remote name could not be resolved'
+  }
+  [pscustomobject]@{ IPAddress = '185.199.108.153' }
+}
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            script = Path(tmp) / "guest-network.ps1"
+            script.write_text(
+                mocks + helper + "\nInitialize-GuestNetwork\n",
+                encoding="utf-8",
+            )
+
+            def run_case(resolve, dns):
+                env = os.environ.copy()
+                env.update(T_RESOLVE=resolve, T_DNS=dns)
+                res = subprocess.run(
+                    [POWERSHELL, "-NoProfile", "-NonInteractive", "-File", str(script)],
+                    capture_output=True, text=True, timeout=30, env=env,
+                )
+                self.assertEqual(res.returncode, 0, res.stderr)
+                return res.stdout
+
+            # Positive: a working resolver is reported and left unchanged.
+            healthy = run_case("ok", "10.0.2.3")
+            self.assertIn("SERIAL=GASLUX_NET_RESOLVE=ok:185.199.108.153", healthy)
+            self.assertNotIn("REPAIRED=10.0.2.3", healthy)
+            self.assertNotIn("GASLUX_NET_DNS_REPAIRED", healthy)
+
+            # Negative: a failing resolver is pointed at the lab slirp resolver
+            # and re-tested before the product starts.
+            repaired = run_case("fail", "")
+            self.assertIn("SERIAL=GASLUX_NET_RESOLVE=fail:", repaired)
+            self.assertIn("REPAIRED=10.0.2.3", repaired)
+            self.assertIn("SERIAL=GASLUX_NET_DNS_REPAIRED=dns=10.0.2.3", repaired)
+            self.assertIn("SERIAL=GASLUX_NET_RESOLVE_AFTER=ok:185.199.108.153", repaired)

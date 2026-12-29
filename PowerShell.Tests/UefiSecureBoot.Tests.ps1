@@ -52,6 +52,32 @@ Describe "Installed-system Secure Boot compatibility" {
             Should -Throw "*installed system would not*"
     }
 
+    It "treats an absent SecureBoot variable as disabled and inspects no db" {
+        Mock Confirm-SecureBootUEFI { throw "Variable is currently undefined: 0xC0000100" }
+        Mock Get-SecureBootDbCertificates { throw "must not be inspected" }
+        $plan = [pscustomobject]@{
+            distribution = [pscustomobject]@{
+                secureBootMicrosoftAuthorities = @("2011")
+            }
+        }
+
+        { Test-LibertixSecureBootCompatibility -InstallationPlan $plan } |
+            Should -Not -Throw
+        Should -Invoke Get-SecureBootDbCertificates -Times 0
+    }
+
+    It "still refuses an unreadable Secure Boot state that is not the absent variable" {
+        Mock Confirm-SecureBootUEFI { throw "Access denied: 0x80070005" }
+        $plan = [pscustomobject]@{
+            distribution = [pscustomobject]@{
+                secureBootMicrosoftAuthorities = @("2011")
+            }
+        }
+
+        { Test-LibertixSecureBootCompatibility -InstallationPlan $plan } |
+            Should -Throw "*unknown UEFI state*"
+    }
+
     It "does not require a signed chain while Secure Boot is disabled" {
         Mock Confirm-SecureBootUEFI { $false }
         Mock Get-SecureBootDbCertificates { throw "must not be inspected" }

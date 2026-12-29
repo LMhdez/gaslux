@@ -679,9 +679,7 @@ jobs:
           }
       - name: Run the C# product contract tests
         shell: pwsh
-        run: |
-          dotnet test Libertix.Tests/Libertix.Tests.csproj --configuration Release --no-restore --no-build
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        run: ./iso-tools/Invoke-WindowsProductContracts.ps1
       - name: Write the SHA-bound product manifest
         shell: pwsh
         run: |
@@ -1187,7 +1185,7 @@ jobs:
             --coordinate-windows-collector
             --memory-mb "$vm_mem_mb"
             --cpus "$vm_cpus"
-            --evidence-dir evidence/serial
+            --evidence-dir "$WORKDIR/serial"
             --receipt evidence/lifecycle-receipt.json
             --decompressed-backing-sha256 "$DECOMPRESSED_REFERENCE"
             --product-exe "$product_dir/Libertix.exe"
@@ -1203,6 +1201,9 @@ jobs:
           if [[ -n "$live_efi_disk" ]]; then
             runner_args+=(--live-efi-disk "$live_efi_disk")
           fi
+          # Keep the harness transcript in the private disposable workspace.
+          # Only the selected receipt fields are eligible for artifact upload.
+          export GASLUX_RUN_LOG="$WORKDIR/lifecycle-run.log"
           echo "VM timing phase=$phase seconds=$((SECONDS-phase_started))"
           phase=lifecycle; phase_started=$SECONDS
           linux_preparation_seconds=$((phase_started-preparation_started))
@@ -1212,7 +1213,12 @@ jobs:
           fi
           runner_rc=0
           runner_started=$(python3 -c 'import time; print(time.monotonic())')
-          /usr/bin/python3 -I auto_tests/tools/gaslux_vm_lifecycle_runner.py "${runner_args[@]}" "${capture_args[@]}" || runner_rc=$?
+          set +e
+          GASLUX_UNATTENDED_LINUX_PASSWORD="$UNATTENDED_PASSWORD" \
+            /usr/bin/python3 -I auto_tests/tools/gaslux_vm_lifecycle_runner.py "${runner_args[@]}" "${capture_args[@]}" 2>&1 \
+            | tee "$GASLUX_RUN_LOG"
+          runner_rc=${PIPESTATUS[0]}
+          set -e
           if [[ "$BENCHMARK_TARGETED" == true ]]; then
             phase=targeted_benchmark; phase_started=$SECONDS
             token=$(jq -er '.targeted_checkpoint_token | select(test("^[a-f0-9]{64}$"))' evidence/lifecycle-receipt.json)
@@ -1230,7 +1236,8 @@ jobs:
             # fresh overlay/OVMF preparation, real execution and teardown.
             for sample in 1 2 3; do
               warm_started=$(python3 -c 'import time; print(time.monotonic())')
-              /usr/bin/python3 -I auto_tests/tools/gaslux_vm_lifecycle_runner.py "${runner_args[@]}" \
+              GASLUX_UNATTENDED_LINUX_PASSWORD="$UNATTENDED_PASSWORD" \
+                /usr/bin/python3 -I auto_tests/tools/gaslux_vm_lifecycle_runner.py "${runner_args[@]}" \
                 --resume-targeted "$token" --checkpoint-transaction-id "$transaction" \
                 --target-phase "$BENCHMARK_PHASE" \
                 --evidence-dir "$WORKDIR/targeted/run-$sample" \
@@ -1277,11 +1284,33 @@ jobs:
         # loopback listener table and the per-phase gate results. Never print
         # the media URL, R2 keys, tokens, unattended passwords or any image.
         if: failure() && steps.media.outputs.workdir != ''
+        env:
+          WORKDIR: ${{ steps.media.outputs.workdir }}
         shell: bash
         run: |
           set -uo pipefail
           echo "::group::Host loopback listeners after the failure"
-          ss -ltn || true
+          sudo ss -ltnp || ss -ltn || true
+          echo "::endgroup::"
+          if [[ -f "$WORKDIR/lifecycle-run.log" ]]; then
+            echo "::group::Sanitized install stage markers from lifecycle-run.log"
+            grep -aE '^(LIBERTIX_INSTALL_STAGE=|LIBERTIX_INSTALL_RC=|GASLUX_INSTALL|GASLUX_LIFECYCLE_ERROR:|ERROR:|WARNING:)' \
+              "$WORKDIR/lifecycle-run.log" \
+              | grep -viE 'password|secret|token|https?://|bearer|akia|private_key' \
+              | tail -n 60 || true
+            echo "::endgroup::"
+          fi
+          echo "::group::Sanitized installer stage and error markers from serial logs"
+          if [[ -d "$WORKDIR/serial" ]]; then
+            find "$WORKDIR/serial" -maxdepth 2 -type f -name '*.log' | sort | while IFS= read -r slog; do
+              echo "--- $(basename "$slog") ---"
+              grep -aE 'GASLUX_COLLECTOR_|GASLUX_SHUTDOWN_|GASLUX_PRODUCT_|GASLUX_WIN_|GASLUX_REBOOT_DIAG=|GASLUX_REBOOT_TRIGGER=|GASLUX_RESTART_GUARD=|GASLUX_FIRSTBOOT_|LIBERTIX_INSTALL_STAGE=|LIBERTIX_INSTALL_RC=|STAGE: |ERROR:|WARNING:|FINAL VERIFY|INSTALLATION COMPLETED|mokutil|sbverify|efibootmgr|dpkg-query|secure-boot|is required|missing or unverified|failed firmware trust|could not be read|Staging missing|already installed' "$slog" \
+                | grep -viE 'password|secret|token|https?://|bearer|akia|private_key' \
+                | tail -n 80 || true
+            done
+          else
+            echo "no serial directory present"
+          fi
           echo "::endgroup::"
           if [[ -f evidence/lifecycle-receipt.json ]]; then
             jq '{
@@ -1290,6 +1319,14 @@ jobs:
               firmware,
               full_lifecycle_verified,
               network_isolation_verified,
+              pre_linux_checkpoint_blocker,
+              pre_linux_checkpoint_verified,
+              linux_child_overlay_blocker,
+              owned_image_chain: {
+                checkpoint_verified: .owned_image_chain.checkpoint_verified,
+                transaction_binding_verified: .owned_image_chain.transaction_binding_verified,
+                transaction_binding_report: .owned_image_chain.transaction_binding_report
+              },
               product: {
                 executed: .product.executed,
                 verified: .product.verified,
@@ -1297,7 +1334,9 @@ jobs:
                 product_exit_code: .product.product_exit_code
               },
               phases: [.phases[] | {
-                phase, executed, verified, skip_reason, missing_markers
+                phase, executed, verified, skip_reason, missing_markers,
+                failure_diagnosis, exit_code, elapsed_seconds, qmp_error,
+                windows_identity_error, offline_error, offline_bcd_sha256
               }]
             }' evidence/lifecycle-receipt.json || true
           else
@@ -1320,37 +1359,35 @@ jobs:
           fi
           test ! -e "$WORKDIR" && test ! -L "$WORKDIR"
           echo "Owned lifecycle workspace and snapshot files removed"
-      - name: Prepare allowlisted lifecycle evidence
+      - name: Select public lifecycle evidence
         if: always() && hashFiles('evidence/lifecycle-receipt.json') != ''
         shell: bash
         run: |
-          set -euo pipefail
-          mkdir -p public-vm-evidence
           jq '{
-            schema, run_id, level, distro, firmware, windows_platform_requested,
-            candidate_head, base_sha, status, elapsed_seconds, qemu_accel, qemu_accel_confirmed,
-            checkpoint_id: .pre_linux_checkpoint.checkpoint_id,
-            pre_linux_checkpoint_verified, pre_linux_checkpoint_blocker,
-            checkpoint_chain_verified: .checkpoint_chain.verified,
-            transaction_binding_verified: .owned_image_chain.transaction_binding_verified,
-            windows_integrity_verified, windows_geometry_verified,
-            network_isolation_verified, full_lifecycle_verified, post_uninstall_windows_verified,
-            product: (.product | {verified, executed, plan_geometry_verified,
-                                  ack_consumed, product_exit_code}),
-            update_verified: .update_evidence.verified,
-            rollback_verified: .rollback_evidence.verified,
-            phases: [.phases[] | {phase, executed, verified, skip_reason, failure_diagnosis,
-                                  elapsed_seconds, finished_at_seconds}]
-          }' evidence/lifecycle-receipt.json > public-vm-evidence/lifecycle-receipt.json
+            schema, run_id, candidate_head, base_sha, distro, firmware, status,
+            elapsed_seconds, qemu_accel, qemu_accel_confirmed,
+            full_lifecycle_verified, pre_linux_checkpoint_verified, pre_linux_checkpoint_blocker,
+            linux_child_overlay_blocker, network_isolation_verified, windows_geometry_verified,
+            post_uninstall_windows_verified, installer_iso_provenance,
+            product: (.product | {
+              executed, verified, candidate_sha, exe_sha256, transaction_id,
+              windows_install_log_sha256, installer_mini_iso_sha256,
+              installer_mini_iso_source_commit, ack_consumed, product_exit_code
+            }),
+            phases: [.phases[] | {phase, executed, verified, skip_reason, missing_markers, failure_diagnosis, exit_code, elapsed_seconds}]
+          }' evidence/lifecycle-receipt.json > evidence/lifecycle-public-receipt.json
           if [[ -f evidence/targeted-timing.json ]]; then
-            cp evidence/targeted-timing.json public-vm-evidence/
+            cp evidence/targeted-timing.json evidence/
           fi
-      - name: Upload full VM lifecycle artifact
+      - name: Upload lifecycle receipt only
         if: always() && hashFiles('evidence/lifecycle-receipt.json') != ''
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: gaslux-full-vm-${{ matrix.role }}-${{ matrix.platform }}
-          path: public-vm-evidence/*.json
+          name: gaslux-lifecycle-receipt-${{ matrix.role }}-${{ matrix.platform }}
+          path: |
+            evidence/lifecycle-public-receipt.json
+            evidence/targeted-timing.json
+          if-no-files-found: error
           retention-days: 14
       - name: Require full_lifecycle_verified=true (fail closed)
         # R6 gate: a full lifecycle needs the host transaction binding, the
@@ -1379,6 +1416,9 @@ jobs:
           and (.product.transaction_id | type) == "string"
           and (.product.transaction_id | test("^[0-9a-f]{32}$"))
           and .product.plan_geometry_verified == true
+          and (.product.windows_install_log_sha256 | test("^[0-9a-f]{64}$"))
+          and .installer_iso_provenance.verified == true
+          and .installer_iso_provenance.embedded_source_commit == (if $expected_candidate == "" then $expected_base else $expected_candidate end)
           and .product.ack_consumed == true
           and .product.product_exit_code == 0
           and .windows_plan_geometry_verified == true

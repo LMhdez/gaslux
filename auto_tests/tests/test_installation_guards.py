@@ -2018,7 +2018,7 @@ def test_forced_offline_ntfs_resize_is_explicit_and_development_only() -> None:
 def test_unattended_acknowledgement_reader_does_not_lock_out_the_controller() -> None:
     unattended = read("Helpers/UnattendedWorkflow.cs")
 
-    assert "ReadCoordinationFile(options.AcknowledgementPath).Trim()" in unattended
+    assert "ReadCoordinationFile(_options.AcknowledgementPath).Trim()" in unattended
     assert "FileShare.ReadWrite | FileShare.Delete" in unattended
 
 
@@ -3292,7 +3292,7 @@ def test_filepool_defaults_to_a_signed_build_channel_and_supports_an_override() 
     app = read("App.xaml.cs")
     launch = read("auto_tests/app/scripts/launch_libertix_elevated.ps1")
 
-    assert 'GitHubPagesBaseUrl = "https://ekimiateam.github.io/libertix"' in build
+    assert 'GitHubPagesBaseUrl = "https://lmhdez.github.io/gaslux"' in build
     assert "return new FilepoolConfig(\n                build.MetadataBaseUrl," in filepool
     assert 'FilepoolOption = "--filepool-base-url"' in startup
     assert 'DevelopmentSshStaticIpOption = "--dev-ssh-static-ip"' in startup
@@ -4038,6 +4038,17 @@ def test_bios_storage_uses_the_same_alignment_geometry_as_uefi() -> None:
     assert "-Alignment $partitionAlignmentBytes" in script
 
 
+def test_uefi_recovery_session_reuses_the_unattended_transaction() -> None:
+    uefi = read("Installation/InstallationEngine.Uefi.cs")
+    session = uefi.split("private UefiRecoveryState CreateUefiRecoverySession", 1)[1]
+
+    # The consent names the unattended transaction, so the UEFI recovery
+    # session, its plan and its ledger must all carry that same id.
+    assert 'string runId = UnattendedWorkflow.TransactionId ?? Guid.NewGuid().ToString("N");' in session
+    assert "RunId = runId" in session
+    assert "PlanId = runId" in session
+
+
 def test_uefi_preparation_failure_distinguishes_verified_and_incomplete_rollback() -> None:
     source = read("Installation/InstallationEngine.Uefi.cs")
     exit_failure = source.split(
@@ -4288,15 +4299,21 @@ def test_bios_live_expands_fat32_staging_before_ext4_format() -> None:
 
 def test_uefi_iso_download_uses_the_canonical_url_without_cache_busting() -> None:
     script = read("Scripts/uefi/Libertix.Uefi.Staging.ps1")
-    download = script.split("function Install-LibertixIsoToPartition", 1)[1].split(
-        "function Set-LibertixUefiBootEntry", 1
+    download = script.split("function Get-VerifiedLibertixLiveMedia", 1)[1].split(
+        "function Install-LibertixIsoToPartition", 1
     )[0]
-
+    orchestrator = read("Scripts/libertix-uefi-install.ps1")
     assert "$downloadUrl = $InstallerIsoUrl" in download
     assert "cacheBust" not in download
     assert "Start-RobustDownload `" in download
     assert "-Url $downloadUrl `" in download
     assert "-MaxBytes $script:MaximumLiveIsoBytes" in download
+    assert "Get-FileHash -Algorithm SHA256 -InputStream $image" in download
+    assert "[IO.FileShare]::Read" in download
+    verify = orchestrator.index("$verifiedLiveMedia = Get-VerifiedLibertixLiveMedia")
+    assert verify < orchestrator.index("    Set-WindowsVolumeReadableFromLinux", verify)
+    assert verify < orchestrator.index("    $info = New-OrReuseInstallerPartition", verify)
+    assert verify < orchestrator.index("    Install-LibertixIsoToPartition", verify)
 
 
 def test_mint_installer_uses_the_official_mirror_in_every_download_contract() -> None:
@@ -4341,10 +4358,10 @@ def test_bios_preparation_log_steps_follow_execution_order() -> None:
     bios = read("Installation/InstallationEngine.Bios.cs")
     messages = [
         "Step 1: Downloading Linux installer",
-        "Step 2: Shrinking Windows",
-        "Step 3: Creating",
-        "Step 4: No second shrink needed",
-        "Step 5: Downloading ISO",
+        "Step 2: Downloading ISO",
+        "Step 3: Shrinking Windows",
+        "Step 4: Creating",
+        "Step 5: No second shrink needed",
         "Step 6: Mounting ISO",
         "Step 7: Downloading GRUB4DOS",
         "Step 8: Configuring GRUB4DOS",
@@ -4352,6 +4369,10 @@ def test_bios_preparation_log_steps_follow_execution_order() -> None:
     for message in messages:
         assert message in bios
     assert "Step 9:" not in bios
+    execute = bios.split("private async Task<bool> PrepareBiosPartitionAsync", 1)[0]
+    assert execute.index("DownloadBiosLiveMediaAsync") < execute.index("VerifySha256Async")
+    assert execute.index("VerifySha256Async") < execute.index("PrepareBiosPartitionAsync")
+    assert execute.index("PrepareBiosPartitionAsync") < execute.index("PrepareBiosLiveMediaAsync")
 
 
 def test_windows_pages_share_the_wow64_safe_powershell_resolver() -> None:
@@ -4411,7 +4432,9 @@ def test_temporary_media_and_grub_generator_workspaces_are_cleaned() -> None:
 
     assert "$env:TEMP" not in staging
     assert '"ProgramData\\Libertix\\Downloads\\$RecoveryRunId\\live-media"' in staging
-    assert "Remove-Item -Path $tmpDir -Recurse -Force" in staging
+    orchestrator = read("Scripts/libertix-uefi-install.ps1")
+    assert "Remove-Item -LiteralPath $verifiedLiveMedia.Path -Force" in orchestrator
+    assert "Remove-Item -LiteralPath $isoPath -Force" in staging
     assert "trap 'rm -rf \"$workdir\"' EXIT HUP INT TERM" in grub_generator
     assert "exec python3" not in grub_generator
 
@@ -4426,7 +4449,7 @@ def test_distribution_minimum_uses_the_shared_installation_size_policy() -> None
 def test_bios_iso_output_name_matches_the_filepool_contract() -> None:
     defaults = read("iso/config/defaults.env")
     docker_builder = read("docker/iso-builder/build-isos.sh")
-    workflow = read(".github/workflows/ci.yml")
+    workflow = read(".github/workflows/gaslux-release-metadata.yml")
     catalog = read("auto_tests/app/filepool/catalog.json")
 
     expected_name = "libertix-installer-bios.iso"
@@ -4449,7 +4472,7 @@ def test_iso_build_defaults_do_not_embed_account_or_locale_fallbacks() -> None:
 
 
 def test_published_artifacts_are_traceable_and_include_notices() -> None:
-    workflow = read(".github/workflows/ci.yml")
+    workflow = read(".github/workflows/gaslux-release-metadata.yml")
     assembly = read("Properties/AssemblyInfo.cs")
     standalone_assembly = read("Standalone/AssemblyInfo.cs")
     payload = read("Standalone/Create-Payload.ps1")
@@ -4458,16 +4481,14 @@ def test_published_artifacts_are_traceable_and_include_notices() -> None:
     assert 'AssemblyInformationalVersion("dev_0000000")' in standalone_assembly
     assert "Stamp source revision in the executable" in workflow
     assert '@("LICENSE", "THIRD_PARTY.md")' in payload
-    assert "iso-tools/prepare-support-artifacts.py" in workflow
-    for support_file in (
-        "aria2-64.zip",
-        "ext4-win-driver.exe",
-        "grldr",
-        "grldr.mbr",
-    ):
-        assert f"release-assets/{support_file}" in workflow
-        assert f"release-metadata/{support_file}" in workflow
-    assert "release-assets/SHA256SUMS" not in workflow
+    assemble = read("iso-tools/stage-release-metadata.sh")
+    publisher = read("iso-tools/publish-release-pages.sh")
+    assert "iso-tools/prepare-support-artifacts.py" in assemble
+    assert "Scripts/config/Libertix.Artifacts.json" in assemble
+    for support_file in ("aria2-64.zip", "ext4-win-driver.exe", "grldr", "grldr.mbr"):
+        assert support_file in assemble
+        assert support_file in publisher
+    assert "SHA256SUMS" not in publisher
 
 
 def test_standalone_release_contains_and_verifies_the_complete_runtime() -> None:
@@ -4476,7 +4497,7 @@ def test_standalone_release_contains_and_verifies_the_complete_runtime() -> None
     launcher = read("Standalone/Program.cs")
     payload = read("Standalone/Create-Payload.ps1")
     build = read("auto_tests/app/scripts/build_libertix.ps1")
-    workflow = read(".github/workflows/ci.yml")
+    workflow = read(".github/workflows/gaslux-release-metadata.yml")
 
     assert '"Libertix.Standalone", "Standalone\\Libertix.Standalone.csproj"' in solution
     assert "GenerateStandalonePayload" in project
@@ -4502,53 +4523,50 @@ def test_standalone_release_contains_and_verifies_the_complete_runtime() -> None
     assert "ZipArchive" in payload
     assert "stagedEntries.Count -ne 1" in build
     assert "publishedEntries.Count -ne 1" in build
-    assert "path: Standalone/bin/Release/Libertix.exe" in workflow
-    assert 'unzip -Z1 "release-assets/$wpf_archive"' in workflow
+    assert "[IO.Compression.ZipFile]::OpenRead" in workflow
+    assert "$archive.Entries.Count -ne 1" in workflow
     assert "release-metadata/SHA256SUMS" not in workflow
 
 
 def test_release_metadata_is_generated_signed_and_isolated_by_channel() -> None:
-    workflow = read(".github/workflows/ci.yml")
+    workflow = read(".github/workflows/gaslux-release-metadata.yml")
     generator = read("iso-tools/generate-release-metadata.py")
     signer = read("iso-tools/sign-release-metadata.py")
     config = json.loads(read("release-config.json"))
 
     assert set(config) == {"schemaVersion", "mainRelease", "distributions"}
-    assert '--channel "$RELEASE_CHANNEL"' in workflow
+    pages = read("iso-tools/publish-release-pages.sh")
     assert "LIBERTIX_SIGNING_PRIVATE_KEY" in workflow
+    assert "environment: gaslux-main-publisher" in workflow
+    assert "permission-contents: write" in workflow
+    assert "gh auth setup-git --hostname github.com" in workflow
     assert "release-metadata/catalog.json" in workflow
     assert "release-metadata/releases.json" in workflow
-    assert "group: libertix-pages-publication" in workflow
-    assert 'install -d -m 0755 "pages-branch/$RELEASE_CHANNEL"' in workflow
-    assert 'gh api --method POST "repos/$GH_REPO/pages/builds"' in workflow
-    assert "https://ekimiateam.github.io/libertix/$RELEASE_CHANNEL/$filename" in workflow
-    assert 'cmp -- "generated-metadata/$filename"' in workflow
-    assert "legacy_channel_files=(" in workflow
-    assert "distros.json.sig" in workflow
-    assert 'git -C pages-branch rm --ignore-unmatch -- "$RELEASE_CHANNEL/$filename"' in workflow
-    assert 'test "$status_code" = 404' in workflow
+    assert 'install -d -m 0755 "$repository/$channel"' in pages
+    assert "gaslux-pages-stage-" in workflow
+    assert "--verify --public-key" in pages
+    assert "gaslux-main-publisher" in workflow
+    assert "git merge-base --is-ancestor" in pages
     assert 'if channel == "dev":' in generator
     assert 'build_version = f"dev_{tag}"' in generator
     assert "private_key.public_key().public_numbers()" in signer
 
 
 def test_follow_up_main_commits_keep_the_existing_stable_release_immutable() -> None:
-    workflow = read(".github/workflows/ci.yml")
-
-    assert "publish_release: ${{ steps.identity.outputs.publish_release }}" in workflow
-    assert 'gh api "repos/$GH_REPO/compare/$tag...$GITHUB_SHA"' in workflow
-    assert "ahead) publish_release=false ;;" in workflow
-    assert "needs.identity.outputs.publish_release == 'true'" in workflow
-    assert "name: Validate existing stable publication" in workflow
-    assert 'test "$comparison_status" = ahead' in workflow
-    assert "Stable release %s remains published from immutable commit %s" in workflow
+    publisher = read("iso-tools/publish-release-assets.py")
+    pages = read("iso-tools/publish-release-pages.sh")
+    assert 'release["target_commitish"] != commit' in publisher
+    assert 'asset.get("digest") != expected[name]' in publisher
+    assert 'if missing and not release["draft"]:' in publisher
+    assert "--clobber" not in publisher
+    assert "--force" not in pages
 
 
 def test_offline_documentation_preserves_the_catalogue_requirement() -> None:
     readme = read("README.md")
     architecture = read("docs/ARCHITECTURE.md")
 
-    assert "Reusing local ISO files does not remove the catalogue requirement" in readme
+    assert "signed catalogue" in readme
     assert "`catalog.json` and its detached signature" in readme
     assert "Local ISO files reduce artifact" in architecture
     assert "do not provide a standalone" in architecture
@@ -5231,6 +5249,19 @@ def test_compatibility_preflight_forces_utf8_console_codepage() -> None:
     assert "PowerShellJsonResult.ParseFinalObject" in runner
     assert "NormalizeUtf8Line" not in runner
     assert "Encoding.GetEncoding(1252).GetBytes(line)" not in runner
+
+
+def test_preflight_reads_an_absent_secure_boot_variable_as_disabled_only() -> None:
+    preflight = read("Scripts/libertix-compatibility-preflight.ps1")
+    start = preflight.index("Confirm-SecureBootUEFI -ErrorAction Stop")
+    block = preflight[start:preflight.index("Get-SecureBootDbCertificates", start)]
+    # Only the exact "variable not found" status of a firmware without Secure
+    # Boot is accepted as disabled. Any other failure still stops closed.
+    assert '-match \'0xC0000100\'' in block
+    assert 'Write-LocalizedWarning "SECURE_BOOT_VARIABLE_ABSENT"' in block
+    assert "$secureBootEnabled = $false" in block
+    assert 'Stop-Compatibility "COMPAT_E_SECURE_BOOT_STATE"' in block
+    assert block.index("0xC0000100") < block.index("COMPAT_E_SECURE_BOOT_STATE")
 
 
 def test_compatibility_preflight_imports_the_central_installation_policy() -> None:
@@ -5948,19 +5979,14 @@ def test_startup_has_no_automatic_window_bypassing_version_validation() -> None:
 
 
 def test_ci_executes_product_powershell_checks_in_the_51_engine() -> None:
-    workflow = read(".github/workflows/ci.yml")
-    for name in [
-        "Validate PowerShell syntax",
-        "Analyze PowerShell",
-        "Run PowerShell contract tests",
-    ]:
-        step = workflow.split(f"- name: {name}\n", 1)[1].split("\n      - name:", 1)[0]
-        assert "shell: powershell" in step
-        assert "shell: pwsh" not in step
-        if name != "Analyze PowerShell":
-            assert "$PSVersionTable.PSEdition -ne 'Desktop'" in step
-            assert "$PSVersionTable.PSVersion.Major -ne 5" in step
-            assert "$PSVersionTable.PSVersion.Minor -ne 1" in step
+    workflow = read(".github/workflows/gaslux-release-metadata.yml")
+    step = workflow.split("- name: Run the PowerShell/Pester safety suite", 1)[1].split(
+        "\n      - name:", 1
+    )[0]
+    assert "shell: powershell" in step
+    assert "shell: pwsh" not in step
+    assert "Invoke-Pester -Path './PowerShell.Tests'" in step
+    assert "$result.FailedCount -ne 0" in step
 
 
 def test_rollback_exceptions_cannot_reenable_retry_navigation() -> None:

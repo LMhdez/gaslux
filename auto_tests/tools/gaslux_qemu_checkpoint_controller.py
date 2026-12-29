@@ -1394,7 +1394,10 @@ def capture_pre_linux_checkpoint(
     """
     _require(bool(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}", run_id or "")),
              "checkpoint_run_invalid", run_id)
-    _require(SHA40_RE.fullmatch(candidate_head or "") is not None,
+    # A workflow_dispatch run has no candidate head: the trusted harness commit
+    # is the base, and the manifest records the empty head like the final gate.
+    _require((candidate_head or "") == ""
+             or SHA40_RE.fullmatch(candidate_head or "") is not None,
              "checkpoint_candidate_invalid", candidate_head or "")
     _require(SHA256_RE.fullmatch(iso_sha256 or "") is not None,
              "checkpoint_iso_invalid", iso_sha256 or "")
@@ -1441,7 +1444,23 @@ def capture_pre_linux_checkpoint(
 
     ovmf: dict[str, Any] = {"vars": None, "code_sha256": None}
     if ovmf_code is not None:
-        ovmf["code_sha256"] = sha256_file(ovmf_code)
+        # OVMF code is a read-only system firmware image (root-owned on the
+        # runner); hash it without the owned-file gate that applies to guest
+        # chain layers, but still refuse symlinks and non-regular files.
+        if not ovmf_code.is_absolute():
+            raise CheckpointError("checkpoint_relative_path", str(ovmf_code))
+        info = ovmf_code.lstat()
+        if stat.S_ISLNK(info.st_mode) or not stat.S_ISREG(info.st_mode):
+            raise CheckpointError("checkpoint_file_unowned", str(ovmf_code))
+        digest = hashlib.sha256()
+        fd = os.open(ovmf_code, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+        try:
+            with os.fdopen(fd, "rb", closefd=False) as stream:
+                for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+                    digest.update(chunk)
+        finally:
+            os.close(fd)
+        ovmf["code_sha256"] = digest.hexdigest()
     if ovmf_vars is not None:
         vars_info = _owned_regular(ovmf_vars)
         vars_digest = sha256_file(ovmf_vars)
@@ -1760,10 +1779,16 @@ def host_transaction_binding(plan: dict[str, Any] | None,
     """
     plan_id = plan.get("planId") if isinstance(plan, dict) else None
     state_id = state.get("planId") if isinstance(state, dict) else None
-    ack_id = acknowledgement.get("transactionId") if isinstance(acknowledgement, dict) else None
-    checkpoint_id = (
-        acknowledgement.get("checkpointId") if isinstance(acknowledgement, dict) else None
-    )
+    if isinstance(acknowledgement, dict):
+        ack_id = acknowledgement.get("transactionId")
+        if ack_id is None:
+            ack_id = acknowledgement.get("transaction_id")
+        checkpoint_id = acknowledgement.get("checkpointId")
+        if checkpoint_id is None:
+            checkpoint_id = acknowledgement.get("checkpoint_id")
+    else:
+        ack_id = None
+        checkpoint_id = None
     plan_valid = isinstance(plan_id, str) and bool(TRANSACTION_ID_RE.fullmatch(plan_id))
     state_matches = plan_valid and state_id == plan_id
     ack_matches = plan_valid and ack_id == plan_id
@@ -2054,7 +2079,12 @@ def host_transaction_id(plan: dict[str, Any] | None,
         return None
     if not isinstance(state, dict) or state.get("planId") != plan_id:
         return None
-    if not isinstance(acknowledgement, dict) or acknowledgement.get("transactionId") != plan_id:
+    if not isinstance(acknowledgement, dict):
+        return None
+    ack_id = acknowledgement.get("transactionId")
+    if ack_id is None:
+        ack_id = acknowledgement.get("transaction_id")
+    if ack_id != plan_id:
         return None
     return plan_id
 

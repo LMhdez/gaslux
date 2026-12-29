@@ -356,7 +356,10 @@ namespace Libertix.Installation
 
         private UefiRecoveryState CreateUefiRecoverySession()
         {
-            string runId = Guid.NewGuid().ToString("N");
+            // An unattended run binds one transaction before any plan exists.
+            // The recovery session, plan and ledger must all carry it, so the
+            // destructive consent that names that transaction stays valid.
+            string runId = UnattendedWorkflow.TransactionId ?? Guid.NewGuid().ToString("N");
             string root = Path.Combine(
                 Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
                 "Libertix",

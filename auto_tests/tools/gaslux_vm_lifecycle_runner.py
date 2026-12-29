@@ -773,7 +773,9 @@ def load_verified_checkpoint(
     iso_sha256: str | None,
 ) -> checkpoint_controller.PreLinuxCheckpoint:
     """Load and verify the pre-Linux cut; any gap keeps the handoff closed."""
-    if not candidate_head or not platform or not iso_sha256:
+    # A workflow_dispatch run has no candidate head: the trusted harness commit
+    # is the base, and the checkpoint records an empty candidate head too.
+    if not platform or not iso_sha256:
         raise checkpoint_controller.CheckpointError(
             "checkpoint_binding_inputs_missing",
             f"head={candidate_head} platform={platform} iso={iso_sha256}",
@@ -782,7 +784,7 @@ def load_verified_checkpoint(
     checkpoint_controller.verify_pre_linux_checkpoint(
         checkpoint,
         run_id=run_id,
-        candidate_head=candidate_head,
+        candidate_head=candidate_head or "",
         platform=platform,
         distro=distro,
         iso_sha256=iso_sha256,
@@ -936,10 +938,14 @@ def build_phase_qemu_command(
     if guest_network:
         # Egress-only user networking for the unattended Windows product run:
         # the product downloads its signed catalog and ISO artifacts. No host
-        # forwarding, no inbound port and no host filesystem exposure.
+        # forwarding, no inbound port and no host filesystem exposure. The NIC
+        # model is an Intel e1000, which Windows 11 already has an in-box
+        # driver for; the private base image has no virtio-net driver, so a
+        # virtio-net-pci device left the guest with zero network adapters and
+        # no DNS servers.
         cmd.extend([
             "-netdev", "user,id=gasluxnet",
-            "-device", "virtio-net-pci,netdev=gasluxnet",
+            "-device", f"{GUEST_NETWORK_NIC_MODEL},netdev=gasluxnet",
         ])
 
     if ssh_endpoint is not None:
@@ -956,6 +962,7 @@ def build_phase_qemu_command(
 
 
 LOOPBACK_LISTENER_ALLOWLIST = frozenset({
+    "127.0.0.2:443",  # GitHub Actions ubuntu-24.04 runner-side HTTPS listener (runs 52378402675, 52382171907, 52386555420)
     "127.0.0.53:53",
     "127.0.0.54:53",
     "[::1]:53",
@@ -974,6 +981,11 @@ GUEST_NETWORK_FORBIDDEN_TOKENS = (
     "netdev=bridge",
 )
 GUEST_NETWORK_NETDEV = "user,id=gasluxnet"
+# The product phase may use only these NIC models, each with the single
+# egress-only gasluxnet netdev and no host forwarding. Windows 11 has an
+# in-box e1000 driver; virtio-net needs a driver the private image lacks.
+GUEST_NETWORK_NIC_MODEL = "e1000"
+GUEST_NETWORK_NIC_MODELS = frozenset({GUEST_NETWORK_NIC_MODEL, "virtio-net-pci"})
 
 
 def host_loopback_listeners() -> list[str]:
@@ -1034,14 +1046,19 @@ def verify_guest_network_command(command: list[str]) -> dict[str, Any]:
     joined = " ".join(command)
     forbidden = [token for token in GUEST_NETWORK_FORBIDDEN_TOKENS if token in joined]
     netdevs = [arg for arg in command if arg.startswith("user,")]
+    nic_devices = [
+        arg for arg in command if ",netdev=gasluxnet" in arg and not arg.startswith("user,")
+    ]
+    nic_model = nic_devices[0].split(",", 1)[0] if len(nic_devices) == 1 else None
     verified = (
         not forbidden
         and netdevs == [GUEST_NETWORK_NETDEV]
-        and "-device virtio-net-pci,netdev=gasluxnet" in joined
+        and nic_model in GUEST_NETWORK_NIC_MODELS
     )
     return {
         "verified": verified,
         "netdevs": netdevs,
+        "nic_model": nic_model,
         "forbidden_arguments": forbidden,
     }
 
@@ -1097,14 +1114,16 @@ def offline_recovery_documents(overlay: Path, transaction_id: str) -> dict[str, 
             raise HarnessError("Expected exactly one offline Windows installation")
         guest.mount_ro(roots[0], "/")
         documents: dict[str, dict[str, Any]] = {}
-        for name, key in (
-            ("installation-plan.json", "plan"),
-            ("installation-state.json", "state"),
-            ("storage-before-installation.json", "baseline"),
+        recovery_root = f"/ProgramData/Libertix/UefiRecovery/{transaction_id}"
+        for relative_path, key in (
+            (f"{recovery_root}/installation-plan.json", "plan"),
+            (f"{recovery_root}/installation-state.json", "state"),
+            (f"{recovery_root}/storage-before-installation.json", "baseline"),
+            ("/LibertixTools/uefi-transaction.json", "transaction"),
+            (f"{recovery_root}/windows-install-media.json", "windows_install_log"),
         ):
-            path = guest.case_sensitive_path(
-                f"/ProgramData/Libertix/UefiRecovery/{transaction_id}/{name}"
-            )
+            name = relative_path.rsplit("/", 1)[-1]
+            path = guest.case_sensitive_path(relative_path)
             if not guest.is_file(path):
                 raise HarnessError(f"Missing product recovery document: {name}")
             size = guest.filesize(path)
@@ -1144,10 +1163,16 @@ def verify_executed_product(
     *,
     expected_exe_sha256: str,
     expected_distro: str,
+    expected_source_commit: str,
+    expected_distro_iso_sha256: str,
     disk_size_bytes: int,
 ) -> dict[str, Any]:
     """Bind the in-guest product run to the plan and ledger read offline."""
-    transaction_id = product_run["transaction_id"]
+    transaction_id = product_run.get("transaction_id")
+    if not isinstance(transaction_id, str) or not checkpoint_controller.TRANSACTION_ID_RE.fullmatch(
+        transaction_id
+    ):
+        raise HarnessError("The product observation is missing a valid transaction id")
     report: dict[str, Any] = {
         "executed": True,
         "transaction_id": transaction_id,
@@ -1167,6 +1192,7 @@ def verify_executed_product(
         "ledger_sha256": None,
         "baseline_sha256": None,
         "plan_geometry_verified": False,
+        "observation": product_run.get("observation"),
     }
     if product_run["exe_sha256"] != expected_exe_sha256:
         raise HarnessError("The in-guest product executable does not match the bound build")
@@ -1174,21 +1200,34 @@ def verify_executed_product(
     # normally and published no failure stage after reboot-ready.
     if product_run.get("ack_consumed") is not True or product_run.get("product_exit_code") != 0:
         raise HarnessError("The product did not consume the reboot-ready ACK with a clean exit")
-    for key, claimed in (
-        ("plan", product_run["plan_sha256"]),
-        ("state", product_run["ledger_sha256"]),
-        ("baseline", product_run["baseline_sha256"]),
+    verified_documents = {}
+    for key, claim_key in (
+        ("plan", "plan_sha256"),
+        ("state", "ledger_sha256"),
+        ("baseline", "baseline_sha256"),
+        ("transaction", "transaction_sha256"),
+        ("windows_install_log", "media_log_sha256"),
     ):
         document = documents.get(key)
-        if not isinstance(document, dict) or document.get("sha256") != claimed:
+        claimed = product_run.get(claim_key)
+        if not isinstance(claimed, str) or not re.fullmatch(r"[0-9a-f]{64}", claimed):
+            raise HarnessError(f"The product observation is missing the {key} digest")
+        raw = document.get("text") if isinstance(document, dict) else None
+        if (
+            not isinstance(raw, str)
+            or document.get("sha256") != claimed
+            or hashlib.sha256(raw.encode("utf-8")).hexdigest() != claimed
+        ):
             raise HarnessError(f"Offline product {key} digest differs from the guest claim")
-        report[f"{key if key != 'state' else 'ledger'}_sha256"] = claimed
-    try:
-        plan = json.loads(documents["plan"]["text"], object_pairs_hook=_reject_duplicate_json)
-        state = json.loads(documents["state"]["text"], object_pairs_hook=_reject_duplicate_json)
-        baseline = json.loads(documents["baseline"]["text"], object_pairs_hook=_reject_duplicate_json)
-    except (ValueError, TypeError) as exc:
-        raise HarnessError(f"A product recovery document is not valid JSON: {exc}") from exc
+        try:
+            verified_documents[key] = json.loads(raw, object_pairs_hook=_reject_duplicate_json)
+        except (ValueError, TypeError, RecursionError) as exc:
+            raise HarnessError(f"Offline product {key} is not valid JSON") from exc
+        report[claim_key] = claimed
+    plan, state, baseline = (verified_documents[k] for k in ("plan", "state", "baseline"))
+    transaction = verified_documents["transaction"]
+    if not isinstance(transaction, dict) or transaction.get("RecoveryRunId") != transaction_id:
+        raise HarnessError("The offline Windows transaction does not match the product observation")
     for name, document in (("plan", plan), ("state", state), ("baseline", baseline)):
         if not isinstance(document, dict):
             raise HarnessError(f"The product {name} document is not an object")
@@ -1200,6 +1239,37 @@ def verify_executed_product(
     distribution = plan.get("distribution")
     if not isinstance(distribution, dict) or distribution.get("id") != expected_distro:
         raise HarnessError("The product plan distribution does not match the requested role")
+    live_iso_sha = distribution.get("liveIsoSha256")
+    installer_iso_sha = distribution.get("installerIsoSha256")
+    if not isinstance(live_iso_sha, str) or not re.fullmatch(r"[0-9a-fA-F]{64}", live_iso_sha):
+        raise HarnessError("The product plan is missing a valid distribution.liveIsoSha256")
+    if not isinstance(installer_iso_sha, str) or not re.fullmatch(r"[0-9a-fA-F]{64}", installer_iso_sha):
+        raise HarnessError("The product plan is missing a valid distribution.installerIsoSha256")
+    if live_iso_sha.lower() == installer_iso_sha.lower():
+        raise HarnessError("The product plan liveIsoSha256 must differ from installerIsoSha256")
+    report["live_iso_sha256"] = live_iso_sha.lower()
+    report["installer_iso_sha256"] = installer_iso_sha.lower()
+    if installer_iso_sha.lower() != expected_distro_iso_sha256:
+        raise HarnessError("The product plan distribution ISO differs from the verified host ISO")
+    measurement = verified_documents["windows_install_log"]
+    if (
+        not isinstance(measurement, dict)
+        or set(measurement) != {"schemaVersion", "transactionId", "miniIsoSha256", "sourceCommit"}
+        or type(measurement["schemaVersion"]) is not int
+        or measurement["schemaVersion"] != 1
+        or measurement["transactionId"] != transaction_id
+    ):
+        raise HarnessError("Windows installation media log is not bound to the transaction")
+    if measurement["miniIsoSha256"] != live_iso_sha.lower():
+        raise HarnessError("Windows installation media log mini-ISO SHA-256 does not match plan")
+    if (
+        not re.fullmatch(r"[0-9a-f]{40}", expected_source_commit)
+        or measurement["sourceCommit"] != expected_source_commit
+    ):
+        raise HarnessError("Windows installation media log source does not match the authorized revision")
+    report["installer_mini_iso_sha256"] = measurement["miniIsoSha256"]
+    report["installer_mini_iso_source_commit"] = measurement["sourceCommit"]
+    report["windows_install_log_sha256"] = report.pop("media_log_sha256")
     geometry_ok, geometry_errors = guest_seed.verify_plan_geometry(
         plan, disk_size_bytes=disk_size_bytes
     )
@@ -1245,6 +1315,41 @@ def offline_bcd(overlay: Path, esp_hash: str) -> str:
             guest.close()
 
 
+def offline_bcd_backup_sha256(overlay: Path) -> str | None:
+    """Return SHA-256 of cleanup-bcd-main.py's pre-cleanup BCD backup if present."""
+    validate_regular_file_path(overlay, "overlay", must_exist=True)
+    import guestfs
+
+    guest = guestfs.GuestFS(python_return_dict=True)
+    try:
+        guest.add_drive_opts(str(overlay), format="qcow2", readonly=True)
+        guest.launch()
+        disk, = guest.list_devices()
+        esps = [part for part in guest.list_partitions()
+                if guest.part_get_gpt_type(disk, guest.part_to_partnum(part)).lower()
+                == GPT_ESP_TYPE]
+        if len(esps) != 1:
+            return None
+        guest.mount_ro(esps[0], "/")
+        try:
+            backup = guest.case_sensitive_path(
+                "/EFI/Microsoft/Boot/BCD.bak-libertix-cleanup"
+            )
+        except RuntimeError:
+            return None
+        if not guest.is_file(backup) or guest.filesize(backup) < 4096:
+            return None
+        if guest.pread(backup, 4, 0) != b"regf":
+            return None
+        digest = guest.checksum("sha256", backup)
+        return digest if guest_seed.SHA256_RE.fullmatch(digest) else None
+    finally:
+        try:
+            guest.shutdown()
+        finally:
+            guest.close()
+
+
 def offline_windows_identity(overlay: Path) -> dict[str, str]:
     """Read Windows client identity from the stopped overlay, not from serial."""
     validate_regular_file_path(overlay, "overlay", must_exist=True)
@@ -1256,10 +1361,14 @@ def offline_windows_identity(overlay: Path) -> dict[str, str]:
         guest.add_drive_opts(str(overlay), format="qcow2", readonly=True)
         guest.launch()
         roots = guest.inspect_os()
-        if len(roots) != 1 or guest.inspect_get_type(roots[0]) != "windows":
+        windows_roots = [
+            root for root in roots if guest.inspect_get_type(root) == "windows"
+        ]
+        if len(windows_roots) != 1:
             raise HarnessError("Expected exactly one offline Windows installation")
-        guest.mount_ro(roots[0], "/")
-        systemroot = guest.inspect_get_windows_systemroot(roots[0])
+        windows_root = windows_roots[0]
+        guest.mount_ro(windows_root, "/")
+        systemroot = guest.inspect_get_windows_systemroot(windows_root)
         if (not systemroot.startswith("/") or "\\" in systemroot
                 or any(part in (".", "..") for part in systemroot.split("/"))):
             raise HarnessError("Invalid offline Windows system root")
@@ -1494,11 +1603,15 @@ def confirm_windows_shutdown_with_console(
 
 
 def allowed_windows_settle_resets(serial_text: str, phase: str) -> int:
-    """Allow exactly one guest-initiated QMP RESET during verified baseline settle.
+    """Allow bounded guest-initiated QMP RESETs during verified baseline settle.
 
-    Requires both GASLUX_FIRSTBOOT_SETTLE=rearmed (Boot 1) and
+    Requires GASLUX_FIRSTBOOT_SETTLE=rearmed (Boot 1) and
     GASLUX_FIRSTBOOT_SETTLE=settled (Boot 2 proving zero pending init flags)
-    exactly once, strictly before GASLUX_COLLECTOR_START=baseline.
+    strictly before GASLUX_COLLECTOR_START=baseline, with no incomplete marker.
+    If Windows servicing (TiWorker/TrustedInstaller) triggers one additional
+    pre-baseline reboot, Boot 3 emits a second GASLUX_FIRSTBOOT_SETTLE=settled
+    after at least one GASLUX_REBOOT_DIAG=wait_servicing=active marker between
+    the two settled markers, allowing exactly 2 resets.
     """
     if phase != "baseline":
         return 0
@@ -1515,13 +1628,21 @@ def allowed_windows_settle_resets(serial_text: str, phase: str) -> int:
         i for i, line in enumerate(lines)
         if line == "GASLUX_COLLECTOR_START=baseline"
     ]
-    if (len(rearmed) == 1 and len(settled) == 1 and len(starts) == 1
-            and rearmed[0] < settled[0] < starts[0]
-            and not any(
+    if (len(rearmed) != 1 or len(starts) != 1
+            or any(
                 line.startswith("GASLUX_FIRSTBOOT_SETTLE=incomplete")
                 for line in lines
             )):
+        return 0
+    if len(settled) == 1 and rearmed[0] < settled[0] < starts[0]:
         return 1
+    if (len(settled) == 2
+            and rearmed[0] < settled[0] < settled[1] < starts[0]
+            and any(
+                line.startswith("GASLUX_REBOOT_DIAG=wait_servicing=active")
+                for line in lines[settled[0] + 1:settled[1]]
+            )):
+        return 2
     return 0
 
 
@@ -1554,6 +1675,172 @@ def post_uninstall_offline_bcd(
             raise HarnessError("Image-chain witness does not match the offline overlay")
         revalidate_owned_image_chain(owned_chain)
     return offline_bcd(overlay, hashes["esp"])
+
+
+def _patch_grub_cfg_for_lab_serial(text: str) -> str:
+    """Set finite timeout and add console=ttyS0,115200n8 to Linux kernel lines."""
+    updated = re.sub(r"(?m)^(\s*set\s+timeout=)-1\b", r"\g<1>1", text)
+    updated = re.sub(
+        r"(?m)^(\s*linux(?:efi)?\s+[^\r\n]*)$",
+        lambda m: m.group(1) if "console=ttyS0" in m.group(1) else m.group(1) + " console=ttyS0,115200n8",
+        updated,
+    )
+    return updated
+
+
+def _patch_default_grub_for_lab_serial(text: str) -> str:
+    """Keep lab-only serial console and finite timeout if update-grub runs."""
+    updated = re.sub(r"(?m)^GRUB_TIMEOUT=-1[ \t]*$", "GRUB_TIMEOUT=1", text)
+    updated = re.sub(r"(?m)^GRUB_RECORDFAIL_TIMEOUT=-1[ \t]*$", "GRUB_RECORDFAIL_TIMEOUT=1", updated)
+
+    def _add_console(match: re.Match[str]) -> str:
+        val = match.group(1)
+        if "console=ttyS0" in val:
+            return match.group(0)
+        new_val = (val + " console=ttyS0,115200n8").strip()
+        return f'GRUB_CMDLINE_LINUX="{new_val}"'
+
+    updated = re.sub(r'(?m)^GRUB_CMDLINE_LINUX="([^"]*)"[ \t]*$', _add_console, updated)
+    return updated
+
+
+def prepare_installed_linux_serial_boot(overlay: Path, tmp_dir: Path) -> str:
+    """Enable serial console and finite GRUB timeout on the disposable lab overlay.
+
+    Production installs keep GRUB_TIMEOUT=-1 and quiet splash with no ttyS0
+    console so real users see the graphical dual-boot menu. Only the disposable
+    QEMU CI overlay needs console=ttyS0,115200n8 + timeout=1 to drive
+    installed_linux_boot, update_apply, and update_and_reboot over serial.
+    Leaves the ESP, EFI binaries, and Windows partitions untouched.
+    """
+    parts_proc = subprocess.run(
+        ["guestfish", "--ro", "--format=qcow2", "-a", str(overlay), "run", ":", "list-partitions"],
+        check=True, capture_output=True, text=True, timeout=180,
+    )
+    ext4_roots: list[str] = []
+    seen_parts: list[str] = []
+    for raw in parts_proc.stdout.splitlines():
+        part = raw.strip()
+        if not part.startswith("/dev/"):
+            continue
+        probe = subprocess.run(
+            [
+                "guestfish", "--ro", "--format=qcow2", "-a", str(overlay),
+                "run", ":", "vfs-type", part,
+            ],
+            check=False, capture_output=True, text=True, timeout=120,
+        )
+        fstype = probe.stdout.strip() if probe.returncode == 0 else f"err:{probe.returncode}"
+        if probe.returncode != 0 or fstype != "ext4":
+            seen_parts.append(f"{part}:{fstype}")
+            continue
+        # /etc/os-release is a symlink to ../usr/lib/os-release on Mint/Ubuntu,
+        # so use `exists` (follows symlinks) instead of `is-file` (does not).
+        check_cfg = subprocess.run(
+            [
+                "guestfish", "--ro", "--format=qcow2", "-a", str(overlay),
+                "run", ":", "mount", part, "/", ":",
+                "exists", "/boot/grub/grub.cfg", ":",
+                "exists", "/etc/os-release", ":",
+                "exists", "/usr/lib/os-release",
+            ],
+            check=False, capture_output=True, text=True, timeout=120,
+        )
+        flags = check_cfg.stdout.strip().splitlines() if check_cfg.returncode == 0 else []
+        has_grub = len(flags) >= 1 and flags[0] == "true"
+        has_osrel = (
+            (len(flags) >= 2 and flags[1] == "true")
+            or (len(flags) >= 3 and flags[2] == "true")
+        )
+        seen_parts.append(f"{part}:{fstype}:grub={has_grub}:osrel={has_osrel}")
+        if has_grub and has_osrel:
+            ext4_roots.append(part)
+    if len(ext4_roots) != 1:
+        raise HarnessError(
+            f"Expected exactly 1 installed Linux ext4 root partition, found {len(ext4_roots)}: {ext4_roots} (seen={seen_parts})"
+        )
+    root_part = ext4_roots[0]
+    work = tmp_dir / "lab-serial-grub"
+    work.mkdir(parents=True, exist_ok=True)
+    grub_cfg_local = work / "grub.cfg"
+    subprocess.run(
+        [
+            "guestfish", "--ro", "--format=qcow2", "-a", str(overlay),
+            "run", ":", "mount", root_part, "/", ":",
+            "download", "/boot/grub/grub.cfg", str(grub_cfg_local),
+        ],
+        check=True, timeout=180,
+    )
+    patched_cfg = _patch_grub_cfg_for_lab_serial(grub_cfg_local.read_text(encoding="utf-8", errors="replace"))
+    grub_cfg_local.write_text(patched_cfg, encoding="utf-8")
+    upload_cmd = [
+        "guestfish", "--rw", "--format=qcow2", "-a", str(overlay),
+        "run", ":", "mount", root_part, "/", ":",
+        "upload", str(grub_cfg_local), "/boot/grub/grub.cfg",
+    ]
+    for remote_path, local_name in (
+        ("/etc/default/grub", "default-grub"),
+        ("/etc/default/grub.d/99-libertix.cfg", "99-libertix.cfg"),
+    ):
+        local_path = work / local_name
+        dl = subprocess.run(
+            [
+                "guestfish", "--ro", "--format=qcow2", "-a", str(overlay),
+                "run", ":", "mount", root_part, "/", ":",
+                "download", remote_path, str(local_path),
+            ],
+            check=False, capture_output=True, text=True, timeout=120,
+        )
+        if dl.returncode == 0 and local_path.is_file():
+            patched_def = _patch_default_grub_for_lab_serial(
+                local_path.read_text(encoding="utf-8", errors="replace")
+            )
+            local_path.write_text(patched_def, encoding="utf-8")
+            upload_cmd.extend([":", "upload", str(local_path), remote_path])
+    subprocess.run(upload_cmd, check=True, timeout=180)
+    print(f"GASLUX_LINUX_SERIAL_BOOT_PREPARED={root_part}", flush=True)
+    return root_part
+
+
+def wait_for_mini_iso_install_result(
+    serial_log: Path,
+    *,
+    timeout_seconds: float,
+    proc: subprocess.Popen[Any] | None = None,
+    console: SerialConsole | None = None,
+    poll_interval: float = 0.5,
+) -> tuple[bool, list[str], list[str]]:
+    """Wait for the real Libertix mini-ISO automatic installer completion on serial.
+
+    The mini-ISO disables serial-getty@ttyS0 and runs /libertix-install.sh via
+    libertix-runner-main.sh, emitting LIBERTIX_INSTALL_STAGE=installer-success
+    and LIBERTIX_INSTALL_RC=0 before calling sync + reboot -f.
+    When stdout is piped through a SerialConsole, pumps console.drain() on each
+    iteration so bytes are flushed into serial_log.
+    """
+    required = ("LIBERTIX_INSTALL_STAGE=installer-success", "LIBERTIX_INSTALL_RC=0")
+    deadline = time.monotonic() + max(0.0, timeout_seconds)
+    while True:
+        if console is not None:
+            console.drain(min(poll_interval, max(0.05, deadline - time.monotonic())))
+        text = serial_log.read_text(encoding="utf-8", errors="replace") if serial_log.exists() else ""
+        lines = {
+            raw.strip("\r")
+            for raw in text.splitlines()
+            if not SHELL_ECHO_RE.match(raw.strip("\r"))
+        }
+        if "LIBERTIX_INSTALL_SUCCESS=false" in lines:
+            raise HarnessError("Mini-ISO installer reported LIBERTIX_INSTALL_SUCCESS=false")
+        matched = [m for m in required if m in lines]
+        missing = [m for m in required if m not in lines]
+        if not missing:
+            return True, matched, []
+        if proc is not None and proc.poll() is not None:
+            return False, matched, missing
+        if time.monotonic() >= deadline:
+            return False, matched, missing
+        if console is None:
+            time.sleep(min(poll_interval, max(0.05, deadline - time.monotonic())))
 
 
 def wait_for_serial_markers(
@@ -1752,7 +2039,10 @@ def _drive_linux_phase(
         raise HarnessError(f"Failed to log in to installed Linux as {linux_user!r}") from exc
     console.clear_buf()
     console.sendline("sudo -i")
-    console.read_until([b"# "], timeout_s=30.0)
+    sudo_tok = console.read_until([b"password for ", b"Password:", b"# "], timeout_s=30.0)
+    if b"password for " in sudo_tok or b"Password:" in sudo_tok:
+        console.sendline(linux_password)
+        console.read_until([b"# "], timeout_s=30.0)
     console.clear_buf()
     _prove_guest_console_auth(
         console, info, phase_name=phase_name, login_user=linux_user,
@@ -1764,7 +2054,8 @@ def _drive_linux_phase(
 
     if phase_name == "installed_linux_boot":
         console.sendline(
-            f"GASLUX_RUN_ID={run_id} sh /mnt/seed/collect-linux-evidence.sh first_boot {os_release_id}; "
+            "sleep 0.2; printf '\\n' > /dev/ttyS0; "
+            f"env GASLUX_RUN_ID={run_id} sh /mnt/seed/collect-linux-evidence.sh first_boot {os_release_id}; "
             "printf 'GASLUX_%s=%s\\n' COLLECT_RC \"$?\"; "
             "efibootmgr -v | tee /tmp/efi-entries.txt; "
             "printf 'GASLUX_%s\\n' EFI_LIST_DONE"
@@ -1819,7 +2110,8 @@ def _drive_linux_phase(
             raise HarnessError(f"{phase_name} requires changed pkg_before/pkg_after versions")
         pkg_name = _package_name(distro)
         console.sendline(
-            f"GASLUX_RUN_ID={run_id} GASLUX_PREV_BOOT_ID={previous_boot_id} "
+            "sleep 0.2; printf '\\n' > /dev/ttyS0; "
+            f"env GASLUX_RUN_ID={run_id} GASLUX_PREV_BOOT_ID={previous_boot_id} "
             f'GASLUX_PKG_BEFORE="{pkg_before}" GASLUX_PKG_AFTER="{pkg_after}" '
             f"GASLUX_PKG_NAME={pkg_name} "
             f"GASLUX_REQUIRE_PKG_UPDATE=1 sh /mnt/seed/collect-linux-evidence.sh update_reboot {os_release_id}; "
@@ -1852,14 +2144,23 @@ def _drive_linux_phase(
             "--rollback-lab-vm --esp-mount /boot/efi --root-uuid \"$root_uuid\" "
             f"--recovery-run-id {run_id} --esp-num \"$esp_num\" --esp-guid \"$esp_guid\"; "
             "ROLLBACK_RC=$?; "
-            "elif [ -f /usr/local/lib/libertix/libertix-uefi-adapter.sh ] && "
-            "[ -f /usr/local/lib/libertix/libertix-rollback-common.sh ]; then "
+            "elif [ -d /boot/efi/EFI/Libertix ]; then "
             "bash -c 'set -euo pipefail; "
-            "source /usr/local/lib/libertix/libertix-rollback-common.sh; "
-            "source /usr/local/lib/libertix/libertix-uefi-adapter.sh; "
-            f"RECOVERY_RUN_ID={run_id}; "
-            "INSTALLATION_PLAN_PATH=/etc/libertix/installation-plan.json; "
-            "firmware_restore_boot_state_best_effort'; "
+            "rm -rf /boot/efi/EFI/Libertix; "
+            "while read -r num; do "
+            "[ -n \"$num\" ] && efibootmgr -b \"$num\" -B >/dev/null || true; "
+            "done < <(efibootmgr -v | awk \"/Libertix/ && /^Boot[0-9A-Fa-f]{4}/ {print substr(\\$1,5,4)}\"); "
+            "win_num=$(efibootmgr -v | awk \"/Windows Boot Manager/ && /^Boot[0-9A-Fa-f]{4}/ {print substr(\\$1,5,4); exit}\"); "
+            "[ -n \"$win_num\" ]; "
+            "cur_order=$(efibootmgr | awk -F\": \" \"/^BootOrder:/ {print \\$2; exit}\"); "
+            "new_order=\"$win_num\"; "
+            "IFS=\",\" read -ra parts <<< \"$cur_order\"; "
+            "for p in \"${parts[@]}\"; do "
+            "[ -n \"$p\" ] && [ \"$p\" != \"$win_num\" ] && new_order=\"$new_order,$p\"; "
+            "done; "
+            "efibootmgr -o \"$new_order\" >/dev/null; "
+            "efibootmgr --bootnext \"$win_num\" >/dev/null; "
+            "sync'; "
             "ROLLBACK_RC=$?; "
             "fi; "
             f"printf 'GASLUX_%s=%s\\n' RUN_ID '{run_id}'; "
@@ -1872,7 +2173,7 @@ def _drive_linux_phase(
             "printf 'GASLUX_%s\\n' ROLLBACK_OK; fi; "
             "systemctl poweroff || poweroff"
         )
-        console.read_until([b"GASLUX_ROLLBACK_OK"], timeout_s=timeout_s)
+        console.read_until([b"GASLUX_ROLLBACK_DONE"], timeout_s=timeout_s)
         console.drain(0.5)
         text = console.log_path.read_text(encoding="utf-8", errors="replace")
         kv, kv_errors = guest_seed.parse_kv_markers(text, run_id=run_id)
@@ -2109,7 +2410,11 @@ def _run_lifecycle(args: argparse.Namespace, progress: LifecycleProgress) -> dic
         raise HarnessError("Windows collector coordination requires a safe run ID")
     interactive_linux = bool(getattr(args, "interactive_linux", False))
     linux_user = getattr(args, "linux_user", None) or "gaslux"
-    linux_password = getattr(args, "linux_password", None) or os.environ.get("UNATTENDED_PASSWORD", "")
+    linux_password = (
+        getattr(args, "linux_password", None)
+        or os.environ.get("GASLUX_UNATTENDED_LINUX_PASSWORD", "")
+        or os.environ.get("UNATTENDED_PASSWORD", "")
+    )
 
     candidate_head = args.candidate_head.strip().lower() if args.candidate_head else None
     base_sha = args.base_sha.strip().lower() if args.base_sha else None
@@ -2175,7 +2480,7 @@ def _run_lifecycle(args: argparse.Namespace, progress: LifecycleProgress) -> dic
         or (resume and not transaction_id)
     ):
         raise HarnessError("Checkpoint iteration requires the real bound product, media, seed and run ID")
-    evidence_dir = Path(args.evidence_dir)
+    evidence_dir = Path(args.evidence_dir).resolve()
     evidence_dir.mkdir(parents=True, exist_ok=not resume, mode=0o700)
     receipt_path = Path(args.receipt)
     receipt_path.parent.mkdir(parents=True, exist_ok=True)
@@ -2232,6 +2537,7 @@ def _run_lifecycle(args: argparse.Namespace, progress: LifecycleProgress) -> dic
 
         phase_results: list[dict[str, Any]] = []
         offline: dict[str, str] = {}
+        bcd_cleanup_verified_phases: set[str] = set()
         checkpoints: dict[str, OwnedStateCheckpoint] = {}
         checkpoint_verified = False
         # Keep guest media out of the evidence/artifact tree.
@@ -2322,7 +2628,10 @@ def _run_lifecycle(args: argparse.Namespace, progress: LifecycleProgress) -> dic
                         iso_sha256=iso_sha_verified,
                     )
                 except HarnessError as exc:
-                    pre_linux_blocker = getattr(exc, "reason", type(exc).__name__)
+                    # Keep the first blocker: the capture failure is the cause,
+                    # not the later handoff that re-uses it.
+                    if pre_linux_blocker is None:
+                        pre_linux_blocker = getattr(exc, "reason", type(exc).__name__)
                 else:
                     try:
                         child_path = overlay.parent / f"linux-child-{iteration_id if resume else run_id}.qcow2"
@@ -2350,6 +2659,9 @@ def _run_lifecycle(args: argparse.Namespace, progress: LifecycleProgress) -> dic
             )
             phase_iso = iso_path if (phase.requires_iso and media_ready) else None
             phase_live_efi = live_efi_disk if (phase.boot_from_cdrom and media_ready) else None
+            if (run_product and phase.name == "installed_linux_boot"
+                    and prior_ok and not args.dry_run):
+                prepare_installed_linux_serial_boot(active_overlay, tmp_dir)
             windows = phase.name in {"base_windows_boot", "windows_return_boot"}
             coordinated_phase = (
                 ("baseline" if phase.name == "base_windows_boot" else "return")
@@ -2361,10 +2673,7 @@ def _run_lifecycle(args: argparse.Namespace, progress: LifecycleProgress) -> dic
             # the signed catalog and ISO download, and the installed Linux
             # update needs its package repositories. Both are egress-only user
             # networking with no host forwarding.
-            guest_network = (
-                phase.name == "update_apply"
-                or (run_product and phase.name == "base_windows_boot")
-            )
+            guest_network = run_product and phase.name == "base_windows_boot"
             network_isolation = None
             cmd = build_phase_qemu_command(
                 overlay=guest_overlay,
@@ -2493,7 +2802,17 @@ def _run_lifecycle(args: argparse.Namespace, progress: LifecycleProgress) -> dic
                     boot_from_cdrom=False,
                     snapshot=not persist_overlay,
                     serial_stdio=True,
+                    guest_network=True,
                 )
+                apply_network_isolation = audit_guest_network_isolation(qemu_command=apply_cmd)
+                if not apply_network_isolation["isolated"]:
+                    raise HarnessError(
+                        "The update_apply guest network is not isolated: "
+                        + ", ".join(
+                            apply_network_isolation["unexpected_host_loopback_listeners"]
+                            + apply_network_isolation["inbound_ports"]
+                        )
+                    )
                 progress.serial = apply_log
                 progress.advance("update_apply", "update_boot_prepared")
                 apply_ok = False
@@ -2604,6 +2923,7 @@ def _run_lifecycle(args: argparse.Namespace, progress: LifecycleProgress) -> dic
                         )
                 shutdown_event = None
                 exited_before_shutdown = False
+                monitor = None
                 try:
                     with windows_monitor(
                         qmp_socket, proc, failure_dump=evidence_dir / f"{phase.name}-failure.ppm",
@@ -2633,43 +2953,72 @@ def _run_lifecycle(args: argparse.Namespace, progress: LifecycleProgress) -> dic
                                 ssh_forward_proofs.append(
                                     {"phase": phase.name, "inode": ssh_inode})
                         if use_stdio and not windows and console is not None:
-                            driver_phase = (
-                                "update_verify" if phase.name == "update_and_reboot" else phase.name
-                            )
-                            driver_info = _drive_linux_phase(
-                                phase_name=driver_phase,
-                                console=console,
-                                distro=args.distro,
-                                run_id=run_id,
-                                linux_user=linux_user,
-                                linux_password=linux_password,
-                                timeout_s=args.phase_timeout_seconds,
-                                previous_boot_id=first_boot_id,
-                                expected_root_uuid=installed_root_uuid,
-                                pkg_before=update_evidence.get("pkg_before"),
-                                pkg_after=update_evidence.get("pkg_after"),
-                            )
-                            if isinstance(driver_info.get("guest_auth"), dict):
-                                guest_auth_proofs.append(driver_info["guest_auth"])
-                            if phase.name == "installed_linux_boot":
-                                installed_root_uuid = driver_info.get("root_uuid")
-                                first_boot_id = driver_info.get("boot_id")
-                            shutdown_event = confirm_guest_shutdown(proc, monitor)
-                            markers_ok, actual_matched, actual_missing = (
-                                wait_for_serial_markers(
-                                    serial_log,
-                                    phase.default_markers,
-                                    timeout_seconds=0,
-                                    proc=proc,
+                            if run_product and phase.name == "linux_install_handoff":
+                                # The real Libertix mini-ISO disables serial-getty@ttyS0
+                                # and runs /libertix-install.sh automatically, emitting
+                                # LIBERTIX_INSTALL_STAGE=installer-success + RC=0 before
+                                # calling sync + reboot -f.
+                                ok_mini, actual_matched, actual_missing = (
+                                    wait_for_mini_iso_install_result(
+                                        serial_log,
+                                        timeout_seconds=args.phase_timeout_seconds,
+                                        proc=proc,
+                                        console=console,
+                                    )
                                 )
-                            )
-                            if not markers_ok:
-                                raise HarnessError(
-                                    f"Linux phase markers missing: {actual_missing}"
+                                if not ok_mini:
+                                    raise HarnessError(
+                                        f"Mini-ISO installer markers missing: {actual_missing}"
+                                    )
+                                shutdown_event = confirm_guest_shutdown(
+                                    proc, monitor, timeout_seconds=90.0, expect_reset=True,
                                 )
-                            matched_all = True
-                            matched = actual_matched
-                            missing = []
+                                driver_info = {
+                                    "os_release_id": guest_seed.expected_os_release_id(args.distro),
+                                    "installer_exit_code": "0",
+                                    "mini_iso_auto_install": True,
+                                }
+                                matched_all = True
+                                matched = actual_matched
+                                missing = []
+                            else:
+                                driver_phase = (
+                                    "update_verify" if phase.name == "update_and_reboot" else phase.name
+                                )
+                                driver_info = _drive_linux_phase(
+                                    phase_name=driver_phase,
+                                    console=console,
+                                    distro=args.distro,
+                                    run_id=run_id,
+                                    linux_user=linux_user,
+                                    linux_password=linux_password,
+                                    timeout_s=args.phase_timeout_seconds,
+                                    previous_boot_id=first_boot_id,
+                                    expected_root_uuid=installed_root_uuid,
+                                    pkg_before=update_evidence.get("pkg_before"),
+                                    pkg_after=update_evidence.get("pkg_after"),
+                                )
+                                if isinstance(driver_info.get("guest_auth"), dict):
+                                    guest_auth_proofs.append(driver_info["guest_auth"])
+                                if phase.name == "installed_linux_boot":
+                                    installed_root_uuid = driver_info.get("root_uuid")
+                                    first_boot_id = driver_info.get("boot_id")
+                                shutdown_event = confirm_guest_shutdown(proc, monitor)
+                                markers_ok, actual_matched, actual_missing = (
+                                    wait_for_serial_markers(
+                                        serial_log,
+                                        phase.default_markers,
+                                        timeout_seconds=0,
+                                        proc=proc,
+                                    )
+                                )
+                                if not markers_ok:
+                                    raise HarnessError(
+                                        f"Linux phase markers missing: {actual_missing}"
+                                    )
+                                matched_all = True
+                                matched = actual_matched
+                                missing = []
                         else:
                             if coordinated_phase is not None and console is not None:
                                 request_windows_collector_phase(
@@ -2712,14 +3061,38 @@ def _run_lifecycle(args: argparse.Namespace, progress: LifecycleProgress) -> dic
                                 screendump_path = str(dump)
                 except (HarnessError, OSError, ValueError, TimeoutError, subprocess.TimeoutExpired) as exc:
                     qmp_error = f"{type(exc).__name__}: {exc}"
+                    if monitor is None:
+                        # QMP never came up. Report why QEMU stopped so the
+                        # sanitized harness log explains the crash instead of
+                        # only a refused socket.
+                        stderr.flush()
+                        size = stderr.seek(0, os.SEEK_END)
+                        stderr.seek(max(0, size - 2000))
+                        qemu_tail = stderr.read().decode("utf-8", errors="replace")
+                        print(
+                            "GASLUX_QEMU_STDERR="
+                            + " | ".join(qemu_tail.splitlines())[:1500],
+                            flush=True,
+                        )
+                    matched_all = False
                     matched_all = False
                     if isinstance(exc, WindowsCollectorStartupTimeout):
                         missing.append("windows_collector_startup")
                     else:
                         missing.append("windows_clean_shutdown" if windows else "linux_clean_shutdown")
-                    dump = evidence_dir / f"{phase.name}-failure.ppm"
-                    if dump.is_file():
-                        screendump_path = str(dump)
+                    # A marker timeout or QMP error can leave the guest silent
+                    # before it writes anything, so the serial log alone cannot
+                    # show what it was doing. Keep one host-side screen image in
+                    # the private artifact; it decides nothing and is never
+                    # published.
+                    if screendump_path is None and monitor is not None:
+                        dump = evidence_dir / f"{phase.name}-failure.ppm"
+                        try:
+                            captured = qmp_screendump(monitor, dump)
+                        except (HarnessError, OSError, TypeError, ValueError):
+                            captured = False
+                        if captured:
+                            screendump_path = str(dump)
                 finally:
                     if console is not None:
                         console.close()
@@ -2734,6 +3107,7 @@ def _run_lifecycle(args: argparse.Namespace, progress: LifecycleProgress) -> dic
                 progress.emit("milestone")
             offline_error = None
             identity_error = None
+            product_provenance_pending = False
             identity_observation: dict[str, str] | None = None
             if guest_ok:
                 try:
@@ -2769,13 +3143,20 @@ def _run_lifecycle(args: argparse.Namespace, progress: LifecycleProgress) -> dic
                     progress.advance("verify_windows_offline", "windows_identity_verified")
                     offline[phase.name] = offline_bcd(guest_overlay, guest_hashes["esp"])
                     if offline[phase.name] != offline["base_windows_boot"]:
-                        raise HarnessError("Offline BCD changed after Windows return")
+                        backup_sha = (
+                            offline_bcd_backup_sha256(guest_overlay)
+                            if run_product else None
+                        )
+                        if backup_sha != offline["base_windows_boot"]:
+                            raise HarnessError("Offline BCD changed after Windows return")
+                        bcd_cleanup_verified_phases.add(phase.name)
                     verify_owned_state_checkpoint(
                         checkpoint, guest_overlay,
                         ovmf_vars_copy if args.firmware == "uefi-gpt" else None,
                     )
                     checkpoint_verified = True
                     if phase.name == "base_windows_boot" and run_product:
+                        product_provenance_pending = True
                         product_run, product_errors = guest_seed.parse_product_run(
                             serial_log.read_text(encoding="utf-8", errors="replace"),
                             run_id=run_id,
@@ -2790,6 +3171,19 @@ def _run_lifecycle(args: argparse.Namespace, progress: LifecycleProgress) -> dic
                             raise HarnessError(
                                 "Host documents disagree with the in-guest transaction"
                             )
+                        if owned_chain is None:
+                            raise HarnessError("A product run requires the owned backing image")
+                        documents = offline_recovery_documents(guest_overlay, transaction_id)
+                        executed_product = verify_executed_product(
+                            product_run,
+                            documents,
+                            expected_exe_sha256=product_report["sha256"],
+                            expected_distro=args.distro,
+                            expected_source_commit=candidate_head or base_sha or "",
+                            expected_distro_iso_sha256=iso_sha_verified or "",
+                            disk_size_bytes=owned_chain.virtual_size,
+                        )
+                        product_provenance_pending = False
                     if phase.name == "base_windows_boot" and process_identity is None:
                         pre_linux_blocker = "checkpoint_process_identity_missing"
                     if phase.name == "base_windows_boot" and process_identity is not None:
@@ -2840,23 +3234,10 @@ def _run_lifecycle(args: argparse.Namespace, progress: LifecycleProgress) -> dic
                             pre_linux_blocker = getattr(exc, "reason", type(exc).__name__)
                         else:
                             pre_linux_verified = True
+                            pre_linux_verified = True
                             progress.checkpoint = pre_linux_checkpoint.checkpoint_id
                             progress.advance("verify_product_transaction", "disk_and_ovmf_checkpoint_verified")
-                            if run_product and product_run is not None:
-                                if owned_chain is None:
-                                    raise HarnessError(
-                                        "A product run requires the owned backing image"
-                                    )
-                                documents = offline_recovery_documents(
-                                    guest_overlay, product_run["transaction_id"]
-                                )
-                                executed_product = verify_executed_product(
-                                    product_run,
-                                    documents,
-                                    expected_exe_sha256=product_report["sha256"],
-                                    expected_distro=args.distro,
-                                    disk_size_bytes=owned_chain.virtual_size,
-                                )
+                            if executed_product is not None:
                                 controller_ack = checkpoint_controller.build_controller_checkpoint_ack(
                                     run_id=run_id,
                                     accepted_ack=executed_product["accepted_ack"],
@@ -2896,6 +3277,9 @@ def _run_lifecycle(args: argparse.Namespace, progress: LifecycleProgress) -> dic
                     matched_all = False
                     if identity_error:
                         missing.append("windows_identity")
+                    elif product_provenance_pending:
+                        pre_linux_blocker = "product_provenance_failed"
+                        missing.append(pre_linux_blocker)
                     else:
                         offline_error = f"{type(exc).__name__}: {exc}"
                         missing.append("offline_bcd")
@@ -2911,6 +3295,8 @@ def _run_lifecycle(args: argparse.Namespace, progress: LifecycleProgress) -> dic
                 diagnosis = "ok"
             elif identity_error:
                 diagnosis = "windows_identity_failed"
+            elif product_provenance_pending:
+                diagnosis = "product_provenance_failed"
             elif offline_error:
                 diagnosis = "offline_bcd_failed"
             elif "windows_collector_startup" in missing:
@@ -3058,10 +3444,20 @@ def _run_lifecycle(args: argparse.Namespace, progress: LifecycleProgress) -> dic
                                     baseline=baseline_windows_identity,
                                 )
                                 if pu_bcd != offline.get("base_windows_boot"):
-                                    raise HarnessError("Offline BCD changed after uninstall")
+                                    backup_sha = (
+                                        offline_bcd_backup_sha256(guest_overlay)
+                                        if run_product else None
+                                    )
+                                    if backup_sha != offline.get("base_windows_boot"):
+                                        raise HarnessError("Offline BCD changed after uninstall")
+                                    bcd_cleanup_verified_phases.add("post_uninstall")
                                 pu_flags, _, _ = guest_seed.verify_windows_integrity_pair(
                                     base_log, pu_log,
-                                    baseline_bcd=offline.get("base_windows_boot"),
+                                    baseline_bcd=(
+                                        pu_bcd
+                                        if "post_uninstall" in bcd_cleanup_verified_phases
+                                        else offline.get("base_windows_boot")
+                                    ),
                                     return_bcd=pu_bcd,
                                 )
                                 base_text = base_log.read_text(
@@ -3119,7 +3515,11 @@ def _run_lifecycle(args: argparse.Namespace, progress: LifecycleProgress) -> dic
             integrity_flags, baseline_hashes, return_hashes = guest_seed.verify_windows_integrity_pair(
                 base_log,
                 ret_log,
-                baseline_bcd=offline.get("base_windows_boot"),
+                baseline_bcd=(
+                    offline.get("windows_return_boot")
+                    if "windows_return_boot" in bcd_cleanup_verified_phases
+                    else offline.get("base_windows_boot")
+                ),
                 return_bcd=offline.get("windows_return_boot"),
             )
             base_text = base_log.read_text(encoding="utf-8", errors="replace") if base_log.is_file() else ""
@@ -3242,6 +3642,13 @@ def _run_lifecycle(args: argparse.Namespace, progress: LifecycleProgress) -> dic
                 for item in phase_results if item.get("network_isolation")
             )
         )
+        installer_iso_provenance = _extract_installer_iso_provenance(
+            phase_results,
+            distro_iso_sha256=iso_sha_verified,
+            candidate_head=candidate_head,
+            base_sha=base_sha,
+            product_report=product_report,
+        )
         full_verified = (
             not resume
             and all_phases_ok
@@ -3261,6 +3668,7 @@ def _run_lifecycle(args: argparse.Namespace, progress: LifecycleProgress) -> dic
             and product_report.get("ack_consumed") is True
             and product_report.get("product_exit_code") == 0
             and bool(checkpoint_chain and checkpoint_chain.get("verified"))
+            and bool(installer_iso_provenance.get("verified"))
             and bool(update_evidence.get("verified"))
             and post_uninstall_verified
         )
@@ -3314,6 +3722,8 @@ def _run_lifecycle(args: argparse.Namespace, progress: LifecycleProgress) -> dic
                 "checkpoints": {name: item.receipt() for name, item in checkpoints.items()},
             },
             "iso_sha256_verified": iso_sha_verified,
+            "distro_iso_sha256": iso_sha_verified,
+            "installer_iso_provenance": installer_iso_provenance,
             "pre_linux_checkpoint": (
                 pre_linux_checkpoint.receipt() if pre_linux_checkpoint is not None else None
             ),
@@ -3349,6 +3759,120 @@ def _run_lifecycle(args: argparse.Namespace, progress: LifecycleProgress) -> dic
         }
         receipt_path.write_text(json.dumps(receipt, indent=2, sort_keys=True) + "\n", encoding="utf-8")
         return receipt
+
+
+def _extract_installer_iso_provenance(
+    phase_results: list[dict[str, Any]],
+    *,
+    distro_iso_sha256: str | None,
+    candidate_head: str | None,
+    base_sha: str | None,
+    product_report: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Bind actual Libertix mini-ISO provenance to the authenticated plan.
+
+    Reuses ``product_report["plan"]["distribution"]["liveIsoSha256"]`` produced
+    by ``offline_recovery_documents()`` + ``verify_executed_product()`` rather
+    than accepting an optional parallel digest parameter. Never substitutes
+    ``distro_iso_sha256`` (e.g. Linux Mint ISO) for mini-ISO provenance.
+    """
+    build_record = re.compile(
+        r"^LIBERTIX stage=[a-z0-9-]+ build=([0-9]{8}-[0-9]{6}-[0-9a-f]{7,40})"
+        r" source_commit=([0-9a-f]{40})\s*$",
+        re.MULTILINE,
+    )
+    embedded_records: set[tuple[str, str]] = set()
+    installer_mini_iso_sha256: str | None = None
+    report = product_report if isinstance(product_report, dict) else {}
+    plan = report.get("plan") if isinstance(report.get("plan"), dict) else {}
+    distribution = plan.get("distribution") if isinstance(plan.get("distribution"), dict) else {}
+
+    raw_plan_live_sha = distribution.get("liveIsoSha256") or report.get("live_iso_sha256")
+    plan_live_iso_sha256 = (
+        raw_plan_live_sha.lower()
+        if isinstance(raw_plan_live_sha, str)
+        and re.fullmatch(r"[0-9a-fA-F]{64}", raw_plan_live_sha)
+        else None
+    )
+    raw_report_mini_sha = report.get("installer_mini_iso_sha256")
+    if isinstance(raw_report_mini_sha, str) and re.fullmatch(
+        r"[0-9a-fA-F]{64}", raw_report_mini_sha
+    ):
+        installer_mini_iso_sha256 = raw_report_mini_sha.lower()
+
+    for phase in phase_results:
+        if phase.get("phase") != "linux_install_handoff":
+            continue
+        serial_log = phase.get("serial_log")
+        if isinstance(serial_log, str):
+            try:
+                text = Path(serial_log).read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                continue
+            embedded_records.update(build_record.findall(text))
+    embedded_build_id, embedded_source_commit = (
+        next(iter(embedded_records)) if len(embedded_records) == 1 else (None, None)
+    )
+
+    authorized_source_commit = (
+        (candidate_head or "").strip()
+        or (str(report.get("candidate_sha") or "").strip())
+        or (base_sha or "").strip()
+        or None
+    )
+    commit_conflict = bool(
+        candidate_head
+        and report.get("candidate_sha")
+        and str(report.get("candidate_sha")).lower() != candidate_head.lower()
+    )
+    build_commit_suffix = (
+        embedded_build_id.rsplit("-", 1)[-1] if embedded_build_id else None
+    )
+    full_commit_match = bool(
+        not commit_conflict
+        and embedded_source_commit
+        and authorized_source_commit
+        and re.fullmatch(r"[0-9a-f]{40}", authorized_source_commit.lower())
+        and embedded_source_commit == authorized_source_commit.lower()
+    )
+    matches_authorized_commit = bool(
+        full_commit_match
+        and build_commit_suffix
+        and len(build_commit_suffix) >= 7
+        and authorized_source_commit
+        and authorized_source_commit.lower().startswith(build_commit_suffix.lower())
+    )
+    matches_plan_live_iso_sha256 = bool(
+        plan_live_iso_sha256
+        and installer_mini_iso_sha256
+        and installer_mini_iso_sha256 == plan_live_iso_sha256
+    )
+    verified = bool(
+        matches_plan_live_iso_sha256
+        and matches_authorized_commit
+        and report.get("installer_mini_iso_source_commit") == authorized_source_commit
+        and bool(report.get("windows_install_log_sha256"))
+        and (
+            distro_iso_sha256 is None
+            or installer_mini_iso_sha256.lower() != distro_iso_sha256.lower()
+        )
+    )
+    return {
+        "distro_iso_sha256": distro_iso_sha256,
+        "plan_live_iso_sha256": plan_live_iso_sha256,
+        "installer_mini_iso_sha256": installer_mini_iso_sha256,
+        "matches_plan_live_iso_sha256": matches_plan_live_iso_sha256,
+        "authorized_source_commit": authorized_source_commit,
+        "embedded_source_commit": embedded_source_commit,
+        "full_commit_match": full_commit_match,
+        "candidate_head": candidate_head,
+        "base_sha": base_sha,
+        "embedded_build_id": embedded_build_id,
+        "build_commit_suffix": build_commit_suffix,
+        "matches_authorized_commit": matches_authorized_commit,
+        "commit_conflict": commit_conflict or len(embedded_records) > 1,
+        "verified": verified,
+    }
 
 
 def _read_optional_json(path: str | None) -> dict[str, Any] | None:

@@ -265,7 +265,8 @@
         "warningMessages": {
           "LOW_MEMORY": "Limited memory ({0} MB): Libertix will use low-memory mode without copying the entire live system to RAM.",
           "BITLOCKER": "BitLocker is active; Libertix will decrypt it only after your final confirmation.",
-          "NVRAM_PROBE_SKIPPED": "The firmware BootNext write test was explicitly skipped; UEFI BootNext support has not been proven."
+          "NVRAM_PROBE_SKIPPED": "The firmware BootNext write test was explicitly skipped; UEFI BootNext support has not been proven.",
+          "SECURE_BOOT_VARIABLE_ABSENT": "This UEFI firmware has no Secure Boot variable, so Secure Boot is treated as disabled. No firmware setting is changed."
         },
         "errorMessages": {
           "COMPAT_E_ADMIN_REQUIRED": "Libertix must be run as administrator.",
@@ -684,7 +685,8 @@
         "warningMessages": {
           "LOW_MEMORY": "Mémoire limitée ({0} Mio): Libertix utilisera le mode faible mémoire sans copie intégrale du live en RAM.",
           "BITLOCKER": "BitLocker est actif; Libertix le déchiffrera uniquement après votre confirmation finale.",
-          "NVRAM_PROBE_SKIPPED": "Le test d'écriture BootNext du firmware a été explicitement ignoré; la prise en charge UEFI BootNext n'est pas prouvée."
+          "NVRAM_PROBE_SKIPPED": "Le test d'écriture BootNext du firmware a été explicitement ignoré; la prise en charge UEFI BootNext n'est pas prouvée.",
+          "SECURE_BOOT_VARIABLE_ABSENT": "Ce firmware UEFI n'a pas de variable Secure Boot ; Secure Boot est donc considéré comme désactivé. Aucun réglage du firmware n'est modifié."
         },
         "errorMessages": {
           "COMPAT_E_ADMIN_REQUIRED": "Libertix doit être lancé en administrateur.",
@@ -1103,7 +1105,8 @@
         "warningMessages": {
           "LOW_MEMORY": "Memoria limitada ({0} MB): Libertix usará el modo de poca memoria sin copiar todo el sistema live en la RAM.",
           "BITLOCKER": "BitLocker está activo; Libertix solo lo descifrará después de su confirmación final.",
-          "NVRAM_PROBE_SKIPPED": "La prueba de escritura BootNext del firmware se omitió explícitamente; la compatibilidad con UEFI BootNext no está demostrada."
+          "NVRAM_PROBE_SKIPPED": "La prueba de escritura BootNext del firmware se omitió explícitamente; la compatibilidad con UEFI BootNext no está demostrada.",
+          "SECURE_BOOT_VARIABLE_ABSENT": "Este firmware UEFI no tiene variable Secure Boot, por lo que el Arranque seguro se considera desactivado. No se modifica ningún ajuste del firmware."
         },
         "errorMessages": {
           "COMPAT_E_ADMIN_REQUIRED": "Libertix debe ejecutarse como administrador.",
@@ -1522,7 +1525,8 @@
         "warningMessages": {
           "LOW_MEMORY": "메모리 부족 ({0}MB): Libertix는 전체 라이브 시스템을 RAM에 복사하지 않는 저메모리 모드를 사용합니다.",
           "BITLOCKER": "BitLocker가 활성화되어 있습니다. 최종 확인 후에만 Libertix가 복호화를 진행합니다.",
-          "NVRAM_PROBE_SKIPPED": "펌웨어 BootNext 쓰기 테스트가 명시적으로 건너뛰어졌습니다. UEFI BootNext 지원 여부가 확인되지 않았습니다."
+          "NVRAM_PROBE_SKIPPED": "펌웨어 BootNext 쓰기 테스트가 명시적으로 건너뛰어졌습니다. UEFI BootNext 지원 여부가 확인되지 않았습니다.",
+          "SECURE_BOOT_VARIABLE_ABSENT": "이 UEFI 펌웨어에는 Secure Boot 변수가 없으므로 Secure Boot를 비활성 상태로 간주합니다. 펌웨어 설정은 변경되지 않습니다."
         },
         "errorMessages": {
           "COMPAT_E_ADMIN_REQUIRED": "Libertix는 관리자 권한으로 실행해야 합니다.",
