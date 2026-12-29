@@ -193,11 +193,16 @@ jobs:
           sm=$(efi_byte SetupMode)
           lockdown=$(cat /sys/kernel/security/lockdown 2>/dev/null || echo unavailable)
           mok_hash=missing
-          mok_file=/sys/firmware/efi/efivars/MokList-605dab50-e046-4300-abb6-3dd810dd8b23
-          if [ -f "$mok_file" ]; then
-            set -- $(sha256sum "$mok_file")
-            mok_hash=$1
-          fi
+          mok_var=missing
+          for name in MokList MokListRT; do
+            mok_file=/sys/firmware/efi/efivars/${name}-605dab50-e046-4300-abb6-3dd810dd8b23
+            if [ -f "$mok_file" ]; then
+              set -- $(sha256sum "$mok_file")
+              mok_hash=$1
+              mok_var=$name
+              break
+            fi
+          done
           /bin/echo "GASLUX_GUEST_BOOTED=1"
           /bin/echo "GASLUX_GUEST_KERNEL=$(/bin/cat /proc/sys/kernel/osrelease)"
           /bin/echo "GASLUX_GUEST_BOOT_ID=$(cat /proc/sys/kernel/random/boot_id)"
@@ -205,6 +210,7 @@ jobs:
           /bin/echo "GASLUX_FIRMWARE_SETUPMODE=$sm"
           /bin/echo "GASLUX_KERNEL_LOCKDOWN=$lockdown"
           /bin/echo "GASLUX_MOK_LIST_SHA256=$mok_hash"
+          /bin/echo "GASLUX_MOK_VAR=$mok_var"
           /bin/echo "GASLUX_EFIVARFS_KO_SHA256=$efivarfs_hash"
           /bin/echo "GASLUX_EFIVARFS_INSMOD_RC=$insmod_rc"
           /bin/echo "GASLUX_EFIVARFS_MOUNT_RC=$mount_rc"
