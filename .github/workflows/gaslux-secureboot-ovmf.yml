@@ -299,9 +299,12 @@ jobs:
 
           annotate_failure() {
             local title="$1" serial="$2"
-            local tail_text
-            tail_text="$(tail -c 1800 "$serial" 2>/dev/null | tr '\n' ' ' | tr -d '\r' | tr -d '%' || true)"
-            echo "::error title=$title::$tail_text"
+            local tail_text relevant
+            relevant="$(tr -d '\000' < "$serial" 2>/dev/null \
+              | grep -aEio 'Verification failed[^[:cntrl:]]*|Security Violation[^[:cntrl:]]*|Security Policy[^[:cntrl:]]*|MokManager|Invalid Parameter|Failed to load[^[:cntrl:]]*|GASLUX_[A-Z_]+=[^[:cntrl:]]*' \
+              | tail -n 12 | tr '\n' '|' | tr -d '%' || true)"
+            tail_text="$(tail -c 1400 "$serial" 2>/dev/null | tr '\n' ' ' | tr -d '\r' | tr -d '%' || true)"
+            echo "::error title=$title::FAILURE=$title RELEVANT=$relevant TAIL=$tail_text"
           }
 
           require_positive_enforcement() {
@@ -330,8 +333,8 @@ jobs:
             annotate_failure "tampered-boot-accepted" "$work/evidence/tampered.serial"
             exit 1
           fi
-          if ! grep -aEiq 'Verification failed|Security Violation|Security Policy Violation|Access Denied|invalid signature|image failed|failed.*security' \
-            "$work/evidence/tampered.serial"; then
+          if ! tr -d '\000' < "$work/evidence/tampered.serial" \
+            | grep -aEiq 'Verification failed|Security Violation|Security Policy Violation|Access Denied|invalid signature|image failed|failed.*security'; then
             annotate_failure "tampered-rejection-evidence-missing" "$work/evidence/tampered.serial"
             exit 1
           fi
