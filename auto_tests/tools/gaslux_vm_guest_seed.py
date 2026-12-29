@@ -456,6 +456,15 @@ function Get-FileSha256Lower([string]$Path) {
   }
 }
 
+function Send-CollectorOpOnce([string]$Op) {
+  if (-not $script:EmittedCollectorOps) { $script:EmittedCollectorOps = @{} }
+  $key = "$Phase/$Op"
+  if (-not $script:EmittedCollectorOps.ContainsKey($key)) {
+    $script:EmittedCollectorOps[$key] = $true
+    Send-Serial "GASLUX_COLLECTOR_OP=$key"
+  }
+}
+
 function Read-PartitionHash($Part, [string]$RelativePath, [switch]$Recovery, [switch]$RegisterRecovery) {
   # DriveLetter can be NUL. Avoid PowerShell provider caching after mounting.
   $letter = [string]$Part.DriveLetter
@@ -465,19 +474,25 @@ function Read-PartitionHash($Part, [string]$RelativePath, [switch]$Recovery, [sw
     $letter = [char[]]([int][char]'S'..[int][char]'Z') |
       Where-Object { "$($_):\" -notin $used } | Select-Object -First 1
     if (-not $letter) { throw "No free drive letter for integrity inspection" }
+    if ($Recovery -or $RegisterRecovery) { Send-CollectorOpOnce "winre_mount" }
     Add-PartitionAccessPath -InputObject $Part -AccessPath "${letter}:\" | Out-Null
   }
   try {
     $path = "${letter}:\$RelativePath"
-    if ($Recovery -or $RegisterRecovery) { Assert-RecoveryImage $path }
+    if ($Recovery -or $RegisterRecovery) {
+      Send-CollectorOpOnce "winre_dism"
+      Assert-RecoveryImage $path
+    }
     if ($RegisterRecovery) {
       reagentc /setreimage /path ([IO.Path]::GetDirectoryName($path)) | Out-Null
       if ($LASTEXITCODE -ne 0) { throw "reagentc /setreimage exited $LASTEXITCODE" }
       return
     }
+    if ($Recovery) { Send-CollectorOpOnce "winre_hash" }
     Get-FileSha256Lower $path
   } finally {
     if ($temporary) {
+      if ($Recovery -or $RegisterRecovery) { Send-CollectorOpOnce "winre_unmount" }
       Remove-PartitionAccessPath -InputObject $Part -AccessPath "${letter}:\" | Out-Null
     }
   }
@@ -485,7 +500,22 @@ function Read-PartitionHash($Part, [string]$RelativePath, [switch]$Recovery, [sw
 
 function Assert-RecoveryImage([string]$Path) {
   # DISM must be able to open the image and enumerate its recovery index.
-  $image = Get-WindowsImage -ImagePath $Path -Index 1 -ErrorAction Stop
+  # Bound the call so a wedged DISM/CBS provider fails fast instead of
+  # stalling the entire collector until the host idle timeout expires.
+  $job = Start-Job -ScriptBlock {
+    param([string]$TargetPath)
+    $img = Get-WindowsImage -ImagePath $TargetPath -Index 1 -ErrorAction Stop
+    [pscustomobject]@{ ImageIndex = [int]$img.ImageIndex; ImageName = [string]$img.ImageName }
+  } -ArgumentList $Path
+  try {
+    if (-not (Wait-Job -Job $job -Timeout 120)) {
+      Stop-Job -Job $job -ErrorAction SilentlyContinue
+      throw "DISM Get-WindowsImage timed out after 120s for $Path"
+    }
+    $image = Receive-Job -Job $job -ErrorAction Stop
+  } finally {
+    Remove-Job -Job $job -Force -ErrorAction SilentlyContinue
+  }
   if ($image.ImageIndex -ne 1 -or $image.ImageName -notmatch 'Windows Recovery Environment|Windows RE') {
     throw "Not a Windows recovery image: $Path"
   }
@@ -1418,6 +1448,7 @@ if ($RunProduct -and $Phase -eq 'post_uninstall') {
 $hashes = @{}
 $failed = @()
 foreach ($field in $checks.Keys) {
+  Send-CollectorOpOnce "integrity_$field"
   try {
     if ($field -eq 'ESP') {
       $system = @(Get-Partition | Where-Object {
