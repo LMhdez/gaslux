@@ -130,15 +130,15 @@ jobs:
             sha256sum "$artifact" >> "$work/evidence/artifact-sha256.txt"
           done
 
-          cp /bin/busybox "$work/initrd/busybox"
           mkdir -p "$work/initrd/bin" "$work/initrd/proc" "$work/initrd/sys" \
             "$work/initrd/dev" "$work/initrd/mnt"
+          cp /bin/busybox "$work/initrd/bin/busybox"
           sudo mknod "$work/initrd/dev/console" c 5 1
           sudo chmod 600 "$work/initrd/dev/console"
           sudo mknod "$work/initrd/dev/null" c 1 3
           sudo chmod 666 "$work/initrd/dev/null"
           for app in sh mount mkdir sleep poweroff reboot cat echo; do
-            ln -s /busybox "$work/initrd/bin/$app"
+            ln -s /bin/busybox "$work/initrd/bin/$app"
           done
           cat > "$work/initrd/init" <<'EOF'
           #!/bin/busybox sh
