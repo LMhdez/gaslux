@@ -259,6 +259,24 @@ rollback_cachyos_efi_or_die() {
             --loader-path "$CACHYOS_BOOT_LOADER" \
             --partition-number "$owner_esp_num" \
             --partition-guid "$owner_esp_guid" || true)"
+        if [ -z "$matched_nums" ]; then
+            matched_nums="$(printf '%s\n' "$nvram_before" | DESC="$CACHYOS_BOOT_DESC" LOADER="$CACHYOS_BOOT_LOADER" PNUM="$owner_esp_num" PGUID="$owner_esp_guid" python3 - <<'PY' || true
+import os, re, sys
+desc = os.environ["DESC"].casefold()
+loader = os.environ["LOADER"].casefold()
+pnum = os.environ["PNUM"]
+pguid = os.environ["PGUID"].casefold()
+for line in sys.stdin:
+    m = re.match(r"^Boot([0-9A-Fa-f]{4})\*?\s+(.+?)\t(.+)$", line.strip())
+    if not m:
+        continue
+    bnum, bdesc, spec = m.groups()
+    sl = spec.casefold()
+    if bdesc.strip().casefold() == desc and f"hd({pnum},gpt,{pguid}," in sl and loader in sl:
+        print(bnum.upper())
+PY
+)"
+        fi
         if printf '%s\n' "$matched_nums" | grep -Fxqi "$owner_bootnum"; then
             run_logged efibootmgr -b "$owner_bootnum" -B
             current_bootnext="$(printf '%s\n' "$nvram_before" | awk '/^BootNext:/{print $2; exit}')"
@@ -394,6 +412,25 @@ PY
         --loader-path "$CACHYOS_BOOT_LOADER" \
         --partition-number "$esp_num" \
         --partition-guid "$esp_guid" | head -n1 || true)"
+    if [ -z "$cachyos_bootnum" ]; then
+        cachyos_bootnum="$(efibootmgr -v 2>/dev/null | DESC="$CACHYOS_BOOT_DESC" LOADER="$CACHYOS_BOOT_LOADER" PNUM="$esp_num" PGUID="$esp_guid" python3 - <<'PY' || true
+import os, re, sys
+desc = os.environ["DESC"].casefold()
+loader = os.environ["LOADER"].casefold()
+pnum = os.environ["PNUM"]
+pguid = os.environ["PGUID"].casefold()
+for line in sys.stdin:
+    m = re.match(r"^Boot([0-9A-Fa-f]{4})\*?\s+(.+?)\t(.+)$", line.strip())
+    if not m:
+        continue
+    bnum, bdesc, spec = m.groups()
+    sl = spec.casefold()
+    if bdesc.strip().casefold() == desc and f"hd({pnum},gpt,{pguid}," in sl and loader in sl:
+        print(bnum.upper())
+        break
+PY
+)"
+    fi
     [ -n "$cachyos_bootnum" ] || die "Failed to verify registered Gaslux-CachyOS NVRAM entry"
     printf '%s\n%s\n%s\n%s\n%s\n' \
         "$RECOVERY_RUN_ID" \
