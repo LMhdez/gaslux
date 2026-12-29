@@ -104,10 +104,12 @@ keeps `writeAuthorized=false`, `firmwareTrustModified=false`,
 
 Admission levels are separate (`secure_boot_admission()`):
 `upstreamSupport`, `implementedSupport`, `laboratoryVerified`,
-`productionCertified`. For Nobara/Q4OS/Bazzite/CachyOS/Pop!_OS, implementation
+`productionCertified`. For Nobara/Bazzite/CachyOS/Pop!_OS, implementation
 exists and upstream support is documented, but laboratory verification and
-production certification stay false until real evidence exists, and production
-eligibility is never relaxed. Mint/Zorin retain existing production behavior.
+production certification stay false. Q4OS has laboratory verification of the
+real Debian-signed shim/GRUB/kernel chain under OVMF Secure Boot (run
+`52551526994`), but production certification and production eligibility stay
+false. Mint/Zorin retain existing production behavior.
 
 | Distribution | Mechanism | BIOS/MBR | UEFI/GPT with Secure Boot ON | Required user interaction |
 |---|---|---|---|---|
@@ -171,14 +173,14 @@ no KVM/QEMU/OVMF or `sbverify`/`mokutil`/`sbctl` installed.
 | AC05 | Partial | Same AGY-1 dependency; `ac05Satisfied=false`. |
 | AC06 | PASS (unit), OVMF job prepared | Collector measures real efivars/chain proof and rejects forged booleans; OVMF workflow runs on public runners. |
 | AC07 | PASS (contract), real chain pending job result | Nobara shim/MOK/EAC rules, pinned CA fingerprints, package minima and procedure tested. Real signed ISO/MOK firmware run not yet completed. |
-| AC08 | PASS (contract), OVMF job prepared | Q4OS Debian shim/kernel, Microsoft 2011/2023 runtime observation, EFI directory identity and fallback refusal tested; OVMF workflow boots real Debian-signed shim/GRUB/kernel and tests tampered-GRUB rejection on public runner. |
+| AC08 | PASS (contract + real OVMF chain) | Q4OS Debian shim/kernel, Microsoft 2011/2023 runtime observation, EFI directory identity and fallback refusal tested; OVMF runs `52551526994` and `52552780324` booted real Debian trixie signed shim/GRUB/kernel under OVMF Secure Boot and rejected a tampered GRUB. Full Q4OS live/installed update+reboot not run. |
 | AC09 | PASS (contract), real chain pending | Bazzite UBlue key pin, official key download check, enrollment procedure, atomic deployment/Btrfs/fallback checks and update persistence semantics tested. Real bootc update/rollback not executed. |
 | AC10 | PASS (contract), real chain pending | CachyOS sbctl custom key preservation, local key custody, signing/hook persistence, Setup Mode authorization and EAC separation tested. Real pacman update/reboot not executed. |
 | AC11 | PASS (contract + unit) | Pop!_OS rejects active Secure Boot before provisioning; never auto-disables; contradictory observation tests cover adapters. |
 | AC12 | PASS (unit) | dbx/revoked/unsigned/tampered/lost-trust cases rejected; chain verifier tests also pass. |
 | AC13 | PASS (contract) | Result contract preserves PK/KEK/db/dbx, unrelated MOK, Windows Boot Manager, BCD, WinRE and BitLocker/TPM boundaries; no real Windows boot in this focused pass. |
 | AC14 | PASS (existing tests) | `test_secure_boot_chain.py` and legacy capability compatibility pass; Mint/Zorin path unchanged. |
-| AC15 | PENDING REAL RUN | Public GitHub Actions OVMF workflow added; real run result/artifact to be recorded after push. |
+| AC15 | PARTIAL REAL RUN | Public GitHub Actions OVMF runs passed for Q4OS/Debian signed chain positive boot, tampered-GRUB rejection and Secure Boot disabled comparison. Nobara/Bazzite/CachyOS full install/enrollment/update jobs still pending. |
 | AC16 | PENDING REAL RUN | Update persistence encoded in contracts/tests; real update + reboot with enforcement requires AGY-2 VM execution. |
 | AC17 | PASS | Capability admission and preflight/provisioning gates reflect actual prerequisites without relaxing production eligibility. |
 | AC18 | Prepared | Bound observations, negative fixtures and policy matrix ready for AGY-2 genuine Windows acceptance; not claimed as passed. |
@@ -200,5 +202,34 @@ Workflow: `.github/workflows/gaslux-secureboot-ovmf.yml` (public
   Serial logs, `sbverify --list` outputs and artifact hashes are uploaded as
   artifacts.
 
-Real run IDs and artifact digests are recorded below after the workflow runs.
-No production certification or physical-hardware authorization is claimed.
+Real run IDs and artifact digests:
+
+- Evidence run `52551526994` on commit
+  `c12d0136b21e6f70fbfb9853af3b41580b3bb365`: both jobs passed; artifact
+  `ovmf-secureboot-q4os-evidence` id `18157547721`, size `1128633` bytes,
+  digest `sha256:8555cbd285cb468cada4ddc2806c510b48ee64e16ece13e485228aaac0237fd9`.
+- Head verification run `52552780324` on commit
+  `3e868a30` (adds admission evidence metadata): both jobs passed; artifact
+  `ovmf-secureboot-q4os-evidence` id `18158601408`, size `1128391` bytes,
+  digest `sha256:b5f1c07818089c67599a52f6111fcbf837cae1242e5fc0213bfad3a8eaa6d061`.
+- Both runs prove: real Debian trixie `shim-signed` + `grub-efi-amd64-signed`
+  + signed `linux-image-amd64` booted through OVMF Secure Boot to the guest
+  marker; the tampered GRUB image did not reach the marker; the same image
+  booted with Secure Boot disabled for firmware-state comparison. The
+  contracts job also ran all 48 distribution tests, existing chain tests, and
+  verified the official Bazzite `secure_boot.der` SHA-256.
+
+Not yet executed by these runs: full Q4OS guest installation/update/reboot,
+Nobara signed chain plus MOK enrollment in OVMF, Bazzite Universal Blue MOK
+enrollment, CachyOS sbctl signing/update persistence, and Pop!_OS guest
+rejection run. Those remain open under AGY-2 coordination. No production
+certification or physical-hardware authorization is claimed.
+
+## PR state
+
+The repository ruleset `gaslux-production-target-confinement` blocks updates
+to `freebuff/9d131b7ae4e6b595d4ccc712` (the PR #759 head). The allowed `fix/**`
+branch `fix/secureboot-multidistro-01` carries these commits and is open as
+draft PR #763, referencing and keeping #759 draft. AGY-1 coordination for
+Windows UI/shared validators and the complete empty-authority correction in
+PR #757 remains pending; AC04/AC05 are not claimed satisfied.
