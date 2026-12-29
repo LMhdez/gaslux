@@ -1221,10 +1221,83 @@ if ($failed.Count) {
 Write-DiskGeometry
 $stage = "storage"
 Write-StorageSnapshot
+function Invoke-GasluxProductUninstall {
+  # Execute the real packaged Libertix.exe uninstall flow (Pages/UninstallLinux.xaml.cs)
+  # via the existing UI Automation driver drive_installed_linux_uninstall.ps1 inside
+  # the interactive Explorer session. Never substitutes rm -rf or --rollback-lab-vm.
+  $seedRoot = Get-SeedDriveRoot
+  $productPath = Join-Path $seedRoot 'Libertix.exe'
+  $driverPath = Join-Path $seedRoot 'drive_installed_linux_uninstall.ps1'
+  if (-not (Test-Path -LiteralPath $productPath -PathType Leaf)) {
+    throw "The compiled product is missing from the seed disk for uninstall"
+  }
+  if (-not (Test-Path -LiteralPath $driverPath -PathType Leaf)) {
+    throw "drive_installed_linux_uninstall.ps1 is missing from the seed disk"
+  }
+  if ($ExpectedProductSha256 -cnotmatch '^[0-9a-f]{64}$') {
+    throw "A pinned product SHA-256 is required before product uninstall can run"
+  }
+  $productSha = Get-FileSha256Lower $productPath
+  if ($productSha -cne $ExpectedProductSha256) {
+    throw "The compiled product digest does not match the pinned build before uninstall"
+  }
+  $automation = Join-Path $env:ProgramData 'Libertix\Automation'
+  [IO.Directory]::CreateDirectory($automation) | Out-Null
+  $cfgPath = Join-Path $automation 'gaslux-uninstall-ui.json'
+  Send-Serial "GASLUX_UNINSTALL_DRIVER=drive_installed_linux_uninstall.ps1"
+  Send-Serial "GASLUX_UNINSTALL_MODE=windows_product_uninstall"
+  $proc = Start-Process -FilePath $productPath -PassThru
+  if ($null -eq $proc) { throw "Failed to launch Libertix.exe for uninstall" }
+  $finalProgress = -1
+  try {
+    foreach ($action in @('inspect', 'request', 'confirm', 'complete')) {
+      $cfg = [ordered]@{
+        process_id = [int]$proc.Id
+        action = $action
+        timeout_seconds = 900
+      }
+      [IO.File]::WriteAllText(
+        $cfgPath, ($cfg | ConvertTo-Json -Compress), (New-Object Text.UTF8Encoding($false))
+      )
+      $out = @(& powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass `
+        -File $driverPath -ConfigPath $cfgPath 2>&1)
+      $rc = $LASTEXITCODE
+      if ($rc -ne 0 -or -not ($out -contains 'RESULT=OK')) {
+        throw "drive_installed_linux_uninstall.ps1 action '$action' failed (rc=$rc): $($out -join ' | ')"
+      }
+      foreach ($line in $out) {
+        if ($line -match '^PROGRESS=(\d+)$') {
+          $finalProgress = [int]$matches[1]
+        }
+      }
+      Send-Serial ("GASLUX_UNINSTALL_ACTION_" + $action.ToUpperInvariant() + "=OK")
+    }
+    if ($finalProgress -ne 100) {
+      throw "Product uninstall completed with progress=$finalProgress instead of 100"
+    }
+    Send-Serial "GASLUX_UNINSTALL_PROGRESS=100"
+    Send-Serial "GASLUX_UNINSTALL_RESULT=OK"
+  } finally {
+    Remove-Item -LiteralPath $cfgPath -Force -ErrorAction SilentlyContinue
+    if (-not $proc.HasExited) {
+      try { $null = $proc.CloseMainWindow() } catch { }
+      Start-Sleep -Seconds 2
+      if (-not $proc.HasExited) {
+        Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
+      }
+    }
+  }
+}
+
 if ($RunProduct) {
   $stage = "product"
-  if ($Phase -ne 'baseline') { throw "The product runs only in the baseline phase" }
-  Start-GasluxProduct
+  if ($Phase -eq 'baseline') {
+    Start-GasluxProduct
+  } elseif ($Phase -eq 'post_uninstall') {
+    Invoke-GasluxProductUninstall
+  } else {
+    throw "The product runs only in baseline or post_uninstall phases"
+  }
 }
 foreach ($field in $checks.Keys) {
   Send-Serial "GASLUX_INTEGRITY_$field=$($hashes[$field])"
@@ -2283,6 +2356,30 @@ def verify_update_reboot_evidence(
     return not errors, kv, errors
 
 
+def verify_product_uninstall_markers(
+    serial_text: str,
+    *,
+    run_id: str | None = None,
+) -> tuple[bool, dict[str, str], list[str]]:
+    """Verify real Windows-side product uninstall executed via drive_installed_linux_uninstall.ps1."""
+    kv, errors = parse_kv_markers(serial_text, run_id=run_id)
+    lines = {line.strip("\r") for line in serial_text.splitlines()}
+    if "GASLUX_WINDOWS_UNINSTALL_OK" not in lines:
+        errors.append("missing_windows_uninstall_ok")
+    if kv.get("GASLUX_UNINSTALL_MODE") != "windows_product_uninstall":
+        errors.append("missing_windows_product_uninstall_mode")
+    if kv.get("GASLUX_UNINSTALL_DRIVER") != "drive_installed_linux_uninstall.ps1":
+        errors.append("missing_uninstall_driver")
+    if kv.get("GASLUX_UNINSTALL_PROGRESS") != "100":
+        errors.append("uninstall_progress_not_100")
+    if kv.get("GASLUX_UNINSTALL_RESULT") != "OK":
+        errors.append("missing_uninstall_result_ok")
+    for act in ("INSPECT", "REQUEST", "CONFIRM", "COMPLETE"):
+        if kv.get(f"GASLUX_UNINSTALL_ACTION_{act}") != "OK":
+            errors.append(f"missing_uninstall_action_{act.lower()}")
+    return not errors, kv, errors
+
+
 def write_guest_seed_bundle(
     output_dir: Path,
     *,
@@ -2300,6 +2397,21 @@ def write_guest_seed_bundle(
     ps1_path.write_bytes(ps1_bytes)
     sh_path.write_bytes(sh_bytes)
     sh_path.chmod(0o755)
+    files = {
+        ps1_path.name: hashlib.sha256(ps1_bytes).hexdigest(),
+        sh_path.name: hashlib.sha256(sh_bytes).hexdigest(),
+    }
+    driver_src = (
+        Path(__file__).resolve().parents[1]
+        / "app"
+        / "scripts"
+        / "drive_installed_linux_uninstall.ps1"
+    )
+    if driver_src.is_file():
+        driver_bytes = driver_src.read_bytes()
+        driver_dst = output_dir / "drive_installed_linux_uninstall.ps1"
+        driver_dst.write_bytes(driver_bytes)
+        files[driver_dst.name] = hashlib.sha256(driver_bytes).hexdigest()
     manifest = {
         "schema": "gaslux-vm-guest-seed-v1",
         "distro": distro,
@@ -2307,10 +2419,7 @@ def write_guest_seed_bundle(
         "firmware": firmware,
         "candidate_head": candidate_head,
         "run_id": run_id,
-        "files": {
-            ps1_path.name: hashlib.sha256(ps1_bytes).hexdigest(),
-            sh_path.name: hashlib.sha256(sh_bytes).hexdigest(),
-        },
+        "files": files,
         "simulated_markers": False,
     }
     manifest_path = output_dir / "seed-manifest.json"

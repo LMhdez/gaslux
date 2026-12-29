@@ -1938,6 +1938,37 @@ finally:
         self.assertFalse(ok)
         self.assertIn("missing_booted_deployment_id", errs)
 
+    def test_verify_product_uninstall_markers_behavioral(self):
+        good = "\n".join([
+            "GASLUX_RUN_ID=pu-1",
+            "GASLUX_UNINSTALL_MODE=windows_product_uninstall",
+            "GASLUX_UNINSTALL_DRIVER=drive_installed_linux_uninstall.ps1",
+            "GASLUX_UNINSTALL_ACTION_INSPECT=OK",
+            "GASLUX_UNINSTALL_ACTION_REQUEST=OK",
+            "GASLUX_UNINSTALL_ACTION_CONFIRM=OK",
+            "GASLUX_UNINSTALL_ACTION_COMPLETE=OK",
+            "GASLUX_UNINSTALL_PROGRESS=100",
+            "GASLUX_UNINSTALL_RESULT=OK",
+            "GASLUX_WINDOWS_UNINSTALL_OK",
+        ])
+        ok, _, errs = runner.guest_seed.verify_product_uninstall_markers(good, run_id="pu-1")
+        self.assertTrue(ok, errs)
+        # Reject lab_adapter / non-product mode.
+        bad_mode = good.replace("windows_product_uninstall", "lab_adapter")
+        ok, _, errs = runner.guest_seed.verify_product_uninstall_markers(bad_mode, run_id="pu-1")
+        self.assertFalse(ok)
+        self.assertIn("missing_windows_product_uninstall_mode", errs)
+        # Reject incomplete progress.
+        bad_prog = good.replace("GASLUX_UNINSTALL_PROGRESS=100", "GASLUX_UNINSTALL_PROGRESS=85")
+        ok, _, errs = runner.guest_seed.verify_product_uninstall_markers(bad_prog, run_id="pu-1")
+        self.assertFalse(ok)
+        self.assertIn("uninstall_progress_not_100", errs)
+        # Reject missing driver result marker.
+        bad_res = good.replace("GASLUX_UNINSTALL_RESULT=OK", "")
+        ok, _, errs = runner.guest_seed.verify_product_uninstall_markers(bad_res, run_id="pu-1")
+        self.assertFalse(ok)
+        self.assertIn("missing_uninstall_result_ok", errs)
+
     def test_media_barrier_holds_on_uefi_and_bios_paths(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

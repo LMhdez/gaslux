@@ -3268,6 +3268,149 @@ def _run_lifecycle(args: argparse.Namespace, progress: LifecycleProgress) -> dic
             driver_info: dict[str, Any] = {}
             screendump_path: str | None = None
 
+            if phase.name == "uninstall_and_rollback" and run_product and interactive_linux:
+                # Production FULL acceptance executes the real Windows-side product
+                # uninstall path (drive_installed_linux_uninstall.ps1 ->
+                # Pages/UninstallLinux.xaml.cs) instead of Linux rm -rf or --rollback-lab-vm.
+                pu_log = evidence_dir / "post_uninstall_windows_boot-serial.log"
+                progress.serial = pu_log
+                progress.advance("post_uninstall_windows_boot", "windows_product_uninstall_start")
+                pu_started = time.monotonic()
+                pu_log.unlink(missing_ok=True)
+                pu_sock = tmp_dir / "pu.sock"
+                pu_cmd = build_phase_qemu_command(
+                    overlay=guest_overlay,
+                    firmware=args.firmware,
+                    kvm_available=kvm_available,
+                    memory_mb=args.memory_mb,
+                    cpus=args.cpus,
+                    serial_log=pu_log,
+                    ovmf_code=ovmf_code,
+                    ovmf_vars_copy=ovmf_vars_copy,
+                    qmp_socket=pu_sock,
+                    iso_path=None,
+                    seed_disk=seed_disk,
+                    boot_from_cdrom=False,
+                    snapshot=not persist_overlay,
+                    serial_stdio=coordinate_windows,
+                )
+                pu_ok = False
+                pu_error: str | None = None
+                pu_bcd: str | None = None
+                with tempfile.TemporaryFile(dir=tmp_dir) as pu_stderr:
+                    pu_proc = subprocess.Popen(
+                        pu_cmd, stdin=subprocess.PIPE if coordinate_windows else None,
+                        stdout=subprocess.PIPE if coordinate_windows else subprocess.DEVNULL,
+                        stderr=pu_stderr, text=not coordinate_windows,
+                        env=qemu_env,
+                    )
+                    pu_console = (
+                        SerialConsole(pu_proc, pu_log, max_bytes=WINDOWS_SERIAL_LIMIT)
+                        if coordinate_windows else None
+                    )
+                    try:
+                        with windows_monitor(pu_sock, pu_proc) as pu_monitor:
+                            if pu_console is not None:
+                                request_windows_collector_phase(
+                                    pu_console, "post_uninstall", run_id,
+                                    timeout_s=args.phase_timeout_seconds,
+                                )
+                            matched_pu, _, pu_missing = wait_for_serial_markers(
+                                pu_log,
+                                ("GASLUX_WINDOWS_UNINSTALL_OK",),
+                                timeout_seconds=0 if coordinate_windows else args.phase_timeout_seconds,
+                                proc=pu_proc,
+                                require_windows_integrity=True,
+                            )
+                            if not matched_pu:
+                                raise HarnessError(f"Post-uninstall Windows markers missing: {pu_missing}")
+                            pu_text_raw = pu_log.read_text(encoding="utf-8", errors="replace")
+                            uninstall_ok, _, uninstall_errs = guest_seed.verify_product_uninstall_markers(
+                                pu_text_raw, run_id=run_id
+                            )
+                            if not uninstall_ok:
+                                raise HarnessError(
+                                    f"Real Windows product uninstall verification failed: {uninstall_errs}"
+                                )
+                            pu_bcd = post_uninstall_offline_bcd(
+                                pu_proc, pu_monitor, pu_log, guest_overlay, pu_console, owned_chain
+                            )
+                            verify_windows_identity(
+                                pu_text_raw,
+                                guest_overlay,
+                                platform=platform, run_id=run_id, phase="post_uninstall",
+                                baseline=baseline_windows_identity,
+                            )
+                            if pu_bcd != offline.get("base_windows_boot"):
+                                if not offline.get("base_windows_boot"):
+                                    raise HarnessError("Offline BCD changed after uninstall")
+                                offline_verify_bcd_cleanup(
+                                    guest_overlay,
+                                    offline["base_windows_boot"],
+                                    expected_active_sha256=pu_bcd,
+                                )
+                                bcd_cleanup_verified_phases.add("post_uninstall")
+                            pu_flags, _, _ = guest_seed.verify_windows_integrity_pair(
+                                base_log, pu_log,
+                                baseline_bcd=(
+                                    pu_bcd
+                                    if "post_uninstall" in bcd_cleanup_verified_phases
+                                    else offline.get("base_windows_boot")
+                                ),
+                                run_id=run_id,
+                            )
+                            if not pu_flags.get("verified"):
+                                raise HarnessError("Post-uninstall Windows integrity verification failed")
+                            pu_ok = True
+                    except (HarnessError, OSError, ValueError, TimeoutError, subprocess.TimeoutExpired) as exc:
+                        pu_error = f"{type(exc).__name__}: {exc}"
+                    finally:
+                        if pu_console is not None:
+                            pu_console.close()
+                        _terminate_process(pu_proc)
+                pu_elapsed = round(time.monotonic() - pu_started, 2)
+                rollback_evidence = {
+                    "executed": True,
+                    "rollback_mode": "windows_product_uninstall",
+                    "driver": "drive_installed_linux_uninstall.ps1",
+                    "efi_removed": pu_ok,
+                    "win_entry_ok": pu_ok,
+                    "rollback_exit_code": "0" if pu_ok else "1",
+                    "verified": pu_ok,
+                }
+                post_uninstall_result = {
+                    "executed": True,
+                    "verified": pu_ok,
+                    "elapsed_seconds": pu_elapsed,
+                    "offline_bcd_sha256": pu_bcd,
+                    "error": pu_error,
+                }
+                phase_results.append(
+                    {
+                        "phase": phase.name,
+                        "executed": True,
+                        "verified": pu_ok,
+                        "failure_diagnosis": "ok" if pu_ok else "windows_product_uninstall_failed",
+                        "clean_shutdown_verified": pu_ok,
+                        "exit_code": 0 if pu_ok else (pu_proc.returncode or 1),
+                        "elapsed_seconds": pu_elapsed,
+                        "required_markers": list(phase.default_markers),
+                        "matched_markers": ["GASLUX_WINDOWS_UNINSTALL_OK"] if pu_ok else [],
+                        "missing_markers": [] if pu_ok else ["GASLUX_WINDOWS_UNINSTALL_OK"],
+                        "serial_log": str(pu_log),
+                        "serial_log_bytes": pu_log.stat().st_size if pu_log.is_file() else 0,
+                        "serial_log_sha256": (
+                            hashlib.sha256(pu_log.read_bytes()).hexdigest()
+                            if pu_log.is_file() else None
+                        ),
+                        "screendump": None,
+                        "qmp_error": pu_error,
+                        "stderr_tail": "",
+                    }
+                )
+                prior_ok = pu_ok
+                continue
+
             if phase.name == "update_and_reboot" and use_stdio:
                 # Two-boot sequence: (1) apply real package upgrade and power off cleanly,
                 # (2) boot natively a second time to verify changed boot_id + version persistence.
