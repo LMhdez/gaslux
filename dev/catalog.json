@@ -2,21 +2,21 @@
   "schemaVersion": 1,
   "artifacts": {
     "wpf": {
-      "url": "https://github.com/LMhdez/gaslux/releases/download/9b4d779/Libertix-9b4d779.zip",
-      "sha256": "ec135c7aaa4c7fafa4fc0179bdf6578e4e6aaf2b3120bf947f44638a52eefdc6",
-      "sizeBytes": 4151950,
-      "fileName": "Libertix-9b4d779.zip"
+      "url": "https://github.com/LMhdez/gaslux/releases/download/ad5b064/Libertix-ad5b064.zip",
+      "sha256": "f9f1910c893660b9a61ea5e230a324c007aad26e98c8c1a1b38755eea3bda01c",
+      "sizeBytes": 4151911,
+      "fileName": "Libertix-ad5b064.zip"
     },
     "miniIso": {
       "bios": {
-        "url": "https://github.com/LMhdez/gaslux/releases/download/9b4d779/libertix-installer-bios.iso",
-        "sha256": "07874dde1f0e2fb47c3b044f9864a4caee82550ec674d23fc428936fcc97626d",
+        "url": "https://github.com/LMhdez/gaslux/releases/download/ad5b064/libertix-installer-bios.iso",
+        "sha256": "491f32bf0e295bd6c6b2c8ec2074a4b205bb7f68f8b13d5dc45f9cc33bb8ea4f",
         "sizeBytes": 540016640,
         "fileName": "libertix-installer-bios.iso"
       },
       "uefi": {
-        "url": "https://github.com/LMhdez/gaslux/releases/download/9b4d779/libertix-installer-uefi.iso",
-        "sha256": "bb857b457a9f5acaef263b68eb0afbe9c504984809ff5ca99b466f2b041b31c6",
+        "url": "https://github.com/LMhdez/gaslux/releases/download/ad5b064/libertix-installer-uefi.iso",
+        "sha256": "f9ea5edd824505d568f9a9bebbe3913c6853cf2fde789b49da41651df4664a85",
         "sizeBytes": 575668224,
         "fileName": "libertix-installer-uefi.iso"
       }
