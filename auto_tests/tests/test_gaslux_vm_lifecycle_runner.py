@@ -1234,7 +1234,9 @@ finally:
             (0.2, op_prod),
             (0.2, stage_inst),
             (8.0, b"GASLUX_PRODUCT_LEDGER=rev=2;stage=installer-iso-download;pct=30\n"),
+            (8.0, b"GASLUX_PRODUCT_BYTES=bytes=104857600;delta=104857600;stage=installer-iso-download\n"),
             (8.0, hb_line),
+            (6.0, b"GASLUX_PRODUCT_BYTES=bytes=209715200;delta=104857600;stage=installer-iso-download\n"),
             (6.0, b"GASLUX_PRODUCT_LEDGER=rev=3;stage=staging-partition;pct=52\n"),
             (8.0, b"GASLUX_PRODUCT_LEDGER=rev=4;stage=temporary-boot;pct=90\n"),
             (5.0, b"GASLUX_PRODUCT_STAGE=reboot-ready\n"),
@@ -1280,6 +1282,8 @@ finally:
             ([stage_inst, stage_inst], "Invalid or duplicate Windows product stage"),
             ([b"GASLUX_PRODUCT_LEDGER=rev=5;stage=a;pct=10\n", b"GASLUX_PRODUCT_LEDGER=rev=5;stage=a;pct=10\n"], "Stale or duplicate Windows product ledger"),
             ([b"GASLUX_PRODUCT_LEDGER=rev=5;stage=a;pct=10\n", b"GASLUX_PRODUCT_LEDGER=rev=4;stage=b;pct=20\n"], "Stale or duplicate Windows product ledger"),
+            ([b"GASLUX_PRODUCT_BYTES=bytes=100;delta=100;stage=a\n", b"GASLUX_PRODUCT_BYTES=bytes=100;delta=0;stage=a\n"], "Stale or duplicate Windows product byte progress"),
+            ([b"GASLUX_PRODUCT_BYTES=bytes=200;delta=200;stage=a\n", b"GASLUX_PRODUCT_BYTES=bytes=100;delta=100;stage=a\n"], "Stale or duplicate Windows product byte progress"),
         ]:
             c_bad = CursorFakeConsole([(0.1, wait_line), (0.2, ack_line)] + [(0.2, s) for s in bad_seq])
             with self.assertRaisesRegex(runner.HarnessError, msg):
@@ -1291,6 +1295,9 @@ finally:
         script = runner.guest_seed.WINDOWS_COLLECTOR_PS1
         self.assertIn("GASLUX_COLLECTOR_ACK=${Phase}:${RunId}", script)
         self.assertIn("GASLUX_PRODUCT_LEDGER=rev=", script)
+        self.assertIn("GASLUX_PRODUCT_BYTES=bytes=", script)
+        self.assertIn("Write-SanitizedInstallerTail", script)
+        self.assertIn("installation-plan.json", script)
         self.assertIn("installation-state.json", script)
         self.assertIn("ProductStageIdleSeconds", script)
         self.assertIn("GASLUX_PRODUCT_HEARTBEAT=", script)

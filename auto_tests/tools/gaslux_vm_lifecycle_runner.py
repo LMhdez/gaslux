@@ -606,6 +606,7 @@ def request_windows_collector_phase(
     last_guest_op = ""
     last_product_stage = ""
     last_ledger_rev = -1
+    last_download_bytes = 0
     seen_ops: set[str] = set()
     seen_reads: set[str] = set()
     seen_stages: set[str] = set()
@@ -631,7 +632,7 @@ def request_windows_collector_phase(
         track_execution: bool = False, start_offset: int = 0
     ) -> int:
         nonlocal deadline, servicing_cap, settle_seen, servicing_heartbeats
-        nonlocal ack_seen, last_guest_op, last_product_stage, last_ledger_rev
+        nonlocal ack_seen, last_guest_op, last_product_stage, last_ledger_rev, last_download_bytes
         encoded = line.encode("ascii")
         servicing_prefix = b"GASLUX_REBOOT_DIAG=wait_servicing=active"
         ack_token = f"GASLUX_COLLECTOR_ACK={phase}:{run_id}".encode("ascii")
@@ -639,6 +640,7 @@ def request_windows_collector_phase(
         read_prefix = b"GASLUX_COLLECTOR_READ="
         stage_prefix = b"GASLUX_PRODUCT_STAGE="
         ledger_prefix = b"GASLUX_PRODUCT_LEDGER="
+        bytes_prefix = b"GASLUX_PRODUCT_BYTES="
         prod_hb_prefix = b"GASLUX_PRODUCT_HEARTBEAT="
         tokens = [encoded + b"\n", encoded + b"\r\n",
                   b"GASLUX_COLLECTOR_ERROR=", b"GASLUX_COLLECTOR_DEFERRED="]
@@ -652,6 +654,7 @@ def request_windows_collector_phase(
                 read_prefix,
                 stage_prefix,
                 ledger_prefix,
+                bytes_prefix,
                 prod_hb_prefix,
             ])
         offset = start_offset
@@ -738,7 +741,7 @@ def request_windows_collector_phase(
                 if on_progress is not None:
                     on_progress(f"collector_ack:{phase}")
                 continue
-            if track_execution and matched in (op_prefix, read_prefix, stage_prefix, ledger_prefix, prod_hb_prefix):
+            if track_execution and matched in (op_prefix, read_prefix, stage_prefix, ledger_prefix, bytes_prefix, prod_hb_prefix):
                 rest, offset = _read_rest_of_line(offset, max(0.0, deadline - time.monotonic()))
                 val = rest.decode("utf-8", errors="replace").strip()
                 if matched == prod_hb_prefix:
@@ -801,6 +804,26 @@ def request_windows_collector_phase(
                     last_progress_time = time.monotonic()
                     if on_progress is not None:
                         on_progress(f"product_ledger:rev={rev_num}:{m_led.group(2)}:{m_led.group(3)}%")
+                elif matched == bytes_prefix:
+                    if phase != "baseline":
+                        raise HarnessError(
+                            f"Unexpected Windows product byte progress in phase={phase}: {val!r}"
+                        )
+                    m_bytes = re.fullmatch(
+                        r"bytes=([0-9]+);delta=([0-9]+);stage=([A-Za-z0-9._-]+)", val
+                    )
+                    if not m_bytes:
+                        raise HarnessError(f"Malformed Windows product byte progress: {val!r}")
+                    byte_count = int(m_bytes.group(1))
+                    if byte_count <= last_download_bytes:
+                        raise HarnessError(
+                            f"Stale or duplicate Windows product byte progress: {byte_count} <= {last_download_bytes}"
+                        )
+                    last_download_bytes = byte_count
+                    last_guest_op = f"download:{m_bytes.group(3)}:{byte_count}"
+                    last_progress_time = time.monotonic()
+                    if on_progress is not None:
+                        on_progress(f"product_bytes:{byte_count}")
                 continue
             if allow_firstboot_settle and matched == servicing_prefix:
                 # Consume full line when cursor-capable so the same line can never re-match.

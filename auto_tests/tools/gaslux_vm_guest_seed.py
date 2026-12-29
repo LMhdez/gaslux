@@ -971,6 +971,25 @@ function Invoke-GasluxProductUninstall {
   }
 }
 
+function Write-SanitizedInstallerTail([string]$Txn, [string]$Secret = "") {
+  if ([string]::IsNullOrWhiteSpace($Txn) -or $Txn -cnotmatch '^[0-9a-f]{32}$') { return }
+  $txnDir = Join-Path $env:ProgramData "Libertix\UefiRecovery\$Txn"
+  if (-not (Test-Path -LiteralPath $txnDir -PathType Container)) { return }
+  try {
+    $logs = @(Get-ChildItem -LiteralPath $txnDir -Filter '*.log' -File -ErrorAction SilentlyContinue |
+      Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 1)
+    if ($logs.Count -eq 1) {
+      $tail = @(Get-Content -LiteralPath $logs[0].FullName -Tail 3 -ErrorAction SilentlyContinue)
+      foreach ($line in $tail) {
+        if (-not [string]::IsNullOrWhiteSpace($line)) {
+          $san = Format-SanitizedProductFailure -ErrorCode "installer-tail" -ErrorMessage $line -Secret $Secret
+          Send-Serial "GASLUX_PRODUCT_DIAG=$($san.Message)"
+        }
+      }
+    }
+  } catch { }
+}
+
 function Start-GasluxProduct {
   # Run the real compiled product in unattended mode and act as its
   # structured stage controller. Every acknowledgement is derived from the
@@ -1053,49 +1072,87 @@ function Start-GasluxProduct {
   $lastProductHeartbeat = $startTime
   $lastLedgerPoll = $startTime
   $lastLedgerRevision = -1
+  $lastDownloadBytes = [int64]0
   $activeTxn = ""
+  $activePlanId = ""
+  $lastLedgerStage = ""
   $lastSequence = 0
   $lastStageName = "starting"
   $lastRebootTriggerCheck = $startTime
   $lastRebootEventTime = $null
   while ([DateTime]::UtcNow -lt $deadline) {
     if ($product.HasExited) {
-      throw "The product exited before the verified reboot-ready stage (exitCode=$($product.ExitCode), lastStage=$lastStageName, seq=$lastSequence, rev=$lastLedgerRevision)"
+      Write-SanitizedInstallerTail -Txn $activeTxn -Secret $LinuxPassword
+      throw "The product exited before the verified reboot-ready stage (exitCode=$($product.ExitCode), lastStage=$lastStageName, seq=$lastSequence, rev=$lastLedgerRevision, bytes=$lastDownloadBytes)"
     }
     $nowUtc = [DateTime]::UtcNow
     if ($activeTxn -and ($nowUtc - $lastLedgerPoll).TotalSeconds -ge 2) {
       $lastLedgerPoll = $nowUtc
-      $ledgerPath = Join-Path (Join-Path $env:ProgramData "Libertix\UefiRecovery\$activeTxn") 'installation-state.json'
-      if (Test-Path -LiteralPath $ledgerPath -PathType Leaf) {
+      $txnDir = Join-Path $env:ProgramData "Libertix\UefiRecovery\$activeTxn"
+      if (-not $activePlanId) {
+        $planPath = Join-Path $txnDir 'installation-plan.json'
+        if (Test-Path -LiteralPath $planPath -PathType Leaf) {
+          try {
+            $planDoc = [IO.File]::ReadAllText($planPath) | ConvertFrom-Json -ErrorAction Stop
+            if ($planDoc.planId -and [string]$planDoc.recoveryRunId -ceq $activeTxn) {
+              $activePlanId = [string]$planDoc.planId
+            }
+          } catch { }
+        }
+      }
+      $ledgerPath = Join-Path $txnDir 'installation-state.json'
+      if ($activePlanId -and (Test-Path -LiteralPath $ledgerPath -PathType Leaf)) {
         try {
           $ledger = [IO.File]::ReadAllText($ledgerPath) | ConvertFrom-Json -ErrorAction Stop
-          $rev = [int]$ledger.revision
-          if ($rev -gt $lastLedgerRevision) {
-            $lastLedgerRevision = $rev
+          if ([int]$ledger.schemaVersion -eq 1 -and [string]$ledger.planId -ceq $activePlanId) {
+            $rev = [int]$ledger.revision
+            if ($rev -gt $lastLedgerRevision) {
+              $lastLedgerRevision = $rev
+              $lastProgressTime = $nowUtc
+              $lastProductHeartbeat = $nowUtc
+              $lStage = if ($ledger.progress -and $ledger.progress.stage) { [string]$ledger.progress.stage } else { [string]$ledger.status }
+              $lStage = ($lStage -creplace '[^A-Za-z0-9._-]', '_')
+              if ($lStage.Length -gt 64) { $lStage = $lStage.Substring(0, 64) }
+              if ([string]::IsNullOrWhiteSpace($lStage)) { $lStage = "unknown" }
+              $lastLedgerStage = $lStage
+              $lPct = if ($ledger.progress -and $null -ne $ledger.progress.overallPercent) { [int]$ledger.progress.overallPercent } else { 0 }
+              Send-Serial "GASLUX_PRODUCT_LEDGER=rev=$rev;stage=$lStage;pct=$lPct"
+            }
+          }
+        } catch { }
+      }
+      $dlDir = Join-Path $env:SystemDrive 'LibertixTools\downloads'
+      if (Test-Path -LiteralPath $dlDir -PathType Container) {
+        try {
+          $dlTotal = [int64]0
+          foreach ($f in (Get-ChildItem -LiteralPath $dlDir -File -ErrorAction SilentlyContinue)) {
+            if ($f.Name -notlike '*.aria2') {
+              $dlTotal += [int64]$f.Length
+            }
+          }
+          if ($dlTotal -gt $lastDownloadBytes) {
+            $delta = $dlTotal - $lastDownloadBytes
+            $lastDownloadBytes = $dlTotal
             $lastProgressTime = $nowUtc
-            $lastProductHeartbeat = $nowUtc
-            $lStage = if ($ledger.progress -and $ledger.progress.stage) { [string]$ledger.progress.stage } else { [string]$ledger.status }
-            $lStage = ($lStage -creplace '[^A-Za-z0-9._-]', '_')
-            if ($lStage.Length -gt 64) { $lStage = $lStage.Substring(0, 64) }
-            if ([string]::IsNullOrWhiteSpace($lStage)) { $lStage = "unknown" }
-            $lPct = if ($ledger.progress -and $null -ne $ledger.progress.overallPercent) { [int]$ledger.progress.overallPercent } else { 0 }
-            Send-Serial "GASLUX_PRODUCT_LEDGER=rev=$rev;stage=$lStage;pct=$lPct"
+            $dlStage = if ($lastLedgerStage) { $lastLedgerStage } else { $lastStageName }
+            Send-Serial "GASLUX_PRODUCT_BYTES=bytes=$dlTotal;delta=$delta;stage=$dlStage"
           }
         } catch { }
       }
     }
     $idleSeconds = [int][Math]::Floor(($nowUtc - $lastProgressTime).TotalSeconds)
     if ($idleSeconds -ge $ProductStageIdleSeconds) {
+      Write-SanitizedInstallerTail -Txn $activeTxn -Secret $LinuxPassword
       $diag = Format-SanitizedProductFailure -ErrorCode "stage-idle-timeout" `
-        -ErrorMessage "stage=$lastStageName seq=$lastSequence rev=$lastLedgerRevision idle=${idleSeconds}s" -Secret $LinuxPassword
+        -ErrorMessage "stage=$lastStageName seq=$lastSequence rev=$lastLedgerRevision bytes=$lastDownloadBytes idle=${idleSeconds}s" -Secret $LinuxPassword
       Send-Serial "GASLUX_PRODUCT_FAILURE=code=$($diag.Code);message=$($diag.Message)"
-      throw "The product stalled in stage $lastStageName (seq=$lastSequence, rev=$lastLedgerRevision) for ${idleSeconds}s"
+      throw "The product stalled in stage $lastStageName (seq=$lastSequence, rev=$lastLedgerRevision, bytes=$lastDownloadBytes) for ${idleSeconds}s"
     }
     if (($nowUtc - $lastProductHeartbeat).TotalSeconds -ge 30) {
       $lastProductHeartbeat = $nowUtc
       $elapsedSeconds = [int][Math]::Floor(($nowUtc - $startTime).TotalSeconds)
       $alive = (-not $product.HasExited).ToString().ToLowerInvariant()
-      Send-Serial "GASLUX_PRODUCT_HEARTBEAT=stage=$lastStageName;seq=$lastSequence;rev=$lastLedgerRevision;elapsed=$elapsedSeconds;idle=$idleSeconds;alive=$alive"
+      Send-Serial "GASLUX_PRODUCT_HEARTBEAT=stage=$lastStageName;seq=$lastSequence;rev=$lastLedgerRevision;bytes=$lastDownloadBytes;elapsed=$elapsedSeconds;idle=$idleSeconds;alive=$alive"
     }
     # Continuously watch for a planned servicing reboot (event 1074) while the
     # product runs, so the last serial line before a reset names the trigger.
