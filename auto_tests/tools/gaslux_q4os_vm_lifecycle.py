@@ -248,7 +248,7 @@ def _create_target_and_seed(work: Path, kernel_path: str, initrd_path: str, pass
         "partition_number() { lsblk -dnro PARTN \"$1\"; }\n"
         "source \"$GASLUX_LIB_DIR/gaslux-q4os-install.sh\"\n"
         "set +e\n"
-        "install_q4os_target_and_bootloader_or_die\n"
+        "( install_q4os_target_and_bootloader_or_die )\n"
         "rc=$?\n"
         "set -e\n"
         "if [ \"$rc\" -eq 0 ]; then\n"
