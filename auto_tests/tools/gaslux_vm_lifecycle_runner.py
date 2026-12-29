@@ -2639,9 +2639,11 @@ def _drive_linux_phase(
             f'GASLUX_PKG_BEFORE="{pkg_before}" GASLUX_PKG_AFTER="{pkg_after}" '
             f"GASLUX_PKG_NAME={effective_pkg_name} "
             f"GASLUX_REQUIRE_PKG_UPDATE=1 sh /mnt/seed/collect-linux-evidence.sh update_reboot {os_release_id}; "
-            "printf 'GASLUX_%s=%s\\n' UPDATE_VERIFY_RC \"$?\""
+            "printf 'GASLUX_%s=%s\\n' UPDATE_VERIFY_RC \"$?\"; "
+            "efibootmgr -v | tee /tmp/efi-entries-update.txt; "
+            "printf 'GASLUX_%s\\n' EFI_UPDATE_LIST_DONE"
         )
-        console.read_until([b"GASLUX_UPDATE_VERIFY_RC="], timeout_s=min(timeout_s, 120.0))
+        console.read_until([b"GASLUX_EFI_UPDATE_LIST_DONE"], timeout_s=min(timeout_s, 120.0))
         console.drain(0.5)
         text = console.log_path.read_text(encoding="utf-8", errors="replace")
         kv, _ = guest_seed.parse_kv_markers(text, run_id=run_id)
@@ -2649,7 +2651,11 @@ def _drive_linux_phase(
             raise HarnessError(
                 f"Update verify collector failed: {kv.get('GASLUX_UPDATE_VERIFY_RC')!r}"
             )
-        console.sendline("systemctl poweroff || poweroff")
+        # Explicitly select Windows Boot Manager for the next boot so the
+        # subsequent production uninstall_and_rollback phase boots Windows.
+        win_boot_num = select_boot_entry_number(text, "Windows Boot Manager")
+        info["windows_boot_num"] = win_boot_num
+        console.sendline(f"efibootmgr --bootnext {win_boot_num} && (systemctl poweroff || poweroff)")
         return info
 
     if phase_name == "uninstall_and_rollback":
@@ -3357,10 +3363,28 @@ def _run_lifecycle(args: argparse.Namespace, progress: LifecycleProgress) -> dic
                                     if "post_uninstall" in bcd_cleanup_verified_phases
                                     else offline.get("base_windows_boot")
                                 ),
-                                run_id=run_id,
+                                return_bcd=pu_bcd,
                             )
-                            if not pu_flags.get("verified"):
-                                raise HarnessError("Post-uninstall Windows integrity verification failed")
+                            base_text = base_log.read_text(
+                                encoding="utf-8", errors="replace"
+                            )
+                            pu_text = pu_log.read_text(encoding="utf-8", errors="replace")
+                            product_observation = (executed_product or reference_product or {}).get(
+                                "observation"
+                            )
+                            pu_binding = guest_seed.require_transaction_binding(
+                                base_text, pu_text, run_id=run_id, phase="post_uninstall",
+                                baseline_observation=product_observation,
+                            )
+                            pu_geom_ok, pu_geom_errs = guest_seed.verify_windows_geometry(
+                                base_text, pu_text, run_id=run_id, phase="post_uninstall",
+                                binding=pu_binding,
+                                baseline_observation=product_observation,
+                            )
+                            if not all(pu_flags.values()) or not pu_geom_ok:
+                                raise HarnessError(
+                                    f"Post-uninstall integrity/geometry mismatch: flags={pu_flags} geom={pu_geom_errs}"
+                                )
                             pu_ok = True
                     except (HarnessError, OSError, ValueError, TimeoutError, subprocess.TimeoutExpired) as exc:
                         pu_error = f"{type(exc).__name__}: {exc}"

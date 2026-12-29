@@ -1969,6 +1969,105 @@ finally:
         self.assertFalse(ok)
         self.assertIn("missing_uninstall_result_ok", errs)
 
+    def test_seed_bundle_stages_uninstall_driver_and_interactive_launcher(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            bundle = runner.guest_seed.write_guest_seed_bundle(
+                Path(tmp), distro="mint", firmware="uefi-gpt", run_id="bundle-1"
+            )
+            self.assertIn("drive_installed_linux_uninstall.ps1", bundle["files"])
+            self.assertIn("launch_libertix_elevated.ps1", bundle["files"])
+            self.assertTrue((Path(tmp) / "drive_installed_linux_uninstall.ps1").is_file())
+            self.assertTrue((Path(tmp) / "launch_libertix_elevated.ps1").is_file())
+
+    def test_register_next_collector_propagates_identity_without_rerunning_install(self):
+        ps1 = runner.guest_seed.WINDOWS_COLLECTOR_PS1
+        # Execute the real ordering invariant: uninstall precedes integrity collection.
+        self.assertLess(
+            ps1.index("if ($RunProduct -and $Phase -eq 'post_uninstall')"),
+            ps1.index("foreach ($field in $checks.Keys)"),
+        )
+        # Verify return carries -ExpectedProductSha256 WITHOUT -RunProduct, and
+        # post_uninstall receives both -RunProduct and -ExpectedProductSha256.
+        fn_start = ps1.index("function Register-NextCollector")
+        fn_end = ps1.index("function Register-FirstBootSettle")
+        fn_body = ps1[fn_start:fn_end]
+        return_block = fn_body[fn_body.index('if ($NextPhase -eq "return")'):fn_body.index('if ($NextPhase -eq "post_uninstall"')]
+        self.assertIn("-ExpectedProductSha256", return_block)
+        self.assertNotIn("-RunProduct", return_block)
+        pu_block = fn_body[fn_body.index('if ($NextPhase -eq "post_uninstall"'):fn_body.index("if ($ShutdownAfterCollection)")]
+        self.assertIn("-RunProduct -ExpectedProductSha256", pu_block)
+        # Verify interactive Explorer session launch uses /RL HIGHEST /IT.
+        self.assertIn("/RL HIGHEST /IT /F", ps1)
+
+    def test_update_verify_sets_bootnext_windows_before_poweroff(self):
+        run_id = "upd-bn-1"
+        boot_id_prev = "11111111-1111-1111-1111-111111111111"
+        boot_id_new = "22222222-2222-2222-2222-222222222222"
+        sent: list[str] = []
+
+        class _FakeUpdateConsole:
+            def __init__(self, log_path: Path):
+                self.log_path = log_path
+                self.buf = bytearray()
+
+            def clear_buf(self):
+                self.buf.clear()
+
+            def sendline(self, line: str):
+                sent.append(line)
+                if line == "gaslux":
+                    self.buf.extend(b"Password: ")
+                elif line == "pw":
+                    self.buf.extend(b"$ ")
+                elif line == "sudo -i":
+                    self.buf.extend(b"# ")
+                elif "GUEST_AUTH" in line:
+                    self.log_path.write_text(
+                        f"GASLUX_GUEST_AUTH=root:{boot_id_new}:{run_id}\n",
+                        encoding="utf-8",
+                    )
+                    self.buf.extend(b"GASLUX_GUEST_AUTH=")
+                elif "mount -o ro LABEL=GASLUXSEED" in line:
+                    self.buf.extend(b"# ")
+                elif "collect-linux-evidence.sh update_reboot" in line:
+                    with self.log_path.open("a", encoding="utf-8") as fh:
+                        fh.write(
+                            f"GASLUX_RUN_ID={run_id}\n"
+                            "GASLUX_UPDATE_VERIFY_RC=0\n"
+                            "Boot0001* Windows Boot Manager\tHD(1,GPT,00000000-0000-0000-0000-000000000000,0x800,0x32000)/File(\\EFI\\Microsoft\\Boot\\bootmgfw.efi)\n"
+                            "GASLUX_EFI_UPDATE_LIST_DONE\n"
+                        )
+                    self.buf.extend(b"GASLUX_EFI_UPDATE_LIST_DONE\n")
+
+            def read_until(self, tokens, timeout_s=0):
+                for tok in tokens:
+                    if tok in self.buf:
+                        return tok
+                if b"login:" in tokens:
+                    return b"login:"
+                raise TimeoutError(f"missing {tokens}")
+
+            def drain(self, timeout_s=0):
+                pass
+
+        with tempfile.TemporaryDirectory() as tmp:
+            con = _FakeUpdateConsole(Path(tmp) / "serial.log")
+            info = runner._drive_linux_phase(
+                phase_name="update_verify",
+                console=con,
+                distro="mint",
+                run_id=run_id,
+                linux_user="gaslux",
+                linux_password="pw",
+                timeout_s=60.0,
+                previous_boot_id=boot_id_prev,
+                expected_root_uuid="aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+                pkg_before="1.0",
+                pkg_after="1.1",
+            )
+            self.assertEqual(info["windows_boot_num"], "0001")
+            self.assertEqual(sent[-1], "efibootmgr --bootnext 0001 && (systemctl poweroff || poweroff)")
+
     def test_media_barrier_holds_on_uefi_and_bios_paths(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

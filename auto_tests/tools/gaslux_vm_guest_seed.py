@@ -673,7 +673,17 @@ function Write-CollectorFailure($Stage, $Record) {
 
 function Register-NextCollector([string]$NextPhase, [switch]$Replace) {
   $arguments = "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File C:\Windows\GasluxIntegrity.ps1 -Phase $NextPhase"
-  if ($NextPhase -eq "return") { $arguments += ' -SchedulePostUninstall' }
+  if ($NextPhase -eq "return") {
+    $arguments += ' -SchedulePostUninstall'
+    # Carry the pinned product SHA-256 through return WITHOUT -RunProduct so
+    # return never reruns installation, and can forward both to post_uninstall.
+    if ($ExpectedProductSha256) {
+      $arguments += " -ExpectedProductSha256 $ExpectedProductSha256"
+    }
+  }
+  if ($NextPhase -eq "post_uninstall" -and $ExpectedProductSha256) {
+    $arguments += " -RunProduct -ExpectedProductSha256 $ExpectedProductSha256"
+  }
   if ($ShutdownAfterCollection) { $arguments += ' -ShutdownAfterCollection' }
   if ($RequireHostPhaseRequest) { $arguments += ' -RequireHostPhaseRequest' }
   if ($RunId) { $arguments += " -RunId $RunId" }
@@ -1186,6 +1196,13 @@ $checks = [ordered]@{
   WINRE = { Get-WinREHash }
   DATA = { Get-CanaryHash }
 }
+# Execute product uninstall BEFORE reading post-uninstall integrity & geometry so
+# every collected hash, disk geometry, and storage snapshot reflects the real
+# post-uninstall OS state rather than pre-uninstall state.
+if ($RunProduct -and $Phase -eq 'post_uninstall') {
+  $stage = "product_uninstall"
+  Invoke-GasluxProductUninstall
+}
 $hashes = @{}
 $failed = @()
 foreach ($field in $checks.Keys) {
@@ -1246,8 +1263,33 @@ function Invoke-GasluxProductUninstall {
   $cfgPath = Join-Path $automation 'gaslux-uninstall-ui.json'
   Send-Serial "GASLUX_UNINSTALL_DRIVER=drive_installed_linux_uninstall.ps1"
   Send-Serial "GASLUX_UNINSTALL_MODE=windows_product_uninstall"
-  $proc = Start-Process -FilePath $productPath -PassThru
-  if ($null -eq $proc) { throw "Failed to launch Libertix.exe for uninstall" }
+  # Launch Libertix.exe inside the interactive Explorer desktop session via
+  # schtasks /RL HIGHEST /IT (matching launch_libertix_elevated.ps1) because
+  # this collector runs as SYSTEM in Session 0 while UIA requires Explorer.
+  $launchTaskName = "LibertixUninstallLaunch_" + ([Guid]::NewGuid().ToString("N").Substring(0, 12))
+  $launchTime = (Get-Date).AddMinutes(2).ToString("HH:mm")
+  $existingIds = @(Get-Process -Name Libertix -ErrorAction SilentlyContinue | ForEach-Object { [int]$_.Id })
+  $createdLaunch = @(& "$env:SystemRoot\System32\schtasks.exe" /Create /TN $launchTaskName /TR ('"{0}"' -f $productPath) /SC ONCE /ST $launchTime /RL HIGHEST /IT /F 2>&1)
+  if ($LASTEXITCODE -ne 0) {
+    throw "Failed to create interactive Libertix launch task: $($createdLaunch -join ' | ')"
+  }
+  $startedLaunch = @(& "$env:SystemRoot\System32\schtasks.exe" /Run /TN $launchTaskName 2>&1)
+  if ($LASTEXITCODE -ne 0) {
+    $null = & "$env:SystemRoot\System32\schtasks.exe" /Delete /TN $launchTaskName /F 2>&1
+    throw "Failed to start interactive Libertix launch task: $($startedLaunch -join ' | ')"
+  }
+  $proc = $null
+  $launchDeadline = [DateTime]::UtcNow.AddSeconds(60)
+  while ([DateTime]::UtcNow -lt $launchDeadline) {
+    $explorerSessions = @(Get-Process -Name explorer -ErrorAction SilentlyContinue | ForEach-Object { [int]$_.SessionId })
+    $candidate = Get-Process -Name Libertix -ErrorAction SilentlyContinue |
+      Where-Object { ($existingIds -notcontains [int]$_.Id) -and ($explorerSessions -contains [int]$_.SessionId) } |
+      Select-Object -First 1
+    if ($null -ne $candidate) { $proc = $candidate; break }
+    Start-Sleep -Milliseconds 300
+  }
+  $null = & "$env:SystemRoot\System32\schtasks.exe" /Delete /TN $launchTaskName /F 2>&1
+  if ($null -eq $proc) { throw "Failed to launch Libertix.exe inside an interactive Explorer session for uninstall" }
   $finalProgress = -1
   try {
     foreach ($action in @('inspect', 'request', 'confirm', 'complete')) {
@@ -1289,15 +1331,9 @@ function Invoke-GasluxProductUninstall {
   }
 }
 
-if ($RunProduct) {
+if ($RunProduct -and $Phase -eq 'baseline') {
   $stage = "product"
-  if ($Phase -eq 'baseline') {
-    Start-GasluxProduct
-  } elseif ($Phase -eq 'post_uninstall') {
-    Invoke-GasluxProductUninstall
-  } else {
-    throw "The product runs only in baseline or post_uninstall phases"
-  }
+  Start-GasluxProduct
 }
 foreach ($field in $checks.Keys) {
   Send-Serial "GASLUX_INTEGRITY_$field=$($hashes[$field])"
@@ -2401,17 +2437,15 @@ def write_guest_seed_bundle(
         ps1_path.name: hashlib.sha256(ps1_bytes).hexdigest(),
         sh_path.name: hashlib.sha256(sh_bytes).hexdigest(),
     }
-    driver_src = (
-        Path(__file__).resolve().parents[1]
-        / "app"
-        / "scripts"
-        / "drive_installed_linux_uninstall.ps1"
-    )
-    if driver_src.is_file():
-        driver_bytes = driver_src.read_bytes()
-        driver_dst = output_dir / "drive_installed_linux_uninstall.ps1"
-        driver_dst.write_bytes(driver_bytes)
-        files[driver_dst.name] = hashlib.sha256(driver_bytes).hexdigest()
+    for script_name in ("drive_installed_linux_uninstall.ps1", "launch_libertix_elevated.ps1"):
+        script_src = (
+            Path(__file__).resolve().parents[1] / "app" / "scripts" / script_name
+        )
+        if script_src.is_file():
+            script_bytes = script_src.read_bytes()
+            script_dst = output_dir / script_name
+            script_dst.write_bytes(script_bytes)
+            files[script_dst.name] = hashlib.sha256(script_bytes).hexdigest()
     manifest = {
         "schema": "gaslux-vm-guest-seed-v1",
         "distro": distro,
