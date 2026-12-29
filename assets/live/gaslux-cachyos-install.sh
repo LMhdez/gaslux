@@ -401,6 +401,22 @@ PY
         --bootloader-id="$CACHYOS_BOOT_DESC" \
         --no-nvram \
         --recheck
+    if [ "${GASLUX_CACHYOS_SERIAL_CONSOLE:-0}" = "1" ]; then
+        mkdir -p /mnt/target/etc/default/grub.d
+        cat > /mnt/target/etc/default/grub.d/99-gaslux-serial.cfg <<'EOF'
+GRUB_CMDLINE_LINUX_DEFAULT="console=tty0 console=ttyS0,115200n8 systemd.wants=serial-getty@ttyS0.service"
+GRUB_TERMINAL="console serial"
+GRUB_SERIAL_COMMAND="serial --speed=115200 --unit=0 --word=8 --parity=no --stop=1"
+EOF
+        if ! grep -q '^GRUB_TERMINAL=' /mnt/target/etc/default/grub 2>/dev/null; then
+            cat >> /mnt/target/etc/default/grub <<'EOF'
+GRUB_CMDLINE_LINUX_DEFAULT="console=tty0 console=ttyS0,115200n8 systemd.wants=serial-getty@ttyS0.service"
+GRUB_TERMINAL="console serial"
+GRUB_SERIAL_COMMAND="serial --speed=115200 --unit=0 --word=8 --parity=no --stop=1"
+EOF
+        fi
+        arch-chroot /mnt/target systemctl enable serial-getty@ttyS0.service >/dev/null 2>&1 || true
+    fi
     run_logged arch-chroot /mnt/target grub-mkconfig -o /boot/grub/grub.cfg
     win_sha_after="$(sha256sum -- "$win_bootmgfw" | awk '{print $1}')"
     [ "$win_sha_before" = "$win_sha_after" ] || \

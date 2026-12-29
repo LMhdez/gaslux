@@ -505,6 +505,7 @@ def _create_seed_and_live_efi(
         "export GASLUX_CACHYOS_HANDOFF_SIG=/mnt/seed/handoff/envelope.sig\n"
         "export GASLUX_CACHYOS_HANDOFF_PUBKEY=/mnt/seed/handoff/signer.pub\n"
         "export GASLUX_DISPOSABLE_VM=I_ACCEPT_DISPOSABLE_VM_ONLY\n"
+        "export GASLUX_CACHYOS_SERIAL_CONSOLE=1\n"
         "echo '=== CACHYOS PACMAN SIGLEVELS (RAW LIVE ISO) ==='\n"
         "for r in core extra cachyos; do echo \"repo=$r siglevel=$(pacman-conf --repo \"$r\" SigLevel 2>&1 || true)\"; done\n"
         "echo 'Enforcing strict Required DatabaseOptional TrustedOnly SigLevel (never weakening policy)'\n"
