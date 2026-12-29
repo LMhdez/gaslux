@@ -54,6 +54,36 @@
       "isoInstallerSha256": "a52d86db184c71b3ad8e407ee26019b12af4866f00691668213ad8c13d7542af",
       "isoInstallerSizeBytes": 8328697856,
       "sizeInGB": 20
+    },
+    {
+      "id": "cachyos",
+      "name": "CachyOS Desktop 261123",
+      "osReleaseId": "cachyos",
+      "grubDisplayName": "CachyOS Desktop 261123",
+      "grubIcon": "archlinux",
+      "secureBootMicrosoftAuthorities": [],
+      "description": "CachyOS is a performance-optimized Arch Linux-based desktop distribution. Requires Secure Boot disabled unless custom keys are enrolled.",
+      "imageUrl": "https://cachyos.org/download/",
+      "isoInstaller": "https://mirror.cachyos.org/ISO/desktop/261123/cachyos-desktop-linux-261123.iso",
+      "isoInstallerFileName": "cachyos.iso",
+      "isoInstallerSha256": "bb9d4c4091ef6445e78f1a67052d9d3f22bdff2608f3b2e226bac99bb0b708ec",
+      "isoInstallerSizeBytes": 3230695424,
+      "sizeInGB": 20
+    },
+    {
+      "id": "popos",
+      "name": "Pop!_OS 24.04 LTS",
+      "osReleaseId": "pop",
+      "grubDisplayName": "Pop OS 24.04 LTS",
+      "grubIcon": "pop-os",
+      "secureBootMicrosoftAuthorities": [],
+      "description": "Pop!_OS is System76's Ubuntu-based desktop operating system built for creators, developers, and engineers. Requires Secure Boot disabled.",
+      "imageUrl": "https://system76.com/pop",
+      "isoInstaller": "https://iso.pop-os.org/24.04/amd64/generic/22/pop-os_24.04_amd64_generic_22.iso",
+      "isoInstallerFileName": "popos.iso",
+      "isoInstallerSha256": "ca85fa8515770153dbe254ab93d406a53f2abdf10068da75b8d49018e92a5a51",
+      "isoInstallerSizeBytes": 3077963776,
+      "sizeInGB": 20
     }
   ]
 }
