@@ -673,7 +673,17 @@ function Write-CollectorFailure($Stage, $Record) {
 
 function Register-NextCollector([string]$NextPhase, [switch]$Replace) {
   $arguments = "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File C:\Windows\GasluxIntegrity.ps1 -Phase $NextPhase"
-  if ($NextPhase -eq "return") { $arguments += ' -SchedulePostUninstall' }
+  if ($NextPhase -eq "return") {
+    $arguments += ' -SchedulePostUninstall'
+    # Carry the pinned product SHA-256 through return WITHOUT -RunProduct so
+    # return never reruns installation, and can forward both to post_uninstall.
+    if ($ExpectedProductSha256) {
+      $arguments += " -ExpectedProductSha256 $ExpectedProductSha256"
+    }
+  }
+  if ($NextPhase -eq "post_uninstall" -and $ExpectedProductSha256) {
+    $arguments += " -RunProduct -ExpectedProductSha256 $ExpectedProductSha256"
+  }
   if ($ShutdownAfterCollection) { $arguments += ' -ShutdownAfterCollection' }
   if ($RequireHostPhaseRequest) { $arguments += ' -RequireHostPhaseRequest' }
   if ($RunId) { $arguments += " -RunId $RunId" }
@@ -855,6 +865,107 @@ function Initialize-GuestNetwork {
   } catch {
     $reason = $_.Exception.Message -replace '[\r\n\x00-\x1f]', ' '
     Send-Serial "GASLUX_NET_STATE=error:$reason"
+  }
+}
+
+function Invoke-GasluxProductUninstall {
+  # Execute the real packaged Libertix.exe uninstall flow (Pages/UninstallLinux.xaml.cs)
+  # by reusing launch_libertix_elevated.ps1 directly to obtain the verified graphical
+  # runtime PID in the interactive Explorer session, then driving
+  # drive_installed_linux_uninstall.ps1 (inspect -> request -> confirm -> complete).
+  $seedRoot = Get-SeedDriveRoot
+  $productPath = Join-Path $seedRoot 'Libertix.exe'
+  $launcherPath = Join-Path $seedRoot 'launch_libertix_elevated.ps1'
+  $driverPath = Join-Path $seedRoot 'drive_installed_linux_uninstall.ps1'
+  foreach ($required in @($productPath, $launcherPath, $driverPath)) {
+    if (-not (Test-Path -LiteralPath $required -PathType Leaf)) {
+      throw "Required uninstall asset missing from seed disk: $required"
+    }
+  }
+  if ($ExpectedProductSha256 -cnotmatch '^[0-9a-f]{64}$') {
+    throw "A pinned product SHA-256 is required before product uninstall can run"
+  }
+  $productSha = Get-FileSha256Lower $productPath
+  if ($productSha -cne $ExpectedProductSha256) {
+    throw "The compiled product digest does not match the pinned build before uninstall"
+  }
+  $automation = Join-Path $env:ProgramData 'Libertix\Automation'
+  [IO.Directory]::CreateDirectory($automation) | Out-Null
+  $launchOpId = [Guid]::NewGuid().ToString("N").Substring(0, 12)
+  $launchCfgPath = Join-Path $automation ("gaslux-uninstall-launch-" + $launchOpId + ".json")
+  $cfgPath = Join-Path $automation ("gaslux-uninstall-ui-" + $launchOpId + ".json")
+  $launchCfg = [ordered]@{
+    executable = $productPath
+    task_name = "LibertixUninstallLaunch_$launchOpId"
+    filepool_base_url = ""
+  }
+  [IO.File]::WriteAllText(
+    $launchCfgPath, ($launchCfg | ConvertTo-Json -Compress), (New-Object Text.UTF8Encoding($false))
+  )
+  $runtimePid = 0
+  $launcherPid = 0
+  $finalProgress = -1
+  try {
+    $launchOut = @(& powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass `
+      -File $launcherPath -ConfigPath $launchCfgPath 2>&1)
+    if ($LASTEXITCODE -ne 0) {
+      throw "launch_libertix_elevated.ps1 failed (rc=$LASTEXITCODE): $($launchOut -join ' | ')"
+    }
+    foreach ($line in $launchOut) {
+      if ($line -match '^PID=(\d+)$') { $runtimePid = [int]$matches[1] }
+      elseif ($line -match '^LAUNCHER_PID=(\d+)$') { $launcherPid = [int]$matches[1] }
+    }
+    if ($runtimePid -le 0) {
+      throw "launch_libertix_elevated.ps1 did not return a verified runtime PID: $($launchOut -join ' | ')"
+    }
+    if ($launcherPid -le 0) {
+      throw "launch_libertix_elevated.ps1 did not return a launcher PID: $($launchOut -join ' | ')"
+    }
+    Send-Serial "GASLUX_UNINSTALL_LAUNCHER=launch_libertix_elevated.ps1"
+    Send-Serial "GASLUX_UNINSTALL_DRIVER=drive_installed_linux_uninstall.ps1"
+    Send-Serial "GASLUX_UNINSTALL_MODE=windows_product_uninstall"
+    Send-Serial "GASLUX_UNINSTALL_RUNTIME_PID=$runtimePid"
+    foreach ($action in @('inspect', 'request', 'confirm', 'complete')) {
+      $cfg = [ordered]@{
+        process_id = $runtimePid
+        action = $action
+        timeout_seconds = 900
+      }
+      [IO.File]::WriteAllText(
+        $cfgPath, ($cfg | ConvertTo-Json -Compress), (New-Object Text.UTF8Encoding($false))
+      )
+      $out = @(& powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass `
+        -File $driverPath -ConfigPath $cfgPath 2>&1)
+      $rc = $LASTEXITCODE
+      if ($rc -ne 0 -or -not ($out -contains 'RESULT=OK')) {
+        throw "drive_installed_linux_uninstall.ps1 action '$action' failed (rc=$rc): $($out -join ' | ')"
+      }
+      foreach ($line in $out) {
+        if ($line -match '^PROGRESS=(\d+)$') {
+          $finalProgress = [int]$matches[1]
+        }
+      }
+      Send-Serial ("GASLUX_UNINSTALL_ACTION_" + $action.ToUpperInvariant() + "=OK")
+    }
+    if ($finalProgress -ne 100) {
+      throw "Product uninstall completed with progress=$finalProgress instead of 100"
+    }
+    Send-Serial "GASLUX_UNINSTALL_PROGRESS=100"
+    Send-Serial "GASLUX_UNINSTALL_RESULT=OK"
+  } finally {
+    Remove-Item -LiteralPath $launchCfgPath, $cfgPath -Force -ErrorAction SilentlyContinue
+    foreach ($pidToStop in @($runtimePid, $launcherPid)) {
+      if ($pidToStop -gt 0) {
+        $p = Get-Process -Id $pidToStop -ErrorAction SilentlyContinue
+        if ($null -ne $p -and -not $p.HasExited) {
+          try { $null = $p.CloseMainWindow() } catch { }
+          Start-Sleep -Seconds 1
+          if (-not $p.HasExited) {
+            Stop-Process -Id $pidToStop -Force -ErrorAction SilentlyContinue
+          }
+        }
+      }
+    }
   }
 }
 
@@ -1186,6 +1297,13 @@ $checks = [ordered]@{
   WINRE = { Get-WinREHash }
   DATA = { Get-CanaryHash }
 }
+# Execute product uninstall BEFORE reading post-uninstall integrity & geometry so
+# every collected hash, disk geometry, and storage snapshot reflects the real
+# post-uninstall OS state rather than pre-uninstall state.
+if ($RunProduct -and $Phase -eq 'post_uninstall') {
+  $stage = "product_uninstall"
+  Invoke-GasluxProductUninstall
+}
 $hashes = @{}
 $failed = @()
 foreach ($field in $checks.Keys) {
@@ -1221,9 +1339,9 @@ if ($failed.Count) {
 Write-DiskGeometry
 $stage = "storage"
 Write-StorageSnapshot
-if ($RunProduct) {
+
+if ($RunProduct -and $Phase -eq 'baseline') {
   $stage = "product"
-  if ($Phase -ne 'baseline') { throw "The product runs only in the baseline phase" }
   Start-GasluxProduct
 }
 foreach ($field in $checks.Keys) {
@@ -1408,7 +1526,16 @@ case "$PHASE" in
       exit 3
     fi
     if [ -z "$PKG_INSTALLED" ] && [ -n "$PKG_NAME" ]; then
-      if command -v dpkg-query >/dev/null 2>&1; then
+      if [ "$PKG_NAME" = "bazzite-deployment" ] || [ "$OS_ID" = "bazzite" ]; then
+        if command -v bootc >/dev/null 2>&1; then
+          PKG_INSTALLED="$(bootc status --json 2>/dev/null | python3 -c "import json,sys; d=json.load(sys.stdin); print((d.get('status',{}).get('booted') or {}).get('image',{}).get('imageDigest') or '')" 2>/dev/null || true)"
+        elif command -v rpm-ostree >/dev/null 2>&1; then
+          PKG_INSTALLED="$(rpm-ostree status --json 2>/dev/null | python3 -c "import json,sys; deps=json.load(sys.stdin).get('deployments',[]); print(next((x.get('checksum','') for x in deps if x.get('booted')), ''))" 2>/dev/null || true)"
+        fi
+        if [ -n "$PKG_INSTALLED" ]; then
+          emit "GASLUX_BOOTED_DEPLOYMENT_ID=${PKG_INSTALLED}"
+        fi
+      elif command -v dpkg-query >/dev/null 2>&1; then
         PKG_INSTALLED="$(dpkg-query -W -f='${Version}' "$PKG_NAME" 2>/dev/null || true)"
       elif command -v rpm >/dev/null 2>&1; then
         PKG_INSTALLED="$(rpm -q --qf '%{VERSION}-%{RELEASE}' "$PKG_NAME" 2>/dev/null || true)"
@@ -2261,8 +2388,40 @@ def verify_update_reboot_evidence(
         errors.append("installed_pkg_version_mismatch")
     elif pkg_installed == pkg_before:
         errors.append("update_no_version_change")
+    if expected_os_id == "bazzite":
+        booted_dep = kv.get("GASLUX_BOOTED_DEPLOYMENT_ID", "")
+        if not booted_dep:
+            errors.append("missing_booted_deployment_id")
+        elif booted_dep != pkg_after:
+            errors.append("booted_deployment_mismatch")
+        elif booted_dep == pkg_before:
+            errors.append("deployment_did_not_advance")
     if not SHA256_RE.fullmatch(kv.get("GASLUX_KERNEL_SHA256", "").lower()):
         errors.append("missing_or_invalid_kernel_sha256")
+    return not errors, kv, errors
+
+
+def verify_product_uninstall_markers(
+    serial_text: str,
+    *,
+    run_id: str | None = None,
+) -> tuple[bool, dict[str, str], list[str]]:
+    """Verify real Windows-side product uninstall executed via drive_installed_linux_uninstall.ps1."""
+    kv, errors = parse_kv_markers(serial_text, run_id=run_id)
+    lines = {line.strip("\r") for line in serial_text.splitlines()}
+    if "GASLUX_WINDOWS_UNINSTALL_OK" not in lines:
+        errors.append("missing_windows_uninstall_ok")
+    if kv.get("GASLUX_UNINSTALL_MODE") != "windows_product_uninstall":
+        errors.append("missing_windows_product_uninstall_mode")
+    if kv.get("GASLUX_UNINSTALL_DRIVER") != "drive_installed_linux_uninstall.ps1":
+        errors.append("missing_uninstall_driver")
+    if kv.get("GASLUX_UNINSTALL_PROGRESS") != "100":
+        errors.append("uninstall_progress_not_100")
+    if kv.get("GASLUX_UNINSTALL_RESULT") != "OK":
+        errors.append("missing_uninstall_result_ok")
+    for act in ("INSPECT", "REQUEST", "CONFIRM", "COMPLETE"):
+        if kv.get(f"GASLUX_UNINSTALL_ACTION_{act}") != "OK":
+            errors.append(f"missing_uninstall_action_{act.lower()}")
     return not errors, kv, errors
 
 
@@ -2283,6 +2442,19 @@ def write_guest_seed_bundle(
     ps1_path.write_bytes(ps1_bytes)
     sh_path.write_bytes(sh_bytes)
     sh_path.chmod(0o755)
+    files = {
+        ps1_path.name: hashlib.sha256(ps1_bytes).hexdigest(),
+        sh_path.name: hashlib.sha256(sh_bytes).hexdigest(),
+    }
+    for script_name in ("drive_installed_linux_uninstall.ps1", "launch_libertix_elevated.ps1"):
+        script_src = (
+            Path(__file__).resolve().parents[1] / "app" / "scripts" / script_name
+        )
+        if script_src.is_file():
+            script_bytes = script_src.read_bytes()
+            script_dst = output_dir / script_name
+            script_dst.write_bytes(script_bytes)
+            files[script_dst.name] = hashlib.sha256(script_bytes).hexdigest()
     manifest = {
         "schema": "gaslux-vm-guest-seed-v1",
         "distro": distro,
@@ -2290,10 +2462,7 @@ def write_guest_seed_bundle(
         "firmware": firmware,
         "candidate_head": candidate_head,
         "run_id": run_id,
-        "files": {
-            ps1_path.name: hashlib.sha256(ps1_bytes).hexdigest(),
-            sh_path.name: hashlib.sha256(sh_bytes).hexdigest(),
-        },
+        "files": files,
         "simulated_markers": False,
     }
     manifest_path = output_dir / "seed-manifest.json"
