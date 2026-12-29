@@ -51,7 +51,7 @@ for tool in curl openssl sha256sum base64 python3; do
     command -v "$tool" >/dev/null || die "Missing required tool: $tool"
 done
 
-BASE_URL="https://ekimiateam.github.io/libertix/$CHANNEL"
+BASE_URL="https://lmhdez.github.io/gaslux/$CHANNEL"
 mkdir -p -- "$OUTPUT"
 WORK="$(mktemp -d)"
 trap 'rm -rf -- "$WORK"' EXIT

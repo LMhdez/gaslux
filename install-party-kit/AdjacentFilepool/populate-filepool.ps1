@@ -23,7 +23,7 @@ $ErrorActionPreference = "Stop"
 # Copy of Scripts/config/Libertix.CatalogPublicKey.xml, the key Libertix itself uses
 # to verify catalog.json. Update both together if the signing key ever changes.
 $CatalogPublicKeyXml = '<RSAKeyValue><Modulus>wmjATat/gaGtA3Ch9EtWysxRzDSPfPQl2KyKlqPPkYS5ZEhYZ9avSOthiYposAsIv0iAgnBOmCP6qoCMPEHTbO5BqTxR77N9wP0UBwtu++xfkrIIrIa6fo2BxrErUjjqSZevpQafbCyoQX+lLpJ6MygGG1X1QzemJ/iB/C29TA7NfSjrfxb9+Fg6nMsYdeT0B/84oySd5UlfOH33Rog+/4vB1SQzkKqHr9hsmvRdsZcCNznyPtTeTPFrztUlexoz5j7R2I4nSO5LwbgEcU6gK9e1DI7/XOv4ZZ7KtBaB8pAspljz325gmZTTMt30u3SUMZqnRNTcjUeosiKuzKMawGXVQMTAwty3lbCI/0yLpwRmyrhcSB/0wnx+X7/haETNJk+ncRItutSSqgGYXrQaJbriqGaPBuFtO4SCLpAnhL0fZagqB3wzCYUxAnEYeA9MI8NuAysc6C6SEXYrsG0GD7HJQnVyPuvXK3QNHcXPpCaMCjqTHz/MAiBtIn7f2eY/</Modulus><Exponent>AQAB</Exponent></RSAKeyValue>'
-$BaseUrl = "https://ekimiateam.github.io/libertix/$Channel"
+$BaseUrl = "https://lmhdez.github.io/gaslux/$Channel"
 
 # GitHub and the distribution mirrors require TLS 1.2, which Windows PowerShell 5.1
 # does not enable by default on every Windows version.
