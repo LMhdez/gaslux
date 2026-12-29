@@ -62,10 +62,11 @@ jobs:
           raw="$work/bazzite-target.raw"
           truncate -s 32G "$raw"
           sgdisk --zap-all \
-            --new=1:2048:+256M --typecode=1:EF00 --change-name=1:WINESP \
-            --new=2:526336:+512M --typecode=2:EF00 --change-name=2:LINUXESP \
-            --new=3:1574912:+1G --typecode=3:8300 --change-name=3:BAZZITEBOOT \
-            --new=4:3672064:+26G --typecode=4:8300 --change-name=4:BAZZITEROOT \
+            --new=5:2048:+2M --typecode=5:EF02 --change-name=5:BIOSBOOT \
+            --new=1:6144:+256M --typecode=1:EF00 --change-name=1:WINESP \
+            --new=2:530432:+512M --typecode=2:EF00 --change-name=2:LINUXESP \
+            --new=3:1579008:+1G --typecode=3:8300 --change-name=3:BAZZITEBOOT \
+            --new=4:3676160:+26G --typecode=4:8300 --change-name=4:BAZZITEROOT \
             "$raw"
           loop_dev="$(sudo losetup -fP --show "$raw")"
           cleanup() {
