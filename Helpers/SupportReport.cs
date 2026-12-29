@@ -27,7 +27,7 @@ namespace Libertix.Support
         public static string Create(string context, string details, IEnumerable<string> logPaths)
         {
             var report = new StringBuilder();
-            report.AppendLine("Libertix support report");
+            report.AppendLine("GASLUX support report");
             report.AppendLine("UTC: " + DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture));
             report.AppendLine("Version: " + FileVersionInfo.GetVersionInfo(
                 Assembly.GetExecutingAssembly().Location).ProductVersion);

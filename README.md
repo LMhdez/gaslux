@@ -57,10 +57,10 @@ As of **16 November 2026**, this repository is a development project rather than
 
 | Area | Current position |
 | --- | --- |
-| Windows application | Existing Libertix WPF/C# application and installation wizard in `main` |
+| Windows application | GASLUX WPF/C# application and installation wizard in `main`, built from the inherited Libertix architecture |
 | Existing installation engine | Linux Mint 22.3 Cinnamon and Zorin OS 18.1 Core, via the inherited Debian/Ubuntu-family path |
 | Firmware infrastructure | Inherited BIOS/MBR and UEFI/GPT paths, subject to existing compatibility checks |
-| Release metadata | `release-config.json` still identifies **Libertix 0.4** and includes only Mint and Zorin |
+| Release metadata | `release-config.json` identifies **GASLUX 0.4** and includes only Mint and Zorin |
 | Additional distributions | Experimental research, safeguards and/or draft PRs; **not enabled in the stable catalogue** |
 | Complete Windows/Linux dual-boot evidence for new backends | **Not yet established** |
 | Gaslux releases | No separate release published in [this repository's Releases page](https://github.com/LMhdez/gaslux/releases) at the time of this update |
@@ -186,7 +186,7 @@ Existing CI, unit tests, signed contracts, mocked ISOs and isolated QEMU/OVMF bo
 
 **There is no released Gaslux installer to recommend for real machines yet.** Follow [Releases](https://github.com/LMhdez/gaslux/releases) for future published builds. Do not run an experimental branch or an unsigned build against a computer containing important data.
 
-The upstream Libertix application and its releases are separate from Gaslux; see [the original Libertix project](https://github.com/ekimiateam/libertix). This repository currently still contains upstream-named executables, build artifacts and release settings while the product transition is in progress.
+The upstream Libertix application and its releases are separate from GASLUX; see [the original Libertix project](https://github.com/ekimiateam/libertix). New GASLUX builds publish public artifacts named `GASLUX.exe`, `GASLUX-<version>-windows-x64.zip`, `gaslux-installer-bios.iso` and `gaslux-installer-uefi.iso`.
 
 Reusing local ISO files still requires the signed catalogue. The installer verifies
 `catalog.json` and its detached signature before trusting the expected hashes.
@@ -208,13 +208,13 @@ The repository keeps its inherited implementation languages and boundaries inste
 
 Start with [CONTRIBUTING.md](CONTRIBUTING.md), [AI_POLICY.md](AI_POLICY.md), [Architecture](docs/ARCHITECTURE.md), [Releases and signing](docs/RELEASES.md) and the [VM/test service guide](auto_tests/README.md).
 
-The existing Windows build is based on `Libertix.sln`, and the two inherited installer images are built with `./iso-tools/build-isos-docker.sh all`. The names will remain in some implementation files until a separately reviewed migration is safe. **Do not infer a completed rebrand or new release from this README change.**
+The existing Windows build is based on `Libertix.sln`, and the two installer images are built with `./iso-tools/build-isos-docker.sh all`. Public artifacts use GASLUX names: `GASLUX.exe`, `GASLUX-<version>-windows-x64.zip`, `gaslux-installer-bios.iso` and `gaslux-installer-uefi.iso`. Some internal implementation and compatibility identifiers keep their inherited Libertix names. **Do not infer a new release from this README change.**
 
 Contributions should use a dedicated branch and a reviewed pull request, preserve Mint/Zorin regressions, run the relevant C#/Pester/Python/ShellCheck/build checks, and distinguish read-only unit tests from real VM boots or recovery evidence. Never run destructive tests on an ordinary physical disk.
 
 ### Validate the existing baseline
 
-The current repository still uses the inherited Libertix build and test entry points. Run relevant checks in a configured development environment before submitting installation or recovery changes.
+The current repository keeps the inherited `Libertix.sln` build and test entry points. Run relevant checks in a configured development environment before submitting installation or recovery changes.
 
 **Windows application** (Visual Studio 2022 Build Tools and the .NET Framework 4.8 targeting pack):
 

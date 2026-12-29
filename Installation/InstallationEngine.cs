@@ -198,7 +198,7 @@ namespace Libertix.Installation
 
                 if (firmware == FirmwareType.Uefi)
                 {
-                    Log("UEFI firmware detected. Using Libertix UEFI workflow.");
+                    Log("UEFI firmware detected. Using GASLUX UEFI workflow.");
                     await ExecuteUefiInstallationAsync();
                 }
                 else if (firmware == FirmwareType.Bios)

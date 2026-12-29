@@ -196,10 +196,10 @@ namespace Libertix.Installation
             ValidateWpfArtifact(catalog.Artifacts.Wpf);
             ValidateArtifact(
                 catalog.Artifacts.MiniIso.Bios,
-                "libertix-installer-bios.iso");
+                "gaslux-installer-bios.iso");
             ValidateArtifact(
                 catalog.Artifacts.MiniIso.Uefi,
-                "libertix-installer-uefi.iso");
+                "gaslux-installer-uefi.iso");
             ValidateArtifact(catalog.Artifacts.Support.Aria2Archive, "aria2-64.zip");
             ValidateArtifact(
                 catalog.Artifacts.Support.Ext4Driver,
@@ -310,10 +310,20 @@ namespace Libertix.Installation
         internal static void ValidatePublishedArtifactOrigins(DistributionCatalogArtifactsJson artifacts)
         {
             const string releaseBase = "https://github.com/LMhdez/gaslux/releases/download/";
-            string tag = artifacts.Wpf.FileName.Substring("Libertix-".Length,
-                artifacts.Wpf.FileName.Length - "Libertix-.zip".Length);
+            const string wpfPrefix = "GASLUX-";
+            const string wpfSuffix = "-windows-x64.zip";
+            if (!artifacts.Wpf.FileName.StartsWith(wpfPrefix, StringComparison.Ordinal) ||
+                !artifacts.Wpf.FileName.EndsWith(wpfSuffix, StringComparison.Ordinal) ||
+                artifacts.Wpf.FileName.Length <= wpfPrefix.Length + wpfSuffix.Length)
+            {
+                throw new InvalidDataException(
+                    "Executable artifacts in the signed catalogue must use the GASLUX release naming contract.");
+            }
+            string tag = artifacts.Wpf.FileName.Substring(
+                wpfPrefix.Length,
+                artifacts.Wpf.FileName.Length - wpfPrefix.Length - wpfSuffix.Length);
             string expectedPrefix = releaseBase + tag + "/";
-            if (tag == "wpf" ||
+            if (string.IsNullOrWhiteSpace(tag) ||
                 !string.Equals(artifacts.Wpf.Url, expectedPrefix + artifacts.Wpf.FileName, StringComparison.Ordinal) ||
                 !string.Equals(artifacts.MiniIso.Bios.Url, expectedPrefix + artifacts.MiniIso.Bios.FileName, StringComparison.Ordinal) ||
                 !string.Equals(artifacts.MiniIso.Uefi.Url, expectedPrefix + artifacts.MiniIso.Uefi.FileName, StringComparison.Ordinal))
@@ -328,7 +338,7 @@ namespace Libertix.Installation
             if (artifact == null ||
                 !Regex.IsMatch(
                     artifact.FileName ?? string.Empty,
-                    "^Libertix-(?:wpf|[0-9a-f]{7}|(?:0|[1-9][0-9]*)(?:\\.(?:0|[1-9][0-9]*)){1,2}(?:-[0-9A-Za-z.-]+)?)\\.zip$") ||
+                    "^GASLUX-(?:[0-9a-f]{7}|(?:0|[1-9][0-9]*)(?:\\.(?:0|[1-9][0-9]*)){1,2}(?:-[0-9A-Za-z.-]+)?)-windows-x64\\.zip$") ||
                 string.IsNullOrWhiteSpace(artifact.Url) ||
                 !artifact.Url.EndsWith("/" + artifact.FileName, StringComparison.Ordinal) ||
                 !Regex.IsMatch(artifact.Sha256 ?? string.Empty, "^[0-9a-fA-F]{64}$") ||

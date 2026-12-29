@@ -46,7 +46,7 @@ namespace Libertix.Helpers
         public static ApplicationBuild Parse(string version)
         {
             if (string.IsNullOrWhiteSpace(version))
-                throw new InvalidOperationException("The Libertix build version is missing.");
+                throw new InvalidOperationException("The GASLUX build version is missing.");
 
             Match development = DevelopmentVersionPattern.Match(version);
             if (development.Success)
@@ -61,7 +61,7 @@ namespace Libertix.Helpers
                 return new ApplicationBuild(version, "main", version);
 
             throw new InvalidOperationException(
-                "The Libertix build version must be dev_<sha7> or a stable release number.");
+                "The GASLUX build version must be dev_<sha7> or a stable release number.");
         }
     }
 }

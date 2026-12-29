@@ -46,7 +46,7 @@ namespace Libertix.Installation
             {
                 "timeout 0",
                 "default 0",
-                "title Libertix Installer",
+                "title GASLUX Installer",
                 // Windows partition numbers cannot be converted mechanically
                 // to GRUB4DOS indexes: logical MBR partitions start at index 4
                 // even when Windows reports a different sequential number.

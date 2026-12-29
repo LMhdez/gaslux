@@ -204,7 +204,7 @@ $artifactCatalog = Get-Content -LiteralPath $artifactCatalogPath -Raw -ErrorActi
     ConvertFrom-Json -ErrorAction Stop
 $Aria2ZipName = [string]$artifactCatalog.aria2.archiveFileName
 $InstallerIsoUrl = if ($installationPlan) { [string]$installationPlan.distribution.liveIsoUrl } else { "" }
-$InstallerIsoName = "libertix-installer-uefi.iso"
+$InstallerIsoName = "gaslux-installer-uefi.iso"
 $InstallerIsoSha256 = if ($installationPlan) { [string]$installationPlan.distribution.liveIsoSha256 } else { "" }
 $DistributionIsoUrl = if ($installationPlan) { [string]$installationPlan.distribution.installerIsoUrl } else { "" }
 $DistributionIsoPath = if ($installationPlan) { [string]$installationPlan.distribution.installerIsoWindowsPath } else { "" }

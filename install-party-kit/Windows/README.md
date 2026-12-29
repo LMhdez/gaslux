@@ -12,7 +12,7 @@ Copy the complete publish directory, including `wwwroot`, to the server. No SDK 
 From that directory:
 
 ```powershell
-.\Libertix.InstallParty.exe --state "$env:LOCALAPPDATA\LibertixInstallParty"
+.\GASLUX.InstallParty.exe --state "$env:LOCALAPPDATA\LibertixInstallParty"
 ```
 
 Open **http://127.0.0.1:18080/** on that PC. Leave the console open. Progress and configuration are

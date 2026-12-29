@@ -273,9 +273,9 @@ def apply_changes_source() -> str:
 def test_share_path_translation() -> None:
     service = ValidationService(settings())
     actual = service.to_windows_share_path(
-        PurePosixPath("/srv/libertix-smb/Libertix-release/folder/Libertix.exe")
+        PurePosixPath("/srv/libertix-smb/Libertix-release/folder/GASLUX.exe")
     )
-    assert actual == PureWindowsPath("Z:/Libertix-release/folder/Libertix.exe")
+    assert actual == PureWindowsPath("Z:/Libertix-release/folder/GASLUX.exe")
 
 
 def test_smb_root_is_strictly_guarded() -> None:
@@ -325,8 +325,8 @@ def test_local_filepool_sync_uploads_changed_artifacts_atomically(
     filepool.mkdir(parents=True)
     for name, payload in {
         "catalog.json": b"versioned-catalog",
-        "libertix-installer-bios.iso": b"bios",
-        "libertix-installer-uefi.iso": b"uefi",
+        "gaslux-installer-bios.iso": b"bios",
+        "gaslux-installer-uefi.iso": b"uefi",
     }.items():
         (filepool / name).write_bytes(payload)
     runtime_dir = tmp_path / "runtime"
@@ -369,8 +369,8 @@ def test_local_filepool_sync_uploads_changed_artifacts_atomically(
 
     assert [item[0].name for item in ssh.uploads] == [
         "catalog.json",
-        "libertix-installer-bios.iso",
-        "libertix-installer-uefi.iso",
+        "gaslux-installer-bios.iso",
+        "gaslux-installer-uefi.iso",
     ]
     assert ssh.uploads[0][0] == runtime_catalog
     assert all(item[2] == "server.filepool_upload" for item in ssh.uploads)
@@ -379,8 +379,8 @@ def test_local_filepool_sync_uploads_changed_artifacts_atomically(
     ]
     assert [step.context["file"] for step in progress_steps] == [
         "catalog.json",
-        "libertix-installer-bios.iso",
-        "libertix-installer-uefi.iso",
+        "gaslux-installer-bios.iso",
+        "gaslux-installer-uefi.iso",
     ]
     assert all(step.context["percent"] == 100.0 for step in progress_steps)
     publish_commands = [
@@ -404,8 +404,8 @@ def test_local_filepool_sync_reuses_matching_remote_artifacts(
     filepool.mkdir(parents=True)
     artifacts = {
         "catalog.json": b"catalog",
-        "libertix-installer-bios.iso": b"bios",
-        "libertix-installer-uefi.iso": b"uefi",
+        "gaslux-installer-bios.iso": b"bios",
+        "gaslux-installer-uefi.iso": b"uefi",
     }
     for name, payload in artifacts.items():
         (filepool / name).write_bytes(payload)
@@ -706,7 +706,7 @@ def test_local_source_copy_excludes_ignored_runtime_files() -> None:
     assert "auto_tests/.env" not in selected
     assert "auto_tests/.env.local" not in selected
     assert "auto_tests/app/filepool/mint.iso" not in selected
-    assert "bin/Release/Libertix.exe" not in selected
+    assert "bin/Release/GASLUX.exe" not in selected
 
 
 def test_vnc_display_is_converted_to_tcp_port() -> None:
@@ -758,8 +758,8 @@ def test_launch_interactive_uses_elevated_scheduled_task(monkeypatch: pytest.Mon
         return SimpleNamespace(
             stdout=(
                 "PID=1234\nSESSION_ID=2\nTASK_NAME=LibertixValidation_vm1\n"
-                "EXECUTABLE=Z:\\Libertix-release\\Libertix.exe\n"
-                "WINDOW_HANDLE=9876\nWINDOW_TITLE=Libertix\nWINDOW_VISIBLE=True\n"
+                "EXECUTABLE=Z:\\Libertix-release\\GASLUX.exe\n"
+                "WINDOW_HANDLE=9876\nWINDOW_TITLE=GASLUX\nWINDOW_VISIBLE=True\n"
             )
         )
 
@@ -769,14 +769,14 @@ def test_launch_interactive_uses_elevated_scheduled_task(monkeypatch: pytest.Mon
     result = ResultBuilder("validation")
     launch = service._launch_interactive(  # noqa: SLF001
         vm,
-        PureWindowsPath("Z:/Libertix-release/Libertix.exe"),
+        PureWindowsPath("Z:/Libertix-release/GASLUX.exe"),
         result,
     )
 
     assert launch["pid"] == 1234
     assert launch["session_id"] == 2
     assert launch["window_handle"] == 9876
-    assert launch["window_title"] == "Libertix"
+    assert launch["window_title"] == "GASLUX"
     assert launch["window_visible"] is True
     assert launch["launch_method"] == "scheduled_task_elevated"
 
@@ -809,8 +809,8 @@ def test_process_confirmation_preserves_unattended_protocol_paths(
         return SimpleNamespace(
             stdout=(
                 "PID=1234\nSESSION_ID=2\nTASK_NAME=LibertixAutoInstall_vm1\n"
-                "EXECUTABLE=Z:\\Libertix-release\\Libertix.exe\n"
-                "WINDOW_HANDLE=9876\nWINDOW_TITLE=Libertix\nWINDOW_VISIBLE=True\n"
+                "EXECUTABLE=Z:\\Libertix-release\\GASLUX.exe\n"
+                "WINDOW_HANDLE=9876\nWINDOW_TITLE=GASLUX\nWINDOW_VISIBLE=True\n"
             ),
             stderr="",
         )
@@ -821,7 +821,7 @@ def test_process_confirmation_preserves_unattended_protocol_paths(
 
     values = service.launch_elevated_process(
         vm,
-        PureWindowsPath("Z:/Libertix-release/Libertix.exe"),
+        PureWindowsPath("Z:/Libertix-release/GASLUX.exe"),
         task_name="LibertixAutoInstall_vm1",
         step="automation.launch_elevated",
         unattended_config={"schemaVersion": 1},
@@ -842,7 +842,7 @@ def test_validation_uses_process_identity_and_a_nonempty_capture_without_ai(
     monkeypatch.setattr(
         service,
         "deploy_to_documents",
-        lambda *_args: PureWindowsPath("C:/Libertix.exe"),
+        lambda *_args: PureWindowsPath("C:/GASLUX.exe"),
     )
     monkeypatch.setattr(
         service,
@@ -850,7 +850,7 @@ def test_validation_uses_process_identity_and_a_nonempty_capture_without_ai(
         lambda *_args, **_kwargs: {
             "pid": 1234,
             "window_handle": 9876,
-            "window_title": "Libertix",
+            "window_title": "GASLUX",
         },
     )
 
@@ -862,7 +862,7 @@ def test_validation_uses_process_identity_and_a_nonempty_capture_without_ai(
     monkeypatch.setattr("app.services.validation.time.sleep", lambda _seconds: None)
     result = ResultBuilder("validation")
 
-    service._validate_vm(vm, PureWindowsPath("Z:/Libertix.exe"), result)  # noqa: SLF001
+    service._validate_vm(vm, PureWindowsPath("Z:/GASLUX.exe"), result)  # noqa: SLF001
 
     assert len(captures) == 1
     assert result.steps[-1].step == "vnc.capture"
@@ -896,8 +896,8 @@ def test_launch_interactive_confirms_process_when_launcher_output_is_empty(
         return SimpleNamespace(
             stdout=(
                 "PID=1234\nSESSION_ID=2\nTASK_NAME=LibertixValidation_vm1\n"
-                "EXECUTABLE=Z:\\Libertix-release\\Libertix.exe\n"
-                "WINDOW_HANDLE=9876\nWINDOW_TITLE=Libertix\nWINDOW_VISIBLE=True\n"
+                "EXECUTABLE=Z:\\Libertix-release\\GASLUX.exe\n"
+                "WINDOW_HANDLE=9876\nWINDOW_TITLE=GASLUX\nWINDOW_VISIBLE=True\n"
             ),
             stderr="",
         )
@@ -908,7 +908,7 @@ def test_launch_interactive_confirms_process_when_launcher_output_is_empty(
 
     launch = service._launch_interactive(  # noqa: SLF001
         vm,
-        PureWindowsPath("Z:/Libertix-release/Libertix.exe"),
+        PureWindowsPath("Z:/Libertix-release/GASLUX.exe"),
         ResultBuilder("validation"),
     )
 
@@ -939,8 +939,8 @@ def test_launch_interactive_rejects_an_offscreen_main_window(
         return SimpleNamespace(
             stdout=(
                 "PID=1234\nSESSION_ID=2\nTASK_NAME=LibertixValidation_vm1\n"
-                "EXECUTABLE=Z:\\Libertix-release\\Libertix.exe\n"
-                "WINDOW_HANDLE=9876\nWINDOW_TITLE=Libertix\nWINDOW_VISIBLE=False\n"
+                "EXECUTABLE=Z:\\Libertix-release\\GASLUX.exe\n"
+                "WINDOW_HANDLE=9876\nWINDOW_TITLE=GASLUX\nWINDOW_VISIBLE=False\n"
             ),
             stderr="",
         )
@@ -952,7 +952,7 @@ def test_launch_interactive_rejects_an_offscreen_main_window(
     with pytest.raises(WorkflowError, match="interactive window were not confirmed"):
         service._launch_interactive(  # noqa: SLF001
             vm,
-            PureWindowsPath("Z:/Libertix-release/Libertix.exe"),
+            PureWindowsPath("Z:/Libertix-release/GASLUX.exe"),
             ResultBuilder("validation"),
         )
 
@@ -999,8 +999,8 @@ def test_automation_launch_passes_the_windows_address_to_the_dev_ssh_option(
         return SimpleNamespace(
             stdout=(
                 "PID=1234\nSESSION_ID=2\nTASK_NAME=LibertixAutoInstall_vm1\n"
-                "EXECUTABLE=Z:\\Libertix-release\\Libertix.exe\n"
-                "WINDOW_HANDLE=9876\nWINDOW_TITLE=Libertix\nWINDOW_VISIBLE=True\n"
+                "EXECUTABLE=Z:\\Libertix-release\\GASLUX.exe\n"
+                "WINDOW_HANDLE=9876\nWINDOW_TITLE=GASLUX\nWINDOW_VISIBLE=True\n"
             )
         )
 
@@ -1009,7 +1009,7 @@ def test_automation_launch_passes_the_windows_address_to_the_dev_ssh_option(
 
     launch = service._launch_elevated(  # noqa: SLF001
         vm,
-        PureWindowsPath("Z:/Libertix-release/Libertix.exe"),
+        PureWindowsPath("Z:/Libertix-release/GASLUX.exe"),
         AutomationOptions("test", "test-passphrase", True),
     )
 
@@ -1043,8 +1043,8 @@ def test_published_automation_launch_uses_the_embedded_filepool_channel(
         return SimpleNamespace(
             stdout=(
                 "PID=1234\nSESSION_ID=2\nTASK_NAME=LibertixAutoInstall_vm1\n"
-                "EXECUTABLE=Z:\\Libertix-release\\Libertix.exe\n"
-                "WINDOW_HANDLE=9876\nWINDOW_TITLE=Libertix\nWINDOW_VISIBLE=True\n"
+                "EXECUTABLE=Z:\\Libertix-release\\GASLUX.exe\n"
+                "WINDOW_HANDLE=9876\nWINDOW_TITLE=GASLUX\nWINDOW_VISIBLE=True\n"
             )
         )
 
@@ -1053,7 +1053,7 @@ def test_published_automation_launch_uses_the_embedded_filepool_channel(
 
     launch = service._launch_elevated(  # noqa: SLF001
         vm,
-        PureWindowsPath("Z:/Libertix-release/Libertix.exe"),
+        PureWindowsPath("Z:/Libertix-release/GASLUX.exe"),
         AutomationOptions("test", "test-passphrase", True),
         use_default_filepool=True,
     )
@@ -1079,7 +1079,7 @@ def test_full_automation_launch_passes_unattended_values_without_a_password_argu
             "PID": "1234",
             "SESSION_ID": "2",
             "WINDOW_HANDLE": "9876",
-            "WINDOW_TITLE": "Libertix",
+            "WINDOW_TITLE": "GASLUX",
             "TASK_NAME": "LibertixAutoInstall_vm2",
             "UNATTENDED_STATUS_PATH": (
                 r"C:\ProgramData\Libertix\Automation\unattended.status.json"
@@ -1103,7 +1103,7 @@ def test_full_automation_launch_passes_unattended_values_without_a_password_argu
 
     launch = service._launch_elevated(  # noqa: SLF001
         vm,
-        PureWindowsPath("Z:/Libertix-release/Libertix.exe"),
+        PureWindowsPath("Z:/Libertix-release/GASLUX.exe"),
         options,
     )
 
@@ -1726,7 +1726,7 @@ def test_verified_install_uninstall_drives_product_ui_then_proves_exact_rollback
         True,
         verify_uninstall=True,
         rollback_baseline=baseline,
-        deployed_executable=PureWindowsPath(r"C:\Users\test\Documents\Libertix.exe"),
+        deployed_executable=PureWindowsPath(r"C:\Users\test\Documents\GASLUX.exe"),
     )
     events: list[object] = []
     monkeypatch.setattr(
@@ -1738,7 +1738,7 @@ def test_verified_install_uninstall_drives_product_ui_then_proves_exact_rollback
                 "PID": "1234",
                 "WINDOW_HANDLE": "5678",
                 "SESSION_ID": "1",
-                "WINDOW_TITLE": "Libertix",
+                "WINDOW_TITLE": "GASLUX",
                 "WINDOW_VISIBLE": "True",
             }
         ),
@@ -3142,7 +3142,7 @@ def test_automation_run_retains_completed_capture_workspace(
 
     def prepare_server(_result, source):
         assert preparation_order == ["vm1"]
-        return PurePosixPath("/srv/libertix-smb/Libertix-release/Libertix.exe")
+        return PurePosixPath("/srv/libertix-smb/Libertix-release/GASLUX.exe")
 
     monkeypatch.setattr(
         service.validation,
@@ -3193,7 +3193,7 @@ def test_automation_isolates_unexpected_errors_to_the_originating_vm(
 
     result = service._run_vm_isolated(  # noqa: SLF001
         vm,
-        PureWindowsPath("C:/Libertix/Libertix.exe"),
+        PureWindowsPath("C:/Libertix/GASLUX.exe"),
         AutomationOptions("test", "testtest", False),
         None,
     )
@@ -3237,7 +3237,7 @@ def test_preparation_failure_collects_diagnostics_and_preserves_other_vm_runs(
     monkeypatch.setattr(
         service.validation,
         "prepare_server",
-        lambda *_args, **_kwargs: PurePosixPath("/srv/libertix-smb/Libertix-release/Libertix.exe"),
+        lambda *_args, **_kwargs: PurePosixPath("/srv/libertix-smb/Libertix-release/GASLUX.exe"),
     )
 
     def run_vm(vm, *_args):
@@ -3285,7 +3285,7 @@ def test_diagnostic_collection_failure_never_replaces_original_vm_failure(
     )
     result = service._run_vm_isolated(
         vm,
-        PureWindowsPath("C:/Libertix.exe"),
+        PureWindowsPath("C:/GASLUX.exe"),
         AutomationOptions("test", "test", True),
         None,
     )
@@ -3321,7 +3321,7 @@ def test_failed_check_is_archived_before_the_next_check_runs(monkeypatch):
     monkeypatch.setattr(service, "_collect_vm_failure_diagnostics", collect)
     monkeypatch.setattr(service, "_run_post_install_validation", validate)
     result = service._run_vm_isolated(
-        vm, PureWindowsPath("C:/Libertix.exe"), AutomationOptions("test", "test", True), None
+        vm, PureWindowsPath("C:/GASLUX.exe"), AutomationOptions("test", "test", True), None
     )
     assert order == ["diagnostics", "next-check"]
     assert result.status == "error"
@@ -3368,7 +3368,7 @@ def test_automation_preserves_primary_failure_when_serial_capture_also_fails(
 
     result = service._run_vm_isolated(  # noqa: SLF001
         vm,
-        PureWindowsPath("C:/Libertix/Libertix.exe"),
+        PureWindowsPath("C:/Libertix/GASLUX.exe"),
         AutomationOptions("test", "testtest", False),
         None,
     )
@@ -3454,7 +3454,7 @@ def test_validation_run_retains_completed_capture_workspace(
     monkeypatch.setattr(
         service,
         "prepare_server",
-        lambda _result, source: PurePosixPath("/srv/libertix-smb/Libertix-release/Libertix.exe"),
+        lambda _result, source: PurePosixPath("/srv/libertix-smb/Libertix-release/GASLUX.exe"),
     )
 
     def fake_validate_vm(*_args, **_kwargs):

@@ -674,8 +674,8 @@ jobs:
         run: |
           msbuild Libertix.sln /restore /m /p:Configuration=Release '/p:Platform=Any CPU'
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          if (-not (Test-Path 'Standalone/bin/Release/Libertix.exe')) {
-            throw 'Libertix.exe was not produced'
+          if (-not (Test-Path 'Standalone/bin/Release/GASLUX.exe')) {
+            throw 'GASLUX.exe was not produced'
           }
       - name: Run the C# product contract tests
         shell: pwsh
@@ -684,10 +684,10 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $exe = 'Standalone/bin/Release/Libertix.exe'
+          $exe = 'Standalone/bin/Release/GASLUX.exe'
           $hash = (Get-FileHash -Algorithm SHA256 -Path $exe).Hash.ToLowerInvariant()
           New-Item -ItemType Directory -Force -Path product-build | Out-Null
-          Copy-Item $exe product-build/Libertix.exe
+          Copy-Item $exe product-build/GASLUX.exe
           $manifest = [ordered]@{
             schema = 'gaslux-product-build-v1'
             candidate_sha = $env:CANDIDATE_SHA.ToLowerInvariant()
@@ -997,7 +997,7 @@ jobs:
           trap 'echo "::error::VM preparation phase ${phase} failed after $((SECONDS-phase_started))s"' ERR
           [[ "$GITHUB_RUN_ID" =~ ^[0-9]+$ && "$GITHUB_RUN_ATTEMPT" =~ ^[0-9]+$ ]]
           test -d "$PRODUCT_BUILD_DIR" && test ! -L "$PRODUCT_BUILD_DIR"
-          test -f "$PRODUCT_BUILD_DIR/Libertix.exe" && test ! -L "$PRODUCT_BUILD_DIR/Libertix.exe"
+          test -f "$PRODUCT_BUILD_DIR/GASLUX.exe" && test ! -L "$PRODUCT_BUILD_DIR/GASLUX.exe"
           test -f "$PRODUCT_BUILD_DIR/product-build.json"
           printf '%s' "$DECOMPRESSED_REFERENCE" | grep -Eq '^[0-9a-f]{64}$'
           workspace=$(realpath -e "$GITHUB_WORKSPACE")
@@ -1087,10 +1087,10 @@ jobs:
           export UNATTENDED_PASSWORD="$unattended_password"
           test ! -e "$product_dir" && test ! -L "$product_dir"
           mkdir -m 0700 "$product_dir"
-          cp "$PRODUCT_BUILD_DIR/Libertix.exe" "$product_dir/Libertix.exe"
+          cp "$PRODUCT_BUILD_DIR/GASLUX.exe" "$product_dir/GASLUX.exe"
           cp "$PRODUCT_BUILD_DIR/product-build.json" "$product_dir/product-build.json"
-          chmod 0444 "$product_dir/Libertix.exe" "$product_dir/product-build.json"
-          product_sha=$(sha256sum "$product_dir/Libertix.exe" | awk '{print $1}')
+          chmod 0444 "$product_dir/GASLUX.exe" "$product_dir/product-build.json"
+          product_sha=$(sha256sum "$product_dir/GASLUX.exe" | awk '{print $1}')
           test "$(jq -r .exe_sha256 "$product_dir/product-build.json")" = "$product_sha"
           {
             echo "GASLUX_EXPECTED_RUN_ID=$run_id"
@@ -1139,8 +1139,8 @@ jobs:
           mcopy -i "$seed_disk@@$seed_offset_bytes" evidence/guest-seed/collect-windows-integrity.ps1 ::/collect-windows-integrity.ps1
           mcopy -i "$seed_disk@@$seed_offset_bytes" evidence/guest-seed/collect-linux-evidence.sh ::/collect-linux-evidence.sh
           mcopy -i "$seed_disk@@$seed_offset_bytes" evidence/guest-seed/seed-manifest.json ::/seed-manifest.json
-          test "$(stat -c %s "$product_dir/Libertix.exe")" -lt 12000000
-          mcopy -i "$seed_disk@@$seed_offset_bytes" "$product_dir/Libertix.exe" ::/Libertix.exe
+          test "$(stat -c %s "$product_dir/GASLUX.exe")" -lt 12000000
+          mcopy -i "$seed_disk@@$seed_offset_bytes" "$product_dir/GASLUX.exe" ::/GASLUX.exe
           mdir -i "$seed_disk@@$seed_offset_bytes" ::/ >/dev/null
           chmod 0444 "$seed_disk"
           # A FAT disk cannot start PowerShell. Install only trusted harness
@@ -1189,7 +1189,7 @@ jobs:
             --evidence-dir "$WORKDIR/serial"
             --receipt evidence/lifecycle-receipt.json
             --decompressed-backing-sha256 "$DECOMPRESSED_REFERENCE"
-            --product-exe "$product_dir/Libertix.exe"
+            --product-exe "$product_dir/GASLUX.exe"
             --product-manifest "$product_dir/product-build.json"
             --product-sha256 "$product_sha"
             --run-product

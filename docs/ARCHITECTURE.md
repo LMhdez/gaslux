@@ -6,7 +6,7 @@ preparation, the live installer, the installed system, and rollback. The JSON sc
 
 ## Execution environments
 
-1. `Libertix.exe` performs compatibility checks, gathers user choices, resolves verified download
+1. `GASLUX.exe` performs compatibility checks, gathers user choices, resolves verified download
    metadata, and publishes the installation plan before any disk mutation.
 2. The Windows BIOS or UEFI preparation path revalidates the plan, arms recovery, shrinks Windows,
    creates the staging partition, copies verified media, and selects the live environment for the

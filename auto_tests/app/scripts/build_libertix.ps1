@@ -462,25 +462,25 @@ try {
     & (Join-Path $srcLocal "auto_tests\app\scripts\assert_vstest_results.ps1") `
         -TestResultPath (Join-Path $testResultsDirectory "contracts.trx")
 
-    $exePath = Join-Path $srcLocal "Standalone\bin\Release\Libertix.exe"
+    $exePath = Join-Path $srcLocal "Standalone\bin\Release\GASLUX.exe"
     if (-not (Test-Path -LiteralPath $exePath -PathType Leaf)) {
-        throw "The standalone Libertix.exe is missing after the Release build"
+        throw "The standalone GASLUX.exe is missing after the Release build"
     }
 
     $releaseStaging = "$releasePath.staging-$([Guid]::NewGuid().ToString('N'))"
     New-Item -ItemType Directory -Path $releaseStaging -Force | Out-Null
     Copy-Item `
         -LiteralPath $exePath `
-        -Destination (Join-Path $releaseStaging "Libertix.exe") `
+        -Destination (Join-Path $releaseStaging "GASLUX.exe") `
         -ErrorAction Stop
 
-    $stagedExe = Join-Path $releaseStaging "Libertix.exe"
+    $stagedExe = Join-Path $releaseStaging "GASLUX.exe"
     if (-not (Test-Path -LiteralPath $stagedExe -PathType Leaf)) {
-        throw "Libertix.exe is missing from Libertix-release after copying"
+        throw "GASLUX.exe is missing from Libertix-release after copying"
     }
     $stagedEntries = @(Get-ChildItem -LiteralPath $releaseStaging -Force -ErrorAction Stop)
-    if ($stagedEntries.Count -ne 1 -or $stagedEntries[0].Name -ne "Libertix.exe") {
-        throw "Libertix-release must expose exactly one standalone Libertix.exe"
+    if ($stagedEntries.Count -ne 1 -or $stagedEntries[0].Name -ne "GASLUX.exe") {
+        throw "Libertix-release must expose exactly one standalone GASLUX.exe"
     }
     $finalHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $stagedExe).Hash.ToLowerInvariant()
 
@@ -499,13 +499,13 @@ try {
         throw
     }
     $releaseStaging = $null
-    $finalExe = Join-Path $releasePath "Libertix.exe"
+    $finalExe = Join-Path $releasePath "GASLUX.exe"
     $publishedHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $finalExe).Hash.ToLowerInvariant()
     if ($publishedHash -ne $finalHash) {
-        throw "The Libertix.exe hash changed during publication"
+        throw "The GASLUX.exe hash changed during publication"
     }
     $publishedEntries = @(Get-ChildItem -LiteralPath $releasePath -Force -ErrorAction Stop)
-    if ($publishedEntries.Count -ne 1 -or $publishedEntries[0].Name -ne "Libertix.exe") {
+    if ($publishedEntries.Count -ne 1 -or $publishedEntries[0].Name -ne "GASLUX.exe") {
         throw "Published Libertix-release does not contain exactly one standalone executable"
     }
     if ($releaseBackup) {

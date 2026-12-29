@@ -110,7 +110,7 @@ def _validate_wpf_artifact(catalog: dict[str, object], tag: str) -> tuple[str, s
     sha256 = wpf.get("sha256")
     size_bytes = wpf.get("sizeBytes")
     parsed = urlsplit(url) if isinstance(url, str) else None
-    expected_name = f"Libertix-{tag}.zip"
+    expected_name = f"GASLUX-{tag}-windows-x64.zip"
     expected_path = f"/LMhdez/gaslux/releases/download/{tag}/{expected_name}"
     if (
         wpf.get("fileName") != expected_name
@@ -134,8 +134,8 @@ def _extract_wpf_archive(payload: bytes, destination: Path) -> None:
     destination.mkdir(parents=True, exist_ok=False)
     with zipfile.ZipFile(BytesIO(payload)) as archive:
         members = archive.infolist()
-        if len(members) != 1 or members[0].filename != "Libertix.exe":
-            raise ValueError("published WPF archive must contain only Libertix.exe")
+        if len(members) != 1 or members[0].filename != "GASLUX.exe":
+            raise ValueError("published WPF archive must contain only GASLUX.exe")
         for member in members:
             path = PurePosixPath(member.filename)
             if path.is_absolute() or ".." in path.parts or not path.parts:
@@ -143,8 +143,8 @@ def _extract_wpf_archive(payload: bytes, destination: Path) -> None:
             if ((member.external_attr >> 16) & 0o170000) == 0o120000:
                 raise ValueError("published WPF archive contains a symbolic link")
         archive.extractall(destination)
-    if not (destination / "Libertix.exe").is_file():
-        raise ValueError("published WPF archive does not contain Libertix.exe")
+    if not (destination / "GASLUX.exe").is_file():
+        raise ValueError("published WPF archive does not contain GASLUX.exe")
 
 
 def download_published_dev_release(

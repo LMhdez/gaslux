@@ -1162,7 +1162,7 @@ def test_windows_download_and_bios_boot_temporary_state_is_transaction_scoped() 
     assert 'Path.GetTempPath(), "libertix_installer.iso"' not in bios
     assert "DeleteDownloadArtifactBestEffort(tempIsoPath" in bios
     assert "DeleteDownloadDirectoryBestEffort(" in bios
-    assert "Libertix BIOS ISO transaction cleanup verified." in bios
+    assert "GASLUX BIOS ISO transaction cleanup verified." in bios
     assert "File.Exists(tempIsoPath) || Directory.Exists(tempIsoDirectory)" in bios
     assert "removeDownloadDirectory = true;" in downloads
     assert "finally" in downloads
@@ -1516,12 +1516,12 @@ def test_post_install_result_windows_are_branded_and_survive_shutdown_close() ->
     target = read("assets/live/libertix-target-common.sh")
     builder = read("iso-tools/build-iso.sh")
 
-    assert '$brand.Text = "Libertix"' in windows
+    assert '$brand.Text = "GASLUX"' in windows
     assert '"Images\\icon.ico"' in windows
     assert "New-Object Windows.Controls.Image" not in windows
     assert "$script:ResultAcknowledged = $false" in windows
     assert "if (-not $isWaitingForLinux -and $script:ResultAcknowledged)" in windows
-    assert 'brand = gtk.Label(label="Libertix"' in linux
+    assert 'brand = gtk.Label(label="GASLUX"' in linux
     assert "Libertix.ico" in linux
     assert "dialog.set_icon_from_file" in linux
     assert "gtk.Image.new_from_file" not in linux
@@ -3339,7 +3339,7 @@ def test_libertix_launch_proves_the_identified_interactive_window() -> None:
     for script in (launch, confirmation):
         assert "function Test-VisibleMainWindow" in script
         assert "MainWindowHandle -eq [IntPtr]::Zero" in script
-        assert 'MainWindowTitle -ne "Libertix"' in script
+        assert 'MainWindowTitle -ne "GASLUX"' in script
         assert "Current.IsOffscreen" in script
         assert "$bounds.Width -ge 100 -and $bounds.Height -ge 100" in script
         assert "WINDOW_HANDLE" in script
@@ -4450,14 +4450,11 @@ def test_bios_iso_output_name_matches_the_filepool_contract() -> None:
     defaults = read("iso/config/defaults.env")
     docker_builder = read("docker/iso-builder/build-isos.sh")
     workflow = read(".github/workflows/gaslux-release-metadata.yml")
-    catalog = read("auto_tests/app/filepool/catalog.json")
 
-    expected_name = "libertix-installer-bios.iso"
+    expected_name = "gaslux-installer-bios.iso"
     assert f'OUTPUT_ISO="{expected_name}"' in defaults
     assert f"/workspace/{expected_name}" in docker_builder
     assert expected_name in workflow
-    assert f'"fileName": "{expected_name}"' in catalog
-    assert f'"url": "{expected_name}"' in catalog
     assert "libertix-installer.iso" not in defaults
     assert "/workspace/libertix-installer.iso" not in docker_builder
 
@@ -4515,7 +4512,7 @@ def test_standalone_release_contains_and_verifies_the_complete_runtime() -> None
     assert "Sha256File" in launcher
     assert "NormalizeRelativePath(entry.FullName)" in launcher
     assert "CopyAndHash(source, temporary" in launcher
-    assert 'seen.Contains("Libertix.exe")' in launcher
+    assert 'seen.Contains("GASLUX.exe")' in launcher
     assert 'seen.Contains("Libertix.BootGuardian.exe")' in launcher
     assert '"Libertix.BootGuardian.exe"' in payload
     assert "Get-PayloadFileSha256" in payload

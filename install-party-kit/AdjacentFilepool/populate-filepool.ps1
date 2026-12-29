@@ -4,7 +4,7 @@ Populates a "filepool" folder that Libertix can use instead of downloading its f
 
 .DESCRIPTION
 Run it once on a computer with a fast Internet connection, then copy the folder next to
-Libertix.exe. The signed catalog, every file size and every SHA-256 hash are verified.
+GASLUX.exe. The signed catalog, every file size and every SHA-256 hash are verified.
 Files that are already present and valid are kept and not downloaded again.
 
 .EXAMPLE
@@ -213,4 +213,4 @@ if ($failed) {
 [IO.File]::WriteAllBytes((Join-Path $Output "catalog.json"), $catalogBytes)
 [IO.File]::WriteAllBytes((Join-Path $Output "catalog.json.sig"), $signatureBytes)
 Write-Host "The folder is ready: $Output"
-Write-Host 'Copy it next to Libertix.exe with the name "filepool".'
+Write-Host 'Copy it next to GASLUX.exe with the name "filepool".'

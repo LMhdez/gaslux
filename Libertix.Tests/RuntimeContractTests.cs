@@ -216,7 +216,7 @@ namespace Libertix.Tests
             Assert.AreEqual(3909091328L, catalog.Distributions[1].IsoInstallerSizeBytes);
             Assert.AreEqual(20d, catalog.Distributions[1].SizeInGB);
             Assert.AreEqual(
-                "libertix-installer-bios.iso",
+                "gaslux-installer-bios.iso",
                 catalog.Artifacts.MiniIso.Bios.FileName);
             Assert.AreEqual("aria2-64.zip", catalog.Artifacts.Support.Aria2Archive.FileName);
         }
@@ -280,17 +280,17 @@ namespace Libertix.Tests
             {
                 Wpf = new CatalogArtifactJson
                 {
-                    FileName = "Libertix-abcdef0.zip", Url = release + "Libertix-abcdef0.zip"
+                    FileName = "GASLUX-abcdef0-windows-x64.zip", Url = release + "GASLUX-abcdef0-windows-x64.zip"
                 },
                 MiniIso = new MiniIsoArtifactsJson
                 {
                     Bios = new CatalogArtifactJson
                     {
-                        FileName = "libertix-installer-bios.iso", Url = release + "libertix-installer-bios.iso"
+                        FileName = "gaslux-installer-bios.iso", Url = release + "gaslux-installer-bios.iso"
                     },
                     Uefi = new CatalogArtifactJson
                     {
-                        FileName = "libertix-installer-uefi.iso", Url = uefiBase + "libertix-installer-uefi.iso"
+                        FileName = "gaslux-installer-uefi.iso", Url = uefiBase + "gaslux-installer-uefi.iso"
                     }
                 }
             };

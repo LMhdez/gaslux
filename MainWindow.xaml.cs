@@ -56,7 +56,7 @@ namespace Libertix
             _selectedLanguageCode = windowsLang;
             _trayIcon = new TrayIconController(
                 RestoreFromTray,
-                ResourceText("TrayOpenLibertix", "Open Libertix"));
+                ResourceText("TrayOpenLibertix", "Open GASLUX"));
             MainFrame.Content = application.RuntimeOptions.Unattended != null
                 ? (Page)new CompatibilityCheck(_installationState)
                 : CreateWelcomePage();
@@ -100,8 +100,8 @@ namespace Libertix
             e.Cancel = true;
             bool confirmed = LocalizedConfirmationDialog.Show(
                 this,
-                ResourceText("CloseConfirmationTitle", "Close Libertix"),
-                ResourceText("CloseConfirmationMessage", "Do you really want to close Libertix?"),
+                ResourceText("CloseConfirmationTitle", "Close GASLUX"),
+                ResourceText("CloseConfirmationMessage", "Do you really want to close GASLUX?"),
                 ResourceText("ConfirmationYes", "Yes"),
                 ResourceText("ConfirmationNo", "No"));
             if (!confirmed)
@@ -136,10 +136,10 @@ namespace Libertix
             _hiddenInTray = true;
             Hide();
             _trayIcon.Show(
-                ResourceText("TrayInstallTitle", "Libertix installation in progress"),
+                ResourceText("TrayInstallTitle", "GASLUX installation in progress"),
                 ResourceText(
                     "TrayInstallMessage",
-                    "The installation is still running. Double-click the Libertix icon near the clock to reopen the window."));
+                    "The installation is still running. Double-click the GASLUX icon near the clock to reopen the window."));
         }
 
         private void RestoreFromTray()
@@ -238,7 +238,7 @@ namespace Libertix
                 string.Format(
                     ResourceText(
                         "UninstallLinuxConfirmMessage",
-                        "Uninstall {0} and restore the Windows disk and boot configuration recorded by Libertix?"),
+                        "Uninstall {0} and restore the Windows disk and boot configuration recorded by GASLUX?"),
                     candidate.DistributionName),
                 ResourceText("UninstallLinuxConfirmYes", "Uninstall Linux"),
                 ResourceText("ConfirmationNo", "No"));
@@ -255,7 +255,7 @@ namespace Libertix
         {
             _selectedLanguageCode = cultureName;
             Localization.SetLanguage(cultureName);
-            _trayIcon?.SetOpenLabel(ResourceText("TrayOpenLibertix", "Open Libertix"));
+            _trayIcon?.SetOpenLabel(ResourceText("TrayOpenLibertix", "Open GASLUX"));
         }
     }
 }

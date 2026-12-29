@@ -134,7 +134,7 @@ namespace Libertix.Helpers
                 // requested. Reject every option outside the explicit contract.
                 if (!OptionHandlers.TryGetValue(option, out OptionHandler handler))
                 {
-                    error = "Unknown Libertix option: " + option;
+                    error = "Unknown GASLUX option: " + option;
                     return false;
                 }
                 if (!handler(options, args, ref index, out error))

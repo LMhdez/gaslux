@@ -2,10 +2,10 @@
 
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.IO.Compression.FileSystem
-$archive = Join-Path $env:RUNNER_TEMP "release-wpf\Libertix-$env:TAG.zip"
+$archive = Join-Path $env:RUNNER_TEMP "release-wpf\GASLUX-$env:TAG-windows-x64.zip"
 $launcherDir = Join-Path $env:RUNNER_TEMP 'launcher'
 [IO.Compression.ZipFile]::ExtractToDirectory($archive, $launcherDir)
-$launcher = [Reflection.Assembly]::LoadFile((Join-Path $launcherDir 'Libertix.exe'))
+$launcher = [Reflection.Assembly]::LoadFile((Join-Path $launcherDir 'GASLUX.exe'))
 $payload = $launcher.GetManifestResourceStream('Libertix.Standalone.Payload.zip')
 if (!$payload) { throw 'Packaged runtime payload is missing' }
 $payloadPath = Join-Path $env:RUNNER_TEMP 'payload.zip'
@@ -13,7 +13,7 @@ $output = [IO.File]::Create($payloadPath)
 try { $payload.CopyTo($output) } finally { $output.Dispose(); $payload.Dispose() }
 $runtime = Join-Path $env:RUNNER_TEMP 'extracted-runtime'
 [IO.Compression.ZipFile]::ExtractToDirectory($payloadPath, $runtime)
-$appPath = Join-Path $runtime 'Libertix.exe'
+$appPath = Join-Path $runtime 'GASLUX.exe'
 $probe = Join-Path $runtime 'VerifyCatalogue.exe'
 $source = @"
 using System;

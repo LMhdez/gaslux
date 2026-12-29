@@ -629,14 +629,14 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $exe = 'Standalone/bin/Release/Libertix.exe'
-          if (-not (Test-Path $exe)) { throw 'Libertix.exe was not produced' }
+          $exe = 'Standalone/bin/Release/GASLUX.exe'
+          if (-not (Test-Path $exe)) { throw 'GASLUX.exe was not produced' }
           $hash = (Get-FileHash -Algorithm SHA256 -Path $exe).Hash.ToLowerInvariant()
           $candidate = $env:GITHUB_SHA.ToLowerInvariant()
           $actual = (& git rev-parse HEAD).Trim().ToLowerInvariant()
           if ($LASTEXITCODE -ne 0 -or $actual -ne $candidate) { throw 'Product build SHA mismatch' }
           New-Item -ItemType Directory -Force -Path product-build | Out-Null
-          Copy-Item $exe product-build/Libertix.exe
+          Copy-Item $exe product-build/GASLUX.exe
           $manifest = [ordered]@{
             schema = 'gaslux-product-build-v1'
             candidate_sha = $candidate

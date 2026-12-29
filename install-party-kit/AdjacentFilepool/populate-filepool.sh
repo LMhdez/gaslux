@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Populates a "filepool" folder that Libertix can use instead of downloading its files.
 # Run it once on a computer with a fast Internet connection, then copy the folder
-# next to Libertix.exe. Requires: bash, curl, openssl, sha256sum, base64 and python3.
+# next to GASLUX.exe. Requires: bash, curl, openssl, sha256sum, base64 and python3.
 set -Eeuo pipefail
 
 CHANNEL="main"
@@ -180,4 +180,4 @@ fi
 cp -f -- "$WORK/catalog.json" "$OUTPUT/catalog.json"
 cp -f -- "$WORK/catalog.json.sig" "$OUTPUT/catalog.json.sig"
 echo "The folder is ready: $(cd -- "$OUTPUT" && pwd)"
-echo "Copy it next to Libertix.exe with the name \"filepool\"."
+echo "Copy it next to GASLUX.exe with the name \"filepool\"."

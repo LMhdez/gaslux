@@ -21,7 +21,7 @@ function Get-FirmwareFixtureScripts {
 
     Add-Type -AssemblyName System.IO.Compression
     $assembly = [Reflection.Assembly]::ReflectionOnlyLoad(
-        [IO.File]::ReadAllBytes((Join-Path $ReleaseRoot "Libertix.exe"))
+        [IO.File]::ReadAllBytes((Join-Path $ReleaseRoot "GASLUX.exe"))
     )
     $manifestStream = $assembly.GetManifestResourceStream("Libertix.Standalone.PayloadManifest.json")
     $payload = $assembly.GetManifestResourceStream("Libertix.Standalone.Payload.zip")

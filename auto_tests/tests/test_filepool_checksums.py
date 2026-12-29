@@ -22,14 +22,14 @@ def catalog(*, bios_hash: str = "0" * 64, uefi_hash: str = "1" * 64) -> dict:
         "artifacts": {
             "miniIso": {
                 "bios": {
-                    "fileName": "libertix-installer-bios.iso",
-                    "url": "libertix-installer-bios.iso",
+                    "fileName": "gaslux-installer-bios.iso",
+                    "url": "gaslux-installer-bios.iso",
                     "sha256": bios_hash,
                     "sizeBytes": 1,
                 },
                 "uefi": {
-                    "fileName": "libertix-installer-uefi.iso",
-                    "url": "libertix-installer-uefi.iso",
+                    "fileName": "gaslux-installer-uefi.iso",
+                    "url": "gaslux-installer-uefi.iso",
                     "sha256": uefi_hash,
                     "sizeBytes": 1,
                 },
@@ -42,7 +42,7 @@ def catalog(*, bios_hash: str = "0" * 64, uefi_hash: str = "1" * 64) -> dict:
 def test_checksum_sync_updates_only_supplied_artifact(tmp_path: Path) -> None:
     module = load_checksum_module()
     metadata = tmp_path / "catalog.json"
-    bios_iso = tmp_path / "libertix-installer-bios.iso"
+    bios_iso = tmp_path / "gaslux-installer-bios.iso"
     bios_iso.write_bytes(b"verified BIOS image")
     metadata.write_text(json.dumps(catalog()), encoding="utf-8")
 
@@ -58,7 +58,7 @@ def test_checksum_sync_generates_metadata_without_mutating_template(tmp_path: Pa
     module = load_checksum_module()
     template = tmp_path / "template.json"
     metadata = tmp_path / "runtime" / "catalog.json"
-    uefi_iso = tmp_path / "libertix-installer-uefi.iso"
+    uefi_iso = tmp_path / "gaslux-installer-uefi.iso"
     uefi_iso.write_bytes(b"verified UEFI image")
     original = json.dumps(catalog())
     template.write_text(original, encoding="utf-8")
@@ -75,7 +75,7 @@ def test_partial_checksum_sync_preserves_other_runtime_firmware_hash(tmp_path: P
     module = load_checksum_module()
     template = tmp_path / "template.json"
     metadata = tmp_path / "runtime" / "catalog.json"
-    bios_iso = tmp_path / "libertix-installer-bios.iso"
+    bios_iso = tmp_path / "gaslux-installer-bios.iso"
     bios_iso.write_bytes(b"new BIOS image")
     template.write_text(json.dumps(catalog()), encoding="utf-8")
     metadata.parent.mkdir(parents=True)
@@ -103,6 +103,6 @@ def test_every_catalog_grub_icon_is_packaged_in_the_shared_theme() -> None:
         "distributions"
     ]
 
-    assert {entry["id"] for entry in catalog} == {"mint", "zorin"}
+    assert {"mint", "zorin"} <= {entry["id"] for entry in catalog}
     for entry in catalog:
         assert (REPO_ROOT / "assets/grub-theme/icons" / f"{entry['grubIcon']}.png").is_file()

@@ -30,7 +30,7 @@ def test_release_retry_reuses_verified_assets_and_rejects_conflicts(
     publisher = load_script("publish_release_assets", "publish-release-assets.py")
     commit = "ab" * 20
     tag = commit[:7]
-    filenames = ("libertix-installer-bios.iso", "libertix-installer-uefi.iso", f"Libertix-{tag}.zip")
+    filenames = ("gaslux-installer-bios.iso", "gaslux-installer-uefi.iso", f"GASLUX-{tag}-windows-x64.zip")
     files = [tmp_path / name for name in filenames]
     for file in files:
         file.write_bytes(file.name.encode())
@@ -111,9 +111,9 @@ def test_release_config_matches_schema_and_packages_every_grub_icon() -> None:
 def test_metadata_generator_separates_dev_and_main_channels(tmp_path: Path) -> None:
     module = load_script("generate_release_metadata", "generate-release-metadata.py")
     config = module.load_config(REPO_ROOT / "release-config.json")
-    bios = tmp_path / "libertix-installer-bios.iso"
-    uefi = tmp_path / "libertix-installer-uefi.iso"
-    wpf = tmp_path / "Libertix-a881918.zip"
+    bios = tmp_path / "gaslux-installer-bios.iso"
+    uefi = tmp_path / "gaslux-installer-uefi.iso"
+    wpf = tmp_path / "GASLUX-a881918-windows-x64.zip"
     aria2 = tmp_path / "aria2-64.zip"
     ext4 = tmp_path / "ext4-win-driver.exe"
     grldr = tmp_path / "grldr"
@@ -142,7 +142,7 @@ def test_metadata_generator_separates_dev_and_main_channels(tmp_path: Path) -> N
         grub4dos_mbr=grldr_mbr,
         published_at="2026-08-10T00:00:00Z",
     )
-    main_wpf = tmp_path / f"Libertix-{main_version}.zip"
+    main_wpf = tmp_path / f"GASLUX-{main_version}-windows-x64.zip"
     main_wpf.write_bytes(wpf.read_bytes())
     main_catalog, main_releases = module.generate_metadata(
         config,
@@ -160,9 +160,9 @@ def test_metadata_generator_separates_dev_and_main_channels(tmp_path: Path) -> N
     )
 
     assert dev_releases["latest"]["version"] == "dev_a881918"
-    assert dev_catalog["artifacts"]["wpf"]["fileName"] == "Libertix-a881918.zip"
-    assert main_catalog["artifacts"]["wpf"]["fileName"] == f"Libertix-{main_version}.zip"
-    assert dev_releases["latest"]["notes"] == ("Automated Libertix alpha build for commit a881918.")
+    assert dev_catalog["artifacts"]["wpf"]["fileName"] == "GASLUX-a881918-windows-x64.zip"
+    assert main_catalog["artifacts"]["wpf"]["fileName"] == f"GASLUX-{main_version}-windows-x64.zip"
+    assert dev_releases["latest"]["notes"] == ("Automated GASLUX alpha build for commit a881918.")
     assert main_releases["latest"]["version"] == main_version
     assert main_releases["latest"]["notes"] == config["mainRelease"]["notes"]
     assert "/a881918/" in dev_catalog["artifacts"]["miniIso"]["bios"]["url"]
@@ -540,9 +540,9 @@ def test_installer_iso_provenance_separates_distro_iso_and_enforces_commit_bindi
     assert e2e_transport["verified"] is True
 
     # Changed bytes must fail even when the offline document supplies its own hash.
-    bad_log_text = f"Libertix UEFI ISO SHA256: {'9' * 64}\n"
+    bad_log_text = f"GASLUX UEFI ISO SHA256: {'9' * 64}\n"
     docs["windows_install_log"] = {
-        "name": "libertix-exe-bad.log",
+        "name": "gaslux-exe-bad.log",
         "sha256": _hl.sha256(bad_log_text.encode("utf-8")).hexdigest(),
         "text": bad_log_text,
     }
@@ -575,9 +575,9 @@ def test_end_to_end_release_pipeline_with_disposable_key(tmp_path: Path) -> None
     )
     assert len(staged) == 4
 
-    bios = tmp_path / "libertix-installer-bios.iso"
-    uefi = tmp_path / "libertix-installer-uefi.iso"
-    wpf = tmp_path / "Libertix-a881918.zip"
+    bios = tmp_path / "gaslux-installer-bios.iso"
+    uefi = tmp_path / "gaslux-installer-uefi.iso"
+    wpf = tmp_path / "GASLUX-a881918-windows-x64.zip"
     bios.write_bytes(b"bios-e2e")
     uefi.write_bytes(b"uefi-e2e")
     wpf.write_bytes(b"wpf-e2e")

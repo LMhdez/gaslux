@@ -42,7 +42,7 @@ def _signed(private_key: rsa.RSAPrivateKey, value: object) -> tuple[bytes, bytes
 def _wpf_archive() -> bytes:
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w") as archive:
-        archive.writestr("Libertix.exe", b"published executable")
+        archive.writestr("GASLUX.exe", b"published executable")
     return buffer.getvalue()
 
 
@@ -55,7 +55,7 @@ def test_published_dev_release_is_signed_hashed_and_extracted(
     tag = "a881918"
     commit = tag + "0" * 33
     release_url = (
-        f"https://github.com/LMhdez/gaslux/releases/download/{tag}/Libertix-{tag}.zip"
+        f"https://github.com/LMhdez/gaslux/releases/download/{tag}/GASLUX-{tag}-windows-x64.zip"
     )
     releases, releases_signature = _signed(
         private_key,
@@ -67,7 +67,7 @@ def test_published_dev_release_is_signed_hashed_and_extracted(
             "schemaVersion": 1,
             "artifacts": {
                 "wpf": {
-                    "fileName": f"Libertix-{tag}.zip",
+                    "fileName": f"GASLUX-{tag}-windows-x64.zip",
                     "url": release_url,
                     "sha256": hashlib.sha256(archive).hexdigest(),
                     "sizeBytes": len(archive),
@@ -103,7 +103,7 @@ def test_published_dev_release_is_signed_hashed_and_extracted(
     assert release.tag == tag
     assert release.commit == commit
     assert release.sha256 == hashlib.sha256(archive).hexdigest()
-    assert (release.directory / "Libertix.exe").read_bytes() == b"published executable"
+    assert (release.directory / "GASLUX.exe").read_bytes() == b"published executable"
 
 
 def test_published_dev_release_rejects_a_catalog_with_an_invalid_signature(
@@ -151,13 +151,13 @@ def test_published_dev_release_rejects_an_archive_with_exposed_sidecars(
     private_key, public_key = _application_key(tmp_path)
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w") as archive_file:
-        archive_file.writestr("Libertix.exe", b"published executable")
+        archive_file.writestr("GASLUX.exe", b"published executable")
         archive_file.writestr("unexpected.dll", b"sidecar")
     archive = buffer.getvalue()
     tag = "a881918"
     commit = tag + "0" * 33
     release_url = (
-        f"https://github.com/LMhdez/gaslux/releases/download/{tag}/Libertix-{tag}.zip"
+        f"https://github.com/LMhdez/gaslux/releases/download/{tag}/GASLUX-{tag}-windows-x64.zip"
     )
     releases, releases_signature = _signed(
         private_key,
@@ -169,7 +169,7 @@ def test_published_dev_release_rejects_an_archive_with_exposed_sidecars(
             "schemaVersion": 1,
             "artifacts": {
                 "wpf": {
-                    "fileName": f"Libertix-{tag}.zip",
+                    "fileName": f"GASLUX-{tag}-windows-x64.zip",
                     "url": release_url,
                     "sha256": hashlib.sha256(archive).hexdigest(),
                     "sizeBytes": len(archive),

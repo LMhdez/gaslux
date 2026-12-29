@@ -28,7 +28,7 @@ build_one() {
         uefi) script=/workspace/iso-uefi/build.sh ;;
     esac
     LIBERTIX_APT_CACHE_DIR="$(apt_cache_for "$target")" "$script"
-    verify-libertix-iso "$target" "/workspace/libertix-installer-$target.iso"
+    verify-libertix-iso "$target" "/workspace/gaslux-installer-$target.iso"
 }
 
 # Both modes rebuild a full rootfs from scratch and share nothing but the
@@ -65,14 +65,14 @@ case "$mode" in
     bios)
         build_one bios
         python3 /workspace/iso-tools/sync_filepool_checksums.py \
-            --bios /workspace/libertix-installer-bios.iso
-        outputs=(/workspace/libertix-installer-bios.iso)
+            --bios /workspace/gaslux-installer-bios.iso
+        outputs=(/workspace/gaslux-installer-bios.iso)
         ;;
     uefi)
         build_one uefi
         python3 /workspace/iso-tools/sync_filepool_checksums.py \
-            --uefi /workspace/libertix-installer-uefi.iso
-        outputs=(/workspace/libertix-installer-uefi.iso)
+            --uefi /workspace/gaslux-installer-uefi.iso
+        outputs=(/workspace/gaslux-installer-uefi.iso)
         ;;
     all)
         if [ "$parallel" = "1" ]; then
@@ -82,11 +82,11 @@ case "$mode" in
             build_one uefi
         fi
         python3 /workspace/iso-tools/sync_filepool_checksums.py \
-            --bios /workspace/libertix-installer-bios.iso \
-            --uefi /workspace/libertix-installer-uefi.iso
+            --bios /workspace/gaslux-installer-bios.iso \
+            --uefi /workspace/gaslux-installer-uefi.iso
         outputs=(
-            /workspace/libertix-installer-bios.iso
-            /workspace/libertix-installer-uefi.iso
+            /workspace/gaslux-installer-bios.iso
+            /workspace/gaslux-installer-uefi.iso
         )
         ;;
     *)

@@ -668,7 +668,7 @@ def test_full_campaign_endpoint_keeps_one_lock_and_returns_all_scenario_logs(
 
     def prepare(_self, result, *, source):
         result.ok("test.build", "One campaign build", source=source)
-        return PurePosixPath(_self.settings.smb_root) / "Libertix-release/Libertix.exe"
+        return PurePosixPath(_self.settings.smb_root) / "Libertix-release/GASLUX.exe"
 
     monkeypatch.setattr(main_module.ValidationService, "prepare_server", prepare)
     monkeypatch.setattr(
@@ -676,7 +676,7 @@ def test_full_campaign_endpoint_keeps_one_lock_and_returns_all_scenario_logs(
         "ssh",
         lambda *args, **kwargs: nullcontext(
             SimpleNamespace(
-                run=lambda *args, **kwargs: SimpleNamespace(stdout="a" * 64 + "  Libertix.exe")
+                run=lambda *args, **kwargs: SimpleNamespace(stdout="a" * 64 + "  GASLUX.exe")
             )
         ),
     )

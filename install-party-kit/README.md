@@ -1,7 +1,7 @@
-# Libertix Install Party
+# GASLUX Install Party
 
 The kit downloads and verifies the official installation files once, then serves them over the LAN
-to consenting Libertix clients. It includes both firmware installer images, support files, and the
+to consenting GASLUX clients. It includes both firmware installer images, support files, and the
 Mint and Zorin ISO images listed in the signed catalog. It is not an operating-system update mirror.
 
 Use the [Docker instructions](Docker/README.md) on Linux or the [Windows instructions](Windows/README.md).
@@ -22,7 +22,7 @@ persistent volume, or provide another persistent mount before changing it.
 At startup, and when **Check for updates** is pressed, the server:
 
 1. Downloads `catalog.json` and its signature from the selected official GitHub Pages channel.
-2. Verifies the signature using Libertix's bundled public key.
+2. Verifies the signature using GASLUX's bundled public key.
 3. Checks cached file sizes and SHA-256 hashes, and downloads missing/changed artifacts from the
    URLs in that catalog, including the official Mint and Zorin download servers.
 4. Publishes only complete, verified files. A failed update preserves the previous verified set.
@@ -37,10 +37,10 @@ cached artifacts are verified and reused. No deletion is performed outside manag
 Discovery uses fixed **UDP 18081**. The HTTP port (default **18080**) is advertised in the reply.
 The server is advertised only once its complete catalog is ready. Discovery requires a common IPv4
 broadcast network, working firewall rules and Wi-Fi client isolation disabled. It does not cross
-routers/VLANs automatically. A matching channel is mandatory: stable Libertix only proposes `main`,
+routers/VLANs automatically. A matching channel is mandatory: stable GASLUX only proposes `main`,
 and a `dev_<sha>` build only proposes `dev`.
 
-Libertix first proposes an adjacent `filepool` folder. If that folder is absent or refused, it searches
+GASLUX first proposes an adjacent `filepool` folder. If that folder is absent or refused, it searches
 briefly for servers. Every proposed server requires consent; several replies are presented one by one
 with their address. Refusing all servers keeps official downloads. Explicit development auto-test
 filepool overrides retain their existing behavior and do not invoke discovery.
@@ -55,7 +55,7 @@ to an Internet artifact source. Previously verified local/cached files may still
 distribution illustrations are not fetched in this mode because the catalog gives them no hash.
 Every downloaded artifact remains subject to the normal integrity checks before use.
 
-The server uses plain HTTP on the LAN. File integrity does not depend on the transport: Libertix
+The server uses plain HTTP on the LAN. File integrity does not depend on the transport: GASLUX
 verifies every artifact against the official signed catalog and its SHA-256 hashes before use.
 
 ## Without a server: an adjacent filepool folder
@@ -64,13 +64,13 @@ This existing mode remains supported on both stable and development builds. No D
 discovery or open port is needed:
 
 ```text
-Libertix.exe
+GASLUX.exe
 filepool/
   catalog.json
   catalog.json.sig
-  Libertix-<version-or-commit>.zip
-  libertix-installer-bios.iso
-  libertix-installer-uefi.iso
+  GASLUX-<version-or-commit>-windows-x64.zip
+  gaslux-installer-bios.iso
+  gaslux-installer-uefi.iso
   aria2-64.zip
   ext4-win-driver.exe
   grldr
@@ -98,13 +98,13 @@ powershell -ExecutionPolicy Bypass -File .\install-party-kit\AdjacentFilepool\po
 
 Use `dev` instead of `main` for a development build (`dev_<commit>`).
 
-Start Libertix normally and answer **Yes** when it proposes the folder. During compatibility checking,
+Start GASLUX normally and answer **Yes** when it proposes the folder. During compatibility checking,
 it verifies the local signature, compares the local catalog with the official online catalog, and
 checks the size and SHA-256 of every file present. A missing required file, or any stale or corrupt
 file, causes an error, not a silent Internet download. Choosing **No** leaves the folder unused and
 permits server discovery, then official downloads if no server is accepted.
 
-For explicitly requested development work, `Libertix.exe --dev` with the folder accepted skips the
+For explicitly requested development work, `GASLUX.exe --dev` with the folder accepted skips the
 online catalog comparison and the published-version check. **The local catalog signature and file
 hashes are still verified**, and a development warning remains visible. This is not required for
 normal reuse across several PCs. The independent laboratory `--filepool-base-url` option is not this mode.
@@ -115,6 +115,6 @@ normal reuse across several PCs. The independent laboratory `--filepool-base-url
 dotnet test install-party-kit/Tests/Libertix.InstallParty.Tests.csproj
 ```
 
-The Windows application and PowerShell suites remain part of the normal Libertix build verification.
+The Windows application and PowerShell suites remain part of the normal GASLUX build verification.
 The existing clean2 campaign checks official/laboratory and adjacent-folder workflows; it is not by
 itself a runtime test of UDP discovery or the install-party server.

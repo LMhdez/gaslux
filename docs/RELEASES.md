@@ -1,6 +1,6 @@
 # Release, signing and GitHub Pages workflow
 
-Libertix publishes two independent channels from one repository and one configuration file.
+GASLUX publishes two independent channels from one repository and one configuration file.
 
 | Branch | WPF version | Release tag | Pages directory | Retention |
 |---|---|---|---|---|
@@ -78,7 +78,7 @@ its signature and downloads its mini-ISO from the release tagged with its SHA. I
 `releases.json` and never blocks because a newer dev commit exists.
 
 Both Pages channels also contain `aria2-64.zip`, `ext4-win-driver.exe`, `grldr` and `grldr.mbr`.
-Libertix verifies each support file against the SHA-256 embedded in its versioned artifact catalogue
+GASLUX verifies each support file against the SHA-256 embedded in its versioned artifact catalogue
 before using it. Support files are deliberately not attached to GitHub Releases.
 
 A stable executable first downloads and verifies `/main/releases.json` and its signature. It starts
@@ -96,9 +96,9 @@ uv run --project auto_tests --frozen python iso-tools/generate-release-metadata.
   --channel dev \
   --tag "$(git rev-parse --short=7 HEAD)" \
   --commit "$(git rev-parse HEAD)" \
-  --bios-iso libertix-installer-bios.iso \
-  --uefi-iso libertix-installer-uefi.iso \
-  --wpf-zip path/to/Libertix-<version-or-sha7>.zip \
+  --bios-iso gaslux-installer-bios.iso \
+  --uefi-iso gaslux-installer-uefi.iso \
+  --wpf-zip path/to/GASLUX-<version-or-sha7>-windows-x64.zip \
   --aria2-archive auto_tests/app/filepool/aria2-64.zip \
   --ext4-driver auto_tests/app/filepool/ext4-win-driver.exe \
   --grub4dos-loader auto_tests/app/filepool/grldr \

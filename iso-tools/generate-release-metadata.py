@@ -173,8 +173,8 @@ def generate_metadata(
         if not SHA7_PATTERN.fullmatch(tag) or not commit.startswith(tag):
             raise ValueError("dev tag must be the seven-character prefix of commit")
         build_version = f"dev_{tag}"
-        title = f"Alpha {tag}"
-        notes = f"Automated Libertix alpha build for commit {tag}."
+        title = f"GASLUX Alpha {tag}"
+        notes = f"Automated GASLUX alpha build for commit {tag}."
     else:
         if tag != main_release["version"]:
             raise ValueError("main tag must match mainRelease.version")
@@ -185,11 +185,11 @@ def generate_metadata(
     encoded_tag = quote(tag, safe="")
     release_url = f"{REPOSITORY_URL}/releases/tag/{encoded_tag}"
     download_base = f"{RELEASE_DOWNLOAD_BASE}/{encoded_tag}"
-    bios = _artifact(bios_iso, f"{download_base}/libertix-installer-bios.iso")
-    bios["fileName"] = "libertix-installer-bios.iso"
-    uefi = _artifact(uefi_iso, f"{download_base}/libertix-installer-uefi.iso")
-    uefi["fileName"] = "libertix-installer-uefi.iso"
-    wpf_file_name = f"Libertix-{tag}.zip"
+    bios = _artifact(bios_iso, f"{download_base}/gaslux-installer-bios.iso")
+    bios["fileName"] = "gaslux-installer-bios.iso"
+    uefi = _artifact(uefi_iso, f"{download_base}/gaslux-installer-uefi.iso")
+    uefi["fileName"] = "gaslux-installer-uefi.iso"
+    wpf_file_name = f"GASLUX-{tag}-windows-x64.zip"
     if wpf_zip.name != wpf_file_name:
         raise ValueError(f"WPF archive must be named {wpf_file_name}")
     wpf = _artifact(wpf_zip, f"{download_base}/{wpf_file_name}")

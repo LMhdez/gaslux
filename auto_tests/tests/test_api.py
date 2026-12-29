@@ -136,7 +136,7 @@ def test_web_ui_is_served() -> None:
     with AsgiTestClient(create_app(settings())) as client:
         response = client.get("/")
     assert response.status_code == 200
-    assert "Libertix" in response.text
+    assert "GASLUX" in response.text
     assert "/health" in response.text
     assert "/api/v1/vms" in response.text
     assert "/api/v1/validation" in response.text
@@ -147,8 +147,8 @@ def test_web_ui_is_served() -> None:
     assert "/api/v1/reset" in response.text
     assert "/api/v1/reset/stream" in response.text
     assert "/filepool/catalog.json" in response.text
-    assert "/filepool/libertix-installer-bios.iso" in response.text
-    assert "/filepool/libertix-installer-uefi.iso" in response.text
+    assert "/filepool/gaslux-installer-bios.iso" in response.text
+    assert "/filepool/gaslux-installer-uefi.iso" in response.text
     assert "/filepool/mint.iso" not in response.text
     assert "/filepool/aria2-64.zip" in response.text
     assert "monitor_iso" in response.text

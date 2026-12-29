@@ -266,9 +266,9 @@ def prepare_local_filepool(
     result.ok(
         "automation.local_filepool.prepared",
         (
-            "Signed catalog and all artifacts copied beside Libertix.exe"
+            "Signed catalog and all artifacts copied beside GASLUX.exe"
             if use_default_filepool
-            else "Development catalog and installation artifacts copied beside Libertix.exe"
+            else "Development catalog and installation artifacts copied beside GASLUX.exe"
         ),
         vm=vm.name,
         directory=str(destination),
