@@ -228,6 +228,15 @@ EOF
         --recheck
     [ -f "$Q4OS_EFI_OWNER_DIR/grubx64.efi" ] || \
         die "grub-install did not produce $Q4OS_EFI_OWNER_DIR/grubx64.efi"
+    if [ "${GASLUX_Q4OS_SERIAL_CONSOLE:-0}" = "1" ]; then
+        mkdir -p /mnt/target/etc/default/grub.d
+        cat > /mnt/target/etc/default/grub.d/99-gaslux-serial.cfg <<'EOF'
+GRUB_CMDLINE_LINUX_DEFAULT="quiet console=tty0 console=ttyS0,115200n8"
+GRUB_TERMINAL="console serial"
+GRUB_SERIAL_COMMAND="serial --speed=115200 --unit=0 --word=8 --parity=no --stop=1"
+EOF
+        chroot /mnt/target systemctl enable serial-getty@ttyS0.service >/dev/null 2>&1 || true
+    fi
     run_logged chroot /mnt/target update-grub
 
     win_sha_after="$(sha256sum -- "$win_bootmgfw" | awk '{print $1}')"
