@@ -143,6 +143,22 @@ verify_nobara_premounted_target(
 PY
 }
 
+assert_nobara_rootfs_compatible_or_die() {
+    local source_dir="$1"
+    local os_release="$source_dir/etc/os-release"
+    local actual_id
+
+    [ -d "$source_dir" ] || die "Nobara rootfs directory missing: $source_dir"
+    [ -f "$os_release" ] || die "Nobara rootfs missing etc/os-release"
+    actual_id="$(awk -F= '$1=="ID"{v=substr($0,index($0,"=")+1); gsub(/^["\047]|["\047]$/,"",v); print v; exit}' "$os_release")"
+    [ "$actual_id" = "nobara" ] || die "Expected Nobara rootfs (ID=nobara), found ID=${actual_id:-missing}"
+    [ -x "$source_dir/usr/bin/rpm" ] || die "Nobara rootfs missing usr/bin/rpm"
+    [ -x "$source_dir/usr/bin/dracut" ] || die "Nobara rootfs missing usr/bin/dracut"
+    if [ ! -x "$source_dir/usr/sbin/grub2-mkconfig" ] && [ ! -x "$source_dir/usr/bin/grub2-mkconfig" ]; then
+        die "Nobara rootfs missing grub2-mkconfig"
+    fi
+}
+
 extract_nobara_rootfs_to_target() {
     local source_dir="$1"
 
@@ -368,6 +384,10 @@ configure_nobara_target_system() {
 install_nobara_target_and_bootloader_or_die() {
     local esp_part esp_num esp_guid esp_uuid root_uuid
     local efi_stage_dir="$LOG_DIR/nobara-efi-stage"
+    local caller_owns_extraction="${GASLUX_CALLER_OWNS_EXTRACTION:-0}"
+    local mounted_windows_here=false
+    local efi_apply_flag="--apply-authorized-tx"
+    local efi_tx_authorized="1"
 
     [ "$LIBERTIX_FIRMWARE_MODE" = "uefi" ] || \
         die "Nobara backend supports UEFI/GPT only"
@@ -396,20 +416,23 @@ install_nobara_target_and_bootloader_or_die() {
         stage_nobara_efi_binaries_from_rootfs /run/rootfsbase "$efi_stage_dir"
     fi
 
-    start_installation_state_step "live.distribution-extracted"
-    if [ -n "${GASLUX_ISO_SOURCE_OVERRIDE:-}" ]; then
-        ISO_SOURCE="$GASLUX_ISO_SOURCE_OVERRIDE"
-    else
-        mount_windows_ro_with_retry "$WINDOWS_PART" /mnt/windows
-        wait_for_iso_source_or_die "$ISO_SOURCE" "$ISO_WINDOWS_REL"
+    if [ "$caller_owns_extraction" != "1" ]; then
+        start_installation_state_step "live.distribution-extracted"
+        if [ -n "${GASLUX_ISO_SOURCE_OVERRIDE:-}" ]; then
+            ISO_SOURCE="$GASLUX_ISO_SOURCE_OVERRIDE"
+        elif ! mountpoint -q /mnt/windows; then
+            mount_windows_ro_with_retry "$WINDOWS_PART" /mnt/windows
+            mounted_windows_here=true
+            wait_for_iso_source_or_die "$ISO_SOURCE" "$ISO_WINDOWS_REL"
+        fi
+        mark "105-verify-installer-iso"
+        verify_file_sha256 "$ISO_SOURCE" "$ISO_SHA256" || \
+            die "Nobara installer ISO SHA-256 does not match the validated plan"
+        mark "110-loop-mount-installer-iso"
     fi
-    mark "105-verify-installer-iso"
-    verify_nobara_iso_sha256 "$ISO_SOURCE" "$ISO_SHA256" || \
-        die "Nobara installer ISO SHA-256 does not match the validated plan"
-    mark "110-loop-mount-installer-iso"
     mark "120-unsquashfs"
     install_nobara_from_iso_or_live "$ISO_SOURCE"
-    if mountpoint -q /mnt/windows; then
+    if [ "$mounted_windows_here" = true ] && mountpoint -q /mnt/windows; then
         umount /mnt/windows
     fi
     if [ ! -s "$efi_stage_dir/shimx64.efi" ]; then
@@ -425,15 +448,20 @@ install_nobara_target_and_bootloader_or_die() {
     mark "140-install-bootloader"
     BOOTLOADER_WRITE_STARTED=true
 
-    # Install EFI binaries + grub.cfg + NVRAM entry in one ownership-verified transaction (N01).
+    # Reconcile lab VM opt-in and production transaction authorization without weakening either gate.
+    if [ "${GASLUX_NOBARA_LAB_VM_WRITE_OPT_IN:-0}" = "1" ]; then
+        efi_apply_flag="--apply-lab-vm"
+        efi_tx_authorized="0"
+    fi
     INSTALLATION_PLAN_PATH="$INSTALLATION_PLAN_PATH" \
     GASLUX_NOBARA_LAB_VM_WRITE_OPT_IN="${GASLUX_NOBARA_LAB_VM_WRITE_OPT_IN:-0}" \
+    GASLUX_NOBARA_TX_AUTHORIZED="$efi_tx_authorized" \
     GASLUX_NOBARA_ADAPTER_PY="$NOBARA_ADAPTER_PY" \
     GASLUX_UEFI_ADAPTER_SH="$NOBARA_LIB_DIR/libertix-uefi-adapter.sh" \
     DISK="$DISK" \
     WINDOWS_DISK="$WINDOWS_DISK" \
     bash "$NOBARA_EFI_ADAPTER_SH" \
-        --apply-lab-vm \
+        "$efi_apply_flag" \
         --esp-mount /mnt/target/boot/efi \
         --root-uuid "$root_uuid" \
         --recovery-run-id "$RECOVERY_RUN_ID" \

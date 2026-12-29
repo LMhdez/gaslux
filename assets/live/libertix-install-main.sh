@@ -450,7 +450,7 @@ case "$INSTALL_BACKEND" in
         . /usr/local/lib/libertix/gaslux-nobara-install.sh
         echo "Installing Nobara via recovered native backend..."
         mark "120-nobara-native-install"
-        install_nobara_target_and_bootloader_or_die || \
+        GASLUX_CALLER_OWNS_EXTRACTION=1 install_nobara_target_and_bootloader_or_die || \
             die "Nobara native installation failed"
         ;;
     archiso-cachyos)
@@ -493,7 +493,9 @@ fi
 if mountpoint -q /mnt/iso; then
     umount /mnt/iso
 fi
-umount /mnt/windows
+if mountpoint -q /mnt/windows; then
+    umount /mnt/windows
+fi
 if [ "$INSTALL_BACKEND" != "nobara-calamares" ]; then
     complete_installation_state_step "live.distribution-extracted"
 

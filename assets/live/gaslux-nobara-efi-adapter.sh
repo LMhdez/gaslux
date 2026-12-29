@@ -17,6 +17,7 @@ die() { printf '%s\n' "GASLUX_NOBARA_EFI_ERROR: $*" >&2; exit 1; }
 
 plan_only=true
 action="apply"
+auth_mode="lab"
 esp_mount="/mnt/target/boot/efi"
 root_uuid=""
 recovery_run_id=""
@@ -27,8 +28,9 @@ efi_stage_dir=""
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
-        --apply-lab-vm) plan_only=false; action="apply"; shift ;;
-        --rollback-lab-vm) plan_only=false; action="rollback"; shift ;;
+        --apply-lab-vm) plan_only=false; action="apply"; auth_mode="lab"; shift ;;
+        --apply-authorized-tx) plan_only=false; action="apply"; auth_mode="tx"; shift ;;
+        --rollback-lab-vm) plan_only=false; action="rollback"; auth_mode="lab"; shift ;;
         --esp-mount) esp_mount="${2:-}"; shift 2 ;;
         --root-uuid) root_uuid="${2:-}"; shift 2 ;;
         --recovery-run-id) recovery_run_id="${2:-}"; shift 2 ;;
@@ -91,9 +93,17 @@ if [[ "$plan_only" == true ]]; then
     exit 0
 fi
 
-# Explicit disposable-VM write gate.
-[[ "${GASLUX_NOBARA_LAB_VM_WRITE_OPT_IN:-0}" == "1" ]] || \
-    die "Refusing EFI/NVRAM writes without GASLUX_NOBARA_LAB_VM_WRITE_OPT_IN=1"
+# Explicit write authorization gate: lab VMs keep their lab-only opt-in;
+# production transactions require GASLUX_NOBARA_TX_AUTHORIZED=1 plus full
+# installation-plan identity and Secure Boot verification below.
+if [[ "$auth_mode" == "tx" ]]; then
+    [[ "$action" == "apply" ]] || die "--apply-authorized-tx is valid only for apply"
+    [[ "${GASLUX_NOBARA_TX_AUTHORIZED:-0}" == "1" ]] || \
+        die "Refusing EFI/NVRAM writes without GASLUX_NOBARA_TX_AUTHORIZED=1"
+else
+    [[ "${GASLUX_NOBARA_LAB_VM_WRITE_OPT_IN:-0}" == "1" ]] || \
+        die "Refusing EFI/NVRAM writes without GASLUX_NOBARA_LAB_VM_WRITE_OPT_IN=1"
+fi
 [[ -f "$UEFI_ADAPTER_SH" ]] || die "Missing Gaslux UEFI adapter: $UEFI_ADAPTER_SH"
 command -v efibootmgr >/dev/null 2>&1 || die "efibootmgr is required"
 
@@ -164,6 +174,7 @@ verify_esp_mount_and_disk_identity() {
     [[ -n "$actual_ptuuid" ]] || \
         die "Refusing EFI operation: cannot read GPT disk PTUUID for $actual_disk"
     PLAN_PATH="$plan_path" \
+    GASLUX_AUTH_MODE="$auth_mode" \
     GASLUX_RUN_ID="$recovery_run_id" \
     GASLUX_ESP_NUM="$actual_num" \
     GASLUX_ESP_START="$actual_start_bytes" \
@@ -185,6 +196,15 @@ if int(boot["offsetBytes"]) != int(os.environ["GASLUX_ESP_START"]):
 expected_table = f"gpt:{os.environ['GASLUX_DISK_PTUUID'].lower()}"
 if str(plan["disk"]["partitionTableId"]).lower() != expected_table:
     raise SystemExit("disk.partitionTableId mismatch")
+if os.environ.get("GASLUX_AUTH_MODE") == "tx":
+    dist = plan.get("distribution") or {}
+    if str(dist.get("id") or "").lower() != "nobara":
+        raise SystemExit("distribution.id must be nobara for authorized Nobara EFI transaction")
+    if bool(plan["runtime"].get("secureBootEnabled", False)):
+        allowed = {str(a) for a in (dist.get("secureBootMicrosoftAuthorities") or [])}
+        trusted = {str(a) for a in (plan["runtime"].get("trustedMicrosoftUefiAuthorities") or [])}
+        if not allowed or not (allowed & trusted):
+            raise SystemExit("Secure Boot is enabled without compatible Nobara Microsoft UEFI authority")
 PY
 }
 

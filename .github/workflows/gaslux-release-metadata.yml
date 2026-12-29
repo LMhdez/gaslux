@@ -582,6 +582,7 @@ jobs:
           COMMIT: ${{ needs.build_isos.outputs.commit }}
         run: |
           set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/release-metadata"
           gh auth setup-git --hostname github.com
           python3 iso-tools/publish-release-assets.py --repo "$GH_REPO" --tag "$TAG" \
             --commit "$COMMIT" --channel "$CHANNEL" \
