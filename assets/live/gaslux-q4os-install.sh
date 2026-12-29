@@ -122,7 +122,7 @@ rollback_q4os_efi_or_die() {
 install_q4os_target_and_bootloader_or_die() {
     local squashfs_path root_uuid esp_part esp_num esp_guid esp_uuid
     local win_bootmgfw win_sha_before win_sha_after shared_fallback fb_sha_before fb_sha_after q4os_bootnum
-    local signed_chain boot_loader kernel_path kernel_ver
+    local signed_chain boot_loader kernel_path kernel_ver live_medium_bound=0
 
     verify_q4os_lab_authorization_or_die
     verify_q4os_live_host_or_die
@@ -220,9 +220,15 @@ EOF
     for mp in dev dev/pts proc sys; do
         mountpoint -q "/mnt/target/$mp" || mount --bind "/$mp" "/mnt/target/$mp"
     done
-    # Do not bind the live /run into the target: its /run/live/medium marker
-    # makes update-initramfs treat the installed target as a live system.
+    # Q4OS carries a live-boot update-initramfs wrapper that no-ops unless the
+    # live medium is visible inside the chroot. Keep /run private, and bind
+    # the read-only live medium only while generating the target initramfs.
     mountpoint -q /mnt/target/run || mount -t tmpfs tmpfs /mnt/target/run
+    if [ -d /run/live/medium ]; then
+        mkdir -p /mnt/target/run/live/medium
+        mount --bind /run/live/medium /mnt/target/run/live/medium
+        live_medium_bound=1
+    fi
     if ! chroot /mnt/target id "$USERNAME" >/dev/null 2>&1; then
         run_logged chroot /mnt/target useradd -m -s /bin/bash -G sudo "$USERNAME"
     fi
@@ -287,6 +293,10 @@ EOF
             --no-nvram \
             --recheck
     fi
+    if [ "$live_medium_bound" = 1 ]; then
+        umount /mnt/target/run/live/medium
+        live_medium_bound=0
+    fi
     [ -f "$Q4OS_EFI_OWNER_DIR/grubx64.efi" ] || \
         die "grub-install did not produce $Q4OS_EFI_OWNER_DIR/grubx64.efi"
     if [ "$signed_chain" = true ]; then
@@ -295,9 +305,6 @@ EOF
         [ -n "$kernel_path" ] || \
             die "Signed Debian cloud kernel is missing from Q4OS target"
         kernel_ver="${kernel_path##*/vmlinuz-}"
-        if [ ! -s "/mnt/target/boot/initrd.img-$kernel_ver" ]; then
-            run_logged chroot /mnt/target update-initramfs -c -k "$kernel_ver"
-        fi
         [ -s "/mnt/target/boot/initrd.img-$kernel_ver" ] || \
             die "Initramfs for signed Debian cloud kernel is missing from Q4OS target"
     fi

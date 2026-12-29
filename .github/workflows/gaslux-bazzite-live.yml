@@ -91,6 +91,13 @@ jobs:
           win_sha_before="$(sudo sha256sum "$work/winesp/EFI/Microsoft/Boot/bootmgfw.efi" | awk '{print $1}')"
           sudo umount "$work/winesp"
 
+          # Hide the synthetic Windows ESP (p1) from bootc/bootupd ESP discovery
+          # while deploying to the dedicated Linux ESP (p2); restore its type
+          # before the Windows preservation check.
+          sudo sgdisk --typecode=1:0700 "$raw" >/dev/null
+          sudo partprobe "$loop_dev" || true
+          sudo udevadm settle
+
           # Mount prepared Btrfs root + /boot + dedicated Linux ESP (p2).
           mkdir -p "$work/target"
           sudo mount "${loop_dev}p4" "$work/target"
@@ -119,7 +126,7 @@ jobs:
           test -d "$work/target/ostree/deploy"
           ls -la "$work/target/ostree/deploy" | tee "$EVIDENCE_DIR/ostree-deploy.txt"
 
-          sudo find "$work/target/ostree" -maxdepth 6 -printf '%y %p -> %l\n' > "$EVIDENCE_DIR/ostree-layout.txt" 2>&1 || true
+          sudo find "$work/target/ostree/deploy" -maxdepth 5 -printf '%y %p -> %l\n' > "$EVIDENCE_DIR/ostree-layout.txt" 2>&1 || true
 
           # Install a first-boot Secure Boot probe into the deployed OSTree usr trees.
           mkdir -p "$work/probe"
@@ -193,11 +200,19 @@ jobs:
           sudo umount "$work/target/boot"
           sudo umount "$work/target"
 
-          # Verify Windows ESP was untouched byte-for-byte.
+          # Restore the synthetic Windows ESP partition type, then verify its
+          # contents were untouched byte-for-byte.
+          sudo sgdisk --typecode=1:EF00 "$raw" >/dev/null
+          sudo partprobe "$loop_dev" || true
+          sudo udevadm settle
           sudo mount -o ro "${loop_dev}p1" "$work/winesp"
+          sudo find "$work/winesp" -maxdepth 4 -printf '%y %p\n' > "$EVIDENCE_DIR/winesp-layout.txt" 2>&1 || true
           win_sha_after="$(sudo sha256sum "$work/winesp/EFI/Microsoft/Boot/bootmgfw.efi" | awk '{print $1}')"
           sudo umount "$work/winesp"
-          test "$win_sha_before" = "$win_sha_after"
+          if [ "$win_sha_before" != "$win_sha_after" ]; then
+            echo "WINDOWS_ESP_CHANGED before=$win_sha_before after=$win_sha_after" >&2
+            exit 1
+          fi
           echo "WINDOWS_ESP_PRESERVED=true sha256=$win_sha_after" | tee -a "$EVIDENCE_DIR/oci-identity.txt"
           sudo losetup -d "$loop_dev"
           trap - EXIT

@@ -773,6 +773,18 @@ def _create_seed_and_live_boot_media(
         "mkdir -p /usr/local/lib/libertix\n"
         "cp -rf /mnt/seed/live/* /usr/local/lib/libertix/\n"
         "chmod +x /usr/local/lib/libertix/*.sh /usr/local/lib/libertix/*.py\n"
+        "if ! python3 -c 'import hivex' 2>/dev/null; then\n"
+        "  echo 'GASLUX_NOBARA_LIVE: installing python3-hivex'\n"
+        "  for _ in $(seq 1 30); do\n"
+        "    dnf -y install python3-hivex && break\n"
+        "    sleep 5\n"
+        "  done\n"
+        "fi\n"
+        "if ! python3 -c 'import hivex' 2>/dev/null; then\n"
+        "  echo 'GASLUX_NOBARA_ERROR: python3-hivex unavailable in live image'\n"
+        "  echo 'GASLUX_RECEIPT_INSTALL_RC=1'\n"
+        "  exit 1\n"
+        "fi\n"
         'export PYTHONPATH="/usr/local/lib/libertix/pydeps${PYTHONPATH:+:$PYTHONPATH}"\n'
         "mkdir -p /mnt/chk && mount -o ro LABEL=LIBERTIXSTG /mnt/chk && {\n"
         "  GASLUX_EXPERIMENTAL_NOBARA_BACKEND=1 "
@@ -1205,8 +1217,10 @@ def run_lifecycle(iso_path: Path, expected_sha256: str, evidence_dir: Path) -> d
             "-monitor",
             "none",
             "-no-reboot",
-            "-net",
-            "none",
+            "-netdev",
+            "user,id=net0",
+            "-device",
+            "virtio-net-pci,netdev=net0",
             "-drive",
             f"if=pflash,format=raw,readonly=on,file={ovmf_code}",
             "-drive",

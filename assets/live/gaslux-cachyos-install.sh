@@ -448,12 +448,20 @@ PY
     # A signed GRUB cannot load unsigned modules from /boot/grub under
     # firmware Secure Boot. Embed the modules needed for this ext4 root
     # and generated grub.cfg into the signed GRUB image.
+    grub_modules=()
+    for grub_module in part_gpt part_msdos ext2 fat normal configfile search search_fs_file search_fs_uuid linux linux16 initrd test echo serial gzio boot; do
+        [ -f "/mnt/target/usr/lib/grub/x86_64-efi/$grub_module.mod" ] && grub_modules+=("$grub_module")
+    done
+    for grub_module in part_gpt ext2 normal linux; do
+        [ -f "/mnt/target/usr/lib/grub/x86_64-efi/$grub_module.mod" ] || \
+            die "Required CachyOS GRUB module $grub_module is missing"
+    done
     run_logged arch-chroot /mnt/target grub-install \
         --target=x86_64-efi \
         --efi-directory=/boot/efi \
         --bootloader-id="$CACHYOS_BOOT_DESC" \
         --no-nvram \
-        --modules="part_gpt part_msdos ext2 fat normal configfile search search_fs_file search_fs_uuid linux linux16 initrd test echo serial gzio boot" \
+        --modules="${grub_modules[*]}" \
         --recheck
     if [ "$sbctl_enabled" = true ]; then
         [ -f "$CACHYOS_EFI_OWNER_DIR/grubx64.efi" ] || \
