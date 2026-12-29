@@ -427,10 +427,10 @@ case "$INSTALL_BACKEND" in
             die "Nobara backend adapter missing from live image"
         # shellcheck source=/dev/null
         . /usr/local/lib/libertix/gaslux-nobara-install.sh
-        echo "Extracting Nobara system via recovered native backend..."
-        mark "120-nobara-extract"
-        install_nobara_from_iso_or_live "$ISO_SOURCE" || \
-            die "Nobara native rootfs extraction failed"
+        echo "Installing Nobara via recovered native backend..."
+        mark "120-nobara-native-install"
+        install_nobara_target_and_bootloader_or_die || \
+            die "Nobara native installation failed"
         ;;
     archiso-cachyos)
         die "CachyOS native pacstrap backend requires explicit pacstrap+mkinitcpio runtime invocation; copying the Archiso live root is forbidden"
@@ -473,29 +473,31 @@ if mountpoint -q /mnt/iso; then
     umount /mnt/iso
 fi
 umount /mnt/windows
-complete_installation_state_step "live.distribution-extracted"
+if [ "$INSTALL_BACKEND" != "nobara-calamares" ]; then
+    complete_installation_state_step "live.distribution-extracted"
 
-start_installation_state_step "target.system-configured"
-configure_target_system
-complete_installation_state_step "target.system-configured"
+    start_installation_state_step "target.system-configured"
+    configure_target_system
+    complete_installation_state_step "target.system-configured"
 
-start_installation_state_step "target.bootloader-installed"
-mark "140-install-bootloader"
-if [ "$LIBERTIX_FIRMWARE_MODE" = "bios" ]; then
-    echo "Preparing a durable MBR backup before installing GRUB..."
-    prepare_bios_mbr_backup_or_die || die "pre-GRUB MBR backup could not be persisted and verified"
-    BOOTLOADER_WRITE_STARTED=true
-    chroot /mnt/target grub-install --target=i386-pc --recheck "$WINDOWS_DISK"
-else
-    BOOTLOADER_WRITE_STARTED=true
-    echo "Installing signed UEFI bootloader..."
-    install_signed_uefi_bootloader_or_die
+    start_installation_state_step "target.bootloader-installed"
+    mark "140-install-bootloader"
+    if [ "$LIBERTIX_FIRMWARE_MODE" = "bios" ]; then
+        echo "Preparing a durable MBR backup before installing GRUB..."
+        prepare_bios_mbr_backup_or_die || die "pre-GRUB MBR backup could not be persisted and verified"
+        BOOTLOADER_WRITE_STARTED=true
+        chroot /mnt/target grub-install --target=i386-pc --recheck "$WINDOWS_DISK"
+    else
+        BOOTLOADER_WRITE_STARTED=true
+        echo "Installing signed UEFI bootloader..."
+        install_signed_uefi_bootloader_or_die
 
-    # In GPT, the boot flag means EFI System Partition. Keep it away from the
-    # Linux root partition; the real ESP is mounted at /boot/efi above.
-    verify_linux_partition_type_or_die
+        # In GPT, the boot flag means EFI System Partition. Keep it away from the
+        # Linux root partition; the real ESP is mounted at /boot/efi above.
+        verify_linux_partition_type_or_die
+    fi
+    complete_installation_state_step "target.bootloader-installed"
 fi
-complete_installation_state_step "target.bootloader-installed"
 
 unmount_target_system || die "target filesystem could not be released before final verification"
 
