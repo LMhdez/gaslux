@@ -1083,9 +1083,14 @@ def test_admission_distinguishes_upstream_implementation_lab_and_production() ->
         admission = sb.secure_boot_admission(distribution_id)
         assert admission["upstreamSupport"] is True
         assert admission["implementedSupport"] is True
-        assert admission["laboratoryVerified"] is False
+        assert admission["laboratoryVerified"] is (distribution_id == "q4os")
         assert admission["productionCertified"] is False
         assert admission["productionEligibilityRelaxed"] is False
+    q4os_evidence = sb.secure_boot_admission("q4os")["laboratoryEvidence"]
+    assert q4os_evidence["runId"] == "52551526994"
+    assert q4os_evidence["artifactSha256"] == (
+        "8555cbd285cb468cada4ddc2806c510b48ee64e16ece13e485228aaac0237fd9"
+    )
     for distribution_id in ("mint", "zorin"):
         assert sb.secure_boot_admission(distribution_id)["productionCertified"] is True
 

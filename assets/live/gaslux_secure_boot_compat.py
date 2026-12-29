@@ -966,9 +966,14 @@ _SECURE_BOOT_ADMISSION = {
     "q4os": {
         "upstreamSupport": True,
         "implementedSupport": True,
-        "laboratoryVerified": False,
+        "laboratoryVerified": True,
         "productionCertified": False,
         "productionEligible": False,
+        "laboratoryEvidenceRun": "52551526994",
+        "laboratoryEvidenceCommit": "c12d0136b21e6f70fbfb9853af3b41580b3bb365",
+        "laboratoryEvidenceArtifactSha256": (
+            "8555cbd285cb468cada4ddc2806c510b48ee64e16ece13e485228aaac0237fd9"
+        ),
     },
     "bazzite": {
         "upstreamSupport": True,
@@ -999,12 +1004,18 @@ def secure_boot_admission(distribution_id: str) -> dict:
     if type(distribution_id) is not str or distribution_id not in _MECHANISMS:
         raise SecureBootObservationError("unknown distribution")
     entry = _SECURE_BOOT_ADMISSION[distribution_id]
+    evidence = {
+        "runId": entry.get("laboratoryEvidenceRun"),
+        "commit": entry.get("laboratoryEvidenceCommit"),
+        "artifactSha256": entry.get("laboratoryEvidenceArtifactSha256"),
+    }
     return {
         "distributionId": distribution_id,
         "mechanism": _MECHANISMS[distribution_id],
         **{level: entry[level] for level in ADMISSION_LEVELS},
         "productionEligible": entry["productionEligible"],
         "productionEligibilityRelaxed": False,
+        "laboratoryEvidence": evidence,
     }
 
 
