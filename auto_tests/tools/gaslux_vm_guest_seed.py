@@ -123,7 +123,8 @@ param(
   [string]$LinuxPassword = "",
   [string]$ComputerName = "",
   [string]$ExpectedProductSha256 = "",
-  [int]$ProductDeadlineSeconds = 3600
+  [int]$ProductDeadlineSeconds = 3600,
+  [int]$ProductStageIdleSeconds = 600
 )
 $ErrorActionPreference = "Stop"
 
@@ -706,6 +707,7 @@ function Register-FirstBootSettle {
     $arguments += " -LinuxUsername $LinuxUsername -LinuxPassword $LinuxPassword"
     $arguments += " -ComputerName $ComputerName -ExpectedProductSha256 $ExpectedProductSha256"
     $arguments += " -ProductDeadlineSeconds $ProductDeadlineSeconds"
+    $arguments += " -ProductStageIdleSeconds $ProductStageIdleSeconds"
   }
   $action = New-ScheduledTaskAction -Execute "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -Argument $arguments
   Register-ScheduledTask -TaskName GasluxIntegrityReturn -Action $action -Trigger (New-ScheduledTaskTrigger -AtStartup) -User SYSTEM -RunLevel Highest -Force | Out-Null
@@ -969,6 +971,25 @@ function Invoke-GasluxProductUninstall {
   }
 }
 
+function Write-SanitizedInstallerTail([string]$Txn, [string]$Secret = "") {
+  if ([string]::IsNullOrWhiteSpace($Txn) -or $Txn -cnotmatch '^[0-9a-f]{32}$') { return }
+  $txnDir = Join-Path $env:ProgramData "Libertix\UefiRecovery\$Txn"
+  if (-not (Test-Path -LiteralPath $txnDir -PathType Container)) { return }
+  try {
+    $logs = @(Get-ChildItem -LiteralPath $txnDir -Filter '*.log' -File -ErrorAction SilentlyContinue |
+      Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 1)
+    if ($logs.Count -eq 1) {
+      $tail = @(Get-Content -LiteralPath $logs[0].FullName -Tail 3 -ErrorAction SilentlyContinue)
+      foreach ($line in $tail) {
+        if (-not [string]::IsNullOrWhiteSpace($line)) {
+          $san = Format-SanitizedProductFailure -ErrorCode "installer-tail" -ErrorMessage $line -Secret $Secret
+          Send-Serial "GASLUX_PRODUCT_DIAG=$($san.Message)"
+        }
+      }
+    }
+  } catch { }
+}
+
 function Start-GasluxProduct {
   # Run the real compiled product in unattended mode and act as its
   # structured stage controller. Every acknowledgement is derived from the
@@ -983,6 +1004,9 @@ function Start-GasluxProduct {
   }
   if ($ProductDeadlineSeconds -lt 60 -or $ProductDeadlineSeconds -gt 7200) {
     throw "Invalid product deadline"
+  }
+  if ($ProductStageIdleSeconds -lt 30 -or $ProductStageIdleSeconds -gt $ProductDeadlineSeconds) {
+    throw "Invalid product stage idle deadline"
   }
   if ($ExpectedProductSha256 -cnotmatch '^[0-9a-f]{64}$') {
     throw "A pinned product SHA-256 is required before the product can run"
@@ -1042,13 +1066,93 @@ function Start-GasluxProduct {
     -ArgumentList @('--unattended', '--unattended-config', $configPath)
   if ($null -eq $product) { throw "The compiled product did not start" }
 
-  $deadline = [DateTime]::UtcNow.AddSeconds($ProductDeadlineSeconds)
+  $startTime = [DateTime]::UtcNow
+  $deadline = $startTime.AddSeconds($ProductDeadlineSeconds)
+  $lastProgressTime = $startTime
+  $lastProductHeartbeat = $startTime
+  $lastLedgerPoll = $startTime
+  $lastLedgerRevision = -1
+  $lastDownloadBytes = [int64]0
+  $activeTxn = ""
+  $activePlanId = ""
+  $lastLedgerStage = ""
   $lastSequence = 0
-  $lastRebootTriggerCheck = [DateTime]::UtcNow
+  $lastStageName = "starting"
+  $lastRebootTriggerCheck = $startTime
   $lastRebootEventTime = $null
   while ([DateTime]::UtcNow -lt $deadline) {
     if ($product.HasExited) {
-      throw "The product exited before the verified reboot-ready stage"
+      Write-SanitizedInstallerTail -Txn $activeTxn -Secret $LinuxPassword
+      throw "The product exited before the verified reboot-ready stage (exitCode=$($product.ExitCode), lastStage=$lastStageName, seq=$lastSequence, rev=$lastLedgerRevision, bytes=$lastDownloadBytes)"
+    }
+    $nowUtc = [DateTime]::UtcNow
+    if ($activeTxn -and ($nowUtc - $lastLedgerPoll).TotalSeconds -ge 2) {
+      $lastLedgerPoll = $nowUtc
+      $txnDir = Join-Path $env:ProgramData "Libertix\UefiRecovery\$activeTxn"
+      if (-not $activePlanId) {
+        $planPath = Join-Path $txnDir 'installation-plan.json'
+        if (Test-Path -LiteralPath $planPath -PathType Leaf) {
+          try {
+            $planDoc = [IO.File]::ReadAllText($planPath) | ConvertFrom-Json -ErrorAction Stop
+            if ($planDoc.planId -and [string]$planDoc.recoveryRunId -ceq $activeTxn) {
+              $activePlanId = [string]$planDoc.planId
+            }
+          } catch { }
+        }
+      }
+      $ledgerPath = Join-Path $txnDir 'installation-state.json'
+      if ($activePlanId -and (Test-Path -LiteralPath $ledgerPath -PathType Leaf)) {
+        try {
+          $ledger = [IO.File]::ReadAllText($ledgerPath) | ConvertFrom-Json -ErrorAction Stop
+          if ([int]$ledger.schemaVersion -eq 1 -and [string]$ledger.planId -ceq $activePlanId) {
+            $rev = [int]$ledger.revision
+            if ($rev -gt $lastLedgerRevision) {
+              $lastLedgerRevision = $rev
+              $lastProgressTime = $nowUtc
+              $lastProductHeartbeat = $nowUtc
+              $lStage = if ($ledger.progress -and $ledger.progress.stage) { [string]$ledger.progress.stage } else { [string]$ledger.status }
+              $lStage = ($lStage -creplace '[^A-Za-z0-9._-]', '_')
+              if ($lStage.Length -gt 64) { $lStage = $lStage.Substring(0, 64) }
+              if ([string]::IsNullOrWhiteSpace($lStage)) { $lStage = "unknown" }
+              $lastLedgerStage = $lStage
+              $lPct = if ($ledger.progress -and $null -ne $ledger.progress.overallPercent) { [int]$ledger.progress.overallPercent } else { 0 }
+              Send-Serial "GASLUX_PRODUCT_LEDGER=rev=$rev;stage=$lStage;pct=$lPct"
+            }
+          }
+        } catch { }
+      }
+      $dlDir = Join-Path $env:SystemDrive 'LibertixTools\downloads'
+      if (Test-Path -LiteralPath $dlDir -PathType Container) {
+        try {
+          $dlTotal = [int64]0
+          foreach ($f in (Get-ChildItem -LiteralPath $dlDir -File -ErrorAction SilentlyContinue)) {
+            if ($f.Name -notlike '*.aria2') {
+              $dlTotal += [int64]$f.Length
+            }
+          }
+          if ($dlTotal -gt $lastDownloadBytes) {
+            $delta = $dlTotal - $lastDownloadBytes
+            $lastDownloadBytes = $dlTotal
+            $lastProgressTime = $nowUtc
+            $dlStage = if ($lastLedgerStage) { $lastLedgerStage } else { $lastStageName }
+            Send-Serial "GASLUX_PRODUCT_BYTES=bytes=$dlTotal;delta=$delta;stage=$dlStage"
+          }
+        } catch { }
+      }
+    }
+    $idleSeconds = [int][Math]::Floor(($nowUtc - $lastProgressTime).TotalSeconds)
+    if ($idleSeconds -ge $ProductStageIdleSeconds) {
+      Write-SanitizedInstallerTail -Txn $activeTxn -Secret $LinuxPassword
+      $diag = Format-SanitizedProductFailure -ErrorCode "stage-idle-timeout" `
+        -ErrorMessage "stage=$lastStageName seq=$lastSequence rev=$lastLedgerRevision bytes=$lastDownloadBytes idle=${idleSeconds}s" -Secret $LinuxPassword
+      Send-Serial "GASLUX_PRODUCT_FAILURE=code=$($diag.Code);message=$($diag.Message)"
+      throw "The product stalled in stage $lastStageName (seq=$lastSequence, rev=$lastLedgerRevision, bytes=$lastDownloadBytes) for ${idleSeconds}s"
+    }
+    if (($nowUtc - $lastProductHeartbeat).TotalSeconds -ge 30) {
+      $lastProductHeartbeat = $nowUtc
+      $elapsedSeconds = [int][Math]::Floor(($nowUtc - $startTime).TotalSeconds)
+      $alive = (-not $product.HasExited).ToString().ToLowerInvariant()
+      Send-Serial "GASLUX_PRODUCT_HEARTBEAT=stage=$lastStageName;seq=$lastSequence;rev=$lastLedgerRevision;bytes=$lastDownloadBytes;elapsed=$elapsedSeconds;idle=$idleSeconds;alive=$alive"
     }
     # Continuously watch for a planned servicing reboot (event 1074) while the
     # product runs, so the last serial line before a reset names the trigger.
@@ -1085,6 +1189,7 @@ function Start-GasluxProduct {
       $stageName = [string]$status.stage
       $transaction = [string]$status.transactionId
       if ($transaction -cnotmatch '^[0-9a-f]{32}$') { throw "Invalid product transaction id" }
+      $activeTxn = $transaction
       if ($stageName -ceq 'failed') {
         $diag = Format-SanitizedProductFailure -ErrorCode ([string]$status.errorCode) `
           -ErrorMessage ([string]$status.errorMessage) -Secret $LinuxPassword
@@ -1095,6 +1200,9 @@ function Start-GasluxProduct {
       if ($sequence -gt $lastSequence) {
         if ($sequence -ne $lastSequence + 1) { throw "Product stage sequence skipped" }
         $lastSequence = $sequence
+        $lastStageName = $stageName
+        $lastProgressTime = [DateTime]::UtcNow
+        $lastProductHeartbeat = $lastProgressTime
         Send-Serial "GASLUX_PRODUCT_STAGE=$stageName"
         $consentDisk = if ($stageName -ceq 'warning-ready') { Get-SystemDiskConsentKey } else { $null }
         Write-AckFile $ackPath $sequence $transaction $consentDisk
@@ -1276,6 +1384,7 @@ if ($RequireHostPhaseRequest) {
     Send-Serial "GASLUX_COLLECTOR_DEFERRED=$Phase"
     exit 0
   }
+  Send-Serial "GASLUX_COLLECTOR_ACK=${Phase}:${RunId}"
 }
 if ($Phase -eq 'baseline') {
   if ($RunNvramProbe) {
@@ -1284,6 +1393,7 @@ if ($Phase -eq 'baseline') {
   Stop-LabGuestRestarts
 }
 $stage = "windows_identity"
+Send-Serial "GASLUX_COLLECTOR_OP=$Phase/$stage"
 Write-WindowsIdentityObservation
 if ($SchedulePostUninstall -and ($Phase -ne "return" -or $ScheduleReturn)) {
   throw "Invalid post-uninstall scheduling phase"
@@ -1302,6 +1412,7 @@ $checks = [ordered]@{
 # post-uninstall OS state rather than pre-uninstall state.
 if ($RunProduct -and $Phase -eq 'post_uninstall') {
   $stage = "product_uninstall"
+  Send-Serial "GASLUX_COLLECTOR_OP=$Phase/$stage"
   Invoke-GasluxProductUninstall
 }
 $hashes = @{}
@@ -1336,12 +1447,15 @@ if ($failed.Count) {
   Send-Serial "GASLUX_COLLECTOR_ERROR=$Phase/$($failed[0])"
   exit 1
 }
+Send-Serial "GASLUX_COLLECTOR_OP=$Phase/disk_geometry"
 Write-DiskGeometry
 $stage = "storage"
+Send-Serial "GASLUX_COLLECTOR_OP=$Phase/$stage"
 Write-StorageSnapshot
 
 if ($RunProduct -and $Phase -eq 'baseline') {
   $stage = "product"
+  Send-Serial "GASLUX_COLLECTOR_OP=$Phase/$stage"
   Start-GasluxProduct
 }
 foreach ($field in $checks.Keys) {
