@@ -2752,3 +2752,140 @@ class FirstBootSettleResetTests(unittest.TestCase):
             runner.confirm_guest_shutdown(
                 _Proc(), make_monitor([host_reset, clean_shutdown]), allowed_guest_resets=1,
             )
+
+
+class BcdCleanupSemanticVerificationTests(unittest.TestCase):
+    @staticmethod
+    def _utf16z(text: str) -> bytes:
+        return (text + "\0").encode("utf-16le")
+
+    @staticmethod
+    def _guid_list(guids: list[str]) -> bytes:
+        return ("".join(g + "\0" for g in guids) + "\0").encode("utf-16le")
+
+    def _base_tree(self) -> dict:
+        bootmgr = "{9dea862c-5cdd-4e70-acc1-f32b344d4795}"
+        win_guid = "{aaaaaaaa-bbbb-cccc-dddd-000000000001}"
+        temp_guid = "{aaaaaaaa-bbbb-cccc-dddd-000000000099}"
+        return {
+            "values": {},
+            "children": {
+                "Description": {"values": {"KeyName": (1, self._utf16z("BCD00000000"))}, "children": {}},
+                "Objects": {
+                    "values": {},
+                    "children": {
+                        bootmgr: {
+                            "values": {},
+                            "children": {
+                                "Elements": {
+                                    "values": {},
+                                    "children": {
+                                        "24000001": {
+                                            "values": {"Element": (7, self._guid_list([win_guid, temp_guid]))},
+                                            "children": {},
+                                        },
+                                        "24000002": {
+                                            "values": {"Element": (7, self._guid_list([temp_guid]))},
+                                            "children": {},
+                                        },
+                                        "25000004": {
+                                            "values": {"Element": (4, b"\x1e\x00\x00\x00")},
+                                            "children": {},
+                                        },
+                                    },
+                                },
+                            },
+                        },
+                        win_guid: {
+                            "values": {},
+                            "children": {
+                                "Elements": {
+                                    "values": {},
+                                    "children": {
+                                        "12000004": {"values": {"Element": (1, self._utf16z("Windows 11"))}, "children": {}},
+                                        "12000002": {"values": {"Element": (1, self._utf16z(r"\Windows\system32\winload.efi"))}, "children": {}},
+                                    },
+                                },
+                            },
+                        },
+                        temp_guid: {
+                            "values": {},
+                            "children": {
+                                "Elements": {
+                                    "values": {},
+                                    "children": {
+                                        "12000004": {
+                                            "values": {"Element": (1, self._utf16z("Libertix UEFI Installer 0123456789abcdef0123456789abcdef"))},
+                                            "children": {},
+                                        },
+                                        "12000002": {
+                                            "values": {"Element": (1, self._utf16z(r"\EFI\LibertixInstaller\BOOTX64.EFI"))},
+                                            "children": {},
+                                        },
+                                    },
+                                },
+                            },
+                        },
+                    },
+                },
+            },
+        }
+
+    def _authorized_active_tree(self) -> dict:
+        import copy
+
+        bootmgr = "{9dea862c-5cdd-4e70-acc1-f32b344d4795}"
+        win_guid = "{aaaaaaaa-bbbb-cccc-dddd-000000000001}"
+        temp_guid = "{aaaaaaaa-bbbb-cccc-dddd-000000000099}"
+        active = copy.deepcopy(self._base_tree())
+        del active["children"]["Objects"]["children"][temp_guid]
+        bm_elems = active["children"]["Objects"]["children"][bootmgr]["children"]["Elements"]["children"]
+        bm_elems["24000001"]["values"]["Element"] = (7, self._guid_list([win_guid]))
+        del bm_elems["24000002"]
+        return active
+
+    def test_accepts_only_authorized_temporary_entry_cleanup(self):
+        removed = runner.verify_bcd_cleanup_diff(self._base_tree(), self._authorized_active_tree())
+        self.assertEqual(removed, ["{aaaaaaaa-bbbb-cccc-dddd-000000000099}"])
+
+    def test_rejects_unauthorized_timeout_or_windows_entry_change(self):
+        bootmgr = "{9dea862c-5cdd-4e70-acc1-f32b344d4795}"
+        win_guid = "{aaaaaaaa-bbbb-cccc-dddd-000000000001}"
+
+        # Unauthorized BOOTMGR timeout change.
+        active = self._authorized_active_tree()
+        active["children"]["Objects"]["children"][bootmgr]["children"]["Elements"]["children"]["25000004"]["values"]["Element"] = (4, b"\x00\x00\x00\x00")
+        with self.assertRaisesRegex(runner.HarnessError, "25000004"):
+            runner.verify_bcd_cleanup_diff(self._base_tree(), active)
+
+        # Unauthorized Windows entry modification.
+        active = self._authorized_active_tree()
+        active["children"]["Objects"]["children"][win_guid]["children"]["Elements"]["children"]["12000002"]["values"]["Element"] = (1, self._utf16z(r"\Windows\system32\evil.efi"))
+        with self.assertRaisesRegex(runner.HarnessError, win_guid):
+            runner.verify_bcd_cleanup_diff(self._base_tree(), active)
+
+    def test_rejects_added_object_and_non_temporary_deletion(self):
+        win_guid = "{aaaaaaaa-bbbb-cccc-dddd-000000000001}"
+        # Added unauthorized object.
+        active = self._authorized_active_tree()
+        active["children"]["Objects"]["children"]["{11111111-1111-1111-1111-111111111111}"] = {"values": {}, "children": {}}
+        with self.assertRaisesRegex(runner.HarnessError, "added"):
+            runner.verify_bcd_cleanup_diff(self._base_tree(), active)
+
+        # Deleting Windows entry is forbidden.
+        active = self._authorized_active_tree()
+        del active["children"]["Objects"]["children"][win_guid]
+        with self.assertRaisesRegex(runner.HarnessError, "Unauthorized BCD object deleted"):
+            runner.verify_bcd_cleanup_diff(self._base_tree(), active)
+
+    def test_rejects_displayorder_reorder_or_leftover_empty_bootsequence(self):
+        bootmgr = "{9dea862c-5cdd-4e70-acc1-f32b344d4795}"
+        active = self._authorized_active_tree()
+        bm_elems = active["children"]["Objects"]["children"][bootmgr]["children"]["Elements"]["children"]
+        bm_elems["24000002"] = {"values": {"Element": (7, self._guid_list([]))}, "children": {}}
+        with self.assertRaisesRegex(runner.HarnessError, "should be absent"):
+            runner.verify_bcd_cleanup_diff(self._base_tree(), active)
+
+        # Unchanged tree fails because no authorized temporary entry was deleted.
+        with self.assertRaisesRegex(runner.HarnessError, "without deleting"):
+            runner.verify_bcd_cleanup_diff(self._base_tree(), self._base_tree())
