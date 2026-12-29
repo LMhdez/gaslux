@@ -55,6 +55,7 @@ def _sha256_file(path: Path) -> str:
 
 def _find_ovmf() -> tuple[Path, Path]:
     for c, v in (
+        (Path("/usr/share/OVMF/OVMF_CODE_4M.secboot.fd"), Path("/usr/share/OVMF/OVMF_VARS_4M.fd")),
         (Path("/usr/share/OVMF/OVMF_CODE_4M.fd"), Path("/usr/share/OVMF/OVMF_VARS_4M.fd")),
         (Path("/usr/share/OVMF/OVMF_CODE.fd"), Path("/usr/share/OVMF/OVMF_VARS.fd")),
     ):
@@ -291,7 +292,8 @@ def run_lifecycle(iso_path: Path, expected_sha256: str, evidence_dir: Path) -> d
             "-device", "virtio-blk-pci,drive=targetdisk,bootindex=3",
             "-drive", f"if=none,id=liveefi,file={info['efi']},format=raw,readonly=on",
             "-device", "virtio-blk-pci,drive=liveefi,bootindex=1",
-            "-cdrom", str(iso_path),
+            "-drive", f"if=none,id=labiso,file={iso_path},format=raw,readonly=on",
+            "-device", "virtio-blk-pci,drive=labiso,bootindex=2",
             "-drive", f"if=none,id=seeddisk,file={info['seed']},format=raw,readonly=on",
             "-device", "virtio-blk-pci,drive=seeddisk",
             "-serial", "stdio",
