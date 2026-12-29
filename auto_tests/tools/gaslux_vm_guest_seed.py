@@ -925,6 +925,24 @@ function Start-GasluxProduct {
     }
   } -ErrorAction SilentlyContinue
   Send-Serial "GASLUX_RESTART_GUARD=started"
+  # Run 52409627851 showed GASLUX_REBOOT_DIAG=pending=;procs=TiWorker,TrustedInstaller
+  # actively running when baseline started, triggering a servicing reboot mid-product.
+  # Wait naturally (without killing servicing processes) up to 300s before launch.
+  $servicingDeadline = [DateTime]::UtcNow.AddSeconds(300)
+  $lastServicingLog = [DateTime]::UtcNow.AddSeconds(-60)
+  while ([DateTime]::UtcNow -lt $servicingDeadline) {
+    $svcProcs = @(Get-Process -Name TrustedInstaller,TiWorker -ErrorAction SilentlyContinue |
+      Select-Object -ExpandProperty ProcessName | Sort-Object -Unique)
+    if ($svcProcs.Count -eq 0) {
+      Send-Serial "GASLUX_REBOOT_DIAG=wait_servicing=clear"
+      break
+    }
+    if (([DateTime]::UtcNow - $lastServicingLog).TotalSeconds -ge 30) {
+      $lastServicingLog = [DateTime]::UtcNow
+      Send-Serial ("GASLUX_REBOOT_DIAG=wait_servicing=active procs=" + ($svcProcs -join ','))
+    }
+    Start-Sleep -Seconds 10
+  }
   Initialize-GuestNetwork
   try {
   $product = Start-Process -FilePath $productPath -PassThru -WindowStyle Hidden `
