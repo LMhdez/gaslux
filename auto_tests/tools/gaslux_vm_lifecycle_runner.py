@@ -514,10 +514,15 @@ def request_windows_collector_phase(
     def await_line(line: str, *, allow_firstboot_settle: bool = False) -> None:
         nonlocal deadline, settle_seen
         encoded = line.encode("ascii")
+        servicing_token = b"GASLUX_REBOOT_DIAG=wait_servicing=active"
+        servicing_heartbeats = 0
+        max_servicing_heartbeats = 20
+        hard_cap = time.monotonic() + max(timeout_s, startup_limit)
         tokens = [encoded + b"\n", encoded + b"\r\n",
                   b"GASLUX_COLLECTOR_ERROR=", b"GASLUX_COLLECTOR_DEFERRED="]
         if allow_firstboot_settle:
             tokens.append(b"GASLUX_FIRSTBOOT_SETTLE=rearmed")
+            tokens.append(servicing_token)
         while True:
             remaining = deadline - time.monotonic()
             if remaining <= 0:
@@ -528,6 +533,13 @@ def request_windows_collector_phase(
                 raise TimeoutError("Windows collector phase marker timed out") from exc
             if matched.startswith((b"GASLUX_COLLECTOR_ERROR=", b"GASLUX_COLLECTOR_DEFERRED=")):
                 raise HarnessError("Windows collector failed or deferred")
+            if allow_firstboot_settle and matched == servicing_token:
+                servicing_heartbeats += 1
+                if servicing_heartbeats > max_servicing_heartbeats:
+                    raise TimeoutError("Windows servicing exceeded bounded heartbeat limit")
+                # Keep startup alive only while Windows actively reports TiWorker/TrustedInstaller servicing.
+                deadline = min(max(deadline, time.monotonic() + 90.0), hard_cap)
+                continue
             if allow_firstboot_settle and matched == b"GASLUX_FIRSTBOOT_SETTLE=rearmed":
                 if settle_seen:
                     raise HarnessError("Repeated Windows first-boot settle marker")
