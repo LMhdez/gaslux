@@ -4,6 +4,7 @@ import copy
 import hashlib
 import importlib.util
 import json
+import os
 import struct
 import subprocess
 import sys
@@ -569,10 +570,12 @@ def test_bazzite_official_enrollment_requires_ublue_key_and_atomic_deployment() 
 
 
 def test_bazzite_pinned_key_fingerprint_matches_official_key_when_available() -> None:
-    key = Path("/tmp/bazzite_secure_boot.der")
-    if not key.exists():
-        pytest.skip("official Bazzite public key not downloaded in this environment")
-    assert hashlib.sha256(key.read_bytes()).hexdigest() == sb.BAZZITE_SECURE_BOOT_KEY_SHA256
+    assert sb.BAZZITE_SECURE_BOOT_KEY_URL == (
+        "https://github.com/ublue-os/bazzite/raw/main/secure_boot.der"
+    )
+    key = Path(os.environ.get("GASLUX_BAZZITE_SECURE_BOOT_DER", "/tmp/bazzite_secure_boot.der"))
+    if key.is_file():
+        assert hashlib.sha256(key.read_bytes()).hexdigest() == sb.BAZZITE_SECURE_BOOT_KEY_SHA256
 
 
 def test_cachyos_setup_mode_and_missing_keys_require_explicit_authorization() -> None:

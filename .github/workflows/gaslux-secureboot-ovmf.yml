@@ -38,13 +38,6 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
-      - name: Run Secure Boot distribution and chain regressions
-        run: |
-          set -euo pipefail
-          python3 -m pip install --quiet 'pytest==9.0.2' 'cryptography>=50,<51' jsonschema
-          python3 -m pytest -q \
-            auto_tests/tests/test_secure_boot_distributions.py \
-            auto_tests/tests/test_secure_boot_chain.py
       - name: Verify official pinned Secure Boot key material
         run: |
           set -euo pipefail
@@ -53,6 +46,15 @@ jobs:
             -o "$RUNNER_TEMP/bazzite_secure_boot.der"
           echo "4e5c68474cb133fd8984d9599762cece9100c3e6cd8a9709aeaabd85dd9e70d1  $RUNNER_TEMP/bazzite_secure_boot.der" \
             | sha256sum -c -
+      - name: Run Secure Boot distribution and chain regressions
+        env:
+          GASLUX_BAZZITE_SECURE_BOOT_DER: ${{ runner.temp }}/bazzite_secure_boot.der
+        run: |
+          set -euo pipefail
+          python3 -m pip install --quiet 'pytest==9.0.2' 'cryptography>=50,<51' jsonschema
+          python3 -m pytest -q \
+            auto_tests/tests/test_secure_boot_distributions.py \
+            auto_tests/tests/test_secure_boot_chain.py
 
   ovmf_q4os_debian_chain:
     name: OVMF Secure Boot - Q4OS/Debian signed chain positive and tampered negative
@@ -188,7 +190,8 @@ jobs:
             done
             cp "$work/efi.img" "$work/iso-root/efi.img"
             xorriso -as mkisofs -R -J -V GASLUXSB \
-              -e efi.img -no-emul-boot -o "$target" "$work/iso-root" >/dev/null 2>&1
+              -e efi.img -no-emul-boot -isohybrid-gpt-basdat \
+              -o "$target" "$work/iso-root" >/dev/null 2>&1
           }
 
           make_iso "$work/positive.iso" "$grub"
@@ -211,17 +214,27 @@ jobs:
               >/dev/null 2>&1 || true
           }
 
+          annotate_failure() {
+            local title="$1" serial="$2"
+            local tail_text
+            tail_text="$(tail -c 1800 "$serial" 2>/dev/null | tr '\n' ' ' | tr -d '\r' | tr -d '%' || true)"
+            echo "::error title=$title::$tail_text"
+          }
+
           echo "Starting positive OVMF Secure Boot boot"
           run_qemu "$work/positive.iso" /usr/share/OVMF/OVMF_VARS_4M.ms.fd \
             "$work/evidence/positive.serial" 150
-          grep -aFq 'GASLUX_GUEST_BOOTED=1' "$work/evidence/positive.serial"
+          if ! grep -aFq 'GASLUX_GUEST_BOOTED=1' "$work/evidence/positive.serial"; then
+            annotate_failure "positive-boot-failed" "$work/evidence/positive.serial"
+            exit 1
+          fi
           echo "PASS: signed Debian shim/GRUB/kernel booted under OVMF Secure Boot"
 
           echo "Starting negative tampered-GRUB OVMF Secure Boot boot"
           run_qemu "$work/tampered.iso" /usr/share/OVMF/OVMF_VARS_4M.ms.fd \
             "$work/evidence/tampered.serial" 90
           if grep -aFq 'GASLUX_GUEST_BOOTED=1' "$work/evidence/tampered.serial"; then
-            echo "FAIL: tampered GRUB booted under OVMF Secure Boot" >&2
+            annotate_failure "tampered-boot-accepted" "$work/evidence/tampered.serial"
             exit 1
           fi
           echo "PASS: tampered GRUB was rejected under OVMF Secure Boot"
@@ -229,7 +242,10 @@ jobs:
           echo "Starting Secure Boot disabled firmware-state observation"
           run_qemu "$work/positive.iso" /usr/share/OVMF/OVMF_VARS_4M.fd \
             "$work/evidence/disabled.serial" 120
-          grep -aFq 'GASLUX_GUEST_BOOTED=1' "$work/evidence/disabled.serial"
+          if ! grep -aFq 'GASLUX_GUEST_BOOTED=1' "$work/evidence/disabled.serial"; then
+            annotate_failure "disabled-boot-failed" "$work/evidence/disabled.serial"
+            exit 1
+          fi
           echo "PASS: Secure Boot disabled firmware boot completed for Pop!_OS rejection checks"
           {
             echo "run_id=${GITHUB_RUN_ID}"
@@ -245,5 +261,5 @@ jobs:
         with:
           name: ovmf-secureboot-q4os-evidence
           path: ${{ runner.temp }}/gaslux-sb-ovmf/evidence/
-          if-no-files-found: warning
+          if-no-files-found: warn
           retention-days: 14
