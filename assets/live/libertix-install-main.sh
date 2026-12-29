@@ -406,9 +406,9 @@ echo "Resolved backend profile: $INSTALL_BACKEND (distro=$DISTRIBUTION_ID, layou
 
 echo "Mounting installer ISO from Windows workspace..."
 mark "110-loop-mount-installer-iso"
-run_logged mount -o loop,ro "$ISO_SOURCE" /mnt/iso
 case "$INSTALL_BACKEND" in
     debian-squashfs|q4os-native|system76)
+        run_logged mount -o loop,ro "$ISO_SOURCE" /mnt/iso
         distribution_rootfs="$(resolve_distribution_rootfs_or_die /mnt/iso)" || \
             die "installer ISO does not expose one unambiguous squashfs root filesystem"
         assert_distribution_rootfs_compatible_or_die \
@@ -429,7 +429,7 @@ case "$INSTALL_BACKEND" in
         . /usr/local/lib/libertix/gaslux-nobara-install.sh
         echo "Extracting Nobara system via recovered native backend..."
         mark "120-nobara-extract"
-        extract_nobara_rootfs_to_target /mnt/iso /mnt/target "$DISTRIBUTION_OS_RELEASE_ID" || \
+        install_nobara_from_iso_or_live "$ISO_SOURCE" || \
             die "Nobara native rootfs extraction failed"
         ;;
     archiso-cachyos)
@@ -469,7 +469,9 @@ if [ "$LIBERTIX_FIRMWARE_MODE" = "uefi" ] && [ -d /mnt/iso/pool ] && [ -f /mnt/t
         echo "All required UEFI boot packages are already installed in target squashfs."
     fi
 fi
-umount /mnt/iso
+if mountpoint -q /mnt/iso; then
+    umount /mnt/iso
+fi
 umount /mnt/windows
 complete_installation_state_step "live.distribution-extracted"
 
