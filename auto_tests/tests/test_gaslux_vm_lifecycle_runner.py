@@ -2543,6 +2543,45 @@ class OvmfPairTests(unittest.TestCase):
                 runner.boot_harness.verify_ovmf_pair(root / "missing-code.fd", vars_4m)
 
 
+class MiniIsoInstallResultTests(unittest.TestCase):
+    def test_wait_for_mini_iso_install_result_contracts(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            log = Path(tmp) / "serial.log"
+            log.write_text(
+                "STAGE: 150-final-verify\n"
+                "FINAL VERIFY: success\n"
+                "LIBERTIX_INSTALL_STAGE=150-final-verify\n"
+                "LIBERTIX_INSTALL_RC=0\n"
+                "LIBERTIX_INSTALL_STAGE=installer-success\n",
+                encoding="utf-8",
+            )
+            ok, matched, missing = runner.wait_for_mini_iso_install_result(
+                log, timeout_seconds=0.1
+            )
+            self.assertTrue(ok)
+            self.assertEqual(missing, [])
+            self.assertIn("LIBERTIX_INSTALL_STAGE=installer-success", matched)
+            self.assertIn("LIBERTIX_INSTALL_RC=0", matched)
+
+            log.write_text(
+                "LIBERTIX_INSTALL_STAGE=installer-success\n",
+                encoding="utf-8",
+            )
+            ok2, _matched2, missing2 = runner.wait_for_mini_iso_install_result(
+                log, timeout_seconds=0.05
+            )
+            self.assertFalse(ok2)
+            self.assertEqual(missing2, ["LIBERTIX_INSTALL_RC=0"])
+
+            log.write_text(
+                "LIBERTIX_INSTALL_SUCCESS=false\n"
+                "LIBERTIX_INSTALL_RC=1\n",
+                encoding="utf-8",
+            )
+            with self.assertRaises(runner.HarnessError):
+                runner.wait_for_mini_iso_install_result(log, timeout_seconds=0.1)
+
+
 class FirstBootSettleResetTests(unittest.TestCase):
     def test_allowed_windows_settle_resets_requires_strict_ordered_proof(self):
         valid = "\n".join([
