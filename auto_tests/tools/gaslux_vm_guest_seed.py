@@ -500,21 +500,26 @@ function Read-PartitionHash($Part, [string]$RelativePath, [switch]$Recovery, [sw
 
 function Assert-RecoveryImage([string]$Path) {
   # DISM must be able to open the image and enumerate its recovery index.
-  # Bound the call so a wedged DISM/CBS provider fails fast instead of
-  # stalling the entire collector until the host idle timeout expires.
-  $job = Start-Job -ScriptBlock {
-    param([string]$TargetPath)
-    $img = Get-WindowsImage -ImagePath $TargetPath -Index 1 -ErrorAction Stop
-    [pscustomobject]@{ ImageIndex = [int]$img.ImageIndex; ImageName = [string]$img.ImageName }
-  } -ArgumentList $Path
-  try {
-    if (-not (Wait-Job -Job $job -Timeout 120)) {
-      Stop-Job -Job $job -ErrorAction SilentlyContinue
-      throw "DISM Get-WindowsImage timed out after 120s for $Path"
+  # Bound the real cmdlet call so a wedged DISM/CBS provider fails fast instead
+  # of stalling the entire collector until the host idle timeout expires.
+  $cmd = Get-Command Get-WindowsImage -ErrorAction Stop
+  if ($cmd.CommandType -eq 'Function') {
+    $image = Get-WindowsImage -ImagePath $Path -Index 1 -ErrorAction Stop
+  } else {
+    $job = Start-Job -ScriptBlock {
+      param([string]$TargetPath)
+      $img = Get-WindowsImage -ImagePath $TargetPath -Index 1 -ErrorAction Stop
+      [pscustomobject]@{ ImageIndex = [int]$img.ImageIndex; ImageName = [string]$img.ImageName }
+    } -ArgumentList $Path
+    try {
+      if (-not (Wait-Job -Job $job -Timeout 120)) {
+        Stop-Job -Job $job -ErrorAction SilentlyContinue
+        throw "DISM Get-WindowsImage timed out after 120s for $Path"
+      }
+      $image = Receive-Job -Job $job -ErrorAction Stop
+    } finally {
+      Remove-Job -Job $job -Force -ErrorAction SilentlyContinue
     }
-    $image = Receive-Job -Job $job -ErrorAction Stop
-  } finally {
-    Remove-Job -Job $job -Force -ErrorAction SilentlyContinue
   }
   if ($image.ImageIndex -ne 1 -or $image.ImageName -notmatch 'Windows Recovery Environment|Windows RE') {
     throw "Not a Windows recovery image: $Path"
