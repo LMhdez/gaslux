@@ -505,9 +505,13 @@ def _create_seed_and_live_efi(
         "export GASLUX_CACHYOS_HANDOFF_SIG=/mnt/seed/handoff/envelope.sig\n"
         "export GASLUX_CACHYOS_HANDOFF_PUBKEY=/mnt/seed/handoff/signer.pub\n"
         "export GASLUX_DISPOSABLE_VM=I_ACCEPT_DISPOSABLE_VM_ONLY\n"
-        "echo '=== CACHYOS PACMAN SIGLEVELS ==='\n"
+        "echo '=== CACHYOS PACMAN SIGLEVELS (RAW LIVE ISO) ==='\n"
         "for r in core extra cachyos; do echo \"repo=$r siglevel=$(pacman-conf --repo \"$r\" SigLevel 2>&1 || true)\"; done\n"
-        "echo '================================'\n"
+        "echo 'Enforcing strict Required DatabaseOptional TrustedOnly SigLevel (never weakening policy)'\n"
+        "sed -i -E 's/^[[:space:]]*SigLevel[[:space:]]*=.*/SigLevel = Required DatabaseOptional TrustedOnly/' /etc/pacman.conf\n"
+        "for r in core extra cachyos; do echo \"repo=$r hardened=$(pacman-conf --repo \"$r\" SigLevel 2>&1 || true)\"; done\n"
+        "pacman-key --init\n"
+        "pacman-key --populate archlinux cachyos\n"
         "export LIBERTIX_FIRMWARE_MODE=uefi\n"
         "export SECURE_BOOT_ENABLED=false\n"
         f"export RECOVERY_RUN_ID='{run_id}'\n"
@@ -540,7 +544,7 @@ def _create_seed_and_live_efi(
         "complete_installation_state_step() { _set_state_step complete \"$1\"; }\n"
         "source \"$GASLUX_LIB_DIR/gaslux-cachyos-install.sh\"\n"
         "set +e\n"
-        "install_cachyos_target_and_bootloader_or_die\n"
+        "( install_cachyos_target_and_bootloader_or_die )\n"
         "rc=$?\n"
         "set -e\n"
         "if [ \"$rc\" -eq 0 ]; then\n"
@@ -761,7 +765,10 @@ def run_lifecycle(iso_path: Path, expected_sha256: str, evidence_dir: Path) -> d
                 "mkdir -p /mnt/seed && mount -o ro LABEL=GASLUXSEED /mnt/seed "
                 "&& bash /mnt/seed/scripts/phase1-install.sh"
             )
-            c1.read_until([b"\nGASLUX_RECEIPT_INSTALL_RC="], timeout_s=1500)
+            c1.read_until(
+                [b"\nGASLUX_RECEIPT_INSTALL_RC=0", b"\nGASLUX_RECEIPT_INSTALL_RC=1"],
+                timeout_s=1500,
+            )
             time.sleep(1)
             c1.sendline("sync && poweroff")
             c1.wait_exit(timeout_s=120)
