@@ -122,7 +122,7 @@ rollback_q4os_efi_or_die() {
 install_q4os_target_and_bootloader_or_die() {
     local squashfs_path root_uuid esp_part esp_num esp_guid esp_uuid
     local win_bootmgfw win_sha_before win_sha_after shared_fallback fb_sha_before fb_sha_after q4os_bootnum
-    local signed_chain boot_loader
+    local signed_chain boot_loader kernel_path kernel_ver
 
     verify_q4os_lab_authorization_or_die
     verify_q4os_live_host_or_die
@@ -217,9 +217,12 @@ EOF
     printf '%s\n' "$COMPUTER_NAME" > /mnt/target/etc/hostname
     printf '127.0.0.1 localhost\n127.0.1.1 %s\n' "$COMPUTER_NAME" > /mnt/target/etc/hosts
 
-    for mp in dev dev/pts proc sys run; do
+    for mp in dev dev/pts proc sys; do
         mountpoint -q "/mnt/target/$mp" || mount --bind "/$mp" "/mnt/target/$mp"
     done
+    # Do not bind the live /run into the target: its /run/live/medium marker
+    # makes update-initramfs treat the installed target as a live system.
+    mountpoint -q /mnt/target/run || mount -t tmpfs tmpfs /mnt/target/run
     if ! chroot /mnt/target id "$USERNAME" >/dev/null 2>&1; then
         run_logged chroot /mnt/target useradd -m -s /bin/bash -G sudo "$USERNAME"
     fi
@@ -287,8 +290,16 @@ EOF
     [ -f "$Q4OS_EFI_OWNER_DIR/grubx64.efi" ] || \
         die "grub-install did not produce $Q4OS_EFI_OWNER_DIR/grubx64.efi"
     if [ "$signed_chain" = true ]; then
-        [ -s /mnt/target/boot/vmlinuz-cloud-amd64 ] || \
+        kernel_path="$(find /mnt/target/boot -maxdepth 1 -type f -size +0c \
+            -name 'vmlinuz-*-cloud-amd64' -print | sort -V | tail -n1)"
+        [ -n "$kernel_path" ] || \
             die "Signed Debian cloud kernel is missing from Q4OS target"
+        kernel_ver="${kernel_path##*/vmlinuz-}"
+        if [ ! -s "/mnt/target/boot/initrd.img-$kernel_ver" ]; then
+            run_logged chroot /mnt/target update-initramfs -c -k "$kernel_ver"
+        fi
+        [ -s "/mnt/target/boot/initrd.img-$kernel_ver" ] || \
+            die "Initramfs for signed Debian cloud kernel is missing from Q4OS target"
     fi
     if [ "${GASLUX_Q4OS_SERIAL_CONSOLE:-0}" = "1" ]; then
         mkdir -p /mnt/target/etc/default/grub.d

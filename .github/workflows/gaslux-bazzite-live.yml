@@ -119,7 +119,9 @@ jobs:
           test -d "$work/target/ostree/deploy"
           ls -la "$work/target/ostree/deploy" | tee "$EVIDENCE_DIR/ostree-deploy.txt"
 
-          # Install a first-boot Secure Boot probe into the deployed OSTree roots.
+          sudo find "$work/target/ostree" -maxdepth 6 -printf '%y %p -> %l\n' > "$EVIDENCE_DIR/ostree-layout.txt" 2>&1 || true
+
+          # Install a first-boot Secure Boot probe into the deployed OSTree usr trees.
           mkdir -p "$work/probe"
           cat > "$work/probe/gaslux-probe.sh" <<'PROBE'
           #!/bin/bash
@@ -170,22 +172,22 @@ jobs:
           Wants=network-online.target
           [Service]
           Type=oneshot
-          ExecStart=/bin/bash /etc/gaslux-probe.sh
+          ExecStart=/bin/bash /usr/libexec/gaslux-probe.sh
           TimeoutStartSec=240
           [Install]
           WantedBy=multi-user.target
           UNIT
-          mapfile -t deploys < <(sudo find "$work/target/ostree/deploy" -maxdepth 5 -name etc 2>/dev/null | while read -r d; do [ -d "$d" ] && echo "$d"; done | sort -u)
+          mapfile -t deploys < <(sudo find "$work/target/ostree/deploy" -maxdepth 5 -type d -name usr 2>/dev/null | while read -r u; do d="$(dirname "$u")"; [ -d "$d" ] && echo "$d"; done | sort -u)
           if [ "${#deploys[@]}" -eq 0 ]; then
-            echo 'No OSTree deployment etc directory found' >&2
-            sudo find "$work/target/ostree" -maxdepth 5 -printf '%y %p -> %l\n' >&2 || true
+            echo 'No OSTree deployment usr directory found' >&2
+            cat "$EVIDENCE_DIR/ostree-layout.txt" >&2 || true
             exit 1
           fi
-          for depetc in "${deploys[@]}"; do
-            sudo install -d -m 0755 "$depetc/systemd/system/multi-user.target.wants"
-            sudo install -m 0755 "$work/probe/gaslux-probe.sh" "$depetc/gaslux-probe.sh"
-            sudo install -m 0644 "$work/probe/gaslux-probe.service" "$depetc/systemd/system/gaslux-probe.service"
-            sudo ln -sfn /etc/systemd/system/gaslux-probe.service "$depetc/systemd/system/multi-user.target.wants/gaslux-probe.service"
+          for dep in "${deploys[@]}"; do
+            sudo install -d -m 0755 "$dep/usr/libexec" "$dep/usr/lib/systemd/system/multi-user.target.wants"
+            sudo install -m 0755 "$work/probe/gaslux-probe.sh" "$dep/usr/libexec/gaslux-probe.sh"
+            sudo install -m 0644 "$work/probe/gaslux-probe.service" "$dep/usr/lib/systemd/system/gaslux-probe.service"
+            sudo ln -sfn /usr/lib/systemd/system/gaslux-probe.service "$dep/usr/lib/systemd/system/multi-user.target.wants/gaslux-probe.service"
           done
           sudo umount "$work/target/boot/efi"
           sudo umount "$work/target/boot"

@@ -445,11 +445,15 @@ PY
     BOOTLOADER_WRITE_STARTED=true
     mkdir -p "$CACHYOS_EFI_OWNER_DIR"
     printf '%s\n' "$RECOVERY_RUN_ID" > "$CACHYOS_EFI_OWNER_MARKER"
+    # A signed GRUB cannot load unsigned modules from /boot/grub under
+    # firmware Secure Boot. Embed the modules needed for this ext4 root
+    # and generated grub.cfg into the signed GRUB image.
     run_logged arch-chroot /mnt/target grub-install \
         --target=x86_64-efi \
         --efi-directory=/boot/efi \
         --bootloader-id="$CACHYOS_BOOT_DESC" \
         --no-nvram \
+        --modules="part_gpt part_msdos ext2 fat normal configfile search search_fs_file search_fs_uuid linux linux16 initrd test echo serial gzio boot" \
         --recheck
     if [ "$sbctl_enabled" = true ]; then
         [ -f "$CACHYOS_EFI_OWNER_DIR/grubx64.efi" ] || \
