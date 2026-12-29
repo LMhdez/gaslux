@@ -19,6 +19,9 @@ die() { printf '%s\n' "GASLUX_BAZZITE_ERROR: $*" >&2; exit 1; }
 verify_bazzite_lab_authorization_or_die() {
     [ "${GASLUX_DISPOSABLE_VM:-}" = "I_ACCEPT_DISPOSABLE_VM_ONLY" ] || \
         die "Bazzite native execution requires GASLUX_DISPOSABLE_VM=I_ACCEPT_DISPOSABLE_VM_ONLY"
+}
+
+verify_bazzite_bootc_binary_or_die() {
     command -v bootc >/dev/null 2>&1 || die "bootc binary is required for Bazzite atomic deployment"
 }
 
@@ -79,6 +82,7 @@ deploy_bazzite_bootc_to_filesystem_or_die() {
     local linux_esp_partuuid="$7"
 
     verify_bazzite_lab_authorization_or_die
+    verify_bazzite_bootc_binary_or_die
     verify_bazzite_btrfs_and_policy_or_die \
         "$image_digest" \
         "$approved_disk_guid" \
@@ -100,6 +104,7 @@ deploy_bazzite_bootc_to_filesystem_or_die() {
 
 rollback_bazzite_deployment_or_die() {
     verify_bazzite_lab_authorization_or_die
+    verify_bazzite_bootc_binary_or_die
     bootc rollback
     sync
 }
@@ -107,6 +112,7 @@ rollback_bazzite_deployment_or_die() {
 verify_bazzite_booted_deployment_digest_or_die() {
     local expected_digest="$1"
     verify_bazzite_lab_authorization_or_die
+    verify_bazzite_bootc_binary_or_die
     python3 - "$expected_digest" <<'PY' || die "Bazzite booted deployment digest mismatch"
 import json, subprocess, sys
 expected = sys.argv[1]
