@@ -122,8 +122,19 @@ def parse_phase_receipt(
         raise LifecycleError(f"Phase {phase} missing RC=0 receipt (got {fields!r})")
 
     if phase in {"FIRST_BOOT", "POST_UPDATE_REBOOT"}:
-        if fields.get("OS_ID") not in {"cachyos", "arch"}:
-            raise LifecycleError(f"Phase {phase} OS_ID={fields.get('OS_ID')!r} not in {{'cachyos', 'arch'}}")
+        os_id = fields.get("OS_ID", "")
+        if os_id == "cachyos":
+            pass
+        elif os_id == "arch":
+            kernel = fields.get("KERNEL", "")
+            if "cachyos" not in kernel.lower():
+                raise LifecycleError(f"Phase {phase} OS_ID=arch lacks cachyos kernel (got {kernel!r})")
+            if fields.get("CACHY_REPO") != "present":
+                raise LifecycleError(f"Phase {phase} OS_ID=arch missing [cachyos] repo")
+            if fields.get("CACHY_PKGS") != "ok":
+                raise LifecycleError(f"Phase {phase} OS_ID=arch missing cachyos-keyring/mirrorlist/settings")
+        else:
+            raise LifecycleError(f"Phase {phase} unexpected OS_ID={os_id!r}")
         if fields.get("ROOT_FSTYPE") != "ext4":
             raise LifecycleError(f"Phase {phase} ROOT_FSTYPE={fields.get('ROOT_FSTYPE')!r}")
         root_src = fields.get("ROOT_SRC", "")
@@ -826,6 +837,9 @@ def run_lifecycle(iso_path: Path, expected_sha256: str, evidence_dir: Path) -> d
             c2.clear_buf()
             c2.sendline(
                 "echo \"GASLUX_RECEIPT_FIRST_BOOT_OS_ID=$(awk -F= '$1==\"ID\"{gsub(/\"/,\"\",$2);print $2}' /etc/os-release)\"; "
+                "echo \"GASLUX_RECEIPT_FIRST_BOOT_KERNEL=$(uname -r)\"; "
+                "grep -Eq '^[[:space:]]*\\[cachyos\\][[:space:]]*$' /etc/pacman.conf && echo GASLUX_RECEIPT_FIRST_BOOT_CACHY_REPO=present || echo GASLUX_RECEIPT_FIRST_BOOT_CACHY_REPO=missing; "
+                "pacman -Q cachyos-keyring cachyos-mirrorlist cachyos-settings >/dev/null 2>&1 && echo GASLUX_RECEIPT_FIRST_BOOT_CACHY_PKGS=ok || echo GASLUX_RECEIPT_FIRST_BOOT_CACHY_PKGS=missing; "
                 "echo \"GASLUX_RECEIPT_FIRST_BOOT_ROOT_SRC=$(findmnt -n -o SOURCE /)\"; "
                 "echo \"GASLUX_RECEIPT_FIRST_BOOT_ROOT_FSTYPE=$(findmnt -n -o FSTYPE /)\"; "
                 "echo \"GASLUX_RECEIPT_FIRST_BOOT_ROOT_UUID=$(findmnt -n -o UUID /)\"; "
@@ -838,17 +852,24 @@ def run_lifecycle(iso_path: Path, expected_sha256: str, evidence_dir: Path) -> d
             c2.sendline(
                 "pacman -Sy --noconfirm >/dev/null && "
                 "pkg_name=$(pacman -Qu | awk 'NR==1{print $1}'); "
-                "if [ -z \"$pkg_name\" ]; then for cand in jq tree bc ncdu htop; do if ! pacman -Q \"$cand\" >/dev/null 2>&1; then pkg_name=\"$cand\"; break; fi; done; fi; "
+                "if [ -z \"$pkg_name\" ]; then "
+                "pkg_name=tzdata; "
+                "curl -fsSL -o /tmp/tzdata-old.pkg.tar.zst 'https://archive.archlinux.org/packages/t/tzdata/tzdata-2026e-1-x86_64.pkg.tar.zst' && "
+                "curl -fsSL -o /tmp/tzdata-old.pkg.tar.zst.sig 'https://archive.archlinux.org/packages/t/tzdata/tzdata-2026e-1-x86_64.pkg.tar.zst.sig' && "
+                "pacman-key --verify /tmp/tzdata-old.pkg.tar.zst.sig /tmp/tzdata-old.pkg.tar.zst && "
+                "pacman -U --noconfirm /tmp/tzdata-old.pkg.tar.zst && "
+                "rm -f /tmp/tzdata-old.pkg.tar.zst /tmp/tzdata-old.pkg.tar.zst.sig; "
+                "fi; "
                 "pkg_before=$(pacman -Q \"$pkg_name\" 2>/dev/null | awk '{print $2}'); "
-                "if [ -z \"$pkg_before\" ]; then pkg_before=none; fi; "
-                "pacman -S --noconfirm \"$pkg_name\"; "
-                "pkg_after=$(pacman -Q \"$pkg_name\" | awk '{print $2}'); "
+                "pacman -Syu --noconfirm; "
+                "pkg_after=$(pacman -Q \"$pkg_name\" 2>/dev/null | awk '{print $2}'); "
                 "echo \"GASLUX_RECEIPT_UPDATE_PKG_NAME=$pkg_name\"; "
                 "echo \"GASLUX_RECEIPT_UPDATE_PKG_BEFORE=$pkg_before\"; "
                 "echo \"GASLUX_RECEIPT_UPDATE_PKG_AFTER=$pkg_after\"; "
-                "echo GASLUX_RECEIPT_UPDATE_RC=0"
+                "if [ -n \"$pkg_before\" ] && [ \"$pkg_before\" != \"none\" ] && [ -n \"$pkg_after\" ] && [ \"$pkg_before\" != \"$pkg_after\" ]; then "
+                "echo GASLUX_RECEIPT_UPDATE_RC=0; else echo GASLUX_RECEIPT_UPDATE_RC=1; fi"
             )
-            c2.read_until([b"\nGASLUX_RECEIPT_UPDATE_RC=0"], timeout_s=600)
+            c2.read_until([b"\nGASLUX_RECEIPT_UPDATE_RC=0", b"\nGASLUX_RECEIPT_UPDATE_RC=1"], timeout_s=600)
             time.sleep(1)
             c2.sendline("sync && poweroff")
             c2.wait_exit(timeout_s=120)
@@ -858,11 +879,19 @@ def run_lifecycle(iso_path: Path, expected_sha256: str, evidence_dir: Path) -> d
         first_boot = parse_phase_receipt(
             p2_text, phase="FIRST_BOOT", expected_root_uuid=disk_info["root_uuid"]
         )
-        results["phases"]["firstBoot"] = {"status": "PASS", "bootId": first_boot["BOOT_ID"]}
+        results["phases"]["firstBoot"] = {
+            "status": "PASS",
+            "bootId": first_boot["BOOT_ID"],
+            "osId": first_boot["OS_ID"],
+            "kernel": first_boot.get("KERNEL"),
+        }
         update_receipt = parse_phase_receipt(p2_text, phase="UPDATE")
+        upd_pkg_name = update_receipt.get("PKG_NAME", "tzdata")
+        if update_receipt["PKG_BEFORE"] in ("", "none") or update_receipt["PKG_BEFORE"] == update_receipt["PKG_AFTER"]:
+            raise LifecycleError(f"CachyOS pacman -Syu did not upgrade an existing package: {update_receipt!r}")
         results["phases"]["update"] = {
             "status": "PASS",
-            "pkgName": update_receipt.get("PKG_NAME", "jq"),
+            "pkgName": upd_pkg_name,
             "pkgBefore": update_receipt["PKG_BEFORE"],
             "pkgAfter": update_receipt["PKG_AFTER"],
         }
@@ -885,6 +914,10 @@ def run_lifecycle(iso_path: Path, expected_sha256: str, evidence_dir: Path) -> d
             c3.clear_buf()
             c3.sendline(
                 "echo \"GASLUX_RECEIPT_POST_UPDATE_REBOOT_OS_ID=$(awk -F= '$1==\"ID\"{gsub(/\"/,\"\",$2);print $2}' /etc/os-release)\"; "
+                "echo \"GASLUX_RECEIPT_POST_UPDATE_REBOOT_KERNEL=$(uname -r)\"; "
+                "grep -Eq '^[[:space:]]*\\[cachyos\\][[:space:]]*$' /etc/pacman.conf && echo GASLUX_RECEIPT_POST_UPDATE_REBOOT_CACHY_REPO=present || echo GASLUX_RECEIPT_POST_UPDATE_REBOOT_CACHY_REPO=missing; "
+                "pacman -Q cachyos-keyring cachyos-mirrorlist cachyos-settings >/dev/null 2>&1 && echo GASLUX_RECEIPT_POST_UPDATE_REBOOT_CACHY_PKGS=ok || echo GASLUX_RECEIPT_POST_UPDATE_REBOOT_CACHY_PKGS=missing; "
+                f"echo \"GASLUX_RECEIPT_POST_UPDATE_REBOOT_PKG=$(pacman -Q '{upd_pkg_name}' 2>/dev/null | awk '{{print $2}}')\"; "
                 "echo \"GASLUX_RECEIPT_POST_UPDATE_REBOOT_ROOT_SRC=$(findmnt -n -o SOURCE /)\"; "
                 "echo \"GASLUX_RECEIPT_POST_UPDATE_REBOOT_ROOT_FSTYPE=$(findmnt -n -o FSTYPE /)\"; "
                 "echo \"GASLUX_RECEIPT_POST_UPDATE_REBOOT_ROOT_UUID=$(findmnt -n -o UUID /)\"; "
@@ -917,8 +950,19 @@ def run_lifecycle(iso_path: Path, expected_sha256: str, evidence_dir: Path) -> d
             expected_root_uuid=disk_info["root_uuid"],
             previous_boot_id=first_boot["BOOT_ID"],
         )
+        if post_boot.get("PKG") != update_receipt["PKG_AFTER"]:
+            raise LifecycleError(
+                f"Updated package {upd_pkg_name} did not persist across reboot: "
+                f"expected {update_receipt['PKG_AFTER']!r}, got {post_boot.get('PKG')!r}"
+            )
         parse_phase_receipt(p3_text, phase="ROLLBACK")
-        results["phases"]["postUpdateReboot"] = {"status": "PASS", "bootId": post_boot["BOOT_ID"]}
+        results["phases"]["postUpdateReboot"] = {
+            "status": "PASS",
+            "bootId": post_boot["BOOT_ID"],
+            "kernel": post_boot.get("KERNEL"),
+            "pkgName": upd_pkg_name,
+            "pkgVersion": post_boot.get("PKG"),
+        }
         results["phases"]["rollback"] = {"status": "PASS"}
 
         results["hostWindowsBaseline"] = _verify_host_windows_baseline(
