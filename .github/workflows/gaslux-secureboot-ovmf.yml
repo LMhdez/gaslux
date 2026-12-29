@@ -115,6 +115,11 @@ jobs:
           test -n "$kernel_file"
           curl -fsSL "$base/$kernel_file" -o kernel.deb
           dpkg-deb -x kernel.deb "$work/root"
+          modules_pkg="linux-modules-${kernel_pkg#linux-image-}"
+          modules_file="$(pkg_filename "$modules_pkg")"
+          test -n "$modules_file"
+          curl -fsSL --retry 3 --retry-delay 3 "$base/$modules_file" -o modules.deb
+          dpkg-deb -x modules.deb "$work/root"
 
           shim="$(find "$work/root" -name shimx64.efi.signed | head -n 1)"
           grub="$(find "$work/root" -name grubx64.efi.signed | head -n 1)"
