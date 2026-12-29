@@ -1005,7 +1005,8 @@ function Start-GasluxProduct {
   if ($ProductDeadlineSeconds -lt 60 -or $ProductDeadlineSeconds -gt 7200) {
     throw "Invalid product deadline"
   }
-  if ($ProductStageIdleSeconds -lt 30 -or $ProductStageIdleSeconds -gt $ProductDeadlineSeconds) {
+  $effectiveStageIdleSeconds = if ($null -eq $ProductStageIdleSeconds) { 600 } else { [int]$ProductStageIdleSeconds }
+  if ($effectiveStageIdleSeconds -lt 30 -or $effectiveStageIdleSeconds -gt $ProductDeadlineSeconds) {
     throw "Invalid product stage idle deadline"
   }
   if ($ExpectedProductSha256 -cnotmatch '^[0-9a-f]{64}$') {
@@ -1141,7 +1142,7 @@ function Start-GasluxProduct {
       }
     }
     $idleSeconds = [int][Math]::Floor(($nowUtc - $lastProgressTime).TotalSeconds)
-    if ($idleSeconds -ge $ProductStageIdleSeconds) {
+    if ($idleSeconds -ge $effectiveStageIdleSeconds) {
       Write-SanitizedInstallerTail -Txn $activeTxn -Secret $LinuxPassword
       $diag = Format-SanitizedProductFailure -ErrorCode "stage-idle-timeout" `
         -ErrorMessage "stage=$lastStageName seq=$lastSequence rev=$lastLedgerRevision bytes=$lastDownloadBytes idle=${idleSeconds}s" -Secret $LinuxPassword
