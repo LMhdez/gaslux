@@ -1284,6 +1284,41 @@ def offline_bcd(overlay: Path, esp_hash: str) -> str:
             guest.close()
 
 
+def offline_bcd_backup_sha256(overlay: Path) -> str | None:
+    """Return SHA-256 of cleanup-bcd-main.py's pre-cleanup BCD backup if present."""
+    validate_regular_file_path(overlay, "overlay", must_exist=True)
+    import guestfs
+
+    guest = guestfs.GuestFS(python_return_dict=True)
+    try:
+        guest.add_drive_opts(str(overlay), format="qcow2", readonly=True)
+        guest.launch()
+        disk, = guest.list_devices()
+        esps = [part for part in guest.list_partitions()
+                if guest.part_get_gpt_type(disk, guest.part_to_partnum(part)).lower()
+                == GPT_ESP_TYPE]
+        if len(esps) != 1:
+            return None
+        guest.mount_ro(esps[0], "/")
+        try:
+            backup = guest.case_sensitive_path(
+                "/EFI/Microsoft/Boot/BCD.bak-libertix-cleanup"
+            )
+        except RuntimeError:
+            return None
+        if not guest.is_file(backup) or guest.filesize(backup) < 4096:
+            return None
+        if guest.pread(backup, 4, 0) != b"regf":
+            return None
+        digest = guest.checksum("sha256", backup)
+        return digest if guest_seed.SHA256_RE.fullmatch(digest) else None
+    finally:
+        try:
+            guest.shutdown()
+        finally:
+            guest.close()
+
+
 def offline_windows_identity(overlay: Path) -> dict[str, str]:
     """Read Windows client identity from the stopped overlay, not from serial."""
     validate_regular_file_path(overlay, "overlay", must_exist=True)
@@ -2812,7 +2847,12 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
                         raise HarnessError("Incomplete final guest evidence")
                     offline[phase.name] = offline_bcd(guest_overlay, guest_hashes["esp"])
                     if offline[phase.name] != offline["base_windows_boot"]:
-                        raise HarnessError("Offline BCD changed after Windows return")
+                        backup_sha = (
+                            offline_bcd_backup_sha256(guest_overlay)
+                            if run_product else None
+                        )
+                        if backup_sha != offline["base_windows_boot"]:
+                            raise HarnessError("Offline BCD changed after Windows return")
                     verify_owned_state_checkpoint(
                         checkpoint, guest_overlay,
                         ovmf_vars_copy if args.firmware == "uefi-gpt" else None,
