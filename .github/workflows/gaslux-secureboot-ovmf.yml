@@ -239,7 +239,32 @@ jobs:
 
           make_disk "$work/positive.img" "$grub"
           cp "$grub" "$work/grub-tampered.efi"
-          printf 'tampered' >> "$work/grub-tampered.efi"
+          python3 - "$work/grub-tampered.efi" <<'PY'
+          import struct
+          import sys
+
+          path = sys.argv[1]
+          data = bytearray(open(path, "rb").read())
+          pe = struct.unpack_from("<I", data, 0x3C)[0]
+          sections = struct.unpack_from("<H", data, pe + 6)[0]
+          optional = struct.unpack_from("<H", data, pe + 20)[0]
+          table = pe + 24 + optional
+          changed = False
+          for index in range(sections):
+              entry = table + index * 40
+              if data[entry : entry + 8].rstrip(b"\0") != b".sbat":
+                  continue
+              raw_size, raw_pointer = struct.unpack_from("<II", data, entry + 16)
+              if raw_size <= 0x800:
+                  raise SystemExit("sbat padding unavailable")
+              data[raw_pointer + 0x800] ^= 0x01
+              changed = True
+              break
+          if not changed:
+              raise SystemExit("sbat section missing")
+          open(path, "wb").write(data)
+          PY
+          cmp -s "$grub" "$work/grub-tampered.efi" && exit 1
           make_disk "$work/tampered.img" "$work/grub-tampered.efi"
           cp "$work/positive.img" "$work/updated.img"
           mcopy -o -i "$work/efi-part.img" "$updated_kernel" ::/vmlinuz
