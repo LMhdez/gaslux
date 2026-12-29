@@ -59,6 +59,7 @@ def _sha256_file(path: Path) -> str:
 
 def _find_ovmf() -> tuple[Path, Path]:
     for c, v in (
+        (Path("/usr/share/OVMF/OVMF_CODE_4M.secboot.fd"), Path("/usr/share/OVMF/OVMF_VARS_4M.fd")),
         (Path("/usr/share/OVMF/OVMF_CODE_4M.fd"), Path("/usr/share/OVMF/OVMF_VARS_4M.fd")),
         (Path("/usr/share/OVMF/OVMF_CODE.fd"), Path("/usr/share/OVMF/OVMF_VARS.fd")),
     ):
@@ -377,22 +378,69 @@ def run_lifecycle(iso_path: Path, expected_sha256: str, evidence_dir: Path) -> d
             c2.read_until([b"GASLUX_RECEIPT_FIRST_BOOT_RC="], timeout_s=60)
             c2.clear_buf()
             c2.sendline(
-                "ln -sfn / /mnt/target; "
-                f"RECOVERY_RUN_ID='{info['run_id']}' GASLUX_LIB_DIR=/usr/local/lib/libertix "
-                "bash -c 'run_logged(){ \"$@\"; }; source /usr/local/bin/gaslux-q4os-install.sh; "
-                f"rollback_q4os_efi_or_die \"{info['run_id']}\"'; "
-                "echo GASLUX_RECEIPT_ROLLBACK_RC=$?"
+                "pkg_before=$(dpkg-query -W -f='${Version}' tzdata 2>/dev/null || echo none); "
+                "apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y --only-upgrade tzdata; "
+                "pkg_after=$(dpkg-query -W -f='${Version}' tzdata 2>/dev/null || echo none); "
+                "echo \"GASLUX_RECEIPT_UPDATE_PKG_BEFORE=$pkg_before\"; "
+                "echo \"GASLUX_RECEIPT_UPDATE_PKG_AFTER=$pkg_after\"; "
+                "echo GASLUX_RECEIPT_UPDATE_RC=0"
             )
-            c2.read_until([b"GASLUX_RECEIPT_ROLLBACK_RC="], timeout_s=120)
+            c2.read_until([b"GASLUX_RECEIPT_UPDATE_RC="], timeout_s=300)
             time.sleep(1)
             c2.sendline("sync && poweroff")
             c2.wait_exit(timeout_s=120)
         finally:
             c2.close()
         p2_txt = p2_log.read_text(errors="replace")
-        _parse_receipt(p2_txt, "FIRST_BOOT")
-        _parse_receipt(p2_txt, "ROLLBACK")
-        results["phases"]["firstBoot"] = {"status": "PASS"}
+        first_boot = _parse_receipt(p2_txt, "FIRST_BOOT")
+        upd = _parse_receipt(p2_txt, "UPDATE")
+        results["phases"]["firstBoot"] = {"status": "PASS", "bootId": first_boot.get("BOOT_ID")}
+        results["phases"]["update"] = {
+            "status": "PASS",
+            "pkgBefore": upd.get("PKG_BEFORE"),
+            "pkgAfter": upd.get("PKG_AFTER"),
+        }
+
+        # Phase 3: Post-update reboot persistence + owned rollback
+        p3_log = evidence_dir / "phase3-reboot-rollback.serial.log"
+        c3 = SerialConsole(p2_cmd, p3_log)
+        try:
+            c3.read_until([b"login:"], timeout_s=240 if kvm_ok else 480)
+            c3.sendline(TEST_USER)
+            c3.read_until([b"Password:"], timeout_s=30)
+            c3.sendline(TEST_PASSWORD_PLAIN)
+            c3.read_until([b"$ ", b"# "], timeout_s=30)
+            c3.sendline("sudo -i")
+            c3.read_until([b"password", b"# "], timeout_s=30)
+            c3.sendline(TEST_PASSWORD_PLAIN)
+            c3.read_until([b"# "], timeout_s=30)
+            c3.clear_buf()
+            c3.sendline(
+                "echo \"GASLUX_RECEIPT_POST_UPDATE_REBOOT_BOOT_ID=$(cat /proc/sys/kernel/random/boot_id)\"; "
+                "echo \"GASLUX_RECEIPT_POST_UPDATE_REBOOT_PKG=$(dpkg-query -W -f='${Version}' tzdata 2>/dev/null || echo none)\"; "
+                "echo GASLUX_RECEIPT_POST_UPDATE_REBOOT_RC=0"
+            )
+            c3.read_until([b"GASLUX_RECEIPT_POST_UPDATE_REBOOT_RC="], timeout_s=60)
+            c3.clear_buf()
+            c3.sendline(
+                "ln -sfn / /mnt/target; "
+                f"RECOVERY_RUN_ID='{info['run_id']}' GASLUX_LIB_DIR=/usr/local/lib/libertix "
+                "bash -c 'run_logged(){ \"$@\"; }; source /usr/local/bin/gaslux-q4os-install.sh; "
+                f"rollback_q4os_efi_or_die \"{info['run_id']}\"'; "
+                "echo GASLUX_RECEIPT_ROLLBACK_RC=$?"
+            )
+            c3.read_until([b"GASLUX_RECEIPT_ROLLBACK_RC="], timeout_s=120)
+            time.sleep(1)
+            c3.sendline("sync && poweroff")
+            c3.wait_exit(timeout_s=120)
+        finally:
+            c3.close()
+        p3_txt = p3_log.read_text(errors="replace")
+        post = _parse_receipt(p3_txt, "POST_UPDATE_REBOOT")
+        if post.get("BOOT_ID") == first_boot.get("BOOT_ID"):
+            raise LifecycleError("BOOT_ID did not change across post-update reboot")
+        _parse_receipt(p3_txt, "ROLLBACK")
+        results["phases"]["postUpdateReboot"] = {"status": "PASS", "bootId": post.get("BOOT_ID")}
         results["phases"]["rollback"] = {"status": "PASS"}
 
         # Host-verify Windows + shared fallback intact and Gaslux-Q4OS removed.
