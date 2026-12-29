@@ -436,6 +436,15 @@ EOF
 configure_grub() {
     local win_boot_uuid
 
+    if [ "${DISTRIBUTION_OS_RELEASE_ID:-}" = "pop" ] && [ "${LIBERTIX_FIRMWARE_MODE:-}" = "uefi" ]; then
+        if ! command -v kernelstub >/dev/null 2>&1; then
+            echo "Pop!_OS UEFI requires kernelstub/systemd-boot; refusing Debian GRUB fallback" >&2
+            return 1
+        fi
+        echo "Preserving native Pop!_OS systemd-boot/kernelstub configuration on UEFI."
+        return 0
+    fi
+
     [[ "${GRUB_RESOLUTION:-}" =~ ^[0-9]+x[0-9]+$ ]] || {
         echo "Invalid GRUB resolution: ${GRUB_RESOLUTION:-missing}" >&2
         exit 1

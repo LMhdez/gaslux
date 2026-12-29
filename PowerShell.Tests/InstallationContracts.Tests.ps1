@@ -367,6 +367,23 @@ Describe "Installation plan contract" {
             Should -Throw "*secureBootMicrosoftAuthorities may contain only 2011 and 2023*"
     }
 
+    It "allows empty distribution Secure Boot authorities when Secure Boot is disabled" {
+        $plan = New-ValidInstallationPlan
+        $plan.distribution.secureBootMicrosoftAuthorities = @()
+        $plan.runtime.secureBootEnabled = $false
+        $plan.runtime.trustedMicrosoftUefiAuthorities = @()
+        { Assert-LibertixInstallationPlan -Plan $plan } | Should -Not -Throw
+    }
+
+    It "rejects empty distribution Secure Boot authorities when Secure Boot is enabled" {
+        $plan = New-ValidInstallationPlan
+        $plan.distribution.secureBootMicrosoftAuthorities = @()
+        $plan.runtime.secureBootEnabled = $true
+        $plan.runtime.trustedMicrosoftUefiAuthorities = @("2011")
+        { Assert-LibertixInstallationPlan -Plan $plan } |
+            Should -Throw "*secureBootMicrosoftAuthorities has no authority trusted*"
+    }
+
     It "rejects a Debian or Ubuntu reserved Linux username" {
         $plan = New-ValidInstallationPlan
         $plan.account.username = "admin"

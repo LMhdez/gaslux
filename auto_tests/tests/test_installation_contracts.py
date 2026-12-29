@@ -432,6 +432,29 @@ def test_plan_rejects_unknown_secure_boot_authority(plan_module: ModuleType) -> 
         plan_module.validate_plan(plan, require_installer=True)
 
 
+def test_plan_allows_empty_secure_boot_authorities_when_disabled(plan_module: ModuleType) -> None:
+    plan = make_plan("uefi", 40)
+    plan["distribution"]["secureBootMicrosoftAuthorities"] = []  # type: ignore[index]
+    plan["runtime"]["secureBootEnabled"] = False  # type: ignore[index]
+    plan["runtime"]["trustedMicrosoftUefiAuthorities"] = []  # type: ignore[index]
+
+    validated = plan_module.validate_plan(plan, require_installer=True)
+    assert validated["distribution"]["secureBootMicrosoftAuthorities"] == []
+
+
+def test_plan_rejects_empty_secure_boot_authorities_when_enabled(plan_module: ModuleType) -> None:
+    plan = make_plan("uefi", 40)
+    plan["distribution"]["secureBootMicrosoftAuthorities"] = []  # type: ignore[index]
+    plan["runtime"]["secureBootEnabled"] = True  # type: ignore[index]
+    plan["runtime"]["trustedMicrosoftUefiAuthorities"] = ["2011"]  # type: ignore[index]
+
+    with pytest.raises(
+        plan_module.PlanValidationError,
+        match="secureBootMicrosoftAuthorities",
+    ):
+        plan_module.validate_plan(plan, require_installer=True)
+
+
 def test_bios_plan_rejects_trusted_uefi_authority(plan_module: ModuleType) -> None:
     plan = make_plan("bios", 40)
     plan["runtime"]["trustedMicrosoftUefiAuthorities"] = ["2011"]  # type: ignore[index]
