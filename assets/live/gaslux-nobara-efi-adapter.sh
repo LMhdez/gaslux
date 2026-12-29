@@ -94,12 +94,13 @@ if [[ "$plan_only" == true ]]; then
 fi
 
 # Explicit write authorization gate: lab VMs keep their lab-only opt-in;
-# production transactions require GASLUX_NOBARA_TX_AUTHORIZED=1 plus full
-# installation-plan identity and Secure Boot verification below.
+# production transactions derive authorization directly from the verified
+# installation plan + active installation-state ledger (never a bare env flag).
 if [[ "$auth_mode" == "tx" ]]; then
     [[ "$action" == "apply" ]] || die "--apply-authorized-tx is valid only for apply"
-    [[ "${GASLUX_NOBARA_TX_AUTHORIZED:-0}" == "1" ]] || \
-        die "Refusing EFI/NVRAM writes without GASLUX_NOBARA_TX_AUTHORIZED=1"
+    state_path="${INSTALLATION_STATE_PATH:-}"
+    [[ -n "$state_path" && -f "$state_path" && ! -L "$state_path" && -r "$state_path" ]] || \
+        die "Refusing EFI/NVRAM writes: verified INSTALLATION_STATE_PATH is required for authorized transaction"
 else
     [[ "${GASLUX_NOBARA_LAB_VM_WRITE_OPT_IN:-0}" == "1" ]] || \
         die "Refusing EFI/NVRAM writes without GASLUX_NOBARA_LAB_VM_WRITE_OPT_IN=1"
@@ -174,6 +175,7 @@ verify_esp_mount_and_disk_identity() {
     [[ -n "$actual_ptuuid" ]] || \
         die "Refusing EFI operation: cannot read GPT disk PTUUID for $actual_disk"
     PLAN_PATH="$plan_path" \
+    STATE_PATH="${INSTALLATION_STATE_PATH:-}" \
     GASLUX_AUTH_MODE="$auth_mode" \
     GASLUX_RUN_ID="$recovery_run_id" \
     GASLUX_ESP_NUM="$actual_num" \
@@ -197,6 +199,19 @@ expected_table = f"gpt:{os.environ['GASLUX_DISK_PTUUID'].lower()}"
 if str(plan["disk"]["partitionTableId"]).lower() != expected_table:
     raise SystemExit("disk.partitionTableId mismatch")
 if os.environ.get("GASLUX_AUTH_MODE") == "tx":
+    state_path = os.environ.get("STATE_PATH") or ""
+    with open(state_path, encoding="utf-8") as sfh:
+        state = json.load(sfh)
+    if state.get("planId") != plan.get("planId"):
+        raise SystemExit("installation-state planId does not match installation plan")
+    if state.get("status") != "running":
+        raise SystemExit("installation-state status must be running")
+    if state.get("activeStep") != "target.bootloader-installed":
+        raise SystemExit("installation-state activeStep must be target.bootloader-installed")
+    completed = set(state.get("completedSteps") or [])
+    for required_step in ("live.distribution-extracted", "target.system-configured"):
+        if required_step not in completed:
+            raise SystemExit(f"installation-state missing completed step: {required_step}")
     dist = plan.get("distribution") or {}
     if str(dist.get("id") or "").lower() != "nobara":
         raise SystemExit("distribution.id must be nobara for authorized Nobara EFI transaction")

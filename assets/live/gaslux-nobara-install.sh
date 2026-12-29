@@ -387,7 +387,6 @@ install_nobara_target_and_bootloader_or_die() {
     local caller_owns_extraction="${GASLUX_CALLER_OWNS_EXTRACTION:-0}"
     local mounted_windows_here=false
     local efi_apply_flag="--apply-authorized-tx"
-    local efi_tx_authorized="1"
 
     [ "$LIBERTIX_FIRMWARE_MODE" = "uefi" ] || \
         die "Nobara backend supports UEFI/GPT only"
@@ -448,14 +447,13 @@ install_nobara_target_and_bootloader_or_die() {
     mark "140-install-bootloader"
     BOOTLOADER_WRITE_STARTED=true
 
-    # Reconcile lab VM opt-in and production transaction authorization without weakening either gate.
+    # Reconcile lab VM opt-in and production transaction state authorization without weakening either gate.
     if [ "${GASLUX_NOBARA_LAB_VM_WRITE_OPT_IN:-0}" = "1" ]; then
         efi_apply_flag="--apply-lab-vm"
-        efi_tx_authorized="0"
     fi
     INSTALLATION_PLAN_PATH="$INSTALLATION_PLAN_PATH" \
+    INSTALLATION_STATE_PATH="${INSTALLATION_STATE_PATH:-}" \
     GASLUX_NOBARA_LAB_VM_WRITE_OPT_IN="${GASLUX_NOBARA_LAB_VM_WRITE_OPT_IN:-0}" \
-    GASLUX_NOBARA_TX_AUTHORIZED="$efi_tx_authorized" \
     GASLUX_NOBARA_ADAPTER_PY="$NOBARA_ADAPTER_PY" \
     GASLUX_UEFI_ADAPTER_SH="$NOBARA_LIB_DIR/libertix-uefi-adapter.sh" \
     DISK="$DISK" \

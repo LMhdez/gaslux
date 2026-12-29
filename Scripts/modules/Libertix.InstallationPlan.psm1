@@ -449,6 +449,9 @@ function Assert-LibertixPlanDistribution {
             throw "Installation plan field distribution.$name must be a safe lowercase identifier."
         }
     }
+    if ([string]$distribution.id -notin @("mint", "zorin", "nobara")) {
+        throw "Installation plan field distribution.id '$($distribution.id)' is not admitted for installation yet; its native runtime executor is incomplete."
+    }
     if ([string]$distribution.grubDisplayName -notmatch '^[A-Za-z0-9][A-Za-z0-9 ._()+-]{0,79}$') {
         throw "Installation plan field distribution.grubDisplayName contains unsupported GRUB label characters."
     }

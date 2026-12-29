@@ -120,12 +120,23 @@ class MultidistroRuntimeGateTests(unittest.TestCase):
             nobara_sh.index('start_installation_state_step "target.system-configured"'),
         )
 
-        # Production authorization mode is distinct from lab-only mode and checks distribution + Secure Boot.
+        # Production authorization mode is derived from verified transaction state (never a bare env flag).
         self.assertIn("--apply-authorized-tx", efi_sh)
-        self.assertIn("GASLUX_NOBARA_TX_AUTHORIZED", efi_sh)
+        self.assertIn("INSTALLATION_STATE_PATH", efi_sh)
+        self.assertNotIn("GASLUX_NOBARA_TX_AUTHORIZED", efi_sh)
+        self.assertNotIn("GASLUX_NOBARA_TX_AUTHORIZED", nobara_sh)
+        self.assertIn('state.get("planId") != plan.get("planId")', efi_sh)
+        self.assertIn('state.get("activeStep") != "target.bootloader-installed"', efi_sh)
         self.assertIn('distribution.id must be nobara', efi_sh)
         self.assertIn('efi_apply_flag="--apply-authorized-tx"', nobara_sh)
         self.assertIn('efi_apply_flag="--apply-lab-vm"', nobara_sh)
+
+        # Windows pre-mutation validators reject incomplete backends before disk shrink/reboot.
+        cs_validator = (REPO_ROOT / "Installation" / "InstallationPlanValidator.cs").read_text(encoding="utf-8")
+        ps_validator = (REPO_ROOT / "Scripts" / "modules" / "Libertix.InstallationPlan.psm1").read_text(encoding="utf-8")
+        self.assertIn("AdmittedDistributionIds", cs_validator)
+        self.assertIn("is not admitted for installation yet", cs_validator)
+        self.assertIn('distribution.id -notin @("mint", "zorin", "nobara")', ps_validator)
 
         bash_bin = shutil.which("bash")
         if bash_bin is not None:
@@ -162,17 +173,18 @@ class MultidistroRuntimeGateTests(unittest.TestCase):
         ]
         env = dict(os.environ)
         env.pop("GASLUX_NOBARA_LAB_VM_WRITE_OPT_IN", None)
-        env.pop("GASLUX_NOBARA_TX_AUTHORIZED", None)
+        env.pop("INSTALLATION_STATE_PATH", None)
 
+        # Even if a caller injects a bare env flag, --apply-authorized-tx must fail without state.
         res_tx = subprocess.run(
             [*common_args[:2], "--apply-authorized-tx", *common_args[2:]],
-            env=env,
+            env={**env, "GASLUX_NOBARA_TX_AUTHORIZED": "1"},
             capture_output=True,
             text=True,
             check=False,
         )
         self.assertNotEqual(res_tx.returncode, 0)
-        self.assertIn("GASLUX_NOBARA_TX_AUTHORIZED=1", res_tx.stderr)
+        self.assertIn("INSTALLATION_STATE_PATH", res_tx.stderr)
 
         res_lab = subprocess.run(
             [*common_args[:2], "--apply-lab-vm", *common_args[2:]],
