@@ -110,7 +110,6 @@ jobs:
             bootc install to-filesystem \
               --skip-fetch-check \
               --source-imgref "containers-storage:$imgref" \
-              --filesystem btrfs \
               --generic-image \
               --karg console=ttyS0,115200n8 \
               /target | tee "$EVIDENCE_DIR/bootc-install.log"
