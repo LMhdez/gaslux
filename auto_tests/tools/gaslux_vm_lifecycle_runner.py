@@ -3485,6 +3485,21 @@ def _run_lifecycle(args: argparse.Namespace, progress: LifecycleProgress) -> dic
                 )
                 continue
 
+            if getattr(args, "baseline_only", False) and phase.name != "base_windows_boot":
+                phase_results.append(
+                    {
+                        "phase": phase.name,
+                        "executed": False,
+                        "verified": False,
+                        "skip_reason": "baseline_only_requested",
+                        "required_markers": list(phase.default_markers),
+                        "matched_markers": [],
+                        "missing_markers": list(phase.default_markers),
+                    }
+                )
+                prior_ok = False
+                continue
+
             if not prior_ok or (phase.requires_iso and iso_sha_verified is None) or (
                 phase.name != "base_windows_boot" and not persist_overlay
             ):
@@ -4594,8 +4609,26 @@ def _run_lifecycle(args: argparse.Namespace, progress: LifecycleProgress) -> dic
             base_sha=base_sha,
             product_report=product_report,
         )
+        baseline_only = bool(getattr(args, "baseline_only", False))
+        base_phase_verified = any(
+            item.get("phase") == "base_windows_boot" and item.get("verified") is True
+            for item in phase_results
+        )
+        baseline_verified = (
+            baseline_only
+            and not resume
+            and base_phase_verified
+            and network_isolation_verified
+            and bool(pre_linux_verified and pre_linux_checkpoint is not None)
+            and bool(product_report.get("verified"))
+            and bool(product_report.get("executed"))
+            and product_report.get("ack_consumed") is True
+            and product_report.get("product_exit_code") == 0
+            and bool(offline.get("base_windows_boot"))
+        )
         full_verified = (
             not resume
+            and not baseline_only
             and all_phases_ok
             and network_isolation_verified
             and all(integrity_flags.values())
@@ -4698,6 +4731,8 @@ def _run_lifecycle(args: argparse.Namespace, progress: LifecycleProgress) -> dic
             "post_uninstall_windows_boot": post_uninstall_result,
             "post_uninstall_windows_verified": post_uninstall_verified,
             "physical_disk_touched": False,
+            "baseline_only": baseline_only,
+            "baseline_verified": baseline_verified,
             "full_lifecycle_verified": full_verified,
             "release_eligible": False,
             "phases": phase_results,
@@ -4889,6 +4924,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--checkpoint-transaction-id", help="Expected transaction ID for TARGETED resume.")
     parser.add_argument("--target-phase", choices=[p.name for p in LIFECYCLE_PHASES[1:]],
                         help="Run the real downstream dependency chain through this phase.")
+    parser.add_argument("--baseline-only", action="store_true",
+                        help="Run only base_windows_boot and product execution; never certifies full_lifecycle_verified.")
     parser.add_argument("--dry-run", action="store_true")
     return parser.parse_args(argv)
 
@@ -4897,7 +4934,12 @@ def main(argv: list[str] | None = None) -> int:
     try:
         args = parse_args(argv)
         receipt = run_lifecycle(args)
-        required = "targeted_verified" if args.resume_targeted else "full_lifecycle_verified"
+        if args.baseline_only:
+            required = "baseline_verified"
+        elif args.resume_targeted:
+            required = "targeted_verified"
+        else:
+            required = "full_lifecycle_verified"
         if not args.dry_run and receipt.get(required) is not True:
             print(
                 "GASLUX_LIFECYCLE_ERROR: real lifecycle is incomplete or unverified",

@@ -1309,6 +1309,24 @@ finally:
         self.assertEqual(runner_src.count("request_ack_timeout_s=min(60.0,"), 3)
         self.assertEqual(runner_src.count("operation_idle_timeout_s=min(720.0,"), 3)
 
+    def test_baseline_only_flag_and_fail_closed_gate(self):
+        parsed = runner.parse_args([
+            "--distro", "mint",
+            "--platform", "windows11-uefi-gpt",
+            "--base-image", "/tmp/base.qcow2",
+            "--evidence-dir", "/tmp/ev",
+            "--receipt", "/tmp/r.json",
+            "--baseline-only",
+        ])
+        self.assertTrue(parsed.baseline_only)
+        self.assertFalse(runner.parse_args([
+            "--distro", "mint",
+            "--platform", "windows11-uefi-gpt",
+            "--base-image", "/tmp/base.qcow2",
+            "--evidence-dir", "/tmp/ev",
+            "--receipt", "/tmp/r.json",
+        ]).baseline_only)
+
     def test_serial_drain_reads_through_eof_and_fails_on_incomplete_stream(self):
         with tempfile.TemporaryDirectory() as tmp:
             proc = mock.Mock()
