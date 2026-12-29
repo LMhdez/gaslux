@@ -192,10 +192,18 @@ jobs:
             exit 1
           fi
           for dep in "${deploys[@]}"; do
+            # bootc leaves the deployment subvolume read-only on Btrfs. Temporarily
+            # make only this lab deployment writable, inject the probe, then restore
+            # the read-only property.
+            sudo btrfs property get -ts "$dep" ro > "$EVIDENCE_DIR/deploy-ro-before.txt" 2>&1 || true
+            sudo btrfs property set -ts "$dep" ro false 2>&1 || true
+            sudo chattr -R -i "$dep" 2>/dev/null || true
             sudo install -d -m 0755 "$dep/etc/systemd/system/multi-user.target.wants"
             sudo install -m 0755 "$work/probe/gaslux-probe.sh" "$dep/etc/gaslux-probe.sh"
             sudo install -m 0644 "$work/probe/gaslux-probe.service" "$dep/etc/systemd/system/gaslux-probe.service"
             sudo ln -sfn /etc/systemd/system/gaslux-probe.service "$dep/etc/systemd/system/multi-user.target.wants/gaslux-probe.service"
+            sudo btrfs property set -ts "$dep" ro true 2>&1 || true
+            sudo btrfs property get -ts "$dep" ro > "$EVIDENCE_DIR/deploy-ro-after.txt" 2>&1 || true
           done
 
           # bootc install to-filesystem does not register an NVRAM entry without

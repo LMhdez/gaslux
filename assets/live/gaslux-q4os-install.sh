@@ -122,7 +122,7 @@ rollback_q4os_efi_or_die() {
 install_q4os_target_and_bootloader_or_die() {
     local squashfs_path root_uuid esp_part esp_num esp_guid esp_uuid
     local win_bootmgfw win_sha_before win_sha_after shared_fallback fb_sha_before fb_sha_after q4os_bootnum
-    local signed_chain boot_loader kernel_path kernel_ver live_medium_bound=0
+    local signed_chain boot_loader kernel_path kernel_ver
 
     verify_q4os_lab_authorization_or_die
     verify_q4os_live_host_or_die
@@ -247,14 +247,21 @@ EOF
     fi
     # Q4OS keeps Debian live-tools' update-initramfs wrapper, which no-ops
     # whenever boot=live is on the visible /proc/cmdline. Call the real
-    # initramfs-tools script explicitly; the installed system will delegate
-    # through the wrapper normally on a non-live boot.
+    # initramfs-tools script explicitly for the installed signed cloud kernel;
+    # "-k all" picks up the live kernel version when /proc is the live one.
+    if [ "$signed_chain" = true ]; then
+        kernel_path="$(find /mnt/target/boot -maxdepth 1 -type f -size +0c \
+            -name 'vmlinuz-*-cloud-amd64' -print | sort -V | tail -n1)"
+        [ -n "$kernel_path" ] || \
+            die "Signed Debian cloud kernel is missing from Q4OS target"
+        kernel_ver="${kernel_path##*/vmlinuz-}"
+    fi
     if [ -x /mnt/target/usr/sbin/update-initramfs.orig.initramfs-tools ]; then
-        run_logged chroot /mnt/target /usr/sbin/update-initramfs.orig.initramfs-tools -u -k all
+        run_logged chroot /mnt/target /usr/sbin/update-initramfs.orig.initramfs-tools -u -k "${kernel_ver:-all}"
     elif [ -x /mnt/target/usr/sbin/update-initramfs.distrib ]; then
-        run_logged chroot /mnt/target /usr/sbin/update-initramfs.distrib -u -k all
+        run_logged chroot /mnt/target /usr/sbin/update-initramfs.distrib -u -k "${kernel_ver:-all}"
     else
-        run_logged chroot /mnt/target update-initramfs -u -k all
+        run_logged chroot /mnt/target update-initramfs -u -k "${kernel_ver:-all}"
     fi
 
     # Isolated EFI/Gaslux-Q4OS install with --no-nvram and NO removable/fallback flag!
@@ -293,11 +300,6 @@ EOF
     [ -f "$Q4OS_EFI_OWNER_DIR/grubx64.efi" ] || \
         die "grub-install did not produce $Q4OS_EFI_OWNER_DIR/grubx64.efi"
     if [ "$signed_chain" = true ]; then
-        kernel_path="$(find /mnt/target/boot -maxdepth 1 -type f -size +0c \
-            -name 'vmlinuz-*-cloud-amd64' -print | sort -V | tail -n1)"
-        [ -n "$kernel_path" ] || \
-            die "Signed Debian cloud kernel is missing from Q4OS target"
-        kernel_ver="${kernel_path##*/vmlinuz-}"
         [ -s "/mnt/target/boot/initrd.img-$kernel_ver" ] || \
             die "Initramfs for signed Debian cloud kernel is missing from Q4OS target"
     fi

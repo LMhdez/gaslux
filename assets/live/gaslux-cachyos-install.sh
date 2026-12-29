@@ -449,9 +449,19 @@ PY
     # firmware Secure Boot. Embed the modules needed for this ext4 root
     # and generated grub.cfg into the signed GRUB image.
     grub_modules=()
-    for grub_module in part_gpt part_msdos ext2 fat normal configfile search search_fs_file search_fs_uuid linux linux16 initrd test echo serial gzio boot; do
+    for grub_module in part_gpt part_msdos ext2 fat tpm normal configfile search search_fs_file search_fs_uuid linux linux16 initrd test echo serial gzio boot; do
         [ -f "/mnt/target/usr/lib/grub/x86_64-efi/$grub_module.mod" ] && grub_modules+=("$grub_module")
     done
+    for grub_module in part_gpt ext2 normal linux; do
+        [ -f "/mnt/target/usr/lib/grub/x86_64-efi/$grub_module.mod" ] || \
+            die "Required CachyOS GRUB module $grub_module is missing"
+    done
+    if [ "$sbctl_enabled" = true ]; then
+        # With shim_lock disabled, GRUB lockdown defers authentication and needs
+        # another verifier; the official CachyOS command embeds the tpm module.
+        [ -f /mnt/target/usr/lib/grub/x86_64-efi/tpm.mod ] || \
+            die "Required CachyOS GRUB tpm module is missing for Secure Boot"
+    fi
     for grub_module in part_gpt ext2 normal linux; do
         [ -f "/mnt/target/usr/lib/grub/x86_64-efi/$grub_module.mod" ] || \
             die "Required CachyOS GRUB module $grub_module is missing"

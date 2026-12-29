@@ -15,7 +15,7 @@ verify_file_sha256() {
         *[!0-9A-Fa-f]*|'') return 2 ;;
     esac
     [ "${#expected}" -eq 64 ] || return 2
-    [ -f "$path" ] || return 1
+    [ -f "$path" ] || [ -b "$path" ] || return 1
     actual="$(sha256sum -- "$path" 2>/dev/null | awk '{print $1}')" || return 1
     [ "$actual" = "$(printf '%s' "$expected" | tr '[:upper:]' '[:lower:]')" ]
 }
