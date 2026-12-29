@@ -126,6 +126,8 @@ jobs:
               /target | tee "$EVIDENCE_DIR/bootc-install.log"
 
           # Configure lab-only passwordless root serial login on the deployed OSTree /etc.
+          # bootc install finalizes the root mount read-only, so remount rw briefly to place the lab drop-in.
+          sudo mount -o remount,rw "$work/target"
           etc_dir="$(sudo find "$work/target/ostree/deploy" -maxdepth 4 -type d -name etc | head -n1)"
           test -n "$etc_dir"
           sudo mkdir -p "$etc_dir/systemd/system/serial-getty@ttyS0.service.d"
@@ -134,6 +136,7 @@ jobs:
           ExecStart=
           ExecStart=-/sbin/agetty --autologin root --noclear %I 115200,38400,9600 vt102
           EOF
+          sudo sync
 
           # Verify OSTree/bootc deployment directories and BLS entry exist on Btrfs target.
           test -d "$work/target/ostree/deploy"
