@@ -1321,6 +1321,68 @@ finally:
         self.assertTrue(runner.parse_args(base + ["--baseline-only"]).baseline_only)
         self.assertFalse(runner.parse_args(base).baseline_only)
 
+    def test_bounded_process_async_execution_and_no_dism_retry(self):
+        import re
+        import shutil
+        import subprocess
+        script = runner.guest_seed.WINDOWS_COLLECTOR_PS1
+        # Confirm no retry after GASLUX_DISM_TIMEOUT sentinel.
+        self.assertIn("GASLUX_DISM_TIMEOUT:*", script)
+        self.assertIn("taskkill.exe", script)
+        self.assertIn("Send-CollectorOpOnce", script)
+        m = re.search(
+            r"(function Invoke-BoundedProcess\b.*?\n\})\r?\n\r?\nfunction Assert-RecoveryImage\b",
+            script,
+            re.DOTALL,
+        )
+        self.assertIsNotNone(m, "Invoke-BoundedProcess not found")
+        fn_src = m.group(1)
+        ps_bin = shutil.which("pwsh") or shutil.which("powershell.exe") or shutil.which("powershell")
+        self.assertIsNotNone(ps_bin, "No PowerShell binary available")
+
+        def run_ps(body: str):
+            return subprocess.run(
+                [ps_bin, "-NoProfile", "-NonInteractive", "-Command", f"{fn_src}\n{body}"],
+                capture_output=True, text=True, timeout=30,
+            )
+
+        # 1. Success path returns ExitCode=0 and StdOut.
+        ok = run_ps(
+            '$r = Invoke-BoundedProcess -FileName "powershell.exe" '
+            '-Arguments "-NoProfile -Command Write-Output OK_MARKER" -TimeoutSeconds 15; '
+            'if ($r.ExitCode -ne 0 -or $r.StdOut.Trim() -ne "OK_MARKER") { exit 9 }; '
+            'Write-Output "BOUNDED_OK"'
+            if "powershell" in Path(ps_bin).name.lower()
+            else '$r = Invoke-BoundedProcess -FileName "pwsh" '
+                 '-Arguments "-NoProfile -Command Write-Output OK_MARKER" -TimeoutSeconds 15; '
+                 'if ($r.ExitCode -ne 0 -or $r.StdOut.Trim() -ne "OK_MARKER") { exit 9 }; '
+                 'Write-Output "BOUNDED_OK"'
+        )
+        self.assertEqual(ok.returncode, 0, ok.stdout + ok.stderr)
+        self.assertIn("BOUNDED_OK", ok.stdout)
+
+        # 2. Timeout path kills child tree and raises GASLUX_DISM_TIMEOUT with terminated=True.
+        child_arg = "-NoProfile -Command Start-Sleep -Seconds 30"
+        ps_name = Path(ps_bin).name
+        timed = run_ps(
+            f'try {{ Invoke-BoundedProcess -FileName "{ps_name}" '
+            f'-Arguments "{child_arg}" -TimeoutSeconds 1; exit 9 }} '
+            'catch { Write-Output $_.Exception.Message; exit 0 }'
+        )
+        self.assertEqual(timed.returncode, 0, timed.stdout + timed.stderr)
+        self.assertIn("GASLUX_DISM_TIMEOUT:", timed.stdout)
+        self.assertIn("terminated=True", timed.stdout)
+
+        # 3. Non-zero exit path preserves ExitCode and StdErr.
+        fail = run_ps(
+            f'$r = Invoke-BoundedProcess -FileName "{ps_name}" '
+            '-Arguments "-NoProfile -Command [Console]::Error.WriteLine(\'BOOM\'); exit 7" -TimeoutSeconds 15; '
+            'Write-Output "RC=$($r.ExitCode) ERR=$($r.StdErr.Trim())"'
+        )
+        self.assertEqual(fail.returncode, 0, fail.stdout + fail.stderr)
+        self.assertIn("RC=7", fail.stdout)
+        self.assertIn("ERR=BOOM", fail.stdout)
+
     def test_serial_drain_reads_through_eof_and_fails_on_incomplete_stream(self):
         with tempfile.TemporaryDirectory() as tmp:
             proc = mock.Mock()

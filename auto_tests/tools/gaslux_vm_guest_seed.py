@@ -456,6 +456,15 @@ function Get-FileSha256Lower([string]$Path) {
   }
 }
 
+function Send-CollectorOpOnce([string]$Op) {
+  if (-not $script:EmittedCollectorOps) { $script:EmittedCollectorOps = @{} }
+  $key = "$Phase/$Op"
+  if (-not $script:EmittedCollectorOps.ContainsKey($key)) {
+    $script:EmittedCollectorOps[$key] = $true
+    Send-Serial "GASLUX_COLLECTOR_OP=$key"
+  }
+}
+
 function Read-PartitionHash($Part, [string]$RelativePath, [switch]$Recovery, [switch]$RegisterRecovery) {
   # DriveLetter can be NUL. Avoid PowerShell provider caching after mounting.
   $letter = [string]$Part.DriveLetter
@@ -465,27 +474,96 @@ function Read-PartitionHash($Part, [string]$RelativePath, [switch]$Recovery, [sw
     $letter = [char[]]([int][char]'S'..[int][char]'Z') |
       Where-Object { "$($_):\" -notin $used } | Select-Object -First 1
     if (-not $letter) { throw "No free drive letter for integrity inspection" }
+    if ($Recovery -or $RegisterRecovery) { Send-CollectorOpOnce "winre_mount" }
     Add-PartitionAccessPath -InputObject $Part -AccessPath "${letter}:\" | Out-Null
   }
   try {
     $path = "${letter}:\$RelativePath"
-    if ($Recovery -or $RegisterRecovery) { Assert-RecoveryImage $path }
+    if ($Recovery -or $RegisterRecovery) {
+      Send-CollectorOpOnce "winre_dism"
+      Assert-RecoveryImage $path
+    }
     if ($RegisterRecovery) {
       reagentc /setreimage /path ([IO.Path]::GetDirectoryName($path)) | Out-Null
       if ($LASTEXITCODE -ne 0) { throw "reagentc /setreimage exited $LASTEXITCODE" }
       return
     }
+    if ($Recovery) { Send-CollectorOpOnce "winre_hash" }
     Get-FileSha256Lower $path
   } finally {
     if ($temporary) {
+      if ($Recovery -or $RegisterRecovery) { Send-CollectorOpOnce "winre_unmount" }
       Remove-PartitionAccessPath -InputObject $Part -AccessPath "${letter}:\" | Out-Null
     }
   }
 }
 
-function Assert-RecoveryImage([string]$Path) {
+function Invoke-BoundedProcess([string]$FileName, [string]$Arguments, [int]$TimeoutSeconds = 120) {
+  if ($TimeoutSeconds -lt 1 -or $TimeoutSeconds -gt 300) {
+    throw "Invalid bounded process timeout: $TimeoutSeconds"
+  }
+  $psi = New-Object System.Diagnostics.ProcessStartInfo
+  $psi.FileName = $FileName
+  $psi.Arguments = $Arguments
+  $psi.UseShellExecute = $false
+  $psi.RedirectStandardOutput = $true
+  $psi.RedirectStandardError = $true
+  $psi.CreateNoWindow = $true
+  $proc = New-Object System.Diagnostics.Process
+  $proc.StartInfo = $psi
+  try {
+    if (-not $proc.Start()) {
+      throw "Failed to start bounded process: $FileName"
+    }
+    $stdoutTask = $proc.StandardOutput.ReadToEndAsync()
+    $stderrTask = $proc.StandardError.ReadToEndAsync()
+    if (-not $proc.WaitForExit($TimeoutSeconds * 1000)) {
+      $terminated = $false
+      try {
+        if ($env:OS -eq 'Windows_NT' -and (Test-Path -LiteralPath "$env:SystemRoot\System32\taskkill.exe")) {
+          & "$env:SystemRoot\System32\taskkill.exe" /T /F /PID $proc.Id *> $null
+        } else {
+          $proc.Kill()
+        }
+        $terminated = $proc.WaitForExit(5000)
+      } catch {
+        try { $proc.Kill(); $terminated = $proc.WaitForExit(5000) } catch { }
+      }
+      throw "GASLUX_DISM_TIMEOUT: $FileName timed out after ${TimeoutSeconds}s (terminated=$terminated)"
+    }
+    [void]$stdoutTask.Wait(5000)
+    [void]$stderrTask.Wait(5000)
+    $out = if ($stdoutTask.IsCompleted) { [string]$stdoutTask.Result } else { "" }
+    $err = if ($stderrTask.IsCompleted) { [string]$stderrTask.Result } else { "" }
+    return [pscustomobject]@{ ExitCode = [int]$proc.ExitCode; StdOut = $out; StdErr = $err }
+  } finally {
+    $proc.Dispose()
+  }
+}
+
+function Assert-RecoveryImage([string]$Path, [int]$TimeoutSeconds = 120) {
   # DISM must be able to open the image and enumerate its recovery index.
-  $image = Get-WindowsImage -ImagePath $Path -Index 1 -ErrorAction Stop
+  # Run the real cmdlet in a killable child process so a wedged DISM/CBS
+  # provider can be tree-terminated cleanly within TimeoutSeconds.
+  $cmd = Get-Command Get-WindowsImage -ErrorAction Stop
+  if ($cmd.CommandType -eq 'Function') {
+    $image = Get-WindowsImage -ImagePath $Path -Index 1 -ErrorAction Stop
+  } else {
+    $psExe = if ($env:OS -eq 'Windows_NT') {
+      "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
+    } else {
+      "pwsh"
+    }
+    $escaped = $Path.Replace("'", "''")
+    $script = "`$ErrorActionPreference='Stop'; `$img=Get-WindowsImage -ImagePath '$escaped' -Index 1 -ErrorAction Stop; [pscustomobject]@{ImageIndex=[int]`$img.ImageIndex;ImageName=[string]`$img.ImageName} | ConvertTo-Json -Compress"
+    $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($script))
+    $res = Invoke-BoundedProcess -FileName $psExe -Arguments "-NoProfile -NonInteractive -EncodedCommand $encoded" -TimeoutSeconds $TimeoutSeconds
+    if ($res.ExitCode -ne 0) {
+      $detail = if (-not [string]::IsNullOrWhiteSpace($res.StdErr)) { $res.StdErr.Trim() } else { $res.StdOut.Trim() }
+      throw "DISM Get-WindowsImage failed (exit=$($res.ExitCode)): $detail"
+    }
+    $image = $res.StdOut | ConvertFrom-Json -ErrorAction Stop
+  }
   if ($image.ImageIndex -ne 1 -or $image.ImageName -notmatch 'Windows Recovery Environment|Windows RE') {
     throw "Not a Windows recovery image: $Path"
   }
@@ -1418,6 +1496,7 @@ if ($RunProduct -and $Phase -eq 'post_uninstall') {
 $hashes = @{}
 $failed = @()
 foreach ($field in $checks.Keys) {
+  Send-CollectorOpOnce "integrity_$field"
   try {
     if ($field -eq 'ESP') {
       $system = @(Get-Partition | Where-Object {
@@ -1433,7 +1512,8 @@ foreach ($field in $checks.Keys) {
         $hashes[$field] = & $checks[$field]
         break
       } catch {
-        if ($attempt -ge 3) { throw }
+        # Never retry a confirmed DISM timeout — fail fast with its diagnostic.
+        if ($_.Exception.Message -like 'GASLUX_DISM_TIMEOUT:*' -or $attempt -ge 3) { throw }
         Start-Sleep -Seconds 5
       }
     }
