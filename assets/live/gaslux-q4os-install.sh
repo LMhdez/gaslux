@@ -201,7 +201,15 @@ EOF
     printf '%s:%s\n' "$USERNAME" "$PASSWORD_HASH" | chroot /mnt/target chpasswd --encrypted
     printf '%%sudo ALL=(ALL:ALL) ALL\n' > /mnt/target/etc/sudoers.d/10-gaslux-sudo
     chmod 0440 /mnt/target/etc/sudoers.d/10-gaslux-sudo
-    run_logged chroot /mnt/target update-initramfs -u -k all
+    if [ ! -f /mnt/target/usr/lib/grub/x86_64-efi/modinfo.sh ]; then
+        run_logged env DEBIAN_FRONTEND=noninteractive chroot /mnt/target apt-get update -qq
+        run_logged env DEBIAN_FRONTEND=noninteractive chroot /mnt/target apt-get install -y --no-install-recommends grub-efi-amd64 grub-efi-amd64-bin efibootmgr
+    fi
+    if [ -x /mnt/target/usr/sbin/update-initramfs.distrib ]; then
+        run_logged chroot /mnt/target /usr/sbin/update-initramfs.distrib -u -k all
+    else
+        run_logged chroot /mnt/target update-initramfs -u -k all
+    fi
 
     # Isolated EFI/Gaslux-Q4OS install with --no-nvram and NO removable/fallback flag!
     mkdir -p "$Q4OS_EFI_OWNER_DIR"

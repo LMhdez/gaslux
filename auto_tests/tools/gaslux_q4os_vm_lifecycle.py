@@ -247,12 +247,18 @@ def _create_target_and_seed(work: Path, kernel_path: str, initrd_path: str, pass
         "find_esp_partition() { printf '%s\\n' \"$ESP_PART\"; }\n"
         "partition_number() { lsblk -dnro PARTN \"$1\"; }\n"
         "source \"$GASLUX_LIB_DIR/gaslux-q4os-install.sh\"\n"
+        "set +e\n"
         "install_q4os_target_and_bootloader_or_die\n"
-        "mkdir -p /mnt/target/usr/local/lib/libertix /mnt/target/usr/local/bin\n"
-        "cp -rf \"$GASLUX_LIB_DIR\"/* /mnt/target/usr/local/lib/libertix/\n"
-        "cp \"$GASLUX_LIB_DIR/gaslux-q4os-install.sh\" /mnt/target/usr/local/bin/gaslux-q4os-install.sh\n"
-        "chmod +x /mnt/target/usr/local/bin/gaslux-q4os-install.sh\n"
-        "echo GASLUX_RECEIPT_INSTALL_RC=0\n",
+        "rc=$?\n"
+        "set -e\n"
+        "if [ \"$rc\" -eq 0 ]; then\n"
+        "  mkdir -p /mnt/target/usr/local/lib/libertix /mnt/target/usr/local/bin\n"
+        "  cp -rf \"$GASLUX_LIB_DIR\"/* /mnt/target/usr/local/lib/libertix/\n"
+        "  cp \"$GASLUX_LIB_DIR/gaslux-q4os-install.sh\" /mnt/target/usr/local/bin/gaslux-q4os-install.sh\n"
+        "  chmod +x /mnt/target/usr/local/bin/gaslux-q4os-install.sh\n"
+        "fi\n"
+        "echo \"GASLUX_RECEIPT_INSTALL_RC=$rc\"\n"
+        "exit \"$rc\"\n",
         encoding="utf-8",
     )
     _run(["mcopy", "-i", str(seed_img), str(p1_script), "::/scripts/phase1-install.sh"])
@@ -336,7 +342,7 @@ def run_lifecycle(iso_path: Path, expected_sha256: str, evidence_dir: Path) -> d
             c1.read_until([b"# "], timeout_s=30)
             c1.clear_buf()
             c1.sendline("mkdir -p /mnt/seed && mount -o ro LABEL=GASLUXSEED /mnt/seed && bash /mnt/seed/scripts/phase1-install.sh")
-            c1.read_until([b"GASLUX_RECEIPT_INSTALL_RC="], timeout_s=900)
+            c1.read_until([b"\nGASLUX_RECEIPT_INSTALL_RC="], timeout_s=900)
             time.sleep(1)
             c1.sendline("sync && poweroff")
             c1.wait_exit(timeout_s=120)
