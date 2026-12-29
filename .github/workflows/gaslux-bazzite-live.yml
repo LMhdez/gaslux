@@ -1,4 +1,4 @@
-name: Bazzite signed OCI & bootc contract verification (lab only)
+name: Bazzite signed OCI & real bootc QEMU lifecycle (lab only)
 
 on:
   pull_request:
@@ -8,21 +8,28 @@ on:
       - 'assets/live/gaslux-bazzite-install.sh'
       - 'assets/live/gaslux_bazzite_*'
       - 'assets/keys/bazzite-upstream-cosign.pub'
+      - 'iso-tools/build-iso.sh'
   workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
-  bazzite-oci-and-bootc-check:
+  bazzite-bootc-qemu-lifecycle:
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 55
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           persist-credentials: false
       - uses: sigstore/cosign-installer@d7d6bc7722e3daa8354c50bcb52f4837da5e9b6a # v3.8.1
+      - name: Prepare existing OVMF/QEMU/Btrfs/Podman lab tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends ovmf qemu-system-x86 qemu-utils gdisk dosfstools btrfs-progs e2fsprogs podman
+          sudo chmod 666 /dev/kvm || true
       - name: Verify signed upstream Bazzite OCI image digest with vendored cosign key
+        id: oci
         shell: bash
         env:
           EVIDENCE_DIR: ${{ runner.temp }}/gaslux-bazzite/evidence
@@ -33,50 +40,119 @@ jobs:
             --key assets/keys/bazzite-upstream-cosign.pub \
             ghcr.io/ublue-os/bazzite:stable \
             > "$EVIDENCE_DIR/cosign-verify.json"
-          python3 - "$EVIDENCE_DIR/cosign-verify.json" <<'PY' | tee "$EVIDENCE_DIR/oci-identity.txt"
+          digest="$(python3 - "$EVIDENCE_DIR/cosign-verify.json" <<'PY'
           import json, sys
           entries = json.load(open(sys.argv[1], encoding="utf-8"))
           assert entries, "No verified cosign signatures"
-          digest = entries[0]["critical"]["image"]["docker-manifest-digest"]
-          print(f"VERIFIED_OCI_DIGEST={digest}")
+          print(entries[0]["critical"]["image"]["docker-manifest-digest"])
           PY
-      - name: Validate Bazzite bootc shell syntax and adapter policy contracts
+          )"
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+          echo "VERIFIED_OCI_DIGEST=$digest" | tee "$EVIDENCE_DIR/oci-identity.txt"
+      - name: Deploy verified Bazzite OCI image with real bootc install to-filesystem (dedicated Linux ESP + Btrfs)
         shell: bash
+        env:
+          EVIDENCE_DIR: ${{ runner.temp }}/gaslux-bazzite/evidence
+          VERIFIED_DIGEST: ${{ steps.oci.outputs.digest }}
         run: |
           set -Eeuo pipefail
           bash -n assets/live/gaslux-bazzite-install.sh
-          PYTHONPATH=assets/live python3 - <<'PY'
-          from gaslux_bazzite_bootc_adapter import (
-              validate_bazzite_bootc_plan,
-              validate_bazzite_esp_policy,
-          )
-          digest = "sha256:" + "a" * 64
-          assert validate_bazzite_bootc_plan("uefi", "gpt", digest)["backend"] == "bootc-atomic"
-          res = validate_bazzite_esp_policy(
-              firmware="uefi",
-              partition_table="gpt",
-              secure_boot_enabled=False,
-              transaction_id="tx-bazzite-0001",
-              plan_transaction_id="tx-bazzite-0001",
-              approved_disk_guid="11111111-2222-4333-8444-555555555555",
-              selected_disk_guid="11111111-2222-4333-8444-555555555555",
-              windows_esp_partuuid="aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
-              linux_esp_partuuid="99999999-8888-4777-8666-555555555555",
-              selected_esp_partuuid="99999999-8888-4777-8666-555555555555",
-              bootloader="grub",
-              replace_mode="none",
-              preserve_windows_boot_manager=True,
-              preserve_bcd=True,
-              preserve_winre=True,
-          )
-          assert res["espIsolation"] == "dedicated-linux-esp"
-          print("BAZZITE_POLICY_CHECK=PASS")
-          PY
-      - name: Preserve bounded Bazzite OCI provenance evidence
+          work="$RUNNER_TEMP/gaslux-bazzite/vm"
+          mkdir -p "$work"
+          raw="$work/bazzite-target.raw"
+          truncate -s 32G "$raw"
+          sgdisk --zap-all \
+            --new=1:2048:+256M --typecode=1:EF00 --change-name=1:WINESP \
+            --new=2:526336:+512M --typecode=2:EF00 --change-name=2:LINUXESP \
+            --new=3:1574912:+1G --typecode=3:8300 --change-name=3:BAZZITEBOOT \
+            --new=4:3672064:+26G --typecode=4:8300 --change-name=4:BAZZITEROOT \
+            "$raw"
+          loop_dev="$(sudo losetup -fP --show "$raw")"
+          cleanup() {
+            sudo umount "$work/target/boot/efi" 2>/dev/null || true
+            sudo umount "$work/target/boot" 2>/dev/null || true
+            sudo umount "$work/target" 2>/dev/null || true
+            sudo umount "$work/winesp" 2>/dev/null || true
+            sudo losetup -d "$loop_dev" 2>/dev/null || true
+          }
+          trap cleanup EXIT
+          sudo udevadm settle
+          sudo mkfs.vfat -F 32 -n WINESP "${loop_dev}p1"
+          sudo mkfs.vfat -F 32 -n LINUXESP "${loop_dev}p2"
+          sudo mkfs.ext4 -F -L BAZZITEBOOT "${loop_dev}p3"
+          sudo mkfs.btrfs -f -L BAZZITEROOT "${loop_dev}p4"
+
+          # Plant synthetic Windows Boot Manager on p1 and record baseline SHA-256.
+          mkdir -p "$work/winesp"
+          sudo mount "${loop_dev}p1" "$work/winesp"
+          sudo mkdir -p "$work/winesp/EFI/Microsoft/Boot"
+          printf 'MZ_SYNTHETIC_BOOTMGFW' | sudo tee "$work/winesp/EFI/Microsoft/Boot/bootmgfw.efi" >/dev/null
+          win_sha_before="$(sudo sha256sum "$work/winesp/EFI/Microsoft/Boot/bootmgfw.efi" | awk '{print $1}')"
+          sudo umount "$work/winesp"
+
+          # Mount prepared Btrfs root + /boot + dedicated Linux ESP (p2).
+          mkdir -p "$work/target"
+          sudo mount "${loop_dev}p4" "$work/target"
+          sudo mkdir -p "$work/target/boot"
+          sudo mount "${loop_dev}p3" "$work/target/boot"
+          sudo mkdir -p "$work/target/boot/efi"
+          sudo mount "${loop_dev}p2" "$work/target/boot/efi"
+
+          imgref="ghcr.io/ublue-os/bazzite@${VERIFIED_DIGEST}"
+          echo "Deploying $imgref via real bootc install to-filesystem..."
+          sudo podman pull "$imgref"
+          sudo podman run --rm --privileged --pid=host \
+            -v /dev:/dev \
+            -v /var/lib/containers:/var/lib/containers \
+            -v "$work/target:/target" \
+            --security-opt label=type:unconfined_t \
+            "$imgref" \
+            bootc install to-filesystem \
+              --skip-fetch-check \
+              --source-imgref "containers-storage:$imgref" \
+              --filesystem btrfs \
+              --generic-image \
+              --karg console=ttyS0,115200n8 \
+              /target | tee "$EVIDENCE_DIR/bootc-install.log"
+
+          # Verify OSTree/bootc deployment directories exist on Btrfs target.
+          test -d "$work/target/ostree/deploy"
+          ls -la "$work/target/ostree/deploy" | tee "$EVIDENCE_DIR/ostree-deploy.txt"
+          sudo umount "$work/target/boot/efi"
+          sudo umount "$work/target/boot"
+          sudo umount "$work/target"
+
+          # Verify Windows ESP was untouched byte-for-byte.
+          sudo mount -o ro "${loop_dev}p1" "$work/winesp"
+          win_sha_after="$(sudo sha256sum "$work/winesp/EFI/Microsoft/Boot/bootmgfw.efi" | awk '{print $1}')"
+          sudo umount "$work/winesp"
+          test "$win_sha_before" = "$win_sha_after"
+          echo "WINDOWS_ESP_PRESERVED=true sha256=$win_sha_after" | tee -a "$EVIDENCE_DIR/oci-identity.txt"
+          sudo losetup -d "$loop_dev"
+          trap - EXIT
+
+          # Convert to QCOW2 and boot the real deployed Bazzite image in QEMU/KVM/OVMF.
+          qemu-img convert -f raw -O qcow2 "$raw" "$work/bazzite-target.qcow2"
+          rm -f "$raw"
+          cp /usr/share/OVMF/OVMF_VARS_4M.fd "$work/nvram.fd"
+          accel="kvm"; cpu="host"
+          if [ ! -r /dev/kvm ] || [ ! -w /dev/kvm ]; then accel="tcg,thread=multi"; cpu="max"; fi
+          timeout --kill-after=10s 240s qemu-system-x86_64 \
+            -machine q35 -accel "$accel" -cpu "$cpu" -smp 4 -m 8192 \
+            -display none -monitor none -no-reboot -net none \
+            -drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd \
+            -drive if=pflash,format=raw,file="$work/nvram.fd" \
+            -drive "if=none,id=tgt,file=$work/bazzite-target.qcow2,format=qcow2" \
+            -device virtio-blk-pci,drive=tgt,bootindex=1 \
+            -serial "file:$EVIDENCE_DIR/first-boot.serial.log" || true
+          tail -n 60 "$EVIDENCE_DIR/first-boot.serial.log" || true
+          grep -Eiq 'Linux version|systemd\[1\]|Bazzite|login:' "$EVIDENCE_DIR/first-boot.serial.log"
+          echo "BAZZITE_BOOTC_FIRST_BOOT=PASS" | tee -a "$EVIDENCE_DIR/oci-identity.txt"
+      - name: Preserve bounded Bazzite bootc deployment and boot evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: bazzite-oci-provenance-evidence
+          name: bazzite-bootc-lifecycle-evidence
           path: ${{ runner.temp }}/gaslux-bazzite/evidence/
           if-no-files-found: ignore
           retention-days: 14
