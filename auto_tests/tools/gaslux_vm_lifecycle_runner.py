@@ -1974,7 +1974,8 @@ def _drive_linux_phase(
 
     if phase_name == "installed_linux_boot":
         console.sendline(
-            f"GASLUX_RUN_ID={run_id} sh /mnt/seed/collect-linux-evidence.sh first_boot {os_release_id}; "
+            "sleep 0.2; printf '\\n' > /dev/ttyS0; "
+            f"env GASLUX_RUN_ID={run_id} sh /mnt/seed/collect-linux-evidence.sh first_boot {os_release_id}; "
             "printf 'GASLUX_%s=%s\\n' COLLECT_RC \"$?\"; "
             "efibootmgr -v | tee /tmp/efi-entries.txt; "
             "printf 'GASLUX_%s\\n' EFI_LIST_DONE"
@@ -2029,7 +2030,8 @@ def _drive_linux_phase(
             raise HarnessError(f"{phase_name} requires changed pkg_before/pkg_after versions")
         pkg_name = _package_name(distro)
         console.sendline(
-            f"GASLUX_RUN_ID={run_id} GASLUX_PREV_BOOT_ID={previous_boot_id} "
+            "sleep 0.2; printf '\\n' > /dev/ttyS0; "
+            f"env GASLUX_RUN_ID={run_id} GASLUX_PREV_BOOT_ID={previous_boot_id} "
             f'GASLUX_PKG_BEFORE="{pkg_before}" GASLUX_PKG_AFTER="{pkg_after}" '
             f"GASLUX_PKG_NAME={pkg_name} "
             f"GASLUX_REQUIRE_PKG_UPDATE=1 sh /mnt/seed/collect-linux-evidence.sh update_reboot {os_release_id}; "
