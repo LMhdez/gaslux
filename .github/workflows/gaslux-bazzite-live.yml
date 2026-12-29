@@ -122,6 +122,12 @@ jobs:
               --karg console=ttyS0,115200n8 \
               /target | tee "$EVIDENCE_DIR/bootc-install.log"
 
+          # bootc remounts the target read-only before exit; restore writes on
+          # this disposable lab target, with mount options recorded as evidence.
+          findmnt -no TARGET,SOURCE,FSTYPE,OPTIONS "$work/target" | tee "$EVIDENCE_DIR/target-mount-before-remount.txt"
+          sudo mount -o remount,rw "$work/target"
+          findmnt -no TARGET,SOURCE,FSTYPE,OPTIONS "$work/target" | tee "$EVIDENCE_DIR/target-mount-after-remount.txt"
+
           # Verify OSTree/bootc deployment directories exist on Btrfs target.
           test -d "$work/target/ostree/deploy"
           ls -la "$work/target/ostree/deploy" | tee "$EVIDENCE_DIR/ostree-deploy.txt"
@@ -192,17 +198,13 @@ jobs:
             exit 1
           fi
           for dep in "${deploys[@]}"; do
-            # bootc leaves the deployment subvolume read-only on Btrfs. Temporarily
-            # make only this lab deployment writable, inject the probe, then restore
-            # the read-only property.
+            # Deployment trees are read-only after bootc; mount was remounted rw above.
             sudo btrfs property get -ts "$dep" ro > "$EVIDENCE_DIR/deploy-ro-before.txt" 2>&1 || true
-            sudo btrfs property set -ts "$dep" ro false 2>&1 || true
             sudo chattr -R -i "$dep" 2>/dev/null || true
             sudo install -d -m 0755 "$dep/etc/systemd/system/multi-user.target.wants"
             sudo install -m 0755 "$work/probe/gaslux-probe.sh" "$dep/etc/gaslux-probe.sh"
             sudo install -m 0644 "$work/probe/gaslux-probe.service" "$dep/etc/systemd/system/gaslux-probe.service"
             sudo ln -sfn /etc/systemd/system/gaslux-probe.service "$dep/etc/systemd/system/multi-user.target.wants/gaslux-probe.service"
-            sudo btrfs property set -ts "$dep" ro true 2>&1 || true
             sudo btrfs property get -ts "$dep" ro > "$EVIDENCE_DIR/deploy-ro-after.txt" 2>&1 || true
           done
 

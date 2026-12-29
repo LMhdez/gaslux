@@ -470,7 +470,6 @@ case "$INSTALL_BACKEND" in
         # shellcheck source=/dev/null
         . /usr/local/lib/libertix/gaslux-nobara-install.sh
         echo "Installing Nobara via recovered native backend..."
-        mark "120-nobara-native-install"
         GASLUX_CALLER_OWNS_EXTRACTION=1 install_nobara_target_and_bootloader_or_die || \
             die "Nobara native installation failed"
         ;;

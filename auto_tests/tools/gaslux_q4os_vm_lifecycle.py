@@ -370,6 +370,33 @@ def run_lifecycle(iso_path: Path, expected_sha256: str, evidence_dir: Path) -> d
         _parse_receipt(p1_log.read_text(errors="replace"), "INSTALL")
         results["phases"]["install"] = {"status": "PASS"}
 
+        # Carry the installed shim boot entry from the install NVRAM into the
+        # Secure Boot variable template so phase 2 boots the target's own entry.
+        boot_vars_json = work / "install-boot-vars.json"
+        boot_vars_only = work / "install-boot-vars-only.json"
+        _run(["virt-fw-vars", "--input", str(nvram), "--output-json", str(boot_vars_json)])
+        dumped = json.loads(boot_vars_json.read_text(encoding="utf-8"))
+        boot_vars_only.write_text(
+            json.dumps(
+                {
+                    "version": 2,
+                    "variables": [
+                        var
+                        for var in dumped.get("variables", [])
+                        if var.get("name") == "BootOrder"
+                        or re.fullmatch(r"Boot[0-9A-Fa-f]{4}", str(var.get("name", "")))
+                    ],
+                }
+            ),
+            encoding="utf-8",
+        )
+        _run([
+            "virt-fw-vars",
+            "--input", str(nvram_secure),
+            "--set-json", str(boot_vars_only),
+            "--output", str(nvram_secure),
+        ])
+
         # Phase 2 & 3: installed signed chain under Secure Boot, signed update, rollback.
         p2_cmd = [
             "qemu-system-x86_64", "-machine", "q35", "-accel", accel, "-cpu", cpu,
