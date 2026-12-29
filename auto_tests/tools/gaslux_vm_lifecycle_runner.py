@@ -2720,13 +2720,13 @@ def _run_lifecycle(args: argparse.Namespace, progress: LifecycleProgress) -> dic
                 src_code = boot_harness.find_ovmf_file(
                     args.ovmf_code, boot_harness.DEFAULT_OVMF_CODE_CANDIDATES, "OVMF_CODE"
                 )
-                ovmf_code = tmp_dir / "OVMF_CODE.fd"
-                shutil.copyfile(src_code, ovmf_code)
-                ovmf_code.chmod(0o400)
                 src_vars = boot_harness.find_ovmf_file(
                     args.ovmf_vars, boot_harness.DEFAULT_OVMF_VARS_CANDIDATES, "OVMF_VARS"
                 )
-                boot_harness.verify_ovmf_pair(ovmf_code, src_vars)
+                boot_harness.verify_ovmf_pair(src_code, src_vars)
+                ovmf_code = tmp_dir / "OVMF_CODE.fd"
+                shutil.copyfile(src_code, ovmf_code)
+                ovmf_code.chmod(0o400)
                 ovmf_vars_copy = tmp_dir / "OVMF_VARS.fd"
                 shutil.copy2(src_vars, ovmf_vars_copy)
 
