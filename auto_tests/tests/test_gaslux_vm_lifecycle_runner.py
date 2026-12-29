@@ -1991,7 +1991,13 @@ finally:
         fn_start = ps1.index("function Register-NextCollector")
         fn_end = ps1.index("function Register-FirstBootSettle")
         fn_body = ps1[fn_start:fn_end]
-        return_block = fn_body[fn_body.index('if ($NextPhase -eq "return")'):fn_body.index('if ($NextPhase -eq "post_uninstall"')]
+        return_block = "\n".join(
+            line for line in fn_body[
+                fn_body.index('if ($NextPhase -eq "return")'):
+                fn_body.index('if ($NextPhase -eq "post_uninstall"')
+            ].splitlines()
+            if not line.lstrip().startswith("#")
+        )
         self.assertIn("-ExpectedProductSha256", return_block)
         self.assertNotIn("-RunProduct", return_block)
         pu_block = fn_body[fn_body.index('if ($NextPhase -eq "post_uninstall"'):fn_body.index("if ($ShutdownAfterCollection)")]
