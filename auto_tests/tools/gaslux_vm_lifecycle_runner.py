@@ -2217,6 +2217,8 @@ def _package_name(distro: str) -> str:
         return "nobara-release"
     if key == "cachyos":
         return "cachyos-release"
+    if key == "bazzite":
+        return "bazzite-deployment"
     if key in ("mint", "zorin", "popos", "q4os"):
         return "base-files"
     raise HarnessError(f"No package update command configured for distro: {distro!r}")
@@ -2225,6 +2227,21 @@ def _package_name(distro: str) -> str:
 def _package_update_command(distro: str) -> str:
     key = distro.strip().lower()
     package = _package_name(distro)
+    if key == "bazzite":
+        # Genuine Atomic deployment upgrade (bootc or rpm-ostree), never RPM/APT
+        # substitution. Records distinct booted/staged deployment identity.
+        return (
+            f"PKG_NAME={package}; UPDATE_RC=1; PKG_BEFORE=''; PKG_AFTER=''; "
+            "if command -v bootc >/dev/null 2>&1; then "
+            "PKG_BEFORE=$(bootc status --json 2>/dev/null | python3 -c \"import json,sys; d=json.load(sys.stdin); print((d.get('status',{}).get('booted') or {}).get('image',{}).get('imageDigest') or '')\" 2>/dev/null || echo ''); "
+            "bootc upgrade; UPDATE_RC=$?; "
+            "PKG_AFTER=$(bootc status --json 2>/dev/null | python3 -c \"import json,sys; d=json.load(sys.stdin); s=d.get('status',{}); print(((s.get('staged') or {}).get('image') or (s.get('booted') or {}).get('image') or {}).get('imageDigest') or '')\" 2>/dev/null || echo ''); "
+            "elif command -v rpm-ostree >/dev/null 2>&1; then "
+            "PKG_BEFORE=$(rpm-ostree status --json 2>/dev/null | python3 -c \"import json,sys; deps=json.load(sys.stdin).get('deployments',[]); print(next((x.get('checksum','') for x in deps if x.get('booted')), ''))\" 2>/dev/null || echo ''); "
+            "rpm-ostree upgrade; UPDATE_RC=$?; "
+            "PKG_AFTER=$(rpm-ostree status --json 2>/dev/null | python3 -c \"import json,sys; deps=json.load(sys.stdin).get('deployments',[]); print(deps[0].get('checksum','') if deps else '')\" 2>/dev/null || echo ''); "
+            "else echo 'GASLUX_ERROR=bazzite_atomic_tool_missing'; UPDATE_RC=127; fi"
+        )
     if key == "nobara":
         # Match PR #644 (gaslux_nobara_vm_lifecycle.py): enforce gpgcheck=1,
         # prefer a genuinely upgradable package from check-upgrade rather than
@@ -2303,6 +2320,15 @@ def _package_update_command(distro: str) -> str:
             "PKG_NAME=\"$ALT_PKG\"; PKG_BEFORE=\"$ALT_BEFORE\"; PKG_AFTER=\"$ALT_AFTER\"; "
             "fi; fi; fi; fi"
         )
+    bootloader_check = (
+        "if [ \"$UPDATE_RC\" -eq 0 ]; then "
+        "if command -v kernelstub >/dev/null 2>&1 && [ -d /boot/efi/loader ]; then "
+        "test -f /boot/efi/loader/loader.conf; UPDATE_RC=$?; "
+        "else UPDATE_RC=1; fi; fi; "
+        if key == "popos"
+        else "if [ \"$UPDATE_RC\" -eq 0 ] && [ -f /boot/grub/grub.cfg ]; then "
+        "grub-script-check /boot/grub/grub.cfg; UPDATE_RC=$?; fi; "
+    )
     return (
         f"PKG_NAME={package}; "
         "PKG_BEFORE=$(dpkg-query -W -f='${Version}' \"$PKG_NAME\" 2>/dev/null || echo ''); "
@@ -2320,7 +2346,79 @@ def _package_update_command(distro: str) -> str:
         "DEBIAN_FRONTEND=noninteractive apt-get -y --only-upgrade install \"$PKG_NAME\"; "
         "UPDATE_RC=$?; "
         "PKG_AFTER=$(dpkg-query -W -f='${Version}' \"$PKG_NAME\" 2>/dev/null || echo ''); "
-        "fi; fi"
+        "fi; fi; "
+        + bootloader_check
+    )
+
+
+def _rollback_shell_command(run_id: str, *, run_product: bool) -> str:
+    """Build the guest rollback command.
+
+    Production FULL acceptance paths (``run_product=True``) MUST NOT substitute
+    laboratory-only ``rm -rf /boot/efi/EFI/Libertix`` cleanup for the actual
+    transaction-bound product uninstall/rollback implementation.
+    """
+    adapter_block = (
+        "ROLLBACK_RC=1; ROLLBACK_MODE=unknown; "
+        "if [ -f /usr/local/lib/libertix/gaslux-nobara-efi-adapter.sh ]; then "
+        "ROLLBACK_MODE=transaction_adapter; "
+        "esp_dev=$(findmnt -n -o SOURCE /boot/efi); "
+        "esp_pk=$(lsblk -dnro PKNAME \"$esp_dev\"); "
+        "esp_num=$(cat /sys/class/block/$(basename \"$esp_dev\")/partition); "
+        "esp_guid=$(blkid -s PARTUUID -o value \"$esp_dev\" | tr '[:upper:]' '[:lower:]'); "
+        "root_uuid=$(findmnt -n -o UUID /); "
+        "INSTALLATION_PLAN_PATH=/etc/libertix/installation-plan.json "
+        "DISK=\"/dev/$esp_pk\" WINDOWS_DISK=\"/dev/$esp_pk\" "
+        "GASLUX_NOBARA_LAB_VM_WRITE_OPT_IN=1 "
+        "bash /usr/local/lib/libertix/gaslux-nobara-efi-adapter.sh "
+        "--rollback-lab-vm --esp-mount /boot/efi --root-uuid \"$root_uuid\" "
+        f"--recovery-run-id {run_id} --esp-num \"$esp_num\" --esp-guid \"$esp_guid\"; "
+        "ROLLBACK_RC=$?; "
+    )
+    if run_product:
+        fallback_block = (
+            "else "
+            "ROLLBACK_MODE=production_missing; "
+            "echo 'GASLUX_ERROR=production_rollback_unavailable'; "
+            "ROLLBACK_RC=127; "
+            "fi; "
+        )
+    else:
+        fallback_block = (
+            "elif [ -d /boot/efi/EFI/Libertix ]; then "
+            "ROLLBACK_MODE=lab_only_cleanup; "
+            "bash -c 'set -euo pipefail; "
+            "rm -rf /boot/efi/EFI/Libertix; "
+            "while read -r num; do "
+            "[ -n \"$num\" ] && efibootmgr -b \"$num\" -B >/dev/null || true; "
+            "done < <(efibootmgr -v | awk \"/Libertix/ && /^Boot[0-9A-Fa-f]{4}/ {print substr(\\$1,5,4)}\"); "
+            "win_num=$(efibootmgr -v | awk \"/Windows Boot Manager/ && /^Boot[0-9A-Fa-f]{4}/ {print substr(\\$1,5,4); exit}\"); "
+            "[ -n \"$win_num\" ]; "
+            "cur_order=$(efibootmgr | awk -F\": \" \"/^BootOrder:/ {print \\$2; exit}\"); "
+            "new_order=\"$win_num\"; "
+            "IFS=\",\" read -ra parts <<< \"$cur_order\"; "
+            "for p in \"${parts[@]}\"; do "
+            "[ -n \"$p\" ] && [ \"$p\" != \"$win_num\" ] && new_order=\"$new_order,$p\"; "
+            "done; "
+            "efibootmgr -o \"$new_order\" >/dev/null; "
+            "efibootmgr --bootnext \"$win_num\" >/dev/null; "
+            "sync'; "
+            "ROLLBACK_RC=$?; "
+            "fi; "
+        )
+    return (
+        adapter_block
+        + fallback_block
+        + f"printf 'GASLUX_%s=%s\\n' RUN_ID '{run_id}'; "
+        + "printf 'GASLUX_%s=%s\\n' ROLLBACK_MODE \"$ROLLBACK_MODE\"; "
+        + "printf 'GASLUX_%s=%s\\n' ROLLBACK_RC \"$ROLLBACK_RC\"; "
+        + "test ! -e /boot/efi/EFI/Libertix && printf 'GASLUX_%s=1\\n' EFI_REMOVED || printf 'GASLUX_%s=0\\n' EFI_REMOVED; "
+        + "efibootmgr -v | grep -Fq 'Windows Boot Manager' && printf 'GASLUX_%s=1\\n' WIN_ENTRY_OK || printf 'GASLUX_%s=0\\n' WIN_ENTRY_OK; "
+        + "printf 'GASLUX_%s\\n' ROLLBACK_DONE; "
+        + "if [ \"$ROLLBACK_RC\" = 0 ] && [ ! -e /boot/efi/EFI/Libertix ] && "
+        + "efibootmgr -v | grep -Fq 'Windows Boot Manager'; then "
+        + "printf 'GASLUX_%s\\n' ROLLBACK_OK; fi; "
+        + "systemctl poweroff || poweroff"
     )
 
 
@@ -2388,6 +2486,7 @@ def _drive_linux_phase(
     pkg_before: str | None = None,
     pkg_after: str | None = None,
     pkg_name: str | None = None,
+    run_product: bool = False,
 ) -> dict[str, Any]:
     """Actively drive an interactive Linux guest lifecycle phase over serial.
 
@@ -2548,50 +2647,7 @@ def _drive_linux_phase(
         return info
 
     if phase_name == "uninstall_and_rollback":
-        console.sendline(
-            "ROLLBACK_RC=1; "
-            "if [ -f /usr/local/lib/libertix/gaslux-nobara-efi-adapter.sh ]; then "
-            "esp_dev=$(findmnt -n -o SOURCE /boot/efi); "
-            "esp_pk=$(lsblk -dnro PKNAME \"$esp_dev\"); "
-            "esp_num=$(cat /sys/class/block/$(basename \"$esp_dev\")/partition); "
-            "esp_guid=$(blkid -s PARTUUID -o value \"$esp_dev\" | tr '[:upper:]' '[:lower:]'); "
-            "root_uuid=$(findmnt -n -o UUID /); "
-            "INSTALLATION_PLAN_PATH=/etc/libertix/installation-plan.json "
-            "DISK=\"/dev/$esp_pk\" WINDOWS_DISK=\"/dev/$esp_pk\" "
-            "GASLUX_NOBARA_LAB_VM_WRITE_OPT_IN=1 "
-            "bash /usr/local/lib/libertix/gaslux-nobara-efi-adapter.sh "
-            "--rollback-lab-vm --esp-mount /boot/efi --root-uuid \"$root_uuid\" "
-            f"--recovery-run-id {run_id} --esp-num \"$esp_num\" --esp-guid \"$esp_guid\"; "
-            "ROLLBACK_RC=$?; "
-            "elif [ -d /boot/efi/EFI/Libertix ]; then "
-            "bash -c 'set -euo pipefail; "
-            "rm -rf /boot/efi/EFI/Libertix; "
-            "while read -r num; do "
-            "[ -n \"$num\" ] && efibootmgr -b \"$num\" -B >/dev/null || true; "
-            "done < <(efibootmgr -v | awk \"/Libertix/ && /^Boot[0-9A-Fa-f]{4}/ {print substr(\\$1,5,4)}\"); "
-            "win_num=$(efibootmgr -v | awk \"/Windows Boot Manager/ && /^Boot[0-9A-Fa-f]{4}/ {print substr(\\$1,5,4); exit}\"); "
-            "[ -n \"$win_num\" ]; "
-            "cur_order=$(efibootmgr | awk -F\": \" \"/^BootOrder:/ {print \\$2; exit}\"); "
-            "new_order=\"$win_num\"; "
-            "IFS=\",\" read -ra parts <<< \"$cur_order\"; "
-            "for p in \"${parts[@]}\"; do "
-            "[ -n \"$p\" ] && [ \"$p\" != \"$win_num\" ] && new_order=\"$new_order,$p\"; "
-            "done; "
-            "efibootmgr -o \"$new_order\" >/dev/null; "
-            "efibootmgr --bootnext \"$win_num\" >/dev/null; "
-            "sync'; "
-            "ROLLBACK_RC=$?; "
-            "fi; "
-            f"printf 'GASLUX_%s=%s\\n' RUN_ID '{run_id}'; "
-            "printf 'GASLUX_%s=%s\\n' ROLLBACK_RC \"$ROLLBACK_RC\"; "
-            "test ! -e /boot/efi/EFI/Libertix && printf 'GASLUX_%s=1\\n' EFI_REMOVED || printf 'GASLUX_%s=0\\n' EFI_REMOVED; "
-            "efibootmgr -v | grep -Fq 'Windows Boot Manager' && printf 'GASLUX_%s=1\\n' WIN_ENTRY_OK || printf 'GASLUX_%s=0\\n' WIN_ENTRY_OK; "
-            "printf 'GASLUX_%s\\n' ROLLBACK_DONE; "
-            "if [ \"$ROLLBACK_RC\" = 0 ] && [ ! -e /boot/efi/EFI/Libertix ] && "
-            "efibootmgr -v | grep -Fq 'Windows Boot Manager'; then "
-            "printf 'GASLUX_%s\\n' ROLLBACK_OK; fi; "
-            "systemctl poweroff || poweroff"
-        )
+        console.sendline(_rollback_shell_command(run_id, run_product=run_product))
         console.read_until([b"GASLUX_ROLLBACK_DONE"], timeout_s=timeout_s)
         console.drain(0.5)
         text = console.log_path.read_text(encoding="utf-8", errors="replace")
@@ -2599,8 +2655,13 @@ def _drive_linux_phase(
         if kv_errors:
             raise HarnessError(f"Invalid rollback serial markers: {kv_errors}")
         info["rollback_exit_code"] = kv.get("GASLUX_ROLLBACK_RC", "")
+        info["rollback_mode"] = kv.get("GASLUX_ROLLBACK_MODE", "unknown")
         info["efi_removed"] = kv.get("GASLUX_EFI_REMOVED") == "1"
         info["win_entry_ok"] = kv.get("GASLUX_WIN_ENTRY_OK") == "1"
+        if run_product and info["rollback_mode"] != "transaction_adapter":
+            raise HarnessError(
+                f"Production FULL rollback refused non-transaction mode: {info['rollback_mode']!r}"
+            )
         if info["rollback_exit_code"] != "0" or not (info["efi_removed"] and info["win_entry_ok"]):
             raise HarnessError(f"Rollback verification incomplete: {info}")
         return info
@@ -3418,6 +3479,7 @@ def _run_lifecycle(args: argparse.Namespace, progress: LifecycleProgress) -> dic
                                     pkg_before=update_evidence.get("pkg_before"),
                                     pkg_after=update_evidence.get("pkg_after"),
                                     pkg_name=update_evidence.get("pkg_name"),
+                                    run_product=run_product,
                                 )
                                 if isinstance(driver_info.get("guest_auth"), dict):
                                     guest_auth_proofs.append(driver_info["guest_auth"])
