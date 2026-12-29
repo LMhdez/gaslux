@@ -7,9 +7,11 @@ revocation state. Reuses ``libertix-secure-boot-chain.py`` for shim/GRUB/
 MokManager chain verification. The collector never writes disks or firmware
 variables, and never reads private key material into evidence.
 
-Every observation is sealed with a digest and bound to the exact candidate,
-media, firmware configuration and installation transaction. Caller-supplied
-booleans are not accepted as proof by ``gaslux_secure_boot_compat``.
+The output is an unauthenticated guest observation bound to the candidate,
+media, firmware configuration and installation transaction named by the host
+runtime. A self-computed checksum is not authenticity proof. Acceptance
+requires the separate runtime receipt produced by the existing host lifecycle
+transaction binding, and caller-supplied booleans alone are never proof.
 """
 
 from __future__ import annotations
@@ -30,7 +32,8 @@ COLLECTOR_ID = "gaslux-secure-boot-observer-v1"
 EVIDENCE_SCHEMA = 1
 SECURITY_DATABASE_GUID = "d719b2cb-3d3a-4596-a3bc-dad00e67656f"
 _SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
-_TX_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{7,127}$")
+_TX_RE = re.compile(r"^[0-9a-f]{32}$")
+COLLECTION_TRUST = "guest-observation-not-authenticated"
 _BINDING_KEYS = ("candidateSha256", "mediaSha256", "firmwareConfigurationSha256", "transactionId")
 
 CHAIN_VERIFIER = Path(__file__).with_name("libertix-secure-boot-chain.py")
@@ -838,22 +841,29 @@ def _public_key(certificate: bytes | None) -> str | None:
     return hashlib.sha256(certificate).hexdigest() if certificate is not None else None
 
 
-def seal_observation(
+def finalize_observation(
     *,
     measured: dict,
     binding: dict,
+    runtime_receipt: dict,
     firmware: dict,
     trust: dict,
     chain: dict,
     measurement_evidence: dict,
     baseline: dict | None = None,
 ) -> dict:
-    """Seal measured values and evidence; used only by the collector output."""
+    """Build the measured observation; it is not self-authenticating."""
+    from gaslux_secure_boot_compat import validate_runtime_receipt
+
     binding = _validate_binding(binding)
+    receipt = validate_runtime_receipt(runtime_receipt)
+    if receipt["recovery_run_id"] != binding["transactionId"]:
+        raise ObservationError("runtime receipt transaction does not match binding")
     details = measured["details"]
     evidence = {
         "schema": EVIDENCE_SCHEMA,
         "collector": COLLECTOR_ID,
+        "collectionTrust": COLLECTION_TRUST,
         "binding": binding,
         "firmware": firmware,
         "trust": trust,
@@ -874,7 +884,6 @@ def seal_observation(
     }
     if baseline is not None:
         evidence["baseline"] = baseline
-    evidence_digest = canonical_sha256(evidence)
     observation = {
         "firmwareMode": measured["firmwareMode"],
         "secureBootEnabled": measured["secureBootEnabled"],
@@ -886,7 +895,7 @@ def seal_observation(
         "trustPreserved": measured["trustPreserved"],
         "details": details,
         "evidence": evidence,
-        "evidenceDigest": evidence_digest,
+        "runtimeReceipt": receipt,
     }
     return observation
 
@@ -895,6 +904,7 @@ def collect_observation(
     *,
     distribution_id: str,
     binding: dict,
+    runtime_receipt: dict,
     efivarfs: Path = Path("/sys/firmware/efi/efivars"),
     root: Path = Path("/"),
     esp: Path | None = None,
@@ -1130,9 +1140,10 @@ def collect_observation(
         "trustPreserved": trust_preserved,
         "details": details,
     }
-    return seal_observation(
+    return finalize_observation(
         measured=measured,
         binding=binding,
+        runtime_receipt=runtime_receipt,
         firmware=firmware,
         trust=trust,
         chain=chain,
@@ -1169,6 +1180,7 @@ def parse_args() -> argparse.Namespace:
     observe.add_argument("--firmware-config-sha256", default=None)
     observe.add_argument("--firmware-config", default=None)
     observe.add_argument("--transaction-id", required=True)
+    observe.add_argument("--runtime-receipt", required=True)
     observe.add_argument("--openssl", default="openssl")
     observe.add_argument("--sbverify", default="sbverify")
     observe.add_argument("--mokutil", default="mokutil")
@@ -1229,9 +1241,14 @@ def main() -> int:
             if not baseline_path.is_file() or baseline_path.is_symlink():
                 raise ObservationError("baseline file is missing or unsafe")
             baseline = json.loads(baseline_path.read_text(encoding="utf-8"))
+        receipt_path = Path(args.runtime_receipt)
+        if not receipt_path.is_file() or receipt_path.is_symlink():
+            raise ObservationError("runtime receipt file is missing or unsafe")
+        runtime_receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
         observation = collect_observation(
             distribution_id=args.distribution,
             binding=binding,
+            runtime_receipt=runtime_receipt,
             efivarfs=Path(args.efivarfs),
             root=Path(args.root),
             esp=Path(args.esp) if args.esp else None,

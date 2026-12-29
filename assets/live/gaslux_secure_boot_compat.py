@@ -197,11 +197,39 @@ _MICROSOFT_SHIM_MSG = (
 _MICROSOFT_AUTHORITY_RE = re.compile(r"^(2011|2023)$")
 _SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 _UUID_RE = re.compile(r"^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$")
-_TX_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{7,127}$")
+_TX_RE = re.compile(r"^[0-9a-f]{32}$")
+_RUN_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
+_PHASE_RE = re.compile(r"^[a-z][a-z0-9_]{2,31}$")
 _EFI_DIR_RE = re.compile(r"^efi/[a-z0-9][a-z0-9._-]{0,63}$")
 _COLLECTOR_ID = "gaslux-secure-boot-observer-v1"
 _BINDING_KEYS = frozenset(
     {"candidateSha256", "mediaSha256", "firmwareConfigurationSha256", "transactionId"}
+)
+_RUNTIME_RECEIPT_SCHEMA = "gaslux-vm-transaction-binding-v1"
+_RUNTIME_RECEIPT_KEYS = frozenset(
+    {
+        "schema",
+        "run_id",
+        "baseline_phase",
+        "compared_phase",
+        "recovery_run_id",
+        "transaction_sha256",
+        "plan_sha256",
+        "ledger_sha256",
+        "baseline_sha256",
+        "binding_sha256",
+        "guest_authenticated",
+    }
+)
+_RUNTIME_RECEIPT_DIGEST_FIELDS = (
+    "run_id",
+    "baseline_phase",
+    "compared_phase",
+    "recovery_run_id",
+    "transaction_sha256",
+    "plan_sha256",
+    "ledger_sha256",
+    "baseline_sha256",
 )
 
 _OBSERVATION_KEYS = frozenset(
@@ -216,7 +244,7 @@ _OBSERVATION_KEYS = frozenset(
         "trustPreserved",
         "details",
         "evidence",
-        "evidenceDigest",
+        "runtimeReceipt",
     }
 )
 
@@ -248,18 +276,76 @@ def _validate_binding(binding: object) -> dict:
     return binding
 
 
+def runtime_receipt_digest(receipt: dict) -> str:
+    """Recompute the existing guest_seed transaction-binding digest."""
+    canonical = "\n".join(str(receipt[field]) for field in _RUNTIME_RECEIPT_DIGEST_FIELDS)
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+def validate_runtime_receipt(receipt: object) -> dict:
+    """Validate the receipt shape produced by the existing VM runtime binding.
+
+    This receipt comes from ``gaslux_vm_guest_seed.TransactionBinding.receipt()``
+    after the existing host lifecycle runtime verified two independent guest
+    storage snapshots. It is separate from the observer's own measurements and
+    from its self-computed checksums. The receipt honestly keeps
+    ``guest_authenticated=false``; trust comes from the host runtime that
+    produced it, not from a hash inside the observation.
+    """
+    if type(receipt) is not dict or set(receipt) != _RUNTIME_RECEIPT_KEYS:
+        raise SecureBootObservationError("runtime receipt is missing or has wrong keys")
+    if receipt["schema"] != _RUNTIME_RECEIPT_SCHEMA:
+        raise SecureBootObservationError("runtime receipt schema is invalid")
+    if receipt["guest_authenticated"] is not False:
+        raise SecureBootObservationError("runtime receipt cannot claim guest authentication")
+    if type(receipt["run_id"]) is not str or not _RUN_ID_RE.fullmatch(receipt["run_id"]):
+        raise SecureBootObservationError("runtime receipt run_id is invalid")
+    for field in ("baseline_phase", "compared_phase"):
+        if type(receipt[field]) is not str or not _PHASE_RE.fullmatch(receipt[field]):
+            raise SecureBootObservationError(f"runtime receipt {field} is invalid")
+    if receipt["baseline_phase"] != "baseline" or receipt["compared_phase"] == "baseline":
+        raise SecureBootObservationError("runtime receipt phases are invalid")
+    if type(receipt["recovery_run_id"]) is not str or not _TX_RE.fullmatch(
+        receipt["recovery_run_id"]
+    ):
+        raise SecureBootObservationError("runtime receipt recovery_run_id is invalid")
+    for field in (
+        "transaction_sha256",
+        "plan_sha256",
+        "ledger_sha256",
+        "baseline_sha256",
+        "binding_sha256",
+    ):
+        if type(receipt[field]) is not str or not _SHA256_RE.fullmatch(receipt[field]):
+            raise SecureBootObservationError(f"runtime receipt {field} is invalid")
+    if receipt["binding_sha256"] != runtime_receipt_digest(receipt):
+        raise SecureBootObservationError("runtime receipt binding digest mismatch")
+    return receipt
+
+
 def verify_observation_evidence(observation: object, *, expected_binding: object = None) -> dict:
-    """Verify measured evidence, digest and plan binding; reject forged booleans."""
+    """Validate measured values against the independent host runtime receipt.
+
+    The observer does not authenticate itself. A hash inside the observation is
+    only consistency, not proof. Acceptance requires the separate runtime
+    receipt produced by the existing VM runtime transaction binding, and that
+    receipt must name the same transaction as the observation.
+    """
     if type(observation) is not dict or set(observation) != _OBSERVATION_KEYS:
         raise SecureBootObservationError("observation must have the exact contract keys")
     evidence = observation["evidence"]
     if type(evidence) is not dict:
         raise SecureBootObservationError("observation lacks measured evidence")
-    if observation["evidenceDigest"] != _canonical_sha256(evidence):
-        raise SecureBootObservationError("observation evidence digest mismatch")
     if evidence.get("schema") != 1 or evidence.get("collector") != _COLLECTOR_ID:
         raise SecureBootObservationError("observation was not produced by the read-only collector")
+    if evidence.get("collectionTrust") != "guest-observation-not-authenticated":
+        raise SecureBootObservationError("observation trust label is missing")
     binding = _validate_binding(evidence.get("binding"))
+    runtime_receipt = validate_runtime_receipt(observation.get("runtimeReceipt"))
+    if runtime_receipt["recovery_run_id"] != binding["transactionId"]:
+        raise SecureBootObservationError(
+            "observation transaction contradicts independent runtime receipt"
+        )
     if expected_binding is not None:
         if type(expected_binding) is not dict:
             raise SecureBootObservationError("expected binding must be a dict")
@@ -966,14 +1052,9 @@ _SECURE_BOOT_ADMISSION = {
     "q4os": {
         "upstreamSupport": True,
         "implementedSupport": True,
-        "laboratoryVerified": True,
+        "laboratoryVerified": False,
         "productionCertified": False,
         "productionEligible": False,
-        "laboratoryEvidenceRun": "52551526994",
-        "laboratoryEvidenceCommit": "c12d0136b21e6f70fbfb9853af3b41580b3bb365",
-        "laboratoryEvidenceArtifactSha256": (
-            "8555cbd285cb468cada4ddc2806c510b48ee64e16ece13e485228aaac0237fd9"
-        ),
     },
     "bazzite": {
         "upstreamSupport": True,

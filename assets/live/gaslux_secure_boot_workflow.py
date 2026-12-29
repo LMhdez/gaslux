@@ -21,7 +21,7 @@ from gaslux_secure_boot_compat import (
 )
 from gaslux_secure_boot_observer import collect_observation
 
-_TX_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{7,127}$")
+_TX_RE = re.compile(r"^[0-9a-f]{32}$")
 _CONFIRMATION_KEYS = frozenset(
     {
         "confirmedByUser",
@@ -207,6 +207,7 @@ def verify_after_reboot(
     distribution_id: str,
     *,
     binding: dict,
+    runtime_receipt: dict,
     baseline: dict,
     collector_kwargs: dict | None = None,
 ) -> dict:
@@ -215,6 +216,7 @@ def verify_after_reboot(
     observation = collect_observation(
         distribution_id=distribution_id,
         binding=binding,
+        runtime_receipt=runtime_receipt,
         baseline=baseline,
         **kwargs,
     )
@@ -226,7 +228,7 @@ def verify_after_reboot(
         "reasonCode": assessment["reasonCode"],
         "compatible": assessment["compatible"],
         "binding": dict(binding),
-        "observationDigest": observation["evidenceDigest"],
+        "runtimeReceipt": observation["runtimeReceipt"],
         "requiresExplicitUserConfirmation": assessment.get(
             "requiresExplicitUserConfirmation", False
         ),

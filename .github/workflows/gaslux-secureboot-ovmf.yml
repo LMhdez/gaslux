@@ -57,9 +57,9 @@ jobs:
             auto_tests/tests/test_secure_boot_chain.py
 
   ovmf_q4os_debian_chain:
-    name: OVMF Secure Boot - Q4OS/Debian signed chain positive and tampered negative
+    name: OVMF Secure Boot - Q4OS/Debian signed chain, enforcement and signed update
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 30
     permissions:
       contents: read
     steps:
@@ -72,7 +72,7 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends \
             busybox-static ca-certificates cpio curl dosfstools gdisk gzip mtools \
-            ovmf qemu-system-x86 sbsigntool xz-utils
+            ovmf qemu-system-x86 sbsigntool xz-utils zstd
           if [[ -c /dev/kvm ]]; then
             sudo chgrp "$(id -gn)" /dev/kvm
             sudo chmod g+rw /dev/kvm
@@ -121,10 +121,25 @@ jobs:
           mok="$(find "$work/root" -name mmx64.efi.signed | head -n 1 || true)"
           kernel="$(find "$work/root/boot" -name 'vmlinuz-*' | head -n 1)"
           grub_modules="$(find "$work/root/usr/lib/grub" -maxdepth 1 -type d -name 'x86_64-efi' | head -n 1)"
+          rt_meta="$(pkg_filename linux-image-rt-amd64)"
+          test -n "$rt_meta"
+          curl -fsSL --retry 3 --retry-delay 3 "$base/$rt_meta" -o linux-rt-meta.deb
+          rt_kernel_pkg="$(dpkg-deb -f linux-rt-meta.deb Depends \
+            | tr ',' '\n' | sed 's/^ *//' \
+            | grep -oE '^linux-image-[0-9][^ ]*' | head -n 1)"
+          test -n "$rt_kernel_pkg"
+          rt_kernel_file="$(pkg_filename "$rt_kernel_pkg")"
+          test -n "$rt_kernel_file"
+          curl -fsSL --retry 3 --retry-delay 3 "$base/$rt_kernel_file" -o update-kernel.deb
+          mkdir -p "$work/root-update"
+          dpkg-deb -x update-kernel.deb "$work/root-update"
+          updated_kernel="$(find "$work/root-update/boot" -name 'vmlinuz-*' | head -n 1)"
+          test -s "$updated_kernel"
+          test "$(sha256sum "$kernel" | cut -d' ' -f1)" != "$(sha256sum "$updated_kernel" | cut -d' ' -f1)"
           test -s "$shim" && test -s "$grub" && test -s "$kernel" && test -d "$grub_modules"
           printf 'shim=%s\ngrub=%s\nmok=%s\nkernel=%s\n' "$shim" "$grub" "$mok" "$kernel" \
             | tee "$work/evidence/artifacts.txt"
-          for artifact in "$shim" "$grub" "$kernel"; do
+          for artifact in "$shim" "$grub" "$kernel" "$updated_kernel"; do
             echo "== $artifact ==" >> "$work/evidence/sbverify.txt"
             sbverify --list "$artifact" >> "$work/evidence/sbverify.txt" 2>&1 || true
             sha256sum "$artifact" >> "$work/evidence/artifact-sha256.txt"
@@ -137,16 +152,43 @@ jobs:
           sudo chmod 600 "$work/initrd/dev/console"
           sudo mknod "$work/initrd/dev/null" c 1 3
           sudo chmod 666 "$work/initrd/dev/null"
-          for app in sh mount mkdir sleep poweroff reboot cat echo; do
+          for app in sh mount mkdir sleep poweroff reboot cat echo dd od tr insmod; do
             ln -s /bin/busybox "$work/initrd/bin/$app"
           done
+          efivarfs_module="$(find "$work/root/lib/modules" -path '*/efivarfs/efivarfs.ko*' | head -n 1 || true)"
+          if [[ -n "$efivarfs_module" ]]; then
+            case "$efivarfs_module" in
+              *.xz) xz -dc "$efivarfs_module" > "$work/initrd/efivarfs.ko" ;;
+              *.zst) zstd -dc "$efivarfs_module" > "$work/initrd/efivarfs.ko" ;;
+              *) cp "$efivarfs_module" "$work/initrd/efivarfs.ko" ;;
+            esac
+          fi
           cat > "$work/initrd/init" <<'EOF'
           #!/bin/busybox sh
           /bin/mount -t proc proc /proc
           /bin/mount -t sysfs sysfs /sys
           /bin/mount -t devtmpfs devtmpfs /dev 2>/dev/null || true
+          [ -f /efivarfs.ko ] && /bin/insmod /efivarfs.ko 2>/dev/null || true
+          mkdir -p /sys/firmware/efi/efivars /sys/kernel/security
+          mount -t efivarfs efivarfs /sys/firmware/efi/efivars 2>/dev/null || true
+          mount -t securityfs securityfs /sys/kernel/security 2>/dev/null || true
+          efi_byte() {
+            for f in /sys/firmware/efi/efivars/"$1"-8be4df61-93ca-11d2-aa0d-00e098032b8c; do
+              [ -f "$f" ] || continue
+              dd if="$f" bs=1 skip=4 count=1 2>/dev/null | od -An -tu1 | tr -d ' \n'
+              return 0
+            done
+            echo missing
+          }
+          sb=$(efi_byte SecureBoot)
+          sm=$(efi_byte SetupMode)
+          lockdown=$(cat /sys/kernel/security/lockdown 2>/dev/null || echo unavailable)
           /bin/echo "GASLUX_GUEST_BOOTED=1"
           /bin/echo "GASLUX_GUEST_KERNEL=$(/bin/cat /proc/sys/kernel/osrelease)"
+          /bin/echo "GASLUX_GUEST_BOOT_ID=$(cat /proc/sys/kernel/random/boot_id)"
+          /bin/echo "GASLUX_FIRMWARE_SECUREBOOT=$sb"
+          /bin/echo "GASLUX_FIRMWARE_SETUPMODE=$sm"
+          /bin/echo "GASLUX_KERNEL_LOCKDOWN=$lockdown"
           /bin/sleep 1
           /bin/poweroff -f
           EOF
@@ -198,6 +240,10 @@ jobs:
           cp "$grub" "$work/grub-tampered.efi"
           printf 'tampered' >> "$work/grub-tampered.efi"
           make_disk "$work/tampered.img" "$work/grub-tampered.efi"
+          cp "$work/positive.img" "$work/updated.img"
+          mcopy -o -i "$work/efi-part.img" "$updated_kernel" ::/vmlinuz
+          dd if="$work/efi-part.img" of="$work/updated.img" bs=512 seek=2048 \
+            conv=notrunc status=none
 
           run_qemu() {
             local disk="$1" vars_template="$2" serial="$3" timeout_s="$4"
@@ -208,6 +254,8 @@ jobs:
               -machine q35,smm=on -accel "$accel" -m 4096 -smp 2 \
               -display none -monitor none -no-reboot -nic none \
               -serial "file:$serial" -boot order=c \
+              -global isa-debugcon.iobase=0x402 \
+              -debugcon "file:${serial%.serial}.ovmf-debug.log" \
               -global driver=cfi.pflash01,property=secure,value=on \
               -drive if=pflash,format=raw,unit=0,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.secboot.fd \
               -drive if=pflash,format=raw,unit=1,file="$work/vars.fd" \
@@ -223,14 +271,24 @@ jobs:
             echo "::error title=$title::$tail_text"
           }
 
+          require_positive_enforcement() {
+            local serial="$1" label="$2"
+            if ! grep -aFq 'GASLUX_GUEST_BOOTED=1' "$serial" \
+              || ! grep -aFq 'GASLUX_FIRMWARE_SECUREBOOT=1' "$serial" \
+              || ! grep -aFq 'GASLUX_FIRMWARE_SETUPMODE=0' "$serial" \
+              || ! grep -aEq '^GASLUX_KERNEL_LOCKDOWN=.*\[(integrity|confidentiality)\]' "$serial" \
+              || ! grep -aEq '^GASLUX_GUEST_KERNEL=' "$serial"; then
+              annotate_failure "$label" "$serial"
+              exit 1
+            fi
+          }
+
           echo "Starting positive OVMF Secure Boot boot"
           run_qemu "$work/positive.img" /usr/share/OVMF/OVMF_VARS_4M.ms.fd \
             "$work/evidence/positive.serial" 150
-          if ! grep -aFq 'GASLUX_GUEST_BOOTED=1' "$work/evidence/positive.serial"; then
-            annotate_failure "positive-boot-failed" "$work/evidence/positive.serial"
-            exit 1
-          fi
-          echo "PASS: signed Debian shim/GRUB/kernel booted under OVMF Secure Boot"
+          require_positive_enforcement "$work/evidence/positive.serial" positive-enforcement-evidence-missing
+          positive_kernel="$(grep -aoE '^GASLUX_GUEST_KERNEL=.*' "$work/evidence/positive.serial" | head -n 1)"
+          echo "PASS: signed Debian shim/GRUB/kernel booted with measured SecureBoot=1, SetupMode=0 and kernel lockdown"
 
           echo "Starting negative tampered-GRUB OVMF Secure Boot boot"
           run_qemu "$work/tampered.img" /usr/share/OVMF/OVMF_VARS_4M.ms.fd \
@@ -239,22 +297,48 @@ jobs:
             annotate_failure "tampered-boot-accepted" "$work/evidence/tampered.serial"
             exit 1
           fi
-          echo "PASS: tampered GRUB was rejected under OVMF Secure Boot"
-
-          echo "Starting Secure Boot disabled firmware-state observation"
-          run_qemu "$work/positive.img" /usr/share/OVMF/OVMF_VARS_4M.fd \
-            "$work/evidence/disabled.serial" 120
-          if ! grep -aFq 'GASLUX_GUEST_BOOTED=1' "$work/evidence/disabled.serial"; then
-            annotate_failure "disabled-boot-failed" "$work/evidence/disabled.serial"
+          if ! grep -aEiq 'Verification failed|Security Violation|Security Policy Violation|Access Denied|invalid signature|image failed|failed.*security' \
+            "$work/evidence/tampered.serial"; then
+            annotate_failure "tampered-rejection-evidence-missing" "$work/evidence/tampered.serial"
             exit 1
           fi
-          echo "PASS: Secure Boot disabled firmware boot completed for Pop!_OS rejection checks"
+          echo "PASS: firmware/shim emitted explicit verification rejection for tampered GRUB"
+
+          echo "Starting Secure Boot disabled control boot with the same tampered image"
+          run_qemu "$work/tampered.img" /usr/share/OVMF/OVMF_VARS_4M.fd \
+            "$work/evidence/disabled.serial" 120
+          if ! grep -aFq 'GASLUX_GUEST_BOOTED=1' "$work/evidence/disabled.serial" \
+            || ! grep -aFq 'GASLUX_FIRMWARE_SECUREBOOT=0' "$work/evidence/disabled.serial"; then
+            annotate_failure "disabled-control-failed" "$work/evidence/disabled.serial"
+            exit 1
+          fi
+          echo "PASS: same tampered image booted when firmware reported Secure Boot disabled"
+
+          echo "Starting signed Debian kernel package update boot under OVMF Secure Boot"
+          run_qemu "$work/updated.img" /usr/share/OVMF/OVMF_VARS_4M.ms.fd \
+            "$work/evidence/updated.serial" 150
+          require_positive_enforcement "$work/evidence/updated.serial" update-enforcement-evidence-missing
+          updated_boot_kernel="$(grep -aoE '^GASLUX_GUEST_KERNEL=.*' "$work/evidence/updated.serial" | head -n 1)"
+          if [[ -z "$updated_boot_kernel" || "$updated_boot_kernel" = "$positive_kernel" ]]; then
+            annotate_failure "update-kernel-not-active" "$work/evidence/updated.serial"
+            exit 1
+          fi
+          echo "PASS: updated signed Debian kernel package booted with SecureBoot=1 and kernel lockdown"
           {
             echo "run_id=${GITHUB_RUN_ID}"
             echo "head_sha=${GITHUB_SHA}"
             echo "positive_marker=$(grep -ao 'GASLUX_GUEST_BOOTED=1' "$work/evidence/positive.serial" | head -n 1)"
+            echo "positive_kernel=$positive_kernel"
+            echo "positive_secureboot=$(grep -ao 'GASLUX_FIRMWARE_SECUREBOOT=[01]' "$work/evidence/positive.serial" | head -n 1)"
+            echo "positive_setupmode=$(grep -ao 'GASLUX_FIRMWARE_SETUPMODE=[01]' "$work/evidence/positive.serial" | head -n 1)"
+            echo "positive_lockdown=$(grep -ao 'GASLUX_KERNEL_LOCKDOWN=.*' "$work/evidence/positive.serial" | head -n 1)"
             echo "tampered_marker_count=$(grep -ac 'GASLUX_GUEST_BOOTED=1' "$work/evidence/tampered.serial" || true)"
+            echo "tampered_rejection=$(grep -aEio 'Verification failed|Security Violation|Security Policy Violation|Access Denied|invalid signature|image failed|failed.*security' "$work/evidence/tampered.serial" | head -n 1)"
             echo "disabled_marker=$(grep -ao 'GASLUX_GUEST_BOOTED=1' "$work/evidence/disabled.serial" | head -n 1)"
+            echo "disabled_secureboot=$(grep -ao 'GASLUX_FIRMWARE_SECUREBOOT=[01]' "$work/evidence/disabled.serial" | head -n 1)"
+            echo "updated_kernel=$updated_boot_kernel"
+            echo "updated_secureboot=$(grep -ao 'GASLUX_FIRMWARE_SECUREBOOT=[01]' "$work/evidence/updated.serial" | head -n 1)"
+            echo "updated_lockdown=$(grep -ao 'GASLUX_KERNEL_LOCKDOWN=.*' "$work/evidence/updated.serial" | head -n 1)"
           } > "$work/evidence/summary.txt"
           cat "$work/evidence/summary.txt"
       - name: Upload real OVMF Secure Boot evidence

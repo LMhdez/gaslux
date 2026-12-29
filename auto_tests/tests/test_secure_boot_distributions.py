@@ -43,13 +43,57 @@ BINDING = {
     "candidateSha256": "1" * 64,
     "mediaSha256": "2" * 64,
     "firmwareConfigurationSha256": "3" * 64,
-    "transactionId": "gaslux-tx-0001",
+    "transactionId": "1a" * 16,
 }
 SECURITY_DATABASE_GUID = "d719b2cb-3d3a-4596-a3bc-dad00e67656f"
 
 
-def seal_test_observation(observation: dict, binding: dict | None = None) -> dict:
-    """Replicate collector sealing for pure assessment tests."""
+def runtime_receipt(
+    binding: dict | None = None,
+    *,
+    recovery_run_id: str | None = None,
+    guest_authenticated: bool = False,
+    run_id: str = "gaslux-run-0001",
+    compared_phase: str = "return",
+) -> dict:
+    """Build the existing gaslux-vm-transaction-binding-v1 host receipt."""
+    observed = dict(binding or BINDING)
+    receipt = {
+        "schema": "gaslux-vm-transaction-binding-v1",
+        "run_id": run_id,
+        "baseline_phase": "baseline",
+        "compared_phase": compared_phase,
+        "recovery_run_id": recovery_run_id or observed["transactionId"],
+        "transaction_sha256": "4" * 64,
+        "plan_sha256": observed["candidateSha256"],
+        "ledger_sha256": "5" * 64,
+        "baseline_sha256": observed["firmwareConfigurationSha256"],
+        "guest_authenticated": guest_authenticated,
+    }
+    canonical = "\n".join(
+        str(receipt[field])
+        for field in (
+            "run_id",
+            "baseline_phase",
+            "compared_phase",
+            "recovery_run_id",
+            "transaction_sha256",
+            "plan_sha256",
+            "ledger_sha256",
+            "baseline_sha256",
+        )
+    )
+    receipt["binding_sha256"] = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+    return receipt
+
+
+def seal_test_observation(
+    observation: dict,
+    binding: dict | None = None,
+    *,
+    receipt: dict | None = None,
+) -> dict:
+    """Add measured evidence and the separate host runtime receipt."""
     observed_binding = dict(binding or BINDING)
     artifacts = observation["artifactsVerified"]
     chain = {
@@ -85,6 +129,7 @@ def seal_test_observation(observation: dict, binding: dict | None = None) -> dic
     evidence = {
         "schema": 1,
         "collector": observer.COLLECTOR_ID,
+        "collectionTrust": observer.COLLECTION_TRUST,
         "binding": observed_binding,
         "firmware": {"mode": observation["firmwareMode"]},
         "trust": trust,
@@ -94,7 +139,7 @@ def seal_test_observation(observation: dict, binding: dict | None = None) -> dic
         "measured": measured,
     }
     observation["evidence"] = evidence
-    observation["evidenceDigest"] = observer.canonical_sha256(evidence)
+    observation["runtimeReceipt"] = receipt or runtime_receipt(observed_binding)
     return observation
 
 
@@ -324,6 +369,7 @@ def test_real_observer_collects_bound_q4os_evidence(tmp_path: Path) -> None:
     observation = observer.collect_observation(
         distribution_id="q4os",
         binding=BINDING,
+        runtime_receipt=runtime_receipt(),
         efivarfs=efivars,
         root=root,
         esp=esp,
@@ -348,7 +394,7 @@ def test_real_observer_collects_bound_q4os_evidence(tmp_path: Path) -> None:
     assert result["state"] == "enabled-trusted"
     with pytest.raises(sb.SecureBootObservationError):
         sb.assess_secure_boot(
-            "q4os", observation, expected_binding={**BINDING, "transactionId": "gaslux-other-0001"}
+            "q4os", observation, expected_binding={**BINDING, "transactionId": "2b" * 16}
         )
 
 
@@ -372,6 +418,7 @@ def test_observer_rejects_forged_booleans_and_unbacked_evidence(tmp_path: Path) 
     observation = observer.collect_observation(
         distribution_id="q4os",
         binding=BINDING,
+        runtime_receipt=runtime_receipt(),
         efivarfs=efivars,
         root=root,
         esp=esp,
@@ -393,14 +440,24 @@ def test_observer_rejects_forged_booleans_and_unbacked_evidence(tmp_path: Path) 
     forged_chain["evidence"]["chain"]["verified"] = False
     forged_chain["evidence"]["chain"]["status"] = "failed"
     forged_chain["evidence"]["measured"]["artifactsVerified"] = True
-    forged_chain["evidenceDigest"] = observer.canonical_sha256(forged_chain["evidence"])
     with pytest.raises(sb.SecureBootObservationError):
         sb.assess_secure_boot("q4os", forged_chain)
     stripped = copy.deepcopy(observation)
-    stripped.pop("evidence")
-    stripped.pop("evidenceDigest")
+    stripped.pop("runtimeReceipt")
     with pytest.raises(sb.SecureBootObservationError):
         sb.assess_secure_boot("q4os", stripped)
+    mismatched = copy.deepcopy(observation)
+    mismatched["runtimeReceipt"] = runtime_receipt(recovery_run_id="2b" * 16)
+    with pytest.raises(sb.SecureBootObservationError):
+        sb.assess_secure_boot("q4os", mismatched)
+    self_authenticated = copy.deepcopy(observation)
+    self_authenticated["runtimeReceipt"] = runtime_receipt(guest_authenticated=True)
+    with pytest.raises(sb.SecureBootObservationError):
+        sb.assess_secure_boot("q4os", self_authenticated)
+    no_trust_label = copy.deepcopy(observation)
+    del no_trust_label["evidence"]["collectionTrust"]
+    with pytest.raises(sb.SecureBootObservationError):
+        sb.assess_secure_boot("q4os", no_trust_label)
 
 
 @pytest.mark.parametrize("distribution_id", ["nobara", "q4os", "bazzite", "cachyos", "popos"])
@@ -704,7 +761,7 @@ def test_provisioning_reuses_assessments_for_active_secure_boot() -> None:
         plan_target_provisioning(
             **args,
             secure_boot_observation=nobara_ready(),
-            secure_boot_binding={**BINDING, "transactionId": "gaslux-other-0001"},
+            secure_boot_binding={**BINDING, "transactionId": "2b" * 16},
         )
     # Pop!_OS stays fail-closed even with an observation.
     pop_args = dict(
@@ -1083,14 +1140,10 @@ def test_admission_distinguishes_upstream_implementation_lab_and_production() ->
         admission = sb.secure_boot_admission(distribution_id)
         assert admission["upstreamSupport"] is True
         assert admission["implementedSupport"] is True
-        assert admission["laboratoryVerified"] is (distribution_id == "q4os")
+        assert admission["laboratoryVerified"] is False
         assert admission["productionCertified"] is False
         assert admission["productionEligibilityRelaxed"] is False
-    q4os_evidence = sb.secure_boot_admission("q4os")["laboratoryEvidence"]
-    assert q4os_evidence["runId"] == "52551526994"
-    assert q4os_evidence["artifactSha256"] == (
-        "8555cbd285cb468cada4ddc2806c510b48ee64e16ece13e485228aaac0237fd9"
-    )
+        assert admission["laboratoryEvidence"]["runId"] is None
     for distribution_id in ("mint", "zorin"):
         assert sb.secure_boot_admission(distribution_id)["productionCertified"] is True
 
