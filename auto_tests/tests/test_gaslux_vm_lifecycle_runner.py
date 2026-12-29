@@ -2581,6 +2581,26 @@ class MiniIsoInstallResultTests(unittest.TestCase):
             with self.assertRaises(runner.HarnessError):
                 runner.wait_for_mini_iso_install_result(log, timeout_seconds=0.1)
 
+            # Verify console.drain() is pumped on each poll iteration when provided.
+            log.write_text("", encoding="utf-8")
+            drain_calls = []
+
+            class _FakeConsole:
+                def drain(self, _timeout_s):
+                    drain_calls.append(1)
+                    if len(drain_calls) == 2:
+                        log.write_text(
+                            "LIBERTIX_INSTALL_STAGE=installer-success\nLIBERTIX_INSTALL_RC=0\n",
+                            encoding="utf-8",
+                        )
+
+            ok3, _matched3, missing3 = runner.wait_for_mini_iso_install_result(
+                log, timeout_seconds=2.0, console=_FakeConsole(), poll_interval=0.05
+            )
+            self.assertTrue(ok3)
+            self.assertEqual(missing3, [])
+            self.assertEqual(len(drain_calls), 2)
+
 
 class FirstBootSettleResetTests(unittest.TestCase):
     def test_allowed_windows_settle_resets_requires_strict_ordered_proof(self):

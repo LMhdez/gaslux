@@ -1602,17 +1602,22 @@ def wait_for_mini_iso_install_result(
     *,
     timeout_seconds: float,
     proc: subprocess.Popen[Any] | None = None,
-    poll_interval: float = 1.0,
+    console: SerialConsole | None = None,
+    poll_interval: float = 0.5,
 ) -> tuple[bool, list[str], list[str]]:
     """Wait for the real Libertix mini-ISO automatic installer completion on serial.
 
     The mini-ISO disables serial-getty@ttyS0 and runs /libertix-install.sh via
     libertix-runner-main.sh, emitting LIBERTIX_INSTALL_STAGE=installer-success
     and LIBERTIX_INSTALL_RC=0 before calling sync + reboot -f.
+    When stdout is piped through a SerialConsole, pumps console.drain() on each
+    iteration so bytes are flushed into serial_log.
     """
     required = ("LIBERTIX_INSTALL_STAGE=installer-success", "LIBERTIX_INSTALL_RC=0")
     deadline = time.monotonic() + max(0.0, timeout_seconds)
     while True:
+        if console is not None:
+            console.drain(min(poll_interval, max(0.05, deadline - time.monotonic())))
         text = serial_log.read_text(encoding="utf-8", errors="replace") if serial_log.exists() else ""
         lines = {
             raw.strip("\r")
@@ -1629,7 +1634,8 @@ def wait_for_mini_iso_install_result(
             return False, matched, missing
         if time.monotonic() >= deadline:
             return False, matched, missing
-        time.sleep(min(poll_interval, max(0.05, deadline - time.monotonic())))
+        if console is None:
+            time.sleep(min(poll_interval, max(0.05, deadline - time.monotonic())))
 
 
 def wait_for_serial_markers(
@@ -2498,6 +2504,7 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
                                         serial_log,
                                         timeout_seconds=args.phase_timeout_seconds,
                                         proc=proc,
+                                        console=console,
                                     )
                                 )
                                 if not ok_mini:
