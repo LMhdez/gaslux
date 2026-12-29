@@ -1849,3 +1849,26 @@ Unattended session 0:
   plan's own system disk.
 - Timeouts stay as they are: 3600 s product deadline, 4200 s phase deadline,
   240 min job timeout. The real values are only proven in the protected run.
+
+### Protected FULL receipt gate (2026-12-29 UTC)
+
+At main `955f7c1c206d1e007c917a8b174b1175a57246e6`, the final FULL receipt
+check piped the preceding boolean conjunction into jq's `all` instead of
+checking checkpoint steps. The local repair scopes that pipe to the checkpoint
+steps and requires a nonempty array of individually verified entries. All other
+FULL checks and the baseline-only contract are unchanged. The workflow test
+runs the actual jq command against synthetic receipts; it does not run a VM.
+The PR contract step fails if jq is absent or either unittest command fails.
+
+LMHDEZ's [prior baseline receipt](https://github.com/LMhdez/gaslux/actions/runs/52615585593/artifacts/18187344589)
+recorded a Windows collector stall before product execution.
+[Run 52632635771, attempt 1](https://github.com/LMhdez/gaslux/actions/runs/52632635771)
+passed the protected Mint / Windows 11 UEFI/GPT baseline gate at 23:29:38 UTC.
+The [public receipt](https://github.com/LMhdez/gaslux/actions/runs/52632635771/artifacts/18192917671)
+archive SHA-256 is `e97d83ae6e16fc5d047250cf80273d81047ae5005f721feab354e1924deab6f9`.
+The receipt binds to the main SHA above and records verified Windows boot,
+network isolation and the pre-Linux checkpoint, plus execution of the
+SHA-bound product, a consumed product acknowledgment and exit code 0.
+All five downstream phases were skipped. `full_lifecycle_verified` is
+false: this is not Linux installation, Windows return, recovery or release
+evidence. The local FULL repair was not used by this baseline run.
