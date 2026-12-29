@@ -264,8 +264,12 @@ EOF
             --recheck
         [ -f /mnt/target/usr/lib/shim/shimx64.efi.signed ] || \
             die "Official Debian signed shimx64.efi.signed is missing from target"
+        [ -f /mnt/target/usr/lib/grub/x86_64-efi-signed/grubx64.efi.signed ] || \
+            die "Official Debian signed grubx64.efi.signed is missing from target"
         run_logged cp -f /mnt/target/usr/lib/shim/shimx64.efi.signed \
             "$Q4OS_EFI_OWNER_DIR/shimx64.efi"
+        run_logged cp -f /mnt/target/usr/lib/grub/x86_64-efi-signed/grubx64.efi.signed \
+            "$Q4OS_EFI_OWNER_DIR/grubx64.efi"
         [ -f "$Q4OS_EFI_OWNER_DIR/shimx64.efi" ] || \
             die "Failed to install signed shim into $Q4OS_EFI_OWNER_DIR"
         if [ -f /mnt/target/usr/lib/shim/mmx64.efi.signed ]; then

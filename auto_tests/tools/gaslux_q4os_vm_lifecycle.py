@@ -245,7 +245,7 @@ def _create_target_and_seed(work: Path, kernel_path: str, initrd_path: str, pass
         "chmod +x \"$GASLUX_LIB_DIR\"/*.sh \"$GASLUX_LIB_DIR\"/*.py\n"
         "export GASLUX_DISPOSABLE_VM=I_ACCEPT_DISPOSABLE_VM_ONLY\n"
         "export GASLUX_Q4OS_SERIAL_CONSOLE=1\n"
-        "export GASLUX_Q4OS_SIGNED_CHAIN=1\n"
+        "export GASLUX_Q4OS_SIGNED_CHAIN=true\n"
         "export LIBERTIX_FIRMWARE_MODE=uefi\n"
         "export SECURE_BOOT_ENABLED=false\n"
         f"export RECOVERY_RUN_ID='{run_id}'\n"

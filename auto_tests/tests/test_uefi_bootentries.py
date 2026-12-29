@@ -80,3 +80,18 @@ def test_generic_partition_entry_is_not_a_windows_or_libertix_match(
         )
         == []
     )
+
+
+def test_arch_efibootmgr_bare_loader_path_matches(bootentries_module: ModuleType) -> None:
+    current_guid = "fbdd6a10-f0c8-41bb-bedf-a53672f89912"
+    entry = (
+        f"Boot0004* Gaslux-CachyOS\tHD(1,GPT,{current_guid},0x800,0x80000)"
+        r"/\EFI\Gaslux-CachyOS\grubx64.efi"
+    )
+    assert bootentries_module.find_matching_boot_numbers(
+        entry,
+        description="Gaslux-CachyOS",
+        loader_path=r"\EFI\Gaslux-CachyOS\grubx64.efi",
+        partition_number=1,
+        partition_guid=current_guid,
+    ) == ["0004"]

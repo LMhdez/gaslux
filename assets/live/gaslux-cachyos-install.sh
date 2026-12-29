@@ -381,7 +381,7 @@ install_cachyos_target_and_bootloader_or_die() {
         if [ "$secure_boot" != 0 ] || [ "$setup_mode" != 1 ]; then
             die "CachyOS sbctl enrollment requires firmware Setup Mode with Secure Boot off; refusing to reset firmware keys"
         fi
-        run_logged arch-chroot /mnt/target sbctl enroll-keys --microsoft --firmware-builtin
+        run_logged arch-chroot /mnt/target sbctl enroll-keys --microsoft
         mkdir -p /mnt/target/etc/pacman.d/hooks
         cat > /mnt/target/etc/pacman.d/hooks/99-gaslux-secureboot.hook <<'EOF'
 [Trigger]
@@ -459,7 +459,11 @@ PY
             [ -n "$kernel" ] || continue
             run_logged arch-chroot /mnt/target sbctl sign -s "$kernel"
         done < <(find /mnt/target/boot -maxdepth 1 -type f -name 'vmlinuz-*' -printf '/boot/%f\n' | sort)
-        run_logged arch-chroot /mnt/target sbctl verify
+        run_logged arch-chroot /mnt/target sbctl verify /boot/efi/EFI/Gaslux-CachyOS/grubx64.efi
+        while IFS= read -r kernel; do
+            [ -n "$kernel" ] || continue
+            run_logged arch-chroot /mnt/target sbctl verify "/boot/${kernel##*/}"
+        done < <(find /mnt/target/boot -maxdepth 1 -type f -name 'vmlinuz-*' -printf '%p\n' | sort)
     fi
     run_logged arch-chroot /mnt/target grub-mkconfig -o /boot/grub/grub.cfg
     win_sha_after="$(sha256sum -- "$win_bootmgfw" | awk '{print $1}')"

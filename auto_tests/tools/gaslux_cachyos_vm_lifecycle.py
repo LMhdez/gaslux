@@ -834,7 +834,9 @@ def run_lifecycle(iso_path: Path, expected_sha256: str, evidence_dir: Path) -> d
                 "echo \"GASLUX_RECEIPT_FIRST_BOOT_SETUPMODE=$(echo $sm)\"; "
                 "echo \"GASLUX_RECEIPT_FIRST_BOOT_LOCKDOWN=$(cat /sys/kernel/security/lockdown 2>/dev/null || echo unavailable)\"; "
                 "test -f /boot/efi/EFI/Gaslux-CachyOS/grubx64.efi && test -f /boot/efi/EFI/Gaslux-CachyOS/.gaslux-owner && "
-                "sbctl verify && test -z \"$(find /var/lib/sbctl -perm /077 -print -quit)\" && "
+                "sbctl verify /boot/efi/EFI/Gaslux-CachyOS/grubx64.efi && "
+                "for k in /boot/vmlinuz-*; do sbctl verify \"$k\" || exit 1; done && "
+                "test -z \"$(find /var/lib/sbctl -perm /077 -print -quit)\" && "
                 "echo GASLUX_RECEIPT_FIRST_BOOT_RC=0"
             )
             c2.read_until([b"\nGASLUX_RECEIPT_FIRST_BOOT_RC=0"], timeout_s=90)
@@ -845,7 +847,8 @@ def run_lifecycle(iso_path: Path, expected_sha256: str, evidence_dir: Path) -> d
                 "pacman -Sy --noconfirm && pacman -S --noconfirm linux-cachyos; "
                 "pkg_after=$(pacman -Q linux-cachyos | awk '{print $2}'); "
                 "kernel_after=$(uname -r); "
-                "sbctl verify; "
+                "sbctl verify /boot/efi/EFI/Gaslux-CachyOS/grubx64.efi; "
+                "for k in /boot/vmlinuz-*; do sbctl verify \"$k\"; done; "
                 "echo \"GASLUX_RECEIPT_UPDATE_PKG_BEFORE=$pkg_before\"; "
                 "echo \"GASLUX_RECEIPT_UPDATE_PKG_AFTER=$pkg_after\"; "
                 "echo \"GASLUX_RECEIPT_UPDATE_KERNEL_BEFORE=$kernel_before\"; "
@@ -899,7 +902,8 @@ def run_lifecycle(iso_path: Path, expected_sha256: str, evidence_dir: Path) -> d
             c3.sendline(
                 "sb=$(od -An -tu1 -j4 -N1 /sys/firmware/efi/efivars/SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c); "
                 "sm=$(od -An -tu1 -j4 -N1 /sys/firmware/efi/efivars/SetupMode-8be4df61-93ca-11d2-aa0d-00e098032b8c); "
-                "sbctl verify; "
+                "sbctl verify /boot/efi/EFI/Gaslux-CachyOS/grubx64.efi && "
+                "for k in /boot/vmlinuz-*; do sbctl verify \"$k\" || exit 1; done; "
                 "echo \"GASLUX_RECEIPT_POST_UPDATE_REBOOT_OS_ID=$(awk -F= '$1==\"ID\"{gsub(/\"/,\"\",$2);print $2}' /etc/os-release)\"; "
                 "echo \"GASLUX_RECEIPT_POST_UPDATE_REBOOT_ROOT_SRC=$(findmnt -n -o SOURCE /)\"; "
                 "echo \"GASLUX_RECEIPT_POST_UPDATE_REBOOT_ROOT_FSTYPE=$(findmnt -n -o FSTYPE /)\"; "
