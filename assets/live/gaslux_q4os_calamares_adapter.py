@@ -112,7 +112,9 @@ def root_uuid(partitions):
     return root
 
 
-def validate_live_handoff_plan(plan: dict, *, secure_boot_observation=None) -> dict:
+def validate_live_handoff_plan(
+    plan: dict, *, secure_boot_observation=None, secure_boot_binding=None
+) -> dict:
     """Validate an authenticated Q4OS native live-environment handoff plan."""
     if type(plan) is not dict:
         raise ProbeRefusal("handoff plan must be a dict")
@@ -140,13 +142,32 @@ def validate_live_handoff_plan(plan: dict, *, secure_boot_observation=None) -> d
     secure_boot_assessment = None
     if type(plan.get("secureBootEnabled")) is not bool:
         raise ProbeRefusal("Secure Boot must be measured as a boolean")
-    if plan["secureBootEnabled"]:
-        from gaslux_secure_boot_compat import assess_secure_boot
+    from gaslux_secure_boot_compat import (
+        SecureBootObservationError,
+        assert_observation_matches_plan,
+        assess_secure_boot,
+    )
 
+    expected_binding = {"mediaSha256": plan["isoSha256"]}
+    if secure_boot_binding is not None:
+        expected_binding.update(secure_boot_binding)
+    if secure_boot_observation is not None:
+        try:
+            assert_observation_matches_plan(
+                secure_boot_observation,
+                firmware_mode=firmware,
+                secure_boot_enabled=plan["secureBootEnabled"],
+                expected_binding=expected_binding,
+            )
+        except SecureBootObservationError as exc:
+            raise ProbeRefusal(str(exc)) from exc
+    if plan["secureBootEnabled"]:
         if secure_boot_observation is None:
             raise ProbeRefusal("Secure Boot enabled requires a verified Q4OS observation")
         try:
-            secure_boot_assessment = assess_secure_boot("q4os", secure_boot_observation)
+            secure_boot_assessment = assess_secure_boot(
+                "q4os", secure_boot_observation, expected_binding=expected_binding
+            )
         except ValueError as exc:
             raise ProbeRefusal(f"Secure Boot observation rejected: {exc}") from exc
         if not secure_boot_assessment["compatible"]:
@@ -201,7 +222,9 @@ def _check_non_overlapping_extents(partitions: list[dict], sector_size: int) -> 
             raise ProbeRefusal("Overlapping partition extents detected")
 
 
-def validate_calamares_target_plan(plan: dict, *, secure_boot_observation=None) -> dict:
+def validate_calamares_target_plan(
+    plan: dict, *, secure_boot_observation=None, secure_boot_binding=None
+) -> dict:
     """Validate Q4OS native Calamares target plan without authorizing execution."""
     if type(plan) is not dict:
         raise ProbeRefusal("target plan must be a dict")
@@ -223,13 +246,39 @@ def validate_calamares_target_plan(plan: dict, *, secure_boot_observation=None) 
     secure_boot_assessment = None
     if type(plan.get("secureBootEnabled")) is not bool:
         raise ProbeRefusal("Secure Boot must be explicitly measured as a boolean")
-    if plan["secureBootEnabled"]:
-        from gaslux_secure_boot_compat import assess_secure_boot
+    firmware = plan.get("firmware")
+    partition_style = plan.get("partitionStyle")
+    if type(firmware) is not str or type(partition_style) is not str:
+        raise ProbeRefusal("Unsupported firmware/partition mode for Q4OS target")
+    mode = f"{firmware}/{partition_style}"
+    if mode not in ALLOWED_MODES:
+        raise ProbeRefusal("Unsupported firmware/partition mode for Q4OS target")
+    from gaslux_secure_boot_compat import (
+        SecureBootObservationError,
+        assert_observation_matches_plan,
+        assess_secure_boot,
+    )
 
+    expected_binding = {"transactionId": tx_id}
+    if secure_boot_binding is not None:
+        expected_binding.update(secure_boot_binding)
+    if secure_boot_observation is not None:
+        try:
+            assert_observation_matches_plan(
+                secure_boot_observation,
+                firmware_mode=firmware,
+                secure_boot_enabled=plan["secureBootEnabled"],
+                expected_binding=expected_binding,
+            )
+        except SecureBootObservationError as exc:
+            raise ProbeRefusal(str(exc)) from exc
+    if plan["secureBootEnabled"]:
         if secure_boot_observation is None:
             raise ProbeRefusal("Secure Boot enabled requires a verified Q4OS observation")
         try:
-            secure_boot_assessment = assess_secure_boot("q4os", secure_boot_observation)
+            secure_boot_assessment = assess_secure_boot(
+                "q4os", secure_boot_observation, expected_binding=expected_binding
+            )
         except ValueError as exc:
             raise ProbeRefusal(f"Secure Boot observation rejected: {exc}") from exc
         if not secure_boot_assessment["compatible"]:
@@ -242,14 +291,6 @@ def validate_calamares_target_plan(plan: dict, *, secure_boot_observation=None) 
     )
     _require_explicit_false(plan, "formatWindowsEsp", "formatWindowsEsp must be explicitly false")
     _require_explicit_false(plan, "grubInstallForce", "grubInstallForce must be explicitly false")
-
-    firmware = plan.get("firmware")
-    partition_style = plan.get("partitionStyle")
-    if type(firmware) is not str or type(partition_style) is not str:
-        raise ProbeRefusal("Unsupported firmware/partition mode for Q4OS target")
-    mode = f"{firmware}/{partition_style}"
-    if mode not in ALLOWED_MODES:
-        raise ProbeRefusal("Unsupported firmware/partition mode for Q4OS target")
 
     sector_size = plan.get("logicalSectorSize")
     if type(sector_size) is not int or sector_size not in ALLOWED_SECTOR_SIZES:

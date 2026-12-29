@@ -13,6 +13,8 @@ each other. Missing, unknown or contradictory observations fail closed.
 from __future__ import annotations
 
 import copy
+import hashlib
+import json
 import re
 
 STATE_UNSUPPORTED_BY_FIRMWARE = "unsupported-by-firmware"
@@ -88,8 +90,10 @@ _PROCEDURES = {
             "Run sudo nobara-eac-enroll and choose a one-time password.",
             "Reboot, open MokManager and confirm both the Nobara EAC CA and the "
             "Nobara Secure Boot CA (and any local DKMS/akmods keys you use).",
-            "In firmware setup restore factory/standard Microsoft keys, enable the "
-            "Microsoft 3rd Party UEFI CA and enable Secure Boot (Windows UEFI Mode).",
+            "In firmware setup, first verify the existing trusted keys and back them "
+            "up. Preserve Microsoft, OEM and custom keys; enable the Microsoft 3rd "
+            "Party UEFI CA only if it is missing and enable Secure Boot (Windows UEFI "
+            "Mode). Never reset all firmware keys without explicit user authorization.",
             "Verify that the firmware boot entry ends in \\EFI\\fedora\\shimx64.efi "
             "and that nobara-eac-enroll --list reports both Nobara CAs enrolled.",
         ),
@@ -110,8 +114,10 @@ _PROCEDURES = {
             "then reboot with Secure Boot enabled and re-verify the signed chain.",
         ),
         "manual": (
-            "Firmware setup may be required to enable the Microsoft 3rd Party UEFI CA "
-            "or restore factory keys when it is absent."
+            "Firmware setup may be required to enable the Microsoft 3rd Party UEFI CA. "
+            "First capture and verify the existing trust configuration and recovery "
+            "path; preserve Microsoft, OEM and custom keys and never reset keys "
+            "automatically."
         ),
     },
     "bazzite": {
@@ -182,14 +188,21 @@ _PROCEDURES = {
 
 _MICROSOFT_SHIM_MSG = (
     "Firmware db does not trust a Microsoft UEFI CA required by the vendor shim. "
-    "Restore factory/standard keys and enable the Microsoft 3rd Party UEFI CA in "
-    "firmware setup manually; never change firmware keys automatically."
+    "First capture and verify the existing trust configuration, backup and recovery "
+    "requirements. Preserve Microsoft, OEM and custom keys; in firmware setup add or "
+    "enable the Microsoft 3rd Party UEFI CA manually. Never reset all firmware keys "
+    "or change firmware keys automatically."
 )
 
 _MICROSOFT_AUTHORITY_RE = re.compile(r"^(2011|2023)$")
 _SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 _UUID_RE = re.compile(r"^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$")
+_TX_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{7,127}$")
 _EFI_DIR_RE = re.compile(r"^efi/[a-z0-9][a-z0-9._-]{0,63}$")
+_COLLECTOR_ID = "gaslux-secure-boot-observer-v1"
+_BINDING_KEYS = frozenset(
+    {"candidateSha256", "mediaSha256", "firmwareConfigurationSha256", "transactionId"}
+)
 
 _OBSERVATION_KEYS = frozenset(
     {
@@ -202,6 +215,8 @@ _OBSERVATION_KEYS = frozenset(
         "artifactsVerified",
         "trustPreserved",
         "details",
+        "evidence",
+        "evidenceDigest",
     }
 )
 
@@ -215,9 +230,98 @@ def _optional_bool(observation: dict, key: str) -> None:
         raise SecureBootObservationError(f"{key} must be a boolean or null")
 
 
-def _validate_observation(observation: object) -> dict:
+def _canonical_sha256(value: object) -> str:
+    encoded = json.dumps(value, ensure_ascii=True, sort_keys=True, separators=(",", ":")).encode(
+        "utf-8"
+    )
+    return hashlib.sha256(encoded).hexdigest()
+
+
+def _validate_binding(binding: object) -> dict:
+    if type(binding) is not dict or set(binding) != _BINDING_KEYS:
+        raise SecureBootObservationError("evidence binding must have exact binding keys")
+    for key in ("candidateSha256", "mediaSha256", "firmwareConfigurationSha256"):
+        if type(binding[key]) is not str or not _SHA256_RE.fullmatch(binding[key]):
+            raise SecureBootObservationError(f"evidence binding {key} is invalid")
+    if type(binding["transactionId"]) is not str or not _TX_RE.fullmatch(binding["transactionId"]):
+        raise SecureBootObservationError("evidence binding transactionId is invalid")
+    return binding
+
+
+def verify_observation_evidence(observation: object, *, expected_binding: object = None) -> dict:
+    """Verify measured evidence, digest and plan binding; reject forged booleans."""
     if type(observation) is not dict or set(observation) != _OBSERVATION_KEYS:
         raise SecureBootObservationError("observation must have the exact contract keys")
+    evidence = observation["evidence"]
+    if type(evidence) is not dict:
+        raise SecureBootObservationError("observation lacks measured evidence")
+    if observation["evidenceDigest"] != _canonical_sha256(evidence):
+        raise SecureBootObservationError("observation evidence digest mismatch")
+    if evidence.get("schema") != 1 or evidence.get("collector") != _COLLECTOR_ID:
+        raise SecureBootObservationError("observation was not produced by the read-only collector")
+    binding = _validate_binding(evidence.get("binding"))
+    if expected_binding is not None:
+        if type(expected_binding) is not dict:
+            raise SecureBootObservationError("expected binding must be a dict")
+        for key, value in expected_binding.items():
+            if key not in _BINDING_KEYS:
+                raise SecureBootObservationError(f"unknown expected binding key {key}")
+            if binding[key] != value:
+                raise SecureBootObservationError(f"observation binding mismatch for {key}")
+    measured = evidence.get("measured")
+    if type(measured) is not dict:
+        raise SecureBootObservationError("observation evidence lacks measured values")
+    for key in (
+        "firmwareMode",
+        "secureBootEnabled",
+        "setupMode",
+        "microsoftAuthorities",
+        "mokEnrolledSha256",
+        "dbRevoked",
+        "artifactsVerified",
+        "trustPreserved",
+    ):
+        if key not in measured or observation[key] != measured[key]:
+            raise SecureBootObservationError(
+                f"observation field {key} contradicts measured evidence"
+            )
+    if type(observation["details"]) is not dict:
+        raise SecureBootObservationError("details must be a dictionary")
+    details_digest = _canonical_sha256(observation["details"])
+    if (
+        measured.get("detailsSha256") != details_digest
+        or evidence.get("detailsSha256") != details_digest
+    ):
+        raise SecureBootObservationError("observation details contradict measured evidence")
+    chain = evidence.get("chain")
+    if type(chain) is not dict or chain.get("verifierSha256") is None:
+        raise SecureBootObservationError("observation evidence lacks chain verification")
+    if observation["artifactsVerified"] is True:
+        if chain.get("verified") is not True or chain.get("status") != "verified":
+            raise SecureBootObservationError("artifact verification is not backed by chain proof")
+        if type(chain.get("resultSha256")) is not str or not _SHA256_RE.fullmatch(
+            chain["resultSha256"]
+        ):
+            raise SecureBootObservationError("chain proof digest is missing")
+        for role in ("shim", "grub", "mokManager"):
+            digest = (chain.get("images") or {}).get(role)
+            if type(digest) is not str or not _SHA256_RE.fullmatch(digest):
+                raise SecureBootObservationError(f"chain proof lacks {role} artifact digest")
+    trust = evidence.get("trust")
+    if type(trust) is not dict:
+        raise SecureBootObservationError("observation evidence lacks trust baseline")
+    if observation["trustPreserved"] is True:
+        if trust.get("baselineCaptured") is not True:
+            raise SecureBootObservationError("trust preservation lacks captured baseline")
+        comparison = trust.get("comparison")
+        if type(comparison) is not dict or comparison.get("preserved") is not True:
+            raise SecureBootObservationError("trust preservation contradicts baseline comparison")
+    return evidence
+
+
+def _validate_observation(observation: object, *, expected_binding: object = None) -> dict:
+    verify_observation_evidence(observation, expected_binding=expected_binding)
+    assert isinstance(observation, dict)
     mode = observation["firmwareMode"]
     if mode not in {"uefi", "bios", "unknown"}:
         raise SecureBootObservationError("firmwareMode is unknown")
@@ -251,6 +355,42 @@ def _validate_observation(observation: object) -> dict:
     if type(observation["details"]) is not dict:
         raise SecureBootObservationError("details must be a dictionary")
     return observation
+
+
+def assert_observation_matches_plan(
+    observation: object,
+    *,
+    firmware_mode: str,
+    secure_boot_enabled: bool,
+    expected_binding: object = None,
+) -> dict:
+    """Reject contradictions between plan/backend arguments and measured state."""
+    if firmware_mode not in {"uefi", "bios"}:
+        raise SecureBootObservationError("plan firmware mode must be uefi or bios")
+    if type(secure_boot_enabled) is not bool:
+        raise SecureBootObservationError("plan Secure Boot state must be boolean")
+    obs = _validate_observation(observation, expected_binding=expected_binding)
+    if firmware_mode == "bios":
+        if obs["firmwareMode"] != "bios" or obs["secureBootEnabled"] is True:
+            raise SecureBootObservationError(
+                "BIOS plan contradicts measured firmware/Secure Boot state"
+            )
+        if secure_boot_enabled:
+            raise SecureBootObservationError("BIOS plan cannot declare active Secure Boot")
+        return obs
+    if obs["firmwareMode"] != "uefi":
+        raise SecureBootObservationError(
+            "UEFI plan contradicts measured firmware mode (BIOS or unknown observation)"
+        )
+    if secure_boot_enabled and obs["secureBootEnabled"] is not True:
+        raise SecureBootObservationError(
+            "Active Secure Boot plan cannot use a disabled or unknown Secure Boot observation"
+        )
+    if not secure_boot_enabled and obs["secureBootEnabled"] is True:
+        raise SecureBootObservationError(
+            "Disabled Secure Boot plan contradicts enabled Secure Boot observation"
+        )
+    return obs
 
 
 def _details_require(details: dict, key: str, expected=None) -> object:
@@ -358,7 +498,8 @@ def _trust_problem(distribution_id: str, mechanism: str, observation: dict) -> d
             STATE_INCOMPATIBLE_OR_REVOKED,
             "reject",
             reason="PREEXISTING_TRUST_LOST",
-            action="Restore preserved Microsoft/OEM/unrelated trust before continuing.",
+            action="Recover the backed-up trust baseline and preserve Microsoft/OEM/"
+            "unrelated keys before continuing; never reset keys automatically.",
         )
     if observation["artifactsVerified"] is False:
         return _result(
@@ -668,11 +809,13 @@ def _cachyos(observation: dict) -> dict:
     )
 
 
-def assess_secure_boot(distribution_id: str, observation: object) -> dict:
-    """Evaluate one distribution against actual firmware state, fail-closed."""
+def assess_secure_boot(
+    distribution_id: str, observation: object, *, expected_binding: object = None
+) -> dict:
+    """Evaluate one distribution against measured firmware state, fail-closed."""
     if type(distribution_id) is not str or distribution_id not in _MECHANISMS:
         raise SecureBootObservationError("unknown distribution for Secure Boot assessment")
-    obs = _validate_observation(observation)
+    obs = _validate_observation(observation, expected_binding=expected_binding)
     mechanism = _MECHANISMS[distribution_id]
     if obs["firmwareMode"] == "unknown":
         return _unknown(distribution_id, mechanism, "FIRMWARE_STATE_UNKNOWN")
@@ -791,10 +934,85 @@ def capability_mechanism(distribution_id: str) -> str:
     return _MECHANISMS[distribution_id]
 
 
+ADMISSION_LEVELS = (
+    "upstreamSupport",
+    "implementedSupport",
+    "laboratoryVerified",
+    "productionCertified",
+)
+
+_SECURE_BOOT_ADMISSION = {
+    "mint": {
+        "upstreamSupport": True,
+        "implementedSupport": True,
+        "laboratoryVerified": True,
+        "productionCertified": True,
+        "productionEligible": True,
+    },
+    "zorin": {
+        "upstreamSupport": True,
+        "implementedSupport": True,
+        "laboratoryVerified": True,
+        "productionCertified": True,
+        "productionEligible": True,
+    },
+    "nobara": {
+        "upstreamSupport": True,
+        "implementedSupport": True,
+        "laboratoryVerified": False,
+        "productionCertified": False,
+        "productionEligible": False,
+    },
+    "q4os": {
+        "upstreamSupport": True,
+        "implementedSupport": True,
+        "laboratoryVerified": False,
+        "productionCertified": False,
+        "productionEligible": False,
+    },
+    "bazzite": {
+        "upstreamSupport": True,
+        "implementedSupport": True,
+        "laboratoryVerified": False,
+        "productionCertified": False,
+        "productionEligible": False,
+    },
+    "cachyos": {
+        "upstreamSupport": True,
+        "implementedSupport": True,
+        "laboratoryVerified": False,
+        "productionCertified": False,
+        "productionEligible": False,
+    },
+    "popos": {
+        "upstreamSupport": True,
+        "implementedSupport": True,
+        "laboratoryVerified": False,
+        "productionCertified": False,
+        "productionEligible": False,
+    },
+}
+
+
+def secure_boot_admission(distribution_id: str) -> dict:
+    """Return separate support/admission levels; never relax production gates."""
+    if type(distribution_id) is not str or distribution_id not in _MECHANISMS:
+        raise SecureBootObservationError("unknown distribution")
+    entry = _SECURE_BOOT_ADMISSION[distribution_id]
+    return {
+        "distributionId": distribution_id,
+        "mechanism": _MECHANISMS[distribution_id],
+        **{level: entry[level] for level in ADMISSION_LEVELS},
+        "productionEligible": entry["productionEligible"],
+        "productionEligibilityRelaxed": False,
+    }
+
+
 def official_policy(distribution_id: str) -> dict:
     """Return read-only integration metadata for the user-facing installer."""
     if type(distribution_id) is not str or distribution_id not in _MECHANISMS:
         raise SecureBootObservationError("unknown distribution")
+    admission = secure_boot_admission(distribution_id)
     return {
         "distributionId": distribution_id,
         "mechanism": _MECHANISMS[distribution_id],
@@ -802,6 +1020,7 @@ def official_policy(distribution_id: str) -> dict:
         "procedure": copy.deepcopy(_PROCEDURES.get(distribution_id)),
         "warnings": list(_WINDOWS_WARNINGS),
         "preserves": list(WINDOWS_PROTECTION),
+        "admission": admission,
         "neverAutoDisableSecureBoot": True,
         "neverAutoModifyFirmwareTrust": True,
         "neverAutoSuspendBitLocker": True,

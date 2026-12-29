@@ -64,6 +64,13 @@ def validate_capabilities(distribution_id: str, os_release_id: str, cap: object)
             "grub",
         ),
     }
+    legacy_secure_boot = {
+        "nobara": "unsupported",
+        "cachyos": "unsupported",
+        "popos": "unsupported",
+        "q4os": "unsupported",
+        "bazzite": "manual-enrollment",
+    }
     expected = profiles.get((distribution_id, os_release_id))
     if (
         not isinstance(cap, dict)
@@ -76,7 +83,14 @@ def validate_capabilities(distribution_id: str, os_release_id: str, cap: object)
     boot = cap["bootloader"]
     if not isinstance(boot, dict) or set(boot) != {"bios", "uefi"}:
         raise CapabilityError("invalid bootloader declaration")
-    if (cap["backend"], cap["source"], cap["secureBoot"], boot["bios"], boot["uefi"]) != expected:
+    if (
+        cap["backend"] != expected[0]
+        or cap["source"] != expected[1]
+        or cap["secureBoot"]
+        not in {expected[2], legacy_secure_boot.get(distribution_id, expected[2])}
+        or boot["bios"] != expected[3]
+        or boot["uefi"] != expected[4]
+    ):
         raise CapabilityError("backend, source or bootloader mismatch")
     layouts = cap["firmwareLayouts"]
     if (

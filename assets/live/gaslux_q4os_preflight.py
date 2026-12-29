@@ -258,6 +258,7 @@ def probe_q4os(
     source_kind: str,
     calamares_partitions=None,
     secure_boot_observation=None,
+    secure_boot_binding=None,
 ) -> dict:
     """Inspect native candidate media with Q4OS-specific extra marker checks.
 
@@ -281,13 +282,29 @@ def probe_q4os(
     if identity["ID"] != "debian" or identity.get("VERSION_ID") != "13":
         raise ProbeRefusal("Unexpected Q4OS Debian 13 live base")
     assessment = None
-    if secure_boot_enabled:
-        from gaslux_secure_boot_compat import assess_secure_boot
+    from gaslux_secure_boot_compat import (
+        SecureBootObservationError,
+        assert_observation_matches_plan,
+        assess_secure_boot,
+    )
 
+    if secure_boot_observation is not None:
+        try:
+            assert_observation_matches_plan(
+                secure_boot_observation,
+                firmware_mode=firmware,
+                secure_boot_enabled=secure_boot_enabled,
+                expected_binding=secure_boot_binding,
+            )
+        except SecureBootObservationError as exc:
+            raise ProbeRefusal(str(exc)) from exc
+    if secure_boot_enabled:
         if secure_boot_observation is None:
             raise ProbeRefusal("Secure Boot enabled requires a verified Q4OS observation")
         try:
-            assessment = assess_secure_boot("q4os", secure_boot_observation)
+            assessment = assess_secure_boot(
+                "q4os", secure_boot_observation, expected_binding=secure_boot_binding
+            )
         except ValueError as exc:
             raise ProbeRefusal(f"Secure Boot observation rejected: {exc}") from exc
         if not assessment["compatible"]:

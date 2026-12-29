@@ -1,12 +1,23 @@
 from __future__ import annotations
 
 import copy
+import hashlib
 import importlib.util
+import json
+import struct
+import subprocess
 import sys
+import uuid
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import ModuleType
 
 import pytest
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import rsa
+from cryptography.hazmat.primitives.serialization import pkcs7
+from cryptography.x509.oid import NameOID
 
 ROOT = Path(__file__).resolve().parents[2]
 LIVE = ROOT / "assets" / "live"
@@ -14,14 +25,76 @@ if str(LIVE) not in sys.path:
     sys.path.insert(0, str(LIVE))
 
 import gaslux_secure_boot_compat as sb  # noqa: E402
+import gaslux_secure_boot_observer as observer  # noqa: E402
+import gaslux_secure_boot_workflow as workflow  # noqa: E402
 from gaslux_backend_provisioning import (  # noqa: E402
     ProvisioningContractError,
     plan_target_provisioning,
 )
 from gaslux_q4os_calamares_adapter import (  # noqa: E402
+    validate_calamares_target_plan,
+    validate_live_handoff_plan,
     validate_q4os_efi_directory_identity,
 )
 from gaslux_q4os_preflight import ProbeRefusal  # noqa: E402
+
+BINDING = {
+    "candidateSha256": "1" * 64,
+    "mediaSha256": "2" * 64,
+    "firmwareConfigurationSha256": "3" * 64,
+    "transactionId": "gaslux-tx-0001",
+}
+SECURITY_DATABASE_GUID = "d719b2cb-3d3a-4596-a3bc-dad00e67656f"
+
+
+def seal_test_observation(observation: dict, binding: dict | None = None) -> dict:
+    """Replicate collector sealing for pure assessment tests."""
+    observed_binding = dict(binding or BINDING)
+    artifacts = observation["artifactsVerified"]
+    chain = {
+        "verified": artifacts is True,
+        "status": "verified" if artifacts is True else "not-verified",
+        "resultSha256": ("4" * 64) if artifacts is True else None,
+        "verifierSha256": "5" * 64,
+        "images": {role: "6" * 64 for role in ("shim", "grub", "mokManager")}
+        if artifacts is True
+        else {},
+    }
+    trust = {
+        "baselineCaptured": observation["trustPreserved"] is not None,
+        "baselineSha256": "7" * 64 if observation["trustPreserved"] is not None else None,
+        "preserved": observation["trustPreserved"],
+        "comparison": {"preserved": observation["trustPreserved"]},
+    }
+    details_sha = observer.canonical_sha256(observation["details"])
+    measured = {
+        key: observation[key]
+        for key in (
+            "firmwareMode",
+            "secureBootEnabled",
+            "setupMode",
+            "microsoftAuthorities",
+            "mokEnrolledSha256",
+            "dbRevoked",
+            "artifactsVerified",
+            "trustPreserved",
+        )
+    }
+    measured["detailsSha256"] = details_sha
+    evidence = {
+        "schema": 1,
+        "collector": observer.COLLECTOR_ID,
+        "binding": observed_binding,
+        "firmware": {"mode": observation["firmwareMode"]},
+        "trust": trust,
+        "chain": chain,
+        "measurements": {},
+        "detailsSha256": details_sha,
+        "measured": measured,
+    }
+    observation["evidence"] = evidence
+    observation["evidenceDigest"] = observer.canonical_sha256(evidence)
+    return observation
 
 
 def baseline(**overrides: object) -> dict:
@@ -37,7 +110,7 @@ def baseline(**overrides: object) -> dict:
         "details": {},
     }
     observation.update(overrides)
-    return observation
+    return seal_test_observation(observation)
 
 
 def nobara_ready(**overrides: object) -> dict:
@@ -50,7 +123,7 @@ def nobara_ready(**overrides: object) -> dict:
         },
     )
     observation.update(overrides)
-    return observation
+    return seal_test_observation(observation)
 
 
 def q4os_ready(**overrides: object) -> dict:
@@ -65,7 +138,7 @@ def q4os_ready(**overrides: object) -> dict:
         }
     )
     observation.update(overrides)
-    return observation
+    return seal_test_observation(observation)
 
 
 def bazzite_ready(**overrides: object) -> dict:
@@ -78,7 +151,7 @@ def bazzite_ready(**overrides: object) -> dict:
         },
     )
     observation.update(overrides)
-    return observation
+    return seal_test_observation(observation)
 
 
 def cachyos_ready(**overrides: object) -> dict:
@@ -95,7 +168,123 @@ def cachyos_ready(**overrides: object) -> dict:
         }
     )
     observation.update(overrides)
-    return observation
+    return seal_test_observation(observation)
+
+
+def _synthetic_pe(sbat: str) -> bytes:
+    data = bytearray(0x320)
+    data[:2] = b"MZ"
+    struct.pack_into("<I", data, 0x3C, 0x80)
+    data[0x80:0x84] = b"PE\0\0"
+    struct.pack_into("<H", data, 0x84, 0x8664)
+    struct.pack_into("<H", data, 0x86, 1)
+    struct.pack_into("<H", data, 0x94, 0xF0)
+    optional = 0x98
+    struct.pack_into("<H", data, optional, 0x20B)
+    struct.pack_into("<I", data, optional + 60, 0x200)
+    struct.pack_into("<I", data, optional + 108, 16)
+    certificate_directory = optional + 112 + (8 * 4)
+    struct.pack_into("<II", data, certificate_directory, 0x300, 0x20)
+    section = optional + 0xF0
+    data[section : section + 8] = b".sbat\0\0\0"
+    struct.pack_into("<I", data, section + 16, 0x100)
+    struct.pack_into("<I", data, section + 20, 0x200)
+    encoded = sbat.encode("ascii")
+    data[0x200 : 0x200 + len(encoded)] = encoded
+    data[0x300:0x320] = bytes(range(0x20))
+    return bytes(data)
+
+
+def _signed_pe(subject: str, sbat: str) -> tuple[bytes, bytes, bytes]:
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, subject)])
+    now = datetime.now(UTC)
+    certificate = (
+        x509.CertificateBuilder()
+        .subject_name(name)
+        .issuer_name(name)
+        .public_key(key.public_key())
+        .serial_number(1)
+        .not_valid_before(now - timedelta(days=1))
+        .not_valid_after(now + timedelta(days=1))
+        .sign(key, hashes.SHA256())
+    )
+    signed_data = (
+        pkcs7.PKCS7SignatureBuilder()
+        .set_data(b"unit-test payload; Authenticode validation is stubbed")
+        .add_signer(certificate, key, hashes.SHA256())
+        .sign(serialization.Encoding.DER, [pkcs7.PKCS7Options.Binary])
+    )
+    entry = struct.pack("<IHH", len(signed_data) + 8, 0x200, 2) + signed_data
+    entry += b"\0" * (-len(entry) % 8)
+    data = bytearray(_synthetic_pe(sbat)[:0x300])
+    struct.pack_into("<II", data, 0x98 + 112 + 32, 0x300, len(entry))
+    data.extend(entry)
+    return (
+        certificate.public_bytes(serialization.Encoding.DER),
+        certificate.tbs_certificate_bytes,
+        bytes(data),
+    )
+
+
+def _efi_signature_list(signature_type: uuid.UUID, payloads: list[bytes]) -> bytes:
+    signature_size = 16 + len(payloads[0])
+    entries = b"".join(
+        uuid.UUID(int=index + 1).bytes_le + payload for index, payload in enumerate(payloads)
+    )
+    return (
+        signature_type.bytes_le
+        + struct.pack("<III", 28 + len(entries), 0, signature_size)
+        + entries
+    )
+
+
+def _write_executable(path: Path, content: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(content, encoding="utf-8")
+    path.chmod(0o755)
+
+
+def _efivar(efivars: Path, name: str, payload: bytes) -> None:
+    efivars.mkdir(parents=True, exist_ok=True)
+    (efivars / f"{name}-{SECURITY_DATABASE_GUID}").write_bytes(struct.pack("<I", 7) + payload)
+
+
+def _signed_fixture(tmp_path: Path):
+    ms_cert, _, shim = _signed_pe("Microsoft UEFI CA 2023", "shim,4,Vendor,shim,1,url\n")
+    _, _, grub = _signed_pe("Microsoft UEFI CA 2023", "grub,5,Vendor,grub,1,url\n")
+    _, _, mok = _signed_pe("Microsoft UEFI CA 2023", "")
+    debian_cert, _, kernel = _signed_pe("Debian Secure Boot CA", "")
+    efivars = tmp_path / "efivars"
+    _efivar(efivars, "SecureBoot", b"\x01")
+    _efivar(efivars, "SetupMode", b"\x00")
+    module = observer._chain_module()
+    db = _efi_signature_list(module.EFI_CERT_X509_GUID, [ms_cert])
+    _efivar(efivars, "PK", db)
+    _efivar(efivars, "KEK", db)
+    _efivar(efivars, "db", db)
+    _efivar(efivars, "dbx", b"")
+    root = tmp_path / "root"
+    esp = root / "boot" / "efi"
+    artifacts = tmp_path / "artifacts"
+    artifacts.mkdir()
+    paths = {
+        "shim": artifacts / "shimx64.efi",
+        "grub": artifacts / "grubx64.efi",
+        "mok": artifacts / "mmx64.efi",
+        "kernel": root / "boot" / "vmlinuz-test",
+        "debian_cert": artifacts / "debian.der",
+    }
+    paths["shim"].write_bytes(shim)
+    paths["grub"].write_bytes(grub)
+    paths["mok"].write_bytes(mok)
+    paths["kernel"].parent.mkdir(parents=True)
+    paths["kernel"].write_bytes(kernel)
+    paths["debian_cert"].write_bytes(debian_cert)
+    commands = tmp_path / "commands"
+    _write_executable(commands / "sbverify", "#!/bin/sh\nexit 0\n")
+    _write_executable(commands / "mokutil", "#!/bin/sh\nprintf 'shim,4\\ngrub,5\\n'\n")
+    return efivars, root, esp, paths, commands
 
 
 def test_state_enumeration_covers_required_firmware_states() -> None:
@@ -107,6 +296,110 @@ def test_state_enumeration_covers_required_firmware_states() -> None:
         "incompatible-or-revoked",
         "unknown",
     } == sb.SECURE_BOOT_STATES
+
+
+def test_real_observer_collects_bound_q4os_evidence(tmp_path: Path) -> None:
+    efivars, root, esp, paths, commands = _signed_fixture(tmp_path)
+    (esp / "EFI" / "q4os").mkdir(parents=True)
+    (esp / "EFI" / "q4os" / "shimx64.efi").write_bytes(paths["shim"].read_bytes())
+    (esp / "EFI" / "BOOT").mkdir(parents=True)
+    (esp / "EFI" / "BOOT" / "BOOTX64.EFI").write_bytes(b"fallback-before")
+    postinst = root / "var" / "lib" / "dpkg" / "info" / "grub-efi-amd64-signed.postinst"
+    postinst.parent.mkdir(parents=True)
+    postinst.write_text("grub-install --bootloader-id=q4os\n", encoding="utf-8")
+    calamares = root / "etc" / "calamares" / "modules" / "bootloader.conf"
+    calamares.parent.mkdir(parents=True)
+    calamares.write_text("installEFIFallback: false\n", encoding="utf-8")
+    _write_executable(
+        commands / "dpkg-query",
+        "#!/bin/sh\n"
+        'case "$*" in\n'
+        "  *-W*) printf 'shim-signed 1.58\\n'\n"
+        "    printf 'grub-efi-amd64-signed 1.202\\nlinux-image-amd64 6.12.1-1\\n' ;;\n"
+        "  *) exit 0 ;;\n"
+        "esac\n",
+    )
+    baseline = observer.capture_trust_baseline(efivarfs=efivars, esp=esp)
+    observation = observer.collect_observation(
+        distribution_id="q4os",
+        binding=BINDING,
+        efivarfs=efivars,
+        root=root,
+        esp=esp,
+        shim=paths["shim"],
+        grub=paths["grub"],
+        mok_manager=paths["mok"],
+        kernel=paths["kernel"],
+        vendor_certs=[paths["debian_cert"]],
+        baseline=baseline,
+        sbverify=str(commands / "sbverify"),
+        mokutil=str(commands / "mokutil"),
+        dpkg_query=str(commands / "dpkg-query"),
+    )
+    assert observation["evidence"]["collector"] == observer.COLLECTOR_ID
+    assert observation["secureBootEnabled"] is True
+    assert observation["artifactsVerified"] is True
+    assert observation["trustPreserved"] is True
+    assert observation["details"]["kernelSignedBy"] == "debian"
+    assert observation["details"]["efiDirectory"] == "efi/q4os"
+    assert observation["details"]["packageUpdateEfiDirectory"] == "efi/q4os"
+    result = sb.assess_secure_boot("q4os", observation, expected_binding=BINDING)
+    assert result["state"] == "enabled-trusted"
+    with pytest.raises(sb.SecureBootObservationError):
+        sb.assess_secure_boot(
+            "q4os", observation, expected_binding={**BINDING, "transactionId": "gaslux-other-0001"}
+        )
+
+
+def test_observer_rejects_forged_booleans_and_unbacked_evidence(tmp_path: Path) -> None:
+    efivars, root, esp, paths, commands = _signed_fixture(tmp_path)
+    (esp / "EFI" / "q4os").mkdir(parents=True)
+    (esp / "EFI" / "BOOT").mkdir(parents=True)
+    postinst = root / "var" / "lib" / "dpkg" / "info" / "grub-efi-amd64-signed.postinst"
+    postinst.parent.mkdir(parents=True)
+    postinst.write_text("--bootloader-id=q4os\n", encoding="utf-8")
+    _write_executable(
+        commands / "dpkg-query",
+        "#!/bin/sh\n"
+        'case "$*" in\n'
+        "  *-W*) printf 'shim-signed 1.58\\n'\n"
+        "    printf 'grub-efi-amd64-signed 1.202\\nlinux-image-amd64 6.12.1-1\\n' ;;\n"
+        "  *) exit 0 ;;\n"
+        "esac\n",
+    )
+    baseline = observer.capture_trust_baseline(efivarfs=efivars, esp=esp)
+    observation = observer.collect_observation(
+        distribution_id="q4os",
+        binding=BINDING,
+        efivarfs=efivars,
+        root=root,
+        esp=esp,
+        shim=paths["shim"],
+        grub=paths["grub"],
+        mok_manager=paths["mok"],
+        kernel=paths["kernel"],
+        vendor_certs=[paths["debian_cert"]],
+        baseline=baseline,
+        sbverify=str(commands / "sbverify"),
+        mokutil=str(commands / "mokutil"),
+        dpkg_query=str(commands / "dpkg-query"),
+    )
+    forged = copy.deepcopy(observation)
+    forged["artifactsVerified"] = False
+    with pytest.raises(sb.SecureBootObservationError):
+        sb.assess_secure_boot("q4os", forged)
+    forged_chain = copy.deepcopy(observation)
+    forged_chain["evidence"]["chain"]["verified"] = False
+    forged_chain["evidence"]["chain"]["status"] = "failed"
+    forged_chain["evidence"]["measured"]["artifactsVerified"] = True
+    forged_chain["evidenceDigest"] = observer.canonical_sha256(forged_chain["evidence"])
+    with pytest.raises(sb.SecureBootObservationError):
+        sb.assess_secure_boot("q4os", forged_chain)
+    stripped = copy.deepcopy(observation)
+    stripped.pop("evidence")
+    stripped.pop("evidenceDigest")
+    with pytest.raises(sb.SecureBootObservationError):
+        sb.assess_secure_boot("q4os", stripped)
 
 
 @pytest.mark.parametrize("distribution_id", ["nobara", "q4os", "bazzite", "cachyos", "popos"])
@@ -152,7 +445,6 @@ def test_nobara_requires_both_ca_enrollments_and_signed_minimum_packages() -> No
     assert "nobara-eac-enroll" in missing["procedure"]["command"]
     assert missing["requiresExplicitUserConfirmation"] is True
 
-    # Installing the EAC kernel alone never establishes the trusted chain.
     no_cas = sb.assess_secure_boot("nobara", nobara_ready(mokEnrolledSha256=[]))
     assert no_cas["state"] == "enrollment-required"
     assert no_cas["automaticEnrollment"] is False
@@ -189,6 +481,8 @@ def test_nobara_missing_microsoft_trust_is_manual_firmware_requirement() -> None
     assert result["state"] == "enrollment-required"
     assert result["decision"] == "manual-firmware-required"
     assert result["firmwareTrustModified"] is False
+    assert "factory" not in str(result["requiredUserAction"]).lower()
+    assert "preserve microsoft, oem and custom keys" in result["requiredUserAction"].lower()
 
 
 @pytest.mark.parametrize("authorities", [["2011"], ["2023"], ["2011", "2023"]])
@@ -202,24 +496,24 @@ def test_q4os_accepts_debian_signed_shim_for_each_microsoft_ca(authorities: list
 def test_q4os_rejects_efi_directory_mismatch_and_fallback_replacement() -> None:
     mismatch = q4os_ready()
     mismatch["details"]["efiDirectory"] = "EFI/Q4OS_Andromeda"
-    result = sb.assess_secure_boot("q4os", mismatch)
+    result = sb.assess_secure_boot("q4os", seal_test_observation(mismatch))
     assert result["reasonCode"] == "Q4OS_EFI_DIRECTORY_MISMATCH"
     assert result["compatible"] is False
 
     fallback = q4os_ready()
     fallback["details"]["installEfiFallback"] = True
-    result = sb.assess_secure_boot("q4os", fallback)
+    result = sb.assess_secure_boot("q4os", seal_test_observation(fallback))
     assert result["reasonCode"] == "Q4OS_FALLBACK_EFI_REPLACEMENT_FORBIDDEN"
 
     replaced = q4os_ready()
     replaced["details"]["espFallbackReplaced"] = True
-    assert sb.assess_secure_boot("q4os", replaced)["reasonCode"] == (
+    assert sb.assess_secure_boot("q4os", seal_test_observation(replaced))["reasonCode"] == (
         "Q4OS_FALLBACK_EFI_REPLACEMENT_FORBIDDEN"
     )
 
     unsigned = q4os_ready()
     unsigned["details"]["kernelSignedBy"] = "self"
-    assert sb.assess_secure_boot("q4os", unsigned)["reasonCode"] == (
+    assert sb.assess_secure_boot("q4os", seal_test_observation(unsigned))["reasonCode"] == (
         "Q4OS_DEBIAN_SIGNED_ARTIFACT_MISSING"
     )
 
@@ -264,12 +558,12 @@ def test_bazzite_official_enrollment_requires_ublue_key_and_atomic_deployment() 
 
     non_atomic = bazzite_ready()
     non_atomic["details"]["ostreeDeploymentVerified"] = False
-    assert sb.assess_secure_boot("bazzite", non_atomic)["reasonCode"] == (
+    assert sb.assess_secure_boot("bazzite", seal_test_observation(non_atomic))["reasonCode"] == (
         "BAZZITE_ATOMIC_DEPLOYMENT_NOT_VERIFIED"
     )
     non_btrfs = bazzite_ready()
     non_btrfs["details"]["rootFilesystem"] = "ext4"
-    assert sb.assess_secure_boot("bazzite", non_btrfs)["reasonCode"] == (
+    assert sb.assess_secure_boot("bazzite", seal_test_observation(non_btrfs))["reasonCode"] == (
         "BAZZITE_BTRFS_ROOT_REQUIRED"
     )
 
@@ -278,8 +572,6 @@ def test_bazzite_pinned_key_fingerprint_matches_official_key_when_available() ->
     key = Path("/tmp/bazzite_secure_boot.der")
     if not key.exists():
         pytest.skip("official Bazzite public key not downloaded in this environment")
-    import hashlib
-
     assert hashlib.sha256(key.read_bytes()).hexdigest() == sb.BAZZITE_SECURE_BOOT_KEY_SHA256
 
 
@@ -298,25 +590,26 @@ def test_cachyos_setup_mode_and_missing_keys_require_explicit_authorization() ->
 
     not_enrolled = cachyos_ready()
     not_enrolled["details"]["customDbKeySha256"] = ""
-    result = sb.assess_secure_boot("cachyos", not_enrolled)
+    result = sb.assess_secure_boot("cachyos", seal_test_observation(not_enrolled))
     assert result["reasonCode"] == "SBCTL_CUSTOM_KEYS_NOT_ENROLLED"
     assert result["firmwareTrustModified"] is False
 
-    # EAC is independent: enabling the EAC CA and CachyOS-signed boot reports it.
     eac = cachyos_ready()
     eac["details"]["eacCaEnrolled"] = True
     eac["details"]["eacSignedBootVerified"] = True
-    assert sb.assess_secure_boot("cachyos", eac)["eacSupported"] is True
+    assert sb.assess_secure_boot("cachyos", seal_test_observation(eac))["eacSupported"] is True
 
     nonlocal_key = cachyos_ready()
     nonlocal_key["details"]["privateKeyLocalOnly"] = False
-    assert sb.assess_secure_boot("cachyos", nonlocal_key)["reasonCode"] == (
-        "SBCTL_PRIVATE_KEY_NOT_LOCAL"
+    assert (
+        sb.assess_secure_boot("cachyos", seal_test_observation(nonlocal_key))["reasonCode"]
+        == "SBCTL_PRIVATE_KEY_NOT_LOCAL"
     )
     unsigned = cachyos_ready()
     unsigned["details"]["sbctlSignedFilesVerified"] = False
-    assert sb.assess_secure_boot("cachyos", unsigned)["reasonCode"] == (
-        "SBCTL_SIGNING_OR_HOOK_NOT_VERIFIED"
+    assert (
+        sb.assess_secure_boot("cachyos", seal_test_observation(unsigned))["reasonCode"]
+        == "SBCTL_SIGNING_OR_HOOK_NOT_VERIFIED"
     )
 
 
@@ -365,6 +658,11 @@ def test_no_assessment_modifies_firmware_or_authorizes_writes(distribution_id: s
     assert policy["writeAuthorized"] is False
     assert any("BitLocker" in warning for warning in policy["warnings"])
     assert any("TPM" in item for item in policy["preserves"])
+    assert (
+        "factory" not in json.dumps(policy).lower()
+        or "never reset all" in json.dumps(policy).lower()
+    )
+    assert policy["admission"]["productionEligibilityRelaxed"] is False
 
 
 def test_provisioning_reuses_assessments_for_active_secure_boot() -> None:
@@ -380,11 +678,31 @@ def test_provisioning_reuses_assessments_for_active_secure_boot() -> None:
     }
     with pytest.raises(ProvisioningContractError):
         plan_target_provisioning(**args)
-    accepted = plan_target_provisioning(**args, secure_boot_observation=nobara_ready())
+    accepted = plan_target_provisioning(
+        **args, secure_boot_observation=nobara_ready(), secure_boot_binding=BINDING
+    )
     assert accepted["secureBootAssessment"]["state"] == "enabled-trusted"
     assert accepted["writeAuthorized"] is False
+    assert accepted["releaseChannelEligible"] is False
+    assert accepted["requiresSecureBootDisabled"] is True
     with pytest.raises(ProvisioningContractError):
         plan_target_provisioning(**args, secure_boot_observation=nobara_ready(dbRevoked=True))
+    with pytest.raises(ProvisioningContractError):
+        plan_target_provisioning(
+            **args,
+            secure_boot_observation=baseline(secureBootEnabled=False),
+        )
+    with pytest.raises(ProvisioningContractError):
+        plan_target_provisioning(
+            **args,
+            secure_boot_observation=baseline(firmwareMode="bios", secureBootEnabled=False),
+        )
+    with pytest.raises(ProvisioningContractError):
+        plan_target_provisioning(
+            **args,
+            secure_boot_observation=nobara_ready(),
+            secure_boot_binding={**BINDING, "transactionId": "gaslux-other-0001"},
+        )
     # Pop!_OS stays fail-closed even with an observation.
     pop_args = dict(
         args,
@@ -396,7 +714,259 @@ def test_provisioning_reuses_assessments_for_active_secure_boot() -> None:
         plan_target_provisioning(**pop_args)
 
 
-def test_capability_contract_reflects_distribution_mechanisms() -> None:
+def _fake_iso(tmp_path: Path) -> tuple[Path, int, str]:
+    iso = tmp_path / "candidate.iso"
+    size = 40 * 2048
+    data = bytearray(size)
+    data[16 * 2048 : 16 * 2048 + 6] = b"\x01CD001\x01"
+    iso.write_bytes(bytes(data))
+    return iso, size, hashlib.sha256(iso.read_bytes()).hexdigest()
+
+
+def test_every_adapter_rejects_contradictory_firmware_observation(tmp_path: Path) -> None:
+    disabled = baseline(secureBootEnabled=False)
+    bios = baseline(firmwareMode="bios", secureBootEnabled=False)
+    enabled = nobara_ready()
+
+    # Backend provisioning
+    args = {
+        "distribution_id": "nobara",
+        "firmware_layout": "uefi/gpt",
+        "os_release_id": "nobara",
+        "secure_boot_enabled": True,
+        "ram_mib": 4096,
+        "disk_gib": 64,
+        "root_uuid": "12345678-1234-1234-1234-123456789abc",
+        "esp_uuid": "ABCD-1234",
+    }
+    for observation in (disabled, bios):
+        with pytest.raises(ProvisioningContractError):
+            plan_target_provisioning(**args, secure_boot_observation=observation)
+    with pytest.raises(ProvisioningContractError):
+        plan_target_provisioning(
+            **{**args, "secure_boot_enabled": False},
+            secure_boot_observation=enabled,
+        )
+
+    # Q4OS preflight
+    from gaslux_q4os_preflight import probe_q4os
+
+    iso, size, digest = _fake_iso(tmp_path)
+    os_release = tmp_path / "os-release"
+    os_release.write_text('ID=debian\nVERSION_ID="13"\n', encoding="utf-8")
+    version = tmp_path / "q4os-version"
+    version.write_text("6.11-deb13u1\n", encoding="utf-8")
+    q4_args = {
+        "iso_path": str(iso),
+        "iso_size": size,
+        "iso_sha256": digest,
+        "os_release_path": str(os_release),
+        "q4os_version_path": str(version),
+        "firmware": "uefi",
+        "partition_style": "gpt",
+        "bootloader": "grub",
+        "source_kind": "native-live-calamares",
+    }
+    for observation in (disabled, bios):
+        with pytest.raises(ProbeRefusal):
+            probe_q4os(
+                **q4_args,
+                secure_boot_enabled=True,
+                secure_boot_observation=observation,
+            )
+    with pytest.raises(ProbeRefusal):
+        probe_q4os(
+            **q4_args,
+            secure_boot_enabled=False,
+            secure_boot_observation=enabled,
+        )
+
+    # Q4OS live handoff adapter
+    handoff = {
+        "sourceKind": "native-live-calamares",
+        "osReleaseId": "debian",
+        "debianVersionId": "13",
+        "q4osVersion": "6.11-deb13u1",
+        "isoSha256": BINDING["mediaSha256"],
+        "firmware": "uefi",
+        "partitionStyle": "gpt",
+        "bootloader": "grub",
+        "liveRootSquashfsPresent": True,
+        "kernelEntry": "vmlinuz",
+        "initrdEntry": "initrd",
+        "isoFdBoundToQemu": True,
+        "secureBootEnabled": True,
+    }
+    for observation in (disabled, bios):
+        with pytest.raises(ProbeRefusal):
+            validate_live_handoff_plan(handoff, secure_boot_observation=observation)
+    mismatched_binding = seal_test_observation(
+        q4os_ready(), binding={**BINDING, "mediaSha256": "9" * 64}
+    )
+    with pytest.raises(ProbeRefusal):
+        validate_live_handoff_plan(handoff, secure_boot_observation=mismatched_binding)
+    with pytest.raises(ProbeRefusal):
+        validate_live_handoff_plan(
+            {**handoff, "secureBootEnabled": False}, secure_boot_observation=enabled
+        )
+
+    # Q4OS Calamares target plan adapter (contradiction fails before geometry)
+    target_plan = {
+        "sourceKind": "native-live-calamares",
+        "transactionId": BINDING["transactionId"],
+        "diskIdentity": "gpt-disk-guid:11111111-2222-3333-4444-555555555555",
+        "secureBootEnabled": True,
+        "firmware": "uefi",
+        "partitionStyle": "gpt",
+    }
+    for observation in (disabled, bios):
+        with pytest.raises(ProbeRefusal):
+            validate_calamares_target_plan(target_plan, secure_boot_observation=observation)
+    with pytest.raises(ProbeRefusal):
+        validate_calamares_target_plan(
+            {**target_plan, "secureBootEnabled": False},
+            secure_boot_observation=q4os_ready(),
+        )
+
+    # Bazzite preflight
+    from gaslux_bazzite_preflight import probe_bazzite
+
+    bazzite_args = {
+        "iso_path": str(iso),
+        "iso_size": size,
+        "iso_sha256": digest,
+        "os_release_path": str(os_release),
+        "firmware": "uefi",
+        "partition_style": "gpt",
+        "bootloader": "grub",
+        "ram_mib": 8192,
+        "target_disk_gib": 50,
+        "target_root_fs": "btrfs",
+        "installer_kind": "fedora-atomic-native",
+    }
+    for observation in (disabled, bios):
+        with pytest.raises(ProbeRefusal):
+            probe_bazzite(
+                **bazzite_args,
+                secure_boot_enabled=True,
+                secure_boot_observation=observation,
+            )
+    with pytest.raises(ProbeRefusal):
+        probe_bazzite(
+            **bazzite_args,
+            secure_boot_enabled=False,
+            secure_boot_observation=enabled,
+        )
+
+    # Bazzite bootc ESP adapter
+    from gaslux_bazzite_bootc_adapter import validate_bazzite_esp_policy
+
+    bootc_args = {
+        "firmware": "uefi",
+        "partition_table": "gpt",
+        "transaction_id": BINDING["transactionId"],
+        "plan_transaction_id": BINDING["transactionId"],
+        "approved_disk_guid": "11111111-2222-3333-4444-555555555555",
+        "selected_disk_guid": "11111111-2222-3333-4444-555555555555",
+        "windows_esp_partuuid": "22222222-2222-3333-4444-555555555555",
+        "linux_esp_partuuid": "33333333-2222-3333-4444-555555555555",
+        "selected_esp_partuuid": "33333333-2222-3333-4444-555555555555",
+        "bootloader": "grub",
+        "replace_mode": "none",
+        "preserve_windows_boot_manager": True,
+        "preserve_bcd": True,
+        "preserve_winre": True,
+    }
+    for observation in (disabled, bios):
+        with pytest.raises(ValueError):
+            validate_bazzite_esp_policy(
+                **bootc_args,
+                secure_boot_enabled=True,
+                secure_boot_observation=observation,
+            )
+    with pytest.raises(ValueError):
+        validate_bazzite_esp_policy(
+            **bootc_args,
+            secure_boot_enabled=False,
+            secure_boot_observation=enabled,
+        )
+
+    # CachyOS preflight
+    from gaslux_cachyos_preflight import probe_cachyos
+
+    cachy_args = {
+        "iso_path": str(iso),
+        "iso_size": size,
+        "iso_sha256": digest,
+        "os_release_path": str(os_release),
+        "firmware": "uefi",
+        "partition_style": "gpt",
+        "bootloader": "grub",
+        "ram_mib": 2048,
+        "target_disk_gib": 20,
+    }
+    for observation in (disabled, bios):
+        with pytest.raises(ProbeRefusal):
+            probe_cachyos(
+                **cachy_args,
+                secure_boot_enabled=True,
+                secure_boot_observation=observation,
+            )
+    with pytest.raises(ProbeRefusal):
+        probe_cachyos(
+            **cachy_args,
+            secure_boot_enabled=False,
+            secure_boot_observation=enabled,
+        )
+
+    # CachyOS target provisioning contract
+    policy = load_live_module(
+        "assets/live/gaslux_cachyos_pacman_policy.py", "cachyos_pacman_policy_contract"
+    )
+    spec = {
+        "runId": BINDING["transactionId"],
+        "rootUuid": "12345678-1234-1234-1234-123456789abc",
+        "filesystem": "ext4",
+        "firmware": "uefi",
+        "partitionStyle": "gpt",
+        "bootloader": "grub",
+        "packageManager": "pacman",
+        "initramfsTool": "mkinitcpio",
+        "sudoGroup": "wheel",
+        "username": "oem",
+        "hostname": "gaslux-vm",
+        "locale": "en_US.UTF-8",
+        "timezone": "Europe/Paris",
+        "passwordHash": "$6$salt$" + "a" * 86,
+        "hooks": ["systemd", "sd-vconsole", "mkinitcpio-archiso"],
+        "ownerMarkerPresent": True,
+        "targetEmptyExceptMarker": True,
+        "secureBootEnabled": True,
+    }
+    for observation in (disabled, bios):
+        with pytest.raises(ValueError):
+            policy.validate_target_provisioning_contract(spec, secure_boot_observation=observation)
+    with pytest.raises(ValueError):
+        policy.validate_target_provisioning_contract(
+            {**spec, "secureBootEnabled": False},
+            secure_boot_observation=cachyos_ready(),
+        )
+
+    # Nobara geometry adapter (delegates to provisioning)
+    from gaslux_nobara_calamares_adapter import validate_nobara_geometry
+
+    with pytest.raises(ProbeRefusal):
+        validate_nobara_geometry(
+            [
+                {"mountPoint": "/", "uuid": "12345678-1234-1234-1234-123456789abc", "fs": "ext4"},
+                {"mountPoint": "/boot/efi", "uuid": "ABCD-1234", "fs": "vfat"},
+            ],
+            secure_boot_enabled=True,
+            secure_boot_observation=disabled,
+        )
+
+
+def test_capability_contract_preserves_legacy_metadata_and_mint_zorin() -> None:
     caps = load_live_module(
         "assets/live/gaslux_distribution_capabilities.py", "capabilities_contract"
     )
@@ -405,6 +975,7 @@ def test_capability_contract_reflects_distribution_mechanisms() -> None:
             "nobara-calamares",
             "fedora-dracut-iso",
             "nobara-ms-shim-mok",
+            "unsupported",
             "none",
             "grub",
             ["uefi/gpt"],
@@ -413,6 +984,7 @@ def test_capability_contract_reflects_distribution_mechanisms() -> None:
             "q4os-native",
             "q4os-native-iso",
             "debian-signed-shim",
+            "unsupported",
             "grub",
             "grub",
             ["bios/mbr", "uefi/gpt"],
@@ -421,6 +993,7 @@ def test_capability_contract_reflects_distribution_mechanisms() -> None:
             "fedora-atomic",
             "fedora-atomic-iso",
             "ublue-mok-enrollment",
+            "manual-enrollment",
             "none",
             "grub",
             ["uefi/gpt"],
@@ -429,6 +1002,7 @@ def test_capability_contract_reflects_distribution_mechanisms() -> None:
             "archiso-cachyos",
             "archiso",
             "sbctl-custom-keys",
+            "unsupported",
             "grub",
             "grub",
             ["bios/mbr", "uefi/gpt"],
@@ -437,29 +1011,130 @@ def test_capability_contract_reflects_distribution_mechanisms() -> None:
             "system76",
             "pop-live",
             "disabled-required",
+            "unsupported",
             "grub",
             "systemd-boot",
             ["bios/mbr", "uefi/gpt"],
         ),
     }
     for (distro, os_id), values in profiles.items():
-        backend, source, mechanism, bios, uefi, layouts = values
-        cap = {
-            "version": 1,
-            "backend": backend,
-            "source": source,
-            "secureBoot": mechanism,
-            "bootloader": {"bios": bios, "uefi": uefi},
-            "firmwareLayouts": layouts,
-            "status": "lab-only",
-            "minimumRamMiB": 1024,
-            "minimumDiskGiB": 50 if distro == "bazzite" else 20,
-        }
-        assert caps.validate_capabilities(distro, os_id, cap) is False
-        bad = copy.deepcopy(cap)
-        bad["secureBoot"] = "unsupported"
+        backend, source, mechanism, legacy, bios, uefi, layouts = values
+        for secure_boot in (mechanism, legacy):
+            cap = {
+                "version": 1,
+                "backend": backend,
+                "source": source,
+                "secureBoot": secure_boot,
+                "bootloader": {"bios": bios, "uefi": uefi},
+                "firmwareLayouts": layouts,
+                "status": "lab-only",
+                "minimumRamMiB": 1024,
+                "minimumDiskGiB": 50 if distro == "bazzite" else 20,
+            }
+            assert caps.validate_capabilities(distro, os_id, cap) is False
+            assert sb.secure_boot_admission(distro)["productionCertified"] is False
+            assert sb.secure_boot_admission(distro)["productionEligible"] is False
+        released = dict(cap, status="released")
         with pytest.raises(caps.CapabilityError):
-            caps.validate_capabilities(distro, os_id, bad)
+            caps.validate_capabilities(distro, os_id, released)
+    assert (
+        caps.validate_capabilities(
+            "mint",
+            "linuxmint",
+            {
+                "version": 1,
+                "backend": "debian-squashfs",
+                "source": "casper-squashfs",
+                "secureBoot": "ms-shim",
+                "bootloader": {"bios": "grub", "uefi": "grub"},
+                "firmwareLayouts": ["bios/mbr", "uefi/gpt"],
+                "status": "released",
+                "minimumRamMiB": 2048,
+                "minimumDiskGiB": 20,
+            },
+        )
+        is True
+    )
+    assert (
+        caps.validate_capabilities(
+            "zorin",
+            "zorin",
+            {
+                "version": 1,
+                "backend": "debian-squashfs",
+                "source": "casper-squashfs",
+                "secureBoot": "ms-shim",
+                "bootloader": {"bios": "grub", "uefi": "grub"},
+                "firmwareLayouts": ["bios/mbr", "uefi/gpt"],
+                "status": "released",
+                "minimumRamMiB": 2048,
+                "minimumDiskGiB": 20,
+            },
+        )
+        is True
+    )
+
+
+def test_admission_distinguishes_upstream_implementation_lab_and_production() -> None:
+    for distribution_id in ("nobara", "q4os", "bazzite", "cachyos", "popos"):
+        admission = sb.secure_boot_admission(distribution_id)
+        assert admission["upstreamSupport"] is True
+        assert admission["implementedSupport"] is True
+        assert admission["laboratoryVerified"] is False
+        assert admission["productionCertified"] is False
+        assert admission["productionEligibilityRelaxed"] is False
+    for distribution_id in ("mint", "zorin"):
+        assert sb.secure_boot_admission(distribution_id)["productionCertified"] is True
+
+
+def test_workflows_require_explicit_confirmation_and_never_auto_reset_keys() -> None:
+    observation = bazzite_ready(mokEnrolledSha256=[])
+    plan = workflow.plan_enrollment_workflow("bazzite", observation)
+    assert plan["decision"] == "enrollment-required"
+    assert plan["requiresExplicitUserConfirmation"] is True
+    assert plan["executionAllowed"] is False
+    assert plan["writeAuthorized"] is False
+    assert plan["confirmationToken"] == f"ENROLL-SECURE-BOOT:{BINDING['transactionId']}"
+    assert plan["windowsUiIntegration"]["owner"] == "AGY-1"
+    assert plan["windowsUiIntegration"]["ac04Satisfied"] is False
+    assert plan["windowsUiIntegration"]["ac05Satisfied"] is False
+    confirmation = {
+        "confirmedByUser": True,
+        "confirmationToken": plan["confirmationToken"],
+        "transactionId": BINDING["transactionId"],
+        "acknowledgedFirmwareTrustChange": True,
+        "trustBaselineCaptured": True,
+        "recoveryPathVerified": True,
+    }
+    with pytest.raises(workflow.WorkflowRefusal):
+        workflow.run_confirmed_enrollment(
+            "bazzite", observation, confirmation={**confirmation, "confirmedByUser": False}
+        )
+    called: list[list[str]] = []
+    result = workflow.run_confirmed_enrollment(
+        "bazzite",
+        observation,
+        confirmation=confirmation,
+        runner=lambda command: called.append(command) or subprocess.CompletedProcess(command, 0),
+    )
+    assert result["returncode"] == 0
+    assert called == [["ujust", "enroll-secure-boot-key"]]
+    assert result["automaticKeyReset"] is False
+    assert result["firmwareTrustModified"] is False
+    assert result["requiresMokManagerConfirmation"] is True
+
+    cachy_obs = cachyos_ready()
+    cachy_obs["details"]["customDbKeySha256"] = ""
+    cachy = workflow.plan_enrollment_workflow("cachyos", seal_test_observation(cachy_obs))
+    assert cachy["state"] == "enrollment-required"
+    assert cachy["executableSteps"] == []
+    assert cachy["manualOnlySteps"]
+    with pytest.raises(workflow.WorkflowRefusal):
+        workflow.run_confirmed_enrollment("cachyos", observation, confirmation=confirmation)
+    notice = workflow.trust_baseline_required_notice()
+    assert notice["automaticKeyResetSupported"] is False
+    assert any("capture" in item.lower() for item in notice["requirements"])
+    assert "capture-baseline" in notice["captureBaselineCommand"]
 
 
 def test_cachyos_target_contract_requires_verified_observation_for_active_secure_boot() -> None:
@@ -467,7 +1142,7 @@ def test_cachyos_target_contract_requires_verified_observation_for_active_secure
         "assets/live/gaslux_cachyos_pacman_policy.py", "cachyos_pacman_policy_contract"
     )
     spec = {
-        "runId": "gaslux-run-123456",
+        "runId": BINDING["transactionId"],
         "rootUuid": "12345678-1234-1234-1234-123456789abc",
         "filesystem": "ext4",
         "firmware": "uefi",

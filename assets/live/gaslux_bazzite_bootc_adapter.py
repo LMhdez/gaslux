@@ -184,6 +184,7 @@ def validate_bazzite_esp_policy(
     preserve_bcd: object,
     preserve_winre: object,
     secure_boot_observation: object = None,
+    secure_boot_binding: object = None,
 ) -> dict[str, object]:
     """Validate ESP isolation and bootloader policy without granting write authority.
 
@@ -198,12 +199,39 @@ def validate_bazzite_esp_policy(
     secure_boot_assessment = None
     if type(secure_boot_enabled) is not bool:
         raise ValueError("Secure Boot state must be measured as a boolean")
-    if secure_boot_enabled:
-        from gaslux_secure_boot_compat import assess_secure_boot
+    from gaslux_secure_boot_compat import (
+        SecureBootObservationError,
+        assert_observation_matches_plan,
+        assess_secure_boot,
+    )
 
+    tx = _require_tx_id(transaction_id, "transactionId")
+    if tx != _require_tx_id(plan_transaction_id, "planTransactionId"):
+        raise ValueError("Transaction ID mismatch; foreign plan rejected")
+    expected_binding = {"transactionId": tx}
+    if secure_boot_binding is not None:
+        if type(secure_boot_binding) is not dict:
+            raise ValueError("secure_boot_binding must be a dict")
+        expected_binding.update(secure_boot_binding)
+    if secure_boot_observation is not None:
+        try:
+            assert_observation_matches_plan(
+                secure_boot_observation,
+                firmware_mode=firmware,
+                secure_boot_enabled=secure_boot_enabled,
+                expected_binding=expected_binding,
+            )
+        except SecureBootObservationError as exc:
+            raise ValueError(str(exc)) from exc
+    if secure_boot_enabled:
         if secure_boot_observation is None:
             raise ValueError("Active Secure Boot requires a verified Bazzite observation")
-        secure_boot_assessment = assess_secure_boot("bazzite", secure_boot_observation)
+        try:
+            secure_boot_assessment = assess_secure_boot(
+                "bazzite", secure_boot_observation, expected_binding=expected_binding
+            )
+        except SecureBootObservationError as exc:
+            raise ValueError(str(exc)) from exc
         if not secure_boot_assessment["compatible"]:
             raise ValueError(
                 "Secure Boot is not compatible with this configuration: "
@@ -211,10 +239,6 @@ def validate_bazzite_esp_policy(
             )
     else:
         require_secure_boot_off(secure_boot_enabled)
-
-    tx = _require_tx_id(transaction_id, "transactionId")
-    if tx != _require_tx_id(plan_transaction_id, "planTransactionId"):
-        raise ValueError("Transaction ID mismatch; foreign plan rejected")
 
     approved_disk = _require_guid(approved_disk_guid, "approvedDiskGuid")
     selected_disk = _require_guid(selected_disk_guid, "selectedDiskGuid")

@@ -1,0 +1,249 @@
+name: GASLUX-SECUREBOOT - OVMF firmware enforcement
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/gaslux-secureboot-ovmf.yml'
+      - 'assets/live/gaslux_secure_boot_*.py'
+      - 'assets/live/libertix-secure-boot-chain.py'
+      - 'assets/live/gaslux_backend_provisioning.py'
+      - 'assets/live/gaslux_distribution_capabilities.py'
+      - 'assets/live/gaslux_q4os_preflight.py'
+      - 'assets/live/gaslux_q4os_calamares_adapter.py'
+      - 'assets/live/gaslux_bazzite_preflight.py'
+      - 'assets/live/gaslux_bazzite_bootc_adapter.py'
+      - 'assets/live/gaslux_cachyos_preflight.py'
+      - 'assets/live/gaslux_cachyos_pacman_policy.py'
+      - 'assets/live/gaslux_nobara_calamares_adapter.py'
+      - 'auto_tests/tests/test_secure_boot_distributions.py'
+      - 'auto_tests/tests/test_secure_boot_chain.py'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: gaslux-secureboot-ovmf-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: false
+
+jobs:
+  contracts:
+    name: Secure Boot contracts and adversarial tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Run Secure Boot distribution and chain regressions
+        run: |
+          set -euo pipefail
+          python3 -m pip install --quiet 'pytest==9.0.2' 'cryptography>=50,<51' jsonschema
+          python3 -m pytest -q \
+            auto_tests/tests/test_secure_boot_distributions.py \
+            auto_tests/tests/test_secure_boot_chain.py
+      - name: Verify official pinned Secure Boot key material
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 3 --retry-delay 3 \
+            https://github.com/ublue-os/bazzite/raw/main/secure_boot.der \
+            -o "$RUNNER_TEMP/bazzite_secure_boot.der"
+          echo "4e5c68474cb133fd8984d9599762cece9100c3e6cd8a9709aeaabd85dd9e70d1  $RUNNER_TEMP/bazzite_secure_boot.der" \
+            | sha256sum -c -
+
+  ovmf_q4os_debian_chain:
+    name: OVMF Secure Boot - Q4OS/Debian signed chain positive and tampered negative
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Prepare real OVMF firmware, signed Debian packages and boot tools
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends \
+            busybox-static ca-certificates cpio curl dosfstools gzip mtools \
+            ovmf qemu-system-x86 sbsigntool xorriso xz-utils
+          if [[ -c /dev/kvm ]]; then
+            sudo chgrp "$(id -gn)" /dev/kvm
+            sudo chmod g+rw /dev/kvm
+          fi
+      - name: Boot real Debian-signed shim, GRUB and kernel under OVMF Secure Boot
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          work="$RUNNER_TEMP/gaslux-sb-ovmf"
+          mkdir -p "$work/pkgs" "$work/root" "$work/initrd" "$work/esp" "$work/evidence"
+          cd "$work/pkgs"
+          base=https://deb.debian.org/debian
+          curl -fsSL --retry 3 --retry-delay 3 \
+            "$base/dists/trixie/main/binary-amd64/Packages.xz" -o Packages.xz
+          xz -dc Packages.xz > Packages
+          pkg_filename() {
+            awk -v p="$1" 'BEGIN{RS="";FS="\n"}
+              $1 == "Package: " p {
+                for (i=1;i<=NF;i++) if ($i ~ /^Filename: /) {
+                  sub(/^Filename: /, "", $i); print $i; exit
+                }
+              }' Packages
+          }
+          for package in shim-signed grub-efi-amd64-signed grub-efi-amd64-bin; do
+            filename="$(pkg_filename "$package")"
+            test -n "$filename"
+            curl -fsSL --retry 3 --retry-delay 3 "$base/$filename" -o "$package.deb"
+            dpkg-deb -x "$package.deb" "$work/root"
+          done
+          meta="$(pkg_filename linux-image-amd64)"
+          test -n "$meta"
+          curl -fsSL "$base/$meta" -o linux-meta.deb
+          mkdir -p linux-meta-control
+          dpkg-deb -x linux-meta.deb linux-meta-control
+          kernel_pkg="$(dpkg-deb -f linux-meta.deb Depends \
+            | tr ',' '\n' | sed 's/^ *//' \
+            | grep -oE '^linux-image-[0-9][^ ]*' | head -n 1)"
+          test -n "$kernel_pkg"
+          kernel_file="$(pkg_filename "$kernel_pkg")"
+          test -n "$kernel_file"
+          curl -fsSL "$base/$kernel_file" -o kernel.deb
+          dpkg-deb -x kernel.deb "$work/root"
+
+          shim="$(find "$work/root" -name shimx64.efi.signed | head -n 1)"
+          grub="$(find "$work/root" -name grubx64.efi.signed | head -n 1)"
+          mok="$(find "$work/root" -name mmx64.efi.signed | head -n 1 || true)"
+          kernel="$(find "$work/root/boot" -name 'vmlinuz-*' | head -n 1)"
+          grub_modules="$(find "$work/root/usr/lib/grub" -maxdepth 1 -type d -name 'x86_64-efi' | head -n 1)"
+          test -s "$shim" && test -s "$grub" && test -s "$kernel" && test -d "$grub_modules"
+          printf 'shim=%s\ngrub=%s\nmok=%s\nkernel=%s\n' "$shim" "$grub" "$mok" "$kernel" \
+            | tee "$work/evidence/artifacts.txt"
+          for artifact in "$shim" "$grub" "$kernel"; do
+            echo "== $artifact ==" >> "$work/evidence/sbverify.txt"
+            sbverify --list "$artifact" >> "$work/evidence/sbverify.txt" 2>&1 || true
+            sha256sum "$artifact" >> "$work/evidence/artifact-sha256.txt"
+          done
+
+          cp /bin/busybox "$work/initrd/busybox"
+          mkdir -p "$work/initrd/bin" "$work/initrd/proc" "$work/initrd/sys" \
+            "$work/initrd/dev" "$work/initrd/mnt"
+          sudo mknod "$work/initrd/dev/console" c 5 1
+          sudo chmod 600 "$work/initrd/dev/console"
+          sudo mknod "$work/initrd/dev/null" c 1 3
+          sudo chmod 666 "$work/initrd/dev/null"
+          for app in sh mount mkdir sleep poweroff reboot cat echo; do
+            ln -s /busybox "$work/initrd/bin/$app"
+          done
+          cat > "$work/initrd/init" <<'EOF'
+          #!/bin/busybox sh
+          /bin/mount -t proc proc /proc
+          /bin/mount -t sysfs sysfs /sys
+          /bin/mount -t devtmpfs devtmpfs /dev 2>/dev/null || true
+          /bin/echo "GASLUX_GUEST_BOOTED=1"
+          /bin/echo "GASLUX_GUEST_KERNEL=$(/bin/cat /proc/sys/kernel/osrelease)"
+          /bin/sleep 1
+          /bin/poweroff -f
+          EOF
+          chmod +x "$work/initrd/init"
+          (cd "$work/initrd" && find . -print0 | cpio --null -H newc -o | gzip -9) \
+            > "$work/evidence/initrd.img"
+
+          cat > "$work/grub.cfg" <<'EOF'
+          serial --unit=0 --speed=115200 --word=8 --parity=no --stop=1
+          terminal_input serial
+          terminal_output serial
+          set timeout=0
+          set default=0
+          menuentry 'GASLUX OVMF Secure Boot probe' {
+            linux /vmlinuz console=ttyS0 rdinit=/init panic=-1
+            initrd /initrd.img
+            boot
+          }
+          EOF
+
+          make_iso() {
+            local target="$1" grub_binary="$2"
+            rm -rf "$work/iso-root"
+            mkdir -p "$work/iso-root"
+            truncate -s 80M "$work/efi.img"
+            mkfs.vfat -F 32 -n GASLUXESP "$work/efi.img" >/dev/null
+            mmd -i "$work/efi.img" ::/EFI ::/EFI/BOOT ::/EFI/debian \
+              ::/EFI/debian/x86_64-efi ::/boot ::/boot/grub ::/grub
+            mcopy -i "$work/efi.img" "$shim" ::/EFI/BOOT/BOOTX64.EFI
+            mcopy -i "$work/efi.img" "$grub_binary" ::/EFI/BOOT/grubx64.efi
+            if [[ -n "$mok" ]]; then
+              mcopy -i "$work/efi.img" "$mok" ::/EFI/BOOT/mmx64.efi
+            fi
+            mcopy -i "$work/efi.img" "$shim" ::/EFI/debian/shimx64.efi
+            mcopy -i "$work/efi.img" "$grub_binary" ::/EFI/debian/grubx64.efi
+            mcopy -s -i "$work/efi.img" "$grub_modules"/* ::/EFI/debian/x86_64-efi/
+            mcopy -i "$work/efi.img" "$kernel" ::/vmlinuz
+            mcopy -i "$work/efi.img" "$work/evidence/initrd.img" ::/initrd.img
+            for cfg in /EFI/BOOT/grub.cfg /EFI/debian/grub.cfg /boot/grub/grub.cfg /grub/grub.cfg; do
+              mcopy -i "$work/efi.img" "$work/grub.cfg" "::${cfg}"
+            done
+            cp "$work/efi.img" "$work/iso-root/efi.img"
+            xorriso -as mkisofs -R -J -V GASLUXSB \
+              -e efi.img -no-emul-boot -o "$target" "$work/iso-root" >/dev/null 2>&1
+          }
+
+          make_iso "$work/positive.iso" "$grub"
+          cp "$grub" "$work/grub-tampered.efi"
+          printf 'tampered' >> "$work/grub-tampered.efi"
+          make_iso "$work/tampered.iso" "$work/grub-tampered.efi"
+
+          run_qemu() {
+            local iso="$1" vars_template="$2" serial="$3" timeout_s="$4"
+            cp "$vars_template" "$work/vars.fd"
+            local accel=tcg
+            if [[ -r /dev/kvm && -w /dev/kvm ]]; then accel=kvm; fi
+            timeout --kill-after=5s "${timeout_s}s" qemu-system-x86_64 \
+              -machine q35,smm=on -accel "$accel" -m 4096 -smp 2 \
+              -display none -monitor none -no-reboot -nic none \
+              -serial "file:$serial" -boot order=d -cdrom "$iso" \
+              -global driver=cfi.pflash01,property=secure,value=on \
+              -drive if=pflash,format=raw,unit=0,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.secboot.fd \
+              -drive if=pflash,format=raw,unit=1,file="$work/vars.fd" \
+              >/dev/null 2>&1 || true
+          }
+
+          echo "Starting positive OVMF Secure Boot boot"
+          run_qemu "$work/positive.iso" /usr/share/OVMF/OVMF_VARS_4M.ms.fd \
+            "$work/evidence/positive.serial" 150
+          grep -aFq 'GASLUX_GUEST_BOOTED=1' "$work/evidence/positive.serial"
+          echo "PASS: signed Debian shim/GRUB/kernel booted under OVMF Secure Boot"
+
+          echo "Starting negative tampered-GRUB OVMF Secure Boot boot"
+          run_qemu "$work/tampered.iso" /usr/share/OVMF/OVMF_VARS_4M.ms.fd \
+            "$work/evidence/tampered.serial" 90
+          if grep -aFq 'GASLUX_GUEST_BOOTED=1' "$work/evidence/tampered.serial"; then
+            echo "FAIL: tampered GRUB booted under OVMF Secure Boot" >&2
+            exit 1
+          fi
+          echo "PASS: tampered GRUB was rejected under OVMF Secure Boot"
+
+          echo "Starting Secure Boot disabled firmware-state observation"
+          run_qemu "$work/positive.iso" /usr/share/OVMF/OVMF_VARS_4M.fd \
+            "$work/evidence/disabled.serial" 120
+          grep -aFq 'GASLUX_GUEST_BOOTED=1' "$work/evidence/disabled.serial"
+          echo "PASS: Secure Boot disabled firmware boot completed for Pop!_OS rejection checks"
+          {
+            echo "run_id=${GITHUB_RUN_ID}"
+            echo "head_sha=${GITHUB_SHA}"
+            echo "positive_marker=$(grep -ao 'GASLUX_GUEST_BOOTED=1' "$work/evidence/positive.serial" | head -n 1)"
+            echo "tampered_marker_count=$(grep -ac 'GASLUX_GUEST_BOOTED=1' "$work/evidence/tampered.serial" || true)"
+            echo "disabled_marker=$(grep -ao 'GASLUX_GUEST_BOOTED=1' "$work/evidence/disabled.serial" | head -n 1)"
+          } > "$work/evidence/summary.txt"
+          cat "$work/evidence/summary.txt"
+      - name: Upload real OVMF Secure Boot evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: ovmf-secureboot-q4os-evidence
+          path: ${{ runner.temp }}/gaslux-sb-ovmf/evidence/
+          if-no-files-found: warning
+          retention-days: 14

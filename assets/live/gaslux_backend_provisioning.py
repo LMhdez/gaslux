@@ -65,7 +65,8 @@ _BACKEND_PROFILES = {
             "uefi/gpt": ("grub", ("update-grub",)),
         },
         "root_fs": "ext4",
-        "requires_secure_boot_disabled": False,
+        "requires_secure_boot_disabled": True,
+        "supports_active_secure_boot_contract": True,
         "secure_boot_mechanism": "debian-signed-shim",
         "min_ram_mib": 1024,
         "min_disk_gib": 20,
@@ -84,7 +85,8 @@ _BACKEND_PROFILES = {
             "uefi/gpt": ("grub", ("grub-mkconfig", "-o", "/boot/grub/grub.cfg")),
         },
         "root_fs": "ext4",
-        "requires_secure_boot_disabled": False,
+        "requires_secure_boot_disabled": True,
+        "supports_active_secure_boot_contract": True,
         "secure_boot_mechanism": "sbctl-custom-keys",
         "min_ram_mib": 2048,
         "min_disk_gib": 20,
@@ -120,7 +122,8 @@ _BACKEND_PROFILES = {
             "uefi/gpt": ("grub", ("grub2-mkconfig", "-o", "/boot/grub2/grub.cfg")),
         },
         "root_fs": "btrfs",
-        "requires_secure_boot_disabled": False,
+        "requires_secure_boot_disabled": True,
+        "supports_active_secure_boot_contract": True,
         "secure_boot_mechanism": "ublue-mok-enrollment",
         "min_ram_mib": 8192,
         "min_disk_gib": 50,
@@ -138,7 +141,8 @@ _BACKEND_PROFILES = {
             "uefi/gpt": ("grub", ("grub2-mkconfig", "-o", "/boot/grub2/grub.cfg")),
         },
         "root_fs": "ext4",
-        "requires_secure_boot_disabled": False,
+        "requires_secure_boot_disabled": True,
+        "supports_active_secure_boot_contract": True,
         "secure_boot_mechanism": "nobara-ms-shim-mok",
         "min_ram_mib": 1024,
         "min_disk_gib": 32,
@@ -173,6 +177,10 @@ def resolve_backend_profile(distribution_id: str, firmware_layout: str) -> dict:
         "bootloaderRebuildCmd": bootloader_cmd,
         "rootFilesystem": profile["root_fs"],
         "requiresSecureBootDisabled": profile["requires_secure_boot_disabled"],
+        "supportsActiveSecureBootContract": profile.get(
+            "supports_active_secure_boot_contract",
+            distribution_id in {"mint", "zorin"},
+        ),
         "secureBootMechanism": profile.get(
             "secure_boot_mechanism",
             "microsoft-signed-shim"
@@ -201,6 +209,7 @@ def plan_target_provisioning(
     esp_uuid: str,
     shrink_geometry=None,
     secure_boot_observation=None,
+    secure_boot_binding=None,
 ) -> dict:
     """Validate target host parameters and produce a non-authoritative plan."""
     profile = resolve_backend_profile(distribution_id, firmware_layout)
@@ -208,17 +217,35 @@ def plan_target_provisioning(
         raise ProvisioningContractError("Unexpected os-release identity for backend")
     if type(secure_boot_enabled) is not bool:
         raise ProvisioningContractError("Secure Boot status must be boolean")
-    if profile["requiresSecureBootDisabled"] and secure_boot_enabled:
-        raise ProvisioningContractError("Backend refuses active Secure Boot")
+    firmware_mode = "uefi" if firmware_layout == "uefi/gpt" else "bios"
     secure_boot_assessment = None
+    if secure_boot_observation is not None:
+        from gaslux_secure_boot_compat import (
+            SecureBootObservationError,
+            assert_observation_matches_plan,
+        )
+
+        try:
+            assert_observation_matches_plan(
+                secure_boot_observation,
+                firmware_mode=firmware_mode,
+                secure_boot_enabled=secure_boot_enabled,
+                expected_binding=secure_boot_binding,
+            )
+        except SecureBootObservationError as exc:
+            raise ProvisioningContractError(str(exc)) from exc
     if secure_boot_enabled:
+        if not profile["supportsActiveSecureBootContract"]:
+            raise ProvisioningContractError("Backend refuses active Secure Boot")
         if secure_boot_observation is None:
             raise ProvisioningContractError(
                 "Active Secure Boot requires a verified compatibility observation"
             )
         from gaslux_secure_boot_compat import assess_secure_boot
 
-        secure_boot_assessment = assess_secure_boot(distribution_id, secure_boot_observation)
+        secure_boot_assessment = assess_secure_boot(
+            distribution_id, secure_boot_observation, expected_binding=secure_boot_binding
+        )
         if not secure_boot_assessment["compatible"]:
             raise ProvisioningContractError(
                 "Secure Boot is not compatible with this configuration: "

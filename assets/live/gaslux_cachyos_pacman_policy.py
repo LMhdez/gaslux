@@ -271,7 +271,10 @@ def assess_pacman_policy(
 
 
 def validate_target_provisioning_contract(
-    spec: object, *, secure_boot_observation: object = None
+    spec: object,
+    *,
+    secure_boot_observation: object = None,
+    secure_boot_binding: object = None,
 ) -> dict[str, object]:
     """Validate an Arch-native CachyOS target provisioning spec without executing it.
 
@@ -319,14 +322,37 @@ def validate_target_provisioning_contract(
         type(spec["secureBootEnabled"]) is bool,
         "Secure Boot status must be boolean",
     )
-    if spec["secureBootEnabled"]:
-        from gaslux_secure_boot_compat import assess_secure_boot
+    from gaslux_secure_boot_compat import (
+        SecureBootObservationError,
+        assert_observation_matches_plan,
+        assess_secure_boot,
+    )
 
+    expected_binding = {"transactionId": spec["runId"]}
+    if secure_boot_binding is not None:
+        _require(
+            type(secure_boot_binding) is dict,
+            "secure_boot_binding must be a dict",
+        )
+        expected_binding.update(secure_boot_binding)
+    if secure_boot_observation is not None:
+        try:
+            assert_observation_matches_plan(
+                secure_boot_observation,
+                firmware_mode=spec["firmware"],
+                secure_boot_enabled=spec["secureBootEnabled"],
+                expected_binding=expected_binding,
+            )
+        except SecureBootObservationError as exc:
+            _require(False, str(exc))
+    if spec["secureBootEnabled"]:
         _require(
             secure_boot_observation is not None,
             "Active Secure Boot requires a verified CachyOS observation",
         )
-        secure_boot_assessment = assess_secure_boot("cachyos", secure_boot_observation)
+        secure_boot_assessment = assess_secure_boot(
+            "cachyos", secure_boot_observation, expected_binding=expected_binding
+        )
         _require(
             secure_boot_assessment["compatible"],
             "Secure Boot is not compatible with this configuration: "

@@ -29,6 +29,7 @@ def probe_bazzite(
     target_root_fs: str,
     installer_kind: str,
     secure_boot_observation=None,
+    secure_boot_binding=None,
 ) -> dict:
     """Fail closed before image I/O on BIOS/MBR, encryption and resource issues.
 
@@ -43,13 +44,29 @@ def probe_bazzite(
     except ValueError as exc:
         raise ProbeRefusal(str(exc)) from exc
     assessment = None
-    if secure_boot_enabled:
-        from gaslux_secure_boot_compat import assess_secure_boot
+    from gaslux_secure_boot_compat import (
+        SecureBootObservationError,
+        assert_observation_matches_plan,
+        assess_secure_boot,
+    )
 
+    if secure_boot_observation is not None:
+        try:
+            assert_observation_matches_plan(
+                secure_boot_observation,
+                firmware_mode=firmware,
+                secure_boot_enabled=secure_boot_enabled,
+                expected_binding=secure_boot_binding,
+            )
+        except SecureBootObservationError as exc:
+            raise ProbeRefusal(str(exc)) from exc
+    if secure_boot_enabled:
         if secure_boot_observation is None:
             raise ProbeRefusal("Secure Boot enabled requires a verified Bazzite observation")
         try:
-            assessment = assess_secure_boot("bazzite", secure_boot_observation)
+            assessment = assess_secure_boot(
+                "bazzite", secure_boot_observation, expected_binding=secure_boot_binding
+            )
         except ValueError as exc:
             raise ProbeRefusal(f"Secure Boot observation rejected: {exc}") from exc
         if not assessment["compatible"]:
