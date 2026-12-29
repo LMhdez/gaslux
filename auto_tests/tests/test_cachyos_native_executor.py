@@ -62,11 +62,15 @@ class CachyOSNativeExecutorTests(unittest.TestCase):
         # CACHY-761-03: no pipe+heredoc stdin collision
         self.assertNotIn('"$CACHYOS_UEFI_CFG_PY" "$cfg_json" |', installer)
         self.assertIn('render_cachyos_uefi_configs_from_json_file', installer)
-        # CACHY-761-04: reuses gaslux_cachyos_pacman_policy
-        self.assertIn("from gaslux_cachyos_pacman_policy import verify_siglevel_tokens", installer)
-        # CACHY-761-05: EFI ownership + --no-nvram + rollback + Windows hash check
+        # CACHY-761-04: reuses full TOCTOU-safe assess_pacman_policy + signed handoff
+        self.assertIn("from gaslux_cachyos_pacman_policy import assess_pacman_policy", installer)
+        self.assertIn("from gaslux_cachyos_handoff_auth import verify_signed_handoff", installer)
+        # CACHY-761-05: writeset check + EFI ownership + --no-nvram + NVRAM rollback + Windows hash check
+        self.assertIn("from gaslux_cachyos_uefi_writeset import check_esp_write_proposal", installer)
+        self.assertIn("libertix-uefi-bootentries.py", installer)
         self.assertIn(".gaslux-owner", installer)
         self.assertIn("--no-nvram", installer)
+        self.assertIn("efibootmgr -b", installer)
         self.assertIn("rollback_cachyos_efi_or_die", installer)
         self.assertIn("win_sha_after", installer)
         # Native pacstrap, no squashfs copy

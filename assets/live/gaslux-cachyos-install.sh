@@ -53,17 +53,82 @@ verify_cachyos_archiso_host_or_die() {
 }
 
 verify_cachyos_pacman_policy_or_die() {
-    # CACHY-761-04: reuse existing gaslux_cachyos_pacman_policy before pacstrap.
-    PYTHONPATH="$CACHYOS_LIB_DIR" python3 - <<'PY' || die "CachyOS pacman SigLevel policy rejected"
-import subprocess
-from gaslux_cachyos_pacman_policy import verify_siglevel_tokens
+    # CACHY-761-04: reuse full TOCTOU-safe assess_pacman_policy before pacstrap.
+    PYTHONPATH="$CACHYOS_LIB_DIR" python3 - <<'PY' || die "CachyOS pacman policy rejected"
+from pathlib import Path
+from gaslux_cachyos_pacman_policy import assess_pacman_policy
 
-for section in ("core", "extra", "cachyos"):
-    siglevel = subprocess.check_output(
-        ["pacman-conf", "--repo", section, "SigLevel"],
-        text=True,
-    ).strip()
-    verify_siglevel_tokens(siglevel, label=f"repo:{section}")
+result = assess_pacman_policy(Path("/etc/pacman.conf"))
+if not result.get("ok") or not result.get("packageSignaturesMandatory"):
+    raise SystemExit("assess_pacman_policy did not confirm mandatory package signatures")
+PY
+}
+
+verify_cachyos_handoff_if_present_or_die() {
+    local root_uuid="$1"
+    local env_path="${GASLUX_CACHYOS_HANDOFF_ENVELOPE:-}"
+    local sig_path="${GASLUX_CACHYOS_HANDOFF_SIG:-}"
+    local key_path="${GASLUX_CACHYOS_HANDOFF_PUBKEY:-}"
+    local cmdline_text
+
+    if [ -z "$env_path" ] && [ -z "$sig_path" ] && [ -z "$key_path" ]; then
+        return 0
+    fi
+    [ -n "$env_path" ] && [ -n "$sig_path" ] && [ -n "$key_path" ] || \
+        die "Incomplete Archiso signed handoff parameters"
+    cmdline_text="$(cat /proc/cmdline 2>/dev/null || true)"
+    PYTHONPATH="$CACHYOS_LIB_DIR" \
+    ENV_PATH="$env_path" \
+    SIG_PATH="$sig_path" \
+    KEY_PATH="$key_path" \
+    CMDLINE_TEXT="$cmdline_text" \
+    RUN_ID="$RECOVERY_RUN_ID" \
+    ROOT_UUID="$root_uuid" \
+    python3 - <<'PY' || die "Authenticated Archiso handoff verification failed"
+import os
+from pathlib import Path
+from gaslux_cachyos_handoff_auth import verify_signed_handoff
+
+verify_signed_handoff(
+    Path(os.environ["ENV_PATH"]),
+    Path(os.environ["SIG_PATH"]),
+    Path(os.environ["KEY_PATH"]),
+    os.environ["CMDLINE_TEXT"],
+    expected_run_id=os.environ["RUN_ID"],
+    expected_root_uuid=os.environ["ROOT_UUID"],
+    expected_firmware="uefi",
+    expected_partition_style="gpt",
+)
+PY
+}
+
+verify_cachyos_esp_writeset_or_die() {
+    local esp_guid="$1"
+    PYTHONPATH="$CACHYOS_LIB_DIR" \
+    TX_ID="$RECOVERY_RUN_ID" \
+    ESP_GUID="$esp_guid" \
+    python3 - <<'PY' || die "CachyOS ESP write proposal rejected by gaslux_cachyos_uefi_writeset"
+import os
+from gaslux_cachyos_uefi_writeset import check_esp_write_proposal
+
+tx_id = os.environ["TX_ID"]
+esp_guid = os.environ["ESP_GUID"]
+for op, path in (
+    ("CREATE_DIRECTORY", "/boot/efi/EFI/Gaslux-CachyOS"),
+    ("CREATE", "/boot/efi/EFI/Gaslux-CachyOS/.gaslux-owner"),
+    ("GRUB_EFI_INSTALL", "/boot/efi/EFI/Gaslux-CachyOS/grubx64.efi"),
+):
+    check_esp_write_proposal(
+        transaction_id=tx_id,
+        esp_partuuid=esp_guid,
+        proposal={
+            "operation": op,
+            "path": path,
+            "scope": "WINDOWS_ESP",
+            "transactionId": tx_id,
+            "espPartuuid": esp_guid,
+        },
+    )
 PY
 }
 
@@ -136,24 +201,56 @@ PY
 rollback_cachyos_efi_or_die() {
     local expected_run_id="${1:-${RECOVERY_RUN_ID:-}}"
     local win_bootmgfw="/mnt/target/boot/efi/EFI/Microsoft/Boot/bootmgfw.efi"
-    local win_sha_before win_sha_after
+    local bootentries_py="$CACHYOS_LIB_DIR/libertix-uefi-bootentries.py"
+    local owner_run owner_bootnum owner_esp_num owner_esp_guid owner_loader
+    local nvram_before matched_nums current_bootnext win_sha_before win_sha_after
 
     [ -n "$expected_run_id" ] || die "rollback requires recovery run ID"
     [ -d "$CACHYOS_EFI_OWNER_DIR" ] && [ ! -L "$CACHYOS_EFI_OWNER_DIR" ] || return 0
     [ -f "$CACHYOS_EFI_OWNER_MARKER" ] && [ ! -L "$CACHYOS_EFI_OWNER_MARKER" ] || \
         die "Refusing CachyOS EFI rollback: missing .gaslux-owner marker"
-    [ "$(head -n1 "$CACHYOS_EFI_OWNER_MARKER")" = "$expected_run_id" ] || \
-        die "Refusing CachyOS EFI rollback: owner marker mismatch"
+
+    mapfile -t _owner_lines < "$CACHYOS_EFI_OWNER_MARKER"
+    owner_run="${_owner_lines[0]:-}"
+    owner_bootnum="${_owner_lines[1]:-}"
+    owner_esp_num="${_owner_lines[2]:-}"
+    owner_esp_guid="${_owner_lines[3]:-}"
+    owner_loader="${_owner_lines[4]:-}"
+    [ "$owner_run" = "$expected_run_id" ] || \
+        die "Refusing CachyOS EFI rollback: owner run ID mismatch"
+    [ "$owner_loader" = "$CACHYOS_BOOT_LOADER" ] || \
+        die "Refusing CachyOS EFI rollback: owner loader path mismatch"
 
     win_sha_before="$(sha256sum -- "$win_bootmgfw" | awk '{print $1}')"
+    if [ -n "$owner_bootnum" ] && command -v efibootmgr >/dev/null 2>&1 && [ -f "$bootentries_py" ]; then
+        nvram_before="$(efibootmgr -v 2>/dev/null || true)"
+        matched_nums="$(printf '%s\n' "$nvram_before" | python3 "$bootentries_py" \
+            --description "$CACHYOS_BOOT_DESC" \
+            --loader-path "$CACHYOS_BOOT_LOADER" \
+            --partition-number "$owner_esp_num" \
+            --partition-guid "$owner_esp_guid" || true)"
+        if printf '%s\n' "$matched_nums" | grep -Fxqi "$owner_bootnum"; then
+            run_logged efibootmgr -b "$owner_bootnum" -B
+            current_bootnext="$(printf '%s\n' "$nvram_before" | awk '/^BootNext:/{print $2; exit}')"
+            if [ -n "$current_bootnext" ] && [ "${current_bootnext^^}" = "${owner_bootnum^^}" ]; then
+                run_logged efibootmgr -N
+            fi
+        else
+            die "Refusing to delete Boot$owner_bootnum: does not match owned Gaslux-CachyOS entry"
+        fi
+    fi
+
     rm -rf -- "$CACHYOS_EFI_OWNER_DIR"
+    [ ! -e "$CACHYOS_EFI_OWNER_DIR" ] && [ ! -L "$CACHYOS_EFI_OWNER_DIR" ] || \
+        die "Owned $CACHYOS_EFI_OWNER_DIR still exists after rollback"
     win_sha_after="$(sha256sum -- "$win_bootmgfw" | awk '{print $1}')"
     [ "$win_sha_before" = "$win_sha_after" ] || \
         die "Windows Boot Manager changed during CachyOS EFI rollback"
+    sync
 }
 
 install_cachyos_target_and_bootloader_or_die() {
-    local root_uuid esp_part esp_num esp_uuid win_bootmgfw win_sha_before win_sha_after
+    local root_uuid esp_part esp_num esp_guid esp_uuid cachyos_bootnum win_bootmgfw win_sha_before win_sha_after
     local secret_file cfg_json uefi_out_json
 
     verify_cachyos_lab_authorization_or_die
@@ -170,11 +267,15 @@ install_cachyos_target_and_bootloader_or_die() {
 
     root_uuid="$(blkid -s UUID -o value "$NEW_PART" 2>/dev/null || true)"
     [ -n "$root_uuid" ] || die "CachyOS root ext4 UUID is missing"
+    verify_cachyos_handoff_if_present_or_die "$root_uuid"
     esp_part="$(find_esp_partition || true)"
     [ -n "$esp_part" ] && [ -b "$esp_part" ] || die "UEFI ESP not found for CachyOS"
     esp_num="$(partition_number "$esp_part")"
+    esp_guid="$(blkid -s PARTUUID -o value "$esp_part" 2>/dev/null | tr '[:upper:]' '[:lower:]' || true)"
+    [ -n "$esp_guid" ] || die "UEFI ESP PARTUUID is missing"
     esp_uuid="$(blkid -s UUID -o value "$esp_part" 2>/dev/null | tr '[:lower:]' '[:upper:]' || true)"
     [ -n "$esp_uuid" ] || die "UEFI ESP UUID is missing"
+    verify_cachyos_esp_writeset_or_die "$esp_guid"
 
     secret_file="$(mktemp /run/gaslux-cachyos-hash-XXXXXX)"
     cfg_json="$(mktemp /run/gaslux-cachyos-uefi-XXXXXX.json)"
@@ -258,6 +359,18 @@ PY
         die "Windows Boot Manager binary changed during CachyOS GRUB install"
     run_logged efibootmgr -c -d "$WINDOWS_DISK" -p "$esp_num" \
         -L "$CACHYOS_BOOT_DESC" -l "$CACHYOS_BOOT_LOADER"
+    cachyos_bootnum="$(efibootmgr -v 2>/dev/null | python3 "$CACHYOS_LIB_DIR/libertix-uefi-bootentries.py" \
+        --description "$CACHYOS_BOOT_DESC" \
+        --loader-path "$CACHYOS_BOOT_LOADER" \
+        --partition-number "$esp_num" \
+        --partition-guid "$esp_guid" | head -n1 || true)"
+    [ -n "$cachyos_bootnum" ] || die "Failed to verify registered Gaslux-CachyOS NVRAM entry"
+    printf '%s\n%s\n%s\n%s\n%s\n' \
+        "$RECOVERY_RUN_ID" \
+        "$cachyos_bootnum" \
+        "$esp_num" \
+        "$esp_guid" \
+        "$CACHYOS_BOOT_LOADER" > "$CACHYOS_EFI_OWNER_MARKER"
     sync
     complete_installation_state_step "target.bootloader-installed"
 }
