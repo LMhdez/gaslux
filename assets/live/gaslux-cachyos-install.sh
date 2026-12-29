@@ -260,13 +260,13 @@ rollback_cachyos_efi_or_die() {
             --partition-number "$owner_esp_num" \
             --partition-guid "$owner_esp_guid" || true)"
         if [ -z "$matched_nums" ]; then
-            matched_nums="$(printf '%s\n' "$nvram_before" | DESC="$CACHYOS_BOOT_DESC" LOADER="$CACHYOS_BOOT_LOADER" PNUM="$owner_esp_num" PGUID="$owner_esp_guid" python3 - <<'PY' || true
-import os, re, sys
+            matched_nums="$(EFIV="$nvram_before" DESC="$CACHYOS_BOOT_DESC" LOADER="$CACHYOS_BOOT_LOADER" PNUM="$owner_esp_num" PGUID="$owner_esp_guid" python3 - <<'PY' || true
+import os, re
 desc = os.environ["DESC"].casefold()
 loader = os.environ["LOADER"].casefold()
 pnum = os.environ["PNUM"]
 pguid = os.environ["PGUID"].casefold()
-for line in sys.stdin:
+for line in os.environ["EFIV"].splitlines():
     m = re.match(r"^Boot([0-9A-Fa-f]{4})\*?\s+(.+?)\t(.+)$", line.strip())
     if not m:
         continue
@@ -298,7 +298,7 @@ PY
 }
 
 install_cachyos_target_and_bootloader_or_die() {
-    local root_uuid esp_part esp_num esp_guid esp_uuid cachyos_bootnum win_bootmgfw win_sha_before win_sha_after
+    local root_uuid esp_part esp_num esp_guid esp_uuid cachyos_bootnum efiv_out win_bootmgfw win_sha_before win_sha_after
     local secret_file cfg_json uefi_out_json
 
     verify_cachyos_lab_authorization_or_die
@@ -413,13 +413,14 @@ PY
         --partition-number "$esp_num" \
         --partition-guid "$esp_guid" | head -n1 || true)"
     if [ -z "$cachyos_bootnum" ]; then
-        cachyos_bootnum="$(efibootmgr -v 2>/dev/null | DESC="$CACHYOS_BOOT_DESC" LOADER="$CACHYOS_BOOT_LOADER" PNUM="$esp_num" PGUID="$esp_guid" python3 - <<'PY' || true
-import os, re, sys
+        efiv_out="$(efibootmgr -v 2>/dev/null || true)"
+        cachyos_bootnum="$(EFIV="$efiv_out" DESC="$CACHYOS_BOOT_DESC" LOADER="$CACHYOS_BOOT_LOADER" PNUM="$esp_num" PGUID="$esp_guid" python3 - <<'PY' || true
+import os, re
 desc = os.environ["DESC"].casefold()
 loader = os.environ["LOADER"].casefold()
 pnum = os.environ["PNUM"]
 pguid = os.environ["PGUID"].casefold()
-for line in sys.stdin:
+for line in os.environ["EFIV"].splitlines():
     m = re.match(r"^Boot([0-9A-Fa-f]{4})\*?\s+(.+?)\t(.+)$", line.strip())
     if not m:
         continue

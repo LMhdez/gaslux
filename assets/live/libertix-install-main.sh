@@ -191,7 +191,11 @@ case "$INSTALL_BACKEND" in
         echo "Admitted backend profile before destructive steps: $INSTALL_BACKEND (distro=$DISTRIBUTION_ID, layout=$INSTALL_FIRMWARE_LAYOUT)"
         ;;
     archiso-cachyos)
-        die "CachyOS native pacstrap backend is not yet wired into live execution; copying the Archiso live root is forbidden"
+        if [ "${GASLUX_DISPOSABLE_VM:-}" = "I_ACCEPT_DISPOSABLE_VM_ONLY" ] && [ "${LIBERTIX_FIRMWARE_MODE:-}" = "uefi" ]; then
+            echo "Admitted lab-only CachyOS backend: archiso-cachyos (distro=$DISTRIBUTION_ID, layout=$INSTALL_FIRMWARE_LAYOUT)"
+        else
+            die "CachyOS native pacstrap backend requires lab authorization and signed Archiso handoff until full_lifecycle_verified=true; copying the Archiso live root is forbidden"
+        fi
         ;;
     system76)
         die "Pop!_OS native distinst backend is not yet wired into live execution; generic Debian extraction is forbidden"
@@ -454,7 +458,14 @@ case "$INSTALL_BACKEND" in
             die "Nobara native installation failed"
         ;;
     archiso-cachyos)
-        die "CachyOS native pacstrap backend requires explicit pacstrap+mkinitcpio runtime invocation; copying the Archiso live root is forbidden"
+        [ -r /usr/local/lib/libertix/gaslux-cachyos-install.sh ] || \
+            die "CachyOS backend adapter missing from live image"
+        # shellcheck source=/dev/null
+        . /usr/local/lib/libertix/gaslux-cachyos-install.sh
+        echo "Installing CachyOS via native pacstrap+mkinitcpio backend..."
+        mark "120-cachyos-native-pacstrap"
+        install_cachyos_target_and_bootloader_or_die || \
+            die "CachyOS native installation failed"
         ;;
     fedora-atomic)
         die "Bazzite Atomic/bootc backend requires Btrfs + native bootc deployment; Debian ext4 single-root extraction is forbidden"
