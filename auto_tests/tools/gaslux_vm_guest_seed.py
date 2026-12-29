@@ -868,6 +868,107 @@ function Initialize-GuestNetwork {
   }
 }
 
+function Invoke-GasluxProductUninstall {
+  # Execute the real packaged Libertix.exe uninstall flow (Pages/UninstallLinux.xaml.cs)
+  # by reusing launch_libertix_elevated.ps1 directly to obtain the verified graphical
+  # runtime PID in the interactive Explorer session, then driving
+  # drive_installed_linux_uninstall.ps1 (inspect -> request -> confirm -> complete).
+  $seedRoot = Get-SeedDriveRoot
+  $productPath = Join-Path $seedRoot 'Libertix.exe'
+  $launcherPath = Join-Path $seedRoot 'launch_libertix_elevated.ps1'
+  $driverPath = Join-Path $seedRoot 'drive_installed_linux_uninstall.ps1'
+  foreach ($required in @($productPath, $launcherPath, $driverPath)) {
+    if (-not (Test-Path -LiteralPath $required -PathType Leaf)) {
+      throw "Required uninstall asset missing from seed disk: $required"
+    }
+  }
+  if ($ExpectedProductSha256 -cnotmatch '^[0-9a-f]{64}$') {
+    throw "A pinned product SHA-256 is required before product uninstall can run"
+  }
+  $productSha = Get-FileSha256Lower $productPath
+  if ($productSha -cne $ExpectedProductSha256) {
+    throw "The compiled product digest does not match the pinned build before uninstall"
+  }
+  $automation = Join-Path $env:ProgramData 'Libertix\Automation'
+  [IO.Directory]::CreateDirectory($automation) | Out-Null
+  $launchOpId = [Guid]::NewGuid().ToString("N").Substring(0, 12)
+  $launchCfgPath = Join-Path $automation ("gaslux-uninstall-launch-" + $launchOpId + ".json")
+  $cfgPath = Join-Path $automation ("gaslux-uninstall-ui-" + $launchOpId + ".json")
+  $launchCfg = [ordered]@{
+    executable = $productPath
+    task_name = "LibertixUninstallLaunch_$launchOpId"
+    filepool_base_url = ""
+  }
+  [IO.File]::WriteAllText(
+    $launchCfgPath, ($launchCfg | ConvertTo-Json -Compress), (New-Object Text.UTF8Encoding($false))
+  )
+  $runtimePid = 0
+  $launcherPid = 0
+  $finalProgress = -1
+  try {
+    $launchOut = @(& powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass `
+      -File $launcherPath -ConfigPath $launchCfgPath 2>&1)
+    if ($LASTEXITCODE -ne 0) {
+      throw "launch_libertix_elevated.ps1 failed (rc=$LASTEXITCODE): $($launchOut -join ' | ')"
+    }
+    foreach ($line in $launchOut) {
+      if ($line -match '^PID=(\d+)$') { $runtimePid = [int]$matches[1] }
+      elseif ($line -match '^LAUNCHER_PID=(\d+)$') { $launcherPid = [int]$matches[1] }
+    }
+    if ($runtimePid -le 0) {
+      throw "launch_libertix_elevated.ps1 did not return a verified runtime PID: $($launchOut -join ' | ')"
+    }
+    if ($launcherPid -le 0) {
+      throw "launch_libertix_elevated.ps1 did not return a launcher PID: $($launchOut -join ' | ')"
+    }
+    Send-Serial "GASLUX_UNINSTALL_LAUNCHER=launch_libertix_elevated.ps1"
+    Send-Serial "GASLUX_UNINSTALL_DRIVER=drive_installed_linux_uninstall.ps1"
+    Send-Serial "GASLUX_UNINSTALL_MODE=windows_product_uninstall"
+    Send-Serial "GASLUX_UNINSTALL_RUNTIME_PID=$runtimePid"
+    foreach ($action in @('inspect', 'request', 'confirm', 'complete')) {
+      $cfg = [ordered]@{
+        process_id = $runtimePid
+        action = $action
+        timeout_seconds = 900
+      }
+      [IO.File]::WriteAllText(
+        $cfgPath, ($cfg | ConvertTo-Json -Compress), (New-Object Text.UTF8Encoding($false))
+      )
+      $out = @(& powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass `
+        -File $driverPath -ConfigPath $cfgPath 2>&1)
+      $rc = $LASTEXITCODE
+      if ($rc -ne 0 -or -not ($out -contains 'RESULT=OK')) {
+        throw "drive_installed_linux_uninstall.ps1 action '$action' failed (rc=$rc): $($out -join ' | ')"
+      }
+      foreach ($line in $out) {
+        if ($line -match '^PROGRESS=(\d+)$') {
+          $finalProgress = [int]$matches[1]
+        }
+      }
+      Send-Serial ("GASLUX_UNINSTALL_ACTION_" + $action.ToUpperInvariant() + "=OK")
+    }
+    if ($finalProgress -ne 100) {
+      throw "Product uninstall completed with progress=$finalProgress instead of 100"
+    }
+    Send-Serial "GASLUX_UNINSTALL_PROGRESS=100"
+    Send-Serial "GASLUX_UNINSTALL_RESULT=OK"
+  } finally {
+    Remove-Item -LiteralPath $launchCfgPath, $cfgPath -Force -ErrorAction SilentlyContinue
+    foreach ($pidToStop in @($runtimePid, $launcherPid)) {
+      if ($pidToStop -gt 0) {
+        $p = Get-Process -Id $pidToStop -ErrorAction SilentlyContinue
+        if ($null -ne $p -and -not $p.HasExited) {
+          try { $null = $p.CloseMainWindow() } catch { }
+          Start-Sleep -Seconds 1
+          if (-not $p.HasExited) {
+            Stop-Process -Id $pidToStop -Force -ErrorAction SilentlyContinue
+          }
+        }
+      }
+    }
+  }
+}
+
 function Start-GasluxProduct {
   # Run the real compiled product in unattended mode and act as its
   # structured stage controller. Every acknowledgement is derived from the
@@ -1238,98 +1339,6 @@ if ($failed.Count) {
 Write-DiskGeometry
 $stage = "storage"
 Write-StorageSnapshot
-function Invoke-GasluxProductUninstall {
-  # Execute the real packaged Libertix.exe uninstall flow (Pages/UninstallLinux.xaml.cs)
-  # via the existing UI Automation driver drive_installed_linux_uninstall.ps1 inside
-  # the interactive Explorer session. Never substitutes rm -rf or --rollback-lab-vm.
-  $seedRoot = Get-SeedDriveRoot
-  $productPath = Join-Path $seedRoot 'Libertix.exe'
-  $driverPath = Join-Path $seedRoot 'drive_installed_linux_uninstall.ps1'
-  if (-not (Test-Path -LiteralPath $productPath -PathType Leaf)) {
-    throw "The compiled product is missing from the seed disk for uninstall"
-  }
-  if (-not (Test-Path -LiteralPath $driverPath -PathType Leaf)) {
-    throw "drive_installed_linux_uninstall.ps1 is missing from the seed disk"
-  }
-  if ($ExpectedProductSha256 -cnotmatch '^[0-9a-f]{64}$') {
-    throw "A pinned product SHA-256 is required before product uninstall can run"
-  }
-  $productSha = Get-FileSha256Lower $productPath
-  if ($productSha -cne $ExpectedProductSha256) {
-    throw "The compiled product digest does not match the pinned build before uninstall"
-  }
-  $automation = Join-Path $env:ProgramData 'Libertix\Automation'
-  [IO.Directory]::CreateDirectory($automation) | Out-Null
-  $cfgPath = Join-Path $automation 'gaslux-uninstall-ui.json'
-  Send-Serial "GASLUX_UNINSTALL_DRIVER=drive_installed_linux_uninstall.ps1"
-  Send-Serial "GASLUX_UNINSTALL_MODE=windows_product_uninstall"
-  # Launch Libertix.exe inside the interactive Explorer desktop session via
-  # schtasks /RL HIGHEST /IT (matching launch_libertix_elevated.ps1) because
-  # this collector runs as SYSTEM in Session 0 while UIA requires Explorer.
-  $launchTaskName = "LibertixUninstallLaunch_" + ([Guid]::NewGuid().ToString("N").Substring(0, 12))
-  $launchTime = (Get-Date).AddMinutes(2).ToString("HH:mm")
-  $existingIds = @(Get-Process -Name Libertix -ErrorAction SilentlyContinue | ForEach-Object { [int]$_.Id })
-  $createdLaunch = @(& "$env:SystemRoot\System32\schtasks.exe" /Create /TN $launchTaskName /TR ('"{0}"' -f $productPath) /SC ONCE /ST $launchTime /RL HIGHEST /IT /F 2>&1)
-  if ($LASTEXITCODE -ne 0) {
-    throw "Failed to create interactive Libertix launch task: $($createdLaunch -join ' | ')"
-  }
-  $startedLaunch = @(& "$env:SystemRoot\System32\schtasks.exe" /Run /TN $launchTaskName 2>&1)
-  if ($LASTEXITCODE -ne 0) {
-    $null = & "$env:SystemRoot\System32\schtasks.exe" /Delete /TN $launchTaskName /F 2>&1
-    throw "Failed to start interactive Libertix launch task: $($startedLaunch -join ' | ')"
-  }
-  $proc = $null
-  $launchDeadline = [DateTime]::UtcNow.AddSeconds(60)
-  while ([DateTime]::UtcNow -lt $launchDeadline) {
-    $explorerSessions = @(Get-Process -Name explorer -ErrorAction SilentlyContinue | ForEach-Object { [int]$_.SessionId })
-    $candidate = Get-Process -Name Libertix -ErrorAction SilentlyContinue |
-      Where-Object { ($existingIds -notcontains [int]$_.Id) -and ($explorerSessions -contains [int]$_.SessionId) } |
-      Select-Object -First 1
-    if ($null -ne $candidate) { $proc = $candidate; break }
-    Start-Sleep -Milliseconds 300
-  }
-  $null = & "$env:SystemRoot\System32\schtasks.exe" /Delete /TN $launchTaskName /F 2>&1
-  if ($null -eq $proc) { throw "Failed to launch Libertix.exe inside an interactive Explorer session for uninstall" }
-  $finalProgress = -1
-  try {
-    foreach ($action in @('inspect', 'request', 'confirm', 'complete')) {
-      $cfg = [ordered]@{
-        process_id = [int]$proc.Id
-        action = $action
-        timeout_seconds = 900
-      }
-      [IO.File]::WriteAllText(
-        $cfgPath, ($cfg | ConvertTo-Json -Compress), (New-Object Text.UTF8Encoding($false))
-      )
-      $out = @(& powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass `
-        -File $driverPath -ConfigPath $cfgPath 2>&1)
-      $rc = $LASTEXITCODE
-      if ($rc -ne 0 -or -not ($out -contains 'RESULT=OK')) {
-        throw "drive_installed_linux_uninstall.ps1 action '$action' failed (rc=$rc): $($out -join ' | ')"
-      }
-      foreach ($line in $out) {
-        if ($line -match '^PROGRESS=(\d+)$') {
-          $finalProgress = [int]$matches[1]
-        }
-      }
-      Send-Serial ("GASLUX_UNINSTALL_ACTION_" + $action.ToUpperInvariant() + "=OK")
-    }
-    if ($finalProgress -ne 100) {
-      throw "Product uninstall completed with progress=$finalProgress instead of 100"
-    }
-    Send-Serial "GASLUX_UNINSTALL_PROGRESS=100"
-    Send-Serial "GASLUX_UNINSTALL_RESULT=OK"
-  } finally {
-    Remove-Item -LiteralPath $cfgPath -Force -ErrorAction SilentlyContinue
-    if (-not $proc.HasExited) {
-      try { $null = $proc.CloseMainWindow() } catch { }
-      Start-Sleep -Seconds 2
-      if (-not $proc.HasExited) {
-        Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
-      }
-    }
-  }
-}
 
 if ($RunProduct -and $Phase -eq 'baseline') {
   $stage = "product"

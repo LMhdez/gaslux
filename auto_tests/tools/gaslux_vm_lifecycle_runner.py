@@ -2493,6 +2493,7 @@ def _drive_linux_phase(
     pkg_after: str | None = None,
     pkg_name: str | None = None,
     run_product: bool = False,
+    firmware: str = "uefi-gpt",
 ) -> dict[str, Any]:
     """Actively drive an interactive Linux guest lifecycle phase over serial.
 
@@ -2633,17 +2634,40 @@ def _drive_linux_phase(
         if not pkg_before or not pkg_after or pkg_before == pkg_after:
             raise HarnessError(f"{phase_name} requires changed pkg_before/pkg_after versions")
         effective_pkg_name = pkg_name or _package_name(distro)
+        if firmware == "uefi-gpt" and run_product:
+            console.sendline(
+                "sleep 0.2; printf '\\n' > /dev/ttyS0; "
+                f"env GASLUX_RUN_ID={run_id} GASLUX_PREV_BOOT_ID={previous_boot_id} "
+                f'GASLUX_PKG_BEFORE="{pkg_before}" GASLUX_PKG_AFTER="{pkg_after}" '
+                f"GASLUX_PKG_NAME={effective_pkg_name} "
+                f"GASLUX_REQUIRE_PKG_UPDATE=1 sh /mnt/seed/collect-linux-evidence.sh update_reboot {os_release_id}; "
+                "printf 'GASLUX_%s=%s\\n' UPDATE_VERIFY_RC \"$?\"; "
+                "efibootmgr -v | tee /tmp/efi-entries-update.txt; "
+                "printf 'GASLUX_%s\\n' EFI_UPDATE_LIST_DONE"
+            )
+            console.read_until([b"GASLUX_EFI_UPDATE_LIST_DONE"], timeout_s=min(timeout_s, 120.0))
+            console.drain(0.5)
+            text = console.log_path.read_text(encoding="utf-8", errors="replace")
+            kv, _ = guest_seed.parse_kv_markers(text, run_id=run_id)
+            if kv.get("GASLUX_UPDATE_VERIFY_RC") != "0":
+                raise HarnessError(
+                    f"Update verify collector failed: {kv.get('GASLUX_UPDATE_VERIFY_RC')!r}"
+                )
+            # Explicitly select Windows Boot Manager for the next boot so the
+            # subsequent production uninstall_and_rollback phase boots Windows.
+            win_boot_num = select_boot_entry_number(text, "Windows Boot Manager")
+            info["windows_boot_num"] = win_boot_num
+            console.sendline(f"efibootmgr --bootnext {win_boot_num} && (systemctl poweroff || poweroff)")
+            return info
         console.sendline(
             "sleep 0.2; printf '\\n' > /dev/ttyS0; "
             f"env GASLUX_RUN_ID={run_id} GASLUX_PREV_BOOT_ID={previous_boot_id} "
             f'GASLUX_PKG_BEFORE="{pkg_before}" GASLUX_PKG_AFTER="{pkg_after}" '
             f"GASLUX_PKG_NAME={effective_pkg_name} "
             f"GASLUX_REQUIRE_PKG_UPDATE=1 sh /mnt/seed/collect-linux-evidence.sh update_reboot {os_release_id}; "
-            "printf 'GASLUX_%s=%s\\n' UPDATE_VERIFY_RC \"$?\"; "
-            "efibootmgr -v | tee /tmp/efi-entries-update.txt; "
-            "printf 'GASLUX_%s\\n' EFI_UPDATE_LIST_DONE"
+            "printf 'GASLUX_%s=%s\\n' UPDATE_VERIFY_RC \"$?\""
         )
-        console.read_until([b"GASLUX_EFI_UPDATE_LIST_DONE"], timeout_s=min(timeout_s, 120.0))
+        console.read_until([b"GASLUX_UPDATE_VERIFY_RC="], timeout_s=min(timeout_s, 120.0))
         console.drain(0.5)
         text = console.log_path.read_text(encoding="utf-8", errors="replace")
         kv, _ = guest_seed.parse_kv_markers(text, run_id=run_id)
@@ -2651,11 +2675,7 @@ def _drive_linux_phase(
             raise HarnessError(
                 f"Update verify collector failed: {kv.get('GASLUX_UPDATE_VERIFY_RC')!r}"
             )
-        # Explicitly select Windows Boot Manager for the next boot so the
-        # subsequent production uninstall_and_rollback phase boots Windows.
-        win_boot_num = select_boot_entry_number(text, "Windows Boot Manager")
-        info["windows_boot_num"] = win_boot_num
-        console.sendline(f"efibootmgr --bootnext {win_boot_num} && (systemctl poweroff || poweroff)")
+        console.sendline("systemctl poweroff || poweroff")
         return info
 
     if phase_name == "uninstall_and_rollback":
@@ -3655,6 +3675,7 @@ def _run_lifecycle(args: argparse.Namespace, progress: LifecycleProgress) -> dic
                                     pkg_after=update_evidence.get("pkg_after"),
                                     pkg_name=update_evidence.get("pkg_name"),
                                     run_product=run_product,
+                                    firmware=args.firmware,
                                 )
                                 if isinstance(driver_info.get("guest_auth"), dict):
                                     guest_auth_proofs.append(driver_info["guest_auth"])

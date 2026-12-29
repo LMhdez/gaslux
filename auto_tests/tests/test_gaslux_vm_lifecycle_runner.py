@@ -2002,8 +2002,18 @@ finally:
         self.assertNotIn("-RunProduct", return_block)
         pu_block = fn_body[fn_body.index('if ($NextPhase -eq "post_uninstall"'):fn_body.index("if ($ShutdownAfterCollection)")]
         self.assertIn("-RunProduct -ExpectedProductSha256", pu_block)
-        # Verify interactive Explorer session launch uses /RL HIGHEST /IT.
-        self.assertIn("/RL HIGHEST /IT /F", ps1)
+        # Verify Invoke-GasluxProductUninstall is defined BEFORE its call site
+        # and reuses launch_libertix_elevated.ps1 directly (no duplicated schtasks).
+        self.assertLess(
+            ps1.index("function Invoke-GasluxProductUninstall {"),
+            ps1.index("if ($RunProduct -and $Phase -eq 'post_uninstall')"),
+        )
+        fn_u_start = ps1.index("function Invoke-GasluxProductUninstall {")
+        fn_u_end = ps1.index("function Start-GasluxProduct {")
+        fn_u_body = ps1[fn_u_start:fn_u_end]
+        self.assertIn("launch_libertix_elevated.ps1", fn_u_body)
+        self.assertNotIn("schtasks.exe", fn_u_body)
+        self.assertIn("LAUNCHER_PID=", fn_u_body)
 
     def test_update_verify_sets_bootnext_windows_before_poweroff(self):
         run_id = "upd-bn-1"
@@ -2070,9 +2080,30 @@ finally:
                 expected_root_uuid="aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
                 pkg_before="1.0",
                 pkg_after="1.1",
+                run_product=True,
+                firmware="uefi-gpt",
             )
             self.assertEqual(info["windows_boot_num"], "0001")
             self.assertEqual(sent[-1], "efibootmgr --bootnext 0001 && (systemctl poweroff || poweroff)")
+            # BIOS / non-product lab path does not emit efibootmgr --bootnext.
+            bios_con = _FakeUpdateConsole(Path(tmp) / "serial-bios.log")
+            sent.clear()
+            runner._drive_linux_phase(
+                phase_name="update_verify",
+                console=bios_con,
+                distro="mint",
+                run_id=run_id,
+                linux_user="gaslux",
+                linux_password="pw",
+                timeout_s=60.0,
+                previous_boot_id=boot_id_prev,
+                expected_root_uuid="aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+                pkg_before="1.0",
+                pkg_after="1.1",
+                run_product=False,
+                firmware="bios-mbr",
+            )
+            self.assertEqual(sent[-1], "systemctl poweroff || poweroff")
 
     def test_media_barrier_holds_on_uefi_and_bios_paths(self):
         with tempfile.TemporaryDirectory() as tmp:
