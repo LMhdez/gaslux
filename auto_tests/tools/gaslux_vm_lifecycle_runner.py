@@ -1638,6 +1638,7 @@ def prepare_installed_linux_serial_boot(overlay: Path, tmp_dir: Path) -> str:
         check=True, capture_output=True, text=True, timeout=180,
     )
     ext4_roots: list[str] = []
+    seen_parts: list[str] = []
     for raw in parts_proc.stdout.splitlines():
         part = raw.strip()
         if not part.startswith("/dev/"):
@@ -1649,22 +1650,34 @@ def prepare_installed_linux_serial_boot(overlay: Path, tmp_dir: Path) -> str:
             ],
             check=False, capture_output=True, text=True, timeout=120,
         )
-        if probe.returncode != 0 or probe.stdout.strip() != "ext4":
+        fstype = probe.stdout.strip() if probe.returncode == 0 else f"err:{probe.returncode}"
+        if probe.returncode != 0 or fstype != "ext4":
+            seen_parts.append(f"{part}:{fstype}")
             continue
+        # /etc/os-release is a symlink to ../usr/lib/os-release on Mint/Ubuntu,
+        # so use `exists` (follows symlinks) instead of `is-file` (does not).
         check_cfg = subprocess.run(
             [
                 "guestfish", "--ro", "--format=qcow2", "-a", str(overlay),
                 "run", ":", "mount", part, "/", ":",
-                "is-file", "/boot/grub/grub.cfg", ":",
-                "is-file", "/etc/os-release",
+                "exists", "/boot/grub/grub.cfg", ":",
+                "exists", "/etc/os-release", ":",
+                "exists", "/usr/lib/os-release",
             ],
             check=False, capture_output=True, text=True, timeout=120,
         )
-        if check_cfg.returncode == 0 and check_cfg.stdout.strip().splitlines() == ["true", "true"]:
+        flags = check_cfg.stdout.strip().splitlines() if check_cfg.returncode == 0 else []
+        has_grub = len(flags) >= 1 and flags[0] == "true"
+        has_osrel = (
+            (len(flags) >= 2 and flags[1] == "true")
+            or (len(flags) >= 3 and flags[2] == "true")
+        )
+        seen_parts.append(f"{part}:{fstype}:grub={has_grub}:osrel={has_osrel}")
+        if has_grub and has_osrel:
             ext4_roots.append(part)
     if len(ext4_roots) != 1:
         raise HarnessError(
-            f"Expected exactly 1 installed Linux ext4 root partition, found {len(ext4_roots)}: {ext4_roots}"
+            f"Expected exactly 1 installed Linux ext4 root partition, found {len(ext4_roots)}: {ext4_roots} (seen={seen_parts})"
         )
     root_part = ext4_roots[0]
     work = tmp_dir / "lab-serial-grub"
