@@ -409,8 +409,9 @@ jobs:
           run_qemu "$work/positive.img" "$work/vars-bazzite.fd" \
             "$work/evidence/bazzite-mok.serial" 150
           require_positive_enforcement "$work/evidence/bazzite-mok.serial" bazzite-mok-enforcement-missing
-          if grep -aFq 'GASLUX_MOK_LIST_SHA256=missing' "$work/evidence/bazzite-mok.serial" \
-            || ! grep -aEq '^GASLUX_MOK_LIST_SHA256=[0-9a-f]{64}$' "$work/evidence/bazzite-mok.serial"; then
+          mok_serial="$(tr -d '\r\000' < "$work/evidence/bazzite-mok.serial")"
+          if printf '%s\n' "$mok_serial" | grep -aFq 'GASLUX_MOK_LIST_SHA256=missing' \
+            || ! printf '%s\n' "$mok_serial" | grep -aEq '^GASLUX_MOK_LIST_SHA256=[0-9a-f]{64}$'; then
             annotate_failure "bazzite-mok-not-observed" "$work/evidence/bazzite-mok.serial"
             exit 1
           fi
@@ -431,7 +432,7 @@ jobs:
             echo "updated_secureboot=$(grep -ao 'GASLUX_FIRMWARE_SECUREBOOT=[01]' "$work/evidence/updated.serial" | head -n 1)"
             echo "updated_lockdown=$(grep -ao 'GASLUX_KERNEL_LOCKDOWN=.*' "$work/evidence/updated.serial" | head -n 1)"
             echo "bazzite_mok_secureboot=$(grep -ao 'GASLUX_FIRMWARE_SECUREBOOT=[01]' "$work/evidence/bazzite-mok.serial" | head -n 1)"
-            echo "bazzite_mok_list_sha256=$(grep -ao 'GASLUX_MOK_LIST_SHA256=[0-9a-f]*' "$work/evidence/bazzite-mok.serial" | head -n 1)"
+            echo "bazzite_mok_list_sha256=$(tr -d '\r\000' < "$work/evidence/bazzite-mok.serial" | grep -ao 'GASLUX_MOK_LIST_SHA256=[0-9a-f]*' | head -n 1)"
             echo "bazzite_key_sha256=$(sha256sum "$work/evidence/bazzite_secure_boot.der" | cut -d' ' -f1)"
           } > "$work/evidence/summary.txt"
           cat "$work/evidence/summary.txt"
