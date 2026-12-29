@@ -72,7 +72,7 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends \
             busybox-static ca-certificates cpio curl dosfstools gdisk gzip mtools \
-            ovmf qemu-system-x86 sbsigntool xz-utils zstd
+            ovmf python3-virt-firmware qemu-system-x86 sbsigntool xz-utils zstd
           if [[ -c /dev/kvm ]]; then
             sudo chgrp "$(id -gn)" /dev/kvm
             sudo chmod g+rw /dev/kvm
@@ -152,7 +152,7 @@ jobs:
           sudo chmod 600 "$work/initrd/dev/console"
           sudo mknod "$work/initrd/dev/null" c 1 3
           sudo chmod 666 "$work/initrd/dev/null"
-          for app in sh mount mkdir sleep poweroff reboot cat echo dd od tr insmod; do
+          for app in sh mount mkdir sleep poweroff reboot cat echo dd od tr insmod sha256sum; do
             ln -s /bin/busybox "$work/initrd/bin/$app"
           done
           efivarfs_module="$(find "$work/root/usr/lib/modules" "$work/root/lib/modules" \
@@ -184,12 +184,19 @@ jobs:
           sb=$(efi_byte SecureBoot)
           sm=$(efi_byte SetupMode)
           lockdown=$(cat /sys/kernel/security/lockdown 2>/dev/null || echo unavailable)
+          mok_hash=missing
+          mok_file=/sys/firmware/efi/efivars/MokList-605dab50-e046-4300-abb6-3dd810dd8b23
+          if [ -f "$mok_file" ]; then
+            set -- $(sha256sum "$mok_file")
+            mok_hash=$1
+          fi
           /bin/echo "GASLUX_GUEST_BOOTED=1"
           /bin/echo "GASLUX_GUEST_KERNEL=$(/bin/cat /proc/sys/kernel/osrelease)"
           /bin/echo "GASLUX_GUEST_BOOT_ID=$(cat /proc/sys/kernel/random/boot_id)"
           /bin/echo "GASLUX_FIRMWARE_SECUREBOOT=$sb"
           /bin/echo "GASLUX_FIRMWARE_SETUPMODE=$sm"
           /bin/echo "GASLUX_KERNEL_LOCKDOWN=$lockdown"
+          /bin/echo "GASLUX_MOK_LIST_SHA256=$mok_hash"
           /bin/sleep 1
           /bin/poweroff -f
           EOF
@@ -350,6 +357,29 @@ jobs:
             exit 1
           fi
           echo "PASS: updated signed Debian kernel package booted with SecureBoot=1 and kernel lockdown"
+
+          echo "Starting real Universal Blue MOK enrollment in OVMF firmware variables"
+          curl -fsSL --retry 3 --retry-delay 3 \
+            https://github.com/ublue-os/bazzite/raw/main/secure_boot.der \
+            -o "$work/evidence/bazzite_secure_boot.der"
+          echo "4e5c68474cb133fd8984d9599762cece9100c3e6cd8a9709aeaabd85dd9e70d1  $work/evidence/bazzite_secure_boot.der" \
+            | sha256sum -c -
+          openssl x509 -inform DER -in "$work/evidence/bazzite_secure_boot.der" \
+            -out "$work/bazzite_secure_boot.pem"
+          virt-fw-vars --input /usr/share/OVMF/OVMF_VARS_4M.ms.fd \
+            --output "$work/vars-bazzite.fd" \
+            --add-mok 605dab50-e046-4300-abb6-3dd810dd8b23 "$work/bazzite_secure_boot.pem" \
+            --print --verbose > "$work/evidence/bazzite-vars.txt" 2>&1
+          grep -aiq 'Universal Blue' "$work/evidence/bazzite-vars.txt"
+          run_qemu "$work/positive.img" "$work/vars-bazzite.fd" \
+            "$work/evidence/bazzite-mok.serial" 150
+          require_positive_enforcement "$work/evidence/bazzite-mok.serial" bazzite-mok-enforcement-missing
+          if grep -aFq 'GASLUX_MOK_LIST_SHA256=missing' "$work/evidence/bazzite-mok.serial" \
+            || ! grep -aEq '^GASLUX_MOK_LIST_SHA256=[0-9a-f]{64}$' "$work/evidence/bazzite-mok.serial"; then
+            annotate_failure "bazzite-mok-not-observed" "$work/evidence/bazzite-mok.serial"
+            exit 1
+          fi
+          echo "PASS: official Universal Blue key enrolled in OVMF MokList and observed by guest under Secure Boot"
           {
             echo "run_id=${GITHUB_RUN_ID}"
             echo "head_sha=${GITHUB_SHA}"
@@ -365,6 +395,9 @@ jobs:
             echo "updated_kernel=$updated_boot_kernel"
             echo "updated_secureboot=$(grep -ao 'GASLUX_FIRMWARE_SECUREBOOT=[01]' "$work/evidence/updated.serial" | head -n 1)"
             echo "updated_lockdown=$(grep -ao 'GASLUX_KERNEL_LOCKDOWN=.*' "$work/evidence/updated.serial" | head -n 1)"
+            echo "bazzite_mok_secureboot=$(grep -ao 'GASLUX_FIRMWARE_SECUREBOOT=[01]' "$work/evidence/bazzite-mok.serial" | head -n 1)"
+            echo "bazzite_mok_list_sha256=$(grep -ao 'GASLUX_MOK_LIST_SHA256=[0-9a-f]*' "$work/evidence/bazzite-mok.serial" | head -n 1)"
+            echo "bazzite_key_sha256=$(sha256sum "$work/evidence/bazzite_secure_boot.der" | cut -d' ' -f1)"
           } > "$work/evidence/summary.txt"
           cat "$work/evidence/summary.txt"
       - name: Upload real OVMF Secure Boot evidence
