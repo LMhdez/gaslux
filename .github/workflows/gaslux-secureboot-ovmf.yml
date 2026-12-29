@@ -115,11 +115,6 @@ jobs:
           test -n "$kernel_file"
           curl -fsSL "$base/$kernel_file" -o kernel.deb
           dpkg-deb -x kernel.deb "$work/root"
-          modules_pkg="linux-modules-${kernel_pkg#linux-image-}"
-          modules_file="$(pkg_filename "$modules_pkg")"
-          test -n "$modules_file"
-          curl -fsSL --retry 3 --retry-delay 3 "$base/$modules_file" -o modules.deb
-          dpkg-deb -x modules.deb "$work/root"
 
           shim="$(find "$work/root" -name shimx64.efi.signed | head -n 1)"
           grub="$(find "$work/root" -name grubx64.efi.signed | head -n 1)"
@@ -160,7 +155,8 @@ jobs:
           for app in sh mount mkdir sleep poweroff reboot cat echo dd od tr insmod; do
             ln -s /bin/busybox "$work/initrd/bin/$app"
           done
-          efivarfs_module="$(find "$work/root/lib/modules" -path '*/efivarfs/efivarfs.ko*' | head -n 1 || true)"
+          efivarfs_module="$(find "$work/root/usr/lib/modules" "$work/root/lib/modules" \
+            -path '*/efivarfs/efivarfs.ko*' 2>/dev/null | head -n 1 || true)"
           if [[ -n "$efivarfs_module" ]]; then
             case "$efivarfs_module" in
               *.xz) xz -dc "$efivarfs_module" > "$work/initrd/efivarfs.ko" ;;
