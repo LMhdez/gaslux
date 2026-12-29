@@ -449,14 +449,18 @@ function Assert-LibertixPlanDistribution {
             throw "Installation plan field distribution.$name must be a safe lowercase identifier."
         }
     }
+    if ([string]$distribution.id -notin @("mint", "zorin", "nobara")) {
+        throw "Installation plan field distribution.id '$($distribution.id)' is not admitted for installation yet; its native runtime executor is incomplete."
+    }
     if ([string]$distribution.grubDisplayName -notmatch '^[A-Za-z0-9][A-Za-z0-9 ._()+-]{0,79}$') {
         throw "Installation plan field distribution.grubDisplayName contains unsupported GRUB label characters."
     }
     Assert-LibertixPlanProperty -Object $distribution -Name 'secureBootMicrosoftAuthorities' `
         -Path 'distribution.secureBootMicrosoftAuthorities' | Out-Null
-    $null = Assert-LibertixMicrosoftUefiAuthorities `
+    $distributionAuthorities = @(Assert-LibertixMicrosoftUefiAuthorities `
         -Value $distribution.secureBootMicrosoftAuthorities `
-        -Path "distribution.secureBootMicrosoftAuthorities"
+        -Path "distribution.secureBootMicrosoftAuthorities" `
+        -AllowEmpty)
     foreach ($name in @("installerIsoUrl", "liveIsoUrl")) {
         [Uri]$uri = $null
         $value = [string]$distribution.$name
@@ -895,6 +899,15 @@ function Assert-LibertixInstallationPlan {
     }
     if ($firmware -eq "bios" -and $secureBootEnabled) {
         throw "A BIOS installation plan must not enable Secure Boot."
+    }
+    if ($secureBootEnabled) {
+        $distributionAuthorities = @($Plan.distribution.secureBootMicrosoftAuthorities)
+        $compatibleAuthorities = @($distributionAuthorities | Where-Object {
+            $trustedMicrosoftUefiAuthorities -contains $_
+        })
+        if ($distributionAuthorities.Count -eq 0 -or $compatibleAuthorities.Count -eq 0) {
+            throw "Secure Boot is enabled, but distribution.secureBootMicrosoftAuthorities has no authority trusted by this firmware."
+        }
     }
 
     $recoveryRoot = Assert-LibertixPlanProperty -Object $runtime -Name "recoveryRootWindows" -Path "runtime.recoveryRootWindows"

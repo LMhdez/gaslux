@@ -175,6 +175,38 @@ wait_for_prereqs
 mark "010-read-config"
 load_libertix_live_context "$LIBERTIX_FIRMWARE_MODE" || die "installation plan could not be loaded"
 
+# Fail-closed backend admission MUST run strictly before any preflight cleanup,
+# NTFS resize, resizepart, wipefs, or mkfs.ext4 mutation (RUNTIME-757-01/02).
+INSTALL_FIRMWARE_LAYOUT="uefi/gpt"
+[ "$LIBERTIX_FIRMWARE_MODE" = "bios" ] && INSTALL_FIRMWARE_LAYOUT="bios/mbr"
+INSTALL_BACKEND="$(python3 - "$DISTRIBUTION_ID" "$INSTALL_FIRMWARE_LAYOUT" <<'PY'
+import sys
+sys.path.insert(0, "/usr/local/lib/libertix")
+from gaslux_backend_provisioning import resolve_backend_profile
+print(resolve_backend_profile(sys.argv[1], sys.argv[2])["backend"])
+PY
+)" || die "Could not resolve backend profile for $DISTRIBUTION_ID ($INSTALL_FIRMWARE_LAYOUT)"
+case "$INSTALL_BACKEND" in
+    debian-squashfs|nobara-calamares)
+        echo "Admitted backend profile before destructive steps: $INSTALL_BACKEND (distro=$DISTRIBUTION_ID, layout=$INSTALL_FIRMWARE_LAYOUT)"
+        ;;
+    archiso-cachyos)
+        die "CachyOS native pacstrap backend is not yet wired into live execution; copying the Archiso live root is forbidden"
+        ;;
+    system76)
+        die "Pop!_OS native distinst backend is not yet wired into live execution; generic Debian extraction is forbidden"
+        ;;
+    q4os-native)
+        die "Q4OS native Calamares backend (with EFI fallback guard) is not yet wired into live execution; generic Debian extraction is forbidden"
+        ;;
+    fedora-atomic)
+        die "Bazzite Atomic/bootc backend requires Btrfs + native bootc deployment; Debian ext4 single-root extraction is forbidden"
+        ;;
+    *)
+        die "Unsupported backend profile: $INSTALL_BACKEND"
+        ;;
+esac
+
 if [ "$WINDOWS_PREFERENCE_MIGRATION_ENABLED" = true ]; then
     WINDOWS_PREFERENCE_BUNDLE_RUNTIME_PATH="${LOG_DIR}-private/$WINDOWS_PREFERENCE_BUNDLE_FILE_NAME"
     [ -f "$WINDOWS_PREFERENCE_BUNDLE_RUNTIME_PATH" ] || \
@@ -395,19 +427,42 @@ verify_file_sha256 "$ISO_SOURCE" "$ISO_SHA256" || \
 
 echo "Mounting installer ISO from Windows workspace..."
 mark "110-loop-mount-installer-iso"
-run_logged mount -o loop,ro "$ISO_SOURCE" /mnt/iso
-distribution_rootfs="$(resolve_distribution_rootfs_or_die /mnt/iso)" || \
-    die "installer ISO does not expose one unambiguous squashfs root filesystem"
-assert_distribution_rootfs_compatible_or_die \
-    "$distribution_rootfs" "$DISTRIBUTION_OS_RELEASE_ID" || \
-    die "installer ISO payload is incompatible with the signed distribution plan"
-echo "Extracting system..."
-mark "120-unsquashfs"
-if command -v stdbuf >/dev/null 2>&1; then
-    run_logged stdbuf -oL -eL unsquashfs -f -d /mnt/target "$distribution_rootfs"
-else
-    run_logged unsquashfs -f -d /mnt/target "$distribution_rootfs"
-fi
+case "$INSTALL_BACKEND" in
+    debian-squashfs)
+        run_logged mount -o loop,ro "$ISO_SOURCE" /mnt/iso
+        distribution_rootfs="$(resolve_distribution_rootfs_or_die /mnt/iso)" || \
+            die "installer ISO does not expose one unambiguous squashfs root filesystem"
+        assert_distribution_rootfs_compatible_or_die \
+            "$distribution_rootfs" "$DISTRIBUTION_OS_RELEASE_ID" || \
+            die "installer ISO payload is incompatible with the signed distribution plan"
+        echo "Extracting system..."
+        mark "120-unsquashfs"
+        if command -v stdbuf >/dev/null 2>&1; then
+            run_logged stdbuf -oL -eL unsquashfs -f -d /mnt/target "$distribution_rootfs"
+        else
+            run_logged unsquashfs -f -d /mnt/target "$distribution_rootfs"
+        fi
+        ;;
+    nobara-calamares)
+        [ -r /usr/local/lib/libertix/gaslux-nobara-install.sh ] || \
+            die "Nobara backend adapter missing from live image"
+        # shellcheck source=/dev/null
+        . /usr/local/lib/libertix/gaslux-nobara-install.sh
+        echo "Installing Nobara via recovered native backend..."
+        mark "120-nobara-native-install"
+        GASLUX_CALLER_OWNS_EXTRACTION=1 install_nobara_target_and_bootloader_or_die || \
+            die "Nobara native installation failed"
+        ;;
+    archiso-cachyos)
+        die "CachyOS native pacstrap backend requires explicit pacstrap+mkinitcpio runtime invocation; copying the Archiso live root is forbidden"
+        ;;
+    fedora-atomic)
+        die "Bazzite Atomic/bootc backend requires Btrfs + native bootc deployment; Debian ext4 single-root extraction is forbidden"
+        ;;
+    *)
+        die "Unsupported backend profile: $INSTALL_BACKEND"
+        ;;
+esac
 if [ "$LIBERTIX_FIRMWARE_MODE" = "uefi" ] && [ -d /mnt/iso/pool ] && [ -f /mnt/target/var/lib/dpkg/status ]; then
     required_efi_packages=(
         shim-signed
@@ -435,31 +490,37 @@ if [ "$LIBERTIX_FIRMWARE_MODE" = "uefi" ] && [ -d /mnt/iso/pool ] && [ -f /mnt/t
         echo "All required UEFI boot packages are already installed in target squashfs."
     fi
 fi
-umount /mnt/iso
-umount /mnt/windows
-complete_installation_state_step "live.distribution-extracted"
-
-start_installation_state_step "target.system-configured"
-configure_target_system
-complete_installation_state_step "target.system-configured"
-
-start_installation_state_step "target.bootloader-installed"
-mark "140-install-bootloader"
-if [ "$LIBERTIX_FIRMWARE_MODE" = "bios" ]; then
-    echo "Preparing a durable MBR backup before installing GRUB..."
-    prepare_bios_mbr_backup_or_die || die "pre-GRUB MBR backup could not be persisted and verified"
-    BOOTLOADER_WRITE_STARTED=true
-    chroot /mnt/target grub-install --target=i386-pc --recheck "$WINDOWS_DISK"
-else
-    BOOTLOADER_WRITE_STARTED=true
-    echo "Installing signed UEFI bootloader..."
-    install_signed_uefi_bootloader_or_die
-
-    # In GPT, the boot flag means EFI System Partition. Keep it away from the
-    # Linux root partition; the real ESP is mounted at /boot/efi above.
-    verify_linux_partition_type_or_die
+if mountpoint -q /mnt/iso; then
+    umount /mnt/iso
 fi
-complete_installation_state_step "target.bootloader-installed"
+if mountpoint -q /mnt/windows; then
+    umount /mnt/windows
+fi
+if [ "$INSTALL_BACKEND" != "nobara-calamares" ]; then
+    complete_installation_state_step "live.distribution-extracted"
+
+    start_installation_state_step "target.system-configured"
+    configure_target_system
+    complete_installation_state_step "target.system-configured"
+
+    start_installation_state_step "target.bootloader-installed"
+    mark "140-install-bootloader"
+    if [ "$LIBERTIX_FIRMWARE_MODE" = "bios" ]; then
+        echo "Preparing a durable MBR backup before installing GRUB..."
+        prepare_bios_mbr_backup_or_die || die "pre-GRUB MBR backup could not be persisted and verified"
+        BOOTLOADER_WRITE_STARTED=true
+        chroot /mnt/target grub-install --target=i386-pc --recheck "$WINDOWS_DISK"
+    else
+        BOOTLOADER_WRITE_STARTED=true
+        echo "Installing signed UEFI bootloader..."
+        install_signed_uefi_bootloader_or_die
+
+        # In GPT, the boot flag means EFI System Partition. Keep it away from the
+        # Linux root partition; the real ESP is mounted at /boot/efi above.
+        verify_linux_partition_type_or_die
+    fi
+    complete_installation_state_step "target.bootloader-installed"
+fi
 
 unmount_target_system || die "target filesystem could not be released before final verification"
 

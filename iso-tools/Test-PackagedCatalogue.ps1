@@ -29,7 +29,11 @@ internal static class VerifyCatalogue
     private static void Main(string[] args)
     {
         byte[] manifest = File.ReadAllBytes(args[0]);
-        DistributionCatalogTrust.Verify(manifest, File.ReadAllText(args[0] + ".sig"), args[1]);
+        string sig = File.ReadAllText(args[0] + ".sig");
+        if (args[1] == "--embedded")
+            DistributionCatalogTrust.VerifyWithApplicationKey(manifest, sig);
+        else
+            DistributionCatalogTrust.Verify(manifest, sig, args[1]);
         ApplicationBuild build = ApplicationBuild.Current;
         if (build.ReleaseTag != args[2])
             throw new InvalidDataException("Packaged application release tag differs.");
@@ -66,5 +70,13 @@ $sourcePath = Join-Path $env:RUNNER_TEMP 'VerifyCatalogue.cs'
 & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:exe "/reference:$appPath" "/out:$probe" $sourcePath
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 Copy-Item -LiteralPath "$appPath.config" -Destination "$probe.config"
-& $probe (Join-Path $env:RUNNER_TEMP 'release-metadata\lab-metadata\catalog.json') (Join-Path $env:RUNNER_TEMP 'release-metadata\lab-catalog-public-key.xml') $env:TAG
+$catalogPath = if ($env:CATALOG_PATH) { $env:CATALOG_PATH } else { Join-Path $env:RUNNER_TEMP 'release-metadata\lab-metadata\catalog.json' }
+$keyArg = if ($env:USE_EMBEDDED_KEY -eq '1') {
+    '--embedded'
+} elseif ($env:PUBLIC_KEY_PATH) {
+    $env:PUBLIC_KEY_PATH
+} else {
+    Join-Path $env:RUNNER_TEMP 'release-metadata\lab-catalog-public-key.xml'
+}
+& $probe $catalogPath $keyArg $env:TAG
 exit $LASTEXITCODE

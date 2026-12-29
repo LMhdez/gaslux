@@ -12,6 +12,14 @@ namespace Libertix.Installation
     /// </summary>
     public static class InstallationPlanValidator
     {
+        private static readonly HashSet<string> AdmittedDistributionIds =
+            new HashSet<string>(StringComparer.Ordinal)
+            {
+                "mint",
+                "zorin",
+                "nobara",
+            };
+
         private static readonly Regex HexIdPattern = new Regex(
             "^[0-9a-f]{32}$",
             RegexOptions.CultureInvariant);
@@ -240,6 +248,15 @@ namespace Libertix.Installation
             }
 
             RequireSafeIdentifier(distribution.Id, "distribution.id", errors);
+            if (!string.IsNullOrEmpty(distribution.Id) &&
+                SafeIdentifierPattern.IsMatch(distribution.Id))
+            {
+                Require(
+                    AdmittedDistributionIds.Contains(distribution.Id),
+                    errors,
+                    $"distribution.id '{distribution.Id}' is not admitted for installation yet; " +
+                    "its native runtime executor is incomplete.");
+            }
             RequireNotBlank(distribution.Name, "distribution.name", errors);
             RequireSafeIdentifier(
                 distribution.OsReleaseId,
