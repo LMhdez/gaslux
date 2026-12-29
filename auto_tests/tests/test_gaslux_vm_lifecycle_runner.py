@@ -2568,6 +2568,38 @@ class FirstBootSettleResetTests(unittest.TestCase):
         self.assertEqual(runner.allowed_windows_settle_resets(reversed_order, "baseline"), 0)
         duplicated = valid + "\nGASLUX_FIRSTBOOT_SETTLE=rearmed reasons=computername_minwinpc\n"
         self.assertEqual(runner.allowed_windows_settle_resets(duplicated, "baseline"), 0)
+        # One additional pre-baseline reboot during active TiWorker/TrustedInstaller
+        # servicing allows exactly 2 resets when wait_servicing=active is between
+        # the two settled markers and strictly before baseline starts.
+        servicing_reboot = "\n".join([
+            "GASLUX_FIRSTBOOT_SETTLE=rearmed reasons=system_setup_in_progress",
+            "GASLUX_FIRSTBOOT_SETTLE=settled",
+            "GASLUX_REBOOT_DIAG=wait_servicing=active procs=TiWorker,TrustedInstaller",
+            "GASLUX_FIRSTBOOT_SETTLE=settled",
+            "GASLUX_REBOOT_DIAG=wait_servicing=clear",
+            "GASLUX_COLLECTOR_START=baseline",
+        ])
+        self.assertEqual(runner.allowed_windows_settle_resets(servicing_reboot, "baseline"), 2)
+        self.assertEqual(runner.allowed_windows_settle_resets(servicing_reboot, "return"), 0)
+        # Two settled markers WITHOUT active servicing proof fail closed to 0.
+        unproven_double_settled = "\n".join([
+            "GASLUX_FIRSTBOOT_SETTLE=rearmed reasons=system_setup_in_progress",
+            "GASLUX_FIRSTBOOT_SETTLE=settled",
+            "GASLUX_FIRSTBOOT_SETTLE=settled",
+            "GASLUX_COLLECTOR_START=baseline",
+        ])
+        self.assertEqual(runner.allowed_windows_settle_resets(unproven_double_settled, "baseline"), 0)
+        # Three settled markers exceed the bound and fail closed to 0.
+        triple_settled = "\n".join([
+            "GASLUX_FIRSTBOOT_SETTLE=rearmed reasons=system_setup_in_progress",
+            "GASLUX_FIRSTBOOT_SETTLE=settled",
+            "GASLUX_REBOOT_DIAG=wait_servicing=active procs=TiWorker,TrustedInstaller",
+            "GASLUX_FIRSTBOOT_SETTLE=settled",
+            "GASLUX_REBOOT_DIAG=wait_servicing=active procs=TiWorker,TrustedInstaller",
+            "GASLUX_FIRSTBOOT_SETTLE=settled",
+            "GASLUX_COLLECTOR_START=baseline",
+        ])
+        self.assertEqual(runner.allowed_windows_settle_resets(triple_settled, "baseline"), 0)
 
     def test_confirm_guest_shutdown_enforces_allowed_guest_resets_bound(self):
         def make_monitor(events):
