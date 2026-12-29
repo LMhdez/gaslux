@@ -1117,6 +1117,141 @@ finally:
         self.assertGreater(product, 4199)
         self.assertLessEqual(product, 4200)
 
+    def test_windows_collector_bounded_progress_and_failure_classification(self):
+        class CursorFakeConsole:
+            def __init__(self, chunks):
+                self.chunks = list(chunks)
+                self.buf = bytearray()
+                self.sent = []
+                self.clock = 0.0
+
+            def _feed_next(self):
+                if self.chunks:
+                    delay, data = self.chunks.pop(0)
+                    self.clock += delay
+                    self.buf.extend(data)
+                    return True
+                return False
+
+            def read_until_after(self, tokens, *, start_offset=0, timeout_s=0):
+                deadline = self.clock + timeout_s
+                while True:
+                    hay = bytes(self.buf[start_offset:])
+                    best_idx = None
+                    best_tok = None
+                    for tok in tokens:
+                        idx = hay.find(tok)
+                        if idx != -1 and (best_idx is None or idx < best_idx):
+                            best_idx = idx
+                            best_tok = tok
+                    if best_idx is not None:
+                        return best_tok, start_offset + best_idx + len(best_tok)
+                    if not self._feed_next():
+                        self.clock = deadline
+                        raise TimeoutError("timed out")
+                    if self.clock >= deadline:
+                        raise TimeoutError("timed out")
+
+            def sendline(self, line):
+                self.sent.append(line)
+
+        def run_with_fake_clock(console, **kwargs):
+            with mock.patch.object(runner.time, "monotonic", side_effect=lambda: console.clock):
+                return runner.request_windows_collector_phase(console, "baseline", "run-123", **kwargs)
+
+        wait_line = b"GASLUX_COLLECTOR_WAIT=baseline:run-123\n"
+        ack_line = b"GASLUX_COLLECTOR_ACK=baseline:run-123\n"
+        op_prod = b"GASLUX_COLLECTOR_OP=baseline/product\n"
+        stage_inst = b"GASLUX_PRODUCT_STAGE=installation-started\n"
+        hb_line = b"GASLUX_PRODUCT_HEARTBEAT=stage=installation-started;seq=7;elapsed=60;idle=60;alive=true\n"
+        win_ready = b"GASLUX_WIN_READY\n"
+        shutdown_line = b"GASLUX_SHUTDOWN_REQUEST=baseline\n"
+
+        # 1. Request delivery failure: host sends request, guest never ACKs.
+        c_no_ack = CursorFakeConsole([(0.1, wait_line)])
+        with self.assertRaises(runner.WindowsCollectorRequestAckTimeout):
+            run_with_fake_clock(
+                c_no_ack, timeout_s=60, request_ack_timeout_s=5, operation_idle_timeout_s=20,
+            )
+        self.assertEqual(c_no_ack.sent, ["GASLUX_COLLECTOR_REQUEST=baseline:run-123"])
+
+        # 2. Blocked operation / installation-started stall: repeated heartbeats
+        #    MUST NOT reset the idle deadline.
+        c_stalled = CursorFakeConsole([
+            (0.1, wait_line),
+            (0.2, ack_line),
+            (0.2, op_prod),
+            (0.2, stage_inst),
+            (5.0, hb_line),
+            (5.0, hb_line),
+            (5.0, hb_line),
+            (5.0, hb_line),
+        ])
+        progress_events = []
+        with self.assertRaises(runner.WindowsCollectorOperationStalled) as ctx:
+            run_with_fake_clock(
+                c_stalled, timeout_s=300, request_ack_timeout_s=10,
+                operation_idle_timeout_s=15, on_progress=progress_events.append,
+            )
+        self.assertIn("last_stage='installation-started'", str(ctx.exception))
+        self.assertIn("last_op='product:installation-started'", str(ctx.exception))
+        self.assertIn("collector_ack:baseline", progress_events)
+        self.assertIn("product_stage:installation-started", progress_events)
+        self.assertTrue(any(e.startswith("product_heartbeat:") for e in progress_events))
+
+        # 3. Collector error after ACK fails closed immediately.
+        c_err = CursorFakeConsole([
+            (0.1, wait_line),
+            (0.2, ack_line),
+            (0.2, b"GASLUX_COLLECTOR_ERROR=baseline/product\n"),
+        ])
+        with self.assertRaises(runner.HarnessError):
+            run_with_fake_clock(
+                c_err, timeout_s=60, request_ack_timeout_s=10, operation_idle_timeout_s=20,
+            )
+
+        # 4. Missing shutdown marker AFTER GASLUX_WIN_READY raises plain TimeoutError
+        #    (distinguished from WindowsCollectorOperationStalled).
+        c_no_shutdown = CursorFakeConsole([
+            (0.1, wait_line),
+            (0.2, ack_line),
+            (0.2, win_ready),
+        ])
+        with self.assertRaises(TimeoutError) as ctx_sd:
+            run_with_fake_clock(
+                c_no_shutdown, timeout_s=60, request_ack_timeout_s=10, operation_idle_timeout_s=20,
+            )
+        self.assertNotIsInstance(ctx_sd.exception, runner.WindowsCollectorOperationStalled)
+        self.assertIn("GASLUX_WIN_READY", str(ctx_sd.exception))
+
+        # 5. Normal complete handshake with progress events succeeds.
+        c_ok = CursorFakeConsole([
+            (0.1, wait_line),
+            (0.2, ack_line),
+            (0.2, b"GASLUX_COLLECTOR_OP=baseline/windows_identity\n"),
+            (0.2, b"GASLUX_COLLECTOR_READ=baseline/ESP\n"),
+            (0.2, op_prod),
+            (0.2, stage_inst),
+            (5.0, hb_line),
+            (5.0, b"GASLUX_PRODUCT_STAGE=reboot-ready\n"),
+            (0.5, win_ready),
+            (0.2, shutdown_line),
+        ])
+        ok_events = []
+        run_with_fake_clock(
+            c_ok, timeout_s=60, request_ack_timeout_s=10,
+            operation_idle_timeout_s=15, on_progress=ok_events.append,
+        )
+        self.assertIn("collector_read:baseline/ESP", ok_events)
+        self.assertIn("product_stage:reboot-ready", ok_events)
+
+        # 6. Guest collector script contract includes ACK, stage idle timeout, and heartbeat.
+        script = runner.guest_seed.WINDOWS_COLLECTOR_PS1
+        self.assertIn("GASLUX_COLLECTOR_ACK=${Phase}:${RunId}", script)
+        self.assertIn("ProductStageIdleSeconds", script)
+        self.assertIn("GASLUX_PRODUCT_HEARTBEAT=", script)
+        self.assertIn("stage-idle-timeout", script)
+
     def test_serial_drain_reads_through_eof_and_fails_on_incomplete_stream(self):
         with tempfile.TemporaryDirectory() as tmp:
             proc = mock.Mock()
