@@ -46,7 +46,7 @@ TEST_USER = "gaslux"
 TEST_PASSWORD_PLAIN = "gaslux-lab-pass"
 TEST_HOSTNAME = "gaslux-cachyos-lab"
 TEST_LOCALE = "en_US.UTF-8"
-TEST_TIMEZONE = "UTC"
+TEST_TIMEZONE = "Etc/UTC"
 
 
 class LifecycleError(RuntimeError):

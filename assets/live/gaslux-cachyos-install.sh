@@ -320,10 +320,10 @@ install_cachyos_target_and_bootloader_or_die() {
         "$USERNAME" \
         "$COMPUTER_NAME" \
         "${SYSTEM_LANG:-en_US.UTF-8}" \
-        "${TIMEZONE:-UTC}" \
+        "${TIMEZONE:-Etc/UTC}" \
         "$secret_file" \
         "$RECOVERY_RUN_ID" \
-        "$root_uuid"
+        "$root_uuid" || die "cachyos-stage-target.sh failed"
 
     complete_installation_state_step "live.distribution-extracted"
     start_installation_state_step "target.system-configured"
