@@ -336,6 +336,7 @@ def run_lifecycle(iso_path: Path, expected_sha256: str, evidence_dir: Path) -> d
         p2_cmd = [
             "qemu-system-x86_64", "-machine", "q35", "-accel", accel, "-cpu", cpu,
             "-smp", "4" if kvm_ok else "2", "-m", "4096", "-display", "none", "-monitor", "none", "-no-reboot",
+            "-netdev", "user,id=net0", "-device", "virtio-net-pci,netdev=net0",
             "-drive", f"if=pflash,format=raw,readonly=on,file={ovmf_code}",
             "-drive", f"if=pflash,format=raw,file={nvram}",
             "-drive", f"if=none,id=targetdisk,file={info['qcow2']},format=qcow2",
@@ -363,14 +364,19 @@ def run_lifecycle(iso_path: Path, expected_sha256: str, evidence_dir: Path) -> d
             c2.read_until([b"\nGASLUX_RECEIPT_FIRST_BOOT_RC=0"], timeout_s=60)
             c2.clear_buf()
             c2.sendline(
-                "pkg_before=$(dpkg-query -W -f='${Version}' tzdata 2>/dev/null || echo none); "
-                "apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y --only-upgrade tzdata; "
-                "pkg_after=$(dpkg-query -W -f='${Version}' tzdata 2>/dev/null || echo none); "
+                "apt-get update -qq && "
+                "pkg_name=$(apt list --upgradable 2>/dev/null | awk -F/ 'NR>1 && $1!=\"\" {print $1; exit}') && "
+                "if [ -z \"$pkg_name\" ]; then echo GASLUX_RECEIPT_UPDATE_ERR=no_upgradable_pkg; echo GASLUX_RECEIPT_UPDATE_RC=1; else "
+                "pkg_before=$(dpkg-query -W -f='${Version}' \"$pkg_name\" 2>/dev/null || echo none); "
+                "DEBIAN_FRONTEND=noninteractive apt-get install -y --only-upgrade \"$pkg_name\"; "
+                "pkg_after=$(dpkg-query -W -f='${Version}' \"$pkg_name\" 2>/dev/null || echo none); "
+                "echo \"GASLUX_RECEIPT_UPDATE_PKG_NAME=$pkg_name\"; "
                 "echo \"GASLUX_RECEIPT_UPDATE_PKG_BEFORE=$pkg_before\"; "
                 "echo \"GASLUX_RECEIPT_UPDATE_PKG_AFTER=$pkg_after\"; "
-                "echo GASLUX_RECEIPT_UPDATE_RC=0"
+                "if [ -n \"$pkg_before\" ] && [ -n \"$pkg_after\" ] && [ \"$pkg_before\" != \"$pkg_after\" ]; then "
+                "echo GASLUX_RECEIPT_UPDATE_RC=0; else echo GASLUX_RECEIPT_UPDATE_RC=1; fi; fi"
             )
-            c2.read_until([b"\nGASLUX_RECEIPT_UPDATE_RC=0"], timeout_s=300)
+            c2.read_until([b"\nGASLUX_RECEIPT_UPDATE_RC=0", b"\nGASLUX_RECEIPT_UPDATE_RC=1"], timeout_s=300)
             time.sleep(1)
             c2.sendline("sync && poweroff")
             c2.wait_exit(timeout_s=120)
@@ -379,9 +385,13 @@ def run_lifecycle(iso_path: Path, expected_sha256: str, evidence_dir: Path) -> d
         p2_txt = p2_log.read_text(errors="replace")
         first_boot = _parse_receipt(p2_txt, "FIRST_BOOT")
         upd = _parse_receipt(p2_txt, "UPDATE")
+        upd_pkg_name = upd.get("PKG_NAME", "")
+        if not upd_pkg_name or upd.get("PKG_BEFORE") == upd.get("PKG_AFTER"):
+            raise LifecycleError(f"Pop!_OS update did not produce a genuine version delta: {upd!r}")
         results["phases"]["firstBoot"] = {"status": "PASS", "bootId": first_boot.get("BOOT_ID")}
         results["phases"]["update"] = {
             "status": "PASS",
+            "pkgName": upd_pkg_name,
             "pkgBefore": upd.get("PKG_BEFORE"),
             "pkgAfter": upd.get("PKG_AFTER"),
         }
@@ -401,7 +411,7 @@ def run_lifecycle(iso_path: Path, expected_sha256: str, evidence_dir: Path) -> d
             c3.clear_buf()
             c3.sendline(
                 "echo \"GASLUX_RECEIPT_POST_UPDATE_REBOOT_BOOT_ID=$(cat /proc/sys/kernel/random/boot_id)\"; "
-                "echo \"GASLUX_RECEIPT_POST_UPDATE_REBOOT_PKG=$(dpkg-query -W -f='${Version}' tzdata 2>/dev/null || echo none)\"; "
+                f"echo \"GASLUX_RECEIPT_POST_UPDATE_REBOOT_PKG=$(dpkg-query -W -f='${{Version}}' '{upd_pkg_name}' 2>/dev/null || echo none)\"; "
                 "echo GASLUX_RECEIPT_POST_UPDATE_REBOOT_RC=0"
             )
             c3.read_until([b"\nGASLUX_RECEIPT_POST_UPDATE_REBOOT_RC=0"], timeout_s=60)
@@ -427,8 +437,17 @@ def run_lifecycle(iso_path: Path, expected_sha256: str, evidence_dir: Path) -> d
         post = _parse_receipt(p3_txt, "POST_UPDATE_REBOOT")
         if post.get("BOOT_ID") == first_boot.get("BOOT_ID"):
             raise LifecycleError("BOOT_ID did not change across post-update reboot")
+        if post.get("PKG") != upd.get("PKG_AFTER"):
+            raise LifecycleError(
+                f"Updated package {upd_pkg_name} did not persist across reboot: expected {upd.get('PKG_AFTER')!r}, got {post.get('PKG')!r}"
+            )
         _parse_receipt(p3_txt, "ROLLBACK")
-        results["phases"]["postUpdateReboot"] = {"status": "PASS", "bootId": post.get("BOOT_ID")}
+        results["phases"]["postUpdateReboot"] = {
+            "status": "PASS",
+            "bootId": post.get("BOOT_ID"),
+            "pkgName": upd_pkg_name,
+            "pkgVersion": post.get("PKG"),
+        }
         results["phases"]["rollback"] = {"status": "PASS"}
         results["status"] = "PASS"
     except Exception as exc:
