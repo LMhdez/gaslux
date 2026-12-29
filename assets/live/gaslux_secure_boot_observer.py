@@ -34,7 +34,12 @@ SECURITY_DATABASE_GUID = "d719b2cb-3d3a-4596-a3bc-dad00e67656f"
 _SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 _TX_RE = re.compile(r"^[0-9a-f]{32}$")
 COLLECTION_TRUST = "guest-observation-not-authenticated"
-_BINDING_KEYS = ("candidateSha256", "mediaSha256", "firmwareConfigurationSha256", "transactionId")
+_BINDING_KEYS = (
+    "candidateSha256",
+    "mediaSha256",
+    "firmwareConfigurationSha256",
+    "transactionId",
+)
 
 CHAIN_VERIFIER = Path(__file__).with_name("libertix-secure-boot-chain.py")
 
@@ -44,9 +49,9 @@ class ObservationError(ValueError):
 
 
 def canonical_sha256(value: object) -> str:
-    encoded = json.dumps(value, ensure_ascii=True, sort_keys=True, separators=(",", ":")).encode(
-        "utf-8"
-    )
+    encoded = json.dumps(
+        value, ensure_ascii=True, sort_keys=True, separators=(",", ":")
+    ).encode("utf-8")
     return hashlib.sha256(encoded).hexdigest()
 
 
@@ -69,12 +74,16 @@ def _chain_module():
     return module
 
 
-def _read_variable(module, efivarfs: Path, name: str, *, required: bool = False) -> bytes | None:
+def _read_variable(
+    module, efivarfs: Path, name: str, *, required: bool = False
+) -> bytes | None:
     try:
         return module.read_efi_variable(efivarfs, name, required=required)
     except Exception as exc:
         if required:
-            raise ObservationError(f"firmware variable {name} unavailable: {exc}") from exc
+            raise ObservationError(
+                f"firmware variable {name} unavailable: {exc}"
+            ) from exc
         return None
 
 
@@ -90,7 +99,9 @@ def _parse_bool_variable(raw: bytes | None) -> bool | None:
     return bool(raw[0])
 
 
-def _certificate_subjects(openssl: str, certificates: list[bytes]) -> list[tuple[bytes, str]]:
+def _certificate_subjects(
+    openssl: str, certificates: list[bytes]
+) -> list[tuple[bytes, str]]:
     result: list[tuple[bytes, str]] = []
     with tempfile.TemporaryDirectory(prefix="gaslux-sb-observer-") as directory:
         root = Path(directory)
@@ -168,8 +179,12 @@ def _read_mok(
         )
     except Exception as exc:
         raise ObservationError(f"MOK list is malformed: {exc}") from exc
-    enrolled_fingerprints = sorted({hashlib.sha256(cert).hexdigest() for cert in enrolled[0]})
-    revoked_fingerprints = sorted({hashlib.sha256(cert).hexdigest() for cert in revoked[0]})
+    enrolled_fingerprints = sorted(
+        {hashlib.sha256(cert).hexdigest() for cert in enrolled[0]}
+    )
+    revoked_fingerprints = sorted(
+        {hashlib.sha256(cert).hexdigest() for cert in revoked[0]}
+    )
     active_revoked = sorted(set(enrolled_fingerprints) & set(revoked_fingerprints))
     result.update(
         {
@@ -223,7 +238,9 @@ def capture_trust_baseline(
         try:
             parsed = module.parse_efi_signature_lists(raw)
         except Exception as exc:
-            raise ObservationError(f"firmware variable {name} is malformed: {exc}") from exc
+            raise ObservationError(
+                f"firmware variable {name} is malformed: {exc}"
+            ) from exc
         certs[name] = sorted({hashlib.sha256(cert).hexdigest() for cert in parsed[0]})
     mok = _read_mok(module, openssl, efivarfs)
     baseline["variables"] = variables
@@ -262,17 +279,22 @@ def compare_trust_baseline(module, openssl: str, baseline: dict, current: dict) 
         after = set(current["certificateSha256"].get(name, []))
         if not before.issubset(after):
             missing.extend(f"{name}:{item}" for item in sorted(before - after))
-        if baseline_vars.get(name) is not None and current["variables"].get(name) is None:
+        if (
+            baseline_vars.get(name) is not None
+            and current["variables"].get(name) is None
+        ):
             changed_variables.append(name)
     mok_before = set(baseline.get("mok", {}).get("enrolledSha256") or [])
     mok_after = set(current["mok"].get("enrolledSha256") or [])
-    if baseline.get("mok", {}).get("enrolledSha256") is not None and not mok_before.issubset(
-        mok_after
-    ):
+    if baseline.get("mok", {}).get(
+        "enrolledSha256"
+    ) is not None and not mok_before.issubset(mok_after):
         missing.extend(f"MOK:{item}" for item in sorted(mok_before - mok_after))
     esp_fallback = None
     if baseline.get("espBootx64Sha256") is not None:
-        esp_fallback = baseline.get("espBootx64Sha256") == current.get("espBootx64Sha256")
+        esp_fallback = baseline.get("espBootx64Sha256") == current.get(
+            "espBootx64Sha256"
+        )
         if not esp_fallback:
             changed_variables.append("EFI/BOOT/BOOTX64.EFI")
     preserved = not missing and not changed_variables
@@ -399,9 +421,13 @@ def _verify_boot_artifacts(
         if "revoked" in last_failure.lower():
             evidence["revoked"] = True
     if not evidence["verified"]:
-        evidence["reason"] = last_failure[-500:] if last_failure else "chain_verification_failed"
+        evidence["reason"] = (
+            last_failure[-500:] if last_failure else "chain_verification_failed"
+        )
         if last_failure:
-            evidence["failureSha256"] = hashlib.sha256(last_failure.encode("utf-8")).hexdigest()
+            evidence["failureSha256"] = hashlib.sha256(
+                last_failure.encode("utf-8")
+            ).hexdigest()
         if evidence["revoked"] is None:
             evidence["revoked"] = False
         return evidence
@@ -428,7 +454,9 @@ def _verify_boot_artifacts(
                 for label, certificate in certificate_pool:
                     cert_path = root / "trust.der"
                     cert_path.write_bytes(certificate)
-                    if module.sbverify_accepts(sbverify, cert_path, kernel, openssl=openssl):
+                    if module.sbverify_accepts(
+                        sbverify, cert_path, kernel, openssl=openssl
+                    ):
                         verified = True
                         signer = label
                         break
@@ -535,7 +563,9 @@ def _measure_nobara(
         and "shimx64.efi" in current_entry.lower()
         and "fedora" in current_entry.lower()
     )
-    eac_files = list((root / "boot").glob("vmlinuz-*eac*")) if (root / "boot").is_dir() else []
+    eac_files = (
+        list((root / "boot").glob("vmlinuz-*eac*")) if (root / "boot").is_dir() else []
+    )
     eac_installed = "kernel-eac-core" in packages and (
         (kernel_eac is not None and kernel_eac.is_file()) or bool(eac_files)
     )
@@ -563,11 +593,19 @@ def _measure_q4os(
     openssl: str,
 ) -> tuple[dict, dict]:
     efi_root = esp / "EFI"
-    efi_dirs = sorted(p.name for p in efi_root.iterdir() if p.is_dir()) if efi_root.is_dir() else []
+    efi_dirs = (
+        sorted(p.name for p in efi_root.iterdir() if p.is_dir())
+        if efi_root.is_dir()
+        else []
+    )
     q4os_dir = next((name for name in efi_dirs if name.lower() == "q4os"), None)
     if q4os_dir is None:
-        q4os_dir = next((name for name in efi_dirs if name.lower().startswith("q4os")), "unknown")
-    efi_directory = f"efi/{q4os_dir.lower()}" if q4os_dir != "unknown" else "efi/unknown"
+        q4os_dir = next(
+            (name for name in efi_dirs if name.lower().startswith("q4os")), "unknown"
+        )
+    efi_directory = (
+        f"efi/{q4os_dir.lower()}" if q4os_dir != "unknown" else "efi/unknown"
+    )
 
     postinst_dir = root / "var" / "lib" / "dpkg" / "info"
     package_update_dir = "efi/unknown"
@@ -594,7 +632,9 @@ def _measure_q4os(
     fallback_text = ""
     if bootloader_conf.is_file() and not bootloader_conf.is_symlink():
         fallback_text = bootloader_conf.read_text(encoding="utf-8", errors="replace")
-        match = re.search(r"^\s*installEFIFallback\s*:\s*(\S+)\s*$", fallback_text, re.MULTILINE)
+        match = re.search(
+            r"^\s*installEFIFallback\s*:\s*(\S+)\s*$", fallback_text, re.MULTILINE
+        )
         if match and match.group(1).lower() == "false":
             fallback = False
 
@@ -611,7 +651,9 @@ def _measure_q4os(
                 for _label, certificate in cert_pool:
                     cert_path = root_tmp / "trust.der"
                     cert_path.write_bytes(certificate)
-                    if module.sbverify_accepts(sbverify, cert_path, kernel, openssl=openssl):
+                    if module.sbverify_accepts(
+                        sbverify, cert_path, kernel, openssl=openssl
+                    ):
                         subjects = _certificate_subjects(openssl, [certificate])
                         subject = subjects[0][1].lower() if subjects else ""
                         if "debian" in subject:
@@ -635,10 +677,19 @@ def _measure_q4os(
     if owned_ok:
         for _package, relpath in (
             ("shim-signed", "usr/lib/shim/shimx64.efi.signed"),
-            ("grub-efi-amd64-signed", "usr/lib/grub/x86_64-efi-signed/grubx64.efi.signed"),
+            (
+                "grub-efi-amd64-signed",
+                "usr/lib/grub/x86_64-efi-signed/grubx64.efi.signed",
+            ),
         ):
             package_ok, _ = _command_ok(
-                [dpkg_query, "--admindir", str(root / "var" / "lib" / "dpkg"), "-S", f"/{relpath}"]
+                [
+                    dpkg_query,
+                    "--admindir",
+                    str(root / "var" / "lib" / "dpkg"),
+                    "-S",
+                    f"/{relpath}",
+                ]
             )
             if not package_ok:
                 owned_ok = False
@@ -673,7 +724,9 @@ def _measure_q4os(
 def _measure_bazzite(*, root: Path, stat_tool: str, ostree: str) -> tuple[dict, dict]:
     ok_fs, fs_output = _command_ok([stat_tool, "-f", "-c", "%T", str(root)])
     root_fs = (
-        fs_output.strip().splitlines()[-1].strip() if ok_fs and fs_output.strip() else "unknown"
+        fs_output.strip().splitlines()[-1].strip()
+        if ok_fs and fs_output.strip()
+        else "unknown"
     )
     deployment_markers = [
         path
@@ -685,7 +738,9 @@ def _measure_bazzite(*, root: Path, stat_tool: str, ostree: str) -> tuple[dict, 
     return (
         {
             "rootFilesystem": root_fs,
-            "ostreeDeploymentVerified": bool(deployment_markers and ok_ostree and current),
+            "ostreeDeploymentVerified": bool(
+                deployment_markers and ok_ostree and current
+            ),
         },
         {
             "ostreeMarkerPaths": [str(path) for path in deployment_markers],
@@ -764,7 +819,9 @@ def _measure_cachyos(
     if key_path.is_file() and not key_path.is_symlink():
         info = os.lstat(key_path)
         private_local = (
-            stat.S_ISREG(info.st_mode) and stat.S_IMODE(info.st_mode) == 0o600 and info.st_uid == 0
+            stat.S_ISREG(info.st_mode)
+            and stat.S_IMODE(info.st_mode) == 0o600
+            and info.st_uid == 0
         )
     eac_cert: bytes | None = None
     eac_ca = False
@@ -796,9 +853,15 @@ def _measure_cachyos(
             "eacSignedBootVerified": bool(eac_signed_boot),
         },
         {
-            "sbctlStatusOutputSha256": hashlib.sha256(status_output.encode()).hexdigest(),
-            "sbctlVerifyOutputSha256": hashlib.sha256(verify_output.encode()).hexdigest(),
-            "sbctlListFilesOutputSha256": hashlib.sha256(files_output.encode()).hexdigest(),
+            "sbctlStatusOutputSha256": hashlib.sha256(
+                status_output.encode()
+            ).hexdigest(),
+            "sbctlVerifyOutputSha256": hashlib.sha256(
+                verify_output.encode()
+            ).hexdigest(),
+            "sbctlListFilesOutputSha256": hashlib.sha256(
+                files_output.encode()
+            ).hexdigest(),
             "publicKeyPath": str(sbctl_key) if custom_key_sha else None,
             "privateKeyPath": str(key_path) if private_local else None,
             "hookPaths": [str(path) for path in hooks],
@@ -832,7 +895,9 @@ def _validate_binding(binding: dict) -> dict:
     for key in ("candidateSha256", "mediaSha256", "firmwareConfigurationSha256"):
         if type(binding[key]) is not str or not _SHA256_RE.fullmatch(binding[key]):
             raise ObservationError(f"invalid binding {key}")
-    if type(binding["transactionId"]) is not str or not _TX_RE.fullmatch(binding["transactionId"]):
+    if type(binding["transactionId"]) is not str or not _TX_RE.fullmatch(
+        binding["transactionId"]
+    ):
         raise ObservationError("invalid binding transactionId")
     return binding
 
@@ -845,20 +910,18 @@ def finalize_observation(
     *,
     measured: dict,
     binding: dict,
-    runtime_receipt: dict,
     firmware: dict,
     trust: dict,
     chain: dict,
     measurement_evidence: dict,
     baseline: dict | None = None,
 ) -> dict:
-    """Build the measured observation; it is not self-authenticating."""
-    from gaslux_secure_boot_compat import validate_runtime_receipt
+    """Build the measured observation; it is not self-authenticating.
 
+    The host runtime receipt is not part of this untrusted guest observation.
+    The trusted host boundary supplies it separately during verification.
+    """
     binding = _validate_binding(binding)
-    receipt = validate_runtime_receipt(runtime_receipt)
-    if receipt["recovery_run_id"] != binding["transactionId"]:
-        raise ObservationError("runtime receipt transaction does not match binding")
     details = measured["details"]
     evidence = {
         "schema": EVIDENCE_SCHEMA,
@@ -895,7 +958,6 @@ def finalize_observation(
         "trustPreserved": measured["trustPreserved"],
         "details": details,
         "evidence": evidence,
-        "runtimeReceipt": receipt,
     }
     return observation
 
@@ -904,7 +966,6 @@ def collect_observation(
     *,
     distribution_id: str,
     binding: dict,
-    runtime_receipt: dict,
     efivarfs: Path = Path("/sys/firmware/efi/efivars"),
     root: Path = Path("/"),
     esp: Path | None = None,
@@ -927,7 +988,15 @@ def collect_observation(
     sbctl: str = "sbctl",
 ) -> dict:
     """Measure Secure Boot state and artifacts, then seal a bound observation."""
-    if distribution_id not in {"mint", "zorin", "nobara", "q4os", "bazzite", "cachyos", "popos"}:
+    if distribution_id not in {
+        "mint",
+        "zorin",
+        "nobara",
+        "q4os",
+        "bazzite",
+        "cachyos",
+        "popos",
+    }:
         raise ObservationError("unknown distribution for Secure Boot observation")
     binding = _validate_binding(binding)
     efivarfs = Path(efivarfs)
@@ -990,7 +1059,9 @@ def collect_observation(
             db_parsed = _parse_signature_db(module, db_raw)
             dbx_parsed = _parse_signature_db(module, dbx_raw)
         except Exception as exc:
-            raise ObservationError(f"firmware signature database is malformed: {exc}") from exc
+            raise ObservationError(
+                f"firmware signature database is malformed: {exc}"
+            ) from exc
         if db_parsed is not None:
             db_certificates = db_parsed[0]
             for name in ("PK", "KEK"):
@@ -1025,7 +1096,9 @@ def collect_observation(
         firmware["espBootx64Sha256"] = current_variables["espBootx64Sha256"]
         db_revoked = bool(mok_revoked)
         if baseline is not None:
-            comparison = compare_trust_baseline(module, openssl, baseline, current_variables)
+            comparison = compare_trust_baseline(
+                module, openssl, baseline, current_variables
+            )
             trust_preserved = comparison["preserved"]
         else:
             comparison = {"baselineCaptured": False, "preserved": None}
@@ -1086,9 +1159,9 @@ def collect_observation(
             openssl=openssl,
         )
         if baseline is not None:
-            esp_unchanged = compare_trust_baseline(module, openssl, baseline, current_variables)[
-                "espFallbackUnchanged"
-            ]
+            esp_unchanged = compare_trust_baseline(
+                module, openssl, baseline, current_variables
+            )["espFallbackUnchanged"]
             details["espFallbackReplaced"] = esp_unchanged is False
         else:
             details["espFallbackReplaced"] = True
@@ -1097,9 +1170,9 @@ def collect_observation(
             root=root, stat_tool=stat_tool, ostree=ostree
         )
         if baseline is not None:
-            esp_unchanged = compare_trust_baseline(module, openssl, baseline, current_variables)[
-                "espFallbackUnchanged"
-            ]
+            esp_unchanged = compare_trust_baseline(
+                module, openssl, baseline, current_variables
+            )["espFallbackUnchanged"]
             details["fallbackEntryUnchanged"] = esp_unchanged is True
         else:
             details["fallbackEntryUnchanged"] = False
@@ -1117,17 +1190,23 @@ def collect_observation(
         # The existing chain verifier proves the signed shim/GRUB/MokManager chain.
         pass
     if baseline is not None:
-        comparison = compare_trust_baseline(module, openssl, baseline, current_variables)
+        comparison = compare_trust_baseline(
+            module, openssl, baseline, current_variables
+        )
         trust_preserved = comparison["preserved"]
 
     trust = {
         "baselineCaptured": baseline is not None,
-        "baselineSha256": baseline.get("baselineSha256") if baseline is not None else None,
+        "baselineSha256": baseline.get("baselineSha256")
+        if baseline is not None
+        else None,
         "preserved": trust_preserved,
         "comparison": comparison if baseline is not None else None,
         "microsoftAuthorities": authorities,
         "enrolledMokSha256": mok_enrolled,
-        "mokRevokedSha256": (current_variables.get("mok") or {}).get("revokedSha256", []),
+        "mokRevokedSha256": (current_variables.get("mok") or {}).get(
+            "revokedSha256", []
+        ),
     }
     measured = {
         "firmwareMode": mode,
@@ -1143,7 +1222,6 @@ def collect_observation(
     return finalize_observation(
         measured=measured,
         binding=binding,
-        runtime_receipt=runtime_receipt,
         firmware=firmware,
         trust=trust,
         chain=chain,
@@ -1180,7 +1258,6 @@ def parse_args() -> argparse.Namespace:
     observe.add_argument("--firmware-config-sha256", default=None)
     observe.add_argument("--firmware-config", default=None)
     observe.add_argument("--transaction-id", required=True)
-    observe.add_argument("--runtime-receipt", required=True)
     observe.add_argument("--openssl", default="openssl")
     observe.add_argument("--sbverify", default="sbverify")
     observe.add_argument("--mokutil", default="mokutil")
@@ -1241,14 +1318,9 @@ def main() -> int:
             if not baseline_path.is_file() or baseline_path.is_symlink():
                 raise ObservationError("baseline file is missing or unsafe")
             baseline = json.loads(baseline_path.read_text(encoding="utf-8"))
-        receipt_path = Path(args.runtime_receipt)
-        if not receipt_path.is_file() or receipt_path.is_symlink():
-            raise ObservationError("runtime receipt file is missing or unsafe")
-        runtime_receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
         observation = collect_observation(
             distribution_id=args.distribution,
             binding=binding,
-            runtime_receipt=runtime_receipt,
             efivarfs=Path(args.efivarfs),
             root=Path(args.root),
             esp=Path(args.esp) if args.esp else None,

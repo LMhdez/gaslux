@@ -105,7 +105,9 @@ NATIVE_ROUTE_POLICIES: dict[str, dict[str, str]] = {
 def require_uefi_gpt(firmware: object, partition_table: object) -> None:
     """Enforce hard UEFI/GPT-only policy; reject BIOS, CSM, MBR, and mixed modes."""
     if type(firmware) is not str or type(partition_table) is not str:
-        raise ValueError("Bazzite requires UEFI/GPT; non-string firmware or table is rejected")
+        raise ValueError(
+            "Bazzite requires UEFI/GPT; non-string firmware or table is rejected"
+        )
     if firmware != "uefi" or partition_table != "gpt":
         raise ValueError(
             "Bazzite requires UEFI/GPT; "
@@ -185,6 +187,7 @@ def validate_bazzite_esp_policy(
     preserve_winre: object,
     secure_boot_observation: object = None,
     secure_boot_binding: object = None,
+    secure_boot_host_report: object = None,
 ) -> dict[str, object]:
     """Validate ESP isolation and bootloader policy without granting write authority.
 
@@ -219,16 +222,22 @@ def validate_bazzite_esp_policy(
                 secure_boot_observation,
                 firmware_mode=firmware,
                 secure_boot_enabled=secure_boot_enabled,
+                host_report=secure_boot_host_report,
                 expected_binding=expected_binding,
             )
         except SecureBootObservationError as exc:
             raise ValueError(str(exc)) from exc
     if secure_boot_enabled:
         if secure_boot_observation is None:
-            raise ValueError("Active Secure Boot requires a verified Bazzite observation")
+            raise ValueError(
+                "Active Secure Boot requires a verified Bazzite observation"
+            )
         try:
             secure_boot_assessment = assess_secure_boot(
-                "bazzite", secure_boot_observation, expected_binding=expected_binding
+                "bazzite",
+                secure_boot_observation,
+                host_report=secure_boot_host_report,
+                expected_binding=expected_binding,
             )
         except SecureBootObservationError as exc:
             raise ValueError(str(exc)) from exc
@@ -252,7 +261,9 @@ def validate_bazzite_esp_policy(
         raise ValueError("Windows ESP or foreign ESP selection is forbidden")
 
     if type(bootloader) is not str or bootloader != "grub":
-        raise ValueError(f"Unsupported Bazzite bootloader {bootloader!r}; expected 'grub'")
+        raise ValueError(
+            f"Unsupported Bazzite bootloader {bootloader!r}; expected 'grub'"
+        )
     if type(replace_mode) is not str or replace_mode != "none":
         raise ValueError(
             f"Destructive bootc replace mode {replace_mode!r} is refused; only 'none' is allowed"
@@ -264,7 +275,9 @@ def validate_bazzite_esp_policy(
         ("preserveWinre", preserve_winre),
     ):
         if flag is not True:
-            raise ValueError(f"Mandatory Windows preservation flag {label} must be True")
+            raise ValueError(
+                f"Mandatory Windows preservation flag {label} must be True"
+            )
 
     result = {
         "contractVersion": CONTRACT_VERSION,
@@ -307,7 +320,10 @@ def validate_bazzite_update_delta(
     keeps ``updateVerified=False`` and all authorization flags ``False``.
     """
     require_uefi_gpt(firmware, partition_table)
-    if type(storage_backend) is not str or storage_backend not in {"ostree", "composefs"}:
+    if type(storage_backend) is not str or storage_backend not in {
+        "ostree",
+        "composefs",
+    }:
         raise ValueError(f"Unsupported bootc storage backend {storage_backend!r}")
 
     cur_ver = _require_token(current_version, "currentVersion")
@@ -363,8 +379,14 @@ def _normalize_and_validate_resource(item: object, tx_id: str, *, context: str) 
     """Strictly normalize a resource ID and enforce protected/allowlist boundaries."""
     if type(item) is not str:
         raise ValueError(f"{context} entries must be exact strings")
-    if not item or item != item.strip() or any(ord(ch) < 32 or ord(ch) == 127 for ch in item):
-        raise ValueError(f"Invalid whitespace or control characters in {context}: {item!r}")
+    if (
+        not item
+        or item != item.strip()
+        or any(ord(ch) < 32 or ord(ch) == 127 for ch in item)
+    ):
+        raise ValueError(
+            f"Invalid whitespace or control characters in {context}: {item!r}"
+        )
 
     unified = item.replace("\\", "/")
     if "//" in unified or unified.endswith("/"):
@@ -388,10 +410,14 @@ def _normalize_and_validate_resource(item: object, tx_id: str, *, context: str) 
                 f"Protected or unowned raw NVRAM boot slot refused in {context}: {item!r}"
             )
         if any(keyword in target for keyword in _PROTECTED_ROLE_KEYWORDS):
-            raise ValueError(f"Protected Windows resource refused in {context}: {item!r}")
+            raise ValueError(
+                f"Protected Windows resource refused in {context}: {item!r}"
+            )
         if kind in {"partition", "part"}:
             if not target.startswith(("bazzite-", "linux-", tx_prefix)):
-                raise ValueError(f"Unowned partition role refused in {context}: {item!r}")
+                raise ValueError(
+                    f"Unowned partition role refused in {context}: {item!r}"
+                )
             return f"{kind}:{target}"
         if kind == "nvram":
             if not target.startswith(tx_prefix):
@@ -409,9 +435,12 @@ def _normalize_and_validate_resource(item: object, tx_id: str, *, context: str) 
 
     allowed_esp_roots = ("efi/bazzite", f"efi/gaslux-{tx_id.casefold()}")
     if not any(
-        normalized == root or normalized.startswith(root + "/") for root in allowed_esp_roots
+        normalized == root or normalized.startswith(root + "/")
+        for root in allowed_esp_roots
     ):
-        raise ValueError(f"Resource outside Bazzite-owned allowlist in {context}: {item!r}")
+        raise ValueError(
+            f"Resource outside Bazzite-owned allowlist in {context}: {item!r}"
+        )
     return normalized
 
 
@@ -450,24 +479,36 @@ def validate_bazzite_rollback_and_uninstall(
 
     allowed_collections = (list, tuple, set, frozenset)
     if type(owned_resources) not in allowed_collections or not owned_resources:
-        raise ValueError("ownedResources must be a non-empty collection of owned identifiers")
+        raise ValueError(
+            "ownedResources must be a non-empty collection of owned identifiers"
+        )
     if type(requested_deletions) not in allowed_collections:
-        raise ValueError("requestedDeletions must be a collection of resource identifiers")
+        raise ValueError(
+            "requestedDeletions must be a collection of resource identifiers"
+        )
 
     owned_set: set[str] = set()
     for item in owned_resources:
-        normalized = _normalize_and_validate_resource(item, tx, context="ownedResources")
+        normalized = _normalize_and_validate_resource(
+            item, tx, context="ownedResources"
+        )
         owned_set.add(normalized)
 
     for item in requested_deletions:
-        normalized = _normalize_and_validate_resource(item, tx, context="requestedDeletions")
+        normalized = _normalize_and_validate_resource(
+            item, tx, context="requestedDeletions"
+        )
         if normalized not in owned_set:
             raise ValueError(f"Refusing deletion of unowned resource: {item!r}")
 
-    win_bm_before = validate_pinned_digest(f"sha256:{windows_boot_manager_sha256_before}")
+    win_bm_before = validate_pinned_digest(
+        f"sha256:{windows_boot_manager_sha256_before}"
+    )
     win_bm_after = validate_pinned_digest(f"sha256:{windows_boot_manager_sha256_after}")
     if win_bm_before != win_bm_after:
-        raise ValueError("Windows Boot Manager digest changed; rollback integrity failed")
+        raise ValueError(
+            "Windows Boot Manager digest changed; rollback integrity failed"
+        )
 
     bcd_before = validate_pinned_digest(f"sha256:{bcd_sha256_before}")
     bcd_after = validate_pinned_digest(f"sha256:{bcd_sha256_after}")

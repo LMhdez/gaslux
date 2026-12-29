@@ -87,13 +87,48 @@ def runtime_receipt(
     return receipt
 
 
+def build_host_report(binding: dict | None = None, *, receipt: dict | None = None) -> dict:
+    """Build the separate trusted host lifecycle report used for verification."""
+    observed = receipt or runtime_receipt(binding)
+    return {
+        "schema": "gaslux-vm-lifecycle-receipt-v1",
+        "run_id": observed["run_id"],
+        "owned_image_chain": {
+            "transaction_binding_verified": True,
+            "transaction_binding_report": {
+                "plan_id": observed["recovery_run_id"],
+                "state_matches": True,
+                "acknowledgement_matches": True,
+                "run_id": observed["run_id"],
+                "checkpoint_id": "c" * 64,
+                "captured_checkpoint_id": "c" * 64,
+                "checkpoint_verified": True,
+                "verified": True,
+            },
+            "transaction_binding": observed,
+        },
+    }
+
+
+def host_report_for_observation(observation: dict) -> dict:
+    return build_host_report(observation["evidence"]["binding"])
+
+
+def assess(distribution_id: str, observation: object, **kwargs):
+    if "host_report" not in kwargs:
+        try:
+            binding = observation["evidence"]["binding"]  # type: ignore[index]
+        except (KeyError, TypeError):
+            binding = None
+        kwargs["host_report"] = build_host_report(binding)
+    return sb.assess_secure_boot(distribution_id, observation, **kwargs)
+
+
 def seal_test_observation(
     observation: dict,
     binding: dict | None = None,
-    *,
-    receipt: dict | None = None,
 ) -> dict:
-    """Add measured evidence and the separate host runtime receipt."""
+    """Add measured evidence; the host runtime receipt is supplied separately."""
     observed_binding = dict(binding or BINDING)
     artifacts = observation["artifactsVerified"]
     chain = {
@@ -139,7 +174,6 @@ def seal_test_observation(
         "measured": measured,
     }
     observation["evidence"] = evidence
-    observation["runtimeReceipt"] = receipt or runtime_receipt(observed_binding)
     return observation
 
 
@@ -369,7 +403,6 @@ def test_real_observer_collects_bound_q4os_evidence(tmp_path: Path) -> None:
     observation = observer.collect_observation(
         distribution_id="q4os",
         binding=BINDING,
-        runtime_receipt=runtime_receipt(),
         efivarfs=efivars,
         root=root,
         esp=esp,
@@ -390,12 +423,10 @@ def test_real_observer_collects_bound_q4os_evidence(tmp_path: Path) -> None:
     assert observation["details"]["kernelSignedBy"] == "debian"
     assert observation["details"]["efiDirectory"] == "efi/q4os"
     assert observation["details"]["packageUpdateEfiDirectory"] == "efi/q4os"
-    result = sb.assess_secure_boot("q4os", observation, expected_binding=BINDING)
+    result = assess("q4os", observation, expected_binding=BINDING)
     assert result["state"] == "enabled-trusted"
     with pytest.raises(sb.SecureBootObservationError):
-        sb.assess_secure_boot(
-            "q4os", observation, expected_binding={**BINDING, "transactionId": "2b" * 16}
-        )
+        assess("q4os", observation, expected_binding={**BINDING, "transactionId": "2b" * 16})
 
 
 def test_observer_rejects_forged_booleans_and_unbacked_evidence(tmp_path: Path) -> None:
@@ -418,7 +449,6 @@ def test_observer_rejects_forged_booleans_and_unbacked_evidence(tmp_path: Path) 
     observation = observer.collect_observation(
         distribution_id="q4os",
         binding=BINDING,
-        runtime_receipt=runtime_receipt(),
         efivarfs=efivars,
         root=root,
         esp=esp,
@@ -435,79 +465,79 @@ def test_observer_rejects_forged_booleans_and_unbacked_evidence(tmp_path: Path) 
     forged = copy.deepcopy(observation)
     forged["artifactsVerified"] = False
     with pytest.raises(sb.SecureBootObservationError):
-        sb.assess_secure_boot("q4os", forged)
+        assess("q4os", forged)
     forged_chain = copy.deepcopy(observation)
     forged_chain["evidence"]["chain"]["verified"] = False
     forged_chain["evidence"]["chain"]["status"] = "failed"
     forged_chain["evidence"]["measured"]["artifactsVerified"] = True
     with pytest.raises(sb.SecureBootObservationError):
-        sb.assess_secure_boot("q4os", forged_chain)
-    stripped = copy.deepcopy(observation)
-    stripped.pop("runtimeReceipt")
+        assess("q4os", forged_chain)
+    forged_payload = copy.deepcopy(observation)
+    forged_payload["runtimeReceipt"] = runtime_receipt()
     with pytest.raises(sb.SecureBootObservationError):
-        sb.assess_secure_boot("q4os", stripped)
-    mismatched = copy.deepcopy(observation)
-    mismatched["runtimeReceipt"] = runtime_receipt(recovery_run_id="2b" * 16)
+        assess("q4os", forged_payload)
     with pytest.raises(sb.SecureBootObservationError):
-        sb.assess_secure_boot("q4os", mismatched)
-    self_authenticated = copy.deepcopy(observation)
-    self_authenticated["runtimeReceipt"] = runtime_receipt(guest_authenticated=True)
+        assess("q4os", observation, host_report=None)
+    unverified_host = build_host_report()
+    unverified_host["owned_image_chain"]["transaction_binding_verified"] = False
     with pytest.raises(sb.SecureBootObservationError):
-        sb.assess_secure_boot("q4os", self_authenticated)
+        assess("q4os", observation, host_report=unverified_host)
+    mismatched_host = build_host_report(receipt=runtime_receipt(recovery_run_id="2b" * 16))
+    with pytest.raises(sb.SecureBootObservationError):
+        assess("q4os", observation, host_report=mismatched_host)
+    self_authenticated_host = build_host_report(receipt=runtime_receipt(guest_authenticated=True))
+    with pytest.raises(sb.SecureBootObservationError):
+        assess("q4os", observation, host_report=self_authenticated_host)
     no_trust_label = copy.deepcopy(observation)
     del no_trust_label["evidence"]["collectionTrust"]
     with pytest.raises(sb.SecureBootObservationError):
-        sb.assess_secure_boot("q4os", no_trust_label)
+        assess("q4os", no_trust_label)
 
 
 @pytest.mark.parametrize("distribution_id", ["nobara", "q4os", "bazzite", "cachyos", "popos"])
 def test_disabled_and_bios_firmware_are_handled_without_writes(distribution_id: str) -> None:
-    disabled = sb.assess_secure_boot(distribution_id, baseline(secureBootEnabled=False))
+    disabled = assess(distribution_id, baseline(secureBootEnabled=False))
     assert disabled["state"] == "disabled"
     assert disabled["decision"] == "allowed"
     assert disabled["writeAuthorized"] is False
     assert disabled["firmwareTrustModified"] is False
     assert disabled["bitlockerSuspended"] is False
-    bios = sb.assess_secure_boot(
-        distribution_id, baseline(firmwareMode="bios", secureBootEnabled=False)
-    )
+    bios = assess(distribution_id, baseline(firmwareMode="bios", secureBootEnabled=False))
     assert bios["state"] == "unsupported-by-firmware"
     assert bios["decision"] == "allowed"
 
 
 @pytest.mark.parametrize("distribution_id", ["nobara", "q4os", "bazzite", "cachyos", "popos"])
 def test_unknown_or_malformed_firmware_state_fails_closed(distribution_id: str) -> None:
-    unknown = sb.assess_secure_boot(distribution_id, baseline(secureBootEnabled=None))
+    unknown = assess(distribution_id, baseline(secureBootEnabled=None))
     assert unknown["state"] == "unknown"
     assert unknown["compatible"] is False
     malformed = baseline()
     malformed["microsoftAuthorities"] = ["2040"]
     with pytest.raises(sb.SecureBootObservationError):
-        sb.assess_secure_boot(distribution_id, malformed)
+        assess(distribution_id, malformed)
 
 
 def test_nobara_requires_both_ca_enrollments_and_signed_minimum_packages() -> None:
-    ready = sb.assess_secure_boot("nobara", nobara_ready())
+    ready = assess("nobara", nobara_ready())
     assert ready["state"] == "enabled-trusted"
     assert ready["standardKernelCompatible"] is True
     assert ready["eacKernelCompatible"] is True
     assert ready["nobaraSecureBootCaEnrolled"] is True
     assert ready["nobaraEacCaEnrolled"] is True
 
-    missing = sb.assess_secure_boot(
-        "nobara", nobara_ready(mokEnrolledSha256=[sb.NOBARA_SECURE_BOOT_CA_SHA256])
-    )
+    missing = assess("nobara", nobara_ready(mokEnrolledSha256=[sb.NOBARA_SECURE_BOOT_CA_SHA256]))
     assert missing["state"] == "enrollment-required"
     assert missing["decision"] == "enrollment-required"
     assert "Nobara EAC CA" in missing["requiredUserAction"]
     assert "nobara-eac-enroll" in missing["procedure"]["command"]
     assert missing["requiresExplicitUserConfirmation"] is True
 
-    no_cas = sb.assess_secure_boot("nobara", nobara_ready(mokEnrolledSha256=[]))
+    no_cas = assess("nobara", nobara_ready(mokEnrolledSha256=[]))
     assert no_cas["state"] == "enrollment-required"
     assert no_cas["automaticEnrollment"] is False
 
-    packages = sb.assess_secure_boot(
+    packages = assess(
         "nobara",
         nobara_ready(
             details={
@@ -520,7 +550,7 @@ def test_nobara_requires_both_ca_enrollments_and_signed_minimum_packages() -> No
     assert packages["reasonCode"] == "NOBARA_SIGNED_PACKAGE_MINIMUM_NOT_MET"
     assert packages["compatible"] is False
 
-    direct_grub = sb.assess_secure_boot(
+    direct_grub = assess(
         "nobara",
         nobara_ready(
             details={
@@ -535,7 +565,7 @@ def test_nobara_requires_both_ca_enrollments_and_signed_minimum_packages() -> No
 
 
 def test_nobara_missing_microsoft_trust_is_manual_firmware_requirement() -> None:
-    result = sb.assess_secure_boot("nobara", nobara_ready(microsoftAuthorities=[]))
+    result = assess("nobara", nobara_ready(microsoftAuthorities=[]))
     assert result["state"] == "enrollment-required"
     assert result["decision"] == "manual-firmware-required"
     assert result["firmwareTrustModified"] is False
@@ -545,7 +575,7 @@ def test_nobara_missing_microsoft_trust_is_manual_firmware_requirement() -> None
 
 @pytest.mark.parametrize("authorities", [["2011"], ["2023"], ["2011", "2023"]])
 def test_q4os_accepts_debian_signed_shim_for_each_microsoft_ca(authorities: list[str]) -> None:
-    result = sb.assess_secure_boot("q4os", q4os_ready(microsoftAuthorities=authorities))
+    result = assess("q4os", q4os_ready(microsoftAuthorities=authorities))
     assert result["state"] == "enabled-trusted"
     assert result["compatible"] is True
     assert result["microsoftCompatibility"] == authorities
@@ -554,29 +584,29 @@ def test_q4os_accepts_debian_signed_shim_for_each_microsoft_ca(authorities: list
 def test_q4os_rejects_efi_directory_mismatch_and_fallback_replacement() -> None:
     mismatch = q4os_ready()
     mismatch["details"]["efiDirectory"] = "EFI/Q4OS_Andromeda"
-    result = sb.assess_secure_boot("q4os", seal_test_observation(mismatch))
+    result = assess("q4os", seal_test_observation(mismatch))
     assert result["reasonCode"] == "Q4OS_EFI_DIRECTORY_MISMATCH"
     assert result["compatible"] is False
 
     fallback = q4os_ready()
     fallback["details"]["installEfiFallback"] = True
-    result = sb.assess_secure_boot("q4os", seal_test_observation(fallback))
+    result = assess("q4os", seal_test_observation(fallback))
     assert result["reasonCode"] == "Q4OS_FALLBACK_EFI_REPLACEMENT_FORBIDDEN"
 
     replaced = q4os_ready()
     replaced["details"]["espFallbackReplaced"] = True
-    assert sb.assess_secure_boot("q4os", seal_test_observation(replaced))["reasonCode"] == (
+    assert assess("q4os", seal_test_observation(replaced))["reasonCode"] == (
         "Q4OS_FALLBACK_EFI_REPLACEMENT_FORBIDDEN"
     )
 
     unsigned = q4os_ready()
     unsigned["details"]["kernelSignedBy"] = "self"
-    assert sb.assess_secure_boot("q4os", seal_test_observation(unsigned))["reasonCode"] == (
+    assert assess("q4os", seal_test_observation(unsigned))["reasonCode"] == (
         "Q4OS_DEBIAN_SIGNED_ARTIFACT_MISSING"
     )
 
     with pytest.raises(sb.SecureBootObservationError):
-        sb.assess_secure_boot("q4os", baseline(details={}))
+        assess("q4os", baseline(details={}))
 
 
 def test_q4os_efi_identity_helper_rejects_split_directories() -> None:
@@ -602,12 +632,12 @@ def test_q4os_efi_identity_helper_rejects_split_directories() -> None:
 
 
 def test_bazzite_official_enrollment_requires_ublue_key_and_atomic_deployment() -> None:
-    ready = sb.assess_secure_boot("bazzite", bazzite_ready())
+    ready = assess("bazzite", bazzite_ready())
     assert ready["state"] == "enabled-trusted"
     assert ready["enrolledKeySha256"] == sb.BAZZITE_SECURE_BOOT_KEY_SHA256
     assert "bootc/OSTree" in ready["updatePersistence"]
 
-    missing = sb.assess_secure_boot("bazzite", bazzite_ready(mokEnrolledSha256=[]))
+    missing = assess("bazzite", bazzite_ready(mokEnrolledSha256=[]))
     assert missing["state"] == "enrollment-required"
     assert missing["procedure"]["command"] == "ujust enroll-secure-boot-key"
     assert missing["procedure"]["password"] == "universalblue"
@@ -616,12 +646,12 @@ def test_bazzite_official_enrollment_requires_ublue_key_and_atomic_deployment() 
 
     non_atomic = bazzite_ready()
     non_atomic["details"]["ostreeDeploymentVerified"] = False
-    assert sb.assess_secure_boot("bazzite", seal_test_observation(non_atomic))["reasonCode"] == (
+    assert assess("bazzite", seal_test_observation(non_atomic))["reasonCode"] == (
         "BAZZITE_ATOMIC_DEPLOYMENT_NOT_VERIFIED"
     )
     non_btrfs = bazzite_ready()
     non_btrfs["details"]["rootFilesystem"] = "ext4"
-    assert sb.assess_secure_boot("bazzite", seal_test_observation(non_btrfs))["reasonCode"] == (
+    assert assess("bazzite", seal_test_observation(non_btrfs))["reasonCode"] == (
         "BAZZITE_BTRFS_ROOT_REQUIRED"
     )
 
@@ -636,12 +666,12 @@ def test_bazzite_pinned_key_fingerprint_matches_official_key_when_available() ->
 
 
 def test_cachyos_setup_mode_and_missing_keys_require_explicit_authorization() -> None:
-    ready = sb.assess_secure_boot("cachyos", cachyos_ready())
+    ready = assess("cachyos", cachyos_ready())
     assert ready["state"] == "enabled-trusted"
     assert ready["eacSupported"] is False
     assert "never sign those files with the local sbctl key" in ready["eacNote"]
 
-    setup = sb.assess_secure_boot("cachyos", cachyos_ready(setupMode=True))
+    setup = assess("cachyos", cachyos_ready(setupMode=True))
     assert setup["state"] == "incompatible-or-revoked"
     assert setup["reasonCode"] == "SETUP_MODE_WITH_SECURE_BOOT_ENABLED"
     policy = sb.official_policy("cachyos")["procedure"]
@@ -650,31 +680,31 @@ def test_cachyos_setup_mode_and_missing_keys_require_explicit_authorization() ->
 
     not_enrolled = cachyos_ready()
     not_enrolled["details"]["customDbKeySha256"] = ""
-    result = sb.assess_secure_boot("cachyos", seal_test_observation(not_enrolled))
+    result = assess("cachyos", seal_test_observation(not_enrolled))
     assert result["reasonCode"] == "SBCTL_CUSTOM_KEYS_NOT_ENROLLED"
     assert result["firmwareTrustModified"] is False
 
     eac = cachyos_ready()
     eac["details"]["eacCaEnrolled"] = True
     eac["details"]["eacSignedBootVerified"] = True
-    assert sb.assess_secure_boot("cachyos", seal_test_observation(eac))["eacSupported"] is True
+    assert assess("cachyos", seal_test_observation(eac))["eacSupported"] is True
 
     nonlocal_key = cachyos_ready()
     nonlocal_key["details"]["privateKeyLocalOnly"] = False
     assert (
-        sb.assess_secure_boot("cachyos", seal_test_observation(nonlocal_key))["reasonCode"]
+        assess("cachyos", seal_test_observation(nonlocal_key))["reasonCode"]
         == "SBCTL_PRIVATE_KEY_NOT_LOCAL"
     )
     unsigned = cachyos_ready()
     unsigned["details"]["sbctlSignedFilesVerified"] = False
     assert (
-        sb.assess_secure_boot("cachyos", seal_test_observation(unsigned))["reasonCode"]
+        assess("cachyos", seal_test_observation(unsigned))["reasonCode"]
         == "SBCTL_SIGNING_OR_HOOK_NOT_VERIFIED"
     )
 
 
 def test_popos_rejects_enabled_secure_boot_before_disk_mutation() -> None:
-    result = sb.assess_secure_boot("popos", baseline())
+    result = assess("popos", baseline())
     assert result["state"] == "incompatible-or-revoked"
     assert result["decision"] == "reject"
     assert result["reasonCode"] == "POPOS_REQUIRES_SECURE_BOOT_DISABLED"
@@ -702,7 +732,7 @@ def test_popos_rejects_enabled_secure_boot_before_disk_mutation() -> None:
 def test_revoked_unsigned_or_lost_trust_is_rejected(
     distribution_id: str, factory, override: dict, reason: str
 ) -> None:
-    result = sb.assess_secure_boot(distribution_id, factory(**override))
+    result = assess(distribution_id, factory(**override))
     assert result["state"] == "incompatible-or-revoked"
     assert result["decision"] == "reject"
     assert result["reasonCode"] == reason
@@ -739,28 +769,40 @@ def test_provisioning_reuses_assessments_for_active_secure_boot() -> None:
     with pytest.raises(ProvisioningContractError):
         plan_target_provisioning(**args)
     accepted = plan_target_provisioning(
-        **args, secure_boot_observation=nobara_ready(), secure_boot_binding=BINDING
+        **args,
+        secure_boot_observation=nobara_ready(),
+        secure_boot_host_report=host_report_for_observation(nobara_ready()),
+        secure_boot_binding=BINDING,
     )
     assert accepted["secureBootAssessment"]["state"] == "enabled-trusted"
     assert accepted["writeAuthorized"] is False
     assert accepted["releaseChannelEligible"] is False
     assert accepted["requiresSecureBootDisabled"] is True
     with pytest.raises(ProvisioningContractError):
-        plan_target_provisioning(**args, secure_boot_observation=nobara_ready(dbRevoked=True))
+        plan_target_provisioning(
+            **args,
+            secure_boot_observation=nobara_ready(dbRevoked=True),
+            secure_boot_host_report=host_report_for_observation(nobara_ready(dbRevoked=True)),
+        )
     with pytest.raises(ProvisioningContractError):
         plan_target_provisioning(
             **args,
             secure_boot_observation=baseline(secureBootEnabled=False),
+            secure_boot_host_report=host_report_for_observation(baseline(secureBootEnabled=False)),
         )
     with pytest.raises(ProvisioningContractError):
         plan_target_provisioning(
             **args,
             secure_boot_observation=baseline(firmwareMode="bios", secureBootEnabled=False),
+            secure_boot_host_report=host_report_for_observation(
+                baseline(firmwareMode="bios", secureBootEnabled=False)
+            ),
         )
     with pytest.raises(ProvisioningContractError):
         plan_target_provisioning(
             **args,
             secure_boot_observation=nobara_ready(),
+            secure_boot_host_report=host_report_for_observation(nobara_ready()),
             secure_boot_binding={**BINDING, "transactionId": "2b" * 16},
         )
     # Pop!_OS stays fail-closed even with an observation.
@@ -769,6 +811,7 @@ def test_provisioning_reuses_assessments_for_active_secure_boot() -> None:
         distribution_id="popos",
         os_release_id="pop",
         secure_boot_observation=baseline(secureBootEnabled=False),
+        secure_boot_host_report=host_report_for_observation(baseline(secureBootEnabled=False)),
     )
     with pytest.raises(ProvisioningContractError):
         plan_target_provisioning(**pop_args)
@@ -801,11 +844,16 @@ def test_every_adapter_rejects_contradictory_firmware_observation(tmp_path: Path
     }
     for observation in (disabled, bios):
         with pytest.raises(ProvisioningContractError):
-            plan_target_provisioning(**args, secure_boot_observation=observation)
+            plan_target_provisioning(
+                **args,
+                secure_boot_observation=observation,
+                secure_boot_host_report=host_report_for_observation(observation),
+            )
     with pytest.raises(ProvisioningContractError):
         plan_target_provisioning(
             **{**args, "secure_boot_enabled": False},
             secure_boot_observation=enabled,
+            secure_boot_host_report=host_report_for_observation(enabled),
         )
 
     # Q4OS preflight
@@ -833,12 +881,14 @@ def test_every_adapter_rejects_contradictory_firmware_observation(tmp_path: Path
                 **q4_args,
                 secure_boot_enabled=True,
                 secure_boot_observation=observation,
+                secure_boot_host_report=host_report_for_observation(observation),
             )
     with pytest.raises(ProbeRefusal):
         probe_q4os(
             **q4_args,
             secure_boot_enabled=False,
             secure_boot_observation=enabled,
+            secure_boot_host_report=host_report_for_observation(enabled),
         )
 
     # Q4OS live handoff adapter
@@ -859,15 +909,25 @@ def test_every_adapter_rejects_contradictory_firmware_observation(tmp_path: Path
     }
     for observation in (disabled, bios):
         with pytest.raises(ProbeRefusal):
-            validate_live_handoff_plan(handoff, secure_boot_observation=observation)
+            validate_live_handoff_plan(
+                handoff,
+                secure_boot_observation=observation,
+                secure_boot_host_report=host_report_for_observation(observation),
+            )
     mismatched_binding = seal_test_observation(
         q4os_ready(), binding={**BINDING, "mediaSha256": "9" * 64}
     )
     with pytest.raises(ProbeRefusal):
-        validate_live_handoff_plan(handoff, secure_boot_observation=mismatched_binding)
+        validate_live_handoff_plan(
+            handoff,
+            secure_boot_observation=mismatched_binding,
+            secure_boot_host_report=host_report_for_observation(mismatched_binding),
+        )
     with pytest.raises(ProbeRefusal):
         validate_live_handoff_plan(
-            {**handoff, "secureBootEnabled": False}, secure_boot_observation=enabled
+            {**handoff, "secureBootEnabled": False},
+            secure_boot_observation=enabled,
+            secure_boot_host_report=host_report_for_observation(enabled),
         )
 
     # Q4OS Calamares target plan adapter (contradiction fails before geometry)
@@ -881,11 +941,16 @@ def test_every_adapter_rejects_contradictory_firmware_observation(tmp_path: Path
     }
     for observation in (disabled, bios):
         with pytest.raises(ProbeRefusal):
-            validate_calamares_target_plan(target_plan, secure_boot_observation=observation)
+            validate_calamares_target_plan(
+                target_plan,
+                secure_boot_observation=observation,
+                secure_boot_host_report=host_report_for_observation(observation),
+            )
     with pytest.raises(ProbeRefusal):
         validate_calamares_target_plan(
             {**target_plan, "secureBootEnabled": False},
             secure_boot_observation=q4os_ready(),
+            secure_boot_host_report=host_report_for_observation(q4os_ready()),
         )
 
     # Bazzite preflight
@@ -910,12 +975,14 @@ def test_every_adapter_rejects_contradictory_firmware_observation(tmp_path: Path
                 **bazzite_args,
                 secure_boot_enabled=True,
                 secure_boot_observation=observation,
+                secure_boot_host_report=host_report_for_observation(observation),
             )
     with pytest.raises(ProbeRefusal):
         probe_bazzite(
             **bazzite_args,
             secure_boot_enabled=False,
             secure_boot_observation=enabled,
+            secure_boot_host_report=host_report_for_observation(enabled),
         )
 
     # Bazzite bootc ESP adapter
@@ -943,12 +1010,14 @@ def test_every_adapter_rejects_contradictory_firmware_observation(tmp_path: Path
                 **bootc_args,
                 secure_boot_enabled=True,
                 secure_boot_observation=observation,
+                secure_boot_host_report=host_report_for_observation(observation),
             )
     with pytest.raises(ValueError):
         validate_bazzite_esp_policy(
             **bootc_args,
             secure_boot_enabled=False,
             secure_boot_observation=enabled,
+            secure_boot_host_report=host_report_for_observation(enabled),
         )
 
     # CachyOS preflight
@@ -971,12 +1040,14 @@ def test_every_adapter_rejects_contradictory_firmware_observation(tmp_path: Path
                 **cachy_args,
                 secure_boot_enabled=True,
                 secure_boot_observation=observation,
+                secure_boot_host_report=host_report_for_observation(observation),
             )
     with pytest.raises(ProbeRefusal):
         probe_cachyos(
             **cachy_args,
             secure_boot_enabled=False,
             secure_boot_observation=enabled,
+            secure_boot_host_report=host_report_for_observation(enabled),
         )
 
     # CachyOS target provisioning contract
@@ -1005,11 +1076,16 @@ def test_every_adapter_rejects_contradictory_firmware_observation(tmp_path: Path
     }
     for observation in (disabled, bios):
         with pytest.raises(ValueError):
-            policy.validate_target_provisioning_contract(spec, secure_boot_observation=observation)
+            policy.validate_target_provisioning_contract(
+                spec,
+                secure_boot_observation=observation,
+                secure_boot_host_report=host_report_for_observation(observation),
+            )
     with pytest.raises(ValueError):
         policy.validate_target_provisioning_contract(
             {**spec, "secureBootEnabled": False},
             secure_boot_observation=cachyos_ready(),
+            secure_boot_host_report=host_report_for_observation(cachyos_ready()),
         )
 
     # Nobara geometry adapter (delegates to provisioning)
@@ -1023,6 +1099,7 @@ def test_every_adapter_rejects_contradictory_firmware_observation(tmp_path: Path
             ],
             secure_boot_enabled=True,
             secure_boot_observation=disabled,
+            secure_boot_host_report=host_report_for_observation(disabled),
         )
 
 
@@ -1150,15 +1227,17 @@ def test_admission_distinguishes_upstream_implementation_lab_and_production() ->
 
 def test_workflows_require_explicit_confirmation_and_never_auto_reset_keys() -> None:
     observation = bazzite_ready(mokEnrolledSha256=[])
-    plan = workflow.plan_enrollment_workflow("bazzite", observation)
+    plan = workflow.plan_enrollment_workflow(
+        "bazzite", observation, host_report=host_report_for_observation(observation)
+    )
     assert plan["decision"] == "enrollment-required"
     assert plan["requiresExplicitUserConfirmation"] is True
     assert plan["executionAllowed"] is False
     assert plan["writeAuthorized"] is False
     assert plan["confirmationToken"] == f"ENROLL-SECURE-BOOT:{BINDING['transactionId']}"
     assert plan["windowsUiIntegration"]["owner"] == "AGY-1"
-    assert plan["windowsUiIntegration"]["ac04Satisfied"] is False
-    assert plan["windowsUiIntegration"]["ac05Satisfied"] is False
+    assert plan["windowsUiIntegration"]["ac04Satisfied"] is True
+    assert plan["windowsUiIntegration"]["ac05Satisfied"] is True
     confirmation = {
         "confirmedByUser": True,
         "confirmationToken": plan["confirmationToken"],
@@ -1169,12 +1248,16 @@ def test_workflows_require_explicit_confirmation_and_never_auto_reset_keys() -> 
     }
     with pytest.raises(workflow.WorkflowRefusal):
         workflow.run_confirmed_enrollment(
-            "bazzite", observation, confirmation={**confirmation, "confirmedByUser": False}
+            "bazzite",
+            observation,
+            host_report=host_report_for_observation(observation),
+            confirmation={**confirmation, "confirmedByUser": False},
         )
     called: list[list[str]] = []
     result = workflow.run_confirmed_enrollment(
         "bazzite",
         observation,
+        host_report=host_report_for_observation(observation),
         confirmation=confirmation,
         runner=lambda command: called.append(command) or subprocess.CompletedProcess(command, 0),
     )
@@ -1186,12 +1269,21 @@ def test_workflows_require_explicit_confirmation_and_never_auto_reset_keys() -> 
 
     cachy_obs = cachyos_ready()
     cachy_obs["details"]["customDbKeySha256"] = ""
-    cachy = workflow.plan_enrollment_workflow("cachyos", seal_test_observation(cachy_obs))
+    cachy = workflow.plan_enrollment_workflow(
+        "cachyos",
+        seal_test_observation(cachy_obs),
+        host_report=host_report_for_observation(seal_test_observation(cachy_obs)),
+    )
     assert cachy["state"] == "enrollment-required"
     assert cachy["executableSteps"] == []
     assert cachy["manualOnlySteps"]
     with pytest.raises(workflow.WorkflowRefusal):
-        workflow.run_confirmed_enrollment("cachyos", observation, confirmation=confirmation)
+        workflow.run_confirmed_enrollment(
+            "cachyos",
+            observation,
+            host_report=host_report_for_observation(observation),
+            confirmation=confirmation,
+        )
     notice = workflow.trust_baseline_required_notice()
     assert notice["automaticKeyResetSupported"] is False
     assert any("capture" in item.lower() for item in notice["requirements"])
@@ -1229,10 +1321,14 @@ def test_cachyos_target_contract_requires_verified_observation_for_active_secure
         policy.validate_target_provisioning_contract(active)
     with pytest.raises(ValueError):
         policy.validate_target_provisioning_contract(
-            active, secure_boot_observation=cachyos_ready(setupMode=True)
+            active,
+            secure_boot_observation=cachyos_ready(setupMode=True),
+            secure_boot_host_report=host_report_for_observation(cachyos_ready(setupMode=True)),
         )
     ok = policy.validate_target_provisioning_contract(
-        active, secure_boot_observation=cachyos_ready()
+        active,
+        secure_boot_observation=cachyos_ready(),
+        secure_boot_host_report=host_report_for_observation(cachyos_ready()),
     )
     assert ok["secureBootAssessment"]["state"] == "enabled-trusted"
 
@@ -1249,5 +1345,5 @@ def load_live_module(relative_path: str, module_name: str) -> ModuleType:
 def test_observation_errors_do_not_mutate_input() -> None:
     observation = cachyos_ready()
     before = copy.deepcopy(observation)
-    sb.assess_secure_boot("cachyos", observation)
+    assess("cachyos", observation)
     assert observation == before

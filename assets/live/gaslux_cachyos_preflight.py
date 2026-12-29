@@ -22,6 +22,7 @@ def probe_cachyos(
     archiso_metadata=None,
     secure_boot_observation=None,
     secure_boot_binding=None,
+    secure_boot_host_report=None,
 ) -> dict:
     """Inspect a candidate, never authorize pacstrap or target disk writes."""
     if (
@@ -44,16 +45,22 @@ def probe_cachyos(
                 secure_boot_observation,
                 firmware_mode=firmware,
                 secure_boot_enabled=secure_boot_enabled,
+                host_report=secure_boot_host_report,
                 expected_binding=secure_boot_binding,
             )
         except SecureBootObservationError as exc:
             raise ProbeRefusal(str(exc)) from exc
     if secure_boot_enabled:
         if secure_boot_observation is None:
-            raise ProbeRefusal("Secure Boot enabled requires a verified CachyOS observation")
+            raise ProbeRefusal(
+                "Secure Boot enabled requires a verified CachyOS observation"
+            )
         try:
             assessment = assess_secure_boot(
-                "cachyos", secure_boot_observation, expected_binding=secure_boot_binding
+                "cachyos",
+                secure_boot_observation,
+                host_report=secure_boot_host_report,
+                expected_binding=secure_boot_binding,
             )
         except ValueError as exc:
             raise ProbeRefusal(f"Secure Boot observation rejected: {exc}") from exc
@@ -76,7 +83,9 @@ def probe_cachyos(
         bootloader=bootloader,
         backend="archiso-cachyos",
         allowed_modes=BOOTLOADERS,
-        require_secure_boot_disabled=not (secure_boot_enabled and assessment is not None),
+        require_secure_boot_disabled=not (
+            secure_boot_enabled and assessment is not None
+        ),
     )
     if assessment is not None:
         result["secureBootAssessment"] = assessment

@@ -210,6 +210,7 @@ def plan_target_provisioning(
     shrink_geometry=None,
     secure_boot_observation=None,
     secure_boot_binding=None,
+    secure_boot_host_report=None,
 ) -> dict:
     """Validate target host parameters and produce a non-authoritative plan."""
     profile = resolve_backend_profile(distribution_id, firmware_layout)
@@ -230,6 +231,7 @@ def plan_target_provisioning(
                 secure_boot_observation,
                 firmware_mode=firmware_mode,
                 secure_boot_enabled=secure_boot_enabled,
+                host_report=secure_boot_host_report,
                 expected_binding=secure_boot_binding,
             )
         except SecureBootObservationError as exc:
@@ -244,7 +246,10 @@ def plan_target_provisioning(
         from gaslux_secure_boot_compat import assess_secure_boot
 
         secure_boot_assessment = assess_secure_boot(
-            distribution_id, secure_boot_observation, expected_binding=secure_boot_binding
+            distribution_id,
+            secure_boot_observation,
+            host_report=secure_boot_host_report,
+            expected_binding=secure_boot_binding,
         )
         if not secure_boot_assessment["compatible"]:
             raise ProvisioningContractError(
@@ -262,13 +267,17 @@ def plan_target_provisioning(
         raise ProvisioningContractError("Invalid root filesystem UUID")
     if profile["requiresEspMount"]:
         if type(esp_uuid) is not str or _FAT_UUID.fullmatch(esp_uuid) is None:
-            raise ProvisioningContractError("UEFI provisioning requires a valid FAT ESP UUID")
+            raise ProvisioningContractError(
+                "UEFI provisioning requires a valid FAT ESP UUID"
+            )
     elif esp_uuid != "none":
         raise ProvisioningContractError("BIOS provisioning cannot declare a UEFI ESP")
 
     fstab_lines = [f"UUID={root_uuid} / {profile['rootFilesystem']} defaults 0 1"]
     if profile["requiresEspMount"]:
-        fstab_lines.append(f"UUID={esp_uuid} {profile['espMountpoint']} vfat umask=0077 0 2")
+        fstab_lines.append(
+            f"UUID={esp_uuid} {profile['espMountpoint']} vfat umask=0077 0 2"
+        )
     result = {
         **profile,
         "osReleaseId": os_release_id,

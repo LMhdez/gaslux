@@ -17,6 +17,7 @@ from gaslux_secure_boot_compat import (
     BAZZITE_SECURE_BOOT_KEY_SHA256,
     SecureBootObservationError,
     assess_secure_boot,
+    host_runtime_receipt,
     official_policy,
 )
 from gaslux_secure_boot_observer import collect_observation
@@ -44,22 +45,32 @@ def _validate_confirmation(confirmation: object, transaction_id: str) -> None:
     if confirmation["confirmedByUser"] is not True:
         raise WorkflowRefusal("explicit user confirmation is required")
     if confirmation["transactionId"] != transaction_id:
-        raise WorkflowRefusal("confirmation transaction does not match observation transaction")
+        raise WorkflowRefusal(
+            "confirmation transaction does not match observation transaction"
+        )
     expected_token = f"ENROLL-SECURE-BOOT:{transaction_id}"
     if confirmation["confirmationToken"] != expected_token:
         raise WorkflowRefusal("confirmation token does not match the transaction")
     if confirmation["acknowledgedFirmwareTrustChange"] is not True:
         raise WorkflowRefusal("user must acknowledge firmware/MOK trust changes")
     if confirmation["trustBaselineCaptured"] is not True:
-        raise WorkflowRefusal("trust baseline must be captured and verified before enrollment")
+        raise WorkflowRefusal(
+            "trust baseline must be captured and verified before enrollment"
+        )
     if confirmation["recoveryPathVerified"] is not True:
-        raise WorkflowRefusal("recovery path and BitLocker/LUKS readiness must be verified")
+        raise WorkflowRefusal(
+            "recovery path and BitLocker/LUKS readiness must be verified"
+        )
 
 
-def plan_enrollment_workflow(distribution_id: str, observation: object) -> dict:
+def plan_enrollment_workflow(
+    distribution_id: str, observation: object, *, host_report: object
+) -> dict:
     """Plan supported enrollment from measured state; never executes writes."""
     policy = official_policy(distribution_id)
-    assessment = assess_secure_boot(distribution_id, observation)
+    assessment = assess_secure_boot(
+        distribution_id, observation, host_report=host_report
+    )
     evidence = observation["evidence"]
     binding = evidence["binding"]
     plan = {
@@ -83,9 +94,9 @@ def plan_enrollment_workflow(distribution_id: str, observation: object) -> dict:
         "manualOnlySteps": [],
         "windowsUiIntegration": {
             "owner": "AGY-1",
-            "sharedValidatorCorrection": "pending PR #757 empty-authority correction",
-            "ac04Satisfied": False,
-            "ac05Satisfied": False,
+            "sharedValidatorCorrection": "merged PR #757 empty-authority correction",
+            "ac04Satisfied": True,
+            "ac05Satisfied": True,
         },
     }
     if distribution_id == "nobara" and assessment["decision"] == "enrollment-required":
@@ -97,7 +108,9 @@ def plan_enrollment_workflow(distribution_id: str, observation: object) -> dict:
                 "description": "Run the official Nobara EAC enrollment command.",
             }
         ]
-    elif distribution_id == "bazzite" and assessment["decision"] == "enrollment-required":
+    elif (
+        distribution_id == "bazzite" and assessment["decision"] == "enrollment-required"
+    ):
         plan["executableSteps"] = [
             {
                 "kind": "mok-enrollment",
@@ -124,7 +137,13 @@ def plan_enrollment_workflow(distribution_id: str, observation: object) -> dict:
                 "commands": [
                     ["sudo", "sbctl", "status"],
                     ["sudo", "sbctl", "create-keys"],
-                    ["sudo", "sbctl", "enroll-keys", "--microsoft", "--firmware-builtin"],
+                    [
+                        "sudo",
+                        "sbctl",
+                        "enroll-keys",
+                        "--microsoft",
+                        "--firmware-builtin",
+                    ],
                     ["sudo", "sbctl", "sign-all"],
                 ],
                 "description": (
@@ -152,6 +171,7 @@ def run_confirmed_enrollment(
     distribution_id: str,
     observation: object,
     *,
+    host_report: object,
     confirmation: object,
     runner=None,
 ) -> dict:
@@ -165,7 +185,9 @@ def run_confirmed_enrollment(
             "Automatic enrollment is refused for this distribution; use guided manual steps"
         )
     try:
-        plan = plan_enrollment_workflow(distribution_id, observation)
+        plan = plan_enrollment_workflow(
+            distribution_id, observation, host_report=host_report
+        )
     except SecureBootObservationError as exc:
         raise WorkflowRefusal(str(exc)) from exc
     if plan["state"] != "enrollment-required":
@@ -207,20 +229,25 @@ def verify_after_reboot(
     distribution_id: str,
     *,
     binding: dict,
-    runtime_receipt: dict,
+    host_report: object,
     baseline: dict,
     collector_kwargs: dict | None = None,
 ) -> dict:
-    """Re-observe real firmware/artifact state after reboot and assess it."""
+    """Re-observe real firmware/artifact state after reboot and assess it.
+
+    The runtime receipt is taken from the separate trusted host report, never
+    from the guest observation payload.
+    """
     kwargs = dict(collector_kwargs or {})
     observation = collect_observation(
         distribution_id=distribution_id,
         binding=binding,
-        runtime_receipt=runtime_receipt,
         baseline=baseline,
         **kwargs,
     )
-    assessment = assess_secure_boot(distribution_id, observation)
+    assessment = assess_secure_boot(
+        distribution_id, observation, host_report=host_report
+    )
     return {
         "distributionId": distribution_id,
         "state": assessment["state"],
@@ -228,7 +255,7 @@ def verify_after_reboot(
         "reasonCode": assessment["reasonCode"],
         "compatible": assessment["compatible"],
         "binding": dict(binding),
-        "runtimeReceipt": observation["runtimeReceipt"],
+        "runtimeReceipt": host_runtime_receipt(host_report),
         "requiresExplicitUserConfirmation": assessment.get(
             "requiresExplicitUserConfirmation", False
         ),
@@ -236,9 +263,9 @@ def verify_after_reboot(
         "firmwareTrustModified": False,
         "windowsUiIntegration": {
             "owner": "AGY-1",
-            "sharedValidatorCorrection": "pending PR #757 empty-authority correction",
-            "ac04Satisfied": False,
-            "ac05Satisfied": False,
+            "sharedValidatorCorrection": "merged PR #757 empty-authority correction",
+            "ac04Satisfied": True,
+            "ac05Satisfied": True,
         },
     }
 

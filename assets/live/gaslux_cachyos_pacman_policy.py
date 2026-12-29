@@ -38,7 +38,11 @@ _ALLOWED_SIGLEVEL = frozenset(
 )
 _PACKAGE_REQUIRED = frozenset({"Required", "PackageRequired"})
 _FIXED_POLICY = "Required DatabaseOptional TrustedOnly"
-_REPO_MIRRORS = {"core": "mirrorlist", "extra": "mirrorlist", "cachyos": "cachyos-mirrorlist"}
+_REPO_MIRRORS = {
+    "core": "mirrorlist",
+    "extra": "mirrorlist",
+    "cachyos": "cachyos-mirrorlist",
+}
 _MINIMUM_REPOS = frozenset(_REPO_MIRRORS)
 _FORBIDDEN_DEBIAN_HOOKS = frozenset(
     {
@@ -64,7 +68,9 @@ _LOCALE = re.compile(r"[a-z]{2,3}_[A-Z]{2}\.UTF-8\Z")
 _TIMEZONE = re.compile(r"[A-Za-z0-9_+-]+(?:/[A-Za-z0-9_+-]+)+\Z")
 _SHA512_CRYPT = re.compile(r"\$6\$[A-Za-z0-9./]{1,16}\$[A-Za-z0-9./]{40,120}\Z")
 # ALPM version: optional epoch:, ASCII pkgver (alnum/._+), -pkgrel (int or dotted).
-_ALPM_VER = re.compile(r"(?:([0-9]+):)?([A-Za-z0-9._+]+)-([0-9]+(?:\.[0-9]+)?)\Z", re.ASCII)
+_ALPM_VER = re.compile(
+    r"(?:([0-9]+):)?([A-Za-z0-9._+]+)-([0-9]+(?:\.[0-9]+)?)\Z", re.ASCII
+)
 _ALPM_SEGMENTS = re.compile(r"[0-9]+|[A-Za-z]+", re.ASCII)
 
 
@@ -177,7 +183,8 @@ def render_strict_pacman_config(mirrors_prefix: str) -> str:
         type(mirrors_prefix) is str
         and (
             mirrors_prefix == "/etc/pacman.d"
-            or re.fullmatch(r"/run/gaslux-pacman-[A-Za-z0-9_-]{12,100}", mirrors_prefix) is not None
+            or re.fullmatch(r"/run/gaslux-pacman-[A-Za-z0-9_-]{12,100}", mirrors_prefix)
+            is not None
         ),
         "unsafe pacman mirror directory",
     )
@@ -232,17 +239,24 @@ def assess_pacman_policy(
                     check=False,
                 )
             except (OSError, subprocess.TimeoutExpired) as error:
-                raise PacmanPolicyError("pacman-conf is unavailable or did not finish") from error
+                raise PacmanPolicyError(
+                    "pacman-conf is unavailable or did not finish"
+                ) from error
             _require(
                 result.returncode == 0 and type(result.stdout) is str,
                 "pacman-conf rejected configuration or repository",
             )
-            _require(len(result.stdout) < 24_000, "unexpectedly large pacman-conf output")
+            _require(
+                len(result.stdout) < 24_000, "unexpectedly large pacman-conf output"
+            )
             return result.stdout.strip()
 
         global_level = verify_siglevel_tokens(query("SigLevel"), label="global options")
         raw_repos = query("--repo-list").splitlines()
-        _require(3 <= len(raw_repos) <= 40, "unexpected number of active package repositories")
+        _require(
+            3 <= len(raw_repos) <= 40,
+            "unexpected number of active package repositories",
+        )
         repos: dict[str, list[str]] = {}
         for raw in raw_repos:
             repo = raw.strip()
@@ -275,6 +289,7 @@ def validate_target_provisioning_contract(
     *,
     secure_boot_observation: object = None,
     secure_boot_binding: object = None,
+    secure_boot_host_report: object = None,
 ) -> dict[str, object]:
     """Validate an Arch-native CachyOS target provisioning spec without executing it.
 
@@ -301,7 +316,10 @@ def validate_target_provisioning_contract(
         "targetEmptyExceptMarker",
         "secureBootEnabled",
     }
-    _require(type(spec) is dict and set(spec) == required_keys, "invalid provisioning spec shape")
+    _require(
+        type(spec) is dict and set(spec) == required_keys,
+        "invalid provisioning spec shape",
+    )
     assert isinstance(spec, dict)
     _require(
         type(spec["runId"]) is str and _RUN_ID.fullmatch(spec["runId"]) is not None,
@@ -313,7 +331,8 @@ def validate_target_provisioning_contract(
     )
     _require(spec["filesystem"] == "ext4", "CachyOS target root must be ext4")
     _require(
-        (spec["firmware"], spec["partitionStyle"]) in {("uefi", "gpt"), ("bios", "mbr")},
+        (spec["firmware"], spec["partitionStyle"])
+        in {("uefi", "gpt"), ("bios", "mbr")},
         "unsupported firmware/partition layout",
     )
     _require(spec["bootloader"] == "grub", "bootloader must be grub")
@@ -341,6 +360,7 @@ def validate_target_provisioning_contract(
                 secure_boot_observation,
                 firmware_mode=spec["firmware"],
                 secure_boot_enabled=spec["secureBootEnabled"],
+                host_report=secure_boot_host_report,
                 expected_binding=expected_binding,
             )
         except SecureBootObservationError as exc:
@@ -351,14 +371,19 @@ def validate_target_provisioning_contract(
             "Active Secure Boot requires a verified CachyOS observation",
         )
         secure_boot_assessment = assess_secure_boot(
-            "cachyos", secure_boot_observation, expected_binding=expected_binding
+            "cachyos",
+            secure_boot_observation,
+            host_report=secure_boot_host_report,
+            expected_binding=expected_binding,
         )
         _require(
             secure_boot_assessment["compatible"],
             "Secure Boot is not compatible with this configuration: "
             + str(secure_boot_assessment["reasonCode"]),
         )
-    _require(spec["packageManager"] == "pacman", "CachyOS must use pacman, not dpkg/apt")
+    _require(
+        spec["packageManager"] == "pacman", "CachyOS must use pacman, not dpkg/apt"
+    )
     _require(spec["initramfsTool"] == "mkinitcpio", "CachyOS must use mkinitcpio")
     _require(spec["sudoGroup"] == "wheel", "CachyOS admin group must be wheel")
     _require(
@@ -368,7 +393,8 @@ def validate_target_provisioning_contract(
         "invalid username",
     )
     _require(
-        type(spec["hostname"]) is str and _HOSTNAME.fullmatch(spec["hostname"]) is not None,
+        type(spec["hostname"]) is str
+        and _HOSTNAME.fullmatch(spec["hostname"]) is not None,
         "invalid hostname",
     )
     _require(
@@ -376,7 +402,8 @@ def validate_target_provisioning_contract(
         "invalid locale",
     )
     _require(
-        type(spec["timezone"]) is str and _TIMEZONE.fullmatch(spec["timezone"]) is not None,
+        type(spec["timezone"]) is str
+        and _TIMEZONE.fullmatch(spec["timezone"]) is not None,
         "invalid timezone",
     )
     _require(
@@ -386,7 +413,8 @@ def validate_target_provisioning_contract(
     )
     hooks = spec["hooks"]
     _require(
-        type(hooks) is list and all(type(h) is str and bool(h) and "\\" not in h for h in hooks),
+        type(hooks) is list
+        and all(type(h) is str and bool(h) and "\\" not in h for h in hooks),
         "hooks must be a list of non-empty POSIX hook names or paths",
     )
     forbidden_found = sorted(
@@ -396,7 +424,9 @@ def validate_target_provisioning_contract(
         if name in _FORBIDDEN_DEBIAN_HOOKS
     )
     forbidden_found = sorted(set(forbidden_found))
-    _require(not forbidden_found, f"forbidden Debian/shim hooks reused: {forbidden_found}")
+    _require(
+        not forbidden_found, f"forbidden Debian/shim hooks reused: {forbidden_found}"
+    )
     _require(spec["ownerMarkerPresent"] is True, "target ownership marker missing")
     _require(
         spec["targetEmptyExceptMarker"] is True,
@@ -491,10 +521,16 @@ def evaluate_package_update_delta(
     rejects downgrades, missing kernel/GRUB packages, failed mkinitcpio or
     grub-script-check, and unverified clean shutdown prior to reboot.
     """
-    _require(type(run_id) is str and _RUN_ID.fullmatch(run_id) is not None, "invalid runId")
-    _require(type(root_uuid) is str and _UUID.fullmatch(root_uuid) is not None, "invalid rootUuid")
     _require(
-        type(pacman_config_sha256) is str and _HEX64.fullmatch(pacman_config_sha256) is not None,
+        type(run_id) is str and _RUN_ID.fullmatch(run_id) is not None, "invalid runId"
+    )
+    _require(
+        type(root_uuid) is str and _UUID.fullmatch(root_uuid) is not None,
+        "invalid rootUuid",
+    )
+    _require(
+        type(pacman_config_sha256) is str
+        and _HEX64.fullmatch(pacman_config_sha256) is not None,
         "invalid pacman config digest",
     )
     _require(
@@ -533,7 +569,9 @@ def evaluate_package_update_delta(
     _require(not downgraded, f"unexpected package downgrade detected: {downgraded}")
     _require(mkinitcpio_ok is True, "mkinitcpio -P did not succeed")
     _require(grub_script_check_ok is True, "grub-script-check did not succeed")
-    _require(clean_shutdown_verified is True, "updated target did not shut down cleanly")
+    _require(
+        clean_shutdown_verified is True, "updated target did not shut down cleanly"
+    )
     _require(
         type(previous_boot_kernel_release) is str
         and bool(previous_boot_kernel_release.strip())
