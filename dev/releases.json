@@ -2,29 +2,29 @@
   "schemaVersion": 1,
   "channel": "dev",
   "latest": {
-    "version": "dev_3ae05a5",
-    "tag": "3ae05a5",
-    "commit": "3ae05a5678ef405392ec192043eaec70eebdd6e0",
-    "title": "Alpha 3ae05a5",
-    "notes": "Automated Libertix alpha build for commit 3ae05a5.",
-    "publishedAt": "2026-12-29T08:13:54Z",
-    "releaseUrl": "https://github.com/LMhdez/gaslux/releases/tag/3ae05a5",
+    "version": "dev_15b5886",
+    "tag": "15b5886",
+    "commit": "15b58862d840e4c193472ea5c1c49951e2ca9393",
+    "title": "Alpha 15b5886",
+    "notes": "Automated Libertix alpha build for commit 15b5886.",
+    "publishedAt": "2026-12-29T09:04:13Z",
+    "releaseUrl": "https://github.com/LMhdez/gaslux/releases/tag/15b5886",
     "wpf": {
-      "url": "https://github.com/LMhdez/gaslux/releases/download/3ae05a5/Libertix-3ae05a5.zip",
-      "sha256": "e486fbf350d7dfafdc0bb0ffa350802c9bebc2f3c7ec293f36277b44bf3b3172",
-      "sizeBytes": 4151920,
-      "fileName": "Libertix-3ae05a5.zip"
+      "url": "https://github.com/LMhdez/gaslux/releases/download/15b5886/Libertix-15b5886.zip",
+      "sha256": "39c38018b40eaf5452a46f6434053b994d55e08badc29c61bb0f5dadbaf19e81",
+      "sizeBytes": 4151939,
+      "fileName": "Libertix-15b5886.zip"
     },
     "miniIso": {
       "bios": {
-        "url": "https://github.com/LMhdez/gaslux/releases/download/3ae05a5/libertix-installer-bios.iso",
-        "sha256": "b43e9184aae64f5561af80aae6bcdf5b983f90ae19aa202bae304c5243a870b3",
+        "url": "https://github.com/LMhdez/gaslux/releases/download/15b5886/libertix-installer-bios.iso",
+        "sha256": "6aba01c5bbad6ede432f4d7be600e2471cb37fb6d507e5732a3b352f10953200",
         "sizeBytes": 540016640,
         "fileName": "libertix-installer-bios.iso"
       },
       "uefi": {
-        "url": "https://github.com/LMhdez/gaslux/releases/download/3ae05a5/libertix-installer-uefi.iso",
-        "sha256": "b8d61980e99279a27221b8b9be7a22079103f5d0c622659a353f00327f068f39",
+        "url": "https://github.com/LMhdez/gaslux/releases/download/15b5886/libertix-installer-uefi.iso",
+        "sha256": "4e8ec445d4aed67dc2e17c02b6b67afb47667874c7bc60a8838a163ee7b75a09",
         "sizeBytes": 575668224,
         "fileName": "libertix-installer-uefi.iso"
       }
