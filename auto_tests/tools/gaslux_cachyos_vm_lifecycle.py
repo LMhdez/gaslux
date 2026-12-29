@@ -516,7 +516,7 @@ def _create_seed_and_live_efi(
         "    if line.lstrip().startswith('SigLevel'):\n"
         "        continue\n"
         "    out.append(line)\n"
-        "    if line.strip() in {'[options]', '[core]', '[extra]', '[cachyos]'}:\n"
+        "    if line.strip().startswith('[') and line.strip().endswith(']') and not line.strip().startswith('[#'):\n"
         "        out.append('SigLevel = Required DatabaseOptional TrustedOnly')\n"
         "p.write_text('\\n'.join(out) + '\\n', encoding='utf-8')\n"
         "PY\n"
