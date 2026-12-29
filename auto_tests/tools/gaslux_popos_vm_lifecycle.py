@@ -364,11 +364,12 @@ def run_lifecycle(iso_path: Path, expected_sha256: str, evidence_dir: Path) -> d
             c2.read_until([b"\nGASLUX_RECEIPT_FIRST_BOOT_RC=0"], timeout_s=60)
             c2.clear_buf()
             c2.sendline(
-                "apt-get update -qq && "
+                "while fuser /var/lib/apt/lists/lock /var/lib/dpkg/lock-frontend >/dev/null 2>&1; do sleep 2; done; "
+                "apt-get -o DPkg::Lock::Timeout=180 update -qq && "
                 "pkg_name=$(apt list --upgradable 2>/dev/null | awk -F/ 'NR>1 && $1!=\"\" {print $1; exit}') && "
                 "if [ -z \"$pkg_name\" ]; then echo GASLUX_RECEIPT_UPDATE_ERR=no_upgradable_pkg; echo GASLUX_RECEIPT_UPDATE_RC=1; else "
                 "pkg_before=$(dpkg-query -W -f='${Version}' \"$pkg_name\" 2>/dev/null || echo none); "
-                "DEBIAN_FRONTEND=noninteractive apt-get install -y --only-upgrade \"$pkg_name\"; "
+                "DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=180 install -y --only-upgrade \"$pkg_name\"; "
                 "pkg_after=$(dpkg-query -W -f='${Version}' \"$pkg_name\" 2>/dev/null || echo none); "
                 "echo \"GASLUX_RECEIPT_UPDATE_PKG_NAME=$pkg_name\"; "
                 "echo \"GASLUX_RECEIPT_UPDATE_PKG_BEFORE=$pkg_before\"; "
