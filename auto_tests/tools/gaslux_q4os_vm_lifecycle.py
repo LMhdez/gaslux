@@ -342,8 +342,11 @@ def run_lifecycle(iso_path: Path, expected_sha256: str, evidence_dir: Path) -> d
             c1.read_until([b"# "], timeout_s=30)
             c1.clear_buf()
             c1.sendline("mkdir -p /mnt/seed && mount -o ro LABEL=GASLUXSEED /mnt/seed && bash /mnt/seed/scripts/phase1-install.sh")
-            c1.read_until([b"\nGASLUX_RECEIPT_INSTALL_RC="], timeout_s=900)
-            time.sleep(2)
+            c1.read_until(
+                [b"\nGASLUX_RECEIPT_INSTALL_RC=0", b"\nGASLUX_RECEIPT_INSTALL_RC=1"],
+                timeout_s=900,
+            )
+            time.sleep(1)
             time.sleep(1)
             c1.sendline("sync && poweroff")
             c1.wait_exit(timeout_s=120)
