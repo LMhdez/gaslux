@@ -2053,7 +2053,7 @@ finally:
                             "Boot0001* Windows Boot Manager\tHD(1,GPT,00000000-0000-0000-0000-000000000000,0x800,0x32000)/File(\\EFI\\Microsoft\\Boot\\bootmgfw.efi)\n"
                             "GASLUX_EFI_UPDATE_LIST_DONE\n"
                         )
-                    self.buf.extend(b"GASLUX_EFI_UPDATE_LIST_DONE\n")
+                    self.buf.extend(b"GASLUX_UPDATE_VERIFY_RC=0\nGASLUX_EFI_UPDATE_LIST_DONE\n")
 
             def read_until(self, tokens, timeout_s=0):
                 for tok in tokens:
