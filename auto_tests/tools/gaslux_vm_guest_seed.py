@@ -1146,6 +1146,20 @@ if ($Phase -eq 'baseline') {
   }
   if ($SkipFirstBootSettle) {
     Send-Serial "GASLUX_FIRSTBOOT_SETTLE=settled"
+    # Wait naturally for TiWorker/TrustedInstaller BEFORE consuming the host
+    # baseline handshake so a post-settle CBS reboot cleanly re-enters baseline
+    # instead of causing a duplicate GASLUX_COLLECTOR_WAIT=baseline marker.
+    $preSvcDeadline = [DateTime]::UtcNow.AddSeconds(240)
+    while ([DateTime]::UtcNow -lt $preSvcDeadline) {
+      $preSvcProcs = @(Get-Process -Name 'TiWorker','TrustedInstaller' -ErrorAction SilentlyContinue |
+        Select-Object -ExpandProperty Name -Unique)
+      if ($preSvcProcs.Count -eq 0) {
+        Send-Serial "GASLUX_REBOOT_DIAG=pre_baseline_servicing=clear"
+        break
+      }
+      Send-Serial ("GASLUX_REBOOT_DIAG=pre_baseline_servicing=active procs=" + ($preSvcProcs -join ','))
+      Start-Sleep -Seconds 5
+    }
   }
 }
 Send-Serial "GASLUX_COLLECTOR_START=$Phase"
