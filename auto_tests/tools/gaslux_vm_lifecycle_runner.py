@@ -2217,6 +2217,8 @@ def _package_name(distro: str) -> str:
         return "nobara-release"
     if key == "cachyos":
         return "cachyos-release"
+    if key == "bazzite":
+        return "bazzite-deployment"
     if key in ("mint", "zorin", "popos", "q4os"):
         return "base-files"
     raise HarnessError(f"No package update command configured for distro: {distro!r}")
@@ -2225,6 +2227,21 @@ def _package_name(distro: str) -> str:
 def _package_update_command(distro: str) -> str:
     key = distro.strip().lower()
     package = _package_name(distro)
+    if key == "bazzite":
+        # Genuine Atomic deployment upgrade (bootc or rpm-ostree), never RPM/APT
+        # substitution. Records distinct booted/staged deployment identity.
+        return (
+            f"PKG_NAME={package}; UPDATE_RC=1; PKG_BEFORE=''; PKG_AFTER=''; "
+            "if command -v bootc >/dev/null 2>&1; then "
+            "PKG_BEFORE=$(bootc status --json 2>/dev/null | python3 -c \"import json,sys; d=json.load(sys.stdin); print((d.get('status',{}).get('booted') or {}).get('image',{}).get('imageDigest') or '')\" 2>/dev/null || echo ''); "
+            "bootc upgrade; UPDATE_RC=$?; "
+            "PKG_AFTER=$(bootc status --json 2>/dev/null | python3 -c \"import json,sys; d=json.load(sys.stdin); s=d.get('status',{}); print(((s.get('staged') or {}).get('image') or (s.get('booted') or {}).get('image') or {}).get('imageDigest') or '')\" 2>/dev/null || echo ''); "
+            "elif command -v rpm-ostree >/dev/null 2>&1; then "
+            "PKG_BEFORE=$(rpm-ostree status --json 2>/dev/null | python3 -c \"import json,sys; deps=json.load(sys.stdin).get('deployments',[]); print(next((x.get('checksum','') for x in deps if x.get('booted')), ''))\" 2>/dev/null || echo ''); "
+            "rpm-ostree upgrade; UPDATE_RC=$?; "
+            "PKG_AFTER=$(rpm-ostree status --json 2>/dev/null | python3 -c \"import json,sys; deps=json.load(sys.stdin).get('deployments',[]); print(deps[0].get('checksum','') if deps else '')\" 2>/dev/null || echo ''); "
+            "else echo 'GASLUX_ERROR=bazzite_atomic_tool_missing'; UPDATE_RC=127; fi"
+        )
     if key == "nobara":
         # Match PR #644 (gaslux_nobara_vm_lifecycle.py): enforce gpgcheck=1,
         # prefer a genuinely upgradable package from check-upgrade rather than
@@ -2303,6 +2320,15 @@ def _package_update_command(distro: str) -> str:
             "PKG_NAME=\"$ALT_PKG\"; PKG_BEFORE=\"$ALT_BEFORE\"; PKG_AFTER=\"$ALT_AFTER\"; "
             "fi; fi; fi; fi"
         )
+    bootloader_check = (
+        "if [ \"$UPDATE_RC\" -eq 0 ]; then "
+        "if command -v kernelstub >/dev/null 2>&1 && [ -d /boot/efi/loader ]; then "
+        "test -f /boot/efi/loader/loader.conf; UPDATE_RC=$?; "
+        "else UPDATE_RC=1; fi; fi; "
+        if key == "popos"
+        else "if [ \"$UPDATE_RC\" -eq 0 ] && [ -f /boot/grub/grub.cfg ]; then "
+        "grub-script-check /boot/grub/grub.cfg; UPDATE_RC=$?; fi; "
+    )
     return (
         f"PKG_NAME={package}; "
         "PKG_BEFORE=$(dpkg-query -W -f='${Version}' \"$PKG_NAME\" 2>/dev/null || echo ''); "
@@ -2320,7 +2346,85 @@ def _package_update_command(distro: str) -> str:
         "DEBIAN_FRONTEND=noninteractive apt-get -y --only-upgrade install \"$PKG_NAME\"; "
         "UPDATE_RC=$?; "
         "PKG_AFTER=$(dpkg-query -W -f='${Version}' \"$PKG_NAME\" 2>/dev/null || echo ''); "
-        "fi; fi"
+        "fi; fi; "
+        + bootloader_check
+    )
+
+
+def _rollback_shell_command(run_id: str, *, run_product: bool) -> str:
+    """Build the guest rollback command.
+
+    Production FULL acceptance paths (``run_product=True``) MUST NOT substitute
+    either laboratory-only ``rm -rf /boot/efi/EFI/Libertix`` cleanup OR
+    ``--rollback-lab-vm`` for the actual Windows-side product uninstall path
+    (``Pages/UninstallLinux.xaml.cs`` -> ``RecoveryCodeUpgrade.Prepare`` ->
+    ``-VerifiedUninstall`` -> ``InstallationStateMachine`` ->
+    ``InstalledLinuxRecoveryLocator.VerifyRollbackResult``).
+    """
+    if run_product:
+        return (
+            "ROLLBACK_RC=127; ROLLBACK_MODE=production_windows_required; "
+            "echo 'GASLUX_ERROR=production_windows_uninstall_required'; "
+            f"printf 'GASLUX_%s=%s\\n' RUN_ID '{run_id}'; "
+            "printf 'GASLUX_%s=%s\\n' ROLLBACK_MODE \"$ROLLBACK_MODE\"; "
+            "printf 'GASLUX_%s=%s\\n' ROLLBACK_RC \"$ROLLBACK_RC\"; "
+            "printf 'GASLUX_%s=0\\n' EFI_REMOVED; "
+            "printf 'GASLUX_%s=0\\n' WIN_ENTRY_OK; "
+            "printf 'GASLUX_%s\\n' ROLLBACK_DONE; "
+            "systemctl poweroff || poweroff"
+        )
+    adapter_block = (
+        "ROLLBACK_RC=1; ROLLBACK_MODE=unknown; "
+        "if [ -f /usr/local/lib/libertix/gaslux-nobara-efi-adapter.sh ]; then "
+        "ROLLBACK_MODE=lab_adapter; "
+        "esp_dev=$(findmnt -n -o SOURCE /boot/efi); "
+        "esp_pk=$(lsblk -dnro PKNAME \"$esp_dev\"); "
+        "esp_num=$(cat /sys/class/block/$(basename \"$esp_dev\")/partition); "
+        "esp_guid=$(blkid -s PARTUUID -o value \"$esp_dev\" | tr '[:upper:]' '[:lower:]'); "
+        "root_uuid=$(findmnt -n -o UUID /); "
+        "INSTALLATION_PLAN_PATH=/etc/libertix/installation-plan.json "
+        "DISK=\"/dev/$esp_pk\" WINDOWS_DISK=\"/dev/$esp_pk\" "
+        "GASLUX_NOBARA_LAB_VM_WRITE_OPT_IN=1 "
+        "bash /usr/local/lib/libertix/gaslux-nobara-efi-adapter.sh "
+        "--rollback-lab-vm --esp-mount /boot/efi --root-uuid \"$root_uuid\" "
+        f"--recovery-run-id {run_id} --esp-num \"$esp_num\" --esp-guid \"$esp_guid\"; "
+        "ROLLBACK_RC=$?; "
+    )
+    fallback_block = (
+        "elif [ -d /boot/efi/EFI/Libertix ]; then "
+        "ROLLBACK_MODE=lab_only_cleanup; "
+        "bash -c 'set -euo pipefail; "
+        "rm -rf /boot/efi/EFI/Libertix; "
+        "while read -r num; do "
+        "[ -n \"$num\" ] && efibootmgr -b \"$num\" -B >/dev/null || true; "
+        "done < <(efibootmgr -v | awk \"/Libertix/ && /^Boot[0-9A-Fa-f]{4}/ {print substr(\\$1,5,4)}\"); "
+        "win_num=$(efibootmgr -v | awk \"/Windows Boot Manager/ && /^Boot[0-9A-Fa-f]{4}/ {print substr(\\$1,5,4); exit}\"); "
+        "[ -n \"$win_num\" ]; "
+        "cur_order=$(efibootmgr | awk -F\": \" \"/^BootOrder:/ {print \\$2; exit}\"); "
+        "new_order=\"$win_num\"; "
+        "IFS=\",\" read -ra parts <<< \"$cur_order\"; "
+        "for p in \"${parts[@]}\"; do "
+        "[ -n \"$p\" ] && [ \"$p\" != \"$win_num\" ] && new_order=\"$new_order,$p\"; "
+        "done; "
+        "efibootmgr -o \"$new_order\" >/dev/null; "
+        "efibootmgr --bootnext \"$win_num\" >/dev/null; "
+        "sync'; "
+        "ROLLBACK_RC=$?; "
+        "fi; "
+    )
+    return (
+        adapter_block
+        + fallback_block
+        + f"printf 'GASLUX_%s=%s\\n' RUN_ID '{run_id}'; "
+        + "printf 'GASLUX_%s=%s\\n' ROLLBACK_MODE \"$ROLLBACK_MODE\"; "
+        + "printf 'GASLUX_%s=%s\\n' ROLLBACK_RC \"$ROLLBACK_RC\"; "
+        + "test ! -e /boot/efi/EFI/Libertix && printf 'GASLUX_%s=1\\n' EFI_REMOVED || printf 'GASLUX_%s=0\\n' EFI_REMOVED; "
+        + "efibootmgr -v | grep -Fq 'Windows Boot Manager' && printf 'GASLUX_%s=1\\n' WIN_ENTRY_OK || printf 'GASLUX_%s=0\\n' WIN_ENTRY_OK; "
+        + "printf 'GASLUX_%s\\n' ROLLBACK_DONE; "
+        + "if [ \"$ROLLBACK_RC\" = 0 ] && [ ! -e /boot/efi/EFI/Libertix ] && "
+        + "efibootmgr -v | grep -Fq 'Windows Boot Manager'; then "
+        + "printf 'GASLUX_%s\\n' ROLLBACK_OK; fi; "
+        + "systemctl poweroff || poweroff"
     )
 
 
@@ -2388,6 +2492,8 @@ def _drive_linux_phase(
     pkg_before: str | None = None,
     pkg_after: str | None = None,
     pkg_name: str | None = None,
+    run_product: bool = False,
+    firmware: str = "uefi-gpt",
 ) -> dict[str, Any]:
     """Actively drive an interactive Linux guest lifecycle phase over serial.
 
@@ -2528,6 +2634,31 @@ def _drive_linux_phase(
         if not pkg_before or not pkg_after or pkg_before == pkg_after:
             raise HarnessError(f"{phase_name} requires changed pkg_before/pkg_after versions")
         effective_pkg_name = pkg_name or _package_name(distro)
+        if firmware == "uefi-gpt" and run_product:
+            console.sendline(
+                "sleep 0.2; printf '\\n' > /dev/ttyS0; "
+                f"env GASLUX_RUN_ID={run_id} GASLUX_PREV_BOOT_ID={previous_boot_id} "
+                f'GASLUX_PKG_BEFORE="{pkg_before}" GASLUX_PKG_AFTER="{pkg_after}" '
+                f"GASLUX_PKG_NAME={effective_pkg_name} "
+                f"GASLUX_REQUIRE_PKG_UPDATE=1 sh /mnt/seed/collect-linux-evidence.sh update_reboot {os_release_id}; "
+                "printf 'GASLUX_%s=%s\\n' UPDATE_VERIFY_RC \"$?\"; "
+                "efibootmgr -v | tee /tmp/efi-entries-update.txt; "
+                "printf 'GASLUX_%s\\n' EFI_UPDATE_LIST_DONE"
+            )
+            console.read_until([b"GASLUX_EFI_UPDATE_LIST_DONE"], timeout_s=min(timeout_s, 120.0))
+            console.drain(0.5)
+            text = console.log_path.read_text(encoding="utf-8", errors="replace")
+            kv, _ = guest_seed.parse_kv_markers(text, run_id=run_id)
+            if kv.get("GASLUX_UPDATE_VERIFY_RC") != "0":
+                raise HarnessError(
+                    f"Update verify collector failed: {kv.get('GASLUX_UPDATE_VERIFY_RC')!r}"
+                )
+            # Explicitly select Windows Boot Manager for the next boot so the
+            # subsequent production uninstall_and_rollback phase boots Windows.
+            win_boot_num = select_boot_entry_number(text, "Windows Boot Manager")
+            info["windows_boot_num"] = win_boot_num
+            console.sendline(f"efibootmgr --bootnext {win_boot_num} && (systemctl poweroff || poweroff)")
+            return info
         console.sendline(
             "sleep 0.2; printf '\\n' > /dev/ttyS0; "
             f"env GASLUX_RUN_ID={run_id} GASLUX_PREV_BOOT_ID={previous_boot_id} "
@@ -2548,50 +2679,7 @@ def _drive_linux_phase(
         return info
 
     if phase_name == "uninstall_and_rollback":
-        console.sendline(
-            "ROLLBACK_RC=1; "
-            "if [ -f /usr/local/lib/libertix/gaslux-nobara-efi-adapter.sh ]; then "
-            "esp_dev=$(findmnt -n -o SOURCE /boot/efi); "
-            "esp_pk=$(lsblk -dnro PKNAME \"$esp_dev\"); "
-            "esp_num=$(cat /sys/class/block/$(basename \"$esp_dev\")/partition); "
-            "esp_guid=$(blkid -s PARTUUID -o value \"$esp_dev\" | tr '[:upper:]' '[:lower:]'); "
-            "root_uuid=$(findmnt -n -o UUID /); "
-            "INSTALLATION_PLAN_PATH=/etc/libertix/installation-plan.json "
-            "DISK=\"/dev/$esp_pk\" WINDOWS_DISK=\"/dev/$esp_pk\" "
-            "GASLUX_NOBARA_LAB_VM_WRITE_OPT_IN=1 "
-            "bash /usr/local/lib/libertix/gaslux-nobara-efi-adapter.sh "
-            "--rollback-lab-vm --esp-mount /boot/efi --root-uuid \"$root_uuid\" "
-            f"--recovery-run-id {run_id} --esp-num \"$esp_num\" --esp-guid \"$esp_guid\"; "
-            "ROLLBACK_RC=$?; "
-            "elif [ -d /boot/efi/EFI/Libertix ]; then "
-            "bash -c 'set -euo pipefail; "
-            "rm -rf /boot/efi/EFI/Libertix; "
-            "while read -r num; do "
-            "[ -n \"$num\" ] && efibootmgr -b \"$num\" -B >/dev/null || true; "
-            "done < <(efibootmgr -v | awk \"/Libertix/ && /^Boot[0-9A-Fa-f]{4}/ {print substr(\\$1,5,4)}\"); "
-            "win_num=$(efibootmgr -v | awk \"/Windows Boot Manager/ && /^Boot[0-9A-Fa-f]{4}/ {print substr(\\$1,5,4); exit}\"); "
-            "[ -n \"$win_num\" ]; "
-            "cur_order=$(efibootmgr | awk -F\": \" \"/^BootOrder:/ {print \\$2; exit}\"); "
-            "new_order=\"$win_num\"; "
-            "IFS=\",\" read -ra parts <<< \"$cur_order\"; "
-            "for p in \"${parts[@]}\"; do "
-            "[ -n \"$p\" ] && [ \"$p\" != \"$win_num\" ] && new_order=\"$new_order,$p\"; "
-            "done; "
-            "efibootmgr -o \"$new_order\" >/dev/null; "
-            "efibootmgr --bootnext \"$win_num\" >/dev/null; "
-            "sync'; "
-            "ROLLBACK_RC=$?; "
-            "fi; "
-            f"printf 'GASLUX_%s=%s\\n' RUN_ID '{run_id}'; "
-            "printf 'GASLUX_%s=%s\\n' ROLLBACK_RC \"$ROLLBACK_RC\"; "
-            "test ! -e /boot/efi/EFI/Libertix && printf 'GASLUX_%s=1\\n' EFI_REMOVED || printf 'GASLUX_%s=0\\n' EFI_REMOVED; "
-            "efibootmgr -v | grep -Fq 'Windows Boot Manager' && printf 'GASLUX_%s=1\\n' WIN_ENTRY_OK || printf 'GASLUX_%s=0\\n' WIN_ENTRY_OK; "
-            "printf 'GASLUX_%s\\n' ROLLBACK_DONE; "
-            "if [ \"$ROLLBACK_RC\" = 0 ] && [ ! -e /boot/efi/EFI/Libertix ] && "
-            "efibootmgr -v | grep -Fq 'Windows Boot Manager'; then "
-            "printf 'GASLUX_%s\\n' ROLLBACK_OK; fi; "
-            "systemctl poweroff || poweroff"
-        )
+        console.sendline(_rollback_shell_command(run_id, run_product=run_product))
         console.read_until([b"GASLUX_ROLLBACK_DONE"], timeout_s=timeout_s)
         console.drain(0.5)
         text = console.log_path.read_text(encoding="utf-8", errors="replace")
@@ -2599,8 +2687,15 @@ def _drive_linux_phase(
         if kv_errors:
             raise HarnessError(f"Invalid rollback serial markers: {kv_errors}")
         info["rollback_exit_code"] = kv.get("GASLUX_ROLLBACK_RC", "")
+        info["rollback_mode"] = kv.get("GASLUX_ROLLBACK_MODE", "unknown")
         info["efi_removed"] = kv.get("GASLUX_EFI_REMOVED") == "1"
         info["win_entry_ok"] = kv.get("GASLUX_WIN_ENTRY_OK") == "1"
+        if run_product and info["rollback_mode"] != "windows_product_uninstall":
+            raise HarnessError(
+                f"Production FULL rollback requires Windows-side product uninstall "
+                f"(Pages/UninstallLinux.xaml.cs / drive_installed_linux_uninstall.ps1), "
+                f"refusing mode: {info['rollback_mode']!r}"
+            )
         if info["rollback_exit_code"] != "0" or not (info["efi_removed"] and info["win_entry_ok"]):
             raise HarnessError(f"Rollback verification incomplete: {info}")
         return info
@@ -3199,6 +3294,167 @@ def _run_lifecycle(args: argparse.Namespace, progress: LifecycleProgress) -> dic
             driver_info: dict[str, Any] = {}
             screendump_path: str | None = None
 
+            if phase.name == "uninstall_and_rollback" and run_product and interactive_linux:
+                # Production FULL acceptance executes the real Windows-side product
+                # uninstall path (drive_installed_linux_uninstall.ps1 ->
+                # Pages/UninstallLinux.xaml.cs) instead of Linux rm -rf or --rollback-lab-vm.
+                pu_log = evidence_dir / "post_uninstall_windows_boot-serial.log"
+                progress.serial = pu_log
+                progress.advance("post_uninstall_windows_boot", "windows_product_uninstall_start")
+                pu_started = time.monotonic()
+                pu_log.unlink(missing_ok=True)
+                pu_sock = tmp_dir / "pu.sock"
+                pu_cmd = build_phase_qemu_command(
+                    overlay=guest_overlay,
+                    firmware=args.firmware,
+                    kvm_available=kvm_available,
+                    memory_mb=args.memory_mb,
+                    cpus=args.cpus,
+                    serial_log=pu_log,
+                    ovmf_code=ovmf_code,
+                    ovmf_vars_copy=ovmf_vars_copy,
+                    qmp_socket=pu_sock,
+                    iso_path=None,
+                    seed_disk=seed_disk,
+                    boot_from_cdrom=False,
+                    snapshot=not persist_overlay,
+                    serial_stdio=coordinate_windows,
+                )
+                pu_ok = False
+                pu_error: str | None = None
+                pu_bcd: str | None = None
+                with tempfile.TemporaryFile(dir=tmp_dir) as pu_stderr:
+                    pu_proc = subprocess.Popen(
+                        pu_cmd, stdin=subprocess.PIPE if coordinate_windows else None,
+                        stdout=subprocess.PIPE if coordinate_windows else subprocess.DEVNULL,
+                        stderr=pu_stderr, text=not coordinate_windows,
+                        env=qemu_env,
+                    )
+                    pu_console = (
+                        SerialConsole(pu_proc, pu_log, max_bytes=WINDOWS_SERIAL_LIMIT)
+                        if coordinate_windows else None
+                    )
+                    try:
+                        with windows_monitor(pu_sock, pu_proc) as pu_monitor:
+                            if pu_console is not None:
+                                request_windows_collector_phase(
+                                    pu_console, "post_uninstall", run_id,
+                                    timeout_s=args.phase_timeout_seconds,
+                                )
+                            matched_pu, _, pu_missing = wait_for_serial_markers(
+                                pu_log,
+                                ("GASLUX_WINDOWS_UNINSTALL_OK",),
+                                timeout_seconds=0 if coordinate_windows else args.phase_timeout_seconds,
+                                proc=pu_proc,
+                                require_windows_integrity=True,
+                            )
+                            if not matched_pu:
+                                raise HarnessError(f"Post-uninstall Windows markers missing: {pu_missing}")
+                            pu_text_raw = pu_log.read_text(encoding="utf-8", errors="replace")
+                            uninstall_ok, _, uninstall_errs = guest_seed.verify_product_uninstall_markers(
+                                pu_text_raw, run_id=run_id
+                            )
+                            if not uninstall_ok:
+                                raise HarnessError(
+                                    f"Real Windows product uninstall verification failed: {uninstall_errs}"
+                                )
+                            pu_bcd = post_uninstall_offline_bcd(
+                                pu_proc, pu_monitor, pu_log, guest_overlay, pu_console, owned_chain
+                            )
+                            verify_windows_identity(
+                                pu_text_raw,
+                                guest_overlay,
+                                platform=platform, run_id=run_id, phase="post_uninstall",
+                                baseline=baseline_windows_identity,
+                            )
+                            if pu_bcd != offline.get("base_windows_boot"):
+                                if not offline.get("base_windows_boot"):
+                                    raise HarnessError("Offline BCD changed after uninstall")
+                                offline_verify_bcd_cleanup(
+                                    guest_overlay,
+                                    offline["base_windows_boot"],
+                                    expected_active_sha256=pu_bcd,
+                                )
+                                bcd_cleanup_verified_phases.add("post_uninstall")
+                            pu_flags, _, _ = guest_seed.verify_windows_integrity_pair(
+                                base_log, pu_log,
+                                baseline_bcd=(
+                                    pu_bcd
+                                    if "post_uninstall" in bcd_cleanup_verified_phases
+                                    else offline.get("base_windows_boot")
+                                ),
+                                return_bcd=pu_bcd,
+                            )
+                            base_text = base_log.read_text(
+                                encoding="utf-8", errors="replace"
+                            )
+                            pu_text = pu_log.read_text(encoding="utf-8", errors="replace")
+                            product_observation = (executed_product or reference_product or {}).get(
+                                "observation"
+                            )
+                            pu_binding = guest_seed.require_transaction_binding(
+                                base_text, pu_text, run_id=run_id, phase="post_uninstall",
+                                baseline_observation=product_observation,
+                            )
+                            pu_geom_ok, pu_geom_errs = guest_seed.verify_windows_geometry(
+                                base_text, pu_text, run_id=run_id, phase="post_uninstall",
+                                binding=pu_binding,
+                                baseline_observation=product_observation,
+                            )
+                            if not all(pu_flags.values()) or not pu_geom_ok:
+                                raise HarnessError(
+                                    f"Post-uninstall integrity/geometry mismatch: flags={pu_flags} geom={pu_geom_errs}"
+                                )
+                            pu_ok = True
+                    except (HarnessError, OSError, ValueError, TimeoutError, subprocess.TimeoutExpired) as exc:
+                        pu_error = f"{type(exc).__name__}: {exc}"
+                    finally:
+                        if pu_console is not None:
+                            pu_console.close()
+                        _terminate_process(pu_proc)
+                pu_elapsed = round(time.monotonic() - pu_started, 2)
+                rollback_evidence = {
+                    "executed": True,
+                    "rollback_mode": "windows_product_uninstall",
+                    "driver": "drive_installed_linux_uninstall.ps1",
+                    "efi_removed": pu_ok,
+                    "win_entry_ok": pu_ok,
+                    "rollback_exit_code": "0" if pu_ok else "1",
+                    "verified": pu_ok,
+                }
+                post_uninstall_result = {
+                    "executed": True,
+                    "verified": pu_ok,
+                    "elapsed_seconds": pu_elapsed,
+                    "offline_bcd_sha256": pu_bcd,
+                    "error": pu_error,
+                }
+                phase_results.append(
+                    {
+                        "phase": phase.name,
+                        "executed": True,
+                        "verified": pu_ok,
+                        "failure_diagnosis": "ok" if pu_ok else "windows_product_uninstall_failed",
+                        "clean_shutdown_verified": pu_ok,
+                        "exit_code": 0 if pu_ok else (pu_proc.returncode or 1),
+                        "elapsed_seconds": pu_elapsed,
+                        "required_markers": list(phase.default_markers),
+                        "matched_markers": ["GASLUX_WINDOWS_UNINSTALL_OK"] if pu_ok else [],
+                        "missing_markers": [] if pu_ok else ["GASLUX_WINDOWS_UNINSTALL_OK"],
+                        "serial_log": str(pu_log),
+                        "serial_log_bytes": pu_log.stat().st_size if pu_log.is_file() else 0,
+                        "serial_log_sha256": (
+                            hashlib.sha256(pu_log.read_bytes()).hexdigest()
+                            if pu_log.is_file() else None
+                        ),
+                        "screendump": None,
+                        "qmp_error": pu_error,
+                        "stderr_tail": "",
+                    }
+                )
+                prior_ok = pu_ok
+                continue
+
             if phase.name == "update_and_reboot" and use_stdio:
                 # Two-boot sequence: (1) apply real package upgrade and power off cleanly,
                 # (2) boot natively a second time to verify changed boot_id + version persistence.
@@ -3418,6 +3674,8 @@ def _run_lifecycle(args: argparse.Namespace, progress: LifecycleProgress) -> dic
                                     pkg_before=update_evidence.get("pkg_before"),
                                     pkg_after=update_evidence.get("pkg_after"),
                                     pkg_name=update_evidence.get("pkg_name"),
+                                    run_product=run_product,
+                                    firmware=args.firmware,
                                 )
                                 if isinstance(driver_info.get("guest_auth"), dict):
                                     guest_auth_proofs.append(driver_info["guest_auth"])

@@ -1854,8 +1854,256 @@ finally:
         self.assertIn("core extra cachyos", cachy_cmd)
         self.assertIn("mkinitcpio -P", cachy_cmd)
         self.assertIn("grub-script-check /boot/grub/grub.cfg", cachy_cmd)
+        self.assertEqual(runner._package_name("bazzite"), "bazzite-deployment")
+        bazzite_cmd = runner._package_update_command("bazzite")
+        self.assertIn("bootc upgrade", bazzite_cmd)
+        self.assertIn("rpm-ostree upgrade", bazzite_cmd)
+        self.assertNotIn("dnf -y upgrade", bazzite_cmd)
+        self.assertNotIn("apt-get", bazzite_cmd)
+        popos_cmd = runner._package_update_command("popos")
+        self.assertIn("kernelstub", popos_cmd)
+        self.assertIn("/boot/efi/loader/loader.conf", popos_cmd)
+        self.assertIn("grub-script-check /boot/grub/grub.cfg", runner._package_update_command("mint"))
+        self.assertIn("grub-script-check /boot/grub/grub.cfg", runner._package_update_command("zorin"))
+        self.assertIn("grub-script-check /boot/grub/grub.cfg", runner._package_update_command("q4os"))
+        prod_rb = runner._rollback_shell_command("run-rb-1", run_product=True)
+        self.assertNotIn("rm -rf /boot/efi/EFI/Libertix", prod_rb)
+        self.assertNotIn("--rollback-lab-vm", prod_rb)
+        self.assertIn("production_windows_uninstall_required", prod_rb)
+        self.assertIn("ROLLBACK_MODE=production_windows_required", prod_rb)
+        lab_rb = runner._rollback_shell_command("run-rb-1", run_product=False)
+        self.assertIn("ROLLBACK_MODE=lab_only_cleanup", lab_rb)
+        self.assertIn("ROLLBACK_MODE=lab_adapter", lab_rb)
+        # Verify production Windows uninstall contract symbols exist in UninstallLinux.xaml.cs.
+        uninstall_cs = (
+            Path(__file__).resolve().parents[2] / "Pages" / "UninstallLinux.xaml.cs"
+        ).read_text(encoding="utf-8")
+        for sym in (
+            "RecoveryCodeUpgrade.Prepare",
+            "-VerifiedUninstall",
+            "InstallationStateMachine.GetRollbackProgressPercent",
+            "InstalledLinuxRecoveryLocator.VerifyRollbackResult",
+        ):
+            self.assertIn(sym, uninstall_cs)
         with self.assertRaises(runner.HarnessError):
             runner._package_update_command("unknown-distro")
+
+    def test_bazzite_update_reboot_verifies_booted_deployment_identity(self):
+        before = "sha256:" + "1" * 64
+        after = "sha256:" + "2" * 64
+        base_lines = [
+            "GASLUX_RUN_ID=bazz-1",
+            "GASLUX_LINUX_ID=bazzite",
+            "GASLUX_ROOT_FSTYPE=btrfs",
+            "GASLUX_ROOT_UUID=11111111-2222-3333-4444-555555555555",
+            "GASLUX_BOOT_ID=new-boot-id-2",
+            f"GASLUX_PKG_BEFORE={before}",
+            f"GASLUX_PKG_AFTER={after}",
+            f"GASLUX_KERNEL_SHA256={'a' * 64}",
+            "GASLUX_UPDATE_REBOOT_OK",
+        ]
+        # 1. Genuine booted new deployment passes.
+        ok, _, errs = runner.guest_seed.verify_update_reboot_evidence(
+            "\n".join(base_lines + [
+                f"GASLUX_PKG_INSTALLED={after}",
+                f"GASLUX_BOOTED_DEPLOYMENT_ID={after}",
+            ]),
+            expected_distro="bazzite",
+            expected_root_uuid="11111111-2222-3333-4444-555555555555",
+            previous_boot_id="old-boot-id-1",
+            run_id="bazz-1",
+        )
+        self.assertTrue(ok, errs)
+        # 2. Staged-but-unbooted deployment (booted == before) fails closed.
+        ok, _, errs = runner.guest_seed.verify_update_reboot_evidence(
+            "\n".join(base_lines + [
+                f"GASLUX_PKG_INSTALLED={after}",
+                f"GASLUX_BOOTED_DEPLOYMENT_ID={before}",
+            ]),
+            expected_distro="bazzite",
+            expected_root_uuid="11111111-2222-3333-4444-555555555555",
+            previous_boot_id="old-boot-id-1",
+            run_id="bazz-1",
+        )
+        self.assertFalse(ok)
+        self.assertIn("booted_deployment_mismatch", errs)
+        # 3. Missing booted deployment identity fails closed.
+        ok, _, errs = runner.guest_seed.verify_update_reboot_evidence(
+            "\n".join(base_lines + [f"GASLUX_PKG_INSTALLED={after}"]),
+            expected_distro="bazzite",
+            expected_root_uuid="11111111-2222-3333-4444-555555555555",
+            previous_boot_id="old-boot-id-1",
+            run_id="bazz-1",
+        )
+        self.assertFalse(ok)
+        self.assertIn("missing_booted_deployment_id", errs)
+
+    def test_verify_product_uninstall_markers_behavioral(self):
+        good = "\n".join([
+            "GASLUX_RUN_ID=pu-1",
+            "GASLUX_UNINSTALL_MODE=windows_product_uninstall",
+            "GASLUX_UNINSTALL_DRIVER=drive_installed_linux_uninstall.ps1",
+            "GASLUX_UNINSTALL_ACTION_INSPECT=OK",
+            "GASLUX_UNINSTALL_ACTION_REQUEST=OK",
+            "GASLUX_UNINSTALL_ACTION_CONFIRM=OK",
+            "GASLUX_UNINSTALL_ACTION_COMPLETE=OK",
+            "GASLUX_UNINSTALL_PROGRESS=100",
+            "GASLUX_UNINSTALL_RESULT=OK",
+            "GASLUX_WINDOWS_UNINSTALL_OK",
+        ])
+        ok, _, errs = runner.guest_seed.verify_product_uninstall_markers(good, run_id="pu-1")
+        self.assertTrue(ok, errs)
+        # Reject lab_adapter / non-product mode.
+        bad_mode = good.replace("windows_product_uninstall", "lab_adapter")
+        ok, _, errs = runner.guest_seed.verify_product_uninstall_markers(bad_mode, run_id="pu-1")
+        self.assertFalse(ok)
+        self.assertIn("missing_windows_product_uninstall_mode", errs)
+        # Reject incomplete progress.
+        bad_prog = good.replace("GASLUX_UNINSTALL_PROGRESS=100", "GASLUX_UNINSTALL_PROGRESS=85")
+        ok, _, errs = runner.guest_seed.verify_product_uninstall_markers(bad_prog, run_id="pu-1")
+        self.assertFalse(ok)
+        self.assertIn("uninstall_progress_not_100", errs)
+        # Reject missing driver result marker.
+        bad_res = good.replace("GASLUX_UNINSTALL_RESULT=OK", "")
+        ok, _, errs = runner.guest_seed.verify_product_uninstall_markers(bad_res, run_id="pu-1")
+        self.assertFalse(ok)
+        self.assertIn("missing_uninstall_result_ok", errs)
+
+    def test_seed_bundle_stages_uninstall_driver_and_interactive_launcher(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            bundle = runner.guest_seed.write_guest_seed_bundle(
+                Path(tmp), distro="mint", firmware="uefi-gpt", run_id="bundle-1"
+            )
+            self.assertIn("drive_installed_linux_uninstall.ps1", bundle["files"])
+            self.assertIn("launch_libertix_elevated.ps1", bundle["files"])
+            self.assertTrue((Path(tmp) / "drive_installed_linux_uninstall.ps1").is_file())
+            self.assertTrue((Path(tmp) / "launch_libertix_elevated.ps1").is_file())
+
+    def test_register_next_collector_propagates_identity_without_rerunning_install(self):
+        ps1 = runner.guest_seed.WINDOWS_COLLECTOR_PS1
+        # Execute the real ordering invariant: uninstall precedes integrity collection.
+        self.assertLess(
+            ps1.index("if ($RunProduct -and $Phase -eq 'post_uninstall')"),
+            ps1.index("foreach ($field in $checks.Keys)"),
+        )
+        # Verify return carries -ExpectedProductSha256 WITHOUT -RunProduct, and
+        # post_uninstall receives both -RunProduct and -ExpectedProductSha256.
+        fn_start = ps1.index("function Register-NextCollector")
+        fn_end = ps1.index("function Register-FirstBootSettle")
+        fn_body = ps1[fn_start:fn_end]
+        return_block = "\n".join(
+            line for line in fn_body[
+                fn_body.index('if ($NextPhase -eq "return")'):
+                fn_body.index('if ($NextPhase -eq "post_uninstall"')
+            ].splitlines()
+            if not line.lstrip().startswith("#")
+        )
+        self.assertIn("-ExpectedProductSha256", return_block)
+        self.assertNotIn("-RunProduct", return_block)
+        pu_block = fn_body[fn_body.index('if ($NextPhase -eq "post_uninstall"'):fn_body.index("if ($ShutdownAfterCollection)")]
+        self.assertIn("-RunProduct -ExpectedProductSha256", pu_block)
+        # Verify Invoke-GasluxProductUninstall is defined BEFORE its call site
+        # and reuses launch_libertix_elevated.ps1 directly (no duplicated schtasks).
+        self.assertLess(
+            ps1.index("function Invoke-GasluxProductUninstall {"),
+            ps1.index("if ($RunProduct -and $Phase -eq 'post_uninstall')"),
+        )
+        fn_u_start = ps1.index("function Invoke-GasluxProductUninstall {")
+        fn_u_end = ps1.index("function Start-GasluxProduct {")
+        fn_u_body = ps1[fn_u_start:fn_u_end]
+        self.assertIn("launch_libertix_elevated.ps1", fn_u_body)
+        self.assertNotIn("schtasks.exe", fn_u_body)
+        self.assertIn("LAUNCHER_PID=", fn_u_body)
+
+    def test_update_verify_sets_bootnext_windows_before_poweroff(self):
+        run_id = "upd-bn-1"
+        boot_id_prev = "11111111-1111-1111-1111-111111111111"
+        boot_id_new = "22222222-2222-2222-2222-222222222222"
+        sent: list[str] = []
+
+        class _FakeUpdateConsole:
+            def __init__(self, log_path: Path):
+                self.log_path = log_path
+                self.buf = bytearray()
+
+            def clear_buf(self):
+                self.buf.clear()
+
+            def sendline(self, line: str):
+                sent.append(line)
+                if line == "gaslux":
+                    self.buf.extend(b"Password: ")
+                elif line == "pw":
+                    self.buf.extend(b"$ ")
+                elif line == "sudo -i":
+                    self.buf.extend(b"# ")
+                elif "GUEST_AUTH" in line:
+                    self.log_path.write_text(
+                        f"GASLUX_GUEST_AUTH=root:{boot_id_new}:{run_id}\n",
+                        encoding="utf-8",
+                    )
+                    self.buf.extend(b"GASLUX_GUEST_AUTH=")
+                elif "mount -o ro LABEL=GASLUXSEED" in line:
+                    self.buf.extend(b"# ")
+                elif "collect-linux-evidence.sh update_reboot" in line:
+                    with self.log_path.open("a", encoding="utf-8") as fh:
+                        fh.write(
+                            f"GASLUX_RUN_ID={run_id}\n"
+                            "GASLUX_UPDATE_VERIFY_RC=0\n"
+                            "Boot0001* Windows Boot Manager\tHD(1,GPT,00000000-0000-0000-0000-000000000000,0x800,0x32000)/File(\\EFI\\Microsoft\\Boot\\bootmgfw.efi)\n"
+                            "GASLUX_EFI_UPDATE_LIST_DONE\n"
+                        )
+                    self.buf.extend(b"GASLUX_UPDATE_VERIFY_RC=0\nGASLUX_EFI_UPDATE_LIST_DONE\n")
+
+            def read_until(self, tokens, timeout_s=0):
+                for tok in tokens:
+                    if tok in self.buf:
+                        return tok
+                if b"login:" in tokens:
+                    return b"login:"
+                raise TimeoutError(f"missing {tokens}")
+
+            def drain(self, timeout_s=0):
+                pass
+
+        with tempfile.TemporaryDirectory() as tmp:
+            con = _FakeUpdateConsole(Path(tmp) / "serial.log")
+            info = runner._drive_linux_phase(
+                phase_name="update_verify",
+                console=con,
+                distro="mint",
+                run_id=run_id,
+                linux_user="gaslux",
+                linux_password="pw",
+                timeout_s=60.0,
+                previous_boot_id=boot_id_prev,
+                expected_root_uuid="aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+                pkg_before="1.0",
+                pkg_after="1.1",
+                run_product=True,
+                firmware="uefi-gpt",
+            )
+            self.assertEqual(info["windows_boot_num"], "0001")
+            self.assertEqual(sent[-1], "efibootmgr --bootnext 0001 && (systemctl poweroff || poweroff)")
+            # BIOS / non-product lab path does not emit efibootmgr --bootnext.
+            bios_con = _FakeUpdateConsole(Path(tmp) / "serial-bios.log")
+            sent.clear()
+            runner._drive_linux_phase(
+                phase_name="update_verify",
+                console=bios_con,
+                distro="mint",
+                run_id=run_id,
+                linux_user="gaslux",
+                linux_password="pw",
+                timeout_s=60.0,
+                previous_boot_id=boot_id_prev,
+                expected_root_uuid="aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+                pkg_before="1.0",
+                pkg_after="1.1",
+                run_product=False,
+                firmware="bios-mbr",
+            )
+            self.assertEqual(sent[-1], "systemctl poweroff || poweroff")
 
     def test_media_barrier_holds_on_uefi_and_bios_paths(self):
         with tempfile.TemporaryDirectory() as tmp:
