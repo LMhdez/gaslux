@@ -396,7 +396,10 @@ jobs:
             --output "$work/vars-bazzite.fd" \
             --add-mok 605dab50-e046-4300-abb6-3dd810dd8b23 "$work/bazzite_secure_boot.pem" \
             --print --verbose > "$work/evidence/bazzite-vars.txt" 2>&1
-          grep -aiq 'Universal Blue' "$work/evidence/bazzite-vars.txt"
+          if ! grep -aiq 'subject CN=ublue kernel' "$work/evidence/bazzite-vars.txt"; then
+            annotate_failure "bazzite-mok-vars-missing" "$work/evidence/bazzite-vars.txt"
+            exit 1
+          fi
           run_qemu "$work/positive.img" "$work/vars-bazzite.fd" \
             "$work/evidence/bazzite-mok.serial" 150
           require_positive_enforcement "$work/evidence/bazzite-mok.serial" bazzite-mok-enforcement-missing
