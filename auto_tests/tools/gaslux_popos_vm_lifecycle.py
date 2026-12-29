@@ -360,7 +360,7 @@ def run_lifecycle(iso_path: Path, expected_sha256: str, evidence_dir: Path) -> d
                 "echo \"GASLUX_RECEIPT_FIRST_BOOT_BOOT_ID=$(cat /proc/sys/kernel/random/boot_id)\"; "
                 "test -f /boot/efi/EFI/Gaslux-PopOS/systemd-bootx64.efi && echo GASLUX_RECEIPT_FIRST_BOOT_RC=0"
             )
-            c2.read_until([b"GASLUX_RECEIPT_FIRST_BOOT_RC="], timeout_s=60)
+            c2.read_until([b"\nGASLUX_RECEIPT_FIRST_BOOT_RC=0"], timeout_s=60)
             c2.clear_buf()
             c2.sendline(
                 "pkg_before=$(dpkg-query -W -f='${Version}' tzdata 2>/dev/null || echo none); "
@@ -370,7 +370,7 @@ def run_lifecycle(iso_path: Path, expected_sha256: str, evidence_dir: Path) -> d
                 "echo \"GASLUX_RECEIPT_UPDATE_PKG_AFTER=$pkg_after\"; "
                 "echo GASLUX_RECEIPT_UPDATE_RC=0"
             )
-            c2.read_until([b"GASLUX_RECEIPT_UPDATE_RC="], timeout_s=300)
+            c2.read_until([b"\nGASLUX_RECEIPT_UPDATE_RC=0"], timeout_s=300)
             time.sleep(1)
             c2.sendline("sync && poweroff")
             c2.wait_exit(timeout_s=120)
@@ -404,7 +404,7 @@ def run_lifecycle(iso_path: Path, expected_sha256: str, evidence_dir: Path) -> d
                 "echo \"GASLUX_RECEIPT_POST_UPDATE_REBOOT_PKG=$(dpkg-query -W -f='${Version}' tzdata 2>/dev/null || echo none)\"; "
                 "echo GASLUX_RECEIPT_POST_UPDATE_REBOOT_RC=0"
             )
-            c3.read_until([b"GASLUX_RECEIPT_POST_UPDATE_REBOOT_RC="], timeout_s=60)
+            c3.read_until([b"\nGASLUX_RECEIPT_POST_UPDATE_REBOOT_RC=0"], timeout_s=60)
             c3.clear_buf()
             c3.sendline(
                 "ln -sfn / /mnt/target; "
@@ -413,7 +413,11 @@ def run_lifecycle(iso_path: Path, expected_sha256: str, evidence_dir: Path) -> d
                 f"rollback_popos_efi_or_die \"{info['run_id']}\"'; "
                 "echo GASLUX_RECEIPT_ROLLBACK_RC=$?"
             )
-            c3.read_until([b"GASLUX_RECEIPT_ROLLBACK_RC="], timeout_s=120)
+            c3.read_until(
+                [b"\nGASLUX_RECEIPT_ROLLBACK_RC=0", b"\nGASLUX_RECEIPT_ROLLBACK_RC=1"],
+                timeout_s=120,
+            )
+            time.sleep(1)
             time.sleep(1)
             c3.sendline("sync && poweroff")
             c3.wait_exit(timeout_s=120)

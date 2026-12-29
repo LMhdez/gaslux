@@ -183,8 +183,14 @@ install_popos_target_and_bootloader_or_die() {
 title Pop!_OS 24.04 LTS (Gaslux)
 linux /EFI/Gaslux-PopOS/vmlinuz
 initrd /EFI/Gaslux-PopOS/initrd.img
-options root=UUID=$root_uuid ro quiet splash console=tty0 console=ttyS0,115200n8
+options root=UUID=$root_uuid ro console=tty0 console=ttyS0,115200n8 systemd.wants=serial-getty@ttyS0.service
 EOF
+    cat > /mnt/target/boot/efi/loader/loader.conf <<EOF
+default gaslux-popos.conf
+timeout 1
+console-mode keep
+EOF
+    chroot /mnt/target systemctl enable serial-getty@ttyS0.service >/dev/null 2>&1 || true
 
     win_sha_after="$(sha256sum -- /mnt/target/boot/efi/EFI/Microsoft/Boot/bootmgfw.efi | awk '{print $1}')"
     [ "$win_sha_before" = "$win_sha_after" ] || \
