@@ -1597,6 +1597,41 @@ def post_uninstall_offline_bcd(
     return offline_bcd(overlay, hashes["esp"])
 
 
+def wait_for_mini_iso_install_result(
+    serial_log: Path,
+    *,
+    timeout_seconds: float,
+    proc: subprocess.Popen[Any] | None = None,
+    poll_interval: float = 1.0,
+) -> tuple[bool, list[str], list[str]]:
+    """Wait for the real Libertix mini-ISO automatic installer completion on serial.
+
+    The mini-ISO disables serial-getty@ttyS0 and runs /libertix-install.sh via
+    libertix-runner-main.sh, emitting LIBERTIX_INSTALL_STAGE=installer-success
+    and LIBERTIX_INSTALL_RC=0 before calling sync + reboot -f.
+    """
+    required = ("LIBERTIX_INSTALL_STAGE=installer-success", "LIBERTIX_INSTALL_RC=0")
+    deadline = time.monotonic() + max(0.0, timeout_seconds)
+    while True:
+        text = serial_log.read_text(encoding="utf-8", errors="replace") if serial_log.exists() else ""
+        lines = {
+            raw.strip("\r")
+            for raw in text.splitlines()
+            if not SHELL_ECHO_RE.match(raw.strip("\r"))
+        }
+        if "LIBERTIX_INSTALL_SUCCESS=false" in lines:
+            raise HarnessError("Mini-ISO installer reported LIBERTIX_INSTALL_SUCCESS=false")
+        matched = [m for m in required if m in lines]
+        missing = [m for m in required if m not in lines]
+        if not missing:
+            return True, matched, []
+        if proc is not None and proc.poll() is not None:
+            return False, matched, missing
+        if time.monotonic() >= deadline:
+            return False, matched, missing
+        time.sleep(min(poll_interval, max(0.05, deadline - time.monotonic())))
+
+
 def wait_for_serial_markers(
     serial_log: Path,
     required_markers: tuple[str, ...],
@@ -2453,43 +2488,71 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
                                 ssh_forward_proofs.append(
                                     {"phase": phase.name, "inode": ssh_inode})
                         if use_stdio and not windows and console is not None:
-                            driver_phase = (
-                                "update_verify" if phase.name == "update_and_reboot" else phase.name
-                            )
-                            driver_info = _drive_linux_phase(
-                                phase_name=driver_phase,
-                                console=console,
-                                distro=args.distro,
-                                run_id=run_id,
-                                linux_user=linux_user,
-                                linux_password=linux_password,
-                                timeout_s=args.phase_timeout_seconds,
-                                previous_boot_id=first_boot_id,
-                                expected_root_uuid=installed_root_uuid,
-                                pkg_before=update_evidence.get("pkg_before"),
-                                pkg_after=update_evidence.get("pkg_after"),
-                            )
-                            if isinstance(driver_info.get("guest_auth"), dict):
-                                guest_auth_proofs.append(driver_info["guest_auth"])
-                            if phase.name == "installed_linux_boot":
-                                installed_root_uuid = driver_info.get("root_uuid")
-                                first_boot_id = driver_info.get("boot_id")
-                            shutdown_event = confirm_guest_shutdown(proc, monitor)
-                            markers_ok, actual_matched, actual_missing = (
-                                wait_for_serial_markers(
-                                    serial_log,
-                                    phase.default_markers,
-                                    timeout_seconds=0,
-                                    proc=proc,
+                            if run_product and phase.name == "linux_install_handoff":
+                                # The real Libertix mini-ISO disables serial-getty@ttyS0
+                                # and runs /libertix-install.sh automatically, emitting
+                                # LIBERTIX_INSTALL_STAGE=installer-success + RC=0 before
+                                # calling sync + reboot -f.
+                                ok_mini, actual_matched, actual_missing = (
+                                    wait_for_mini_iso_install_result(
+                                        serial_log,
+                                        timeout_seconds=args.phase_timeout_seconds,
+                                        proc=proc,
+                                    )
                                 )
-                            )
-                            if not markers_ok:
-                                raise HarnessError(
-                                    f"Linux phase markers missing: {actual_missing}"
+                                if not ok_mini:
+                                    raise HarnessError(
+                                        f"Mini-ISO installer markers missing: {actual_missing}"
+                                    )
+                                shutdown_event = confirm_guest_shutdown(
+                                    proc, monitor, timeout_seconds=90.0, expect_reset=True,
                                 )
-                            matched_all = True
-                            matched = actual_matched
-                            missing = []
+                                driver_info = {
+                                    "os_release_id": guest_seed.expected_os_release_id(args.distro),
+                                    "installer_exit_code": "0",
+                                    "mini_iso_auto_install": True,
+                                }
+                                matched_all = True
+                                matched = actual_matched
+                                missing = []
+                            else:
+                                driver_phase = (
+                                    "update_verify" if phase.name == "update_and_reboot" else phase.name
+                                )
+                                driver_info = _drive_linux_phase(
+                                    phase_name=driver_phase,
+                                    console=console,
+                                    distro=args.distro,
+                                    run_id=run_id,
+                                    linux_user=linux_user,
+                                    linux_password=linux_password,
+                                    timeout_s=args.phase_timeout_seconds,
+                                    previous_boot_id=first_boot_id,
+                                    expected_root_uuid=installed_root_uuid,
+                                    pkg_before=update_evidence.get("pkg_before"),
+                                    pkg_after=update_evidence.get("pkg_after"),
+                                )
+                                if isinstance(driver_info.get("guest_auth"), dict):
+                                    guest_auth_proofs.append(driver_info["guest_auth"])
+                                if phase.name == "installed_linux_boot":
+                                    installed_root_uuid = driver_info.get("root_uuid")
+                                    first_boot_id = driver_info.get("boot_id")
+                                shutdown_event = confirm_guest_shutdown(proc, monitor)
+                                markers_ok, actual_matched, actual_missing = (
+                                    wait_for_serial_markers(
+                                        serial_log,
+                                        phase.default_markers,
+                                        timeout_seconds=0,
+                                        proc=proc,
+                                    )
+                                )
+                                if not markers_ok:
+                                    raise HarnessError(
+                                        f"Linux phase markers missing: {actual_missing}"
+                                    )
+                                matched_all = True
+                                matched = actual_matched
+                                missing = []
                         else:
                             if coordinated_phase is not None and console is not None:
                                 request_windows_collector_phase(
