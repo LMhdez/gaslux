@@ -1103,6 +1103,20 @@ finally:
         with self.assertRaises(runner.HarnessError):
             runner.request_windows_collector_phase(FakeConsole([]), "return", "bad id", timeout_s=2)
 
+        console = FakeConsole([
+            b"GASLUX_COLLECTOR_WAIT=baseline:run-123\n",
+            b"GASLUX_SHUTDOWN_REQUEST=baseline\n",
+        ])
+        with mock.patch.object(console, "read_until", wraps=console.read_until) as read:
+            runner.request_windows_collector_phase(
+                console, "baseline", "run-123", timeout_s=4200, startup_timeout_s=300,
+            )
+        startup, product = (call.kwargs["timeout_s"] for call in read.call_args_list)
+        self.assertGreater(startup, 299)
+        self.assertLessEqual(startup, 300)
+        self.assertGreater(product, 4199)
+        self.assertLessEqual(product, 4200)
+
     def test_serial_drain_reads_through_eof_and_fails_on_incomplete_stream(self):
         with tempfile.TemporaryDirectory() as tmp:
             proc = mock.Mock()

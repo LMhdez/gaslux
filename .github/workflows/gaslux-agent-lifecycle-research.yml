@@ -20,13 +20,22 @@ on:
         type: boolean
         default: false
       vm_role:
-        description: Distribution role for workflow_dispatch full-installed-lifecycle (mint, zorin, cachyos, popos, q4os, bazzite)
+        description: Distribution role for FULL (mint, zorin, mint+zorin, cachyos, popos, q4os, bazzite)
         type: string
         default: ''
       vm_platform:
         description: Platform for workflow_dispatch full-installed-lifecycle (windows10-bios-mbr, windows10-uefi-gpt, windows11-uefi-gpt)
         type: string
         default: ''
+      benchmark_targeted:
+        description: Repeat a verified downstream phase from the private checkpoint three times after FULL
+        type: boolean
+        default: false
+      benchmark_phase:
+        description: Final phase of each TARGETED benchmark iteration
+        type: choice
+        default: linux_install_handoff
+        options: [linux_install_handoff, installed_linux_boot, windows_return_boot, update_and_reboot, uninstall_and_rollback]
       media_digest_probe:
         description: Recompute the decompressed private Windows media SHA-256 only (no guest, no product, no media publication)
         type: boolean
@@ -591,13 +600,16 @@ jobs:
           if os.environ["EVENT_NAME"] == "workflow_dispatch":
               role = os.environ["VM_ROLE"].strip().lower()
               platform = os.environ["VM_PLATFORM"].strip().lower()
-              if role not in {"mint", "zorin", "cachyos", "popos", "q4os", "bazzite"}:
+              if role not in {"mint", "zorin", "mint+zorin", "cachyos", "popos", "q4os", "bazzite"}:
                   raise SystemExit(f"Unsupported vm_role for VM lifecycle dispatch: {role!r}")
               if platform not in PLATFORM_FW:
                   raise SystemExit(f"Unsupported vm_platform for VM lifecycle dispatch: {platform!r}")
               if role == "bazzite" and platform == "windows10-bios-mbr":
                   raise SystemExit("Bazzite is UEFI/GPT only; BIOS/MBR is hard-rejected per AGENTS.md.")
-              include = [{"role": role, "platform": platform, "firmware": PLATFORM_FW[platform]}]
+              if role == "mint+zorin" and PLATFORM_FW[platform] != "uefi-gpt":
+                  raise SystemExit("The multi-distro lifecycle requires UEFI/GPT.")
+              include = [{"role": distro, "platform": platform, "firmware": PLATFORM_FW[platform]}
+                         for distro in role.split("+")]
           else:
               m = re.fullmatch(r"bot/gaslux-pins-(mint|zorin|cachyos|popos|q4os|bazzite)-[0-9a-f]{12}", os.environ["HEAD_REF"])
               if not m:
@@ -710,9 +722,12 @@ jobs:
     environment: gaslux-private-windows-media
     strategy:
       fail-fast: false
-      max-parallel: 1
+      max-parallel: ${{ inputs.vm_role == 'mint+zorin' && 2 || 1 }}
       matrix: ${{ fromJSON(needs.plan_vm_acceptance.outputs.matrix) }}
     steps:
+      - name: Start protected iteration clock
+        if: inputs.benchmark_targeted == true
+        run: echo "GASLUX_COLD_START=$(python3 -c 'import time; print(time.monotonic())')" >> "$GITHUB_ENV"
       - name: Checkout trusted main harness (never candidate PR head code with media secrets)
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -812,6 +827,11 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          phase_started=$SECONDS
+          media_started=$phase_started
+          phase=runner_dependencies
+          echo "VM phase=$phase"
+          trap 'echo "::error::VM media phase ${phase} failed after $((SECONDS-phase_started))s"' ERR
           test -n "$MEDIA_SHA256"
           sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc || true
           sudo apt-get update -qq
@@ -826,6 +846,9 @@ jobs:
           echo "workdir=$workdir" >> "$GITHUB_OUTPUT"
           base_img="$workdir/windows-base.qcow2"
           overlay_img="$workdir/overlay-${ROLE}-${PLATFORM}.qcow2"
+          echo "VM timing phase=$phase seconds=$((SECONDS-phase_started))"
+          phase=windows_download; phase_started=$SECONDS
+          echo "VM phase=$phase"
           is_zst=false
           if [[ "$MEDIA_TRANSPORT" == "r2-s3" ]]; then
             [[ "$R2_OBJECT_KEY" == *.zst ]] && is_zst=true
@@ -850,16 +873,25 @@ jobs:
             fi
             curl "${curl_args[@]}" "$MEDIA_URL" -o "$download_target"
           fi
-          echo "${MEDIA_SHA256}  $download_target" | sha256sum -c -
+          echo "VM timing phase=$phase seconds=$((SECONDS-phase_started))"
+          phase=windows_transport_hash; phase_started=$SECONDS
+          transport_sha=$(sha256sum "$download_target" | awk '{print $1}')
+          [[ "$transport_sha" == "${MEDIA_SHA256,,}" ]]
+          echo "VM timing phase=$phase seconds=$((SECONDS-phase_started))"
           if [[ "$is_zst" == "true" ]]; then
+            phase=windows_decompress; phase_started=$SECONDS
             zstd -d -T0 --rm "$download_target" -o "$base_img"
+            echo "VM timing phase=$phase seconds=$((SECONDS-phase_started))"
           fi
           # R6 provenance: recompute the SHA-256 of the decompressed base image
           # and compare it with the trusted reference digest. A compressed
           # image needs GASLUX_PRIVATE_WIN_DECOMPRESSED_SHA256; a raw QCOW2
           # base image is its own verified media reference.
-          base_sha=$(sha256sum "$base_img" | awk '{print $1}')
+          base_sha="$transport_sha"
           if [[ "$is_zst" == "true" ]]; then
+            phase=windows_qcow_hash; phase_started=$SECONDS
+            base_sha=$(sha256sum "$base_img" | awk '{print $1}')
+            echo "VM timing phase=$phase seconds=$((SECONDS-phase_started))"
             decompressed_ref=$(printf '%s' "${MEDIA_DECOMPRESSED_SHA256:-}" | tr 'A-F' 'a-f' | tr -d '[:space:]')
             if ! [[ "$decompressed_ref" =~ ^[0-9a-f]{64}$ ]]; then
               echo "::error::Compressed Windows media requires GASLUX_PRIVATE_WIN_DECOMPRESSED_SHA256 as the trusted decompressed reference digest."
@@ -870,7 +902,7 @@ jobs:
               exit 1
             fi
           else
-            if [[ "$base_sha" != "$MEDIA_SHA256" ]]; then
+            if [[ "$base_sha" != "${MEDIA_SHA256,,}" ]]; then
               echo "::error::Windows base image SHA-256 does not match the verified media reference."
               exit 1
             fi
@@ -879,6 +911,7 @@ jobs:
           chmod 0444 "$workdir/decompressed-reference.sha256"
           echo "decompressed_backing_sha256=$base_sha" >> "$GITHUB_OUTPUT"
           echo "overlay_img=$overlay_img" >> "$GITHUB_OUTPUT"
+          echo "windows_preparation_seconds=$((SECONDS-media_started))" >> "$GITHUB_OUTPUT"
       - name: End private network access before any guest runs
         # The media arrived over Tailscale. The guest NIC is egress-only user
         # networking and QEMU maps its gateway 10.0.2.2 to the host loopback,
@@ -952,9 +985,15 @@ jobs:
           PR_BASE_SHA: ${{ needs.plan_vm_acceptance.outputs.pr_base_sha }}
           PRODUCT_BUILD_DIR: ${{ github.workspace }}/product-build
           DECOMPRESSED_REFERENCE: ${{ steps.media.outputs.decompressed_backing_sha256 }}
+          BENCHMARK_TARGETED: ${{ github.event_name == 'workflow_dispatch' && inputs.benchmark_targeted }}
+          BENCHMARK_PHASE: ${{ inputs.benchmark_phase }}
+          WINDOWS_PREPARATION_SECONDS: ${{ steps.media.outputs.windows_preparation_seconds }}
         shell: bash
         run: |
           set -euo pipefail
+          phase=owned_overlay; phase_started=$SECONDS
+          preparation_started=$phase_started
+          trap 'echo "::error::VM preparation phase ${phase} failed after $((SECONDS-phase_started))s"' ERR
           [[ "$GITHUB_RUN_ID" =~ ^[0-9]+$ && "$GITHUB_RUN_ATTEMPT" =~ ^[0-9]+$ ]]
           test -d "$PRODUCT_BUILD_DIR" && test ! -L "$PRODUCT_BUILD_DIR"
           test -f "$PRODUCT_BUILD_DIR/Libertix.exe" && test ! -L "$PRODUCT_BUILD_DIR/Libertix.exe"
@@ -981,11 +1020,17 @@ jobs:
               for name in ("p0.sock", "ua.sock", "pu.sock"):
                   lifecycle.validate_qmp_socket_path(Path(tmp) / name)
           PY
+          echo "VM timing phase=$phase seconds=$((SECONDS-phase_started))"
+          phase=linux_iso_download; phase_started=$SECONDS
+          echo "VM phase=$phase"
           iso_img="$WORKDIR/${ROLE}.iso"
           curl --fail --location --silent --show-error --continue-at - --retry 5 --retry-delay 5 --retry-all-errors \
             --connect-timeout 30 --max-time 1800 "$ISO_URL" -o "$iso_img"
+          echo "VM timing phase=$phase seconds=$((SECONDS-phase_started))"
           test "$(stat -c %s "$iso_img")" = "$ISO_SIZE_BYTES"
-          echo "${ISO_SHA256}  $iso_img" | sha256sum -c -
+          # The bootstrap builds a generic GRUB disk without reading the ISO.
+          # The runner hashes the real ISO before QEMU can receive it.
+          phase=linux_efi_bootstrap; phase_started=$SECONDS
           mkdir -p evidence
           live_efi_disk=""
           live_efi_sha=""
@@ -1000,7 +1045,8 @@ jobs:
 
           role = os.environ["ROLE"]
           created = lifecycle.build_live_boot_efi_disk(
-              role, Path(os.environ["ISO_PATH"]), Path(os.environ["WORKDIR"])
+              role, Path(os.environ["ISO_PATH"]), Path(os.environ["WORKDIR"]),
+              extra_boot_args="noprompt",
           )
           expected = Path(os.environ["WORKDIR"]) / f"live-efi-{role}.img"
           if created != expected or not created.is_file() or created.is_symlink():
@@ -1011,6 +1057,8 @@ jobs:
             chmod 0444 "$live_efi_disk"
             live_efi_sha=$(sha256sum "$live_efi_disk" | awk '{print $1}')
           fi
+          echo "VM timing phase=$phase seconds=$((SECONDS-phase_started))"
+          phase=guest_preparation; phase_started=$SECONDS
           # Installing qemu-system-x86 can trigger udev rules that reset /dev/kvm to root:kvm 0660.
           if [[ -e /dev/kvm ]]; then
             sudo chmod 666 /dev/kvm || true
@@ -1034,6 +1082,7 @@ jobs:
           run_id="${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT:-1}"
           product_dir="$WORKDIR/product"
           unattended_password="Gaslux-$(head -c 16 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+          echo "::add-mask::$unattended_password"
           export UNATTENDED_PASSWORD="$unattended_password"
           test ! -e "$product_dir" && test ! -L "$product_dir"
           mkdir -m 0700 "$product_dir"
@@ -1155,13 +1204,75 @@ jobs:
           # Keep the harness transcript in the private disposable workspace.
           # Only the selected receipt fields are eligible for artifact upload.
           export GASLUX_RUN_LOG="$WORKDIR/lifecycle-run.log"
+          echo "VM timing phase=$phase seconds=$((SECONDS-phase_started))"
+          phase=lifecycle; phase_started=$SECONDS
+          linux_preparation_seconds=$((phase_started-preparation_started))
+          capture_args=()
+          if [[ "$BENCHMARK_TARGETED" == true ]]; then
+            capture_args+=(--save-targeted-checkpoint)
+          fi
           runner_rc=0
+          runner_started=$(python3 -c 'import time; print(time.monotonic())')
           set +e
           GASLUX_UNATTENDED_LINUX_PASSWORD="$UNATTENDED_PASSWORD" \
-            /usr/bin/python3 -I auto_tests/tools/gaslux_vm_lifecycle_runner.py "${runner_args[@]}" 2>&1 \
+            /usr/bin/python3 -I auto_tests/tools/gaslux_vm_lifecycle_runner.py "${runner_args[@]}" "${capture_args[@]}" 2>&1 \
             | tee "$GASLUX_RUN_LOG"
           runner_rc=${PIPESTATUS[0]}
           set -e
+          if [[ "$BENCHMARK_TARGETED" == true ]]; then
+            phase=targeted_benchmark; phase_started=$SECONDS
+            token=$(jq -er '.targeted_checkpoint_token | select(test("^[a-f0-9]{64}$"))' evidence/lifecycle-receipt.json)
+            transaction=$(jq -er '.pre_linux_checkpoint.transaction_id | select(test("^[a-f0-9]{32}$"))' evidence/lifecycle-receipt.json)
+            jq -e --arg target "$BENCHMARK_PHASE" '
+              any(.phases[]; .phase == $target and .verified)
+              and (if $target == "uninstall_and_rollback" then .post_uninstall_windows_verified
+                   elif $target == "update_and_reboot" then .update_evidence.verified
+                   elif $target == "windows_return_boot" then .windows_geometry_verified
+                   else true end)' evidence/lifecycle-receipt.json >/dev/null
+            # Same verified R2 media, ISO, seed and product in one private workspace.
+            mkdir -m 0700 -- "$WORKDIR/targeted"
+            targeted_rc=0
+            # This clock starts before spawning Python and includes validation,
+            # fresh overlay/OVMF preparation, real execution and teardown.
+            for sample in 1 2 3; do
+              warm_started=$(python3 -c 'import time; print(time.monotonic())')
+              GASLUX_UNATTENDED_LINUX_PASSWORD="$UNATTENDED_PASSWORD" \
+                /usr/bin/python3 -I auto_tests/tools/gaslux_vm_lifecycle_runner.py "${runner_args[@]}" \
+                --resume-targeted "$token" --checkpoint-transaction-id "$transaction" \
+                --target-phase "$BENCHMARK_PHASE" \
+                --evidence-dir "$WORKDIR/targeted/run-$sample" \
+                --receipt "$WORKDIR/targeted/sample-$sample.json" || targeted_rc=$?
+              python3 -c 'import sys, time; print(time.monotonic()-float(sys.argv[1]))' "$warm_started" \
+                >> "$WORKDIR/targeted/wall-seconds.jsonl"
+            done
+            jq -n --slurpfile cold evidence/lifecycle-receipt.json \
+              --slurpfile elapsed "$WORKDIR/targeted/wall-seconds.jsonl" \
+              --arg target "$BENCHMARK_PHASE" \
+              --argjson cold_started "$GASLUX_COLD_START" --argjson runner_started "$runner_started" \
+              --argjson windows_preparation_seconds "$WINDOWS_PREPARATION_SECONDS" \
+              --argjson linux_preparation_seconds "$linux_preparation_seconds" \
+              --slurpfile s1 "$WORKDIR/targeted/sample-1.json" \
+              --slurpfile s2 "$WORKDIR/targeted/sample-2.json" \
+              --slurpfile s3 "$WORKDIR/targeted/sample-3.json" '
+                ($cold[0].phases[] | select(.phase == $target).finished_at_seconds) as $cold_runner
+                | {distro: $cold[0].distro, acceleration: $cold[0].qemu_accel, phase: $target,
+                 cold_wall_seconds: ($runner_started - $cold_started + $cold_runner),
+                 cold_runner_seconds: $cold_runner,
+                 windows_preparation_seconds: $windows_preparation_seconds,
+                 linux_preparation_seconds: $linux_preparation_seconds,
+                 warm_samples: ([$s1[0],$s2[0],$s3[0]] | to_entries |
+                    map({wall_seconds: $elapsed[.key], runner_seconds: .value.elapsed_seconds,
+                         transfer_seconds: 0, targeted_verified: .value.targeted_verified,
+                         phases: [.value.phases[] | {phase, elapsed_seconds, verified}]}))}
+                | if all(.warm_samples[]; .targeted_verified) then
+                    .warm_median_seconds = ([.warm_samples[].wall_seconds] | sort | .[1])
+                    | .warm_vs_single_cold_reduction_pct =
+                        (100 * (1 - .warm_median_seconds / .cold_wall_seconds))
+                  else . end
+              ' > evidence/targeted-timing.json
+            cat evidence/targeted-timing.json
+            [[ "$targeted_rc" == 0 ]]
+          fi
           if [[ -n "$live_efi_disk" ]]; then
             test -f "$live_efi_disk" && test ! -L "$live_efi_disk"
             test "$(sha256sum "$live_efi_disk" | awk '{print $1}')" = "$live_efi_sha"
@@ -1254,6 +1365,7 @@ jobs:
         run: |
           jq '{
             schema, run_id, candidate_head, base_sha, distro, firmware, status,
+            elapsed_seconds, qemu_accel, qemu_accel_confirmed,
             full_lifecycle_verified, pre_linux_checkpoint_verified, pre_linux_checkpoint_blocker,
             linux_child_overlay_blocker, network_isolation_verified, windows_geometry_verified,
             post_uninstall_windows_verified, installer_iso_provenance,
@@ -1264,12 +1376,17 @@ jobs:
             }),
             phases: [.phases[] | {phase, executed, verified, skip_reason, missing_markers, failure_diagnosis, exit_code, elapsed_seconds}]
           }' evidence/lifecycle-receipt.json > evidence/lifecycle-public-receipt.json
+          if [[ -f evidence/targeted-timing.json ]]; then
+            cp evidence/targeted-timing.json evidence/
+          fi
       - name: Upload lifecycle receipt only
         if: always() && hashFiles('evidence/lifecycle-receipt.json') != ''
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: gaslux-lifecycle-receipt-${{ matrix.role }}-${{ matrix.platform }}
-          path: evidence/lifecycle-public-receipt.json
+          path: |
+            evidence/lifecycle-public-receipt.json
+            evidence/targeted-timing.json
           if-no-files-found: error
           retention-days: 14
       - name: Require full_lifecycle_verified=true (fail closed)

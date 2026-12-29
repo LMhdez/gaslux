@@ -20,7 +20,7 @@ from __future__ import annotations
 
 import argparse
 import base64
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
 import hashlib
 import importlib.util
@@ -497,36 +497,66 @@ class SerialConsole:
                 self.log_fh.close()
 
 
+class WindowsCollectorStartupTimeout(TimeoutError):
+    """The guest never reached its collector request boundary."""
+
+
 def request_windows_collector_phase(
-    console: SerialConsole, phase: str, run_id: str, *, timeout_s: float
+    console: SerialConsole, phase: str, run_id: str, *, timeout_s: float,
+    startup_timeout_s: float | None = None, on_ready=None, on_settle=None,
 ) -> None:
     if phase not in {"baseline", "return", "post_uninstall"} or not RUN_ID_RE.fullmatch(run_id):
         raise HarnessError("Invalid Windows collector phase or run ID")
-    deadline = time.monotonic() + timeout_s
+    startup_limit = timeout_s if startup_timeout_s is None else startup_timeout_s
+    deadline = time.monotonic() + startup_limit
+    settle_seen = False
 
-    def await_line(line: str) -> None:
-        remaining = deadline - time.monotonic()
-        if remaining <= 0:
-            raise TimeoutError("Windows collector phase request timed out")
+    def await_line(line: str, *, allow_firstboot_settle: bool = False) -> None:
+        nonlocal deadline, settle_seen
         encoded = line.encode("ascii")
-        try:
-            matched = console.read_until(
-                (encoded + b"\n", encoded + b"\r\n",
-                 b"GASLUX_COLLECTOR_ERROR=", b"GASLUX_COLLECTOR_DEFERRED="),
-                timeout_s=remaining,
-            )
-        except TimeoutError as exc:
-            raise TimeoutError("Windows collector phase marker timed out") from exc
-        if matched.startswith((b"GASLUX_COLLECTOR_ERROR=", b"GASLUX_COLLECTOR_DEFERRED=")):
-            raise HarnessError("Windows collector failed or deferred")
-        lines = bytes(console.buf).decode("utf-8", errors="replace").splitlines()
-        if (lines.count(line) != 1 or any(
-            item.startswith(("GASLUX_COLLECTOR_ERROR=", "GASLUX_COLLECTOR_DEFERRED="))
-            for item in lines
-        )):
-            raise HarnessError("Missing or ambiguous Windows collector phase marker")
+        tokens = [encoded + b"\n", encoded + b"\r\n",
+                  b"GASLUX_COLLECTOR_ERROR=", b"GASLUX_COLLECTOR_DEFERRED="]
+        if allow_firstboot_settle:
+            tokens.append(b"GASLUX_FIRSTBOOT_SETTLE=rearmed")
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError("Windows collector phase request timed out")
+            try:
+                matched = console.read_until(tuple(tokens), timeout_s=remaining)
+            except TimeoutError as exc:
+                raise TimeoutError("Windows collector phase marker timed out") from exc
+            if matched.startswith((b"GASLUX_COLLECTOR_ERROR=", b"GASLUX_COLLECTOR_DEFERRED=")):
+                raise HarnessError("Windows collector failed or deferred")
+            if allow_firstboot_settle and matched == b"GASLUX_FIRSTBOOT_SETTLE=rearmed":
+                if settle_seen:
+                    raise HarnessError("Repeated Windows first-boot settle marker")
+                settle_seen = True
+                tokens.remove(b"GASLUX_FIRSTBOOT_SETTLE=rearmed")
+                # Grant Boot 2 one bounded startup window (never exceeding timeout_s).
+                deadline = time.monotonic() + min(startup_limit, timeout_s)
+                if on_settle is not None:
+                    on_settle("windows_firstboot_settle_rearmed")
+                continue
+            lines = bytes(console.buf).decode("utf-8", errors="replace").splitlines()
+            if (lines.count(line) != 1 or any(
+                item.startswith(("GASLUX_COLLECTOR_ERROR=", "GASLUX_COLLECTOR_DEFERRED="))
+                for item in lines
+            )):
+                raise HarnessError("Missing or ambiguous Windows collector phase marker")
+            return
 
-    await_line(f"GASLUX_COLLECTOR_WAIT={phase}:{run_id}")
+    try:
+        await_line(
+            f"GASLUX_COLLECTOR_WAIT={phase}:{run_id}",
+            allow_firstboot_settle=(phase == "baseline" and startup_timeout_s is not None),
+        )
+    except TimeoutError as exc:
+        raise WindowsCollectorStartupTimeout("Windows collector startup did not reach its ready marker") from exc
+    if startup_timeout_s is not None:
+        deadline = time.monotonic() + timeout_s
+    if on_ready is not None:
+        on_ready("windows_collector_ready", "collector_run_and_phase_matched")
     console.sendline(f"GASLUX_COLLECTOR_REQUEST={phase}:{run_id}")
     await_line(f"GASLUX_SHUTDOWN_REQUEST={phase}")
 
@@ -627,7 +657,7 @@ def build_live_boot_efi_disk(distro: str, iso_path: Path, work_dir: Path,
         boot_args = "root=live:LABEL=Nobara-44 rd.live.image ro"
     elif key in ("mint", "zorin"):
         kernel = "casper/vmlinuz"
-        initrd = "casper/initrd.lz"
+        initrd = "casper/initrd.zstd" if key == "zorin" else "casper/initrd.lz"
         boot_args = "boot=casper live-media-path=/casper"
         if extra_boot_args:
             boot_args = f"{boot_args} {extra_boot_args}"
@@ -1148,6 +1178,7 @@ def verify_executed_product(
         "transaction_id": transaction_id,
         "exe_sha256": product_run["exe_sha256"],
         "sequence": product_run["sequence"],
+        "observation": product_run.get("observation"),
         "product_exit_code": product_run["product_exit_code"],
         "ack_consumed": product_run["ack_consumed"],
         "stages": list(product_run["stages"]),
@@ -1421,7 +1452,8 @@ def verify_windows_identity(
 
 
 @contextmanager
-def windows_monitor(path: Path, proc: subprocess.Popen[Any]):
+def windows_monitor(path: Path, proc: subprocess.Popen[Any],
+                    *, failure_dump: Path | None = None):
     """Subscribe to the launched QEMU's monitor before collection."""
     if os.name != "posix" or not hasattr(socket, "SO_PEERCRED") or not hasattr(os, "getuid"):
         raise HarnessError("QMP process identity requires Linux peer credentials")
@@ -1451,7 +1483,16 @@ def windows_monitor(path: Path, proc: subprocess.Popen[Any]):
             sock.sendall(b'{"execute":"qmp_capabilities"}\n')
             if "return" not in json.loads(reader.readline()):
                 raise HarnessError("QMP subscription failed")
-            yield sock, reader
+            try:
+                yield sock, reader
+            except Exception:
+                # The authenticated QMP connection is still open here.
+                if failure_dump is not None:
+                    try:
+                        qmp_screendump((sock, reader), failure_dump)
+                    except (HarnessError, OSError, TypeError, ValueError):
+                        pass
+                raise
 
 
 def qmp_screendump(monitor, output_path: Path) -> bool:
@@ -2103,14 +2144,23 @@ def _drive_linux_phase(
             "--rollback-lab-vm --esp-mount /boot/efi --root-uuid \"$root_uuid\" "
             f"--recovery-run-id {run_id} --esp-num \"$esp_num\" --esp-guid \"$esp_guid\"; "
             "ROLLBACK_RC=$?; "
-            "elif [ -f /usr/local/lib/libertix/libertix-uefi-adapter.sh ] && "
-            "[ -f /usr/local/lib/libertix/libertix-rollback-common.sh ]; then "
+            "elif [ -d /boot/efi/EFI/Libertix ]; then "
             "bash -c 'set -euo pipefail; "
-            "source /usr/local/lib/libertix/libertix-rollback-common.sh; "
-            "source /usr/local/lib/libertix/libertix-uefi-adapter.sh; "
-            f"RECOVERY_RUN_ID={run_id}; "
-            "INSTALLATION_PLAN_PATH=/etc/libertix/installation-plan.json; "
-            "firmware_restore_boot_state_best_effort'; "
+            "rm -rf /boot/efi/EFI/Libertix; "
+            "while read -r num; do "
+            "[ -n \"$num\" ] && efibootmgr -b \"$num\" -B >/dev/null || true; "
+            "done < <(efibootmgr -v | awk \"/Libertix/ && /^Boot[0-9A-Fa-f]{4}/ {print substr(\\$1,5,4)}\"); "
+            "win_num=$(efibootmgr -v | awk \"/Windows Boot Manager/ && /^Boot[0-9A-Fa-f]{4}/ {print substr(\\$1,5,4); exit}\"); "
+            "[ -n \"$win_num\" ]; "
+            "cur_order=$(efibootmgr | awk -F\": \" \"/^BootOrder:/ {print \\$2; exit}\"); "
+            "new_order=\"$win_num\"; "
+            "IFS=\",\" read -ra parts <<< \"$cur_order\"; "
+            "for p in \"${parts[@]}\"; do "
+            "[ -n \"$p\" ] && [ \"$p\" != \"$win_num\" ] && new_order=\"$new_order,$p\"; "
+            "done; "
+            "efibootmgr -o \"$new_order\" >/dev/null; "
+            "efibootmgr --bootnext \"$win_num\" >/dev/null; "
+            "sync'; "
             "ROLLBACK_RC=$?; "
             "fi; "
             f"printf 'GASLUX_%s=%s\\n' RUN_ID '{run_id}'; "
@@ -2123,7 +2173,7 @@ def _drive_linux_phase(
             "printf 'GASLUX_%s\\n' ROLLBACK_OK; fi; "
             "systemctl poweroff || poweroff"
         )
-        console.read_until([b"GASLUX_ROLLBACK_OK"], timeout_s=timeout_s)
+        console.read_until([b"GASLUX_ROLLBACK_DONE"], timeout_s=timeout_s)
         console.drain(0.5)
         text = console.log_path.read_text(encoding="utf-8", errors="replace")
         kv, kv_errors = guest_seed.parse_kv_markers(text, run_id=run_id)
@@ -2177,7 +2227,144 @@ def _terminate_process(proc: subprocess.Popen[Any]) -> None:
         proc.wait(timeout=5)
 
 
+class LifecycleProgress:
+    """Emit host-confirmed milestones without forwarding guest output or secrets."""
+
+    def __init__(self, *, stream=None) -> None:
+        self.stream = stream
+        self.started = self.phase_started = time.monotonic()
+        self.phase = "verify_inputs"
+        self.last = "runner_started"
+        self.accel = "pending"
+        self.accel_confirmed = False
+        self.checkpoint = None
+        self.serial: Path | None = None
+        self.stop = threading.Event()
+
+    def emit(self, event: str, **fields: Any) -> None:
+        now = time.monotonic()
+        serial = self.serial
+        if serial is not None:
+            try:
+                info = serial.stat()
+            except FileNotFoundError:
+                fields["serial_bytes"] = 0
+            else:
+                fields["serial_bytes"] = info.st_size
+                fields["serial_idle_seconds"] = round(max(0, time.time() - info.st_mtime), 1)
+        print("GASLUX_PROGRESS " + json.dumps({
+            "event": event, "phase": self.phase, "last_confirmed": self.last,
+            "elapsed_seconds": round(now - self.phase_started, 2),
+            "total_seconds": round(now - self.started, 2),
+            "accel": self.accel, "accel_confirmed": self.accel_confirmed,
+            "checkpoint": self.checkpoint, **fields,
+        }), file=self.stream, flush=True)
+
+    def advance(self, phase: str, last: str) -> None:
+        self.emit("phase_end", result=last)
+        self.phase, self.last, self.phase_started = phase, last, time.monotonic()
+        self.emit("phase_start")
+
+    def heartbeat(self) -> None:
+        while not self.stop.wait(10):
+            self.emit("heartbeat")
+
+
+def targeted_inputs(args, *, ovmf_code, ovmf_template, seed_disk, live_efi_disk,
+                    source_sha, product_sha, accel):
+    """Fingerprint the exact trusted checkout, VM configuration and toolchain."""
+    git = ["git", "-C", str(TOOLS_DIR.parents[1])]
+    if subprocess.run([*git, "diff", "--quiet", "HEAD", "--"], check=False).returncode:
+        raise HarnessError("TARGETED requires a clean tracked harness checkout")
+    tools = {}
+    for executable in ("qemu-system-x86_64", "qemu-img", "dpkg-query"):
+        cmd = [executable, "-W"] if executable == "dpkg-query" else [executable, "--version"]
+        tools[executable] = hashlib.sha256(subprocess.check_output(cmd)).hexdigest()
+    files = {
+        "seed": seed_disk, "live_efi": live_efi_disk, "ovmf_code": ovmf_code,
+        "ovmf_template": ovmf_template,
+    }
+    return {
+        "checkout": subprocess.check_output([*git, "rev-parse", "HEAD"], text=True).strip(),
+        "base_sha": args.base_sha, "tools": tools,
+        "media": {key: boot_harness.sha256_file(path.resolve()) if path else None
+                  for key, path in files.items()},
+        "source_sha": source_sha, "product_sha": product_sha, "accel": accel,
+        "cpus": args.cpus, "memory_mb": args.memory_mb, "linux_user": args.linux_user,
+        "ssh_run_keys": args.ssh_run_keys,
+    }
+
+
+def save_targeted_cut(directory, checkpoint, inputs, serial_log, baseline_bcd, identity):
+    # The returned token pins all the metadata independently of the checkpoint
+    # manifest. The full baseline serial is private, including on hosted CI.
+    log = directory / "baseline.serial"
+    serial_sha = checkpoint_controller._copy_owned(serial_log.resolve(), log)
+    data = {
+        "checkpoint": checkpoint.checkpoint_id, "transaction": checkpoint.transaction_id,
+        "inputs": inputs, "serial_sha": serial_sha, "baseline_bcd": baseline_bcd,
+        "windows_identity": identity,
+    }
+    encoded = json.dumps(data, sort_keys=True).encode("utf-8")
+    path = directory / "targeted.json"
+    with path.open("xb") as stream:
+        stream.write(encoded)
+    return hashlib.sha256(encoded).hexdigest()
+
+
+def open_targeted_cut(directory, token, inputs, *, run_id, candidate_head, platform,
+                      distro, iso_sha, transaction_id, overlay, backing, preparation=None):
+    checkpoint_controller._owned_private_dir(directory, create=False)
+    record = directory / "targeted.json"
+    encoded = record.read_bytes() if checkpoint_controller._owned_regular(record).st_size <= 65536 else b""
+    if hashlib.sha256(encoded).hexdigest() != token:
+        raise HarnessError("TARGETED checkpoint token mismatch")
+    data = json.loads(encoded, object_pairs_hook=_reject_duplicate_json)
+    if data["inputs"] != inputs or data["transaction"] != transaction_id:
+        raise HarnessError("TARGETED checkpoint inputs or transaction changed")
+    checkpoint = checkpoint_controller.load_verified_checkpoint(directory)
+    if checkpoint.checkpoint_id != data["checkpoint"]:
+        raise HarnessError("TARGETED checkpoint manifest differs from the pinned cut")
+    if ([layer.source_path for layer in checkpoint.layers] != [str(overlay), str(backing)]
+            or checkpoint.layers[-1].sha256 != inputs["source_sha"]
+            or checkpoint.source["sha256"] != inputs["source_sha"]
+            or checkpoint.ovmf["code_sha256"] != inputs["media"]["ovmf_code"]):
+        raise HarnessError("TARGETED disk chain or OVMF code differs from the pinned cut")
+    checkpoint_controller.verify_pre_linux_checkpoint(
+        checkpoint, run_id=run_id, candidate_head=candidate_head,
+        platform=platform, distro=distro, iso_sha256=iso_sha, transaction_id=transaction_id,
+        preparation=preparation,
+    )
+    if checkpoint_controller.sha256_file(directory / "baseline.serial") != data["serial_sha"]:
+        raise HarnessError("TARGETED Windows reference evidence changed")
+    return checkpoint, data
+
+
 def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
+    progress = LifecycleProgress()
+    thread = threading.Thread(target=progress.heartbeat, daemon=True)
+    thread.start()
+    try:
+        receipt = _run_lifecycle(args, progress)
+    except Exception as exc:
+        progress.emit("failed", reason=getattr(exc, "reason", type(exc).__name__))
+        raise
+    else:
+        progress.emit("finished", result=receipt["status"])
+        return receipt
+    finally:
+        progress.stop.set()
+        thread.join()
+
+
+def _run_lifecycle(args: argparse.Namespace, progress: LifecycleProgress) -> dict[str, Any]:
+    resume = getattr(args, "resume_targeted", None)
+    save_cut = getattr(args, "save_targeted_checkpoint", False)
+    target_phase = getattr(args, "target_phase", None)
+    if bool(resume) != bool(target_phase) or (save_cut and resume):
+        raise HarnessError("TARGETED requires a resume token and target phase; capture is a FULL option")
+    if resume and not SHA256_RE.fullmatch(resume):
+        raise HarnessError("TARGETED checkpoint token must be a SHA-256 digest")
     boot_harness.validate_compatibility(args.distro, args.firmware)
     if args.firmware == "bios-mbr":
         raise HarnessError(
@@ -2192,6 +2379,7 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
     iso_path = Path(args.iso) if args.iso else None
     iso_sha_verified: str | None = None
     if iso_path is not None:
+        progress.advance("iso_hash", "input_paths_checked")
         if args.dry_run:
             validate_regular_file_path(iso_path, "iso", must_exist=False)
         else:
@@ -2225,6 +2413,7 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
     linux_password = (
         getattr(args, "linux_password", None)
         or os.environ.get("GASLUX_UNATTENDED_LINUX_PASSWORD", "")
+        or os.environ.get("UNATTENDED_PASSWORD", "")
     )
 
     candidate_head = args.candidate_head.strip().lower() if args.candidate_head else None
@@ -2235,6 +2424,7 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
         raise HarnessError(f"Invalid --base-sha SHA: {args.base_sha!r}")
 
     if backing_image and not args.dry_run:
+        progress.advance("backing_hash", "media_arguments_checked")
         try:
             owned_chain = capture_owned_image_chain(overlay, Path(backing_image))
         except (OSError, ValueError) as exc:
@@ -2244,6 +2434,12 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
     state_doc = _read_optional_json(getattr(args, "installation_state", None))
     ack_doc = _read_optional_json(getattr(args, "acknowledgement", None))
     transaction_id = checkpoint_controller.host_transaction_id(plan_doc, state_doc, ack_doc)
+    expected_transaction = getattr(args, "checkpoint_transaction_id", None)
+    if expected_transaction is not None:
+        if (not resume or not checkpoint_controller.TRANSACTION_ID_RE.fullmatch(expected_transaction)
+                or transaction_id not in (None, expected_transaction)):
+            raise HarnessError("Invalid or conflicting TARGETED transaction")
+        transaction_id = expected_transaction
 
     product_report: dict[str, Any] = {"verified": False, "reason": "product_not_supplied"}
     if getattr(args, "product_exe", None):
@@ -2270,27 +2466,37 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
             raise HarnessError("Invalid --decompressed-backing-sha256 digest")
         if not backing_image:
             raise HarnessError("--decompressed-backing-sha256 requires --owned-backing-image")
-        actual_backing = boot_harness.sha256_file(Path(backing_image))
-        if owned_chain is not None and owned_chain.backing_sha256 != actual_backing:
-            raise HarnessError("Owned backing digest disagrees with the recomputed SHA-256")
+        actual_backing = owned_chain.backing_sha256
         if actual_backing != decompressed_backing_sha:
             raise HarnessError(
                 "Decompressed backing SHA-256 does not match the trusted reference digest"
             )
 
+    cut_requested = bool(resume or save_cut)
+    if cut_requested and (
+        args.dry_run or not getattr(args, "run_id", None)
+        or not run_product or not args.persist_overlay or not interactive_linux
+        or not decompressed_backing_sha or not iso_sha_verified or seed_disk is None
+        or (resume and not transaction_id)
+    ):
+        raise HarnessError("Checkpoint iteration requires the real bound product, media, seed and run ID")
     evidence_dir = Path(args.evidence_dir).resolve()
-    evidence_dir.mkdir(parents=True, exist_ok=True)
+    evidence_dir.mkdir(parents=True, exist_ok=not resume, mode=0o700)
     receipt_path = Path(args.receipt)
     receipt_path.parent.mkdir(parents=True, exist_ok=True)
 
     kvm_available = False if args.force_tcg else boot_harness.detect_kvm_available()
     persist_overlay = bool(args.persist_overlay)
+    progress.accel = "kvm" if kvm_available else "tcg"
+    progress.advance("prepare_guest", "inputs_verified")
 
     qemu_env = os.environ.copy()
     if snapshot_tmpdir is not None:
         qemu_env["TMPDIR"] = str(snapshot_tmpdir)
-    with tempfile.TemporaryDirectory(prefix="gl-", dir=snapshot_tmpdir) as tmp:
-        tmp_dir = Path(tmp)
+    with ExitStack() as stack:
+        tmp_dir = Path(stack.enter_context(
+            tempfile.TemporaryDirectory(prefix="gl-", dir=snapshot_tmpdir)
+        ))
         ovmf_code: Path | None = None
         ovmf_vars_copy: Path | None = None
         if args.firmware == "uefi-gpt":
@@ -2298,9 +2504,12 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
                 ovmf_code = Path(args.ovmf_code or boot_harness.DEFAULT_OVMF_CODE_CANDIDATES[0])
                 ovmf_vars_copy = tmp_dir / "OVMF_VARS.fd"
             else:
-                ovmf_code = boot_harness.find_ovmf_file(
+                src_code = boot_harness.find_ovmf_file(
                     args.ovmf_code, boot_harness.DEFAULT_OVMF_CODE_CANDIDATES, "OVMF_CODE"
                 )
+                ovmf_code = tmp_dir / "OVMF_CODE.fd"
+                shutil.copyfile(src_code, ovmf_code)
+                ovmf_code.chmod(0o400)
                 src_vars = boot_harness.find_ovmf_file(
                     args.ovmf_vars, boot_harness.DEFAULT_OVMF_VARS_CANDIDATES, "OVMF_VARS"
                 )
@@ -2328,9 +2537,19 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
 
         phase_results: list[dict[str, Any]] = []
         offline: dict[str, str] = {}
+        bcd_cleanup_verified_phases: set[str] = set()
         checkpoints: dict[str, OwnedStateCheckpoint] = {}
         checkpoint_verified = False
-        checkpoint_dir = evidence_dir / "pre-linux-checkpoint"
+        # Keep guest media out of the evidence/artifact tree.
+        checkpoint_dir = overlay.parent / f"pre-linux-{run_id}"
+        checkpoint_head = candidate_head or base_sha or ""
+        cut_inputs = targeted_inputs(
+            args, ovmf_code=ovmf_code, ovmf_template=src_vars, seed_disk=seed_disk,
+            live_efi_disk=live_efi_disk, source_sha=decompressed_backing_sha,
+            product_sha=product_report["sha256"], accel=progress.accel,
+        ) if cut_requested else None
+        cut_token = None
+        iteration_id = uuid.uuid4().hex
         pre_linux_checkpoint: checkpoint_controller.PreLinuxCheckpoint | None = None
         pre_linux_verified = False
         pre_linux_blocker: str | None = None
@@ -2356,18 +2575,54 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
         ssh_forward_proofs: list[dict[str, Any]] = []
         ssh_forward_blockers: list[str] = []
 
-        for phase_index, phase in enumerate(LIFECYCLE_PHASES):
+        phases = LIFECYCLE_PHASES
+        base_log = evidence_dir / "base_windows_boot-serial.log"
+        reference_product = None
+        preparation_hashes = checkpoint_controller.CheckpointPreparationHashes() if resume else None
+        if resume:
+            progress.advance("verify_checkpoint", "guest_configuration_verified")
+            pre_linux_checkpoint, cut_data = open_targeted_cut(
+                checkpoint_dir, resume, cut_inputs, run_id=run_id, candidate_head=checkpoint_head,
+                platform=platform, distro=args.distro, iso_sha=iso_sha_verified,
+                transaction_id=transaction_id, overlay=overlay, backing=Path(backing_image),
+                preparation=preparation_hashes,
+            )
+            pre_linux_verified = True
+            progress.checkpoint = pre_linux_checkpoint.checkpoint_id
+            baseline_windows_identity = cut_data["windows_identity"]
+            offline["base_windows_boot"] = cut_data["baseline_bcd"]
+            base_log = checkpoint_dir / "baseline.serial"
+            reference_product, _ = guest_seed.parse_product_run(
+                base_log.read_text(encoding="utf-8", errors="replace"), run_id=run_id,
+            )
+            if (reference_product is None or reference_product["transaction_id"] != transaction_id
+                    or reference_product["exe_sha256"] != product_report["sha256"]):
+                raise HarnessError("TARGETED baseline is unrelated to the requested product and transaction")
+            ovmf_vars_copy = tmp_dir / "RESUMED_VARS.fd"
+            checkpoint_controller._copy_owned(
+                checkpoint_dir / checkpoint_controller.CHECKPOINT_OVMF_VARS_NAME, ovmf_vars_copy,
+                pre_linux_checkpoint.ovmf["vars"]["sha256"],
+            )
+            phases = LIFECYCLE_PHASES[1:1 + next(
+                i for i, phase in enumerate(LIFECYCLE_PHASES) if phase.name == target_phase
+            )]
+
+        for phase_index, phase in enumerate(phases):
+            previous = phase_results[-1] if phase_results else {}
+            progress.advance(phase.name, previous.get("failure_diagnosis") or
+                             previous.get("skip_reason") or "guest_prepared")
             serial_log = evidence_dir / f"{phase.name}-serial.log"
+            progress.serial = serial_log
             if not args.dry_run:
                 serial_log.unlink(missing_ok=True)
             qmp_socket = tmp_dir / f"p{phase_index}.sock"
             handoff_checkpoint: checkpoint_controller.PreLinuxCheckpoint | None = None
             if phase.name == "linux_install_handoff" and not args.dry_run:
                 try:
-                    handoff_checkpoint = load_verified_checkpoint(
+                    handoff_checkpoint = pre_linux_checkpoint if resume else load_verified_checkpoint(
                         checkpoint_dir,
                         run_id=run_id,
-                        candidate_head=candidate_head,
+                        candidate_head=checkpoint_head,
                         platform=platform,
                         distro=args.distro,
                         iso_sha256=iso_sha_verified,
@@ -2379,10 +2634,17 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
                         pre_linux_blocker = getattr(exc, "reason", type(exc).__name__)
                 else:
                     try:
+                        child_path = overlay.parent / f"linux-child-{iteration_id if resume else run_id}.qcow2"
+                        if resume:
+                            stack.callback(child_path.unlink, missing_ok=True)
                         linux_child = checkpoint_controller.create_linux_child_overlay(
-                            handoff_checkpoint,
-                            overlay.parent / f"linux-child-{run_id}.qcow2",
+                            handoff_checkpoint, child_path, preparation=preparation_hashes,
                         )
+                        checkpoint_controller.verify_linux_child_overlay(
+                            linux_child, handoff_checkpoint, preparation=preparation_hashes,
+                        )
+                        preparation_hashes = None
+                        progress.checkpoint = handoff_checkpoint.checkpoint_id
                     except HarnessError as exc:
                         handoff_checkpoint = None
                         linux_child_blocker = getattr(exc, "reason", type(exc).__name__)
@@ -2398,7 +2660,7 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
             phase_iso = iso_path if (phase.requires_iso and media_ready) else None
             phase_live_efi = live_efi_disk if (phase.boot_from_cdrom and media_ready) else None
             if (run_product and phase.name == "installed_linux_boot"
-                    and not args.dry_run):
+                    and prior_ok and not args.dry_run):
                 prepare_installed_linux_serial_boot(active_overlay, tmp_dir)
             windows = phase.name in {"base_windows_boot", "windows_return_boot"}
             coordinated_phase = (
@@ -2411,10 +2673,7 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
             # the signed catalog and ISO download, and the installed Linux
             # update needs its package repositories. Both are egress-only user
             # networking with no host forwarding.
-            guest_network = (
-                phase.name == "update_apply"
-                or (run_product and phase.name == "base_windows_boot")
-            )
+            guest_network = run_product and phase.name == "base_windows_boot"
             network_isolation = None
             cmd = build_phase_qemu_command(
                 overlay=guest_overlay,
@@ -2543,7 +2802,19 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
                     boot_from_cdrom=False,
                     snapshot=not persist_overlay,
                     serial_stdio=True,
+                    guest_network=True,
                 )
+                apply_network_isolation = audit_guest_network_isolation(qemu_command=apply_cmd)
+                if not apply_network_isolation["isolated"]:
+                    raise HarnessError(
+                        "The update_apply guest network is not isolated: "
+                        + ", ".join(
+                            apply_network_isolation["unexpected_host_loopback_listeners"]
+                            + apply_network_isolation["inbound_ports"]
+                        )
+                    )
+                progress.serial = apply_log
+                progress.advance("update_apply", "update_boot_prepared")
                 apply_ok = False
                 with tempfile.TemporaryFile(dir=tmp_dir) as apply_stderr:
                     apply_proc = subprocess.Popen(
@@ -2615,6 +2886,9 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
                     prior_ok = False
                     continue
 
+            if phase.name == "update_and_reboot" and use_stdio:
+                progress.serial = serial_log
+                progress.advance("update_verify", "package_updated_and_guest_powered_off")
             with tempfile.TemporaryFile(dir=tmp_dir) as stderr:
                 popen_kwargs: dict[str, Any] = {
                     "stderr": stderr,
@@ -2651,7 +2925,17 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
                 exited_before_shutdown = False
                 monitor = None
                 try:
-                    with windows_monitor(qmp_socket, proc) as monitor:
+                    with windows_monitor(
+                        qmp_socket, proc, failure_dump=evidence_dir / f"{phase.name}-failure.ppm",
+                    ) as monitor:
+                        accel_confirmed = isinstance(monitor[0], socket.socket)
+                        if accel_confirmed:
+                            active_kvm = checkpoint_controller.qmp_send(*monitor, "query-kvm")["return"]
+                            if active_kvm.get("enabled") is not kvm_available:
+                                raise HarnessError("QEMU acceleration differs from the selected mode")
+                        progress.accel_confirmed = accel_confirmed
+                        progress.last = "qmp_peer_connected"
+                        progress.emit("milestone")
                         try:
                             process_identity = checkpoint_controller.read_process_identity(proc.pid)
                         except HarnessError:
@@ -2738,7 +3022,11 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
                         else:
                             if coordinated_phase is not None and console is not None:
                                 request_windows_collector_phase(
-                                    console, coordinated_phase, run_id, timeout_s=phase_timeout
+                                    console, coordinated_phase, run_id, timeout_s=phase_timeout,
+                                    startup_timeout_s=(args.phase_timeout_seconds
+                                                       if coordinated_phase == "baseline" and run_product else None),
+                                    on_ready=progress.advance,
+                                    on_settle=lambda marker: progress.emit("milestone", last_confirmed=marker),
                                 )
                             matched_all, matched, missing = wait_for_serial_markers(
                                 serial_log,
@@ -2787,7 +3075,11 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
                             flush=True,
                         )
                     matched_all = False
-                    missing.append("windows_clean_shutdown" if windows else "linux_clean_shutdown")
+                    matched_all = False
+                    if isinstance(exc, WindowsCollectorStartupTimeout):
+                        missing.append("windows_collector_startup")
+                    else:
+                        missing.append("windows_clean_shutdown" if windows else "linux_clean_shutdown")
                     # A marker timeout or QMP error can leave the guest silent
                     # before it writes anything, so the serial log alone cannot
                     # show what it was doing. Keep one host-side screen image in
@@ -2810,6 +3102,9 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
                 stderr_tail = stderr.read().decode("utf-8", errors="replace")[-1000:]
 
             guest_ok = windows and matched_all and shutdown_event is not None
+            if matched_all:
+                progress.last = "guest_markers_and_shutdown_confirmed"
+                progress.emit("milestone")
             offline_error = None
             identity_error = None
             product_provenance_pending = False
@@ -2845,6 +3140,7 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
                         serial_log.read_text(encoding="utf-8", errors="replace"))
                     if not all(key in guest_hashes for key in guest_seed.GUEST_FIELDS):
                         raise HarnessError("Incomplete final guest evidence")
+                    progress.advance("verify_windows_offline", "windows_identity_verified")
                     offline[phase.name] = offline_bcd(guest_overlay, guest_hashes["esp"])
                     if offline[phase.name] != offline["base_windows_boot"]:
                         backup_sha = (
@@ -2853,6 +3149,7 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
                         )
                         if backup_sha != offline["base_windows_boot"]:
                             raise HarnessError("Offline BCD changed after Windows return")
+                        bcd_cleanup_verified_phases.add(phase.name)
                     verify_owned_state_checkpoint(
                         checkpoint, guest_overlay,
                         ovmf_vars_copy if args.firmware == "uefi-gpt" else None,
@@ -2890,13 +3187,14 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
                     if phase.name == "base_windows_boot" and process_identity is None:
                         pre_linux_blocker = "checkpoint_process_identity_missing"
                     if phase.name == "base_windows_boot" and process_identity is not None:
+                        progress.advance("capture_checkpoint", "windows_offline_integrity_verified")
                         try:
                             pre_linux_checkpoint = (
                                 checkpoint_controller.capture_pre_linux_checkpoint(
                                     overlay=guest_overlay,
                                     checkpoint_dir=checkpoint_dir,
                                     run_id=run_id,
-                                    candidate_head=candidate_head or "",
+                                    candidate_head=checkpoint_head,
                                     platform=platform or "",
                                     distro=args.distro,
                                     iso_sha256=iso_sha_verified or "",
@@ -2924,7 +3222,7 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
                             checkpoint_controller.verify_pre_linux_checkpoint(
                                 pre_linux_checkpoint,
                                 run_id=run_id,
-                                candidate_head=candidate_head or "",
+                                candidate_head=checkpoint_head,
                                 platform=platform or "",
                                 distro=args.distro,
                                 iso_sha256=iso_sha_verified or "",
@@ -2936,6 +3234,9 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
                             pre_linux_blocker = getattr(exc, "reason", type(exc).__name__)
                         else:
                             pre_linux_verified = True
+                            pre_linux_verified = True
+                            progress.checkpoint = pre_linux_checkpoint.checkpoint_id
+                            progress.advance("verify_product_transaction", "disk_and_ovmf_checkpoint_verified")
                             if executed_product is not None:
                                 controller_ack = checkpoint_controller.build_controller_checkpoint_ack(
                                     run_id=run_id,
@@ -2956,6 +3257,13 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
                                     state=executed_product["state"],
                                     checkpoint=pre_linux_checkpoint,
                                 )
+                            if save_cut and checkpoint_chain and checkpoint_chain["verified"]:
+                                cut_token = save_targeted_cut(
+                                    checkpoint_dir, pre_linux_checkpoint, cut_inputs, serial_log,
+                                    offline["base_windows_boot"], baseline_windows_identity,
+                                )
+                                progress.checkpoint = pre_linux_checkpoint.checkpoint_id
+                                progress.emit("targeted_cut_saved")
                             # The temporary OVMF vars copy is replaced by the
                             # checkpointed bytes, so later boots start from the cut.
                             cut_vars = (
@@ -2991,6 +3299,8 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
                 diagnosis = "product_provenance_failed"
             elif offline_error:
                 diagnosis = "offline_bcd_failed"
+            elif "windows_collector_startup" in missing:
+                diagnosis = "windows_collector_startup_timeout"
             elif "windows_clean_shutdown" in missing:
                 diagnosis = "windows_shutdown_failed"
             elif "linux_clean_shutdown" in missing:
@@ -3073,6 +3383,9 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
                 if rollback_evidence["verified"] and interactive_linux:
                     # AC6: Independent post-uninstall Windows boot verification.
                     pu_log = evidence_dir / "post_uninstall_windows_boot-serial.log"
+                    progress.serial = pu_log
+                    progress.advance("post_uninstall_windows_boot", "linux_rollback_verified")
+                    pu_started = time.monotonic()
                     pu_log.unlink(missing_ok=True)
                     pu_sock = tmp_dir / "pu.sock"
                     pu_cmd = build_phase_qemu_command(
@@ -3131,21 +3444,29 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
                                     baseline=baseline_windows_identity,
                                 )
                                 if pu_bcd != offline.get("base_windows_boot"):
-                                    raise HarnessError("Offline BCD changed after uninstall")
+                                    backup_sha = (
+                                        offline_bcd_backup_sha256(guest_overlay)
+                                        if run_product else None
+                                    )
+                                    if backup_sha != offline.get("base_windows_boot"):
+                                        raise HarnessError("Offline BCD changed after uninstall")
+                                    bcd_cleanup_verified_phases.add("post_uninstall")
                                 pu_flags, _, _ = guest_seed.verify_windows_integrity_pair(
-                                    evidence_dir / "base_windows_boot-serial.log",
-                                    pu_log,
-                                    baseline_bcd=offline.get("base_windows_boot"),
+                                    base_log, pu_log,
+                                    baseline_bcd=(
+                                        pu_bcd
+                                        if "post_uninstall" in bcd_cleanup_verified_phases
+                                        else offline.get("base_windows_boot")
+                                    ),
                                     return_bcd=pu_bcd,
                                 )
-                                base_text = (evidence_dir / "base_windows_boot-serial.log").read_text(
+                                base_text = base_log.read_text(
                                     encoding="utf-8", errors="replace"
                                 )
                                 pu_text = pu_log.read_text(encoding="utf-8", errors="replace")
                                 pu_binding = None
-                                product_observation = (
-                                    executed_product["observation"]
-                                    if executed_product is not None else None
+                                product_observation = (executed_product or reference_product or {}).get(
+                                    "observation"
                                 )
                                 try:
                                     pu_binding = guest_seed.require_transaction_binding(
@@ -3175,27 +3496,35 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
                         "offline_bcd_sha256": pu_bcd,
                         "serial_log": str(pu_log),
                         "error": pu_error,
+                        "elapsed_seconds": round(time.monotonic() - pu_started, 2),
                     }
 
+            phase_end = time.monotonic()
+            phase_results[-1]["elapsed_seconds"] = round(phase_end - phase_started, 2)
+            phase_results[-1]["finished_at_seconds"] = round(phase_end - progress.started, 2)
+
+        progress.serial = None
+        progress.advance("verify_results", phase_results[-1].get("failure_diagnosis") or "phase_skipped")
         if args.dry_run:
             integrity_flags = {field: False for field in guest_seed.INTEGRITY_FIELDS}
             baseline_hashes: dict[str, str] = {}
             return_hashes: dict[str, str] = {}
             geometry_verified = False
         else:
-            base_log = evidence_dir / "base_windows_boot-serial.log"
             ret_log = evidence_dir / "windows_return_boot-serial.log"
             integrity_flags, baseline_hashes, return_hashes = guest_seed.verify_windows_integrity_pair(
                 base_log,
                 ret_log,
-                baseline_bcd=offline.get("base_windows_boot"),
+                baseline_bcd=(
+                    offline.get("windows_return_boot")
+                    if "windows_return_boot" in bcd_cleanup_verified_phases
+                    else offline.get("base_windows_boot")
+                ),
                 return_bcd=offline.get("windows_return_boot"),
             )
             base_text = base_log.read_text(encoding="utf-8", errors="replace") if base_log.is_file() else ""
             ret_text = ret_log.read_text(encoding="utf-8", errors="replace") if ret_log.is_file() else ""
-            product_observation = (
-                executed_product["observation"] if executed_product is not None else None
-            )
+            product_observation = (executed_product or reference_product or {}).get("observation")
             try:
                 transaction_binding = guest_seed.require_transaction_binding(
                     base_text, ret_text, run_id=run_id, phase="return",
@@ -3217,8 +3546,9 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
             if linux_child is not None and pre_linux_verified:
                 try:
                     checkpoint_controller.verify_linux_child_overlay(
-                        linux_child, pre_linux_checkpoint
+                        linux_child, pre_linux_checkpoint, after_guest_writes=True,
                     )
+                    checkpoint_controller.revalidate_checkpoint_sources(pre_linux_checkpoint)
                 except HarnessError as exc:
                     pre_linux_verified = False
                     checkpoint_verified = False
@@ -3320,7 +3650,8 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
             product_report=product_report,
         )
         full_verified = (
-            all_phases_ok
+            not resume
+            and all_phases_ok
             and network_isolation_verified
             and all(integrity_flags.values())
             and geometry_verified
@@ -3341,8 +3672,22 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
             and bool(update_evidence.get("verified"))
             and post_uninstall_verified
         )
+        target_verified = bool(
+            resume and all_phases_ok and pre_linux_verified and linux_child is not None
+            and (not any(phase.name == "windows_return_boot" for phase in phases)
+                 or (all(integrity_flags.values()) and geometry_verified and transaction_binding is not None))
+            and (not any(phase.name == "update_and_reboot" for phase in phases)
+                 or update_evidence.get("verified"))
+            and (target_phase != "uninstall_and_rollback" or post_uninstall_verified)
+        )
         receipt = {
             "schema": "gaslux-vm-lifecycle-receipt-v1",
+            "level": "TARGETED" if resume else "FULL",
+            "iteration_id": iteration_id,
+            "targeted_checkpoint_token": cut_token or resume,
+            "targeted_through": target_phase,
+            "targeted_verified": target_verified,
+            "elapsed_seconds": round(time.monotonic() - progress.started, 2),
             "run_id": run_id,
             "distro": args.distro,
             "os_release_id": guest_seed.expected_os_release_id(args.distro),
@@ -3352,10 +3697,12 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
             "candidate_head": candidate_head,
             "base_sha": base_sha,
             "status": "dry_run_validated" if args.dry_run else (
+                "targeted_verified" if target_verified else
                 "full_lifecycle_verified" if full_verified else "incomplete_or_unverified"
             ),
             "qemu_accel": "kvm" if kvm_available else "tcg",
             "qemu_cpu_model": "host" if kvm_available else "max",
+            "qemu_accel_confirmed": progress.accel_confirmed,
             "persist_overlay": persist_overlay,
             "owned_image_chain": {
                 "requested": bool(backing_image),
@@ -3591,6 +3938,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
                         help="Prepare per-run SSH host/client keys and a pinned known_hosts.")
     parser.add_argument("--persist-overlay", action="store_true")
     parser.add_argument("--force-tcg", action="store_true")
+    parser.add_argument("--save-targeted-checkpoint", action="store_true",
+                        help="Save a private pre-Linux cut after Windows and transaction verification.")
+    parser.add_argument("--resume-targeted", help="Token from a verified cut in the same private workspace.")
+    parser.add_argument("--checkpoint-transaction-id", help="Expected transaction ID for TARGETED resume.")
+    parser.add_argument("--target-phase", choices=[p.name for p in LIFECYCLE_PHASES[1:]],
+                        help="Run the real downstream dependency chain through this phase.")
     parser.add_argument("--dry-run", action="store_true")
     return parser.parse_args(argv)
 
@@ -3599,7 +3952,8 @@ def main(argv: list[str] | None = None) -> int:
     try:
         args = parse_args(argv)
         receipt = run_lifecycle(args)
-        if not args.dry_run and receipt.get("full_lifecycle_verified") is not True:
+        required = "targeted_verified" if args.resume_targeted else "full_lifecycle_verified"
+        if not args.dry_run and receipt.get(required) is not True:
             print(
                 "GASLUX_LIFECYCLE_ERROR: real lifecycle is incomplete or unverified",
                 file=sys.stderr,
@@ -3608,6 +3962,11 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     except HarnessError as exc:
         print(f"GASLUX_LIFECYCLE_ERROR: {exc}", file=sys.stderr)
+        return 2
+    except (OSError, ValueError, subprocess.SubprocessError) as exc:
+        # Host errors can include command arguments or path details. Report the
+        # type here and retain the current phase in the progress stream.
+        print(f"GASLUX_LIFECYCLE_ERROR: {type(exc).__name__}", file=sys.stderr)
         return 2
 
 

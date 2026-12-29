@@ -153,6 +153,37 @@ def sha256_file(path: Path) -> str:
     return digest.hexdigest()
 
 
+class CheckpointPreparationHashes:
+    """Reuse SHA-256 reads within one pre-launch pass on owned files.
+
+    A changed file always fails the pass. Callers discard this object before
+    running the guest and perform independent verification after shutdown.
+    """
+
+    def __init__(self) -> None:
+        self._files: dict[Path, tuple[tuple[int, ...], str]] = {}
+
+    @staticmethod
+    def _identity(path: Path) -> tuple[int, ...]:
+        info = _owned_regular(path)
+        return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
+
+    def digest(self, path: Path) -> str:
+        # Windows ctime denotes creation time. Only reuse reads where Linux
+        # supplies inode change time, including on explicit mtime restoration.
+        if not sys.platform.startswith("linux"):
+            return sha256_file(path)
+        identity = self._identity(path)
+        previous = self._files.get(path)
+        if previous is not None:
+            _require(previous[0] == identity, "checkpoint_changed_during_preparation", str(path))
+            return previous[1]
+        digest = sha256_file(path)
+        _require(identity == self._identity(path), "checkpoint_changed_during_preparation", str(path))
+        self._files[path] = (identity, digest)
+        return digest
+
+
 def _copy_owned(source: Path, target: Path, expected_sha256: str | None = None) -> str:
     """Copy one owned file into the checkpoint directory and hash the copy."""
     _owned_regular(source)
@@ -1547,21 +1578,23 @@ def load_verified_checkpoint(directory: Path) -> PreLinuxCheckpoint:
     return checkpoint
 
 
-def verify_checkpoint_copies(checkpoint: PreLinuxCheckpoint) -> None:
-    """Re-hash every copy in the checkpoint directory."""
+def verify_checkpoint_copies(checkpoint: PreLinuxCheckpoint,
+                             *, preparation: CheckpointPreparationHashes | None = None) -> None:
+    """Verify every copy in the checkpoint directory."""
+    digest = preparation.digest if preparation else sha256_file
     _owned_private_dir(checkpoint.directory, create=False)
     for layer in checkpoint.layers:
         copy = checkpoint.directory / layer.copy_name
         if not copy.exists():
             raise CheckpointError("checkpoint_layer_missing", layer.copy_name)
-        if sha256_file(copy) != layer.sha256:
+        if digest(copy) != layer.sha256:
             raise CheckpointError("checkpoint_layer_changed", layer.copy_name)
     vars_entry = checkpoint.ovmf.get("vars")
     if vars_entry:
         copy = checkpoint.directory / str(vars_entry.get("copy_name", ""))
         if not copy.exists():
             raise CheckpointError("checkpoint_ovmf_missing", copy.name)
-        if sha256_file(copy) != vars_entry.get("sha256"):
+        if digest(copy) != vars_entry.get("sha256"):
             raise CheckpointError("checkpoint_ovmf_changed", copy.name)
 
 
@@ -1585,6 +1618,7 @@ def verify_pre_linux_checkpoint(
     distro: str,
     iso_sha256: str,
     transaction_id: str | None = None,
+    preparation: CheckpointPreparationHashes | None = None,
 ) -> dict[str, Any]:
     """Fail closed on any missing, divergent or unauthenticated manifestation."""
     _require(isinstance(checkpoint, PreLinuxCheckpoint), "checkpoint_missing")
@@ -1628,7 +1662,7 @@ def verify_pre_linux_checkpoint(
                  "checkpoint_transport_incomplete", name)
         if entry["used"]:
             _require(entry.get("verified") is True, "checkpoint_endpoint_unverified", name)
-    verify_checkpoint_copies(checkpoint)
+    verify_checkpoint_copies(checkpoint, preparation=preparation)
     revalidate_checkpoint_sources(checkpoint)
     return checkpoint.receipt()
 
@@ -1657,9 +1691,10 @@ class LinuxChildOverlay:
         }
 
 
-def create_linux_child_overlay(checkpoint: PreLinuxCheckpoint, child: Path) -> LinuxChildOverlay:
+def create_linux_child_overlay(checkpoint: PreLinuxCheckpoint, child: Path,
+                               *, preparation: CheckpointPreparationHashes | None = None) -> LinuxChildOverlay:
     """Create the child of the checkpoint copy; the Linux guest boots from it."""
-    verify_checkpoint_copies(checkpoint)
+    verify_checkpoint_copies(checkpoint, preparation=preparation)
     parent = checkpoint.directory / checkpoint.layers[0].copy_name
     _require(parent.resolve().parent == checkpoint.directory,
              "linux_child_parent_outside_checkpoint", str(parent))
@@ -1678,7 +1713,8 @@ def create_linux_child_overlay(checkpoint: PreLinuxCheckpoint, child: Path) -> L
              str(facts["backing_path"]))
     _require(facts["virtual_size"] == checkpoint.layers[0].virtual_size,
              "linux_child_size_mismatch", str(facts["virtual_size"]))
-    _require(sha256_file(parent) == checkpoint.layers[0].sha256,
+    digest = preparation.digest if preparation else sha256_file
+    _require(digest(parent) == checkpoint.layers[0].sha256,
              "linux_child_parent_changed")
     return LinuxChildOverlay(
         path=child,
@@ -1690,19 +1726,22 @@ def create_linux_child_overlay(checkpoint: PreLinuxCheckpoint, child: Path) -> L
     )
 
 
-def verify_linux_child_overlay(child: LinuxChildOverlay,
-                               checkpoint: PreLinuxCheckpoint) -> None:
-    """Re-validate the child chain before the Linux guest may use it."""
+def verify_linux_child_overlay(child: LinuxChildOverlay, checkpoint: PreLinuxCheckpoint,
+                               *, after_guest_writes: bool = False,
+                               preparation: CheckpointPreparationHashes | None = None) -> None:
+    """Verify ownership and backing, plus unchanged child bytes before boot."""
     info = _owned_regular(child.path)
     if (info.st_dev, info.st_ino) != child.identity:
         raise CheckpointError("linux_child_replaced", str(child.path))
     facts = read_qcow2_header(child.path)
     if facts["backing_path"] != str(checkpoint.directory / checkpoint.layers[0].copy_name):
         raise CheckpointError("linux_child_backing_mismatch", str(facts["backing_path"]))
-    # The child overlay is legitimately modified by the Linux guest, so its
-    # sha256 is not re-checked here.  Identity and backing path are still
-    # validated above; verify_checkpoint_copies guards the Windows baseline.
-    verify_checkpoint_copies(checkpoint)
+    if facts["virtual_size"] != child.virtual_size:
+        raise CheckpointError("linux_child_size_mismatch", str(facts["virtual_size"]))
+    if not after_guest_writes and sha256_file(child.path) != child.sha256:
+        raise CheckpointError("linux_child_changed", str(child.path))
+    _require(not (after_guest_writes and preparation), "checkpoint_post_boot_requires_fresh_hash")
+    verify_checkpoint_copies(checkpoint, preparation=preparation)
 
 
 def host_plan_binds_transaction(plan: dict[str, Any] | None, transaction_id: str | None) -> bool:
@@ -2048,3 +2087,898 @@ def host_transaction_id(plan: dict[str, Any] | None,
     if ack_id != plan_id:
         return None
     return plan_id
+
+
+# --------------------------------------------------------------------------
+# Portable checkpoint export/import, R2 free-tier quota, and retention
+# --------------------------------------------------------------------------
+PORTABLE_CHECKPOINT_SCHEMA = "gaslux-vm-portable-checkpoint-v1"
+PORTABLE_MANIFEST_NAME = "portable-manifest.json"
+LOCAL_IDENTITY_SCHEMA = "gaslux-vm-local-checkpoint-identity-v1"
+LOCAL_IDENTITY_NAME = "local-identity.json"
+CHECKPOINT_R2_PREFIX = "gaslux-checkpoints/"
+R2_FREE_TIER_STORAGE_BYTES = 10_000_000_000  # 10 GB decimal (conservative)
+R2_FREE_TIER_CLASS_A_OPS = 1_000_000
+R2_FREE_TIER_CLASS_B_OPS = 10_000_000
+PORTABLE_MAX_EXTRACTED_BYTES_DEFAULT = 256 * 1024 * 1024 * 1024  # 256 GiB cap
+PORTABLE_OPTIONAL_FILES = frozenset({"targeted.json", "baseline.serial"})
+PORTABLE_LAYER_NAME_RE = re.compile(r"^layer-(?:[0-9]|1[0-5])\.qcow2$")
+PORTABLE_DELETABLE_KEY_RE = re.compile(
+    r"^[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)*\.(?:tar\.zst|tar|meta\.json)$"
+)
+PORTABLE_PROTECTED_SUBSTRINGS = (
+    "windows", "win11", "win10", "winre", "golden", "base-image", "base_image",
+)
+
+
+def _canonical_json_bytes(payload: dict[str, Any]) -> bytes:
+    return json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
+
+
+def _portable_content_id(body: dict[str, Any]) -> str:
+    return hashlib.sha256(_canonical_json_bytes(body)).hexdigest()
+
+
+def _is_allowed_portable_member(name: str) -> bool:
+    if not name or "/" in name or "\\" in name or name in (".", ".."):
+        return False
+    if name in (PORTABLE_MANIFEST_NAME, CHECKPOINT_MANIFEST_NAME, CHECKPOINT_OVMF_VARS_NAME):
+        return True
+    if name in PORTABLE_OPTIONAL_FILES:
+        return True
+    return PORTABLE_LAYER_NAME_RE.fullmatch(name) is not None
+
+
+def _require_zstd() -> str:
+    binary = shutil.which("zstd")
+    if not binary:
+        raise CheckpointError("portable_zstd_missing")
+    return binary
+
+
+def _write_private_json(path: Path, payload: dict[str, Any]) -> str:
+    encoded = (json.dumps(payload, indent=2, sort_keys=True) + "\n").encode("utf-8")
+    fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW, 0o600)
+    try:
+        written = 0
+        while written < len(encoded):
+            written += os.write(fd, encoded[written:])
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+    return hashlib.sha256(encoded).hexdigest()
+
+
+def _record_local_file_identity(path: Path, copy_name: str, expected_sha256: str) -> dict[str, Any]:
+    info = _owned_regular(path)
+    actual_sha = sha256_file(path)
+    _require(actual_sha == expected_sha256, "portable_file_sha256_mismatch", copy_name)
+    return {
+        "copy_name": copy_name,
+        "dev": info.st_dev,
+        "ino": info.st_ino,
+        "size": info.st_size,
+        "sha256": actual_sha,
+    }
+
+
+def export_portable_checkpoint(
+    checkpoint: PreLinuxCheckpoint,
+    bundle_path: Path,
+    *,
+    compression: str = "zstd",
+    zstd_level: int = 3,
+    include_targeted_metadata: bool = True,
+    verify_sources: bool = True,
+    clock=time.monotonic,
+) -> dict[str, Any]:
+    """Export an intact checkpoint into a deterministic, content-addressed bundle.
+
+    Preserves the original manifest verbatim (including original dev/ino and
+    source paths as provenance) and computes a portable content_id independent
+    of the local filesystem inodes where the bundle will later be imported.
+    """
+    import io
+    import tarfile
+
+    t_start = clock()
+    _require(isinstance(checkpoint, PreLinuxCheckpoint), "checkpoint_missing")
+    _require(compression in ("zstd", "none"), "portable_compression_invalid", str(compression))
+    _require(isinstance(zstd_level, int) and 1 <= zstd_level <= 19,
+             "portable_compression_level_invalid", str(zstd_level))
+    _require(bundle_path.is_absolute() and not bundle_path.is_symlink(),
+             "portable_bundle_path_invalid", str(bundle_path))
+    _require(not bundle_path.exists(), "portable_bundle_exists", str(bundle_path))
+    _owned_private_dir(bundle_path.parent, create=False)
+    _require(checkpoint.computed_id() == checkpoint.checkpoint_id,
+             "checkpoint_id_mismatch", checkpoint.checkpoint_id)
+
+    t_verify_start = clock()
+    verify_checkpoint_copies(checkpoint)
+    if verify_sources:
+        revalidate_checkpoint_sources(checkpoint)
+    verify_seconds = round(clock() - t_verify_start, 4)
+
+    content_files: list[dict[str, Any]] = []
+    entries_to_pack: list[tuple[str, Path]] = []
+
+    manifest_path = checkpoint.directory / CHECKPOINT_MANIFEST_NAME
+    manifest_info = _owned_regular(manifest_path)
+    manifest_sha = sha256_file(manifest_path)
+    content_files.append({
+        "name": CHECKPOINT_MANIFEST_NAME,
+        "role": "manifest",
+        "size": manifest_info.st_size,
+        "sha256": manifest_sha,
+    })
+    entries_to_pack.append((CHECKPOINT_MANIFEST_NAME, manifest_path))
+
+    for layer in checkpoint.layers:
+        layer_path = checkpoint.directory / layer.copy_name
+        layer_info = _owned_regular(layer_path)
+        _require(layer_info.st_size == layer.size, "checkpoint_layer_size_mismatch", layer.copy_name)
+        content_files.append({
+            "name": layer.copy_name,
+            "role": layer.role,
+            "size": layer_info.st_size,
+            "sha256": layer.sha256,
+        })
+        entries_to_pack.append((layer.copy_name, layer_path))
+
+    vars_entry = checkpoint.ovmf.get("vars")
+    if vars_entry:
+        vars_name = str(vars_entry.get("copy_name") or CHECKPOINT_OVMF_VARS_NAME)
+        vars_path = checkpoint.directory / vars_name
+        vars_info = _owned_regular(vars_path)
+        content_files.append({
+            "name": vars_name,
+            "role": "ovmf_vars",
+            "size": vars_info.st_size,
+            "sha256": str(vars_entry["sha256"]),
+        })
+        entries_to_pack.append((vars_name, vars_path))
+
+    if include_targeted_metadata:
+        for opt_name in sorted(PORTABLE_OPTIONAL_FILES):
+            opt_path = checkpoint.directory / opt_name
+            if opt_path.exists():
+                opt_info = _owned_regular(opt_path)
+                opt_sha = sha256_file(opt_path)
+                content_files.append({
+                    "name": opt_name,
+                    "role": "targeted_metadata",
+                    "size": opt_info.st_size,
+                    "sha256": opt_sha,
+                })
+                entries_to_pack.append((opt_name, opt_path))
+
+    content_body = {
+        "schema": PORTABLE_CHECKPOINT_SCHEMA,
+        "original_checkpoint_id": checkpoint.checkpoint_id,
+        "original_manifest": checkpoint.manifest(),
+        "content_files": content_files,
+        "compression": compression,
+    }
+    content_id = _portable_content_id(content_body)
+    portable_manifest = {**content_body, "content_id": content_id}
+    portable_manifest_bytes = (
+        json.dumps(portable_manifest, indent=2, sort_keys=True) + "\n"
+    ).encode("utf-8")
+
+    uncompressed_bytes = len(portable_manifest_bytes) + sum(item["size"] for item in content_files)
+    tmp_tar = bundle_path.with_name(f".{bundle_path.name}.tmp.tar")
+    _require(not tmp_tar.exists() and not tmp_tar.is_symlink(),
+             "portable_temp_exists", str(tmp_tar))
+
+    t_archive_start = clock()
+    archive_seconds = 0.0
+    compress_seconds = 0.0
+    try:
+        tar_fd = os.open(tmp_tar, os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW, 0o600)
+        try:
+            with os.fdopen(tar_fd, "wb") as raw_out:
+                with tarfile.open(fileobj=raw_out, mode="w", format=tarfile.PAX_FORMAT) as archive:
+                    pm_info = tarfile.TarInfo(name=PORTABLE_MANIFEST_NAME)
+                    pm_info.size = len(portable_manifest_bytes)
+                    pm_info.mode = 0o600
+                    pm_info.uid = 0
+                    pm_info.gid = 0
+                    pm_info.uname = ""
+                    pm_info.gname = ""
+                    pm_info.mtime = 0
+                    archive.addfile(pm_info, io.BytesIO(portable_manifest_bytes))
+
+                    for arcname, file_path in entries_to_pack:
+                        _require(_is_allowed_portable_member(arcname),
+                                 "portable_member_disallowed", arcname)
+                        info = _owned_regular(file_path)
+                        ti = tarfile.TarInfo(name=arcname)
+                        ti.size = info.st_size
+                        ti.mode = 0o600
+                        ti.uid = 0
+                        ti.gid = 0
+                        ti.uname = ""
+                        ti.gname = ""
+                        ti.mtime = 0
+                        fd = os.open(file_path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+                        try:
+                            with os.fdopen(fd, "rb") as stream:
+                                archive.addfile(ti, stream)
+                        except Exception:
+                            raise
+                raw_out.flush()
+                os.fsync(raw_out.fileno())
+        except Exception:
+            if tmp_tar.exists():
+                tmp_tar.unlink(missing_ok=True)
+            raise
+        archive_seconds = round(clock() - t_archive_start, 4)
+
+        if compression == "zstd":
+            zstd_bin = _require_zstd()
+            t_comp_start = clock()
+            try:
+                subprocess.run(
+                    [zstd_bin, "-q", f"-{zstd_level}", "-T0", "--no-progress",
+                     str(tmp_tar), "-o", str(bundle_path)],
+                    check=True,
+                )
+            except Exception:
+                bundle_path.unlink(missing_ok=True)
+                raise
+            finally:
+                tmp_tar.unlink(missing_ok=True)
+            os.chmod(bundle_path, 0o600)
+            compress_seconds = round(clock() - t_comp_start, 4)
+        else:
+            os.replace(tmp_tar, bundle_path)
+            os.chmod(bundle_path, 0o600)
+    finally:
+        if tmp_tar.exists():
+            tmp_tar.unlink(missing_ok=True)
+
+    t_hash_start = clock()
+    bundle_info = _owned_regular(bundle_path)
+    bundle_sha256 = sha256_file(bundle_path)
+    bundle_hash_seconds = round(clock() - t_hash_start, 4)
+    total_seconds = round(clock() - t_start, 4)
+    ratio = round(bundle_info.st_size / uncompressed_bytes, 4) if uncompressed_bytes > 0 else 1.0
+
+    return {
+        "schema": PORTABLE_CHECKPOINT_SCHEMA,
+        "bundle_path": str(bundle_path),
+        "bundle_sha256": bundle_sha256,
+        "bundle_size_bytes": bundle_info.st_size,
+        "uncompressed_bytes": uncompressed_bytes,
+        "compression": compression,
+        "compression_ratio": ratio,
+        "content_id": content_id,
+        "original_checkpoint_id": checkpoint.checkpoint_id,
+        "transaction_id": checkpoint.transaction_id,
+        "run_id": checkpoint.run_id,
+        "candidate_head": checkpoint.candidate_head,
+        "platform": checkpoint.platform,
+        "distro": checkpoint.distro,
+        "iso_sha256": checkpoint.iso_sha256,
+        "content_files": content_files,
+        "timings": {
+            "verify_seconds": verify_seconds,
+            "archive_seconds": archive_seconds,
+            "compress_seconds": compress_seconds,
+            "bundle_hash_seconds": bundle_hash_seconds,
+            "total_seconds": total_seconds,
+        },
+    }
+
+
+def import_portable_checkpoint(
+    bundle_path: Path,
+    destination_dir: Path,
+    *,
+    expected_bundle_sha256: str,
+    expected_content_id: str,
+    expected_transaction_id: str | None = None,
+    expected_candidate_head: str | None = None,
+    expected_platform: str | None = None,
+    expected_distro: str | None = None,
+    expected_iso_sha256: str | None = None,
+    expected_source_sha256: str | None = None,
+    expected_ovmf_code_sha256: str | None = None,
+    max_extracted_bytes: int = PORTABLE_MAX_EXTRACTED_BYTES_DEFAULT,
+    clock=time.monotonic,
+) -> tuple[PreLinuxCheckpoint, dict[str, Any]]:
+    """Authenticate, extract, and bind a portable checkpoint to new local inodes.
+
+    The original manifest.json (with its original runner dev/ino provenance) is
+    preserved unmodified. A fresh local-identity.json binds the imported files
+    to this runner's (dev, ino, size, sha256) so post-import mutation or
+    replacement still fails closed.
+    """
+    import tarfile
+
+    t_start = clock()
+    _require(SHA256_RE.fullmatch(expected_bundle_sha256 or "") is not None,
+             "portable_expected_bundle_hash_invalid")
+    _require(SHA256_RE.fullmatch(expected_content_id or "") is not None,
+             "portable_expected_content_id_invalid")
+    _require(isinstance(max_extracted_bytes, int) and max_extracted_bytes > 0,
+             "portable_max_extracted_invalid")
+    _owned_regular(bundle_path)
+    _owned_private_dir(destination_dir, create=True, empty=True)
+
+    t_hash_start = clock()
+    actual_bundle_sha = sha256_file(bundle_path)
+    _require(actual_bundle_sha == expected_bundle_sha256,
+             "portable_bundle_sha256_mismatch", actual_bundle_sha)
+    bundle_hash_seconds = round(clock() - t_hash_start, 4)
+
+    t_extract_start = clock()
+    is_zstd = bundle_path.name.endswith(".zst")
+    tmp_tar: Path | None = None
+    if is_zstd:
+        zstd_bin = _require_zstd()
+        tmp_tar = destination_dir / ".import.tmp.tar"
+        try:
+            subprocess.run(
+                [zstd_bin, "-q", "-d", str(bundle_path), "-o", str(tmp_tar)],
+                check=True,
+            )
+            os.chmod(tmp_tar, 0o600)
+        except Exception as exc:
+            if tmp_tar.exists():
+                tmp_tar.unlink(missing_ok=True)
+            raise CheckpointError("portable_decompress_failed", str(exc)) from exc
+        tar_source = tmp_tar
+    else:
+        tar_source = bundle_path
+
+    seen_names: set[str] = set()
+    extracted_total = 0
+    try:
+        with tarfile.open(tar_source, mode="r") as archive:
+            members = archive.getmembers()
+            _require(bool(members), "portable_archive_empty")
+            for member in members:
+                if not member.isreg():
+                    raise CheckpointError("portable_member_not_regular", member.name)
+                if not _is_allowed_portable_member(member.name):
+                    raise CheckpointError("portable_member_disallowed", member.name)
+                if member.name in seen_names:
+                    raise CheckpointError("portable_member_duplicate", member.name)
+                if member.size < 0:
+                    raise CheckpointError("portable_member_size_invalid", member.name)
+                extracted_total += member.size
+                if extracted_total > max_extracted_bytes:
+                    raise CheckpointError("portable_archive_too_large", str(extracted_total))
+                seen_names.add(member.name)
+
+            for member in members:
+                target = destination_dir / member.name
+                extracted = archive.extractfile(member)
+                _require(extracted is not None, "portable_member_unreadable", member.name)
+                fd = os.open(target, os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW, 0o600)
+                try:
+                    with extracted, os.fdopen(fd, "wb") as out:
+                        while True:
+                            chunk = extracted.read(1024 * 1024)
+                            if not chunk:
+                                break
+                            out.write(chunk)
+                        out.flush()
+                        os.fsync(out.fileno())
+                except Exception:
+                    target.unlink(missing_ok=True)
+                    raise
+    except tarfile.TarError as exc:
+        raise CheckpointError("portable_archive_invalid", str(exc)) from exc
+    finally:
+        if tmp_tar is not None and tmp_tar.exists():
+            tmp_tar.unlink(missing_ok=True)
+    extract_seconds = round(clock() - t_extract_start, 4)
+
+    t_verify_start = clock()
+    pm_path = destination_dir / PORTABLE_MANIFEST_NAME
+    _require(pm_path.exists(), "portable_manifest_missing")
+    _owned_regular(pm_path)
+    try:
+        pm = json.loads(pm_path.read_text(encoding="utf-8"))
+    except (ValueError, UnicodeDecodeError) as exc:
+        raise CheckpointError("portable_manifest_invalid", str(exc)) from exc
+    _require(isinstance(pm, dict), "portable_manifest_invalid")
+    stored_content_id = pm.pop("content_id", None)
+    _require(pm.get("schema") == PORTABLE_CHECKPOINT_SCHEMA,
+             "portable_schema_invalid", str(pm.get("schema")))
+    _require(isinstance(stored_content_id, str)
+             and SHA256_RE.fullmatch(stored_content_id) is not None,
+             "portable_content_id_invalid")
+    computed_content_id = _portable_content_id(pm)
+    _require(computed_content_id == stored_content_id,
+             "portable_content_id_mismatch", computed_content_id)
+    _require(computed_content_id == expected_content_id,
+             "portable_expected_content_id_mismatch", computed_content_id)
+
+    checkpoint = load_verified_checkpoint(destination_dir)
+    _require(checkpoint.checkpoint_id == pm.get("original_checkpoint_id"),
+             "portable_checkpoint_id_mismatch", checkpoint.checkpoint_id)
+    _require(checkpoint.manifest() == pm.get("original_manifest"),
+             "portable_original_manifest_mismatch")
+
+    if expected_transaction_id is not None:
+        _require(checkpoint.transaction_id == expected_transaction_id,
+                 "checkpoint_transaction_mismatch", str(checkpoint.transaction_id))
+    if expected_candidate_head is not None:
+        _require(checkpoint.candidate_head == expected_candidate_head.lower(),
+                 "checkpoint_candidate_mismatch", checkpoint.candidate_head)
+    if expected_platform is not None:
+        _require(checkpoint.platform == expected_platform,
+                 "checkpoint_platform_mismatch", checkpoint.platform)
+    if expected_distro is not None:
+        _require(checkpoint.distro == expected_distro,
+                 "checkpoint_distro_mismatch", checkpoint.distro)
+    if expected_iso_sha256 is not None:
+        _require(checkpoint.iso_sha256 == expected_iso_sha256,
+                 "checkpoint_iso_mismatch", checkpoint.iso_sha256)
+    if expected_source_sha256 is not None:
+        _require(checkpoint.source.get("authenticated") is True
+                 and checkpoint.source.get("sha256") == expected_source_sha256,
+                 "checkpoint_source_mismatch", str(checkpoint.source.get("sha256")))
+    if expected_ovmf_code_sha256 is not None:
+        _require(checkpoint.ovmf.get("code_sha256") == expected_ovmf_code_sha256,
+                 "checkpoint_ovmf_code_mismatch", str(checkpoint.ovmf.get("code_sha256")))
+
+    content_files = pm.get("content_files")
+    _require(isinstance(content_files, list) and bool(content_files),
+             "portable_content_files_invalid")
+    listed_names = set()
+    for entry in content_files:
+        _require(isinstance(entry, dict), "portable_content_files_invalid")
+        name = entry.get("name")
+        size = entry.get("size")
+        sha = entry.get("sha256")
+        _require(isinstance(name, str) and _is_allowed_portable_member(name),
+                 "portable_member_disallowed", str(name))
+        _require(name not in listed_names, "portable_member_duplicate", name)
+        _require(isinstance(size, int) and size >= 0, "portable_member_size_invalid", name)
+        _require(isinstance(sha, str) and SHA256_RE.fullmatch(sha) is not None,
+                 "portable_member_hash_invalid", name)
+        listed_names.add(name)
+        fpath = destination_dir / name
+        info = _owned_regular(fpath)
+        _require(info.st_size == size, "portable_file_size_mismatch", name)
+        _require(sha256_file(fpath) == sha, "portable_file_sha256_mismatch", name)
+
+    _require(seen_names == listed_names | {PORTABLE_MANIFEST_NAME},
+             "portable_archive_manifest_mismatch")
+    verify_checkpoint_copies(checkpoint)
+    for layer in checkpoint.layers:
+        facts = read_qcow2_header(destination_dir / layer.copy_name)
+        _require(facts["virtual_size"] == layer.virtual_size,
+                 "checkpoint_layer_size_mismatch", layer.copy_name)
+        _require(facts["header_version"] == layer.header_version,
+                 "checkpoint_layer_header_mismatch", layer.copy_name)
+    verify_seconds = round(clock() - t_verify_start, 4)
+
+    t_bind_start = clock()
+    local_files: list[dict[str, Any]] = []
+    for layer in checkpoint.layers:
+        local_files.append(_record_local_file_identity(
+            destination_dir / layer.copy_name, layer.copy_name, layer.sha256,
+        ))
+    vars_entry = checkpoint.ovmf.get("vars")
+    if vars_entry:
+        vars_name = str(vars_entry.get("copy_name") or CHECKPOINT_OVMF_VARS_NAME)
+        local_files.append(_record_local_file_identity(
+            destination_dir / vars_name, vars_name, str(vars_entry["sha256"]),
+        ))
+
+    # Build a local runnable chain pointing at the authenticated imported layers
+    # without altering the original layer-*.qcow2 provenance copies.
+    rebased_layers: list[dict[str, Any]] = []
+    local_chain_paths: dict[int, Path] = {}
+    for layer in sorted(checkpoint.layers, key=lambda item: item.index, reverse=True):
+        if layer.backing_path is None:
+            local_chain_paths[layer.index] = destination_dir / layer.copy_name
+            continue
+        backing_target = local_chain_paths.get(layer.index + 1)
+        _require(backing_target is not None, "portable_chain_broken", layer.copy_name)
+        if shutil.which("qemu-img") is None:
+            raise CheckpointError("qemu_img_missing")
+        rebased_name = f"local-{layer.copy_name}"
+        rebased_path = destination_dir / rebased_name
+        _copy_owned(destination_dir / layer.copy_name, rebased_path, expected_sha256=layer.sha256)
+        subprocess.run(
+            ["qemu-img", "rebase", "-u", "-f", "qcow2",
+             "-b", str(backing_target), "-F", "qcow2", str(rebased_path)],
+            check=True, stdout=subprocess.DEVNULL,
+        )
+        rebased_facts = read_qcow2_header(rebased_path)
+        _require(rebased_facts["backing_path"] == str(backing_target),
+                 "portable_rebase_backing_mismatch", rebased_name)
+        _require(rebased_facts["virtual_size"] == layer.virtual_size,
+                 "portable_rebase_size_mismatch", rebased_name)
+        rebased_info = _owned_regular(rebased_path)
+        rebased_sha = sha256_file(rebased_path)
+        rebased_layers.append({
+            "index": layer.index,
+            "copy_name": rebased_name,
+            "backing_path": str(backing_target),
+            "dev": rebased_info.st_dev,
+            "ino": rebased_info.st_ino,
+            "size": rebased_info.st_size,
+            "sha256": rebased_sha,
+            "virtual_size": rebased_facts["virtual_size"],
+        })
+        local_chain_paths[layer.index] = rebased_path
+    rebased_layers.sort(key=lambda item: item["index"])
+    local_parent_name = local_chain_paths[0].name
+
+    local_identity = {
+        "schema": LOCAL_IDENTITY_SCHEMA,
+        "content_id": computed_content_id,
+        "original_checkpoint_id": checkpoint.checkpoint_id,
+        "bundle_sha256": actual_bundle_sha,
+        "imported_at_unix": int(time.time()),
+        "local_dir": str(destination_dir),
+        "local_parent_name": local_parent_name,
+        "original_source_inodes": [
+            {"role": layer.role, "dev": layer.dev, "ino": layer.ino, "source_path": layer.source_path}
+            for layer in checkpoint.layers
+        ],
+        "files": local_files,
+        "rebased_layers": rebased_layers,
+    }
+    local_identity_sha = _write_private_json(destination_dir / LOCAL_IDENTITY_NAME, local_identity)
+    bind_local_seconds = round(clock() - t_bind_start, 4)
+    total_seconds = round(clock() - t_start, 4)
+
+    receipt = {
+        "schema": PORTABLE_CHECKPOINT_SCHEMA,
+        "content_id": computed_content_id,
+        "original_checkpoint_id": checkpoint.checkpoint_id,
+        "bundle_sha256": actual_bundle_sha,
+        "destination_dir": str(destination_dir),
+        "local_identity_sha256": local_identity_sha,
+        "local_parent_name": local_parent_name,
+        "local_files": local_files,
+        "rebased_layers": rebased_layers,
+        "original_source_inodes_preserved_as_provenance": True,
+        "fresh_local_identity_established": True,
+        "timings": {
+            "bundle_hash_seconds": bundle_hash_seconds,
+            "extract_seconds": extract_seconds,
+            "verify_seconds": verify_seconds,
+            "bind_local_seconds": bind_local_seconds,
+            "total_seconds": total_seconds,
+        },
+    }
+    return checkpoint, receipt
+
+
+def verify_imported_checkpoint_local_identity(
+    checkpoint: PreLinuxCheckpoint,
+    *,
+    preparation: CheckpointPreparationHashes | None = None,
+) -> dict[str, Any]:
+    """Verify an imported checkpoint still matches its fresh local (dev, ino, size, sha256)."""
+    _owned_private_dir(checkpoint.directory, create=False)
+    identity_path = checkpoint.directory / LOCAL_IDENTITY_NAME
+    _owned_regular(identity_path)
+    try:
+        record = json.loads(identity_path.read_text(encoding="utf-8"))
+    except (ValueError, UnicodeDecodeError) as exc:
+        raise CheckpointError("checkpoint_local_identity_invalid", str(exc)) from exc
+    _require(isinstance(record, dict) and record.get("schema") == LOCAL_IDENTITY_SCHEMA,
+             "checkpoint_local_identity_invalid")
+    _require(record.get("original_checkpoint_id") == checkpoint.checkpoint_id,
+             "checkpoint_local_identity_mismatch", "checkpoint_id")
+    _require(record.get("local_dir") == str(checkpoint.directory),
+             "checkpoint_local_identity_mismatch", "local_dir")
+    files = record.get("files")
+    _require(isinstance(files, list) and bool(files), "checkpoint_local_identity_invalid")
+    digest = preparation.digest if preparation else sha256_file
+    expected_names = {layer.copy_name for layer in checkpoint.layers}
+    vars_entry = checkpoint.ovmf.get("vars")
+    if vars_entry:
+        expected_names.add(str(vars_entry.get("copy_name") or CHECKPOINT_OVMF_VARS_NAME))
+    seen: set[str] = set()
+    for entry in files:
+        name = entry.get("copy_name")
+        _require(isinstance(name, str) and name in expected_names and name not in seen,
+                 "checkpoint_local_identity_invalid", str(name))
+        seen.add(name)
+        fpath = checkpoint.directory / name
+        info = _owned_regular(fpath)
+        if (info.st_dev, info.st_ino, info.st_size) != (
+                entry.get("dev"), entry.get("ino"), entry.get("size")):
+            raise CheckpointError("checkpoint_local_identity_changed", name)
+        if digest(fpath) != entry.get("sha256"):
+            raise CheckpointError("checkpoint_local_identity_changed", name)
+    _require(seen == expected_names, "checkpoint_local_identity_incomplete")
+    for entry in record.get("rebased_layers") or []:
+        name = str(entry.get("copy_name") or "")
+        _require(bool(name) and "/" not in name, "checkpoint_local_identity_invalid", name)
+        fpath = checkpoint.directory / name
+        info = _owned_regular(fpath)
+        if (info.st_dev, info.st_ino, info.st_size) != (
+                entry.get("dev"), entry.get("ino"), entry.get("size")):
+            raise CheckpointError("checkpoint_local_identity_changed", name)
+        if digest(fpath) != entry.get("sha256"):
+            raise CheckpointError("checkpoint_local_identity_changed", name)
+    return record
+
+
+def create_portable_child_overlay(
+    checkpoint: PreLinuxCheckpoint,
+    child: Path,
+    *,
+    preparation: CheckpointPreparationHashes | None = None,
+) -> LinuxChildOverlay:
+    """Create a disposable child overlay backed by the imported local rebased chain."""
+    record = verify_imported_checkpoint_local_identity(checkpoint, preparation=preparation)
+    parent_name = str(record.get("local_parent_name") or "")
+    _require(bool(parent_name) and "/" not in parent_name, "portable_local_parent_missing")
+    parent = checkpoint.directory / parent_name
+    _require(parent.resolve().parent == checkpoint.directory,
+             "linux_child_parent_outside_checkpoint", str(parent))
+    if not child.is_absolute() or child.is_symlink() or child.exists():
+        raise CheckpointError("linux_child_path_invalid", str(child))
+    _owned_private_dir(child.parent, create=False)
+    if shutil.which("qemu-img") is None:
+        raise CheckpointError("qemu_img_missing")
+    subprocess.run(
+        ["qemu-img", "create", "-f", "qcow2", "-b", str(parent), "-F", "qcow2", str(child)],
+        check=True, stdout=subprocess.DEVNULL,
+    )
+    info = _owned_regular(child)
+    facts = read_qcow2_header(child)
+    _require(facts["backing_path"] == str(parent), "linux_child_backing_mismatch",
+             str(facts["backing_path"]))
+    _require(facts["virtual_size"] == checkpoint.layers[0].virtual_size,
+             "linux_child_size_mismatch", str(facts["virtual_size"]))
+    digest = preparation.digest if preparation else sha256_file
+    parent_sha = digest(parent)
+    return LinuxChildOverlay(
+        path=child,
+        parent_copy=parent,
+        parent_sha256=parent_sha,
+        sha256=sha256_file(child),
+        virtual_size=facts["virtual_size"],
+        identity=(info.st_dev, info.st_ino),
+    )
+
+
+def verify_portable_child_overlay(
+    child: LinuxChildOverlay,
+    checkpoint: PreLinuxCheckpoint,
+    *,
+    after_guest_writes: bool = False,
+    preparation: CheckpointPreparationHashes | None = None,
+) -> None:
+    """Verify a child overlay derived from an imported portable checkpoint."""
+    info = _owned_regular(child.path)
+    if (info.st_dev, info.st_ino) != child.identity:
+        raise CheckpointError("linux_child_replaced", str(child.path))
+    facts = read_qcow2_header(child.path)
+    if facts["backing_path"] != str(child.parent_copy):
+        raise CheckpointError("linux_child_backing_mismatch", str(facts["backing_path"]))
+    if facts["virtual_size"] != child.virtual_size:
+        raise CheckpointError("linux_child_size_mismatch", str(facts["virtual_size"]))
+    if not after_guest_writes and sha256_file(child.path) != child.sha256:
+        raise CheckpointError("linux_child_changed", str(child.path))
+    _require(not (after_guest_writes and preparation), "checkpoint_post_boot_requires_fresh_hash")
+    verify_imported_checkpoint_local_identity(checkpoint, preparation=preparation)
+    digest = preparation.digest if preparation else sha256_file
+    if digest(child.parent_copy) != child.parent_sha256:
+        raise CheckpointError("linux_child_parent_changed", str(child.parent_copy))
+
+
+def verify_pre_linux_checkpoint_portable(
+    checkpoint: PreLinuxCheckpoint,
+    *,
+    run_id: str,
+    candidate_head: str,
+    platform: str,
+    distro: str,
+    iso_sha256: str,
+    transaction_id: str | None = None,
+    preparation: CheckpointPreparationHashes | None = None,
+) -> dict[str, Any]:
+    """Verify an imported portable checkpoint using its fresh local identity binding."""
+    _require(isinstance(checkpoint, PreLinuxCheckpoint), "checkpoint_missing")
+    if transaction_id is not None:
+        _require(TRANSACTION_ID_RE.fullmatch(transaction_id) is not None,
+                 "checkpoint_transaction_invalid", transaction_id)
+        _require(checkpoint.transaction_id is not None, "checkpoint_transaction_missing")
+        _require(checkpoint.transaction_id == transaction_id,
+                 "checkpoint_transaction_mismatch", str(checkpoint.transaction_id))
+    _require(checkpoint.run_id == run_id, "checkpoint_run_mismatch", checkpoint.run_id)
+    _require(checkpoint.candidate_head == (candidate_head or "").lower(),
+             "checkpoint_candidate_mismatch", checkpoint.candidate_head)
+    _require(checkpoint.platform == platform, "checkpoint_platform_mismatch", checkpoint.platform)
+    _require(checkpoint.distro == distro, "checkpoint_distro_mismatch", checkpoint.distro)
+    _require(checkpoint.iso_sha256 == iso_sha256, "checkpoint_iso_mismatch",
+             checkpoint.iso_sha256)
+    _require(checkpoint.computed_id() == checkpoint.checkpoint_id,
+             "checkpoint_id_mismatch", checkpoint.checkpoint_id)
+    _require(len(checkpoint.layers) >= 1, "checkpoint_manifest_incomplete", "layers")
+    _require(checkpoint.ovmf.get("vars") is not None, "checkpoint_ovmf_missing", "vars")
+    _require(SHA256_RE.fullmatch(str(checkpoint.ovmf.get("code_sha256") or "")) is not None,
+             "checkpoint_ovmf_code_missing")
+    if not checkpoint.source.get("authenticated"):
+        raise CheckpointError("checkpoint_source_unauthenticated",
+                             str(checkpoint.source.get("reason") or "unknown"))
+    _require(SHA256_RE.fullmatch(str(checkpoint.source.get("sha256") or "")) is not None,
+             "checkpoint_source_hash_missing")
+    process = checkpoint.process
+    _require(isinstance(process.get("pid"), int) and process["pid"] > 0,
+             "checkpoint_process_missing", "pid")
+    _require(isinstance(process.get("start_time_ticks"), int)
+             and process["start_time_ticks"] > 0,
+             "checkpoint_process_missing", "start_time_ticks")
+    qmp = checkpoint.transport.get("qmp")
+    _require(isinstance(qmp, dict) and qmp.get("peer_pid") == process["pid"],
+             "checkpoint_transport_incomplete", "qmp")
+    for name in ("vnc", "ssh"):
+        entry = checkpoint.transport.get(name)
+        _require(isinstance(entry, dict) and isinstance(entry.get("used"), bool),
+                 "checkpoint_transport_incomplete", name)
+        if entry["used"]:
+            _require(entry.get("verified") is True, "checkpoint_endpoint_unverified", name)
+    verify_checkpoint_copies(checkpoint, preparation=preparation)
+    local_identity = verify_imported_checkpoint_local_identity(checkpoint, preparation=preparation)
+    return {
+        **checkpoint.receipt(),
+        "local_identity_verified": True,
+        "content_id": local_identity["content_id"],
+    }
+
+
+def evaluate_r2_quota_budget(
+    *,
+    existing_bytes: int,
+    bundle_bytes: int,
+    retention_days: float = 1.0,
+    max_retained: int = 1,
+    class_a_ops_used: int = 0,
+    class_b_ops_used: int = 0,
+    estimated_class_a_ops: int = 4,
+    estimated_class_b_ops: int = 10,
+    safety_margin_ratio: float = 0.80,
+) -> dict[str, Any]:
+    """Fail closed unless adding a portable checkpoint stays inside R2 free tier."""
+    for name, value in (
+        ("existing_bytes", existing_bytes),
+        ("bundle_bytes", bundle_bytes),
+        ("class_a_ops_used", class_a_ops_used),
+        ("class_b_ops_used", class_b_ops_used),
+        ("estimated_class_a_ops", estimated_class_a_ops),
+        ("estimated_class_b_ops", estimated_class_b_ops),
+    ):
+        _require(isinstance(value, int) and value >= 0, "r2_quota_input_invalid", name)
+    _require(isinstance(max_retained, int) and max_retained >= 1,
+             "r2_quota_input_invalid", "max_retained")
+    _require(isinstance(retention_days, (int, float)) and retention_days > 0,
+             "r2_quota_input_invalid", "retention_days")
+    _require(isinstance(safety_margin_ratio, (int, float)) and 0.0 < safety_margin_ratio <= 1.0,
+             "r2_quota_input_invalid", "safety_margin_ratio")
+
+    storage_cap_bytes = int(R2_FREE_TIER_STORAGE_BYTES * safety_margin_ratio)
+    class_a_cap = int(R2_FREE_TIER_CLASS_A_OPS * safety_margin_ratio)
+    class_b_cap = int(R2_FREE_TIER_CLASS_B_OPS * safety_margin_ratio)
+    projected_storage_bytes = existing_bytes + (bundle_bytes * max_retained)
+    projected_class_a_ops = class_a_ops_used + estimated_class_a_ops
+    projected_class_b_ops = class_b_ops_used + estimated_class_b_ops
+    gb_month_increment = round((bundle_bytes * max_retained / 1_000_000_000) * (retention_days / 30.0), 6)
+
+    if projected_storage_bytes > storage_cap_bytes:
+        raise CheckpointError(
+            "r2_quota_exceeded",
+            f"projected_bytes={projected_storage_bytes} > cap_bytes={storage_cap_bytes}",
+        )
+    if projected_class_a_ops > class_a_cap:
+        raise CheckpointError(
+            "r2_quota_exceeded",
+            f"projected_class_a_ops={projected_class_a_ops} > cap={class_a_cap}",
+        )
+    if projected_class_b_ops > class_b_cap:
+        raise CheckpointError(
+            "r2_quota_exceeded",
+            f"projected_class_b_ops={projected_class_b_ops} > cap={class_b_cap}",
+        )
+
+    return {
+        "within_free_tier": True,
+        "additional_cost_usd": 0.0,
+        "free_tier_storage_bytes": R2_FREE_TIER_STORAGE_BYTES,
+        "storage_cap_bytes": storage_cap_bytes,
+        "existing_bytes": existing_bytes,
+        "bundle_bytes": bundle_bytes,
+        "max_retained": max_retained,
+        "projected_storage_bytes": projected_storage_bytes,
+        "remaining_headroom_bytes": storage_cap_bytes - projected_storage_bytes,
+        "estimated_gb_month_increment": gb_month_increment,
+        "projected_class_a_ops": projected_class_a_ops,
+        "projected_class_b_ops": projected_class_b_ops,
+        "safety_margin_ratio": safety_margin_ratio,
+    }
+
+
+def is_deletable_checkpoint_key(key: str, *, prefix: str = CHECKPOINT_R2_PREFIX) -> bool:
+    """Return True only for checkpoint bundle keys strictly inside the checkpoint prefix."""
+    if not isinstance(key, str) or not key or not isinstance(prefix, str) or not prefix.endswith("/"):
+        return False
+    if ".." in key or "\\" in key or key.startswith("/"):
+        return False
+    if not key.startswith(prefix):
+        return False
+    lowered = key.lower()
+    if any(token in lowered for token in PORTABLE_PROTECTED_SUBSTRINGS):
+        return False
+    return PORTABLE_DELETABLE_KEY_RE.fullmatch(key[len(prefix):]) is not None
+
+
+def plan_checkpoint_retention(
+    objects: list[dict[str, Any]],
+    *,
+    prefix: str = CHECKPOINT_R2_PREFIX,
+    max_count: int = 2,
+    max_age_seconds: int = 7 * 86400,
+    max_total_bytes: int | None = None,
+    now_unix: int | None = None,
+) -> dict[str, Any]:
+    """Select expired/excess checkpoint objects while protecting all non-checkpoint images."""
+    _require(isinstance(max_count, int) and max_count >= 0,
+             "retention_input_invalid", "max_count")
+    _require(isinstance(max_age_seconds, int) and max_age_seconds >= 0,
+             "retention_input_invalid", "max_age_seconds")
+    if max_total_bytes is not None:
+        _require(isinstance(max_total_bytes, int) and max_total_bytes >= 0,
+                 "retention_input_invalid", "max_total_bytes")
+    now = int(time.time()) if now_unix is None else int(now_unix)
+
+    eligible: list[dict[str, Any]] = []
+    skipped: list[dict[str, Any]] = []
+    for obj in objects:
+        key = str(obj.get("key") or "")
+        size_bytes = int(obj.get("size_bytes", 0))
+        modified = int(obj.get("last_modified_unix", 0))
+        if not is_deletable_checkpoint_key(key, prefix=prefix):
+            skipped.append({"key": key, "reason": "protected_or_non_checkpoint"})
+            continue
+        eligible.append({
+            "key": key,
+            "size_bytes": max(0, size_bytes),
+            "last_modified_unix": modified,
+        })
+
+    # Newest first so bounded retention keeps the freshest valid checkpoints.
+    eligible.sort(key=lambda item: (item["last_modified_unix"], item["key"]), reverse=True)
+    keep: list[dict[str, Any]] = []
+    delete: list[dict[str, Any]] = []
+    kept_bytes = 0
+    freed_bytes = 0
+    for item in eligible:
+        age = max(0, now - item["last_modified_unix"])
+        reason = None
+        if age > max_age_seconds:
+            reason = "expired_age"
+        elif len(keep) >= max_count:
+            reason = "exceeds_max_count"
+        elif max_total_bytes is not None and kept_bytes + item["size_bytes"] > max_total_bytes:
+            reason = "exceeds_max_bytes"
+        if reason is not None:
+            delete.append({**item, "reason": reason})
+            freed_bytes += item["size_bytes"]
+        else:
+            keep.append(item)
+            kept_bytes += item["size_bytes"]
+
+    return {
+        "prefix": prefix,
+        "keep": keep,
+        "delete": delete,
+        "skipped_non_checkpoint": skipped,
+        "remaining_bytes": kept_bytes,
+        "freed_bytes": freed_bytes,
+    }
+
