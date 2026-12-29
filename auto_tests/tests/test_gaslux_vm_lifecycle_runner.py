@@ -147,6 +147,17 @@ class VmLifecycleRunnerTests(unittest.TestCase):
             guest.inspect_os.return_value = ["/dev/sda3", "/dev/sdb2"]
             with self.assertRaises(runner.HarnessError):
                 runner.offline_windows_identity(overlay)
+            # On a dual-boot disk after Linux install, exactly one Windows root
+            # alongside a Linux root is accepted.
+            guest.inspect_os.return_value = ["/dev/sda3", "/dev/sda5"]
+            guest.inspect_get_type.side_effect = lambda root: "windows" if root == "/dev/sda3" else "linux"
+            guest.hivex_value_type.side_effect = lambda value: 4 if value == 6 else 1
+            guest.hivex_value_value.return_value = (1).to_bytes(4, "little")
+            guest.hivex_value_string.side_effect = lambda value: {
+                3: "26100", 4: "Enterprise", 5: "WinNT",
+            }[value]
+            self.assertEqual(runner.offline_windows_identity(overlay),
+                             {"build": "26100", "edition": "Enterprise"})
 
     def test_baseline_consumes_identity_and_blocks_handoff_on_mismatch(self):
         for claim_build, offline_build, valid in (
