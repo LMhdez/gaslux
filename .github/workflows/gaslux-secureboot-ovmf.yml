@@ -203,17 +203,18 @@ jobs:
           chmod +x "$work/initrd/init"
           (cd "$work/initrd" && find . -print0 | cpio --null -H newc -o | gzip -9) \
             > "$work/evidence/initrd.img"
-          cp -a "$work/initrd" "$work/initrd-update"
+          sudo cp -a "$work/initrd" "$work/initrd-update"
+          sudo chown -R "$(id -u):$(id -g)" "$work/initrd-update"
           rm -f "$work/initrd-update/efivarfs.ko"
           updated_efivarfs_module="$(find "$work/root-update/usr/lib/modules" \
-            "$work/root-update/lib/modules" -path '*/efivarfs/efivarfs.ko*' \
-            2>/dev/null | head -n 1 || true)"
+            -path '*/efivarfs/efivarfs.ko*' 2>/dev/null | head -n 1 || true)"
           test -n "$updated_efivarfs_module"
           case "$updated_efivarfs_module" in
             *.xz) xz -dc "$updated_efivarfs_module" > "$work/initrd-update/efivarfs.ko" ;;
             *.zst) zstd -dc "$updated_efivarfs_module" > "$work/initrd-update/efivarfs.ko" ;;
             *) cp "$updated_efivarfs_module" "$work/initrd-update/efivarfs.ko" ;;
           esac
+          test -s "$work/initrd-update/efivarfs.ko"
           (cd "$work/initrd-update" && find . -print0 | cpio --null -H newc -o | gzip -9) \
             > "$work/evidence/initrd-update.img"
 
