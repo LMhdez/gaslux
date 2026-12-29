@@ -10,6 +10,8 @@ on:
       - 'assets/live/cachyos-stage-target.sh'
       - 'assets/live/cachyos-uefi-config.py'
       - 'assets/live/gaslux_cachyos_*'
+      - 'iso-tools/build-iso.sh'
+      - 'assets/live/libertix-install-main.sh'
   workflow_dispatch:
 
 permissions:
@@ -24,6 +26,7 @@ jobs:
       CACHYOS_SHA256: bb9d4c4091ef6445e78f1a67052d9d3f22bdff2608f3b2e226bac99bb0b708ec
       CACHYOS_SIZE_BYTES: '3230695424'
       CACHYOS_BASE_URL: https://mirror.cachyos.org/ISO/desktop/261123
+      CACHYOS_GPG_KEYID: F3B607488DB35A47
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
@@ -31,9 +34,9 @@ jobs:
       - name: Prepare existing OVMF/QEMU lab tools
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends aria2 ovmf qemu-system-x86 qemu-utils grub-common grub-efi-amd64-bin mtools dosfstools gdisk ntfs-3g parted e2fsprogs openssl gnupg
+          sudo apt-get install -y --no-install-recommends aria2 ovmf qemu-system-x86 qemu-utils grub-common grub-efi-amd64-bin mtools dosfstools gdisk ntfs-3g parted e2fsprogs openssl gnupg dirmngr
           sudo chmod 666 /dev/kvm || true
-      - name: Download pinned CachyOS ISO and detached signature
+      - name: Download pinned CachyOS ISO and verify detached GPG signature
         shell: bash
         env:
           EVIDENCE_DIR: ${{ runner.temp }}/gaslux-cachyos/evidence
@@ -54,9 +57,14 @@ jobs:
           curl -fsSL "$CACHYOS_BASE_URL/$CACHYOS_ISO.sig" -o "$work/$CACHYOS_ISO.sig"
           test "$(stat -c '%s' "$work/$CACHYOS_ISO")" -eq "$CACHYOS_SIZE_BYTES"
           (cd "$work" && sha256sum -c "$CACHYOS_ISO.sha256")
-          printf 'iso=%s\nbytes=%s\nsha256=%s\nsig_bytes=%s\nrevision=%s\n' \
+          gnupg_home="$(mktemp -d)"
+          chmod 700 "$gnupg_home"
+          trap 'rm -rf "$gnupg_home"' EXIT
+          gpg --homedir "$gnupg_home" --batch --keyserver hkps://keyserver.ubuntu.com --recv-keys "$CACHYOS_GPG_KEYID"
+          gpg --homedir "$gnupg_home" --batch --verify "$work/$CACHYOS_ISO.sig" "$work/$CACHYOS_ISO"
+          printf 'iso=%s\nbytes=%s\nsha256=%s\ngpg_verified=true\ngpg_keyid=%s\nrevision=%s\n' \
             "$CACHYOS_ISO" "$CACHYOS_SIZE_BYTES" "$CACHYOS_SHA256" \
-            "$(stat -c '%s' "$work/$CACHYOS_ISO.sig")" "$GITHUB_SHA" \
+            "$CACHYOS_GPG_KEYID" "$GITHUB_SHA" \
             > "$EVIDENCE_DIR/input.txt"
       - name: Run disposable QEMU/KVM CachyOS native pacstrap lifecycle
         shell: bash

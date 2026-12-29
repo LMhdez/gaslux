@@ -79,6 +79,7 @@ def _sha256_file(path: Path) -> str:
 
 def _find_ovmf() -> tuple[Path, Path]:
     candidates = (
+        (Path("/usr/share/OVMF/OVMF_CODE_4M.secboot.fd"), Path("/usr/share/OVMF/OVMF_VARS_4M.fd")),
         (Path("/usr/share/OVMF/OVMF_CODE_4M.fd"), Path("/usr/share/OVMF/OVMF_VARS_4M.fd")),
         (Path("/usr/share/OVMF/OVMF_CODE.fd"), Path("/usr/share/OVMF/OVMF_VARS.fd")),
     )
@@ -504,6 +505,9 @@ def _create_seed_and_live_efi(
         "export GASLUX_CACHYOS_HANDOFF_SIG=/mnt/seed/handoff/envelope.sig\n"
         "export GASLUX_CACHYOS_HANDOFF_PUBKEY=/mnt/seed/handoff/signer.pub\n"
         "export GASLUX_DISPOSABLE_VM=I_ACCEPT_DISPOSABLE_VM_ONLY\n"
+        "echo '=== CACHYOS PACMAN SIGLEVELS ==='\n"
+        "for r in core extra cachyos; do echo \"repo=$r siglevel=$(pacman-conf --repo \"$r\" SigLevel 2>&1 || true)\"; done\n"
+        "echo '================================'\n"
         "export LIBERTIX_FIRMWARE_MODE=uefi\n"
         "export SECURE_BOOT_ENABLED=false\n"
         f"export RECOVERY_RUN_ID='{run_id}'\n"
@@ -535,13 +539,19 @@ def _create_seed_and_live_efi(
         "start_installation_state_step() { _set_state_step start \"$1\"; }\n"
         "complete_installation_state_step() { _set_state_step complete \"$1\"; }\n"
         "source \"$GASLUX_LIB_DIR/gaslux-cachyos-install.sh\"\n"
+        "set +e\n"
         "install_cachyos_target_and_bootloader_or_die\n"
-        "cp \"$GASLUX_LIB_DIR/gaslux-cachyos-install.sh\" /mnt/target/usr/local/bin/gaslux-cachyos-install.sh\n"
-        "cp \"$GASLUX_LIB_DIR/libertix-uefi-bootentries.py\" /mnt/target/usr/local/bin/libertix-uefi-bootentries.py\n"
-        "chmod +x /mnt/target/usr/local/bin/gaslux-cachyos-install.sh /mnt/target/usr/local/bin/libertix-uefi-bootentries.py\n"
-        "mkdir -p /mnt/target/usr/local/lib/libertix\n"
-        "cp -rf \"$GASLUX_LIB_DIR\"/* /mnt/target/usr/local/lib/libertix/\n"
-        "echo 'GASLUX_RECEIPT_INSTALL_RC=0'\n",
+        "rc=$?\n"
+        "set -e\n"
+        "if [ \"$rc\" -eq 0 ]; then\n"
+        "  cp \"$GASLUX_LIB_DIR/gaslux-cachyos-install.sh\" /mnt/target/usr/local/bin/gaslux-cachyos-install.sh\n"
+        "  cp \"$GASLUX_LIB_DIR/libertix-uefi-bootentries.py\" /mnt/target/usr/local/bin/libertix-uefi-bootentries.py\n"
+        "  chmod +x /mnt/target/usr/local/bin/gaslux-cachyos-install.sh /mnt/target/usr/local/bin/libertix-uefi-bootentries.py\n"
+        "  mkdir -p /mnt/target/usr/local/lib/libertix\n"
+        "  cp -rf \"$GASLUX_LIB_DIR\"/* /mnt/target/usr/local/lib/libertix/\n"
+        "fi\n"
+        "echo \"GASLUX_RECEIPT_INSTALL_RC=$rc\"\n"
+        "exit \"$rc\"\n",
         encoding="utf-8",
     )
     _run(["mcopy", "-i", str(seed_img), str(p1), "::/scripts/phase1-install.sh"])
@@ -748,10 +758,10 @@ def run_lifecycle(iso_path: Path, expected_sha256: str, evidence_dir: Path) -> d
             c1.read_until([b"# ", b"Password:"], timeout_s=30)
             c1.clear_buf()
             c1.sendline(
-                "mkdir -p /mnt/seed && mount -o ro LABEL=GASLUXSEED /mnt/seed "
-                "&& bash /mnt/seed/scripts/phase1-install.sh"
+                "mkdir -p /mnt/seed && mount -o ro LABEL=GASLUXSEED /mnt/seed; "
+                "bash /mnt/seed/scripts/phase1-install.sh; echo \"GASLUX_RECEIPT_INSTALL_EXIT=$?\""
             )
-            c1.read_until([b"GASLUX_RECEIPT_INSTALL_RC="], timeout_s=1500)
+            c1.read_until([b"GASLUX_RECEIPT_INSTALL_RC=", b"GASLUX_RECEIPT_INSTALL_EXIT="], timeout_s=1500)
             time.sleep(1)
             c1.sendline("sync && poweroff")
             c1.wait_exit(timeout_s=120)
