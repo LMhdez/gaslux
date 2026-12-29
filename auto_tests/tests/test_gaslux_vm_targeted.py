@@ -450,9 +450,11 @@ class FirstBootSettleStartupTests(unittest.TestCase):
                 runner.request_windows_collector_phase(
                     console, "baseline", "svc-cap-1",
                     timeout_s=12.0, startup_timeout_s=10.0, servicing_budget_s=5.0,
+                    qmp_reset_probe=lambda: 2,
                 )
         self.assertIn("servicing_heartbeats=1", str(ctx.exception))
         self.assertIn("serial_bytes=", str(ctx.exception))
+        self.assertIn("qmp_resets=2", str(ctx.exception))
 
     def test_servicing_extension_survives_single_reboot_within_budget(self):
         run_id = "svc-reboot-1"
