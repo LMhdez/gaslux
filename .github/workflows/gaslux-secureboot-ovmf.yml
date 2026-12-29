@@ -218,7 +218,7 @@ jobs:
           EOF
 
           make_disk() {
-            local target="$1" grub_binary="$2"
+            local target="$1" grub_binary="$2" kernel_binary="${3:-$kernel}"
             truncate -s 256M "$work/disk.img"
             sgdisk --zap-all --new=1:2048:+128M --typecode=1:EF00 \
               --change-name=1:GASLUX-SB-ESP "$work/disk.img" >/dev/null
@@ -234,7 +234,7 @@ jobs:
             mcopy -i "$work/efi-part.img" "$shim" ::/EFI/debian/shimx64.efi
             mcopy -i "$work/efi-part.img" "$grub_binary" ::/EFI/debian/grubx64.efi
             mcopy -s -i "$work/efi-part.img" "$grub_modules"/* ::/EFI/debian/x86_64-efi/
-            mcopy -i "$work/efi-part.img" "$kernel" ::/vmlinuz
+            mcopy -i "$work/efi-part.img" "$kernel_binary" ::/vmlinuz
             mcopy -i "$work/efi-part.img" "$work/evidence/initrd.img" ::/initrd.img
             for cfg in /EFI/BOOT/grub.cfg /EFI/debian/grub.cfg /boot/grub/grub.cfg /grub/grub.cfg; do
               mcopy -i "$work/efi-part.img" "$work/grub.cfg" "::${cfg}"
@@ -273,10 +273,7 @@ jobs:
           PY
           cmp -s "$grub" "$work/grub-tampered.efi" && exit 1
           make_disk "$work/tampered.img" "$work/grub-tampered.efi"
-          cp "$work/positive.img" "$work/updated.img"
-          mcopy -o -i "$work/efi-part.img" "$updated_kernel" ::/vmlinuz
-          dd if="$work/efi-part.img" of="$work/updated.img" bs=512 seek=2048 \
-            conv=notrunc status=none
+          make_disk "$work/updated.img" "$grub" "$updated_kernel"
 
           run_qemu() {
             local disk="$1" vars_template="$2" serial="$3" timeout_s="$4"
