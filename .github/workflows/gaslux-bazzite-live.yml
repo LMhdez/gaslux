@@ -1,0 +1,82 @@
+name: Bazzite signed OCI & bootc contract verification (lab only)
+
+on:
+  pull_request:
+    branches: [main, dev]
+    paths:
+      - '.github/workflows/gaslux-bazzite-live.yml'
+      - 'assets/live/gaslux-bazzite-install.sh'
+      - 'assets/live/gaslux_bazzite_*'
+      - 'assets/keys/bazzite-upstream-cosign.pub'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  bazzite-oci-and-bootc-check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: sigstore/cosign-installer@d7d6bc7722e3daa8354c50bcb52f4837da5e9b6a # v3.8.1
+      - name: Verify signed upstream Bazzite OCI image digest with vendored cosign key
+        shell: bash
+        env:
+          EVIDENCE_DIR: ${{ runner.temp }}/gaslux-bazzite/evidence
+        run: |
+          set -Eeuo pipefail
+          mkdir -p "$EVIDENCE_DIR"
+          cosign verify \
+            --key assets/keys/bazzite-upstream-cosign.pub \
+            ghcr.io/ublue-os/bazzite:stable \
+            > "$EVIDENCE_DIR/cosign-verify.json"
+          python3 - "$EVIDENCE_DIR/cosign-verify.json" <<'PY' | tee "$EVIDENCE_DIR/oci-identity.txt"
+          import json, sys
+          entries = json.load(open(sys.argv[1], encoding="utf-8"))
+          assert entries, "No verified cosign signatures"
+          digest = entries[0]["critical"]["image"]["docker-manifest-digest"]
+          print(f"VERIFIED_OCI_DIGEST={digest}")
+          PY
+      - name: Validate Bazzite bootc shell syntax and adapter policy contracts
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          bash -n assets/live/gaslux-bazzite-install.sh
+          PYTHONPATH=assets/live python3 - <<'PY'
+          from gaslux_bazzite_bootc_adapter import (
+              validate_bazzite_bootc_plan,
+              validate_bazzite_esp_policy,
+          )
+          digest = "sha256:" + "a" * 64
+          assert validate_bazzite_bootc_plan("uefi", "gpt", digest)["backend"] == "bootc-atomic"
+          res = validate_bazzite_esp_policy(
+              firmware="uefi",
+              partition_table="gpt",
+              secure_boot_enabled=False,
+              transaction_id="tx-bazzite-0001",
+              plan_transaction_id="tx-bazzite-0001",
+              approved_disk_guid="11111111-2222-4333-8444-555555555555",
+              selected_disk_guid="11111111-2222-4333-8444-555555555555",
+              windows_esp_partuuid="aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
+              linux_esp_partuuid="99999999-8888-4777-8666-555555555555",
+              selected_esp_partuuid="99999999-8888-4777-8666-555555555555",
+              bootloader="grub",
+              replace_mode="none",
+              preserve_windows_boot_manager=True,
+              preserve_bcd=True,
+              preserve_winre=True,
+          )
+          assert res["espIsolation"] == "dedicated-linux-esp"
+          print("BAZZITE_POLICY_CHECK=PASS")
+          PY
+      - name: Preserve bounded Bazzite OCI provenance evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: bazzite-oci-provenance-evidence
+          path: ${{ runner.temp }}/gaslux-bazzite/evidence/
+          if-no-files-found: ignore
+          retention-days: 14
