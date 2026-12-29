@@ -245,6 +245,7 @@ install_live_installer_assets() {
         "0755|$ROOT_DIR/assets/live/gaslux_cachyos_pacman_policy.py|/usr/local/lib/libertix/gaslux_cachyos_pacman_policy.py"
         "0755|$ROOT_DIR/assets/live/gaslux_cachyos_preflight.py|/usr/local/lib/libertix/gaslux_cachyos_preflight.py"
         "0755|$ROOT_DIR/assets/live/gaslux_cachyos_uefi_writeset.py|/usr/local/lib/libertix/gaslux_cachyos_uefi_writeset.py"
+        "0755|$ROOT_DIR/assets/live/gaslux-popos-install.sh|/usr/local/lib/libertix/gaslux-popos-install.sh"
         "0755|$ROOT_DIR/assets/live/gaslux_popos_distinst_adapter.py|/usr/local/lib/libertix/gaslux_popos_distinst_adapter.py"
         "0755|$ROOT_DIR/assets/live/gaslux_popos_preflight.py|/usr/local/lib/libertix/gaslux_popos_preflight.py"
         "0755|$ROOT_DIR/assets/live/gaslux_q4os_calamares_adapter.py|/usr/local/lib/libertix/gaslux_q4os_calamares_adapter.py"
