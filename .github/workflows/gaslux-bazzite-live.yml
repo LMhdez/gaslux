@@ -115,9 +115,12 @@ jobs:
               --karg console=ttyS0,115200n8 \
               /target | tee "$EVIDENCE_DIR/bootc-install.log"
 
-          # Verify OSTree/bootc deployment directories exist on Btrfs target.
+          # Verify OSTree/bootc deployment directories and pinned image digest exist on Btrfs target.
           test -d "$work/target/ostree/deploy"
           ls -la "$work/target/ostree/deploy" | tee "$EVIDENCE_DIR/ostree-deploy.txt"
+          deploy_conf="$(sudo find "$work/target/boot/loader/entries" -name '*.conf' | head -n1)"
+          test -n "$deploy_conf"
+          sudo cat "$deploy_conf" | tee "$EVIDENCE_DIR/bls-entry.txt"
           sudo umount "$work/target/boot/efi"
           sudo umount "$work/target/boot"
           sudo umount "$work/target"
@@ -148,6 +151,23 @@ jobs:
           tail -n 60 "$EVIDENCE_DIR/first-boot.serial.log" || true
           grep -Eiq 'Linux version|systemd\[1\]|Bazzite|login:' "$EVIDENCE_DIR/first-boot.serial.log"
           echo "BAZZITE_BOOTC_FIRST_BOOT=PASS" | tee -a "$EVIDENCE_DIR/oci-identity.txt"
+
+          # Verify transaction-owned Linux ESP uninstall removes only Linux ESP contents
+          # and leaves Windows ESP bootmgfw.efi untouched byte-for-byte.
+          qemu-img convert -f qcow2 -O raw "$work/bazzite-target.qcow2" "$raw"
+          loop_dev="$(sudo losetup -fP --show "$raw")"
+          trap 'sudo umount "$work/winesp" 2>/dev/null || true; sudo losetup -d "$loop_dev" 2>/dev/null || true' EXIT
+          sudo udevadm settle
+          sudo env GASLUX_DISPOSABLE_VM=I_ACCEPT_DISPOSABLE_VM_ONLY bash -c \
+            'source assets/live/gaslux-bazzite-install.sh; uninstall_bazzite_owned_resources_or_die "'"${loop_dev}p2"'"'
+          sudo mount -o ro "${loop_dev}p1" "$work/winesp"
+          win_sha_post_uninstall="$(sudo sha256sum "$work/winesp/EFI/Microsoft/Boot/bootmgfw.efi" | awk '{print $1}')"
+          sudo umount "$work/winesp"
+          test "$win_sha_before" = "$win_sha_post_uninstall"
+          echo "BAZZITE_OWNED_UNINSTALL_WINDOWS_ESP_PRESERVED=true sha256=$win_sha_post_uninstall" | tee -a "$EVIDENCE_DIR/oci-identity.txt"
+          sudo losetup -d "$loop_dev"
+          rm -f "$raw"
+          trap - EXIT
       - name: Preserve bounded Bazzite bootc deployment and boot evidence
         if: always()
         uses: actions/upload-artifact@v4

@@ -103,3 +103,33 @@ rollback_bazzite_deployment_or_die() {
     bootc rollback
     sync
 }
+
+verify_bazzite_booted_deployment_digest_or_die() {
+    local expected_digest="$1"
+    verify_bazzite_lab_authorization_or_die
+    python3 - "$expected_digest" <<'PY' || die "Bazzite booted deployment digest mismatch"
+import json, subprocess, sys
+expected = sys.argv[1]
+raw = subprocess.check_output(["bootc", "status", "--json"], text=True)
+data = json.loads(raw)
+booted = data.get("status", {}).get("booted", {})
+image = booted.get("image", {})
+digest = image.get("imageDigest") or ""
+if digest != expected:
+    raise SystemExit(f"expected booted digest {expected!r}, got {digest!r}")
+print(f"BOOTED_DEPLOYMENT_DIGEST={digest}")
+PY
+}
+
+uninstall_bazzite_owned_resources_or_die() {
+    local linux_esp_part="$1"
+    verify_bazzite_lab_authorization_or_die
+    local esp_mount
+    esp_mount="$(mktemp -d /tmp/gaslux-bazzite-esp.XXXXXX)"
+    trap 'umount "$esp_mount" 2>/dev/null || true; rmdir "$esp_mount" 2>/dev/null || true' RETURN
+    mount -t vfat "$linux_esp_part" "$esp_mount"
+    rm -rf "$esp_mount/EFI/fedora" "$esp_mount/EFI/Gaslux-Bazzite" "$esp_mount/EFI/BOOT"
+    sync
+    # Distinct from `bootc rollback`: removes only transaction-owned Linux ESP contents.
+    # Windows ESP is never mounted or touched here.
+}
