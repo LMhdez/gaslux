@@ -166,10 +166,10 @@ def _create_target_and_seed(work: Path, kernel_path: str, initrd_path: str, casp
     _run(
         [
             "sgdisk", "--zap-all",
-            "--new=1:2048:+256M", "--typecode=1:EF00", "--change-name=1:ESP",
-            "--new=2:526336:+1G", "--typecode=2:0700", "--change-name=2:Windows",
-            "--new=3:2623488:+64M", "--typecode=3:0700", "--change-name=3:WinRE",
-            "--new=4:2754560:+24G", "--typecode=4:8300", "--change-name=4:GASLUX_POPOS",
+            "--new=1:2048:+512M", "--typecode=1:EF00", "--change-name=1:ESP",
+            "--new=2:1050624:+1G", "--typecode=2:0700", "--change-name=2:Windows",
+            "--new=3:3147776:+64M", "--typecode=3:0700", "--change-name=3:WinRE",
+            "--new=4:3278848:+24G", "--typecode=4:8300", "--change-name=4:GASLUX_POPOS",
             str(raw_disk),
         ]
     )
@@ -227,12 +227,18 @@ def _create_target_and_seed(work: Path, kernel_path: str, initrd_path: str, casp
         "partition_number() { lsblk -dnro PARTN \"$1\"; }\n"
         "distinst --version || true\n"
         "source \"$GASLUX_LIB_DIR/gaslux-popos-install.sh\"\n"
-        "install_popos_target_and_bootloader_or_die\n"
-        "mkdir -p /mnt/target/usr/local/lib/libertix /mnt/target/usr/local/bin\n"
-        "cp -rf \"$GASLUX_LIB_DIR\"/* /mnt/target/usr/local/lib/libertix/\n"
-        "cp \"$GASLUX_LIB_DIR/gaslux-popos-install.sh\" /mnt/target/usr/local/bin/gaslux-popos-install.sh\n"
-        "chmod +x /mnt/target/usr/local/bin/gaslux-popos-install.sh\n"
-        "echo GASLUX_RECEIPT_INSTALL_RC=0\n",
+        "set +e\n"
+        "( install_popos_target_and_bootloader_or_die )\n"
+        "rc=$?\n"
+        "set -e\n"
+        "if [ \"$rc\" -eq 0 ]; then\n"
+        "  mkdir -p /mnt/target/usr/local/lib/libertix /mnt/target/usr/local/bin\n"
+        "  cp -rf \"$GASLUX_LIB_DIR\"/* /mnt/target/usr/local/lib/libertix/\n"
+        "  cp \"$GASLUX_LIB_DIR/gaslux-popos-install.sh\" /mnt/target/usr/local/bin/gaslux-popos-install.sh\n"
+        "  chmod +x /mnt/target/usr/local/bin/gaslux-popos-install.sh\n"
+        "fi\n"
+        "echo \"GASLUX_RECEIPT_INSTALL_RC=$rc\"\n"
+        "exit \"$rc\"\n",
         encoding="utf-8",
     )
     _run(["mcopy", "-i", str(seed_img), str(p1_script), "::/scripts/phase1-install.sh"])
@@ -314,7 +320,10 @@ def run_lifecycle(iso_path: Path, expected_sha256: str, evidence_dir: Path) -> d
                 "mkdir -p /mnt/seed && mount -o ro LABEL=GASLUXSEED /mnt/seed "
                 "&& bash /mnt/seed/scripts/phase1-install.sh"
             )
-            c1.read_until([b"\nGASLUX_RECEIPT_INSTALL_RC="], timeout_s=1200)
+            c1.read_until(
+                [b"\nGASLUX_RECEIPT_INSTALL_RC=0", b"\nGASLUX_RECEIPT_INSTALL_RC=1"],
+                timeout_s=1200,
+            )
             time.sleep(2)
             time.sleep(1)
             c1.sendline("sync && poweroff")
