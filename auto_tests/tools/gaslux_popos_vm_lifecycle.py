@@ -237,6 +237,31 @@ def _create_target_and_seed(work: Path, kernel_path: str, initrd_path: str, casp
     )
     _run(["mcopy", "-i", str(seed_img), str(p1_script), "::/scripts/phase1-install.sh"])
 
+    # Build tiny uncompressed newc cpio overlay so casper-bottom enables serial root autologin
+    # strictly inside this disposable lab VM (does not modify the ISO bytes).
+    ovl = work / "autologin-root"
+    hook = ovl / "scripts" / "casper-bottom" / "99gaslux_serial"
+    hook.parent.mkdir(parents=True, exist_ok=True)
+    hook.write_text(
+        "#!/bin/sh\n"
+        "mkdir -p /root/etc/systemd/system/serial-getty@ttyS0.service.d\n"
+        "cat > /root/etc/systemd/system/serial-getty@ttyS0.service.d/override.conf <<'OVR'\n"
+        "[Service]\n"
+        "ExecStart=\n"
+        "ExecStart=-/sbin/agetty --autologin root --keep-baud 115200,57600,38400,9600 %I $TERM\n"
+        "OVR\n"
+        "exit 0\n",
+        encoding="utf-8",
+    )
+    hook.chmod(0o755)
+    autologin_cpio = work / "autologin.cpio"
+    subprocess.run(
+        "find . | cpio --quiet -o -H newc > " + str(autologin_cpio),
+        cwd=str(ovl),
+        shell=True,
+        check=True,
+    )
+
     grub_cfg = work / "grub.cfg"
     grub_cfg.write_text(
         "serial --unit=0 --speed=115200 --word=8 --parity=no --stop=1\n"
@@ -245,14 +270,15 @@ def _create_target_and_seed(work: Path, kernel_path: str, initrd_path: str, casp
         "insmod iso9660\ninsmod part_gpt\ninsmod search_fs_file\n"
         f"echo GASLUX_SEARCHING=/{kernel_path}\n"
         f"search --no-floppy --file --set=source /{kernel_path}\n"
-        f"echo GASLUX_SOURCE=$source\n"
-        f"  linux ($source)/{kernel_path} boot=casper live-media-path=/{casper} "
-        "systemd.set_credential=passwd.plaintext-password.root:gaslux-lab-pass "
+        "search --no-floppy --label --set=seed GASLUXSEED\n"
+        f"echo GASLUX_SOURCE=$source GASLUX_SEED=$seed\n"
+        f"linux ($source)/{kernel_path} boot=casper live-media-path=/{casper} "
         "console=tty0 console=ttyS0,115200n8 systemd.wants=serial-getty@ttyS0.service\n"
-        f"initrd ($source)/{initrd_path}\n"
+        f"initrd ($source)/{initrd_path} ($seed)/autologin.cpio\n"
         "boot\n",
         encoding="utf-8",
     )
+    _run(["mcopy", "-i", str(seed_img), str(autologin_cpio), "::/autologin.cpio"])
     boot_efi = work / "BOOTX64.EFI"
     _run(["grub-mkstandalone", "--format=x86_64-efi", f"--output={boot_efi}", f"boot/grub/grub.cfg={grub_cfg}"])
     efi_disk = work / "efi-disk.img"
@@ -303,17 +329,13 @@ def run_lifecycle(iso_path: Path, expected_sha256: str, evidence_dir: Path) -> d
         p1_log = evidence_dir / "phase1-install.serial.log"
         c1 = SerialConsole(p1_cmd, p1_log)
         try:
-            c1.read_until([b"login:"], timeout_s=360 if kvm_ok else 600)
-            c1.sendline("root")
-            c1.read_until([b"Password:", b"# "], timeout_s=30)
-            c1.sendline(TEST_PASSWORD_PLAIN)
-            c1.read_until([b"# "], timeout_s=30)
+            c1.read_until([b"root@popos:", b"# "], timeout_s=360 if kvm_ok else 600)
             c1.clear_buf()
             c1.sendline(
-                "mkdir -p /mnt/seed && mount -o ro LABEL=GASLUXSEED /mnt/seed; "
-                "bash /mnt/seed/scripts/phase1-install.sh; echo \"GASLUX_RECEIPT_INSTALL_EXIT=$?\""
+                "mkdir -p /mnt/seed && mount -o ro LABEL=GASLUXSEED /mnt/seed "
+                "&& bash /mnt/seed/scripts/phase1-install.sh"
             )
-            c1.read_until([b"GASLUX_RECEIPT_INSTALL_RC=", b"GASLUX_RECEIPT_INSTALL_EXIT="], timeout_s=1200)
+            c1.read_until([b"\nGASLUX_RECEIPT_INSTALL_RC="], timeout_s=1200)
             time.sleep(1)
             c1.sendline("sync && poweroff")
             c1.wait_exit(timeout_s=120)
