@@ -15,6 +15,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import select
 import shutil
 import subprocess
@@ -62,6 +63,16 @@ def _find_ovmf() -> tuple[Path, Path]:
         if c.is_file() and v.is_file():
             return c, v
     raise SystemExit("OVMF firmware not installed")
+
+
+def _find_secure_vars() -> Path:
+    for candidate in (
+        Path("/usr/share/OVMF/OVMF_VARS_4M.ms.fd"),
+        Path("/usr/share/OVMF/OVMF_VARS.ms.fd"),
+    ):
+        if candidate.is_file():
+            return candidate
+    raise SystemExit("OVMF Microsoft Secure Boot variable template not installed")
 
 
 def _crypt_sha512(password: str) -> str:
@@ -277,6 +288,7 @@ def run_lifecycle(iso_path: Path, expected_sha256: str, evidence_dir: Path) -> d
     if actual_sha != expected_sha256 or iso_path.stat().st_size != POPOS_PINNED_SIZE_BYTES:
         raise SystemExit(f"Pop!_OS ISO mismatch: {actual_sha} / {iso_path.stat().st_size}")
     ovmf_code, ovmf_vars = _find_ovmf()
+    secure_vars = _find_secure_vars()
     kvm_ok = os.access("/dev/kvm", os.R_OK | os.W_OK)
     accel = "kvm" if kvm_ok else "tcg,thread=multi"
     cpu = "host" if kvm_ok else "max"
@@ -286,8 +298,47 @@ def run_lifecycle(iso_path: Path, expected_sha256: str, evidence_dir: Path) -> d
     try:
         nvram = work / "nvram.fd"
         shutil.copy2(ovmf_vars, nvram)
+        nvram_secure = work / "nvram-secure.fd"
+        shutil.copy2(secure_vars, nvram_secure)
         k, i, casper = _discover_popos_boot(iso_path, work)
         info = _create_target_and_seed(work, k, i, casper, _crypt_sha512(TEST_PASSWORD_PLAIN))
+
+        # Secure Boot is incompatible with Pop!_OS. Prove the firmware rejects the
+        # incompatible live boot before any target write, with the disk read-only.
+        disk_sha_before = _sha256_file(info["qcow2"])
+        p0_cmd = [
+            "qemu-system-x86_64", "-machine", "q35,smm=on", "-accel", accel, "-cpu", cpu,
+            "-smp", "2", "-m", "4096", "-display", "none", "-monitor", "none", "-no-reboot",
+            "-global", "driver=cfi.pflash01,property=secure,value=on",
+            "-drive", f"if=pflash,format=raw,readonly=on,file={ovmf_code}",
+            "-drive", f"if=pflash,format=raw,file={nvram_secure}",
+            "-drive", f"if=none,id=targetdisk,file={info['qcow2']},format=qcow2,readonly=on",
+            "-device", "virtio-blk-pci,drive=targetdisk,bootindex=3",
+            "-drive", f"if=none,id=liveefi,file={info['efi']},format=raw,readonly=on",
+            "-device", "virtio-blk-pci,drive=liveefi,bootindex=1",
+            "-drive", f"if=none,id=labiso,file={iso_path},format=raw,readonly=on",
+            "-device", "virtio-blk-pci,drive=labiso,bootindex=2",
+            "-drive", f"if=none,id=seeddisk,file={info['seed']},format=raw,readonly=on",
+            "-device", "virtio-blk-pci,drive=seeddisk",
+            "-serial", "file:" + str(evidence_dir / "phase0-secureboot-rejection.serial.log"),
+        ]
+        _run(["timeout", "--kill-after=5s", "60s", *p0_cmd], check=False)
+        p0_text = (evidence_dir / "phase0-secureboot-rejection.serial.log").read_text(errors="replace")
+        if "login:" in p0_text or "GASLUX_RECEIPT_INSTALL_RC=" in p0_text:
+            raise LifecycleError("Pop!_OS live environment unexpectedly booted under Secure Boot")
+        if not re.search(
+            r"Verification failed|Security Violation|Security Policy Violation|Access Denied|invalid signature|image failed|failed.*security",
+            p0_text,
+            re.IGNORECASE,
+        ):
+            raise LifecycleError("No explicit firmware Secure Boot rejection evidence for Pop!_OS boot")
+        if _sha256_file(info["qcow2"]) != disk_sha_before:
+            raise LifecycleError("Pop!_OS target changed during Secure Boot rejection phase")
+        results["phases"]["secureBootRejection"] = {
+            "status": "PASS",
+            "targetUnchanged": True,
+            "secureBoot": 1,
+        }
 
         p1_cmd = [
             "qemu-system-x86_64", "-machine", "q35", "-accel", accel, "-cpu", cpu,

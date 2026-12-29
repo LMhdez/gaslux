@@ -505,6 +505,7 @@ def _create_seed_and_live_efi(
         "export GASLUX_CACHYOS_HANDOFF_SIG=/mnt/seed/handoff/envelope.sig\n"
         "export GASLUX_CACHYOS_HANDOFF_PUBKEY=/mnt/seed/handoff/signer.pub\n"
         "export GASLUX_DISPOSABLE_VM=I_ACCEPT_DISPOSABLE_VM_ONLY\n"
+        "export GASLUX_CACHYOS_SBCTL_ENROLLMENT_AUTHORIZATION=I_AUTHORIZE_CACHYOS_SBCTL_ENROLLMENT\n"
         "echo '=== CACHYOS PACMAN SIGLEVELS (RAW LIVE ISO) ==='\n"
         "for r in core extra cachyos; do echo \"repo=$r siglevel=$(pacman-conf --repo \"$r\" SigLevel 2>&1 || true)\"; done\n"
         "echo 'Enforcing strict Required DatabaseOptional TrustedOnly SigLevel (never weakening policy)'\n"
@@ -821,25 +822,37 @@ def run_lifecycle(iso_path: Path, expected_sha256: str, evidence_dir: Path) -> d
             c2.read_until([b"# "], timeout_s=30)
             c2.clear_buf()
             c2.sendline(
+                "sb=$(od -An -tu1 -j4 -N1 /sys/firmware/efi/efivars/SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c); "
+                "sm=$(od -An -tu1 -j4 -N1 /sys/firmware/efi/efivars/SetupMode-8be4df61-93ca-11d2-aa0d-00e098032b8c); "
                 "echo \"GASLUX_RECEIPT_FIRST_BOOT_OS_ID=$(awk -F= '$1==\"ID\"{gsub(/\"/,\"\",$2);print $2}' /etc/os-release)\"; "
                 "echo \"GASLUX_RECEIPT_FIRST_BOOT_ROOT_SRC=$(findmnt -n -o SOURCE /)\"; "
                 "echo \"GASLUX_RECEIPT_FIRST_BOOT_ROOT_FSTYPE=$(findmnt -n -o FSTYPE /)\"; "
                 "echo \"GASLUX_RECEIPT_FIRST_BOOT_ROOT_UUID=$(findmnt -n -o UUID /)\"; "
                 "echo \"GASLUX_RECEIPT_FIRST_BOOT_BOOT_ID=$(cat /proc/sys/kernel/random/boot_id)\"; "
+                "echo \"GASLUX_RECEIPT_FIRST_BOOT_KERNEL=$(uname -r)\"; "
+                "echo \"GASLUX_RECEIPT_FIRST_BOOT_SECUREBOOT=$(echo $sb)\"; "
+                "echo \"GASLUX_RECEIPT_FIRST_BOOT_SETUPMODE=$(echo $sm)\"; "
+                "echo \"GASLUX_RECEIPT_FIRST_BOOT_LOCKDOWN=$(cat /sys/kernel/security/lockdown 2>/dev/null || echo unavailable)\"; "
                 "test -f /boot/efi/EFI/Gaslux-CachyOS/grubx64.efi && test -f /boot/efi/EFI/Gaslux-CachyOS/.gaslux-owner && "
+                "sbctl verify && test -z \"$(find /var/lib/sbctl -perm /077 -print -quit)\" && "
                 "echo GASLUX_RECEIPT_FIRST_BOOT_RC=0"
             )
-            c2.read_until([b"\nGASLUX_RECEIPT_FIRST_BOOT_RC=0"], timeout_s=60)
+            c2.read_until([b"\nGASLUX_RECEIPT_FIRST_BOOT_RC=0"], timeout_s=90)
             c2.clear_buf()
             c2.sendline(
-                "pkg_before=$(pacman -Q tzdata | awk '{print $2}'); "
-                "pacman -Sy --noconfirm && pacman -S --noconfirm tzdata; "
-                "pkg_after=$(pacman -Q tzdata | awk '{print $2}'); "
+                "pkg_before=$(pacman -Q linux-cachyos | awk '{print $2}'); "
+                "kernel_before=$(uname -r); "
+                "pacman -Sy --noconfirm && pacman -S --noconfirm linux-cachyos; "
+                "pkg_after=$(pacman -Q linux-cachyos | awk '{print $2}'); "
+                "kernel_after=$(uname -r); "
+                "sbctl verify; "
                 "echo \"GASLUX_RECEIPT_UPDATE_PKG_BEFORE=$pkg_before\"; "
                 "echo \"GASLUX_RECEIPT_UPDATE_PKG_AFTER=$pkg_after\"; "
+                "echo \"GASLUX_RECEIPT_UPDATE_KERNEL_BEFORE=$kernel_before\"; "
+                "echo \"GASLUX_RECEIPT_UPDATE_KERNEL_AFTER=$kernel_after\"; "
                 "echo GASLUX_RECEIPT_UPDATE_RC=0"
             )
-            c2.read_until([b"\nGASLUX_RECEIPT_UPDATE_RC=0"], timeout_s=600)
+            c2.read_until([b"\nGASLUX_RECEIPT_UPDATE_RC=0"], timeout_s=900)
             time.sleep(1)
             c2.sendline("sync && poweroff")
             c2.wait_exit(timeout_s=120)
@@ -849,12 +862,24 @@ def run_lifecycle(iso_path: Path, expected_sha256: str, evidence_dir: Path) -> d
         first_boot = parse_phase_receipt(
             p2_text, phase="FIRST_BOOT", expected_root_uuid=disk_info["root_uuid"]
         )
-        results["phases"]["firstBoot"] = {"status": "PASS", "bootId": first_boot["BOOT_ID"]}
+        if first_boot.get("SECUREBOOT") != "1" or first_boot.get("SETUPMODE") != "0":
+            raise LifecycleError(f"CachyOS first boot did not enforce Secure Boot: {first_boot!r}")
+        results["phases"]["firstBoot"] = {
+            "status": "PASS",
+            "bootId": first_boot["BOOT_ID"],
+            "kernel": first_boot.get("KERNEL"),
+            "secureBoot": first_boot.get("SECUREBOOT"),
+            "setupMode": first_boot.get("SETUPMODE"),
+            "lockdown": first_boot.get("LOCKDOWN"),
+        }
         update_receipt = parse_phase_receipt(p2_text, phase="UPDATE")
+        if not update_receipt.get("KERNEL_AFTER"):
+            raise LifecycleError("CachyOS update kernel receipt missing")
         results["phases"]["update"] = {
             "status": "PASS",
             "pkgBefore": update_receipt["PKG_BEFORE"],
             "pkgAfter": update_receipt["PKG_AFTER"],
+            "kernelBefore": update_receipt.get("KERNEL_BEFORE"),
         }
 
         # PHASE 4: Post-update reboot persistence + owned EFI/NVRAM rollback
@@ -872,14 +897,20 @@ def run_lifecycle(iso_path: Path, expected_sha256: str, evidence_dir: Path) -> d
             c3.read_until([b"# "], timeout_s=30)
             c3.clear_buf()
             c3.sendline(
+                "sb=$(od -An -tu1 -j4 -N1 /sys/firmware/efi/efivars/SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c); "
+                "sm=$(od -An -tu1 -j4 -N1 /sys/firmware/efi/efivars/SetupMode-8be4df61-93ca-11d2-aa0d-00e098032b8c); "
+                "sbctl verify; "
                 "echo \"GASLUX_RECEIPT_POST_UPDATE_REBOOT_OS_ID=$(awk -F= '$1==\"ID\"{gsub(/\"/,\"\",$2);print $2}' /etc/os-release)\"; "
                 "echo \"GASLUX_RECEIPT_POST_UPDATE_REBOOT_ROOT_SRC=$(findmnt -n -o SOURCE /)\"; "
                 "echo \"GASLUX_RECEIPT_POST_UPDATE_REBOOT_ROOT_FSTYPE=$(findmnt -n -o FSTYPE /)\"; "
                 "echo \"GASLUX_RECEIPT_POST_UPDATE_REBOOT_ROOT_UUID=$(findmnt -n -o UUID /)\"; "
                 "echo \"GASLUX_RECEIPT_POST_UPDATE_REBOOT_BOOT_ID=$(cat /proc/sys/kernel/random/boot_id)\"; "
+                "echo \"GASLUX_RECEIPT_POST_UPDATE_REBOOT_KERNEL=$(uname -r)\"; "
+                "echo \"GASLUX_RECEIPT_POST_UPDATE_REBOOT_SECUREBOOT=$(echo $sb)\"; "
+                "echo \"GASLUX_RECEIPT_POST_UPDATE_REBOOT_SETUPMODE=$(echo $sm)\"; "
                 "echo GASLUX_RECEIPT_POST_UPDATE_REBOOT_RC=0"
             )
-            c3.read_until([b"\nGASLUX_RECEIPT_POST_UPDATE_REBOOT_RC=0"], timeout_s=60)
+            c3.read_until([b"\nGASLUX_RECEIPT_POST_UPDATE_REBOOT_RC=0"], timeout_s=90)
             c3.clear_buf()
             c3.sendline(
                 "ln -sfn / /mnt/target; "
@@ -905,8 +936,18 @@ def run_lifecycle(iso_path: Path, expected_sha256: str, evidence_dir: Path) -> d
             expected_root_uuid=disk_info["root_uuid"],
             previous_boot_id=first_boot["BOOT_ID"],
         )
+        if post_boot.get("SECUREBOOT") != "1" or post_boot.get("SETUPMODE") != "0":
+            raise LifecycleError(f"CachyOS post-update boot lost Secure Boot enforcement: {post_boot!r}")
+        if post_boot.get("KERNEL") == first_boot.get("KERNEL"):
+            raise LifecycleError("CachyOS signed kernel did not change after package update")
         parse_phase_receipt(p3_text, phase="ROLLBACK")
-        results["phases"]["postUpdateReboot"] = {"status": "PASS", "bootId": post_boot["BOOT_ID"]}
+        results["phases"]["postUpdateReboot"] = {
+            "status": "PASS",
+            "bootId": post_boot["BOOT_ID"],
+            "kernel": post_boot.get("KERNEL"),
+            "secureBoot": post_boot.get("SECUREBOOT"),
+            "setupMode": post_boot.get("SETUPMODE"),
+        }
         results["phases"]["rollback"] = {"status": "PASS"}
 
         results["hostWindowsBaseline"] = _verify_host_windows_baseline(

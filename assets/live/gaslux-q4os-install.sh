@@ -12,6 +12,7 @@ readonly Q4OS_EFI_OWNER_DIR="/mnt/target/boot/efi/EFI/Gaslux-Q4OS"
 readonly Q4OS_EFI_OWNER_MARKER="$Q4OS_EFI_OWNER_DIR/.gaslux-owner"
 readonly Q4OS_BOOT_DESC="Gaslux-Q4OS"
 readonly Q4OS_BOOT_LOADER='\EFI\Gaslux-Q4OS\grubx64.efi'
+readonly Q4OS_SHIM_LOADER='\EFI\Gaslux-Q4OS\shimx64.efi'
 
 die() { printf '%s\n' "GASLUX_Q4OS_ERROR: $*" >&2; exit 1; }
 
@@ -34,11 +35,26 @@ verify_q4os_live_host_or_die() {
         die "Q4OS 6.11 live host must report VERSION_ID=13"
     [ -r /etc/q4os_version ] || die "Missing /etc/q4os_version marker on live host"
     [ -d /sys/firmware/efi/efivars ] || die "Q4OS native UEFI backend requires UEFI boot"
-    python3 - <<'PY' || die "Secure Boot not provably disabled"
+    Q4OS_EXPECT_SECURE_BOOT="${SECURE_BOOT_ENABLED:-false}" \
+    Q4OS_SIGNED_CHAIN="${GASLUX_Q4OS_SIGNED_CHAIN:-${SECURE_BOOT_ENABLED:-false}}" \
+    python3 - <<'PY' || die "Secure Boot firmware state is unknown or contradicts the plan"
+import os
 from pathlib import Path
 p = list(Path('/sys/firmware/efi/efivars').glob('SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c'))
-if len(p) != 1 or len(p[0].read_bytes()) != 5 or p[0].read_bytes()[4] != 0:
-    raise SystemExit('Secure Boot enabled or unknown')
+if len(p) != 1 or len(p[0].read_bytes()) != 5:
+    raise SystemExit('Secure Boot variable missing or unknown')
+actual = p[0].read_bytes()[4]
+if actual not in (0, 1):
+    raise SystemExit('Secure Boot variable has invalid value')
+expected = os.environ['Q4OS_EXPECT_SECURE_BOOT']
+if expected not in ('true', 'false'):
+    raise SystemExit('SECURE_BOOT_ENABLED must be true or false')
+if actual != (1 if expected == 'true' else 0):
+    raise SystemExit('Secure Boot firmware state contradicts the installation plan; refusing to change firmware')
+# Preparing signed artifacts while Secure Boot is off is a lab-only preinstallation
+# step; it never disables Secure Boot or changes firmware keys.
+if os.environ.get('Q4OS_SIGNED_CHAIN') not in ('true', 'false'):
+    raise SystemExit('GASLUX_Q4OS_SIGNED_CHAIN must be true or false')
 PY
 }
 
@@ -63,7 +79,7 @@ rollback_q4os_efi_or_die() {
     owner_loader="${_owner_lines[4]:-}"
     [ "$owner_run" = "$expected_run_id" ] || \
         die "Refusing Q4OS EFI rollback: owner run ID mismatch"
-    [ "$owner_loader" = "$Q4OS_BOOT_LOADER" ] || \
+    [ "$owner_loader" = "$Q4OS_BOOT_LOADER" ] || [ "$owner_loader" = "$Q4OS_SHIM_LOADER" ] || \
         die "Refusing Q4OS EFI rollback: owner loader path mismatch"
 
     win_sha_before="$(sha256sum -- "$win_bootmgfw" | awk '{print $1}')"
@@ -106,13 +122,22 @@ rollback_q4os_efi_or_die() {
 install_q4os_target_and_bootloader_or_die() {
     local squashfs_path root_uuid esp_part esp_num esp_guid esp_uuid
     local win_bootmgfw win_sha_before win_sha_after shared_fallback fb_sha_before fb_sha_after q4os_bootnum
+    local signed_chain boot_loader
 
     verify_q4os_lab_authorization_or_die
     verify_q4os_live_host_or_die
     [ "${LIBERTIX_FIRMWARE_MODE:-}" = "uefi" ] || \
         die "Q4OS native executor currently supports UEFI/GPT only"
-    [ "${SECURE_BOOT_ENABLED:-false}" = "false" ] || \
-        die "Q4OS requires Secure Boot disabled"
+    signed_chain="${GASLUX_Q4OS_SIGNED_CHAIN:-${SECURE_BOOT_ENABLED:-false}}"
+    case "$signed_chain" in
+        true|false) ;;
+        *) die "GASLUX_Q4OS_SIGNED_CHAIN must be true or false" ;;
+    esac
+    if [ "$signed_chain" = true ]; then
+        boot_loader="$Q4OS_SHIM_LOADER"
+    else
+        boot_loader="$Q4OS_BOOT_LOADER"
+    fi
 
     # Guard against Calamares installEFIFallback=true risk by installing GRUB strictly
     # into our isolated EFI/Gaslux-Q4OS directory with --no-nvram (never touching EFI/BOOT).
@@ -201,15 +226,24 @@ EOF
     printf '%s:%s\n' "$USERNAME" "$PASSWORD_HASH" | chroot /mnt/target chpasswd --encrypted
     printf '%%sudo ALL=(ALL:ALL) ALL\n' > /mnt/target/etc/sudoers.d/10-gaslux-sudo
     chmod 0440 /mnt/target/etc/sudoers.d/10-gaslux-sudo
-    if [ ! -f /mnt/target/usr/lib/grub/x86_64-efi/modinfo.sh ]; then
-        if [ -r /etc/resolv.conf ]; then
-            rm -f /mnt/target/etc/resolv.conf
-            cp /etc/resolv.conf /mnt/target/etc/resolv.conf
-        fi
+    if [ -r /etc/resolv.conf ]; then
+        rm -f /mnt/target/etc/resolv.conf
+        cp /etc/resolv.conf /mnt/target/etc/resolv.conf
+    fi
+    if [ ! -f /mnt/target/usr/lib/grub/x86_64-efi/modinfo.sh ] || [ "$signed_chain" = true ]; then
         run_logged env DEBIAN_FRONTEND=noninteractive chroot /mnt/target apt-get update || \
             die "apt-get update failed inside Q4OS target"
-        run_logged env DEBIAN_FRONTEND=noninteractive chroot /mnt/target apt-get install -y --no-install-recommends grub-efi-amd64 grub-efi-amd64-bin efibootmgr || \
-            die "Failed to install grub-efi-amd64-bin into Q4OS target"
+        if [ "$signed_chain" = true ]; then
+            run_logged env DEBIAN_FRONTEND=noninteractive chroot /mnt/target \
+                apt-get install -y --no-install-recommends \
+                grub-efi-amd64 grub-efi-amd64-bin grub-efi-amd64-signed \
+                shim-signed linux-image-cloud-amd64 efibootmgr || \
+                die "Failed to install signed Debian shim/GRUB/kernel into Q4OS target"
+        else
+            run_logged env DEBIAN_FRONTEND=noninteractive chroot /mnt/target \
+                apt-get install -y --no-install-recommends grub-efi-amd64 grub-efi-amd64-bin efibootmgr || \
+                die "Failed to install grub-efi-amd64-bin into Q4OS target"
+        fi
     fi
     if [ -x /mnt/target/usr/sbin/update-initramfs.distrib ]; then
         run_logged chroot /mnt/target /usr/sbin/update-initramfs.distrib -u -k all
@@ -220,14 +254,38 @@ EOF
     # Isolated EFI/Gaslux-Q4OS install with --no-nvram and NO removable/fallback flag!
     mkdir -p "$Q4OS_EFI_OWNER_DIR"
     printf '%s\n' "$RECOVERY_RUN_ID" > "$Q4OS_EFI_OWNER_MARKER"
-    run_logged chroot /mnt/target grub-install \
-        --target=x86_64-efi \
-        --efi-directory=/boot/efi \
-        --bootloader-id="$Q4OS_BOOT_DESC" \
-        --no-nvram \
-        --recheck
+    if [ "$signed_chain" = true ]; then
+        run_logged chroot /mnt/target grub-install \
+            --target=x86_64-efi \
+            --efi-directory=/boot/efi \
+            --bootloader-id="$Q4OS_BOOT_DESC" \
+            --no-nvram \
+            --uefi-secure-boot \
+            --recheck
+        [ -f /mnt/target/usr/lib/shim/shimx64.efi.signed ] || \
+            die "Official Debian signed shimx64.efi.signed is missing from target"
+        run_logged cp -f /mnt/target/usr/lib/shim/shimx64.efi.signed \
+            "$Q4OS_EFI_OWNER_DIR/shimx64.efi"
+        [ -f "$Q4OS_EFI_OWNER_DIR/shimx64.efi" ] || \
+            die "Failed to install signed shim into $Q4OS_EFI_OWNER_DIR"
+        if [ -f /mnt/target/usr/lib/shim/mmx64.efi.signed ]; then
+            run_logged cp -f /mnt/target/usr/lib/shim/mmx64.efi.signed \
+                "$Q4OS_EFI_OWNER_DIR/mmx64.efi"
+        fi
+    else
+        run_logged chroot /mnt/target grub-install \
+            --target=x86_64-efi \
+            --efi-directory=/boot/efi \
+            --bootloader-id="$Q4OS_BOOT_DESC" \
+            --no-nvram \
+            --recheck
+    fi
     [ -f "$Q4OS_EFI_OWNER_DIR/grubx64.efi" ] || \
         die "grub-install did not produce $Q4OS_EFI_OWNER_DIR/grubx64.efi"
+    if [ "$signed_chain" = true ]; then
+        [ -s /mnt/target/boot/vmlinuz-cloud-amd64 ] || \
+            die "Signed Debian cloud kernel is missing from Q4OS target"
+    fi
     if [ "${GASLUX_Q4OS_SERIAL_CONSOLE:-0}" = "1" ]; then
         mkdir -p /mnt/target/etc/default/grub.d
         cat > /mnt/target/etc/default/grub.d/99-gaslux-serial.cfg <<'EOF'
@@ -249,10 +307,10 @@ EOF
     fi
 
     run_logged efibootmgr -c -d "$WINDOWS_DISK" -p "$esp_num" \
-        -L "$Q4OS_BOOT_DESC" -l "$Q4OS_BOOT_LOADER"
+        -L "$Q4OS_BOOT_DESC" -l "$boot_loader"
     q4os_bootnum="$(efibootmgr -v 2>/dev/null | python3 "$Q4OS_LIB_DIR/libertix-uefi-bootentries.py" \
         --description "$Q4OS_BOOT_DESC" \
-        --loader-path "$Q4OS_BOOT_LOADER" \
+        --loader-path "$boot_loader" \
         --partition-number "$esp_num" \
         --partition-guid "$esp_guid" | head -n1 || true)"
     [ -n "$q4os_bootnum" ] || die "Failed to verify registered Gaslux-Q4OS NVRAM entry"
@@ -261,6 +319,6 @@ EOF
         "$q4os_bootnum" \
         "$esp_num" \
         "$esp_guid" \
-        "$Q4OS_BOOT_LOADER" > "$Q4OS_EFI_OWNER_MARKER"
+        "$boot_loader" > "$Q4OS_EFI_OWNER_MARKER"
     sync
 }

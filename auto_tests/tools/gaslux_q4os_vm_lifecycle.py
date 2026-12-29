@@ -68,6 +68,16 @@ def _find_ovmf() -> tuple[Path, Path]:
     raise SystemExit("OVMF firmware not installed")
 
 
+def _find_secure_vars() -> Path:
+    for candidate in (
+        Path("/usr/share/OVMF/OVMF_VARS_4M.ms.fd"),
+        Path("/usr/share/OVMF/OVMF_VARS.ms.fd"),
+    ):
+        if candidate.is_file():
+            return candidate
+    raise SystemExit("OVMF Microsoft Secure Boot variable template not installed")
+
+
 def _crypt_sha512(password: str) -> str:
     return subprocess.check_output(
         ["openssl", "passwd", "-6", "-salt", "gasluxlab01", password], text=True
@@ -235,6 +245,7 @@ def _create_target_and_seed(work: Path, kernel_path: str, initrd_path: str, pass
         "chmod +x \"$GASLUX_LIB_DIR\"/*.sh \"$GASLUX_LIB_DIR\"/*.py\n"
         "export GASLUX_DISPOSABLE_VM=I_ACCEPT_DISPOSABLE_VM_ONLY\n"
         "export GASLUX_Q4OS_SERIAL_CONSOLE=1\n"
+        "export GASLUX_Q4OS_SIGNED_CHAIN=1\n"
         "export LIBERTIX_FIRMWARE_MODE=uefi\n"
         "export SECURE_BOOT_ENABLED=false\n"
         f"export RECOVERY_RUN_ID='{run_id}'\n"
@@ -305,6 +316,7 @@ def run_lifecycle(iso_path: Path, expected_sha256: str, evidence_dir: Path) -> d
     if actual_sha != expected_sha256 or iso_path.stat().st_size != Q4OS_PINNED_SIZE_BYTES:
         raise SystemExit(f"Q4OS ISO mismatch: {actual_sha} / {iso_path.stat().st_size}")
     ovmf_code, ovmf_vars = _find_ovmf()
+    secure_vars = _find_secure_vars()
     kvm_ok = os.access("/dev/kvm", os.R_OK | os.W_OK)
     accel = "kvm" if kvm_ok else "tcg,thread=multi"
     cpu = "host" if kvm_ok else "max"
@@ -312,8 +324,10 @@ def run_lifecycle(iso_path: Path, expected_sha256: str, evidence_dir: Path) -> d
     evidence_dir.mkdir(parents=True, exist_ok=True)
     results: dict = {"distributionId": "q4os", "isoSha256": actual_sha, "kvmAccelerated": kvm_ok, "phases": {}}
     try:
-        nvram = work / "nvram.fd"
+        nvram = work / "nvram-install.fd"
         shutil.copy2(ovmf_vars, nvram)
+        nvram_secure = work / "nvram-secure.fd"
+        shutil.copy2(secure_vars, nvram_secure)
         k, i = _discover_q4os_boot(iso_path, work)
         info = _create_target_and_seed(work, k, i, _crypt_sha512(TEST_PASSWORD_PLAIN))
 
@@ -356,13 +370,13 @@ def run_lifecycle(iso_path: Path, expected_sha256: str, evidence_dir: Path) -> d
         _parse_receipt(p1_log.read_text(errors="replace"), "INSTALL")
         results["phases"]["install"] = {"status": "PASS"}
 
-        # Phase 2 & 3: ISO-free boot + APT check + rollback
+        # Phase 2 & 3: installed signed chain under Secure Boot, signed update, rollback.
         p2_cmd = [
             "qemu-system-x86_64", "-machine", "q35", "-accel", accel, "-cpu", cpu,
             "-smp", "4" if kvm_ok else "2", "-m", "4096", "-display", "none", "-monitor", "none", "-no-reboot",
             "-netdev", "user,id=net0", "-device", "virtio-net-pci,netdev=net0",
             "-drive", f"if=pflash,format=raw,readonly=on,file={ovmf_code}",
-            "-drive", f"if=pflash,format=raw,file={nvram}",
+            "-drive", f"if=pflash,format=raw,file={nvram_secure}",
             "-drive", f"if=none,id=targetdisk,file={info['qcow2']},format=qcow2",
             "-device", "virtio-blk-pci,drive=targetdisk,bootindex=1",
             "-serial", "stdio",
@@ -381,22 +395,39 @@ def run_lifecycle(iso_path: Path, expected_sha256: str, evidence_dir: Path) -> d
             c2.read_until([b"# "], timeout_s=30)
             c2.clear_buf()
             c2.sendline(
+                "sb=$(od -An -tu1 -j4 -N1 /sys/firmware/efi/efivars/SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c); "
+                "sm=$(od -An -tu1 -j4 -N1 /sys/firmware/efi/efivars/SetupMode-8be4df61-93ca-11d2-aa0d-00e098032b8c); "
                 "echo \"GASLUX_RECEIPT_FIRST_BOOT_OS_ID=$(awk -F= '$1==\"ID\"{gsub(/\"/,\"\",$2);print $2}' /etc/os-release)\"; "
                 "echo \"GASLUX_RECEIPT_FIRST_BOOT_ROOT_UUID=$(findmnt -n -o UUID /)\"; "
                 "echo \"GASLUX_RECEIPT_FIRST_BOOT_BOOT_ID=$(cat /proc/sys/kernel/random/boot_id)\"; "
-                "test -f /boot/efi/EFI/Gaslux-Q4OS/grubx64.efi && echo GASLUX_RECEIPT_FIRST_BOOT_RC=0"
+                "echo \"GASLUX_RECEIPT_FIRST_BOOT_KERNEL=$(uname -r)\"; "
+                "echo \"GASLUX_RECEIPT_FIRST_BOOT_SECUREBOOT=$(echo $sb)\"; "
+                "echo \"GASLUX_RECEIPT_FIRST_BOOT_SETUPMODE=$(echo $sm)\"; "
+                "echo \"GASLUX_RECEIPT_FIRST_BOOT_LOCKDOWN=$(cat /sys/kernel/security/lockdown 2>/dev/null || echo unavailable)\"; "
+                "test -f /boot/efi/EFI/Gaslux-Q4OS/shimx64.efi && test -f /boot/efi/EFI/Gaslux-Q4OS/grubx64.efi && "
+                "dpkg-query -W -f='${Status}' shim-signed grub-efi-amd64-signed linux-image-cloud-amd64 | grep -q 'install ok installed' && "
+                "echo GASLUX_RECEIPT_FIRST_BOOT_RC=0"
             )
             c2.read_until([b"\nGASLUX_RECEIPT_FIRST_BOOT_RC=0"], timeout_s=60)
             c2.clear_buf()
             c2.sendline(
-                "pkg_before=$(dpkg-query -W -f='${Version}' tzdata 2>/dev/null || echo none); "
-                "apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y --only-upgrade tzdata; "
-                "pkg_after=$(dpkg-query -W -f='${Version}' tzdata 2>/dev/null || echo none); "
+                "pkg_before=$(dpkg-query -W -f='${Version}' linux-image-cloud-amd64 2>/dev/null || echo none); "
+                "shim_before=$(dpkg-query -W -f='${Version}' shim-signed 2>/dev/null || echo none); "
+                "kernel_before=$(uname -r); "
+                "apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y --only-upgrade "
+                "linux-image-cloud-amd64 shim-signed grub-efi-amd64-signed; "
+                "pkg_after=$(dpkg-query -W -f='${Version}' linux-image-cloud-amd64 2>/dev/null || echo none); "
+                "shim_after=$(dpkg-query -W -f='${Version}' shim-signed 2>/dev/null || echo none); "
+                "kernel_after=$(ls -1 /boot/vmlinuz-* | sort -V | tail -n1 | sed 's|.*/vmlinuz-||'); "
                 "echo \"GASLUX_RECEIPT_UPDATE_PKG_BEFORE=$pkg_before\"; "
                 "echo \"GASLUX_RECEIPT_UPDATE_PKG_AFTER=$pkg_after\"; "
+                "echo \"GASLUX_RECEIPT_UPDATE_SHIM_BEFORE=$shim_before\"; "
+                "echo \"GASLUX_RECEIPT_UPDATE_SHIM_AFTER=$shim_after\"; "
+                "echo \"GASLUX_RECEIPT_UPDATE_KERNEL_BEFORE=$kernel_before\"; "
+                "echo \"GASLUX_RECEIPT_UPDATE_KERNEL_AFTER=$kernel_after\"; "
                 "echo GASLUX_RECEIPT_UPDATE_RC=0"
             )
-            c2.read_until([b"\nGASLUX_RECEIPT_UPDATE_RC=0"], timeout_s=300)
+            c2.read_until([b"\nGASLUX_RECEIPT_UPDATE_RC=0"], timeout_s=420)
             time.sleep(1)
             c2.sendline("sync && poweroff")
             c2.wait_exit(timeout_s=120)
@@ -405,11 +436,32 @@ def run_lifecycle(iso_path: Path, expected_sha256: str, evidence_dir: Path) -> d
         p2_txt = p2_log.read_text(errors="replace")
         first_boot = _parse_receipt(p2_txt, "FIRST_BOOT")
         upd = _parse_receipt(p2_txt, "UPDATE")
-        results["phases"]["firstBoot"] = {"status": "PASS", "bootId": first_boot.get("BOOT_ID")}
+        if first_boot.get("SECUREBOOT") != "1" or first_boot.get("SETUPMODE") != "0":
+            raise LifecycleError(f"Installed Q4OS did not boot with Secure Boot enforced: {first_boot!r}")
+        if first_boot.get("OS_ID") != "debian":
+            raise LifecycleError(f"Installed Q4OS OS_ID mismatch: {first_boot.get('OS_ID')!r}")
+        if (
+            upd.get("PKG_BEFORE") == upd.get("PKG_AFTER")
+            and upd.get("SHIM_BEFORE") == upd.get("SHIM_AFTER")
+            and upd.get("KERNEL_BEFORE") == upd.get("KERNEL_AFTER")
+        ):
+            raise LifecycleError(f"No signed boot/kernel package update occurred: {upd!r}")
+        results["phases"]["firstBoot"] = {
+            "status": "PASS",
+            "bootId": first_boot.get("BOOT_ID"),
+            "kernel": first_boot.get("KERNEL"),
+            "secureBoot": first_boot.get("SECUREBOOT"),
+            "setupMode": first_boot.get("SETUPMODE"),
+            "lockdown": first_boot.get("LOCKDOWN"),
+        }
         results["phases"]["update"] = {
             "status": "PASS",
             "pkgBefore": upd.get("PKG_BEFORE"),
             "pkgAfter": upd.get("PKG_AFTER"),
+            "shimBefore": upd.get("SHIM_BEFORE"),
+            "shimAfter": upd.get("SHIM_AFTER"),
+            "kernelBefore": upd.get("KERNEL_BEFORE"),
+            "kernelAfter": upd.get("KERNEL_AFTER"),
         }
 
         # Phase 3: Post-update reboot persistence + owned rollback
@@ -427,8 +479,13 @@ def run_lifecycle(iso_path: Path, expected_sha256: str, evidence_dir: Path) -> d
             c3.read_until([b"# "], timeout_s=30)
             c3.clear_buf()
             c3.sendline(
+                "sb=$(od -An -tu1 -j4 -N1 /sys/firmware/efi/efivars/SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c); "
+                "sm=$(od -An -tu1 -j4 -N1 /sys/firmware/efi/efivars/SetupMode-8be4df61-93ca-11d2-aa0d-00e098032b8c); "
                 "echo \"GASLUX_RECEIPT_POST_UPDATE_REBOOT_BOOT_ID=$(cat /proc/sys/kernel/random/boot_id)\"; "
-                "echo \"GASLUX_RECEIPT_POST_UPDATE_REBOOT_PKG=$(dpkg-query -W -f='${Version}' tzdata 2>/dev/null || echo none)\"; "
+                "echo \"GASLUX_RECEIPT_POST_UPDATE_REBOOT_PKG=$(dpkg-query -W -f='${Version}' linux-image-cloud-amd64 2>/dev/null || echo none)\"; "
+                "echo \"GASLUX_RECEIPT_POST_UPDATE_REBOOT_KERNEL=$(uname -r)\"; "
+                "echo \"GASLUX_RECEIPT_POST_UPDATE_REBOOT_SECUREBOOT=$(echo $sb)\"; "
+                "echo \"GASLUX_RECEIPT_POST_UPDATE_REBOOT_SETUPMODE=$(echo $sm)\"; "
                 "echo GASLUX_RECEIPT_POST_UPDATE_REBOOT_RC=0"
             )
             c3.read_until([b"\nGASLUX_RECEIPT_POST_UPDATE_REBOOT_RC=0"], timeout_s=60)
@@ -454,8 +511,20 @@ def run_lifecycle(iso_path: Path, expected_sha256: str, evidence_dir: Path) -> d
         post = _parse_receipt(p3_txt, "POST_UPDATE_REBOOT")
         if post.get("BOOT_ID") == first_boot.get("BOOT_ID"):
             raise LifecycleError("BOOT_ID did not change across post-update reboot")
+        if post.get("SECUREBOOT") != "1" or post.get("SETUPMODE") != "0":
+            raise LifecycleError(f"Post-update Q4OS boot lost Secure Boot enforcement: {post!r}")
+        if post.get("KERNEL") != upd.get("KERNEL_AFTER"):
+            raise LifecycleError(
+                f"Post-update kernel {post.get('KERNEL')!r} != updated kernel {upd.get('KERNEL_AFTER')!r}"
+            )
         _parse_receipt(p3_txt, "ROLLBACK")
-        results["phases"]["postUpdateReboot"] = {"status": "PASS", "bootId": post.get("BOOT_ID")}
+        results["phases"]["postUpdateReboot"] = {
+            "status": "PASS",
+            "bootId": post.get("BOOT_ID"),
+            "kernel": post.get("KERNEL"),
+            "secureBoot": post.get("SECUREBOOT"),
+            "setupMode": post.get("SETUPMODE"),
+        }
         results["phases"]["rollback"] = {"status": "PASS"}
 
         # Host-verify Windows + shared fallback intact and Gaslux-Q4OS removed.

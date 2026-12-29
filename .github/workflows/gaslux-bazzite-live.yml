@@ -26,7 +26,7 @@ jobs:
       - name: Prepare existing OVMF/QEMU/Btrfs/Podman lab tools
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends ovmf qemu-system-x86 qemu-utils gdisk dosfstools btrfs-progs e2fsprogs podman
+          sudo apt-get install -y --no-install-recommends ovmf python3-virt-firmware qemu-system-x86 qemu-utils gdisk dosfstools btrfs-progs e2fsprogs podman openssl
           sudo chmod 666 /dev/kvm || true
       - name: Verify signed upstream Bazzite OCI image digest with vendored cosign key
         id: oci
@@ -118,6 +118,74 @@ jobs:
           # Verify OSTree/bootc deployment directories exist on Btrfs target.
           test -d "$work/target/ostree/deploy"
           ls -la "$work/target/ostree/deploy" | tee "$EVIDENCE_DIR/ostree-deploy.txt"
+
+          # Install a first-boot Secure Boot probe into the deployed OSTree roots.
+          mkdir -p "$work/probe"
+          cat > "$work/probe/gaslux-probe.sh" <<'PROBE'
+          #!/bin/bash
+          set -u
+          state=/var/lib/gaslux-bazzite-probe
+          mkdir -p "$state"
+          exec >/dev/ttyS0 2>&1
+          phase=first
+          [ -f "$state/upgrade-attempted" ] && phase=second
+          sb=$(od -An -tu1 -j4 -N1 /sys/firmware/efi/efivars/SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c 2>/dev/null || echo missing)
+          sm=$(od -An -tu1 -j4 -N1 /sys/firmware/efi/efivars/SetupMode-8be4df61-93ca-11d2-aa0d-00e098032b8c 2>/dev/null || echo missing)
+          mok_hash=$(sha256sum /sys/firmware/efi/efivars/MokListRT-605dab50-e046-4300-abb6-3dd810dd8b23 2>/dev/null | awk '{print $1}')
+          [ -n "$mok_hash" ] || mok_hash=missing
+          kernel=$(uname -r)
+          boot_id=$(cat /proc/sys/kernel/random/boot_id)
+          lockdown=$(cat /sys/kernel/security/lockdown 2>/dev/null || echo unavailable)
+          echo "GASLUX_BAZZITE_${phase^^}_SECUREBOOT=$(echo $sb)"
+          echo "GASLUX_BAZZITE_${phase^^}_SETUPMODE=$(echo $sm)"
+          echo "GASLUX_BAZZITE_${phase^^}_MOK_LIST_SHA256=$mok_hash"
+          echo "GASLUX_BAZZITE_${phase^^}_KERNEL=$kernel"
+          echo "GASLUX_BAZZITE_${phase^^}_BOOT_ID=$boot_id"
+          echo "GASLUX_BAZZITE_${phase^^}_LOCKDOWN=$lockdown"
+          if [ "$phase" = first ]; then
+            bootc status --json > "$state/status-first.json" 2>&1 || true
+            if bootc upgrade --check > "$state/upgrade-check.txt" 2>&1; then
+              echo "GASLUX_BAZZITE_FIRST_UPGRADE_CHECK_RC=0"
+            else
+              echo "GASLUX_BAZZITE_FIRST_UPGRADE_CHECK_RC=$?"
+            fi
+            if bootc upgrade > "$state/upgrade.txt" 2>&1; then
+              echo "GASLUX_BAZZITE_FIRST_UPGRADE_RC=0"
+            else
+              echo "GASLUX_BAZZITE_FIRST_UPGRADE_RC=$?"
+            fi
+            tr '\n' '|' < "$state/upgrade.txt" | cut -c1-1000 | sed 's/^/GASLUX_BAZZITE_FIRST_UPGRADE_RESULT=/' || true
+            touch "$state/upgrade-attempted"
+          else
+            bootc status --json > "$state/status-second.json" 2>&1 || true
+          fi
+          echo "GASLUX_BAZZITE_${phase^^}_RC=0"
+          sync
+          systemctl poweroff -f
+          PROBE
+          cat > "$work/probe/gaslux-probe.service" <<'UNIT'
+          [Unit]
+          Description=Gaslux Bazzite Secure Boot probe
+          After=network-online.target
+          Wants=network-online.target
+          [Service]
+          Type=oneshot
+          ExecStart=/bin/bash /etc/gaslux-probe.sh
+          TimeoutStartSec=240
+          [Install]
+          WantedBy=multi-user.target
+          UNIT
+          mapfile -t deploys < <(sudo find "$work/target/ostree/deploy" -mindepth 3 -maxdepth 4 -type d -name etc 2>/dev/null | sort -u)
+          if [ "${#deploys[@]}" -eq 0 ]; then
+            echo 'No OSTree deployment etc directory found' >&2
+            exit 1
+          fi
+          for depetc in "${deploys[@]}"; do
+            sudo install -d -m 0755 "$depetc/systemd/system/multi-user.target.wants"
+            sudo install -m 0755 "$work/probe/gaslux-probe.sh" "$depetc/gaslux-probe.sh"
+            sudo install -m 0644 "$work/probe/gaslux-probe.service" "$depetc/systemd/system/gaslux-probe.service"
+            sudo ln -sfn /etc/systemd/system/gaslux-probe.service "$depetc/systemd/system/multi-user.target.wants/gaslux-probe.service"
+          done
           sudo umount "$work/target/boot/efi"
           sudo umount "$work/target/boot"
           sudo umount "$work/target"
@@ -131,23 +199,61 @@ jobs:
           sudo losetup -d "$loop_dev"
           trap - EXIT
 
-          # Convert to QCOW2 and boot the real deployed Bazzite image in QEMU/KVM/OVMF.
+          # Enroll the official Universal Blue key in OVMF MokList, then boot the
+          # real deployed Bazzite image under Secure Boot enforcement.
+          curl -fsSL --retry 3 --retry-delay 3 \
+            https://github.com/ublue-os/bazzite/raw/main/secure_boot.der \
+            -o "$EVIDENCE_DIR/bazzite_secure_boot.der"
+          echo "4e5c68474cb133fd8984d9599762cece9100c3e6cd8a9709aeaabd85dd9e70d1  $EVIDENCE_DIR/bazzite_secure_boot.der" \
+            | sha256sum -c -
+          openssl x509 -inform DER -in "$EVIDENCE_DIR/bazzite_secure_boot.der" \
+            -out "$work/bazzite_secure_boot.pem"
+          virt-fw-vars --input /usr/share/OVMF/OVMF_VARS_4M.ms.fd \
+            --output "$work/nvram.fd" \
+            --add-mok 605dab50-e046-4300-abb6-3dd810dd8b23 "$work/bazzite_secure_boot.pem" \
+            --print --verbose > "$EVIDENCE_DIR/bazzite-vars.txt" 2>&1
+          grep -aiq 'subject CN=ublue kernel' "$EVIDENCE_DIR/bazzite-vars.txt"
           qemu-img convert -f raw -O qcow2 "$raw" "$work/bazzite-target.qcow2"
           rm -f "$raw"
-          cp /usr/share/OVMF/OVMF_VARS_4M.fd "$work/nvram.fd"
           accel="kvm"; cpu="host"
           if [ ! -r /dev/kvm ] || [ ! -w /dev/kvm ]; then accel="tcg,thread=multi"; cpu="max"; fi
-          timeout --kill-after=10s 240s qemu-system-x86_64 \
-            -machine q35 -accel "$accel" -cpu "$cpu" -smp 4 -m 8192 \
-            -display none -monitor none -no-reboot -net none \
-            -drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd \
-            -drive if=pflash,format=raw,file="$work/nvram.fd" \
-            -drive "if=none,id=tgt,file=$work/bazzite-target.qcow2,format=qcow2" \
-            -device virtio-blk-pci,drive=tgt,bootindex=1 \
-            -serial "file:$EVIDENCE_DIR/first-boot.serial.log" || true
-          tail -n 60 "$EVIDENCE_DIR/first-boot.serial.log" || true
-          grep -Eiq 'Linux version|systemd\[1\]|Bazzite|login:' "$EVIDENCE_DIR/first-boot.serial.log"
-          echo "BAZZITE_BOOTC_FIRST_BOOT=PASS" | tee -a "$EVIDENCE_DIR/oci-identity.txt"
+          run_bazzite_boot() {
+            local log="$1"
+            timeout --kill-after=10s 480s qemu-system-x86_64 \
+              -machine q35,smm=on -accel "$accel" -cpu "$cpu" -smp 4 -m 8192 \
+              -display none -monitor none -no-reboot \
+              -netdev user,id=net0 -device virtio-net-pci,netdev=net0 \
+              -global driver=cfi.pflash01,property=secure,value=on \
+              -drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.secboot.fd \
+              -drive if=pflash,format=raw,file="$work/nvram.fd" \
+              -drive "if=none,id=tgt,file=$work/bazzite-target.qcow2,format=qcow2" \
+              -device virtio-blk-pci,drive=tgt,bootindex=1 \
+              -serial "file:$log" || true
+          }
+          run_bazzite_boot "$EVIDENCE_DIR/first-boot.serial.log"
+          tail -n 80 "$EVIDENCE_DIR/first-boot.serial.log" || true
+          tr -d '\r\000' < "$EVIDENCE_DIR/first-boot.serial.log" \
+            | grep -aEq '^GASLUX_BAZZITE_FIRST_SECUREBOOT=1$'
+          tr -d '\r\000' < "$EVIDENCE_DIR/first-boot.serial.log" \
+            | grep -aEq '^GASLUX_BAZZITE_FIRST_SETUPMODE=0$'
+          tr -d '\r\000' < "$EVIDENCE_DIR/first-boot.serial.log" \
+            | grep -aEq '^GASLUX_BAZZITE_FIRST_MOK_LIST_SHA256=[0-9a-f]{64}$'
+          tr -d '\r\000' < "$EVIDENCE_DIR/first-boot.serial.log" \
+            | grep -aEq '^GASLUX_BAZZITE_FIRST_RC=0$'
+          echo "BAZZITE_BOOTC_SECURE_BOOT_FIRST_BOOT=PASS" | tee -a "$EVIDENCE_DIR/oci-identity.txt"
+
+          run_bazzite_boot "$EVIDENCE_DIR/second-boot.serial.log"
+          tail -n 80 "$EVIDENCE_DIR/second-boot.serial.log" || true
+          tr -d '\r\000' < "$EVIDENCE_DIR/second-boot.serial.log" \
+            | grep -aEq '^GASLUX_BAZZITE_SECOND_SECUREBOOT=1$'
+          tr -d '\r\000' < "$EVIDENCE_DIR/second-boot.serial.log" \
+            | grep -aEq '^GASLUX_BAZZITE_SECOND_SETUPMODE=0$'
+          tr -d '\r\000' < "$EVIDENCE_DIR/second-boot.serial.log" \
+            | grep -aEq '^GASLUX_BAZZITE_SECOND_RC=0$'
+          first_boot_id="$(tr -d '\r\000' < "$EVIDENCE_DIR/first-boot.serial.log" | grep -aoE '^GASLUX_BAZZITE_FIRST_BOOT_ID=.*' | head -n1)"
+          second_boot_id="$(tr -d '\r\000' < "$EVIDENCE_DIR/second-boot.serial.log" | grep -aoE '^GASLUX_BAZZITE_SECOND_BOOT_ID=.*' | head -n1)"
+          test -n "$first_boot_id" && test -n "$second_boot_id" && test "$first_boot_id" != "$second_boot_id"
+          echo "BAZZITE_BOOTC_SECURE_BOOT_POST_UPDATE_BOOT=PASS" | tee -a "$EVIDENCE_DIR/oci-identity.txt"
       - name: Preserve bounded Bazzite bootc deployment and boot evidence
         if: always()
         uses: actions/upload-artifact@v4

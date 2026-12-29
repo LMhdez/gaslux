@@ -22,6 +22,7 @@ readonly CACHYOS_EFI_OWNER_DIR="/mnt/target/boot/efi/EFI/Gaslux-CachyOS"
 readonly CACHYOS_EFI_OWNER_MARKER="$CACHYOS_EFI_OWNER_DIR/.gaslux-owner"
 readonly CACHYOS_BOOT_DESC="Gaslux-CachyOS"
 readonly CACHYOS_BOOT_LOADER='\EFI\Gaslux-CachyOS\grubx64.efi'
+readonly CACHYOS_SBCTL_AUTH_TOKEN='I_AUTHORIZE_CACHYOS_SBCTL_ENROLLMENT'
 
 die() { printf '%s\n' "GASLUX_CACHYOS_ERROR: $*" >&2; exit 1; }
 
@@ -299,14 +300,26 @@ PY
 
 install_cachyos_target_and_bootloader_or_die() {
     local root_uuid esp_part esp_num esp_guid esp_uuid cachyos_bootnum win_bootmgfw win_sha_before win_sha_after
-    local secret_file cfg_json uefi_out_json
+    local secret_file cfg_json uefi_out_json sbctl_enabled sbctl_auth setup_mode secure_boot
 
     verify_cachyos_lab_authorization_or_die
     verify_cachyos_archiso_host_or_die
     [ "${LIBERTIX_FIRMWARE_MODE:-}" = "uefi" ] || \
         die "CachyOS native pacstrap backend currently supports UEFI/GPT only"
-    [ "${SECURE_BOOT_ENABLED:-false}" = "false" ] || \
-        die "CachyOS native backend refuses installation while Secure Boot is enabled"
+    sbctl_auth="${GASLUX_CACHYOS_SBCTL_ENROLLMENT_AUTHORIZATION:-}"
+    sbctl_enabled=false
+    if [ -n "$sbctl_auth" ]; then
+        [ "$sbctl_auth" = "$CACHYOS_SBCTL_AUTH_TOKEN" ] || \
+            die "Explicit CachyOS sbctl enrollment authorization token mismatch"
+        sbctl_enabled=true
+    fi
+    if [ "${SECURE_BOOT_ENABLED:-false}" = true ]; then
+        [ "$sbctl_auth" = "$CACHYOS_SBCTL_AUTH_TOKEN" ] || \
+            die "CachyOS Secure Boot installation requires explicit sbctl enrollment authorization"
+        sbctl_enabled=true
+    elif [ "${SECURE_BOOT_ENABLED:-false}" != false ]; then
+        die "SECURE_BOOT_ENABLED must be true or false"
+    fi
     [ -f "$CACHYOS_STAGE_SH" ] || die "Missing CachyOS stage helper: $CACHYOS_STAGE_SH"
     [ -f "$CACHYOS_UEFI_CFG_PY" ] || die "Missing CachyOS UEFI config helper: $CACHYOS_UEFI_CFG_PY"
 
@@ -346,6 +359,43 @@ install_cachyos_target_and_bootloader_or_die() {
     complete_installation_state_step "live.distribution-extracted"
     start_installation_state_step "target.system-configured"
     verify_cachyos_transaction_state_or_die "target.system-configured"
+
+    if [ "$sbctl_enabled" = true ]; then
+        run_logged arch-chroot /mnt/target pacman -Sy --noconfirm
+        run_logged arch-chroot /mnt/target pacman -S --noconfirm --needed sbctl
+        mkdir -p /mnt/target/var/lib/sbctl
+        if [ ! -f /mnt/target/var/lib/sbctl/keys/db/db.key ]; then
+            run_logged arch-chroot /mnt/target sbctl create-keys
+        fi
+        chown -R 0:0 /mnt/target/var/lib/sbctl
+        chmod 0700 /mnt/target/var/lib/sbctl
+        find /mnt/target/var/lib/sbctl -type d -exec chmod 0700 {} +
+        find /mnt/target/var/lib/sbctl -type f -exec chmod 0600 {} +
+        if find /mnt/target/var/lib/sbctl -perm /077 -print -quit | grep -q .; then
+            die "sbctl private key custody check failed: group/other permissions present"
+        fi
+        printf '%s\n' "$RECOVERY_RUN_ID" > /mnt/target/var/lib/sbctl/.gaslux-owner
+        chmod 0600 /mnt/target/var/lib/sbctl/.gaslux-owner
+        setup_mode="$(od -An -tu1 -j4 -N1 /sys/firmware/efi/efivars/SetupMode-8be4df61-93ca-11d2-aa0d-00e098032b8c 2>/dev/null | tr -d ' ' || true)"
+        secure_boot="$(od -An -tu1 -j4 -N1 /sys/firmware/efi/efivars/SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c 2>/dev/null | tr -d ' ' || true)"
+        if [ "$secure_boot" != 0 ] || [ "$setup_mode" != 1 ]; then
+            die "CachyOS sbctl enrollment requires firmware Setup Mode with Secure Boot off; refusing to reset firmware keys"
+        fi
+        run_logged arch-chroot /mnt/target sbctl enroll-keys --microsoft --firmware-builtin
+        mkdir -p /mnt/target/etc/pacman.d/hooks
+        cat > /mnt/target/etc/pacman.d/hooks/99-gaslux-secureboot.hook <<'EOF'
+[Trigger]
+Operation = Install
+Operation = Upgrade
+Type = Path
+Target = boot/vmlinuz-*
+
+[Action]
+Description = Signing CachyOS kernel and bootloader with local sbctl keys
+When = PostTransaction
+Exec = /usr/bin/sbctl sign-all
+EOF
+    fi
 
     mkdir -p /mnt/target/boot/efi
     mountpoint -q /mnt/target/boot/efi || run_logged mount -t vfat "$esp_part" /mnt/target/boot/efi
@@ -401,6 +451,16 @@ PY
         --bootloader-id="$CACHYOS_BOOT_DESC" \
         --no-nvram \
         --recheck
+    if [ "$sbctl_enabled" = true ]; then
+        [ -f "$CACHYOS_EFI_OWNER_DIR/grubx64.efi" ] || \
+            die "CachyOS GRUB image missing before sbctl signing"
+        run_logged arch-chroot /mnt/target sbctl sign -s /boot/efi/EFI/Gaslux-CachyOS/grubx64.efi
+        while IFS= read -r kernel; do
+            [ -n "$kernel" ] || continue
+            run_logged arch-chroot /mnt/target sbctl sign -s "$kernel"
+        done < <(find /mnt/target/boot -maxdepth 1 -type f -name 'vmlinuz-*' -printf '/boot/%f\n' | sort)
+        run_logged arch-chroot /mnt/target sbctl verify
+    fi
     run_logged arch-chroot /mnt/target grub-mkconfig -o /boot/grub/grub.cfg
     win_sha_after="$(sha256sum -- "$win_bootmgfw" | awk '{print $1}')"
     [ "$win_sha_before" = "$win_sha_after" ] || \

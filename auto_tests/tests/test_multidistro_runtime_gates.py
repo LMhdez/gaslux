@@ -42,9 +42,15 @@ class MultidistroRuntimeGateTests(unittest.TestCase):
                 f"Backend admission must execute before {destructive_marker}",
             )
 
-        # Verify incomplete backends are explicitly rejected in the pre-destructive case block.
-        for backend in ("archiso-cachyos", "system76", "q4os-native", "fedora-atomic"):
+        # Incomplete backends remain fail-closed in the pre-destructive case block.
+        for backend in ("archiso-cachyos", "fedora-atomic"):
             self.assertIn(f"    {backend})\n        die ", script)
+        for backend, gate in (
+            ("system76", "Pop!_OS native distinst backend requires lab authorization"),
+            ("q4os-native", "Q4OS native Calamares-guarded backend requires lab authorization"),
+        ):
+            self.assertIn(f"    {backend})\n", script)
+            self.assertIn(gate, script)
         if resolve_backend_profile is not None:
             for distro, layout, expected in (
                 ("mint", "uefi/gpt", "debian-squashfs"),
@@ -52,9 +58,16 @@ class MultidistroRuntimeGateTests(unittest.TestCase):
                 ("nobara", "uefi/gpt", "nobara-calamares"),
             ):
                 self.assertEqual(resolve_backend_profile(distro, layout)["backend"], expected)
-            for distro in ("cachyos", "popos", "q4os", "bazzite"):
+            for distro in ("cachyos", "bazzite"):
                 backend = resolve_backend_profile(distro, "uefi/gpt")["backend"]
                 self.assertIn(f"    {backend})\n        die ", script)
+            for distro, marker in (
+                ("popos", "Pop!_OS native distinst backend requires lab authorization"),
+                ("q4os", "Q4OS native Calamares-guarded backend requires lab authorization"),
+            ):
+                backend = resolve_backend_profile(distro, "uefi/gpt")["backend"]
+                self.assertIn(f"    {backend})\n", script)
+                self.assertIn(marker, script)
 
     def test_runtime_757_02_nobara_isolated_from_debian_flow(self) -> None:
         script = (LIVE_DIR / "libertix-install-main.sh").read_text(encoding="utf-8")
