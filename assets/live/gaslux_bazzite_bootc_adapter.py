@@ -183,6 +183,7 @@ def validate_bazzite_esp_policy(
     preserve_windows_boot_manager: object,
     preserve_bcd: object,
     preserve_winre: object,
+    secure_boot_observation: object = None,
 ) -> dict[str, object]:
     """Validate ESP isolation and bootloader policy without granting write authority.
 
@@ -194,7 +195,22 @@ def validate_bazzite_esp_policy(
     always returning deny-only authority flags.
     """
     require_uefi_gpt(firmware, partition_table)
-    require_secure_boot_off(secure_boot_enabled)
+    secure_boot_assessment = None
+    if type(secure_boot_enabled) is not bool:
+        raise ValueError("Secure Boot state must be measured as a boolean")
+    if secure_boot_enabled:
+        from gaslux_secure_boot_compat import assess_secure_boot
+
+        if secure_boot_observation is None:
+            raise ValueError("Active Secure Boot requires a verified Bazzite observation")
+        secure_boot_assessment = assess_secure_boot("bazzite", secure_boot_observation)
+        if not secure_boot_assessment["compatible"]:
+            raise ValueError(
+                "Secure Boot is not compatible with this configuration: "
+                + str(secure_boot_assessment["reasonCode"])
+            )
+    else:
+        require_secure_boot_off(secure_boot_enabled)
 
     tx = _require_tx_id(transaction_id, "transactionId")
     if tx != _require_tx_id(plan_transaction_id, "planTransactionId"):
@@ -226,7 +242,7 @@ def validate_bazzite_esp_policy(
         if flag is not True:
             raise ValueError(f"Mandatory Windows preservation flag {label} must be True")
 
-    return {
+    result = {
         "contractVersion": CONTRACT_VERSION,
         "backend": "bootc-atomic",
         "decision": "DENY_NO_WRITER",
@@ -242,6 +258,9 @@ def validate_bazzite_esp_policy(
         "winrePreservedClaim": True,
         **_NO_AUTHORITY,
     }
+    if secure_boot_assessment is not None:
+        result["secureBootAssessment"] = secure_boot_assessment
+    return result
 
 
 def validate_bazzite_update_delta(

@@ -1,0 +1,809 @@
+"""Per-distribution Secure Boot compatibility contracts (read-only, fail-closed).
+
+This module reuses the existing ``libertix-secure-boot-chain.py`` verifier and
+GASLUX capability/provisioning contracts. It never signs files, enrolls keys,
+changes firmware trust, executes installers or authorizes writes. Evaluations
+are pure functions over a caller-supplied observation of real firmware state.
+
+Trust mechanisms stay separate: Microsoft UEFI CA trust, vendor shim trust,
+MOK enrollment and custom firmware keys are distinct and are never encoded as
+each other. Missing, unknown or contradictory observations fail closed.
+"""
+
+from __future__ import annotations
+
+import copy
+import re
+
+STATE_UNSUPPORTED_BY_FIRMWARE = "unsupported-by-firmware"
+STATE_DISABLED = "disabled"
+STATE_ENABLED_TRUSTED = "enabled-trusted"
+STATE_ENROLLMENT_REQUIRED = "enrollment-required"
+STATE_INCOMPATIBLE_OR_REVOKED = "incompatible-or-revoked"
+STATE_UNKNOWN = "unknown"
+
+SECURE_BOOT_STATES = frozenset(
+    {
+        STATE_UNSUPPORTED_BY_FIRMWARE,
+        STATE_DISABLED,
+        STATE_ENABLED_TRUSTED,
+        STATE_ENROLLMENT_REQUIRED,
+        STATE_INCOMPATIBLE_OR_REVOKED,
+        STATE_UNKNOWN,
+    }
+)
+
+MECHANISM_MICROSOFT_SHIM = "microsoft-signed-shim"
+MECHANISM_NOBARA_MOK = "nobara-ms-shim-mok"
+MECHANISM_DEBIAN_SHIM = "debian-signed-shim"
+MECHANISM_UBLUE_MOK = "ublue-mok-enrollment"
+MECHANISM_SBCTL_CUSTOM_KEYS = "sbctl-custom-keys"
+MECHANISM_DISABLED_REQUIRED = "disabled-required"
+
+# Verified 2026-12-29 against the official Nobara Secure Boot wiki.
+# SHA-256 fingerprints of the two Nobara CA certificates (DER bytes).
+NOBARA_EAC_CA_SHA256 = "97d9ba02b5500536058ec8f34d4b607cabaf81fd5d8f21327e35e29d15863bc2"
+NOBARA_SECURE_BOOT_CA_SHA256 = "a36d9c676fed15d645a3d2845fce8b73ab54cc2bdf33bda43705f74068416a2e"
+NOBARA_MINIMUM_PACKAGES = {
+    "kernel-core": "7.3.1-202.nobara (mainline) or 6.18.60-200.lts.nobara (LTS)",
+    "kernel-eac-core": "7.3.1-202.eac.nobara (mainline) or 6.18.60-200.lts.eac.nobara (LTS)",
+    "grub2-efi-x64": "2.12-65",
+    "nobara-eac": "1.2-1",
+    "shim-x64": "Fedora Microsoft-signed shim",
+}
+
+# Verified 2026-12-29 from https://github.com/ublue-os/bazzite/raw/main/secure_boot.der
+# Subject: O = Universal Blue, OU = kernel signing, CN = ublue kernel,
+# emailAddress = security@universal-blue.org
+BAZZITE_SECURE_BOOT_KEY_URL = "https://github.com/ublue-os/bazzite/raw/main/secure_boot.der"
+BAZZITE_SECURE_BOOT_KEY_SHA256 = "4e5c68474cb133fd8984d9599762cece9100c3e6cd8a9709aeaabd85dd9e70d1"
+BAZZITE_SECURE_BOOT_KEY_SUBJECT = (
+    "O = Universal Blue, OU = kernel signing, CN = ublue kernel, "
+    "emailAddress = security@universal-blue.org"
+)
+
+WINDOWS_PROTECTION = (
+    "preserve Microsoft and OEM trust (PK, KEK, db, dbx)",
+    "preserve unrelated MOK entries",
+    "preserve Windows Boot Manager, BCD and WinRE",
+    "keep BitLocker recovery key readiness; never suspend BitLocker silently",
+    "never clear the TPM",
+)
+
+_WINDOWS_WARNINGS = (
+    "Have the BitLocker recovery key or LUKS passphrase ready before changing "
+    "Secure Boot, MOK or firmware keys.",
+    "Do not silently suspend BitLocker, clear the TPM or reset firmware keys.",
+)
+
+_PROCEDURES = {
+    "nobara": {
+        "command": "sudo nobara-eac-enroll",
+        "verification": (
+            "rpm -q kernel-core kernel-eac-core grub2-efi-x64 shim-x64 nobara-eac nobara-updater",
+            "nobara-eac-enroll --list",
+        ),
+        "steps": (
+            "Install or update the required signed Nobara packages first.",
+            "Run sudo nobara-eac-enroll and choose a one-time password.",
+            "Reboot, open MokManager and confirm both the Nobara EAC CA and the "
+            "Nobara Secure Boot CA (and any local DKMS/akmods keys you use).",
+            "In firmware setup restore factory/standard Microsoft keys, enable the "
+            "Microsoft 3rd Party UEFI CA and enable Secure Boot (Windows UEFI Mode).",
+            "Verify that the firmware boot entry ends in \\EFI\\fedora\\shimx64.efi "
+            "and that nobara-eac-enroll --list reports both Nobara CAs enrolled.",
+        ),
+        "manual": (
+            "Firmware setup interaction is required to enable Secure Boot and the "
+            "Microsoft 3rd Party UEFI CA. Keys are confirmed manually in MokManager."
+        ),
+    },
+    "q4os": {
+        "command": "sudo apt install shim-signed grub-efi-amd64-signed linux-image-amd64",
+        "steps": (
+            "Use only the Debian-signed shim, GRUB and kernel packages from Q4OS/Debian.",
+            "Keep one owned EFI directory (EFI/q4os) for both Calamares and APT "
+            "bootloader refreshes; do not replace EFI/BOOT/BOOTX64.EFI.",
+            "Firmware must trust the Microsoft UEFI CA that signs the dual-signed "
+            "Debian shim (2011 or 2023). No MOK enrollment is required.",
+            "Regenerate GRUB with update-grub and initramfs with update-initramfs -u, "
+            "then reboot with Secure Boot enabled and re-verify the signed chain.",
+        ),
+        "manual": (
+            "Firmware setup may be required to enable the Microsoft 3rd Party UEFI CA "
+            "or restore factory keys when it is absent."
+        ),
+    },
+    "bazzite": {
+        "command": "ujust enroll-secure-boot-key",
+        "password": "universalblue",
+        "steps": (
+            "If Secure Boot is already on, disable it in firmware before enrollment "
+            "(official Method B).",
+            "Run ujust enroll-secure-boot-key and confirm the enrollment explicitly; "
+            "enter the password universalblue if prompted.",
+            "Reboot, open MokManager, choose Enroll MOK, enter universalblue and "
+            "complete enrollment.",
+            "Re-enable Secure Boot in firmware and verify the next boot.",
+            "MOK enrollment persists in firmware across bootc/OSTree deployments, "
+            "updates and rollbacks; Btrfs and UEFI/GPT requirements still apply.",
+        ),
+        "manual": (
+            "The user must confirm the enrollment command and complete the MokManager "
+            "screen at boot. No unattended automatic MOK import is performed."
+        ),
+    },
+    "cachyos": {
+        "command": (
+            "sudo sbctl status",
+            "sudo sbctl create-keys",
+            "sudo sbctl enroll-keys --microsoft --firmware-builtin",
+            "sudo sbctl sign-all",
+        ),
+        "testedBoards": (
+            "ASUS/Gigabyte: use --microsoft without --firmware-builtin to avoid "
+            "duplicate key entries and Secure Boot Violation.",
+        ),
+        "steps": (
+            "Check actual firmware state with sudo sbctl status. Never reset firmware "
+            "trust automatically and never delete Microsoft or OEM keys without "
+            "explicit authorization.",
+            "Obtain explicit user authorization before entering firmware Setup Mode "
+            "(or Custom mode key deletion where the board has no Setup Mode).",
+            "Create machine-local keys with sudo sbctl create-keys. Private keys stay "
+            "local, protected and machine-specific; never export or share them.",
+            "Enroll custom keys while preserving Microsoft and OEM keys with "
+            "sudo sbctl enroll-keys --microsoft --firmware-builtin (ASUS/Gigabyte: "
+            "--microsoft only).",
+            "Install and verify pacman signing hooks so GRUB and every kernel update "
+            "are signed automatically; re-check after updates and reboots.",
+            "EAC is a separate mechanism: it also needs the CachyOS EAC CA and the "
+            "CachyOS-signed systemd-boot/kernel; never sign EAC files with the local "
+            "key and never infer EAC support from standard Secure Boot.",
+        ),
+        "manual": (
+            "Firmware Setup Mode or manual key enrollment is unavoidable on many "
+            "boards. This workflow is guided and explicitly authorized only; "
+            "unattended firmware trust changes are not supported."
+        ),
+    },
+    "popos": {
+        "command": "systemctl reboot --firmware-setup",
+        "steps": (
+            "Disable Secure Boot in firmware before installing Pop!_OS.",
+            "Reverify firmware state after the change before any disk mutation.",
+        ),
+        "manual": (
+            "System76 documentation requires Secure Boot disabled for installation. "
+            "GASLUX does not disable Secure Boot automatically."
+        ),
+    },
+}
+
+_MICROSOFT_SHIM_MSG = (
+    "Firmware db does not trust a Microsoft UEFI CA required by the vendor shim. "
+    "Restore factory/standard keys and enable the Microsoft 3rd Party UEFI CA in "
+    "firmware setup manually; never change firmware keys automatically."
+)
+
+_MICROSOFT_AUTHORITY_RE = re.compile(r"^(2011|2023)$")
+_SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
+_UUID_RE = re.compile(r"^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$")
+_EFI_DIR_RE = re.compile(r"^efi/[a-z0-9][a-z0-9._-]{0,63}$")
+
+_OBSERVATION_KEYS = frozenset(
+    {
+        "firmwareMode",
+        "secureBootEnabled",
+        "setupMode",
+        "microsoftAuthorities",
+        "mokEnrolledSha256",
+        "dbRevoked",
+        "artifactsVerified",
+        "trustPreserved",
+        "details",
+    }
+)
+
+
+class SecureBootObservationError(ValueError):
+    """The firmware/config observation is malformed or ambiguous."""
+
+
+def _optional_bool(observation: dict, key: str) -> None:
+    if observation[key] is not None and type(observation[key]) is not bool:
+        raise SecureBootObservationError(f"{key} must be a boolean or null")
+
+
+def _validate_observation(observation: object) -> dict:
+    if type(observation) is not dict or set(observation) != _OBSERVATION_KEYS:
+        raise SecureBootObservationError("observation must have the exact contract keys")
+    mode = observation["firmwareMode"]
+    if mode not in {"uefi", "bios", "unknown"}:
+        raise SecureBootObservationError("firmwareMode is unknown")
+    for key in (
+        "secureBootEnabled",
+        "setupMode",
+        "dbRevoked",
+        "artifactsVerified",
+        "trustPreserved",
+    ):
+        _optional_bool(observation, key)
+    authorities = observation["microsoftAuthorities"]
+    if authorities is not None:
+        if type(authorities) is not list:
+            raise SecureBootObservationError("microsoftAuthorities must be a list or null")
+        if any(
+            type(item) is not str or not _MICROSOFT_AUTHORITY_RE.fullmatch(item)
+            for item in authorities
+        ):
+            raise SecureBootObservationError("microsoftAuthorities contains an invalid value")
+        if len(authorities) != len(set(authorities)):
+            raise SecureBootObservationError("microsoftAuthorities contains duplicates")
+    mok = observation["mokEnrolledSha256"]
+    if mok is not None:
+        if type(mok) is not list or any(
+            type(item) is not str or not _SHA256_RE.fullmatch(item) for item in mok
+        ):
+            raise SecureBootObservationError("mokEnrolledSha256 must contain SHA-256 hex digests")
+        if len(mok) != len(set(mok)):
+            raise SecureBootObservationError("mokEnrolledSha256 contains duplicates")
+    if type(observation["details"]) is not dict:
+        raise SecureBootObservationError("details must be a dictionary")
+    return observation
+
+
+def _details_require(details: dict, key: str, expected=None) -> object:
+    if key not in details:
+        raise SecureBootObservationError(f"details.{key} is required for this mechanism")
+    value = details[key]
+    if expected is not None and type(value) is not type(expected):
+        raise SecureBootObservationError(f"details.{key} has an invalid type")
+    return value
+
+
+def _details_bool(details: dict, key: str) -> bool:
+    value = _details_require(details, key)
+    if type(value) is not bool:
+        raise SecureBootObservationError(f"details.{key} must be a boolean")
+    return value
+
+
+def _details_str(details: dict, key: str) -> str:
+    value = _details_require(details, key)
+    if type(value) is not str:
+        raise SecureBootObservationError(f"details.{key} must be a string")
+    return value
+
+
+def _normalize_efi_dir(value: str) -> str:
+    normalized = value.replace("\\", "/").strip().lower().rstrip("/")
+    if not _EFI_DIR_RE.fullmatch(normalized):
+        raise SecureBootObservationError("details.efiDirectory is not a safe EFI directory")
+    return normalized
+
+
+def _result(
+    distribution_id: str,
+    mechanism: str,
+    state: str,
+    decision: str,
+    *,
+    reason: str,
+    action: str | None = None,
+    extra: dict | None = None,
+) -> dict:
+    result = {
+        "distributionId": distribution_id,
+        "mechanism": mechanism,
+        "state": state,
+        "decision": decision,
+        "compatible": decision == "allowed",
+        "reasonCode": reason,
+        "requiredUserAction": action,
+        "procedure": copy.deepcopy(_PROCEDURES.get(distribution_id)),
+        "warnings": list(_WINDOWS_WARNINGS),
+        "preserves": list(WINDOWS_PROTECTION),
+        "writeAuthorized": False,
+        "firmwareTrustModified": False,
+        "automaticEnrollment": False,
+        "bitlockerSuspended": False,
+        "tpmCleared": False,
+    }
+    if extra:
+        result.update(extra)
+    return result
+
+
+def _enrollment_required(
+    distribution_id: str, mechanism: str, reason: str, action: str, *, manual: bool
+) -> dict:
+    return _result(
+        distribution_id,
+        mechanism,
+        STATE_ENROLLMENT_REQUIRED,
+        "manual-firmware-required" if manual else "enrollment-required",
+        reason=reason,
+        action=action,
+        extra={"requiresExplicitUserConfirmation": True},
+    )
+
+
+def _unknown(distribution_id: str, mechanism: str, reason: str) -> dict:
+    return _result(
+        distribution_id,
+        mechanism,
+        STATE_UNKNOWN,
+        "reject",
+        reason=reason,
+        action="Re-read firmware state (SecureBoot, SetupMode, db/dbx/MOK) and retry.",
+    )
+
+
+def _trust_problem(distribution_id: str, mechanism: str, observation: dict) -> dict | None:
+    if observation["dbRevoked"] is True:
+        return _result(
+            distribution_id,
+            mechanism,
+            STATE_INCOMPATIBLE_OR_REVOKED,
+            "reject",
+            reason="FIRMWARE_TRUST_REVOKED",
+            action="Do not boot or install with revoked firmware trust; inspect dbx and "
+            "signed artifacts manually.",
+        )
+    if observation["trustPreserved"] is False:
+        return _result(
+            distribution_id,
+            mechanism,
+            STATE_INCOMPATIBLE_OR_REVOKED,
+            "reject",
+            reason="PREEXISTING_TRUST_LOST",
+            action="Restore preserved Microsoft/OEM/unrelated trust before continuing.",
+        )
+    if observation["artifactsVerified"] is False:
+        return _result(
+            distribution_id,
+            mechanism,
+            STATE_INCOMPATIBLE_OR_REVOKED,
+            "reject",
+            reason="UNSIGNED_OR_TAMPERED_ARTIFACT",
+            action="Reject the modified or unsigned boot artifact; use only signed "
+            "distribution packages.",
+        )
+    return None
+
+
+def _nobara(observation: dict) -> dict:
+    details = observation["details"]
+    if not observation["microsoftAuthorities"]:
+        return _enrollment_required(
+            "nobara",
+            MECHANISM_NOBARA_MOK,
+            "FIRMWARE_MICROSOFT_UEFI_CA_NOT_TRUSTED",
+            _MICROSOFT_SHIM_MSG,
+            manual=True,
+        )
+    problems = _trust_problem("nobara", MECHANISM_NOBARA_MOK, observation)
+    if problems:
+        return problems
+    if observation["artifactsVerified"] is not True:
+        return _unknown("nobara", MECHANISM_NOBARA_MOK, "SIGNED_NOBARA_CHAIN_NOT_VERIFIED")
+    packages_ok = _details_bool(details, "requiredPackagesVerified")
+    shim_entry = _details_bool(details, "efiEntryUsesShim")
+    eac_installed = _details_bool(details, "eacKernelInstalled")
+    mok = set(observation["mokEnrolledSha256"] or [])
+    eac_ca = NOBARA_EAC_CA_SHA256 in mok
+    sb_ca = NOBARA_SECURE_BOOT_CA_SHA256 in mok
+    if not packages_ok:
+        return _result(
+            "nobara",
+            MECHANISM_NOBARA_MOK,
+            STATE_INCOMPATIBLE_OR_REVOKED,
+            "reject",
+            reason="NOBARA_SIGNED_PACKAGE_MINIMUM_NOT_MET",
+            action="Update kernel-core/kernel-eac-core, grub2-efi-x64, shim-x64 and "
+            "nobara-eac to official minimum versions.",
+            extra={"minimumPackages": dict(NOBARA_MINIMUM_PACKAGES)},
+        )
+    if not shim_entry:
+        return _result(
+            "nobara",
+            MECHANISM_NOBARA_MOK,
+            STATE_INCOMPATIBLE_OR_REVOKED,
+            "reject",
+            reason="FIRMWARE_ENTRY_NOT_USING_SHIM",
+            action="Boot through \\EFI\\fedora\\shimx64.efi; reinstall shim-x64 if missing.",
+        )
+    extra = {
+        "nobaraSecureBootCaEnrolled": sb_ca,
+        "nobaraEacCaEnrolled": eac_ca,
+        "standardKernelCompatible": sb_ca,
+        "eacKernelCompatible": eac_ca and sb_ca and eac_installed,
+        "minimumPackages": dict(NOBARA_MINIMUM_PACKAGES),
+    }
+    if not (eac_ca and sb_ca):
+        missing = []
+        if not eac_ca:
+            missing.append("Nobara EAC CA")
+        if not sb_ca:
+            missing.append("Nobara Secure Boot CA")
+        return _result(
+            "nobara",
+            MECHANISM_NOBARA_MOK,
+            STATE_ENROLLMENT_REQUIRED,
+            "enrollment-required",
+            reason="NOBARA_MOK_ENROLLMENT_MISSING",
+            action="Run sudo nobara-eac-enroll and confirm the keys in MokManager. "
+            f"Missing: {', '.join(missing)}.",
+            extra={**extra, "missingEnrollment": missing, "requiresExplicitUserConfirmation": True},
+        )
+    return _result(
+        "nobara",
+        MECHANISM_NOBARA_MOK,
+        STATE_ENABLED_TRUSTED,
+        "allowed",
+        reason="NOBARA_SHIM_AND_MOK_VERIFIED",
+        extra=extra,
+    )
+
+
+def _q4os(observation: dict) -> dict:
+    details = observation["details"]
+    if not observation["microsoftAuthorities"]:
+        return _enrollment_required(
+            "q4os",
+            MECHANISM_DEBIAN_SHIM,
+            "FIRMWARE_MICROSOFT_UEFI_CA_NOT_TRUSTED",
+            _MICROSOFT_SHIM_MSG,
+            manual=True,
+        )
+    problems = _trust_problem("q4os", MECHANISM_DEBIAN_SHIM, observation)
+    if problems:
+        return problems
+    if observation["artifactsVerified"] is not True:
+        return _unknown("q4os", MECHANISM_DEBIAN_SHIM, "SIGNED_DEBIAN_CHAIN_NOT_VERIFIED")
+    efi_dir = _normalize_efi_dir(_details_str(details, "efiDirectory"))
+    update_dir = _normalize_efi_dir(_details_str(details, "packageUpdateEfiDirectory"))
+    fallback = _details_bool(details, "installEfiFallback")
+    fallback_replaced = _details_bool(details, "espFallbackReplaced")
+    kernel_signer = _details_str(details, "kernelSignedBy")
+    packages_ok = _details_bool(details, "dpkgSignedPackagesVerified")
+    if efi_dir != "efi/q4os" or update_dir != efi_dir:
+        return _result(
+            "q4os",
+            MECHANISM_DEBIAN_SHIM,
+            STATE_INCOMPATIBLE_OR_REVOKED,
+            "reject",
+            reason="Q4OS_EFI_DIRECTORY_MISMATCH",
+            action="Use one APT-owned EFI/q4os directory for both Calamares and "
+            "shim/grub security updates; never keep an unupdated Calamares directory.",
+        )
+    if fallback or fallback_replaced:
+        return _result(
+            "q4os",
+            MECHANISM_DEBIAN_SHIM,
+            STATE_INCOMPATIBLE_OR_REVOKED,
+            "reject",
+            reason="Q4OS_FALLBACK_EFI_REPLACEMENT_FORBIDDEN",
+            action="Set installEFIFallback=false and preserve EFI/BOOT/BOOTX64.EFI.",
+        )
+    if kernel_signer != "debian" or not packages_ok:
+        return _result(
+            "q4os",
+            MECHANISM_DEBIAN_SHIM,
+            STATE_INCOMPATIBLE_OR_REVOKED,
+            "reject",
+            reason="Q4OS_DEBIAN_SIGNED_ARTIFACT_MISSING",
+            action="Install Debian-signed shim, GRUB and kernel packages from the "
+            "verified Q4OS/Debian repositories.",
+        )
+    return _result(
+        "q4os",
+        MECHANISM_DEBIAN_SHIM,
+        STATE_ENABLED_TRUSTED,
+        "allowed",
+        reason="Q4OS_DEBIAN_SHIM_CHAIN_VERIFIED",
+        extra={
+            "efiDirectory": efi_dir,
+            "microsoftCompatibility": [
+                a for a in observation["microsoftAuthorities"] or [] if a in {"2011", "2023"}
+            ],
+        },
+    )
+
+
+def _bazzite(observation: dict) -> dict:
+    details = observation["details"]
+    if not observation["microsoftAuthorities"]:
+        return _enrollment_required(
+            "bazzite",
+            MECHANISM_UBLUE_MOK,
+            "FIRMWARE_MICROSOFT_UEFI_CA_NOT_TRUSTED",
+            _MICROSOFT_SHIM_MSG,
+            manual=True,
+        )
+    problems = _trust_problem("bazzite", MECHANISM_UBLUE_MOK, observation)
+    if problems:
+        return problems
+    if observation["artifactsVerified"] is not True:
+        return _unknown("bazzite", MECHANISM_UBLUE_MOK, "SIGNED_BAZZITE_BOOT_NOT_VERIFIED")
+    if _details_str(details, "rootFilesystem") != "btrfs":
+        return _result(
+            "bazzite",
+            MECHANISM_UBLUE_MOK,
+            STATE_INCOMPATIBLE_OR_REVOKED,
+            "reject",
+            reason="BAZZITE_BTRFS_ROOT_REQUIRED",
+            action="Use a native bootc/OSTree Btrfs deployment on UEFI/GPT.",
+        )
+    if not _details_bool(details, "ostreeDeploymentVerified"):
+        return _result(
+            "bazzite",
+            MECHANISM_UBLUE_MOK,
+            STATE_INCOMPATIBLE_OR_REVOKED,
+            "reject",
+            reason="BAZZITE_ATOMIC_DEPLOYMENT_NOT_VERIFIED",
+            action="Prove the active bootc/OSTree deployment before accepting Secure Boot.",
+        )
+    fallback_unchanged = _details_bool(details, "fallbackEntryUnchanged")
+    if not fallback_unchanged:
+        return _result(
+            "bazzite",
+            MECHANISM_UBLUE_MOK,
+            STATE_INCOMPATIBLE_OR_REVOKED,
+            "reject",
+            reason="BAZZITE_FALLBACK_ENTRY_CHANGED",
+            action="Preserve EFI/BOOT and unrelated boot entries; rollback the change.",
+        )
+    if BAZZITE_SECURE_BOOT_KEY_SHA256 not in set(observation["mokEnrolledSha256"] or []):
+        return _result(
+            "bazzite",
+            MECHANISM_UBLUE_MOK,
+            STATE_ENROLLMENT_REQUIRED,
+            "enrollment-required",
+            reason="BAZZITE_MOK_ENROLLMENT_MISSING",
+            action="Run ujust enroll-secure-boot-key, confirm explicitly, enter "
+            "universalblue when prompted, and complete Enroll MOK at the next boot.",
+            extra={
+                "requiredKeySha256": BAZZITE_SECURE_BOOT_KEY_SHA256,
+                "requiredKeyUrl": BAZZITE_SECURE_BOOT_KEY_URL,
+                "requiresExplicitUserConfirmation": True,
+            },
+        )
+    return _result(
+        "bazzite",
+        MECHANISM_UBLUE_MOK,
+        STATE_ENABLED_TRUSTED,
+        "allowed",
+        reason="BAZZITE_MOK_AND_DEPLOYMENT_VERIFIED",
+        extra={
+            "enrolledKeySha256": BAZZITE_SECURE_BOOT_KEY_SHA256,
+            "updatePersistence": "MOK entries persist in firmware across bootc/OSTree "
+            "updates, deployments and rollbacks.",
+        },
+    )
+
+
+def _cachyos(observation: dict) -> dict:
+    details = observation["details"]
+    if observation["setupMode"] is True:
+        return _enrollment_required(
+            "cachyos",
+            MECHANISM_SBCTL_CUSTOM_KEYS,
+            "FIRMWARE_IN_SETUP_MODE",
+            "Entering firmware Setup Mode requires explicit user authorization. "
+            "Then create local sbctl keys and enroll them preserving Microsoft and "
+            "OEM keys; never reset firmware trust automatically.",
+            manual=True,
+        )
+    problems = _trust_problem("cachyos", MECHANISM_SBCTL_CUSTOM_KEYS, observation)
+    if problems:
+        return problems
+    if observation["artifactsVerified"] is not True:
+        return _unknown("cachyos", MECHANISM_SBCTL_CUSTOM_KEYS, "SBCTL_SIGNATURES_NOT_VERIFIED")
+    custom_key = _details_str(details, "customDbKeySha256")
+    if custom_key == "":
+        return _enrollment_required(
+            "cachyos",
+            MECHANISM_SBCTL_CUSTOM_KEYS,
+            "SBCTL_CUSTOM_KEYS_NOT_ENROLLED",
+            "Obtain explicit authorization to enter firmware Setup Mode, then create "
+            "machine-local keys with sudo sbctl create-keys and enroll them with "
+            "sudo sbctl enroll-keys --microsoft --firmware-builtin (ASUS/Gigabyte: "
+            "--microsoft only), preserving Microsoft and OEM keys.",
+            manual=True,
+        )
+    owner_guid = _details_str(details, "sbctlOwnerGuid")
+    if not _SHA256_RE.fullmatch(custom_key) or not _UUID_RE.fullmatch(owner_guid):
+        return _result(
+            "cachyos",
+            MECHANISM_SBCTL_CUSTOM_KEYS,
+            STATE_UNKNOWN,
+            "reject",
+            reason="SBCTL_KEY_IDENTITY_INVALID",
+            action="Re-read sbctl status and local key identity.",
+        )
+    if not _details_bool(details, "privateKeyLocalOnly"):
+        return _result(
+            "cachyos",
+            MECHANISM_SBCTL_CUSTOM_KEYS,
+            STATE_INCOMPATIBLE_OR_REVOKED,
+            "reject",
+            reason="SBCTL_PRIVATE_KEY_NOT_LOCAL",
+            action="Keep private keys local, protected and machine-specific.",
+        )
+    sbctl_verified = _details_bool(details, "sbctlStatusVerified")
+    signed_files = _details_bool(details, "sbctlSignedFilesVerified")
+    hooks = _details_bool(details, "pacmanHookInstalled")
+    if not (sbctl_verified and signed_files and hooks):
+        return _result(
+            "cachyos",
+            MECHANISM_SBCTL_CUSTOM_KEYS,
+            STATE_INCOMPATIBLE_OR_REVOKED,
+            "reject",
+            reason="SBCTL_SIGNING_OR_HOOK_NOT_VERIFIED",
+            action="Run sudo sbctl status, verify signed GRUB/kernel files and the "
+            "pacman signing hook, then re-run sbctl sign-all.",
+        )
+    eac_ca = _details_bool(details, "eacCaEnrolled")
+    eac_boot = _details_bool(details, "eacSignedBootVerified")
+    return _result(
+        "cachyos",
+        MECHANISM_SBCTL_CUSTOM_KEYS,
+        STATE_ENABLED_TRUSTED,
+        "allowed",
+        reason="CACHYOS_SBCTL_KEYS_AND_SIGNATURES_VERIFIED",
+        extra={
+            "sbctlOwnerGuid": owner_guid,
+            "customDbKeySha256": custom_key,
+            "eacSupported": eac_ca and eac_boot,
+            "eacCaEnrolled": eac_ca,
+            "eacSignedBootVerified": eac_boot,
+            "eacNote": "EAC is independent of standard Secure Boot and also needs the "
+            "CachyOS EAC CA plus CachyOS-signed systemd-boot and linux-cachyos-eac; "
+            "never sign those files with the local sbctl key.",
+            "updatePersistence": "Pacman signing hooks keep GRUB and kernel signatures "
+            "valid across updates; revalidate after each update and reboot.",
+        },
+    )
+
+
+def assess_secure_boot(distribution_id: str, observation: object) -> dict:
+    """Evaluate one distribution against actual firmware state, fail-closed."""
+    if type(distribution_id) is not str or distribution_id not in _MECHANISMS:
+        raise SecureBootObservationError("unknown distribution for Secure Boot assessment")
+    obs = _validate_observation(observation)
+    mechanism = _MECHANISMS[distribution_id]
+    if obs["firmwareMode"] == "unknown":
+        return _unknown(distribution_id, mechanism, "FIRMWARE_STATE_UNKNOWN")
+    if obs["firmwareMode"] == "bios":
+        if obs["secureBootEnabled"] is True:
+            return _unknown(distribution_id, mechanism, "BIOS_CANNOT_ENABLE_SECURE_BOOT")
+        return _result(
+            distribution_id,
+            mechanism,
+            STATE_UNSUPPORTED_BY_FIRMWARE,
+            "allowed",
+            reason="BIOS_FIRMWARE_NO_UEFI_SECURE_BOOT",
+            extra={"secureBootApplicable": False},
+        )
+    if obs["secureBootEnabled"] is None:
+        return _unknown(distribution_id, mechanism, "SECURE_BOOT_STATE_UNKNOWN")
+    if obs["secureBootEnabled"] is False:
+        if distribution_id == "popos":
+            return _result(
+                "popos",
+                MECHANISM_DISABLED_REQUIRED,
+                STATE_DISABLED,
+                "allowed",
+                reason="POPOS_REQUIRED_SECURE_BOOT_DISABLED",
+                extra={"secureBootApplicable": True},
+            )
+        return _result(
+            distribution_id,
+            mechanism,
+            STATE_DISABLED,
+            "allowed",
+            reason="SECURE_BOOT_DISABLED",
+            extra={"secureBootApplicable": True},
+        )
+    # Secure Boot is enabled from here.
+    if obs["setupMode"] is None:
+        return _unknown(distribution_id, mechanism, "SETUP_MODE_UNKNOWN")
+    if obs["setupMode"] is True:
+        return _result(
+            distribution_id,
+            mechanism,
+            STATE_INCOMPATIBLE_OR_REVOKED,
+            "reject",
+            reason="SETUP_MODE_WITH_SECURE_BOOT_ENABLED",
+            action="Restore firmware to User Mode with valid enrolled keys before "
+            "continuing; never reset keys automatically.",
+        )
+    if obs["microsoftAuthorities"] is None:
+        return _unknown(distribution_id, mechanism, "FIRMWARE_DB_UNKNOWN")
+    if obs["mokEnrolledSha256"] is None:
+        return _unknown(distribution_id, mechanism, "MOK_LIST_UNKNOWN")
+    if (
+        obs["dbRevoked"] is None
+        or obs["artifactsVerified"] is None
+        or obs["trustPreserved"] is None
+    ):
+        return _unknown(distribution_id, mechanism, "TRUST_OBSERVATION_INCOMPLETE")
+    if distribution_id == "popos":
+        return _result(
+            "popos",
+            MECHANISM_DISABLED_REQUIRED,
+            STATE_INCOMPATIBLE_OR_REVOKED,
+            "reject",
+            reason="POPOS_REQUIRES_SECURE_BOOT_DISABLED",
+            action="Inform the user and disable Secure Boot in firmware manually before "
+            "any disk change; GASLUX never disables Secure Boot silently.",
+            extra={"requiresManualFirmwareChange": True},
+        )
+    if distribution_id == "mint" or distribution_id == "zorin":
+        problems = _trust_problem(distribution_id, mechanism, obs)
+        if problems:
+            return problems
+        if obs["artifactsVerified"] is not True:
+            return _unknown(distribution_id, mechanism, "SIGNED_SHIM_CHAIN_NOT_VERIFIED")
+        if not set(obs["microsoftAuthorities"]) & {"2011", "2023"}:
+            return _result(
+                distribution_id,
+                mechanism,
+                STATE_INCOMPATIBLE_OR_REVOKED,
+                "reject",
+                reason="MICROSOFT_UEFI_CA_NOT_TRUSTED",
+                action=_MICROSOFT_SHIM_MSG,
+                extra={"requiresManualFirmwareChange": True},
+            )
+        return _result(
+            distribution_id,
+            mechanism,
+            STATE_ENABLED_TRUSTED,
+            "allowed",
+            reason="MICROSOFT_SIGNED_SHIM_CHAIN_VERIFIED",
+        )
+    evaluators = {
+        "nobara": _nobara,
+        "q4os": _q4os,
+        "bazzite": _bazzite,
+        "cachyos": _cachyos,
+    }
+    return evaluators[distribution_id](obs)
+
+
+_MECHANISMS = {
+    "mint": MECHANISM_MICROSOFT_SHIM,
+    "zorin": MECHANISM_MICROSOFT_SHIM,
+    "nobara": MECHANISM_NOBARA_MOK,
+    "q4os": MECHANISM_DEBIAN_SHIM,
+    "bazzite": MECHANISM_UBLUE_MOK,
+    "cachyos": MECHANISM_SBCTL_CUSTOM_KEYS,
+    "popos": MECHANISM_DISABLED_REQUIRED,
+}
+
+
+def capability_mechanism(distribution_id: str) -> str:
+    """Return the capability-contract Secure Boot mechanism for a distribution."""
+    if type(distribution_id) is not str or distribution_id not in _MECHANISMS:
+        raise SecureBootObservationError("unknown distribution")
+    return _MECHANISMS[distribution_id]
+
+
+def official_policy(distribution_id: str) -> dict:
+    """Return read-only integration metadata for the user-facing installer."""
+    if type(distribution_id) is not str or distribution_id not in _MECHANISMS:
+        raise SecureBootObservationError("unknown distribution")
+    return {
+        "distributionId": distribution_id,
+        "mechanism": _MECHANISMS[distribution_id],
+        "stateValues": sorted(SECURE_BOOT_STATES),
+        "procedure": copy.deepcopy(_PROCEDURES.get(distribution_id)),
+        "warnings": list(_WINDOWS_WARNINGS),
+        "preserves": list(WINDOWS_PROTECTION),
+        "neverAutoDisableSecureBoot": True,
+        "neverAutoModifyFirmwareTrust": True,
+        "neverAutoSuspendBitLocker": True,
+        "writeAuthorized": False,
+    }

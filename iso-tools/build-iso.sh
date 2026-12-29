@@ -256,6 +256,7 @@ install_live_installer_assets() {
         "0755|$ROOT_DIR/assets/live/gaslux_zorin_live_adapter.py|/usr/local/lib/libertix/gaslux_zorin_live_adapter.py"
         "0755|$ROOT_DIR/assets/live/gaslux_contract_utils.py|/usr/local/lib/libertix/gaslux_contract_utils.py"
         "0755|$ROOT_DIR/assets/live/gaslux_distribution_capabilities.py|/usr/local/lib/libertix/gaslux_distribution_capabilities.py"
+        "0755|$ROOT_DIR/assets/live/gaslux_secure_boot_compat.py|/usr/local/lib/libertix/gaslux_secure_boot_compat.py"
         "0755|$ROOT_DIR/assets/live/gaslux_backend_provisioning.py|/usr/local/lib/libertix/gaslux_backend_provisioning.py"
         "0755|$ROOT_DIR/assets/live/gaslux_candidate_handoff.py|/usr/local/lib/libertix/gaslux_candidate_handoff.py"
         "0755|$ROOT_DIR/assets/live/gaslux_candidate_target_audit.py|/usr/local/lib/libertix/gaslux_candidate_target_audit.py"

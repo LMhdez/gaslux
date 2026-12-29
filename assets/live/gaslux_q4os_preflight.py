@@ -257,6 +257,7 @@ def probe_q4os(
     bootloader: str,
     source_kind: str,
     calamares_partitions=None,
+    secure_boot_observation=None,
 ) -> dict:
     """Inspect native candidate media with Q4OS-specific extra marker checks.
 
@@ -279,6 +280,23 @@ def probe_q4os(
     identity = read_os_release_evidence(os_release_path)
     if identity["ID"] != "debian" or identity.get("VERSION_ID") != "13":
         raise ProbeRefusal("Unexpected Q4OS Debian 13 live base")
+    assessment = None
+    if secure_boot_enabled:
+        from gaslux_secure_boot_compat import assess_secure_boot
+
+        if secure_boot_observation is None:
+            raise ProbeRefusal("Secure Boot enabled requires a verified Q4OS observation")
+        try:
+            assessment = assess_secure_boot("q4os", secure_boot_observation)
+        except ValueError as exc:
+            raise ProbeRefusal(f"Secure Boot observation rejected: {exc}") from exc
+        if not assessment["compatible"]:
+            raise ProbeRefusal(
+                "Secure Boot incompatible: "
+                + str(assessment["reasonCode"])
+                + "; "
+                + str(assessment["requiredUserAction"])
+            )
     result = diagnostic(
         iso_path=iso_path,
         expected_size=iso_size,
@@ -291,8 +309,10 @@ def probe_q4os(
         bootloader=bootloader,
         backend="q4os-native",
         allowed_modes=BOOTLOADERS,
-        require_secure_boot_disabled=True,
+        require_secure_boot_disabled=not (secure_boot_enabled and assessment is not None),
     )
+    if assessment is not None:
+        result["secureBootAssessment"] = assessment
     result["q4osVersionEvidence"] = q4os_version
     result["calamaresPayloadVerified"] = False
     result["q4osIdentityBoundToIso"] = False

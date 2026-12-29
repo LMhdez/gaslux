@@ -28,6 +28,7 @@ def probe_bazzite(
     target_disk_gib: int,
     target_root_fs: str,
     installer_kind: str,
+    secure_boot_observation=None,
 ) -> dict:
     """Fail closed before image I/O on BIOS/MBR, encryption and resource issues.
 
@@ -39,9 +40,30 @@ def probe_bazzite(
         raise ProbeRefusal("Missing or invalid pinned ISO SHA-256")
     try:
         validate_bazzite_bootc_plan(firmware, partition_style, f"sha256:{iso_sha256}")
-        require_secure_boot_off(secure_boot_enabled)
     except ValueError as exc:
         raise ProbeRefusal(str(exc)) from exc
+    assessment = None
+    if secure_boot_enabled:
+        from gaslux_secure_boot_compat import assess_secure_boot
+
+        if secure_boot_observation is None:
+            raise ProbeRefusal("Secure Boot enabled requires a verified Bazzite observation")
+        try:
+            assessment = assess_secure_boot("bazzite", secure_boot_observation)
+        except ValueError as exc:
+            raise ProbeRefusal(f"Secure Boot observation rejected: {exc}") from exc
+        if not assessment["compatible"]:
+            raise ProbeRefusal(
+                "Secure Boot incompatible: "
+                + str(assessment["reasonCode"])
+                + "; "
+                + str(assessment["requiredUserAction"])
+            )
+    else:
+        try:
+            require_secure_boot_off(secure_boot_enabled)
+        except ValueError as exc:
+            raise ProbeRefusal(str(exc)) from exc
     if (
         type(ram_mib) is not int
         or ram_mib < 8192
@@ -73,8 +95,10 @@ def probe_bazzite(
     result["bootcContractVersion"] = CONTRACT_VERSION
     result["atomicDeploymentVerified"] = False
     result["nativeInstallerVerified"] = False
-    result["manualKeyEnrollmentSupported"] = False
+    result["manualKeyEnrollmentSupported"] = True
     result["sharedEspFirstPartitionRisk"] = True
+    if assessment is not None:
+        result["secureBootAssessment"] = assessment
     return result
 
 

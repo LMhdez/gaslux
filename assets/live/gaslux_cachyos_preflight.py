@@ -20,6 +20,7 @@ def probe_cachyos(
     ram_mib: int,
     target_disk_gib: int,
     archiso_metadata=None,
+    secure_boot_observation=None,
 ) -> dict:
     """Inspect a candidate, never authorize pacstrap or target disk writes."""
     if (
@@ -29,6 +30,23 @@ def probe_cachyos(
         or target_disk_gib < 20
     ):
         raise ProbeRefusal("CachyOS laboratory RAM or disk minimum not met")
+    assessment = None
+    if secure_boot_enabled:
+        from gaslux_secure_boot_compat import assess_secure_boot
+
+        if secure_boot_observation is None:
+            raise ProbeRefusal("Secure Boot enabled requires a verified CachyOS observation")
+        try:
+            assessment = assess_secure_boot("cachyos", secure_boot_observation)
+        except ValueError as exc:
+            raise ProbeRefusal(f"Secure Boot observation rejected: {exc}") from exc
+        if not assessment["compatible"]:
+            raise ProbeRefusal(
+                "Secure Boot incompatible: "
+                + str(assessment["reasonCode"])
+                + "; "
+                + str(assessment["requiredUserAction"])
+            )
     result = diagnostic(
         iso_path=iso_path,
         expected_size=iso_size,
@@ -41,8 +59,10 @@ def probe_cachyos(
         bootloader=bootloader,
         backend="archiso-cachyos",
         allowed_modes=BOOTLOADERS,
-        require_secure_boot_disabled=True,
+        require_secure_boot_disabled=not (secure_boot_enabled and assessment is not None),
     )
+    if assessment is not None:
+        result["secureBootAssessment"] = assessment
     result["archisoHandoffVerified"] = False
     result["pacstrapVerified"] = False
     if archiso_metadata is not None:

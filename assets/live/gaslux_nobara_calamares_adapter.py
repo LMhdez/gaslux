@@ -120,6 +120,7 @@ def validate_nobara_geometry(
     ram_mib: int = 4096,
     disk_gib: int = 64,
     shrink_geometry=None,
+    secure_boot_observation=None,
 ) -> dict:
     """Validate Calamares partition entries against Gaslux's Nobara contract.
 
@@ -180,8 +181,9 @@ def validate_nobara_geometry(
             root_uuid=root_entry.get("uuid"),
             esp_uuid=esp_uuid,
             shrink_geometry=shrink_geometry,
+            secure_boot_observation=secure_boot_observation,
         )
-    except ProvisioningContractError as exc:
+    except (ProvisioningContractError, ValueError) as exc:
         raise ProbeRefusal(str(exc)) from exc
 
     return {

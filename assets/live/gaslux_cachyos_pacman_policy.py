@@ -270,7 +270,9 @@ def assess_pacman_policy(
     }
 
 
-def validate_target_provisioning_contract(spec: object) -> dict[str, object]:
+def validate_target_provisioning_contract(
+    spec: object, *, secure_boot_observation: object = None
+) -> dict[str, object]:
     """Validate an Arch-native CachyOS target provisioning spec without executing it.
 
     Enforces transaction ownership, ext4 target, Arch-native tooling (pacstrap,
@@ -312,7 +314,24 @@ def validate_target_provisioning_contract(spec: object) -> dict[str, object]:
         "unsupported firmware/partition layout",
     )
     _require(spec["bootloader"] == "grub", "bootloader must be grub")
-    _require(spec["secureBootEnabled"] is False, "Secure Boot must be disabled")
+    secure_boot_assessment = None
+    _require(
+        type(spec["secureBootEnabled"]) is bool,
+        "Secure Boot status must be boolean",
+    )
+    if spec["secureBootEnabled"]:
+        from gaslux_secure_boot_compat import assess_secure_boot
+
+        _require(
+            secure_boot_observation is not None,
+            "Active Secure Boot requires a verified CachyOS observation",
+        )
+        secure_boot_assessment = assess_secure_boot("cachyos", secure_boot_observation)
+        _require(
+            secure_boot_assessment["compatible"],
+            "Secure Boot is not compatible with this configuration: "
+            + str(secure_boot_assessment["reasonCode"]),
+        )
     _require(spec["packageManager"] == "pacman", "CachyOS must use pacman, not dpkg/apt")
     _require(spec["initramfsTool"] == "mkinitcpio", "CachyOS must use mkinitcpio")
     _require(spec["sudoGroup"] == "wheel", "CachyOS admin group must be wheel")
@@ -357,7 +376,7 @@ def validate_target_provisioning_contract(spec: object) -> dict[str, object]:
         spec["targetEmptyExceptMarker"] is True,
         "refusing to provision into a non-empty target partition",
     )
-    return {
+    result: dict[str, object] = {
         "contractValid": True,
         "backend": "archiso-cachyos",
         "firmwareLayout": f"{spec['firmware']}/{spec['partitionStyle']}",
@@ -369,6 +388,9 @@ def validate_target_provisioning_contract(spec: object) -> dict[str, object]:
         "installationAuthorized": False,
         "productionReady": False,
     }
+    if secure_boot_assessment is not None:
+        result["secureBootAssessment"] = secure_boot_assessment
+    return result
 
 
 def _parse_alpm_version(raw: str) -> tuple[int, list[int | str], tuple[int, ...]]:

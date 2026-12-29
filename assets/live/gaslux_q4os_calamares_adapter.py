@@ -112,7 +112,7 @@ def root_uuid(partitions):
     return root
 
 
-def validate_live_handoff_plan(plan: dict) -> dict:
+def validate_live_handoff_plan(plan: dict, *, secure_boot_observation=None) -> dict:
     """Validate an authenticated Q4OS native live-environment handoff plan."""
     if type(plan) is not dict:
         raise ProbeRefusal("handoff plan must be a dict")
@@ -137,11 +137,22 @@ def validate_live_handoff_plan(plan: dict) -> dict:
     bootloader = plan.get("bootloader")
     if type(bootloader) is not str or bootloader != "grub":
         raise ProbeRefusal("Q4OS native live handoff requires GRUB bootloader")
-    _require_explicit_false(
-        plan,
-        "secureBootEnabled",
-        "Secure Boot must be verified disabled before Q4OS handoff",
-    )
+    secure_boot_assessment = None
+    if type(plan.get("secureBootEnabled")) is not bool:
+        raise ProbeRefusal("Secure Boot must be measured as a boolean")
+    if plan["secureBootEnabled"]:
+        from gaslux_secure_boot_compat import assess_secure_boot
+
+        if secure_boot_observation is None:
+            raise ProbeRefusal("Secure Boot enabled requires a verified Q4OS observation")
+        try:
+            secure_boot_assessment = assess_secure_boot("q4os", secure_boot_observation)
+        except ValueError as exc:
+            raise ProbeRefusal(f"Secure Boot observation rejected: {exc}") from exc
+        if not secure_boot_assessment["compatible"]:
+            raise ProbeRefusal(
+                "Secure Boot incompatible: " + str(secure_boot_assessment["reasonCode"])
+            )
     if (
         not _is_bool(plan.get("liveRootSquashfsPresent"))
         or plan["liveRootSquashfsPresent"] is not True
@@ -155,7 +166,7 @@ def validate_live_handoff_plan(plan: dict) -> dict:
     if not _is_bool(iso_fd_bound):
         raise ProbeRefusal("isoFdBoundToQemu must be a boolean")
 
-    return {
+    result = {
         "backend": "q4os-native",
         "stage": "live-handoff",
         "mode": mode,
@@ -166,6 +177,9 @@ def validate_live_handoff_plan(plan: dict) -> dict:
         "installationAuthorized": False,
         "productionStorageWritesAuthorized": False,
     }
+    if secure_boot_assessment is not None:
+        result["secureBootAssessment"] = secure_boot_assessment
+    return result
 
 
 def _check_non_overlapping_extents(partitions: list[dict], sector_size: int) -> None:
@@ -187,7 +201,7 @@ def _check_non_overlapping_extents(partitions: list[dict], sector_size: int) -> 
             raise ProbeRefusal("Overlapping partition extents detected")
 
 
-def validate_calamares_target_plan(plan: dict) -> dict:
+def validate_calamares_target_plan(plan: dict, *, secure_boot_observation=None) -> dict:
     """Validate Q4OS native Calamares target plan without authorizing execution."""
     if type(plan) is not dict:
         raise ProbeRefusal("target plan must be a dict")
@@ -206,11 +220,22 @@ def validate_calamares_target_plan(plan: dict) -> dict:
             "Disk selection must use an allowlisted stable identity "
             "(gpt-disk-guid:, mbr-disk-sig:, wwn:, or serial:)"
         )
-    _require_explicit_false(
-        plan,
-        "secureBootEnabled",
-        "Secure Boot must be explicitly verified disabled before Q4OS target planning",
-    )
+    secure_boot_assessment = None
+    if type(plan.get("secureBootEnabled")) is not bool:
+        raise ProbeRefusal("Secure Boot must be explicitly measured as a boolean")
+    if plan["secureBootEnabled"]:
+        from gaslux_secure_boot_compat import assess_secure_boot
+
+        if secure_boot_observation is None:
+            raise ProbeRefusal("Secure Boot enabled requires a verified Q4OS observation")
+        try:
+            secure_boot_assessment = assess_secure_boot("q4os", secure_boot_observation)
+        except ValueError as exc:
+            raise ProbeRefusal(f"Secure Boot observation rejected: {exc}") from exc
+        if not secure_boot_assessment["compatible"]:
+            raise ProbeRefusal(
+                "Secure Boot incompatible: " + str(secure_boot_assessment["reasonCode"])
+            )
     _require_explicit_false(plan, "eraseDisk", "eraseDisk must be explicitly false")
     _require_explicit_false(
         plan, "interactivePartitioning", "interactivePartitioning must be explicitly false"
@@ -322,7 +347,7 @@ def validate_calamares_target_plan(plan: dict) -> dict:
         if h in KNOWN_CALAMARES_HOOK_HAZARDS or Path(h).name in KNOWN_CALAMARES_HOOK_HAZARDS
     )
 
-    return {
+    result = {
         "backend": "q4os-native",
         "stage": "target-provisioning-plan",
         "transactionId": tx_id,
@@ -333,6 +358,40 @@ def validate_calamares_target_plan(plan: dict) -> dict:
         "planShapeValid": True,
         "installationAuthorized": False,
         "productionStorageWritesAuthorized": False,
+    }
+    if secure_boot_assessment is not None:
+        result["secureBootAssessment"] = secure_boot_assessment
+    return result
+
+
+def validate_q4os_efi_directory_identity(
+    *,
+    calamares_efi_directory: object,
+    package_update_efi_directory: object,
+    install_efi_fallback: object,
+) -> dict:
+    """Require one APT-owned EFI directory and forbid fallback replacement."""
+    if type(install_efi_fallback) is not bool or install_efi_fallback:
+        raise ProbeRefusal("Q4OS installEFIFallback must be explicitly false")
+    for value in (calamares_efi_directory, package_update_efi_directory):
+        if type(value) is not str:
+            raise ProbeRefusal("EFI directory identity must be a string")
+        normalized = value.replace("\\", "/").strip().lower().rstrip("/")
+        for prefix in ("/boot/efi/", "boot/efi/", "/"):
+            if normalized.startswith(prefix):
+                normalized = normalized[len(prefix) :]
+                break
+        if normalized != "efi/q4os":
+            raise ProbeRefusal(
+                "Q4OS Calamares and APT bootloader updates must share EFI/q4os; "
+                "mismatched directories leave the shim stale after CA revocation"
+            )
+    return {
+        "backend": "q4os-native",
+        "efiDirectory": "efi/q4os",
+        "installEfiFallback": False,
+        "efiDirectoryIdentityVerified": True,
+        "installationAuthorized": False,
     }
 
 
