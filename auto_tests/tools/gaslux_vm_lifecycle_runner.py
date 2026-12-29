@@ -1523,11 +1523,15 @@ def confirm_windows_shutdown_with_console(
 
 
 def allowed_windows_settle_resets(serial_text: str, phase: str) -> int:
-    """Allow exactly one guest-initiated QMP RESET during verified baseline settle.
+    """Allow bounded guest-initiated QMP RESETs during verified baseline settle.
 
-    Requires both GASLUX_FIRSTBOOT_SETTLE=rearmed (Boot 1) and
+    Requires GASLUX_FIRSTBOOT_SETTLE=rearmed (Boot 1) and
     GASLUX_FIRSTBOOT_SETTLE=settled (Boot 2 proving zero pending init flags)
-    exactly once, strictly before GASLUX_COLLECTOR_START=baseline.
+    strictly before GASLUX_COLLECTOR_START=baseline, with no incomplete marker.
+    If Windows servicing (TiWorker/TrustedInstaller) triggers one additional
+    pre-baseline reboot, Boot 3 emits a second GASLUX_FIRSTBOOT_SETTLE=settled
+    after at least one GASLUX_REBOOT_DIAG=wait_servicing=active marker between
+    the two settled markers, allowing exactly 2 resets.
     """
     if phase != "baseline":
         return 0
@@ -1544,13 +1548,21 @@ def allowed_windows_settle_resets(serial_text: str, phase: str) -> int:
         i for i, line in enumerate(lines)
         if line == "GASLUX_COLLECTOR_START=baseline"
     ]
-    if (len(rearmed) == 1 and len(settled) == 1 and len(starts) == 1
-            and rearmed[0] < settled[0] < starts[0]
-            and not any(
+    if (len(rearmed) != 1 or len(starts) != 1
+            or any(
                 line.startswith("GASLUX_FIRSTBOOT_SETTLE=incomplete")
                 for line in lines
             )):
+        return 0
+    if len(settled) == 1 and rearmed[0] < settled[0] < starts[0]:
         return 1
+    if (len(settled) == 2
+            and rearmed[0] < settled[0] < settled[1] < starts[0]
+            and any(
+                line.startswith("GASLUX_REBOOT_DIAG=wait_servicing=active")
+                for line in lines[settled[0] + 1:settled[1]]
+            )):
+        return 2
     return 0
 
 
