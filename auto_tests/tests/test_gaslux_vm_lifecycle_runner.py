@@ -1832,8 +1832,12 @@ finally:
             self.assertEqual(missing, ["GASLUX_INSTALL_OK"])
 
     def test_package_update_command_selection(self):
-        self.assertIn("dnf -y upgrade", runner._package_update_command("nobara"))
-        self.assertIn("nobara-release", runner._package_update_command("nobara"))
+        nobara_cmd = runner._package_update_command("nobara")
+        self.assertIn("dnf -y upgrade", nobara_cmd)
+        self.assertIn("gpgcheck=1", nobara_cmd)
+        self.assertIn("dnf check-upgrade", nobara_cmd)
+        self.assertIn("tzdata ca-certificates curl bash nobara-release", nobara_cmd)
+        self.assertIn("nobara-release", nobara_cmd)
         self.assertIn("apt-get -y --only-upgrade install", runner._package_update_command("mint"))
         self.assertIn("apt-get -y --only-upgrade install", runner._package_update_command("zorin"))
         self.assertIn("base-files", runner._package_update_command("mint"))
@@ -1841,8 +1845,15 @@ finally:
         self.assertEqual(runner._package_name("mint"), "base-files")
         self.assertEqual(runner._package_name("nobara"), "nobara-release")
         self.assertEqual(runner._package_name("cachyos"), "cachyos-release")
-        self.assertIn("pacman -Sy --noconfirm", runner._package_update_command("cachyos"))
-        self.assertIn("pacman -Qu", runner._package_update_command("cachyos"))
+        cachy_cmd = runner._package_update_command("cachyos")
+        self.assertIn("pacman -Syu --noconfirm", cachy_cmd)
+        self.assertNotIn("pacman -Sy --noconfirm", cachy_cmd)
+        self.assertIn("assess_pacman_policy", cachy_cmd)
+        self.assertIn("pacman-conf --repo-list", cachy_cmd)
+        self.assertIn("pacman-conf --repo \"$r\" SigLevel", cachy_cmd)
+        self.assertIn("core extra cachyos", cachy_cmd)
+        self.assertIn("mkinitcpio -P", cachy_cmd)
+        self.assertIn("grub-script-check /boot/grub/grub.cfg", cachy_cmd)
         with self.assertRaises(runner.HarnessError):
             runner._package_update_command("unknown-distro")
 
