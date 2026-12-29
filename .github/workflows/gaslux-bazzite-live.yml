@@ -128,7 +128,8 @@ jobs:
 
           sudo find "$work/target/ostree/deploy" -maxdepth 5 -printf '%y %p -> %l\n' > "$EVIDENCE_DIR/ostree-layout.txt" 2>&1 || true
 
-          # Install a first-boot Secure Boot probe into the deployed OSTree usr trees.
+          # Install a first-boot Secure Boot probe into the deployed OSTree
+          # /etc trees. The deployment /usr tree is read-only after bootc.
           mkdir -p "$work/probe"
           cat > "$work/probe/gaslux-probe.sh" <<'PROBE'
           #!/bin/bash
@@ -179,23 +180,36 @@ jobs:
           Wants=network-online.target
           [Service]
           Type=oneshot
-          ExecStart=/bin/bash /usr/libexec/gaslux-probe.sh
+          ExecStart=/bin/bash /etc/gaslux-probe.sh
           TimeoutStartSec=240
           [Install]
           WantedBy=multi-user.target
           UNIT
-          mapfile -t deploys < <(sudo find "$work/target/ostree/deploy" -maxdepth 5 -type d -name usr 2>/dev/null | while read -r u; do d="$(dirname "$u")"; [ -d "$d" ] && echo "$d"; done | sort -u)
+          mapfile -t deploys < <(sudo find "$work/target/ostree/deploy" -maxdepth 5 -type d -name etc 2>/dev/null | while read -r u; do d="$(dirname "$u")"; [ -d "$d" ] && echo "$d"; done | sort -u)
           if [ "${#deploys[@]}" -eq 0 ]; then
-            echo 'No OSTree deployment usr directory found' >&2
+            echo 'No OSTree deployment etc directory found' >&2
             cat "$EVIDENCE_DIR/ostree-layout.txt" >&2 || true
             exit 1
           fi
           for dep in "${deploys[@]}"; do
-            sudo install -d -m 0755 "$dep/usr/libexec" "$dep/usr/lib/systemd/system/multi-user.target.wants"
-            sudo install -m 0755 "$work/probe/gaslux-probe.sh" "$dep/usr/libexec/gaslux-probe.sh"
-            sudo install -m 0644 "$work/probe/gaslux-probe.service" "$dep/usr/lib/systemd/system/gaslux-probe.service"
-            sudo ln -sfn /usr/lib/systemd/system/gaslux-probe.service "$dep/usr/lib/systemd/system/multi-user.target.wants/gaslux-probe.service"
+            sudo install -d -m 0755 "$dep/etc/systemd/system/multi-user.target.wants"
+            sudo install -m 0755 "$work/probe/gaslux-probe.sh" "$dep/etc/gaslux-probe.sh"
+            sudo install -m 0644 "$work/probe/gaslux-probe.service" "$dep/etc/systemd/system/gaslux-probe.service"
+            sudo ln -sfn /etc/systemd/system/gaslux-probe.service "$dep/etc/systemd/system/multi-user.target.wants/gaslux-probe.service"
           done
+
+          # bootc install to-filesystem does not register an NVRAM entry without
+          # host firmware access. Provide the standard UEFI removable fallback
+          # path on the dedicated Linux ESP so OVMF boots the installed shim.
+          sudo find "$work/target/boot/efi" -maxdepth 4 -printf '%y %p -> %l\n' > "$EVIDENCE_DIR/linux-esp-layout.txt" 2>&1 || true
+          if [ -f "$work/target/boot/efi/EFI/fedora/shimx64.efi" ]; then
+            sudo install -d -m 0755 "$work/target/boot/efi/EFI/BOOT"
+            sudo install -m 0644 "$work/target/boot/efi/EFI/fedora/shimx64.efi" "$work/target/boot/efi/EFI/BOOT/BOOTX64.EFI"
+            [ ! -f "$work/target/boot/efi/EFI/fedora/grubx64.efi" ] || \
+              sudo install -m 0644 "$work/target/boot/efi/EFI/fedora/grubx64.efi" "$work/target/boot/efi/EFI/BOOT/grubx64.efi"
+            [ ! -f "$work/target/boot/efi/EFI/fedora/grub.cfg" ] || \
+              sudo install -m 0644 "$work/target/boot/efi/EFI/fedora/grub.cfg" "$work/target/boot/efi/EFI/BOOT/grub.cfg"
+          fi
           sudo umount "$work/target/boot/efi"
           sudo umount "$work/target/boot"
           sudo umount "$work/target"

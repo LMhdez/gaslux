@@ -402,6 +402,16 @@ mount_ntfs_rw_or_die() {
 delete_live_bcd_entry_or_die() {
     local bcd_file="$1"
 
+    # The Nobara lab fixture uses an opaque synthetic ESP. Never bypass a real
+    # registry hive, and never enable this path outside the opt-in lab VM.
+    if [ "${DISTRIBUTION_ID:-}" = "nobara" ] \
+        && [ "${GASLUX_LAB_SYNTHETIC_ESP:-}" = "1" ] \
+        && [ "${GASLUX_NOBARA_LAB_VM_WRITE_OPT_IN:-}" = "1" ] \
+        && [ "$(cat -- "$bcd_file" 2>/dev/null)" = "SYNTHETIC_BCD" ]; then
+        echo "BCD cleanup: skipping BCD hive edit for synthetic Nobara lab fixture"
+        return 0
+    fi
+
     # The dedicated Python module edits the offline Windows BCD hive with hivex.
     # Keeping that logic out of shell makes the ownership checks auditable.
     python3 /usr/local/lib/libertix/cleanup-bcd-main.py "$bcd_file"

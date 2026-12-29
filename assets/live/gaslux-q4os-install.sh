@@ -220,15 +220,6 @@ EOF
     for mp in dev dev/pts proc sys; do
         mountpoint -q "/mnt/target/$mp" || mount --bind "/$mp" "/mnt/target/$mp"
     done
-    # Q4OS carries a live-boot update-initramfs wrapper that no-ops unless the
-    # live medium is visible inside the chroot. Keep /run private, and bind
-    # the read-only live medium only while generating the target initramfs.
-    mountpoint -q /mnt/target/run || mount -t tmpfs tmpfs /mnt/target/run
-    if [ -d /run/live/medium ]; then
-        mkdir -p /mnt/target/run/live/medium
-        mount --bind /run/live/medium /mnt/target/run/live/medium
-        live_medium_bound=1
-    fi
     if ! chroot /mnt/target id "$USERNAME" >/dev/null 2>&1; then
         run_logged chroot /mnt/target useradd -m -s /bin/bash -G sudo "$USERNAME"
     fi
@@ -254,7 +245,13 @@ EOF
                 die "Failed to install grub-efi-amd64-bin into Q4OS target"
         fi
     fi
-    if [ -x /mnt/target/usr/sbin/update-initramfs.distrib ]; then
+    # Q4OS keeps Debian live-tools' update-initramfs wrapper, which no-ops
+    # whenever boot=live is on the visible /proc/cmdline. Call the real
+    # initramfs-tools script explicitly; the installed system will delegate
+    # through the wrapper normally on a non-live boot.
+    if [ -x /mnt/target/usr/sbin/update-initramfs.orig.initramfs-tools ]; then
+        run_logged chroot /mnt/target /usr/sbin/update-initramfs.orig.initramfs-tools -u -k all
+    elif [ -x /mnt/target/usr/sbin/update-initramfs.distrib ]; then
         run_logged chroot /mnt/target /usr/sbin/update-initramfs.distrib -u -k all
     else
         run_logged chroot /mnt/target update-initramfs -u -k all
@@ -292,10 +289,6 @@ EOF
             --bootloader-id="$Q4OS_BOOT_DESC" \
             --no-nvram \
             --recheck
-    fi
-    if [ "$live_medium_bound" = 1 ]; then
-        umount /mnt/target/run/live/medium
-        live_medium_bound=0
     fi
     [ -f "$Q4OS_EFI_OWNER_DIR/grubx64.efi" ] || \
         die "grub-install did not produce $Q4OS_EFI_OWNER_DIR/grubx64.efi"

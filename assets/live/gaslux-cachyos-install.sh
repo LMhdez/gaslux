@@ -456,11 +456,19 @@ PY
         [ -f "/mnt/target/usr/lib/grub/x86_64-efi/$grub_module.mod" ] || \
             die "Required CachyOS GRUB module $grub_module is missing"
     done
+    grub_sb_args=()
+    if [ "$sbctl_enabled" = true ]; then
+        # Firmware verifies this GRUB image directly against the sbctl db key.
+        # The shim_lock verifier needs a shim protocol and otherwise refuses
+        # even signed kernels; omit it for the direct signed-GRUB chain.
+        grub_sb_args+=(--disable-shim-lock)
+    fi
     run_logged arch-chroot /mnt/target grub-install \
         --target=x86_64-efi \
         --efi-directory=/boot/efi \
         --bootloader-id="$CACHYOS_BOOT_DESC" \
         --no-nvram \
+        "${grub_sb_args[@]}" \
         --modules="${grub_modules[*]}" \
         --recheck
     if [ "$sbctl_enabled" = true ]; then
