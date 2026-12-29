@@ -194,7 +194,11 @@ case "$INSTALL_BACKEND" in
         die "CachyOS native pacstrap backend is not yet wired into live execution; copying the Archiso live root is forbidden"
         ;;
     system76)
-        die "Pop!_OS native distinst backend is not yet wired into live execution; generic Debian extraction is forbidden"
+        if [ "${GASLUX_DISPOSABLE_VM:-}" = "I_ACCEPT_DISPOSABLE_VM_ONLY" ] && [ "${LIBERTIX_FIRMWARE_MODE:-}" = "uefi" ]; then
+            echo "Admitted lab-only Pop!_OS backend: system76 (distro=$DISTRIBUTION_ID, layout=$INSTALL_FIRMWARE_LAYOUT)"
+        else
+            die "Pop!_OS native distinst backend requires lab authorization until full_lifecycle_verified=true; generic Debian extraction is forbidden"
+        fi
         ;;
     q4os-native)
         die "Q4OS native Calamares backend (with EFI fallback guard) is not yet wired into live execution; generic Debian extraction is forbidden"
@@ -452,6 +456,16 @@ case "$INSTALL_BACKEND" in
         mark "120-nobara-native-install"
         GASLUX_CALLER_OWNS_EXTRACTION=1 install_nobara_target_and_bootloader_or_die || \
             die "Nobara native installation failed"
+        ;;
+    system76)
+        [ -r /usr/local/lib/libertix/gaslux-popos-install.sh ] || \
+            die "Pop!_OS backend adapter missing from live image"
+        # shellcheck source=/dev/null
+        . /usr/local/lib/libertix/gaslux-popos-install.sh
+        echo "Installing Pop!_OS via native distinst backend..."
+        mark "120-popos-native-install"
+        install_popos_target_and_bootloader_or_die || \
+            die "Pop!_OS native distinst installation failed"
         ;;
     archiso-cachyos)
         die "CachyOS native pacstrap backend requires explicit pacstrap+mkinitcpio runtime invocation; copying the Archiso live root is forbidden"

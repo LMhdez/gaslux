@@ -8,6 +8,8 @@ on:
       - 'auto_tests/tools/gaslux_popos_vm_lifecycle.py'
       - 'assets/live/gaslux-popos-install.sh'
       - 'assets/live/gaslux_popos_*'
+      - 'iso-tools/build-iso.sh'
+      - 'assets/live/libertix-install-main.sh'
   workflow_dispatch:
 
 permissions:
@@ -22,6 +24,7 @@ jobs:
       POPOS_SHA256: ca85fa8515770153dbe254ab93d406a53f2abdf10068da75b8d49018e92a5a51
       POPOS_SIZE_BYTES: '3077963776'
       POPOS_BASE_URL: https://iso.pop-os.org/24.04/amd64/generic/22
+      SYSTEM76_GPG_FPR: '63C46DF0140D738961429F4E204DD8AEC33A7AFF'
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
@@ -29,9 +32,9 @@ jobs:
       - name: Prepare existing OVMF/QEMU lab tools
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends aria2 ovmf qemu-system-x86 qemu-utils grub-common grub-efi-amd64-bin mtools dosfstools gdisk ntfs-3g parted e2fsprogs openssl gnupg
+          sudo apt-get install -y --no-install-recommends aria2 ovmf qemu-system-x86 qemu-utils grub-common grub-efi-amd64-bin mtools dosfstools gdisk ntfs-3g parted e2fsprogs openssl gnupg dirmngr
           sudo chmod 666 /dev/kvm || true
-      - name: Download pinned Pop!_OS ISO and signed SHA256SUMS
+      - name: Download pinned Pop!_OS ISO and verify GPG-signed SHA256SUMS
         shell: bash
         env:
           EVIDENCE_DIR: ${{ runner.temp }}/gaslux-popos/evidence
@@ -46,10 +49,14 @@ jobs:
           curl -fsSL "$POPOS_BASE_URL/SHA256SUMS" -o "$work/SHA256SUMS"
           curl -fsSL "$POPOS_BASE_URL/SHA256SUMS.gpg" -o "$work/SHA256SUMS.gpg"
           test "$(stat -c '%s' "$work/$POPOS_ISO")" -eq "$POPOS_SIZE_BYTES"
+          gnupg_home="$(mktemp -d)"
+          chmod 700 "$gnupg_home"
+          trap 'rm -rf "$gnupg_home"' EXIT
+          gpg --homedir "$gnupg_home" --batch --keyserver hkps://keyserver.ubuntu.com --recv-keys "$SYSTEM76_GPG_FPR"
+          gpg --homedir "$gnupg_home" --batch --verify "$work/SHA256SUMS.gpg" "$work/SHA256SUMS"
           (cd "$work" && sha256sum -c SHA256SUMS)
-          printf 'iso=%s\nbytes=%s\nsha256=%s\nsig_bytes=%s\nrevision=%s\n' \
-            "$POPOS_ISO" "$POPOS_SIZE_BYTES" "$POPOS_SHA256" \
-            "$(stat -c '%s' "$work/SHA256SUMS.gpg")" "$GITHUB_SHA" \
+          printf 'iso=%s\nbytes=%s\nsha256=%s\ngpg_verified=true\ngpg_fpr=%s\nrevision=%s\n' \
+            "$POPOS_ISO" "$POPOS_SIZE_BYTES" "$POPOS_SHA256" "$SYSTEM76_GPG_FPR" "$GITHUB_SHA" \
             > "$EVIDENCE_DIR/input.txt"
       - name: Run disposable QEMU/KVM Pop!_OS native distinst lifecycle
         shell: bash
