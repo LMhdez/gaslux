@@ -42,16 +42,22 @@ internal static class VerifyCatalogue
             .Invoke(null, new object[] { catalogue.Artifacts });
         var distributions = (IEnumerable) loader.GetMethod("CreateDistributions", methods)
             .Invoke(null, new object[] { catalogue, FilepoolConfig.ForBuild(build) });
+        int count = 0;
+        bool sawMint = false;
         foreach (DistroInfo distro in distributions)
         {
+            count++;
             if (distro.Id == "mint" && distro.UefiIsoSha256 == catalogue.Artifacts.MiniIso.Uefi.Sha256 &&
                 distro.IsoInstallerSha256 != distro.UefiIsoSha256)
             {
-                Console.WriteLine("Verified signed catalogue and resolved Mint media from the packaged application");
-                return;
+                sawMint = true;
             }
+            if (distro.SecureBootMicrosoftAuthorities == null)
+                throw new InvalidDataException("Distribution " + distro.Id + " has null Secure Boot authority list.");
         }
-        throw new InvalidDataException("The packaged application did not consume the authenticated Mint artifact pair.");
+        if (!sawMint || count != catalogue.Distributions.Count)
+            throw new InvalidDataException("The packaged application did not load every distribution in the signed catalogue.");
+        Console.WriteLine("Verified signed catalogue and loaded " + count + " distribution(s) from the packaged application");
     }
 }
 "@

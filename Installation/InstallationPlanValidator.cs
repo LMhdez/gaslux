@@ -66,6 +66,20 @@ namespace Libertix.Installation
             ValidateDisk(plan.Firmware, plan.Disk, plan.Allocation, errors);
             ValidateFeatures(plan.Features, errors);
             ValidateRuntime(plan.Firmware, plan.Runtime, errors);
+            if (plan.Runtime != null &&
+                plan.Runtime.SecureBootEnabled &&
+                plan.Distribution != null &&
+                plan.Distribution.SecureBootMicrosoftAuthorities != null)
+            {
+                string[] trusted = plan.Runtime.TrustedMicrosoftUefiAuthorities ?? new string[0];
+                string[] supported = plan.Distribution.SecureBootMicrosoftAuthorities;
+                Require(
+                    supported.Length > 0 &&
+                    trusted.Intersect(supported, StringComparer.Ordinal).Any(),
+                    errors,
+                    "Secure Boot is enabled, but distribution.secureBootMicrosoftAuthorities " +
+                    "has no authority trusted by this firmware.");
+            }
             ValidateDevelopment(plan.Development, errors);
             ValidateWindowsPathDrives(plan, errors);
             ValidateTransactionArtifactPath(plan, errors);
@@ -242,7 +256,7 @@ namespace Libertix.Installation
             ValidateMicrosoftUefiAuthorities(
                 distribution.SecureBootMicrosoftAuthorities,
                 "distribution.secureBootMicrosoftAuthorities",
-                requireAtLeastOne: true,
+                requireAtLeastOne: false,
                 errors);
             RequireNotBlank(distribution.InstallerIsoFileName, "distribution.installerIsoFileName", errors);
             Require(

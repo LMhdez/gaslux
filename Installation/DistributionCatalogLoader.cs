@@ -271,7 +271,6 @@ namespace Libertix.Installation
                     distribution.GrubIcon ?? string.Empty,
                     "^[a-z0-9](?:[a-z0-9._-]{0,62}[a-z0-9])?$") ||
                 distribution.SecureBootMicrosoftAuthorities == null ||
-                distribution.SecureBootMicrosoftAuthorities.Count == 0 ||
                 distribution.SecureBootMicrosoftAuthorities.Any(
                     authority => authority != "2011" && authority != "2023") ||
                 distribution.SecureBootMicrosoftAuthorities

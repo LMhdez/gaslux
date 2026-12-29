@@ -49,11 +49,11 @@ assert_target_distribution_identity() {
     }
     for token in $actual_id $id_like; do
         case "$token" in
-            debian|ubuntu) compatible=true ;;
+            debian|ubuntu|linuxmint|pop|zorin|fedora|nobara|rhel|arch|cachyos) compatible=true ;;
         esac
     done
     [ "$compatible" = true ] || {
-        echo "Target distribution is not in the Debian/Ubuntu family" >&2
+        echo "Target distribution family is not supported: ID=$actual_id ID_LIKE=${id_like:-none}" >&2
         exit 1
     }
 }

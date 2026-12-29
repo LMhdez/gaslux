@@ -1745,6 +1745,34 @@ namespace Libertix.Tests
         }
 
         [TestMethod]
+        public void InstallationPlanAllowsEmptySecureBootAuthoritiesWhenDisabled()
+        {
+            InstallationPlan plan = CreateValidPlan();
+            plan.Distribution.SecureBootMicrosoftAuthorities = new string[0];
+            plan.Runtime.SecureBootEnabled = false;
+            plan.Runtime.TrustedMicrosoftUefiAuthorities = new string[0];
+
+            InstallationPlanValidator.Validate(plan);
+        }
+
+        [TestMethod]
+        public void InstallationPlanRejectsEmptySecureBootAuthoritiesWhenEnabled()
+        {
+            InstallationPlan plan = CreateValidPlan();
+            plan.Distribution.SecureBootMicrosoftAuthorities = new string[0];
+            plan.Runtime.SecureBootEnabled = true;
+            plan.Runtime.TrustedMicrosoftUefiAuthorities = new[] { "2011" };
+
+            InstallationPlanValidationException exception =
+                Assert.ThrowsException<InstallationPlanValidationException>(
+                    () => InstallationPlanValidator.Validate(plan));
+
+            StringAssert.Contains(
+                exception.Message,
+                "distribution.secureBootMicrosoftAuthorities");
+        }
+
+        [TestMethod]
         public void InstallationPlanRejectsTrustedUefiAuthorityInBiosPlan()
         {
             InstallationPlan plan = CreateValidPlan();
