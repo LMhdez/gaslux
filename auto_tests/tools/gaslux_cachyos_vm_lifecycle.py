@@ -227,9 +227,15 @@ def _discover_archiso_boot(iso_path: Path, work: Path) -> tuple[str, str, str]:
         boot_dir = mnt / "arch" / "boot" / "x86_64"
         kernels = sorted(p.name for p in boot_dir.glob("vmlinuz-*") if p.is_file())
         initrds = sorted(p.name for p in boot_dir.glob("initramfs-*.img") if p.is_file())
-        if len(kernels) != 1 or len(initrds) != 1:
+        if "vmlinuz-linux-cachyos" in kernels and "initramfs-linux-cachyos.img" in initrds:
+            chosen_k, chosen_i = "vmlinuz-linux-cachyos", "initramfs-linux-cachyos.img"
+        elif "vmlinuz-linux-cachyos-lts" in kernels and "initramfs-linux-cachyos-lts.img" in initrds:
+            chosen_k, chosen_i = "vmlinuz-linux-cachyos-lts", "initramfs-linux-cachyos-lts.img"
+        elif len(kernels) == 1 and len(initrds) == 1:
+            chosen_k, chosen_i = kernels[0], initrds[0]
+        else:
             _die(f"Ambiguous or missing Archiso boot pair: kernels={kernels} initrds={initrds}")
-        return f"arch/boot/x86_64/{kernels[0]}", f"arch/boot/x86_64/{initrds[0]}", label
+        return f"arch/boot/x86_64/{chosen_k}", f"arch/boot/x86_64/{chosen_i}", label
     finally:
         _run(["sudo", "umount", str(mnt)])
 
