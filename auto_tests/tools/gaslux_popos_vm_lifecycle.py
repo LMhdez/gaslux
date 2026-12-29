@@ -256,7 +256,7 @@ def _create_target_and_seed(work: Path, kernel_path: str, initrd_path: str, casp
     hook.chmod(0o755)
     autologin_cpio = work / "autologin.cpio"
     subprocess.run(
-        "find . | cpio --quiet -o -H newc > " + str(autologin_cpio),
+        "find . -mindepth 1 | cpio --quiet -o -H newc > " + str(autologin_cpio),
         cwd=str(ovl),
         shell=True,
         check=True,
@@ -267,14 +267,19 @@ def _create_target_and_seed(work: Path, kernel_path: str, initrd_path: str, casp
         "serial --unit=0 --speed=115200 --word=8 --parity=no --stop=1\n"
         "terminal_input serial\nterminal_output serial\n"
         "set timeout_style=hidden\nset timeout=0\nset default=0\n"
-        "insmod iso9660\ninsmod part_gpt\ninsmod search_fs_file\n"
+        "insmod iso9660\ninsmod part_gpt\ninsmod part_msdos\ninsmod fat\ninsmod search_fs_file\n"
         f"echo GASLUX_SEARCHING=/{kernel_path}\n"
         f"search --no-floppy --file --set=source /{kernel_path}\n"
         "search --no-floppy --label --set=seed GASLUXSEED\n"
         f"echo GASLUX_SOURCE=$source GASLUX_SEED=$seed\n"
         f"linux ($source)/{kernel_path} boot=casper live-media-path=/{casper} "
         "console=tty0 console=ttyS0,115200n8 systemd.wants=serial-getty@ttyS0.service\n"
-        f"initrd ($source)/{initrd_path} ($seed)/autologin.cpio\n"
+        f"if [ -f ($seed)/autologin.cpio ]; then\n"
+        f"  echo GASLUX_USING_AUTOLOGIN_OVERLAY=1\n"
+        f"  initrd ($source)/{initrd_path} ($seed)/autologin.cpio\n"
+        f"else\n"
+        f"  initrd ($source)/{initrd_path}\n"
+        f"fi\n"
         "boot\n",
         encoding="utf-8",
     )
