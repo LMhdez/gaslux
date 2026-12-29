@@ -546,12 +546,35 @@ class WindowsCollectorStartupTimeout(TimeoutError):
     """The guest never reached its collector request boundary."""
 
 
+def _drain_qmp_reset_count(monitor) -> int:
+    """Non-blockingly count queued QMP RESET events for startup-timeout diagnostics."""
+    if not monitor or not isinstance(monitor[0], socket.socket):
+        return 0
+    sock, reader = monitor
+    resets = 0
+    try:
+        sock.settimeout(0.05)
+        for _ in range(32):
+            readable, _, _ = select.select([sock], [], [], 0.0)
+            if not readable:
+                break
+            line = reader.readline()
+            if not line:
+                break
+            event = json.loads(line)
+            if event.get("event") == "RESET":
+                resets += 1
+    except (OSError, ValueError, json.JSONDecodeError):
+        pass
+    return resets
+
+
 def request_windows_collector_phase(
     console: SerialConsole, phase: str, run_id: str, *, timeout_s: float,
     startup_timeout_s: float | None = None, on_ready=None, on_settle=None,
-    on_servicing=None, servicing_budget_s: float = 360.0,
+    on_servicing=None, qmp_reset_probe=None, servicing_budget_s: float = 360.0,
     max_servicing_heartbeats: int = 12,
-    servicing_extension_s: float = 90.0,
+    servicing_extension_s: float = 180.0,
 ) -> None:
     if phase not in {"baseline", "return", "post_uninstall"} or not RUN_ID_RE.fullmatch(run_id):
         raise HarnessError("Invalid Windows collector phase or run ID")
@@ -679,7 +702,17 @@ def request_windows_collector_phase(
             allow_firstboot_settle=(phase == "baseline" and startup_timeout_s is not None),
         )
     except TimeoutError as exc:
-        raise WindowsCollectorStartupTimeout("Windows collector startup did not reach its ready marker") from exc
+        qmp_resets = None
+        if qmp_reset_probe is not None:
+            try:
+                qmp_resets = qmp_reset_probe()
+            except Exception:
+                qmp_resets = "error"
+        raise WindowsCollectorStartupTimeout(
+            f"Windows collector startup did not reach its ready marker "
+            f"(settle_seen={settle_seen}, servicing_heartbeats={servicing_heartbeats}, "
+            f"serial_bytes={len(console.buf)}, qmp_resets={qmp_resets})"
+        ) from exc
     if startup_timeout_s is not None:
         deadline = time.monotonic() + timeout_s
     # Reject any shutdown marker already present before the host sends its request.
@@ -3706,6 +3739,8 @@ def _run_lifecycle(args: argparse.Namespace, progress: LifecycleProgress) -> dic
                                                        if coordinated_phase == "baseline" and run_product else None),
                                     on_ready=progress.advance,
                                     on_settle=lambda marker: progress.emit("milestone", last_confirmed=marker),
+                                    on_servicing=lambda marker: progress.emit("milestone", last_confirmed=marker),
+                                    qmp_reset_probe=lambda: _drain_qmp_reset_count(monitor),
                                 )
                             matched_all, matched, missing = wait_for_serial_markers(
                                 serial_log,

@@ -446,9 +446,33 @@ class FirstBootSettleStartupTests(unittest.TestCase):
             (b"GASLUX_REBOOT_DIAG=wait_servicing=active procs=TiWorker\r\n", False),
         ])
         with mock.patch.object(runner.time, "monotonic", side_effect=[100.0, 100.0, 115.0, 115.0]):
-            with self.assertRaises(runner.WindowsCollectorStartupTimeout):
+            with self.assertRaises(runner.WindowsCollectorStartupTimeout) as ctx:
                 runner.request_windows_collector_phase(
                     console, "baseline", "svc-cap-1",
                     timeout_s=12.0, startup_timeout_s=10.0, servicing_budget_s=5.0,
+                    qmp_reset_probe=lambda: 2,
                 )
+        self.assertIn("servicing_heartbeats=1", str(ctx.exception))
+        self.assertIn("serial_bytes=", str(ctx.exception))
+        self.assertIn("qmp_resets=2", str(ctx.exception))
+
+    def test_servicing_extension_survives_single_reboot_within_budget(self):
+        run_id = "svc-reboot-1"
+        console = self._FakeConsole([
+            (b"GASLUX_REBOOT_DIAG=wait_servicing=active procs=TiWorker,TrustedInstaller\r\n", False),
+            (f"GASLUX_COLLECTOR_WAIT=baseline:{run_id}\r\n".encode(), False),
+            (b"GASLUX_SHUTDOWN_REQUEST=baseline\r\n", False),
+        ])
+        heartbeats = []
+        # Heartbeat arrives at t=100; next token arrives at t=220 (120s reboot),
+        # inside servicing_extension_s=180.0 and servicing_budget_s=360.0.
+        clock = iter([100.0, 100.0, 100.0, 100.0, 220.0, 220.0, 220.0, 220.0])
+        with mock.patch.object(runner.time, "monotonic", side_effect=lambda: next(clock, 220.0)):
+            runner.request_windows_collector_phase(
+                console, "baseline", run_id,
+                timeout_s=600.0, startup_timeout_s=100.0,
+                on_servicing=heartbeats.append,
+            )
+        self.assertEqual(heartbeats, ["windows_servicing_heartbeat:1"])
+        self.assertEqual(console.sent, [f"GASLUX_COLLECTOR_REQUEST=baseline:{run_id}"])
 
