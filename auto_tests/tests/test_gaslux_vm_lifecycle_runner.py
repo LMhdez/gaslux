@@ -1841,8 +1841,12 @@ finally:
         self.assertEqual(runner._package_name("mint"), "base-files")
         self.assertEqual(runner._package_name("nobara"), "nobara-release")
         self.assertEqual(runner._package_name("cachyos"), "cachyos-release")
-        self.assertIn("pacman -Sy --noconfirm", runner._package_update_command("cachyos"))
-        self.assertIn("pacman -Qu", runner._package_update_command("cachyos"))
+        cachy_cmd = runner._package_update_command("cachyos")
+        self.assertIn("pacman -Syu --noconfirm", cachy_cmd)
+        self.assertNotIn("pacman -Sy --noconfirm", cachy_cmd)
+        self.assertIn("pacman-conf SigLevel", cachy_cmd)
+        self.assertIn("mkinitcpio -P", cachy_cmd)
+        self.assertIn("grub-script-check /boot/grub/grub.cfg", cachy_cmd)
         with self.assertRaises(runner.HarnessError):
             runner._package_update_command("unknown-distro")
 

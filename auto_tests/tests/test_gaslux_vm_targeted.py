@@ -201,3 +201,141 @@ class FirstBootSettleStartupTests(unittest.TestCase):
         self.assertEqual(settled, ["windows_firstboot_settle_rearmed"])
         self.assertEqual(ready, [])
 
+    def test_servicing_heartbeats_keep_startup_alive_until_ready(self):
+        run_id = "svc-progress-1"
+        console = self._FakeConsole([
+            (b"GASLUX_REBOOT_DIAG=wait_servicing=active procs=TiWorker,TrustedInstaller\r\n", False),
+            (b"GASLUX_REBOOT_DIAG=wait_servicing=active procs=TrustedInstaller\r\n", False),
+            (f"GASLUX_REBOOT_DIAG=wait_servicing=clear\r\nGASLUX_COLLECTOR_WAIT=baseline:{run_id}\r\n".encode(), False),
+            (b"GASLUX_SHUTDOWN_REQUEST=baseline\r\n", False),
+        ])
+        heartbeats = []
+        ready = []
+        runner.request_windows_collector_phase(
+            console, "baseline", run_id, timeout_s=60.0, startup_timeout_s=10.0,
+            on_ready=lambda phase, last: ready.append((phase, last)),
+            on_servicing=heartbeats.append,
+        )
+        self.assertEqual(heartbeats, ["windows_servicing_heartbeat:1", "windows_servicing_heartbeat:2"])
+        self.assertEqual(ready, [("windows_collector_ready", "collector_run_and_phase_matched")])
+        self.assertEqual(console.sent, [f"GASLUX_COLLECTOR_REQUEST=baseline:{run_id}"])
+
+    def test_servicing_heartbeats_fail_closed_when_missing_or_stalled(self):
+        console = self._FakeConsole([
+            (b"GASLUX_REBOOT_DIAG=wait_servicing=active procs=TiWorker\r\n", False),
+            (b"", True),
+        ])
+        heartbeats = []
+        with self.assertRaises(runner.WindowsCollectorStartupTimeout):
+            runner.request_windows_collector_phase(
+                console, "baseline", "svc-stall-1", timeout_s=60.0, startup_timeout_s=10.0,
+                on_servicing=heartbeats.append,
+            )
+        self.assertEqual(heartbeats, ["windows_servicing_heartbeat:1"])
+
+    def test_servicing_heartbeats_fail_closed_when_limit_exceeded(self):
+        hb = b"GASLUX_REBOOT_DIAG=wait_servicing=active procs=TiWorker,TrustedInstaller\r\n"
+        console = self._FakeConsole([(hb, False), (hb, False), (hb, False)])
+        with self.assertRaises(runner.WindowsCollectorStartupTimeout):
+            runner.request_windows_collector_phase(
+                console, "baseline", "svc-limit-1", timeout_s=60.0, startup_timeout_s=10.0,
+                max_servicing_heartbeats=2,
+            )
+
+    def test_servicing_heartbeats_reject_malformed_line(self):
+        console = self._FakeConsole([
+            (b"GASLUX_REBOOT_DIAG=wait_servicing=active procs=evil.exe\r\n", False),
+        ])
+        with self.assertRaisesRegex(runner.HarnessError, "Malformed Windows servicing heartbeat"):
+            runner.request_windows_collector_phase(
+                console, "baseline", "svc-bad-1", timeout_s=60.0, startup_timeout_s=10.0,
+            )
+
+    def test_collector_error_during_servicing_fails_immediately(self):
+        console = self._FakeConsole([
+            (b"GASLUX_REBOOT_DIAG=wait_servicing=active procs=TiWorker\r\n", False),
+            (b"GASLUX_COLLECTOR_ERROR=baseline/host_phase_request\r\n", False),
+        ])
+        with self.assertRaisesRegex(runner.HarnessError, "failed or deferred"):
+            runner.request_windows_collector_phase(
+                console, "baseline", "svc-err-1", timeout_s=60.0, startup_timeout_s=10.0,
+            )
+
+    def test_repeated_firstboot_settle_rearmed_is_rejected(self):
+        console = self._FakeConsole([
+            (b"GASLUX_FIRSTBOOT_SETTLE=rearmed\r\n", False),
+            (b"GASLUX_FIRSTBOOT_SETTLE=rearmed\r\n", False),
+        ])
+        settled = []
+        with self.assertRaises(runner.WindowsCollectorStartupTimeout):
+            runner.request_windows_collector_phase(
+                console, "baseline", "settle-repeat-1", timeout_s=60.0, startup_timeout_s=10.0,
+                on_settle=settled.append,
+            )
+        self.assertEqual(settled, ["windows_firstboot_settle_rearmed"])
+
+    def test_normal_startup_without_servicing_succeeds(self):
+        run_id = "normal-1"
+        console = self._FakeConsole([
+            (f"GASLUX_COLLECTOR_WAIT=baseline:{run_id}\r\n".encode(), False),
+            (b"GASLUX_SHUTDOWN_REQUEST=baseline\r\n", False),
+        ])
+        heartbeats = []
+        settled = []
+        runner.request_windows_collector_phase(
+            console, "baseline", run_id, timeout_s=60.0, startup_timeout_s=10.0,
+            on_settle=settled.append,
+            on_servicing=heartbeats.append,
+        )
+        self.assertEqual(heartbeats, [])
+        self.assertEqual(settled, [])
+        self.assertEqual(console.sent, [f"GASLUX_COLLECTOR_REQUEST=baseline:{run_id}"])
+
+    def test_cursor_console_does_not_rematch_previous_servicing_heartbeat(self):
+        class _CursorConsole:
+            def __init__(self, initial: bytes):
+                self.buf = bytearray(initial)
+                self.sent = []
+
+            def read_until_after(self, patterns, *, start_offset=0, timeout_s=0):
+                best_idx = -1
+                best_pat = b""
+                for pat in patterns:
+                    idx = self.buf.find(pat, start_offset)
+                    if idx != -1 and (best_idx == -1 or idx < best_idx):
+                        best_idx = idx
+                        best_pat = pat
+                if best_idx != -1:
+                    return best_pat, best_idx + len(best_pat)
+                raise TimeoutError("no new token")
+
+            def sendline(self, line):
+                self.sent.append(line)
+
+        run_id = "cursor-1"
+        payload = (
+            b"GASLUX_REBOOT_DIAG=wait_servicing=active procs=TiWorker,TrustedInstaller\r\n"
+            + f"GASLUX_COLLECTOR_WAIT=baseline:{run_id}\r\n".encode()
+            + b"GASLUX_SHUTDOWN_REQUEST=baseline\r\n"
+        )
+        console = _CursorConsole(payload)
+        heartbeats = []
+        runner.request_windows_collector_phase(
+            console, "baseline", run_id, timeout_s=60.0, startup_timeout_s=10.0,
+            max_servicing_heartbeats=1,
+            on_servicing=heartbeats.append,
+        )
+        self.assertEqual(heartbeats, ["windows_servicing_heartbeat:1"])
+        self.assertEqual(console.sent, [f"GASLUX_COLLECTOR_REQUEST=baseline:{run_id}"])
+
+    def test_servicing_hard_cap_prevents_unbounded_extension(self):
+        console = self._FakeConsole([
+            (b"GASLUX_REBOOT_DIAG=wait_servicing=active procs=TiWorker\r\n", False),
+        ])
+        with mock.patch.object(runner.time, "monotonic", side_effect=[100.0, 100.0, 115.0, 115.0]):
+            with self.assertRaises(runner.WindowsCollectorStartupTimeout):
+                runner.request_windows_collector_phase(
+                    console, "baseline", "svc-cap-1",
+                    timeout_s=12.0, startup_timeout_s=10.0, servicing_budget_s=5.0,
+                )
+

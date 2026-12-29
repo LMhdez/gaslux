@@ -72,6 +72,9 @@ VALID_PLATFORMS = ("windows10-bios-mbr", "windows10-uefi-gpt", "windows11-uefi-g
 SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 SHA40_RE = re.compile(r"^[0-9a-f]{40}$")
 RUN_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
+SERVICING_HEARTBEAT_RE = re.compile(
+    rb"^GASLUX_REBOOT_DIAG=wait_servicing=active procs=(?:TiWorker|TrustedInstaller)(?:,(?:TiWorker|TrustedInstaller))?$"
+)
 BOOT_NUM_RE = re.compile(r"^Boot([0-9A-Fa-f]{4})\*?\s+(.+)$")
 SHELL_ECHO_RE = re.compile(r"^(?:[\w.@:-]+[~/$#]*\s*[#$>]\s+|(?:echo|printf)\s+)")
 GPT_ESP_TYPE = "c12a7328-f81f-11d2-ba4b-00a0c93ec93b"
@@ -443,6 +446,48 @@ class SerialConsole:
             f"Timed out after {timeout_s}s waiting for {patterns!r}. Tail:\n{tail}"
         )
 
+    def read_until_after(
+        self,
+        patterns: tuple[bytes, ...] | list[bytes],
+        *,
+        start_offset: int = 0,
+        timeout_s: float = 300.0,
+    ) -> tuple[bytes, int]:
+        """Wait for any pattern appearing at or after ``start_offset`` in ``self.buf``.
+
+        Returns ``(matched_bytes, next_offset)`` without mutating ``self.buf`` so
+        downstream full-line assertions still see the complete transcript while
+        looping callers never re-match the same heartbeat token.
+        """
+        if self.proc.stdout is None:
+            raise HarnessError("SerialConsole requires stdout=subprocess.PIPE")
+        fd = self.proc.stdout.fileno()
+        offset = max(0, start_offset)
+        deadline = time.monotonic() + max(0.0, timeout_s)
+        while time.monotonic() < deadline:
+            best_idx = -1
+            best_pat = b""
+            for pat in patterns:
+                idx = self.buf.find(pat, offset)
+                if idx != -1 and (best_idx == -1 or idx < best_idx):
+                    best_idx = idx
+                    best_pat = pat
+            if best_idx != -1:
+                return best_pat, best_idx + len(best_pat)
+            remaining = max(0.0, min(0.5, deadline - time.monotonic()))
+            rlist, _, _ = select.select([fd], [], [], remaining)
+            if rlist:
+                chunk = os.read(fd, 4096)
+                if not chunk:
+                    break
+                self._record(chunk)
+            elif self.proc.poll() is not None:
+                break
+        tail = self.buf[-2000:].decode("utf-8", errors="replace")
+        raise TimeoutError(
+            f"Timed out after {timeout_s}s waiting for {patterns!r}. Tail:\n{tail}"
+        )
+
     def sendline(self, line: str) -> None:
         if self.proc.stdin is None:
             raise HarnessError("SerialConsole requires stdin=subprocess.PIPE")
@@ -504,37 +549,101 @@ class WindowsCollectorStartupTimeout(TimeoutError):
 def request_windows_collector_phase(
     console: SerialConsole, phase: str, run_id: str, *, timeout_s: float,
     startup_timeout_s: float | None = None, on_ready=None, on_settle=None,
+    on_servicing=None, servicing_budget_s: float = 360.0,
+    max_servicing_heartbeats: int = 12,
+    servicing_extension_s: float = 90.0,
 ) -> None:
     if phase not in {"baseline", "return", "post_uninstall"} or not RUN_ID_RE.fullmatch(run_id):
         raise HarnessError("Invalid Windows collector phase or run ID")
+    if servicing_budget_s < 0 or max_servicing_heartbeats < 0 or servicing_extension_s <= 0:
+        raise HarnessError("Invalid servicing keepalive bounds")
+    start_time = time.monotonic()
     startup_limit = timeout_s if startup_timeout_s is None else startup_timeout_s
-    deadline = time.monotonic() + startup_limit
+    overall_cap = start_time + timeout_s
+    deadline = min(start_time + startup_limit, overall_cap)
+    servicing_cap = min(deadline + servicing_budget_s, overall_cap)
     settle_seen = False
+    servicing_heartbeats = 0
 
     def await_line(line: str, *, allow_firstboot_settle: bool = False) -> None:
-        nonlocal deadline, settle_seen
+        nonlocal deadline, servicing_cap, settle_seen, servicing_heartbeats
         encoded = line.encode("ascii")
+        servicing_prefix = b"GASLUX_REBOOT_DIAG=wait_servicing=active"
         tokens = [encoded + b"\n", encoded + b"\r\n",
                   b"GASLUX_COLLECTOR_ERROR=", b"GASLUX_COLLECTOR_DEFERRED="]
         if allow_firstboot_settle:
             tokens.append(b"GASLUX_FIRSTBOOT_SETTLE=rearmed")
+            tokens.append(servicing_prefix)
+        offset = 0
+        has_cursor = hasattr(console, "read_until_after")
         while True:
-            remaining = deadline - time.monotonic()
+            now = time.monotonic()
+            remaining = deadline - now
             if remaining <= 0:
                 raise TimeoutError("Windows collector phase request timed out")
             try:
-                matched = console.read_until(tuple(tokens), timeout_s=remaining)
+                if has_cursor:
+                    matched, offset = console.read_until_after(
+                        tuple(tokens), start_offset=offset, timeout_s=remaining
+                    )
+                else:
+                    matched = console.read_until(tuple(tokens), timeout_s=remaining)
             except TimeoutError as exc:
                 raise TimeoutError("Windows collector phase marker timed out") from exc
             if matched.startswith((b"GASLUX_COLLECTOR_ERROR=", b"GASLUX_COLLECTOR_DEFERRED=")):
                 raise HarnessError("Windows collector failed or deferred")
+            if allow_firstboot_settle and matched == servicing_prefix:
+                # Consume full line when cursor-capable so the same line can never re-match.
+                if has_cursor:
+                    newline_idx = console.buf.find(b"\n", offset)
+                    if newline_idx == -1:
+                        try:
+                            _, nl_end = console.read_until_after(
+                                (b"\n",), start_offset=offset, timeout_s=max(0.0, deadline - time.monotonic())
+                            )
+                            raw_line = bytes(console.buf[offset - len(servicing_prefix) : nl_end]).strip()
+                            offset = nl_end
+                        except TimeoutError as exc:
+                            raise TimeoutError("Incomplete Windows servicing heartbeat line") from exc
+                    else:
+                        raw_line = bytes(console.buf[offset - len(servicing_prefix) : newline_idx]).strip()
+                        offset = newline_idx + 1
+                    if not SERVICING_HEARTBEAT_RE.fullmatch(raw_line):
+                        raise HarnessError(f"Malformed Windows servicing heartbeat: {raw_line!r}")
+                else:
+                    raw_lines = bytes(console.buf).splitlines()
+                    matching_lines = [
+                        item.strip() for item in raw_lines
+                        if item.strip().startswith(servicing_prefix)
+                    ]
+                    if not matching_lines or not all(
+                        SERVICING_HEARTBEAT_RE.fullmatch(item) for item in matching_lines
+                    ):
+                        raise HarnessError("Malformed Windows servicing heartbeat")
+                servicing_heartbeats += 1
+                if servicing_heartbeats > max_servicing_heartbeats:
+                    raise TimeoutError("Windows servicing exceeded bounded heartbeat limit")
+                now = time.monotonic()
+                if now >= servicing_cap:
+                    raise TimeoutError("Windows servicing exceeded bounded time cap")
+                # Keep startup alive only while Windows emits valid TiWorker/TrustedInstaller
+                # servicing heartbeats, strictly bounded by servicing_cap and overall_cap.
+                deadline = min(max(deadline, now + servicing_extension_s), servicing_cap)
+                if on_servicing is not None:
+                    on_servicing(f"windows_servicing_heartbeat:{servicing_heartbeats}")
+                continue
             if allow_firstboot_settle and matched == b"GASLUX_FIRSTBOOT_SETTLE=rearmed":
                 if settle_seen:
                     raise HarnessError("Repeated Windows first-boot settle marker")
                 settle_seen = True
                 tokens.remove(b"GASLUX_FIRSTBOOT_SETTLE=rearmed")
-                # Grant Boot 2 one bounded startup window (never exceeding timeout_s).
-                deadline = time.monotonic() + min(startup_limit, timeout_s)
+                # Grant Boot 2 one bounded startup window (never exceeding overall_cap).
+                boot2_start = time.monotonic()
+                if boot2_start >= overall_cap:
+                    raise TimeoutError("Windows first-boot settle exhausted overall timeout")
+                deadline = min(boot2_start + min(startup_limit, timeout_s), overall_cap)
+                servicing_cap = min(deadline + servicing_budget_s, overall_cap)
+                servicing_heartbeats = 0
                 if on_settle is not None:
                     on_settle("windows_firstboot_settle_rearmed")
                 continue
@@ -2100,21 +2209,35 @@ def _package_update_command(distro: str) -> str:
             f"PKG_AFTER=$(rpm -q --qf '%{{VERSION}}-%{{RELEASE}}' {package} 2>/dev/null || echo '')"
         )
     if key == "cachyos":
+        # Never perform partial upgrades (pacman -Sy && pacman -S <pkg>): enforce
+        # strict signature checks matching gaslux_cachyos_pacman_policy.py, run
+        # a coherent full upgrade (pacman -Syu), verify changed package version,
+        # and regenerate/check initramfs and GRUB config.
         return (
             f"PKG_NAME={package}; "
+            "SIGLEVEL=$(pacman-conf SigLevel 2>/dev/null || echo ''); "
+            "case \" $SIGLEVEL \" in *\" Required \"*|*\" PackageRequired \"*) ;; "
+            "*) echo 'GASLUX_ERROR=pacman_siglevel_weak'; UPDATE_RC=9; PKG_BEFORE=''; PKG_AFTER='' ;; esac; "
+            "if [ \"${UPDATE_RC:-0}\" -ne 9 ]; then "
+            "pacman -Q | sort > /tmp/gaslux-pkg-before.txt; "
             "PKG_BEFORE=$(pacman -Q \"$PKG_NAME\" 2>/dev/null | awk '{print $2}'); "
-            "pacman -Sy --noconfirm && pacman -S --noconfirm --needed \"$PKG_NAME\"; "
+            "pacman -Syu --noconfirm; "
             "UPDATE_RC=$?; "
+            "if [ \"$UPDATE_RC\" -eq 0 ]; then "
+            "mkinitcpio -P && grub-script-check /boot/grub/grub.cfg; "
+            "UPDATE_RC=$?; fi; "
+            "pacman -Q | sort > /tmp/gaslux-pkg-after.txt; "
             "PKG_AFTER=$(pacman -Q \"$PKG_NAME\" 2>/dev/null | awk '{print $2}'); "
             "if [ \"$UPDATE_RC\" -eq 0 ] && [ \"$PKG_BEFORE\" = \"$PKG_AFTER\" ]; then "
-            "ALT_PKG=$(pacman -Qu 2>/dev/null | awk '{print $1; exit}'); "
-            "if [ -n \"$ALT_PKG\" ]; then "
-            "PKG_NAME=\"$ALT_PKG\"; "
-            "PKG_BEFORE=$(pacman -Q \"$PKG_NAME\" 2>/dev/null | awk '{print $2}'); "
-            "pacman -S --noconfirm \"$PKG_NAME\"; "
-            "UPDATE_RC=$?; "
-            "PKG_AFTER=$(pacman -Q \"$PKG_NAME\" 2>/dev/null | awk '{print $2}'); "
-            "fi; fi"
+            "ALT_PAIR=$(comm -13 /tmp/gaslux-pkg-before.txt /tmp/gaslux-pkg-after.txt "
+            "| awk 'NR==1{print $1 \" \" $2}'); "
+            "if [ -n \"$ALT_PAIR\" ]; then "
+            "ALT_PKG=$(printf '%s' \"$ALT_PAIR\" | awk '{print $1}'); "
+            "ALT_BEFORE=$(awk -v p=\"$ALT_PKG\" '$1==p{print $2; exit}' /tmp/gaslux-pkg-before.txt); "
+            "ALT_AFTER=$(printf '%s' \"$ALT_PAIR\" | awk '{print $2}'); "
+            "if [ -n \"$ALT_BEFORE\" ] && [ -n \"$ALT_AFTER\" ] && [ \"$ALT_BEFORE\" != \"$ALT_AFTER\" ]; then "
+            "PKG_NAME=\"$ALT_PKG\"; PKG_BEFORE=\"$ALT_BEFORE\"; PKG_AFTER=\"$ALT_AFTER\"; "
+            "fi; fi; fi; fi"
         )
     return (
         f"PKG_NAME={package}; "
