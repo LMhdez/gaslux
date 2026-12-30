@@ -1,0 +1,253 @@
+﻿Test run for C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\Libertix.Tests\bin\Release\Libertix.Tests.dll (.NETFramework,Version=v4.8)
+VSTest version 17.11.2 (x64)
+
+Starting test execution, please wait...
+A total of 1 test files matched the specified pattern.
+  Failed InstalledLinuxRecoveryRequiresACompleteVerifiedArchive ("bios") [393 ms]
+  Error Message:
+   Test method Libertix.Tests.InstallationContractsTests.InstalledLinuxRecoveryRequiresACompleteVerifiedArchive threw exception: 
+System.IO.DirectoryNotFoundException: Could not find a part of the path 'C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\t\libertix-recovery-detection-59c53861e7fe44e3ab8073bb30e1ca6c\system\LibertixInstallRecovery\.installation-plan.json.eee0bf8c911b46a1a1ec45192bed535f.tmp'.
+  Stack Trace:
+      at System.IO.__Error.WinIOError(Int32 errorCode, String maybeFullPath)
+   at System.IO.FileStream.Init(String path, FileMode mode, FileAccess access, Int32 rights, Boolean useRights, FileShare share, Int32 bufferSize, FileOptions options, SECURITY_ATTRIBUTES secAttrs, String msgPath, Boolean bFromProxy, Boolean useLongPath, Boolean checkHost)
+   at System.IO.FileStream..ctor(String path, FileMode mode, FileAccess access, FileShare share, Int32 bufferSize, FileOptions options)
+   at Libertix.Installation.AtomicJsonFile.Write(String path, String json) in C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\Installation\AtomicJsonFile.cs:line 63
+   at Libertix.Installation.InstallationPlanSerializer.WriteAtomic(String path, InstallationPlan plan) in C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\Installation\InstallationPlanSerializer.cs:line 22
+   at Libertix.Tests.InstallationContractsTests.CreateSuccessfulRecoveryArchive(String root, String firmware, String planId) in C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\Libertix.Tests\InstallationContractsTests.cs:line 2320
+   at Libertix.Tests.InstallationContractsTests.<>c__DisplayClass111_0.<InstalledLinuxRecoveryRequiresACompleteVerifiedArchive>b__0(String systemRoot, String programData, String root) in C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\Libertix.Tests\InstallationContractsTests.cs:line 2011
+   at Libertix.Tests.InstallationContractsTests.WithRecoveryRoots(Action`3 test, String firmware, String planId) in C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\Libertix.Tests\InstallationContractsTests.cs:line 2281
+
+  Failed InstalledLinuxRecoveryRequiresACompleteVerifiedArchive ("uefi") [13 ms]
+  Error Message:
+   Test method Libertix.Tests.InstallationContractsTests.InstalledLinuxRecoveryRequiresACompleteVerifiedArchive threw exception: 
+System.IO.DirectoryNotFoundException: Could not find a part of the path 'C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\t\libertix-recovery-detection-d8db19dc1c5a4ec9b11fbcfc8cbf28ac\program-data\Libertix\UefiRecovery\0123456789abcdef0123456789abcdef\.installation-plan.json.ad81b5a2383a40f19b3012f496d0282d.tmp'.
+  Stack Trace:
+      at System.IO.__Error.WinIOError(Int32 errorCode, String maybeFullPath)
+   at System.IO.FileStream.Init(String path, FileMode mode, FileAccess access, Int32 rights, Boolean useRights, FileShare share, Int32 bufferSize, FileOptions options, SECURITY_ATTRIBUTES secAttrs, String msgPath, Boolean bFromProxy, Boolean useLongPath, Boolean checkHost)
+   at System.IO.FileStream..ctor(String path, FileMode mode, FileAccess access, FileShare share, Int32 bufferSize, FileOptions options)
+   at Libertix.Installation.AtomicJsonFile.Write(String path, String json) in C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\Installation\AtomicJsonFile.cs:line 63
+   at Libertix.Installation.InstallationPlanSerializer.WriteAtomic(String path, InstallationPlan plan) in C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\Installation\InstallationPlanSerializer.cs:line 22
+   at Libertix.Tests.InstallationContractsTests.CreateSuccessfulRecoveryArchive(String root, String firmware, String planId) in C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\Libertix.Tests\InstallationContractsTests.cs:line 2320
+   at Libertix.Tests.InstallationContractsTests.<>c__DisplayClass111_0.<InstalledLinuxRecoveryRequiresACompleteVerifiedArchive>b__0(String systemRoot, String programData, String root) in C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\Libertix.Tests\InstallationContractsTests.cs:line 2011
+   at Libertix.Tests.InstallationContractsTests.WithRecoveryRoots(Action`3 test, String firmware, String planId) in C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\Libertix.Tests\InstallationContractsTests.cs:line 2281
+
+  Failed RecoveryCodeUpgradePreservesOriginalCodeAndInstallationRecords ("bios") [85 ms]
+  Error Message:
+   Test method Libertix.Tests.InstallationContractsTests.RecoveryCodeUpgradePreservesOriginalCodeAndInstallationRecords threw exception: 
+System.UnauthorizedAccessException: A privileged path has an untrusted owner: C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\t\libertix-recovery-detection-497c3e1be7ca4603a9661b15f8667ab8\system | owner=S-1-12-1-3654821002-1192446272-1575832999-3965443999
+
+A privileged path may be writable by an untrusted account: C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\t\libertix-recovery-detection-497c3e1be7ca4603a9661b15f8667ab8\system | identity=S-1-12-1-3654821002-1192446272-1575832999-3965443999 | rights=DeleteSubdirectoriesAndFiles, Delete, ChangePermissions, TakeOwnership
+
+A privileged path has an untrusted owner: C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\t\libertix-recovery-detection-497c3e1be7ca4603a9661b15f8667ab8 | owner=S-1-12-1-3654821002-1192446272-1575832999-3965443999
+
+A privileged path may be writable by an untrusted account: C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\t\libertix-recovery-detection-497c3e1be7ca4603a9661b15f8667ab8 | identity=S-1-12-1-3654821002-1192446272-1575832999-3965443999 | rights=DeleteSubdirectoriesAndFiles, Delete, ChangePermissions, TakeOwnership
+
+A privileged path has an untrusted owner: C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\t | owner=S-1-12-1-3654821002-1192446272-1575832999-3965443999
+
+A privileged path may be writable by an untrusted account: C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\t | identity=S-1-12-1-3654821002-1192446272-1575832999-3965443999 | rights=DeleteSubdirectoriesAndFiles, Delete, ChangePermissions, TakeOwnership
+
+A privileged path has an untrusted owner: C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v | owner=S-1-12-1-3654821002-1192446272-1575832999-3965443999
+
+A privileged path may be writable by an untrusted account: C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v | identity=S-1-12-1-3654821002-1192446272-1575832999-3965443999 | rights=DeleteSubdirectoriesAndFiles, Delete, ChangePermissions, TakeOwnership
+
+A privileged path has an untrusted owner: C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224 | owner=S-1-12-1-3654821002-1192446272-1575832999-3965443999
+
+A privileged path may be writable by an untrusted account: C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224 | identity=S-1-12-1-3654821002-1192446272-1575832999-3965443999 | rights=DeleteSubdirectoriesAndFiles, Delete, ChangePermissions, TakeOwnership
+
+A privileged path has an untrusted owner: C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6 | owner=S-1-12-1-3654821002-1192446272-1575832999-3965443999
+
+A privileged path may be writable by an untrusted account: C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6 | identity=S-1-12-1-3654821002-1192446272-1575832999-3965443999 | rights=DeleteSubdirectoriesAndFiles, Delete, ChangePermissions, TakeOwnership
+
+A privileged path has an untrusted owner: C:\Users\lhernandez\.copilot\session-state | owner=S-1-12-1-3654821002-1192446272-1575832999-3965443999
+
+A privileged path may be writable by an untrusted account: C:\Users\lhernandez\.copilot\session-state | identity=S-1-12-1-3654821002-1192446272-1575832999-3965443999 | rights=DeleteSubdirectoriesAndFiles, Delete, ChangePermissions, TakeOwnership
+
+A privileged path has an untrusted owner: C:\Users\lhernandez\.copilot | owner=S-1-12-1-3654821002-1192446272-1575832999-3965443999
+
+A privileged path may be writable by an untrusted account: C:\Users\lhernandez\.copilot | identity=S-1-12-1-3654821002-1192446272-1575832999-3965443999 | rights=DeleteSubdirectoriesAndFiles, Delete, ChangePermissions, TakeOwnership
+
+A privileged path may be writable by an untrusted account: C:\Users\lhernandez | identity=S-1-12-1-3654821002-1192446272-1575832999-3965443999 | rights=DeleteSubdirectoriesAndFiles, Delete, ChangePermissions, TakeOwnership
+
+A privileged path has an untrusted owner: C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\t\libertix-recovery-detection-497c3e1be7ca4603a9661b15f8667ab8\system\LibertixInstallRecovery | owner=S-1-12-1-3654821002-1192446272-1575832999-3965443999
+
+A privileged path may be writable by an untrusted account: C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\t\libertix-recovery-detection-497c3e1be7ca4603a9661b15f8667ab8\system\LibertixInstallRecovery | identity=S-1-12-1-3654821002-1192446272-1575832999-3965443999 | rights=DeleteSubdirectoriesAndFiles, Write, Delete, ChangePermissions, TakeOwnership
+
+A privileged path has an untrusted owner: C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\t\libertix-recovery-detection-497c3e1be7ca4603a9661b15f8667ab8\system\LibertixInstallRecovery\current-code | owner=S-1-12-1-3654821002-1192446272-1575832999-3965443999
+
+A privileged path may be writable by an untrusted account: C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\t\libertix-recovery-detection-497c3e1be7ca4603a9661b15f8667ab8\system\LibertixInstallRecovery\current-code | identity=S-1-12-1-3654821002-1192446272-1575832999-3965443999 | rights=DeleteSubdirectoriesAndFiles, Write, Delete, ChangePermissions, TakeOwnership
+
+A privileged path has an untrusted owner: C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\t\libertix-recovery-detection-497c3e1be7ca4603a9661b15f8667ab8\system\LibertixInstallRecovery\current-code\libertix-recovery-guard.ps1 | owner=S-1-12-1-3654821002-1192446272-1575832999-3965443999
+
+A privileged path may be writable by an untrusted account: C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\t\libertix-recovery-detection-497c3e1be7ca4603a9661b15f8667ab8\system\LibertixInstallRecovery\current-code\libertix-recovery-guard.ps1 | identity=S-1-12-1-3654821002-1192446272-1575832999-3965443999 | rights=DeleteSubdirectoriesAndFiles, Write, Delete, ChangePermissions, TakeOwnership
+
+A privileged path has an untrusted owner: C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\t\libertix-recovery-detection-497c3e1be7ca4603a9661b15f8667ab8\system\LibertixInstallRecovery\current-code\modules | owner=S-1-12-1-3654821002-1192446272-1575832999-3965443999
+
+A privileged path may be writable by an untrusted account: C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\t\libertix-recovery-detection-497c3e1be7ca4603a9661b15f8667ab8\system\LibertixInstallRecovery\current-code\modules | identity=S-1-12-1-3654821002-1192446272-1575832999-3965443999 | rights=DeleteSubdirectoriesAndFiles, Write, Delete, ChangePermissions, TakeOwnership
+
+A privileged path has an untrusted owner: C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\t\libertix-recovery-detection-497c3e1be7ca4603a9661b15f8667ab8\system\LibertixInstallRecovery\installation-plan.json | owner=S-1-12-1-3654821002-1192446272-1575832999-3965443999
+
+A privileged path may be writable by an untrusted account: C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\t\libertix-recovery-detection-497c3e1be7ca4603a9661b15f8667ab8\system\LibertixInstallRecovery\installation-plan.json | identity=S-1-12-1-3654821002-1192446272-1575832999-3965443999 | rights=DeleteSubdirectoriesAndFiles, Write, Delete, ChangePermissions, TakeOwnership
+
+A privileged path has an untrusted owner: C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\t\libertix-recovery-detection-497c3e1be7ca4603a9661b15f8667ab8\system\LibertixInstallRecovery\recover.ps1 | owner=S-1-12-1-3654821002-1192446272-1575832999-3965443999
+
+A privileged path may be writable by an untrusted account: C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\t\libertix-recovery-detection-497c3e1be7ca4603a9661b15f8667ab8\system\LibertixInstallRecovery\recover.ps1 | identity=S-1-12-1-3654821002-1192446272-1575832999-3965443999 | rights=DeleteSubdirectoriesAndFiles, Write, Delete, ChangePermissions, TakeOwnership
+  Stack Trace:
+      at Libertix.Security.ProtectedFiles.RequireConsent(String warning, Func`2 confirm) in C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\Helpers\ProtectedFiles.cs:line 202
+   at Libertix.Security.ProtectedFiles.ConfirmWarnings(IEnumerable`1 warnings, Func`2 confirm) in C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\Helpers\ProtectedFiles.cs:line 151
+   at Libertix.Security.ProtectedFiles.CreateDirectory(String path, Boolean readableByUsers, Func`2 confirmUnsafePermissions) in C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\Helpers\ProtectedFiles.cs:line 35
+   at Libertix.Helpers.RecoveryCodeUpgrade.Prepare(InstalledLinuxRecoveryCandidate candidate, String scriptsRoot) in C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\Helpers\RecoveryCodeUpgrade.cs:line 16
+   at Libertix.Tests.InstallationContractsTests.<>c__DisplayClass112_0.<RecoveryCodeUpgradePreservesOriginalCodeAndInstallationRecords>b__0(String systemRoot, String programData, String root) in C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\Libertix.Tests\InstallationContractsTests.cs:line 2058
+   at Libertix.Tests.InstallationContractsTests.WithRecoveryRoots(Action`3 test, String firmware, String planId) in C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\Libertix.Tests\InstallationContractsTests.cs:line 2281
+
+  Failed RecoveryCodeUpgradePreservesOriginalCodeAndInstallationRecords ("uefi") [9 ms]
+  Error Message:
+   Test method Libertix.Tests.InstallationContractsTests.RecoveryCodeUpgradePreservesOriginalCodeAndInstallationRecords threw exception: 
+System.IO.PathTooLongException: The specified path, file name, or both are too long. The fully qualified file name must be less than 260 characters, and the directory name must be less than 248 characters.
+  Stack Trace:
+      at System.IO.__Error.WinIOError(Int32 errorCode, String maybeFullPath)
+   at System.IO.Directory.InternalCreateDirectory(String fullPath, String path, Object dirSecurityObj, Boolean checkHost)
+   at System.IO.Directory.InternalCreateDirectoryHelper(String path, Boolean checkHost)
+   at Libertix.Tests.InstallationContractsTests.<>c__DisplayClass112_0.<RecoveryCodeUpgradePreservesOriginalCodeAndInstallationRecords>b__0(String systemRoot, String programData, String root) in C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\Libertix.Tests\InstallationContractsTests.cs:line 2030
+   at Libertix.Tests.InstallationContractsTests.WithRecoveryRoots(Action`3 test, String firmware, String planId) in C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\Libertix.Tests\InstallationContractsTests.cs:line 2281
+
+  Failed UninstallRejectsRecoveryRecordsWritableByStandardUsers ("bios") [7 ms]
+  Error Message:
+   Test method Libertix.Tests.InstallationContractsTests.UninstallRejectsRecoveryRecordsWritableByStandardUsers threw exception: 
+System.IO.DirectoryNotFoundException: Could not find a part of the path 'C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\t\libertix-recovery-detection-295f55702cea4df7bb0c2a37991f5d8f\system\LibertixInstallRecovery\.installation-plan.json.af5f77b57b6347cba8d004903d00e086.tmp'.
+  Stack Trace:
+      at System.IO.__Error.WinIOError(Int32 errorCode, String maybeFullPath)
+   at System.IO.FileStream.Init(String path, FileMode mode, FileAccess access, Int32 rights, Boolean useRights, FileShare share, Int32 bufferSize, FileOptions options, SECURITY_ATTRIBUTES secAttrs, String msgPath, Boolean bFromProxy, Boolean useLongPath, Boolean checkHost)
+   at System.IO.FileStream..ctor(String path, FileMode mode, FileAccess access, FileShare share, Int32 bufferSize, FileOptions options)
+   at Libertix.Installation.AtomicJsonFile.Write(String path, String json) in C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\Installation\AtomicJsonFile.cs:line 63
+   at Libertix.Installation.InstallationPlanSerializer.WriteAtomic(String path, InstallationPlan plan) in C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\Installation\InstallationPlanSerializer.cs:line 22
+   at Libertix.Tests.InstallationContractsTests.CreateSuccessfulRecoveryArchive(String root, String firmware, String planId) in C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\Libertix.Tests\InstallationContractsTests.cs:line 2320
+   at Libertix.Tests.InstallationContractsTests.<>c__DisplayClass113_0.<UninstallRejectsRecoveryRecordsWritableByStandardUsers>b__0(String systemRoot, String programData, String root) in C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\Libertix.Tests\InstallationContractsTests.cs:line 2081
+   at Libertix.Tests.InstallationContractsTests.WithRecoveryRoots(Action`3 test, String firmware, String planId) in C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\Libertix.Tests\InstallationContractsTests.cs:line 2281
+
+  Failed UninstallRejectsRecoveryRecordsWritableByStandardUsers ("uefi") [16 ms]
+  Error Message:
+   Test method Libertix.Tests.InstallationContractsTests.UninstallRejectsRecoveryRecordsWritableByStandardUsers threw exception: 
+System.IO.DirectoryNotFoundException: Could not find a part of the path 'C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\t\libertix-recovery-detection-5c0538f4a52a44edb491e3b0518f1483\program-data\Libertix\UefiRecovery\0123456789abcdef0123456789abcdef\.installation-plan.json.3d189d3e8f0442b8aae42dd7f0b4d1e1.tmp'.
+  Stack Trace:
+      at System.IO.__Error.WinIOError(Int32 errorCode, String maybeFullPath)
+   at System.IO.FileStream.Init(String path, FileMode mode, FileAccess access, Int32 rights, Boolean useRights, FileShare share, Int32 bufferSize, FileOptions options, SECURITY_ATTRIBUTES secAttrs, String msgPath, Boolean bFromProxy, Boolean useLongPath, Boolean checkHost)
+   at System.IO.FileStream..ctor(String path, FileMode mode, FileAccess access, FileShare share, Int32 bufferSize, FileOptions options)
+   at Libertix.Installation.AtomicJsonFile.Write(String path, String json) in C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\Installation\AtomicJsonFile.cs:line 63
+   at Libertix.Installation.InstallationPlanSerializer.WriteAtomic(String path, InstallationPlan plan) in C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\Installation\InstallationPlanSerializer.cs:line 22
+   at Libertix.Tests.InstallationContractsTests.CreateSuccessfulRecoveryArchive(String root, String firmware, String planId) in C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\Libertix.Tests\InstallationContractsTests.cs:line 2320
+   at Libertix.Tests.InstallationContractsTests.<>c__DisplayClass113_0.<UninstallRejectsRecoveryRecordsWritableByStandardUsers>b__0(String systemRoot, String programData, String root) in C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\Libertix.Tests\InstallationContractsTests.cs:line 2081
+   at Libertix.Tests.InstallationContractsTests.WithRecoveryRoots(Action`3 test, String firmware, String planId) in C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\Libertix.Tests\InstallationContractsTests.cs:line 2281
+
+  Failed InstalledLinuxRecoveryOffersToResumeAnInterruptedRollback [20 ms]
+  Error Message:
+   Test method Libertix.Tests.InstallationContractsTests.InstalledLinuxRecoveryOffersToResumeAnInterruptedRollback threw exception: 
+System.IO.DirectoryNotFoundException: Could not find a part of the path 'C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\t\libertix-recovery-detection-aab3ebe6d62e4b65916a0f02bf160d4e\program-data\Libertix\UefiRecovery\0123456789abcdef0123456789abcdef\.installation-plan.json.a0b8a32340c647fb9f1d001ed169df6f.tmp'.
+  Stack Trace:
+      at System.IO.__Error.WinIOError(Int32 errorCode, String maybeFullPath)
+   at System.IO.FileStream.Init(String path, FileMode mode, FileAccess access, Int32 rights, Boolean useRights, FileShare share, Int32 bufferSize, FileOptions options, SECURITY_ATTRIBUTES secAttrs, String msgPath, Boolean bFromProxy, Boolean useLongPath, Boolean checkHost)
+   at System.IO.FileStream..ctor(String path, FileMode mode, FileAccess access, FileShare share, Int32 bufferSize, FileOptions options)
+   at Libertix.Installation.AtomicJsonFile.Write(String path, String json) in C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\Installation\AtomicJsonFile.cs:line 63
+   at Libertix.Installation.InstallationPlanSerializer.WriteAtomic(String path, InstallationPlan plan) in C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\Installation\InstallationPlanSerializer.cs:line 22
+   at Libertix.Tests.InstallationContractsTests.CreateSuccessfulRecoveryArchive(String root, String firmware, String planId) in C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\Libertix.Tests\InstallationContractsTests.cs:line 2320
+   at Libertix.Tests.InstallationContractsTests.<>c.<InstalledLinuxRecoveryOffersToResumeAnInterruptedRollback>b__114_0(String systemRoot, String programData, String root) in C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\Libertix.Tests\InstallationContractsTests.cs:line 2102
+   at Libertix.Tests.InstallationContractsTests.WithRecoveryRoots(Action`3 test, String firmware, String planId) in C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\Libertix.Tests\InstallationContractsTests.cs:line 2281
+
+  Failed InstalledLinuxRecoveryOffersToFinishAfterLedgerRollback [10 ms]
+  Error Message:
+   Test method Libertix.Tests.InstallationContractsTests.InstalledLinuxRecoveryOffersToFinishAfterLedgerRollback threw exception: 
+System.IO.DirectoryNotFoundException: Could not find a part of the path 'C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\t\libertix-recovery-detection-fe40ff947084459c8cb5d237ab9a36a7\system\LibertixInstallRecovery\.installation-plan.json.7591ff4e98d44c7ead49937abf2af430.tmp'.
+  Stack Trace:
+      at System.IO.__Error.WinIOError(Int32 errorCode, String maybeFullPath)
+   at System.IO.FileStream.Init(String path, FileMode mode, FileAccess access, Int32 rights, Boolean useRights, FileShare share, Int32 bufferSize, FileOptions options, SECURITY_ATTRIBUTES secAttrs, String msgPath, Boolean bFromProxy, Boolean useLongPath, Boolean checkHost)
+   at System.IO.FileStream..ctor(String path, FileMode mode, FileAccess access, FileShare share, Int32 bufferSize, FileOptions options)
+   at Libertix.Installation.AtomicJsonFile.Write(String path, String json) in C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\Installation\AtomicJsonFile.cs:line 63
+   at Libertix.Installation.InstallationPlanSerializer.WriteAtomic(String path, InstallationPlan plan) in C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\Installation\InstallationPlanSerializer.cs:line 22
+   at Libertix.Tests.InstallationContractsTests.CreateSuccessfulRecoveryArchive(String root, String firmware, String planId) in C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\Libertix.Tests\InstallationContractsTests.cs:line 2320
+   at Libertix.Tests.InstallationContractsTests.<>c.<InstalledLinuxRecoveryOffersToFinishAfterLedgerRollback>b__115_0(String systemRoot, String programData, String root) in C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\Libertix.Tests\InstallationContractsTests.cs:line 2124
+   at Libertix.Tests.InstallationContractsTests.WithRecoveryRoots(Action`3 test, String firmware, String planId) in C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\Libertix.Tests\InstallationContractsTests.cs:line 2281
+
+  Failed InstalledLinuxRecoveryBlocksIncompleteOrAlteredProofs ("missing-evidence") [16 ms]
+  Error Message:
+   Test method Libertix.Tests.InstallationContractsTests.InstalledLinuxRecoveryBlocksIncompleteOrAlteredProofs threw exception: 
+System.IO.DirectoryNotFoundException: Could not find a part of the path 'C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\t\libertix-recovery-detection-d39513c870f744f98e90af8c625856db\program-data\Libertix\UefiRecovery\0123456789abcdef0123456789abcdef\.installation-plan.json.592fbac9ba1e494c8a374fa3c59a8e16.tmp'.
+  Stack Trace:
+      at System.IO.__Error.WinIOError(Int32 errorCode, String maybeFullPath)
+   at System.IO.FileStream.Init(String path, FileMode mode, FileAccess access, Int32 rights, Boolean useRights, FileShare share, Int32 bufferSize, FileOptions options, SECURITY_ATTRIBUTES secAttrs, String msgPath, Boolean bFromProxy, Boolean useLongPath, Boolean checkHost)
+   at System.IO.FileStream..ctor(String path, FileMode mode, FileAccess access, FileShare share, Int32 bufferSize, FileOptions options)
+   at Libertix.Installation.AtomicJsonFile.Write(String path, String json) in C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\Installation\AtomicJsonFile.cs:line 63
+   at Libertix.Installation.InstallationPlanSerializer.WriteAtomic(String path, InstallationPlan plan) in C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\Installation\InstallationPlanSerializer.cs:line 22
+   at Libertix.Tests.InstallationContractsTests.CreateSuccessfulRecoveryArchive(String root, String firmware, String planId) in C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\Libertix.Tests\InstallationContractsTests.cs:line 2320
+   at Libertix.Tests.InstallationContractsTests.<>c__DisplayClass116_0.<InstalledLinuxRecoveryBlocksIncompleteOrAlteredProofs>b__0(String systemRoot, String programData, String root) in C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\Libertix.Tests\InstallationContractsTests.cs:line 2190
+   at Libertix.Tests.InstallationContractsTests.WithRecoveryRoots(Action`3 test, String firmware, String planId) in C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\Libertix.Tests\InstallationContractsTests.cs:line 2281
+
+  Failed InstalledLinuxRecoveryBlocksIncompleteOrAlteredProofs ("failed-check") [18 ms]
+  Error Message:
+   Test method Libertix.Tests.InstallationContractsTests.InstalledLinuxRecoveryBlocksIncompleteOrAlteredProofs threw exception: 
+System.IO.DirectoryNotFoundException: Could not find a part of the path 'C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\t\libertix-recovery-detection-582b9d05b5e74a4194156741c7ef60aa\program-data\Libertix\UefiRecovery\0123456789abcdef0123456789abcdef\.installation-plan.json.8e59e8facb7a480aaf7e228408cee78d.tmp'.
+  Stack Trace:
+      at System.IO.__Error.WinIOError(Int32 errorCode, String maybeFullPath)
+   at System.IO.FileStream.Init(String path, FileMode mode, FileAccess access, Int32 rights, Boolean useRights, FileShare share, Int32 bufferSize, FileOptions options, SECURITY_ATTRIBUTES secAttrs, String msgPath, Boolean bFromProxy, Boolean useLongPath, Boolean checkHost)
+   at System.IO.FileStream..ctor(String path, FileMode mode, FileAccess access, FileShare share, Int32 bufferSize, FileOptions options)
+   at Libertix.Installation.AtomicJsonFile.Write(String path, String json) in C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\Installation\AtomicJsonFile.cs:line 63
+   at Libertix.Installation.InstallationPlanSerializer.WriteAtomic(String path, InstallationPlan plan) in C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\Installation\InstallationPlanSerializer.cs:line 22
+   at Libertix.Tests.InstallationContractsTests.CreateSuccessfulRecoveryArchive(String root, String firmware, String planId) in C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\Libertix.Tests\InstallationContractsTests.cs:line 2320
+   at Libertix.Tests.InstallationContractsTests.<>c__DisplayClass116_0.<InstalledLinuxRecoveryBlocksIncompleteOrAlteredProofs>b__0(String systemRoot, String programData, String root) in C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\Libertix.Tests\InstallationContractsTests.cs:line 2190
+   at Libertix.Tests.InstallationContractsTests.WithRecoveryRoots(Action`3 test, String firmware, String planId) in C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\Libertix.Tests\InstallationContractsTests.cs:line 2281
+
+  Failed InstalledLinuxRecoveryBlocksIncompleteOrAlteredProofs ("missing-runtime") [13 ms]
+  Error Message:
+   Test method Libertix.Tests.InstallationContractsTests.InstalledLinuxRecoveryBlocksIncompleteOrAlteredProofs threw exception: 
+System.IO.DirectoryNotFoundException: Could not find a part of the path 'C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\t\libertix-recovery-detection-bc10f63177ac4952b211ddd01e651268\program-data\Libertix\UefiRecovery\0123456789abcdef0123456789abcdef\.installation-plan.json.2cb237e5c70645b0a1a258f2d115d3d4.tmp'.
+  Stack Trace:
+      at System.IO.__Error.WinIOError(Int32 errorCode, String maybeFullPath)
+   at System.IO.FileStream.Init(String path, FileMode mode, FileAccess access, Int32 rights, Boolean useRights, FileShare share, Int32 bufferSize, FileOptions options, SECURITY_ATTRIBUTES secAttrs, String msgPath, Boolean bFromProxy, Boolean useLongPath, Boolean checkHost)
+   at System.IO.FileStream..ctor(String path, FileMode mode, FileAccess access, FileShare share, Int32 bufferSize, FileOptions options)
+   at Libertix.Installation.AtomicJsonFile.Write(String path, String json) in C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\Installation\AtomicJsonFile.cs:line 63
+   at Libertix.Installation.InstallationPlanSerializer.WriteAtomic(String path, InstallationPlan plan) in C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\Installation\InstallationPlanSerializer.cs:line 22
+   at Libertix.Tests.InstallationContractsTests.CreateSuccessfulRecoveryArchive(String root, String firmware, String planId) in C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\Libertix.Tests\InstallationContractsTests.cs:line 2320
+   at Libertix.Tests.InstallationContractsTests.<>c__DisplayClass116_0.<InstalledLinuxRecoveryBlocksIncompleteOrAlteredProofs>b__0(String systemRoot, String programData, String root) in C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\Libertix.Tests\InstallationContractsTests.cs:line 2190
+   at Libertix.Tests.InstallationContractsTests.WithRecoveryRoots(Action`3 test, String firmware, String planId) in C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\Libertix.Tests\InstallationContractsTests.cs:line 2281
+
+  Failed InstalledLinuxRecoveryBlocksIncompleteOrAlteredProofs ("missing-ledger") [21 ms]
+  Error Message:
+   Test method Libertix.Tests.InstallationContractsTests.InstalledLinuxRecoveryBlocksIncompleteOrAlteredProofs threw exception: 
+System.IO.DirectoryNotFoundException: Could not find a part of the path 'C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\t\libertix-recovery-detection-175de78c03e646e7be8c929f08293c69\program-data\Libertix\UefiRecovery\0123456789abcdef0123456789abcdef\.installation-plan.json.6b88202c67c549a49704c4e6cea615b1.tmp'.
+  Stack Trace:
+      at System.IO.__Error.WinIOError(Int32 errorCode, String maybeFullPath)
+   at System.IO.FileStream.Init(String path, FileMode mode, FileAccess access, Int32 rights, Boolean useRights, FileShare share, Int32 bufferSize, FileOptions options, SECURITY_ATTRIBUTES secAttrs, String msgPath, Boolean bFromProxy, Boolean useLongPath, Boolean checkHost)
+   at System.IO.FileStream..ctor(String path, FileMode mode, FileAccess access, FileShare share, Int32 bufferSize, FileOptions options)
+   at Libertix.Installation.AtomicJsonFile.Write(String path, String json) in C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\Installation\AtomicJsonFile.cs:line 63
+   at Libertix.Installation.InstallationPlanSerializer.WriteAtomic(String path, InstallationPlan plan) in C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\Installation\InstallationPlanSerializer.cs:line 22
+   at Libertix.Tests.InstallationContractsTests.CreateSuccessfulRecoveryArchive(String root, String firmware, String planId) in C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\Libertix.Tests\InstallationContractsTests.cs:line 2320
+   at Libertix.Tests.InstallationContractsTests.<>c__DisplayClass116_0.<InstalledLinuxRecoveryBlocksIncompleteOrAlteredProofs>b__0(String systemRoot, String programData, String root) in C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\Libertix.Tests\InstallationContractsTests.cs:line 2190
+   at Libertix.Tests.InstallationContractsTests.WithRecoveryRoots(Action`3 test, String firmware, String planId) in C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\Libertix.Tests\InstallationContractsTests.cs:line 2281
+
+  Failed InstalledLinuxRecoveryBlocksIncompleteOrAlteredProofs ("corrupt-ledger") [11 ms]
+  Error Message:
+   Test method Libertix.Tests.InstallationContractsTests.InstalledLinuxRecoveryBlocksIncompleteOrAlteredProofs threw exception: 
+System.IO.DirectoryNotFoundException: Could not find a part of the path 'C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\t\libertix-recovery-detection-b383b18f808d43b59b6171ae5c19d0ab\program-data\Libertix\UefiRecovery\0123456789abcdef0123456789abcdef\.installation-plan.json.d54ddf485a63444390fbc8238123c53a.tmp'.
+  Stack Trace:
+      at System.IO.__Error.WinIOError(Int32 errorCode, String maybeFullPath)
+   at System.IO.FileStream.Init(String path, FileMode mode, FileAccess access, Int32 rights, Boolean useRights, FileShare share, Int32 bufferSize, FileOptions options, SECURITY_ATTRIBUTES secAttrs, String msgPath, Boolean bFromProxy, Boolean useLongPath, Boolean checkHost)
+   at System.IO.FileStream..ctor(String path, FileMode mode, FileAccess access, FileShare share, Int32 bufferSize, FileOptions options)
+   at Libertix.Installation.AtomicJsonFile.Write(String path, String json) in C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\Installation\AtomicJsonFile.cs:line 63
+   at Libertix.Installation.InstallationPlanSerializer.WriteAtomic(String path, InstallationPlan plan) in C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\Installation\InstallationPlanSerializer.cs:line 22
+   at Libertix.Tests.InstallationContractsTests.CreateSuccessfulRecoveryArchive(String root, String firmware, String planId) in C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\Libertix.Tests\InstallationContractsTests.cs:line 2320
+   at Libertix.Tests.InstallationContractsTests.<>c__DisplayClass116_0.<InstalledLinuxRecoveryBlocksIncompleteOrAlteredProofs>b__0(String systemRoot, String programData, String root) in C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\Libertix.Tests\InstallationContractsTests.cs:line 2190
+   at Libertix.Tests.InstallationContractsTests.WithRecoveryRoots(Action`3 test, String firmware, String planId) in C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\Libertix.Tests\InstallationContractsTests.cs:line 2281
+
+  Failed InstalledLinuxRecoveryRejectsMultipleSuccessfulTransactions [514 ms]
+  Error Message:
+   Test method Libertix.Tests.InstallationContractsTests.InstalledLinuxRecoveryRejectsMultipleSuccessfulTransactions threw exception: 
+System.UnauthorizedAccessException: Access to the path 'C:\WINDOWS\libertix-recovery-detection-e521e6cf84d04b56ad185858fa290188' is denied.
+  Stack Trace:
+      at System.IO.__Error.WinIOError(Int32 errorCode, String maybeFullPath)
+   at System.IO.Directory.InternalCreateDirectory(String fullPath, String path, Object dirSecurityObj, Boolean checkHost)
+   at System.IO.Directory.CreateDirectory(String path, DirectorySecurity directorySecurity)
+   at Libertix.Security.ProtectedFiles.CreateDirectory(String path, Boolean readableByUsers, Func`2 confirmUnsafePermissions) in C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\Helpers\ProtectedFiles.cs:line 33
+   at Libertix.Tests.InstallationContractsTests.InstalledLinuxRecoveryRejectsMultipleSuccessfulTransactions() in C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\Libertix.Tests\InstallationContractsTests.cs:line 2242
+
+Results File: C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\local-integration-evidence\windows-validation\session-csharp-results\session-assets-contracts.trx
+
+Failed!  - Failed:    14, Passed:   254, Skipped:     0, Total:   268, Duration: 11 s - Libertix.Tests.dll (net48)
+

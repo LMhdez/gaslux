@@ -1,0 +1,934 @@
+<?xml version='1.0' encoding='utf-8'?>
+<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <Target Name="SessionAssetCompileLibertix" BeforeTargets="ResolveAssemblyReferences" Condition="'$(MSBuildProjectFullPath)' == 'C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\Libertix.csproj'">
+    <ItemGroup>
+      <Reference Include="C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\cryptsharpofficial\2.1.0\lib\CryptSharp.dll">
+        <HintPath>C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\cryptsharpofficial\2.1.0\lib\CryptSharp.dll</HintPath>
+        <Private>false</Private>
+        <ExternallyResolved>true</ExternallyResolved>
+        <NuGetPackageId>CryptSharpOfficial</NuGetPackageId>
+        <NuGetPackageVersion>2.1.0</NuGetPackageVersion>
+      </Reference>
+      <Reference Include="C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\microsoft.bcl.asyncinterfaces\8.0.0\lib\net462\Microsoft.Bcl.AsyncInterfaces.dll">
+        <HintPath>C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\microsoft.bcl.asyncinterfaces\8.0.0\lib\net462\Microsoft.Bcl.AsyncInterfaces.dll</HintPath>
+        <Private>false</Private>
+        <ExternallyResolved>true</ExternallyResolved>
+        <NuGetPackageId>Microsoft.Bcl.AsyncInterfaces</NuGetPackageId>
+        <NuGetPackageVersion>8.0.0</NuGetPackageVersion>
+      </Reference>
+      <Reference Include="C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\system.buffers\4.5.1\ref\net45\System.Buffers.dll">
+        <HintPath>C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\system.buffers\4.5.1\ref\net45\System.Buffers.dll</HintPath>
+        <Private>false</Private>
+        <ExternallyResolved>true</ExternallyResolved>
+        <NuGetPackageId>System.Buffers</NuGetPackageId>
+        <NuGetPackageVersion>4.5.1</NuGetPackageVersion>
+      </Reference>
+      <Reference Include="C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\system.memory\4.5.5\lib\net461\System.Memory.dll">
+        <HintPath>C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\system.memory\4.5.5\lib\net461\System.Memory.dll</HintPath>
+        <Private>false</Private>
+        <ExternallyResolved>true</ExternallyResolved>
+        <NuGetPackageId>System.Memory</NuGetPackageId>
+        <NuGetPackageVersion>4.5.5</NuGetPackageVersion>
+      </Reference>
+      <Reference Include="C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\system.numerics.vectors\4.5.0\ref\net46\System.Numerics.Vectors.dll">
+        <HintPath>C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\system.numerics.vectors\4.5.0\ref\net46\System.Numerics.Vectors.dll</HintPath>
+        <Private>false</Private>
+        <ExternallyResolved>true</ExternallyResolved>
+        <NuGetPackageId>System.Numerics.Vectors</NuGetPackageId>
+        <NuGetPackageVersion>4.5.0</NuGetPackageVersion>
+      </Reference>
+      <Reference Include="C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\system.runtime.compilerservices.unsafe\6.0.0\lib\net461\System.Runtime.CompilerServices.Unsafe.dll">
+        <HintPath>C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\system.runtime.compilerservices.unsafe\6.0.0\lib\net461\System.Runtime.CompilerServices.Unsafe.dll</HintPath>
+        <Private>false</Private>
+        <ExternallyResolved>true</ExternallyResolved>
+        <NuGetPackageId>System.Runtime.CompilerServices.Unsafe</NuGetPackageId>
+        <NuGetPackageVersion>6.0.0</NuGetPackageVersion>
+      </Reference>
+      <Reference Include="C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\system.text.encodings.web\8.0.0\lib\net462\System.Text.Encodings.Web.dll">
+        <HintPath>C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\system.text.encodings.web\8.0.0\lib\net462\System.Text.Encodings.Web.dll</HintPath>
+        <Private>false</Private>
+        <ExternallyResolved>true</ExternallyResolved>
+        <NuGetPackageId>System.Text.Encodings.Web</NuGetPackageId>
+        <NuGetPackageVersion>8.0.0</NuGetPackageVersion>
+      </Reference>
+      <Reference Include="C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\system.text.json\8.0.5\lib\net462\System.Text.Json.dll">
+        <HintPath>C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\system.text.json\8.0.5\lib\net462\System.Text.Json.dll</HintPath>
+        <Private>false</Private>
+        <ExternallyResolved>true</ExternallyResolved>
+        <NuGetPackageId>System.Text.Json</NuGetPackageId>
+        <NuGetPackageVersion>8.0.5</NuGetPackageVersion>
+      </Reference>
+      <Reference Include="C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\system.threading.tasks.extensions\4.5.4\lib\net461\System.Threading.Tasks.Extensions.dll">
+        <HintPath>C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\system.threading.tasks.extensions\4.5.4\lib\net461\System.Threading.Tasks.Extensions.dll</HintPath>
+        <Private>false</Private>
+        <ExternallyResolved>true</ExternallyResolved>
+        <NuGetPackageId>System.Threading.Tasks.Extensions</NuGetPackageId>
+        <NuGetPackageVersion>4.5.4</NuGetPackageVersion>
+      </Reference>
+      <Reference Include="C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\system.valuetuple\4.5.0\ref\net47\System.ValueTuple.dll">
+        <HintPath>C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\system.valuetuple\4.5.0\ref\net47\System.ValueTuple.dll</HintPath>
+        <Private>false</Private>
+        <ExternallyResolved>true</ExternallyResolved>
+        <NuGetPackageId>System.ValueTuple</NuGetPackageId>
+        <NuGetPackageVersion>4.5.0</NuGetPackageVersion>
+      </Reference>
+      <Reference Include="System">
+        <Private>false</Private>
+      </Reference>
+      <Reference Include="System.Numerics">
+        <Private>false</Private>
+      </Reference>
+      <Reference Include="mscorlib">
+        <Private>false</Private>
+      </Reference>
+    </ItemGroup>
+  </Target>
+  <Target Name="SessionAssetRuntimeLibertix" AfterTargets="ResolveAssemblyReferences" Condition="'$(MSBuildProjectFullPath)' == 'C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\Libertix.csproj'">
+    <ItemGroup>
+      <ReferenceCopyLocalPaths Include="C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\cryptsharpofficial\2.1.0\lib\CryptSharp.dll">
+        <DestinationSubDirectory />
+        <NuGetPackageId>CryptSharpOfficial</NuGetPackageId>
+        <NuGetPackageVersion>2.1.0</NuGetPackageVersion>
+      </ReferenceCopyLocalPaths>
+      <ReferenceCopyLocalPaths Include="C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\microsoft.bcl.asyncinterfaces\8.0.0\lib\net462\Microsoft.Bcl.AsyncInterfaces.dll">
+        <DestinationSubDirectory />
+        <NuGetPackageId>Microsoft.Bcl.AsyncInterfaces</NuGetPackageId>
+        <NuGetPackageVersion>8.0.0</NuGetPackageVersion>
+      </ReferenceCopyLocalPaths>
+      <ReferenceCopyLocalPaths Include="C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\system.buffers\4.5.1\lib\net461\System.Buffers.dll">
+        <DestinationSubDirectory />
+        <NuGetPackageId>System.Buffers</NuGetPackageId>
+        <NuGetPackageVersion>4.5.1</NuGetPackageVersion>
+      </ReferenceCopyLocalPaths>
+      <ReferenceCopyLocalPaths Include="C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\system.memory\4.5.5\lib\net461\System.Memory.dll">
+        <DestinationSubDirectory />
+        <NuGetPackageId>System.Memory</NuGetPackageId>
+        <NuGetPackageVersion>4.5.5</NuGetPackageVersion>
+      </ReferenceCopyLocalPaths>
+      <ReferenceCopyLocalPaths Include="C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\system.numerics.vectors\4.5.0\lib\net46\System.Numerics.Vectors.dll">
+        <DestinationSubDirectory />
+        <NuGetPackageId>System.Numerics.Vectors</NuGetPackageId>
+        <NuGetPackageVersion>4.5.0</NuGetPackageVersion>
+      </ReferenceCopyLocalPaths>
+      <ReferenceCopyLocalPaths Include="C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\system.runtime.compilerservices.unsafe\6.0.0\lib\net461\System.Runtime.CompilerServices.Unsafe.dll">
+        <DestinationSubDirectory />
+        <NuGetPackageId>System.Runtime.CompilerServices.Unsafe</NuGetPackageId>
+        <NuGetPackageVersion>6.0.0</NuGetPackageVersion>
+      </ReferenceCopyLocalPaths>
+      <ReferenceCopyLocalPaths Include="C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\system.text.encodings.web\8.0.0\lib\net462\System.Text.Encodings.Web.dll">
+        <DestinationSubDirectory />
+        <NuGetPackageId>System.Text.Encodings.Web</NuGetPackageId>
+        <NuGetPackageVersion>8.0.0</NuGetPackageVersion>
+      </ReferenceCopyLocalPaths>
+      <ReferenceCopyLocalPaths Include="C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\system.text.json\8.0.5\lib\net462\System.Text.Json.dll">
+        <DestinationSubDirectory />
+        <NuGetPackageId>System.Text.Json</NuGetPackageId>
+        <NuGetPackageVersion>8.0.5</NuGetPackageVersion>
+      </ReferenceCopyLocalPaths>
+      <ReferenceCopyLocalPaths Include="C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\system.threading.tasks.extensions\4.5.4\lib\net461\System.Threading.Tasks.Extensions.dll">
+        <DestinationSubDirectory />
+        <NuGetPackageId>System.Threading.Tasks.Extensions</NuGetPackageId>
+        <NuGetPackageVersion>4.5.4</NuGetPackageVersion>
+      </ReferenceCopyLocalPaths>
+      <ReferenceCopyLocalPaths Include="C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\system.valuetuple\4.5.0\lib\net47\System.ValueTuple.dll">
+        <DestinationSubDirectory />
+        <NuGetPackageId>System.ValueTuple</NuGetPackageId>
+        <NuGetPackageVersion>4.5.0</NuGetPackageVersion>
+      </ReferenceCopyLocalPaths>
+    </ItemGroup>
+  </Target>
+  <Target Name="SessionAssetCompileLibertix_Tests" BeforeTargets="ResolveAssemblyReferences" Condition="'$(MSBuildProjectFullPath)' == 'C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\Libertix.Tests\Libertix.Tests.csproj'">
+    <ItemGroup>
+      <Reference Include="C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\cryptsharpofficial\2.1.0\lib\CryptSharp.dll">
+        <HintPath>C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\cryptsharpofficial\2.1.0\lib\CryptSharp.dll</HintPath>
+        <Private>false</Private>
+        <ExternallyResolved>true</ExternallyResolved>
+        <NuGetPackageId>CryptSharpOfficial</NuGetPackageId>
+        <NuGetPackageVersion>2.1.0</NuGetPackageVersion>
+      </Reference>
+      <Reference Include="C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\microsoft.applicationinsights\2.22.0\lib\net46\Microsoft.ApplicationInsights.dll">
+        <HintPath>C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\microsoft.applicationinsights\2.22.0\lib\net46\Microsoft.ApplicationInsights.dll</HintPath>
+        <Private>false</Private>
+        <ExternallyResolved>true</ExternallyResolved>
+        <NuGetPackageId>Microsoft.ApplicationInsights</NuGetPackageId>
+        <NuGetPackageVersion>2.22.0</NuGetPackageVersion>
+      </Reference>
+      <Reference Include="C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\microsoft.bcl.asyncinterfaces\8.0.0\lib\net462\Microsoft.Bcl.AsyncInterfaces.dll">
+        <HintPath>C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\microsoft.bcl.asyncinterfaces\8.0.0\lib\net462\Microsoft.Bcl.AsyncInterfaces.dll</HintPath>
+        <Private>false</Private>
+        <ExternallyResolved>true</ExternallyResolved>
+        <NuGetPackageId>Microsoft.Bcl.AsyncInterfaces</NuGetPackageId>
+        <NuGetPackageVersion>8.0.0</NuGetPackageVersion>
+      </Reference>
+      <Reference Include="C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\microsoft.codecoverage\17.12.0\lib\net462\Microsoft.VisualStudio.CodeCoverage.Shim.dll">
+        <HintPath>C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\microsoft.codecoverage\17.12.0\lib\net462\Microsoft.VisualStudio.CodeCoverage.Shim.dll</HintPath>
+        <Private>false</Private>
+        <ExternallyResolved>true</ExternallyResolved>
+        <NuGetPackageId>Microsoft.CodeCoverage</NuGetPackageId>
+        <NuGetPackageVersion>17.12.0</NuGetPackageVersion>
+      </Reference>
+      <Reference Include="C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\microsoft.testing.extensions.telemetry\1.4.3\lib\netstandard2.0\Microsoft.Testing.Extensions.Telemetry.dll">
+        <HintPath>C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\microsoft.testing.extensions.telemetry\1.4.3\lib\netstandard2.0\Microsoft.Testing.Extensions.Telemetry.dll</HintPath>
+        <Private>false</Private>
+        <ExternallyResolved>true</ExternallyResolved>
+        <NuGetPackageId>Microsoft.Testing.Extensions.Telemetry</NuGetPackageId>
+        <NuGetPackageVersion>1.4.3</NuGetPackageVersion>
+      </Reference>
+      <Reference Include="C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\microsoft.testing.extensions.trxreport.abstractions\1.4.3\lib\netstandard2.0\Microsoft.Testing.Extensions.TrxReport.Abstractions.dll">
+        <HintPath>C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\microsoft.testing.extensions.trxreport.abstractions\1.4.3\lib\netstandard2.0\Microsoft.Testing.Extensions.TrxReport.Abstractions.dll</HintPath>
+        <Private>false</Private>
+        <ExternallyResolved>true</ExternallyResolved>
+        <NuGetPackageId>Microsoft.Testing.Extensions.TrxReport.Abstractions</NuGetPackageId>
+        <NuGetPackageVersion>1.4.3</NuGetPackageVersion>
+      </Reference>
+      <Reference Include="C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\microsoft.testing.extensions.vstestbridge\1.4.3\lib\netstandard2.0\Microsoft.Testing.Extensions.VSTestBridge.dll">
+        <HintPath>C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\microsoft.testing.extensions.vstestbridge\1.4.3\lib\netstandard2.0\Microsoft.Testing.Extensions.VSTestBridge.dll</HintPath>
+        <Private>false</Private>
+        <ExternallyResolved>true</ExternallyResolved>
+        <NuGetPackageId>Microsoft.Testing.Extensions.VSTestBridge</NuGetPackageId>
+        <NuGetPackageVersion>1.4.3</NuGetPackageVersion>
+      </Reference>
+      <Reference Include="C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\microsoft.testing.platform\1.4.3\lib\netstandard2.0\Microsoft.Testing.Platform.dll">
+        <HintPath>C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\microsoft.testing.platform\1.4.3\lib\netstandard2.0\Microsoft.Testing.Platform.dll</HintPath>
+        <Private>false</Private>
+        <ExternallyResolved>true</ExternallyResolved>
+        <NuGetPackageId>Microsoft.Testing.Platform</NuGetPackageId>
+        <NuGetPackageVersion>1.4.3</NuGetPackageVersion>
+      </Reference>
+      <Reference Include="C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\microsoft.testing.platform.msbuild\1.4.3\lib\netstandard2.0\Microsoft.Testing.Platform.MSBuild.dll">
+        <HintPath>C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\microsoft.testing.platform.msbuild\1.4.3\lib\netstandard2.0\Microsoft.Testing.Platform.MSBuild.dll</HintPath>
+        <Private>false</Private>
+        <ExternallyResolved>true</ExternallyResolved>
+        <NuGetPackageId>Microsoft.Testing.Platform.MSBuild</NuGetPackageId>
+        <NuGetPackageVersion>1.4.3</NuGetPackageVersion>
+      </Reference>
+      <Reference Include="C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\microsoft.testplatform.objectmodel\17.11.1\lib\net462\Microsoft.TestPlatform.CoreUtilities.dll">
+        <HintPath>C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\microsoft.testplatform.objectmodel\17.11.1\lib\net462\Microsoft.TestPlatform.CoreUtilities.dll</HintPath>
+        <Private>false</Private>
+        <ExternallyResolved>true</ExternallyResolved>
+        <NuGetPackageId>Microsoft.TestPlatform.ObjectModel</NuGetPackageId>
+        <NuGetPackageVersion>17.11.1</NuGetPackageVersion>
+      </Reference>
+      <Reference Include="C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\microsoft.testplatform.objectmodel\17.11.1\lib\net462\Microsoft.TestPlatform.PlatformAbstractions.dll">
+        <HintPath>C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\microsoft.testplatform.objectmodel\17.11.1\lib\net462\Microsoft.TestPlatform.PlatformAbstractions.dll</HintPath>
+        <Private>false</Private>
+        <ExternallyResolved>true</ExternallyResolved>
+        <NuGetPackageId>Microsoft.TestPlatform.ObjectModel</NuGetPackageId>
+        <NuGetPackageVersion>17.11.1</NuGetPackageVersion>
+      </Reference>
+      <Reference Include="C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\microsoft.testplatform.objectmodel\17.11.1\lib\net462\Microsoft.VisualStudio.TestPlatform.ObjectModel.dll">
+        <HintPath>C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\microsoft.testplatform.objectmodel\17.11.1\lib\net462\Microsoft.VisualStudio.TestPlatform.ObjectModel.dll</HintPath>
+        <Private>false</Private>
+        <ExternallyResolved>true</ExternallyResolved>
+        <NuGetPackageId>Microsoft.TestPlatform.ObjectModel</NuGetPackageId>
+        <NuGetPackageVersion>17.11.1</NuGetPackageVersion>
+      </Reference>
+      <Reference Include="C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\mstest.testframework\3.6.4\lib\net462\Microsoft.VisualStudio.TestPlatform.TestFramework.Extensions.dll">
+        <HintPath>C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\mstest.testframework\3.6.4\lib\net462\Microsoft.VisualStudio.TestPlatform.TestFramework.Extensions.dll</HintPath>
+        <Private>false</Private>
+        <ExternallyResolved>true</ExternallyResolved>
+        <NuGetPackageId>MSTest.TestFramework</NuGetPackageId>
+        <NuGetPackageVersion>3.6.4</NuGetPackageVersion>
+      </Reference>
+      <Reference Include="C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\mstest.testframework\3.6.4\lib\net462\Microsoft.VisualStudio.TestPlatform.TestFramework.dll">
+        <HintPath>C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\mstest.testframework\3.6.4\lib\net462\Microsoft.VisualStudio.TestPlatform.TestFramework.dll</HintPath>
+        <Private>false</Private>
+        <ExternallyResolved>true</ExternallyResolved>
+        <NuGetPackageId>MSTest.TestFramework</NuGetPackageId>
+        <NuGetPackageVersion>3.6.4</NuGetPackageVersion>
+      </Reference>
+      <Reference Include="C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\system.buffers\4.5.1\ref\net45\System.Buffers.dll">
+        <HintPath>C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\system.buffers\4.5.1\ref\net45\System.Buffers.dll</HintPath>
+        <Private>false</Private>
+        <ExternallyResolved>true</ExternallyResolved>
+        <NuGetPackageId>System.Buffers</NuGetPackageId>
+        <NuGetPackageVersion>4.5.1</NuGetPackageVersion>
+      </Reference>
+      <Reference Include="C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\system.collections.immutable\1.5.0\lib\netstandard2.0\System.Collections.Immutable.dll">
+        <HintPath>C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\system.collections.immutable\1.5.0\lib\netstandard2.0\System.Collections.Immutable.dll</HintPath>
+        <Private>false</Private>
+        <ExternallyResolved>true</ExternallyResolved>
+        <NuGetPackageId>System.Collections.Immutable</NuGetPackageId>
+        <NuGetPackageVersion>1.5.0</NuGetPackageVersion>
+      </Reference>
+      <Reference Include="C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\system.diagnostics.diagnosticsource\5.0.0\lib\net46\System.Diagnostics.DiagnosticSource.dll">
+        <HintPath>C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\system.diagnostics.diagnosticsource\5.0.0\lib\net46\System.Diagnostics.DiagnosticSource.dll</HintPath>
+        <Private>false</Private>
+        <ExternallyResolved>true</ExternallyResolved>
+        <NuGetPackageId>System.Diagnostics.DiagnosticSource</NuGetPackageId>
+        <NuGetPackageVersion>5.0.0</NuGetPackageVersion>
+      </Reference>
+      <Reference Include="C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\system.memory\4.5.5\lib\net461\System.Memory.dll">
+        <HintPath>C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\system.memory\4.5.5\lib\net461\System.Memory.dll</HintPath>
+        <Private>false</Private>
+        <ExternallyResolved>true</ExternallyResolved>
+        <NuGetPackageId>System.Memory</NuGetPackageId>
+        <NuGetPackageVersion>4.5.5</NuGetPackageVersion>
+      </Reference>
+      <Reference Include="C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\system.numerics.vectors\4.5.0\ref\net46\System.Numerics.Vectors.dll">
+        <HintPath>C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\system.numerics.vectors\4.5.0\ref\net46\System.Numerics.Vectors.dll</HintPath>
+        <Private>false</Private>
+        <ExternallyResolved>true</ExternallyResolved>
+        <NuGetPackageId>System.Numerics.Vectors</NuGetPackageId>
+        <NuGetPackageVersion>4.5.0</NuGetPackageVersion>
+      </Reference>
+      <Reference Include="C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\system.reflection.metadata\1.6.0\lib\netstandard2.0\System.Reflection.Metadata.dll">
+        <HintPath>C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\system.reflection.metadata\1.6.0\lib\netstandard2.0\System.Reflection.Metadata.dll</HintPath>
+        <Private>false</Private>
+        <ExternallyResolved>true</ExternallyResolved>
+        <NuGetPackageId>System.Reflection.Metadata</NuGetPackageId>
+        <NuGetPackageVersion>1.6.0</NuGetPackageVersion>
+      </Reference>
+      <Reference Include="C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\system.runtime.compilerservices.unsafe\6.0.0\lib\net461\System.Runtime.CompilerServices.Unsafe.dll">
+        <HintPath>C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\system.runtime.compilerservices.unsafe\6.0.0\lib\net461\System.Runtime.CompilerServices.Unsafe.dll</HintPath>
+        <Private>false</Private>
+        <ExternallyResolved>true</ExternallyResolved>
+        <NuGetPackageId>System.Runtime.CompilerServices.Unsafe</NuGetPackageId>
+        <NuGetPackageVersion>6.0.0</NuGetPackageVersion>
+      </Reference>
+      <Reference Include="C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\system.text.encodings.web\8.0.0\lib\net462\System.Text.Encodings.Web.dll">
+        <HintPath>C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\system.text.encodings.web\8.0.0\lib\net462\System.Text.Encodings.Web.dll</HintPath>
+        <Private>false</Private>
+        <ExternallyResolved>true</ExternallyResolved>
+        <NuGetPackageId>System.Text.Encodings.Web</NuGetPackageId>
+        <NuGetPackageVersion>8.0.0</NuGetPackageVersion>
+      </Reference>
+      <Reference Include="C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\system.text.json\8.0.5\lib\net462\System.Text.Json.dll">
+        <HintPath>C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\system.text.json\8.0.5\lib\net462\System.Text.Json.dll</HintPath>
+        <Private>false</Private>
+        <ExternallyResolved>true</ExternallyResolved>
+        <NuGetPackageId>System.Text.Json</NuGetPackageId>
+        <NuGetPackageVersion>8.0.5</NuGetPackageVersion>
+      </Reference>
+      <Reference Include="C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\system.threading.tasks.extensions\4.5.4\lib\net461\System.Threading.Tasks.Extensions.dll">
+        <HintPath>C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\system.threading.tasks.extensions\4.5.4\lib\net461\System.Threading.Tasks.Extensions.dll</HintPath>
+        <Private>false</Private>
+        <ExternallyResolved>true</ExternallyResolved>
+        <NuGetPackageId>System.Threading.Tasks.Extensions</NuGetPackageId>
+        <NuGetPackageVersion>4.5.4</NuGetPackageVersion>
+      </Reference>
+      <Reference Include="C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\system.valuetuple\4.5.0\ref\net47\System.ValueTuple.dll">
+        <HintPath>C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\system.valuetuple\4.5.0\ref\net47\System.ValueTuple.dll</HintPath>
+        <Private>false</Private>
+        <ExternallyResolved>true</ExternallyResolved>
+        <NuGetPackageId>System.ValueTuple</NuGetPackageId>
+        <NuGetPackageVersion>4.5.0</NuGetPackageVersion>
+      </Reference>
+      <Reference Include="Microsoft.CSharp">
+        <Private>false</Private>
+      </Reference>
+      <Reference Include="System">
+        <Private>false</Private>
+      </Reference>
+      <Reference Include="System.Configuration">
+        <Private>false</Private>
+      </Reference>
+      <Reference Include="System.Core">
+        <Private>false</Private>
+      </Reference>
+      <Reference Include="System.Net.Http">
+        <Private>false</Private>
+      </Reference>
+      <Reference Include="System.Numerics">
+        <Private>false</Private>
+      </Reference>
+      <Reference Include="System.Runtime">
+        <Private>false</Private>
+      </Reference>
+      <Reference Include="System.Runtime.Serialization">
+        <Private>false</Private>
+      </Reference>
+      <Reference Include="System.Xml">
+        <Private>false</Private>
+      </Reference>
+      <Reference Include="mscorlib">
+        <Private>false</Private>
+      </Reference>
+    </ItemGroup>
+  </Target>
+  <Target Name="SessionAssetRuntimeLibertix_Tests" AfterTargets="ResolveAssemblyReferences" Condition="'$(MSBuildProjectFullPath)' == 'C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\Libertix.Tests\Libertix.Tests.csproj'">
+    <ItemGroup>
+      <ReferenceCopyLocalPaths Include="C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\cryptsharpofficial\2.1.0\lib\CryptSharp.dll">
+        <DestinationSubDirectory />
+        <NuGetPackageId>CryptSharpOfficial</NuGetPackageId>
+        <NuGetPackageVersion>2.1.0</NuGetPackageVersion>
+      </ReferenceCopyLocalPaths>
+      <ReferenceCopyLocalPaths Include="C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\microsoft.applicationinsights\2.22.0\lib\net46\Microsoft.ApplicationInsights.dll">
+        <DestinationSubDirectory />
+        <NuGetPackageId>Microsoft.ApplicationInsights</NuGetPackageId>
+        <NuGetPackageVersion>2.22.0</NuGetPackageVersion>
+      </ReferenceCopyLocalPaths>
+      <ReferenceCopyLocalPaths Include="C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\microsoft.bcl.asyncinterfaces\8.0.0\lib\net462\Microsoft.Bcl.AsyncInterfaces.dll">
+        <DestinationSubDirectory />
+        <NuGetPackageId>Microsoft.Bcl.AsyncInterfaces</NuGetPackageId>
+        <NuGetPackageVersion>8.0.0</NuGetPackageVersion>
+      </ReferenceCopyLocalPaths>
+      <ReferenceCopyLocalPaths Include="C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\microsoft.codecoverage\17.12.0\lib\net462\Microsoft.VisualStudio.CodeCoverage.Shim.dll">
+        <DestinationSubDirectory />
+        <NuGetPackageId>Microsoft.CodeCoverage</NuGetPackageId>
+        <NuGetPackageVersion>17.12.0</NuGetPackageVersion>
+      </ReferenceCopyLocalPaths>
+      <ReferenceCopyLocalPaths Include="C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\microsoft.testing.extensions.telemetry\1.4.3\lib\netstandard2.0\Microsoft.Testing.Extensions.Telemetry.dll">
+        <DestinationSubDirectory />
+        <NuGetPackageId>Microsoft.Testing.Extensions.Telemetry</NuGetPackageId>
+        <NuGetPackageVersion>1.4.3</NuGetPackageVersion>
+      </ReferenceCopyLocalPaths>
+      <ReferenceCopyLocalPaths Include="C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\microsoft.testing.extensions.telemetry\1.4.3\lib\netstandard2.0\cs\Microsoft.Testing.Extensions.Telemetry.resources.dll">
+        <DestinationSubDirectory>cs\</DestinationSubDirectory>
+        <NuGetPackageId>Microsoft.Testing.Extensions.Telemetry</NuGetPackageId>
+        <NuGetPackageVersion>1.4.3</NuGetPackageVersion>
+      </ReferenceCopyLocalPaths>
+      <ReferenceCopyLocalPaths Include="C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\microsoft.testing.extensions.telemetry\1.4.3\lib\netstandard2.0\de\Microsoft.Testing.Extensions.Telemetry.resources.dll">
+        <DestinationSubDirectory>de\</DestinationSubDirectory>
+        <NuGetPackageId>Microsoft.Testing.Extensions.Telemetry</NuGetPackageId>
+        <NuGetPackageVersion>1.4.3</NuGetPackageVersion>
+      </ReferenceCopyLocalPaths>
+      <ReferenceCopyLocalPaths Include="C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\microsoft.testing.extensions.telemetry\1.4.3\lib\netstandard2.0\es\Microsoft.Testing.Extensions.Telemetry.resources.dll">
+        <DestinationSubDirectory>es\</DestinationSubDirectory>
+        <NuGetPackageId>Microsoft.Testing.Extensions.Telemetry</NuGetPackageId>
+        <NuGetPackageVersion>1.4.3</NuGetPackageVersion>
+      </ReferenceCopyLocalPaths>
+      <ReferenceCopyLocalPaths Include="C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\microsoft.testing.extensions.telemetry\1.4.3\lib\netstandard2.0\fr\Microsoft.Testing.Extensions.Telemetry.resources.dll">
+        <DestinationSubDirectory>fr\</DestinationSubDirectory>
+        <NuGetPackageId>Microsoft.Testing.Extensions.Telemetry</NuGetPackageId>
+        <NuGetPackageVersion>1.4.3</NuGetPackageVersion>
+      </ReferenceCopyLocalPaths>
+      <ReferenceCopyLocalPaths Include="C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\microsoft.testing.extensions.telemetry\1.4.3\lib\netstandard2.0\it\Microsoft.Testing.Extensions.Telemetry.resources.dll">
+        <DestinationSubDirectory>it\</DestinationSubDirectory>
+        <NuGetPackageId>Microsoft.Testing.Extensions.Telemetry</NuGetPackageId>
+        <NuGetPackageVersion>1.4.3</NuGetPackageVersion>
+      </ReferenceCopyLocalPaths>
+      <ReferenceCopyLocalPaths Include="C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\microsoft.testing.extensions.telemetry\1.4.3\lib\netstandard2.0\ja\Microsoft.Testing.Extensions.Telemetry.resources.dll">
+        <DestinationSubDirectory>ja\</DestinationSubDirectory>
+        <NuGetPackageId>Microsoft.Testing.Extensions.Telemetry</NuGetPackageId>
+        <NuGetPackageVersion>1.4.3</NuGetPackageVersion>
+      </ReferenceCopyLocalPaths>
+      <ReferenceCopyLocalPaths Include="C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\microsoft.testing.extensions.telemetry\1.4.3\lib\netstandard2.0\ko\Microsoft.Testing.Extensions.Telemetry.resources.dll">
+        <DestinationSubDirectory>ko\</DestinationSubDirectory>
+        <NuGetPackageId>Microsoft.Testing.Extensions.Telemetry</NuGetPackageId>
+        <NuGetPackageVersion>1.4.3</NuGetPackageVersion>
+      </ReferenceCopyLocalPaths>
+      <ReferenceCopyLocalPaths Include="C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\microsoft.testing.extensions.telemetry\1.4.3\lib\netstandard2.0\pl\Microsoft.Testing.Extensions.Telemetry.resources.dll">
+        <DestinationSubDirectory>pl\</DestinationSubDirectory>
+        <NuGetPackageId>Microsoft.Testing.Extensions.Telemetry</NuGetPackageId>
+        <NuGetPackageVersion>1.4.3</NuGetPackageVersion>
+      </ReferenceCopyLocalPaths>
+      <ReferenceCopyLocalPaths Include="C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\microsoft.testing.extensions.telemetry\1.4.3\lib\netstandard2.0\pt-BR\Microsoft.Testing.Extensions.Telemetry.resources.dll">
+        <DestinationSubDirectory>pt-BR\</DestinationSubDirectory>
+        <NuGetPackageId>Microsoft.Testing.Extensions.Telemetry</NuGetPackageId>
+        <NuGetPackageVersion>1.4.3</NuGetPackageVersion>
+      </ReferenceCopyLocalPaths>
+      <ReferenceCopyLocalPaths Include="C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\microsoft.testing.extensions.telemetry\1.4.3\lib\netstandard2.0\ru\Microsoft.Testing.Extensions.Telemetry.resources.dll">
+        <DestinationSubDirectory>ru\</DestinationSubDirectory>
+        <NuGetPackageId>Microsoft.Testing.Extensions.Telemetry</NuGetPackageId>
+        <NuGetPackageVersion>1.4.3</NuGetPackageVersion>
+      </ReferenceCopyLocalPaths>
+      <ReferenceCopyLocalPaths Include="C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\microsoft.testing.extensions.telemetry\1.4.3\lib\netstandard2.0\tr\Microsoft.Testing.Extensions.Telemetry.resources.dll">
+        <DestinationSubDirectory>tr\</DestinationSubDirectory>
+        <NuGetPackageId>Microsoft.Testing.Extensions.Telemetry</NuGetPackageId>
+        <NuGetPackageVersion>1.4.3</NuGetPackageVersion>
+      </ReferenceCopyLocalPaths>
+      <ReferenceCopyLocalPaths Include="C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\microsoft.testing.extensions.telemetry\1.4.3\lib\netstandard2.0\zh-Hans\Microsoft.Testing.Extensions.Telemetry.resources.dll">
+        <DestinationSubDirectory>zh-Hans\</DestinationSubDirectory>
+        <NuGetPackageId>Microsoft.Testing.Extensions.Telemetry</NuGetPackageId>
+        <NuGetPackageVersion>1.4.3</NuGetPackageVersion>
+      </ReferenceCopyLocalPaths>
+      <ReferenceCopyLocalPaths Include="C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\microsoft.testing.extensions.telemetry\1.4.3\lib\netstandard2.0\zh-Hant\Microsoft.Testing.Extensions.Telemetry.resources.dll">
+        <DestinationSubDirectory>zh-Hant\</DestinationSubDirectory>
+        <NuGetPackageId>Microsoft.Testing.Extensions.Telemetry</NuGetPackageId>
+        <NuGetPackageVersion>1.4.3</NuGetPackageVersion>
+      </ReferenceCopyLocalPaths>
+      <ReferenceCopyLocalPaths Include="C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\microsoft.testing.extensions.trxreport.abstractions\1.4.3\lib\netstandard2.0\Microsoft.Testing.Extensions.TrxReport.Abstractions.dll">
+        <DestinationSubDirectory />
+        <NuGetPackageId>Microsoft.Testing.Extensions.TrxReport.Abstractions</NuGetPackageId>
+        <NuGetPackageVersion>1.4.3</NuGetPackageVersion>
+      </ReferenceCopyLocalPaths>
+      <ReferenceCopyLocalPaths Include="C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\microsoft.testing.extensions.vstestbridge\1.4.3\lib\netstandard2.0\Microsoft.Testing.Extensions.VSTestBridge.dll">
+        <DestinationSubDirectory />
+        <NuGetPackageId>Microsoft.Testing.Extensions.VSTestBridge</NuGetPackageId>
+        <NuGetPackageVersion>1.4.3</NuGetPackageVersion>
+      </ReferenceCopyLocalPaths>
+      <ReferenceCopyLocalPaths Include="C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\microsoft.testing.extensions.vstestbridge\1.4.3\lib\netstandard2.0\cs\Microsoft.Testing.Extensions.VSTestBridge.resources.dll">
+        <DestinationSubDirectory>cs\</DestinationSubDirectory>
+        <NuGetPackageId>Microsoft.Testing.Extensions.VSTestBridge</NuGetPackageId>
+        <NuGetPackageVersion>1.4.3</NuGetPackageVersion>
+      </ReferenceCopyLocalPaths>
+      <ReferenceCopyLocalPaths Include="C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\microsoft.testing.extensions.vstestbridge\1.4.3\lib\netstandard2.0\de\Microsoft.Testing.Extensions.VSTestBridge.resources.dll">
+        <DestinationSubDirectory>de\</DestinationSubDirectory>
+        <NuGetPackageId>Microsoft.Testing.Extensions.VSTestBridge</NuGetPackageId>
+        <NuGetPackageVersion>1.4.3</NuGetPackageVersion>
+      </ReferenceCopyLocalPaths>
+      <ReferenceCopyLocalPaths Include="C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\microsoft.testing.extensions.vstestbridge\1.4.3\lib\netstandard2.0\es\Microsoft.Testing.Extensions.VSTestBridge.resources.dll">
+        <DestinationSubDirectory>es\</DestinationSubDirectory>
+        <NuGetPackageId>Microsoft.Testing.Extensions.VSTestBridge</NuGetPackageId>
+        <NuGetPackageVersion>1.4.3</NuGetPackageVersion>
+      </ReferenceCopyLocalPaths>
+      <ReferenceCopyLocalPaths Include="C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\microsoft.testing.extensions.vstestbridge\1.4.3\lib\netstandard2.0\fr\Microsoft.Testing.Extensions.VSTestBridge.resources.dll">
+        <DestinationSubDirectory>fr\</DestinationSubDirectory>
+        <NuGetPackageId>Microsoft.Testing.Extensions.VSTestBridge</NuGetPackageId>
+        <NuGetPackageVersion>1.4.3</NuGetPackageVersion>
+      </ReferenceCopyLocalPaths>
+      <ReferenceCopyLocalPaths Include="C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\microsoft.testing.extensions.vstestbridge\1.4.3\lib\netstandard2.0\it\Microsoft.Testing.Extensions.VSTestBridge.resources.dll">
+        <DestinationSubDirectory>it\</DestinationSubDirectory>
+        <NuGetPackageId>Microsoft.Testing.Extensions.VSTestBridge</NuGetPackageId>
+        <NuGetPackageVersion>1.4.3</NuGetPackageVersion>
+      </ReferenceCopyLocalPaths>
+      <ReferenceCopyLocalPaths Include="C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\microsoft.testing.extensions.vstestbridge\1.4.3\lib\netstandard2.0\ja\Microsoft.Testing.Extensions.VSTestBridge.resources.dll">
+        <DestinationSubDirectory>ja\</DestinationSubDirectory>
+        <NuGetPackageId>Microsoft.Testing.Extensions.VSTestBridge</NuGetPackageId>
+        <NuGetPackageVersion>1.4.3</NuGetPackageVersion>
+      </ReferenceCopyLocalPaths>
+      <ReferenceCopyLocalPaths Include="C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\microsoft.testing.extensions.vstestbridge\1.4.3\lib\netstandard2.0\ko\Microsoft.Testing.Extensions.VSTestBridge.resources.dll">
+        <DestinationSubDirectory>ko\</DestinationSubDirectory>
+        <NuGetPackageId>Microsoft.Testing.Extensions.VSTestBridge</NuGetPackageId>
+        <NuGetPackageVersion>1.4.3</NuGetPackageVersion>
+      </ReferenceCopyLocalPaths>
+      <ReferenceCopyLocalPaths Include="C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\microsoft.testing.extensions.vstestbridge\1.4.3\lib\netstandard2.0\pl\Microsoft.Testing.Extensions.VSTestBridge.resources.dll">
+        <DestinationSubDirectory>pl\</DestinationSubDirectory>
+        <NuGetPackageId>Microsoft.Testing.Extensions.VSTestBridge</NuGetPackageId>
+        <NuGetPackageVersion>1.4.3</NuGetPackageVersion>
+      </ReferenceCopyLocalPaths>
+      <ReferenceCopyLocalPaths Include="C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\microsoft.testing.extensions.vstestbridge\1.4.3\lib\netstandard2.0\pt-BR\Microsoft.Testing.Extensions.VSTestBridge.resources.dll">
+        <DestinationSubDirectory>pt-BR\</DestinationSubDirectory>
+        <NuGetPackageId>Microsoft.Testing.Extensions.VSTestBridge</NuGetPackageId>
+        <NuGetPackageVersion>1.4.3</NuGetPackageVersion>
+      </ReferenceCopyLocalPaths>
+      <ReferenceCopyLocalPaths Include="C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\microsoft.testing.extensions.vstestbridge\1.4.3\lib\netstandard2.0\ru\Microsoft.Testing.Extensions.VSTestBridge.resources.dll">
+        <DestinationSubDirectory>ru\</DestinationSubDirectory>
+        <NuGetPackageId>Microsoft.Testing.Extensions.VSTestBridge</NuGetPackageId>
+        <NuGetPackageVersion>1.4.3</NuGetPackageVersion>
+      </ReferenceCopyLocalPaths>
+      <ReferenceCopyLocalPaths Include="C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\microsoft.testing.extensions.vstestbridge\1.4.3\lib\netstandard2.0\tr\Microsoft.Testing.Extensions.VSTestBridge.resources.dll">
+        <DestinationSubDirectory>tr\</DestinationSubDirectory>
+        <NuGetPackageId>Microsoft.Testing.Extensions.VSTestBridge</NuGetPackageId>
+        <NuGetPackageVersion>1.4.3</NuGetPackageVersion>
+      </ReferenceCopyLocalPaths>
+      <ReferenceCopyLocalPaths Include="C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\microsoft.testing.extensions.vstestbridge\1.4.3\lib\netstandard2.0\zh-Hans\Microsoft.Testing.Extensions.VSTestBridge.resources.dll">
+        <DestinationSubDirectory>zh-Hans\</DestinationSubDirectory>
+        <NuGetPackageId>Microsoft.Testing.Extensions.VSTestBridge</NuGetPackageId>
+        <NuGetPackageVersion>1.4.3</NuGetPackageVersion>
+      </ReferenceCopyLocalPaths>
+      <ReferenceCopyLocalPaths Include="C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\microsoft.testing.extensions.vstestbridge\1.4.3\lib\netstandard2.0\zh-Hant\Microsoft.Testing.Extensions.VSTestBridge.resources.dll">
+        <DestinationSubDirectory>zh-Hant\</DestinationSubDirectory>
+        <NuGetPackageId>Microsoft.Testing.Extensions.VSTestBridge</NuGetPackageId>
+        <NuGetPackageVersion>1.4.3</NuGetPackageVersion>
+      </ReferenceCopyLocalPaths>
+      <ReferenceCopyLocalPaths Include="C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\microsoft.testing.platform\1.4.3\lib\netstandard2.0\Microsoft.Testing.Platform.dll">
+        <DestinationSubDirectory />
+        <NuGetPackageId>Microsoft.Testing.Platform</NuGetPackageId>
+        <NuGetPackageVersion>1.4.3</NuGetPackageVersion>
+      </ReferenceCopyLocalPaths>
+      <ReferenceCopyLocalPaths Include="C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\microsoft.testing.platform\1.4.3\lib\netstandard2.0\cs\Microsoft.Testing.Platform.resources.dll">
+        <DestinationSubDirectory>cs\</DestinationSubDirectory>
+        <NuGetPackageId>Microsoft.Testing.Platform</NuGetPackageId>
+        <NuGetPackageVersion>1.4.3</NuGetPackageVersion>
+      </ReferenceCopyLocalPaths>
+      <ReferenceCopyLocalPaths Include="C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\microsoft.testing.platform\1.4.3\lib\netstandard2.0\de\Microsoft.Testing.Platform.resources.dll">
+        <DestinationSubDirectory>de\</DestinationSubDirectory>
+        <NuGetPackageId>Microsoft.Testing.Platform</NuGetPackageId>
+        <NuGetPackageVersion>1.4.3</NuGetPackageVersion>
+      </ReferenceCopyLocalPaths>
+      <ReferenceCopyLocalPaths Include="C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\microsoft.testing.platform\1.4.3\lib\netstandard2.0\es\Microsoft.Testing.Platform.resources.dll">
+        <DestinationSubDirectory>es\</DestinationSubDirectory>
+        <NuGetPackageId>Microsoft.Testing.Platform</NuGetPackageId>
+        <NuGetPackageVersion>1.4.3</NuGetPackageVersion>
+      </ReferenceCopyLocalPaths>
+      <ReferenceCopyLocalPaths Include="C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\microsoft.testing.platform\1.4.3\lib\netstandard2.0\fr\Microsoft.Testing.Platform.resources.dll">
+        <DestinationSubDirectory>fr\</DestinationSubDirectory>
+        <NuGetPackageId>Microsoft.Testing.Platform</NuGetPackageId>
+        <NuGetPackageVersion>1.4.3</NuGetPackageVersion>
+      </ReferenceCopyLocalPaths>
+      <ReferenceCopyLocalPaths Include="C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\microsoft.testing.platform\1.4.3\lib\netstandard2.0\it\Microsoft.Testing.Platform.resources.dll">
+        <DestinationSubDirectory>it\</DestinationSubDirectory>
+        <NuGetPackageId>Microsoft.Testing.Platform</NuGetPackageId>
+        <NuGetPackageVersion>1.4.3</NuGetPackageVersion>
+      </ReferenceCopyLocalPaths>
+      <ReferenceCopyLocalPaths Include="C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\microsoft.testing.platform\1.4.3\lib\netstandard2.0\ja\Microsoft.Testing.Platform.resources.dll">
+        <DestinationSubDirectory>ja\</DestinationSubDirectory>
+        <NuGetPackageId>Microsoft.Testing.Platform</NuGetPackageId>
+        <NuGetPackageVersion>1.4.3</NuGetPackageVersion>
+      </ReferenceCopyLocalPaths>
+      <ReferenceCopyLocalPaths Include="C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\microsoft.testing.platform\1.4.3\lib\netstandard2.0\ko\Microsoft.Testing.Platform.resources.dll">
+        <DestinationSubDirectory>ko\</DestinationSubDirectory>
+        <NuGetPackageId>Microsoft.Testing.Platform</NuGetPackageId>
+        <NuGetPackageVersion>1.4.3</NuGetPackageVersion>
+      </ReferenceCopyLocalPaths>
+      <ReferenceCopyLocalPaths Include="C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\microsoft.testing.platform\1.4.3\lib\netstandard2.0\pl\Microsoft.Testing.Platform.resources.dll">
+        <DestinationSubDirectory>pl\</DestinationSubDirectory>
+        <NuGetPackageId>Microsoft.Testing.Platform</NuGetPackageId>
+        <NuGetPackageVersion>1.4.3</NuGetPackageVersion>
+      </ReferenceCopyLocalPaths>
+      <ReferenceCopyLocalPaths Include="C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\microsoft.testing.platform\1.4.3\lib\netstandard2.0\pt-BR\Microsoft.Testing.Platform.resources.dll">
+        <DestinationSubDirectory>pt-BR\</DestinationSubDirectory>
+        <NuGetPackageId>Microsoft.Testing.Platform</NuGetPackageId>
+        <NuGetPackageVersion>1.4.3</NuGetPackageVersion>
+      </ReferenceCopyLocalPaths>
+      <ReferenceCopyLocalPaths Include="C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\microsoft.testing.platform\1.4.3\lib\netstandard2.0\ru\Microsoft.Testing.Platform.resources.dll">
+        <DestinationSubDirectory>ru\</DestinationSubDirectory>
+        <NuGetPackageId>Microsoft.Testing.Platform</NuGetPackageId>
+        <NuGetPackageVersion>1.4.3</NuGetPackageVersion>
+      </ReferenceCopyLocalPaths>
+      <ReferenceCopyLocalPaths Include="C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\microsoft.testing.platform\1.4.3\lib\netstandard2.0\tr\Microsoft.Testing.Platform.resources.dll">
+        <DestinationSubDirectory>tr\</DestinationSubDirectory>
+        <NuGetPackageId>Microsoft.Testing.Platform</NuGetPackageId>
+        <NuGetPackageVersion>1.4.3</NuGetPackageVersion>
+      </ReferenceCopyLocalPaths>
+      <ReferenceCopyLocalPaths Include="C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\microsoft.testing.platform\1.4.3\lib\netstandard2.0\zh-Hans\Microsoft.Testing.Platform.resources.dll">
+        <DestinationSubDirectory>zh-Hans\</DestinationSubDirectory>
+        <NuGetPackageId>Microsoft.Testing.Platform</NuGetPackageId>
+        <NuGetPackageVersion>1.4.3</NuGetPackageVersion>
+      </ReferenceCopyLocalPaths>
+      <ReferenceCopyLocalPaths Include="C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\microsoft.testing.platform\1.4.3\lib\netstandard2.0\zh-Hant\Microsoft.Testing.Platform.resources.dll">
+        <DestinationSubDirectory>zh-Hant\</DestinationSubDirectory>
+        <NuGetPackageId>Microsoft.Testing.Platform</NuGetPackageId>
+        <NuGetPackageVersion>1.4.3</NuGetPackageVersion>
+      </ReferenceCopyLocalPaths>
+      <ReferenceCopyLocalPaths Include="C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\microsoft.testing.platform.msbuild\1.4.3\lib\netstandard2.0\Microsoft.Testing.Platform.MSBuild.dll">
+        <DestinationSubDirectory />
+        <NuGetPackageId>Microsoft.Testing.Platform.MSBuild</NuGetPackageId>
+        <NuGetPackageVersion>1.4.3</NuGetPackageVersion>
+      </ReferenceCopyLocalPaths>
+      <ReferenceCopyLocalPaths Include="C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\microsoft.testing.platform.msbuild\1.4.3\lib\netstandard2.0\cs\Microsoft.Testing.Platform.MSBuild.resources.dll">
+        <DestinationSubDirectory>cs\</DestinationSubDirectory>
+        <NuGetPackageId>Microsoft.Testing.Platform.MSBuild</NuGetPackageId>
+        <NuGetPackageVersion>1.4.3</NuGetPackageVersion>
+      </ReferenceCopyLocalPaths>
+      <ReferenceCopyLocalPaths Include="C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\microsoft.testing.platform.msbuild\1.4.3\lib\netstandard2.0\de\Microsoft.Testing.Platform.MSBuild.resources.dll">
+        <DestinationSubDirectory>de\</DestinationSubDirectory>
+        <NuGetPackageId>Microsoft.Testing.Platform.MSBuild</NuGetPackageId>
+        <NuGetPackageVersion>1.4.3</NuGetPackageVersion>
+      </ReferenceCopyLocalPaths>
+      <ReferenceCopyLocalPaths Include="C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\microsoft.testing.platform.msbuild\1.4.3\lib\netstandard2.0\es\Microsoft.Testing.Platform.MSBuild.resources.dll">
+        <DestinationSubDirectory>es\</DestinationSubDirectory>
+        <NuGetPackageId>Microsoft.Testing.Platform.MSBuild</NuGetPackageId>
+        <NuGetPackageVersion>1.4.3</NuGetPackageVersion>
+      </ReferenceCopyLocalPaths>
+      <ReferenceCopyLocalPaths Include="C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\microsoft.testing.platform.msbuild\1.4.3\lib\netstandard2.0\fr\Microsoft.Testing.Platform.MSBuild.resources.dll">
+        <DestinationSubDirectory>fr\</DestinationSubDirectory>
+        <NuGetPackageId>Microsoft.Testing.Platform.MSBuild</NuGetPackageId>
+        <NuGetPackageVersion>1.4.3</NuGetPackageVersion>
+      </ReferenceCopyLocalPaths>
+      <ReferenceCopyLocalPaths Include="C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\microsoft.testing.platform.msbuild\1.4.3\lib\netstandard2.0\it\Microsoft.Testing.Platform.MSBuild.resources.dll">
+        <DestinationSubDirectory>it\</DestinationSubDirectory>
+        <NuGetPackageId>Microsoft.Testing.Platform.MSBuild</NuGetPackageId>
+        <NuGetPackageVersion>1.4.3</NuGetPackageVersion>
+      </ReferenceCopyLocalPaths>
+      <ReferenceCopyLocalPaths Include="C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\microsoft.testing.platform.msbuild\1.4.3\lib\netstandard2.0\ja\Microsoft.Testing.Platform.MSBuild.resources.dll">
+        <DestinationSubDirectory>ja\</DestinationSubDirectory>
+        <NuGetPackageId>Microsoft.Testing.Platform.MSBuild</NuGetPackageId>
+        <NuGetPackageVersion>1.4.3</NuGetPackageVersion>
+      </ReferenceCopyLocalPaths>
+      <ReferenceCopyLocalPaths Include="C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\microsoft.testing.platform.msbuild\1.4.3\lib\netstandard2.0\ko\Microsoft.Testing.Platform.MSBuild.resources.dll">
+        <DestinationSubDirectory>ko\</DestinationSubDirectory>
+        <NuGetPackageId>Microsoft.Testing.Platform.MSBuild</NuGetPackageId>
+        <NuGetPackageVersion>1.4.3</NuGetPackageVersion>
+      </ReferenceCopyLocalPaths>
+      <ReferenceCopyLocalPaths Include="C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\microsoft.testing.platform.msbuild\1.4.3\lib\netstandard2.0\pl\Microsoft.Testing.Platform.MSBuild.resources.dll">
+        <DestinationSubDirectory>pl\</DestinationSubDirectory>
+        <NuGetPackageId>Microsoft.Testing.Platform.MSBuild</NuGetPackageId>
+        <NuGetPackageVersion>1.4.3</NuGetPackageVersion>
+      </ReferenceCopyLocalPaths>
+      <ReferenceCopyLocalPaths Include="C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\microsoft.testing.platform.msbuild\1.4.3\lib\netstandard2.0\pt-BR\Microsoft.Testing.Platform.MSBuild.resources.dll">
+        <DestinationSubDirectory>pt-BR\</DestinationSubDirectory>
+        <NuGetPackageId>Microsoft.Testing.Platform.MSBuild</NuGetPackageId>
+        <NuGetPackageVersion>1.4.3</NuGetPackageVersion>
+      </ReferenceCopyLocalPaths>
+      <ReferenceCopyLocalPaths Include="C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\microsoft.testing.platform.msbuild\1.4.3\lib\netstandard2.0\ru\Microsoft.Testing.Platform.MSBuild.resources.dll">
+        <DestinationSubDirectory>ru\</DestinationSubDirectory>
+        <NuGetPackageId>Microsoft.Testing.Platform.MSBuild</NuGetPackageId>
+        <NuGetPackageVersion>1.4.3</NuGetPackageVersion>
+      </ReferenceCopyLocalPaths>
+      <ReferenceCopyLocalPaths Include="C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\microsoft.testing.platform.msbuild\1.4.3\lib\netstandard2.0\tr\Microsoft.Testing.Platform.MSBuild.resources.dll">
+        <DestinationSubDirectory>tr\</DestinationSubDirectory>
+        <NuGetPackageId>Microsoft.Testing.Platform.MSBuild</NuGetPackageId>
+        <NuGetPackageVersion>1.4.3</NuGetPackageVersion>
+      </ReferenceCopyLocalPaths>
+      <ReferenceCopyLocalPaths Include="C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\microsoft.testing.platform.msbuild\1.4.3\lib\netstandard2.0\zh-Hans\Microsoft.Testing.Platform.MSBuild.resources.dll">
+        <DestinationSubDirectory>zh-Hans\</DestinationSubDirectory>
+        <NuGetPackageId>Microsoft.Testing.Platform.MSBuild</NuGetPackageId>
+        <NuGetPackageVersion>1.4.3</NuGetPackageVersion>
+      </ReferenceCopyLocalPaths>
+      <ReferenceCopyLocalPaths Include="C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\microsoft.testing.platform.msbuild\1.4.3\lib\netstandard2.0\zh-Hant\Microsoft.Testing.Platform.MSBuild.resources.dll">
+        <DestinationSubDirectory>zh-Hant\</DestinationSubDirectory>
+        <NuGetPackageId>Microsoft.Testing.Platform.MSBuild</NuGetPackageId>
+        <NuGetPackageVersion>1.4.3</NuGetPackageVersion>
+      </ReferenceCopyLocalPaths>
+      <ReferenceCopyLocalPaths Include="C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\microsoft.testplatform.objectmodel\17.11.1\lib\net462\Microsoft.TestPlatform.CoreUtilities.dll">
+        <DestinationSubDirectory />
+        <NuGetPackageId>Microsoft.TestPlatform.ObjectModel</NuGetPackageId>
+        <NuGetPackageVersion>17.11.1</NuGetPackageVersion>
+      </ReferenceCopyLocalPaths>
+      <ReferenceCopyLocalPaths Include="C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\microsoft.testplatform.objectmodel\17.11.1\lib\net462\Microsoft.TestPlatform.PlatformAbstractions.dll">
+        <DestinationSubDirectory />
+        <NuGetPackageId>Microsoft.TestPlatform.ObjectModel</NuGetPackageId>
+        <NuGetPackageVersion>17.11.1</NuGetPackageVersion>
+      </ReferenceCopyLocalPaths>
+      <ReferenceCopyLocalPaths Include="C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\microsoft.testplatform.objectmodel\17.11.1\lib\net462\Microsoft.VisualStudio.TestPlatform.ObjectModel.dll">
+        <DestinationSubDirectory />
+        <NuGetPackageId>Microsoft.TestPlatform.ObjectModel</NuGetPackageId>
+        <NuGetPackageVersion>17.11.1</NuGetPackageVersion>
+      </ReferenceCopyLocalPaths>
+      <ReferenceCopyLocalPaths Include="C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\microsoft.testplatform.objectmodel\17.11.1\lib\net462\cs\Microsoft.TestPlatform.CoreUtilities.resources.dll">
+        <DestinationSubDirectory>cs\</DestinationSubDirectory>
+        <NuGetPackageId>Microsoft.TestPlatform.ObjectModel</NuGetPackageId>
+        <NuGetPackageVersion>17.11.1</NuGetPackageVersion>
+      </ReferenceCopyLocalPaths>
+      <ReferenceCopyLocalPaths Include="C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\microsoft.testplatform.objectmodel\17.11.1\lib\net462\cs\Microsoft.VisualStudio.TestPlatform.ObjectModel.resources.dll">
+        <DestinationSubDirectory>cs\</DestinationSubDirectory>
+        <NuGetPackageId>Microsoft.TestPlatform.ObjectModel</NuGetPackageId>
+        <NuGetPackageVersion>17.11.1</NuGetPackageVersion>
+      </ReferenceCopyLocalPaths>
+      <ReferenceCopyLocalPaths Include="C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\microsoft.testplatform.objectmodel\17.11.1\lib\net462\de\Microsoft.TestPlatform.CoreUtilities.resources.dll">
+        <DestinationSubDirectory>de\</DestinationSubDirectory>
+        <NuGetPackageId>Microsoft.TestPlatform.ObjectModel</NuGetPackageId>
+        <NuGetPackageVersion>17.11.1</NuGetPackageVersion>
+      </ReferenceCopyLocalPaths>
+      <ReferenceCopyLocalPaths Include="C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\microsoft.testplatform.objectmodel\17.11.1\lib\net462\de\Microsoft.VisualStudio.TestPlatform.ObjectModel.resources.dll">
+        <DestinationSubDirectory>de\</DestinationSubDirectory>
+        <NuGetPackageId>Microsoft.TestPlatform.ObjectModel</NuGetPackageId>
+        <NuGetPackageVersion>17.11.1</NuGetPackageVersion>
+      </ReferenceCopyLocalPaths>
+      <ReferenceCopyLocalPaths Include="C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\microsoft.testplatform.objectmodel\17.11.1\lib\net462\es\Microsoft.TestPlatform.CoreUtilities.resources.dll">
+        <DestinationSubDirectory>es\</DestinationSubDirectory>
+        <NuGetPackageId>Microsoft.TestPlatform.ObjectModel</NuGetPackageId>
+        <NuGetPackageVersion>17.11.1</NuGetPackageVersion>
+      </ReferenceCopyLocalPaths>
+      <ReferenceCopyLocalPaths Include="C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\microsoft.testplatform.objectmodel\17.11.1\lib\net462\es\Microsoft.VisualStudio.TestPlatform.ObjectModel.resources.dll">
+        <DestinationSubDirectory>es\</DestinationSubDirectory>
+        <NuGetPackageId>Microsoft.TestPlatform.ObjectModel</NuGetPackageId>
+        <NuGetPackageVersion>17.11.1</NuGetPackageVersion>
+      </ReferenceCopyLocalPaths>
+      <ReferenceCopyLocalPaths Include="C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\microsoft.testplatform.objectmodel\17.11.1\lib\net462\fr\Microsoft.TestPlatform.CoreUtilities.resources.dll">
+        <DestinationSubDirectory>fr\</DestinationSubDirectory>
+        <NuGetPackageId>Microsoft.TestPlatform.ObjectModel</NuGetPackageId>
+        <NuGetPackageVersion>17.11.1</NuGetPackageVersion>
+      </ReferenceCopyLocalPaths>
+      <ReferenceCopyLocalPaths Include="C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\microsoft.testplatform.objectmodel\17.11.1\lib\net462\fr\Microsoft.VisualStudio.TestPlatform.ObjectModel.resources.dll">
+        <DestinationSubDirectory>fr\</DestinationSubDirectory>
+        <NuGetPackageId>Microsoft.TestPlatform.ObjectModel</NuGetPackageId>
+        <NuGetPackageVersion>17.11.1</NuGetPackageVersion>
+      </ReferenceCopyLocalPaths>
+      <ReferenceCopyLocalPaths Include="C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\microsoft.testplatform.objectmodel\17.11.1\lib\net462\it\Microsoft.TestPlatform.CoreUtilities.resources.dll">
+        <DestinationSubDirectory>it\</DestinationSubDirectory>
+        <NuGetPackageId>Microsoft.TestPlatform.ObjectModel</NuGetPackageId>
+        <NuGetPackageVersion>17.11.1</NuGetPackageVersion>
+      </ReferenceCopyLocalPaths>
+      <ReferenceCopyLocalPaths Include="C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\microsoft.testplatform.objectmodel\17.11.1\lib\net462\it\Microsoft.VisualStudio.TestPlatform.ObjectModel.resources.dll">
+        <DestinationSubDirectory>it\</DestinationSubDirectory>
+        <NuGetPackageId>Microsoft.TestPlatform.ObjectModel</NuGetPackageId>
+        <NuGetPackageVersion>17.11.1</NuGetPackageVersion>
+      </ReferenceCopyLocalPaths>
+      <ReferenceCopyLocalPaths Include="C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\microsoft.testplatform.objectmodel\17.11.1\lib\net462\ja\Microsoft.TestPlatform.CoreUtilities.resources.dll">
+        <DestinationSubDirectory>ja\</DestinationSubDirectory>
+        <NuGetPackageId>Microsoft.TestPlatform.ObjectModel</NuGetPackageId>
+        <NuGetPackageVersion>17.11.1</NuGetPackageVersion>
+      </ReferenceCopyLocalPaths>
+      <ReferenceCopyLocalPaths Include="C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\microsoft.testplatform.objectmodel\17.11.1\lib\net462\ja\Microsoft.VisualStudio.TestPlatform.ObjectModel.resources.dll">
+        <DestinationSubDirectory>ja\</DestinationSubDirectory>
+        <NuGetPackageId>Microsoft.TestPlatform.ObjectModel</NuGetPackageId>
+        <NuGetPackageVersion>17.11.1</NuGetPackageVersion>
+      </ReferenceCopyLocalPaths>
+      <ReferenceCopyLocalPaths Include="C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\microsoft.testplatform.objectmodel\17.11.1\lib\net462\ko\Microsoft.TestPlatform.CoreUtilities.resources.dll">
+        <DestinationSubDirectory>ko\</DestinationSubDirectory>
+        <NuGetPackageId>Microsoft.TestPlatform.ObjectModel</NuGetPackageId>
+        <NuGetPackageVersion>17.11.1</NuGetPackageVersion>
+      </ReferenceCopyLocalPaths>
+      <ReferenceCopyLocalPaths Include="C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\microsoft.testplatform.objectmodel\17.11.1\lib\net462\ko\Microsoft.VisualStudio.TestPlatform.ObjectModel.resources.dll">
+        <DestinationSubDirectory>ko\</DestinationSubDirectory>
+        <NuGetPackageId>Microsoft.TestPlatform.ObjectModel</NuGetPackageId>
+        <NuGetPackageVersion>17.11.1</NuGetPackageVersion>
+      </ReferenceCopyLocalPaths>
+      <ReferenceCopyLocalPaths Include="C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\microsoft.testplatform.objectmodel\17.11.1\lib\net462\pl\Microsoft.TestPlatform.CoreUtilities.resources.dll">
+        <DestinationSubDirectory>pl\</DestinationSubDirectory>
+        <NuGetPackageId>Microsoft.TestPlatform.ObjectModel</NuGetPackageId>
+        <NuGetPackageVersion>17.11.1</NuGetPackageVersion>
+      </ReferenceCopyLocalPaths>
+      <ReferenceCopyLocalPaths Include="C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\microsoft.testplatform.objectmodel\17.11.1\lib\net462\pl\Microsoft.VisualStudio.TestPlatform.ObjectModel.resources.dll">
+        <DestinationSubDirectory>pl\</DestinationSubDirectory>
+        <NuGetPackageId>Microsoft.TestPlatform.ObjectModel</NuGetPackageId>
+        <NuGetPackageVersion>17.11.1</NuGetPackageVersion>
+      </ReferenceCopyLocalPaths>
+      <ReferenceCopyLocalPaths Include="C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\microsoft.testplatform.objectmodel\17.11.1\lib\net462\pt-BR\Microsoft.TestPlatform.CoreUtilities.resources.dll">
+        <DestinationSubDirectory>pt-BR\</DestinationSubDirectory>
+        <NuGetPackageId>Microsoft.TestPlatform.ObjectModel</NuGetPackageId>
+        <NuGetPackageVersion>17.11.1</NuGetPackageVersion>
+      </ReferenceCopyLocalPaths>
+      <ReferenceCopyLocalPaths Include="C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\microsoft.testplatform.objectmodel\17.11.1\lib\net462\pt-BR\Microsoft.VisualStudio.TestPlatform.ObjectModel.resources.dll">
+        <DestinationSubDirectory>pt-BR\</DestinationSubDirectory>
+        <NuGetPackageId>Microsoft.TestPlatform.ObjectModel</NuGetPackageId>
+        <NuGetPackageVersion>17.11.1</NuGetPackageVersion>
+      </ReferenceCopyLocalPaths>
+      <ReferenceCopyLocalPaths Include="C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\microsoft.testplatform.objectmodel\17.11.1\lib\net462\ru\Microsoft.TestPlatform.CoreUtilities.resources.dll">
+        <DestinationSubDirectory>ru\</DestinationSubDirectory>
+        <NuGetPackageId>Microsoft.TestPlatform.ObjectModel</NuGetPackageId>
+        <NuGetPackageVersion>17.11.1</NuGetPackageVersion>
+      </ReferenceCopyLocalPaths>
+      <ReferenceCopyLocalPaths Include="C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\microsoft.testplatform.objectmodel\17.11.1\lib\net462\ru\Microsoft.VisualStudio.TestPlatform.ObjectModel.resources.dll">
+        <DestinationSubDirectory>ru\</DestinationSubDirectory>
+        <NuGetPackageId>Microsoft.TestPlatform.ObjectModel</NuGetPackageId>
+        <NuGetPackageVersion>17.11.1</NuGetPackageVersion>
+      </ReferenceCopyLocalPaths>
+      <ReferenceCopyLocalPaths Include="C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\microsoft.testplatform.objectmodel\17.11.1\lib\net462\tr\Microsoft.TestPlatform.CoreUtilities.resources.dll">
+        <DestinationSubDirectory>tr\</DestinationSubDirectory>
+        <NuGetPackageId>Microsoft.TestPlatform.ObjectModel</NuGetPackageId>
+        <NuGetPackageVersion>17.11.1</NuGetPackageVersion>
+      </ReferenceCopyLocalPaths>
+      <ReferenceCopyLocalPaths Include="C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\microsoft.testplatform.objectmodel\17.11.1\lib\net462\tr\Microsoft.VisualStudio.TestPlatform.ObjectModel.resources.dll">
+        <DestinationSubDirectory>tr\</DestinationSubDirectory>
+        <NuGetPackageId>Microsoft.TestPlatform.ObjectModel</NuGetPackageId>
+        <NuGetPackageVersion>17.11.1</NuGetPackageVersion>
+      </ReferenceCopyLocalPaths>
+      <ReferenceCopyLocalPaths Include="C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\microsoft.testplatform.objectmodel\17.11.1\lib\net462\zh-Hans\Microsoft.TestPlatform.CoreUtilities.resources.dll">
+        <DestinationSubDirectory>zh-Hans\</DestinationSubDirectory>
+        <NuGetPackageId>Microsoft.TestPlatform.ObjectModel</NuGetPackageId>
+        <NuGetPackageVersion>17.11.1</NuGetPackageVersion>
+      </ReferenceCopyLocalPaths>
+      <ReferenceCopyLocalPaths Include="C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\microsoft.testplatform.objectmodel\17.11.1\lib\net462\zh-Hans\Microsoft.VisualStudio.TestPlatform.ObjectModel.resources.dll">
+        <DestinationSubDirectory>zh-Hans\</DestinationSubDirectory>
+        <NuGetPackageId>Microsoft.TestPlatform.ObjectModel</NuGetPackageId>
+        <NuGetPackageVersion>17.11.1</NuGetPackageVersion>
+      </ReferenceCopyLocalPaths>
+      <ReferenceCopyLocalPaths Include="C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\microsoft.testplatform.objectmodel\17.11.1\lib\net462\zh-Hant\Microsoft.TestPlatform.CoreUtilities.resources.dll">
+        <DestinationSubDirectory>zh-Hant\</DestinationSubDirectory>
+        <NuGetPackageId>Microsoft.TestPlatform.ObjectModel</NuGetPackageId>
+        <NuGetPackageVersion>17.11.1</NuGetPackageVersion>
+      </ReferenceCopyLocalPaths>
+      <ReferenceCopyLocalPaths Include="C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\microsoft.testplatform.objectmodel\17.11.1\lib\net462\zh-Hant\Microsoft.VisualStudio.TestPlatform.ObjectModel.resources.dll">
+        <DestinationSubDirectory>zh-Hant\</DestinationSubDirectory>
+        <NuGetPackageId>Microsoft.TestPlatform.ObjectModel</NuGetPackageId>
+        <NuGetPackageVersion>17.11.1</NuGetPackageVersion>
+      </ReferenceCopyLocalPaths>
+      <ReferenceCopyLocalPaths Include="C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\mstest.testframework\3.6.4\lib\net462\Microsoft.VisualStudio.TestPlatform.TestFramework.Extensions.dll">
+        <DestinationSubDirectory />
+        <NuGetPackageId>MSTest.TestFramework</NuGetPackageId>
+        <NuGetPackageVersion>3.6.4</NuGetPackageVersion>
+      </ReferenceCopyLocalPaths>
+      <ReferenceCopyLocalPaths Include="C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\mstest.testframework\3.6.4\lib\net462\Microsoft.VisualStudio.TestPlatform.TestFramework.dll">
+        <DestinationSubDirectory />
+        <NuGetPackageId>MSTest.TestFramework</NuGetPackageId>
+        <NuGetPackageVersion>3.6.4</NuGetPackageVersion>
+      </ReferenceCopyLocalPaths>
+      <ReferenceCopyLocalPaths Include="C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\mstest.testframework\3.6.4\lib\net462\cs\Microsoft.VisualStudio.TestPlatform.TestFramework.resources.dll">
+        <DestinationSubDirectory>cs\</DestinationSubDirectory>
+        <NuGetPackageId>MSTest.TestFramework</NuGetPackageId>
+        <NuGetPackageVersion>3.6.4</NuGetPackageVersion>
+      </ReferenceCopyLocalPaths>
+      <ReferenceCopyLocalPaths Include="C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\mstest.testframework\3.6.4\lib\net462\de\Microsoft.VisualStudio.TestPlatform.TestFramework.resources.dll">
+        <DestinationSubDirectory>de\</DestinationSubDirectory>
+        <NuGetPackageId>MSTest.TestFramework</NuGetPackageId>
+        <NuGetPackageVersion>3.6.4</NuGetPackageVersion>
+      </ReferenceCopyLocalPaths>
+      <ReferenceCopyLocalPaths Include="C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\mstest.testframework\3.6.4\lib\net462\es\Microsoft.VisualStudio.TestPlatform.TestFramework.resources.dll">
+        <DestinationSubDirectory>es\</DestinationSubDirectory>
+        <NuGetPackageId>MSTest.TestFramework</NuGetPackageId>
+        <NuGetPackageVersion>3.6.4</NuGetPackageVersion>
+      </ReferenceCopyLocalPaths>
+      <ReferenceCopyLocalPaths Include="C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\mstest.testframework\3.6.4\lib\net462\fr\Microsoft.VisualStudio.TestPlatform.TestFramework.resources.dll">
+        <DestinationSubDirectory>fr\</DestinationSubDirectory>
+        <NuGetPackageId>MSTest.TestFramework</NuGetPackageId>
+        <NuGetPackageVersion>3.6.4</NuGetPackageVersion>
+      </ReferenceCopyLocalPaths>
+      <ReferenceCopyLocalPaths Include="C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\mstest.testframework\3.6.4\lib\net462\it\Microsoft.VisualStudio.TestPlatform.TestFramework.resources.dll">
+        <DestinationSubDirectory>it\</DestinationSubDirectory>
+        <NuGetPackageId>MSTest.TestFramework</NuGetPackageId>
+        <NuGetPackageVersion>3.6.4</NuGetPackageVersion>
+      </ReferenceCopyLocalPaths>
+      <ReferenceCopyLocalPaths Include="C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\mstest.testframework\3.6.4\lib\net462\ja\Microsoft.VisualStudio.TestPlatform.TestFramework.resources.dll">
+        <DestinationSubDirectory>ja\</DestinationSubDirectory>
+        <NuGetPackageId>MSTest.TestFramework</NuGetPackageId>
+        <NuGetPackageVersion>3.6.4</NuGetPackageVersion>
+      </ReferenceCopyLocalPaths>
+      <ReferenceCopyLocalPaths Include="C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\mstest.testframework\3.6.4\lib\net462\ko\Microsoft.VisualStudio.TestPlatform.TestFramework.resources.dll">
+        <DestinationSubDirectory>ko\</DestinationSubDirectory>
+        <NuGetPackageId>MSTest.TestFramework</NuGetPackageId>
+        <NuGetPackageVersion>3.6.4</NuGetPackageVersion>
+      </ReferenceCopyLocalPaths>
+      <ReferenceCopyLocalPaths Include="C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\mstest.testframework\3.6.4\lib\net462\pl\Microsoft.VisualStudio.TestPlatform.TestFramework.resources.dll">
+        <DestinationSubDirectory>pl\</DestinationSubDirectory>
+        <NuGetPackageId>MSTest.TestFramework</NuGetPackageId>
+        <NuGetPackageVersion>3.6.4</NuGetPackageVersion>
+      </ReferenceCopyLocalPaths>
+      <ReferenceCopyLocalPaths Include="C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\mstest.testframework\3.6.4\lib\net462\pt-BR\Microsoft.VisualStudio.TestPlatform.TestFramework.resources.dll">
+        <DestinationSubDirectory>pt-BR\</DestinationSubDirectory>
+        <NuGetPackageId>MSTest.TestFramework</NuGetPackageId>
+        <NuGetPackageVersion>3.6.4</NuGetPackageVersion>
+      </ReferenceCopyLocalPaths>
+      <ReferenceCopyLocalPaths Include="C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\mstest.testframework\3.6.4\lib\net462\ru\Microsoft.VisualStudio.TestPlatform.TestFramework.resources.dll">
+        <DestinationSubDirectory>ru\</DestinationSubDirectory>
+        <NuGetPackageId>MSTest.TestFramework</NuGetPackageId>
+        <NuGetPackageVersion>3.6.4</NuGetPackageVersion>
+      </ReferenceCopyLocalPaths>
+      <ReferenceCopyLocalPaths Include="C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\mstest.testframework\3.6.4\lib\net462\tr\Microsoft.VisualStudio.TestPlatform.TestFramework.resources.dll">
+        <DestinationSubDirectory>tr\</DestinationSubDirectory>
+        <NuGetPackageId>MSTest.TestFramework</NuGetPackageId>
+        <NuGetPackageVersion>3.6.4</NuGetPackageVersion>
+      </ReferenceCopyLocalPaths>
+      <ReferenceCopyLocalPaths Include="C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\mstest.testframework\3.6.4\lib\net462\zh-Hans\Microsoft.VisualStudio.TestPlatform.TestFramework.resources.dll">
+        <DestinationSubDirectory>zh-Hans\</DestinationSubDirectory>
+        <NuGetPackageId>MSTest.TestFramework</NuGetPackageId>
+        <NuGetPackageVersion>3.6.4</NuGetPackageVersion>
+      </ReferenceCopyLocalPaths>
+      <ReferenceCopyLocalPaths Include="C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\mstest.testframework\3.6.4\lib\net462\zh-Hant\Microsoft.VisualStudio.TestPlatform.TestFramework.resources.dll">
+        <DestinationSubDirectory>zh-Hant\</DestinationSubDirectory>
+        <NuGetPackageId>MSTest.TestFramework</NuGetPackageId>
+        <NuGetPackageVersion>3.6.4</NuGetPackageVersion>
+      </ReferenceCopyLocalPaths>
+      <ReferenceCopyLocalPaths Include="C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\system.buffers\4.5.1\lib\net461\System.Buffers.dll">
+        <DestinationSubDirectory />
+        <NuGetPackageId>System.Buffers</NuGetPackageId>
+        <NuGetPackageVersion>4.5.1</NuGetPackageVersion>
+      </ReferenceCopyLocalPaths>
+      <ReferenceCopyLocalPaths Include="C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\system.collections.immutable\1.5.0\lib\netstandard2.0\System.Collections.Immutable.dll">
+        <DestinationSubDirectory />
+        <NuGetPackageId>System.Collections.Immutable</NuGetPackageId>
+        <NuGetPackageVersion>1.5.0</NuGetPackageVersion>
+      </ReferenceCopyLocalPaths>
+      <ReferenceCopyLocalPaths Include="C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\system.diagnostics.diagnosticsource\5.0.0\lib\net46\System.Diagnostics.DiagnosticSource.dll">
+        <DestinationSubDirectory />
+        <NuGetPackageId>System.Diagnostics.DiagnosticSource</NuGetPackageId>
+        <NuGetPackageVersion>5.0.0</NuGetPackageVersion>
+      </ReferenceCopyLocalPaths>
+      <ReferenceCopyLocalPaths Include="C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\system.memory\4.5.5\lib\net461\System.Memory.dll">
+        <DestinationSubDirectory />
+        <NuGetPackageId>System.Memory</NuGetPackageId>
+        <NuGetPackageVersion>4.5.5</NuGetPackageVersion>
+      </ReferenceCopyLocalPaths>
+      <ReferenceCopyLocalPaths Include="C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\system.numerics.vectors\4.5.0\lib\net46\System.Numerics.Vectors.dll">
+        <DestinationSubDirectory />
+        <NuGetPackageId>System.Numerics.Vectors</NuGetPackageId>
+        <NuGetPackageVersion>4.5.0</NuGetPackageVersion>
+      </ReferenceCopyLocalPaths>
+      <ReferenceCopyLocalPaths Include="C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\system.reflection.metadata\1.6.0\lib\netstandard2.0\System.Reflection.Metadata.dll">
+        <DestinationSubDirectory />
+        <NuGetPackageId>System.Reflection.Metadata</NuGetPackageId>
+        <NuGetPackageVersion>1.6.0</NuGetPackageVersion>
+      </ReferenceCopyLocalPaths>
+      <ReferenceCopyLocalPaths Include="C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\system.runtime.compilerservices.unsafe\6.0.0\lib\net461\System.Runtime.CompilerServices.Unsafe.dll">
+        <DestinationSubDirectory />
+        <NuGetPackageId>System.Runtime.CompilerServices.Unsafe</NuGetPackageId>
+        <NuGetPackageVersion>6.0.0</NuGetPackageVersion>
+      </ReferenceCopyLocalPaths>
+      <ReferenceCopyLocalPaths Include="C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\system.text.encodings.web\8.0.0\lib\net462\System.Text.Encodings.Web.dll">
+        <DestinationSubDirectory />
+        <NuGetPackageId>System.Text.Encodings.Web</NuGetPackageId>
+        <NuGetPackageVersion>8.0.0</NuGetPackageVersion>
+      </ReferenceCopyLocalPaths>
+      <ReferenceCopyLocalPaths Include="C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\system.text.json\8.0.5\lib\net462\System.Text.Json.dll">
+        <DestinationSubDirectory />
+        <NuGetPackageId>System.Text.Json</NuGetPackageId>
+        <NuGetPackageVersion>8.0.5</NuGetPackageVersion>
+      </ReferenceCopyLocalPaths>
+      <ReferenceCopyLocalPaths Include="C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\system.threading.tasks.extensions\4.5.4\lib\net461\System.Threading.Tasks.Extensions.dll">
+        <DestinationSubDirectory />
+        <NuGetPackageId>System.Threading.Tasks.Extensions</NuGetPackageId>
+        <NuGetPackageVersion>4.5.4</NuGetPackageVersion>
+      </ReferenceCopyLocalPaths>
+      <ReferenceCopyLocalPaths Include="C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\p\system.valuetuple\4.5.0\lib\net47\System.ValueTuple.dll">
+        <DestinationSubDirectory />
+        <NuGetPackageId>System.ValueTuple</NuGetPackageId>
+        <NuGetPackageVersion>4.5.0</NuGetPackageVersion>
+      </ReferenceCopyLocalPaths>
+    </ItemGroup>
+  </Target>
+  <Import Project="C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\sdk\sdk\8.0.428\Sdks\Microsoft.NET.Sdk.WindowsDesktop\targets\Microsoft.WinFX.targets" Condition="'$(MSBuildProjectFullPath)' == 'C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\Libertix.csproj'" />
+</Project>

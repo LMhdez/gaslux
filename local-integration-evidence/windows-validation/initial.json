@@ -1,0 +1,27 @@
+{
+    "commands":  [
+                     {
+                         "output":  "msbuild : The term \u0027msbuild\u0027 is not recognized as the name of a cmdlet, function, script file, or operable program. \r\nCheck the spelling of the name, or if a path was included, verify that the path is correct and try again.\r\nAt line:2 char:570\r\n+ ...  /p:Configuration=Release \u0027/p:Platform=Any CPU\u0027\";Run={msbuild Liberti ...\r\n+                                                           ~~~~~~~\r\n    + CategoryInfo          : ObjectNotFound: (msbuild:String) [], CommandNotFoundException\r\n    + FullyQualifiedErrorId : CommandNotFoundException\r\n \r\n",
+                         "command":  "msbuild Libertix.sln /restore /m /p:Configuration=Release \u0027/p:Platform=Any CPU\u0027",
+                         "name":  "wpf-ci-build",
+                         "exit_code":  127
+                     },
+                     {
+                         "output":  "dotnet : The command could not be loaded, possibly because:\r\nAt line:2 char:937\r\n+ ... Tests\u0027;Run={dotnet test Libertix.Tests\\Libertix.Tests.csproj --config ...\r\n+                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~\r\n    + CategoryInfo          : NotSpecified: (The command cou...ssibly because::String) [], RemoteException\r\n    + FullyQualifiedErrorId : NativeCommandError\r\n \r\n  * You intended to execute a .NET application:\r\n      The application \u0027test\u0027 does not exist or is not a managed .dll or .exe.\r\n  * You intended to execute a .NET SDK command:\r\n      No .NET SDKs were found.\r\n\r\nDownload a .NET SDK:\r\nhttps://aka.ms/dotnet/download\r\n\r\nLearn about SDK resolution:\r\nhttps://aka.ms/dotnet/sdk-not-found\r\n",
+                         "command":  "dotnet test Libertix.Tests\\Libertix.Tests.csproj --configuration Release --no-restore --no-build --filter FullyQualifiedName~InstallationContractsTests|FullyQualifiedName~InstallationTargetTests|FullyQualifiedName~RuntimeContractTests",
+                         "name":  "dotnet-targeted-contracts",
+                         "exit_code":  -2147450725
+                     },
+                     {
+                         "output":  "Import-Module : The specified module \u0027Pester\u0027 with version \u00275.0.0\u0027 was not loaded because no valid module file was \r\nfound in any module directory.\r\nAt line:2 char:1460\r\n+ ... sThru\u0027;Run={Import-Module Pester -MinimumVersion 5.0.0 -ErrorAction S ...\r\n+                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~\r\n    + CategoryInfo          : ResourceUnavailable: (Pester:String) [Import-Module], FileNotFoundException\r\n    + FullyQualifiedErrorId : Modules_ModuleWithVersionNotFound,Microsoft.PowerShell.Commands.ImportModuleCommand\r\n \r\n",
+                         "command":  "Import-Module Pester -MinimumVersion 5.0.0 -ErrorAction Stop; Invoke-Pester -Path PowerShell.Tests\\InstallationContracts.Tests.ps1,PowerShell.Tests\\DistributionCapabilities.Tests.ps1,PowerShell.Tests\\StorageBaseline.Tests.ps1 -PassThru",
+                         "name":  "pester-required-version",
+                         "exit_code":  127
+                     }
+                 ],
+    "pester_installed":  [
+                             "3.4.0"
+                         ],
+    "ps_version":  "5.1.26100.10229",
+    "tree":  "6b1643fb7161d8ed99c63bf97800c2328f9a6c55"
+}

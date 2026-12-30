@@ -1,0 +1,235 @@
+﻿[95mPester v5.7.1[0m
+[95m
+[95mStarting discovery in 3 files.[0m
+[95mDiscovery found 99 tests in 763ms.[0m
+[95mRunning tests.[0m
+[95m
+[95mRunning tests from 'C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\bd\PowerShell.Tests\InstallationContracts.Tests.ps1'[0m
+[92mDescribing Separate physical allocation plan[0m
+[32m  [+] validates bios Windows with MBR secondary allocation[0m
+[90m 563ms (507ms|56ms)[0m
+[32m  [+] validates bios Windows with GPT secondary allocation[0m
+[90m 46ms (45ms|1ms)[0m
+[32m  [+] validates uefi Windows with MBR secondary allocation[0m
+[90m 66ms (64ms|2ms)[0m
+[32m  [+] validates uefi Windows with GPT secondary allocation[0m
+[90m 90ms (87ms|3ms)[0m
+[32m  [+] rejects invalid allocation field number[0m
+[90m 66ms (62ms|4ms)[0m
+[32m  [+] rejects invalid allocation field partitionTableId[0m
+[90m 41ms (38ms|2ms)[0m
+[32m  [+] rejects invalid allocation field partitionTableId[0m
+[90m 33ms (32ms|2ms)[0m
+[32m  [+] rejects invalid allocation field sourceDrive[0m
+[90m 43ms (40ms|3ms)[0m
+[32m  [+] rejects invalid allocation field sourceDrive[0m
+[90m 108ms (106ms|2ms)[0m
+[32m  [+] rejects invalid allocation field sourceVolumeId[0m
+[90m 36ms (35ms|1ms)[0m
+[32m  [+] rejects invalid allocation field sourceNtfsUuid[0m
+[90m 39ms (34ms|4ms)[0m
+[32m  [+] rejects invalid allocation field sourceNtfsUuid[0m
+[90m 46ms (44ms|2ms)[0m
+[32m  [+] rejects invalid allocation field sourceNtfsUuid[0m
+[90m 43ms (41ms|2ms)[0m
+[32m  [+] rejects invalid allocation field sourceNtfsUuid[0m
+[90m 40ms (38ms|2ms)[0m
+[32m  [+] rejects invalid allocation field sourceBitLockerState[0m
+[90m 60ms (59ms|1ms)[0m
+[32m  [+] rejects invalid allocation field logicalSectorSizeBytes[0m
+[90m 50ms (48ms|2ms)[0m
+[32m  [+] rejects invalid allocation field sourcePartition[0m
+[90m 65ms (60ms|5ms)[0m
+[32m  [+] rejects an extent calculated from C instead of the selected data volume[0m
+[90m 68ms (66ms|2ms)[0m
+[32m  [+] retains the online and offline shrink distinction on the selected data volume[0m
+[90m 59ms (57ms|2ms)[0m
+[32m  [+] does not allow a secondary allocation to be read as schema four[0m
+[90m 14ms (12ms|2ms)[0m
+[32m  [+] does not accept schema five without its separate allocation[0m
+[90m 17ms (14ms|3ms)[0m
+[0m
+[92mDescribing Atomic file publication[0m
+[32m  [+] replaces a complete document without temporary residue[0m
+[90m 57ms (52ms|5ms)[0m
+[32m  [+] retries while another Windows process briefly locks the destination[0m
+[90m 933ms (931ms|2ms)[0m
+[0m
+[92mDescribing Installation plan contract[0m
+[32m  [+] accepts an empty firmware authority array on UEFI without enrolled third-party certificates[0m
+[90m 49ms (40ms|9ms)[0m
+[32m  [+] rejects a null or scalar authority value instead of treating it as an array[0m
+[90m 45ms (43ms|2ms)[0m
+[32m  [+] rejects a null or scalar authority value instead of treating it as an array[0m
+[90m 38ms (37ms|1ms)[0m
+[32m  [+] rejects a null or scalar authority value instead of treating it as an array[0m
+[90m 23ms (21ms|2ms)[0m
+[32m  [+] accepts a BIOS Windows partition that also owns the boot files[0m
+[90m 54ms (52ms|2ms)[0m
+[32m  [+] still refuses a distinct BIOS boot partition that overlaps Windows[0m
+[90m 26ms (25ms|2ms)[0m
+[32m  [+] accepts non-overlapping UEFI Recovery before Windows[0m
+[90m 51ms (49ms|2ms)[0m
+[32m  [+] refuses allocating the whole Windows partition to Linux[0m
+[90m 42ms (41ms|2ms)[0m
+[32m  [+] accepts a complete valid plan[0m
+[90m 62ms (60ms|2ms)[0m
+[32m  [+] accepts a validated Windows preference migration manifest without secrets[0m
+[90m 75ms (66ms|8ms)[0m
+[32m  [+] rejects an enabled Windows preference migration with a variable bundle name[0m
+[90m 47ms (45ms|2ms)[0m
+[32m  [+] accepts the staging geometry selected for live offline resize[0m
+[90m 65ms (64ms|1ms)[0m
+[32m  [+] rejects an offline resize whose staging offset uses the final extent[0m
+[90m 34ms (33ms|1ms)[0m
+[32m  [+] accepts a UEFI plan while verified decryption is still pending[0m
+[90m 56ms (54ms|2ms)[0m
+[32m  [+] rejects pending BitLocker decryption in a BIOS plan[0m
+[90m 50ms (49ms|1ms)[0m
+[32m  [+] rejects an unknown Windows BitLocker state[0m
+[90m 54ms (53ms|1ms)[0m
+[32m  [+] rejects an unknown root property[0m
+[90m 19ms (15ms|4ms)[0m
+[32m  [+] rejects an unknown nested property[0m
+[90m 35ms (34ms|1ms)[0m
+[32m  [+] rejects an unknown distribution Secure Boot authority[0m
+[90m 25ms (24ms|2ms)[0m
+[32m  [+] rejects a Debian or Ubuntu reserved Linux username[0m
+[90m 39ms (37ms|2ms)[0m
+[32m  [+] rejects trusted UEFI authorities in a BIOS plan[0m
+[90m 106ms (104ms|2ms)[0m
+[32m  [+] rejects Windows paths on another drive[0m
+[90m 104ms (101ms|2ms)[0m
+[32m  [+] rejects mixed-separator traversal in recovery paths[0m
+[90m 76ms (74ms|2ms)[0m
+[32m  [+] requires the account secret under the recovery root[0m
+[90m 66ms (65ms|2ms)[0m
+[91m  [-] accepts consistent Windows paths on a non-C system drive[0m
+[90m 126ms (123ms|4ms)[0m
+[91m   Expected no exception to be thrown, but an exception "Cannot find drive. A drive with the name 'D' does not exist." was thrown from 
+C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\bd\Scripts\modules\Libertix.InstallationPlan.psm1:943 char:37
+[91m       + ... wordHashPath = Join-Path ([string]$recoveryRoot) "account-secret.env"
+[91m       +                    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~.
+[91m   at { Assert-LibertixInstallationPlan -Plan $plan } | Should -Not -Throw, 
+C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\bd\PowerShell.Tests\InstallationContracts.Tests.ps1:432
+[91m   at <ScriptBlock>, C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\bd\PowerShell.Tests\InstallationContracts.Tests.ps1:432[0m
+[0m
+[92mDescribing Installation state ordering[0m
+[32m  [+] rejects a step outside the ordered prefix[0m
+[90m 221ms (208ms|13ms)[0m
+[32m  [+] rejects successful completion before every required step[0m
+[90m 173ms (171ms|2ms)[0m
+[32m  [+] rejects forged incomplete terminal states[0m
+[90m 68ms (66ms|2ms)[0m
+[32m  [+] allows an explicit rollback after successful installation[0m
+[90m 99ms (98ms|1ms)[0m
+[32m  [+] completes a post-install rollback after every applicable compensation[0m
+[90m 1.04s (1.03s|1ms)[0m
+[32m  [+] rejects an unknown persisted state property[0m
+[90m 48ms (46ms|2ms)[0m
+[32m  [+] validates progress in a newly created ordered state[0m
+[90m 61ms (60ms|2ms)[0m
+[0m
+[92mDescribing Legacy distribution backend gate[0m
+[32m  [+] accepts the two existing backend identities: mint[0m
+[90m 79ms (72ms|7ms)[0m
+[32m  [+] accepts the two existing backend identities: zorin[0m
+[90m 53ms (50ms|3ms)[0m
+[32m  [+] rejects an unapproved backend identity: mint/zorin[0m
+[90m 28ms (26ms|2ms)[0m
+[32m  [+] rejects an unapproved backend identity: cachyos/cachyos[0m
+[90m 18ms (14ms|4ms)[0m
+[32m  [+] rejects an unapproved backend identity: popos/pop[0m
+[90m 18ms (16ms|2ms)[0m
+[32m  [+] rejects an unapproved backend identity: bazzite/bazzite[0m
+[90m 23ms (20ms|3ms)[0m
+[32m  [+] rejects an unapproved backend identity: q4os/q4os[0m
+[90m 20ms (17ms|2ms)[0m
+[95m
+[95mRunning tests from 'C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\bd\PowerShell.Tests\DistributionCapabilities.Tests.ps1'[0m
+[92mDescribing Signed catalog capability semantics[0m
+[32m  [+] allows released Mint and Zorin without changing their backend[0m
+[90m 53ms (43ms|9ms)[0m
+[32m  [+] rejects experimental release status for cachyos[0m
+[90m 16ms (14ms|2ms)[0m
+[32m  [+] rejects experimental release status for popos[0m
+[90m 8ms (6ms|2ms)[0m
+[32m  [+] rejects experimental release status for q4os[0m
+[90m 16ms (14ms|1ms)[0m
+[32m  [+] rejects experimental release status for bazzite[0m
+[90m 21ms (19ms|2ms)[0m
+[32m  [+] rejects experimental release status for nobara[0m
+[90m 16ms (14ms|3ms)[0m
+[32m  [+] rejects JSON boolean version for released and experimental capabilities[0m
+[90m 24ms (22ms|2ms)[0m
+[32m  [+] rejects Bazzite BIOS/MBR[0m
+[90m 14ms (12ms|2ms)[0m
+[32m  [+] rejects mismatched identity even if the backend has a known name[0m
+[90m 11ms (9ms|2ms)[0m
+[95m
+[95mRunning tests from 'C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\bd\PowerShell.Tests\StorageBaseline.Tests.ps1'[0m
+[92mDescribing Product storage inventory and uninstall boundary[0m
+[32m  [+] captures all visible disks but does not query a removed unrelated disk during uninstall[0m
+[90m 2.08s (2.07s|6ms)[0m
+[32m  [+] never overwrites the original inventory on retry[0m
+[90m 218ms (210ms|7ms)[0m
+[32m  [+] refuses an affected disk missing before uninstall[0m
+[90m 222ms (221ms|1ms)[0m
+[32m  [+] refuses an affected disk that became read-only before uninstall[0m
+[90m 148ms (146ms|2ms)[0m
+[32m  [+] records an unreadable unrelated medium without blocking the installation[0m
+[90m 248ms (243ms|6ms)[0m
+[32m  [+] refuses a changed OEM partition field Offset[0m
+[90m 213ms (208ms|5ms)[0m
+[32m  [+] refuses a changed OEM partition field Size[0m
+[90m 166ms (164ms|2ms)[0m
+[32m  [+] refuses a changed OEM partition field Guid[0m
+[90m 217ms (216ms|2ms)[0m
+[32m  [+] refuses a changed OEM partition field GptType[0m
+[90m 220ms (216ms|4ms)[0m
+[32m  [+] refuses a changed OEM partition field IsHidden[0m
+[90m 185ms (180ms|5ms)[0m
+[32m  [+] refuses a changed OEM partition field IsReadOnly[0m
+[90m 294ms (290ms|4ms)[0m
+[32m  [+] refuses a changed OEM partition field NoDefaultDriveLetter[0m
+[90m 372ms (368ms|4ms)[0m
+[32m  [+] accepts partition renumbering without accepting a moved partition[0m
+[90m 310ms (304ms|6ms)[0m
+[32m  [+] allows only the planned Linux extent before rollback and requires its absence afterwards[0m
+[90m 492ms (490ms|2ms)[0m
+[32m  [+] verifies the secondary source independently of Windows[0m
+[90m 741ms (728ms|14ms)[0m
+[32m  [+] refuses a source filesystem replaced without changing its partition geometry[0m
+[90m 236ms (234ms|1ms)[0m
+[32m  [+] accepts only the exact new MBR logical container and rejects it after restoration[0m
+[90m 322ms (319ms|2ms)[0m
+[32m  [+] uses the observed MBR offset online and the final offset offline (windows-online)[0m
+[90m 256ms (253ms|2ms)[0m
+[32m  [+] uses the observed MBR offset online and the final offset offline (live-offline)[0m
+[90m 264ms (259ms|5ms)[0m
+[32m  [+] refuses overlapping GPT partitions before publishing recovery evidence[0m
+[90m 131ms (127ms|4ms)[0m
+[32m  [+] refuses duplicate GPT partition GUIDs before publishing recovery evidence[0m
+[90m 109ms (108ms|1ms)[0m
+[32m  [+] refuses a missing GPT partition GUID before publishing recovery evidence[0m
+[90m 105ms (104ms|1ms)[0m
+[32m  [+] refuses forged duplicate numbers in the persisted inventory[0m
+[90m 149ms (147ms|2ms)[0m
+[32m  [+] refuses an aliased number in current partitions but allows unique renumbering[0m
+[90m 159ms (155ms|5ms)[0m
+[32m  [+] refuses an out-of-bounds extent in persisted recovery evidence[0m
+[90m 136ms (132ms|4ms)[0m
+[32m  [+] refuses an unaligned GPT extent in the live observation[0m
+[90m 179ms (174ms|5ms)[0m
+[32m  [+] accepts and preserves an existing fifth GPT partition[0m
+[90m 200ms (198ms|2ms)[0m
+[32m  [+] refuses unsupported disk geometry before saving the baseline[0m
+[90m 94ms (91ms|2ms)[0m
+[97mTests completed in 17.87s[0m
+[97mTests Passed: 98, [0m
+[91mFailed: 1, [0m
+[90mSkipped: 0, [0m
+[90mInconclusive: 0, [0m
+[37m[0m
+[90mNotRun: 0[0m
+

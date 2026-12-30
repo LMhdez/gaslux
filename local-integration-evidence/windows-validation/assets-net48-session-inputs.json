@@ -1,0 +1,1104 @@
+{
+  "target_file": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\local-integration-evidence\\windows-validation\\assets-net48-session.targets",
+  "target_sha256": "cb262e7eeb4236e281193062e8caff9bdf6b5d7bc8c6e45ae4abf6a6b01f93e9",
+  "projects": [
+    {
+      "project": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\Libertix.csproj",
+      "assets_file": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\obj\\project.assets.json",
+      "assets_sha256": "ba05575f3e4d4d79822409b19f1c2f6e6cdc7e025373fe24f66ca8f6c716b417",
+      "target": ".NETFramework,Version=v4.8",
+      "compile_files": [
+        {
+          "package": "CryptSharpOfficial/2.1.0",
+          "path": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\p\\cryptsharpofficial\\2.1.0\\lib\\CryptSharp.dll",
+          "sha256": "1c36df361a3fc2b7234224f5b79c1095d0ff25a3876a9690d8e932a441ffe767"
+        },
+        {
+          "package": "Microsoft.Bcl.AsyncInterfaces/8.0.0",
+          "path": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\p\\microsoft.bcl.asyncinterfaces\\8.0.0\\lib\\net462\\Microsoft.Bcl.AsyncInterfaces.dll",
+          "sha256": "80678203bd0203a6594f4e330b22543c0de5059382bb1c9334b7868b8f31b1bc"
+        },
+        {
+          "package": "System.Buffers/4.5.1",
+          "path": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\p\\system.buffers\\4.5.1\\ref\\net45\\System.Buffers.dll",
+          "sha256": "6f80d131c025f960c5ad1e224fb73677abb83198d759ecbdecc115650b356f09"
+        },
+        {
+          "package": "System.Memory/4.5.5",
+          "path": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\p\\system.memory\\4.5.5\\lib\\net461\\System.Memory.dll",
+          "sha256": "bf3fb84664f4097f1a8a9bc71a51dcf8cf1a905d4080a4d290da1730866e856f"
+        },
+        {
+          "package": "System.Numerics.Vectors/4.5.0",
+          "path": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\p\\system.numerics.vectors\\4.5.0\\ref\\net46\\System.Numerics.Vectors.dll",
+          "sha256": "6ade595b1b09778a2bbfb0c0935e2583029c8cd90798766ae41fcb4a0bc2e918"
+        },
+        {
+          "package": "System.Runtime.CompilerServices.Unsafe/6.0.0",
+          "path": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\p\\system.runtime.compilerservices.unsafe\\6.0.0\\lib\\net461\\System.Runtime.CompilerServices.Unsafe.dll",
+          "sha256": "37768488e8ef45729bc7d9a2677633c6450042975bb96516e186da6cb9cd0dcf"
+        },
+        {
+          "package": "System.Text.Encodings.Web/8.0.0",
+          "path": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\p\\system.text.encodings.web\\8.0.0\\lib\\net462\\System.Text.Encodings.Web.dll",
+          "sha256": "e9c4f5eed186cb129c527c4b8d67d163ea2f2396e9d8b96e30b5e7c12203ce84"
+        },
+        {
+          "package": "System.Text.Json/8.0.5",
+          "path": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\p\\system.text.json\\8.0.5\\lib\\net462\\System.Text.Json.dll",
+          "sha256": "86c3f263ae9b4469ab1266c80471087082447eb4a38e6b97bf5e84de15c07a1d"
+        },
+        {
+          "package": "System.Threading.Tasks.Extensions/4.5.4",
+          "path": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\p\\system.threading.tasks.extensions\\4.5.4\\lib\\net461\\System.Threading.Tasks.Extensions.dll",
+          "sha256": "4f81ffd0dc7204db75afc35ea4291769b07c440592f28894260eea76626a23c6"
+        },
+        {
+          "package": "System.ValueTuple/4.5.0",
+          "path": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\p\\system.valuetuple\\4.5.0\\ref\\net47\\System.ValueTuple.dll",
+          "sha256": "48f394668836de87949c256467d826daa6f779f5d39f9158f0ac6cb8a7924c2d"
+        }
+      ],
+      "runtime_files": [
+        {
+          "package": "CryptSharpOfficial/2.1.0",
+          "path": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\p\\cryptsharpofficial\\2.1.0\\lib\\CryptSharp.dll",
+          "kind": "runtime",
+          "destination": "CryptSharp.dll",
+          "sha256": "1c36df361a3fc2b7234224f5b79c1095d0ff25a3876a9690d8e932a441ffe767"
+        },
+        {
+          "package": "Microsoft.Bcl.AsyncInterfaces/8.0.0",
+          "path": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\p\\microsoft.bcl.asyncinterfaces\\8.0.0\\lib\\net462\\Microsoft.Bcl.AsyncInterfaces.dll",
+          "kind": "runtime",
+          "destination": "Microsoft.Bcl.AsyncInterfaces.dll",
+          "sha256": "80678203bd0203a6594f4e330b22543c0de5059382bb1c9334b7868b8f31b1bc"
+        },
+        {
+          "package": "System.Buffers/4.5.1",
+          "path": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\p\\system.buffers\\4.5.1\\lib\\net461\\System.Buffers.dll",
+          "kind": "runtime",
+          "destination": "System.Buffers.dll",
+          "sha256": "accccfbe45d9f08ffeed9916e37b33e98c65be012cfff6e7fa7b67210ce1fefb"
+        },
+        {
+          "package": "System.Memory/4.5.5",
+          "path": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\p\\system.memory\\4.5.5\\lib\\net461\\System.Memory.dll",
+          "kind": "runtime",
+          "destination": "System.Memory.dll",
+          "sha256": "bf3fb84664f4097f1a8a9bc71a51dcf8cf1a905d4080a4d290da1730866e856f"
+        },
+        {
+          "package": "System.Numerics.Vectors/4.5.0",
+          "path": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\p\\system.numerics.vectors\\4.5.0\\lib\\net46\\System.Numerics.Vectors.dll",
+          "kind": "runtime",
+          "destination": "System.Numerics.Vectors.dll",
+          "sha256": "1d3ef8698281e7cf7371d1554afef5872b39f96c26da772210a33da041ba1183"
+        },
+        {
+          "package": "System.Runtime.CompilerServices.Unsafe/6.0.0",
+          "path": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\p\\system.runtime.compilerservices.unsafe\\6.0.0\\lib\\net461\\System.Runtime.CompilerServices.Unsafe.dll",
+          "kind": "runtime",
+          "destination": "System.Runtime.CompilerServices.Unsafe.dll",
+          "sha256": "37768488e8ef45729bc7d9a2677633c6450042975bb96516e186da6cb9cd0dcf"
+        },
+        {
+          "package": "System.Text.Encodings.Web/8.0.0",
+          "path": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\p\\system.text.encodings.web\\8.0.0\\lib\\net462\\System.Text.Encodings.Web.dll",
+          "kind": "runtime",
+          "destination": "System.Text.Encodings.Web.dll",
+          "sha256": "e9c4f5eed186cb129c527c4b8d67d163ea2f2396e9d8b96e30b5e7c12203ce84"
+        },
+        {
+          "package": "System.Text.Json/8.0.5",
+          "path": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\p\\system.text.json\\8.0.5\\lib\\net462\\System.Text.Json.dll",
+          "kind": "runtime",
+          "destination": "System.Text.Json.dll",
+          "sha256": "86c3f263ae9b4469ab1266c80471087082447eb4a38e6b97bf5e84de15c07a1d"
+        },
+        {
+          "package": "System.Threading.Tasks.Extensions/4.5.4",
+          "path": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\p\\system.threading.tasks.extensions\\4.5.4\\lib\\net461\\System.Threading.Tasks.Extensions.dll",
+          "kind": "runtime",
+          "destination": "System.Threading.Tasks.Extensions.dll",
+          "sha256": "4f81ffd0dc7204db75afc35ea4291769b07c440592f28894260eea76626a23c6"
+        },
+        {
+          "package": "System.ValueTuple/4.5.0",
+          "path": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\p\\system.valuetuple\\4.5.0\\lib\\net47\\System.ValueTuple.dll",
+          "kind": "runtime",
+          "destination": "System.ValueTuple.dll",
+          "sha256": "e905d102585b22c6df04f219af5cbdbfa7bc165979e9788b62df6dcc165e10f4"
+        }
+      ],
+      "framework_assemblies": [
+        "System",
+        "System.Numerics",
+        "mscorlib"
+      ],
+      "project_reference_handling": "Existing ProjectReference items remain unchanged; placeholder compile/runtime entries not injected."
+    },
+    {
+      "project": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\Libertix.Tests\\Libertix.Tests.csproj",
+      "assets_file": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\Libertix.Tests\\obj\\project.assets.json",
+      "assets_sha256": "cd890a25ffe3e24b813274f7828fc22d85bd859b79fd96f8d0e4a1770104bd86",
+      "target": ".NETFramework,Version=v4.8",
+      "compile_files": [
+        {
+          "package": "CryptSharpOfficial/2.1.0",
+          "path": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\p\\cryptsharpofficial\\2.1.0\\lib\\CryptSharp.dll",
+          "sha256": "1c36df361a3fc2b7234224f5b79c1095d0ff25a3876a9690d8e932a441ffe767"
+        },
+        {
+          "package": "Microsoft.ApplicationInsights/2.22.0",
+          "path": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\p\\microsoft.applicationinsights\\2.22.0\\lib\\net46\\Microsoft.ApplicationInsights.dll",
+          "sha256": "dd0951ad341e6ee453d0cc40ee4ff4969848885ea773d7a282a862abf7abf159"
+        },
+        {
+          "package": "Microsoft.Bcl.AsyncInterfaces/8.0.0",
+          "path": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\p\\microsoft.bcl.asyncinterfaces\\8.0.0\\lib\\net462\\Microsoft.Bcl.AsyncInterfaces.dll",
+          "sha256": "80678203bd0203a6594f4e330b22543c0de5059382bb1c9334b7868b8f31b1bc"
+        },
+        {
+          "package": "Microsoft.CodeCoverage/17.12.0",
+          "path": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\p\\microsoft.codecoverage\\17.12.0\\lib\\net462\\Microsoft.VisualStudio.CodeCoverage.Shim.dll",
+          "sha256": "4a7fbeadef061669f6d52c45cc3ef9e6b4b97f2f10a9c84a7a98102b5f557675"
+        },
+        {
+          "package": "Microsoft.Testing.Extensions.Telemetry/1.4.3",
+          "path": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\p\\microsoft.testing.extensions.telemetry\\1.4.3\\lib\\netstandard2.0\\Microsoft.Testing.Extensions.Telemetry.dll",
+          "sha256": "99d9eb8248f436df786bef555521b27a048c8a8cad8409c64d3b01355a1505d4"
+        },
+        {
+          "package": "Microsoft.Testing.Extensions.TrxReport.Abstractions/1.4.3",
+          "path": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\p\\microsoft.testing.extensions.trxreport.abstractions\\1.4.3\\lib\\netstandard2.0\\Microsoft.Testing.Extensions.TrxReport.Abstractions.dll",
+          "sha256": "f02dff80c83040f532ed29bae62cb5ec1ec48abff383530341e23a0be50fa77a"
+        },
+        {
+          "package": "Microsoft.Testing.Extensions.VSTestBridge/1.4.3",
+          "path": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\p\\microsoft.testing.extensions.vstestbridge\\1.4.3\\lib\\netstandard2.0\\Microsoft.Testing.Extensions.VSTestBridge.dll",
+          "sha256": "6f81489dd9f65c12559876a80b266c6dacf6ab8060c9b47af4ab25585f407397"
+        },
+        {
+          "package": "Microsoft.Testing.Platform/1.4.3",
+          "path": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\p\\microsoft.testing.platform\\1.4.3\\lib\\netstandard2.0\\Microsoft.Testing.Platform.dll",
+          "sha256": "cef5107f4dc32056115a6e456d461a04c8e1c83c583e36b8cb81084a3016cfe0"
+        },
+        {
+          "package": "Microsoft.Testing.Platform.MSBuild/1.4.3",
+          "path": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\p\\microsoft.testing.platform.msbuild\\1.4.3\\lib\\netstandard2.0\\Microsoft.Testing.Platform.MSBuild.dll",
+          "sha256": "308613ced01d9023981de257303baa4ffa8d6f08d3655d9b7b42347fe661dbe4"
+        },
+        {
+          "package": "Microsoft.TestPlatform.ObjectModel/17.11.1",
+          "path": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\p\\microsoft.testplatform.objectmodel\\17.11.1\\lib\\net462\\Microsoft.TestPlatform.CoreUtilities.dll",
+          "sha256": "99f4ceb9121f0e6a4e634e082bf666249464e42bdd816fc91869ded8d368867a"
+        },
+        {
+          "package": "Microsoft.TestPlatform.ObjectModel/17.11.1",
+          "path": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\p\\microsoft.testplatform.objectmodel\\17.11.1\\lib\\net462\\Microsoft.TestPlatform.PlatformAbstractions.dll",
+          "sha256": "972010faff9e0f7e8c35df4662ce4cfc0a882fd688e3d4e0ab2824873ef4eb31"
+        },
+        {
+          "package": "Microsoft.TestPlatform.ObjectModel/17.11.1",
+          "path": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\p\\microsoft.testplatform.objectmodel\\17.11.1\\lib\\net462\\Microsoft.VisualStudio.TestPlatform.ObjectModel.dll",
+          "sha256": "157f1b3c0681f63db814e670738d881a57aa861ab0791baf094ab9aaf16a8024"
+        },
+        {
+          "package": "MSTest.TestFramework/3.6.4",
+          "path": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\p\\mstest.testframework\\3.6.4\\lib\\net462\\Microsoft.VisualStudio.TestPlatform.TestFramework.Extensions.dll",
+          "sha256": "76056f7ba7c05172c6c0a443169726d314ce1d00154130ab345fc5eca616f99a"
+        },
+        {
+          "package": "MSTest.TestFramework/3.6.4",
+          "path": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\p\\mstest.testframework\\3.6.4\\lib\\net462\\Microsoft.VisualStudio.TestPlatform.TestFramework.dll",
+          "sha256": "aef63b6da3ed4471cd50834c26bf1468cf7ec0161fca7c2015ac860170c6c48f"
+        },
+        {
+          "package": "System.Buffers/4.5.1",
+          "path": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\p\\system.buffers\\4.5.1\\ref\\net45\\System.Buffers.dll",
+          "sha256": "6f80d131c025f960c5ad1e224fb73677abb83198d759ecbdecc115650b356f09"
+        },
+        {
+          "package": "System.Collections.Immutable/1.5.0",
+          "path": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\p\\system.collections.immutable\\1.5.0\\lib\\netstandard2.0\\System.Collections.Immutable.dll",
+          "sha256": "2f05a2c489c2d30a6cca346d4ce184323d70eb4f5afa6bed34d5800274444e57"
+        },
+        {
+          "package": "System.Diagnostics.DiagnosticSource/5.0.0",
+          "path": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\p\\system.diagnostics.diagnosticsource\\5.0.0\\lib\\net46\\System.Diagnostics.DiagnosticSource.dll",
+          "sha256": "599a79d25958eae655ddae7337477d16ebc4f013b6896bbd60719c85b37db88c"
+        },
+        {
+          "package": "System.Memory/4.5.5",
+          "path": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\p\\system.memory\\4.5.5\\lib\\net461\\System.Memory.dll",
+          "sha256": "bf3fb84664f4097f1a8a9bc71a51dcf8cf1a905d4080a4d290da1730866e856f"
+        },
+        {
+          "package": "System.Numerics.Vectors/4.5.0",
+          "path": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\p\\system.numerics.vectors\\4.5.0\\ref\\net46\\System.Numerics.Vectors.dll",
+          "sha256": "6ade595b1b09778a2bbfb0c0935e2583029c8cd90798766ae41fcb4a0bc2e918"
+        },
+        {
+          "package": "System.Reflection.Metadata/1.6.0",
+          "path": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\p\\system.reflection.metadata\\1.6.0\\lib\\netstandard2.0\\System.Reflection.Metadata.dll",
+          "sha256": "2e180767f1415cb5bbed14450e1d4003cf56a9da6aeaf91ce969a4b9d2a54314"
+        },
+        {
+          "package": "System.Runtime.CompilerServices.Unsafe/6.0.0",
+          "path": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\p\\system.runtime.compilerservices.unsafe\\6.0.0\\lib\\net461\\System.Runtime.CompilerServices.Unsafe.dll",
+          "sha256": "37768488e8ef45729bc7d9a2677633c6450042975bb96516e186da6cb9cd0dcf"
+        },
+        {
+          "package": "System.Text.Encodings.Web/8.0.0",
+          "path": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\p\\system.text.encodings.web\\8.0.0\\lib\\net462\\System.Text.Encodings.Web.dll",
+          "sha256": "e9c4f5eed186cb129c527c4b8d67d163ea2f2396e9d8b96e30b5e7c12203ce84"
+        },
+        {
+          "package": "System.Text.Json/8.0.5",
+          "path": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\p\\system.text.json\\8.0.5\\lib\\net462\\System.Text.Json.dll",
+          "sha256": "86c3f263ae9b4469ab1266c80471087082447eb4a38e6b97bf5e84de15c07a1d"
+        },
+        {
+          "package": "System.Threading.Tasks.Extensions/4.5.4",
+          "path": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\p\\system.threading.tasks.extensions\\4.5.4\\lib\\net461\\System.Threading.Tasks.Extensions.dll",
+          "sha256": "4f81ffd0dc7204db75afc35ea4291769b07c440592f28894260eea76626a23c6"
+        },
+        {
+          "package": "System.ValueTuple/4.5.0",
+          "path": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\p\\system.valuetuple\\4.5.0\\ref\\net47\\System.ValueTuple.dll",
+          "sha256": "48f394668836de87949c256467d826daa6f779f5d39f9158f0ac6cb8a7924c2d"
+        }
+      ],
+      "runtime_files": [
+        {
+          "package": "CryptSharpOfficial/2.1.0",
+          "path": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\p\\cryptsharpofficial\\2.1.0\\lib\\CryptSharp.dll",
+          "kind": "runtime",
+          "destination": "CryptSharp.dll",
+          "sha256": "1c36df361a3fc2b7234224f5b79c1095d0ff25a3876a9690d8e932a441ffe767"
+        },
+        {
+          "package": "Microsoft.ApplicationInsights/2.22.0",
+          "path": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\p\\microsoft.applicationinsights\\2.22.0\\lib\\net46\\Microsoft.ApplicationInsights.dll",
+          "kind": "runtime",
+          "destination": "Microsoft.ApplicationInsights.dll",
+          "sha256": "dd0951ad341e6ee453d0cc40ee4ff4969848885ea773d7a282a862abf7abf159"
+        },
+        {
+          "package": "Microsoft.Bcl.AsyncInterfaces/8.0.0",
+          "path": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\p\\microsoft.bcl.asyncinterfaces\\8.0.0\\lib\\net462\\Microsoft.Bcl.AsyncInterfaces.dll",
+          "kind": "runtime",
+          "destination": "Microsoft.Bcl.AsyncInterfaces.dll",
+          "sha256": "80678203bd0203a6594f4e330b22543c0de5059382bb1c9334b7868b8f31b1bc"
+        },
+        {
+          "package": "Microsoft.CodeCoverage/17.12.0",
+          "path": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\p\\microsoft.codecoverage\\17.12.0\\lib\\net462\\Microsoft.VisualStudio.CodeCoverage.Shim.dll",
+          "kind": "runtime",
+          "destination": "Microsoft.VisualStudio.CodeCoverage.Shim.dll",
+          "sha256": "4a7fbeadef061669f6d52c45cc3ef9e6b4b97f2f10a9c84a7a98102b5f557675"
+        },
+        {
+          "package": "Microsoft.Testing.Extensions.Telemetry/1.4.3",
+          "path": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\p\\microsoft.testing.extensions.telemetry\\1.4.3\\lib\\netstandard2.0\\Microsoft.Testing.Extensions.Telemetry.dll",
+          "kind": "runtime",
+          "destination": "Microsoft.Testing.Extensions.Telemetry.dll",
+          "sha256": "99d9eb8248f436df786bef555521b27a048c8a8cad8409c64d3b01355a1505d4"
+        },
+        {
+          "package": "Microsoft.Testing.Extensions.Telemetry/1.4.3",
+          "path": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\p\\microsoft.testing.extensions.telemetry\\1.4.3\\lib\\netstandard2.0\\cs\\Microsoft.Testing.Extensions.Telemetry.resources.dll",
+          "kind": "resource",
+          "destination": "cs\\Microsoft.Testing.Extensions.Telemetry.resources.dll",
+          "sha256": "ec10c691807cfb33ba7c05394ab1ce722ea1e3221f6d36ac5fae0b1f0e47bca2"
+        },
+        {
+          "package": "Microsoft.Testing.Extensions.Telemetry/1.4.3",
+          "path": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\p\\microsoft.testing.extensions.telemetry\\1.4.3\\lib\\netstandard2.0\\de\\Microsoft.Testing.Extensions.Telemetry.resources.dll",
+          "kind": "resource",
+          "destination": "de\\Microsoft.Testing.Extensions.Telemetry.resources.dll",
+          "sha256": "822f8b3f1601498d36cbf8e50e5e6639dce15194a66913ccfdbfef15f136938f"
+        },
+        {
+          "package": "Microsoft.Testing.Extensions.Telemetry/1.4.3",
+          "path": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\p\\microsoft.testing.extensions.telemetry\\1.4.3\\lib\\netstandard2.0\\es\\Microsoft.Testing.Extensions.Telemetry.resources.dll",
+          "kind": "resource",
+          "destination": "es\\Microsoft.Testing.Extensions.Telemetry.resources.dll",
+          "sha256": "357137a0a8bb3ebc38302a068784e64d4a135dbb7770764137b475ea6e493e2e"
+        },
+        {
+          "package": "Microsoft.Testing.Extensions.Telemetry/1.4.3",
+          "path": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\p\\microsoft.testing.extensions.telemetry\\1.4.3\\lib\\netstandard2.0\\fr\\Microsoft.Testing.Extensions.Telemetry.resources.dll",
+          "kind": "resource",
+          "destination": "fr\\Microsoft.Testing.Extensions.Telemetry.resources.dll",
+          "sha256": "563447a832b3fd359d5acdb37bfaff1dff09702825e0ea76ea4c38e90a69fb14"
+        },
+        {
+          "package": "Microsoft.Testing.Extensions.Telemetry/1.4.3",
+          "path": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\p\\microsoft.testing.extensions.telemetry\\1.4.3\\lib\\netstandard2.0\\it\\Microsoft.Testing.Extensions.Telemetry.resources.dll",
+          "kind": "resource",
+          "destination": "it\\Microsoft.Testing.Extensions.Telemetry.resources.dll",
+          "sha256": "377703c4bf17b0aaf45684709e0d922917d4b484940548cd66ac59f9206f7f5c"
+        },
+        {
+          "package": "Microsoft.Testing.Extensions.Telemetry/1.4.3",
+          "path": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\p\\microsoft.testing.extensions.telemetry\\1.4.3\\lib\\netstandard2.0\\ja\\Microsoft.Testing.Extensions.Telemetry.resources.dll",
+          "kind": "resource",
+          "destination": "ja\\Microsoft.Testing.Extensions.Telemetry.resources.dll",
+          "sha256": "d569a96fbc11e7891ec0da866fb2cde8e078b578501a15b8072ed2ba3810aaf7"
+        },
+        {
+          "package": "Microsoft.Testing.Extensions.Telemetry/1.4.3",
+          "path": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\p\\microsoft.testing.extensions.telemetry\\1.4.3\\lib\\netstandard2.0\\ko\\Microsoft.Testing.Extensions.Telemetry.resources.dll",
+          "kind": "resource",
+          "destination": "ko\\Microsoft.Testing.Extensions.Telemetry.resources.dll",
+          "sha256": "82a4f8855a9e6765c234bd03e5c18860280f9bdf0debc93ab8fd4637ab3eb95d"
+        },
+        {
+          "package": "Microsoft.Testing.Extensions.Telemetry/1.4.3",
+          "path": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\p\\microsoft.testing.extensions.telemetry\\1.4.3\\lib\\netstandard2.0\\pl\\Microsoft.Testing.Extensions.Telemetry.resources.dll",
+          "kind": "resource",
+          "destination": "pl\\Microsoft.Testing.Extensions.Telemetry.resources.dll",
+          "sha256": "a05caa64243eb77f6500b9d9287c3d89a22b2d97eb0957682a1f1f63c9b34e09"
+        },
+        {
+          "package": "Microsoft.Testing.Extensions.Telemetry/1.4.3",
+          "path": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\p\\microsoft.testing.extensions.telemetry\\1.4.3\\lib\\netstandard2.0\\pt-BR\\Microsoft.Testing.Extensions.Telemetry.resources.dll",
+          "kind": "resource",
+          "destination": "pt-BR\\Microsoft.Testing.Extensions.Telemetry.resources.dll",
+          "sha256": "dec54297128e24bd8a4007225ec77ef8cce483a0cabd022d936fedfcfd78ad0b"
+        },
+        {
+          "package": "Microsoft.Testing.Extensions.Telemetry/1.4.3",
+          "path": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\p\\microsoft.testing.extensions.telemetry\\1.4.3\\lib\\netstandard2.0\\ru\\Microsoft.Testing.Extensions.Telemetry.resources.dll",
+          "kind": "resource",
+          "destination": "ru\\Microsoft.Testing.Extensions.Telemetry.resources.dll",
+          "sha256": "e5b69db6153064ec99d931c3cab1685b1da84f7cfd1fbb872f17afcd325539ad"
+        },
+        {
+          "package": "Microsoft.Testing.Extensions.Telemetry/1.4.3",
+          "path": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\p\\microsoft.testing.extensions.telemetry\\1.4.3\\lib\\netstandard2.0\\tr\\Microsoft.Testing.Extensions.Telemetry.resources.dll",
+          "kind": "resource",
+          "destination": "tr\\Microsoft.Testing.Extensions.Telemetry.resources.dll",
+          "sha256": "876fb14f0d09aab826935e1561a17700ba52afb0d15d94f8e7952e35073d1bb7"
+        },
+        {
+          "package": "Microsoft.Testing.Extensions.Telemetry/1.4.3",
+          "path": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\p\\microsoft.testing.extensions.telemetry\\1.4.3\\lib\\netstandard2.0\\zh-Hans\\Microsoft.Testing.Extensions.Telemetry.resources.dll",
+          "kind": "resource",
+          "destination": "zh-Hans\\Microsoft.Testing.Extensions.Telemetry.resources.dll",
+          "sha256": "cf1aacdc99b000d27fdc225d2bdaf4b42ae6f7f7602888cb3010dba405263338"
+        },
+        {
+          "package": "Microsoft.Testing.Extensions.Telemetry/1.4.3",
+          "path": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\p\\microsoft.testing.extensions.telemetry\\1.4.3\\lib\\netstandard2.0\\zh-Hant\\Microsoft.Testing.Extensions.Telemetry.resources.dll",
+          "kind": "resource",
+          "destination": "zh-Hant\\Microsoft.Testing.Extensions.Telemetry.resources.dll",
+          "sha256": "60c2be8059904e62a5678d62f3be2bb9ae845b44ec97ed8793805eaf4195eca3"
+        },
+        {
+          "package": "Microsoft.Testing.Extensions.TrxReport.Abstractions/1.4.3",
+          "path": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\p\\microsoft.testing.extensions.trxreport.abstractions\\1.4.3\\lib\\netstandard2.0\\Microsoft.Testing.Extensions.TrxReport.Abstractions.dll",
+          "kind": "runtime",
+          "destination": "Microsoft.Testing.Extensions.TrxReport.Abstractions.dll",
+          "sha256": "f02dff80c83040f532ed29bae62cb5ec1ec48abff383530341e23a0be50fa77a"
+        },
+        {
+          "package": "Microsoft.Testing.Extensions.VSTestBridge/1.4.3",
+          "path": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\p\\microsoft.testing.extensions.vstestbridge\\1.4.3\\lib\\netstandard2.0\\Microsoft.Testing.Extensions.VSTestBridge.dll",
+          "kind": "runtime",
+          "destination": "Microsoft.Testing.Extensions.VSTestBridge.dll",
+          "sha256": "6f81489dd9f65c12559876a80b266c6dacf6ab8060c9b47af4ab25585f407397"
+        },
+        {
+          "package": "Microsoft.Testing.Extensions.VSTestBridge/1.4.3",
+          "path": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\p\\microsoft.testing.extensions.vstestbridge\\1.4.3\\lib\\netstandard2.0\\cs\\Microsoft.Testing.Extensions.VSTestBridge.resources.dll",
+          "kind": "resource",
+          "destination": "cs\\Microsoft.Testing.Extensions.VSTestBridge.resources.dll",
+          "sha256": "fa4360f4ccc2305071240c272295bf0c3413d92417bfbef984e24bfea6f7e68f"
+        },
+        {
+          "package": "Microsoft.Testing.Extensions.VSTestBridge/1.4.3",
+          "path": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\p\\microsoft.testing.extensions.vstestbridge\\1.4.3\\lib\\netstandard2.0\\de\\Microsoft.Testing.Extensions.VSTestBridge.resources.dll",
+          "kind": "resource",
+          "destination": "de\\Microsoft.Testing.Extensions.VSTestBridge.resources.dll",
+          "sha256": "731116687cbe481cf5d87f570ce49237fad55ec9e79149d577118ff929168cf9"
+        },
+        {
+          "package": "Microsoft.Testing.Extensions.VSTestBridge/1.4.3",
+          "path": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\p\\microsoft.testing.extensions.vstestbridge\\1.4.3\\lib\\netstandard2.0\\es\\Microsoft.Testing.Extensions.VSTestBridge.resources.dll",
+          "kind": "resource",
+          "destination": "es\\Microsoft.Testing.Extensions.VSTestBridge.resources.dll",
+          "sha256": "1e6a9d5b7338189eb09c7471450af7f419fe2003af443a09333d4126b813591d"
+        },
+        {
+          "package": "Microsoft.Testing.Extensions.VSTestBridge/1.4.3",
+          "path": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\p\\microsoft.testing.extensions.vstestbridge\\1.4.3\\lib\\netstandard2.0\\fr\\Microsoft.Testing.Extensions.VSTestBridge.resources.dll",
+          "kind": "resource",
+          "destination": "fr\\Microsoft.Testing.Extensions.VSTestBridge.resources.dll",
+          "sha256": "961ccb37cd91ac0db4e03dc3d78515e32aaac50182094104e27f1ed16ded5a4f"
+        },
+        {
+          "package": "Microsoft.Testing.Extensions.VSTestBridge/1.4.3",
+          "path": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\p\\microsoft.testing.extensions.vstestbridge\\1.4.3\\lib\\netstandard2.0\\it\\Microsoft.Testing.Extensions.VSTestBridge.resources.dll",
+          "kind": "resource",
+          "destination": "it\\Microsoft.Testing.Extensions.VSTestBridge.resources.dll",
+          "sha256": "7cfc995ad3f479f85da8500ec388b1efcda94cc3b8219d077210e87b93b6a3bf"
+        },
+        {
+          "package": "Microsoft.Testing.Extensions.VSTestBridge/1.4.3",
+          "path": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\p\\microsoft.testing.extensions.vstestbridge\\1.4.3\\lib\\netstandard2.0\\ja\\Microsoft.Testing.Extensions.VSTestBridge.resources.dll",
+          "kind": "resource",
+          "destination": "ja\\Microsoft.Testing.Extensions.VSTestBridge.resources.dll",
+          "sha256": "6a4570b2321801a6ce135ab92252dfd8bd73a9e32dfd7ae7c342b1c17923adeb"
+        },
+        {
+          "package": "Microsoft.Testing.Extensions.VSTestBridge/1.4.3",
+          "path": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\p\\microsoft.testing.extensions.vstestbridge\\1.4.3\\lib\\netstandard2.0\\ko\\Microsoft.Testing.Extensions.VSTestBridge.resources.dll",
+          "kind": "resource",
+          "destination": "ko\\Microsoft.Testing.Extensions.VSTestBridge.resources.dll",
+          "sha256": "f155d91099cf21efdeb6ab6ee541d3de64893e0b65f1a97b0ef5dcd90b62202a"
+        },
+        {
+          "package": "Microsoft.Testing.Extensions.VSTestBridge/1.4.3",
+          "path": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\p\\microsoft.testing.extensions.vstestbridge\\1.4.3\\lib\\netstandard2.0\\pl\\Microsoft.Testing.Extensions.VSTestBridge.resources.dll",
+          "kind": "resource",
+          "destination": "pl\\Microsoft.Testing.Extensions.VSTestBridge.resources.dll",
+          "sha256": "efa4245ef24484b208f034319462ecaf337e4266f5016693669a6d238f3daf21"
+        },
+        {
+          "package": "Microsoft.Testing.Extensions.VSTestBridge/1.4.3",
+          "path": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\p\\microsoft.testing.extensions.vstestbridge\\1.4.3\\lib\\netstandard2.0\\pt-BR\\Microsoft.Testing.Extensions.VSTestBridge.resources.dll",
+          "kind": "resource",
+          "destination": "pt-BR\\Microsoft.Testing.Extensions.VSTestBridge.resources.dll",
+          "sha256": "a2ad84b47875df52d758410581946f1da792b81750ab8bcfcc7a8d29ce6ff46e"
+        },
+        {
+          "package": "Microsoft.Testing.Extensions.VSTestBridge/1.4.3",
+          "path": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\p\\microsoft.testing.extensions.vstestbridge\\1.4.3\\lib\\netstandard2.0\\ru\\Microsoft.Testing.Extensions.VSTestBridge.resources.dll",
+          "kind": "resource",
+          "destination": "ru\\Microsoft.Testing.Extensions.VSTestBridge.resources.dll",
+          "sha256": "a45d10715e6aaf28a29e9693da3930ee55a54a84e26b1d46547d342d52a16407"
+        },
+        {
+          "package": "Microsoft.Testing.Extensions.VSTestBridge/1.4.3",
+          "path": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\p\\microsoft.testing.extensions.vstestbridge\\1.4.3\\lib\\netstandard2.0\\tr\\Microsoft.Testing.Extensions.VSTestBridge.resources.dll",
+          "kind": "resource",
+          "destination": "tr\\Microsoft.Testing.Extensions.VSTestBridge.resources.dll",
+          "sha256": "215907dc950dbc89d94507d136719f3a5d59193c24829dc088ae3c57abb0b7a7"
+        },
+        {
+          "package": "Microsoft.Testing.Extensions.VSTestBridge/1.4.3",
+          "path": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\p\\microsoft.testing.extensions.vstestbridge\\1.4.3\\lib\\netstandard2.0\\zh-Hans\\Microsoft.Testing.Extensions.VSTestBridge.resources.dll",
+          "kind": "resource",
+          "destination": "zh-Hans\\Microsoft.Testing.Extensions.VSTestBridge.resources.dll",
+          "sha256": "b485a3b61e690ddaff232b552c10a7bd391d4ae8538ba59178b70bb01175c007"
+        },
+        {
+          "package": "Microsoft.Testing.Extensions.VSTestBridge/1.4.3",
+          "path": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\p\\microsoft.testing.extensions.vstestbridge\\1.4.3\\lib\\netstandard2.0\\zh-Hant\\Microsoft.Testing.Extensions.VSTestBridge.resources.dll",
+          "kind": "resource",
+          "destination": "zh-Hant\\Microsoft.Testing.Extensions.VSTestBridge.resources.dll",
+          "sha256": "57b4d3e93c130452d17239f5d9dc380bb49ccb1a9be5a5675a8fd93343d3c0d9"
+        },
+        {
+          "package": "Microsoft.Testing.Platform/1.4.3",
+          "path": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\p\\microsoft.testing.platform\\1.4.3\\lib\\netstandard2.0\\Microsoft.Testing.Platform.dll",
+          "kind": "runtime",
+          "destination": "Microsoft.Testing.Platform.dll",
+          "sha256": "cef5107f4dc32056115a6e456d461a04c8e1c83c583e36b8cb81084a3016cfe0"
+        },
+        {
+          "package": "Microsoft.Testing.Platform/1.4.3",
+          "path": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\p\\microsoft.testing.platform\\1.4.3\\lib\\netstandard2.0\\cs\\Microsoft.Testing.Platform.resources.dll",
+          "kind": "resource",
+          "destination": "cs\\Microsoft.Testing.Platform.resources.dll",
+          "sha256": "c490b15c690634c96ee6623876adf0178fa5e92891e57875c04ccb56158cc77e"
+        },
+        {
+          "package": "Microsoft.Testing.Platform/1.4.3",
+          "path": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\p\\microsoft.testing.platform\\1.4.3\\lib\\netstandard2.0\\de\\Microsoft.Testing.Platform.resources.dll",
+          "kind": "resource",
+          "destination": "de\\Microsoft.Testing.Platform.resources.dll",
+          "sha256": "f08d660483dd1b19be2b23dbfa4b1223b04c8e99623b183ad991d1f70daebd14"
+        },
+        {
+          "package": "Microsoft.Testing.Platform/1.4.3",
+          "path": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\p\\microsoft.testing.platform\\1.4.3\\lib\\netstandard2.0\\es\\Microsoft.Testing.Platform.resources.dll",
+          "kind": "resource",
+          "destination": "es\\Microsoft.Testing.Platform.resources.dll",
+          "sha256": "65cd93d4a35110207bfc39c40c5b56843d24b64d5a2ebecc3afeed17028f1873"
+        },
+        {
+          "package": "Microsoft.Testing.Platform/1.4.3",
+          "path": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\p\\microsoft.testing.platform\\1.4.3\\lib\\netstandard2.0\\fr\\Microsoft.Testing.Platform.resources.dll",
+          "kind": "resource",
+          "destination": "fr\\Microsoft.Testing.Platform.resources.dll",
+          "sha256": "48d37a0052a7ee450254131f9f5c82352a58ac222a090a485d20fbf75d36626f"
+        },
+        {
+          "package": "Microsoft.Testing.Platform/1.4.3",
+          "path": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\p\\microsoft.testing.platform\\1.4.3\\lib\\netstandard2.0\\it\\Microsoft.Testing.Platform.resources.dll",
+          "kind": "resource",
+          "destination": "it\\Microsoft.Testing.Platform.resources.dll",
+          "sha256": "a811db37e6195591c6c1693e5e404c53214d6a854e910685d396ffc69fa2b7de"
+        },
+        {
+          "package": "Microsoft.Testing.Platform/1.4.3",
+          "path": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\p\\microsoft.testing.platform\\1.4.3\\lib\\netstandard2.0\\ja\\Microsoft.Testing.Platform.resources.dll",
+          "kind": "resource",
+          "destination": "ja\\Microsoft.Testing.Platform.resources.dll",
+          "sha256": "419b678f8fc2d1621037da0aa91b73370e0200c9ff5158aefc4743751bdd0418"
+        },
+        {
+          "package": "Microsoft.Testing.Platform/1.4.3",
+          "path": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\p\\microsoft.testing.platform\\1.4.3\\lib\\netstandard2.0\\ko\\Microsoft.Testing.Platform.resources.dll",
+          "kind": "resource",
+          "destination": "ko\\Microsoft.Testing.Platform.resources.dll",
+          "sha256": "e8691cb2d4e3b188163908fc0b719b758658b87ab47774a601312b5c46a3cadc"
+        },
+        {
+          "package": "Microsoft.Testing.Platform/1.4.3",
+          "path": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\p\\microsoft.testing.platform\\1.4.3\\lib\\netstandard2.0\\pl\\Microsoft.Testing.Platform.resources.dll",
+          "kind": "resource",
+          "destination": "pl\\Microsoft.Testing.Platform.resources.dll",
+          "sha256": "76fd36fe844f7461fd9c3d60854c8f87494c2516e18d95b46755180dcbf9d558"
+        },
+        {
+          "package": "Microsoft.Testing.Platform/1.4.3",
+          "path": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\p\\microsoft.testing.platform\\1.4.3\\lib\\netstandard2.0\\pt-BR\\Microsoft.Testing.Platform.resources.dll",
+          "kind": "resource",
+          "destination": "pt-BR\\Microsoft.Testing.Platform.resources.dll",
+          "sha256": "f7a733b030d12a1f01449f3037891bd78f32318e1da09580486279fb7793f50b"
+        },
+        {
+          "package": "Microsoft.Testing.Platform/1.4.3",
+          "path": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\p\\microsoft.testing.platform\\1.4.3\\lib\\netstandard2.0\\ru\\Microsoft.Testing.Platform.resources.dll",
+          "kind": "resource",
+          "destination": "ru\\Microsoft.Testing.Platform.resources.dll",
+          "sha256": "d030258fe4d304466bfd74f0769301be7f3e2d0f2ec7f91c37420e586aa8689d"
+        },
+        {
+          "package": "Microsoft.Testing.Platform/1.4.3",
+          "path": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\p\\microsoft.testing.platform\\1.4.3\\lib\\netstandard2.0\\tr\\Microsoft.Testing.Platform.resources.dll",
+          "kind": "resource",
+          "destination": "tr\\Microsoft.Testing.Platform.resources.dll",
+          "sha256": "b3e5fdbc44021b1368a6d820cceab88056b07cb471c86e3c1434d6d38f5cfc18"
+        },
+        {
+          "package": "Microsoft.Testing.Platform/1.4.3",
+          "path": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\p\\microsoft.testing.platform\\1.4.3\\lib\\netstandard2.0\\zh-Hans\\Microsoft.Testing.Platform.resources.dll",
+          "kind": "resource",
+          "destination": "zh-Hans\\Microsoft.Testing.Platform.resources.dll",
+          "sha256": "e3419f2715d181a6b8269064560cf01533e6feb77541b6c123d147235c71dd65"
+        },
+        {
+          "package": "Microsoft.Testing.Platform/1.4.3",
+          "path": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\p\\microsoft.testing.platform\\1.4.3\\lib\\netstandard2.0\\zh-Hant\\Microsoft.Testing.Platform.resources.dll",
+          "kind": "resource",
+          "destination": "zh-Hant\\Microsoft.Testing.Platform.resources.dll",
+          "sha256": "e84a6d1c242e0de5a8ed43decfe5c258a47e4c3800681ec556bec9abd65d70e2"
+        },
+        {
+          "package": "Microsoft.Testing.Platform.MSBuild/1.4.3",
+          "path": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\p\\microsoft.testing.platform.msbuild\\1.4.3\\lib\\netstandard2.0\\Microsoft.Testing.Platform.MSBuild.dll",
+          "kind": "runtime",
+          "destination": "Microsoft.Testing.Platform.MSBuild.dll",
+          "sha256": "308613ced01d9023981de257303baa4ffa8d6f08d3655d9b7b42347fe661dbe4"
+        },
+        {
+          "package": "Microsoft.Testing.Platform.MSBuild/1.4.3",
+          "path": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\p\\microsoft.testing.platform.msbuild\\1.4.3\\lib\\netstandard2.0\\cs\\Microsoft.Testing.Platform.MSBuild.resources.dll",
+          "kind": "resource",
+          "destination": "cs\\Microsoft.Testing.Platform.MSBuild.resources.dll",
+          "sha256": "3b5b491cb54cd970ff97851dde557964e4802c81418e748b68fa5abc1f7223af"
+        },
+        {
+          "package": "Microsoft.Testing.Platform.MSBuild/1.4.3",
+          "path": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\p\\microsoft.testing.platform.msbuild\\1.4.3\\lib\\netstandard2.0\\de\\Microsoft.Testing.Platform.MSBuild.resources.dll",
+          "kind": "resource",
+          "destination": "de\\Microsoft.Testing.Platform.MSBuild.resources.dll",
+          "sha256": "7f855d874ee3cb32e9ba9a66c54ffacf769aa10037c0823a2d6b9b7228548860"
+        },
+        {
+          "package": "Microsoft.Testing.Platform.MSBuild/1.4.3",
+          "path": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\p\\microsoft.testing.platform.msbuild\\1.4.3\\lib\\netstandard2.0\\es\\Microsoft.Testing.Platform.MSBuild.resources.dll",
+          "kind": "resource",
+          "destination": "es\\Microsoft.Testing.Platform.MSBuild.resources.dll",
+          "sha256": "c9a2c448f20a93721901547ce674f2b441289c85e1c208c431e59c71b141b4db"
+        },
+        {
+          "package": "Microsoft.Testing.Platform.MSBuild/1.4.3",
+          "path": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\p\\microsoft.testing.platform.msbuild\\1.4.3\\lib\\netstandard2.0\\fr\\Microsoft.Testing.Platform.MSBuild.resources.dll",
+          "kind": "resource",
+          "destination": "fr\\Microsoft.Testing.Platform.MSBuild.resources.dll",
+          "sha256": "34b3fac93d5f0e566913952c77c0cf9daca319b9acf0608bff3aa52ad10c11ab"
+        },
+        {
+          "package": "Microsoft.Testing.Platform.MSBuild/1.4.3",
+          "path": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\p\\microsoft.testing.platform.msbuild\\1.4.3\\lib\\netstandard2.0\\it\\Microsoft.Testing.Platform.MSBuild.resources.dll",
+          "kind": "resource",
+          "destination": "it\\Microsoft.Testing.Platform.MSBuild.resources.dll",
+          "sha256": "0ea4c5469558db5c5273138fe5287d561e0280954120aa5d1a8a11ca71f8ce3e"
+        },
+        {
+          "package": "Microsoft.Testing.Platform.MSBuild/1.4.3",
+          "path": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\p\\microsoft.testing.platform.msbuild\\1.4.3\\lib\\netstandard2.0\\ja\\Microsoft.Testing.Platform.MSBuild.resources.dll",
+          "kind": "resource",
+          "destination": "ja\\Microsoft.Testing.Platform.MSBuild.resources.dll",
+          "sha256": "298538f25ad433f9e418d4280ade167db5cdef69b50e583f489870b4da852201"
+        },
+        {
+          "package": "Microsoft.Testing.Platform.MSBuild/1.4.3",
+          "path": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\p\\microsoft.testing.platform.msbuild\\1.4.3\\lib\\netstandard2.0\\ko\\Microsoft.Testing.Platform.MSBuild.resources.dll",
+          "kind": "resource",
+          "destination": "ko\\Microsoft.Testing.Platform.MSBuild.resources.dll",
+          "sha256": "78627df46b6e61e9c6cd0af0458413823ae360590bf0617a053d5cec9c117175"
+        },
+        {
+          "package": "Microsoft.Testing.Platform.MSBuild/1.4.3",
+          "path": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\p\\microsoft.testing.platform.msbuild\\1.4.3\\lib\\netstandard2.0\\pl\\Microsoft.Testing.Platform.MSBuild.resources.dll",
+          "kind": "resource",
+          "destination": "pl\\Microsoft.Testing.Platform.MSBuild.resources.dll",
+          "sha256": "d923fd70281359228a807e8272e600a1a339945ae6243ff6d75c6d15ce297ffb"
+        },
+        {
+          "package": "Microsoft.Testing.Platform.MSBuild/1.4.3",
+          "path": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\p\\microsoft.testing.platform.msbuild\\1.4.3\\lib\\netstandard2.0\\pt-BR\\Microsoft.Testing.Platform.MSBuild.resources.dll",
+          "kind": "resource",
+          "destination": "pt-BR\\Microsoft.Testing.Platform.MSBuild.resources.dll",
+          "sha256": "92201dfe712612214f563f954343e6d14c8758dfc60d51173198476ebe94b05b"
+        },
+        {
+          "package": "Microsoft.Testing.Platform.MSBuild/1.4.3",
+          "path": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\p\\microsoft.testing.platform.msbuild\\1.4.3\\lib\\netstandard2.0\\ru\\Microsoft.Testing.Platform.MSBuild.resources.dll",
+          "kind": "resource",
+          "destination": "ru\\Microsoft.Testing.Platform.MSBuild.resources.dll",
+          "sha256": "c7bef7154c843ee4d09bed45d8a5273df6bac9a116aa7471010c924761d65af0"
+        },
+        {
+          "package": "Microsoft.Testing.Platform.MSBuild/1.4.3",
+          "path": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\p\\microsoft.testing.platform.msbuild\\1.4.3\\lib\\netstandard2.0\\tr\\Microsoft.Testing.Platform.MSBuild.resources.dll",
+          "kind": "resource",
+          "destination": "tr\\Microsoft.Testing.Platform.MSBuild.resources.dll",
+          "sha256": "dfabd22028bab235ac8550e32a7cf40bb6384091490074cdba3aee6f7698d40f"
+        },
+        {
+          "package": "Microsoft.Testing.Platform.MSBuild/1.4.3",
+          "path": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\p\\microsoft.testing.platform.msbuild\\1.4.3\\lib\\netstandard2.0\\zh-Hans\\Microsoft.Testing.Platform.MSBuild.resources.dll",
+          "kind": "resource",
+          "destination": "zh-Hans\\Microsoft.Testing.Platform.MSBuild.resources.dll",
+          "sha256": "86aec72e61e27fa8f88502d8d6c35cf58241c0a00c72866ee580b7b7b9ea54ea"
+        },
+        {
+          "package": "Microsoft.Testing.Platform.MSBuild/1.4.3",
+          "path": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\p\\microsoft.testing.platform.msbuild\\1.4.3\\lib\\netstandard2.0\\zh-Hant\\Microsoft.Testing.Platform.MSBuild.resources.dll",
+          "kind": "resource",
+          "destination": "zh-Hant\\Microsoft.Testing.Platform.MSBuild.resources.dll",
+          "sha256": "3c9f9a6f571a255c5ecd4d1725b3443240e3cbc0e1daafab3544f1ab5e995a17"
+        },
+        {
+          "package": "Microsoft.TestPlatform.ObjectModel/17.11.1",
+          "path": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\p\\microsoft.testplatform.objectmodel\\17.11.1\\lib\\net462\\Microsoft.TestPlatform.CoreUtilities.dll",
+          "kind": "runtime",
+          "destination": "Microsoft.TestPlatform.CoreUtilities.dll",
+          "sha256": "99f4ceb9121f0e6a4e634e082bf666249464e42bdd816fc91869ded8d368867a"
+        },
+        {
+          "package": "Microsoft.TestPlatform.ObjectModel/17.11.1",
+          "path": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\p\\microsoft.testplatform.objectmodel\\17.11.1\\lib\\net462\\Microsoft.TestPlatform.PlatformAbstractions.dll",
+          "kind": "runtime",
+          "destination": "Microsoft.TestPlatform.PlatformAbstractions.dll",
+          "sha256": "972010faff9e0f7e8c35df4662ce4cfc0a882fd688e3d4e0ab2824873ef4eb31"
+        },
+        {
+          "package": "Microsoft.TestPlatform.ObjectModel/17.11.1",
+          "path": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\p\\microsoft.testplatform.objectmodel\\17.11.1\\lib\\net462\\Microsoft.VisualStudio.TestPlatform.ObjectModel.dll",
+          "kind": "runtime",
+          "destination": "Microsoft.VisualStudio.TestPlatform.ObjectModel.dll",
+          "sha256": "157f1b3c0681f63db814e670738d881a57aa861ab0791baf094ab9aaf16a8024"
+        },
+        {
+          "package": "Microsoft.TestPlatform.ObjectModel/17.11.1",
+          "path": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\p\\microsoft.testplatform.objectmodel\\17.11.1\\lib\\net462\\cs\\Microsoft.TestPlatform.CoreUtilities.resources.dll",
+          "kind": "resource",
+          "destination": "cs\\Microsoft.TestPlatform.CoreUtilities.resources.dll",
+          "sha256": "bded37e913f0aa670fd48cb2cabd0889a43fc2e10bf90012e6bd14791cba2ec3"
+        },
+        {
+          "package": "Microsoft.TestPlatform.ObjectModel/17.11.1",
+          "path": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\p\\microsoft.testplatform.objectmodel\\17.11.1\\lib\\net462\\cs\\Microsoft.VisualStudio.TestPlatform.ObjectModel.resources.dll",
+          "kind": "resource",
+          "destination": "cs\\Microsoft.VisualStudio.TestPlatform.ObjectModel.resources.dll",
+          "sha256": "c6ab88d70e52649129dbd6ed5aa2dc0050bd05c7602f79115be62d6d3285224b"
+        },
+        {
+          "package": "Microsoft.TestPlatform.ObjectModel/17.11.1",
+          "path": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\p\\microsoft.testplatform.objectmodel\\17.11.1\\lib\\net462\\de\\Microsoft.TestPlatform.CoreUtilities.resources.dll",
+          "kind": "resource",
+          "destination": "de\\Microsoft.TestPlatform.CoreUtilities.resources.dll",
+          "sha256": "2b95f6ea9fd52eb1e6b28abcf98118c015e813fcb0495964eabd37b65eeddd7e"
+        },
+        {
+          "package": "Microsoft.TestPlatform.ObjectModel/17.11.1",
+          "path": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\p\\microsoft.testplatform.objectmodel\\17.11.1\\lib\\net462\\de\\Microsoft.VisualStudio.TestPlatform.ObjectModel.resources.dll",
+          "kind": "resource",
+          "destination": "de\\Microsoft.VisualStudio.TestPlatform.ObjectModel.resources.dll",
+          "sha256": "ec6ed85c7123302ed6f9bba061530eb227decf4ebdbd372f9c2e34765450b5be"
+        },
+        {
+          "package": "Microsoft.TestPlatform.ObjectModel/17.11.1",
+          "path": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\p\\microsoft.testplatform.objectmodel\\17.11.1\\lib\\net462\\es\\Microsoft.TestPlatform.CoreUtilities.resources.dll",
+          "kind": "resource",
+          "destination": "es\\Microsoft.TestPlatform.CoreUtilities.resources.dll",
+          "sha256": "eeb17ea7378f217323fdcfcd41a9c6221d87f3f1a1c7d9614d11bddf6edd95e7"
+        },
+        {
+          "package": "Microsoft.TestPlatform.ObjectModel/17.11.1",
+          "path": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\p\\microsoft.testplatform.objectmodel\\17.11.1\\lib\\net462\\es\\Microsoft.VisualStudio.TestPlatform.ObjectModel.resources.dll",
+          "kind": "resource",
+          "destination": "es\\Microsoft.VisualStudio.TestPlatform.ObjectModel.resources.dll",
+          "sha256": "4babb74dd33dba6788b7c1fdc1d8bae50b93b243cd651d4f6363647e19ae875e"
+        },
+        {
+          "package": "Microsoft.TestPlatform.ObjectModel/17.11.1",
+          "path": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\p\\microsoft.testplatform.objectmodel\\17.11.1\\lib\\net462\\fr\\Microsoft.TestPlatform.CoreUtilities.resources.dll",
+          "kind": "resource",
+          "destination": "fr\\Microsoft.TestPlatform.CoreUtilities.resources.dll",
+          "sha256": "8da64853d9cffae7ebcac04fec1ef07dbf3b2f37cfd559fed123473e109da996"
+        },
+        {
+          "package": "Microsoft.TestPlatform.ObjectModel/17.11.1",
+          "path": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\p\\microsoft.testplatform.objectmodel\\17.11.1\\lib\\net462\\fr\\Microsoft.VisualStudio.TestPlatform.ObjectModel.resources.dll",
+          "kind": "resource",
+          "destination": "fr\\Microsoft.VisualStudio.TestPlatform.ObjectModel.resources.dll",
+          "sha256": "c54d1720f80f3e2d4090250b0f0e8d83ad5fe1efa38e7c69b50dc024adaa1994"
+        },
+        {
+          "package": "Microsoft.TestPlatform.ObjectModel/17.11.1",
+          "path": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\p\\microsoft.testplatform.objectmodel\\17.11.1\\lib\\net462\\it\\Microsoft.TestPlatform.CoreUtilities.resources.dll",
+          "kind": "resource",
+          "destination": "it\\Microsoft.TestPlatform.CoreUtilities.resources.dll",
+          "sha256": "930dde26706d32d895b8108a78019d6eb1c6f06fdf9a4af3e89dcf4a156717c5"
+        },
+        {
+          "package": "Microsoft.TestPlatform.ObjectModel/17.11.1",
+          "path": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\p\\microsoft.testplatform.objectmodel\\17.11.1\\lib\\net462\\it\\Microsoft.VisualStudio.TestPlatform.ObjectModel.resources.dll",
+          "kind": "resource",
+          "destination": "it\\Microsoft.VisualStudio.TestPlatform.ObjectModel.resources.dll",
+          "sha256": "4e30f361a60756e07757db7915e3f42400dd02d9a46b8907c4215e7ca0608b60"
+        },
+        {
+          "package": "Microsoft.TestPlatform.ObjectModel/17.11.1",
+          "path": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\p\\microsoft.testplatform.objectmodel\\17.11.1\\lib\\net462\\ja\\Microsoft.TestPlatform.CoreUtilities.resources.dll",
+          "kind": "resource",
+          "destination": "ja\\Microsoft.TestPlatform.CoreUtilities.resources.dll",
+          "sha256": "5af354372ab280808445c6bcbffd14c5bc4ec60e1e4608becc5224bd4f640861"
+        },
+        {
+          "package": "Microsoft.TestPlatform.ObjectModel/17.11.1",
+          "path": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\p\\microsoft.testplatform.objectmodel\\17.11.1\\lib\\net462\\ja\\Microsoft.VisualStudio.TestPlatform.ObjectModel.resources.dll",
+          "kind": "resource",
+          "destination": "ja\\Microsoft.VisualStudio.TestPlatform.ObjectModel.resources.dll",
+          "sha256": "905264fafde2d6e10976caccd0d16d4831b9daddd4808b77a655e31e08e4c68d"
+        },
+        {
+          "package": "Microsoft.TestPlatform.ObjectModel/17.11.1",
+          "path": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\p\\microsoft.testplatform.objectmodel\\17.11.1\\lib\\net462\\ko\\Microsoft.TestPlatform.CoreUtilities.resources.dll",
+          "kind": "resource",
+          "destination": "ko\\Microsoft.TestPlatform.CoreUtilities.resources.dll",
+          "sha256": "3f70d0ca850aed9db631ae36eb381c674532fe9122fb6020e195d356267ac52d"
+        },
+        {
+          "package": "Microsoft.TestPlatform.ObjectModel/17.11.1",
+          "path": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\p\\microsoft.testplatform.objectmodel\\17.11.1\\lib\\net462\\ko\\Microsoft.VisualStudio.TestPlatform.ObjectModel.resources.dll",
+          "kind": "resource",
+          "destination": "ko\\Microsoft.VisualStudio.TestPlatform.ObjectModel.resources.dll",
+          "sha256": "c42d315820d94bd151907ca7f47eb65119e78a2b3241995fc1348b23397f09cc"
+        },
+        {
+          "package": "Microsoft.TestPlatform.ObjectModel/17.11.1",
+          "path": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\p\\microsoft.testplatform.objectmodel\\17.11.1\\lib\\net462\\pl\\Microsoft.TestPlatform.CoreUtilities.resources.dll",
+          "kind": "resource",
+          "destination": "pl\\Microsoft.TestPlatform.CoreUtilities.resources.dll",
+          "sha256": "a7e7fefbb3bcaeda9fd326a7704ee5389134f29a4dde2b47159b0857bbfb0f91"
+        },
+        {
+          "package": "Microsoft.TestPlatform.ObjectModel/17.11.1",
+          "path": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\p\\microsoft.testplatform.objectmodel\\17.11.1\\lib\\net462\\pl\\Microsoft.VisualStudio.TestPlatform.ObjectModel.resources.dll",
+          "kind": "resource",
+          "destination": "pl\\Microsoft.VisualStudio.TestPlatform.ObjectModel.resources.dll",
+          "sha256": "d353cb4735cc7da526ae457f6406f0ec3c23b6c86429e64e7742687ee3168904"
+        },
+        {
+          "package": "Microsoft.TestPlatform.ObjectModel/17.11.1",
+          "path": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\p\\microsoft.testplatform.objectmodel\\17.11.1\\lib\\net462\\pt-BR\\Microsoft.TestPlatform.CoreUtilities.resources.dll",
+          "kind": "resource",
+          "destination": "pt-BR\\Microsoft.TestPlatform.CoreUtilities.resources.dll",
+          "sha256": "af7ee90817642c1dc13736be0904367ac1ee7db3bf4045c29d4f4fecb02387d1"
+        },
+        {
+          "package": "Microsoft.TestPlatform.ObjectModel/17.11.1",
+          "path": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\p\\microsoft.testplatform.objectmodel\\17.11.1\\lib\\net462\\pt-BR\\Microsoft.VisualStudio.TestPlatform.ObjectModel.resources.dll",
+          "kind": "resource",
+          "destination": "pt-BR\\Microsoft.VisualStudio.TestPlatform.ObjectModel.resources.dll",
+          "sha256": "d891d3043704c1eeef730ec4e5644f3bfac9d5890db6b9cbe50502e796aa3313"
+        },
+        {
+          "package": "Microsoft.TestPlatform.ObjectModel/17.11.1",
+          "path": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\p\\microsoft.testplatform.objectmodel\\17.11.1\\lib\\net462\\ru\\Microsoft.TestPlatform.CoreUtilities.resources.dll",
+          "kind": "resource",
+          "destination": "ru\\Microsoft.TestPlatform.CoreUtilities.resources.dll",
+          "sha256": "c72da8c6501c9f38c0794eda446442b56c2eae519cbfafbe031530286e93c188"
+        },
+        {
+          "package": "Microsoft.TestPlatform.ObjectModel/17.11.1",
+          "path": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\p\\microsoft.testplatform.objectmodel\\17.11.1\\lib\\net462\\ru\\Microsoft.VisualStudio.TestPlatform.ObjectModel.resources.dll",
+          "kind": "resource",
+          "destination": "ru\\Microsoft.VisualStudio.TestPlatform.ObjectModel.resources.dll",
+          "sha256": "ba537edd9c4bb86c6f12e410328ded2129598130012d747e33ef00af80606526"
+        },
+        {
+          "package": "Microsoft.TestPlatform.ObjectModel/17.11.1",
+          "path": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\p\\microsoft.testplatform.objectmodel\\17.11.1\\lib\\net462\\tr\\Microsoft.TestPlatform.CoreUtilities.resources.dll",
+          "kind": "resource",
+          "destination": "tr\\Microsoft.TestPlatform.CoreUtilities.resources.dll",
+          "sha256": "e3564adc3f27c49e535dfeb84e0ceb570ce4e28676eeff49096de6387ca6f64e"
+        },
+        {
+          "package": "Microsoft.TestPlatform.ObjectModel/17.11.1",
+          "path": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\p\\microsoft.testplatform.objectmodel\\17.11.1\\lib\\net462\\tr\\Microsoft.VisualStudio.TestPlatform.ObjectModel.resources.dll",
+          "kind": "resource",
+          "destination": "tr\\Microsoft.VisualStudio.TestPlatform.ObjectModel.resources.dll",
+          "sha256": "3e275120363d9e591e033a934ffe14605bfccb830d2ae73a99dc95eb314d9074"
+        },
+        {
+          "package": "Microsoft.TestPlatform.ObjectModel/17.11.1",
+          "path": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\p\\microsoft.testplatform.objectmodel\\17.11.1\\lib\\net462\\zh-Hans\\Microsoft.TestPlatform.CoreUtilities.resources.dll",
+          "kind": "resource",
+          "destination": "zh-Hans\\Microsoft.TestPlatform.CoreUtilities.resources.dll",
+          "sha256": "fe17f4a95749fe89722e7899800eb24874db6b927a748e121f06c003571ac98d"
+        },
+        {
+          "package": "Microsoft.TestPlatform.ObjectModel/17.11.1",
+          "path": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\p\\microsoft.testplatform.objectmodel\\17.11.1\\lib\\net462\\zh-Hans\\Microsoft.VisualStudio.TestPlatform.ObjectModel.resources.dll",
+          "kind": "resource",
+          "destination": "zh-Hans\\Microsoft.VisualStudio.TestPlatform.ObjectModel.resources.dll",
+          "sha256": "f62116b7edfe1416d0c4e58e9d8d5f4845a3327b6edd7f7582e3d963f6c9f97d"
+        },
+        {
+          "package": "Microsoft.TestPlatform.ObjectModel/17.11.1",
+          "path": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\p\\microsoft.testplatform.objectmodel\\17.11.1\\lib\\net462\\zh-Hant\\Microsoft.TestPlatform.CoreUtilities.resources.dll",
+          "kind": "resource",
+          "destination": "zh-Hant\\Microsoft.TestPlatform.CoreUtilities.resources.dll",
+          "sha256": "da04023f9269e1be3d8c64ca87b06f854939e586e1175b6529bd6316b5f89919"
+        },
+        {
+          "package": "Microsoft.TestPlatform.ObjectModel/17.11.1",
+          "path": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\p\\microsoft.testplatform.objectmodel\\17.11.1\\lib\\net462\\zh-Hant\\Microsoft.VisualStudio.TestPlatform.ObjectModel.resources.dll",
+          "kind": "resource",
+          "destination": "zh-Hant\\Microsoft.VisualStudio.TestPlatform.ObjectModel.resources.dll",
+          "sha256": "46253db656532a6ba55e20ee32a17accd68a4b6543e50bc1b1d331dd3e57e42b"
+        },
+        {
+          "package": "MSTest.TestFramework/3.6.4",
+          "path": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\p\\mstest.testframework\\3.6.4\\lib\\net462\\Microsoft.VisualStudio.TestPlatform.TestFramework.Extensions.dll",
+          "kind": "runtime",
+          "destination": "Microsoft.VisualStudio.TestPlatform.TestFramework.Extensions.dll",
+          "sha256": "76056f7ba7c05172c6c0a443169726d314ce1d00154130ab345fc5eca616f99a"
+        },
+        {
+          "package": "MSTest.TestFramework/3.6.4",
+          "path": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\p\\mstest.testframework\\3.6.4\\lib\\net462\\Microsoft.VisualStudio.TestPlatform.TestFramework.dll",
+          "kind": "runtime",
+          "destination": "Microsoft.VisualStudio.TestPlatform.TestFramework.dll",
+          "sha256": "aef63b6da3ed4471cd50834c26bf1468cf7ec0161fca7c2015ac860170c6c48f"
+        },
+        {
+          "package": "MSTest.TestFramework/3.6.4",
+          "path": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\p\\mstest.testframework\\3.6.4\\lib\\net462\\cs\\Microsoft.VisualStudio.TestPlatform.TestFramework.resources.dll",
+          "kind": "resource",
+          "destination": "cs\\Microsoft.VisualStudio.TestPlatform.TestFramework.resources.dll",
+          "sha256": "51be9990862d2fb926e78bf8db70d1b7a5eb315c3d1ae37cb4076f41ece1e063"
+        },
+        {
+          "package": "MSTest.TestFramework/3.6.4",
+          "path": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\p\\mstest.testframework\\3.6.4\\lib\\net462\\de\\Microsoft.VisualStudio.TestPlatform.TestFramework.resources.dll",
+          "kind": "resource",
+          "destination": "de\\Microsoft.VisualStudio.TestPlatform.TestFramework.resources.dll",
+          "sha256": "eae44b33adfa62d4efc6dbd6c735a8e2b66d1195661a77d47d61bf789b240a04"
+        },
+        {
+          "package": "MSTest.TestFramework/3.6.4",
+          "path": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\p\\mstest.testframework\\3.6.4\\lib\\net462\\es\\Microsoft.VisualStudio.TestPlatform.TestFramework.resources.dll",
+          "kind": "resource",
+          "destination": "es\\Microsoft.VisualStudio.TestPlatform.TestFramework.resources.dll",
+          "sha256": "22c28cb52734fe928ac93e8abdbd30b3fd680f518048d26e31c1f43453e348fe"
+        },
+        {
+          "package": "MSTest.TestFramework/3.6.4",
+          "path": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\p\\mstest.testframework\\3.6.4\\lib\\net462\\fr\\Microsoft.VisualStudio.TestPlatform.TestFramework.resources.dll",
+          "kind": "resource",
+          "destination": "fr\\Microsoft.VisualStudio.TestPlatform.TestFramework.resources.dll",
+          "sha256": "4ab5e15a99b7d34d2c79bbba1374dd156855d15ac5598ab48b37792786c87d56"
+        },
+        {
+          "package": "MSTest.TestFramework/3.6.4",
+          "path": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\p\\mstest.testframework\\3.6.4\\lib\\net462\\it\\Microsoft.VisualStudio.TestPlatform.TestFramework.resources.dll",
+          "kind": "resource",
+          "destination": "it\\Microsoft.VisualStudio.TestPlatform.TestFramework.resources.dll",
+          "sha256": "2a4fc32aac3417b5e536b444f2ed790b98df900e878b3657cd480ca1ed587697"
+        },
+        {
+          "package": "MSTest.TestFramework/3.6.4",
+          "path": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\p\\mstest.testframework\\3.6.4\\lib\\net462\\ja\\Microsoft.VisualStudio.TestPlatform.TestFramework.resources.dll",
+          "kind": "resource",
+          "destination": "ja\\Microsoft.VisualStudio.TestPlatform.TestFramework.resources.dll",
+          "sha256": "255fec1c9bbdbcfa760567b385a0277c03942da609ab4cf942ceab0cee522f4b"
+        },
+        {
+          "package": "MSTest.TestFramework/3.6.4",
+          "path": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\p\\mstest.testframework\\3.6.4\\lib\\net462\\ko\\Microsoft.VisualStudio.TestPlatform.TestFramework.resources.dll",
+          "kind": "resource",
+          "destination": "ko\\Microsoft.VisualStudio.TestPlatform.TestFramework.resources.dll",
+          "sha256": "bfc9cfd086387726a3cdc205e055c867a88c3e24b6e8979b10c62675f8b4530d"
+        },
+        {
+          "package": "MSTest.TestFramework/3.6.4",
+          "path": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\p\\mstest.testframework\\3.6.4\\lib\\net462\\pl\\Microsoft.VisualStudio.TestPlatform.TestFramework.resources.dll",
+          "kind": "resource",
+          "destination": "pl\\Microsoft.VisualStudio.TestPlatform.TestFramework.resources.dll",
+          "sha256": "293fabae7186328318a72ea1de549e41ef026ca83ee4be3d1c744aade25f175c"
+        },
+        {
+          "package": "MSTest.TestFramework/3.6.4",
+          "path": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\p\\mstest.testframework\\3.6.4\\lib\\net462\\pt-BR\\Microsoft.VisualStudio.TestPlatform.TestFramework.resources.dll",
+          "kind": "resource",
+          "destination": "pt-BR\\Microsoft.VisualStudio.TestPlatform.TestFramework.resources.dll",
+          "sha256": "384fea57e8574b8df16c5bad402df2642ed885505d87dcfbce4eb1d8d6503ba2"
+        },
+        {
+          "package": "MSTest.TestFramework/3.6.4",
+          "path": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\p\\mstest.testframework\\3.6.4\\lib\\net462\\ru\\Microsoft.VisualStudio.TestPlatform.TestFramework.resources.dll",
+          "kind": "resource",
+          "destination": "ru\\Microsoft.VisualStudio.TestPlatform.TestFramework.resources.dll",
+          "sha256": "64dbf4dca85dc127e8152d8930279c8bb9573d703f7b3f21a9c86f9482cf5bc5"
+        },
+        {
+          "package": "MSTest.TestFramework/3.6.4",
+          "path": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\p\\mstest.testframework\\3.6.4\\lib\\net462\\tr\\Microsoft.VisualStudio.TestPlatform.TestFramework.resources.dll",
+          "kind": "resource",
+          "destination": "tr\\Microsoft.VisualStudio.TestPlatform.TestFramework.resources.dll",
+          "sha256": "d118800d8220caee57920c9f28ab9b687c78d30f6cfb8d91b58cc6b9f83ba632"
+        },
+        {
+          "package": "MSTest.TestFramework/3.6.4",
+          "path": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\p\\mstest.testframework\\3.6.4\\lib\\net462\\zh-Hans\\Microsoft.VisualStudio.TestPlatform.TestFramework.resources.dll",
+          "kind": "resource",
+          "destination": "zh-Hans\\Microsoft.VisualStudio.TestPlatform.TestFramework.resources.dll",
+          "sha256": "d45957dd829a45b764ef73f797a5b24e9f24bea5ddf24a362c19448331bcd78f"
+        },
+        {
+          "package": "MSTest.TestFramework/3.6.4",
+          "path": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\p\\mstest.testframework\\3.6.4\\lib\\net462\\zh-Hant\\Microsoft.VisualStudio.TestPlatform.TestFramework.resources.dll",
+          "kind": "resource",
+          "destination": "zh-Hant\\Microsoft.VisualStudio.TestPlatform.TestFramework.resources.dll",
+          "sha256": "7d68f70c11da2f7801be0649a9cd91267769ac5d6a39a5e0ca3a8c735d45a8f4"
+        },
+        {
+          "package": "System.Buffers/4.5.1",
+          "path": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\p\\system.buffers\\4.5.1\\lib\\net461\\System.Buffers.dll",
+          "kind": "runtime",
+          "destination": "System.Buffers.dll",
+          "sha256": "accccfbe45d9f08ffeed9916e37b33e98c65be012cfff6e7fa7b67210ce1fefb"
+        },
+        {
+          "package": "System.Collections.Immutable/1.5.0",
+          "path": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\p\\system.collections.immutable\\1.5.0\\lib\\netstandard2.0\\System.Collections.Immutable.dll",
+          "kind": "runtime",
+          "destination": "System.Collections.Immutable.dll",
+          "sha256": "2f05a2c489c2d30a6cca346d4ce184323d70eb4f5afa6bed34d5800274444e57"
+        },
+        {
+          "package": "System.Diagnostics.DiagnosticSource/5.0.0",
+          "path": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\p\\system.diagnostics.diagnosticsource\\5.0.0\\lib\\net46\\System.Diagnostics.DiagnosticSource.dll",
+          "kind": "runtime",
+          "destination": "System.Diagnostics.DiagnosticSource.dll",
+          "sha256": "599a79d25958eae655ddae7337477d16ebc4f013b6896bbd60719c85b37db88c"
+        },
+        {
+          "package": "System.Memory/4.5.5",
+          "path": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\p\\system.memory\\4.5.5\\lib\\net461\\System.Memory.dll",
+          "kind": "runtime",
+          "destination": "System.Memory.dll",
+          "sha256": "bf3fb84664f4097f1a8a9bc71a51dcf8cf1a905d4080a4d290da1730866e856f"
+        },
+        {
+          "package": "System.Numerics.Vectors/4.5.0",
+          "path": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\p\\system.numerics.vectors\\4.5.0\\lib\\net46\\System.Numerics.Vectors.dll",
+          "kind": "runtime",
+          "destination": "System.Numerics.Vectors.dll",
+          "sha256": "1d3ef8698281e7cf7371d1554afef5872b39f96c26da772210a33da041ba1183"
+        },
+        {
+          "package": "System.Reflection.Metadata/1.6.0",
+          "path": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\p\\system.reflection.metadata\\1.6.0\\lib\\netstandard2.0\\System.Reflection.Metadata.dll",
+          "kind": "runtime",
+          "destination": "System.Reflection.Metadata.dll",
+          "sha256": "2e180767f1415cb5bbed14450e1d4003cf56a9da6aeaf91ce969a4b9d2a54314"
+        },
+        {
+          "package": "System.Runtime.CompilerServices.Unsafe/6.0.0",
+          "path": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\p\\system.runtime.compilerservices.unsafe\\6.0.0\\lib\\net461\\System.Runtime.CompilerServices.Unsafe.dll",
+          "kind": "runtime",
+          "destination": "System.Runtime.CompilerServices.Unsafe.dll",
+          "sha256": "37768488e8ef45729bc7d9a2677633c6450042975bb96516e186da6cb9cd0dcf"
+        },
+        {
+          "package": "System.Text.Encodings.Web/8.0.0",
+          "path": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\p\\system.text.encodings.web\\8.0.0\\lib\\net462\\System.Text.Encodings.Web.dll",
+          "kind": "runtime",
+          "destination": "System.Text.Encodings.Web.dll",
+          "sha256": "e9c4f5eed186cb129c527c4b8d67d163ea2f2396e9d8b96e30b5e7c12203ce84"
+        },
+        {
+          "package": "System.Text.Json/8.0.5",
+          "path": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\p\\system.text.json\\8.0.5\\lib\\net462\\System.Text.Json.dll",
+          "kind": "runtime",
+          "destination": "System.Text.Json.dll",
+          "sha256": "86c3f263ae9b4469ab1266c80471087082447eb4a38e6b97bf5e84de15c07a1d"
+        },
+        {
+          "package": "System.Threading.Tasks.Extensions/4.5.4",
+          "path": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\p\\system.threading.tasks.extensions\\4.5.4\\lib\\net461\\System.Threading.Tasks.Extensions.dll",
+          "kind": "runtime",
+          "destination": "System.Threading.Tasks.Extensions.dll",
+          "sha256": "4f81ffd0dc7204db75afc35ea4291769b07c440592f28894260eea76626a23c6"
+        },
+        {
+          "package": "System.ValueTuple/4.5.0",
+          "path": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\p\\system.valuetuple\\4.5.0\\lib\\net47\\System.ValueTuple.dll",
+          "kind": "runtime",
+          "destination": "System.ValueTuple.dll",
+          "sha256": "e905d102585b22c6df04f219af5cbdbfa7bc165979e9788b62df6dcc165e10f4"
+        }
+      ],
+      "framework_assemblies": [
+        "Microsoft.CSharp",
+        "System",
+        "System.Configuration",
+        "System.Core",
+        "System.Net.Http",
+        "System.Numerics",
+        "System.Runtime",
+        "System.Runtime.Serialization",
+        "System.Xml",
+        "mscorlib"
+      ],
+      "project_reference_handling": "Existing ProjectReference items remain unchanged; placeholder compile/runtime entries not injected."
+    }
+  ],
+  "scope": "Session-only host workaround, generated strictly from existing net48 assets; no package versions invented, no repository manifest/framework changes; compile refs Private=false and runtime/resource/native copy sources taken from graph.",
+  "runtime_targets": "No RID-specific runtimeTargets present; no RID selection guessed."
+}

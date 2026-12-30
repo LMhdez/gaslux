@@ -78,6 +78,18 @@ compare_rootfs_file usr/local/lib/libertix/libertix-live-context.sh \
     /workspace/assets/live/libertix-live-context.sh
 compare_rootfs_file usr/local/lib/libertix/libertix-install-main.sh \
     /workspace/assets/live/libertix-install-main.sh
+compare_rootfs_file usr/local/lib/libertix/gaslux-nobara-install.sh \
+    /workspace/assets/live/gaslux-nobara-install.sh
+compare_rootfs_file usr/local/lib/libertix/gaslux_nobara_calamares_adapter.py \
+    /workspace/assets/live/gaslux_nobara_calamares_adapter.py
+compare_rootfs_file usr/local/lib/libertix/gaslux_backend_provisioning.py \
+    /workspace/assets/live/gaslux_backend_provisioning.py
+compare_rootfs_file usr/local/lib/libertix/gaslux_hop_shrink_adapter.py \
+    /workspace/assets/live/gaslux_hop_shrink_adapter.py
+compare_rootfs_file usr/local/lib/libertix/gaslux_lab_media_probe.py \
+    /workspace/assets/live/gaslux_lab_media_probe.py
+compare_rootfs_file usr/local/lib/libertix/gaslux_candidate_target_audit.py \
+    /workspace/assets/live/gaslux_candidate_target_audit.py
 compare_rootfs_file usr/local/lib/libertix/libertix-i18n.py \
     /workspace/assets/live/libertix-i18n.py
 compare_rootfs_file usr/local/lib/libertix/libertix-i18n.sh \
@@ -113,6 +125,14 @@ case "$mode" in
 esac
 compare_rootfs_file "usr/local/lib/libertix/$expected_adapter" \
     "/workspace/assets/live/$expected_adapter"
+if [ "$mode" = "uefi" ]; then
+    compare_rootfs_file usr/local/lib/libertix/gaslux-nobara-efi-adapter.sh \
+        /workspace/assets/live/gaslux-nobara-efi-adapter.sh
+elif unsquashfs -ll "$squashfs" usr/local/lib/libertix/gaslux-nobara-efi-adapter.sh 2>/dev/null \
+    | grep -q "squashfs-root/usr/local/lib/libertix/gaslux-nobara-efi-adapter.sh"; then
+    echo "Built BIOS rootfs contains the UEFI-only Nobara bridge" >&2
+    exit 1
+fi
 if unsquashfs -ll "$squashfs" "usr/local/lib/libertix/$unexpected_adapter" 2>/dev/null \
     | grep -q "squashfs-root/usr/local/lib/libertix/$unexpected_adapter"; then
     echo "Built $mode rootfs contains unexpected adapter $unexpected_adapter" >&2

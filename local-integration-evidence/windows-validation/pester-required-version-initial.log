@@ -1,0 +1,9 @@
+Import-Module : The specified module 'Pester' with version '5.0.0' was not loaded because no valid module file was 
+found in any module directory.
+At line:2 char:1460
++ ... sThru';Run={Import-Module Pester -MinimumVersion 5.0.0 -ErrorAction S ...
++                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : ResourceUnavailable: (Pester:String) [Import-Module], FileNotFoundException
+    + FullyQualifiedErrorId : Modules_ModuleWithVersionNotFound,Microsoft.PowerShell.Commands.ImportModuleCommand
+ 
+

@@ -1,0 +1,251 @@
+{
+  "observed_utc": "2026-12-24T14:48:23.349314+00:00",
+  "retained_worktree": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224",
+  "retained_tree": "6b1643fb7161d8ed99c63bf97800c2328f9a6c55",
+  "HEAD": "e4095d4bcc4238fe0c82618256757f93ed21447c",
+  "MERGE_HEAD": "40436377e11b5f5f6cc436e774319204e26bf88f",
+  "current_dev_verified_via_GitHub_read": "196ac018a721fb1b8d2cec591c30e6ac7bf096c5",
+  "warning": "Retained merge is still pinned to original dev 40436377; current dev advanced externally. No merge of its additional changes was performed. Narrow patch independently checked against current dev.",
+  "staged_status_counts": {
+    "A": 232,
+    "M": 46
+  },
+  "no_tracked_source_changes": true,
+  "no_publication_or_authored_commits_or_ref_modifications": true,
+  "no_device_operations": true,
+  "initial_dependency_failures": [
+    {
+      "output": "msbuild : The term 'msbuild' is not recognized as the name of a cmdlet, function, script file, or operable program. \r\nCheck the spelling of the name, or if a path was included, verify that the path is correct and try again.\r\nAt line:2 char:570\r\n+ ...  /p:Configuration=Release '/p:Platform=Any CPU'\";Run={msbuild Liberti ...\r\n+                                                           ~~~~~~~\r\n    + CategoryInfo          : ObjectNotFound: (msbuild:String) [], CommandNotFoundException\r\n    + FullyQualifiedErrorId : CommandNotFoundException\r\n \r\n",
+      "command": "msbuild Libertix.sln /restore /m /p:Configuration=Release '/p:Platform=Any CPU'",
+      "name": "wpf-ci-build",
+      "exit_code": 127
+    },
+    {
+      "output": "dotnet : The command could not be loaded, possibly because:\r\nAt line:2 char:937\r\n+ ... Tests';Run={dotnet test Libertix.Tests\\Libertix.Tests.csproj --config ...\r\n+                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~\r\n    + CategoryInfo          : NotSpecified: (The command cou...ssibly because::String) [], RemoteException\r\n    + FullyQualifiedErrorId : NativeCommandError\r\n \r\n  * You intended to execute a .NET application:\r\n      The application 'test' does not exist or is not a managed .dll or .exe.\r\n  * You intended to execute a .NET SDK command:\r\n      No .NET SDKs were found.\r\n\r\nDownload a .NET SDK:\r\nhttps://aka.ms/dotnet/download\r\n\r\nLearn about SDK resolution:\r\nhttps://aka.ms/dotnet/sdk-not-found\r\n",
+      "command": "dotnet test Libertix.Tests\\Libertix.Tests.csproj --configuration Release --no-restore --no-build --filter FullyQualifiedName~InstallationContractsTests|FullyQualifiedName~InstallationTargetTests|FullyQualifiedName~RuntimeContractTests",
+      "name": "dotnet-targeted-contracts",
+      "exit_code": -2147450725
+    },
+    {
+      "output": "Import-Module : The specified module 'Pester' with version '5.0.0' was not loaded because no valid module file was \r\nfound in any module directory.\r\nAt line:2 char:1460\r\n+ ... sThru';Run={Import-Module Pester -MinimumVersion 5.0.0 -ErrorAction S ...\r\n+                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~\r\n    + CategoryInfo          : ResourceUnavailable: (Pester:String) [Import-Module], FileNotFoundException\r\n    + FullyQualifiedErrorId : Modules_ModuleWithVersionNotFound,Microsoft.PowerShell.Commands.ImportModuleCommand\r\n \r\n",
+      "command": "Import-Module Pester -MinimumVersion 5.0.0 -ErrorAction Stop; Invoke-Pester -Path PowerShell.Tests\\InstallationContracts.Tests.ps1,PowerShell.Tests\\DistributionCapabilities.Tests.ps1,PowerShell.Tests\\StorageBaseline.Tests.ps1 -PassThru",
+      "name": "pester-required-version",
+      "exit_code": 127
+    }
+  ],
+  "tools_installed_only_after_missing_dependency_failures": {
+    "Pester": "5.7.1 under project evidence directory; initial MinimumVersion 5 import failed",
+    "dotnet_sdk": "8.0.428 under v\\sdk; initial dotnet test failed No .NET SDKs found; official install hit long path, retained archive extracted with extended-length paths",
+    "net48_reference_pack": "Microsoft.NETFramework.ReferenceAssemblies.net48 1.0.3 under v\\r; prior actual build failed MSB3644; supplied via TargetFrameworkRootPath only"
+  },
+  "pester": [
+    {
+      "source": "candidate-short-path",
+      "sha": "6b1643fb7161d8ed99c63bf97800c2328f9a6c55",
+      "passed": 98,
+      "failed": 1,
+      "total": 99,
+      "command": "Invoke-Pester -Path PowerShell.Tests\\InstallationContracts.Tests.ps1,PowerShell.Tests\\DistributionCapabilities.Tests.ps1,PowerShell.Tests\\StorageBaseline.Tests.ps1 -PassThru",
+      "ps_version": "5.1.26100.10229",
+      "pester_version": "5.7.1",
+      "failure": {
+        "full_name": "Installation plan contract.accepts consistent Windows paths on a non-C system drive",
+        "error": [
+          "Expected no exception to be thrown, but an exception \"Cannot find drive. A drive with the name 'D' does not exist.\" was thrown from C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\Scripts\\modules\\Libertix.InstallationPlan.psm1:943 char:37\r\n    + ... wordHashPath = Join-Path ([string]$recoveryRoot) \"account-secret.env\"\r\n    +                    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~."
+        ],
+        "name": "accepts consistent Windows paths on a non-C system drive"
+      },
+      "record": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\local-integration-evidence\\windows-validation\\candidate-short-path.json"
+    },
+    {
+      "source": "baseline-main",
+      "sha": "e4095d4bcc4238fe0c82618256757f93ed21447c",
+      "passed": 73,
+      "failed": 1,
+      "total": 74,
+      "command": "Invoke-Pester -Path PowerShell.Tests\\InstallationContracts.Tests.ps1,PowerShell.Tests\\DistributionCapabilities.Tests.ps1,PowerShell.Tests\\StorageBaseline.Tests.ps1 -PassThru",
+      "ps_version": "5.1.26100.10229",
+      "pester_version": "5.7.1",
+      "failure": {
+        "full_name": "Installation plan contract.accepts consistent Windows paths on a non-C system drive",
+        "error": [
+          "Expected no exception to be thrown, but an exception \"Cannot find drive. A drive with the name 'D' does not exist.\" was thrown from C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\bm\\Scripts\\modules\\Libertix.InstallationPlan.psm1:935 char:37\r\n    + ... wordHashPath = Join-Path ([string]$recoveryRoot) \"account-secret.env\"\r\n    +                    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~."
+        ],
+        "name": "accepts consistent Windows paths on a non-C system drive"
+      },
+      "record": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\local-integration-evidence\\windows-validation\\baseline-main.json"
+    },
+    {
+      "source": "baseline-dev",
+      "sha": "196ac018a721fb1b8d2cec591c30e6ac7bf096c5",
+      "passed": 98,
+      "failed": 1,
+      "total": 99,
+      "command": "Invoke-Pester -Path PowerShell.Tests\\InstallationContracts.Tests.ps1,PowerShell.Tests\\DistributionCapabilities.Tests.ps1,PowerShell.Tests\\StorageBaseline.Tests.ps1 -PassThru",
+      "ps_version": "5.1.26100.10229",
+      "pester_version": "5.7.1",
+      "failure": {
+        "full_name": "Installation plan contract.accepts consistent Windows paths on a non-C system drive",
+        "error": [
+          "Expected no exception to be thrown, but an exception \"Cannot find drive. A drive with the name 'D' does not exist.\" was thrown from C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\bd\\Scripts\\modules\\Libertix.InstallationPlan.psm1:943 char:37\r\n    + ... wordHashPath = Join-Path ([string]$recoveryRoot) \"account-secret.env\"\r\n    +                    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~."
+        ],
+        "name": "accepts consistent Windows paths on a non-C system drive"
+      },
+      "record": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\local-integration-evidence\\windows-validation\\baseline-dev.json"
+    }
+  ],
+  "pester_initial_long_path_result": "74 passed / 25 failed; 24 fixture-path failures disappeared with shorter project-owned TEMP; original log retained",
+  "pester_assessment": "Same non-C fixture fails on candidate/main/current-dev because D: PSDrive is unavailable. All other selected cases pass; not introduced by integration. Windows PowerShell 5.1 used; CI uses pwsh, unavailable locally; no green full Windows-CI claim.",
+  "wpf": {
+    "scope": "Same CI build with local tool/reference paths; no source or project changes",
+    "sdk": "8.0.428",
+    "commands": [
+      {
+        "command": "v\\sdk\\dotnet.exe msbuild C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\Libertix.sln /restore /m /p:Configuration=Release '/p:Platform=Any CPU' /p:TargetFrameworkRootPath=C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\r\\build",
+        "errors": [
+          "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\sdk\\sdk\\8.0.428\\Microsoft.Common.CurrentVersion.targets(3413,5): error MSB4216: Could not run the \"GenerateResource\" task because MSBuild could not create or connect to a task host with runtime \"NET\" and architecture \"x86\".  Please ensure that (1) the requested runtime and/or architecture are available on the machine, and (2) that the required executable \"C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\sdk\\sdk\\8.0.428\\MSBuild.dll\" exists and can be run. [C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\Libertix.csproj]\r",
+          "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\sdk\\sdk\\8.0.428\\Microsoft.Common.CurrentVersion.targets(3437,7): error MSB4028: The \"GenerateResource\" task's outputs could not be retrieved from the \"FilesWritten\" parameter. Object does not match target type. [C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\Libertix.csproj]\r"
+        ],
+        "source": "candidate",
+        "solution": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\Libertix.sln",
+        "exit_code": 1
+      },
+      {
+        "command": "v\\sdk\\dotnet.exe msbuild C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\bm\\Libertix.sln /restore /m /p:Configuration=Release '/p:Platform=Any CPU' /p:TargetFrameworkRootPath=C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\r\\build",
+        "errors": [
+          "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\sdk\\sdk\\8.0.428\\Microsoft.Common.CurrentVersion.targets(3413,5): error MSB4216: Could not run the \"GenerateResource\" task because MSBuild could not create or connect to a task host with runtime \"NET\" and architecture \"x86\".  Please ensure that (1) the requested runtime and/or architecture are available on the machine, and (2) that the required executable \"C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\sdk\\sdk\\8.0.428\\MSBuild.dll\" exists and can be run. [C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\bm\\Libertix.csproj]\r",
+          "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\sdk\\sdk\\8.0.428\\Microsoft.Common.CurrentVersion.targets(3437,7): error MSB4028: The \"GenerateResource\" task's outputs could not be retrieved from the \"FilesWritten\" parameter. Object does not match target type. [C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\bm\\Libertix.csproj]\r"
+        ],
+        "source": "baseline-main",
+        "solution": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\bm\\Libertix.sln",
+        "exit_code": 1
+      },
+      {
+        "command": "v\\sdk\\dotnet.exe msbuild C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\bd\\Libertix.sln /restore /m /p:Configuration=Release '/p:Platform=Any CPU' /p:TargetFrameworkRootPath=C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\r\\build",
+        "errors": [
+          "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\sdk\\sdk\\8.0.428\\Microsoft.Common.CurrentVersion.targets(3413,5): error MSB4216: Could not run the \"GenerateResource\" task because MSBuild could not create or connect to a task host with runtime \"NET\" and architecture \"x86\".  Please ensure that (1) the requested runtime and/or architecture are available on the machine, and (2) that the required executable \"C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\sdk\\sdk\\8.0.428\\MSBuild.dll\" exists and can be run. [C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\bd\\Libertix.csproj]\r",
+          "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\sdk\\sdk\\8.0.428\\Microsoft.Common.CurrentVersion.targets(3437,7): error MSB4028: The \"GenerateResource\" task's outputs could not be retrieved from the \"FilesWritten\" parameter. Object does not match target type. [C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\bd\\Libertix.csproj]\r"
+        ],
+        "source": "baseline-dev",
+        "solution": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\bd\\Libertix.sln",
+        "exit_code": 1
+      }
+    ],
+    "reference_pack_sha256": "8A7E348538E7EB91351696911689F49E3D4F63F8BAB517432BBE159B8B1104A2",
+    "tree": "6b1643fb7161d8ed99c63bf97800c2328f9a6c55",
+    "reference_pack": "Microsoft.NETFramework.ReferenceAssemblies.net48 1.0.3"
+  },
+  "wpf_assessment": "All three actual solution builds fail identically at GenerateResource task-host runtime NET/x86 (MSB4216, then MSB4028), after supplying missing reference assemblies. Compatible Windows/VS MSBuild host still required; no source regression established and no successful WPF compile claimed.",
+  "dotnet_test": {
+    "commands": [
+      {
+        "output": "Microsoft (R) Build Engine version 4.8.9221.0\r\n[Microsoft .NET Framework, version 4.0.30319.42000]\r\nCopyright (C) Microsoft Corporation. All rights reserved.\r\n\r\nMSBUILD : error MSB1001: Unknown switch.\r\nSwitch: /restore\r\n\r\nFor switch syntax, type \"MSBuild /help\"\r\n",
+        "command": "C:\\Windows\\Microsoft.NET\\Framework64\\v4.0.30319\\MSBuild.exe Libertix.sln /restore /m /p:Configuration=Release '/p:Platform=Any CPU'",
+        "name": "framework-msbuild-alternative",
+        "exit_code": 1
+      },
+      {
+        "output": "MSBuild version 17.11.71+2613e0705 for .NET\r\n  Determining projects to restore...\r\n  Restored C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\Libertix.csproj (in 3.34 sec).\r\n  Restored C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\Libertix.Tests\\Libertix.Tests.csproj (in 16.09 sec).\r\nC:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\sdk\\sdk\\8.0.428\\Microsoft.Common.CurrentVersion.targets(1259,5): error MSB3644: The reference assemblies for .NETFramework,Version=v4.8 were not found. To resolve this, install the Developer Pack (SDK/Targeting Pack) for this framework version or retarget your application. You can download .NET Framework Developer Packs at https://aka.ms/msbuild/developerpacks [C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\Standalone\\Libertix.Standalone.csproj]\r\nC:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\sdk\\sdk\\8.0.428\\Microsoft.Common.CurrentVersion.targets(1259,5): error MSB3644: The reference assemblies for .NETFramework,Version=v4.8 were not found. To resolve this, install the Developer Pack (SDK/Targeting Pack) for this framework version or retarget your application. You can download .NET Framework Developer Packs at https://aka.ms/msbuild/developerpacks [C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\BootGuardian\\Libertix.BootGuardian.csproj]\r\nC:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\sdk\\sdk\\8.0.428\\Microsoft.Common.CurrentVersion.targets(1259,5): error MSB3644: The reference assemblies for .NETFramework,Version=v4.8 were not found. To resolve this, install the Developer Pack (SDK/Targeting Pack) for this framework version or retarget your application. You can download .NET Framework Developer Packs at https://aka.ms/msbuild/developerpacks [C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\Libertix.Tests\\Libertix.Tests.csproj]\r\nC:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\sdk\\sdk\\8.0.428\\Microsoft.Common.CurrentVersion.targets(1259,5): error MSB3644: The reference assemblies for .NETFramework,Version=v4.8 were not found. To resolve this, install the Developer Pack (SDK/Targeting Pack) for this framework version or retarget your application. You can download .NET Framework Developer Packs at https://aka.ms/msbuild/developerpacks [C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\Libertix.csproj]\r\n",
+        "command": "v\\sdk\\dotnet.exe msbuild Libertix.sln /restore /m /p:Configuration=Release '/p:Platform=Any CPU'",
+        "name": "sdk-msbuild-alternative",
+        "exit_code": 1
+      },
+      {
+        "output": "Test run for C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\Libertix.Tests\\bin\\Release\\Libertix.Tests.dll (.NETFramework,Version=v4.8)\r\nVSTest version 17.11.2 (x64)\r\n\r\ndotnet.exe : The test source file \"C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\Libertix.Tests\\bin\\Release\\Libertix.Tests.dll\" provided was not found.\r\nAt line:2 char:1485\r\n+ ... sults';Run={& '.\\v\\sdk\\dotnet.exe' test Libertix.Tests\\Libertix.Tests ...\r\n+                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~\r\n    + CategoryInfo          : NotSpecified: (The test source... was not found.:String) [], RemoteException\r\n    + FullyQualifiedErrorId : NativeCommandError\r\n \r\n",
+        "command": "v\\sdk\\dotnet.exe test Libertix.Tests\\Libertix.Tests.csproj --configuration Release --no-restore --no-build --filter FullyQualifiedName~InstallationContractsTests|FullyQualifiedName~InstallationTargetTests|FullyQualifiedName~RuntimeContractTests --logger trx;LogFileName=contracts.trx --results-directory local-integration-evidence\\windows-validation\\dotnet-results",
+        "name": "sdk-dotnet-targeted",
+        "exit_code": 1
+      }
+    ],
+    "dotnet_sdk": "8.0.428",
+    "tree": "6b1643fb7161d8ed99c63bf97800c2328f9a6c55",
+    "test_report_present": false
+  },
+  "dotnet_test_assessment": "Filtered CI test invocation fails because Libertix.Tests.dll was not built; zero tests executed, not a passing result.",
+  "routing_packaging": {
+    "candidate": "31 passed",
+    "record": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\local-integration-evidence\\windows-validation\\routing-packaging.json",
+    "argv": [
+      "-p",
+      "no:cacheprovider",
+      "-o",
+      "addopts=",
+      "-q",
+      "--tb=line",
+      "auto_tests\\tests\\test_ubuntu_target_backend_preflight.py::test_mocked_legacy_main_preserves_every_original_action",
+      "auto_tests\\tests\\test_ubuntu_target_backend_preflight.py::test_mocked_unsupported_main_never_runs_any_target_action",
+      "auto_tests\\tests\\test_ubuntu_target_backend_preflight.py::test_legacy_iso_preflight_fails_closed_and_releases_mounted_iso",
+      "auto_tests\\tests\\test_ubuntu_target_backend_preflight.py::test_legacy_iso_guard_precedes_live_partition_writes_and_is_repeated",
+      "auto_tests\\tests\\test_ubuntu_target_backend_preflight.py::test_target_legacy_order_preserved_and_gate_precedes_mutations",
+      "auto_tests\\tests\\test_ubuntu_target_backend_preflight.py::test_legacy_guard_is_not_a_popos_install_entrypoint",
+      "auto_tests\\tests\\test_installation_guards.py::test_iso_verification_covers_state_runtime_and_builds_are_serialized",
+      "auto_tests\\tests\\test_nobara_vm_lifecycle_parser.py::test_parse_phase_receipt_rejects_command_echo",
+      "--basetemp=routing-production-package-fixtures-20261224",
+      "auto_tests\\tests\\test_installation_guards.py::test_nobara_runtime_imports_are_packaged_and_verified"
+    ]
+  },
+  "narrow_patch": {
+    "observed_utc": "2026-12-24T14:43:23.063268+00:00",
+    "patch": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\local-integration-evidence\\mini-iso-packaging.patch",
+    "patch_sha256": "6bec21e49b6e9fc6d370b368da796b22b5eb51864bbe99478b9ec96a4949de08",
+    "pre_fix_composed_tree": "f40b7fb621e73a99ff50639e862e974ff37994b3",
+    "retained_candidate_tree": "6b1643fb7161d8ed99c63bf97800c2328f9a6c55",
+    "current_dev_sha": "196ac018a721fb1b8d2cec591c30e6ac7bf096c5",
+    "dev_after_patch_tree": "5f9a3ddafb8b080a6a1488ec2eb930958384f13f",
+    "patch_paths": [
+      "iso-tools/build-iso.sh",
+      "docker/iso-builder/verify-built-iso.sh",
+      "auto_tests/tests/test_installation_guards.py"
+    ],
+    "baseline_identities": [
+      {
+        "path": "iso-tools/build-iso.sh",
+        "pre_fix_blob": "30ad3e08a2c055111e388ff80afa888b07cc5e24",
+        "dev_blob": "30ad3e08a2c055111e388ff80afa888b07cc5e24"
+      },
+      {
+        "path": "docker/iso-builder/verify-built-iso.sh",
+        "pre_fix_blob": "253b2111c16de027bf0e41990d366bdf19172b7f",
+        "dev_blob": "253b2111c16de027bf0e41990d366bdf19172b7f"
+      },
+      {
+        "path": "auto_tests/tests/test_installation_guards.py",
+        "pre_fix_blob": "b9239fcc8f721d42a4e49de2023841e0b30f2f76",
+        "dev_blob": "b9239fcc8f721d42a4e49de2023841e0b30f2f76"
+      }
+    ],
+    "apply_command": "git apply --check --cached C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\local-integration-evidence\\mini-iso-packaging.patch with isolated GIT_INDEX_FILE loaded from 196ac018a721fb1b8d2cec591c30e6ac7bf096c5",
+    "apply_exit_code": 0,
+    "apply_stderr": "",
+    "changed_from_dev": [
+      "auto_tests/tests/test_installation_guards.py",
+      "docker/iso-builder/verify-built-iso.sh",
+      "iso-tools/build-iso.sh"
+    ],
+    "seven_helper_source_identities_match_dev": true,
+    "main_only_changes_included": false,
+    "patch_scope": "7 existing helper additions, EFI bridge UEFI-only, BIOS verifier rejects bridge, focused executable dependency/byte/admission regressions with ast/os imports; no AGENTS/AI_POLICY/workflows/schema/docs/source pins",
+    "retained_index_unchanged": true,
+    "committed": false,
+    "published": false,
+    "refs_modified_by_this_operation": false,
+    "patched_dev_source": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\dp"
+  },
+  "ported_tests": {
+    "routing_packaging": "31 passed",
+    "additional_introduced_byte_admission_cases": "5 passed",
+    "records": [
+      "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\local-integration-evidence\\mini-iso-patched-dev-tests.json",
+      "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\local-integration-evidence\\mini-iso-patched-dev-focused-tests.json"
+    ]
+  },
+  "remaining_requirements": [
+    "Compatible genuine WPF/Windows MSBuild and .NET contract run",
+    "Full native CI shell/Pester acceptance without missing D fixture dependency",
+    "Actual mini-ISO build and bootstrap",
+    "Windows/NTFS integrity, boot/update/uninstall/recovery and independent Safety review",
+    "Exact-head protected main PR approval, thread and required App checks",
+    "Inherited missing ci.yml release contract remains unproven and out of scope"
+  ],
+  "other_worktrees_and_existing_evidence_preserved": true
+}

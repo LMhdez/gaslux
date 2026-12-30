@@ -1,0 +1,7 @@
+﻿MSBuild version 17.11.71+2613e0705 for .NET
+  Determining projects to restore...
+  All projects are up-to-date for restore.
+  Libertix.BootGuardian -> C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\bin\Release\Libertix.BootGuardian.exe
+C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\sdk\sdk\8.0.428\Microsoft.Common.CurrentVersion.targets(3413,5): error MSB4216: Could not run the "GenerateResource" task because MSBuild could not create or connect to a task host with runtime "NET" and architecture "x86".  Please ensure that (1) the requested runtime and/or architecture are available on the machine, and (2) that the required executable "C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\sdk\sdk\8.0.428\MSBuild.dll" exists and can be run. [C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\Libertix.csproj]
+C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\v\sdk\sdk\8.0.428\Microsoft.Common.CurrentVersion.targets(3437,7): error MSB4028: The "GenerateResource" task's outputs could not be retrieved from the "FilesWritten" parameter. Object does not match target type. [C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\Libertix.csproj]
+

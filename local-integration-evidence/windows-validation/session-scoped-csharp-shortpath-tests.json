@@ -1,0 +1,12 @@
+﻿{
+    "temp":  "C:\\Users\\LHERNA~1\\COPILO~1\\SESSIO~1\\33C616~1\\INTEGR~1\\v\\t",
+    "trx":  "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\local-integration-evidence\\windows-validation\\session-csharp-results\\session-shortpath-contracts.trx",
+    "filter":  "FullyQualifiedName~InstallationContractsTests|FullyQualifiedName~InstallationTargetTests|FullyQualifiedName~RuntimeContractTests",
+    "normal_ci_build":  false,
+    "temp_physical_directory":  "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\t",
+    "command":  "v\\sdk\\dotnet.exe test Libertix.Tests\\Libertix.Tests.csproj --configuration Release --no-restore --no-build --filter \u0027FullyQualifiedName~InstallationContractsTests|FullyQualifiedName~InstallationTargetTests|FullyQualifiedName~RuntimeContractTests\u0027 --logger \u0027trx;LogFileName=session-shortpath-contracts.trx\u0027 --results-directory C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\local-integration-evidence\\windows-validation\\session-csharp-results",
+    "workaround_build":  "Strict net48 asset refs and existing SDK WPF compiler, unchanged product",
+    "tree":  "6b1643fb7161d8ed99c63bf97800c2328f9a6c55",
+    "new_mapping_or_drive":  false,
+    "exit_code":  1
+}

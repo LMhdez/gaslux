@@ -1,0 +1,19 @@
+{
+  "command": [
+    "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\sdk\\dotnet.exe",
+    "msbuild",
+    "Libertix.csproj",
+    "-getProperty:MSBuildRuntimeType,PlatformTarget,Prefer32Bit,TargetFrameworkVersion,GenerateResourceMSBuildArchitecture,GenerateResourceMSBuildRuntime",
+    "/p:GenerateResourceMSBuildArchitecture=CurrentArchitecture",
+    "/p:GenerateResourceMSBuildRuntime=CurrentRuntime"
+  ],
+  "exit_code": 0,
+  "properties": {
+    "MSBuildRuntimeType": "Core",
+    "PlatformTarget": "AnyCPU",
+    "Prefer32Bit": "true",
+    "TargetFrameworkVersion": "v4.8",
+    "GenerateResourceMSBuildArchitecture": "CurrentArchitecture",
+    "GenerateResourceMSBuildRuntime": "CurrentRuntime"
+  }
+}

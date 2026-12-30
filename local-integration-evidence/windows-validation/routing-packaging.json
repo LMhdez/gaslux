@@ -1,0 +1,25 @@
+{
+  "command": "python -B - with pytest.main(argv)",
+  "argv": [
+    "-p",
+    "no:cacheprovider",
+    "-o",
+    "addopts=",
+    "-q",
+    "--tb=line",
+    "auto_tests\\tests\\test_ubuntu_target_backend_preflight.py::test_mocked_legacy_main_preserves_every_original_action",
+    "auto_tests\\tests\\test_ubuntu_target_backend_preflight.py::test_mocked_unsupported_main_never_runs_any_target_action",
+    "auto_tests\\tests\\test_ubuntu_target_backend_preflight.py::test_legacy_iso_preflight_fails_closed_and_releases_mounted_iso",
+    "auto_tests\\tests\\test_ubuntu_target_backend_preflight.py::test_legacy_iso_guard_precedes_live_partition_writes_and_is_repeated",
+    "auto_tests\\tests\\test_ubuntu_target_backend_preflight.py::test_target_legacy_order_preserved_and_gate_precedes_mutations",
+    "auto_tests\\tests\\test_ubuntu_target_backend_preflight.py::test_legacy_guard_is_not_a_popos_install_entrypoint",
+    "auto_tests\\tests\\test_installation_guards.py::test_iso_verification_covers_state_runtime_and_builds_are_serialized",
+    "auto_tests\\tests\\test_nobara_vm_lifecycle_parser.py::test_parse_phase_receipt_rejects_command_echo",
+    "--basetemp=routing-production-package-fixtures-20261224",
+    "auto_tests\\tests\\test_installation_guards.py::test_nobara_runtime_imports_are_packaged_and_verified"
+  ],
+  "exit_code": 0,
+  "transport": "exact Bash script via explicit Git Bash stdin",
+  "scope": "mocked Mint/Zorin routing, unsupported dispatch denial, ISO guards and executed BIOS/UEFI manifest closure; no device actions",
+  "tree": "6b1643fb7161d8ed99c63bf97800c2328f9a6c55"
+}

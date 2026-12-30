@@ -1,0 +1,49 @@
+{
+  "observed_utc": "2026-12-24T14:17:52.406406+00:00",
+  "inspected_tree": "8ffd7ceb973ad689e964d594fa90b3946ee94d14",
+  "failing_test": "auto_tests/tests/test_installation_guards.py::test_release_metadata_is_generated_signed_and_isolated_by_channel",
+  "expected_contract": [
+    "Channel-specific release metadata generation and signing",
+    "Separate main/dev Pages output, serialized publication and comparison checks",
+    "Removal of legacy signed metadata",
+    "Matching private/public signing keys",
+    "Upstream Libertix publication URL is literally asserted"
+  ],
+  "first_failure": ".github/workflows/ci.yml absent before any contract assertion executes",
+  "adjacent_contract": "Stable-release immutability belongs to the separate test_follow_up_main_commits_keep_the_existing_stable_release_immutable test, not the failing function",
+  "candidate_command": "python -B -m pytest -p no:cacheprovider -o addopts= -q --tb=short auto_tests\\tests\\test_installation_guards.py::test_release_metadata_is_generated_signed_and_isolated_by_channel",
+  "candidate_exit_code": 1,
+  "baselines": [
+    {
+      "branch": "main",
+      "sha": "e4095d4bcc4238fe0c82618256757f93ed21447c",
+      "test_blob": "b9239fcc8f721d42a4e49de2023841e0b30f2f76",
+      "function_ast_identical_to_candidate": true,
+      "isolated_baseline_function_result": {
+        "exception": "FileNotFoundError",
+        "path": ".github/workflows/ci.yml"
+      }
+    },
+    {
+      "branch": "dev",
+      "sha": "40436377e11b5f5f6cc436e774319204e26bf88f",
+      "test_blob": "b9239fcc8f721d42a4e49de2023841e0b30f2f76",
+      "function_ast_identical_to_candidate": true,
+      "isolated_baseline_function_result": {
+        "exception": "FileNotFoundError",
+        "path": ".github/workflows/ci.yml"
+      }
+    }
+  ],
+  "origin_commit": "d4d1ed231026713805bda9eae62f5f53442c0401",
+  "upstream_source": "8ed01b7b272f4ee6dc8b436ff6781cbe128c6b7d",
+  "intentional_exclusion_evidence": [
+    "UPSTREAM-SOURCE.md: Upstream release workflows were intentionally not copied",
+    ".github/workflows/bootstrap-libertix.yml: git restore excludes .github/workflows/**"
+  ],
+  "candidate_introduced": false,
+  "required_adversarial_job_runs_this_test": false,
+  "integration_assessment": "Blocks this inherited release contract and release/signing readiness claims; not by itself an observed failure of the protected adversarial_contracts job, which selects different modules. All actual protection, review and operational evidence gates still apply. No release workflow restoration or test bypass authorized.",
+  "changes_to_product_tests_workflows": false,
+  "remote_or_device_actions": false
+}

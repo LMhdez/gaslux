@@ -1,0 +1,21 @@
+{
+  "runner": "python -B - with pytest.main(argv)",
+  "argv": [
+    "-p",
+    "no:cacheprovider",
+    "-o",
+    "addopts=",
+    "-q",
+    "--tb=short",
+    "--basetemp=package-write-boundary-fixtures-20261224",
+    "auto_tests\\tests\\test_installation_guards.py::test_nobara_runtime_imports_are_packaged_and_verified",
+    "auto_tests\\tests\\test_installation_guards.py::test_bios_nobara_admission_refuses_before_device_writes",
+    "auto_tests\\tests\\test_installation_guards.py::test_bios_iso_verifier_rejects_unexpected_nobara_efi_bridge",
+    "auto_tests\\tests\\test_installation_guards.py::test_iso_runtime_byte_verifier_rejects_drift_and_extraction_failure"
+  ],
+  "transport": "explicit Git Bash via stdin; unchanged scripts",
+  "exit_code": 0,
+  "result": "7 passed",
+  "scope": "BIOS early refusal before target-device writes or EFI execution; prior read-only probe explicitly allowed and observed",
+  "runtime_packaging_changes": false
+}

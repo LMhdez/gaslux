@@ -1,0 +1,205 @@
+{
+  "observed_utc": "2026-12-24T14:24:49.702039+00:00",
+  "candidate_worktree": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224",
+  "candidate_tree": "2d0589a6e25bb80d899d8d21ec6d3d1e1f949b85",
+  "prior_candidate_tree": "8ffd7ceb973ad689e964d594fa90b3946ee94d14",
+  "main": "e4095d4bcc4238fe0c82618256757f93ed21447c",
+  "dev": "40436377e11b5f5f6cc436e774319204e26bf88f",
+  "local_only": true,
+  "committed": false,
+  "published": false,
+  "release_ready": false,
+  "merge_in_progress": true,
+  "unmerged_paths": 0,
+  "staged_paths": 278,
+  "status_counts": {
+    "A": 232,
+    "M": 46
+  },
+  "changed_since_prior_tree": [
+    "auto_tests/tests/test_installation_guards.py",
+    "docker/iso-builder/verify-built-iso.sh",
+    "docs/CI_VM_EVIDENCE_INDEX.md",
+    "iso-tools/build-iso.sh"
+  ],
+  "scope": "UEFI-only Nobara EFI bridge packaging and verification; preserve common definitions and Python dependencies; no runtime source or release schema changes",
+  "baseline_builder_blob": "30ad3e08a2c055111e388ff80afa888b07cc5e24",
+  "baseline_verifier_blob": "253b2111c16de027bf0e41990d366bdf19172b7f",
+  "baseline_both_branches_omit_nobara_bridge": true,
+  "bios_bridge_issue_introduced_by_prior_local_fix": true,
+  "packaged_source_identities": [
+    {
+      "path": "assets/live/gaslux-nobara-install.sh",
+      "prior_blob": "5309f806c79bd81cbd6925222e95a4ba0b7704f1",
+      "current_blob": "5309f806c79bd81cbd6925222e95a4ba0b7704f1",
+      "unchanged": true
+    },
+    {
+      "path": "assets/live/gaslux-nobara-efi-adapter.sh",
+      "prior_blob": "e8a2a09ee75fcb47f311dd9d08eab84dcf732c3f",
+      "current_blob": "e8a2a09ee75fcb47f311dd9d08eab84dcf732c3f",
+      "unchanged": true
+    },
+    {
+      "path": "assets/live/gaslux_nobara_calamares_adapter.py",
+      "prior_blob": "3865b84cda0b673ff7282d6cc7276e49b2a9e759",
+      "current_blob": "3865b84cda0b673ff7282d6cc7276e49b2a9e759",
+      "unchanged": true
+    },
+    {
+      "path": "assets/live/gaslux_backend_provisioning.py",
+      "prior_blob": "99063dd80339ce0d0d54b9493ad6a076ed296280",
+      "current_blob": "99063dd80339ce0d0d54b9493ad6a076ed296280",
+      "unchanged": true
+    },
+    {
+      "path": "assets/live/gaslux_hop_shrink_adapter.py",
+      "prior_blob": "fbc9245ec02420b855fd49dd78dbc3960a168ef6",
+      "current_blob": "fbc9245ec02420b855fd49dd78dbc3960a168ef6",
+      "unchanged": true
+    },
+    {
+      "path": "assets/live/gaslux_lab_media_probe.py",
+      "prior_blob": "fed7c257acc60a3747a7dd2eb08384a806864c5e",
+      "current_blob": "fed7c257acc60a3747a7dd2eb08384a806864c5e",
+      "unchanged": true
+    },
+    {
+      "path": "assets/live/gaslux_candidate_target_audit.py",
+      "prior_blob": "713c42b57def17f8c3b5ce8d1e3b9b917f323767",
+      "current_blob": "713c42b57def17f8c3b5ce8d1e3b9b917f323767",
+      "unchanged": true
+    }
+  ],
+  "main_pins": [
+    {
+      "path": "Libertix.Tests/TestData/catalog.json.sig",
+      "main_blob": "ff438f9ea3c1943e10e55d6c1f53924c8822f430",
+      "current_blob": "ff438f9ea3c1943e10e55d6c1f53924c8822f430",
+      "unchanged": true
+    },
+    {
+      "path": "Scripts/config/Libertix.Artifacts.json",
+      "main_blob": "480c652fb84c1510a1a78427c9b9b5664010dddf",
+      "current_blob": "480c652fb84c1510a1a78427c9b9b5664010dddf",
+      "unchanged": true
+    },
+    {
+      "path": "Scripts/config/Libertix.BootArguments.json",
+      "main_blob": "0e45f859ad9279fa394fe2061e3adee88e925be5",
+      "current_blob": "0e45f859ad9279fa394fe2061e3adee88e925be5",
+      "unchanged": true
+    },
+    {
+      "path": "Scripts/config/Libertix.CatalogPublicKey.xml",
+      "main_blob": "eef85df9fc59a110f37a61991a600329182ff211",
+      "current_blob": "eef85df9fc59a110f37a61991a600329182ff211",
+      "unchanged": true
+    },
+    {
+      "path": "Scripts/config/Libertix.InstallationPolicy.json",
+      "main_blob": "bbd1c02237a619e08c65078cd2b2089814e751c6",
+      "current_blob": "bbd1c02237a619e08c65078cd2b2089814e751c6",
+      "unchanged": true
+    },
+    {
+      "path": "Scripts/config/Libertix.LiveGrubMenu.cfg.in",
+      "main_blob": "e71269f39aeae23ae71e5f6ef36329b5f59a36ae",
+      "current_blob": "e71269f39aeae23ae71e5f6ef36329b5f59a36ae",
+      "unchanged": true
+    },
+    {
+      "path": "auto_tests/app/filepool/catalog.json.sig",
+      "main_blob": "ff438f9ea3c1943e10e55d6c1f53924c8822f430",
+      "current_blob": "ff438f9ea3c1943e10e55d6c1f53924c8822f430",
+      "unchanged": true
+    },
+    {
+      "path": "iso-uefi/assets/debian-dual-signed/fbx64.efi.signed",
+      "main_blob": "647adc61886d01d66def87f6ab2478110bb26713",
+      "current_blob": "647adc61886d01d66def87f6ab2478110bb26713",
+      "unchanged": true
+    },
+    {
+      "path": "iso-uefi/assets/debian-dual-signed/mmx64.efi.signed",
+      "main_blob": "a51ca2ffc4ed322ddb32d0745083b0e0c6928143",
+      "current_blob": "a51ca2ffc4ed322ddb32d0745083b0e0c6928143",
+      "unchanged": true
+    },
+    {
+      "path": "iso-uefi/assets/debian-dual-signed/shimx64.efi.signed",
+      "main_blob": "aa457f273540593088302a8598eebff11b2d8c4e",
+      "current_blob": "aa457f273540593088302a8598eebff11b2d8c4e",
+      "unchanged": true
+    },
+    {
+      "path": "release-config.json",
+      "main_blob": "47042b9204a6b340989f65c34f7bb6fb68a7ae3b",
+      "current_blob": "47042b9204a6b340989f65c34f7bb6fb68a7ae3b",
+      "unchanged": true
+    }
+  ],
+  "checks": {
+    "executed_manifest_and_verifier_routing": "41 passed; selectors in package-mode-checks.json",
+    "initial_red_control": "1 failed / 2 passed; BIOS packaged EFI bridge",
+    "ruff": "passed",
+    "bash_syntax": "both changed scripts passed",
+    "python_ast": "passed",
+    "biOS_guard": "historical isolated admission test: BIOS denied with opt-ins before its mocked commands; this does not rule out earlier read-only device probes in the installer",
+    "byte_verifier": "actual compare_rootfs_file: matching bytes pass; mismatched/extraction-failure cases reject",
+    "unexpected_bios_bridge": "actual verifier dispatch rejected synthetic wrong-mode bridge"
+  },
+  "whitespace_exit": 2,
+  "whitespace_findings": [
+    {
+      "path": ".github/workflows/gaslux-ai-observer-rank.yml",
+      "line": 105
+    },
+    {
+      "path": ".github/workflows/gaslux-local-coder.yml",
+      "line": 59
+    },
+    {
+      "path": "assets/live/libertix-distribution-common.sh",
+      "line": 292
+    },
+    {
+      "path": "auto_tests/tests/test_nobara_vm_lifecycle_parser.py",
+      "line": 215
+    },
+    {
+      "path": "docs/AUTONOMY_PUBLISHER_PILOT.md",
+      "line": 3
+    },
+    {
+      "path": "docs/AUTONOMY_PUBLISHER_PILOT.md",
+      "line": 4
+    },
+    {
+      "path": "docs/AUTONOMY_ROADMAP.md",
+      "line": 3
+    },
+    {
+      "path": "docs/AUTONOMY_ROADMAP.md",
+      "line": 4
+    },
+    {
+      "path": "docs/distro-backends/BAZZITE.md",
+      "line": 120
+    },
+    {
+      "path": "docs/upstream-licenses/bootc-dev-bootc-fb3813dc138c.txt",
+      "line": 205
+    }
+  ],
+  "remaining_blockers": [
+    "Pre-existing release-metadata regression requires missing .github/workflows/ci.yml",
+    "Actual built mini-ISO byte verification and bootstrap not performed",
+    "Full NTFS/Windows integrity, ownership/rollback, boot/update/uninstall evidence absent",
+    "WPF and modern Pester behavior tests absent",
+    "Independent Safety review, DCO and exact-head protected main PR requirements remain outstanding"
+  ],
+  "no_iso_build_or_device_operations": true,
+  "no_remote_actions": true,
+  "all_other_worktrees_retained": true
+}

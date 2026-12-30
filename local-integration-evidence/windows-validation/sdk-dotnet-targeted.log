@@ -1,0 +1,11 @@
+﻿Test run for C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\Libertix.Tests\bin\Release\Libertix.Tests.dll (.NETFramework,Version=v4.8)
+VSTest version 17.11.2 (x64)
+
+dotnet.exe : The test source file "C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\Libertix.Tests\bin\Release\Libertix.Tests.dll" provided was not found.
+At line:2 char:1485
++ ... sults';Run={& '.\v\sdk\dotnet.exe' test Libertix.Tests\Libertix.Tests ...
++                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (The test source... was not found.:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+

@@ -28,6 +28,26 @@ detect_grub_resolution() {
 
 validate_live_boot_mode() {
     local low_memory_mode="$1" kernel_cmdline="$2"
+    local live_src="" live_parent=""
+
+    if [ "${DISTRIBUTION_ID:-}" = "nobara" ]; then
+        grep -qw 'rd.live.image' <<< "$kernel_cmdline" || {
+            echo "LIVE_E_NOBARA_DRACUT: Nobara live boot requires rd.live.image"
+            return 1
+        }
+        if grep -qE '(^|[[:space:]])rd\.live\.ram(=1)?([[:space:]]|$)' <<< "$kernel_cmdline"; then
+            return 0
+        fi
+        live_src="$(findmnt -rn -M /run/initramfs/live -o SOURCE 2>/dev/null || true)"
+        if [ -n "$live_src" ] && [ -b "$live_src" ]; then
+            live_parent="/dev/$(lsblk -no PKNAME "$live_src" 2>/dev/null | head -n1 || true)"
+            if [ -n "${DISK:-}" ] && [ "$live_parent" != "$DISK" ] && [ "$live_src" != "${LIVE_PART:-}" ]; then
+                return 0
+            fi
+        fi
+        echo "LIVE_E_TORAM_BOOT: Nobara requires rd.live.ram or a detached live medium before reformatting the installer partition"
+        return 1
+    fi
 
     if [ "$low_memory_mode" = "true" ]; then
         grep -qE '(^|[[:space:]])toram=filesystem\.squashfs([[:space:]]|$)' \

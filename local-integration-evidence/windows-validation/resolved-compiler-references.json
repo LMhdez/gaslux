@@ -1,0 +1,53 @@
+{
+  "observed_utc": "2026-12-24T14:55:41.711468+00:00",
+  "command": [
+    "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\sdk\\dotnet.exe",
+    "msbuild",
+    "Libertix.csproj",
+    "-target:ResolveReferences",
+    "-getItem:ReferencePath",
+    "/p:Configuration=Release",
+    "/p:TargetFrameworkRootPath=C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\r\\build",
+    "/p:GenerateResourceMSBuildArchitecture=CurrentArchitecture",
+    "/p:GenerateResourceMSBuildRuntime=CurrentRuntime"
+  ],
+  "exit_code": 0,
+  "reference_paths": [
+    "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\r\\build\\.NETFramework\\v4.8\\Microsoft.CSharp.dll",
+    "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\r\\build\\.NETFramework\\v4.8\\mscorlib.dll",
+    "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\r\\build\\.NETFramework\\v4.8\\PresentationCore.dll",
+    "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\r\\build\\.NETFramework\\v4.8\\PresentationFramework.dll",
+    "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\r\\build\\.NETFramework\\v4.8\\System.Core.dll",
+    "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\r\\build\\.NETFramework\\v4.8\\System.Data.DataSetExtensions.dll",
+    "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\r\\build\\.NETFramework\\v4.8\\System.Data.dll",
+    "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\r\\build\\.NETFramework\\v4.8\\System.dll",
+    "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\r\\build\\.NETFramework\\v4.8\\System.Drawing.dll",
+    "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\r\\build\\.NETFramework\\v4.8\\System.Net.Http.dll",
+    "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\r\\build\\.NETFramework\\v4.8\\System.Runtime.Serialization.dll",
+    "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\r\\build\\.NETFramework\\v4.8\\System.ServiceProcess.dll",
+    "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\r\\build\\.NETFramework\\v4.8\\System.Windows.Forms.dll",
+    "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\r\\build\\.NETFramework\\v4.8\\System.Xaml.dll",
+    "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\r\\build\\.NETFramework\\v4.8\\System.Xml.dll",
+    "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\r\\build\\.NETFramework\\v4.8\\System.Xml.Linq.dll",
+    "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\r\\build\\.NETFramework\\v4.8\\WindowsBase.dll"
+  ],
+  "system_text_json_reference_present": false,
+  "cryptsharp_reference_present": false,
+  "restored_package_compile_assets": [
+    {
+      "package": "CryptSharpOfficial/2.1.0",
+      "target": ".NETFramework,Version=v4.8",
+      "compile_assets": [
+        "lib/CryptSharp.dll"
+      ]
+    },
+    {
+      "package": "System.Text.Json/8.0.5",
+      "target": ".NETFramework,Version=v4.8",
+      "compile_assets": [
+        "lib/net462/System.Text.Json.dll"
+      ]
+    }
+  ],
+  "scope": "Reference-resolution probe only; not a successful application build or test run"
+}

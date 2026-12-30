@@ -1,0 +1,8 @@
+{
+  "session_target": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\local-integration-evidence\\windows-validation\\assets-net48-session-wpf.targets",
+  "sha256": "aaa8162ed7e3d7a6e7d690bb6a1378b34a751e484f576d6fb90f42d2511d8b1a",
+  "asset_target_source": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\local-integration-evidence\\windows-validation\\assets-net48-session.targets",
+  "existing_wpf_target": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\sdk\\sdk\\8.0.428\\Sdks\\Microsoft.NET.Sdk.WindowsDesktop\\targets\\Microsoft.WinFX.targets",
+  "existing_wpf_target_sha256": "d1df9c120343899b7df647f4866f65efd094308dd8e0ef6b599e541e3a6f34ef",
+  "scope": "Host-only import of existing SDK WPF compiler for original ApplicationDefinition/Page items; no framework/project/item/source/pin changes; not normal CI acceptance."
+}

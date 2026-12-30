@@ -1,0 +1,22 @@
+{
+  "command": "python -B - with pytest.main(argv)",
+  "argv": [
+    "-p",
+    "no:cacheprovider",
+    "-o",
+    "addopts=",
+    "-q",
+    "--tb=short",
+    "--basetemp=w",
+    "auto_tests\\tests\\test_installation_guards.py::test_bios_nobara_admission_refuses_before_device_writes",
+    "auto_tests\\tests\\test_installation_guards.py::test_bios_iso_verifier_rejects_unexpected_nobara_efi_bridge",
+    "auto_tests\\tests\\test_installation_guards.py::test_iso_runtime_byte_verifier_rejects_drift_and_extraction_failure"
+  ],
+  "exit_code": 0,
+  "result": "5 passed",
+  "source": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\dp",
+  "patched_tree": "5f9a3ddafb8b080a6a1488ec2eb930958384f13f",
+  "base_dev_sha": "196ac018a721fb1b8d2cec591c30e6ac7bf096c5",
+  "transport": "explicit Git Bash stdin; unchanged scripts",
+  "no_device_writes": true
+}

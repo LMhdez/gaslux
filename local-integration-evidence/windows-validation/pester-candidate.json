@@ -1,0 +1,889 @@
+﻿{
+    "pester_version":  "5.7.1",
+    "total":  99,
+    "failures":  [
+                     {
+                         "full_name":  "Installation plan contract.accepts consistent Windows paths on a non-C system drive",
+                         "error":  [
+                                       "Expected no exception to be thrown, but an exception \"Exception calling \"GetFullPath\" with \"1\" argument(s): \"Value cannot be null.\r\nParameter name: path\"\" was thrown from C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\PowerShell.Tests\\InstallationContracts.Tests.ps1:432 char:11\r\n    +         { Assert-LibertixInstallationPlan -Plan $plan } | Should -Not ...\r\n    +           ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~."
+                                   ],
+                         "name":  "accepts consistent Windows paths on a non-C system drive"
+                     },
+                     {
+                         "full_name":  "Product storage inventory and uninstall boundary.captures all visible disks but does not query a removed unrelated disk during uninstall",
+                         "error":  [
+                                       "Exception calling \"WriteAllText\" with \"3\" argument(s): \"Could not find a part of the path \u0027C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\local-integration-evidence\\windows-validation\\temp\\6d817afa-99d5-4c19-b96c-92f478909681\\596917224f424231b04094c09d79afe4\\storage-before-installation.json.13964.tmp\u0027.\""
+                                   ],
+                         "name":  "captures all visible disks but does not query a removed unrelated disk during uninstall"
+                     },
+                     {
+                         "full_name":  "Product storage inventory and uninstall boundary.never overwrites the original inventory on retry",
+                         "error":  [
+                                       "Exception calling \"WriteAllText\" with \"3\" argument(s): \"Could not find a part of the path \u0027C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\local-integration-evidence\\windows-validation\\temp\\6d817afa-99d5-4c19-b96c-92f478909681\\b8877275165f4384894c915f9a0168e3\\storage-before-installation.json.13964.tmp\u0027.\""
+                                   ],
+                         "name":  "never overwrites the original inventory on retry"
+                     },
+                     {
+                         "full_name":  "Product storage inventory and uninstall boundary.refuses an affected disk missing before uninstall",
+                         "error":  [
+                                       "Exception calling \"WriteAllText\" with \"3\" argument(s): \"Could not find a part of the path \u0027C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\local-integration-evidence\\windows-validation\\temp\\6d817afa-99d5-4c19-b96c-92f478909681\\6c996e604dd94431a868a3f57816536a\\storage-before-installation.json.13964.tmp\u0027.\""
+                                   ],
+                         "name":  "refuses an affected disk missing before uninstall"
+                     },
+                     {
+                         "full_name":  "Product storage inventory and uninstall boundary.refuses an affected disk that became read-only before uninstall",
+                         "error":  [
+                                       "Exception calling \"WriteAllText\" with \"3\" argument(s): \"Could not find a part of the path \u0027C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\local-integration-evidence\\windows-validation\\temp\\6d817afa-99d5-4c19-b96c-92f478909681\\d3ea516057264456a8647e7c5aa18d1d\\storage-before-installation.json.13964.tmp\u0027.\""
+                                   ],
+                         "name":  "refuses an affected disk that became read-only before uninstall"
+                     },
+                     {
+                         "full_name":  "Product storage inventory and uninstall boundary.records an unreadable unrelated medium without blocking the installation",
+                         "error":  [
+                                       "Exception calling \"WriteAllText\" with \"3\" argument(s): \"Could not find a part of the path \u0027C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\local-integration-evidence\\windows-validation\\temp\\6d817afa-99d5-4c19-b96c-92f478909681\\b185fe0121b4426fb63371d93519edbc\\storage-before-installation.json.13964.tmp\u0027.\""
+                                   ],
+                         "name":  "records an unreadable unrelated medium without blocking the installation"
+                     },
+                     {
+                         "full_name":  "Product storage inventory and uninstall boundary.refuses a changed OEM partition field Offset",
+                         "error":  [
+                                       "Exception calling \"WriteAllText\" with \"3\" argument(s): \"Could not find a part of the path \u0027C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\local-integration-evidence\\windows-validation\\temp\\6d817afa-99d5-4c19-b96c-92f478909681\\2e6ab1ed95cd476d9ecf6c6f9c625163\\storage-before-installation.json.13964.tmp\u0027.\""
+                                   ],
+                         "name":  "refuses a changed OEM partition field Offset"
+                     },
+                     {
+                         "full_name":  "Product storage inventory and uninstall boundary.refuses a changed OEM partition field Size",
+                         "error":  [
+                                       "Exception calling \"WriteAllText\" with \"3\" argument(s): \"Could not find a part of the path \u0027C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\local-integration-evidence\\windows-validation\\temp\\6d817afa-99d5-4c19-b96c-92f478909681\\5720623580364e65a12d39434ef890bc\\storage-before-installation.json.13964.tmp\u0027.\""
+                                   ],
+                         "name":  "refuses a changed OEM partition field Size"
+                     },
+                     {
+                         "full_name":  "Product storage inventory and uninstall boundary.refuses a changed OEM partition field Guid",
+                         "error":  [
+                                       "Exception calling \"WriteAllText\" with \"3\" argument(s): \"Could not find a part of the path \u0027C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\local-integration-evidence\\windows-validation\\temp\\6d817afa-99d5-4c19-b96c-92f478909681\\b1f47b2b425e4dbf96930dae07c007a0\\storage-before-installation.json.13964.tmp\u0027.\""
+                                   ],
+                         "name":  "refuses a changed OEM partition field Guid"
+                     },
+                     {
+                         "full_name":  "Product storage inventory and uninstall boundary.refuses a changed OEM partition field GptType",
+                         "error":  [
+                                       "Exception calling \"WriteAllText\" with \"3\" argument(s): \"Could not find a part of the path \u0027C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\local-integration-evidence\\windows-validation\\temp\\6d817afa-99d5-4c19-b96c-92f478909681\\6954e8e37fd04918ad9f0dfa6e08c367\\storage-before-installation.json.13964.tmp\u0027.\""
+                                   ],
+                         "name":  "refuses a changed OEM partition field GptType"
+                     },
+                     {
+                         "full_name":  "Product storage inventory and uninstall boundary.refuses a changed OEM partition field IsHidden",
+                         "error":  [
+                                       "Exception calling \"WriteAllText\" with \"3\" argument(s): \"Could not find a part of the path \u0027C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\local-integration-evidence\\windows-validation\\temp\\6d817afa-99d5-4c19-b96c-92f478909681\\ad80a61fe11a4dc7b257d4b8c17a79c7\\storage-before-installation.json.13964.tmp\u0027.\""
+                                   ],
+                         "name":  "refuses a changed OEM partition field IsHidden"
+                     },
+                     {
+                         "full_name":  "Product storage inventory and uninstall boundary.refuses a changed OEM partition field IsReadOnly",
+                         "error":  [
+                                       "Exception calling \"WriteAllText\" with \"3\" argument(s): \"Could not find a part of the path \u0027C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\local-integration-evidence\\windows-validation\\temp\\6d817afa-99d5-4c19-b96c-92f478909681\\210f24a6dcd44c3cb4db3a1dc1cb3194\\storage-before-installation.json.13964.tmp\u0027.\""
+                                   ],
+                         "name":  "refuses a changed OEM partition field IsReadOnly"
+                     },
+                     {
+                         "full_name":  "Product storage inventory and uninstall boundary.refuses a changed OEM partition field NoDefaultDriveLetter",
+                         "error":  [
+                                       "Exception calling \"WriteAllText\" with \"3\" argument(s): \"Could not find a part of the path \u0027C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\local-integration-evidence\\windows-validation\\temp\\6d817afa-99d5-4c19-b96c-92f478909681\\5cec80673d164b09a1bcf21dbb571839\\storage-before-installation.json.13964.tmp\u0027.\""
+                                   ],
+                         "name":  "refuses a changed OEM partition field NoDefaultDriveLetter"
+                     },
+                     {
+                         "full_name":  "Product storage inventory and uninstall boundary.accepts partition renumbering without accepting a moved partition",
+                         "error":  [
+                                       "Exception calling \"WriteAllText\" with \"3\" argument(s): \"Could not find a part of the path \u0027C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\local-integration-evidence\\windows-validation\\temp\\6d817afa-99d5-4c19-b96c-92f478909681\\7b0d29a501034ca6b64fa1cbc48d5aad\\storage-before-installation.json.13964.tmp\u0027.\""
+                                   ],
+                         "name":  "accepts partition renumbering without accepting a moved partition"
+                     },
+                     {
+                         "full_name":  "Product storage inventory and uninstall boundary.allows only the planned Linux extent before rollback and requires its absence afterwards",
+                         "error":  [
+                                       "Exception calling \"WriteAllText\" with \"3\" argument(s): \"Could not find a part of the path \u0027C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\local-integration-evidence\\windows-validation\\temp\\6d817afa-99d5-4c19-b96c-92f478909681\\80f0dc351a7047eb83bfd28198d295da\\storage-before-installation.json.13964.tmp\u0027.\""
+                                   ],
+                         "name":  "allows only the planned Linux extent before rollback and requires its absence afterwards"
+                     },
+                     {
+                         "full_name":  "Product storage inventory and uninstall boundary.verifies the secondary source independently of Windows",
+                         "error":  [
+                                       "Exception calling \"WriteAllText\" with \"3\" argument(s): \"Could not find a part of the path \u0027C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\local-integration-evidence\\windows-validation\\temp\\6d817afa-99d5-4c19-b96c-92f478909681\\2da2491a2fdf4c4ca9e6c1b866f5b9f4\\storage-before-installation.json.13964.tmp\u0027.\""
+                                   ],
+                         "name":  "verifies the secondary source independently of Windows"
+                     },
+                     {
+                         "full_name":  "Product storage inventory and uninstall boundary.refuses a source filesystem replaced without changing its partition geometry",
+                         "error":  [
+                                       "Exception calling \"WriteAllText\" with \"3\" argument(s): \"Could not find a part of the path \u0027C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\local-integration-evidence\\windows-validation\\temp\\6d817afa-99d5-4c19-b96c-92f478909681\\5037fbfa773e40b3bfeabf8f9c5b3da4\\storage-before-installation.json.13964.tmp\u0027.\""
+                                   ],
+                         "name":  "refuses a source filesystem replaced without changing its partition geometry"
+                     },
+                     {
+                         "full_name":  "Product storage inventory and uninstall boundary.accepts only the exact new MBR logical container and rejects it after restoration",
+                         "error":  [
+                                       "Exception calling \"WriteAllText\" with \"3\" argument(s): \"Could not find a part of the path \u0027C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\local-integration-evidence\\windows-validation\\temp\\6d817afa-99d5-4c19-b96c-92f478909681\\cfebc968efca4f93be208f0cc3132ec7\\storage-before-installation.json.13964.tmp\u0027.\""
+                                   ],
+                         "name":  "accepts only the exact new MBR logical container and rejects it after restoration"
+                     },
+                     {
+                         "full_name":  "Product storage inventory and uninstall boundary.uses the observed MBR offset online and the final offset offline (windows-online)",
+                         "error":  [
+                                       "Exception calling \"WriteAllText\" with \"3\" argument(s): \"Could not find a part of the path \u0027C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\local-integration-evidence\\windows-validation\\temp\\6d817afa-99d5-4c19-b96c-92f478909681\\9f4b0b815369426aa1d5adedd38f3e9c\\storage-before-installation.json.13964.tmp\u0027.\""
+                                   ],
+                         "name":  "uses the observed MBR offset online and the final offset offline (windows-online)"
+                     },
+                     {
+                         "full_name":  "Product storage inventory and uninstall boundary.uses the observed MBR offset online and the final offset offline (live-offline)",
+                         "error":  [
+                                       "Exception calling \"WriteAllText\" with \"3\" argument(s): \"Could not find a part of the path \u0027C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\local-integration-evidence\\windows-validation\\temp\\6d817afa-99d5-4c19-b96c-92f478909681\\7d638fcbbf014b7aa186da45f992559a\\storage-before-installation.json.13964.tmp\u0027.\""
+                                   ],
+                         "name":  "uses the observed MBR offset online and the final offset offline (live-offline)"
+                     },
+                     {
+                         "full_name":  "Product storage inventory and uninstall boundary.refuses forged duplicate numbers in the persisted inventory",
+                         "error":  [
+                                       "Exception calling \"WriteAllText\" with \"3\" argument(s): \"Could not find a part of the path \u0027C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\local-integration-evidence\\windows-validation\\temp\\6d817afa-99d5-4c19-b96c-92f478909681\\dd90b2abe4f949b68f6240f65c14a142\\storage-before-installation.json.13964.tmp\u0027.\""
+                                   ],
+                         "name":  "refuses forged duplicate numbers in the persisted inventory"
+                     },
+                     {
+                         "full_name":  "Product storage inventory and uninstall boundary.refuses an aliased number in current partitions but allows unique renumbering",
+                         "error":  [
+                                       "Exception calling \"WriteAllText\" with \"3\" argument(s): \"Could not find a part of the path \u0027C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\local-integration-evidence\\windows-validation\\temp\\6d817afa-99d5-4c19-b96c-92f478909681\\9ae12cedd4f34e7083633ab7e003558f\\storage-before-installation.json.13964.tmp\u0027.\""
+                                   ],
+                         "name":  "refuses an aliased number in current partitions but allows unique renumbering"
+                     },
+                     {
+                         "full_name":  "Product storage inventory and uninstall boundary.refuses an out-of-bounds extent in persisted recovery evidence",
+                         "error":  [
+                                       "Exception calling \"WriteAllText\" with \"3\" argument(s): \"Could not find a part of the path \u0027C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\local-integration-evidence\\windows-validation\\temp\\6d817afa-99d5-4c19-b96c-92f478909681\\f9bd0b4851e44f6ea4773e16f919b614\\storage-before-installation.json.13964.tmp\u0027.\""
+                                   ],
+                         "name":  "refuses an out-of-bounds extent in persisted recovery evidence"
+                     },
+                     {
+                         "full_name":  "Product storage inventory and uninstall boundary.refuses an unaligned GPT extent in the live observation",
+                         "error":  [
+                                       "Exception calling \"WriteAllText\" with \"3\" argument(s): \"Could not find a part of the path \u0027C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\local-integration-evidence\\windows-validation\\temp\\6d817afa-99d5-4c19-b96c-92f478909681\\e7a17d9da9ca4bb79545c3d7fa2d193c\\storage-before-installation.json.13964.tmp\u0027.\""
+                                   ],
+                         "name":  "refuses an unaligned GPT extent in the live observation"
+                     },
+                     {
+                         "full_name":  "Product storage inventory and uninstall boundary.accepts and preserves an existing fifth GPT partition",
+                         "error":  [
+                                       "Exception calling \"WriteAllText\" with \"3\" argument(s): \"Could not find a part of the path \u0027C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\local-integration-evidence\\windows-validation\\temp\\6d817afa-99d5-4c19-b96c-92f478909681\\e5d3ecc06d28431f9e123f027eeaa5da\\storage-before-installation.json.13964.tmp\u0027.\""
+                                   ],
+                         "name":  "accepts and preserves an existing fifth GPT partition"
+                     }
+                 ],
+    "containers":  [
+                       {
+                           "path":  {
+                                        "Name":  "InstallationContracts.Tests.ps1",
+                                        "Length":  26589,
+                                        "DirectoryName":  "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\PowerShell.Tests",
+                                        "Directory":  {
+                                                          "Name":  "PowerShell.Tests",
+                                                          "FullName":  "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\PowerShell.Tests",
+                                                          "Parent":  {
+                                                                         "Name":  "integration-main-dev-20261224",
+                                                                         "FullName":  "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224",
+                                                                         "Parent":  {
+                                                                                        "Name":  "33c61617-eae6-499f-ae6f-5b08446a72b6",
+                                                                                        "FullName":  "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6",
+                                                                                        "Parent":  {
+                                                                                                       "Name":  "session-state",
+                                                                                                       "FullName":  "C:\\Users\\lhernandez\\.copilot\\session-state",
+                                                                                                       "Parent":  {
+                                                                                                                      "Name":  ".copilot",
+                                                                                                                      "FullName":  "C:\\Users\\lhernandez\\.copilot",
+                                                                                                                      "Parent":  "lhernandez",
+                                                                                                                      "Exists":  true,
+                                                                                                                      "Root":  "C:\\",
+                                                                                                                      "Extension":  ".copilot",
+                                                                                                                      "CreationTime":  "\/Date(1779099836707)\/",
+                                                                                                                      "CreationTimeUtc":  "\/Date(1779099836707)\/",
+                                                                                                                      "LastAccessTime":  "\/Date(1798122979206)\/",
+                                                                                                                      "LastAccessTimeUtc":  "\/Date(1798122979206)\/",
+                                                                                                                      "LastWriteTime":  "\/Date(1798122657761)\/",
+                                                                                                                      "LastWriteTimeUtc":  "\/Date(1798122657761)\/",
+                                                                                                                      "Attributes":  16
+                                                                                                                  },
+                                                                                                       "Exists":  true,
+                                                                                                       "Root":  {
+                                                                                                                    "Name":  "C:\\",
+                                                                                                                    "FullName":  "C:\\",
+                                                                                                                    "Parent":  null,
+                                                                                                                    "Exists":  true,
+                                                                                                                    "Root":  "C:\\",
+                                                                                                                    "Extension":  "",
+                                                                                                                    "CreationTime":  "\/Date(1651900642491)\/",
+                                                                                                                    "CreationTimeUtc":  "\/Date(1651900642491)\/",
+                                                                                                                    "LastAccessTime":  "\/Date(1798122979639)\/",
+                                                                                                                    "LastAccessTimeUtc":  "\/Date(1798122979639)\/",
+                                                                                                                    "LastWriteTime":  "\/Date(1798104820016)\/",
+                                                                                                                    "LastWriteTimeUtc":  "\/Date(1798104820016)\/",
+                                                                                                                    "Attributes":  22
+                                                                                                                },
+                                                                                                       "Extension":  "",
+                                                                                                       "CreationTime":  "\/Date(1793832063979)\/",
+                                                                                                       "CreationTimeUtc":  "\/Date(1793832063979)\/",
+                                                                                                       "LastAccessTime":  "\/Date(1798122976642)\/",
+                                                                                                       "LastAccessTimeUtc":  "\/Date(1798122976642)\/",
+                                                                                                       "LastWriteTime":  "\/Date(1798122330539)\/",
+                                                                                                       "LastWriteTimeUtc":  "\/Date(1798122330539)\/",
+                                                                                                       "Attributes":  16
+                                                                                                   },
+                                                                                        "Exists":  true,
+                                                                                        "Root":  {
+                                                                                                     "Name":  "C:\\",
+                                                                                                     "FullName":  "C:\\",
+                                                                                                     "Parent":  null,
+                                                                                                     "Exists":  true,
+                                                                                                     "Root":  {
+                                                                                                                  "Name":  "C:\\",
+                                                                                                                  "FullName":  "C:\\",
+                                                                                                                  "Parent":  null,
+                                                                                                                  "Exists":  true,
+                                                                                                                  "Root":  "C:\\",
+                                                                                                                  "Extension":  "",
+                                                                                                                  "CreationTime":  "\/Date(1651900642491)\/",
+                                                                                                                  "CreationTimeUtc":  "\/Date(1651900642491)\/",
+                                                                                                                  "LastAccessTime":  "\/Date(1798122979639)\/",
+                                                                                                                  "LastAccessTimeUtc":  "\/Date(1798122979639)\/",
+                                                                                                                  "LastWriteTime":  "\/Date(1798104820016)\/",
+                                                                                                                  "LastWriteTimeUtc":  "\/Date(1798104820016)\/",
+                                                                                                                  "Attributes":  22
+                                                                                                              },
+                                                                                                     "Extension":  "",
+                                                                                                     "CreationTime":  "\/Date(1651900642491)\/",
+                                                                                                     "CreationTimeUtc":  "\/Date(1651900642491)\/",
+                                                                                                     "LastAccessTime":  "\/Date(1798122979639)\/",
+                                                                                                     "LastAccessTimeUtc":  "\/Date(1798122979639)\/",
+                                                                                                     "LastWriteTime":  "\/Date(1798104820016)\/",
+                                                                                                     "LastWriteTimeUtc":  "\/Date(1798104820016)\/",
+                                                                                                     "Attributes":  22
+                                                                                                 },
+                                                                                        "Extension":  "",
+                                                                                        "CreationTime":  "\/Date(1798105933641)\/",
+                                                                                        "CreationTimeUtc":  "\/Date(1798105933641)\/",
+                                                                                        "LastAccessTime":  "\/Date(1798122979317)\/",
+                                                                                        "LastAccessTimeUtc":  "\/Date(1798122979317)\/",
+                                                                                        "LastWriteTime":  "\/Date(1798122976651)\/",
+                                                                                        "LastWriteTimeUtc":  "\/Date(1798122976651)\/",
+                                                                                        "Attributes":  16
+                                                                                    },
+                                                                         "Exists":  true,
+                                                                         "Root":  {
+                                                                                      "Name":  "C:\\",
+                                                                                      "FullName":  "C:\\",
+                                                                                      "Parent":  null,
+                                                                                      "Exists":  true,
+                                                                                      "Root":  {
+                                                                                                   "Name":  "C:\\",
+                                                                                                   "FullName":  "C:\\",
+                                                                                                   "Parent":  null,
+                                                                                                   "Exists":  true,
+                                                                                                   "Root":  {
+                                                                                                                "Name":  "C:\\",
+                                                                                                                "FullName":  "C:\\",
+                                                                                                                "Parent":  null,
+                                                                                                                "Exists":  true,
+                                                                                                                "Root":  "C:\\",
+                                                                                                                "Extension":  "",
+                                                                                                                "CreationTime":  "\/Date(1651900642491)\/",
+                                                                                                                "CreationTimeUtc":  "\/Date(1651900642491)\/",
+                                                                                                                "LastAccessTime":  "\/Date(1798122979639)\/",
+                                                                                                                "LastAccessTimeUtc":  "\/Date(1798122979639)\/",
+                                                                                                                "LastWriteTime":  "\/Date(1798104820016)\/",
+                                                                                                                "LastWriteTimeUtc":  "\/Date(1798104820016)\/",
+                                                                                                                "Attributes":  22
+                                                                                                            },
+                                                                                                   "Extension":  "",
+                                                                                                   "CreationTime":  "\/Date(1651900642491)\/",
+                                                                                                   "CreationTimeUtc":  "\/Date(1651900642491)\/",
+                                                                                                   "LastAccessTime":  "\/Date(1798122979639)\/",
+                                                                                                   "LastAccessTimeUtc":  "\/Date(1798122979639)\/",
+                                                                                                   "LastWriteTime":  "\/Date(1798104820016)\/",
+                                                                                                   "LastWriteTimeUtc":  "\/Date(1798104820016)\/",
+                                                                                                   "Attributes":  22
+                                                                                               },
+                                                                                      "Extension":  "",
+                                                                                      "CreationTime":  "\/Date(1651900642491)\/",
+                                                                                      "CreationTimeUtc":  "\/Date(1651900642491)\/",
+                                                                                      "LastAccessTime":  "\/Date(1798122979639)\/",
+                                                                                      "LastAccessTimeUtc":  "\/Date(1798122979639)\/",
+                                                                                      "LastWriteTime":  "\/Date(1798104820016)\/",
+                                                                                      "LastWriteTimeUtc":  "\/Date(1798104820016)\/",
+                                                                                      "Attributes":  22
+                                                                                  },
+                                                                         "Extension":  "",
+                                                                         "CreationTime":  "\/Date(1798120558828)\/",
+                                                                         "CreationTimeUtc":  "\/Date(1798120558828)\/",
+                                                                         "LastAccessTime":  "\/Date(1798122969542)\/",
+                                                                         "LastAccessTimeUtc":  "\/Date(1798122969542)\/",
+                                                                         "LastWriteTime":  "\/Date(1798122507904)\/",
+                                                                         "LastWriteTimeUtc":  "\/Date(1798122507904)\/",
+                                                                         "Attributes":  16
+                                                                     },
+                                                          "Exists":  true,
+                                                          "Root":  {
+                                                                       "Name":  "C:\\",
+                                                                       "FullName":  "C:\\",
+                                                                       "Parent":  null,
+                                                                       "Exists":  true,
+                                                                       "Root":  {
+                                                                                    "Name":  "C:\\",
+                                                                                    "FullName":  "C:\\",
+                                                                                    "Parent":  null,
+                                                                                    "Exists":  true,
+                                                                                    "Root":  {
+                                                                                                 "Name":  "C:\\",
+                                                                                                 "FullName":  "C:\\",
+                                                                                                 "Parent":  null,
+                                                                                                 "Exists":  true,
+                                                                                                 "Root":  {
+                                                                                                              "Name":  "C:\\",
+                                                                                                              "FullName":  "C:\\",
+                                                                                                              "Parent":  null,
+                                                                                                              "Exists":  true,
+                                                                                                              "Root":  "C:\\",
+                                                                                                              "Extension":  "",
+                                                                                                              "CreationTime":  "\/Date(1651900642491)\/",
+                                                                                                              "CreationTimeUtc":  "\/Date(1651900642491)\/",
+                                                                                                              "LastAccessTime":  "\/Date(1798122979639)\/",
+                                                                                                              "LastAccessTimeUtc":  "\/Date(1798122979639)\/",
+                                                                                                              "LastWriteTime":  "\/Date(1798104820016)\/",
+                                                                                                              "LastWriteTimeUtc":  "\/Date(1798104820016)\/",
+                                                                                                              "Attributes":  22
+                                                                                                          },
+                                                                                                 "Extension":  "",
+                                                                                                 "CreationTime":  "\/Date(1651900642491)\/",
+                                                                                                 "CreationTimeUtc":  "\/Date(1651900642491)\/",
+                                                                                                 "LastAccessTime":  "\/Date(1798122979639)\/",
+                                                                                                 "LastAccessTimeUtc":  "\/Date(1798122979639)\/",
+                                                                                                 "LastWriteTime":  "\/Date(1798104820016)\/",
+                                                                                                 "LastWriteTimeUtc":  "\/Date(1798104820016)\/",
+                                                                                                 "Attributes":  22
+                                                                                             },
+                                                                                    "Extension":  "",
+                                                                                    "CreationTime":  "\/Date(1651900642491)\/",
+                                                                                    "CreationTimeUtc":  "\/Date(1651900642491)\/",
+                                                                                    "LastAccessTime":  "\/Date(1798122979639)\/",
+                                                                                    "LastAccessTimeUtc":  "\/Date(1798122979639)\/",
+                                                                                    "LastWriteTime":  "\/Date(1798104820016)\/",
+                                                                                    "LastWriteTimeUtc":  "\/Date(1798104820016)\/",
+                                                                                    "Attributes":  22
+                                                                                },
+                                                                       "Extension":  "",
+                                                                       "CreationTime":  "\/Date(1651900642491)\/",
+                                                                       "CreationTimeUtc":  "\/Date(1651900642491)\/",
+                                                                       "LastAccessTime":  "\/Date(1798122979639)\/",
+                                                                       "LastAccessTimeUtc":  "\/Date(1798122979639)\/",
+                                                                       "LastWriteTime":  "\/Date(1798104820016)\/",
+                                                                       "LastWriteTimeUtc":  "\/Date(1798104820016)\/",
+                                                                       "Attributes":  22
+                                                                   },
+                                                          "Extension":  ".Tests",
+                                                          "CreationTime":  "\/Date(1798120559187)\/",
+                                                          "CreationTimeUtc":  "\/Date(1798120559187)\/",
+                                                          "LastAccessTime":  "\/Date(1798122870770)\/",
+                                                          "LastAccessTimeUtc":  "\/Date(1798122870770)\/",
+                                                          "LastWriteTime":  "\/Date(1798120560969)\/",
+                                                          "LastWriteTimeUtc":  "\/Date(1798120560969)\/",
+                                                          "Attributes":  16
+                                                      },
+                                        "IsReadOnly":  false,
+                                        "Exists":  true,
+                                        "FullName":  "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\PowerShell.Tests\\InstallationContracts.Tests.ps1",
+                                        "Extension":  ".ps1",
+                                        "CreationTime":  "\/Date(1798120559213)\/",
+                                        "CreationTimeUtc":  "\/Date(1798120559213)\/",
+                                        "LastAccessTime":  "\/Date(1798122955485)\/",
+                                        "LastAccessTimeUtc":  "\/Date(1798122955485)\/",
+                                        "LastWriteTime":  "\/Date(1798120560968)\/",
+                                        "LastWriteTimeUtc":  "\/Date(1798120560968)\/",
+                                        "Attributes":  32
+                                    },
+                           "result":  "Failed",
+                           "error":  [
+
+                                     ]
+                       },
+                       {
+                           "path":  {
+                                        "Name":  "DistributionCapabilities.Tests.ps1",
+                                        "Length":  3579,
+                                        "DirectoryName":  "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\PowerShell.Tests",
+                                        "Directory":  {
+                                                          "Name":  "PowerShell.Tests",
+                                                          "FullName":  "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\PowerShell.Tests",
+                                                          "Parent":  {
+                                                                         "Name":  "integration-main-dev-20261224",
+                                                                         "FullName":  "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224",
+                                                                         "Parent":  {
+                                                                                        "Name":  "33c61617-eae6-499f-ae6f-5b08446a72b6",
+                                                                                        "FullName":  "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6",
+                                                                                        "Parent":  {
+                                                                                                       "Name":  "session-state",
+                                                                                                       "FullName":  "C:\\Users\\lhernandez\\.copilot\\session-state",
+                                                                                                       "Parent":  {
+                                                                                                                      "Name":  ".copilot",
+                                                                                                                      "FullName":  "C:\\Users\\lhernandez\\.copilot",
+                                                                                                                      "Parent":  "lhernandez",
+                                                                                                                      "Exists":  true,
+                                                                                                                      "Root":  "C:\\",
+                                                                                                                      "Extension":  ".copilot",
+                                                                                                                      "CreationTime":  "\/Date(1779099836707)\/",
+                                                                                                                      "CreationTimeUtc":  "\/Date(1779099836707)\/",
+                                                                                                                      "LastAccessTime":  "\/Date(1798122979206)\/",
+                                                                                                                      "LastAccessTimeUtc":  "\/Date(1798122979206)\/",
+                                                                                                                      "LastWriteTime":  "\/Date(1798122657761)\/",
+                                                                                                                      "LastWriteTimeUtc":  "\/Date(1798122657761)\/",
+                                                                                                                      "Attributes":  16
+                                                                                                                  },
+                                                                                                       "Exists":  true,
+                                                                                                       "Root":  {
+                                                                                                                    "Name":  "C:\\",
+                                                                                                                    "FullName":  "C:\\",
+                                                                                                                    "Parent":  null,
+                                                                                                                    "Exists":  true,
+                                                                                                                    "Root":  "C:\\",
+                                                                                                                    "Extension":  "",
+                                                                                                                    "CreationTime":  "\/Date(1651900642491)\/",
+                                                                                                                    "CreationTimeUtc":  "\/Date(1651900642491)\/",
+                                                                                                                    "LastAccessTime":  "\/Date(1798122979639)\/",
+                                                                                                                    "LastAccessTimeUtc":  "\/Date(1798122979639)\/",
+                                                                                                                    "LastWriteTime":  "\/Date(1798104820016)\/",
+                                                                                                                    "LastWriteTimeUtc":  "\/Date(1798104820016)\/",
+                                                                                                                    "Attributes":  22
+                                                                                                                },
+                                                                                                       "Extension":  "",
+                                                                                                       "CreationTime":  "\/Date(1793832063979)\/",
+                                                                                                       "CreationTimeUtc":  "\/Date(1793832063979)\/",
+                                                                                                       "LastAccessTime":  "\/Date(1798122976642)\/",
+                                                                                                       "LastAccessTimeUtc":  "\/Date(1798122976642)\/",
+                                                                                                       "LastWriteTime":  "\/Date(1798122330539)\/",
+                                                                                                       "LastWriteTimeUtc":  "\/Date(1798122330539)\/",
+                                                                                                       "Attributes":  16
+                                                                                                   },
+                                                                                        "Exists":  true,
+                                                                                        "Root":  {
+                                                                                                     "Name":  "C:\\",
+                                                                                                     "FullName":  "C:\\",
+                                                                                                     "Parent":  null,
+                                                                                                     "Exists":  true,
+                                                                                                     "Root":  {
+                                                                                                                  "Name":  "C:\\",
+                                                                                                                  "FullName":  "C:\\",
+                                                                                                                  "Parent":  null,
+                                                                                                                  "Exists":  true,
+                                                                                                                  "Root":  "C:\\",
+                                                                                                                  "Extension":  "",
+                                                                                                                  "CreationTime":  "\/Date(1651900642491)\/",
+                                                                                                                  "CreationTimeUtc":  "\/Date(1651900642491)\/",
+                                                                                                                  "LastAccessTime":  "\/Date(1798122979639)\/",
+                                                                                                                  "LastAccessTimeUtc":  "\/Date(1798122979639)\/",
+                                                                                                                  "LastWriteTime":  "\/Date(1798104820016)\/",
+                                                                                                                  "LastWriteTimeUtc":  "\/Date(1798104820016)\/",
+                                                                                                                  "Attributes":  22
+                                                                                                              },
+                                                                                                     "Extension":  "",
+                                                                                                     "CreationTime":  "\/Date(1651900642491)\/",
+                                                                                                     "CreationTimeUtc":  "\/Date(1651900642491)\/",
+                                                                                                     "LastAccessTime":  "\/Date(1798122979639)\/",
+                                                                                                     "LastAccessTimeUtc":  "\/Date(1798122979639)\/",
+                                                                                                     "LastWriteTime":  "\/Date(1798104820016)\/",
+                                                                                                     "LastWriteTimeUtc":  "\/Date(1798104820016)\/",
+                                                                                                     "Attributes":  22
+                                                                                                 },
+                                                                                        "Extension":  "",
+                                                                                        "CreationTime":  "\/Date(1798105933641)\/",
+                                                                                        "CreationTimeUtc":  "\/Date(1798105933641)\/",
+                                                                                        "LastAccessTime":  "\/Date(1798122979317)\/",
+                                                                                        "LastAccessTimeUtc":  "\/Date(1798122979317)\/",
+                                                                                        "LastWriteTime":  "\/Date(1798122976651)\/",
+                                                                                        "LastWriteTimeUtc":  "\/Date(1798122976651)\/",
+                                                                                        "Attributes":  16
+                                                                                    },
+                                                                         "Exists":  true,
+                                                                         "Root":  {
+                                                                                      "Name":  "C:\\",
+                                                                                      "FullName":  "C:\\",
+                                                                                      "Parent":  null,
+                                                                                      "Exists":  true,
+                                                                                      "Root":  {
+                                                                                                   "Name":  "C:\\",
+                                                                                                   "FullName":  "C:\\",
+                                                                                                   "Parent":  null,
+                                                                                                   "Exists":  true,
+                                                                                                   "Root":  {
+                                                                                                                "Name":  "C:\\",
+                                                                                                                "FullName":  "C:\\",
+                                                                                                                "Parent":  null,
+                                                                                                                "Exists":  true,
+                                                                                                                "Root":  "C:\\",
+                                                                                                                "Extension":  "",
+                                                                                                                "CreationTime":  "\/Date(1651900642491)\/",
+                                                                                                                "CreationTimeUtc":  "\/Date(1651900642491)\/",
+                                                                                                                "LastAccessTime":  "\/Date(1798122979639)\/",
+                                                                                                                "LastAccessTimeUtc":  "\/Date(1798122979639)\/",
+                                                                                                                "LastWriteTime":  "\/Date(1798104820016)\/",
+                                                                                                                "LastWriteTimeUtc":  "\/Date(1798104820016)\/",
+                                                                                                                "Attributes":  22
+                                                                                                            },
+                                                                                                   "Extension":  "",
+                                                                                                   "CreationTime":  "\/Date(1651900642491)\/",
+                                                                                                   "CreationTimeUtc":  "\/Date(1651900642491)\/",
+                                                                                                   "LastAccessTime":  "\/Date(1798122979639)\/",
+                                                                                                   "LastAccessTimeUtc":  "\/Date(1798122979639)\/",
+                                                                                                   "LastWriteTime":  "\/Date(1798104820016)\/",
+                                                                                                   "LastWriteTimeUtc":  "\/Date(1798104820016)\/",
+                                                                                                   "Attributes":  22
+                                                                                               },
+                                                                                      "Extension":  "",
+                                                                                      "CreationTime":  "\/Date(1651900642491)\/",
+                                                                                      "CreationTimeUtc":  "\/Date(1651900642491)\/",
+                                                                                      "LastAccessTime":  "\/Date(1798122979639)\/",
+                                                                                      "LastAccessTimeUtc":  "\/Date(1798122979639)\/",
+                                                                                      "LastWriteTime":  "\/Date(1798104820016)\/",
+                                                                                      "LastWriteTimeUtc":  "\/Date(1798104820016)\/",
+                                                                                      "Attributes":  22
+                                                                                  },
+                                                                         "Extension":  "",
+                                                                         "CreationTime":  "\/Date(1798120558828)\/",
+                                                                         "CreationTimeUtc":  "\/Date(1798120558828)\/",
+                                                                         "LastAccessTime":  "\/Date(1798122969542)\/",
+                                                                         "LastAccessTimeUtc":  "\/Date(1798122969542)\/",
+                                                                         "LastWriteTime":  "\/Date(1798122507904)\/",
+                                                                         "LastWriteTimeUtc":  "\/Date(1798122507904)\/",
+                                                                         "Attributes":  16
+                                                                     },
+                                                          "Exists":  true,
+                                                          "Root":  {
+                                                                       "Name":  "C:\\",
+                                                                       "FullName":  "C:\\",
+                                                                       "Parent":  null,
+                                                                       "Exists":  true,
+                                                                       "Root":  {
+                                                                                    "Name":  "C:\\",
+                                                                                    "FullName":  "C:\\",
+                                                                                    "Parent":  null,
+                                                                                    "Exists":  true,
+                                                                                    "Root":  {
+                                                                                                 "Name":  "C:\\",
+                                                                                                 "FullName":  "C:\\",
+                                                                                                 "Parent":  null,
+                                                                                                 "Exists":  true,
+                                                                                                 "Root":  {
+                                                                                                              "Name":  "C:\\",
+                                                                                                              "FullName":  "C:\\",
+                                                                                                              "Parent":  null,
+                                                                                                              "Exists":  true,
+                                                                                                              "Root":  "C:\\",
+                                                                                                              "Extension":  "",
+                                                                                                              "CreationTime":  "\/Date(1651900642491)\/",
+                                                                                                              "CreationTimeUtc":  "\/Date(1651900642491)\/",
+                                                                                                              "LastAccessTime":  "\/Date(1798122979639)\/",
+                                                                                                              "LastAccessTimeUtc":  "\/Date(1798122979639)\/",
+                                                                                                              "LastWriteTime":  "\/Date(1798104820016)\/",
+                                                                                                              "LastWriteTimeUtc":  "\/Date(1798104820016)\/",
+                                                                                                              "Attributes":  22
+                                                                                                          },
+                                                                                                 "Extension":  "",
+                                                                                                 "CreationTime":  "\/Date(1651900642491)\/",
+                                                                                                 "CreationTimeUtc":  "\/Date(1651900642491)\/",
+                                                                                                 "LastAccessTime":  "\/Date(1798122979639)\/",
+                                                                                                 "LastAccessTimeUtc":  "\/Date(1798122979639)\/",
+                                                                                                 "LastWriteTime":  "\/Date(1798104820016)\/",
+                                                                                                 "LastWriteTimeUtc":  "\/Date(1798104820016)\/",
+                                                                                                 "Attributes":  22
+                                                                                             },
+                                                                                    "Extension":  "",
+                                                                                    "CreationTime":  "\/Date(1651900642491)\/",
+                                                                                    "CreationTimeUtc":  "\/Date(1651900642491)\/",
+                                                                                    "LastAccessTime":  "\/Date(1798122979639)\/",
+                                                                                    "LastAccessTimeUtc":  "\/Date(1798122979639)\/",
+                                                                                    "LastWriteTime":  "\/Date(1798104820016)\/",
+                                                                                    "LastWriteTimeUtc":  "\/Date(1798104820016)\/",
+                                                                                    "Attributes":  22
+                                                                                },
+                                                                       "Extension":  "",
+                                                                       "CreationTime":  "\/Date(1651900642491)\/",
+                                                                       "CreationTimeUtc":  "\/Date(1651900642491)\/",
+                                                                       "LastAccessTime":  "\/Date(1798122979639)\/",
+                                                                       "LastAccessTimeUtc":  "\/Date(1798122979639)\/",
+                                                                       "LastWriteTime":  "\/Date(1798104820016)\/",
+                                                                       "LastWriteTimeUtc":  "\/Date(1798104820016)\/",
+                                                                       "Attributes":  22
+                                                                   },
+                                                          "Extension":  ".Tests",
+                                                          "CreationTime":  "\/Date(1798120559187)\/",
+                                                          "CreationTimeUtc":  "\/Date(1798120559187)\/",
+                                                          "LastAccessTime":  "\/Date(1798122870770)\/",
+                                                          "LastAccessTimeUtc":  "\/Date(1798122870770)\/",
+                                                          "LastWriteTime":  "\/Date(1798120560969)\/",
+                                                          "LastWriteTimeUtc":  "\/Date(1798120560969)\/",
+                                                          "Attributes":  16
+                                                      },
+                                        "IsReadOnly":  false,
+                                        "Exists":  true,
+                                        "FullName":  "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\PowerShell.Tests\\DistributionCapabilities.Tests.ps1",
+                                        "Extension":  ".ps1",
+                                        "CreationTime":  "\/Date(1798120560964)\/",
+                                        "CreationTimeUtc":  "\/Date(1798120560964)\/",
+                                        "LastAccessTime":  "\/Date(1798122956366)\/",
+                                        "LastAccessTimeUtc":  "\/Date(1798122956366)\/",
+                                        "LastWriteTime":  "\/Date(1798120560965)\/",
+                                        "LastWriteTimeUtc":  "\/Date(1798120560965)\/",
+                                        "Attributes":  32
+                                    },
+                           "result":  "Passed",
+                           "error":  [
+
+                                     ]
+                       },
+                       {
+                           "path":  {
+                                        "Name":  "StorageBaseline.Tests.ps1",
+                                        "Length":  17176,
+                                        "DirectoryName":  "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\PowerShell.Tests",
+                                        "Directory":  {
+                                                          "Name":  "PowerShell.Tests",
+                                                          "FullName":  "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\PowerShell.Tests",
+                                                          "Parent":  {
+                                                                         "Name":  "integration-main-dev-20261224",
+                                                                         "FullName":  "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224",
+                                                                         "Parent":  {
+                                                                                        "Name":  "33c61617-eae6-499f-ae6f-5b08446a72b6",
+                                                                                        "FullName":  "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6",
+                                                                                        "Parent":  {
+                                                                                                       "Name":  "session-state",
+                                                                                                       "FullName":  "C:\\Users\\lhernandez\\.copilot\\session-state",
+                                                                                                       "Parent":  {
+                                                                                                                      "Name":  ".copilot",
+                                                                                                                      "FullName":  "C:\\Users\\lhernandez\\.copilot",
+                                                                                                                      "Parent":  "lhernandez",
+                                                                                                                      "Exists":  true,
+                                                                                                                      "Root":  "C:\\",
+                                                                                                                      "Extension":  ".copilot",
+                                                                                                                      "CreationTime":  "\/Date(1779099836707)\/",
+                                                                                                                      "CreationTimeUtc":  "\/Date(1779099836707)\/",
+                                                                                                                      "LastAccessTime":  "\/Date(1798122979206)\/",
+                                                                                                                      "LastAccessTimeUtc":  "\/Date(1798122979206)\/",
+                                                                                                                      "LastWriteTime":  "\/Date(1798122657761)\/",
+                                                                                                                      "LastWriteTimeUtc":  "\/Date(1798122657761)\/",
+                                                                                                                      "Attributes":  16
+                                                                                                                  },
+                                                                                                       "Exists":  true,
+                                                                                                       "Root":  {
+                                                                                                                    "Name":  "C:\\",
+                                                                                                                    "FullName":  "C:\\",
+                                                                                                                    "Parent":  null,
+                                                                                                                    "Exists":  true,
+                                                                                                                    "Root":  "C:\\",
+                                                                                                                    "Extension":  "",
+                                                                                                                    "CreationTime":  "\/Date(1651900642491)\/",
+                                                                                                                    "CreationTimeUtc":  "\/Date(1651900642491)\/",
+                                                                                                                    "LastAccessTime":  "\/Date(1798122979639)\/",
+                                                                                                                    "LastAccessTimeUtc":  "\/Date(1798122979639)\/",
+                                                                                                                    "LastWriteTime":  "\/Date(1798104820016)\/",
+                                                                                                                    "LastWriteTimeUtc":  "\/Date(1798104820016)\/",
+                                                                                                                    "Attributes":  22
+                                                                                                                },
+                                                                                                       "Extension":  "",
+                                                                                                       "CreationTime":  "\/Date(1793832063979)\/",
+                                                                                                       "CreationTimeUtc":  "\/Date(1793832063979)\/",
+                                                                                                       "LastAccessTime":  "\/Date(1798122976642)\/",
+                                                                                                       "LastAccessTimeUtc":  "\/Date(1798122976642)\/",
+                                                                                                       "LastWriteTime":  "\/Date(1798122330539)\/",
+                                                                                                       "LastWriteTimeUtc":  "\/Date(1798122330539)\/",
+                                                                                                       "Attributes":  16
+                                                                                                   },
+                                                                                        "Exists":  true,
+                                                                                        "Root":  {
+                                                                                                     "Name":  "C:\\",
+                                                                                                     "FullName":  "C:\\",
+                                                                                                     "Parent":  null,
+                                                                                                     "Exists":  true,
+                                                                                                     "Root":  {
+                                                                                                                  "Name":  "C:\\",
+                                                                                                                  "FullName":  "C:\\",
+                                                                                                                  "Parent":  null,
+                                                                                                                  "Exists":  true,
+                                                                                                                  "Root":  "C:\\",
+                                                                                                                  "Extension":  "",
+                                                                                                                  "CreationTime":  "\/Date(1651900642491)\/",
+                                                                                                                  "CreationTimeUtc":  "\/Date(1651900642491)\/",
+                                                                                                                  "LastAccessTime":  "\/Date(1798122979639)\/",
+                                                                                                                  "LastAccessTimeUtc":  "\/Date(1798122979639)\/",
+                                                                                                                  "LastWriteTime":  "\/Date(1798104820016)\/",
+                                                                                                                  "LastWriteTimeUtc":  "\/Date(1798104820016)\/",
+                                                                                                                  "Attributes":  22
+                                                                                                              },
+                                                                                                     "Extension":  "",
+                                                                                                     "CreationTime":  "\/Date(1651900642491)\/",
+                                                                                                     "CreationTimeUtc":  "\/Date(1651900642491)\/",
+                                                                                                     "LastAccessTime":  "\/Date(1798122979639)\/",
+                                                                                                     "LastAccessTimeUtc":  "\/Date(1798122979639)\/",
+                                                                                                     "LastWriteTime":  "\/Date(1798104820016)\/",
+                                                                                                     "LastWriteTimeUtc":  "\/Date(1798104820016)\/",
+                                                                                                     "Attributes":  22
+                                                                                                 },
+                                                                                        "Extension":  "",
+                                                                                        "CreationTime":  "\/Date(1798105933641)\/",
+                                                                                        "CreationTimeUtc":  "\/Date(1798105933641)\/",
+                                                                                        "LastAccessTime":  "\/Date(1798122979317)\/",
+                                                                                        "LastAccessTimeUtc":  "\/Date(1798122979317)\/",
+                                                                                        "LastWriteTime":  "\/Date(1798122976651)\/",
+                                                                                        "LastWriteTimeUtc":  "\/Date(1798122976651)\/",
+                                                                                        "Attributes":  16
+                                                                                    },
+                                                                         "Exists":  true,
+                                                                         "Root":  {
+                                                                                      "Name":  "C:\\",
+                                                                                      "FullName":  "C:\\",
+                                                                                      "Parent":  null,
+                                                                                      "Exists":  true,
+                                                                                      "Root":  {
+                                                                                                   "Name":  "C:\\",
+                                                                                                   "FullName":  "C:\\",
+                                                                                                   "Parent":  null,
+                                                                                                   "Exists":  true,
+                                                                                                   "Root":  {
+                                                                                                                "Name":  "C:\\",
+                                                                                                                "FullName":  "C:\\",
+                                                                                                                "Parent":  null,
+                                                                                                                "Exists":  true,
+                                                                                                                "Root":  "C:\\",
+                                                                                                                "Extension":  "",
+                                                                                                                "CreationTime":  "\/Date(1651900642491)\/",
+                                                                                                                "CreationTimeUtc":  "\/Date(1651900642491)\/",
+                                                                                                                "LastAccessTime":  "\/Date(1798122979639)\/",
+                                                                                                                "LastAccessTimeUtc":  "\/Date(1798122979639)\/",
+                                                                                                                "LastWriteTime":  "\/Date(1798104820016)\/",
+                                                                                                                "LastWriteTimeUtc":  "\/Date(1798104820016)\/",
+                                                                                                                "Attributes":  22
+                                                                                                            },
+                                                                                                   "Extension":  "",
+                                                                                                   "CreationTime":  "\/Date(1651900642491)\/",
+                                                                                                   "CreationTimeUtc":  "\/Date(1651900642491)\/",
+                                                                                                   "LastAccessTime":  "\/Date(1798122979639)\/",
+                                                                                                   "LastAccessTimeUtc":  "\/Date(1798122979639)\/",
+                                                                                                   "LastWriteTime":  "\/Date(1798104820016)\/",
+                                                                                                   "LastWriteTimeUtc":  "\/Date(1798104820016)\/",
+                                                                                                   "Attributes":  22
+                                                                                               },
+                                                                                      "Extension":  "",
+                                                                                      "CreationTime":  "\/Date(1651900642491)\/",
+                                                                                      "CreationTimeUtc":  "\/Date(1651900642491)\/",
+                                                                                      "LastAccessTime":  "\/Date(1798122979639)\/",
+                                                                                      "LastAccessTimeUtc":  "\/Date(1798122979639)\/",
+                                                                                      "LastWriteTime":  "\/Date(1798104820016)\/",
+                                                                                      "LastWriteTimeUtc":  "\/Date(1798104820016)\/",
+                                                                                      "Attributes":  22
+                                                                                  },
+                                                                         "Extension":  "",
+                                                                         "CreationTime":  "\/Date(1798120558828)\/",
+                                                                         "CreationTimeUtc":  "\/Date(1798120558828)\/",
+                                                                         "LastAccessTime":  "\/Date(1798122969542)\/",
+                                                                         "LastAccessTimeUtc":  "\/Date(1798122969542)\/",
+                                                                         "LastWriteTime":  "\/Date(1798122507904)\/",
+                                                                         "LastWriteTimeUtc":  "\/Date(1798122507904)\/",
+                                                                         "Attributes":  16
+                                                                     },
+                                                          "Exists":  true,
+                                                          "Root":  {
+                                                                       "Name":  "C:\\",
+                                                                       "FullName":  "C:\\",
+                                                                       "Parent":  null,
+                                                                       "Exists":  true,
+                                                                       "Root":  {
+                                                                                    "Name":  "C:\\",
+                                                                                    "FullName":  "C:\\",
+                                                                                    "Parent":  null,
+                                                                                    "Exists":  true,
+                                                                                    "Root":  {
+                                                                                                 "Name":  "C:\\",
+                                                                                                 "FullName":  "C:\\",
+                                                                                                 "Parent":  null,
+                                                                                                 "Exists":  true,
+                                                                                                 "Root":  {
+                                                                                                              "Name":  "C:\\",
+                                                                                                              "FullName":  "C:\\",
+                                                                                                              "Parent":  null,
+                                                                                                              "Exists":  true,
+                                                                                                              "Root":  "C:\\",
+                                                                                                              "Extension":  "",
+                                                                                                              "CreationTime":  "\/Date(1651900642491)\/",
+                                                                                                              "CreationTimeUtc":  "\/Date(1651900642491)\/",
+                                                                                                              "LastAccessTime":  "\/Date(1798122979639)\/",
+                                                                                                              "LastAccessTimeUtc":  "\/Date(1798122979639)\/",
+                                                                                                              "LastWriteTime":  "\/Date(1798104820016)\/",
+                                                                                                              "LastWriteTimeUtc":  "\/Date(1798104820016)\/",
+                                                                                                              "Attributes":  22
+                                                                                                          },
+                                                                                                 "Extension":  "",
+                                                                                                 "CreationTime":  "\/Date(1651900642491)\/",
+                                                                                                 "CreationTimeUtc":  "\/Date(1651900642491)\/",
+                                                                                                 "LastAccessTime":  "\/Date(1798122979639)\/",
+                                                                                                 "LastAccessTimeUtc":  "\/Date(1798122979639)\/",
+                                                                                                 "LastWriteTime":  "\/Date(1798104820016)\/",
+                                                                                                 "LastWriteTimeUtc":  "\/Date(1798104820016)\/",
+                                                                                                 "Attributes":  22
+                                                                                             },
+                                                                                    "Extension":  "",
+                                                                                    "CreationTime":  "\/Date(1651900642491)\/",
+                                                                                    "CreationTimeUtc":  "\/Date(1651900642491)\/",
+                                                                                    "LastAccessTime":  "\/Date(1798122979639)\/",
+                                                                                    "LastAccessTimeUtc":  "\/Date(1798122979639)\/",
+                                                                                    "LastWriteTime":  "\/Date(1798104820016)\/",
+                                                                                    "LastWriteTimeUtc":  "\/Date(1798104820016)\/",
+                                                                                    "Attributes":  22
+                                                                                },
+                                                                       "Extension":  "",
+                                                                       "CreationTime":  "\/Date(1651900642491)\/",
+                                                                       "CreationTimeUtc":  "\/Date(1651900642491)\/",
+                                                                       "LastAccessTime":  "\/Date(1798122979639)\/",
+                                                                       "LastAccessTimeUtc":  "\/Date(1798122979639)\/",
+                                                                       "LastWriteTime":  "\/Date(1798104820016)\/",
+                                                                       "LastWriteTimeUtc":  "\/Date(1798104820016)\/",
+                                                                       "Attributes":  22
+                                                                   },
+                                                          "Extension":  ".Tests",
+                                                          "CreationTime":  "\/Date(1798120559187)\/",
+                                                          "CreationTimeUtc":  "\/Date(1798120559187)\/",
+                                                          "LastAccessTime":  "\/Date(1798122870770)\/",
+                                                          "LastAccessTimeUtc":  "\/Date(1798122870770)\/",
+                                                          "LastWriteTime":  "\/Date(1798120560969)\/",
+                                                          "LastWriteTimeUtc":  "\/Date(1798120560969)\/",
+                                                          "Attributes":  16
+                                                      },
+                                        "IsReadOnly":  false,
+                                        "Exists":  true,
+                                        "FullName":  "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\PowerShell.Tests\\StorageBaseline.Tests.ps1",
+                                        "Extension":  ".ps1",
+                                        "CreationTime":  "\/Date(1798120559229)\/",
+                                        "CreationTimeUtc":  "\/Date(1798120559229)\/",
+                                        "LastAccessTime":  "\/Date(1798122956603)\/",
+                                        "LastAccessTimeUtc":  "\/Date(1798122956603)\/",
+                                        "LastWriteTime":  "\/Date(1798120560969)\/",
+                                        "LastWriteTimeUtc":  "\/Date(1798120560969)\/",
+                                        "Attributes":  32
+                                    },
+                           "result":  "Failed",
+                           "error":  [
+
+                                     ]
+                       }
+                   ],
+    "failed_containers":  0,
+    "passed":  74,
+    "command":  "Invoke-Pester -Path PowerShell.Tests\\InstallationContracts.Tests.ps1,PowerShell.Tests\\DistributionCapabilities.Tests.ps1,PowerShell.Tests\\StorageBaseline.Tests.ps1 -PassThru",
+    "tree":  "6b1643fb7161d8ed99c63bf97800c2328f9a6c55",
+    "package_sha256":  "4A27904C6814A5FBE4758F8E49861F6A1994AEE77B71165A5C43C0371BA6C580",
+    "failed":  25,
+    "result":  "Failed"
+}

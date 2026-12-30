@@ -1,0 +1,21 @@
+﻿{
+    "source":  "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\bd",
+    "pester_version":  "5.7.1",
+    "failures":  [
+                     {
+                         "full_name":  "Installation plan contract.accepts consistent Windows paths on a non-C system drive",
+                         "error":  [
+                                       "Expected no exception to be thrown, but an exception \"Cannot find drive. A drive with the name \u0027D\u0027 does not exist.\" was thrown from C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\bd\\Scripts\\modules\\Libertix.InstallationPlan.psm1:943 char:37\r\n    + ... wordHashPath = Join-Path ([string]$recoveryRoot) \"account-secret.env\"\r\n    +                    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~."
+                                   ],
+                         "name":  "accepts consistent Windows paths on a non-C system drive"
+                     }
+                 ],
+    "ps_version":  "5.1.26100.10229",
+    "passed":  98,
+    "command":  "Invoke-Pester -Path PowerShell.Tests\\InstallationContracts.Tests.ps1,PowerShell.Tests\\DistributionCapabilities.Tests.ps1,PowerShell.Tests\\StorageBaseline.Tests.ps1 -PassThru",
+    "failed_containers":  0,
+    "temp":  "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\t",
+    "result":  "Failed",
+    "failed":  1,
+    "total":  99
+}

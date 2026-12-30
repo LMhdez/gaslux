@@ -1,0 +1,17 @@
+{
+  "normal_ci_build": false,
+  "projects": [
+    {
+      "project": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\Libertix.csproj",
+      "count": 10,
+      "matched": 10,
+      "mismatches": []
+    },
+    {
+      "project": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\Libertix.Tests\\Libertix.Tests.csproj",
+      "count": 116,
+      "matched": 116,
+      "mismatches": []
+    }
+  ]
+}

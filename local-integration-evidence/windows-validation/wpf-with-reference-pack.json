@@ -1,0 +1,39 @@
+﻿{
+    "scope":  "Same CI build with local tool/reference paths; no source or project changes",
+    "sdk":  "8.0.428",
+    "commands":  [
+                     {
+                         "command":  "v\\sdk\\dotnet.exe msbuild C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\Libertix.sln /restore /m /p:Configuration=Release \u0027/p:Platform=Any CPU\u0027 /p:TargetFrameworkRootPath=C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\r\\build",
+                         "errors":  [
+                                        "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\sdk\\sdk\\8.0.428\\Microsoft.Common.CurrentVersion.targets(3413,5): error MSB4216: Could not run the \"GenerateResource\" task because MSBuild could not create or connect to a task host with runtime \"NET\" and architecture \"x86\".  Please ensure that (1) the requested runtime and/or architecture are available on the machine, and (2) that the required executable \"C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\sdk\\sdk\\8.0.428\\MSBuild.dll\" exists and can be run. [C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\Libertix.csproj]\r",
+                                        "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\sdk\\sdk\\8.0.428\\Microsoft.Common.CurrentVersion.targets(3437,7): error MSB4028: The \"GenerateResource\" task\u0027s outputs could not be retrieved from the \"FilesWritten\" parameter. Object does not match target type. [C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\Libertix.csproj]\r"
+                                    ],
+                         "source":  "candidate",
+                         "solution":  "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\Libertix.sln",
+                         "exit_code":  1
+                     },
+                     {
+                         "command":  "v\\sdk\\dotnet.exe msbuild C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\bm\\Libertix.sln /restore /m /p:Configuration=Release \u0027/p:Platform=Any CPU\u0027 /p:TargetFrameworkRootPath=C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\r\\build",
+                         "errors":  [
+                                        "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\sdk\\sdk\\8.0.428\\Microsoft.Common.CurrentVersion.targets(3413,5): error MSB4216: Could not run the \"GenerateResource\" task because MSBuild could not create or connect to a task host with runtime \"NET\" and architecture \"x86\".  Please ensure that (1) the requested runtime and/or architecture are available on the machine, and (2) that the required executable \"C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\sdk\\sdk\\8.0.428\\MSBuild.dll\" exists and can be run. [C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\bm\\Libertix.csproj]\r",
+                                        "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\sdk\\sdk\\8.0.428\\Microsoft.Common.CurrentVersion.targets(3437,7): error MSB4028: The \"GenerateResource\" task\u0027s outputs could not be retrieved from the \"FilesWritten\" parameter. Object does not match target type. [C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\bm\\Libertix.csproj]\r"
+                                    ],
+                         "source":  "baseline-main",
+                         "solution":  "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\bm\\Libertix.sln",
+                         "exit_code":  1
+                     },
+                     {
+                         "command":  "v\\sdk\\dotnet.exe msbuild C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\bd\\Libertix.sln /restore /m /p:Configuration=Release \u0027/p:Platform=Any CPU\u0027 /p:TargetFrameworkRootPath=C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\r\\build",
+                         "errors":  [
+                                        "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\sdk\\sdk\\8.0.428\\Microsoft.Common.CurrentVersion.targets(3413,5): error MSB4216: Could not run the \"GenerateResource\" task because MSBuild could not create or connect to a task host with runtime \"NET\" and architecture \"x86\".  Please ensure that (1) the requested runtime and/or architecture are available on the machine, and (2) that the required executable \"C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\sdk\\sdk\\8.0.428\\MSBuild.dll\" exists and can be run. [C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\bd\\Libertix.csproj]\r",
+                                        "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\sdk\\sdk\\8.0.428\\Microsoft.Common.CurrentVersion.targets(3437,7): error MSB4028: The \"GenerateResource\" task\u0027s outputs could not be retrieved from the \"FilesWritten\" parameter. Object does not match target type. [C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\bd\\Libertix.csproj]\r"
+                                    ],
+                         "source":  "baseline-dev",
+                         "solution":  "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\bd\\Libertix.sln",
+                         "exit_code":  1
+                     }
+                 ],
+    "reference_pack_sha256":  "8A7E348538E7EB91351696911689F49E3D4F63F8BAB517432BBE159B8B1104A2",
+    "tree":  "6b1643fb7161d8ed99c63bf97800c2328f9a6c55",
+    "reference_pack":  "Microsoft.NETFramework.ReferenceAssemblies.net48 1.0.3"
+}

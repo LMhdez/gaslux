@@ -1,0 +1,22 @@
+{
+  "removed_entry_names": [
+    "gaslux-nobara-install.sh",
+    "gaslux-nobara-efi-adapter.sh",
+    "gaslux_nobara_calamares_adapter.py",
+    "gaslux_backend_provisioning.py",
+    "gaslux_hop_shrink_adapter.py",
+    "gaslux_lab_media_probe.py",
+    "gaslux_candidate_target_audit.py"
+  ],
+  "manifests": [
+    "builder",
+    "verifier"
+  ],
+  "firmwares": [
+    "bios",
+    "uefi"
+  ],
+  "rejected": 28,
+  "total": 28,
+  "device_or_source_mutations": false
+}

@@ -1,0 +1,47 @@
+{
+  "observed_utc": "2026-12-24T14:43:23.063268+00:00",
+  "patch": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\local-integration-evidence\\mini-iso-packaging.patch",
+  "patch_sha256": "6bec21e49b6e9fc6d370b368da796b22b5eb51864bbe99478b9ec96a4949de08",
+  "pre_fix_composed_tree": "f40b7fb621e73a99ff50639e862e974ff37994b3",
+  "retained_candidate_tree": "6b1643fb7161d8ed99c63bf97800c2328f9a6c55",
+  "current_dev_sha": "196ac018a721fb1b8d2cec591c30e6ac7bf096c5",
+  "dev_after_patch_tree": "5f9a3ddafb8b080a6a1488ec2eb930958384f13f",
+  "patch_paths": [
+    "iso-tools/build-iso.sh",
+    "docker/iso-builder/verify-built-iso.sh",
+    "auto_tests/tests/test_installation_guards.py"
+  ],
+  "baseline_identities": [
+    {
+      "path": "iso-tools/build-iso.sh",
+      "pre_fix_blob": "30ad3e08a2c055111e388ff80afa888b07cc5e24",
+      "dev_blob": "30ad3e08a2c055111e388ff80afa888b07cc5e24"
+    },
+    {
+      "path": "docker/iso-builder/verify-built-iso.sh",
+      "pre_fix_blob": "253b2111c16de027bf0e41990d366bdf19172b7f",
+      "dev_blob": "253b2111c16de027bf0e41990d366bdf19172b7f"
+    },
+    {
+      "path": "auto_tests/tests/test_installation_guards.py",
+      "pre_fix_blob": "b9239fcc8f721d42a4e49de2023841e0b30f2f76",
+      "dev_blob": "b9239fcc8f721d42a4e49de2023841e0b30f2f76"
+    }
+  ],
+  "apply_command": "git apply --check --cached C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\local-integration-evidence\\mini-iso-packaging.patch with isolated GIT_INDEX_FILE loaded from 196ac018a721fb1b8d2cec591c30e6ac7bf096c5",
+  "apply_exit_code": 0,
+  "apply_stderr": "",
+  "changed_from_dev": [
+    "auto_tests/tests/test_installation_guards.py",
+    "docker/iso-builder/verify-built-iso.sh",
+    "iso-tools/build-iso.sh"
+  ],
+  "seven_helper_source_identities_match_dev": true,
+  "main_only_changes_included": false,
+  "patch_scope": "7 existing helper additions, EFI bridge UEFI-only, BIOS verifier rejects bridge, focused executable dependency/byte/admission regressions with ast/os imports; no AGENTS/AI_POLICY/workflows/schema/docs/source pins",
+  "retained_index_unchanged": true,
+  "committed": false,
+  "published": false,
+  "refs_modified_by_this_operation": false,
+  "patched_dev_source": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\dp"
+}

@@ -1,0 +1,267 @@
+diff --git a/auto_tests/tests/test_installation_guards.py b/auto_tests/tests/test_installation_guards.py
+index b9239fcc..29c7fc64 100644
+--- a/auto_tests/tests/test_installation_guards.py
++++ b/auto_tests/tests/test_installation_guards.py
+@@ -1,7 +1,9 @@
+ from __future__ import annotations
+ 
++import ast
+ import hashlib
+ import json
++import os
+ import re
+ import runpy
+ import subprocess
+@@ -5541,6 +5543,187 @@ def test_iso_verification_covers_state_runtime_and_builds_are_serialized() -> No
+     assert 'docker ps -q --filter "ancestor=$IMAGE_NAME"' not in builder
+ 
+ 
++@pytest.mark.parametrize("firmware", ["bios", "uefi"])
++def test_nobara_runtime_imports_are_packaged_and_verified(firmware: str) -> None:
++    builder = read("iso-tools/build-iso.sh")
++    verifier = read("docker/iso-builder/verify-built-iso.sh")
++    installer = read("assets/live/libertix-install-main.sh")
++    assert ". /usr/local/lib/libertix/gaslux-nobara-install.sh" in installer
++
++    installation = builder.split("install_live_installer_assets() {", 1)[1].split(
++        "\n}\n", 1
++    )[0]
++    comparisons = verifier.split("compare_rootfs_file libertix-install.sh ", 1)[1].split(
++        "\nwhile IFS= read -r source;", 1
++    )[0]
++    shell = (
++        "set -Eeuo pipefail\n"
++        f"FIRMWARE_MODE={firmware}; mode={firmware}\n"
++        "ROOT_DIR=/workspace; ISO_DIR=/workspace/iso; WORKDIR=/owned-fixture\n"
++        "source_dir=$ISO_DIR; squashfs=/owned-fixture/image\n"
++        "install_chroot_asset() { printf 'ASSET|%s|%s\\n' \"$2\" \"$3\"; }\n"
++        "mkdir() { :; }; ln() { :; }; cp() { :; }; unsquashfs() { :; }\n"
++        "compare_rootfs_file() { printf 'VERIFY|%s|%s\\n' \"$2\" \"$1\"; }\n"
++        "install_live_installer_assets() {\n" + installation + "\n}\n"
++        "install_live_installer_assets\n"
++        "compare_rootfs_file libertix-install.sh " + comparisons
++    )
++    result = subprocess.run(["bash", "-c", shell], capture_output=True, text=True, check=False)
++    assert result.returncode == 0, result.stderr
++    records = [line.split("|") for line in result.stdout.splitlines()]
++    assets = {destination: source for kind, source, destination in records if kind == "ASSET"}
++    verified = {
++        "/" + destination: source
++        for kind, source, destination in records
++        if kind == "VERIFY"
++    }
++
++    bridge = "/usr/local/lib/libertix/gaslux-nobara-efi-adapter.sh"
++    uefi_helper = "/usr/local/lib/libertix/libertix-uefi-adapter.sh"
++    if firmware == "bios":
++        assert bridge not in assets
++        assert bridge not in verified
++        assert uefi_helper not in assets
++        pending = [
++            destination.rsplit("/", 1)[1]
++            for destination in assets
++            if destination.endswith(".py") and "/gaslux_" in destination
++        ]
++        pending.append("gaslux-nobara-install.sh")
++    else:
++        pending = ["gaslux-nobara-install.sh"]
++    dependencies = set()
++    while pending:
++        name = pending.pop()
++        if name in dependencies:
++            continue
++        dependencies.add(name)
++        source = read(f"assets/live/{name}")
++        if firmware == "bios" and name == "gaslux-nobara-install.sh":
++            # BIOS closure excludes deferred EFI execution only because early
++            # admission refuses before device writes; read-only probes may precede it.
++            continue
++        if name.endswith(".sh"):
++            pending.extend(
++                re.findall(
++                    r"\b(?:gaslux|libertix)[-_][A-Za-z0-9_-]+\.(?:py|sh)\b", source
++                )
++            )
++        else:
++            for node in ast.walk(ast.parse(source)):
++                modules = []
++                if isinstance(node, ast.ImportFrom) and node.module:
++                    modules.append(node.module)
++                elif isinstance(node, ast.Import):
++                    modules.extend(alias.name for alias in node.names)
++                pending.extend(
++                    f"{module}.py"
++                    for module in modules
++                    if (ROOT / "assets/live" / f"{module}.py").is_file()
++                )
++            pending.extend(re.findall(r'with_name\("([^"]+\.py)"\)', source))
++
++    for name in sorted(dependencies):
++        destination = f"/usr/local/lib/libertix/{name}"
++        assert assets.get(destination) == f"/workspace/assets/live/{name}", name
++        assert verified.get(destination) == assets[destination], name
++
++
++def test_bios_nobara_admission_refuses_before_device_writes() -> None:
++    installer = read("assets/live/libertix-install-main.sh")
++    admission = installer.split("assert_nobara_early_write_admission_or_exit() {", 1)[1].split(
++        "\n}\n", 1
++    )[0]
++    dispatch_start = installer.index(
++        '\nif [ "$DISTRIBUTION_ID" = "nobara" ]; then\n',
++        installer.index("assert_nobara_early_write_admission_or_exit() {"),
++    )
++    dispatch_end = installer.index('\nmark "027-windows-live-boot-cleaned"', dispatch_start)
++    read_only_probe = next(
++        line
++        for line in installer.splitlines()
++        if line.startswith("lsblk -o NAME,SIZE,TYPE,FSTYPE,MOUNTPOINT ")
++    )
++    shell = (
++        "set -Eeuo pipefail\n"
++        "LIBERTIX_FIRMWARE_MODE=bios; DISTRIBUTION_ID=nobara\n"
++        "DISK=synthetic-target; INSTALLATION_PLAN_PATH=synthetic-plan\n"
++        "NOBARA_LIB_DIR=/synthetic-bios-lib-without-efi\n"
++        "GASLUX_EXPERIMENTAL_NOBARA_BACKEND=1; GASLUX_NOBARA_LAB_VM_WRITE_OPT_IN=1\n"
++        "lsblk() { printf 'READ_ONLY_PROBE\\n' >&2; printf 'gpt\\n'; }\n"
++        "start_installation_state_step() { :; }; run_live_preflight() { :; }\n"
++        "python3() { :; }; complete_installation_state_step() { :; }\n"
++        "cleanup_windows_live_boot_artifacts() {\n"
++        "    printf 'FORBIDDEN_DEVICE_WRITE\\n' >&2; return 99;\n"
++        "}\n"
++        "bash() { printf 'FORBIDDEN_EFI_BRIDGE\\n' >&2; return 99; }\n"
++        + read("assets/live/gaslux-nobara-install.sh")
++        + "\nassert_nobara_early_write_admission_or_exit() {\n"
++        + admission
++        + "\n}\n"
++        + read_only_probe
++        + "\n"
++        + installer[dispatch_start:dispatch_end]
++        + '\nbash "$NOBARA_EFI_BRIDGE_SH"\n'
++    )
++    result = subprocess.run(["bash", "-c", shell], capture_output=True, text=True, check=False)
++    assert result.returncode == 1
++    assert "READ_ONLY_PROBE" in result.stderr
++    assert "Nobara backend requires UEFI/GPT firmware" in result.stderr
++    assert "FORBIDDEN_" not in result.stderr
++
++
++def test_bios_iso_verifier_rejects_unexpected_nobara_efi_bridge() -> None:
++    verifier = read("docker/iso-builder/verify-built-iso.sh")
++    comparisons = verifier.split("compare_rootfs_file libertix-install.sh ", 1)[1].split(
++        "\nwhile IFS= read -r source;", 1
++    )[0]
++    shell = (
++        "set -Eeuo pipefail\nmode=bios; source_dir=/workspace/iso; squashfs=synthetic-image\n"
++        "compare_rootfs_file() { :; }\n"
++        "unsquashfs() {\n"
++        '    case "$*" in *gaslux-nobara-efi-adapter.sh*)\n'
++        '        printf "%s\\n" '
++        '"squashfs-root/usr/local/lib/libertix/gaslux-nobara-efi-adapter.sh";;\n'
++        "    esac\n}\n"
++        "compare_rootfs_file libertix-install.sh " + comparisons
++    )
++    result = subprocess.run(["bash", "-c", shell], capture_output=True, text=True, check=False)
++    assert result.returncode == 1
++    assert "Built BIOS rootfs contains the UEFI-only Nobara bridge" in result.stderr
++
++
++@pytest.mark.parametrize("payload,extract_rc", [("expected", 0), ("tampered", 0), ("", 1)])
++def test_iso_runtime_byte_verifier_rejects_drift_and_extraction_failure(
++    tmp_path: Path, payload: str, extract_rc: int
++) -> None:
++    (tmp_path / "source").write_bytes(b"expected")
++    verifier = read("docker/iso-builder/verify-built-iso.sh")
++    comparison = verifier.split("compare_rootfs_file() {", 1)[1].split("\n}\n", 1)[0]
++    shell = (
++        "set -Eeuo pipefail\n"
++        'workdir="$CHECK_DIRECTORY"\n'
++        'if command -v cygpath >/dev/null 2>&1; then workdir="$(cygpath -u "$workdir")"; fi\n'
++        "squashfs=synthetic-image\n"
++        'unsquashfs() { printf "%s" "$PAYLOAD"; return "$EXTRACT_RC"; }\n'
++        "compare_rootfs_file() {\n" + comparison + "\n}\n"
++        'compare_rootfs_file usr/local/lib/libertix/gaslux-nobara-install.sh "$workdir/source"\n'
++    )
++    result = subprocess.run(
++        ["bash", "-c", shell],
++        env={
++            **os.environ,
++            "CHECK_DIRECTORY": str(tmp_path),
++            "PAYLOAD": payload,
++            "EXTRACT_RC": str(extract_rc),
++        },
++        capture_output=True,
++        text=True,
++        check=False,
++    )
++    assert (result.returncode == 0) is (payload == "expected" and extract_rc == 0)
++
++
+ def test_uefi_rollback_proves_firmware_and_esp_cleanup() -> None:
+     live = read("assets/live/libertix-uefi-adapter.sh")
+     firmware = read("Scripts/uefi/Libertix.Uefi.Firmware.ps1")
+diff --git a/docker/iso-builder/verify-built-iso.sh b/docker/iso-builder/verify-built-iso.sh
+index 253b2111..a020845f 100755
+--- a/docker/iso-builder/verify-built-iso.sh
++++ b/docker/iso-builder/verify-built-iso.sh
+@@ -78,6 +78,18 @@ compare_rootfs_file usr/local/lib/libertix/libertix-live-context.sh \
+     /workspace/assets/live/libertix-live-context.sh
+ compare_rootfs_file usr/local/lib/libertix/libertix-install-main.sh \
+     /workspace/assets/live/libertix-install-main.sh
++compare_rootfs_file usr/local/lib/libertix/gaslux-nobara-install.sh \
++    /workspace/assets/live/gaslux-nobara-install.sh
++compare_rootfs_file usr/local/lib/libertix/gaslux_nobara_calamares_adapter.py \
++    /workspace/assets/live/gaslux_nobara_calamares_adapter.py
++compare_rootfs_file usr/local/lib/libertix/gaslux_backend_provisioning.py \
++    /workspace/assets/live/gaslux_backend_provisioning.py
++compare_rootfs_file usr/local/lib/libertix/gaslux_hop_shrink_adapter.py \
++    /workspace/assets/live/gaslux_hop_shrink_adapter.py
++compare_rootfs_file usr/local/lib/libertix/gaslux_lab_media_probe.py \
++    /workspace/assets/live/gaslux_lab_media_probe.py
++compare_rootfs_file usr/local/lib/libertix/gaslux_candidate_target_audit.py \
++    /workspace/assets/live/gaslux_candidate_target_audit.py
+ compare_rootfs_file usr/local/lib/libertix/libertix-i18n.py \
+     /workspace/assets/live/libertix-i18n.py
+ compare_rootfs_file usr/local/lib/libertix/libertix-i18n.sh \
+@@ -113,6 +125,14 @@ case "$mode" in
+ esac
+ compare_rootfs_file "usr/local/lib/libertix/$expected_adapter" \
+     "/workspace/assets/live/$expected_adapter"
++if [ "$mode" = "uefi" ]; then
++    compare_rootfs_file usr/local/lib/libertix/gaslux-nobara-efi-adapter.sh \
++        /workspace/assets/live/gaslux-nobara-efi-adapter.sh
++elif unsquashfs -ll "$squashfs" usr/local/lib/libertix/gaslux-nobara-efi-adapter.sh 2>/dev/null \
++    | grep -q "squashfs-root/usr/local/lib/libertix/gaslux-nobara-efi-adapter.sh"; then
++    echo "Built BIOS rootfs contains the UEFI-only Nobara bridge" >&2
++    exit 1
++fi
+ if unsquashfs -ll "$squashfs" "usr/local/lib/libertix/$unexpected_adapter" 2>/dev/null \
+     | grep -q "squashfs-root/usr/local/lib/libertix/$unexpected_adapter"; then
+     echo "Built $mode rootfs contains unexpected adapter $unexpected_adapter" >&2
+diff --git a/iso-tools/build-iso.sh b/iso-tools/build-iso.sh
+index 30ad3e08..b5ba91b1 100755
+--- a/iso-tools/build-iso.sh
++++ b/iso-tools/build-iso.sh
+@@ -203,6 +203,12 @@ install_live_installer_assets() {
+         "0644|$ROOT_DIR/assets/live/libertix-development-ssh.service|/usr/local/lib/libertix/libertix-development-ssh.service"
+         "0755|$ROOT_DIR/assets/live/libertix-live-context.sh|/usr/local/lib/libertix/libertix-live-context.sh"
+         "0755|$ROOT_DIR/assets/live/libertix-install-main.sh|/usr/local/lib/libertix/libertix-install-main.sh"
++        "0755|$ROOT_DIR/assets/live/gaslux-nobara-install.sh|/usr/local/lib/libertix/gaslux-nobara-install.sh"
++        "0755|$ROOT_DIR/assets/live/gaslux_nobara_calamares_adapter.py|/usr/local/lib/libertix/gaslux_nobara_calamares_adapter.py"
++        "0755|$ROOT_DIR/assets/live/gaslux_backend_provisioning.py|/usr/local/lib/libertix/gaslux_backend_provisioning.py"
++        "0755|$ROOT_DIR/assets/live/gaslux_hop_shrink_adapter.py|/usr/local/lib/libertix/gaslux_hop_shrink_adapter.py"
++        "0755|$ROOT_DIR/assets/live/gaslux_lab_media_probe.py|/usr/local/lib/libertix/gaslux_lab_media_probe.py"
++        "0755|$ROOT_DIR/assets/live/gaslux_candidate_target_audit.py|/usr/local/lib/libertix/gaslux_candidate_target_audit.py"
+         "0755|$ROOT_DIR/assets/live/libertix-i18n.py|/usr/local/lib/libertix/libertix-i18n.py"
+         "0755|$ROOT_DIR/assets/live/libertix_progress.py|/usr/local/lib/libertix/libertix_progress.py"
+         "0755|$ROOT_DIR/assets/live/libertix-i18n.sh|/usr/local/lib/libertix/libertix-i18n.sh"
+@@ -249,6 +255,9 @@ install_live_installer_assets() {
+         install_chroot_asset 0755 \
+             "$ROOT_DIR/assets/live/libertix-uefi-adapter.sh" \
+             /usr/local/lib/libertix/libertix-uefi-adapter.sh
++        install_chroot_asset 0755 \
++            "$ROOT_DIR/assets/live/gaslux-nobara-efi-adapter.sh" \
++            /usr/local/lib/libertix/gaslux-nobara-efi-adapter.sh
+     fi
+     mkdir -p "$WORKDIR/chroot/etc/systemd/system/multi-user.target.wants"
+     ln -sf /etc/systemd/system/libertix-install.service \

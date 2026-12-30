@@ -1,0 +1,5 @@
+{
+  "session_target": "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\local-integration-evidence\\windows-validation\\assets-net48-session-wpf-temp.targets",
+  "sha256": "b1afb2890b44f050a822f5b1c19d8011ab3263fe50c3518f980e4817a9f706f3",
+  "scope": "Same existing WPF compiler import also required by its own generated Libertix_*_wpftmp project; original project references and asset-derived compile/runtime inputs remain unchanged. No repository/framework changes."
+}

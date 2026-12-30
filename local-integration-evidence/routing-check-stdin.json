@@ -1,0 +1,31 @@
+{
+  "observed_utc": "2026-12-24T14:05:55.065013+00:00",
+  "runner": "python -B - with pytest.main(argv)",
+  "argv": [
+    "-p",
+    "no:cacheprovider",
+    "-o",
+    "addopts=",
+    "-q",
+    "--tb=line",
+    "auto_tests\\tests\\test_ubuntu_target_backend_preflight.py::test_mocked_legacy_main_preserves_every_original_action",
+    "auto_tests\\tests\\test_ubuntu_target_backend_preflight.py::test_mocked_unsupported_main_never_runs_any_target_action",
+    "auto_tests\\tests\\test_ubuntu_target_backend_preflight.py::test_legacy_iso_preflight_fails_closed_and_releases_mounted_iso",
+    "auto_tests\\tests\\test_ubuntu_target_backend_preflight.py::test_legacy_iso_guard_precedes_live_partition_writes_and_is_repeated",
+    "auto_tests\\tests\\test_ubuntu_target_backend_preflight.py::test_target_legacy_order_preserved_and_gate_precedes_mutations",
+    "auto_tests\\tests\\test_ubuntu_target_backend_preflight.py::test_legacy_guard_is_not_a_popos_install_entrypoint",
+    "auto_tests\\tests\\test_installation_guards.py::test_iso_verification_covers_state_runtime_and_builds_are_serialized",
+    "auto_tests\\tests\\test_nobara_vm_lifecycle_parser.py::test_parse_phase_receipt_rejects_command_echo",
+    "auto_tests\\tests\\test_nobara_vm_lifecycle_parser.py::test_parse_phase_receipt_rejects_live_root_and_identical_boot_id",
+    "auto_tests\\tests\\test_nobara_vm_lifecycle_parser.py::test_parse_phase_receipt_rejects_duplicate_keys",
+    "auto_tests\\tests\\test_nobara_vm_lifecycle_parser.py::test_parse_phase_receipt_accepts_valid_installed_boot_and_reboot"
+  ],
+  "bash_resolution": "C:\\Program Files\\Git\\bin\\bash.exe",
+  "adaptation": "For exactly [bash,-c,script] only, explicit Git Bash --noprofile --norc -s receives identical script text via stdin; no script/stub/assertion changes",
+  "prior_native_attempt": "22 failures / 10 passes; first failure system32 WSL bash cannot exec /bin/bash, not a product result",
+  "exit_code": 0,
+  "prior_attempts": [
+    "22 failures / 10 passes; first failure system32 WSL bash cannot exec /bin/bash, not a product result",
+    "Explicit Git Bash -c attempt: 22 failed / 10 passed; multiline command-line transport gave unexpected EOF. Not a validated product result."
+  ]
+}

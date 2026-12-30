@@ -1,0 +1,40 @@
+{
+  "runner": "python -B - with pytest.main(argv)",
+  "argv": [
+    "-p",
+    "no:cacheprovider",
+    "-o",
+    "addopts=",
+    "-q",
+    "--tb=line",
+    "auto_tests\\tests\\test_ubuntu_target_backend_preflight.py::test_mocked_legacy_main_preserves_every_original_action",
+    "auto_tests\\tests\\test_ubuntu_target_backend_preflight.py::test_mocked_unsupported_main_never_runs_any_target_action",
+    "auto_tests\\tests\\test_ubuntu_target_backend_preflight.py::test_legacy_iso_preflight_fails_closed_and_releases_mounted_iso",
+    "auto_tests\\tests\\test_ubuntu_target_backend_preflight.py::test_legacy_iso_guard_precedes_live_partition_writes_and_is_repeated",
+    "auto_tests\\tests\\test_ubuntu_target_backend_preflight.py::test_target_legacy_order_preserved_and_gate_precedes_mutations",
+    "auto_tests\\tests\\test_ubuntu_target_backend_preflight.py::test_legacy_guard_is_not_a_popos_install_entrypoint",
+    "auto_tests\\tests\\test_installation_guards.py::test_iso_verification_covers_state_runtime_and_builds_are_serialized",
+    "auto_tests\\tests\\test_nobara_vm_lifecycle_parser.py::test_parse_phase_receipt_rejects_command_echo",
+    "auto_tests\\tests\\test_nobara_vm_lifecycle_parser.py::test_parse_phase_receipt_rejects_live_root_and_identical_boot_id",
+    "auto_tests\\tests\\test_nobara_vm_lifecycle_parser.py::test_parse_phase_receipt_rejects_duplicate_keys",
+    "auto_tests\\tests\\test_nobara_vm_lifecycle_parser.py::test_parse_phase_receipt_accepts_valid_installed_boot_and_reboot",
+    "--basetemp=package-mode-final-fixtures-20261224",
+    "auto_tests\\tests\\test_installation_guards.py::test_nobara_runtime_imports_are_packaged_and_verified",
+    "auto_tests\\tests\\test_installation_guards.py::test_bios_nobara_definitions_reject_efi_before_device_probes",
+    "auto_tests\\tests\\test_installation_guards.py::test_bios_iso_verifier_rejects_unexpected_nobara_efi_bridge",
+    "auto_tests\\tests\\test_installation_guards.py::test_iso_runtime_byte_verifier_rejects_drift_and_extraction_failure",
+    "auto_tests\\tests\\test_installation_guards.py::test_iso_build_defaults_do_not_embed_account_or_locale_fallbacks",
+    "auto_tests\\tests\\test_installation_guards.py::test_iso_builder_can_finish_without_the_auto_test_filepool"
+  ],
+  "transport": "explicit Git Bash via stdin, unchanged script contents",
+  "exit_code": 0,
+  "coverage": [
+    "Actual install_live_installer_assets executed with filesystem actions recorded, not performed",
+    "Actual verifier comparison block executed with extractor/comparison calls recorded",
+    "Historical isolated admission test rejects BIOS before its mocked commands, not necessarily before earlier read-only installer probes",
+    "Actual compare_rootfs_file consumes synthetic bytes and compares regular fixture files",
+    "BIOS verifier rejects unexpected EFI bridge"
+  ],
+  "result": "41 passed",
+  "ruff_check": "passed"
+}

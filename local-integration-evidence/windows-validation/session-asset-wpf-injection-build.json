@@ -1,0 +1,9 @@
+﻿{
+    "normal_ci_build":  false,
+    "command":  "v\\sdk\\dotnet.exe msbuild Libertix.sln /m /p:Configuration=Release \u0027/p:Platform=Any CPU\u0027 /p:TargetFrameworkRootPath=C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\v\\r\\build /p:GenerateResourceMSBuildArchitecture=CurrentArchitecture /p:GenerateResourceMSBuildRuntime=CurrentRuntime /p:CustomAfterMicrosoftCommonTargets=C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\local-integration-evidence\\windows-validation\\assets-net48-session-wpf.targets",
+    "errors":  [
+                   "C:\\Users\\lhernandez\\.copilot\\session-state\\33c61617-eae6-499f-ae6f-5b08446a72b6\\integration-main-dev-20261224\\Libertix_hqmg3tpu_wpftmp.csproj : error MSB4057: The target \"_CompileTemporaryAssembly\" does not exist in the project.\r"
+               ],
+    "tree":  "6b1643fb7161d8ed99c63bf97800c2328f9a6c55",
+    "exit_code":  1
+}

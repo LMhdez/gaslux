@@ -1,0 +1,386 @@
+﻿[95mPester v5.7.1[0m
+[95m
+[95mStarting discovery in 3 files.[0m
+[95mDiscovery found 99 tests in 2.27s.[0m
+[95mRunning tests.[0m
+[95m
+[95mRunning tests from 'C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\PowerShell.Tests\InstallationContracts.Tests.ps1'[0m
+[92mDescribing Separate physical allocation plan[0m
+[32m  [+] validates bios Windows with MBR secondary allocation[0m
+[90m 1.34s (1.21s|132ms)[0m
+[32m  [+] validates bios Windows with GPT secondary allocation[0m
+[90m 105ms (103ms|2ms)[0m
+[32m  [+] validates uefi Windows with MBR secondary allocation[0m
+[90m 146ms (141ms|4ms)[0m
+[32m  [+] validates uefi Windows with GPT secondary allocation[0m
+[90m 139ms (136ms|3ms)[0m
+[32m  [+] rejects invalid allocation field number[0m
+[90m 171ms (164ms|6ms)[0m
+[32m  [+] rejects invalid allocation field partitionTableId[0m
+[90m 80ms (77ms|2ms)[0m
+[32m  [+] rejects invalid allocation field partitionTableId[0m
+[90m 68ms (65ms|3ms)[0m
+[32m  [+] rejects invalid allocation field sourceDrive[0m
+[90m 58ms (56ms|3ms)[0m
+[32m  [+] rejects invalid allocation field sourceDrive[0m
+[90m 58ms (55ms|3ms)[0m
+[32m  [+] rejects invalid allocation field sourceVolumeId[0m
+[90m 77ms (75ms|2ms)[0m
+[32m  [+] rejects invalid allocation field sourceNtfsUuid[0m
+[90m 68ms (63ms|5ms)[0m
+[32m  [+] rejects invalid allocation field sourceNtfsUuid[0m
+[90m 65ms (64ms|2ms)[0m
+[32m  [+] rejects invalid allocation field sourceNtfsUuid[0m
+[90m 50ms (47ms|3ms)[0m
+[32m  [+] rejects invalid allocation field sourceNtfsUuid[0m
+[90m 58ms (53ms|5ms)[0m
+[32m  [+] rejects invalid allocation field sourceBitLockerState[0m
+[90m 78ms (73ms|6ms)[0m
+[32m  [+] rejects invalid allocation field logicalSectorSizeBytes[0m
+[90m 65ms (60ms|5ms)[0m
+[32m  [+] rejects invalid allocation field sourcePartition[0m
+[90m 79ms (73ms|5ms)[0m
+[32m  [+] rejects an extent calculated from C instead of the selected data volume[0m
+[90m 102ms (99ms|3ms)[0m
+[32m  [+] retains the online and offline shrink distinction on the selected data volume[0m
+[90m 113ms (111ms|2ms)[0m
+[32m  [+] does not allow a secondary allocation to be read as schema four[0m
+[90m 36ms (32ms|4ms)[0m
+[32m  [+] does not accept schema five without its separate allocation[0m
+[90m 45ms (41ms|4ms)[0m
+[0m
+[92mDescribing Atomic file publication[0m
+[32m  [+] replaces a complete document without temporary residue[0m
+[90m 88ms (77ms|11ms)[0m
+[32m  [+] retries while another Windows process briefly locks the destination[0m
+[90m 1.38s (1.37s|8ms)[0m
+[0m
+[92mDescribing Installation plan contract[0m
+[32m  [+] accepts an empty firmware authority array on UEFI without enrolled third-party certificates[0m
+[90m 69ms (64ms|5ms)[0m
+[32m  [+] rejects a null or scalar authority value instead of treating it as an array[0m
+[90m 62ms (60ms|2ms)[0m
+[32m  [+] rejects a null or scalar authority value instead of treating it as an array[0m
+[90m 49ms (46ms|3ms)[0m
+[32m  [+] rejects a null or scalar authority value instead of treating it as an array[0m
+[90m 22ms (20ms|3ms)[0m
+[32m  [+] accepts a BIOS Windows partition that also owns the boot files[0m
+[90m 79ms (76ms|3ms)[0m
+[32m  [+] still refuses a distinct BIOS boot partition that overlaps Windows[0m
+[90m 62ms (60ms|2ms)[0m
+[32m  [+] accepts non-overlapping UEFI Recovery before Windows[0m
+[90m 54ms (53ms|1ms)[0m
+[32m  [+] refuses allocating the whole Windows partition to Linux[0m
+[90m 54ms (52ms|2ms)[0m
+[32m  [+] accepts a complete valid plan[0m
+[90m 64ms (63ms|1ms)[0m
+[32m  [+] accepts a validated Windows preference migration manifest without secrets[0m
+[90m 88ms (85ms|3ms)[0m
+[32m  [+] rejects an enabled Windows preference migration with a variable bundle name[0m
+[90m 73ms (71ms|2ms)[0m
+[32m  [+] accepts the staging geometry selected for live offline resize[0m
+[90m 86ms (83ms|3ms)[0m
+[32m  [+] rejects an offline resize whose staging offset uses the final extent[0m
+[90m 79ms (76ms|3ms)[0m
+[32m  [+] accepts a UEFI plan while verified decryption is still pending[0m
+[90m 122ms (120ms|2ms)[0m
+[32m  [+] rejects pending BitLocker decryption in a BIOS plan[0m
+[90m 88ms (85ms|3ms)[0m
+[32m  [+] rejects an unknown Windows BitLocker state[0m
+[90m 67ms (66ms|1ms)[0m
+[32m  [+] rejects an unknown root property[0m
+[90m 38ms (36ms|2ms)[0m
+[32m  [+] rejects an unknown nested property[0m
+[90m 52ms (51ms|1ms)[0m
+[32m  [+] rejects an unknown distribution Secure Boot authority[0m
+[90m 39ms (37ms|2ms)[0m
+[32m  [+] rejects a Debian or Ubuntu reserved Linux username[0m
+[90m 38ms (37ms|1ms)[0m
+[32m  [+] rejects trusted UEFI authorities in a BIOS plan[0m
+[90m 94ms (90ms|4ms)[0m
+[32m  [+] rejects Windows paths on another drive[0m
+[90m 69ms (67ms|2ms)[0m
+[32m  [+] rejects mixed-separator traversal in recovery paths[0m
+[90m 80ms (78ms|2ms)[0m
+[32m  [+] requires the account secret under the recovery root[0m
+[90m 60ms (59ms|2ms)[0m
+Join-Path : Cannot find drive. A drive with the name 'D' does not exist.
+At C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\Scripts\modules\Libertix.InstallationPlan.psm1:943 char:37
++ ... wordHashPath = Join-Path ([string]$recoveryRoot) "account-secret.env"
++                    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : ObjectNotFound: (D:String) [Join-Path], DriveNotFoundException
+    + FullyQualifiedErrorId : DriveNotFound,Microsoft.PowerShell.Commands.JoinPathCommand
+ 
+[91m  [-] accepts consistent Windows paths on a non-C system drive[0m
+[90m 112ms (110ms|2ms)[0m
+[91m   Expected no exception to be thrown, but an exception "Exception calling "GetFullPath" with "1" argument(s): "Value cannot be null.
+[91m   Parameter name: path"" was thrown from C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\PowerShell.Tests\InstallationContracts.Tests.ps1:432 char:11
+[91m       +         { Assert-LibertixInstallationPlan -Plan $plan } | Should -Not ...
+[91m       +           ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~.
+[91m   at { Assert-LibertixInstallationPlan -Plan $plan } | Should -Not -Throw, 
+C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\PowerShell.Tests\InstallationContracts.Tests.ps1:432
+[91m   at <ScriptBlock>, C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\PowerShell.Tests\InstallationContracts.Tests.ps1:432[0m
+[0m
+[92mDescribing Installation state ordering[0m
+[32m  [+] rejects a step outside the ordered prefix[0m
+[90m 264ms (257ms|7ms)[0m
+[32m  [+] rejects successful completion before every required step[0m
+[90m 232ms (230ms|2ms)[0m
+[32m  [+] rejects forged incomplete terminal states[0m
+[90m 125ms (124ms|2ms)[0m
+[32m  [+] allows an explicit rollback after successful installation[0m
+[90m 151ms (149ms|2ms)[0m
+[32m  [+] completes a post-install rollback after every applicable compensation[0m
+[90m 796ms (794ms|2ms)[0m
+[32m  [+] rejects an unknown persisted state property[0m
+[90m 73ms (72ms|2ms)[0m
+[32m  [+] validates progress in a newly created ordered state[0m
+[90m 88ms (86ms|2ms)[0m
+[0m
+[92mDescribing Legacy distribution backend gate[0m
+[32m  [+] accepts the two existing backend identities: mint[0m
+[90m 101ms (97ms|5ms)[0m
+[32m  [+] accepts the two existing backend identities: zorin[0m
+[90m 51ms (49ms|2ms)[0m
+[32m  [+] rejects an unapproved backend identity: mint/zorin[0m
+[90m 67ms (65ms|2ms)[0m
+[32m  [+] rejects an unapproved backend identity: cachyos/cachyos[0m
+[90m 15ms (13ms|2ms)[0m
+[32m  [+] rejects an unapproved backend identity: popos/pop[0m
+[90m 20ms (18ms|2ms)[0m
+[32m  [+] rejects an unapproved backend identity: bazzite/bazzite[0m
+[90m 20ms (18ms|2ms)[0m
+[32m  [+] rejects an unapproved backend identity: q4os/q4os[0m
+[90m 23ms (18ms|5ms)[0m
+[95m
+[95mRunning tests from 'C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\PowerShell.Tests\DistributionCapabilities.Tests.ps1'[0m
+[92mDescribing Signed catalog capability semantics[0m
+[32m  [+] allows released Mint and Zorin without changing their backend[0m
+[90m 100ms (96ms|4ms)[0m
+[32m  [+] rejects experimental release status for cachyos[0m
+[90m 50ms (49ms|1ms)[0m
+[32m  [+] rejects experimental release status for popos[0m
+[90m 11ms (10ms|2ms)[0m
+[32m  [+] rejects experimental release status for q4os[0m
+[90m 10ms (8ms|2ms)[0m
+[32m  [+] rejects experimental release status for bazzite[0m
+[90m 13ms (11ms|2ms)[0m
+[32m  [+] rejects experimental release status for nobara[0m
+[90m 13ms (11ms|2ms)[0m
+[32m  [+] rejects JSON boolean version for released and experimental capabilities[0m
+[90m 70ms (68ms|3ms)[0m
+[32m  [+] rejects Bazzite BIOS/MBR[0m
+[90m 46ms (41ms|4ms)[0m
+[32m  [+] rejects mismatched identity even if the backend has a known name[0m
+[90m 51ms (50ms|2ms)[0m
+[95m
+[95mRunning tests from 'C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\PowerShell.Tests\StorageBaseline.Tests.ps1'[0m
+[92mDescribing Product storage inventory and uninstall boundary[0m
+[91m  [-] captures all visible disks but does not query a removed unrelated disk during uninstall[0m
+[90m 3.01s (3.01s|3ms)[0m
+[91m   DirectoryNotFoundException: Could not find a part of the path 'C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\local-integration-evidence\windows-validation\temp\6d817afa
+-99d5-4c19-b96c-92f478909681\596917224f424231b04094c09d79afe4\storage-before-installation.json.13964.tmp'.
+[91m   MethodInvocationException: Exception calling "WriteAllText" with "3" argument(s): "Could not find a part of the path 'C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\loca
+l-integration-evidence\windows-validation\temp\6d817afa-99d5-4c19-b96c-92f478909681\596917224f424231b04094c09d79afe4\storage-before-installation.json.13964.tmp'."
+[91m   at Save-LibertixStorageBaseline, C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\Scripts\modules\Libertix.StorageBaseline.psm1:141
+[91m   at <ScriptBlock>, C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\PowerShell.Tests\StorageBaseline.Tests.ps1:62[0m
+[91m  [-] never overwrites the original inventory on retry[0m
+[90m 141ms (137ms|4ms)[0m
+[91m   DirectoryNotFoundException: Could not find a part of the path 'C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\local-integration-evidence\windows-validation\temp\6d817afa
+-99d5-4c19-b96c-92f478909681\b8877275165f4384894c915f9a0168e3\storage-before-installation.json.13964.tmp'.
+[91m   MethodInvocationException: Exception calling "WriteAllText" with "3" argument(s): "Could not find a part of the path 'C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\loca
+l-integration-evidence\windows-validation\temp\6d817afa-99d5-4c19-b96c-92f478909681\b8877275165f4384894c915f9a0168e3\storage-before-installation.json.13964.tmp'."
+[91m   at Save-LibertixStorageBaseline, C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\Scripts\modules\Libertix.StorageBaseline.psm1:141
+[91m   at <ScriptBlock>, C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\PowerShell.Tests\StorageBaseline.Tests.ps1:71[0m
+[91m  [-] refuses an affected disk missing before uninstall[0m
+[90m 181ms (179ms|2ms)[0m
+[91m   DirectoryNotFoundException: Could not find a part of the path 'C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\local-integration-evidence\windows-validation\temp\6d817afa
+-99d5-4c19-b96c-92f478909681\6c996e604dd94431a868a3f57816536a\storage-before-installation.json.13964.tmp'.
+[91m   MethodInvocationException: Exception calling "WriteAllText" with "3" argument(s): "Could not find a part of the path 'C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\loca
+l-integration-evidence\windows-validation\temp\6d817afa-99d5-4c19-b96c-92f478909681\6c996e604dd94431a868a3f57816536a\storage-before-installation.json.13964.tmp'."
+[91m   at Save-LibertixStorageBaseline, C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\Scripts\modules\Libertix.StorageBaseline.psm1:141
+[91m   at <ScriptBlock>, C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\PowerShell.Tests\StorageBaseline.Tests.ps1:78[0m
+[91m  [-] refuses an affected disk that became read-only before uninstall[0m
+[90m 145ms (142ms|3ms)[0m
+[91m   DirectoryNotFoundException: Could not find a part of the path 'C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\local-integration-evidence\windows-validation\temp\6d817afa
+-99d5-4c19-b96c-92f478909681\d3ea516057264456a8647e7c5aa18d1d\storage-before-installation.json.13964.tmp'.
+[91m   MethodInvocationException: Exception calling "WriteAllText" with "3" argument(s): "Could not find a part of the path 'C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\loca
+l-integration-evidence\windows-validation\temp\6d817afa-99d5-4c19-b96c-92f478909681\d3ea516057264456a8647e7c5aa18d1d\storage-before-installation.json.13964.tmp'."
+[91m   at Save-LibertixStorageBaseline, C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\Scripts\modules\Libertix.StorageBaseline.psm1:141
+[91m   at <ScriptBlock>, C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\PowerShell.Tests\StorageBaseline.Tests.ps1:85[0m
+[91m  [-] records an unreadable unrelated medium without blocking the installation[0m
+[90m 268ms (267ms|2ms)[0m
+[91m   DirectoryNotFoundException: Could not find a part of the path 'C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\local-integration-evidence\windows-validation\temp\6d817afa
+-99d5-4c19-b96c-92f478909681\b185fe0121b4426fb63371d93519edbc\storage-before-installation.json.13964.tmp'.
+[91m   MethodInvocationException: Exception calling "WriteAllText" with "3" argument(s): "Could not find a part of the path 'C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\loca
+l-integration-evidence\windows-validation\temp\6d817afa-99d5-4c19-b96c-92f478909681\b185fe0121b4426fb63371d93519edbc\storage-before-installation.json.13964.tmp'."
+[91m   at Save-LibertixStorageBaseline, C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\Scripts\modules\Libertix.StorageBaseline.psm1:141
+[91m   at <ScriptBlock>, C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\PowerShell.Tests\StorageBaseline.Tests.ps1:93[0m
+[91m  [-] refuses a changed OEM partition field Offset[0m
+[90m 167ms (163ms|4ms)[0m
+[91m   DirectoryNotFoundException: Could not find a part of the path 'C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\local-integration-evidence\windows-validation\temp\6d817afa
+-99d5-4c19-b96c-92f478909681\2e6ab1ed95cd476d9ecf6c6f9c625163\storage-before-installation.json.13964.tmp'.
+[91m   MethodInvocationException: Exception calling "WriteAllText" with "3" argument(s): "Could not find a part of the path 'C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\loca
+l-integration-evidence\windows-validation\temp\6d817afa-99d5-4c19-b96c-92f478909681\2e6ab1ed95cd476d9ecf6c6f9c625163\storage-before-installation.json.13964.tmp'."
+[91m   at Save-LibertixStorageBaseline, C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\Scripts\modules\Libertix.StorageBaseline.psm1:141
+[91m   at <ScriptBlock>, C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\PowerShell.Tests\StorageBaseline.Tests.ps1:106[0m
+[91m  [-] refuses a changed OEM partition field Size[0m
+[90m 114ms (111ms|2ms)[0m
+[91m   DirectoryNotFoundException: Could not find a part of the path 'C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\local-integration-evidence\windows-validation\temp\6d817afa
+-99d5-4c19-b96c-92f478909681\5720623580364e65a12d39434ef890bc\storage-before-installation.json.13964.tmp'.
+[91m   MethodInvocationException: Exception calling "WriteAllText" with "3" argument(s): "Could not find a part of the path 'C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\loca
+l-integration-evidence\windows-validation\temp\6d817afa-99d5-4c19-b96c-92f478909681\5720623580364e65a12d39434ef890bc\storage-before-installation.json.13964.tmp'."
+[91m   at Save-LibertixStorageBaseline, C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\Scripts\modules\Libertix.StorageBaseline.psm1:141
+[91m   at <ScriptBlock>, C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\PowerShell.Tests\StorageBaseline.Tests.ps1:106[0m
+[91m  [-] refuses a changed OEM partition field Guid[0m
+[90m 146ms (144ms|2ms)[0m
+[91m   DirectoryNotFoundException: Could not find a part of the path 'C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\local-integration-evidence\windows-validation\temp\6d817afa
+-99d5-4c19-b96c-92f478909681\b1f47b2b425e4dbf96930dae07c007a0\storage-before-installation.json.13964.tmp'.
+[91m   MethodInvocationException: Exception calling "WriteAllText" with "3" argument(s): "Could not find a part of the path 'C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\loca
+l-integration-evidence\windows-validation\temp\6d817afa-99d5-4c19-b96c-92f478909681\b1f47b2b425e4dbf96930dae07c007a0\storage-before-installation.json.13964.tmp'."
+[91m   at Save-LibertixStorageBaseline, C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\Scripts\modules\Libertix.StorageBaseline.psm1:141
+[91m   at <ScriptBlock>, C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\PowerShell.Tests\StorageBaseline.Tests.ps1:106[0m
+[91m  [-] refuses a changed OEM partition field GptType[0m
+[90m 161ms (160ms|1ms)[0m
+[91m   DirectoryNotFoundException: Could not find a part of the path 'C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\local-integration-evidence\windows-validation\temp\6d817afa
+-99d5-4c19-b96c-92f478909681\6954e8e37fd04918ad9f0dfa6e08c367\storage-before-installation.json.13964.tmp'.
+[91m   MethodInvocationException: Exception calling "WriteAllText" with "3" argument(s): "Could not find a part of the path 'C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\loca
+l-integration-evidence\windows-validation\temp\6d817afa-99d5-4c19-b96c-92f478909681\6954e8e37fd04918ad9f0dfa6e08c367\storage-before-installation.json.13964.tmp'."
+[91m   at Save-LibertixStorageBaseline, C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\Scripts\modules\Libertix.StorageBaseline.psm1:141
+[91m   at <ScriptBlock>, C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\PowerShell.Tests\StorageBaseline.Tests.ps1:106[0m
+[91m  [-] refuses a changed OEM partition field IsHidden[0m
+[90m 378ms (375ms|3ms)[0m
+[91m   DirectoryNotFoundException: Could not find a part of the path 'C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\local-integration-evidence\windows-validation\temp\6d817afa
+-99d5-4c19-b96c-92f478909681\ad80a61fe11a4dc7b257d4b8c17a79c7\storage-before-installation.json.13964.tmp'.
+[91m   MethodInvocationException: Exception calling "WriteAllText" with "3" argument(s): "Could not find a part of the path 'C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\loca
+l-integration-evidence\windows-validation\temp\6d817afa-99d5-4c19-b96c-92f478909681\ad80a61fe11a4dc7b257d4b8c17a79c7\storage-before-installation.json.13964.tmp'."
+[91m   at Save-LibertixStorageBaseline, C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\Scripts\modules\Libertix.StorageBaseline.psm1:141
+[91m   at <ScriptBlock>, C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\PowerShell.Tests\StorageBaseline.Tests.ps1:106[0m
+[91m  [-] refuses a changed OEM partition field IsReadOnly[0m
+[90m 171ms (168ms|3ms)[0m
+[91m   DirectoryNotFoundException: Could not find a part of the path 'C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\local-integration-evidence\windows-validation\temp\6d817afa
+-99d5-4c19-b96c-92f478909681\210f24a6dcd44c3cb4db3a1dc1cb3194\storage-before-installation.json.13964.tmp'.
+[91m   MethodInvocationException: Exception calling "WriteAllText" with "3" argument(s): "Could not find a part of the path 'C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\loca
+l-integration-evidence\windows-validation\temp\6d817afa-99d5-4c19-b96c-92f478909681\210f24a6dcd44c3cb4db3a1dc1cb3194\storage-before-installation.json.13964.tmp'."
+[91m   at Save-LibertixStorageBaseline, C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\Scripts\modules\Libertix.StorageBaseline.psm1:141
+[91m   at <ScriptBlock>, C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\PowerShell.Tests\StorageBaseline.Tests.ps1:106[0m
+[91m  [-] refuses a changed OEM partition field NoDefaultDriveLetter[0m
+[90m 176ms (173ms|3ms)[0m
+[91m   DirectoryNotFoundException: Could not find a part of the path 'C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\local-integration-evidence\windows-validation\temp\6d817afa
+-99d5-4c19-b96c-92f478909681\5cec80673d164b09a1bcf21dbb571839\storage-before-installation.json.13964.tmp'.
+[91m   MethodInvocationException: Exception calling "WriteAllText" with "3" argument(s): "Could not find a part of the path 'C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\loca
+l-integration-evidence\windows-validation\temp\6d817afa-99d5-4c19-b96c-92f478909681\5cec80673d164b09a1bcf21dbb571839\storage-before-installation.json.13964.tmp'."
+[91m   at Save-LibertixStorageBaseline, C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\Scripts\modules\Libertix.StorageBaseline.psm1:141
+[91m   at <ScriptBlock>, C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\PowerShell.Tests\StorageBaseline.Tests.ps1:106[0m
+[91m  [-] accepts partition renumbering without accepting a moved partition[0m
+[90m 156ms (154ms|2ms)[0m
+[91m   DirectoryNotFoundException: Could not find a part of the path 'C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\local-integration-evidence\windows-validation\temp\6d817afa
+-99d5-4c19-b96c-92f478909681\7b0d29a501034ca6b64fa1cbc48d5aad\storage-before-installation.json.13964.tmp'.
+[91m   MethodInvocationException: Exception calling "WriteAllText" with "3" argument(s): "Could not find a part of the path 'C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\loca
+l-integration-evidence\windows-validation\temp\6d817afa-99d5-4c19-b96c-92f478909681\7b0d29a501034ca6b64fa1cbc48d5aad\storage-before-installation.json.13964.tmp'."
+[91m   at Save-LibertixStorageBaseline, C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\Scripts\modules\Libertix.StorageBaseline.psm1:141
+[91m   at <ScriptBlock>, C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\PowerShell.Tests\StorageBaseline.Tests.ps1:113[0m
+[91m  [-] allows only the planned Linux extent before rollback and requires its absence afterwards[0m
+[90m 146ms (142ms|4ms)[0m
+[91m   DirectoryNotFoundException: Could not find a part of the path 'C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\local-integration-evidence\windows-validation\temp\6d817afa
+-99d5-4c19-b96c-92f478909681\80f0dc351a7047eb83bfd28198d295da\storage-before-installation.json.13964.tmp'.
+[91m   MethodInvocationException: Exception calling "WriteAllText" with "3" argument(s): "Could not find a part of the path 'C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\loca
+l-integration-evidence\windows-validation\temp\6d817afa-99d5-4c19-b96c-92f478909681\80f0dc351a7047eb83bfd28198d295da\storage-before-installation.json.13964.tmp'."
+[91m   at Save-LibertixStorageBaseline, C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\Scripts\modules\Libertix.StorageBaseline.psm1:141
+[91m   at <ScriptBlock>, C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\PowerShell.Tests\StorageBaseline.Tests.ps1:120[0m
+[91m  [-] verifies the secondary source independently of Windows[0m
+[90m 183ms (179ms|4ms)[0m
+[91m   DirectoryNotFoundException: Could not find a part of the path 'C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\local-integration-evidence\windows-validation\temp\6d817afa
+-99d5-4c19-b96c-92f478909681\2da2491a2fdf4c4ca9e6c1b866f5b9f4\storage-before-installation.json.13964.tmp'.
+[91m   MethodInvocationException: Exception calling "WriteAllText" with "3" argument(s): "Could not find a part of the path 'C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\loca
+l-integration-evidence\windows-validation\temp\6d817afa-99d5-4c19-b96c-92f478909681\2da2491a2fdf4c4ca9e6c1b866f5b9f4\storage-before-installation.json.13964.tmp'."
+[91m   at Save-LibertixStorageBaseline, C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\Scripts\modules\Libertix.StorageBaseline.psm1:141
+[91m   at <ScriptBlock>, C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\PowerShell.Tests\StorageBaseline.Tests.ps1:144[0m
+[91m  [-] refuses a source filesystem replaced without changing its partition geometry[0m
+[90m 164ms (162ms|2ms)[0m
+[91m   DirectoryNotFoundException: Could not find a part of the path 'C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\local-integration-evidence\windows-validation\temp\6d817afa
+-99d5-4c19-b96c-92f478909681\5037fbfa773e40b3bfeabf8f9c5b3da4\storage-before-installation.json.13964.tmp'.
+[91m   MethodInvocationException: Exception calling "WriteAllText" with "3" argument(s): "Could not find a part of the path 'C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\loca
+l-integration-evidence\windows-validation\temp\6d817afa-99d5-4c19-b96c-92f478909681\5037fbfa773e40b3bfeabf8f9c5b3da4\storage-before-installation.json.13964.tmp'."
+[91m   at Save-LibertixStorageBaseline, C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\Scripts\modules\Libertix.StorageBaseline.psm1:141
+[91m   at <ScriptBlock>, C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\PowerShell.Tests\StorageBaseline.Tests.ps1:154[0m
+[91m  [-] accepts only the exact new MBR logical container and rejects it after restoration[0m
+[90m 175ms (174ms|1ms)[0m
+[91m   DirectoryNotFoundException: Could not find a part of the path 'C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\local-integration-evidence\windows-validation\temp\6d817afa
+-99d5-4c19-b96c-92f478909681\cfebc968efca4f93be208f0cc3132ec7\storage-before-installation.json.13964.tmp'.
+[91m   MethodInvocationException: Exception calling "WriteAllText" with "3" argument(s): "Could not find a part of the path 'C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\loca
+l-integration-evidence\windows-validation\temp\6d817afa-99d5-4c19-b96c-92f478909681\cfebc968efca4f93be208f0cc3132ec7\storage-before-installation.json.13964.tmp'."
+[91m   at Save-LibertixStorageBaseline, C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\Scripts\modules\Libertix.StorageBaseline.psm1:141
+[91m   at <ScriptBlock>, C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\PowerShell.Tests\StorageBaseline.Tests.ps1:167[0m
+[91m  [-] uses the observed MBR offset online and the final offset offline (windows-online)[0m
+[90m 204ms (201ms|3ms)[0m
+[91m   DirectoryNotFoundException: Could not find a part of the path 'C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\local-integration-evidence\windows-validation\temp\6d817afa
+-99d5-4c19-b96c-92f478909681\9f4b0b815369426aa1d5adedd38f3e9c\storage-before-installation.json.13964.tmp'.
+[91m   MethodInvocationException: Exception calling "WriteAllText" with "3" argument(s): "Could not find a part of the path 'C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\loca
+l-integration-evidence\windows-validation\temp\6d817afa-99d5-4c19-b96c-92f478909681\9f4b0b815369426aa1d5adedd38f3e9c\storage-before-installation.json.13964.tmp'."
+[91m   at Save-LibertixStorageBaseline, C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\Scripts\modules\Libertix.StorageBaseline.psm1:141
+[91m   at <ScriptBlock>, C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\PowerShell.Tests\StorageBaseline.Tests.ps1:194[0m
+[91m  [-] uses the observed MBR offset online and the final offset offline (live-offline)[0m
+[90m 143ms (141ms|2ms)[0m
+[91m   DirectoryNotFoundException: Could not find a part of the path 'C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\local-integration-evidence\windows-validation\temp\6d817afa
+-99d5-4c19-b96c-92f478909681\7d638fcbbf014b7aa186da45f992559a\storage-before-installation.json.13964.tmp'.
+[91m   MethodInvocationException: Exception calling "WriteAllText" with "3" argument(s): "Could not find a part of the path 'C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\loca
+l-integration-evidence\windows-validation\temp\6d817afa-99d5-4c19-b96c-92f478909681\7d638fcbbf014b7aa186da45f992559a\storage-before-installation.json.13964.tmp'."
+[91m   at Save-LibertixStorageBaseline, C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\Scripts\modules\Libertix.StorageBaseline.psm1:141
+[91m   at <ScriptBlock>, C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\PowerShell.Tests\StorageBaseline.Tests.ps1:194[0m
+[32m  [+] refuses overlapping GPT partitions before publishing recovery evidence[0m
+[90m 235ms (234ms|1ms)[0m
+[32m  [+] refuses duplicate GPT partition GUIDs before publishing recovery evidence[0m
+[90m 491ms (481ms|9ms)[0m
+[32m  [+] refuses a missing GPT partition GUID before publishing recovery evidence[0m
+[90m 400ms (391ms|9ms)[0m
+[91m  [-] refuses forged duplicate numbers in the persisted inventory[0m
+[90m 262ms (251ms|11ms)[0m
+[91m   DirectoryNotFoundException: Could not find a part of the path 'C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\local-integration-evidence\windows-validation\temp\6d817afa
+-99d5-4c19-b96c-92f478909681\dd90b2abe4f949b68f6240f65c14a142\storage-before-installation.json.13964.tmp'.
+[91m   MethodInvocationException: Exception calling "WriteAllText" with "3" argument(s): "Could not find a part of the path 'C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\loca
+l-integration-evidence\windows-validation\temp\6d817afa-99d5-4c19-b96c-92f478909681\dd90b2abe4f949b68f6240f65c14a142\storage-before-installation.json.13964.tmp'."
+[91m   at Save-LibertixStorageBaseline, C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\Scripts\modules\Libertix.StorageBaseline.psm1:141
+[91m   at <ScriptBlock>, C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\PowerShell.Tests\StorageBaseline.Tests.ps1:227[0m
+[91m  [-] refuses an aliased number in current partitions but allows unique renumbering[0m
+[90m 192ms (189ms|3ms)[0m
+[91m   DirectoryNotFoundException: Could not find a part of the path 'C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\local-integration-evidence\windows-validation\temp\6d817afa
+-99d5-4c19-b96c-92f478909681\9ae12cedd4f34e7083633ab7e003558f\storage-before-installation.json.13964.tmp'.
+[91m   MethodInvocationException: Exception calling "WriteAllText" with "3" argument(s): "Could not find a part of the path 'C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\loca
+l-integration-evidence\windows-validation\temp\6d817afa-99d5-4c19-b96c-92f478909681\9ae12cedd4f34e7083633ab7e003558f\storage-before-installation.json.13964.tmp'."
+[91m   at Save-LibertixStorageBaseline, C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\Scripts\modules\Libertix.StorageBaseline.psm1:141
+[91m   at <ScriptBlock>, C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\PowerShell.Tests\StorageBaseline.Tests.ps1:235[0m
+[91m  [-] refuses an out-of-bounds extent in persisted recovery evidence[0m
+[90m 174ms (171ms|3ms)[0m
+[91m   DirectoryNotFoundException: Could not find a part of the path 'C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\local-integration-evidence\windows-validation\temp\6d817afa
+-99d5-4c19-b96c-92f478909681\f9bd0b4851e44f6ea4773e16f919b614\storage-before-installation.json.13964.tmp'.
+[91m   MethodInvocationException: Exception calling "WriteAllText" with "3" argument(s): "Could not find a part of the path 'C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\loca
+l-integration-evidence\windows-validation\temp\6d817afa-99d5-4c19-b96c-92f478909681\f9bd0b4851e44f6ea4773e16f919b614\storage-before-installation.json.13964.tmp'."
+[91m   at Save-LibertixStorageBaseline, C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\Scripts\modules\Libertix.StorageBaseline.psm1:141
+[91m   at <ScriptBlock>, C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\PowerShell.Tests\StorageBaseline.Tests.ps1:246[0m
+[91m  [-] refuses an unaligned GPT extent in the live observation[0m
+[90m 127ms (126ms|1ms)[0m
+[91m   DirectoryNotFoundException: Could not find a part of the path 'C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\local-integration-evidence\windows-validation\temp\6d817afa
+-99d5-4c19-b96c-92f478909681\e7a17d9da9ca4bb79545c3d7fa2d193c\storage-before-installation.json.13964.tmp'.
+[91m   MethodInvocationException: Exception calling "WriteAllText" with "3" argument(s): "Could not find a part of the path 'C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\loca
+l-integration-evidence\windows-validation\temp\6d817afa-99d5-4c19-b96c-92f478909681\e7a17d9da9ca4bb79545c3d7fa2d193c\storage-before-installation.json.13964.tmp'."
+[91m   at Save-LibertixStorageBaseline, C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\Scripts\modules\Libertix.StorageBaseline.psm1:141
+[91m   at <ScriptBlock>, C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\PowerShell.Tests\StorageBaseline.Tests.ps1:254[0m
+[91m  [-] accepts and preserves an existing fifth GPT partition[0m
+[90m 146ms (144ms|1ms)[0m
+[91m   DirectoryNotFoundException: Could not find a part of the path 'C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\local-integration-evidence\windows-validation\temp\6d817afa
+-99d5-4c19-b96c-92f478909681\e5d3ecc06d28431f9e123f027eeaa5da\storage-before-installation.json.13964.tmp'.
+[91m   MethodInvocationException: Exception calling "WriteAllText" with "3" argument(s): "Could not find a part of the path 'C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\loca
+l-integration-evidence\windows-validation\temp\6d817afa-99d5-4c19-b96c-92f478909681\e5d3ecc06d28431f9e123f027eeaa5da\storage-before-installation.json.13964.tmp'."
+[91m   at Save-LibertixStorageBaseline, C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\Scripts\modules\Libertix.StorageBaseline.psm1:141
+[91m   at <ScriptBlock>, C:\Users\lhernandez\.copilot\session-state\33c61617-eae6-499f-ae6f-5b08446a72b6\integration-main-dev-20261224\PowerShell.Tests\StorageBaseline.Tests.ps1:266[0m
+[32m  [+] refuses unsupported disk geometry before saving the baseline[0m
+[90m 110ms (109ms|1ms)[0m
+[97mTests completed in 23.33s[0m
+[97mTests Passed: 74, [0m
+[91mFailed: 25, [0m
+[90mSkipped: 0, [0m
+[90mInconclusive: 0, [0m
+[37m[0m
+[90mNotRun: 0[0m
+
