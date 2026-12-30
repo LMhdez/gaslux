@@ -371,6 +371,7 @@ def secure_boot_observation_guest_command(
         "--distribution q4os --esp /boot/efi "
         "--shim /boot/efi/EFI/Gaslux-Q4OS/shimx64.efi "
         "--grub /boot/efi/EFI/Gaslux-Q4OS/grubx64.efi "
+        "--mok-manager /boot/efi/EFI/Gaslux-Q4OS/mmx64.efi "
         "--kernel \"/boot/vmlinuz-$(uname -r)\" "
         f"--candidate-sha256 {candidate_sha256} --media-sha256 {media_sha256} "
         f"--firmware-config-sha256 {firmware_config_sha256} --transaction-id {transaction_id} "
