@@ -89,6 +89,10 @@ Ao primeiro dado contraditório, STOP antes de escrita; indicar campo, valor esp
 ### Regras de recuperação comprovável versus descarte COW
 O descarte de um overlay QCOW2 sem mutar a base demonstra que **a base ficou protegida** no laboratório; não demonstra uma compensação in-place de ESP, GPT/EBR ou WinRE após escritas reais sobre o Windows. Estas são provas com níveis diferentes. Exigir antes de autorizar escrita em VM um journal transaccional dos **intervalos exactos**, snapshots, hashes e mecanismo de compensação para esse sistema; comparar EFI/MBR/BCD/WinRE, encriptação e boots Windows de verdade na fase final. Não inferir resistência a power-cut de simples `SIGTERM` ou saída voluntária.
 
+## Atualização histórica — 24-12-2026 UTC
+
+As secções seguintes conservam estados de proposta em datas anteriores. As PRs [#337](https://github.com/LMhdez/gaslux/pull/337), [#346](https://github.com/LMhdez/gaslux/pull/346) e [#356](https://github.com/LMhdez/gaslux/pull/356) estão merged em `c97cef409c39f6d488d9ec0722b3cfa845685826`, `526a8390decf358cc8343bbbcf318524ab111254` e `8d93ba5168e5b50251171b26449fab5893827df5`, respetivamente. As afirmações antigas de draft ou ausência de merge não descrevem o estado atual. A composição permanece read-only, sem prova de guest ou rollback; ver o [índice de evidência](../CI_VM_EVIDENCE_INDEX.md) e revalidar cada HEAD antes de uso.
+
 ## 2026-11-22 — AUTHENTICATED-DESTINATION-01 (read-only host QEMU FD composition)
 
 [PR Draft #337](https://github.com/LMhdez/gaslux/pull/337) joins existing

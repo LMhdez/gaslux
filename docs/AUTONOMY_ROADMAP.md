@@ -4,17 +4,19 @@
 **Base:** `dev` `119b35a4fbc6e74e72171ac4794e37123cfe1b7f`  
 **Authority:** `AGENTS.md`, `AI_POLICY.md`, `docs/ARCHITECTURE.md`, `docs/MULTIDISTRO_PLAN.md`
 
+**Matrix update:** 2026-12-24 UTC, `dev` `40436377e11b5f5f6cc436e774319204e26bf88f`; the decision and base above remain historical.
+
 ## Target (NOT merely coding benchmarks)
 
-The target is **continuous, goal-directed development of Gaslux** until the complete USB-free Windows-to-Linux installation, coexistence, update, uninstall and recovery matrix is accepted with independently verified evidence. Supported distros: Mint, Zorin, CachyOS, Pop!_OS, Q4OS and Bazzite; Bazzite **UEFI/GPT only**. User protection and Windows boot/recovery acceptance override speed and autonomous operation.
+The target is **continuous, goal-directed development of Gaslux** until the complete USB-free Windows-to-Linux installation, coexistence, update, uninstall and recovery matrix is accepted with independently verified evidence. The goal includes seven backends: Mint, Zorin, CachyOS, Pop!_OS, Q4OS, Bazzite and Nobara; Bazzite and Nobara are **UEFI/GPT only** in the matrix. Inclusion is not a claim of implemented or released support. User protection and Windows boot/recovery acceptance override speed and autonomous operation.
 
 A model-generated patch, green unit test, issue closure or PR merge does not establish a released installer. `main` and signed stable catalogue remain protected; a release/hardware operation is a separately authorized gate.
 
 ## Implemented objective controller (read-only)
 
-- `docs/autonomy/goal.json`: machine-readable release platform × backend × evidence gate matrix. **136 required gate slots**, not 136 completed tests or developer tasks. It does not imply these combinations are implemented.
-- `docs/autonomy/evidence.json`: initially empty evidence register. A claimed completed gate requires a full SHA, CI URL and independently reviewed PR URL. This is a **format check only**, not an independent verification of GitHub sources or boot evidence.
-- `auto_tests/tools/goal_supervisor.py`: fail-closed validation and deterministic selection of the first unmet acceptance gate and next read-only candidate. Rejects Bazzite BIOS/MBR, duplicate/unknown claims, missing review reference and silently reclassified safety gates. The report never grants release or auto-merge authority.
+- `docs/autonomy/goal.json`: machine-readable release platform × backend × evidence gate matrix. **152 required gate slots** (19 backend/platform combinations × 8 gates), not completed tests or developer tasks. It does not imply these combinations are implemented.
+- `docs/autonomy/evidence.json`: empty evidence register at the matrix-update SHA, so the supervisor records 0 reviewed gates and 152 remaining; this does not mean all historical evidence is absent. A claimed completed gate requires a full SHA, CI URL and independently reviewed PR URL. This is a **format check only**, not an independent verification of GitHub sources or boot evidence.
+- `auto_tests/tools/goal_supervisor.py`: fail-closed validation and deterministic selection of the first unmet acceptance gate and next read-only candidate. Rejects Bazzite and Nobara BIOS/MBR, duplicate/unknown claims, missing review reference and silently reclassified safety gates. The report never grants release or auto-merge authority.
 - `auto_tests/tests/test_goal_supervisor.py`: adversarial contract tests.
 - `gaslux-goal-supervisor.yml`: lightweight, read-only push-to-`dev` and PR-event evaluation; records `goal-progress.json` artifact with zero paid LLM credits. This job can run after every eligible development merge. It does not assume uninterrupted CPU availability.
 
@@ -31,6 +33,14 @@ A model-generated patch, green unit test, issue closure or PR merge does not est
 ## Current capability boundaries
 
 The integrated [PR #363](https://github.com/LMhdez/gaslux/pull/363) proved local AI proposals on a **seeded** noncritical Python function, not generic issue-driven development, autonomous Draft PR publication or 24/7 programming. Small models failed another Python regression. The current goal supervisor provides the durable specification and a deterministic next-task queue; **it is not yet a closed-loop autonomous programmer**.
+
+On 2026-12-24, [#365](https://github.com/LMhdez/gaslux/pull/365) remained draft at `fed90d3c4d9725cc38a249c452e800bcbe540f00`. A [reviewed local remediation](https://github.com/LMhdez/gaslux/pull/365#issuecomment-8033336541) removes automatic branch deletion after ambiguous GitHub operations; 18 mocked tests passed. At that observation it was unpublished and lacked exact-head CI and Safety review; mocks do not verify GitHub behavior.
+
+Later on 2026-12-24, [#623](https://github.com/LMhdez/gaslux/pull/623) proposed a separate dev-based extraction from #365 at `07ce2b76dee0546842ecf27f001f70206b000a65`. Its six reported checks passed; independent Safety review of the privileged publisher remains pending. It does not supersede #365 or activate the publisher.
+
+At 14:33 UTC, GitHub reported #623 merged by ancestry through [#629](https://github.com/LMhdez/gaslux/pull/629), merge `196ac018a721fb1b8d2cec591c30e6ac7bf096c5`. Nine of ten [post-merge checks](https://github.com/LMhdez/gaslux/commit/196ac018a721fb1b8d2cec591c30e6ac7bf096c5/checks) had passed and one was still running. This does not resolve the privileged publisher review or establish deployment safety.
+
+At 14:37 UTC all ten checks emitted on that push had passed. [Windows WPF](https://github.com/LMhdez/gaslux/actions/runs/51600631288/job/159488229474) passed on the #629 PR head but was not emitted on the push; this is not post-merge WPF evidence.
 
 The current open safety-oriented issues include CachyOS Windows coexistence/rollback [#71](https://github.com/LMhdez/gaslux/issues/71), CachyOS acceptance [#3](https://github.com/LMhdez/gaslux/issues/3) and Bazzite origin/recovery [#254](https://github.com/LMhdez/gaslux/issues/254). These are **not** automatically authorized for installer or disk changes.
 

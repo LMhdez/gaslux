@@ -6,6 +6,20 @@
 
 **Nota de integração 2026-11-21:** os mapas, evidências, schema e workflow ligados neste dossier permanecem no commit de investigação da PR #258. Não fazem parte desta extração documental para `dev`; os links estão fixados ao SHA original e não atestam execução em `dev`.
 
+**Atualização 24-12-2026, `dev` `40436377e11b5f5f6cc436e774319204e26bf88f`:** o manifesto histórico local ocupa o mesmo caminho que o manifesto da #258, mas tem um blob diferente. Existe também um schema local; isso não transfere os mapas ou o workflow da #258. Consultar o [verificador offline](evidence/Q4OS_ARCHIVE_OFFLINE_VERIFIER.md) para a proveniência e limitações. Os links fixados abaixo continuam a identificar os ficheiros originais, não provas de execução em `dev`.
+
+**#351 — identidade da montagem, 24-12-2026:** um [mock local](https://github.com/LMhdez/gaslux/pull/351#issuecomment-8033263855) reproduziu que comparar o caminho de backing de `losetup` com o caminho da ISO não vincula o inode: uma substituição concorrente pode fazer a medição ler outro ficheiro enquanto a montagem mantém o original. Igualdade de caminhos não prova resistência a corridas. A proposta de reter o FD medido, comparar dispositivo/inode com a identidade de backing do loop e fixar a montagem, recusando identidade indeterminada, continua **não implementada e não verificada em CI Linux**; o finding permanece aberto.
+
+Na mesma revisão, a [verificação do diretório pai](https://github.com/LMhdez/gaslux/pull/351#issuecomment-8033344562) compara dois `fstat` no mesmo FD e não estabelece estabilidade do pathname; a explorabilidade prática não foi testada.
+
+Segundo o relato local de 24-12-2026, um candidato isolado distingue PyYAML ausente de mídia malformada e verifica a identidade do caminho do diretório em checkpoints; 48 testes com mocks passaram em Windows com um stub de `fcntl`. Corridas transitórias de caminho/montagem e a validação de FD em Linux continuam abertas; o backing independente da montagem não está comprovado.
+
+Mais tarde, em 24-12-2026, [#628](https://github.com/LMhdez/gaslux/pull/628) publicou uma extração draft de #351 em `9f74dc28417dca4a1128cab9bb0abfd30a12f28a`. Não substitui a stack completa nem prova o vínculo do inode montado à ISO medida; no relato da PR, a validação Linux no HEAD exato ainda estava pendente.
+
+**Observação às 14:30 UTC:** os nove checks associados a esse HEAD passaram. O [job Linux](https://github.com/LMhdez/gaslux/actions/runs/51598151559/job/159479952927) executou 67 testes sintéticos no commit de merge de PR `a713809e2b4c443d975c59ea5aa1b2e70c10a0df`, não diretamente no HEAD. A PR continuava aberta e draft; não houve teste de montagem ISO real, boot ou recuperação.
+
+**Observação às 15:11 UTC:** #628 foi reportada merged por ancestralidade com a [#632](https://github.com/LMhdez/gaslux/pull/632), merge `81b4e86c93fe59ebf4b8e47d70310f96478c92f9`. A extração não substitui #351/#345/#338/#318, ainda abertas, nem demonstra identidade inode da montagem, boot, instalação ou recuperação. Os checks pós-merge ainda estavam em curso nessa observação.
+
 ## 1. Resumo executivo e estado
 Teste QMP teclado com Windows DVD bloqueado no prompt não demonstra Windows Setup; não repetir esperas cegas. O objectivo é uma instalação nativa automatizada ao lado do Windows, com prova independente dos dois boots e recuperação. Compatibilidade upstream não equivale a suporte validado no Gaslux.
 
