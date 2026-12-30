@@ -11,8 +11,8 @@ Status date: **30 December 2026 (UTC)**.
 | Item | Published status |
 | --- | --- |
 | Stable Gaslux release | None |
-| Latest published prerelease | **29 December 2026 alpha, tag `955f7c1`** |
-| Published asset names | `Libertix-955f7c1.zip`, `libertix-installer-bios.iso`, `libertix-installer-uefi.iso` |
+| Latest published prerelease | **30 December 2026 alpha, tag `d6bc1a8`** |
+| Published asset names | `Libertix-d6bc1a8.zip`, `libertix-installer-bios.iso`, `libertix-installer-uefi.iso` |
 | Published development catalogue | [signed `/dev/releases.json`](https://lmhdez.github.io/gaslux/dev/releases.json) and its legacy-signed catalogue |
 | Proposed GASLUX 0.5 metadata | `release-config.json` in `main` proposes `GASLUX 0.5`; **no 0.5 release is published** |
 
@@ -46,7 +46,7 @@ The legacy support files `aria2-64.zip`, `ext4-win-driver.exe`, `grldr` and
 
 ```mermaid
 flowchart LR
-    P["Published today: alpha 955f7c1<br/>Libertix names, legacy signed catalogue"] --> L["Mint 22.3 / Zorin 18.1 inherited path"]
+    P["Published today: alpha d6bc1a8<br/>Libertix names, legacy signed catalogue"] --> L["Mint 22.3 / Zorin 18.1 inherited path"]
     C["Candidate in main<br/>GASLUX 0.5 metadata, unreleased"] --> B["GASLUX-named WPF app and ISO assets"]
     C --> N["Experimental native backends:<br/>CachyOS, Pop!_OS, Q4OS, Bazzite"]
     B --> G["Fail-closed packaged admission<br/>and release review still required"]
@@ -83,8 +83,8 @@ evidence is separate from production admission, which remains restricted.
 | **Q4OS OVMF enforcement** | Run `52835745404` artifacts: signed Debian shim/GRUB/kernel boot; tampered kernel has zero boot markers and rejection; Secure Boot disabled control boots; signed update kernel boots with Secure Boot enabled; Bazzite MOK enrollment probe reaches `SecureBoot=1` with a non-empty `MokListRT` | Firmware enforcement proven for the pinned lab configuration, not physical hardware or production admission |
 | **Pop!_OS lifecycle** | Run `52835745441` artifact: Secure Boot rejection preserves the target unchanged, install, first boot, signed update `accountsservice`, post-update reboot and rollback `PASS` | Lab-only; no full Windows/recovery evidence |
 | **Bazzite lifecycle** | Run `52835745406` artifact `bazzite-bootc-lifecycle-evidence`: verified signed OCI digests A and B, installed bootc deployment booted A, updated to B on next boot, rolled back to A on third boot, and separate owned uninstall preserved the synthetic Windows ESP byte-for-byte | Non-Secure-Boot default lifecycle; `bootmgfw.efi` is synthetic |
-| **Bazzite Secure Boot probe** | On PR #763 the probe job was **skipped** because its job condition accepts only `workflow_dispatch` with `secure_boot_lab=true`, while the pull-request event cannot set dispatch inputs. A workflow dispatch on `fix/secureboot-multidistro-01` was started as run `52846069366`. | Result pending; official Universal Blue enrollment, installed boot, update and rollback still require the probe artifact |
-| **CachyOS lifecycle** | Run `52835745428` artifact failed in phase 2: after `grubx64.efi` started, the serial log stopped at the GNU GRUB menu and timed out waiting for `login:` after 240 seconds | First installed boot under Secure Boot did not reach the OS in the lab; needs a harness/GRUB timeout fix before acceptance |
+| **Bazzite Secure Boot probe** | Run `52846069366` artifact `bazzite-secure-boot-probe-evidence`: vendored cosign key verified the official Universal Blue image; installed bootc deployment boot 1 reported `SecureBoot=1`, `SetupMode=0` and a non-empty `MokListRT`; boot 2 after `bootc upgrade` kept Secure Boot enabled and changed boot ID | `bootc upgrade` reported `No update available` for the same signed digest, and the probe has no rollback step. A digest-changing signed update and rollback under Secure Boot remain unproven. The separate default lifecycle run `52835745406` showed A->B->A rollback only with Secure Boot outside the test |
+| **CachyOS lifecycle** | Run `52835745428` artifact failed in phase 2. Installation passed and signed `grubx64.efi` started, but GRUB reported `verification requested but nobody cares` for its modules and kernel, then `you need to load the kernel first` and `Failed to boot both default and fallback entries`; the serial log stayed at the GRUB menu until the 240-second login timeout | First installed boot under Secure Boot did not reach the OS. The GRUB module/kernel verification configuration must be fixed before installed Secure Boot lifecycle acceptance |
 | **Nobara** | Live-only boot research | Not installed-system acceptance; do not count as dual-boot or Secure Boot evidence |
 
 Production admission stays fail-closed. A passing lab job is not a product
