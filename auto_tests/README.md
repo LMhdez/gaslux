@@ -497,3 +497,18 @@ and stops the isolated worker process.
 
 The compact API stream is the normal operator view. Read a complete log only to diagnose a failed
 terminal `RESULT`, and keep generated runtime files out of commits.
+
+## Offline Linux collector regression (2026-12-29 UTC)
+
+Main `955f7c1c206d1e007c917a8b174b1175a57246e6` and
+[PR 770 head `d50f6d64730152086246ac51ad5452d625bf5914`](https://github.com/LMhdez/gaslux/pull/770/commits/d50f6d64730152086246ac51ad5452d625bf5914)
+contained the same Linux collector. On a normal `/etc/os-release` that provides
+`ID` but not `OS_ID`, `set -u` aborted package-version evidence before the native
+package query. The collector now uses its already-validated `DISTRO_ID`.
+
+`test_linux_collector_strict_pkg_update_and_mint_os_release` uses synthetic
+Mint release, boot and package fixtures. It checks that an unset or stale
+ambient `OS_ID` cannot select the Bazzite route or bypass verified package
+change. On Windows, its boot path uses forward slashes so GNU `sha256sum`
+does not escape a filename containing backslashes. This is an offline
+collector regression, not evidence of an installed guest update or rollback.

@@ -603,7 +603,8 @@ class VmGuestSeedTests(unittest.TestCase):
                     os.environ,
                     GASLUX_SERIAL_DEV=str(serial),
                     GASLUX_OS_RELEASE=str(os_release),
-                    GASLUX_BOOT_DIR=str(boot_dir),
+                    # Backslashes cause GNU sha256sum to escape the filename and prefix its output.
+                    GASLUX_BOOT_DIR=boot_dir.as_posix(),
                     GASLUX_BOOT_ID_PATH=str(boot_id),
                     GASLUX_KERNEL_RELEASE_OVERRIDE="6.8.0",
                     GASLUX_ROOT_DEV_OVERRIDE="/dev/sda5",
@@ -613,8 +614,9 @@ class VmGuestSeedTests(unittest.TestCase):
                     GASLUX_PKG_NAME="base-files",
                     FAKE_INSTALLED_FILE=str(installed_file),
                     PATH=f"{fake_bin}:{os.environ.get('PATH', '')}",
-                    **extra,
                 )
+                env.pop("OS_ID", None)
+                env.update(extra)
                 proc = subprocess.run(["sh", str(script), "update_reboot", expected_distro], env=env, check=False)
                 return proc.returncode, serial.read_text(encoding="utf-8")
 
@@ -645,6 +647,12 @@ class VmGuestSeedTests(unittest.TestCase):
             self.assertIn("GASLUX_UPDATE_REBOOT_OK", out_ok)
             self.assertIn("GASLUX_PKG_AFTER=1.1", out_ok)
             self.assertIn("GASLUX_PKG_INSTALLED=1.1", out_ok)
+            rc_stale_os_id, out_stale_os_id = run(
+                "linuxmint", {"OS_ID": "bazzite", "GASLUX_PKG_BEFORE": "1.0", "GASLUX_PKG_AFTER": "1.1"}
+            )
+            self.assertEqual(rc_stale_os_id, 0)
+            self.assertIn("GASLUX_PKG_INSTALLED=1.1", out_stale_os_id)
+            self.assertNotIn("GASLUX_BOOTED_DEPLOYMENT_ID=", out_stale_os_id)
             running_sha = hashlib.sha256(b"running-kernel-bytes").hexdigest()
             self.assertIn(f"GASLUX_KERNEL_SHA256={running_sha}", out_ok)
             self.assertIn("GASLUX_KERNEL_RELEASE=6.8.0", out_ok)
