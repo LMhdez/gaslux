@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Net;
 using System.Net.Http;
 using System.Security.Cryptography;
 using System.Text;
@@ -22,23 +23,33 @@ namespace Libertix.Installation
         private static readonly Regex ReleaseArchive = new Regex(
             "\\A(?:GASLUX-(?<tag>" + ReleaseTag + ")-windows-x64|Libertix-(?<tag>" + ReleaseTag + "))\\.zip\\z",
             RegexOptions.CultureInvariant);
-        private static readonly HttpClient SharedHttpClient = new HttpClient
+        private static readonly HttpClient SharedHttpClient = new HttpClient(
+            new HttpClientHandler { AllowAutoRedirect = false })
         {
             Timeout = Timeout.InfiniteTimeSpan
         };
 
-        public static async Task<IReadOnlyList<DistroInfo>> LoadAsync(
-            FilepoolConfig filepool)
+        public static Task<IReadOnlyList<DistroInfo>> LoadAsync(FilepoolConfig filepool) =>
+            LoadAsync(filepool, SharedHttpClient, DistributionCatalogTrust.VerifyWithApplicationKey);
+
+        internal static async Task<IReadOnlyList<DistroInfo>> LoadAsync(
+            FilepoolConfig filepool, HttpClient client, Action<byte[], string> verifySignature)
         {
             if (filepool == null)
                 throw new ArgumentNullException(nameof(filepool));
 
-            byte[] manifest = filepool.LocalDirectory == null
-                ? await DownloadCatalogAsync(filepool)
-                : ReadLocalCatalog(filepool);
-            DistributionCatalogJson catalog = ParseCatalog(manifest, filepool.IsDevelopmentMode);
+            DistributionCatalogJson catalog;
+            if (filepool.LocalDirectory == null)
+                (_, catalog, filepool) = await DownloadCatalogAsync(filepool, client, verifySignature);
+            else
+                catalog = ParseCatalog(ReadLocalCatalog(filepool, verifySignature), filepool.IsDevelopmentMode);
             if (filepool.RequiresCatalogSignature)
+            {
                 ValidatePublishedArtifactOrigins(catalog.Artifacts);
+                if (filepool.LocalDirectory != null && filepool.LegacyMetadataBaseUrl != null &&
+                    IsLegacyCatalogue(catalog))
+                    filepool = filepool.ForLegacyMetadata();
+            }
             return CreateDistributions(catalog, filepool);
         }
 
@@ -63,7 +74,7 @@ namespace Libertix.Installation
                 ValidatePublishedArtifactOrigins(catalog.Artifacts);
             if (!filepool.SkipWebCatalogComparison)
             {
-                byte[] onlineManifest = await DownloadCatalogAsync(filepool, client, verifySignature);
+                var (onlineManifest, _, _) = await DownloadCatalogAsync(filepool, client, verifySignature);
                 if (!localManifest.SequenceEqual(onlineManifest))
                     throw new InvalidDataException(
                         "The local catalog.json differs from the signed online catalog.json.");
@@ -122,9 +133,6 @@ namespace Libertix.Installation
             });
         }
 
-        private static byte[] ReadLocalCatalog(FilepoolConfig filepool) =>
-            ReadLocalCatalog(filepool, DistributionCatalogTrust.VerifyWithApplicationKey);
-
         private static byte[] ReadLocalCatalog(
             FilepoolConfig filepool, Action<byte[], string> verifySignature)
         {
@@ -147,28 +155,17 @@ namespace Libertix.Installation
             return bytes;
         }
 
-        private static Task<byte[]> DownloadCatalogAsync(FilepoolConfig filepool) =>
-            DownloadCatalogAsync(filepool, SharedHttpClient, DistributionCatalogTrust.VerifyWithApplicationKey);
-
-        private static async Task<byte[]> DownloadCatalogAsync(
+        private static async Task<(byte[] Manifest, DistributionCatalogJson Catalogue, FilepoolConfig Source)> DownloadCatalogAsync(
             FilepoolConfig filepool, HttpClient client, Action<byte[], string> verifySignature)
         {
-            using (var timeoutCancellation =
-                new CancellationTokenSource(TimeSpan.FromSeconds(30)))
-            using (var response = await client.GetAsync(
-                filepool.CatalogUrl,
-                HttpCompletionOption.ResponseHeadersRead,
-                timeoutCancellation.Token))
+            using (var timeoutCancellation = new CancellationTokenSource(TimeSpan.FromSeconds(30)))
             {
-                response.EnsureSuccessStatusCode();
-                byte[] manifest = await BoundedHttpContent.ReadAsync(
-                    response.Content,
-                    MaximumCatalogBytes,
-                    timeoutCancellation.Token);
+                var (manifest, source) = await DownloadMetadataAsync(client, filepool,
+                    "catalog.json", MaximumCatalogBytes, timeoutCancellation.Token);
                 if (filepool.RequiresCatalogSignature)
                 {
                     using (var signatureResponse = await client.GetAsync(
-                        filepool.CatalogSignatureUrl,
+                        source.CatalogSignatureUrl,
                         HttpCompletionOption.ResponseHeadersRead,
                         timeoutCancellation.Token))
                     {
@@ -183,7 +180,36 @@ namespace Libertix.Installation
                     }
                 }
 
-                return manifest;
+                var catalogue = ParseCatalog(manifest, filepool.IsDevelopmentMode);
+                if (filepool.RequiresCatalogSignature && IsLegacyCatalogue(catalogue) != (source != filepool))
+                    throw new InvalidDataException("The signed catalogue does not match its publication generation.");
+                return (manifest, catalogue, source);
+            }
+        }
+
+        private static bool IsLegacyCatalogue(DistributionCatalogJson catalogue) =>
+            catalogue.Artifacts.Wpf.FileName.StartsWith("Libertix-", StringComparison.Ordinal);
+
+        internal static async Task<(byte[] Payload, FilepoolConfig Source)> DownloadMetadataAsync(
+            HttpClient client, FilepoolConfig source, string name, long maximumBytes,
+            CancellationToken cancellationToken)
+        {
+            using (var response = await client.GetAsync(
+                source.BaseUrl + "/" + name, HttpCompletionOption.ResponseHeadersRead, cancellationToken))
+            {
+                if (response.StatusCode != HttpStatusCode.NotFound || source.LegacyMetadataBaseUrl == null)
+                {
+                    response.EnsureSuccessStatusCode();
+                    return (await BoundedHttpContent.ReadAsync(response.Content, maximumBytes, cancellationToken), source);
+                }
+            }
+
+            var legacy = source.ForLegacyMetadata();
+            using (var response = await client.GetAsync(
+                legacy.BaseUrl + "/" + name, HttpCompletionOption.ResponseHeadersRead, cancellationToken))
+            {
+                response.EnsureSuccessStatusCode();
+                return (await BoundedHttpContent.ReadAsync(response.Content, maximumBytes, cancellationToken), legacy);
             }
         }
 
@@ -253,6 +279,7 @@ namespace Libertix.Installation
 
                 distributions.Add(new DistroInfo
                 {
+                    ArtifactFilepool = filepool,
                     Id = source.Id,
                     Name = source.Name,
                     OsReleaseId = source.OsReleaseId,

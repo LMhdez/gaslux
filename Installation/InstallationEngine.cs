@@ -72,7 +72,8 @@ namespace Libertix.Installation
         {
             _installationState = installationState ??
                 throw new ArgumentNullException(nameof(installationState));
-            Filepool = filepool ?? throw new ArgumentNullException(nameof(filepool));
+            Filepool = _installationState.SelectedDistro?.ArtifactFilepool ??
+                filepool ?? throw new ArgumentNullException(nameof(filepool));
             RuntimeOptions = runtimeOptions ?? throw new ArgumentNullException(nameof(runtimeOptions));
             _view = view ?? throw new ArgumentNullException(nameof(view));
             _eventContext = SynchronizationContext.Current;

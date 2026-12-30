@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Net;
 using System.Net.Http;
@@ -93,6 +94,94 @@ namespace Libertix.Tests
                 }
             }
             finally { Directory.Delete(directory, recursive: true); }
+        }
+
+        [DataTestMethod]
+        [DataRow("v2", true)]
+        [DataRow("legacy", true)]
+        [DataRow("bad-signature", false)]
+        [DataRow("missing-signature", false)]
+        [DataRow("server-error", false)]
+        [DataRow("mixed", false)]
+        public async Task OfficialCatalogueFallsBackOnlyOnMissingV2Manifest(string scenario, bool passes)
+        {
+            bool legacy = scenario == "legacy";
+            string seed = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "TestData", "catalog.json");
+            var catalog = JsonSerializer.Deserialize<DistributionCatalogJson>(File.ReadAllText(seed));
+            var artifacts = catalog.Artifacts;
+            artifacts.Wpf.FileName = legacy ? "Libertix-abcdef0.zip" : "GASLUX-abcdef0-windows-x64.zip";
+            artifacts.MiniIso.Bios.FileName = legacy || scenario == "mixed"
+                ? "libertix-installer-bios.iso" : "gaslux-installer-bios.iso";
+            artifacts.MiniIso.Uefi.FileName = legacy ? "libertix-installer-uefi.iso" : "gaslux-installer-uefi.iso";
+            foreach (var artifact in new[] { artifacts.Wpf, artifacts.MiniIso.Bios, artifacts.MiniIso.Uefi })
+                artifact.Url = "https://github.com/LMhdez/gaslux/releases/download/abcdef0/" + artifact.FileName;
+            byte[] bytes = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(catalog));
+            string key = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N") + ".xml");
+            using (var rsa = RSA.Create())
+            {
+                File.WriteAllText(key, rsa.ToXmlString(false));
+                try
+                {
+                    byte[] signedBytes = scenario == "bad-signature" ? new byte[] { 42 } : bytes;
+                    string signature = Convert.ToBase64String(
+                        rsa.SignData(signedBytes, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1));
+                    const string channel = ApplicationBuild.GitHubPagesBaseUrl + "/dev";
+                    const string preferred = channel + "/v2/catalog.json";
+                    const string fallback = channel + "/catalog.json";
+                    string selected = legacy ? fallback : preferred;
+                    var requests = new List<string>();
+                    using (var client = new HttpClient(new ScriptedResponses(url =>
+                    {
+                        requests.Add(url);
+                        if (url == preferred && legacy)
+                            return new HttpResponseMessage(HttpStatusCode.NotFound);
+                        if (url == preferred && scenario == "server-error")
+                            return new HttpResponseMessage(HttpStatusCode.ServiceUnavailable);
+                        if (url == selected + ".sig" && scenario == "missing-signature")
+                            return new HttpResponseMessage(HttpStatusCode.NotFound);
+                        Assert.IsTrue(url == selected || url == selected + ".sig", url);
+                        return new HttpResponseMessage(HttpStatusCode.OK)
+                        {
+                            Content = url == selected ? (HttpContent)new ByteArrayContent(bytes) : new StringContent(signature)
+                        };
+                    })))
+                    {
+                        var pool = FilepoolConfig.ForBuild(ApplicationBuild.Parse("dev_9876543"));
+                        Func<Task<IReadOnlyList<DistroInfo>>> load = () => DistributionCatalogLoader.LoadAsync(
+                            pool, client, (manifest, sig) => DistributionCatalogTrust.Verify(manifest, sig, key));
+                        if (passes)
+                        {
+                            var entries = await load();
+                            Assert.IsTrue(entries.Count > 0);
+                            Assert.AreEqual(artifacts.MiniIso.Bios.Url, entries[0].IsoUrl);
+                            string artifactSource = legacy ? channel : channel + "/v2";
+                            Assert.AreEqual(artifactSource + "/aria2-64.zip",
+                                entries[0].ArtifactFilepool.ResolveUrl("aria2-64.zip"));
+                        }
+                        else if (scenario == "bad-signature")
+                            await Assert.ThrowsExceptionAsync<InvalidDataException>(async () => { await load(); });
+                        else if (scenario == "mixed")
+                            await Assert.ThrowsExceptionAsync<InvalidOperationException>(async () => { await load(); });
+                        else
+                            await Assert.ThrowsExceptionAsync<HttpRequestException>(async () => { await load(); });
+                    }
+                    CollectionAssert.AreEqual(
+                        legacy ? new[] { preferred, fallback, fallback + ".sig" } :
+                        scenario == "server-error" ? new[] { preferred } : new[] { preferred, preferred + ".sig" },
+                        requests);
+                }
+                finally { File.Delete(key); }
+            }
+        }
+
+        private sealed class ScriptedResponses : HttpMessageHandler
+        {
+            private readonly Func<string, HttpResponseMessage> send;
+
+            internal ScriptedResponses(Func<string, HttpResponseMessage> send) => this.send = send;
+
+            protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token) =>
+                Task.FromResult(send(request.RequestUri.AbsoluteUri));
         }
 
         private sealed class CatalogueResponses : HttpMessageHandler

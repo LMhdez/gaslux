@@ -76,24 +76,35 @@ Publish and verify v2 before distributing links to the new client. Older clients
 keep using the legacy signed endpoint and existing legacy release assets; do not
 replace those manifests with branded filenames or delete those assets during
 the transition. The new loader accepts either complete filename generation
-under the same signature, hash, and release-origin rules; it does not fall back
-to an older endpoint on a fetch or verification failure. Neither channel changes
+under the same signature, hash, and release-origin rules. Only HTTP 404 on the
+v2 catalogue document selects the same channel's legacy catalogue. A missing
+signature, bad signature, invalid contents, hash mismatch or other fetch failure
+does not trigger fallback. Relative support files are resolved from the selected
+catalogue directory. Neither channel changes
 its signed schema version or public key. Retiring v1 is a separate decision.
 When preparing an adjacent filepool, the Install Party population tools default to
-v2; use their explicit legacy option only with a pre-transition client. The
+v2; use their explicit legacy option for a pre-transition client, or when its
+channel's v2 catalogue is not yet published. The
 compatibility page still requires the local and online signed catalogues to match
 byte-for-byte, even if both catalogues' artifact names are understood.
 
 ## Runtime behavior
 
-A stamped v2 dev executable reads `https://lmhdez.github.io/gaslux/dev/v2/catalog.json`, verifies
-its signature and downloads its mini-ISO from the release tagged with its SHA. It does not fetch
+A stamped v2 dev executable prefers `https://lmhdez.github.io/gaslux/dev/v2/catalog.json`,
+with the 404-only transition above. It verifies the selected signature and uses
+the same release tag for the signed archive and both mini-ISO URLs. It does not fetch
 `releases.json` and never blocks because a newer dev commit exists.
+The stable version check similarly falls back only on a 404 for the v2
+`releases.json` document; it verifies the signature from that same directory
+and still requires the running version to match the signed version.
 
 The public mini-ISO filenames and boot menu branding are separate from the internal
 ISO9660 volume ID. Both firmware builds retain `LIBERTIXISO`, the installation
 media identifier in `Scripts/config/Libertix.InstallationPolicy.json`. This is
 not the Windows staging volume label; live staging discovery uses that separate label.
+The mini-ISO GRUB theme displays the GASLUX title and shorter options for
+800×600; kernel flags, installed-system theme and upstream attribution remain
+unchanged.
 
 Both Pages channels also contain `aria2-64.zip`, `ext4-win-driver.exe`, `grldr` and `grldr.mbr`.
 GASLUX verifies each support file against the SHA-256 embedded in its versioned artifact catalogue

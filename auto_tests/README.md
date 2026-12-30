@@ -134,7 +134,11 @@ explicitly.
 `local` to copy and compile the current working tree, `remote` to clone and compile
 `REPOSITORY_URL` at `REPOSITORY_BRANCH`, or `published` to download the latest RSA-signed `dev`
 metadata from `PUBLISHED_DEV_METADATA_BASE_URL`, verify the advertised WPF archive hash and size,
-and deploy that archive without rebuilding it. In `published` mode Libertix is deliberately
+and deploy that archive without rebuilding it. Only a 404 on `/dev/v2/catalog.json`
+selects `/dev`; both signed documents and the release artifacts must agree with
+the selected generation and tag. The verified single executable is staged as
+`GASLUX.exe`, including when extracted from a legacy `Libertix-<tag>.zip`.
+In `published` mode the installer is deliberately
 launched without `--filepool-base-url`; its embedded `dev_<sha7>` version selects the published
 GitHub Pages `dev` channel.
 

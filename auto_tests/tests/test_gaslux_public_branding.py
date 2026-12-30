@@ -57,7 +57,6 @@ def test_public_artifact_names_are_gaslux_everywhere() -> None:
         "iso-tools/publish-release-assets.py",
         "iso-tools/stage-release-metadata.sh",
         "iso-tools/Test-PackagedCatalogue.ps1",
-        "auto_tests/app/published_release.py",
     )
     forbidden = (
         "libertix-installer-bios.iso",
