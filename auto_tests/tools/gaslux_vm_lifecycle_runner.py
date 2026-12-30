@@ -759,11 +759,12 @@ def request_windows_collector_phase(
             if matched.startswith((b"GASLUX_COLLECTOR_ERROR=", b"GASLUX_COLLECTOR_DEFERRED=")):
                 raise HarnessError("Windows collector failed or deferred")
             if track_execution and matched == ack_token:
-                rest, offset = _read_rest_of_line(offset, max(0.0, deadline - time.monotonic()))
+                try:
+                    rest, offset = _read_rest_of_line(offset, max(0.0, deadline - time.monotonic()))
+                except TimeoutError:
+                    raise HarnessError("windows_collector_ack_malformed: missing line terminator") from None
                 if rest:
-                    raise HarnessError(
-                        f"Malformed Windows collector ACK trailing bytes: {rest!r}"
-                    )
+                    raise HarnessError("windows_collector_ack_malformed: unexpected trailing bytes")
                 if ack_seen:
                     raise HarnessError(f"Duplicate Windows collector ACK for {phase}:{run_id}")
                 ack_seen = True

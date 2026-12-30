@@ -1906,6 +1906,8 @@ a best-effort transaction- and sequence-bound diagnostic after consuming the
 `guest_reported_installation_started_ack_consumed`. The stdout milestones and
 public receipt share an allowlisted progress projection, alongside QMP's KVM
 confirmation; mini-ISO sizes over 2 GiB are ignored and cannot extend idle.
+Malformed collector ACKs fail closed with a fixed diagnostic; the failure log
+does not expose the trailing guest text or an unterminated serial line.
 An absent witness is unknown, not a failed ACK. The witness
 does not refresh idle time or replace the existing `reboot-ready` ACK. None
 of these fields grants installation or recovery authority.

@@ -2578,6 +2578,52 @@ finally:
         )[1].split("      - name: Clean up disposable VM workspace\n", 1)[0]
         self.assertNotIn("secrets.", runner_step)
 
+    @unittest.skipUnless(sys.platform == "linux" and shutil.which("jq") and shutil.which("bash"),
+                         "Linux serial pipes, bash and jq are required to execute the failure log")
+    def test_malformed_collector_ack_failure_log_omits_guest_suffix(self):
+        wf_path = Path(__file__).resolve().parents[2] / ".github" / "workflows" / "gaslux-agent-lifecycle-research.yml"
+        step = wf_path.read_text(encoding="utf-8").split(
+            "      - name: Preserve sanitized lifecycle diagnostics on failure\n", 1
+        )[1].split("      - name: Clean up disposable VM workspace\n", 1)[0]
+        failure_log = step.split("        run: |\n", 1)[1]
+        guest_text = "guest-controlled-unique-diagnostic"
+        for ending, reason in [("\n", "unexpected trailing bytes"), ("", "missing line terminator")]:
+            with self.subTest(reason=reason), tempfile.TemporaryDirectory(dir=".") as tmp:
+                root = Path(tmp).resolve()
+                serial_dir = root / "serial"
+                serial_dir.mkdir()
+                child = (
+                    "import sys; print('GASLUX_COLLECTOR_WAIT=baseline:run-123'); "
+                    "sys.stdin.readline(); sys.stdout.write(sys.argv[1])"
+                )
+                ack = f"GASLUX_COLLECTOR_ACK=baseline:run-123 {guest_text}{ending}"
+                with subprocess.Popen([sys.executable, "-u", "-c", child, ack],
+                                      stdin=subprocess.PIPE, stdout=subprocess.PIPE) as proc:
+                    console = runner.SerialConsole(proc, serial_dir / "windows.log")
+                    try:
+                        with self.assertRaises(runner.HarnessError) as ctx:
+                            runner.request_windows_collector_phase(
+                                console, "baseline", "run-123", timeout_s=5,
+                                request_ack_timeout_s=3, operation_idle_timeout_s=3,
+                            )
+                    finally:
+                        console.close()
+                self.assertIn(guest_text, (serial_dir / "windows.log").read_text(encoding="utf-8"))
+                error = f"{type(ctx.exception).__name__}: {ctx.exception}"
+                self.assertEqual(error, f"HarnessError: windows_collector_ack_malformed: {reason}")
+                evidence = root / "evidence"
+                evidence.mkdir()
+                (evidence / "lifecycle-receipt.json").write_text(json.dumps({
+                    "phases": [{"phase": "base_windows_boot", "verified": False, "qmp_error": error}],
+                }), encoding="utf-8")
+                logged = subprocess.run(
+                    ["bash", "-c", "sudo() { return 0; }\n" + failure_log],
+                    cwd=root, env=dict(os.environ, WORKDIR=str(root)), text=True,
+                    capture_output=True, check=True, timeout=10,
+                )
+                self.assertIn(error, logged.stdout)
+                self.assertNotIn(guest_text, logged.stdout + logged.stderr)
+
     @unittest.skipUnless(shutil.which("jq"), "jq is required to execute the public receipt projection")
     def test_public_receipt_limits_windows_progress_to_allowlisted_fields(self):
         wf_path = Path(__file__).resolve().parents[2] / ".github" / "workflows" / "gaslux-agent-lifecycle-research.yml"
