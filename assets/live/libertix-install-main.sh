@@ -197,10 +197,16 @@ case "$INSTALL_BACKEND" in
         exit 1
         ;;
     system76)
-        die "Pop!_OS native distinst backend is not yet wired into live execution; generic Debian extraction is forbidden"
+        # The shared failure handler can run cleanup and rollback; this is a prewrite refusal.
+        trap - ERR EXIT INT TERM
+        printf '%s\n' "Pop!_OS requires a verified native distinst handoff; the packaged Debian runtime does not support it." >&2
+        exit 1
         ;;
     q4os-native)
-        die "Q4OS native Calamares backend (with EFI fallback guard) is not yet wired into live execution; generic Debian extraction is forbidden"
+        # The shared failure handler can run cleanup and rollback; this is a prewrite refusal.
+        trap - ERR EXIT INT TERM
+        printf '%s\n' "Q4OS requires a verified native Q4OS live handoff; the packaged Debian runtime does not support it." >&2
+        exit 1
         ;;
     fedora-atomic)
         die "Bazzite Atomic/bootc backend requires Btrfs + native bootc deployment; Debian ext4 single-root extraction is forbidden"

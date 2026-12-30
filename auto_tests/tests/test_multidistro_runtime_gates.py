@@ -29,6 +29,7 @@ class MultidistroRuntimeGateTests(unittest.TestCase):
     def test_runtime_757_01_admission_precedes_all_destructive_steps(self) -> None:
         script = (LIVE_DIR / "libertix-install-main.sh").read_text(encoding="utf-8")
         admit_idx = script.index("Admitted backend profile before destructive steps:")
+        prewrite_dispatch = script[admit_idx:].split("\nesac", 1)[0]
         for destructive_marker in (
             "cleanup_windows_live_boot_artifacts",
             "prepare_offline_ntfs_resize_or_die",
@@ -37,14 +38,19 @@ class MultidistroRuntimeGateTests(unittest.TestCase):
             'mkfs.ext4 -F "$NEW_PART"',
         ):
             self.assertLess(
-                admit_idx,
+                admit_idx + len(prewrite_dispatch),
                 script.index(destructive_marker),
                 f"Backend admission must execute before {destructive_marker}",
             )
 
         # Verify incomplete backends are explicitly rejected in the pre-destructive case block.
-        for backend in ("system76", "q4os-native", "fedora-atomic"):
-            self.assertIn(f"    {backend})\n        die ", script)
+        for backend in ("fedora-atomic",):
+            self.assertIn(f"    {backend})\n        die ", prewrite_dispatch)
+        popos_arm = prewrite_dispatch.split("\n    system76)\n", 1)[1].split(";;", 1)[0]
+        self.assertIn("trap - ERR EXIT INT TERM", popos_arm)
+        self.assertTrue(popos_arm.strip().endswith("exit 1"))
+        self.assertNotIn("GASLUX_DISPOSABLE_VM", popos_arm)
+        self.assertNotIn("install_popos_target_and_bootloader_or_die", script)
         if resolve_backend_profile is not None:
             for distro, layout, expected in (
                 ("mint", "uefi/gpt", "debian-squashfs"),
@@ -52,9 +58,41 @@ class MultidistroRuntimeGateTests(unittest.TestCase):
                 ("nobara", "uefi/gpt", "nobara-calamares"),
             ):
                 self.assertEqual(resolve_backend_profile(distro, layout)["backend"], expected)
-            for distro in ("popos", "q4os", "bazzite"):
+            self.assertEqual(resolve_backend_profile("popos", "uefi/gpt")["backend"], "system76")
+            for distro in ("bazzite",):
                 backend = resolve_backend_profile(distro, "uefi/gpt")["backend"]
-                self.assertIn(f"    {backend})\n        die ", script)
+                self.assertIn(f"    {backend})\n        die ", prewrite_dispatch)
+
+    def test_runner_refuses_loaded_popos_context_before_persistent_diagnostics(self) -> None:
+        runner = (LIVE_DIR / "libertix-runner-main.sh").read_text(encoding="utf-8")
+        startup = runner.index('\n_context_error_file=')
+        startup_end = runner.index('\nload_libertix_translations', startup)
+        self.assertLess(startup_end, runner.index("\ntrap 'request_graceful_stop TERM' TERM"))
+        self.assertLess(startup_end, runner.index("\nsave_early_diagnostics\n"))
+        self.assertNotIn("/usr/local/sbin/libertix-copy-logs", runner[:startup_end])
+
+        bash_bin = shutil.which("bash")
+        if bash_bin is None:
+            self.skipTest("Bash is required to exercise the supervisor startup gate")
+        for loaded_id, expected_rc in (("popos", 1), ("mint", 0), ("zorin", 0), ("nobara", 0)):
+            with self.subTest(loaded_id=loaded_id):
+                script = (
+                    "set -u\nLOG_DIR=/run/libertix\nLIBERTIX_FIRMWARE_MODE=uefi\n"
+                    "DISTRIBUTION_ID=ignored-input\nGASLUX_DISPOSABLE_VM=I_ACCEPT_DISPOSABLE_VM_ONLY\n"
+                    f"load_libertix_live_context_with_retry() {{ DISTRIBUTION_ID={loaded_id}; }}\n"
+                    + runner[startup:startup_end]
+                    + "\nprintf 'reached diagnostics boundary\\n'\n"
+                )
+                result = subprocess.run(
+                    [bash_bin, "--noprofile", "--norc", "-s"],
+                    input=script, capture_output=True, text=True, check=False,
+                )
+                self.assertEqual(result.returncode, expected_rc, result.stderr)
+                if loaded_id == "popos":
+                    self.assertEqual(result.stdout, "")
+                    self.assertIn("requires a verified native distinst handoff", result.stderr)
+                else:
+                    self.assertEqual(result.stdout, "reached diagnostics boundary\n")
 
     def test_runtime_757_02_nobara_isolated_from_debian_flow(self) -> None:
         script = (LIVE_DIR / "libertix-install-main.sh").read_text(encoding="utf-8")
@@ -75,6 +113,68 @@ class MultidistroRuntimeGateTests(unittest.TestCase):
             [bash_bin, "--noprofile", "--norc", "-s"],
             input=script, capture_output=True, text=True, check=False,
         )
+
+    def test_installer_refuses_q4os_before_writes_without_rollback(self) -> None:
+        script = (LIVE_DIR / "libertix-install-main.sh").read_text(encoding="utf-8")
+        admission_start = script.index('case "$INSTALL_BACKEND" in')
+        admission = script[admission_start:].split("\nesac", 1)[0] + "\nesac\n"
+        self.assertLess(admission_start, script.index("cleanup_windows_live_boot_artifacts\n"))
+        self.assertNotIn("GASLUX_DISPOSABLE_VM", script)
+        self.assertNotIn("gaslux-q4os-install.sh", script)
+        self.assertNotIn("install_q4os_target_and_bootloader_or_die", script)
+        # Reuse the real failure handlers so a refusal that reaches them is observable.
+        handlers = "".join(
+            "\n" + name + "() {" + script.split("\n" + name + "() {", 1)[1].split("\n}\n", 1)[0] + "\n}\n"
+            for name in ("die", "on_err", "on_termination_signal", "on_exit")
+        )
+        for loaded_backend, expected_rc in (("q4os-native", 1), ("debian-squashfs", 0)):
+            with self.subTest(backend=loaded_backend), tempfile.TemporaryDirectory() as tmp:
+                sentinel = pathlib.Path(tmp).as_posix()
+                result = self._run_bash(
+                    "set -Eeuo pipefail\n"
+                    f"FAIL_FILE='{sentinel}/failure'\nCURRENT_STAGE=010-read-config\n"
+                    f"fail_and_exit() {{ : > '{sentinel}/rollback'; exit 99; }}\n"
+                    + handlers
+                    + "trap on_err ERR\ntrap 'on_termination_signal TERM 143' TERM\n"
+                    "trap 'on_termination_signal INT 130' INT\ntrap on_exit EXIT\n"
+                    f"INSTALL_BACKEND={loaded_backend}\nDISTRIBUTION_ID=q4os\n"
+                    "INSTALL_FIRMWARE_LAYOUT=uefi/gpt\nLIBERTIX_FIRMWARE_MODE=uefi\n"
+                    "GASLUX_DISPOSABLE_VM=I_ACCEPT_DISPOSABLE_VM_ONLY\n"
+                    + admission
+                    + f": > '{sentinel}/destructive-write'\n"
+                )
+                self.assertEqual(result.returncode, expected_rc, result.stderr)
+                self.assertFalse((pathlib.Path(tmp) / "rollback").exists())
+                self.assertFalse((pathlib.Path(tmp) / "failure").exists())
+                wrote = (pathlib.Path(tmp) / "destructive-write").exists()
+                self.assertEqual(wrote, loaded_backend == "debian-squashfs")
+                if loaded_backend == "q4os-native":
+                    self.assertIn("requires a verified native Q4OS live handoff", result.stderr)
+
+    def test_supervisor_refuses_loaded_q4os_context_before_persistent_diagnostics(self) -> None:
+        runner = (LIVE_DIR / "libertix-runner-main.sh").read_text(encoding="utf-8")
+        startup = runner.index('\n_context_error_file=')
+        startup_end = runner.index('\nload_libertix_translations', startup)
+        self.assertLess(startup_end, runner.index("\ntrap 'request_graceful_stop TERM' TERM"))
+        self.assertLess(startup_end, runner.index("\nsave_early_diagnostics\n"))
+        self.assertLess(startup_end, runner.index("exec /libertix-install.sh"))
+        self.assertNotIn("/usr/local/sbin/libertix-copy-logs", runner[:startup_end])
+        for loaded_id, expected_rc in (("q4os", 1), ("mint", 0), ("zorin", 0), ("nobara", 0)):
+            with self.subTest(loaded_id=loaded_id), tempfile.TemporaryDirectory() as tmp:
+                sentinel = pathlib.Path(tmp).as_posix()
+                result = self._run_bash(
+                    f"set -u\nLOG_DIR='{sentinel}/run'\nLIBERTIX_FIRMWARE_MODE=uefi\n"
+                    "DISTRIBUTION_ID=ignored-input\nGASLUX_DISPOSABLE_VM=I_ACCEPT_DISPOSABLE_VM_ONLY\n"
+                    f"load_libertix_live_context_with_retry() {{ DISTRIBUTION_ID={loaded_id}; }}\n"
+                    f"save_early_diagnostics() {{ : > '{sentinel}/staging-write'; }}\n"
+                    + runner[startup:startup_end]
+                    + f"\ntrap ': > {sentinel}/handler' TERM\nsave_early_diagnostics\n"
+                )
+                self.assertEqual(result.returncode, expected_rc, result.stderr)
+                reached = (pathlib.Path(tmp) / "staging-write").exists()
+                self.assertEqual(reached, loaded_id != "q4os")
+                if loaded_id == "q4os":
+                    self.assertIn("requires a verified native Q4OS live handoff", result.stderr)
 
     def test_installer_refuses_cachyos_before_writes_without_rollback(self) -> None:
         script = (LIVE_DIR / "libertix-install-main.sh").read_text(encoding="utf-8")
