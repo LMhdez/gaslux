@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <IsTestProject>true</IsTestProject>
+    <IsPackable>false</IsPackable>
+    <GasluxSrc>$(MSBuildThisFileDirectory)..\..\..\</GasluxSrc>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.12.0" />
+    <PackageReference Include="MSTest.TestAdapter" Version="3.6.4" />
+    <PackageReference Include="MSTest.TestFramework" Version="3.6.4" />
+    <ProjectReference Include="..\Gaslux.SignedCatalogueProbe\Gaslux.SignedCatalogueProbe.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="$(GasluxSrc)Libertix.Tests\TestData\catalog.json" Link="TestData\catalog.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="$(GasluxSrc)Libertix.Tests\TestData\catalog.json.sig" Link="TestData\catalog.json.sig" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="$(GasluxSrc)Scripts\config\Libertix.CatalogPublicKey.xml" Link="TestData\Libertix.CatalogPublicKey.xml" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,101 @@
+name: GASLUX-PROMOTION-READINESS - read-only dev to main report
+
+on:
+  schedule:
+    - cron: '23 4 * * *' # daily read-only dev -> main readiness snapshot
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pull-requests: read
+  actions: read
+  checks: read
+
+jobs:
+  promotion_readiness:
+    if: github.repository == 'LMhdez/gaslux' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Compute read-only dev -> main promotion readiness report
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 -I - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+          import subprocess
+
+          REPO = "LMhdez/gaslux"
+
+          def gh_json(endpoint):
+              out = subprocess.check_output(["gh", "api", endpoint], timeout=30)
+              return json.loads(out)
+
+          main_sha = gh_json(f"repos/{REPO}/git/ref/heads/main")["object"]["sha"]
+          dev_sha = gh_json(f"repos/{REPO}/git/ref/heads/dev")["object"]["sha"]
+          cmp_data = gh_json(f"repos/{REPO}/compare/{main_sha}...{dev_sha}")
+          checks = gh_json(f"repos/{REPO}/commits/{dev_sha}/check-runs?per_page=100").get("check_runs", [])
+          open_dev_prs = gh_json(f"repos/{REPO}/pulls?state=open&base=dev&per_page=100")
+
+          check_summary = {
+              c.get("name"): c.get("conclusion") or c.get("status")
+              for c in checks
+              if isinstance(c, dict) and c.get("name")
+          }
+          files = [f.get("filename") for f in cmp_data.get("files", []) if isinstance(f, dict)]
+          report = {
+              "schema": "gaslux-dev-promotion-readiness-v1",
+              "read_only": True,
+              "auto_merge_authorized": False,
+              "release_eligible": False,
+              "main_sha": main_sha,
+              "dev_sha": dev_sha,
+              "status": cmp_data.get("status"),
+              "ahead_by": cmp_data.get("ahead_by", 0),
+              "behind_by": cmp_data.get("behind_by", 0),
+              "changed_files_count": len(files),
+              "open_dev_prs": len(open_dev_prs),
+              "dev_checks": check_summary,
+              "human_gates_required": [
+                  "Independent safety/owner review on exact dev->main promotion PR",
+                  "Disposable VM boot/dual-boot/update/uninstall/rollback matrix for affected distros",
+                  "Signed release metadata and stable catalog verification (manual release gate)",
+                  "Separate explicit authorization before any physical-hardware test",
+              ],
+          }
+          Path("evidence").mkdir(exist_ok=True)
+          Path("evidence/promotion-readiness.json").write_text(
+              json.dumps(report, indent=2, sort_keys=True) + "\n",
+              encoding="utf-8",
+          )
+          summary_path = os.getenv("GITHUB_STEP_SUMMARY")
+          if summary_path:
+              lines = [
+                  "## Gaslux `dev → main` Promotion Readiness (read-only)",
+                  "",
+                  f"- **`main`:** `{main_sha[:12]}`",
+                  f"- **`dev`:** `{dev_sha[:12]}` (`{report['status']}`, ahead `{report['ahead_by']}`, behind `{report['behind_by']}`)",
+                  f"- **Changed files:** `{report['changed_files_count']}`",
+                  f"- **Open `dev` PRs:** `{report['open_dev_prs']}`",
+                  "- **`auto_merge_authorized`:** `false` (manual promotion & signing gate)",
+                  "- **`release_eligible`:** `false`",
+                  "",
+                  "### Human gates still required",
+                  *[f"- [ ] {g}" for g in report["human_gates_required"]],
+                  "",
+              ]
+              with open(summary_path, "a", encoding="utf-8") as fh:
+                  fh.write("\n".join(lines))
+          print(json.dumps(report, sort_keys=True))
+          PY
+      - name: Upload read-only promotion readiness artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: gaslux-dev-promotion-readiness
+          path: evidence/promotion-readiness.json
+          retention-days: 14

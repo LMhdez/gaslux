@@ -1,0 +1,558 @@
+name: Bazzite signed OCI & real bootc QEMU lifecycle (lab only)
+
+on:
+  pull_request:
+    branches: [main, dev]
+    paths:
+      - '.github/workflows/gaslux-bazzite-live.yml'
+      - 'assets/live/gaslux-bazzite-install.sh'
+      - 'assets/live/gaslux_bazzite_*'
+      - 'assets/keys/bazzite-upstream-cosign.pub'
+      - 'iso-tools/build-iso.sh'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  bazzite-bootc-qemu-lifecycle:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: sigstore/cosign-installer@d7d6bc7722e3daa8354c50bcb52f4837da5e9b6a # v3.8.1
+      - name: Prepare existing OVMF/QEMU/Btrfs/Podman lab tools
+        run: |
+          sudo apt-get update -qq
+<<<<<<< HEAD
+          sudo apt-get install -y --no-install-recommends ovmf python3-virt-firmware qemu-system-x86 qemu-utils gdisk dosfstools btrfs-progs e2fsprogs podman openssl
+          sudo chmod 666 /dev/kvm || true
+      - name: Verify signed upstream Bazzite OCI image digest with vendored cosign key
+=======
+          sudo apt-get install -y --no-install-recommends ovmf qemu-system-x86 qemu-utils gdisk dosfstools btrfs-progs e2fsprogs podman
+          sudo chmod 666 /dev/kvm || true
+      - name: Verify signed upstream Bazzite OCI digests (baseline + update target) with vendored cosign key
+>>>>>>> origin/main
+        id: oci
+        shell: bash
+        env:
+          EVIDENCE_DIR: ${{ runner.temp }}/gaslux-bazzite/evidence
+        run: |
+          set -Eeuo pipefail
+          mkdir -p "$EVIDENCE_DIR"
+<<<<<<< HEAD
+          cosign verify \
+            --key assets/keys/bazzite-upstream-cosign.pub \
+            ghcr.io/ublue-os/bazzite:stable \
+            > "$EVIDENCE_DIR/cosign-verify.json"
+          digest="$(python3 - "$EVIDENCE_DIR/cosign-verify.json" <<'PY'
+=======
+          verify_tag() {
+            local tag="$1" out="$2"
+            cosign verify \
+              --key assets/keys/bazzite-upstream-cosign.pub \
+              "ghcr.io/ublue-os/bazzite:${tag}" \
+              > "$out"
+            python3 - "$out" <<'PY'
+>>>>>>> origin/main
+          import json, sys
+          entries = json.load(open(sys.argv[1], encoding="utf-8"))
+          assert entries, "No verified cosign signatures"
+          print(entries[0]["critical"]["image"]["docker-manifest-digest"])
+          PY
+<<<<<<< HEAD
+          )"
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+          echo "VERIFIED_OCI_DIGEST=$digest" | tee "$EVIDENCE_DIR/oci-identity.txt"
+      - name: Deploy verified Bazzite OCI image with real bootc install to-filesystem (dedicated Linux ESP + Btrfs)
+        shell: bash
+        env:
+          EVIDENCE_DIR: ${{ runner.temp }}/gaslux-bazzite/evidence
+          VERIFIED_DIGEST: ${{ steps.oci.outputs.digest }}
+=======
+          }
+          digest_a="$(verify_tag 44.20260928 "$EVIDENCE_DIR/cosign-verify-baseline.json")"
+          digest_b="$(verify_tag 44.20260929 "$EVIDENCE_DIR/cosign-verify-update.json")"
+          test "$digest_a" != "$digest_b"
+          echo "digest_a=$digest_a" >> "$GITHUB_OUTPUT"
+          echo "digest_b=$digest_b" >> "$GITHUB_OUTPUT"
+          echo "VERIFIED_OCI_DIGEST_A=$digest_a" | tee "$EVIDENCE_DIR/oci-identity.txt"
+          echo "VERIFIED_OCI_DIGEST_B=$digest_b" | tee -a "$EVIDENCE_DIR/oci-identity.txt"
+      - name: Deploy baseline Bazzite OCI, verify booted digest, update A->B, reboot, rollback B->A, and test separate uninstall
+        shell: bash
+        env:
+          EVIDENCE_DIR: ${{ runner.temp }}/gaslux-bazzite/evidence
+          DIGEST_A: ${{ steps.oci.outputs.digest_a }}
+          DIGEST_B: ${{ steps.oci.outputs.digest_b }}
+>>>>>>> origin/main
+        run: |
+          set -Eeuo pipefail
+          bash -n assets/live/gaslux-bazzite-install.sh
+          work="$RUNNER_TEMP/gaslux-bazzite/vm"
+          mkdir -p "$work"
+          raw="$work/bazzite-target.raw"
+<<<<<<< HEAD
+          truncate -s 32G "$raw"
+=======
+          truncate -s 40G "$raw"
+>>>>>>> origin/main
+          sgdisk --zap-all \
+            --new=5:2048:+2M --typecode=5:EF02 --change-name=5:BIOSBOOT \
+            --new=1:6144:+256M --typecode=1:EF00 --change-name=1:WINESP \
+            --new=2:530432:+512M --typecode=2:EF00 --change-name=2:LINUXESP \
+            --new=3:1579008:+1G --typecode=3:8300 --change-name=3:BAZZITEBOOT \
+<<<<<<< HEAD
+            --new=4:3676160:+26G --typecode=4:8300 --change-name=4:BAZZITEROOT \
+=======
+            --new=4:3676160:+34G --typecode=4:8300 --change-name=4:BAZZITEROOT \
+>>>>>>> origin/main
+            "$raw"
+          loop_dev="$(sudo losetup -fP --show "$raw")"
+          cleanup() {
+            sudo umount "$work/target/boot/efi" 2>/dev/null || true
+            sudo umount "$work/target/boot" 2>/dev/null || true
+            sudo umount "$work/target" 2>/dev/null || true
+            sudo umount "$work/winesp" 2>/dev/null || true
+            sudo losetup -d "$loop_dev" 2>/dev/null || true
+          }
+          trap cleanup EXIT
+          sudo udevadm settle
+          sudo mkfs.vfat -F 32 -n WINESP "${loop_dev}p1"
+          sudo mkfs.vfat -F 32 -n LINUXESP "${loop_dev}p2"
+          sudo mkfs.ext4 -F -L BAZZITEBOOT "${loop_dev}p3"
+          sudo mkfs.btrfs -f -L BAZZITEROOT "${loop_dev}p4"
+
+          # Plant synthetic Windows Boot Manager on p1 and record baseline SHA-256.
+          mkdir -p "$work/winesp"
+          sudo mount "${loop_dev}p1" "$work/winesp"
+          sudo mkdir -p "$work/winesp/EFI/Microsoft/Boot"
+          printf 'MZ_SYNTHETIC_BOOTMGFW' | sudo tee "$work/winesp/EFI/Microsoft/Boot/bootmgfw.efi" >/dev/null
+          win_sha_before="$(sudo sha256sum "$work/winesp/EFI/Microsoft/Boot/bootmgfw.efi" | awk '{print $1}')"
+          sudo umount "$work/winesp"
+
+<<<<<<< HEAD
+          # Hide the synthetic Windows ESP (p1) from bootc/bootupd ESP discovery
+          # while deploying to the dedicated Linux ESP (p2); restore its type
+          # before the Windows preservation check.
+          sudo sgdisk --typecode=1:0700 "$raw" >/dev/null
+          sudo partprobe "$loop_dev" || true
+          sudo udevadm settle
+
+=======
+>>>>>>> origin/main
+          # Mount prepared Btrfs root + /boot + dedicated Linux ESP (p2).
+          mkdir -p "$work/target"
+          sudo mount "${loop_dev}p4" "$work/target"
+          sudo mkdir -p "$work/target/boot"
+          sudo mount "${loop_dev}p3" "$work/target/boot"
+          sudo mkdir -p "$work/target/boot/efi"
+          sudo mount "${loop_dev}p2" "$work/target/boot/efi"
+
+<<<<<<< HEAD
+          imgref="ghcr.io/ublue-os/bazzite@${VERIFIED_DIGEST}"
+          echo "Deploying $imgref via real bootc install to-filesystem..."
+          sudo podman pull "$imgref"
+=======
+          imgref_a="ghcr.io/ublue-os/bazzite@${DIGEST_A}"
+          imgref_b="ghcr.io/ublue-os/bazzite@${DIGEST_B}"
+          echo "Deploying baseline $imgref_a via real bootc install to-filesystem..."
+          sudo podman pull "$imgref_a"
+>>>>>>> origin/main
+          sudo podman run --rm --privileged --pid=host \
+            -v /dev:/dev \
+            -v /var/lib/containers:/var/lib/containers \
+            -v "$work/target:/target" \
+            --security-opt label=type:unconfined_t \
+<<<<<<< HEAD
+            "$imgref" \
+            bootc install to-filesystem \
+              --skip-fetch-check \
+              --source-imgref "containers-storage:$imgref" \
+              --generic-image \
+              --karg console=ttyS0,115200n8 \
+              /target | tee "$EVIDENCE_DIR/bootc-install.log"
+
+          # bootc remounts the target read-only before exit; restore writes on
+          # this disposable lab target, with mount options recorded as evidence.
+          findmnt -no TARGET,SOURCE,FSTYPE,OPTIONS "$work/target" | tee "$EVIDENCE_DIR/target-mount-before-remount.txt"
+          sudo mount -o remount,rw "$work/target"
+          findmnt -no TARGET,SOURCE,FSTYPE,OPTIONS "$work/target" | tee "$EVIDENCE_DIR/target-mount-after-remount.txt"
+
+          # Verify OSTree/bootc deployment directories exist on Btrfs target.
+          test -d "$work/target/ostree/deploy"
+          ls -la "$work/target/ostree/deploy" | tee "$EVIDENCE_DIR/ostree-deploy.txt"
+
+          sudo find "$work/target/ostree/deploy" -maxdepth 5 -printf '%y %p -> %l\n' > "$EVIDENCE_DIR/ostree-layout.txt" 2>&1 || true
+
+          # Install a first-boot Secure Boot probe into the deployed OSTree
+          # /etc trees. The deployment /usr tree is read-only after bootc.
+          mkdir -p "$work/probe"
+          cat > "$work/probe/gaslux-probe.sh" <<'PROBE'
+          #!/bin/bash
+          set -u
+          state=/var/lib/gaslux-bazzite-probe
+          mkdir -p "$state"
+          exec >/dev/ttyS0 2>&1
+          phase=first
+          [ -f "$state/upgrade-attempted" ] && phase=second
+          sb=$(od -An -tu1 -j4 -N1 /sys/firmware/efi/efivars/SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c 2>/dev/null || echo missing)
+          sm=$(od -An -tu1 -j4 -N1 /sys/firmware/efi/efivars/SetupMode-8be4df61-93ca-11d2-aa0d-00e098032b8c 2>/dev/null || echo missing)
+          mok_hash=$(sha256sum /sys/firmware/efi/efivars/MokListRT-605dab50-e046-4300-abb6-3dd810dd8b23 2>/dev/null | awk '{print $1}')
+          [ -n "$mok_hash" ] || mok_hash=missing
+          kernel=$(uname -r)
+          boot_id=$(cat /proc/sys/kernel/random/boot_id)
+          lockdown=$(cat /sys/kernel/security/lockdown 2>/dev/null || echo unavailable)
+          echo "GASLUX_BAZZITE_${phase^^}_SECUREBOOT=$(echo $sb)"
+          echo "GASLUX_BAZZITE_${phase^^}_SETUPMODE=$(echo $sm)"
+          echo "GASLUX_BAZZITE_${phase^^}_MOK_LIST_SHA256=$mok_hash"
+          echo "GASLUX_BAZZITE_${phase^^}_KERNEL=$kernel"
+          echo "GASLUX_BAZZITE_${phase^^}_BOOT_ID=$boot_id"
+          echo "GASLUX_BAZZITE_${phase^^}_LOCKDOWN=$lockdown"
+          if [ "$phase" = first ]; then
+            bootc status --json > "$state/status-first.json" 2>&1 || true
+            if bootc upgrade --check > "$state/upgrade-check.txt" 2>&1; then
+              echo "GASLUX_BAZZITE_FIRST_UPGRADE_CHECK_RC=0"
+            else
+              echo "GASLUX_BAZZITE_FIRST_UPGRADE_CHECK_RC=$?"
+            fi
+            if bootc upgrade > "$state/upgrade.txt" 2>&1; then
+              echo "GASLUX_BAZZITE_FIRST_UPGRADE_RC=0"
+            else
+              echo "GASLUX_BAZZITE_FIRST_UPGRADE_RC=$?"
+            fi
+            tr '\n' '|' < "$state/upgrade.txt" | cut -c1-1000 | sed 's/^/GASLUX_BAZZITE_FIRST_UPGRADE_RESULT=/' || true
+            touch "$state/upgrade-attempted"
+          else
+            bootc status --json > "$state/status-second.json" 2>&1 || true
+          fi
+          echo "GASLUX_BAZZITE_${phase^^}_RC=0"
+          sync
+          systemctl poweroff -f
+          PROBE
+          cat > "$work/probe/gaslux-probe.service" <<'UNIT'
+          [Unit]
+          Description=Gaslux Bazzite Secure Boot probe
+          After=network-online.target
+          Wants=network-online.target
+          [Service]
+          Type=oneshot
+          ExecStart=/bin/bash /etc/gaslux-probe.sh
+          TimeoutStartSec=240
+          [Install]
+          WantedBy=multi-user.target
+          UNIT
+          mapfile -t deploys < <(sudo find "$work/target/ostree/deploy" -maxdepth 5 -type d -name etc 2>/dev/null | while read -r u; do d="$(dirname "$u")"; [ -d "$d" ] && echo "$d"; done | sort -u)
+          if [ "${#deploys[@]}" -eq 0 ]; then
+            echo 'No OSTree deployment etc directory found' >&2
+            cat "$EVIDENCE_DIR/ostree-layout.txt" >&2 || true
+            exit 1
+          fi
+          for dep in "${deploys[@]}"; do
+            # Deployment trees are read-only after bootc; mount was remounted rw above.
+            sudo btrfs property get -ts "$dep" ro > "$EVIDENCE_DIR/deploy-ro-before.txt" 2>&1 || true
+            sudo chattr -R -i "$dep" 2>/dev/null || true
+            sudo install -d -m 0755 "$dep/etc/systemd/system/multi-user.target.wants"
+            sudo install -m 0755 "$work/probe/gaslux-probe.sh" "$dep/etc/gaslux-probe.sh"
+            sudo install -m 0644 "$work/probe/gaslux-probe.service" "$dep/etc/systemd/system/gaslux-probe.service"
+            sudo ln -sfn /etc/systemd/system/gaslux-probe.service "$dep/etc/systemd/system/multi-user.target.wants/gaslux-probe.service"
+            sudo btrfs property get -ts "$dep" ro > "$EVIDENCE_DIR/deploy-ro-after.txt" 2>&1 || true
+          done
+
+          # bootc install to-filesystem does not register an NVRAM entry without
+          # host firmware access. Provide the standard UEFI removable fallback
+          # path on the dedicated Linux ESP so OVMF boots the installed shim.
+          sudo find "$work/target/boot/efi" -maxdepth 4 -printf '%y %p -> %l\n' > "$EVIDENCE_DIR/linux-esp-layout.txt" 2>&1 || true
+          if [ -f "$work/target/boot/efi/EFI/fedora/shimx64.efi" ]; then
+            sudo install -d -m 0755 "$work/target/boot/efi/EFI/BOOT"
+            sudo install -m 0644 "$work/target/boot/efi/EFI/fedora/shimx64.efi" "$work/target/boot/efi/EFI/BOOT/BOOTX64.EFI"
+            [ ! -f "$work/target/boot/efi/EFI/fedora/grubx64.efi" ] || \
+              sudo install -m 0644 "$work/target/boot/efi/EFI/fedora/grubx64.efi" "$work/target/boot/efi/EFI/BOOT/grubx64.efi"
+            [ ! -f "$work/target/boot/efi/EFI/fedora/grub.cfg" ] || \
+              sudo install -m 0644 "$work/target/boot/efi/EFI/fedora/grub.cfg" "$work/target/boot/efi/EFI/BOOT/grub.cfg"
+          fi
+=======
+            "$imgref_a" \
+            bootc install to-filesystem \
+              --skip-fetch-check \
+              --source-imgref "containers-storage:$imgref_a" \
+              --generic-image \
+              --karg console=ttyS0,115200n8 \
+              --karg systemd.wants=serial-getty@ttyS0.service \
+              /target | tee "$EVIDENCE_DIR/bootc-install.log"
+
+          # Configure lab-only passwordless root serial login on the deployed OSTree /etc.
+          # bootc install finalizes the root mount read-only, so remount rw briefly to place the lab drop-in.
+          sudo mount -o remount,rw "$work/target"
+          etc_dir="$(sudo find "$work/target/ostree/deploy" -maxdepth 4 -type d -name etc | head -n1)"
+          test -n "$etc_dir"
+          sudo mkdir -p "$etc_dir/systemd/system/serial-getty@ttyS0.service.d"
+          sudo tee "$etc_dir/systemd/system/serial-getty@ttyS0.service.d/autologin.conf" >/dev/null <<'EOF'
+          [Service]
+          ExecStart=
+          ExecStart=-/sbin/agetty --autologin root --noclear %I 115200,38400,9600 vt102
+          EOF
+          sudo sync
+
+          # Verify OSTree/bootc deployment directories and BLS entry exist on Btrfs target.
+          test -d "$work/target/ostree/deploy"
+          ls -la "$work/target/ostree/deploy" | tee "$EVIDENCE_DIR/ostree-deploy.txt"
+          deploy_conf="$(sudo find "$work/target/boot/loader/entries" -name '*.conf' | head -n1)"
+          test -n "$deploy_conf"
+          sudo cat "$deploy_conf" | tee "$EVIDENCE_DIR/bls-entry.txt"
+>>>>>>> origin/main
+          sudo umount "$work/target/boot/efi"
+          sudo umount "$work/target/boot"
+          sudo umount "$work/target"
+
+<<<<<<< HEAD
+          # Restore the synthetic Windows ESP partition type, then verify its
+          # contents were untouched byte-for-byte.
+          sudo sgdisk --typecode=1:EF00 "$raw" >/dev/null
+          sudo partprobe "$loop_dev" || true
+          sudo udevadm settle
+          sudo mount -o ro "${loop_dev}p1" "$work/winesp"
+          sudo find "$work/winesp" -maxdepth 4 -printf '%y %p\n' > "$EVIDENCE_DIR/winesp-layout.txt" 2>&1 || true
+          win_sha_after="$(sudo sha256sum "$work/winesp/EFI/Microsoft/Boot/bootmgfw.efi" | awk '{print $1}')"
+          sudo umount "$work/winesp"
+          if [ "$win_sha_before" != "$win_sha_after" ]; then
+            echo "WINDOWS_ESP_CHANGED before=$win_sha_before after=$win_sha_after" >&2
+            exit 1
+          fi
+=======
+          # Verify Windows ESP was untouched byte-for-byte after install.
+          sudo mount -o ro "${loop_dev}p1" "$work/winesp"
+          win_sha_after="$(sudo sha256sum "$work/winesp/EFI/Microsoft/Boot/bootmgfw.efi" | awk '{print $1}')"
+          sudo umount "$work/winesp"
+          test "$win_sha_before" = "$win_sha_after"
+>>>>>>> origin/main
+          echo "WINDOWS_ESP_PRESERVED=true sha256=$win_sha_after" | tee -a "$EVIDENCE_DIR/oci-identity.txt"
+          sudo losetup -d "$loop_dev"
+          trap - EXIT
+
+<<<<<<< HEAD
+          # Enroll the official Universal Blue key in OVMF MokList, then boot the
+          # real deployed Bazzite image under Secure Boot enforcement.
+          curl -fsSL --retry 3 --retry-delay 3 \
+            https://github.com/ublue-os/bazzite/raw/main/secure_boot.der \
+            -o "$EVIDENCE_DIR/bazzite_secure_boot.der"
+          echo "4e5c68474cb133fd8984d9599762cece9100c3e6cd8a9709aeaabd85dd9e70d1  $EVIDENCE_DIR/bazzite_secure_boot.der" \
+            | sha256sum -c -
+          openssl x509 -inform DER -in "$EVIDENCE_DIR/bazzite_secure_boot.der" \
+            -out "$work/bazzite_secure_boot.pem"
+          virt-fw-vars --input /usr/share/OVMF/OVMF_VARS_4M.ms.fd \
+            --output "$work/nvram.fd" \
+            --add-mok 605dab50-e046-4300-abb6-3dd810dd8b23 "$work/bazzite_secure_boot.pem" \
+            --print --verbose > "$EVIDENCE_DIR/bazzite-vars.txt" 2>&1
+          grep -aiq 'subject CN=ublue kernel' "$EVIDENCE_DIR/bazzite-vars.txt"
+          qemu-img convert -f raw -O qcow2 "$raw" "$work/bazzite-target.qcow2"
+          rm -f "$raw"
+          accel="kvm"; cpu="host"
+          if [ ! -r /dev/kvm ] || [ ! -w /dev/kvm ]; then accel="tcg,thread=multi"; cpu="max"; fi
+          run_bazzite_boot() {
+            local log="$1"
+            timeout --kill-after=10s 480s qemu-system-x86_64 \
+              -machine q35,smm=on -accel "$accel" -cpu "$cpu" -smp 4 -m 8192 \
+              -display none -monitor none -no-reboot \
+              -netdev user,id=net0 -device virtio-net-pci,netdev=net0 \
+              -global driver=cfi.pflash01,property=secure,value=on \
+              -drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.secboot.fd \
+              -drive if=pflash,format=raw,file="$work/nvram.fd" \
+              -drive "if=none,id=tgt,file=$work/bazzite-target.qcow2,format=qcow2" \
+              -device virtio-blk-pci,drive=tgt,bootindex=1 \
+              -serial "file:$log" || true
+          }
+          run_bazzite_boot "$EVIDENCE_DIR/first-boot.serial.log"
+          tail -n 80 "$EVIDENCE_DIR/first-boot.serial.log" || true
+          tr -d '\r\000' < "$EVIDENCE_DIR/first-boot.serial.log" \
+            | grep -aEq '^GASLUX_BAZZITE_FIRST_SECUREBOOT=1$'
+          tr -d '\r\000' < "$EVIDENCE_DIR/first-boot.serial.log" \
+            | grep -aEq '^GASLUX_BAZZITE_FIRST_SETUPMODE=0$'
+          tr -d '\r\000' < "$EVIDENCE_DIR/first-boot.serial.log" \
+            | grep -aEq '^GASLUX_BAZZITE_FIRST_MOK_LIST_SHA256=[0-9a-f]{64}$'
+          tr -d '\r\000' < "$EVIDENCE_DIR/first-boot.serial.log" \
+            | grep -aEq '^GASLUX_BAZZITE_FIRST_RC=0$'
+          echo "BAZZITE_BOOTC_SECURE_BOOT_FIRST_BOOT=PASS" | tee -a "$EVIDENCE_DIR/oci-identity.txt"
+
+          run_bazzite_boot "$EVIDENCE_DIR/second-boot.serial.log"
+          tail -n 80 "$EVIDENCE_DIR/second-boot.serial.log" || true
+          tr -d '\r\000' < "$EVIDENCE_DIR/second-boot.serial.log" \
+            | grep -aEq '^GASLUX_BAZZITE_SECOND_SECUREBOOT=1$'
+          tr -d '\r\000' < "$EVIDENCE_DIR/second-boot.serial.log" \
+            | grep -aEq '^GASLUX_BAZZITE_SECOND_SETUPMODE=0$'
+          tr -d '\r\000' < "$EVIDENCE_DIR/second-boot.serial.log" \
+            | grep -aEq '^GASLUX_BAZZITE_SECOND_RC=0$'
+          first_boot_id="$(tr -d '\r\000' < "$EVIDENCE_DIR/first-boot.serial.log" | grep -aoE '^GASLUX_BAZZITE_FIRST_BOOT_ID=.*' | head -n1)"
+          second_boot_id="$(tr -d '\r\000' < "$EVIDENCE_DIR/second-boot.serial.log" | grep -aoE '^GASLUX_BAZZITE_SECOND_BOOT_ID=.*' | head -n1)"
+          test -n "$first_boot_id" && test -n "$second_boot_id" && test "$first_boot_id" != "$second_boot_id"
+          echo "BAZZITE_BOOTC_SECURE_BOOT_POST_UPDATE_BOOT=PASS" | tee -a "$EVIDENCE_DIR/oci-identity.txt"
+=======
+          # Convert to QCOW2 and run 3 real QEMU/OVMF boots:
+          #   Boot 1: verify booted digest == DIGEST_A, then run `bootc switch` -> DIGEST_B.
+          #   Boot 2: verify booted digest == DIGEST_B (and BOOT_ID changed), then run `bootc rollback`.
+          #   Boot 3: verify booted digest == DIGEST_A (and BOOT_ID changed).
+          qemu-img convert -f raw -O qcow2 "$raw" "$work/bazzite-target.qcow2"
+          rm -f "$raw"
+          cp /usr/share/OVMF/OVMF_VARS_4M.fd "$work/nvram.fd"
+          accel="kvm"; cpu="host"
+          if [ ! -r /dev/kvm ] || [ ! -w /dev/kvm ]; then accel="tcg,thread=multi"; cpu="max"; fi
+          sudo python3 - "$work/bazzite-target.qcow2" "$work/nvram.fd" "$DIGEST_A" "$DIGEST_B" "$EVIDENCE_DIR" "$accel" "$cpu" <<'PY'
+          import json, os, re, select, subprocess, sys, time
+          from pathlib import Path
+
+          qcow2, nvram, digest_a, digest_b, ev_dir, accel, cpu = sys.argv[1:]
+          ev = Path(ev_dir)
+          ansi_re = re.compile(r"\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b\[[0-9;?]*[ -/]*[@-~]")
+          imgref_b = f"ghcr.io/ublue-os/bazzite@{digest_b}"
+
+          class Console:
+              def __init__(self, log_path: Path):
+                  self.log = log_path.open("wb")
+                  self.buf = bytearray()
+                  self.proc = subprocess.Popen([
+                      "qemu-system-x86_64", "-machine", "q35", "-accel", accel, "-cpu", cpu,
+                      "-smp", "4", "-m", "8192", "-display", "none", "-monitor", "none",
+                      "-netdev", "user,id=net0", "-device", "virtio-net-pci,netdev=net0",
+                      "-drive", "if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd",
+                      "-drive", f"if=pflash,format=raw,file={nvram}",
+                      "-drive", f"if=none,id=tgt,file={qcow2},format=qcow2",
+                      "-device", "virtio-blk-pci,drive=tgt,bootindex=1",
+                      "-serial", "stdio",
+                  ], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, bufsize=0)
+                  os.set_blocking(self.proc.stdout.fileno(), False)
+
+              def read_until(self, pats, timeout_s):
+                  fd = self.proc.stdout.fileno()
+                  end = time.monotonic() + timeout_s
+                  while time.monotonic() < end:
+                      r, _, _ = select.select([fd], [], [], 1.0)
+                      if r:
+                          try:
+                              chunk = os.read(fd, 8192)
+                          except BlockingIOError:
+                              chunk = b""
+                          if chunk:
+                              self.log.write(chunk); self.log.flush()
+                              self.buf.extend(chunk)
+                              for p in pats:
+                                  if p in self.buf:
+                                      return bytes(self.buf)
+                          elif self.proc.poll() is not None:
+                              break
+                      elif self.proc.poll() is not None:
+                          break
+                  raise RuntimeError(f"Timeout waiting for {pats!r}; tail={self.buf[-1200:]!r}")
+
+              def send(self, line):
+                  self.proc.stdin.write((line + "\n").encode()); self.proc.stdin.flush()
+
+              def close(self):
+                  try:
+                      if self.proc.poll() is None:
+                          self.proc.kill(); self.proc.wait(timeout=15)
+                  finally:
+                      self.log.close()
+
+          def parse(txt, phase):
+              pref = f"GASLUX_BAZZ_{phase}_"
+              out = {}
+              for raw in txt.splitlines():
+                  s = ansi_re.sub("", raw).strip()
+                  if not s.startswith(pref) or "echo " in s or "$" in s:
+                      continue
+                  if "=" in s:
+                      k, v = s[len(pref):].split("=", 1)
+                      out[k.strip()] = v.strip()
+              if out.get("RC") != "0":
+                  raise RuntimeError(f"Phase {phase} failed: {out!r}")
+              return out
+
+          summary = {"distributionId": "bazzite", "digestA": digest_a, "digestB": digest_b, "phases": {}}
+
+          def query_status_cmd(phase):
+              return (
+                  f'd=$(bootc status --json | python3 -c "import json,sys; print(json.load(sys.stdin)[\'status\'][\'booted\'][\'image\'][\'imageDigest\'])"); '
+                  f'b=$(cat /proc/sys/kernel/random/boot_id); '
+                  f'echo "GASLUX_BAZZ_{phase}_DIGEST=$d"; echo "GASLUX_BAZZ_{phase}_BOOT_ID=$b"; echo GASLUX_BAZZ_{phase}_RC=0'
+              )
+
+          # Boot 1: verify DIGEST_A + switch -> DIGEST_B (allow one automatic first-boot reboot)
+          c1 = Console(ev / "boot1-switch.serial.log")
+          try:
+              c1.read_until([b"# "], 360)
+              c1.buf.clear(); c1.send(query_status_cmd("BOOT1"))
+              c1.read_until([b"\nGASLUX_BAZZ_BOOT1_RC=0"], 60)
+              c1.buf.clear()
+              c1.send(f"bootc switch --quiet {imgref_b}; echo GASLUX_BAZZ_SWITCH_RC=$?")
+              c1.read_until([b"\nGASLUX_BAZZ_SWITCH_RC=0", b"\nGASLUX_BAZZ_SWITCH_RC=1"], 900)
+              time.sleep(1); c1.send("sync && poweroff"); c1.proc.wait(timeout=120)
+          finally:
+              c1.close()
+          t1 = (ev / "boot1-switch.serial.log").read_text(errors="replace")
+          r1 = parse(t1, "BOOT1"); parse(t1, "SWITCH")
+          assert r1["DIGEST"] == digest_a, f"Boot1 digest mismatch: {r1['DIGEST']} != {digest_a}"
+          summary["phases"]["boot1"] = {"status": "PASS", "digest": r1["DIGEST"], "bootId": r1["BOOT_ID"]}
+
+          # Boot 2: verify DIGEST_B + bootc rollback -> DIGEST_A
+          c2 = Console(ev / "boot2-update-rollback.serial.log")
+          try:
+              c2.read_until([b"# "], 240)
+              c2.buf.clear(); c2.send(query_status_cmd("BOOT2"))
+              c2.read_until([b"\nGASLUX_BAZZ_BOOT2_RC=0"], 60)
+              c2.buf.clear()
+              c2.send("bootc rollback; echo GASLUX_BAZZ_ROLLBACK_RC=$?")
+              c2.read_until([b"\nGASLUX_BAZZ_ROLLBACK_RC=0", b"\nGASLUX_BAZZ_ROLLBACK_RC=1"], 180)
+              time.sleep(1); c2.send("sync && poweroff"); c2.proc.wait(timeout=120)
+          finally:
+              c2.close()
+          t2 = (ev / "boot2-update-rollback.serial.log").read_text(errors="replace")
+          r2 = parse(t2, "BOOT2"); parse(t2, "ROLLBACK")
+          assert r2["DIGEST"] == digest_b, f"Boot2 digest mismatch: {r2['DIGEST']} != {digest_b}"
+          assert r2["BOOT_ID"] != r1["BOOT_ID"], "Boot2 BOOT_ID did not change"
+          summary["phases"]["boot2Updated"] = {"status": "PASS", "digest": r2["DIGEST"], "bootId": r2["BOOT_ID"]}
+
+          # Boot 3: verify rollback restored DIGEST_A
+          c3 = Console(ev / "boot3-restored.serial.log")
+          try:
+              c3.read_until([b"# "], 240)
+              c3.buf.clear(); c3.send(query_status_cmd("BOOT3"))
+              c3.read_until([b"\nGASLUX_BAZZ_BOOT3_RC=0"], 60)
+              time.sleep(1); c3.send("sync && poweroff"); c3.proc.wait(timeout=120)
+          finally:
+              c3.close()
+          t3 = (ev / "boot3-restored.serial.log").read_text(errors="replace")
+          r3 = parse(t3, "BOOT3")
+          assert r3["DIGEST"] == digest_a, f"Boot3 rollback digest mismatch: {r3['DIGEST']} != {digest_a}"
+          assert r3["BOOT_ID"] != r2["BOOT_ID"], "Boot3 BOOT_ID did not change"
+          summary["phases"]["boot3RollbackRestored"] = {"status": "PASS", "digest": r3["DIGEST"], "bootId": r3["BOOT_ID"]}
+          summary["status"] = "PASS"
+          (ev / "lifecycle-summary.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
+          print(json.dumps(summary, indent=2))
+          PY
+
+          # Separately verify transaction-owned Linux ESP uninstall removes only Linux ESP contents
+          # and leaves Windows ESP bootmgfw.efi untouched byte-for-byte (distinct from bootc rollback).
+          qemu-img convert -f qcow2 -O raw "$work/bazzite-target.qcow2" "$raw"
+          loop_dev="$(sudo losetup -fP --show "$raw")"
+          trap 'sudo umount "$work/winesp" 2>/dev/null || true; sudo losetup -d "$loop_dev" 2>/dev/null || true' EXIT
+          sudo udevadm settle
+          sudo env GASLUX_DISPOSABLE_VM=I_ACCEPT_DISPOSABLE_VM_ONLY bash -c \
+            'source assets/live/gaslux-bazzite-install.sh; uninstall_bazzite_owned_resources_or_die "'"${loop_dev}p2"'"'
+          sudo mount -o ro "${loop_dev}p1" "$work/winesp"
+          win_sha_post_uninstall="$(sudo sha256sum "$work/winesp/EFI/Microsoft/Boot/bootmgfw.efi" | awk '{print $1}')"
+          sudo umount "$work/winesp"
+          test "$win_sha_before" = "$win_sha_post_uninstall"
+          echo "BAZZITE_OWNED_UNINSTALL_WINDOWS_ESP_PRESERVED=true sha256=$win_sha_post_uninstall" | tee -a "$EVIDENCE_DIR/oci-identity.txt"
+          sudo losetup -d "$loop_dev"
+          rm -f "$raw"
+          trap - EXIT
+>>>>>>> origin/main
+      - name: Preserve bounded Bazzite bootc deployment and boot evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: bazzite-bootc-lifecycle-evidence
+          path: ${{ runner.temp }}/gaslux-bazzite/evidence/
+          if-no-files-found: ignore
+          retention-days: 14

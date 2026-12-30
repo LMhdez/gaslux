@@ -1,0 +1,66 @@
+# Gaslux VM Matrix — R2 Media & KVM Runner Setup
+
+This document describes how `.github/workflows/gaslux-vm-matrix.yml` executes disposable QEMU/KVM validation against the private Windows 11 Enterprise LTSC 2024 Evaluation base image stored in Cloudflare R2.
+
+## Current verified baseline ($0.00/month)
+
+- **Media storage:** Private Cloudflare R2 bucket `gaslux-private-windows-media` (`WEUR`, `Standard`, public `r2.dev` disabled).
+- **Artifact:** `windows-base.qcow2.zst` (`4,752,797,767` bytes / ~4.43 GiB, within the 10 GB-month free tier; `$0.00/mo` with zero egress fees).
+- **Integrity:** `sha256sum -c -` runs on the downloaded `.qcow2.zst` **before** `zstd -d -T0 --rm`.
+- **Disposable overlay:** `qemu-img create -f qcow2 -b "$base_img" -F qcow2 "$overlay_img"`; QEMU also runs with `-snapshot` and a disposable copy of `OVMF_VARS`.
+- **Verified runner profiles:**
+  - `ubuntu-24.04` (default, public repo, **4 vCPUs / 16 GiB RAM**): **`/dev/kvm` IS available** on the hosted runner as `crw-rw---- 1 root kvm`. Installing `qemu-system-x86` can trigger udev rules that reset `/dev/kvm` permissions to `0660`, so `.github/workflows/gaslux-vm-matrix.yml` applies `sudo chmod 666 /dev/kvm || true` in the probe step and immediately before launching `auto_tests/tools/gaslux_vm_boot_harness.py`. The harness then auto-selects **`-accel kvm -cpu host`** with up to 4 vCPUs and 8192 MB RAM.
+  - `self-hosted-kvm` (optional): targets `[self-hosted, linux, x64, kvm]` for private forks or workloads needing more than 4 vCPUs / 16 GiB RAM. Not required for the current baseline; not yet provisioned or tested in CI.
+
+## Verified live run progression
+
+| Run | Mode / Flags | Elapsed | Result |
+| :--- | :--- | :--- | :--- |
+| `51062017822` | R2 `r2-s3` + `zstd -d` + 80 GiB overlay only | 2m27s | `media_verified_overlay_ready` (vs. Tailscale Pi download cancelled at 120m) |
+| `51065006900` | TCG `-cpu qemu64` (2 vCPU, 4 GiB, `90s`) | 9.0s in QEMU | Early reset after `BdsDxe: starting Boot0001` (`qemu64` lacks Windows 11 24H2 features) |
+| `51067755192` | TCG `-cpu max` (2 vCPU, 4 GiB, `120s`) | 120.37s in QEMU | 6 screenshots (`1280×800`); TianoCore + Windows 11 boot spinner |
+| `51069735838` | TCG `-cpu max` (2 vCPU, 4 GiB, `600s`) | 600.28s in QEMU | 30 screenshots (`1280×800`); cleared TianoCore logo, still on Windows 11 spinner |
+| `51073791250` | Probe found `/dev/kvm` (`crw-rw---- 1 root kvm`), 4 vCPU / 8 GiB, `180s` | 180.27s in QEMU | `kvm_ok=true` in probe, but fell back to `tcg` because `apt-get install qemu-system-x86` reset `/dev/kvm` to `0660` |
+| **`51075732267`** | **Real KVM (`-accel kvm -cpu host`, 4 vCPU, 8 GiB, `120s`)** | **120.51s in QEMU (5m54s total)** | **`qemu_accel: "kvm"`, `qemu_cpu_model: "host"`, 6 screenshots; reached Windows 11 `Getting ready` setup screen** |
+
+> **Honest verification limit (per `AGENTS.md`):** Reaching `Getting ready` under real KVM proves Windows 11 24H2 boot progression on a disposable 80 GiB QCOW2 overlay. It does **not** prove OOBE/desktop completion, Linux dual-boot, package/kernel update persistence, uninstall, rollback, or physical-disk safety. All receipts keep `boot_verified: false`, `physical_disk_touched: false`, and `release_eligible: false`.
+
+## Reproducing the hosted KVM boot probe
+
+```bash
+gh workflow run gaslux-vm-matrix.yml -R LMhdez/gaslux --ref main \
+  -f distro=q4os \
+  -f firmware=uefi-gpt \
+  -f boot_probe_seconds=120 \
+  -f runner_profile=ubuntu-24.04
+```
+
+## Optional: Provisioning a self-hosted KVM runner
+
+1. Use a dedicated, disposable x86_64 Linux host (or VM with nested virtualization) with:
+   - Hardware virtualization enabled (`/dev/kvm` present, readable and writable by the runner user).
+   - At least 100 GiB free disk space on the runner work directory.
+   - `qemu-system-x86`, `qemu-utils`, `ovmf`, `zstd`, `curl`, `awscli` preinstalled (note: the workflow currently uses `sudo apt-get` to ensure packages are present).
+2. Verify KVM access as the runner user:
+   ```bash
+   ls -l /dev/kvm && test -r /dev/kvm && test -w /dev/kvm && echo "KVM_READY"
+   ```
+3. Register the GitHub Actions runner with the exact labels:
+   ```text
+   self-hosted,linux,x64,kvm
+   ```
+4. Dispatch the workflow from `main` only:
+   ```bash
+   gh workflow run gaslux-vm-matrix.yml --ref main \
+     -f distro=q4os \
+     -f firmware=uefi-gpt \
+     -f boot_probe_seconds=180 \
+     -f runner_profile=self-hosted-kvm
+   ```
+
+## Security & safety rules
+
+- **Never** expose a self-hosted KVM runner to untrusted `pull_request` triggers. Keep `gaslux-vm-matrix.yml` strictly `workflow_dispatch` on `refs/heads/main`.
+- **Never** pass `/dev/*` physical block devices into `auto_tests/tools/gaslux_vm_boot_harness.py`. The harness rejects `/dev/*` and non-regular overlay files unconditionally.
+- Keep `boot_verified: false`, `physical_disk_touched: false`, and `release_eligible: false` until actual guest desktop login, Linux dual-boot, update/reboot, uninstall, and rollback evidence are captured and audited per `AGENTS.md`.
+- Keep all R2 credentials and `GASLUX_PRIVATE_WIN_MEDIA_SHA256` inside the `main`-restricted GitHub Environment `gaslux-private-windows-media`.

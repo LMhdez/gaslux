@@ -1,0 +1,68 @@
+name: Q4OS pinned ISO native Calamares-guarded lifecycle (lab only)
+
+on:
+  pull_request:
+    branches: [main, dev]
+    paths:
+      - '.github/workflows/gaslux-q4os-live.yml'
+      - 'auto_tests/tools/gaslux_q4os_vm_lifecycle.py'
+      - 'assets/live/gaslux-q4os-install.sh'
+      - 'assets/live/gaslux_q4os_*'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  q4os-native-lifecycle:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    env:
+      Q4OS_ISO: q4os-6.11-x64.r2.iso
+      Q4OS_SHA256: b2bfb7dcc51be15526a1b0d62ac1e448ffd78fcad93e954d9a758115f2c5fef0
+      Q4OS_SIZE_BYTES: '1847296000'
+      Q4OS_URL: https://downloads.sourceforge.net/project/q4os/stable/q4os-6.11-x64.r2.iso
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Prepare existing OVMF/QEMU lab tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends aria2 ovmf qemu-system-x86 qemu-utils grub-common grub-efi-amd64-bin mtools dosfstools gdisk ntfs-3g parted e2fsprogs openssl
+          sudo chmod 666 /dev/kvm || true
+      - name: Download pinned Q4OS 6.11 r2 ISO and verify exact size + SHA-256
+        shell: bash
+        env:
+          EVIDENCE_DIR: ${{ runner.temp }}/gaslux-q4os/evidence
+        run: |
+          set -Eeuo pipefail
+          work="$RUNNER_TEMP/gaslux-q4os"
+          mkdir -p "$EVIDENCE_DIR"
+          aria2c --max-tries=3 --retry-wait=5 --timeout=60 --connect-timeout=30 \
+            --file-allocation=none --allow-overwrite=false --auto-file-renaming=false \
+            --checksum="sha-256=$Q4OS_SHA256" -d "$work" -o "$Q4OS_ISO" \
+            "$Q4OS_URL"
+          test "$(stat -c '%s' "$work/$Q4OS_ISO")" -eq "$Q4OS_SIZE_BYTES"
+          printf 'iso=%s\nbytes=%s\nsha256=%s\ndetached_gpg=false\nrevision=%s\n' \
+            "$Q4OS_ISO" "$Q4OS_SIZE_BYTES" "$Q4OS_SHA256" "$GITHUB_SHA" \
+            > "$EVIDENCE_DIR/input.txt"
+      - name: Run disposable QEMU/KVM Q4OS native lifecycle (EFI fallback guard)
+        shell: bash
+        env:
+          EVIDENCE_DIR: ${{ runner.temp }}/gaslux-q4os/evidence
+        run: |
+          set -Eeuo pipefail
+          sudo chmod 666 /dev/kvm || true
+          python3 auto_tests/tools/gaslux_q4os_vm_lifecycle.py \
+            --iso "$RUNNER_TEMP/gaslux-q4os/$Q4OS_ISO" \
+            --sha256 "$Q4OS_SHA256" \
+            --evidence-dir "$EVIDENCE_DIR"
+      - name: Preserve bounded Q4OS lifecycle evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: q4os-native-lifecycle-evidence
+          path: ${{ runner.temp }}/gaslux-q4os/evidence/
+          if-no-files-found: ignore
+          retention-days: 14

@@ -1,0 +1,914 @@
+#!/usr/bin/env python3
+"""Disposable QEMU/KVM lifecycle harness for the Nobara 44 UEFI/GPT backend.
+
+Executes on a strictly disposable sparse QCOW2 disk (34 GiB, 32 GiB target) and
+OVMF NVRAM copy:
+  1. Real Nobara 44 live boot + Gaslux transactional install (libertix-install-main.sh)
+  2. Native ISO-free boot via installed EFI/Libertix/shimx64.efi -> grub2 + target audit
+  3. Real dracut + update-grub regeneration, optional dnf check, and reboot (distinct boot_id)
+  4. Delegated EFI/NVRAM rollback + Windows canary/SYSTEM SHA-256 preservation
+
+Never touches /dev/* host block devices or production catalogs.
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import select
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+ASSETS_LIVE = REPO_ROOT / "assets" / "live"
+NOBARA_PINNED_SHA256 = "a52d86db184c71b3ad8e407ee26019b12af4866f00691668213ad8c13d7542af"
+SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
+UUID_RE = re.compile(r"^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$")
+
+TEST_USER = "gaslux"
+TEST_PASSWORD_PLAIN = "gaslux-lab-pass"
+
+
+class LifecycleReceiptError(RuntimeError):
+    """Raised when guest serial receipts are missing, forged, echoed, or invalid."""
+
+
+def _die(msg: str) -> None:
+    raise SystemExit(f"GASLUX_NOBARA_VM_ERROR: {msg}")
+
+
+def _run(cmd: list[str], *, check: bool = True, capture: bool = False) -> subprocess.CompletedProcess:
+    return subprocess.run(
+        cmd,
+        check=check,
+        text=True,
+        stdout=subprocess.PIPE if capture else None,
+        stderr=subprocess.PIPE if capture else None,
+    )
+
+
+def _sha256_file(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as fh:
+        while chunk := fh.read(1024 * 1024):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _find_ovmf() -> tuple[Path, Path]:
+    candidates = (
+        (Path("/usr/share/OVMF/OVMF_CODE_4M.secboot.fd"), Path("/usr/share/OVMF/OVMF_VARS_4M.fd")),
+        (Path("/usr/share/OVMF/OVMF_CODE_4M.fd"), Path("/usr/share/OVMF/OVMF_VARS_4M.fd")),
+        (Path("/usr/share/OVMF/OVMF_CODE.fd"), Path("/usr/share/OVMF/OVMF_VARS.fd")),
+    )
+    for code, vars_path in candidates:
+        if code.is_file() and vars_path.is_file():
+            return code, vars_path
+    _die("OVMF firmware not installed")
+    raise AssertionError("unreachable")
+
+
+def _crypt_sha512(password: str) -> str:
+    return subprocess.check_output(
+        ["openssl", "passwd", "-6", "-salt", "gasluxlab01", password],
+        text=True,
+    ).strip()
+
+
+def parse_phase_receipt(
+    serial_text: str,
+    *,
+    phase: str,
+    expected_root_uuid: str | None = None,
+    previous_boot_id: str | None = None,
+) -> dict[str, str]:
+    """Parse strict line-anchored guest receipts, rejecting command echo or live roots."""
+    prefix = f"GASLUX_RECEIPT_{phase}_"
+    fields: dict[str, str] = {}
+    for raw_line in serial_text.splitlines():
+        line = raw_line.strip()
+        if not line.startswith(prefix):
+            continue
+        # Reject shell command echo or prompt lines containing receipt tokens.
+        if any(tok in line for tok in ("echo ", "printf ", "bash ", "$", ";", "&&")):
+            continue
+        if "=" not in line:
+            continue
+        key, val = line[len(prefix) :].split("=", 1)
+        key = key.strip()
+        val = val.strip()
+        if key in fields:
+            raise LifecycleReceiptError(
+                f"Phase {phase} contains duplicate receipt key {key!r}: {fields[key]!r} vs {val!r}"
+            )
+        fields[key] = val
+
+    if fields.get("RC") != "0":
+        raise LifecycleReceiptError(
+            f"Phase {phase} missing RC=0 receipt (got RC={fields.get('RC')!r})"
+        )
+
+    if phase in {"FIRST_BOOT", "POST_UPDATE_REBOOT"}:
+        if fields.get("OS_ID") != "nobara":
+            raise LifecycleReceiptError(f"Phase {phase} OS_ID={fields.get('OS_ID')!r} != 'nobara'")
+        if fields.get("ROOT_FSTYPE") != "ext4":
+            raise LifecycleReceiptError(
+                f"Phase {phase} ROOT_FSTYPE={fields.get('ROOT_FSTYPE')!r} != 'ext4'"
+            )
+        root_src = fields.get("ROOT_SRC", "")
+        if not root_src.startswith("/dev/") or any(
+            bad in root_src for bad in ("loop", "live", "overlay", "mapper/live")
+        ):
+            raise LifecycleReceiptError(f"Phase {phase} running from non-installed root: {root_src!r}")
+        root_uuid = fields.get("ROOT_UUID", "")
+        if not UUID_RE.fullmatch(root_uuid):
+            raise LifecycleReceiptError(f"Phase {phase} invalid ROOT_UUID: {root_uuid!r}")
+        if expected_root_uuid is not None and root_uuid != expected_root_uuid:
+            raise LifecycleReceiptError(
+                f"Phase {phase} ROOT_UUID {root_uuid} != expected {expected_root_uuid}"
+            )
+        boot_id = fields.get("BOOT_ID", "")
+        if not UUID_RE.fullmatch(boot_id):
+            raise LifecycleReceiptError(f"Phase {phase} invalid BOOT_ID: {boot_id!r}")
+        if previous_boot_id is not None and boot_id == previous_boot_id:
+            raise LifecycleReceiptError(
+                f"Phase {phase} BOOT_ID {boot_id} did not change across reboot"
+            )
+
+    return fields
+
+
+class SerialConsole:
+    """Line-buffered interactive serial runner over QEMU -serial stdio."""
+
+    def __init__(self, cmd: list[str], log_path: Path) -> None:
+        self.log_path = log_path
+        self.proc = subprocess.Popen(
+            cmd,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            bufsize=0,
+        )
+        self.buf = bytearray()
+        self.log_fh = log_path.open("wb")
+
+    def read_until(self, patterns: list[bytes], timeout_s: float) -> bytes:
+        assert self.proc.stdout is not None
+        fd = self.proc.stdout.fileno()
+        deadline = time.monotonic() + timeout_s
+        while time.monotonic() < deadline:
+            for pat in patterns:
+                idx = self.buf.find(pat)
+                if idx != -1:
+                    end = idx + len(pat)
+                    return bytes(self.buf[idx:end])
+            rlist, _, _ = select.select([fd], [], [], 0.5)
+            if rlist:
+                chunk = os.read(fd, 4096)
+                if not chunk:
+                    break
+                self.log_fh.write(chunk)
+                self.log_fh.flush()
+                self.buf.extend(chunk)
+            elif self.proc.poll() is not None:
+                break
+        raise TimeoutError(
+            f"Timed out after {timeout_s}s waiting for {patterns!r}. "
+            f"Tail:\n{self.buf[-2000:].decode('utf-8', errors='replace')}"
+        )
+
+    def sendline(self, line: str) -> None:
+        assert self.proc.stdin is not None
+        self.proc.stdin.write((line + "\n").encode("utf-8"))
+        self.proc.stdin.flush()
+
+    def clear_buf(self) -> None:
+        self.buf.clear()
+
+    def wait_exit(self, timeout_s: float = 120.0) -> int:
+        try:
+            rc = self.proc.wait(timeout=timeout_s)
+        except subprocess.TimeoutExpired:
+            self.proc.kill()
+            rc = self.proc.wait()
+        finally:
+            if self.proc.stdout is not None:
+                rest = self.proc.stdout.read()
+                if rest:
+                    self.log_fh.write(rest)
+            self.log_fh.close()
+        return rc
+
+    def close(self) -> None:
+        if self.proc.poll() is None:
+            self.proc.kill()
+            self.proc.wait()
+        if not self.log_fh.closed:
+            self.log_fh.close()
+
+
+def preflight_runner_environment(work_dir: Path) -> dict[str, object]:
+    """Verify host tools, canonical policy/schemas, and runner disk capacity."""
+    required_tools = (
+        "sgdisk",
+        "parted",
+        "mkfs.vfat",
+        "mkfs.ntfs",
+        "mmd",
+        "mcopy",
+        "grub-mkstandalone",
+        "qemu-img",
+        "qemu-system-x86_64",
+        "openssl",
+        "losetup",
+        "udevadm",
+        "mount.ntfs-3g",
+    )
+    missing_tools = [tool for tool in required_tools if shutil.which(tool) is None]
+    if missing_tools:
+        _die(f"Missing required host tools: {', '.join(missing_tools)}")
+
+    required_files = (
+        REPO_ROOT / "Scripts" / "config" / "Libertix.InstallationPolicy.json",
+        REPO_ROOT / "schemas" / "installation-plan.schema.json",
+        REPO_ROOT / "schemas" / "installation-state.schema.json",
+        ASSETS_LIVE / "libertix-installation-plan.py",
+        ASSETS_LIVE / "libertix-installation-state.py",
+        ASSETS_LIVE / "libertix_json_schema.py",
+    )
+    missing_files = [str(p.relative_to(REPO_ROOT)) for p in required_files if not p.is_file()]
+    if missing_files:
+        _die(f"Missing required repo assets: {', '.join(missing_files)}")
+
+    free_bytes = shutil.disk_usage(work_dir).free
+    min_free_bytes = 16 * (1024**3)
+    if free_bytes < min_free_bytes:
+        _die(f"Insufficient free disk space in {work_dir}: {free_bytes} < {min_free_bytes}")
+    return {"freeBytes": free_bytes, "toolsVerified": len(required_tools)}
+
+
+def build_disposable_plan_and_state(
+    *,
+    iso_name: str,
+    iso_sha256: str,
+    disk_guid: str,
+    disk_bytes: int,
+    esp_off: int,
+    esp_sz: int,
+    win_off: int,
+    win_orig_sz: int,
+    rec_off: int,
+    rec_sz: int,
+    stg_off: int,
+    stg_sz: int,
+    final_sz: int,
+    plan_id: str = "a1" * 16,
+    run_id: str = "b2" * 16,
+) -> tuple[dict, dict]:
+    """Build the exact disposable VM installation plan and state documents."""
+    plan = {
+        "schemaVersion": 4,
+        "planId": plan_id,
+        "createdAtUtc": "2026-12-23T09:00:00Z",
+        "firmware": "uefi",
+        "distribution": {
+            "id": "nobara",
+            "name": "Nobara 44",
+            "osReleaseId": "nobara",
+            "grubDisplayName": "Nobara 44 Desktop",
+            "grubIcon": "nobara",
+            "secureBootMicrosoftAuthorities": ["2011"],
+            "installerIsoFileName": iso_name,
+            "installerIsoUrl": f"https://nobara-images.nobaraproject.org/{iso_name}",
+            "installerIsoWindowsPath": f"C:\\ProgramData\\Libertix\\Downloads\\{plan_id}\\{iso_name}",
+            "installerIsoSha256": iso_sha256,
+            "liveIsoUrl": f"https://nobara-images.nobaraproject.org/{iso_name}",
+            "liveIsoSha256": iso_sha256,
+        },
+        "locale": {
+            "languageCode": "en",
+            "systemLanguage": "en_US.UTF-8",
+            "keyboardLayout": "us",
+            "keyboardVariant": "",
+            "keyboardModel": "pc105",
+            "timezone": "Etc/UTC",
+        },
+        "account": {
+            "username": TEST_USER,
+            "passwordHashWindowsPath": "C:\\ProgramData\\Libertix\\Recovery\\account-secret.env",
+            "computerName": "gaslux-nobara-lab",
+        },
+        "disk": {
+            "number": 0,
+            "uniqueId": "disk-0",
+            "partitionTableId": f"gpt:{disk_guid}",
+            "sizeBytes": disk_bytes,
+            "logicalSectorSizeBytes": 512,
+            "partitionStyle": "GPT",
+            "systemDrive": "C:",
+            "windows": {"number": 2, "offsetBytes": win_off, "sizeBytes": win_orig_sz},
+            "boot": {"number": 1, "offsetBytes": esp_off, "sizeBytes": esp_sz},
+            "recovery": {"number": 3, "offsetBytes": rec_off, "sizeBytes": rec_sz},
+            "installer": {
+                "number": 4,
+                "offsetBytes": stg_off,
+                "finalOffsetBytes": stg_off,
+                "resizeMode": "windows-online",
+                "finalSizeBytes": final_sz,
+                "stagingSizeBytes": stg_sz,
+            },
+        },
+        "features": {
+            "shareWindowsFilesInLinux": False,
+            "shareLinuxFilesInWindows": False,
+            "windowsProfilesJsonBase64": "W10=",
+            "windowsPreferenceMigration": {
+                "enabled": False,
+                "bundleFileName": None,
+                "bundleSha256": None,
+                "bundleSizeBytes": 0,
+                "wifiProfileCount": 0,
+            },
+        },
+        "runtime": {
+            "windowsBitLockerState": "FullyDecrypted",
+            "lowMemoryMode": False,
+            "bootStrategy": "uefi-boot-next",
+            "secureBootEnabled": False,
+            "trustedMicrosoftUefiAuthorities": ["2011"],
+            "recoveryRootWindows": "C:\\ProgramData\\Libertix\\Recovery",
+            "recoveryRunId": run_id,
+        },
+    }
+    state = {
+        "schemaVersion": 1,
+        "planId": plan_id,
+        "revision": 1,
+        "status": "running",
+        "phase": "live",
+        "activeStep": None,
+        "completedSteps": [
+            "windows.preflight-verified",
+            "windows.artifacts-verified",
+            "windows.recovery-armed",
+            "windows.system-volume-shrunk",
+            "windows.installer-partition-created",
+            "windows.live-media-prepared",
+            "windows.temporary-boot-prepared",
+        ],
+        "compensatedSteps": [],
+        "failure": None,
+        "updatedAtUtc": "2026-12-23T09:00:00Z",
+    }
+    return plan, state
+
+
+def _create_disposable_target_qcow2(
+    work: Path,
+    iso_path: Path,
+    iso_sha256: str,
+    password_hash: str,
+) -> dict:
+    raw_disk = work / "target.raw"
+    qcow2_disk = work / "target.qcow2"
+    gib = 1024**3
+    disk_bytes = 35 * gib
+    _run(["truncate", "-s", str(disk_bytes), str(raw_disk)])
+    _run([
+        "sgdisk",
+        "--zap-all",
+        "--new=1:2048:+256M", "--typecode=1:EF00", "--change-name=1:ESP",
+        "--new=2:2097152:+1G", "--typecode=2:0700", "--change-name=2:Windows",
+        "--new=3:71303168:+64M", "--typecode=3:0700", "--change-name=3:WinRE",
+        "--new=4:4194304:+8G", "--typecode=4:0700", "--change-name=4:LIBERTIXSTG",
+        str(raw_disk),
+    ])
+
+    sgdisk_info = _run(["sgdisk", "-p", str(raw_disk)], capture=True).stdout
+    guid_match = re.search(r"Disk identifier \(GUID\):\s*([0-9A-Fa-f-]+)", sgdisk_info)
+    if not guid_match:
+        _die("Could not read disposable GPT disk GUID")
+    disk_guid = guid_match.group(1).lower()
+
+    def _part_extent(part_num: int) -> tuple[int, int]:
+        out = _run(["parted", "-sm", str(raw_disk), "unit", "B", "print"], capture=True).stdout
+        for line in out.splitlines():
+            cols = line.split(":")
+            if cols[0] == str(part_num):
+                start = int(cols[1].rstrip("B"))
+                size = int(cols[3].rstrip("B"))
+                return start, size
+        _die(f"Missing partition {part_num} extent")
+        raise AssertionError("unreachable")
+
+    esp_off, esp_sz = _part_extent(1)
+    win_off, _win_shrunk_sz = _part_extent(2)
+    rec_off, rec_sz = _part_extent(3)
+    stg_off, stg_sz = _part_extent(4)
+    # Windows was shrunk online from 33 GiB (1 GiB..34 GiB) to 1 GiB, leaving
+    # 8 GiB FAT32 staging at 2 GiB that expands to 32 GiB ext4 (2 GiB..34 GiB).
+    win_orig_sz = 33 * gib
+    final_sz = 32 * gib
+
+    plan_id = "a1" * 16
+    run_id = "b2" * 16
+    plan, state = build_disposable_plan_and_state(
+        iso_name=iso_path.name,
+        iso_sha256=iso_sha256,
+        disk_guid=disk_guid,
+        disk_bytes=disk_bytes,
+        esp_off=esp_off,
+        esp_sz=esp_sz,
+        win_off=win_off,
+        win_orig_sz=win_orig_sz,
+        rec_off=rec_off,
+        rec_sz=rec_sz,
+        stg_off=stg_off,
+        stg_sz=stg_sz,
+        final_sz=final_sz,
+        plan_id=plan_id,
+        run_id=run_id,
+    )
+
+    plan_file = work / "installation-plan.json"
+    state_file = work / "installation-state.json"
+    plan_file.write_text(json.dumps(plan, indent=2), encoding="utf-8")
+    state_file.write_text(json.dumps(state, indent=2), encoding="utf-8")
+
+    env = os.environ.copy()
+    env["GASLUX_EXPERIMENTAL_NOBARA_BACKEND"] = "1"
+    subprocess.run(
+        ["python3", str(ASSETS_LIVE / "libertix-installation-plan.py"), "validate", str(plan_file)],
+        check=True,
+        env=env,
+    )
+    subprocess.run(
+        ["python3", str(ASSETS_LIVE / "libertix-installation-state.py"), "validate", str(state_file)],
+        check=True,
+    )
+
+    loop_dev = _run(["sudo", "losetup", "-fP", "--show", str(raw_disk)], capture=True).stdout.strip()
+    win_system_sha = ""
+    win_canary_sha = ""
+    win_bootmgfw_sha = ""
+    try:
+        _run(["sudo", "udevadm", "settle"])
+        p1, p2, p3, p4 = f"{loop_dev}p1", f"{loop_dev}p2", f"{loop_dev}p3", f"{loop_dev}p4"
+        _run(["sudo", "mkfs.vfat", "-F", "32", "-n", "ESP", p1])
+        _run(["sudo", "mkfs.ntfs", "-F", "-Q", "-L", "Windows", p2])
+        _run(["sudo", "mkfs.ntfs", "-F", "-Q", "-L", "WinRE", p3])
+        _run(["sudo", "mkfs.vfat", "-F", "32", "-n", "LIBERTIXSTG", p4])
+
+        mnt = work / "mnt"
+        mnt.mkdir(parents=True, exist_ok=True)
+
+        _run(["sudo", "mount", p1, str(mnt)])
+        try:
+            _run(["sudo", "mkdir", "-p", str(mnt / "EFI/Microsoft/Boot")])
+            bootmgfw_file = mnt / "EFI/Microsoft/Boot/bootmgfw.efi"
+            _run(["sudo", "bash", "-c", f"printf 'MZ_SYNTHETIC_BOOTMGFW' > '{bootmgfw_file}'"])
+            _run(["sudo", "bash", "-c", f"printf 'SYNTHETIC_BCD' > '{mnt}/EFI/Microsoft/Boot/BCD'"])
+            win_bootmgfw_sha = _sha256_file(bootmgfw_file)
+        finally:
+            _run(["sudo", "umount", str(mnt)])
+
+        _run(["sudo", "mount", "-t", "ntfs-3g", p2, str(mnt)])
+        try:
+            _run(["sudo", "mkdir", "-p", str(mnt / "Windows/System32/config"), str(mnt / "ProgramData/Libertix/Recovery")])
+            sys_file = mnt / "Windows/System32/config/SYSTEM"
+            canary_file = mnt / "Windows/gaslux-canary.txt"
+            secret_file = mnt / "ProgramData/Libertix/Recovery/account-secret.env"
+            _run(["sudo", "bash", "-c", f"printf 'GASLUX_SYNTHETIC_SYSTEM_HIVE_V1' > '{sys_file}'"])
+            _run(["sudo", "bash", "-c", f"printf 'GASLUX_NOBARA_WINDOWS_CANARY_V1' > '{canary_file}'"])
+            _run(["sudo", "bash", "-c", f"printf '%s\\n' '{password_hash}' > '{secret_file}'"])
+            win_system_sha = _sha256_file(sys_file)
+            win_canary_sha = _sha256_file(canary_file)
+        finally:
+            _run(["sudo", "umount", str(mnt)])
+
+        _run(["sudo", "mount", p4, str(mnt)])
+        try:
+            _run(["sudo", "cp", str(plan_file), str(mnt / "installation-plan.json")])
+            _run(["sudo", "cp", str(state_file), str(mnt / "installation-state.json")])
+        finally:
+            _run(["sudo", "umount", str(mnt)])
+    finally:
+        _run(["sudo", "losetup", "-d", loop_dev])
+
+    _run(["qemu-img", "convert", "-f", "raw", "-O", "qcow2", str(raw_disk), str(qcow2_disk)])
+    raw_disk.unlink()
+
+    return {
+        "qcow2": qcow2_disk,
+        "plan_id": plan_id,
+        "run_id": run_id,
+        "disk_guid": disk_guid,
+        "win_system_sha": win_system_sha,
+        "win_canary_sha": win_canary_sha,
+        "win_bootmgfw_sha": win_bootmgfw_sha,
+    }
+
+
+def _create_seed_and_live_boot_media(
+    work: Path,
+    run_id: str,
+    win_bootmgfw_sha: str,
+) -> tuple[Path, Path]:
+    seed_img = work / "seed.img"
+    _run(["truncate", "-s", "32M", str(seed_img)])
+    _run(["mkfs.vfat", "-F", "32", "-n", "GASLUXSEED", str(seed_img)])
+    _run(["mmd", "-i", str(seed_img), "::/live", "::/live/schemas", "::/live/pydeps", "::/scripts"])
+    for item in sorted(ASSETS_LIVE.iterdir()):
+        if item.is_file():
+            _run(["mcopy", "-i", str(seed_img), str(item), f"::/live/{item.name}"])
+    for schema_name in ("installation-plan.schema.json", "installation-state.schema.json"):
+        schema_path = REPO_ROOT / "schemas" / schema_name
+        if schema_path.is_file():
+            _run(["mcopy", "-i", str(seed_img), str(schema_path), f"::/live/schemas/{schema_name}"])
+    policy_path = REPO_ROOT / "Scripts" / "config" / "Libertix.InstallationPolicy.json"
+    if policy_path.is_file():
+        _run(["mcopy", "-i", str(seed_img), str(policy_path), "::/live/Libertix.InstallationPolicy.json"])
+
+    pydeps_dir = work / "pydeps"
+    pydeps_dir.mkdir(parents=True, exist_ok=True)
+    _run([
+        sys.executable, "-m", "pip", "install", "--quiet",
+        "--target", str(pydeps_dir), "jsonschema==4.17.3",
+    ])
+    for entry in sorted(pydeps_dir.iterdir()):
+        _run(["mcopy", "-s", "-i", str(seed_img), str(entry), "::/live/pydeps/"])
+
+    scripts_dir = work / "guest-scripts"
+    scripts_dir.mkdir(parents=True, exist_ok=True)
+
+    p1_script = scripts_dir / "phase1-install.sh"
+    p1_script.write_text(
+        "#!/bin/bash\n"
+        "set -uo pipefail\n"
+        "mkdir -p /usr/local/lib/libertix\n"
+        "cp -rf /mnt/seed/live/* /usr/local/lib/libertix/\n"
+        "chmod +x /usr/local/lib/libertix/*.sh /usr/local/lib/libertix/*.py\n"
+        "export PYTHONPATH=\"/usr/local/lib/libertix/pydeps${PYTHONPATH:+:$PYTHONPATH}\"\n"
+        "mkdir -p /mnt/chk && mount -o ro LABEL=LIBERTIXSTG /mnt/chk && {\n"
+        "  GASLUX_EXPERIMENTAL_NOBARA_BACKEND=1 /usr/local/lib/libertix/libertix-installation-plan.py validate /mnt/chk/installation-plan.json || true\n"
+        "  /usr/local/lib/libertix/libertix-installation-state.py validate /mnt/chk/installation-state.json || true\n"
+        "  umount /mnt/chk\n"
+        "}\n"
+        "GASLUX_EXPERIMENTAL_NOBARA_BACKEND=1 \\\n"
+        "GASLUX_NOBARA_LAB_VM_WRITE_OPT_IN=1 \\\n"
+        "GASLUX_LAB_SYNTHETIC_ESP=1 \\\n"
+        "GASLUX_NOBARA_SERIAL_CONSOLE=1 \\\n"
+        "GASLUX_ISO_SOURCE_OVERRIDE=/dev/disk/by-id/virtio-GASLUXISO \\\n"
+        "LIBERTIX_FIRMWARE_MODE=uefi \\\n"
+        "bash /usr/local/lib/libertix/libertix-install-main.sh\n"
+        "rc=$?\n"
+        "echo \"GASLUX_RECEIPT_INSTALL_RC=$rc\"\n"
+        "exit \"$rc\"\n",
+        encoding="utf-8",
+    )
+
+    p2_script = scripts_dir / "phase2-audit.sh"
+    p2_script.write_text(
+        "#!/bin/bash\n"
+        "set -euo pipefail\n"
+        "os_id=$(awk -F= '$1==\"ID\"{gsub(/\"/,\"\",$2); print $2}' /etc/os-release)\n"
+        "root_src=$(findmnt -n -o SOURCE /)\n"
+        "root_fstype=$(findmnt -n -o FSTYPE /)\n"
+        "root_uuid=$(findmnt -n -o UUID /)\n"
+        "boot_id=$(cat /proc/sys/kernel/random/boot_id)\n"
+        "esp_dev=$(findmnt -n -o SOURCE /boot/efi)\n"
+        "esp_uuid=$(blkid -s UUID -o value \"$esp_dev\")\n"
+        "efibootmgr -v\n"
+        "test -f /boot/efi/EFI/Libertix/shimx64.efi\n"
+        "test -f /boot/efi/EFI/Libertix/grubx64.efi\n"
+        "test -f /boot/efi/EFI/Libertix/grub.cfg\n"
+        "test -f /boot/efi/EFI/Libertix/.libertix-owner\n"
+        "test ! -e /home/liveuser\n"
+        "PYTHONPATH=/usr/local/lib/libertix python3 - <<PY\n"
+        "from pathlib import Path\n"
+        "from gaslux_candidate_target_audit import audit_candidate_target\n"
+        "audit_candidate_target(\n"
+        "    root=Path('/'), distribution_id='nobara', backend='nobara-calamares',\n"
+        f"    run_id='{run_id}', expected_root_uuid='$root_uuid', firmware_layout='uefi/gpt',\n"
+        f"    esp_uuid='$esp_uuid', windows_loader_sha256='{win_bootmgfw_sha}'\n"
+        ")\n"
+        "PY\n"
+        "echo \"GASLUX_RECEIPT_FIRST_BOOT_OS_ID=$os_id\"\n"
+        "echo \"GASLUX_RECEIPT_FIRST_BOOT_ROOT_SRC=$root_src\"\n"
+        "echo \"GASLUX_RECEIPT_FIRST_BOOT_ROOT_FSTYPE=$root_fstype\"\n"
+        "echo \"GASLUX_RECEIPT_FIRST_BOOT_ROOT_UUID=$root_uuid\"\n"
+        "echo \"GASLUX_RECEIPT_FIRST_BOOT_BOOT_ID=$boot_id\"\n"
+        "echo \"GASLUX_RECEIPT_FIRST_BOOT_RC=0\"\n",
+        encoding="utf-8",
+    )
+
+    p3_script = scripts_dir / "phase3-update.sh"
+    p3_script.write_text(
+        "#!/bin/bash\n"
+        "set -uo pipefail\n"
+        "dracut -f && /usr/local/sbin/update-grub\n"
+        "regen_rc=$?\n"
+        "echo \"GASLUX_RECEIPT_REGEN_RC=$regen_rc\"\n"
+        "pkg_status='SKIPPED_OFFLINE'\n"
+        "pkg_before=$(rpm -q nobara-release 2>/dev/null || echo unknown)\n"
+        "pkg_after=\"$pkg_before\"\n"
+        "if dnf -q makecache --setopt=retries=1 --setopt=timeout=10 >/dev/null 2>&1; then\n"
+        "  if dnf -y upgrade --setopt=retries=1 --setopt=timeout=15 nobara-release >/dev/null 2>&1; then\n"
+        "    pkg_after=$(rpm -q nobara-release 2>/dev/null || echo unknown)\n"
+        "    if [ \"$pkg_after\" != \"$pkg_before\" ]; then\n"
+        "      pkg_status='PASS_VERSION_CHANGED'\n"
+        "    else\n"
+        "      pkg_status='PASS_NO_VERSION_CHANGE'\n"
+        "    fi\n"
+        "  else\n"
+        "    pkg_status='FAIL'\n"
+        "  fi\n"
+        "fi\n"
+        "echo \"GASLUX_RECEIPT_PKG_BEFORE=$pkg_before\"\n"
+        "echo \"GASLUX_RECEIPT_PKG_AFTER=$pkg_after\"\n"
+        "echo \"GASLUX_RECEIPT_PKG_UPDATE=$pkg_status\"\n"
+        "exit \"$regen_rc\"\n",
+        encoding="utf-8",
+    )
+
+    p4_script = scripts_dir / "phase4-reboot-and-rollback.sh"
+    p4_script.write_text(
+        "#!/bin/bash\n"
+        "set -euo pipefail\n"
+        "os_id=$(awk -F= '$1==\"ID\"{gsub(/\"/,\"\",$2); print $2}' /etc/os-release)\n"
+        "root_src=$(findmnt -n -o SOURCE /)\n"
+        "root_fstype=$(findmnt -n -o FSTYPE /)\n"
+        "root_uuid=$(findmnt -n -o UUID /)\n"
+        "boot_id=$(cat /proc/sys/kernel/random/boot_id)\n"
+        "test -f /boot/efi/EFI/Libertix/grub.cfg\n"
+        "test -f /boot/efi/EFI/Libertix/.libertix-owner\n"
+        "echo \"GASLUX_RECEIPT_POST_UPDATE_REBOOT_OS_ID=$os_id\"\n"
+        "echo \"GASLUX_RECEIPT_POST_UPDATE_REBOOT_ROOT_SRC=$root_src\"\n"
+        "echo \"GASLUX_RECEIPT_POST_UPDATE_REBOOT_ROOT_FSTYPE=$root_fstype\"\n"
+        "echo \"GASLUX_RECEIPT_POST_UPDATE_REBOOT_ROOT_UUID=$root_uuid\"\n"
+        "echo \"GASLUX_RECEIPT_POST_UPDATE_REBOOT_BOOT_ID=$boot_id\"\n"
+        "echo \"GASLUX_RECEIPT_POST_UPDATE_REBOOT_RC=0\"\n"
+        "esp_dev=$(findmnt -n -o SOURCE /boot/efi)\n"
+        "esp_pk=$(lsblk -dnro PKNAME \"$esp_dev\")\n"
+        "esp_num=$(cat /sys/class/block/$(basename \"$esp_dev\")/partition)\n"
+        "esp_guid=$(blkid -s PARTUUID -o value \"$esp_dev\" | tr '[:upper:]' '[:lower:]')\n"
+        "INSTALLATION_PLAN_PATH=/etc/libertix/installation-plan.json DISK=\"/dev/$esp_pk\" WINDOWS_DISK=\"/dev/$esp_pk\" GASLUX_NOBARA_LAB_VM_WRITE_OPT_IN=1 bash /usr/local/lib/libertix/gaslux-nobara-efi-adapter.sh \\\n"
+        "  --rollback-lab-vm --esp-mount /boot/efi --root-uuid \"$root_uuid\" \\\n"
+        f"  --recovery-run-id {run_id} --esp-num \"$esp_num\" --esp-guid \"$esp_guid\"\n"
+        "test ! -e /boot/efi/EFI/Libertix\n"
+        "efibootmgr -v | grep -Fq 'Windows Boot Manager'\n"
+        "echo \"GASLUX_RECEIPT_ROLLBACK_RC=0\"\n",
+        encoding="utf-8",
+    )
+
+    for s in (p1_script, p2_script, p3_script, p4_script):
+        _run(["mcopy", "-i", str(seed_img), str(s), f"::/scripts/{s.name}"])
+
+    grub_cfg = work / "live-boot-grub.cfg"
+    grub_cfg.write_text(
+        "serial --unit=0 --speed=115200 --word=8 --parity=no --stop=1\n"
+        "terminal_input serial\n"
+        "terminal_output serial\n"
+        "set timeout=0\n"
+        "set default=0\n"
+        "menuentry 'Gaslux Nobara 44 Lab Live' {\n"
+        "  insmod iso9660\n"
+        "  insmod part_gpt\n"
+        "  insmod search_fs_file\n"
+        "  search --no-floppy --file --set=source /images/pxeboot/vmlinuz\n"
+        "  linux ($source)/images/pxeboot/vmlinuz root=live:LABEL=Nobara-44 rd.live.image ro "
+        "console=tty0 console=ttyS0,115200n8 systemd.unit=multi-user.target "
+        "systemd.wants=serial-getty@ttyS0.service\n"
+        "  initrd ($source)/images/pxeboot/initrd.img\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    boot_efi = work / "BOOTX64.EFI"
+    _run(["grub-mkstandalone", "--format=x86_64-efi", f"--output={boot_efi}", f"boot/grub/grub.cfg={grub_cfg}"])
+
+    efi_disk = work / "live-efi-disk.img"
+    efi_part = work / "live-efi-part.img"
+    _run(["truncate", "-s", "128M", str(efi_disk)])
+    _run(["sgdisk", "--zap-all", "--new=1:2048:+64M", "--typecode=1:EF00", "--change-name=1:GASLUXLIVE", str(efi_disk)])
+    _run(["truncate", "-s", "64M", str(efi_part)])
+    _run(["mkfs.vfat", "-F", "32", "-n", "GASLUXLIVE", str(efi_part)])
+    _run(["mmd", "-i", str(efi_part), "::/EFI", "::/EFI/BOOT"])
+    _run(["mcopy", "-i", str(efi_part), str(boot_efi), "::/EFI/BOOT/BOOTX64.EFI"])
+    _run(["dd", f"if={efi_part}", f"of={efi_disk}", "bs=512", "seek=2048", "conv=notrunc", "status=none"])
+    return seed_img, efi_disk
+
+
+def run_lifecycle(iso_path: Path, expected_sha256: str, evidence_dir: Path) -> dict:
+    if str(iso_path).startswith("/dev/") or iso_path.is_symlink() or not iso_path.is_file():
+        _die(f"Unsafe ISO path: {iso_path}")
+    if not SHA256_RE.fullmatch(expected_sha256):
+        _die("Invalid expected SHA-256")
+    actual_sha = _sha256_file(iso_path)
+    if actual_sha != expected_sha256:
+        _die(f"ISO SHA-256 mismatch: expected {expected_sha256}, got {actual_sha}")
+
+    ovmf_code, ovmf_vars = _find_ovmf()
+    kvm_ok = os.access("/dev/kvm", os.R_OK | os.W_OK)
+    accel = "kvm" if kvm_ok else "tcg,thread=multi"
+    cpu = "host" if kvm_ok else "max"
+
+    work = Path(tempfile.mkdtemp(prefix="gaslux-nobara-lifecycle-"))
+    evidence_dir.mkdir(parents=True, exist_ok=True)
+    preflight_runner_environment(work)
+    results: dict = {
+        "distributionId": "nobara",
+        "isoSha256": actual_sha,
+        "kvmAccelerated": kvm_ok,
+        "phases": {},
+    }
+
+    try:
+        nvram = work / "nvram.fd"
+        shutil.copy2(ovmf_vars, nvram)
+        password_hash = _crypt_sha512(TEST_PASSWORD_PLAIN)
+        disk_info = _create_disposable_target_qcow2(work, iso_path, actual_sha, password_hash)
+        seed_img, live_efi_disk = _create_seed_and_live_boot_media(
+            work, disk_info["run_id"], disk_info["win_bootmgfw_sha"]
+        )
+        qcow2 = disk_info["qcow2"]
+
+        # ---------------- PHASE 1: Real Live Boot + Real Gaslux Install ----------------
+        p1_cmd = [
+            "qemu-system-x86_64",
+            "-machine", "q35",
+            "-accel", accel, "-cpu", cpu, "-smp", "4" if kvm_ok else "2", "-m", "4096",
+            "-display", "none", "-monitor", "none", "-no-reboot", "-net", "none",
+            "-drive", f"if=pflash,format=raw,readonly=on,file={ovmf_code}",
+            "-drive", f"if=pflash,format=raw,file={nvram}",
+            "-drive", f"if=none,id=targetdisk,file={qcow2},format=qcow2",
+            "-device", "virtio-blk-pci,drive=targetdisk,bootindex=3",
+            "-drive", f"if=none,id=liveefi,file={live_efi_disk},format=raw,readonly=on",
+            "-device", "virtio-blk-pci,drive=liveefi,bootindex=1",
+            "-drive", f"if=none,id=labiso,file={iso_path},format=raw,readonly=on",
+            "-device", "virtio-blk-pci,drive=labiso,bootindex=2,serial=GASLUXISO",
+            "-drive", f"if=none,id=seeddisk,file={seed_img},format=raw,readonly=on",
+            "-device", "virtio-blk-pci,drive=seeddisk",
+            "-serial", "stdio",
+        ]
+        p1_log = evidence_dir / "phase1-install.serial.log"
+        c1 = SerialConsole(p1_cmd, p1_log)
+        try:
+            c1.read_until([b"localhost-live login:"], timeout_s=300 if kvm_ok else 600)
+            c1.sendline("liveuser")
+            c1.read_until([b"$ ", b"# ", b"Password:"], timeout_s=30)
+            c1.clear_buf()
+            c1.sendline("sudo -i")
+            c1.read_until([b"# "], timeout_s=30)
+            c1.clear_buf()
+            c1.sendline("mkdir -p /mnt/seed && mount -o ro LABEL=GASLUXSEED /mnt/seed && bash /mnt/seed/scripts/phase1-install.sh")
+            c1.read_until([b"GASLUX_RECEIPT_INSTALL_RC="], timeout_s=1200 if kvm_ok else 1800)
+            time.sleep(1)
+            c1.sendline("poweroff -f")
+            c1.wait_exit(timeout_s=60)
+        finally:
+            c1.close()
+        parse_phase_receipt(p1_log.read_text(errors="replace"), phase="INSTALL")
+        results["phases"]["install"] = {"status": "PASS"}
+
+        # ---------------- PHASE 2 & 3: Native ISO-Free Boot + Audit + Regen/Update ----------------
+        p2_cmd = [
+            "qemu-system-x86_64",
+            "-machine", "q35",
+            "-accel", accel, "-cpu", cpu, "-smp", "4" if kvm_ok else "2", "-m", "4096",
+            "-display", "none", "-monitor", "none", "-no-reboot",
+            "-netdev", "user,id=net0", "-device", "virtio-net-pci,netdev=net0",
+            "-drive", f"if=pflash,format=raw,readonly=on,file={ovmf_code}",
+            "-drive", f"if=pflash,format=raw,file={nvram}",
+            "-drive", f"if=none,id=targetdisk,file={qcow2},format=qcow2",
+            "-device", "virtio-blk-pci,drive=targetdisk,bootindex=1",
+            "-drive", f"if=none,id=seeddisk,file={seed_img},format=raw,readonly=on",
+            "-device", "virtio-blk-pci,drive=seeddisk",
+            "-serial", "stdio",
+        ]
+        p2_log = evidence_dir / "phase2-first-boot.serial.log"
+        c2 = SerialConsole(p2_cmd, p2_log)
+        try:
+            c2.read_until([b"login:"], timeout_s=240 if kvm_ok else 480)
+            c2.sendline(TEST_USER)
+            c2.read_until([b"Password:"], timeout_s=30)
+            c2.sendline(TEST_PASSWORD_PLAIN)
+            c2.read_until([b"$ ", b"# "], timeout_s=30)
+            c2.clear_buf()
+            c2.sendline(f"echo '{TEST_PASSWORD_PLAIN}' | sudo -S -v && sudo -i")
+            c2.read_until([b"# "], timeout_s=30)
+            c2.clear_buf()
+            c2.sendline("mkdir -p /mnt/seed && mount -o ro LABEL=GASLUXSEED /mnt/seed && bash /mnt/seed/scripts/phase2-audit.sh")
+            c2.read_until([b"GASLUX_RECEIPT_FIRST_BOOT_RC="], timeout_s=90)
+            time.sleep(0.5)
+
+            c2.clear_buf()
+            c2.sendline("bash /mnt/seed/scripts/phase3-update.sh")
+            c2.read_until([b"GASLUX_RECEIPT_PKG_UPDATE="], timeout_s=300)
+            time.sleep(0.5)
+            c2.sendline("poweroff -f")
+            c2.wait_exit(timeout_s=60)
+        finally:
+            c2.close()
+
+        p2_text = p2_log.read_text(errors="replace")
+        p2_receipt = parse_phase_receipt(p2_text, phase="FIRST_BOOT")
+        regen_receipt = parse_phase_receipt(p2_text, phase="REGEN")
+        m_pkg = re.search(r"^GASLUX_RECEIPT_PKG_UPDATE=(\S+)\s*$", p2_text, re.MULTILINE)
+        pkg_status = m_pkg.group(1) if m_pkg else "UNKNOWN"
+        boot_id_1 = p2_receipt["BOOT_ID"]
+        root_uuid = p2_receipt["ROOT_UUID"]
+        results["phases"]["linux_first_boot"] = {
+            "status": "PASS",
+            "bootId": boot_id_1,
+            "rootUuid": root_uuid,
+            "rootSrc": p2_receipt["ROOT_SRC"],
+        }
+        results["phases"]["initramfs_grub_regen"] = {"status": "PASS" if regen_receipt["RC"] == "0" else "FAIL"}
+        results["phases"]["package_update"] = {"status": pkg_status}
+
+        # ---------------- PHASE 4: Post-Update Reboot + Delegated EFI Rollback ----------------
+        p3_log = evidence_dir / "phase3-update-reboot.serial.log"
+        c3 = SerialConsole(p2_cmd, p3_log)
+        try:
+            c3.read_until([b"login:"], timeout_s=240 if kvm_ok else 480)
+            c3.sendline(TEST_USER)
+            c3.read_until([b"Password:"], timeout_s=30)
+            c3.sendline(TEST_PASSWORD_PLAIN)
+            c3.read_until([b"$ ", b"# "], timeout_s=30)
+            c3.clear_buf()
+            c3.sendline(f"echo '{TEST_PASSWORD_PLAIN}' | sudo -S -v && sudo -i")
+            c3.read_until([b"# "], timeout_s=30)
+            c3.clear_buf()
+            c3.sendline("mkdir -p /mnt/seed && mount -o ro LABEL=GASLUXSEED /mnt/seed && bash /mnt/seed/scripts/phase4-reboot-and-rollback.sh")
+            c3.read_until([b"GASLUX_RECEIPT_ROLLBACK_RC="], timeout_s=90)
+            time.sleep(0.5)
+            c3.sendline("poweroff -f")
+            c3.wait_exit(timeout_s=60)
+        finally:
+            c3.close()
+
+        p3_text = p3_log.read_text(errors="replace")
+        p3_receipt = parse_phase_receipt(
+            p3_text,
+            phase="POST_UPDATE_REBOOT",
+            expected_root_uuid=root_uuid,
+            previous_boot_id=boot_id_1,
+        )
+        rb_receipt = parse_phase_receipt(p3_text, phase="ROLLBACK")
+        results["phases"]["post_update_reboot"] = {"status": "PASS", "bootId": p3_receipt["BOOT_ID"]}
+        results["phases"]["efi_rollback"] = {"status": "PASS" if rb_receipt["RC"] == "0" else "FAIL"}
+        results["phases"]["full_uninstall"] = {"status": "NOT_TESTED_IN_LAB_SCRIPT"}
+
+        # Offline host-side verification of Windows partition canary + SYSTEM hive on target.qcow2
+        raw_verify = work / "verify.raw"
+        _run(["qemu-img", "convert", "-f", "qcow2", "-O", "raw", str(qcow2), str(raw_verify)])
+        loop_dev = _run(["sudo", "losetup", "-fP", "--show", str(raw_verify)], capture=True).stdout.strip()
+        try:
+            _run(["sudo", "udevadm", "settle"])
+            mnt = work / "mnt-verify"
+            mnt.mkdir(parents=True, exist_ok=True)
+            _run(["sudo", "mount", "-t", "ntfs-3g", "-o", "ro", f"{loop_dev}p2", str(mnt)])
+            try:
+                sys_after = _sha256_file(mnt / "Windows/System32/config/SYSTEM")
+                canary_after = _sha256_file(mnt / "Windows/gaslux-canary.txt")
+                if sys_after != disk_info["win_system_sha"] or canary_after != disk_info["win_canary_sha"]:
+                    _die("Windows partition files modified during Nobara lifecycle!")
+            finally:
+                _run(["sudo", "umount", str(mnt)])
+        finally:
+            _run(["sudo", "losetup", "-d", loop_dev])
+            raw_verify.unlink(missing_ok=True)
+
+        results["phases"]["windows_fixture_integrity"] = {"status": "PASS"}
+        results["phases"]["genuine_windows_boot"] = {
+            "status": "BLOCKED",
+            "reason": "Requires private Windows 11 base media in main environment gaslux-private-windows-media",
+        }
+        (evidence_dir / "nobara-lifecycle-report.json").write_text(
+            json.dumps(results, indent=2), encoding="utf-8"
+        )
+        return results
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Nobara 44 disposable QEMU/KVM lifecycle harness")
+    parser.add_argument("--iso", type=Path, required=True)
+    parser.add_argument("--sha256", required=True)
+    parser.add_argument("--evidence-dir", type=Path, required=True)
+    args = parser.parse_args()
+    report = run_lifecycle(args.iso, args.sha256, args.evidence_dir)
+    print(json.dumps(report, indent=2))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

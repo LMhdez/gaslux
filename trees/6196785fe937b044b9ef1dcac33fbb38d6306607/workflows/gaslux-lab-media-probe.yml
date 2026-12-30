@@ -1,0 +1,84 @@
+name: Gaslux candidate media probes (read-only)
+
+on:
+  push:
+    branches:
+      - dev
+      - feature/multidistro-lab-media-probe
+      - feature/popos-native-preflight
+      - feature/bazzite-atomic-preflight
+      - feature/q4os-native-preflight
+<<<<<<< HEAD
+      - feature/q4os-ovmf-verified-virtio-live
+      - feature/q4os-verified-calamares-target-lab
+      - feature/q4os-native-grub-reboot-lab
+      - feature/q4os-native-hook-source-audit
+      - feature/q4os-owned-hook-guest-lab
+      - feature/q4os-calamares-transaction-profile-lab
+      - feature/q4os-calamares-gui-launch-lab
+=======
+      - integration/mint-zorin-bazzite-guards-20261117
+>>>>>>> origin/dev
+  pull_request:
+    paths:
+      - 'assets/live/configure-target-main.sh'
+      - 'assets/live/gaslux_candidate_handoff.py'
+      - 'assets/live/gaslux_candidate_target_audit.py'
+      - 'assets/live/gaslux_backend_provisioning.py'
+      - 'auto_tests/tests/test_candidate_handoff.py'
+      - 'auto_tests/tests/test_candidate_target_audit.py'
+      - 'auto_tests/tests/test_backend_provisioning.py'
+      - 'assets/live/gaslux_*probe.py'
+      - 'assets/live/gaslux_*preflight.py'
+      - 'auto_tests/tests/test_*preflight.py'
+      - 'auto_tests/tests/test_candidate_live_boot_transport.py'
+      - 'auto_tests/tests/test_lab_media_probe.py'
+      - '.github/workflows/gaslux-lab-media-probe.yml'
+      - 'auto_tests/tests/test_q4os_calamares_probe.py'
+      - 'assets/live/gaslux_q4os_calamares_policy.py'
+      - 'assets/live/gaslux_q4os_hook_policy.py'
+      - 'assets/live/gaslux_q4os_calamares_inert_profile.py'
+      - 'auto_tests/tests/test_q4os_calamares_inert_profile.py'
+      - 'auto_tests/tests/test_q4os_calamares_gui_lab.py'
+      - 'auto_tests/tests/test_q4os_vnc_visual_gate.py'
+      - 'auto_tests/tools/gaslux_q4os_vnc_visual_gate.py'
+      - 'auto_tests/tools/gaslux_q4os_calamares_gui_laboratory.sh'
+      - 'auto_tests/tests/test_q4os_calamares_policy.py'
+      - 'auto_tests/tests/test_q4os_installed_root_lab.py'
+      - 'auto_tests/tools/gaslux_q4os_installed_root_lab.sh'
+      - 'auto_tests/tools/gaslux_q4os_native_grub_guest.sh'
+      - 'auto_tests/tests/test_q4os_native_grub_guest.py'
+      - 'auto_tests/tools/gaslux_q4os_owned_hooks_guest.sh'
+      - 'auto_tests/tests/test_q4os_owned_hooks_guest.py'
+
+permissions:
+  contents: read
+
+jobs:
+  read-only-contracts:
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install test and lint dependencies
+        run: python -m pip install pytest ruff cryptography pyyaml Pillow
+      - name: Read-only probe syntax, lint and negative tests
+        run: |
+          bash -n assets/live/configure-target-main.sh
+          shopt -s nullglob
+<<<<<<< HEAD
+          sources=(assets/live/gaslux_lab_media_probe.py assets/live/gaslux_candidate_handoff.py assets/live/gaslux_candidate_target_audit.py assets/live/gaslux_q4os_calamares_policy.py assets/live/gaslux_q4os_hook_policy.py assets/live/gaslux_q4os_calamares_inert_profile.py auto_tests/tools/gaslux_q4os_vnc_visual_gate.py assets/live/gaslux_*preflight.py)
+          tests=(auto_tests/tests/test_lab_media_probe.py auto_tests/tests/test_candidate_handoff.py auto_tests/tests/test_candidate_target_audit.py auto_tests/tests/test_*preflight.py auto_tests/tests/test_candidate_live_boot_transport.py auto_tests/tests/test_q4os_calamares_probe.py auto_tests/tests/test_q4os_calamares_policy.py auto_tests/tests/test_q4os_installed_root_lab.py auto_tests/tests/test_q4os_native_grub_guest.py auto_tests/tests/test_q4os_owned_hooks_guest.py auto_tests/tests/test_q4os_calamares_inert_profile.py auto_tests/tests/test_q4os_calamares_gui_lab.py auto_tests/tests/test_q4os_vnc_visual_gate.py)
+=======
+          sources=(assets/live/gaslux_lab_media_probe.py assets/live/gaslux_candidate_handoff.py assets/live/gaslux_candidate_target_audit.py assets/live/gaslux_backend_provisioning.py assets/live/gaslux_*preflight.py)
+          tests=(auto_tests/tests/test_lab_media_probe.py auto_tests/tests/test_candidate_handoff.py auto_tests/tests/test_candidate_target_audit.py auto_tests/tests/test_backend_provisioning.py auto_tests/tests/test_*preflight.py)
+>>>>>>> origin/dev
+          python -m compileall -q "${sources[@]}" "${tests[@]}"
+          python -m ruff check --config auto_tests/pyproject.toml "${sources[@]}" "${tests[@]}"
+          python -m ruff format --check --config auto_tests/pyproject.toml "${sources[@]}" "${tests[@]}"
+          python -m pytest -q "${tests[@]}"

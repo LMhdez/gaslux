@@ -1,0 +1,600 @@
+name: GASLUX-RELEASE - build, sign and publish artifacts
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/gaslux-release-metadata.yml'
+      - 'iso-tools/**'
+      - 'Scripts/uefi/**'
+      - 'assets/live/**'
+  workflow_dispatch:
+    inputs:
+      channel:
+        description: Target metadata channel (dev or main)
+        type: choice
+        required: true
+        default: dev
+        options:
+          - dev
+          - main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: gaslux-release-${{ github.event_name == 'pull_request' && github.event.pull_request.number || 'publication' }}
+  cancel-in-progress: false
+
+env:
+  RELEASE_CHANNEL: ${{ inputs.channel || 'dev' }}
+  SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+
+jobs:
+  isolated_contracts:
+    name: Installation, provenance and release contracts
+    if: >-
+      github.event_name == 'pull_request' &&
+      github.event.pull_request.head.repo.full_name == 'LMhdez/gaslux' &&
+      github.event.pull_request.number == 726
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ env.SOURCE_SHA }}
+          persist-credentials: false
+      - name: Run release, firmware and installation safety regressions
+        run: |
+          python3 -m pip install 'pytest==9.0.2' 'cryptography>=50,<51' \
+            jsonschema rfc3339-validator pyyaml pydantic-settings httpx
+          python3 -m pytest -q \
+            auto_tests/tests/test_release_metadata.py \
+            auto_tests/tests/test_published_release.py \
+            auto_tests/tests/test_installation_guards.py \
+            auto_tests/tests/test_installation_contracts.py \
+            auto_tests/tests/test_boot_maintenance.py \
+            auto_tests/tests/test_secure_boot_chain.py \
+            auto_tests/tests/test_preferred_boot_path.py
+
+  build_isos:
+    name: Build BIOS and UEFI mini-ISOs
+    if: >-
+      github.repository == 'LMhdez/gaslux' &&
+      ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+       (github.event_name == 'pull_request' &&
+        github.event.pull_request.head.repo.full_name == 'LMhdez/gaslux' &&
+        github.event.pull_request.number == 726))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    outputs:
+      commit: ${{ steps.identity.outputs.commit }}
+      tag: ${{ steps.identity.outputs.tag }}
+    steps:
+      - name: Checkout exact authorized revision
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ env.SOURCE_SHA }}
+          persist-credentials: false
+
+      - name: Resolve release identity
+        id: identity
+        env:
+          CHANNEL: ${{ env.RELEASE_CHANNEL }}
+        run: |
+          set -euo pipefail
+          commit="$(git rev-parse HEAD)"
+          test "$commit" = "$SOURCE_SHA"
+          if [ "$CHANNEL" = "dev" ]; then
+            tag="${commit:0:7}"
+          else
+            tag="$(python3 -c 'import json; print(json.load(open("release-config.json"))["mainRelease"]["version"])')"
+          fi
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+      - name: Build BIOS and UEFI mini-ISOs from exact revision
+        env:
+          COMMIT: ${{ steps.identity.outputs.commit }}
+        run: |
+          set -euo pipefail
+          sudo apt-get install -y --no-install-recommends xorriso
+          mkdir -p "$RUNNER_TEMP/iso-out" "$RUNNER_TEMP/iso-logs"
+          LIBERTIX_ISO_FILEPOOL_DIR="$RUNNER_TEMP/iso-out" \
+            LIBERTIX_ISO_BUILD_LOG_DIR="$RUNNER_TEMP/iso-logs" \
+            bash iso-tools/build-isos-docker.sh all
+          cd "$RUNNER_TEMP/iso-out"
+          for firmware in bios uefi; do
+            xorriso -osirrox on -indev "libertix-installer-$firmware.iso" \
+              -extract /libertix-source-commit.txt "$RUNNER_TEMP/source-$firmware.txt"
+            test "$(cat "$RUNNER_TEMP/source-$firmware.txt")" = "$COMMIT"
+          done
+          sha256sum libertix-installer-bios.iso libertix-installer-uefi.iso | tee SHA256SUMS
+
+      - name: Upload built mini-ISOs
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: gaslux-mini-isos-${{ steps.identity.outputs.tag }}
+          path: |
+            ${{ runner.temp }}/iso-out/libertix-installer-bios.iso
+            ${{ runner.temp }}/iso-out/libertix-installer-uefi.iso
+            ${{ runner.temp }}/iso-out/SHA256SUMS
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 3
+
+  build_wpf:
+    name: Build, test and package Windows standalone executable
+    if: >-
+      github.repository == 'LMhdez/gaslux' &&
+      ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+       (github.event_name == 'pull_request' &&
+        github.event.pull_request.head.repo.full_name == 'LMhdez/gaslux' &&
+        github.event.pull_request.number == 726))
+    runs-on: windows-2022
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout exact authorized revision
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ env.SOURCE_SHA }}
+          persist-credentials: false
+
+      - name: Stamp source revision in the executable
+        id: version
+        env:
+          CHANNEL: ${{ env.RELEASE_CHANNEL }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $commit = (& git rev-parse HEAD).Trim()
+          if ($LASTEXITCODE -ne 0 -or $commit -cne $env:SOURCE_SHA) { throw 'Wrong product source revision' }
+          $tag = if ($env:CHANNEL -eq 'dev') { $commit.Substring(0, 7) } else {
+            (Get-Content -Raw release-config.json | ConvertFrom-Json).mainRelease.version
+          }
+          $version = if ($env:CHANNEL -eq 'dev') { "dev_$tag" } else { $tag }
+          "tag=$tag" >> $env:GITHUB_OUTPUT
+          foreach ($file in @('Properties\AssemblyInfo.cs', 'Standalone\AssemblyInfo.cs')) {
+            $text = [IO.File]::ReadAllText($file)
+            $expected = 'AssemblyInformationalVersion("dev_0000000")'
+            if (-not $text.Contains($expected)) {
+              throw "Version placeholder missing in $file"
+            }
+            $updated = $text.Replace($expected, "AssemblyInformationalVersion(`"$version`")")
+            [IO.File]::WriteAllText($file, $updated)
+          }
+
+      - name: Build solution and run C# contract tests via VSTest
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          if (!(Test-Path -LiteralPath $vswhere)) { throw 'vswhere missing on Windows build runner' }
+          $msbuild = (& $vswhere -latest -requires Microsoft.Component.MSBuild -find 'MSBuild\**\Bin\MSBuild.exe' | Select-Object -First 1)
+          if (!$msbuild) { throw 'MSBuild missing on Windows build runner' }
+          & $msbuild .\Libertix.sln /restore /m /p:Configuration=Release '/p:Platform=Any CPU'
+          if ($LASTEXITCODE -ne 0) { throw "WPF solution build failed: $LASTEXITCODE" }
+          ./iso-tools/Invoke-WindowsProductContracts.ps1
+
+      - name: Run the previously skipped PowerShell collector contract tests
+        shell: pwsh
+        run: |
+          python -m unittest auto_tests.tests.test_windows_integrity_collector -v
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Run the PowerShell/Pester safety suite (required)
+        # These helpers (BootGuardian firmware fixtures, bounded taskkill and
+        # offline registry hives) must run under Windows PowerShell 5.1. The
+        # suite compiles embedded fixtures with CodeDom and loads a native
+        # helper with Add-Type; both need .NET Framework, so a pwsh host fails
+        # before it can exercise the code under test. The files are unchanged
+        # from main, so the old failure set was the host, not the helpers.
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($PSVersionTable.PSEdition -ne 'Desktop' -or
+              $PSVersionTable.PSVersion.Major -ne 5 -or $PSVersionTable.PSVersion.Minor -ne 1) {
+            throw 'Windows PowerShell 5.1 is required for the native safety contracts'
+          }
+          Get-ChildItem Scripts -Recurse -File -Include '*.ps1','*.psm1' | ForEach-Object {
+            $tokens = $null
+            $parseErrors = $null
+            $null = [System.Management.Automation.Language.Parser]::ParseFile(
+              $_.FullName, [ref]$tokens, [ref]$parseErrors)
+            if ($parseErrors) { throw ($parseErrors -join "`n") }
+          }
+          $required = [version]'5.7.1'
+          $pester = Get-Module -ListAvailable -Name Pester |
+            Where-Object { $_.Version -ge $required } | Select-Object -First 1
+          if (-not $pester) {
+            Install-PackageProvider -Name NuGet -MinimumVersion 2.8.5.201 -Force `
+              -Scope CurrentUser | Out-Null
+            Install-Module Pester -RequiredVersion 5.7.1 -Force `
+              -SkipPublisherCheck -Scope CurrentUser
+          }
+          Import-Module Pester -MinimumVersion 5.7.1 -Force
+          $result = Invoke-Pester -Path './PowerShell.Tests' -PassThru -Output Detailed
+          if ($result.FailedCount -ne 0) {
+            throw "$($result.FailedCount) PowerShell/Pester tests failed"
+          }
+      - name: Package standalone Libertix.exe and verify archive
+        env:
+          TAG: ${{ steps.version.outputs.tag }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $exe = 'Standalone\bin\Release\Libertix.exe'
+          if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) {
+            throw "Standalone executable missing: $exe"
+          }
+          $outDir = Join-Path $env:RUNNER_TEMP 'wpf-out'
+          New-Item -ItemType Directory -Force -Path $outDir | Out-Null
+          $zip = Join-Path $outDir "Libertix-$env:TAG.zip"
+          Compress-Archive -LiteralPath $exe -DestinationPath $zip -Force
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $archive = [IO.Compression.ZipFile]::OpenRead($zip)
+          try {
+            if ($archive.Entries.Count -ne 1 -or $archive.Entries[0].FullName -ne 'Libertix.exe') {
+              throw "Unexpected archive entries: $($archive.Entries.FullName -join ', ')"
+            }
+          } finally {
+            $archive.Dispose()
+          }
+          Get-FileHash -LiteralPath $exe,$zip -Algorithm SHA256 |
+            ForEach-Object { "$($_.Hash.ToLowerInvariant())  $([IO.Path]::GetFileName($_.Path))" }
+
+      - name: Upload real Windows archive
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: gaslux-wpf-${{ steps.version.outputs.tag }}
+          path: ${{ runner.temp }}/wpf-out/Libertix-${{ steps.version.outputs.tag }}.zip
+          if-no-files-found: error
+          retention-days: 7
+
+  isolated_mini_iso_boot:
+    name: Boot the built mini-ISO with ${{ matrix.firmware }}
+    if: github.event_name == 'pull_request'
+    needs: build_isos
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        firmware: [bios, uefi, uefi-disabled, secureboot]
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: gaslux-mini-isos-${{ needs.build_isos.outputs.tag }}
+          path: ${{ runner.temp }}/iso-out
+      - name: Require the installer runner to start under real firmware
+        env:
+          FIRMWARE: ${{ matrix.firmware }}
+          COMMIT: ${{ needs.build_isos.outputs.commit }}
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends qemu-system-x86 ovmf
+          cd "$RUNNER_TEMP/iso-out"
+          sha256sum -c SHA256SUMS
+          options=()
+          iso=libertix-installer-bios.iso
+          case "$FIRMWARE" in
+            uefi)
+              iso=libertix-installer-uefi.iso
+              cp /usr/share/OVMF/OVMF_VARS_4M.fd vars.fd
+              options=(-drive if=pflash,format=raw,unit=0,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd
+                       -drive if=pflash,format=raw,unit=1,file=vars.fd)
+              ;;
+            uefi-disabled|secureboot)
+              iso=libertix-installer-uefi.iso
+              if [[ "$FIRMWARE" == uefi-disabled ]]; then
+                cp /usr/share/OVMF/OVMF_VARS_4M.fd vars.fd
+              else
+                cp /usr/share/OVMF/OVMF_VARS_4M.ms.fd vars.fd
+              fi
+              options=(-global driver=cfi.pflash01,property=secure,value=on
+                       -drive if=pflash,format=raw,unit=0,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.secboot.fd
+                       -drive if=pflash,format=raw,unit=1,file=vars.fd)
+              ;;
+          esac
+          accel=tcg
+          if [[ -c /dev/kvm ]]; then sudo chgrp "$(id -gn)" /dev/kvm; sudo chmod g+rw /dev/kvm; fi
+          if [[ -r /dev/kvm && -w /dev/kvm ]]; then accel=kvm; fi
+          case "$FIRMWARE" in
+            bios) firmware_marker='LIBERTIX firmware=bios([[:space:]]|$)' ;;
+            uefi) firmware_marker='LIBERTIX firmware=uefi secure_boot=unavailable([[:space:]]|$)' ;;
+            uefi-disabled) firmware_marker='LIBERTIX firmware=uefi secure_boot=disabled([[:space:]]|$)' ;;
+            secureboot) firmware_marker='LIBERTIX firmware=uefi secure_boot=enabled([[:space:]]|$)' ;;
+          esac
+          echo "Starting $FIRMWARE under $accel with no writable guest disk"
+          qemu-system-x86_64 -machine q35,smm=on -accel "$accel" -m 4096 -smp 2 \
+            -display none -monitor none -serial file:boot.serial -nic none \
+            -boot order=d -cdrom "$iso" "${options[@]}" &
+          qemu_pid=$!
+          trap 'kill "$qemu_pid" 2>/dev/null || true; wait "$qemu_pid" || true' EXIT
+          for attempt in {1..120}; do
+            if grep -aEq "LIBERTIX stage=[^ ]+ build=[^ ]+ source_commit=$COMMIT([[:space:]]|$)" boot.serial 2>/dev/null &&
+               grep -aEq "$firmware_marker" boot.serial; then
+              grep -aEom1 "LIBERTIX stage=[^ ]+ build=[^ ]+ source_commit=$COMMIT" boot.serial
+              grep -aEom1 "$firmware_marker" boot.serial
+              exit 0
+            fi
+            if ! kill -0 "$qemu_pid"; then break; fi
+            sleep 2
+          done
+          tail -n 40 boot.serial
+          exit 1
+
+  isolated_publication:
+    name: Sign real build artifacts and verify isolated Pages recovery
+    if: github.event_name == 'pull_request'
+    needs: [build_isos, build_wpf]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ needs.build_isos.outputs.commit }}
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: gaslux-mini-isos-${{ needs.build_isos.outputs.tag }}
+          path: ${{ runner.temp }}/release-in/isos
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: gaslux-wpf-${{ needs.build_isos.outputs.tag }}
+          path: ${{ runner.temp }}/release-in/wpf
+      - name: Assemble, sign, publish and retry against a disposable Git remote
+        env:
+          TAG: ${{ needs.build_isos.outputs.tag }}
+          COMMIT: ${{ needs.build_isos.outputs.commit }}
+        run: |
+          set -euo pipefail
+          python3 -m pip install --quiet cryptography
+          metadata="$RUNNER_TEMP/lab-metadata"
+          remote="$RUNNER_TEMP/lab-pages.git"
+          public_key="$RUNNER_TEMP/lab-catalog-public-key.xml"
+          bash iso-tools/stage-release-metadata.sh dev "$TAG" "$COMMIT" "$RUNNER_TEMP/release-in" "$metadata"
+          python3 iso-tools/test-release-signing.py "$metadata"
+          git init --bare "$remote"
+          printf '#!/bin/sh\nexit 1\n' > "$remote/hooks/pre-receive"
+          chmod +x "$remote/hooks/pre-receive"
+          if bash iso-tools/publish-release-pages.sh dev "$COMMIT" "$metadata" "$RUNNER_TEMP/failed-pages" "$remote" "$public_key"; then
+            echo "Injected Pages write failure was ignored" >&2
+            exit 1
+          fi
+          test -z "$(git --git-dir="$remote" for-each-ref)"
+          chmod -x "$remote/hooks/pre-receive"
+          bash iso-tools/publish-release-pages.sh dev "$COMMIT" "$metadata" "$RUNNER_TEMP/retried-pages" "$remote" "$public_key"
+          first="$(git --git-dir="$remote" rev-parse refs/heads/gh-pages)"
+          bash iso-tools/publish-release-pages.sh dev "$COMMIT" "$metadata" "$RUNNER_TEMP/replayed-pages" "$remote" "$public_key"
+          test "$first" = "$(git --git-dir="$remote" rev-parse refs/heads/gh-pages)"
+          for file in "$metadata"/*; do
+            git --git-dir="$remote" show "refs/heads/gh-pages:dev/${file##*/}" | cmp "$file" -
+          done
+      - name: Retain isolated signed metadata
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: gaslux-isolated-metadata-${{ needs.build_isos.outputs.tag }}
+          path: |
+            ${{ runner.temp }}/lab-metadata/catalog.json
+            ${{ runner.temp }}/lab-metadata/catalog.json.sig
+            ${{ runner.temp }}/lab-metadata/releases.json
+            ${{ runner.temp }}/lab-metadata/releases.json.sig
+            ${{ runner.temp }}/lab-catalog-public-key.xml
+          if-no-files-found: error
+          retention-days: 3
+
+  isolated_catalogue_consumer:
+    name: Verify the isolated signed catalogue with the packaged application
+    if: github.event_name == 'pull_request'
+    needs: [build_isos, build_wpf, isolated_publication]
+    runs-on: windows-2022
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ needs.build_isos.outputs.commit }}
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: gaslux-wpf-${{ needs.build_isos.outputs.tag }}
+          path: ${{ runner.temp }}/release-wpf
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: gaslux-isolated-metadata-${{ needs.build_isos.outputs.tag }}
+          path: ${{ runner.temp }}/release-metadata
+      - name: Verify the detached signature and resolve the catalogue with the real app assembly
+        shell: powershell
+        env:
+          TAG: ${{ needs.build_isos.outputs.tag }}
+        run: ./iso-tools/Test-PackagedCatalogue.ps1
+
+  stage_and_sign:
+    name: Generate and sign release metadata (pre-publication stage)
+    if: >-
+      github.repository == 'LMhdez/gaslux' &&
+      github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    needs: [build_isos, build_wpf]
+    runs-on: ubuntu-24.04
+    environment: gaslux-main-publisher
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout exact authorized revision
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ needs.build_isos.outputs.commit }}
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Download built mini-ISOs
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: gaslux-mini-isos-${{ needs.build_isos.outputs.tag }}
+          path: ${{ runner.temp }}/release-in/isos
+
+      - name: Download real Windows archive
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: gaslux-wpf-${{ needs.build_isos.outputs.tag }}
+          path: ${{ runner.temp }}/release-in/wpf
+
+      - name: Verify and assemble release metadata and support files
+        env:
+          CHANNEL: ${{ env.RELEASE_CHANNEL }}
+          TAG: ${{ needs.build_isos.outputs.tag }}
+          COMMIT: ${{ needs.build_isos.outputs.commit }}
+        run: |
+          set -euo pipefail
+          bash iso-tools/stage-release-metadata.sh "$CHANNEL" "$TAG" "$COMMIT" \
+            "$RUNNER_TEMP/release-in" "$RUNNER_TEMP/release-metadata"
+          python3 -m pip install --quiet cryptography
+
+      - name: Sign release metadata with the configured catalogue authority
+        env:
+          LIBERTIX_SIGNING_PRIVATE_KEY: ${{ secrets.LIBERTIX_SIGNING_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          test -n "${LIBERTIX_SIGNING_PRIVATE_KEY:-}" || {
+            echo "LIBERTIX_SIGNING_PRIVATE_KEY secret is required in environment gaslux-main-publisher" >&2
+            exit 1
+          }
+          key_file="$(mktemp "$RUNNER_TEMP/catalog-signing-XXXXXX.pem")"
+          trap 'rm -f -- "$key_file"' EXIT
+          printf '%s\n' "$LIBERTIX_SIGNING_PRIVATE_KEY" > "$key_file"
+          unset LIBERTIX_SIGNING_PRIVATE_KEY
+          python3 iso-tools/sign-release-metadata.py --private-key "$key_file" \
+            "$RUNNER_TEMP/release-metadata/catalog.json" \
+            "$RUNNER_TEMP/release-metadata/releases.json"
+
+      - name: Stage signed Pages files pending consumer verification
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: gaslux-pages-stage-${{ needs.build_isos.outputs.tag }}
+          path: |
+            ${{ runner.temp }}/release-metadata/catalog.json
+            ${{ runner.temp }}/release-metadata/catalog.json.sig
+            ${{ runner.temp }}/release-metadata/releases.json
+            ${{ runner.temp }}/release-metadata/releases.json.sig
+            ${{ runner.temp }}/release-metadata/aria2-64.zip
+            ${{ runner.temp }}/release-metadata/ext4-win-driver.exe
+            ${{ runner.temp }}/release-metadata/grldr
+            ${{ runner.temp }}/release-metadata/grldr.mbr
+          if-no-files-found: error
+          retention-days: 7
+
+  verify_release_catalogue:
+    name: Verify signed release catalogue with embedded key (mandatory pre-publish gate)
+    if: >-
+      !cancelled() &&
+      github.repository == 'LMhdez/gaslux' &&
+      github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    needs: [build_isos, build_wpf, stage_and_sign]
+    runs-on: windows-2022
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout exact authorized revision
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ needs.build_isos.outputs.commit }}
+          persist-credentials: false
+
+      - name: Download built Windows package
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: gaslux-wpf-${{ needs.build_isos.outputs.tag }}
+          path: ${{ runner.temp }}/release-wpf
+
+      - name: Download staged signed metadata
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: gaslux-pages-stage-${{ needs.build_isos.outputs.tag }}
+          path: ${{ runner.temp }}/release-metadata
+
+      - name: Verify every signed catalogue entry with packaged Libertix.exe embedded trust key
+        shell: powershell
+        env:
+          TAG: ${{ needs.build_isos.outputs.tag }}
+          CATALOG_PATH: ${{ runner.temp }}\release-metadata\catalog.json
+          USE_EMBEDDED_KEY: '1'
+        run: ./iso-tools/Test-PackagedCatalogue.ps1
+
+  publish_release:
+    name: Publish immutable release assets after consumer gate passes
+    if: >-
+      !cancelled() && success() &&
+      github.repository == 'LMhdez/gaslux' &&
+      github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    needs: [build_isos, build_wpf, stage_and_sign, verify_release_catalogue]
+    runs-on: ubuntu-24.04
+    environment: gaslux-main-publisher
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout exact authorized revision
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ needs.build_isos.outputs.commit }}
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Download built mini-ISOs
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: gaslux-mini-isos-${{ needs.build_isos.outputs.tag }}
+          path: ${{ runner.temp }}/release-in/isos
+
+      - name: Download real Windows archive
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: gaslux-wpf-${{ needs.build_isos.outputs.tag }}
+          path: ${{ runner.temp }}/release-in/wpf
+
+      - name: Mint the existing repository-scoped Publisher identity
+        id: publisher
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc
+        with:
+          client-id: ${{ vars.GASLUX_PUBLISH_APP_CLIENT_ID }}
+          private-key: ${{ secrets.GASLUX_PUBLISH_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: gaslux
+          permission-contents: write
+
+      - name: Publish or verify immutable release assets
+        env:
+          GH_TOKEN: ${{ steps.publisher.outputs.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.build_isos.outputs.tag }}
+          CHANNEL: ${{ env.RELEASE_CHANNEL }}
+          COMMIT: ${{ needs.build_isos.outputs.commit }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/release-metadata"
+          gh auth setup-git --hostname github.com
+          python3 iso-tools/publish-release-assets.py --repo "$GH_REPO" --tag "$TAG" \
+            --commit "$COMMIT" --channel "$CHANNEL" \
+            "$RUNNER_TEMP/release-in/isos/libertix-installer-bios.iso" \
+            "$RUNNER_TEMP/release-in/isos/libertix-installer-uefi.iso" \
+            "$RUNNER_TEMP/release-in/wpf/Libertix-$TAG.zip" \
+            | tee "$RUNNER_TEMP/release-metadata/release-identity.json"
+
+      - name: Upload immutable release identity receipt
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: gaslux-release-identity-${{ needs.build_isos.outputs.tag }}
+          path: ${{ runner.temp }}/release-metadata/release-identity.json
+          if-no-files-found: error
+          retention-days: 7

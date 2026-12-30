@@ -1,0 +1,96 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/LMhdez/gaslux/schemas/popos-build20-source-elf-deny.schema.json",
+  "title": "Pop!_OS build20 metadata probe — source to ELF unproven",
+  "description": "Historical reference values are assertions, not runtime-verified measurements.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "scenario",
+    "result",
+    "dpkgStatusSha256",
+    "packageMetadata",
+    "assertedIsoSha256",
+    "assertedDistinstElfSha256",
+    "assertedUpstreamCommit",
+    "assertedUpstreamCommitDateUtc",
+    "assertedBuild20PublicReferenceUtc",
+    "assertedBuild20Reference",
+    "assertedUpstreamCommitPostdatesBuild20Reference",
+    "historicalReferencesVerifiedAtRuntime",
+    "isoGpgVerificationPerformed",
+    "isoOriginBoundToPackageStatus",
+    "elfOriginBoundToPackageStatus",
+    "sourceToElfCorrespondenceVerified",
+    "signedBuildinfoVerified",
+    "aptRepositorySnapshotVerified",
+    "distinstExecuted",
+    "distinstExecutionAuthorized",
+    "productionInstallationAuthorized",
+    "sameDiskDualBootVerified",
+    "stable"
+  ],
+  "properties": {
+    "schemaVersion": { "const": 1 },
+    "scenario": { "const": "pop-distinst-build20-package-metadata-readonly" },
+    "result": { "const": "SOURCE_TO_ELF_UNPROVEN" },
+    "dpkgStatusSha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+    "packageMetadata": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "package",
+        "version",
+        "architecture",
+        "sourceField",
+        "maintainer",
+        "depends",
+        "versionGitSuffixCandidates",
+        "aptOriginAuthenticated",
+        "signedBuildinfoVerified",
+        "sourceBuildEnvironmentReproduced"
+      ],
+      "properties": {
+        "package": { "const": "distinst" },
+        "version": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "architecture": { "const": "amd64" },
+        "sourceField": { "type": ["string", "null"] },
+        "maintainer": { "type": ["string", "null"] },
+        "depends": { "type": "string", "maxLength": 8192 },
+        "versionGitSuffixCandidates": {
+          "type": "array",
+          "items": { "type": "string", "pattern": "^[a-f0-9]{7,12}$" }
+        },
+        "aptOriginAuthenticated": { "const": false },
+        "signedBuildinfoVerified": { "const": false },
+        "sourceBuildEnvironmentReproduced": { "const": false }
+      }
+    },
+    "assertedIsoSha256": {
+      "const": "a0ef3842ab710db4f4407cf3499560b59dddbbcd59bee17beab7b0e99dc22b4c"
+    },
+    "assertedDistinstElfSha256": {
+      "const": "8bfedbc2d6921c440449ec1fda8c4e4d1c0078d69db5aa5832d9a7bf8b13e1a5"
+    },
+    "assertedUpstreamCommit": {
+      "const": "282dfc441ee608e963930d0ce01f04b672ca4f71"
+    },
+    "assertedUpstreamCommitDateUtc": { "const": "2026-09-16T20:49:49Z" },
+    "assertedBuild20PublicReferenceUtc": { "const": "2025-10-10T03:39:24Z" },
+    "assertedBuild20Reference": { "const": "https://github.com/pop-os/pop/issues/3612" },
+    "assertedUpstreamCommitPostdatesBuild20Reference": { "const": true },
+    "historicalReferencesVerifiedAtRuntime": { "const": false },
+    "isoGpgVerificationPerformed": { "const": false },
+    "isoOriginBoundToPackageStatus": { "const": false },
+    "elfOriginBoundToPackageStatus": { "const": false },
+    "sourceToElfCorrespondenceVerified": { "const": false },
+    "signedBuildinfoVerified": { "const": false },
+    "aptRepositorySnapshotVerified": { "const": false },
+    "distinstExecuted": { "const": false },
+    "distinstExecutionAuthorized": { "const": false },
+    "productionInstallationAuthorized": { "const": false },
+    "sameDiskDualBootVerified": { "const": false },
+    "stable": { "const": false }
+  }
+}

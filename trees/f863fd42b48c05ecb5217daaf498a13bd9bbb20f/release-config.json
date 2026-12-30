@@ -1,0 +1,89 @@
+{
+  "schemaVersion": 1,
+  "mainRelease": {
+    "version": "0.4",
+    "title": "Libertix 0.4",
+    "notes": "Adds Korean, optional migration of Windows settings and saved Wi-Fi, experimental installation on a second internal disk, verified Linux uninstall, local file reuse and install-party server, reuse of an ISO left by a failed run, support reports, safer startup permissions, Secure Boot signer checks and many reliability fixes."
+  },
+  "distributions": [
+    {
+      "id": "mint",
+      "name": "Linux Mint 22.3 Cinnamon",
+      "osReleaseId": "linuxmint",
+      "grubDisplayName": "Linux Mint 22.3 Cinnamon",
+      "grubIcon": "linuxmint",
+      "secureBootMicrosoftAuthorities": [
+        "2011"
+      ],
+      "description": "Linux Mint is an operating system for desktop and laptop computers. It is designed to work out of the box and comes fully equipped with the apps most people need.",
+      "imageUrl": "https://www.linuxmint.com/web/img/screenshots/c1.jpg",
+      "isoInstaller": "https://pub.linuxmint.io/stable/22.3/linuxmint-22.3-cinnamon-64bit.iso",
+      "isoInstallerFileName": "mint.iso",
+      "isoInstallerSha256": "a081ab202cfda17f6924128dbd2de8b63518ac0531bcfe3f1a1b88097c459bd4",
+      "isoInstallerSizeBytes": 3091660800,
+      "sizeInGB": 20
+    },
+    {
+      "id": "zorin",
+      "name": "Zorin OS 18.1 Core",
+      "osReleaseId": "zorin",
+      "grubDisplayName": "Zorin OS 18.1 Core",
+      "grubIcon": "zorin",
+      "secureBootMicrosoftAuthorities": [
+        "2011"
+      ],
+      "description": "Zorin OS Core is a free Ubuntu-based desktop operating system with standard apps and four desktop layouts.",
+      "imageUrl": "https://assets.zorincdn.com/zorin.com/images/download/18/core.png",
+      "isoInstaller": "https://mirrors.univ-reims.fr/IMAGES/zorinos/18/Zorin-OS-18.1-Core-64-bit.iso",
+      "isoInstallerFileName": "zorin.iso",
+      "isoInstallerSha256": "44649b97bd307fc4c8529205d098ebbf98575a1e1ba2ee7d7005b697af1721d5",
+      "isoInstallerSizeBytes": 3909091328,
+      "sizeInGB": 20
+    },
+    {
+      "id": "nobara",
+      "name": "Nobara 44 Desktop",
+      "osReleaseId": "nobara",
+      "grubDisplayName": "Nobara 44 Desktop",
+      "grubIcon": "fedora",
+      "secureBootMicrosoftAuthorities": [],
+      "description": "Nobara is a Fedora-based desktop operating system focused on gaming, content creation, and out-of-the-box hardware support with KDE Plasma. Requires Secure Boot disabled.",
+      "imageUrl": "https://nobaraproject.org/img/screenshots/DESKTOP.png",
+      "isoInstaller": "https://nobara-images.nobaraproject.org/Nobara-44-Desktop-2026-12-11.iso",
+      "isoInstallerFileName": "nobara.iso",
+      "isoInstallerSha256": "a52d86db184c71b3ad8e407ee26019b12af4866f00691668213ad8c13d7542af",
+      "isoInstallerSizeBytes": 8328697856,
+      "sizeInGB": 20
+    },
+    {
+      "id": "cachyos",
+      "name": "CachyOS Desktop 261123",
+      "osReleaseId": "cachyos",
+      "grubDisplayName": "CachyOS Desktop 261123",
+      "grubIcon": "archlinux",
+      "secureBootMicrosoftAuthorities": [],
+      "description": "CachyOS is a performance-optimized Arch Linux-based desktop distribution. Requires Secure Boot disabled unless custom keys are enrolled.",
+      "imageUrl": "https://cachyos.org/download/",
+      "isoInstaller": "https://mirror.cachyos.org/ISO/desktop/261123/cachyos-desktop-linux-261123.iso",
+      "isoInstallerFileName": "cachyos.iso",
+      "isoInstallerSha256": "bb9d4c4091ef6445e78f1a67052d9d3f22bdff2608f3b2e226bac99bb0b708ec",
+      "isoInstallerSizeBytes": 3230695424,
+      "sizeInGB": 20
+    },
+    {
+      "id": "popos",
+      "name": "Pop!_OS 24.04 LTS",
+      "osReleaseId": "pop",
+      "grubDisplayName": "Pop OS 24.04 LTS",
+      "grubIcon": "pop-os",
+      "secureBootMicrosoftAuthorities": [],
+      "description": "Pop!_OS is System76's Ubuntu-based desktop operating system built for creators, developers, and engineers. Requires Secure Boot disabled.",
+      "imageUrl": "https://system76.com/pop",
+      "isoInstaller": "https://iso.pop-os.org/24.04/amd64/generic/22/pop-os_24.04_amd64_generic_22.iso",
+      "isoInstallerFileName": "popos.iso",
+      "isoInstallerSha256": "ca85fa8515770153dbe254ab93d406a53f2abdf10068da75b8d49018e92a5a51",
+      "isoInstallerSizeBytes": 3077963776,
+      "sizeInGB": 20
+    }
+  ]
+}

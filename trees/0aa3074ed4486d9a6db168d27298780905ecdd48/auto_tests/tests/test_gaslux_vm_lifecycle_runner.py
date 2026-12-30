@@ -1,0 +1,862 @@
+#!/usr/bin/env python3
+"""Offline unit tests for auto_tests/tools/gaslux_vm_lifecycle_runner.py."""
+from __future__ import annotations
+
+import hashlib
+import io
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+import time
+import unittest
+from unittest import mock
+
+from auto_tests.tools import gaslux_vm_lifecycle_runner as runner
+
+
+class VmLifecycleRunnerTests(unittest.TestCase):
+    @unittest.skipUnless(
+        shutil.which("qemu-system-x86_64") and shutil.which("qemu-img"),
+        "QEMU device realization requires qemu-system-x86_64 and qemu-img",
+    )
+    def test_seed_disk_realizes_with_disposable_snapshot_on_q35_and_pc(self):
+        boot = runner.boot_harness
+        code = boot.find_ovmf_file(None, boot.DEFAULT_OVMF_CODE_CANDIDATES, "OVMF_CODE")
+        vars_template = boot.find_ovmf_file(None, boot.DEFAULT_OVMF_VARS_CANDIDATES, "OVMF_VARS")
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            os_disk = root / "os.qcow2"
+            subprocess.run(
+                ["qemu-img", "create", "-q", "-f", "qcow2", str(os_disk), "16M"], check=True,
+            )
+            seed = root / "seed.img"
+            seed.write_bytes(b"gaslux seed fixture".ljust(512, b"\0"))
+            seed.chmod(0o444)
+            seed_digest = boot.sha256_file(seed)
+
+            for firmware in ("uefi-gpt", "bios-mbr"):
+                with self.subTest(firmware=firmware):
+                    vars_copy = root / "vars.fd"
+                    shutil.copyfile(vars_template, vars_copy)
+                    sock = root / f"{firmware}.sock"
+                    cmd = runner.build_phase_qemu_command(
+                        overlay=os_disk, firmware=firmware, kvm_available=False,
+                        memory_mb=128, cpus=1, serial_log=root / "serial.log",
+                        ovmf_code=code, ovmf_vars_copy=vars_copy,
+                        qmp_socket=sock, seed_disk=seed,
+                    )
+                    with subprocess.Popen(
+                        [*cmd, "-S", "-nic", "none"], stdout=subprocess.DEVNULL,
+                        stderr=subprocess.PIPE, text=True,
+                    ) as proc:
+                        try:
+                            deadline = time.monotonic() + 10
+                            while (
+                                not sock.is_socket()
+                                and proc.poll() is None
+                                and time.monotonic() < deadline
+                            ):
+                                time.sleep(0.05)
+                            if proc.poll() is not None:
+                                self.fail(proc.communicate()[1])
+                            self.assertTrue(sock.is_socket(), "QEMU did not open its QMP socket")
+                            _, devices = boot.qmp_send(sock, [{"execute": "query-block"}])
+                            disks = [row["inserted"] for row in devices["return"] if "inserted" in row]
+                            seed_layers = [disk for disk in disks if disk.get("backing_file") == str(seed)]
+                            self.assertEqual(len(seed_layers), 1, disks)
+                            self.assertEqual(seed_layers[0]["drv"], "qcow2")
+                            self.assertFalse(seed_layers[0]["ro"])
+                        finally:
+                            if proc.poll() is None:
+                                proc.kill()
+                            proc.communicate(timeout=10)
+                    self.assertEqual(boot.sha256_file(seed), seed_digest)
+
+    def test_rejects_bazzite_bios_mbr(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            rc = runner.main(
+                [
+                    "--overlay",
+                    str(tmp_path / "overlay.qcow2"),
+                    "--firmware",
+                    "bios-mbr",
+                    "--distro",
+                    "bazzite",
+                    "--evidence-dir",
+                    str(tmp_path / "ev"),
+                    "--receipt",
+                    str(tmp_path / "receipt.json"),
+                    "--dry-run",
+                ]
+            )
+            self.assertEqual(rc, 2)
+
+    def test_rejects_block_devices_for_overlay_iso_and_seed(self):
+        with self.assertRaises(runner.HarnessError):
+            runner.validate_regular_file_path(Path("/dev/nvme0n1"), "overlay", must_exist=False)
+        with self.assertRaises(runner.HarnessError):
+            runner.validate_regular_file_path(Path("/dev/sr0"), "iso", must_exist=False)
+        with self.assertRaises(runner.HarnessError):
+            runner.validate_regular_file_path(Path("/dev/vda"), "seed_disk", must_exist=False)
+
+    def test_bios_lifecycle_rejected_before_outputs_or_qemu(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            overlay = root / "overlay.qcow2"
+            overlay.touch()
+            for dry_run in (False, True):
+                with self.subTest(dry_run=dry_run):
+                    output = root / str(dry_run)
+                    argv = [
+                        "--overlay", str(overlay), "--firmware", "bios-mbr", "--distro", "mint",
+                        "--evidence-dir", str(output), "--receipt", str(output / "receipt.json"),
+                        "--persist-overlay", "--force-tcg",
+                    ]
+                    if dry_run:
+                        argv.append("--dry-run")
+                    args = runner.parse_args(argv)
+                    with mock.patch.object(runner.subprocess, "Popen",
+                                           side_effect=AssertionError("QEMU must not start")) as spawn:
+                        with self.assertRaisesRegex(runner.HarnessError, "BIOS/MBR lifecycle"):
+                            runner.run_lifecycle(args)
+                        spawn.assert_not_called()
+                    self.assertFalse(output.exists())
+
+    def test_dry_run_builds_all_six_phases_and_stays_unverified(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            receipt_path = tmp_path / "receipt.json"
+            rc = runner.main(
+                [
+                    "--overlay",
+                    str(tmp_path / "overlay.qcow2"),
+                    "--firmware",
+                    "uefi-gpt",
+                    "--distro",
+                    "q4os",
+                    "--iso",
+                    str(tmp_path / "q4os.iso"),
+                    "--seed-disk",
+                    str(tmp_path / "seed.img"),
+                    "--evidence-dir",
+                    str(tmp_path / "ev"),
+                    "--receipt",
+                    str(receipt_path),
+                    "--persist-overlay",
+                    "--force-tcg",
+                    "--dry-run",
+                ]
+            )
+            self.assertEqual(rc, 0)
+            receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
+            self.assertEqual(receipt["schema"], "gaslux-vm-lifecycle-receipt-v1")
+            self.assertEqual(receipt["status"], "dry_run_validated")
+            self.assertFalse(receipt["full_lifecycle_verified"])
+            self.assertFalse(receipt["physical_disk_touched"])
+            self.assertFalse(receipt["release_eligible"])
+            phases = {row["phase"]: row for row in receipt["phases"]}
+            self.assertEqual(
+                list(phases),
+                [
+                    "base_windows_boot",
+                    "linux_install_handoff",
+                    "installed_linux_boot",
+                    "windows_return_boot",
+                    "update_and_reboot",
+                    "uninstall_and_rollback",
+                ],
+            )
+            self.assertTrue(all(not row["verified"] for row in receipt["phases"]))
+            handoff_cmd = phases["linux_install_handoff"]["qemu_command"]
+            self.assertNotIn("-snapshot", handoff_cmd)
+            self.assertNotIn("-no-reboot", handoff_cmd)
+            self.assertIn("max", handoff_cmd)
+            self.assertEqual(receipt["qemu_cpu_model"], "max")
+            self.assertEqual(
+                receipt["windows_integrity_verified"],
+                {"esp": False, "bcd": False, "winre": False, "windows_data": False},
+            )
+            self.assertTrue(any("media=cdrom,readonly=on" in part for part in handoff_cmd))
+            self.assertTrue(any("bootindex=1" in part for part in handoff_cmd))
+            self.assertTrue(any("ide-hd,drive=seeddisk,bus=ide.2" in part for part in handoff_cmd))
+            self.assertTrue(any("id=seeddisk" in part and "snapshot=on" in part for part in handoff_cmd))
+            self.assertFalse(any("if=virtio" in part for part in handoff_cmd))
+
+    def test_candidate_head_and_base_sha_binding(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            receipt_path = tmp_path / "receipt.json"
+            head = "a" * 40
+            base = "b" * 40
+            rc = runner.main(
+                [
+                    "--overlay",
+                    str(tmp_path / "overlay.qcow2"),
+                    "--firmware",
+                    "uefi-gpt",
+                    "--distro",
+                    "mint",
+                    "--candidate-head",
+                    head,
+                    "--base-sha",
+                    base,
+                    "--evidence-dir",
+                    str(tmp_path / "ev"),
+                    "--receipt",
+                    str(receipt_path),
+                    "--dry-run",
+                ]
+            )
+            self.assertEqual(rc, 0)
+            receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
+            self.assertEqual(receipt["candidate_head"], head)
+            self.assertEqual(receipt["base_sha"], base)
+
+            bad_rc = runner.main(
+                [
+                    "--overlay",
+                    str(tmp_path / "overlay.qcow2"),
+                    "--firmware",
+                    "uefi-gpt",
+                    "--distro",
+                    "mint",
+                    "--candidate-head",
+                    "not-a-sha",
+                    "--evidence-dir",
+                    str(tmp_path / "ev"),
+                    "--receipt",
+                    str(receipt_path),
+                    "--dry-run",
+                ]
+            )
+            self.assertEqual(bad_rc, 2)
+
+    def test_verify_iso_sha256_accepts_exact_and_rejects_mismatch(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            iso = Path(tmp) / "test.iso"
+            iso.write_bytes(b"gaslux-iso-fixture")
+            digest = hashlib.sha256(b"gaslux-iso-fixture").hexdigest()
+            self.assertEqual(runner.verify_iso_sha256(iso, digest), digest)
+            with self.assertRaises(runner.HarnessError):
+                runner.verify_iso_sha256(iso, "0" * 64)
+
+    def test_wait_for_serial_markers_requires_all_markers(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            log = Path(tmp) / "serial.log"
+            log.write_text("booting...\nGASLUX_WIN_READY\n", encoding="utf-8")
+            ok, matched, missing = runner.wait_for_serial_markers(
+                log, ("GASLUX_WIN_READY",), timeout_seconds=0.05
+            )
+            self.assertTrue(ok)
+            self.assertEqual(matched, ["GASLUX_WIN_READY"])
+            self.assertEqual(missing, [])
+
+            ok2, matched2, missing2 = runner.wait_for_serial_markers(
+                log, ("GASLUX_WIN_READY", "GASLUX_INSTALL_OK"), timeout_seconds=0.05
+            )
+            self.assertFalse(ok2)
+            self.assertEqual(matched2, ["GASLUX_WIN_READY"])
+            self.assertEqual(missing2, ["GASLUX_INSTALL_OK"])
+
+    def test_windows_readiness_requires_exact_marker_and_unambiguous_guest_hashes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            log = Path(tmp) / "serial.log"
+            hashes = "".join(
+                f"GASLUX_INTEGRITY_{name}={'a' * 64}\n"
+                for name in ("ESP", "WINRE", "DATA")
+            )
+            for contents, expected in (
+                ("echo GASLUX_WIN_READY\n" + hashes, False),
+                ("GASLUX_WIN_READY\n", False),
+                ("GASLUX_WIN_READY\n" + hashes + f"GASLUX_INTEGRITY_ESP={'b' * 64}\n", False),
+                ("GASLUX_WIN_READY\n" + hashes, True),
+            ):
+                with self.subTest(expected=expected, contents=contents):
+                    log.write_text(contents, encoding="utf-8")
+                    ready, _, _ = runner.wait_for_serial_markers(
+                        log, ("GASLUX_WIN_READY",), timeout_seconds=0, require_windows_integrity=True
+                    )
+                    self.assertIs(ready, expected)
+
+    def test_format_vm_marker_requires_full_verification(self):
+        with self.assertRaises(runner.HarnessError):
+            runner.format_vm_marker(
+                distro="q4os",
+                platform="windows10-uefi-gpt",
+                head="a" * 40,
+                base="b" * 40,
+                run_id=123,
+                artifact_id=456,
+                sha256_digest="c" * 64,
+                full_lifecycle_verified=False,
+            )
+        marker = runner.format_vm_marker(
+            distro="q4os",
+            platform="windows10-uefi-gpt",
+            head="a" * 40,
+            base="b" * 40,
+            run_id=123,
+            artifact_id=456,
+            sha256_digest="c" * 64,
+            full_lifecycle_verified=True,
+        )
+        self.assertTrue(marker.startswith("GASLUX-VM-V1 distro=q4os platform=windows10-uefi-gpt "))
+
+    def test_collector_error_is_terminal_even_with_complete_markers(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            log = Path(tmp) / "serial"
+            log.write_text("GASLUX_COLLECTOR_ERROR=baseline/bcd\nGASLUX_WIN_READY\n" +
+                           "".join(f"GASLUX_INTEGRITY_{key}={'a'*64}\n"
+                                   for key in ("ESP", "BCD", "WINRE", "DATA")))
+            ok, _, missing = runner.wait_for_serial_markers(
+                log, ("GASLUX_WIN_READY",), timeout_seconds=0, require_windows_integrity=True)
+            self.assertFalse(ok)
+            self.assertEqual(missing, ["windows_collector_failed"])
+
+    def test_windows_shutdown_request_requires_one_ordered_error_free_phase(self):
+        ready = "GASLUX_WINDOWS_UNINSTALL_OK"
+        request = "GASLUX_SHUTDOWN_REQUEST=post_uninstall"
+        runner.verify_windows_shutdown_request(f"{ready}\r\n{request}\r\n", "post_uninstall", ready)
+        for text in (
+            ready,
+            f"{request}\n{ready}\n",
+            f"{ready}\nGASLUX_SHUTDOWN_REQUEST=return\n",
+            f"{ready}\n{request}\n{request}\n",
+            f"{ready}\n{ready}\n{request}\n",
+            f"{ready}\n{request}\nGASLUX_COLLECTOR_ERROR=post_uninstall/shutdown\n",
+        ):
+            with self.subTest(text=text), self.assertRaises(runner.HarnessError):
+                runner.verify_windows_shutdown_request(text, "post_uninstall", ready)
+
+    def test_post_uninstall_bcd_requires_shutdown_request_after_clean_exit(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            log = Path(tmp) / "serial"
+            overlay = Path(tmp) / "overlay"
+            ready = "GASLUX_WINDOWS_UNINSTALL_OK\n"
+            esp = f"GASLUX_INTEGRITY_ESP={'a' * 64}\n"
+            request = "GASLUX_SHUTDOWN_REQUEST=post_uninstall\n"
+            with mock.patch.object(runner, "confirm_windows_shutdown") as shutdown, \
+                 mock.patch.object(runner, "offline_bcd", return_value="b" * 64) as offline:
+                for text in (ready + esp, ready + esp + request + "GASLUX_COLLECTOR_ERROR=post_uninstall/shutdown\n",
+                             ready + request):
+                    with self.subTest(text=text):
+                        log.write_text(text, encoding="utf-8")
+                        with self.assertRaises(runner.HarnessError):
+                            runner.post_uninstall_offline_bcd(mock.Mock(), mock.Mock(), log, overlay)
+                        offline.assert_not_called()
+                log.write_text(ready + esp + request, encoding="utf-8")
+                self.assertEqual(
+                    runner.post_uninstall_offline_bcd(mock.Mock(), mock.Mock(), log, overlay), "b" * 64
+                )
+                self.assertEqual(shutdown.call_count, 4)
+                offline.assert_called_once_with(overlay, "a" * 64)
+                shutdown.side_effect = runner.HarnessError("unclean shutdown")
+                offline.reset_mock()
+                with self.assertRaises(runner.HarnessError):
+                    runner.post_uninstall_offline_bcd(mock.Mock(), mock.Mock(), log, overlay)
+                offline.assert_not_called()
+
+    def test_offline_audit_requires_clean_exit_and_blocks_handoff_on_failure(self):
+        for clean, requested in ((False, True), (True, False), (True, True)):
+            with self.subTest(clean=clean, requested=requested), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                disk = root / "overlay.qcow2"
+                disk.touch()
+                args = runner.parse_args([
+                    "--overlay", str(disk), "--persist-overlay", "--force-tcg",
+                    "--firmware", "uefi-gpt", "--distro", "mint",
+                    "--ovmf-code", str(disk), "--ovmf-vars", str(disk),
+                    "--evidence-dir", tmp, "--receipt", str(root / "receipt.json"),
+                ])
+                events = []
+
+                def start(*args, **kwargs):
+                    log = root / "base_windows_boot-serial.log"
+                    request = "GASLUX_SHUTDOWN_REQUEST=baseline\n" if requested else ""
+                    log.write_text("GASLUX_WIN_READY\n" + request + "".join(
+                        f"GASLUX_INTEGRITY_{key}={'a'*64}\n" for key in ("ESP", "WINRE", "DATA")))
+                    proc = mock.Mock()
+                    proc.poll.side_effect = [None, 0]
+                    proc.returncode = 0
+                    return proc
+
+                def shutdown(*args):
+                    events.append("shutdown")
+                    if not clean:
+                        raise runner.HarnessError("timeout")
+                    return {"event": "SHUTDOWN", "data": {"guest": True, "reason": "guest-shutdown"}}
+
+                def inspect(*args):
+                    events.append("offline")
+                    raise runner.HarnessError("missing BCD")
+
+                with mock.patch.object(runner.subprocess, "Popen", start), \
+                     mock.patch.object(runner, "windows_monitor"), \
+                     mock.patch.object(runner, "confirm_windows_shutdown", shutdown), \
+                     mock.patch.object(runner, "offline_bcd", inspect):
+                    receipt = runner.run_lifecycle(args)
+                self.assertEqual(events, ["shutdown", "offline"] if clean and requested else ["shutdown"])
+                first = receipt["phases"][0]
+                self.assertTrue(first["guest_boot_verified"])
+                self.assertEqual(first["clean_shutdown_verified"], clean and requested)
+                self.assertFalse(first["verified"])
+                self.assertFalse(receipt["full_lifecycle_verified"])
+                self.assertFalse(any(row["executed"] for row in receipt["phases"][1:]))
+
+    def test_linux_handoff_never_starts_without_host_transaction_binding(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            overlay = root / "overlay.qcow2"
+            overlay.touch()
+            iso = root / "mint.iso"
+            iso.write_bytes(b"fixture")
+            args = runner.parse_args([
+                "--overlay", str(overlay), "--persist-overlay", "--force-tcg",
+                "--firmware", "uefi-gpt", "--distro", "mint",
+                "--ovmf-code", str(overlay), "--ovmf-vars", str(overlay),
+                "--iso", str(iso), "--iso-sha256", hashlib.sha256(b"fixture").hexdigest(),
+                "--evidence-dir", tmp, "--receipt", str(root / "receipt.json"),
+            ])
+
+            spawned = []
+
+            def start(*args, **kwargs):
+                if spawned:
+                    raise AssertionError("Linux QEMU must not start")
+                spawned.append(True)
+                (root / "base_windows_boot-serial.log").write_text(
+                    "GASLUX_WIN_READY\nGASLUX_SHUTDOWN_REQUEST=baseline\n"
+                    "GASLUX_INSTALL_OK\nGASLUX_TRANSACTION_ID=guest-assertion\n"
+                    + "".join(f"GASLUX_INTEGRITY_{key}={'a'*64}\n"
+                              for key in ("ESP", "WINRE", "DATA")),
+                    encoding="utf-8",
+                )
+                proc = mock.Mock(returncode=0)
+                proc.poll.side_effect = [None, 0]
+                return proc
+
+            for interactive in (False, True):
+                with self.subTest(interactive=interactive):
+                    args.interactive_linux = interactive
+                    spawned.clear()
+                    with mock.patch.object(runner.subprocess, "Popen", side_effect=start) as spawn, \
+                         mock.patch.object(runner, "windows_monitor"), \
+                         mock.patch.object(runner, "confirm_windows_shutdown", return_value={
+                             "event": "SHUTDOWN", "data": {"guest": True, "reason": "guest-shutdown"},
+                         }), \
+                         mock.patch.object(runner, "offline_bcd", return_value="b" * 64):
+                        receipt = runner.run_lifecycle(args)
+
+                    self.assertEqual(spawn.call_count, 1)
+                    self.assertTrue(receipt["phases"][0]["verified"])
+                    handoff = receipt["phases"][1]
+                    self.assertFalse(handoff["executed"])
+                    self.assertEqual(handoff["skip_reason"], "trusted_transaction_binding_unavailable")
+                    self.assertFalse(any(row["executed"] for row in receipt["phases"][1:]))
+                    self.assertFalse(receipt["full_lifecycle_verified"])
+
+    def test_offline_bcd_uses_only_original_readonly_esp(self):
+        module = mock.Mock()
+        guest = module.GuestFS.return_value
+        guest.list_devices.return_value = ["/dev/sda"]
+        guest.list_partitions.return_value = ["/dev/sda1"]
+        guest.part_get_gpt_type.return_value = "C12A7328-F81F-11D2-BA4B-00A0C93EC93B"
+        guest.case_sensitive_path.side_effect = lambda path: path
+        guest.filesize.return_value = 8192
+        guest.pread.return_value = b"regf"
+        guest.checksum.side_effect = ["a"*64, "b"*64, "c"*64]
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict("sys.modules", guestfs=module):
+            disk = Path(tmp) / "overlay.qcow2"
+            disk.touch()
+            self.assertEqual(runner.offline_bcd(disk, "a"*64), "b"*64)
+            guest.add_drive_opts.assert_called_once_with(str(disk), format="qcow2", readonly=True)
+            guest.mount_ro.assert_called_once_with("/dev/sda1", "/")
+            guest.checksum.assert_called_with("sha256", "/EFI/Microsoft/Boot/BCD")
+            with self.assertRaisesRegex(runner.HarnessError, "differs"):
+                runner.offline_bcd(disk, "a"*64)
+            guest.list_partitions.return_value = ["/dev/sda1", "/dev/sda2"]
+            with self.assertRaisesRegex(runner.HarnessError, "one offline ESP"):
+                runner.offline_bcd(disk, "a"*64)
+            self.assertEqual(guest.close.call_count, 3)
+
+    def test_qmp_requires_guest_shutdown_and_normal_exit(self):
+        def event(name, **data):
+            return (json.dumps({"event": name, "data": data}) + "\n").encode()
+
+        clean = event("SHUTDOWN", guest=True, reason="guest-shutdown")
+        proc = mock.Mock()
+        proc.wait.return_value = 0
+
+        def confirm(stream):
+            return runner.confirm_windows_shutdown(proc, (mock.Mock(), io.BytesIO(stream)))
+
+        for stream in (
+            b"", event("RESET") + clean, event("POWERDOWN"),
+            event("SHUTDOWN", guest=False, reason="host-signal"),
+            event("SHUTDOWN", guest=False, reason="host-qmp-quit"),
+            event("SHUTDOWN", guest=True, reason="guest-reset"),
+            event("SHUTDOWN", guest=False, reason="guest-shutdown"),
+            event("SHUTDOWN", guest=True),
+        ):
+            with self.subTest(stream=stream), self.assertRaises(runner.HarnessError):
+                confirm(stream)
+        proc.wait.assert_not_called()
+        self.assertEqual(confirm(event("STOP") + clean), json.loads(clean))
+        self.assertLessEqual(proc.wait.call_args.kwargs["timeout"], 90)
+        proc.wait.return_value = -15
+        with self.assertRaises(runner.HarnessError):
+            confirm(clean)
+        proc.wait.side_effect = subprocess.TimeoutExpired("qemu", 90)
+        with self.assertRaises(subprocess.TimeoutExpired):
+            confirm(clean)
+
+    def test_lifecycle_workflow_p0_contracts(self):
+        import re
+
+        wf_path = Path(__file__).resolve().parents[2] / ".github" / "workflows" / "gaslux-agent-lifecycle-research.yml"
+        text = wf_path.read_text(encoding="utf-8")
+        lines = [line.strip() for line in text.splitlines()]
+        self.assertFalse(
+            any(re.match(r"^if:\s.*secrets\.", line) for line in lines),
+            "secrets context is invalid in GitHub Actions if: conditions",
+        )
+        lifecycle_section = text.split("\n  full-installed-lifecycle:\n", 1)[1]
+        self.assertIn("ref: main", lifecycle_section)
+        self.assertNotIn("github.event.pull_request.head.sha", lifecycle_section)
+        self.assertIn("steps.probe.outputs.use_tailscale == 'true'", lifecycle_section)
+        self.assertIn("--iso ", lifecycle_section)
+        self.assertIn("--iso-sha256 ", lifecycle_section)
+        self.assertIn("release-config.json", lifecycle_section)
+        # Ensure the runner invocation step itself does not receive media or R2 secrets.
+        runner_step = lifecycle_section.split(
+            "      - name: Download pinned Linux ISO and run disposable QEMU 6-phase lifecycle harness (no media secrets)\n",
+            1,
+        )[1].split("      - name: Clean up disposable VM workspace\n", 1)[0]
+        self.assertNotIn("secrets.", runner_step)
+        self.assertIn('virt-customize --no-network --format qcow2 -a "$OVERLAY_IMG"', runner_step)
+        self.assertIn("--firstboot-command", runner_step)
+        self.assertIn("-Phase baseline -ScheduleReturn -ShutdownAfterCollection", runner_step)
+        collector = runner.guest_seed.WINDOWS_COLLECTOR_PS1
+        self.assertIn("New-ScheduledTaskTrigger -AtStartup", collector)
+        self.assertLess(collector.index('Register-NextCollector "return"'), collector.index("GASLUX_WIN_READY"))
+
+    def test_live_efi_disk_guardrail_and_no_bootindex_mixing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            overlay = root / "overlay.qcow2"
+            iso = root / "mint.iso"
+            live_efi = root / "live.img"
+            with self.assertRaisesRegex(runner.HarnessError, "native installed boot"):
+                runner.build_phase_qemu_command(
+                    overlay=overlay,
+                    firmware="uefi-gpt",
+                    kvm_available=False,
+                    memory_mb=1024,
+                    cpus=1,
+                    serial_log=root / "s.log",
+                    ovmf_code=root / "CODE.fd",
+                    ovmf_vars_copy=root / "VARS.fd",
+                    iso_path=iso,
+                    live_efi_disk=live_efi,
+                    boot_from_cdrom=False,
+                )
+            cmd = runner.build_phase_qemu_command(
+                overlay=overlay,
+                firmware="uefi-gpt",
+                kvm_available=False,
+                memory_mb=1024,
+                cpus=1,
+                serial_log=root / "s.log",
+                ovmf_code=root / "CODE.fd",
+                ovmf_vars_copy=root / "VARS.fd",
+                iso_path=iso,
+                live_efi_disk=live_efi,
+                boot_from_cdrom=True,
+                serial_stdio=True,
+            )
+            self.assertNotIn("-boot", cmd)
+            self.assertIn("stdio", cmd)
+            self.assertTrue(any("id=liveefi" in c for c in cmd))
+            self.assertTrue(any("id=liveefi" in c and "snapshot=on" in c for c in cmd))
+            self.assertTrue(any("bootindex=1" in c and "liveefi" in c for c in cmd))
+            self.assertTrue(any("bootindex=2" in c and "installiso" in c for c in cmd))
+            self.assertTrue(any("bootindex=3" in c and "osdisk" in c for c in cmd))
+
+        cfg = runner.build_live_boot_grub_cfg(
+            "mint",
+            kernel="casper/vmlinuz",
+            initrd="casper/initrd.lz",
+            boot_args="boot=casper live-media-path=/casper",
+        )
+        self.assertIn("set timeout=0", cfg)
+        self.assertIn("console=ttyS0,115200n8", cfg)
+        self.assertIn("search --no-floppy --file --set=source /casper/vmlinuz", cfg)
+
+    def test_live_efi_requires_controlled_snapshot_directory_before_outputs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            overlay = root / "overlay.qcow2"
+            live_efi = root / "live.img"
+            overlay.touch()
+            live_efi.touch()
+            controlled = root / "qemu-tmp"
+            controlled.mkdir(mode=0o700)
+            elsewhere = root / "elsewhere"
+            elsewhere.mkdir()
+            foreign_efi = elsewhere / "live.img"
+            foreign_efi.touch()
+            with self.assertRaisesRegex(runner.HarnessError, "workspace child"):
+                runner.validate_snapshot_tmpdir(overlay, foreign_efi, str(controlled))
+            if os.name == "posix":
+                controlled.chmod(0o755)
+                with self.assertRaisesRegex(runner.HarnessError, "mode 0700"):
+                    runner.validate_snapshot_tmpdir(overlay, live_efi, str(controlled))
+                controlled.chmod(0o700)
+            args = runner.parse_args([
+                "--overlay", str(overlay), "--firmware", "uefi-gpt", "--distro", "mint",
+                "--live-efi-disk", str(live_efi), "--force-tcg",
+                "--evidence-dir", str(root / "evidence"), "--receipt", str(root / "receipt.json"),
+            ])
+            for value in ("", "relative", str(root)):
+                with self.subTest(tmpdir=value), mock.patch.dict(os.environ, {"TMPDIR": value}):
+                    with mock.patch.object(runner.subprocess, "Popen") as spawn:
+                        with self.assertRaises(runner.HarnessError):
+                            runner.run_lifecycle(args)
+                        spawn.assert_not_called()
+                    self.assertFalse((root / "evidence").exists())
+
+            with mock.patch.dict(os.environ, {"TMPDIR": str(controlled)}), \
+                 mock.patch.object(runner.tempfile, "TemporaryDirectory",
+                                   wraps=tempfile.TemporaryDirectory) as temp_factory, \
+                 mock.patch.object(runner.boot_harness, "find_ovmf_file",
+                                   side_effect=runner.HarnessError("stop before QEMU")):
+                with self.assertRaisesRegex(runner.HarnessError, "stop before QEMU"):
+                    runner.run_lifecycle(args)
+                temp_factory.assert_called_once_with(prefix="gl-", dir=controlled)
+            self.assertEqual(list(controlled.iterdir()), [])
+
+            with mock.patch.dict(os.environ, {"TMPDIR": str(controlled)}), \
+                 mock.patch.object(runner.boot_harness, "find_ovmf_file", return_value=overlay), \
+                 mock.patch.object(runner.subprocess, "Popen",
+                                   side_effect=runner.HarnessError("intercept QEMU")) as spawn:
+                with self.assertRaisesRegex(runner.HarnessError, "intercept QEMU"):
+                    runner.run_lifecycle(args)
+                self.assertEqual(spawn.call_args.kwargs["env"]["TMPDIR"], str(controlled))
+                qmp_arg = next(arg for arg in spawn.call_args.args[0] if arg.startswith("unix:"))
+                self.assertTrue(qmp_arg.startswith(f"unix:{controlled}{os.sep}gl-"))
+            self.assertEqual(list(controlled.iterdir()), [])
+
+    def test_qmp_socket_path_linux_limit_is_checked_in_bytes(self):
+        short = Path("/" + "a" * 106)
+        long = Path("/" + "a" * 107)
+        multibyte = Path("/" + "é" * 54)
+        with mock.patch.object(runner.os, "name", "posix"):
+            runner.validate_qmp_socket_path(short)
+            for path in (long, multibyte):
+                with self.subTest(path=path):
+                    with self.assertRaisesRegex(runner.HarnessError, "sun_path"):
+                        runner.validate_qmp_socket_path(path)
+
+    def test_select_boot_entry_number_deterministic_and_fail_closed(self):
+        efi = (
+            "BootCurrent: 0002\n"
+            "BootOrder: 0002,0001,0000\n"
+            "Boot0000* UEFI Misc Device\n"
+            "Boot0001* Windows Boot Manager\tHD(1,GPT,aaa)/File(\\EFI\\Microsoft\\Boot\\bootmgfw.efi)\n"
+            "Boot0002* Libertix\tHD(1,GPT,aaa)/File(\\EFI\\Libertix\\shimx64.efi)\n"
+        )
+        self.assertEqual(runner.select_boot_entry_number(efi, "Windows Boot Manager"), "0001")
+        self.assertEqual(runner.select_boot_entry_number(efi, "Libertix"), "0002")
+        with self.assertRaises(runner.HarnessError):
+            runner.select_boot_entry_number(efi, "Missing Entry")
+        with self.assertRaises(runner.HarnessError):
+            runner.select_boot_entry_number(efi, "")
+        dup_efi = efi + "Boot0003* Windows Boot Manager\tHD(2,GPT,bbb)\n"
+        with self.assertRaisesRegex(runner.HarnessError, "found 2"):
+            runner.select_boot_entry_number(dup_efi, "Windows Boot Manager")
+
+    def test_parse_transaction_ledger_positive_and_negative(self):
+        valid = {
+            "schemaVersion": 1,
+            "planId": "a" * 32,
+            "revision": 28,
+            "status": "succeeded",
+            "phase": "complete",
+            "activeStep": None,
+            "completedSteps": [
+                "windows.preflight-verified",
+                "windows.artifacts-verified",
+                "windows.recovery-armed",
+                "windows.system-volume-shrunk",
+                "windows.installer-partition-created",
+                "windows.live-media-prepared",
+                "windows.temporary-boot-prepared",
+                "live.preflight-verified",
+                "live.installer-partition-expanded",
+                "live.target-filesystem-created",
+                "live.distribution-extracted",
+                "target.system-configured",
+                "target.bootloader-installed",
+                "target.installation-verified",
+            ],
+            "compensatedSteps": [],
+            "failure": None,
+            "updatedAtUtc": "2026-12-25T03:00:00Z",
+        }
+        parsed = runner.parse_transaction_ledger(json.dumps(valid))
+        self.assertEqual(parsed, valid)
+
+        for label, bad in (
+            ("invalid_json", "{not-json"),
+            ("not_object", "[]"),
+            ("duplicate_json_key", json.dumps(valid)[:-1] + ', "planId": "' + "a" * 32 + '"}'),
+            ("wrong_status", json.dumps({**valid, "status": "running"})),
+            ("wrong_phase", json.dumps({**valid, "phase": "live"})),
+            ("unknown_property", json.dumps({**valid, "recoveryRunId": "a" * 32})),
+            ("missing_revision", json.dumps({k: v for k, v in valid.items() if k != "revision"})),
+            ("invalid_plan_id", json.dumps({**valid, "planId": "run-1"})),
+            ("missing_step", json.dumps({**valid, "completedSteps": valid["completedSteps"][:-1]})),
+            ("duplicate_step", json.dumps({
+                **valid, "completedSteps": valid["completedSteps"] + [valid["completedSteps"][0]],
+            })),
+            ("out_of_order", json.dumps({**valid, "completedSteps": valid["completedSteps"][::-1]})),
+            ("active_step", json.dumps({**valid, "activeStep": "target.installation-verified"})),
+            ("invalid_time", json.dumps({**valid, "updatedAtUtc": "not-a-time"})),
+            ("has_failure", json.dumps({
+                **valid, "failure": {"code": "x", "message": "failure", "component": "live"},
+            })),
+        ):
+            with self.subTest(label=label), self.assertRaises(runner.HarnessError):
+                runner.parse_transaction_ledger(bad)
+
+        with mock.patch.object(
+            runner.importlib.util, "spec_from_file_location", return_value=None
+        ), self.assertRaisesRegex(runner.HarnessError, "validator"):
+            runner.parse_transaction_ledger(json.dumps(valid))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            log = Path(tmp) / "serial.log"
+            log.write_text("GASLUX_INSTALLER_RC=0\nGASLUX_LEDGER_JSON=" +
+                           json.dumps(valid) + "\n", encoding="utf-8")
+            console = mock.Mock(log_path=log)
+            info = runner._drive_linux_phase(
+                phase_name="linux_install_handoff", console=console, distro="mint",
+                run_id="51714971866-1", linux_user="gaslux", linux_password="", timeout_s=1,
+            )
+            self.assertEqual(info["plan_id"], "a" * 32)
+            self.assertEqual(info["ledger_source"], "guest_serial_untrusted")
+
+    def test_parse_transaction_ledger_rejects_noncanonical_fixture(self):
+        noncanonical = json.dumps({
+            "schemaVersion": 1, "planId": "a" * 32, "status": "completed",
+            "phase": "completed",
+            "completedSteps": ["windows.preflight-verified", "linux.completed"],
+            "failure": None, "recoveryRunId": "run-1",
+        })
+        with self.assertRaises(runner.HarnessError):
+            runner.parse_transaction_ledger(noncanonical)
+
+    def test_confirm_guest_shutdown_handles_reset_and_forced_exit(self):
+        def evt(name, **data):
+            return (json.dumps({"event": name, "data": data}) + "\n").encode()
+
+        proc = mock.Mock()
+        proc.wait.return_value = 0
+        # Expected RESET succeeds when expect_reset=True.
+        self.assertEqual(
+            runner.confirm_guest_shutdown(proc, (mock.Mock(), io.BytesIO(evt("RESET"))), expect_reset=True),
+            {"event": "RESET", "data": {}},
+        )
+        # Unexpected RESET fails closed when expect_reset=False.
+        with self.assertRaises(runner.HarnessError):
+            runner.confirm_guest_shutdown(proc, (mock.Mock(), io.BytesIO(evt("RESET"))), expect_reset=False)
+        # SIGKILL (-9) after SHUTDOWN fails closed.
+        proc.wait.return_value = -9
+        with self.assertRaises(runner.HarnessError):
+            runner.confirm_guest_shutdown(
+                proc, (mock.Mock(), io.BytesIO(evt("SHUTDOWN", guest=True, reason="guest-shutdown")))
+            )
+
+    def test_qmp_screendump_returns_status(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "fail.ppm"
+            out.write_bytes(b"P6")
+            sock = mock.Mock()
+            ok = runner.qmp_screendump((sock, io.BytesIO(b'{"return": {}}\n')), out)
+            self.assertTrue(ok)
+            fail = runner.qmp_screendump((sock, io.BytesIO(b'{"error": {"desc": "no"}}\n')), out)
+            self.assertFalse(fail)
+            disc = runner.qmp_screendump((sock, io.BytesIO(b"")), out)
+            self.assertFalse(disc)
+
+    def test_wait_for_serial_markers_ignores_echoed_commands(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            log = Path(tmp) / "serial.log"
+            log.write_text(
+                "root@vm:~# GASLUX_INSTALL_OK\n"
+                "echo GASLUX_INSTALL_OK\n"
+                "printf GASLUX_INSTALL_OK\n",
+                encoding="utf-8",
+            )
+            ok, matched, missing = runner.wait_for_serial_markers(
+                log, ("GASLUX_INSTALL_OK",), timeout_seconds=0
+            )
+            self.assertFalse(ok)
+            self.assertEqual(matched, [])
+            self.assertEqual(missing, ["GASLUX_INSTALL_OK"])
+
+    def test_package_update_command_selection(self):
+        self.assertIn("dnf -y upgrade", runner._package_update_command("nobara"))
+        self.assertIn("apt-get -y --only-upgrade install", runner._package_update_command("mint"))
+        self.assertIn("apt-get -y --only-upgrade install", runner._package_update_command("zorin"))
+        with self.assertRaises(runner.HarnessError):
+            runner._package_update_command("unknown-distro")
+
+    def test_lifecycle_workflow_p0_contracts_extended(self):
+        wf_path = Path(__file__).resolve().parents[2] / ".github" / "workflows" / "gaslux-agent-lifecycle-research.yml"
+        text = wf_path.read_text(encoding="utf-8")
+        lifecycle_section = text.split("\n  full-installed-lifecycle:\n", 1)[1]
+        self.assertIn("--run-id ", lifecycle_section)
+        self.assertIn("--interactive-linux", lifecycle_section)
+        self.assertIn("build_live_boot_efi_disk", lifecycle_section)
+        self.assertIn('--live-efi-disk "$live_efi_disk"', lifecycle_section)
+        self.assertIn("grub-efi-amd64-bin", lifecycle_section)
+        self.assertIn("mtools dosfstools gdisk", lifecycle_section)
+        self.assertIn(".windows_geometry_verified == true", lifecycle_section)
+        self.assertIn(".update_evidence.verified == true", lifecycle_section)
+        self.assertIn(".post_uninstall_windows_verified == true", lifecycle_section)
+        self.assertIn("all(.phases[]; .executed == true and .verified == true)", lifecycle_section)
+
+    def test_candidate_mint_probe_is_isolated_from_private_lifecycle(self):
+        wf_path = Path(__file__).resolve().parents[2] / ".github" / "workflows" / "gaslux-agent-lifecycle-research.yml"
+        text = wf_path.read_text(encoding="utf-8")
+        probe = text.split("\n  candidate-mint-efi-probe:\n", 1)[1].split("\n  workflow_contract:\n", 1)[0]
+        self.assertIn("github.event_name == 'workflow_dispatch'", probe)
+        self.assertIn("github.ref == 'refs/heads/fix/611-lifecycle-complete'", probe)
+        self.assertIn("inputs.candidate_mint_boot_probe == true", probe)
+        self.assertIn("ref: 9fe3e6c6213bb67ddd35be8a06c4730fc39df378", probe)
+        self.assertIn("persist-credentials: false", probe)
+        self.assertNotIn("secrets.", probe)
+        self.assertNotIn("environment:", probe)
+        self.assertIn("TMPDIR: ${{ github.workspace }}/.gaslux-619-efi-probe/qemu-tmp", probe)
+        self.assertIn('"snapshot_location_verified": snapshot_inside', probe)
+        self.assertIn("efi_before != efi_after or not snapshot_inside", probe)
+        self.assertIn('cmd.extend(["-nic", "none", "-no-reboot"])', probe)
+        self.assertIn('"windows_media_used": False', probe)
+        self.assertIn('"full_lifecycle_verified": False', probe)
+        lifecycle = text.split("\n  full-installed-lifecycle:\n", 1)[1]
+        self.assertIn("ref: main", lifecycle)
+        self.assertIn('workdir="$workspace/.gaslux-full-vm-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"', lifecycle)
+        self.assertIn('export TMPDIR="$WORKDIR/qemu-tmp"', lifecycle)
+        self.assertIn('test "$WORKDIR" = "$expected"', lifecycle)
+        self.assertIn('test "$(realpath -e "$TMPDIR")" = "$WORKDIR/qemu-tmp"', lifecycle)
+        self.assertIn(".windows_geometry_verified == true", lifecycle)
+        self.assertNotIn("github.event.pull_request.head.sha", lifecycle)
+
+
+if __name__ == "__main__":
+    unittest.main()

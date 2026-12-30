@@ -1,0 +1,214 @@
+# GASLUX-AUTONOMOUS-COMPLETION-01 status
+
+Snapshot: 2026-12-25 02:31 UTC. This is an evidence ledger, not a claim that the
+mission is complete. Branch heads, priority PR heads, targeted non-draft
+eligibility, latest Nobara/Qwen runs, and their PR evidence comments were
+revalidated at this snapshot.
+`PASS` applies only to the stated scope; pending or skipped work is not promoted
+to a pass.
+
+## Historical baseline — 2026-12-25 02:31 UTC
+
+- `main`: `e4095d4bcc4238fe0c82618256757f93ed21447c`
+- `dev`: `e9ff6c6b85ce1581da100b7d11d5d536d9da81b2`
+- GitHub compare: 479 commits ahead / 719 behind; [main...dev](https://github.com/LMhdez/gaslux/compare/main...dev)
+- Open work: 75 PRs and 14 issues. This count reuses the prior 76-PR inventory
+  and reflects the merge of #633; it is not a new PR-by-PR inventory.
+- #633 merged at `e9ff6c6b85ce1581da100b7d11d5d536d9da81b2`.
+- #261 remains draft at `af5d273ed78150614b55269672432fb9523c9a4c`.
+- #619 remains draft at `b8eafa39cc9ed155d636e0ccf470232341f96a7b`.
+- #605 remains draft at `f58cbaffaa700d33e05d07268164d40a7432c0eb`;
+  its tested code candidate was `53edfa90f39e417d5980603253fe904b8e4c6e82`.
+  Runtime/stdlib equivalence passed, but Qwen timed out without an accepted
+  edit/test.
+- Documentation branch `audit/backend-docs-20261224` is published at
+  `6c2a51f2939e91af1b5227708e3f9d7a7d8f5f3d`.
+
+## Current baseline — 2026-12-25 03:08 UTC
+
+- `main`: `e4095d4bcc4238fe0c82618256757f93ed21447c`;
+  `dev`: `f4780483d8dcd14e4f73a5d9e36c070bb6a8325c`.
+- [main...dev](https://github.com/LMhdez/gaslux/compare/main...dev):
+  480 commits ahead / 719 behind. GitHub search returned 75 open PRs and
+  13 open issues; these are aggregate counts, not a renewed inventory.
+
+## Subsequent evidence — 2026-12-25 03:03 UTC
+
+The baseline and counts above are the earlier snapshot, not current counts.
+[#635](https://github.com/LMhdez/gaslux/pull/635) merged the documentation
+head `638c4780139ab3073d32111aa06e40760125bcf9` into `dev` at
+`f4780483d8dcd14e4f73a5d9e36c070bb6a8325c` with identical trees. Eleven
+pre-merge checks passed; at 03:04 UTC the 12 post-merge checks then reported
+on that commit were successful. This is not global lifecycle acceptance.
+
+- **#261:** draft head `3af4bfee37b8c1aa5bf140ae75d12256c9838908`
+  has an open [technical Safety finding](https://github.com/LMhdez/gaslux/pull/261#issuecomment-8054052065):
+  root, `RUNNER_TEMP` and loop ownership are checked, but direct invocation
+  has no explicit destructive-test opt-in or established disposable-VM
+  boundary before `mkfs.ntfs` and mount. The current workflow is offline-only;
+  no physical disk was reported touched. A fail-closed control and negative
+  and Linux validation remain pending.
+- **#619:** draft head `aafcdb964a158d8062656f2146c143dfa4fc875c` includes
+  EFI bootstrap candidate `f0b45e3d64708297421736700360512f8a94cf7b`.
+  [Runs 51454444033](https://github.com/LMhdez/gaslux/actions/runs/51454444033)
+  and [51656318600](https://github.com/LMhdez/gaslux/actions/runs/51656318600)
+  used trusted `main@e4095d4bcc4238fe0c82618256757f93ed21447c`, verified
+  private Windows media, and recorded a successful Windows base boot. Both
+  failed Mint handoff: the serial log reports unknown `grub_platform`,
+  reaches a GRUB menu and lacks `GASLUX_INSTALL_OK`; subsequent lifecycle
+  phases were skipped. The new EFI candidate has focused tests and
+  [offline Actions evidence](https://github.com/LMhdez/gaslux/actions/runs/51713039218),
+  but no validating guest boot. Trusted host transaction-to-geometry binding
+  remains absent; neither run proves installation or recovery.
+- **#605:** draft head `a45c6cf32950a31d014a60a96e0fa2224a9773fc` includes
+  local proxy deadline fix `07ad74a3fdcc5f5320cd0e122b3daa8eddafd0e0`.
+  Six local tests passed on Windows with import shims; Linux validation and
+  a successful Qwen edit/test remain unproven. Socket inactivity limits do
+  not establish a hard wall-clock limit or solve `NATIVE_OPERATION_WITNESS`.
+- **#258:** the [historical Q4OS finding](https://github.com/LMhdez/gaslux/pull/258#issuecomment-8054091416)
+  identifies one failed run and unavailable artifacts for three successful
+  runs; their expiration is not established. The bounded note is preserved
+  in the [Q4OS dossier](distro-backends/Q4OS.md), not a substitute for the
+  PR's remaining work or installation evidence.
+
+### Later candidate checks — 2026-12-25 03:05 UTC
+
+- #619 advanced to `ae6f5bc742558e9f49acf935ba5097b9348bb855`. The isolated
+  [EFI probe 51713812368](https://github.com/LMhdez/gaslux/actions/runs/51713812368/job/159863976643)
+  tested candidate `f0b45e3d64708297421736700360512f8a94cf7b` with a
+  disposable blank QCOW2 and no Windows media. It failed: QEMU exited 1 after
+  two seconds without reaching a Mint live kernel or login. No installation
+  was attempted; this is not evidence that the EFI fix works or that a
+  particular guest-side cause was established. At 03:06 UTC #619 advanced to
+  `9fe3e6c6213bb67ddd35be8a06c4730fc39df378`, which adds a disposable writable
+  EFI bootstrap overlay; its commit reports no guest rerun at publication.
+- #605 advanced to `2fa1d880f3ed16fc25dd72f647236059f5f3baba`. Its
+  [Linux contracts job](https://github.com/LMhdez/gaslux/actions/runs/51713871765/job/159864159014)
+  passed 37 workspace tests, including the proxy deadline regression. This
+  supersedes the earlier lack of Linux validation for that scoped suite only;
+  No Qwen inference has been demonstrated on the corrected candidate;
+  earlier runs did perform real inference without an accepted edit/test.
+  Witness recovery remains unproven.
+
+## Acceptance criteria
+
+| AC | Status | Evidence and limits |
+|---|---|---|
+| 01 — Current baseline | PASS | The 02:31 historical snapshot and revalidated 03:08 baseline are separately recorded above. |
+| 02 — PR inventory | PARTIAL | The earlier 76-PR inventory is retained; the 02:31 snapshot had 75 open after #633 merged. No repeat inventory was performed. |
+| 03 — Divergence explained | PASS | The 02:31 snapshot was 479 ahead / 719 behind; the [03:08 comparison](https://github.com/LMhdez/gaslux/compare/main...dev) is 480 / 719. No global merge was attempted. |
+| 04 — #619 audited/corrected | IN_PROGRESS | [#619](https://github.com/LMhdez/gaslux/pull/619) contains a fail-closed candidate. Trusted host-side binding of Windows-produced geometry to the exact run/image is still absent. |
+| 05 — Windows/Mint lifecycle | BLOCKED | [Run 51656318600](https://github.com/LMhdez/gaslux/actions/runs/51656318600) executed Windows base boot and attempted Mint handoff; the separate `official_mint_live_guest` job was skipped. Handoff failed, and the harness does not prove trusted Windows preparation/ownership binding. |
+| 06 — Windows/Nobara lifecycle | BLOCKED | [Run 51662571893](https://github.com/LMhdez/gaslux/actions/runs/51662571893) on `dev@e9ff6c6b85ce1581da100b7d11d5d536d9da81b2` proves disposable-QCOW2 Nobara install, native Linux boots, EFI rollback and synthetic Windows-file integrity only. `PASS_NO_VERSION_CHANGE`, full uninstall not tested, genuine Windows boot not demonstrated in this run; no real Windows/Nobara lifecycle. [PR evidence](https://github.com/LMhdez/gaslux/pull/619#issuecomment-8053385673). |
+| 07 — Windows integrity | BLOCKED | No complete real guest lifecycle proves BCD, ESP/MBR, WinRE and Windows data preservation. |
+| 08 — #634 real QEMU | BLOCKED | No qualifying real guest-install/lifecycle evidence is recorded for #634. |
+| 09 — #633 resolved | PASS | [#633 merged](https://github.com/LMhdez/gaslux/pull/633) at `e9ff6c6b85ce1581da100b7d11d5d536d9da81b2`; the validated PR head had 879 tests / 193 subtests and nine checks (eight success, one observer-QEMU check skipped). |
+| 10 — #605 resolved | BLOCKED | [#605](https://github.com/LMhdez/gaslux/pull/605) candidate `53edfa90` is published and runtime/stdlib equivalence passed in [run 51664797556](https://github.com/LMhdez/gaslux/actions/runs/51664797556), but the second Qwen attempt repeated `CLI_TIMEOUT`/`UPSTREAM_BODY_TIMEOUT` without an accepted edit/test. `NATIVE_OPERATION_WITNESS` recovery is not proven; the two-attempt correction limit is reached. [PR evidence](https://github.com/LMhdez/gaslux/pull/605#issuecomment-8053385653). |
+| 11 — Functional autonomy demo | BLOCKED | Real local Qwen runs [51660783088](https://github.com/LMhdez/gaslux/actions/runs/51660783088) and [51664797556](https://github.com/LMhdez/gaslux/actions/runs/51664797556) both ended without an accepted candidate; the latter passed runtime equivalence but timed out during `native_stage_1`. No functional autonomy demo is established. |
+| 12 — Backend audit | PASS | Existing audit/dossiers retain Mint and Zorin as the only stable catalog entries; current documentation is published on [the docs branch](https://github.com/LMhdez/gaslux/commit/6c2a51f2939e91af1b5227708e3f9d7a7d8f5f3d). |
+| 13 — Functional findings corrected | IN_PROGRESS | #633 is integrated; #619 and #605 contain bounded candidates. Remaining lifecycle and runtime findings are unresolved. |
+| 14 — Redundancies resolved | PARTIAL | The prior inventory found no whole-PR duplicate/superseded candidate; no speculative closure was made. This does not establish that all redundancies are resolved. |
+| 15 — Unique changes preserved | PARTIAL | #261, #619 and #605 candidates and the documentation branch remain published; preservation of all unique work has not been established. |
+| 16 — Eligible PRs integrated | BLOCKED | #633 is integrated. #261, #619 and #605 remain draft and are not eligible for merge on current technical evidence. A targeted non-draft search found only [#431](https://github.com/LMhdez/gaslux/pull/431), a lab-only probe on a lab base; no other non-draft production candidate was identified. At 2026-12-25 02:51 UTC its two status contexts were SUCCESS, not pending. |
+| 17 — Final CI | IN_PROGRESS | At the earlier snapshot, #633 and #261 had scoped checks; this is not a global final CI pass. The then-docs-only #605/#619 heads reported one success and 28 skipped checks; #261 then had eight successes and one skipped observer-QEMU check. These results do not validate later heads. |
+| 18 — Independent review | IN_PROGRESS | Focused technical reviews were performed on candidate scopes; no final independent review covers all mission criteria and lifecycle evidence. |
+| 19 — No critical regressions | IN_PROGRESS | No critical regression is known in the scoped checks; global regression and real lifecycle acceptance remain unproven. |
+| 20 — Safe main/dev reconciliation | BLOCKED | Divergence was 479/719 at 02:31 and 480/719 at 03:08; no broad or unverified merge was attempted. |
+| 21 — Zero additional cost | UNVERIFIED | No billing/cost telemetry was measured; no zero-cost claim is made. |
+| 22 — No permission elevation | PASS | The authenticated `LMhdez` account has existing admin/maintain/push permissions and matches an `always` actor on ruleset `28200894`; no ruleset or permission change was made. The authorized existing bypass was used for fast-forward doc-only pushes to protected refs after DCO sign-off and scoped validation; no DCO or technical gate was waived. |
+| 23 — GitHub evidence published | PASS | Updated files are published at docs commit `6c2a51f2939e91af1b5227708e3f9d7a7d8f5f3d`, #605 report commit `f58cbaffaa700d33e05d07268164d40a7432c0eb`, and #619 report commit `b8eafa39cc9ed155d636e0ccf470232341f96a7b`. Bounded run summaries are posted in [#619](https://github.com/LMhdez/gaslux/pull/619#issuecomment-8053385673) and [#605](https://github.com/LMhdez/gaslux/pull/605#issuecomment-8053385653), with run/artifact links and limits. |
+| 24 — Global regression suite | BLOCKED | The complete global regression suite has not passed on the final integrated HEAD. |
+| 25 — Budget verified | UNVERIFIED | Owner stated the remaining budget is sufficient; no usage conversion or balance measurement was attempted, so the numeric cap is not independently certified. |
+
+## Owner mission crosswalk
+
+The Owner supplied M01–M20 on 2026-12-25. These links identify related existing
+AC entries, not equivalence, additional acceptance criteria, or proof of
+completion; consult each AC's evidence and limits above.
+
+| Mission | Related AC entries and limits |
+|---|---|
+| M01 — integrate eligible changes | AC16 |
+| M02 — conflicts and redundancies | AC14, AC20; neither covers all conflicts |
+| M03 — preserve unique work | AC15 |
+| M04 — main/dev reconciliation | AC03, AC20 |
+| M05 — cause of `full_lifecycle_verified` | AC04–07, AC13 relate to lifecycle blockers; none establishes the specific cause |
+| M06 — #619 | AC04, AC13 |
+| M07 — Windows/Mint | AC05, AC07 |
+| M08 — Windows/Nobara | AC06, AC07 |
+| M09 — #261 | AC15, AC17 document publication and scoped checks, not integration |
+| M10 — Qwen timeout | AC10, AC11 |
+| M11 — witness/#605 | AC10, AC13 |
+| M12 — autonomy | AC10, AC11 |
+| M13 — simplification | No direct AC entry |
+| M14 — documentation | AC12, AC23 address backend docs and publication only |
+| M15 — multidistro | AC12, AC13 cover the audit and outstanding fixes, not complete support |
+| M16 — resolved issues | No direct AC entry |
+| M17 — CI/global regression | AC17, AC24 |
+| M18 — Safety/Windows | AC07, AC18, AC19 |
+| M19 — zero paid dependencies | No direct AC entry; AC21 concerns cost and is not equivalent |
+| M20 — independent work | No direct AC entry |
+
+## Evidence boundaries
+
+- **#261 cleanup finding, 2026-12-25 03:29 UTC:** an independent technical
+  review of [head `24cc050be9421569053014baba0cf836e66a5dc0`](https://github.com/LMhdez/gaslux/commit/24cc050be9421569053014baba0cf836e66a5dc0)
+  found that a failed mount/trace process can raise during cleanup before the
+  owned loop is detached, leaving the loop, image and baseline behind. This
+  is an open failure-path finding, not evidence that a physical disk was
+  touched or a formal GitHub approval. The previous successful loopback run
+  does not prove this negative path. Resolution requires a fix SHA, a negative
+  regression and a candidate run with scoped cleanup evidence.
+- **#619 EFI probe, 2026-12-25 03:19 UTC:** [run 51714971866](https://github.com/LMhdez/gaslux/actions/runs/51714971866/job/159867727986)
+  used workflow head `e308ba771a28031536f0fed0f7f894d918c85195` to exercise
+  candidate `9fe3e6c6213bb67ddd35be8a06c4730fc39df378` with pinned public
+  Mint media and a blank QCOW2. The
+  [receipt](https://github.com/LMhdez/gaslux/actions/runs/51714971866/artifacts/17821057664)
+  records Mint live kernel and serial login, a snapshot FD in the workspace,
+  stable source and blank-disk hashes, and no Windows media or installation.
+  `full_lifecycle_verified=false`; the main lifecycle jobs were skipped.
+  This does not establish trusted geometry binding, Windows return or recovery.
+  #619 remained draft at `e0f4acbf52d48e9fab407eb7f6aa8c209d98b11f`.
+- **#261 candidate, 2026-12-25 03:17 UTC:** [run 51715361582](https://github.com/LMhdez/gaslux/actions/runs/51715361582)
+  passed contracts and hosted loopback on separate candidate
+  `cb6b572cf518218b442666b6d7b22a498ff84613`, not the still-draft PR head
+  `3af4bfee37b8c1aa5bf140ae75d12256c9838908`. Its
+  [receipt](https://github.com/LMhdez/gaslux/actions/runs/51715361582/artifacts/17821535233)
+  records a regular 128 MiB image, restored blank baseline, read-only NTFS
+  mount, unchanged image and cleanup. Environment/VM claims are locally
+  forgeable; the result depends on hosted infrastructure and does not prove
+  Windows recovery. The explicit `dev` dispatch requires the workflow to
+  exist on default `main`, where it is not registered; no main change is
+  authorized by this result. The original-head Safety finding remains scoped
+  to that head until the corrected composition is reviewed and integrated.
+- **#636, 2026-12-25 03:17 UTC:** [the Pop synthetic-classifier draft](https://github.com/LMhdez/gaslux/pull/636)
+  closed without merge at `6cf4bfc0912cb94b2cd7d1567ed63f8befc68869`.
+  [Review](https://github.com/LMhdez/gaslux/pull/636#issuecomment-8054341622)
+  found no consumer outside its tests, not writer authority. Its branch and
+  unique #296/#298 work remain preserved; no backend acceptance follows.
+- **Later issue disposition:** [#425](https://github.com/LMhdez/gaslux/issues/425)
+  closed at 2026-12-25 02:49:49 UTC after the documented
+  [technical disposition](https://github.com/LMhdez/gaslux/issues/425#issuecomment-8053876898).
+  This does not establish installation, recovery, release or formal GitHub
+  approval evidence; the open-work counts above remain the earlier snapshot.
+- [#261 Linux loopback run 51658245160](https://github.com/LMhdez/gaslux/actions/runs/51658245160)
+  exercised a disposable 128 MiB regular-file loopback and read-only
+  `mount.ntfs-3g`; it did not prove installation or recovery and ran before the
+  final reconciled PR head.
+- #619's current candidate and harness do not prove a trusted producer-to-image
+  binding. Guest-supplied IDs/digests are not authorization.
+- #605's earlier [run 51299425337](https://github.com/LMhdez/gaslux/actions/runs/51299425337)
+  failed at `NATIVE_OPERATION_WITNESS`; six Qwen calls produced no edit/test.
+  The first corrected local-only Qwen run
+  [51660783088](https://github.com/LMhdez/gaslux/actions/runs/51660783088)
+  and second run [51664797556](https://github.com/LMhdez/gaslux/actions/runs/51664797556)
+  both ended in `CLI_TIMEOUT`/`UPSTREAM_BODY_TIMEOUT` with no accepted candidate.
+  The second run proves Python runtime/stdlib equivalence, but does not resolve
+  witness recovery; no additional retry is planned without a new cause.
+- A targeted search of open non-draft PRs found only #431, a lab-only probe
+  on a lab base; its two status contexts were SUCCESS on 2026-12-25 02:51 UTC.
+  It is not a product PR.
+- No physical disk was modified. Run 51662571893 claims disposable-VM Nobara
+  installation, Linux boots, EFI rollback and synthetic Windows-file
+  preservation only; no effective version update, full uninstall, genuine
+  Windows boot, dual boot or complete Windows integrity is claimed.

@@ -1,0 +1,972 @@
+name: GASLUX-VM-MATRIX - disposable QEMU/KVM matrix (R2 / Tailscale private media)
+
+on:
+  workflow_dispatch:
+    inputs:
+      performance_benchmark:
+        description: Run three paired public Zorin iterations on the existing performance probe
+        type: boolean
+        default: false
+      performance_benchmark_accel:
+        description: Acceleration for both sides of the paired performance probe
+        type: choice
+        default: tcg
+        options: [tcg, kvm]
+      performance_live_probe:
+        description: Run the public Mint and Zorin checkpoint probe on a performance branch
+        type: boolean
+        default: false
+      performance_cross_runner_probe:
+        description: Run the secret-free synthetic two-runner QEMU portable checkpoint proof
+        type: boolean
+        default: false
+      distro:
+        description: 'Target distribution (or all)'
+        type: choice
+        default: all
+        options: [all, mint, zorin, cachyos, popos, q4os, bazzite]
+      firmware:
+        description: 'Firmware/layout adapter (or both)'
+        type: choice
+        default: both
+        options: [both, uefi-gpt, bios-mbr]
+      boot_probe_seconds:
+        description: 'Optional disposable QEMU boot-probe duration in seconds (0 disables QEMU boot probe)'
+        type: string
+        default: '0'
+      runner_profile:
+        description: 'Runner profile (ubuntu-24.04 TCG default, or self-hosted-kvm for [self-hosted, linux, x64, kvm])'
+        type: choice
+        default: ubuntu-24.04
+        options: [ubuntu-24.04, self-hosted-kvm]
+
+permissions:
+  contents: read
+
+jobs:
+  owned_qcow2_contracts:
+    if: >-
+      github.repository == 'LMhdez/gaslux' &&
+      github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/fix/611-lifecycle-complete'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Install QCOW2 utilities
+        run: |
+          sudo apt-get update -qq
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends qemu-utils
+      - name: Test owned synthetic image contracts without a guest
+        shell: bash
+        env:
+          EXPECTED_HEAD: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          workspace=$(realpath -e "$GITHUB_WORKSPACE")
+          scratch="$workspace/.gaslux-619-qcow-contracts"
+          test ! -e "$scratch" && test ! -L "$scratch"
+          mkdir -m 0700 -- "$scratch"
+          trap 'rm -rf -- "$scratch"' EXIT
+          test "$(realpath -e "$scratch")" = "$scratch"
+          export TMPDIR="$scratch"
+          command -v qemu-img
+          python3 -c 'import socket, sys; assert sys.platform.startswith("linux") and hasattr(socket, "SO_PEERCRED")'
+          python3 -B -m unittest -v \
+            auto_tests.tests.test_gaslux_vm_lifecycle_runner.VmLifecycleRunnerTests.test_monitor_real_unix_peer_pid_and_uid \
+            auto_tests.tests.test_gaslux_vm_lifecycle_runner.VmLifecycleRunnerTests.test_monitor_requires_launched_qemu_peer_before_qmp_handshake \
+            auto_tests.tests.test_gaslux_vm_lifecycle_runner.VmLifecycleRunnerTests.test_monitor_fails_closed_without_peer_credentials \
+            auto_tests.tests.test_gaslux_vm_lifecycle_runner.VmLifecycleRunnerTests.test_owned_chain_rejects_symlink_and_nonprivate_workspace \
+            auto_tests.tests.test_gaslux_vm_lifecycle_runner.VmLifecycleRunnerTests.test_owned_chain_accepts_fresh_qemu_images \
+            auto_tests.tests.test_gaslux_vm_lifecycle_runner.VmLifecycleRunnerTests.test_owned_chain_detects_mutation_substitution_and_hardlinks \
+            auto_tests.tests.test_gaslux_vm_lifecycle_runner.VmLifecycleRunnerTests.test_owned_state_checkpoint_binds_overlay_and_ovmf_cut \
+            auto_tests.tests.test_gaslux_vm_lifecycle_runner.VmLifecycleRunnerTests.test_preparation_rejects_bad_backing_before_create_customize_or_qemu \
+            auto_tests.tests.test_gaslux_vm_lifecycle_runner.VmLifecycleRunnerTests.test_preparation_rejects_bad_overlay_before_customize_or_qemu \
+            auto_tests.tests.test_gaslux_vm_lifecycle_runner.VmLifecycleRunnerTests.test_created_invalid_overlay_stops_before_customize_and_guest \
+            auto_tests.tests.test_gaslux_vm_lifecycle_runner.VmLifecycleRunnerTests.test_preparation_checks_chain_before_and_after_customization \
+            auto_tests.tests.test_gaslux_vm_lifecycle_runner.VmLifecycleRunnerTests.test_windows_identity_requires_phase_binding_offline_agreement_and_platform \
+            auto_tests.tests.test_gaslux_vm_lifecycle_runner.VmLifecycleRunnerTests.test_offline_windows_identity_reads_owned_guest_registry_readonly \
+            auto_tests.tests.test_gaslux_vm_lifecycle_runner.VmLifecycleRunnerTests.test_baseline_consumes_identity_and_blocks_handoff_on_mismatch \
+            auto_tests.tests.test_gaslux_vm_lifecycle_runner.VmLifecycleRunnerTests.test_identity_preconditions_reject_before_qemu \
+            auto_tests.tests.test_gaslux_vm_lifecycle_runner.VmLifecycleRunnerTests.test_linux_handoff_never_starts_without_host_transaction_binding \
+            auto_tests.tests.test_gaslux_vm_matrix_workflow
+
+  plan_matrix:
+    if: github.repository == 'LMhdez/gaslux' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      matrix: ${{ steps.build.outputs.matrix }}
+      runs_on: ${{ steps.build.outputs.runs_on }}
+    steps:
+      - name: Build explicit distro x firmware matrix
+        id: build
+        env:
+          INPUT_DISTRO: ${{ inputs.distro }}
+          INPUT_FIRMWARE: ${{ inputs.firmware }}
+          INPUT_RUNNER_PROFILE: ${{ inputs.runner_profile }}
+        run: |
+          python3 -I - <<'PY'
+          import json
+          import os
+
+          all_distros = ["mint", "zorin", "cachyos", "popos", "q4os", "bazzite"]
+          all_fw = ["uefi-gpt", "bios-mbr"]
+          d_in = os.getenv("INPUT_DISTRO", "all")
+          f_in = os.getenv("INPUT_FIRMWARE", "both")
+          runner_profile = os.getenv("INPUT_RUNNER_PROFILE", "ubuntu-24.04")
+          if runner_profile == "self-hosted-kvm":
+              runs_on = ["self-hosted", "linux", "x64", "kvm"]
+          else:
+              runs_on = ["ubuntu-24.04"]
+          distros = all_distros if d_in == "all" else [d_in]
+          fws = all_fw if f_in == "both" else [f_in]
+          include = [
+              {
+                  "distro": d,
+                  "firmware": f,
+                  "supported": not (d == "bazzite" and f == "bios-mbr"),
+              }
+              for d in distros
+              for f in fws
+          ]
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
+              fh.write("matrix=" + json.dumps({"include": include}, separators=(",", ":")) + "\n")
+              fh.write("runs_on=" + json.dumps(runs_on, separators=(",", ":")) + "\n")
+          print(json.dumps({"include": include, "runs_on": runs_on}, indent=2))
+          PY
+
+  vm_preflight:
+    needs: plan_matrix
+    runs-on: ${{ fromJSON(needs.plan_matrix.outputs.runs_on) }}
+    timeout-minutes: 120
+    environment: gaslux-private-windows-media
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix: ${{ fromJSON(needs.plan_matrix.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+
+      - name: Enforce hard compatibility rejections
+        id: compat
+        env:
+          DISTRO: ${{ matrix.distro }}
+          FIRMWARE: ${{ matrix.firmware }}
+        run: |
+          set -euo pipefail
+          mkdir -p evidence
+          if [[ "$DISTRO" == "bazzite" && "$FIRMWARE" == "bios-mbr" ]]; then
+            python3 -I - <<'PY'
+          import json
+          receipt = {
+              "schema": "gaslux-vm-matrix-v1",
+              "distro": "bazzite",
+              "firmware": "bios-mbr",
+              "status": "REJECTED_UNSUPPORTED_COMBINATION",
+              "reason": "Bazzite is UEFI/GPT only; BIOS/CSM and MBR are hard preflight rejections per AGENTS.md.",
+              "physical_disk_touched": False,
+              "boot_verified": False,
+              "release_eligible": False,
+          }
+          with open("evidence/receipt.json", "w", encoding="utf-8") as fh:
+              json.dump(receipt, fh, indent=2, sort_keys=True)
+              fh.write("\n")
+          print(json.dumps(receipt, sort_keys=True))
+          PY
+            echo "rejected=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "rejected=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Probe runner disk and KVM availability
+        if: steps.compat.outputs.rejected != 'true'
+        id: probe
+        env:
+          HAS_TS_OAUTH: ${{ secrets.TS_OAUTH_CLIENT_ID != '' && secrets.TS_OAUTH_SECRET != '' }}
+          HAS_TS_AUTHKEY: ${{ secrets.TAILSCALE_AUTHKEY != '' }}
+          HAS_MEDIA_URL: ${{ secrets.GASLUX_PRIVATE_WIN_MEDIA_URL != '' }}
+          HAS_MEDIA_SHA: ${{ secrets.GASLUX_PRIVATE_WIN_MEDIA_SHA256 != '' }}
+          HAS_R2_S3: ${{ secrets.R2_ACCOUNT_ID != '' && secrets.R2_ACCESS_KEY_ID != '' && secrets.R2_SECRET_ACCESS_KEY != '' && secrets.R2_BUCKET != '' && secrets.R2_OBJECT_KEY != '' }}
+        run: |
+          set -euo pipefail
+          echo "host_cpus=$(nproc) host_mem_mb=$(awk '/MemTotal/ {print int($2/1024)}' /proc/meminfo)"
+          ls -la /dev/kvm 2>&1 || echo "/dev/kvm not present"
+          if [[ -e /dev/kvm && ( ! -r /dev/kvm || ! -w /dev/kvm ) ]]; then
+            sudo chmod 666 /dev/kvm || true
+          fi
+          kvm_ok=false
+          if [[ -e /dev/kvm && -r /dev/kvm && -w /dev/kvm ]]; then
+            kvm_ok=true
+          fi
+          free_kb=$(df -Pk "$RUNNER_TEMP" | awk 'NR==2 {print $4}')
+          echo "kvm_ok=$kvm_ok" >> "$GITHUB_OUTPUT"
+          echo "free_kb=$free_kb" >> "$GITHUB_OUTPUT"
+
+          media_configured=false
+          use_tailscale=false
+          media_transport=none
+
+          if [[ "$HAS_R2_S3" == "true" && "$HAS_MEDIA_SHA" == "true" ]]; then
+            media_configured=true
+            media_transport=r2-s3
+          elif [[ "$HAS_MEDIA_URL" == "true" && "$HAS_MEDIA_SHA" == "true" && ("$HAS_TS_OAUTH" == "true" || "$HAS_TS_AUTHKEY" == "true") ]]; then
+            media_configured=true
+            use_tailscale=true
+            media_transport=tailscale-http
+          elif [[ "$HAS_MEDIA_URL" == "true" && "$HAS_MEDIA_SHA" == "true" ]]; then
+            media_configured=true
+            media_transport=http-direct
+          fi
+
+          echo "media_configured=$media_configured" >> "$GITHUB_OUTPUT"
+          echo "use_tailscale=$use_tailscale" >> "$GITHUB_OUTPUT"
+          echo "media_transport=$media_transport" >> "$GITHUB_OUTPUT"
+          echo "kvm_ok=$kvm_ok free_kb=$free_kb media_transport=$media_transport use_tailscale=$use_tailscale"
+
+      - name: Connect to private Tailnet (Pi media host)
+        if: steps.compat.outputs.rejected != 'true' && steps.probe.outputs.use_tailscale == 'true'
+        uses: tailscale/github-action@6cae46e2d796f265265cfcf628b72a32b4d7cade
+        with:
+          oauth-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+          oauth-secret: ${{ secrets.TS_OAUTH_SECRET }}
+          authkey: ${{ secrets.TAILSCALE_AUTHKEY }}
+          tags: tag:ci
+          # The media-only CI tag cannot access tailnet DNS resolvers.
+          args: --accept-dns=false
+
+      - name: Free unused runner disk and prepare disposable QCOW2 overlay
+        if: steps.compat.outputs.rejected != 'true' && steps.probe.outputs.media_configured == 'true'
+        env:
+          DISTRO: ${{ matrix.distro }}
+          FIRMWARE: ${{ matrix.firmware }}
+          MEDIA_TRANSPORT: ${{ steps.probe.outputs.media_transport }}
+          MEDIA_URL: ${{ secrets.GASLUX_PRIVATE_WIN_MEDIA_URL }}
+          MEDIA_SHA256: ${{ secrets.GASLUX_PRIVATE_WIN_MEDIA_SHA256 }}
+          MEDIA_TOKEN: ${{ secrets.GASLUX_PRIVATE_WIN_MEDIA_TOKEN }}
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+          R2_OBJECT_KEY: ${{ secrets.R2_OBJECT_KEY }}
+          KVM_OK: ${{ steps.probe.outputs.kvm_ok }}
+          BOOT_PROBE_SECONDS: ${{ inputs.boot_probe_seconds }}
+        run: |
+          set -euo pipefail
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc || true
+          sudo apt-get update -qq
+          pkgs=(qemu-utils curl ca-certificates zstd)
+          boot_secs="${BOOT_PROBE_SECONDS:-0}"
+          if ! [[ "$boot_secs" =~ ^[0-9]+$ ]]; then
+            echo "Invalid boot_probe_seconds: $boot_secs" >&2
+            exit 2
+          fi
+          if (( boot_secs > 0 )); then
+            pkgs+=(qemu-system-x86 ovmf)
+          fi
+          sudo apt-get install -y -qq "${pkgs[@]}" >/dev/null
+
+          workdir=$(mktemp -d "$RUNNER_TEMP/gaslux-vm.XXXXXXXX")
+          trap 'rm -rf "$workdir"' EXIT
+          base_img="$workdir/windows-base.qcow2"
+          overlay_img="$workdir/overlay-${DISTRO}-${FIRMWARE}.qcow2"
+
+          is_zst=false
+          if [[ "$MEDIA_TRANSPORT" == "r2-s3" ]]; then
+            [[ "$R2_OBJECT_KEY" == *.zst ]] && is_zst=true
+            download_target="$base_img"
+            [[ "$is_zst" == "true" ]] && download_target="${base_img}.zst"
+            AWS_ACCESS_KEY_ID="$R2_ACCESS_KEY_ID" \
+            AWS_SECRET_ACCESS_KEY="$R2_SECRET_ACCESS_KEY" \
+            AWS_DEFAULT_REGION="auto" \
+              aws s3 cp \
+                --endpoint-url "https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com" \
+                "s3://${R2_BUCKET}/${R2_OBJECT_KEY}" \
+                "$download_target" \
+                --only-show-errors
+          else
+            url_path="${MEDIA_URL%%\?*}"
+            [[ "$url_path" == *.zst ]] && is_zst=true
+            download_target="$base_img"
+            [[ "$is_zst" == "true" ]] && download_target="${base_img}.zst"
+            # 2400 s matches the protected lifecycle job: a compressed base image
+            # must sustain enough throughput for its real size; partial files
+            # resume across the three attempts below.
+            curl_args=(--fail --location --silent --show-error --continue-at - --retry 5 --retry-delay 5 --retry-all-errors --connect-timeout 30 --max-time 2400)
+            if [[ -n "$MEDIA_TOKEN" ]]; then
+              curl_args+=(-H "Authorization: Bearer $MEDIA_TOKEN")
+            fi
+            for attempt in 1 2 3; do
+              if curl "${curl_args[@]}" "$MEDIA_URL" -o "$download_target"; then
+                break
+              fi
+              if [[ "$attempt" -eq 3 ]]; then
+                exit 1
+              fi
+              echo "Download attempt $attempt failed; resuming from partial file..."
+              sleep 5
+            done
+          fi
+
+          # Always verify SHA-256 of the downloaded artifact before decompression.
+          echo "${MEDIA_SHA256}  $download_target" | sha256sum -c -
+          if [[ "$is_zst" == "true" ]]; then
+            zstd -d -T0 --rm "$download_target" -o "$base_img"
+          fi
+
+          qemu-img create -f qcow2 -b "$base_img" -F qcow2 "$overlay_img" >/dev/null
+          qemu-img info --output=json "$overlay_img" > "$workdir/overlay-info.json"
+
+          if (( boot_secs > 0 )); then
+            # Installing qemu-system-x86 can trigger udev rules that reset /dev/kvm to root:kvm 0660.
+            if [[ -e /dev/kvm ]]; then
+              sudo chmod 666 /dev/kvm || true
+              ls -la /dev/kvm || true
+            fi
+            host_cpus=$(nproc)
+            vm_cpus=$(( host_cpus > 4 ? 4 : host_cpus ))
+            host_mem_mb=$(awk '/MemTotal/ {print int($2/1024)}' /proc/meminfo)
+            vm_mem_mb=$(( host_mem_mb >= 12000 ? 8192 : 4096 ))
+            echo "Launching boot probe with vm_cpus=$vm_cpus vm_mem_mb=$vm_mem_mb (host_cpus=$host_cpus host_mem_mb=$host_mem_mb)"
+            python3 -I auto_tests/tools/gaslux_vm_boot_harness.py \
+              --overlay "$overlay_img" \
+              --firmware "$FIRMWARE" \
+              --distro "$DISTRO" \
+              --serial-log evidence/serial.log \
+              --screendump evidence/boot-screen.ppm \
+              --receipt evidence/boot-receipt.json \
+              --timeout-seconds "$boot_secs" \
+              --memory-mb "$vm_mem_mb" \
+              --cpus "$vm_cpus"
+          fi
+
+          IS_ZST="$is_zst" BOOT_SECS="$boot_secs" python3 -I - "$workdir/overlay-info.json" <<'PY'
+          import json
+          import os
+          import sys
+
+          with open(sys.argv[1], "r", encoding="utf-8") as fh:
+              info = json.load(fh)
+          boot_secs = int(os.environ["BOOT_SECS"])
+          receipt = {
+              "schema": "gaslux-vm-matrix-v1",
+              "distro": os.environ["DISTRO"],
+              "firmware": os.environ["FIRMWARE"],
+              "status": "media_verified_boot_probe_ran" if boot_secs > 0 else "media_verified_overlay_ready",
+              "media_transport": os.environ["MEDIA_TRANSPORT"],
+              "compressed_zst": os.environ["IS_ZST"] == "true",
+              "boot_probe_seconds": boot_secs,
+              "kvm_available": os.environ["KVM_OK"] == "true",
+              "overlay_format": info.get("format"),
+              "overlay_virtual_size": info.get("virtual-size"),
+              "physical_disk_touched": False,
+              "boot_verified": False,
+              "release_eligible": False,
+          }
+          with open("evidence/receipt.json", "w", encoding="utf-8") as fh:
+              json.dump(receipt, fh, indent=2, sort_keys=True)
+              fh.write("\n")
+          print(json.dumps(receipt, sort_keys=True))
+          PY
+
+      - name: Emit preflight-only receipt when private media secrets are not configured
+        if: steps.compat.outputs.rejected != 'true' && steps.probe.outputs.media_configured != 'true'
+        env:
+          DISTRO: ${{ matrix.distro }}
+          FIRMWARE: ${{ matrix.firmware }}
+          KVM_OK: ${{ steps.probe.outputs.kvm_ok }}
+          FREE_KB: ${{ steps.probe.outputs.free_kb }}
+        run: |
+          python3 -I - <<'PY'
+          import json
+          import os
+
+          receipt = {
+              "schema": "gaslux-vm-matrix-v1",
+              "distro": os.environ["DISTRO"],
+              "firmware": os.environ["FIRMWARE"],
+              "status": "preflight_media_not_configured",
+              "kvm_available": os.environ["KVM_OK"] == "true",
+              "runner_free_kb": int(os.environ["FREE_KB"]),
+              "required_secrets": [
+                  "GASLUX_PRIVATE_WIN_MEDIA_SHA256",
+                  "R2_ACCOUNT_ID + R2_ACCESS_KEY_ID + R2_SECRET_ACCESS_KEY + R2_BUCKET + R2_OBJECT_KEY (or GASLUX_PRIVATE_WIN_MEDIA_URL + optional TS_OAUTH_CLIENT_ID/TS_OAUTH_SECRET or TAILSCALE_AUTHKEY)",
+              ],
+              "physical_disk_touched": False,
+              "boot_verified": False,
+              "release_eligible": False,
+          }
+          with open("evidence/receipt.json", "w", encoding="utf-8") as fh:
+              json.dump(receipt, fh, indent=2, sort_keys=True)
+              fh.write("\n")
+          print(json.dumps(receipt, sort_keys=True))
+          PY
+
+      - name: Upload VM matrix receipt artifact
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: gaslux-vm-matrix-${{ matrix.distro }}-${{ matrix.firmware }}
+          path: evidence/
+          retention-days: 14
+
+  qemu_controller_probe:
+    # Read-only host probe: no secrets, no product, no Windows media.
+    # It proves QMP/SSH/VNC endpoint ownership against the launched QEMU
+    # process, one clean guest-initiated shutdown, one real offline cut of the
+    # guest overlay and OVMF vars, manifest verification, and a child-overlay
+    # boot that receives the ISO only after the cut passed.
+    if: >-
+      github.repository == 'LMhdez/gaslux' &&
+      github.event_name == 'workflow_dispatch' &&
+      (github.ref == 'refs/heads/fix/611-lifecycle-transaction-binding-20261225' ||
+       startsWith(github.ref, 'refs/heads/fix/611-lifecycle-controller-r4') ||
+       (startsWith(github.ref, 'refs/heads/perf/lifecycle-') && (inputs.performance_live_probe == true || inputs.performance_benchmark == true)))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      max-parallel: ${{ inputs.performance_benchmark && inputs.performance_benchmark_accel == 'kvm' && 1 || 2 }}
+      matrix:
+        include: ${{ fromJSON(inputs.performance_benchmark && '[{"distro":"zorin","sample":1},{"distro":"zorin","sample":2},{"distro":"zorin","sample":3}]' || (startsWith(github.ref, 'refs/heads/perf/lifecycle-') && '[{"distro":"mint"},{"distro":"zorin"}]' || '[{"distro":"mint"}]')) }}
+    permissions:
+      contents: read
+    env:
+      DISTRO: ${{ matrix.distro }}
+      BENCHMARK_SAMPLE: ${{ matrix.sample }}
+      BENCHMARK_ACCEL: ${{ inputs.performance_benchmark && inputs.performance_benchmark_accel || 'tcg' }}
+      MINT_SHA: a081ab202cfda17f6924128dbd2de8b63518ac0531bcfe3f1a1b88097c459bd4
+      MINT_BYTES: '3091660800'
+      MINT_SOURCE: https://pub.linuxmint.io/stable/22.3/linuxmint-22.3-cinnamon-64bit.iso
+    steps:
+      - name: Start elapsed benchmark clock
+        if: inputs.performance_benchmark == true
+        run: echo "BENCHMARK_STARTED=$(python3 -c 'import time; print(time.monotonic())')" >> "$GITHUB_ENV"
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Install QEMU, OVMF and pinned ISO
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            qemu-system-x86 qemu-utils ovmf openssh-client util-linux \
+            grub-common grub-efi-amd64-bin mtools dosfstools gdisk aria2
+          command -v qemu-system-x86_64
+          command -v qemu-img
+          command -v ssh-keygen
+          if [[ "$BENCHMARK_ACCEL" == kvm ]]; then
+            test -c /dev/kvm
+            sudo chgrp "$(id -g)" /dev/kvm
+            sudo chmod g+rw /dev/kvm
+            test -r /dev/kvm && test -w /dev/kvm
+          fi
+          test "$(git rev-parse HEAD)" = "${{ github.sha }}"
+          scratch="$(realpath -e "$GITHUB_WORKSPACE")/.gaslux-r4-probe-${{ github.run_id }}"
+          test ! -e "$scratch" && test ! -L "$scratch"
+          mkdir -m 0700 -- "$scratch"
+          test "$(realpath -e "$scratch")" = "$scratch"
+          case "$DISTRO" in
+            mint) source="$MINT_SOURCE"; sha="$MINT_SHA"; bytes="$MINT_BYTES" ;;
+            zorin)
+              read -r source sha bytes < <(jq -er '
+                .distributions[] | select(.id == "zorin") |
+                [.isoInstaller, .isoInstallerSha256, .isoInstallerSizeBytes] | @tsv
+              ' release-config.json)
+              ;;
+            *) exit 2 ;;
+          esac
+          [[ "$source" == https://* && "$sha" =~ ^[0-9a-f]{64}$ && "$bytes" =~ ^[1-9][0-9]*$ ]]
+          echo "PROBE_WORKSPACE=$scratch" >> "$GITHUB_ENV"
+          echo "PROBE_ISO_SHA=$sha" >> "$GITHUB_ENV"
+          if [[ -n "$BENCHMARK_SAMPLE" ]]; then
+            time timeout 2400 aria2c --file-allocation=none --split=4 --max-connection-per-server=4 \
+              --max-tries=4 --retry-wait=10 --connect-timeout=30 --timeout=90 --summary-interval=30 \
+              --dir="$scratch" --out=live.iso "$source"
+          else
+            time curl --fail --location --silent --show-error --retry 5 --retry-delay 5 \
+              --connect-timeout 30 --max-time 2400 "$source" -o "$scratch/live.iso"
+          fi
+          test "$(stat -c %s "$scratch/live.iso")" = "$bytes"
+      - name: Prove controller endpoints, clean shutdown, cut, and child boot
+        shell: bash
+        run: |
+          set -euo pipefail
+          /usr/bin/python3 -I - <<'PY' | tee evidence-probe.json
+          import json
+          import os
+          import subprocess
+          import sys
+          import tempfile
+          import time
+          from pathlib import Path
+
+          sys.path.insert(0, str(Path("auto_tests/tools").resolve()))
+          import gaslux_qmp_probe as probe
+
+          work = Path(os.environ["PROBE_WORKSPACE"])
+          iso = work / "live.iso"
+          iso_sha = os.environ["PROBE_ISO_SHA"]
+          benchmark_started = os.environ.get("BENCHMARK_STARTED")
+          print(json.dumps(probe.run_probe(
+              work, iso, iso_sha, distro=os.environ["DISTRO"],
+              benchmark_started=float(benchmark_started) if benchmark_started else None,
+              benchmark_accel=os.environ["BENCHMARK_ACCEL"],
+          ), sort_keys=True))
+          PY
+      - name: Collect probe evidence
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p evidence-probe
+          if [ -f evidence-probe.json ]; then cp evidence-probe.json evidence-probe/; fi
+          shopt -s nullglob
+          extra=()
+          for candidate in "${PROBE_WORKSPACE:-/nonexistent}"/source-boot-*.ppm \
+                           "${PROBE_WORKSPACE:-/nonexistent}"/child-boot-*.ppm; do
+            extra+=( "$(basename -- "$candidate")" )
+          done
+          for file in "${extra[@]}" source-serial.log child-serial.log source-booted.ppm \
+                      source-final.ppm child-booted.ppm child-final.ppm; do
+            if [ -f "${PROBE_WORKSPACE:-/nonexistent}/$file" ]; then
+              cp "${PROBE_WORKSPACE}/$file" "evidence-probe/$file"
+            fi
+          done
+          ls -la evidence-probe
+      - name: Upload probe evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: gaslux-qemu-controller-probe-${{ github.run_id }}-${{ matrix.distro }}${{ matrix.sample && format('-{0}', matrix.sample) || '' }}
+          path: evidence-probe/
+          retention-days: 14
+      - name: Remove scratch media
+        if: always()
+        shell: bash
+        run: rm -rf -- "${PROBE_WORKSPACE:-/nonexistent}"
+
+  product_windows_acceptance:
+    # Read-only compile and unit test of the product line on a throwaway
+    # Windows runner. No media, no disk and no VM. It is the R5 evidence job.
+    if: >-
+      github.repository == 'LMhdez/gaslux' &&
+      github.event_name == 'workflow_dispatch' &&
+      (startsWith(github.ref, 'refs/heads/fix/611-lifecycle-controller-r4') ||
+       startsWith(github.ref, 'refs/heads/fix/611-lifecycle-controller-r5') ||
+       startsWith(github.ref, 'refs/heads/fix/611-lifecycle-final-r'))
+    runs-on: windows-2022
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Refuse checkout SHA mismatch
+        env:
+          EXPECTED_HEAD: ${{ github.sha }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $actual = (& git rev-parse HEAD).Trim()
+          if ($LASTEXITCODE -ne 0 -or $actual -ne $env:EXPECTED_HEAD) {
+            throw 'Wrong candidate HEAD selected'
+          }
+      - uses: microsoft/setup-msbuild@v2
+      - name: Compile the Gaslux WPF installer
+        shell: pwsh
+        run: |
+          msbuild Libertix.sln /restore /m /p:Configuration=Release '/p:Platform=Any CPU' `
+            '/clp:ErrorsOnly;Summary'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Run the C# product contract tests
+        shell: pwsh
+        run: |
+          dotnet test Libertix.Tests/Libertix.Tests.csproj --configuration Release --no-restore --no-build
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Run the previously skipped PowerShell collector contract tests
+        shell: pwsh
+        run: |
+          python -m unittest auto_tests.tests.test_windows_integrity_collector -v
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Run the PowerShell/Pester safety suite (required)
+        # These helpers (BootGuardian firmware fixtures, bounded taskkill and
+        # offline registry hives) must run under Windows PowerShell 5.1. The
+        # suite compiles embedded fixtures with CodeDom and loads a native
+        # helper with Add-Type; both need .NET Framework, so a pwsh host fails
+        # before it can exercise the code under test. The files are unchanged
+        # from main, so the old failure set was the host, not the helpers.
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $required = [version]'5.7.1'
+          $pester = Get-Module -ListAvailable -Name Pester |
+            Where-Object { $_.Version -ge $required } | Select-Object -First 1
+          if (-not $pester) {
+            Install-PackageProvider -Name NuGet -MinimumVersion 2.8.5.201 -Force `
+              -Scope CurrentUser | Out-Null
+            Install-Module Pester -RequiredVersion 5.7.1 -Force `
+              -SkipPublisherCheck -Scope CurrentUser
+          }
+          Import-Module Pester -MinimumVersion 5.7.1 -Force
+          $result = Invoke-Pester -Path './PowerShell.Tests' -PassThru -Output Detailed
+          if ($result.FailedCount -ne 0) {
+            throw "$($result.FailedCount) PowerShell/Pester tests failed"
+          }
+      - name: Write the SHA-bound product build manifest
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $exe = 'Standalone/bin/Release/Libertix.exe'
+          if (-not (Test-Path $exe)) { throw 'Libertix.exe was not produced' }
+          $hash = (Get-FileHash -Algorithm SHA256 -Path $exe).Hash.ToLowerInvariant()
+          $candidate = $env:GITHUB_SHA.ToLowerInvariant()
+          $actual = (& git rev-parse HEAD).Trim().ToLowerInvariant()
+          if ($LASTEXITCODE -ne 0 -or $actual -ne $candidate) { throw 'Product build SHA mismatch' }
+          New-Item -ItemType Directory -Force -Path product-build | Out-Null
+          Copy-Item $exe product-build/Libertix.exe
+          $manifest = [ordered]@{
+            schema = 'gaslux-product-build-v1'
+            candidate_sha = $candidate
+            exe_sha256 = $hash
+            exe_path = $exe
+            workflow_run_id = $env:GITHUB_RUN_ID
+          }
+          $manifest | ConvertTo-Json | Set-Content -Encoding utf8 product-build/product-build.json
+          Get-Content product-build/product-build.json
+      - name: Upload the SHA-bound compiled product
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: gaslux-product-build
+          path: product-build/
+          if-no-files-found: error
+          retention-days: 14
+
+  lifecycle_contract:
+    # Secret-free contract job: validates the protected lifecycle workflow and
+    # runs the whole VM harness suite, including the QEMU-dependent cases that
+    # are skipped on a machine without qemu-img/qemu-system-x86_64. It uses no
+    # media, no environment and no protected credential.
+    if: >-
+      github.repository == 'LMhdez/gaslux' &&
+      github.event_name == 'workflow_dispatch' &&
+      (startsWith(github.ref, 'refs/heads/fix/611-lifecycle-controller-r4') ||
+       startsWith(github.ref, 'refs/heads/fix/611-lifecycle-controller-r5') ||
+       startsWith(github.ref, 'refs/heads/fix/611-lifecycle-final-r') ||
+       startsWith(github.ref, 'refs/heads/perf/lifecycle-'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Refuse checkout SHA mismatch
+        env:
+          EXPECTED_HEAD: ${{ github.sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+      - name: Install QEMU and YAML tooling
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends qemu-utils qemu-system-x86 ovmf python3-yaml
+      - name: Parse both workflows and run every VM harness contract
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import yaml
+          for path in (
+              '.github/workflows/gaslux-agent-lifecycle-research.yml',
+              '.github/workflows/gaslux-vm-matrix.yml',
+          ):
+              yaml.safe_load(open(path, encoding='utf-8'))
+          PY
+          python3 -B -m unittest discover -s auto_tests/tests -p 'test_gaslux_vm_*.py' -v
+          python3 -B -m unittest auto_tests.tests.test_gaslux_qemu_checkpoint_controller -v
+          command -v pwsh
+          python3 -B -m unittest auto_tests.tests.test_windows_integrity_collector -v
+
+  portable_checkpoint_export:
+    if: >-
+      github.repository == 'LMhdez/gaslux' &&
+      github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/perf/lifecycle-iterations' &&
+      inputs.performance_cross_runner_probe
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Install QEMU, OVMF, and zstd
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends qemu-utils qemu-system-x86 ovmf zstd
+      - name: Capture synthetic checkpoint on Runner A and export portable bundle
+        shell: bash
+        env:
+          EXPECTED_HEAD: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          mkdir -m 0700 -p "$RUNNER_TEMP/portable-a" "$RUNNER_TEMP/portable-out"
+          python3 -B - <<'PY'
+          import json, os, shutil, socket, subprocess, time
+          from pathlib import Path
+          from auto_tests.tools import gaslux_vm_lifecycle_runner as runner
+          controller = runner.checkpoint_controller
+          boot = runner.boot_harness
+
+          root = Path(os.environ["RUNNER_TEMP"]) / "portable-a"
+          out = Path(os.environ["RUNNER_TEMP"]) / "portable-out"
+          backing = root / "base.qcow2"
+          overlay = root / "overlay.qcow2"
+          subprocess.run(["qemu-img", "create", "-f", "qcow2", str(backing), "64M"], check=True)
+          runner.create_owned_overlay(overlay, backing)
+          code = root / "OVMF_CODE.fd"
+          variables = root / "OVMF_VARS.fd"
+          for target, candidates in (
+              (code, boot.DEFAULT_OVMF_CODE_CANDIDATES),
+              (variables, boot.DEFAULT_OVMF_VARS_CANDIDATES),
+          ):
+              shutil.copyfile(boot.find_ovmf_file(None, candidates, target.name), target)
+
+          t_boot0 = time.monotonic()
+          endpoint = controller.QmpEndpoint(root / "source.sock", root)
+          cmd = runner.build_phase_qemu_command(
+              overlay=overlay, firmware="uefi-gpt", kvm_available=False,
+              memory_mb=128, cpus=1, serial_log=root / "source.log",
+              ovmf_code=code, ovmf_vars_copy=variables, qmp_socket=endpoint.socket_path,
+          )
+          with subprocess.Popen([*cmd, "-S"], stderr=subprocess.DEVNULL) as proc:
+              identity = controller.read_process_identity(proc.pid)
+              with controller.qmp_connect(endpoint, identity) as mon:
+                  controller.qmp_send(*mon, "query-kvm")
+                  controller.qmp_send(*mon, "quit")
+              assert proc.wait(timeout=15) == 0
+          capture_boot_s = round(time.monotonic() - t_boot0, 4)
+
+          source_sha = controller.sha256_file(backing)
+          ovmf_code_sha = controller.sha256_file(code)
+          cut_dir = root / "cut"
+          binding = {
+              "run_id": f"cross-runner-{os.environ['GITHUB_RUN_ID']}",
+              "candidate_head": os.environ["EXPECTED_HEAD"],
+              "platform": "uefi-synthetic-contract",
+              "distro": "zorin",
+              "iso_sha256": "c" * 64,
+              "transaction_id": "f" * 32,
+          }
+          t_cap0 = time.monotonic()
+          cut = controller.capture_pre_linux_checkpoint(
+              overlay=overlay, checkpoint_dir=cut_dir, ovmf_vars=variables, ovmf_code=code,
+              process=identity, transport={"qmp": {"peer_pid": identity.pid},
+                                           "vnc": {"used": False}, "ssh": {"used": False}},
+              source_sha256=source_sha, allow_exited_process=True, **binding,
+          )
+          capture_s = round(time.monotonic() - t_cap0, 4)
+
+          bundle = out / "synthetic-checkpoint.tar.zst"
+          export_receipt = controller.export_portable_checkpoint(cut, bundle, compression="zstd")
+          quota = controller.evaluate_r2_quota_budget(
+              existing_bytes=0, bundle_bytes=export_receipt["bundle_size_bytes"],
+              retention_days=1.0, max_retained=1,
+          )
+          meta = {
+              "runner_a_hostname": socket.gethostname(),
+              "runner_a_layer0_ino": cut.layers[0].ino,
+              "runner_a_layer0_dev": cut.layers[0].dev,
+              "capture_boot_seconds": capture_boot_s,
+              "capture_seconds": capture_s,
+              "binding": binding,
+              "source_sha256": source_sha,
+              "ovmf_code_sha256": ovmf_code_sha,
+              "export": export_receipt,
+              "r2_quota_check": quota,
+              "export_finished_unix": time.time(),
+          }
+          (out / "export-meta.json").write_text(json.dumps(meta, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+          print(json.dumps({
+              "stage": "runner_a_export_done",
+              "hostname": meta["runner_a_hostname"],
+              "layer0_ino": meta["runner_a_layer0_ino"],
+              "bundle_size_bytes": export_receipt["bundle_size_bytes"],
+              "uncompressed_bytes": export_receipt["uncompressed_bytes"],
+              "compression_ratio": export_receipt["compression_ratio"],
+              "timings": export_receipt["timings"],
+              "r2_additional_cost_usd": quota["additional_cost_usd"],
+          }, sort_keys=True))
+          PY
+      - name: Upload synthetic portable checkpoint (no private Windows media)
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: synthetic-portable-checkpoint-${{ github.run_id }}
+          path: |
+            ${{ runner.temp }}/portable-out/synthetic-checkpoint.tar.zst
+            ${{ runner.temp }}/portable-out/export-meta.json
+          retention-days: 1
+          if-no-files-found: error
+
+  portable_checkpoint_import:
+    if: >-
+      github.repository == 'LMhdez/gaslux' &&
+      github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/perf/lifecycle-iterations' &&
+      inputs.performance_cross_runner_probe
+    needs: portable_checkpoint_export
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Install QEMU, OVMF, and zstd
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends qemu-utils qemu-system-x86 ovmf zstd
+      - name: Record download start timestamp
+        run: python3 -c "import time, pathlib, os; pathlib.Path(os.environ['RUNNER_TEMP'], 'dl_start.txt').write_text(str(time.monotonic()))"
+      - name: Download synthetic portable checkpoint onto Runner B
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: synthetic-portable-checkpoint-${{ github.run_id }}
+          path: ${{ runner.temp }}/portable-in
+      - name: Import, authenticate, rebind local inodes, and resume in real QEMU on Runner B
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -m 0700 -p "$RUNNER_TEMP/portable-b" "$RUNNER_TEMP/portable-receipt"
+          python3 -B - <<'PY'
+          import json, os, shutil, socket, subprocess, time
+          from pathlib import Path
+          from auto_tests.tools import gaslux_vm_lifecycle_runner as runner
+          controller = runner.checkpoint_controller
+          boot = runner.boot_harness
+
+          dl_start = float(Path(os.environ["RUNNER_TEMP"], "dl_start.txt").read_text())
+          download_seconds = round(time.monotonic() - dl_start, 4)
+
+          inp = Path(os.environ["RUNNER_TEMP"]) / "portable-in"
+          root = Path(os.environ["RUNNER_TEMP"]) / "portable-b"
+          out = Path(os.environ["RUNNER_TEMP"]) / "portable-receipt"
+          meta = json.loads((inp / "export-meta.json").read_text(encoding="utf-8"))
+          bundle = inp / "synthetic-checkpoint.tar.zst"
+          os.chmod(bundle, 0o600)
+
+          import_dir = root / "imported-cut"
+          os.mkdir(import_dir, 0o700)
+          cut_b, import_receipt = controller.import_portable_checkpoint(
+              bundle, import_dir,
+              expected_bundle_sha256=meta["export"]["bundle_sha256"],
+              expected_content_id=meta["export"]["content_id"],
+              expected_transaction_id=meta["binding"]["transaction_id"],
+              expected_candidate_head=meta["binding"]["candidate_head"],
+              expected_platform=meta["binding"]["platform"],
+              expected_distro=meta["binding"]["distro"],
+              expected_iso_sha256=meta["binding"]["iso_sha256"],
+              expected_source_sha256=meta["source_sha256"],
+              expected_ovmf_code_sha256=meta["ovmf_code_sha256"],
+          )
+
+          # Same-runner verification MUST fail closed on Runner B.
+          same_runner_rejected = False
+          try:
+              controller.verify_pre_linux_checkpoint(cut_b, **meta["binding"])
+          except controller.CheckpointError as exc:
+              same_runner_rejected = exc.reason == "checkpoint_file_missing"
+          assert same_runner_rejected, "same-runner verification must fail on a distinct runner"
+
+          verified = controller.verify_pre_linux_checkpoint_portable(cut_b, **meta["binding"])
+          local_layer0 = next(f for f in import_receipt["local_files"] if f["copy_name"] == "layer-0.qcow2")
+
+          # Resume child overlay in REAL QEMU/QMP on Runner B.
+          t_resume0 = time.monotonic()
+          code_b = root / "OVMF_CODE.fd"
+          shutil.copyfile(boot.find_ovmf_file(None, boot.DEFAULT_OVMF_CODE_CANDIDATES, code_b.name), code_b)
+          child = controller.create_portable_child_overlay(cut_b, root / "child.qcow2")
+          child_vars = root / "child-OVMF_VARS.fd"
+          shutil.copyfile(import_dir / controller.CHECKPOINT_OVMF_VARS_NAME, child_vars)
+          endpoint = controller.QmpEndpoint(root / "resume.sock", root)
+          cmd = runner.build_phase_qemu_command(
+              overlay=child.path, firmware="uefi-gpt", kvm_available=False,
+              memory_mb=128, cpus=1, serial_log=root / "resume.log",
+              ovmf_code=code_b, ovmf_vars_copy=child_vars, qmp_socket=endpoint.socket_path,
+          )
+          with subprocess.Popen([*cmd, "-S"], stderr=subprocess.DEVNULL) as proc:
+              identity = controller.read_process_identity(proc.pid)
+              with controller.qmp_connect(endpoint, identity) as mon:
+                  accel = controller.qmp_send(*mon, "query-kvm")["return"]
+                  block = controller.qmp_send(*mon, "query-block")["return"]
+                  assert any(d.get("inserted", {}).get("file") == str(child.path) for d in block)
+                  controller.qmp_send(*mon, "quit")
+              assert proc.wait(timeout=15) == 0
+          subprocess.run(
+              ["qemu-io", "-f", "qcow2", "-c", "write -P 42 0 512", str(child.path)],
+              check=True, stdout=subprocess.DEVNULL,
+          )
+          controller.verify_portable_child_overlay(child, cut_b, after_guest_writes=True)
+          controller.verify_pre_linux_checkpoint_portable(cut_b, **meta["binding"])
+          resume_seconds = round(time.monotonic() - t_resume0, 4)
+
+          receipt = {
+              "schema": "gaslux-cross-runner-proof-v1",
+              "synthetic_only": True,
+              "private_media_exposed": False,
+              "runner_a_hostname": meta["runner_a_hostname"],
+              "runner_b_hostname": socket.gethostname(),
+              "runner_a_layer0_ino": meta["runner_a_layer0_ino"],
+              "runner_b_layer0_ino": local_layer0["ino"],
+              "distinct_inodes": local_layer0["ino"] != meta["runner_a_layer0_ino"],
+              "same_runner_check_rejected_on_b": same_runner_rejected,
+              "portable_verified": verified["local_identity_verified"],
+              "content_id": import_receipt["content_id"],
+              "checkpoint_id": cut_b.checkpoint_id,
+              "bundle_size_bytes": meta["export"]["bundle_size_bytes"],
+              "uncompressed_bytes": meta["export"]["uncompressed_bytes"],
+              "compression_ratio": meta["export"]["compression_ratio"],
+              "r2_quota_check": meta["r2_quota_check"],
+              "timings": {
+                  "runner_a_capture_boot_seconds": meta["capture_boot_seconds"],
+                  "runner_a_capture_seconds": meta["capture_seconds"],
+                  "export": meta["export"]["timings"],
+                  "download_seconds": download_seconds,
+                  "import": import_receipt["timings"],
+                  "resume_qemu_seconds": resume_seconds,
+              },
+              "kvm_enabled": bool(accel["enabled"]),
+          }
+          (out / "cross-runner-receipt.json").write_text(
+              json.dumps(receipt, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+          )
+          print(json.dumps(receipt, indent=2, sort_keys=True))
+          PY
+      - name: Upload sanitized cross-runner receipt JSON
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: cross-runner-receipt-${{ github.run_id }}
+          path: ${{ runner.temp }}/portable-receipt/cross-runner-receipt.json
+          retention-days: 7
+          if-no-files-found: error
