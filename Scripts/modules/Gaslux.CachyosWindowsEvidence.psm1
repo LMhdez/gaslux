@@ -1,6 +1,8 @@
 #Requires -Version 5.1
 Set-StrictMode -Version Latest
 
+Import-Module (Join-Path $PSScriptRoot 'Libertix.Process.psm1') -Force -ErrorAction Stop
+
 # Read-only Windows 10/11 UEFI/GPT evidence capture for disposable VMs.
 # This does NOT perform a CachyOS installation or repair a Windows boot.
 # The ESP must ALREADY be mounted by the authorized VM laboratory.
@@ -136,6 +138,38 @@ function Compare-GasluxWindowsRecoveryEvidence {
     }
 }
 
+function Invoke-GasluxEvidenceNativeQuery {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory=$true)][string]$FileName,
+        [Parameter(Mandatory=$true)][string[]]$ArgumentList,
+        [Parameter(Mandatory=$true)][string]$FailureMessage,
+        [Parameter(Mandatory=$true)][ValidateRange(2,100)][int]$MinimumLines
+    )
+
+    $result = Invoke-LibertixNativeCommand `
+        -FilePath (Get-LibertixNativeSystemExecutable -FileName $FileName) `
+        -ArgumentList $ArgumentList `
+        -TimeoutSeconds 30
+    if ($result.ExitCode -ne 0) {
+        throw "$FailureMessage (native exit code $($result.ExitCode))."
+    }
+    if (-not [string]::IsNullOrWhiteSpace([string]$result.StandardError)) {
+        throw "$FailureMessage (native command wrote to standard error)."
+    }
+    $outputText = [string]$result.StandardOutput
+    $lineSeparator = [Environment]::NewLine
+    if ($outputText.EndsWith($lineSeparator, [StringComparison]::Ordinal)) {
+        $outputText = $outputText.Substring(0, $outputText.Length - $lineSeparator.Length)
+    }
+    $lines = @($outputText -split '\r?\n')
+    $nonemptyLineCount = @(
+        $lines | Where-Object { -not [string]::IsNullOrWhiteSpace($_) }
+    ).Count
+    if ($nonemptyLineCount -lt $MinimumLines) { throw $FailureMessage }
+    return $lines
+}
+
 function Get-GasluxWindowsRecoveryEvidence {
     [CmdletBinding()]
     param(
@@ -167,12 +201,15 @@ function Get-GasluxWindowsRecoveryEvidence {
     if (-not (Test-Path -LiteralPath $manager -PathType Leaf)) {
         throw 'Windows Boot Manager missing.'
     }
-    $bcd = @(& bcdedit.exe /enum all /v 2>&1)
-    if ($LASTEXITCODE -ne 0 -or $bcd.Count -lt 3) { throw 'BCD read failed.' }
-    $firmware = @(& bcdedit.exe /enum firmware /v 2>&1)
-    if ($LASTEXITCODE -ne 0 -or $firmware.Count -lt 3) { throw 'Firmware BCD read failed.' }
-    $winre = @(& reagentc.exe /info 2>&1)
-    if ($LASTEXITCODE -ne 0 -or $winre.Count -lt 2) { throw 'WinRE read failed.' }
+    $bcd = Invoke-GasluxEvidenceNativeQuery `
+        -FileName 'bcdedit.exe' -ArgumentList @('/enum', 'all', '/v') `
+        -FailureMessage 'BCD read failed.' -MinimumLines 3
+    $firmware = Invoke-GasluxEvidenceNativeQuery `
+        -FileName 'bcdedit.exe' -ArgumentList @('/enum', 'firmware', '/v') `
+        -FailureMessage 'Firmware BCD read failed.' -MinimumLines 3
+    $winre = Invoke-GasluxEvidenceNativeQuery `
+        -FileName 'reagentc.exe' -ArgumentList @('/info') `
+        -FailureMessage 'WinRE read failed.' -MinimumLines 2
     $winreEnabled = [bool](($winre -join [Environment]::NewLine) -match
         '(?im)(Windows RE status|Estado do Windows RE|Windows RE-Status)\s*:\s*(Enabled|Ativado|Aktiviert)')
     if (-not $winreEnabled) { throw 'WinRE is disabled or could not be confirmed.' }

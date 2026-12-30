@@ -1691,7 +1691,7 @@ def test_every_literal_live_install_stage_is_declared() -> None:
         for line in read("assets/live/libertix-stages.tsv").splitlines()
         if line.strip()
     }
-    requested_stages = set(re.findall(r'^mark "([^"]+)"$', install, re.MULTILINE))
+    requested_stages = set(re.findall(r'^[ \t]*mark "([^"]+)"$', install, re.MULTILINE))
 
     assert requested_stages <= declared_stages
     assert "105-verify-installer-iso" in requested_stages
@@ -4426,13 +4426,11 @@ def test_distribution_minimum_uses_the_shared_installation_size_policy() -> None
 def test_bios_iso_output_name_matches_the_filepool_contract() -> None:
     defaults = read("iso/config/defaults.env")
     docker_builder = read("docker/iso-builder/build-isos.sh")
-    workflow = read(".github/workflows/ci.yml")
     catalog = read("auto_tests/app/filepool/catalog.json")
 
     expected_name = "libertix-installer-bios.iso"
     assert f'OUTPUT_ISO="{expected_name}"' in defaults
     assert f"/workspace/{expected_name}" in docker_builder
-    assert expected_name in workflow
     assert f'"fileName": "{expected_name}"' in catalog
     assert f'"url": "{expected_name}"' in catalog
     assert "libertix-installer.iso" not in defaults
@@ -4448,35 +4446,22 @@ def test_iso_build_defaults_do_not_embed_account_or_locale_fallbacks() -> None:
         assert "KEYBOARD_LAYOUT=" not in defaults
 
 
-def test_published_artifacts_are_traceable_and_include_notices() -> None:
-    workflow = read(".github/workflows/ci.yml")
+def test_build_metadata_is_unstamped_and_payload_includes_notices() -> None:
     assembly = read("Properties/AssemblyInfo.cs")
     standalone_assembly = read("Standalone/AssemblyInfo.cs")
     payload = read("Standalone/Create-Payload.ps1")
 
     assert 'AssemblyInformationalVersion("dev_0000000")' in assembly
     assert 'AssemblyInformationalVersion("dev_0000000")' in standalone_assembly
-    assert "Stamp source revision in the executable" in workflow
     assert '@("LICENSE", "THIRD_PARTY.md")' in payload
-    assert "iso-tools/prepare-support-artifacts.py" in workflow
-    for support_file in (
-        "aria2-64.zip",
-        "ext4-win-driver.exe",
-        "grldr",
-        "grldr.mbr",
-    ):
-        assert f"release-assets/{support_file}" in workflow
-        assert f"release-metadata/{support_file}" in workflow
-    assert "release-assets/SHA256SUMS" not in workflow
 
 
-def test_standalone_release_contains_and_verifies_the_complete_runtime() -> None:
+def test_standalone_runtime_packages_and_verifies_the_complete_payload() -> None:
     solution = read("Libertix.sln")
     project = read("Standalone/Libertix.Standalone.csproj")
     launcher = read("Standalone/Program.cs")
     payload = read("Standalone/Create-Payload.ps1")
     build = read("auto_tests/app/scripts/build_libertix.ps1")
-    workflow = read(".github/workflows/ci.yml")
 
     assert '"Libertix.Standalone", "Standalone\\Libertix.Standalone.csproj"' in solution
     assert "GenerateStandalonePayload" in project
@@ -4502,54 +4487,29 @@ def test_standalone_release_contains_and_verifies_the_complete_runtime() -> None
     assert "ZipArchive" in payload
     assert "stagedEntries.Count -ne 1" in build
     assert "publishedEntries.Count -ne 1" in build
-    assert "path: Standalone/bin/Release/Libertix.exe" in workflow
-    assert 'unzip -Z1 "release-assets/$wpf_archive"' in workflow
-    assert "release-metadata/SHA256SUMS" not in workflow
 
 
 def test_release_metadata_is_generated_signed_and_isolated_by_channel() -> None:
-    workflow = read(".github/workflows/ci.yml")
     generator = read("iso-tools/generate-release-metadata.py")
     signer = read("iso-tools/sign-release-metadata.py")
     config = json.loads(read("release-config.json"))
 
     assert set(config) == {"schemaVersion", "mainRelease", "distributions"}
-    assert '--channel "$RELEASE_CHANNEL"' in workflow
-    assert "LIBERTIX_SIGNING_PRIVATE_KEY" in workflow
-    assert "release-metadata/catalog.json" in workflow
-    assert "release-metadata/releases.json" in workflow
-    assert "group: libertix-pages-publication" in workflow
-    assert 'install -d -m 0755 "pages-branch/$RELEASE_CHANNEL"' in workflow
-    assert 'gh api --method POST "repos/$GH_REPO/pages/builds"' in workflow
-    assert "https://ekimiateam.github.io/libertix/$RELEASE_CHANNEL/$filename" in workflow
-    assert 'cmp -- "generated-metadata/$filename"' in workflow
-    assert "legacy_channel_files=(" in workflow
-    assert "distros.json.sig" in workflow
-    assert 'git -C pages-branch rm --ignore-unmatch -- "$RELEASE_CHANNEL/$filename"' in workflow
-    assert 'test "$status_code" = 404' in workflow
     assert 'if channel == "dev":' in generator
     assert 'build_version = f"dev_{tag}"' in generator
     assert "private_key.public_key().public_numbers()" in signer
 
 
-def test_follow_up_main_commits_keep_the_existing_stable_release_immutable() -> None:
-    workflow = read(".github/workflows/ci.yml")
+def test_release_docs_do_not_claim_missing_publication_automation() -> None:
+    releases = " ".join(read("docs/RELEASES.md").split())
 
-    assert "publish_release: ${{ steps.identity.outputs.publish_release }}" in workflow
-    assert 'gh api "repos/$GH_REPO/compare/$tag...$GITHUB_SHA"' in workflow
-    assert "ahead) publish_release=false ;;" in workflow
-    assert "needs.identity.outputs.publish_release == 'true'" in workflow
-    assert "name: Validate existing stable publication" in workflow
-    assert 'test "$comparison_status" = ahead' in workflow
-    assert "Stable release %s remains published from immutable commit %s" in workflow
+    assert "No automated release-publishing workflow is present in this repository." in releases
+    assert "The local scripts generate or sign metadata; they do not publish it." in releases
 
 
 def test_offline_documentation_preserves_the_catalogue_requirement() -> None:
-    readme = read("README.md")
     architecture = read("docs/ARCHITECTURE.md")
 
-    assert "Reusing local ISO files does not remove the catalogue requirement" in readme
-    assert "`catalog.json` and its detached signature" in readme
     assert "Local ISO files reduce artifact" in architecture
     assert "do not provide a standalone" in architecture
     assert "An isolated laboratory must expose a" in architecture
@@ -5061,7 +5021,8 @@ def test_distribution_payload_validation_is_capability_driven(tmp_path: Path) ->
     fake_unsquashfs = fake_bin / "unsquashfs"
     fake_unsquashfs.write_text(
         "#!/bin/sh\n"
-        'if [ "$1" = -ll ]; then printf \'%s\\n\' "squashfs-root/$3"; exit 0; fi\n'
+        'if [ "$1" = -ll ]; then printf \'%s\\n\' '
+        '"-rwxr-xr-x root/root 0 2026-01-01 00:00 squashfs-root/$3"; exit 0; fi\n'
         'if [ "$1" = -cat ] && [ "$3" = etc/os-release ]; then\n'
         "  printf '%s\\n' 'ID=sample' 'ID_LIKE=\"ubuntu debian\"'; exit 0\n"
         "fi\n"
@@ -5083,9 +5044,12 @@ def test_distribution_payload_validation_is_capability_driven(tmp_path: Path) ->
     assert result.returncode == 0, result.stderr
     assert "Distribution payload verified: ID=sample ID_LIKE=ubuntu debian" in result.stdout
     source = module.read_text(encoding="utf-8")
-    assert 'case "$DISTRIBUTION_ID"' not in source
-    assert "mint" not in source.casefold()
-    assert "zorin" not in source.casefold()
+    validator = source.split("assert_distribution_rootfs_compatible_or_die() {", 1)[1].split(
+        "\n}\n", 1
+    )[0]
+    assert 'case "$DISTRIBUTION_ID"' not in validator
+    assert "mint" not in validator.casefold()
+    assert "zorin" not in validator.casefold()
 
 
 def test_target_rebuilds_initramfs_without_live_boot_markers() -> None:
@@ -5326,7 +5290,9 @@ def test_protected_account_hash_uses_a_posix_line_ending() -> None:
     succeeded = installer.index("complete_installation_state", retired)
     assert verified < retired < succeeded
     retirement = installer.split("retire_account_secret_or_die()", 1)[1].split("\n}\n", 1)[0]
-    assert 'mount -t ntfs-3g -o rw "$WINDOWS_PART" "$mountpoint"' in retirement
+    assert 'local secret_path result=0 ntfs_type="ntfs-3g"' in retirement
+    assert 'command -v mount.ntfs-3g >/dev/null 2>&1 || ntfs_type="ntfs3"' in retirement
+    assert 'mount -t "$ntfs_type" -o rw "$WINDOWS_PART" "$mountpoint"' in retirement
     assert 'rm -f -- "$secret_path"' in retirement
     assert '[ ! -e "$secret_path" ]' in retirement
     assert "unset PASSWORD_HASH" in retirement
@@ -5947,20 +5913,15 @@ def test_startup_has_no_automatic_window_bypassing_version_validation() -> None:
     assert ": Task.FromResult(true)" in startup
 
 
-def test_ci_executes_product_powershell_checks_in_the_51_engine() -> None:
-    workflow = read(".github/workflows/ci.yml")
-    for name in [
-        "Validate PowerShell syntax",
-        "Analyze PowerShell",
-        "Run PowerShell contract tests",
-    ]:
-        step = workflow.split(f"- name: {name}\n", 1)[1].split("\n      - name:", 1)[0]
-        assert "shell: powershell" in step
-        assert "shell: pwsh" not in step
-        if name != "Analyze PowerShell":
-            assert "$PSVersionTable.PSEdition -ne 'Desktop'" in step
-            assert "$PSVersionTable.PSVersion.Major -ne 5" in step
-            assert "$PSVersionTable.PSVersion.Minor -ne 1" in step
+def test_existing_product_pester_suite_uses_windows_powershell() -> None:
+    workflow = read(".github/workflows/core-source-provenance-offline.yml")
+    step = workflow.split("- name: Existing PowerShell Pester suite\n", 1)[1]
+
+    assert "pull_request:\n    branches:\n      - dev" in workflow
+    assert "runs-on: windows-2022" in workflow
+    assert "shell: powershell" in step
+    assert "shell: pwsh" not in step
+    assert "Invoke-Pester -Path .\\PowerShell.Tests -PassThru" in step
 
 
 def test_rollback_exceptions_cannot_reenable_retry_navigation() -> None:

@@ -59,19 +59,17 @@ replaced in their destination directory before the staging volume is hidden from
 
 ## Distribution catalogue and release trust
 
-CI generates the artifact and distribution catalogue from `release-config.json` after both mini-ISO
-images have been built. It combines maintainer-supplied hashes for external distribution images
-with hashes it calculates for WPF, the two mini-ISO images and every support file. CI signs both
-`catalog.json` and `releases.json` with
-the RSA private key stored in the `LIBERTIX_SIGNING_PRIVATE_KEY` Actions secret. The matching public
-key is bundled in the executable; the private key is never embedded in an application or artifact.
+`release-config.json` and the scripts in `iso-tools` define an offline format for generating and
+signing release metadata. This repository does not currently contain `.github/workflows/ci.yml` or
+an automated release-publishing workflow. The metadata generator and signed fixtures are not
+evidence that artifacts are built, signed or published by CI.
 
-The `dev` and `main` channels are physically separated under GitHub Pages. Both channels require a
-valid catalogue signature. Stable builds additionally verify the signed main release metadata and
-block an obsolete executable before the installer UI starts. Development builds skip the version
-freshness check so an older commit-specific build remains usable. An explicit command-line filepool
-override is reserved for isolated laboratory runs and is the only mode that disables signature
-verification.
+The `dev` and `main` channel model is represented in the generator and runtime, with separate
+metadata paths expected under GitHub Pages. Both runtime channels require a valid catalogue
+signature. Stable builds additionally verify signed main release metadata and block an obsolete
+executable before the installer UI starts. Development builds skip the version freshness check so
+an older commit-specific build remains usable. An explicit command-line filepool override is
+reserved for isolated laboratory runs and is the only mode that disables signature verification.
 
 The catalogue is fetched before local ISO reuse is considered. Local ISO files reduce artifact
 downloads but do not provide a standalone disconnected mode. An isolated laboratory must expose a

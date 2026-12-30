@@ -1,14 +1,16 @@
-# Release, signing and GitHub Pages workflow
+# Release metadata and publication status
 
-Libertix publishes two independent channels from one repository and one configuration file.
+This repository contains offline release-metadata generation and signing tools, plus runtime code
+that verifies signed metadata. It does not currently contain an automated release-publishing
+workflow. The channel model below describes generator/runtime contracts, not active publication.
 
-| Branch | WPF version | Release tag | Pages directory | Retention |
-|---|---|---|---|---|
-| `dev` | `dev_<sha7>` | `<sha7>` | `/dev` | Three newest SHA prereleases |
-| `main` | `mainRelease.version` | `mainRelease.version` | `/main` | Every stable release |
+| Metadata channel | Generated WPF version | Metadata tag | Expected runtime path |
+|---|---|---|---|
+| `dev` | `dev_<sha7>` | `<sha7>` | `/dev` |
+| `main` | `mainRelease.version` | `mainRelease.version` | `/main` |
 
-The channels never share generated files. A `dev` workflow changes only the `dev/` directory on
-`gh-pages`; a `main` workflow changes only `main/`.
+The generator keeps the two channels' metadata distinct. This does not mean either channel is
+currently deployed from this repository.
 
 ## Maintainer configuration
 
@@ -22,38 +24,18 @@ The file is validated against
 unique, external URLs use HTTPS, hashes are lowercase SHA-256 values, and the stable version is a
 plain release number such as `0.1` or `0.1.0`.
 
-## Automated workflow
+## Current automation status
 
-For a push to `dev` or `main`, [the CI workflow](../.github/workflows/ci.yml) performs these steps:
+No automated release-publishing workflow is present in this repository. The local scripts generate
+or sign metadata; they do not publish it. In particular, no workflow here builds and stamps the
+application, creates GitHub Releases, updates a Pages branch or enforces stable-tag immutability.
+Do not treat the scripts, runtime URLs, fixture files or this channel table as proof that those
+release gates have been implemented or run.
 
-1. Resolve the channel, release tag and WPF informational version.
-2. Run source-quality, Python, PowerShell and C# tests and build `Libertix.exe`.
-3. Rebuild and verify the generic BIOS and UEFI mini-ISO images.
-4. Package the WPF output and verify the pinned aria2, ext4 and GRUB4DOS support files against
-   `Scripts/config/Libertix.Artifacts.json`.
-5. Generate `catalog.json` and `releases.json` from the one configuration and the built artifacts.
-6. Sign both JSON files with RSA/SHA-256 and verify that the private key matches the public key
-   embedded in Libertix.
-7. Publish only `Libertix-<version-or-sha7>.zip` and both mini-ISO files in a GitHub Release.
-8. Commit the JSON/signature files and the four runtime support files to only the selected channel
-   on `gh-pages`, then request a GitHub Pages build. Every published SHA-256 is stored once in the
-   signed catalogue.
+## Inherited runtime behavior
 
-Dev release creation is safe to rerun for the same commit. A main run fails before publication if
-its stable tag already exists; update `mainRelease.version` before publishing another stable release.
-No stable release or tag is deleted automatically.
-
-## Required repository setup
-
-Create one Actions repository secret named `LIBERTIX_SIGNING_PRIVATE_KEY`. Its value is the complete
-PEM RSA private key matching `Scripts/config/Libertix.CatalogPublicKey.xml`. Never add the private
-key to Git, workflow artifacts, Pages or release assets.
-
-GitHub Pages must use `Deploy from a branch`, branch `gh-pages`, directory `/ (root)`. The workflow
-needs `contents: write` to update that branch and `pages: write` to request the branch deployment.
-Repository workflow permissions must allow the workflow token to write repository contents.
-
-## Runtime behavior
+The following describes the existing Libertix runtime contract, not a claim that this repository
+publishes its metadata or artifacts:
 
 A stamped dev executable reads `https://ekimiateam.github.io/libertix/dev/catalog.json`, verifies
 its signature and downloads its mini-ISO from the release tagged with its SHA. It does not fetch

@@ -15,7 +15,6 @@ Gaslux is a Windows-first, graphical dual-boot installation project. Its goal is
 Gaslux is built on [Libertix](https://github.com/ekimiateam/libertix). It retains the existing Windows application, transactional installation infrastructure and recovery foundations while evolving towards **independent, distribution-specific installation backends**.
 
 <p align="center">
-  <a href="https://github.com/LMhdez/gaslux/actions/workflows/ci.yml"><img src="https://github.com/LMhdez/gaslux/actions/workflows/ci.yml/badge.svg?branch=main" alt="Main branch CI"></a>
   <img src="https://img.shields.io/badge/status-active%20development-orange" alt="Status: active development">
   <img src="https://img.shields.io/badge/target-Windows%2010%20%7C%2011-blue" alt="Windows 10 and 11">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0-blue" alt="GNU GPL-3.0 license"></a>

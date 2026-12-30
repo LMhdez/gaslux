@@ -17,12 +17,21 @@ contract:
   `EFI/Microsoft/Boot/bootmgfw.efi`; all BCD and UEFI firmware BCD text
   checksums; WinRE enabled state and `reagentc /info` checksum; and
   BitLocker/Device Encryption volume, protection and lock states.
+- `Scripts/modules/Libertix.Process.psm1`: runs `bcdedit.exe` and
+  `reagentc.exe` with separate stdout/stderr capture and a 30-second bound.
+  Nonzero exit, unexpected stderr or too little stdout refuses evidence
+  collection; native stderr is never merged into PowerShell's error stream.
+  Captured stdout blank-line formatting is retained for the BCD/WinRE hashes.
 - `Scripts/libertix-cachyos-windows-evidence.ps1`: `Capture` and `Compare`
   commands. Compare requires the same transaction and host, unchanged
   evidence fields, and a later observed Windows boot timestamp.
 - `auto_tests/powershell/test_cachyos_windows_recovery_evidence.ps1`:
   negative fixture tests. GitHub Windows runner CI executes these tests
   using native Windows PowerShell 5.1 without modifying partition/boot state.
+- `PowerShell.Tests/GasluxCachyosWindowsEvidence.Tests.ps1` and
+  `PowerShell.Tests/ProcessSafety.Tests.ps1`: native stderr, exit-code,
+  output-completeness and timeout contracts using a child process or mocks;
+  these tests call no disk or boot APIs.
 
 The collector refuses an ambiguous Windows system disk/ESP, missing WinRE,
 unavailable BitLocker information, unsupported firmware/layout, missing EFI
