@@ -10,6 +10,7 @@ import os
 import socket
 from contextlib import ExitStack
 from pathlib import Path
+import shlex
 import shutil
 import struct
 import subprocess
@@ -2517,6 +2518,78 @@ finally:
             1,
         )[1].split("      - name: Clean up disposable VM workspace\n", 1)[0]
         self.assertNotIn("secrets.", runner_step)
+
+    @unittest.skipUnless(shutil.which("jq"), "jq is required to execute the workflow receipt gate")
+    def test_protected_workflow_receipt_gate(self):
+        wf_path = Path(__file__).resolve().parents[2] / ".github" / "workflows" / "gaslux-agent-lifecycle-research.yml"
+        gate = wf_path.read_text(encoding="utf-8").split(
+            "      - name: Require full_lifecycle_verified=true (fail closed)\n", 1
+        )[1].split("\n  media_digest_probe:", 1)[0].split("        run: >-\n", 1)[1]
+        command = shlex.split(gate)
+        self.assertEqual(command[-1], "evidence/lifecycle-receipt.json")
+        command[-1] = "-"
+
+        sha = "a" * 40
+        digest = "b" * 64
+        transaction = "c" * 32
+        baseline = {
+            "run_id": "123-1", "candidate_head": None, "base_sha": sha,
+            "baseline_only": True, "baseline_verified": True, "full_lifecycle_verified": False,
+            "network_isolation_verified": True, "pre_linux_checkpoint_verified": True,
+            "pre_linux_checkpoint": {"transaction_id": transaction, "checkpoint_id": "cut"},
+            "product": {"verified": True, "executed": True, "ack_consumed": True, "product_exit_code": 0},
+            "phases": [{"phase": "base_windows_boot", "verified": True}],
+        }
+        full = dict(
+            baseline, baseline_only=False, full_lifecycle_verified=True,
+            windows_geometry_verified=True, windows_plan_geometry_verified=True,
+            update_evidence={"verified": True}, post_uninstall_windows_verified=True,
+            owned_image_chain={"transaction_binding_verified": True, "checkpoint_verified": True,
+                               "source_authenticated": True,
+                               "transaction_binding_report": {"checkpoint_verified": True}},
+            guest_authentication={"authenticated": True},
+            installer_iso_provenance={"verified": True, "embedded_source_commit": sha},
+            product=dict(
+                baseline["product"], transaction_id=transaction, plan_geometry_verified=True,
+                windows_install_log_sha256=digest, controller_checkpoint_id="cut",
+                accepted_ack={}, accepted_ack_sha256=digest,
+                controller_checkpoint_ack={"accepted_product_ack": {"sha256": digest},
+                                           "linux_media_authorized": True},
+            ),
+            ssh_transport={"fingerprint_pinned": True, "forward_owner_verified": True},
+            phases=[{"executed": True, "verified": True}] * 6,
+            checkpoint_chain={"verified": True, "steps": [{"verified": True}, {"verified": True}]},
+        )
+        for name, receipt, baseline_only, expected in (
+            ("full passes", full, False, 0),
+            ("step unverified", dict(full, checkpoint_chain={
+                "verified": True, "steps": [{"verified": True}, {"verified": False}],
+            }), False, 1),
+            ("steps missing", dict(full, checkpoint_chain={"verified": True}), False, 1),
+            ("steps empty", dict(full, checkpoint_chain={"verified": True, "steps": []}), False, 1),
+            ("steps not an array", dict(full, checkpoint_chain={
+                "verified": True, "steps": {"one": {"verified": True}},
+            }), False, 1),
+            ("later FULL checks still apply", dict(full, ssh_transport={
+                "fingerprint_pinned": True, "forward_owner_verified": False,
+            }), False, 1),
+            ("baseline passes without FULL evidence", baseline, True, 0),
+            ("baseline cannot satisfy FULL", baseline, False, 1),
+            ("baseline missing its checkpoint", dict(baseline, pre_linux_checkpoint_verified=False), True, 1),
+        ):
+            with self.subTest(name=name):
+                values = {
+                    "$GASLUX_EXPECTED_RUN_ID": "123-1",
+                    "$GASLUX_EXPECTED_CANDIDATE_HEAD": "",
+                    "$GASLUX_EXPECTED_BASE_SHA": sha,
+                    "$BASELINE_ONLY": str(baseline_only).lower(),
+                }
+                result = subprocess.run(
+                    [values.get(arg, arg) for arg in command],
+                    input=json.dumps(receipt), capture_output=True, text=True, check=False,
+                )
+                self.assertEqual(result.returncode, expected, result.stderr)
+                self.assertEqual(result.stdout.strip(), "true" if expected == 0 else "false")
 
     def test_media_digest_probe_emits_only_the_verified_decompressed_digest(self):
         wf_path = Path(__file__).resolve().parents[2] / ".github" / "workflows" / "gaslux-agent-lifecycle-research.yml"

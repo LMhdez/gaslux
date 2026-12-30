@@ -292,13 +292,14 @@ jobs:
           sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils ovmf \
             python3-jsonschema >/dev/null
           command -v qemu-system-x86_64 qemu-img
+          if ! command -v jq >/dev/null; then echo "::error::jq is required for the lifecycle workflow gate test"; exit 1; fi
           if command -v pwsh; then echo "pwsh present"; else echo "::error::pwsh is missing"; exit 1; fi
           # Keep the job log short: a verbose 107-test run plus a 17-package
           # apt transcript pushes the real failure out of the visible window.
           # The full transcript is still printed when a test fails.
           vm_status=0
           {
-            python3 -B -m unittest discover -s auto_tests/tests -p 'test_gaslux_vm_*.py' -v
+            python3 -B -m unittest discover -s auto_tests/tests -p 'test_gaslux_vm_*.py' -v &&
             python3 -B -m unittest auto_tests.tests.test_windows_integrity_collector -v
           } > /tmp/gaslux-vm-tests.log 2>&1 || vm_status=$?
           if [[ "$vm_status" -ne 0 ]]; then
@@ -1457,7 +1458,8 @@ jobs:
           and (.product.accepted_ack_sha256 | test("^[0-9a-f]{64}$"))
           and (.product.controller_checkpoint_ack.accepted_product_ack.sha256 == .product.accepted_ack_sha256)
           and .product.controller_checkpoint_ack.linux_media_authorized == true
-          and .checkpoint_chain.steps | all(.verified == true)
+          and (.checkpoint_chain.steps | type == "array" and length > 0
+          and all(.[]; type == "object" and .verified == true))
           and .ssh_transport.fingerprint_pinned == true
           and .ssh_transport.forward_owner_verified == true
           and (.phases | length == 6)

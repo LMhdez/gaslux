@@ -1720,7 +1720,7 @@ case "$PHASE" in
       exit 3
     fi
     if [ -z "$PKG_INSTALLED" ] && [ -n "$PKG_NAME" ]; then
-      if [ "$PKG_NAME" = "bazzite-deployment" ] || [ "$OS_ID" = "bazzite" ]; then
+      if [ "$PKG_NAME" = "bazzite-deployment" ] || [ "$DISTRO_ID" = "bazzite" ]; then
         if command -v bootc >/dev/null 2>&1; then
           PKG_INSTALLED="$(bootc status --json 2>/dev/null | python3 -c "import json,sys; d=json.load(sys.stdin); print((d.get('status',{}).get('booted') or {}).get('image',{}).get('imageDigest') or '')" 2>/dev/null || true)"
         elif command -v rpm-ostree >/dev/null 2>&1; then

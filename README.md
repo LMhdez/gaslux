@@ -63,7 +63,7 @@ As of **16 November 2026**, this repository is a development project rather than
 | Release metadata | `release-config.json` identifies **GASLUX 0.4** and includes only Mint and Zorin |
 | Additional distributions | Experimental research, safeguards and/or draft PRs; **not enabled in the stable catalogue** |
 | Complete Windows/Linux dual-boot evidence for new backends | **Not yet established** |
-| Gaslux releases | No separate release published in [this repository's Releases page](https://github.com/LMhdez/gaslux/releases) at the time of this update |
+| Gaslux releases | No release had been published in this repository as of this snapshot; see [Downloading Gaslux](#downloading-gaslux) for later prereleases. |
 
 The existing Mint/Zorin implementation provides a starting point, **not** a blanket certification of every firmware, disk, encryption and recovery combination. The newer work must not regress its supported paths.
 
@@ -184,7 +184,7 @@ Existing CI, unit tests, signed contracts, mocked ISOs and isolated QEMU/OVMF bo
 
 ### Downloading Gaslux
 
-**There is no released Gaslux installer to recommend for real machines yet.** Follow [Releases](https://github.com/LMhdez/gaslux/releases) for future published builds. Do not run an experimental branch or an unsigned build against a computer containing important data.
+**There is no stable Gaslux release.** [Releases](https://github.com/LMhdez/gaslux/releases) includes development prereleases. The [29 December 2026 alpha (`955f7c1`)](https://github.com/LMhdez/gaslux/releases/tag/955f7c1) shipped as `Libertix-955f7c1.zip`, `libertix-installer-bios.iso` and `libertix-installer-uefi.iso`. The [signed development release metadata](https://lmhdez.github.io/gaslux/dev/releases.json) records artifact URLs and checksums, not installation safety. Use development builds only in disposable test VMs.
 
 The upstream Libertix application and its releases are separate from GASLUX; see [the original Libertix project](https://github.com/ekimiateam/libertix). New GASLUX builds publish public artifacts named `GASLUX.exe`, `GASLUX-<version>-windows-x64.zip`, `gaslux-installer-bios.iso` and `gaslux-installer-uefi.iso`.
 
