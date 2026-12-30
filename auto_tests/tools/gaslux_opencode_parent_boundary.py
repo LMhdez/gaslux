@@ -139,7 +139,12 @@ def sandbox_base():
     for location in ("/usr", "/bin", "/lib", "/lib64", "/etc/ld.so.cache"):
         if Path(location).exists():
             args.extend(("--ro-bind", location, location))
-    return args + ["--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp"]
+    return args + [
+        "--proc", "/proc", "--dev", "/dev",
+        "--tmpfs", "/tmp", "--remount-ro", "/tmp",
+        "--setenv", "TMPDIR", "/scratch", "--setenv", "TMP", "/scratch",
+        "--setenv", "TEMP", "/scratch",
+    ]
 
 
 class BoundaryFailure(ValueError):

@@ -4,6 +4,19 @@ on:
   schedule:
     - cron: '23 4 * * *' # daily read-only dev -> main readiness snapshot
   workflow_dispatch:
+    inputs:
+      qwen_prepare:
+        description: 'Guard-only preparation; inference is blocked'
+        type: boolean
+        default: false
+      qwen_head:
+        description: 'Exact reviewed #605 head SHA'
+        type: string
+        default: ''
+      qwen_dev:
+        description: 'Exact current dev SHA'
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -12,6 +25,38 @@ permissions:
   checks: read
 
 jobs:
+  qwen_prepare_guard:
+    if: >-
+      github.event_name == 'workflow_dispatch' &&
+      github.repository == 'LMhdez/gaslux' &&
+      github.ref == 'refs/heads/codex/gaslux-autonomous-oneshot-01' &&
+      inputs.qwen_prepare == true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    permissions:
+      contents: read
+    concurrency:
+      group: gaslux-qwen-single-shot-preparation
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Check exact context and fail closed before inference
+        env:
+          INPUT_PREPARE: ${{ inputs.qwen_prepare }}
+          INPUT_HEAD: ${{ inputs.qwen_head }}
+          INPUT_DEV: ${{ inputs.qwen_dev }}
+        run: |
+          set -euo pipefail
+          umask 077
+          mkdir "$GITHUB_WORKSPACE/.gaslux-qwen-scratch"
+          export TMPDIR="$GITHUB_WORKSPACE/.gaslux-qwen-scratch"
+          export TMP="$TMPDIR"
+          export TEMP="$TMPDIR"
+          python3 -I -B auto_tests/tools/gaslux_qwen_single_shot_guard.py
+
   promotion_readiness:
     if: github.repository == 'LMhdez/gaslux' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04

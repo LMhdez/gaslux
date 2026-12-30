@@ -902,7 +902,8 @@ def native_boundary_diagnostic(stderr, witnesses):
         category = boundary.classify_failure(stderr)
         if category != "PARENT_CLIENT_FAILED":
             return category
-        for marker in (b"NAMESPACE_NOT_ISOLATED", b"HOST_PATH_VISIBLE", b"HOST_OLLAMA_VISIBLE"):
+        for marker in (b"NAMESPACE_NOT_ISOLATED", b"HOST_PATH_VISIBLE", b"HOST_OLLAMA_VISIBLE",
+                       b"NATIVE_TMP_POLICY_INVALID"):
             if marker in stderr:
                 return marker.decode("ascii")
         return ("NATIVE_BRIDGE_START_FAILED" if witnesses["native_skill_preflight"]
@@ -914,6 +915,16 @@ def native_boundary_diagnostic(stderr, witnesses):
                 return marker.decode("ascii")
         return "NATIVE_LANDLOCK_ADMISSION_FAILED"
     return "NATIVE_CLI_OR_PROXY_FAILED"
+
+
+def native_tmp_mount(root, scratch):
+    """Keep /tmp read-only; temp files belong to the isolated agent home."""
+    home = scratch / "home"
+    home.mkdir(mode=0o700)
+    (home / "tmp").mkdir(mode=0o700)
+    blocked = root / "native-readonly-tmp"
+    blocked.mkdir(mode=0o700)
+    return ["--ro-bind", str(blocked), "/tmp"]
 
 
 def run_native(binary, ripgrep, route, task_bundle, source, root, report, timeout):
@@ -952,7 +963,7 @@ def run_native(binary, ripgrep, route, task_bundle, source, root, report, timeou
     checkpoint = (CheckpointGate(task, project, baseline)
                   if "stage" in task and (controlled_stages(task) or not requires_native_test(task))
                   else None)
-    (scratch / "home").mkdir(mode=0o700)
+    tmp_mount = native_tmp_mount(root, scratch)
     endpoint = root / "model.sock"
     data = {"namespaces": {n: os.readlink("/proc/self/ns/" + n) for n in boundary.NAMESPACES},
             "protected_paths": [str(source), str(root)],
@@ -974,6 +985,7 @@ def run_native(binary, ripgrep, route, task_bundle, source, root, report, timeou
         argv = boundary.sandbox_base() + [
             "--dir", "/ipc", "--dir", "/opt",
             "--bind", str(scratch), "/scratch",
+            *tmp_mount,
             "--ro-bind", str(scratch / "opencode.json"), "/scratch/opencode.json",
             "--ro-bind", str(scratch / ".opencode"), "/scratch/.opencode",
             "--ro-bind", str(endpoint), runtime.MODEL_SOCKET,
@@ -991,7 +1003,8 @@ def run_native(binary, ripgrep, route, task_bundle, source, root, report, timeou
             "OPENCODE_CONFIG": "/scratch/opencode.json", "OPENCODE_DISABLE_AUTOUPDATE": "true",
             "OPENCODE_DISABLE_DEFAULT_PLUGINS": "true", "OPENCODE_DISABLE_CLAUDE_CODE": "true",
             "OPENCODE_DISABLE_EXTERNAL_SKILLS": "true", "PYTHONDONTWRITEBYTECODE": "1",
-            "PYTHONPATH": "/scratch/project:/scratch/project/assets/live", "TMPDIR": "/tmp",
+            "PYTHONPATH": "/scratch/project:/scratch/project/assets/live",
+            "TMPDIR": "/scratch/home/tmp", "TMP": "/scratch/home/tmp", "TEMP": "/scratch/home/tmp",
             "CI": "true", "TERM": "dumb",
         }
         for key, value in env.items():

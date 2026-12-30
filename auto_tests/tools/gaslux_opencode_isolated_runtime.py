@@ -155,6 +155,22 @@ def skill_preflight(ripgrep="/usr/bin/rg"):
     return True
 
 
+def native_tmp_preflight():
+    """Require private scratch for temp files and a read-only namespace /tmp."""
+    location = "/scratch/home/tmp"
+    try:
+        if (os.environ.get("TMPDIR") != location
+                or os.path.realpath(location) != location
+                or not os.path.isdir(location)
+                or not os.access(location, os.W_OK)
+                or os.path.realpath("/tmp") != "/tmp"
+                or not os.path.isdir("/tmp")
+                or not (os.statvfs("/tmp").f_flag & os.ST_RDONLY)):
+            raise RuntimeError("NATIVE_TMP_POLICY_INVALID")
+    except OSError:
+        raise RuntimeError("NATIVE_TMP_POLICY_INVALID") from None
+
+
 def native_landlock():
     """Restrict the native child inside Bubblewrap, never the trusted relay.
 
@@ -197,7 +213,7 @@ def native_landlock():
     write = sum(1 << bit for bit in (1, 4, 5, 7, 8, 9, 10, 12, 13, 14))
     try:
         for location, rights in (("/", read), ("/scratch/project", read | write),
-                                 ("/scratch/home", read | write), ("/tmp", read | write),
+                                 ("/scratch/home", read | write),
                                  ("/dev/null", (1 << 1) | (1 << 2))):
             pathfd = os.open(location, os.O_PATH | os.O_NOFOLLOW)
             try:
@@ -266,6 +282,8 @@ def namespace_launch(data, prompt):
     else:
         conn.close()
         raise RuntimeError("HOST_OLLAMA_VISIBLE")
+    if data.get("native") is True:
+        native_tmp_preflight()
     skill_preflight(data.get("ripgrep", "/usr/bin/rg"))
     print("GASLUX_NATIVE_SKILL_PREFLIGHT_PASS", file=sys.stderr, flush=True)
     with BridgeServer(("127.0.0.1", MODEL_PORT), ModelBridge) as server:

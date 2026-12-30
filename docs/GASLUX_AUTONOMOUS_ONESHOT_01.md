@@ -1006,3 +1006,151 @@ with project-local scratch, no Publisher credentials, and the existing
 Bubblewrap, Landlock, proxy, budgets, witness and independent acceptance
 unchanged. Its `/tmp` usage must first be resolved without weakening those
 boundaries; no such ready route was established by this check.
+
+### Guard-only single-shot preparation — 2026-12-25 10:41 UTC
+
+The Owner requested local preparation only: no publication, dispatch, paused
+probe activation or Helium-branch changes. At observation, #605 was
+`cf0f81a7f6a962755fa2cf2705c926d6e9a194ec`, main was
+`e4095d4bcc4238fe0c82618256757f93ed21447c`, and dev had advanced to
+`448d3f3e305505ba515576654ec28e4d38906fb2`. CLOCK and feature factory were
+still `disabled_manually`; the existing promotion-readiness workflow was
+active.
+
+The local candidate adds only a **guard-only** manual job to that existing
+workflow, on the #605 branch and with `contents: read`. Its default is off;
+the existing main-only promotion report is unchanged. The guard admits only
+an explicit first dispatch by `LMhdez` with exact 40-character candidate and
+dev SHAs, matching checkout and live branch refs. It then **always refuses**
+with `SINGLE_SHOT_TMP_POLICY_BLOCKED`; it starts no model or inference.
+The first-attempt check rejects reruns but does not prevent a second distinct
+dispatch. These checks are preparation, not a completed execution path.
+
+The blocker is concrete: the unchanged native boundary creates a writable
+`/tmp` tmpfs and the native process sets `TMPDIR=/tmp`, whereas this task
+prohibits writing there. Host scratch configuration alone does not remove that
+inside-sandbox path. Making the experiment runnable would require a separately
+reviewed solution that meets the scratch restriction without weakening or
+silently changing the mandatory isolation, preflight or witness. No solution
+is assumed here. The selected gap must also still exist on the freshly pinned
+dev SHA, and candidate/dev identities must be checked again after setup.
+
+The causal hypothesis remains the earlier optional-related-read reduction:
+the 2026-12-24 receipt shows a 4,140-token, 338.001-second first prefill and
+growing request bytes, not the cause of the later timeout. One eventual
+local-Qwen session can compare the index flag, categorized read events,
+request-byte components and reported timings, retaining the exact
+skill/edit/test witness and independent acceptance. Those CLI events and timing
+alone do not establish causal savings or successful generation.
+
+The intended trial is one `test-gap-q4os-preflight` probe using only the
+existing `ollama/qwen3.5:9b` route (model digest
+`56671c2ab9385f9cfcb404638e32cd62d88e3501d44822208363c010179a3c90`),
+OpenCode 1.19.6 and the existing 2,400-second local-session ceiling. The
+current guard provisions none of these. In particular it cannot substantiate
+a model execution, current gap availability or isolated scratch safety.
+
+No inference job, downloaded model, additional service, cloud credential or
+publishing authority is introduced by this local guard. Five guard unit tests,
+a YAML structure check, Ruff and `git diff --check` passed locally; no Linux
+or GitHub execution of this new candidate is claimed. The existing integrator
+offline-test job is locally configured to run those guard tests if this
+candidate is separately published later; no publication is implied.
+
+### Native temporary-path investigation — 2026-12-25 10:47 UTC
+
+The guard's `SINGLE_SHOT_TMP_POLICY_BLOCKED` is a deliberate local policy
+refusal, **not an observed Qwen or Bubblewrap error**. Previously,
+`gaslux_opencode_parent_boundary.sandbox_base()` mounted a private tmpfs at
+the namespace path `/tmp`; the native launcher set `TMPDIR=/tmp` and its
+Landlock child explicitly allowed writes there. This is not a bind of the
+host `/tmp`. The OpenCode skill preflight also inherits that environment
+before the Landlock child starts. Existing receipts do not prove that any
+particular OpenCode operation actually wrote a file there.
+
+The candidate now mounts an empty controller-created directory read-only over
+native `/tmp`, moves the native temporary environment to
+`/scratch/home/tmp`, and removes the Landlock write grant for `/tmp`. The
+namespace launcher checks that `/tmp` is read-only and the scratch path is a
+real, writable directory before skill preflight or model work. A writable mount,
+redirected path, unavailable scratch or failed inspection is rejected. This
+narrows writes; namespace, network, existing Landlock checks, proxy budgets,
+independent validation and `NATIVE_OPERATION_WITNESS` are not weakened. It
+has not yet been validated in an actual Linux namespace.
+
+This fixes only the native launcher's path: independent candidate-test
+sandboxes still use `sandbox_base()` with a writable namespace `/tmp`, even
+though they set `TMPDIR=/scratch`. A program can ignore that variable. The
+controller's `tempfile.TemporaryDirectory()` also uses the host's configured
+temporary root, which a future runner must set to a verified directory under
+its project workspace before starting Python. The old CLOCK setup separately
+writes host `/tmp`. These remaining paths mean the guard **continues to
+refuse**; the local candidate is not an executable single-shot route.
+
+Windows-focused unit tests cover mount construction, unsafe collisions,
+writable or redirected paths, fixed diagnostics, the actual native launch
+arguments and unchanged witness rejection. The Linux Bubblewrap test is
+present but skipped locally: the Docker Linux daemon is down and WSL lists
+only stopped Docker Desktop. No CI, workflow dispatch or model was started.
+Ruff's `F401` on the isolated-runtime file is pre-existing at
+`cf0f81a7`; the remaining selected lint checks pass.
+
+On local Windows CPython with import shims, nine focused native tests ran:
+eight passed and the real Linux Bubblewrap case skipped. Separately,
+`python -B -m unittest discover -s auto_tests/tests -p test_gaslux_qwen_single_shot_guard.py -v`
+passed all five guard tests. `git diff --check` passed. These are not evidence
+that a Linux bind mount or Landlock policy actually worked.
+
+### Main and local compatibility recheck — 2026-12-25 10:54 UTC
+
+The Owner corrected the apparent main advance: GitHub's branch API and
+`refs/heads/main` both reported `e4095d4bcc4238fe0c82618256757f93ed21447c`.
+The PR API's older `.base.sha`,
+`07885afb86a48ad44aeefefabaa342aa3bfa495b`, is also the computed merge base;
+it was not the main branch tip. #605 remained at
+`cf0f81a7f6a962755fa2cf2705c926d6e9a194ec`.
+
+The committed PR and main produced merge tree
+`f067c089a54e6cd923d566c9f0533fd62991cb1b` without a reported conflict.
+The tracked local patch applied to a disposable project-local index for that
+tree, and neither new guard file existed there. The index and patch were
+removed after checking; no branch, repository index, worktree checkout, rebase or remote
+ref was changed. This is textual compatibility only, not Linux or inference
+validation. The guard remains fail-closed and the single-shot route remains
+incomplete pending a compliant, independently reviewed execution path.
+### Shared sandbox scratch follow-up — 2026-12-25 11:02 UTC
+
+The local candidate now remounts the private namespace `/tmp` read-only in
+`sandbox_base()` and defaults `TMPDIR`, `TMP`, and `TEMP` to `/scratch` for
+all its callers, including candidate, regression and style sandboxes. The native
+launcher retains its separate read-only overlay, scratch directory and
+preflight; `NATIVE_OPERATION_WITNESS` is unchanged. This is a stricter shared
+runtime change, not a Linux compatibility result. The new Linux tests check
+the mount flags and a scratch tempfile, and reject a deliberately writable
+replacement mount without writing a file under `/tmp`. They have not run here.
+
+The local guard-only job now creates a private directory in the checkout and
+exports it as all three host temporary variables. Before running Git, the
+guard checks the canonical workspace and scratch path, owner, permissions,
+non-symlink type, and all three variables, then forwards them into Git's
+otherwise sanitized environment. Wrong paths, ownership, permissions and
+symlinks are rejected by offline tests. This does not confine arbitrary host
+processes and is not an isolated Ollama provisioner.
+
+Fourteen focused Windows tests with POSIX import shims ran: twelve passed and
+two Linux Bubblewrap cases skipped. WSL listed only a stopped Docker Desktop
+distribution and the Docker Linux engine was unavailable; neither was
+started. These results do not prove Linux mount, Landlock, native execution or
+Qwen behavior. The guard still returns `SINGLE_SHOT_TMP_POLICY_BLOCKED`; no
+functional single-shot provision/inference route has been implemented or
+validated. In particular, the existing disabled CLOCK Ollama installer uses
+`/tmp` and is not a permissible substitute. An isolated model provisioner,
+Linux validation and review remain necessary. No inference, dispatch, push,
+merge or change to a paused workflow was made.
+
+At this observation #605 remained open at
+`cf0f81a7f6a962755fa2cf2705c926d6e9a194ec`, main at
+`e4095d4bcc4238fe0c82618256757f93ed21447c`, and dev at
+`448d3f3e305505ba515576654ec28e4d38906fb2`. The
+[existing PR CI](https://github.com/LMhdez/gaslux/actions/runs/51771808998/job/160050699354)
+passed for the published head, not for these local changes.

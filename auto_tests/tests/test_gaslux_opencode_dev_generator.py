@@ -2,13 +2,14 @@
 
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import threading
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 import gaslux_opencode_dev_generator as generator
@@ -381,6 +382,191 @@ class FreeRoutes(unittest.TestCase):
 
 
 class NativeWorkspace(unittest.TestCase):
+    def test_shared_sandbox_remounts_tmp_readonly_and_redirects_temp(self):
+        with patch.object(native.boundary, "BWRAP") as bwrap:
+            bwrap.is_file.return_value = True
+            bwrap.is_symlink.return_value = False
+            args = native.boundary.sandbox_base()
+        offset = args.index("--tmpfs")
+        self.assertEqual(args[offset:offset + 4],
+                         ["--tmpfs", "/tmp", "--remount-ro", "/tmp"])
+        for name in ("TMPDIR", "TMP", "TEMP"):
+            offset = args.index(name)
+            self.assertEqual(args[offset - 1:offset + 2], ["--setenv", name, "/scratch"])
+
+    @unittest.skipUnless(sys.platform == "linux" and Path("/usr/bin/bwrap").is_file(),
+                         "requires Linux Bubblewrap")
+    def test_shared_sandbox_tmp_is_readonly_and_tempfiles_stay_in_scratch(self):
+        try:
+            native.boundary.namespace_preflight()
+        except native.boundary.BoundaryFailure as error:
+            if str(error) == "BWRAP_NAMESPACE_DENIED":
+                self.skipTest("Bubblewrap user namespaces unavailable")
+            raise
+        with tempfile.TemporaryDirectory(dir=".") as temp:
+            scratch = Path(temp).resolve()
+            code = (
+                "import os,tempfile; "
+                "assert os.statvfs('/tmp').f_flag & os.ST_RDONLY; "
+                "assert not os.access('/tmp', os.W_OK); "
+                "f=tempfile.NamedTemporaryFile(); "
+                "assert f.name.startswith('/scratch/'); f.write(b'ok'); f.flush()"
+            )
+            result = subprocess.run(
+                native.boundary.sandbox_base() + [
+                    "--bind", str(scratch), "/scratch",
+                    "/usr/bin/python3", "-I", "-B", "-c", code,
+                ], capture_output=True, timeout=30)
+            self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_native_tmp_mount_is_isolated_and_refuses_existing_destination(self):
+        with tempfile.TemporaryDirectory(dir=".") as temp:
+            root = Path(temp)
+            scratch = root / "scratch"
+            scratch.mkdir()
+            mount = native.native_tmp_mount(root, scratch)
+            self.assertEqual(mount, ["--ro-bind", str(root / "native-readonly-tmp"), "/tmp"])
+            self.assertTrue((scratch / "home" / "tmp").is_dir())
+            self.assertEqual(list((root / "native-readonly-tmp").iterdir()), [])
+        with tempfile.TemporaryDirectory(dir=".") as temp:
+            root = Path(temp)
+            scratch = root / "scratch"
+            scratch.mkdir()
+            (root / "native-readonly-tmp").mkdir()
+            with self.assertRaises(FileExistsError):
+                native.native_tmp_mount(root, scratch)
+        with tempfile.TemporaryDirectory(dir=".") as temp:
+            root = Path(temp).resolve()
+            scratch = root / "scratch"
+            scratch.mkdir()
+            target = root / "outside"
+            target.mkdir()
+            try:
+                (root / "native-readonly-tmp").symlink_to(target, target_is_directory=True)
+            except OSError:
+                return
+            with self.assertRaises(FileExistsError):
+                native.native_tmp_mount(root, scratch)
+            self.assertEqual(list(target.iterdir()), [])
+
+    def test_native_tmp_preflight_rejects_writable_or_redirected_paths(self):
+        runtime = native.runtime
+        location = "/scratch/home/tmp"
+        with patch.dict(os.environ, {"TMPDIR": location}), \
+             patch.object(runtime.os, "ST_RDONLY", 1, create=True), \
+             patch.object(runtime.os, "statvfs", return_value=SimpleNamespace(f_flag=1),
+                          create=True) as flags, \
+             patch.object(runtime.os.path, "realpath", side_effect=lambda path: path) as realpath, \
+             patch.object(runtime.os.path, "isdir", return_value=True) as isdir, \
+             patch.object(runtime.os, "access", return_value=True) as access:
+            runtime.native_tmp_preflight()
+            flags.return_value = SimpleNamespace(f_flag=0)
+            with self.assertRaisesRegex(RuntimeError, "NATIVE_TMP_POLICY_INVALID"):
+                runtime.native_tmp_preflight()
+            flags.return_value = SimpleNamespace(f_flag=1)
+            realpath.side_effect = lambda path: "/elsewhere" if path == location else path
+            with self.assertRaisesRegex(RuntimeError, "NATIVE_TMP_POLICY_INVALID"):
+                runtime.native_tmp_preflight()
+            realpath.side_effect = lambda path: path
+            isdir.return_value = False
+            with self.assertRaisesRegex(RuntimeError, "NATIVE_TMP_POLICY_INVALID"):
+                runtime.native_tmp_preflight()
+            isdir.return_value = True
+            access.return_value = False
+            with self.assertRaisesRegex(RuntimeError, "NATIVE_TMP_POLICY_INVALID"):
+                runtime.native_tmp_preflight()
+            access.return_value = True
+            flags.side_effect = OSError("private detail")
+            with self.assertRaisesRegex(RuntimeError, "^NATIVE_TMP_POLICY_INVALID$"):
+                runtime.native_tmp_preflight()
+        with patch.dict(os.environ, {"TMPDIR": "/tmp"}):
+            with self.assertRaisesRegex(RuntimeError, "NATIVE_TMP_POLICY_INVALID"):
+                runtime.native_tmp_preflight()
+
+    def test_native_launcher_passes_readonly_tmp_and_private_temp_environment(self):
+        route = providers.Route("ollama", providers.LOCAL_MODEL, "127.0.0.1",
+                                "/v1/chat/completions", "", timeout=1)
+        task = {"task": {"id": "test", "editable": ["test.py"], "test": "test.py",
+                         "target": "product.py"}}
+        model = SimpleNamespace(
+            calls=0, forwarded=0, completed=0, denied=0, denial_categories={},
+            inference_seconds=[], token_usage=[], request_bytes=[], request_components=[],
+            response_bytes=[], output_limits=[], finish_reasons=[])
+        manager = MagicMock()
+        with tempfile.TemporaryDirectory(dir=".") as temp:
+            root = Path(temp).resolve()
+            source = root / "source"
+            source.mkdir()
+            session = root / "session"
+            session.mkdir()
+            manager.__enter__.side_effect = lambda: ((session / "model.sock").touch(), model)[1]
+            with patch.object(native.os, "geteuid", return_value=1000, create=True), \
+                 patch.object(native.os, "readlink", return_value="host-namespace"), \
+                 patch.object(native.boundary, "namespace_preflight"), \
+                 patch.object(native.boundary, "sandbox_base", return_value=["bwrap", "--tmpfs", "/tmp"]), \
+                 patch.object(native.broker, "landlock_abi"), \
+                 patch.object(native, "consumer_read_range", return_value=None), \
+                 patch.object(native, "prompt_for", return_value="prompt"), \
+                 patch.object(native, "native_config", return_value={"model": "fixture"}), \
+                 patch.object(native.proxy, "ModelServer", return_value=manager), \
+                 patch.object(native.threading, "Thread") as thread, \
+                 patch.object(native.trial, "bounded_process", side_effect=ValueError("STOP")) as process:
+                thread.return_value.is_alive.return_value = False
+                with self.assertRaisesRegex(ValueError, "^STOP$"):
+                    native.run_native(Path("binary"), None, route, task, source, session, {}, 30)
+            argv = process.call_args.args[0]
+            offset = argv.index("--ro-bind")
+            self.assertEqual(argv[offset:offset + 3],
+                             ["--ro-bind", str(session / "native-readonly-tmp"), "/tmp"])
+            for name in ("TMPDIR", "TMP", "TEMP"):
+                offset = argv.index(name)
+                self.assertEqual(argv[offset - 1:offset + 2],
+                                 ["--setenv", name, "/scratch/home/tmp"])
+
+    def test_native_tmp_refusal_precedes_skill_and_legacy_path_is_unchanged(self):
+        runtime = native.runtime
+        data = {"namespaces": {}, "protected_paths": [], "native": True}
+        with patch.object(runtime.socket, "create_connection", side_effect=OSError()), \
+             patch.object(runtime, "native_tmp_preflight",
+                          side_effect=RuntimeError("NATIVE_TMP_POLICY_INVALID")) as temporary, \
+             patch.object(runtime, "skill_preflight", side_effect=RuntimeError("SKILL_STOP")) as skill:
+            with self.assertRaisesRegex(RuntimeError, "^NATIVE_TMP_POLICY_INVALID$"):
+                runtime.namespace_launch(data, "prompt")
+            skill.assert_not_called()
+            temporary.assert_called_once_with()
+            temporary.reset_mock()
+            with self.assertRaisesRegex(RuntimeError, "^SKILL_STOP$"):
+                runtime.namespace_launch(dict(data, native=False), "prompt")
+            temporary.assert_not_called()
+
+    @unittest.skipUnless(sys.platform == "linux" and Path("/usr/bin/bwrap").is_file(),
+                         "requires Linux Bubblewrap")
+    def test_native_tmp_mount_linux_readonly_and_writable_rejected(self):
+        try:
+            native.boundary.namespace_preflight()
+        except native.boundary.BoundaryFailure as error:
+            if str(error) == "BWRAP_NAMESPACE_DENIED":
+                self.skipTest("Bubblewrap user namespaces unavailable")
+            raise
+        with tempfile.TemporaryDirectory(dir=".") as temp:
+            root = Path(temp).resolve()
+            scratch = root / "scratch"
+            scratch.mkdir()
+            mount = native.native_tmp_mount(root, scratch)
+            base = native.boundary.sandbox_base() + [
+                "--bind", str(scratch), "/scratch", "--dir", "/opt",
+                "--ro-bind", str(Path(native.runtime.__file__).resolve()), "/opt/relay.py",
+                "--setenv", "TMPDIR", "/scratch/home/tmp", "--chdir", "/scratch",
+            ]
+            command = ["/usr/bin/python3", "-I", "-B", "-c",
+                       "import runpy; runpy.run_path('/opt/relay.py')['native_tmp_preflight']()"]
+            ok = subprocess.run(base + mount + command, capture_output=True, timeout=30)
+            self.assertEqual(ok.returncode, 0, ok.stderr)
+            denied = subprocess.run(base + ["--tmpfs", "/tmp"] + command,
+                                    capture_output=True, timeout=30)
+            self.assertNotEqual(denied.returncode, 0)
+            self.assertIn(b"NATIVE_TMP_POLICY_INVALID", denied.stderr)
+
     def task(self):
         return {"id": "test-gap", "editable": ["assets/live/gaslux_demo.py", "auto_tests/tests/test_demo.py"],
                 "target": "assets/live/gaslux_demo.py", "test": "auto_tests/tests/test_demo.py",
@@ -1463,6 +1649,7 @@ class NativeWorkspace(unittest.TestCase):
         samples = [(b"bwrap: Operation not permitted: secret-path", "BWRAP_NAMESPACE_DENIED"),
                    (b"RuntimeError: SKILL_PREFLIGHT_PROCESS_FAILED", "SKILL_PREFLIGHT_PROCESS_FAILED"),
                    (b"RuntimeError: HOST_PATH_VISIBLE", "HOST_PATH_VISIBLE"),
+                   (b"RuntimeError: NATIVE_TMP_POLICY_INVALID", "NATIVE_TMP_POLICY_INVALID"),
                    (b"arbitrary untrusted content", "NATIVE_PREFLIGHT_UNKNOWN")]
         for stderr, expected in samples:
             self.assertEqual(native.native_boundary_diagnostic(stderr, flags), expected)
