@@ -87,10 +87,16 @@ def runtime_receipt(
     return receipt
 
 
-def build_host_report(binding: dict | None = None, *, receipt: dict | None = None) -> dict:
+def build_host_report(
+    binding: dict | None = None,
+    *,
+    receipt: dict | None = None,
+    observation: dict | None = None,
+    secure_boot_capable: bool = True,
+) -> dict:
     """Build the separate trusted host lifecycle report used for verification."""
     observed = receipt or runtime_receipt(binding)
-    return {
+    report = {
         "schema": "gaslux-vm-lifecycle-receipt-v1",
         "run_id": observed["run_id"],
         "owned_image_chain": {
@@ -107,11 +113,31 @@ def build_host_report(binding: dict | None = None, *, receipt: dict | None = Non
             },
             "transaction_binding": observed,
         },
+        "secure_boot_observation_binding": None,
+    }
+    if observation is not None:
+        report["secure_boot_observation_binding"] = host_observation_binding(
+            observation, secure_boot_capable=secure_boot_capable
+        )
+    return report
+
+
+def host_observation_binding(
+    observation: dict, *, secure_boot_capable: bool = True
+) -> dict:
+    """Mirror the lifecycle runner's host-captured observation binding."""
+    mode = observation["firmwareMode"] if observation["firmwareMode"] in {"uefi", "bios"} else "uefi"
+    return {
+        "schema": "gaslux-secure-boot-host-binding-v1",
+        "observationSha256": observer.canonical_sha256(observation),
+        **observation["evidence"]["binding"],
+        "firmwareMode": mode,
+        "secureBootCapable": secure_boot_capable and mode == "uefi",
     }
 
 
 def host_report_for_observation(observation: dict) -> dict:
-    return build_host_report(observation["evidence"]["binding"])
+    return build_host_report(observation["evidence"]["binding"], observation=observation)
 
 
 def assess(distribution_id: str, observation: object, **kwargs):
@@ -120,7 +146,9 @@ def assess(distribution_id: str, observation: object, **kwargs):
             binding = observation["evidence"]["binding"]  # type: ignore[index]
         except (KeyError, TypeError):
             binding = None
-        kwargs["host_report"] = build_host_report(binding)
+        kwargs["host_report"] = build_host_report(
+            binding, observation=observation if binding is not None else None
+        )
     return sb.assess_secure_boot(distribution_id, observation, **kwargs)
 
 
@@ -478,20 +506,83 @@ def test_observer_rejects_forged_booleans_and_unbacked_evidence(tmp_path: Path) 
         assess("q4os", forged_payload)
     with pytest.raises(sb.SecureBootObservationError):
         assess("q4os", observation, host_report=None)
-    unverified_host = build_host_report()
+    unverified_host = build_host_report(observation=observation)
     unverified_host["owned_image_chain"]["transaction_binding_verified"] = False
     with pytest.raises(sb.SecureBootObservationError):
         assess("q4os", observation, host_report=unverified_host)
-    mismatched_host = build_host_report(receipt=runtime_receipt(recovery_run_id="2b" * 16))
+    mismatched_host = build_host_report(
+        receipt=runtime_receipt(recovery_run_id="2b" * 16), observation=observation
+    )
     with pytest.raises(sb.SecureBootObservationError):
         assess("q4os", observation, host_report=mismatched_host)
-    self_authenticated_host = build_host_report(receipt=runtime_receipt(guest_authenticated=True))
+    self_authenticated_host = build_host_report(
+        receipt=runtime_receipt(guest_authenticated=True), observation=observation
+    )
     with pytest.raises(sb.SecureBootObservationError):
         assess("q4os", observation, host_report=self_authenticated_host)
     no_trust_label = copy.deepcopy(observation)
     del no_trust_label["evidence"]["collectionTrust"]
     with pytest.raises(sb.SecureBootObservationError):
         assess("q4os", no_trust_label)
+
+
+def test_host_receipt_must_bind_exact_observation_and_tuple() -> None:
+    observation = q4os_ready()
+    host = host_report_for_observation(observation)
+    assert assess("q4os", observation, host_report=host)["state"] == "enabled-trusted"
+
+    # Same transaction, different (internally consistent) observation.
+    other = q4os_ready(dbRevoked=True)
+    assert other["evidence"]["binding"]["transactionId"] == BINDING["transactionId"]
+    with pytest.raises(sb.SecureBootObservationError, match="digest"):
+        assess("q4os", other, host_report=host)
+
+    # Missing or partial host binding fails closed even with a matching transaction.
+    missing = host_report_for_observation(observation)
+    missing["secure_boot_observation_binding"] = None
+    with pytest.raises(sb.SecureBootObservationError, match="observation binding"):
+        assess("q4os", observation, host_report=missing)
+    del missing["secure_boot_observation_binding"]
+    with pytest.raises(sb.SecureBootObservationError, match="observation binding"):
+        assess("q4os", observation, host_report=missing)
+    partial = host_report_for_observation(observation)
+    del partial["secure_boot_observation_binding"]["mediaSha256"]
+    with pytest.raises(sb.SecureBootObservationError, match="observation binding"):
+        assess("q4os", observation, host_report=partial)
+
+    # Each tuple member must match the host's own value, not only the transaction.
+    for key, value in (
+        ("candidateSha256", "a" * 64),
+        ("mediaSha256", "b" * 64),
+        ("firmwareConfigurationSha256", "c" * 64),
+    ):
+        tampered = host_report_for_observation(observation)
+        tampered["secure_boot_observation_binding"][key] = value
+        with pytest.raises(sb.SecureBootObservationError, match=key):
+            assess("q4os", observation, host_report=tampered)
+    wrong_tx = host_report_for_observation(observation)
+    wrong_tx["secure_boot_observation_binding"]["transactionId"] = "2b" * 16
+    with pytest.raises(sb.SecureBootObservationError, match="transaction"):
+        assess("q4os", observation, host_report=wrong_tx)
+
+
+def test_host_launched_firmware_contradiction_is_rejected() -> None:
+    observation = q4os_ready()
+    no_secboot = build_host_report(
+        observation["evidence"]["binding"], observation=observation, secure_boot_capable=False
+    )
+    with pytest.raises(sb.SecureBootObservationError, match="without it"):
+        assess("q4os", observation, host_report=no_secboot)
+    bios_host = host_report_for_observation(observation)
+    bios_host["secure_boot_observation_binding"].update(
+        firmwareMode="bios", secureBootCapable=False
+    )
+    with pytest.raises(sb.SecureBootObservationError, match="firmware mode"):
+        assess("q4os", observation, host_report=bios_host)
+    impossible = host_report_for_observation(observation)
+    impossible["secure_boot_observation_binding"].update(firmwareMode="bios")
+    with pytest.raises(sb.SecureBootObservationError, match="secureBootCapable"):
+        assess("q4os", observation, host_report=impossible)
 
 
 @pytest.mark.parametrize("distribution_id", ["nobara", "q4os", "bazzite", "cachyos", "popos"])
@@ -1347,3 +1438,54 @@ def test_observation_errors_do_not_mutate_input() -> None:
     before = copy.deepcopy(observation)
     assess("cachyos", observation)
     assert observation == before
+
+
+def _load_lifecycle_runner() -> ModuleType:
+    tools = ROOT / "auto_tests" / "tools"
+    if str(tools) not in sys.path:
+        sys.path.insert(0, str(tools))
+    return importlib.import_module("gaslux_vm_lifecycle_runner")
+
+
+def test_lifecycle_runner_exports_host_observation_binding(tmp_path: Path) -> None:
+    runner = _load_lifecycle_runner()
+    head = "e" * 40
+    host_tuple = {
+        "candidateSha256": runner.secure_boot_candidate_sha256(head),
+        "mediaSha256": "2" * 64,
+        "firmwareConfigurationSha256": runner.secure_boot_firmware_configuration_sha256(
+            "uefi-gpt", "8" * 64, "9" * 64
+        ),
+        "transactionId": BINDING["transactionId"],
+    }
+    observation = seal_test_observation(q4os_ready(), host_tuple)
+    path = tmp_path / "observation.json"
+    path.write_text(json.dumps(observation), encoding="utf-8")
+    kwargs = dict(
+        candidate_head=head,
+        media_sha256="2" * 64,
+        firmware="uefi-gpt",
+        ovmf_code_sha256="8" * 64,
+        ovmf_vars_template_sha256="9" * 64,
+        secure_boot_capable=True,
+        transaction_id=BINDING["transactionId"],
+    )
+    exported = runner.secure_boot_observation_host_binding(path, **kwargs)
+    assert exported["observationSha256"] == observer.canonical_sha256(observation)
+    report = build_host_report(host_tuple)
+    report["secure_boot_observation_binding"] = exported
+    assert assess("q4os", observation, host_report=report)["state"] == "enabled-trusted"
+
+    # The host refuses an observation whose claimed tuple is not its own run.
+    for key, value in (("media_sha256", "3" * 64), ("candidate_head", "f" * 40),
+                       ("ovmf_code_sha256", "7" * 64), ("transaction_id", "2b" * 16)):
+        with pytest.raises(runner.HarnessError):
+            runner.secure_boot_observation_host_binding(path, **{**kwargs, key: value})
+    with pytest.raises(runner.HarnessError):
+        runner.secure_boot_observation_host_binding(path, **{**kwargs, "transaction_id": None})
+    # A non-secboot launch is exported as such and contradicts SecureBoot=1.
+    report["secure_boot_observation_binding"] = runner.secure_boot_observation_host_binding(
+        path, **{**kwargs, "secure_boot_capable": False}
+    )
+    with pytest.raises(sb.SecureBootObservationError, match="without it"):
+        assess("q4os", observation, host_report=report)

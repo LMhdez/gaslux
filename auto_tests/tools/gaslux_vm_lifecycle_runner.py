@@ -295,6 +295,92 @@ def verify_owned_state_checkpoint(
         raise HarnessError("Owned overlay/OVMF checkpoint changed after the cut")
 
 
+SECURE_BOOT_HOST_BINDING_SCHEMA = "gaslux-secure-boot-host-binding-v1"
+
+
+def _canonical_json_sha256(value: object) -> str:
+    encoded = json.dumps(
+        value, ensure_ascii=True, sort_keys=True, separators=(",", ":")
+    ).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()
+
+
+def secure_boot_candidate_sha256(candidate_head: str) -> str:
+    """64-hex candidate identity passed to the observer for a 40-hex HEAD."""
+    if not SHA40_RE.fullmatch(candidate_head or ""):
+        raise HarnessError("Secure Boot candidate binding needs a 40-hex candidate HEAD")
+    return hashlib.sha256(f"gaslux-candidate-head:{candidate_head}".encode("ascii")).hexdigest()
+
+
+def secure_boot_firmware_configuration_sha256(
+    firmware: str, ovmf_code_sha256: str | None, ovmf_vars_template_sha256: str | None
+) -> str:
+    """Digest of the firmware configuration the host itself launched."""
+    return _canonical_json_sha256({
+        "firmware": firmware,
+        "ovmfCodeSha256": ovmf_code_sha256,
+        "ovmfVarsTemplateSha256": ovmf_vars_template_sha256,
+    })
+
+
+def secure_boot_observation_host_binding(
+    observation_path: Path,
+    *,
+    candidate_head: str | None,
+    media_sha256: str | None,
+    firmware: str,
+    ovmf_code_sha256: str | None,
+    ovmf_vars_template_sha256: str | None,
+    secure_boot_capable: bool,
+    transaction_id: str | None,
+) -> dict[str, Any]:
+    """Bind the exact retrieved observation to host-launched run identity.
+
+    Every tuple value comes from the host's own inputs (verified ISO hash,
+    candidate HEAD, OVMF files it launched, verified transaction binding). The
+    observation is only hashed and cross-checked, never trusted for them.
+    """
+    validate_regular_file_path(observation_path, "secure boot observation", must_exist=True)
+    try:
+        observation = json.loads(observation_path.read_bytes().decode("utf-8"))
+    except (OSError, UnicodeDecodeError, ValueError) as exc:
+        raise HarnessError("Secure Boot observation is not valid JSON") from exc
+    if not isinstance(observation, dict):
+        raise HarnessError("Secure Boot observation must be a JSON object")
+    if not (media_sha256 and SHA256_RE.fullmatch(media_sha256)):
+        raise HarnessError("Secure Boot binding needs the host-verified media SHA-256")
+    if not (transaction_id and re.fullmatch(r"[0-9a-f]{32}", transaction_id)):
+        raise HarnessError("Secure Boot binding needs a host-verified transaction ID")
+    if firmware == "uefi-gpt":
+        mode = "uefi"
+        if not (ovmf_code_sha256 and ovmf_vars_template_sha256):
+            raise HarnessError("Secure Boot binding needs the launched OVMF digests")
+    elif firmware == "bios-mbr":
+        mode = "bios"
+        secure_boot_capable = False
+    else:
+        raise HarnessError(f"Unsupported firmware for Secure Boot binding: {firmware}")
+    tuple_values = {
+        "candidateSha256": secure_boot_candidate_sha256(candidate_head or ""),
+        "mediaSha256": media_sha256,
+        "firmwareConfigurationSha256": secure_boot_firmware_configuration_sha256(
+            firmware, ovmf_code_sha256, ovmf_vars_template_sha256
+        ),
+        "transactionId": transaction_id,
+    }
+    evidence = observation.get("evidence")
+    claimed = evidence.get("binding") if isinstance(evidence, dict) else None
+    if claimed != tuple_values:
+        raise HarnessError("Secure Boot observation binding differs from the host run identity")
+    return {
+        "schema": SECURE_BOOT_HOST_BINDING_SCHEMA,
+        "observationSha256": _canonical_json_sha256(observation),
+        **tuple_values,
+        "firmwareMode": mode,
+        "secureBootCapable": bool(secure_boot_capable),
+    }
+
+
 def create_owned_overlay(overlay: Path, backing: Path) -> None:
     workspace, _, base_identity, base_hash, base_size = _capture_owned_backing(overlay, backing)
     fd = os.open(overlay, os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW, 0o600)
@@ -3046,6 +3132,9 @@ def _run_lifecycle(args: argparse.Namespace, progress: LifecycleProgress) -> dic
         ))
         ovmf_code: Path | None = None
         ovmf_vars_copy: Path | None = None
+        ovmf_code_sha256: str | None = None
+        ovmf_vars_template_sha256: str | None = None
+        ovmf_secure_boot_capable = False
         if args.firmware == "uefi-gpt":
             if args.dry_run:
                 ovmf_code = Path(args.ovmf_code or boot_harness.DEFAULT_OVMF_CODE_CANDIDATES[0])
@@ -3063,6 +3152,10 @@ def _run_lifecycle(args: argparse.Namespace, progress: LifecycleProgress) -> dic
                 ovmf_code.chmod(0o400)
                 ovmf_vars_copy = tmp_dir / "OVMF_VARS.fd"
                 shutil.copy2(src_vars, ovmf_vars_copy)
+                # Digests of the exact copies QEMU is launched with.
+                ovmf_code_sha256 = boot_harness.sha256_file(ovmf_code)
+                ovmf_vars_template_sha256 = boot_harness.sha256_file(ovmf_vars_copy)
+                ovmf_secure_boot_capable = "secboot" in src_code.name.lower()
 
         ssh_endpoint: checkpoint_controller.SshEndpoint | None = None
         if not args.dry_run and getattr(args, "ssh_run_keys", False):
@@ -4333,6 +4426,28 @@ def _run_lifecycle(args: argparse.Namespace, progress: LifecycleProgress) -> dic
             ),
             run_id=run_id,
         )
+        secure_boot_observation_binding: dict[str, Any] | None = None
+        secure_boot_observation_blocker: str | None = None
+        if getattr(args, "secure_boot_observation", None):
+            receipt_tx = (
+                transaction_binding.receipt()["recovery_run_id"]
+                if transaction_binding is not None else None
+            )
+            try:
+                if not host_binding["verified"] or host_binding.get("plan_id") != receipt_tx:
+                    raise HarnessError("host transaction binding is not verified")
+                secure_boot_observation_binding = secure_boot_observation_host_binding(
+                    Path(args.secure_boot_observation),
+                    candidate_head=candidate_head,
+                    media_sha256=iso_sha_verified,
+                    firmware=args.firmware,
+                    ovmf_code_sha256=ovmf_code_sha256,
+                    ovmf_vars_template_sha256=ovmf_vars_template_sha256,
+                    secure_boot_capable=ovmf_secure_boot_capable,
+                    transaction_id=receipt_tx,
+                )
+            except HarnessError as exc:
+                secure_boot_observation_blocker = str(exc)
         guest_authentication = {
             "authenticated": bool(guest_auth_proofs),
             "method": "serial-console-login",
@@ -4438,6 +4553,8 @@ def _run_lifecycle(args: argparse.Namespace, progress: LifecycleProgress) -> dic
                 "checkpoints": {name: item.receipt() for name, item in checkpoints.items()},
             },
             "iso_sha256_verified": iso_sha_verified,
+            "secure_boot_observation_binding": secure_boot_observation_binding,
+            "secure_boot_observation_blocker": secure_boot_observation_blocker,
             "distro_iso_sha256": iso_sha_verified,
             "installer_iso_provenance": installer_iso_provenance,
             "pre_linux_checkpoint": (
@@ -4625,6 +4742,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--phase-timeout-seconds", type=int, default=300)
     parser.add_argument("--ovmf-code")
     parser.add_argument("--ovmf-vars")
+    parser.add_argument("--secure-boot-observation",
+                        help="Host-retrieved Secure Boot observation JSON to bind by digest "
+                             "to this run's candidate, media, firmware and transaction.")
     parser.add_argument("--interactive-linux", action="store_true")
     parser.add_argument("--coordinate-windows-collector", action="store_true",
                         help="Request return collectors only during their intended Windows phases.")

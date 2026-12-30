@@ -256,6 +256,19 @@ _OBSERVATION_KEYS = frozenset(
 )
 
 _HOST_REPORT_SCHEMA = "gaslux-vm-lifecycle-receipt-v1"
+_HOST_OBSERVATION_BINDING_SCHEMA = "gaslux-secure-boot-host-binding-v1"
+_HOST_OBSERVATION_BINDING_KEYS = frozenset(
+    {
+        "schema",
+        "observationSha256",
+        "candidateSha256",
+        "mediaSha256",
+        "firmwareConfigurationSha256",
+        "transactionId",
+        "firmwareMode",
+        "secureBootCapable",
+    }
+)
 
 
 class SecureBootObservationError(ValueError):
@@ -404,6 +417,52 @@ def host_runtime_receipt(host_report: object) -> dict:
     return receipt
 
 
+def host_observation_binding(host_report: dict, receipt: dict) -> dict:
+    """Extract the host-captured observation binding from the trusted report.
+
+    The lifecycle runner computes ``observationSha256`` itself over the exact
+    observation it retrieved and binds it to the candidate, media, firmware
+    configuration and transaction it independently launched. The binding is
+    mandatory; a transaction ID alone does not identify an observation.
+    """
+    binding = host_report.get("secure_boot_observation_binding")
+    if type(binding) is not dict or set(binding) != _HOST_OBSERVATION_BINDING_KEYS:
+        raise SecureBootObservationError(
+            "trusted host report lacks an exact Secure Boot observation binding"
+        )
+    if binding["schema"] != _HOST_OBSERVATION_BINDING_SCHEMA:
+        raise SecureBootObservationError("trusted host observation binding schema is invalid")
+    for key in (
+        "observationSha256",
+        "candidateSha256",
+        "mediaSha256",
+        "firmwareConfigurationSha256",
+    ):
+        if type(binding[key]) is not str or not _SHA256_RE.fullmatch(binding[key]):
+            raise SecureBootObservationError(f"trusted host observation binding {key} is invalid")
+    if type(binding["transactionId"]) is not str or not _TX_RE.fullmatch(
+        binding["transactionId"]
+    ):
+        raise SecureBootObservationError(
+            "trusted host observation binding transactionId is invalid"
+        )
+    if binding["firmwareMode"] not in {"uefi", "bios"}:
+        raise SecureBootObservationError(
+            "trusted host observation binding firmwareMode is invalid"
+        )
+    if type(binding["secureBootCapable"]) is not bool or (
+        binding["firmwareMode"] == "bios" and binding["secureBootCapable"]
+    ):
+        raise SecureBootObservationError(
+            "trusted host observation binding secureBootCapable is invalid"
+        )
+    if binding["transactionId"] != receipt["recovery_run_id"]:
+        raise SecureBootObservationError(
+            "trusted host observation binding transaction contradicts runtime receipt"
+        )
+    return binding
+
+
 def verify_observation_evidence(
     observation: object, *, host_report: object, expected_binding: object = None
 ) -> dict:
@@ -413,6 +472,8 @@ def verify_observation_evidence(
     only consistency, not proof. Acceptance requires a separate host lifecycle
     report whose already-verified transaction binding supplies the runtime
     receipt; that receipt must name the same transaction as the observation.
+    The same report must also carry the host-captured observation binding: the
+    exact observation digest plus candidate/media/firmware/transaction tuple.
     The observation payload cannot supply or replace the receipt.
     """
     if type(observation) is not dict or set(observation) != _OBSERVATION_KEYS:
@@ -433,6 +494,27 @@ def verify_observation_evidence(
     if runtime_receipt["recovery_run_id"] != binding["transactionId"]:
         raise SecureBootObservationError(
             "observation transaction contradicts independent runtime receipt"
+        )
+    host_binding = host_observation_binding(host_report, runtime_receipt)
+    if _canonical_sha256(observation) != host_binding["observationSha256"]:
+        raise SecureBootObservationError(
+            "observation digest contradicts the host-captured observation"
+        )
+    for key in _BINDING_KEYS:
+        if binding[key] != host_binding[key]:
+            raise SecureBootObservationError(
+                f"observation binding {key} contradicts the host-captured binding"
+            )
+    if (
+        observation["firmwareMode"] != "unknown"
+        and observation["firmwareMode"] != host_binding["firmwareMode"]
+    ):
+        raise SecureBootObservationError(
+            "observation firmware mode contradicts host-launched firmware"
+        )
+    if observation["secureBootEnabled"] is True and not host_binding["secureBootCapable"]:
+        raise SecureBootObservationError(
+            "observation reports Secure Boot on firmware the host launched without it"
         )
     if expected_binding is not None:
         if type(expected_binding) is not dict:
