@@ -204,7 +204,7 @@ no KVM/QEMU/OVMF or `sbverify`/`mokutil`/`sbctl` installed.
 | AC03 | PASS | Capability admission levels separate upstream/implemented/lab/production; legacy capability metadata preserved; Mint/Zorin unchanged. |
 | AC04 | PASS (reconciled) | PR #757 is merged on current main with the complete empty-authority correction; branch merged current main and records `ac04Satisfied=true` without editing shared validators. |
 | AC05 | PASS (reconciled) | Same merged PR #757 reconciliation; branch records `ac05Satisfied=true` and does not relax production gates. |
-| AC06 | PASS (unit + real OVMF); host binding hardened 2026-12-30, VM export unproven | Collector measures real efivars/chain proof, rejects forged booleans and never carries the runtime receipt in the observation payload; verification extracts the receipt from the separate trusted host lifecycle report. OVMF workflow measures SecureBoot/SetupMode/lockdown in guest. Finding (a) on `a86195ec` (receipt bound only by transaction ID) is fixed in code: the host report must carry a mandatory `secure_boot_observation_binding` (observation digest + candidate/media/firmware/transaction tuple + launched firmware mode/Secure Boot capability) exported by `gaslux_vm_lifecycle_runner.py` from its own capture. No VM workflow invokes the runner with `--secure-boot-observation` yet. |
+| AC06 | PASS (unit + real OVMF); host binding hardened 2026-12-30, VM export unproven | Collector measures real efivars/chain proof, rejects forged booleans and never carries the runtime receipt in the observation payload; verification extracts the receipt from the separate trusted host lifecycle report. OVMF workflow measures SecureBoot/SetupMode/lockdown in guest. Finding (a) on `a86195ec` (receipt bound only by transaction ID) is fixed in code: the host report must carry a mandatory `secure_boot_observation_binding` (observation digest + candidate/media/firmware/transaction tuple + launched firmware mode/Secure Boot capability) exported by `gaslux_vm_lifecycle_runner.py` over a caller-supplied observation file (retrieval over a host-controlled channel is a trusted-input requirement; the runner does not fetch it from the VM). AC06 end-to-end remains unproven; the Q4OS lab wires serial retrieval with a lab transaction ID only (see the 2026-12-30 update). |
 | AC07 | PASS (contract), real chain pending job result | Nobara shim/MOK/EAC rules, pinned CA fingerprints, package minima and procedure tested. Real signed ISO/MOK firmware run not yet completed. |
 | AC08 | PARTIAL (contract + real OVMF artifacts) | Q4OS Debian shim/kernel, Microsoft 2011/2023 runtime observation, EFI directory identity and fallback refusal tested. OVMF run `52579240425` explicitly measured `SecureBoot=1`, `SetupMode=0` and lockdown, rejected a tampered GRUB with `Verification failed: (0x1A) Security Violation`, and booted the signed Debian cloud kernel update under enforcement. Full Q4OS installer/Calamares installation and update lifecycle not run. |
 | AC09 | PARTIAL (contract + real OVMF MOK enrollment) | Bazzite UBlue key pin, official key download check, enrollment procedure, atomic deployment/Btrfs/fallback checks and update persistence semantics tested. OVMF run `52579240425` enrolled the official Universal Blue certificate into OVMF `MokList` with `virt-fw-vars`; shim exposed `MokListRT` and the guest observed it under Secure Boot. Real Bazzite bootc install/update/rollback not executed. |
@@ -286,15 +286,25 @@ the same transaction but a different digest, a missing or partial binding, any
 tuple mismatch, a firmware mode that contradicts the host launch, or
 `secureBootEnabled=true` on a non-`secboot` launch are rejected.
 `auto_tests/tools/gaslux_vm_lifecycle_runner.py --secure-boot-observation`
-exports the binding from its own host capture. That capture includes the
-ISO SHA-256, the candidate head, and the OVMF code and VARS copies QEMU
+exports the binding over a caller-supplied observation file, using the
+host's own ISO SHA-256, candidate head, and the OVMF code and VARS copies QEMU
 launched. It uses the verified host transaction binding and refuses to export
 a binding when the observation's tuple differs. The adversarial tests are in
 `auto_tests/tests/test_secure_boot_distributions.py`.
 
+*Correction (2026-12-30 UTC, after review of `0f1c14a8`).* An earlier
+version of this section said the runner exports the binding "from its own
+host capture". That overstated it. The runner hashes whatever observation
+file it is given; it does not retrieve the file from the VM. Retrieval over
+a host-controlled channel is a **trusted-input requirement** on the caller,
+and AC06 remains **unproven end to end** until a real VM run retrieves the
+observation that way and binds it in the same run.
+
 Limits:
-- No OVMF workflow invokes the runner with this argument yet, so a real VM
-  export is unproven.
+- The product runner path (`gaslux-agent-lifecycle-research.yml`
+  `full-installed-lifecycle`) is not wired. It needs private Windows media
+  and is gated to `main` and `bot/gaslux-pins-*`, so it cannot run from this
+  PR. The Q4OS lab wiring below is the only real-VM exercise.
 - `candidateSha256 = sha256("gaslux-candidate-head:<40-hex HEAD>")` is a new
   convention, and observers must use it.
 - `secureBootCapable` comes from the host's OVMF `secboot` code image name.
@@ -342,6 +352,86 @@ No production writer, preflight, catalog or installer file changed. A
 focused VM run with this baseline has not been executed. The pinned version
 disappears from trixie/main at a future point release; the seed then fails
 closed.
+
+## Update 2026-12-30 UTC (later): run 52644916667, review of `0f1c14a8`
+
+**Focused run.** [Actions run 52644916667](https://github.com/LMhdez/gaslux/actions/runs/52644916667)
+(`gaslux-q4os-live.yml`, `workflow_dispatch`, head `0f1c14a8`,
+`baseline_kernel_version=6.12.117-1`, KVM) failed at rollback. The facts
+below come from the `q4os-native-lifecycle-evidence` artifact (summary plus
+serial logs), not from the job status:
+- The install receipt has `BASELINE_PKG=6.12.117-1`, and the phase-1 log
+  shows `linux-image-6.12.117+deb13-cloud-amd64` fetched from trixie/main.
+- The installed target booted through `Boot0004 Gaslux-Q4OS` (shim) with
+  `SecureBoot=1`, `SetupMode=0` and lockdown `[integrity]`. However, the
+  **running kernel was `6.12.122+deb13-amd64`**, the live image's generic
+  kernel, which outranks the pinned cloud baseline in GRUB. The baseline
+  6.12.117 kernel was installed but **never booted**.
+- APT update moved `linux-image-cloud-amd64` from `6.12.117-1` to
+  `6.12.122-1`. Shim and signed GRUB were unchanged.
+- The post-update reboot under Secure Boot (`SecureBoot=1`, `SetupMode=0`)
+  ran the newly installed signed `6.12.122+deb13-cloud-amd64`.
+- Rollback failed (`ROLLBACK_RC=1`): "Refusing to delete Boot0004: does not
+  match owned Gaslux-Q4OS entry".
+
+What this run proves: a signed kernel package delivered by an APT update
+booted under enforced Secure Boot. What it does **not** prove: a running
+6.12.117 to 6.12.122 transition. The harness now records
+`firstBoot.ranBaselineKernel` instead of implying it.
+
+**Rollback root cause and fix.** In signed-chain mode the owned NVRAM entry
+targets `\EFI\Gaslux-Q4OS\shimx64.efi`, and the owner marker records that
+loader. `rollback_q4os_efi_or_die` matched NVRAM only against
+`grubx64.efi`, so it refused its own entry. This failed closed: nothing was
+deleted. Earlier signed-chain runs never reached rollback. The fix makes
+`assets/live/gaslux-q4os-install.sh` match the validated `owner_loader`.
+`auto_tests/tests/test_q4os_efi_rollback.py` replays the real
+`efibootmgr -v` line under a stubbed `efibootmgr`:
+- the owned shim entry is deleted;
+- a loader that differs from the owner record is refused;
+- the test fails without the fix.
+
+Q4OS remains experimental and is not in the catalog.
+
+**PR-triggered default.** Automatic [run 52644733572](https://github.com/LMhdez/gaslux/actions/runs/52644733572)
+(`pull_request`, head `0f1c14a8`, no pin) failed as expected with "No signed
+boot/kernel package update occurred", because a newest-only install leaves
+nothing to upgrade. `pull_request` runs now pin `6.12.117-1` so that the
+failure is not misleading. `workflow_dispatch` keeps an empty input meaning
+newest. Once Debian drops the version from trixie/main, the seed fails closed
+with an explicit baseline message.
+
+**Serial-retrieved Secure Boot observation (finding: runner does not
+retrieve).** `gaslux_q4os_vm_lifecycle.py --secure-boot-observation <HEAD>`
+works as follows. It is on by default for `pull_request` runs and available as
+the `secure_boot_observation` input for dispatch.
+1. In the phase-2 Secure Boot-enforced boot, the guest runs the existing
+   `gaslux_secure_boot_observer.py observe`.
+2. The guest streams the observation JSON as base64 between markers on the
+   serial console of the QEMU process the host launched. The host reads that
+   stdout itself; the guest never reports a path.
+3. The host requires exactly one marker pair, clean base64 and a matching
+   SHA-256. It then writes `secure-boot-observation.json`.
+4. The host calls the runner's `secure_boot_observation_host_binding` with
+   values it owns: the ISO SHA-256, the candidate HEAD, the OVMF code and
+   Secure Boot VARS template it launched, and a fresh lab transaction ID.
+5. The host cross-checks the observer's `secureBootEnabled` against the
+   first-boot efivar.
+6. The same run probes the production verifier:
+   - the full `verify_observation_evidence` must **refuse** the lab report,
+     because there is no `owned_image_chain`/product transaction binding;
+   - the verifier's own `host_observation_binding`, its digest and its tuple
+     checks must accept the exported binding.
+
+Limits:
+- The transaction ID is a lab value, not a product
+  `host_transaction_binding`, and the guest stream is unauthenticated until
+  the host binds it.
+- AC06 product admission end to end is therefore still unproven.
+- No VM run with this wiring has executed yet.
+- `_measure_q4os` queries `linux-image-amd64`, while the lab boot chain uses
+  `linux-image-cloud-amd64`, so `artifactsVerified` may be false. The run
+  reports this rather than masking it.
 
 ## PR state
 

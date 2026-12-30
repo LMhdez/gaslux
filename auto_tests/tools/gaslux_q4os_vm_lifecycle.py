@@ -14,10 +14,13 @@ Executes:
 from __future__ import annotations
 
 import argparse
+import base64
+import binascii
 import hashlib
 import json
 import os
 import re
+import secrets
 import select
 import shutil
 import subprocess
@@ -265,6 +268,193 @@ def check_baseline_update(baseline_kernel_version: str | None, install: dict, up
         raise LifecycleError(f"APT update did not install a new kernel ABI: {update!r}")
 
 
+CANDIDATE_HEAD_RE = re.compile(r"^[0-9a-f]{40}$")
+SB_OBSERVATION_GUEST_PATH = "/root/gaslux-sb-observation.json"
+_SB_OBS_BEGIN = "GASLUX_SB_OBSERVATION_BEGIN"
+_SB_OBS_END = "GASLUX_SB_OBSERVATION_END"
+_SB_OBS_SHA_PREFIX = "GASLUX_SB_OBSERVATION_SHA256="
+_BASE64_LINE_RE = re.compile(r"^[A-Za-z0-9+/]+={0,2}$")
+
+
+def secure_boot_observation_guest_command(
+    *, candidate_sha256: str, media_sha256: str, firmware_config_sha256: str, transaction_id: str
+) -> str:
+    """Guest command: run the existing observer, then stream its JSON over serial.
+
+    Markers are printed with ``printf '%s_%s'`` so the echoed command line never
+    contains a literal marker. The guest output is untrusted; the host checks the
+    streamed SHA-256 and then binds the bytes it received.
+    """
+    for label, value in (
+        ("candidate", candidate_sha256),
+        ("media", media_sha256),
+        ("firmware", firmware_config_sha256),
+    ):
+        if not re.fullmatch(r"[0-9a-f]{64}", value or ""):
+            raise LifecycleError(f"invalid {label} SHA-256 for Secure Boot observation")
+    if not re.fullmatch(r"[0-9a-f]{32}", transaction_id or ""):
+        raise LifecycleError("invalid transaction id for Secure Boot observation")
+    out = SB_OBSERVATION_GUEST_PATH
+    return (
+        "dmesg -n 1; "
+        "apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq "
+        "--no-install-recommends sbsigntool mokutil >/dev/null; "
+        f"rm -f {out}; "
+        "python3 /usr/local/lib/libertix/gaslux_secure_boot_observer.py observe "
+        "--distribution q4os --esp /boot/efi "
+        "--shim /boot/efi/EFI/Gaslux-Q4OS/shimx64.efi "
+        "--grub /boot/efi/EFI/Gaslux-Q4OS/grubx64.efi "
+        "--kernel \"/boot/vmlinuz-$(uname -r)\" "
+        f"--candidate-sha256 {candidate_sha256} --media-sha256 {media_sha256} "
+        f"--firmware-config-sha256 {firmware_config_sha256} --transaction-id {transaction_id} "
+        f"--output {out}; obs_rc=$?; "
+        f"printf '%s_%s\\n' GASLUX_SB_OBSERVATION BEGIN; base64 -w 76 {out}; "
+        f"printf '%s_%s\\n' GASLUX_SB_OBSERVATION END; "
+        f"echo \"GASLUX_SB_OBSERVATION_SHA256=$(sha256sum {out} | cut -d' ' -f1)\"; "
+        "echo \"GASLUX_RECEIPT_SB_OBSERVATION_RC=$obs_rc\""
+    )
+
+
+def extract_guest_observation(serial_text: str) -> bytes:
+    """Return the observation bytes streamed by the guest, fail closed on any noise."""
+    lines = [line.strip() for line in serial_text.replace("\r", "").splitlines()]
+    if lines.count(_SB_OBS_BEGIN) != 1 or lines.count(_SB_OBS_END) != 1:
+        raise LifecycleError("guest Secure Boot observation markers missing or repeated")
+    begin, end = lines.index(_SB_OBS_BEGIN), lines.index(_SB_OBS_END)
+    body = lines[begin + 1 : end]
+    if not body or not all(_BASE64_LINE_RE.fullmatch(line) for line in body):
+        raise LifecycleError("guest Secure Boot observation stream is empty or corrupted")
+    digests = [
+        line[len(_SB_OBS_SHA_PREFIX) :]
+        for line in lines[end + 1 :]
+        if re.fullmatch(re.escape(_SB_OBS_SHA_PREFIX) + r"[0-9a-f]{64}", line)
+    ]
+    if len(digests) != 1:
+        raise LifecycleError("guest Secure Boot observation digest missing")
+    try:
+        data = base64.b64decode("".join(body), validate=True)
+    except binascii.Error as exc:
+        raise LifecycleError("guest Secure Boot observation is not valid base64") from exc
+    if hashlib.sha256(data).hexdigest() != digests[0]:
+        raise LifecycleError("guest Secure Boot observation digest mismatch")
+    return data
+
+
+def export_secure_boot_observation_binding(
+    observation_path: Path,
+    *,
+    candidate_head: str,
+    media_sha256: str,
+    ovmf_code_sha256: str,
+    ovmf_vars_template_sha256: str,
+    secure_boot_capable: bool,
+    transaction_id: str,
+) -> dict:
+    """Reuse the lifecycle runner's host-side binding export on the lab observation."""
+    import gaslux_vm_lifecycle_runner as runner
+
+    try:
+        return runner.secure_boot_observation_host_binding(
+            observation_path,
+            candidate_head=candidate_head,
+            media_sha256=media_sha256,
+            firmware="uefi-gpt",
+            ovmf_code_sha256=ovmf_code_sha256,
+            ovmf_vars_template_sha256=ovmf_vars_template_sha256,
+            secure_boot_capable=secure_boot_capable,
+            transaction_id=transaction_id,
+        )
+    except runner.HarnessError as exc:
+        raise LifecycleError(f"Secure Boot observation binding refused: {exc}") from exc
+
+
+def _bind_secure_boot_observation(
+    serial_text: str, evidence_dir: Path, identity: dict, *, media_sha256: str, first_boot: dict
+) -> dict:
+    _parse_receipt(serial_text, "SB_OBSERVATION")
+    raw = extract_guest_observation(serial_text)
+    observation_path = evidence_dir / "secure-boot-observation.json"
+    observation_path.write_bytes(raw)
+    binding = export_secure_boot_observation_binding(
+        observation_path,
+        candidate_head=identity["candidateHead"],
+        media_sha256=media_sha256,
+        ovmf_code_sha256=identity["ovmfCodeSha256"],
+        ovmf_vars_template_sha256=identity["ovmfVarsTemplateSha256"],
+        secure_boot_capable=identity["secureBootCapable"],
+        transaction_id=identity["transactionId"],
+    )
+    observation = json.loads(raw.decode("utf-8"))
+    if type(observation) is not dict:
+        raise LifecycleError("guest Secure Boot observation is not a JSON object")
+    measured_sb = observation.get("secureBootEnabled")
+    if measured_sb is not (first_boot.get("SECUREBOOT") == "1"):
+        raise LifecycleError(
+            f"Observer SecureBoot={measured_sb!r} contradicts first-boot efivar {first_boot.get('SECUREBOOT')!r}"
+        )
+    (evidence_dir / "secure-boot-observation-binding.json").write_text(
+        json.dumps(binding, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+    )
+    return {
+        "status": "PASS",
+        "retrieval": "host-read QEMU serial stdout of the phase-2 VM; digest checked before binding",
+        "trust": "lab-transaction-id; not a product host_transaction_binding",
+        "binding": binding,
+        "admission": probe_secure_boot_admission(observation, binding),
+        "observed": {
+            key: observation.get(key)
+            for key in (
+                "firmwareMode", "secureBootEnabled", "setupMode",
+                "artifactsVerified", "trustPreserved", "dbRevoked",
+            )
+        },
+    }
+
+
+def probe_secure_boot_admission(observation: dict, binding: dict) -> dict:
+    """Run the production verifier against this run's exported binding.
+
+    The lab has no product plan/state/ack, so the full verifier must refuse the
+    report (``owned_image_chain`` absent). Separately, the verifier's own
+    host-binding checks are applied to the exported binding with the lab
+    transaction as receipt, and its digest is recomputed independently.
+    """
+    import sys
+
+    if str(ASSETS_LIVE) not in sys.path:
+        sys.path.insert(0, str(ASSETS_LIVE))
+    import gaslux_secure_boot_compat as compat
+
+    lab_report = {
+        "schema": "gaslux-vm-lifecycle-receipt-v1",
+        "run_id": binding["transactionId"],
+        "secure_boot_observation_binding": binding,
+    }
+    try:
+        compat.verify_observation_evidence(observation, host_report=lab_report)
+    except compat.SecureBootObservationError as exc:
+        full = f"REJECTED: {exc}"
+    else:
+        raise LifecycleError("verifier admitted a lab report without a product transaction binding")
+    try:
+        compat.host_observation_binding(lab_report, {"recovery_run_id": binding["transactionId"]})
+    except compat.SecureBootObservationError as exc:
+        raise LifecycleError(f"verifier refused the exported binding: {exc}") from exc
+    if compat._canonical_sha256(observation) != binding["observationSha256"]:
+        raise LifecycleError("verifier digest contradicts the exported observationSha256")
+    guest_binding = observation["evidence"]["binding"] if type(observation.get("evidence")) is dict else None
+    if type(guest_binding) is not dict or any(
+        guest_binding.get(key) != binding[key]
+        for key in ("candidateSha256", "mediaSha256", "firmwareConfigurationSha256", "transactionId")
+    ):
+        raise LifecycleError("observation binding tuple contradicts the exported binding")
+    if observation.get("firmwareMode") not in ("unknown", binding["firmwareMode"]):
+        raise LifecycleError("observation firmware mode contradicts the host-launched firmware")
+    if observation.get("secureBootEnabled") is True and not binding["secureBootCapable"]:
+        raise LifecycleError("observation reports Secure Boot on a non-secboot host launch")
+    return {"fullVerifier": full, "bindingChecks": "PASS"}
+
+
 def _discover_q4os_boot(iso_path: Path, work: Path) -> tuple[str, str]:
     mnt = work / "iso-mnt"
     mnt.mkdir(parents=True, exist_ok=True)
@@ -396,13 +586,37 @@ def run_lifecycle(
     expected_sha256: str,
     evidence_dir: Path,
     baseline_kernel_version: str | None = None,
+    secure_boot_observation_candidate: str | None = None,
 ) -> dict:
     baseline_kernel_version = validate_baseline_kernel_version(baseline_kernel_version)
+    if secure_boot_observation_candidate is not None and not CANDIDATE_HEAD_RE.fullmatch(
+        secure_boot_observation_candidate
+    ):
+        raise LifecycleError("Secure Boot observation needs a 40-hex candidate HEAD")
     actual_sha = _sha256_file(iso_path)
     if actual_sha != expected_sha256 or iso_path.stat().st_size != Q4OS_PINNED_SIZE_BYTES:
         raise SystemExit(f"Q4OS ISO mismatch: {actual_sha} / {iso_path.stat().st_size}")
     ovmf_code, ovmf_vars = _find_ovmf()
     secure_vars = _find_secure_vars()
+    sb_observation: dict | None = None
+    if secure_boot_observation_candidate is not None:
+        import gaslux_vm_lifecycle_runner as runner
+
+        # Host-owned run identity: the OVMF code and Secure Boot VARS template
+        # phase 2 launches, the verified ISO and a fresh lab transaction id.
+        sb_ovmf_code_sha = _sha256_file(ovmf_code)
+        sb_vars_template_sha = _sha256_file(secure_vars)
+        sb_observation = {
+            "candidateHead": secure_boot_observation_candidate,
+            "transactionId": secrets.token_hex(16),
+            "ovmfCodeSha256": sb_ovmf_code_sha,
+            "ovmfVarsTemplateSha256": sb_vars_template_sha,
+            "secureBootCapable": "secboot" in ovmf_code.name.lower(),
+            "candidateSha256": runner.secure_boot_candidate_sha256(secure_boot_observation_candidate),
+            "firmwareConfigurationSha256": runner.secure_boot_firmware_configuration_sha256(
+                "uefi-gpt", sb_ovmf_code_sha, sb_vars_template_sha
+            ),
+        }
     kvm_ok = os.access("/dev/kvm", os.R_OK | os.W_OK)
     accel = "kvm" if kvm_ok else "tcg,thread=multi"
     cpu = "host" if kvm_ok else "max"
@@ -533,6 +747,20 @@ def run_lifecycle(
                 "echo GASLUX_RECEIPT_FIRST_BOOT_RC=0"
             )
             c2.read_until([b"\nGASLUX_RECEIPT_FIRST_BOOT_RC=0"], timeout_s=60)
+            if sb_observation is not None:
+                c2.clear_buf()
+                c2.sendline(
+                    secure_boot_observation_guest_command(
+                        candidate_sha256=sb_observation["candidateSha256"],
+                        media_sha256=actual_sha,
+                        firmware_config_sha256=sb_observation["firmwareConfigurationSha256"],
+                        transaction_id=sb_observation["transactionId"],
+                    )
+                )
+                c2.read_until(
+                    [b"\nGASLUX_RECEIPT_SB_OBSERVATION_RC="], timeout_s=420
+                )
+                time.sleep(1)
             c2.clear_buf()
             c2.sendline(
                 "pkg_before=$(dpkg-query -W -f='${Version}' linux-image-cloud-amd64 2>/dev/null || echo none); "
@@ -564,6 +792,13 @@ def run_lifecycle(
             raise LifecycleError(f"Installed Q4OS did not boot with Secure Boot enforced: {first_boot!r}")
         if first_boot.get("OS_ID") != "debian":
             raise LifecycleError(f"Installed Q4OS OS_ID mismatch: {first_boot.get('OS_ID')!r}")
+        if sb_observation is not None:
+            try:
+                results["secureBootObservation"] = _bind_secure_boot_observation(
+                    p2_txt, evidence_dir, sb_observation, media_sha256=actual_sha, first_boot=first_boot
+                )
+            except LifecycleError as exc:
+                results["secureBootObservation"] = {"status": "FAIL", "error": str(exc)}
         if (
             upd.get("PKG_BEFORE") == upd.get("PKG_AFTER")
             and upd.get("SHIM_BEFORE") == upd.get("SHIM_AFTER")
@@ -579,6 +814,14 @@ def run_lifecycle(
             "setupMode": first_boot.get("SETUPMODE"),
             "lockdown": first_boot.get("LOCKDOWN"),
         }
+        if baseline_kernel_version is not None:
+            # GRUB boots the newest installed ABI; the live image's generic kernel
+            # can outrank the pinned cloud baseline, so record which one ran.
+            results["phases"]["firstBoot"]["ranBaselineKernel"] = str(
+                first_boot.get("KERNEL", "")
+            ).startswith(baseline_kernel_version.split("-", 1)[0] + "+") and str(
+                first_boot.get("KERNEL", "")
+            ).endswith("-cloud-amd64")
         results["phases"]["update"] = {
             "status": "PASS",
             "pkgBefore": upd.get("PKG_BEFORE"),
@@ -672,6 +915,10 @@ def run_lifecycle(
             _run(["sudo", "losetup", "-d", loop_dev])
             raw_v.unlink(missing_ok=True)
         results["hostWindowsBaseline"] = {"bootmgfw": True, "sharedFallback": True, "bcd": True, "efiDirRemoved": True}
+        if sb_observation is not None and results["secureBootObservation"].get("status") != "PASS":
+            raise LifecycleError(
+                f"Secure Boot observation binding failed: {results['secureBootObservation'].get('error')}"
+            )
         results["status"] = "PASS"
     except Exception as exc:
         results["status"] = "FAIL"
@@ -693,12 +940,22 @@ def main() -> int:
         default=None,
         help="Lab only: install this older authenticated linux-image-cloud-amd64 version, then require APT to upgrade it.",
     )
+    p.add_argument(
+        "--secure-boot-observation",
+        metavar="CANDIDATE_HEAD",
+        default=None,
+        help="Lab only: run the guest Secure Boot observer bound to this 40-hex candidate HEAD and "
+        "export the lifecycle runner's host binding for the retrieved observation.",
+    )
     a = p.parse_args()
     try:
         baseline = validate_baseline_kernel_version(a.baseline_kernel_version or None)
+        candidate = a.secure_boot_observation or None
+        if candidate is not None and not CANDIDATE_HEAD_RE.fullmatch(candidate):
+            raise LifecycleError("--secure-boot-observation needs a 40-hex candidate HEAD")
     except LifecycleError as exc:
         p.error(str(exc))
-    print(json.dumps(run_lifecycle(a.iso, a.sha256, a.evidence_dir, baseline), indent=2))
+    print(json.dumps(run_lifecycle(a.iso, a.sha256, a.evidence_dir, baseline, candidate), indent=2))
     return 0
 
 

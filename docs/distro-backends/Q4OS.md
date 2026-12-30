@@ -191,3 +191,14 @@ O laboratório **nunca** clica `Install`, `Done`, confirmação de formatação 
 ## Update 2026-12-30 UTC: lab-only kernel baseline for the Secure Boot update test
 
 Run `52620094942` (`gaslux-q4os-live.yml`, PR #763 head `a86195ec`) booted the installed target with `SecureBoot=1` and `SetupMode=0`. However, the installer had already installed the newest `linux-image-cloud-amd64` (`6.12.122-1`), so the APT update changed no boot-chain package. `gaslux_q4os_vm_lifecycle.py --baseline-kernel-version` (workflow input `baseline_kernel_version`) makes the lab seed's `run_logged` wrapper pin an older authenticated Debian kernel (`6.12.117-1`) in the disposable target, verify that it was installed, and remove the pin before the update. The shared `gaslux-q4os-install.sh` is unchanged. Container APT evidence and its limits are in [SECUREBOOT-MULTIDISTRO-01](../SECUREBOOT-MULTIDISTRO-01.md). The focused VM run has not been executed.
+
+
+## Update 2026-12-30 UTC (later): run 52644916667 and owned-shim rollback fix
+
+[Run 52644916667](https://github.com/LMhdez/gaslux/actions/runs/52644916667) (dispatch, head `0f1c14a8`, baseline `6.12.117-1`, from the artifact):
+- The target booted through the owned shim entry with `SecureBoot=1`, `SetupMode=0` and lockdown. The running kernel was the live image's generic `6.12.122+deb13-amd64`, not the pinned baseline.
+- APT upgraded `linux-image-cloud-amd64` from `6.12.117-1` to `6.12.122-1`.
+- The post-update reboot ran `6.12.122+deb13-cloud-amd64` under Secure Boot.
+- Rollback refused its own entry (fail-closed, nothing deleted). The cause was that `rollback_q4os_efi_or_die` matched only `grubx64.efi`, while the signed-chain entry and the owner marker use `shimx64.efi`.
+
+Fix: `gaslux-q4os-install.sh` now matches the validated `owner_loader`. The regression test is `auto_tests/tests/test_q4os_efi_rollback.py`. A running-kernel 6.12.117 to 6.12.122 transition remains unproven. Details are in [SECUREBOOT-MULTIDISTRO-01](../SECUREBOOT-MULTIDISTRO-01.md).

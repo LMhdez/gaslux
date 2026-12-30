@@ -1489,3 +1489,92 @@ def test_lifecycle_runner_exports_host_observation_binding(tmp_path: Path) -> No
     )
     with pytest.raises(sb.SecureBootObservationError, match="without it"):
         assess("q4os", observation, host_report=report)
+
+
+def _lab_serial(raw: bytes, *, digest: str | None = None, extra: str = "") -> str:
+    import base64 as b64
+
+    body = b64.encodebytes(raw).decode("ascii")
+    return (
+        "root@q4os:~# printf '%s_%s\\n' GASLUX_SB_OBSERVATION BEGIN; base64 -w 76 x\r\n"
+        "GASLUX_SB_OBSERVATION_BEGIN\r\n" + body + extra + "GASLUX_SB_OBSERVATION_END\r\n"
+        f"GASLUX_SB_OBSERVATION_SHA256={digest or hashlib.sha256(raw).hexdigest()}\r\n"
+        "GASLUX_RECEIPT_SB_OBSERVATION_RC=0\r\n"
+    )
+
+
+def test_q4os_lab_retrieves_serial_observation_and_probes_verifier(tmp_path: Path) -> None:
+    runner = _load_lifecycle_runner()
+    lab = importlib.import_module("gaslux_q4os_vm_lifecycle")
+    head, media, code, vars_ = "e" * 40, "2" * 64, "8" * 64, "9" * 64
+    identity = {
+        "candidateHead": head,
+        "transactionId": BINDING["transactionId"],
+        "ovmfCodeSha256": code,
+        "ovmfVarsTemplateSha256": vars_,
+        "secureBootCapable": True,
+    }
+    host_tuple = {
+        "candidateSha256": runner.secure_boot_candidate_sha256(head),
+        "mediaSha256": media,
+        "firmwareConfigurationSha256": runner.secure_boot_firmware_configuration_sha256(
+            "uefi-gpt", code, vars_
+        ),
+        "transactionId": BINDING["transactionId"],
+    }
+    command = lab.secure_boot_observation_guest_command(
+        candidate_sha256=host_tuple["candidateSha256"],
+        media_sha256=media,
+        firmware_config_sha256=host_tuple["firmwareConfigurationSha256"],
+        transaction_id=BINDING["transactionId"],
+    )
+    assert "GASLUX_SB_OBSERVATION_BEGIN" not in command
+    with pytest.raises(lab.LifecycleError):
+        lab.secure_boot_observation_guest_command(
+            candidate_sha256="x; reboot", media_sha256=media,
+            firmware_config_sha256=host_tuple["firmwareConfigurationSha256"],
+            transaction_id=BINDING["transactionId"],
+        )
+
+    observation = seal_test_observation(q4os_ready(), host_tuple)
+    raw = json.dumps(observation).encode("utf-8")
+    result = lab._bind_secure_boot_observation(
+        _lab_serial(raw), tmp_path, identity, media_sha256=media, first_boot={"SECUREBOOT": "1"}
+    )
+    assert (tmp_path / "secure-boot-observation.json").read_bytes() == raw
+    assert result["binding"]["observationSha256"] == observer.canonical_sha256(observation)
+    assert result["admission"]["bindingChecks"] == "PASS"
+    assert "owned image chain" in result["admission"]["fullVerifier"]
+
+    # Corrupted, duplicated or digest-mismatched streams never reach the binding.
+    for serial in (
+        _lab_serial(raw, digest="0" * 64),
+        _lab_serial(raw, extra="not base64!\r\n"),
+        _lab_serial(raw) + "GASLUX_SB_OBSERVATION_BEGIN\r\n",
+    ):
+        with pytest.raises(lab.LifecycleError):
+            lab.extract_guest_observation(serial)
+
+    # A different observation under the same transaction is bound by its own digest.
+    other = seal_test_observation(q4os_ready(dbRevoked=True), host_tuple)
+    other_result = lab._bind_secure_boot_observation(
+        _lab_serial(json.dumps(other).encode()), tmp_path, identity,
+        media_sha256=media, first_boot={"SECUREBOOT": "1"},
+    )
+    assert other_result["binding"]["observationSha256"] != result["binding"]["observationSha256"]
+
+    # Contradictory firmware state fails closed.
+    with pytest.raises(lab.LifecycleError, match="contradicts first-boot"):
+        lab._bind_secure_boot_observation(
+            _lab_serial(raw), tmp_path, identity, media_sha256=media, first_boot={"SECUREBOOT": "0"}
+        )
+    with pytest.raises(lab.LifecycleError, match="non-secboot"):
+        lab._bind_secure_boot_observation(
+            _lab_serial(raw), tmp_path, {**identity, "secureBootCapable": False},
+            media_sha256=media, first_boot={"SECUREBOOT": "1"},
+        )
+    # Host media that differs from the observation's tuple is refused by the runner.
+    with pytest.raises(lab.LifecycleError, match="refused"):
+        lab._bind_secure_boot_observation(
+            _lab_serial(raw), tmp_path, identity, media_sha256="3" * 64, first_boot={"SECUREBOOT": "1"}
+        )

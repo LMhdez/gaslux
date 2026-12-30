@@ -420,9 +420,10 @@ def host_runtime_receipt(host_report: object) -> dict:
 def host_observation_binding(host_report: dict, receipt: dict) -> dict:
     """Extract the host-captured observation binding from the trusted report.
 
-    The lifecycle runner computes ``observationSha256`` itself over the exact
-    observation it retrieved and binds it to the candidate, media, firmware
-    configuration and transaction it independently launched. The binding is
+    The lifecycle runner computes ``observationSha256`` itself over the
+    observation file its caller supplied and binds it to the candidate, media,
+    firmware configuration and transaction it independently launched. Where
+    those bytes came from is a trusted input of the host report. The binding is
     mandatory; a transaction ID alone does not identify an observation.
     """
     binding = host_report.get("secure_boot_observation_binding")

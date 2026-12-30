@@ -8,6 +8,7 @@ on:
       - 'auto_tests/tools/gaslux_q4os_vm_lifecycle.py'
       - 'assets/live/gaslux-q4os-install.sh'
       - 'assets/live/gaslux_q4os_*'
+      - 'assets/live/gaslux_secure_boot_*'
   workflow_dispatch:
     inputs:
       baseline_kernel_version:
@@ -15,6 +16,11 @@ on:
         required: false
         default: ''
         type: string
+      secure_boot_observation:
+        description: 'Lab only: run the guest Secure Boot observer in the enforced phase-2 boot and export the host binding from the serial-retrieved observation'
+        required: false
+        default: true
+        type: boolean
 
 permissions:
   contents: read
@@ -57,13 +63,22 @@ jobs:
         shell: bash
         env:
           EVIDENCE_DIR: ${{ runner.temp }}/gaslux-q4os/evidence
-          BASELINE_KERNEL_VERSION: ${{ inputs.baseline_kernel_version }}
+          # PR runs pin the authenticated trixie/main baseline so the APT update
+          # step has a real signed kernel transition to verify (newest-only
+          # installs leave nothing to upgrade). The seed fails closed with an
+          # explicit message once Debian drops this version from trixie/main.
+          BASELINE_KERNEL_VERSION: ${{ github.event_name == 'pull_request' && '6.12.117-1' || inputs.baseline_kernel_version }}
+          SB_OBSERVATION: ${{ github.event_name == 'pull_request' || inputs.secure_boot_observation }}
+          CANDIDATE_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           set -Eeuo pipefail
           sudo chmod 666 /dev/kvm || true
           baseline_args=()
           if [ -n "${BASELINE_KERNEL_VERSION:-}" ]; then
             baseline_args=(--baseline-kernel-version "$BASELINE_KERNEL_VERSION")
+          fi
+          if [ "${SB_OBSERVATION:-}" = "true" ]; then
+            baseline_args+=(--secure-boot-observation "$CANDIDATE_HEAD")
           fi
           python3 auto_tests/tools/gaslux_q4os_vm_lifecycle.py \
             --iso "$RUNNER_TEMP/gaslux-q4os/$Q4OS_ISO" \

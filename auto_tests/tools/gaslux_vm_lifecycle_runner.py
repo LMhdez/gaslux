@@ -334,11 +334,15 @@ def secure_boot_observation_host_binding(
     secure_boot_capable: bool,
     transaction_id: str | None,
 ) -> dict[str, Any]:
-    """Bind the exact retrieved observation to host-launched run identity.
+    """Bind an observation file to host-launched run identity.
 
     Every tuple value comes from the host's own inputs (verified ISO hash,
     candidate HEAD, OVMF files it launched, verified transaction binding). The
     observation is only hashed and cross-checked, never trusted for them.
+    This function does not retrieve the observation from the VM: the caller
+    must supply bytes it obtained over a host-controlled channel (for example
+    the QEMU serial stream it launched). A caller-supplied file is a trusted
+    input of this export, not proof of where the bytes came from.
     """
     validate_regular_file_path(observation_path, "secure boot observation", must_exist=True)
     try:
@@ -4743,8 +4747,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--ovmf-code")
     parser.add_argument("--ovmf-vars")
     parser.add_argument("--secure-boot-observation",
-                        help="Host-retrieved Secure Boot observation JSON to bind by digest "
-                             "to this run's candidate, media, firmware and transaction.")
+                        help="Secure Boot observation JSON, already retrieved by the caller over a "
+                             "host-controlled channel, to bind by digest to this run's candidate, "
+                             "media, firmware and transaction. The runner does not fetch it from the VM.")
     parser.add_argument("--interactive-linux", action="store_true")
     parser.add_argument("--coordinate-windows-collector", action="store_true",
                         help="Request return collectors only during their intended Windows phases.")
