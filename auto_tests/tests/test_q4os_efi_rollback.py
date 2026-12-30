@@ -20,7 +20,20 @@ NVRAM = (
 )
 
 
-def _rollback(tmp_path: Path, owner_loader: str) -> tuple[subprocess.CompletedProcess, Path]:
+def _stub(bindir: Path, name: str, body: str) -> None:
+    stub = bindir / name
+    stub.write_text("#!/bin/bash\n" + body, encoding="utf-8")
+    stub.chmod(0o755)
+
+
+def _rollback(
+    tmp_path: Path,
+    owner_loader: str,
+    *,
+    mounted: str | None = "/dev/vda1",
+    live_partn: str = "1",
+    live_partuuid: str = ESP_GUID.upper(),
+) -> tuple[subprocess.CompletedProcess, Path]:
     if os.name != "posix" or not all(shutil.which(t) for t in ("bash", "python3", "sha256sum")):
         pytest.skip("rollback harness requires POSIX bash, python3 and sha256sum")
     target = tmp_path / "target"
@@ -35,14 +48,21 @@ def _rollback(tmp_path: Path, owner_loader: str) -> tuple[subprocess.CompletedPr
     bindir = tmp_path / "bin"
     bindir.mkdir()
     calls = tmp_path / "efibootmgr.calls"
-    stub = bindir / "efibootmgr"
-    stub.write_text(
-        "#!/bin/bash\n"
-        f"echo \"$*\" >> '{calls}'\n"
-        f"if [ \"$1\" = -v ]; then cat '{tmp_path / 'nvram'}'; fi\n",
-        encoding="utf-8",
+    _stub(
+        bindir,
+        "efibootmgr",
+        f"echo \"$*\" >> '{calls}'\nif [ \"$1\" = -v ]; then cat '{tmp_path / 'nvram'}'; fi\n",
     )
-    stub.chmod(0o755)
+    esp_mnt = (target / "boot/efi").resolve()
+    _stub(
+        bindir,
+        "findmnt",
+        f"[ \"$*\" = '-n -o SOURCE --mountpoint {esp_mnt}' ] && echo '{mounted}'\n"
+        if mounted
+        else "exit 1\n",
+    )
+    _stub(bindir, "lsblk", f"[ \"$*\" = '-dn -o PARTN {mounted}' ] && echo ' {live_partn}'\n")
+    _stub(bindir, "blkid", f"[ \"$*\" = '-s PARTUUID -o value {mounted}' ] && echo '{live_partuuid}'\n")
     (tmp_path / "nvram").write_text(NVRAM, encoding="utf-8")
     script = tmp_path / "install.sh"
     script.write_text(
@@ -72,3 +92,27 @@ def test_rollback_refuses_entry_whose_loader_differs_from_owner_record(tmp_path:
     assert "does not match owned Gaslux-Q4OS entry" in proc.stderr
     assert "-b 0004 -B" not in calls.read_text(encoding="utf-8").splitlines()
     assert (tmp_path / "target/boot/efi/EFI/Gaslux-Q4OS").exists()
+
+
+@pytest.mark.parametrize(
+    "mounted, live_partn, live_partuuid",
+    [
+        ("/dev/vdb1", "1", "0b1c2d3e-0000-4000-8000-00000000abcd"),  # cloned marker, other ESP
+        ("/dev/vda2", "2", ESP_GUID),  # same GUID claim, different partition number
+        (None, "1", ESP_GUID),  # nothing mounted at the rollback ESP path
+    ],
+)
+def test_rollback_refuses_marker_that_does_not_match_mounted_esp(
+    tmp_path: Path, mounted: str | None, live_partn: str, live_partuuid: str
+) -> None:
+    proc, calls = _rollback(
+        tmp_path,
+        "\\EFI\\Gaslux-Q4OS\\shimx64.efi",
+        mounted=mounted,
+        live_partn=live_partn,
+        live_partuuid=live_partuuid,
+    )
+    assert proc.returncode != 0
+    assert "Refusing Q4OS EFI rollback" in proc.stderr
+    assert not calls.exists()
+    assert (tmp_path / "target/boot/efi/EFI/Gaslux-Q4OS/.gaslux-owner").exists()

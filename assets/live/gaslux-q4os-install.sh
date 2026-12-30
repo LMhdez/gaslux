@@ -82,6 +82,20 @@ rollback_q4os_efi_or_die() {
     [ "$owner_loader" = "$Q4OS_BOOT_LOADER" ] || [ "$owner_loader" = "$Q4OS_SHIM_LOADER" ] || \
         die "Refusing Q4OS EFI rollback: owner loader path mismatch"
 
+    # The marker is only a claim: resolve the ESP actually mounted at the rollback
+    # target and require its partition number and GPT PARTUUID to match the marker
+    # before any NVRAM or ESP mutation (a stale or cloned marker must not authorise it).
+    local esp_mnt esp_dev live_esp_num live_esp_guid
+    esp_mnt="$(realpath -e -- /mnt/target/boot/efi 2>/dev/null)" || \
+        die "Refusing Q4OS EFI rollback: ESP mount path cannot be resolved"
+    esp_dev="$(findmnt -n -o SOURCE --mountpoint "$esp_mnt" 2>/dev/null || true)"
+    [ -n "$esp_dev" ] || die "Refusing Q4OS EFI rollback: no ESP mounted at $esp_mnt"
+    live_esp_num="$(lsblk -dn -o PARTN "$esp_dev" 2>/dev/null | tr -d '[:space:]' || true)"
+    live_esp_guid="$(blkid -s PARTUUID -o value "$esp_dev" 2>/dev/null | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]' || true)"
+    [ -n "$owner_esp_num" ] && [ -n "$owner_esp_guid" ] && \
+        [ "$live_esp_num" = "$owner_esp_num" ] && [ "$live_esp_guid" = "${owner_esp_guid,,}" ] || \
+        die "Refusing Q4OS EFI rollback: owner marker ESP ($owner_esp_num/$owner_esp_guid) does not match mounted ESP $esp_dev ($live_esp_num/$live_esp_guid)"
+
     win_sha_before="$(sha256sum -- "$win_bootmgfw" | awk '{print $1}')"
     fb_sha_before=""
     [ -f "$shared_fallback" ] && fb_sha_before="$(sha256sum -- "$shared_fallback" | awk '{print $1}')"
