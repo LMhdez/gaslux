@@ -1,0 +1,62 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    CI-only portability probe. It links an explicit allowlist of the unchanged
+    signed-catalogue and release-origin sources from the WPF application and is
+    consumed only by Gaslux.SignedCatalogueProbe.Tests. It is not part of
+    Libertix.sln, packaging or any shipping project reference, and it is not a
+    Core extraction.
+  -->
+  <PropertyGroup>
+    <TargetFramework>netstandard2.0</TargetFramework>
+    <LangVersion>7.3</LangVersion>
+    <AssemblyName>Gaslux.SignedCatalogueProbe</AssemblyName>
+    <RootNamespace>Libertix</RootNamespace>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <IsPackable>false</IsPackable>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+    <!-- Parser-valid for ApplicationBuild.Parse; the probe never ships. -->
+    <Version>0.0.0</Version>
+    <InformationalVersion>0.0.0-probe</InformationalVersion>
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+    <GasluxSrc>$(MSBuildThisFileDirectory)..\..\..\</GasluxSrc>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="System.Text.Json" Version="8.0.5" />
+  </ItemGroup>
+
+  <!-- Explicit allowlist: do not add Windows adapters, engine stages or DI. -->
+  <ItemGroup>
+    <Compile Include="$(GasluxSrc)Installation\DistributionCatalogTrust.cs" Link="Linked\Installation\DistributionCatalogTrust.cs" />
+    <Compile Include="$(GasluxSrc)Installation\DistributionCatalogLoader.cs" Link="Linked\Installation\DistributionCatalogLoader.cs" />
+    <Compile Include="$(GasluxSrc)Installation\CatalogFiles.cs" Link="Linked\Installation\CatalogFiles.cs" />
+    <!--
+      Compile-time closure only: DistributionCatalogLoader.ValidateDistribution reads
+      InstallationSizePolicy.MinimumFinalSizeGiB, which pulls the policy model and the
+      PartitionIdentity type from the plan data model (which in turn references the
+      WindowsSharingPlan data contract). These are linked unchanged as data models;
+      no engine stage, Windows adapter or process runner is linked. The probe tests never reach that
+      path (signature or origin validation rejects first), so the policy JSON is not
+      loaded or shipped with the probe.
+    -->
+    <Compile Include="$(GasluxSrc)Installation\InstallationSizePolicy.cs" Link="Linked\Installation\InstallationSizePolicy.cs" />
+    <Compile Include="$(GasluxSrc)Installation\InstallationPolicy.cs" Link="Linked\Installation\InstallationPolicy.cs" />
+    <Compile Include="$(GasluxSrc)Installation\InstallationPlan.cs" Link="Linked\Installation\InstallationPlan.cs" />
+    <Compile Include="$(GasluxSrc)Installation\WindowsSharingPlan.cs" Link="Linked\Installation\WindowsSharingPlan.cs" />
+    <Compile Include="$(GasluxSrc)Helpers\ApplicationFiles.cs" Link="Linked\Helpers\ApplicationFiles.cs" />
+    <Compile Include="$(GasluxSrc)Models\DistroInfoJson.cs" Link="Linked\Models\DistroInfoJson.cs" />
+    <Compile Include="$(GasluxSrc)Models\DistroInfo.cs" Link="Linked\Models\DistroInfo.cs" />
+    <Compile Include="$(GasluxSrc)Helpers\FilepoolConfig.cs" Link="Linked\Helpers\FilepoolConfig.cs" />
+    <Compile Include="$(GasluxSrc)Helpers\FilepoolProtocol.cs" Link="Linked\Helpers\FilepoolProtocol.cs" />
+    <Compile Include="$(GasluxSrc)Helpers\ApplicationBuild.cs" Link="Linked\Helpers\ApplicationBuild.cs" />
+    <Compile Include="$(GasluxSrc)Helpers\BoundedHttpContent.cs" Link="Linked\Helpers\BoundedHttpContent.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="$(GasluxSrc)Scripts\config\Libertix.CatalogPublicKey.xml" LogicalName="Libertix.Resources.CatalogPublicKey.xml" Link="Linked\Resources\CatalogPublicKey.xml" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Gaslux.SignedCatalogueProbe.Tests" />
+  </ItemGroup>
+</Project>
