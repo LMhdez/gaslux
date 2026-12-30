@@ -175,3 +175,13 @@ A [PR #636](https://github.com/LMhdez/gaslux/pull/636), head `6cf4bfc0912cb94b2c
 ### Verificação upstream `distinst` e merge de #633 — 2026-12-25 UTC
 
 A [PR #633](https://github.com/LMhdez/gaslux/pull/633) foi integrada em `dev` no commit `e9ff6c6b85ce1581da100b7d11d5d536d9da81b2`. Na revalidação read-only de 2026-12-25 UTC (`origin/dev@60840735`), `api.pop-os.org/builds/24.04/intel` continua a servir o build `20` (`Last-Modified: Wed, 01 Oct 2025 22:56:14 GMT`), enquanto `apt.pop-os.org/release/pool/noble/distinst/` só conserva `282dfc44` (2026-09-16), cujo ELF (`90e57579…`, Build ID `613748a8…`) **não coincide** com o ELF build20 fixado (`8bfedbc2…`). A correção temporal de `143114f7` (commit `2025-10-02`, após `Last-Modified`) vs `e395b7cb` (`2025-09-25`), o estado `.buildinfo`/`.deb` no Launchpad e a classificação completa das PRs `#353/#343/#329/#324/#298/#296/#293/#291` estão registados em [POP_OS_BACKEND.md](../POP_OS_BACKEND.md). O veredicto permanece **`SOURCE_TO_ELF_UNPROVEN`** e Pop!_OS continua fora do catálogo estável.
+
+### Recusa fail-closed no runtime Debian empacotado — 2026-12-30 UTC
+
+Observação 2026-12-30 00:40 UTC, [PR #765](https://github.com/LMhdez/gaslux/pull/765) (draft), head [`604ec04c`](https://github.com/LMhdez/gaslux/commit/604ec04c165d38c9e9d10d88fe61714e48a7c059) ([evidência](https://github.com/LMhdez/gaslux/pull/765#issuecomment-8203921803)).
+
+- **Correção:** o supervisor `assets/live/libertix-runner-main.sh` recusa `DISTRIBUTION_ID=popos` logo após o carregamento read-only do plano/estado, antes de diagnósticos persistentes, handlers de sinal e do instalador; o dispatch do instalador também recusa antes de limpeza/formatação. O adaptador directo de laboratório não mudou.
+- **Testes (offline):** testes focados 27 aprovados / 49 subtests. Recibo do laboratório do adaptador directo (anterior ao patch): [execução 52594133660](https://github.com/LMhdez/gaslux/actions/runs/52594133660), artefacto 18174044497, base `a5f2af0c`.
+- **Revisão:** revisão técnica independente sem achados remanescentes (não é aprovação formal GitHub). O veredicto `SOURCE_TO_ELF_UNPROVEN` acima mantém-se.
+- **Limites:** apenas contratos offline. Sem execução da ISO empacotada, Windows, dual boot, hardware ou ciclo de vida para esta alteração. Pop!_OS permanece fora do dispatch de produção e do catálogo estável; o backend só é alcançável pelo adaptador directo de laboratório, que não foi alterado.
+- **Integração:** #765, #766, #761 e #767 inserem blocos adjacentes no supervisor e editam o mesmo teste de gates; a composição sequencial exige resolução textual desses conflitos (sem dependência entre PRs).
