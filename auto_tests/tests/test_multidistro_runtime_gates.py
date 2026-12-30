@@ -43,7 +43,7 @@ class MultidistroRuntimeGateTests(unittest.TestCase):
             )
 
         # Verify incomplete backends are explicitly rejected in the pre-destructive case block.
-        for backend in ("archiso-cachyos", "system76", "q4os-native", "fedora-atomic"):
+        for backend in ("archiso-cachyos", "system76", "q4os-native"):
             self.assertIn(f"    {backend})\n        die ", script)
         if resolve_backend_profile is not None:
             for distro, layout, expected in (
@@ -52,7 +52,7 @@ class MultidistroRuntimeGateTests(unittest.TestCase):
                 ("nobara", "uefi/gpt", "nobara-calamares"),
             ):
                 self.assertEqual(resolve_backend_profile(distro, layout)["backend"], expected)
-            for distro in ("cachyos", "popos", "q4os", "bazzite"):
+            for distro in ("cachyos", "popos", "q4os"):
                 backend = resolve_backend_profile(distro, "uefi/gpt")["backend"]
                 self.assertIn(f"    {backend})\n        die ", script)
 
@@ -66,6 +66,87 @@ class MultidistroRuntimeGateTests(unittest.TestCase):
         # Generic squashfs extraction accepts only debian-squashfs.
         self.assertIn("    debian-squashfs)\n", script)
         self.assertNotIn("debian-squashfs|q4os-native|system76)", script)
+
+    def _run_bash(self, script: str) -> subprocess.CompletedProcess[str]:
+        bash_bin = shutil.which("bash")
+        if bash_bin is None:
+            self.skipTest("Bash is required to exercise the packaged runtime gates")
+        return subprocess.run(
+            [bash_bin, "--noprofile", "--norc", "-s"],
+            input=script, capture_output=True, text=True, check=False,
+        )
+
+    def test_installer_refuses_bazzite_before_resolver_writes_and_rollback(self) -> None:
+        script = (LIVE_DIR / "libertix-install-main.sh").read_text(encoding="utf-8")
+        start = script.index('\nload_libertix_live_context "$LIBERTIX_FIRMWARE_MODE"')
+        admission_start = script.index('case "$INSTALL_BACKEND" in', start)
+        segment = script[start:admission_start] + script[admission_start:].split("\nesac", 1)[0] + "\nesac\n"
+        self.assertLess(start, script.index("from gaslux_backend_provisioning import resolve_backend_profile"))
+        self.assertLess(admission_start, script.index("cleanup_windows_live_boot_artifacts\n"))
+        self.assertNotIn("GASLUX_DISPOSABLE_VM", script)
+        self.assertNotIn("gaslux-bazzite-install.sh", script)
+        self.assertNotIn("deploy_bazzite_bootc_to_filesystem_or_die", script)
+        # Reuse the real failure handlers so a refusal that reaches them is observable.
+        handlers = "".join(
+            "\n" + name + "() {" + script.split("\n" + name + "() {", 1)[1].split("\n}\n", 1)[0] + "\n}\n"
+            for name in ("die", "on_err", "on_termination_signal", "on_exit")
+        )
+        # The resolver stub mirrors the real profile: Bazzite rejects bios/mbr and maps uefi/gpt to fedora-atomic.
+        backends = {"bazzite": "fedora-atomic", "other-atomic": "fedora-atomic", "mint": "debian-squashfs"}
+        for loaded_id, mode in (
+            ("bazzite", "uefi"), ("bazzite", "bios"), ("other-atomic", "uefi"), ("mint", "uefi"), ("mint", "bios"),
+        ):
+            with self.subTest(distro=loaded_id, firmware=mode), tempfile.TemporaryDirectory() as tmp:
+                sentinel = pathlib.Path(tmp).as_posix()
+                result = self._run_bash(
+                    "set -Eeuo pipefail\n"
+                    f"FAIL_FILE='{sentinel}/failure'\nCURRENT_STAGE=010-read-config\n"
+                    f"fail_and_exit() {{ : > '{sentinel}/rollback'; exit 99; }}\n"
+                    + handlers
+                    + "trap on_err ERR\ntrap 'on_termination_signal TERM 143' TERM\n"
+                    "trap 'on_termination_signal INT 130' INT\ntrap on_exit EXIT\n"
+                    f"LIBERTIX_FIRMWARE_MODE={mode}\nDISTRIBUTION_ID=ignored-input\n"
+                    "GASLUX_DISPOSABLE_VM=I_ACCEPT_DISPOSABLE_VM_ONLY\n"
+                    f"load_libertix_live_context() {{ DISTRIBUTION_ID={loaded_id}; }}\n"
+                    f"python3() {{ cat >/dev/null; : > '{sentinel}/resolver'\n"
+                    '  if [ "$2" = bazzite ] && [ "$3" = bios/mbr ]; then return 1; fi\n'
+                    f"  echo {backends[loaded_id]}; }}\n"
+                    + segment
+                    + f": > '{sentinel}/destructive-write'\n"
+                )
+                refused = loaded_id != "mint"
+                self.assertEqual(result.returncode, 1 if refused else 0, result.stderr)
+                self.assertFalse((pathlib.Path(tmp) / "rollback").exists())
+                self.assertFalse((pathlib.Path(tmp) / "failure").exists())
+                self.assertEqual((pathlib.Path(tmp) / "destructive-write").exists(), not refused)
+                self.assertEqual((pathlib.Path(tmp) / "resolver").exists(), loaded_id != "bazzite")
+                if refused:
+                    self.assertIn("requires a verified native bootc/Btrfs live handoff", result.stderr)
+
+    def test_supervisor_refuses_loaded_bazzite_context_before_persistent_diagnostics(self) -> None:
+        runner = (LIVE_DIR / "libertix-runner-main.sh").read_text(encoding="utf-8")
+        startup = runner.index('\n_context_error_file=')
+        startup_end = runner.index('\nload_libertix_translations', startup)
+        self.assertLess(startup_end, runner.index("\ntrap 'request_graceful_stop TERM' TERM"))
+        self.assertLess(startup_end, runner.index("\nsave_early_diagnostics\n"))
+        self.assertLess(startup_end, runner.index("exec /libertix-install.sh"))
+        self.assertNotIn("/usr/local/sbin/libertix-copy-logs", runner[:startup_end])
+        for loaded_id, expected_rc in (("bazzite", 1), ("mint", 0), ("zorin", 0), ("nobara", 0)):
+            with self.subTest(loaded_id=loaded_id), tempfile.TemporaryDirectory() as tmp:
+                sentinel = pathlib.Path(tmp).as_posix()
+                result = self._run_bash(
+                    f"set -u\nLOG_DIR='{sentinel}/run'\nLIBERTIX_FIRMWARE_MODE=uefi\n"
+                    "DISTRIBUTION_ID=ignored-input\nGASLUX_DISPOSABLE_VM=I_ACCEPT_DISPOSABLE_VM_ONLY\n"
+                    f"load_libertix_live_context_with_retry() {{ DISTRIBUTION_ID={loaded_id}; }}\n"
+                    f"save_early_diagnostics() {{ : > '{sentinel}/staging-write'; }}\n"
+                    + runner[startup:startup_end]
+                    + f"\ntrap ': > {sentinel}/handler' TERM\nsave_early_diagnostics\n"
+                )
+                self.assertEqual(result.returncode, expected_rc, result.stderr)
+                reached = (pathlib.Path(tmp) / "staging-write").exists()
+                self.assertEqual(reached, loaded_id != "bazzite")
+                if loaded_id == "bazzite":
+                    self.assertIn("requires a verified native bootc/Btrfs live handoff", result.stderr)
 
     def test_release_757_01_consumer_gate_precedes_publication(self) -> None:
         wf = yaml.safe_load(
