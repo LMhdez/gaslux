@@ -27,6 +27,7 @@ import os
 from pathlib import Path
 import re
 import select
+import shlex
 import shutil
 import socket
 import stat
@@ -52,20 +53,30 @@ class LifecyclePhase:
     default_markers: tuple[str, ...]
     requires_iso: bool = False
     boot_from_cdrom: bool = False
+    interactive_markers: tuple[str, ...] | None = None
 
 
 LIFECYCLE_PHASES: tuple[LifecyclePhase, ...] = (
     LifecyclePhase("base_windows_boot", ("GASLUX_WIN_READY",)),
-    LifecyclePhase("linux_install_handoff", ("GASLUX_INSTALL_OK",), requires_iso=True, boot_from_cdrom=True),
+    LifecyclePhase(
+        "linux_install_handoff",
+        ("GASLUX_INSTALL_OK",),
+        requires_iso=True,
+        boot_from_cdrom=True,
+        interactive_markers=(),
+    ),
     LifecyclePhase("installed_linux_boot", ("GASLUX_LINUX_BOOT_OK",)),
     LifecyclePhase("windows_return_boot", ("GASLUX_WINDOWS_RETURN_OK",)),
     LifecyclePhase("update_and_reboot", ("GASLUX_UPDATE_REBOOT_OK",)),
-    LifecyclePhase("uninstall_and_rollback", ("GASLUX_ROLLBACK_OK",)),
+    LifecyclePhase("uninstall_and_rollback", (), interactive_markers=()),
 )
 
 VALID_PLATFORMS = ("windows10-bios-mbr", "windows10-uefi-gpt", "windows11-uefi-gpt")
 SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 SHA40_RE = re.compile(r"^[0-9a-f]{40}$")
+RECOVERY_ID_RE = re.compile(r"^[0-9a-f]{32}$")
+RUN_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,128}$")
+SHELL_VARIABLE_RE = re.compile(r"^[A-Z_][A-Z0-9_]*$")
 BOOT_NUM_RE = re.compile(r"^Boot([0-9A-Fa-f]{4})\*?\s+(.+)$")
 SHELL_ECHO_RE = re.compile(r"^(?:[\w.@:-]+[~/$#]*\s*[#$>]\s+|(?:echo|printf)\s+)")
 GPT_ESP_TYPE = "c12a7328-f81f-11d2-ba4b-00a0c93ec93b"
@@ -279,7 +290,9 @@ def select_boot_entry_number(efibootmgr_output: str, target_substring: str) -> s
     return matches[0]
 
 
-def parse_transaction_ledger(ledger_text: str, *, expected_run_id: str | None = None) -> dict[str, Any]:
+def parse_transaction_ledger(
+    ledger_text: str, *, expected_recovery_run_id: str | None = None
+) -> dict[str, Any]:
     """Validate an installation-state.json ledger snapshot fail-closed."""
     try:
         data = json.loads(ledger_text)
@@ -287,6 +300,9 @@ def parse_transaction_ledger(ledger_text: str, *, expected_run_id: str | None = 
         raise HarnessError(f"Invalid installation ledger JSON: {exc}") from exc
     if not isinstance(data, dict):
         raise HarnessError("Installation ledger must be a JSON object")
+    plan_id = data.get("planId")
+    if not isinstance(plan_id, str) or not plan_id.strip():
+        raise HarnessError("Installation ledger has no planId")
     status = str(data.get("status", "")).strip().lower()
     phase = str(data.get("phase", "")).strip().lower()
     completed = data.get("completedSteps")
@@ -296,11 +312,67 @@ def parse_transaction_ledger(ledger_text: str, *, expected_run_id: str | None = 
         raise HarnessError(f"Installation ledger records failure: {data.get('failure')!r}")
     if not isinstance(completed, list) or not completed:
         raise HarnessError("Installation ledger has no completedSteps")
-    if expected_run_id is not None and data.get("recoveryRunId") not in (None, expected_run_id):
-        raise HarnessError(
-            f"Ledger recoveryRunId mismatch: {data.get('recoveryRunId')!r} != {expected_run_id!r}"
-        )
+    if expected_recovery_run_id is not None:
+        recovery_run_id = data.get("recoveryRunId")
+        if not isinstance(recovery_run_id, str) or not recovery_run_id.strip():
+            raise HarnessError("Installation ledger has no recoveryRunId")
+        if recovery_run_id != expected_recovery_run_id:
+            raise HarnessError(
+                "Ledger recoveryRunId mismatch: "
+                f"{recovery_run_id!r} != {expected_recovery_run_id!r}"
+            )
     return data
+
+
+def parse_interactive_install_report(
+    serial_text: str, *, expected_recovery_run_id: str
+) -> dict[str, Any]:
+    """Require the interactive driver's reported installer exit code and transaction ledger."""
+    if not isinstance(expected_recovery_run_id, str) or not RECOVERY_ID_RE.fullmatch(
+        expected_recovery_run_id
+    ):
+        raise HarnessError("Trusted expected recoveryRunId is unavailable or invalid")
+    kv, _ = guest_seed.parse_kv_markers(serial_text)
+    rc = kv.get("GASLUX_INSTALLER_RC", "")
+    if rc != "0":
+        raise HarnessError(f"Installer exited non-zero: {rc!r}")
+    ledger_raw = kv.get("GASLUX_LEDGER_JSON")
+    if not ledger_raw:
+        raise HarnessError("Installer completed without reporting a transaction ledger")
+    ledger = parse_transaction_ledger(
+        ledger_raw, expected_recovery_run_id=expected_recovery_run_id
+    )
+    return {
+        "installer_exit_code": rc,
+        "ledger_status": ledger.get("status"),
+        "plan_id": ledger.get("planId"),
+        "ledger_recovery_run_id_binding": "verified",
+    }
+
+
+def validate_run_id(value: str) -> str:
+    if not isinstance(value, str) or not RUN_ID_RE.fullmatch(value):
+        raise HarnessError("--run-id must contain only letters, digits, '_' or '-' (1-128 chars)")
+    return value
+
+
+def validate_linux_username(value: str) -> str:
+    if not isinstance(value, str) or not value or not value.isprintable():
+        raise HarnessError("--linux-user must be non-empty printable text without control characters")
+    return value
+
+
+def shell_assignment(name: str, value: str) -> str:
+    if not SHELL_VARIABLE_RE.fullmatch(name):
+        raise HarnessError(f"Invalid shell variable name: {name!r}")
+    if not isinstance(value, str):
+        raise HarnessError("Shell assignment value must be text")
+    return f"{name}={shlex.quote(value)}"
+
+
+def resolve_trusted_recovery_run_id(_args: argparse.Namespace) -> str | None:
+    """No validated-plan binding is currently available to the host runner."""
+    return None
 
 
 def build_phase_qemu_command(
@@ -491,35 +563,80 @@ def windows_monitor(path: Path):
                     raise
                 time.sleep(0.05)
         with sock.makefile("rb") as reader:
-            if "QMP" not in json.loads(reader.readline()):
+            greeting = json.loads(reader.readline())
+            if not isinstance(greeting, dict) or "QMP" not in greeting:
                 raise HarnessError("Invalid QMP greeting")
-            sock.sendall(b'{"execute":"qmp_capabilities"}\n')
-            if "return" not in json.loads(reader.readline()):
-                raise HarnessError("QMP subscription failed")
-            yield sock, reader
+            monitor = QmpMonitor(sock, reader)
+            monitor.execute("qmp_capabilities", "gaslux-capabilities", timeout=15.0)
+            yield monitor
+
+
+class QmpMonitor:
+    """Correlate QMP responses while retaining interleaved events."""
+
+    def __init__(self, sock: socket.socket, reader: Any):
+        self.sock = sock
+        self.reader = reader
+        self.pending_events: list[dict[str, Any]] = []
+
+    def read_message(self) -> dict[str, Any]:
+        line = self.reader.readline()
+        if not line:
+            raise HarnessError("QMP disconnected")
+        message = json.loads(line)
+        if not isinstance(message, dict):
+            raise HarnessError("Invalid QMP message")
+        return message
+
+    def execute(
+        self,
+        command: str,
+        command_id: str,
+        *,
+        timeout: float,
+        arguments: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        self.sock.settimeout(timeout)
+        payload: dict[str, Any] = {"execute": command, "id": command_id}
+        if arguments is not None:
+            payload["arguments"] = arguments
+        self.sock.sendall((json.dumps(payload) + "\n").encode("utf-8"))
+        while True:
+            message = self.read_message()
+            if "event" in message:
+                self.pending_events.append(message)
+                continue
+            if message.get("id") != command_id:
+                raise HarnessError(f"Unexpected QMP command response: {message}")
+            if "error" in message:
+                raise HarnessError(f"QMP command {command!r} failed: {message['error']}")
+            if not isinstance(message.get("return"), dict):
+                raise HarnessError(f"Invalid QMP command response: {message}")
+            return message["return"]
+
+    def read_event(self, timeout: float) -> dict[str, Any]:
+        if self.pending_events:
+            return self.pending_events.pop(0)
+        self.sock.settimeout(timeout)
+        message = self.read_message()
+        if not isinstance(message.get("event"), str):
+            raise HarnessError(f"Unexpected QMP message while awaiting event: {message}")
+        return message
 
 
 def qmp_screendump(monitor, output_path: Path) -> bool:
     """Capture a best-effort QMP screendump on boot/timeout failure."""
-    sock, reader = monitor
     try:
         output_path.parent.mkdir(parents=True, exist_ok=True)
-        payload = json.dumps({"execute": "screendump", "arguments": {"filename": str(output_path)}}) + "\n"
-        sock.settimeout(5)
-        sock.sendall(payload.encode("utf-8"))
-        deadline = time.monotonic() + 5
-        while time.monotonic() < deadline:
-            line = reader.readline()
-            if not line:
-                return False
-            msg = json.loads(line)
-            if "return" in msg:
-                return output_path.is_file()
-            if "error" in msg:
-                return False
-    except (OSError, ValueError):
+        monitor.execute(
+            "screendump",
+            "gaslux-screendump",
+            timeout=5.0,
+            arguments={"filename": str(output_path)},
+        )
+    except (HarnessError, OSError, ValueError, TimeoutError):
         return False
-    return False
+    return output_path.is_file()
 
 
 def confirm_guest_shutdown(
@@ -529,30 +646,31 @@ def confirm_guest_shutdown(
     timeout_seconds: float = 90.0,
     expect_reset: bool = False,
 ) -> dict:
-    """Confirm explicit guest-initiated shutdown (or expected RESET) via QMP.
+    """Confirm a QEMU-observed guest-requested shutdown (or expected RESET).
 
     Rejects forced terminations, host signals, QMP disconnects, unexpected resets,
     timeouts, and non-zero QEMU exits. Never sends system_powerdown + quit together.
     """
-    sock, reader = monitor
     deadline = time.monotonic() + timeout_seconds
     while True:
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             raise TimeoutError(f"No guest shutdown within {int(timeout_seconds)} seconds")
-        sock.settimeout(remaining)
-        line = reader.readline()
-        if not line:
-            raise HarnessError("QMP disconnected without guest shutdown")
-        event = json.loads(line)
+        event = monitor.read_event(remaining)
         evt_name = event.get("event")
         if evt_name == "RESET":
             if expect_reset:
                 return event
             raise HarnessError("Guest restarted unexpectedly (QMP RESET)")
+        if evt_name in {"SUSPEND", "SUSPEND_DISK", "WAKEUP"}:
+            raise HarnessError(
+                f"Guest suspend/hibernate event prevents shutdown verification: {event}"
+            )
         if evt_name != "SHUTDOWN":
             continue
         data = event.get("data", {})
+        if not isinstance(data, dict):
+            raise HarnessError(f"Invalid QMP shutdown event data: {data}")
         if data.get("guest") is not True or data.get("reason") != "guest-shutdown":
             raise HarnessError(f"Unexpected QMP shutdown: {data}")
         rc = proc.wait(timeout=max(0, deadline - time.monotonic()))
@@ -562,8 +680,18 @@ def confirm_guest_shutdown(
 
 
 def confirm_windows_shutdown(proc: subprocess.Popen[Any], monitor) -> dict:
-    """Only guest power-off followed by normal QEMU exit permits offline access."""
+    """Require an observed guest-requested event and normal QEMU exit before offline access."""
     return confirm_guest_shutdown(proc, monitor, timeout_seconds=90.0, expect_reset=False)
+
+
+def request_and_confirm_linux_shutdown(proc: subprocess.Popen[Any], monitor: QmpMonitor) -> dict:
+    """Request ACPI shutdown from a non-interactive Linux guest, then verify its QMP event."""
+    monitor.execute("system_powerdown", "gaslux-system-powerdown", timeout=15.0)
+    return confirm_guest_shutdown(proc, monitor)
+
+
+def phase_requires_interactive_driver(phase: LifecyclePhase, interactive_linux: bool) -> bool:
+    return phase.name == "uninstall_and_rollback" and not interactive_linux
 
 
 def wait_for_serial_markers(
@@ -605,6 +733,31 @@ def wait_for_serial_markers(
         time.sleep(poll_interval)
 
 
+def collect_phase_marker_evidence(
+    serial_log: Path,
+    phase: LifecyclePhase,
+    *,
+    interactive_linux: bool,
+    timeout_seconds: float,
+    proc: subprocess.Popen[Any] | None = None,
+    require_windows_integrity: bool = False,
+) -> tuple[tuple[str, ...], bool, list[str], list[str]]:
+    """Match only the phase's declared markers against actual serial-log lines."""
+    markers = phase.default_markers
+    if interactive_linux and phase.interactive_markers is not None:
+        markers = phase.interactive_markers
+    if interactive_linux and not serial_log.is_file():
+        return markers, False, [], ["serial_log_missing"]
+    matched_all, matched, missing = wait_for_serial_markers(
+        serial_log,
+        markers,
+        timeout_seconds=timeout_seconds,
+        proc=proc,
+        require_windows_integrity=require_windows_integrity,
+    )
+    return markers, matched_all, matched, missing
+
+
 def _package_update_command(distro: str) -> str:
     key = distro.strip().lower()
     if key == "nobara":
@@ -634,6 +787,7 @@ def _drive_linux_phase(
     console: SerialConsole,
     distro: str,
     run_id: str,
+    expected_recovery_run_id: str | None = None,
     linux_user: str,
     linux_password: str,
     timeout_s: float,
@@ -647,6 +801,22 @@ def _drive_linux_phase(
     Uses split printf format strings (e.g. ``printf 'GASLUX_%s=%s\\n' KEY val``)
     so serial TTY echo of the command itself can never satisfy ``read_until``.
     """
+    if phase_name == "linux_install_handoff" and (
+        not isinstance(expected_recovery_run_id, str)
+        or not RECOVERY_ID_RE.fullmatch(expected_recovery_run_id)
+    ):
+        raise HarnessError(
+            "Interactive install requires a trusted expected recoveryRunId"
+        )
+    if phase_name == "uninstall_and_rollback" and (
+        not isinstance(expected_recovery_run_id, str)
+        or not RECOVERY_ID_RE.fullmatch(expected_recovery_run_id)
+    ):
+        raise HarnessError(
+            "Interactive rollback requires a trusted expected recoveryRunId"
+        )
+    run_id = validate_run_id(run_id)
+    linux_user = validate_linux_username(linux_user)
     os_release_id = guest_seed.expected_os_release_id(distro)
     info: dict[str, Any] = {"os_release_id": os_release_id}
 
@@ -661,7 +831,7 @@ def _drive_linux_phase(
         console.clear_buf()
         console.sendline(
             "mkdir -p /mnt/seed && mount -o ro LABEL=GASLUXSEED /mnt/seed && "
-            f"GASLUX_RUN_ID={run_id} LIBERTIX_FIRMWARE_MODE=uefi "
+            f"{shell_assignment('GASLUX_RUN_ID', run_id)} LIBERTIX_FIRMWARE_MODE=uefi "
             "bash /usr/local/lib/libertix/libertix-install-main.sh; "
             'RC=$?; '
             'if [ -f /run/libertix/installation-state.json ]; then '
@@ -673,16 +843,11 @@ def _drive_linux_phase(
         console.read_until([b"GASLUX_INSTALLER_RC="], timeout_s=timeout_s)
         console.drain(1.0)
         text = console.log_path.read_text(encoding="utf-8", errors="replace")
-        kv, _ = guest_seed.parse_kv_markers(text)
-        rc = kv.get("GASLUX_INSTALLER_RC", "")
-        info["installer_exit_code"] = rc
-        if rc != "0":
-            raise HarnessError(f"Installer exited non-zero: {rc!r}")
-        ledger_raw = kv.get("GASLUX_LEDGER_JSON")
-        if ledger_raw:
-            ledger = parse_transaction_ledger(ledger_raw, expected_run_id=run_id)
-            info["ledger_status"] = ledger.get("status")
-            info["plan_id"] = ledger.get("planId")
+        info.update(
+            parse_interactive_install_report(
+                text, expected_recovery_run_id=expected_recovery_run_id
+            )
+        )
         console.sendline("systemctl poweroff || poweroff")
         return info
 
@@ -704,7 +869,8 @@ def _drive_linux_phase(
 
     if phase_name == "installed_linux_boot":
         console.sendline(
-            f"GASLUX_RUN_ID={run_id} sh /mnt/seed/collect-linux-evidence.sh first_boot {os_release_id}; "
+            f"{shell_assignment('GASLUX_RUN_ID', run_id)} sh /mnt/seed/collect-linux-evidence.sh "
+            f"first_boot {shlex.quote(os_release_id)}; "
             "printf 'GASLUX_%s=%s\\n' COLLECT_RC \"$?\"; "
             "efibootmgr -v | tee /tmp/efi-entries.txt; "
             "printf 'GASLUX_%s\\n' EFI_LIST_DONE"
@@ -724,7 +890,10 @@ def _drive_linux_phase(
         info["root_uuid"] = kv["GASLUX_ROOT_UUID"]
         info["boot_id"] = kv["GASLUX_BOOT_ID"]
         info["windows_boot_num"] = win_boot_num
-        console.sendline(f"efibootmgr --bootnext {win_boot_num} && (systemctl poweroff || poweroff)")
+        console.sendline(
+            f"efibootmgr --bootnext {shlex.quote(win_boot_num)} && "
+            "(systemctl poweroff || poweroff)"
+        )
         return info
 
     if phase_name == "update_apply":
@@ -755,9 +924,12 @@ def _drive_linux_phase(
         if not pkg_before or not pkg_after or pkg_before == pkg_after:
             raise HarnessError(f"{phase_name} requires changed pkg_before/pkg_after versions")
         console.sendline(
-            f"GASLUX_RUN_ID={run_id} GASLUX_PREV_BOOT_ID={previous_boot_id} "
-            f'GASLUX_PKG_BEFORE="{pkg_before}" GASLUX_PKG_AFTER="{pkg_after}" '
-            f"GASLUX_REQUIRE_PKG_UPDATE=1 sh /mnt/seed/collect-linux-evidence.sh update_reboot {os_release_id}; "
+            f"{shell_assignment('GASLUX_RUN_ID', run_id)} "
+            f"{shell_assignment('GASLUX_PREV_BOOT_ID', previous_boot_id)} "
+            f"{shell_assignment('GASLUX_PKG_BEFORE', pkg_before)} "
+            f"{shell_assignment('GASLUX_PKG_AFTER', pkg_after)} "
+            f"GASLUX_REQUIRE_PKG_UPDATE=1 sh /mnt/seed/collect-linux-evidence.sh "
+            f"update_reboot {shlex.quote(os_release_id)}; "
             "printf 'GASLUX_%s=%s\\n' UPDATE_VERIFY_RC \"$?\""
         )
         console.read_until([b"GASLUX_UPDATE_VERIFY_RC="], timeout_s=min(timeout_s, 120.0))
@@ -766,6 +938,11 @@ def _drive_linux_phase(
         return info
 
     if phase_name == "uninstall_and_rollback":
+        recovery_run_id = expected_recovery_run_id
+        if not isinstance(recovery_run_id, str) or not RECOVERY_ID_RE.fullmatch(recovery_run_id):
+            raise HarnessError(
+                "Interactive rollback requires a trusted expected recoveryRunId"
+            )
         console.sendline(
             "ROLLBACK_RC=1; "
             "if [ -f /usr/local/lib/libertix/gaslux-nobara-efi-adapter.sh ]; then "
@@ -779,14 +956,15 @@ def _drive_linux_phase(
             "GASLUX_NOBARA_LAB_VM_WRITE_OPT_IN=1 "
             "bash /usr/local/lib/libertix/gaslux-nobara-efi-adapter.sh "
             "--rollback-lab-vm --esp-mount /boot/efi --root-uuid \"$root_uuid\" "
-            f"--recovery-run-id {run_id} --esp-num \"$esp_num\" --esp-guid \"$esp_guid\"; "
+            f"--recovery-run-id {shlex.quote(recovery_run_id)} "
+            '--esp-num "$esp_num" --esp-guid "$esp_guid"; '
             "ROLLBACK_RC=$?; "
             "elif [ -f /usr/local/lib/libertix/libertix-uefi-adapter.sh ] && "
             "[ -f /usr/local/lib/libertix/libertix-rollback-common.sh ]; then "
             "bash -c 'set -euo pipefail; "
             "source /usr/local/lib/libertix/libertix-rollback-common.sh; "
             "source /usr/local/lib/libertix/libertix-uefi-adapter.sh; "
-            f"RECOVERY_RUN_ID={run_id}; "
+            f"{shell_assignment('RECOVERY_RUN_ID', recovery_run_id)}; "
             "INSTALLATION_PLAN_PATH=/etc/libertix/installation-plan.json; "
             "firmware_restore_boot_state_best_effort'; "
             "ROLLBACK_RC=$?; "
@@ -809,6 +987,15 @@ def _drive_linux_phase(
         return info
 
     raise HarnessError(f"Unsupported interactive Linux phase: {phase_name!r}")
+
+
+def invalidate_rollback_phase_after_windows_failure(
+    phase_result: dict[str, Any], post_uninstall_result: dict[str, Any]
+) -> None:
+    if post_uninstall_result.get("verified"):
+        return
+    phase_result["verified"] = False
+    phase_result["failure_diagnosis"] = "post_uninstall_windows_verification_failed"
 
 
 def format_vm_marker(
@@ -850,7 +1037,13 @@ def _terminate_process(proc: subprocess.Popen[Any]) -> None:
 
 
 def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
+    raw_run_id = getattr(args, "run_id", None)
+    run_id = validate_run_id(
+        uuid.uuid4().hex if raw_run_id is None or raw_run_id == "" else raw_run_id
+    )
+    linux_user = validate_linux_username(getattr(args, "linux_user", None) or "gaslux")
     boot_harness.validate_compatibility(args.distro, args.firmware)
+
     overlay = Path(args.overlay)
     validate_regular_file_path(overlay, "overlay", must_exist=not args.dry_run)
 
@@ -872,9 +1065,13 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
     if live_efi_disk is not None:
         validate_regular_file_path(live_efi_disk, "live_efi_disk", must_exist=not args.dry_run)
 
-    run_id = (getattr(args, "run_id", None) or "").strip() or uuid.uuid4().hex
+    expected_recovery_run_id = resolve_trusted_recovery_run_id(args)
+    if expected_recovery_run_id is not None and (
+        not isinstance(expected_recovery_run_id, str)
+        or not RECOVERY_ID_RE.fullmatch(expected_recovery_run_id)
+    ):
+        raise HarnessError("Trusted expected recoveryRunId is invalid")
     interactive_linux = bool(getattr(args, "interactive_linux", False))
-    linux_user = getattr(args, "linux_user", None) or "gaslux"
     linux_password = getattr(args, "linux_password", None) or ""
 
     evidence_dir = Path(args.evidence_dir)
@@ -909,7 +1106,10 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
         first_boot_id: str | None = None
         post_update_boot_id: str | None = None
         update_evidence: dict[str, Any] = {"verified": False, "version_changed": False, "boot_id_changed": False}
-        rollback_evidence: dict[str, Any] = {"verified": False}
+        rollback_driver_evidence: dict[str, Any] = {
+            "driver_checks_verified": False,
+            "expected_recovery_run_id_supplied": False,
+        }
         post_uninstall_result: dict[str, Any] | None = None
         prior_ok = True
 
@@ -922,6 +1122,11 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
             phase_live_efi = live_efi_disk if phase.boot_from_cdrom else None
             windows = phase.name in {"base_windows_boot", "windows_return_boot"}
             use_stdio = interactive_linux and not windows and not args.dry_run
+            phase_markers = (
+                phase.interactive_markers
+                if use_stdio and phase.interactive_markers is not None
+                else phase.default_markers
+            )
 
             cmd = build_phase_qemu_command(
                 overlay=overlay,
@@ -947,9 +1152,9 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
                         "phase": phase.name,
                         "executed": False,
                         "verified": False,
-                        "required_markers": list(phase.default_markers),
+                        "required_markers": list(phase_markers),
                         "matched_markers": [],
-                        "missing_markers": list(phase.default_markers),
+                        "missing_markers": list(phase_markers),
                         "qemu_command": cmd,
                     }
                 )
@@ -969,9 +1174,63 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
                         "executed": False,
                         "verified": False,
                         "skip_reason": reason,
-                        "required_markers": list(phase.default_markers),
+                        "required_markers": list(phase_markers),
                         "matched_markers": [],
-                        "missing_markers": list(phase.default_markers),
+                        "missing_markers": list(phase_markers),
+                    }
+                )
+                prior_ok = False
+                continue
+
+            if (
+                phase.name == "linux_install_handoff"
+                and use_stdio
+                and expected_recovery_run_id is None
+            ):
+                reason = "trusted_recovery_run_id_unavailable"
+                phase_results.append(
+                    {
+                        "phase": phase.name,
+                        "executed": False,
+                        "verified": False,
+                        "skip_reason": reason,
+                        "required_markers": list(phase_markers),
+                        "matched_markers": [],
+                        "missing_markers": [reason],
+                    }
+                )
+                prior_ok = False
+                continue
+
+            if phase_requires_interactive_driver(phase, interactive_linux=use_stdio):
+                phase_results.append(
+                    {
+                        "phase": phase.name,
+                        "executed": False,
+                        "verified": False,
+                        "skip_reason": "interactive_rollback_driver_required",
+                        "required_markers": list(phase_markers),
+                        "matched_markers": [],
+                        "missing_markers": ["interactive_rollback_driver_required"],
+                    }
+                )
+                prior_ok = False
+                continue
+
+            if phase.name == "uninstall_and_rollback" and (
+                not isinstance(expected_recovery_run_id, str)
+                or not RECOVERY_ID_RE.fullmatch(expected_recovery_run_id)
+            ):
+                reason = "trusted_recovery_run_id_unavailable"
+                phase_results.append(
+                    {
+                        "phase": phase.name,
+                        "executed": False,
+                        "verified": False,
+                        "skip_reason": reason,
+                        "required_markers": list(phase_markers),
+                        "matched_markers": [],
+                        "missing_markers": [reason],
                     }
                 )
                 prior_ok = False
@@ -980,7 +1239,7 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
             phase_started = time.monotonic()
             matched_all = False
             matched: list[str] = []
-            missing = list(phase.default_markers)
+            missing = list(phase_markers)
             qmp_error: str | None = None
             driver_info: dict[str, Any] = {}
             screendump_path: str | None = None
@@ -1042,7 +1301,7 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
                             apply_ok = True
                     except (HarnessError, OSError, ValueError, TimeoutError, subprocess.TimeoutExpired) as exc:
                         qmp_error = f"{type(exc).__name__}: {exc}"
-                        missing.append("linux_clean_shutdown")
+                        missing.append("linux_guest_shutdown_event")
                     finally:
                         apply_console.close()
                         _terminate_process(apply_proc)
@@ -1054,7 +1313,7 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
                             "executed": True,
                             "verified": False,
                             "failure_diagnosis": "package_update_failed",
-                            "clean_shutdown_verified": False,
+                            "guest_shutdown_event_verified": False,
                             "exit_code": apply_proc.returncode,
                             "elapsed_seconds": elapsed_seconds,
                             "required_markers": list(phase.default_markers),
@@ -1097,6 +1356,7 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
                                 console=console,
                                 distro=args.distro,
                                 run_id=run_id,
+                                expected_recovery_run_id=expected_recovery_run_id,
                                 linux_user=linux_user,
                                 linux_password=linux_password,
                                 timeout_s=args.phase_timeout_seconds,
@@ -1108,14 +1368,31 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
                             if phase.name == "installed_linux_boot":
                                 installed_root_uuid = driver_info.get("root_uuid")
                                 first_boot_id = driver_info.get("boot_id")
-                            shutdown_event = confirm_guest_shutdown(proc, monitor)
-                            matched_all = True
-                            matched = list(phase.default_markers)
-                            missing = []
-                        else:
-                            matched_all, matched, missing = wait_for_serial_markers(
+                            (
+                                phase_markers,
+                                matched_all,
+                                matched,
+                                missing,
+                            ) = collect_phase_marker_evidence(
                                 serial_log,
-                                phase.default_markers,
+                                phase,
+                                interactive_linux=True,
+                                timeout_seconds=0,
+                                proc=proc,
+                            )
+                            if not matched_all:
+                                raise HarnessError(f"Interactive phase markers missing: {missing}")
+                            shutdown_event = confirm_guest_shutdown(proc, monitor)
+                        else:
+                            (
+                                phase_markers,
+                                matched_all,
+                                matched,
+                                missing,
+                            ) = collect_phase_marker_evidence(
+                                serial_log,
+                                phase,
+                                interactive_linux=False,
                                 timeout_seconds=args.phase_timeout_seconds,
                                 proc=proc,
                                 require_windows_integrity=windows,
@@ -1131,7 +1408,11 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
                                         or any(line.startswith("GASLUX_COLLECTOR_ERROR=") for line in lines)):
                                     raise HarnessError("Missing or failed guest shutdown request")
                             elif not windows and matched_all:
-                                shutdown_event = confirm_guest_shutdown(proc, monitor)
+                                if exited_before_shutdown:
+                                    raise HarnessError(
+                                        "Guest exited before shutdown event verification"
+                                    )
+                                shutdown_event = request_and_confirm_linux_shutdown(proc, monitor)
                         if not matched_all:
                             dump = evidence_dir / f"{phase.name}-failure.ppm"
                             if qmp_screendump(monitor, dump):
@@ -1139,7 +1420,9 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
                 except (HarnessError, OSError, ValueError, TimeoutError, subprocess.TimeoutExpired) as exc:
                     qmp_error = f"{type(exc).__name__}: {exc}"
                     matched_all = False
-                    missing.append("windows_clean_shutdown" if windows else "linux_clean_shutdown")
+                    missing.append(
+                        "windows_guest_shutdown_event" if windows else "linux_guest_shutdown_event"
+                    )
                 finally:
                     if console is not None:
                         console.close()
@@ -1177,9 +1460,9 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
                 diagnosis = "ok"
             elif offline_error:
                 diagnosis = "offline_bcd_failed"
-            elif "windows_clean_shutdown" in missing:
+            elif "windows_guest_shutdown_event" in missing:
                 diagnosis = "windows_shutdown_failed"
-            elif "linux_clean_shutdown" in missing:
+            elif "linux_guest_shutdown_event" in missing:
                 diagnosis = "linux_shutdown_failed"
             elif exited_before_shutdown and proc.returncode:
                 diagnosis = "qemu_exited_with_error"
@@ -1198,18 +1481,18 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
                     "verified": bool(matched_all),
                     "failure_diagnosis": diagnosis,
                     **({
-                        "guest_boot_verified": all(m in matched for m in phase.default_markers),
-                        "clean_shutdown_verified": guest_ok,
+                        "guest_boot_verified": all(m in matched for m in phase_markers),
+                        "guest_shutdown_event_verified": guest_ok,
                         "qmp_shutdown_event": shutdown_event,
                         "offline_bcd_sha256": offline.get(phase.name),
                         "offline_error": offline_error,
                     } if windows else {}),
-                    **({"clean_shutdown_verified": matched_all and shutdown_event is not None,
+                    **({"guest_shutdown_event_verified": matched_all and shutdown_event is not None,
                         "qmp_shutdown_event": shutdown_event,
                         "driver_info": driver_info} if not windows else {}),
                     "exit_code": proc.returncode,
                     "elapsed_seconds": elapsed_seconds,
-                    "required_markers": list(phase.default_markers),
+                    "required_markers": list(phase_markers),
                     "matched_markers": matched,
                     "missing_markers": missing,
                     "serial_log": str(serial_log),
@@ -1243,44 +1526,46 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
                     phase_results[-1]["failure_diagnosis"] = "update_evidence_invalid"
 
             if phase.name == "uninstall_and_rollback" and matched_all:
-                rollback_evidence = {
+                rollback_driver_evidence = {
+                    "expected_recovery_run_id_supplied": expected_recovery_run_id is not None,
                     "efi_removed": driver_info.get("efi_removed", False),
                     "win_entry_ok": driver_info.get("win_entry_ok", False),
                     "rollback_exit_code": driver_info.get("rollback_exit_code"),
-                    "verified": bool(
+                    "driver_checks_verified": bool(
                         driver_info.get("efi_removed")
                         and driver_info.get("win_entry_ok")
                         and driver_info.get("rollback_exit_code") == "0"
                     ),
                 }
-                if rollback_evidence["verified"] and interactive_linux:
+                if rollback_driver_evidence["driver_checks_verified"] and interactive_linux:
                     # AC6: Independent post-uninstall Windows boot verification.
                     pu_log = evidence_dir / "post_uninstall_windows_boot-serial.log"
-                    pu_log.unlink(missing_ok=True)
                     pu_sock = tmp_dir / "post_uninstall_windows_boot-qmp.sock"
-                    pu_cmd = build_phase_qemu_command(
-                        overlay=overlay,
-                        firmware=args.firmware,
-                        kvm_available=kvm_available,
-                        memory_mb=args.memory_mb,
-                        cpus=args.cpus,
-                        serial_log=pu_log,
-                        ovmf_code=ovmf_code,
-                        ovmf_vars_copy=ovmf_vars_copy,
-                        qmp_socket=pu_sock,
-                        iso_path=None,
-                        seed_disk=seed_disk,
-                        boot_from_cdrom=False,
-                        snapshot=not persist_overlay,
-                    )
                     pu_ok = False
                     pu_error: str | None = None
                     pu_bcd: str | None = None
-                    with tempfile.TemporaryFile(dir=tmp_dir) as pu_stderr:
-                        pu_proc = subprocess.Popen(
-                            pu_cmd, stdout=subprocess.DEVNULL, stderr=pu_stderr, text=True
+                    pu_proc: subprocess.Popen[Any] | None = None
+                    try:
+                        pu_log.unlink(missing_ok=True)
+                        pu_cmd = build_phase_qemu_command(
+                            overlay=overlay,
+                            firmware=args.firmware,
+                            kvm_available=kvm_available,
+                            memory_mb=args.memory_mb,
+                            cpus=args.cpus,
+                            serial_log=pu_log,
+                            ovmf_code=ovmf_code,
+                            ovmf_vars_copy=ovmf_vars_copy,
+                            qmp_socket=pu_sock,
+                            iso_path=None,
+                            seed_disk=seed_disk,
+                            boot_from_cdrom=False,
+                            snapshot=not persist_overlay,
                         )
-                        try:
+                        with tempfile.TemporaryFile(dir=tmp_dir) as pu_stderr:
+                            pu_proc = subprocess.Popen(
+                                pu_cmd, stdout=subprocess.DEVNULL, stderr=pu_stderr, text=True
+                            )
                             with windows_monitor(pu_sock) as pu_monitor:
                                 matched_pu, _, pu_missing = wait_for_serial_markers(
                                     pu_log,
@@ -1314,16 +1599,28 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
                                         f"Post-uninstall integrity/geometry mismatch: flags={pu_flags} geom={pu_geom_errs}"
                                     )
                                 pu_ok = True
-                        except (HarnessError, OSError, ValueError, TimeoutError, subprocess.TimeoutExpired) as exc:
-                            pu_error = f"{type(exc).__name__}: {exc}"
-                        finally:
-                            _terminate_process(pu_proc)
+                    except Exception as exc:
+                        pu_ok = False
+                        pu_error = f"{type(exc).__name__}: {exc}"
+                    finally:
+                        if pu_proc is not None:
+                            try:
+                                    _terminate_process(pu_proc)
+                            except Exception as exc:
+                                    pu_ok = False
+                                    if pu_error is None:
+                                        pu_error = f"{type(exc).__name__}: {exc}"
                     post_uninstall_result = {
                         "verified": pu_ok,
                         "offline_bcd_sha256": pu_bcd,
                         "serial_log": str(pu_log),
                         "error": pu_error,
                     }
+                    if not pu_ok:
+                        invalidate_rollback_phase_after_windows_failure(
+                            phase_results[-1], post_uninstall_result
+                        )
+                        prior_ok = False
 
         candidate_head = args.candidate_head.strip().lower() if args.candidate_head else None
         base_sha = args.base_sha.strip().lower() if args.base_sha else None
@@ -1352,7 +1649,7 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
 
         post_uninstall_verified = bool(
             not args.dry_run
-            and rollback_evidence.get("verified")
+            and rollback_driver_evidence.get("driver_checks_verified")
             and post_uninstall_result is not None
             and post_uninstall_result.get("verified")
             and all(integrity_flags.values())
@@ -1389,7 +1686,8 @@ def run_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
             "windows_baseline_hashes": baseline_hashes,
             "windows_return_hashes": return_hashes,
             "update_evidence": update_evidence,
-            "rollback_evidence": rollback_evidence,
+            "rollback_driver_evidence": rollback_driver_evidence,
+            "rollback_end_to_end_verified": post_uninstall_verified,
             "post_uninstall_windows_boot": post_uninstall_result,
             "post_uninstall_windows_verified": post_uninstall_verified,
             "physical_disk_touched": False,

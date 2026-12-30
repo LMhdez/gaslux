@@ -83,8 +83,10 @@ in that case. No private base image or overlay should be uploaded.
 Look for GASLUX_COLLECTOR_START=baseline or =return and, on failure,
 GASLUX_COLLECTOR_ERROR with the phase and stage in the COM1 log.
 Neither diagnostic proves readiness. Each Windows phase needs its own
-completion marker, four unambiguous digests and successful ACPI shutdown.
-Both sets of hashes must match. Real Windows and full lifecycle validation
+completion marker, three unambiguous guest-collected digests and successful
+ACPI shutdown. After shutdown, the runner separately measures BCD offline.
+Guest ESP, WinRE and data hashes must match across boots; the offline BCD
+digest must match its baseline. Real Windows and full lifecycle validation
 remain pending until the trusted workflow exercises the change.
 
 ### Collector failure at the BCD read
@@ -94,12 +96,14 @@ on 1875715c reached baseline/bcd in 72.1 seconds. Artifact 17705077526
 confirms collector startup. The old error marker omits the exception, so
 the cause of that read failure remains unknown.
 
-The collector in d830f92 selects the unique system ESP and uses a read-only
+That historical collector in d830f92 selects the unique system ESP and uses a read-only
 stream compatible with shared writers for the BCD and boot manager. It
 resolves the recovery partition from the unique reagentc device path and
 reads winre.wim through the same temporary drive-letter mechanism. Only
 the baseline can create the canary. An exclusively locked BCD still fails.
-An exported store cannot prove byte equality of the live hive.
+An exported store cannot prove byte equality of the live hive. The current
+collector no longer reads the live BCD; it intentionally avoids a lock-prone
+guest-side BCD hash.
 
 Inspect GASLUX_COLLECTOR_DETAIL for the field, exception, HRESULT and message.
 Typical Windows HRESULTs include 0x80070020 for sharing violations,
@@ -119,15 +123,24 @@ recorded a sharing violation (0x80070020) on the live BCD. Artifact
 17706323253 showed no matching recovery path and successful ESP and DATA
 reads. It did not capture enough information to determine WinRE status.
 
-The guest now reports ESP, WinRE and DATA plus the phase completion marker.
-The runner waits for clean ACPI shutdown before opening the persistent
+The current Windows adapter reports ESP, WinRE and DATA plus the phase
+completion marker; it does not report BCD. Its collector test verifies that a
+locked BCD does not block guest evidence and no BCD marker is emitted.
+The runner requires a QEMU-observed guest-requested shutdown event and a
+normal QEMU exit before opening the persistent
 QCOW2 overlay read-only with libguestfs. This follows the post-boot disk
 inspection in windows_cachyos_postext4_windows.py at c26db284.
 The unique ESP must match the guest boot manager hash. Only the original
 EFI/Microsoft/Boot/BCD hive supplies the fourth digest. A serial BCD value
-is ignored. See guest_boot_verified, clean_shutdown_verified,
+is ignored. See guest_boot_verified, guest_shutdown_event_verified,
 offline_bcd_sha256 and offline_error on the two Windows phase records.
-Both boots, both offline measurements and matching hashes remain mandatory.
+The baseline is the offline BCD digest after the first Windows boot; later
+Windows-return and post-uninstall digests must match it byte-for-byte. This
+assumes the lifecycle leaves BCD bytes unchanged. It is an offline consistency
+check, not guest-adapter evidence or validation of BCD boot-entry semantics;
+any change fails closed until its expected transition is independently
+specified and evidenced. Real Windows acceptance must validate this baseline
+assumption.
 
 When REAgentC reports disabled recovery without a location, only the
 disposable first boot may enable it. Check GASLUX_WINRE_STATE for the staged
@@ -150,6 +163,68 @@ GASLUX_SHUTDOWN_REQUEST, then invokes shutdown.exe /s /t 0 without force.
 The runner subscribes to QMP before waiting for the collector. Each Windows
 phase must record a SHUTDOWN event with guest=true and reason=guest-shutdown,
 followed by QEMU exit zero within the same 90-second budget. Inspect
-qmp_shutdown_event, qmp_error and clean_shutdown_verified in the receipt.
+qmp_shutdown_event, qmp_error and guest_shutdown_event_verified in the receipt.
 A reset, host termination, missing request or collector error prevents
 offline inspection. Process cleanup cannot satisfy this check.
+
+This is evidence of a QEMU-observed guest-requested shutdown and normal QEMU
+exit; it does not prove filesystem sync/unmount or durable guest writes.
+The seed requests shutdown with `shutdown.exe /s /t 0`; the effective Windows
+shutdown mode, including Fast Startup/hybrid behavior, remains unverified.
+Real Windows shutdown-mode evidence is required for eventual #611 acceptance.
+
+For non-interactive Linux phases, the runner first requires the declared
+markers in the serial log, then sends QMP `system_powerdown` and accepts only
+the matching shutdown event and normal QEMU exit. Interactive phases derive
+marker matches from the serial log after the driver finishes. The interactive
+installer's wrapper-generated `GASLUX_INSTALL_OK` is not counted as an
+independent guest marker. Rollback does not use a synthetic
+`GASLUX_ROLLBACK_OK`; it requires the driver's checked rollback result and
+subsequent Windows boot evidence. Non-interactive rollback is skipped and
+cannot verify the lifecycle.
+
+Interactive install's `GASLUX_INSTALLER_RC` and transaction-ledger line are
+reports emitted by a host-scripted shell wrapper running in the guest; they
+are driver evidence, not independent guest evidence. The runner requires a
+completed ledger and an exact, trusted expected recovery ID before it can
+verify install; the workflow's `GASLUX_RUN_ID` is not that recovery ID.
+
+The guest runtime ledger is not created directly by the C# class at `/run`:
+`libertix-live-context.sh` selects a validated plan/state pair, checks that
+their `planId` values match, then copies the state to
+`/run/libertix/installation-state.json`. Runtime transitions are written by
+`libertix-installation-state.py` under the strict
+`installation-state.schema.json` schema. The Windows C#
+`InstallationExecutionState` and the guest Python writer/schema both contain
+`planId`, not `recoveryRunId`; the runtime plan separately exports
+`runtime.recoveryRunId` as `RECOVERY_RUN_ID`. The plan validator permits that
+value to be null.
+When non-null, the C# plan builder uses it as `planId`; when null, it creates
+a separate random `planId`. The live loader does not compare
+`RECOVERY_RUN_ID` with `GASLUX_RUN_ID`.
+
+The workflow sets `GASLUX_RUN_ID` to
+`${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}` and passes it into the live shell;
+it does not pass the plan's recovery ID to the host runner. Consequently the
+runner currently lacks a trusted channel for a non-null expected
+`runtime.recoveryRunId`. It must leave interactive install unverified rather
+than use `planId`, the workflow run ID, or a fabricated value as a substitute.
+Acceptance requires a host-verifiable, same-run binding from the validated
+plan's non-null recovery ID to the runner's expected value and the runtime
+ledger.
+
+Interactive rollback is also skipped until that trusted recovery-ID binding
+exists; the workflow run ID is never passed as `--recovery-run-id` or assigned
+to `RECOVERY_RUN_ID`. The host runner validates its workflow `--run-id` against
+`[A-Za-z0-9_-]{1,128}` and shell-quotes guest command values, including package
+versions collected from the guest. These are command-construction safeguards,
+not evidence that the guest was run.
+
+`rollback_driver_evidence.driver_checks_verified` covers only the interactive
+Linux driver's rollback checks. `rollback_end_to_end_verified` additionally
+requires the independent post-uninstall Windows boot, integrity, and geometry
+checks. A failed Windows check makes the rollback phase unverified while
+preserving the separate driver-only result. The receipt reports whether the
+expected recovery ID was supplied to the interactive driver; this is not
+independent proof of which ID the guest rollback used. The ID itself is not
+recorded, to avoid disclosing a run-scoped transaction correlator.
