@@ -191,7 +191,10 @@ case "$INSTALL_BACKEND" in
         echo "Admitted backend profile before destructive steps: $INSTALL_BACKEND (distro=$DISTRIBUTION_ID, layout=$INSTALL_FIRMWARE_LAYOUT)"
         ;;
     archiso-cachyos)
-        die "CachyOS native pacstrap backend is not yet wired into live execution; copying the Archiso live root is forbidden"
+        # The shared failure handler can run cleanup and rollback; this is a prewrite refusal.
+        trap - ERR EXIT INT TERM
+        printf '%s\n' "CachyOS requires a verified native Archiso handoff; the packaged Debian runtime does not support it." >&2
+        exit 1
         ;;
     system76)
         # The shared failure handler can run cleanup and rollback; this is a prewrite refusal.
