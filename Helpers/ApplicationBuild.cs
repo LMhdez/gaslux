@@ -36,7 +36,7 @@ namespace Libertix.Helpers
 
         public bool RequiresPublishedVersionCheck => !IsDevelopment;
 
-        public string MetadataBaseUrl => GitHubPagesBaseUrl + "/" + Channel;
+        public string MetadataBaseUrl => GitHubPagesBaseUrl + "/" + Channel + "/v2";
 
         public static ApplicationBuild Current { get; } = Parse(
             typeof(ApplicationBuild).Assembly

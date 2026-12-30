@@ -4539,7 +4539,8 @@ def test_release_metadata_is_generated_signed_and_isolated_by_channel() -> None:
     assert "gh auth setup-git --hostname github.com" in workflow
     assert "release-metadata/catalog.json" in workflow
     assert "release-metadata/releases.json" in workflow
-    assert 'install -d -m 0755 "$repository/$channel"' in pages
+    assert 'publication_path="$channel/v2"' in pages
+    assert 'git -C "$repository" add -- "$publication_path"' in pages
     assert "gaslux-pages-stage-" in workflow
     assert "--verify --public-key" in pages
     assert "gaslux-main-publisher" in workflow

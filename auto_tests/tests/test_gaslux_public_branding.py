@@ -58,7 +58,6 @@ def test_public_artifact_names_are_gaslux_everywhere() -> None:
         "iso-tools/stage-release-metadata.sh",
         "iso-tools/Test-PackagedCatalogue.ps1",
         "auto_tests/app/published_release.py",
-        "Installation/DistributionCatalogLoader.cs",
     )
     forbidden = (
         "libertix-installer-bios.iso",
@@ -79,10 +78,6 @@ def test_public_artifact_names_are_gaslux_everywhere() -> None:
     )
     assert "GASLUX.exe" in _read("auto_tests/app/published_release.py")
     assert "GASLUX-" in _read("auto_tests/app/published_release.py")
-    assert "-windows-x64.zip" in _read("Installation/DistributionCatalogLoader.cs")
-    assert "Libertix-(?:wpf" not in _read("Installation/DistributionCatalogLoader.cs")
-    assert f'"{BIOS_ISO}"' in _read("Installation/DistributionCatalogLoader.cs")
-    assert f'"{UEFI_ISO}"' in _read("Installation/DistributionCatalogLoader.cs")
 
 
 def test_release_metadata_generates_consistent_gaslux_artifacts(tmp_path: Path) -> None:
@@ -232,6 +227,16 @@ def test_public_ui_uses_gaslux_branding() -> None:
         assert "libertix" not in remainder.lower(), text
     assert "Welcome to GASLUX!" in set(_json_strings(translations))
     assert any("GASLUX is based on Libertix" in value for value in _json_strings(translations))
+
+
+def test_live_and_install_party_public_labels_use_gaslux() -> None:
+    runner = _read("assets/live/libertix-runner-main.sh")
+    assert runner.count(" GASLUX Installer") == 2
+    assert "GASLUX diagnostic mode: automatic installation is disabled." in runner
+    page = _read("install-party-kit/Server/wwwroot/index.html")
+    assert "<title>GASLUX Install Party</title>" in page
+    assert "<h1>GASLUX Install Party</h1>" in page
+    assert "Libertix Install Party" not in page
 
 
 def test_compatibility_identifiers_remain_intact() -> None:

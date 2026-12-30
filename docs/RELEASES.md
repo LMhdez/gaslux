@@ -65,15 +65,28 @@ bash iso-tools/publish-release-pages.sh "$CHANNEL" "$COMMIT" "$STAGED" "$PAGES_W
 ```
 
 The script verifies both signatures with the embedded catalogue key, checks the
-channel and source revision and verifies all four support files. It refuses to replace
-a newer or unrelated channel. Configure GitHub Pages to deploy from the root of
-`gh-pages` if branch publication does not configure it automatically. Compare the
-eight served files with the staged bundle before running the independent protected
-lifecycle for the same source revision.
+channel and source revision, and verifies all four support files. It writes the eight
+files under `/<channel>/v2/`, refusing to replace a newer or unrelated release
+(including the legacy channel's release on first publication). Existing
+`/<channel>/` manifests, signatures and support files are untouched. Configure
+GitHub Pages to deploy from the root of `gh-pages` and compare all eight served
+v2 files with the staged bundle before running the protected lifecycle.
+
+Publish and verify v2 before distributing links to the new client. Older clients
+keep using the legacy signed endpoint and existing legacy release assets; do not
+replace those manifests with branded filenames or delete those assets during
+the transition. The new loader accepts either complete filename generation
+under the same signature, hash, and release-origin rules; it does not fall back
+to an older endpoint on a fetch or verification failure. Neither channel changes
+its signed schema version or public key. Retiring v1 is a separate decision.
+When preparing an adjacent filepool, the Install Party population tools default to
+v2; use their explicit legacy option only with a pre-transition client. The
+compatibility page still requires the local and online signed catalogues to match
+byte-for-byte, even if both catalogues' artifact names are understood.
 
 ## Runtime behavior
 
-A stamped dev executable reads `https://lmhdez.github.io/gaslux/dev/catalog.json`, verifies
+A stamped v2 dev executable reads `https://lmhdez.github.io/gaslux/dev/v2/catalog.json`, verifies
 its signature and downloads its mini-ISO from the release tagged with its SHA. It does not fetch
 `releases.json` and never blocks because a newer dev commit exists.
 
@@ -86,7 +99,7 @@ Both Pages channels also contain `aria2-64.zip`, `ext4-win-driver.exe`, `grldr` 
 GASLUX verifies each support file against the SHA-256 embedded in its versioned artifact catalogue
 before using it. Support files are deliberately not attached to GitHub Releases.
 
-A stable executable first downloads and verifies `/main/releases.json` and its signature. It starts
+A v2 stable executable first downloads and verifies `/main/v2/releases.json` and its signature. It starts
 only when `latest.version` exactly matches its embedded version. Otherwise it shows a translated
 blocking message and offers to open the current GitHub Release. It then verifies the signed main
 distribution catalogue before trusting any URL or checksum.

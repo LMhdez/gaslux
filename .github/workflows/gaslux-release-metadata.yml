@@ -378,7 +378,7 @@ jobs:
           bash iso-tools/publish-release-pages.sh dev "$COMMIT" "$metadata" "$RUNNER_TEMP/replayed-pages" "$remote" "$public_key"
           test "$first" = "$(git --git-dir="$remote" rev-parse refs/heads/gh-pages)"
           for file in "$metadata"/*; do
-            git --git-dir="$remote" show "refs/heads/gh-pages:dev/${file##*/}" | cmp "$file" -
+            git --git-dir="$remote" show "refs/heads/gh-pages:dev/v2/${file##*/}" | cmp "$file" -
           done
       - name: Retain isolated signed metadata
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02

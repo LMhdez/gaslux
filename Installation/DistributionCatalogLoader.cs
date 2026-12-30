@@ -18,6 +18,10 @@ namespace Libertix.Installation
     {
         private const long MaximumCatalogBytes = 1024 * 1024;
         private const long MaximumCatalogSignatureBytes = 16 * 1024;
+        private const string ReleaseTag = "(?:[0-9a-f]{7}|(?:0|[1-9][0-9]*)(?:\\.(?:0|[1-9][0-9]*)){1,2}(?:-[0-9A-Za-z.-]+)?)";
+        private static readonly Regex ReleaseArchive = new Regex(
+            "\\A(?:GASLUX-(?<tag>" + ReleaseTag + ")-windows-x64|Libertix-(?<tag>" + ReleaseTag + "))\\.zip\\z",
+            RegexOptions.CultureInvariant);
         private static readonly HttpClient SharedHttpClient = new HttpClient
         {
             Timeout = Timeout.InfiniteTimeSpan
@@ -38,20 +42,28 @@ namespace Libertix.Installation
             return CreateDistributions(catalog, filepool);
         }
 
-        public static async Task VerifyLocalFilepoolAsync(
+        public static Task VerifyLocalFilepoolAsync(
             FilepoolConfig filepool,
-            Action<string> onProgress)
+            Action<string> onProgress) =>
+            VerifyLocalFilepoolAsync(filepool, onProgress, SharedHttpClient,
+                DistributionCatalogTrust.VerifyWithApplicationKey);
+
+        internal static async Task VerifyLocalFilepoolAsync(
+            FilepoolConfig filepool,
+            Action<string> onProgress,
+            HttpClient client,
+            Action<byte[], string> verifySignature)
         {
             if (filepool == null || filepool.LocalDirectory == null)
                 throw new ArgumentException("A local filepool must be selected.", nameof(filepool));
 
-            byte[] localManifest = ReadLocalCatalog(filepool);
+            byte[] localManifest = ReadLocalCatalog(filepool, verifySignature);
             DistributionCatalogJson catalog = ParseCatalog(localManifest, filepool.IsDevelopmentMode);
             if (filepool.RequiresCatalogSignature)
                 ValidatePublishedArtifactOrigins(catalog.Artifacts);
             if (!filepool.SkipWebCatalogComparison)
             {
-                byte[] onlineManifest = await DownloadCatalogAsync(filepool);
+                byte[] onlineManifest = await DownloadCatalogAsync(filepool, client, verifySignature);
                 if (!localManifest.SequenceEqual(onlineManifest))
                     throw new InvalidDataException(
                         "The local catalog.json differs from the signed online catalog.json.");
@@ -110,7 +122,11 @@ namespace Libertix.Installation
             });
         }
 
-        private static byte[] ReadLocalCatalog(FilepoolConfig filepool)
+        private static byte[] ReadLocalCatalog(FilepoolConfig filepool) =>
+            ReadLocalCatalog(filepool, DistributionCatalogTrust.VerifyWithApplicationKey);
+
+        private static byte[] ReadLocalCatalog(
+            FilepoolConfig filepool, Action<byte[], string> verifySignature)
         {
             string manifestPath = Path.Combine(filepool.LocalDirectory, "catalog.json");
             string signaturePath = manifestPath + ".sig";
@@ -125,17 +141,21 @@ namespace Libertix.Installation
                     "The local catalog.json or catalog.json.sig is missing or too large.");
             byte[] bytes = File.ReadAllBytes(manifestPath);
             if (filepool.RequiresCatalogSignature)
-                DistributionCatalogTrust.VerifyWithApplicationKey(
+                verifySignature(
                     bytes,
                     File.ReadAllText(signaturePath, Encoding.UTF8));
             return bytes;
         }
 
-        private static async Task<byte[]> DownloadCatalogAsync(FilepoolConfig filepool)
+        private static Task<byte[]> DownloadCatalogAsync(FilepoolConfig filepool) =>
+            DownloadCatalogAsync(filepool, SharedHttpClient, DistributionCatalogTrust.VerifyWithApplicationKey);
+
+        private static async Task<byte[]> DownloadCatalogAsync(
+            FilepoolConfig filepool, HttpClient client, Action<byte[], string> verifySignature)
         {
             using (var timeoutCancellation =
                 new CancellationTokenSource(TimeSpan.FromSeconds(30)))
-            using (var response = await SharedHttpClient.GetAsync(
+            using (var response = await client.GetAsync(
                 filepool.CatalogUrl,
                 HttpCompletionOption.ResponseHeadersRead,
                 timeoutCancellation.Token))
@@ -147,7 +167,7 @@ namespace Libertix.Installation
                     timeoutCancellation.Token);
                 if (filepool.RequiresCatalogSignature)
                 {
-                    using (var signatureResponse = await SharedHttpClient.GetAsync(
+                    using (var signatureResponse = await client.GetAsync(
                         filepool.CatalogSignatureUrl,
                         HttpCompletionOption.ResponseHeadersRead,
                         timeoutCancellation.Token))
@@ -157,7 +177,7 @@ namespace Libertix.Installation
                             signatureResponse.Content,
                             MaximumCatalogSignatureBytes,
                             timeoutCancellation.Token);
-                        DistributionCatalogTrust.VerifyWithApplicationKey(
+                        verifySignature(
                             manifest,
                             Encoding.UTF8.GetString(signatureBytes));
                     }
@@ -194,12 +214,17 @@ namespace Libertix.Installation
             }
 
             ValidateWpfArtifact(catalog.Artifacts.Wpf, isDevelopmentMode);
+            bool isLegacy = catalog.Artifacts.Wpf.FileName.StartsWith("Libertix-", StringComparison.Ordinal);
+            bool localPlaceholder = catalog.Artifacts.Wpf.FileName == "Libertix-wpf.zip";
+            string isoPrefix = isLegacy && (!localPlaceholder ||
+                catalog.Artifacts.MiniIso.Bios?.FileName == "libertix-installer-bios.iso")
+                ? "libertix" : "gaslux";
             ValidateArtifact(
                 catalog.Artifacts.MiniIso.Bios,
-                "gaslux-installer-bios.iso");
+                isoPrefix + "-installer-bios.iso");
             ValidateArtifact(
                 catalog.Artifacts.MiniIso.Uefi,
-                "gaslux-installer-uefi.iso");
+                isoPrefix + "-installer-uefi.iso");
             ValidateArtifact(catalog.Artifacts.Support.Aria2Archive, "aria2-64.zip");
             ValidateArtifact(
                 catalog.Artifacts.Support.Ext4Driver,
@@ -310,18 +335,13 @@ namespace Libertix.Installation
         internal static void ValidatePublishedArtifactOrigins(DistributionCatalogArtifactsJson artifacts)
         {
             const string releaseBase = "https://github.com/LMhdez/gaslux/releases/download/";
-            const string wpfPrefix = "GASLUX-";
-            const string wpfSuffix = "-windows-x64.zip";
-            if (!artifacts.Wpf.FileName.StartsWith(wpfPrefix, StringComparison.Ordinal) ||
-                !artifacts.Wpf.FileName.EndsWith(wpfSuffix, StringComparison.Ordinal) ||
-                artifacts.Wpf.FileName.Length <= wpfPrefix.Length + wpfSuffix.Length)
+            Match archive = ReleaseArchive.Match(artifacts.Wpf.FileName ?? string.Empty);
+            if (!archive.Success)
             {
                 throw new InvalidDataException(
-                    "Executable artifacts in the signed catalogue must use the GASLUX release naming contract.");
+                    "Executable artifacts in the signed catalogue must use a recognized release naming contract.");
             }
-            string tag = artifacts.Wpf.FileName.Substring(
-                wpfPrefix.Length,
-                artifacts.Wpf.FileName.Length - wpfPrefix.Length - wpfSuffix.Length);
+            string tag = archive.Groups["tag"].Value;
             string expectedPrefix = releaseBase + tag + "/";
             if (string.IsNullOrWhiteSpace(tag) ||
                 !string.Equals(artifacts.Wpf.Url, expectedPrefix + artifacts.Wpf.FileName, StringComparison.Ordinal) ||
@@ -340,9 +360,7 @@ namespace Libertix.Installation
                 artifact?.FileName == "Libertix-wpf.zip" &&
                 artifact.Url == "https://github.com/ekimiateam/libertix/releases/download/0.1/Libertix-wpf.zip";
             if (artifact == null ||
-                (!isDevelopmentPlaceholder && !Regex.IsMatch(
-                    artifact.FileName ?? string.Empty,
-                    "^GASLUX-(?:[0-9a-f]{7}|(?:0|[1-9][0-9]*)(?:\\.(?:0|[1-9][0-9]*)){1,2}(?:-[0-9A-Za-z.-]+)?)-windows-x64\\.zip$")) ||
+                (!isDevelopmentPlaceholder && !ReleaseArchive.IsMatch(artifact.FileName ?? string.Empty)) ||
                 string.IsNullOrWhiteSpace(artifact.Url) ||
                 !artifact.Url.EndsWith("/" + artifact.FileName, StringComparison.Ordinal) ||
                 !Regex.IsMatch(artifact.Sha256 ?? string.Empty, "^[0-9a-fA-F]{64}$") ||

@@ -1,12 +1,16 @@
 using System;
 using System.IO;
 using System.Net;
+using System.Net.Http;
 using System.Net.Sockets;
 using System.Text;
+using System.Text.Json;
+using System.Security.Cryptography;
 using System.Threading;
 using System.Threading.Tasks;
 using Libertix.Helpers;
 using Libertix.Installation;
+using Libertix.Models;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace Libertix.Tests
@@ -29,6 +33,90 @@ namespace Libertix.Tests
                 server.ResolveArtifactUrl("https://example.com/mint.iso", "mint.iso", hash));
             Assert.ThrowsException<ArgumentException>(() =>
                 official.WithLocalServer("https://127.0.0.1:18080"));
+        }
+
+        [DataTestMethod]
+        [DataRow(true)]
+        [DataRow(false)]
+        public async Task CompatibilityChecksBytesFromTheOfficialV2Catalogue(bool sameManifest)
+        {
+            string seed = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "TestData", "catalog.json");
+            var catalog = JsonSerializer.Deserialize<DistributionCatalogJson>(File.ReadAllText(seed));
+            const string release = "https://github.com/LMhdez/gaslux/releases/download/abcdef0/";
+            catalog.Artifacts.Wpf.FileName = "GASLUX-abcdef0-windows-x64.zip";
+            catalog.Artifacts.MiniIso.Bios.FileName = "gaslux-installer-bios.iso";
+            catalog.Artifacts.MiniIso.Uefi.FileName = "gaslux-installer-uefi.iso";
+            foreach (var artifact in new[] { catalog.Artifacts.Wpf, catalog.Artifacts.MiniIso.Bios, catalog.Artifacts.MiniIso.Uefi })
+                artifact.Url = release + artifact.FileName;
+
+            string directory = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(directory);
+            try
+            {
+                using (var rsa = RSA.Create())
+                using (var sha = SHA256.Create())
+                {
+                    foreach (var artifact in new[] { catalog.Artifacts.Wpf, catalog.Artifacts.MiniIso.Bios,
+                        catalog.Artifacts.MiniIso.Uefi, catalog.Artifacts.Support.Aria2Archive,
+                        catalog.Artifacts.Support.Ext4Driver, catalog.Artifacts.Support.Grub4DosLoader,
+                        catalog.Artifacts.Support.Grub4DosMbr })
+                    {
+                        byte[] content = Encoding.UTF8.GetBytes(artifact.FileName);
+                        File.WriteAllBytes(Path.Combine(directory, artifact.FileName), content);
+                        artifact.SizeBytes = content.Length;
+                        artifact.Sha256 = BitConverter.ToString(sha.ComputeHash(content)).Replace("-", "");
+                    }
+
+                    string json = JsonSerializer.Serialize(catalog);
+                    byte[] online = Encoding.UTF8.GetBytes(json);
+                    byte[] local = Encoding.UTF8.GetBytes(json + (sameManifest ? "" : "\n"));
+                    string Sign(byte[] bytes) => Convert.ToBase64String(
+                        rsa.SignData(bytes, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1));
+                    File.WriteAllBytes(Path.Combine(directory, "catalog.json"), local);
+                    File.WriteAllText(Path.Combine(directory, "catalog.json.sig"), Sign(local));
+                    string key = Path.Combine(directory, "lab-public.xml");
+                    File.WriteAllText(key, rsa.ToXmlString(false));
+                    var pool = FilepoolConfig.ForBuild(ApplicationBuild.Parse("dev_abcdef0"))
+                        .WithLocalDirectory(directory, skipWebCatalogComparison: false);
+                    using (var handler = new CatalogueResponses(online, Sign(online)))
+                    using (var client = new HttpClient(handler))
+                    {
+                        Func<Task> check = () => DistributionCatalogLoader.VerifyLocalFilepoolAsync(
+                            pool, null, client, (bytes, sig) => DistributionCatalogTrust.Verify(bytes, sig, key));
+                        if (sameManifest)
+                            await check();
+                        else
+                            StringAssert.Contains((await Assert.ThrowsExceptionAsync<InvalidDataException>(check)).Message,
+                                "differs from the signed online catalog");
+                        Assert.AreEqual(2, handler.Requests);
+                    }
+                }
+            }
+            finally { Directory.Delete(directory, recursive: true); }
+        }
+
+        private sealed class CatalogueResponses : HttpMessageHandler
+        {
+            private readonly byte[] manifest;
+            private readonly string signature;
+            internal int Requests { get; private set; }
+
+            internal CatalogueResponses(byte[] manifest, string signature)
+            {
+                this.manifest = manifest;
+                this.signature = signature;
+            }
+
+            protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+            {
+                ++Requests;
+                const string expected = "https://lmhdez.github.io/gaslux/dev/v2/catalog.json";
+                Assert.AreEqual(Requests == 1 ? expected : expected + ".sig", request.RequestUri.AbsoluteUri);
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = Requests == 1 ? (HttpContent)new ByteArrayContent(manifest) : new StringContent(signature)
+                });
+            }
         }
 
         [DataTestMethod]

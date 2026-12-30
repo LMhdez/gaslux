@@ -96,7 +96,11 @@ bash install-party-kit/AdjacentFilepool/populate-filepool.sh --channel main --ou
 powershell -ExecutionPolicy Bypass -File .\install-party-kit\AdjacentFilepool\populate-filepool.ps1 -Channel main -Output filepool
 ```
 
-Use `dev` instead of `main` for a development build (`dev_<commit>`).
+Use `dev` instead of `main` for a development build (`dev_<commit>`). Both tools default
+to the branded client's `/<channel>/v2/` endpoint. For a pre-transition client that still
+reads `/<channel>/`, pass `--generation legacy` (Bash) or `-Generation legacy` (PowerShell).
+Use separate output folders if you maintain both generations; the signed catalog and its
+signature must match the client's exact endpoint, and a failed fetch never falls back.
 
 Start GASLUX normally and answer **Yes** when it proposes the folder. During compatibility checking,
 it verifies the local signature, compares the local catalog with the official online catalog, and

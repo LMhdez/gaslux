@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-Populates a "filepool" folder that Libertix can use instead of downloading its files.
+Populates a "filepool" folder that GASLUX can use instead of downloading its files.
 
 .DESCRIPTION
 Run it once on a computer with a fast Internet connection, then copy the folder next to
@@ -12,9 +12,10 @@ powershell -ExecutionPolicy Bypass -File .\populate-filepool.ps1 -Channel main -
 #>
 [CmdletBinding()]
 param(
-    # Use "main" for a stable Libertix version and "dev" for a development build (dev_<commit>).
+    # Use "main" for stable and "dev" for a development build (dev_<commit>).
     [ValidateSet("main", "dev")][string]$Channel = "main",
-    [string]$Output = "filepool"
+    [string]$Output = "filepool",
+    [ValidateSet("v2", "legacy")][string]$Generation = "v2"
 )
 
 Set-StrictMode -Version Latest
@@ -24,6 +25,7 @@ $ErrorActionPreference = "Stop"
 # to verify catalog.json. Update both together if the signing key ever changes.
 $CatalogPublicKeyXml = '<RSAKeyValue><Modulus>wmjATat/gaGtA3Ch9EtWysxRzDSPfPQl2KyKlqPPkYS5ZEhYZ9avSOthiYposAsIv0iAgnBOmCP6qoCMPEHTbO5BqTxR77N9wP0UBwtu++xfkrIIrIa6fo2BxrErUjjqSZevpQafbCyoQX+lLpJ6MygGG1X1QzemJ/iB/C29TA7NfSjrfxb9+Fg6nMsYdeT0B/84oySd5UlfOH33Rog+/4vB1SQzkKqHr9hsmvRdsZcCNznyPtTeTPFrztUlexoz5j7R2I4nSO5LwbgEcU6gK9e1DI7/XOv4ZZ7KtBaB8pAspljz325gmZTTMt30u3SUMZqnRNTcjUeosiKuzKMawGXVQMTAwty3lbCI/0yLpwRmyrhcSB/0wnx+X7/haETNJk+ncRItutSSqgGYXrQaJbriqGaPBuFtO4SCLpAnhL0fZagqB3wzCYUxAnEYeA9MI8NuAysc6C6SEXYrsG0GD7HJQnVyPuvXK3QNHcXPpCaMCjqTHz/MAiBtIn7f2eY/</Modulus><Exponent>AQAB</Exponent></RSAKeyValue>'
 $BaseUrl = "https://lmhdez.github.io/gaslux/$Channel"
+if ($Generation -eq "v2") { $BaseUrl += "/v2" }
 
 # GitHub and the distribution mirrors require TLS 1.2, which Windows PowerShell 5.1
 # does not enable by default on every Windows version.
@@ -126,14 +128,14 @@ function Receive-Artifact {
 New-Item -ItemType Directory -Path $Output -Force | Out-Null
 $Output = (Resolve-Path -LiteralPath $Output).ProviderPath
 
-Write-Host "Downloading the signed $Channel catalog..."
+Write-Host "Downloading the signed $Channel/$Generation catalog..."
 $catalogBytes = Get-WebBytes "$BaseUrl/catalog.json"
 $signatureBytes = Get-WebBytes "$BaseUrl/catalog.json.sig"
 Assert-CatalogSignature -Catalog $catalogBytes -SignatureBase64 ([Text.Encoding]::ASCII.GetString($signatureBytes))
 Write-Host "Catalog signature verified."
 $catalog = [Text.Encoding]::UTF8.GetString($catalogBytes) | ConvertFrom-Json
 
-# Relative URLs are resolved against the channel, as Libertix does.
+# Relative URLs are resolved against the selected catalogue generation.
 $artifacts = New-Object Collections.Generic.List[object]
 $required = @($catalog.artifacts.wpf, $catalog.artifacts.miniIso.bios, $catalog.artifacts.miniIso.uefi) +
     @($catalog.artifacts.support.PSObject.Properties | ForEach-Object { $_.Value })
@@ -157,7 +159,7 @@ foreach ($artifact in $artifacts) {
 
 $distributions = @($artifacts | Where-Object { $_.Kind -eq "distribution" })
 Write-Host ""
-Write-Host "Distribution ISO images are optional: Libertix downloads a missing one"
+Write-Host "Distribution ISO images are optional: GASLUX downloads a missing one"
 Write-Host "when that distribution is chosen. All other files are always required."
 Write-Host "  1) All distributions"
 for ($index = 0; $index -lt $distributions.Count; $index++) {
@@ -181,7 +183,7 @@ $failed = $false
 foreach ($artifact in $artifacts) {
     $path = Join-Path $Output $artifact.Name
     if ($artifact.Kind -eq "distribution" -and $selected -notcontains $artifact.Name) {
-        # Libertix verifies every distribution ISO found in the folder.
+        # The installer verifies every distribution ISO found in the folder.
         if ((Test-Path -LiteralPath $path) -and
             -not (Test-ArtifactFile -Path $path -Size $artifact.Size -Sha256 $artifact.Sha256)) {
             Write-Host "ERROR: $($artifact.Name) ($($artifact.Label)) is present but outdated or corrupt." -ForegroundColor Red

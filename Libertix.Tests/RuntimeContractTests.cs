@@ -138,15 +138,15 @@ namespace Libertix.Tests
             FilepoolConfig filepool = FilepoolConfig.ForBuild(build);
 
             Assert.AreEqual(
-                "https://lmhdez.github.io/gaslux/main/catalog.json",
+                "https://lmhdez.github.io/gaslux/main/v2/catalog.json",
                 filepool.CatalogUrl);
             Assert.AreEqual(
-                "https://lmhdez.github.io/gaslux/main/releases.json",
+                "https://lmhdez.github.io/gaslux/main/v2/releases.json",
                 filepool.ReleasesUrl);
             Assert.IsTrue(filepool.RequiresCatalogSignature);
             Assert.IsFalse(filepool.IsDevelopmentMode);
             Assert.AreEqual(
-                "https://lmhdez.github.io/gaslux/main/catalog.json.sig",
+                "https://lmhdez.github.io/gaslux/main/v2/catalog.json.sig",
                 filepool.CatalogSignatureUrl);
             Assert.IsTrue(build.RequiresPublishedVersionCheck);
             Assert.IsFalse(build.AllowsDevelopmentFilepoolOverride);
@@ -161,7 +161,7 @@ namespace Libertix.Tests
             Assert.AreEqual("dev", build.Channel);
             Assert.AreEqual("a881918", build.ReleaseTag);
             Assert.AreEqual(
-                "https://lmhdez.github.io/gaslux/dev/catalog.json",
+                "https://lmhdez.github.io/gaslux/dev/v2/catalog.json",
                 filepool.CatalogUrl);
             Assert.IsTrue(filepool.RequiresCatalogSignature);
             Assert.IsFalse(filepool.IsDevelopmentMode);
@@ -296,6 +296,43 @@ namespace Libertix.Tests
                 System.Text.Encoding.UTF8.GetBytes(json));
 
             Assert.AreEqual("0.1", metadata.Latest.Version);
+        }
+
+        [DataTestMethod]
+        [DataRow("Libertix-abcdef0.zip", "libertix", "libertix", "abcdef0", true)]
+        [DataRow("GASLUX-abcdef0-windows-x64.zip", "gaslux", "gaslux", "abcdef0", true)]
+        [DataRow("Libertix-0.5.zip", "libertix", "libertix", "0.5", true)]
+        [DataRow("GASLUX-0.5-windows-x64.zip", "gaslux", "gaslux", "0.5", true)]
+        [DataRow("Libertix-abcdef0.zip", "gaslux", "gaslux", "abcdef0", false)]
+        [DataRow("GASLUX-abcdef0-windows-x64.zip", "gaslux", "libertix", "abcdef0", false)]
+        [DataRow("libertix-abcdef0.zip", "libertix", "libertix", "abcdef0", false)]
+        [DataRow("GASLUX-abcdef0.zip", "gaslux", "gaslux", "abcdef0", false)]
+        [DataRow("Libertix-abcdef0.zip", "libertix", "libertix", "fedcba9", false)]
+        public void TransitionCatalogueRequiresAnExactCoherentRelease(
+            string archive, string biosPrefix, string uefiPrefix, string linuxTag, bool accepted)
+        {
+            string path = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "TestData", "catalog.json");
+            var catalog = JsonSerializer.Deserialize<DistributionCatalogJson>(File.ReadAllText(path));
+            const string release = "https://github.com/LMhdez/gaslux/releases/download/";
+            string windowsTag = archive.Contains("0.5") ? "0.5" : "abcdef0";
+            catalog.Artifacts.Wpf.FileName = archive;
+            catalog.Artifacts.Wpf.Url = release + windowsTag + "/" + archive;
+            catalog.Artifacts.MiniIso.Bios.FileName = biosPrefix + "-installer-bios.iso";
+            catalog.Artifacts.MiniIso.Uefi.FileName = uefiPrefix + "-installer-uefi.iso";
+            catalog.Artifacts.MiniIso.Bios.Url = release + linuxTag + "/" + catalog.Artifacts.MiniIso.Bios.FileName;
+            catalog.Artifacts.MiniIso.Uefi.Url = release + linuxTag + "/" + catalog.Artifacts.MiniIso.Uefi.FileName;
+            byte[] bytes = System.Text.Encoding.UTF8.GetBytes(JsonSerializer.Serialize(catalog));
+            var parse = typeof(DistributionCatalogLoader).GetMethod("ParseCatalog",
+                System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic);
+            Action verify = () => DistributionCatalogLoader.ValidatePublishedArtifactOrigins(
+                ((DistributionCatalogJson)parse.Invoke(null, new object[] { bytes, false })).Artifacts);
+            if (accepted)
+                verify();
+            else if (windowsTag != linuxTag)
+                Assert.ThrowsException<InvalidDataException>(verify);
+            else
+                Assert.IsInstanceOfType<InvalidOperationException>(
+                    Assert.ThrowsException<System.Reflection.TargetInvocationException>(verify).InnerException);
         }
 
         [DataTestMethod]
