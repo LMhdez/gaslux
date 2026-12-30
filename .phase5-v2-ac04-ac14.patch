@@ -1,0 +1,817 @@
+diff --git a/.github/workflows/gaslux-release-metadata.yml b/.github/workflows/gaslux-release-metadata.yml
+index 23aa68af..694f50a1 100644
+--- a/.github/workflows/gaslux-release-metadata.yml
++++ b/.github/workflows/gaslux-release-metadata.yml
+@@ -378,7 +378,7 @@ jobs:
+           bash iso-tools/publish-release-pages.sh dev "$COMMIT" "$metadata" "$RUNNER_TEMP/replayed-pages" "$remote" "$public_key"
+           test "$first" = "$(git --git-dir="$remote" rev-parse refs/heads/gh-pages)"
+           for file in "$metadata"/*; do
+-            git --git-dir="$remote" show "refs/heads/gh-pages:dev/${file##*/}" | cmp "$file" -
++            git --git-dir="$remote" show "refs/heads/gh-pages:dev/v2/${file##*/}" | cmp "$file" -
+           done
+       - name: Retain isolated signed metadata
+         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+diff --git a/Helpers/ApplicationBuild.cs b/Helpers/ApplicationBuild.cs
+index f838dcf6..f3be237f 100644
+--- a/Helpers/ApplicationBuild.cs
++++ b/Helpers/ApplicationBuild.cs
+@@ -36,7 +36,7 @@ namespace Libertix.Helpers
+ 
+         public bool RequiresPublishedVersionCheck => !IsDevelopment;
+ 
+-        public string MetadataBaseUrl => GitHubPagesBaseUrl + "/" + Channel;
++        public string MetadataBaseUrl => GitHubPagesBaseUrl + "/" + Channel + "/v2";
+ 
+         public static ApplicationBuild Current { get; } = Parse(
+             typeof(ApplicationBuild).Assembly
+diff --git a/Installation/DistributionCatalogLoader.cs b/Installation/DistributionCatalogLoader.cs
+index 122aadae..64b93e8e 100644
+--- a/Installation/DistributionCatalogLoader.cs
++++ b/Installation/DistributionCatalogLoader.cs
+@@ -18,6 +18,10 @@ namespace Libertix.Installation
+     {
+         private const long MaximumCatalogBytes = 1024 * 1024;
+         private const long MaximumCatalogSignatureBytes = 16 * 1024;
++        private const string ReleaseTag = "(?:[0-9a-f]{7}|(?:0|[1-9][0-9]*)(?:\\.(?:0|[1-9][0-9]*)){1,2}(?:-[0-9A-Za-z.-]+)?)";
++        private static readonly Regex ReleaseArchive = new Regex(
++            "\\A(?:GASLUX-(?<tag>" + ReleaseTag + ")-windows-x64|Libertix-(?<tag>" + ReleaseTag + "))\\.zip\\z",
++            RegexOptions.CultureInvariant);
+         private static readonly HttpClient SharedHttpClient = new HttpClient
+         {
+             Timeout = Timeout.InfiniteTimeSpan
+@@ -38,20 +42,28 @@ namespace Libertix.Installation
+             return CreateDistributions(catalog, filepool);
+         }
+ 
+-        public static async Task VerifyLocalFilepoolAsync(
++        public static Task VerifyLocalFilepoolAsync(
+             FilepoolConfig filepool,
+-            Action<string> onProgress)
++            Action<string> onProgress) =>
++            VerifyLocalFilepoolAsync(filepool, onProgress, SharedHttpClient,
++                DistributionCatalogTrust.VerifyWithApplicationKey);
++
++        internal static async Task VerifyLocalFilepoolAsync(
++            FilepoolConfig filepool,
++            Action<string> onProgress,
++            HttpClient client,
++            Action<byte[], string> verifySignature)
+         {
+             if (filepool == null || filepool.LocalDirectory == null)
+                 throw new ArgumentException("A local filepool must be selected.", nameof(filepool));
+ 
+-            byte[] localManifest = ReadLocalCatalog(filepool);
++            byte[] localManifest = ReadLocalCatalog(filepool, verifySignature);
+             DistributionCatalogJson catalog = ParseCatalog(localManifest, filepool.IsDevelopmentMode);
+             if (filepool.RequiresCatalogSignature)
+                 ValidatePublishedArtifactOrigins(catalog.Artifacts);
+             if (!filepool.SkipWebCatalogComparison)
+             {
+-                byte[] onlineManifest = await DownloadCatalogAsync(filepool);
++                byte[] onlineManifest = await DownloadCatalogAsync(filepool, client, verifySignature);
+                 if (!localManifest.SequenceEqual(onlineManifest))
+                     throw new InvalidDataException(
+                         "The local catalog.json differs from the signed online catalog.json.");
+@@ -110,7 +122,11 @@ namespace Libertix.Installation
+             });
+         }
+ 
+-        private static byte[] ReadLocalCatalog(FilepoolConfig filepool)
++        private static byte[] ReadLocalCatalog(FilepoolConfig filepool) =>
++            ReadLocalCatalog(filepool, DistributionCatalogTrust.VerifyWithApplicationKey);
++
++        private static byte[] ReadLocalCatalog(
++            FilepoolConfig filepool, Action<byte[], string> verifySignature)
+         {
+             string manifestPath = Path.Combine(filepool.LocalDirectory, "catalog.json");
+             string signaturePath = manifestPath + ".sig";
+@@ -125,17 +141,21 @@ namespace Libertix.Installation
+                     "The local catalog.json or catalog.json.sig is missing or too large.");
+             byte[] bytes = File.ReadAllBytes(manifestPath);
+             if (filepool.RequiresCatalogSignature)
+-                DistributionCatalogTrust.VerifyWithApplicationKey(
++                verifySignature(
+                     bytes,
+                     File.ReadAllText(signaturePath, Encoding.UTF8));
+             return bytes;
+         }
+ 
+-        private static async Task<byte[]> DownloadCatalogAsync(FilepoolConfig filepool)
++        private static Task<byte[]> DownloadCatalogAsync(FilepoolConfig filepool) =>
++            DownloadCatalogAsync(filepool, SharedHttpClient, DistributionCatalogTrust.VerifyWithApplicationKey);
++
++        private static async Task<byte[]> DownloadCatalogAsync(
++            FilepoolConfig filepool, HttpClient client, Action<byte[], string> verifySignature)
+         {
+             using (var timeoutCancellation =
+                 new CancellationTokenSource(TimeSpan.FromSeconds(30)))
+-            using (var response = await SharedHttpClient.GetAsync(
++            using (var response = await client.GetAsync(
+                 filepool.CatalogUrl,
+                 HttpCompletionOption.ResponseHeadersRead,
+                 timeoutCancellation.Token))
+@@ -147,7 +167,7 @@ namespace Libertix.Installation
+                     timeoutCancellation.Token);
+                 if (filepool.RequiresCatalogSignature)
+                 {
+-                    using (var signatureResponse = await SharedHttpClient.GetAsync(
++                    using (var signatureResponse = await client.GetAsync(
+                         filepool.CatalogSignatureUrl,
+                         HttpCompletionOption.ResponseHeadersRead,
+                         timeoutCancellation.Token))
+@@ -157,7 +177,7 @@ namespace Libertix.Installation
+                             signatureResponse.Content,
+                             MaximumCatalogSignatureBytes,
+                             timeoutCancellation.Token);
+-                        DistributionCatalogTrust.VerifyWithApplicationKey(
++                        verifySignature(
+                             manifest,
+                             Encoding.UTF8.GetString(signatureBytes));
+                     }
+@@ -194,12 +214,17 @@ namespace Libertix.Installation
+             }
+ 
+             ValidateWpfArtifact(catalog.Artifacts.Wpf, isDevelopmentMode);
++            bool isLegacy = catalog.Artifacts.Wpf.FileName.StartsWith("Libertix-", StringComparison.Ordinal);
++            bool localPlaceholder = catalog.Artifacts.Wpf.FileName == "Libertix-wpf.zip";
++            string isoPrefix = isLegacy && (!localPlaceholder ||
++                catalog.Artifacts.MiniIso.Bios?.FileName == "libertix-installer-bios.iso")
++                ? "libertix" : "gaslux";
+             ValidateArtifact(
+                 catalog.Artifacts.MiniIso.Bios,
+-                "gaslux-installer-bios.iso");
++                isoPrefix + "-installer-bios.iso");
+             ValidateArtifact(
+                 catalog.Artifacts.MiniIso.Uefi,
+-                "gaslux-installer-uefi.iso");
++                isoPrefix + "-installer-uefi.iso");
+             ValidateArtifact(catalog.Artifacts.Support.Aria2Archive, "aria2-64.zip");
+             ValidateArtifact(
+                 catalog.Artifacts.Support.Ext4Driver,
+@@ -310,18 +335,13 @@ namespace Libertix.Installation
+         internal static void ValidatePublishedArtifactOrigins(DistributionCatalogArtifactsJson artifacts)
+         {
+             const string releaseBase = "https://github.com/LMhdez/gaslux/releases/download/";
+-            const string wpfPrefix = "GASLUX-";
+-            const string wpfSuffix = "-windows-x64.zip";
+-            if (!artifacts.Wpf.FileName.StartsWith(wpfPrefix, StringComparison.Ordinal) ||
+-                !artifacts.Wpf.FileName.EndsWith(wpfSuffix, StringComparison.Ordinal) ||
+-                artifacts.Wpf.FileName.Length <= wpfPrefix.Length + wpfSuffix.Length)
++            Match archive = ReleaseArchive.Match(artifacts.Wpf.FileName ?? string.Empty);
++            if (!archive.Success)
+             {
+                 throw new InvalidDataException(
+-                    "Executable artifacts in the signed catalogue must use the GASLUX release naming contract.");
++                    "Executable artifacts in the signed catalogue must use a recognized release naming contract.");
+             }
+-            string tag = artifacts.Wpf.FileName.Substring(
+-                wpfPrefix.Length,
+-                artifacts.Wpf.FileName.Length - wpfPrefix.Length - wpfSuffix.Length);
++            string tag = archive.Groups["tag"].Value;
+             string expectedPrefix = releaseBase + tag + "/";
+             if (string.IsNullOrWhiteSpace(tag) ||
+                 !string.Equals(artifacts.Wpf.Url, expectedPrefix + artifacts.Wpf.FileName, StringComparison.Ordinal) ||
+@@ -340,9 +360,7 @@ namespace Libertix.Installation
+                 artifact?.FileName == "Libertix-wpf.zip" &&
+                 artifact.Url == "https://github.com/ekimiateam/libertix/releases/download/0.1/Libertix-wpf.zip";
+             if (artifact == null ||
+-                (!isDevelopmentPlaceholder && !Regex.IsMatch(
+-                    artifact.FileName ?? string.Empty,
+-                    "^GASLUX-(?:[0-9a-f]{7}|(?:0|[1-9][0-9]*)(?:\\.(?:0|[1-9][0-9]*)){1,2}(?:-[0-9A-Za-z.-]+)?)-windows-x64\\.zip$")) ||
++                (!isDevelopmentPlaceholder && !ReleaseArchive.IsMatch(artifact.FileName ?? string.Empty)) ||
+                 string.IsNullOrWhiteSpace(artifact.Url) ||
+                 !artifact.Url.EndsWith("/" + artifact.FileName, StringComparison.Ordinal) ||
+                 !Regex.IsMatch(artifact.Sha256 ?? string.Empty, "^[0-9a-fA-F]{64}$") ||
+diff --git a/Libertix.Tests/HttpCatalogTests.cs b/Libertix.Tests/HttpCatalogTests.cs
+index d14103ab..919c71dd 100644
+--- a/Libertix.Tests/HttpCatalogTests.cs
++++ b/Libertix.Tests/HttpCatalogTests.cs
+@@ -1,12 +1,16 @@
+ using System;
+ using System.IO;
+ using System.Net;
++using System.Net.Http;
+ using System.Net.Sockets;
+ using System.Text;
++using System.Text.Json;
++using System.Security.Cryptography;
+ using System.Threading;
+ using System.Threading.Tasks;
+ using Libertix.Helpers;
+ using Libertix.Installation;
++using Libertix.Models;
+ using Microsoft.VisualStudio.TestTools.UnitTesting;
+ 
+ namespace Libertix.Tests
+@@ -31,6 +35,90 @@ namespace Libertix.Tests
+                 official.WithLocalServer("https://127.0.0.1:18080"));
+         }
+ 
++        [DataTestMethod]
++        [DataRow(true)]
++        [DataRow(false)]
++        public async Task CompatibilityChecksBytesFromTheOfficialV2Catalogue(bool sameManifest)
++        {
++            string seed = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "TestData", "catalog.json");
++            var catalog = JsonSerializer.Deserialize<DistributionCatalogJson>(File.ReadAllText(seed));
++            const string release = "https://github.com/LMhdez/gaslux/releases/download/abcdef0/";
++            catalog.Artifacts.Wpf.FileName = "GASLUX-abcdef0-windows-x64.zip";
++            catalog.Artifacts.MiniIso.Bios.FileName = "gaslux-installer-bios.iso";
++            catalog.Artifacts.MiniIso.Uefi.FileName = "gaslux-installer-uefi.iso";
++            foreach (var artifact in new[] { catalog.Artifacts.Wpf, catalog.Artifacts.MiniIso.Bios, catalog.Artifacts.MiniIso.Uefi })
++                artifact.Url = release + artifact.FileName;
++
++            string directory = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
++            Directory.CreateDirectory(directory);
++            try
++            {
++                using (var rsa = RSA.Create())
++                using (var sha = SHA256.Create())
++                {
++                    foreach (var artifact in new[] { catalog.Artifacts.Wpf, catalog.Artifacts.MiniIso.Bios,
++                        catalog.Artifacts.MiniIso.Uefi, catalog.Artifacts.Support.Aria2Archive,
++                        catalog.Artifacts.Support.Ext4Driver, catalog.Artifacts.Support.Grub4DosLoader,
++                        catalog.Artifacts.Support.Grub4DosMbr })
++                    {
++                        byte[] content = Encoding.UTF8.GetBytes(artifact.FileName);
++                        File.WriteAllBytes(Path.Combine(directory, artifact.FileName), content);
++                        artifact.SizeBytes = content.Length;
++                        artifact.Sha256 = BitConverter.ToString(sha.ComputeHash(content)).Replace("-", "");
++                    }
++
++                    string json = JsonSerializer.Serialize(catalog);
++                    byte[] online = Encoding.UTF8.GetBytes(json);
++                    byte[] local = Encoding.UTF8.GetBytes(json + (sameManifest ? "" : "\n"));
++                    string Sign(byte[] bytes) => Convert.ToBase64String(
++                        rsa.SignData(bytes, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1));
++                    File.WriteAllBytes(Path.Combine(directory, "catalog.json"), local);
++                    File.WriteAllText(Path.Combine(directory, "catalog.json.sig"), Sign(local));
++                    string key = Path.Combine(directory, "lab-public.xml");
++                    File.WriteAllText(key, rsa.ToXmlString(false));
++                    var pool = FilepoolConfig.ForBuild(ApplicationBuild.Parse("dev_abcdef0"))
++                        .WithLocalDirectory(directory, skipWebCatalogComparison: false);
++                    using (var handler = new CatalogueResponses(online, Sign(online)))
++                    using (var client = new HttpClient(handler))
++                    {
++                        Func<Task> check = () => DistributionCatalogLoader.VerifyLocalFilepoolAsync(
++                            pool, null, client, (bytes, sig) => DistributionCatalogTrust.Verify(bytes, sig, key));
++                        if (sameManifest)
++                            await check();
++                        else
++                            StringAssert.Contains((await Assert.ThrowsExceptionAsync<InvalidDataException>(check)).Message,
++                                "differs from the signed online catalog");
++                        Assert.AreEqual(2, handler.Requests);
++                    }
++                }
++            }
++            finally { Directory.Delete(directory, recursive: true); }
++        }
++
++        private sealed class CatalogueResponses : HttpMessageHandler
++        {
++            private readonly byte[] manifest;
++            private readonly string signature;
++            internal int Requests { get; private set; }
++
++            internal CatalogueResponses(byte[] manifest, string signature)
++            {
++                this.manifest = manifest;
++                this.signature = signature;
++            }
++
++            protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
++            {
++                ++Requests;
++                const string expected = "https://lmhdez.github.io/gaslux/dev/v2/catalog.json";
++                Assert.AreEqual(Requests == 1 ? expected : expected + ".sig", request.RequestUri.AbsoluteUri);
++                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
++                {
++                    Content = Requests == 1 ? (HttpContent)new ByteArrayContent(manifest) : new StringContent(signature)
++                });
++            }
++        }
++
+         [DataTestMethod]
+         [DataRow(false)]
+         [DataRow(true)]
+diff --git a/Libertix.Tests/RuntimeContractTests.cs b/Libertix.Tests/RuntimeContractTests.cs
+index 3e8cae60..bdadc034 100644
+--- a/Libertix.Tests/RuntimeContractTests.cs
++++ b/Libertix.Tests/RuntimeContractTests.cs
+@@ -138,15 +138,15 @@ namespace Libertix.Tests
+             FilepoolConfig filepool = FilepoolConfig.ForBuild(build);
+ 
+             Assert.AreEqual(
+-                "https://lmhdez.github.io/gaslux/main/catalog.json",
++                "https://lmhdez.github.io/gaslux/main/v2/catalog.json",
+                 filepool.CatalogUrl);
+             Assert.AreEqual(
+-                "https://lmhdez.github.io/gaslux/main/releases.json",
++                "https://lmhdez.github.io/gaslux/main/v2/releases.json",
+                 filepool.ReleasesUrl);
+             Assert.IsTrue(filepool.RequiresCatalogSignature);
+             Assert.IsFalse(filepool.IsDevelopmentMode);
+             Assert.AreEqual(
+-                "https://lmhdez.github.io/gaslux/main/catalog.json.sig",
++                "https://lmhdez.github.io/gaslux/main/v2/catalog.json.sig",
+                 filepool.CatalogSignatureUrl);
+             Assert.IsTrue(build.RequiresPublishedVersionCheck);
+             Assert.IsFalse(build.AllowsDevelopmentFilepoolOverride);
+@@ -161,7 +161,7 @@ namespace Libertix.Tests
+             Assert.AreEqual("dev", build.Channel);
+             Assert.AreEqual("a881918", build.ReleaseTag);
+             Assert.AreEqual(
+-                "https://lmhdez.github.io/gaslux/dev/catalog.json",
++                "https://lmhdez.github.io/gaslux/dev/v2/catalog.json",
+                 filepool.CatalogUrl);
+             Assert.IsTrue(filepool.RequiresCatalogSignature);
+             Assert.IsFalse(filepool.IsDevelopmentMode);
+@@ -298,6 +298,43 @@ namespace Libertix.Tests
+             Assert.AreEqual("0.1", metadata.Latest.Version);
+         }
+ 
++        [DataTestMethod]
++        [DataRow("Libertix-abcdef0.zip", "libertix", "libertix", "abcdef0", true)]
++        [DataRow("GASLUX-abcdef0-windows-x64.zip", "gaslux", "gaslux", "abcdef0", true)]
++        [DataRow("Libertix-0.5.zip", "libertix", "libertix", "0.5", true)]
++        [DataRow("GASLUX-0.5-windows-x64.zip", "gaslux", "gaslux", "0.5", true)]
++        [DataRow("Libertix-abcdef0.zip", "gaslux", "gaslux", "abcdef0", false)]
++        [DataRow("GASLUX-abcdef0-windows-x64.zip", "gaslux", "libertix", "abcdef0", false)]
++        [DataRow("libertix-abcdef0.zip", "libertix", "libertix", "abcdef0", false)]
++        [DataRow("GASLUX-abcdef0.zip", "gaslux", "gaslux", "abcdef0", false)]
++        [DataRow("Libertix-abcdef0.zip", "libertix", "libertix", "fedcba9", false)]
++        public void TransitionCatalogueRequiresAnExactCoherentRelease(
++            string archive, string biosPrefix, string uefiPrefix, string linuxTag, bool accepted)
++        {
++            string path = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "TestData", "catalog.json");
++            var catalog = JsonSerializer.Deserialize<DistributionCatalogJson>(File.ReadAllText(path));
++            const string release = "https://github.com/LMhdez/gaslux/releases/download/";
++            string windowsTag = archive.Contains("0.5") ? "0.5" : "abcdef0";
++            catalog.Artifacts.Wpf.FileName = archive;
++            catalog.Artifacts.Wpf.Url = release + windowsTag + "/" + archive;
++            catalog.Artifacts.MiniIso.Bios.FileName = biosPrefix + "-installer-bios.iso";
++            catalog.Artifacts.MiniIso.Uefi.FileName = uefiPrefix + "-installer-uefi.iso";
++            catalog.Artifacts.MiniIso.Bios.Url = release + linuxTag + "/" + catalog.Artifacts.MiniIso.Bios.FileName;
++            catalog.Artifacts.MiniIso.Uefi.Url = release + linuxTag + "/" + catalog.Artifacts.MiniIso.Uefi.FileName;
++            byte[] bytes = System.Text.Encoding.UTF8.GetBytes(JsonSerializer.Serialize(catalog));
++            var parse = typeof(DistributionCatalogLoader).GetMethod("ParseCatalog",
++                System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic);
++            Action verify = () => DistributionCatalogLoader.ValidatePublishedArtifactOrigins(
++                ((DistributionCatalogJson)parse.Invoke(null, new object[] { bytes, false })).Artifacts);
++            if (accepted)
++                verify();
++            else if (windowsTag != linuxTag)
++                Assert.ThrowsException<InvalidDataException>(verify);
++            else
++                Assert.IsInstanceOfType<InvalidOperationException>(
++                    Assert.ThrowsException<System.Reflection.TargetInvocationException>(verify).InnerException);
++        }
++
+         [DataTestMethod]
+         [DataRow("https://github.com/LMhdez/gaslux/releases/download/abcdef0/", true)]
+         [DataRow("https://github.com/ekimiateam/libertix/releases/download/abcdef0/", false)]
+diff --git a/assets/live/libertix-runner-main.sh b/assets/live/libertix-runner-main.sh
+index bf810dfd..7fb8ae4a 100644
+--- a/assets/live/libertix-runner-main.sh
++++ b/assets/live/libertix-runner-main.sh
+@@ -215,7 +215,7 @@ render_boot_logo() {
+         terminal_full_clear
+         cat <<'LOGO'
+ ============================================================
+- Libertix Installer
++ GASLUX Installer
+ ============================================================
+ LOGO
+         printf '\n%s\n' "$LIBERTIX_I18N_INSTALLATION_STARTING"
+@@ -231,7 +231,7 @@ screen_header() {
+     terminal_hide_cursor
+     cat <<'LOGO'
+  ============================================================
+- Libertix Installer
++ GASLUX Installer
+  ============================================================
+ LOGO
+     printf ' Build: %s\n' "$(build_id)"
+@@ -706,7 +706,7 @@ save_early_diagnostics
+ if grep -qw 'libertix.diagnostics=1' /proc/cmdline; then
+     prepare_terminal_ui
+     printf '%s\n' \
+-        'Libertix diagnostic mode: automatic installation is disabled.' \
++        'GASLUX diagnostic mode: automatic installation is disabled.' \
+         'Press Ctrl+Alt+F2 for the root diagnostic console.' \
+         "Logs: staging partition /LibertixInstallLogs/Linux/$RUN_ID/early" \
+         'Runtime logs: /run/libertix; kernel messages: dmesg' > /dev/tty1
+diff --git a/auto_tests/tests/test_gaslux_public_branding.py b/auto_tests/tests/test_gaslux_public_branding.py
+index e2b6c8a7..1dfb0e53 100644
+--- a/auto_tests/tests/test_gaslux_public_branding.py
++++ b/auto_tests/tests/test_gaslux_public_branding.py
+@@ -58,7 +58,6 @@ def test_public_artifact_names_are_gaslux_everywhere() -> None:
+         "iso-tools/stage-release-metadata.sh",
+         "iso-tools/Test-PackagedCatalogue.ps1",
+         "auto_tests/app/published_release.py",
+-        "Installation/DistributionCatalogLoader.cs",
+     )
+     forbidden = (
+         "libertix-installer-bios.iso",
+@@ -79,10 +78,6 @@ def test_public_artifact_names_are_gaslux_everywhere() -> None:
+     )
+     assert "GASLUX.exe" in _read("auto_tests/app/published_release.py")
+     assert "GASLUX-" in _read("auto_tests/app/published_release.py")
+-    assert "-windows-x64.zip" in _read("Installation/DistributionCatalogLoader.cs")
+-    assert "Libertix-(?:wpf" not in _read("Installation/DistributionCatalogLoader.cs")
+-    assert f'"{BIOS_ISO}"' in _read("Installation/DistributionCatalogLoader.cs")
+-    assert f'"{UEFI_ISO}"' in _read("Installation/DistributionCatalogLoader.cs")
+ 
+ 
+ def test_release_metadata_generates_consistent_gaslux_artifacts(tmp_path: Path) -> None:
+@@ -234,6 +229,16 @@ def test_public_ui_uses_gaslux_branding() -> None:
+     assert any("GASLUX is based on Libertix" in value for value in _json_strings(translations))
+ 
+ 
++def test_live_and_install_party_public_labels_use_gaslux() -> None:
++    runner = _read("assets/live/libertix-runner-main.sh")
++    assert runner.count(" GASLUX Installer") == 2
++    assert "GASLUX diagnostic mode: automatic installation is disabled." in runner
++    page = _read("install-party-kit/Server/wwwroot/index.html")
++    assert "<title>GASLUX Install Party</title>" in page
++    assert "<h1>GASLUX Install Party</h1>" in page
++    assert "Libertix Install Party" not in page
++
++
+ def test_compatibility_identifiers_remain_intact() -> None:
+     assert 'name: @"Global\\Libertix.Installation"' in _read("App.xaml.cs")
+     assert 'Path.Combine(driveRoot, "ProgramData", "Libertix", "UefiRecovery")' in _read(
+diff --git a/auto_tests/tests/test_installation_guards.py b/auto_tests/tests/test_installation_guards.py
+index c7dc8802..5c927c11 100644
+--- a/auto_tests/tests/test_installation_guards.py
++++ b/auto_tests/tests/test_installation_guards.py
+@@ -4539,7 +4539,8 @@ def test_release_metadata_is_generated_signed_and_isolated_by_channel() -> None:
+     assert "gh auth setup-git --hostname github.com" in workflow
+     assert "release-metadata/catalog.json" in workflow
+     assert "release-metadata/releases.json" in workflow
+-    assert 'install -d -m 0755 "$repository/$channel"' in pages
++    assert 'publication_path="$channel/v2"' in pages
++    assert 'git -C "$repository" add -- "$publication_path"' in pages
+     assert "gaslux-pages-stage-" in workflow
+     assert "--verify --public-key" in pages
+     assert "gaslux-main-publisher" in workflow
+diff --git a/docs/RELEASES.md b/docs/RELEASES.md
+index 29c95051..ad3ad18c 100644
+--- a/docs/RELEASES.md
++++ b/docs/RELEASES.md
+@@ -65,15 +65,28 @@ bash iso-tools/publish-release-pages.sh "$CHANNEL" "$COMMIT" "$STAGED" "$PAGES_W
+ ```
+ 
+ The script verifies both signatures with the embedded catalogue key, checks the
+-channel and source revision and verifies all four support files. It refuses to replace
+-a newer or unrelated channel. Configure GitHub Pages to deploy from the root of
+-`gh-pages` if branch publication does not configure it automatically. Compare the
+-eight served files with the staged bundle before running the independent protected
+-lifecycle for the same source revision.
++channel and source revision, and verifies all four support files. It writes the eight
++files under `/<channel>/v2/`, refusing to replace a newer or unrelated release
++(including the legacy channel's release on first publication). Existing
++`/<channel>/` manifests, signatures and support files are untouched. Configure
++GitHub Pages to deploy from the root of `gh-pages` and compare all eight served
++v2 files with the staged bundle before running the protected lifecycle.
++
++Publish and verify v2 before distributing links to the new client. Older clients
++keep using the legacy signed endpoint and existing legacy release assets; do not
++replace those manifests with branded filenames or delete those assets during
++the transition. The new loader accepts either complete filename generation
++under the same signature, hash, and release-origin rules; it does not fall back
++to an older endpoint on a fetch or verification failure. Neither channel changes
++its signed schema version or public key. Retiring v1 is a separate decision.
++When preparing an adjacent filepool, the Install Party population tools default to
++v2; use their explicit legacy option only with a pre-transition client. The
++compatibility page still requires the local and online signed catalogues to match
++byte-for-byte, even if both catalogues' artifact names are understood.
+ 
+ ## Runtime behavior
+ 
+-A stamped dev executable reads `https://lmhdez.github.io/gaslux/dev/catalog.json`, verifies
++A stamped v2 dev executable reads `https://lmhdez.github.io/gaslux/dev/v2/catalog.json`, verifies
+ its signature and downloads its mini-ISO from the release tagged with its SHA. It does not fetch
+ `releases.json` and never blocks because a newer dev commit exists.
+ 
+@@ -86,7 +99,7 @@ Both Pages channels also contain `aria2-64.zip`, `ext4-win-driver.exe`, `grldr`
+ GASLUX verifies each support file against the SHA-256 embedded in its versioned artifact catalogue
+ before using it. Support files are deliberately not attached to GitHub Releases.
+ 
+-A stable executable first downloads and verifies `/main/releases.json` and its signature. It starts
++A v2 stable executable first downloads and verifies `/main/v2/releases.json` and its signature. It starts
+ only when `latest.version` exactly matches its embedded version. Otherwise it shows a translated
+ blocking message and offers to open the current GitHub Release. It then verifies the signed main
+ distribution catalogue before trusting any URL or checksum.
+diff --git a/install-party-kit/AdjacentFilepool/populate-filepool.ps1 b/install-party-kit/AdjacentFilepool/populate-filepool.ps1
+index 5c639b8e..cf3978a5 100644
+--- a/install-party-kit/AdjacentFilepool/populate-filepool.ps1
++++ b/install-party-kit/AdjacentFilepool/populate-filepool.ps1
+@@ -1,6 +1,6 @@
+ <#
+ .SYNOPSIS
+-Populates a "filepool" folder that Libertix can use instead of downloading its files.
++Populates a "filepool" folder that GASLUX can use instead of downloading its files.
+ 
+ .DESCRIPTION
+ Run it once on a computer with a fast Internet connection, then copy the folder next to
+@@ -12,9 +12,10 @@ powershell -ExecutionPolicy Bypass -File .\populate-filepool.ps1 -Channel main -
+ #>
+ [CmdletBinding()]
+ param(
+-    # Use "main" for a stable Libertix version and "dev" for a development build (dev_<commit>).
++    # Use "main" for stable and "dev" for a development build (dev_<commit>).
+     [ValidateSet("main", "dev")][string]$Channel = "main",
+-    [string]$Output = "filepool"
++    [string]$Output = "filepool",
++    [ValidateSet("v2", "legacy")][string]$Generation = "v2"
+ )
+ 
+ Set-StrictMode -Version Latest
+@@ -24,6 +25,7 @@ $ErrorActionPreference = "Stop"
+ # to verify catalog.json. Update both together if the signing key ever changes.
+ $CatalogPublicKeyXml = '<RSAKeyValue><Modulus>wmjATat/gaGtA3Ch9EtWysxRzDSPfPQl2KyKlqPPkYS5ZEhYZ9avSOthiYposAsIv0iAgnBOmCP6qoCMPEHTbO5BqTxR77N9wP0UBwtu++xfkrIIrIa6fo2BxrErUjjqSZevpQafbCyoQX+lLpJ6MygGG1X1QzemJ/iB/C29TA7NfSjrfxb9+Fg6nMsYdeT0B/84oySd5UlfOH33Rog+/4vB1SQzkKqHr9hsmvRdsZcCNznyPtTeTPFrztUlexoz5j7R2I4nSO5LwbgEcU6gK9e1DI7/XOv4ZZ7KtBaB8pAspljz325gmZTTMt30u3SUMZqnRNTcjUeosiKuzKMawGXVQMTAwty3lbCI/0yLpwRmyrhcSB/0wnx+X7/haETNJk+ncRItutSSqgGYXrQaJbriqGaPBuFtO4SCLpAnhL0fZagqB3wzCYUxAnEYeA9MI8NuAysc6C6SEXYrsG0GD7HJQnVyPuvXK3QNHcXPpCaMCjqTHz/MAiBtIn7f2eY/</Modulus><Exponent>AQAB</Exponent></RSAKeyValue>'
+ $BaseUrl = "https://lmhdez.github.io/gaslux/$Channel"
++if ($Generation -eq "v2") { $BaseUrl += "/v2" }
+ 
+ # GitHub and the distribution mirrors require TLS 1.2, which Windows PowerShell 5.1
+ # does not enable by default on every Windows version.
+@@ -126,14 +128,14 @@ function Receive-Artifact {
+ New-Item -ItemType Directory -Path $Output -Force | Out-Null
+ $Output = (Resolve-Path -LiteralPath $Output).ProviderPath
+ 
+-Write-Host "Downloading the signed $Channel catalog..."
++Write-Host "Downloading the signed $Channel/$Generation catalog..."
+ $catalogBytes = Get-WebBytes "$BaseUrl/catalog.json"
+ $signatureBytes = Get-WebBytes "$BaseUrl/catalog.json.sig"
+ Assert-CatalogSignature -Catalog $catalogBytes -SignatureBase64 ([Text.Encoding]::ASCII.GetString($signatureBytes))
+ Write-Host "Catalog signature verified."
+ $catalog = [Text.Encoding]::UTF8.GetString($catalogBytes) | ConvertFrom-Json
+ 
+-# Relative URLs are resolved against the channel, as Libertix does.
++# Relative URLs are resolved against the selected catalogue generation.
+ $artifacts = New-Object Collections.Generic.List[object]
+ $required = @($catalog.artifacts.wpf, $catalog.artifacts.miniIso.bios, $catalog.artifacts.miniIso.uefi) +
+     @($catalog.artifacts.support.PSObject.Properties | ForEach-Object { $_.Value })
+@@ -157,7 +159,7 @@ foreach ($artifact in $artifacts) {
+ 
+ $distributions = @($artifacts | Where-Object { $_.Kind -eq "distribution" })
+ Write-Host ""
+-Write-Host "Distribution ISO images are optional: Libertix downloads a missing one"
++Write-Host "Distribution ISO images are optional: GASLUX downloads a missing one"
+ Write-Host "when that distribution is chosen. All other files are always required."
+ Write-Host "  1) All distributions"
+ for ($index = 0; $index -lt $distributions.Count; $index++) {
+@@ -181,7 +183,7 @@ $failed = $false
+ foreach ($artifact in $artifacts) {
+     $path = Join-Path $Output $artifact.Name
+     if ($artifact.Kind -eq "distribution" -and $selected -notcontains $artifact.Name) {
+-        # Libertix verifies every distribution ISO found in the folder.
++        # The installer verifies every distribution ISO found in the folder.
+         if ((Test-Path -LiteralPath $path) -and
+             -not (Test-ArtifactFile -Path $path -Size $artifact.Size -Sha256 $artifact.Sha256)) {
+             Write-Host "ERROR: $($artifact.Name) ($($artifact.Label)) is present but outdated or corrupt." -ForegroundColor Red
+diff --git a/install-party-kit/AdjacentFilepool/populate-filepool.sh b/install-party-kit/AdjacentFilepool/populate-filepool.sh
+index 82ba92f1..1c0c825e 100755
+--- a/install-party-kit/AdjacentFilepool/populate-filepool.sh
++++ b/install-party-kit/AdjacentFilepool/populate-filepool.sh
+@@ -1,11 +1,12 @@
+ #!/usr/bin/env bash
+-# Populates a "filepool" folder that Libertix can use instead of downloading its files.
++# Populates a "filepool" folder that GASLUX can use instead of downloading its files.
+ # Run it once on a computer with a fast Internet connection, then copy the folder
+ # next to GASLUX.exe. Requires: bash, curl, openssl, sha256sum, base64 and python3.
+ set -Eeuo pipefail
+ 
+ CHANNEL="main"
+ OUTPUT="filepool"
++GENERATION="v2"
+ 
+ # Copy of Scripts/config/Libertix.CatalogPublicKey.xml, the key Libertix itself uses
+ # to verify catalog.json. Update both together if the signing key ever changes.
+@@ -23,11 +24,11 @@ D7HJQnVyPuvXK3QNHcXPpCaMCjqTHz/MAiBtIn7f2eY/AgMBAAE=
+ 
+ usage() {
+     cat <<EOF
+-Usage: $0 [--channel main|dev] [--output DIRECTORY]
++Usage: $0 [--channel main|dev] [--generation v2|legacy] [--output DIRECTORY]
+ 
+-  --channel  Libertix release channel (default: main). Use "main" for a stable
+-             Libertix version and "dev" for a development build (dev_<commit>).
+-  --output   Folder to create or complete (default: ./filepool).
++  --channel     Release channel (default: main). Use "dev" for dev_<commit>.
++  --generation  v2 for GASLUX (default); legacy for pre-transition clients.
++  --output      Folder to create or complete (default: ./filepool).
+ 
+ Files that are already present and valid are kept and not downloaded again.
+ EOF
+@@ -41,22 +42,26 @@ die() {
+ while (( $# )); do
+     case "$1" in
+         --channel) [[ $# -ge 2 ]] || die "--channel needs a value"; CHANNEL="$2"; shift 2 ;;
++        --generation) [[ $# -ge 2 ]] || die "--generation needs a value"; GENERATION="$2"; shift 2 ;;
+         --output) [[ $# -ge 2 ]] || die "--output needs a value"; OUTPUT="$2"; shift 2 ;;
+         -h | --help) usage; exit 0 ;;
+         *) usage >&2; exit 2 ;;
+     esac
+ done
+ [[ "$CHANNEL" == "main" || "$CHANNEL" == "dev" ]] || die "The channel must be main or dev."
++[[ "$GENERATION" == "v2" || "$GENERATION" == "legacy" ]] || die "The generation must be v2 or legacy."
+ for tool in curl openssl sha256sum base64 python3; do
+     command -v "$tool" >/dev/null || die "Missing required tool: $tool"
+ done
+ 
+ BASE_URL="https://lmhdez.github.io/gaslux/$CHANNEL"
++if [[ "$GENERATION" == "v2" ]]; then BASE_URL="$BASE_URL/v2"; fi
+ mkdir -p -- "$OUTPUT"
+-WORK="$(mktemp -d)"
++WORK="$OUTPUT/.populate-filepool.$$.$RANDOM"
++(umask 077; mkdir -- "$WORK")
+ trap 'rm -rf -- "$WORK"' EXIT
+ 
+-echo "Downloading the signed $CHANNEL catalog..."
++echo "Downloading the signed $CHANNEL/$GENERATION catalog..."
+ curl -fsSL --retry 3 -o "$WORK/catalog.json" "$BASE_URL/catalog.json"
+ curl -fsSL --retry 3 -o "$WORK/catalog.json.sig" "$BASE_URL/catalog.json.sig"
+ printf '%s\n' "$CATALOG_PUBLIC_KEY" >"$WORK/key.pem"
+@@ -66,7 +71,7 @@ openssl dgst -sha256 -verify "$WORK/key.pem" -signature "$WORK/signature.bin" \
+ echo "Catalog signature verified."
+ 
+ # One line per artifact: kind, file name, size, SHA-256, URL, display name.
+-# Relative URLs are resolved against the channel, as Libertix does.
++# Relative URLs are resolved against the selected catalogue generation.
+ python3 - "$WORK/catalog.json" "$BASE_URL" >"$WORK/artifacts.tsv" <<'PY'
+ import json, re, sys
+ catalog = json.load(open(sys.argv[1], encoding="utf-8"))
+@@ -97,7 +102,7 @@ for row in "${ARTIFACTS[@]}"; do
+ done
+ 
+ echo
+-echo "Distribution ISO images are optional: Libertix downloads a missing one"
++echo "Distribution ISO images are optional: GASLUX downloads a missing one"
+ echo "when that distribution is chosen. All other files are always required."
+ echo "  1) All distributions"
+ for index in "${!DISTRIBUTIONS[@]}"; do
+@@ -150,7 +155,7 @@ for row in "${ARTIFACTS[@]}"; do
+     IFS=$'\t' read -r kind name size sha256 url label <<<"$row"
+     path="$OUTPUT/$name"
+     if [[ "$kind" == "distribution" ]] && ! is_selected "$name"; then
+-        # Libertix verifies every distribution ISO found in the folder.
++        # The installer verifies every distribution ISO found in the folder.
+         if [[ -e "$path" ]] && ! file_is_valid "$path" "$size" "$sha256"; then
+             echo "ERROR: $name ($label) is present but outdated or corrupt." >&2
+             echo "       Delete it or select it so that it is downloaded again." >&2
+diff --git a/install-party-kit/README.md b/install-party-kit/README.md
+index ca441bb3..6a759987 100644
+--- a/install-party-kit/README.md
++++ b/install-party-kit/README.md
+@@ -96,7 +96,11 @@ bash install-party-kit/AdjacentFilepool/populate-filepool.sh --channel main --ou
+ powershell -ExecutionPolicy Bypass -File .\install-party-kit\AdjacentFilepool\populate-filepool.ps1 -Channel main -Output filepool
+ ```
+ 
+-Use `dev` instead of `main` for a development build (`dev_<commit>`).
++Use `dev` instead of `main` for a development build (`dev_<commit>`). Both tools default
++to the branded client's `/<channel>/v2/` endpoint. For a pre-transition client that still
++reads `/<channel>/`, pass `--generation legacy` (Bash) or `-Generation legacy` (PowerShell).
++Use separate output folders if you maintain both generations; the signed catalog and its
++signature must match the client's exact endpoint, and a failed fetch never falls back.
+ 
+ Start GASLUX normally and answer **Yes** when it proposes the folder. During compatibility checking,
+ it verifies the local signature, compares the local catalog with the official online catalog, and
+diff --git a/install-party-kit/Server/wwwroot/index.html b/install-party-kit/Server/wwwroot/index.html
+index 31192ca6..ae414d50 100644
+--- a/install-party-kit/Server/wwwroot/index.html
++++ b/install-party-kit/Server/wwwroot/index.html
+@@ -3,12 +3,12 @@
+ <head>
+   <meta charset="utf-8">
+   <meta name="viewport" content="width=device-width, initial-scale=1">
+-  <title>Libertix Install Party</title>
++  <title>GASLUX Install Party</title>
+   <link rel="stylesheet" href="/style.css">
+   <script src="/app.js" defer></script>
+ </head>
+ <body>
+-  <h1>Libertix Install Party</h1>
++  <h1>GASLUX Install Party</h1>
+   <p>Local installation files. Authenticity remains verified against the official signed catalog.</p>
+   <p>This management page is accessible only from localhost.</p>
+   <section>
+diff --git a/iso-tools/Test-CatalogueGenerations.ps1 b/iso-tools/Test-CatalogueGenerations.ps1
+new file mode 100644
+index 00000000..cd1caf92
+--- /dev/null
++++ b/iso-tools/Test-CatalogueGenerations.ps1
+@@ -0,0 +1,69 @@
++#requires -Version 5.1
++param(
++    [Parameter(Mandatory)][string]$Runtime,
++    [Parameter(Mandatory)][string]$LegacyCatalog,
++    [Parameter(Mandatory)][string]$BrandedCatalog,
++    [Parameter(Mandatory)][string]$PublicKey,
++    [switch]$LegacyClient
++)
++
++$ErrorActionPreference = 'Stop'
++$inputPath = (Resolve-Path -LiteralPath $Runtime).Path
++$inputDirectory = Split-Path -Parent $inputPath
++$scratch = Join-Path (Split-Path -Parent $PSScriptRoot) (".catalogue-probe-" + [Guid]::NewGuid().ToString("N"))
++if ($scratch.StartsWith("$inputDirectory\", [StringComparison]::OrdinalIgnoreCase)) {
++    throw 'Probe work directory would be inside the runtime input.'
++}
++$source = @'
++using System;
++using System.IO;
++using System.Reflection;
++using Libertix.Installation;
++using Libertix.Models;
++
++internal static class CatalogueGenerationProbe
++{
++    private static void Main(string[] args)
++    {
++        const BindingFlags methods = BindingFlags.Static | BindingFlags.NonPublic;
++        var parse = typeof(DistributionCatalogLoader).GetMethod("ParseCatalog", methods);
++        var origins = typeof(DistributionCatalogLoader).GetMethod("ValidatePublishedArtifactOrigins", methods);
++        for (int i = 0; i < 2; ++i)
++        {
++            string path = args[i];
++            byte[] bytes = File.ReadAllBytes(path);
++            DistributionCatalogTrust.Verify(bytes, File.ReadAllText(path + ".sig"), args[2]);
++            bool reject = i == 1 && args[3] == "legacy";
++            var parseArgs = parse.GetParameters().Length == 1
++                ? new object[] { bytes } : new object[] { bytes, false };
++            DistributionCatalogJson catalog;
++            try { catalog = (DistributionCatalogJson)parse.Invoke(null, parseArgs); }
++            catch (TargetInvocationException error)
++            {
++                if (!reject || !(error.InnerException is InvalidOperationException)) throw;
++                Console.WriteLine("Legacy loader rejected the signed branded catalogue.");
++                continue;
++            }
++            if (reject) throw new InvalidDataException("Legacy loader accepted branded names.");
++            origins.Invoke(null, new object[] { catalog.Artifacts });
++            Console.WriteLine("Verified and accepted catalogue: " + path);
++        }
++    }
++}
++'@
++
++try {
++    New-Item -ItemType Directory -Path $scratch | Out-Null
++    Get-ChildItem -LiteralPath $inputDirectory -Force | Copy-Item -Destination $scratch -Recurse -Force
++    $runtimePath = Join-Path $scratch (Split-Path -Leaf $inputPath)
++    $stem = Join-Path $scratch 'CatalogueGenerationProbe'
++    [IO.File]::WriteAllText("$stem.cs", $source)
++    & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:exe "/reference:$runtimePath" "/out:$stem.exe" "$stem.cs"
++    if ($LASTEXITCODE) { throw 'Catalogue generation probe did not compile.' }
++    Copy-Item -LiteralPath "$runtimePath.config" -Destination "$stem.exe.config"
++    $mode = if ($LegacyClient) { 'legacy' } else { 'transition' }
++    & "$stem.exe" (Resolve-Path -LiteralPath $LegacyCatalog).Path (Resolve-Path -LiteralPath $BrandedCatalog).Path (Resolve-Path -LiteralPath $PublicKey).Path $mode
++    if ($LASTEXITCODE) { throw "Catalogue generation probe failed: $LASTEXITCODE." }
++} finally {
++    if (Test-Path -LiteralPath $scratch) { Remove-Item -LiteralPath $scratch -Recurse -Force }
++}
+diff --git a/iso-tools/publish-release-pages.sh b/iso-tools/publish-release-pages.sh
+index b70dc587..adbfb903 100644
+--- a/iso-tools/publish-release-pages.sh
++++ b/iso-tools/publish-release-pages.sh
+@@ -10,6 +10,7 @@ public_key=${6:-Scripts/config/Libertix.CatalogPublicKey.xml}
+ 
+ [[ "$channel" = dev || "$channel" = main ]]
+ [[ "$source_commit" =~ ^[0-9a-f]{40}$ ]]
++publication_path="$channel/v2"
+ if [[ $# -ne 5 && ! -d "$remote" ]]; then
+   echo "An isolated verification key is accepted only with a local Git remote" >&2
+   exit 1
+@@ -26,7 +27,10 @@ heads="$(git -C "$repository" ls-remote --heads "$remote" refs/heads/gh-pages)"
+ if [[ -n "$heads" ]]; then
+   git -C "$repository" fetch --depth=1 "$remote" refs/heads/gh-pages
+   git -C "$repository" switch --detach FETCH_HEAD
+-  existing="$repository/$channel/releases.json"
++  existing="$repository/$publication_path/releases.json"
++  if [[ ! -f "$existing" ]]; then
++    existing="$repository/$channel/releases.json"
++  fi
+   if [[ -f "$existing" ]]; then
+     previous="$(jq -er '.latest.commit | select(test("^[0-9a-f]{40}$"))' "$existing")"
+     git merge-base --is-ancestor "$previous" "$source_commit" || {
+@@ -36,14 +40,14 @@ if [[ -n "$heads" ]]; then
+   fi
+ fi
+ 
+-install -d -m 0755 "$repository/$channel"
++install -d -m 0755 "$repository/$publication_path"
+ for file in aria2-64.zip ext4-win-driver.exe grldr grldr.mbr; do
+-  install -m 0644 "$repository-verified-support/$file" "$repository/$channel/$file"
++  install -m 0644 "$repository-verified-support/$file" "$repository/$publication_path/$file"
+ done
+ for file in catalog.json catalog.json.sig releases.json releases.json.sig; do
+-  install -m 0644 "$metadata/$file" "$repository/$channel/$file"
++  install -m 0644 "$metadata/$file" "$repository/$publication_path/$file"
+ done
+-git -C "$repository" add -- "$channel"
++git -C "$repository" add -- "$publication_path"
+ if ! git -C "$repository" diff --cached --quiet; then
+   git -C "$repository" -c user.name='github-actions[bot]' \
+     -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \

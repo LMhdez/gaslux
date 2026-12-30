@@ -1,0 +1,54 @@
+GASLUX #770 v2 re-review (2026-12-30 UTC)
+Base: 1c63e03b639702d0cf86790ef38546da4b1b06a9. No push, merge or production publication.
+
+.phase5-v2-ac04-ac14.patch
+SHA256 a765d70f827bd5d4aa7991ff2cd3e303083f39370533d7bf91c87deb376b1b26
+.phase5-v2-ac05.patch
+SHA256 1375b8053ffbf1005ac6d1e76cb5f946a4e29742c11cbc9636e2d3e37fe4beb2
+
+AC-04: Both adjunct filepool tools select v2 by default; -Generation legacy
+and --generation legacy select the legacy endpoint. Relative support asset
+URLs use the same selected base. No fallback or comparison relaxation.
+The public compatibility path still supplies shared HttpClient and embedded
+key verification; its internal overload permits injected transport and
+disposable-key verification only in controlled tests.
+
+Offline full path:
+  python -B .phase5-populate-lab.py
+  powershell.exe -NoProfile -File .\.phase5-verify-populated.ps1
+Both tool test copies used a disposable key and fixture-only transport; both
+verified the actual signed bytes and sizes/SHA-256 of downloaded fixture files.
+The exact v2 bytes from all seven mandatory artifacts and both populated folders
+passed the verifier called by CompatibilityCheck.xaml.cs. Both legacy folders
+had valid signatures but were refused because the local catalogue differed
+from signed v2 bytes. The standalone probes did not launch the app, invoke the
+OS/hardware portion of preflight, or contact production for successful cases.
+An earlier offline Bash harness attempt missed its shim and stopped on a TLS
+error before any signed catalogue was downloaded; the final harness forbids
+network fallback. All fixtures are synthetic test media, not release artifacts.
+
+VSTest RuntimeContractTests|HttpCatalogTests: 63/63 passed (two added checks
+cover matching and distinct signed bytes at the exact v2 URL).
+pytest auto_tests/tests/test_gaslux_public_branding.py and selected
+test_installation_guards.py release cases: 8/8 passed. Bash -n and PS 5.1
+parsing of all modified scripts passed.
+
+AC-05: Both scripts compile helpers into uniquely named isolated copies under
+the source worktree, outside bin\Release and other packaging inputs. Both
+normal control flows passed and left every file path and SHA256 in bin\Release
+unchanged. The 1070x630 offscreen image is .phase5-branding.png,
+SHA256 8c15020c465deb16c79d3ebc3b0a4d505dc2867fe2b6bf10c0623cc3d2eef64d.
+Actual compiled Welcome content and app dictionaries; no native window launch.
+
+AC-14: .phase5-reference-88-decisions.tsv resolves all 88 earlier items.
+SHA256 800294dd621fe35ba17799528ff3c6f3be783dfb780d3c53c0f55486eb7cda91.
+.phase5-reference-inventory.tsv lists the remaining tracked references.
+SHA256 bfb2fe0adbc6ad3227ededfcfc88bf5469357c16fb9202fc1cef5b81208dcfbb.
+The live TTY banners and diagnostic notice, and the Install Party title and
+heading, now say GASLUX. The runtime BOOT/BCD names remain: BIOS ownership is
+checked in Scripts/libertix-recovery-guard.ps1; UEFI ownership is checked in
+Scripts/uefi/Libertix.Uefi.Firmware.ps1 and assets/live/libertix-uefi-adapter.sh.
+The Install Party request header remains: Server/Program.cs checks
+X-Libertix-Request sent by wwwroot/app.js. The nonpublic installer log heading
+and historical test fixture menu were classified separately from the live TTY
+banners. No ISO rebuild or guest boot is claimed for this follow-up.

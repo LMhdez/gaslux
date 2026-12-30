@@ -1,0 +1,339 @@
+diff --git a/.github/workflows/gaslux-release-metadata.yml b/.github/workflows/gaslux-release-metadata.yml
+index 23aa68af..694f50a1 100644
+--- a/.github/workflows/gaslux-release-metadata.yml
++++ b/.github/workflows/gaslux-release-metadata.yml
+@@ -378,7 +378,7 @@ jobs:
+           bash iso-tools/publish-release-pages.sh dev "$COMMIT" "$metadata" "$RUNNER_TEMP/replayed-pages" "$remote" "$public_key"
+           test "$first" = "$(git --git-dir="$remote" rev-parse refs/heads/gh-pages)"
+           for file in "$metadata"/*; do
+-            git --git-dir="$remote" show "refs/heads/gh-pages:dev/${file##*/}" | cmp "$file" -
++            git --git-dir="$remote" show "refs/heads/gh-pages:dev/v2/${file##*/}" | cmp "$file" -
+           done
+       - name: Retain isolated signed metadata
+         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+diff --git a/Helpers/ApplicationBuild.cs b/Helpers/ApplicationBuild.cs
+index f838dcf6..f3be237f 100644
+--- a/Helpers/ApplicationBuild.cs
++++ b/Helpers/ApplicationBuild.cs
+@@ -36,7 +36,7 @@ namespace Libertix.Helpers
+ 
+         public bool RequiresPublishedVersionCheck => !IsDevelopment;
+ 
+-        public string MetadataBaseUrl => GitHubPagesBaseUrl + "/" + Channel;
++        public string MetadataBaseUrl => GitHubPagesBaseUrl + "/" + Channel + "/v2";
+ 
+         public static ApplicationBuild Current { get; } = Parse(
+             typeof(ApplicationBuild).Assembly
+diff --git a/Installation/DistributionCatalogLoader.cs b/Installation/DistributionCatalogLoader.cs
+index 122aadae..4779352c 100644
+--- a/Installation/DistributionCatalogLoader.cs
++++ b/Installation/DistributionCatalogLoader.cs
+@@ -18,6 +18,10 @@ namespace Libertix.Installation
+     {
+         private const long MaximumCatalogBytes = 1024 * 1024;
+         private const long MaximumCatalogSignatureBytes = 16 * 1024;
++        private const string ReleaseTag = "(?:[0-9a-f]{7}|(?:0|[1-9][0-9]*)(?:\\.(?:0|[1-9][0-9]*)){1,2}(?:-[0-9A-Za-z.-]+)?)";
++        private static readonly Regex ReleaseArchive = new Regex(
++            "\\A(?:GASLUX-(?<tag>" + ReleaseTag + ")-windows-x64|Libertix-(?<tag>" + ReleaseTag + "))\\.zip\\z",
++            RegexOptions.CultureInvariant);
+         private static readonly HttpClient SharedHttpClient = new HttpClient
+         {
+             Timeout = Timeout.InfiniteTimeSpan
+@@ -194,12 +198,17 @@ namespace Libertix.Installation
+             }
+ 
+             ValidateWpfArtifact(catalog.Artifacts.Wpf, isDevelopmentMode);
++            bool isLegacy = catalog.Artifacts.Wpf.FileName.StartsWith("Libertix-", StringComparison.Ordinal);
++            bool localPlaceholder = catalog.Artifacts.Wpf.FileName == "Libertix-wpf.zip";
++            string isoPrefix = isLegacy && (!localPlaceholder ||
++                catalog.Artifacts.MiniIso.Bios?.FileName == "libertix-installer-bios.iso")
++                ? "libertix" : "gaslux";
+             ValidateArtifact(
+                 catalog.Artifacts.MiniIso.Bios,
+-                "gaslux-installer-bios.iso");
++                isoPrefix + "-installer-bios.iso");
+             ValidateArtifact(
+                 catalog.Artifacts.MiniIso.Uefi,
+-                "gaslux-installer-uefi.iso");
++                isoPrefix + "-installer-uefi.iso");
+             ValidateArtifact(catalog.Artifacts.Support.Aria2Archive, "aria2-64.zip");
+             ValidateArtifact(
+                 catalog.Artifacts.Support.Ext4Driver,
+@@ -310,18 +319,13 @@ namespace Libertix.Installation
+         internal static void ValidatePublishedArtifactOrigins(DistributionCatalogArtifactsJson artifacts)
+         {
+             const string releaseBase = "https://github.com/LMhdez/gaslux/releases/download/";
+-            const string wpfPrefix = "GASLUX-";
+-            const string wpfSuffix = "-windows-x64.zip";
+-            if (!artifacts.Wpf.FileName.StartsWith(wpfPrefix, StringComparison.Ordinal) ||
+-                !artifacts.Wpf.FileName.EndsWith(wpfSuffix, StringComparison.Ordinal) ||
+-                artifacts.Wpf.FileName.Length <= wpfPrefix.Length + wpfSuffix.Length)
++            Match archive = ReleaseArchive.Match(artifacts.Wpf.FileName ?? string.Empty);
++            if (!archive.Success)
+             {
+                 throw new InvalidDataException(
+-                    "Executable artifacts in the signed catalogue must use the GASLUX release naming contract.");
++                    "Executable artifacts in the signed catalogue must use a recognized release naming contract.");
+             }
+-            string tag = artifacts.Wpf.FileName.Substring(
+-                wpfPrefix.Length,
+-                artifacts.Wpf.FileName.Length - wpfPrefix.Length - wpfSuffix.Length);
++            string tag = archive.Groups["tag"].Value;
+             string expectedPrefix = releaseBase + tag + "/";
+             if (string.IsNullOrWhiteSpace(tag) ||
+                 !string.Equals(artifacts.Wpf.Url, expectedPrefix + artifacts.Wpf.FileName, StringComparison.Ordinal) ||
+@@ -340,9 +344,7 @@ namespace Libertix.Installation
+                 artifact?.FileName == "Libertix-wpf.zip" &&
+                 artifact.Url == "https://github.com/ekimiateam/libertix/releases/download/0.1/Libertix-wpf.zip";
+             if (artifact == null ||
+-                (!isDevelopmentPlaceholder && !Regex.IsMatch(
+-                    artifact.FileName ?? string.Empty,
+-                    "^GASLUX-(?:[0-9a-f]{7}|(?:0|[1-9][0-9]*)(?:\\.(?:0|[1-9][0-9]*)){1,2}(?:-[0-9A-Za-z.-]+)?)-windows-x64\\.zip$")) ||
++                (!isDevelopmentPlaceholder && !ReleaseArchive.IsMatch(artifact.FileName ?? string.Empty)) ||
+                 string.IsNullOrWhiteSpace(artifact.Url) ||
+                 !artifact.Url.EndsWith("/" + artifact.FileName, StringComparison.Ordinal) ||
+                 !Regex.IsMatch(artifact.Sha256 ?? string.Empty, "^[0-9a-fA-F]{64}$") ||
+diff --git a/Libertix.Tests/RuntimeContractTests.cs b/Libertix.Tests/RuntimeContractTests.cs
+index 3e8cae60..bdadc034 100644
+--- a/Libertix.Tests/RuntimeContractTests.cs
++++ b/Libertix.Tests/RuntimeContractTests.cs
+@@ -138,15 +138,15 @@ namespace Libertix.Tests
+             FilepoolConfig filepool = FilepoolConfig.ForBuild(build);
+ 
+             Assert.AreEqual(
+-                "https://lmhdez.github.io/gaslux/main/catalog.json",
++                "https://lmhdez.github.io/gaslux/main/v2/catalog.json",
+                 filepool.CatalogUrl);
+             Assert.AreEqual(
+-                "https://lmhdez.github.io/gaslux/main/releases.json",
++                "https://lmhdez.github.io/gaslux/main/v2/releases.json",
+                 filepool.ReleasesUrl);
+             Assert.IsTrue(filepool.RequiresCatalogSignature);
+             Assert.IsFalse(filepool.IsDevelopmentMode);
+             Assert.AreEqual(
+-                "https://lmhdez.github.io/gaslux/main/catalog.json.sig",
++                "https://lmhdez.github.io/gaslux/main/v2/catalog.json.sig",
+                 filepool.CatalogSignatureUrl);
+             Assert.IsTrue(build.RequiresPublishedVersionCheck);
+             Assert.IsFalse(build.AllowsDevelopmentFilepoolOverride);
+@@ -161,7 +161,7 @@ namespace Libertix.Tests
+             Assert.AreEqual("dev", build.Channel);
+             Assert.AreEqual("a881918", build.ReleaseTag);
+             Assert.AreEqual(
+-                "https://lmhdez.github.io/gaslux/dev/catalog.json",
++                "https://lmhdez.github.io/gaslux/dev/v2/catalog.json",
+                 filepool.CatalogUrl);
+             Assert.IsTrue(filepool.RequiresCatalogSignature);
+             Assert.IsFalse(filepool.IsDevelopmentMode);
+@@ -298,6 +298,43 @@ namespace Libertix.Tests
+             Assert.AreEqual("0.1", metadata.Latest.Version);
+         }
+ 
++        [DataTestMethod]
++        [DataRow("Libertix-abcdef0.zip", "libertix", "libertix", "abcdef0", true)]
++        [DataRow("GASLUX-abcdef0-windows-x64.zip", "gaslux", "gaslux", "abcdef0", true)]
++        [DataRow("Libertix-0.5.zip", "libertix", "libertix", "0.5", true)]
++        [DataRow("GASLUX-0.5-windows-x64.zip", "gaslux", "gaslux", "0.5", true)]
++        [DataRow("Libertix-abcdef0.zip", "gaslux", "gaslux", "abcdef0", false)]
++        [DataRow("GASLUX-abcdef0-windows-x64.zip", "gaslux", "libertix", "abcdef0", false)]
++        [DataRow("libertix-abcdef0.zip", "libertix", "libertix", "abcdef0", false)]
++        [DataRow("GASLUX-abcdef0.zip", "gaslux", "gaslux", "abcdef0", false)]
++        [DataRow("Libertix-abcdef0.zip", "libertix", "libertix", "fedcba9", false)]
++        public void TransitionCatalogueRequiresAnExactCoherentRelease(
++            string archive, string biosPrefix, string uefiPrefix, string linuxTag, bool accepted)
++        {
++            string path = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "TestData", "catalog.json");
++            var catalog = JsonSerializer.Deserialize<DistributionCatalogJson>(File.ReadAllText(path));
++            const string release = "https://github.com/LMhdez/gaslux/releases/download/";
++            string windowsTag = archive.Contains("0.5") ? "0.5" : "abcdef0";
++            catalog.Artifacts.Wpf.FileName = archive;
++            catalog.Artifacts.Wpf.Url = release + windowsTag + "/" + archive;
++            catalog.Artifacts.MiniIso.Bios.FileName = biosPrefix + "-installer-bios.iso";
++            catalog.Artifacts.MiniIso.Uefi.FileName = uefiPrefix + "-installer-uefi.iso";
++            catalog.Artifacts.MiniIso.Bios.Url = release + linuxTag + "/" + catalog.Artifacts.MiniIso.Bios.FileName;
++            catalog.Artifacts.MiniIso.Uefi.Url = release + linuxTag + "/" + catalog.Artifacts.MiniIso.Uefi.FileName;
++            byte[] bytes = System.Text.Encoding.UTF8.GetBytes(JsonSerializer.Serialize(catalog));
++            var parse = typeof(DistributionCatalogLoader).GetMethod("ParseCatalog",
++                System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic);
++            Action verify = () => DistributionCatalogLoader.ValidatePublishedArtifactOrigins(
++                ((DistributionCatalogJson)parse.Invoke(null, new object[] { bytes, false })).Artifacts);
++            if (accepted)
++                verify();
++            else if (windowsTag != linuxTag)
++                Assert.ThrowsException<InvalidDataException>(verify);
++            else
++                Assert.IsInstanceOfType<InvalidOperationException>(
++                    Assert.ThrowsException<System.Reflection.TargetInvocationException>(verify).InnerException);
++        }
++
+         [DataTestMethod]
+         [DataRow("https://github.com/LMhdez/gaslux/releases/download/abcdef0/", true)]
+         [DataRow("https://github.com/ekimiateam/libertix/releases/download/abcdef0/", false)]
+diff --git a/auto_tests/tests/test_installation_guards.py b/auto_tests/tests/test_installation_guards.py
+index c7dc8802..5c927c11 100644
+--- a/auto_tests/tests/test_installation_guards.py
++++ b/auto_tests/tests/test_installation_guards.py
+@@ -4539,7 +4539,8 @@ def test_release_metadata_is_generated_signed_and_isolated_by_channel() -> None:
+     assert "gh auth setup-git --hostname github.com" in workflow
+     assert "release-metadata/catalog.json" in workflow
+     assert "release-metadata/releases.json" in workflow
+-    assert 'install -d -m 0755 "$repository/$channel"' in pages
++    assert 'publication_path="$channel/v2"' in pages
++    assert 'git -C "$repository" add -- "$publication_path"' in pages
+     assert "gaslux-pages-stage-" in workflow
+     assert "--verify --public-key" in pages
+     assert "gaslux-main-publisher" in workflow
+diff --git a/docs/RELEASES.md b/docs/RELEASES.md
+index 29c95051..1c7b8f30 100644
+--- a/docs/RELEASES.md
++++ b/docs/RELEASES.md
+@@ -65,15 +65,24 @@ bash iso-tools/publish-release-pages.sh "$CHANNEL" "$COMMIT" "$STAGED" "$PAGES_W
+ ```
+ 
+ The script verifies both signatures with the embedded catalogue key, checks the
+-channel and source revision and verifies all four support files. It refuses to replace
+-a newer or unrelated channel. Configure GitHub Pages to deploy from the root of
+-`gh-pages` if branch publication does not configure it automatically. Compare the
+-eight served files with the staged bundle before running the independent protected
+-lifecycle for the same source revision.
++channel and source revision, and verifies all four support files. It writes the eight
++files under `/<channel>/v2/`, refusing to replace a newer or unrelated release
++(including the legacy channel's release on first publication). Existing
++`/<channel>/` manifests, signatures and support files are untouched. Configure
++GitHub Pages to deploy from the root of `gh-pages` and compare all eight served
++v2 files with the staged bundle before running the protected lifecycle.
++
++Publish and verify v2 before distributing links to the new client. Older clients
++keep using the legacy signed endpoint and existing legacy release assets; do not
++replace those manifests with branded filenames or delete those assets during
++the transition. The new loader accepts either complete filename generation
++under the same signature, hash, and release-origin rules; it does not fall back
++to an older endpoint on a fetch or verification failure. Neither channel changes
++its signed schema version or public key. Retiring v1 is a separate decision.
+ 
+ ## Runtime behavior
+ 
+-A stamped dev executable reads `https://lmhdez.github.io/gaslux/dev/catalog.json`, verifies
++A stamped v2 dev executable reads `https://lmhdez.github.io/gaslux/dev/v2/catalog.json`, verifies
+ its signature and downloads its mini-ISO from the release tagged with its SHA. It does not fetch
+ `releases.json` and never blocks because a newer dev commit exists.
+ 
+@@ -86,7 +95,7 @@ Both Pages channels also contain `aria2-64.zip`, `ext4-win-driver.exe`, `grldr`
+ GASLUX verifies each support file against the SHA-256 embedded in its versioned artifact catalogue
+ before using it. Support files are deliberately not attached to GitHub Releases.
+ 
+-A stable executable first downloads and verifies `/main/releases.json` and its signature. It starts
++A v2 stable executable first downloads and verifies `/main/v2/releases.json` and its signature. It starts
+ only when `latest.version` exactly matches its embedded version. Otherwise it shows a translated
+ blocking message and offers to open the current GitHub Release. It then verifies the signed main
+ distribution catalogue before trusting any URL or checksum.
+diff --git a/iso-tools/Test-CatalogueGenerations.ps1 b/iso-tools/Test-CatalogueGenerations.ps1
+new file mode 100644
+index 00000000..006d71bc
+--- /dev/null
++++ b/iso-tools/Test-CatalogueGenerations.ps1
+@@ -0,0 +1,61 @@
++#requires -Version 5.1
++param(
++    [Parameter(Mandatory)][string]$Runtime,
++    [Parameter(Mandatory)][string]$LegacyCatalog,
++    [Parameter(Mandatory)][string]$BrandedCatalog,
++    [Parameter(Mandatory)][string]$PublicKey,
++    [switch]$LegacyClient
++)
++
++$ErrorActionPreference = 'Stop'
++$runtimePath = (Resolve-Path -LiteralPath $Runtime).Path
++$stem = Join-Path (Split-Path -Parent $runtimePath) ("CatalogueGenerationProbe-" + [Guid]::NewGuid().ToString("N"))
++$source = @'
++using System;
++using System.IO;
++using System.Reflection;
++using Libertix.Installation;
++using Libertix.Models;
++
++internal static class CatalogueGenerationProbe
++{
++    private static void Main(string[] args)
++    {
++        const BindingFlags methods = BindingFlags.Static | BindingFlags.NonPublic;
++        var parse = typeof(DistributionCatalogLoader).GetMethod("ParseCatalog", methods);
++        var origins = typeof(DistributionCatalogLoader).GetMethod("ValidatePublishedArtifactOrigins", methods);
++        for (int i = 0; i < 2; ++i)
++        {
++            string path = args[i];
++            byte[] bytes = File.ReadAllBytes(path);
++            DistributionCatalogTrust.Verify(bytes, File.ReadAllText(path + ".sig"), args[2]);
++            bool reject = i == 1 && args[3] == "legacy";
++            var parseArgs = parse.GetParameters().Length == 1
++                ? new object[] { bytes } : new object[] { bytes, false };
++            DistributionCatalogJson catalog;
++            try { catalog = (DistributionCatalogJson)parse.Invoke(null, parseArgs); }
++            catch (TargetInvocationException error)
++            {
++                if (!reject || !(error.InnerException is InvalidOperationException)) throw;
++                Console.WriteLine("Legacy loader rejected the signed branded catalogue.");
++                continue;
++            }
++            if (reject) throw new InvalidDataException("Legacy loader accepted branded names.");
++            origins.Invoke(null, new object[] { catalog.Artifacts });
++            Console.WriteLine("Verified and accepted catalogue: " + path);
++        }
++    }
++}
++'@
++
++try {
++    [IO.File]::WriteAllText("$stem.cs", $source)
++    & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:exe "/reference:$runtimePath" "/out:$stem.exe" "$stem.cs"
++    if ($LASTEXITCODE) { throw 'Catalogue generation probe did not compile.' }
++    Copy-Item -LiteralPath "$runtimePath.config" -Destination "$stem.exe.config"
++    $mode = if ($LegacyClient) { 'legacy' } else { 'transition' }
++    & "$stem.exe" (Resolve-Path -LiteralPath $LegacyCatalog).Path (Resolve-Path -LiteralPath $BrandedCatalog).Path (Resolve-Path -LiteralPath $PublicKey).Path $mode
++    if ($LASTEXITCODE) { throw "Catalogue generation probe failed: $LASTEXITCODE." }
++} finally {
++    Remove-Item -LiteralPath "$stem.cs","$stem.exe","$stem.exe.config" -ErrorAction SilentlyContinue
++}
+diff --git a/iso-tools/publish-release-pages.sh b/iso-tools/publish-release-pages.sh
+index b70dc587..adbfb903 100644
+--- a/iso-tools/publish-release-pages.sh
++++ b/iso-tools/publish-release-pages.sh
+@@ -10,6 +10,7 @@ public_key=${6:-Scripts/config/Libertix.CatalogPublicKey.xml}
+ 
+ [[ "$channel" = dev || "$channel" = main ]]
+ [[ "$source_commit" =~ ^[0-9a-f]{40}$ ]]
++publication_path="$channel/v2"
+ if [[ $# -ne 5 && ! -d "$remote" ]]; then
+   echo "An isolated verification key is accepted only with a local Git remote" >&2
+   exit 1
+@@ -26,7 +27,10 @@ heads="$(git -C "$repository" ls-remote --heads "$remote" refs/heads/gh-pages)"
+ if [[ -n "$heads" ]]; then
+   git -C "$repository" fetch --depth=1 "$remote" refs/heads/gh-pages
+   git -C "$repository" switch --detach FETCH_HEAD
+-  existing="$repository/$channel/releases.json"
++  existing="$repository/$publication_path/releases.json"
++  if [[ ! -f "$existing" ]]; then
++    existing="$repository/$channel/releases.json"
++  fi
+   if [[ -f "$existing" ]]; then
+     previous="$(jq -er '.latest.commit | select(test("^[0-9a-f]{40}$"))' "$existing")"
+     git merge-base --is-ancestor "$previous" "$source_commit" || {
+@@ -36,14 +40,14 @@ if [[ -n "$heads" ]]; then
+   fi
+ fi
+ 
+-install -d -m 0755 "$repository/$channel"
++install -d -m 0755 "$repository/$publication_path"
+ for file in aria2-64.zip ext4-win-driver.exe grldr grldr.mbr; do
+-  install -m 0644 "$repository-verified-support/$file" "$repository/$channel/$file"
++  install -m 0644 "$repository-verified-support/$file" "$repository/$publication_path/$file"
+ done
+ for file in catalog.json catalog.json.sig releases.json releases.json.sig; do
+-  install -m 0644 "$metadata/$file" "$repository/$channel/$file"
++  install -m 0644 "$metadata/$file" "$repository/$publication_path/$file"
+ done
+-git -C "$repository" add -- "$channel"
++git -C "$repository" add -- "$publication_path"
+ if ! git -C "$repository" diff --cached --quiet; then
+   git -C "$repository" -c user.name='github-actions[bot]' \
+     -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \

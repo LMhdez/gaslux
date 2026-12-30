@@ -1,0 +1,121 @@
+#770 comparative Windows validation, 2026-12-30 UTC
+
+Original candidate b0faf1766150908c4575004f61f3ceef973f5428
+Exact main baseline d6bc1a8075dbfe5ad3b132c93e45267e52587caa
+Two-parent local merge 080033997f442837d0cb706ebf1de6050aecdcc4
+Local test/doc fix 1c63e03b639702d0cf86790ef38546da4b1b06a9
+Remote #770 remained at b0faf176; no push, CI dispatch, or release.
+
+Reviewer artifact: .phase3-770-review.patch applies after the local merge.
+SHA-256: 3204f28cd64ad89a8882336b7cbc92922a0e99bba2b9644880d91f41017c722b
+git diff --check and git apply --reverse --check passed.
+
+Commands (in each owned worktree)
+  & "$tools\dotnet\dotnet.exe" msbuild .\Libertix.sln /restore /m /p:Configuration=Release '/p:Platform=Any CPU' "/p:TargetFrameworkRootPath=$ref" "/p:CustomAfterMicrosoftCommonTargets=$hook" /p:GenerateResourceMSBuildArchitecture=CurrentArchitecture /p:GenerateResourceUsePreserializedResources=true /v:minimal
+  & $vs.FullName .\Libertix.Tests\bin\Release\Libertix.Tests.dll '/Logger:console;verbosity=normal' "/TestAdapterPath:$adapter"
+  Import-Module Pester -MinimumVersion 5.7.1 -Force
+  Invoke-Pester -Path './PowerShell.Tests' -PassThru -Output Detailed
+
+$tools is phase2-package-770-b0faf176\.phase2-build-temp (portable SDK 8.0.428).
+$ref and $hook are net48\build and portable.targets under that path.
+$vs is Microsoft.TestPlatform desktop 17.12.0; $adapter is MSTest 3.6.4 net462.
+Windows PowerShell 5.1 Scripts parser preceded Pester. Each command used the
+same locally available fallbacks; Visual Studio vswhere remains unavailable.
+
+VSTest
+  Main: 312 passed, 26 failed, 338 total.
+  Original candidate: 313 passed, 27 failed, 340 total.
+  Merged/fixed candidate: 314 passed, 26 failed, 340 total.
+Only the original candidate failed StartupOptionsRejectUnknownArguments;
+the sole #770-specific VSTest regression was an obsolete test assertion.
+Post-fix it passes; exact case-driven failure sets main/merged are identical.
+
+Shared failure classes (26 tests):
+  14: access denied creating test fixtures in C:\WINDOWS, including
+      InstalledLinuxRecoveryRejectsMultipleSuccessfulTransactions and the
+      HiddenHost/ProtectedPayload/capability/permission suite cases.
+   8: DirectoryNotFoundException on 270-character recovery fixture paths,
+      including UEFI archive, uninstall, resume, and five invalid-proof cases.
+   2: RecoveryCodeUpgradePreservesOriginalCodeAndInstallationRecords, BIOS
+      and UEFI, rejected privileged paths owned by an untrusted local SID.
+   2: InstalledLinuxRecoveryRequiresACompleteVerifiedArchive (BIOS) and
+      InstalledLinuxRecoveryOffersToFinishAfterLedgerRollback both reported
+      Blocked rather than Available. Exact subcause not isolated; reproduced
+      on main and both candidates.
+Shared VSTest cases by failure signature:
+  C:\WINDOWS access denied:
+    InstalledLinuxRecoveryRejectsMultipleSuccessfulTransactions
+    HiddenHostAcceptsOriginalCodeAndRejectsAnAlteredModule (all 3 payload cases)
+    HiddenHostRejectsUnknownCodeAndOutsideScripts
+    ProtectedPayloadRejectsUserWriteAccessWithoutChangingPermissions
+    CapabilitiesDoNotAuthorizeOrdinaryUsers
+    PermissionConsentIsExplicitAndNotPersistent
+    RepairsExistingPermissionsAfterConsent
+    ProtectedDirectoryRejectsJunctionsWithoutTouchingTheirTarget
+    RepairsOwnedDirectoryBeforeWarning
+    GroupsPermissionWarnings
+    RepairKeepsUnsafeParentWarning
+    MigratesLegacyAdminPermissions
+  270-character fixture path:
+    InstalledLinuxRecoveryRequiresACompleteVerifiedArchive (UEFI)
+    UninstallRejectsRecoveryRecordsWritableByStandardUsers (UEFI)
+    InstalledLinuxRecoveryOffersToResumeAnInterruptedRollback
+    InstalledLinuxRecoveryBlocksIncompleteOrAlteredProofs (all 5 variants)
+  Untrusted privileged path owner:
+    RecoveryCodeUpgradePreservesOriginalCodeAndInstallationRecords (BIOS, UEFI)
+  Blocked rather than Available:
+    InstalledLinuxRecoveryRequiresACompleteVerifiedArchive (BIOS)
+    InstalledLinuxRecoveryOffersToFinishAfterLedgerRollback
+Exact variants and stack traces are in the local .phase3-vstest.log files;
+original evidence in .phase2-vstest.log.
+
+Pester
+  Main: 764 passed, 13 failed, 777 total.
+  Original candidate: 762 passed, 15 failed, 777 total.
+  Merged/fixed candidate: 764 passed, 13 failed, 777 total.
+Main and merged failure sets match (including the same 5 tests in the failed
+NTFS BeforeAll container). The two original candidate-only timing cases both
+passed on the merged candidate and use identical fixture and module bytes on
+main and original #770. The original run reported the 2-second parent timeout
+instead of inherited-pipe detection and measured 4.33 seconds against a
+3-second assertion for the hung taskkill stub. No product change was made.
+A focused `Invoke-Pester -Path './PowerShell.Tests/ProcessSafety.Tests.ps1'
+-PassThru -Output Detailed` rerun then passed all 11 on unchanged original
+#770. Main's focused rerun passed 10/11: the inherited-pipe case reached its
+expected exception but failed the child PID-file timing assertion. This
+independently demonstrates the timing case is not specific to #770.
+
+Shared Pester failures by cause:
+  D: does not exist:
+    accepts consistent Windows paths on a non-C system drive
+    looks for shortcuts at the actual paths using literal filenames
+    does not return missing shortcuts
+    checks the actual registered profile instead of C Users
+    fails when a relocated profile lacks its shortcut
+    never accepts a shortcut for a different Linux account
+  Raw NTFS volume could not be opened in BeforeAll:
+    queries the native NTFS volume without truncating its serial
+    preserves the high bit and little-endian byte order
+    refuses a truncated native reply
+    refuses a missing serial
+    refuses a device path instead of an explicit local drive
+  274-character nested recovery fixture path could not be opened:
+    archives and restores every pre-existing preferred-path destination
+  Access denied on offline profile fixture:
+    reads an existing offline profile hive without changing its bytes
+
+Pester logs and candidate's structured .phase3-pester-failures.json are local.
+
+ISO classification
+  LIBERTIXISO is the shared installation-media policy ID written into
+  the ISO9660 PVD via xorriso -V, distinct from Windows staging labels and
+  branding. Source search found no GRUB/live search for this literal:
+  live context checks its mounted medium paths or scans for the separate
+  staging label. Retained the technical policy ID, documented in RELEASES.
+  No ISO rebuild or boot claimed for the test/doc-only follow-up.
+
+UI
+  No UI launch, title reading, or screenshot. Standalone manifest requires
+  elevation, and opening the main window first requires startup admission,
+  including the app's protected-path and version checks. No elevated prompt,
+  startup/preflight action, policy bypass, or window-manager workaround.

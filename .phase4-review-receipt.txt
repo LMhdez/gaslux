@@ -1,0 +1,76 @@
+GASLUX #770 — AC-04, AC-05, AC-14 — 2026-12-30 UTC
+
+Reviewed 1c63e03b639702d0cf86790ef38546da4b1b06a9 was fast-forwarded as
+LMhdez. The PR API briefly returned the old SHA immediately after push;
+the Git ref and PR API subsequently both returned the new exact SHA.
+Evidence: https://github.com/LMhdez/gaslux/pull/770#issuecomment-8205325004
+The server reported the authorized owner bypass for the PR head ref.
+Main d6bc1a8075dbfe5ad3b132c93e45267e52587caa was not touched.
+FULL Mint run 52649430331 was in progress at the final check. No merge
+requested, production published, or CI dispatched; remote PR review required.
+
+AC-04: .phase4-ac04-catalogue.patch
+SHA256 c22d5de80b5a92949b6045a0874528ff2488373674615f8eda41a8e1d30385db
+Partition official metadata routes by /dev/v2 and /main/v2, including
+releases.json and relative hashed support assets. Publisher preserves root
+v1 manifests/signatures/assets and verifies both signatures before publishing.
+Existing ancestry/no-force/no-clobber guards remain. On first v2 publication
+the source must also be equal to or descend from the existing v1 source.
+New strict filename acceptance is generation-coherent (no mixed families),
+case-sensitive, and uses the same GitHub release tag/origin, hashes, sizes and
+signed payload checks. Existing development-only archive placeholder remains
+explicit. No try-v1 retry on failed fetch or signature, no key/schema change,
+no old release asset rewrites. The #726 eligibility gate is untouched.
+Publish/verify v2 before sharing new client download links. Legacy routes are
+preserved, not backfilled; a channel previously absent stays absent until the
+owner explicitly supplies trusted legacy material. Legacy dev retains its
+existing downloads. Legacy stable freeze does not auto-advertise a new version.
+
+Build: portable .NET SDK 8.0.428/MSBuild 17.11.71, same worktree-local reference
+setup as `.phase3-770-evidence.txt`. VSTest 17.12.0 used Release DLL and
+MSTest adapter 3.6.4:
+  /TestCaseFilter:FullyQualifiedName~RuntimeContractTests|FullyQualifiedName~HttpCatalogTests
+  Result: 61/61.
+  python -B -m pytest -q auto_tests\tests\test_installation_guards.py -k 'release_metadata_is_generated_signed or published_artifacts_are_traceable'
+  Result: 2 passed.
+  Git Bash: bash -n iso-tools/publish-release-pages.sh
+  Result: pass.
+  .\iso-tools\Test-CatalogueGenerations.ps1 -LegacyCatalog .phase4-catalogues\legacy.json -BrandedCatalog .phase4-catalogues\branded.json -PublicKey .phase4-catalogues\public.xml -Runtime ..\phase3-main-770-baseline\bin\Release\Libertix.exe -LegacyClient
+  Exact pre-branding compiler output accepted the signed legacy-form fixture
+  and rejected the independently signature-verified branded fixture.
+  Repeated with -Runtime .\bin\Release\GASLUX.exe (no -LegacyClient):
+  new compiled loader accepted both. Both fixtures use one in-memory lab RSA
+  key; the legacy fixture is a filename/URL transformation, not evidence that
+  those URLs were served or that any old release asset was downloaded.
+  Git Bash with verified lab metadata: publish-release-pages.sh dev
+  b0faf1766150908c4575004f61f3ceef973f5428 <metadata> <new checkout>
+  <task-owned local bare Git remote> <lab public key>
+  Result: compared all 8 v2 files byte-for-byte with staged metadata.
+  The seeded v1 tree at the old path was unchanged and a second replay left
+  the same GH Pages ref SHA. No external Git remote used for the replay.
+
+AC-05: .phase4-ac05-offscreen.patch
+SHA256 0509690cdaa87a9b6d93a626599862550858bd70882d3edd900a4fd05fa8dfaf
+  .\iso-tools\Render-BrandingPreview.ps1 -Runtime .\bin\Release\GASLUX.exe -Output .phase4-branding.png
+  Result: 1070x630 PNG, SHA256
+  8c15020c465deb16c79d3ebc3b0a4d505dc2867fe2b6bf10c0623cc3d2eef64d
+  Actual compiled Welcome view and app resource dictionaries, composed with
+  MainWindow.xaml chrome-free layout and rendered into RenderTargetBitmap.
+  Preview visibly shows "Welcome to GASLUX!" and the source XAML Title is
+  GASLUX. No elevated installer, native window chrome, startup or preflight.
+
+AC-14: .phase4-reference-inventory.tsv
+SHA256 649aeb52ef4c3b885b05dbb2b26bd76dc3b5825bf0d1d45c7f016f89197bf47f
+Scope: case-insensitive tracked text lines, paths and raw binary-hit paths for
+`libertix|ekimia|freebuff`; 6,746 lines, 6,876 total entries. A line can contain
+multiple hits; classification is per line; historical binary image lettering,
+third-party files not in Git, and external sites are not searched. Path,
+symbol and protocol classifications are heuristic; 88 entries are explicitly
+marked for manual review rather than assigned a false certainty. Five clearly
+public candidates remain in the live console banners/diagnostic, GitHub issue
+template and maintenance instructions. Upstream credit, signed legacy filenames,
+fixture references, and transaction/firmware identifiers (including distinct
+LIBERTIXISO and LIBERTIXSTG) are not candidates for blanket rename.
+
+Both patches are against 1c63e03b and passed git diff --check and reverse
+git apply --check. No proposed follow-up was committed or pushed.

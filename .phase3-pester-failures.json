@@ -1,0 +1,67 @@
+﻿[
+    {
+        "Name":  "accepts consistent Windows paths on a non-C system drive",
+        "ExpandedPath":  "Installation plan contract.accepts consistent Windows paths on a non-C system drive",
+        "Failure":  "Expected no exception to be thrown, but an exception \"Cannot find drive. A drive with the name \u0027D\u0027 does not exist.\" was thrown from C:\\Users\\lhernandez\\Escola\\Gaslux\\phase3-merge-770-candidate\\Scripts\\modules\\Libertix.InstallationPlan.psm1:948 char:37\r\n    + ... wordHashPath = Join-Path ([string]$recoveryRoot) \"account-secret.env\"\r\n    +                    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~."
+    },
+    {
+        "Name":  "queries the native NTFS volume without truncating its serial",
+        "ExpandedPath":  "NTFS source identity retains all 64 bits.queries the native NTFS volume without truncating its serial",
+        "Failure":  ""
+    },
+    {
+        "Name":  "preserves the high bit and little-endian byte order",
+        "ExpandedPath":  "NTFS source identity retains all 64 bits.preserves the high bit and little-endian byte order",
+        "Failure":  ""
+    },
+    {
+        "Name":  "refuses a truncated native reply",
+        "ExpandedPath":  "NTFS source identity retains all 64 bits.refuses a truncated native reply",
+        "Failure":  ""
+    },
+    {
+        "Name":  "refuses a missing serial",
+        "ExpandedPath":  "NTFS source identity retains all 64 bits.refuses a missing serial",
+        "Failure":  ""
+    },
+    {
+        "Name":  "refuses a device path instead of an explicit local drive",
+        "ExpandedPath":  "NTFS source identity retains all 64 bits.refuses a device path instead of an explicit local drive",
+        "Failure":  ""
+    },
+    {
+        "Name":  "archives and restores every pre-existing preferred-path destination",
+        "ExpandedPath":  "Preferred Windows boot path transaction.archives and restores every pre-existing preferred-path destination",
+        "Failure":  "Exception calling \"Copy\" with \"3\" argument(s): \"Could not find a part of the path \u0027C:\\Users\\lhernandez\\Escola\\Gaslux\\phase2-package-770-b0faf176\\.phase2-build-temp\\62eedaf9-7d3d-40dc-8534-350ff2597454\\1a89d2541e8e499f893014bae8d64280\\recovery\\preferred-boot-path\\original-files\\.preexisting-bootmgfw.libertix-windows.efi.3d4c1d3cc68e4ba2a1be07bf43362a7c.tmp\u0027.\""
+    },
+    {
+        "Name":  "looks for shortcuts at the actual paths using literal filenames",
+        "ExpandedPath":  "Windows sharing profile locations.looks for shortcuts at the actual paths using literal filenames",
+        "Failure":  "Cannot find drive. A drive with the name \u0027D\u0027 does not exist."
+    },
+    {
+        "Name":  "does not return missing shortcuts",
+        "ExpandedPath":  "Windows sharing profile locations.does not return missing shortcuts",
+        "Failure":  "Cannot find drive. A drive with the name \u0027D\u0027 does not exist."
+    },
+    {
+        "Name":  "reads an existing offline profile hive without changing its bytes",
+        "ExpandedPath":  "Native directory and profile lookup.reads an existing offline profile hive without changing its bytes",
+        "Failure":  "Exception calling \"ReadProfile\" with \"2\" argument(s): \"Access to the path \u0027C:\\Users\\lhernandez\\Escola\\Gaslux\\phase2-package-770-b0faf176\\.phase2-build-temp\\Libertix-profile-f46195d37cdb4bccb83e6e89a792beb1\u0027 is denied.\""
+    },
+    {
+        "Name":  "checks the actual registered profile instead of C Users",
+        "ExpandedPath":  "Independent shortcut evidence for relocated profiles.checks the actual registered profile instead of C Users",
+        "Failure":  "Cannot find drive. A drive with the name \u0027D\u0027 does not exist."
+    },
+    {
+        "Name":  "fails when a relocated profile lacks its shortcut",
+        "ExpandedPath":  "Independent shortcut evidence for relocated profiles.fails when a relocated profile lacks its shortcut",
+        "Failure":  "Expected an exception with message like \u0027*missing*\u0027 to be thrown, but the message was \u0027Cannot find drive. A drive with the name \u0027D\u0027 does not exist.\u0027. from line:14 char:17\r\n    + ...     $path = Join-Path $profileDirectory \"Links\\Linux_${LinuxUsername} ...\r\n    +                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~"
+    },
+    {
+        "Name":  "never accepts a shortcut for a different Linux account",
+        "ExpandedPath":  "Independent shortcut evidence for relocated profiles.never accepts a shortcut for a different Linux account",
+        "Failure":  "Expected an exception with message like \u0027*missing*\u0027 to be thrown, but the message was \u0027Cannot find drive. A drive with the name \u0027D\u0027 does not exist.\u0027. from line:14 char:17\r\n    + ...     $path = Join-Path $profileDirectory \"Links\\Linux_${LinuxUsername} ...\r\n    +                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~"
+    }
+]
