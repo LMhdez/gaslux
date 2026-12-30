@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -49,7 +50,10 @@ class CompactOvmfTargetTests(unittest.TestCase):
             real = root / "real"
             real.mkdir()
             alias = root / "alias"
-            alias.symlink_to(real, target_is_directory=True)
+            try:
+                alias.symlink_to(real, target_is_directory=True)
+            except (OSError, NotImplementedError) as exc:
+                self.skipTest(f"symlink creation unavailable: {exc}")
             with self.assertRaisesRegex(ValueError, "symlink"):
                 mod.trusted_parent(alias)
 
@@ -163,14 +167,99 @@ class CompactOvmfTargetTests(unittest.TestCase):
             base.write_bytes(b"owned")
             mod._owned_regular(base, root)
             alias = root / "alias.qcow2"
-            alias.symlink_to(base)
-            with self.assertRaisesRegex(ValueError, "unowned"):
-                mod._owned_regular(alias, root)
-            alias.unlink()
-            import os
-            os.link(base, alias)
+            try:
+                alias.symlink_to(base)
+            except (OSError, NotImplementedError):
+                pass
+            else:
+                with self.assertRaisesRegex(ValueError, "unowned"):
+                    mod._owned_regular(alias, root)
+                alias.unlink()
+            try:
+                os.link(base, alias)
+            except OSError as exc:
+                self.skipTest(f"hardlink creation unavailable: {exc}")
             with self.assertRaisesRegex(ValueError, "unowned"):
                 mod._owned_regular(base, root)
+
+    def test_restore_fixture_fails_closed_without_proven_isolation(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "vars.fd"
+            source.write_bytes(bytes(64 * 1024))
+            usage = type("Usage", (), {
+                "free": mod.RESTORE_FIXTURE_REQUIRED_BYTES + 1,
+            })()
+            with patch.object(mod.shutil, "disk_usage", return_value=usage), \
+                 patch.object(mod, "_run_qemu") as qemu, \
+                 self.assertRaisesRegex(RuntimeError, "same-UID isolation.*unproven"):
+                mod.prove_restore_fixture(root, source)
+            qemu.assert_not_called()
+            self.assertEqual(list(root.iterdir()), [source])
+
+    def test_restore_capacity_is_checked_before_fixture_writes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "vars.fd"
+            source.write_bytes(bytes(64 * 1024))
+            usage = type("Usage", (), {
+                "free": mod.RESTORE_FIXTURE_REQUIRED_BYTES - 1,
+            })()
+            with patch.object(mod, "_require_demonstrated_restore_isolation"), \
+                 patch.object(mod.shutil, "disk_usage", return_value=usage), \
+                 patch.object(mod, "_run_qemu") as qemu:
+                result = mod.prove_restore_fixture(root, source)
+            self.assertEqual(result["status"], "BLOCKED_STORAGE")
+            self.assertFalse(result["capacity_preflight_passed"])
+            self.assertEqual(result["evidence_level"], "NO_FIXTURE_WRITES")
+            self.assertFalse(result["lab_writer_admitted"])
+            qemu.assert_not_called()
+            self.assertEqual(list(root.iterdir()), [source])
+
+    def test_blocked_restore_preflight_fails_cli_gate(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            workspace = root / "workspace"
+            workspace.mkdir()
+            report = root / "report.json"
+            blocked = {
+                "status": "BLOCKED_STORAGE",
+                "capacity_preflight_passed": False,
+                "capacity_preflight_required_bytes": mod.RESTORE_FIXTURE_REQUIRED_BYTES,
+                "capacity_preflight_available_bytes": 1,
+                "lab_writer_admitted": False,
+                "evidence_level": "NO_FIXTURE_WRITES",
+            }
+            with patch("sys.argv", [
+                "compact_ovmf_target.py", "--workspace", str(workspace),
+                "--report", str(report), "--verify-restoration",
+                "--ovmf-vars", str(root / "vars.fd"),
+            ]), patch.object(mod, "prove_restore_fixture", return_value=blocked):
+                self.assertEqual(mod.main(), 2)
+            self.assertEqual(json.loads(report.read_text()), blocked)
+
+    def test_cleanup_refuses_replaced_workspace_directory(self):
+        if not hasattr(os, "O_DIRECTORY") or not hasattr(os, "O_NOFOLLOW"):
+            self.skipTest("descriptor-relative cleanup is POSIX-only")
+        with tempfile.TemporaryDirectory() as tmp:
+            parent = Path(tmp)
+            original = parent / "fixture"
+            original.mkdir()
+            metadata = original.stat()
+            directory_fd = os.open(original, os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                original.rmdir()
+                replacement = parent / "fixture"
+                replacement.mkdir()
+                marker = replacement / "preserve.txt"
+                marker.write_text("not owned by fixture")
+                with self.assertRaisesRegex(ValueError, "replaced fixture directory"):
+                    mod._cleanup_restore_workspace(
+                        parent, replacement.name, (metadata.st_dev, metadata.st_ino)
+                    )
+                self.assertEqual(marker.read_text(), "not owned by fixture")
+            finally:
+                os.close(directory_fd)
 
     def test_corrupt_qcow2_detected_as_raw_is_not_accepted_as_qcow2(self):
         with tempfile.TemporaryDirectory() as tmp:

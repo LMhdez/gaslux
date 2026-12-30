@@ -146,6 +146,14 @@ jobs:
           import json
           from pathlib import Path
           obj = json.loads(Path("evidence/compact-ovmf-restore.json").read_text())
+          if obj.get("status") == "BLOCKED_STORAGE":
+              raise SystemExit("BLOCKED_STORAGE: required restore fixture did not execute")
+          if obj.get("status") != "RESTORE_FIXTURE_VERIFIED":
+              raise SystemExit("Restore fixture did not reach verified status")
+          if (obj.get("capacity_preflight_passed") is not True or
+              obj.get("capacity_preflight_available_bytes", 0) <
+              obj.get("capacity_preflight_required_bytes", 1)):
+              raise SystemExit("Pre-write capacity check missing or invalid")
           for key in (
               "backing_chain_verified",
               "overlay_changed_without_baseline_mutation",
@@ -155,7 +163,6 @@ jobs:
               "foreign_backing_rejected",
               "symlink_swap_rejected",
               "interrupted_overlay_rejected",
-              "insufficient_capacity_rejected",
           ):
               if obj.get(key) is not True:
                   raise SystemExit(f"Private restore fixture failed: {key}")

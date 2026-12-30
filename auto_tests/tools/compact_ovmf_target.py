@@ -26,6 +26,7 @@ SNAPSHOT_GIB = 8
 RESERVE_GIB = 8
 MAX_PHYSICAL_BUDGET_GIB = 85
 MAX_BYTES = (1 << 63) - 1
+RESTORE_FIXTURE_REQUIRED_BYTES = 128 * 1024**2
 
 
 def trusted_parent(path: Path) -> Path:
@@ -40,7 +41,8 @@ def trusted_parent(path: Path) -> Path:
     if not stat.S_ISDIR(metadata.st_mode):
         raise ValueError("RUNNER_TEMP is not a directory")
     path = path.resolve(strict=True)
-    if str(path) == "/" or str(path).startswith("/dev/") or str(path) == "/dev":
+    if (path == Path(path.anchor) or str(path).startswith("/dev/")
+            or str(path) == "/dev"):
         raise ValueError("Cannot create a lab below root or host device directory")
     return path
 
@@ -148,9 +150,60 @@ def _hash_private_file(path: Path) -> str:
 
 def _owned_regular(path: Path, parent: Path) -> None:
     metadata = path.lstat()
+    owner_uid = getattr(metadata, "st_uid", None)
+    current_uid = getattr(os, "geteuid", lambda: None)()
     if (path.parent != parent or not stat.S_ISREG(metadata.st_mode)
-            or metadata.st_uid != os.getuid() or metadata.st_nlink != 1):
+            or (owner_uid is not None and current_uid is not None
+                and owner_uid != current_uid)
+            or metadata.st_nlink != 1):
         raise ValueError("unowned, aliased, or non-regular fixture image")
+
+
+def _require_demonstrated_restore_isolation() -> None:
+    raise RuntimeError(
+        "same-UID isolation for path-based QEMU operations is unproven; "
+        "restore fixture is disabled"
+    )
+
+
+def _cleanup_restore_workspace(
+    parent: Path, name: str, expected_identity: tuple[int, int]
+) -> None:
+    """Unlink only entries in the exact directory created by this fixture."""
+    directory_flag = getattr(os, "O_DIRECTORY", 0)
+    nofollow_flag = getattr(os, "O_NOFOLLOW", 0)
+    if not directory_flag or not nofollow_flag:
+        raise ValueError("safe descriptor-relative cleanup is unavailable")
+    parent_fd = os.open(parent, os.O_RDONLY | directory_flag | nofollow_flag)
+    try:
+        try:
+            before = os.stat(name, dir_fd=parent_fd, follow_symlinks=False)
+        except FileNotFoundError:
+            return
+        if (not stat.S_ISDIR(before.st_mode)
+                or (before.st_dev, before.st_ino) != expected_identity):
+            raise ValueError("refusing cleanup of a replaced fixture directory")
+        work_fd = os.open(
+            name, os.O_RDONLY | directory_flag | nofollow_flag, dir_fd=parent_fd
+        )
+        try:
+            opened = os.fstat(work_fd)
+            if (opened.st_dev, opened.st_ino) != expected_identity:
+                raise ValueError("fixture directory identity changed during cleanup")
+            for entry in os.listdir(work_fd):
+                item = os.stat(entry, dir_fd=work_fd, follow_symlinks=False)
+                if not (stat.S_ISREG(item.st_mode) or stat.S_ISLNK(item.st_mode)):
+                    raise ValueError("unexpected fixture cleanup entry type")
+                os.unlink(entry, dir_fd=work_fd)
+        finally:
+            os.close(work_fd)
+        after = os.stat(name, dir_fd=parent_fd, follow_symlinks=False)
+        if (not stat.S_ISDIR(after.st_mode)
+                or (after.st_dev, after.st_ino) != expected_identity):
+            raise ValueError("refusing to remove a replaced fixture directory")
+        os.rmdir(name, dir_fd=parent_fd)
+    finally:
+        os.close(parent_fd)
 
 
 def _run_qemu(args: list[str]) -> str:
@@ -207,8 +260,27 @@ def prove_restore_fixture(
     if (not source_vars.is_file() or not 64 * 1024 <= source_vars.stat().st_size
             <= 8 * 1024**2 or str(source_vars).startswith("/dev/")):
         raise ValueError("untrusted OVMF_VARS source")
+    available_bytes = shutil.disk_usage(parent).free
+    if available_bytes < RESTORE_FIXTURE_REQUIRED_BYTES:
+        return {
+            "schema": "gaslux-compact-restore-fixture-v1",
+            "status": "BLOCKED_STORAGE",
+            "capacity_preflight_passed": False,
+            "capacity_preflight_required_bytes": RESTORE_FIXTURE_REQUIRED_BYTES,
+            "capacity_preflight_available_bytes": available_bytes,
+            "disk_created": False,
+            "lab_writer_admitted": False,
+            "windows_guest_booted": False,
+            "mint_guest_installed": False,
+            "windows_recovery_verified": False,
+            "evidence_level": "NO_FIXTURE_WRITES",
+            "reason": "Insufficient measured capacity; no fixture writes were attempted.",
+        }
+    _require_demonstrated_restore_isolation()
     work = Path(tempfile.mkdtemp(prefix="gaslux-compact-restore-", dir=parent))
     os.chmod(work, 0o700)
+    work_metadata = work.stat()
+    work_identity = (work_metadata.st_dev, work_metadata.st_ino)
     baseline = work / "baseline.qcow2"
     overlay = work / "write-overlay.qcow2"
     firmware_base = work / "ovmf-vars-baseline.fd"
@@ -296,10 +368,12 @@ def prove_restore_fixture(
         incomplete = work / "interrupted.qcow2"
         incomplete.write_bytes(b"QFI\xfb" + bytes(32))
         _require_corrupt_image_rejected(incomplete, qemu_img=qemu_img)
-        if plan(available_bytes=0)["status"] != "BLOCKED_STORAGE":
-            raise ValueError("insufficient capacity incorrectly accepted")
         return {
             "schema": "gaslux-compact-restore-fixture-v1",
+            "status": "RESTORE_FIXTURE_VERIFIED",
+            "capacity_preflight_passed": True,
+            "capacity_preflight_required_bytes": RESTORE_FIXTURE_REQUIRED_BYTES,
+            "capacity_preflight_available_bytes": available_bytes,
             "source_commit": os.environ.get("GITHUB_SHA"),
             "github_run_id": os.environ.get("GITHUB_RUN_ID"),
             "runner_name": os.environ.get("RUNNER_NAME"),
@@ -318,7 +392,6 @@ def prove_restore_fixture(
             "foreign_backing_rejected": foreign_backing_rejected,
             "symlink_swap_rejected": symlink_rejected,
             "interrupted_overlay_rejected": True,
-            "insufficient_capacity_rejected": True,
             "quota_verified": False,
             "lab_writer_admitted": False,
             "windows_guest_booted": False,
@@ -329,7 +402,7 @@ def prove_restore_fixture(
     finally:
         if work.parent != parent or not work.name.startswith("gaslux-compact-restore-"):
             raise ValueError("refusing unexpected fixture cleanup target")
-        shutil.rmtree(work)
+        _cleanup_restore_workspace(parent, work.name, work_identity)
 
 
 def main() -> int:
@@ -356,9 +429,15 @@ def main() -> int:
         result = provision(parent)
     else:
         result = plan(available_bytes=shutil.disk_usage(parent).free)
-    args.report.parent.mkdir(parents=True, exist_ok=True)
-    args.report.write_text(json.dumps(result, indent=2, sort_keys=True) + "\n")
-    print(json.dumps(result, indent=2, sort_keys=True))
+    report_text = json.dumps(result, indent=2, sort_keys=True) + "\n"
+    if str(args.report) == "-":
+        print(report_text, end="")
+    else:
+        args.report.parent.mkdir(parents=True, exist_ok=True)
+        args.report.write_text(report_text)
+        print(report_text, end="")
+    if args.verify_restoration and result.get("status") == "BLOCKED_STORAGE":
+        return 2
     return 0  # Blocked storage is evidence, not a failing runner.
 
 

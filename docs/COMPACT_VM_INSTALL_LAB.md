@@ -64,6 +64,18 @@ Unlike the smaller 384-MiB ENOSPC fixture, the full-scale test **preallocates** 
 3. **MEDIUM — capacidade:** `insufficient_capacity_rejected` testa apenas `plan(available_bytes=0)` após as escritas da fixture; não prova recusa prévia às escritas de `prove_restore_fixture`.
 4. **MEDIUM — portabilidade Windows:** a suite completa falhou por `os.getuid` indisponível e por ausência de privilégio para criar symlinks.
 
+### Revisao do candidato local e bloqueio mantido (2026-12-25 10:15 UTC)
+
+No worktree `candidate/pr360-compact-restore-20261225`, baseado em `2e84efc3de57134a6aea22729bd7aa4cdf6d4976`, foi preparado um diff local ainda não committed/pushed:
+
+- A revisão confirmou que `SUDO_UID` e `sudo -u nobody` **não provam isolamento** perante um processo com a mesma autoridade do runner. Essa abordagem foi removida; não há alegação de que as corridas same-UID nas operações por caminho foram resolvidas.
+- Como ainda não existe fronteira demonstrável para criação/cópia/QEMU por caminho, `prove_restore_fixture` agora falha fechada após preflight e antes de criar a fixture. A cobertura de restauro permanece indisponível até existir uma fronteira verificável; o workflow deve falhar, não produzir sucesso parcial.
+- Mantive cleanup relativo a descritores com identidade `(st_dev, st_ino)` e recusa de tipo inesperado como defesa limitada contra troca do diretório no cleanup. Isso **não** protege operações anteriores por caminho nem basta para reabilitar a fixture.
+- A capacidade continua medida antes de qualquer escrita, com exigência de 128 MiB. `BLOCKED_STORAGE` agora dá exit code 2 no modo `--verify-restoration` e o gate do workflow também o trata como falha; não é quota nem reserva de espaço.
+- Os testes deixam de exigir `os.getuid`; o caso de symlink é skipped quando o host não concede privilégio, sem alterar a recusa em runtime. A limpeza por descritor é POSIX-only.
+
+Validação local Windows: `python -B -m unittest discover -s auto_tests/tests -p test_compact_ovmf_target.py -v` — 21 testes, 19 passed e 2 skipped (privilégio symlink e API de cleanup POSIX); AST parse e `git diff --check` passaram. **Não executado:** QEMU/OVMF ou workflow Actions no diff exato. O candidato continua BLOCKED, sem evidência publicada ou revisão independente.
+
 O candidato, baseado em `dev@9b7ba167782fe4feb770d6df7cb05d98e149623b`, estende o workflow compacto existente. A nova fixture usa uma baseline QCOW2 sintética de 16 MiB, um overlay privado e cópias de OVMF_VARS dentro do `RUNNER_TEMP`; hashes verificam baseline e firmware antes/depois, e são testados reset do overlay, identidade/backing, imagem corrompida, backing estrangeiro e symlink estático. Estes testes não demonstram isolamento contra corridas. O workflow não inicia guest nem concede autoridade de escrita a um guest.
 
 **Ações 51744732723 — SUCCESS no SHA exato:** [run](https://github.com/LMhdez/gaslux/actions/runs/51744732723), [artefacto JSON #17831853802](https://github.com/LMhdez/gaslux/actions/runs/51744732723/artifacts/17831853802). A fixture reportou hashes iguais para a baseline (`9d7932…c175a`) e OVMF_VARS (`e25af2…5f6b`) após restauro. O mesmo workflow verificou uma reserva de 60 GiB feita num ficheiro regular/ext4 loop privado; essa fixture não é uma baseline Windows nem prova quota para overlay de guest.
