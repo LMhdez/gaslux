@@ -186,3 +186,14 @@ O laboratório **nunca** clica `Install`, `Done`, confirmação de formatação 
 **Interrupção obrigatória:** qualquer geometria, hash, conta, firma/assinatura, Secure Boot, propriedade, WinRE/BCD ou estado de recuperação não comprovado; Windows sem boot validado; tentativa de usar disco físico; parâmetros, caminhos de ISO ou opções unattended desconhecidos.
 
 **Provas de conclusão:** SHA commit, PR, workflow/run, artefactos e respectivos SHA-256, cadeia de assinatura upstream, serial/GUID/offsets, pré/pós Windows BCD/WinRE/EFI/MBR, arranques Linux e Windows pós-instalação e pós-update, remoção, rollback e relatório independente. **Nunca declarar estável sem a matriz completa.**
+
+## Recusa fail-closed no runtime Debian empacotado — 2026-12-30 UTC
+
+Observação 2026-12-30 00:40 UTC, [PR #766](https://github.com/LMhdez/gaslux/pull/766) (draft). Correção [`a61fb640`](https://github.com/LMhdez/gaslux/commit/a61fb640ad0959be06f2b42e0b96b67ea967b7d5) ([evidência](https://github.com/LMhdez/gaslux/pull/766#issuecomment-8204767159)); merge limpo de `main@d6bc1a80` em `06588e1a`.
+
+- **Defeito provado (offline):** com `GASLUX_DISPOSABLE_VM` definido, o runtime Debian empacotado admitia `q4os-native` e executava limpeza partilhada, resize NTFS, `resizepart`, `wipefs`/`mkfs.ext4` e depois o caminho GRUB genérico assinado (`EFI/Libertix`, shim, BootOrder) antes do adaptador, que exige um host live Q4OS nativo (`/etc/q4os_version`), não a ISO debootstrap Gaslux.
+- **Correção:** o supervisor `assets/live/libertix-runner-main.sh` recusa `DISTRIBUTION_ID=q4os` logo após o carregamento read-only do plano/estado, antes de diagnósticos persistentes no VFAT de staging e dos handlers de sinal. O instalador `assets/live/libertix-install-main.sh` recusa `q4os-native` com reset de traps e `exit 1`, sem `fail_and_exit`/rollback; o braço de extracção voltou à recusa de `main`. `gaslux-q4os-install.sh` e o workflow de laboratório não mudaram.
+- **Testes (offline, host Windows + Git bash):** `test_gaslux_distro_admission.py` + `test_multidistro_runtime_gates.py` = 81 aprovados, 2 skips Linux-only, no head e após o merge de `main`. Os testes de fronteira usam os handlers reais com sentinelas de escrita no staging, escrita destrutiva e rollback; falham sem cada metade da correção e com uma recusa via `die` (rollback, rc 99).
+- **Revisão:** revisão técnica independente PASS em `a61fb640` (não é aprovação formal GitHub).
+- **Limites:** apenas contratos offline. Sem execução da ISO empacotada, Windows, dual boot, hardware ou ciclo de vida para esta alteração. Q4OS permanece fora do dispatch de produção e do catálogo estável; o backend só é alcançável pelo adaptador directo de laboratório, que não foi alterado.
+- **Integração:** #765, #766, #761 e #767 inserem blocos adjacentes no supervisor e editam o mesmo teste de gates; a composição sequencial exige resolução textual desses conflitos (sem dependência entre PRs).
