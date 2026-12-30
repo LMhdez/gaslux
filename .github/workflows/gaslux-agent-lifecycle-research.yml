@@ -1348,13 +1348,32 @@ jobs:
         if: always() && hashFiles('evidence/lifecycle-receipt.json') != ''
         shell: bash
         run: |
-          jq '{
+          jq '
+          def formatted_field($key; $format):
+            (strings | select(test($format)) | {($key): .}) // {};
+          {
             schema, run_id, candidate_head, base_sha, distro, firmware, status,
             elapsed_seconds, qemu_accel, qemu_accel_confirmed,
             baseline_only, baseline_verified,
             full_lifecycle_verified, pre_linux_checkpoint_verified, pre_linux_checkpoint_blocker,
             linux_child_overlay_blocker, network_isolation_verified, windows_geometry_verified,
-            post_uninstall_windows_verified, installer_iso_provenance,
+            post_uninstall_windows_verified,
+            installer_iso_provenance: (.installer_iso_provenance |
+              if type != "object" then null else
+                {
+                  verified: (.verified == true),
+                  full_commit_match: (.full_commit_match == true),
+                  matches_authorized_commit: (.matches_authorized_commit == true),
+                  matches_plan_live_iso_sha256: (.matches_plan_live_iso_sha256 == true),
+                  commit_conflict: (.commit_conflict == true)
+                }
+                + (.authorized_source_commit | formatted_field("authorized_source_commit"; "\\A[0-9a-f]{40}\\z"))
+                + (.plan_live_iso_sha256 | formatted_field("plan_live_iso_sha256"; "\\A[0-9a-f]{64}\\z"))
+                + (.distro_iso_sha256 | formatted_field("distro_iso_sha256"; "\\A[0-9a-f]{64}\\z"))
+                + (.embedded_source_commit | formatted_field("guest_reported_source_commit"; "\\A[0-9a-f]{40}\\z"))
+                + (.embedded_build_id | formatted_field("guest_reported_build_id"; "\\A[0-9]{8}-[0-9]{6}-[0-9a-f]{7,40}\\z"))
+                + (.installer_mini_iso_sha256 | formatted_field("guest_reported_installer_mini_iso_sha256"; "\\A[0-9a-f]{64}\\z"))
+              end),
             product: (.product | {
               executed, verified, candidate_sha, exe_sha256, transaction_id,
               windows_install_log_sha256, installer_mini_iso_sha256,

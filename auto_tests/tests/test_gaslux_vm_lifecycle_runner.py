@@ -2648,13 +2648,19 @@ finally:
                     self.assertIn('"servicing_heartbeats": 1', logged.stdout)
                 self.assertNotIn(guest_text, logged.stdout + logged.stderr)
 
-    @unittest.skipUnless(shutil.which("jq"), "jq is required to execute the public receipt projection")
-    def test_public_receipt_limits_windows_progress_to_allowlisted_fields(self):
+    @staticmethod
+    def _project_public_receipt(receipt):
         wf_path = Path(__file__).resolve().parents[2] / ".github" / "workflows" / "gaslux-agent-lifecycle-research.yml"
         step = wf_path.read_text(encoding="utf-8").split(
             "      - name: Select public lifecycle evidence\n", 1
         )[1].split("      - name: Upload lifecycle receipt only\n", 1)[0]
         projection = step.split("jq '", 1)[1].split("' evidence/lifecycle-receipt.json", 1)[0]
+        return json.loads(subprocess.run(
+            ["jq", projection], input=json.dumps(receipt), text=True, capture_output=True, check=True,
+        ).stdout)
+
+    @unittest.skipUnless(shutil.which("jq"), "jq is required to execute the public receipt projection")
+    def test_public_receipt_limits_windows_progress_to_allowlisted_fields(self):
         receipt = {
             "qemu_accel": "kvm", "qemu_accel_confirmed": True,
             "phases": [{
@@ -2670,9 +2676,7 @@ finally:
                 },
             }, {"phase": "linux_install_handoff"}],
         }
-        projected = json.loads(subprocess.run(
-            ["jq", projection], input=json.dumps(receipt), text=True, capture_output=True, check=True,
-        ).stdout)
+        projected = self._project_public_receipt(receipt)
         self.assertEqual((projected["qemu_accel"], projected["qemu_accel_confirmed"]), ("kvm", True))
         self.assertEqual(projected["phases"][0]["phase_error_code"], "windows_servicing_heartbeat_malformed")
         self.assertNotIn("qmp_error", projected["phases"][0])
@@ -2682,6 +2686,38 @@ finally:
             "last_accepted_progress": {"kind": "product_ledger", "revision": 5},
         })
         self.assertIsNone(projected["phases"][1]["windows_progress"])
+
+    @unittest.skipUnless(shutil.which("jq"), "jq is required to execute the public receipt projection")
+    def test_public_receipt_distinguishes_well_formed_provenance_mismatch_from_malformed_input(self):
+        expected_commit, stale_commit = "a" * 40, "b" * 40
+        expected_digest, measured_digest = "c" * 64, "d" * 64
+        build_id = "20261229-231820-bbbbbbb"
+        provenance = {
+            "authorized_source_commit": expected_commit, "plan_live_iso_sha256": expected_digest,
+            "embedded_source_commit": stale_commit, "embedded_build_id": build_id,
+            "installer_mini_iso_sha256": measured_digest, "build_commit_suffix": "bbbbbbb",
+            "full_commit_match": False, "matches_authorized_commit": False,
+            "matches_plan_live_iso_sha256": False, "commit_conflict": False, "verified": False,
+            "serial_tail": "private",
+        }
+        expected = {
+            "authorized_source_commit": expected_commit, "plan_live_iso_sha256": expected_digest,
+            "guest_reported_source_commit": stale_commit, "guest_reported_build_id": build_id,
+            "guest_reported_installer_mini_iso_sha256": measured_digest,
+            "full_commit_match": False, "matches_authorized_commit": False,
+            "matches_plan_live_iso_sha256": False, "commit_conflict": False, "verified": False,
+        }
+        receipt = self._project_public_receipt({"installer_iso_provenance": provenance, "phases": []})
+        self.assertEqual(receipt["installer_iso_provenance"], expected)
+
+        malformed = dict(
+            provenance, embedded_source_commit=stale_commit + "\n",
+            embedded_build_id=build_id + " extra", installer_mini_iso_sha256={"raw": "private"},
+        )
+        receipt = self._project_public_receipt({"installer_iso_provenance": malformed, "phases": []})
+        self.assertEqual(receipt["installer_iso_provenance"], {
+            key: val for key, val in expected.items() if not key.startswith("guest_reported_")
+        })
 
     @unittest.skipUnless(shutil.which("jq"), "jq is required to execute the workflow receipt gate")
     def test_protected_workflow_receipt_gate(self):

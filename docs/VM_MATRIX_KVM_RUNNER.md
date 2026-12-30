@@ -1911,6 +1911,10 @@ does not expose the trailing guest text or an unterminated serial line.
 Malformed servicing heartbeats and serial timeouts likewise expose fixed
 phase error codes. The workflow does not replay private serial excerpts or
 exception strings; it reports the count of accepted servicing heartbeats.
+The public mini-ISO provenance projection separates host expectations and
+match flags from format-validated `guest_reported_*` values. It preserves
+well-formed mismatches for diagnosis and omits malformed values. The private
+provenance and acceptance gate are unchanged.
 An absent witness is unknown, not a failed ACK. The witness
 does not refresh idle time or replace the existing `reboot-ready` ACK. None
 of these fields grants installation or recovery authority.
