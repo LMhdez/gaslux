@@ -1569,6 +1569,9 @@ def test_q4os_lab_retrieves_serial_observation_and_probes_verifier(tmp_path: Pat
         transaction_id=BINDING["transactionId"],
     )
     assert "GASLUX_SB_OBSERVATION_BEGIN" not in command
+    # Without all three images the observer skips chain verification (chain_artifacts_missing).
+    for flag in ("--shim ", "--grub ", "--mok-manager "):
+        assert flag + "/boot/efi/EFI/Gaslux-Q4OS/" in command
     with pytest.raises(lab.LifecycleError):
         lab.secure_boot_observation_guest_command(
             candidate_sha256="x; reboot", media_sha256=media,
