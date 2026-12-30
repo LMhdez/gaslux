@@ -928,6 +928,16 @@ class VmLifecycleRunnerTests(unittest.TestCase):
                     self.assertFalse(handoff["executed"])
                     self.assertEqual(handoff["skip_reason"], "trusted_transaction_binding_unavailable")
                     self.assertFalse(any(row["executed"] for row in receipt["phases"][1:]))
+                    checkpoint = receipt["pre_linux_checkpoint"]
+                    self.assertEqual(checkpoint["schema"], "gaslux-vm-pre-linux-checkpoint-v1")
+                    self.assertEqual(checkpoint["status"], "not_captured")
+                    self.assertEqual(
+                        checkpoint["required_boundary"],
+                        "windows_product_reboot_ready_before_linux_handoff",
+                    )
+                    self.assertEqual(checkpoint["transaction_binding"], "unavailable")
+                    self.assertEqual(checkpoint["disk_firmware_cut"], "unavailable")
+                    self.assertEqual(checkpoint["blocker"], handoff["skip_reason"])
                     self.assertFalse(receipt["full_lifecycle_verified"])
 
     def test_offline_bcd_uses_only_original_readonly_esp(self):

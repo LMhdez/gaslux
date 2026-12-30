@@ -987,3 +987,25 @@ Windows/Nobara dual boot, full uninstall, or acceptance of #619.
 [Run 51662571893](https://github.com/LMhdez/gaslux/actions/runs/51662571893) ·
 [Evidence artifact](https://github.com/LMhdez/gaslux/actions/runs/51662571893/artifacts/17799574169) ·
 [PR evidence comment](https://github.com/LMhdez/gaslux/pull/619#issuecomment-8053385673)
+
+#### Explicit pre-Linux checkpoint receipt status (2026-12-25 08:14 UTC)
+
+Starting from PR #619 head
+[`96a707f98b17828e8aa49a1614c1480014115183`](https://github.com/LMhdez/gaslux/commit/96a707f98b17828e8aa49a1614c1480014115183),
+the lifecycle receipt now has a versioned `pre_linux_checkpoint` object.
+It reports `status=not_captured`, the required
+`windows_product_reboot_ready_before_linux_handoff` boundary, unavailable
+transaction binding and disk/firmware cut, and the same blocker as the Linux
+handoff phase. This is an explicit negative-state contract only: it is not a
+checkpoint, host-producer proof, or authorization signal. The existing
+`trusted_transaction_binding_unavailable` gate remains closed and prevents
+Linux QEMU launch.
+
+The focused Windows regression
+`python -m unittest auto_tests.tests.test_gaslux_vm_lifecycle_runner.VmLifecycleRunnerTests.test_linux_handoff_never_starts_without_host_transaction_binding`
+passed (1 test); `git diff --check` passed. The test supplies a simulated clean
+baseline and guest-asserted transaction marker and verifies that no Linux phase
+executes and the receipt explicitly reports the absent checkpoint. No workflow
+or guest was run. The integrated Windows product controller, authenticated
+producer, and consistent disk/firmware checkpoint remain unimplemented and
+unverified.
