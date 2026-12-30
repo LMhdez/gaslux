@@ -10,6 +10,7 @@ import os
 import socket
 from contextlib import ExitStack
 from pathlib import Path
+import shlex
 import shutil
 import struct
 import subprocess
@@ -1116,6 +1117,272 @@ finally:
         self.assertLessEqual(startup, 300)
         self.assertGreater(product, 4199)
         self.assertLessEqual(product, 4200)
+
+    def test_windows_collector_bounded_progress_and_failure_classification(self):
+        class CursorFakeConsole:
+            def __init__(self, chunks):
+                self.chunks = list(chunks)
+                self.buf = bytearray()
+                self.sent = []
+                self.clock = 0.0
+
+            def _feed_next(self):
+                if self.chunks:
+                    delay, data = self.chunks.pop(0)
+                    self.clock += delay
+                    self.buf.extend(data)
+                    return True
+                return False
+
+            def read_until_after(self, tokens, *, start_offset=0, timeout_s=0):
+                deadline = self.clock + timeout_s
+                while True:
+                    hay = bytes(self.buf[start_offset:])
+                    best_idx = None
+                    best_tok = None
+                    for tok in tokens:
+                        idx = hay.find(tok)
+                        if idx != -1 and (best_idx is None or idx < best_idx):
+                            best_idx = idx
+                            best_tok = tok
+                    if best_idx is not None:
+                        return best_tok, start_offset + best_idx + len(best_tok)
+                    if not self._feed_next():
+                        self.clock = deadline
+                        raise TimeoutError("timed out")
+                    if self.clock >= deadline:
+                        raise TimeoutError("timed out")
+
+            def sendline(self, line):
+                self.sent.append(line)
+
+        def run_with_fake_clock(console, **kwargs):
+            with mock.patch.object(runner.time, "monotonic", side_effect=lambda: console.clock):
+                return runner.request_windows_collector_phase(console, "baseline", "run-123", **kwargs)
+
+        wait_line = b"GASLUX_COLLECTOR_WAIT=baseline:run-123\n"
+        ack_line = b"GASLUX_COLLECTOR_ACK=baseline:run-123\n"
+        op_prod = b"GASLUX_COLLECTOR_OP=baseline/product\n"
+        stage_inst = b"GASLUX_PRODUCT_STAGE=installation-started\n"
+        hb_line = b"GASLUX_PRODUCT_HEARTBEAT=stage=installation-started;seq=7;elapsed=60;idle=60;alive=true\n"
+        win_ready = b"GASLUX_WIN_READY\n"
+        shutdown_line = b"GASLUX_SHUTDOWN_REQUEST=baseline\n"
+
+        # 1. Request delivery failure: host sends request, guest never ACKs.
+        c_no_ack = CursorFakeConsole([(0.1, wait_line)])
+        with self.assertRaises(runner.WindowsCollectorRequestAckTimeout):
+            run_with_fake_clock(
+                c_no_ack, timeout_s=60, request_ack_timeout_s=5, operation_idle_timeout_s=20,
+            )
+        self.assertEqual(c_no_ack.sent, ["GASLUX_COLLECTOR_REQUEST=baseline:run-123"])
+
+        # 2. Blocked operation / installation-started stall: repeated heartbeats
+        #    MUST NOT reset the idle deadline.
+        c_stalled = CursorFakeConsole([
+            (0.1, wait_line),
+            (0.2, ack_line),
+            (0.2, op_prod),
+            (0.2, stage_inst),
+            (5.0, hb_line),
+            (5.0, hb_line),
+            (5.0, hb_line),
+            (5.0, hb_line),
+        ])
+        progress_events = []
+        with self.assertRaises(runner.WindowsCollectorOperationStalled) as ctx:
+            run_with_fake_clock(
+                c_stalled, timeout_s=300, request_ack_timeout_s=10,
+                operation_idle_timeout_s=15, on_progress=progress_events.append,
+            )
+        self.assertIn("last_stage='installation-started'", str(ctx.exception))
+        self.assertIn("last_op='product:installation-started'", str(ctx.exception))
+        self.assertIn("collector_ack:baseline", progress_events)
+        self.assertIn("product_stage:installation-started", progress_events)
+        self.assertTrue(any(e.startswith("product_heartbeat:") for e in progress_events))
+
+        # 3. Collector error after ACK fails closed immediately.
+        c_err = CursorFakeConsole([
+            (0.1, wait_line),
+            (0.2, ack_line),
+            (0.2, b"GASLUX_COLLECTOR_ERROR=baseline/product\n"),
+        ])
+        with self.assertRaises(runner.HarnessError):
+            run_with_fake_clock(
+                c_err, timeout_s=60, request_ack_timeout_s=10, operation_idle_timeout_s=20,
+            )
+
+        # 4. Missing shutdown marker AFTER GASLUX_WIN_READY raises plain TimeoutError
+        #    (distinguished from WindowsCollectorOperationStalled).
+        c_no_shutdown = CursorFakeConsole([
+            (0.1, wait_line),
+            (0.2, ack_line),
+            (0.2, win_ready),
+        ])
+        with self.assertRaises(TimeoutError) as ctx_sd:
+            run_with_fake_clock(
+                c_no_shutdown, timeout_s=60, request_ack_timeout_s=10, operation_idle_timeout_s=20,
+            )
+        self.assertNotIsInstance(ctx_sd.exception, runner.WindowsCollectorOperationStalled)
+        self.assertIn("GASLUX_WIN_READY", str(ctx_sd.exception))
+
+        # 5. Normal complete handshake with monotonic execution-ledger progress
+        #    extending the idle deadline across a long-running operation.
+        c_ok = CursorFakeConsole([
+            (0.1, wait_line),
+            (0.2, ack_line),
+            (0.2, b"GASLUX_COLLECTOR_OP=baseline/windows_identity\n"),
+            (0.2, b"GASLUX_COLLECTOR_READ=baseline/ESP\n"),
+            (0.2, op_prod),
+            (0.2, stage_inst),
+            (8.0, b"GASLUX_PRODUCT_LEDGER=rev=2;stage=installer-iso-download;pct=30\n"),
+            (8.0, b"GASLUX_PRODUCT_BYTES=bytes=104857600;delta=104857600;stage=installer-iso-download\n"),
+            (8.0, hb_line),
+            (6.0, b"GASLUX_PRODUCT_BYTES=bytes=209715200;delta=104857600;stage=installer-iso-download\n"),
+            (6.0, b"GASLUX_PRODUCT_LEDGER=rev=3;stage=staging-partition;pct=52\n"),
+            (8.0, b"GASLUX_PRODUCT_LEDGER=rev=4;stage=temporary-boot;pct=90\n"),
+            (5.0, b"GASLUX_PRODUCT_STAGE=reboot-ready\n"),
+            (0.5, win_ready),
+            (0.2, shutdown_line),
+        ])
+        ok_events = []
+        run_with_fake_clock(
+            c_ok, timeout_s=120, request_ack_timeout_s=10,
+            operation_idle_timeout_s=15, on_progress=ok_events.append,
+        )
+        self.assertIn("collector_read:baseline/ESP", ok_events)
+        self.assertIn("product_ledger:rev=2:installer-iso-download:30%", ok_events)
+        self.assertIn("product_ledger:rev=4:temporary-boot:90%", ok_events)
+        self.assertIn("product_stage:reboot-ready", ok_events)
+
+        # 5b. Progress before explicit ACK is rejected.
+        c_early_op = CursorFakeConsole([
+            (0.1, wait_line),
+            (0.2, op_prod),
+        ])
+        with self.assertRaisesRegex(runner.HarnessError, "before transaction ACK"):
+            run_with_fake_clock(
+                c_early_op, timeout_s=60, request_ack_timeout_s=10, operation_idle_timeout_s=15,
+            )
+
+        # 5c. Duplicate ACK is rejected.
+        c_dup_ack = CursorFakeConsole([
+            (0.1, wait_line),
+            (0.2, ack_line),
+            (0.2, ack_line),
+        ])
+        with self.assertRaisesRegex(runner.HarnessError, "Duplicate Windows collector ACK"):
+            run_with_fake_clock(
+                c_dup_ack, timeout_s=60, request_ack_timeout_s=10, operation_idle_timeout_s=15,
+            )
+
+        # 5d. Duplicate / wrong-phase OP and READ and duplicate STAGE are rejected.
+        for bad_seq, msg in [
+            ([op_prod, op_prod], "Invalid or duplicate Windows collector op"),
+            ([b"GASLUX_COLLECTOR_OP=return/windows_identity\n"], "Invalid or duplicate Windows collector op"),
+            ([b"GASLUX_COLLECTOR_READ=baseline/ESP\n", b"GASLUX_COLLECTOR_READ=baseline/ESP\n"], "Invalid or duplicate Windows collector read"),
+            ([stage_inst, stage_inst], "Invalid or duplicate Windows product stage"),
+            ([b"GASLUX_PRODUCT_LEDGER=rev=5;stage=a;pct=10\n", b"GASLUX_PRODUCT_LEDGER=rev=5;stage=a;pct=10\n"], "Stale or duplicate Windows product ledger"),
+            ([b"GASLUX_PRODUCT_LEDGER=rev=5;stage=a;pct=10\n", b"GASLUX_PRODUCT_LEDGER=rev=4;stage=b;pct=20\n"], "Stale or duplicate Windows product ledger"),
+            ([b"GASLUX_PRODUCT_BYTES=bytes=100;delta=100;stage=a\n", b"GASLUX_PRODUCT_BYTES=bytes=100;delta=0;stage=a\n"], "Stale or duplicate Windows product byte progress"),
+            ([b"GASLUX_PRODUCT_BYTES=bytes=200;delta=200;stage=a\n", b"GASLUX_PRODUCT_BYTES=bytes=100;delta=100;stage=a\n"], "Stale or duplicate Windows product byte progress"),
+        ]:
+            c_bad = CursorFakeConsole([(0.1, wait_line), (0.2, ack_line)] + [(0.2, s) for s in bad_seq])
+            with self.assertRaisesRegex(runner.HarnessError, msg):
+                run_with_fake_clock(
+                    c_bad, timeout_s=60, request_ack_timeout_s=10, operation_idle_timeout_s=15,
+                )
+
+        # 6. Guest collector script contract includes ACK, ledger polling, stage idle timeout, and heartbeat.
+        script = runner.guest_seed.WINDOWS_COLLECTOR_PS1
+        self.assertIn("GASLUX_COLLECTOR_ACK=${Phase}:${RunId}", script)
+        self.assertIn("GASLUX_PRODUCT_LEDGER=rev=", script)
+        self.assertIn("GASLUX_PRODUCT_BYTES=bytes=", script)
+        self.assertIn("Write-SanitizedInstallerTail", script)
+        self.assertIn("installation-plan.json", script)
+        self.assertIn("installation-state.json", script)
+        self.assertIn("ProductStageIdleSeconds", script)
+        self.assertIn("GASLUX_PRODUCT_HEARTBEAT=", script)
+        self.assertIn("stage-idle-timeout", script)
+
+        # 7. Every real runtime call site activates request_ack_timeout_s & operation_idle_timeout_s.
+        runner_src = (Path(__file__).resolve().parents[1] / "tools" / "gaslux_vm_lifecycle_runner.py").read_text(encoding="utf-8")
+        self.assertEqual(runner_src.count("request_windows_collector_phase("), 4)  # 1 def + 3 call sites
+        self.assertEqual(runner_src.count("request_ack_timeout_s=min(60.0,"), 3)
+        self.assertEqual(runner_src.count("operation_idle_timeout_s=min(720.0,"), 3)
+
+    def test_baseline_only_flag_and_fail_closed_gate(self):
+        base = [
+            "--overlay", "/tmp/overlay.qcow2",
+            "--firmware", "uefi-gpt",
+            "--distro", "mint",
+            "--platform", "windows11-uefi-gpt",
+            "--evidence-dir", "/tmp/ev",
+            "--receipt", "/tmp/r.json",
+        ]
+        self.assertTrue(runner.parse_args(base + ["--baseline-only"]).baseline_only)
+        self.assertFalse(runner.parse_args(base).baseline_only)
+
+    def test_bounded_process_async_execution_and_no_dism_retry(self):
+        import re
+        import shutil
+        import subprocess
+        script = runner.guest_seed.WINDOWS_COLLECTOR_PS1
+        # Confirm no retry after GASLUX_DISM_TIMEOUT sentinel.
+        self.assertIn("GASLUX_DISM_TIMEOUT:*", script)
+        self.assertIn("taskkill.exe", script)
+        self.assertIn("Send-CollectorOpOnce", script)
+        m = re.search(
+            r"(function Invoke-BoundedProcess\b.*?\n\})\r?\n\r?\nfunction Assert-RecoveryImage\b",
+            script,
+            re.DOTALL,
+        )
+        self.assertIsNotNone(m, "Invoke-BoundedProcess not found")
+        fn_src = m.group(1)
+        ps_bin = shutil.which("pwsh") or shutil.which("powershell.exe") or shutil.which("powershell")
+        self.assertIsNotNone(ps_bin, "No PowerShell binary available")
+
+        def run_ps(body: str):
+            return subprocess.run(
+                [ps_bin, "-NoProfile", "-NonInteractive", "-Command", f"{fn_src}\n{body}"],
+                capture_output=True, text=True, timeout=30,
+            )
+
+        # 1. Success path returns ExitCode=0 and StdOut.
+        ok = run_ps(
+            '$r = Invoke-BoundedProcess -FileName "powershell.exe" '
+            '-Arguments "-NoProfile -Command Write-Output OK_MARKER" -TimeoutSeconds 15; '
+            'if ($r.ExitCode -ne 0 -or $r.StdOut.Trim() -ne "OK_MARKER") { exit 9 }; '
+            'Write-Output "BOUNDED_OK"'
+            if "powershell" in Path(ps_bin).name.lower()
+            else '$r = Invoke-BoundedProcess -FileName "pwsh" '
+                 '-Arguments "-NoProfile -Command Write-Output OK_MARKER" -TimeoutSeconds 15; '
+                 'if ($r.ExitCode -ne 0 -or $r.StdOut.Trim() -ne "OK_MARKER") { exit 9 }; '
+                 'Write-Output "BOUNDED_OK"'
+        )
+        self.assertEqual(ok.returncode, 0, ok.stdout + ok.stderr)
+        self.assertIn("BOUNDED_OK", ok.stdout)
+
+        # 2. Timeout path kills child tree and raises GASLUX_DISM_TIMEOUT with terminated=True.
+        child_arg = "-NoProfile -Command Start-Sleep -Seconds 30"
+        ps_name = Path(ps_bin).name
+        timed = run_ps(
+            f'try {{ Invoke-BoundedProcess -FileName "{ps_name}" '
+            f'-Arguments "{child_arg}" -TimeoutSeconds 1; exit 9 }} '
+            'catch { Write-Output $_.Exception.Message; exit 0 }'
+        )
+        self.assertEqual(timed.returncode, 0, timed.stdout + timed.stderr)
+        self.assertIn("GASLUX_DISM_TIMEOUT:", timed.stdout)
+        self.assertIn("terminated=True", timed.stdout)
+
+        # 3. Non-zero exit path preserves ExitCode and StdErr.
+        fail = run_ps(
+            f'$r = Invoke-BoundedProcess -FileName "{ps_name}" '
+            '-Arguments "-NoProfile -Command [Console]::Error.WriteLine(\'BOOM\'); exit 7" -TimeoutSeconds 15; '
+            'Write-Output "RC=$($r.ExitCode) ERR=$($r.StdErr.Trim())"'
+        )
+        self.assertEqual(fail.returncode, 0, fail.stdout + fail.stderr)
+        self.assertIn("RC=7", fail.stdout)
+        self.assertIn("ERR=BOOM", fail.stdout)
 
     def test_serial_drain_reads_through_eof_and_fails_on_incomplete_stream(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -2251,6 +2518,78 @@ finally:
             1,
         )[1].split("      - name: Clean up disposable VM workspace\n", 1)[0]
         self.assertNotIn("secrets.", runner_step)
+
+    @unittest.skipUnless(shutil.which("jq"), "jq is required to execute the workflow receipt gate")
+    def test_protected_workflow_receipt_gate(self):
+        wf_path = Path(__file__).resolve().parents[2] / ".github" / "workflows" / "gaslux-agent-lifecycle-research.yml"
+        gate = wf_path.read_text(encoding="utf-8").split(
+            "      - name: Require full_lifecycle_verified=true (fail closed)\n", 1
+        )[1].split("\n  media_digest_probe:", 1)[0].split("        run: >-\n", 1)[1]
+        command = shlex.split(gate)
+        self.assertEqual(command[-1], "evidence/lifecycle-receipt.json")
+        command[-1] = "-"
+
+        sha = "a" * 40
+        digest = "b" * 64
+        transaction = "c" * 32
+        baseline = {
+            "run_id": "123-1", "candidate_head": None, "base_sha": sha,
+            "baseline_only": True, "baseline_verified": True, "full_lifecycle_verified": False,
+            "network_isolation_verified": True, "pre_linux_checkpoint_verified": True,
+            "pre_linux_checkpoint": {"transaction_id": transaction, "checkpoint_id": "cut"},
+            "product": {"verified": True, "executed": True, "ack_consumed": True, "product_exit_code": 0},
+            "phases": [{"phase": "base_windows_boot", "verified": True}],
+        }
+        full = dict(
+            baseline, baseline_only=False, full_lifecycle_verified=True,
+            windows_geometry_verified=True, windows_plan_geometry_verified=True,
+            update_evidence={"verified": True}, post_uninstall_windows_verified=True,
+            owned_image_chain={"transaction_binding_verified": True, "checkpoint_verified": True,
+                               "source_authenticated": True,
+                               "transaction_binding_report": {"checkpoint_verified": True}},
+            guest_authentication={"authenticated": True},
+            installer_iso_provenance={"verified": True, "embedded_source_commit": sha},
+            product=dict(
+                baseline["product"], transaction_id=transaction, plan_geometry_verified=True,
+                windows_install_log_sha256=digest, controller_checkpoint_id="cut",
+                accepted_ack={}, accepted_ack_sha256=digest,
+                controller_checkpoint_ack={"accepted_product_ack": {"sha256": digest},
+                                           "linux_media_authorized": True},
+            ),
+            ssh_transport={"fingerprint_pinned": True, "forward_owner_verified": True},
+            phases=[{"executed": True, "verified": True}] * 6,
+            checkpoint_chain={"verified": True, "steps": [{"verified": True}, {"verified": True}]},
+        )
+        for name, receipt, baseline_only, expected in (
+            ("full passes", full, False, 0),
+            ("step unverified", dict(full, checkpoint_chain={
+                "verified": True, "steps": [{"verified": True}, {"verified": False}],
+            }), False, 1),
+            ("steps missing", dict(full, checkpoint_chain={"verified": True}), False, 1),
+            ("steps empty", dict(full, checkpoint_chain={"verified": True, "steps": []}), False, 1),
+            ("steps not an array", dict(full, checkpoint_chain={
+                "verified": True, "steps": {"one": {"verified": True}},
+            }), False, 1),
+            ("later FULL checks still apply", dict(full, ssh_transport={
+                "fingerprint_pinned": True, "forward_owner_verified": False,
+            }), False, 1),
+            ("baseline passes without FULL evidence", baseline, True, 0),
+            ("baseline cannot satisfy FULL", baseline, False, 1),
+            ("baseline missing its checkpoint", dict(baseline, pre_linux_checkpoint_verified=False), True, 1),
+        ):
+            with self.subTest(name=name):
+                values = {
+                    "$GASLUX_EXPECTED_RUN_ID": "123-1",
+                    "$GASLUX_EXPECTED_CANDIDATE_HEAD": "",
+                    "$GASLUX_EXPECTED_BASE_SHA": sha,
+                    "$BASELINE_ONLY": str(baseline_only).lower(),
+                }
+                result = subprocess.run(
+                    [values.get(arg, arg) for arg in command],
+                    input=json.dumps(receipt), capture_output=True, text=True, check=False,
+                )
+                self.assertEqual(result.returncode, expected, result.stderr)
+                self.assertEqual(result.stdout.strip(), "true" if expected == 0 else "false")
 
     def test_media_digest_probe_emits_only_the_verified_decompressed_digest(self):
         wf_path = Path(__file__).resolve().parents[2] / ".github" / "workflows" / "gaslux-agent-lifecycle-research.yml"
