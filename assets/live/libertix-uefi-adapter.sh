@@ -310,7 +310,7 @@ wait_for_prereqs() {
 }
 
 find_esp_partition() (
-    local esp filesystem mountpoint="" mounted=false windows_disk="${WINDOWS_DISK:-$DISK}"
+    local esp filesystem mountpoint="" existing_mount="" mounted=false windows_disk="${WINDOWS_DISK:-$DISK}"
 
     cleanup_esp_probe_mount() {
         if [ "$mounted" = true ] && mountpoint -q "$mountpoint"; then
@@ -328,6 +328,16 @@ find_esp_partition() (
         vfat|fat|msdos) ;;
         *) return 1 ;;
     esac
+
+    # The installer may already have the authorized ESP mounted (for example
+    # prepare/write fstab after mounting /mnt/target/boot/efi). In that case
+    # verify the existing mount instead of attempting a second vfat mount.
+    existing_mount="$(findmnt -rn -S "$esp" -o TARGET 2>/dev/null | head -n1 || true)"
+    if [ -n "$existing_mount" ]; then
+        [ -f "$existing_mount/EFI/Microsoft/Boot/bootmgfw.efi" ] || return 1
+        echo "$esp"
+        return 0
+    fi
 
     mountpoint="$(mktemp -d)"
     if ! mount -t vfat -o ro "$esp" "$mountpoint" 2>/dev/null; then
