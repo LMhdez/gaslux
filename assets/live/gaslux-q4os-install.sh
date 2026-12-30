@@ -58,12 +58,20 @@ if os.environ.get('Q4OS_SIGNED_CHAIN') not in ('true', 'false'):
 PY
 }
 
+# Prints partn|partuuid|disk-ptuuid|start-sector|size-bytes for a partition (GUIDs lowercased).
+q4os_esp_identity() {
+    local partn partuuid ptuuid start size extra
+    read -r partn partuuid ptuuid start size extra < <(lsblk -bdnr -o PARTN,PARTUUID,PTUUID,START,SIZE -- "$1" 2>/dev/null) || return 1
+    [[ "$partn" =~ ^[0-9]+$ && "$start" =~ ^[0-9]+$ && "$size" =~ ^[0-9]+$ && -n "$partuuid" && -n "$ptuuid" && -z "$extra" ]] || return 1
+    printf '%s|%s|%s|%s|%s\n' "$partn" "${partuuid,,}" "${ptuuid,,}" "$start" "$size"
+}
+
 rollback_q4os_efi_or_die() {
     local expected_run_id="${1:-${RECOVERY_RUN_ID:-}}"
     local win_bootmgfw="/mnt/target/boot/efi/EFI/Microsoft/Boot/bootmgfw.efi"
     local shared_fallback="/mnt/target/boot/efi/EFI/BOOT/BOOTX64.EFI"
     local bootentries_py="$Q4OS_LIB_DIR/libertix-uefi-bootentries.py"
-    local owner_run owner_bootnum owner_esp_num owner_esp_guid owner_loader
+    local owner_run owner_bootnum owner_esp_num owner_esp_guid owner_loader owner_disk_guid owner_esp_start owner_esp_size
     local nvram_before matched_nums current_bootnext win_sha_before win_sha_after fb_sha_before fb_sha_after
 
     [ -n "$expected_run_id" ] || die "rollback requires recovery run ID"
@@ -77,24 +85,36 @@ rollback_q4os_efi_or_die() {
     owner_esp_num="${_owner_lines[2]:-}"
     owner_esp_guid="${_owner_lines[3]:-}"
     owner_loader="${_owner_lines[4]:-}"
+    owner_disk_guid="${_owner_lines[5]:-}"
+    owner_esp_start="${_owner_lines[6]:-}"
+    owner_esp_size="${_owner_lines[7]:-}"
     [ "$owner_run" = "$expected_run_id" ] || \
         die "Refusing Q4OS EFI rollback: owner run ID mismatch"
     [ "$owner_loader" = "$Q4OS_BOOT_LOADER" ] || [ "$owner_loader" = "$Q4OS_SHIM_LOADER" ] || \
         die "Refusing Q4OS EFI rollback: owner loader path mismatch"
 
     # The marker is only a claim: resolve the ESP actually mounted at the rollback
-    # target and require its partition number and GPT PARTUUID to match the marker
-    # before any NVRAM or ESP mutation (a stale or cloned marker must not authorise it).
-    local esp_mnt esp_dev live_esp_num live_esp_guid
+    # target, re-measure its full identity (partition number, PARTUUID, disk GPT GUID,
+    # start sector, size) and require it to equal the install-time record. A block-level
+    # clone preserves all of these, so also require the PARTUUID and disk GUID to each
+    # resolve to exactly one device; an ambiguous identity refuses before any mutation.
+    local esp_mnt esp_dev live_identity owner_identity partuuid_devs disk_matches
     esp_mnt="$(realpath -e -- /mnt/target/boot/efi 2>/dev/null)" || \
         die "Refusing Q4OS EFI rollback: ESP mount path cannot be resolved"
     esp_dev="$(findmnt -n -o SOURCE --mountpoint "$esp_mnt" 2>/dev/null || true)"
     [ -n "$esp_dev" ] || die "Refusing Q4OS EFI rollback: no ESP mounted at $esp_mnt"
-    live_esp_num="$(lsblk -dn -o PARTN "$esp_dev" 2>/dev/null | tr -d '[:space:]' || true)"
-    live_esp_guid="$(blkid -s PARTUUID -o value "$esp_dev" 2>/dev/null | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]' || true)"
-    [ -n "$owner_esp_num" ] && [ -n "$owner_esp_guid" ] && \
-        [ "$live_esp_num" = "$owner_esp_num" ] && [ "$live_esp_guid" = "${owner_esp_guid,,}" ] || \
-        die "Refusing Q4OS EFI rollback: owner marker ESP ($owner_esp_num/$owner_esp_guid) does not match mounted ESP $esp_dev ($live_esp_num/$live_esp_guid)"
+    live_identity="$(q4os_esp_identity "$esp_dev")" || \
+        die "Refusing Q4OS EFI rollback: cannot measure identity of mounted ESP $esp_dev"
+    owner_identity="${owner_esp_num}|${owner_esp_guid,,}|${owner_disk_guid,,}|${owner_esp_start}|${owner_esp_size}"
+    [ "${#_owner_lines[@]}" -eq 8 ] && [ "$live_identity" = "$owner_identity" ] || \
+        die "Refusing Q4OS EFI rollback: owner marker ESP ($owner_identity) does not match mounted ESP $esp_dev ($live_identity)"
+    partuuid_devs="$(blkid -c /dev/null -o device -t "PARTUUID=${owner_esp_guid,,}" 2>/dev/null || true)"
+    [ "$(printf '%s\n' "$partuuid_devs" | grep -c .)" -eq 1 ] && \
+        [ "$(realpath -e -- "$partuuid_devs" 2>/dev/null)" = "$(realpath -e -- "$esp_dev" 2>/dev/null)" ] || \
+        die "Refusing Q4OS EFI rollback: ESP PARTUUID is not uniquely identifiable (devices: ${partuuid_devs//$'\n'/ })"
+    disk_matches="$(lsblk -dnr -o PTUUID 2>/dev/null | tr '[:upper:]' '[:lower:]' | grep -cFx -- "${owner_disk_guid,,}" || true)"
+    [ "$disk_matches" = 1 ] || \
+        die "Refusing Q4OS EFI rollback: disk GPT GUID $owner_disk_guid is not uniquely identifiable ($disk_matches disks)"
 
     win_sha_before="$(sha256sum -- "$win_bootmgfw" | awk '{print $1}')"
     fb_sha_before=""
@@ -135,6 +155,7 @@ rollback_q4os_efi_or_die() {
 
 install_q4os_target_and_bootloader_or_die() {
     local squashfs_path root_uuid esp_part esp_num esp_guid esp_uuid
+    local esp_identity windows_disk_guid esp_start esp_size _id_num _id_guid _id_disk
     local win_bootmgfw win_sha_before win_sha_after shared_fallback fb_sha_before fb_sha_after q4os_bootnum
     local signed_chain boot_loader kernel_path kernel_ver
 
@@ -168,6 +189,14 @@ install_q4os_target_and_bootloader_or_die() {
     root_uuid="$(blkid -s UUID -o value "$NEW_PART" | tr '[:upper:]' '[:lower:]')"
     [ -n "$root_uuid" ] && [ -n "$esp_guid" ] && [ -n "$esp_uuid" ] || \
         die "Missing root/ESP UUIDs"
+
+    # Record the ESP identity on the preflight-selected Windows disk for rollback revalidation.
+    esp_identity="$(q4os_esp_identity "$esp_part")" || die "Cannot measure ESP identity for $esp_part"
+    windows_disk_guid="$(blkid -s PTUUID -o value "$WINDOWS_DISK" | tr '[:upper:]' '[:lower:]')"
+    IFS='|' read -r _id_num _id_guid _id_disk esp_start esp_size <<<"$esp_identity"
+    [ "$_id_num" = "$esp_num" ] && [ "$_id_guid" = "$esp_guid" ] && [ -n "$windows_disk_guid" ] && \
+        [ "$_id_disk" = "$windows_disk_guid" ] || \
+        die "ESP identity $esp_identity is not on Windows disk $WINDOWS_DISK ($windows_disk_guid)"
 
     # Validate Q4OS Calamares adapter target plan (installEfiFallback=False).
     PYTHONPATH="$Q4OS_LIB_DIR" \
@@ -345,11 +374,14 @@ EOF
         --partition-number "$esp_num" \
         --partition-guid "$esp_guid" | head -n1 || true)"
     [ -n "$q4os_bootnum" ] || die "Failed to verify registered Gaslux-Q4OS NVRAM entry"
-    printf '%s\n%s\n%s\n%s\n%s\n' \
+    printf '%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n' \
         "$RECOVERY_RUN_ID" \
         "$q4os_bootnum" \
         "$esp_num" \
         "$esp_guid" \
-        "$boot_loader" > "$Q4OS_EFI_OWNER_MARKER"
+        "$boot_loader" \
+        "$windows_disk_guid" \
+        "$esp_start" \
+        "$esp_size" > "$Q4OS_EFI_OWNER_MARKER"
     sync
 }
