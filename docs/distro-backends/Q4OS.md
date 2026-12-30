@@ -235,5 +235,5 @@ The workflow's QEMU phases and enforcement controls now use a lab-only pinned De
   Enforcement is therefore `VERIFIED-BY-HOST-NEGATIVE-CONTROL` for this firmware configuration.
 - **Observation:** the Secure Boot observation binding passed (`SecureBoot=true` read under the EFI global GUID).
 
-The full AC06 verifier still rejects, as expected, because the lab report has no owned image chain. Product admission, Windows return, uninstall and physical hardware remain unproven. Q4OS stays outside the stable catalog.
+The observer's own shim/GRUB/MokManager chain verification did not run (`chain_artifacts_missing`): the lab invocation omitted `--mok-manager`, which a follow-up commit fixes. Separately, the full AC06 verifier rejects, as expected, because the trusted host report lacks the owned image chain. The VARS identity for the enforcement verdict comes from the host-launched, hash-recorded firmware copies, not from the guest's `SecureBoot=1`. The positive and negative controls used copies of the Secure Boot `nvram-secure.fd`; the Secure Boot-off control used the keyless pinned template. Product admission, Windows return, uninstall and physical hardware remain unproven. Q4OS stays outside the stable catalog.
 
