@@ -118,7 +118,7 @@ jobs:
           assert fields[:3]==["bootc","1.17.1","1.fc45"], f"FOREIGN_SRPM_NVR:{fields!r}"
           assert len(fields)==4, f"INVALID_SRPM_METADATA:{fields!r}"
           # RPM source-package 'arch' headers vary by RPM format. NEVER infer
-          # trust from this field; the key signature is assessed separately.
+          # trust from this field; the publisher signature remains unverified.
           assert fields[3] in ("x86_64", "src"), f"FOREIGN_SRPM_ARCH:{fields!r}"
           print("FEDORA_45_SOURCE_NVR_OBSERVED_NOT_ELF_BOUND", fields)
           PY

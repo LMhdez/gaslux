@@ -110,13 +110,14 @@ def _read_source(path: Path, expected_git_blob: str) -> tuple[str, dict]:
 
 
 def _require_fragments(text: str, fragments: tuple[str, ...], area: str) -> None:
+    """Require literal substrings; the legacy refusal name does not prove control flow."""
     for item in fragments:
         if item not in text:
             raise Refusal(f"UNRESOLVED_UPSTREAM_CONTROL_FLOW_{area}")
 
 
 def analyze_source(root: Path) -> dict:
-    """Check exact upstream files and locate real dangerous edges; not ELF proof."""
+    """Check pinned files and literal anchors, without control-flow or ELF proof."""
     if root.is_symlink() or not root.is_dir():
         raise Refusal("INVALID_UPSTREAM_CHECKOUT")
     source = {}
@@ -216,6 +217,8 @@ def analyze_source(root: Path) -> dict:
         "rpmVersionStringMatches": RPM_VERSION,
         "sourceFiles": measurements,
         "upstreamGitBlobIdentitiesMatched": True,
+        "sourceBehaviorAnchorsAreLiteralSubstrings": True,
+        "controlFlowAnalysisPerformed": False,
         "upstreamTagSignatureVerifiedByGaslux": False,
         "sourceToBazziteElfCryptographicBindingVerified": False,
         "bootcRuntimePathObserved": False,

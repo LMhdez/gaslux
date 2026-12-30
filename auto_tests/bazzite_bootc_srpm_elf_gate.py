@@ -14,7 +14,8 @@ from collections.abc import Mapping
 from bazzite_bootc_prewrite_source import NO_AUTHORITY, Refusal, assess_candidate
 
 EXPECTED_SOURCE = "bootc-1.17.1-1.fc45.src.rpm"
-# Measured from official Koji SRPM bytes in exact-head read-only Actions #45038284594.
+# Historical Actions #45038284594 (head 6f8cadcde4ac182ab6b2da749a77bc6ef2800b0b)
+# logged this digest for SRPM bytes fetched from Fedora Koji.
 # A pin is identity, not independent publisher authentication.
 EXPECTED_SRPM_SHA256 = "0e037cb10ba17bc3f06af3e7a3ae56ebc096673533bf5803f6571ae89ee77e32"
 EXPECTED_RPM = "bootc-0:1.17.1-1.fc45.x86_64"

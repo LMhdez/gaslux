@@ -241,7 +241,7 @@ def test_reader_refuses_unbounded_and_empty_sources(tmp_path):
             _read_source(path, git_blob_id(data))
 
 
-def test_dangerous_upstream_call_chain_anchor_must_remain():
+def test_upstream_esp_anchors_must_remain():
     actual = (
         "fn clean_esp_bootloader_dirs(efidir: &Dir) {"
         'for name in ["EFI", "loader"] {'
@@ -314,6 +314,8 @@ def test_analyze_source_synthetic_six_file_contract(tmp_path, monkeypatch):
     assert dict(calls) == prewrite.SOURCE_BLOBS
     assert set(result["sourceFiles"]) == set(files)
     assert result["decision"] == "PREWRITE_UNPROVEN"
+    assert result["sourceBehaviorAnchorsAreLiteralSubstrings"] is True
+    assert result["controlFlowAnalysisPerformed"] is False
     assert all(result[key] is False for key in NO_AUTHORITY)
     assert result["sourceToBazziteElfCryptographicBindingVerified"] is False
     files["crates/lib/src/bootloader.rs"] = ""

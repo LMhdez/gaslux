@@ -22,6 +22,8 @@ on:
       - 'assets/live/gaslux_*preflight.py'
       - 'auto_tests/tests/test_*preflight.py'
       - 'auto_tests/tests/test_lab_media_probe.py'
+      - 'auto_tests/tests/conftest.py'
+      - 'auto_tests/pyproject.toml'
       - '.github/workflows/gaslux-lab-media-probe.yml'
 
 permissions:
