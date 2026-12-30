@@ -7,6 +7,7 @@ import io
 import itertools
 import os
 import re
+import shutil
 import subprocess
 import sys
 import unittest
@@ -41,7 +42,87 @@ def load_workflow(path):
     return yaml.load(path.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
 
 
+def find_bash():
+    git_bash = Path(os.environ.get("PROGRAMFILES", "C:\\Program Files")) / "Git/bin/bash.exe"
+    return str(git_bash) if os.name == "nt" and git_bash.is_file() else shutil.which("bash")
+
+
 class OfflineSelectionTests(unittest.TestCase):
+    def test_shell_propagates_selector_failure(self):
+        steps = load_workflow(OFFLINE)["jobs"]["gaslux-dev-offline"]["steps"]
+        run = next(
+            s["run"]
+            for s in steps
+            if s.get("name") == "Verify experimental backend and recovery contracts"
+        )
+        assignment = (
+            "discovered_tests=" + run.split("discovered_tests=", 1)[1].split("\n)\n", 1)[0] + "\n)"
+        )
+        bash = find_bash()
+        if not bash:
+            self.skipTest("bash unavailable")
+        script = (
+            "set -euo pipefail\n"
+            "python3() { return 73; }\n"
+            f"{assignment}\n"
+            "echo UNSAFE_CONTINUATION\n"
+        )
+        result = subprocess.run([bash, "-c", script], capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 73, result.stderr)
+        self.assertNotIn("UNSAFE_CONTINUATION", result.stdout)
+
+    def test_missing_baseline_runs_publisher_but_fails_job(self):
+        steps = load_workflow(OFFLINE)["jobs"]["gaslux-dev-offline"]["steps"]
+        run = next(
+            s["run"]
+            for s in steps
+            if s.get("name") == "Verify experimental backend and recovery contracts"
+        )
+        tail = run.split("selector_baseline_missing=0\n", 1)[1]
+        tail = tail.replace(
+            '"$RUNNER_TEMP/dev-test/bin/python" -m pytest -o addopts= -v "${tests[@]}"',
+            'fake_pytest "${tests[@]}"',
+        )
+        bash = find_bash()
+        if not bash:
+            self.skipTest("bash unavailable")
+        script = (
+            "set -euo pipefail\n"
+            "tests=()\n"
+            "fake_pytest() { printf 'RAN:%s\\n' \"$@\"; }\n"
+            f"discovered_tests=$'GASLUX_DIFF_BASE_UNAVAILABLE\\n{PUBLISHER_TEST}'\n"
+            "selector_baseline_missing=0\n"
+            f"{tail}"
+        )
+        result = subprocess.run([bash, "-c", script], capture_output=True, text=True, timeout=30)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(f"RAN:{PUBLISHER_TEST}", result.stdout)
+        self.assertIn("missing or invalid diff baseline", result.stderr)
+
+    def test_publisher_selected_while_qemu_suites_remain_separately_gated(self):
+        steps = load_workflow(OFFLINE)["jobs"]["gaslux-dev-offline"]["steps"]
+        run = next(
+            s["run"]
+            for s in steps
+            if s.get("name") == "Verify experimental backend and recovery contracts"
+        )
+        script = run.split("python3 - <<'PY'\n", 1)[1].split("\nPY\n", 1)[0]
+        changes = "\n".join((*QEMU_TESTS, "auto_tests/tools/ai_rank_draft_publisher.py"))
+        for base in ("a" * 40, "0" * 40):
+            with self.subTest(base=base):
+                selected = io.StringIO()
+                with (
+                    patch.dict(os.environ, {"PR_BASE_SHA": base}, clear=True),
+                    patch.object(subprocess, "check_output", return_value=changes),
+                    patch.object(Path, "glob", return_value=[]),
+                    patch.object(Path, "is_file", return_value=True),
+                    contextlib.redirect_stdout(selected),
+                ):
+                    exec(compile(script, str(OFFLINE), "exec"), {})
+                paths = selected.getvalue().splitlines()
+                self.assertIn(PUBLISHER_TEST, paths)
+                self.assertTrue(set(QEMU_TESTS).isdisjoint(paths))
+
     def test_qemu_excluded_from_both_selection_paths(self):
         workflow = load_workflow(OFFLINE)
         steps = workflow["jobs"]["gaslux-dev-offline"]["steps"]
