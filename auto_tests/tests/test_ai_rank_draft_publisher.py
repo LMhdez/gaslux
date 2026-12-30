@@ -127,14 +127,33 @@ class DraftPublisherTests(unittest.TestCase):
         put_error=None,
         malformed_response=False,
         retry=False,
+        remote_attack=None,
+        pr_attack=None,
     ):
         current_sha = current_sha or self.head
         source = source or self.bad
         calls = []
         branch_present = False
+        branch_sha = None
+        commit_sha = "b" * 40
+        pull = {
+            "number": 999,
+            "html_url": f"https://github.com/{publisher.REPO}/pull/999",
+            "draft": True,
+            "head": {
+                "ref": f"bot/ai-rank-repair-{self.head}",
+                "sha": commit_sha,
+                "repo": {"full_name": publisher.REPO},
+            },
+            "base": {
+                "ref": publisher.BASE,
+                "sha": self.head,
+                "repo": {"full_name": publisher.REPO},
+            },
+        }
 
         def fake_api(method, route, payload=None, allow_missing=False):
-            nonlocal branch_present, post_error
+            nonlocal branch_present, branch_sha, post_error
             calls.append((method, route, payload))
             if method == "GET" and route == "/git/ref/heads/dev":
                 return {"object": {"sha": current_sha}}
@@ -142,23 +161,76 @@ class DraftPublisherTests(unittest.TestCase):
                 # Actual GitHub base64 content is line-wrapped.
                 encoded = base64.b64encode(source).decode("ascii")
                 wrapped = "\n".join(encoded[i : i + 60] for i in range(0, len(encoded), 60))
-                return {"content": wrapped, "sha": "blob-sha"}
+                return {"content": wrapped, "sha": "c" * 40, "encoding": "base64"}
+            if method == "GET" and route == (f"/contents/{publisher.TARGET}?ref={commit_sha}"):
+                content = self.bad if remote_attack == "wrong-content" else self.good
+                encoded = base64.b64encode(content).decode("ascii")
+                return {"content": encoded, "sha": "d" * 40, "encoding": "base64"}
             if method == "GET" and route.startswith("/git/ref/heads/bot/"):
-                return {"object": {"sha": "b" * 40}} if branch_present else None
+                if not branch_present:
+                    return None
+                sha = branch_sha
+                if remote_attack == "moved-ref" and branch_sha == commit_sha:
+                    sha = "e" * 40
+                return {"object": {"sha": sha}}
+            if method == "GET" and route == f"/git/commits/{commit_sha}":
+                parent = "e" * 40 if remote_attack == "wrong-parent" else self.head
+                return {"sha": commit_sha, "parents": [{"sha": parent}], "tree": {"sha": "f" * 40}}
+            if method == "GET" and route == f"/compare/{self.head}...{commit_sha}":
+                changed_file = {
+                    "filename": publisher.TARGET,
+                    "status": "modified",
+                    "additions": 1,
+                    "deletions": 1,
+                    "patch": (
+                        f"@@ -1 +1 @@\n-        {publisher.FAULT}\n+        {publisher.FIXED}\n"
+                    ),
+                }
+                if remote_attack == "extra-diff":
+                    changed_file["patch"] += "+        import os\n"
+                files = [changed_file]
+                if remote_attack == "extra-file":
+                    files.append({**changed_file, "filename": "unrelated.py"})
+                ahead_by = 2 if remote_attack == "extra-commit" else 1
+                commits = [{"sha": commit_sha, "parents": [{"sha": self.head}]}]
+                if ahead_by == 2:
+                    commits.append({"sha": "e" * 40, "parents": [{"sha": commit_sha}]})
+                return {
+                    "status": "ahead",
+                    "ahead_by": ahead_by,
+                    "behind_by": 0,
+                    "merge_base_commit": {"sha": self.head},
+                    "commits": commits,
+                    "files": files,
+                }
             if method == "POST" and route == "/git/refs":
                 branch_present = True
-                return {"ok": True}
+                branch_sha = self.head
+                return {
+                    "ref": payload["ref"],
+                    "object": {"sha": self.head},
+                }
+            if method == "PUT":
+                if put_error:
+                    raise put_error
+                branch_sha = commit_sha
+                return {"commit": {"sha": commit_sha}}
             if method == "POST" and route == "/pulls":
                 if post_error:
                     error, post_error = post_error, None
                     raise error
                 if malformed_response:
                     return {}
-                return {"html_url": "https://github.com/LMhdez/gaslux/pull/999"}
-            if method == "PUT":
-                if put_error:
-                    raise put_error
-                return {"commit": {"sha": "b" * 40}}
+                if pr_attack == "wrong-head":
+                    pull["head"]["sha"] = "e" * 40
+                if pr_attack == "moved-ref":
+                    branch_sha = "e" * 40
+                return dict(pull)
+            if method == "GET" and route == "/pulls/999":
+                current = dict(pull)
+                if pr_attack == "wrong-readback":
+                    current["head"] = dict(pull["head"], sha="e" * 40)
+                return current
             if method == "DELETE":
                 branch_present = False
                 return {"ok": True}
@@ -189,12 +261,12 @@ class DraftPublisherTests(unittest.TestCase):
                 or post_error
                 or put_error
                 or malformed_response
+                or remote_attack
+                or pr_attack
             ):
                 expected_error = (
                     type(post_error or put_error)
                     if post_error or put_error
-                    else KeyError
-                    if malformed_response
                     else (ValueError, RuntimeError)
                 )
                 with self.assertRaises(expected_error):
@@ -215,6 +287,32 @@ class DraftPublisherTests(unittest.TestCase):
         self.assertEqual(mutations[2][1], "/pulls")
         self.assertTrue(mutations[2][2]["draft"])
         self.assertEqual(mutations[2][2]["base"], "dev")
+        self.assertEqual(
+            mutations[2][2]["head"],
+            f"LMhdez:bot/ai-rank-repair-{self.head}",
+        )
+        self.assertIn(("GET", "/pulls/999", None), calls)
+
+    def test_candidate_parent_ref_history_and_complete_diff_are_bound(self):
+        for attack in (
+            "wrong-parent",
+            "moved-ref",
+            "extra-commit",
+            "extra-file",
+            "extra-diff",
+            "wrong-content",
+        ):
+            with self.subTest(attack=attack):
+                calls = self.run_mock_publish(remote_attack=attack)
+                self.assertFalse(any(m == "POST" and p == "/pulls" for m, p, _ in calls))
+                self.assertFalse(any(m == "DELETE" for m, _, _ in calls))
+
+    def test_created_pr_and_readback_must_preserve_exact_head_and_base(self):
+        for attack in ("wrong-head", "wrong-readback", "moved-ref"):
+            with self.subTest(attack=attack):
+                calls = self.run_mock_publish(pr_attack=attack)
+                self.assertEqual(sum(m == "POST" and p == "/pulls" for m, p, _ in calls), 1)
+                self.assertFalse(any(m == "DELETE" for m, _, _ in calls))
 
     def test_rejection_and_ambiguous_errors_keep_branch_and_retry_fails(self):
         for error in (
@@ -231,7 +329,7 @@ class DraftPublisherTests(unittest.TestCase):
                 self.assertEqual(sum(m == "POST" and p == "/pulls" for m, p, _ in calls), 1)
                 self.assertEqual(sum(m == "POST" and p == "/git/refs" for m, p, _ in calls), 1)
 
-    def test_missing_pr_url_keeps_branch_and_retry_fails(self):
+    def test_malformed_pr_response_keeps_branch_and_retry_fails(self):
         calls = self.run_mock_publish(malformed_response=True, retry=True)
         mutations = [(m, p) for m, p, _ in calls if m in ("POST", "PUT", "DELETE")]
         self.assertEqual([m for m, _ in mutations], ["POST", "PUT", "POST"])
@@ -241,7 +339,7 @@ class DraftPublisherTests(unittest.TestCase):
             calls = self.run_mock_publish(put_error=TimeoutError("PUT response lost"), retry=True)
         output.assert_any_call(
             "File update failed or was uncertain; inspect proposal branch "
-            f"bot/ai-rank-repair-{self.head[:12]} manually"
+            f"bot/ai-rank-repair-{self.head} manually"
         )
         mutations = [(m, p) for m, p, _ in calls if m in ("POST", "PUT", "DELETE")]
         self.assertEqual([m for m, _ in mutations], ["POST", "PUT"])

@@ -131,6 +131,91 @@ def request_json(
         raise RuntimeError(f"GitHub {method} {route} returned HTTP {exc.code}") from exc
 
 
+def decode_file_content(response: dict, description: str) -> bytes:
+    if response.get("encoding") != "base64" or not isinstance(response.get("content"), str):
+        raise ValueError(f"{description} is not a base64 GitHub file response")
+    try:
+        return base64.b64decode("".join(response["content"].split()), validate=True)
+    except (ValueError, TypeError) as exc:
+        raise ValueError(f"{description} has invalid base64 content") from exc
+
+
+def verify_candidate_commit(base_sha: str, branch: str, commit_sha: str, candidate: bytes) -> None:
+    if not COMMITTED.fullmatch(commit_sha):
+        raise ValueError("Invalid candidate commit SHA")
+    branch_ref = request_json("GET", f"/git/ref/heads/{branch}")
+    if branch_ref.get("object", {}).get("sha") != commit_sha:
+        raise RuntimeError("Proposal branch no longer points at the candidate commit")
+
+    commit = request_json("GET", f"/git/commits/{commit_sha}")
+    parents = commit.get("parents")
+    if (
+        commit.get("sha") != commit_sha
+        or not isinstance(parents, list)
+        or len(parents) != 1
+        or parents[0].get("sha") != base_sha
+    ):
+        raise RuntimeError("Candidate commit does not have the exact expected parent")
+
+    comparison = request_json("GET", f"/compare/{base_sha}...{commit_sha}")
+    commits = comparison.get("commits")
+    files = comparison.get("files")
+    if (
+        comparison.get("status") != "ahead"
+        or comparison.get("ahead_by") != 1
+        or comparison.get("behind_by") != 0
+        or comparison.get("merge_base_commit", {}).get("sha") != base_sha
+        or not isinstance(commits, list)
+        or len(commits) != 1
+        or commits[0].get("sha") != commit_sha
+        or commits[0].get("parents", [{}])[0].get("sha") != base_sha
+        or not isinstance(files, list)
+        or len(files) != 1
+    ):
+        raise RuntimeError("Candidate branch history or complete diff is not the expected one")
+    changed = files[0]
+    patch = changed.get("patch")
+    changed_lines = (
+        [line[1:].strip() for line in patch.splitlines() if line.startswith(("+", "-"))]
+        if isinstance(patch, str)
+        else []
+    )
+    if (
+        changed.get("filename") != TARGET
+        or changed.get("status") != "modified"
+        or changed.get("additions") != 1
+        or changed.get("deletions") != 1
+        or changed_lines != [FAULT, FIXED]
+    ):
+        raise RuntimeError("Candidate commit diff is not the exact allowed single-line change")
+
+    committed_file = request_json("GET", f"/contents/{TARGET}?ref={commit_sha}")
+    if decode_file_content(committed_file, "Candidate commit file") != candidate:
+        raise RuntimeError("Candidate commit file content differs from the validated artifact")
+    branch_ref = request_json("GET", f"/git/ref/heads/{branch}")
+    if branch_ref.get("object", {}).get("sha") != commit_sha:
+        raise RuntimeError("Proposal branch moved while its commit was being verified")
+
+
+def verify_draft_pr(pr: dict, branch: str, base_sha: str, commit_sha: str) -> None:
+    head = pr.get("head")
+    base = pr.get("base")
+    if (
+        not isinstance(head, dict)
+        or head.get("ref") != branch
+        or head.get("sha") != commit_sha
+        or not isinstance(head.get("repo"), dict)
+        or head["repo"].get("full_name") != REPO
+        or not isinstance(base, dict)
+        or base.get("ref") != BASE
+        or base.get("sha") != base_sha
+        or not isinstance(base.get("repo"), dict)
+        or base["repo"].get("full_name") != REPO
+        or pr.get("draft") is not True
+    ):
+        raise RuntimeError("Draft PR does not point at the verified candidate and base")
+
+
 def main() -> None:
     if (
         os.environ.get("GITHUB_EVENT_NAME") != "push"
@@ -149,18 +234,20 @@ def main() -> None:
     if ref["object"]["sha"] != sha:
         raise RuntimeError("dev advanced since worker start: fail closed")
     encoded = request_json("GET", f"/contents/{TARGET}?ref={sha}")
-    base_content = base64.b64decode("".join(encoded["content"].split()), validate=True)
+    if not isinstance(encoded.get("sha"), str) or not COMMITTED.fullmatch(encoded["sha"]):
+        raise ValueError("GitHub did not return the exact base blob identity")
+    base_content = decode_file_content(encoded, "Base file")
     if sha256(base_content) != report["source_sha256"]:
         raise RuntimeError("Worker source digest does not match exact dev base")
     validate_patch(base_content, candidate)
     latest = request_json("GET", f"/git/ref/heads/{BASE}")
     if latest["object"]["sha"] != sha:
         raise RuntimeError("dev moved during publisher validation")
-    branch = f"bot/ai-rank-repair-{sha[:12]}"
+    branch = f"bot/ai-rank-repair-{sha}"
     if request_json("GET", f"/git/ref/heads/{branch}", allow_missing=True):
         raise RuntimeError(f"Proposal branch {branch} already exists; inspect branch and PR")
 
-    request_json(
+    created_ref = request_json(
         "POST",
         "/git/refs",
         {
@@ -168,6 +255,14 @@ def main() -> None:
             "sha": sha,
         },
     )
+    if (
+        created_ref.get("ref") != f"refs/heads/{branch}"
+        or created_ref.get("object", {}).get("sha") != sha
+    ):
+        raise RuntimeError("GitHub did not create the proposal ref at the exact base SHA")
+    branch_ref = request_json("GET", f"/git/ref/heads/{branch}")
+    if branch_ref.get("object", {}).get("sha") != sha:
+        raise RuntimeError("Proposal ref moved before the candidate update")
     try:
         update = request_json(
             "PUT",
@@ -186,25 +281,53 @@ def main() -> None:
         print(f"File update failed or was uncertain; inspect proposal branch {branch} manually")
         raise
     try:
+        verify_candidate_commit(sha, branch, created_commit, candidate)
+        latest = request_json("GET", f"/git/ref/heads/{BASE}")
+        if latest["object"]["sha"] != sha:
+            raise RuntimeError("dev moved before Draft PR creation")
+    except Exception:
+        print(f"Candidate verification failed; inspect proposal branch {branch} manually")
+        raise
+    try:
         pr = request_json(
             "POST",
             "/pulls",
             {
-                "head": branch,
+                "head": f"{REPO.split('/')[0]}:{branch}",
                 "base": BASE,
                 "draft": True,
+                "maintainer_can_modify": False,
                 "title": "fix(observer): proposed bounded AI ranking repair",
                 "body": (
                     "Generated by Qwen3.5 9B on a GitHub-hosted CPU runner, no API credits. "
                     "The unprivileged worker observed RED before the patch and GREEN after. "
                     "The trusted separate publisher independently revalidated the exact "
-                    "source SHA-256 and one permitted ranking return-line correction. "
+                    "base SHA, candidate commit parent, branch ref, complete one-file diff "
+                    "and candidate file bytes. "
                     "DRAFT ONLY. Exact-head CI and independent Safety review required; "
                     "no automatic merge, installer/disk/boot authority or release promotion."
                 ),
             },
         )
-        print("Created Draft PR:", pr["html_url"])
+        verify_draft_pr(pr, branch, sha, created_commit)
+        pr_number = pr.get("number")
+        if not isinstance(pr_number, int) or pr_number <= 0:
+            raise RuntimeError("GitHub did not return the candidate Draft PR number")
+        current_pr = request_json("GET", f"/pulls/{pr_number}")
+        verify_draft_pr(current_pr, branch, sha, created_commit)
+        if current_pr.get("number") != pr_number:
+            raise RuntimeError("GitHub PR readback returned a different PR number")
+        latest_ref = request_json("GET", f"/git/ref/heads/{branch}")
+        latest_base = request_json("GET", f"/git/ref/heads/{BASE}")
+        if (
+            latest_ref.get("object", {}).get("sha") != created_commit
+            or latest_base.get("object", {}).get("sha") != sha
+        ):
+            raise RuntimeError("Proposal ref or dev base moved during Draft PR creation")
+        url = current_pr.get("html_url")
+        if not isinstance(url, str) or url != f"https://github.com/{REPO}/pull/{pr_number}":
+            raise RuntimeError("GitHub returned an unexpected Draft PR URL")
+        print("Created Draft PR:", url)
     except Exception:
         print(f"PR creation failed or was uncertain; inspect proposal branch {branch} manually")
         raise
