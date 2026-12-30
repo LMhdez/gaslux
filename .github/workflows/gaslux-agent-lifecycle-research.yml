@@ -15,6 +15,10 @@ on:
         description: Run the 6-phase disposable QEMU full-installed-lifecycle harness for a single distro/platform
         type: boolean
         default: false
+      baseline_only:
+        description: Execute only genuine Windows baseline and product execution (never certifies full_lifecycle_verified)
+        type: boolean
+        default: false
       candidate_mint_boot_probe:
         description: Run the secret-free PR 619 9fe3e6c6 Mint EFI handoff probe only
         type: boolean
@@ -288,13 +292,14 @@ jobs:
           sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils ovmf \
             python3-jsonschema >/dev/null
           command -v qemu-system-x86_64 qemu-img
+          if ! command -v jq >/dev/null; then echo "::error::jq is required for the lifecycle workflow gate test"; exit 1; fi
           if command -v pwsh; then echo "pwsh present"; else echo "::error::pwsh is missing"; exit 1; fi
           # Keep the job log short: a verbose 107-test run plus a 17-package
           # apt transcript pushes the real failure out of the visible window.
           # The full transcript is still printed when a test fails.
           vm_status=0
           {
-            python3 -B -m unittest discover -s auto_tests/tests -p 'test_gaslux_vm_*.py' -v
+            python3 -B -m unittest discover -s auto_tests/tests -p 'test_gaslux_vm_*.py' -v &&
             python3 -B -m unittest auto_tests.tests.test_windows_integrity_collector -v
           } > /tmp/gaslux-vm-tests.log 2>&1 || vm_status=$?
           if [[ "$vm_status" -ne 0 ]]; then
@@ -836,7 +841,8 @@ jobs:
           sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc || true
           sudo apt-get update -qq
           sudo apt-get install -y -qq qemu-utils qemu-system-x86 ovmf grub-common grub-efi-amd64-bin \
-            mtools dosfstools gdisk curl ca-certificates zstd jq guestfs-tools python3-guestfs python3-jsonschema rhsrvany openssh-client >/dev/null
+            mtools dosfstools gdisk curl ca-certificates zstd jq guestfs-tools python3-guestfs python3-hivex python3-jsonschema rhsrvany openssh-client >/dev/null
+          /usr/bin/python3 -I -c "import guestfs, hivex, jsonschema; print('GASLUX_HOST_PYDEPS_OK')"
 
           [[ "$GITHUB_RUN_ID" =~ ^[0-9]+$ && "$GITHUB_RUN_ATTEMPT" =~ ^[0-9]+$ ]]
           workspace=$(realpath -e "$GITHUB_WORKSPACE")
@@ -986,6 +992,7 @@ jobs:
           PRODUCT_BUILD_DIR: ${{ github.workspace }}/product-build
           DECOMPRESSED_REFERENCE: ${{ steps.media.outputs.decompressed_backing_sha256 }}
           BENCHMARK_TARGETED: ${{ github.event_name == 'workflow_dispatch' && inputs.benchmark_targeted }}
+          BASELINE_ONLY: ${{ github.event_name == 'workflow_dispatch' && inputs.baseline_only }}
           BENCHMARK_PHASE: ${{ inputs.benchmark_phase }}
           WINDOWS_PREPARATION_SECONDS: ${{ steps.media.outputs.windows_preparation_seconds }}
         shell: bash
@@ -1208,7 +1215,9 @@ jobs:
           phase=lifecycle; phase_started=$SECONDS
           linux_preparation_seconds=$((phase_started-preparation_started))
           capture_args=()
-          if [[ "$BENCHMARK_TARGETED" == true ]]; then
+          if [[ "$BASELINE_ONLY" == true ]]; then
+            capture_args+=(--baseline-only)
+          elif [[ "$BENCHMARK_TARGETED" == true ]]; then
             capture_args+=(--save-targeted-checkpoint)
           fi
           runner_rc=0
@@ -1219,7 +1228,7 @@ jobs:
             | tee "$GASLUX_RUN_LOG"
           runner_rc=${PIPESTATUS[0]}
           set -e
-          if [[ "$BENCHMARK_TARGETED" == true ]]; then
+          if [[ "$BENCHMARK_TARGETED" == true && "$BASELINE_ONLY" != true ]]; then
             phase=targeted_benchmark; phase_started=$SECONDS
             token=$(jq -er '.targeted_checkpoint_token | select(test("^[a-f0-9]{64}$"))' evidence/lifecycle-receipt.json)
             transaction=$(jq -er '.pre_linux_checkpoint.transaction_id | select(test("^[a-f0-9]{32}$"))' evidence/lifecycle-receipt.json)
@@ -1366,6 +1375,7 @@ jobs:
           jq '{
             schema, run_id, candidate_head, base_sha, distro, firmware, status,
             elapsed_seconds, qemu_accel, qemu_accel_confirmed,
+            baseline_only, baseline_verified,
             full_lifecycle_verified, pre_linux_checkpoint_verified, pre_linux_checkpoint_blocker,
             linux_child_overlay_blocker, network_isolation_verified, windows_geometry_verified,
             post_uninstall_windows_verified, installer_iso_provenance,
@@ -1393,11 +1403,30 @@ jobs:
         # R6 gate: a full lifecycle needs the host transaction binding, the
         # verified pre-Linux checkpoint and exact run/head binding, not only a
         # green status line.
+        env:
+          BASELINE_ONLY: ${{ github.event_name == 'workflow_dispatch' && inputs.baseline_only }}
         run: >-
           jq -e --arg expected_run "$GASLUX_EXPECTED_RUN_ID"
           --arg expected_candidate "$GASLUX_EXPECTED_CANDIDATE_HEAD"
-          --arg expected_base "$GASLUX_EXPECTED_BASE_SHA" '
-          .run_id == $expected_run
+          --arg expected_base "$GASLUX_EXPECTED_BASE_SHA"
+          --arg baseline_only "$BASELINE_ONLY" '
+          if $baseline_only == "true" then
+            .run_id == $expected_run
+            and ((.candidate_head // "") == $expected_candidate)
+            and .base_sha == $expected_base
+            and .baseline_only == true
+            and .baseline_verified == true
+            and .full_lifecycle_verified == false
+            and .network_isolation_verified == true
+            and .pre_linux_checkpoint_verified == true
+            and .pre_linux_checkpoint.transaction_id != null
+            and .product.verified == true
+            and .product.executed == true
+            and .product.ack_consumed == true
+            and .product.product_exit_code == 0
+            and any(.phases[]; .phase == "base_windows_boot" and .verified == true)
+          else
+            .run_id == $expected_run
           and ((.candidate_head // "") == $expected_candidate)
           and .base_sha == $expected_base
           and .full_lifecycle_verified == true
@@ -1429,11 +1458,13 @@ jobs:
           and (.product.accepted_ack_sha256 | test("^[0-9a-f]{64}$"))
           and (.product.controller_checkpoint_ack.accepted_product_ack.sha256 == .product.accepted_ack_sha256)
           and .product.controller_checkpoint_ack.linux_media_authorized == true
-          and .checkpoint_chain.steps | all(.verified == true)
+          and (.checkpoint_chain.steps | type == "array" and length > 0
+          and all(.[]; type == "object" and .verified == true))
           and .ssh_transport.fingerprint_pinned == true
           and .ssh_transport.forward_owner_verified == true
           and (.phases | length == 6)
-          and all(.phases[]; .executed == true and .verified == true)'
+          and all(.phases[]; .executed == true and .verified == true)
+          end'
           evidence/lifecycle-receipt.json
 
   media_digest_probe:
