@@ -60,7 +60,12 @@ def _sha256_file(path: Path) -> str:
     return h.hexdigest()
 
 
-def _find_ovmf() -> tuple[Path, Path]:
+def _find_ovmf(ovmf_dir: Path | None = None) -> tuple[Path, Path]:
+    if ovmf_dir is not None:
+        pinned = (ovmf_dir / "OVMF_CODE_4M.secboot.fd", ovmf_dir / "OVMF_VARS_4M.fd")
+        if pinned[0].is_file() and pinned[1].is_file():
+            return pinned
+        raise SystemExit(f"pinned lab OVMF missing in {ovmf_dir}")
     for c, v in (
         (Path("/usr/share/OVMF/OVMF_CODE_4M.secboot.fd"), Path("/usr/share/OVMF/OVMF_VARS_4M.fd")),
         (Path("/usr/share/OVMF/OVMF_CODE_4M.fd"), Path("/usr/share/OVMF/OVMF_VARS_4M.fd")),
@@ -71,7 +76,12 @@ def _find_ovmf() -> tuple[Path, Path]:
     raise SystemExit("OVMF firmware not installed")
 
 
-def _find_secure_vars() -> Path:
+def _find_secure_vars(ovmf_dir: Path | None = None) -> Path:
+    if ovmf_dir is not None:
+        pinned = ovmf_dir / "OVMF_VARS_4M.ms.fd"
+        if pinned.is_file():
+            return pinned
+        raise SystemExit(f"pinned lab OVMF Microsoft VARS missing in {ovmf_dir}")
     for candidate in (
         Path("/usr/share/OVMF/OVMF_VARS_4M.ms.fd"),
         Path("/usr/share/OVMF/OVMF_VARS.ms.fd"),
@@ -844,6 +854,8 @@ def run_lifecycle(
     evidence_dir: Path,
     baseline_kernel_version: str | None = None,
     secure_boot_observation_candidate: str | None = None,
+    ovmf_dir: Path | None = None,
+    ovmf_provenance: str | None = None,
 ) -> dict:
     baseline_kernel_version = validate_baseline_kernel_version(baseline_kernel_version)
     if secure_boot_observation_candidate is not None and not CANDIDATE_HEAD_RE.fullmatch(
@@ -853,8 +865,8 @@ def run_lifecycle(
     actual_sha = _sha256_file(iso_path)
     if actual_sha != expected_sha256 or iso_path.stat().st_size != Q4OS_PINNED_SIZE_BYTES:
         raise SystemExit(f"Q4OS ISO mismatch: {actual_sha} / {iso_path.stat().st_size}")
-    ovmf_code, ovmf_vars = _find_ovmf()
-    secure_vars = _find_secure_vars()
+    ovmf_code, ovmf_vars = _find_ovmf(ovmf_dir)
+    secure_vars = _find_secure_vars(ovmf_dir)
     sb_observation: dict | None = None
     if secure_boot_observation_candidate is not None:
         import gaslux_vm_lifecycle_runner as runner
@@ -884,6 +896,17 @@ def run_lifecycle(
         "isoSha256": actual_sha,
         "kvmAccelerated": kvm_ok,
         "labBaselineKernelVersion": baseline_kernel_version,
+        # Receipt of the exact firmware images every phase and control used.
+        "firmware": {
+            "source": "pinned-lab" if ovmf_dir is not None else "runner-system",
+            "provenance": ovmf_provenance,
+            "ovmfCode": ovmf_code.name,
+            "ovmfCodeSha256": _sha256_file(ovmf_code),
+            "ovmfVarsTemplate": ovmf_vars.name,
+            "ovmfVarsTemplateSha256": _sha256_file(ovmf_vars),
+            "secureVarsTemplate": secure_vars.name,
+            "secureVarsTemplateSha256": _sha256_file(secure_vars),
+        },
         "phases": {},
     }
     try:
@@ -1223,6 +1246,18 @@ def main() -> int:
         help="Lab only: run the guest Secure Boot observer bound to this 40-hex candidate HEAD and "
         "export the lifecycle runner's host binding for the retrieved observation.",
     )
+    p.add_argument(
+        "--ovmf-dir",
+        type=Path,
+        default=None,
+        help="Lab only: use OVMF_CODE_4M.secboot.fd, OVMF_VARS_4M.fd and OVMF_VARS_4M.ms.fd "
+        "from this directory (already hash-verified by the caller) instead of the runner's.",
+    )
+    p.add_argument(
+        "--ovmf-provenance",
+        default=None,
+        help="Lab only: package/version/hash description recorded in the firmware receipt.",
+    )
     a = p.parse_args()
     try:
         baseline = validate_baseline_kernel_version(a.baseline_kernel_version or None)
@@ -1231,7 +1266,10 @@ def main() -> int:
             raise LifecycleError("--secure-boot-observation needs a 40-hex candidate HEAD")
     except LifecycleError as exc:
         p.error(str(exc))
-    print(json.dumps(run_lifecycle(a.iso, a.sha256, a.evidence_dir, baseline, candidate), indent=2))
+    print(json.dumps(run_lifecycle(
+        a.iso, a.sha256, a.evidence_dir, baseline, candidate,
+        ovmf_dir=a.ovmf_dir, ovmf_provenance=a.ovmf_provenance,
+    ), indent=2))
     return 0
 
 

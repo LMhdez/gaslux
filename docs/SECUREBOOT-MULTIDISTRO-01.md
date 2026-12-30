@@ -566,6 +566,34 @@ Follow-up review fix:
   - The observer reads no `MokSBState*` variable.
   - `gaslux-secureboot-ovmf.yml` tries `MokList` before `MokListRT`. At runtime only `MokListRT` exists, so that loop already falls through to the runtime name, and it is left unchanged.
 
+## Update 2026-12-30 UTC: lab-only pinned OVMF for the enforcement control
+
+`gaslux-q4os-live.yml` now runs every QEMU phase and all three enforcement controls on a pinned Debian firmware package, `ovmf-generic` `2026.11+ds-1`. This is edk2 `stable202508` or newer, so it includes commit `0d472346df`, which adds the explicit Secure Boot suffix to refusal messages.
+
+Provenance and pinning:
+- **Package authentication.** The `.deb` SHA-256 `8b00822d65102b902e0473dbe6e2902c774233f49fb860c19336a9639ee606b9` (SHA-1 `9d60f658aa190864a363e0ff70e71692a0bcbce3`) comes from the Debian forky `main/binary-amd64` Packages index. apt fetched that index through the signed `forky InRelease` in a disposable `debian:sid` container (2026-12-30 UTC).
+- **Download.** The workflow downloads the exact `.deb` from `deb.debian.org`, falling back to `snapshot.debian.org/file/<sha1>`. It verifies the SHA-256 before use and extracts the package with `dpkg-deb -x`. Nothing is installed on the runner.
+- **Firmware image hashes.** The extracted images must match these pinned hashes, and must not be symlinks:
+
+  | Image | SHA-256 |
+  | --- | --- |
+  | `OVMF_CODE_4M.secboot.fd` | `c153060e516f1826b36eaeef843a41eb72ef60b7163d2cc1a8b9e57e8dfffe8d` |
+  | `OVMF_VARS_4M.ms.fd` | `42ca3d90cbabb32c797f0253c26bead4bee9790f18cccf43993a88fa033ffa29` |
+  | `OVMF_VARS_4M.fd` | `5d2ac383371b408398accee7ec27c8c09ea5b74a0de0ceea6513388b15be5d1e` |
+
+- **Harness.** `gaslux_q4os_vm_lifecycle.py --ovmf-dir` uses only these three files, with no fallback to the runner's firmware. It records their names, hashes and provenance in the `firmware` block of `lifecycle-summary.json`.
+- **Scope.** Production paths, the product runner and the other workflows are unchanged.
+
+Container pre-check (not a CI run):
+- Setup: Ubuntu 24.04 `qemu-system-x86` (TCG), the Ubuntu `shimx64.efi.signed`, and a single-byte-tampered copy of it.
+- Pinned firmware:
+  - signed shim, Microsoft VARS: `starting`;
+  - tampered shim, same VARS: `failed to load ...: Access Denied -- rejected probably by Secure Boot`;
+  - tampered shim, key-less VARS: `starting`.
+- Ubuntu 24.04's own OVMF gives the same results, except that the tampered refusal is a bare `Access Denied`, as in run 52651202218.
+
+Enforcement remains `UNVERIFIED` until a `gaslux-q4os-live.yml` run with this firmware produces all three control logs.
+
 ## PR state
 
 The repository ruleset `gaslux-production-target-confinement` blocks updates

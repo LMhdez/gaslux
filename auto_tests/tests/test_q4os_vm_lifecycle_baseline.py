@@ -253,3 +253,18 @@ def test_tamper_changes_one_byte_and_rejects_non_pe():
     assert sum(a != b for a, b in zip(data, tampered)) == 1
     with pytest.raises(lab.LifecycleError):
         lab.tamper_efi_binary(b"\x7fELF" + bytes(8190))
+
+
+def test_pinned_ovmf_dir_is_used_without_system_fallback(tmp_path: Path):
+    for name in ("OVMF_CODE_4M.secboot.fd", "OVMF_VARS_4M.fd", "OVMF_VARS_4M.ms.fd"):
+        (tmp_path / name).write_bytes(name.encode())
+    assert lab._find_ovmf(tmp_path) == (
+        tmp_path / "OVMF_CODE_4M.secboot.fd", tmp_path / "OVMF_VARS_4M.fd"
+    )
+    assert lab._find_secure_vars(tmp_path) == tmp_path / "OVMF_VARS_4M.ms.fd"
+    (tmp_path / "OVMF_VARS_4M.ms.fd").unlink()
+    with pytest.raises(SystemExit, match="pinned lab OVMF"):
+        lab._find_secure_vars(tmp_path)
+    (tmp_path / "OVMF_CODE_4M.secboot.fd").unlink()
+    with pytest.raises(SystemExit, match="pinned lab OVMF"):
+        lab._find_ovmf(tmp_path)

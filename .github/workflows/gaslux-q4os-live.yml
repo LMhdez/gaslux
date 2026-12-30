@@ -43,6 +43,42 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends aria2 ovmf qemu-system-x86 qemu-utils grub-common grub-efi-amd64-bin mtools dosfstools gdisk ntfs-3g parted e2fsprogs openssl python3-virt-firmware
           sudo chmod 666 /dev/kvm || true
+      - name: Fetch pinned lab-only OVMF (Debian ovmf-generic 2026.11+ds-1, edk2 >= stable202508)
+        # The runner's OVMF predates edk2 0d472346df, so a Secure Boot refusal
+        # lacks the explicit suffix the enforcement control requires. The .deb
+        # SHA-256 was taken from the Debian forky Packages index authenticated
+        # by apt via the signed InRelease (2026-12-30 UTC); the extracted images
+        # are pinned too. Lab only: used by this workflow's VMs, never installed.
+        shell: bash
+        env:
+          OVMF_DIR: ${{ runner.temp }}/gaslux-ovmf
+          OVMF_DEB: ovmf-generic_2026.11+ds-1_all.deb
+          OVMF_DEB_SHA256: 8b00822d65102b902e0473dbe6e2902c774233f49fb860c19336a9639ee606b9
+          OVMF_DEB_SHA1: 9d60f658aa190864a363e0ff70e71692a0bcbce3
+        run: |
+          set -Eeuo pipefail
+          pkg="$RUNNER_TEMP/$OVMF_DEB"
+          for url in "https://deb.debian.org/debian/pool/main/e/edk2/$OVMF_DEB" \
+                     "https://snapshot.debian.org/file/$OVMF_DEB_SHA1"; do
+            if curl -fsSL --retry 3 --max-time 300 -o "$pkg" "$url" \
+               && echo "$OVMF_DEB_SHA256  $pkg" | sha256sum -c --quiet; then
+              break
+            fi
+            rm -f "$pkg"
+          done
+          test -f "$pkg"
+          echo "$OVMF_DEB_SHA256  $pkg" | sha256sum -c
+          rm -rf "$OVMF_DIR.x"; dpkg-deb -x "$pkg" "$OVMF_DIR.x"
+          mkdir -p "$OVMF_DIR"
+          for f in OVMF_CODE_4M.secboot.fd OVMF_VARS_4M.fd OVMF_VARS_4M.ms.fd; do
+            test -f "$OVMF_DIR.x/usr/share/OVMF/$f" && test ! -L "$OVMF_DIR.x/usr/share/OVMF/$f"
+            cp "$OVMF_DIR.x/usr/share/OVMF/$f" "$OVMF_DIR/$f"
+          done
+          (cd "$OVMF_DIR" && sha256sum -c --strict) <<'EOF'
+          c153060e516f1826b36eaeef843a41eb72ef60b7163d2cc1a8b9e57e8dfffe8d  OVMF_CODE_4M.secboot.fd
+          5d2ac383371b408398accee7ec27c8c09ea5b74a0de0ceea6513388b15be5d1e  OVMF_VARS_4M.fd
+          42ca3d90cbabb32c797f0253c26bead4bee9790f18cccf43993a88fa033ffa29  OVMF_VARS_4M.ms.fd
+          EOF
       - name: Download pinned Q4OS 6.11 r2 ISO and verify exact size + SHA-256
         shell: bash
         env:
@@ -84,6 +120,8 @@ jobs:
             --iso "$RUNNER_TEMP/gaslux-q4os/$Q4OS_ISO" \
             --sha256 "$Q4OS_SHA256" \
             --evidence-dir "$EVIDENCE_DIR" \
+            --ovmf-dir "$RUNNER_TEMP/gaslux-ovmf" \
+            --ovmf-provenance "debian forky ovmf-generic 2026.11+ds-1 deb sha256=8b00822d65102b902e0473dbe6e2902c774233f49fb860c19336a9639ee606b9" \
             "${baseline_args[@]}"
       - name: Preserve bounded Q4OS lifecycle evidence
         if: always()

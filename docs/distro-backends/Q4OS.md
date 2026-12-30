@@ -218,3 +218,4 @@ The job still failed:
 
 Details are in [SECUREBOOT-MULTIDISTRO-01](../SECUREBOOT-MULTIDISTRO-01.md). Q4OS remains outside the stable catalog.
 
+The workflow's QEMU phases and enforcement controls now use a lab-only pinned Debian `ovmf-generic` `2026.11+ds-1`. Its `.deb` and image SHA-256 values are verified before use. This firmware prints the explicit Secure Boot refusal suffix. Q4OS production paths are unchanged. Details are in [SECUREBOOT-MULTIDISTRO-01](../SECUREBOOT-MULTIDISTRO-01.md).
