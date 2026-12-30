@@ -174,6 +174,12 @@ wait_for_prereqs
 # disk identities, sizes, hashes, locale, and recovery transaction.
 mark "010-read-config"
 load_libertix_live_context "$LIBERTIX_FIRMWARE_MODE" || die "installation plan could not be loaded"
+if [ "${DISTRIBUTION_ID:-}" = bazzite ]; then
+    # Refuse before backend resolution: its layout rejection uses die, which can reach rollback.
+    trap - ERR EXIT INT TERM
+    printf '%s\n' "Bazzite requires a verified native bootc/Btrfs live handoff; the packaged Debian runtime does not support it." >&2
+    exit 1
+fi
 
 # Fail-closed backend admission MUST run strictly before any preflight cleanup,
 # NTFS resize, resizepart, wipefs, or mkfs.ext4 mutation (RUNTIME-757-01/02).
@@ -209,7 +215,11 @@ case "$INSTALL_BACKEND" in
         exit 1
         ;;
     fedora-atomic)
-        die "Bazzite Atomic/bootc backend requires Btrfs + native bootc deployment; Debian ext4 single-root extraction is forbidden"
+        # The shared failure handler can run cleanup and rollback; this is a prewrite refusal.
+        # The shared path formats ext4, but Bazzite bootc requires a Btrfs target root.
+        trap - ERR EXIT INT TERM
+        printf '%s\n' "Bazzite requires a verified native bootc/Btrfs live handoff; the packaged Debian runtime does not support it." >&2
+        exit 1
         ;;
     *)
         die "Unsupported backend profile: $INSTALL_BACKEND"
