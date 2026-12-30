@@ -77,6 +77,11 @@ A stamped dev executable reads `https://lmhdez.github.io/gaslux/dev/catalog.json
 its signature and downloads its mini-ISO from the release tagged with its SHA. It does not fetch
 `releases.json` and never blocks because a newer dev commit exists.
 
+The public mini-ISO filenames and boot menu branding are separate from the internal
+ISO9660 volume ID. Both firmware builds retain `LIBERTIXISO`, the installation
+media identifier in `Scripts/config/Libertix.InstallationPolicy.json`. This is
+not the Windows staging volume label; live staging discovery uses that separate label.
+
 Both Pages channels also contain `aria2-64.zip`, `ext4-win-driver.exe`, `grldr` and `grldr.mbr`.
 GASLUX verifies each support file against the SHA-256 embedded in its versioned artifact catalogue
 before using it. Support files are deliberately not attached to GitHub Releases.

@@ -540,7 +540,7 @@ namespace Libertix.Tests
                 out string error);
 
             Assert.IsFalse(parsed);
-            StringAssert.Contains(error, "Unknown Libertix option");
+            StringAssert.Contains(error, "Unknown GASLUX option");
         }
 
         [TestMethod]
