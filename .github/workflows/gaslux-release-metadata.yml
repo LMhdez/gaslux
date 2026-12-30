@@ -8,6 +8,25 @@ on:
       - 'iso-tools/**'
       - 'Scripts/uefi/**'
       - 'assets/live/**'
+      # CI-only netstandard2.0 signed-catalogue probe and its linked allowlist.
+      - 'probes/SignedCatalogue/**'
+      - 'Installation/DistributionCatalogTrust.cs'
+      - 'Installation/DistributionCatalogLoader.cs'
+      - 'Installation/CatalogFiles.cs'
+      - 'Installation/InstallationSizePolicy.cs'
+      - 'Installation/InstallationPolicy.cs'
+      - 'Installation/InstallationPlan.cs'
+      - 'Installation/WindowsSharingPlan.cs'
+      - 'Models/DistroInfo.cs'
+      - 'Models/DistroInfoJson.cs'
+      - 'Helpers/ApplicationBuild.cs'
+      - 'Helpers/ApplicationFiles.cs'
+      - 'Helpers/BoundedHttpContent.cs'
+      - 'Helpers/FilepoolConfig.cs'
+      - 'Helpers/FilepoolProtocol.cs'
+      - 'Scripts/config/Libertix.CatalogPublicKey.xml'
+      - 'Libertix.Tests/TestData/catalog.json'
+      - 'Libertix.Tests/TestData/catalog.json.sig'
   workflow_dispatch:
     inputs:
       channel:
@@ -31,6 +50,36 @@ env:
   SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
 
 jobs:
+  signed_catalogue_netstandard_probe:
+    # CI-only portability probe; it is not a Core extraction and does not build,
+    # package or reference the shipping WPF application.
+    name: Signed-catalogue netstandard2.0 probe (${{ matrix.os }})
+    if: github.event_name == 'pull_request'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2022]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+      DOTNET_NOLOGO: '1'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ env.SOURCE_SHA }}
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: '10.0.x'
+      - name: Test the netstandard2.0 probe artifact
+        shell: bash
+        run: |
+          dotnet test probes/SignedCatalogue/Gaslux.SignedCatalogueProbe.Tests/Gaslux.SignedCatalogueProbe.Tests.csproj \
+            -c Release --logger 'console;verbosity=normal'
+
   isolated_contracts:
     name: Installation, provenance and release contracts
     if: >-

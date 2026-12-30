@@ -4,20 +4,15 @@
   "schemaVersion": 1,
   "websiteTitle": "Gaslux — Linux alongside Windows, without a USB stick",
   "tagline": "Linux alongside Windows. No USB stick. No manual Linux installer.",
-  "githubDescription": "USB-free Linux dual-boot installer for Windows 10/11, with native distro backends and a recovery-first design. In development.",
+  "githubDescription": "GASLUX is an open-source, USB-free Linux installer project for dual-booting alongside Windows. Development prereleases only.",
   "githubTopics": [
+    "bios",
     "dual-boot",
+    "gpl-3",
     "linux",
-    "windows",
-    "windows-11",
-    "windows-10",
     "linux-installer",
     "uefi",
-    "bios",
-    "open-source",
-    "wpf",
-    "linux-mint",
-    "zorin-os"
+    "windows"
   ],
   "status": "development",
   "assetPaths": {
