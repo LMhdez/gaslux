@@ -49,6 +49,8 @@ env:
   RELEASE_CHANNEL: ${{ inputs.channel || 'dev' }}
   SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
 
+# Candidate packaging validation is limited to the reviewed PRs above;
+# protected signing and publication remain main workflow_dispatch only.
 jobs:
   signed_catalogue_netstandard_probe:
     # CI-only portability probe; it is not a Core extraction and does not build,
