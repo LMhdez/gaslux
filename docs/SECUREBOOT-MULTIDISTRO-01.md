@@ -524,6 +524,39 @@ Limits:
   `linux-image-cloud-amd64`, so `artifactsVerified` may be false. The run
   reports this rather than masking it.
 
+## Update 2026-12-30 UTC: run 52651202218 at a05df095
+
+[Run 52651202218](https://github.com/LMhdez/gaslux/actions/runs/52651202218) was a `workflow_dispatch` of `gaslux-q4os-live.yml` on head `a05df09560be972189f6a1e1f5736ba2f0f2b7e3`, with `baseline_kernel_version=6.12.117-1` and `secure_boot_observation=true`. The job concluded `failure`. The results below are read from the `q4os-native-lifecycle-evidence` artifact, not from the job status. The auto `pull_request` run 52651200671 on the same head failed with the same error.
+
+| Gate | Result | Evidence |
+| --- | --- | --- |
+| Install (lab baseline) | PASS | `baselinePkg=6.12.117-1`, `baselineAbi=6.12.117+deb13-cloud-amd64` |
+| First boot ran the baseline ABI | PASS | `uname -r` = `6.12.117+deb13-cloud-amd64`; GRUB entry `gnulinux-6.12.117+deb13-cloud-amd64-advanced-28586833-...`; `SecureBoot=1`, `SetupMode=0`, lockdown `[integrity]` (guest-reported) |
+| Update | PASS | `linux-image-cloud-amd64` `6.12.117-1` to `6.12.122-1`; override cleared; expected ABI after update `6.12.122+deb13-cloud-amd64`; shim unchanged at `1.51~1+deb13u1+16.1-2~deb13u1` |
+| Post-update reboot ran the updated ABI | PASS | `uname -r` = `6.12.122+deb13-cloud-amd64`; `SecureBoot=1`, `SetupMode=0` (guest-reported) |
+| Rollback | PASS | `GASLUX_RECEIPT_ROLLBACK_RC=0`. The rollback refuses before any NVRAM change unless the mounted ESP's identity matches the marker exactly, so RC=0 means the identity matched |
+| Enforcement control, positive | PASS | signed ISO loader: `BdsDxe: loading` then `starting Boot0001` |
+| Enforcement control, negative | FAIL | tampered loader, same Secure Boot VARS: `failed to load Boot0001 ...: Access Denied` with **no** `-- rejected probably by Secure Boot` suffix |
+| Enforcement control, Secure Boot off | PASS | same tampered loader on key-less VARS: `starting Boot0001` |
+| Enforcement verdict | **UNVERIFIED** | The negative control lacks the required explicit suffix |
+| Secure Boot observation binding | **FAIL** | `Observer SecureBoot=None contradicts first-boot efivar '1'` |
+
+Root causes:
+
+1. **Observation binding: a real observer defect.**
+   - `gaslux_secure_boot_observer.py` read `SecureBoot`, `SetupMode`, `PK` and `KEK` under the image security database GUID `d719b2cb-...`.
+   - Those are EFI global variables (`8be4df61-...`). Only `db` and `dbx` use `d719b2cb-...`, and the MOK lists use the shim GUID `605dab50-...`.
+   - The artifact shows `secureBootEnabled=null`, and the `SecureBoot`/`SetupMode`/`PK`/`KEK`/MOK hashes are the empty-input SHA-256.
+   - The unit fixture had written every variable under the db GUID, so it mirrored the bug.
+   - Fix (local, pending review): a per-variable vendor-GUID map in `_read_variable`, a corrected fixture, and a regression test. 125 focused tests pass in a disposable `python:3.12-slim-trixie` container.
+2. **Negative control: firmware version, not a harness defect.**
+   - The `-- rejected probably by Secure Boot` suffix was added by edk2 commit `0d472346df` on 2025-06-10, first released in `edk2-stable202508`.
+   - The runner's OVMF predates it, so its refusal line ends in a bare `Access Denied`.
+   - The control correctly refuses to accept that, so enforcement stays `UNVERIFIED` on this firmware.
+   - Proposed but not implemented: a pinned, hash-verified OVMF build that is `edk2-stable202508` or newer, lab-only.
+
+AC06 product admission end to end remains unproven.
+
 ## PR state
 
 The repository ruleset `gaslux-production-target-confinement` blocks updates

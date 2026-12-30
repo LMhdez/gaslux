@@ -202,3 +202,19 @@ Run `52620094942` (`gaslux-q4os-live.yml`, PR #763 head `a86195ec`) booted the i
 - Rollback refused its own entry (fail-closed, nothing deleted). The cause was that `rollback_q4os_efi_or_die` matched only `grubx64.efi`, while the signed-chain entry and the owner marker use `shimx64.efi`.
 
 Fix: `gaslux-q4os-install.sh` now matches the validated `owner_loader`. It also requires the independently resolved mounted ESP (partition number, PARTUUID, disk GPT GUID, start sector and size) to equal the install-time marker, and the PARTUUID and disk GUID to be unique, before any NVRAM or ESP mutation. An attached block-level clone or a legacy marker is refused. The regression and adversarial tests are in `auto_tests/tests/test_q4os_efi_rollback.py`. The run's Secure Boot values are guest-reported; host-side firmware enforcement was not verified in this run. A running-kernel 6.12.117 to 6.12.122 transition remains unproven. Details are in [SECUREBOOT-MULTIDISTRO-01](../SECUREBOOT-MULTIDISTRO-01.md).
+
+
+## Update 2026-12-30 UTC: run 52651202218 (head a05df095)
+
+[Run 52651202218](https://github.com/LMhdez/gaslux/actions/runs/52651202218) was a dispatch with baseline `6.12.117-1` and the Secure Boot observation enabled. From the artifact:
+- First boot ran the pinned baseline ABI `6.12.117+deb13-cloud-amd64`.
+- APT upgraded `linux-image-cloud-amd64` to `6.12.122-1`.
+- The post-update reboot ran `6.12.122+deb13-cloud-amd64` with `SecureBoot=1` and `SetupMode=0` (guest-reported).
+- Rollback succeeded (`RC=0`) under the ESP-identity guard.
+
+The job still failed:
+- **Observation binding.** The Secure Boot observer read the EFI global variables under the wrong vendor GUID and reported `SecureBoot=None`. The fix is pending review.
+- **Enforcement.** The OVMF negative control printed a bare `Access Denied`, because this runner's edk2 predates the explicit Secure Boot suffix. Enforcement is therefore `UNVERIFIED`.
+
+Details are in [SECUREBOOT-MULTIDISTRO-01](../SECUREBOOT-MULTIDISTRO-01.md). Q4OS remains outside the stable catalog.
+
