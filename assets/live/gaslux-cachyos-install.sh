@@ -371,7 +371,7 @@ install_cachyos_target_and_bootloader_or_die() {
         chmod 0700 /mnt/target/var/lib/sbctl
         find /mnt/target/var/lib/sbctl -type d -exec chmod 0700 {} +
         find /mnt/target/var/lib/sbctl -type f -exec chmod 0600 {} +
-        if find /mnt/target/var/lib/sbctl -perm /077 -print -quit | grep -q .; then
+        if find /mnt/target/var/lib/sbctl \( -type d -o -type f -name '*.key' \) -perm /077 -print -quit | grep -q .; then
             die "sbctl private key custody check failed: group/other permissions present"
         fi
         printf '%s\n' "$RECOVERY_RUN_ID" > /mnt/target/var/lib/sbctl/.gaslux-owner

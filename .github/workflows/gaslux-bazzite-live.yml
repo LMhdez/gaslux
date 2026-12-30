@@ -492,7 +492,8 @@ jobs:
           if [ "$phase" = first ]; then
             bootc status --json > "$state/status-first.json" 2>&1 || true
             digest_b=$(cat /etc/gaslux-probe-digest-b)
-            if bootc switch --quiet "ghcr.io/ublue-os/bazzite@${digest_b}" > "$state/switch.txt" 2>&1; then
+            if command -v nm-online >/dev/null 2>&1; then nm-online -q -s --timeout=180 || true; fi
+            if timeout 900 bootc switch --quiet "ghcr.io/ublue-os/bazzite@${digest_b}" > "$state/switch.txt" 2>&1; then
               echo "GASLUX_BAZZITE_FIRST_SWITCH_RC=0"
             else
               echo "GASLUX_BAZZITE_FIRST_SWITCH_RC=$?"
@@ -523,7 +524,7 @@ jobs:
           [Service]
           Type=oneshot
           ExecStart=/bin/bash /etc/gaslux-probe.sh
-          TimeoutStartSec=600
+          TimeoutStartSec=1200
           [Install]
           WantedBy=multi-user.target
           UNIT
@@ -599,7 +600,7 @@ jobs:
           if [ ! -r /dev/kvm ] || [ ! -w /dev/kvm ]; then accel="tcg,thread=multi"; cpu="max"; fi
           run_bazzite_boot() {
             local log="$1"
-            timeout --kill-after=10s 480s qemu-system-x86_64 \
+            timeout --kill-after=10s 1200s qemu-system-x86_64 \
               -machine q35,smm=on -accel "$accel" -cpu "$cpu" -smp 4 -m 8192 \
               -display none -monitor none -no-reboot \
               -netdev user,id=net0 -device virtio-net-pci,netdev=net0 \

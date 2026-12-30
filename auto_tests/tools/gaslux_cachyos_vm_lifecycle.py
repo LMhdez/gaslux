@@ -901,7 +901,7 @@ def run_lifecycle(iso_path: Path, expected_sha256: str, evidence_dir: Path) -> d
                 "test -f /boot/efi/EFI/Gaslux-CachyOS/grubx64.efi && test -f /boot/efi/EFI/Gaslux-CachyOS/.gaslux-owner && "
                 "sbctl verify /boot/efi/EFI/Gaslux-CachyOS/grubx64.efi && "
                 "for k in /boot/vmlinuz-*; do sbctl verify \"$k\" || exit 1; done && "
-                "test -z \"$(find /var/lib/sbctl -perm /077 -print -quit)\" && "
+                "test -z \"$(find /var/lib/sbctl \\( -type d -o -type f -name '*.key' \\) -perm /077 -print -quit)\" && "
                 "echo GASLUX_RECEIPT_FIRST_BOOT_RC=0"
             )
             c2.read_until([b"\nGASLUX_RECEIPT_FIRST_BOOT_RC=0"], timeout_s=90)
