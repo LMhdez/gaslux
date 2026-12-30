@@ -182,6 +182,8 @@ A configuration is not ready for a stable release until disposable, snapshot-bac
 
 Existing CI, unit tests, signed contracts, mocked ISOs and isolated QEMU/OVMF boot smoke tests provide valuable coverage, but do not replace a complete Windows/Linux/recovery test. See [issue #3](https://github.com/LMhdez/gaslux/issues/3) for the CachyOS release gate.
 
+For the current published capabilities, download rules, candidate-versus-published matrix and laboratory Secure Boot status, see [Public status and compatibility](docs/PUBLIC-STATUS.md).
+
 ### Downloading Gaslux
 
 **There is no stable Gaslux release.** [Releases](https://github.com/LMhdez/gaslux/releases) includes development prereleases. The [29 December 2026 alpha (`955f7c1`)](https://github.com/LMhdez/gaslux/releases/tag/955f7c1) shipped as `Libertix-955f7c1.zip`, `libertix-installer-bios.iso` and `libertix-installer-uefi.iso`. The proposed GASLUX 0.5 metadata in `release-config.json` is not a published release. The [signed development release metadata](https://lmhdez.github.io/gaslux/dev/releases.json) records artifact URLs and checksums, not installation safety. Use development builds only in disposable test VMs.
