@@ -9,7 +9,7 @@ cannot be recovered by Libertix.
 Run from a complete, trusted source checkout, outside the directories listed
 below, using **64-bit Windows PowerShell 5.1 as administrator**. The script imports
 the checkout's validators, never executable code from the old recovery archive.
-Close Libertix first. Do not run an installer or change storage while checking or
+Close GASLUX first. Do not run an installer or change storage while checking or
 cleaning. Save any diagnostics needed for a bug report outside the cleanup paths.
 
 ```powershell

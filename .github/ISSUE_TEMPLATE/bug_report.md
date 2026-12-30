@@ -1,6 +1,6 @@
 ---
 name: Bug report
-about: Report a Libertix installation, rollback, boot, or sharing failure
+about: Report a GASLUX installation, rollback, boot, or sharing failure
 title: '[Bug] '
 labels: 'bug'
 assignees: ''
