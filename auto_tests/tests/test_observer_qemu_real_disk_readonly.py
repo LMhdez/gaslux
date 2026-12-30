@@ -12,16 +12,21 @@ import json
 import os
 import shutil
 import socket
+import stat
 import subprocess
 import sys
 import time
 import uuid
+from contextlib import nullcontext, suppress
 from dataclasses import replace
 from io import BytesIO
+from itertools import islice
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
+from auto_tests.installer_observer import host_qemu_fd_evidence, qemu_local_disk_witness
 from auto_tests.installer_observer.guest_transport_peer_boundary import (
     LocalSessionPins,
     LocalTransportWitness,
@@ -95,6 +100,181 @@ def workspace(tmp_path):
     assert folder.parent.is_dir()
     assert folder.stat().st_uid == os.getuid()
     return folder
+
+
+def _trace_qemu_fds(pid: int, phase: str) -> None:
+    records = []
+    try:
+        with os.scandir(Path("/proc") / str(pid) / "fd") as entries:
+            for entry in islice(entries, 129):
+                if len(records) == 128:
+                    records.append({"truncated": True})
+                    break
+                record = {"fd": entry.name}
+                try:
+                    record["readlinkTarget"] = os.readlink(entry.path)
+                    st = entry.stat()
+                    record["subsequentStatType"] = (
+                        "socket"
+                        if stat.S_ISSOCK(st.st_mode)
+                        else "regular"
+                        if stat.S_ISREG(st.st_mode)
+                        else "other"
+                    )
+                    record["subsequentStatDev"] = st.st_dev
+                    record["subsequentStatInode"] = st.st_ino
+                except OSError as exc:
+                    record["error"] = type(exc).__name__
+                records.append(record)
+    except OSError as exc:
+        records.append({"error": type(exc).__name__})
+    with suppress(OSError):
+        print(
+            "GASLUX_QEMU_FD_DIAGNOSTIC "
+            + json.dumps(
+                {"pid": pid, "phase": phase, "nonAtomic": True, "fds": records},
+                sort_keys=True,
+            ),
+            flush=True,
+        )
+
+
+def _install_qmp_fd_diagnostics(monkeypatch):
+    original_query = qemu_local_disk_witness.query_qemu_block_readonly
+    original_execute = host_qemu_fd_evidence._execute
+    original_scan = QemuLocalDiskWitness._remote_file_fd
+    active = {"pid": None}
+
+    def trace(pid, phase):
+        with suppress(Exception):
+            _trace_qemu_fds(pid, phase)
+
+    def traced_query(pins, socket_path):
+        active["pid"] = pins.process.pid
+        trace(active["pid"], "qmp-before-connect")
+        try:
+            return original_query(pins, socket_path)
+        finally:
+            trace(active["pid"], "qmp-after-query")
+            active["pid"] = None
+
+    def traced_execute(conn, stream, name):
+        result = original_execute(conn, stream, name)
+        if name == "query-block" and active["pid"] is not None:
+            trace(active["pid"], "qmp-client-connected")
+        return result
+
+    def traced_scan(self, expected):
+        pid = self._pins.process.pid
+        trace(pid, "scan-before")
+        try:
+            return original_scan(self, expected)
+        finally:
+            trace(pid, "scan-after")
+
+    monkeypatch.setattr(qemu_local_disk_witness, "query_qemu_block_readonly", traced_query)
+    monkeypatch.setattr(host_qemu_fd_evidence, "_execute", traced_execute)
+    monkeypatch.setattr(QemuLocalDiskWitness, "_remote_file_fd", traced_scan)
+
+
+@pytest.fixture
+def qmp_fd_diagnostics(monkeypatch):
+    _install_qmp_fd_diagnostics(monkeypatch)
+
+
+@pytest.mark.parametrize("vanished_fd", [9, 10, None])
+def test_witness_fd_lifetime_model_keeps_disappearance_fail_closed(monkeypatch, vanished_fd):
+    media = Path("synthetic-image")
+    expected = SimpleNamespace(st_dev=1, st_ino=2, st_size=4096, st_mtime_ns=3, st_ctime_ns=4)
+    subject = SimpleNamespace(
+        _pins=SimpleNamespace(process=SimpleNamespace(pid=123), media_path=media)
+    )
+
+    def readlink(path):
+        fd = int(path.name)
+        if fd == vanished_fd:
+            raise FileNotFoundError("synthetic descriptor closed after enumeration")
+        return str(media) if fd == 9 else "socket:[12345]"
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "iterdir", lambda _path: iter((Path("9"), Path("10"))))
+        patch.setattr(Path, "stat", lambda _path: expected)
+        patch.setattr(os, "readlink", readlink)
+        patch.setattr(os, "O_ACCMODE", 3, raising=False)
+        patch.setattr(qemu_local_disk_witness, "_remote_fd_flags", lambda _proc, _fd: 0)
+        if vanished_fd is None:
+            assert QemuLocalDiskWitness._remote_file_fd(subject, expected) == 9
+        else:
+            with pytest.raises(QemuDiskRefused, match="REMOTE_FD_DISAPPEARED"):
+                QemuLocalDiskWitness._remote_file_fd(subject, expected)
+
+
+def test_qmp_fd_diagnostics_do_not_change_results_or_refusals(monkeypatch):
+    phases = []
+    monkeypatch.setattr(
+        sys.modules[__name__], "_trace_qemu_fds", lambda pid, phase: phases.append((pid, phase))
+    )
+    monkeypatch.setattr(host_qemu_fd_evidence, "_execute", lambda *_args: ["original-result"])
+    monkeypatch.setattr(
+        qemu_local_disk_witness,
+        "query_qemu_block_readonly",
+        lambda _pins, _path: host_qemu_fd_evidence._execute(None, None, "query-block"),
+    )
+
+    def refuse(_self, _expected):
+        raise QemuDiskRefused("REMOTE_FD_DISAPPEARED")
+
+    monkeypatch.setattr(QemuLocalDiskWitness, "_remote_file_fd", refuse)
+    _install_qmp_fd_diagnostics(monkeypatch)
+    pins = SimpleNamespace(process=SimpleNamespace(pid=123))
+    subject = SimpleNamespace(_pins=pins)
+    assert qemu_local_disk_witness.query_qemu_block_readonly(pins, None) == ["original-result"]
+    with pytest.raises(QemuDiskRefused, match="REMOTE_FD_DISAPPEARED"):
+        QemuLocalDiskWitness._remote_file_fd(subject, None)
+    assert phases == [
+        (123, "qmp-before-connect"),
+        (123, "qmp-client-connected"),
+        (123, "qmp-after-query"),
+        (123, "scan-before"),
+        (123, "scan-after"),
+    ]
+
+    def broken_trace(*_args):
+        raise OSError("diagnostic unavailable")
+
+    monkeypatch.setattr(sys.modules[__name__], "_trace_qemu_fds", broken_trace)
+    assert qemu_local_disk_witness.query_qemu_block_readonly(pins, None) == ["original-result"]
+    with pytest.raises(QemuDiskRefused, match="REMOTE_FD_DISAPPEARED"):
+        QemuLocalDiskWitness._remote_file_fd(subject, None)
+
+
+def test_qemu_fd_trace_records_non_atomic_socket_identity(monkeypatch, capsys):
+    entry = SimpleNamespace(
+        name="10",
+        path="synthetic-fd",
+        stat=lambda: SimpleNamespace(st_mode=stat.S_IFSOCK, st_dev=3, st_ino=4),
+    )
+    monkeypatch.setattr(os, "scandir", lambda _path: nullcontext(iter((entry,))))
+    monkeypatch.setattr(os, "readlink", lambda _path: "socket:[4]")
+    _trace_qemu_fds(123, "qmp-client-connected")
+    prefix = "GASLUX_QEMU_FD_DIAGNOSTIC "
+    output = capsys.readouterr().out
+    assert output.startswith(prefix)
+    record = json.loads(output[len(prefix) :])
+    assert record == {
+        "pid": 123,
+        "phase": "qmp-client-connected",
+        "nonAtomic": True,
+        "fds": [
+            {
+                "fd": "10",
+                "readlinkTarget": "socket:[4]",
+                "subsequentStatType": "socket",
+                "subsequentStatDev": 3,
+                "subsequentStatInode": 4,
+            }
+        ],
+    }
 
 
 def make_raw(folder: Path, lab) -> Path:
@@ -264,7 +444,9 @@ def validate_never_auth(report: dict) -> None:
 
 
 @pytest.mark.parametrize("format", ["raw", "qcow2"])
-def test_real_qemu_opens_exact_regular_image_and_reports_qmp(workspace, pinned, format):
+def test_real_qemu_opens_exact_regular_image_and_reports_qmp(
+    workspace, pinned, format, qmp_fd_diagnostics
+):
     gate, lab = pinned
     raw = make_raw(workspace, lab)
     expected = gate.inspect_gpt_image(raw, logical_sector_size=512)
@@ -730,7 +912,7 @@ def test_interrupted_real_qemu_guest_channel_is_denied(workspace, pinned):
         shutdown(child)
 
 
-def test_different_real_qemu_process_cannot_claim_peer(tmp_path, pinned):
+def test_different_real_qemu_process_cannot_claim_peer(tmp_path, pinned, qmp_fd_diagnostics):
     _, lab = pinned
     left, right = tmp_path / "left", tmp_path / "right"
     left.mkdir(mode=0o700)
@@ -772,7 +954,7 @@ def test_first_qemu_is_reaped_if_second_start_fails(tmp_path, monkeypatch):
     monkeypatch.setattr(module, "start_qemu", start)
     monkeypatch.setattr(module, "shutdown", reaped.append)
     with pytest.raises(RuntimeError, match="second QEMU failed"):
-        test_different_real_qemu_process_cannot_claim_peer(tmp_path, (None, object()))
+        test_different_real_qemu_process_cannot_claim_peer(tmp_path, (None, object()), None)
     assert reaped == [first]
 
 
