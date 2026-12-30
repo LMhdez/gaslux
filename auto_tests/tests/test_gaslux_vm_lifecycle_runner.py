@@ -293,9 +293,9 @@ class VmLifecycleRunnerTests(unittest.TestCase):
             self.assertFalse(ok)
             self.assertEqual(missing, ["windows_collector_failed"])
 
-    def test_offline_audit_requires_clean_exit_and_blocks_handoff_on_failure(self):
-        for clean, requested in ((False, True), (True, False), (True, True)):
-            with self.subTest(clean=clean, requested=requested), tempfile.TemporaryDirectory() as tmp:
+    def test_offline_audit_requires_guest_shutdown_event_and_blocks_handoff_on_failure(self):
+        for shutdown_confirmed, requested in ((False, True), (True, False), (True, True)):
+            with self.subTest(shutdown_confirmed=shutdown_confirmed, requested=requested), tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp)
                 disk = root / "overlay.qcow2"
                 disk.touch()
@@ -310,8 +310,12 @@ class VmLifecycleRunnerTests(unittest.TestCase):
                 def start(*args, **kwargs):
                     log = root / "base_windows_boot-serial.log"
                     request = "GASLUX_SHUTDOWN_REQUEST=baseline\n" if requested else ""
-                    log.write_text("GASLUX_WIN_READY\n" + request + "".join(
-                        f"GASLUX_INTEGRITY_{key}={'a'*64}\n" for key in ("ESP", "WINRE", "DATA")))
+                    log.write_text(
+                        "GASLUX_WIN_READY\n" + request + "".join(
+                            f"GASLUX_INTEGRITY_{key}={'a'*64}\n"
+                            for key in ("ESP", "WINRE", "DATA")
+                        )
+                    )
                     proc = mock.Mock()
                     proc.poll.side_effect = [None, 0]
                     proc.returncode = 0
@@ -319,7 +323,7 @@ class VmLifecycleRunnerTests(unittest.TestCase):
 
                 def shutdown(*args):
                     events.append("shutdown")
-                    if not clean:
+                    if not shutdown_confirmed:
                         raise runner.HarnessError("timeout")
                     return {"event": "SHUTDOWN", "data": {"guest": True, "reason": "guest-shutdown"}}
 
@@ -328,17 +332,117 @@ class VmLifecycleRunnerTests(unittest.TestCase):
                     raise runner.HarnessError("missing BCD")
 
                 with mock.patch.object(runner.subprocess, "Popen", start), \
-                     mock.patch.object(runner, "windows_monitor"), \
-                     mock.patch.object(runner, "confirm_windows_shutdown", shutdown), \
+                     mock.patch.object(runner, "qmp_monitor"), \
+                     mock.patch.object(runner, "confirm_guest_shutdown", shutdown), \
                      mock.patch.object(runner, "offline_bcd", inspect):
                     receipt = runner.run_lifecycle(args)
-                self.assertEqual(events, ["shutdown", "offline"] if clean and requested else ["shutdown"])
+                self.assertEqual(events, ["shutdown", "offline"] if shutdown_confirmed and requested else ["shutdown"])
                 first = receipt["phases"][0]
                 self.assertTrue(first["guest_boot_verified"])
-                self.assertEqual(first["clean_shutdown_verified"], clean and requested)
+                self.assertEqual(first["guest_shutdown_event_verified"], shutdown_confirmed and requested)
                 self.assertFalse(first["verified"])
                 self.assertFalse(receipt["full_lifecycle_verified"])
                 self.assertFalse(any(row["executed"] for row in receipt["phases"][1:]))
+
+    def test_linux_phase_requires_guest_shutdown_event_before_verification(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            overlay = root / "overlay.qcow2"
+            overlay.touch()
+            args = runner.parse_args([
+                "--overlay", str(overlay), "--persist-overlay", "--force-tcg",
+                "--firmware", "bios-mbr", "--distro", "mint",
+                "--evidence-dir", str(root / "evidence"),
+                "--receipt", str(root / "receipt.json"),
+            ])
+            phase = runner.LifecyclePhase("installed_linux_boot", ("GASLUX_LINUX_BOOT_OK",))
+            event = {"event": "SHUTDOWN", "data": {"guest": True, "reason": "guest-shutdown"}}
+
+            scenarios = (
+                ("guest shutdown event", False, event, True),
+                ("shutdown timeout", False, TimeoutError("no shutdown"), False),
+                ("QMP rejection after interleaved shutdown event", True, None, False),
+            )
+            for label, command_rejected, shutdown_result, verified in scenarios:
+                with self.subTest(scenario=label):
+                    proc = mock.Mock()
+                    proc.poll.return_value = None
+                    proc.returncode = 0
+                    monitor = mock.Mock()
+                    if command_rejected:
+                        interleaved_shutdown = json.dumps(event).encode() + b"\n"
+                        rejected_response = json.dumps({
+                            "error": {"class": "GenericError", "desc": "rejected"},
+                            "id": "gaslux-system-powerdown",
+                        }).encode() + b"\n"
+                        monitor = runner.QmpMonitor(
+                            mock.Mock(), io.BytesIO(interleaved_shutdown + rejected_response)
+                        )
+                    execute = mock.Mock(wraps=monitor.execute)
+                    monitor.execute = execute
+
+                    def confirm(*_args):
+                        if isinstance(shutdown_result, Exception):
+                            raise shutdown_result
+                        proc.poll.return_value = 0
+                        return shutdown_result
+
+                    with mock.patch.object(runner, "LIFECYCLE_PHASES", (phase,)), \
+                         mock.patch.object(runner, "build_phase_qemu_command", return_value=["qemu"]), \
+                         mock.patch.object(runner.subprocess, "Popen", return_value=proc), \
+                         mock.patch.object(
+                             runner, "wait_for_serial_markers",
+                             return_value=(True, ["GASLUX_LINUX_BOOT_OK"], []),
+                         ), \
+                         mock.patch.object(runner, "qmp_monitor") as qmp_monitor, \
+                         mock.patch.object(runner, "confirm_guest_shutdown", side_effect=confirm) as confirm_shutdown:
+                        qmp_monitor.return_value.__enter__.return_value = monitor
+                        receipt = runner.run_lifecycle(args)
+
+                    result = receipt["phases"][0]
+                    self.assertEqual(result["verified"], verified)
+                    self.assertEqual(result["guest_shutdown_event_verified"], verified)
+                    if command_rejected:
+                        self.assertIn("guest_shutdown_event", result["missing_markers"])
+                        self.assertEqual(monitor.pending_events, [event])
+                    execute.assert_called_once_with(
+                        "system_powerdown", "gaslux-system-powerdown", timeout=15.0
+                    )
+                    if verified:
+                        proc.terminate.assert_not_called()
+                    else:
+                        proc.terminate.assert_called_once()
+                    self.assertEqual(confirm_shutdown.called, not command_rejected)
+
+    def test_qmp_command_buffers_interleaved_guest_events_and_matches_response_id(self):
+        shutdown = json.dumps({
+            "event": "SHUTDOWN",
+            "data": {"guest": True, "reason": "guest-shutdown"},
+        }).encode() + b"\n"
+        response = json.dumps({"return": {}, "id": "gaslux-powerdown"}).encode() + b"\n"
+        sock = mock.Mock()
+        monitor = runner.QmpMonitor(sock, io.BytesIO(shutdown + response))
+
+        self.assertEqual(
+            monitor.execute("system_powerdown", "gaslux-powerdown", timeout=15), {}
+        )
+        self.assertEqual(monitor.read_event(15), json.loads(shutdown))
+        sock.sendall.assert_called_once()
+
+    def test_qmp_error_does_not_consume_interleaved_shutdown_event(self):
+        shutdown = json.dumps({
+            "event": "SHUTDOWN",
+            "data": {"guest": True, "reason": "guest-shutdown"},
+        }).encode() + b"\n"
+        error = json.dumps({
+            "error": {"class": "GenericError", "desc": "rejected"},
+            "id": "gaslux-powerdown",
+        }).encode() + b"\n"
+        monitor = runner.QmpMonitor(mock.Mock(), io.BytesIO(shutdown + error))
+
+        with self.assertRaisesRegex(runner.HarnessError, "command.*failed"):
+            monitor.execute("system_powerdown", "gaslux-powerdown", timeout=15)
+        self.assertEqual(monitor.read_event(15), json.loads(shutdown))
 
     def test_offline_bcd_uses_only_original_readonly_esp(self):
         module = mock.Mock()
@@ -373,10 +477,12 @@ class VmLifecycleRunnerTests(unittest.TestCase):
         proc.wait.return_value = 0
 
         def confirm(stream):
-            return runner.confirm_windows_shutdown(proc, (mock.Mock(), io.BytesIO(stream)))
+            monitor = runner.QmpMonitor(mock.Mock(), io.BytesIO(stream))
+            return runner.confirm_guest_shutdown(proc, monitor)
 
         for stream in (
             b"", event("RESET") + clean, event("POWERDOWN"),
+            event("SUSPEND") + clean, event("SUSPEND_DISK") + clean, event("WAKEUP") + clean,
             event("SHUTDOWN", guest=False, reason="host-signal"),
             event("SHUTDOWN", guest=False, reason="host-qmp-quit"),
             event("SHUTDOWN", guest=True, reason="guest-reset"),
@@ -387,6 +493,11 @@ class VmLifecycleRunnerTests(unittest.TestCase):
                 confirm(stream)
         proc.wait.assert_not_called()
         self.assertEqual(confirm(event("STOP") + clean), json.loads(clean))
+        self.assertEqual(confirm(event("POWERDOWN") + clean), json.loads(clean))
+        proc.wait.return_value = 0
+        queued_monitor = runner.QmpMonitor(mock.Mock(), io.BytesIO(b""))
+        queued_monitor.pending_events.append(json.loads(clean))
+        self.assertEqual(runner.confirm_guest_shutdown(proc, queued_monitor), json.loads(clean))
         self.assertLessEqual(proc.wait.call_args.kwargs["timeout"], 90)
         proc.wait.return_value = -15
         with self.assertRaises(runner.HarnessError):

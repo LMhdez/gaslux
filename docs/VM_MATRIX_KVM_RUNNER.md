@@ -120,14 +120,16 @@ recorded a sharing violation (0x80070020) on the live BCD. Artifact
 reads. It did not capture enough information to determine WinRE status.
 
 The guest now reports ESP, WinRE and DATA plus the phase completion marker.
-The runner waits for clean ACPI shutdown before opening the persistent
+The runner waits for a QEMU-observed guest-requested shutdown event and QEMU exit before opening the persistent
 QCOW2 overlay read-only with libguestfs. This follows the post-boot disk
 inspection in windows_cachyos_postext4_windows.py at c26db284.
 The unique ESP must match the guest boot manager hash. Only the original
 EFI/Microsoft/Boot/BCD hive supplies the fourth digest. A serial BCD value
-is ignored. See guest_boot_verified, clean_shutdown_verified,
+is ignored. See guest_boot_verified, guest_shutdown_event_verified,
 offline_bcd_sha256 and offline_error on the two Windows phase records.
 Both boots, both offline measurements and matching hashes remain mandatory.
+The QMP event records a guest shutdown request; by itself it does not prove
+filesystem sync/unmount or transaction durability.
 
 When REAgentC reports disabled recovery without a location, only the
 disposable first boot may enable it. Check GASLUX_WINRE_STATE for the staged
@@ -146,10 +148,42 @@ QEMU exit code of zero. No offline BCD measurement was accepted.
 
 The disposable first boot and return task opt into -ShutdownAfterCollection.
 After successful collection Windows emits its phase completion marker and
-GASLUX_SHUTDOWN_REQUEST, then invokes shutdown.exe /s /t 0 without force.
+GASLUX_SHUTDOWN_REQUEST, then invokes `shutdown.exe /s /t 0` without force.
+This is a shutdown request; the collector does not inspect or change the
+effective Fast Startup/hybrid mode. Microsoft documents `/hybrid` as an option
+in the [shutdown command reference](https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/shutdown),
+but the runner's QMP event and QEMU exit do not establish which shutdown mode
+the guest actually used.
 The runner subscribes to QMP before waiting for the collector. Each Windows
 phase must record a SHUTDOWN event with guest=true and reason=guest-shutdown,
 followed by QEMU exit zero within the same 90-second budget. Inspect
-qmp_shutdown_event, qmp_error and clean_shutdown_verified in the receipt.
+qmp_shutdown_event, qmp_error and guest_shutdown_event_verified in the
+receipt.
 A reset, host termination, missing request or collector error prevents
-offline inspection. Process cleanup cannot satisfy this check.
+offline inspection. Process cleanup cannot satisfy this check. This event and
+process exit do not alone prove filesystem sync/unmount, guest integrity, or
+durability of a completed lifecycle operation. Unit and mocked QMP tests do
+not prove a real Windows image's effective shutdown mode, sync/unmount, or
+durability. These remain unverified pending genuine Windows lifecycle
+evidence. Eventual #611 acceptance requires real Windows evidence of the
+effective shutdown mode; `/s`, the QMP event, and mocked tests alone cannot
+satisfy that gate.
+
+### Linux phase guest shutdown event
+
+Lifecycle phases that report Linux markers now receive a QMP ACPI
+`system_powerdown` request and must emit a QEMU-observed guest-requested `SHUTDOWN` event
+(`guest=true`, `reason=guest-shutdown`) followed by QEMU exit code zero before
+the phase can be verified or the next phase can run. The runner does not send
+QMP `quit` to certify completion; timeout, rejected shutdown, reset, suspend,
+hibernate, wake, or abnormal exit leaves the phase unverified. QMP command
+replies are matched by request ID;
+interleaved events are queued rather than treated as command responses, and a
+rejected command remains a failure even if a shutdown event arrives. The
+receipt records `guest_shutdown_event_verified` and `qmp_shutdown_event` for
+executed guest phases. This evidence establishes
+guest-requested QEMU shutdown and normal emulator exit only; it is not proof of
+filesystem sync/unmount or persistence. Focused tests exercise mocked
+QMP/process boundaries; they do not establish genuine Windows or full Nobara
+lifecycle acceptance. These checks supplement, and do not narrow, #611's
+consolidated acceptance gates.
