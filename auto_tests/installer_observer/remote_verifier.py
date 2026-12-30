@@ -506,7 +506,7 @@ class RemoteResponseVerifier:
 
     def verify(
         self,
-        request: bytes | str | Mapping[str, Any],
+        request: bytes | str,
         response: bytes | str,
         *,
         deadline: datetime,
@@ -523,6 +523,8 @@ class RemoteResponseVerifier:
         if current >= absolute_deadline:
             _refuse("deadline-exceeded", "Request deadline has already expired")
 
+        if not isinstance(request, (bytes, str)):
+            _refuse("request-wire-required", "Request must be original bytes or UTF-8 text")
         request_value, request_canonical = _object(
             request, limit=_MAX_REQUEST_BYTES, label="request"
         )

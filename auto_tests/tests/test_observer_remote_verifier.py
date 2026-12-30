@@ -203,6 +203,8 @@ def assert_refused(code, callable_):
 
 
 def verify_one(v, request, response, *, deadline=None):
+    if isinstance(request, dict):
+        request = rfc8785.dumps(request)
     if isinstance(response, dict):
         response = rfc8785.dumps(response)
     return v.verify(
@@ -229,7 +231,9 @@ def test_preparsed_response_cannot_bypass_wire_validation(mapping_type, guard_ki
     v = verifier(store, guard)
     assert_refused(
         "response-wire-required",
-        lambda: v.verify(request, parsed, deadline=NOW + timedelta(seconds=4), now=NOW),
+        lambda: v.verify(
+            rfc8785.dumps(request), parsed, deadline=NOW + timedelta(seconds=4), now=NOW
+        ),
     )
     assert_refused("json-duplicate-property", lambda: verify_one(v, request, duplicate))
     verify_one(v, request, signed)
@@ -245,9 +249,30 @@ def test_preparsed_oversized_body_is_not_accepted_as_verified():
     v = verifier(store)
     assert_refused(
         "response-wire-required",
-        lambda: v.verify(request, parsed, deadline=NOW + timedelta(seconds=4), now=NOW),
+        lambda: v.verify(
+            rfc8785.dumps(request), parsed, deadline=NOW + timedelta(seconds=4), now=NOW
+        ),
     )
     verify_one(v, request, signed)
+
+
+@pytest.mark.parametrize("mapping_type", [dict, UserDict, MappingProxyType])
+def test_preparsed_request_mapping_is_refused_without_consuming_nonce(mapping_type):
+    private, store = trusted_material()
+    request = make_request()
+    response = make_response(private, request)
+    guard = InMemoryReplayGuard()
+    v = verifier(store, guard)
+    assert_refused(
+        "request-wire-required",
+        lambda: v.verify(
+            mapping_type(request),
+            rfc8785.dumps(response),
+            deadline=NOW + timedelta(seconds=4),
+            now=NOW,
+        ),
+    )
+    assert verify_one(v, request, response).status == "ok"
 
 
 @pytest.mark.parametrize("response", [None, []])
@@ -311,6 +336,22 @@ def test_request_budget_rejects_oversized_wire_body_before_json_parse(representa
     if representation == "text":
         invalid_json = invalid_json.decode("utf-8")
     assert_refused("limit-exceeded", lambda: verify_one(verifier(store), request, invalid_json))
+
+
+def test_request_wire_budget_counts_original_bytes_before_json_parse():
+    private, store = trusted_material()
+    request = make_request()
+    response = rfc8785.dumps(make_response(private, request))
+    oversized_invalid_json = b" " * (16 * 1024) + b"{"
+    assert_refused(
+        "limit-exceeded",
+        lambda: verifier(store).verify(
+            oversized_invalid_json,
+            response,
+            deadline=NOW + timedelta(seconds=4),
+            now=NOW,
+        ),
+    )
 
 
 def test_text_wire_budget_counts_utf8_bytes_not_characters():

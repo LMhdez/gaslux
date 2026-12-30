@@ -18,7 +18,9 @@ guest-attestation-unverified and the existing HOST/FD/QMP boundaries remain
 unchanged. Runner-owned keys and policies are not trust anchors; an in-memory
 laboratory replay guard is not durable replay protection. These tests do not
 prove guest identity, measured boot, input authority, Linux boot or recovery.
-The slice requires independent review and is not an integration approval.
+Draft status alone is not a mandatory human-approval gate; integration remains
+subject to exact-head checks and any applicable branch-protection or
+risk-based safety gates. This slice is not an approval or attestation.
 
 The source candidate passed the unrelated broader Observer fixture replay at
 [51733919882](https://github.com/LMhdez/gaslux/actions/runs/51733919882);
@@ -99,3 +101,37 @@ passed at `5346a86a183f19ecdc1d6162181a811dc71e5a76`: 91 tests, frozen
 dependency check, Ruff and the ephemeral swtpm probe. The probe does not
 prove guest identity, Linux boot or independent attestation. The follow-up
 still requires independent review.
+
+## Local request-wire bound — 2026-12-25 11:02 UTC
+
+On the existing `candidate/pr259-offline-quote-dev-20261225` worktree, based
+at `6770d3c34caa96d3dd9820613ecf4c50aaa7e0b0` and currently 9 commits ahead /
+22 behind live `dev` `448d3f3e305505ba515576654ec28e4d38906fb2`, the verifier now
+refuses pre-parsed request mappings. It requires bytes or UTF-8 text, so its
+16 KiB raw request limit and duplicate-property rejection run before schema
+validation. Added tests cover mapping types, replay-state non-consumption and
+oversized raw request bodies. This slice touches only
+`auto_tests/installer_observer/remote_verifier.py` and
+`auto_tests/tests/test_observer_remote_verifier.py`; no Q4OS crosscheck or
+`#258` code is imported.
+
+At 11:02 UTC, PR #259 remained open/draft at head
+`e9055bf6e9d83d5c758b69a3a77a8c4a6fd48748`, base
+`integration/observer-base-8347bdd` (`8347bdd60e28ea0b4d6c61268d1ce0c9ee1e220c`).
+PR #639 is merged at head `a28ff9f307f1f687c263103d55730c5b9a51653c` into
+`dev@6770d3c34caa96d3dd9820613ecf4c50aaa7e0b0`; it extracted the swtpm quote
+laboratory, not this remote response verifier. The local candidate is not the
+live PR head and is not rebased onto current `dev`.
+
+Validation on Windows: `python -m pytest --override-ini addopts='' -q -p
+no:cacheprovider --basetemp .fix-work/request-wire-run/base
+auto_tests/tests/test_observer_remote_verifier.py -k "not sqlite and not
+durable_replay_guard and not legacy_replay_database"` — **62 passed, 12
+deselected** (POSIX-only SQLite cases).
+`python -m ruff check --config auto_tests/pyproject.toml auto_tests/installer_observer/remote_verifier.py auto_tests/tests/test_observer_remote_verifier.py`,
+`python -m ruff format --check --config auto_tests/pyproject.toml auto_tests/installer_observer/remote_verifier.py auto_tests/tests/test_observer_remote_verifier.py`
+and `git diff --check` all passed. No Actions run, publication or PR update
+was made. Passing tests establish only local protocol-contract behavior:
+bytes supplied to the verifier are not proof of their network provenance.
+Guest attestation remains controller-asserted only;
+`guest_attestation_verified_locally` remains false.
