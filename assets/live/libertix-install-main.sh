@@ -478,6 +478,12 @@ case "$INSTALL_BACKEND" in
     nobara-calamares)
         [ -r /usr/local/lib/libertix/gaslux-nobara-install.sh ] || \
             die "Nobara backend adapter missing from live image"
+        # Release the caller's read-only Windows mount before the backend
+        # extracts the live rootfs, so its post-extraction state mirroring can
+        # mount the Windows recovery partition rw without a mount conflict.
+        if mountpoint -q /mnt/windows; then
+            umount /mnt/windows || die "Failed to release Windows partition before Nobara extraction"
+        fi
         # shellcheck source=/dev/null
         . /usr/local/lib/libertix/gaslux-nobara-install.sh
         echo "Installing Nobara via recovered native backend..."
