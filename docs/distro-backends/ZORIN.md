@@ -128,3 +128,9 @@ Não basta existir ISO/hash válido, CI verde, Live boot ou raiz extraída. Requ
 **Interrupção obrigatória:** qualquer geometria, hash, conta, firma/assinatura, Secure Boot, propriedade, WinRE/BCD ou estado de recuperação não comprovado; Windows sem boot validado; tentativa de usar disco físico; parâmetros, caminhos de ISO ou opções unattended desconhecidos.
 
 **Provas de conclusão:** SHA commit, PR, workflow/run, artefactos e respectivos SHA-256, cadeia de assinatura upstream, serial/GUID/offsets, pré/pós Windows BCD/WinRE/EFI/MBR, arranques Linux e Windows pós-instalação e pós-update, remoção, rollback e relatório independente. **Nunca declarar estável sem a matriz completa.**
+
+## Evidência histórica Zorin/Observer
+
+A [consolidação histórica não-escritora](../HISTORICAL_ZORIN_OBSERVER_CONSOLIDATION.md)
+documenta testes sintéticos, omissões e limites de proveniência; não autoriza
+instalação nem transfere resultados de CI antigos para uma revisão atual.
