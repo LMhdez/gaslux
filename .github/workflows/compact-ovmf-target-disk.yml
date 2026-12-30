@@ -60,7 +60,7 @@ jobs:
         run: |
           set -euo pipefail
           sudo apt-get update -qq
-          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends qemu-utils e2fsprogs util-linux
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends qemu-utils ovmf e2fsprogs util-linux
           command -v qemu-img
       - name: Measure runner and create one private disposable 60-GiB qcow2
         shell: bash
@@ -94,6 +94,75 @@ jobs:
               if actual["format"] != "qcow2" or actual["virtual-size"] != 60 * 1024**3:
                   raise SystemExit("QCOW2 identity changed")
           PY
+      - name: Measure QCOW2 fully allocated upper bound on same runner
+        shell: bash
+        run: |
+          set -euo pipefail
+          qemu-img measure --output=json -O qcow2 --size 60G > evidence/compact-qcow2-measure.json
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          import os
+          target = json.loads(Path("evidence/compact-ovmf-target.json").read_text())
+          measure = json.loads(Path("evidence/compact-qcow2-measure.json").read_text())
+          bound = measure.get("fully-allocated")
+          if type(bound) is not int or bound <= 60 * 1024**3:
+              raise SystemExit("QEMU upper bound unavailable or invalid")
+          extra = (4 + 8 + 8) * 1024**3
+          report = {
+              "schema": "gaslux-compact-physical-bound-v1",
+              "source_sha": os.environ.get("GITHUB_SHA"),
+              "runner_available_bytes": target["measured_available_bytes"],
+              "qcow2_fully_allocated_bytes": bound,
+              "other_planned_reserves_bytes": extra,
+              "upper_bound_with_reserves_bytes": bound + extra,
+              "deficit_bytes": max(0, bound + extra - target["measured_available_bytes"]),
+              # A pinned Windows backing plus a growing COW overlay coexist.
+              # Never misrepresent the one-image estimate as that phase's peak.
+              "baseline_plus_overlay_unbounded_peak_bytes": 2 * bound + extra,
+              "baseline_plus_overlay_unbounded_deficit_bytes": max(
+                  0, 2 * bound + extra - target["measured_available_bytes"]
+              ),
+              "actual_frozen_windows_baseline_bytes": None,
+              "overlay_growth_limit_verified": False,
+              "quota_verified": False,
+              "lab_writer_admitted": False,
+              "windows_guest_booted": False,
+          }
+          Path("evidence/compact-physical-bound.json").write_text(
+              json.dumps(report, indent=2, sort_keys=True) + "\n")
+          print(json.dumps(report, sort_keys=True))
+          PY
+      - name: Prove real private QCOW2 and OVMF restore and negative cases (NO GUEST)
+        shell: bash
+        run: |
+          set -euo pipefail
+          vars="$(find -L /usr/share/OVMF -maxdepth 1 -type f -name 'OVMF_VARS*.fd' -print -quit)"
+          test -n "$vars"
+          python3 -B auto_tests/tools/compact_ovmf_target.py \
+            --workspace "$RUNNER_TEMP" --verify-restoration \
+            --ovmf-vars "$vars" --report evidence/compact-ovmf-restore.json
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          obj = json.loads(Path("evidence/compact-ovmf-restore.json").read_text())
+          for key in (
+              "backing_chain_verified",
+              "overlay_changed_without_baseline_mutation",
+              "overlay_reset_restored_initial_bytes",
+              "ovmf_vars_reset_verified",
+              "corrupt_overlay_rejected",
+              "foreign_backing_rejected",
+              "symlink_swap_rejected",
+              "interrupted_overlay_rejected",
+              "insufficient_capacity_rejected",
+          ):
+              if obj.get(key) is not True:
+                  raise SystemExit(f"Private restore fixture failed: {key}")
+          if obj["quota_verified"] or obj["lab_writer_admitted"]:
+              raise SystemExit("Fixture must not admit Windows/Mint guest writes")
+          print("RESTORE_FIXTURE_VERIFIED: QCOW2 + OVMF only; no Windows recovery")
+          PY
       - name: Erase only owned, private temporary guest image
         if: always()
         shell: bash
@@ -123,6 +192,23 @@ jobs:
           set -euo pipefail
           python3 -B auto_tests/tools/compact_qcow2_quota_lab.py \
             --workspace "$RUNNER_TEMP" --report evidence/compact-qcow2-quota-fixture.json
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          data = json.loads(Path("evidence/compact-qcow2-quota-fixture.json").read_text())
+          for field in ("loop_source_exact_verified", "ext4_capacity_bound_tested",
+                        "qemu_io_enospc_observed", "baseline_unchanged_after_enospc",
+                        "overlay_recreated_and_canary_restored"):
+              if data.get(field) is not True:
+                  raise SystemExit("Missing quota fixture evidence: " + field)
+          for field in ("real_60gib_quota_verified", "lab_writer_admitted",
+                        "windows_guest_booted", "mint_guest_installed",
+                        "dual_boot_verified", "windows_recovery_verified"):
+              if data.get(field) is not False:
+                  raise SystemExit("Unexpected quota fixture claim: " + field)
+          if data.get("disk_writes_to_host_devices") != 0:
+              raise SystemExit("Unexpected host device writes")
+          PY
       - name: Reserve and verify the full physical 60-GiB lab quota
         shell: bash
         run: |
@@ -141,6 +227,28 @@ jobs:
           PY
           elif [[ "$rc" != 0 ]]; then
             exit "$rc"
+          else
+            python3 - <<'PY'
+          import json
+          from pathlib import Path
+          obj = json.loads(Path("evidence/fullscale-quota.json").read_text())
+          if obj.get("status") != "PRIVATE_60GIB_QUOTA_AND_QCOW2_VERIFIED":
+              raise SystemExit("Full-size quota proof missing")
+          for field in ("exact_private_loop_mount_verified",
+                        "same_size_60gib_backing_overlay_chain_verified",
+                        "qemu_io_actual_overlay_write_verified",
+                        "baseline_integrity_and_reset_verified"):
+              if obj.get(field) is not True:
+                  raise SystemExit("Missing full-size quota evidence: " + field)
+          if (obj.get("private_quota_exact_file_bytes") != 60 * 1024**3 or
+              obj.get("physical_preallocation_proven_bytes", 0) < 60 * 1024**3 * 99 // 100):
+              raise SystemExit("Full-size physical reservation not proven")
+          for field in ("real_windows_media_verified", "windows_guest_booted",
+                        "mint_guest_installed", "dual_boot_verified",
+                        "guest_writer_admitted", "windows_recovery_verified"):
+              if obj.get(field) is not False:
+                  raise SystemExit("Unexpected full-size quota claim: " + field)
+          PY
           fi
       - name: Record actual Windows media admission and next blocking checkpoint
         shell: bash
@@ -159,12 +267,18 @@ jobs:
           import json
           import os
           from pathlib import Path
+          media = json.loads(Path("evidence/windows-media.json").read_text())
+          if (media.get("status") != "BLOCKED_MEDIA" or media.get("file_verified") is not False or
+              media.get("guest_writer_admitted") is not False):
+              raise SystemExit("Unexpected Windows media admission")
           report = json.loads(Path("evidence/lab-readiness.json").read_text())
           for field in ("guest_writer_admitted", "installation_verified", "windows_return_verified", "release_eligible"):
               if report[field] is not False:
                   raise SystemExit("Unexpected guest authority: " + field)
           with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as out:
-              out.write("\n## Actual pre-install evidence (no guest installation)\n")
+              out.write("\n## Actual pre-install evidence (no guest installation)\n\n")
+              out.write(f"**{report['evidence_verified_count']}/{report['evidence_required_count']} verified**"
+                        f" — {report['evidence_progress_percent']}% evidence checkpoints\n")
               for item in report["checkpoints"]:
                   out.write("- " + item["gate"] + ": " + item["state"] + "\n")
               out.write("\nNext blocker: " + report["next_blocking_gate"] + "\n")
@@ -180,5 +294,8 @@ jobs:
             evidence/fullscale-quota.json
             evidence/windows-media.json
             evidence/lab-readiness.json
+            evidence/compact-qcow2-measure.json
+            evidence/compact-physical-bound.json
+            evidence/compact-ovmf-restore.json
           if-no-files-found: warn
           retention-days: 14
