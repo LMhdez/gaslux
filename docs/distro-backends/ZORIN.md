@@ -155,3 +155,9 @@ Validação local, sem dispositivos ou writers: às **2026-12-24 13:11:54 UTC**,
 **Seleção de CI local (2026-12-24 UTC):** o workflow existente `zorin-fd-nowriter-dev.yml` inclui agora ambos os ficheiros estáticos e este dossier nos filtros `push`/`pull_request`, mantendo os filtros de branch, permissões e gates existentes. A cobertura é parcial: listas vazias não provam ausência de efeitos, e chamadas dinâmicas podem ser omitidas. Localmente, em Windows/Python 3.15.0, `python -m unittest discover -s auto_tests -p test_zorin_static_deny_evidence.py -v` selecionou **7 testes e passou**, incluindo uma simulação de `ValueError` de `ast.parse` com NUL. Essa seleção testa apenas o parser adaptado, não a #347 nem a ISO. O workflow usa Python 3.11, não disponível nessa máquina; nessa observação só se verificaram a compilação, Ruff 0.17.8, seleção e gates por análise YAML local. A alteração ainda não estava submetida nem tinha execução GitHub Actions naquele instante.
 
 **Atualização posterior, 24-12-2026 UTC:** [#625](https://github.com/LMhdez/gaslux/pull/625), HEAD `707f990bae9af7836f30c00cba26ff3d9d6e3b1a`, publicou a extração; o [job sintético Linux](https://github.com/LMhdez/gaslux/actions/runs/51595943872/job/159472553728) passou na composição da PR. Esse resultado não valida a composição agrupada posterior nem prova instalação, recuperação ou autorização de escrita.
+
+## Evidência histórica Zorin/Observer adicional
+
+A [consolidação histórica não-escritora](../HISTORICAL_ZORIN_OBSERVER_CONSOLIDATION.md)
+documenta contratos offline, omissões e limites de proveniência; não autoriza
+instalação nem transfere resultados de CI antigos para uma revisão atual.
