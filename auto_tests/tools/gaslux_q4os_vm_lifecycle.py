@@ -397,8 +397,12 @@ def _bind_secure_boot_observation(
     )
     return {
         "status": "PASS",
+        "retrievalBinding": "PASS",
+        "candidateHead": identity["candidateHead"],
         "retrieval": "host-read QEMU serial stdout of the phase-2 VM; digest checked before binding",
         "trust": "lab-transaction-id; not a product host_transaction_binding",
+        "guestMeasurement": "guest-reported SecureBoot/efivar values; transport is verified, "
+        "firmware enforcement is not (see secureBootEnforcement)",
         "binding": binding,
         "admission": probe_secure_boot_admission(observation, binding),
         "observed": {
@@ -453,6 +457,138 @@ def probe_secure_boot_admission(observation: dict, binding: dict) -> dict:
     if observation.get("secureBootEnabled") is True and not binding["secureBootCapable"]:
         raise LifecycleError("observation reports Secure Boot on a non-secboot host launch")
     return {"fullVerifier": full, "bindingChecks": "PASS"}
+
+
+CONTROL_DISK_PCI_SLOT = 6
+_BDS_FAILED_RE = re.compile(
+    r"BdsDxe: failed to load Boot[0-9A-F]{4} \"[^\"]*\" from (?P<path>\S+): (?P<status>[A-Za-z ]+)"
+)
+_BDS_STARTING_RE = re.compile(r"BdsDxe: starting Boot[0-9A-F]{4} \"[^\"]*\" from (?P<path>\S+)")
+_ENFORCEMENT_REFUSALS = ("Security Violation", "Access Denied")
+
+
+def tamper_efi_binary(data: bytes) -> bytes:
+    """Flip one byte in the middle of a signed PE image (inside its hashed sections)."""
+    if len(data) < 4096 or data[:2] != b"MZ":
+        raise LifecycleError("control EFI binary is not a PE image")
+    mid = len(data) // 2
+    return data[:mid] + bytes([data[mid] ^ 0xFF]) + data[mid + 1 :]
+
+
+def _control_disk_lines(serial_text: str, regex: re.Pattern) -> list[re.Match]:
+    slot = f"Pci(0x{CONTROL_DISK_PCI_SLOT:X},0x0)".casefold()
+    return [m for m in regex.finditer(serial_text) if slot in m.group("path").casefold()]
+
+
+def classify_enforcement_control(*, positive_serial: str, negative_serial: str) -> dict:
+    """Host-side reading of firmware BDS output for the same-config control boots.
+
+    Positive: the untampered signed loader on the control disk is started and
+    never refused. Negative: the one-byte tampered copy is refused by firmware
+    with a security status and never started. Both lines come from OVMF's boot
+    manager on the serial console of a VM the host launched, not from the guest OS.
+    """
+    pos_started = _control_disk_lines(positive_serial, _BDS_STARTING_RE)
+    pos_refused = [
+        m for m in _control_disk_lines(positive_serial, _BDS_FAILED_RE)
+        if m.group("status").strip() in _ENFORCEMENT_REFUSALS
+    ]
+    neg_started = _control_disk_lines(negative_serial, _BDS_STARTING_RE)
+    neg_refused = [
+        m for m in _control_disk_lines(negative_serial, _BDS_FAILED_RE)
+        if m.group("status").strip() in _ENFORCEMENT_REFUSALS
+    ]
+    positive = "PASS" if pos_started and not pos_refused else "FAIL"
+    negative = "PASS" if neg_refused and not neg_started else "FAIL"
+    return {
+        "positiveControl": positive,
+        "negativeControl": negative,
+        "negativeFirmwareStatus": neg_refused[0].group("status").strip() if neg_refused else None,
+        "enforcement": (
+            "VERIFIED-BY-HOST-NEGATIVE-CONTROL"
+            if positive == "PASS" and negative == "PASS"
+            else "UNVERIFIED"
+        ),
+    }
+
+
+def _read_iso_efi_loader(iso_path: Path, work: Path) -> bytes:
+    mnt = work / "iso-efi-mnt"
+    mnt.mkdir(parents=True, exist_ok=True)
+    _run(["sudo", "mount", "-o", "loop,ro,nosuid,nodev,noexec", str(iso_path), str(mnt)])
+    try:
+        loaders = [
+            p for p in mnt.rglob("*")
+            if p.is_file() and p.relative_to(mnt).as_posix().casefold() == "efi/boot/bootx64.efi"
+        ]
+        if len(loaders) != 1:
+            raise LifecycleError(f"expected one EFI/BOOT/BOOTX64.EFI on the verified ISO, found {len(loaders)}")
+        return loaders[0].read_bytes()
+    finally:
+        _run(["sudo", "umount", str(mnt)])
+
+
+def run_enforcement_control(
+    *, iso_path: Path, work: Path, evidence_dir: Path, ovmf_code: Path, vars_image: Path,
+    accel: str, cpu: str, timeout_s: float,
+) -> dict:
+    """Boot the verified ISO's signed loader, untampered then tampered, on copies of
+    the exact VARS image phase 2 is about to use, and classify firmware output."""
+    loader = _read_iso_efi_loader(iso_path, work)
+    variants = {"positive": loader, "negative": tamper_efi_binary(loader)}
+    serial: dict[str, str] = {}
+    for name, payload in variants.items():
+        efi = work / f"control-{name}.efi"
+        efi.write_bytes(payload)
+        img = work / f"control-{name}.img"
+        _run(["truncate", "-s", "64M", str(img)])
+        _run(["mkfs.vfat", "-F", "32", str(img)], capture=True)
+        _run(["mmd", "-i", str(img), "::/EFI", "::/EFI/BOOT"])
+        _run(["mcopy", "-i", str(img), str(efi), "::/EFI/BOOT/BOOTX64.EFI"])
+        vars_copy = work / f"control-{name}-vars.fd"
+        shutil.copy2(vars_image, vars_copy)
+        log = evidence_dir / f"secure-boot-control-{name}.serial.log"
+        console = SerialConsole(
+            [
+                "qemu-system-x86_64", "-machine", "q35", "-accel", accel, "-cpu", cpu,
+                "-m", "1024", "-display", "none", "-monitor", "none", "-no-reboot",
+                "-nic", "none",
+                "-drive", f"if=pflash,format=raw,readonly=on,file={ovmf_code}",
+                "-drive", f"if=pflash,format=raw,file={vars_copy}",
+                "-drive", f"if=none,id=ctl,file={img},format=raw,readonly=on",
+                "-device", f"virtio-blk-pci,drive=ctl,bootindex=1,addr=0x{CONTROL_DISK_PCI_SLOT:x}",
+                "-serial", "stdio",
+            ],
+            log,
+        )
+        try:
+            # The verdict line is awaited; absence of it within the bound is not success.
+            console.read_until(
+                [b"Security Violation", b"Access Denied", b"BdsDxe: starting Boot"], timeout_s=timeout_s
+            )
+            # Bounded grace period so a refusal is not mistaken for a later start (or vice versa).
+            try:
+                console.read_until([b"\x00never\x00"], timeout_s=8)
+            except LifecycleError:
+                pass
+        except LifecycleError:
+            pass
+        finally:
+            console.close()
+        serial[name] = log.read_text(errors="replace")
+    result = classify_enforcement_control(
+        positive_serial=serial["positive"], negative_serial=serial["negative"]
+    )
+    result.update(
+        {
+            "loaderSource": "EFI/BOOT/BOOTX64.EFI of the SHA-256-verified ISO",
+            "loaderSha256": hashlib.sha256(variants["positive"]).hexdigest(),
+            "tamperedSha256": hashlib.sha256(variants["negative"]).hexdigest(),
+            "varsImageSha256": _sha256_file(vars_image),
+            "ovmfCodeSha256": _sha256_file(ovmf_code),
+        }
+    )
+    return result
 
 
 def _discover_q4os_boot(iso_path: Path, work: Path) -> tuple[str, str]:
@@ -707,6 +843,14 @@ def run_lifecycle(
             "--set-json", str(boot_vars_only),
             "--output", str(nvram_secure),
         ])
+        if sb_observation is not None:
+            try:
+                results["secureBootEnforcement"] = run_enforcement_control(
+                    iso_path=iso_path, work=work, evidence_dir=evidence_dir, ovmf_code=ovmf_code,
+                    vars_image=nvram_secure, accel=accel, cpu=cpu, timeout_s=90 if kvm_ok else 240,
+                )
+            except (LifecycleError, subprocess.CalledProcessError, OSError) as exc:
+                results["secureBootEnforcement"] = {"enforcement": "UNVERIFIED", "error": str(exc)}
 
         # Phase 2 & 3: installed signed chain under Secure Boot, signed update, rollback.
         p2_cmd = [

@@ -80,3 +80,33 @@ def test_baseline_update_must_start_at_baseline_and_upgrade():
         lab.check_baseline_update(BASELINE, install, {**good, "PKG_AFTER": "none"})
     with pytest.raises(lab.LifecycleError):
         lab.check_baseline_update(BASELINE, install, {**good, "KERNEL_AFTER": good["KERNEL_BEFORE"]})
+
+
+_CTL = 'PciRoot(0x0)/Pci(0x6,0x0)'
+_STARTED = f'BdsDxe: loading Boot0001 "UEFI Misc Device" from {_CTL}\r\nBdsDxe: starting Boot0001 "UEFI Misc Device" from {_CTL}\r\n'
+_REFUSED = f'BdsDxe: failed to load Boot0001 "UEFI Misc Device" from {_CTL}: Security Violation\r\n'
+_OTHER_REFUSED = 'BdsDxe: failed to load Boot0004 "Gaslux-Q4OS" from HD(1,GPT,X)/\\EFI\\x.efi: Access Denied\r\n'
+
+
+def test_enforcement_verified_only_when_tampered_refused_and_untampered_started():
+    ok = lab.classify_enforcement_control(positive_serial=_STARTED, negative_serial=_REFUSED)
+    assert ok["enforcement"] == "VERIFIED-BY-HOST-NEGATIVE-CONTROL"
+    assert ok["negativeFirmwareStatus"] == "Security Violation"
+    for positive, negative in (
+        (_STARTED, _STARTED),  # firmware ran the tampered image: no enforcement
+        (_STARTED, ""),  # no firmware verdict (timeout/absence) is not proof
+        (_STARTED, _OTHER_REFUSED),  # refusal of a different device does not count
+        ("", _REFUSED),  # signed control never started: configuration unproven
+        (_REFUSED, _REFUSED),  # everything refused
+    ):
+        result = lab.classify_enforcement_control(positive_serial=positive, negative_serial=negative)
+        assert result["enforcement"] == "UNVERIFIED"
+
+
+def test_tamper_changes_one_byte_and_rejects_non_pe():
+    data = b"MZ" + bytes(8190)
+    tampered = lab.tamper_efi_binary(data)
+    assert len(tampered) == len(data)
+    assert sum(a != b for a, b in zip(data, tampered)) == 1
+    with pytest.raises(lab.LifecycleError):
+        lab.tamper_efi_binary(b"\x7fELF" + bytes(8190))

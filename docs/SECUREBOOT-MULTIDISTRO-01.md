@@ -374,10 +374,11 @@ serial logs), not from the job status:
 - Rollback failed (`ROLLBACK_RC=1`): "Refusing to delete Boot0004: does not
   match owned Gaslux-Q4OS entry".
 
-What this run proves: a signed kernel package delivered by an APT update
-booted under enforced Secure Boot. What it does **not** prove: a running
-6.12.117 to 6.12.122 transition. The harness now records
-`firstBoot.ranBaselineKernel` instead of implying it.
+What this run proves: after a signed kernel package was delivered by an APT
+update, the target booted with guest-reported `SecureBoot=1`/`SetupMode=0`.
+Firmware enforcement was **not** independently verified by the host in this
+run. What it does **not** prove: a running 6.12.117 to 6.12.122 transition.
+The harness now records `firstBoot.ranBaselineKernel` instead of implying it.
 
 **Rollback root cause and fix.** In signed-chain mode the owned NVRAM entry
 targets `\EFI\Gaslux-Q4OS\shimx64.efi`, and the owner marker records that
@@ -390,6 +391,16 @@ deleted. Earlier signed-chain runs never reached rollback. The fix makes
 - the owned shim entry is deleted;
 - a loader that differs from the owner record is refused;
 - the test fails without the fix.
+
+*Review of `8d479a56` (2026-12-30 UTC).* The marker was also trusted for ESP
+identity. Rollback now resolves the ESP actually mounted at the rollback
+target independently: `realpath`, then `findmnt --mountpoint`, then
+`lsblk PARTN` and the `blkid` GPT PARTUUID. Both values must equal the marker
+before any NVRAM or ESP mutation. Tests cover three refusals with no
+`efibootmgr` call and the marker kept:
+- a cloned marker on a different ESP;
+- the same GUID claim on another partition number;
+- no ESP mounted at the rollback path.
 
 Q4OS remains experimental and is not in the catalog.
 
@@ -414,21 +425,47 @@ the `secure_boot_observation` input for dispatch.
    SHA-256. It then writes `secure-boot-observation.json`.
 4. The host calls the runner's `secure_boot_observation_host_binding` with
    values it owns: the ISO SHA-256, the candidate HEAD, the OVMF code and
-   Secure Boot VARS template it launched, and a fresh lab transaction ID.
-5. The host cross-checks the observer's `secureBootEnabled` against the
-   first-boot efivar.
+   Secure Boot VARS template it launched, and a fresh lab transaction ID. The
+   candidate HEAD is `git rev-parse HEAD` of the tree actually executed (the
+   merge commit on `pull_request`). The same value is recorded as `revision`
+   in `input.txt`.
+5. The host checks the observer's `secureBootEnabled` for consistency with
+   the first-boot efivar. **Both values are guest-originated**, so this is
+   consistency, not enforcement proof. The serial digest proves transport
+   only. The summary reports `retrievalBinding` separately from enforcement.
 6. The same run probes the production verifier:
    - the full `verify_observation_evidence` must **refuse** the lab report,
      because there is no `owned_image_chain`/product transaction binding;
    - the verifier's own `host_observation_binding`, its digest and its tuple
      checks must accept the exported binding.
+7. **Host-side enforcement control** (`secureBootEnforcement`). Before
+   phase 2, the host boots two throwaway VMs. Each uses the same OVMF
+   `secboot` code and a byte-identical copy of the exact VARS image phase 2
+   then uses. The control disk is a raw FAT disk at a fixed PCI slot.
+   - Positive control: the disk holds the verified ISO's signed
+     `EFI/BOOT/BOOTX64.EFI`.
+   - Negative control: the disk holds a one-byte-tampered copy of it.
+   - The host reads OVMF's boot-manager lines on serial. Enforcement is
+     `VERIFIED-BY-HOST-NEGATIVE-CONTROL` only if both hold for the control
+     slot: the untampered loader is started and never refused, and the
+     tampered loader is refused with `Security Violation`/`Access Denied` and
+     never started.
+   - Anything else is `UNVERIFIED`: a timeout, the verdict missing, a refusal
+     of another device, or a control setup error. An `UNVERIFIED` result does
+     not fail the run, but it must not be reported as enforcement.
+   - The verdict is firmware output from a VM the host launched, not a
+     guest-OS claim. It proves the firmware configuration enforces signature
+     checks. It does not by itself prove which binaries phase 2 loaded.
 
 Limits:
 - The transaction ID is a lab value, not a product
   `host_transaction_binding`, and the guest stream is unauthenticated until
   the host binds it.
 - AC06 product admission end to end is therefore still unproven.
-- No VM run with this wiring has executed yet.
+- No VM run with this wiring has executed yet. The OVMF `BdsDxe: failed to
+  load … : <status>` line format is expected from edk2 but is unconfirmed on
+  this runner's OVMF build. If it differs, the result is `UNVERIFIED`, never
+  a false pass.
 - `_measure_q4os` queries `linux-image-amd64`, while the lab boot chain uses
   `linux-image-cloud-amd64`, so `artifactsVerified` may be false. The run
   reports this rather than masking it.
