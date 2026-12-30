@@ -31,6 +31,7 @@ def test_legacy_project_compiles_every_application_source_file() -> None:
         "Libertix.Tests",
         "Standalone",
         "install-party-kit",
+        "probes",
         "bin",
         "obj",
         ".work",
