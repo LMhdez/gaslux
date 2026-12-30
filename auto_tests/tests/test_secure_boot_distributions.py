@@ -355,7 +355,26 @@ def _write_executable(path: Path, content: str) -> None:
 
 def _efivar(efivars: Path, name: str, payload: bytes) -> None:
     efivars.mkdir(parents=True, exist_ok=True)
-    (efivars / f"{name}-{SECURITY_DATABASE_GUID}").write_bytes(struct.pack("<I", 7) + payload)
+    guid = observer._VARIABLE_VENDOR_GUIDS[name]
+    (efivars / f"{name}-{guid}").write_bytes(struct.pack("<I", 7) + payload)
+
+
+def test_observer_reads_global_variables_under_efi_global_guid(tmp_path: Path) -> None:
+    # Regression for run 52651202218: SecureBoot/SetupMode/PK/KEK were read
+    # under the db GUID, so a real enforcing guest reported SecureBoot=None.
+    module = observer._chain_module()
+    efivars = tmp_path / "efivars"
+    _efivar(efivars, "SecureBoot", b"\x01")
+    _efivar(efivars, "SetupMode", b"\x00")
+    _efivar(efivars, "PK", b"pk")
+    sb_raw = observer._read_variable(module, efivars, "SecureBoot")
+    assert observer._parse_bool_variable(sb_raw) is True
+    assert observer._parse_bool_variable(observer._read_variable(module, efivars, "SetupMode")) is False
+    assert observer._read_variable(module, efivars, "PK") == b"pk"
+    wrong = tmp_path / "wrong"
+    wrong.mkdir()
+    (wrong / f"SecureBoot-{SECURITY_DATABASE_GUID}").write_bytes(struct.pack("<I", 7) + b"\x01")
+    assert observer._parse_bool_variable(observer._read_variable(module, wrong, "SecureBoot")) is None
 
 
 def _signed_fixture(tmp_path: Path):

@@ -31,6 +31,20 @@ from pathlib import Path
 COLLECTOR_ID = "gaslux-secure-boot-observer-v1"
 EVIDENCE_SCHEMA = 1
 SECURITY_DATABASE_GUID = "d719b2cb-3d3a-4596-a3bc-dad00e67656f"
+EFI_GLOBAL_VARIABLE_GUID = "8be4df61-93ca-11d2-aa0d-00e098032b8c"
+SHIM_LOCK_GUID = "605dab50-e046-4300-abb6-3dd810dd8b23"
+# SecureBoot/SetupMode/PK/KEK are EFI global variables; only db/dbx use the image security database GUID; MOK lists use the shim GUID.
+_VARIABLE_VENDOR_GUIDS = {
+    "SecureBoot": EFI_GLOBAL_VARIABLE_GUID,
+    "SetupMode": EFI_GLOBAL_VARIABLE_GUID,
+    "PK": EFI_GLOBAL_VARIABLE_GUID,
+    "KEK": EFI_GLOBAL_VARIABLE_GUID,
+    "db": SECURITY_DATABASE_GUID,
+    "dbx": SECURITY_DATABASE_GUID,
+    "MokList": SHIM_LOCK_GUID,
+    "MokListRT": SHIM_LOCK_GUID,
+    "MokListX": SHIM_LOCK_GUID,
+}
 _SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 _TX_RE = re.compile(r"^[0-9a-f]{32}$")
 COLLECTION_TRUST = "guest-observation-not-authenticated"
@@ -77,8 +91,22 @@ def _chain_module():
 def _read_variable(
     module, efivarfs: Path, name: str, *, required: bool = False
 ) -> bytes | None:
+    guid = _VARIABLE_VENDOR_GUIDS[name]
     try:
-        return module.read_efi_variable(efivarfs, name, required=required)
+        if guid == SECURITY_DATABASE_GUID:
+            return module.read_efi_variable(efivarfs, name, required=required)
+        expected = f"{name}-{guid}".lower()
+        candidates = [
+            path for path in efivarfs.glob(f"{name}-*") if path.name.lower() == expected
+        ]
+        if len(candidates) != 1:
+            if not candidates and not required:
+                return b""
+            raise ObservationError(f"firmware variable {name} is unavailable or ambiguous")
+        raw = candidates[0].read_bytes()
+        if len(raw) < 4:
+            raise ObservationError(f"firmware variable {name} is truncated")
+        return raw[4:]
     except Exception as exc:
         if required:
             raise ObservationError(
