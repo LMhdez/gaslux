@@ -33,7 +33,8 @@ EVIDENCE_SCHEMA = 1
 SECURITY_DATABASE_GUID = "d719b2cb-3d3a-4596-a3bc-dad00e67656f"
 EFI_GLOBAL_VARIABLE_GUID = "8be4df61-93ca-11d2-aa0d-00e098032b8c"
 SHIM_LOCK_GUID = "605dab50-e046-4300-abb6-3dd810dd8b23"
-# SecureBoot/SetupMode/PK/KEK are EFI global variables; only db/dbx use the image security database GUID; MOK lists use the shim GUID.
+# SecureBoot/SetupMode/PK/KEK are EFI global variables; only db/dbx use the image security database GUID.
+# MokList/MokListX are boot-services-only; shim mirrors them to the OS as MokListRT/MokListXRT.
 _VARIABLE_VENDOR_GUIDS = {
     "SecureBoot": EFI_GLOBAL_VARIABLE_GUID,
     "SetupMode": EFI_GLOBAL_VARIABLE_GUID,
@@ -41,9 +42,8 @@ _VARIABLE_VENDOR_GUIDS = {
     "KEK": EFI_GLOBAL_VARIABLE_GUID,
     "db": SECURITY_DATABASE_GUID,
     "dbx": SECURITY_DATABASE_GUID,
-    "MokList": SHIM_LOCK_GUID,
     "MokListRT": SHIM_LOCK_GUID,
-    "MokListX": SHIM_LOCK_GUID,
+    "MokListXRT": SHIM_LOCK_GUID,
 }
 _SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 _TX_RE = re.compile(r"^[0-9a-f]{32}$")
@@ -192,10 +192,7 @@ def _read_mok(
     }
     raw_enrolled = _read_variable(module, efivarfs, "MokListRT")
     source = "MokListRT"
-    if raw_enrolled is None:
-        raw_enrolled = _read_variable(module, efivarfs, "MokList")
-        source = "MokList"
-    raw_revoked = _read_variable(module, efivarfs, "MokListX")
+    raw_revoked = _read_variable(module, efivarfs, "MokListXRT")
     if raw_enrolled is None:
         return result
     try:
@@ -1114,7 +1111,7 @@ def collect_observation(
         mok_revoked = bool(mok["revoked"])
         firmware["mokListSha256"] = mok["listSha256"]
         current_variables["mok"] = mok
-        raw_mokx = _read_variable(module, efivarfs, "MokListX")
+        raw_mokx = _read_variable(module, efivarfs, "MokListXRT")
         current_variables["mok"]["listxSha256"] = _variable_sha(raw_mokx)
         firmware["mokListxSha256"] = _variable_sha(raw_mokx)
         fallback = esp / "EFI" / "BOOT" / "BOOTX64.EFI"

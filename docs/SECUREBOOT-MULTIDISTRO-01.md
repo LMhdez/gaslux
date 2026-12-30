@@ -557,6 +557,15 @@ Root causes:
 
 AC06 product admission end to end remains unproven.
 
+Follow-up review fix:
+- The observer read `MokListX`, which is boot-services-only, so the OS never sees it.
+- shim mirrors the MOK lists to the OS only as `MokListRT` and `MokListXRT`. The observer now reads only those two names, for both revocation and hashing.
+- The boot-services-only names `MokList` and `MokListX` were removed from the variable map, so they cannot be read by mistake. The dead `MokList` fallback was also removed.
+- A regression test enrols the same certificate in `MokListRT` and `MokListXRT` and requires `revoked=True`. A fixture with only the boot-services names reports nothing revoked.
+- Audit of the other MOK names:
+  - The observer reads no `MokSBState*` variable.
+  - `gaslux-secureboot-ovmf.yml` tries `MokList` before `MokListRT`. At runtime only `MokListRT` exists, so that loop already falls through to the runtime name, and it is left unchanged.
+
 ## PR state
 
 The repository ruleset `gaslux-production-target-confinement` blocks updates

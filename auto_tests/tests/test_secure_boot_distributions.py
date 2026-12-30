@@ -377,6 +377,27 @@ def test_observer_reads_global_variables_under_efi_global_guid(tmp_path: Path) -
     assert observer._parse_bool_variable(observer._read_variable(module, wrong, "SecureBoot")) is None
 
 
+def test_observer_reads_runtime_mok_denylist_mirror(tmp_path: Path) -> None:
+    # shim exposes MokList/MokListX to Linux only as MokListRT/MokListXRT.
+    module = observer._chain_module()
+    cert, _, _ = _signed_pe("Gaslux MOK Test", "")
+    signature_list = _efi_signature_list(module.EFI_CERT_X509_GUID, [cert])
+    efivars = tmp_path / "efivars"
+    _efivar(efivars, "MokListRT", signature_list)
+    _efivar(efivars, "MokListXRT", signature_list)
+    mok = observer._read_mok(module, "openssl", efivars)
+    assert mok["source"] == "MokListRT"
+    assert mok["revoked"] is True
+    assert mok["revokedSha256"] == [hashlib.sha256(cert).hexdigest()]
+    boot_services_only = tmp_path / "bs-only"
+    boot_services_only.mkdir()
+    for name in ("MokList", "MokListX"):
+        (boot_services_only / f"{name}-{observer.SHIM_LOCK_GUID}").write_bytes(
+            struct.pack("<I", 7) + signature_list
+        )
+    assert observer._read_mok(module, "openssl", boot_services_only)["revoked"] is False
+
+
 def _signed_fixture(tmp_path: Path):
     ms_cert, _, shim = _signed_pe("Microsoft UEFI CA 2023", "shim,4,Vendor,shim,1,url\n")
     _, _, grub = _signed_pe("Microsoft UEFI CA 2023", "grub,5,Vendor,grub,1,url\n")
