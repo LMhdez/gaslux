@@ -1,0 +1,106 @@
+GASLUX #770 — transition follow-up for independent review (2026-12-30 UTC)
+Previous PR head 3e3f5ca4ff81c5f0b3b6eeb2a819872dcad361bd.
+Main 02258eff0345dc69473e24129155f67c9c368de9 was merged into the candidate
+as a7f96a858be3baca6f55d169e1d3c1c9db15cc2c without conflicts.
+Main advanced to 1a73848af0c8f14d5b17bdfe13076e88821a0f0c (#765) during
+validation and was merged without conflicts in 0cbc66ed3fa2c8c2390621a80b02cac34a3b8afa.
+Main advanced again to b2b34f2361f83e4736bd4b2ee12f32c28f3d4dcb (#766);
+merged cleanly in c27c1810b557331c93025c7fa9d4d24467462e4b.
+Both normal pushes as LMhdez used the existing owner branch bypass.
+Final remote #770 head a9291dfde3bdc3f71633dcd53261f6a953a94b3d.
+No candidate landed to main; no production publication or gate changes.
+
+Commits:
+77befa0112f0ba66ae8417d84d0ca0bee02cca9e — mini-ISO GRUB theme and issue copy.
+23b9e64f26e967f56752e5af78d5aaa26a4e9685 — strict catalogue migration across WPF/Python and UEFI local lookup.
+a9291dfde3bdc3f71633dcd53261f6a953a94b3d — test-only probe correction.
+
+AC-04: the unsigned live lookup at ~01:42 UTC observed /dev/v2/catalog.json
+404, /dev/catalog.json 200, and both corresponding main catalogue URLs 404.
+The actual repository key verified the live dev signed catalogue and release
+metadata, exact legacy ZIP filename/member, byte count and SHA-256 using the
+updated Python client; no executable launch. Observed tag d6bc1a8,
+commit d6bc1a8075dbfe5ad3b132c93e45267e52587caa, archive SHA-256
+64f2917f645b868f64aa9d354f8ae35c06840e5e6ec4c902ada1e2e2a2b7b1d8.
+No stable fallback is claimed to work without published signed stable metadata.
+Only the missing v2 document selects legacy. Redirects, missing/bad signature,
+malformed/mixed metadata, wrong tag, size/hash mismatch and hostile ZIP members
+fail closed; relative support URLs stay bound to the selected signed directory.
+Python stages the already verified legacy member under the lab's launcher name;
+this does not certify legacy inner GUI/process behavior under the new lab.
+
+Local test commands and results:
+ - Portable .NET 8.0.428 MSBuild Release /restore with official .NET Framework
+   4.8 references: built all four solution projects.
+ - VSTest 17.12.0, MSTest 3.6.4:
+   `/TestCaseFilter:FullyQualifiedName~HttpCatalogTests|FullyQualifiedName~RuntimeContractTests`
+   PASS 69/69, including fresh RSA-signed v2, legacy 404, bad/missing signature,
+   server error and mixed generation. Final fallback rebuild after redirect
+   handling passed. Signed fixture bytes and signing key unchanged.
+ - `Invoke-Pester -Path .\PowerShell.Tests\UefiStaging.Tests.ps1 -PassThru -Output Normal`
+   PASS 5/5 (Pester 5.7.1 / Windows PowerShell; both signed-name lookup
+   scenarios mock download and stop before mounting).
+ - `python -B -m pytest --tb=short --basetemp <owned> -p no:cacheprovider
+   tests/test_published_release.py tests/test_local_filepool.py
+   tests/test_gaslux_public_branding.py tests/test_installation_contracts.py
+   -k "test_published_dev_release or local_filepool or public_branding or grub"`
+   PASS 34/34. Includes signed live-like fixtures for both generations, hard
+   rejection of redirects, wrong origin tag, wrong hash and bad ZIP content.
+ - Portable SDK `dotnet build probes/SignedCatalogue/Gaslux.SignedCatalogueProbe/
+   Gaslux.SignedCatalogueProbe.csproj -c Release --nologo`: netstandard2.0
+   library compiled. Host .NET 10 runtime is installed without an SDK, so
+   the net10.0 test project was not run locally with its normal command.
+ - On exact composed c27c1810, `python3 -B -m unittest
+   auto_tests.tests.test_multidistro_runtime_gates -q` passed 9/9 on Linux
+   with LF files, no networking or host devices. Windows WSL/bash and
+   Linux on the CRLF checkout failed before executing the affected scripts;
+   these did not reproduce on the LF exact-SHA checkout.
+
+OVMF re-capture:
+ - Actual UEFI mini-ISO built at the branding commit 77befa01 using pinned
+   builder gaslux-770-local-lf:b0faf176; build/verify log .p7-iso-build.log.
+   File .p7iso\gaslux-installer-uefi.iso, 575668224 bytes, SHA-256
+   4df7fa5707754a835b93ecfb529fd49df356fca327355acbe00fbb3a10b05c85.
+   xorriso extracted exact source revision, LIBERTIXISO volume and live theme.
+ - QEMU 10.0.13 TCG, OVMF, no guest disk, network, host devices or input.
+   .p7-evidence\uefi\frame-021-022.40.png (800x600), SHA-256
+   b87351f2035fffaa9ef286d0fb15f9084cc880f872506c517188bbbd49f5fccd:
+   GASLUX Installer; Install Linux (automatic); Install (Verbose mode);
+   Diagnostics (no install); Diagnostics (safe graphics). All labels visible;
+   branded heading replaces Ekimia logo on this menu only. Existing theme,
+   artwork and upstream credits are retained elsewhere.
+ - Serial SHA-256 e3fbb5272b39d70d36881d8a36859cd0674c61e73a34beaac74c95e0a9375b6a:
+   LIBERTIX stage=runner-start build=20261230-014617-77befa0 source_commit=77befa0112f0ba66ae8417d84d0ca0bee02cca9e
+   LIBERTIX firmware=uefi secure_boot=unavailable
+ - Final head has identical GRUB inputs, but newer main changes its live
+   rootfs payload; this is not exact-final-head boot or installation evidence.
+
+AC-05/06/07/15 protected validation:
+ - .github/workflows/gaslux-release-metadata.yml
+   `signed_catalogue_netstandard_probe` now automatically checks out exact
+   `SOURCE_SHA` for #770 on Linux and Windows PR events; no dispatch inputs;
+   it does NOT package, boot, launch WPF or reproduce protected installation.
+   Candidate c27c1810 failed one inherited assertion on both OSes in run
+   52657979213: the branding branch rejects a genuinely signed development-only
+   WPF placeholder during metadata validation rather than during origin
+   validation. Test-only a9291dfd expects that stricter rejection; signatures,
+   fixtures, source validation and the workflow are untouched. Final exact-SHA
+   run https://github.com/LMhdez/gaslux/actions/runs/52658299495 passed on Linux
+   and Windows; product jobs skipped and did not produce artifacts.
+ - Existing release `workflow_dispatch --ref main -f channel=dev` (or `main`)
+   is a publication route that tests main `github.sha` and can sign/publish.
+   There is no non-publishing input or candidate SHA input; PR build_wpf,
+   build_isos and their isolated jobs remain #726-gated. Do not dispatch it.
+ - .github/workflows/gaslux-agent-lifecycle-research.yml
+   `product_candidate_build`: dispatch requires main, `run_vm_lifecycle=true`
+   (the full workflow also uses `vm_role` and `vm_platform`); it checks out
+   main `github.sha`, not #770. PR trigger requires `bot/gaslux-pins-*`,
+   which #770 does not meet. No current dispatch inputs can run it on #770.
+ - To close these on the unmerged head, separately authorize a trusted,
+   non-publishing workflow on protected main with `pr_number=770` and
+   `candidate_sha=<current exact 40-hex head>`; verify live same-repo PR
+   equality then check out the immutable SHA without persisted credentials.
+   Reuse release VSTest/Pester/ZIP/ISO checks and isolated signing/consumer,
+   run visible Windows startup only in an isolated disposable Windows
+   guest, and capture SHA-bound SeaBIOS/OVMF screenshots and serial.
+   No publishing environment/token/key, no host disks, leave #726 unchanged.

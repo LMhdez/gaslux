@@ -1,0 +1,28 @@
+{
+  "allowed_automation": "Read-only diagnostics, isolated tests, bounded experimental patch proposals. No production install, arbitrary code merge or release promotion.",
+  "blocked_for_automerge": true,
+  "complete": false,
+  "evidence_assurance": "Recorded references are schema-checked, NOT fetched or independently verified by this tool; a separate Safety verifier and release gate remain mandatory.",
+  "next_auto_research": {
+    "backend": "mint",
+    "gate": "source-authenticity",
+    "issue_numbers": [],
+    "platform": "windows10-bios-mbr",
+    "safety_class": "read_only_research",
+    "state": "missing_reviewed_evidence"
+  },
+  "next_gate": {
+    "backend": "mint",
+    "gate": "source-authenticity",
+    "issue_numbers": [],
+    "platform": "windows10-bios-mbr",
+    "safety_class": "read_only_research",
+    "state": "missing_reviewed_evidence"
+  },
+  "objective": "Automated USB-free Windows 10/11 to Linux dual-boot installation with proven Windows preservation, upgrades, uninstall and rollback",
+  "project": "gaslux",
+  "recorded_reviewed_gates": 0,
+  "release_eligible": false,
+  "remaining_gates": 152,
+  "total_required_gates": 152
+}

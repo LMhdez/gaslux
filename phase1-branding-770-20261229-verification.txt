@@ -1,0 +1,109 @@
+Gaslux #770 local Phase 1 — 2026-12-29 UTC
+Exact candidate: d50f6d64730152086246ac51ad5452d625bf5914
+Exact main baseline: 955f7c1c206d1e007c917a8b174b1175a57246e6
+Apply: git apply --check ..\phase1-branding-770-20261229.patch
+Patch SHA-256: 0F36FA1C8E2F049ED5985993E675D090AB7220671383F4D350B421BA92FC1BC5
+Applicability: git diff --check; git apply --reverse --check on the patched candidate;
+git apply --check on a clean exact-candidate worktree. No workflow delta.
+
+Focused comparisons (PowerShell, Python 3.15, pytest 9.2.0). From each worktree,
+PYTHONPATH was the candidate's absolute .phase1-python directory followed by
+the current worktree's auto_tests directory. TEMP, TMP, and TMPDIR pointed to
+owned directories inside the worktrees. The Git bin directory was prepended
+to PATH for the first comparison to provide sh:
+
+  python -B -m pip --disable-pip-version-check install --quiet --no-cache-dir --no-compile --target .phase1-python 'cryptography>=50,<51' 'httpx>=0.27,<1' 'pydantic-settings>=2.6,<3' rfc3339-validator pyyaml
+  python -B -m pytest -p no:cacheprovider --basetemp .phase1-focused -q -o addopts='' --tb=short auto_tests\tests\test_gaslux_public_branding.py auto_tests\tests\test_release_metadata.py auto_tests\tests\test_published_release.py auto_tests\tests\test_filepool_checksums.py auto_tests\tests\test_gaslux_vm_guest_seed.py
+
+Patched candidate: 45 passed, 1 failed, 31 subtests passed. Exact main, same
+command without test_gaslux_public_branding.py (absent there): 35 passed, 2
+failed, 31 subtests passed. Both fail
+test_linux_collector_strict_pkg_update_and_mint_os_release: expected exit 3,
+got 1 (`collect-linux-evidence.sh: line 155: OS_ID: unbound variable`).
+Main also fails test_every_catalog_grub_icon_is_packaged_in_the_shared_theme:
+its exact Mint/Zorin assertion sees CachyOS, Nobara and Pop!_OS in the config.
+The PR already changes that assertion; the patch does not change admission.
+
+Exact shell-backed comparison command, in both worktrees, with the same
+PYTHONPATH and owned temp settings (the explicit path avoids the WSL launcher):
+
+  @'
+  import subprocess, pytest
+  class GitBashPopen(subprocess.Popen):
+      def __init__(self, args, *pos, **kw):
+          if isinstance(args, (list, tuple)) and args and args[0] == 'bash' and not kw.get('executable'):
+              kw['executable'] = r'C:\Program Files\Git\bin\bash.exe'
+          super().__init__(args, *pos, **kw)
+  subprocess.Popen = GitBashPopen
+  raise SystemExit(pytest.main(['-p','no:cacheprovider','--basetemp','.phase1-explicit-bash','-q','-o','addopts=','--tb=short',r'auto_tests\tests\test_installation_guards.py',r'auto_tests\tests\test_installation_contracts.py',r'auto_tests\tests\test_iso_workspace_isolation.py', '-k', 'distribution_payload_validation_is_capability_driven or bios_iso_output_name_matches_the_filepool_contract or standalone_release_contains_and_verifies_the_complete_runtime or post_install_result_windows_are_branded_and_survive_shutdown_close or workspace']))
+  '@ | python -B -
+
+Run the here-string without the two-space display indentation.
+Patched: 18 passed, 1 failed, 423 deselected. Main: 17 passed, 2 failed,
+423 deselected. Both fail test_two_checkouts_use_separate_docker_images_and_volumes
+because Git Bash does not have flock. Main also fails
+test_distribution_payload_validation_is_capability_driven at the literal
+`linuxmint` token, expecting no `mint` in the family helper. The unchanged PR
+head already fixes that failure; this patch does not edit the helper.
+
+Confirmed defects and fix evidence:
+- The exact PR head's branding test expected 0.4 although release-config uses
+  0.5. Patched test checks the generated stable title against its version.
+- The C# test incorrectly expected a renamed entry from unchanged signed
+  legacy fixture bytes. It now asserts the legacy name. The branded loader
+  and signed release checks remain strict; C# execution needs Windows MSBuild.
+- Evaluating `git show HEAD:iso-tools/sync_filepool_checksums.py` with the
+  actual template and a branded BIOS fixture raised `Catalog miniIso.bios
+  expects libertix-installer-bios.iso, not gaslux-installer-bios.iso.` The
+  patched script retains a hidden `.catalog.json.inputs` state file on the
+  first build. It does not create or overwrite `catalog.json` until both
+  actual branded files exist and their hashes and sizes have been computed.
+  The builder owns the generated state and does not require a catalogue on
+  the first single-firmware build.
+  The four parameterized cases cover BIOS-first and UEFI-first, each with a
+  fresh runtime and a byte-exact legacy catalogue. They verify sequential
+  publication, rebuilding one firmware, not republishing if the other
+  binary is missing, and preservation of the signed fixture bytes. All four
+  failed against the preceding patch (mixed catalogue emitted on first
+  build) and passed on this patch. Focused regression command: 
+  python -B -m pytest -p no:cacheprovider --basetemp .phase1-firmware -q -o addopts='' --tb=short auto_tests\tests\test_filepool_checksums.py auto_tests\tests\test_gaslux_public_branding.py
+  Result: 14 passed.
+  Only explicit development overrides accept the historical optional WPF
+  placeholder; its exact old URL is required. Published validation does not
+  get that exception.
+- `bash -n` parsed all seven changed .sh files. Windows PowerShell Parser
+  ParseFile reported 0 errors for changed .ps1 files. No Windows MSBuild,
+  packaged catalogue consumer run, or Docker/QEMU build claim.
+
+Signed transition — incomplete, not a release recommendation:
+- On Pages head 6ef12fa151fbd83df77e2674a677be243639ca0d, `/dev/catalog.json`
+  refers to `Libertix-955f7c1.zip` and `libertix-installer-{bios,uefi}.iso`.
+  `/dev/releases.json` identifies `dev_955f7c1`. Downloaded both public
+  manifests and signatures in memory and verified RSA/SHA-256 using the
+  candidate's unchanged embedded public key, matching
+  DistributionCatalogTrust's VerifyData algorithm. `/main/catalog.json`
+  and `/main/releases.json` returned HTTP 404. No publication was performed.
+- Old client with new metadata: a stable 0.4 build that trusts the signing
+  key checks signed releases.json first, blocks on version 0.5 and offers
+  the new release; an old prerelease skips that check and rejects the
+  renamed catalog artifacts. This patch cannot change shipped clients.
+  An older binary that does not trust today's key may reject the signature
+  before offering an update, so a manual upgrade path is still needed.
+- New client with old metadata: a stable 0.5 build blocks on missing, older
+  or untrusted release metadata. A new dev client trusts the existing signed
+  dev bytes cryptographically but rejects the legacy names structurally.
+  The verified local developer filepool regression is fixed; cross-generation
+  published compatibility is not implemented. Do not admit old mini-ISOs or
+  weaken global published validation without evidence for that exact
+  executable/ISO pairing. An authorized cutover must verify the branded
+  assets, signed catalogue(s), and upgrade behavior before making them live;
+  existing immutable release assets are not renamed or replaced.
+
+Separate proposal only — not in the patch:
+If the repository authority approves an exact #770 isolated packaging route,
+reuse the existing read-only PR jobs and disposable signing key, without
+granting access to the protected signing or Publisher environment. Preserve
+the existing #726 gate until separately authorized. Current #770 run
+52633790552 was skipped; pending run 52633790493 is read-only lifecycle
+research, not branding packaging evidence. No commit, push, PR edit,
+workflow dispatch, or release from this task.

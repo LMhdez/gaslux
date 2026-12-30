@@ -1,0 +1,2 @@
+LIBERTIX stage=runner-start build=20261230-014617-77befa0 source_commit=77befa0112f0ba66ae8417d84d0ca0bee02cca9e
+LIBERTIX firmware=uefi secure_boot=unavailable

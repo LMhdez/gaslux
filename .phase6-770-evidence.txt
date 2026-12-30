@@ -1,0 +1,154 @@
+GASLUX #770 final-head verification
+Observed 2026-12-30 UTC; exact candidate 3e3f5ca4ff81c5f0b3b6eeb2a819872dcad361bd.
+Main d6bc1a8075dbfe5ad3b132c93e45267e52587caa; dev b097f094545d07119e1c7d79363305517a86e113.
+PR https://github.com/LMhdez/gaslux/pull/770 was open/blocked at that candidate.
+Approved patch commit fe99c973a31b4067163635eaca188dfc486a5921, evidence at
+https://github.com/LMhdez/gaslux/pull/770#issuecomment-8205721365. Both normal
+fast-forwards were signed off and attributed to LMhdez with Assisted-by.
+Final commit changed the two public-branding-candidate lines tagged by the
+inventory: the issue chooser tagline and the maintenance close-app direction.
+Other legacy wording separately classified by that inventory was not rewritten:
+the bug-report body still uses Libertix, and maintenance names refer to
+ownership/persisted state. This is not an assertion of zero public references.
+No main update, release dispatch, publication,
+production key use or physical disk/Windows startup action.
+
+EXACT CANDIDATE GITHUB ACTIONS
+`gh run list --repo github.com/LMhdez/gaslux --commit 3e3f5ca4ff81c5f0b3b6eeb2a819872dcad361bd`
+`gh run view <id> --repo github.com/LMhdez/gaslux --json event,headSha,conclusion,status,jobs`
+Release PR run https://github.com/LMhdez/gaslux/actions/runs/52652188234:
+all nine jobs skipped, zero uploaded artifacts. Windows VSTest+Pester+ZIP job
+https://github.com/LMhdez/gaslux/actions/runs/52652188234/job/162939899878
+and ISO job https://github.com/LMhdez/gaslux/actions/runs/52652188234/job/162939981751.
+The PR predicate in .github/workflows/gaslux-release-metadata.yml admits only
+same-repo #726. PR-only mini-ISO boot, disposable signing/publication and
+packaged consumer jobs depend on the skipped builds. The `workflow_dispatch`
+route takes only `channel`, requires `refs/heads/main`, builds `github.sha`
+(not an unmerged PR), skips those PR-only jobs and can access protected
+signing/publication. It is not a candidate-validation route.
+Lifecycle run https://github.com/LMhdez/gaslux/actions/runs/52652187748
+was cancelled with zero jobs at the final check. Its `product_candidate_build`
+eligibility requires a same-repo `bot/gaslux-pins-*` PR or main dispatch with
+`run_vm_lifecycle`; the #770 `freebuff/...` branch qualifies for neither.
+VM matrix `product_windows_acceptance` (C# + Pester) requires a dispatch
+of a specific `fix/611-lifecycle-*` branch. Integrator run
+https://github.com/LMhdez/gaslux/actions/runs/52652187618 was green, but
+`windows_acceptance` was skipped; `adversarial_contracts` used default PR
+merge checkout for unrelated governance tests, not an exact-head product build.
+FULL Mint https://github.com/LMhdez/gaslux/actions/runs/52649430331
+completed with failure on main d6bc1a80 around the final 01:31 UTC observation:
+https://github.com/LMhdez/gaslux/actions/runs/52649430331/job/162931763756,
+`full-installed-lifecycle (mint, windows11-uefi-gpt)`, step `Download pinned
+Linux ISO and run disposable QEMU 6-phase lifecycle harness (no media secrets)`.
+No root cause or #770 causality inferred; its green Windows job is not #770
+evidence. No merge requested.
+
+Protected candidate-validation alternative (not implemented or dispatched):
+After the owner lifts the main freeze, separately authorize and review a
+non-publishing workflow entry on protected main; leave #726 gate untouched.
+Inputs PR number and immutable 40-hex candidate SHA must match an open
+same-repo #770 and live head from GitHub, with exact post-checkout HEAD check.
+Use disposable GitHub-hosted Windows/Linux with contents:read, checkout
+persist-credentials:false, no environment/publication token or signing secret,
+and no privileged job running untrusted candidate code. Use existing compile,
+VSTest and Windows PowerShell 5.1 Pester commands, exact ZIP/ISO build and SHA
+checks, bounded no-host-mutation QEMU, and isolated generated-key consumer.
+Upload source SHA, test logs, artifact identities/hashes, boot markers and
+separate signing scope with runner/run IDs. Fail closed on mismatch or missing
+evidence; do not route through the release dispatcher.
+
+FINAL WINDOWS PACKAGE — actual local build, not CI
+Exact detached .p6win checkout, assembly informational versions stamped
+dev_3e3f5ca following release workflow. VS MSBuild unavailable on this host;
+portable Microsoft .NET 8.0.428/MSBuild 17.11.71 and official net48 references,
+with .phase2-build-temp\portable.targets WPF import workaround.
+`dotnet.exe msbuild .\Libertix.sln /restore /m /p:Configuration=Release
+ '/p:Platform=Any CPU' /p:TargetFrameworkRootPath=<net48\build>
+ /p:CustomAfterMicrosoftCommonTargets=<portable.targets>
+ /p:GenerateResourceMSBuildArchitecture=CurrentArchitecture
+ /p:GenerateResourceUsePreserializedResources=true /v:minimal` succeeded.
+`Compress-Archive -LiteralPath .\Standalone\bin\Release\GASLUX.exe -DestinationPath
+ .\GASLUX-3e3f5ca-windows-x64.zip -Force` and sole-member verification passed.
+.p6win\GASLUX-3e3f5ca-windows-x64.zip, 4151571 bytes
+SHA256 d1748a07c3a2116f9981d5ca8cd78a18be8a969849bac6e95603e486cbe23a1f
+Sole member GASLUX.exe, 4411904 bytes.
+SHA256 37ce77ce8564cf555e713b73322824b7ffcb6035d2fe308421b0d3d67b966110
+ProductName and FileDescription GASLUX; CompanyName Ekimia; FileVersion 0.3.0.0;
+ProductVersion dev_3e3f5ca; OriginalFilename GASLUX.exe. No executable launch.
+ZIP member bytes matched the standalone EXE. A direct PE resource-table check
+found one RT_GROUP_ICON and nine RT_ICON resources in both the standalone
+launcher and compiled runtime; all nine bytestrings matched the tracked ICO.
+Built inner GASLUX.exe is 1212928 bytes, SHA256
+f4e931dc0a215b5372db73812419519547c48b62b273b4dbf121f8b4fe893c61.
+
+The 63/63 focused Windows tests and 8/8 focused Python tests were on the
+reviewed changes, not a final-head hosted run; the exact final delta is docs
+only. Known same-host main/candidate full-suite failures are independently
+documented in phase3-merge-770-candidate\.phase3-770-evidence.txt.
+
+FINAL MINI-ISOS — actual local builds, not CI
+`docker run` pinned image gaslux-770-local-lf:b0faf176 at
+sha256:71035450cd8036bcc428744041c1109058b16c962f2726abeb6a88337a059297;
+called `/usr/local/bin/build-libertix-isos all` (4 CPUs, 6 GiB, PIDs 800, no
+host devices, preflight rejects block devices, exclusive writable work/cache
+volumes, timeout 23 minutes). Debian snapshot 20260623T000000Z trixie;
+squashfs zstd-19; both firmware targets built in parallel. Build network
+was used to fetch dependencies, no production secrets/publisher access.
+First isolated checkout had Windows Git alternates unreadable in Docker;
+local repack and in-container exact-revision/clean-tree checks repaired it.
+Verified retry ran ~12 minutes and exited 0. Build log .p6iso-retry.log.
+Read-only `xorriso -osirrox on -indev <image> -pvd_info -extract ...`
+independently verified exact revision 3e3f5ca4ff81c5f0b3b6eeb2a819872dcad361bd
+and volume ID LIBERTIXISO for both. Both SHA-256 matched builder output.
+.p6iso\gaslux-installer-bios.iso 540016640 bytes
+SHA256 cd595c7b97a136994b507041449f96801487c034b4433e1903916f4db8d3a369
+.p6iso\gaslux-installer-uefi.iso 575668224 bytes
+SHA256 860bf62584daadfc0458519d6f5ee0041fa413eb2a08552bcc1908ef896c4392
+Static extraction and full menu labels: .p6-evidence\iso-evidence.json.
+LIBERTIXISO is filesystem/media identity retained for live policy matching.
+
+PACKAGED CONSUMER — generated lab key only
+`powershell.exe -NoProfile -File .\.p6-qemu\verify-packaged-catalogue.ps1`
+ran tracked prepare-support-artifacts.py, generate-release-metadata.py,
+test-release-signing.py and Test-PackagedCatalogue.ps1 against the three
+exact artifacts. PASS, loaded five distributions from the shipped runtime.
+The extracted inner GASLUX.exe SHA-256 matched the compiled runtime.
+Log .p6-packaged-catalogue.log. No production key, public URL fetch or
+publication. Native/elevated Windows UI not launched; the earlier separate
+offscreen preview verified compiled Welcome content only.
+
+REAL FIRMWARE GUEST BOOTS — exact ISO bytes above
+`.\.p6-qemu\inspect-and-boot.ps1` invokes QEMU 10.0.13 TCG, q35/smm,
+4096 MiB/2 vCPUs, no NIC, no USB/passthrough or virtual hard disk, read-only
+ISO bind; Docker --network none, --cap-drop ALL, no-new-privileges, bounded.
+SeaBIOS 1.16.3-2 and OVMF 2025.02-8+deb13u1 with exact in-container command
+and QMP version recorded beside each capture. OVMF CODE was read-only; only
+a private copy of the OVMF VARS firmware storage was writable.
+
+SeaBIOS visual evidence .p6-evidence\bios\frame-001-000.97.png
+SHA256 1d330d939c68fe5833b22d5b953e4c530cc81c8b900e8c4ea3586c0469d77941.
+Actual menu: GASLUX Installer; Install selected Linux distribution (Automatic);
+Install (Verbose mode). Default option booted without manual input and exact
+runner markers were captured in .p6-evidence\bios\boot.serial
+SHA256 ed6217e2db866e728d5535e5469de112422bf14336372f28cfa4c72aaeb05f89:
+LIBERTIX stage=runner-start build=20261230-011827-3e3f5ca source_commit=3e3f5ca4ff81c5f0b3b6eeb2a819872dcad361bd
+LIBERTIX firmware=bios
+
+OVMF visual evidence .p6-evidence\uefi\frame-026-034.17.png
+SHA256 9cc47b26467720b4bc87a9e9c3caa1ad70995544ac18a4c443cdcb82ddf2d6d7.
+Actual graphical GRUB menu displayed the installer and diagnostics entries.
+At 800x600 the theme clipped the longer texts; “Install (Verbose mode)” was
+fully visible. There is an Ekimia logo, not a GASLUX menu heading; the full
+labels are in extracted uefi-grub.cfg. This is not a clean full-label UEFI
+branding screenshot or a Secure Boot enabled boot. GRUB configuration and
+theme paths have no candidate diff against main; no comparative main guest
+was booted for this visual observation. Default option booted without input.
+Serial proof .p6-evidence\uefi\boot.serial, SHA256
+4aefe66cb99eb42cdadb8da5deb61c7b3afdbd8b6ecddae81a457fc345e185a:
+LIBERTIX stage=runner-start build=20261230-011844-3e3f5ca source_commit=3e3f5ca4ff81c5f0b3b6eeb2a819872dcad361bd
+LIBERTIX firmware=uefi secure_boot=unavailable
+
+Both QEMU guests reached the live runner and stopped; neither had a target
+disk. This is not Linux installation, dual boot, update, uninstall, Windows
+return/rollback or physical-hardware evidence. Owned build volumes removed;
+both ISOs, ZIP, signed disposable catalogue and frames/logs retained.

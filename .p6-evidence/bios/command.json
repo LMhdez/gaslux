@@ -1,0 +1,1 @@
+["qemu-system-x86_64", "-machine", "q35,smm=on", "-accel", "tcg", "-m", "4096", "-smp", "2", "-display", "none", "-monitor", "none", "-serial", "file:/evidence/bios/boot.serial", "-nic", "none", "-boot", "order=d", "-cdrom", "/media/gaslux-installer-bios.iso", "-no-reboot", "-qmp", "tcp:127.0.0.1:36735,server=on,wait=off", "-bios", "/usr/share/seabios/bios.bin"]

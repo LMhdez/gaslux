@@ -1,0 +1,38 @@
+﻿[
+    {
+        "firmware":  "bios",
+        "artifact":  "gaslux-installer-bios.iso",
+        "bytes":  540016640,
+        "sha256":  "cd595c7b97a136994b507041449f96801487c034b4433e1903916f4db8d3a369",
+        "revision":  "3e3f5ca4ff81c5f0b3b6eeb2a819872dcad361bd",
+        "volume":  "LIBERTIXISO",
+        "menu":  [
+                     "menuentry \"Install selected Linux distribution (Automatic)\" --class linux --class gnu-linux --class os {",
+                     "menuentry \"Install (Verbose mode)\" --class recovery --class gnu-linux --class os {",
+                     "menuentry \"Diagnostics only (no installation)\" --class recovery --class gnu-linux --class os {",
+                     "menuentry \"Diagnostics only (safe graphics, no installation)\" --class recovery --class gnu-linux --class os {"
+                 ],
+        "isolinux":  [
+                         "MENU TITLE GASLUX Installer",
+                         "MENU LABEL Install selected Linux distribution (Automatic)",
+                         "MENU LABEL Install (Verbose mode)"
+                     ]
+    },
+    {
+        "firmware":  "uefi",
+        "artifact":  "gaslux-installer-uefi.iso",
+        "bytes":  575668224,
+        "sha256":  "860bf62584daadfc0458519d6f5ee0041fa413eb2a08552bcc1908ef896c4392",
+        "revision":  "3e3f5ca4ff81c5f0b3b6eeb2a819872dcad361bd",
+        "volume":  "LIBERTIXISO",
+        "menu":  [
+                     "menuentry \"Install selected Linux distribution (Automatic)\" --class linux --class gnu-linux --class os {",
+                     "menuentry \"Install (Verbose mode)\" --class recovery --class gnu-linux --class os {",
+                     "menuentry \"Diagnostics only (no installation)\" --class recovery --class gnu-linux --class os {",
+                     "menuentry \"Diagnostics only (safe graphics, no installation)\" --class recovery --class gnu-linux --class os {"
+                 ],
+        "isolinux":  {
+
+                     }
+    }
+]

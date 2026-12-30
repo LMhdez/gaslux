@@ -1,0 +1,31 @@
+﻿xorriso 1.5.6 : RockRidge filesystem manipulator, libburnia project.
+System.Management.Automation.RemoteException
+Copying of file objects from ISO image to disk filesystem is: Enabled
+xorriso : NOTE : Loading ISO image tree from LBA 0
+xorriso : UPDATE :     189 nodes read in 1 seconds
+xorriso : NOTE : Detected El-Torito boot information which currently is set to be discarded
+Drive current: -indev '/media/gaslux-installer-uefi.iso'
+Media current: stdio file, overwriteable
+Media status : is written , is appendable
+Boot record  : El Torito , MBR isohybrid cyl-align-on GPT
+Media summary: 1 session, 281088 data blocks,  549m data, 9730m free
+Volume id    : 'LIBERTIXISO'
+Drive current: -indev '/media/gaslux-installer-uefi.iso'
+PVD address  : 16s
+Volume Id    : LIBERTIXISO
+Volume Set Id: 
+Publisher Id : 
+Preparer Id  : XORRISO-1.5.6 2023.06.07.180001, LIBISOBURN-1.5.6, LIBISOFS-1.5.6, LIBBURN-1.5.6
+App Id       : 
+System Id    : 
+CopyrightFile: 
+Abstract File: 
+Biblio File  : 
+Creation Time: 2026123001242100
+Modif. Time  : 2026123001242100
+Expir. Time  : 0000000000000000
+Eff. Time    : 0000000000000000
+xorriso : UPDATE :       1 files restored (    41b) in 1 seconds = 0.0xD
+Extracted from ISO image: file '/libertix-source-commit.txt'='/evidence/uefi-commit.txt'
+xorriso : UPDATE :       1 files restored (  1393b) in 1 seconds = 0.0xD
+Extracted from ISO image: file '/boot/grub/grub.cfg'='/evidence/uefi-grub.cfg'

@@ -1,0 +1,406 @@
+diff --git a/Installation/DistributionCatalogLoader.cs b/Installation/DistributionCatalogLoader.cs
+index dceaeedd..122aadae 100644
+--- a/Installation/DistributionCatalogLoader.cs
++++ b/Installation/DistributionCatalogLoader.cs
+@@ -32,7 +32,7 @@ namespace Libertix.Installation
+             byte[] manifest = filepool.LocalDirectory == null
+                 ? await DownloadCatalogAsync(filepool)
+                 : ReadLocalCatalog(filepool);
+-            DistributionCatalogJson catalog = ParseCatalog(manifest);
++            DistributionCatalogJson catalog = ParseCatalog(manifest, filepool.IsDevelopmentMode);
+             if (filepool.RequiresCatalogSignature)
+                 ValidatePublishedArtifactOrigins(catalog.Artifacts);
+             return CreateDistributions(catalog, filepool);
+@@ -46,7 +46,7 @@ namespace Libertix.Installation
+                 throw new ArgumentException("A local filepool must be selected.", nameof(filepool));
+ 
+             byte[] localManifest = ReadLocalCatalog(filepool);
+-            DistributionCatalogJson catalog = ParseCatalog(localManifest);
++            DistributionCatalogJson catalog = ParseCatalog(localManifest, filepool.IsDevelopmentMode);
+             if (filepool.RequiresCatalogSignature)
+                 ValidatePublishedArtifactOrigins(catalog.Artifacts);
+             if (!filepool.SkipWebCatalogComparison)
+@@ -167,7 +167,7 @@ namespace Libertix.Installation
+             }
+         }
+ 
+-        private static DistributionCatalogJson ParseCatalog(byte[] manifest)
++        private static DistributionCatalogJson ParseCatalog(byte[] manifest, bool isDevelopmentMode)
+         {
+             var options = new JsonSerializerOptions
+             {
+@@ -176,11 +176,11 @@ namespace Libertix.Installation
+             var catalog = JsonSerializer.Deserialize<DistributionCatalogJson>(
+                 Encoding.UTF8.GetString(manifest),
+                 options);
+-            ValidateCatalog(catalog);
++            ValidateCatalog(catalog, isDevelopmentMode);
+             return catalog;
+         }
+ 
+-        private static void ValidateCatalog(DistributionCatalogJson catalog)
++        private static void ValidateCatalog(DistributionCatalogJson catalog, bool isDevelopmentMode)
+         {
+             if (catalog == null ||
+                 catalog.SchemaVersion != 1 ||
+@@ -193,7 +193,7 @@ namespace Libertix.Installation
+                     "Distribution catalog JSON is empty or invalid.");
+             }
+ 
+-            ValidateWpfArtifact(catalog.Artifacts.Wpf);
++            ValidateWpfArtifact(catalog.Artifacts.Wpf, isDevelopmentMode);
+             ValidateArtifact(
+                 catalog.Artifacts.MiniIso.Bios,
+                 "gaslux-installer-bios.iso");
+@@ -333,12 +333,16 @@ namespace Libertix.Installation
+             }
+         }
+ 
+-        private static void ValidateWpfArtifact(CatalogArtifactJson artifact)
++        private static void ValidateWpfArtifact(CatalogArtifactJson artifact, bool isDevelopmentMode)
+         {
++            // Development filepools inherit this optional archive entry from the signed fixture.
++            bool isDevelopmentPlaceholder = isDevelopmentMode &&
++                artifact?.FileName == "Libertix-wpf.zip" &&
++                artifact.Url == "https://github.com/ekimiateam/libertix/releases/download/0.1/Libertix-wpf.zip";
+             if (artifact == null ||
+-                !Regex.IsMatch(
++                (!isDevelopmentPlaceholder && !Regex.IsMatch(
+                     artifact.FileName ?? string.Empty,
+-                    "^GASLUX-(?:[0-9a-f]{7}|(?:0|[1-9][0-9]*)(?:\\.(?:0|[1-9][0-9]*)){1,2}(?:-[0-9A-Za-z.-]+)?)-windows-x64\\.zip$") ||
++                    "^GASLUX-(?:[0-9a-f]{7}|(?:0|[1-9][0-9]*)(?:\\.(?:0|[1-9][0-9]*)){1,2}(?:-[0-9A-Za-z.-]+)?)-windows-x64\\.zip$")) ||
+                 string.IsNullOrWhiteSpace(artifact.Url) ||
+                 !artifact.Url.EndsWith("/" + artifact.FileName, StringComparison.Ordinal) ||
+                 !Regex.IsMatch(artifact.Sha256 ?? string.Empty, "^[0-9a-fA-F]{64}$") ||
+diff --git a/Libertix.Tests/RuntimeContractTests.cs b/Libertix.Tests/RuntimeContractTests.cs
+index 128c2680..3e8cae60 100644
+--- a/Libertix.Tests/RuntimeContractTests.cs
++++ b/Libertix.Tests/RuntimeContractTests.cs
+@@ -216,11 +216,41 @@ namespace Libertix.Tests
+             Assert.AreEqual(3909091328L, catalog.Distributions[1].IsoInstallerSizeBytes);
+             Assert.AreEqual(20d, catalog.Distributions[1].SizeInGB);
+             Assert.AreEqual(
+-                "gaslux-installer-bios.iso",
++                "libertix-installer-bios.iso",
+                 catalog.Artifacts.MiniIso.Bios.FileName);
+             Assert.AreEqual("aria2-64.zip", catalog.Artifacts.Support.Aria2Archive.FileName);
+         }
+ 
++        [DataTestMethod]
++        [DataRow("https://github.com/ekimiateam/libertix/releases/download/0.1/", true)]
++        [DataRow("https://example.test/", false)]
++        public async System.Threading.Tasks.Task DevelopmentCatalogueAcceptsOnlyTheKnownLegacyArchivePlaceholder(
++            string archiveBase, bool accepted)
++        {
++            string testData = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "TestData");
++            string manifest = File.ReadAllText(Path.Combine(testData, "catalog.json"))
++                .Replace("libertix-installer-", "gaslux-installer-")
++                .Replace("https://github.com/ekimiateam/libertix/releases/download/0.1/", archiveBase);
++            string directory = Path.Combine(Path.GetTempPath(), "Libertix-tests", Guid.NewGuid().ToString("N"));
++            Directory.CreateDirectory(directory);
++            try
++            {
++                File.WriteAllText(Path.Combine(directory, "catalog.json"), manifest);
++                Assert.IsTrue(FilepoolConfig.TryCreate(
++                    "http://127.0.0.1:8000", out FilepoolConfig config, out string error), error);
++                var filepool = config.WithLocalDirectory(directory, skipWebCatalogComparison: true);
++                if (accepted)
++                    Assert.AreEqual(2, (await DistributionCatalogLoader.LoadAsync(filepool)).Count);
++                else
++                    await Assert.ThrowsExceptionAsync<InvalidOperationException>(
++                        () => DistributionCatalogLoader.LoadAsync(filepool));
++            }
++            finally
++            {
++                Directory.Delete(directory, recursive: true);
++            }
++        }
++
+         [TestMethod]
+         public void PublicHttpsArtifactUrlIsAccepted()
+         {
+diff --git a/auto_tests/tests/test_filepool_checksums.py b/auto_tests/tests/test_filepool_checksums.py
+index 9be74edf..87b80e19 100644
+--- a/auto_tests/tests/test_filepool_checksums.py
++++ b/auto_tests/tests/test_filepool_checksums.py
+@@ -4,6 +4,8 @@ import importlib.util
+ import json
+ from pathlib import Path
+ 
++import pytest
++
+ REPO_ROOT = Path(__file__).parents[2]
+ 
+ 
+@@ -90,6 +92,68 @@ def test_partial_checksum_sync_preserves_other_runtime_firmware_hash(tmp_path: P
+     assert mini_iso["uefi"]["sha256"] == "f" * 64
+ 
+ 
++@pytest.mark.parametrize("first", ["bios", "uefi"])
++@pytest.mark.parametrize("has_legacy", [False, True])
++def test_generated_catalogue_waits_for_both_branded_builds(
++    tmp_path: Path, first: str, has_legacy: bool
++) -> None:
++    module = load_checksum_module()
++    template = module.DEFAULT_TEMPLATE
++    original = template.read_bytes()
++    signature_path = template.with_name("catalog.json.sig")
++    signature = signature_path.read_bytes()
++    metadata = tmp_path / "catalog.json"
++    historical = json.loads(original)["artifacts"]
++    if has_legacy:
++        metadata.write_bytes(original)
++    paths = {}
++    for firmware in ("bios", "uefi"):
++        output_dir = tmp_path / firmware
++        output_dir.mkdir()
++        paths[firmware] = output_dir / f"gaslux-installer-{firmware}.iso"
++
++    def build(firmware: str, payload: bytes) -> None:
++        paths[firmware].write_bytes(payload)
++        module.update_metadata(
++            metadata,
++            paths["bios"] if firmware == "bios" else None,
++            paths["uefi"] if firmware == "uefi" else None,
++            template_path=template,
++        )
++
++    build(first, b"first branded build")
++    if has_legacy:
++        assert metadata.read_bytes() == original
++    else:
++        assert not metadata.exists()
++
++    second = "uefi" if first == "bios" else "bios"
++    build(second, b"second branded build")
++
++    completed = json.loads(metadata.read_bytes())["artifacts"]
++    for firmware, path in paths.items():
++        assert completed["miniIso"][firmware] == {
++            "fileName": path.name,
++            "url": path.name,
++            "sha256": module.sha256(path),
++            "sizeBytes": path.stat().st_size,
++        }
++    assert completed["wpf"] == historical["wpf"]
++
++    build(first, b"rebuilt first firmware")
++    rebuilt = json.loads(metadata.read_bytes())["artifacts"]["miniIso"]
++    assert rebuilt[first]["sha256"] == module.sha256(paths[first])
++    assert rebuilt[first]["sha256"] != completed["miniIso"][first]["sha256"]
++    assert rebuilt[second] == completed["miniIso"][second]
++
++    published = metadata.read_bytes()
++    paths[second].unlink()
++    build(first, b"another incomplete build")
++    assert metadata.read_bytes() == published
++    assert template.read_bytes() == original
++    assert signature_path.read_bytes() == signature
++
++
+ def test_signed_catalog_fixture_matches_the_served_catalog() -> None:
+     fixture = REPO_ROOT / "Libertix.Tests" / "TestData"
+     served = REPO_ROOT / "auto_tests" / "app" / "filepool"
+diff --git a/auto_tests/tests/test_gaslux_public_branding.py b/auto_tests/tests/test_gaslux_public_branding.py
+index bbeef8ca..e2b6c8a7 100644
+--- a/auto_tests/tests/test_gaslux_public_branding.py
++++ b/auto_tests/tests/test_gaslux_public_branding.py
+@@ -88,8 +88,6 @@ def test_public_artifact_names_are_gaslux_everywhere() -> None:
+ def test_release_metadata_generates_consistent_gaslux_artifacts(tmp_path: Path) -> None:
+     module = _load_script("generate_release_metadata_branding", "generate-release-metadata.py")
+     config = module.load_config(REPO_ROOT / "release-config.json")
+-    assert config["mainRelease"]["title"] == "GASLUX 0.4"
+-
+     tag = "a881918"
+     commit = tag + "0" * 33
+     main_version = config["mainRelease"]["version"]
+@@ -120,7 +118,7 @@ def test_release_metadata_generates_consistent_gaslux_artifacts(tmp_path: Path)
+         grub4dos_mbr=files["grldr_mbr"],
+         published_at="2026-08-10T00:00:00Z",
+     )
+-    main_catalog, _ = module.generate_metadata(
++    main_catalog, main_releases = module.generate_metadata(
+         config,
+         channel="main",
+         tag=main_version,
+@@ -152,6 +150,7 @@ def test_release_metadata_generates_consistent_gaslux_artifacts(tmp_path: Path)
+     assert dev_releases["latest"]["notes"] == (
+         f"Automated GASLUX alpha build for commit {tag}."
+     )
++    assert main_releases["latest"]["title"] == f"GASLUX {main_version}"
+ 
+     with_old_name = tmp_path / f"Libertix-{tag}.zip"
+     with_old_name.write_bytes(b"old")
+diff --git a/docker/iso-builder/build-isos.sh b/docker/iso-builder/build-isos.sh
+index 2ccf2828..c5c42015 100755
+--- a/docker/iso-builder/build-isos.sh
++++ b/docker/iso-builder/build-isos.sh
+@@ -95,8 +95,12 @@ case "$mode" in
+         ;;
+ esac
+ 
+-chown "$host_uid:$host_gid" \
+-    "${outputs[@]}" \
+-    /workspace/auto_tests/runtime/filepool \
+-    /workspace/auto_tests/runtime/filepool/catalog.json
++runtime_filepool=/workspace/auto_tests/runtime/filepool
++runtime_outputs=("$runtime_filepool")
++for name in catalog.json .catalog.json.inputs; do
++    if [ -f "$runtime_filepool/$name" ]; then
++        runtime_outputs+=("$runtime_filepool/$name")
++    fi
++done
++chown "$host_uid:$host_gid" "${outputs[@]}" "${runtime_outputs[@]}"
+ sha256sum "${outputs[@]}"
+diff --git a/iso-tools/Test-PackagedCatalogue.ps1 b/iso-tools/Test-PackagedCatalogue.ps1
+index 9808b7ad..23054cd1 100644
+--- a/iso-tools/Test-PackagedCatalogue.ps1
++++ b/iso-tools/Test-PackagedCatalogue.ps1
+@@ -41,7 +41,7 @@ internal static class VerifyCatalogue
+         Type loader = typeof(DistributionCatalogLoader);
+         const BindingFlags methods = BindingFlags.Static | BindingFlags.NonPublic;
+         var catalogue = (DistributionCatalogJson) loader.GetMethod("ParseCatalog", methods)
+-            .Invoke(null, new object[] { manifest });
++            .Invoke(null, new object[] { manifest, false });
+         loader.GetMethod("ValidatePublishedArtifactOrigins", methods)
+             .Invoke(null, new object[] { catalogue.Artifacts });
+         var distributions = (IEnumerable) loader.GetMethod("CreateDistributions", methods)
+diff --git a/iso-tools/sync_filepool_checksums.py b/iso-tools/sync_filepool_checksums.py
+index b17a9345..a8adb39a 100644
+--- a/iso-tools/sync_filepool_checksums.py
++++ b/iso-tools/sync_filepool_checksums.py
+@@ -13,6 +13,10 @@ from pathlib import Path
+ REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
+ DEFAULT_TEMPLATE = REPOSITORY_ROOT / "auto_tests" / "app" / "filepool" / "catalog.json"
+ DEFAULT_METADATA = REPOSITORY_ROOT / "auto_tests" / "runtime" / "filepool" / "catalog.json"
++RUNTIME_ISO_NAMES = {
++    "bios": "gaslux-installer-bios.iso",
++    "uefi": "gaslux-installer-uefi.iso",
++}
+ 
+ 
+ def load_catalog(path: Path) -> dict[str, object]:
+@@ -34,6 +38,36 @@ def sha256(path: Path) -> str:
+         return hashlib.file_digest(stream, "sha256").hexdigest()
+ 
+ 
++def runtime_iso_inputs(
++    state_path: Path, bios_iso: Path | None, uefi_iso: Path | None
++) -> tuple[dict[str, Path], dict[str, str]]:
++    try:
++        saved_state = json.loads(state_path.read_text(encoding="utf-8"))
++    except (OSError, ValueError):
++        saved_state = {}
++    previous = {
++        key: value
++        for key, value in saved_state.items()
++        if key in RUNTIME_ISO_NAMES and isinstance(value, str)
++    } if isinstance(saved_state, dict) else {}
++
++    supplied = {"bios": bios_iso, "uefi": uefi_iso}
++    inputs = {}
++    for firmware, name in RUNTIME_ISO_NAMES.items():
++        artifact = supplied[firmware]
++        if artifact is not None:
++            inputs[firmware] = artifact
++            continue
++        saved = previous.get(firmware)
++        candidates = [Path(saved)] if isinstance(saved, str) else []
++        candidates.extend(path.parent / name for path in supplied.values() if path is not None)
++        for candidate in candidates:
++            if candidate.name == name and candidate.is_file():
++                inputs[firmware] = candidate
++                break
++    return inputs, previous
++
++
+ def update_metadata(
+     metadata_path: Path,
+     bios_iso: Path | None,
+@@ -42,8 +76,16 @@ def update_metadata(
+     template_path: Path | None = None,
+ ) -> None:
+     catalog = load_catalog(template_path or metadata_path)
++    from_signed_fixture = (
++        template_path is not None and template_path.resolve() == DEFAULT_TEMPLATE
++    )
++    state_path = metadata_path.with_name(f".{metadata_path.name}.inputs")
++    if from_signed_fixture:
++        inputs, previous = runtime_iso_inputs(state_path, bios_iso, uefi_iso)
++        bios_iso, uefi_iso = inputs.get("bios"), inputs.get("uefi")
++
+     existing_catalog: dict[str, object] | None = None
+-    if template_path is not None and metadata_path.is_file():
++    if not from_signed_fixture and template_path is not None and metadata_path.is_file():
+         try:
+             existing_catalog = load_catalog(metadata_path)
+         except (OSError, ValueError, json.JSONDecodeError):
+@@ -60,6 +102,7 @@ def update_metadata(
+         entry = mini_iso.get(key)
+         if not isinstance(entry, dict):
+             raise ValueError(f"Catalog miniIso.{key} metadata is missing.")
++        expected_name = RUNTIME_ISO_NAMES[key] if from_signed_fixture else entry.get("fileName")
+         if artifact is None:
+             if existing_catalog is not None:
+                 existing_artifacts = existing_catalog.get("artifacts")
+@@ -71,34 +114,51 @@ def update_metadata(
+                 existing_entry = (
+                     existing_mini_iso.get(key) if isinstance(existing_mini_iso, dict) else None
+                 )
+-                if isinstance(existing_entry, dict):
++                if (
++                    isinstance(existing_entry, dict)
++                    and existing_entry.get("fileName") == expected_name
++                ):
+                     mini_iso[key] = existing_entry
+             continue
+         artifact = artifact.resolve(strict=True)
+-        if entry.get("fileName") != artifact.name:
++        if expected_name != artifact.name:
+             raise ValueError(
+-                f"Catalog miniIso.{key} expects {entry.get('fileName')}, not {artifact.name}."
++                f"Catalog miniIso.{key} expects {expected_name}, not {artifact.name}."
+             )
+-        entry["url"] = artifact.name
++        entry["fileName"] = entry["url"] = artifact.name
+         entry["sha256"] = sha256(artifact)
+         entry["sizeBytes"] = artifact.stat().st_size
+ 
+-    metadata_path.parent.mkdir(parents=True, exist_ok=True)
++    if from_signed_fixture:
++        # Keep the input state separate from the catalogue served by the runtime filepool.
++        state = previous | {firmware: str(path.resolve()) for firmware, path in inputs.items()}
++        if state != previous:
++            write_json(state_path, state)
++        if len(inputs) != len(RUNTIME_ISO_NAMES):
++            return
++    write_json(metadata_path, catalog)
++
++
++def write_json(path: Path, data: dict[str, object]) -> None:
++    path.parent.mkdir(parents=True, exist_ok=True)
+     # Readers must see either the previous complete catalogue or the new one.
+     with tempfile.NamedTemporaryFile(
+         mode="w",
+         encoding="utf-8",
+-        dir=metadata_path.parent,
+-        prefix=f".{metadata_path.name}.",
++        dir=path.parent,
++        prefix=f".{path.name}.",
+         suffix=".tmp",
+         delete=False,
+     ) as temporary:
+-        json.dump(catalog, temporary, ensure_ascii=False, indent=2)
++        json.dump(data, temporary, ensure_ascii=False, indent=2)
+         temporary.write("\n")
+         temporary.flush()
+         os.fsync(temporary.fileno())
+         temporary_path = Path(temporary.name)
+-    os.replace(temporary_path, metadata_path)
++    try:
++        os.replace(temporary_path, path)
++    finally:
++        temporary_path.unlink(missing_ok=True)
+ 
+ 
+ def parse_args() -> argparse.Namespace:
