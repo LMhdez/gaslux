@@ -60,10 +60,10 @@ As of **30 December 2026**, this repository is a development project rather than
 | Windows application | GASLUX WPF/C# application and installation wizard in `main`, built from the inherited Libertix architecture |
 | Existing installation engine | Linux Mint 22.3 Cinnamon and Zorin OS 18.1 Core, via the inherited Debian/Ubuntu-family path |
 | Firmware infrastructure | Inherited BIOS/MBR and UEFI/GPT paths, subject to existing compatibility checks |
-| Release metadata | `release-config.json` identifies **GASLUX 0.5** and lists Mint, Zorin, Nobara, CachyOS and Pop!_OS. A catalogue entry identifies media, not installation or recovery evidence. |
+| Release metadata | `release-config.json` in `main` proposes **GASLUX 0.5** with five catalogue entries. No 0.5 release is published. A catalogue entry identifies media, not installation or recovery evidence. |
 | Additional distributions | Native backend code is integrated in `main` for CachyOS, Pop!_OS, Q4OS and Bazzite behind fail-closed packaged admission. These backends remain experimental and are **not production-certified**. |
 | Complete Windows/Linux dual-boot evidence for new backends | **Not yet established** |
-| Gaslux releases | No release had been published in this repository as of this snapshot; see [Downloading Gaslux](#downloading-gaslux) for later prereleases. |
+| Gaslux releases | No stable release exists. The latest published prerelease is the 29 December 2026 alpha `955f7c1`, built with inherited Libertix artifact names; see [Downloading Gaslux](#downloading-gaslux). |
 
 The existing Mint/Zorin implementation provides a starting point, **not** a blanket certification of every firmware, disk, encryption and recovery combination. The newer work must not regress its supported paths.
 
@@ -184,9 +184,9 @@ Existing CI, unit tests, signed contracts, mocked ISOs and isolated QEMU/OVMF bo
 
 ### Downloading Gaslux
 
-**There is no stable Gaslux release.** [Releases](https://github.com/LMhdez/gaslux/releases) includes development prereleases. The [29 December 2026 alpha (`955f7c1`)](https://github.com/LMhdez/gaslux/releases/tag/955f7c1) shipped as `Libertix-955f7c1.zip`, `libertix-installer-bios.iso` and `libertix-installer-uefi.iso`. The [signed development release metadata](https://lmhdez.github.io/gaslux/dev/releases.json) records artifact URLs and checksums, not installation safety. Use development builds only in disposable test VMs.
+**There is no stable Gaslux release.** [Releases](https://github.com/LMhdez/gaslux/releases) includes development prereleases. The [29 December 2026 alpha (`955f7c1`)](https://github.com/LMhdez/gaslux/releases/tag/955f7c1) shipped as `Libertix-955f7c1.zip`, `libertix-installer-bios.iso` and `libertix-installer-uefi.iso`. The proposed GASLUX 0.5 metadata in `release-config.json` is not a published release. The [signed development release metadata](https://lmhdez.github.io/gaslux/dev/releases.json) records artifact URLs and checksums, not installation safety. Use development builds only in disposable test VMs.
 
-The upstream Libertix application and its releases are separate from GASLUX; see [the original Libertix project](https://github.com/ekimiateam/libertix). New GASLUX builds publish public artifacts named `GASLUX.exe`, `GASLUX-<version>-windows-x64.zip`, `gaslux-installer-bios.iso` and `gaslux-installer-uefi.iso`.
+The upstream Libertix application and its releases are separate from GASLUX; see [the original Libertix project](https://github.com/ekimiateam/libertix). GASLUX-named candidates build `GASLUX.exe`, `GASLUX-<version>-windows-x64.zip`, `gaslux-installer-bios.iso` and `gaslux-installer-uefi.iso`. They become downloadable only after an authorized release publication. The legacy signed catalogue and historical Libertix-named assets remain available for existing installations.
 
 Reusing local ISO files still requires the signed catalogue. The installer verifies
 `catalog.json` and its detached signature before trusting the expected hashes.
