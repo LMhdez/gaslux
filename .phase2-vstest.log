@@ -1,0 +1,763 @@
+﻿VSTest version 17.12.0 (x64)
+
+Starting test execution, please wait...
+A total of 1 test files matched the specified pattern.
+  Passed Aria2UsesOneNonResumableConnectionWithoutByteRangeSupport [38 ms]
+  Passed DevelopmentSshRequiresADevelopmentBuild ("0.3",False) [304 ms]
+  Passed DevelopmentSshRequiresADevelopmentBuild ("0.4-alpha",False) [< 1 ms]
+  Passed DevelopmentSshRequiresADevelopmentBuild ("dev_123abcd",True) [< 1 ms]
+  Passed RangeProbeRequiresAnExactOneBytePartialResponse [21 ms]
+  Passed TerminalDiagnosticsRemoveAnsiFormattingWithoutDamagingUnicode [61 ms]
+  Passed WindowsWifiParserAcceptsOpenOweWpa2AndWpa3PersonalProfiles [60 ms]
+  Passed WifiServiceFailureIsNotReportedAsAnEmptyProfileList [4 ms]
+  Passed WifiWpa3TransitionModePreservesAllowedAuthentication ("true","wpa-psk") [3 ms]
+  Passed WifiWpa3TransitionModePreservesAllowedAuthentication ("1","wpa-psk") [< 1 ms]
+  Passed WifiWpa3TransitionModePreservesAllowedAuthentication ("false","sae") [< 1 ms]
+  Passed WifiWpa3TransitionModePreservesAllowedAuthentication ("0","sae") [< 1 ms]
+  Passed WifiWpa3InvalidTransitionModeIsNotSilentlyDowngraded [2 ms]
+  Passed WindowsWifiParserExcludesWepAndEnterpriseProfiles [3 ms]
+  Passed WindowsWifiParserRequiresTheStoredPersonalSecret [< 1 ms]
+  Passed WindowsWifiParserRejectsEncryptedStoredPersonalSecret [2 ms]
+  Passed WindowsPreferenceCollectorCreatesAValidatedInMemoryBundle [775 ms]
+  Passed KeyboardRepeatConversionPreservesWindowsRangeDirection [1 ms]
+  Passed InstallationPlanAcceptsASecretFreePreferenceMigrationManifest [231 ms]
+  Passed InstallationPlanRejectsAPreferenceMigrationBundleWithAnotherName [1 ms]
+  Passed UefiRecoveryPayloadIncludesOnlyRequiredRuntimeFiles [90 ms]
+  Passed PowerShellJsonResultUsesOnlyTheFinalCompleteObject [11 ms]
+  Passed PowerShellJsonResultRejectsMissingFinalObject [< 1 ms]
+  Passed PowerShellJsonResultPreservesInstallationTargetObjects [7 ms]
+  Passed PowerShellJsonResultRejectsMalformedTargetCollections ("{"targets":{}}") [< 1 ms]
+  Passed PowerShellJsonResultRejectsMalformedTargetCollections ("{"targets":[null]}") [< 1 ms]
+  Passed PowerShellJsonResultRejectsMalformedTargetCollections ("{"targets":["C:"]}") [< 1 ms]
+  Passed PowerShellJsonResultRejectsMalformedTargetCollections ("{}") [< 1 ms]
+  Passed PowerShellJsonResultRetainsTheExplicitNoAllocationDefault [5 ms]
+  Passed PowerShellJsonResultPreservesTheSelectedSourceIdentity [8 ms]
+  Passed PowerShellJsonResultRejectsMissingOrNonObjectAllocation ("{}") [< 1 ms]
+  Passed PowerShellJsonResultRejectsMissingOrNonObjectAllocation ("{"allocation":[]}") [< 1 ms]
+  Passed PowerShellJsonResultRejectsMissingOrNonObjectAllocation ("{"allocation":"J:"}") [< 1 ms]
+  Passed PowerShellJsonResultRejectsMissingOrNonObjectAllocation ("{"allocation":false}") [< 1 ms]
+  Passed RedirectedStreamDrainRefusesAnUnclosedPipe [30 ms]
+  Passed ChildProcessTerminationFailureCannotBecomeAnOrdinaryExitCode [356 ms]
+  Passed UefiRecoveryStatePreservesFieldsOwnedByANewerAgent [66 ms]
+  Passed DevelopmentSshOptionsAcceptACompleteNetworkProfile [2 ms]
+  Passed DevelopmentSshOptionsRejectUnsafeProfiles ("198.51.100.0","23","198.51.100.1","9.9.9.9") [< 1 ms]
+  Passed DevelopmentSshOptionsRejectUnsafeProfiles ("198.51.101.255","23","198.51.100.1","9.9.9.9") [< 1 ms]
+  Passed DevelopmentSshOptionsRejectUnsafeProfiles ("198.51.100.20","23","203.0.113.1","9.9.9.9") [< 1 ms]
+  Passed DevelopmentSshOptionsRejectUnsafeProfiles ("198.51.100.20","31","198.51.100.21","9.9.9.9") [< 1 ms]
+  Passed DevelopmentSshOptionsRejectUnsafeProfiles ("not-an-address","24","198.51.100.1","9.9.9.9") [< 1 ms]
+  Passed DevelopmentSshOptionsRejectUnsafeProfiles ("127.0.0.2","24","127.0.0.1","9.9.9.9") [< 1 ms]
+  Passed DevelopmentSshOptionsRejectUnsafeProfiles ("169.254.10.2","24","169.254.10.1","9.9.9.9") [< 1 ms]
+  Passed DevelopmentSshOptionsRejectUnsafeProfiles ("224.0.0.2","24","224.0.0.1","9.9.9.9") [< 1 ms]
+  Passed DevelopmentSshOptionsRequireTheCompleteProfile [< 1 ms]
+  Passed NvramWriteProbeCanBeSkippedOnlyByExplicitOption [< 1 ms]
+  Passed NvramWriteProbeSkipOptionCannotBeRepeated [< 1 ms]
+  Failed StartupOptionsRejectUnknownArguments [122 ms]
+  Error Message:
+   StringAssert.Contains failed. String 'Unknown GASLUX option: --dev-ssh-dsn' does not contain string 'Unknown Libertix option'. .
+  Stack Trace:
+     at Libertix.Tests.InstallationContractsTests.StartupOptionsRejectUnknownArguments() in C:\Users\lhernandez\Escola\Gaslux\phase2-package-770-b0faf176\Libertix.Tests\InstallationContractsTests.cs:line 544
+
+  Passed StartupOptionsAcceptInternalUefiRecoveryArguments [< 1 ms]
+  Passed UnattendedStartupOptionsRequireThePairedArguments ("--unattended") [< 1 ms]
+  Passed UnattendedStartupOptionsRequireThePairedArguments ("--unattended-config") [< 1 ms]
+  Passed UnattendedStartupOptionsLoadValidatedValuesAndConsumeTheSecretFile [23 ms]
+  Passed UnattendedStartupOptionsRejectAReservedLinuxAccountAndConsumeTheFile [17 ms]
+  Passed SharedInstallationPolicyDefinesTheAria2ConnectionLimit [< 1 ms]
+  Passed SharedInstallationPolicyDefinesDistinctMediaAndStagingLabels [< 1 ms]
+  Passed SharedInstallationPolicyDefinesTheRecommendedLinuxSize [< 1 ms]
+  Passed SharedInstallationPolicyDefinesDebianReservedAccountNames [< 1 ms]
+  Passed AccountPolicyRejectsReservedLinuxUsernames ("root") [< 1 ms]
+  Passed AccountPolicyRejectsReservedLinuxUsernames ("admin") [< 1 ms]
+  Passed AccountPolicyRejectsReservedLinuxUsernames ("debian-exim") [< 1 ms]
+  Passed AccountPolicyCreatesAValidDefaultUsername ("admin","admin-linux") [1 ms]
+  Passed AccountPolicyCreatesAValidDefaultUsername ("root","root-linux") [< 1 ms]
+  Passed AccountPolicyCreatesAValidDefaultUsername ("Alice Smith","alicesmith") [< 1 ms]
+  Passed AccountPolicyCreatesAValidDefaultUsername ("123","user") [< 1 ms]
+  Passed AccountPolicyUsesFourCharacterMinimumPassword [< 1 ms]
+  Passed AccountPolicyTruncatesTheDefaultUsernameSafely [< 1 ms]
+  Passed InstallationPlanValidatorRejectsReservedLinuxUsername [< 1 ms]
+  Passed InstallationPlanValidatorAcceptsCanonicalUefiPlan [< 1 ms]
+  Passed SeparateAllocationPreservesTheWindowsBootDisk (False,False) [9 ms]
+  Passed SeparateAllocationPreservesTheWindowsBootDisk (False,True) [< 1 ms]
+  Passed SeparateAllocationPreservesTheWindowsBootDisk (True,False) [< 1 ms]
+  Passed SeparateAllocationPreservesTheWindowsBootDisk (True,True) [< 1 ms]
+  Passed SeparateAllocationRejectsAmbiguousOrInconsistentTargets ("same-disk") [1 ms]
+  Passed SeparateAllocationRejectsAmbiguousOrInconsistentTargets ("same-table") [< 1 ms]
+  Passed SeparateAllocationRejectsAmbiguousOrInconsistentTargets ("same-drive") [< 1 ms]
+  Passed SeparateAllocationRejectsAmbiguousOrInconsistentTargets ("out-of-disk") [< 1 ms]
+  Passed SeparateAllocationRejectsAmbiguousOrInconsistentTargets ("wrong-extent") [< 1 ms]
+  Passed SeparateAllocationRejectsAmbiguousOrInconsistentTargets ("old-schema") [< 1 ms]
+  Passed SeparateAllocationRejectsAmbiguousOrInconsistentTargets ("missing-allocation") [< 1 ms]
+  Passed SeparateAllocationRejectsAmbiguousOrInconsistentTargets ("disk-id-control-character") [< 1 ms]
+  Passed SeparateAllocationRejectsAmbiguousOrInconsistentTargets ("volume-id-control-character") [< 1 ms]
+  Passed SeparateAllocationRejectsAmbiguousOrInconsistentTargets ("ntfs-uuid-missing") [< 1 ms]
+  Passed SeparateAllocationRejectsAmbiguousOrInconsistentTargets ("ntfs-uuid-zero") [< 1 ms]
+  Passed SeparateAllocationRejectsAmbiguousOrInconsistentTargets ("ntfs-uuid-short") [< 1 ms]
+  Passed SeparateAllocationRejectsAmbiguousOrInconsistentTargets ("ntfs-uuid-lowercase") [< 1 ms]
+  Passed InstallationPlanValidatorAcceptsPendingUefiBitLockerDecryption [< 1 ms]
+  Passed InstallationPlanValidatorAcceptsPendingBiosBitLockerDecryptionBeforePreparation [< 1 ms]
+  Passed InstallationPlanValidatorRejectsFirmwarePartitionMismatch [< 1 ms]
+  Passed SharedWindowsBootPartitionRequiresExactBiosIdentity (True,True) [1 ms]
+  Passed SharedWindowsBootPartitionRequiresExactBiosIdentity (True,False) [< 1 ms]
+  Passed SharedWindowsBootPartitionRequiresExactBiosIdentity (False,True) [< 1 ms]
+  Passed InstallationPlanValidatorRejectsNoncanonicalStagingSize [< 1 ms]
+  Passed InstallationPlanValidatorAcceptsAlignedFourKnGeometry [< 1 ms]
+  Passed InstallationPlanValidatorRejectsUnsupportedLogicalSectorSize [< 1 ms]
+  Passed InstallationPlanValidatorRejectsPartitionOffsetOutsideLogicalSectors [< 1 ms]
+  Passed BoundedHttpContentRejectsDeclaredAndChunkedOversizePayloads [32 ms]
+  Passed AtomicJsonFileReplacesCompleteUtf8DocumentWithoutTemporaryResidue [49 ms]
+  Passed AtomicJsonFileRetriesATransientWindowsSharingViolation [213 ms]
+  Passed SizePolicyUsesOneBoundedFat32StagingSize (20,20,8) [1 ms]
+  Passed SizePolicyUsesOneBoundedFat32StagingSize (31,31,8) [< 1 ms]
+  Passed SizePolicyUsesOneBoundedFat32StagingSize (32,32,8) [< 1 ms]
+  Passed SizePolicyUsesOneBoundedFat32StagingSize (72,72,8) [< 1 ms]
+  Passed SuccessfulStateCannotRetainFailureDetails [14 ms]
+  Passed StateMachineRejectsOutOfOrderAndIncompleteSuccess [< 1 ms]
+  Passed LinuxAllocationRequiresTheInstallerDownloadAndCreditsItsCleanup [4 ms]
+  Passed StateValidatorRejectsForgedIncompleteTerminalStates [4 ms]
+  Passed ProgressIsStoredAsValidatedStructuredState [1 ms]
+  Passed RollbackCompensatesOnlyCompletedSteps [2 ms]
+  Passed SuccessfulInstallationCanBeginExplicitRollback [< 1 ms]
+  Passed ExecutionLedgerPersistsRollbackStartedAfterSuccessfulInstallation [148 ms]
+  Passed ExecutionLedgerPersistsPrimaryAndMirroredTransitions [93 ms]
+  Passed ExecutionLedgerStopsUpdatingDetachedMirror [125 ms]
+  Passed PlanFactoryBuildsValidatedUefiIntentFromWindowsInputs (False) [9 ms]
+  Passed PlanFactoryBuildsValidatedUefiIntentFromWindowsInputs (True) [< 1 ms]
+  Passed VersionedArtifactCataloguePassesValidation [9 ms]
+  Passed Grub4DosMenuFindsThePreparedVolumeWithoutPartitionNumberConversion [4 ms]
+  Passed WindowsKeyboardIdentifiersResolveToExpectedXkbConfiguration ("00000409","us","",False) [< 1 ms]
+  Passed WindowsKeyboardIdentifiersResolveToExpectedXkbConfiguration ("00020409","us","intl",False) [< 1 ms]
+  Passed WindowsKeyboardIdentifiersResolveToExpectedXkbConfiguration ("0000040C","fr","",False) [< 1 ms]
+  Passed WindowsKeyboardIdentifiersResolveToExpectedXkbConfiguration ("0000080C","be","",False) [< 1 ms]
+  Passed WindowsKeyboardIdentifiersResolveToExpectedXkbConfiguration ("00000C0C","ca","fr-legacy",False) [< 1 ms]
+  Passed WindowsKeyboardIdentifiersResolveToExpectedXkbConfiguration ("00011009","ca","multix",False) [< 1 ms]
+  Passed WindowsKeyboardIdentifiersResolveToExpectedXkbConfiguration ("0000100C","ch","fr",False) [< 1 ms]
+  Passed WindowsKeyboardIdentifiersResolveToExpectedXkbConfiguration ("0000040A","es","winkeys",False) [< 1 ms]
+  Passed WindowsKeyboardIdentifiersResolveToExpectedXkbConfiguration ("0000080A","latam","",False) [< 1 ms]
+  Passed WindowsKeyboardIdentifiersResolveToExpectedXkbConfiguration ("00000412","kr","",False) [< 1 ms]
+  Passed WindowsKeyboardIdentifiersResolveToExpectedXkbConfiguration ("A000040C","fr","",True) [< 1 ms]
+  Passed WindowsKeyboardIdentifiersResolveToExpectedXkbConfiguration ("not-a-klid","us","",True) [< 1 ms]
+  Passed InstallationPlanAcceptsClonedWindowsGeometryWithPreservedGap [< 1 ms]
+  Passed InstallationPlanRejectsUnexpectedInstallerOffset [< 1 ms]
+  Passed UefiPlanAcceptsRecoveryBeforeWindowsWithoutMovingIt [< 1 ms]
+  Passed InstallationPlanCannotAllocateTheEntireWindowsPartition [< 1 ms]
+  Passed InstallationPlanRejectsWindowsPathsOnAnotherDrive [< 1 ms]
+  Passed InstallationPlanRejectsMixedSeparatorTraversalInRecoveryPaths [1 ms]
+  Passed InstallationPlanRequiresTheSecretUnderItsRecoveryRoot [< 1 ms]
+  Passed InstallationPlanAcceptsConsistentNonCSystemDrivePaths [< 1 ms]
+  Passed InstallationPlanAcceptsReservedPrimaryMbrOffset [< 1 ms]
+  Passed TemporaryArtifactsUseThePlanOwnedProgramDataDirectory [1 ms]
+  Passed ReusableDistributionIsoIsMovedFromAnOrphanedPlan [21 ms]
+  Passed ReusableDistributionIsoSkipsAnUnfinishedAria2Download [12 ms]
+  Passed ReusableDistributionIsoSkipsAHashMismatch [19 ms]
+  Passed ReusableDistributionIsoSkipsAPlanWithUefiRecoveryState [15 ms]
+  Passed ReusableDistributionIsoRespectsTheBiosRecoveryOwner [113 ms]
+  Passed InstallationPlanRejectsReservedMbrOffsetForUefi [1 ms]
+  Passed InstallationPlanRejectsUnknownSecureBootAuthority [< 1 ms]
+  Passed InstallationPlanAllowsEmptySecureBootAuthoritiesWhenDisabled [< 1 ms]
+  Passed InstallationPlanRejectsEmptySecureBootAuthoritiesWhenEnabled [< 1 ms]
+  Passed InstallationPlanRejectsTrustedUefiAuthorityInBiosPlan [< 1 ms]
+  Passed WifiSsidUsesExactHexBytesInsteadOfTheDisplayName [< 1 ms]
+  Passed WifiSsidRejectsInvalidHexWithoutFallingBackToTheName [1 ms]
+  Passed WifiSsidRetainsAsciiProfilesWithoutHexAndRejectsLossyConversion [< 1 ms]
+  Passed RollbackProgressCountsOnlyRecordedCompensatableOperations [6 ms]
+  Failed InstalledLinuxRecoveryRequiresACompleteVerifiedArchive ("bios") [234 ms]
+  Error Message:
+   Assert.AreEqual failed. Expected:<Available>. Actual:<Blocked>. 
+  Stack Trace:
+     at Libertix.Tests.InstallationContractsTests.<>c__DisplayClass106_0.<InstalledLinuxRecoveryRequiresACompleteVerifiedArchive>b__0(String systemRoot, String programData, String root) in C:\Users\lhernandez\Escola\Gaslux\phase2-package-770-b0faf176\Libertix.Tests\InstallationContractsTests.cs:line 1888
+   at Libertix.Tests.InstallationContractsTests.WithRecoveryRoots(Action`3 test, String firmware, String planId) in C:\Users\lhernandez\Escola\Gaslux\phase2-package-770-b0faf176\Libertix.Tests\InstallationContractsTests.cs:line 2154
+
+  Failed InstalledLinuxRecoveryRequiresACompleteVerifiedArchive ("uefi") [41 ms]
+  Error Message:
+   Test method Libertix.Tests.InstallationContractsTests.InstalledLinuxRecoveryRequiresACompleteVerifiedArchive threw exception: 
+System.IO.DirectoryNotFoundException: Could not find a part of the path 'C:\Users\lhernandez\Escola\Gaslux\phase2-package-770-b0faf176\.phase2-build-temp\libertix-recovery-detection-12502e6bd8dd498db4045a75364bacca\program-data\Libertix\UefiRecovery\0123456789abcdef0123456789abcdef\.installation-plan.json.45655926819e432fadc6b0d2e2464971.tmp'.
+  Stack Trace:
+      at System.IO.__Error.WinIOError(Int32 errorCode, String maybeFullPath)
+   at System.IO.FileStream.Init(String path, FileMode mode, FileAccess access, Int32 rights, Boolean useRights, FileShare share, Int32 bufferSize, FileOptions options, SECURITY_ATTRIBUTES secAttrs, String msgPath, Boolean bFromProxy, Boolean useLongPath, Boolean checkHost)
+   at System.IO.FileStream..ctor(String path, FileMode mode, FileAccess access, FileShare share, Int32 bufferSize, FileOptions options)
+   at Libertix.Installation.AtomicJsonFile.Write(String path, String json) in C:\Users\lhernandez\Escola\Gaslux\phase2-package-770-b0faf176\Installation\AtomicJsonFile.cs:line 63
+   at Libertix.Installation.InstallationPlanSerializer.WriteAtomic(String path, InstallationPlan plan) in C:\Users\lhernandez\Escola\Gaslux\phase2-package-770-b0faf176\Installation\InstallationPlanSerializer.cs:line 22
+   at Libertix.Tests.InstallationContractsTests.CreateSuccessfulRecoveryArchive(String root, String firmware, String planId) in C:\Users\lhernandez\Escola\Gaslux\phase2-package-770-b0faf176\Libertix.Tests\InstallationContractsTests.cs:line 2193
+   at Libertix.Tests.InstallationContractsTests.<>c__DisplayClass106_0.<InstalledLinuxRecoveryRequiresACompleteVerifiedArchive>b__0(String systemRoot, String programData, String root) in C:\Users\lhernandez\Escola\Gaslux\phase2-package-770-b0faf176\Libertix.Tests\InstallationContractsTests.cs:line 1884
+   at Libertix.Tests.InstallationContractsTests.WithRecoveryRoots(Action`3 test, String firmware, String planId) in C:\Users\lhernandez\Escola\Gaslux\phase2-package-770-b0faf176\Libertix.Tests\InstallationContractsTests.cs:line 2154
+
+  Failed RecoveryCodeUpgradePreservesOriginalCodeAndInstallationRecords ("bios") [187 ms]
+  Error Message:
+   Test method Libertix.Tests.InstallationContractsTests.RecoveryCodeUpgradePreservesOriginalCodeAndInstallationRecords threw exception: 
+System.UnauthorizedAccessException: A privileged path has an untrusted owner: C:\Users\lhernandez\Escola\Gaslux\phase2-package-770-b0faf176\.phase2-build-temp\libertix-recovery-detection-219f3bf9e74943fcb86e0277674a2f6a\system | owner=S-1-12-1-3654821002-1192446272-1575832999-3965443999
+
+A privileged path may be writable by an untrusted account: C:\Users\lhernandez\Escola\Gaslux\phase2-package-770-b0faf176\.phase2-build-temp\libertix-recovery-detection-219f3bf9e74943fcb86e0277674a2f6a\system | identity=S-1-12-1-3654821002-1192446272-1575832999-3965443999 | rights=DeleteSubdirectoriesAndFiles, Delete, ChangePermissions, TakeOwnership
+
+A privileged path has an untrusted owner: C:\Users\lhernandez\Escola\Gaslux\phase2-package-770-b0faf176\.phase2-build-temp\libertix-recovery-detection-219f3bf9e74943fcb86e0277674a2f6a | owner=S-1-12-1-3654821002-1192446272-1575832999-3965443999
+
+A privileged path may be writable by an untrusted account: C:\Users\lhernandez\Escola\Gaslux\phase2-package-770-b0faf176\.phase2-build-temp\libertix-recovery-detection-219f3bf9e74943fcb86e0277674a2f6a | identity=S-1-12-1-3654821002-1192446272-1575832999-3965443999 | rights=DeleteSubdirectoriesAndFiles, Delete, ChangePermissions, TakeOwnership
+
+A privileged path has an untrusted owner: C:\Users\lhernandez\Escola\Gaslux\phase2-package-770-b0faf176\.phase2-build-temp | owner=S-1-12-1-3654821002-1192446272-1575832999-3965443999
+
+A privileged path may be writable by an untrusted account: C:\Users\lhernandez\Escola\Gaslux\phase2-package-770-b0faf176\.phase2-build-temp | identity=S-1-12-1-3654821002-1192446272-1575832999-3965443999 | rights=DeleteSubdirectoriesAndFiles, Delete, ChangePermissions, TakeOwnership
+
+A privileged path has an untrusted owner: C:\Users\lhernandez\Escola\Gaslux\phase2-package-770-b0faf176 | owner=S-1-12-1-3654821002-1192446272-1575832999-3965443999
+
+A privileged path may be writable by an untrusted account: C:\Users\lhernandez\Escola\Gaslux\phase2-package-770-b0faf176 | identity=S-1-12-1-3654821002-1192446272-1575832999-3965443999 | rights=DeleteSubdirectoriesAndFiles, Delete, ChangePermissions, TakeOwnership
+
+A privileged path has an untrusted owner: C:\Users\lhernandez\Escola\Gaslux | owner=S-1-12-1-3654821002-1192446272-1575832999-3965443999
+
+A privileged path may be writable by an untrusted account: C:\Users\lhernandez\Escola\Gaslux | identity=S-1-12-1-3654821002-1192446272-1575832999-3965443999 | rights=DeleteSubdirectoriesAndFiles, Delete, ChangePermissions, TakeOwnership
+
+A privileged path has an untrusted owner: C:\Users\lhernandez\Escola | owner=S-1-12-1-3654821002-1192446272-1575832999-3965443999
+
+A privileged path may be writable by an untrusted account: C:\Users\lhernandez\Escola | identity=S-1-12-1-3654821002-1192446272-1575832999-3965443999 | rights=DeleteSubdirectoriesAndFiles, Delete, ChangePermissions, TakeOwnership
+
+A privileged path may be writable by an untrusted account: C:\Users\lhernandez | identity=S-1-12-1-3654821002-1192446272-1575832999-3965443999 | rights=DeleteSubdirectoriesAndFiles, Delete, ChangePermissions, TakeOwnership
+
+A privileged path has an untrusted owner: C:\Users\lhernandez\Escola\Gaslux\phase2-package-770-b0faf176\.phase2-build-temp\libertix-recovery-detection-219f3bf9e74943fcb86e0277674a2f6a\system\LibertixInstallRecovery | owner=S-1-12-1-3654821002-1192446272-1575832999-3965443999
+
+A privileged path may be writable by an untrusted account: C:\Users\lhernandez\Escola\Gaslux\phase2-package-770-b0faf176\.phase2-build-temp\libertix-recovery-detection-219f3bf9e74943fcb86e0277674a2f6a\system\LibertixInstallRecovery | identity=S-1-12-1-3654821002-1192446272-1575832999-3965443999 | rights=DeleteSubdirectoriesAndFiles, Write, Delete, ChangePermissions, TakeOwnership
+
+A privileged path has an untrusted owner: C:\Users\lhernandez\Escola\Gaslux\phase2-package-770-b0faf176\.phase2-build-temp\libertix-recovery-detection-219f3bf9e74943fcb86e0277674a2f6a\system\LibertixInstallRecovery\current-code | owner=S-1-12-1-3654821002-1192446272-1575832999-3965443999
+
+A privileged path may be writable by an untrusted account: C:\Users\lhernandez\Escola\Gaslux\phase2-package-770-b0faf176\.phase2-build-temp\libertix-recovery-detection-219f3bf9e74943fcb86e0277674a2f6a\system\LibertixInstallRecovery\current-code | identity=S-1-12-1-3654821002-1192446272-1575832999-3965443999 | rights=DeleteSubdirectoriesAndFiles, Write, Delete, ChangePermissions, TakeOwnership
+
+A privileged path has an untrusted owner: C:\Users\lhernandez\Escola\Gaslux\phase2-package-770-b0faf176\.phase2-build-temp\libertix-recovery-detection-219f3bf9e74943fcb86e0277674a2f6a\system\LibertixInstallRecovery\current-code\libertix-recovery-guard.ps1 | owner=S-1-12-1-3654821002-1192446272-1575832999-3965443999
+
+A privileged path may be writable by an untrusted account: C:\Users\lhernandez\Escola\Gaslux\phase2-package-770-b0faf176\.phase2-build-temp\libertix-recovery-detection-219f3bf9e74943fcb86e0277674a2f6a\system\LibertixInstallRecovery\current-code\libertix-recovery-guard.ps1 | identity=S-1-12-1-3654821002-1192446272-1575832999-3965443999 | rights=DeleteSubdirectoriesAndFiles, Write, Delete, ChangePermissions, TakeOwnership
+
+A privileged path has an untrusted owner: C:\Users\lhernandez\Escola\Gaslux\phase2-package-770-b0faf176\.phase2-build-temp\libertix-recovery-detection-219f3bf9e74943fcb86e0277674a2f6a\system\LibertixInstallRecovery\current-code\modules | owner=S-1-12-1-3654821002-1192446272-1575832999-3965443999
+
+A privileged path may be writable by an untrusted account: C:\Users\lhernandez\Escola\Gaslux\phase2-package-770-b0faf176\.phase2-build-temp\libertix-recovery-detection-219f3bf9e74943fcb86e0277674a2f6a\system\LibertixInstallRecovery\current-code\modules | identity=S-1-12-1-3654821002-1192446272-1575832999-3965443999 | rights=DeleteSubdirectoriesAndFiles, Write, Delete, ChangePermissions, TakeOwnership
+
+A privileged path has an untrusted owner: C:\Users\lhernandez\Escola\Gaslux\phase2-package-770-b0faf176\.phase2-build-temp\libertix-recovery-detection-219f3bf9e74943fcb86e0277674a2f6a\system\LibertixInstallRecovery\installation-plan.json | owner=S-1-12-1-3654821002-1192446272-1575832999-3965443999
+
+A privileged path may be writable by an untrusted account: C:\Users\lhernandez\Escola\Gaslux\phase2-package-770-b0faf176\.phase2-build-temp\libertix-recovery-detection-219f3bf9e74943fcb86e0277674a2f6a\system\LibertixInstallRecovery\installation-plan.json | identity=S-1-12-1-3654821002-1192446272-1575832999-3965443999 | rights=DeleteSubdirectoriesAndFiles, Write, Delete, ChangePermissions, TakeOwnership
+
+A privileged path has an untrusted owner: C:\Users\lhernandez\Escola\Gaslux\phase2-package-770-b0faf176\.phase2-build-temp\libertix-recovery-detection-219f3bf9e74943fcb86e0277674a2f6a\system\LibertixInstallRecovery\recover.ps1 | owner=S-1-12-1-3654821002-1192446272-1575832999-3965443999
+
+A privileged path may be writable by an untrusted account: C:\Users\lhernandez\Escola\Gaslux\phase2-package-770-b0faf176\.phase2-build-temp\libertix-recovery-detection-219f3bf9e74943fcb86e0277674a2f6a\system\LibertixInstallRecovery\recover.ps1 | identity=S-1-12-1-3654821002-1192446272-1575832999-3965443999 | rights=DeleteSubdirectoriesAndFiles, Write, Delete, ChangePermissions, TakeOwnership
+  Stack Trace:
+      at Libertix.Security.ProtectedFiles.RequireConsent(String warning, Func`2 confirm) in C:\Users\lhernandez\Escola\Gaslux\phase2-package-770-b0faf176\Helpers\ProtectedFiles.cs:line 202
+   at Libertix.Security.ProtectedFiles.ConfirmWarnings(IEnumerable`1 warnings, Func`2 confirm) in C:\Users\lhernandez\Escola\Gaslux\phase2-package-770-b0faf176\Helpers\ProtectedFiles.cs:line 151
+   at Libertix.Security.ProtectedFiles.CreateDirectory(String path, Boolean readableByUsers, Func`2 confirmUnsafePermissions) in C:\Users\lhernandez\Escola\Gaslux\phase2-package-770-b0faf176\Helpers\ProtectedFiles.cs:line 35
+   at Libertix.Helpers.RecoveryCodeUpgrade.Prepare(InstalledLinuxRecoveryCandidate candidate, String scriptsRoot) in C:\Users\lhernandez\Escola\Gaslux\phase2-package-770-b0faf176\Helpers\RecoveryCodeUpgrade.cs:line 16
+   at Libertix.Tests.InstallationContractsTests.<>c__DisplayClass107_0.<RecoveryCodeUpgradePreservesOriginalCodeAndInstallationRecords>b__0(String systemRoot, String programData, String root) in C:\Users\lhernandez\Escola\Gaslux\phase2-package-770-b0faf176\Libertix.Tests\InstallationContractsTests.cs:line 1931
+   at Libertix.Tests.InstallationContractsTests.WithRecoveryRoots(Action`3 test, String firmware, String planId) in C:\Users\lhernandez\Escola\Gaslux\phase2-package-770-b0faf176\Libertix.Tests\InstallationContractsTests.cs:line 2154
+
+  Failed RecoveryCodeUpgradePreservesOriginalCodeAndInstallationRecords ("uefi") [108 ms]
+  Error Message:
+   Test method Libertix.Tests.InstallationContractsTests.RecoveryCodeUpgradePreservesOriginalCodeAndInstallationRecords threw exception: 
+System.UnauthorizedAccessException: A privileged path has an untrusted owner: C:\Users\lhernandez\Escola\Gaslux\phase2-package-770-b0faf176\.phase2-build-temp\libertix-recovery-detection-8b9fe39762ce45348ac8f00d5db3a052\program-data\Libertix\UefiRecovery | owner=S-1-12-1-3654821002-1192446272-1575832999-3965443999
+
+A privileged path may be writable by an untrusted account: C:\Users\lhernandez\Escola\Gaslux\phase2-package-770-b0faf176\.phase2-build-temp\libertix-recovery-detection-8b9fe39762ce45348ac8f00d5db3a052\program-data\Libertix\UefiRecovery | identity=S-1-12-1-3654821002-1192446272-1575832999-3965443999 | rights=DeleteSubdirectoriesAndFiles, Delete, ChangePermissions, TakeOwnership
+
+A privileged path has an untrusted owner: C:\Users\lhernandez\Escola\Gaslux\phase2-package-770-b0faf176\.phase2-build-temp\libertix-recovery-detection-8b9fe39762ce45348ac8f00d5db3a052\program-data\Libertix | owner=S-1-12-1-3654821002-1192446272-1575832999-3965443999
+
+A privileged path may be writable by an untrusted account: C:\Users\lhernandez\Escola\Gaslux\phase2-package-770-b0faf176\.phase2-build-temp\libertix-recovery-detection-8b9fe39762ce45348ac8f00d5db3a052\program-data\Libertix | identity=S-1-12-1-3654821002-1192446272-1575832999-3965443999 | rights=DeleteSubdirectoriesAndFiles, Delete, ChangePermissions, TakeOwnership
+
+A privileged path has an untrusted owner: C:\Users\lhernandez\Escola\Gaslux\phase2-package-770-b0faf176\.phase2-build-temp\libertix-recovery-detection-8b9fe39762ce45348ac8f00d5db3a052\program-data | owner=S-1-12-1-3654821002-1192446272-1575832999-3965443999
+
+A privileged path may be writable by an untrusted account: C:\Users\lhernandez\Escola\Gaslux\phase2-package-770-b0faf176\.phase2-build-temp\libertix-recovery-detection-8b9fe39762ce45348ac8f00d5db3a052\program-data | identity=S-1-12-1-3654821002-1192446272-1575832999-3965443999 | rights=DeleteSubdirectoriesAndFiles, Delete, ChangePermissions, TakeOwnership
+
+A privileged path has an untrusted owner: C:\Users\lhernandez\Escola\Gaslux\phase2-package-770-b0faf176\.phase2-build-temp\libertix-recovery-detection-8b9fe39762ce45348ac8f00d5db3a052 | owner=S-1-12-1-3654821002-1192446272-1575832999-3965443999
+
+A privileged path may be writable by an untrusted account: C:\Users\lhernandez\Escola\Gaslux\phase2-package-770-b0faf176\.phase2-build-temp\libertix-recovery-detection-8b9fe39762ce45348ac8f00d5db3a052 | identity=S-1-12-1-3654821002-1192446272-1575832999-3965443999 | rights=DeleteSubdirectoriesAndFiles, Delete, ChangePermissions, TakeOwnership
+
+A privileged path has an untrusted owner: C:\Users\lhernandez\Escola\Gaslux\phase2-package-770-b0faf176\.phase2-build-temp | owner=S-1-12-1-3654821002-1192446272-1575832999-3965443999
+
+A privileged path may be writable by an untrusted account: C:\Users\lhernandez\Escola\Gaslux\phase2-package-770-b0faf176\.phase2-build-temp | identity=S-1-12-1-3654821002-1192446272-1575832999-3965443999 | rights=DeleteSubdirectoriesAndFiles, Delete, ChangePermissions, TakeOwnership
+
+A privileged path has an untrusted owner: C:\Users\lhernandez\Escola\Gaslux\phase2-package-770-b0faf176 | owner=S-1-12-1-3654821002-1192446272-1575832999-3965443999
+
+A privileged path may be writable by an untrusted account: C:\Users\lhernandez\Escola\Gaslux\phase2-package-770-b0faf176 | identity=S-1-12-1-3654821002-1192446272-1575832999-3965443999 | rights=DeleteSubdirectoriesAndFiles, Delete, ChangePermissions, TakeOwnership
+
+A privileged path has an untrusted owner: C:\Users\lhernandez\Escola\Gaslux | owner=S-1-12-1-3654821002-1192446272-1575832999-3965443999
+
+A privileged path may be writable by an untrusted account: C:\Users\lhernandez\Escola\Gaslux | identity=S-1-12-1-3654821002-1192446272-1575832999-3965443999 | rights=DeleteSubdirectoriesAndFiles, Delete, ChangePermissions, TakeOwnership
+
+A privileged path has an untrusted owner: C:\Users\lhernandez\Escola | owner=S-1-12-1-3654821002-1192446272-1575832999-3965443999
+
+A privileged path may be writable by an untrusted account: C:\Users\lhernandez\Escola | identity=S-1-12-1-3654821002-1192446272-1575832999-3965443999 | rights=DeleteSubdirectoriesAndFiles, Delete, ChangePermissions, TakeOwnership
+
+A privileged path may be writable by an untrusted account: C:\Users\lhernandez | identity=S-1-12-1-3654821002-1192446272-1575832999-3965443999 | rights=DeleteSubdirectoriesAndFiles, Delete, ChangePermissions, TakeOwnership
+
+A privileged path has an untrusted owner: C:\Users\lhernandez\Escola\Gaslux\phase2-package-770-b0faf176\.phase2-build-temp\libertix-recovery-detection-8b9fe39762ce45348ac8f00d5db3a052\program-data\Libertix\UefiRecovery\0123456789abcdef0123456789abcdef | owner=S-1-12-1-3654821002-1192446272-1575832999-3965443999
+
+A privileged path may be writable by an untrusted account: C:\Users\lhernandez\Escola\Gaslux\phase2-package-770-b0faf176\.phase2-build-temp\libertix-recovery-detection-8b9fe39762ce45348ac8f00d5db3a052\program-data\Libertix\UefiRecovery\0123456789abcdef0123456789abcdef | identity=S-1-12-1-3654821002-1192446272-1575832999-3965443999 | rights=DeleteSubdirectoriesAndFiles, Write, Delete, ChangePermissions, TakeOwnership
+
+A privileged path has an untrusted owner: C:\Users\lhernandez\Escola\Gaslux\phase2-package-770-b0faf176\.phase2-build-temp\libertix-recovery-detection-8b9fe39762ce45348ac8f00d5db3a052\program-data\Libertix\UefiRecovery\0123456789abcdef0123456789abcdef\current-code | owner=S-1-12-1-3654821002-1192446272-1575832999-3965443999
+
+A privileged path may be writable by an untrusted account: C:\Users\lhernandez\Escola\Gaslux\phase2-package-770-b0faf176\.phase2-build-temp\libertix-recovery-detection-8b9fe39762ce45348ac8f00d5db3a052\program-data\Libertix\UefiRecovery\0123456789abcdef0123456789abcdef\current-code | identity=S-1-12-1-3654821002-1192446272-1575832999-3965443999 | rights=DeleteSubdirectoriesAndFiles, Write, Delete, ChangePermissions, TakeOwnership
+
+A privileged path has an untrusted owner: C:\Users\lhernandez\Escola\Gaslux\phase2-package-770-b0faf176\.phase2-build-temp\libertix-recovery-detection-8b9fe39762ce45348ac8f00d5db3a052\program-data\Libertix\UefiRecovery\0123456789abcdef0123456789abcdef\current-code\libertix-uefi-recovery-agent.ps1 | owner=S-1-12-1-3654821002-1192446272-1575832999-3965443999
+
+A privileged path may be writable by an untrusted account: C:\Users\lhernandez\Escola\Gaslux\phase2-package-770-b0faf176\.phase2-build-temp\libertix-recovery-detection-8b9fe39762ce45348ac8f00d5db3a052\program-data\Libertix\UefiRecovery\0123456789abcdef0123456789abcdef\current-code\libertix-uefi-recovery-agent.ps1 | identity=S-1-12-1-3654821002-1192446272-1575832999-3965443999 | rights=DeleteSubdirectoriesAndFiles, Write, Delete, ChangePermissions, TakeOwnership
+
+A privileged path has an untrusted owner: C:\Users\lhernandez\Escola\Gaslux\phase2-package-770-b0faf176\.phase2-build-temp\libertix-recovery-detection-8b9fe39762ce45348ac8f00d5db3a052\program-data\Libertix\UefiRecovery\0123456789abcdef0123456789abcdef\current-code\modules | owner=S-1-12-1-3654821002-1192446272-1575832999-3965443999
+
+A privileged path may be writable by an untrusted account: C:\Users\lhernandez\Escola\Gaslux\phase2-package-770-b0faf176\.phase2-build-temp\libertix-recovery-detection-8b9fe39762ce45348ac8f00d5db3a052\program-data\Libertix\UefiRecovery\0123456789abcdef0123456789abcdef\current-code\modules | identity=S-1-12-1-3654821002-1192446272-1575832999-3965443999 | rights=DeleteSubdirectoriesAndFiles, Write, Delete, ChangePermissions, TakeOwnership
+
+A privileged path has an untrusted owner: C:\Users\lhernandez\Escola\Gaslux\phase2-package-770-b0faf176\.phase2-build-temp\libertix-recovery-detection-8b9fe39762ce45348ac8f00d5db3a052\program-data\Libertix\UefiRecovery\0123456789abcdef0123456789abcdef\installation-plan.json | owner=S-1-12-1-3654821002-1192446272-1575832999-3965443999
+
+A privileged path may be writable by an untrusted account: C:\Users\lhernandez\Escola\Gaslux\phase2-package-770-b0faf176\.phase2-build-temp\libertix-recovery-detection-8b9fe39762ce45348ac8f00d5db3a052\program-data\Libertix\UefiRecovery\0123456789abcdef0123456789abcdef\installation-plan.json | identity=S-1-12-1-3654821002-1192446272-1575832999-3965443999 | rights=DeleteSubdirectoriesAndFiles, Write, Delete, ChangePermissions, TakeOwnership
+
+A privileged path has an untrusted owner: C:\Users\lhernandez\Escola\Gaslux\phase2-package-770-b0faf176\.phase2-build-temp\libertix-recovery-detection-8b9fe39762ce45348ac8f00d5db3a052\program-data\Libertix\UefiRecovery\0123456789abcdef0123456789abcdef\payload | owner=S-1-12-1-3654821002-1192446272-1575832999-3965443999
+
+A privileged path may be writable by an untrusted account: C:\Users\lhernandez\Escola\Gaslux\phase2-package-770-b0faf176\.phase2-build-temp\libertix-recovery-detection-8b9fe39762ce45348ac8f00d5db3a052\program-data\Libertix\UefiRecovery\0123456789abcdef0123456789abcdef\payload | identity=S-1-12-1-3654821002-1192446272-1575832999-3965443999 | rights=DeleteSubdirectoriesAndFiles, Write, Delete, ChangePermissions, TakeOwnership
+
+A privileged path has an untrusted owner: C:\Users\lhernandez\Escola\Gaslux\phase2-package-770-b0faf176\.phase2-build-temp\libertix-recovery-detection-8b9fe39762ce45348ac8f00d5db3a052\program-data\Libertix\UefiRecovery\0123456789abcdef0123456789abcdef\payload\Scripts | owner=S-1-12-1-3654821002-1192446272-1575832999-3965443999
+
+A privileged path may be writable by an untrusted account: C:\Users\lhernandez\Escola\Gaslux\phase2-package-770-b0faf176\.phase2-build-temp\libertix-recovery-detection-8b9fe39762ce45348ac8f00d5db3a052\program-data\Libertix\UefiRecovery\0123456789abcdef0123456789abcdef\payload\Scripts | identity=S-1-12-1-3654821002-1192446272-1575832999-3965443999 | rights=DeleteSubdirectoriesAndFiles, Write, Delete, ChangePermissions, TakeOwnership
+
+A privileged path has an untrusted owner: C:\Users\lhernandez\Escola\Gaslux\phase2-package-770-b0faf176\.phase2-build-temp\libertix-recovery-detection-8b9fe39762ce45348ac8f00d5db3a052\program-data\Libertix\UefiRecovery\0123456789abcdef0123456789abcdef\payload\Scripts\libertix-uefi-recovery-agent.ps1 | owner=S-1-12-1-3654821002-1192446272-1575832999-3965443999
+
+A privileged path may be writable by an untrusted account: C:\Users\lhernandez\Escola\Gaslux\phase2-package-770-b0faf176\.phase2-build-temp\libertix-recovery-detection-8b9fe39762ce45348ac8f00d5db3a052\program-data\Libertix\UefiRecovery\0123456789abcdef0123456789abcdef\payload\Scripts\libertix-uefi-recovery-agent.ps1 | identity=S-1-12-1-3654821002-1192446272-1575832999-3965443999 | rights=DeleteSubdirectoriesAndFiles, Write, Delete, ChangePermissions, TakeOwnership
+
+A privileged path has an untrusted owner: C:\Users\lhernandez\Escola\Gaslux\phase2-package-770-b0faf176\.phase2-build-temp\libertix-recovery-detection-8b9fe39762ce45348ac8f00d5db3a052\program-data\Libertix\UefiRecovery\0123456789abcdef0123456789abcdef\payload-manifest.json | owner=S-1-12-1-3654821002-1192446272-1575832999-3965443999
+
+A privileged path may be writable by an untrusted account: C:\Users\lhernandez\Escola\Gaslux\phase2-package-770-b0faf176\.phase2-build-temp\libertix-recovery-detection-8b9fe39762ce45348ac8f00d5db3a052\program-data\Libertix\UefiRecovery\0123456789abcdef0123456789abcdef\payload-manifest.json | identity=S-1-12-1-3654821002-1192446272-1575832999-3965443999 | rights=DeleteSubdirectoriesAndFiles, Write, Delete, ChangePermissions, TakeOwnership
+  Stack Trace:
+      at Libertix.Security.ProtectedFiles.RequireConsent(String warning, Func`2 confirm) in C:\Users\lhernandez\Escola\Gaslux\phase2-package-770-b0faf176\Helpers\ProtectedFiles.cs:line 202
+   at Libertix.Security.ProtectedFiles.ConfirmWarnings(IEnumerable`1 warnings, Func`2 confirm) in C:\Users\lhernandez\Escola\Gaslux\phase2-package-770-b0faf176\Helpers\ProtectedFiles.cs:line 151
+   at Libertix.Security.ProtectedFiles.CreateDirectory(String path, Boolean readableByUsers, Func`2 confirmUnsafePermissions) in C:\Users\lhernandez\Escola\Gaslux\phase2-package-770-b0faf176\Helpers\ProtectedFiles.cs:line 35
+   at Libertix.Helpers.RecoveryCodeUpgrade.Prepare(InstalledLinuxRecoveryCandidate candidate, String scriptsRoot) in C:\Users\lhernandez\Escola\Gaslux\phase2-package-770-b0faf176\Helpers\RecoveryCodeUpgrade.cs:line 16
+   at Libertix.Tests.InstallationContractsTests.<>c__DisplayClass107_0.<RecoveryCodeUpgradePreservesOriginalCodeAndInstallationRecords>b__0(String systemRoot, String programData, String root) in C:\Users\lhernandez\Escola\Gaslux\phase2-package-770-b0faf176\Libertix.Tests\InstallationContractsTests.cs:line 1931
+   at Libertix.Tests.InstallationContractsTests.WithRecoveryRoots(Action`3 test, String firmware, String planId) in C:\Users\lhernandez\Escola\Gaslux\phase2-package-770-b0faf176\Libertix.Tests\InstallationContractsTests.cs:line 2154
+
+  Passed UninstallRejectsRecoveryRecordsWritableByStandardUsers ("bios") [498 ms]
+  Failed UninstallRejectsRecoveryRecordsWritableByStandardUsers ("uefi") [10 ms]
+  Error Message:
+   Test method Libertix.Tests.InstallationContractsTests.UninstallRejectsRecoveryRecordsWritableByStandardUsers threw exception: 
+System.IO.DirectoryNotFoundException: Could not find a part of the path 'C:\Users\lhernandez\Escola\Gaslux\phase2-package-770-b0faf176\.phase2-build-temp\libertix-recovery-detection-9259885a5d5645a5b772a2d906a12922\program-data\Libertix\UefiRecovery\0123456789abcdef0123456789abcdef\.installation-plan.json.7f5f966fb2294032ab0cb8fb06f4efff.tmp'.
+  Stack Trace:
+      at System.IO.__Error.WinIOError(Int32 errorCode, String maybeFullPath)
+   at System.IO.FileStream.Init(String path, FileMode mode, FileAccess access, Int32 rights, Boolean useRights, FileShare share, Int32 bufferSize, FileOptions options, SECURITY_ATTRIBUTES secAttrs, String msgPath, Boolean bFromProxy, Boolean useLongPath, Boolean checkHost)
+   at System.IO.FileStream..ctor(String path, FileMode mode, FileAccess access, FileShare share, Int32 bufferSize, FileOptions options)
+   at Libertix.Installation.AtomicJsonFile.Write(String path, String json) in C:\Users\lhernandez\Escola\Gaslux\phase2-package-770-b0faf176\Installation\AtomicJsonFile.cs:line 63
+   at Libertix.Installation.InstallationPlanSerializer.WriteAtomic(String path, InstallationPlan plan) in C:\Users\lhernandez\Escola\Gaslux\phase2-package-770-b0faf176\Installation\InstallationPlanSerializer.cs:line 22
+   at Libertix.Tests.InstallationContractsTests.CreateSuccessfulRecoveryArchive(String root, String firmware, String planId) in C:\Users\lhernandez\Escola\Gaslux\phase2-package-770-b0faf176\Libertix.Tests\InstallationContractsTests.cs:line 2193
+   at Libertix.Tests.InstallationContractsTests.<>c__DisplayClass108_0.<UninstallRejectsRecoveryRecordsWritableByStandardUsers>b__0(String systemRoot, String programData, String root) in C:\Users\lhernandez\Escola\Gaslux\phase2-package-770-b0faf176\Libertix.Tests\InstallationContractsTests.cs:line 1954
+   at Libertix.Tests.InstallationContractsTests.WithRecoveryRoots(Action`3 test, String firmware, String planId) in C:\Users\lhernandez\Escola\Gaslux\phase2-package-770-b0faf176\Libertix.Tests\InstallationContractsTests.cs:line 2154
+
+  Failed InstalledLinuxRecoveryOffersToResumeAnInterruptedRollback [14 ms]
+  Error Message:
+   Test method Libertix.Tests.InstallationContractsTests.InstalledLinuxRecoveryOffersToResumeAnInterruptedRollback threw exception: 
+System.IO.DirectoryNotFoundException: Could not find a part of the path 'C:\Users\lhernandez\Escola\Gaslux\phase2-package-770-b0faf176\.phase2-build-temp\libertix-recovery-detection-36ecdf233cc54d66bf0471629bc9b1d7\program-data\Libertix\UefiRecovery\0123456789abcdef0123456789abcdef\.installation-plan.json.dc3d4631f8844585bc5223b6cd578380.tmp'.
+  Stack Trace:
+      at System.IO.__Error.WinIOError(Int32 errorCode, String maybeFullPath)
+   at System.IO.FileStream.Init(String path, FileMode mode, FileAccess access, Int32 rights, Boolean useRights, FileShare share, Int32 bufferSize, FileOptions options, SECURITY_ATTRIBUTES secAttrs, String msgPath, Boolean bFromProxy, Boolean useLongPath, Boolean checkHost)
+   at System.IO.FileStream..ctor(String path, FileMode mode, FileAccess access, FileShare share, Int32 bufferSize, FileOptions options)
+   at Libertix.Installation.AtomicJsonFile.Write(String path, String json) in C:\Users\lhernandez\Escola\Gaslux\phase2-package-770-b0faf176\Installation\AtomicJsonFile.cs:line 63
+   at Libertix.Installation.InstallationPlanSerializer.WriteAtomic(String path, InstallationPlan plan) in C:\Users\lhernandez\Escola\Gaslux\phase2-package-770-b0faf176\Installation\InstallationPlanSerializer.cs:line 22
+   at Libertix.Tests.InstallationContractsTests.CreateSuccessfulRecoveryArchive(String root, String firmware, String planId) in C:\Users\lhernandez\Escola\Gaslux\phase2-package-770-b0faf176\Libertix.Tests\InstallationContractsTests.cs:line 2193
+   at Libertix.Tests.InstallationContractsTests.<>c.<InstalledLinuxRecoveryOffersToResumeAnInterruptedRollback>b__109_0(String systemRoot, String programData, String root) in C:\Users\lhernandez\Escola\Gaslux\phase2-package-770-b0faf176\Libertix.Tests\InstallationContractsTests.cs:line 1975
+   at Libertix.Tests.InstallationContractsTests.WithRecoveryRoots(Action`3 test, String firmware, String planId) in C:\Users\lhernandez\Escola\Gaslux\phase2-package-770-b0faf176\Libertix.Tests\InstallationContractsTests.cs:line 2154
+
+  Failed InstalledLinuxRecoveryOffersToFinishAfterLedgerRollback [340 ms]
+  Error Message:
+   Assert.AreEqual failed. Expected:<Available>. Actual:<Blocked>. 
+  Stack Trace:
+     at Libertix.Tests.InstallationContractsTests.<>c.<InstalledLinuxRecoveryOffersToFinishAfterLedgerRollback>b__110_0(String systemRoot, String programData, String root) in C:\Users\lhernandez\Escola\Gaslux\phase2-package-770-b0faf176\Libertix.Tests\InstallationContractsTests.cs:line 2026
+   at Libertix.Tests.InstallationContractsTests.WithRecoveryRoots(Action`3 test, String firmware, String planId) in C:\Users\lhernandez\Escola\Gaslux\phase2-package-770-b0faf176\Libertix.Tests\InstallationContractsTests.cs:line 2154
+
+  Failed InstalledLinuxRecoveryBlocksIncompleteOrAlteredProofs ("missing-evidence") [28 ms]
+  Error Message:
+   Test method Libertix.Tests.InstallationContractsTests.InstalledLinuxRecoveryBlocksIncompleteOrAlteredProofs threw exception: 
+System.IO.DirectoryNotFoundException: Could not find a part of the path 'C:\Users\lhernandez\Escola\Gaslux\phase2-package-770-b0faf176\.phase2-build-temp\libertix-recovery-detection-1bd6d071c7654565aaa257c8b51ebe6b\program-data\Libertix\UefiRecovery\0123456789abcdef0123456789abcdef\.installation-plan.json.1ea894e478b54e9fa4be500b31a4b898.tmp'.
+  Stack Trace:
+      at System.IO.__Error.WinIOError(Int32 errorCode, String maybeFullPath)
+   at System.IO.FileStream.Init(String path, FileMode mode, FileAccess access, Int32 rights, Boolean useRights, FileShare share, Int32 bufferSize, FileOptions options, SECURITY_ATTRIBUTES secAttrs, String msgPath, Boolean bFromProxy, Boolean useLongPath, Boolean checkHost)
+   at System.IO.FileStream..ctor(String path, FileMode mode, FileAccess access, FileShare share, Int32 bufferSize, FileOptions options)
+   at Libertix.Installation.AtomicJsonFile.Write(String path, String json) in C:\Users\lhernandez\Escola\Gaslux\phase2-package-770-b0faf176\Installation\AtomicJsonFile.cs:line 63
+   at Libertix.Installation.InstallationPlanSerializer.WriteAtomic(String path, InstallationPlan plan) in C:\Users\lhernandez\Escola\Gaslux\phase2-package-770-b0faf176\Installation\InstallationPlanSerializer.cs:line 22
+   at Libertix.Tests.InstallationContractsTests.CreateSuccessfulRecoveryArchive(String root, String firmware, String planId) in C:\Users\lhernandez\Escola\Gaslux\phase2-package-770-b0faf176\Libertix.Tests\InstallationContractsTests.cs:line 2193
+   at Libertix.Tests.InstallationContractsTests.<>c__DisplayClass111_0.<InstalledLinuxRecoveryBlocksIncompleteOrAlteredProofs>b__0(String systemRoot, String programData, String root) in C:\Users\lhernandez\Escola\Gaslux\phase2-package-770-b0faf176\Libertix.Tests\InstallationContractsTests.cs:line 2063
+   at Libertix.Tests.InstallationContractsTests.WithRecoveryRoots(Action`3 test, String firmware, String planId) in C:\Users\lhernandez\Escola\Gaslux\phase2-package-770-b0faf176\Libertix.Tests\InstallationContractsTests.cs:line 2154
+
+  Failed InstalledLinuxRecoveryBlocksIncompleteOrAlteredProofs ("failed-check") [33 ms]
+  Error Message:
+   Test method Libertix.Tests.InstallationContractsTests.InstalledLinuxRecoveryBlocksIncompleteOrAlteredProofs threw exception: 
+System.IO.DirectoryNotFoundException: Could not find a part of the path 'C:\Users\lhernandez\Escola\Gaslux\phase2-package-770-b0faf176\.phase2-build-temp\libertix-recovery-detection-c24a186900f04114af3589cdf9507d29\program-data\Libertix\UefiRecovery\0123456789abcdef0123456789abcdef\.installation-plan.json.6c9aa0a1bbae45bdb0f5e89cc974b285.tmp'.
+  Stack Trace:
+      at System.IO.__Error.WinIOError(Int32 errorCode, String maybeFullPath)
+   at System.IO.FileStream.Init(String path, FileMode mode, FileAccess access, Int32 rights, Boolean useRights, FileShare share, Int32 bufferSize, FileOptions options, SECURITY_ATTRIBUTES secAttrs, String msgPath, Boolean bFromProxy, Boolean useLongPath, Boolean checkHost)
+   at System.IO.FileStream..ctor(String path, FileMode mode, FileAccess access, FileShare share, Int32 bufferSize, FileOptions options)
+   at Libertix.Installation.AtomicJsonFile.Write(String path, String json) in C:\Users\lhernandez\Escola\Gaslux\phase2-package-770-b0faf176\Installation\AtomicJsonFile.cs:line 63
+   at Libertix.Installation.InstallationPlanSerializer.WriteAtomic(String path, InstallationPlan plan) in C:\Users\lhernandez\Escola\Gaslux\phase2-package-770-b0faf176\Installation\InstallationPlanSerializer.cs:line 22
+   at Libertix.Tests.InstallationContractsTests.CreateSuccessfulRecoveryArchive(String root, String firmware, String planId) in C:\Users\lhernandez\Escola\Gaslux\phase2-package-770-b0faf176\Libertix.Tests\InstallationContractsTests.cs:line 2193
+   at Libertix.Tests.InstallationContractsTests.<>c__DisplayClass111_0.<InstalledLinuxRecoveryBlocksIncompleteOrAlteredProofs>b__0(String systemRoot, String programData, String root) in C:\Users\lhernandez\Escola\Gaslux\phase2-package-770-b0faf176\Libertix.Tests\InstallationContractsTests.cs:line 2063
+   at Libertix.Tests.InstallationContractsTests.WithRecoveryRoots(Action`3 test, String firmware, String planId) in C:\Users\lhernandez\Escola\Gaslux\phase2-package-770-b0faf176\Libertix.Tests\InstallationContractsTests.cs:line 2154
+
+  Failed InstalledLinuxRecoveryBlocksIncompleteOrAlteredProofs ("missing-runtime") [20 ms]
+  Error Message:
+   Test method Libertix.Tests.InstallationContractsTests.InstalledLinuxRecoveryBlocksIncompleteOrAlteredProofs threw exception: 
+System.IO.DirectoryNotFoundException: Could not find a part of the path 'C:\Users\lhernandez\Escola\Gaslux\phase2-package-770-b0faf176\.phase2-build-temp\libertix-recovery-detection-53681a171db0467aae6323ccfb1249cd\program-data\Libertix\UefiRecovery\0123456789abcdef0123456789abcdef\.installation-plan.json.49e6fb7faf2d4845ba5457c8a3f19b6a.tmp'.
+  Stack Trace:
+      at System.IO.__Error.WinIOError(Int32 errorCode, String maybeFullPath)
+   at System.IO.FileStream.Init(String path, FileMode mode, FileAccess access, Int32 rights, Boolean useRights, FileShare share, Int32 bufferSize, FileOptions options, SECURITY_ATTRIBUTES secAttrs, String msgPath, Boolean bFromProxy, Boolean useLongPath, Boolean checkHost)
+   at System.IO.FileStream..ctor(String path, FileMode mode, FileAccess access, FileShare share, Int32 bufferSize, FileOptions options)
+   at Libertix.Installation.AtomicJsonFile.Write(String path, String json) in C:\Users\lhernandez\Escola\Gaslux\phase2-package-770-b0faf176\Installation\AtomicJsonFile.cs:line 63
+   at Libertix.Installation.InstallationPlanSerializer.WriteAtomic(String path, InstallationPlan plan) in C:\Users\lhernandez\Escola\Gaslux\phase2-package-770-b0faf176\Installation\InstallationPlanSerializer.cs:line 22
+   at Libertix.Tests.InstallationContractsTests.CreateSuccessfulRecoveryArchive(String root, String firmware, String planId) in C:\Users\lhernandez\Escola\Gaslux\phase2-package-770-b0faf176\Libertix.Tests\InstallationContractsTests.cs:line 2193
+   at Libertix.Tests.InstallationContractsTests.<>c__DisplayClass111_0.<InstalledLinuxRecoveryBlocksIncompleteOrAlteredProofs>b__0(String systemRoot, String programData, String root) in C:\Users\lhernandez\Escola\Gaslux\phase2-package-770-b0faf176\Libertix.Tests\InstallationContractsTests.cs:line 2063
+   at Libertix.Tests.InstallationContractsTests.WithRecoveryRoots(Action`3 test, String firmware, String planId) in C:\Users\lhernandez\Escola\Gaslux\phase2-package-770-b0faf176\Libertix.Tests\InstallationContractsTests.cs:line 2154
+
+  Failed InstalledLinuxRecoveryBlocksIncompleteOrAlteredProofs ("missing-ledger") [27 ms]
+  Error Message:
+   Test method Libertix.Tests.InstallationContractsTests.InstalledLinuxRecoveryBlocksIncompleteOrAlteredProofs threw exception: 
+System.IO.DirectoryNotFoundException: Could not find a part of the path 'C:\Users\lhernandez\Escola\Gaslux\phase2-package-770-b0faf176\.phase2-build-temp\libertix-recovery-detection-9d72aef9d74349e3aeab1751ae848651\program-data\Libertix\UefiRecovery\0123456789abcdef0123456789abcdef\.installation-plan.json.13ddfd1186fc461696656cd1a08995f1.tmp'.
+  Stack Trace:
+      at System.IO.__Error.WinIOError(Int32 errorCode, String maybeFullPath)
+   at System.IO.FileStream.Init(String path, FileMode mode, FileAccess access, Int32 rights, Boolean useRights, FileShare share, Int32 bufferSize, FileOptions options, SECURITY_ATTRIBUTES secAttrs, String msgPath, Boolean bFromProxy, Boolean useLongPath, Boolean checkHost)
+   at System.IO.FileStream..ctor(String path, FileMode mode, FileAccess access, FileShare share, Int32 bufferSize, FileOptions options)
+   at Libertix.Installation.AtomicJsonFile.Write(String path, String json) in C:\Users\lhernandez\Escola\Gaslux\phase2-package-770-b0faf176\Installation\AtomicJsonFile.cs:line 63
+   at Libertix.Installation.InstallationPlanSerializer.WriteAtomic(String path, InstallationPlan plan) in C:\Users\lhernandez\Escola\Gaslux\phase2-package-770-b0faf176\Installation\InstallationPlanSerializer.cs:line 22
+   at Libertix.Tests.InstallationContractsTests.CreateSuccessfulRecoveryArchive(String root, String firmware, String planId) in C:\Users\lhernandez\Escola\Gaslux\phase2-package-770-b0faf176\Libertix.Tests\InstallationContractsTests.cs:line 2193
+   at Libertix.Tests.InstallationContractsTests.<>c__DisplayClass111_0.<InstalledLinuxRecoveryBlocksIncompleteOrAlteredProofs>b__0(String systemRoot, String programData, String root) in C:\Users\lhernandez\Escola\Gaslux\phase2-package-770-b0faf176\Libertix.Tests\InstallationContractsTests.cs:line 2063
+   at Libertix.Tests.InstallationContractsTests.WithRecoveryRoots(Action`3 test, String firmware, String planId) in C:\Users\lhernandez\Escola\Gaslux\phase2-package-770-b0faf176\Libertix.Tests\InstallationContractsTests.cs:line 2154
+
+  Failed InstalledLinuxRecoveryBlocksIncompleteOrAlteredProofs ("corrupt-ledger") [51 ms]
+  Error Message:
+   Test method Libertix.Tests.InstallationContractsTests.InstalledLinuxRecoveryBlocksIncompleteOrAlteredProofs threw exception: 
+System.IO.DirectoryNotFoundException: Could not find a part of the path 'C:\Users\lhernandez\Escola\Gaslux\phase2-package-770-b0faf176\.phase2-build-temp\libertix-recovery-detection-9f691ea6535a47f2b08bd7672423a488\program-data\Libertix\UefiRecovery\0123456789abcdef0123456789abcdef\.installation-plan.json.1b2ab33a93b94b54be0dc9d30e744075.tmp'.
+  Stack Trace:
+      at System.IO.__Error.WinIOError(Int32 errorCode, String maybeFullPath)
+   at System.IO.FileStream.Init(String path, FileMode mode, FileAccess access, Int32 rights, Boolean useRights, FileShare share, Int32 bufferSize, FileOptions options, SECURITY_ATTRIBUTES secAttrs, String msgPath, Boolean bFromProxy, Boolean useLongPath, Boolean checkHost)
+   at System.IO.FileStream..ctor(String path, FileMode mode, FileAccess access, FileShare share, Int32 bufferSize, FileOptions options)
+   at Libertix.Installation.AtomicJsonFile.Write(String path, String json) in C:\Users\lhernandez\Escola\Gaslux\phase2-package-770-b0faf176\Installation\AtomicJsonFile.cs:line 63
+   at Libertix.Installation.InstallationPlanSerializer.WriteAtomic(String path, InstallationPlan plan) in C:\Users\lhernandez\Escola\Gaslux\phase2-package-770-b0faf176\Installation\InstallationPlanSerializer.cs:line 22
+   at Libertix.Tests.InstallationContractsTests.CreateSuccessfulRecoveryArchive(String root, String firmware, String planId) in C:\Users\lhernandez\Escola\Gaslux\phase2-package-770-b0faf176\Libertix.Tests\InstallationContractsTests.cs:line 2193
+   at Libertix.Tests.InstallationContractsTests.<>c__DisplayClass111_0.<InstalledLinuxRecoveryBlocksIncompleteOrAlteredProofs>b__0(String systemRoot, String programData, String root) in C:\Users\lhernandez\Escola\Gaslux\phase2-package-770-b0faf176\Libertix.Tests\InstallationContractsTests.cs:line 2063
+   at Libertix.Tests.InstallationContractsTests.WithRecoveryRoots(Action`3 test, String firmware, String planId) in C:\Users\lhernandez\Escola\Gaslux\phase2-package-770-b0faf176\Libertix.Tests\InstallationContractsTests.cs:line 2154
+
+  Failed InstalledLinuxRecoveryRejectsMultipleSuccessfulTransactions [439 ms]
+  Error Message:
+   Test method Libertix.Tests.InstallationContractsTests.InstalledLinuxRecoveryRejectsMultipleSuccessfulTransactions threw exception: 
+System.UnauthorizedAccessException: Access to the path 'C:\WINDOWS\libertix-recovery-detection-61ea5c71cd0d47e9b4c81ed7dca36091' is denied.
+  Stack Trace:
+      at System.IO.__Error.WinIOError(Int32 errorCode, String maybeFullPath)
+   at System.IO.Directory.InternalCreateDirectory(String fullPath, String path, Object dirSecurityObj, Boolean checkHost)
+   at System.IO.Directory.CreateDirectory(String path, DirectorySecurity directorySecurity)
+   at Libertix.Security.ProtectedFiles.CreateDirectory(String path, Boolean readableByUsers, Func`2 confirmUnsafePermissions) in C:\Users\lhernandez\Escola\Gaslux\phase2-package-770-b0faf176\Helpers\ProtectedFiles.cs:line 33
+   at Libertix.Tests.InstallationContractsTests.InstalledLinuxRecoveryRejectsMultipleSuccessfulTransactions() in C:\Users\lhernandez\Escola\Gaslux\phase2-package-770-b0faf176\Libertix.Tests\InstallationContractsTests.cs:line 2115
+
+  Passed InsufficientAllocationIsNotPresentedAsAnInvertedValidRange (0) [1 ms]
+  Passed InsufficientAllocationIsNotPresentedAsAnInvertedValidRange (18.2) [< 1 ms]
+  Passed InsufficientAllocationIsNotPresentedAsAnInvertedValidRange (18.96) [< 1 ms]
+  Passed AllocationDiagnosticPreservesMinimumAndMaximumBoundaries (20,20,True) [< 1 ms]
+  Passed AllocationDiagnosticPreservesMinimumAndMaximumBoundaries (20,20.01,True) [< 1 ms]
+  Passed AllocationDiagnosticPreservesMinimumAndMaximumBoundaries (20,20.99,True) [< 1 ms]
+  Passed AllocationDiagnosticPreservesMinimumAndMaximumBoundaries (19,20,False) [< 1 ms]
+  Passed AllocationDiagnosticPreservesMinimumAndMaximumBoundaries (21,20.99,False) [< 1 ms]
+  Passed OldUnattendedConfigurationKeepsWindowsAndUnknownTargetsAreRejected [2 ms]
+  Passed UnattendedSecondarySelectionRequiresOneVerifiedCompatibleVolume [41 ms]
+  Passed EncryptionRollbackComparisonRejectsLossOfEncryptionAndUnknownEvidence [1 ms]
+  Passed DefaultsToWindowsEvenWhenAnotherPhysicalDiskIsEnumeratedFirst [1 ms]
+  Passed RetainsTheSingleDiskDefault [< 1 ms]
+  Passed DoesNotOfferAnAllocationDiskUnsupportedByTheFirmwareWorkflow [< 1 ms]
+  Passed FinalInstallerOffsetUsesTheSelectedSourceEndAndAlignment (0) [< 1 ms]
+  Passed FinalInstallerOffsetUsesTheSelectedSourceEndAndAlignment (512) [< 1 ms]
+  Passed FinalInstallerOffsetRejectsInvalidOrOverflowingGeometry (0,64424509440,21474836480) [< 1 ms]
+  Passed FinalInstallerOffsetRejectsInvalidOrOverflowingGeometry (9223372036854775807,64424509440,21474836480) [< 1 ms]
+  Passed FinalInstallerOffsetRejectsInvalidOrOverflowingGeometry (1048576,0,21474836480) [< 1 ms]
+  Passed FinalInstallerOffsetRejectsInvalidOrOverflowingGeometry (1048576,64424509440,64424509440) [< 1 ms]
+  Passed FinalInstallerOffsetRejectsInvalidOrOverflowingGeometry (1048576,64424509440,0) [< 1 ms]
+  Passed FinalInstallerOffsetRejectsInvalidOrOverflowingGeometry (1048576,64424509440,21474836481) [< 1 ms]
+  Passed RejectsAnotherPartitionOnTheWindowsPhysicalDisk [< 1 ms]
+  Passed RejectsAnExtraPartitionFalselyMarkedAsWindows [< 1 ms]
+  Passed RejectsClonedPartitionTableIdentitiesButNotRepeatedHardwareVendorIds [< 1 ms]
+  Passed RejectsSecondaryTargetsOnUnsupportedBuses ("USB") [< 1 ms]
+  Passed RejectsSecondaryTargetsOnUnsupportedBuses ("SD") [< 1 ms]
+  Passed RejectsSecondaryTargetsOnUnsupportedBuses ("MMC") [< 1 ms]
+  Passed RejectsSecondaryTargetsOnUnsupportedBuses ("RAID") [< 1 ms]
+  Passed RejectsSecondaryTargetsOnUnsupportedBuses ("iSCSI") [< 1 ms]
+  Passed RejectsSecondaryTargetsOnUnsupportedBuses ("File Backed Virtual") [< 1 ms]
+  Passed RejectsMissingWindowsAndUnavailableRequestedDrive [< 1 ms]
+  Passed RejectsDuplicateDriveLetters [< 1 ms]
+  Passed RejectsUnsafeGeometryWithoutIntegerOverflow (0,1024) [< 1 ms]
+  Passed RejectsUnsafeGeometryWithoutIntegerOverflow (1048576,0) [< 1 ms]
+  Passed RejectsUnsafeGeometryWithoutIntegerOverflow (1048577,1073741824) [< 1 ms]
+  Passed RejectsUnsafeGeometryWithoutIntegerOverflow (1048576,9223372036854775807) [< 1 ms]
+  Passed RejectsDiskSizeNotAlignedToItsLogicalSector [< 1 ms]
+  Passed RejectsNonexistentResizeCapacityAndImpossibleFreeSpace [< 1 ms]
+  Passed AcceptsRelatedDataVolumeAndItsFolder [4 ms]
+  Passed RetainsEmptyInventoryForNoInteractiveProfiles [< 1 ms]
+  Passed RejectsEscapingOrAmbiguousRelativePaths ("../Windows") [< 1 ms]
+  Passed RejectsEscapingOrAmbiguousRelativePaths ("/Documents") [< 1 ms]
+  Passed RejectsEscapingOrAmbiguousRelativePaths ("Data//Documents") [< 1 ms]
+  Passed RejectsEscapingOrAmbiguousRelativePaths ("D:\Documents") [< 1 ms]
+  Passed RejectsEscapingOrAmbiguousRelativePaths ("Data
+Documents") [< 1 ms]
+  Passed RejectsInvalidIdentities ("duplicate-volume") [1 ms]
+  Passed RejectsInvalidIdentities ("duplicate-shortcut") [< 1 ms]
+  Passed RejectsInvalidIdentities ("unknown-volume") [< 1 ms]
+  Passed RejectsInvalidIdentities ("unrelated-volume") [< 1 ms]
+  Passed RejectsInvalidIdentities ("wrong-table") [< 1 ms]
+  Passed RejectsInvalidIdentities ("overflow") [< 1 ms]
+  Passed RejectsInvalidIdentities ("zero-serial") [< 1 ms]
+  Passed UnattendedAcknowledgementAllowsBoundedCaptureRetries [< 1 ms]
+  Passed AutomaticWallpapersAreNotMigrated ("C:\Windows\Web\Wallpaper\Windows\img0.jpg",0) [< 1 ms]
+  Passed AutomaticWallpapersAreNotMigrated ("c:\WINDOWS\Web\4K\Wallpaper\Windows\img0_1920x1080.jpg",0) [< 1 ms]
+  Passed AutomaticWallpapersAreNotMigrated ("C:\Windows\Web\Wallpaper\Windows\img19.jpg",0) [< 1 ms]
+  Passed AutomaticWallpapersAreNotMigrated ("C:\Windows\Resources\Themes\aero\wallpaper.jpg",0) [< 1 ms]
+  Passed AutomaticWallpapersAreNotMigrated ("C:\Users\test\AppData\Local\Packages\MicrosoftWindows.Client.CBS_cw5n1h2txyewy\LocalCache\Microsoft\IrisService\image.jpg",0) [< 1 ms]
+  Passed AutomaticWallpapersAreNotMigrated ("C:\Users\test\AppData\Local\Packages\Microsoft.Windows.ContentDeliveryManager_cw5n1h2txyewy\LocalState\Assets\image",0) [< 1 ms]
+  Passed AutomaticWallpapersAreNotMigrated ("C:\Users\test\AppData\Roaming\Microsoft\Windows\Themes\TranscodedWallpaper",0) [< 1 ms]
+  Passed AutomaticWallpapersAreNotMigrated ("C:\Users\test\Pictures\custom.jpg",3) [< 1 ms]
+  Passed AutomaticWallpapersAreNotMigrated ("C:\Users\test\Pictures\old-picture.jpg",1) [< 1 ms]
+  Passed PersonalWallpapersAreMigrated ("C:\Users\test\Pictures\my-photo.jpg",0) [< 1 ms]
+  Passed PersonalWallpapersAreMigrated ("C:\Users\test\Pictures\slideshow\my-photo.jpg",2) [< 1 ms]
+  Passed PersonalWallpapersAreMigrated ("C:\Windows\Web-personal\my-photo.jpg",0) [< 1 ms]
+  Passed PersonalWallpapersAreMigrated ("C:\ProgramData\Libertix\Automation\preference-fixture\wallpaper.jpg",0) [< 1 ms]
+  Passed MissingOrUnknownWallpaperDoesNotFallBackToAnUnidentifiedCachedImage [< 1 ms]
+  Passed RetryRequiresBothStoppedProcessesAndVerifiedRollback [1 ms]
+  Passed InactivityLockCombinesMachineAndEffectiveScreenSaverRequirements [5 ms]
+  Passed SystemPowerProbeTrustsTheExplicitAcLineStatus [3 ms]
+  Passed StableBuildUsesTheSignedMainPagesChannel [1 ms]
+  Passed DevelopmentBuildUsesItsSignedDevPagesChannelWithoutFreshnessCheck [< 1 ms]
+  Passed RelativeArtifactUrlStaysOnConfiguredFilepool [37 ms]
+  Passed VersionedDistributionManifestHasAValidDetachedSignature [28 ms]
+  Passed VersionedDistributionManifestIncludesTheInstallerByteSize [15 ms]
+  Passed DevelopmentCatalogueAcceptsOnlyTheKnownLegacyArchivePlaceholder ("https://github.com/ekimiateam/libertix/releases/download/0.1/",True) [64 ms]
+  Passed DevelopmentCatalogueAcceptsOnlyTheKnownLegacyArchivePlaceholder ("https://example.test/",False) [24 ms]
+  Passed PublicHttpsArtifactUrlIsAccepted [< 1 ms]
+  Passed UnsafeAbsoluteArtifactUrlIsRejected ("file:///C:/Windows/System32/calc.exe") [< 1 ms]
+  Passed UnsafeAbsoluteArtifactUrlIsRejected ("ftp://example.test/mint.iso") [< 1 ms]
+  Passed UnsafeAbsoluteArtifactUrlIsRejected ("https://user:secret@example.test/mint.iso") [< 1 ms]
+  Passed UnsafeAbsoluteArtifactUrlIsRejected ("https://example.test/mint.iso?token=secret") [< 1 ms]
+  Passed UnsafeAbsoluteArtifactUrlIsRejected ("https://example.test/mint.iso#fragment") [< 1 ms]
+  Passed PublishedStableMetadataRejectsAnUntrustedDownloadPage [49 ms]
+  Passed PublishedStableMetadataAcceptsTheMatchingGitHubRelease [3 ms]
+  Passed PublishedCatalogueRequiresBothMiniIsosFromTheGasluxExecutableRelease ("https://github.com/LMhdez/gaslux/releases/download/abcdef0/",True) [1 ms]
+  Passed PublishedCatalogueRequiresBothMiniIsosFromTheGasluxExecutableRelease ("https://github.com/ekimiateam/libertix/releases/download/abcdef0/",False) [< 1 ms]
+  Passed PublishedCatalogueRequiresBothMiniIsosFromTheGasluxExecutableRelease ("https://github.com/LMhdez/gaslux/releases/download/fedcba9/",False) [< 1 ms]
+  Passed PersistedRuntimeNamesRemainStable [< 1 ms]
+  Passed WindowsShareConfigurationPublishesObservedPartitionIdentityAtomically [46 ms]
+  Passed WindowsShareConfigurationRejectsMissingPartitionTolerance [1 ms]
+  Passed WindowsSharePartitionTableIdentityIsRequired ("mbr:12345678",True) [< 1 ms]
+  Passed WindowsSharePartitionTableIdentityIsRequired ("gpt:12345678-1234-1234-1234-123456789abc",True) [< 1 ms]
+  Passed WindowsSharePartitionTableIdentityIsRequired (null,False) [< 1 ms]
+  Passed WindowsSharePartitionTableIdentityIsRequired ("",False) [< 1 ms]
+  Passed WindowsSharePartitionTableIdentityIsRequired ("mbr:1234",False) [< 1 ms]
+  Passed WindowsSharePartitionTableIdentityIsRequired ("gpt:00000000-0000-0000-0000-000000000000",False) [< 1 ms]
+  Passed WindowsSharePartitionTableIdentityIsRequired ("gpt:not-a-guid",False) [< 1 ms]
+  Passed ClearedAccountSecretRequiresEntryBeforeRetry [< 1 ms]
+  Passed UnknownWindowsTimezoneFallsBackToAValidIanaIdentifier [4 ms]
+  Passed AccountPasswordReferenceCanBeReleasedAfterPlanCreation [< 1 ms]
+  Passed SupportReportHidesSecrets ("password=do-not-publish","do-not-publish") [5 ms]
+  Passed SupportReportHidesSecrets ("Authorization: Bearer private-token","private-token") [< 1 ms]
+  Passed SupportReportHidesSecrets ("--password "secret phrase"","secret phrase") [1 ms]
+  Passed SupportReportHidesSecrets ("<keyMaterial>wifi-secret</keyMaterial>","wifi-secret") [< 1 ms]
+  Passed SupportReportHidesSecrets ("https://person:private-value@example.org/file.iso","private-value") [< 1 ms]
+  Passed SupportReportHidesSecrets ("ghp_1234567890abcdef","1234567890abcdef") [< 1 ms]
+  Passed SupportReportIncludesLogsButNotPlans [71 ms]
+  Passed SupportButtonsAreTranslated ("en") [239 ms]
+  Passed SupportButtonsAreTranslated ("fr") [1 ms]
+  Passed SupportButtonsAreTranslated ("es") [1 ms]
+  Passed SupportButtonsAreTranslated ("ko") [< 1 ms]
+  Failed HiddenHostAcceptsOriginalCodeAndRejectsAnAlteredModule ("libertix-recovery-guard.ps1","recover.ps1") [4 ms]
+  Error Message:
+   Test method Libertix.Tests.BootGuardianTests.HiddenHostAcceptsOriginalCodeAndRejectsAnAlteredModule threw exception: 
+System.UnauthorizedAccessException: Access to the path 'C:\WINDOWS\libertix-security-test-9429b6ea99cc411aba918819231c578d' is denied.
+  Stack Trace:
+      at System.IO.__Error.WinIOError(Int32 errorCode, String maybeFullPath)
+   at System.IO.Directory.InternalCreateDirectory(String fullPath, String path, Object dirSecurityObj, Boolean checkHost)
+   at System.IO.Directory.CreateDirectory(String path, DirectorySecurity directorySecurity)
+   at Libertix.Security.ProtectedFiles.CreateDirectory(String path, Boolean readableByUsers, Func`2 confirmUnsafePermissions) in C:\Users\lhernandez\Escola\Gaslux\phase2-package-770-b0faf176\Helpers\ProtectedFiles.cs:line 33
+   at Libertix.Tests.BootGuardianTests.NewProtectedDirectory() in C:\Users\lhernandez\Escola\Gaslux\phase2-package-770-b0faf176\Libertix.Tests\BootGuardianTests.cs:line 132
+   at Libertix.Tests.BootGuardianTests.HiddenHostAcceptsOriginalCodeAndRejectsAnAlteredModule(String source, String relative) in C:\Users\lhernandez\Escola\Gaslux\phase2-package-770-b0faf176\Libertix.Tests\BootGuardianTests.cs:line 0
+
+  Failed HiddenHostAcceptsOriginalCodeAndRejectsAnAlteredModule ("libertix-configure-windows-share.ps1","mount-linux-readonly.ps1") [1 ms]
+  Error Message:
+   Test method Libertix.Tests.BootGuardianTests.HiddenHostAcceptsOriginalCodeAndRejectsAnAlteredModule threw exception: 
+System.UnauthorizedAccessException: Access to the path 'C:\WINDOWS\libertix-security-test-90f6ef5a8360433196eacb592b4c93de' is denied.
+  Stack Trace:
+      at System.IO.__Error.WinIOError(Int32 errorCode, String maybeFullPath)
+   at System.IO.Directory.InternalCreateDirectory(String fullPath, String path, Object dirSecurityObj, Boolean checkHost)
+   at System.IO.Directory.CreateDirectory(String path, DirectorySecurity directorySecurity)
+   at Libertix.Security.ProtectedFiles.CreateDirectory(String path, Boolean readableByUsers, Func`2 confirmUnsafePermissions) in C:\Users\lhernandez\Escola\Gaslux\phase2-package-770-b0faf176\Helpers\ProtectedFiles.cs:line 33
+   at Libertix.Tests.BootGuardianTests.NewProtectedDirectory() in C:\Users\lhernandez\Escola\Gaslux\phase2-package-770-b0faf176\Libertix.Tests\BootGuardianTests.cs:line 132
+   at Libertix.Tests.BootGuardianTests.HiddenHostAcceptsOriginalCodeAndRejectsAnAlteredModule(String source, String relative) in C:\Users\lhernandez\Escola\Gaslux\phase2-package-770-b0faf176\Libertix.Tests\BootGuardianTests.cs:line 0
+
+  Failed HiddenHostAcceptsOriginalCodeAndRejectsAnAlteredModule ("libertix-uefi-recovery-agent.ps1","Scripts\libertix-uefi-recovery-agent.ps1") [1 ms]
+  Error Message:
+   Test method Libertix.Tests.BootGuardianTests.HiddenHostAcceptsOriginalCodeAndRejectsAnAlteredModule threw exception: 
+System.UnauthorizedAccessException: Access to the path 'C:\WINDOWS\libertix-security-test-736ce0ded3014ad5a809f62132052132' is denied.
+  Stack Trace:
+      at System.IO.__Error.WinIOError(Int32 errorCode, String maybeFullPath)
+   at System.IO.Directory.InternalCreateDirectory(String fullPath, String path, Object dirSecurityObj, Boolean checkHost)
+   at System.IO.Directory.CreateDirectory(String path, DirectorySecurity directorySecurity)
+   at Libertix.Security.ProtectedFiles.CreateDirectory(String path, Boolean readableByUsers, Func`2 confirmUnsafePermissions) in C:\Users\lhernandez\Escola\Gaslux\phase2-package-770-b0faf176\Helpers\ProtectedFiles.cs:line 33
+   at Libertix.Tests.BootGuardianTests.NewProtectedDirectory() in C:\Users\lhernandez\Escola\Gaslux\phase2-package-770-b0faf176\Libertix.Tests\BootGuardianTests.cs:line 132
+   at Libertix.Tests.BootGuardianTests.HiddenHostAcceptsOriginalCodeAndRejectsAnAlteredModule(String source, String relative) in C:\Users\lhernandez\Escola\Gaslux\phase2-package-770-b0faf176\Libertix.Tests\BootGuardianTests.cs:line 0
+
+  Failed HiddenHostRejectsUnknownCodeAndOutsideScripts [3 ms]
+  Error Message:
+   Test method Libertix.Tests.BootGuardianTests.HiddenHostRejectsUnknownCodeAndOutsideScripts threw exception: 
+System.UnauthorizedAccessException: Access to the path 'C:\WINDOWS\libertix-security-test-81c1c980ee194fbbbf937148b14799fc' is denied.
+  Stack Trace:
+      at System.IO.__Error.WinIOError(Int32 errorCode, String maybeFullPath)
+   at System.IO.Directory.InternalCreateDirectory(String fullPath, String path, Object dirSecurityObj, Boolean checkHost)
+   at System.IO.Directory.CreateDirectory(String path, DirectorySecurity directorySecurity)
+   at Libertix.Security.ProtectedFiles.CreateDirectory(String path, Boolean readableByUsers, Func`2 confirmUnsafePermissions) in C:\Users\lhernandez\Escola\Gaslux\phase2-package-770-b0faf176\Helpers\ProtectedFiles.cs:line 33
+   at Libertix.Tests.BootGuardianTests.NewProtectedDirectory() in C:\Users\lhernandez\Escola\Gaslux\phase2-package-770-b0faf176\Libertix.Tests\BootGuardianTests.cs:line 132
+   at Libertix.Tests.BootGuardianTests.HiddenHostRejectsUnknownCodeAndOutsideScripts() in C:\Users\lhernandez\Escola\Gaslux\phase2-package-770-b0faf176\Libertix.Tests\BootGuardianTests.cs:line 0
+
+  Failed ProtectedPayloadRejectsUserWriteAccessWithoutChangingPermissions [3 ms]
+  Error Message:
+   Test method Libertix.Tests.BootGuardianTests.ProtectedPayloadRejectsUserWriteAccessWithoutChangingPermissions threw exception: 
+System.UnauthorizedAccessException: Access to the path 'C:\WINDOWS\libertix-security-test-7e72ea4218f746af8b3747ec72fd2091' is denied.
+  Stack Trace:
+      at System.IO.__Error.WinIOError(Int32 errorCode, String maybeFullPath)
+   at System.IO.Directory.InternalCreateDirectory(String fullPath, String path, Object dirSecurityObj, Boolean checkHost)
+   at System.IO.Directory.CreateDirectory(String path, DirectorySecurity directorySecurity)
+   at Libertix.Security.ProtectedFiles.CreateDirectory(String path, Boolean readableByUsers, Func`2 confirmUnsafePermissions) in C:\Users\lhernandez\Escola\Gaslux\phase2-package-770-b0faf176\Helpers\ProtectedFiles.cs:line 33
+   at Libertix.Tests.BootGuardianTests.NewProtectedDirectory() in C:\Users\lhernandez\Escola\Gaslux\phase2-package-770-b0faf176\Libertix.Tests\BootGuardianTests.cs:line 132
+   at Libertix.Tests.BootGuardianTests.ProtectedPayloadRejectsUserWriteAccessWithoutChangingPermissions() in C:\Users\lhernandez\Escola\Gaslux\phase2-package-770-b0faf176\Libertix.Tests\BootGuardianTests.cs:line 0
+
+  Passed PermissionChecksRespectApplicableDenies ("D:(D;;0x2;;;BU)(A;;GW;;;BU)",False) [3 ms]
+  Passed PermissionChecksRespectApplicableDenies ("D:(A;;GW;;;BU)(D;;0x2;;;BU)",True) [< 1 ms]
+  Passed PermissionChecksRespectApplicableDenies ("D:(D;;0x2;;;WD)(A;;GW;;;BU)",False) [< 1 ms]
+  Passed PermissionChecksRespectApplicableDenies ("D:(D;;0x2;;;S-1-5-21-1-2-3-1001)(A;;GW;;;BU)",True) [< 1 ms]
+  Passed PermissionChecksRespectApplicableDenies ("D:(A;OICIIO;GA;;;BU)",False) [< 1 ms]
+  Failed CapabilitiesDoNotAuthorizeOrdinaryUsers [3 ms]
+  Error Message:
+   Test method Libertix.Tests.BootGuardianTests.CapabilitiesDoNotAuthorizeOrdinaryUsers threw exception: 
+System.UnauthorizedAccessException: Access to the path 'C:\WINDOWS\libertix-security-test-11e5d2378d914bd6ab4c5c4741b5222c' is denied.
+  Stack Trace:
+      at System.IO.__Error.WinIOError(Int32 errorCode, String maybeFullPath)
+   at System.IO.Directory.InternalCreateDirectory(String fullPath, String path, Object dirSecurityObj, Boolean checkHost)
+   at System.IO.Directory.CreateDirectory(String path, DirectorySecurity directorySecurity)
+   at Libertix.Security.ProtectedFiles.CreateDirectory(String path, Boolean readableByUsers, Func`2 confirmUnsafePermissions) in C:\Users\lhernandez\Escola\Gaslux\phase2-package-770-b0faf176\Helpers\ProtectedFiles.cs:line 33
+   at Libertix.Tests.BootGuardianTests.NewProtectedDirectory() in C:\Users\lhernandez\Escola\Gaslux\phase2-package-770-b0faf176\Libertix.Tests\BootGuardianTests.cs:line 132
+   at Libertix.Tests.BootGuardianTests.CapabilitiesDoNotAuthorizeOrdinaryUsers() in C:\Users\lhernandez\Escola\Gaslux\phase2-package-770-b0faf176\Libertix.Tests\BootGuardianTests.cs:line 0
+
+  Failed PermissionConsentIsExplicitAndNotPersistent [2 ms]
+  Error Message:
+   Test method Libertix.Tests.BootGuardianTests.PermissionConsentIsExplicitAndNotPersistent threw exception: 
+System.UnauthorizedAccessException: Access to the path 'C:\WINDOWS\libertix-security-test-fb937ef610f4476baaddaddab03afc76' is denied.
+  Stack Trace:
+      at System.IO.__Error.WinIOError(Int32 errorCode, String maybeFullPath)
+   at System.IO.Directory.InternalCreateDirectory(String fullPath, String path, Object dirSecurityObj, Boolean checkHost)
+   at System.IO.Directory.CreateDirectory(String path, DirectorySecurity directorySecurity)
+   at Libertix.Security.ProtectedFiles.CreateDirectory(String path, Boolean readableByUsers, Func`2 confirmUnsafePermissions) in C:\Users\lhernandez\Escola\Gaslux\phase2-package-770-b0faf176\Helpers\ProtectedFiles.cs:line 33
+   at Libertix.Tests.BootGuardianTests.NewProtectedDirectory() in C:\Users\lhernandez\Escola\Gaslux\phase2-package-770-b0faf176\Libertix.Tests\BootGuardianTests.cs:line 132
+   at Libertix.Tests.BootGuardianTests.PermissionConsentIsExplicitAndNotPersistent() in C:\Users\lhernandez\Escola\Gaslux\phase2-package-770-b0faf176\Libertix.Tests\BootGuardianTests.cs:line 0
+
+  Failed RepairsExistingPermissionsAfterConsent [2 ms]
+  Error Message:
+   Test method Libertix.Tests.BootGuardianTests.RepairsExistingPermissionsAfterConsent threw exception: 
+System.UnauthorizedAccessException: Access to the path 'C:\WINDOWS\libertix-security-test-73fabfd7e0f248508bb36296720ac57e' is denied.
+  Stack Trace:
+      at System.IO.__Error.WinIOError(Int32 errorCode, String maybeFullPath)
+   at System.IO.Directory.InternalCreateDirectory(String fullPath, String path, Object dirSecurityObj, Boolean checkHost)
+   at System.IO.Directory.CreateDirectory(String path, DirectorySecurity directorySecurity)
+   at Libertix.Security.ProtectedFiles.CreateDirectory(String path, Boolean readableByUsers, Func`2 confirmUnsafePermissions) in C:\Users\lhernandez\Escola\Gaslux\phase2-package-770-b0faf176\Helpers\ProtectedFiles.cs:line 33
+   at Libertix.Tests.BootGuardianTests.NewProtectedDirectory() in C:\Users\lhernandez\Escola\Gaslux\phase2-package-770-b0faf176\Libertix.Tests\BootGuardianTests.cs:line 132
+   at Libertix.Tests.BootGuardianTests.RepairsExistingPermissionsAfterConsent() in C:\Users\lhernandez\Escola\Gaslux\phase2-package-770-b0faf176\Libertix.Tests\BootGuardianTests.cs:line 204
+
+  Failed ProtectedDirectoryRejectsJunctionsWithoutTouchingTheirTarget [2 ms]
+  Error Message:
+   Test method Libertix.Tests.BootGuardianTests.ProtectedDirectoryRejectsJunctionsWithoutTouchingTheirTarget threw exception: 
+System.UnauthorizedAccessException: Access to the path 'C:\WINDOWS\libertix-security-test-62c394d874f34f2fa2dd465c6d3764e9' is denied.
+  Stack Trace:
+      at System.IO.__Error.WinIOError(Int32 errorCode, String maybeFullPath)
+   at System.IO.Directory.InternalCreateDirectory(String fullPath, String path, Object dirSecurityObj, Boolean checkHost)
+   at System.IO.Directory.CreateDirectory(String path, DirectorySecurity directorySecurity)
+   at Libertix.Security.ProtectedFiles.CreateDirectory(String path, Boolean readableByUsers, Func`2 confirmUnsafePermissions) in C:\Users\lhernandez\Escola\Gaslux\phase2-package-770-b0faf176\Helpers\ProtectedFiles.cs:line 33
+   at Libertix.Tests.BootGuardianTests.NewProtectedDirectory() in C:\Users\lhernandez\Escola\Gaslux\phase2-package-770-b0faf176\Libertix.Tests\BootGuardianTests.cs:line 132
+   at Libertix.Tests.BootGuardianTests.ProtectedDirectoryRejectsJunctionsWithoutTouchingTheirTarget() in C:\Users\lhernandez\Escola\Gaslux\phase2-package-770-b0faf176\Libertix.Tests\BootGuardianTests.cs:line 0
+
+  Failed RepairsOwnedDirectoryBeforeWarning [2 ms]
+  Error Message:
+   Test method Libertix.Tests.BootGuardianTests.RepairsOwnedDirectoryBeforeWarning threw exception: 
+System.UnauthorizedAccessException: Access to the path 'C:\WINDOWS\libertix-security-test-8af5ec8edfb5463a8e84971ed9eb8b2d' is denied.
+  Stack Trace:
+      at System.IO.__Error.WinIOError(Int32 errorCode, String maybeFullPath)
+   at System.IO.Directory.InternalCreateDirectory(String fullPath, String path, Object dirSecurityObj, Boolean checkHost)
+   at System.IO.Directory.CreateDirectory(String path, DirectorySecurity directorySecurity)
+   at Libertix.Security.ProtectedFiles.CreateDirectory(String path, Boolean readableByUsers, Func`2 confirmUnsafePermissions) in C:\Users\lhernandez\Escola\Gaslux\phase2-package-770-b0faf176\Helpers\ProtectedFiles.cs:line 33
+   at Libertix.Tests.BootGuardianTests.NewProtectedDirectory() in C:\Users\lhernandez\Escola\Gaslux\phase2-package-770-b0faf176\Libertix.Tests\BootGuardianTests.cs:line 132
+   at Libertix.Tests.BootGuardianTests.RepairsOwnedDirectoryBeforeWarning() in C:\Users\lhernandez\Escola\Gaslux\phase2-package-770-b0faf176\Libertix.Tests\BootGuardianTests.cs:line 278
+
+  Failed GroupsPermissionWarnings [2 ms]
+  Error Message:
+   Test method Libertix.Tests.BootGuardianTests.GroupsPermissionWarnings threw exception: 
+System.UnauthorizedAccessException: Access to the path 'C:\WINDOWS\libertix-security-test-eb3d2624a1b842528ae1505135540d4c' is denied.
+  Stack Trace:
+      at System.IO.__Error.WinIOError(Int32 errorCode, String maybeFullPath)
+   at System.IO.Directory.InternalCreateDirectory(String fullPath, String path, Object dirSecurityObj, Boolean checkHost)
+   at System.IO.Directory.CreateDirectory(String path, DirectorySecurity directorySecurity)
+   at Libertix.Security.ProtectedFiles.CreateDirectory(String path, Boolean readableByUsers, Func`2 confirmUnsafePermissions) in C:\Users\lhernandez\Escola\Gaslux\phase2-package-770-b0faf176\Helpers\ProtectedFiles.cs:line 33
+   at Libertix.Tests.BootGuardianTests.NewProtectedDirectory() in C:\Users\lhernandez\Escola\Gaslux\phase2-package-770-b0faf176\Libertix.Tests\BootGuardianTests.cs:line 132
+   at Libertix.Tests.BootGuardianTests.GroupsPermissionWarnings() in C:\Users\lhernandez\Escola\Gaslux\phase2-package-770-b0faf176\Libertix.Tests\BootGuardianTests.cs:line 0
+
+  Passed VolumeRootDeleteIsNotDeleteChild [< 1 ms]
+  Failed RepairKeepsUnsafeParentWarning [2 ms]
+  Error Message:
+   Test method Libertix.Tests.BootGuardianTests.RepairKeepsUnsafeParentWarning threw exception: 
+System.UnauthorizedAccessException: Access to the path 'C:\WINDOWS\libertix-security-test-9c5baa53e2be493194b242ae4d933475' is denied.
+  Stack Trace:
+      at System.IO.__Error.WinIOError(Int32 errorCode, String maybeFullPath)
+   at System.IO.Directory.InternalCreateDirectory(String fullPath, String path, Object dirSecurityObj, Boolean checkHost)
+   at System.IO.Directory.CreateDirectory(String path, DirectorySecurity directorySecurity)
+   at Libertix.Security.ProtectedFiles.CreateDirectory(String path, Boolean readableByUsers, Func`2 confirmUnsafePermissions) in C:\Users\lhernandez\Escola\Gaslux\phase2-package-770-b0faf176\Helpers\ProtectedFiles.cs:line 33
+   at Libertix.Tests.BootGuardianTests.NewProtectedDirectory() in C:\Users\lhernandez\Escola\Gaslux\phase2-package-770-b0faf176\Libertix.Tests\BootGuardianTests.cs:line 132
+   at Libertix.Tests.BootGuardianTests.RepairKeepsUnsafeParentWarning() in C:\Users\lhernandez\Escola\Gaslux\phase2-package-770-b0faf176\Libertix.Tests\BootGuardianTests.cs:line 0
+
+  Failed MigratesLegacyAdminPermissions [2 ms]
+  Error Message:
+   Test method Libertix.Tests.BootGuardianTests.MigratesLegacyAdminPermissions threw exception: 
+System.UnauthorizedAccessException: Access to the path 'C:\WINDOWS\libertix-security-test-6bd3707756bf4d23ade11aca53df4db9' is denied.
+  Stack Trace:
+      at System.IO.__Error.WinIOError(Int32 errorCode, String maybeFullPath)
+   at System.IO.Directory.InternalCreateDirectory(String fullPath, String path, Object dirSecurityObj, Boolean checkHost)
+   at System.IO.Directory.CreateDirectory(String path, DirectorySecurity directorySecurity)
+   at Libertix.Security.ProtectedFiles.CreateDirectory(String path, Boolean readableByUsers, Func`2 confirmUnsafePermissions) in C:\Users\lhernandez\Escola\Gaslux\phase2-package-770-b0faf176\Helpers\ProtectedFiles.cs:line 33
+   at Libertix.Tests.BootGuardianTests.NewProtectedDirectory() in C:\Users\lhernandez\Escola\Gaslux\phase2-package-770-b0faf176\Libertix.Tests\BootGuardianTests.cs:line 132
+   at Libertix.Tests.BootGuardianTests.MigratesLegacyAdminPermissions() in C:\Users\lhernandez\Escola\Gaslux\phase2-package-770-b0faf176\Libertix.Tests\BootGuardianTests.cs:line 0
+
+  Passed PreferredWindowsUpdateResumesAtEveryCommitBoundary [8 s]
+  Passed CurrentWindowsLoaderTrustRejectsUnrelatedFiles [21 ms]
+  Passed CurrentWindowsLoaderTrustAcceptsTheInstalledSignedLoader [96 ms]
+  Passed BootOrderEncodingRoundTripsWithoutChangingOrder [2 ms]
+  Passed BootOrderParsingRejectsOddByteLength [< 1 ms]
+  Passed DesiredBootOrderMakesOwnedEntryFirstAndRemovesDuplicates [2 ms]
+  Passed ConfigurationRejectsAHashThatDoesNotOwnTheEntry [6 ms]
+  Passed ConfigurationRequiresExactlyOneModeContract [< 1 ms]
+  Passed ConfigurationRejectsMalformedVolumeIdentity [< 1 ms]
+  Passed ConfigurationRejectsAnInvalidServiceExecutableHash [< 1 ms]
+  Passed RepairDeadlineUsesElapsedTimeAndExpires [43 ms]
+  Passed AttemptStateDetectsAndClearsAnInterruptedAttempt [138 ms]
+  Passed ConfigurationRejectsAlternateDataStreamInEfiPath [1 ms]
+  Passed HealthyJournalDoesNotCreateALogDirectory [1 ms]
+  Passed RepairJournalCreatesOneDetailedLog [42 ms]
+  Passed RecoveredInterruptedAttemptCreatesOneDetailedLogWithoutInventingARepair [33 ms]
+  Passed AtomicRepairReplacesTheDestinationAndLeavesNoTemporaryFile [37 ms]
+  Passed AtomicRepairRejectsAnInvalidSourceWithoutChangingDestination [20 ms]
+  Passed AtomicRepairDoesNotCommitAfterItsDeadline [22 ms]
+  Passed PublicationPreservesPreexistingBootFiles [38 ms]
+  Passed PublicationRecordsAllHashesAndRefusesToOverwriteOnRetry [116 ms]
+  Passed LowMemoryMenuLoadsOnlySquashFsWithoutChangingTheNormalMenu [1 ms]
+  Passed LowMemoryMenuRejectsArgumentsWithoutARamLoadingContract [14 ms]
+  Passed FallbackAndRollbackKeepTheApplicationBusyUntilTheChildFinishes [13 s]
+  Passed LocalServerDoesNotReplaceOfficialMetadataOrDisableSignatures [7 ms]
+  Passed RejectsOversizedCatalogWithoutWaitingForTheBodyToFinish (False) [678 ms]
+  Passed RejectsOversizedCatalogWithoutWaitingForTheBodyToFinish (True) [573 ms]
+  Passed WindowCannotOpenBeforeVersionDecision (True) [5 ms]
+  Passed WindowCannotOpenBeforeVersionDecision (False) [< 1 ms]
+  Passed FailedVersionCheckCannotOpenTheWindow [3 ms]
+  Passed TransactionIdsMustBe32LowercaseHexCharacters [5 ms]
+  Passed BindingRefusesAnInvalidOrDifferentTransaction [2 ms]
+  Passed StatusDocumentCarriesTheTransactionAndNoCheckpointBeforeItExists [18 ms]
+  Passed AcknowledgementRequiresSchemaSequenceAndThisTransaction [14 ms]
+  Passed AcknowledgementCarriesOnlyAWellFormedCheckpoint [< 1 ms]
+  Passed CheckpointBindingRefusesAnInvalidOrDifferentCheckpoint [1 ms]
+  Passed DestructiveConsentMustBeExplicitCompleteAndSingleUse [3 ms]
+  Passed ConsentAuthorizesOnlyTheBoundTransactionAndVerifiedDisk [1 ms]
+  Passed AcknowledgementCarriesACompleteConsentOnly [< 1 ms]
+  Passed AcknowledgementWithoutABoundTransactionIsNeverAccepted [< 1 ms]
+
+Test Run Failed.
+Total tests: 340
+     Passed: 313
+     Failed: 27
+ Total time: 33.3382 Seconds

@@ -1,0 +1,3 @@
+﻿MSBuild version 17.11.71+2613e0705 for .NET
+  Libertix.BootGuardian -> C:\Users\lhernandez\Escola\Gaslux\phase2-package-770-b0faf176\bin\Release\Libertix.BootGuardian.exe
+C:\Users\lhernandez\Escola\Gaslux\phase2-package-770-b0faf176\Libertix_sewugitk_wpftmp.csproj : error MSB4057: The target "_CompileTemporaryAssembly" does not exist in the project.

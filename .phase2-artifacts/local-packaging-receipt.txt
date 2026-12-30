@@ -1,0 +1,127 @@
+GASLUX #770 local packaging evidence
+Source: b0faf1766150908c4575004f61f3ceef973f5428 (detached)
+Observation: 2026-12-30 UTC. No CI dispatch, publication, installation or release promotion.
+
+Windows build and package
+-------------------------
+Inbox Visual Studio MSBuild / vswhere unavailable. Inbox Framework MSBuild does not
+support the necessary restore/compilation. Portable Microsoft .NET SDK 8.0.428,
+MSBuild 17.11.71 and official Microsoft.NETFramework.ReferenceAssemblies.net48
+1.0.3 used; `.phase2-build-temp\portable.targets` supplies the WPF imports and
+restored references for the local SDK only. Normal dev informational version
+stamp in Properties\AssemblyInfo.cs and Standalone\AssemblyInfo.cs; no source fix.
+
+  $ref = (Resolve-Path .phase2-build-temp\net48\build).Path
+  $hook = (Resolve-Path .phase2-build-temp\portable.targets).Path
+  & .phase2-build-temp\dotnet\dotnet.exe msbuild .\Libertix.sln /m /p:Configuration=Release '/p:Platform=Any CPU' "/p:TargetFrameworkRootPath=$ref" "/p:CustomAfterMicrosoftCommonTargets=$hook" /p:GenerateResourceMSBuildArchitecture=CurrentArchitecture /p:GenerateResourceUsePreserializedResources=true /v:minimal
+
+Exit 0; `.phase2-sdk-build-final.log`. Compressed Standalone\bin\Release\GASLUX.exe
+using Compress-Archive as in the workflow; ZipFile.OpenRead confirmed one member,
+GASLUX.exe, 4,412,416 uncompressed bytes. Artifact:
+
+  wpf-out\GASLUX-b0faf17-windows-x64.zip
+  bytes: 4151828
+  SHA256: 7dae3fdcd977af4b04e90c430339082d8a52f4d5e0c98dc664df054cdf28318e
+
+Outer and inner PE product and description GASLUX; company Ekimia; informational
+version dev_b0faf17; file version 0.3.0.0. Assembly versions outer 0.1.0.0 and
+inner 1.0.0.0. Both contained a PE icon group with nine matching icon resources.
+Static GASLUX.g.resources/mainwindow.baml contained GASLUX. `windows-evidence.json`
+records executable paths, bytes, and hashes. The embedded payload's GASLUX.exe
+matched the built inner EXE SHA-256 exactly. No installer launch or screenshot;
+rendered branding and Windows startup behavior were not established.
+
+Windows tests
+-------------
+  .\iso-tools\Invoke-WindowsProductContracts.ps1
+Stopped because vswhere was unavailable. Fallback Microsoft.TestPlatform desktop
+17.12.0 used the workflow logger and Release DLL, with restored MSTest 3.6.4:
+
+  vstest.console.exe .\Libertix.Tests\bin\Release\Libertix.Tests.dll '/Logger:console;verbosity=normal' "/TestAdapterPath:$adapter"
+
+313 passed / 27 failed / 340 total; `.phase2-vstest.log`. $adapter is the
+MSTest.TestAdapter 3.6.4 build\net462 directory. Signing/branding catalogue
+contracts passed. Confirmed stale assertion at InstallationContractsTests.cs:544:
+expects "Unknown Libertix option"; actual says "Unknown GASLUX option".
+Recovery/BootGuardian failures include trust, ACL and path-length failures.
+No exact main comparison for this Windows execution; not all failures isolated.
+
+Windows PowerShell 5.1 workflow parser of Scripts succeeded. Workflow Pester:
+
+  Import-Module Pester -MinimumVersion 5.7.1 -Force
+  Invoke-Pester -Path './PowerShell.Tests' -PassThru -Output Detailed
+
+762 passed / 15 failed / 777 total; `.phase2-pester.log`. Failures include missing
+D: fixtures, denied raw NTFS fixture/ACL access, paths, and timing/pipe failures.
+No exact main Pester baseline was run.
+
+  python -B -m unittest auto_tests.tests.test_windows_integrity_collector -v
+
+5 passed / 15 skipped; skipped cases require pwsh on POSIX.
+
+ISO builder
+-----------
+The normal Windows Git Bash invocation `bash iso-tools/build-isos-docker.sh all`
+stopped before building because host flock is absent. The pinned workflow Docker
+image was built with Debian trixie snapshot 20260623T000000Z:
+
+  docker build --progress plain --build-arg DEBIAN_SNAPSHOT=20260623T000000Z --build-arg DEBIAN_SUITE=trixie --tag gaslux-770-local-lf:b0faf176 .\.phase2-iso-source\docker\iso-builder
+  image sha256:71035450cd8036bcc428744041c1109058b16c962f2726abeb6a88337a059297
+
+The exact revision's LF bytes were restored from git archive into an owned
+shallow clone after CRLF entry scripts failed. Ran the existing image's
+/usr/local/bin/build-libertix-isos all with owned source/work/cache storage,
+sequential builds, 4 CPUs, 6 GiB, PIDs 800, bounded timeout, SYS_ADMIN for
+chroot mounts, and no host block device or Docker socket. See
+`.phase2-iso-final.log`. BIOS finished and the image's internal source checks
+passed, but its embedded source marker contained `-dirty`; the workflow exact
+revision gate would reject it. The local LF rehydration left CRLF-size index
+entries and an untracked invocation wrapper. All 856 tracked blob bytes
+matched the HEAD Git SHA-1 independently; refreshing the local index and
+excluding the invocation wrapper produced an empty Git status under Docker.
+The first run timed out (124) at UEFI squashfs, so it emitted no UEFI ISO.
+The initial BIOS ISO (SHA256
+75d1e4ec0be149f3a6d146540992e588b8feb3c25b87852ca9651419999db8fc)
+was not used for packaged consumer verification.
+
+The retry reused only the owned mode-specific work/apt volumes, enabled the
+workflow's parallel builds and zstd level 19, with the same 18-minute bound.
+From the detached packaging worktree:
+
+  $s = (Resolve-Path .phase2-iso-source).Path
+  docker run --rm --name gaslux-770-b0faf176-iso-local --cpus 4 --memory 6g --pids-limit 800 --cap-add SYS_ADMIN --mount "type=bind,source=$s,target=/workspace" --mount "type=volume,source=gaslux-770-b0faf176-iso-local-apt,target=/var/cache/libertix-apt" --mount "type=volume,source=gaslux-770-b0faf176-iso-local-work,target=/var/lib/libertix-work" --env HOST_UID=0 --env HOST_GID=0 --env LIBERTIX_DEBIAN_SNAPSHOT=20260623T000000Z --env LIBERTIX_DEBIAN_SUITE=trixie --env LIBERTIX_ISO_PARALLEL=1 --env LIBERTIX_APT_CACHE_ROOT=/var/cache/libertix-apt --env LIBERTIX_SQUASHFS_COMPRESSOR=zstd --env LIBERTIX_SQUASHFS_LEVEL=19 --workdir /workspace --entrypoint /bin/bash gaslux-770-local-lf:b0faf176 /workspace/.phase2-run-iso
+
+See `.phase2-iso-clean-retry.log` and per-mode logs in `.phase2-iso-source`.
+`verify-real-artifacts.ps1` checks both actual ISO digests against independent
+builder checksums and requires exact embedded SHAs before attempting the
+workflow packaged catalogue consumer with a disposable key. No guest boot is
+part of this local evidence.
+
+Retry and packaged consumer result
+----------------------------------
+Docker exit 0 (2026-12-30 00:34 UTC); both in-image source verifiers passed.
+The raw embedded /libertix-source-commit.txt exactly equals
+b0faf1766150908c4575004f61f3ceef973f5428 in both. PVD volume ID is LIBERTIXISO
+in both; that was observed, not inferred from the new file names.
+
+  .phase2-iso-source\gaslux-installer-bios.iso  540016640 bytes
+  e81af2846930cc5d3073c05ad08be87ec6dafb93080ac717f858b96cea8c9967
+  .phase2-iso-source\gaslux-installer-uefi.iso  575668224 bytes
+  c30bcd79358b92f45c0ca2733867b08d3be5526b8d28193c2da8c6f8ed9aa532
+
+BIOS ISOLINUX title "GASLUX Installer", labels "Install selected Linux
+distribution (Automatic)" and "Install (Verbose mode)". Both GRUB configs
+list the same two install labels, plus "Diagnostics only (no installation)"
+and "Diagnostics only (safe graphics, no installation)". See `iso-evidence.json`
+and `iso-observation` for exact extracted files and checksum manifest.
+
+  .\.phase2-artifacts\verify-real-artifacts.ps1
+
+Exit 0; checksummed real inputs, staged four verified support artifacts,
+generated real release manifests, signed and verified both manifests using a
+disposable local RSA key, and invoked iso-tools\Test-PackagedCatalogue.ps1 on
+the actual ZIP. "Verified signed catalogue and loaded 5 distribution(s) from
+the packaged application". `packaged-catalogue.log` includes command output.
+Isolated-key evidence only: no production key, Pages, URL availability,
+distribution admission, UI execution, public cross-generation migration,
+guest boot, install, or release readiness verified.

@@ -1,0 +1,1 @@
+Add-Content -LiteralPath 'C:\Users\lhernandez\Escola\Gaslux\phase2-package-770-b0faf176\.phase2-build-temp\Libertix-fallback-test-f43720c940bb4a4ebd28ca031eff6095\calls.txt' -Value started; Start-Sleep -Milliseconds 500; exit 1

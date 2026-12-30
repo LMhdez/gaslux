@@ -1,0 +1,56 @@
+﻿{
+    "source":  "b0faf1766150908c4575004f61f3ceef973f5428",
+    "channel":  "dev",
+    "tag":  "b0faf17",
+    "toolchain":  "Portable Microsoft .NET SDK 8.0.428/MSBuild 17.11.71; net48 reference assemblies 1.0.3; local-only WindowsDesktop target/reference import",
+    "files":  [
+                  {
+                      "path":  "Standalone\\bin\\Release\\GASLUX.exe",
+                      "bytes":  4412416,
+                      "sha256":  "4ee73c7c96af219736b3f78caf2c044aebd292bd2f1ef5d04573915e0b90d876",
+                      "productName":  "GASLUX",
+                      "fileDescription":  "GASLUX",
+                      "company":  "Ekimia",
+                      "productVersion":  "dev_b0faf17",
+                      "fileVersion":  "0.3.0.0",
+                      "assemblyVersion":  "0.1.0.0",
+                      "iconGroups":  1,
+                      "iconEntries":  9
+                  },
+                  {
+                      "path":  "bin\\Release\\GASLUX.exe",
+                      "bytes":  1213440,
+                      "sha256":  "e1da5f7719e345799ceaee4473a53c20c3fd8056bbd803f6bf04d9e409950034",
+                      "productName":  "GASLUX",
+                      "fileDescription":  "GASLUX",
+                      "company":  "Ekimia",
+                      "productVersion":  "dev_b0faf17",
+                      "fileVersion":  "0.3.0.0",
+                      "assemblyVersion":  "1.0.0.0",
+                      "iconGroups":  1,
+                      "iconEntries":  9
+                  },
+                  {
+                      "path":  ".phase2-artifacts\\wpf-out\\GASLUX-b0faf17-windows-x64.zip",
+                      "bytes":  4151828,
+                      "sha256":  "7dae3fdcd977af4b04e90c430339082d8a52f4d5e0c98dc664df054cdf28318e",
+                      "productName":  null,
+                      "fileDescription":  null,
+                      "company":  null,
+                      "productVersion":  null,
+                      "fileVersion":  null,
+                      "assemblyVersion":  {
+
+                                          },
+                      "iconGroups":  {
+
+                                     },
+                      "iconEntries":  {
+
+                                      }
+                  }
+              ],
+    "zipMembers":  [
+                       "GASLUX.exe"
+                   ]
+}
