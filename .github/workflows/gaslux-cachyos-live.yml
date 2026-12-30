@@ -34,7 +34,7 @@ jobs:
       - name: Prepare existing OVMF/QEMU lab tools
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends aria2 ovmf qemu-system-x86 qemu-utils grub-common grub-efi-amd64-bin mtools dosfstools gdisk ntfs-3g parted e2fsprogs openssl gnupg dirmngr
+          sudo apt-get install -y --no-install-recommends aria2 ovmf qemu-system-x86 qemu-utils swtpm grub-common grub-efi-amd64-bin mtools dosfstools gdisk ntfs-3g parted e2fsprogs openssl gnupg dirmngr
           sudo chmod 666 /dev/kvm || true
       - name: Download pinned CachyOS ISO and verify detached GPG signature
         shell: bash

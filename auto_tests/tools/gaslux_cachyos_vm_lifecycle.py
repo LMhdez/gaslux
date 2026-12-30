@@ -699,6 +699,41 @@ def _verify_host_windows_baseline(work: Path, disk_info: dict, *, expect_efi_rem
     return checks
 
 
+def _start_swtpm(work: Path) -> tuple[subprocess.Popen[str], Path]:
+    """Start a disposable software TPM so GRUB's tpm verifier can register."""
+    swtpm = shutil.which("swtpm")
+    if not swtpm:
+        _die("swtpm is required for the CachyOS Secure Boot TPM verifier")
+    state_dir = work / "swtpm-state"
+    state_dir.mkdir(parents=True, exist_ok=True)
+    sock = work / "swtpm-sock"
+    sock.unlink(missing_ok=True)
+    proc = subprocess.Popen(
+        [
+            swtpm,
+            "socket",
+            "--tpm2",
+            "--tpmstate",
+            f"dir={state_dir}",
+            "--ctrl",
+            f"type=unixio,path={sock}",
+        ],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline:
+        if sock.exists():
+            return proc, sock
+        if proc.poll() is not None:
+            err = proc.stderr.read() if proc.stderr else ""
+            _die(f"swtpm exited before creating its socket: {err.strip()}")
+        time.sleep(0.1)
+    proc.terminate()
+    _die("Timed out waiting for the CachyOS swtpm socket")
+
+
 def run_lifecycle(iso_path: Path, expected_sha256: str, evidence_dir: Path) -> dict:
     if str(iso_path).startswith("/dev/") or iso_path.is_symlink() or not iso_path.is_file():
         _die(f"Unsafe ISO path: {iso_path}")
@@ -753,6 +788,8 @@ def run_lifecycle(iso_path: Path, expected_sha256: str, evidence_dir: Path) -> d
             password_hash=password_hash,
         )
         qcow2 = disk_info["qcow2"]
+        swtpm_proc = None
+        swtpm_args: list[str] = []
 
         # PHASE 1: Authenticated Archiso live boot + native pacstrap install
         p1_cmd = [
@@ -803,6 +840,15 @@ def run_lifecycle(iso_path: Path, expected_sha256: str, evidence_dir: Path) -> d
         results["phases"]["install"] = {"status": "PASS"}
 
         # PHASE 2 & 3: ISO-free boot + audit + native pacman update + reboot persistence
+        swtpm_proc, swtpm_sock = _start_swtpm(work)
+        swtpm_args = [
+            "-chardev",
+            f"socket,id=chrtpm,path={swtpm_sock}",
+            "-tpmdev",
+            "emulator,id=tpm0,chardev=chrtpm",
+            "-device",
+            "tpm-tis,tpmdev=tpm0",
+        ]
         base_installed_cmd = [
             "qemu-system-x86_64",
             "-machine", "q35",
@@ -819,6 +865,7 @@ def run_lifecycle(iso_path: Path, expected_sha256: str, evidence_dir: Path) -> d
             "-drive", f"if=pflash,format=raw,file={nvram}",
             "-drive", f"if=none,id=targetdisk,file={qcow2},format=qcow2",
             "-device", "virtio-blk-pci,drive=targetdisk,bootindex=1",
+            *swtpm_args,
             "-serial", "stdio",
         ]
         p2_log = evidence_dir / "phase2-boot-update.serial.log"
@@ -921,6 +968,13 @@ def run_lifecycle(iso_path: Path, expected_sha256: str, evidence_dir: Path) -> d
         }
 
         # PHASE 4: Post-update reboot persistence + owned EFI/NVRAM rollback
+        if swtpm_proc is not None and swtpm_proc.poll() is None:
+            swtpm_proc.terminate()
+            try:
+                swtpm_proc.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                swtpm_proc.kill()
+        swtpm_proc, _ = _start_swtpm(work)
         p3_log = evidence_dir / "phase3-reboot-rollback.serial.log"
         c3 = SerialConsole(base_installed_cmd, p3_log)
         try:
@@ -1011,6 +1065,12 @@ def run_lifecycle(iso_path: Path, expected_sha256: str, evidence_dir: Path) -> d
         results["error"] = str(exc)
         raise
     finally:
+        if swtpm_proc is not None and swtpm_proc.poll() is None:
+            swtpm_proc.terminate()
+            try:
+                swtpm_proc.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                swtpm_proc.kill()
         (evidence_dir / "lifecycle-summary.json").write_text(
             json.dumps(results, indent=2), encoding="utf-8"
         )

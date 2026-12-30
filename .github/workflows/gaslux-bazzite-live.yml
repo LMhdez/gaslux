@@ -346,7 +346,7 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends ovmf python3-virt-firmware qemu-system-x86 qemu-utils gdisk dosfstools btrfs-progs e2fsprogs podman openssl
           sudo chmod 666 /dev/kvm || true
-      - name: Verify signed upstream Bazzite OCI image digest with vendored cosign key
+      - name: Verify signed upstream Bazzite OCI digests (update A and rollback target B) with vendored cosign key
         id: oci
         shell: bash
         env:
@@ -354,24 +354,34 @@ jobs:
         run: |
           set -Eeuo pipefail
           mkdir -p "$EVIDENCE_DIR"
-          cosign verify \
-            --key assets/keys/bazzite-upstream-cosign.pub \
-            ghcr.io/ublue-os/bazzite:stable \
-            > "$EVIDENCE_DIR/cosign-verify.json"
-          digest="$(python3 - "$EVIDENCE_DIR/cosign-verify.json" <<'PY'
+          verify_tag() {
+            local tag="$1" out="$2"
+            cosign verify \
+              --key assets/keys/bazzite-upstream-cosign.pub \
+              "ghcr.io/ublue-os/bazzite:${tag}" \
+              > "$out"
+            python3 - "$out" <<'PY'
           import json, sys
           entries = json.load(open(sys.argv[1], encoding="utf-8"))
           assert entries, "No verified cosign signatures"
           print(entries[0]["critical"]["image"]["docker-manifest-digest"])
           PY
-          )"
-          echo "digest=$digest" >> "$GITHUB_OUTPUT"
-          echo "VERIFIED_OCI_DIGEST=$digest" | tee "$EVIDENCE_DIR/oci-identity.txt"
+          }
+          digest_a="$(verify_tag 44.20260928 "$EVIDENCE_DIR/cosign-verify-baseline.json")"
+          digest_b="$(verify_tag 44.20260929 "$EVIDENCE_DIR/cosign-verify-update.json")"
+          test "$digest_a" != "$digest_b"
+          echo "digest_a=$digest_a" >> "$GITHUB_OUTPUT"
+          echo "digest_b=$digest_b" >> "$GITHUB_OUTPUT"
+          {
+            echo "VERIFIED_OCI_DIGEST_A=$digest_a"
+            echo "VERIFIED_OCI_DIGEST_B=$digest_b"
+          } | tee "$EVIDENCE_DIR/oci-identity.txt"
       - name: Deploy verified Bazzite OCI image with real bootc install to-filesystem (dedicated Linux ESP + Btrfs)
         shell: bash
         env:
           EVIDENCE_DIR: ${{ runner.temp }}/gaslux-bazzite/evidence
-          VERIFIED_DIGEST: ${{ steps.oci.outputs.digest }}
+          VERIFIED_DIGEST: ${{ steps.oci.outputs.digest_a }}
+          VERIFIED_DIGEST_B: ${{ steps.oci.outputs.digest_b }}
         run: |
           set -Eeuo pipefail
           bash -n assets/live/gaslux-bazzite-install.sh
@@ -462,7 +472,8 @@ jobs:
           mkdir -p "$state"
           exec >/dev/ttyS0 2>&1
           phase=first
-          [ -f "$state/upgrade-attempted" ] && phase=second
+          [ -f "$state/switch-attempted" ] && phase=second
+          [ -f "$state/rollback-attempted" ] && phase=third
           sb=$(od -An -tu1 -j4 -N1 /sys/firmware/efi/efivars/SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c 2>/dev/null || echo missing)
           sm=$(od -An -tu1 -j4 -N1 /sys/firmware/efi/efivars/SetupMode-8be4df61-93ca-11d2-aa0d-00e098032b8c 2>/dev/null || echo missing)
           mok_hash=$(sha256sum /sys/firmware/efi/efivars/MokListRT-605dab50-e046-4300-abb6-3dd810dd8b23 2>/dev/null | awk '{print $1}')
@@ -470,28 +481,35 @@ jobs:
           kernel=$(uname -r)
           boot_id=$(cat /proc/sys/kernel/random/boot_id)
           lockdown=$(cat /sys/kernel/security/lockdown 2>/dev/null || echo unavailable)
+          digest=$(bootc status --json 2>/dev/null | python3 -c "import json,sys; print(json.load(sys.stdin)['status']['booted']['image']['imageDigest'])" 2>/dev/null || echo missing)
           echo "GASLUX_BAZZITE_${phase^^}_SECUREBOOT=$(echo $sb)"
           echo "GASLUX_BAZZITE_${phase^^}_SETUPMODE=$(echo $sm)"
           echo "GASLUX_BAZZITE_${phase^^}_MOK_LIST_SHA256=$mok_hash"
           echo "GASLUX_BAZZITE_${phase^^}_KERNEL=$kernel"
           echo "GASLUX_BAZZITE_${phase^^}_BOOT_ID=$boot_id"
           echo "GASLUX_BAZZITE_${phase^^}_LOCKDOWN=$lockdown"
+          echo "GASLUX_BAZZITE_${phase^^}_DIGEST=$digest"
           if [ "$phase" = first ]; then
             bootc status --json > "$state/status-first.json" 2>&1 || true
-            if bootc upgrade --check > "$state/upgrade-check.txt" 2>&1; then
-              echo "GASLUX_BAZZITE_FIRST_UPGRADE_CHECK_RC=0"
+            digest_b=$(cat /etc/gaslux-probe-digest-b)
+            if bootc switch --quiet "ghcr.io/ublue-os/bazzite@${digest_b}" > "$state/switch.txt" 2>&1; then
+              echo "GASLUX_BAZZITE_FIRST_SWITCH_RC=0"
             else
-              echo "GASLUX_BAZZITE_FIRST_UPGRADE_CHECK_RC=$?"
+              echo "GASLUX_BAZZITE_FIRST_SWITCH_RC=$?"
             fi
-            if bootc upgrade > "$state/upgrade.txt" 2>&1; then
-              echo "GASLUX_BAZZITE_FIRST_UPGRADE_RC=0"
-            else
-              echo "GASLUX_BAZZITE_FIRST_UPGRADE_RC=$?"
-            fi
-            tr '\n' '|' < "$state/upgrade.txt" | cut -c1-1000 | sed 's/^/GASLUX_BAZZITE_FIRST_UPGRADE_RESULT=/' || true
-            touch "$state/upgrade-attempted"
-          else
+            tr '\n' '|' < "$state/switch.txt" | cut -c1-1000 | sed 's/^/GASLUX_BAZZITE_FIRST_SWITCH_RESULT=/' || true
+            touch "$state/switch-attempted"
+          elif [ "$phase" = second ]; then
             bootc status --json > "$state/status-second.json" 2>&1 || true
+            if bootc rollback > "$state/rollback.txt" 2>&1; then
+              echo "GASLUX_BAZZITE_SECOND_ROLLBACK_RC=0"
+            else
+              echo "GASLUX_BAZZITE_SECOND_ROLLBACK_RC=$?"
+            fi
+            tr '\n' '|' < "$state/rollback.txt" | cut -c1-1000 | sed 's/^/GASLUX_BAZZITE_SECOND_ROLLBACK_RESULT=/' || true
+            touch "$state/rollback-attempted"
+          else
+            bootc status --json > "$state/status-third.json" 2>&1 || true
           fi
           echo "GASLUX_BAZZITE_${phase^^}_RC=0"
           sync
@@ -505,7 +523,7 @@ jobs:
           [Service]
           Type=oneshot
           ExecStart=/bin/bash /etc/gaslux-probe.sh
-          TimeoutStartSec=240
+          TimeoutStartSec=600
           [Install]
           WantedBy=multi-user.target
           UNIT
@@ -521,6 +539,8 @@ jobs:
             sudo chattr -R -i "$dep" 2>/dev/null || true
             sudo install -d -m 0755 "$dep/etc/systemd/system/multi-user.target.wants"
             sudo install -m 0755 "$work/probe/gaslux-probe.sh" "$dep/etc/gaslux-probe.sh"
+            printf '%s\n' "$VERIFIED_DIGEST_B" | sudo tee "$dep/etc/gaslux-probe-digest-b" >/dev/null
+            sudo chmod 0644 "$dep/etc/gaslux-probe-digest-b"
             sudo install -m 0644 "$work/probe/gaslux-probe.service" "$dep/etc/systemd/system/gaslux-probe.service"
             sudo ln -sfn /etc/systemd/system/gaslux-probe.service "$dep/etc/systemd/system/multi-user.target.wants/gaslux-probe.service"
             sudo btrfs property get -ts "$dep" ro > "$EVIDENCE_DIR/deploy-ro-after.txt" 2>&1 || true
@@ -599,6 +619,10 @@ jobs:
           tr -d '\r\000' < "$EVIDENCE_DIR/first-boot.serial.log" \
             | grep -aEq '^GASLUX_BAZZITE_FIRST_MOK_LIST_SHA256=[0-9a-f]{64}$'
           tr -d '\r\000' < "$EVIDENCE_DIR/first-boot.serial.log" \
+            | grep -aEq "^GASLUX_BAZZITE_FIRST_DIGEST=$VERIFIED_DIGEST$"
+          tr -d '\r\000' < "$EVIDENCE_DIR/first-boot.serial.log" \
+            | grep -aEq '^GASLUX_BAZZITE_FIRST_SWITCH_RC=0$'
+          tr -d '\r\000' < "$EVIDENCE_DIR/first-boot.serial.log" \
             | grep -aEq '^GASLUX_BAZZITE_FIRST_RC=0$'
           echo "BAZZITE_BOOTC_SECURE_BOOT_FIRST_BOOT=PASS" | tee -a "$EVIDENCE_DIR/oci-identity.txt"
 
@@ -609,11 +633,33 @@ jobs:
           tr -d '\r\000' < "$EVIDENCE_DIR/second-boot.serial.log" \
             | grep -aEq '^GASLUX_BAZZITE_SECOND_SETUPMODE=0$'
           tr -d '\r\000' < "$EVIDENCE_DIR/second-boot.serial.log" \
+            | grep -aEq '^GASLUX_BAZZITE_SECOND_MOK_LIST_SHA256=[0-9a-f]{64}$'
+          tr -d '\r\000' < "$EVIDENCE_DIR/second-boot.serial.log" \
+            | grep -aEq "^GASLUX_BAZZITE_SECOND_DIGEST=$VERIFIED_DIGEST_B$"
+          tr -d '\r\000' < "$EVIDENCE_DIR/second-boot.serial.log" \
+            | grep -aEq '^GASLUX_BAZZITE_SECOND_ROLLBACK_RC=0$'
+          tr -d '\r\000' < "$EVIDENCE_DIR/second-boot.serial.log" \
             | grep -aEq '^GASLUX_BAZZITE_SECOND_RC=0$'
+          echo "BAZZITE_BOOTC_SECURE_BOOT_POST_UPDATE_BOOT=PASS" | tee -a "$EVIDENCE_DIR/oci-identity.txt"
+
+          run_bazzite_boot "$EVIDENCE_DIR/third-boot.serial.log"
+          tail -n 80 "$EVIDENCE_DIR/third-boot.serial.log" || true
+          tr -d '\r\000' < "$EVIDENCE_DIR/third-boot.serial.log" \
+            | grep -aEq '^GASLUX_BAZZITE_THIRD_SECUREBOOT=1$'
+          tr -d '\r\000' < "$EVIDENCE_DIR/third-boot.serial.log" \
+            | grep -aEq '^GASLUX_BAZZITE_THIRD_SETUPMODE=0$'
+          tr -d '\r\000' < "$EVIDENCE_DIR/third-boot.serial.log" \
+            | grep -aEq '^GASLUX_BAZZITE_THIRD_MOK_LIST_SHA256=[0-9a-f]{64}$'
+          tr -d '\r\000' < "$EVIDENCE_DIR/third-boot.serial.log" \
+            | grep -aEq "^GASLUX_BAZZITE_THIRD_DIGEST=$VERIFIED_DIGEST$"
+          tr -d '\r\000' < "$EVIDENCE_DIR/third-boot.serial.log" \
+            | grep -aEq '^GASLUX_BAZZITE_THIRD_RC=0$'
           first_boot_id="$(tr -d '\r\000' < "$EVIDENCE_DIR/first-boot.serial.log" | grep -aoE '^GASLUX_BAZZITE_FIRST_BOOT_ID=.*' | head -n1)"
           second_boot_id="$(tr -d '\r\000' < "$EVIDENCE_DIR/second-boot.serial.log" | grep -aoE '^GASLUX_BAZZITE_SECOND_BOOT_ID=.*' | head -n1)"
-          test -n "$first_boot_id" && test -n "$second_boot_id" && test "$first_boot_id" != "$second_boot_id"
-          echo "BAZZITE_BOOTC_SECURE_BOOT_POST_UPDATE_BOOT=PASS" | tee -a "$EVIDENCE_DIR/oci-identity.txt"
+          third_boot_id="$(tr -d '\r\000' < "$EVIDENCE_DIR/third-boot.serial.log" | grep -aoE '^GASLUX_BAZZITE_THIRD_BOOT_ID=.*' | head -n1)"
+          test -n "$first_boot_id" && test -n "$second_boot_id" && test -n "$third_boot_id"
+          test "$first_boot_id" != "$second_boot_id" && test "$second_boot_id" != "$third_boot_id"
+          echo "BAZZITE_BOOTC_SECURE_BOOT_ROLLBACK_RESTORED=PASS" | tee -a "$EVIDENCE_DIR/oci-identity.txt"
       - name: Preserve bounded Bazzite bootc deployment and boot evidence
         if: always()
         uses: actions/upload-artifact@v4
