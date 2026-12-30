@@ -1105,6 +1105,7 @@ def run_lifecycle(
             and upd.get("KERNEL_BEFORE") == upd.get("KERNEL_AFTER")
         ):
             raise LifecycleError(f"No signed boot/kernel package update occurred: {upd!r}")
+        upd_pkg_name = "linux-image-cloud-amd64"
         check_baseline_first_boot(baseline_kernel_version, install_receipt, first_boot)
         check_baseline_update(baseline_kernel_version, install_receipt, upd)
         results["phases"]["firstBoot"] = {
@@ -1121,6 +1122,7 @@ def run_lifecycle(
             results["phases"]["firstBoot"]["baselineGrubEntry"] = install_receipt.get("BASELINE_GRUB_ENTRY")
         results["phases"]["update"] = {
             "status": "PASS",
+            "pkgName": upd_pkg_name,
             "pkgBefore": upd.get("PKG_BEFORE"),
             "pkgAfter": upd.get("PKG_AFTER"),
             "shimBefore": upd.get("SHIM_BEFORE"),
@@ -1185,6 +1187,10 @@ def run_lifecycle(
                 f"Post-update kernel {post.get('KERNEL')!r} != updated kernel {upd.get('KERNEL_AFTER')!r}"
             )
         check_baseline_post_update(baseline_kernel_version, upd, post)
+        if post.get("PKG") != upd.get("PKG_AFTER"):
+            raise LifecycleError(
+                f"Updated package {upd_pkg_name} did not persist across reboot: expected {upd.get('PKG_AFTER')!r}, got {post.get('PKG')!r}"
+            )
         _parse_receipt(p3_txt, "ROLLBACK")
         results["phases"]["postUpdateReboot"] = {
             "status": "PASS",
@@ -1192,6 +1198,8 @@ def run_lifecycle(
             "kernel": post.get("KERNEL"),
             "secureBoot": post.get("SECUREBOOT"),
             "setupMode": post.get("SETUPMODE"),
+            "pkgName": upd_pkg_name,
+            "pkgVersion": post.get("PKG"),
         }
         results["phases"]["rollback"] = {"status": "PASS"}
 

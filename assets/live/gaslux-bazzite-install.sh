@@ -19,6 +19,9 @@ die() { printf '%s\n' "GASLUX_BAZZITE_ERROR: $*" >&2; exit 1; }
 verify_bazzite_lab_authorization_or_die() {
     [ "${GASLUX_DISPOSABLE_VM:-}" = "I_ACCEPT_DISPOSABLE_VM_ONLY" ] || \
         die "Bazzite native execution requires GASLUX_DISPOSABLE_VM=I_ACCEPT_DISPOSABLE_VM_ONLY"
+}
+
+verify_bazzite_bootc_binary_or_die() {
     command -v bootc >/dev/null 2>&1 || die "bootc binary is required for Bazzite atomic deployment"
 }
 
@@ -79,6 +82,7 @@ deploy_bazzite_bootc_to_filesystem_or_die() {
     local linux_esp_partuuid="$7"
 
     verify_bazzite_lab_authorization_or_die
+    verify_bazzite_bootc_binary_or_die
     verify_bazzite_btrfs_and_policy_or_die \
         "$image_digest" \
         "$approved_disk_guid" \
@@ -100,6 +104,38 @@ deploy_bazzite_bootc_to_filesystem_or_die() {
 
 rollback_bazzite_deployment_or_die() {
     verify_bazzite_lab_authorization_or_die
+    verify_bazzite_bootc_binary_or_die
     bootc rollback
     sync
+}
+
+verify_bazzite_booted_deployment_digest_or_die() {
+    local expected_digest="$1"
+    verify_bazzite_lab_authorization_or_die
+    verify_bazzite_bootc_binary_or_die
+    python3 - "$expected_digest" <<'PY' || die "Bazzite booted deployment digest mismatch"
+import json, subprocess, sys
+expected = sys.argv[1]
+raw = subprocess.check_output(["bootc", "status", "--json"], text=True)
+data = json.loads(raw)
+booted = data.get("status", {}).get("booted", {})
+image = booted.get("image", {})
+digest = image.get("imageDigest") or ""
+if digest != expected:
+    raise SystemExit(f"expected booted digest {expected!r}, got {digest!r}")
+print(f"BOOTED_DEPLOYMENT_DIGEST={digest}")
+PY
+}
+
+uninstall_bazzite_owned_resources_or_die() {
+    local linux_esp_part="$1"
+    verify_bazzite_lab_authorization_or_die
+    local esp_mount
+    esp_mount="$(mktemp -d /tmp/gaslux-bazzite-esp.XXXXXX)"
+    trap 'umount "$esp_mount" 2>/dev/null || true; rmdir "$esp_mount" 2>/dev/null || true' RETURN
+    mount -t vfat "$linux_esp_part" "$esp_mount"
+    rm -rf "$esp_mount/EFI/fedora" "$esp_mount/EFI/Gaslux-Bazzite" "$esp_mount/EFI/BOOT"
+    sync
+    # Distinct from `bootc rollback`: removes only transaction-owned Linux ESP contents.
+    # Windows ESP is never mounted or touched here.
 }
