@@ -200,7 +200,11 @@ case "$INSTALL_BACKEND" in
         die "Q4OS native Calamares backend (with EFI fallback guard) is not yet wired into live execution; generic Debian extraction is forbidden"
         ;;
     fedora-atomic)
-        die "Bazzite Atomic/bootc backend requires Btrfs + native bootc deployment; Debian ext4 single-root extraction is forbidden"
+        # The shared failure handler can run cleanup and rollback; this is a prewrite refusal.
+        # The shared path formats ext4, but Bazzite bootc requires a Btrfs target root.
+        trap - ERR EXIT INT TERM
+        printf '%s\n' "Bazzite requires a verified native bootc/Btrfs live handoff; the packaged Debian runtime does not support it." >&2
+        exit 1
         ;;
     *)
         die "Unsupported backend profile: $INSTALL_BACKEND"
