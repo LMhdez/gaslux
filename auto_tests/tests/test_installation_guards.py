@@ -5641,7 +5641,7 @@ def test_distribution_selection_reuses_compatibility_and_publishes_catalog_atomi
     assert "_partitionConfigValid = _installationState.Compatibility != null;" in chooser
     assert "CheckPartitionConfigurationAsync" not in chooser
     assert "DistributionCatalogLoader.LoadAsync(_filepool)" in chooser
-    assert "ValidateCatalog(catalog);" in catalog_loader
+    assert "ValidateCatalog(catalog, isDevelopmentMode);" in catalog_loader
     assert "return CreateDistributions(catalog, filepool);" in catalog_loader
     assert "var distributions = new List<DistroInfo>" in catalog_loader
     assert "distributions.Add(new DistroInfo" in catalog_loader
