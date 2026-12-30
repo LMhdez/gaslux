@@ -1,5 +1,7 @@
 # CachyOS — ONE-SHOT backend dossier
 
+> **Atualização de navegação (22-11-2026):** este dossier mantém a análise histórica de 19-11. Revalidar HEADs, PRs/merges, media e artefactos antes de usar as propostas. Ver [histórico e instruções por agente](../AGENT_HISTORICAL_PLAYBOOK.md), [índice GitHub Actions/VM](../CI_VM_EVIDENCE_INDEX.md) e [contratos partilhados](SHARED_CONTRACTS.md). Propostas antigas de criação de branch/PR não substituem a regra atual de reutilização e consolidação; testes QEMU descartáveis têm autorização delimitada em [AGENTS](../../AGENTS.md).
+
 **Revisão:** 2026-11-19. **Maturidade:** EXPERIMENTAL / PENDENTE: não autorizado para catálogo estável. Ver [contratos gerais](SHARED_CONTRACTS.md). **Não usar este documento como autorização de escrita.**
 
 ## 1. Resumo executivo e estado
@@ -9,7 +11,7 @@ Rootfs Live Archiso não é target instalado; CI de GPT/ext4/Windows não demons
 - [Origem oficial/media](https://cachyos.org/download/) — versão/release: **nenhuma versão no catálogo estável**. [DOCUMENTADO como endereço de referência; revalidar disponibilidade, conteúdo e assinatura na data da execução.]
 - [Documentação upstream](https://wiki.cachyos.org/installation/installation_on_root/) — instruções gerais, não aprovação de boot sem USB. [DOCUMENTADO; verificar versão, data e parâmetros antes de automatizar.]
 - [Configuração Gaslux main](https://github.com/LMhdez/gaslux/blob/main/release-config.json) — não contém esta distribuição. [IMPLEMENTADO]
-- [Arquitectura Gaslux](https://github.com/LMhdez/gaslux/blob/dev/docs/ARCHITECTURE.md), [Issue de estabilidade #3](https://github.com/LMhdez/gaslux/issues/3) e [PR multidistro #7](https://github.com/LMhdez/gaslux/pull/7). [IMPLEMENTADO/critério documental]
+- [Arquitectura Gaslux](https://github.com/LMhdez/gaslux/blob/dev/docs/ARCHITECTURE.md), [issue de aceitação CachyOS #3](https://github.com/LMhdez/gaslux/issues/3) e [Windows 11 #71](https://github.com/LMhdez/gaslux/issues/71) e [PR multidistro #7](https://github.com/LMhdez/gaslux/pull/7). [IMPLEMENTADO/critério documental]
 - PRs/threads experimentais relacionadas: [#1](https://github.com/LMhdez/gaslux/pull/1), [#2](https://github.com/LMhdez/gaslux/pull/2), [#3 (issue)](https://github.com/LMhdez/gaslux/issues/3), [#34](https://github.com/LMhdez/gaslux/pull/34), [#159](https://github.com/LMhdez/gaslux/pull/159), [#160](https://github.com/LMhdez/gaslux/pull/160), [#162](https://github.com/LMhdez/gaslux/pull/162). **Consultar HEAD, estado de merge, logs e branches antes de reutilizar.**
 - Evidência histórica de CI para contexto: [Actions](https://github.com/LMhdez/gaslux/actions/runs/44125124789); a existência ou êxito do workflow não certifica todas as etapas. [PENDENTE: rever job e artefactos exactos.]
 
@@ -110,6 +112,14 @@ Não basta existir ISO/hash válido, CI verde, Live boot ou raiz extraída. Requ
 
 
 ---
+
+## Atualização forense — 22-11-2026, PR #314 (histórico datado)
+
+A [PR #314](https://github.com/LMhdez/gaslux/pull/314) permanece **draft**, empilhada sobre a [#279](https://github.com/LMhdez/gaslux/pull/279). O seu HEAD `a341bd059916a151fa49fb58435a69945e005d5a` passou a [Action #45020744228](https://github.com/LMhdez/gaslux/actions/runs/45020744228): **85/85 testes offline** (16 FAT32/QEMU, 17 ESP/RAW/QEMU, 23 ETW-01, 29 BCD A/B). O parecer ETW-01 `APPROVED_OFFLINE_DENY_ONLY` é anterior e não abrange automaticamente os novos ficheiros.
+
+O contrato criado em `auto_tests/tools/cachyos_bcd_esp_provenance_offline.py` lê apenas um **RAW sintético esparso e descartável** de 128 GiB, com FD já aberto, GPT primária/secundária, ESP FAT32 e mapeamento de clusters BCD. O relatório de claims QEMU não consulta um QEMU real nem demonstra o vínculo `blk`→FD/disco Windows. Nada disto autentica os snapshots históricos QCOW2, atribui causalmente uma escrita ou demonstra rollback. **A1/A2 desarmado; B1/B2 não iniciado; nenhuma autorização de produção.**
+
+Na mesma PR, os commits posteriores `536b08be`, `c3472c1e` e `f5efccd5` acrescentaram recusa explícita de Linux `O_PATH`, regressão e documentação: `F_GETFL & O_ACCMODE == O_RDONLY` não é suficiente porque `O_PATH` devolve também máscara zero. A leitura acabaria em EBADF, mas a recusa deve ocorrer na validação de FD. **CI do novo HEAD confirmada:** [Action #45021184614](https://github.com/LMhdez/gaslux/actions/runs/45021184614), `SUCCESS`, 86/86 testes offline (16 FAT32/QEMU, 18 ESP/RAW, 23 ETW, 29 BCD A/B), Ruff e compilação aprovados. [Pedido de reauditoria diferencial](https://github.com/LMhdez/gaslux/pull/314#issuecomment-7078980928) publicado para a Safety; não equivale a validação de guest Windows/QEMU histórico. A Safety deve rever apenas este diferencial e as fronteiras ESP/RAW/QEMU, sem reabrir ETW-01. Consultar [contrato técnico da PR](https://github.com/LMhdez/gaslux/blob/test/cachyos-bcd-fat32-trace-correlation-20261122/docs/CACHYOS_BCD_FAT32_QEMU_ETW_OFFLINE.md) e o [índice CI/VM](../CI_VM_EVIDENCE_INDEX.md).
 
 ## ONE-SHOT EXECUTION PLAYBOOK
 **Pré-requisitos exactos:** acesso GitHub conta LMHDEZ, HEAD `dev` confirmado, `AI_POLICY.md`, `AGENTS.md`, `docs/ARCHITECTURE.md`, `docs/distro-backends/SHARED_CONTRACTS.md`, mídia oficial e digest/assinatura validados; runner VM descartável com QEMU/SeaBIOS/OVMF conforme firmware e snapshot recuperável. Sem estes elementos, STOP.

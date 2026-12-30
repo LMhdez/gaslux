@@ -15,9 +15,11 @@ _UUID = re.compile(r"[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\Z")
 _FAT_UUID = re.compile(r"[0-9A-F]{4}-[0-9A-F]{4}\Z")
 _RUN = re.compile(r"[A-Za-z0-9_-]{12,100}\Z")
 _TARGETS = {
+    "cachyos": ("ext4", "archiso-cachyos"),
     "popos": ("ext4", "system76"),
     "q4os": ("ext4", "q4os-native"),
     "bazzite": ("btrfs", "fedora-atomic"),
+    "nobara": ("ext4", "nobara-calamares"),
 }
 
 
@@ -60,7 +62,24 @@ def _fstab_entries(raw: str) -> dict[str, tuple[str, str]]:
 
 
 def _check_specific(root: Path, distro: str, boot: str, root_uuid: str) -> dict:
-    identity = read_os_release_evidence(str(_safe(root, "etc/os-release")))
+    if distro == "nobara" and (root / "etc" / "os-release").is_symlink():
+        _safe(root, "etc", directory=True)
+        resolved_os = (root / "etc" / "os-release").resolve(strict=True)
+        expected_os = _safe(root, "usr/lib/os-release").resolve(strict=True)
+        if resolved_os != expected_os:
+            raise ProbeRefusal("Symlinked etc/os-release escapes authorized Nobara os-release")
+        identity = read_os_release_evidence(str(expected_os))
+    else:
+        identity = read_os_release_evidence(str(_safe(root, "etc/os-release")))
+    if distro == "cachyos":
+        if identity["ID"] != "cachyos":
+            raise ProbeRefusal("Not a native CachyOS target")
+        _safe(root, "var/lib/pacman/local", directory=True)
+        _safe(root, "boot/vmlinuz-linux-cachyos")
+        grub = _safe(root, "boot/grub/grub.cfg").read_text(encoding="utf-8")
+        if not all(word in grub for word in ("CachyOS", "linux")):
+            raise ProbeRefusal("Missing CachyOS GRUB entry")
+        return {"osReleaseId": "cachyos", "pacmanDbPresent": True}
     if distro == "popos":
         if identity["ID"] != "pop":
             raise ProbeRefusal("Not a native Pop!_OS target")
@@ -107,6 +126,34 @@ def _check_specific(root: Path, distro: str, boot: str, root_uuid: str) -> dict:
         if not entries or not any("ostree" in x.read_text(encoding="utf-8") for x in entries):
             raise ProbeRefusal("Missing Bazzite Atomic boot entry")
         return {"osReleaseId": identity["ID"], "atomicDeploymentEvidencePresent": True}
+    if distro == "nobara":
+        if identity["ID"] != "nobara":
+            raise ProbeRefusal("Not a native Nobara target")
+        rpm_dir = root / "usr" / "lib" / "sysimage" / "rpm"
+        if rpm_dir.exists():
+            _safe(root, "usr/lib/sysimage/rpm", directory=True)
+        else:
+            legacy_rpm = root / "var" / "lib" / "rpm"
+            if legacy_rpm.is_symlink():
+                _safe(root, "var", directory=True)
+                _safe(root, "var/lib", directory=True)
+                resolved = legacy_rpm.resolve(strict=True)
+                expected = _safe(root, "usr/lib/sysimage/rpm", directory=True).resolve(strict=True)
+                if resolved != expected:
+                    raise ProbeRefusal("Symlinked var/lib/rpm escapes authorized Nobara RPM DB")
+            else:
+                _safe(root, "var/lib/rpm", directory=True)
+        grub = _safe(root, "boot/grub2/grub.cfg").read_text(encoding="utf-8")
+        if "blscfg" not in grub and "linux" not in grub:
+            raise ProbeRefusal("Missing Nobara GRUB2 kernel/BLS configuration")
+        entries_dir = _safe(root, "boot/loader/entries", directory=True)
+        entries = [x for x in entries_dir.glob("*.conf") if x.is_file() and not x.is_symlink()]
+        if not entries:
+            raise ProbeRefusal("Missing Nobara BLS kernel entry")
+        efi_stub = _safe(root, "boot/efi/EFI/Libertix/grub.cfg").read_text(encoding="utf-8")
+        if root_uuid not in efi_stub or "/boot/grub2/grub.cfg" not in efi_stub:
+            raise ProbeRefusal("EFI/Libertix/grub.cfg stub does not target Nobara root UUID")
+        return {"osReleaseId": "nobara", "rpmDbPresent": True, "blsEntriesCount": len(entries)}
     raise ProbeRefusal("Unknown distribution target")
 
 

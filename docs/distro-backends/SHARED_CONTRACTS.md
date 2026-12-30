@@ -89,3 +89,93 @@ Ao primeiro dado contraditório, STOP antes de escrita; indicar campo, valor esp
 ### Regras de recuperação comprovável versus descarte COW
 O descarte de um overlay QCOW2 sem mutar a base demonstra que **a base ficou protegida** no laboratório; não demonstra uma compensação in-place de ESP, GPT/EBR ou WinRE após escritas reais sobre o Windows. Estas são provas com níveis diferentes. Exigir antes de autorizar escrita em VM um journal transaccional dos **intervalos exactos**, snapshots, hashes e mecanismo de compensação para esse sistema; comparar EFI/MBR/BCD/WinRE, encriptação e boots Windows de verdade na fase final. Não inferir resistência a power-cut de simples `SIGTERM` ou saída voluntária.
 
+## Atualização histórica — 24-12-2026 UTC
+
+As secções seguintes conservam estados de proposta em datas anteriores. As PRs [#337](https://github.com/LMhdez/gaslux/pull/337), [#346](https://github.com/LMhdez/gaslux/pull/346) e [#356](https://github.com/LMhdez/gaslux/pull/356) estão merged em `c97cef409c39f6d488d9ec0722b3cfa845685826`, `526a8390decf358cc8343bbbcf318524ab111254` e `8d93ba5168e5b50251171b26449fab5893827df5`, respetivamente. As afirmações antigas de draft ou ausência de merge não descrevem o estado atual. A composição permanece read-only, sem prova de guest ou rollback; ver o [índice de evidência](../CI_VM_EVIDENCE_INDEX.md) e revalidar cada HEAD antes de uso.
+
+## 2026-11-22 — AUTHENTICATED-DESTINATION-01 (read-only host QEMU FD composition)
+
+[PR Draft #337](https://github.com/LMhdez/gaslux/pull/337) joins existing
+#325 Observer ProcessSeal/QemuLocalDiskWitness/QMP read-only diagnostics,
+canonical GPT `inspect_gpt_fd` and the SHA-pinned #267 no-writer decision.
+New module `auto_tests/installer_observer/authenticated_destination.py`
+examines actual private QCOW2, backing RAW and checkpoint **open FDs**,
+file identity/size/mtime/ctime, bounded SHA-256, QCOW2 backing configuration
+from `qemu-img info`, raw GPT primary/backup and declared transaction,
+owned extents and checkpoint. Nine attack classes (plus RAW/checkpoint alias
+tests) exercise real disposable files and a stopped QEMU. They reject
+destination rename/replacement, foreign FDs, backing swap, GPT geometry
+mismatch, transaction/ownership mismatch, altered checkpoint and fabricated
+guest provenance. A structurally valid fixture returns
+`READONLY_STRUCTURE_OBSERVED` and `DENY_NO_WRITER` **only**.
+
+**Exact CI:** [#45032388422](https://github.com/LMhdez/gaslux/actions/runs/45032388422)
+and [#45032391998](https://github.com/LMhdez/gaslux/actions/runs/45032391998)
+SUCCESS on `d2e382a60120d09a0b225e4188309f48f0315845`;
+[Windows fixture #45032392037](https://github.com/LMhdez/gaslux/actions/runs/45032392037)
+and [CachyOS fixture #45032392005](https://github.com/LMhdez/gaslux/actions/runs/45032392005)
+also SUCCESS at that HEAD. Host-only observer, test-owned temporary regular
+files, **no guest launch**, guest-authentication, installer, disk writer,
+boot or in-place rollback. QMP consistency **does not** independently bind
+the internal QEMU backend pointer to the original FD. The QCOW2 backing
+RAW GPT is **not** the guest-visible GPT. Checkpoint bytes/hash are not
+proof of Windows recovery. ISO/OCI signed provenance remains per-backend.
+See [detailed property matrix](../AUTHENTICATED_DESTINATION_READONLY.md).
+
+## 2026-11-22 — 128 GiB sparse virtual-capacity diagnostic (dependent #337)
+
+Separate branch `fix/auth-dest-128g-readonly-20261122` preserves the
+parent #337 at `7e0d1a27aa16f012fae41e2979fc9791066a7ee7`.
+It adds a bounded **structural** read-only observer for 128 GiB sparse RAW
+backing behind a small QCOW2 overlay (QEMU stopped). The 128 GiB virtual
+capacity is **not** the apparent host QCOW2 length or its allocated disk
+blocks. The experiment obtains the GPT via canonical FD parser without
+hashing 128 GiB. It **explicitly refuses**
+`FULL_BACKING_HASH_NOT_COMPLETED` after measuring structure and returns
+`DENY_NO_WRITER` only in bounded failure diagnostics; never claims
+authenticated full disk contents or a genuine Windows source/checkpoint.
+
+Independent Safety D-337-01 on the unchanged parent found a real positive
+short-`pread` hole in the old full-hash function. The dependent branch
+fixes exact length and cumulative-byte accounting, plus full checkpoint
+receipt reads, with RED/GREEN regression. It does **not** merge a finding
+away or change the parent during its audit. Detailed limits and unproven
+trust boundaries: [AUTH_DEST_128G_READONLY](../AUTH_DEST_128G_READONLY.md).
+
+[Read-only CI #45034846402](https://github.com/LMhdez/gaslux/actions/runs/45034846402)
+**SUCCESS** at `6a94093271610dbd2ff908c2b8692e332e1585a1`.
+No production write, guest boot, Windows restoration, ESP/BCD/WinRE,
+firmware changes, full RAW hash or release/stability authority.
+
+## 2026-11-22 — canonical #342/#346 composition (experimental DENY-ONLY)
+
+[Draft PR #356](https://github.com/LMhdez/gaslux/pull/356) selects the
+stronger #346 `assess_sparse_128g_readonly` as its **sole proposed**
+large-sparse read-only contract. After examining #342, only its unique
+32-byte QCOW2 version/capacity checks, `statvfs` full-checkpoint
+capacity *estimate*, and final allocated-block remeasurement were
+added. `probe_destination_scale_metadata` from #342 is **not imported**
+or duplicated, and the newer #337 D-337-01 full-SHA guard and RED
+tests are preserved. Both earlier PRs remain open Draft; no merge.
+
+[Actions #45037589606](https://github.com/LMhdez/gaslux/actions/runs/45037589606)
+and [#45037640437](https://github.com/LMhdez/gaslux/actions/runs/45037640437)
+**SUCCESS on composition code HEAD `72106b2dfe4d38612ea37cdc8b0618a33298fa9e`**,
+including unchanged #342 historical tests and current #346 actual
+stopped-QEMU 128GiB/GPT/checkpoint negatives, #337 D-337-01,
+#327/#267/HOST-FD, schema, Ruff. Even structurally valid 128GiB
+resources raise `FULL_BACKING_HASH_NOT_COMPLETED` and deny writes.
+No genuine Windows backing, independent guest, rollback or stable claim.
+See [comparison and limits](../AUTH_DEST_342_346_CANONICAL.md).
+
+## 2026-11-22 — non-destructive #346 fixed + #356 QCOW2 differential
+
+Draft #356 reconciles original child `83489eee123c124266b0c514b8f20e6e19ca9bc2` with corrected parent #346 `49389810a46d43bee407304a237b912b2faebc07` via a non-destructive two-parent merge. The `_bounded_info()` subprocess cleanup is byte-for-byte identical to the exact #346 version [independently approved for that parent only](https://github.com/LMhdez/gaslux/pull/355#issuecomment-7083769456). #356's 32-byte QCOW2 v2/v3/header capacity checks, `statvfs` checkpoint estimate, final `st_blocks` comparison, dedicated original #342 checks and synthetic regressions remain. The original [Safety-2 #355](https://github.com/LMhdez/gaslux/pull/355) oracle is pinned by immutable ref in the existing #356 workflow, and a new exact-head CI plus fresh independent Safety-2 differential assessment are required. `checkpointReserveProven=false`, `checkpointRestorationProven=false`, `FULL_BACKING_HASH_NOT_COMPLETED`, `DENY_NO_WRITER` and all writer/rollback/guest flags remain denied; no extra API, install, real Windows recovery or release promotion is introduced.
+
+### 2026-11-22 — #356 exact-head composed read-only regressions
+
+#356 code HEAD `a6e2f01ee061f05917eb1930dadbc1dfb099905d` preserves the approved parent #346 process-group cleanup and separate #356 QCOW2 header/statvfs/allocation improvements. [QEMU push #45057466420](https://github.com/LMhdez/gaslux/actions/runs/45057466420), [QEMU PR #45057470701](https://github.com/LMhdez/gaslux/actions/runs/45057470701) and [docs #45057470700](https://github.com/LMhdez/gaslux/actions/runs/45057470700) PASS, including original immutable #355 Safety oracle 15-case suite. This is still a **draft candidate awaiting independent differential Safety**, not writer authority or whole-disk integrity proof. All 128GiB responses remain `FULL_BACKING_HASH_NOT_COMPLETED` / `DENY_NO_WRITER`; checkpoint capacity remains an estimate, never reserved or restored.
+
+## 2026-11-22 — dev chain reconciliation of #356 (still DENY-ONLY)
+
+Original #356 `4886c1e7f1f835c71cf2fe1351ff834e92bea334` carries Safety-2 technical approval for composed blob `a1a6364b12cf9a6b988eb124e2aa66e374c32cfe`. Propagation after #337/#346 dev merges preserves that byte-identical module while retaining the exact historical #355 oracle. The new branch HEAD must independently pass applicable workflows before any dev merge. This host-only contract never authorizes writes, Guest attestation, Windows recovery, checkpoint reservation, or a complete 128GiB RAW digest. Preserve `FULL_BACKING_HASH_NOT_COMPLETED` and `DENY_NO_WRITER`.
