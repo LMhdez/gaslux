@@ -200,11 +200,7 @@ case "$INSTALL_BACKEND" in
         die "Q4OS native Calamares backend (with EFI fallback guard) is not yet wired into live execution; generic Debian extraction is forbidden"
         ;;
     fedora-atomic)
-        if [ "${GASLUX_DISPOSABLE_VM:-}" = "I_ACCEPT_DISPOSABLE_VM_ONLY" ] && [ "${LIBERTIX_FIRMWARE_MODE:-}" = "uefi" ]; then
-            echo "Admitted lab-only Bazzite backend: fedora-atomic (distro=$DISTRIBUTION_ID, layout=$INSTALL_FIRMWARE_LAYOUT)"
-        else
-            die "Bazzite Atomic/bootc backend requires lab authorization, Btrfs, and native bootc deployment until full_lifecycle_verified=true; Debian ext4 single-root extraction is forbidden"
-        fi
+        die "Bazzite Atomic/bootc backend requires Btrfs + native bootc deployment; Debian ext4 single-root extraction is forbidden"
         ;;
     *)
         die "Unsupported backend profile: $INSTALL_BACKEND"
@@ -461,21 +457,8 @@ case "$INSTALL_BACKEND" in
         die "CachyOS native pacstrap backend requires explicit pacstrap+mkinitcpio runtime invocation; copying the Archiso live root is forbidden"
         ;;
     fedora-atomic)
-        [ -r /usr/local/lib/libertix/gaslux-bazzite-install.sh ] || \
-            die "Bazzite backend adapter missing from live image"
-        # shellcheck source=/dev/null
-        . /usr/local/lib/libertix/gaslux-bazzite-install.sh
-        echo "Installing Bazzite via native bootc to-filesystem backend..."
-        mark "120-bazzite-native-bootc"
-        deploy_bazzite_bootc_to_filesystem_or_die \
-            "${BAZZITE_SOURCE_IMGREF:?BAZZITE_SOURCE_IMGREF is required}" \
-            "${BAZZITE_IMAGE_DIGEST:?BAZZITE_IMAGE_DIGEST is required}" \
-            "${LINUX_ESP_PART:?LINUX_ESP_PART is required}" \
-            "${APPROVED_DISK_GUID:?APPROVED_DISK_GUID is required}" \
-            "${SELECTED_DISK_GUID:?SELECTED_DISK_GUID is required}" \
-            "${WIN_ESP_PARTUUID:?WIN_ESP_PARTUUID is required}" \
-            "${LINUX_ESP_PARTUUID:?LINUX_ESP_PARTUUID is required}" || \
-            die "Bazzite native bootc deployment failed"
+        # By now this runtime has formatted the target as ext4; Bazzite needs Btrfs and its own boot management.
+        die "Bazzite native bootc backend requires a verified Btrfs/bootc handoff; the packaged Debian ext4 runtime must not run it"
         ;;
     *)
         die "Unsupported backend profile: $INSTALL_BACKEND"
