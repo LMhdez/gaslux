@@ -14,7 +14,10 @@ HARD_DRIVE_NODE = re.compile(
     r"(?P<guid>[0-9A-Fa-f]{8}(?:-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12})\s*,",
     re.IGNORECASE,
 )
-FILE_PATH_NODE = re.compile(r"File\((?P<path>[^)]*)\)", re.IGNORECASE)
+FILE_PATH_NODE = re.compile(
+    r"(?:File\((?P<wrapped>[^)]*)\)|\)/(?P<bare>\\[^\s]+))",
+    re.IGNORECASE,
+)
 GPT_GUID = re.compile(r"^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$")
 
 
@@ -41,13 +44,16 @@ def parse_boot_entry(line: str) -> BootEntry | None:
     file_path_match = FILE_PATH_NODE.search(body)
     if not hard_drive_match or not file_path_match:
         return None
+    raw_path = file_path_match.group("wrapped")
+    if raw_path is None:
+        raw_path = file_path_match.group("bare")
     description = body[: hard_drive_match.start()].strip()
     return BootEntry(
         number=boot_match.group("number").upper(),
         description=description,
         partition_number=int(hard_drive_match.group("partition")),
         partition_guid=hard_drive_match.group("guid").casefold(),
-        loader_path=normalize_loader_path(file_path_match.group("path")),
+        loader_path=normalize_loader_path(raw_path),
     )
 
 

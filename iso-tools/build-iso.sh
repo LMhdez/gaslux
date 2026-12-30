@@ -203,6 +203,12 @@ install_live_installer_assets() {
         "0644|$ROOT_DIR/assets/live/libertix-development-ssh.service|/usr/local/lib/libertix/libertix-development-ssh.service"
         "0755|$ROOT_DIR/assets/live/libertix-live-context.sh|/usr/local/lib/libertix/libertix-live-context.sh"
         "0755|$ROOT_DIR/assets/live/libertix-install-main.sh|/usr/local/lib/libertix/libertix-install-main.sh"
+        "0755|$ROOT_DIR/assets/live/gaslux-nobara-install.sh|/usr/local/lib/libertix/gaslux-nobara-install.sh"
+        "0755|$ROOT_DIR/assets/live/gaslux_nobara_calamares_adapter.py|/usr/local/lib/libertix/gaslux_nobara_calamares_adapter.py"
+        "0755|$ROOT_DIR/assets/live/gaslux_backend_provisioning.py|/usr/local/lib/libertix/gaslux_backend_provisioning.py"
+        "0755|$ROOT_DIR/assets/live/gaslux_hop_shrink_adapter.py|/usr/local/lib/libertix/gaslux_hop_shrink_adapter.py"
+        "0755|$ROOT_DIR/assets/live/gaslux_lab_media_probe.py|/usr/local/lib/libertix/gaslux_lab_media_probe.py"
+        "0755|$ROOT_DIR/assets/live/gaslux_candidate_target_audit.py|/usr/local/lib/libertix/gaslux_candidate_target_audit.py"
         "0755|$ROOT_DIR/assets/live/libertix-i18n.py|/usr/local/lib/libertix/libertix-i18n.py"
         "0755|$ROOT_DIR/assets/live/libertix_progress.py|/usr/local/lib/libertix/libertix_progress.py"
         "0755|$ROOT_DIR/assets/live/libertix-i18n.sh|/usr/local/lib/libertix/libertix-i18n.sh"
@@ -249,6 +255,9 @@ install_live_installer_assets() {
         install_chroot_asset 0755 \
             "$ROOT_DIR/assets/live/libertix-uefi-adapter.sh" \
             /usr/local/lib/libertix/libertix-uefi-adapter.sh
+        install_chroot_asset 0755 \
+            "$ROOT_DIR/assets/live/gaslux-nobara-efi-adapter.sh" \
+            /usr/local/lib/libertix/gaslux-nobara-efi-adapter.sh
     fi
     mkdir -p "$WORKDIR/chroot/etc/systemd/system/multi-user.target.wants"
     ln -sf /etc/systemd/system/libertix-install.service \

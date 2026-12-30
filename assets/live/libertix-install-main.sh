@@ -80,6 +80,13 @@ die() {
     fail_and_exit 1 "$msg"
 }
 
+NOBARA_ADMISSION_STATE="pending"
+
+is_nobara_admission_blocked() {
+    [ "${DISTRIBUTION_ID:-}" = "nobara" ] \
+        && [ "${NOBARA_ADMISSION_STATE:-pending}" != "authorized" ]
+}
+
 on_err() {
     local rc="$?"
     local line="${BASH_LINENO[0]:-unknown}"
@@ -93,6 +100,9 @@ on_err() {
         && [ "${RUN_LOGGED_RC:-}" = "$rc" ] \
         && [[ "$shell_command" == return* ]]; then
         cmd="$RUN_LOGGED_COMMAND"
+    fi
+    if is_nobara_admission_blocked; then
+        exit "$rc"
     fi
     local msg="stage=$CURRENT_STAGE rc=$rc line=$line cmd=$cmd"
     echo "ERROR: $msg"
@@ -113,6 +123,9 @@ on_termination_signal() {
 
     trap - ERR EXIT INT TERM
     set +e +u
+    if is_nobara_admission_blocked; then
+        exit "$rc"
+    fi
     echo "TERMINATION: signal=$signal_name stage=${CURRENT_STAGE:-bootstrap}; starting verified rollback"
     {
         echo "stage=${CURRENT_STAGE:-bootstrap}"
@@ -137,6 +150,9 @@ on_exit() {
     if [ "$rc" -eq 0 ]; then
         exit 0
     fi
+    if is_nobara_admission_blocked; then
+        exit "$rc"
+    fi
 
     # Bash does not run ERR traps for every fatal expansion error, including an
     # unset variable under `set -u`. Keep this final guard outside nounset mode
@@ -159,6 +175,7 @@ on_exit() {
 . /usr/local/lib/libertix/libertix-rollback-common.sh
 . /usr/local/lib/libertix/libertix-installation-plan.sh
 . /usr/local/lib/libertix/libertix-live-context.sh
+. /usr/local/lib/libertix/gaslux-nobara-install.sh
 if [ "$LIBERTIX_FIRMWARE_MODE" = "bios" ]; then
     . /usr/local/lib/libertix/libertix-bios-adapter.sh
 else
@@ -257,6 +274,81 @@ WINDOWS_BOOT_PART=$(partition_at_offset "$WINDOWS_DISK" "$WINDOWS_BOOT_PARTITION
     die "Windows boot partition is not on the target disk"
 echo "Windows boot partition: $WINDOWS_BOOT_PART"
 
+assert_nobara_early_write_admission_or_exit() {
+    deny_nobara_admission() {
+        NOBARA_ADMISSION_STATE="denied"
+        printf 'NOBARA_ADMISSION_DENIED: %s\n' "$*" >&2
+        exit 1
+    }
+    [ "${GASLUX_EXPERIMENTAL_NOBARA_BACKEND:-0}" = "1" ] || \
+        deny_nobara_admission "Missing GASLUX_EXPERIMENTAL_NOBARA_BACKEND=1"
+    [ "${GASLUX_NOBARA_LAB_VM_WRITE_OPT_IN:-0}" = "1" ] || \
+        deny_nobara_admission "Missing GASLUX_NOBARA_LAB_VM_WRITE_OPT_IN=1"
+    [ "${LIBERTIX_FIRMWARE_MODE:-}" = "uefi" ] || \
+        deny_nobara_admission "Nobara backend requires UEFI/GPT firmware"
+
+    local pttype sb_dir sb_var sb_byte mem_kb min_disk_gib min_ram_mib iso_real iso_pk tgt_dev tgt_real win_disk_real alloc_disk_real
+    pttype="$(lsblk -dnro PTTYPE "${WINDOWS_DISK:-}" 2>/dev/null | head -n1 | tr '[:upper:]' '[:lower:]' || true)"
+    [ "$pttype" = "gpt" ] || \
+        deny_nobara_admission "Target disk partition table must be GPT (got: ${pttype:-unknown})"
+
+    sb_dir="/sys/firmware/efi/efivars"
+    [ -d "$sb_dir" ] || \
+        deny_nobara_admission "EFI variables directory unavailable; Secure Boot state unknown"
+    sb_var="$(ls "$sb_dir"/SecureBoot-* 2>/dev/null | head -n1 || true)"
+    [ -n "$sb_var" ] && [ -r "$sb_var" ] || \
+        deny_nobara_admission "SecureBoot EFI variable missing or unreadable; state unknown"
+    sb_byte="$(od -An -j4 -N1 -tu1 "$sb_var" 2>/dev/null | tr -d '[:space:]' || true)"
+    [ "$sb_byte" = "0" ] || \
+        deny_nobara_admission "Secure Boot must be disabled (byte=${sb_byte:-unknown})"
+
+    read -r min_disk_gib min_ram_mib < <(
+        PYTHONPATH="${NOBARA_LIB_DIR:-/usr/local/lib/libertix}" python3 -c \
+            'from gaslux_backend_provisioning import _BACKEND_PROFILES; p=_BACKEND_PROFILES["nobara"]; print(p["min_disk_gib"], p["min_ram_mib"])'
+    ) || deny_nobara_admission "Failed to load canonical Nobara provisioning profile"
+
+    [ "${LINUX_SIZE_GB:-0}" -ge "$min_disk_gib" ] 2>/dev/null || \
+        deny_nobara_admission "Planned final Linux size (${LINUX_SIZE_GB:-0} GiB) < canonical minimum (${min_disk_gib} GiB)"
+
+    mem_kb="$(awk '/^MemTotal:/ {print $2; exit}' /proc/meminfo 2>/dev/null || echo 0)"
+    [ "$((mem_kb / 1024))" -ge "$min_ram_mib" ] 2>/dev/null || \
+        deny_nobara_admission "Available RAM ($((mem_kb / 1024)) MiB) < canonical minimum (${min_ram_mib} MiB)"
+
+    local helper_dir="${NOBARA_LIB_DIR:-/usr/local/lib/libertix}"
+    for nobara_req in \
+        "$helper_dir/gaslux-nobara-install.sh" \
+        "$helper_dir/gaslux-nobara-efi-adapter.sh" \
+        "$helper_dir/gaslux_nobara_calamares_adapter.py"; do
+        [ -f "$nobara_req" ] || deny_nobara_admission "Missing required Nobara helper: $nobara_req"
+    done
+
+    if [ -n "${GASLUX_ISO_SOURCE_OVERRIDE:-}" ]; then
+        iso_real="$(readlink -f "$GASLUX_ISO_SOURCE_OVERRIDE" 2>/dev/null || echo "")"
+        [ -n "$iso_real" ] || deny_nobara_admission "Invalid GASLUX_ISO_SOURCE_OVERRIDE"
+        win_disk_real="$(readlink -f "${WINDOWS_DISK:-}" 2>/dev/null || echo "")"
+        alloc_disk_real="$(readlink -f "${DISK:-}" 2>/dev/null || echo "")"
+        [ "$iso_real" != "$win_disk_real" ] && [ "$iso_real" != "$alloc_disk_real" ] || \
+            deny_nobara_admission "ISO source cannot be the target disk"
+        iso_pk="$(lsblk -dnro PKNAME "$iso_real" 2>/dev/null | head -n1 || true)"
+        if [ -n "$iso_pk" ]; then
+            local iso_parent_real
+            iso_parent_real="$(readlink -f "/dev/$iso_pk" 2>/dev/null || echo "/dev/$iso_pk")"
+            [ "$iso_parent_real" != "$win_disk_real" ] && [ "$iso_parent_real" != "$alloc_disk_real" ] || \
+                deny_nobara_admission "ISO source shares parent disk with target ($iso_parent_real)"
+        fi
+        for tgt_dev in "$LIVE_PART" "$WINDOWS_PART" "$WINDOWS_BOOT_PART"; do
+            tgt_real="$(readlink -f "$tgt_dev" 2>/dev/null || echo "$tgt_dev")"
+            [ "$iso_real" != "$tgt_real" ] || \
+                deny_nobara_admission "ISO source overlaps destination device $tgt_dev"
+        done
+    fi
+    NOBARA_ADMISSION_STATE="authorized"
+}
+
+if [ "$DISTRIBUTION_ID" = "nobara" ]; then
+    assert_nobara_early_write_admission_or_exit
+fi
+
 start_installation_state_step "live.preflight-verified"
 run_live_preflight
 python3 /usr/local/lib/libertix/libertix_windows_sharing.py preflight "$INSTALLATION_PLAN_PATH"
@@ -270,7 +362,23 @@ ISO_WINDOWS_REL=$(windows_path_to_relative "$ISO_WINDOWS_PATH")
 ISO_SOURCE="/mnt/windows/$ISO_WINDOWS_REL"
 
 mount_windows_ro_with_retry "$WINDOWS_PART" /mnt/windows
-wait_for_iso_source_or_die "$ISO_SOURCE" "$ISO_WINDOWS_REL"
+if [ "$DISTRIBUTION_ID" = "nobara" ]; then
+    [ "$LIBERTIX_FIRMWARE_MODE" = "uefi" ] || die "Nobara requires UEFI/GPT firmware"
+    preflight_iso="${GASLUX_ISO_SOURCE_OVERRIDE:-$ISO_SOURCE}"
+    if [ -z "${GASLUX_ISO_SOURCE_OVERRIDE:-}" ]; then
+        wait_for_iso_source_or_die "$ISO_SOURCE" "$ISO_WINDOWS_REL"
+    fi
+    preflight_nobara_installer_iso_or_die \
+        "$preflight_iso" "$ISO_SHA256" "$DISTRIBUTION_ID" "$DISTRIBUTION_OS_RELEASE_ID" || \
+        die "Nobara installer ISO failed pre-write verification"
+else
+    wait_for_iso_source_or_die "$ISO_SOURCE" "$ISO_WINDOWS_REL"
+    # Windows has already created the owned staging partition. Before altering its
+    # geometry or filesystem, independently check the pinned ISO and payload.
+    preflight_legacy_installer_iso_or_die \
+        "$ISO_SOURCE" "$ISO_SHA256" "$DISTRIBUTION_ID" "$DISTRIBUTION_OS_RELEASE_ID" || \
+        die "installer ISO or Mint/Zorin payload failed pre-write verification"
+fi
 PASSWORD_HASH_WINDOWS_REL=$(windows_path_to_relative "$PASSWORD_HASH_WINDOWS_PATH")
 PASSWORD_HASH_SOURCE="/mnt/windows/$PASSWORD_HASH_WINDOWS_REL"
 [ -f "$PASSWORD_HASH_SOURCE" ] || die "protected account secret is missing from Windows"
@@ -285,12 +393,13 @@ export PASSWORD_HASH
 
 retire_account_secret_or_die() {
     local mountpoint="/mnt/libertix-account-secret-retirement"
-    local secret_path result=0
+    local secret_path result=0 ntfs_type="ntfs-3g"
 
+    command -v mount.ntfs-3g >/dev/null 2>&1 || ntfs_type="ntfs3"
     mkdir -p "$mountpoint"
     findmnt -rn -S "$WINDOWS_PART" | grep -q . && \
         die "Windows partition is already mounted during account secret retirement"
-    mount -t ntfs-3g -o rw "$WINDOWS_PART" "$mountpoint" || \
+    mount -t "$ntfs_type" -o rw "$WINDOWS_PART" "$mountpoint" || \
         die "Windows partition could not be mounted to retire the account secret"
 
     secret_path="$mountpoint/$PASSWORD_HASH_WINDOWS_REL"
@@ -384,55 +493,60 @@ mark "090-mount-target"
 run_logged mount "$NEW_PART" /mnt/target
 complete_installation_state_step "live.target-filesystem-created"
 
-mark "100-remount-windows-ro"
-start_installation_state_step "live.distribution-extracted"
-mount_windows_ro_with_retry "$WINDOWS_PART" /mnt/windows
-wait_for_iso_source_or_die "$ISO_SOURCE" "$ISO_WINDOWS_REL"
-mark "105-verify-installer-iso"
-echo "Verifying installer ISO integrity..."
-verify_file_sha256 "$ISO_SOURCE" "$ISO_SHA256" || \
-    die "installer ISO SHA-256 does not match the validated installation plan"
-
-echo "Mounting installer ISO from Windows workspace..."
-mark "110-loop-mount-installer-iso"
-run_logged mount -o loop,ro "$ISO_SOURCE" /mnt/iso
-distribution_rootfs="$(resolve_distribution_rootfs_or_die /mnt/iso)" || \
-    die "installer ISO does not expose one unambiguous squashfs root filesystem"
-assert_distribution_rootfs_compatible_or_die \
-    "$distribution_rootfs" "$DISTRIBUTION_OS_RELEASE_ID" || \
-    die "installer ISO payload is incompatible with the signed distribution plan"
-echo "Extracting system..."
-mark "120-unsquashfs"
-if command -v stdbuf >/dev/null 2>&1; then
-    run_logged stdbuf -oL -eL unsquashfs -f -d /mnt/target "$distribution_rootfs"
-else
-    run_logged unsquashfs -f -d /mnt/target "$distribution_rootfs"
-fi
-umount /mnt/iso
-umount /mnt/windows
-complete_installation_state_step "live.distribution-extracted"
-
-start_installation_state_step "target.system-configured"
-configure_target_system
-complete_installation_state_step "target.system-configured"
-
-start_installation_state_step "target.bootloader-installed"
-mark "140-install-bootloader"
-if [ "$LIBERTIX_FIRMWARE_MODE" = "bios" ]; then
-    echo "Preparing a durable MBR backup before installing GRUB..."
-    prepare_bios_mbr_backup_or_die || die "pre-GRUB MBR backup could not be persisted and verified"
-    BOOTLOADER_WRITE_STARTED=true
-    chroot /mnt/target grub-install --target=i386-pc --recheck "$WINDOWS_DISK"
-else
-    BOOTLOADER_WRITE_STARTED=true
-    echo "Installing signed UEFI bootloader..."
-    install_signed_uefi_bootloader_or_die
-
-    # In GPT, the boot flag means EFI System Partition. Keep it away from the
-    # Linux root partition; the real ESP is mounted at /boot/efi above.
+if [ "$DISTRIBUTION_ID" = "nobara" ]; then
+    install_nobara_target_and_bootloader_or_die
     verify_linux_partition_type_or_die
+else
+    mark "100-remount-windows-ro"
+    start_installation_state_step "live.distribution-extracted"
+    mount_windows_ro_with_retry "$WINDOWS_PART" /mnt/windows
+    wait_for_iso_source_or_die "$ISO_SOURCE" "$ISO_WINDOWS_REL"
+    mark "105-verify-installer-iso"
+    echo "Verifying installer ISO integrity..."
+    verify_file_sha256 "$ISO_SOURCE" "$ISO_SHA256" || \
+        die "installer ISO SHA-256 does not match the validated installation plan"
+
+    echo "Mounting installer ISO from Windows workspace..."
+    mark "110-loop-mount-installer-iso"
+    run_logged mount -o loop,ro "$ISO_SOURCE" /mnt/iso
+    distribution_rootfs="$(resolve_distribution_rootfs_or_die /mnt/iso)" || \
+        die "installer ISO does not expose one unambiguous squashfs root filesystem"
+    assert_distribution_rootfs_compatible_or_die \
+        "$distribution_rootfs" "$DISTRIBUTION_OS_RELEASE_ID" || \
+        die "installer ISO payload is incompatible with the signed distribution plan"
+    echo "Extracting system..."
+    mark "120-unsquashfs"
+    if command -v stdbuf >/dev/null 2>&1; then
+        run_logged stdbuf -oL -eL unsquashfs -f -d /mnt/target "$distribution_rootfs"
+    else
+        run_logged unsquashfs -f -d /mnt/target "$distribution_rootfs"
+    fi
+    umount /mnt/iso
+    umount /mnt/windows
+    complete_installation_state_step "live.distribution-extracted"
+
+    start_installation_state_step "target.system-configured"
+    configure_target_system
+    complete_installation_state_step "target.system-configured"
+
+    start_installation_state_step "target.bootloader-installed"
+    mark "140-install-bootloader"
+    if [ "$LIBERTIX_FIRMWARE_MODE" = "bios" ]; then
+        echo "Preparing a durable MBR backup before installing GRUB..."
+        prepare_bios_mbr_backup_or_die || die "pre-GRUB MBR backup could not be persisted and verified"
+        BOOTLOADER_WRITE_STARTED=true
+        chroot /mnt/target grub-install --target=i386-pc --recheck "$WINDOWS_DISK"
+    else
+        BOOTLOADER_WRITE_STARTED=true
+        echo "Installing signed UEFI bootloader..."
+        install_signed_uefi_bootloader_or_die
+
+        # In GPT, the boot flag means EFI System Partition. Keep it away from the
+        # Linux root partition; the real ESP is mounted at /boot/efi above.
+        verify_linux_partition_type_or_die
+    fi
+    complete_installation_state_step "target.bootloader-installed"
 fi
-complete_installation_state_step "target.bootloader-installed"
 
 unmount_target_system || die "target filesystem could not be released before final verification"
 
