@@ -44,6 +44,15 @@ def probe_cachyos(
         allowed_modes=BOOTLOADERS,
         require_secure_boot_disabled=True,
     )
+    # Diagnostic labels only: this ISO probe collects no root/ESP backing evidence.
+    result["labStorageSafety"] = {
+        "status": "ROOT_ESP_DISPOSABILITY_UNPROVEN",
+        "evidenceDerived": False,
+        "rootBackingDisposableVerified": False,
+        "espBackingDisposableVerified": False,
+        "rootEspSameDisposableDiskVerified": False,
+        "writerAuthorized": False,
+    }
     result["archisoHandoffVerified"] = False
     result["pacstrapVerified"] = False
     if archiso_metadata is not None:
