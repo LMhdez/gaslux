@@ -610,12 +610,18 @@ Enforcement remains `UNVERIFIED` until a `gaslux-q4os-live.yml` run with this fi
 | Control, Secure Boot off | PASS | same tampered bytes on key-less VARS: `starting Boot0002` |
 | Enforcement | `VERIFIED-BY-HOST-NEGATIVE-CONTROL` | All three outcomes come from host-read firmware serial output of VMs the host launched |
 | Observation retrieval and binding | PASS | `observationSha256` `ff15c7c2...` equals the canonical digest of the retrieved observation. Candidate, media, firmware-configuration and transaction match. The observer reads `secureBootEnabled=true` and `setupMode=false` from the EFI global variables: raw SHA-256 values are `sha256(0x01)` and `sha256(0x00)`, and `MokListRT`/`MokListXRT` are now non-empty |
-| Full AC06 verifier | REJECTED (expected) | `trusted host report lacks the owned image chain`; `artifactsVerified=false` |
+| Observer chain verification | NOT RUN | `evidence.chain.status=not-run`, `reason=chain_artifacts_missing`: the lab invocation omitted the required `--mok-manager`, so the shim/GRUB/MokManager chain verifier never ran; `artifactsVerified=false` |
+| Full AC06 verifier | REJECTED (expected) | `trusted host report lacks the owned image chain`. This is a separate admission gate on the host report, distinct from the observer chain verification that did not run |
 
 Limits:
-- Enforcement is proven for this firmware configuration on the Q4OS ISO's own signed loader. The guest-reported `SecureBoot=1` on the installed target shows the same VARS configuration was used, but this run does not prove which binaries phase 2 loaded.
+- Enforcement is proven for this firmware configuration on the Q4OS ISO's own signed loader.
+  - The VARS identity comes from the host, not the guest. The host launched every VM with the pinned CODE image, and phases 2 and 3 and the Secure Boot controls used the host-made copy `nvram-secure.fd` of the pinned Secure Boot VARS template. The template SHA-256 `42ca3d90...` is in the firmware receipt and `firmwareConfigurationSha256`. The control records the hash of the copy it used, `6f89cad0...` (`nvram-secure.fd` after `virt-fw-vars` copied only the installed `Boot####`/`BootOrder` entries into it, before phase 2).
+  - The guest-reported `SecureBoot=1` is consistent with that configuration, but it does not establish which VARS image was used.
+  - This run does not prove which binaries phase 2 loaded.
 - The transaction ID is a lab value, not a product `host_transaction_binding`.
-- `artifactsVerified=false`: the observer queries `linux-image-amd64`, while the lab uses `linux-image-cloud-amd64`, and the lab provides no owned-image chain.
+- `artifactsVerified=false`. Chain verification never ran (`chain_artifacts_missing`), because the lab observer invocation passed `--shim` and `--grub` but not `--mok-manager`. The follow-up commit passes `/boot/efi/EFI/Gaslux-Q4OS/mmx64.efi`, which phase 1 of this run copied into the owned directory.
+  - Kernel signature verification may still report `kernel-unverified`, because the invocation supplies no Debian vendor certificate.
+  - The observer also queries `linux-image-amd64`, while the lab uses `linux-image-cloud-amd64`.
 - AC06 product admission end to end remains unproven, and Q4OS stays outside the stable catalog.
 
 ## PR state
