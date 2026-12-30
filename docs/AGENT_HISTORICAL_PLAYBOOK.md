@@ -18,6 +18,34 @@ Responsáveis: Orquestrador/Prompt Engineer corrige instruções e dependências
 
 **Critério de conclusão:** se uma decisão alterou o estado documentado, atualizar e verificar o documento antes de declarar sucesso; quando não se alterou nenhuma conclusão, uma revalidação não exige reescrita artificial. Se faltar capacidade ou acesso, indicar o ficheiro desatualizado e o bloqueio concreto. Não inventar uma atualização automática agendada: este dever é executado pelos agentes em cada evento relevante. Ver [AGENTS.md](../AGENTS.md) e [AI_POLICY.md](../AI_POLICY.md).
 
+## Revalidação de merges e evidência — 2026-12-25 09:45 UTC
+
+- Heads revalidados: `dev@803d6acaf51f865fb7facf252107acf81486aa18`,
+  `main@e4095d4bcc4238fe0c82618256757f93ed21447c`. Os merges #641
+  (`60840735d0527bc3381b1c6775d473ab349208b0`), #643
+  (`eb25595b7182b525898435bdbc860a23806f4985`) e #645
+  (`e98ab45fa8d41ac81283336002a38bcbd365faaf`) foram verificados como
+  ancestrais do `dev` atual. #641 teve 11/11 checks SUCCESS; o merge
+  concorrente #643 teve 10 SUCCESS e um check observer SKIPPED; a limpeza
+  documental/identitária #645 teve 11/11 SUCCESS. São rollups das PRs, não
+  provas de boot ou de CI global pós-merge. Ver o
+  [índice de evidência CI/VM](CI_VM_EVIDENCE_INDEX.md).
+- #619 permanece aberto em `cf847b118bdbd41132702e9515bf21a38ccfb2a4`.
+  [Run 51763303287](https://github.com/LMhdez/gaslux/actions/runs/51763303287)
+  passou 19 testes de contrato no código `f69038b5`; matriz e preflight VM
+  foram skipped. A observação QMP local/sintética não atesta guest real.
+- #605 permanece aberto em `69c07bc1a1ee0d33cd6d5ae876739fae8358e316`.
+  O [run PR 51764949029](https://github.com/LMhdez/gaslux/actions/runs/51764949029)
+  corresponde ao código `b7c1bee1`, não ao HEAD documental posterior; no
+  contexto do merge sintético `430ce85e`, os blobs de proxy/test/workflow
+  permanecem iguais entre `b7c1bee1` e `69c07bc1`. Resultados limitados: 85
+  testes (1 skipped) e 3 testes (1 skipped).
+  OpenCode foi exercitado localmente com cenário sintético; não houve
+  inferência Qwen nem demonstração de recuperação/boot. A mudança posterior
+  foi somente documentação de evidência/atribuição.
+- Nenhum AC foi promovido a PASS por estes eventos. Preservam-se os limites
+  de evidência e os snapshots históricos acima.
+
 ## NOBARA-612-DEV-INTEGRATION-01 — integração verificada em 24-12-2026 UTC
 
 - A [PR #612](https://github.com/LMhdez/gaslux/pull/612) foi integrada em `dev` pelo método `merge`, sem bypass, a partir do HEAD `1123ede00dde91ed0bf248c313506834ad0c1a7d` e do `dev` anterior `6420463b88dca15ce8442049f749ffcfc0e461e5`. O merge commit é [`ee7f4c3b51d69f5de5a1f35b6a9a589799f22f23`](https://github.com/LMhdez/gaslux/commit/ee7f4c3b51d69f5de5a1f35b6a9a589799f22f23), com esses dois pais.

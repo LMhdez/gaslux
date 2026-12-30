@@ -2,6 +2,42 @@
 
 > Inventário de referência: 2026-11-22 UTC. Obtido por inspeção dos **19 workflows existentes em dev** e de YAMLs referenciados nas PRs históricas/abertas. Não é uma garantia de execução recente, nem um inventário completo de todas as branches antigas. Para cada trabalho, ler o YAML **no HEAD exato da PR** e os scripts chamados; vários títulos mencionam QEMU sem executar um guest.
 
+## Revalidação dos eventos — 2026-12-25 09:45 UTC
+
+Os merges nomeados estão presentes no `dev` revalidado
+`803d6acaf51f865fb7facf252107acf81486aa18`. As verificações a seguir são os
+rollups das PRs, não afirmações de CI pós-merge: [#641](https://github.com/LMhdez/gaslux/pull/641)
+integrou `60840735d0527bc3381b1c6775d473ab349208b0` com 11/11 checks SUCCESS;
+[#643](https://github.com/LMhdez/gaslux/pull/643) integrou
+`eb25595b7182b525898435bdbc860a23806f4985` com 10 SUCCESS e
+`observer-qemu-required` SKIPPED; [#645](https://github.com/LMhdez/gaslux/pull/645)
+integrou `e98ab45fa8d41ac81283336002a38bcbd365faaf` com 11/11 SUCCESS.
+Nenhum destes rollups prova boot de guest ou regressão global.
+
+[#619](https://github.com/LMhdez/gaslux/pull/619) no head
+`cf847b118bdbd41132702e9515bf21a38ccfb2a4` tem
+[run 51763303287](https://github.com/LMhdez/gaslux/actions/runs/51763303287),
+que concluiu com sucesso 19 testes de contrato no código
+`f69038b57703637c8f03b9ad433cd8b42697867c`. `plan_matrix` e `vm_preflight`
+foram skipped. A evidência QMP local/sintética não observa um guest real; não
+houve VM nem prova de boot, instalação ou recuperação.
+
+[#605](https://github.com/LMhdez/gaslux/pull/605) avançou de
+`b7c1bee1c84ccf15c5af1329f211ed547ea049cc` para
+`69c07bc1a1ee0d33cd6d5ae876739fae8358e316` apenas com documentação de
+evidência/atribuição. O
+[run PR 51764949029](https://github.com/LMhdez/gaslux/actions/runs/51764949029)
+é do code HEAD `b7c1bee1`, associado ao merge sintético
+`430ce85e37ef1f44dfb191ac5bf9109ac53d877b`. Os blobs do proxy
+(`auto_tests/tools/gaslux_vm_lifecycle_runner.py`), do teste
+(`auto_tests/tests/test_gaslux_vm_lifecycle_runner.py`) e do workflow
+(`.github/workflows/gaslux-agent-lifecycle-research.yml`) são idênticos entre
+`b7c1bee1` e o HEAD atual `69c07bc1`; os resultados reportados são 85 testes
+(1 skipped) mais 3 testes (1 skipped). Não é run do head documental
+`69c07bc1`. O exercício OpenCode foi local e sintético, não uma execução real
+do modelo; não houve execução Qwen. Nenhum destes dados prova recuperação de
+ponta a ponta ou boot.
+
 ## #259 — laboratório swtpm isolado, sem guest (2026-12-25 UTC)
 
 **Finding #365 — 2026-12-25 08:00 UTC, detalhe 08:04 UTC:** a [revisão Safety](https://github.com/LMhdez/gaslux/pull/365#issuecomment-8060418349) do head draft `fed90d3c4d9725cc38a249c452e800bcbe540f00` encontrou MEDIUM no publisher privilegiado: a verificação do blob alvo não vincula commit, parent e diff completo da branch proposta; uma atualização concorrente pode alterar o conteúdo de uma draft atribuída ao bot. A API de criação da PR usa o nome da branch sem precondição de SHA exato; não existe correção deste finding no head revisto. #365 não está integrada; correção fail-closed e testes adversariais estão pendentes. Não é aprovação formal nem execução de publicação.
