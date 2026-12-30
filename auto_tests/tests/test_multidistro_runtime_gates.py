@@ -67,6 +67,38 @@ class MultidistroRuntimeGateTests(unittest.TestCase):
         self.assertIn("    debian-squashfs)\n", script)
         self.assertNotIn("debian-squashfs|q4os-native|system76)", script)
 
+    def test_packaged_runtime_never_dispatches_q4os_native_executor(self) -> None:
+        script = (LIVE_DIR / "libertix-install-main.sh").read_text(encoding="utf-8")
+        admission_start = script.index('case "$INSTALL_BACKEND" in')
+        admission = script[admission_start:].split("\nesac", 1)[0] + "\nesac\n"
+        self.assertLess(admission_start, script.index("cleanup_windows_live_boot_artifacts\n"))
+        self.assertIn("    q4os-native)\n        die ", admission)
+        # The direct lab adapter stays available; the packaged Debian runtime must not source it.
+        self.assertNotIn("GASLUX_DISPOSABLE_VM", script)
+        self.assertNotIn("gaslux-q4os-install.sh", script)
+        self.assertNotIn("install_q4os_target_and_bootloader_or_die", script)
+
+        bash_bin = shutil.which("bash")
+        if bash_bin is None:
+            self.skipTest("Bash is required to exercise the admission gate")
+        for firmware in ("uefi", "bios"):
+            with self.subTest(firmware=firmware):
+                result = subprocess.run(
+                    [bash_bin, "--noprofile", "--norc", "-s"],
+                    input=(
+                        "set -u\ndie() { printf 'DENIED: %s\\n' \"$*\"; exit 7; }\n"
+                        "INSTALL_BACKEND=q4os-native\nDISTRIBUTION_ID=q4os\n"
+                        f"INSTALL_FIRMWARE_LAYOUT=x\nLIBERTIX_FIRMWARE_MODE={firmware}\n"
+                        "GASLUX_DISPOSABLE_VM=I_ACCEPT_DISPOSABLE_VM_ONLY\n"
+                        + admission
+                        + "printf 'reached destructive steps\\n'\n"
+                    ),
+                    capture_output=True, text=True, check=False,
+                )
+                self.assertEqual(result.returncode, 7, result.stderr)
+                self.assertIn("DENIED: Q4OS native", result.stdout)
+                self.assertNotIn("reached destructive steps", result.stdout)
+
     def test_release_757_01_consumer_gate_precedes_publication(self) -> None:
         wf = yaml.safe_load(
             (REPO_ROOT / ".github" / "workflows" / "gaslux-release-metadata.yml").read_text(
