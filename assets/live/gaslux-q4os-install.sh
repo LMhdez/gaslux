@@ -90,7 +90,7 @@ rollback_q4os_efi_or_die() {
         nvram_before="$(efibootmgr -v 2>/dev/null || true)"
         matched_nums="$(printf '%s\n' "$nvram_before" | python3 "$bootentries_py" \
             --description "$Q4OS_BOOT_DESC" \
-            --loader-path "$Q4OS_BOOT_LOADER" \
+            --loader-path "$owner_loader" \
             --partition-number "$owner_esp_num" \
             --partition-guid "$owner_esp_guid" || true)"
         if printf '%s\n' "$matched_nums" | grep -Fxqi "$owner_bootnum"; then
