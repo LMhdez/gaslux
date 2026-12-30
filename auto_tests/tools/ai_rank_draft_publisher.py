@@ -160,14 +160,18 @@ def main() -> None:
     if request_json("GET", f"/git/ref/heads/{branch}", allow_missing=True):
         raise RuntimeError(f"Proposal branch {branch} already exists; inspect branch and PR")
 
-    request_json(
-        "POST",
-        "/git/refs",
-        {
-            "ref": f"refs/heads/{branch}",
-            "sha": sha,
-        },
-    )
+    try:
+        request_json(
+            "POST",
+            "/git/refs",
+            {
+                "ref": f"refs/heads/{branch}",
+                "sha": sha,
+            },
+        )
+    except Exception:
+        print(f"Branch creation failed or was uncertain; inspect proposal branch {branch} manually")
+        raise
     try:
         update = request_json(
             "PUT",
