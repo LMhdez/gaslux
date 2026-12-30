@@ -107,6 +107,8 @@ def test_valid_lab_signed_context_is_explicitly_non_installable(bound):
 @pytest.mark.parametrize(
     "distro,backend,layout,root,esp",
     [
+        ("cachyos", "archiso-cachyos", "uefi/gpt", "ext4", "ABCD-1234"),
+        ("cachyos", "archiso-cachyos", "bios/mbr", "ext4", "none"),
         ("popos", "system76", "uefi/gpt", "ext4", "ABCD-1234"),
         ("q4os", "q4os-native", "bios/mbr", "ext4", "none"),
         ("bazzite", "fedora-atomic", "uefi/gpt", "btrfs", "ABCD-1234"),
@@ -208,3 +210,38 @@ def test_bazzite_mbr_rejected_even_with_valid_signature(bound):
     bound["write"](p)
     with pytest.raises(CandidateHandoffError, match="Invalid or unauthenticated"):
         check(bound)
+
+
+def test_supervisor_zorin_lifecycle_truth_table():
+    from gaslux_candidate_handoff import assess_zorin_lifecycle
+
+    fn = assess_zorin_lifecycle
+    gates = (
+        "source-authenticity",
+        "windows-preflight",
+        "install",
+        "linux-first-boot",
+        "windows-return",
+        "linux-update-reboot",
+        "uninstall-windows-integrity",
+        "fault-injection-rollback",
+    )
+    for mask in range(1 << len(gates)):
+        evidence = {gate: bool(mask & (1 << i)) for i, gate in enumerate(gates)}
+        before = dict(evidence)
+        result = fn(evidence)
+        assert evidence == before
+        assert result == {
+            "backend": "zorin",
+            "missingGates": sorted(gate for gate in gates if not evidence[gate]),
+            "installationAuthorized": False,
+            "releaseEligible": False,
+        }
+        assert result["installationAuthorized"] is False
+        assert result["releaseEligible"] is False
+    for value in (None, 0, 1, "true", [], {}):
+        result = fn(dict.fromkeys(gates, value))
+        assert result["missingGates"] == sorted(gates)
+        assert result["installationAuthorized"] is False
+        assert result["releaseEligible"] is False
+    assert fn({})["missingGates"] == sorted(gates)

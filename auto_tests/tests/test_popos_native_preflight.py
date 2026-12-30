@@ -78,3 +78,38 @@ def test_non_shared_encryption_is_still_not_authorized(media):
     media["windows_shared_disk"] = False
     media["full_disk_encryption"] = True
     assert probe_popos(**media)["installationAuthorized"] is False
+
+
+def test_supervisor_popos_lifecycle_truth_table():
+    from gaslux_popos_preflight import assess_popos_lifecycle
+
+    fn = assess_popos_lifecycle
+    gates = (
+        "source-authenticity",
+        "windows-preflight",
+        "install",
+        "linux-first-boot",
+        "windows-return",
+        "linux-update-reboot",
+        "uninstall-windows-integrity",
+        "fault-injection-rollback",
+    )
+    for mask in range(1 << len(gates)):
+        evidence = {gate: bool(mask & (1 << i)) for i, gate in enumerate(gates)}
+        before = dict(evidence)
+        result = fn(evidence)
+        assert evidence == before
+        assert result == {
+            "backend": "popos",
+            "missingGates": sorted(gate for gate in gates if not evidence[gate]),
+            "installationAuthorized": False,
+            "releaseEligible": False,
+        }
+        assert result["installationAuthorized"] is False
+        assert result["releaseEligible"] is False
+    for value in (None, 0, 1, "true", [], {}):
+        result = fn(dict.fromkeys(gates, value))
+        assert result["missingGates"] == sorted(gates)
+        assert result["installationAuthorized"] is False
+        assert result["releaseEligible"] is False
+    assert fn({})["missingGates"] == sorted(gates)

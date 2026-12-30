@@ -14,8 +14,10 @@ on:
       - 'assets/live/configure-target-main.sh'
       - 'assets/live/gaslux_candidate_handoff.py'
       - 'assets/live/gaslux_candidate_target_audit.py'
+      - 'assets/live/gaslux_backend_provisioning.py'
       - 'auto_tests/tests/test_candidate_handoff.py'
       - 'auto_tests/tests/test_candidate_target_audit.py'
+      - 'auto_tests/tests/test_backend_provisioning.py'
       - 'assets/live/gaslux_*probe.py'
       - 'assets/live/gaslux_*preflight.py'
       - 'auto_tests/tests/test_*preflight.py'
@@ -42,8 +44,8 @@ jobs:
         run: |
           bash -n assets/live/configure-target-main.sh
           shopt -s nullglob
-          sources=(assets/live/gaslux_lab_media_probe.py assets/live/gaslux_candidate_handoff.py assets/live/gaslux_candidate_target_audit.py assets/live/gaslux_*preflight.py)
-          tests=(auto_tests/tests/test_lab_media_probe.py auto_tests/tests/test_candidate_handoff.py auto_tests/tests/test_candidate_target_audit.py auto_tests/tests/test_*preflight.py)
+          sources=(assets/live/gaslux_lab_media_probe.py assets/live/gaslux_candidate_handoff.py assets/live/gaslux_candidate_target_audit.py assets/live/gaslux_backend_provisioning.py assets/live/gaslux_*preflight.py)
+          tests=(auto_tests/tests/test_lab_media_probe.py auto_tests/tests/test_candidate_handoff.py auto_tests/tests/test_candidate_target_audit.py auto_tests/tests/test_backend_provisioning.py auto_tests/tests/test_*preflight.py)
           python -m compileall -q "${sources[@]}" "${tests[@]}"
           python -m ruff check --config auto_tests/pyproject.toml "${sources[@]}" "${tests[@]}"
           python -m ruff format --check --config auto_tests/pyproject.toml "${sources[@]}" "${tests[@]}"

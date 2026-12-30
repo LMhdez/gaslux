@@ -1,15 +1,16 @@
 # GASLUX-ZORIN — Synthetic write-set and recovery (DENY_NO_WRITER)
 
-This is a READ-ONLY laboratory, dependent on Zorin PR #264. No Ubiquity,
-GRUB, QEMU, physical disk, Windows disk, ESP or NVRAM writer is invoked.
+This is a READ-ONLY laboratory. Its historical source depended on Zorin
+PR #264; the current local candidate does not include that ancestry. No
+Ubiquity, GRUB, QEMU, physical disk, Windows disk, ESP or NVRAM writer is invoked.
 
 ## Reused contracts
 
-The GPT reader is imported UNMODIFIED from Safety PR #265 at the immutable
-commit 8ed912c6934c33354b0a814201c7217043bd0197.
-CI uses a separate sparse checkout of that exact commit and verifies its SHA.
-There is no second GPT parser in this PR. The provenance policy of Safety #267
-and Observer #259/#272 remain dependencies; neither is changed.
+The historical source imported the GPT reader from Safety PR #265 at commit
+`8ed912c6934c33354b0a814201c7217043bd0197` and used a separate pinned CI
+checkout. The current local candidate imports the canonical dev reader at
+`assets/live/libertix_disk_identity_gate.py`; it has no second GPT parser.
+Safety provenance and independent Observer authority remain unproven gates.
 
 The Mint #271 A/B checkpoint implementation is the reference design for
 separate-copy identity and validation. Mint's actual QCOW2/qemu-img restoration
@@ -71,6 +72,10 @@ hash comparison and replacement of only the owned trial file. ENOSPC and
 invalid checkpoint injections MUST fail, leaving unrelated transaction
 canaries intact. The baseline and checkpoint are not hardlinked.
 
+The verifier test intercepts writable opens, common filesystem mutations and
+process launches on one successful and one rejected path. This is a bounded
+regression guard, not a sandbox or proof about every execution path or library.
+
 A synthetic ESP directory is a surrogate path inventory, NOT a parsed FAT32
 image. The RAW ESP partition is separately protected byte-for-byte. The
 receipt and checkpoint SHA-256 are laboratory pins, NOT externally attested
@@ -93,4 +98,6 @@ remain unclaimed.
 
 ## Integração isolada no dev (2026-11-22 UTC)
 
-A dependência acima de #264 descreve a origem histórica dos testes, **não** a nova base de integração. A branch `integration/zorin-277-281-fd-nowriter-dev-20261122` copia apenas o verificador sintético, o respetivo schema, dois conjuntos de testes e documentação, partindo de `dev` no commit `8e68a475d6397ba8fef2e0f9f83758545e202a5f`. Não incorpora #264, código de instalação, controlador Observer #259 nem permissões de escrita. O parser GPT executável é o canónico já integrado em `dev` por #307. A integração continua dependente de CI da nova branch e de revisão Safety independente; nenhum resultado anterior justifica promover o backend a estável.
+A composição original da branch `integration/zorin-277-281-fd-nowriter-dev-20261122` partiu do então `dev` `8e68a475d6397ba8fef2e0f9f83758545e202a5f`. O candidato local preparado em 24-12-2026 usa o `dev` `40436377e11b5f5f6cc436e774319204e26bf88f` e inclui os testes Observer de #331. Não incorpora #264, alterações de runtime de instalação, controlador Observer #259 nem permissões de escrita. O parser GPT executável é o canónico integrado em `dev`.
+
+O [run histórico #45030297731](https://github.com/LMhdez/gaslux/actions/runs/45030297731) passou no HEAD #328 `f801d762a285b6a7b65d8f460cb857c1216909cf`; **não valida o candidato local**. São necessários checks da composição exata e revisão Safety independente; nenhum resultado anterior justifica promover o backend a estável.
