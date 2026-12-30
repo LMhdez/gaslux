@@ -586,6 +586,7 @@ def request_windows_collector_phase(
     servicing_extension_s: float = 180.0,
     request_ack_timeout_s: float | None = None,
     operation_idle_timeout_s: float | None = None,
+    public_diagnostics: dict[str, Any] | None = None,
 ) -> None:
     if phase not in {"baseline", "return", "post_uninstall"} or not RUN_ID_RE.fullmatch(run_id):
         raise HarnessError("Invalid Windows collector phase or run ID")
@@ -615,6 +616,23 @@ def request_windows_collector_phase(
         "return": "GASLUX_WINDOWS_RETURN_OK",
         "post_uninstall": "GASLUX_WINDOWS_UNINSTALL_OK",
     }[phase]
+    public_product_stages = {
+        "compatibility-running", "compatibility-passed",
+        "configuration-distribution-applied", "configuration-disk-size-applied",
+        "configuration-sharing-applied", "configuration-account-applied",
+        "warning-ready", "checkpoint-required", "installation-started", "reboot-ready",
+    }
+    public_uefi_stages = {
+        "secure-boot", "windows-decryption-start", "windows-decryption-complete",
+        "live-iso-download", "installer-iso-download", "installer-iso-ready",
+        "staging-partition", "live-iso-copy", "temporary-boot", "complete",
+    }
+
+    def report_progress(marker: str, kind: str, **fields: Any) -> None:
+        if public_diagnostics is not None:
+            public_diagnostics["last_accepted_progress"] = {"kind": kind, **fields}
+        if on_progress is not None:
+            on_progress(marker)
 
     def _read_rest_of_line(offset: int, max_wait: float) -> tuple[bytes, int]:
         if not hasattr(console, "read_until_after"):
@@ -639,6 +657,8 @@ def request_windows_collector_phase(
         op_prefix = b"GASLUX_COLLECTOR_OP="
         read_prefix = b"GASLUX_COLLECTOR_READ="
         stage_prefix = b"GASLUX_PRODUCT_STAGE="
+        installation_start_ack = b"GASLUX_PRODUCT_STAGE_ACK_CONSUMED=installation-started"
+        stage_ack_tokens = (installation_start_ack + b"\n", installation_start_ack + b"\r\n")
         ledger_prefix = b"GASLUX_PRODUCT_LEDGER="
         bytes_prefix = b"GASLUX_PRODUCT_BYTES="
         prod_hb_prefix = b"GASLUX_PRODUCT_HEARTBEAT="
@@ -657,6 +677,8 @@ def request_windows_collector_phase(
                 bytes_prefix,
                 prod_hb_prefix,
             ])
+            if public_diagnostics is not None:
+                tokens.extend(stage_ack_tokens)
         offset = start_offset
         has_cursor = hasattr(console, "read_until_after")
         exec_started = time.monotonic()
@@ -738,8 +760,13 @@ def request_windows_collector_phase(
                     raise HarnessError(f"Duplicate Windows collector ACK for {phase}:{run_id}")
                 ack_seen = True
                 last_progress_time = time.monotonic()
-                if on_progress is not None:
-                    on_progress(f"collector_ack:{phase}")
+                report_progress(f"collector_ack:{phase}", "collector_ack")
+                continue
+            if track_execution and matched in stage_ack_tokens:
+                if (phase == "baseline" and ack_seen and last_product_stage == "installation-started"
+                        and public_diagnostics is not None):
+                    # This witness does not acknowledge the collector or extend the watchdog.
+                    public_diagnostics["installation_started_ack_consumed"] = True
                 continue
             if track_execution and matched in (op_prefix, read_prefix, stage_prefix, ledger_prefix, bytes_prefix, prod_hb_prefix):
                 rest, offset = _read_rest_of_line(offset, max(0.0, deadline - time.monotonic()))
@@ -761,8 +788,7 @@ def request_windows_collector_phase(
                     seen_ops.add(val)
                     last_guest_op = val
                     last_progress_time = time.monotonic()
-                    if on_progress is not None:
-                        on_progress(f"collector_op:{val}")
+                    report_progress(f"collector_op:{val}", "collector_op")
                 elif matched == read_prefix:
                     if not val.startswith(f"{phase}/") or val in seen_reads:
                         raise HarnessError(
@@ -771,8 +797,7 @@ def request_windows_collector_phase(
                     seen_reads.add(val)
                     last_guest_op = val
                     last_progress_time = time.monotonic()
-                    if on_progress is not None:
-                        on_progress(f"collector_read:{val}")
+                    report_progress(f"collector_read:{val}", "collector_read")
                 elif matched == stage_prefix:
                     if phase != "baseline" or not val or val in seen_stages:
                         raise HarnessError(
@@ -782,8 +807,8 @@ def request_windows_collector_phase(
                     last_product_stage = val
                     last_guest_op = f"product:{val}"
                     last_progress_time = time.monotonic()
-                    if on_progress is not None:
-                        on_progress(f"product_stage:{val}")
+                    report_progress(f"product_stage:{val}", "product_stage",
+                                    stage=val if val in public_product_stages else None)
                 elif matched == ledger_prefix:
                     if phase != "baseline":
                         raise HarnessError(
@@ -802,8 +827,10 @@ def request_windows_collector_phase(
                     last_ledger_rev = rev_num
                     last_guest_op = f"ledger:{m_led.group(2)}:{m_led.group(3)}%"
                     last_progress_time = time.monotonic()
-                    if on_progress is not None:
-                        on_progress(f"product_ledger:rev={rev_num}:{m_led.group(2)}:{m_led.group(3)}%")
+                    stage = m_led.group(2)
+                    report_progress(f"product_ledger:rev={rev_num}:{stage}:{m_led.group(3)}%",
+                                    "product_ledger", revision=rev_num,
+                                    stage=stage if stage in public_uefi_stages else None)
                 elif matched == bytes_prefix:
                     if phase != "baseline":
                         raise HarnessError(
@@ -822,8 +849,9 @@ def request_windows_collector_phase(
                     last_download_bytes = byte_count
                     last_guest_op = f"download:{m_bytes.group(3)}:{byte_count}"
                     last_progress_time = time.monotonic()
-                    if on_progress is not None:
-                        on_progress(f"product_bytes:{byte_count}")
+                    stage = m_bytes.group(3)
+                    report_progress(f"product_bytes:{byte_count}", "product_bytes", bytes=byte_count,
+                                    stage=stage if stage in public_uefi_stages else None)
                 continue
             if allow_firstboot_settle and matched == servicing_prefix:
                 # Consume full line when cursor-capable so the same line can never re-match.
@@ -3551,6 +3579,9 @@ def _run_lifecycle(args: argparse.Namespace, progress: LifecycleProgress) -> dic
             matched: list[str] = []
             missing = list(phase.default_markers)
             qmp_error: str | None = None
+            windows_progress: dict[str, Any] | None = (
+                {} if coordinated_phase == "baseline" else None
+            )
             driver_info: dict[str, Any] = {}
             screendump_path: str | None = None
 
@@ -3974,6 +4005,7 @@ def _run_lifecycle(args: argparse.Namespace, progress: LifecycleProgress) -> dic
                                     qmp_reset_probe=lambda: _drain_qmp_reset_count(monitor),
                                     request_ack_timeout_s=min(60.0, float(phase_timeout)),
                                     operation_idle_timeout_s=min(720.0, float(phase_timeout)),
+                                    public_diagnostics=windows_progress,
                                 )
                             matched_all, matched, missing = wait_for_serial_markers(
                                 serial_log,
@@ -4285,6 +4317,7 @@ def _run_lifecycle(args: argparse.Namespace, progress: LifecycleProgress) -> dic
                         "offline_error": offline_error,
                         "windows_identity_observation": identity_observation,
                         "windows_identity_error": identity_error,
+                        "windows_progress": windows_progress,
                     } if windows else {}),
                     **({"clean_shutdown_verified": matched_all and shutdown_event is not None,
                         "qmp_shutdown_event": shutdown_event,

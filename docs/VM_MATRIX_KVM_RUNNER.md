@@ -1883,3 +1883,33 @@ Later #773 results masked it when the second suite exited successfully.
 The revised test advances a fake clock during serial reads and checks that
 the heartbeat extends the startup wait only to the overall cap. No runtime
 deadline, servicing budget or authority changes.
+
+### Protected Mint Windows-preparation diagnostics (2026-12-30 UTC)
+
+For the Mint / Windows 11 UEFI/GPT protected job, [baseline run 52632635771](https://github.com/LMhdez/gaslux/actions/runs/52632635771)
+(`955f7c1c206d1e007c917a8b174b1175a57246e6`) and
+[FULL run 52642381570](https://github.com/LMhdez/gaslux/actions/runs/52642381570)
+(`d6bc1a8075dbfe5ad3b132c93e45267e52587caa`) reached `reboot-ready` about 258
+and 334 seconds after `installation-started`. The latter failed offline
+product provenance. [FULL run 52649430331](https://github.com/LMhdez/gaslux/actions/runs/52649430331/artifacts/18199938891)
+(same source SHA) stopped after 720 seconds without qualifying progress after
+`installation-started`; it did not measure the guest mini-ISO. All three
+confirmed KVM. Neither FULL run entered Linux, and the later stall's cause
+is unknown.
+
+The collector now binds telemetry to both the plan ID and the nested
+`runtime.recoveryRunId`. It observes only increasing ledger revisions and
+increasing size of the exact UEFI mini-ISO in the transaction's `live-media`
+directory, not the shared downloads directory. The Windows product publishes
+a best-effort transaction- and sequence-bound diagnostic after consuming the
+`installation-started` ACK. The public receipt exposes that witness, the last
+accepted progress kind and allowlisted metadata, with the existing QMP KVM
+confirmation. An absent witness is unknown, not a failed ACK. The witness
+does not refresh idle time or replace the existing `reboot-ready` ACK. None
+of these fields grants installation or recovery authority.
+
+The change does not modify timeout values, firmware support, signed media
+validation, rollback or the baseline/FULL acceptance predicates. Local
+fixtures exercise the collector and host watchdog, not a protected guest.
+Any later protected run needs a newly built, SHA-bound product and matching
+signed dev media for its source; no such run was dispatched for this change.

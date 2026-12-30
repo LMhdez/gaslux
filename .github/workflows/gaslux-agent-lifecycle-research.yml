@@ -1326,6 +1326,8 @@ jobs:
               status,
               distro,
               firmware,
+              qemu_accel,
+              qemu_accel_confirmed,
               full_lifecycle_verified,
               network_isolation_verified,
               pre_linux_checkpoint_blocker,
@@ -1345,7 +1347,7 @@ jobs:
               phases: [.phases[] | {
                 phase, executed, verified, skip_reason, missing_markers,
                 failure_diagnosis, exit_code, elapsed_seconds, qmp_error,
-                windows_identity_error, offline_error, offline_bcd_sha256
+                windows_identity_error, offline_error, offline_bcd_sha256, windows_progress
               }]
             }' evidence/lifecycle-receipt.json || true
           else
@@ -1384,7 +1386,15 @@ jobs:
               windows_install_log_sha256, installer_mini_iso_sha256,
               installer_mini_iso_source_commit, ack_consumed, product_exit_code
             }),
-            phases: [.phases[] | {phase, executed, verified, skip_reason, missing_markers, failure_diagnosis, exit_code, elapsed_seconds}]
+            phases: [.phases[] | {
+              phase, executed, verified, skip_reason, missing_markers,
+              failure_diagnosis, exit_code, elapsed_seconds,
+              windows_progress: (.windows_progress | if . == null then null else {
+                installation_started_ack_consumed,
+                last_accepted_progress: (.last_accepted_progress | if . == null then null else
+                  {kind, stage, revision, bytes} end)
+              } end)
+            }]
           }' evidence/lifecycle-receipt.json > evidence/lifecycle-public-receipt.json
           if [[ -f evidence/targeted-timing.json ]]; then
             cp evidence/targeted-timing.json evidence/

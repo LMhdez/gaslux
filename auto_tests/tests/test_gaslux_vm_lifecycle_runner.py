@@ -1164,6 +1164,7 @@ finally:
         ack_line = b"GASLUX_COLLECTOR_ACK=baseline:run-123\n"
         op_prod = b"GASLUX_COLLECTOR_OP=baseline/product\n"
         stage_inst = b"GASLUX_PRODUCT_STAGE=installation-started\n"
+        stage_ack = b"GASLUX_PRODUCT_STAGE_ACK_CONSUMED=installation-started\n"
         hb_line = b"GASLUX_PRODUCT_HEARTBEAT=stage=installation-started;seq=7;elapsed=60;idle=60;alive=true\n"
         win_ready = b"GASLUX_WIN_READY\n"
         shutdown_line = b"GASLUX_SHUTDOWN_REQUEST=baseline\n"
@@ -1176,29 +1177,62 @@ finally:
             )
         self.assertEqual(c_no_ack.sent, ["GASLUX_COLLECTOR_REQUEST=baseline:run-123"])
 
-        # 2. Blocked operation / installation-started stall: repeated heartbeats
-        #    MUST NOT reset the idle deadline.
+        # 2. Neither diagnostic-only heartbeats nor a product ACK witness reset idle.
         c_stalled = CursorFakeConsole([
             (0.1, wait_line),
             (0.2, ack_line),
+            (0.2, stage_ack),
             (0.2, op_prod),
             (0.2, stage_inst),
-            (5.0, hb_line),
+            (5.0, stage_ack),
             (5.0, hb_line),
             (5.0, hb_line),
             (5.0, hb_line),
         ])
         progress_events = []
+        diag = {}
         with self.assertRaises(runner.WindowsCollectorOperationStalled) as ctx:
             run_with_fake_clock(
                 c_stalled, timeout_s=300, request_ack_timeout_s=10,
                 operation_idle_timeout_s=15, on_progress=progress_events.append,
+                public_diagnostics=diag,
             )
         self.assertIn("last_stage='installation-started'", str(ctx.exception))
         self.assertIn("last_op='product:installation-started'", str(ctx.exception))
         self.assertIn("collector_ack:baseline", progress_events)
         self.assertIn("product_stage:installation-started", progress_events)
         self.assertTrue(any(e.startswith("product_heartbeat:") for e in progress_events))
+        self.assertAlmostEqual(c_stalled.clock, 15.9)
+        self.assertEqual(diag, {
+            "installation_started_ack_consumed": True,
+            "last_accepted_progress": {"kind": "product_stage", "stage": "installation-started"},
+        })
+
+        c_private = CursorFakeConsole([
+            (0.1, wait_line), (0.2, ack_line), (0.1, stage_ack), (0.2, stage_inst),
+            (0.1, b"GASLUX_PRODUCT_STAGE_ACK_CONSUMED=unapproved-value\n"),
+            (0.2, b"GASLUX_PRODUCT_LEDGER=rev=4;stage=private-guest-value;pct=25\n"),
+        ])
+        diag = {}
+        with self.assertRaises(runner.WindowsCollectorOperationStalled):
+            run_with_fake_clock(c_private, timeout_s=30, operation_idle_timeout_s=15,
+                                public_diagnostics=diag)
+        self.assertEqual(diag, {
+            "last_accepted_progress": {"kind": "product_ledger", "revision": 4, "stage": None},
+        })
+
+        c_download = CursorFakeConsole([
+            (0.1, wait_line), (0.2, ack_line), (0.2, stage_inst), (0.1, stage_ack),
+            (0.5, b"GASLUX_PRODUCT_BYTES=bytes=200;delta=200;stage=live-iso-download\n"),
+        ])
+        diag = {}
+        with self.assertRaises(runner.WindowsCollectorOperationStalled):
+            run_with_fake_clock(c_download, timeout_s=30, operation_idle_timeout_s=15,
+                                public_diagnostics=diag)
+        self.assertEqual(diag, {
+            "installation_started_ack_consumed": True,
+            "last_accepted_progress": {"kind": "product_bytes", "bytes": 200, "stage": "live-iso-download"},
+        })
 
         # 3. Collector error after ACK fails closed immediately.
         c_err = CursorFakeConsole([
@@ -2518,6 +2552,35 @@ finally:
             1,
         )[1].split("      - name: Clean up disposable VM workspace\n", 1)[0]
         self.assertNotIn("secrets.", runner_step)
+
+    @unittest.skipUnless(shutil.which("jq"), "jq is required to execute the public receipt projection")
+    def test_public_receipt_limits_windows_progress_to_allowlisted_fields(self):
+        wf_path = Path(__file__).resolve().parents[2] / ".github" / "workflows" / "gaslux-agent-lifecycle-research.yml"
+        step = wf_path.read_text(encoding="utf-8").split(
+            "      - name: Select public lifecycle evidence\n", 1
+        )[1].split("      - name: Upload lifecycle receipt only\n", 1)[0]
+        projection = step.split("jq '", 1)[1].split("' evidence/lifecycle-receipt.json", 1)[0]
+        receipt = {
+            "qemu_accel": "kvm", "qemu_accel_confirmed": True,
+            "phases": [{
+                "phase": "base_windows_boot",
+                "windows_progress": {
+                    "installation_started_ack_consumed": True, "raw_ack": "not public",
+                    "last_accepted_progress": {
+                        "kind": "product_ledger", "revision": 5, "raw_serial": "not public",
+                    },
+                },
+            }, {"phase": "linux_install_handoff"}],
+        }
+        projected = json.loads(subprocess.run(
+            ["jq", projection], input=json.dumps(receipt), text=True, capture_output=True, check=True,
+        ).stdout)
+        self.assertEqual((projected["qemu_accel"], projected["qemu_accel_confirmed"]), ("kvm", True))
+        self.assertEqual(projected["phases"][0]["windows_progress"], {
+            "installation_started_ack_consumed": True,
+            "last_accepted_progress": {"kind": "product_ledger", "revision": 5, "stage": None, "bytes": None},
+        })
+        self.assertIsNone(projected["phases"][1]["windows_progress"])
 
     @unittest.skipUnless(shutil.which("jq"), "jq is required to execute the workflow receipt gate")
     def test_protected_workflow_receipt_gate(self):
