@@ -594,6 +594,30 @@ Container pre-check (not a CI run):
 
 Enforcement remains `UNVERIFIED` until a `gaslux-q4os-live.yml` run with this firmware produces all three control logs.
 
+## Update 2026-12-30 UTC: run 52656346768 at adab9d19 (pinned OVMF)
+
+[Run 52656346768](https://github.com/LMhdez/gaslux/actions/runs/52656346768) was a `workflow_dispatch` of `gaslux-q4os-live.yml` on head `adab9d190da339907eb3219d0464ea47dc4ec594`, with `baseline_kernel_version=6.12.117-1` and `secure_boot_observation=true`. The job concluded `success`. The auto `pull_request` run 52656348066 on the same head also succeeded. All results below are read from the `q4os-native-lifecycle-evidence` artifact.
+
+| Gate | Result | Evidence |
+| --- | --- | --- |
+| Firmware receipt | pinned-lab | Debian `ovmf-generic` `2026.11+ds-1`; CODE `c153060e...`, Secure Boot VARS template `42ca3d90...`, key-less VARS `5d2ac383...`; all equal the workflow pins |
+| First boot ran the baseline ABI | PASS | `6.12.117+deb13-cloud-amd64` via GRUB menuentry id; `SecureBoot=1`, `SetupMode=0`, lockdown `[integrity]` (guest-reported) |
+| Update | PASS | `6.12.117-1` to `6.12.122-1`; override cleared; shim unchanged |
+| Post-update reboot ran the updated ABI | PASS | `6.12.122+deb13-cloud-amd64`, `SecureBoot=1`, `SetupMode=0` (guest-reported) |
+| Rollback | PASS | `GASLUX_RECEIPT_ROLLBACK_RC=0` under the ESP-identity guard |
+| Control, positive | PASS | signed ISO loader `e103c5d0...`: `loading` then `starting Boot0002` |
+| Control, negative | PASS | tampered `d14bf15a...` on the same Secure Boot VARS: `failed to load Boot0002 ...: Access Denied -- rejected probably by Secure Boot` |
+| Control, Secure Boot off | PASS | same tampered bytes on key-less VARS: `starting Boot0002` |
+| Enforcement | `VERIFIED-BY-HOST-NEGATIVE-CONTROL` | All three outcomes come from host-read firmware serial output of VMs the host launched |
+| Observation retrieval and binding | PASS | `observationSha256` `ff15c7c2...` equals the canonical digest of the retrieved observation. Candidate, media, firmware-configuration and transaction match. The observer reads `secureBootEnabled=true` and `setupMode=false` from the EFI global variables: raw SHA-256 values are `sha256(0x01)` and `sha256(0x00)`, and `MokListRT`/`MokListXRT` are now non-empty |
+| Full AC06 verifier | REJECTED (expected) | `trusted host report lacks the owned image chain`; `artifactsVerified=false` |
+
+Limits:
+- Enforcement is proven for this firmware configuration on the Q4OS ISO's own signed loader. The guest-reported `SecureBoot=1` on the installed target shows the same VARS configuration was used, but this run does not prove which binaries phase 2 loaded.
+- The transaction ID is a lab value, not a product `host_transaction_binding`.
+- `artifactsVerified=false`: the observer queries `linux-image-amd64`, while the lab uses `linux-image-cloud-amd64`, and the lab provides no owned-image chain.
+- AC06 product admission end to end remains unproven, and Q4OS stays outside the stable catalog.
+
 ## PR state
 
 The repository ruleset `gaslux-production-target-confinement` blocks updates

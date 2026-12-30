@@ -219,3 +219,21 @@ The job still failed:
 Details are in [SECUREBOOT-MULTIDISTRO-01](../SECUREBOOT-MULTIDISTRO-01.md). Q4OS remains outside the stable catalog.
 
 The workflow's QEMU phases and enforcement controls now use a lab-only pinned Debian `ovmf-generic` `2026.11+ds-1`. Its `.deb` and image SHA-256 values are verified before use. This firmware prints the explicit Secure Boot refusal suffix. Q4OS production paths are unchanged. Details are in [SECUREBOOT-MULTIDISTRO-01](../SECUREBOOT-MULTIDISTRO-01.md).
+
+
+## Update 2026-12-30 UTC: run 52656346768 (head adab9d19, pinned OVMF)
+
+[Run 52656346768](https://github.com/LMhdez/gaslux/actions/runs/52656346768) succeeded. From the artifact:
+- **Firmware:** pinned Debian `ovmf-generic` `2026.11+ds-1`, with the CODE and VARS hashes recorded.
+- **Kernels:** first boot ran the baseline ABI `6.12.117+deb13-cloud-amd64`. APT upgraded to `6.12.122-1`, and the reboot ran `6.12.122+deb13-cloud-amd64`, with `SecureBoot=1` and `SetupMode=0`.
+- **Rollback:** `RC=0` with the ESP-identity guard.
+- **Enforcement controls:**
+  - the signed ISO loader starts;
+  - a tampered copy is refused with `Access Denied -- rejected probably by Secure Boot`;
+  - the same tampered copy starts with Secure Boot off.
+
+  Enforcement is therefore `VERIFIED-BY-HOST-NEGATIVE-CONTROL` for this firmware configuration.
+- **Observation:** the Secure Boot observation binding passed (`SecureBoot=true` read under the EFI global GUID).
+
+The full AC06 verifier still rejects, as expected, because the lab report has no owned image chain. Product admission, Windows return, uninstall and physical hardware remain unproven. Q4OS stays outside the stable catalog.
+
