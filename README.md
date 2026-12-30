@@ -53,15 +53,15 @@ Gaslux aims to make native Linux dual boot approachable without turning disk man
 
 ## Project status
 
-As of **16 November 2026**, this repository is a development project rather than a separately certified Gaslux installer:
+As of **30 December 2026**, this repository is a development project rather than a separately certified Gaslux installer:
 
 | Area | Current position |
 | --- | --- |
 | Windows application | GASLUX WPF/C# application and installation wizard in `main`, built from the inherited Libertix architecture |
 | Existing installation engine | Linux Mint 22.3 Cinnamon and Zorin OS 18.1 Core, via the inherited Debian/Ubuntu-family path |
 | Firmware infrastructure | Inherited BIOS/MBR and UEFI/GPT paths, subject to existing compatibility checks |
-| Release metadata | `release-config.json` identifies **GASLUX 0.4** and includes only Mint and Zorin |
-| Additional distributions | Experimental research, safeguards and/or draft PRs; **not enabled in the stable catalogue** |
+| Release metadata | `release-config.json` identifies **GASLUX 0.5** and lists Mint, Zorin, Nobara, CachyOS and Pop!_OS. A catalogue entry identifies media, not installation or recovery evidence. |
+| Additional distributions | Native backend code is integrated in `main` for CachyOS, Pop!_OS, Q4OS and Bazzite behind fail-closed packaged admission. These backends remain experimental and are **not production-certified**. |
 | Complete Windows/Linux dual-boot evidence for new backends | **Not yet established** |
 | Gaslux releases | No release had been published in this repository as of this snapshot; see [Downloading Gaslux](#downloading-gaslux) for later prereleases. |
 
@@ -72,7 +72,7 @@ Development work is tracked in the [pull requests](https://github.com/LMhdez/gas
 ## Distribution roadmap
 
 <p align="center">
-  <img src="docs/brand/distributions.svg" alt="Development status: inherited Mint and Zorin, experimental CachyOS, planned Pop!_OS, Q4OS and Bazzite." width="100%">
+  <img src="docs/brand/distributions.svg" alt="Historical November 2026 development status snapshot; see the distribution table for current experimental backend status." width="100%">
 </p>
 
 The target distributions are **Linux Mint, Zorin OS, CachyOS, Pop!_OS, Bazzite and Q4OS**. Every backend must validate an exact supported ISO or installation source, perform a native installation, manage its own updates and bootloader, and verify both systems after reboot.
@@ -81,10 +81,10 @@ The target distributions are **Linux Mint, Zorin OS, CachyOS, Pop!_OS, Bazzite a
 | --- | --- | --- |
 | **Linux Mint** | Existing Libertix backend in `main`; regression and new-product release validation required | Existing BIOS/MBR and UEFI/GPT routes, subject to preflight |
 | **Zorin OS** | Existing Libertix backend in `main`; regression and new-product release validation required | Existing BIOS/MBR and UEFI/GPT routes, subject to preflight |
-| **CachyOS** | **Experimental only.** Archiso detection, guarded staging, authenticated handoff and boot tests are being developed; no complete certified Windows-to-CachyOS installation | BIOS/MBR and UEFI/GPT are engineering targets, **not verified Gaslux support**; Secure Boot must not be assumed supported |
-| **Pop!_OS** | **Planned.** Requires a separate System76-aware installation and boot backend | Firmware-specific strategy to validate; typically systemd-boot on UEFI and GRUB on legacy BIOS |
-| **Q4OS** | **Planned.** Requires verification of its native ISO and installation process | No firmware/layout combination is certified for Gaslux yet |
-| **Bazzite** | **Planned.** Requires a Fedora Atomic-specific installation, deployment, update and recovery backend | **UEFI/GPT only. BIOS/MBR must be rejected before any disk change** |
+| **CachyOS** | **Experimental.** Native Archiso/pacstrap backend is integrated in `main` behind fail-closed packaged admission; no complete certified Windows-to-CachyOS installation | BIOS/MBR and UEFI/GPT are engineering targets, **not verified Gaslux support**; Secure Boot must not be assumed supported |
+| **Pop!_OS** | **Experimental.** Native System76 distinst backend is integrated in `main` behind fail-closed packaged admission; no complete certified Windows-to-Pop!_OS installation | UEFI/GPT engineering target; typically systemd-boot on UEFI and GRUB on legacy BIOS. Secure Boot must be disabled per System76 guidance |
+| **Q4OS** | **Experimental.** Native Calamares-guarded UEFI backend is integrated in `main` behind fail-closed packaged admission; no complete certified Windows-to-Q4OS installation | UEFI/GPT engineering target; no firmware/layout combination is certified for Gaslux yet |
+| **Bazzite** | **Experimental.** Native bootc Btrfs executor is integrated in `main` behind fail-closed packaged admission; no complete certified Windows-to-Bazzite installation | **UEFI/GPT only. BIOS/MBR must be rejected before any disk change** |
 
 A distribution's ability to install on a machine **outside Gaslux** is not evidence that Gaslux can safely install it. Unsupported combinations must remain unavailable in the release catalogue and installer.
 
