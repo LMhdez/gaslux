@@ -1908,6 +1908,9 @@ public receipt share an allowlisted progress projection, alongside QMP's KVM
 confirmation; mini-ISO sizes over 2 GiB are ignored and cannot extend idle.
 Malformed collector ACKs fail closed with a fixed diagnostic; the failure log
 does not expose the trailing guest text or an unterminated serial line.
+Malformed servicing heartbeats and serial timeouts likewise expose fixed
+phase error codes. The workflow does not replay private serial excerpts or
+exception strings; it reports the count of accepted servicing heartbeats.
 An absent witness is unknown, not a failed ACK. The witness
 does not refresh idle time or replace the existing `reboot-ready` ACK. None
 of these fields grants installation or recovery authority.

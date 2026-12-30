@@ -2580,48 +2580,72 @@ finally:
 
     @unittest.skipUnless(sys.platform == "linux" and shutil.which("jq") and shutil.which("bash"),
                          "Linux serial pipes, bash and jq are required to execute the failure log")
-    def test_malformed_collector_ack_failure_log_omits_guest_suffix(self):
+    def test_failure_log_exposes_fixed_codes_without_guest_serial_text(self):
         wf_path = Path(__file__).resolve().parents[2] / ".github" / "workflows" / "gaslux-agent-lifecycle-research.yml"
         step = wf_path.read_text(encoding="utf-8").split(
             "      - name: Preserve sanitized lifecycle diagnostics on failure\n", 1
         )[1].split("      - name: Clean up disposable VM workspace\n", 1)[0]
         failure_log = step.split("        run: |\n", 1)[1]
         guest_text = "guest-controlled-unique-diagnostic"
-        for ending, reason in [("\n", "unexpected trailing bytes"), ("", "missing line terminator")]:
-            with self.subTest(reason=reason), tempfile.TemporaryDirectory(dir=".") as tmp:
+        ack = f"GASLUX_COLLECTOR_ACK=baseline:run-123 {guest_text}"
+        servicing = "GASLUX_REBOOT_DIAG=wait_servicing=active procs="
+        for case, serial_text, code in [
+            ("ack_suffix", ack + "\n", "windows_collector_ack_malformed"),
+            ("ack_incomplete", ack, "windows_collector_ack_malformed"),
+            ("heartbeat", servicing + "TiWorker\n" + servicing + guest_text + "\n",
+             "windows_servicing_heartbeat_malformed"),
+            ("heartbeat_incomplete", servicing + guest_text, "windows_servicing_heartbeat_malformed"),
+            ("linux_wait", "ERROR: " + guest_text + "\n", "serial_console_timeout"),
+            ("linux_cursor_wait", "WARNING: " + guest_text + "\n", "serial_console_timeout"),
+        ]:
+            with self.subTest(case=case), tempfile.TemporaryDirectory(dir=".") as tmp:
                 root = Path(tmp).resolve()
                 serial_dir = root / "serial"
                 serial_dir.mkdir()
-                child = (
-                    "import sys; print('GASLUX_COLLECTOR_WAIT=baseline:run-123'); "
-                    "sys.stdin.readline(); sys.stdout.write(sys.argv[1])"
-                )
-                ack = f"GASLUX_COLLECTOR_ACK=baseline:run-123 {guest_text}{ending}"
-                with subprocess.Popen([sys.executable, "-u", "-c", child, ack],
+                child = "import sys; "
+                if case.startswith("ack_"):
+                    child += "print('GASLUX_COLLECTOR_WAIT=baseline:run-123'); sys.stdin.readline(); "
+                child += "sys.stdout.write(sys.argv[1])"
+                diagnostics = {}
+                with subprocess.Popen([sys.executable, "-u", "-c", child, serial_text],
                                       stdin=subprocess.PIPE, stdout=subprocess.PIPE) as proc:
-                    console = runner.SerialConsole(proc, serial_dir / "windows.log")
+                    console = runner.SerialConsole(proc, serial_dir / "guest.log")
                     try:
-                        with self.assertRaises(runner.HarnessError) as ctx:
-                            runner.request_windows_collector_phase(
-                                console, "baseline", "run-123", timeout_s=5,
-                                request_ack_timeout_s=3, operation_idle_timeout_s=3,
-                            )
+                        with self.assertRaises((runner.HarnessError, TimeoutError)) as ctx:
+                            if case == "linux_wait":
+                                console.read_until((b"EXPECTED_MARKER",), timeout_s=2)
+                            elif case == "linux_cursor_wait":
+                                console.read_until_after((b"EXPECTED_MARKER",), timeout_s=2)
+                            else:
+                                runner.request_windows_collector_phase(
+                                    console, "baseline", "run-123", timeout_s=5, startup_timeout_s=2,
+                                    request_ack_timeout_s=3, operation_idle_timeout_s=3,
+                                    public_diagnostics=diagnostics,
+                                )
                     finally:
                         console.close()
-                self.assertIn(guest_text, (serial_dir / "windows.log").read_text(encoding="utf-8"))
-                error = f"{type(ctx.exception).__name__}: {ctx.exception}"
-                self.assertEqual(error, f"HarnessError: windows_collector_ack_malformed: {reason}")
+                self.assertIn(guest_text, (serial_dir / "guest.log").read_text(encoding="utf-8"))
+                self.assertNotIn(guest_text, str(ctx.exception))
+                self.assertEqual(runner.phase_error_code(ctx.exception), code)
                 evidence = root / "evidence"
                 evidence.mkdir()
+                (root / "lifecycle-run.log").write_text(f"ERROR: {guest_text}\n", encoding="utf-8")
                 (evidence / "lifecycle-receipt.json").write_text(json.dumps({
-                    "phases": [{"phase": "base_windows_boot", "verified": False, "qmp_error": error}],
+                    "phases": [{
+                        "phase": "linux_install_handoff" if case.startswith("linux_") else "base_windows_boot",
+                        "verified": False, "phase_error_code": runner.phase_error_code(ctx.exception),
+                        "qmp_error": guest_text, "windows_identity_error": guest_text, "offline_error": guest_text,
+                        "windows_progress": diagnostics,
+                    }],
                 }), encoding="utf-8")
                 logged = subprocess.run(
                     ["bash", "-c", "sudo() { return 0; }\n" + failure_log],
                     cwd=root, env=dict(os.environ, WORKDIR=str(root)), text=True,
                     capture_output=True, check=True, timeout=10,
                 )
-                self.assertIn(error, logged.stdout)
+                self.assertIn(f'"phase_error_code": "{code}"', logged.stdout)
+                if case == "heartbeat":
+                    self.assertIn('"servicing_heartbeats": 1', logged.stdout)
                 self.assertNotIn(guest_text, logged.stdout + logged.stderr)
 
     @unittest.skipUnless(shutil.which("jq"), "jq is required to execute the public receipt projection")
@@ -2635,8 +2659,11 @@ finally:
             "qemu_accel": "kvm", "qemu_accel_confirmed": True,
             "phases": [{
                 "phase": "base_windows_boot",
+                "phase_error_code": "windows_servicing_heartbeat_malformed",
+                "qmp_error": "private exception body",
                 "windows_progress": {
                     "guest_reported_installation_started_ack_consumed": True, "raw_ack": "not public",
+                    "servicing_heartbeats": 2,
                     "last_accepted_progress": {
                         "kind": "product_ledger", "revision": 5, "raw_serial": "not public",
                     },
@@ -2647,8 +2674,11 @@ finally:
             ["jq", projection], input=json.dumps(receipt), text=True, capture_output=True, check=True,
         ).stdout)
         self.assertEqual((projected["qemu_accel"], projected["qemu_accel_confirmed"]), ("kvm", True))
+        self.assertEqual(projected["phases"][0]["phase_error_code"], "windows_servicing_heartbeat_malformed")
+        self.assertNotIn("qmp_error", projected["phases"][0])
         self.assertEqual(projected["phases"][0]["windows_progress"], {
             "guest_reported_installation_started_ack_consumed": True,
+            "servicing_heartbeats": 2,
             "last_accepted_progress": {"kind": "product_ledger", "revision": 5},
         })
         self.assertIsNone(projected["phases"][1]["windows_progress"])
