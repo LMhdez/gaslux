@@ -380,6 +380,27 @@ Firmware enforcement was **not** independently verified by the host in this
 run. What it does **not** prove: a running 6.12.117 to 6.12.122 transition.
 The harness now records `firstBoot.ranBaselineKernel` instead of implying it.
 
+*Lab-only GRUB baseline (review of `cf44b340`, 2026-12-30 UTC; not yet run in a VM).*
+GRUB would otherwise boot the newer live generic kernel. With
+`--baseline-kernel-version`, the lab seed script (not the shared installer)
+selects the pinned kernel as follows:
+1. It reads the cloud metapackage's `Depends` to find the baseline ABI and
+   requires `/boot/vmlinuz-<ABI>`.
+2. It requires exactly one generated GRUB menuentry id
+   `gnulinux-<ABI>-advanced-<root>` under the single
+   `gnulinux-advanced-<root>` submenu. It never selects by index.
+3. It writes `/etc/default/grub.d/99-gaslux-lab-baseline.cfg` with
+   `GRUB_DEFAULT="<submenu>><entry>"` and runs `update-grub`.
+4. It requires grub.cfg to carry that default. Otherwise the install fails
+   closed.
+
+The run is then gated on the running kernels:
+- First boot must run exactly that ABI (`uname -r`).
+- The in-guest update removes the override before APT, re-runs `update-grub`
+  and requires that grub.cfg no longer defaults to an explicit `gnulinux-` id.
+- The post-update reboot must run exactly the ABI the upgraded metapackage
+  depends on. An installed package alone does not count as booted.
+
 **Rollback root cause and fix.** In signed-chain mode the owned NVRAM entry
 targets `\EFI\Gaslux-Q4OS\shimx64.efi`, and the owner marker records that
 loader. `rollback_q4os_efi_or_die` matched NVRAM only against
@@ -392,15 +413,35 @@ deleted. Earlier signed-chain runs never reached rollback. The fix makes
 - a loader that differs from the owner record is refused;
 - the test fails without the fix.
 
-*Review of `8d479a56` (2026-12-30 UTC).* The marker was also trusted for ESP
-identity. Rollback now resolves the ESP actually mounted at the rollback
-target independently: `realpath`, then `findmnt --mountpoint`, then
-`lsblk PARTN` and the `blkid` GPT PARTUUID. Both values must equal the marker
-before any NVRAM or ESP mutation. Tests cover three refusals with no
+*Review of `8d479a56` and `cf44b340` (2026-12-30 UTC).* The marker was also
+trusted for ESP identity, and an exact block-level clone preserves the
+partition number and PARTUUID.
+
+At install time, the owner marker now records the ESP's partition number,
+PARTUUID, disk GPT GUID, start sector and byte size. Install requires the
+disk GUID to be that of the preflight-selected `WINDOWS_DISK`.
+
+Rollback independently resolves the ESP mounted at the rollback target
+(`realpath`, `findmnt --mountpoint`, then `lsblk PARTN,PARTUUID,PTUUID,START,SIZE`).
+It requires the full tuple to equal the marker. It also requires these to be
+unique:
+- the PARTUUID must resolve, via uncached `blkid -t`, to exactly one device,
+  and that device must be the mounted one;
+- the disk GPT GUID must appear on exactly one disk.
+
+Otherwise rollback refuses before any NVRAM or ESP mutation. A marker
+without the disk identity, written by an older install, is refused as well.
+Tests cover nine refusals, each asserting the specific reason, no
 `efibootmgr` call and the marker kept:
 - a cloned marker on a different ESP;
-- the same GUID claim on another partition number;
-- no ESP mounted at the rollback path.
+- another partition number;
+- different start sector or size;
+- a different disk GUID;
+- an attached exact clone (duplicate PARTUUID and disk GUID);
+- only the disk GUID duplicated;
+- the PARTUUID resolving to another device;
+- a legacy marker;
+- no ESP mounted.
 
 Q4OS remains experimental and is not in the catalog.
 
@@ -439,20 +480,31 @@ the `secure_boot_observation` input for dispatch.
    - the verifier's own `host_observation_binding`, its digest and its tuple
      checks must accept the exported binding.
 7. **Host-side enforcement control** (`secureBootEnforcement`). Before
-   phase 2, the host boots two throwaway VMs. Each uses the same OVMF
-   `secboot` code and a byte-identical copy of the exact VARS image phase 2
-   then uses. The control disk is a raw FAT disk at a fixed PCI slot.
-   - Positive control: the disk holds the verified ISO's signed
-     `EFI/BOOT/BOOTX64.EFI`.
-   - Negative control: the disk holds a one-byte-tampered copy of it.
-   - The host reads OVMF's boot-manager lines on serial. Enforcement is
-     `VERIFIED-BY-HOST-NEGATIVE-CONTROL` only if both hold for the control
-     slot: the untampered loader is started and never refused, and the
-     tampered loader is refused with `Security Violation`/`Access Denied` and
-     never started.
-   - Anything else is `UNVERIFIED`: a timeout, the verdict missing, a refusal
-     of another device, or a control setup error. An `UNVERIFIED` result does
-     not fail the run, but it must not be reported as enforcement.
+   phase 2, the host boots three throwaway VMs, all with the same OVMF
+   `secboot` code. The control disk is a raw FAT disk at a fixed PCI slot.
+   - Positive control: the verified ISO's signed `EFI/BOOT/BOOTX64.EFI`, on a
+     copy of the exact Secure Boot VARS image that phase 2 then uses.
+   - Negative control: a one-byte-tampered copy of that loader, on the same
+     VARS.
+   - Secure Boot off control: the same tampered bytes on the key-less
+     `OVMF_VARS` template (Secure Boot off).
+   - The host pairs each control-slot `BdsDxe: loading BootNNNN ... from <path>`
+     event with the next outcome for the same option and path.
+   - Enforcement is `VERIFIED-BY-HOST-NEGATIVE-CONTROL` only if all three
+     hold:
+     - every positive attempt is `starting`;
+     - every negative attempt is `failed to load ... -- rejected probably by
+       Secure Boot`. This is OVMF `PlatformBmPrintScLib`'s explicit
+       attribution, emitted only for `EFI_SECURITY_VIOLATION` or a load-time
+       `EFI_ACCESS_DENIED` from image verification. A bare `Access Denied` is
+       not accepted;
+     - every Secure Boot off attempt of the tampered image is `starting`,
+       which shows the refusal is signature verification and not a corrupt
+       image.
+   - Anything else is `UNVERIFIED`: an untied event, a timeout, a refusal of
+     another device, a later started attempt, or a control setup error. An
+     `UNVERIFIED` result does not fail the run, but it must not be reported
+     as enforcement.
    - The verdict is firmware output from a VM the host launched, not a
      guest-OS claim. It proves the firmware configuration enforces signature
      checks. It does not by itself prove which binaries phase 2 loaded.
@@ -462,10 +514,12 @@ Limits:
   `host_transaction_binding`, and the guest stream is unauthenticated until
   the host binds it.
 - AC06 product admission end to end is therefore still unproven.
-- No VM run with this wiring has executed yet. The OVMF `BdsDxe: failed to
-  load … : <status>` line format is expected from edk2 but is unconfirmed on
-  this runner's OVMF build. If it differs, the result is `UNVERIFIED`, never
-  a false pass.
+- No VM run with this wiring has executed yet. The `BdsDxe: loading` and
+  `starting` lines are confirmed on this runner's OVMF (run `52644916667`
+  serial logs). The failure line and its Secure Boot suffix come from edk2
+  `OvmfPkg/Library/PlatformBmPrintScLib/StatusCodeHandler.c`, but have not
+  yet been observed on this runner. If they differ, the result is
+  `UNVERIFIED`, never a false pass.
 - `_measure_q4os` queries `linux-image-amd64`, while the lab boot chain uses
   `linux-image-cloud-amd64`, so `artifactsVerified` may be false. The run
   reports this rather than masking it.

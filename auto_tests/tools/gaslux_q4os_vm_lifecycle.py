@@ -166,6 +166,29 @@ BASELINE_KERNEL_PACKAGE = "linux-image-cloud-amd64"
 BASELINE_KERNEL_VERSION_RE = re.compile(r"^[0-9][0-9A-Za-z.+~]*-[0-9A-Za-z.+~]+$")
 BASELINE_PIN_PATH = "/mnt/target/etc/apt/preferences.d/99-gaslux-lab-baseline"
 _TARGET_APT_UPDATE = "env DEBIAN_FRONTEND=noninteractive chroot /mnt/target apt-get update"
+BASELINE_GRUB_OVERRIDE = "/etc/default/grub.d/99-gaslux-lab-baseline.cfg"
+# Lab-only: select the pinned cloud kernel by its generated GRUB menuentry id (never by
+# index), prove grub.cfg carries it, and report the selected ABI.
+_LAB_SELECT_BASELINE_GRUB = (
+    "lab_select_baseline_grub() {\n"
+    "  local abi sub entry cfg=/mnt/target/boot/grub/grub.cfg\n"
+    f"  abi=\"$(chroot /mnt/target dpkg-query -W -f='${{Depends}}' {BASELINE_KERNEL_PACKAGE} "
+    "| grep -oE 'linux-image-[^ ,(|]+' | head -n1)\"\n"
+    "  abi=\"${abi#linux-image-}\"\n"
+    "  [ -n \"$abi\" ] && [ -f \"/mnt/target/boot/vmlinuz-$abi\" ] || return 1\n"
+    "  case \"$abi\" in \"${GASLUX_LAB_BASELINE_KERNEL%%-*}+\"*-cloud-amd64) ;; *) return 1 ;; esac\n"
+    "  sub=\"$(grep -oE \"'gnulinux-advanced-[^']+'\" \"$cfg\" | tr -d \"'\" | sort -u)\"\n"
+    "  [ -n \"$sub\" ] && [ \"$(printf '%s\\n' \"$sub\" | wc -l)\" -eq 1 ] || return 1\n"
+    "  entry=\"gnulinux-${abi}-advanced-${sub#gnulinux-advanced-}\"\n"
+    "  [ \"$(grep -cF \"'$entry'\" \"$cfg\")\" -eq 1 ] || return 1\n"
+    "  mkdir -p /mnt/target/etc/default/grub.d\n"
+    f"  printf 'GRUB_DEFAULT=\"%s>%s\"\\n' \"$sub\" \"$entry\" > '/mnt/target{BASELINE_GRUB_OVERRIDE}'\n"
+    "  chroot /mnt/target update-grub || return 1\n"
+    "  grep -qF \"set default=\\\"$sub>$entry\\\"\" \"$cfg\" || return 1\n"
+    "  echo \"GASLUX_RECEIPT_INSTALL_BASELINE_ABI=$abi\"\n"
+    "  echo \"GASLUX_RECEIPT_INSTALL_BASELINE_GRUB_ENTRY=$entry\"\n"
+    "}\n"
+)
 
 
 def validate_baseline_kernel_version(version: str | None) -> str | None:
@@ -183,7 +206,10 @@ def _phase1_install_script(run_id: str, password_hash: str, baseline_kernel_vers
     ``linux-image-cloud-amd64`` inside the disposable target immediately before
     the installer's own ``apt-get update`` so the signed kernel install resolves
     to an older authenticated Debian version, then verifies it and removes the
-    pin so the later in-guest update sees the ordinary archive state.
+    pin so the later in-guest update sees the ordinary archive state. It also
+    writes a lab-only GRUB_DEFAULT override naming the baseline kernel's generated
+    menuentry id, because GRUB would otherwise boot the newer live generic kernel;
+    the in-guest update step removes that override before the update reboot.
     """
     baseline = validate_baseline_kernel_version(baseline_kernel_version)
     if baseline is None:
@@ -192,6 +218,8 @@ def _phase1_install_script(run_id: str, password_hash: str, baseline_kernel_vers
     else:
         run_logged = (
             f"GASLUX_LAB_BASELINE_KERNEL='{baseline}'\n"
+            + _LAB_SELECT_BASELINE_GRUB
+            + 
             "run_logged() {\n"
             "  echo \"+ $*\"\n"
             f"  if [ \"$*\" = '{_TARGET_APT_UPDATE}' ]; then\n"
@@ -210,6 +238,9 @@ def _phase1_install_script(run_id: str, password_hash: str, baseline_kernel_vers
             f"  if [ ! -f '{BASELINE_PIN_PATH}' ] || "
             "[ \"$installed_baseline\" != \"$GASLUX_LAB_BASELINE_KERNEL\" ]; then\n"
             "    echo 'GASLUX_LAB_BASELINE_ERROR=baseline kernel not installed' >&2\n"
+            "    rc=1\n"
+            "  elif ! lab_select_baseline_grub; then\n"
+            "    echo 'GASLUX_LAB_BASELINE_ERROR=baseline GRUB entry not selected' >&2\n"
             "    rc=1\n"
             "  fi\n"
             "fi\n"
@@ -254,8 +285,19 @@ def _phase1_install_script(run_id: str, password_hash: str, baseline_kernel_vers
     )
 
 
+def check_baseline_first_boot(baseline_kernel_version: str | None, install: dict, first_boot: dict) -> None:
+    """Fail closed unless the installed target actually ran the selected baseline ABI."""
+    if baseline_kernel_version is None:
+        return
+    abi = install.get("BASELINE_ABI")
+    if not abi or not abi.startswith(baseline_kernel_version.split("-", 1)[0] + "+"):
+        raise LifecycleError(f"Lab baseline GRUB entry was not selected: {install!r}")
+    if first_boot.get("KERNEL") != abi:
+        raise LifecycleError(f"First boot ran {first_boot.get('KERNEL')!r}, not baseline ABI {abi!r}")
+
+
 def check_baseline_update(baseline_kernel_version: str | None, install: dict, update: dict) -> None:
-    """Fail closed unless the lab baseline was installed and then upgraded by APT."""
+    """Fail closed unless the running baseline was upgraded by APT with the override cleared."""
     if baseline_kernel_version is None:
         return
     if install.get("BASELINE_PKG") != baseline_kernel_version:
@@ -264,8 +306,23 @@ def check_baseline_update(baseline_kernel_version: str | None, install: dict, up
         raise LifecycleError(f"Installed target did not start at lab baseline: {update!r}")
     if update.get("PKG_AFTER") in (None, "", "none", baseline_kernel_version):
         raise LifecycleError(f"APT did not upgrade the lab baseline kernel: {update!r}")
-    if update.get("KERNEL_BEFORE") == update.get("KERNEL_AFTER"):
+    if update.get("KERNEL_BEFORE") != install.get("BASELINE_ABI"):
+        raise LifecycleError(f"Update did not start from the running baseline ABI: {update!r}")
+    expected = update.get("EXPECTED_ABI_AFTER")
+    if expected in (None, "", "none", install.get("BASELINE_ABI")):
         raise LifecycleError(f"APT update did not install a new kernel ABI: {update!r}")
+    if update.get("OVERRIDE_CLEARED") != "1":
+        raise LifecycleError(f"Lab GRUB baseline override was not cleared before reboot: {update!r}")
+
+
+def check_baseline_post_update(baseline_kernel_version: str | None, update: dict, post: dict) -> None:
+    """An installed package is not a booted kernel: require the updated ABI to be running."""
+    if baseline_kernel_version is None:
+        return
+    if post.get("KERNEL") != update.get("EXPECTED_ABI_AFTER"):
+        raise LifecycleError(
+            f"Post-update boot ran {post.get('KERNEL')!r}, not updated ABI {update.get('EXPECTED_ABI_AFTER')!r}"
+        )
 
 
 CANDIDATE_HEAD_RE = re.compile(r"^[0-9a-f]{40}$")
@@ -460,11 +517,19 @@ def probe_secure_boot_admission(observation: dict, binding: dict) -> dict:
 
 
 CONTROL_DISK_PCI_SLOT = 6
-_BDS_FAILED_RE = re.compile(
-    r"BdsDxe: failed to load Boot[0-9A-F]{4} \"[^\"]*\" from (?P<path>\S+): (?P<status>[A-Za-z ]+)"
+# OVMF PlatformBmPrintScLib prints one line per boot-option event on the console:
+#   BdsDxe: loading Boot0001 "desc" from <path>
+#   BdsDxe: starting Boot0001 "desc" from <path>
+#   BdsDxe: failed to load Boot0001 "desc" from <path>: <status>[ -- rejected probably by Secure Boot]
+# The suffix is appended only for EFI_SECURITY_VIOLATION, or EFI_ACCESS_DENIED on load,
+# i.e. the image-verification refusal statuses.
+_BDS_EVENT_RE = re.compile(
+    r"BdsDxe: (?P<event>loading|starting|failed to load|failed to start) "
+    r"(?P<option>Boot[0-9A-Fa-f]{4}) \"[^\"\r\n]*\" from (?P<path>[^\r\n]+?)"
+    r"(?:: (?P<status>[A-Za-z ]+?)(?P<sb> -- rejected probably by Secure Boot)?)?\r?$",
+    re.MULTILINE,
 )
-_BDS_STARTING_RE = re.compile(r"BdsDxe: starting Boot[0-9A-F]{4} \"[^\"]*\" from (?P<path>\S+)")
-_ENFORCEMENT_REFUSALS = ("Security Violation", "Access Denied")
+_SB_REFUSAL_STATUSES = ("Security Violation", "Access Denied")
 
 
 def tamper_efi_binary(data: bytes) -> bytes:
@@ -475,40 +540,86 @@ def tamper_efi_binary(data: bytes) -> bytes:
     return data[:mid] + bytes([data[mid] ^ 0xFF]) + data[mid + 1 :]
 
 
-def _control_disk_lines(serial_text: str, regex: re.Pattern) -> list[re.Match]:
-    slot = f"Pci(0x{CONTROL_DISK_PCI_SLOT:X},0x0)".casefold()
-    return [m for m in regex.finditer(serial_text) if slot in m.group("path").casefold()]
+def control_disk_attempts(serial_text: str) -> list[dict]:
+    """Pair each firmware 'loading' event for the control-disk slot with its outcome.
 
-
-def classify_enforcement_control(*, positive_serial: str, negative_serial: str) -> dict:
-    """Host-side reading of firmware BDS output for the same-config control boots.
-
-    Positive: the untampered signed loader on the control disk is started and
-    never refused. Negative: the one-byte tampered copy is refused by firmware
-    with a security status and never started. Both lines come from OVMF's boot
-    manager on the serial console of a VM the host launched, not from the guest OS.
+    An attempt's outcome is the next event for the same boot option and path:
+    'started', 'refused-by-secure-boot' (explicit firmware verification refusal),
+    'failed' (any other load/start error) or 'incomplete' (no outcome logged).
     """
-    pos_started = _control_disk_lines(positive_serial, _BDS_STARTING_RE)
-    pos_refused = [
-        m for m in _control_disk_lines(positive_serial, _BDS_FAILED_RE)
-        if m.group("status").strip() in _ENFORCEMENT_REFUSALS
-    ]
-    neg_started = _control_disk_lines(negative_serial, _BDS_STARTING_RE)
-    neg_refused = [
-        m for m in _control_disk_lines(negative_serial, _BDS_FAILED_RE)
-        if m.group("status").strip() in _ENFORCEMENT_REFUSALS
-    ]
-    positive = "PASS" if pos_started and not pos_refused else "FAIL"
-    negative = "PASS" if neg_refused and not neg_started else "FAIL"
-    return {
-        "positiveControl": positive,
-        "negativeControl": negative,
-        "negativeFirmwareStatus": neg_refused[0].group("status").strip() if neg_refused else None,
-        "enforcement": (
-            "VERIFIED-BY-HOST-NEGATIVE-CONTROL"
-            if positive == "PASS" and negative == "PASS"
-            else "UNVERIFIED"
+    slot = f"Pci(0x{CONTROL_DISK_PCI_SLOT:X},0x0)".casefold()
+    attempts: list[dict] = []
+    open_attempt: dict | None = None
+    for m in _BDS_EVENT_RE.finditer(serial_text):
+        path = m.group("path").strip()
+        if slot not in path.casefold():
+            continue
+        event, option = m.group("event"), m.group("option").upper()
+        if event == "loading":
+            open_attempt = {"option": option, "path": path, "outcome": "incomplete", "status": None}
+            attempts.append(open_attempt)
+            continue
+        last = attempts[-1] if attempts else None
+        if (
+            event == "failed to start" and open_attempt is None and last is not None
+            and last["outcome"] == "started" and last["option"] == option and last["path"] == path
+        ):
+            # The image passed LoadImage verification and ran; its own exit status is recorded only.
+            last["startStatus"] = (m.group("status") or "").strip() or None
+            continue
+        if open_attempt is None or open_attempt["option"] != option or open_attempt["path"] != path:
+            # An outcome without its own loading event is not tied to an attempt.
+            attempts.append({"option": option, "path": path, "outcome": "untied", "status": m.group("status")})
+            open_attempt = None
+            continue
+        status = (m.group("status") or "").strip() or None
+        open_attempt["status"] = status
+        if event == "starting":
+            open_attempt["outcome"] = "started"
+        elif event == "failed to load" and m.group("sb") and status in _SB_REFUSAL_STATUSES:
+            open_attempt["outcome"] = "refused-by-secure-boot"
+        else:
+            open_attempt["outcome"] = "failed"
+        open_attempt = None
+    return attempts
+
+
+def _single_outcome(attempts: list[dict], outcome: str) -> bool:
+    return len(attempts) >= 1 and all(a["outcome"] == outcome for a in attempts)
+
+
+def classify_enforcement_control(
+    *, positive_serial: str, negative_serial: str, disabled_serial: str
+) -> dict:
+    """Host-side reading of firmware boot-manager output for three control boots.
+
+    positive: untampered signed loader, Secure Boot VARS  -> every attempt started.
+    negative: one-byte tampered loader, same Secure Boot VARS -> every attempt
+              refused with the firmware's explicit Secure Boot refusal, never started.
+    disabled: the same tampered bytes, same OVMF code, VARS without enrolled keys
+              (Secure Boot off) -> every attempt started, so the negative refusal is
+              attributable to signature verification, not to a corrupt or unreadable image.
+    Any other pattern (timeouts, untied events, other errors) leaves enforcement UNVERIFIED.
+    """
+    attempts = {
+        "positive": control_disk_attempts(positive_serial),
+        "negative": control_disk_attempts(negative_serial),
+        "disabled": control_disk_attempts(disabled_serial),
+    }
+    verdict = {
+        "positiveControl": "PASS" if _single_outcome(attempts["positive"], "started") else "FAIL",
+        "negativeControl": (
+            "PASS" if _single_outcome(attempts["negative"], "refused-by-secure-boot") else "FAIL"
         ),
+        "secureBootDisabledControl": (
+            "PASS" if _single_outcome(attempts["disabled"], "started") else "FAIL"
+        ),
+    }
+    verified = all(v == "PASS" for v in verdict.values())
+    return {
+        **verdict,
+        "attempts": attempts,
+        "enforcement": "VERIFIED-BY-HOST-NEGATIVE-CONTROL" if verified else "UNVERIFIED",
     }
 
 
@@ -530,14 +641,20 @@ def _read_iso_efi_loader(iso_path: Path, work: Path) -> bytes:
 
 def run_enforcement_control(
     *, iso_path: Path, work: Path, evidence_dir: Path, ovmf_code: Path, vars_image: Path,
-    accel: str, cpu: str, timeout_s: float,
+    disabled_vars_template: Path, accel: str, cpu: str, timeout_s: float,
 ) -> dict:
-    """Boot the verified ISO's signed loader, untampered then tampered, on copies of
-    the exact VARS image phase 2 is about to use, and classify firmware output."""
+    """Boot the verified ISO's signed loader untampered and tampered on copies of the
+    exact Secure Boot VARS image phase 2 is about to use, and the tampered loader on
+    key-less VARS (Secure Boot off) with the same OVMF code; classify firmware output."""
     loader = _read_iso_efi_loader(iso_path, work)
-    variants = {"positive": loader, "negative": tamper_efi_binary(loader)}
+    tampered = tamper_efi_binary(loader)
+    controls = {
+        "positive": (loader, vars_image),
+        "negative": (tampered, vars_image),
+        "disabled": (tampered, disabled_vars_template),
+    }
     serial: dict[str, str] = {}
-    for name, payload in variants.items():
+    for name, (payload, vars_source) in controls.items():
         efi = work / f"control-{name}.efi"
         efi.write_bytes(payload)
         img = work / f"control-{name}.img"
@@ -546,7 +663,7 @@ def run_enforcement_control(
         _run(["mmd", "-i", str(img), "::/EFI", "::/EFI/BOOT"])
         _run(["mcopy", "-i", str(img), str(efi), "::/EFI/BOOT/BOOTX64.EFI"])
         vars_copy = work / f"control-{name}-vars.fd"
-        shutil.copy2(vars_image, vars_copy)
+        shutil.copy2(vars_source, vars_copy)
         log = evidence_dir / f"secure-boot-control-{name}.serial.log"
         console = SerialConsole(
             [
@@ -564,7 +681,8 @@ def run_enforcement_control(
         try:
             # The verdict line is awaited; absence of it within the bound is not success.
             console.read_until(
-                [b"Security Violation", b"Access Denied", b"BdsDxe: starting Boot"], timeout_s=timeout_s
+                [b"rejected probably by Secure Boot", b"BdsDxe: starting Boot", b"BdsDxe: failed to"],
+                timeout_s=timeout_s,
             )
             # Bounded grace period so a refusal is not mistaken for a later start (or vice versa).
             try:
@@ -577,14 +695,17 @@ def run_enforcement_control(
             console.close()
         serial[name] = log.read_text(errors="replace")
     result = classify_enforcement_control(
-        positive_serial=serial["positive"], negative_serial=serial["negative"]
+        positive_serial=serial["positive"],
+        negative_serial=serial["negative"],
+        disabled_serial=serial["disabled"],
     )
     result.update(
         {
             "loaderSource": "EFI/BOOT/BOOTX64.EFI of the SHA-256-verified ISO",
-            "loaderSha256": hashlib.sha256(variants["positive"]).hexdigest(),
-            "tamperedSha256": hashlib.sha256(variants["negative"]).hexdigest(),
+            "loaderSha256": hashlib.sha256(loader).hexdigest(),
+            "tamperedSha256": hashlib.sha256(tampered).hexdigest(),
             "varsImageSha256": _sha256_file(vars_image),
+            "disabledVarsTemplateSha256": _sha256_file(disabled_vars_template),
             "ovmfCodeSha256": _sha256_file(ovmf_code),
         }
     )
@@ -815,6 +936,7 @@ def run_lifecycle(
         results["phases"]["install"] = {
             "status": "PASS",
             "baselinePkg": install_receipt.get("BASELINE_PKG"),
+            "baselineAbi": install_receipt.get("BASELINE_ABI"),
         }
 
         # Carry the installed shim boot entry from the install NVRAM into the
@@ -847,7 +969,8 @@ def run_lifecycle(
             try:
                 results["secureBootEnforcement"] = run_enforcement_control(
                     iso_path=iso_path, work=work, evidence_dir=evidence_dir, ovmf_code=ovmf_code,
-                    vars_image=nvram_secure, accel=accel, cpu=cpu, timeout_s=90 if kvm_ok else 240,
+                    vars_image=nvram_secure, disabled_vars_template=ovmf_vars,
+                    accel=accel, cpu=cpu, timeout_s=90 if kvm_ok else 240,
                 )
             except (LifecycleError, subprocess.CalledProcessError, OSError) as exc:
                 results["secureBootEnforcement"] = {"enforcement": "UNVERIFIED", "error": str(exc)}
@@ -910,8 +1033,15 @@ def run_lifecycle(
                 "pkg_before=$(dpkg-query -W -f='${Version}' linux-image-cloud-amd64 2>/dev/null || echo none); "
                 "shim_before=$(dpkg-query -W -f='${Version}' shim-signed 2>/dev/null || echo none); "
                 "kernel_before=$(uname -r); "
+                f"rm -f {BASELINE_GRUB_OVERRIDE}; "
                 "apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y --only-upgrade "
                 "linux-image-cloud-amd64 shim-signed grub-efi-amd64-signed; "
+                "update-grub >/dev/null 2>&1 && "
+                f"[ ! -e {BASELINE_GRUB_OVERRIDE} ] && ! grep -qE 'set default=\".*gnulinux-' /boot/grub/grub.cfg "
+                "&& cleared=1 || cleared=0; "
+                "abi_after=$(dpkg-query -W -f='${Depends}' linux-image-cloud-amd64 2>/dev/null "
+                "| grep -oE 'linux-image-[^ ,(|]+' | head -n1 | sed 's/^linux-image-//'); "
+                "[ -n \"$abi_after\" ] && [ -f \"/boot/vmlinuz-$abi_after\" ] || abi_after=none; "
                 "pkg_after=$(dpkg-query -W -f='${Version}' linux-image-cloud-amd64 2>/dev/null || echo none); "
                 "shim_after=$(dpkg-query -W -f='${Version}' shim-signed 2>/dev/null || echo none); "
                 "kernel_after=$(ls -1 /boot/vmlinuz-* | sort -V | tail -n1 | sed 's|.*/vmlinuz-||'); "
@@ -921,6 +1051,8 @@ def run_lifecycle(
                 "echo \"GASLUX_RECEIPT_UPDATE_SHIM_AFTER=$shim_after\"; "
                 "echo \"GASLUX_RECEIPT_UPDATE_KERNEL_BEFORE=$kernel_before\"; "
                 "echo \"GASLUX_RECEIPT_UPDATE_KERNEL_AFTER=$kernel_after\"; "
+                "echo \"GASLUX_RECEIPT_UPDATE_EXPECTED_ABI_AFTER=$abi_after\"; "
+                "echo \"GASLUX_RECEIPT_UPDATE_OVERRIDE_CLEARED=$cleared\"; "
                 "echo GASLUX_RECEIPT_UPDATE_RC=0"
             )
             c2.read_until([b"\nGASLUX_RECEIPT_UPDATE_RC=0"], timeout_s=420)
@@ -949,6 +1081,7 @@ def run_lifecycle(
             and upd.get("KERNEL_BEFORE") == upd.get("KERNEL_AFTER")
         ):
             raise LifecycleError(f"No signed boot/kernel package update occurred: {upd!r}")
+        check_baseline_first_boot(baseline_kernel_version, install_receipt, first_boot)
         check_baseline_update(baseline_kernel_version, install_receipt, upd)
         results["phases"]["firstBoot"] = {
             "status": "PASS",
@@ -959,13 +1092,9 @@ def run_lifecycle(
             "lockdown": first_boot.get("LOCKDOWN"),
         }
         if baseline_kernel_version is not None:
-            # GRUB boots the newest installed ABI; the live image's generic kernel
-            # can outrank the pinned cloud baseline, so record which one ran.
-            results["phases"]["firstBoot"]["ranBaselineKernel"] = str(
-                first_boot.get("KERNEL", "")
-            ).startswith(baseline_kernel_version.split("-", 1)[0] + "+") and str(
-                first_boot.get("KERNEL", "")
-            ).endswith("-cloud-amd64")
+            # Gated by check_baseline_first_boot: the exact selected baseline ABI ran.
+            results["phases"]["firstBoot"]["ranBaselineKernel"] = True
+            results["phases"]["firstBoot"]["baselineGrubEntry"] = install_receipt.get("BASELINE_GRUB_ENTRY")
         results["phases"]["update"] = {
             "status": "PASS",
             "pkgBefore": upd.get("PKG_BEFORE"),
@@ -974,6 +1103,8 @@ def run_lifecycle(
             "shimAfter": upd.get("SHIM_AFTER"),
             "kernelBefore": upd.get("KERNEL_BEFORE"),
             "kernelAfter": upd.get("KERNEL_AFTER"),
+            "expectedAbiAfter": upd.get("EXPECTED_ABI_AFTER"),
+            "grubOverrideCleared": upd.get("OVERRIDE_CLEARED"),
         }
 
         # Phase 3: Post-update reboot persistence + owned rollback
@@ -1029,6 +1160,7 @@ def run_lifecycle(
             raise LifecycleError(
                 f"Post-update kernel {post.get('KERNEL')!r} != updated kernel {upd.get('KERNEL_AFTER')!r}"
             )
+        check_baseline_post_update(baseline_kernel_version, upd, post)
         _parse_receipt(p3_txt, "ROLLBACK")
         results["phases"]["postUpdateReboot"] = {
             "status": "PASS",
