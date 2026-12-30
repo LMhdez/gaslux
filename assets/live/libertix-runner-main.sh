@@ -78,6 +78,10 @@ if ! load_libertix_live_context_with_retry \
         tee -a "$DEBUG_LOG" "$FAIL_FILE" >&2
     exit 1
 fi
+if [ "${DISTRIBUTION_ID:-}" = bazzite ]; then
+    printf '%s\n' "Bazzite requires a verified native bootc/Btrfs live handoff; the packaged Debian runtime does not support it." >&2
+    exit 1
+fi
 load_libertix_translations
 . /usr/local/lib/libertix/libertix-runner-stage-common.sh
 
