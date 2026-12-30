@@ -186,3 +186,8 @@ O laboratório **nunca** clica `Install`, `Done`, confirmação de formatação 
 **Interrupção obrigatória:** qualquer geometria, hash, conta, firma/assinatura, Secure Boot, propriedade, WinRE/BCD ou estado de recuperação não comprovado; Windows sem boot validado; tentativa de usar disco físico; parâmetros, caminhos de ISO ou opções unattended desconhecidos.
 
 **Provas de conclusão:** SHA commit, PR, workflow/run, artefactos e respectivos SHA-256, cadeia de assinatura upstream, serial/GUID/offsets, pré/pós Windows BCD/WinRE/EFI/MBR, arranques Linux e Windows pós-instalação e pós-update, remoção, rollback e relatório independente. **Nunca declarar estável sem a matriz completa.**
+
+
+## Update 2026-12-30 UTC: lab-only kernel baseline for the Secure Boot update test
+
+Run `52620094942` (`gaslux-q4os-live.yml`, PR #763 head `a86195ec`) booted the installed target with `SecureBoot=1` and `SetupMode=0`. However, the installer had already installed the newest `linux-image-cloud-amd64` (`6.12.122-1`), so the APT update changed no boot-chain package. `gaslux_q4os_vm_lifecycle.py --baseline-kernel-version` (workflow input `baseline_kernel_version`) makes the lab seed's `run_logged` wrapper pin an older authenticated Debian kernel (`6.12.117-1`) in the disposable target, verify that it was installed, and remove the pin before the update. The shared `gaslux-q4os-install.sh` is unchanged. Container APT evidence and its limits are in [SECUREBOOT-MULTIDISTRO-01](../SECUREBOOT-MULTIDISTRO-01.md). The focused VM run has not been executed.

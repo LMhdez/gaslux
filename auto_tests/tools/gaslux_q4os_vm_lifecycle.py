@@ -159,6 +159,112 @@ class SerialConsole:
             self._log.close()
 
 
+BASELINE_KERNEL_PACKAGE = "linux-image-cloud-amd64"
+BASELINE_KERNEL_VERSION_RE = re.compile(r"^[0-9][0-9A-Za-z.+~]*-[0-9A-Za-z.+~]+$")
+BASELINE_PIN_PATH = "/mnt/target/etc/apt/preferences.d/99-gaslux-lab-baseline"
+_TARGET_APT_UPDATE = "env DEBIAN_FRONTEND=noninteractive chroot /mnt/target apt-get update"
+
+
+def validate_baseline_kernel_version(version: str | None) -> str | None:
+    if version is None:
+        return None
+    if not isinstance(version, str) or not BASELINE_KERNEL_VERSION_RE.fullmatch(version):
+        raise LifecycleError(f"Invalid lab baseline kernel version: {version!r}")
+    return version
+
+
+def _phase1_install_script(run_id: str, password_hash: str, baseline_kernel_version: str | None = None) -> str:
+    """Return the lab seed script that drives the shared Q4OS installer.
+
+    With ``baseline_kernel_version`` the lab (never the shared installer) pins
+    ``linux-image-cloud-amd64`` inside the disposable target immediately before
+    the installer's own ``apt-get update`` so the signed kernel install resolves
+    to an older authenticated Debian version, then verifies it and removes the
+    pin so the later in-guest update sees the ordinary archive state.
+    """
+    baseline = validate_baseline_kernel_version(baseline_kernel_version)
+    if baseline is None:
+        run_logged = "run_logged() { echo \"+ $*\"; \"$@\"; }\n"
+        post_install = ""
+    else:
+        run_logged = (
+            f"GASLUX_LAB_BASELINE_KERNEL='{baseline}'\n"
+            "run_logged() {\n"
+            "  echo \"+ $*\"\n"
+            f"  if [ \"$*\" = '{_TARGET_APT_UPDATE}' ]; then\n"
+            "    mkdir -p /mnt/target/etc/apt/preferences.d\n"
+            f"    printf 'Package: {BASELINE_KERNEL_PACKAGE}\\nPin: version %s\\nPin-Priority: 1001\\n' "
+            f"\"$GASLUX_LAB_BASELINE_KERNEL\" > '{BASELINE_PIN_PATH}'\n"
+            "  fi\n"
+            "  \"$@\"\n"
+            "}\n"
+        )
+        post_install = (
+            "if [ \"$rc\" -eq 0 ]; then\n"
+            "  installed_baseline=\"$(chroot /mnt/target dpkg-query -W -f='${Version}' "
+            f"{BASELINE_KERNEL_PACKAGE} 2>/dev/null || echo none)\"\n"
+            "  echo \"GASLUX_RECEIPT_INSTALL_BASELINE_PKG=$installed_baseline\"\n"
+            f"  if [ ! -f '{BASELINE_PIN_PATH}' ] || "
+            "[ \"$installed_baseline\" != \"$GASLUX_LAB_BASELINE_KERNEL\" ]; then\n"
+            "    echo 'GASLUX_LAB_BASELINE_ERROR=baseline kernel not installed' >&2\n"
+            "    rc=1\n"
+            "  fi\n"
+            "fi\n"
+            f"rm -f '{BASELINE_PIN_PATH}'\n"
+            f"if [ -e '{BASELINE_PIN_PATH}' ]; then rc=1; fi\n"
+        )
+    return (
+        "#!/bin/bash\nset -Eeuo pipefail\n"
+        "export GASLUX_LIB_DIR=/usr/local/lib/libertix\n"
+        "mkdir -p \"$GASLUX_LIB_DIR\"\n"
+        "cp -rf /mnt/seed/live/* \"$GASLUX_LIB_DIR/\"\n"
+        "chmod +x \"$GASLUX_LIB_DIR\"/*.sh \"$GASLUX_LIB_DIR\"/*.py\n"
+        "export GASLUX_DISPOSABLE_VM=I_ACCEPT_DISPOSABLE_VM_ONLY\n"
+        "export GASLUX_Q4OS_SERIAL_CONSOLE=1\n"
+        "export GASLUX_Q4OS_SIGNED_CHAIN=true\n"
+        "export LIBERTIX_FIRMWARE_MODE=uefi\n"
+        "export SECURE_BOOT_ENABLED=false\n"
+        f"export RECOVERY_RUN_ID='{run_id}'\n"
+        f"export USERNAME='{TEST_USER}'\n"
+        f"export COMPUTER_NAME='{TEST_HOSTNAME}'\n"
+        f"export PASSWORD_HASH='{password_hash}'\n"
+        "export NEW_PART=\"$(blkid -L GASLUX_Q4OS)\"\n"
+        "export ESP_PART=\"$(blkid -L ESP)\"\n"
+        "export WINDOWS_DISK=\"/dev/$(lsblk -dnro PKNAME \"$ESP_PART\" | head -n1)\"\n"
+        + run_logged
+        + "find_esp_partition() { printf '%s\\n' \"$ESP_PART\"; }\n"
+        "partition_number() { lsblk -dnro PARTN \"$1\"; }\n"
+        "source \"$GASLUX_LIB_DIR/gaslux-q4os-install.sh\"\n"
+        "set +e\n"
+        "( install_q4os_target_and_bootloader_or_die )\n"
+        "rc=$?\n"
+        "set -e\n"
+        + post_install
+        + "if [ \"$rc\" -eq 0 ]; then\n"
+        "  mkdir -p /mnt/target/usr/local/lib/libertix /mnt/target/usr/local/bin\n"
+        "  cp -rf \"$GASLUX_LIB_DIR\"/* /mnt/target/usr/local/lib/libertix/\n"
+        "  cp \"$GASLUX_LIB_DIR/gaslux-q4os-install.sh\" /mnt/target/usr/local/bin/gaslux-q4os-install.sh\n"
+        "  chmod +x /mnt/target/usr/local/bin/gaslux-q4os-install.sh\n"
+        "fi\n"
+        "echo \"GASLUX_RECEIPT_INSTALL_RC=$rc\"\n"
+        "exit \"$rc\"\n"
+    )
+
+
+def check_baseline_update(baseline_kernel_version: str | None, install: dict, update: dict) -> None:
+    """Fail closed unless the lab baseline was installed and then upgraded by APT."""
+    if baseline_kernel_version is None:
+        return
+    if install.get("BASELINE_PKG") != baseline_kernel_version:
+        raise LifecycleError(f"Lab baseline kernel not installed: {install!r}")
+    if update.get("PKG_BEFORE") != baseline_kernel_version:
+        raise LifecycleError(f"Installed target did not start at lab baseline: {update!r}")
+    if update.get("PKG_AFTER") in (None, "", "none", baseline_kernel_version):
+        raise LifecycleError(f"APT did not upgrade the lab baseline kernel: {update!r}")
+    if update.get("KERNEL_BEFORE") == update.get("KERNEL_AFTER"):
+        raise LifecycleError(f"APT update did not install a new kernel ABI: {update!r}")
+
+
 def _discover_q4os_boot(iso_path: Path, work: Path) -> tuple[str, str]:
     mnt = work / "iso-mnt"
     mnt.mkdir(parents=True, exist_ok=True)
@@ -173,7 +279,13 @@ def _discover_q4os_boot(iso_path: Path, work: Path) -> tuple[str, str]:
         _run(["sudo", "umount", str(mnt)])
 
 
-def _create_target_and_seed(work: Path, kernel_path: str, initrd_path: str, password_hash: str) -> dict:
+def _create_target_and_seed(
+    work: Path,
+    kernel_path: str,
+    initrd_path: str,
+    password_hash: str,
+    baseline_kernel_version: str | None = None,
+) -> dict:
     raw_disk = work / "target.raw"
     qcow2 = work / "target.qcow2"
     _run(["truncate", "-s", str(26 * 1024**3), str(raw_disk)])
@@ -238,39 +350,7 @@ def _create_target_and_seed(work: Path, kernel_path: str, initrd_path: str, pass
             _run(["mcopy", "-i", str(seed_img), str(item), f"::/live/{item.name}"])
     p1_script = work / "phase1-install.sh"
     p1_script.write_text(
-        "#!/bin/bash\nset -Eeuo pipefail\n"
-        "export GASLUX_LIB_DIR=/usr/local/lib/libertix\n"
-        "mkdir -p \"$GASLUX_LIB_DIR\"\n"
-        "cp -rf /mnt/seed/live/* \"$GASLUX_LIB_DIR/\"\n"
-        "chmod +x \"$GASLUX_LIB_DIR\"/*.sh \"$GASLUX_LIB_DIR\"/*.py\n"
-        "export GASLUX_DISPOSABLE_VM=I_ACCEPT_DISPOSABLE_VM_ONLY\n"
-        "export GASLUX_Q4OS_SERIAL_CONSOLE=1\n"
-        "export GASLUX_Q4OS_SIGNED_CHAIN=true\n"
-        "export LIBERTIX_FIRMWARE_MODE=uefi\n"
-        "export SECURE_BOOT_ENABLED=false\n"
-        f"export RECOVERY_RUN_ID='{run_id}'\n"
-        f"export USERNAME='{TEST_USER}'\n"
-        f"export COMPUTER_NAME='{TEST_HOSTNAME}'\n"
-        f"export PASSWORD_HASH='{password_hash}'\n"
-        "export NEW_PART=\"$(blkid -L GASLUX_Q4OS)\"\n"
-        "export ESP_PART=\"$(blkid -L ESP)\"\n"
-        "export WINDOWS_DISK=\"/dev/$(lsblk -dnro PKNAME \"$ESP_PART\" | head -n1)\"\n"
-        "run_logged() { echo \"+ $*\"; \"$@\"; }\n"
-        "find_esp_partition() { printf '%s\\n' \"$ESP_PART\"; }\n"
-        "partition_number() { lsblk -dnro PARTN \"$1\"; }\n"
-        "source \"$GASLUX_LIB_DIR/gaslux-q4os-install.sh\"\n"
-        "set +e\n"
-        "( install_q4os_target_and_bootloader_or_die )\n"
-        "rc=$?\n"
-        "set -e\n"
-        "if [ \"$rc\" -eq 0 ]; then\n"
-        "  mkdir -p /mnt/target/usr/local/lib/libertix /mnt/target/usr/local/bin\n"
-        "  cp -rf \"$GASLUX_LIB_DIR\"/* /mnt/target/usr/local/lib/libertix/\n"
-        "  cp \"$GASLUX_LIB_DIR/gaslux-q4os-install.sh\" /mnt/target/usr/local/bin/gaslux-q4os-install.sh\n"
-        "  chmod +x /mnt/target/usr/local/bin/gaslux-q4os-install.sh\n"
-        "fi\n"
-        "echo \"GASLUX_RECEIPT_INSTALL_RC=$rc\"\n"
-        "exit \"$rc\"\n",
+        _phase1_install_script(run_id, password_hash, baseline_kernel_version),
         encoding="utf-8",
     )
     _run(["mcopy", "-i", str(seed_img), str(p1_script), "::/scripts/phase1-install.sh"])
@@ -311,7 +391,13 @@ def _create_target_and_seed(work: Path, kernel_path: str, initrd_path: str, pass
     }
 
 
-def run_lifecycle(iso_path: Path, expected_sha256: str, evidence_dir: Path) -> dict:
+def run_lifecycle(
+    iso_path: Path,
+    expected_sha256: str,
+    evidence_dir: Path,
+    baseline_kernel_version: str | None = None,
+) -> dict:
+    baseline_kernel_version = validate_baseline_kernel_version(baseline_kernel_version)
     actual_sha = _sha256_file(iso_path)
     if actual_sha != expected_sha256 or iso_path.stat().st_size != Q4OS_PINNED_SIZE_BYTES:
         raise SystemExit(f"Q4OS ISO mismatch: {actual_sha} / {iso_path.stat().st_size}")
@@ -322,14 +408,22 @@ def run_lifecycle(iso_path: Path, expected_sha256: str, evidence_dir: Path) -> d
     cpu = "host" if kvm_ok else "max"
     work = Path(tempfile.mkdtemp(prefix="gaslux-q4os-lifecycle-"))
     evidence_dir.mkdir(parents=True, exist_ok=True)
-    results: dict = {"distributionId": "q4os", "isoSha256": actual_sha, "kvmAccelerated": kvm_ok, "phases": {}}
+    results: dict = {
+        "distributionId": "q4os",
+        "isoSha256": actual_sha,
+        "kvmAccelerated": kvm_ok,
+        "labBaselineKernelVersion": baseline_kernel_version,
+        "phases": {},
+    }
     try:
         nvram = work / "nvram-install.fd"
         shutil.copy2(ovmf_vars, nvram)
         nvram_secure = work / "nvram-secure.fd"
         shutil.copy2(secure_vars, nvram_secure)
         k, i = _discover_q4os_boot(iso_path, work)
-        info = _create_target_and_seed(work, k, i, _crypt_sha512(TEST_PASSWORD_PLAIN))
+        info = _create_target_and_seed(
+            work, k, i, _crypt_sha512(TEST_PASSWORD_PLAIN), baseline_kernel_version
+        )
 
         p1_cmd = [
             "qemu-system-x86_64", "-machine", "q35", "-accel", accel, "-cpu", cpu,
@@ -367,8 +461,11 @@ def run_lifecycle(iso_path: Path, expected_sha256: str, evidence_dir: Path) -> d
             c1.wait_exit(timeout_s=120)
         finally:
             c1.close()
-        _parse_receipt(p1_log.read_text(errors="replace"), "INSTALL")
-        results["phases"]["install"] = {"status": "PASS"}
+        install_receipt = _parse_receipt(p1_log.read_text(errors="replace"), "INSTALL")
+        results["phases"]["install"] = {
+            "status": "PASS",
+            "baselinePkg": install_receipt.get("BASELINE_PKG"),
+        }
 
         # Carry the installed shim boot entry from the install NVRAM into the
         # Secure Boot variable template so phase 2 boots the target's own entry.
@@ -473,6 +570,7 @@ def run_lifecycle(iso_path: Path, expected_sha256: str, evidence_dir: Path) -> d
             and upd.get("KERNEL_BEFORE") == upd.get("KERNEL_AFTER")
         ):
             raise LifecycleError(f"No signed boot/kernel package update occurred: {upd!r}")
+        check_baseline_update(baseline_kernel_version, install_receipt, upd)
         results["phases"]["firstBoot"] = {
             "status": "PASS",
             "bootId": first_boot.get("BOOT_ID"),
@@ -590,8 +688,17 @@ def main() -> int:
     p.add_argument("--iso", type=Path, required=True)
     p.add_argument("--sha256", required=True)
     p.add_argument("--evidence-dir", type=Path, required=True)
+    p.add_argument(
+        "--baseline-kernel-version",
+        default=None,
+        help="Lab only: install this older authenticated linux-image-cloud-amd64 version, then require APT to upgrade it.",
+    )
     a = p.parse_args()
-    print(json.dumps(run_lifecycle(a.iso, a.sha256, a.evidence_dir), indent=2))
+    try:
+        baseline = validate_baseline_kernel_version(a.baseline_kernel_version or None)
+    except LifecycleError as exc:
+        p.error(str(exc))
+    print(json.dumps(run_lifecycle(a.iso, a.sha256, a.evidence_dir, baseline), indent=2))
     return 0
 
 

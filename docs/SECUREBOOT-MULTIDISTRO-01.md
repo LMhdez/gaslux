@@ -204,7 +204,7 @@ no KVM/QEMU/OVMF or `sbverify`/`mokutil`/`sbctl` installed.
 | AC03 | PASS | Capability admission levels separate upstream/implemented/lab/production; legacy capability metadata preserved; Mint/Zorin unchanged. |
 | AC04 | PASS (reconciled) | PR #757 is merged on current main with the complete empty-authority correction; branch merged current main and records `ac04Satisfied=true` without editing shared validators. |
 | AC05 | PASS (reconciled) | Same merged PR #757 reconciliation; branch records `ac05Satisfied=true` and does not relax production gates. |
-| AC06 | PASS (unit + real OVMF) | Collector measures real efivars/chain proof, rejects forged booleans and never carries the runtime receipt in the observation payload; verification extracts the receipt from the separate trusted host lifecycle report. OVMF workflow measures SecureBoot/SetupMode/lockdown in guest. |
+| AC06 | PASS (unit + real OVMF); host binding hardened 2026-12-30, VM export unproven | Collector measures real efivars/chain proof, rejects forged booleans and never carries the runtime receipt in the observation payload; verification extracts the receipt from the separate trusted host lifecycle report. OVMF workflow measures SecureBoot/SetupMode/lockdown in guest. Finding (a) on `a86195ec` (receipt bound only by transaction ID) is fixed in code: the host report must carry a mandatory `secure_boot_observation_binding` (observation digest + candidate/media/firmware/transaction tuple + launched firmware mode/Secure Boot capability) exported by `gaslux_vm_lifecycle_runner.py` from its own capture. No VM workflow invokes the runner with `--secure-boot-observation` yet. |
 | AC07 | PASS (contract), real chain pending job result | Nobara shim/MOK/EAC rules, pinned CA fingerprints, package minima and procedure tested. Real signed ISO/MOK firmware run not yet completed. |
 | AC08 | PARTIAL (contract + real OVMF artifacts) | Q4OS Debian shim/kernel, Microsoft 2011/2023 runtime observation, EFI directory identity and fallback refusal tested. OVMF run `52579240425` explicitly measured `SecureBoot=1`, `SetupMode=0` and lockdown, rejected a tampered GRUB with `Verification failed: (0x1A) Security Violation`, and booted the signed Debian cloud kernel update under enforcement. Full Q4OS installer/Calamares installation and update lifecycle not run. |
 | AC09 | PARTIAL (contract + real OVMF MOK enrollment) | Bazzite UBlue key pin, official key download check, enrollment procedure, atomic deployment/Btrfs/fallback checks and update persistence semantics tested. OVMF run `52579240425` enrolled the official Universal Blue certificate into OVMF `MokList` with `virt-fw-vars`; shim exposed `MokListRT` and the guest observed it under Secure Boot. Real Bazzite bootc install/update/rollback not executed. |
@@ -270,6 +270,78 @@ native executors before destructive steps, and no duplicate executor or
 standalone abstraction was added. No production certification or
 physical-hardware authorization is claimed; every non-Mint/Zorin admission
 stays closed.
+
+## Update 2026-12-30 UTC: host binding (AC06) and Q4OS kernel baseline
+
+Base: PR #763 head `a86195ec08f8f809702b4cecf647598b2edad2f9`.
+
+**AC06 host binding (finding a).** `assets/live/gaslux_secure_boot_compat.py`
+now requires the trusted host report to contain
+`secure_boot_observation_binding` (schema
+`gaslux-secure-boot-host-binding-v1`). It has an exact key set, the SHA-256 of
+the canonical observation, `candidateSha256`, `mediaSha256`,
+`firmwareConfigurationSha256`, `transactionId` (it must equal the receipt
+`recovery_run_id`), `firmwareMode` and `secureBootCapable`. Observations with
+the same transaction but a different digest, a missing or partial binding, any
+tuple mismatch, a firmware mode that contradicts the host launch, or
+`secureBootEnabled=true` on a non-`secboot` launch are rejected.
+`auto_tests/tools/gaslux_vm_lifecycle_runner.py --secure-boot-observation`
+exports the binding from its own host capture. That capture includes the
+ISO SHA-256, the candidate head, and the OVMF code and VARS copies QEMU
+launched. It uses the verified host transaction binding and refuses to export
+a binding when the observation's tuple differs. The adversarial tests are in
+`auto_tests/tests/test_secure_boot_distributions.py`.
+
+Limits:
+- No OVMF workflow invokes the runner with this argument yet, so a real VM
+  export is unproven.
+- `candidateSha256 = sha256("gaslux-candidate-head:<40-hex HEAD>")` is a new
+  convention, and observers must use it.
+- `secureBootCapable` comes from the host's OVMF `secboot` code image name.
+
+**Q4OS lab-only kernel baseline.** Run `52620094942` (workflow
+`gaslux-q4os-live.yml`, head `a86195ec`) booted the installed target with
+`SecureBoot=1`/`SetupMode=0`/lockdown. However, the shared installer had
+already installed the newest kernel, `6.12.122-1`, so the APT update changed
+no boot-chain package.
+
+Evidence from a disposable `debian:trixie` container on 2026-12-29/30 UTC, with
+signed InRelease for trixie, trixie-updates and trixie-security verified using
+`debian-archive-keyring.pgp`:
+- `linux-image-cloud-amd64` has two versions: `6.12.117-1` (trixie/main) and
+  `6.12.122-1` (trixie-security).
+- The ABI package `.deb` SHA-256 values are
+  `e9893e5295d0549b8852611f12a4b8b5f6cc4b8128dcc2086b9847793b904ab7` (117) and
+  `6eb2c0723f3f45efc42ffdc17b030d323927eeead36f9fde107d7b640fa3a27c` (122).
+- With the preference `Package: linux-image-cloud-amd64 / Pin: version
+  6.12.117-1 / Pin-Priority: 1001`, the installer's own signed-chain
+  `apt-get install` resolved and installed `6.12.117-1` (rc 0).
+- After removing the pin, the lab's
+  `apt-get install --only-upgrade linux-image-cloud-amd64 shim-signed
+  grub-efi-amd64-signed` simulation upgraded to `6.12.122-1` and installed
+  `linux-image-6.12.122+deb13-cloud-amd64`.
+- Plain `apt-get upgrade` holds the kernel back because the ABI package has a
+  new name.
+- `shim-signed` and `grub-efi-amd64-signed` each have a single version, so the
+  delta is kernel-only.
+
+`auto_tests/tools/gaslux_q4os_vm_lifecycle.py --baseline-kernel-version` and
+the `workflow_dispatch` input `baseline_kernel_version` work as follows:
+- The lab seed's `run_logged` wrapper (not the shared installer) writes that
+  pin into the disposable target immediately before the installer's
+  `apt-get update`.
+- After the install, the seed checks the installed version, emits
+  `GASLUX_RECEIPT_INSTALL_BASELINE_PKG`, and removes the pin. If the pin is
+  absent, the version is wrong, or the pin cannot be removed, the install
+  fails.
+- The harness requires `PKG_BEFORE` to equal the baseline, and requires
+  `PKG_AFTER` and the kernel ABI to change.
+- The default behaviour (no input) is unchanged.
+
+No production writer, preflight, catalog or installer file changed. A
+focused VM run with this baseline has not been executed. The pinned version
+disappears from trixie/main at a future point release; the seed then fails
+closed.
 
 ## PR state
 

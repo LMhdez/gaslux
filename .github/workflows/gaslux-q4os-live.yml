@@ -9,6 +9,12 @@ on:
       - 'assets/live/gaslux-q4os-install.sh'
       - 'assets/live/gaslux_q4os_*'
   workflow_dispatch:
+    inputs:
+      baseline_kernel_version:
+        description: 'Lab only: older authenticated Debian linux-image-cloud-amd64 version to install before the APT update (empty = newest)'
+        required: false
+        default: ''
+        type: string
 
 permissions:
   contents: read
@@ -51,13 +57,19 @@ jobs:
         shell: bash
         env:
           EVIDENCE_DIR: ${{ runner.temp }}/gaslux-q4os/evidence
+          BASELINE_KERNEL_VERSION: ${{ inputs.baseline_kernel_version }}
         run: |
           set -Eeuo pipefail
           sudo chmod 666 /dev/kvm || true
+          baseline_args=()
+          if [ -n "${BASELINE_KERNEL_VERSION:-}" ]; then
+            baseline_args=(--baseline-kernel-version "$BASELINE_KERNEL_VERSION")
+          fi
           python3 auto_tests/tools/gaslux_q4os_vm_lifecycle.py \
             --iso "$RUNNER_TEMP/gaslux-q4os/$Q4OS_ISO" \
             --sha256 "$Q4OS_SHA256" \
-            --evidence-dir "$EVIDENCE_DIR"
+            --evidence-dir "$EVIDENCE_DIR" \
+            "${baseline_args[@]}"
       - name: Preserve bounded Q4OS lifecycle evidence
         if: always()
         uses: actions/upload-artifact@v4
