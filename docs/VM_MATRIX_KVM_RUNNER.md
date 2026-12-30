@@ -1902,9 +1902,11 @@ The collector now binds telemetry to both the plan ID and the nested
 increasing size of the exact UEFI mini-ISO in the transaction's `live-media`
 directory, not the shared downloads directory. The Windows product publishes
 a best-effort transaction- and sequence-bound diagnostic after consuming the
-`installation-started` ACK. The public receipt exposes that witness, the last
-accepted progress kind and allowlisted metadata, with the existing QMP KVM
-confirmation. An absent witness is unknown, not a failed ACK. The witness
+`installation-started` ACK. The host only records the exact serial line, as
+`guest_reported_installation_started_ack_consumed`. The stdout milestones and
+public receipt share an allowlisted progress projection, alongside QMP's KVM
+confirmation; mini-ISO sizes over 2 GiB are ignored and cannot extend idle.
+An absent witness is unknown, not a failed ACK. The witness
 does not refresh idle time or replace the existing `reboot-ready` ACK. None
 of these fields grants installation or recovery authority.
 

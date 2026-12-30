@@ -627,10 +627,18 @@ def request_windows_collector_phase(
         "live-iso-download", "installer-iso-download", "installer-iso-ready",
         "staging-partition", "live-iso-copy", "temporary-boot", "complete",
     }
+    public_collector_ops = {
+        "windows_identity", "integrity", "integrity_ESP", "integrity_WINRE", "integrity_DATA",
+        "winre_mount", "winre_dism", "winre_hash", "winre_unmount",
+        "disk_geometry", "storage", "product", "product_uninstall",
+    }
+    # Match MaximumLiveIsoBytes in Scripts/uefi/Libertix.Uefi.Downloads.ps1.
+    max_product_iso_bytes = 2 * 1024**3
 
-    def report_progress(marker: str, kind: str, **fields: Any) -> None:
-        if public_diagnostics is not None:
-            public_diagnostics["last_accepted_progress"] = {"kind": kind, **fields}
+    def report_progress(kind: str, *, accepted: bool = True, **fields: Any) -> None:
+        marker = {"kind": kind, **fields}
+        if accepted and public_diagnostics is not None:
+            public_diagnostics["last_accepted_progress"] = marker
         if on_progress is not None:
             on_progress(marker)
 
@@ -760,98 +768,108 @@ def request_windows_collector_phase(
                     raise HarnessError(f"Duplicate Windows collector ACK for {phase}:{run_id}")
                 ack_seen = True
                 last_progress_time = time.monotonic()
-                report_progress(f"collector_ack:{phase}", "collector_ack")
+                report_progress("collector_ack")
                 continue
             if track_execution and matched in stage_ack_tokens:
+                start = offset - len(matched)
                 if (phase == "baseline" and ack_seen and last_product_stage == "installation-started"
-                        and public_diagnostics is not None):
+                        and public_diagnostics is not None and has_cursor
+                        and (start == 0 or (start > 0 and console.buf[start - 1] == 0x0A))):
                     # This witness does not acknowledge the collector or extend the watchdog.
-                    public_diagnostics["installation_started_ack_consumed"] = True
+                    public_diagnostics["guest_reported_installation_started_ack_consumed"] = True
                 continue
             if track_execution and matched in (op_prefix, read_prefix, stage_prefix, ledger_prefix, bytes_prefix, prod_hb_prefix):
                 rest, offset = _read_rest_of_line(offset, max(0.0, deadline - time.monotonic()))
                 val = rest.decode("utf-8", errors="replace").strip()
                 if matched == prod_hb_prefix:
                     # Heartbeat is diagnostic only: NEVER marks ack_seen and NEVER resets idle deadline.
-                    if on_progress is not None:
-                        on_progress(f"product_heartbeat:{val[:80]}")
+                    report_progress("product_heartbeat", accepted=False)
                     continue
                 if not ack_seen:
-                    raise HarnessError(
-                        f"Windows collector emitted progress before transaction ACK: {val!r}"
-                    )
+                    raise HarnessError("Windows collector emitted progress before transaction ACK")
                 if matched == op_prefix:
                     if not val.startswith(f"{phase}/") or val in seen_ops:
                         raise HarnessError(
-                            f"Invalid or duplicate Windows collector op for phase={phase}: {val!r}"
+                            f"Invalid or duplicate Windows collector op for phase={phase}"
                         )
                     seen_ops.add(val)
-                    last_guest_op = val
+                    operation = val.split("/", 1)[1]
+                    operation = operation if operation in public_collector_ops else None
+                    last_guest_op = f"{phase}/{operation or 'unlisted'}"
                     last_progress_time = time.monotonic()
-                    report_progress(f"collector_op:{val}", "collector_op")
+                    report_progress("collector_op", operation=operation)
                 elif matched == read_prefix:
                     if not val.startswith(f"{phase}/") or val in seen_reads:
                         raise HarnessError(
-                            f"Invalid or duplicate Windows collector read for phase={phase}: {val!r}"
+                            f"Invalid or duplicate Windows collector read for phase={phase}"
                         )
                     seen_reads.add(val)
-                    last_guest_op = val
+                    field = val.split("/", 1)[1]
+                    field = field if field in {"ESP", "WINRE", "DATA"} else None
+                    last_guest_op = f"{phase}/{field or 'unlisted'}"
                     last_progress_time = time.monotonic()
-                    report_progress(f"collector_read:{val}", "collector_read")
+                    report_progress("collector_read", field=field)
                 elif matched == stage_prefix:
                     if phase != "baseline" or not val or val in seen_stages:
                         raise HarnessError(
-                            f"Invalid or duplicate Windows product stage for phase={phase}: {val!r}"
+                            f"Invalid or duplicate Windows product stage for phase={phase}"
                         )
                     seen_stages.add(val)
-                    last_product_stage = val
-                    last_guest_op = f"product:{val}"
+                    stage = val if val in public_product_stages else None
+                    last_product_stage = stage or "unlisted"
+                    last_guest_op = f"product:{last_product_stage}"
                     last_progress_time = time.monotonic()
-                    report_progress(f"product_stage:{val}", "product_stage",
-                                    stage=val if val in public_product_stages else None)
+                    report_progress("product_stage", stage=stage)
                 elif matched == ledger_prefix:
                     if phase != "baseline":
                         raise HarnessError(
-                            f"Unexpected Windows product ledger event in phase={phase}: {val!r}"
+                            f"Unexpected Windows product ledger event in phase={phase}"
                         )
                     m_led = re.fullmatch(
                         r"rev=([0-9]+);stage=([A-Za-z0-9._-]+);pct=([0-9]+)", val
                     )
                     if not m_led:
-                        raise HarnessError(f"Malformed Windows product ledger event: {val!r}")
+                        raise HarnessError("Malformed Windows product ledger event")
+                    if len(m_led.group(1)) > 10 or len(m_led.group(3)) > 3:
+                        continue
                     rev_num = int(m_led.group(1))
+                    if rev_num > 2**31 - 1 or int(m_led.group(3)) > 100:
+                        continue
                     if rev_num <= last_ledger_rev:
                         raise HarnessError(
                             f"Stale or duplicate Windows product ledger revision: {rev_num} <= {last_ledger_rev}"
                         )
                     last_ledger_rev = rev_num
-                    last_guest_op = f"ledger:{m_led.group(2)}:{m_led.group(3)}%"
-                    last_progress_time = time.monotonic()
                     stage = m_led.group(2)
-                    report_progress(f"product_ledger:rev={rev_num}:{stage}:{m_led.group(3)}%",
-                                    "product_ledger", revision=rev_num,
-                                    stage=stage if stage in public_uefi_stages else None)
+                    stage = stage if stage in public_uefi_stages else None
+                    last_guest_op = f"ledger:{rev_num}:{stage or 'unlisted'}"
+                    last_progress_time = time.monotonic()
+                    report_progress("product_ledger", revision=rev_num, stage=stage)
                 elif matched == bytes_prefix:
                     if phase != "baseline":
                         raise HarnessError(
-                            f"Unexpected Windows product byte progress in phase={phase}: {val!r}"
+                            f"Unexpected Windows product byte progress in phase={phase}"
                         )
                     m_bytes = re.fullmatch(
                         r"bytes=([0-9]+);delta=([0-9]+);stage=([A-Za-z0-9._-]+)", val
                     )
                     if not m_bytes:
-                        raise HarnessError(f"Malformed Windows product byte progress: {val!r}")
+                        raise HarnessError("Malformed Windows product byte progress")
+                    if len(m_bytes.group(1)) > 10 or len(m_bytes.group(2)) > 10:
+                        continue
                     byte_count = int(m_bytes.group(1))
+                    if byte_count > max_product_iso_bytes or int(m_bytes.group(2)) > max_product_iso_bytes:
+                        continue
                     if byte_count <= last_download_bytes:
                         raise HarnessError(
                             f"Stale or duplicate Windows product byte progress: {byte_count} <= {last_download_bytes}"
                         )
                     last_download_bytes = byte_count
-                    last_guest_op = f"download:{m_bytes.group(3)}:{byte_count}"
-                    last_progress_time = time.monotonic()
                     stage = m_bytes.group(3)
-                    report_progress(f"product_bytes:{byte_count}", "product_bytes", bytes=byte_count,
-                                    stage=stage if stage in public_uefi_stages else None)
+                    stage = stage if stage in public_uefi_stages else None
+                    last_guest_op = f"download:{stage or 'unlisted'}:{byte_count}"
+                    last_progress_time = time.monotonic()
+                    report_progress("product_bytes", bytes=byte_count, stage=stage)
                 continue
             if allow_firstboot_settle and matched == servicing_prefix:
                 # Consume full line when cursor-capable so the same line can never re-match.
@@ -3052,6 +3070,9 @@ class LifecycleProgress:
         self.phase, self.last, self.phase_started = phase, last, time.monotonic()
         self.emit("phase_start")
 
+    def windows_milestone(self, marker: dict[str, Any]) -> None:
+        self.emit("milestone", last_confirmed=marker["kind"], windows_progress=marker)
+
     def heartbeat(self) -> None:
         while not self.stop.wait(10):
             self.emit("heartbeat")
@@ -3631,7 +3652,7 @@ def _run_lifecycle(args: argparse.Namespace, progress: LifecycleProgress) -> dic
                                 request_windows_collector_phase(
                                     pu_console, "post_uninstall", run_id,
                                     timeout_s=args.phase_timeout_seconds,
-                                    on_progress=lambda marker: progress.emit("milestone", last_confirmed=marker),
+                                    on_progress=progress.windows_milestone,
                                     request_ack_timeout_s=min(60.0, float(args.phase_timeout_seconds)),
                                     operation_idle_timeout_s=min(720.0, float(args.phase_timeout_seconds)),
                                 )
@@ -4001,7 +4022,7 @@ def _run_lifecycle(args: argparse.Namespace, progress: LifecycleProgress) -> dic
                                     on_ready=progress.advance,
                                     on_settle=lambda marker: progress.emit("milestone", last_confirmed=marker),
                                     on_servicing=lambda marker: progress.emit("milestone", last_confirmed=marker),
-                                    on_progress=lambda marker: progress.emit("milestone", last_confirmed=marker),
+                                    on_progress=progress.windows_milestone,
                                     qmp_reset_probe=lambda: _drain_qmp_reset_count(monitor),
                                     request_ack_timeout_s=min(60.0, float(phase_timeout)),
                                     operation_idle_timeout_s=min(720.0, float(phase_timeout)),
@@ -4413,7 +4434,7 @@ def _run_lifecycle(args: argparse.Namespace, progress: LifecycleProgress) -> dic
                                     request_windows_collector_phase(
                                         pu_console, "post_uninstall", run_id,
                                         timeout_s=args.phase_timeout_seconds,
-                                        on_progress=lambda marker: progress.emit("milestone", last_confirmed=marker),
+                                        on_progress=progress.windows_milestone,
                                         request_ack_timeout_s=min(60.0, float(args.phase_timeout_seconds)),
                                         operation_idle_timeout_s=min(720.0, float(args.phase_timeout_seconds)),
                                     )

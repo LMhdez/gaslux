@@ -1100,7 +1100,7 @@ function Update-GasluxProductProgress([string]$Txn, [hashtable]$Progress, [strin
   try {
     $iso = Get-Item -LiteralPath $isoPath -ErrorAction Stop
     if ($iso -is [IO.FileInfo] -and -not ($iso.Attributes -band [IO.FileAttributes]::ReparsePoint) -and
-        $iso.Length -gt $Progress.Bytes) {
+        $iso.Length -le 2GB -and $iso.Length -gt $Progress.Bytes) {
       $total = [int64]$iso.Length
       $delta = $total - $Progress.Bytes
       $dlStage = if ($Progress.LedgerStage) { $Progress.LedgerStage } else { $Stage }

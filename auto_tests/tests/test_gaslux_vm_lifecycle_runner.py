@@ -1199,40 +1199,65 @@ finally:
             )
         self.assertIn("last_stage='installation-started'", str(ctx.exception))
         self.assertIn("last_op='product:installation-started'", str(ctx.exception))
-        self.assertIn("collector_ack:baseline", progress_events)
-        self.assertIn("product_stage:installation-started", progress_events)
-        self.assertTrue(any(e.startswith("product_heartbeat:") for e in progress_events))
+        self.assertIn({"kind": "collector_ack"}, progress_events)
+        self.assertIn({"kind": "product_stage", "stage": "installation-started"}, progress_events)
+        self.assertIn({"kind": "product_heartbeat"}, progress_events)
         self.assertAlmostEqual(c_stalled.clock, 15.9)
         self.assertEqual(diag, {
-            "installation_started_ack_consumed": True,
+            "guest_reported_installation_started_ack_consumed": True,
             "last_accepted_progress": {"kind": "product_stage", "stage": "installation-started"},
         })
 
+        unrelated = b"private-guest-value"
         c_private = CursorFakeConsole([
             (0.1, wait_line), (0.2, ack_line), (0.1, stage_ack), (0.2, stage_inst),
-            (0.1, b"GASLUX_PRODUCT_STAGE_ACK_CONSUMED=unapproved-value\n"),
-            (0.2, b"GASLUX_PRODUCT_LEDGER=rev=4;stage=private-guest-value;pct=25\n"),
+            (0.1, b"diagnostic prefix: " + stage_ack),
+            (0.1, stage_ack[:-1] + b"-suffix\n"),
+            (0.2, b"GASLUX_PRODUCT_LEDGER=rev=4;stage=" + unrelated + b";pct=25\n"),
+            (0.2, b"GASLUX_PRODUCT_HEARTBEAT=stage=" + unrelated + b"\n"),
         ])
         diag = {}
-        with self.assertRaises(runner.WindowsCollectorOperationStalled):
+        stdout = io.StringIO()
+        publisher = runner.LifecycleProgress(stream=stdout)
+        with self.assertRaises(runner.WindowsCollectorOperationStalled) as ctx:
             run_with_fake_clock(c_private, timeout_s=30, operation_idle_timeout_s=15,
-                                public_diagnostics=diag)
+                                public_diagnostics=diag, on_progress=publisher.windows_milestone)
         self.assertEqual(diag, {
             "last_accepted_progress": {"kind": "product_ledger", "revision": 4, "stage": None},
         })
+        self.assertNotIn(unrelated.decode(), stdout.getvalue())
+        self.assertNotIn(unrelated.decode(), str(ctx.exception))
+        published = [
+            json.loads(line.removeprefix("GASLUX_PROGRESS "))["windows_progress"]
+            for line in stdout.getvalue().splitlines()
+        ]
+        self.assertEqual(published[-2], diag["last_accepted_progress"])
+        self.assertEqual(published[-1], {"kind": "product_heartbeat"})
 
         c_download = CursorFakeConsole([
             (0.1, wait_line), (0.2, ack_line), (0.2, stage_inst), (0.1, stage_ack),
-            (0.5, b"GASLUX_PRODUCT_BYTES=bytes=200;delta=200;stage=live-iso-download\n"),
+            (0.5, b"GASLUX_PRODUCT_BYTES=bytes=2147483648;delta=2147483648;stage=live-iso-download\n"),
+            (5.0, b"GASLUX_PRODUCT_BYTES=bytes=2147483649;delta=1;stage=live-iso-download\n"),
+            (5.0, b"GASLUX_PRODUCT_BYTES=bytes=9999999999999;delta=1;stage=live-iso-download\n"),
         ])
         diag = {}
+        stdout = io.StringIO()
+        publisher = runner.LifecycleProgress(stream=stdout)
         with self.assertRaises(runner.WindowsCollectorOperationStalled):
             run_with_fake_clock(c_download, timeout_s=30, operation_idle_timeout_s=15,
-                                public_diagnostics=diag)
+                                public_diagnostics=diag, on_progress=publisher.windows_milestone)
+        self.assertAlmostEqual(c_download.clock, 16.1)
         self.assertEqual(diag, {
-            "installation_started_ack_consumed": True,
-            "last_accepted_progress": {"kind": "product_bytes", "bytes": 200, "stage": "live-iso-download"},
+            "guest_reported_installation_started_ack_consumed": True,
+            "last_accepted_progress": {
+                "kind": "product_bytes", "bytes": 2147483648, "stage": "live-iso-download",
+            },
         })
+        self.assertNotIn("2147483649", stdout.getvalue())
+        self.assertNotIn("9999999999999", stdout.getvalue())
+        last_line = stdout.getvalue().splitlines()[-1]
+        self.assertEqual(json.loads(last_line.removeprefix("GASLUX_PROGRESS "))["windows_progress"],
+                         diag["last_accepted_progress"])
 
         # 3. Collector error after ACK fails closed immediately.
         c_err = CursorFakeConsole([
@@ -1283,10 +1308,10 @@ finally:
             c_ok, timeout_s=120, request_ack_timeout_s=10,
             operation_idle_timeout_s=15, on_progress=ok_events.append,
         )
-        self.assertIn("collector_read:baseline/ESP", ok_events)
-        self.assertIn("product_ledger:rev=2:installer-iso-download:30%", ok_events)
-        self.assertIn("product_ledger:rev=4:temporary-boot:90%", ok_events)
-        self.assertIn("product_stage:reboot-ready", ok_events)
+        self.assertIn({"kind": "collector_read", "field": "ESP"}, ok_events)
+        self.assertIn({"kind": "product_ledger", "revision": 2, "stage": "installer-iso-download"}, ok_events)
+        self.assertIn({"kind": "product_ledger", "revision": 4, "stage": "temporary-boot"}, ok_events)
+        self.assertIn({"kind": "product_stage", "stage": "reboot-ready"}, ok_events)
 
         # 5b. Progress before explicit ACK is rejected.
         c_early_op = CursorFakeConsole([
@@ -2565,7 +2590,7 @@ finally:
             "phases": [{
                 "phase": "base_windows_boot",
                 "windows_progress": {
-                    "installation_started_ack_consumed": True, "raw_ack": "not public",
+                    "guest_reported_installation_started_ack_consumed": True, "raw_ack": "not public",
                     "last_accepted_progress": {
                         "kind": "product_ledger", "revision": 5, "raw_serial": "not public",
                     },
@@ -2577,8 +2602,8 @@ finally:
         ).stdout)
         self.assertEqual((projected["qemu_accel"], projected["qemu_accel_confirmed"]), ("kvm", True))
         self.assertEqual(projected["phases"][0]["windows_progress"], {
-            "installation_started_ack_consumed": True,
-            "last_accepted_progress": {"kind": "product_ledger", "revision": 5, "stage": None, "bytes": None},
+            "guest_reported_installation_started_ack_consumed": True,
+            "last_accepted_progress": {"kind": "product_ledger", "revision": 5},
         })
         self.assertIsNone(projected["phases"][1]["windows_progress"])
 

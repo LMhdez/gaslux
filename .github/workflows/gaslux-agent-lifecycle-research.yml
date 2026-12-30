@@ -1314,6 +1314,7 @@ jobs:
             find "$WORKDIR/serial" -maxdepth 2 -type f -name '*.log' | sort | while IFS= read -r slog; do
               echo "--- $(basename "$slog") ---"
               grep -aE 'GASLUX_COLLECTOR_|GASLUX_SHUTDOWN_|GASLUX_PRODUCT_|GASLUX_WIN_|GASLUX_REBOOT_DIAG=|GASLUX_REBOOT_TRIGGER=|GASLUX_RESTART_GUARD=|GASLUX_FIRSTBOOT_|LIBERTIX_INSTALL_STAGE=|LIBERTIX_INSTALL_RC=|STAGE: |ERROR:|WARNING:|FINAL VERIFY|INSTALLATION COMPLETED|mokutil|sbverify|efibootmgr|dpkg-query|secure-boot|is required|missing or unverified|failed firmware trust|could not be read|Staging missing|already installed' "$slog" \
+                | grep -avE 'GASLUX_PRODUCT_(STAGE(_ACK_CONSUMED)?|LEDGER|BYTES|HEARTBEAT)=|GASLUX_COLLECTOR_(ACK|OP|READ)=' \
                 | grep -viE 'password|secret|token|https?://|bearer|akia|private_key' \
                 | tail -n 80 || true
             done
@@ -1390,9 +1391,9 @@ jobs:
               phase, executed, verified, skip_reason, missing_markers,
               failure_diagnosis, exit_code, elapsed_seconds,
               windows_progress: (.windows_progress | if . == null then null else {
-                installation_started_ack_consumed,
+                guest_reported_installation_started_ack_consumed,
                 last_accepted_progress: (.last_accepted_progress | if . == null then null else
-                  {kind, stage, revision, bytes} end)
+                  with_entries(select(.key | IN("kind", "operation", "field", "stage", "revision", "bytes"))) end)
               } end)
             }]
           }' evidence/lifecycle-receipt.json > evidence/lifecycle-public-receipt.json

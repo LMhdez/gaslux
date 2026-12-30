@@ -8,6 +8,7 @@ import json
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -89,6 +90,11 @@ Capture-Progress 'growth'
 [IO.File]::WriteAllBytes($iso, [byte[]]::new(2))
 Set-Ledger 2
 Capture-Progress 'stale'
+if ($IsLinux) {
+  $stream = [IO.File]::OpenWrite($iso)
+  try { $stream.SetLength(2GB + 1) } finally { $stream.Dispose() }
+  Capture-Progress 'oversized'
+}
 
 $ackPath = Join-Path $txnDir 'stage-ack.json'
 "missing-ack=$(Test-InstallationStartAcknowledged $ackPath 8 $txn)"
@@ -113,7 +119,8 @@ $ackPath = Join-Path $txnDir 'stage-ack.json'
             "unrelated-growth-and-duplicate", "wrong-ledger", "growth",
             "GASLUX_PRODUCT_LEDGER=rev=3;stage=live-iso-download;pct=25",
             "GASLUX_PRODUCT_BYTES=bytes=15;delta=5;stage=live-iso-download",
-            "stale", "missing-ack=False", "wrong-txn-ack=False",
+            "stale", *(["oversized"] if sys.platform == "linux" else []),
+            "missing-ack=False", "wrong-txn-ack=False",
             "wrong-sequence-ack=False", "matching-ack=True",
         ])
 
