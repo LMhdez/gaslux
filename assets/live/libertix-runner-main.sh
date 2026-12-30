@@ -78,6 +78,18 @@ if ! load_libertix_live_context_with_retry \
         tee -a "$DEBUG_LOG" "$FAIL_FILE" >&2
     exit 1
 fi
+if [ "${DISTRIBUTION_ID:-}" = popos ]; then
+    printf '%s\n' "Pop!_OS requires a verified native distinst handoff; the packaged Debian runtime does not support it." >&2
+    exit 1
+fi
+if [ "${DISTRIBUTION_ID:-}" = q4os ]; then
+    printf '%s\n' "Q4OS requires a verified native Q4OS live handoff; the packaged Debian runtime does not support it." >&2
+    exit 1
+fi
+if [ "${DISTRIBUTION_ID:-}" = cachyos ]; then
+    printf '%s\n' "CachyOS requires a verified native Archiso handoff; the packaged Debian runtime does not support it." >&2
+    exit 1
+fi
 load_libertix_translations
 . /usr/local/lib/libertix/libertix-runner-stage-common.sh
 

@@ -35,6 +35,7 @@ BeforeAll {
     $script:LinuxPassword = "Gaslux-aaaaaaaaaaaaaaaa"
     $script:ComputerName = "gaslux-lab"
     $script:ProductDeadlineSeconds = 600
+    $script:ProductStageIdleSeconds = 600
     $script:ExpectedProductSha256 = "f" * 64
 
     # Read-only mocks: the consent must be derived from the real drive letter.

@@ -122,14 +122,23 @@ install_popos_target_and_bootloader_or_die() {
     [ -n "$root_uuid" ] && [ -n "$esp_guid" ] && [ -n "$esp_uuid" ] || \
         die "Missing root/ESP UUIDs"
 
-    # Snapshot Windows Boot Manager before touching ESP.
+    # Verify Windows ESP meets distinst's minimum capacity requirement safely before any mutation.
+    local esp_total_bytes esp_free_bytes
+    esp_total_bytes="$(blockdev --getsize64 "$esp_part" 2>/dev/null || echo 0)"
+    [ "$esp_total_bytes" -ge $((256 * 1024 * 1024)) ] || \
+        die "Windows ESP ($esp_part) is smaller than 256 MiB required by Pop!_OS distinst/kernelstub; refusing destructive operation"
+
+    # Snapshot Windows Boot Manager and available ESP free space before touching ESP.
     mkdir -p /tmp/gaslux-esp-check
     mount -o ro "$esp_part" /tmp/gaslux-esp-check
     win_bootmgfw="/tmp/gaslux-esp-check/EFI/Microsoft/Boot/bootmgfw.efi"
     [ -f "$win_bootmgfw" ] && [ ! -L "$win_bootmgfw" ] || \
         die "Windows Boot Manager missing on ESP"
+    esp_free_bytes="$(df -B1 --output=avail /tmp/gaslux-esp-check | tail -n1 | tr -d ' ')"
     win_sha_before="$(sha256sum -- "$win_bootmgfw" | awk '{print $1}')"
     umount /tmp/gaslux-esp-check
+    [ "${esp_free_bytes:-0}" -ge $((128 * 1024 * 1024)) ] || \
+        die "Windows ESP ($esp_part) has insufficient free space (${esp_free_bytes:-0}B < 128 MiB) for Pop!_OS kernelstub; refusing destructive operation"
 
     # Resolve single unambiguous Pop!_OS casper payload.
     mapfile -t squash_list < <(find /cdrom /run/live/medium -maxdepth 3 -type f -name 'filesystem.squashfs' 2>/dev/null | sort -u)
@@ -151,6 +160,11 @@ install_popos_target_and_bootloader_or_die() {
         --use "$WINDOWS_DISK:$esp_num:reuse:mount=/boot/efi" \
         --use "$WINDOWS_DISK:$root_num:ext4:mount=/" \
         --no-efi-vars
+
+    # Re-read root UUID AFTER distinst formats the root partition (pre-format UUID is stale).
+    udevadm settle || true
+    root_uuid="$(blkid -p -s UUID -o value "$NEW_PART" | tr '[:upper:]' '[:lower:]')"
+    [ -n "$root_uuid" ] || die "Missing post-distinst root UUID on $NEW_PART"
 
     # Mount installed target and configure owned systemd-boot loader entry + kernelstub.
     mkdir -p /mnt/target

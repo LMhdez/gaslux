@@ -636,6 +636,14 @@ class WindowsCollectorStartupTimeout(TimeoutError):
     """The guest never reached its collector request boundary."""
 
 
+class WindowsCollectorRequestAckTimeout(TimeoutError):
+    """The host sent GASLUX_COLLECTOR_REQUEST but the guest never acknowledged it."""
+
+
+class WindowsCollectorOperationStalled(TimeoutError):
+    """The guest acknowledged the request but stopped advancing before shutdown."""
+
+
 def _drain_qmp_reset_count(monitor) -> int:
     """Non-blockingly count queued QMP RESET events for startup-timeout diagnostics."""
     if not monitor or not isinstance(monitor[0], socket.socket):
@@ -662,14 +670,21 @@ def _drain_qmp_reset_count(monitor) -> int:
 def request_windows_collector_phase(
     console: SerialConsole, phase: str, run_id: str, *, timeout_s: float,
     startup_timeout_s: float | None = None, on_ready=None, on_settle=None,
-    on_servicing=None, qmp_reset_probe=None, servicing_budget_s: float = 360.0,
+    on_servicing=None, on_progress=None, qmp_reset_probe=None,
+    servicing_budget_s: float = 360.0,
     max_servicing_heartbeats: int = 12,
     servicing_extension_s: float = 180.0,
+    request_ack_timeout_s: float | None = None,
+    operation_idle_timeout_s: float | None = None,
 ) -> None:
     if phase not in {"baseline", "return", "post_uninstall"} or not RUN_ID_RE.fullmatch(run_id):
         raise HarnessError("Invalid Windows collector phase or run ID")
     if servicing_budget_s < 0 or max_servicing_heartbeats < 0 or servicing_extension_s <= 0:
         raise HarnessError("Invalid servicing keepalive bounds")
+    if request_ack_timeout_s is not None and request_ack_timeout_s <= 0:
+        raise HarnessError("Invalid request ack timeout")
+    if operation_idle_timeout_s is not None and operation_idle_timeout_s <= 0:
+        raise HarnessError("Invalid operation idle timeout")
     start_time = time.monotonic()
     startup_limit = timeout_s if startup_timeout_s is None else startup_timeout_s
     overall_cap = start_time + timeout_s
@@ -677,24 +692,100 @@ def request_windows_collector_phase(
     servicing_cap = min(deadline + servicing_budget_s, overall_cap)
     settle_seen = False
     servicing_heartbeats = 0
+    ack_seen = False
+    last_guest_op = ""
+    last_product_stage = ""
+    last_ledger_rev = -1
+    last_download_bytes = 0
+    seen_ops: set[str] = set()
+    seen_reads: set[str] = set()
+    seen_stages: set[str] = set()
+    phase_ready_marker = {
+        "baseline": "GASLUX_WIN_READY",
+        "return": "GASLUX_WINDOWS_RETURN_OK",
+        "post_uninstall": "GASLUX_WINDOWS_UNINSTALL_OK",
+    }[phase]
+
+    def _read_rest_of_line(offset: int, max_wait: float) -> tuple[bytes, int]:
+        if not hasattr(console, "read_until_after"):
+            return b"", offset
+        newline_idx = console.buf.find(b"\n", offset)
+        if newline_idx == -1:
+            _, nl_end = console.read_until_after(
+                (b"\n",), start_offset=offset, timeout_s=max(0.0, max_wait)
+            )
+            return bytes(console.buf[offset:nl_end]).strip(), nl_end
+        return bytes(console.buf[offset:newline_idx]).strip(), newline_idx + 1
 
     def await_line(
-        line: str, *, allow_firstboot_settle: bool = False, start_offset: int = 0
+        line: str, *, allow_firstboot_settle: bool = False,
+        track_execution: bool = False, start_offset: int = 0
     ) -> int:
         nonlocal deadline, servicing_cap, settle_seen, servicing_heartbeats
+        nonlocal ack_seen, last_guest_op, last_product_stage, last_ledger_rev, last_download_bytes
         encoded = line.encode("ascii")
         servicing_prefix = b"GASLUX_REBOOT_DIAG=wait_servicing=active"
+        ack_token = f"GASLUX_COLLECTOR_ACK={phase}:{run_id}".encode("ascii")
+        op_prefix = b"GASLUX_COLLECTOR_OP="
+        read_prefix = b"GASLUX_COLLECTOR_READ="
+        stage_prefix = b"GASLUX_PRODUCT_STAGE="
+        ledger_prefix = b"GASLUX_PRODUCT_LEDGER="
+        bytes_prefix = b"GASLUX_PRODUCT_BYTES="
+        prod_hb_prefix = b"GASLUX_PRODUCT_HEARTBEAT="
         tokens = [encoded + b"\n", encoded + b"\r\n",
                   b"GASLUX_COLLECTOR_ERROR=", b"GASLUX_COLLECTOR_DEFERRED="]
         if allow_firstboot_settle:
             tokens.append(b"GASLUX_FIRSTBOOT_SETTLE=rearmed")
             tokens.append(servicing_prefix)
+        if track_execution:
+            tokens.extend([
+                ack_token,
+                op_prefix,
+                read_prefix,
+                stage_prefix,
+                ledger_prefix,
+                bytes_prefix,
+                prod_hb_prefix,
+            ])
         offset = start_offset
         has_cursor = hasattr(console, "read_until_after")
+        exec_started = time.monotonic()
+        last_progress_time = exec_started
         while True:
             now = time.monotonic()
             remaining = deadline - now
+            if track_execution and request_ack_timeout_s is not None and not ack_seen:
+                ack_remaining = (exec_started + request_ack_timeout_s) - now
+                if ack_remaining <= 0:
+                    raise WindowsCollectorRequestAckTimeout(
+                        f"Windows collector did not acknowledge {phase}:{run_id} "
+                        f"within {request_ack_timeout_s:.1f}s (serial_bytes={len(console.buf)})"
+                    )
+                remaining = min(remaining, ack_remaining)
+            if track_execution and operation_idle_timeout_s is not None:
+                idle_remaining = (last_progress_time + operation_idle_timeout_s) - now
+                if idle_remaining <= 0:
+                    raise WindowsCollectorOperationStalled(
+                        f"Windows collector stalled in phase={phase} "
+                        f"(ack_seen={ack_seen}, last_op={last_guest_op!r}, "
+                        f"last_stage={last_product_stage!r}, "
+                        f"idle_s={now - last_progress_time:.1f}, "
+                        f"serial_bytes={len(console.buf)})"
+                    )
+                remaining = min(remaining, idle_remaining)
             if remaining <= 0:
+                if track_execution:
+                    raw_tail = bytes(console.buf[start_offset:]).decode("utf-8", errors="replace")
+                    if phase_ready_marker in raw_tail:
+                        raise TimeoutError(
+                            f"Windows shutdown marker timed out after {phase_ready_marker} "
+                            f"(phase={phase}, last_op={last_guest_op!r}, serial_bytes={len(console.buf)})"
+                        )
+                    raise WindowsCollectorOperationStalled(
+                        f"Windows collector phase marker timed out before {phase_ready_marker} "
+                        f"(phase={phase}, ack_seen={ack_seen}, last_op={last_guest_op!r}, "
+                        f"last_stage={last_product_stage!r}, serial_bytes={len(console.buf)})"
+                    )
                 raise TimeoutError("Windows collector phase request timed out")
             try:
                 if has_cursor:
@@ -704,9 +795,126 @@ def request_windows_collector_phase(
                 else:
                     matched = console.read_until(tuple(tokens), timeout_s=remaining)
             except TimeoutError as exc:
+                now = time.monotonic()
+                if track_execution and request_ack_timeout_s is not None and not ack_seen and (now - exec_started) >= request_ack_timeout_s:
+                    raise WindowsCollectorRequestAckTimeout(
+                        f"Windows collector did not acknowledge {phase}:{run_id} "
+                        f"within {request_ack_timeout_s:.1f}s (serial_bytes={len(console.buf)})"
+                    ) from exc
+                if track_execution:
+                    raw_tail = bytes(console.buf[start_offset:]).decode("utf-8", errors="replace")
+                    if phase_ready_marker in raw_tail:
+                        raise TimeoutError(
+                            f"Windows shutdown marker timed out after {phase_ready_marker} "
+                            f"(phase={phase}, last_op={last_guest_op!r}, serial_bytes={len(console.buf)})"
+                        ) from exc
+                    raise WindowsCollectorOperationStalled(
+                        f"Windows collector stalled before {phase_ready_marker} "
+                        f"(phase={phase}, ack_seen={ack_seen}, last_op={last_guest_op!r}, "
+                        f"last_stage={last_product_stage!r}, "
+                        f"idle_s={now - last_progress_time:.1f}, "
+                        f"serial_bytes={len(console.buf)})"
+                    ) from exc
                 raise TimeoutError("Windows collector phase marker timed out") from exc
             if matched.startswith((b"GASLUX_COLLECTOR_ERROR=", b"GASLUX_COLLECTOR_DEFERRED=")):
                 raise HarnessError("Windows collector failed or deferred")
+            if track_execution and matched == ack_token:
+                rest, offset = _read_rest_of_line(offset, max(0.0, deadline - time.monotonic()))
+                if rest:
+                    raise HarnessError(
+                        f"Malformed Windows collector ACK trailing bytes: {rest!r}"
+                    )
+                if ack_seen:
+                    raise HarnessError(f"Duplicate Windows collector ACK for {phase}:{run_id}")
+                ack_seen = True
+                last_progress_time = time.monotonic()
+                if on_progress is not None:
+                    on_progress(f"collector_ack:{phase}")
+                continue
+            if track_execution and matched in (op_prefix, read_prefix, stage_prefix, ledger_prefix, bytes_prefix, prod_hb_prefix):
+                rest, offset = _read_rest_of_line(offset, max(0.0, deadline - time.monotonic()))
+                val = rest.decode("utf-8", errors="replace").strip()
+                if matched == prod_hb_prefix:
+                    # Heartbeat is diagnostic only: NEVER marks ack_seen and NEVER resets idle deadline.
+                    if on_progress is not None:
+                        on_progress(f"product_heartbeat:{val[:80]}")
+                    continue
+                if not ack_seen:
+                    raise HarnessError(
+                        f"Windows collector emitted progress before transaction ACK: {val!r}"
+                    )
+                if matched == op_prefix:
+                    if not val.startswith(f"{phase}/") or val in seen_ops:
+                        raise HarnessError(
+                            f"Invalid or duplicate Windows collector op for phase={phase}: {val!r}"
+                        )
+                    seen_ops.add(val)
+                    last_guest_op = val
+                    last_progress_time = time.monotonic()
+                    if on_progress is not None:
+                        on_progress(f"collector_op:{val}")
+                elif matched == read_prefix:
+                    if not val.startswith(f"{phase}/") or val in seen_reads:
+                        raise HarnessError(
+                            f"Invalid or duplicate Windows collector read for phase={phase}: {val!r}"
+                        )
+                    seen_reads.add(val)
+                    last_guest_op = val
+                    last_progress_time = time.monotonic()
+                    if on_progress is not None:
+                        on_progress(f"collector_read:{val}")
+                elif matched == stage_prefix:
+                    if phase != "baseline" or not val or val in seen_stages:
+                        raise HarnessError(
+                            f"Invalid or duplicate Windows product stage for phase={phase}: {val!r}"
+                        )
+                    seen_stages.add(val)
+                    last_product_stage = val
+                    last_guest_op = f"product:{val}"
+                    last_progress_time = time.monotonic()
+                    if on_progress is not None:
+                        on_progress(f"product_stage:{val}")
+                elif matched == ledger_prefix:
+                    if phase != "baseline":
+                        raise HarnessError(
+                            f"Unexpected Windows product ledger event in phase={phase}: {val!r}"
+                        )
+                    m_led = re.fullmatch(
+                        r"rev=([0-9]+);stage=([A-Za-z0-9._-]+);pct=([0-9]+)", val
+                    )
+                    if not m_led:
+                        raise HarnessError(f"Malformed Windows product ledger event: {val!r}")
+                    rev_num = int(m_led.group(1))
+                    if rev_num <= last_ledger_rev:
+                        raise HarnessError(
+                            f"Stale or duplicate Windows product ledger revision: {rev_num} <= {last_ledger_rev}"
+                        )
+                    last_ledger_rev = rev_num
+                    last_guest_op = f"ledger:{m_led.group(2)}:{m_led.group(3)}%"
+                    last_progress_time = time.monotonic()
+                    if on_progress is not None:
+                        on_progress(f"product_ledger:rev={rev_num}:{m_led.group(2)}:{m_led.group(3)}%")
+                elif matched == bytes_prefix:
+                    if phase != "baseline":
+                        raise HarnessError(
+                            f"Unexpected Windows product byte progress in phase={phase}: {val!r}"
+                        )
+                    m_bytes = re.fullmatch(
+                        r"bytes=([0-9]+);delta=([0-9]+);stage=([A-Za-z0-9._-]+)", val
+                    )
+                    if not m_bytes:
+                        raise HarnessError(f"Malformed Windows product byte progress: {val!r}")
+                    byte_count = int(m_bytes.group(1))
+                    if byte_count <= last_download_bytes:
+                        raise HarnessError(
+                            f"Stale or duplicate Windows product byte progress: {byte_count} <= {last_download_bytes}"
+                        )
+                    last_download_bytes = byte_count
+                    last_guest_op = f"download:{m_bytes.group(3)}:{byte_count}"
+                    last_progress_time = time.monotonic()
+                    if on_progress is not None:
+                        on_progress(f"product_bytes:{byte_count}")
+                continue
             if allow_firstboot_settle and matched == servicing_prefix:
                 # Consume full line when cursor-capable so the same line can never re-match.
                 if has_cursor:
@@ -814,7 +1022,11 @@ def request_windows_collector_phase(
     if on_ready is not None:
         on_ready("windows_collector_ready", "collector_run_and_phase_matched")
     console.sendline(f"GASLUX_COLLECTOR_REQUEST={phase}:{run_id}")
-    await_line(shutdown_line, start_offset=ready_offset)
+    await_line(
+        shutdown_line,
+        track_execution=hasattr(console, "read_until_after"),
+        start_offset=ready_offset,
+    )
 
 
 def validate_regular_file_path(path: Path, label: str, *, must_exist: bool = True) -> None:
@@ -3370,6 +3582,21 @@ def _run_lifecycle(args: argparse.Namespace, progress: LifecycleProgress) -> dic
                 )
                 continue
 
+            if getattr(args, "baseline_only", False) and phase.name != "base_windows_boot":
+                phase_results.append(
+                    {
+                        "phase": phase.name,
+                        "executed": False,
+                        "verified": False,
+                        "skip_reason": "baseline_only_requested",
+                        "required_markers": list(phase.default_markers),
+                        "matched_markers": [],
+                        "missing_markers": list(phase.default_markers),
+                    }
+                )
+                prior_ok = False
+                continue
+
             if not prior_ok or (phase.requires_iso and iso_sha_verified is None) or (
                 phase.name != "base_windows_boot" and not persist_overlay
             ):
@@ -3470,6 +3697,9 @@ def _run_lifecycle(args: argparse.Namespace, progress: LifecycleProgress) -> dic
                                 request_windows_collector_phase(
                                     pu_console, "post_uninstall", run_id,
                                     timeout_s=args.phase_timeout_seconds,
+                                    on_progress=lambda marker: progress.emit("milestone", last_confirmed=marker),
+                                    request_ack_timeout_s=min(60.0, float(args.phase_timeout_seconds)),
+                                    operation_idle_timeout_s=min(720.0, float(args.phase_timeout_seconds)),
                                 )
                             matched_pu, _, pu_missing = wait_for_serial_markers(
                                 pu_log,
@@ -3837,7 +4067,10 @@ def _run_lifecycle(args: argparse.Namespace, progress: LifecycleProgress) -> dic
                                     on_ready=progress.advance,
                                     on_settle=lambda marker: progress.emit("milestone", last_confirmed=marker),
                                     on_servicing=lambda marker: progress.emit("milestone", last_confirmed=marker),
+                                    on_progress=lambda marker: progress.emit("milestone", last_confirmed=marker),
                                     qmp_reset_probe=lambda: _drain_qmp_reset_count(monitor),
+                                    request_ack_timeout_s=min(60.0, float(phase_timeout)),
+                                    operation_idle_timeout_s=min(720.0, float(phase_timeout)),
                                 )
                             matched_all, matched, missing = wait_for_serial_markers(
                                 serial_log,
@@ -3889,6 +4122,10 @@ def _run_lifecycle(args: argparse.Namespace, progress: LifecycleProgress) -> dic
                     matched_all = False
                     if isinstance(exc, WindowsCollectorStartupTimeout):
                         missing.append("windows_collector_startup")
+                    elif isinstance(exc, WindowsCollectorRequestAckTimeout):
+                        missing.append("windows_collector_request_ack")
+                    elif isinstance(exc, WindowsCollectorOperationStalled):
+                        missing.append("windows_collector_operation_stalled")
                     else:
                         missing.append("windows_clean_shutdown" if windows else "linux_clean_shutdown")
                     # A marker timeout or QMP error can leave the guest silent
@@ -4113,6 +4350,10 @@ def _run_lifecycle(args: argparse.Namespace, progress: LifecycleProgress) -> dic
                 diagnosis = "offline_bcd_failed"
             elif "windows_collector_startup" in missing:
                 diagnosis = "windows_collector_startup_timeout"
+            elif "windows_collector_request_ack" in missing:
+                diagnosis = "windows_collector_request_ack_timeout"
+            elif "windows_collector_operation_stalled" in missing:
+                diagnosis = "windows_collector_operation_stalled"
             elif "windows_clean_shutdown" in missing:
                 diagnosis = "windows_shutdown_failed"
             elif "linux_clean_shutdown" in missing:
@@ -4236,6 +4477,9 @@ def _run_lifecycle(args: argparse.Namespace, progress: LifecycleProgress) -> dic
                                     request_windows_collector_phase(
                                         pu_console, "post_uninstall", run_id,
                                         timeout_s=args.phase_timeout_seconds,
+                                        on_progress=lambda marker: progress.emit("milestone", last_confirmed=marker),
+                                        request_ack_timeout_s=min(60.0, float(args.phase_timeout_seconds)),
+                                        operation_idle_timeout_s=min(720.0, float(args.phase_timeout_seconds)),
                                     )
                                 matched_pu, _, pu_missing = wait_for_serial_markers(
                                     pu_log,
@@ -4484,8 +4728,26 @@ def _run_lifecycle(args: argparse.Namespace, progress: LifecycleProgress) -> dic
             base_sha=base_sha,
             product_report=product_report,
         )
+        baseline_only = bool(getattr(args, "baseline_only", False))
+        base_phase_verified = any(
+            item.get("phase") == "base_windows_boot" and item.get("verified") is True
+            for item in phase_results
+        )
+        baseline_verified = (
+            baseline_only
+            and not resume
+            and base_phase_verified
+            and network_isolation_verified
+            and bool(pre_linux_verified and pre_linux_checkpoint is not None)
+            and bool(product_report.get("verified"))
+            and bool(product_report.get("executed"))
+            and product_report.get("ack_consumed") is True
+            and product_report.get("product_exit_code") == 0
+            and bool(offline.get("base_windows_boot"))
+        )
         full_verified = (
             not resume
+            and not baseline_only
             and all_phases_ok
             and network_isolation_verified
             and all(integrity_flags.values())
@@ -4590,6 +4852,8 @@ def _run_lifecycle(args: argparse.Namespace, progress: LifecycleProgress) -> dic
             "post_uninstall_windows_boot": post_uninstall_result,
             "post_uninstall_windows_verified": post_uninstall_verified,
             "physical_disk_touched": False,
+            "baseline_only": baseline_only,
+            "baseline_verified": baseline_verified,
             "full_lifecycle_verified": full_verified,
             "release_eligible": False,
             "phases": phase_results,
@@ -4785,6 +5049,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--checkpoint-transaction-id", help="Expected transaction ID for TARGETED resume.")
     parser.add_argument("--target-phase", choices=[p.name for p in LIFECYCLE_PHASES[1:]],
                         help="Run the real downstream dependency chain through this phase.")
+    parser.add_argument("--baseline-only", action="store_true",
+                        help="Run only base_windows_boot and product execution; never certifies full_lifecycle_verified.")
     parser.add_argument("--dry-run", action="store_true")
     return parser.parse_args(argv)
 
@@ -4793,7 +5059,12 @@ def main(argv: list[str] | None = None) -> int:
     try:
         args = parse_args(argv)
         receipt = run_lifecycle(args)
-        required = "targeted_verified" if args.resume_targeted else "full_lifecycle_verified"
+        if args.baseline_only:
+            required = "baseline_verified"
+        elif args.resume_targeted:
+            required = "targeted_verified"
+        else:
+            required = "full_lifecycle_verified"
         if not args.dry_run and receipt.get(required) is not True:
             print(
                 "GASLUX_LIFECYCLE_ERROR: real lifecycle is incomplete or unverified",

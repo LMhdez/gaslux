@@ -8,7 +8,7 @@ This directory contains the original visual identity for the **Gaslux** project,
 | [logo.svg](logo.svg) | Horizontal Gaslux wordmark |
 | [hero.svg](hero.svg) | README hero and source art for repository social preview |
 | [workflow.svg](workflow.svg) | Target flow diagram (not a completed feature claim) |
-| [distributions.svg](distributions.svg) | Six-distribution development status |
+| [distributions.svg](distributions.svg) | Historical six-distribution roadmap from November 2026; see the [backend index](../distro-backends/README.md) for release status and evidence |
 | [metadata.json](metadata.json) | Brand colors, title, description, topics and image references |
 
 ## Colors
@@ -21,11 +21,11 @@ This directory contains the original visual identity for the **Gaslux** project,
 
 ## GitHub repository metadata
 
-Suggested **About** description (repository Settings / About):
+The [public repository's About section](https://github.com/LMhdez/gaslux) was updated on 29 December 2026:
 
-> USB-free Linux dual-boot installer for Windows 10/11, with native distro backends and a recovery-first design. In development.
+> GASLUX is an open-source, USB-free Linux installer project for dual-booting alongside Windows. Development prereleases only.
 
-Suggested topics are listed in [metadata.json](metadata.json). These are suggestions, **not automatically configured on GitHub**. The share-card title comes from GitHub's repository metadata; this file cannot override it.
+The observed topics are `bios`, `dual-boot`, `gpl-3`, `linux`, `linux-installer`, `uefi` and `windows`. [metadata.json](metadata.json) records these values for reference; it does not configure GitHub or override the share-card title.
 
 For the repository **Social preview**, use a 1280 × 640 PNG or JPEG exported from the [hero source](hero.svg), and upload it in GitHub's repository settings. The committed SVG does **not** automatically become the GitHub Open Graph preview image. Do not use a fake installed-system screenshot as a social preview.
 

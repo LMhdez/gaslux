@@ -191,21 +191,22 @@ case "$INSTALL_BACKEND" in
         echo "Admitted backend profile before destructive steps: $INSTALL_BACKEND (distro=$DISTRIBUTION_ID, layout=$INSTALL_FIRMWARE_LAYOUT)"
         ;;
     archiso-cachyos)
-        die "CachyOS native pacstrap backend is not yet wired into live execution; copying the Archiso live root is forbidden"
+        # The shared failure handler can run cleanup and rollback; this is a prewrite refusal.
+        trap - ERR EXIT INT TERM
+        printf '%s\n' "CachyOS requires a verified native Archiso handoff; the packaged Debian runtime does not support it." >&2
+        exit 1
         ;;
     system76)
-        if [ "${GASLUX_DISPOSABLE_VM:-}" = "I_ACCEPT_DISPOSABLE_VM_ONLY" ] && [ "${LIBERTIX_FIRMWARE_MODE:-}" = "uefi" ]; then
-            echo "Admitted lab-only Pop!_OS backend: system76 (distro=$DISTRIBUTION_ID, layout=$INSTALL_FIRMWARE_LAYOUT)"
-        else
-            die "Pop!_OS native distinst backend requires lab authorization until full_lifecycle_verified=true; generic Debian extraction is forbidden"
-        fi
+        # The shared failure handler can run cleanup and rollback; this is a prewrite refusal.
+        trap - ERR EXIT INT TERM
+        printf '%s\n' "Pop!_OS requires a verified native distinst handoff; the packaged Debian runtime does not support it." >&2
+        exit 1
         ;;
     q4os-native)
-        if [ "${GASLUX_DISPOSABLE_VM:-}" = "I_ACCEPT_DISPOSABLE_VM_ONLY" ] && [ "${LIBERTIX_FIRMWARE_MODE:-}" = "uefi" ]; then
-            echo "Admitted lab-only Q4OS backend: q4os-native (distro=$DISTRIBUTION_ID, layout=$INSTALL_FIRMWARE_LAYOUT)"
-        else
-            die "Q4OS native Calamares-guarded backend requires lab authorization until full_lifecycle_verified=true; generic Debian extraction is forbidden"
-        fi
+        # The shared failure handler can run cleanup and rollback; this is a prewrite refusal.
+        trap - ERR EXIT INT TERM
+        printf '%s\n' "Q4OS requires a verified native Q4OS live handoff; the packaged Debian runtime does not support it." >&2
+        exit 1
         ;;
     fedora-atomic)
         die "Bazzite Atomic/bootc backend requires Btrfs + native bootc deployment; Debian ext4 single-root extraction is forbidden"
@@ -472,26 +473,6 @@ case "$INSTALL_BACKEND" in
         echo "Installing Nobara via recovered native backend..."
         GASLUX_CALLER_OWNS_EXTRACTION=1 install_nobara_target_and_bootloader_or_die || \
             die "Nobara native installation failed"
-        ;;
-    system76)
-        [ -r /usr/local/lib/libertix/gaslux-popos-install.sh ] || \
-            die "Pop!_OS backend adapter missing from live image"
-        # shellcheck source=/dev/null
-        . /usr/local/lib/libertix/gaslux-popos-install.sh
-        echo "Installing Pop!_OS via native distinst backend..."
-        mark "120-popos-native-install"
-        install_popos_target_and_bootloader_or_die || \
-            die "Pop!_OS native distinst installation failed"
-        ;;
-    q4os-native)
-        [ -r /usr/local/lib/libertix/gaslux-q4os-install.sh ] || \
-            die "Q4OS backend adapter missing from live image"
-        # shellcheck source=/dev/null
-        . /usr/local/lib/libertix/gaslux-q4os-install.sh
-        echo "Installing Q4OS via native Calamares-guarded backend..."
-        mark "120-q4os-native-install"
-        install_q4os_target_and_bootloader_or_die || \
-            die "Q4OS native installation failed"
         ;;
     archiso-cachyos)
         die "CachyOS native pacstrap backend requires explicit pacstrap+mkinitcpio runtime invocation; copying the Archiso live root is forbidden"

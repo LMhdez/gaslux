@@ -444,14 +444,26 @@ class FirstBootSettleStartupTests(unittest.TestCase):
     def test_servicing_hard_cap_prevents_unbounded_extension(self):
         console = self._FakeConsole([
             (b"GASLUX_REBOOT_DIAG=wait_servicing=active procs=TiWorker\r\n", False),
+            (b"", True),
         ])
-        with mock.patch.object(runner.time, "monotonic", side_effect=[100.0, 100.0, 115.0, 115.0]):
+        now = 100.0
+        read = console.read_until
+
+        def timed_read(markers, *, timeout_s):
+            nonlocal now
+            now += 9.0 if now == 100.0 else timeout_s
+            return read(markers, timeout_s=timeout_s)
+
+        with mock.patch.object(runner.time, "monotonic", side_effect=lambda: now), \
+                mock.patch.object(console, "read_until", side_effect=timed_read) as serial_read:
             with self.assertRaises(runner.WindowsCollectorStartupTimeout) as ctx:
                 runner.request_windows_collector_phase(
                     console, "baseline", "svc-cap-1",
                     timeout_s=12.0, startup_timeout_s=10.0, servicing_budget_s=5.0,
                     qmp_reset_probe=lambda: 2,
                 )
+        self.assertEqual([call.kwargs["timeout_s"] for call in serial_read.call_args_list], [10.0, 3.0])
+        self.assertEqual(now, 112.0)
         self.assertIn("servicing_heartbeats=1", str(ctx.exception))
         self.assertIn("serial_bytes=", str(ctx.exception))
         self.assertIn("qmp_resets=2", str(ctx.exception))
