@@ -2,6 +2,10 @@
 
 > Revisão: 2026-11-22 UTC. **Este documento é um índice histórico e um procedimento de trabalho, não um certificado de estabilidade.** As referências de PR, HEAD, CI e integração mudam rapidamente; consultar novamente o GitHub antes de agir. A política executável e de segurança continua em [AGENTS.md](../AGENTS.md), [AI_POLICY.md](../AI_POLICY.md), [ARCHITECTURE.md](ARCHITECTURE.md), [CONTRIBUTING.md](../CONTRIBUTING.md) e nos schemas.
 
+## 2026-12-24 14:36 UTC — publisher selector integration
+
+[#629](https://github.com/LMhdez/gaslux/pull/629), head `3db0855b5a8180b3ab84dc3e1dd891ecfeda9c11`, was merged without bypass into `dev` at `196ac018a721fb1b8d2cec591c30e6ac7bf096c5`. Its history retains [#623](https://github.com/LMhdez/gaslux/pull/623) head `07ce2b76dee0546842ecf27f001f70206b000a65`; GitHub marked #623 merged and the selector finding was [addressed](https://github.com/LMhdez/gaslux/pull/623#issuecomment-8036404423). All six PR checks and ten emitted push checks passed. The push did not run `windows-wpf-build`, which is PR-only for `dev`; it passed on the PR head. The [dev offline run](https://github.com/LMhdez/gaslux/actions/runs/51605342825) selected and passed the publisher tests. [#625](https://github.com/LMhdez/gaslux/pull/625) remains open with a workflow conflict and its QEMU gate requires reconciliation. No privileged publisher activation, Safety signoff, installer or release evidence is implied.
+
 ## Manter permanentemente atualizado
 
 **O instantâneo de 22-11-2026 é histórico e não é o estado vivo do Gaslux.** Antes de cada missão, consultar novamente `dev`/`main`, PRs abertas/fechadas/merged, branches, issues, commits, workflows e execuções no HEAD exato. Sempre que surgir evidência nova, mudança de código/capacidade, finding, merge ou fecho, corrigir as referências afetadas **na mesma intervenção**, preservando a cronologia original e acrescentando a data UTC e os SHAs/URLs das provas.

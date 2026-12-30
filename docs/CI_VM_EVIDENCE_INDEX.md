@@ -2,6 +2,10 @@
 
 > Inventário de referência: 2026-11-22 UTC. Obtido por inspeção dos **19 workflows existentes em dev** e de YAMLs referenciados nas PRs históricas/abertas. Não é uma garantia de execução recente, nem um inventário completo de todas as branches antigas. Para cada trabalho, ler o YAML **no HEAD exato da PR** e os scripts chamados; vários títulos mencionam QEMU sem executar um guest.
 
+## 2026-12-24 14:36 UTC — publisher selector contracts on dev
+
+[#629](https://github.com/LMhdez/gaslux/pull/629) head `3db0855b5a8180b3ab84dc3e1dd891ecfeda9c11` had six successful PR checks and merged as `196ac018a721fb1b8d2cec591c30e6ac7bf096c5`. All ten check runs emitted on that dev push succeeded; [offline contracts](https://github.com/LMhdez/gaslux/actions/runs/51605342825) explicitly selected and passed `test_ai_rank_draft_publisher.py`. The required `windows-wpf-build` check passed on the PR head but did not run on the dev push because its workflow is PR-only for `dev`. This is offline contract evidence, not QEMU, guest, Windows recovery, privileged publisher activation or release evidence. [#625](https://github.com/LMhdez/gaslux/pull/625) remains open and requires workflow/QEMU-gate reconciliation.
+
 ## Nobara 44 — ciclo experimental UEFI/GPT
 
 - **Integração de acompanhamento #612**: o diff documental/de critérios foi integrado em `dev` no commit `ee7f4c3b51d69f5de5a1f35b6a9a589799f22f23`, a partir do HEAD `1123ede00dde91ed0bf248c313506834ad0c1a7d`. Os dez checks do HEAD da PR e os dez checks pós-merge passaram; esta integração não acrescenta evidência de VM ou de Windows genuíno. [PR #612](https://github.com/LMhdez/gaslux/pull/612) · [Checks do commit integrado](https://github.com/LMhdez/gaslux/commit/ee7f4c3b51d69f5de5a1f35b6a9a589799f22f23/checks)
