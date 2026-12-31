@@ -106,7 +106,12 @@ def _find_secure_vars() -> Path:
 
 
 def _enroll_nobara_cas(
-    work: Path, ca_img: Path, secure_vars: Path, nvram_secure: Path, evidence_dir: Path
+    work: Path,
+    ca_img: Path,
+    secure_vars: Path,
+    install_nvram: Path,
+    nvram_secure: Path,
+    evidence_dir: Path,
 ) -> dict[str, str]:
     cert_dir = work / "nobara-official-certs"
     cert_dir.mkdir(parents=True, exist_ok=True)
@@ -153,6 +158,30 @@ def _enroll_nobara_cas(
         )
         current = out
     shutil.copy2(current, nvram_secure)
+    boot_vars_json = work / "install-boot-vars.json"
+    boot_vars_only = work / "install-boot-vars-only.json"
+    _run(["virt-fw-vars", "--input", str(install_nvram), "--output-json", str(boot_vars_json)])
+    dumped = json.loads(boot_vars_json.read_text(encoding="utf-8"))
+    boot_vars_only.write_text(
+        json.dumps(
+            {
+                "version": 2,
+                "variables": [
+                    var
+                    for var in dumped.get("variables", [])
+                    if var.get("name") == "BootOrder"
+                    or re.fullmatch(r"Boot[0-9A-Fa-f]{4}", str(var.get("name", "")))
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    _run([
+        "virt-fw-vars",
+        "--input", str(nvram_secure),
+        "--set-json", str(boot_vars_only),
+        "--output", str(nvram_secure),
+    ])
     inspected = _run(
         ["virt-fw-vars", "--input", str(nvram_secure), "--print", "--verbose"],
         capture=True,
@@ -1273,7 +1302,7 @@ def run_lifecycle(iso_path: Path, expected_sha256: str, evidence_dir: Path) -> d
         parse_phase_receipt(p1_log.read_text(errors="replace"), phase="INSTALL")
         results["phases"]["install"] = {"status": "PASS"}
         results["phases"]["officialMokEnrollment"] = _enroll_nobara_cas(
-            work, ca_img, secure_vars, nvram_secure, evidence_dir
+            work, ca_img, secure_vars, nvram, nvram_secure, evidence_dir
         )
 
         # ---------------- PHASE 2 & 3: Native ISO-Free Boot + Audit + Regen/Update ----------------
