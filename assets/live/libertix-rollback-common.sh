@@ -393,36 +393,55 @@ PY
 
 restore_pre_grub_mbr_best_effort() {
     local target_disk="${WINDOWS_DISK:-$DISK}"
+    local load_rc=0
 
     [ "$LIBERTIX_FIRMWARE_MODE" = bios ] || return 0
 
-    # BIOS-781-01/10: ALWAYS load and validate durable backup (including durable
-    # bootloader-write-intent marker) BEFORE deciding whether restoration is required.
-    if ! load_bios_mbr_backup_for_rollback; then
-        if [ "${BOOTLOADER_WRITE_STARTED:-false}" = true ]; then
-            echo "ROLLBACK: verified durable pre-GRUB MBR backup is unavailable or corrupted" >&2
+    # BIOS-781-01/10: ALWAYS load and validate durable backup BEFORE deciding
+    # whether restoration is required. Failure to access or validate durable
+    # recovery evidence (rc != 0 && rc != 3) is ALWAYS RECOVERY_REQUIRED, never
+    # treated as NOT_REQUIRED merely because volatile BOOTLOADER_WRITE_STARTED=false.
+    load_bios_mbr_backup_for_rollback || load_rc=$?
+    if [ "$load_rc" -eq 3 ]; then
+        if [ "${BOOTLOADER_WRITE_STARTED:-false}" = true ] || gaslux_persisted_bootloader_write_armed; then
+            echo "ROLLBACK_STATUS=RECOVERY_REQUIRED reason=durable_backup_absent_while_armed" >&2
             return 1
         fi
+        echo "ROLLBACK_STATUS=NOT_REQUIRED reason=no_durable_backup_and_unarmed"
         return 0
+    elif [ "$load_rc" -ne 0 ]; then
+        echo "ROLLBACK_STATUS=RECOVERY_REQUIRED reason=durable_backup_load_failed rc=$load_rc" >&2
+        return 1
     fi
 
     if [ "${BOOTLOADER_WRITE_STARTED:-false}" != true ] && ! gaslux_persisted_bootloader_write_armed; then
+        echo "ROLLBACK_STATUS=NOT_REQUIRED reason=unarmed_transaction"
         return 0
     fi
 
     case "${MBR_BACKUP_MODE:-}" in
         mbr-and-gap)
             [ -n "${MBR_GAP_BACKUP_DIR:-}" ] && [ -f "$MBR_GAP_BACKUP_DIR/mbr-and-gap-before-grub.bin" ] || {
-                echo "ROLLBACK: required mbr-and-gap backup is missing; refusing 440-byte downgrade" >&2
+                echo "ROLLBACK_STATUS=RECOVERY_REQUIRED reason=required_gap_backup_missing" >&2
                 return 1
             }
-            gaslux_restore_mbr_and_gap "$target_disk" "$MBR_GAP_BACKUP_DIR" "${RECOVERY_RUN_ID:-}"
+            if gaslux_restore_mbr_and_gap "$target_disk" "$MBR_GAP_BACKUP_DIR" "${RECOVERY_RUN_ID:-}"; then
+                echo "ROLLBACK_STATUS=RESTORED mode=mbr-and-gap"
+                return 0
+            fi
+            echo "ROLLBACK_STATUS=RECOVERY_REQUIRED reason=gap_restore_failed" >&2
+            return 1
             ;;
         legacy-mbr-only)
-            gaslux_restore_mbr_bootcode_440 "$target_disk" "$MBR_BACKUP"
+            if gaslux_restore_mbr_bootcode_440 "$target_disk" "$MBR_BACKUP"; then
+                echo "ROLLBACK_STATUS=RESTORED mode=legacy-mbr-only"
+                return 0
+            fi
+            echo "ROLLBACK_STATUS=RECOVERY_REQUIRED reason=legacy_mbr_restore_failed" >&2
+            return 1
             ;;
         *)
-            echo "ROLLBACK: unknown or missing durable MBR_BACKUP_MODE=${MBR_BACKUP_MODE:-<empty>}; failing closed" >&2
+            echo "ROLLBACK_STATUS=RECOVERY_REQUIRED reason=unknown_backup_mode mode=${MBR_BACKUP_MODE:-<empty>}" >&2
             return 1
             ;;
     esac

@@ -533,6 +533,85 @@ class TestBiosMbrReviewRemediation(unittest.TestCase):
             self.assertNotEqual(fail_pub.returncode, 0)
             self.assertFalse((win_root / "LibertixRecovery" / "mbr-backup").exists())
 
+    def test_restore_pre_grub_mbr_distinguishes_not_required_restored_and_recovery_required(self) -> None:
+        rb = LIVE_DIR / "libertix-rollback-common.sh"
+        lc = LIVE_DIR / "libertix-live-context.sh"
+        plan_id = "11223344556677889900aabbccddeeff"
+
+        def run_restore(script_body: str) -> subprocess.CompletedProcess[str]:
+            return subprocess.run(
+                ["bash", "-c", f"set -Eeuo pipefail; source '{rb}'; source '{lc}'; {script_body}"],
+                capture_output=True, text=True, check=False,
+            )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            t = Path(tmp)
+            mbr = t / "mbr.bin"
+            mbr.write_bytes(b"\x00" * 512)
+            state = t / "state.json"
+            subprocess.run(
+                [sys.executable, str(LIVE_DIR / "libertix-installation-state.py"), "init", str(state), plan_id],
+                check=True, capture_output=True, text=True,
+            )
+            env_prefix = (
+                f"LIBERTIX_FIRMWARE_MODE=bios; WINDOWS_DISK='{mbr}'; DISK='{mbr}'; "
+                f"MBR_BACKUP='{mbr}'; INSTALLATION_STATE_PATH='{state}'; "
+                f"RECOVERY_RUN_ID='{plan_id}'; BOOTLOADER_WRITE_STARTED=false; "
+            )
+
+            # 1. Inaccessible recovery volume (load_rc=1) with BOOTLOADER_WRITE_STARTED=false -> RECOVERY_REQUIRED
+            r1 = run_restore(
+                env_prefix + "load_bios_mbr_backup_for_rollback() { return 1; }; "
+                "restore_pre_grub_mbr_best_effort"
+            )
+            self.assertEqual(r1.returncode, 1)
+            self.assertIn("ROLLBACK_STATUS=RECOVERY_REQUIRED reason=durable_backup_load_failed rc=1", r1.stderr)
+
+            # 2. Corrupted backup (load_rc=2) with BOOTLOADER_WRITE_STARTED=false -> RECOVERY_REQUIRED
+            r2 = run_restore(
+                env_prefix + "load_bios_mbr_backup_for_rollback() { return 2; }; "
+                "restore_pre_grub_mbr_best_effort"
+            )
+            self.assertEqual(r2.returncode, 1)
+            self.assertIn("ROLLBACK_STATUS=RECOVERY_REQUIRED reason=durable_backup_load_failed rc=2", r2.stderr)
+
+            # 3. Genuinely absent backup (load_rc=3) + unarmed -> NOT_REQUIRED
+            r3 = run_restore(
+                env_prefix + "load_bios_mbr_backup_for_rollback() { return 3; }; "
+                "restore_pre_grub_mbr_best_effort"
+            )
+            self.assertEqual(r3.returncode, 0, msg=r3.stderr)
+            self.assertIn("ROLLBACK_STATUS=NOT_REQUIRED reason=no_durable_backup_and_unarmed", r3.stdout)
+
+            # 4. Genuinely absent backup (load_rc=3) + armed -> RECOVERY_REQUIRED
+            r4 = run_restore(
+                env_prefix + "BOOTLOADER_WRITE_STARTED=true; "
+                "load_bios_mbr_backup_for_rollback() { return 3; }; "
+                "restore_pre_grub_mbr_best_effort"
+            )
+            self.assertEqual(r4.returncode, 1)
+            self.assertIn("ROLLBACK_STATUS=RECOVERY_REQUIRED reason=durable_backup_absent_while_armed", r4.stderr)
+
+            # 5. load_rc=0 + armed legacy-mbr-only -> RESTORED
+            r5 = run_restore(
+                env_prefix + "BOOTLOADER_WRITE_STARTED=true; "
+                "load_bios_mbr_backup_for_rollback() { MBR_BACKUP_MODE=legacy-mbr-only; return 0; }; "
+                "gaslux_restore_mbr_bootcode_440() { return 0; }; "
+                "restore_pre_grub_mbr_best_effort"
+            )
+            self.assertEqual(r5.returncode, 0, msg=r5.stderr)
+            self.assertIn("ROLLBACK_STATUS=RESTORED mode=legacy-mbr-only", r5.stdout)
+
+            # 6. Stale cached MBR_GAP_BACKUP_DIR and MBR_BACKUP_MODE cleared when load fails
+            r6 = run_restore(
+                env_prefix + "MBR_BACKUP_MODE=mbr-and-gap; MBR_GAP_BACKUP_DIR='/stale/dir'; "
+                "with_windows_mounted_for_mbr_backup() { return 1; }; "
+                "load_bios_mbr_backup_for_rollback || rc=$?; "
+                "echo \"rc=${rc:-0} mode=${MBR_BACKUP_MODE} dir=${MBR_GAP_BACKUP_DIR}\""
+            )
+            self.assertEqual(r6.returncode, 0, msg=r6.stderr)
+            self.assertIn("rc=1 mode= dir=", r6.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -339,11 +339,15 @@ with_windows_mounted_for_mbr_backup() {
                         install -m 0600 "$backup_directory/mbr-and-gap-before-grub.meta" "$dest_dir/mbr-and-gap-before-grub.meta" || result=1
                         if [ -f "$backup_directory/bootloader-write-intent" ] && [ ! -L "$backup_directory/bootloader-write-intent" ]; then
                             install -m 0600 "$backup_directory/bootloader-write-intent" "$dest_dir/bootloader-write-intent" || result=1
+                        else
+                            rm -f "$dest_dir/bootloader-write-intent"
                         fi
                         (cd "$dest_dir" && sha256sum -c mbr-and-gap-before-grub.sha256 >/dev/null 2>&1) || result=2
                         if [ "$result" -eq 0 ]; then
                             MBR_GAP_BACKUP_DIR="$dest_dir"
                             MBR_BACKUP_MODE="mbr-and-gap"
+                        else
+                            rm -f "$dest_dir/bootloader-write-intent"
                         fi
                     fi
                 fi
@@ -401,6 +405,7 @@ prepare_bios_mbr_backup_or_die() {
 load_bios_mbr_backup_for_rollback() {
     local gap_rc=0
     MBR_BACKUP_MODE=""
+    MBR_GAP_BACKUP_DIR=""
     with_windows_mounted_for_mbr_backup load "$MBR_BACKUP" || return $?
     with_windows_mounted_for_mbr_backup load-gap "$MBR_BACKUP" || gap_rc=$?
     if [ "$gap_rc" -eq 0 ]; then
@@ -412,6 +417,7 @@ load_bios_mbr_backup_for_rollback() {
     fi
     # Missing/corrupted required gap backup: fail closed (BIOS-781-01).
     MBR_BACKUP_MODE=""
+    MBR_GAP_BACKUP_DIR=""
     return "$gap_rc"
 }
 
