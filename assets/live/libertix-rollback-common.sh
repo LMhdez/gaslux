@@ -135,7 +135,7 @@ gaslux_restore_mbr_bootcode_440() {
 
     echo "ROLLBACK: restoring pre-GRUB MBR 440-byte boot code from $backup_bin"
     dd if="$backup_bin" of="$target_disk" bs=440 count=1 conv=notrunc,fsync status=none || return 1
-    sync
+    sync || return 1
 
     post_tail="$(dd if="$target_disk" bs=1 skip=440 count=72 status=none | sha256sum | awk '{print $1}')" || return 1
     if [ "$post_tail" != "$pre_tail" ]; then
@@ -263,15 +263,21 @@ gaslux_restore_mbr_and_gap() {
         return 1
     fi
 
-    # 3. For real block devices, verify authoritative manifest identity, sector size,
+    # 3. For real block devices, require authoritative manifest identity, sector size,
     #    and that no partition overlaps sectors 1..meta_start-1 BEFORE any write.
     if [ -b "$target_disk" ]; then
-        if declare -F disk_matches_manifest >/dev/null 2>&1 && [ -n "${TARGET_DISK_PARTITION_TABLE_ID:-}" ]; then
-            disk_matches_manifest "$target_disk" || {
-                echo "ROLLBACK: refusing gap restore: disk_matches_manifest failed for $target_disk" >&2
-                return 1
-            }
-        fi
+        declare -F disk_matches_manifest >/dev/null 2>&1 || {
+            echo "ROLLBACK: refusing gap restore: mandatory disk_matches_manifest helper is unavailable" >&2
+            return 1
+        }
+        [ -n "${TARGET_DISK_PARTITION_TABLE_ID:-}" ] || {
+            echo "ROLLBACK: refusing gap restore: mandatory TARGET_DISK_PARTITION_TABLE_ID is missing" >&2
+            return 1
+        }
+        disk_matches_manifest "$target_disk" || {
+            echo "ROLLBACK: refusing gap restore: disk_matches_manifest failed for $target_disk" >&2
+            return 1
+        }
         current_ss="$(blockdev --getss "$target_disk" 2>/dev/null || echo 0)"
         if [ "$current_ss" != "$meta_ss" ]; then
             echo "ROLLBACK: refusing gap restore: logical sector size changed (current=$current_ss meta=$meta_ss)" >&2
@@ -302,7 +308,7 @@ gaslux_restore_mbr_and_gap() {
 
     gap_sectors=$((meta_start - 1))
     dd if="$gap_bin" of="$target_disk" bs="$meta_ss" skip=1 seek=1 count="$gap_sectors" conv=notrunc,fsync status=none || return 1
-    sync
+    sync || return 1
 
     # Independent readback verification of restored bootstrap (0..439) and gap (sectors 1..meta_start-1).
     local expected_boot_sha actual_boot_sha expected_gap_sha actual_gap_sha
@@ -321,21 +327,35 @@ gaslux_restore_mbr_and_gap() {
 }
 
 gaslux_persisted_bootloader_write_armed() {
-    # Derive recovery authorization from persisted transaction state after reboot
-    # instead of relying exclusively on volatile BOOTLOADER_WRITE_STARTED.
+    # Derive recovery authorization from the CANONICAL installation-state.json
+    # schema (planId, status, phase, activeStep, completedSteps, compensatedSteps).
+    # Note: fail() and begin_rollback() clear activeStep to null, so we MUST also
+    # treat target.system-configured completed under failed/rollback-running as armed.
     local state_path="${INSTALLATION_STATE_PATH:-}"
+    local expected_plan_id="${RECOVERY_RUN_ID:-}"
     [ -n "$state_path" ] && [ -f "$state_path" ] && [ ! -L "$state_path" ] || return 1
-    python3 - "$state_path" <<'PY'
+    python3 - "$state_path" "$expected_plan_id" <<'PY'
 import json, sys
 try:
     with open(sys.argv[1], "r", encoding="utf-8") as fh:
         data = json.load(fh)
 except Exception:
     raise SystemExit(1)
-steps = data.get("steps") or {}
-step = steps.get("target.bootloader-installed")
-status = step.get("status") if isinstance(step, dict) else step
-if status in {"in_progress", "started", "completed", "failed"}:
+if not isinstance(data, dict) or data.get("schemaVersion") != 1:
+    raise SystemExit(1)
+expected_plan_id = sys.argv[2]
+if expected_plan_id and data.get("planId") != expected_plan_id:
+    raise SystemExit(1)
+status = data.get("status")
+active = data.get("activeStep")
+completed = data.get("completedSteps")
+compensated = data.get("compensatedSteps")
+if not isinstance(completed, list) or not isinstance(compensated, list):
+    raise SystemExit(1)
+target = "target.bootloader-installed"
+if active == target or target in completed or target in compensated:
+    raise SystemExit(0)
+if status in {"failed", "rollback-running"} and "target.system-configured" in completed:
     raise SystemExit(0)
 raise SystemExit(1)
 PY

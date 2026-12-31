@@ -427,34 +427,70 @@ class TestBiosMbrReviewRemediation(unittest.TestCase):
             self.assertIn("SHA-256", bad.stderr)
 
     def test_atomic_publish_and_persisted_rollback_auth(self) -> None:
-        import json
-
         rb = LIVE_DIR / "libertix-rollback-common.sh"
+        state_cli = LIVE_DIR / "libertix-installation-state.py"
+        plan_id = "0123456789abcdef0123456789abcdef"
+
+        def run_state(*args: str) -> None:
+            res = subprocess.run(
+                [sys.executable, str(state_cli), *args],
+                capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(res.returncode, 0, msg=f"args={args} stderr={res.stderr}")
+
+        def is_armed(state_path: Path, recovery_run_id: str = plan_id) -> bool:
+            res = subprocess.run(
+                [
+                    "bash", "-c",
+                    f"set -Eeuo pipefail; source '{rb}'; "
+                    f"INSTALLATION_STATE_PATH='{state_path}'; RECOVERY_RUN_ID='{recovery_run_id}'; "
+                    "gaslux_persisted_bootloader_write_armed",
+                ],
+                capture_output=True, text=True, check=False,
+            )
+            return res.returncode == 0
+
         with tempfile.TemporaryDirectory() as tmp:
             state = Path(tmp) / "installation-state.json"
-            # Missing state -> not armed.
-            r0 = subprocess.run(
-                ["bash", "-c", f"set -Eeuo pipefail; source '{rb}'; INSTALLATION_STATE_PATH='{state}'; gaslux_persisted_bootloader_write_armed"],
-                capture_output=True, text=True, check=False,
-            )
-            self.assertNotEqual(r0.returncode, 0)
+            self.assertFalse(is_armed(state))
 
-            # Pending state -> not armed.
-            state.write_text(json.dumps({"steps": {"target.bootloader-installed": {"status": "pending"}}}), encoding="utf-8")
-            r1 = subprocess.run(
-                ["bash", "-c", f"set -Eeuo pipefail; source '{rb}'; INSTALLATION_STATE_PATH='{state}'; gaslux_persisted_bootloader_write_armed"],
-                capture_output=True, text=True, check=False,
-            )
-            self.assertNotEqual(r1.returncode, 0)
+            # Walk the REAL canonical state machine (libertix-installation-state.py).
+            run_state("init", str(state), plan_id)
+            self.assertFalse(is_armed(state))
 
-            # Persisted in_progress / failed / completed -> armed across reboot/fresh process.
-            for status in ("in_progress", "started", "completed", "failed"):
-                state.write_text(json.dumps({"steps": {"target.bootloader-installed": {"status": status}}}), encoding="utf-8")
-                ok = subprocess.run(
-                    ["bash", "-c", f"set -Eeuo pipefail; source '{rb}'; INSTALLATION_STATE_PATH='{state}'; gaslux_persisted_bootloader_write_armed"],
-                    capture_output=True, text=True, check=False,
-                )
-                self.assertEqual(ok.returncode, 0, msg=f"status={status} stderr={ok.stderr}")
+            pre_boot_steps = (
+                "windows.preflight-verified",
+                "windows.artifacts-verified",
+                "windows.recovery-armed",
+                "windows.system-volume-shrunk",
+                "windows.installer-partition-created",
+                "windows.live-media-prepared",
+                "windows.temporary-boot-prepared",
+                "live.preflight-verified",
+                "live.installer-partition-expanded",
+                "live.target-filesystem-created",
+                "live.distribution-extracted",
+                "target.system-configured",
+            )
+            for step in pre_boot_steps:
+                run_state("start", str(state), step)
+                run_state("complete", str(state), step)
+            # Still running between steps (bootloader not started yet).
+            self.assertFalse(is_armed(state))
+
+            # Start bootloader install -> armed.
+            run_state("start", str(state), "target.bootloader-installed")
+            self.assertTrue(is_armed(state))
+            # Wrong planId MUST be rejected.
+            self.assertFalse(is_armed(state, "deadbeefdeadbeefdeadbeefdeadbeef"))
+
+            # Fail clears activeStep to null -> MUST remain armed!
+            run_state("fail", str(state), "BOOT_FAIL", "target", "simulated grub failure")
+            self.assertTrue(is_armed(state))
+
+            # begin-rollback sets status=rollback-running, phase=rollback, activeStep=null -> MUST remain armed!
+            run_state("begin-rollback", str(state))
+            self.assertTrue(is_armed(state))
 
             # Atomic publish: incomplete gap_source_dir MUST leave NO mbr-backup dir behind.
             lc = LIVE_DIR / "libertix-live-context.sh"

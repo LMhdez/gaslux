@@ -48,17 +48,28 @@ test "$target_mounted" = false
 
 
 @pytest.mark.parametrize("fault", ["copy", "flush", "none"])
-def test_live_mbr_restore_preserves_copy_and_flush_failures(fault):
+def test_live_mbr_restore_preserves_copy_and_flush_failures(fault, tmp_path):
+    disk = tmp_path / "disk.img"
+    backup = tmp_path / "mbr.bin"
+    sig = b"\x11\x22\x33\x44"
+    tail = sig + b"\x00\x00" + (b"P" * 64) + b"\x55\xaa"
+    backup.write_bytes((b"W" * 440) + tail)
+    disk.write_bytes((b"G" * 440) + tail)
     script = r"""
 set -eu
 source "$1"
 fault="$2"
+MBR_BACKUP="$3"
+WINDOWS_DISK="$4"
 BOOTLOADER_WRITE_STARTED=true
 LIBERTIX_FIRMWARE_MODE=bios
-MBR_BACKUP=/fixture/mbr.bin
-WINDOWS_DISK=/dev/fixture
-load_bios_mbr_backup_for_rollback() { return 0; }
-dd() { echo COPY; test "$fault" != copy; }
+load_bios_mbr_backup_for_rollback() { MBR_BACKUP_MODE=legacy-mbr-only; return 0; }
+dd() {
+    case "$*" in
+        *bs=440*) echo COPY; test "$fault" != copy || return 1 ;;
+    esac
+    command dd "$@"
+}
 sync() { echo FLUSH; test "$fault" != flush; }
 if restore_pre_grub_mbr_best_effort; then exit 0; else exit 1; fi
 """
@@ -70,6 +81,8 @@ if restore_pre_grub_mbr_best_effort; then exit 0; else exit 1; fi
             "test",
             str(ROOT / "assets/live/libertix-rollback-common.sh"),
             fault,
+            str(backup),
+            str(disk),
         ],
         text=True,
         capture_output=True,
