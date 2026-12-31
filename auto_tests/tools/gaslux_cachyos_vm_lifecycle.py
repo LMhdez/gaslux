@@ -982,11 +982,37 @@ def run_lifecycle(iso_path: Path, expected_sha256: str, evidence_dir: Path) -> d
 
 
 def _read_mbr_sig(raw_disk: Path) -> str:
-    data = raw_disk.read_bytes()[:512]
+    with raw_disk.open("rb") as fh:
+        data = fh.read(512)
     if len(data) != 512 or data[510:512] != b"\x55\xaa":
         _die("Invalid MBR boot signature on disposable disk")
     sig_int = int.from_bytes(data[440:444], byteorder="little")
     return f"{sig_int:08x}"
+
+
+_ORDERED_PRE_EXTRACT_STEPS = (
+    "windows.preflight-verified",
+    "windows.artifacts-verified",
+    "windows.recovery-armed",
+    "windows.system-volume-shrunk",
+    "windows.installer-partition-created",
+    "windows.live-media-prepared",
+    "windows.temporary-boot-prepared",
+    "live.preflight-verified",
+    "live.installer-partition-expanded",
+    "live.target-filesystem-created",
+)
+
+
+def _build_canonical_state_to_extract(work: Path, plan_id: str) -> dict:
+    state_cli = ASSETS_LIVE / "libertix-installation-state.py"
+    state_path = work / "canonical-state.json"
+    _run([sys.executable, str(state_cli), "init", str(state_path), plan_id])
+    for step in _ORDERED_PRE_EXTRACT_STEPS:
+        _run([sys.executable, str(state_cli), "start", str(state_path), step])
+        _run([sys.executable, str(state_cli), "complete", str(state_path), step])
+    _run([sys.executable, str(state_cli), "start", str(state_path), "live.distribution-extracted"])
+    return json.loads(state_path.read_text(encoding="utf-8"))
 
 
 def _create_disposable_bios_target(work: Path, iso_sha256: str) -> dict:
@@ -1088,18 +1114,7 @@ def _create_disposable_bios_target(work: Path, iso_sha256: str) -> dict:
             },
         },
     }
-    state = {
-        "schemaVersion": 1,
-        "planId": plan_id,
-        "revision": 1,
-        "status": "running",
-        "phase": "live",
-        "activeStep": "live.distribution-extracted",
-        "completedSteps": [],
-        "compensatedSteps": [],
-        "failure": None,
-        "updatedAtUtc": "2026-12-31T00:00:00Z",
-    }
+    state = _build_canonical_state_to_extract(work, plan_id)
     return {
         "qcow2": qcow2_disk,
         "disk_bytes": disk_bytes,
@@ -1466,7 +1481,10 @@ def run_bios_lifecycle(iso_path: Path, expected_sha256: str, evidence_dir: Path)
                 "test ! -d /sys/firmware/efi && echo GASLUX_RECEIPT_FIRST_BOOT_FW=bios || echo GASLUX_RECEIPT_FIRST_BOOT_FW=uefi; "
                 "echo \"GASLUX_RECEIPT_FIRST_BOOT_OS_ID=$(awk -F= '$1==\"ID\"{gsub(/\"/,\"\",$2);print $2}' /etc/os-release)\"; "
                 "echo \"GASLUX_RECEIPT_FIRST_BOOT_KERNEL=$(uname -r)\"; "
+                "grep -Eq '^[[:space:]]*\\[cachyos\\][[:space:]]*$' /etc/pacman.conf && echo GASLUX_RECEIPT_FIRST_BOOT_CACHY_REPO=present || echo GASLUX_RECEIPT_FIRST_BOOT_CACHY_REPO=missing; "
+                "pacman -Q cachyos-keyring cachyos-mirrorlist cachyos-settings >/dev/null 2>&1 && echo GASLUX_RECEIPT_FIRST_BOOT_CACHY_PKGS=ok || echo GASLUX_RECEIPT_FIRST_BOOT_CACHY_PKGS=missing; "
                 "echo \"GASLUX_RECEIPT_FIRST_BOOT_ROOT_SRC=$(findmnt -n -o SOURCE /)\"; "
+                "echo \"GASLUX_RECEIPT_FIRST_BOOT_ROOT_FSTYPE=$(findmnt -n -o FSTYPE /)\"; "
                 "echo \"GASLUX_RECEIPT_FIRST_BOOT_ROOT_UUID=$(findmnt -n -o UUID /)\"; "
                 "echo \"GASLUX_RECEIPT_FIRST_BOOT_BOOT_ID=$(cat /proc/sys/kernel/random/boot_id)\"; "
                 "test -f /boot/grub/grub.cfg && test ! -d /sys/firmware/efi && echo GASLUX_RECEIPT_FIRST_BOOT_RC=0"
@@ -1537,19 +1555,38 @@ def run_bios_lifecycle(iso_path: Path, expected_sha256: str, evidence_dir: Path)
                 c3.read_until([b"root@"], timeout_s=30)
             c3.clear_buf()
             c3.sendline(
-                "echo \"GASLUX_RECEIPT_REBOOT_BOOT_ID=$(cat /proc/sys/kernel/random/boot_id)\"; "
-                "test ! -d /sys/firmware/efi && echo GASLUX_RECEIPT_REBOOT_RC=0"
+                "test ! -d /sys/firmware/efi && echo GASLUX_RECEIPT_POST_UPDATE_REBOOT_FW=bios || echo GASLUX_RECEIPT_POST_UPDATE_REBOOT_FW=uefi; "
+                "echo \"GASLUX_RECEIPT_POST_UPDATE_REBOOT_OS_ID=$(awk -F= '$1==\"ID\"{gsub(/\"/,\"\",$2);print $2}' /etc/os-release)\"; "
+                "echo \"GASLUX_RECEIPT_POST_UPDATE_REBOOT_KERNEL=$(uname -r)\"; "
+                "grep -Eq '^[[:space:]]*\\[cachyos\\][[:space:]]*$' /etc/pacman.conf && echo GASLUX_RECEIPT_POST_UPDATE_REBOOT_CACHY_REPO=present || echo GASLUX_RECEIPT_POST_UPDATE_REBOOT_CACHY_REPO=missing; "
+                "pacman -Q cachyos-keyring cachyos-mirrorlist cachyos-settings >/dev/null 2>&1 && echo GASLUX_RECEIPT_POST_UPDATE_REBOOT_CACHY_PKGS=ok || echo GASLUX_RECEIPT_POST_UPDATE_REBOOT_CACHY_PKGS=missing; "
+                "echo \"GASLUX_RECEIPT_POST_UPDATE_REBOOT_ROOT_SRC=$(findmnt -n -o SOURCE /)\"; "
+                "echo \"GASLUX_RECEIPT_POST_UPDATE_REBOOT_ROOT_FSTYPE=$(findmnt -n -o FSTYPE /)\"; "
+                "echo \"GASLUX_RECEIPT_POST_UPDATE_REBOOT_ROOT_UUID=$(findmnt -n -o UUID /)\"; "
+                "echo \"GASLUX_RECEIPT_POST_UPDATE_REBOOT_BOOT_ID=$(cat /proc/sys/kernel/random/boot_id)\"; "
+                "test -f /boot/grub/grub.cfg && test ! -d /sys/firmware/efi && echo GASLUX_RECEIPT_POST_UPDATE_REBOOT_RC=0"
             )
-            c3.read_until([b"\nGASLUX_RECEIPT_REBOOT_RC=0"], timeout_s=60)
+            c3.read_until([b"\nGASLUX_RECEIPT_POST_UPDATE_REBOOT_RC=0"], timeout_s=60)
             time.sleep(1)
             c3.sendline("sync && poweroff")
             c3.wait_exit(timeout_s=120)
         finally:
             c3.close()
-        reboot_receipt = parse_phase_receipt(p3_log.read_text(errors="replace"), phase="REBOOT")
-        if reboot_receipt["BOOT_ID"] == first_boot["BOOT_ID"]:
-            raise LifecycleError("Post-update reboot returned same BOOT_ID")
-        results["phases"]["postUpdateReboot"] = {"status": "PASS", "bootId": reboot_receipt["BOOT_ID"]}
+        reboot_receipt = parse_phase_receipt(
+            p3_log.read_text(errors="replace"),
+            phase="POST_UPDATE_REBOOT",
+            expected_root_uuid=disk_info["root_uuid"],
+            previous_boot_id=first_boot["BOOT_ID"],
+        )
+        if reboot_receipt.get("FW") != "bios":
+            raise LifecycleError(f"Expected BIOS firmware on post-update reboot, got {reboot_receipt.get('FW')!r}")
+        results["phases"]["postUpdateReboot"] = {
+            "status": "PASS",
+            "firmware": reboot_receipt["FW"],
+            "bootId": reboot_receipt["BOOT_ID"],
+            "osId": reboot_receipt["OS_ID"],
+            "kernel": reboot_receipt.get("KERNEL"),
+        }
 
         results["hostWindowsBaseline"] = _verify_host_windows_bios_baseline(work, disk_info)
         results["status"] = "PASS"

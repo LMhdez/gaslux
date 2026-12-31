@@ -612,6 +612,52 @@ class TestBiosMbrReviewRemediation(unittest.TestCase):
             self.assertEqual(r6.returncode, 0, msg=r6.stderr)
             self.assertIn("rc=1 mode= dir=", r6.stdout)
 
+    def test_cachyos_bios_harness_streams_mbr_and_builds_canonical_state(self) -> None:
+        tools_dir = str(REPO_ROOT / "auto_tests" / "tools")
+        if tools_dir not in sys.path:
+            sys.path.insert(0, tools_dir)
+        import gaslux_cachyos_vm_lifecycle as lc
+
+        with tempfile.TemporaryDirectory() as tmp:
+            t = Path(tmp)
+            sparse = t / "sparse-30g.img"
+            with sparse.open("wb") as fh:
+                fh.truncate(30 * 1024**3)
+                fh.seek(440)
+                fh.write(bytes.fromhex("78563412"))
+                fh.seek(510)
+                fh.write(b"\x55\xaa")
+            self.assertEqual(lc._read_mbr_sig(sparse), "12345678")
+
+            state = lc._build_canonical_state_to_extract(t, "b5" * 16)
+            self.assertEqual(state["activeStep"], "live.distribution-extracted")
+            self.assertEqual(len(state["completedSteps"]), 10)
+            self.assertEqual(state["completedSteps"][0], "windows.preflight-verified")
+            self.assertEqual(state["completedSteps"][-1], "live.target-filesystem-created")
+
+            r_uuid = "11111111-2222-4333-8444-555555555555"
+            b1 = "aaaaaaaa-bbbb-4ccc-8ddd-111111111111"
+            b2 = "aaaaaaaa-bbbb-4ccc-8ddd-222222222222"
+            p2 = (
+                "GASLUX_RECEIPT_FIRST_BOOT_FW=bios\n"
+                "GASLUX_RECEIPT_FIRST_BOOT_OS_ID=cachyos\n"
+                "GASLUX_RECEIPT_FIRST_BOOT_KERNEL=6.12.1-cachyos\n"
+                "GASLUX_RECEIPT_FIRST_BOOT_CACHY_REPO=present\n"
+                "GASLUX_RECEIPT_FIRST_BOOT_CACHY_PKGS=ok\n"
+                "GASLUX_RECEIPT_FIRST_BOOT_ROOT_SRC=/dev/vda3\n"
+                "GASLUX_RECEIPT_FIRST_BOOT_ROOT_FSTYPE=ext4\n"
+                f"GASLUX_RECEIPT_FIRST_BOOT_ROOT_UUID={r_uuid}\n"
+                f"GASLUX_RECEIPT_FIRST_BOOT_BOOT_ID={b1}\n"
+                "GASLUX_RECEIPT_FIRST_BOOT_RC=0\n"
+            )
+            f1 = lc.parse_phase_receipt(p2, phase="FIRST_BOOT", expected_root_uuid=r_uuid)
+            self.assertEqual(f1["FW"], "bios")
+            p3 = p2.replace("FIRST_BOOT", "POST_UPDATE_REBOOT").replace(b1, b2)
+            f2 = lc.parse_phase_receipt(
+                p3, phase="POST_UPDATE_REBOOT", expected_root_uuid=r_uuid, previous_boot_id=b1
+            )
+            self.assertEqual(f2["BOOT_ID"], b2)
+
 
 if __name__ == "__main__":
     unittest.main()
