@@ -1195,10 +1195,12 @@ def _create_bios_seed(work: Path, *, disk_info: dict, handoff: dict[str, str], p
     seed_img = work / "seed-bios.img"
     _run(["truncate", "-s", "32M", str(seed_img)])
     _run(["mkfs.vfat", "-F", "32", "-n", "GASLUXSEED", str(seed_img)])
-    _run(["mmd", "-i", str(seed_img), "::/live", "::/handoff", "::/scripts"])
+    _run(["mmd", "-i", str(seed_img), "::/live", "::/handoff", "::/scripts", "::/schemas"])
     for item in sorted(ASSETS_LIVE.iterdir()):
         if item.is_file():
             _run(["mcopy", "-i", str(seed_img), str(item), f"::/live/{item.name}"])
+    schema_file = ASSETS_LIVE.parents[1] / "schemas" / "installation-state.schema.json"
+    _run(["mcopy", "-i", str(seed_img), str(schema_file), "::/schemas/installation-state.schema.json"])
 
     plan_file = work / "installation-plan.json"
     state_file = work / "installation-state.json"
@@ -1217,8 +1219,9 @@ def _create_bios_seed(work: Path, *, disk_info: dict, handoff: dict[str, str], p
         "#!/bin/bash\n"
         "set -Eeuo pipefail\n"
         "export GASLUX_LIB_DIR=/usr/local/lib/libertix\n"
-        "mkdir -p \"$GASLUX_LIB_DIR\" /run/gaslux-state /run/libertix\n"
+        "mkdir -p \"$GASLUX_LIB_DIR/schemas\" /run/gaslux-state /run/libertix\n"
         "cp -rf /mnt/seed/live/* \"$GASLUX_LIB_DIR/\"\n"
+        "cp -rf /mnt/seed/schemas/* \"$GASLUX_LIB_DIR/schemas/\"\n"
         "chmod +x \"$GASLUX_LIB_DIR\"/*.sh \"$GASLUX_LIB_DIR\"/*.py\n"
         "cp /mnt/seed/handoff/installation-plan.json /run/gaslux-state/installation-plan.json\n"
         "cp /mnt/seed/handoff/installation-state.json /run/gaslux-state/installation-state.json\n"
