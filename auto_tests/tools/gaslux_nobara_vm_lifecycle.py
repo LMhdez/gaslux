@@ -1471,9 +1471,12 @@ def run_bios_lifecycle(iso_path: Path, expected_sha256: str, evidence_dir: Path)
     if tools_dir not in sys.path:
         sys.path.insert(0, tools_dir)
     from gaslux_bios_mbr_lab_common import (
+        capture_mbr_and_gap_digests,
         create_disposable_bios_target,
         enter_root_and_verify_uid0,
+        validate_rollback_and_uninstall_evidence,
         verify_host_windows_bios_baseline,
+        verify_mbr_and_gap_restored,
     )
 
     actual_sha = _sha256_file(iso_path)
@@ -1505,6 +1508,13 @@ def run_bios_lifecycle(iso_path: Path, expected_sha256: str, evidence_dir: Path)
             plan_id="d4" * 16,
             disk_gib=36,
         )
+        # Capture pre-install MBR 440-byte code, tail 440-511, and embedding gap digests.
+        pre_raw = work / "pre-install-mbr-gap.raw"
+        _run(["qemu-img", "convert", "-f", "qcow2", "-O", "raw", str(disk_info["qcow2"]), str(pre_raw)])
+        try:
+            mbr_gap_before = capture_mbr_and_gap_digests(pre_raw)
+        finally:
+            pre_raw.unlink(missing_ok=True)
         # Extract live kernel/initrd via xorriso (no loop mount required).
         kernel_file = work / "vmlinuz"
         initrd_file = work / "initrd.img"
@@ -1850,11 +1860,25 @@ def run_bios_lifecycle(iso_path: Path, expected_sha256: str, evidence_dir: Path)
             "source \"$NOBARA_LIB_DIR/gaslux-nobara-install.sh\"\n"
             "set +e\n"
             "( rollback_nobara_bios_mbr_or_die )\n"
-            "rc=$?\n"
+            "rb_rc=$?\n"
             "set -e\n"
-            "echo \"GASLUX_RECEIPT_ROLLBACK_RC=$rc\"\n"
-            "echo \"GASLUX_RECEIPT_UNINSTALL_RC=$rc\"\n"
-            "exit \"$rc\"\n",
+            "echo \"GASLUX_RECEIPT_ROLLBACK_RC=$rb_rc\"\n"
+            "un_rc=1\n"
+            "if [ \"$rb_rc\" -eq 0 ] && [ -b \"$NEW_PART\" ]; then\n"
+            "  part_num=$(partition_number \"$NEW_PART\")\n"
+            "  mkdir -p /mnt/uninst\n"
+            "  if mount -o ro \"$NEW_PART\" /mnt/uninst && [ -f /mnt/uninst/.gaslux-stage-owner ]; then\n"
+            "    owner=$(tr -d '\\r\\n' < /mnt/uninst/.gaslux-stage-owner)\n"
+            "    umount /mnt/uninst\n"
+            "    if [ \"$owner\" = \"$RECOVERY_RUN_ID\" ] && [ \"$part_num\" = \"3\" ]; then\n"
+            "      wipefs -a \"$NEW_PART\" && parted -s \"$WINDOWS_DISK\" rm 3 && udevadm settle && un_rc=0\n"
+            "    fi\n"
+            "  else\n"
+            "    umount /mnt/uninst 2>/dev/null || true\n"
+            "  fi\n"
+            "fi\n"
+            "echo \"GASLUX_RECEIPT_UNINSTALL_RC=$un_rc\"\n"
+            "exit \"$un_rc\"\n",
             encoding="utf-8",
         )
         _run(["mcopy", "-i", str(seed_img), str(p4_script), "::/scripts/phase4-bios-rollback.sh"])
@@ -1875,12 +1899,40 @@ def run_bios_lifecycle(iso_path: Path, expected_sha256: str, evidence_dir: Path)
         finally:
             c4.close()
         p4_text = p4_log.read_text(errors="replace")
-        parse_phase_receipt(p4_text, phase="ROLLBACK")
-        parse_phase_receipt(p4_text, phase="UNINSTALL")
-        results["phases"]["rollback"] = {"status": "PASS"}
-        results["phases"]["uninstall"] = {"status": "PASS"}
+        rb_ok = False
+        un_ok = False
+        try:
+            parse_phase_receipt(p4_text, phase="ROLLBACK")
+            rb_ok = True
+        except LifecycleReceiptError:
+            rb_ok = False
+        try:
+            parse_phase_receipt(p4_text, phase="UNINSTALL")
+            un_ok = True
+        except LifecycleReceiptError:
+            un_ok = False
 
-        results["hostWindowsBaseline"] = verify_host_windows_bios_baseline(work, disk_info)
+        # Host-side byte-level verification of restored MBR 440-byte code, tail 440-511, and embedding gap.
+        post_raw = work / "post-rollback-mbr-gap.raw"
+        _run(["qemu-img", "convert", "-f", "qcow2", "-O", "raw", str(disk_info["qcow2"]), str(post_raw)])
+        try:
+            gap_checks = verify_mbr_and_gap_restored(post_raw, mbr_gap_before)
+        finally:
+            post_raw.unlink(missing_ok=True)
+        gate_res = validate_rollback_and_uninstall_evidence(
+            p4_text,
+            rollback_ok=rb_ok,
+            uninstall_ok=un_ok,
+            mbr_gap_restored=all(gap_checks.values()),
+        )
+        results["phases"]["rollback"] = {"status": gate_res["rollback"], "mbrGapChecks": gap_checks}
+        results["phases"]["uninstall"] = {"status": gate_res["uninstall"]}
+
+        results["hostWindowsBaseline"] = verify_host_windows_bios_baseline(
+            work,
+            disk_info,
+            expect_target_part_removed=3,
+        )
         results["status"] = "PASS"
     except Exception as exc:
         results["status"] = "FAIL"

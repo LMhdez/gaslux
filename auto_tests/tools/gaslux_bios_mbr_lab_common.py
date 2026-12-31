@@ -245,12 +245,23 @@ def verify_mbr_layout_preservation(
     *,
     owned_target_part_num: int | None = None,
     owned_target_max_shrink_sectors: int = 0,
+    expect_target_part_removed: int | None = None,
 ) -> tuple[bool, int]:
     """Verify MBR headers and every unowned partition are strictly identical.
 
-    Returns (ok, owned_target_shrink_sectors). By default (owned_target_part_num=None),
-    requires exact normalized identity across all partitions.
+    Returns (ok, owned_target_shrink_sectors). By default requires exact
+    normalized identity across all partitions. When expect_target_part_removed
+    is set (post-uninstall), requires that exact owned partition to be absent
+    and every other partition + header to remain strictly identical.
     """
+    if expect_target_part_removed is not None:
+        b_hdr, b_parts = _parse_sfdisk_entries(before_text)
+        a_hdr, a_parts = _parse_sfdisk_entries(after_text)
+        rem_idx = expect_target_part_removed - 1
+        if b_hdr != a_hdr or rem_idx < 0 or rem_idx >= len(b_parts):
+            return False, 0
+        expected_remaining = [p for i, p in enumerate(b_parts) if i != rem_idx]
+        return (a_parts == expected_remaining), 0
     if _normalize_sfdisk_layout(after_text) == _normalize_sfdisk_layout(before_text):
         return True, 0
     if owned_target_part_num is None or owned_target_max_shrink_sectors <= 0:
@@ -294,6 +305,7 @@ def verify_host_windows_bios_baseline(
     *,
     owned_target_part_num: int | None = None,
     owned_target_max_shrink_sectors: int = 0,
+    expect_target_part_removed: int | None = None,
 ) -> dict[str, bool | int]:
     raw_check = work / "verify-bios.raw"
     _run(["qemu-img", "convert", "-f", "qcow2", "-O", "raw", str(disk_info["qcow2"]), str(raw_check)])
@@ -306,6 +318,7 @@ def verify_host_windows_bios_baseline(
             mbr_layout_after,
             owned_target_part_num=owned_target_part_num,
             owned_target_max_shrink_sectors=owned_target_max_shrink_sectors,
+            expect_target_part_removed=expect_target_part_removed,
         )
         loop_dev = _run(["sudo", "losetup", "-fP", "--show", str(raw_check)], capture=True).stdout.strip()
         try:
@@ -445,3 +458,62 @@ def build_apt_update_check_script(grub_cfg_path: str = "/boot/grub/grub.cfg") ->
         "echo \"GASLUX_RECEIPT_UPDATE_STATUS=$upd_status\"; "
         "echo \"GASLUX_RECEIPT_UPDATE_RC=$upd_rc\""
     )
+
+
+def capture_mbr_and_gap_digests(raw_disk: Path, *, first_part_sector: int = 2048) -> dict[str, str | int]:
+    """Capture SHA-256 digests of 440-byte MBR code, protected tail (440-511), and post-MBR gap."""
+    gap_bytes = (first_part_sector - 1) * 512
+    if gap_bytes <= 0:
+        raise RuntimeError(f"Invalid post-MBR embedding gap size: {gap_bytes}")
+    with raw_disk.open("rb") as fh:
+        mbr = fh.read(512)
+        gap = fh.read(gap_bytes)
+    if len(mbr) != 512 or len(gap) != gap_bytes:
+        raise RuntimeError(f"Short read capturing MBR/gap from {raw_disk}")
+    return {
+        "mbrCode440Sha256": hashlib.sha256(mbr[:440]).hexdigest(),
+        "mbrTail72Sha256": hashlib.sha256(mbr[440:512]).hexdigest(),
+        "embeddingGapSha256": hashlib.sha256(gap).hexdigest(),
+        "embeddingGapBytes": gap_bytes,
+    }
+
+
+def verify_mbr_and_gap_restored(
+    raw_disk: Path,
+    expected: dict[str, str | int],
+) -> dict[str, bool]:
+    """Independently compare restored 440-byte MBR code, tail 440-511, and embedding gap."""
+    gap_bytes = int(expected["embeddingGapBytes"])
+    first_part_sector = (gap_bytes // 512) + 1
+    actual = capture_mbr_and_gap_digests(raw_disk, first_part_sector=first_part_sector)
+    checks = {
+        "mbrCode440Restored": actual["mbrCode440Sha256"] == expected["mbrCode440Sha256"],
+        "mbrTail72Preserved": actual["mbrTail72Sha256"] == expected["mbrTail72Sha256"],
+        "embeddingGapRestored": actual["embeddingGapSha256"] == expected["embeddingGapSha256"],
+    }
+    if not all(checks.values()):
+        raise RuntimeError(f"MBR/embedding-gap restoration readback failed: {checks!r}")
+    return checks
+
+
+def validate_rollback_and_uninstall_evidence(
+    rollback_serial_text: str,
+    *,
+    rollback_ok: bool,
+    uninstall_ok: bool,
+    mbr_gap_restored: bool,
+) -> dict[str, str]:
+    """Enforce BIOS-781-16: reject NOT_REQUIRED and require independent rollback + uninstall."""
+    if "ROLLBACK_STATUS=NOT_REQUIRED" in rollback_serial_text:
+        raise RuntimeError(
+            "BIOS-781-16: ROLLBACK_STATUS=NOT_REQUIRED rejected when restoration is expected"
+        )
+    if not rollback_ok:
+        raise RuntimeError("BIOS-781-16: bootloader rollback did not succeed")
+    if not mbr_gap_restored:
+        raise RuntimeError("BIOS-781-16: host-side MBR/embedding-gap byte restoration not verified")
+    if not uninstall_ok:
+        raise RuntimeError(
+            "BIOS-781-16: rollback alone cannot certify Linux uninstall; uninstall phase did not pass"
+        )
+    return {"rollback": "PASS", "uninstall": "PASS", "mbrGapVerified": "PASS"}

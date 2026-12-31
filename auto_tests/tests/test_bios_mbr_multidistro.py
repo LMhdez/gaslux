@@ -1048,6 +1048,77 @@ class PopOsExecutionPathTests(unittest.TestCase):
                 finally:
                     c_to.close()
 
+    def test_bios_781_16_rollback_uninstall_and_gap_verification(self) -> None:
+        """BIOS-781-16: reject NOT_REQUIRED, reject rollback-without-uninstall, verify MBR+gap & p3 removal."""
+        import tempfile
+
+        tools_dir = str(REPO_ROOT / "auto_tests" / "tools")
+        if tools_dir not in sys.path:
+            sys.path.insert(0, tools_dir)
+        from gaslux_bios_mbr_lab_common import (
+            capture_mbr_and_gap_digests,
+            validate_rollback_and_uninstall_evidence,
+            verify_mbr_and_gap_restored,
+            verify_mbr_layout_preservation,
+        )
+
+        # Gate negative controls:
+        with self.assertRaises(RuntimeError):
+            validate_rollback_and_uninstall_evidence(
+                "ROLLBACK_STATUS=NOT_REQUIRED reason=unarmed_transaction\n",
+                rollback_ok=True, uninstall_ok=True, mbr_gap_restored=True,
+            )
+        with self.assertRaises(RuntimeError):
+            # Rollback alone must NOT certify Linux uninstall.
+            validate_rollback_and_uninstall_evidence(
+                "ROLLBACK_STATUS=RESTORED\n",
+                rollback_ok=True, uninstall_ok=False, mbr_gap_restored=True,
+            )
+        with self.assertRaises(RuntimeError):
+            validate_rollback_and_uninstall_evidence(
+                "ROLLBACK_STATUS=RESTORED\n",
+                rollback_ok=True, uninstall_ok=True, mbr_gap_restored=False,
+            )
+        self.assertEqual(
+            validate_rollback_and_uninstall_evidence(
+                "ROLLBACK_STATUS=RESTORED\n",
+                rollback_ok=True, uninstall_ok=True, mbr_gap_restored=True,
+            ),
+            {"rollback": "PASS", "uninstall": "PASS", "mbrGapVerified": "PASS"},
+        )
+
+        # Byte-level MBR 440 + tail 440-511 + embedding-gap readback checks:
+        with tempfile.TemporaryDirectory() as td:
+            raw = Path(td) / "disk.raw"
+            orig_mbr = bytes((i * 3) % 256 for i in range(440)) + b"\x7e\x0a\xb1\x89\x00\x00" + bytes(64) + b"\x55\xaa"
+            orig_gap = b"\x00" * (2047 * 512)
+            raw.write_bytes(orig_mbr + orig_gap)
+            expected = capture_mbr_and_gap_digests(raw, first_part_sector=2048)
+            self.assertEqual(
+                verify_mbr_and_gap_restored(raw, expected),
+                {"mbrCode440Restored": True, "mbrTail72Preserved": True, "embeddingGapRestored": True},
+            )
+            # Tamper 1 byte in embedding gap -> must fail closed.
+            raw.write_bytes(orig_mbr + b"\x01" + orig_gap[1:])
+            with self.assertRaises(RuntimeError):
+                verify_mbr_and_gap_restored(raw, expected)
+            # Tamper 1 byte in 440-byte bootcode -> must fail closed.
+            raw.write_bytes(b"\xff" + orig_mbr[1:] + orig_gap)
+            with self.assertRaises(RuntimeError):
+                verify_mbr_and_gap_restored(raw, expected)
+
+        # Post-uninstall layout check: p3 must be absent, headers and p1/p2 exact.
+        before = (
+            "label: dos\nlabel-id: 0x89b10a7e\ndevice: /tmp/a.raw\nunit: sectors\nsector-size: 512\n\n"
+            "/tmp/a.raw1 : start=        2048, size=     2097152, type=7, bootable\n"
+            "/tmp/a.raw2 : start=     2099200, size=      131072, type=7\n"
+            "/tmp/a.raw3 : start=     2230272, size=    56489984, type=83\n"
+        )
+        after_removed = "\n".join(before.splitlines()[:-1]) + "\n"
+        self.assertEqual(verify_mbr_layout_preservation(before, after_removed, expect_target_part_removed=3), (True, 0))
+        # If p3 was NOT removed, post-uninstall check must fail.
+        self.assertEqual(verify_mbr_layout_preservation(before, before, expect_target_part_removed=3), (False, 0))
+
 
 if __name__ == "__main__":
     unittest.main()
