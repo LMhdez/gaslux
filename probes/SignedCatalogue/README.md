@@ -14,7 +14,8 @@ for `netstandard2.0` and behave the same on Windows and Linux.
   - the detached signature verifies with both the file key and the embedded key;
   - tampering is rejected;
   - published-origin enforcement holds;
-  - a signed local filepool goes through `DistributionCatalogLoader.LoadAsync`.
+  - a signed local filepool goes through `DistributionCatalogLoader.LoadAsync`;
+    the production loader rejects the signed fixture's development-only archive name.
 
 Neither project is in `Libertix.sln`, the packaging, or the net48 test project. Nothing
 in the shipping application references either project. CI runs the probe from the

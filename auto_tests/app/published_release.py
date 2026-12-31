@@ -9,7 +9,6 @@ import zipfile
 from dataclasses import dataclass
 from io import BytesIO
 from pathlib import Path, PurePosixPath
-from urllib.parse import urlsplit
 
 import httpx
 from cryptography.exceptions import InvalidSignature
@@ -33,8 +32,10 @@ class PublishedRelease:
     sha256: str
 
 
-def _download_bytes(client: httpx.Client, url: str, maximum_bytes: int) -> bytes:
-    with client.stream("GET", url) as response:
+def _download_bytes(
+    client: httpx.Client, url: str, maximum_bytes: int, *, follow_redirects: bool = True,
+) -> bytes:
+    with client.stream("GET", url, follow_redirects=follow_redirects) as response:
         response.raise_for_status()
         content_length = response.headers.get("content-length")
         if content_length is not None and int(content_length) > maximum_bytes:
@@ -60,20 +61,45 @@ def _load_public_key(path: Path) -> rsa.RSAPublicKey:
     return numbers.public_key()
 
 
-def _verify_signed_json(
+def _verify_signed_payload(
     client: httpx.Client,
     base_url: str,
     file_name: str,
     public_key: rsa.RSAPublicKey,
-) -> dict[str, object]:
-    payload = _download_bytes(client, f"{base_url}/{file_name}", MAXIMUM_METADATA_BYTES)
+    payload: bytes,
+) -> bytes:
     encoded_signature = _download_bytes(
         client,
         f"{base_url}/{file_name}.sig",
         MAXIMUM_SIGNATURE_BYTES,
+        follow_redirects=False,
     )
     signature = base64.b64decode(encoded_signature.strip(), validate=True)
     public_key.verify(signature, payload, padding.PKCS1v15(), hashes.SHA256())
+    return encoded_signature
+
+
+def _signed_catalogue(client, metadata_base_url, public_key):
+    base = metadata_base_url.rstrip("/")
+    legacy = base.removesuffix("/v2")
+    preferred = legacy + "/v2"
+    try:
+        payload = _download_bytes(
+            client, f"{preferred}/catalog.json", MAXIMUM_METADATA_BYTES, follow_redirects=False,
+        )
+        base = preferred
+    except httpx.HTTPStatusError as exc:
+        if exc.response.status_code != 404:
+            raise
+        base = legacy
+        payload = _download_bytes(
+            client, f"{base}/catalog.json", MAXIMUM_METADATA_BYTES, follow_redirects=False,
+        )
+    signature = _verify_signed_payload(client, base, "catalog.json", public_key, payload)
+    return base, payload, signature
+
+
+def _json_object(payload: bytes, file_name: str) -> dict[str, object]:
     value = json.loads(payload.decode("utf-8"))
     if not isinstance(value, dict):
         raise ValueError(f"{file_name} is not a JSON object")
@@ -101,50 +127,63 @@ def _validate_release_metadata(metadata: dict[str, object]) -> tuple[str, str]:
     return tag, commit
 
 
-def _validate_wpf_artifact(catalog: dict[str, object], tag: str) -> tuple[str, str, int]:
+def _validate_wpf_artifact(catalog: dict[str, object], tag: str, legacy: bool) -> tuple[str, str, int]:
     artifacts = catalog.get("artifacts")
     wpf = artifacts.get("wpf") if isinstance(artifacts, dict) else None
-    if not isinstance(wpf, dict):
+    if catalog.get("schemaVersion") != 1 or not isinstance(wpf, dict):
         raise ValueError("published catalog does not define the WPF artifact")
     url = wpf.get("url")
     sha256 = wpf.get("sha256")
     size_bytes = wpf.get("sizeBytes")
-    parsed = urlsplit(url) if isinstance(url, str) else None
-    expected_name = f"Libertix-{tag}.zip"
-    expected_path = f"/LMhdez/gaslux/releases/download/{tag}/{expected_name}"
+    expected_name = f"Libertix-{tag}.zip" if legacy else f"GASLUX-{tag}-windows-x64.zip"
+    expected_url = f"https://github.com/LMhdez/gaslux/releases/download/{tag}/{expected_name}"
     if (
         wpf.get("fileName") != expected_name
-        or parsed is None
-        or parsed.scheme != "https"
-        or parsed.netloc != "github.com"
-        or parsed.path != expected_path
-        or parsed.query
-        or parsed.fragment
+        or url != expected_url
         or not isinstance(sha256, str)
         or not SHA256_PATTERN.fullmatch(sha256)
-        or not isinstance(size_bytes, int)
+        or type(size_bytes) is not int
         or size_bytes <= 0
         or size_bytes > MAXIMUM_WPF_ARCHIVE_BYTES
     ):
         raise ValueError("published WPF artifact metadata is invalid")
-    return url, sha256, size_bytes
+    mini_isos = artifacts.get("miniIso")
+    if not isinstance(mini_isos, dict):
+        raise ValueError("published catalog does not define both mini-ISOs")
+    for firmware in ("bios", "uefi"):
+        iso = mini_isos.get(firmware)
+        name = f"{'libertix' if legacy else 'gaslux'}-installer-{firmware}.iso"
+        expected_iso_url = f"https://github.com/LMhdez/gaslux/releases/download/{tag}/{name}"
+        if (
+            not isinstance(iso, dict)
+            or iso.get("fileName") != name
+            or iso.get("url") != expected_iso_url
+            or not isinstance(iso.get("sha256"), str)
+            or not SHA256_PATTERN.fullmatch(iso["sha256"])
+            or type(iso.get("sizeBytes")) is not int
+            or iso["sizeBytes"] <= 0
+        ):
+            raise ValueError("published mini-ISO artifact metadata is invalid")
+    return expected_url, sha256, size_bytes
 
 
-def _extract_wpf_archive(payload: bytes, destination: Path) -> None:
-    destination.mkdir(parents=True, exist_ok=False)
+def _extract_wpf_archive(payload: bytes, destination: Path, legacy: bool) -> None:
+    expected_name = "Libertix.exe" if legacy else "GASLUX.exe"
     with zipfile.ZipFile(BytesIO(payload)) as archive:
         members = archive.infolist()
-        if len(members) != 1 or members[0].filename != "Libertix.exe":
-            raise ValueError("published WPF archive must contain only Libertix.exe")
+        if len(members) != 1 or members[0].filename != expected_name:
+            raise ValueError(f"published WPF archive must contain only {expected_name}")
         for member in members:
             path = PurePosixPath(member.filename)
             if path.is_absolute() or ".." in path.parts or not path.parts:
                 raise ValueError("published WPF archive contains an unsafe path")
             if ((member.external_attr >> 16) & 0o170000) == 0o120000:
                 raise ValueError("published WPF archive contains a symbolic link")
+        destination.mkdir(parents=True, exist_ok=False)
         archive.extractall(destination)
-    if not (destination / "Libertix.exe").is_file():
-        raise ValueError("published WPF archive does not contain Libertix.exe")
+    if legacy:
+        # The lab stages either verified launcher under its existing deployment name.
+        (destination / expected_name).rename(destination / "GASLUX.exe")
 
 
 def download_published_dev_release(
@@ -160,10 +199,16 @@ def download_published_dev_release(
             follow_redirects=True,
             timeout=httpx.Timeout(timeout_seconds),
         ) as client:
-            releases = _verify_signed_json(client, metadata_base_url, "releases.json", public_key)
-            catalog = _verify_signed_json(client, metadata_base_url, "catalog.json", public_key)
+            base, catalog_bytes, _ = _signed_catalogue(client, metadata_base_url, public_key)
+            legacy = not base.endswith("/v2")
+            release_bytes = _download_bytes(
+                client, f"{base}/releases.json", MAXIMUM_METADATA_BYTES, follow_redirects=False,
+            )
+            _verify_signed_payload(client, base, "releases.json", public_key, release_bytes)
+            releases = _json_object(release_bytes, "releases.json")
+            catalog = _json_object(catalog_bytes, "catalog.json")
             tag, commit = _validate_release_metadata(releases)
-            url, expected_sha256, expected_size = _validate_wpf_artifact(catalog, tag)
+            url, expected_sha256, expected_size = _validate_wpf_artifact(catalog, tag, legacy)
             payload = _download_bytes(client, url, MAXIMUM_WPF_ARCHIVE_BYTES)
         if len(payload) != expected_size:
             raise ValueError("published WPF archive size does not match the signed catalog")
@@ -171,7 +216,7 @@ def download_published_dev_release(
         if actual_sha256 != expected_sha256:
             raise ValueError("published WPF archive hash does not match the signed catalog")
         destination = work_directory / "release"
-        _extract_wpf_archive(payload, destination)
+        _extract_wpf_archive(payload, destination, legacy)
         return PublishedRelease(destination, tag, commit, actual_sha256)
     except (
         InvalidSignature,

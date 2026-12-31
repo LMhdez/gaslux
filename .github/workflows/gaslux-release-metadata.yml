@@ -49,6 +49,8 @@ env:
   RELEASE_CHANNEL: ${{ inputs.channel || 'dev' }}
   SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
 
+# Candidate packaging validation is limited to the reviewed PRs above;
+# protected signing and publication remain main workflow_dispatch only.
 jobs:
   signed_catalogue_netstandard_probe:
     # CI-only portability probe; it is not a Core extraction and does not build,
@@ -85,7 +87,7 @@ jobs:
     if: >-
       github.event_name == 'pull_request' &&
       github.event.pull_request.head.repo.full_name == 'LMhdez/gaslux' &&
-      github.event.pull_request.number == 726
+      (github.event.pull_request.number == 726 || github.event.pull_request.number == 779)
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -115,7 +117,7 @@ jobs:
       ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
        (github.event_name == 'pull_request' &&
         github.event.pull_request.head.repo.full_name == 'LMhdez/gaslux' &&
-        github.event.pull_request.number == 726))
+        (github.event.pull_request.number == 726 || github.event.pull_request.number == 779)))
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     permissions:
@@ -158,19 +160,19 @@ jobs:
             bash iso-tools/build-isos-docker.sh all
           cd "$RUNNER_TEMP/iso-out"
           for firmware in bios uefi; do
-            xorriso -osirrox on -indev "libertix-installer-$firmware.iso" \
+            xorriso -osirrox on -indev "gaslux-installer-$firmware.iso" \
               -extract /libertix-source-commit.txt "$RUNNER_TEMP/source-$firmware.txt"
             test "$(cat "$RUNNER_TEMP/source-$firmware.txt")" = "$COMMIT"
           done
-          sha256sum libertix-installer-bios.iso libertix-installer-uefi.iso | tee SHA256SUMS
+          sha256sum gaslux-installer-bios.iso gaslux-installer-uefi.iso | tee SHA256SUMS
 
       - name: Upload built mini-ISOs
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: gaslux-mini-isos-${{ steps.identity.outputs.tag }}
           path: |
-            ${{ runner.temp }}/iso-out/libertix-installer-bios.iso
-            ${{ runner.temp }}/iso-out/libertix-installer-uefi.iso
+            ${{ runner.temp }}/iso-out/gaslux-installer-bios.iso
+            ${{ runner.temp }}/iso-out/gaslux-installer-uefi.iso
             ${{ runner.temp }}/iso-out/SHA256SUMS
           if-no-files-found: error
           compression-level: 0
@@ -183,7 +185,7 @@ jobs:
       ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
        (github.event_name == 'pull_request' &&
         github.event.pull_request.head.repo.full_name == 'LMhdez/gaslux' &&
-        github.event.pull_request.number == 726))
+        (github.event.pull_request.number == 726 || github.event.pull_request.number == 779)))
     runs-on: windows-2022
     timeout-minutes: 25
     permissions:
@@ -271,24 +273,24 @@ jobs:
           if ($result.FailedCount -ne 0) {
             throw "$($result.FailedCount) PowerShell/Pester tests failed"
           }
-      - name: Package standalone Libertix.exe and verify archive
+      - name: Package standalone GASLUX.exe and verify archive
         env:
           TAG: ${{ steps.version.outputs.tag }}
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $exe = 'Standalone\bin\Release\Libertix.exe'
+          $exe = 'Standalone\bin\Release\GASLUX.exe'
           if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) {
             throw "Standalone executable missing: $exe"
           }
           $outDir = Join-Path $env:RUNNER_TEMP 'wpf-out'
           New-Item -ItemType Directory -Force -Path $outDir | Out-Null
-          $zip = Join-Path $outDir "Libertix-$env:TAG.zip"
+          $zip = Join-Path $outDir "GASLUX-$env:TAG-windows-x64.zip"
           Compress-Archive -LiteralPath $exe -DestinationPath $zip -Force
           Add-Type -AssemblyName System.IO.Compression.FileSystem
           $archive = [IO.Compression.ZipFile]::OpenRead($zip)
           try {
-            if ($archive.Entries.Count -ne 1 -or $archive.Entries[0].FullName -ne 'Libertix.exe') {
+            if ($archive.Entries.Count -ne 1 -or $archive.Entries[0].FullName -ne 'GASLUX.exe') {
               throw "Unexpected archive entries: $($archive.Entries.FullName -join ', ')"
             }
           } finally {
@@ -301,7 +303,7 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: gaslux-wpf-${{ steps.version.outputs.tag }}
-          path: ${{ runner.temp }}/wpf-out/Libertix-${{ steps.version.outputs.tag }}.zip
+          path: ${{ runner.temp }}/wpf-out/GASLUX-${{ steps.version.outputs.tag }}-windows-x64.zip
           if-no-files-found: error
           retention-days: 7
 
@@ -333,16 +335,16 @@ jobs:
           cd "$RUNNER_TEMP/iso-out"
           sha256sum -c SHA256SUMS
           options=()
-          iso=libertix-installer-bios.iso
+          iso=gaslux-installer-bios.iso
           case "$FIRMWARE" in
             uefi)
-              iso=libertix-installer-uefi.iso
+              iso=gaslux-installer-uefi.iso
               cp /usr/share/OVMF/OVMF_VARS_4M.fd vars.fd
               options=(-drive if=pflash,format=raw,unit=0,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd
                        -drive if=pflash,format=raw,unit=1,file=vars.fd)
               ;;
             uefi-disabled|secureboot)
-              iso=libertix-installer-uefi.iso
+              iso=gaslux-installer-uefi.iso
               if [[ "$FIRMWARE" == uefi-disabled ]]; then
                 cp /usr/share/OVMF/OVMF_VARS_4M.fd vars.fd
               else
@@ -427,7 +429,7 @@ jobs:
           bash iso-tools/publish-release-pages.sh dev "$COMMIT" "$metadata" "$RUNNER_TEMP/replayed-pages" "$remote" "$public_key"
           test "$first" = "$(git --git-dir="$remote" rev-parse refs/heads/gh-pages)"
           for file in "$metadata"/*; do
-            git --git-dir="$remote" show "refs/heads/gh-pages:dev/${file##*/}" | cmp "$file" -
+            git --git-dir="$remote" show "refs/heads/gh-pages:dev/v2/${file##*/}" | cmp "$file" -
           done
       - name: Retain isolated signed metadata
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -573,7 +575,7 @@ jobs:
           name: gaslux-pages-stage-${{ needs.build_isos.outputs.tag }}
           path: ${{ runner.temp }}/release-metadata
 
-      - name: Verify every signed catalogue entry with packaged Libertix.exe embedded trust key
+      - name: Verify every signed catalogue entry with packaged GASLUX.exe embedded trust key
         shell: powershell
         env:
           TAG: ${{ needs.build_isos.outputs.tag }}
@@ -635,9 +637,9 @@ jobs:
           gh auth setup-git --hostname github.com
           python3 iso-tools/publish-release-assets.py --repo "$GH_REPO" --tag "$TAG" \
             --commit "$COMMIT" --channel "$CHANNEL" \
-            "$RUNNER_TEMP/release-in/isos/libertix-installer-bios.iso" \
-            "$RUNNER_TEMP/release-in/isos/libertix-installer-uefi.iso" \
-            "$RUNNER_TEMP/release-in/wpf/Libertix-$TAG.zip" \
+            "$RUNNER_TEMP/release-in/isos/gaslux-installer-bios.iso" \
+            "$RUNNER_TEMP/release-in/isos/gaslux-installer-uefi.iso" \
+            "$RUNNER_TEMP/release-in/wpf/GASLUX-$TAG-windows-x64.zip" \
             | tee "$RUNNER_TEMP/release-metadata/release-identity.json"
 
       - name: Upload immutable release identity receipt

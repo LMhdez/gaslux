@@ -43,9 +43,9 @@ namespace Libertix.Installation
                 // Hold a read-only share from verification through the staging copy.
                 using (File.Open(tempIsoPath, FileMode.Open, FileAccess.Read, FileShare.Read))
                 {
-                    if (!await VerifySha256Async(tempIsoPath, distribution.LiveIsoSha256, "Libertix BIOS ISO"))
+                    if (!await VerifySha256Async(tempIsoPath, distribution.LiveIsoSha256, "GASLUX BIOS ISO"))
                     {
-                        FailBiosBeforeMutation("Libertix BIOS ISO integrity verification failed");
+                        FailBiosBeforeMutation("GASLUX BIOS ISO integrity verification failed");
                         return;
                     }
 
@@ -60,12 +60,12 @@ namespace Libertix.Installation
             {
                 await Task.Run(() =>
                 {
-                    DeleteDownloadArtifactBestEffort(tempIsoPath, "Libertix BIOS ISO");
-                    DeleteDownloadDirectoryBestEffort(tempIsoDirectory, "Libertix BIOS ISO transaction");
+                    DeleteDownloadArtifactBestEffort(tempIsoPath, "GASLUX BIOS ISO");
+                    DeleteDownloadDirectoryBestEffort(tempIsoDirectory, "GASLUX BIOS ISO transaction");
                     if (File.Exists(tempIsoPath) || Directory.Exists(tempIsoDirectory))
-                        Log("WARNING: Libertix BIOS ISO transaction cleanup could not be verified.");
+                        Log("WARNING: GASLUX BIOS ISO transaction cleanup could not be verified.");
                     else
-                        Log("Libertix BIOS ISO transaction cleanup verified.");
+                        Log("GASLUX BIOS ISO transaction cleanup verified.");
                 });
             }
 
@@ -180,7 +180,7 @@ namespace Libertix.Installation
             if (maxShrinkMB < windowsShrinkMB)
             {
                 await FailBiosPreparationAndRollbackAsync(
-                    "Windows does not expose enough shrinkable space for the Libertix staging partition");
+                    "Windows does not expose enough shrinkable space for the GASLUX staging partition");
                 return false;
             }
             SetInstallationResizeMode(
@@ -639,7 +639,7 @@ namespace Libertix.Installation
                 _view.ShowBlockingMessage(
                     Localized(
                         "ApplyChangesRollbackIncompleteTitle",
-                        "Libertix - Incomplete rollback"),
+                        "GASLUX - Incomplete rollback"),
                     LocalizedFormat(
                         "ApplyChangesPreparationRollbackIncompleteDetails",
                         "Preparation failed and automatic rollback could not be verified. Do not " +

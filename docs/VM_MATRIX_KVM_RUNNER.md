@@ -1176,8 +1176,11 @@ root `/dev/vda4`), `initramfs_grub_regen: PASS`,
 `post_update_reboot: PASS` (`bootId: 8585c4a7-e73a-48f0-969b-633e2fe8e018`),
 `efi_rollback: PASS`, and `windows_fixture_integrity: PASS`.
 `package_update` is `PASS_NO_VERSION_CHANGE`, so this is not evidence of an
-effective OS update. `full_uninstall` is `NOT_TESTED_IN_LAB_SCRIPT`, and
-`genuine_windows_boot` is `BLOCKED` pending private Windows 11 base media.
+effective OS update. `full_uninstall` is `NOT_TESTED_IN_LAB_SCRIPT`. That lab
+script did not boot genuine Windows; it uses synthetic Windows fixtures. The
+private Windows media already exist and were used by protected lifecycle runs
+`51656318600`, `51454444033` and `52632635771`. Genuine Windows/Nobara dual
+boot remains unproven; it is not blocked on missing media.
 This is useful guest evidence for Nobara installation, native Linux boots,
 EFI rollback, and synthetic Windows-file preservation only; it does not prove
 Windows/Nobara dual boot, full uninstall, or acceptance of #619.
@@ -1620,11 +1623,11 @@ installs and runs).
 
 ### AC2 — the real product runs inside the Windows guest (2026-12-26 UTC)
 
-The protected job no longer only copies `Libertix.exe` to the seed disk. The
+The protected job no longer only copies `GASLUX.exe` to the seed disk. The
 same guest collector that already emits the integrity markers starts the real
 compiled product in the baseline Windows boot:
 
-1. The collector locates `Libertix.exe` on the `GASLUXSEED` volume, hashes it
+1. The collector locates `GASLUX.exe` on the `GASLUXSEED` volume, hashes it
    (the seed image is a small MBR disk with one FAT16 LBA data partition and no
    active flag: Windows gives a drive letter only to a partition, not to a bare
    superfloppy, and an active partition can disturb the Windows boot manager)
@@ -1635,7 +1638,7 @@ compiled product in the baseline Windows boot:
    disk for the destructive consent; `PowerShell.Tests/LinuxMediaConsent.Tests.ps1`
    exercises both behaviours with mocks.
 2. It writes `%ProgramData%\Libertix\Automation\gaslux-unattended.json` and
-   starts `Libertix.exe --unattended --unattended-config <path>`.
+   starts `GASLUX.exe --unattended --unattended-config <path>`.
 3. Every boot, before the host phase request, the collector publishes
    `GASLUX_BOOT_FORENSICS_V1` (base64 JSON): uptime and the recent Windows
    `System` events 41, 1001, 1074, 6008, 6005, 6006 and 6013 with their provider

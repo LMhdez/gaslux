@@ -113,10 +113,10 @@ try {
     # earlier run, so stop it before replacing the local deployment.
     Get-ScheduledTask -TaskName "LibertixAutoInstall_*" -ErrorAction SilentlyContinue |
         Unregister-ScheduledTask -Confirm:$false -ErrorAction Stop
-    Get-Process -Name "Libertix" -ErrorAction SilentlyContinue |
+    Get-Process -Name "GASLUX" -ErrorAction SilentlyContinue |
         Stop-Process -Force -ErrorAction Stop
     Start-Sleep -Milliseconds 500
-    if (Get-Process -Name "Libertix" -ErrorAction SilentlyContinue) {
+    if (Get-Process -Name "GASLUX" -ErrorAction SilentlyContinue) {
         throw "Ancien processus Libertix encore actif"
     }
 
@@ -128,13 +128,13 @@ try {
 
     $localExe = Join-Path $target $config.relative_executable
     if (-not (Test-Path -LiteralPath $localExe -PathType Leaf)) {
-        throw "Libertix.exe is missing after the local copy"
+        throw "GASLUX.exe is missing after the local copy"
     }
     $sourceExe = Join-Path $sourcePath $config.relative_executable
     $sourceHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $sourceExe).Hash.ToLowerInvariant()
     $localHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $localExe).Hash.ToLowerInvariant()
     if ($sourceHash -ne $localHash) {
-        throw "The local Libertix.exe hash does not match the Samba release"
+        throw "The local GASLUX.exe hash does not match the Samba release"
     }
     if ($config.PSObject.Properties.Name -contains 'expected_sha256' -and
         -not [string]::IsNullOrWhiteSpace([string]$config.expected_sha256) -and

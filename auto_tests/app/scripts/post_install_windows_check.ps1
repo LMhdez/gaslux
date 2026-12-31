@@ -776,7 +776,7 @@ try {
                         }
                     }
                     throw (
-                        "Libertix Windows finalization reached terminal status '$resultStatus'. " +
+                        "GASLUX Windows finalization reached terminal status '$resultStatus'. " +
                         "Error='$([string]$savedResult.error)'. " +
                         "FailedChecks='$($failedChecks -join '; ')'. " +
                         "LogPath='$([string]$savedResult.logPath)'."
@@ -803,7 +803,7 @@ try {
 
                 if ($clock.Elapsed.TotalSeconds -ge 300) {
                     throw (
-                        "Libertix Windows finalization timed out: " +
+                        "GASLUX Windows finalization timed out: " +
                         "resultStatus=$resultStatus, uefiTransaction=$uefiTransaction, " +
                         "startupTasks=$($startupTasks.Count), " +
                         "explorerIntegration=$interactiveCheckPassed."
@@ -878,7 +878,7 @@ try {
             Assert-Condition ($bcdText -match "(?i)winload[.]e(?:xe|fi)") `
                 "The Windows loader is absent after the final boot."
             Assert-Condition ($bcdText -notmatch "(?i)Libertix Installer|$installerIsoPattern|grldr") `
-                "A temporary Libertix boot entry remains after the final boot."
+                "A temporary installer boot entry remains after the final boot."
         }
         "identity" {
             $os = Get-CimInstance Win32_OperatingSystem
@@ -1033,7 +1033,7 @@ try {
             Assert-Condition ($bcdResult.ExitCode -eq 0) "bcdedit failed to enumerate the boot configuration."
             $text = $bcdResult.CombinedOutput
             Assert-Condition ($text -match "(?i)winload[.]e(?:xe|fi)") "The Windows loader is absent from BCD."
-            Assert-Condition ($text -notmatch "(?i)Libertix Installer|$installerIsoPattern|grldr") "A temporary Libertix boot entry remains in BCD."
+            Assert-Condition ($text -notmatch "(?i)Libertix Installer|$installerIsoPattern|grldr") "A temporary installer boot entry remains in BCD."
         }
         "recovery" {
             $session = Get-LibertixRecoverySession -ExpectedFirmware ([string]$config.expected_firmware)

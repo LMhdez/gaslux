@@ -12,7 +12,7 @@ function Test-VisibleMainWindow {
     param([System.Diagnostics.Process]$Process)
 
     if ($Process.MainWindowHandle -eq [IntPtr]::Zero -or
-        $Process.MainWindowTitle -ne "Libertix") {
+        $Process.MainWindowTitle -ne "GASLUX") {
         return $false
     }
     $element = [Windows.Automation.AutomationElement]::FromHandle(
@@ -31,7 +31,7 @@ $interactiveSession = Get-Process -Name explorer -ErrorAction Stop |
     Sort-Object StartTime -Descending |
     Select-Object -First 1 -ExpandProperty SessionId
 
-$launcher = Get-CimInstance Win32_Process -Filter "Name='Libertix.exe'" -ErrorAction Stop |
+$launcher = Get-CimInstance Win32_Process -Filter "Name='GASLUX.exe'" -ErrorAction Stop |
     Where-Object {
         $_.SessionId -eq $interactiveSession -and
         -not [string]::IsNullOrWhiteSpace($_.ExecutablePath) -and
@@ -53,7 +53,7 @@ $process = Get-CimInstance Win32_Process `
     -Filter "ParentProcessId=$($launcher.ProcessId)" `
     -ErrorAction Stop |
     Where-Object {
-        $_.Name -eq "Libertix.exe" -and
+        $_.Name -eq "GASLUX.exe" -and
         $_.SessionId -eq $interactiveSession -and
         -not [string]::IsNullOrWhiteSpace($_.ExecutablePath) -and
         [IO.Path]::GetFullPath($_.ExecutablePath).StartsWith(

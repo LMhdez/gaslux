@@ -150,7 +150,7 @@ Operation = Upgrade
 Target = grub
 
 [Action]
-Description = Updating the Libertix boot menu and GRUB core image...
+Description = Updating the GASLUX boot menu and GRUB core image...
 When = PostTransaction
 Exec = $ARCH_GRUB_MAINTENANCE all
 EOF
@@ -165,7 +165,7 @@ Operation = Remove
 Target = usr/lib/modules/*/vmlinuz
 
 [Action]
-Description = Updating the Libertix boot menu...
+Description = Updating the GASLUX boot menu...
 When = PostTransaction
 Exec = $ARCH_GRUB_MAINTENANCE menu
 EOF

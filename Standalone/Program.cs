@@ -25,7 +25,7 @@ namespace Libertix.Standalone
             try
             {
                 string runtimeRoot = EnsureRuntime();
-                string executable = Path.Combine(runtimeRoot, "Libertix.exe");
+                string executable = Path.Combine(runtimeRoot, "GASLUX.exe");
                 string adjacentFilepool = Path.Combine(
                     Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location),
                     "filepool");
@@ -42,7 +42,7 @@ namespace Libertix.Standalone
                 using (Process process = Process.Start(start))
                 {
                     if (process == null)
-                        throw new InvalidOperationException("The embedded Libertix runtime could not be started.");
+                        throw new InvalidOperationException("The embedded GASLUX runtime could not be started.");
                     process.WaitForExit();
                     return process.ExitCode;
                 }
@@ -55,11 +55,11 @@ namespace Libertix.Standalone
             {
                 string language = CultureInfo.CurrentUICulture.TwoLetterISOLanguageName;
                 string message = language == "fr"
-                    ? "Libertix n'a pas pu préparer son environnement interne vérifié."
+                    ? "GASLUX n'a pas pu préparer son environnement interne vérifié."
                     : language == "es"
-                        ? "Libertix no pudo preparar su entorno interno verificado."
-                        : "Libertix could not prepare its verified runtime.";
-                Support.SupportReportDialog.Show("Libertix", message + "\r\n\r\n" + error);
+                        ? "GASLUX no pudo preparar su entorno interno verificado."
+                        : "GASLUX could not prepare its verified runtime.";
+                Support.SupportReportDialog.Show("GASLUX", message + "\r\n\r\n" + error);
                 return 1;
             }
         }
@@ -74,7 +74,7 @@ namespace Libertix.Standalone
             string identity = ToHex(payloadHash);
             string parent = Path.Combine(
                 Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
-                "Libertix",
+                "GASLUX",
                 "Runtime");
             var acceptedWarnings = new HashSet<string>(StringComparer.Ordinal);
             Func<string, bool> confirm = warning => ConfirmUnsafePermissions(warning, acceptedWarnings);
@@ -89,13 +89,13 @@ namespace Libertix.Standalone
                 return true;
             string language = CultureInfo.CurrentUICulture.TwoLetterISOLanguageName;
             string message = language == "fr"
-                ? "Les permissions de ce chemin ne garantissent pas la sécurité de Libertix. Un autre utilisateur pourrait modifier ou remplacer du code exécuté en administrateur. Continuer malgré ce risque ?"
+                ? "Les permissions de ce chemin ne garantissent pas la sécurité de GASLUX. Un autre utilisateur pourrait modifier ou remplacer du code exécuté en administrateur. Continuer malgré ce risque ?"
                 : language == "es"
-                    ? "Los permisos de esta ruta no garantizan la seguridad de Libertix. Otro usuario podría modificar o reemplazar código ejecutado como administrador. ¿Continuar a pesar de este riesgo?"
+                    ? "Los permisos de esta ruta no garantizan la seguridad de GASLUX. Otro usuario podría modificar o reemplazar código ejecutado como administrador. ¿Continuar a pesar de este riesgo?"
                     : language == "ko"
-                        ? "이 경로의 권한은 Libertix의 보안을 보장하지 않습니다. 다른 사용자가 관리자 권한으로 실행되는 코드를 수정하거나 바꿀 수 있습니다. 이 위험을 감수하고 계속하시겠습니까?"
-                        : "The permissions on this path do not guarantee Libertix's security. Another user could modify or replace code run as administrator. Continue despite this risk?";
-            if (MessageBox.Show(message + "\r\n\r\n" + warning, "Libertix",
+                        ? "이 경로의 권한은 GASLUX의 보안을 보장하지 않습니다. 다른 사용자가 관리자 권한으로 실행되는 코드를 수정하거나 바꿀 수 있습니다. 이 위험을 감수하고 계속하시겠습니까?"
+                        : "The permissions on this path do not guarantee GASLUX's security. Another user could modify or replace code run as administrator. Continue despite this risk?";
+            if (MessageBox.Show(message + "\r\n\r\n" + warning, "GASLUX",
                 MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes)
                 return false;
             acceptedWarnings.Add(warning);
@@ -121,7 +121,7 @@ namespace Libertix.Standalone
                     System.Threading.Thread.Sleep(100);
                 }
             }
-            throw new TimeoutException("Another Libertix launcher did not release the runtime extraction lock.");
+            throw new TimeoutException("Another GASLUX launcher did not release the runtime extraction lock.");
         }
 
         private static string EnsureRuntimeLocked(
@@ -143,7 +143,7 @@ namespace Libertix.Standalone
             {
                 ExtractVerifiedPayload(assembly, staging, manifest);
                 if (!ValidateRuntime(staging, manifest))
-                    throw new InvalidDataException("The extracted Libertix runtime failed its final integrity check.");
+                    throw new InvalidDataException("The extracted GASLUX runtime failed its final integrity check.");
                 if (Directory.Exists(destination))
                 {
                     string quarantine = Path.Combine(
@@ -177,16 +177,16 @@ namespace Libertix.Standalone
                 var serializer = new DataContractJsonSerializer(typeof(PayloadManifest));
                 var manifest = (PayloadManifest)serializer.ReadObject(stream);
                 if (manifest == null || manifest.SchemaVersion != 1 || manifest.Files == null || manifest.Files.Length == 0)
-                    throw new InvalidDataException("The embedded Libertix runtime manifest is invalid.");
+                    throw new InvalidDataException("The embedded GASLUX runtime manifest is invalid.");
                 var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 foreach (PayloadFile file in manifest.Files)
                 {
                     file.Path = NormalizeRelativePath(file.Path);
                     if (file.Size < 0 || !IsSha256(file.Sha256) || !seen.Add(file.Path))
-                        throw new InvalidDataException("The embedded Libertix runtime manifest contains an invalid file.");
+                        throw new InvalidDataException("The embedded GASLUX runtime manifest contains an invalid file.");
                 }
-                if (!seen.Contains("Libertix.exe") || !seen.Contains("Libertix.BootGuardian.exe"))
-                    throw new InvalidDataException("The embedded Libertix runtime is incomplete.");
+                if (!seen.Contains("GASLUX.exe") || !seen.Contains("Libertix.BootGuardian.exe"))
+                    throw new InvalidDataException("The embedded GASLUX runtime is incomplete.");
                 return manifest;
             }
         }
@@ -202,7 +202,7 @@ namespace Libertix.Standalone
                 {
                     string relative = NormalizeRelativePath(entry.FullName);
                     if (!observed.Add(relative) || !expected.TryGetValue(relative, out PayloadFile contract))
-                        throw new InvalidDataException("The embedded Libertix runtime contains an unexpected file.");
+                        throw new InvalidDataException("The embedded GASLUX runtime contains an unexpected file.");
                     string destination = ResolveUnderRoot(root, relative);
                     Directory.CreateDirectory(Path.GetDirectoryName(destination));
                     string temporary = destination + "." + Guid.NewGuid().ToString("N") + ".tmp";
@@ -216,7 +216,7 @@ namespace Libertix.Standalone
                         if (info.Length != extractedSize ||
                             extractedSize != contract.Size ||
                             !string.Equals(extractedHash, contract.Sha256, StringComparison.Ordinal))
-                            throw new InvalidDataException("An extracted Libertix runtime file failed integrity validation: " + relative);
+                            throw new InvalidDataException("An extracted GASLUX runtime file failed integrity validation: " + relative);
                         File.Move(temporary, destination);
                     }
                     finally
@@ -227,7 +227,7 @@ namespace Libertix.Standalone
                 }
             }
             if (observed.Count != expected.Count)
-                throw new InvalidDataException("The embedded Libertix runtime payload is incomplete.");
+                throw new InvalidDataException("The embedded GASLUX runtime payload is incomplete.");
         }
 
         private static bool ValidateRuntime(string root, PayloadManifest manifest)
@@ -270,14 +270,14 @@ namespace Libertix.Standalone
             string normalizedRoot = Path.GetFullPath(root).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
             string resolved = Path.GetFullPath(Path.Combine(normalizedRoot, relative));
             if (!resolved.StartsWith(normalizedRoot, StringComparison.OrdinalIgnoreCase))
-                throw new InvalidDataException("An embedded Libertix runtime path escapes its protected root.");
+                throw new InvalidDataException("An embedded GASLUX runtime path escapes its protected root.");
             return resolved;
         }
 
         private static void ValidateRelativePath(string value)
         {
             if (string.IsNullOrWhiteSpace(value) || Path.IsPathRooted(value))
-                throw new InvalidDataException("An embedded Libertix runtime path is invalid.");
+                throw new InvalidDataException("An embedded GASLUX runtime path is invalid.");
             string[] parts = value.Split(new[] { '\\', '/' }, StringSplitOptions.None);
             if (parts.Any(part =>
                 string.IsNullOrWhiteSpace(part) ||
@@ -285,7 +285,7 @@ namespace Libertix.Standalone
                 part == ".." ||
                 part.Contains(":") ||
                 part.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0))
-                throw new InvalidDataException("An embedded Libertix runtime path is invalid.");
+                throw new InvalidDataException("An embedded GASLUX runtime path is invalid.");
         }
 
         private static string NormalizeRelativePath(string value)
@@ -330,7 +330,7 @@ namespace Libertix.Standalone
         {
             Stream stream = assembly.GetManifestResourceStream(name);
             if (stream == null)
-                throw new InvalidDataException("Required embedded Libertix resource is missing: " + name);
+                throw new InvalidDataException("Required embedded GASLUX resource is missing: " + name);
             return stream;
         }
 

@@ -134,7 +134,7 @@ def short_failure_message(rc: str) -> str:
 class LibertixGui:
     def __init__(self) -> None:
         self.root = tk.Tk()
-        self.root.title("Libertix Installer")
+        self.root.title("GASLUX Installer")
         self.root.option_add("*Cursor", "left_ptr")
         self.root.configure(bg="#0b1020", cursor="left_ptr")
         self.root.overrideredirect(True)
@@ -161,7 +161,7 @@ class LibertixGui:
 
         self.logo = tk.Label(
             self.container,
-            text="Libertix",
+            text="GASLUX",
             fg="#f8fafc",
             bg="#0b1020",
             font=("DejaVu Sans", 54, "bold"),

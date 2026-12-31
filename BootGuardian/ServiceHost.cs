@@ -66,7 +66,7 @@ namespace Libertix.BootGuardian
                     service = NativeMethods.CreateService(
                         manager,
                         ServiceName,
-                        "Libertix boot integrity guardian",
+                        "GASLUX boot integrity guardian",
                         NativeMethods.ServiceAllAccess,
                         NativeMethods.ServiceWin32OwnProcess,
                         NativeMethods.ServiceAutoStart,
@@ -91,7 +91,7 @@ namespace Libertix.BootGuardian
                     null,
                     "LocalSystem",
                     null,
-                    "Libertix boot integrity guardian"))
+                    "GASLUX boot integrity guardian"))
                 {
                     throw new Win32Exception(Marshal.GetLastWin32Error());
                 }

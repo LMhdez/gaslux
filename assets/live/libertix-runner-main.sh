@@ -231,7 +231,7 @@ render_boot_logo() {
         terminal_full_clear
         cat <<'LOGO'
 ============================================================
- Libertix Installer
+ GASLUX Installer
 ============================================================
 LOGO
         printf '\n%s\n' "$LIBERTIX_I18N_INSTALLATION_STARTING"
@@ -247,7 +247,7 @@ screen_header() {
     terminal_hide_cursor
     cat <<'LOGO'
  ============================================================
- Libertix Installer
+ GASLUX Installer
  ============================================================
 LOGO
     printf ' Build: %s\n' "$(build_id)"
@@ -722,7 +722,7 @@ save_early_diagnostics
 if grep -qw 'libertix.diagnostics=1' /proc/cmdline; then
     prepare_terminal_ui
     printf '%s\n' \
-        'Libertix diagnostic mode: automatic installation is disabled.' \
+        'GASLUX diagnostic mode: automatic installation is disabled.' \
         'Press Ctrl+Alt+F2 for the root diagnostic console.' \
         "Logs: staging partition /LibertixInstallLogs/Linux/$RUN_ID/early" \
         'Runtime logs: /run/libertix; kernel messages: dmesg' > /dev/tty1

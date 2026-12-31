@@ -517,6 +517,7 @@ def _create_seed_and_live_efi(
         "export GASLUX_CACHYOS_HANDOFF_SIG=/mnt/seed/handoff/envelope.sig\n"
         "export GASLUX_CACHYOS_HANDOFF_PUBKEY=/mnt/seed/handoff/signer.pub\n"
         "export GASLUX_DISPOSABLE_VM=I_ACCEPT_DISPOSABLE_VM_ONLY\n"
+        "export GASLUX_CACHYOS_SBCTL_ENROLLMENT_AUTHORIZATION=I_AUTHORIZE_CACHYOS_SBCTL_ENROLLMENT\n"
         "export GASLUX_CACHYOS_SERIAL_CONSOLE=1\n"
         "echo '=== CACHYOS PACMAN SIGLEVELS (RAW LIVE ISO) ==='\n"
         "for r in core extra cachyos; do echo \"repo=$r siglevel=$(pacman-conf --repo \"$r\" SigLevel 2>&1 || true)\"; done\n"
@@ -572,6 +573,12 @@ def _create_seed_and_live_efi(
         "rc=$?\n"
         "set -e\n"
         "if [ \"$rc\" -eq 0 ]; then\n"
+        "  curl -fsSL -o /mnt/target/var/tmp/linux-cachyos-old.pkg.tar.zst 'https://archive.cachyos.org/archive/cachyos/linux-cachyos-7.3.7-2-x86_64.pkg.tar.zst'\n"
+        "  curl -fsSL -o /mnt/target/var/tmp/linux-cachyos-old.pkg.tar.zst.sig 'https://archive.cachyos.org/archive/cachyos/linux-cachyos-7.3.7-2-x86_64.pkg.tar.zst.sig'\n"
+        "  pacman-key --verify /mnt/target/var/tmp/linux-cachyos-old.pkg.tar.zst.sig /mnt/target/var/tmp/linux-cachyos-old.pkg.tar.zst\n"
+        "  arch-chroot /mnt/target pacman -U --noconfirm /var/tmp/linux-cachyos-old.pkg.tar.zst\n"
+        "  rm -f /mnt/target/var/tmp/linux-cachyos-old.pkg.tar.zst /mnt/target/var/tmp/linux-cachyos-old.pkg.tar.zst.sig\n"
+        "  arch-chroot /mnt/target mkinitcpio -P\n"
         "  cp \"$GASLUX_LIB_DIR/gaslux-cachyos-install.sh\" /mnt/target/usr/local/bin/gaslux-cachyos-install.sh\n"
         "  cp \"$GASLUX_LIB_DIR/libertix-uefi-bootentries.py\" /mnt/target/usr/local/bin/libertix-uefi-bootentries.py\n"
         "  chmod +x /mnt/target/usr/local/bin/gaslux-cachyos-install.sh /mnt/target/usr/local/bin/libertix-uefi-bootentries.py\n"
@@ -698,6 +705,41 @@ def _verify_host_windows_baseline(work: Path, disk_info: dict, *, expect_efi_rem
     return checks
 
 
+def _start_swtpm(work: Path) -> tuple[subprocess.Popen[str], Path]:
+    """Start a disposable software TPM so GRUB's tpm verifier can register."""
+    swtpm = shutil.which("swtpm")
+    if not swtpm:
+        _die("swtpm is required for the CachyOS Secure Boot TPM verifier")
+    state_dir = work / "swtpm-state"
+    state_dir.mkdir(parents=True, exist_ok=True)
+    sock = work / "swtpm-sock"
+    sock.unlink(missing_ok=True)
+    proc = subprocess.Popen(
+        [
+            swtpm,
+            "socket",
+            "--tpm2",
+            "--tpmstate",
+            f"dir={state_dir}",
+            "--ctrl",
+            f"type=unixio,path={sock}",
+        ],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline:
+        if sock.exists():
+            return proc, sock
+        if proc.poll() is not None:
+            err = proc.stderr.read() if proc.stderr else ""
+            _die(f"swtpm exited before creating its socket: {err.strip()}")
+        time.sleep(0.1)
+    proc.terminate()
+    _die("Timed out waiting for the CachyOS swtpm socket")
+
+
 def run_lifecycle(iso_path: Path, expected_sha256: str, evidence_dir: Path) -> dict:
     if str(iso_path).startswith("/dev/") or iso_path.is_symlink() or not iso_path.is_file():
         _die(f"Unsafe ISO path: {iso_path}")
@@ -752,6 +794,8 @@ def run_lifecycle(iso_path: Path, expected_sha256: str, evidence_dir: Path) -> d
             password_hash=password_hash,
         )
         qcow2 = disk_info["qcow2"]
+        swtpm_proc = None
+        swtpm_args: list[str] = []
 
         # PHASE 1: Authenticated Archiso live boot + native pacstrap install
         p1_cmd = [
@@ -802,6 +846,15 @@ def run_lifecycle(iso_path: Path, expected_sha256: str, evidence_dir: Path) -> d
         results["phases"]["install"] = {"status": "PASS"}
 
         # PHASE 2 & 3: ISO-free boot + audit + native pacman update + reboot persistence
+        swtpm_proc, swtpm_sock = _start_swtpm(work)
+        swtpm_args = [
+            "-chardev",
+            f"socket,id=chrtpm,path={swtpm_sock}",
+            "-tpmdev",
+            "emulator,id=tpm0,chardev=chrtpm",
+            "-device",
+            "tpm-tis,tpmdev=tpm0",
+        ]
         base_installed_cmd = [
             "qemu-system-x86_64",
             "-machine", "q35",
@@ -818,6 +871,7 @@ def run_lifecycle(iso_path: Path, expected_sha256: str, evidence_dir: Path) -> d
             "-drive", f"if=pflash,format=raw,file={nvram}",
             "-drive", f"if=none,id=targetdisk,file={qcow2},format=qcow2",
             "-device", "virtio-blk-pci,drive=targetdisk,bootindex=1",
+            *swtpm_args,
             "-serial", "stdio",
         ]
         p2_log = evidence_dir / "phase2-boot-update.serial.log"
@@ -836,6 +890,8 @@ def run_lifecycle(iso_path: Path, expected_sha256: str, evidence_dir: Path) -> d
                 c2.read_until([b"root@"], timeout_s=30)
             c2.clear_buf()
             c2.sendline(
+                "sb=$(od -An -tu1 -j4 -N1 /sys/firmware/efi/efivars/SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c); "
+                "sm=$(od -An -tu1 -j4 -N1 /sys/firmware/efi/efivars/SetupMode-8be4df61-93ca-11d2-aa0d-00e098032b8c); "
                 "echo \"GASLUX_RECEIPT_FIRST_BOOT_OS_ID=$(awk -F= '$1==\"ID\"{gsub(/\"/,\"\",$2);print $2}' /etc/os-release)\"; "
                 "echo \"GASLUX_RECEIPT_FIRST_BOOT_KERNEL=$(uname -r)\"; "
                 "grep -Eq '^[[:space:]]*\\[cachyos\\][[:space:]]*$' /etc/pacman.conf && echo GASLUX_RECEIPT_FIRST_BOOT_CACHY_REPO=present || echo GASLUX_RECEIPT_FIRST_BOOT_CACHY_REPO=missing; "
@@ -844,14 +900,21 @@ def run_lifecycle(iso_path: Path, expected_sha256: str, evidence_dir: Path) -> d
                 "echo \"GASLUX_RECEIPT_FIRST_BOOT_ROOT_FSTYPE=$(findmnt -n -o FSTYPE /)\"; "
                 "echo \"GASLUX_RECEIPT_FIRST_BOOT_ROOT_UUID=$(findmnt -n -o UUID /)\"; "
                 "echo \"GASLUX_RECEIPT_FIRST_BOOT_BOOT_ID=$(cat /proc/sys/kernel/random/boot_id)\"; "
+                "echo \"GASLUX_RECEIPT_FIRST_BOOT_KERNEL=$(uname -r)\"; "
+                "echo \"GASLUX_RECEIPT_FIRST_BOOT_SECUREBOOT=$(echo $sb)\"; "
+                "echo \"GASLUX_RECEIPT_FIRST_BOOT_SETUPMODE=$(echo $sm)\"; "
+                "echo \"GASLUX_RECEIPT_FIRST_BOOT_LOCKDOWN=$(cat /sys/kernel/security/lockdown 2>/dev/null || echo unavailable)\"; "
                 "test -f /boot/efi/EFI/Gaslux-CachyOS/grubx64.efi && test -f /boot/efi/EFI/Gaslux-CachyOS/.gaslux-owner && "
+                "sbctl verify /boot/efi/EFI/Gaslux-CachyOS/grubx64.efi && "
+                "for k in /boot/vmlinuz-*; do sbctl verify \"$k\" || exit 1; done && "
+                "test -z \"$(find /var/lib/sbctl \\( -type d -o -type f -name '*.key' \\) -perm /077 -print -quit)\" && "
                 "echo GASLUX_RECEIPT_FIRST_BOOT_RC=0"
             )
-            c2.read_until([b"\nGASLUX_RECEIPT_FIRST_BOOT_RC=0"], timeout_s=60)
+            c2.read_until([b"\nGASLUX_RECEIPT_FIRST_BOOT_RC=0"], timeout_s=90)
             c2.clear_buf()
             c2.sendline(
                 "pacman -Sy --noconfirm >/dev/null && "
-                "pkg_name=$(pacman -Qu | awk 'NR==1{print $1}'); "
+                "pkg_name=$(pacman -Qu | awk 'NR==1{first=$1} $1==\"linux-cachyos\"{k=$1} END{if(k)print k; else print first}'); "
                 "if [ -z \"$pkg_name\" ]; then "
                 "pkg_name=tzdata; "
                 "curl -fsSL -o /tmp/tzdata-old.pkg.tar.zst 'https://archive.archlinux.org/packages/t/tzdata/tzdata-2026e-1-x86_64.pkg.tar.zst' && "
@@ -861,15 +924,21 @@ def run_lifecycle(iso_path: Path, expected_sha256: str, evidence_dir: Path) -> d
                 "rm -f /tmp/tzdata-old.pkg.tar.zst /tmp/tzdata-old.pkg.tar.zst.sig; "
                 "fi; "
                 "pkg_before=$(pacman -Q \"$pkg_name\" 2>/dev/null | awk '{print $2}'); "
+                "kernel_before=$(uname -r); "
                 "pacman -Syu --noconfirm; "
+                "kernel_after=$(uname -r); "
+                "sbctl verify /boot/efi/EFI/Gaslux-CachyOS/grubx64.efi; "
+                "for k in /boot/vmlinuz-*; do sbctl verify \"$k\"; done; "
                 "pkg_after=$(pacman -Q \"$pkg_name\" 2>/dev/null | awk '{print $2}'); "
                 "echo \"GASLUX_RECEIPT_UPDATE_PKG_NAME=$pkg_name\"; "
                 "echo \"GASLUX_RECEIPT_UPDATE_PKG_BEFORE=$pkg_before\"; "
                 "echo \"GASLUX_RECEIPT_UPDATE_PKG_AFTER=$pkg_after\"; "
+                "echo \"GASLUX_RECEIPT_UPDATE_KERNEL_BEFORE=$kernel_before\"; "
+                "echo \"GASLUX_RECEIPT_UPDATE_KERNEL_AFTER=$kernel_after\"; "
                 "if [ -n \"$pkg_before\" ] && [ \"$pkg_before\" != \"none\" ] && [ -n \"$pkg_after\" ] && [ \"$pkg_before\" != \"$pkg_after\" ]; then "
                 "echo GASLUX_RECEIPT_UPDATE_RC=0; else echo GASLUX_RECEIPT_UPDATE_RC=1; fi"
             )
-            c2.read_until([b"\nGASLUX_RECEIPT_UPDATE_RC=0", b"\nGASLUX_RECEIPT_UPDATE_RC=1"], timeout_s=600)
+            c2.read_until([b"\nGASLUX_RECEIPT_UPDATE_RC=0", b"\nGASLUX_RECEIPT_UPDATE_RC=1"], timeout_s=900)
             time.sleep(1)
             c2.sendline("sync && poweroff")
             c2.wait_exit(timeout_s=120)
@@ -879,13 +948,20 @@ def run_lifecycle(iso_path: Path, expected_sha256: str, evidence_dir: Path) -> d
         first_boot = parse_phase_receipt(
             p2_text, phase="FIRST_BOOT", expected_root_uuid=disk_info["root_uuid"]
         )
+        if first_boot.get("SECUREBOOT") != "1" or first_boot.get("SETUPMODE") != "0":
+            raise LifecycleError(f"CachyOS first boot did not enforce Secure Boot: {first_boot!r}")
         results["phases"]["firstBoot"] = {
             "status": "PASS",
             "bootId": first_boot["BOOT_ID"],
             "osId": first_boot["OS_ID"],
             "kernel": first_boot.get("KERNEL"),
+            "secureBoot": first_boot.get("SECUREBOOT"),
+            "setupMode": first_boot.get("SETUPMODE"),
+            "lockdown": first_boot.get("LOCKDOWN"),
         }
         update_receipt = parse_phase_receipt(p2_text, phase="UPDATE")
+        if not update_receipt.get("KERNEL_AFTER"):
+            raise LifecycleError("CachyOS update kernel receipt missing")
         upd_pkg_name = update_receipt.get("PKG_NAME", "tzdata")
         if update_receipt["PKG_BEFORE"] in ("", "none") or update_receipt["PKG_BEFORE"] == update_receipt["PKG_AFTER"]:
             raise LifecycleError(f"CachyOS pacman -Syu did not upgrade an existing package: {update_receipt!r}")
@@ -894,9 +970,17 @@ def run_lifecycle(iso_path: Path, expected_sha256: str, evidence_dir: Path) -> d
             "pkgName": upd_pkg_name,
             "pkgBefore": update_receipt["PKG_BEFORE"],
             "pkgAfter": update_receipt["PKG_AFTER"],
+            "kernelBefore": update_receipt.get("KERNEL_BEFORE"),
         }
 
         # PHASE 4: Post-update reboot persistence + owned EFI/NVRAM rollback
+        if swtpm_proc is not None and swtpm_proc.poll() is None:
+            swtpm_proc.terminate()
+            try:
+                swtpm_proc.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                swtpm_proc.kill()
+        swtpm_proc, _ = _start_swtpm(work)
         p3_log = evidence_dir / "phase3-reboot-rollback.serial.log"
         c3 = SerialConsole(base_installed_cmd, p3_log)
         try:
@@ -913,6 +997,10 @@ def run_lifecycle(iso_path: Path, expected_sha256: str, evidence_dir: Path) -> d
                 c3.read_until([b"root@"], timeout_s=30)
             c3.clear_buf()
             c3.sendline(
+                "sb=$(od -An -tu1 -j4 -N1 /sys/firmware/efi/efivars/SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c); "
+                "sm=$(od -An -tu1 -j4 -N1 /sys/firmware/efi/efivars/SetupMode-8be4df61-93ca-11d2-aa0d-00e098032b8c); "
+                "sbctl verify /boot/efi/EFI/Gaslux-CachyOS/grubx64.efi && "
+                "for k in /boot/vmlinuz-*; do sbctl verify \"$k\" || exit 1; done; "
                 "echo \"GASLUX_RECEIPT_POST_UPDATE_REBOOT_OS_ID=$(awk -F= '$1==\"ID\"{gsub(/\"/,\"\",$2);print $2}' /etc/os-release)\"; "
                 "echo \"GASLUX_RECEIPT_POST_UPDATE_REBOOT_KERNEL=$(uname -r)\"; "
                 "grep -Eq '^[[:space:]]*\\[cachyos\\][[:space:]]*$' /etc/pacman.conf && echo GASLUX_RECEIPT_POST_UPDATE_REBOOT_CACHY_REPO=present || echo GASLUX_RECEIPT_POST_UPDATE_REBOOT_CACHY_REPO=missing; "
@@ -922,9 +1010,12 @@ def run_lifecycle(iso_path: Path, expected_sha256: str, evidence_dir: Path) -> d
                 "echo \"GASLUX_RECEIPT_POST_UPDATE_REBOOT_ROOT_FSTYPE=$(findmnt -n -o FSTYPE /)\"; "
                 "echo \"GASLUX_RECEIPT_POST_UPDATE_REBOOT_ROOT_UUID=$(findmnt -n -o UUID /)\"; "
                 "echo \"GASLUX_RECEIPT_POST_UPDATE_REBOOT_BOOT_ID=$(cat /proc/sys/kernel/random/boot_id)\"; "
+                "echo \"GASLUX_RECEIPT_POST_UPDATE_REBOOT_KERNEL=$(uname -r)\"; "
+                "echo \"GASLUX_RECEIPT_POST_UPDATE_REBOOT_SECUREBOOT=$(echo $sb)\"; "
+                "echo \"GASLUX_RECEIPT_POST_UPDATE_REBOOT_SETUPMODE=$(echo $sm)\"; "
                 "echo GASLUX_RECEIPT_POST_UPDATE_REBOOT_RC=0"
             )
-            c3.read_until([b"\nGASLUX_RECEIPT_POST_UPDATE_REBOOT_RC=0"], timeout_s=60)
+            c3.read_until([b"\nGASLUX_RECEIPT_POST_UPDATE_REBOOT_RC=0"], timeout_s=90)
             c3.clear_buf()
             c3.sendline(
                 "ln -sfn / /mnt/target; "
@@ -950,6 +1041,10 @@ def run_lifecycle(iso_path: Path, expected_sha256: str, evidence_dir: Path) -> d
             expected_root_uuid=disk_info["root_uuid"],
             previous_boot_id=first_boot["BOOT_ID"],
         )
+        if post_boot.get("SECUREBOOT") != "1" or post_boot.get("SETUPMODE") != "0":
+            raise LifecycleError(f"CachyOS post-update boot lost Secure Boot enforcement: {post_boot!r}")
+        if post_boot.get("KERNEL") == first_boot.get("KERNEL"):
+            raise LifecycleError("CachyOS signed kernel did not change after package update")
         if post_boot.get("PKG") != update_receipt["PKG_AFTER"]:
             raise LifecycleError(
                 f"Updated package {upd_pkg_name} did not persist across reboot: "
@@ -960,6 +1055,8 @@ def run_lifecycle(iso_path: Path, expected_sha256: str, evidence_dir: Path) -> d
             "status": "PASS",
             "bootId": post_boot["BOOT_ID"],
             "kernel": post_boot.get("KERNEL"),
+            "secureBoot": post_boot.get("SECUREBOOT"),
+            "setupMode": post_boot.get("SETUPMODE"),
             "pkgName": upd_pkg_name,
             "pkgVersion": post_boot.get("PKG"),
         }
@@ -974,6 +1071,12 @@ def run_lifecycle(iso_path: Path, expected_sha256: str, evidence_dir: Path) -> d
         results["error"] = str(exc)
         raise
     finally:
+        if swtpm_proc is not None and swtpm_proc.poll() is None:
+            swtpm_proc.terminate()
+            try:
+                swtpm_proc.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                swtpm_proc.kill()
         (evidence_dir / "lifecycle-summary.json").write_text(
             json.dumps(results, indent=2), encoding="utf-8"
         )

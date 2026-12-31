@@ -3,11 +3,11 @@ using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Windows;
 
-[assembly: AssemblyTitle("Libertix")]
-[assembly: AssemblyDescription("Install a supported Linux distribution alongside Windows with verified rollback support.")]
+[assembly: AssemblyTitle("GASLUX")]
+[assembly: AssemblyDescription("GASLUX installs a supported Linux distribution alongside Windows with verified rollback support.")]
 [assembly: AssemblyConfiguration("")]
 [assembly: AssemblyCompany("Ekimia")]
-[assembly: AssemblyProduct("Libertix")]
+[assembly: AssemblyProduct("GASLUX")]
 [assembly: AssemblyCopyright("Copyright (c) 2026 Ekimia")]
 [assembly: AssemblyTrademark("")]
 [assembly: AssemblyCulture("")]

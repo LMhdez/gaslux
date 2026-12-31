@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://ekimia.fr/libertix/schemas/release-config.schema.json",
-  "title": "Libertix release configuration",
+  "title": "GASLUX release configuration",
   "type": "object",
   "additionalProperties": false,
   "required": ["schemaVersion", "mainRelease", "distributions"],

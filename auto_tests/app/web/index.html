@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Libertix Auto Tests</title>
+    <title>GASLUX Auto Tests</title>
     <style>
       :root {
         color-scheme: light;
@@ -233,7 +233,7 @@
     </style>
   </head>
   <body>
-    <h1>Libertix Auto Tests</h1>
+    <h1>GASLUX Auto Tests</h1>
     <p class="muted">Laboratory tool: select the VMs, choose a scenario, then review the request before starting. Installations restore snapshots and replace test data.</p>
 
     <div class="layout">
@@ -271,7 +271,7 @@
               <option value="full">Complete campaign — 4 scenarios × 3 VMs</option>
             </select>
           </label>
-          <p id="campaignHint" class="muted" hidden>Mint then Zorin, Windows-first then Linux-first: three VMs in parallel for each scenario. Usual snapshot, space taken from Windows, both shares enabled, monitoring enabled and no injected fault. Each scenario ends by uninstalling Linux through Libertix, then a Windows reboot without OS selection and a verification of the restored state. If the migration is checked, the campaign tests a custom image. The single-scenario options below are disabled.</p>
+          <p id="campaignHint" class="muted" hidden>Mint then Zorin, Windows-first then Linux-first: three VMs in parallel for each scenario. Usual snapshot, space taken from Windows, both shares enabled, monitoring enabled and no injected fault. Each scenario ends by uninstalling Linux through GASLUX, then a Windows reboot without OS selection and a verification of the restored state. If the migration is checked, the campaign tests a custom image. The single-scenario options below are disabled.</p>
           <label class="field">
             <span>Linux user</span>
             <input
@@ -393,7 +393,7 @@
           <div class="stack">
           <label class="check-field">
             <input id="simulateStaleFirmwareEntries" type="checkbox" />
-            Simulate stale Libertix firmware entries before installation
+            Simulate stale GASLUX firmware entries before installation
           </label>
           <label class="check-field">
             <input id="forceOfflineNtfsResize" type="checkbox" />
@@ -434,11 +434,11 @@
             <span class="pill">JSON</span>
           </div>
           <div>
-            <a href="/filepool/libertix-installer-bios.iso" target="_blank" rel="noreferrer">libertix-installer-bios.iso</a>
+            <a href="/filepool/gaslux-installer-bios.iso" target="_blank" rel="noreferrer">gaslux-installer-bios.iso</a>
             <span class="pill">BIOS</span>
           </div>
           <div>
-            <a href="/filepool/libertix-installer-uefi.iso" target="_blank" rel="noreferrer">libertix-installer-uefi.iso</a>
+            <a href="/filepool/gaslux-installer-uefi.iso" target="_blank" rel="noreferrer">gaslux-installer-uefi.iso</a>
             <span class="pill">UEFI</span>
           </div>
           <div>
@@ -454,7 +454,7 @@
           <div class="endpoint-grid">
             <div class="stack">
               <h3>Validation</h3>
-              <p class="muted">Builds, tests, deploys and opens Libertix without starting an installation.</p>
+              <p class="muted">Builds, tests, deploys and opens GASLUX without starting an installation.</p>
               <button id="validationStream" class="primary">Validate with live log</button>
               <button id="validationJson">Validate — final JSON response</button>
             </div>
@@ -838,8 +838,8 @@
         setStatus("Checking the filepool...", false);
         const files = [
           "catalog.json",
-          "libertix-installer-bios.iso",
-          "libertix-installer-uefi.iso",
+          "gaslux-installer-bios.iso",
+          "gaslux-installer-uefi.iso",
           "aria2-64.zip",
         ];
         const result = { operation: "filepool", status: "ok", files: [] };

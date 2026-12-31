@@ -27,7 +27,7 @@ namespace Libertix.Helpers
             _notifyIcon = new NotifyIcon
             {
                 Icon = _icon,
-                Text = "Libertix",
+                Text = "GASLUX",
                 Visible = false
             };
             _notifyIcon.DoubleClick += (_, __) => restoreWindow();
@@ -48,7 +48,7 @@ namespace Libertix.Helpers
         public void Show(string title, string message)
         {
             _notifyIcon.Visible = true;
-            _notifyIcon.BalloonTipTitle = title ?? "Libertix";
+            _notifyIcon.BalloonTipTitle = title ?? "GASLUX";
             _notifyIcon.BalloonTipText = message ?? string.Empty;
             _notifyIcon.BalloonTipIcon = ToolTipIcon.Info;
             _notifyIcon.ShowBalloonTip(BalloonTipDisplayMilliseconds);

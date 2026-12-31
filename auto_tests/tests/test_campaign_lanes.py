@@ -185,7 +185,7 @@ def test_real_spawn_worker_is_supervised(monkeypatch, tmp_path, mode, expected):
     )
     events = []
     result = main._run_campaign_vm_attempt(
-        cfg, request, tmp_path, events.append, ("Z:/Libertix-release/Libertix.exe", "a" * 64)
+        cfg, request, tmp_path, events.append, ("Z:/Libertix-release/GASLUX.exe", "a" * 64)
     )
     assert result.status == expected, [step.model_dump(mode="json") for step in result.steps]
     if mode == "network":
@@ -354,16 +354,16 @@ def test_deployment_requires_the_frozen_executable_hash(monkeypatch, reported_ha
         assert config["expected_sha256"] == "a" * 64
         deployments.append(script_name)
         return SimpleNamespace(
-            stdout=f"LOCAL_EXE=C:\\Test\\Libertix.exe\nLOCAL_EXE_SHA256={reported_hash}\n"
+            stdout=f"LOCAL_EXE=C:\\Test\\GASLUX.exe\nLOCAL_EXE_SHA256={reported_hash}\n"
         )
 
     monkeypatch.setattr(service, "run_windows_script", deploy)
     events = []
-    executable = PureWindowsPath("Z:/") / cfg.release_dir_name / "Libertix.exe"
+    executable = PureWindowsPath("Z:/") / cfg.release_dir_name / "GASLUX.exe"
     if reported_hash == "a" * 64:
         assert service.deploy_to_documents(
             vm, executable, expected_sha256="a" * 64, on_step=events.append
-        ) == PureWindowsPath("C:/Test/Libertix.exe")
+        ) == PureWindowsPath("C:/Test/GASLUX.exe")
         assert len(events) == 1
         assert events[0].context["LOCAL_EXE_SHA256"] == reported_hash
     else:

@@ -56,7 +56,7 @@ namespace Libertix.Helpers
             if (!fullPath.StartsWith(root, StringComparison.OrdinalIgnoreCase) ||
                 !string.Equals(Path.GetExtension(fullPath), ".json", StringComparison.OrdinalIgnoreCase))
             {
-                error = "The unattended configuration must be a JSON file inside the Libertix automation directory.";
+                error = "The unattended configuration must be a JSON file inside the GASLUX automation directory.";
                 return false;
             }
 

@@ -496,7 +496,7 @@ class ValidationService:
                 'echo "Destination refusee: $dest" >&2; exit 22;; esac; '
                 'rm -rf "$dest"; mkdir -p "$dest"; '
                 'tar -xzf "$archive" -C "$dest"; rm -f "$archive"; '
-                'test -s "$dest/Libertix.exe"'
+                'test -s "$dest/GASLUX.exe"'
             )
             try:
                 ssh.run(
@@ -523,7 +523,7 @@ class ValidationService:
             commit=release.commit,
             executable_sha256=release.sha256,
         )
-        return PurePosixPath(f"{s.smb_root}/{s.release_dir_name}/Libertix.exe")
+        return PurePosixPath(f"{s.smb_root}/{s.release_dir_name}/GASLUX.exe")
 
     def _copy_local_source_to_server(
         self, ssh: SSHClient, result: ResultBuilder, source_path: str
@@ -628,8 +628,8 @@ class ValidationService:
             artifacts["catalog.json"] = runtime_catalog
         required = {
             "catalog.json",
-            "libertix-installer-bios.iso",
-            "libertix-installer-uefi.iso",
+            "gaslux-installer-bios.iso",
+            "gaslux-installer-uefi.iso",
         }
         missing = sorted(required - artifacts.keys())
         if missing:
@@ -818,7 +818,7 @@ class ValidationService:
             temp_build_dir=values.get("TEMP_BUILD_DIR"),
             cleanup="temporary directory, script, and config removed after the command",
         )
-        return PurePosixPath(f"{s.smb_root}/{s.release_dir_name}/Libertix.exe")
+        return PurePosixPath(f"{s.smb_root}/{s.release_dir_name}/GASLUX.exe")
 
     def to_windows_share_path(self, path: PurePosixPath) -> PureWindowsPath:
         root = PurePosixPath(self.settings.smb_root)
@@ -1037,7 +1037,7 @@ class ValidationService:
                 and parsed.get("SESSION_ID", "").isdigit()
                 and handle.isdigit()
                 and int(handle) > 0
-                and parsed.get("WINDOW_TITLE", "").strip() == "Libertix"
+                and parsed.get("WINDOW_TITLE", "").strip() == "GASLUX"
                 and parsed.get("WINDOW_VISIBLE", "") == "True"
             )
 

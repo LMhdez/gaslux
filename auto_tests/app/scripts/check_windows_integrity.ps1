@@ -134,7 +134,7 @@ try {
     }
 }
 
-Write-Section "LIBERTIX ARTIFACTS"
+Write-Section "GASLUX ARTIFACTS"
 $systemDrive = [string]$env:SystemDrive
 if ($systemDrive -notmatch '^[A-Za-z]:$') {
     throw "Windows did not expose a valid system drive."
@@ -219,7 +219,7 @@ foreach ($task in $libertixTasks) {
             LastRunTime, LastTaskResult, NextRunTime, NumberOfMissedRuns |
         Format-List
 }
-Get-Process Libertix -ErrorAction SilentlyContinue |
+Get-Process GASLUX -ErrorAction SilentlyContinue |
     Select-Object ProcessName, Id, SessionId, Path |
     Format-Table -AutoSize
 

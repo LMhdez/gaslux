@@ -319,9 +319,20 @@ write_windows_recovery_marker_best_effort "live-started" 0
 mark "030-check-installer-iso"
 ISO_WINDOWS_REL=$(windows_path_to_relative "$ISO_WINDOWS_PATH")
 ISO_SOURCE="/mnt/windows/$ISO_WINDOWS_REL"
+if [ "${DISTRIBUTION_ID:-}" = "nobara" ] \
+    && [ "${GASLUX_LAB_SYNTHETIC_ESP:-}" = "1" ] \
+    && [ "${GASLUX_NOBARA_LAB_VM_WRITE_OPT_IN:-}" = "1" ] \
+    && [ -n "${GASLUX_ISO_SOURCE_OVERRIDE:-}" ]; then
+    ISO_SOURCE="$GASLUX_ISO_SOURCE_OVERRIDE"
+fi
 
 mount_windows_ro_with_retry "$WINDOWS_PART" /mnt/windows
-wait_for_iso_source_or_die "$ISO_SOURCE" "$ISO_WINDOWS_REL"
+if [ -b "$ISO_SOURCE" ]; then
+    [ -r "$ISO_SOURCE" ] || die "Lab ISO block device is not readable: $ISO_SOURCE"
+    echo "ISO block device available at $ISO_SOURCE"
+else
+    wait_for_iso_source_or_die "$ISO_SOURCE" "$ISO_WINDOWS_REL"
+fi
 PASSWORD_HASH_WINDOWS_REL=$(windows_path_to_relative "$PASSWORD_HASH_WINDOWS_PATH")
 PASSWORD_HASH_SOURCE="/mnt/windows/$PASSWORD_HASH_WINDOWS_REL"
 [ -f "$PASSWORD_HASH_SOURCE" ] || die "protected account secret is missing from Windows"
@@ -438,7 +449,9 @@ complete_installation_state_step "live.target-filesystem-created"
 mark "100-remount-windows-ro"
 start_installation_state_step "live.distribution-extracted"
 mount_windows_ro_with_retry "$WINDOWS_PART" /mnt/windows
-wait_for_iso_source_or_die "$ISO_SOURCE" "$ISO_WINDOWS_REL"
+if [ ! -b "$ISO_SOURCE" ]; then
+    wait_for_iso_source_or_die "$ISO_SOURCE" "$ISO_WINDOWS_REL"
+fi
 mark "105-verify-installer-iso"
 echo "Verifying installer ISO integrity..."
 verify_file_sha256 "$ISO_SOURCE" "$ISO_SHA256" || \
@@ -465,10 +478,15 @@ case "$INSTALL_BACKEND" in
     nobara-calamares)
         [ -r /usr/local/lib/libertix/gaslux-nobara-install.sh ] || \
             die "Nobara backend adapter missing from live image"
+        # Release the caller's read-only Windows mount before the backend
+        # extracts the live rootfs, so its post-extraction state mirroring can
+        # mount the Windows recovery partition rw without a mount conflict.
+        if mountpoint -q /mnt/windows; then
+            umount /mnt/windows || die "Failed to release Windows partition before Nobara extraction"
+        fi
         # shellcheck source=/dev/null
         . /usr/local/lib/libertix/gaslux-nobara-install.sh
         echo "Installing Nobara via recovered native backend..."
-        mark "120-nobara-native-install"
         GASLUX_CALLER_OWNS_EXTRACTION=1 install_nobara_target_and_bootloader_or_die || \
             die "Nobara native installation failed"
         ;;

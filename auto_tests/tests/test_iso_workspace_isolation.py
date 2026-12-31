@@ -79,7 +79,7 @@ def test_two_checkouts_use_separate_docker_images_and_volumes(tmp_path: Path) ->
         versions = checkout / "docker/iso-builder/versions.env"
         versions.parent.mkdir(parents=True)
         versions.write_bytes((ROOT / "docker/iso-builder/versions.env").read_bytes())
-        (checkout / "libertix-installer-bios.iso").write_bytes(b"isolated-test-artifact")
+        (checkout / "gaslux-installer-bios.iso").write_bytes(b"isolated-test-artifact")
         calls = checkout / "docker-calls.jsonl"
         environment = dict(
             os.environ, PATH=f"{commands}:{os.environ['PATH']}", DOCKER_CALLS=str(calls)

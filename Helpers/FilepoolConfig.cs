@@ -14,7 +14,8 @@ namespace Libertix.Helpers
             bool isDevelopmentOverride,
             string localDirectory = null,
             bool skipWebCatalogComparison = false,
-            string localServer = null)
+            string localServer = null,
+            string legacyMetadataBaseUrl = null)
         {
             BaseUrl = baseUrl;
             _requiresCatalogSignature = requiresCatalogSignature;
@@ -22,6 +23,7 @@ namespace Libertix.Helpers
             LocalDirectory = localDirectory;
             SkipWebCatalogComparison = skipWebCatalogComparison;
             LocalServer = localServer;
+            LegacyMetadataBaseUrl = legacyMetadataBaseUrl;
         }
 
         public string BaseUrl { get; }
@@ -44,12 +46,19 @@ namespace Libertix.Helpers
 
         public string LocalServer { get; }
 
+        internal string LegacyMetadataBaseUrl { get; }
+
+        internal FilepoolConfig ForLegacyMetadata() =>
+            new FilepoolConfig(LegacyMetadataBaseUrl, _requiresCatalogSignature,
+                _isDevelopmentOverride, LocalDirectory, SkipWebCatalogComparison, LocalServer);
+
         public FilepoolConfig WithLocalServer(string address)
         {
             if (IsDevelopmentMode || LocalDirectory != null)
                 throw new InvalidOperationException("A local server requires the official catalog source.");
             return new FilepoolConfig(BaseUrl, true, false,
-                localServer: FilepoolProtocol.ValidateServer(address).GetLeftPart(UriPartial.Authority));
+                localServer: FilepoolProtocol.ValidateServer(address).GetLeftPart(UriPartial.Authority),
+                legacyMetadataBaseUrl: LegacyMetadataBaseUrl);
         }
 
         public string ResolveArtifactUrl(string value, string fileName, string sha256)
@@ -67,7 +76,8 @@ namespace Libertix.Helpers
                 _requiresCatalogSignature,
                 _isDevelopmentOverride,
                 Path.GetFullPath(path),
-                skipWebCatalogComparison);
+                skipWebCatalogComparison,
+                legacyMetadataBaseUrl: LegacyMetadataBaseUrl);
         }
 
         public static FilepoolConfig ForBuild(ApplicationBuild build)
@@ -77,7 +87,8 @@ namespace Libertix.Helpers
             return new FilepoolConfig(
                 build.MetadataBaseUrl,
                 requiresCatalogSignature: true,
-                isDevelopmentOverride: false);
+                isDevelopmentOverride: false,
+                legacyMetadataBaseUrl: build.LegacyMetadataBaseUrl);
         }
 
         private static bool HasAllowedScheme(Uri uri) =>

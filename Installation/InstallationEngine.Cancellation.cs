@@ -35,7 +35,7 @@ namespace Libertix.Installation
                     $"windows-preparation-{DateTime.Now:yyyyMMdd-HHmmss}.log");
                 File.WriteAllText(
                     _persistentLogPath,
-                    $"===== Libertix Windows preparation {DateTime.Now:O} ====={Environment.NewLine}",
+                    $"===== GASLUX Windows preparation {DateTime.Now:O} ====={Environment.NewLine}",
                     new UTF8Encoding(false));
             }
             catch
@@ -255,7 +255,7 @@ namespace Libertix.Installation
                 "Installation cancellation rollback could not be verified.");
             FinishInstallation(allowRetry: false);
             _view.ShowBlockingMessage(
-                Localized("ApplyChangesRollbackIncompleteTitle", "Libertix - Incomplete rollback"),
+                Localized("ApplyChangesRollbackIncompleteTitle", "GASLUX - Incomplete rollback"),
                 LocalizedFormat(
                     "ApplyChangesUefiRollbackIncompleteDetails",
                     "The installation was cancelled, but the UEFI rollback could not be verified. " +
@@ -323,7 +323,7 @@ namespace Libertix.Installation
             _view.ShowBlockingMessage(
                 Localized(
                     "ApplyChangesBitLockerReenableTitle",
-                    "Libertix - Re-enable BitLocker"),
+                    "GASLUX - Re-enable BitLocker"),
                 Localized(
                     "ApplyChangesBitLockerReenableDetails",
                     "Disk and boot changes were restored, but BitLocker continued or completed " +
