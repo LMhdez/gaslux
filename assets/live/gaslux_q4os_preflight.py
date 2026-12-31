@@ -20,7 +20,9 @@ _MD5_HEX = re.compile(r"[0-9a-f]{32}\Z")
 _PGP_FPR = re.compile(r"[0-9A-F]{40}\Z")
 _WINSETUP_MARKER = re.compile(r"winsetup|\.exe\Z", re.IGNORECASE)
 
-ALLOWED_OFFICIAL_ISO_HOSTS = frozenset({"downloads.sourceforge.net", "mirror.velden.media"})
+ALLOWED_OFFICIAL_ISO_HOSTS = frozenset(
+    {"downloads.sourceforge.net", "mirror.velden.media"}
+)
 
 PROVENANCE_CLASSES = frozenset(
     {
@@ -82,11 +84,15 @@ PINNED_NATIVE_RELEASES = MappingProxyType(
     }
 )
 
-_PINNED_BY_FILENAME = {meta["fileName"]: meta for meta in PINNED_NATIVE_RELEASES.values()}
+_PINNED_BY_FILENAME = {
+    meta["fileName"]: meta for meta in PINNED_NATIVE_RELEASES.values()
+}
 
 
 def _is_winsetup_artifact(*values: object) -> bool:
-    return any(type(value) is str and _WINSETUP_MARKER.search(value) for value in values)
+    return any(
+        type(value) is str and _WINSETUP_MARKER.search(value) for value in values
+    )
 
 
 def _is_allowed_https_url(url: str) -> tuple[bool, str | None]:
@@ -156,9 +162,16 @@ def classify_q4os_source_provenance(
     if source_kind != "native-live-calamares" or _is_winsetup_artifact(
         source_kind, file_name, source_url
     ):
-        return _result("REJECTED_WINSETUP_MEDIA", "WINSETUP_NOT_NATIVE_PARTITIONED_INSTALL")
+        return _result(
+            "REJECTED_WINSETUP_MEDIA", "WINSETUP_NOT_NATIVE_PARTITIONED_INSTALL"
+        )
 
-    if type(file_name) is not str or "/" in file_name or "\\" in file_name or not file_name:
+    if (
+        type(file_name) is not str
+        or "/" in file_name
+        or "\\" in file_name
+        or not file_name
+    ):
         return _result("UNVERIFIED_MEDIA", "INVALID_FILENAME")
 
     if signature_scope is not None and signature_scope != "iso-release":
@@ -202,10 +215,14 @@ def classify_q4os_source_provenance(
             return _result("UNVERIFIED_MEDIA", "SOURCE_URL_NOT_PINNED_FOR_RELEASE")
 
     if sha256 != pinned["sha256"]:
-        return _result("UNVERIFIED_MEDIA", "SHA256_MISMATCH", matched_release=pinned["release"])
+        return _result(
+            "UNVERIFIED_MEDIA", "SHA256_MISMATCH", matched_release=pinned["release"]
+        )
 
     if type(size_bytes) is not int or size_bytes != pinned["sizeBytes"]:
-        return _result("UNVERIFIED_MEDIA", "SIZE_MISMATCH", matched_release=pinned["release"])
+        return _result(
+            "UNVERIFIED_MEDIA", "SIZE_MISMATCH", matched_release=pinned["release"]
+        )
 
     # Cryptographic GPG verification path: requires explicit caller-verified
     # detached signature over the ISO release and an explicitly trusted key.
@@ -257,6 +274,9 @@ def probe_q4os(
     bootloader: str,
     source_kind: str,
     calamares_partitions=None,
+    secure_boot_observation=None,
+    secure_boot_binding=None,
+    secure_boot_host_report=None,
 ) -> dict:
     """Inspect native candidate media with Q4OS-specific extra marker checks.
 
@@ -264,11 +284,17 @@ def probe_q4os(
     evidence; no trust binding between that evidence and the ISO exists here.
     """
     if source_kind != "native-live-calamares" or _is_winsetup_artifact(iso_path):
-        raise ProbeRefusal("Windows-folder WinSetup is not a native Q4OS ISO installation")
+        raise ProbeRefusal(
+            "Windows-folder WinSetup is not a native Q4OS ISO installation"
+        )
     if type(q4os_version_path) is not str or not Path(q4os_version_path).is_absolute():
         raise ProbeRefusal("Q4OS version evidence path must be absolute")
     version_file = Path(q4os_version_path)
-    if version_file.is_symlink() or not version_file.is_file() or version_file.stat().st_size > 128:
+    if (
+        version_file.is_symlink()
+        or not version_file.is_file()
+        or version_file.stat().st_size > 128
+    ):
         raise ProbeRefusal("Invalid Q4OS version evidence file")
     try:
         q4os_version = version_file.read_text(encoding="utf-8").strip()
@@ -279,6 +305,45 @@ def probe_q4os(
     identity = read_os_release_evidence(os_release_path)
     if identity["ID"] != "debian" or identity.get("VERSION_ID") != "13":
         raise ProbeRefusal("Unexpected Q4OS Debian 13 live base")
+    assessment = None
+    from gaslux_secure_boot_compat import (
+        SecureBootObservationError,
+        assert_observation_matches_plan,
+        assess_secure_boot,
+    )
+
+    if secure_boot_observation is not None:
+        try:
+            assert_observation_matches_plan(
+                secure_boot_observation,
+                firmware_mode=firmware,
+                secure_boot_enabled=secure_boot_enabled,
+                host_report=secure_boot_host_report,
+                expected_binding=secure_boot_binding,
+            )
+        except SecureBootObservationError as exc:
+            raise ProbeRefusal(str(exc)) from exc
+    if secure_boot_enabled:
+        if secure_boot_observation is None:
+            raise ProbeRefusal(
+                "Secure Boot enabled requires a verified Q4OS observation"
+            )
+        try:
+            assessment = assess_secure_boot(
+                "q4os",
+                secure_boot_observation,
+                host_report=secure_boot_host_report,
+                expected_binding=secure_boot_binding,
+            )
+        except ValueError as exc:
+            raise ProbeRefusal(f"Secure Boot observation rejected: {exc}") from exc
+        if not assessment["compatible"]:
+            raise ProbeRefusal(
+                "Secure Boot incompatible: "
+                + str(assessment["reasonCode"])
+                + "; "
+                + str(assessment["requiredUserAction"])
+            )
     result = diagnostic(
         iso_path=iso_path,
         expected_size=iso_size,
@@ -291,8 +356,12 @@ def probe_q4os(
         bootloader=bootloader,
         backend="q4os-native",
         allowed_modes=BOOTLOADERS,
-        require_secure_boot_disabled=True,
+        require_secure_boot_disabled=not (
+            secure_boot_enabled and assessment is not None
+        ),
     )
+    if assessment is not None:
+        result["secureBootAssessment"] = assessment
     result["q4osVersionEvidence"] = q4os_version
     result["calamaresPayloadVerified"] = False
     result["q4osIdentityBoundToIso"] = False

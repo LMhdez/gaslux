@@ -183,8 +183,10 @@ echo "GASLUX_GUEST_DISTRO=$distro"
 echo "GASLUX_GUEST_KERNEL=$kernel"
 echo "GASLUX_GUEST_INITRD=$initrd"
 # No host block devices are attached. ISO uses an immutable guest media device.
-timeout --kill-after=5s 320s qemu-system-x86_64 \
-  -machine q35,accel=tcg -cpu max -smp 2 -m 4096 \
+accel='tcg'; cpu='max'
+if [[ -r /dev/kvm && -w /dev/kvm ]]; then accel='kvm'; cpu='host'; fi
+timeout --kill-after=5s 540s qemu-system-x86_64 \
+  -machine "q35,accel=$accel" -cpu "$cpu" -smp 2 -m 4096 \
   -display none -monitor none -no-reboot -net none \
   -drive if=pflash,format=raw,readonly=on,file="$code" \
   -drive if=pflash,format=raw,file="$work/nvram.fd" \
@@ -209,7 +211,7 @@ guest_login_seen() {
   fi
 }
 
-for _ in $(seq 1 62); do
+for _ in $(seq 1 100); do
   sleep 5
   if [[ -s "$work/serial.log" ]] && guest_login_seen "$work/serial.log"; then
     guest_verified=1

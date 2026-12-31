@@ -68,18 +68,35 @@ final_verify_or_die() {
         grep -q "$esp_uuid" "$target_verify/etc/fstab" || die "final verify: ESP UUID missing from fstab"
         grep -q '/boot/efi' "$target_verify/etc/fstab" || die "final verify: /boot/efi missing from fstab"
     fi
-    [ -f "$target_verify/boot/grub/grub.cfg" ] || die "final verify: grub.cfg missing"
-    grep -q "menuentry" "$target_verify/boot/grub/grub.cfg" || die "final verify: grub menu missing"
-    [ -d "$target_verify/home/$USERNAME" ] || die "final verify: user home missing"
-    find "$target_verify/boot" -maxdepth 1 -type f -name 'vmlinuz-*' -print -quit | grep -q . || die "final verify: kernel missing"
-    find "$target_verify/boot" -maxdepth 1 -type f -name 'initrd.img-*' -print -quit | grep -q . || die "final verify: initramfs missing"
-    chroot "$target_verify" id "$USERNAME" | grep -q 'groups=.*sudo' || die "final verify: user is not in sudo group"
-    chroot "$target_verify" passwd -S "$USERNAME" | grep -Eq "^[^ ]+ P " || die "final verify: user password is not set"
-    chroot "$target_verify" visudo -cf /etc/sudoers >/dev/null || die "final verify: sudoers is invalid"
-    chroot "$target_verify" grub-script-check /boot/grub/grub.cfg || die "final verify: grub.cfg syntax is invalid"
-    dpkg_audit=$(chroot "$target_verify" dpkg --audit)
-    [ -z "$dpkg_audit" ] || die "final verify: dpkg audit failed: $dpkg_audit"
-    verify_fstab_or_die "$target_verify"
+    if [ "${DISTRIBUTION_ID:-}" = "nobara" ] || [ "${INSTALL_BACKEND:-}" = "nobara-calamares" ]; then
+        [ -f "$target_verify/boot/grub2/grub.cfg" ] || die "final verify: Nobara grub2.cfg missing"
+        grep -Eq 'blscfg|linux|menuentry' "$target_verify/boot/grub2/grub.cfg" || \
+            die "final verify: Nobara grub2 menu missing"
+        find "$target_verify/boot/loader/entries" -maxdepth 1 -type f -name '*.conf' \
+            -print -quit 2>/dev/null | grep -q . || die "final verify: Nobara BLS entries missing"
+        [ -d "$target_verify/home/$USERNAME" ] || die "final verify: user home missing"
+        find "$target_verify/boot" -maxdepth 1 -type f -name 'vmlinuz-*' -print -quit | grep -q . || die "final verify: kernel missing"
+        find "$target_verify/boot" -maxdepth 1 -type f -name 'initramfs-*.img' -print -quit | grep -q . || die "final verify: initramfs missing"
+        chroot "$target_verify" id "$USERNAME" | grep -q 'groups=.*wheel' || die "final verify: user is not in wheel group"
+        chroot "$target_verify" passwd -S "$USERNAME" | grep -Eq "^[^ ]+ (P|PS) " || die "final verify: user password is not set"
+        chroot "$target_verify" visudo -cf /etc/sudoers >/dev/null || die "final verify: sudoers is invalid"
+        chroot "$target_verify" grub2-script-check /boot/grub2/grub.cfg || \
+            die "final verify: Nobara grub2.cfg syntax is invalid"
+        verify_fstab_or_die "$target_verify"
+    else
+        [ -f "$target_verify/boot/grub/grub.cfg" ] || die "final verify: grub.cfg missing"
+        grep -q "menuentry" "$target_verify/boot/grub/grub.cfg" || die "final verify: grub menu missing"
+        [ -d "$target_verify/home/$USERNAME" ] || die "final verify: user home missing"
+        find "$target_verify/boot" -maxdepth 1 -type f -name 'vmlinuz-*' -print -quit | grep -q . || die "final verify: kernel missing"
+        find "$target_verify/boot" -maxdepth 1 -type f -name 'initrd.img-*' -print -quit | grep -q . || die "final verify: initramfs missing"
+        chroot "$target_verify" id "$USERNAME" | grep -q 'groups=.*sudo' || die "final verify: user is not in sudo group"
+        chroot "$target_verify" passwd -S "$USERNAME" | grep -Eq "^[^ ]+ P " || die "final verify: user password is not set"
+        chroot "$target_verify" visudo -cf /etc/sudoers >/dev/null || die "final verify: sudoers is invalid"
+        chroot "$target_verify" grub-script-check /boot/grub/grub.cfg || die "final verify: grub.cfg syntax is invalid"
+        dpkg_audit=$(chroot "$target_verify" dpkg --audit)
+        [ -z "$dpkg_audit" ] || die "final verify: dpkg audit failed: $dpkg_audit"
+        verify_fstab_or_die "$target_verify"
+    fi
     umount "$target_verify"
 
     esp_part="$(find_esp_partition || true)"
@@ -310,7 +327,7 @@ wait_for_prereqs() {
 }
 
 find_esp_partition() (
-    local esp filesystem mountpoint="" mounted=false windows_disk="${WINDOWS_DISK:-$DISK}"
+    local esp filesystem mountpoint="" existing_mount="" mounted=false windows_disk="${WINDOWS_DISK:-$DISK}"
 
     cleanup_esp_probe_mount() {
         if [ "$mounted" = true ] && mountpoint -q "$mountpoint"; then
@@ -328,6 +345,16 @@ find_esp_partition() (
         vfat|fat|msdos) ;;
         *) return 1 ;;
     esac
+
+    # The installer may already have the authorized ESP mounted (for example
+    # prepare/write fstab after mounting /mnt/target/boot/efi). In that case
+    # verify the existing mount instead of attempting a second vfat mount.
+    existing_mount="$(findmnt -rn -S "$esp" -o TARGET 2>/dev/null | head -n1 || true)"
+    if [ -n "$existing_mount" ]; then
+        [ -f "$existing_mount/EFI/Microsoft/Boot/bootmgfw.efi" ] || return 1
+        echo "$esp"
+        return 0
+    fi
 
     mountpoint="$(mktemp -d)"
     if ! mount -t vfat -o ro "$esp" "$mountpoint" 2>/dev/null; then

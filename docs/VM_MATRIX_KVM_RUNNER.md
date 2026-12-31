@@ -1176,8 +1176,11 @@ root `/dev/vda4`), `initramfs_grub_regen: PASS`,
 `post_update_reboot: PASS` (`bootId: 8585c4a7-e73a-48f0-969b-633e2fe8e018`),
 `efi_rollback: PASS`, and `windows_fixture_integrity: PASS`.
 `package_update` is `PASS_NO_VERSION_CHANGE`, so this is not evidence of an
-effective OS update. `full_uninstall` is `NOT_TESTED_IN_LAB_SCRIPT`, and
-`genuine_windows_boot` is `BLOCKED` pending private Windows 11 base media.
+effective OS update. `full_uninstall` is `NOT_TESTED_IN_LAB_SCRIPT`. That lab
+script did not boot genuine Windows; it uses synthetic Windows fixtures. The
+private Windows media already exist and were used by protected lifecycle runs
+`51656318600`, `51454444033` and `52632635771`. Genuine Windows/Nobara dual
+boot remains unproven; it is not blocked on missing media.
 This is useful guest evidence for Nobara installation, native Linux boots,
 EFI rollback, and synthetic Windows-file preservation only; it does not prove
 Windows/Nobara dual boot, full uninstall, or acceptance of #619.

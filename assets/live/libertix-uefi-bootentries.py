@@ -39,15 +39,26 @@ def parse_boot_entry(line: str) -> BootEntry | None:
     body = boot_match.group("body")
     hard_drive_match = HARD_DRIVE_NODE.search(body)
     file_path_match = FILE_PATH_NODE.search(body)
-    if not hard_drive_match or not file_path_match:
+    if not hard_drive_match:
         return None
+    if file_path_match:
+        loader_path = file_path_match.group("path")
+    else:
+        tail = body[hard_drive_match.end() :]
+        close = tail.find(")")
+        if close == -1:
+            return None
+        bare_path = tail[close + 1 :].strip()
+        if not bare_path.startswith(("/", "\\")):
+            return None
+        loader_path = bare_path
     description = body[: hard_drive_match.start()].strip()
     return BootEntry(
         number=boot_match.group("number").upper(),
         description=description,
         partition_number=int(hard_drive_match.group("partition")),
         partition_guid=hard_drive_match.group("guid").casefold(),
-        loader_path=normalize_loader_path(file_path_match.group("path")),
+        loader_path=normalize_loader_path(loader_path),
     )
 
 

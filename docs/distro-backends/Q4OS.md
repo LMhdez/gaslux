@@ -197,3 +197,54 @@ Observação 2026-12-30 00:40 UTC, [PR #766](https://github.com/LMhdez/gaslux/pu
 - **Revisão:** revisão técnica independente PASS em `a61fb640` (não é aprovação formal GitHub).
 - **Limites:** apenas contratos offline. Sem execução da ISO empacotada, Windows, dual boot, hardware ou ciclo de vida para esta alteração. Q4OS permanece fora do dispatch de produção e do catálogo estável; o backend só é alcançável pelo adaptador directo de laboratório, que não foi alterado.
 - **Integração:** #765, #766, #761 e #767 inserem blocos adjacentes no supervisor e editam o mesmo teste de gates; a composição sequencial exige resolução textual desses conflitos (sem dependência entre PRs).
+
+
+## Update 2026-12-30 UTC: lab-only kernel baseline for the Secure Boot update test
+
+Run `52620094942` (`gaslux-q4os-live.yml`, PR #763 head `a86195ec`) booted the installed target with `SecureBoot=1` and `SetupMode=0`. However, the installer had already installed the newest `linux-image-cloud-amd64` (`6.12.122-1`), so the APT update changed no boot-chain package. `gaslux_q4os_vm_lifecycle.py --baseline-kernel-version` (workflow input `baseline_kernel_version`) makes the lab seed's `run_logged` wrapper pin an older authenticated Debian kernel (`6.12.117-1`) in the disposable target, verify that it was installed, and remove the pin before the update. The shared `gaslux-q4os-install.sh` is unchanged. Container APT evidence and its limits are in [SECUREBOOT-MULTIDISTRO-01](../SECUREBOOT-MULTIDISTRO-01.md). The focused VM run has not been executed.
+
+
+## Update 2026-12-30 UTC (later): run 52644916667 and owned-shim rollback fix
+
+[Run 52644916667](https://github.com/LMhdez/gaslux/actions/runs/52644916667) (dispatch, head `0f1c14a8`, baseline `6.12.117-1`, from the artifact):
+- The target booted through the owned shim entry with `SecureBoot=1`, `SetupMode=0` and lockdown. The running kernel was the live image's generic `6.12.122+deb13-amd64`, not the pinned baseline.
+- APT upgraded `linux-image-cloud-amd64` from `6.12.117-1` to `6.12.122-1`.
+- The post-update reboot ran `6.12.122+deb13-cloud-amd64` under Secure Boot.
+- Rollback refused its own entry (fail-closed, nothing deleted). The cause was that `rollback_q4os_efi_or_die` matched only `grubx64.efi`, while the signed-chain entry and the owner marker use `shimx64.efi`.
+
+Fix: `gaslux-q4os-install.sh` now matches the validated `owner_loader`. It also requires the independently resolved mounted ESP (partition number, PARTUUID, disk GPT GUID, start sector and size) to equal the install-time marker, and the PARTUUID and disk GUID to be unique, before any NVRAM or ESP mutation. An attached block-level clone or a legacy marker is refused. The regression and adversarial tests are in `auto_tests/tests/test_q4os_efi_rollback.py`. The run's Secure Boot values are guest-reported; host-side firmware enforcement was not verified in this run. A running-kernel 6.12.117 to 6.12.122 transition remains unproven. Details are in [SECUREBOOT-MULTIDISTRO-01](../SECUREBOOT-MULTIDISTRO-01.md).
+
+
+## Update 2026-12-30 UTC: run 52651202218 (head a05df095)
+
+[Run 52651202218](https://github.com/LMhdez/gaslux/actions/runs/52651202218) was a dispatch with baseline `6.12.117-1` and the Secure Boot observation enabled. From the artifact:
+- First boot ran the pinned baseline ABI `6.12.117+deb13-cloud-amd64`.
+- APT upgraded `linux-image-cloud-amd64` to `6.12.122-1`.
+- The post-update reboot ran `6.12.122+deb13-cloud-amd64` with `SecureBoot=1` and `SetupMode=0` (guest-reported).
+- Rollback succeeded (`RC=0`) under the ESP-identity guard.
+
+The job still failed:
+- **Observation binding.** The Secure Boot observer read the EFI global variables under the wrong vendor GUID and reported `SecureBoot=None`. The fix is pending review.
+- **Enforcement.** The OVMF negative control printed a bare `Access Denied`, because this runner's edk2 predates the explicit Secure Boot suffix. Enforcement is therefore `UNVERIFIED`.
+
+Details are in [SECUREBOOT-MULTIDISTRO-01](../SECUREBOOT-MULTIDISTRO-01.md). Q4OS remains outside the stable catalog.
+
+The workflow's QEMU phases and enforcement controls now use a lab-only pinned Debian `ovmf-generic` `2026.11+ds-1`. Its `.deb` and image SHA-256 values are verified before use. This firmware prints the explicit Secure Boot refusal suffix. Q4OS production paths are unchanged. Details are in [SECUREBOOT-MULTIDISTRO-01](../SECUREBOOT-MULTIDISTRO-01.md).
+
+
+## Update 2026-12-30 UTC: run 52656346768 (head adab9d19, pinned OVMF)
+
+[Run 52656346768](https://github.com/LMhdez/gaslux/actions/runs/52656346768) succeeded. From the artifact:
+- **Firmware:** pinned Debian `ovmf-generic` `2026.11+ds-1`, with the CODE and VARS hashes recorded.
+- **Kernels:** first boot ran the baseline ABI `6.12.117+deb13-cloud-amd64`. APT upgraded to `6.12.122-1`, and the reboot ran `6.12.122+deb13-cloud-amd64`, with `SecureBoot=1` and `SetupMode=0`.
+- **Rollback:** `RC=0` with the ESP-identity guard.
+- **Enforcement controls:**
+  - the signed ISO loader starts;
+  - a tampered copy is refused with `Access Denied -- rejected probably by Secure Boot`;
+  - the same tampered copy starts with Secure Boot off.
+
+  Enforcement is therefore `VERIFIED-BY-HOST-NEGATIVE-CONTROL` for this firmware configuration.
+- **Observation:** the Secure Boot observation binding passed (`SecureBoot=true` read under the EFI global GUID).
+
+The observer's own shim/GRUB/MokManager chain verification did not run (`chain_artifacts_missing`): the lab invocation omitted `--mok-manager`, which a follow-up commit fixes. Separately, the full AC06 verifier rejects, as expected, because the trusted host report lacks the owned image chain. The VARS identity for the enforcement verdict comes from the host-launched, hash-recorded firmware copies, not from the guest's `SecureBoot=1`. The positive and negative controls used copies of the Secure Boot `nvram-secure.fd`; the Secure Boot-off control used the keyless pinned template. Product admission, Windows return, uninstall and physical hardware remain unproven. Q4OS stays outside the stable catalog.
+
