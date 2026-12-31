@@ -650,9 +650,19 @@ class MalformedServicingHeartbeat(HarnessError):
     """A Windows servicing heartbeat did not match its line protocol."""
 
 
+class WindowsCollectorFailedOrDeferred(HarnessError):
+    """The guest collector reported a terminal failure or deferred phase."""
+
+
+class WindowsProductTerminalFailure(HarnessError):
+    """The in-guest product published a terminal failure."""
+
+
 def phase_error_code(exc: Exception) -> str:
     """Project only host-defined error codes into public lifecycle diagnostics."""
     for error_type, code in (
+        (WindowsProductTerminalFailure, "windows_product_terminal_failure"),
+        (WindowsCollectorFailedOrDeferred, "windows_collector_failed_or_deferred"),
         (MalformedCollectorAck, "windows_collector_ack_malformed"),
         (MalformedServicingHeartbeat, "windows_servicing_heartbeat_malformed"),
         (SerialConsoleTimeout, "serial_console_timeout"),
@@ -662,10 +672,17 @@ def phase_error_code(exc: Exception) -> str:
         (subprocess.TimeoutExpired, "subprocess_timeout"),
         (TimeoutError, "phase_timeout"),
         (OSError, "host_io_error"),
-        (ValueError, "invalid_phase_value"),
     ):
         if isinstance(exc, error_type):
             return code
+    if isinstance(exc, HarnessError):
+        explicit = getattr(exc, "code", None)
+        if (isinstance(explicit, str) and explicit
+                and re.fullmatch(r"[a-z][a-z0-9_]{0,63}", explicit) is not None):
+            return explicit
+        return "phase_harness_error"
+    if isinstance(exc, ValueError):
+        return "invalid_phase_value"
     return "phase_protocol_error"
 
 
@@ -785,8 +802,10 @@ def request_windows_collector_phase(
         ledger_prefix = b"GASLUX_PRODUCT_LEDGER="
         bytes_prefix = b"GASLUX_PRODUCT_BYTES="
         prod_hb_prefix = b"GASLUX_PRODUCT_HEARTBEAT="
+        product_failure_prefix = b"GASLUX_PRODUCT_FAILURE="
         tokens = [encoded + b"\n", encoded + b"\r\n",
-                  b"GASLUX_COLLECTOR_ERROR=", b"GASLUX_COLLECTOR_DEFERRED="]
+                  b"GASLUX_COLLECTOR_ERROR=", b"GASLUX_COLLECTOR_DEFERRED=",
+                  product_failure_prefix]
         if allow_firstboot_settle:
             tokens.append(b"GASLUX_FIRSTBOOT_SETTLE=rearmed")
             tokens.append(servicing_prefix)
@@ -831,6 +850,11 @@ def request_windows_collector_phase(
             if remaining <= 0:
                 if track_execution:
                     raw_tail = bytes(console.buf[start_offset:]).decode("utf-8", errors="replace")
+                    if "GASLUX_PRODUCT_FAILURE=" in raw_tail:
+                        raise WindowsProductTerminalFailure(
+                            "Windows product published a terminal failure",
+                            code="windows_product_terminal_failure",
+                        )
                     if phase_ready_marker in raw_tail:
                         raise TimeoutError(
                             f"Windows shutdown marker timed out after {phase_ready_marker} "
@@ -858,6 +882,11 @@ def request_windows_collector_phase(
                     ) from exc
                 if track_execution:
                     raw_tail = bytes(console.buf[start_offset:]).decode("utf-8", errors="replace")
+                    if "GASLUX_PRODUCT_FAILURE=" in raw_tail:
+                        raise WindowsProductTerminalFailure(
+                            "Windows product published a terminal failure",
+                            code="windows_product_terminal_failure",
+                        ) from exc
                     if phase_ready_marker in raw_tail:
                         raise TimeoutError(
                             f"Windows shutdown marker timed out after {phase_ready_marker} "
@@ -872,7 +901,15 @@ def request_windows_collector_phase(
                     ) from exc
                 raise TimeoutError("Windows collector phase marker timed out") from exc
             if matched.startswith((b"GASLUX_COLLECTOR_ERROR=", b"GASLUX_COLLECTOR_DEFERRED=")):
-                raise HarnessError("Windows collector failed or deferred")
+                raise WindowsCollectorFailedOrDeferred(
+                    "Windows collector failed or deferred",
+                    code="windows_collector_failed_or_deferred",
+                )
+            if matched.startswith(product_failure_prefix):
+                raise WindowsProductTerminalFailure(
+                    "Windows product published a terminal failure",
+                    code="windows_product_terminal_failure",
+                )
             if track_execution and matched == ack_token:
                 try:
                     rest, offset = _read_rest_of_line(offset, max(0.0, deadline - time.monotonic()))
@@ -1050,6 +1087,17 @@ def request_windows_collector_phase(
                     on_settle("windows_firstboot_settle_rearmed")
                 continue
             lines = bytes(console.buf).decode("utf-8", errors="replace").splitlines()
+            product_failures = [
+                item for item in lines if item.startswith("GASLUX_PRODUCT_FAILURE=")
+            ]
+            if product_failures:
+                # Terminal product failure classification is deterministic: any
+                # product failure marker present in the buffer wins over ready or
+                # shutdown markers regardless of their relative ordering.
+                raise WindowsProductTerminalFailure(
+                    "Windows product published a terminal failure",
+                    code="windows_product_terminal_failure",
+                )
             if (lines.count(line) != 1 or any(
                 item.startswith(("GASLUX_COLLECTOR_ERROR=", "GASLUX_COLLECTOR_DEFERRED="))
                 for item in lines
