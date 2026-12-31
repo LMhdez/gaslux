@@ -30,7 +30,7 @@ def validate_capabilities(distribution_id: str, os_release_id: str, cap: object)
             "nobara-calamares",
             "fedora-dracut-iso",
             "unsupported",
-            "none",
+            "grub",
             "grub",
         ),
         ("mint", "linuxmint"): ("debian-squashfs", "casper-squashfs", "ms-shim", "grub", "grub"),
@@ -95,7 +95,7 @@ _LIFECYCLE_GATES = (
     "uninstall-windows-integrity",
     "fault-injection-rollback",
 )
-_SUPPORTED_DISTRIBUTIONS = frozenset({"mint", "zorin", "cachyos", "popos", "q4os", "bazzite"})
+_SUPPORTED_DISTRIBUTIONS = frozenset({"mint", "zorin", "cachyos", "popos", "q4os", "bazzite", "nobara"})
 
 
 def assess_distribution_lifecycle(distribution_id: str, evidence: dict) -> dict:
@@ -133,6 +133,10 @@ def assess_q4os_lifecycle(evidence: dict) -> dict:
 
 def assess_bazzite_lifecycle(evidence: dict) -> dict:
     return assess_distribution_lifecycle("bazzite", evidence)
+
+
+def assess_nobara_lifecycle(evidence: dict) -> dict:
+    return assess_distribution_lifecycle("nobara", evidence)
 
 
 def _match_iso_descriptor(

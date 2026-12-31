@@ -756,7 +756,7 @@ def test_nobara_early_admission_denies_without_rollback(tmp_path: Path) -> None:
     assert not sentinel.exists()
 
     # Negative: non-UEFI firmware must NOT trigger rollback
-    r3 = _run_gate(LIBERTIX_FIRMWARE_MODE="bios")
+    r3 = _run_gate(LIBERTIX_FIRMWARE_MODE="uefi/mbr")
     assert r3.returncode == 1 and "NOBARA_ADMISSION_DENIED" in r3.stderr
     assert not sentinel.exists()
 

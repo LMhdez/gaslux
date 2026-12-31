@@ -3125,10 +3125,10 @@ def _run_lifecycle(args: argparse.Namespace, progress: LifecycleProgress) -> dic
     if resume and not SHA256_RE.fullmatch(resume):
         raise HarnessError("TARGETED checkpoint token must be a SHA-256 digest")
     boot_harness.validate_compatibility(args.distro, args.firmware)
-    if args.firmware == "bios-mbr":
+    if args.firmware == "bios-mbr" and args.distro != "cachyos":
         raise HarnessError(
-            "BIOS/MBR lifecycle is unsupported by this harness: "
-            "Windows collection and Linux handoff require UEFI/GPT."
+            "BIOS/MBR lifecycle is unsupported by this harness for "
+            f"{args.distro}: Windows collection and Linux handoff require UEFI/GPT."
         )
     overlay = Path(args.overlay)
     validate_regular_file_path(overlay, "overlay", must_exist=not args.dry_run)
@@ -3357,11 +3357,14 @@ def _run_lifecycle(args: argparse.Namespace, progress: LifecycleProgress) -> dic
             if (reference_product is None or reference_product["transaction_id"] != transaction_id
                     or reference_product["exe_sha256"] != product_report["sha256"]):
                 raise HarnessError("TARGETED baseline is unrelated to the requested product and transaction")
-            ovmf_vars_copy = tmp_dir / "RESUMED_VARS.fd"
-            checkpoint_controller._copy_owned(
-                checkpoint_dir / checkpoint_controller.CHECKPOINT_OVMF_VARS_NAME, ovmf_vars_copy,
-                pre_linux_checkpoint.ovmf["vars"]["sha256"],
-            )
+            if platform.endswith("bios-mbr"):
+                ovmf_vars_copy = None
+            else:
+                ovmf_vars_copy = tmp_dir / "RESUMED_VARS.fd"
+                checkpoint_controller._copy_owned(
+                    checkpoint_dir / checkpoint_controller.CHECKPOINT_OVMF_VARS_NAME, ovmf_vars_copy,
+                    pre_linux_checkpoint.ovmf["vars"]["sha256"],
+                )
             phases = LIFECYCLE_PHASES[1:1 + next(
                 i for i, phase in enumerate(LIFECYCLE_PHASES) if phase.name == target_phase
             )]

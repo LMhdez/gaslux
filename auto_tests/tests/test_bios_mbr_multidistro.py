@@ -49,6 +49,7 @@ class TestBiosMbrProvisioningContracts(unittest.TestCase):
             "cachyos": ("cachyos", "grub", ("grub-mkconfig", "-o", "/boot/grub/grub.cfg"), False),
             "popos": ("pop", "grub", ("update-grub",), False),
             "q4os": ("debian", "grub", ("update-grub",), False),
+            "nobara": ("nobara", "grub", ("grub2-mkconfig", "-o", "/boot/grub2/grub.cfg"), False),
         }
         for distro, (os_id, loader, cmd, eligible) in expected.items():
             with self.subTest(distro=distro):
@@ -96,11 +97,9 @@ class TestBiosMbrProvisioningContracts(unittest.TestCase):
                         esp_uuid=SAMPLE_ESP_UUID,
                     )
 
-    def test_bazzite_and_nobara_reject_bios_mbr(self) -> None:
-        for distro in ("bazzite", "nobara"):
-            with self.subTest(distro=distro):
-                with self.assertRaises(ProvisioningContractError):
-                    resolve_backend_profile(distro, "bios/mbr")
+    def test_bazzite_rejects_bios_mbr(self) -> None:
+        with self.assertRaises(ProvisioningContractError):
+            resolve_backend_profile("bazzite", "bios/mbr")
 
     def test_invalid_mixed_firmware_layouts_fail_closed(self) -> None:
         for distro in ("mint", "zorin", "cachyos", "popos", "q4os", "nobara", "bazzite"):
@@ -129,7 +128,7 @@ class TestBiosMbrProvisioningContracts(unittest.TestCase):
             ("popos", "pop", "system76", "pop-live", "unsupported", "grub", "systemd-boot", ["bios/mbr", "uefi/gpt"], 20),
             ("q4os", "q4os", "q4os-native", "q4os-native-iso", "unsupported", "grub", "grub", ["bios/mbr", "uefi/gpt"], 20),
             ("bazzite", "bazzite", "fedora-atomic", "fedora-atomic-iso", "manual-enrollment", "none", "grub", ["uefi/gpt"], 50),
-            ("nobara", "nobara", "nobara-calamares", "fedora-dracut-iso", "unsupported", "none", "grub", ["uefi/gpt"], 32),
+            ("nobara", "nobara", "nobara-calamares", "fedora-dracut-iso", "unsupported", "grub", "grub", ["bios/mbr", "uefi/gpt"], 32),
         ):
             cap = {
                 "version": 1,
