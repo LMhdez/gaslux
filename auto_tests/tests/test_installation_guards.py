@@ -1936,6 +1936,21 @@ def test_release_restore_dismount_and_latest_logs_fail_closed() -> None:
     assert 'cp -a "$LOG_DIR/." "$log_root/latest/"' not in log_copy
 
 
+def test_destructive_consent_is_verified_against_the_plan_system_disk() -> None:
+    workflow = read("Helpers/UnattendedWorkflow.cs")
+    assert "internal static bool ConsentAuthorizes(" in workflow
+    # The consent disk must equal the key derived from the plan's system disk.
+    assert "string.Equals(consent.Disk, diskKey, StringComparison.Ordinal)" in workflow
+    plan = read("Installation/InstallationEngine.Plan.cs")
+    # Plan creation verifies the consumed consent against the plan's own system disk.
+    assert "UnattendedWorkflow.PlanIsAuthorized(" in plan
+    assert "_installationPlan.PlanId" in plan
+    assert "_installationPlan.Disk.Number" in plan
+    assert "_installationPlan.Disk.UniqueId" in plan
+    # A non-authorizing consent fails closed instead of proceeding.
+    assert "The unattended destructive consent does not authorize this plan and system disk." in plan
+
+
 def test_unattended_warning_is_a_single_fail_safe_keyboard_dialog() -> None:
     dialog_xaml = read("Dialogs/UnattendedWarningDialog.xaml")
     dialog_code = read("Dialogs/UnattendedWarningDialog.xaml.cs")
