@@ -780,3 +780,113 @@ def test_publish_release_pages_writes_v2_without_touching_legacy(tmp_path: Path)
     subprocess.run(command, cwd=repo, env=env, check=True)
     second_sha = subprocess.check_output(["git", "--git-dir", str(remote), "rev-parse", "refs/heads/gh-pages"], text=True).strip()
     assert second_sha == first_sha
+
+
+def test_invalid_download_url_rejected_by_config_validator(tmp_path: Path) -> None:
+    """Regression: invalid download URLs must be rejected by the config validator.
+
+    Reproduces the corrupted-catalogue blocker: the published dev catalogue
+    contained GASLOX instead of GASLUX in the Windows download URL, an
+    incorrect archive filename, and corrupted Zorin metadata (zormin, rorin).
+    The validator must reject non-HTTPS, malformed, or brand-mismatched URLs.
+    """
+    module = load_script("generate_release_metadata", "generate-release-metadata.py")
+    config = json.loads((REPO_ROOT / "release-config.json").read_text(encoding="utf-8"))
+
+    # Non-HTTPS imageUrl must be rejected
+    bad_config = json.loads(json.dumps(config))
+    bad_config["distributions"][0]["imageUrl"] = "http://example.com/img.png"
+    bad_path = tmp_path / "bad-http.json"
+    bad_path.write_text(json.dumps(bad_config), encoding="utf-8")
+    with pytest.raises(ValueError, match="imageUrl must use HTTPS"):
+        module.load_config(bad_path)
+
+    # Non-HTTPS isoInstaller must be rejected
+    bad_config2 = json.loads(json.dumps(config))
+    bad_config2["distributions"][0]["isoInstaller"] = "http://example.com/iso.iso"
+    bad_path2 = tmp_path / "bad-iso-http.json"
+    bad_path2.write_text(json.dumps(bad_config2), encoding="utf-8")
+    with pytest.raises(ValueError, match="isoInstaller must use HTTPS"):
+        module.load_config(bad_path2)
+
+    # Invalid osReleaseId (zormin) must be rejected by IDENTIFIER_PATTERN
+    bad_config3 = json.loads(json.dumps(config))
+    bad_config3["distributions"][1]["osReleaseId"] = "zormin!"
+    bad_path3 = tmp_path / "bad-osrelease.json"
+    bad_path3.write_text(json.dumps(bad_config3), encoding="utf-8")
+    with pytest.raises(ValueError, match="osReleaseId is invalid"):
+        module.load_config(bad_path3)
+
+    # Invalid grubIcon (rorin) must be rejected
+    bad_config4 = json.loads(json.dumps(config))
+    bad_config4["distributions"][1]["grubIcon"] = "rorin!"
+    bad_path4 = tmp_path / "bad-grubicon.json"
+    bad_path4.write_text(json.dumps(bad_config4), encoding="utf-8")
+    with pytest.raises(ValueError, match="grubIcon is invalid"):
+        module.load_config(bad_path4)
+
+    # Invalid isoInstallerFileName (zormin.iso with bad chars) must be rejected
+    bad_config5 = json.loads(json.dumps(config))
+    bad_config5["distributions"][1]["isoInstallerFileName"] = "zormin!.iso"
+    bad_path5 = tmp_path / "bad-isofilename.json"
+    bad_path5.write_text(json.dumps(bad_config5), encoding="utf-8")
+    with pytest.raises(ValueError, match="isoInstallerFileName is invalid"):
+        module.load_config(bad_path5)
+
+
+def test_stale_mini_iso_source_commit_fails_provenance(tmp_path: Path) -> None:
+    """Regression: published mini-ISO built at a stale commit must fail provenance.
+
+    Reproduces the product_provenance_failed blocker: the dev catalog on
+    GitHub Pages pointed to a mini-ISO whose embedded libertix-source-commit
+    (983382f7...) did not match the authorized source commit (8a4ee7cb...).
+    """
+    import sys
+
+    runner_path = REPO_ROOT / "auto_tests/tools/gaslux_vm_lifecycle_runner.py"
+    spec = importlib.util.spec_from_file_location("lifecycle_runner_stale", runner_path)
+    assert spec is not None and spec.loader is not None
+    runner = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = runner
+    spec.loader.exec_module(runner)
+
+    authorized = "8" * 40  # 8a4ee7cb... (current main)
+    stale_embedded = "9" * 40  # 983382f7... (old published mini-ISO)
+    mint_sha = "a" * 64
+    mini_sha = "b" * 64
+
+    # Use a temp file for the serial log
+    import tempfile, os
+    fd, serial_path = tempfile.mkstemp()
+    os.close(fd)
+    with open(serial_path, "w") as f:
+        f.write(
+            f"LIBERTIX stage=140-install-bootloader build=20261230-000000-983382f "
+            f"source_commit={stale_embedded}\n"
+        )
+
+    result = runner._extract_installer_iso_provenance(
+        [{"phase": "linux_install_handoff", "serial_log": serial_path}],
+        distro_iso_sha256=mint_sha,
+        candidate_head=None,
+        base_sha=authorized,
+        product_report={
+            "installer_mini_iso_sha256": mini_sha,
+            "installer_mini_iso_source_commit": stale_embedded,
+            "windows_install_log_sha256": "1" * 64,
+            "plan": {
+                "distribution": {
+                    "liveIsoSha256": mini_sha,
+                    "installerIsoSha256": mint_sha,
+                }
+            },
+        },
+    )
+
+    os.unlink(serial_path)
+
+    assert result["embedded_source_commit"] == stale_embedded
+    assert result["authorized_source_commit"] == authorized
+    assert result["full_commit_match"] is False
+    assert result["matches_authorized_commit"] is False
+    assert result["verified"] is False

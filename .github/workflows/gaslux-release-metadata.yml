@@ -583,6 +583,55 @@ jobs:
           USE_EMBEDDED_KEY: '1'
         run: ./iso-tools/Test-PackagedCatalogue.ps1
 
+  publish_release_pages:
+    name: Publish signed release metadata to GitHub Pages
+    if: >-
+      !cancelled() && success() &&
+      github.repository == 'LMhdez/gaslux' &&
+      github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    needs: [build_isos, build_wpf, stage_and_sign, verify_release_catalogue]
+    runs-on: ubuntu-24.04
+    environment: gaslux-main-publisher
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout exact authorized revision
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ needs.build_isos.outputs.commit }}
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Download staged signed metadata
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: gaslux-pages-stage-${{ needs.build_isos.outputs.tag }}
+          path: ${{ runner.temp }}/release-metadata
+
+      - name: Mint the existing repository-scoped Publisher identity
+        id: publisher
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc
+        with:
+          client-id: ${{ vars.GASLUX_PUBLISH_APP_CLIENT_ID }}
+          private-key: ${{ secrets.GASLUX_PUBLISH_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: gaslux
+          permission-contents: write
+
+      - name: Publish to GitHub Pages
+        env:
+          GH_TOKEN: ${{ steps.publisher.outputs.token }}
+          COMMIT: ${{ needs.build_isos.outputs.commit }}
+          TAG: ${{ needs.build_isos.outputs.tag }}
+        run: |
+          set -euo pipefail
+          git config --global user.name 'github-actions[bot]'
+          git config --global user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          remote="https://x-access-token:${GH_TOKEN}@github.com/LMhdez/gaslux.git"
+          bash iso-tools/publish-release-pages.sh dev "$COMMIT" \
+            "$RUNNER_TEMP/release-metadata" \
+            "$RUNNER_TEMP/pages-repo" "$remote"
+
   publish_release:
     name: Publish immutable release assets after consumer gate passes
     if: >-
