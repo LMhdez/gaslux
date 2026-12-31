@@ -161,6 +161,7 @@ class TestBiosMbrReviewRemediation(unittest.TestCase):
     def test_bash_syntax_all_bios_scripts(self) -> None:
         scripts = [
             "gaslux-bios-mbr-common.sh",
+            "cachyos-stage-target.sh",
             "gaslux-cachyos-install.sh",
             "gaslux-popos-install.sh",
             "gaslux-q4os-install.sh",
@@ -183,6 +184,7 @@ class TestBiosMbrReviewRemediation(unittest.TestCase):
         rollback_text = (LIVE_DIR / "libertix-rollback-common.sh").read_text(encoding="utf-8")
         build_iso_text = (REPO_ROOT / "iso-tools" / "build-iso.sh").read_text(encoding="utf-8")
         cachyos_text = (LIVE_DIR / "gaslux-cachyos-install.sh").read_text(encoding="utf-8")
+        cachyos_stage_text = (LIVE_DIR / "cachyos-stage-target.sh").read_text(encoding="utf-8")
         q4os_text = (LIVE_DIR / "gaslux-q4os-install.sh").read_text(encoding="utf-8")
         popos_text = (LIVE_DIR / "gaslux-popos-install.sh").read_text(encoding="utf-8")
 
@@ -195,11 +197,27 @@ class TestBiosMbrReviewRemediation(unittest.TestCase):
         self.assertIn("restore_pre_grub_mbr_best_effort", popos_text)
         self.assertIn("restore_pre_grub_mbr_best_effort", q4os_text)
 
-        # Finding #3: strictly 440 bytes, zero bs=446.
+        # Single authoritative 440-byte restore in libertix-rollback-common.sh (no duplication).
         self.assertNotIn("bs=446", common_text)
         self.assertNotIn("bs=446", rollback_text)
-        self.assertIn("bs=440", common_text)
+        self.assertNotIn("bs=440", common_text)
+        self.assertIn("gaslux_restore_mbr_bootcode_440", common_text)
         self.assertIn("bs=440", rollback_text)
+        self.assertIn("gaslux_restore_mbr_bootcode_440", rollback_text)
+
+        # Authoritative manifest disk identity reused.
+        self.assertIn("resolve_target_disk_from_manifest", common_text)
+        self.assertIn("disk_matches_manifest", common_text)
+
+        # Pop!_OS arms durable rollback strictly before invoking distinst.
+        popos_bios = popos_text.split("install_popos_bios_mbr_target_and_bootloader_or_die()", 1)[1]
+        self.assertLess(popos_bios.index("prepare_bios_mbr_backup_or_die"), popos_bios.index("run_logged distinst"))
+        self.assertLess(popos_bios.index("BOOTLOADER_WRITE_STARTED=true"), popos_bios.index("run_logged distinst"))
+
+        # CachyOS staging supports bios and uefi without weakening UEFI Secure Boot checks.
+        self.assertIn("bios)", cachyos_stage_text)
+        self.assertIn("uefi)", cachyos_stage_text)
+        self.assertIn("LIBERTIX_FIRMWARE_MODE=bios bash \"$CACHYOS_STAGE_SH\"", cachyos_text)
 
         # Finding #5: no mutable firmware-detection override.
         self.assertNotIn("GASLUX_EFIVARS_PATH", common_text)

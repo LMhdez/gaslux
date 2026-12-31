@@ -94,36 +94,64 @@ resolve_rollback_storage_best_effort() {
     }
 }
 
-restore_pre_grub_mbr_best_effort() {
-    local target_disk="${WINDOWS_DISK:-$DISK}"
-    local backup_sig current_sig pre_tail post_tail
+gaslux_restore_mbr_bootcode_440() {
+    # Single authoritative 440-byte MBR bootstrap restore implementation.
+    # Preserves offsets 440..511 (Windows NT disk signature 440-443, reserved
+    # bytes 444-445, 64-byte partition table 446-509, and 0x55AA signature 510-511).
+    local target_disk="$1"
+    local backup_bin="$2"
+    local expected_sha256="${3:-}"
+    local actual_sha256 backup_sig current_sig pre_tail post_tail
 
+    [ -n "$target_disk" ] && [ -e "$target_disk" ] && [ ! -L "$target_disk" ] || {
+        echo "ROLLBACK: refusing MBR restore: target disk missing or symlink: ${target_disk:-<empty>}" >&2
+        return 1
+    }
+    [ -f "$backup_bin" ] && [ ! -L "$backup_bin" ] || {
+        echo "ROLLBACK: refusing MBR restore: backup missing or symlink: ${backup_bin:-<empty>}" >&2
+        return 1
+    }
+    [ "$(stat -c '%s' "$backup_bin" 2>/dev/null || echo 0)" -eq 512 ] || {
+        echo "ROLLBACK: refusing MBR restore: backup must be exactly 512 bytes" >&2
+        return 1
+    }
+    if [ -n "$expected_sha256" ]; then
+        actual_sha256="$(sha256sum -- "$backup_bin" | awk '{print $1}')" || return 1
+        if [ "$actual_sha256" != "$expected_sha256" ]; then
+            echo "ROLLBACK: refusing MBR restore: backup SHA-256 mismatch" >&2
+            return 1
+        fi
+    fi
+
+    # Guard against same-path disk substitution by matching the 4-byte NT disk signature
+    # at offsets 440-443, and restore ONLY the 440-byte bootstrap code (offsets 0-439).
+    backup_sig="$(dd if="$backup_bin" bs=1 skip=440 count=4 status=none | od -An -tx1 | tr -d ' \n')" || return 1
+    current_sig="$(dd if="$target_disk" bs=1 skip=440 count=4 status=none | od -An -tx1 | tr -d ' \n')" || return 1
+    if [ -z "$backup_sig" ] || [ "$current_sig" != "$backup_sig" ]; then
+        echo "ROLLBACK: refusing MBR restore because disk signature mismatch (offsets 440-443)" >&2
+        return 1
+    fi
+    pre_tail="$(dd if="$target_disk" bs=1 skip=440 count=72 status=none | sha256sum | awk '{print $1}')" || return 1
+
+    echo "ROLLBACK: restoring pre-GRUB MBR 440-byte boot code from $backup_bin"
+    dd if="$backup_bin" of="$target_disk" bs=440 count=1 conv=notrunc,fsync status=none || return 1
+    sync
+
+    post_tail="$(dd if="$target_disk" bs=1 skip=440 count=72 status=none | sha256sum | awk '{print $1}')" || return 1
+    if [ "$post_tail" != "$pre_tail" ]; then
+        echo "ROLLBACK: MBR protected tail (offsets 440-511) changed unexpectedly during restore" >&2
+        return 1
+    fi
+}
+
+restore_pre_grub_mbr_best_effort() {
     [ "$BOOTLOADER_WRITE_STARTED" = true ] || return 0
     [ "$LIBERTIX_FIRMWARE_MODE" = bios ] || return 0
     if ! load_bios_mbr_backup_for_rollback; then
         echo "ROLLBACK: verified durable pre-GRUB MBR backup is unavailable"
         return 1
     fi
-
-    # Guard against same-path disk substitution by matching the 4-byte NT disk signature
-    # at offsets 440-443, and restore ONLY the 440-byte bootstrap code (offsets 0-439).
-    backup_sig="$(dd if="$MBR_BACKUP" bs=1 skip=440 count=4 status=none | od -An -tx1 | tr -d ' \n')" || return 1
-    current_sig="$(dd if="$target_disk" bs=1 skip=440 count=4 status=none | od -An -tx1 | tr -d ' \n')" || return 1
-    if [ -z "$backup_sig" ] || [ "$current_sig" != "$backup_sig" ]; then
-        echo "ROLLBACK: refusing MBR restore because disk signature mismatch (offsets 440-443)"
-        return 1
-    fi
-    pre_tail="$(dd if="$target_disk" bs=1 skip=440 count=72 status=none | sha256sum | awk '{print $1}')" || return 1
-
-    echo "ROLLBACK: restoring pre-GRUB MBR 440-byte boot code from $MBR_BACKUP"
-    dd if="$MBR_BACKUP" of="$target_disk" bs=440 count=1 conv=notrunc,fsync status=none || return 1
-    sync
-
-    post_tail="$(dd if="$target_disk" bs=1 skip=440 count=72 status=none | sha256sum | awk '{print $1}')" || return 1
-    if [ "$post_tail" != "$pre_tail" ]; then
-        echo "ROLLBACK: MBR protected tail (offsets 440-511) changed unexpectedly during restore"
-        return 1
-    fi
+    gaslux_restore_mbr_bootcode_440 "${WINDOWS_DISK:-$DISK}" "$MBR_BACKUP"
 }
 
 delete_transaction_partition_best_effort() {

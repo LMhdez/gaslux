@@ -33,7 +33,7 @@ jobs:
       - name: Prepare existing OVMF lab tools
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends aria2 ovmf qemu-system-x86 qemu-utils grub-common grub-efi-amd64-bin mtools dosfstools gdisk ntfs-3g parted e2fsprogs openssl python3-pip
+          sudo apt-get install -y --no-install-recommends aria2 ovmf qemu-system-x86 qemu-utils grub-common grub-efi-amd64-bin mtools dosfstools gdisk ntfs-3g parted e2fsprogs openssl python3-pip xorriso genisoimage
           sudo chmod 666 /dev/kvm || true
       - name: Download exact Nobara release and boot the read-only live image
         shell: bash
@@ -57,6 +57,18 @@ jobs:
           printf 'iso=%s\nbytes=%s\nsha256=%s\nrevision=%s\n' \
             "$NOBARA_ISO" "$NOBARA_SIZE_BYTES" "$NOBARA_SHA256" "$GITHUB_SHA" \
             > "$GASLUX_CANDIDATE_BOOT_EVIDENCE_DIR/input.txt"
+          {
+            echo "=== El Torito BIOS/UEFI Report ==="
+            if command -v xorriso >/dev/null 2>&1; then
+              xorriso -indev "$iso" -report_el_torito plain 2>&1 || true
+            else
+              echo "xorriso unavailable"
+            fi
+            echo "=== isolinux / syslinux / grub2-pc inspection ==="
+            if command -v isoinfo >/dev/null 2>&1; then
+              isoinfo -f -R -i "$iso" 2>/dev/null | grep -iE 'isolinux|syslinux|pxeboot|grub.*i386|el-torito|efiboot' | head -n 60 || true
+            fi
+          } > "$GASLUX_CANDIDATE_BOOT_EVIDENCE_DIR/nobara-bios-mbr-probe.txt"
           bash auto_tests/tools/gaslux_candidate_live_boot.sh nobara "$iso" "$NOBARA_SHA256"
       - name: Run disposable QEMU/KVM Nobara install, ISO-free boot, update/reboot, and rollback
         shell: bash

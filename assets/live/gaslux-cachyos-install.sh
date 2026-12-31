@@ -516,7 +516,7 @@ install_cachyos_bios_mbr_target_and_bootloader_or_die() {
     printf '%s\n' "$RECOVERY_RUN_ID" > /mnt/target/.libertix-stage-owner
 
     # Execute native pacstrap + signed CachyOS repo preservation + mkinitcpio -P.
-    bash "$CACHYOS_STAGE_SH" --install \
+    LIBERTIX_FIRMWARE_MODE=bios bash "$CACHYOS_STAGE_SH" --install \
         "$USERNAME" \
         "$COMPUTER_NAME" \
         "${SYSTEM_LANG:-en_US.UTF-8}" \

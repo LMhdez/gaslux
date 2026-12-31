@@ -24,13 +24,26 @@ check_host() {
     die 'CachyOS Archiso has no matching Arch compatibility identity'
   grep -qx 'IMAGE_ID=cachyos' /etc/os-release ||
     die 'CachyOS Archiso image identifier mismatch'
-  [ -d /sys/firmware/efi/efivars ] || die 'UEFI-only staging'
-  python3 - <<'PY' || die 'Secure Boot not provably disabled'
+  local fw_mode="${1:-${LIBERTIX_FIRMWARE_MODE:-uefi}}"
+  case "$fw_mode" in
+    uefi)
+      [ -d /sys/firmware/efi/efivars ] || die 'UEFI-only staging requires /sys/firmware/efi/efivars'
+      python3 - <<'PY' || die 'Secure Boot not provably disabled'
 from pathlib import Path
 p = list(Path('/sys/firmware/efi/efivars').glob('SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c'))
 if len(p) != 1 or len(p[0].read_bytes()) != 5 or p[0].read_bytes()[4] != 0:
     raise SystemExit('Secure Boot enabled/unknown')
 PY
+      ;;
+    bios)
+      if [ -d /sys/firmware/efi/efivars ] || [ -d /sys/firmware/efi ]; then
+        die 'BIOS/MBR staging refused: host booted in UEFI mode (/sys/firmware/efi present)'
+      fi
+      ;;
+    *)
+      die "Unsupported firmware mode for CachyOS staging: $fw_mode (expected uefi or bios)"
+      ;;
+  esac
   for cmd in pacstrap arch-chroot pacman findmnt blkid; do
     command -v "$cmd" >/dev/null || die "required command missing: $cmd"
   done
@@ -78,14 +91,19 @@ check_disposable_vm() {
 
 install_target() {
   local username="$1" hostname="$2" locale="$3" timezone="$4" secret="$5" run_id="$6" root_uuid="$7" hash
+  local fw_mode="${LIBERTIX_FIRMWARE_MODE:-uefi}"
+  local -a boot_pkgs=(grub os-prober)
+  if [ "$fw_mode" = "uefi" ]; then
+    boot_pkgs=(grub efibootmgr os-prober)
+  fi
   check_disposable_vm
-  check_host
+  check_host "$fw_mode"
   check_target "$run_id" "$root_uuid"
   check_identity "$username" "$hostname" "$locale" "$timezone" "$secret"
   pacstrap -K "$TARGET" \
     base linux-cachyos linux-firmware mkinitcpio \
     cachyos-keyring cachyos-mirrorlist cachyos-settings \
-    pacman sudo networkmanager grub efibootmgr os-prober \
+    pacman sudo networkmanager "${boot_pkgs[@]}" \
     e2fsprogs dosfstools ntfs-3g \
     plasma-meta sddm konsole dolphin xorg-server xorg-xwayland python
   [ -f "$TARGET/etc/os-release" ] || die 'pacstrap did not create the target OS'

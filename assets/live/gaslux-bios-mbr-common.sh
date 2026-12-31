@@ -1,13 +1,14 @@
 #!/bin/bash
 # Shared fail-closed BIOS/MBR helpers for Gaslux native Linux backends.
 #
-# Reuses the existing durable Gaslux BIOS/MBR recovery contract:
-# - Durable backup lives on the Windows recovery root via
-#   prepare_bios_mbr_backup_or_die / load_bios_mbr_backup_for_rollback
-#   (assets/live/libertix-live-context.sh). Never uses /run/ as sole storage.
-# - Restores ONLY the 440-byte MBR bootstrap code (offsets 0..439), preserving
-#   the Windows NT disk signature (440..443), reserved bytes (444..445),
-#   partition table (446..509), and boot signature (510..511).
+# Reuses existing Gaslux authoritative infrastructure:
+# - Durable MBR backup: prepare_bios_mbr_backup_or_die / load_bios_mbr_backup_for_rollback
+#   (assets/live/libertix-live-context.sh).
+# - Single authoritative 440-byte restore: gaslux_restore_mbr_bootcode_440
+#   (assets/live/libertix-rollback-common.sh).
+# - Authoritative storage identity: disk_matches_manifest / resolve_target_disk_from_manifest
+#   (assets/live/libertix-storage-common.sh).
+# - Never uses /run/ as sole recovery storage.
 # - Never deletes recovery evidence before independent restoration verification.
 # - Never accepts mutable firmware-detection environment overrides.
 
@@ -34,10 +35,25 @@ gaslux_bios_verify_mbr_disk_or_die() {
     local disk="$1"
     local expected_sig="${2:-}"
     local expected_size_bytes="${3:-}"
-    local table sector_size actual_sig actual_size primary_count first_start
+    local required_gap_bytes="${4:-}"
+    local table sector_size actual_sig actual_size primary_count first_start gap_bytes resolved_disk
 
     [ -n "$disk" ] && [ -b "$disk" ] || \
         _gaslux_bios_die "BIOS/MBR target disk is missing or not a block device: ${disk:-<empty>}"
+
+    # When the shared authoritative storage contract is loaded, require full
+    # manifest identity verification (unique table ID, size, sector size, offsets,
+    # and NTFS/boot partitions) — never rely on device path or MBR signature alone.
+    if declare -F resolve_target_disk_from_manifest >/dev/null 2>&1 \
+        && [ -n "${TARGET_DISK_PARTITION_TABLE_ID:-}" ]; then
+        resolved_disk="$(resolve_target_disk_from_manifest || true)"
+        [ -n "$resolved_disk" ] && [ "$(readlink -f "$resolved_disk")" = "$(readlink -f "$disk")" ] || \
+            _gaslux_bios_die "Authoritative manifest target disk mismatch for $disk (resolved=${resolved_disk:-none})"
+    elif declare -F disk_matches_manifest >/dev/null 2>&1 \
+        && [ -n "${TARGET_DISK_PARTITION_TABLE_ID:-}" ]; then
+        disk_matches_manifest "$disk" || \
+            _gaslux_bios_die "Authoritative disk_matches_manifest check failed for $disk"
+    fi
 
     [ -n "$expected_sig" ] || \
         _gaslux_bios_die "BIOS/MBR target verification requires an immutable expected MBR disk signature"
@@ -71,10 +87,16 @@ gaslux_bios_verify_mbr_disk_or_die() {
     [ "$primary_count" -ge 1 ] && [ "$primary_count" -le 4 ] || \
         _gaslux_bios_die "Invalid MBR primary partition count ($primary_count) on $disk"
 
-    # Verify a non-overlapping post-MBR embedding gap exists before grub-install i386-pc.
+    # Measure actual post-MBR embedding gap in bytes (sectors 1 .. first_start-1).
+    # Require explicit required_gap_bytes if provided; never treat a 64-sector floor alone
+    # as proof of ownership or sufficient space for an arbitrary core.img.
     first_start="$(parted -sm "$disk" unit s print 2>/dev/null | awk -F: 'NR > 2 && $1 ~ /^[0-9]+$/ { s=$2; sub(/s$/, "", s); if (min == "" || s + 0 < min) min = s + 0 } END { print min }')"
-    [ -n "$first_start" ] && [ "$first_start" -ge 64 ] || \
-        _gaslux_bios_die "Insufficient post-MBR embedding gap on $disk (first partition starts at sector ${first_start:-unknown})"
+    [ -n "$first_start" ] && [ "$first_start" -gt 1 ] || \
+        _gaslux_bios_die "No post-MBR embedding gap on $disk (first partition starts at sector ${first_start:-unknown})"
+    gap_bytes=$(( (first_start - 1) * sector_size ))
+    if [ -n "$required_gap_bytes" ] && [ "$gap_bytes" -lt "$required_gap_bytes" ]; then
+        _gaslux_bios_die "Post-MBR gap (${gap_bytes}B) smaller than required embedding size (${required_gap_bytes}B) on $disk"
+    fi
 }
 
 gaslux_bios_verify_target_mount_or_die() {
@@ -95,45 +117,21 @@ gaslux_bios_verify_target_mount_or_die() {
 }
 
 gaslux_bios_restore_mbr_bootcode_440_or_die() {
-    # Restores ONLY offsets 0..439 (440-byte MBR bootstrap code) from an already
-    # verified 512-byte backup, verifying that offsets 440..511 (Windows NT disk
-    # signature, reserved bytes, 64-byte partition table, 0x55AA boot signature)
-    # match the backup identity before writing and remain identical after writing.
     local disk="$1"
     local backup_bin="$2"
     local expected_sha256="${3:-}"
-    local actual_sha256 current_tail backup_tail post_tail
+    local self_dir rollback_common
 
-    [ -n "$disk" ] && [ -e "$disk" ] && [ ! -L "$disk" ] || \
-        _gaslux_bios_die "Refusing MBR restore: target disk missing or symlink: ${disk:-<empty>}"
-    [ -f "$backup_bin" ] && [ ! -L "$backup_bin" ] || \
-        _gaslux_bios_die "Refusing MBR restore: backup missing or symlink: ${backup_bin:-<empty>}"
-    [ "$(stat -c '%s' "$backup_bin" 2>/dev/null || echo 0)" -eq 512 ] || \
-        _gaslux_bios_die "Refusing MBR restore: backup must be exactly 512 bytes"
-
-    if [ -n "$expected_sha256" ]; then
-        actual_sha256="$(sha256sum -- "$backup_bin" | awk '{print $1}')"
-        [ "$actual_sha256" = "$expected_sha256" ] || \
-            _gaslux_bios_die "Refusing MBR restore: backup SHA-256 mismatch"
+    if ! declare -F gaslux_restore_mbr_bootcode_440 >/dev/null 2>&1; then
+        self_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+        rollback_common="$self_dir/libertix-rollback-common.sh"
+        [ -f "$rollback_common" ] || \
+            _gaslux_bios_die "Authoritative rollback helper missing: $rollback_common"
+        # shellcheck source=assets/live/libertix-rollback-common.sh
+        source "$rollback_common"
     fi
-
-    # Offsets 440..443 (4 bytes) are the Windows NT disk signature. Refuse if the
-    # target disk signature does not match the backup (guards against same-path substitution).
-    backup_tail="$(dd if="$backup_bin" bs=1 skip=440 count=4 status=none | od -An -tx1 | tr -d ' \n')"
-    current_tail="$(dd if="$disk" bs=1 skip=440 count=4 status=none | od -An -tx1 | tr -d ' \n')"
-    [ -n "$backup_tail" ] && [ "$current_tail" = "$backup_tail" ] || \
-        _gaslux_bios_die "Refusing MBR restore: disk signature mismatch (offsets 440-443)"
-
-    # Snapshot full preserved tail (offsets 440..511 = 72 bytes) before writing.
-    current_tail="$(dd if="$disk" bs=1 skip=440 count=72 status=none | sha256sum | awk '{print $1}')"
-
-    dd if="$backup_bin" of="$disk" bs=440 count=1 conv=notrunc,fsync status=none || \
-        _gaslux_bios_die "Failed to restore 440-byte MBR bootstrap code to $disk"
-    sync
-
-    post_tail="$(dd if="$disk" bs=1 skip=440 count=72 status=none | sha256sum | awk '{print $1}')"
-    [ "$post_tail" = "$current_tail" ] || \
-        _gaslux_bios_die "MBR protected tail (offsets 440-511) changed during bootstrap restore!"
+    gaslux_restore_mbr_bootcode_440 "$disk" "$backup_bin" "$expected_sha256" || \
+        _gaslux_bios_die "Authoritative 440-byte MBR bootstrap restore failed"
 }
 
 gaslux_bios_verify_grub_i386_pc_or_die() {

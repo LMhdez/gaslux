@@ -274,9 +274,15 @@ PY
     manifest_remove="$(dirname "$squashfs_path")/filesystem.manifest-remove"
     [ -f "$manifest_remove" ] || die "Missing filesystem.manifest-remove alongside squashfs"
 
-    # Persist verified durable MBR backup on the Windows recovery root BEFORE any mutation.
+    # Persist verified durable MBR backup AND arm rollback state strictly BEFORE
+    # invoking distinst or any command capable of modifying MBR/partition metadata.
     prepare_bios_mbr_backup_or_die || \
         die "Pre-GRUB durable MBR backup could not be persisted and verified"
+    if declare -F start_installation_state_step >/dev/null 2>&1; then
+        start_installation_state_step "target.bootloader-installed" || \
+            die "Failed to persist armed target.bootloader-installed rollback state before distinst"
+    fi
+    BOOTLOADER_WRITE_STARTED=true
 
     # Run native distinst in BIOS/MBR mode WITHOUT any UEFI ESP mount requirement.
     root_num="$(partition_number "$NEW_PART")"
