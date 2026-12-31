@@ -1477,6 +1477,7 @@ def run_bios_lifecycle(iso_path: Path, expected_sha256: str, evidence_dir: Path)
         validate_rollback_and_uninstall_evidence,
         verify_host_windows_bios_baseline,
         verify_mbr_and_gap_restored,
+        verify_post_uninstall_mbr_bytes,
     )
 
     actual_sha = _sha256_file(iso_path)
@@ -1816,7 +1817,7 @@ def run_bios_lifecycle(iso_path: Path, expected_sha256: str, evidence_dir: Path)
             "pkgNevra": rb["PKG_NEVRA"],
         }
 
-        # Phase 4: Cold-boot SeaBIOS live rollback & uninstall (reusing real rollback_nobara_bios_mbr_or_die)
+        # Phase 4: Cold-boot SeaBIOS live rollback (verify ALL restored bytes BEFORE authorizing uninstall)
         p4_script = work / "phase4-bios-rollback.sh"
         p4_script.write_text(
             "#!/usr/bin/env bash\n"
@@ -1862,23 +1863,8 @@ def run_bios_lifecycle(iso_path: Path, expected_sha256: str, evidence_dir: Path)
             "( rollback_nobara_bios_mbr_or_die )\n"
             "rb_rc=$?\n"
             "set -e\n"
-            "echo \"GASLUX_RECEIPT_ROLLBACK_RC=$rb_rc\"\n"
-            "un_rc=1\n"
-            "if [ \"$rb_rc\" -eq 0 ] && [ -b \"$NEW_PART\" ]; then\n"
-            "  part_num=$(partition_number \"$NEW_PART\")\n"
-            "  mkdir -p /mnt/uninst\n"
-            "  if mount -o ro \"$NEW_PART\" /mnt/uninst && [ -f /mnt/uninst/.gaslux-stage-owner ]; then\n"
-            "    owner=$(tr -d '\\r\\n' < /mnt/uninst/.gaslux-stage-owner)\n"
-            "    umount /mnt/uninst\n"
-            "    if [ \"$owner\" = \"$RECOVERY_RUN_ID\" ] && [ \"$part_num\" = \"3\" ]; then\n"
-            "      wipefs -a \"$NEW_PART\" && parted -s \"$WINDOWS_DISK\" rm 3 && udevadm settle && un_rc=0\n"
-            "    fi\n"
-            "  else\n"
-            "    umount /mnt/uninst 2>/dev/null || true\n"
-            "  fi\n"
-            "fi\n"
-            "echo \"GASLUX_RECEIPT_UNINSTALL_RC=$un_rc\"\n"
-            "exit \"$un_rc\"\n",
+            "printf '\\nGASLUX_RECEIPT_ROLLBACK_RC=%s\\n' \"$rb_rc\"\n"
+            "exit \"$rb_rc\"\n",
             encoding="utf-8",
         )
         _run(["mcopy", "-i", str(seed_img), str(p4_script), "::/scripts/phase4-bios-rollback.sh"])
@@ -1888,45 +1874,89 @@ def run_bios_lifecycle(iso_path: Path, expected_sha256: str, evidence_dir: Path)
             c4.read_until([b"localhost-live login:"], timeout_s=300 if kvm_ok else 600)
             c4.sendline("liveuser")
             c4.read_until([b"$ ", b"# ", b"Password:"], timeout_s=30)
-            c4.clear_buf()
-            c4.sendline("sudo -i")
-            c4.read_until([b"# "], timeout_s=30)
+            enter_root_and_verify_uid0(c4, TEST_PASSWORD_PLAIN)
             c4.clear_buf()
             c4.sendline("mkdir -p /mnt/seed && mount -o ro LABEL=GASLUXSEED /mnt/seed && bash /mnt/seed/scripts/phase4-bios-rollback.sh")
-            c4.read_until([b"\nGASLUX_RECEIPT_UNINSTALL_RC=0", b"\nGASLUX_RECEIPT_UNINSTALL_RC=1"], timeout_s=600)
+            c4.read_until([b"\nGASLUX_RECEIPT_ROLLBACK_RC=0", b"\nGASLUX_RECEIPT_ROLLBACK_RC=1"], timeout_s=600)
             c4.sendline("sync && poweroff")
             c4.wait_exit(timeout_s=120)
         finally:
             c4.close()
         p4_text = p4_log.read_text(errors="replace")
-        rb_ok = False
-        un_ok = False
-        try:
-            parse_phase_receipt(p4_text, phase="ROLLBACK")
-            rb_ok = True
-        except LifecycleReceiptError:
-            rb_ok = False
-        try:
-            parse_phase_receipt(p4_text, phase="UNINSTALL")
-            un_ok = True
-        except LifecycleReceiptError:
-            un_ok = False
+        parse_phase_receipt(p4_text, phase="ROLLBACK")
+        if "ROLLBACK_STATUS=NOT_REQUIRED" in p4_text or "ROLLBACK_STATUS=RESTORED" not in p4_text:
+            _die("BIOS-781-17: expected explicit ROLLBACK_STATUS=RESTORED before authorizing uninstall")
 
-        # Host-side byte-level verification of restored MBR 440-byte code, tail 440-511, and embedding gap.
-        post_raw = work / "post-rollback-mbr-gap.raw"
-        _run(["qemu-img", "convert", "-f", "qcow2", "-O", "raw", str(disk_info["qcow2"]), str(post_raw)])
+        # Step 2: Host verifies ALL restored regions (0-439, 440-511, embedding gap) BEFORE uninstall!
+        post_rb_raw = work / "post-rollback-pre-uninstall.raw"
+        _run(["qemu-img", "convert", "-f", "qcow2", "-O", "raw", str(disk_info["qcow2"]), str(post_rb_raw)])
         try:
-            gap_checks = verify_mbr_and_gap_restored(post_raw, mbr_gap_before)
+            gap_checks = verify_mbr_and_gap_restored(post_rb_raw, mbr_gap_before)
         finally:
-            post_raw.unlink(missing_ok=True)
+            post_rb_raw.unlink(missing_ok=True)
+        results["phases"]["rollback"] = {"status": "PASS", "mbrGapChecks": gap_checks}
+
+        # Phase 5: Only after RESTORED + host byte verify, remove owned partition 3
+        p5_script = work / "phase5-bios-uninstall.sh"
+        p5_script.write_text(
+            "#!/usr/bin/env bash\n"
+            "set -Eeuo pipefail\n"
+            f"RECOVERY_RUN_ID='{disk_info['run_id']}'\n"
+            f"EXPECTED_SIG='{disk_info['mbr_sig']}'\n"
+            "NEW_PART=\"$(blkid -L GASLUX_NOBARA)\"\n"
+            "WINDOWS_PART=\"$(blkid -L Windows)\"\n"
+            "WINDOWS_DISK=\"/dev/$(lsblk -dnro PKNAME \"$WINDOWS_PART\" | head -n1)\"\n"
+            "NEW_PARENT=\"/dev/$(lsblk -dnro PKNAME \"$NEW_PART\" | head -n1)\"\n"
+            "ACTUAL_SIG=\"$(sfdisk --disk-id \"$WINDOWS_DISK\" | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]')\"\n"
+            "PART_NUM=\"$(lsblk -dnro PARTN \"$NEW_PART\")\"\n"
+            "un_rc=1\n"
+            "if [ \"$NEW_PARENT\" = \"$WINDOWS_DISK\" ] && [ \"$ACTUAL_SIG\" = \"$(printf '%s' \"$EXPECTED_SIG\" | tr '[:upper:]' '[:lower:]')\" ] && [ \"$PART_NUM\" = \"3\" ]; then\n"
+            "  mkdir -p /mnt/uninst\n"
+            "  if mount -o ro \"$NEW_PART\" /mnt/uninst && [ -f /mnt/uninst/.gaslux-stage-owner ]; then\n"
+            "    owner=$(tr -d '\\r\\n' < /mnt/uninst/.gaslux-stage-owner)\n"
+            "    umount /mnt/uninst\n"
+            "    if [ \"$owner\" = \"$RECOVERY_RUN_ID\" ]; then\n"
+            "      wipefs -a \"$NEW_PART\" && parted -s \"$WINDOWS_DISK\" rm 3 && udevadm settle && sync && un_rc=0\n"
+            "    fi\n"
+            "  else\n"
+            "    umount /mnt/uninst 2>/dev/null || true\n"
+            "  fi\n"
+            "fi\n"
+            "printf '\\nGASLUX_RECEIPT_UNINSTALL_RC=%s\\n' \"$un_rc\"\n"
+            "exit \"$un_rc\"\n",
+            encoding="utf-8",
+        )
+        _run(["mcopy", "-i", str(seed_img), str(p5_script), "::/scripts/phase5-bios-uninstall.sh"])
+        p5_log = evidence_dir / "phase5-bios-uninstall.serial.log"
+        c5 = SerialConsole(p1_cmd, p5_log)
+        try:
+            c5.read_until([b"localhost-live login:"], timeout_s=300 if kvm_ok else 600)
+            c5.sendline("liveuser")
+            c5.read_until([b"$ ", b"# ", b"Password:"], timeout_s=30)
+            enter_root_and_verify_uid0(c5, TEST_PASSWORD_PLAIN)
+            c5.clear_buf()
+            c5.sendline("mkdir -p /mnt/seed && mount -o ro LABEL=GASLUXSEED /mnt/seed && bash /mnt/seed/scripts/phase5-bios-uninstall.sh")
+            c5.read_until([b"\nGASLUX_RECEIPT_UNINSTALL_RC=0", b"\nGASLUX_RECEIPT_UNINSTALL_RC=1"], timeout_s=300)
+            c5.sendline("sync && poweroff")
+            c5.wait_exit(timeout_s=120)
+        finally:
+            c5.close()
+        parse_phase_receipt(p5_log.read_text(errors="replace"), phase="UNINSTALL")
+
+        # Step 6: Host verifies ONLY partition entry 3 cleared; 0-439, sig, reserved, p1/p2/p4, 0x55AA & gap exact.
+        post_un_raw = work / "post-uninstall.raw"
+        _run(["qemu-img", "convert", "-f", "qcow2", "-O", "raw", str(disk_info["qcow2"]), str(post_un_raw)])
+        try:
+            post_un_bytes = verify_post_uninstall_mbr_bytes(post_un_raw, mbr_gap_before, removed_part_num=3)
+        finally:
+            post_un_raw.unlink(missing_ok=True)
         gate_res = validate_rollback_and_uninstall_evidence(
             p4_text,
-            rollback_ok=rb_ok,
-            uninstall_ok=un_ok,
-            mbr_gap_restored=all(gap_checks.values()),
+            rollback_ok=True,
+            uninstall_ok=True,
+            mbr_gap_restored=all(gap_checks.values()) and all(post_un_bytes.values()),
         )
-        results["phases"]["rollback"] = {"status": gate_res["rollback"], "mbrGapChecks": gap_checks}
-        results["phases"]["uninstall"] = {"status": gate_res["uninstall"]}
+        results["phases"]["uninstall"] = {"status": gate_res["uninstall"], "mbrByteChecks": post_un_bytes}
 
         results["hostWindowsBaseline"] = verify_host_windows_bios_baseline(
             work,

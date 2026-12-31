@@ -475,6 +475,7 @@ def capture_mbr_and_gap_digests(raw_disk: Path, *, first_part_sector: int = 2048
         "mbrTail72Sha256": hashlib.sha256(mbr[440:512]).hexdigest(),
         "embeddingGapSha256": hashlib.sha256(gap).hexdigest(),
         "embeddingGapBytes": gap_bytes,
+        "mbrBeforeHex": mbr.hex(),
     }
 
 
@@ -496,6 +497,48 @@ def verify_mbr_and_gap_restored(
     return checks
 
 
+def verify_post_uninstall_mbr_bytes(
+    raw_disk: Path,
+    expected: dict[str, str | int],
+    *,
+    removed_part_num: int = 3,
+) -> dict[str, bool]:
+    """BIOS-781-17: after owned partition removal, verify ONLY that 16-byte entry was cleared.
+
+    Checks bytes 0-439 (bootstrap), 440-443 (disk signature), 444-445 (reserved),
+    all unrelated 16-byte partition entries, 510-511 (0x55AA), and embedding gap
+    remain strictly identical to the pre-install snapshot.
+    """
+    if removed_part_num < 1 or removed_part_num > 4:
+        raise RuntimeError(f"Invalid MBR partition number: {removed_part_num}")
+    before_mbr = bytes.fromhex(str(expected["mbrBeforeHex"]))
+    gap_bytes = int(expected["embeddingGapBytes"])
+    with raw_disk.open("rb") as fh:
+        after_mbr = fh.read(512)
+        after_gap = fh.read(gap_bytes)
+    if len(after_mbr) != 512 or len(after_gap) != gap_bytes:
+        raise RuntimeError(f"Short read verifying post-uninstall MBR/gap on {raw_disk}")
+
+    entry_off = 446 + (removed_part_num - 1) * 16
+    entry_end = entry_off + 16
+    unrelated_entries_ok = (
+        after_mbr[446:entry_off] == before_mbr[446:entry_off]
+        and after_mbr[entry_end:510] == before_mbr[entry_end:510]
+    )
+    checks = {
+        "mbrCode440Unchanged": after_mbr[:440] == before_mbr[:440],
+        "diskSignatureUnchanged": after_mbr[440:444] == before_mbr[440:444],
+        "reservedBytesUnchanged": after_mbr[444:446] == before_mbr[444:446],
+        "unrelatedEntriesUnchanged": unrelated_entries_ok,
+        "removedEntryCleared": after_mbr[entry_off:entry_end] == b"\x00" * 16,
+        "bootSignatureUnchanged": after_mbr[510:512] == before_mbr[510:512],
+        "embeddingGapUnchanged": hashlib.sha256(after_gap).hexdigest() == expected["embeddingGapSha256"],
+    }
+    if not all(checks.values()):
+        raise RuntimeError(f"BIOS-781-17 post-uninstall MBR/gap byte verification failed: {checks!r}")
+    return checks
+
+
 def validate_rollback_and_uninstall_evidence(
     rollback_serial_text: str,
     *,
@@ -503,10 +546,14 @@ def validate_rollback_and_uninstall_evidence(
     uninstall_ok: bool,
     mbr_gap_restored: bool,
 ) -> dict[str, str]:
-    """Enforce BIOS-781-16: reject NOT_REQUIRED and require independent rollback + uninstall."""
+    """Enforce BIOS-781-16/17: require explicit RESTORED, verified bytes, and independent uninstall."""
     if "ROLLBACK_STATUS=NOT_REQUIRED" in rollback_serial_text:
         raise RuntimeError(
             "BIOS-781-16: ROLLBACK_STATUS=NOT_REQUIRED rejected when restoration is expected"
+        )
+    if "ROLLBACK_STATUS=RESTORED" not in rollback_serial_text:
+        raise RuntimeError(
+            "BIOS-781-17: explicit ROLLBACK_STATUS=RESTORED required before authorizing uninstall"
         )
     if not rollback_ok:
         raise RuntimeError("BIOS-781-16: bootloader rollback did not succeed")
