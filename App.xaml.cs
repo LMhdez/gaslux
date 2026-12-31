@@ -54,8 +54,8 @@ namespace Libertix
                 MessageBox.Show(
                     Localization.GetBootstrapString(
                         "SingleInstanceRequired",
-                        "Another Libertix instance is already running."),
-                    "Libertix",
+                        "Another GASLUX instance is already running."),
+                    "GASLUX",
                     MessageBoxButton.OK,
                     MessageBoxImage.Warning);
                 Shutdown(3);
@@ -68,10 +68,10 @@ namespace Libertix
                 {
                     accepted = MessageBox.Show(
                         Localization.GetBootstrapString("UnsafePermissionsConfirmation",
-                            "The permissions on this path do not guarantee Libertix's security. " +
+                            "The permissions on this path do not guarantee GASLUX's security. " +
                             "Another user could modify or replace code run as administrator. " +
                             "Continue despite this risk?") + "\n\n" + warning,
-                        "Libertix", MessageBoxButton.YesNo, MessageBoxImage.Warning,
+                        "GASLUX", MessageBoxButton.YesNo, MessageBoxImage.Warning,
                         MessageBoxResult.No) == MessageBoxResult.Yes;
                     permissionChoices.Add(warning, accepted);
                 }
@@ -83,7 +83,7 @@ namespace Libertix
                 Shutdown(1);
                 return;
             }
-            ApplicationLogger.Write("Libertix.exe startup.");
+            ApplicationLogger.Write("GASLUX.exe startup.");
             RegisterApplicationErrorLogging();
 
             if (!TryConfigureStartupOptions(e.Args))
@@ -94,7 +94,7 @@ namespace Libertix
                 ApplicationLogger.Write("Startup refused: administrator privileges are missing.");
                 // This runs before the language dictionary is merged, so the
                 // message is resolved from the Windows UI language directly.
-                Support.SupportReportDialog.Show("Libertix", AdministratorRequiredMessage());
+                Support.SupportReportDialog.Show("GASLUX", AdministratorRequiredMessage());
 
                 Shutdown(1);
                 return;
@@ -109,11 +109,11 @@ namespace Libertix
             {
                 ApplicationLogger.Write("Startup refused: Windows rejected the sleep prevention request.");
                 Support.SupportReportDialog.Show(
-                    "Libertix",
+                    "GASLUX",
                     Localization.GetBootstrapString(
                         "SleepPreventionFailed",
                         "Windows could not keep the computer and display awake. " +
-                        "Libertix will close without starting the installation. Try again."));
+                        "GASLUX will close without starting the installation. Try again."));
                 Shutdown(6);
                 return;
             }
@@ -162,7 +162,7 @@ namespace Libertix
                         "Files will still be verified using the signed GitHub catalog. " +
                         "Yes: use it. No: next server. Cancel: use official downloads."),
                         servers[index], index + 1, servers.Count);
-                    var choice = MessageBox.Show(prompt, "Libertix", MessageBoxButton.YesNoCancel,
+                    var choice = MessageBox.Show(prompt, "GASLUX", MessageBoxButton.YesNoCancel,
                         MessageBoxImage.Question, MessageBoxResult.No);
                     if (choice == MessageBoxResult.Cancel)
                         return;
@@ -257,12 +257,12 @@ namespace Libertix
             {
                 string prompt = Localization.GetBootstrapString(
                     "LocalFilepoolChoice",
-                    "A filepool folder was found beside Libertix.exe. Use its files " +
+                    "A filepool folder was found beside GASLUX.exe. Use its files " +
                     "for installation? They will be verified during the compatibility check. " +
                     "Choose No to download from the online filepool.");
                 if (MessageBox.Show(
                     prompt,
-                    "Libertix",
+                    "GASLUX",
                     MessageBoxButton.YesNo,
                     MessageBoxImage.Question) == MessageBoxResult.Yes)
                 {
@@ -353,11 +353,11 @@ namespace Libertix
                 Support.SupportReportDialog.Show(
                     Localization.GetBootstrapString(
                         "ReleaseCheckFailedTitle",
-                        "Libertix - version verification failed"),
+                        "GASLUX - version verification failed"),
                     string.Format(
                         Localization.GetBootstrapString(
                             "ReleaseCheckFailedMessage",
-                            "Libertix could not verify the current published version: {0}"),
+                            "GASLUX could not verify the current published version: {0}"),
                         result.Error));
                 Shutdown(4);
                 return false;
@@ -369,13 +369,13 @@ namespace Libertix
                 string.Format(
                     Localization.GetBootstrapString(
                         "ReleaseUpdateRequiredMessage",
-                        "This Libertix version ({0}) is no longer current. The latest version is {1}. " +
+                        "This GASLUX version ({0}) is no longer current. The latest version is {1}. " +
                         "Download the current release before continuing. Open the download page now?"),
                     Build.Version,
                     result.LatestVersion),
                 Localization.GetBootstrapString(
                     "ReleaseUpdateRequiredTitle",
-                    "Libertix - update required"),
+                    "GASLUX - update required"),
                 MessageBoxButton.YesNo,
                 MessageBoxImage.Warning);
             if (response == MessageBoxResult.Yes)
@@ -403,7 +403,7 @@ namespace Libertix
             Support.SupportReportDialog.Show(
                 Localization.GetBootstrapString(
                     "InvalidStartupOptionsTitle",
-                    "Libertix - invalid startup option"),
+                    "GASLUX - invalid startup option"),
                 string.Format(
                     Localization.GetBootstrapString(
                         "InvalidStartupOptionsMessage",
@@ -422,7 +422,7 @@ namespace Libertix
                     : "Sleep prevention release failed; Windows will release it when this thread exits.");
                 _keepAwakeRequested = false;
             }
-            ApplicationLogger.Write($"Libertix.exe exit, code={e.ApplicationExitCode}.");
+            ApplicationLogger.Write($"GASLUX.exe exit, code={e.ApplicationExitCode}.");
             if (_singleInstanceMutex != null)
             {
                 if (_ownsSingleInstanceMutex)
@@ -497,7 +497,7 @@ namespace Libertix
         {
             return Localization.GetBootstrapString(
                 "AdministratorRequired",
-                "Libertix must be run as administrator.");
+                "GASLUX must be run as administrator.");
         }
 
         private static bool IsRunningAsAdministrator()

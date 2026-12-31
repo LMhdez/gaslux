@@ -349,6 +349,11 @@ function Get-VerifiedLibertixLiveMedia {
     New-Item -ItemType Directory -Path $tmpDir -Force | Out-Null
 
     $isoPath = Join-Path $tmpDir $InstallerIsoName
+    $localIsoName = $InstallerIsoName
+    if (-not [string]::IsNullOrWhiteSpace($LocalFilepoolDirectory) -and
+        ([Uri]$InstallerIsoUrl).AbsolutePath.EndsWith('/libertix-installer-uefi.iso', [StringComparison]::Ordinal)) {
+        $localIsoName = 'libertix-installer-uefi.iso'
+    }
 
     $image = $null
     $mounted = $false
@@ -369,7 +374,7 @@ function Get-VerifiedLibertixLiveMedia {
             -Destination $isoPath `
             -Label "Libertix UEFI ISO" `
             -MaxBytes $script:MaximumLiveIsoBytes `
-            -LocalFileName $InstallerIsoName
+            -LocalFileName $localIsoName
 
         if (-not (Test-Path $isoPath)) {
             throw "ISO download failed."

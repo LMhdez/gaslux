@@ -162,7 +162,7 @@ def test_gaslux_source_local_records_revision_before_ssh(
 
 
 @pytest.mark.parametrize("source", ["published", "local"])
-@pytest.mark.parametrize("prepared_release", [None, (r"C:\test\Libertix.exe", "0" * 64)])
+@pytest.mark.parametrize("prepared_release", [None, (r"C:\test\GASLUX.exe", "0" * 64)])
 def test_automation_denies_invalid_source_before_any_vm_io(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -222,7 +222,7 @@ def test_valid_automation_source_can_reach_mocked_vm_barrier(
         ["vm2"],
         AutomationRequest(apply=True, linux_password="example", source=source),
         run_workspace=tmp_path,
-        prepared_release=(r"C:\test\Libertix.exe", "0" * 64),
+        prepared_release=(r"C:\test\GASLUX.exe", "0" * 64),
     )
     assert result.status == "error"  # stopped by the mock, not a live operation
     assert restore.call_count == 1

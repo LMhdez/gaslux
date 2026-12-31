@@ -250,7 +250,7 @@ EOF
     cat > /etc/xdg/autostart/libertix-keyboard.desktop <<'EOF'
 [Desktop Entry]
 Type=Application
-Name=Libertix keyboard initialization
+Name=GASLUX keyboard initialization
 Comment=Apply the installation keyboard layout to the first desktop session
 Exec=/usr/local/bin/libertix-apply-keyboard-once
 NoDisplay=true

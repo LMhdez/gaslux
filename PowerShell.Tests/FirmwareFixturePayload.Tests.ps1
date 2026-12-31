@@ -39,7 +39,7 @@ BeforeAll {
         try {
             $compiled = $provider.CompileAssemblyFromSource($compiler, "public class Fixture {}")
             if ($compiled.Errors.HasErrors) { throw ($compiled.Errors | Out-String) }
-            [IO.File]::Copy($compiler.OutputAssembly, (Join-Path $Root "Libertix.exe"))
+            [IO.File]::Copy($compiler.OutputAssembly, (Join-Path $Root "GASLUX.exe"))
         } finally { $provider.Dispose() }
     }
 }

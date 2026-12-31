@@ -949,12 +949,12 @@ function Initialize-GuestNetwork {
 }
 
 function Invoke-GasluxProductUninstall {
-  # Execute the real packaged Libertix.exe uninstall flow (Pages/UninstallLinux.xaml.cs)
+  # Execute the real packaged GASLUX.exe uninstall flow (Pages/UninstallLinux.xaml.cs)
   # by reusing launch_libertix_elevated.ps1 directly to obtain the verified graphical
   # runtime PID in the interactive Explorer session, then driving
   # drive_installed_linux_uninstall.ps1 (inspect -> request -> confirm -> complete).
   $seedRoot = Get-SeedDriveRoot
-  $productPath = Join-Path $seedRoot 'Libertix.exe'
+  $productPath = Join-Path $seedRoot 'GASLUX.exe'
   $launcherPath = Join-Path $seedRoot 'launch_libertix_elevated.ps1'
   $driverPath = Join-Path $seedRoot 'drive_installed_linux_uninstall.ps1'
   foreach ($required in @($productPath, $launcherPath, $driverPath)) {
@@ -1090,7 +1090,7 @@ function Start-GasluxProduct {
     throw "A pinned product SHA-256 is required before the product can run"
   }
   $seedRoot = Get-SeedDriveRoot
-  $productPath = Join-Path $seedRoot 'Libertix.exe'
+  $productPath = Join-Path $seedRoot 'GASLUX.exe'
   if (-not (Test-Path -LiteralPath $productPath -PathType Leaf)) {
     throw "The compiled product is missing from the seed disk"
   }

@@ -170,7 +170,7 @@ def show_gtk_dialog(
         header = gtk.Box(orientation=gtk.Orientation.HORIZONTAL, spacing=18)
         header.set_name("libertix-header")
         heading = gtk.Box(orientation=gtk.Orientation.VERTICAL, spacing=4)
-        brand = gtk.Label(label="Libertix", xalign=0)
+        brand = gtk.Label(label="GASLUX", xalign=0)
         brand.set_name("libertix-brand")
         title_label = gtk.Label(label=title, xalign=0)
         title_label.set_line_wrap(True)

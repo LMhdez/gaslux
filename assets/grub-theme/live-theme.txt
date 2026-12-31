@@ -1,0 +1,42 @@
+# GASLUX mini-ISO menu, based on the Libertix project theme.
+title-text: ""
+desktop-color: "#222134"
+terminal-font: "Console Bold 16"
+
++ label {
+  top = 12%
+  left = 10%
+  width = 80%
+  align = "center"
+  text = "GASLUX Installer"
+  color = "#ffffff"
+  font = "Display Bold 24"
+}
+
++ boot_menu {
+  left = 15%
+  top = 26%
+  width = 70%
+  height = 50%
+  item_font = "Display Bold 24"
+  item_color = "#cccccc"
+  selected_item_color = "#ffffff"
+  icon_width = 48
+  icon_height = 48
+  item_icon_space = 16
+  item_height = 52
+  item_padding = 10
+  item_spacing = 10
+  selected_item_pixmap_style = "select_*.png"
+}
+
++ label {
+  top = 82%
+  left = 15%
+  width = 70%
+  align = "center"
+  id = "__timeout__"
+  text = "Booting in %d seconds"
+  color = "#cccccc"
+  font = "Display Bold 24"
+}

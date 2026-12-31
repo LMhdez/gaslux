@@ -6,7 +6,7 @@ preparation, the live installer, the installed system, and rollback. The JSON sc
 
 ## Execution environments
 
-1. `Libertix.exe` performs compatibility checks, gathers user choices, resolves verified download
+1. `GASLUX.exe` performs compatibility checks, gathers user choices, resolves verified download
    metadata, and publishes the installation plan before any disk mutation.
 2. The Windows BIOS or UEFI preparation path revalidates the plan, arms recovery, shrinks Windows,
    creates the staging partition, copies verified media, and selects the live environment for the
@@ -67,7 +67,10 @@ the RSA private key stored in the `LIBERTIX_SIGNING_PRIVATE_KEY` Actions secret.
 key is bundled in the executable; the private key is never embedded in an application or artifact.
 
 The `dev` and `main` channels are physically separated under GitHub Pages. Both channels require a
-valid catalogue signature. Stable builds additionally verify the signed main release metadata and
+valid catalogue signature. Official clients prefer the v2 catalogue; only a 404 for
+that document selects the same channel's signed legacy directory. The selected
+directory stays bound to relative artifact downloads. Failed verification never
+triggers fallback. Stable builds additionally verify the signed main release metadata and
 block an obsolete executable before the installer UI starts. Development builds skip the version
 freshness check so an older commit-specific build remains usable. An explicit command-line filepool
 override is reserved for isolated laboratory runs and is the only mode that disables signature

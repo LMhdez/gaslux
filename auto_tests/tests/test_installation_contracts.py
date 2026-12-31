@@ -1056,8 +1056,11 @@ def test_grub_images_render_the_shared_menu_fragment(
     )
 
     rendered = output.read_text(encoding="utf-8")
-    assert rendered.count('menuentry "Install selected Linux distribution (Automatic)"') == 1
+    assert rendered.count('menuentry "Install Linux (automatic)"') == 1
     assert rendered.count('menuentry "Install (Verbose mode)"') == 1
+    assert 'set theme=/boot/grub/themes/Libertix/live-theme.txt' in rendered
+    assert 'menuentry "Diagnostics (safe graphics)"' in rendered
+    assert "libertix.diagnostics=1 nomodeset" in rendered
     assert "@LIBERTIX_" not in rendered
 
 

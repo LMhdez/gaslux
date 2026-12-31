@@ -5,7 +5,7 @@
         xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
         xmlns:local="clr-namespace:Libertix"
         mc:Ignorable="d"
-        Title="Libertix"
+        Title="GASLUX"
         Height="630" Width="1070"
         MinHeight="630" MinWidth="1070"
         ResizeMode="NoResize"

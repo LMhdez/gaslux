@@ -69,7 +69,7 @@ namespace Libertix.Installation
             _view.ShowBlockingMessage(
                 Localized(
                     "ApplyChangesRollbackIncompleteTitle",
-                    "Libertix - Incomplete rollback"),
+                    "GASLUX - Incomplete rollback"),
                 LocalizedFormat(
                     "ApplyChangesPreviousUefiRecoveryFailedDetails",
                     "A previous unfinished installation could not be restored safely. " +
@@ -345,7 +345,7 @@ namespace Libertix.Installation
             _view.ShowBlockingMessage(
                 Localized(
                     "ApplyChangesRollbackIncompleteTitle",
-                    "Libertix - Incomplete rollback"),
+                    "GASLUX - Incomplete rollback"),
                 LocalizedFormat(
                     "ApplyChangesPreparationRollbackIncompleteDetails",
                     "Preparation failed and automatic rollback could not be verified. " +
@@ -499,6 +499,8 @@ namespace Libertix.Installation
                     "*",
                     SearchOption.TopDirectoryOnly)
                 .Where(path =>
+                    Path.GetFileName(path).Equals("GASLUX.exe", StringComparison.OrdinalIgnoreCase) ||
+                    // Legacy recovery payloads created before the rebrand keep their executable name.
                     Path.GetFileName(path).Equals("Libertix.exe", StringComparison.OrdinalIgnoreCase) ||
                     Path.GetFileName(path).Equals("Libertix.BootGuardian.exe", StringComparison.OrdinalIgnoreCase) ||
                     Path.GetExtension(path).Equals(".dll", StringComparison.OrdinalIgnoreCase) ||
@@ -690,7 +692,7 @@ namespace Libertix.Installation
                     UpdateProgress(percent, Localized("ApplyChangesCreatingUefiPartition", "Creating UEFI installer partition..."));
                     break;
                 case "live-iso-download":
-                    UpdateProgress(percent, Localized("ApplyChangesDownloadingUefiIso", "Downloading Libertix UEFI ISO..."));
+                    UpdateProgress(percent, Localized("ApplyChangesDownloadingUefiIso", "Downloading GASLUX UEFI ISO..."));
                     break;
                 case "live-iso-copy":
                     UpdateProgress(percent, Localized("ApplyChangesCopyingUefiInstaller", "Copying UEFI installer..."));

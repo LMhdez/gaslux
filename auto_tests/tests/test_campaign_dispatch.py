@@ -355,7 +355,7 @@ def test_campaign_keeps_one_build_hash_and_one_controller_per_run(tmp_path, monk
     configured = settings().model_copy(update={"vms": tuple(fleet())})
     builds = []
     controllers = []
-    release = ("Z:/release/Libertix.exe", "a" * 64)
+    release = ("Z:/release/GASLUX.exe", "a" * 64)
 
     def prepare(configured, source, workspace, on_step):
         builds.append(source)

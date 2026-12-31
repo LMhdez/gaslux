@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://ekimia.fr/libertix/schemas/installation-state-v1.json",
-  "title": "Libertix Installation Execution State",
+  "title": "GASLUX Installation Execution State",
   "description": "Durable progress and compensation state for one installation plan.",
   "type": "object",
   "additionalProperties": false,

@@ -72,7 +72,7 @@ app.MapPost("/api/settings", (KitSettings requested) =>
 });
 
 await app.StartAsync();
-logger.LogInformation("Libertix install-party: HTTP {HttpPort}, UDP {DiscoveryPort}, channel {Channel}",
+logger.LogInformation("GASLUX install-party: HTTP {HttpPort}, UDP {DiscoveryPort}, channel {Channel}",
     settings.HttpPort, FilepoolProtocol.DiscoveryPort, settings.Channel);
 using var stopping = CancellationTokenSource.CreateLinkedTokenSource(app.Lifetime.ApplicationStopping);
 updates.Writer.TryWrite(true);

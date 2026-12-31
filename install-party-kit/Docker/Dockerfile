@@ -14,4 +14,4 @@ COPY --from=build /publish/ ./
 RUN mkdir /data && chown "$APP_UID:$APP_UID" /data
 USER $APP_UID
 VOLUME /data
-ENTRYPOINT ["dotnet", "Libertix.InstallParty.dll", "--state", "/data"]
+ENTRYPOINT ["dotnet", "GASLUX.InstallParty.dll", "--state", "/data"]

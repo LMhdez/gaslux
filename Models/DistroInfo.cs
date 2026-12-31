@@ -1,10 +1,13 @@
 using System.ComponentModel;
+using Libertix.Helpers;
 
 namespace Libertix.Models
 {
     public class DistroInfo : DistroInfoJson, INotifyPropertyChanged
     {
         private bool _isSelected;
+
+        internal FilepoolConfig ArtifactFilepool { get; set; }
 
         public string IsoUrl { get; set; }
 

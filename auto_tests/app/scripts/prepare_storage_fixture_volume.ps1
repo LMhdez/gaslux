@@ -28,7 +28,7 @@ if ($config.require_system -eq $true) {
 ) {
     throw 'The secondary fixture decryption target identity changed.'
 }
-if (@(Get-Process -Name Libertix -ErrorAction SilentlyContinue).Count -gt 0) {
+if (@(Get-Process -Name GASLUX,Libertix -ErrorAction SilentlyContinue).Count -gt 0) {
     throw 'A product installation is already running; fixture decryption is refused.'
 }
 $before = Get-BitLockerVolume -MountPoint $drive

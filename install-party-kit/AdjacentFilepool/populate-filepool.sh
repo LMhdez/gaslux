@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
-# Populates a "filepool" folder that Libertix can use instead of downloading its files.
+# Populates a "filepool" folder that GASLUX can use instead of downloading its files.
 # Run it once on a computer with a fast Internet connection, then copy the folder
-# next to Libertix.exe. Requires: bash, curl, openssl, sha256sum, base64 and python3.
+# next to GASLUX.exe. Requires: bash, curl, openssl, sha256sum, base64 and python3.
 set -Eeuo pipefail
 
 CHANNEL="main"
 OUTPUT="filepool"
+GENERATION="v2"
 
 # Copy of Scripts/config/Libertix.CatalogPublicKey.xml, the key Libertix itself uses
 # to verify catalog.json. Update both together if the signing key ever changes.
@@ -23,11 +24,11 @@ D7HJQnVyPuvXK3QNHcXPpCaMCjqTHz/MAiBtIn7f2eY/AgMBAAE=
 
 usage() {
     cat <<EOF
-Usage: $0 [--channel main|dev] [--output DIRECTORY]
+Usage: $0 [--channel main|dev] [--generation v2|legacy] [--output DIRECTORY]
 
-  --channel  Libertix release channel (default: main). Use "main" for a stable
-             Libertix version and "dev" for a development build (dev_<commit>).
-  --output   Folder to create or complete (default: ./filepool).
+  --channel     Release channel (default: main). Use "dev" for dev_<commit>.
+  --generation  v2 for GASLUX (default); legacy for pre-transition clients.
+  --output      Folder to create or complete (default: ./filepool).
 
 Files that are already present and valid are kept and not downloaded again.
 EOF
@@ -41,22 +42,26 @@ die() {
 while (( $# )); do
     case "$1" in
         --channel) [[ $# -ge 2 ]] || die "--channel needs a value"; CHANNEL="$2"; shift 2 ;;
+        --generation) [[ $# -ge 2 ]] || die "--generation needs a value"; GENERATION="$2"; shift 2 ;;
         --output) [[ $# -ge 2 ]] || die "--output needs a value"; OUTPUT="$2"; shift 2 ;;
         -h | --help) usage; exit 0 ;;
         *) usage >&2; exit 2 ;;
     esac
 done
 [[ "$CHANNEL" == "main" || "$CHANNEL" == "dev" ]] || die "The channel must be main or dev."
+[[ "$GENERATION" == "v2" || "$GENERATION" == "legacy" ]] || die "The generation must be v2 or legacy."
 for tool in curl openssl sha256sum base64 python3; do
     command -v "$tool" >/dev/null || die "Missing required tool: $tool"
 done
 
 BASE_URL="https://lmhdez.github.io/gaslux/$CHANNEL"
+if [[ "$GENERATION" == "v2" ]]; then BASE_URL="$BASE_URL/v2"; fi
 mkdir -p -- "$OUTPUT"
-WORK="$(mktemp -d)"
+WORK="$OUTPUT/.populate-filepool.$$.$RANDOM"
+(umask 077; mkdir -- "$WORK")
 trap 'rm -rf -- "$WORK"' EXIT
 
-echo "Downloading the signed $CHANNEL catalog..."
+echo "Downloading the signed $CHANNEL/$GENERATION catalog..."
 curl -fsSL --retry 3 -o "$WORK/catalog.json" "$BASE_URL/catalog.json"
 curl -fsSL --retry 3 -o "$WORK/catalog.json.sig" "$BASE_URL/catalog.json.sig"
 printf '%s\n' "$CATALOG_PUBLIC_KEY" >"$WORK/key.pem"
@@ -66,7 +71,7 @@ openssl dgst -sha256 -verify "$WORK/key.pem" -signature "$WORK/signature.bin" \
 echo "Catalog signature verified."
 
 # One line per artifact: kind, file name, size, SHA-256, URL, display name.
-# Relative URLs are resolved against the channel, as Libertix does.
+# Relative URLs are resolved against the selected catalogue generation.
 python3 - "$WORK/catalog.json" "$BASE_URL" >"$WORK/artifacts.tsv" <<'PY'
 import json, re, sys
 catalog = json.load(open(sys.argv[1], encoding="utf-8"))
@@ -97,7 +102,7 @@ for row in "${ARTIFACTS[@]}"; do
 done
 
 echo
-echo "Distribution ISO images are optional: Libertix downloads a missing one"
+echo "Distribution ISO images are optional: GASLUX downloads a missing one"
 echo "when that distribution is chosen. All other files are always required."
 echo "  1) All distributions"
 for index in "${!DISTRIBUTIONS[@]}"; do
@@ -150,7 +155,7 @@ for row in "${ARTIFACTS[@]}"; do
     IFS=$'\t' read -r kind name size sha256 url label <<<"$row"
     path="$OUTPUT/$name"
     if [[ "$kind" == "distribution" ]] && ! is_selected "$name"; then
-        # Libertix verifies every distribution ISO found in the folder.
+        # The installer verifies every distribution ISO found in the folder.
         if [[ -e "$path" ]] && ! file_is_valid "$path" "$size" "$sha256"; then
             echo "ERROR: $name ($label) is present but outdated or corrupt." >&2
             echo "       Delete it or select it so that it is downloaded again." >&2
@@ -180,4 +185,4 @@ fi
 cp -f -- "$WORK/catalog.json" "$OUTPUT/catalog.json"
 cp -f -- "$WORK/catalog.json.sig" "$OUTPUT/catalog.json.sig"
 echo "The folder is ready: $(cd -- "$OUTPUT" && pwd)"
-echo "Copy it next to Libertix.exe with the name \"filepool\"."
+echo "Copy it next to GASLUX.exe with the name \"filepool\"."

@@ -53,17 +53,17 @@ Gaslux aims to make native Linux dual boot approachable without turning disk man
 
 ## Project status
 
-As of **16 November 2026**, this repository is a development project rather than a separately certified Gaslux installer:
+As of **30 December 2026**, this repository is a development project rather than a separately certified Gaslux installer:
 
 | Area | Current position |
 | --- | --- |
-| Windows application | Existing Libertix WPF/C# application and installation wizard in `main` |
+| Windows application | GASLUX WPF/C# application and installation wizard in `main`, built from the inherited Libertix architecture |
 | Existing installation engine | Linux Mint 22.3 Cinnamon and Zorin OS 18.1 Core, via the inherited Debian/Ubuntu-family path |
 | Firmware infrastructure | Inherited BIOS/MBR and UEFI/GPT paths, subject to existing compatibility checks |
-| Release metadata | `release-config.json` still identifies **Libertix 0.4** and includes only Mint and Zorin |
-| Additional distributions | Experimental research, safeguards and/or draft PRs; **not enabled in the stable catalogue** |
-| Complete Windows/Linux dual-boot evidence for new backends | **Not yet established** |
-| Gaslux releases | No release had been published in this repository as of this snapshot; see [Downloading Gaslux](#downloading-gaslux) for later prereleases. |
+| Release metadata | `release-config.json` in `main` proposes **GASLUX 0.5** with five catalogue entries. No 0.5 release is published. A catalogue entry identifies media, not installation or recovery evidence. |
+| Additional distributions | Native backend code is integrated in `main` for CachyOS, Pop!_OS, Q4OS and Bazzite behind fail-closed packaged admission. These backends remain experimental and are **not production-certified**. |
+| Complete Windows/Linux dual-boot evidence for new backends | **Not yet established for production.** Disposable-VM laboratory lifecycles passed for Nobara, CachyOS and Bazzite (see [Public status](docs/PUBLIC-STATUS.md)); these are laboratory results, not production support or genuine Windows dual-boot acceptance. |
+| Gaslux releases | No stable release exists. The latest published prerelease is the 30 December 2026 alpha `d6bc1a8`, built with inherited Libertix artifact names; see [Downloading Gaslux](#downloading-gaslux). |
 
 The existing Mint/Zorin implementation provides a starting point, **not** a blanket certification of every firmware, disk, encryption and recovery combination. The newer work must not regress its supported paths.
 
@@ -72,7 +72,7 @@ Development work is tracked in the [pull requests](https://github.com/LMhdez/gas
 ## Distribution roadmap
 
 <p align="center">
-  <img src="docs/brand/distributions.svg" alt="Development status: inherited Mint and Zorin, experimental CachyOS, planned Pop!_OS, Q4OS and Bazzite." width="100%">
+  <img src="docs/brand/distributions.svg" alt="Historical November 2026 development status snapshot; see the distribution table for current experimental backend status." width="100%">
 </p>
 
 The target distributions are **Linux Mint, Zorin OS, CachyOS, Pop!_OS, Bazzite and Q4OS**. Every backend must validate an exact supported ISO or installation source, perform a native installation, manage its own updates and bootloader, and verify both systems after reboot.
@@ -81,10 +81,10 @@ The target distributions are **Linux Mint, Zorin OS, CachyOS, Pop!_OS, Bazzite a
 | --- | --- | --- |
 | **Linux Mint** | Existing Libertix backend in `main`; regression and new-product release validation required | Existing BIOS/MBR and UEFI/GPT routes, subject to preflight |
 | **Zorin OS** | Existing Libertix backend in `main`; regression and new-product release validation required | Existing BIOS/MBR and UEFI/GPT routes, subject to preflight |
-| **CachyOS** | **Experimental only.** Archiso detection, guarded staging, authenticated handoff and boot tests are being developed; no complete certified Windows-to-CachyOS installation | BIOS/MBR and UEFI/GPT are engineering targets, **not verified Gaslux support**; Secure Boot must not be assumed supported |
-| **Pop!_OS** | **Planned.** Requires a separate System76-aware installation and boot backend | Firmware-specific strategy to validate; typically systemd-boot on UEFI and GRUB on legacy BIOS |
-| **Q4OS** | **Planned.** Requires verification of its native ISO and installation process | No firmware/layout combination is certified for Gaslux yet |
-| **Bazzite** | **Planned.** Requires a Fedora Atomic-specific installation, deployment, update and recovery backend | **UEFI/GPT only. BIOS/MBR must be rejected before any disk change** |
+| **CachyOS** | **Experimental.** Native Archiso/pacstrap backend is integrated in `main` behind fail-closed packaged admission; a disposable-VM laboratory lifecycle passed, but there is no complete certified Windows-to-CachyOS installation | BIOS/MBR and UEFI/GPT are engineering targets, **not verified Gaslux support**; laboratory Secure Boot lifecycle evidence exists, not production support |
+| **Pop!_OS** | **Experimental.** Native System76 distinst backend is integrated in `main` behind fail-closed packaged admission; no complete certified Windows-to-Pop!_OS installation | UEFI/GPT engineering target; typically systemd-boot on UEFI and GRUB on legacy BIOS. Secure Boot must be disabled per System76 guidance |
+| **Q4OS** | **Experimental.** Native Calamares-guarded UEFI backend is integrated in `main` behind fail-closed packaged admission; no complete certified Windows-to-Q4OS installation | UEFI/GPT engineering target; no firmware/layout combination is certified for Gaslux yet |
+| **Bazzite** | **Experimental.** Native bootc Btrfs executor is integrated in `main` behind fail-closed packaged admission; a disposable-VM laboratory Secure Boot lifecycle passed, but there is no complete certified Windows-to-Bazzite installation | **UEFI/GPT only. BIOS/MBR must be rejected before any disk change**; laboratory evidence only, not production support |
 
 A distribution's ability to install on a machine **outside Gaslux** is not evidence that Gaslux can safely install it. Unsupported combinations must remain unavailable in the release catalogue and installer.
 
@@ -182,11 +182,13 @@ A configuration is not ready for a stable release until disposable, snapshot-bac
 
 Existing CI, unit tests, signed contracts, mocked ISOs and isolated QEMU/OVMF boot smoke tests provide valuable coverage, but do not replace a complete Windows/Linux/recovery test. See [issue #3](https://github.com/LMhdez/gaslux/issues/3) for the CachyOS release gate.
 
+For the current published capabilities, download rules, candidate-versus-published matrix and laboratory Secure Boot status, see [Public status and compatibility](docs/PUBLIC-STATUS.md).
+
 ### Downloading Gaslux
 
-**There is no stable Gaslux release.** [Releases](https://github.com/LMhdez/gaslux/releases) includes development prereleases. The [29 December 2026 alpha (`955f7c1`)](https://github.com/LMhdez/gaslux/releases/tag/955f7c1) shipped as `Libertix-955f7c1.zip`, `libertix-installer-bios.iso` and `libertix-installer-uefi.iso`. The [signed development release metadata](https://lmhdez.github.io/gaslux/dev/releases.json) records artifact URLs and checksums, not installation safety. Use development builds only in disposable test VMs.
+**There is no stable Gaslux release.** [Releases](https://github.com/LMhdez/gaslux/releases) includes development prereleases. The [30 December 2026 alpha (`d6bc1a8`)](https://github.com/LMhdez/gaslux/releases/tag/d6bc1a8) shipped as `Libertix-d6bc1a8.zip`, `libertix-installer-bios.iso` and `libertix-installer-uefi.iso`. The proposed GASLUX 0.5 metadata in `release-config.json` is not a published release. The [signed development release metadata](https://lmhdez.github.io/gaslux/dev/releases.json) records artifact URLs and checksums, not installation safety. Use development builds only in disposable test VMs.
 
-The upstream Libertix application and its releases are separate from Gaslux; see [the original Libertix project](https://github.com/ekimiateam/libertix). This repository currently still contains upstream-named executables, build artifacts and release settings while the product transition is in progress.
+The upstream Libertix application and its releases are separate from GASLUX; see [the original Libertix project](https://github.com/ekimiateam/libertix). GASLUX-named candidates build `GASLUX.exe`, `GASLUX-<version>-windows-x64.zip`, `gaslux-installer-bios.iso` and `gaslux-installer-uefi.iso`. They become downloadable only after an authorized release publication. The legacy signed catalogue and historical Libertix-named assets remain available for existing installations.
 
 Reusing local ISO files still requires the signed catalogue. The installer verifies
 `catalog.json` and its detached signature before trusting the expected hashes.
@@ -208,13 +210,13 @@ The repository keeps its inherited implementation languages and boundaries inste
 
 Start with [CONTRIBUTING.md](CONTRIBUTING.md), [AI_POLICY.md](AI_POLICY.md), [Architecture](docs/ARCHITECTURE.md), [Releases and signing](docs/RELEASES.md) and the [VM/test service guide](auto_tests/README.md).
 
-The existing Windows build is based on `Libertix.sln`, and the two inherited installer images are built with `./iso-tools/build-isos-docker.sh all`. The names will remain in some implementation files until a separately reviewed migration is safe. **Do not infer a completed rebrand or new release from this README change.**
+The existing Windows build is based on `Libertix.sln`, and the two installer images are built with `./iso-tools/build-isos-docker.sh all`. Public artifacts use GASLUX names: `GASLUX.exe`, `GASLUX-<version>-windows-x64.zip`, `gaslux-installer-bios.iso` and `gaslux-installer-uefi.iso`. Some internal implementation and compatibility identifiers keep their inherited Libertix names. **Do not infer a new release from this README change.**
 
 Contributions should use a dedicated branch and a reviewed pull request, preserve Mint/Zorin regressions, run the relevant C#/Pester/Python/ShellCheck/build checks, and distinguish read-only unit tests from real VM boots or recovery evidence. Never run destructive tests on an ordinary physical disk.
 
 ### Validate the existing baseline
 
-The current repository still uses the inherited Libertix build and test entry points. Run relevant checks in a configured development environment before submitting installation or recovery changes.
+The current repository keeps the inherited `Libertix.sln` build and test entry points. Run relevant checks in a configured development environment before submitting installation or recovery changes.
 
 **Windows application** (Visual Studio 2022 Build Tools and the .NET Framework 4.8 targeting pack):
 

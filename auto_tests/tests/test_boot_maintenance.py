@@ -304,9 +304,9 @@ def test_efi_sync_refuses_2011_chain_on_2023_only_secure_boot_firmware(
     )
 
     assert result.returncode != 0
-    assert "No distribution shim" in result.stdout + result.stderr
+    assert "mutually trusted Microsoft UEFI authority" in result.stdout + result.stderr
     assert (efi / "shimx64.efi").read_text(encoding="ascii") == "old-shimx64.efi\n"
-    assert not list((tmp_path / "history").iterdir())
+    assert not (tmp_path / "history").exists()
 
 
 def test_efi_sync_propagates_installation_plan_parse_failure(tmp_path: Path) -> None:

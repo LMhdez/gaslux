@@ -260,8 +260,8 @@ namespace Libertix.Tests
                 Directory.CreateDirectory(Path.Combine(root, "Unrelated"));
                 string[] included =
                 {
-                    "Libertix.exe",
-                    "Libertix.exe.config",
+                    "GASLUX.exe",
+                    "GASLUX.exe.config",
                     "System.Text.Json.dll",
                     Path.Combine("Scripts", "libertix-uefi-install.ps1"),
                     Path.Combine("Scripts", "modules", "Libertix.Process.psm1"),
@@ -280,7 +280,7 @@ namespace Libertix.Tests
                 }
                 foreach (string relativePath in new[]
                 {
-                    "libertix-installer-uefi.iso",
+                    "gaslux-installer-uefi.iso",
                     "Libertix.pdb",
                     "catalog.json",
                     Path.Combine("Unrelated", "debug.log")
@@ -540,7 +540,7 @@ namespace Libertix.Tests
                 out string error);
 
             Assert.IsFalse(parsed);
-            StringAssert.Contains(error, "Unknown Libertix option");
+            StringAssert.Contains(error, "Unknown GASLUX option");
         }
 
         [TestMethod]
@@ -2338,7 +2338,7 @@ namespace Libertix.Tests
                     InstallerIsoWindowsPath =
                         @"C:\ProgramData\Libertix\Downloads\" + PlanId + @"\mint.iso",
                     InstallerIsoSha256 = new string('b', 64),
-                    LiveIsoUrl = "https://example.test/libertix-installer-uefi.iso",
+                    LiveIsoUrl = "https://example.test/gaslux-installer-uefi.iso",
                     LiveIsoSha256 = new string('c', 64)
                 },
                 Locale = new InstallationLocale

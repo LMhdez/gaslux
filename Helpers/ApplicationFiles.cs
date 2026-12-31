@@ -4,7 +4,7 @@ using System.Linq;
 
 namespace Libertix.Helpers
 {
-    /// <summary>Resolves files shipped next to Libertix.exe.</summary>
+    /// <summary>Resolves files shipped next to GASLUX.exe.</summary>
     internal static class ApplicationFiles
     {
         public static string Resolve(params string[] relativeParts)

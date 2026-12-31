@@ -24,7 +24,7 @@ BeforeAll {
 
     $script:SeedRoot = Join-Path $TestDrive "seed"
     [IO.Directory]::CreateDirectory($script:SeedRoot) | Out-Null
-    $script:ProductPath = Join-Path $script:SeedRoot "Libertix.exe"
+    $script:ProductPath = Join-Path $script:SeedRoot "GASLUX.exe"
     [IO.File]::WriteAllBytes($script:ProductPath, (New-Object byte[] (2 * 1024 * 1024)))
     function Get-SeedDriveRoot { "$script:SeedRoot\" }
 

@@ -7,7 +7,7 @@ using Libertix.Installation;
 namespace Libertix.Helpers
 {
     /// <summary>
-    /// Persists the Libertix.exe lifecycle and errors beside the installation
+    /// Persists the GASLUX.exe lifecycle and errors beside the installation
     /// logs so one support bundle contains both application and installer data.
     /// Logging failures never interrupt the installation workflow.
     /// </summary>
@@ -46,7 +46,7 @@ namespace Libertix.Helpers
                         $"libertix-exe-{DateTime.Now:yyyyMMdd-HHmmss}-pid{Process.GetCurrentProcess().Id}.log");
                     File.WriteAllText(
                         _logPath,
-                        $"===== Libertix.exe {DateTime.Now:O} ====={Environment.NewLine}" +
+                        $"===== GASLUX.exe {DateTime.Now:O} ====={Environment.NewLine}" +
                         $"OS: {Environment.OSVersion}{Environment.NewLine}" +
                         $"64-bit process: {Environment.Is64BitProcess}{Environment.NewLine}",
                         Utf8WithoutBom);

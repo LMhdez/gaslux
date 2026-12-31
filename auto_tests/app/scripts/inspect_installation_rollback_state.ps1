@@ -148,7 +148,7 @@ foreach ($partition in @(Get-Partition -DiskNumber $systemDisk.Number -ErrorActi
 }
 
 $libertixProcesses = @(
-    Get-CimInstance Win32_Process -Filter "Name = 'Libertix.exe'" -ErrorAction Stop |
+    Get-CimInstance Win32_Process -Filter "Name = 'GASLUX.exe'" -ErrorAction Stop |
         Where-Object {
             [string]$_.CommandLine -match '(?i)--unattended-config\b'
         }

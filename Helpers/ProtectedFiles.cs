@@ -57,11 +57,11 @@ namespace Libertix.Security
             }
             catch (UnauthorizedAccessException error)
             {
-                warnings.Add("Could not protect a Libertix directory: " + path + " | error=" + error.Message);
+                warnings.Add("Could not protect a GASLUX directory: " + path + " | error=" + error.Message);
             }
             catch (IOException error)
             {
-                warnings.Add("Could not protect a Libertix directory: " + path + " | error=" + error.Message);
+                warnings.Add("Could not protect a GASLUX directory: " + path + " | error=" + error.Message);
             }
             InspectTree(path, null, collect);
             ConfirmWarnings(warnings, confirmUnsafePermissions);

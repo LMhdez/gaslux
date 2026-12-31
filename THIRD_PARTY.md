@@ -58,3 +58,7 @@ reviewed files; upstream license terms remain authoritative.
 
 The remaining GRUB theme layout and artwork under `assets/grub-theme` are maintained as Libertix
 project assets. They are not represented here as upstream binaries.
+The mini-ISO's `live-theme.txt` uses the existing fonts and menu icons with a
+GASLUX heading and plain background. The original Libertix artwork and theme
+remain available for the installed-system theme and live splash. See the
+[upstream credits](README.md#origin-and-credits) for original authorship.

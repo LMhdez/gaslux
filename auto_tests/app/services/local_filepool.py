@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import base64
 import hashlib
 import json
 import re
@@ -13,16 +12,14 @@ from pathlib import Path, PureWindowsPath
 from urllib.parse import urljoin, urlsplit
 
 import httpx
-from cryptography.hazmat.primitives import hashes
-from cryptography.hazmat.primitives.asymmetric import padding
 
 from app.clients import network_recovery
 from app.errors import WorkflowError
 from app.published_release import (
     MAXIMUM_METADATA_BYTES,
-    MAXIMUM_SIGNATURE_BYTES,
     _download_bytes,
     _load_public_key,
+    _signed_catalogue,
 )
 
 MAXIMUM_ARTIFACT_BYTES = 16 * 1024**3
@@ -212,7 +209,10 @@ def prepare_local_filepool(
 
     with httpx.Client(follow_redirects=True, timeout=HTTP_TIMEOUT_SECONDS) as client:
         if use_default_filepool:
-            catalog_bytes, signature = _read_verified_catalog(client, base, repository)
+            source, catalog_bytes, signature = _signed_catalogue(
+                client, base, _load_public_key(repository / "Scripts/config/Libertix.CatalogPublicKey.xml")
+            )
+            base = source + "/"
         else:
             catalog_bytes = _download_bytes(client, base + "catalog.json", MAXIMUM_METADATA_BYTES)
             signature = None
@@ -266,9 +266,9 @@ def prepare_local_filepool(
     result.ok(
         "automation.local_filepool.prepared",
         (
-            "Signed catalog and all artifacts copied beside Libertix.exe"
+            "Signed catalog and all artifacts copied beside GASLUX.exe"
             if use_default_filepool
-            else "Development catalog and installation artifacts copied beside Libertix.exe"
+            else "Development catalog and installation artifacts copied beside GASLUX.exe"
         ),
         vm=vm.name,
         directory=str(destination),
@@ -276,18 +276,6 @@ def prepare_local_filepool(
         catalog_sha256=hashlib.sha256(catalog_bytes).hexdigest(),
         metadata_url=base,
     )
-
-
-def _read_verified_catalog(client, base, repository):
-    catalog_bytes = _download_bytes(client, base + "catalog.json", MAXIMUM_METADATA_BYTES)
-    signature = _download_bytes(client, base + "catalog.json.sig", MAXIMUM_SIGNATURE_BYTES)
-    _load_public_key(repository / "Scripts/config/Libertix.CatalogPublicKey.xml").verify(
-        base64.b64decode(signature.strip(), validate=True),
-        catalog_bytes,
-        padding.PKCS1v15(),
-        hashes.SHA256(),
-    )
-    return catalog_bytes, signature
 
 
 def _find_cached_artifact(repository, cache, name, size, digest, progress):

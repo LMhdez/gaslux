@@ -160,10 +160,10 @@ function Resolve-RecoveryUiProcess {
             }
             if ($phase -eq $ExpectedPhase) {
                 $expectedExe = [IO.Path]::GetFullPath(
-                    (Join-Path ([string]$state.PayloadRoot) "Libertix.exe")
+                    (Join-Path ([string]$state.PayloadRoot) "GASLUX.exe")
                 )
                 $processMatches = @(
-                    Get-CimInstance -ClassName Win32_Process -Filter "Name='Libertix.exe'" |
+                    Get-CimInstance -ClassName Win32_Process -Filter "Name='GASLUX.exe'" |
                         Where-Object {
                             $_.ExecutablePath -and
                             [IO.Path]::GetFullPath([string]$_.ExecutablePath) -eq $expectedExe
