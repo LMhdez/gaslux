@@ -47,6 +47,7 @@ UUID_RE = re.compile(r"^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$")
 
 TEST_USER = "gaslux"
 TEST_PASSWORD_PLAIN = "gaslux-lab-pass"
+TEST_HOSTNAME = "gaslux-nobara-lab"
 
 
 class LifecycleReceiptError(RuntimeError):
@@ -1455,7 +1456,7 @@ def run_bios_lifecycle(iso_path: Path, expected_sha256: str, evidence_dir: Path)
     )
 
     actual_sha = _sha256_file(iso_path)
-    if actual_sha != expected_sha256 or iso_path.stat().st_size != NOBARA_PINNED_SIZE_BYTES:
+    if actual_sha != expected_sha256 or iso_path.stat().st_size != NOBARA_PINNED_ISO_SIZE_BYTES:
         _die(f"Nobara ISO mismatch: {actual_sha} / {iso_path.stat().st_size}")
 
     kvm_ok = os.access("/dev/kvm", os.R_OK | os.W_OK)
