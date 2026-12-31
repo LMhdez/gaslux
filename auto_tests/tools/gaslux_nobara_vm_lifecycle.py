@@ -215,9 +215,14 @@ def parse_phase_receipt(
     fields: dict[str, str] = {}
     for raw_line in serial_text.splitlines():
         line = raw_line.strip()
-        if not line.startswith(prefix):
+        marker_at = line.find(prefix)
+        if marker_at < 0:
             continue
-        # Reject shell command echo or prompt lines containing receipt tokens.
+        # Reject shell command echo lines; the marker may follow a shell
+        # integration escape sequence on the same physical line.
+        if any(tok in line[:marker_at] for tok in ("echo ", "printf ", "bash ", "$")):
+            continue
+        line = line[marker_at:]
         if any(tok in line for tok in ("echo ", "printf ", "bash ", "$", ";", "&&")):
             continue
         if "=" not in line:
