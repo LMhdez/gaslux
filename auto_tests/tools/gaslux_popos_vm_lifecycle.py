@@ -707,12 +707,16 @@ def run_bios_lifecycle(iso_path: Path, expected_sha256: str, evidence_dir: Path)
             c2.clear_buf()
             # Native Pop!_OS/Ubuntu update through the installed system's own apt.
             c2.sendline(
-                "export DEBIAN_FRONTEND=noninteractive; apt-get update -qq && "
+                "export DEBIAN_FRONTEND=noninteractive; "
+                "for _i in $(seq 1 40); do "
+                "  apt-get -o DPkg::Lock::Timeout=120 update -qq && break; "
+                "  sleep 3; "
+                "done; "
                 "pkg_name=$(apt-get -s upgrade | awk '/^Inst /{print $2; exit}'); "
                 "pkg_before=\"\"; pkg_after=\"\"; "
                 "if [ -n \"$pkg_name\" ]; then "
                 "pkg_before=$(dpkg-query -W -f='${Version}' \"$pkg_name\"); "
-                "apt-get -y -o Dpkg::Options::='--force-confold' install --only-upgrade \"$pkg_name\" && "
+                "apt-get -y -o DPkg::Lock::Timeout=120 -o Dpkg::Options::='--force-confold' install --only-upgrade \"$pkg_name\" && "
                 "pkg_after=$(dpkg-query -W -f='${Version}' \"$pkg_name\"); fi; "
                 "echo \"GASLUX_RECEIPT_UPDATE_PKG_NAME=$pkg_name\"; "
                 "echo \"GASLUX_RECEIPT_UPDATE_PKG_BEFORE=$pkg_before\"; "
