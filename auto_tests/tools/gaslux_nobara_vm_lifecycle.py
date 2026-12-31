@@ -78,6 +78,10 @@ def _sha256_file(path: Path) -> str:
     return h.hexdigest()
 
 
+NOBARA_EAC_CA_SHA256 = "97d9ba02b5500536058ec8f34d4b607cabaf81fd5d8f21327e35e29d15863bc2"
+NOBARA_SECURE_BOOT_CA_SHA256 = "a36d9c676fed15d645a3d2845fce8b73ab54cc2bdf33bda43705f74068416a2e"
+
+
 def _find_ovmf() -> tuple[Path, Path]:
     candidates = (
         (Path("/usr/share/OVMF/OVMF_CODE_4M.secboot.fd"), Path("/usr/share/OVMF/OVMF_VARS_4M.fd")),
@@ -89,6 +93,108 @@ def _find_ovmf() -> tuple[Path, Path]:
             return code, vars_path
     _die("OVMF firmware not installed")
     raise AssertionError("unreachable")
+
+
+def _find_secure_vars() -> Path:
+    for candidate in (
+        Path("/usr/share/OVMF/OVMF_VARS_4M.ms.fd"),
+        Path("/usr/share/OVMF/OVMF_VARS.ms.fd"),
+    ):
+        if candidate.is_file():
+            return candidate
+    _die("OVMF Microsoft Secure Boot variable template not installed")
+    raise AssertionError("unreachable")
+
+
+def _enroll_nobara_cas(
+    work: Path,
+    ca_img: Path,
+    secure_vars: Path,
+    install_nvram: Path,
+    nvram_secure: Path,
+    evidence_dir: Path,
+) -> dict[str, str]:
+    cert_dir = work / "nobara-official-certs"
+    cert_dir.mkdir(parents=True, exist_ok=True)
+    listed = _run(["mdir", "-b", "-i", str(ca_img), "::/certs"], capture=True, check=False).stdout
+    relative = [line.strip() for line in listed.splitlines() if line.strip().startswith("::/certs/")]
+    if not relative:
+        _die("Official Nobara CA certificates were not exported from the installed target")
+    pems: dict[str, Path] = {}
+    for idx, rel in enumerate(sorted(set(relative))):
+        dest = cert_dir / f"cert-{idx}-{Path(rel).name}"
+        _run(["mcopy", "-o", "-i", str(ca_img), rel, str(dest)])
+        pem = cert_dir / f"cert-{idx}.pem"
+        conv = _run(
+            ["openssl", "x509", "-inform", "DER", "-in", str(dest), "-out", str(pem)],
+            capture=True,
+            check=False,
+        )
+        if conv.returncode != 0:
+            _run(["openssl", "x509", "-in", str(dest), "-out", str(pem)])
+        fp = _run(
+            ["openssl", "x509", "-in", str(pem), "-noout", "-fingerprint", "-sha256"],
+            capture=True,
+        ).stdout.split("=", 1)[1].replace(":", "").strip().lower()
+        pems[fp] = pem
+    required = {NOBARA_EAC_CA_SHA256, NOBARA_SECURE_BOOT_CA_SHA256}
+    missing = required - set(pems)
+    if missing:
+        _die(f"Official Nobara CA fingerprints not found in installed package: missing={sorted(missing)}")
+    current = secure_vars
+    for idx, (fp, pem) in enumerate(sorted((fp, p) for fp, p in pems.items() if fp in required)):
+        out = work / f"nvram-mok-{idx}.fd"
+        _run(
+            [
+                "virt-fw-vars",
+                "--input",
+                str(current),
+                "--output",
+                str(out),
+                "--add-mok",
+                "605dab50-e046-4300-abb6-3dd810dd8b23",
+                str(pem),
+            ],
+            capture=True,
+        )
+        current = out
+    shutil.copy2(current, nvram_secure)
+    boot_vars_json = work / "install-boot-vars.json"
+    boot_vars_only = work / "install-boot-vars-only.json"
+    _run(["virt-fw-vars", "--input", str(install_nvram), "--output-json", str(boot_vars_json)])
+    dumped = json.loads(boot_vars_json.read_text(encoding="utf-8"))
+    boot_vars_only.write_text(
+        json.dumps(
+            {
+                "version": 2,
+                "variables": [
+                    var
+                    for var in dumped.get("variables", [])
+                    if var.get("name") == "BootOrder"
+                    or re.fullmatch(r"Boot[0-9A-Fa-f]{4}", str(var.get("name", "")))
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    _run([
+        "virt-fw-vars",
+        "--input", str(nvram_secure),
+        "--set-json", str(boot_vars_only),
+        "--output", str(nvram_secure),
+    ])
+    inspected = _run(
+        ["virt-fw-vars", "--input", str(nvram_secure), "--print", "--verbose"],
+        capture=True,
+    ).stdout
+    (evidence_dir / "nobara-mok-vars.txt").write_text(inspected, encoding="utf-8")
+    if "Nobara" not in inspected:
+        _die("Enrolled OVMF MokList does not contain Nobara certificates")
+    return {
+        "eacCaSha256": NOBARA_EAC_CA_SHA256,
+        "secureBootCaSha256": NOBARA_SECURE_BOOT_CA_SHA256,
+        "certificateCount": str(len(pems)),
+    }
 
 
 def _crypt_sha512(password: str) -> str:
@@ -110,9 +216,14 @@ def parse_phase_receipt(
     fields: dict[str, str] = {}
     for raw_line in serial_text.splitlines():
         line = raw_line.strip()
-        if not line.startswith(prefix):
+        marker_at = line.find(prefix)
+        if marker_at < 0:
             continue
-        # Reject shell command echo or prompt lines containing receipt tokens.
+        # Reject shell command echo lines; the marker may follow a shell
+        # integration escape sequence on the same physical line.
+        if any(tok in line[:marker_at] for tok in ("echo ", "printf ", "bash ", "$")):
+            continue
+        line = line[marker_at:]
         if any(tok in line for tok in ("echo ", "printf ", "bash ", "$", ";", "&&")):
             continue
         if "=" not in line:
@@ -703,6 +814,18 @@ def _create_seed_and_live_boot_media(
         "mkdir -p /usr/local/lib/libertix\n"
         "cp -rf /mnt/seed/live/* /usr/local/lib/libertix/\n"
         "chmod +x /usr/local/lib/libertix/*.sh /usr/local/lib/libertix/*.py\n"
+        "if ! python3 -c 'import hivex' 2>/dev/null; then\n"
+        "  echo 'GASLUX_NOBARA_LIVE: installing python3-hivex'\n"
+        "  for _ in $(seq 1 30); do\n"
+        "    dnf -y install python3-hivex && break\n"
+        "    sleep 5\n"
+        "  done\n"
+        "fi\n"
+        "if ! python3 -c 'import hivex' 2>/dev/null; then\n"
+        "  echo 'GASLUX_NOBARA_ERROR: python3-hivex unavailable in live image'\n"
+        "  echo 'GASLUX_RECEIPT_INSTALL_RC=1'\n"
+        "  exit 1\n"
+        "fi\n"
         'export PYTHONPATH="/usr/local/lib/libertix/pydeps${PYTHONPATH:+:$PYTHONPATH}"\n'
         "mkdir -p /mnt/chk && mount -o ro LABEL=LIBERTIXSTG /mnt/chk && {\n"
         "  GASLUX_EXPERIMENTAL_NOBARA_BACKEND=1 "
@@ -732,6 +855,29 @@ def _create_seed_and_live_boot_media(
         "LIBERTIX_FIRMWARE_MODE=uefi \\\n"
         "bash /usr/local/lib/libertix/libertix-install-main.sh\n"
         "rc=$?\n"
+        "if [ \"$rc\" -eq 0 ]; then\n"
+        "  root_part=$(lsblk -nrpo NAME,FSTYPE | awk '$2==\"ext4\"{print $1; exit}')\n"
+        "  if [ -n \"$root_part\" ]; then\n"
+        "    mkdir -p /mnt/ca-export\n"
+        "    mount -t vfat LABEL=GASLUXCA /mnt/ca-export\n"
+        "    mkdir -p /mnt/ca-export/certs\n"
+        "    cert_root=/run/rootfsbase\n"
+        "    [ -d \"$cert_root/etc\" ] || cert_root=\"\"\n"
+        "    if [ -n \"$cert_root\" ]; then\n"
+        "      if rpm --root \"$cert_root\" -q nobara-eac >/dev/null 2>&1; then\n"
+        '        rpm --root "$cert_root" -ql nobara-eac | grep -Ei \'\\.(der|cer|crt|pem)$\' | while IFS= read -r rel; do\n'
+        "          [ -f \"$cert_root$rel\" ] && cp -f \"$cert_root$rel\" \"/mnt/ca-export/certs/$(basename \"$rel\")\" || true\n"
+        "        done\n"
+        "      fi\n"
+        "      find \"$cert_root/etc\" \"$cert_root/usr/share\" \"$cert_root/usr/lib\" -maxdepth 6 -type f \\\n"
+        "        \\( -iname '*.der' -o -iname '*.cer' -o -iname '*.crt' -o -iname '*.pem' \\) \\\n"
+        "        -ipath '*nobara*' 2>/dev/null | while IFS= read -r cert; do\n"
+        "          cp -f \"$cert\" \"/mnt/ca-export/certs/$(basename \"$cert\")\" || true\n"
+        "        done\n"
+        "      sync\n"
+        "    fi\n"
+        "  fi\n"
+        "fi\n"
         'echo "GASLUX_RECEIPT_INSTALL_RC=$rc"\n'
         'exit "$rc"\n',
         encoding="utf-8",
@@ -763,9 +909,19 @@ def _create_seed_and_live_boot_media(
         f"    esp_uuid='$esp_uuid', windows_loader_sha256='{win_bootmgfw_sha}'\n"
         ")\n"
         "PY\n"
+        "sb=$(od -An -tu1 -j4 -N1 /sys/firmware/efi/efivars/SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c)\n"
+        "sm=$(od -An -tu1 -j4 -N1 /sys/firmware/efi/efivars/SetupMode-8be4df61-93ca-11d2-aa0d-00e098032b8c)\n"
+        "kernel=$(uname -r)\n"
+        "lockdown=$(cat /sys/kernel/security/lockdown 2>/dev/null || echo unavailable)\n"
+        "nobara_enroll_list=$(nobara-eac-enroll --list 2>&1 | tr '\\n' '|' | cut -c1-200 || true)\n"
         'echo "GASLUX_RECEIPT_FIRST_BOOT_OS_ID=$os_id"\n'
         'echo "GASLUX_RECEIPT_FIRST_BOOT_ROOT_SRC=$root_src"\n'
         'echo "GASLUX_RECEIPT_FIRST_BOOT_ROOT_FSTYPE=$root_fstype"\n'
+        'echo "GASLUX_RECEIPT_FIRST_BOOT_KERNEL=$kernel"\n'
+        'echo "GASLUX_RECEIPT_FIRST_BOOT_SECUREBOOT=$(echo $sb)"\n'
+        'echo "GASLUX_RECEIPT_FIRST_BOOT_SETUPMODE=$(echo $sm)"\n'
+        'echo "GASLUX_RECEIPT_FIRST_BOOT_LOCKDOWN=$lockdown"\n'
+        'echo "GASLUX_RECEIPT_FIRST_BOOT_EAC_ENROLL_LIST=$nobara_enroll_list"\n'
         'echo "GASLUX_RECEIPT_FIRST_BOOT_ROOT_UUID=$root_uuid"\n'
         'echo "GASLUX_RECEIPT_FIRST_BOOT_BOOT_ID=$boot_id"\n'
         'echo "GASLUX_RECEIPT_FIRST_BOOT_RC=0"\n',
@@ -810,7 +966,7 @@ def _create_seed_and_live_boot_media(
         '> "$avail_out" 2>&1\n'
         "  check_rc=$?\n"
         '  if [ "$check_rc" -eq 100 ]; then\n'
-        "    for pref in tzdata ca-certificates curl bash nobara-release; do\n"
+        "    for pref in kernel-core kernel tzdata ca-certificates curl bash nobara-release; do\n"
         '      cand=$(awk -v p="$pref" \'$1 ~ "^"p"(\\\\.|$)" {print $1; exit}\' '
         '"$avail_out")\n'
         '      if [ -n "$cand" ]; then\n'
@@ -897,6 +1053,10 @@ def _create_seed_and_live_boot_media(
         "root_fstype=$(findmnt -n -o FSTYPE /)\n"
         "root_uuid=$(findmnt -n -o UUID /)\n"
         "boot_id=$(cat /proc/sys/kernel/random/boot_id)\n"
+        "sb=$(od -An -tu1 -j4 -N1 /sys/firmware/efi/efivars/SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c)\n"
+        "sm=$(od -An -tu1 -j4 -N1 /sys/firmware/efi/efivars/SetupMode-8be4df61-93ca-11d2-aa0d-00e098032b8c)\n"
+        "kernel=$(uname -r)\n"
+        "lockdown=$(cat /sys/kernel/security/lockdown 2>/dev/null || echo unavailable)\n"
         "test -f /boot/efi/EFI/Libertix/grub.cfg\n"
         "test -f /boot/efi/EFI/Libertix/.libertix-owner\n"
         "test -f /.gaslux-stage-owner\n"
@@ -929,6 +1089,10 @@ def _create_seed_and_live_boot_media(
         'echo "GASLUX_RECEIPT_POST_UPDATE_REBOOT_ROOT_FSTYPE=$root_fstype"\n'
         'echo "GASLUX_RECEIPT_POST_UPDATE_REBOOT_ROOT_UUID=$root_uuid"\n'
         'echo "GASLUX_RECEIPT_POST_UPDATE_REBOOT_BOOT_ID=$boot_id"\n'
+        'echo "GASLUX_RECEIPT_POST_UPDATE_REBOOT_KERNEL=$kernel"\n'
+        'echo "GASLUX_RECEIPT_POST_UPDATE_REBOOT_SECUREBOOT=$(echo $sb)"\n'
+        'echo "GASLUX_RECEIPT_POST_UPDATE_REBOOT_SETUPMODE=$(echo $sm)"\n'
+        'echo "GASLUX_RECEIPT_POST_UPDATE_REBOOT_LOCKDOWN=$lockdown"\n'
         'echo "GASLUX_RECEIPT_POST_UPDATE_REBOOT_RC=0"\n'
         "win_bootmgfw_before=$(sha256sum /boot/efi/EFI/Microsoft/Boot/bootmgfw.efi "
         "| awk '{print $1}')\n"
@@ -936,7 +1100,7 @@ def _create_seed_and_live_boot_media(
         "root_owner=$(tr -d '\\r\\n' < /.gaslux-stage-owner)\n"
         'INSTALLATION_PLAN_PATH=/etc/libertix/installation-plan.json DISK="/dev/$esp_pk" '
         'WINDOWS_DISK="/dev/$esp_pk" GASLUX_NOBARA_LAB_VM_WRITE_OPT_IN=1 '
-        "bash /usr/local/lib/libertix/gaslux-nobara-efi-adapter.sh \\\n"
+        "PYTHONPATH=/usr/local/lib/libertix bash /usr/local/lib/libertix/gaslux-nobara-efi-adapter.sh \\\n"
         '  --rollback-lab-vm --esp-mount /boot/efi --root-uuid "$root_uuid" \\\n'
         f'  --recovery-run-id {run_id} --esp-num "$esp_num" --esp-guid "$esp_guid"\n'
         "test ! -e /boot/efi/EFI/Libertix\n"
@@ -1076,8 +1240,13 @@ def run_lifecycle(iso_path: Path, expected_sha256: str, evidence_dir: Path) -> d
     }
 
     try:
-        nvram = work / "nvram.fd"
+        secure_vars = _find_secure_vars()
+        nvram = work / "nvram-install.fd"
         shutil.copy2(ovmf_vars, nvram)
+        nvram_secure = work / "nvram-secure.fd"
+        ca_img = work / "ca-export.img"
+        _run(["truncate", "-s", "16M", str(ca_img)])
+        _run(["mkfs.vfat", "-F", "32", "-n", "GASLUXCA", str(ca_img)])
         password_hash = _crypt_sha512(TEST_PASSWORD_PLAIN)
         disk_info = _create_disposable_target_qcow2(work, iso_path, actual_sha, password_hash)
         seed_img, live_efi_disk = _create_seed_and_live_boot_media(
@@ -1127,6 +1296,10 @@ def run_lifecycle(iso_path: Path, expected_sha256: str, evidence_dir: Path) -> d
             f"if=none,id=seeddisk,file={seed_img},format=raw,readonly=on",
             "-device",
             "virtio-blk-pci,drive=seeddisk",
+            "-drive",
+            f"if=none,id=caexport,file={ca_img},format=raw",
+            "-device",
+            "virtio-blk-pci,drive=caexport",
             "-serial",
             "stdio",
         ]
@@ -1152,6 +1325,9 @@ def run_lifecycle(iso_path: Path, expected_sha256: str, evidence_dir: Path) -> d
             c1.close()
         parse_phase_receipt(p1_log.read_text(errors="replace"), phase="INSTALL")
         results["phases"]["install"] = {"status": "PASS"}
+        results["phases"]["officialMokEnrollment"] = _enroll_nobara_cas(
+            work, ca_img, secure_vars, nvram, nvram_secure, evidence_dir
+        )
 
         # ---------------- PHASE 2 & 3: Native ISO-Free Boot + Audit + Regen/Update ----------------
         p2_cmd = [
@@ -1178,7 +1354,7 @@ def run_lifecycle(iso_path: Path, expected_sha256: str, evidence_dir: Path) -> d
             "-drive",
             f"if=pflash,format=raw,readonly=on,file={ovmf_code}",
             "-drive",
-            f"if=pflash,format=raw,file={nvram}",
+            f"if=pflash,format=raw,file={nvram_secure}",
             "-drive",
             f"if=none,id=targetdisk,file={qcow2},format=qcow2",
             "-device",
@@ -1220,6 +1396,8 @@ def run_lifecycle(iso_path: Path, expected_sha256: str, evidence_dir: Path) -> d
 
         p2_text = p2_log.read_text(errors="replace")
         p2_receipt = parse_phase_receipt(p2_text, phase="FIRST_BOOT")
+        if p2_receipt.get("SECUREBOOT") != "1" or p2_receipt.get("SETUPMODE") != "0":
+            raise LifecycleReceiptError(f"Nobara first boot did not enforce Secure Boot: {p2_receipt!r}")
         regen_receipt = parse_phase_receipt(p2_text, phase="REGEN")
         boot_id_1 = p2_receipt["BOOT_ID"]
         root_uuid = p2_receipt["ROOT_UUID"]
@@ -1228,6 +1406,10 @@ def run_lifecycle(iso_path: Path, expected_sha256: str, evidence_dir: Path) -> d
             "bootId": boot_id_1,
             "rootUuid": root_uuid,
             "rootSrc": p2_receipt["ROOT_SRC"],
+            "kernel": p2_receipt.get("KERNEL"),
+            "secureBoot": p2_receipt.get("SECUREBOOT"),
+            "setupMode": p2_receipt.get("SETUPMODE"),
+            "lockdown": p2_receipt.get("LOCKDOWN"),
         }
         results["phases"]["initramfs_grub_regen"] = {
             "status": "PASS" if regen_receipt["RC"] == "0" else "FAIL"
@@ -1286,9 +1468,15 @@ def run_lifecycle(iso_path: Path, expected_sha256: str, evidence_dir: Path) -> d
         results["phases"]["update_persistence"] = {
             "status": "PASS" if persistence_receipt["RC"] == "0" else "FAIL"
         }
+        if p3_receipt.get("SECUREBOOT") != "1" or p3_receipt.get("SETUPMODE") != "0":
+            raise LifecycleReceiptError(f"Nobara post-update boot lost Secure Boot enforcement: {p3_receipt!r}")
         results["phases"]["post_update_reboot"] = {
             "status": "PASS",
             "bootId": p3_receipt["BOOT_ID"],
+            "kernel": p3_receipt.get("KERNEL"),
+            "secureBoot": p3_receipt.get("SECUREBOOT"),
+            "setupMode": p3_receipt.get("SETUPMODE"),
+            "lockdown": p3_receipt.get("LOCKDOWN"),
         }
         results["phases"]["efi_rollback"] = {
             "status": "PASS" if rb_receipt["RC"] == "0" else "FAIL",

@@ -62,8 +62,12 @@ GASLUX_OWNED_EFI_OWNER_FILE = f"{GASLUX_OWNED_EFI_DIR}/.libertix-owner"
 # Verified against Nobara-44-Desktop-2026-12-11.iso (SHA-256 pinned in NOBARA.md).
 NOBARA_PINNED_ISO_NAME = "Nobara-44-Desktop-2026-12-11.iso"
 NOBARA_PINNED_ISO_SIZE_BYTES = 8328697856
-NOBARA_PINNED_ISO_SHA256 = "a52d86db184c71b3ad8e407ee26019b12af4866f00691668213ad8c13d7542af"
-NOBARA_PINNED_ISO_URL = f"https://nobara-images.nobaraproject.org/{NOBARA_PINNED_ISO_NAME}"
+NOBARA_PINNED_ISO_SHA256 = (
+    "a52d86db184c71b3ad8e407ee26019b12af4866f00691668213ad8c13d7542af"
+)
+NOBARA_PINNED_ISO_URL = (
+    f"https://nobara-images.nobaraproject.org/{NOBARA_PINNED_ISO_NAME}"
+)
 NOBARA_PINNED_CHECKSUM_URL = f"{NOBARA_PINNED_ISO_URL}.sha256sum"
 NOBARA_PINNED_VOLUME_LABEL = "Nobara-44"
 # Nobara publishes a .sha256sum file over HTTPS; no detached ISO .asc signature is published.
@@ -101,7 +105,9 @@ def _load_uefi_bootentries_module():
     if _BOOTENTRIES_MODULE is not None:
         return _BOOTENTRIES_MODULE
     module_path = Path(__file__).resolve().with_name("libertix-uefi-bootentries.py")
-    spec = importlib.util.spec_from_file_location("libertix_uefi_bootentries", module_path)
+    spec = importlib.util.spec_from_file_location(
+        "libertix_uefi_bootentries", module_path
+    )
     if spec is None or spec.loader is None:
         raise ProbeRefusal("Cannot load libertix-uefi-bootentries.py")
     module = importlib.util.module_from_spec(spec)
@@ -120,6 +126,9 @@ def validate_nobara_geometry(
     ram_mib: int = 4096,
     disk_gib: int = 64,
     shrink_geometry=None,
+    secure_boot_observation=None,
+    secure_boot_binding=None,
+    secure_boot_host_report=None,
 ) -> dict:
     """Validate Calamares partition entries against Gaslux's Nobara contract.
 
@@ -153,7 +162,9 @@ def validate_nobara_geometry(
                 raise ProbeRefusal("duplicate /boot/efi mountPoint")
             esp_entry = entry
         elif mount_point is not None:
-            raise ProbeRefusal(f"unsupported mountPoint for Nobara transaction: {mount_point!r}")
+            raise ProbeRefusal(
+                f"unsupported mountPoint for Nobara transaction: {mount_point!r}"
+            )
 
     if root_entry is None:
         raise ProbeRefusal("missing root mountPoint '/'")
@@ -184,8 +195,11 @@ def validate_nobara_geometry(
             root_uuid=root_entry.get("uuid"),
             esp_uuid=esp_uuid,
             shrink_geometry=shrink_geometry,
+            secure_boot_observation=secure_boot_observation,
+            secure_boot_binding=secure_boot_binding,
+            secure_boot_host_report=secure_boot_host_report,
         )
-    except ProvisioningContractError as exc:
+    except (ProvisioningContractError, ValueError) as exc:
         raise ProbeRefusal(str(exc)) from exc
 
     return {
@@ -210,7 +224,8 @@ def grub_esp_stub_config(root_uuid: str) -> str:
     """Return the EFI GRUB stub targeting the single ext4 root UUID."""
     if (
         not isinstance(root_uuid, str)
-        or re.fullmatch(r"[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}", root_uuid) is None
+        or re.fullmatch(r"[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}", root_uuid)
+        is None
     ):
         raise ProbeRefusal("invalid root UUID for GRUB stub")
     return (
@@ -244,7 +259,9 @@ def format_owned_efi_marker(
     loader_path: str = GASLUX_BOOT_LOADER,
 ) -> str:
     """Format the 5-line ``.libertix-owner`` file matching ``libertix-uefi-adapter.sh``."""
-    if not isinstance(recovery_run_id, str) or not _RUN_ID_RE.fullmatch(recovery_run_id):
+    if not isinstance(recovery_run_id, str) or not _RUN_ID_RE.fullmatch(
+        recovery_run_id
+    ):
         raise ProbeRefusal("recovery_run_id must be 32 lowercase hex characters")
     if not isinstance(bootnum, str) or not _BOOTNUM_RE.fullmatch(bootnum):
         raise ProbeRefusal("bootnum must be a 4-digit hex UEFI boot number")
@@ -275,7 +292,9 @@ def plan_nobara_efi_nvram_delegation(
     number, GUID, description, and loader path. Blocks any direct Calamares
     ``efibootmgr`` mutation or ``installEFIFallback`` request.
     """
-    if not isinstance(recovery_run_id, str) or not _RUN_ID_RE.fullmatch(recovery_run_id):
+    if not isinstance(recovery_run_id, str) or not _RUN_ID_RE.fullmatch(
+        recovery_run_id
+    ):
         raise ProbeRefusal("recovery_run_id must be 32 lowercase hex characters")
     if type(esp_partition_number) is not int or esp_partition_number <= 0:
         raise ProbeRefusal("esp_partition_number must be a positive integer")
@@ -310,7 +329,9 @@ def plan_nobara_efi_nvram_delegation(
         "verify_owned_efi_dir_marker",
         "stage_owned_efi_grub_cfg",
         "ensure_windows_bootentry_for_current_esp",
-        "set_owned_bootentry_first" if owned_entries else "create_and_prioritize_owned_bootentry",
+        "set_owned_bootentry_first"
+        if owned_entries
+        else "create_and_prioritize_owned_bootentry",
         "write_owned_efi_marker",
         "clear_bootnext",
     ]
@@ -394,7 +415,10 @@ def verify_nobara_calamares_iso_files(rootfs: Path) -> dict:
 
 def verify_nobara_premounted_target(mounts: list[dict], geometry_plan: dict) -> dict:
     """Fail closed unless Gaslux-prepared / and /boot/efi are mounted read-write."""
-    if not isinstance(geometry_plan, dict) or geometry_plan.get("distributionId") != "nobara":
+    if (
+        not isinstance(geometry_plan, dict)
+        or geometry_plan.get("distributionId") != "nobara"
+    ):
         raise ProbeRefusal("geometry_plan must come from validate_nobara_geometry")
     if not isinstance(mounts, list) or not mounts:
         raise ProbeRefusal("mounts must be a non-empty list")
@@ -405,7 +429,9 @@ def verify_nobara_premounted_target(mounts: list[dict], geometry_plan: dict) -> 
             raise ProbeRefusal("mount entry must be a dict")
         mp = entry.get("mountPoint")
         if mp == "/boot":
-            raise ProbeRefusal("Separate /boot mount is forbidden for Nobara single-root geometry")
+            raise ProbeRefusal(
+                "Separate /boot mount is forbidden for Nobara single-root geometry"
+            )
         if mp not in {"/", "/boot/efi"}:
             raise ProbeRefusal(f"Unexpected target mountPoint: {mp!r}")
         if mp in seen:
@@ -432,7 +458,9 @@ def verify_nobara_premounted_target(mounts: list[dict], geometry_plan: dict) -> 
             "writeAuthorized": False,
         }
     if "/" not in seen or "/boot/efi" not in seen:
-        raise ProbeRefusal("Both '/' and '/boot/efi' must be premounted before Calamares unpackfs")
+        raise ProbeRefusal(
+            "Both '/' and '/boot/efi' must be premounted before Calamares unpackfs"
+        )
 
     root_m = seen["/"]
     esp_m = seen["/boot/efi"]
@@ -442,7 +470,9 @@ def verify_nobara_premounted_target(mounts: list[dict], geometry_plan: dict) -> 
         esp_m.get("fs") not in {"vfat", "fat", "fat32"}
         or esp_m.get("uuid") != geometry_plan["espUuid"]
     ):
-        raise ProbeRefusal("Premounted '/boot/efi' does not match validated FAT ESP UUID")
+        raise ProbeRefusal(
+            "Premounted '/boot/efi' does not match validated FAT ESP UUID"
+        )
 
     return {
         "distributionId": "nobara",
@@ -569,11 +599,15 @@ def plan_nobara_update_persistence(
     """Verify Nobara kernel/GRUB update persistence without NVRAM hijacking."""
     expected_stub = grub_esp_stub_config(root_uuid)
     if efi_stub_text != expected_stub:
-        raise ProbeRefusal("EFI/Libertix/grub.cfg stub drifted from transaction root UUID")
+        raise ProbeRefusal(
+            "EFI/Libertix/grub.cfg stub drifted from transaction root UUID"
+        )
     if not isinstance(grub_cfg_text, str) or (
         "blscfg" not in grub_cfg_text and "linux" not in grub_cfg_text
     ):
-        raise ProbeRefusal("/boot/grub2/grub.cfg missing valid kernel/BLS boot configuration")
+        raise ProbeRefusal(
+            "/boot/grub2/grub.cfg missing valid kernel/BLS boot configuration"
+        )
     if "EFI/fedora/grub.cfg" in grub_cfg_text:
         raise ProbeRefusal("Unexpected reference to unowned EFI/fedora/grub.cfg")
 
@@ -638,7 +672,9 @@ def plan_nobara_rollback(
         partition_guid=esp_partition_guid.lower(),
     )
     if require_windows_entry and not windows_entries:
-        raise ProbeRefusal("Refusing rollback when Windows Boot Manager entry is missing")
+        raise ProbeRefusal(
+            "Refusing rollback when Windows Boot Manager entry is missing"
+        )
     return {
         "distributionId": "nobara",
         "recoveryRunId": recovery_run_id,
@@ -701,7 +737,9 @@ def compute_restored_boot_order(
 ) -> tuple[str, ...]:
     """Strip owned Gaslux boot entries and place Windows Boot Manager first."""
     if type(current_order) is not list or not current_order:
-        raise ProbeRefusal("current_order must be a non-empty list of UEFI boot numbers")
+        raise ProbeRefusal(
+            "current_order must be a non-empty list of UEFI boot numbers"
+        )
     if type(remove_bootnums) is not set:
         raise ProbeRefusal("remove_bootnums must be a set")
     if type(windows_bootnum) is not str or not _BOOTNUM_RE.fullmatch(windows_bootnum):
@@ -754,7 +792,9 @@ def verify_nobara_iso_provenance(
         or sha256.lower() != NOBARA_PINNED_ISO_SHA256
     ):
         raise ProbeRefusal("Nobara ISO SHA-256 does not match pinned release metadata")
-    effective_checksum_url = NOBARA_PINNED_CHECKSUM_URL if checksum_url is None else checksum_url
+    effective_checksum_url = (
+        NOBARA_PINNED_CHECKSUM_URL if checksum_url is None else checksum_url
+    )
     if effective_checksum_url != NOBARA_PINNED_CHECKSUM_URL:
         raise ProbeRefusal(
             f"Unpinned Nobara checksum URL: expected {NOBARA_PINNED_CHECKSUM_URL!r}, "
@@ -850,7 +890,9 @@ def verify_nobara_rpm_gpg_policy(rootfs: Path) -> dict:
             raise ProbeRefusal(f"Invalid or symlinked repo file: {repo_file.name}")
         section: str | None = None
         sections: dict[str, dict[str, str]] = {}
-        for raw_line in repo_file.read_text(encoding="utf-8", errors="replace").splitlines():
+        for raw_line in repo_file.read_text(
+            encoding="utf-8", errors="replace"
+        ).splitlines():
             line = _strip_ini_comment(raw_line)
             if not line:
                 continue
@@ -931,21 +973,29 @@ def verify_nobara_package_update_delta(
     if type(repo_offline) is not bool:
         raise ProbeRefusal("repo_offline must be a bool")
     if repo_offline:
-        raise ProbeRefusal("Package update ran offline; cannot verify a real upstream update")
+        raise ProbeRefusal(
+            "Package update ran offline; cannot verify a real upstream update"
+        )
     if type(update_status) is not str or update_status != "PASS_VERSION_CHANGED":
         raise ProbeRefusal(
             f"Package update did not prove a real version change (status={update_status!r})"
         )
     if gpg_verified is not True:
-        raise ProbeRefusal("Package update refused without explicit RPM GPG verification")
+        raise ProbeRefusal(
+            "Package update refused without explicit RPM GPG verification"
+        )
 
     changed_packages: list[dict[str, str]] = []
     if updated_packages is not None:
         if type(updated_packages) is not list:
-            raise ProbeRefusal("updated_packages must be a list of (name, before, after) tuples")
+            raise ProbeRefusal(
+                "updated_packages must be a list of (name, before, after) tuples"
+            )
         for item in updated_packages:
             if type(item) is not tuple or len(item) != 3:
-                raise ProbeRefusal("Each updated_packages item must be (name, before, after)")
+                raise ProbeRefusal(
+                    "Each updated_packages item must be (name, before, after)"
+                )
             name, before_v, after_v = item
             if type(name) is not str or not name.strip():
                 raise ProbeRefusal(f"Invalid updated package name: {name!r}")
@@ -1027,17 +1077,28 @@ def plan_nobara_full_uninstall(
     ):
         if type(num) is not int or num <= 0:
             raise ProbeRefusal(f"{label} must be a positive integer")
-    protected = {esp_partition_number, windows_partition_number, recovery_partition_number}
+    protected = {
+        esp_partition_number,
+        windows_partition_number,
+        recovery_partition_number,
+    }
     if root_partition_number in protected:
-        raise ProbeRefusal(f"Refusing to uninstall protected partition {root_partition_number}")
+        raise ProbeRefusal(
+            f"Refusing to uninstall protected partition {root_partition_number}"
+        )
     if type(root_partition_mounted) is not bool or root_partition_mounted is not False:
         raise ProbeRefusal("Refusing to remove a mounted Nobara root partition")
     if (
         type(root_partition_extent_matches_plan) is not bool
         or root_partition_extent_matches_plan is not True
     ):
-        raise ProbeRefusal("Nobara root partition extent does not match installation plan")
-    if type(windows_boot_manager_present) is not bool or windows_boot_manager_present is not True:
+        raise ProbeRefusal(
+            "Nobara root partition extent does not match installation plan"
+        )
+    if (
+        type(windows_boot_manager_present) is not bool
+        or windows_boot_manager_present is not True
+    ):
         raise ProbeRefusal("Windows Boot Manager binary missing on ESP")
     if type(windows_bcd_present) is not bool or windows_bcd_present is not True:
         raise ProbeRefusal("Windows BCD store missing on ESP")
@@ -1103,8 +1164,12 @@ def verify_nobara_esp_nvram_rollback(
     windows_bcd_sha256_after: str,
 ) -> dict:
     """Verify post-rollback ESP/NVRAM state without asserting root-partition removal."""
-    if type(deleted_owned_bootnum) is not str or not _BOOTNUM_RE.fullmatch(deleted_owned_bootnum):
-        raise ProbeRefusal("deleted_owned_bootnum must be a 4-digit hex UEFI boot number")
+    if type(deleted_owned_bootnum) is not str or not _BOOTNUM_RE.fullmatch(
+        deleted_owned_bootnum
+    ):
+        raise ProbeRefusal(
+            "deleted_owned_bootnum must be a 4-digit hex UEFI boot number"
+        )
     deleted = deleted_owned_bootnum.upper()
     if type(esp_partition_number) is not int or esp_partition_number <= 0:
         raise ProbeRefusal("esp_partition_number must be a positive integer")
@@ -1115,7 +1180,9 @@ def verify_nobara_esp_nvram_rollback(
     if type(owned_efi_dir_exists) is not bool or owned_efi_dir_exists is not False:
         raise ProbeRefusal("EFI/Libertix directory still exists after uninstall")
     if type(temp_efi_dir_exists) is not bool or temp_efi_dir_exists is not False:
-        raise ProbeRefusal("EFI/LibertixInstaller directory still exists after uninstall")
+        raise ProbeRefusal(
+            "EFI/LibertixInstaller directory still exists after uninstall"
+        )
 
     bootentries = _load_uefi_bootentries_module()
     remaining_owned = bootentries.find_matching_boot_numbers(
@@ -1146,7 +1213,9 @@ def verify_nobara_esp_nvram_rollback(
     if deleted in boot_order:
         raise ProbeRefusal(f"Deleted owned bootnum {deleted} still listed in BootOrder")
     if boot_order[0] not in windows_entries:
-        raise ProbeRefusal("Windows Boot Manager is not first in BootOrder after uninstall")
+        raise ProbeRefusal(
+            "Windows Boot Manager is not first in BootOrder after uninstall"
+        )
 
     for label, before, after in (
         ("bootmgfw.efi", windows_bootmgfw_sha256_before, windows_bootmgfw_sha256_after),
@@ -1203,7 +1272,10 @@ def verify_nobara_full_uninstall(
         windows_bcd_sha256_before=windows_bcd_sha256_before,
         windows_bcd_sha256_after=windows_bcd_sha256_after,
     )
-    if type(root_partition_still_exists) is not bool or root_partition_still_exists is not False:
+    if (
+        type(root_partition_still_exists) is not bool
+        or root_partition_still_exists is not False
+    ):
         raise ProbeRefusal("Nobara root partition still exists after uninstall")
     if (
         type(esp_partition_extent_preserved) is not bool

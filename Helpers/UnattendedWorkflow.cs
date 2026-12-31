@@ -157,6 +157,7 @@ namespace Libertix.Helpers
     {
         // VNC capture retries can exceed 45 seconds before the controller can acknowledge.
         private const int AcknowledgementTimeoutSeconds = 180;
+        private const string InstallationStartAckSuffix = ".installation-started-ack.json";
         private const int TransactionIdLength = 32;
         private const int CheckpointIdLength = 64;
         private static readonly object Sync = new object();
@@ -458,6 +459,8 @@ namespace Libertix.Helpers
                 return null;
             AcknowledgementResult result =
                 await waiter.WaitAsync(requireConsent: false).ConfigureAwait(true);
+            if (stage == "installation-started")
+                waiter.TryPublishInstallationStartAcknowledged();
             return result.CheckpointId;
         }
 
@@ -526,6 +529,28 @@ namespace Libertix.Helpers
                         ? "The unattended controller did not authorize the destructive operation for stage "
                         : "The unattended controller did not acknowledge stage ") + _stage +
                     " for transaction " + TransactionId + ".");
+            }
+
+            internal void TryPublishInstallationStartAcknowledged()
+            {
+                try
+                {
+                    AtomicJsonFile.Write(
+                        _options.StatusPath + InstallationStartAckSuffix,
+                        JsonSerializer.Serialize(new
+                        {
+                            schemaVersion = 1,
+                            sequence = _sequence,
+                            transactionId = TransactionId
+                        }));
+                }
+                catch (IOException)
+                {
+                    // This diagnostic must not be required to proceed after a valid ACK.
+                }
+                catch (UnauthorizedAccessException)
+                {
+                }
             }
         }
 
@@ -671,6 +696,7 @@ namespace Libertix.Helpers
 
             DeleteCoordinationFile(options.StatusPath);
             DeleteCoordinationFile(options.AcknowledgementPath);
+            DeleteCoordinationFile(options.StatusPath + InstallationStartAckSuffix);
             lock (Sync)
             {
                 _transactionId = null;

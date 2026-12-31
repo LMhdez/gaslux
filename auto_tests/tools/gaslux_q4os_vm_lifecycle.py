@@ -14,10 +14,13 @@ Executes:
 from __future__ import annotations
 
 import argparse
+import base64
+import binascii
 import hashlib
 import json
 import os
 import re
+import secrets
 import select
 import shutil
 import subprocess
@@ -57,7 +60,12 @@ def _sha256_file(path: Path) -> str:
     return h.hexdigest()
 
 
-def _find_ovmf() -> tuple[Path, Path]:
+def _find_ovmf(ovmf_dir: Path | None = None) -> tuple[Path, Path]:
+    if ovmf_dir is not None:
+        pinned = (ovmf_dir / "OVMF_CODE_4M.secboot.fd", ovmf_dir / "OVMF_VARS_4M.fd")
+        if pinned[0].is_file() and pinned[1].is_file():
+            return pinned
+        raise SystemExit(f"pinned lab OVMF missing in {ovmf_dir}")
     for c, v in (
         (Path("/usr/share/OVMF/OVMF_CODE_4M.secboot.fd"), Path("/usr/share/OVMF/OVMF_VARS_4M.fd")),
         (Path("/usr/share/OVMF/OVMF_CODE_4M.fd"), Path("/usr/share/OVMF/OVMF_VARS_4M.fd")),
@@ -66,6 +74,21 @@ def _find_ovmf() -> tuple[Path, Path]:
         if c.is_file() and v.is_file():
             return c, v
     raise SystemExit("OVMF firmware not installed")
+
+
+def _find_secure_vars(ovmf_dir: Path | None = None) -> Path:
+    if ovmf_dir is not None:
+        pinned = ovmf_dir / "OVMF_VARS_4M.ms.fd"
+        if pinned.is_file():
+            return pinned
+        raise SystemExit(f"pinned lab OVMF Microsoft VARS missing in {ovmf_dir}")
+    for candidate in (
+        Path("/usr/share/OVMF/OVMF_VARS_4M.ms.fd"),
+        Path("/usr/share/OVMF/OVMF_VARS.ms.fd"),
+    ):
+        if candidate.is_file():
+            return candidate
+    raise SystemExit("OVMF Microsoft Secure Boot variable template not installed")
 
 
 def _crypt_sha512(password: str) -> str:
@@ -153,6 +176,557 @@ class SerialConsole:
             self._log.close()
 
 
+BASELINE_KERNEL_PACKAGE = "linux-image-cloud-amd64"
+BASELINE_KERNEL_VERSION_RE = re.compile(r"^[0-9][0-9A-Za-z.+~]*-[0-9A-Za-z.+~]+$")
+BASELINE_PIN_PATH = "/mnt/target/etc/apt/preferences.d/99-gaslux-lab-baseline"
+_TARGET_APT_UPDATE = "env DEBIAN_FRONTEND=noninteractive chroot /mnt/target apt-get update"
+BASELINE_GRUB_OVERRIDE = "/etc/default/grub.d/99-gaslux-lab-baseline.cfg"
+# Lab-only: select the pinned cloud kernel by its generated GRUB menuentry id (never by
+# index), prove grub.cfg carries it, and report the selected ABI.
+_LAB_SELECT_BASELINE_GRUB = (
+    "lab_select_baseline_grub() {\n"
+    "  local abi sub entry cfg=/mnt/target/boot/grub/grub.cfg\n"
+    f"  abi=\"$(chroot /mnt/target dpkg-query -W -f='${{Depends}}' {BASELINE_KERNEL_PACKAGE} "
+    "| grep -oE 'linux-image-[^ ,(|]+' | head -n1)\"\n"
+    "  abi=\"${abi#linux-image-}\"\n"
+    "  [ -n \"$abi\" ] && [ -f \"/mnt/target/boot/vmlinuz-$abi\" ] || return 1\n"
+    "  case \"$abi\" in \"${GASLUX_LAB_BASELINE_KERNEL%%-*}+\"*-cloud-amd64) ;; *) return 1 ;; esac\n"
+    "  sub=\"$(grep -oE \"'gnulinux-advanced-[^']+'\" \"$cfg\" | tr -d \"'\" | sort -u)\"\n"
+    "  [ -n \"$sub\" ] && [ \"$(printf '%s\\n' \"$sub\" | wc -l)\" -eq 1 ] || return 1\n"
+    "  entry=\"gnulinux-${abi}-advanced-${sub#gnulinux-advanced-}\"\n"
+    "  [ \"$(grep -cF \"'$entry'\" \"$cfg\")\" -eq 1 ] || return 1\n"
+    "  mkdir -p /mnt/target/etc/default/grub.d\n"
+    f"  printf 'GRUB_DEFAULT=\"%s>%s\"\\n' \"$sub\" \"$entry\" > '/mnt/target{BASELINE_GRUB_OVERRIDE}'\n"
+    "  chroot /mnt/target update-grub || return 1\n"
+    "  grep -qF \"set default=\\\"$sub>$entry\\\"\" \"$cfg\" || return 1\n"
+    "  echo \"GASLUX_RECEIPT_INSTALL_BASELINE_ABI=$abi\"\n"
+    "  echo \"GASLUX_RECEIPT_INSTALL_BASELINE_GRUB_ENTRY=$entry\"\n"
+    "}\n"
+)
+
+
+def validate_baseline_kernel_version(version: str | None) -> str | None:
+    if version is None:
+        return None
+    if not isinstance(version, str) or not BASELINE_KERNEL_VERSION_RE.fullmatch(version):
+        raise LifecycleError(f"Invalid lab baseline kernel version: {version!r}")
+    return version
+
+
+def _phase1_install_script(run_id: str, password_hash: str, baseline_kernel_version: str | None = None) -> str:
+    """Return the lab seed script that drives the shared Q4OS installer.
+
+    With ``baseline_kernel_version`` the lab (never the shared installer) pins
+    ``linux-image-cloud-amd64`` inside the disposable target immediately before
+    the installer's own ``apt-get update`` so the signed kernel install resolves
+    to an older authenticated Debian version, then verifies it and removes the
+    pin so the later in-guest update sees the ordinary archive state. It also
+    writes a lab-only GRUB_DEFAULT override naming the baseline kernel's generated
+    menuentry id, because GRUB would otherwise boot the newer live generic kernel;
+    the in-guest update step removes that override before the update reboot.
+    """
+    baseline = validate_baseline_kernel_version(baseline_kernel_version)
+    if baseline is None:
+        run_logged = "run_logged() { echo \"+ $*\"; \"$@\"; }\n"
+        post_install = ""
+    else:
+        run_logged = (
+            f"GASLUX_LAB_BASELINE_KERNEL='{baseline}'\n"
+            + _LAB_SELECT_BASELINE_GRUB
+            + 
+            "run_logged() {\n"
+            "  echo \"+ $*\"\n"
+            f"  if [ \"$*\" = '{_TARGET_APT_UPDATE}' ]; then\n"
+            "    mkdir -p /mnt/target/etc/apt/preferences.d\n"
+            f"    printf 'Package: {BASELINE_KERNEL_PACKAGE}\\nPin: version %s\\nPin-Priority: 1001\\n' "
+            f"\"$GASLUX_LAB_BASELINE_KERNEL\" > '{BASELINE_PIN_PATH}'\n"
+            "  fi\n"
+            "  \"$@\"\n"
+            "}\n"
+        )
+        post_install = (
+            "if [ \"$rc\" -eq 0 ]; then\n"
+            "  installed_baseline=\"$(chroot /mnt/target dpkg-query -W -f='${Version}' "
+            f"{BASELINE_KERNEL_PACKAGE} 2>/dev/null || echo none)\"\n"
+            "  echo \"GASLUX_RECEIPT_INSTALL_BASELINE_PKG=$installed_baseline\"\n"
+            f"  if [ ! -f '{BASELINE_PIN_PATH}' ] || "
+            "[ \"$installed_baseline\" != \"$GASLUX_LAB_BASELINE_KERNEL\" ]; then\n"
+            "    echo 'GASLUX_LAB_BASELINE_ERROR=baseline kernel not installed' >&2\n"
+            "    rc=1\n"
+            "  elif ! lab_select_baseline_grub; then\n"
+            "    echo 'GASLUX_LAB_BASELINE_ERROR=baseline GRUB entry not selected' >&2\n"
+            "    rc=1\n"
+            "  fi\n"
+            "fi\n"
+            f"rm -f '{BASELINE_PIN_PATH}'\n"
+            f"if [ -e '{BASELINE_PIN_PATH}' ]; then rc=1; fi\n"
+        )
+    return (
+        "#!/bin/bash\nset -Eeuo pipefail\n"
+        "export GASLUX_LIB_DIR=/usr/local/lib/libertix\n"
+        "mkdir -p \"$GASLUX_LIB_DIR\"\n"
+        "cp -rf /mnt/seed/live/* \"$GASLUX_LIB_DIR/\"\n"
+        "chmod +x \"$GASLUX_LIB_DIR\"/*.sh \"$GASLUX_LIB_DIR\"/*.py\n"
+        "export GASLUX_DISPOSABLE_VM=I_ACCEPT_DISPOSABLE_VM_ONLY\n"
+        "export GASLUX_Q4OS_SERIAL_CONSOLE=1\n"
+        "export GASLUX_Q4OS_SIGNED_CHAIN=true\n"
+        "export LIBERTIX_FIRMWARE_MODE=uefi\n"
+        "export SECURE_BOOT_ENABLED=false\n"
+        f"export RECOVERY_RUN_ID='{run_id}'\n"
+        f"export USERNAME='{TEST_USER}'\n"
+        f"export COMPUTER_NAME='{TEST_HOSTNAME}'\n"
+        f"export PASSWORD_HASH='{password_hash}'\n"
+        "export NEW_PART=\"$(blkid -L GASLUX_Q4OS)\"\n"
+        "export ESP_PART=\"$(blkid -L ESP)\"\n"
+        "export WINDOWS_DISK=\"/dev/$(lsblk -dnro PKNAME \"$ESP_PART\" | head -n1)\"\n"
+        + run_logged
+        + "find_esp_partition() { printf '%s\\n' \"$ESP_PART\"; }\n"
+        "partition_number() { lsblk -dnro PARTN \"$1\"; }\n"
+        "source \"$GASLUX_LIB_DIR/gaslux-q4os-install.sh\"\n"
+        "set +e\n"
+        "( install_q4os_target_and_bootloader_or_die )\n"
+        "rc=$?\n"
+        "set -e\n"
+        + post_install
+        + "if [ \"$rc\" -eq 0 ]; then\n"
+        "  mkdir -p /mnt/target/usr/local/lib/libertix /mnt/target/usr/local/bin\n"
+        "  cp -rf \"$GASLUX_LIB_DIR\"/* /mnt/target/usr/local/lib/libertix/\n"
+        "  cp \"$GASLUX_LIB_DIR/gaslux-q4os-install.sh\" /mnt/target/usr/local/bin/gaslux-q4os-install.sh\n"
+        "  chmod +x /mnt/target/usr/local/bin/gaslux-q4os-install.sh\n"
+        "fi\n"
+        "echo \"GASLUX_RECEIPT_INSTALL_RC=$rc\"\n"
+        "exit \"$rc\"\n"
+    )
+
+
+def check_baseline_first_boot(baseline_kernel_version: str | None, install: dict, first_boot: dict) -> None:
+    """Fail closed unless the installed target actually ran the selected baseline ABI."""
+    if baseline_kernel_version is None:
+        return
+    abi = install.get("BASELINE_ABI")
+    if not abi or not abi.startswith(baseline_kernel_version.split("-", 1)[0] + "+"):
+        raise LifecycleError(f"Lab baseline GRUB entry was not selected: {install!r}")
+    if first_boot.get("KERNEL") != abi:
+        raise LifecycleError(f"First boot ran {first_boot.get('KERNEL')!r}, not baseline ABI {abi!r}")
+
+
+def check_baseline_update(baseline_kernel_version: str | None, install: dict, update: dict) -> None:
+    """Fail closed unless the running baseline was upgraded by APT with the override cleared."""
+    if baseline_kernel_version is None:
+        return
+    if install.get("BASELINE_PKG") != baseline_kernel_version:
+        raise LifecycleError(f"Lab baseline kernel not installed: {install!r}")
+    if update.get("PKG_BEFORE") != baseline_kernel_version:
+        raise LifecycleError(f"Installed target did not start at lab baseline: {update!r}")
+    if update.get("PKG_AFTER") in (None, "", "none", baseline_kernel_version):
+        raise LifecycleError(f"APT did not upgrade the lab baseline kernel: {update!r}")
+    if update.get("KERNEL_BEFORE") != install.get("BASELINE_ABI"):
+        raise LifecycleError(f"Update did not start from the running baseline ABI: {update!r}")
+    expected = update.get("EXPECTED_ABI_AFTER")
+    if expected in (None, "", "none", install.get("BASELINE_ABI")):
+        raise LifecycleError(f"APT update did not install a new kernel ABI: {update!r}")
+    if update.get("OVERRIDE_CLEARED") != "1":
+        raise LifecycleError(f"Lab GRUB baseline override was not cleared before reboot: {update!r}")
+
+
+def check_baseline_post_update(baseline_kernel_version: str | None, update: dict, post: dict) -> None:
+    """An installed package is not a booted kernel: require the updated ABI to be running."""
+    if baseline_kernel_version is None:
+        return
+    if post.get("KERNEL") != update.get("EXPECTED_ABI_AFTER"):
+        raise LifecycleError(
+            f"Post-update boot ran {post.get('KERNEL')!r}, not updated ABI {update.get('EXPECTED_ABI_AFTER')!r}"
+        )
+
+
+CANDIDATE_HEAD_RE = re.compile(r"^[0-9a-f]{40}$")
+SB_OBSERVATION_GUEST_PATH = "/root/gaslux-sb-observation.json"
+_SB_OBS_BEGIN = "GASLUX_SB_OBSERVATION_BEGIN"
+_SB_OBS_END = "GASLUX_SB_OBSERVATION_END"
+_SB_OBS_SHA_PREFIX = "GASLUX_SB_OBSERVATION_SHA256="
+_BASE64_LINE_RE = re.compile(r"^[A-Za-z0-9+/]+={0,2}$")
+
+
+def secure_boot_observation_guest_command(
+    *, candidate_sha256: str, media_sha256: str, firmware_config_sha256: str, transaction_id: str
+) -> str:
+    """Guest command: run the existing observer, then stream its JSON over serial.
+
+    Markers are printed with ``printf '%s_%s'`` so the echoed command line never
+    contains a literal marker. The guest output is untrusted; the host checks the
+    streamed SHA-256 and then binds the bytes it received.
+    """
+    for label, value in (
+        ("candidate", candidate_sha256),
+        ("media", media_sha256),
+        ("firmware", firmware_config_sha256),
+    ):
+        if not re.fullmatch(r"[0-9a-f]{64}", value or ""):
+            raise LifecycleError(f"invalid {label} SHA-256 for Secure Boot observation")
+    if not re.fullmatch(r"[0-9a-f]{32}", transaction_id or ""):
+        raise LifecycleError("invalid transaction id for Secure Boot observation")
+    out = SB_OBSERVATION_GUEST_PATH
+    return (
+        "dmesg -n 1; "
+        "apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq "
+        "--no-install-recommends sbsigntool mokutil >/dev/null; "
+        f"rm -f {out}; "
+        "python3 /usr/local/lib/libertix/gaslux_secure_boot_observer.py observe "
+        "--distribution q4os --esp /boot/efi "
+        "--shim /boot/efi/EFI/Gaslux-Q4OS/shimx64.efi "
+        "--grub /boot/efi/EFI/Gaslux-Q4OS/grubx64.efi "
+        "--mok-manager /boot/efi/EFI/Gaslux-Q4OS/mmx64.efi "
+        "--kernel \"/boot/vmlinuz-$(uname -r)\" "
+        f"--candidate-sha256 {candidate_sha256} --media-sha256 {media_sha256} "
+        f"--firmware-config-sha256 {firmware_config_sha256} --transaction-id {transaction_id} "
+        f"--output {out}; obs_rc=$?; "
+        f"printf '%s_%s\\n' GASLUX_SB_OBSERVATION BEGIN; base64 -w 76 {out}; "
+        f"printf '%s_%s\\n' GASLUX_SB_OBSERVATION END; "
+        f"echo \"GASLUX_SB_OBSERVATION_SHA256=$(sha256sum {out} | cut -d' ' -f1)\"; "
+        "echo \"GASLUX_RECEIPT_SB_OBSERVATION_RC=$obs_rc\""
+    )
+
+
+def extract_guest_observation(serial_text: str) -> bytes:
+    """Return the observation bytes streamed by the guest, fail closed on any noise."""
+    lines = [line.strip() for line in serial_text.replace("\r", "").splitlines()]
+    if lines.count(_SB_OBS_BEGIN) != 1 or lines.count(_SB_OBS_END) != 1:
+        raise LifecycleError("guest Secure Boot observation markers missing or repeated")
+    begin, end = lines.index(_SB_OBS_BEGIN), lines.index(_SB_OBS_END)
+    body = lines[begin + 1 : end]
+    if not body or not all(_BASE64_LINE_RE.fullmatch(line) for line in body):
+        raise LifecycleError("guest Secure Boot observation stream is empty or corrupted")
+    digests = [
+        line[len(_SB_OBS_SHA_PREFIX) :]
+        for line in lines[end + 1 :]
+        if re.fullmatch(re.escape(_SB_OBS_SHA_PREFIX) + r"[0-9a-f]{64}", line)
+    ]
+    if len(digests) != 1:
+        raise LifecycleError("guest Secure Boot observation digest missing")
+    try:
+        data = base64.b64decode("".join(body), validate=True)
+    except binascii.Error as exc:
+        raise LifecycleError("guest Secure Boot observation is not valid base64") from exc
+    if hashlib.sha256(data).hexdigest() != digests[0]:
+        raise LifecycleError("guest Secure Boot observation digest mismatch")
+    return data
+
+
+def export_secure_boot_observation_binding(
+    observation_path: Path,
+    *,
+    candidate_head: str,
+    media_sha256: str,
+    ovmf_code_sha256: str,
+    ovmf_vars_template_sha256: str,
+    secure_boot_capable: bool,
+    transaction_id: str,
+) -> dict:
+    """Reuse the lifecycle runner's host-side binding export on the lab observation."""
+    import gaslux_vm_lifecycle_runner as runner
+
+    try:
+        return runner.secure_boot_observation_host_binding(
+            observation_path,
+            candidate_head=candidate_head,
+            media_sha256=media_sha256,
+            firmware="uefi-gpt",
+            ovmf_code_sha256=ovmf_code_sha256,
+            ovmf_vars_template_sha256=ovmf_vars_template_sha256,
+            secure_boot_capable=secure_boot_capable,
+            transaction_id=transaction_id,
+        )
+    except runner.HarnessError as exc:
+        raise LifecycleError(f"Secure Boot observation binding refused: {exc}") from exc
+
+
+def _bind_secure_boot_observation(
+    serial_text: str, evidence_dir: Path, identity: dict, *, media_sha256: str, first_boot: dict
+) -> dict:
+    _parse_receipt(serial_text, "SB_OBSERVATION")
+    raw = extract_guest_observation(serial_text)
+    observation_path = evidence_dir / "secure-boot-observation.json"
+    observation_path.write_bytes(raw)
+    binding = export_secure_boot_observation_binding(
+        observation_path,
+        candidate_head=identity["candidateHead"],
+        media_sha256=media_sha256,
+        ovmf_code_sha256=identity["ovmfCodeSha256"],
+        ovmf_vars_template_sha256=identity["ovmfVarsTemplateSha256"],
+        secure_boot_capable=identity["secureBootCapable"],
+        transaction_id=identity["transactionId"],
+    )
+    observation = json.loads(raw.decode("utf-8"))
+    if type(observation) is not dict:
+        raise LifecycleError("guest Secure Boot observation is not a JSON object")
+    measured_sb = observation.get("secureBootEnabled")
+    if measured_sb is not (first_boot.get("SECUREBOOT") == "1"):
+        raise LifecycleError(
+            f"Observer SecureBoot={measured_sb!r} contradicts first-boot efivar {first_boot.get('SECUREBOOT')!r}"
+        )
+    (evidence_dir / "secure-boot-observation-binding.json").write_text(
+        json.dumps(binding, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+    )
+    return {
+        "status": "PASS",
+        "retrievalBinding": "PASS",
+        "candidateHead": identity["candidateHead"],
+        "retrieval": "host-read QEMU serial stdout of the phase-2 VM; digest checked before binding",
+        "trust": "lab-transaction-id; not a product host_transaction_binding",
+        "guestMeasurement": "guest-reported SecureBoot/efivar values; transport is verified, "
+        "firmware enforcement is not (see secureBootEnforcement)",
+        "binding": binding,
+        "admission": probe_secure_boot_admission(observation, binding),
+        "observed": {
+            key: observation.get(key)
+            for key in (
+                "firmwareMode", "secureBootEnabled", "setupMode",
+                "artifactsVerified", "trustPreserved", "dbRevoked",
+            )
+        },
+    }
+
+
+def probe_secure_boot_admission(observation: dict, binding: dict) -> dict:
+    """Run the production verifier against this run's exported binding.
+
+    The lab has no product plan/state/ack, so the full verifier must refuse the
+    report (``owned_image_chain`` absent). Separately, the verifier's own
+    host-binding checks are applied to the exported binding with the lab
+    transaction as receipt, and its digest is recomputed independently.
+    """
+    import sys
+
+    if str(ASSETS_LIVE) not in sys.path:
+        sys.path.insert(0, str(ASSETS_LIVE))
+    import gaslux_secure_boot_compat as compat
+
+    lab_report = {
+        "schema": "gaslux-vm-lifecycle-receipt-v1",
+        "run_id": binding["transactionId"],
+        "secure_boot_observation_binding": binding,
+    }
+    try:
+        compat.verify_observation_evidence(observation, host_report=lab_report)
+    except compat.SecureBootObservationError as exc:
+        full = f"REJECTED: {exc}"
+    else:
+        raise LifecycleError("verifier admitted a lab report without a product transaction binding")
+    try:
+        compat.host_observation_binding(lab_report, {"recovery_run_id": binding["transactionId"]})
+    except compat.SecureBootObservationError as exc:
+        raise LifecycleError(f"verifier refused the exported binding: {exc}") from exc
+    if compat._canonical_sha256(observation) != binding["observationSha256"]:
+        raise LifecycleError("verifier digest contradicts the exported observationSha256")
+    guest_binding = observation["evidence"]["binding"] if type(observation.get("evidence")) is dict else None
+    if type(guest_binding) is not dict or any(
+        guest_binding.get(key) != binding[key]
+        for key in ("candidateSha256", "mediaSha256", "firmwareConfigurationSha256", "transactionId")
+    ):
+        raise LifecycleError("observation binding tuple contradicts the exported binding")
+    if observation.get("firmwareMode") not in ("unknown", binding["firmwareMode"]):
+        raise LifecycleError("observation firmware mode contradicts the host-launched firmware")
+    if observation.get("secureBootEnabled") is True and not binding["secureBootCapable"]:
+        raise LifecycleError("observation reports Secure Boot on a non-secboot host launch")
+    return {"fullVerifier": full, "bindingChecks": "PASS"}
+
+
+CONTROL_DISK_PCI_SLOT = 6
+# OVMF PlatformBmPrintScLib prints one line per boot-option event on the console:
+#   BdsDxe: loading Boot0001 "desc" from <path>
+#   BdsDxe: starting Boot0001 "desc" from <path>
+#   BdsDxe: failed to load Boot0001 "desc" from <path>: <status>[ -- rejected probably by Secure Boot]
+# The suffix is appended only for EFI_SECURITY_VIOLATION, or EFI_ACCESS_DENIED on load,
+# i.e. the image-verification refusal statuses.
+_BDS_EVENT_RE = re.compile(
+    r"BdsDxe: (?P<event>loading|starting|failed to load|failed to start) "
+    r"(?P<option>Boot[0-9A-Fa-f]{4}) \"[^\"\r\n]*\" from (?P<path>[^\r\n]+?)"
+    r"(?:: (?P<status>[A-Za-z ]+?)(?P<sb> -- rejected probably by Secure Boot)?)?\r?$",
+    re.MULTILINE,
+)
+_SB_REFUSAL_STATUSES = ("Security Violation", "Access Denied")
+
+
+def tamper_efi_binary(data: bytes) -> bytes:
+    """Flip one byte in the middle of a signed PE image (inside its hashed sections)."""
+    if len(data) < 4096 or data[:2] != b"MZ":
+        raise LifecycleError("control EFI binary is not a PE image")
+    mid = len(data) // 2
+    return data[:mid] + bytes([data[mid] ^ 0xFF]) + data[mid + 1 :]
+
+
+def control_disk_attempts(serial_text: str) -> list[dict]:
+    """Pair each firmware 'loading' event for the control-disk slot with its outcome.
+
+    An attempt's outcome is the next event for the same boot option and path:
+    'started', 'refused-by-secure-boot' (explicit firmware verification refusal),
+    'failed' (any other load/start error) or 'incomplete' (no outcome logged).
+    """
+    slot = f"Pci(0x{CONTROL_DISK_PCI_SLOT:X},0x0)".casefold()
+    attempts: list[dict] = []
+    open_attempt: dict | None = None
+    for m in _BDS_EVENT_RE.finditer(serial_text):
+        path = m.group("path").strip()
+        if slot not in path.casefold():
+            continue
+        event, option = m.group("event"), m.group("option").upper()
+        if event == "loading":
+            open_attempt = {"option": option, "path": path, "outcome": "incomplete", "status": None}
+            attempts.append(open_attempt)
+            continue
+        last = attempts[-1] if attempts else None
+        if (
+            event == "failed to start" and open_attempt is None and last is not None
+            and last["outcome"] == "started" and last["option"] == option and last["path"] == path
+        ):
+            # The image passed LoadImage verification and ran; its own exit status is recorded only.
+            last["startStatus"] = (m.group("status") or "").strip() or None
+            continue
+        if open_attempt is None or open_attempt["option"] != option or open_attempt["path"] != path:
+            # An outcome without its own loading event is not tied to an attempt.
+            attempts.append({"option": option, "path": path, "outcome": "untied", "status": m.group("status")})
+            open_attempt = None
+            continue
+        status = (m.group("status") or "").strip() or None
+        open_attempt["status"] = status
+        if event == "starting":
+            open_attempt["outcome"] = "started"
+        elif event == "failed to load" and m.group("sb") and status in _SB_REFUSAL_STATUSES:
+            open_attempt["outcome"] = "refused-by-secure-boot"
+        else:
+            open_attempt["outcome"] = "failed"
+        open_attempt = None
+    return attempts
+
+
+def _single_outcome(attempts: list[dict], outcome: str) -> bool:
+    return len(attempts) >= 1 and all(a["outcome"] == outcome for a in attempts)
+
+
+def classify_enforcement_control(
+    *, positive_serial: str, negative_serial: str, disabled_serial: str
+) -> dict:
+    """Host-side reading of firmware boot-manager output for three control boots.
+
+    positive: untampered signed loader, Secure Boot VARS  -> every attempt started.
+    negative: one-byte tampered loader, same Secure Boot VARS -> every attempt
+              refused with the firmware's explicit Secure Boot refusal, never started.
+    disabled: the same tampered bytes, same OVMF code, VARS without enrolled keys
+              (Secure Boot off) -> every attempt started, so the negative refusal is
+              attributable to signature verification, not to a corrupt or unreadable image.
+    Any other pattern (timeouts, untied events, other errors) leaves enforcement UNVERIFIED.
+    """
+    attempts = {
+        "positive": control_disk_attempts(positive_serial),
+        "negative": control_disk_attempts(negative_serial),
+        "disabled": control_disk_attempts(disabled_serial),
+    }
+    verdict = {
+        "positiveControl": "PASS" if _single_outcome(attempts["positive"], "started") else "FAIL",
+        "negativeControl": (
+            "PASS" if _single_outcome(attempts["negative"], "refused-by-secure-boot") else "FAIL"
+        ),
+        "secureBootDisabledControl": (
+            "PASS" if _single_outcome(attempts["disabled"], "started") else "FAIL"
+        ),
+    }
+    verified = all(v == "PASS" for v in verdict.values())
+    return {
+        **verdict,
+        "attempts": attempts,
+        "enforcement": "VERIFIED-BY-HOST-NEGATIVE-CONTROL" if verified else "UNVERIFIED",
+    }
+
+
+def _read_iso_efi_loader(iso_path: Path, work: Path) -> bytes:
+    mnt = work / "iso-efi-mnt"
+    mnt.mkdir(parents=True, exist_ok=True)
+    _run(["sudo", "mount", "-o", "loop,ro,nosuid,nodev,noexec", str(iso_path), str(mnt)])
+    try:
+        loaders = [
+            p for p in mnt.rglob("*")
+            if p.is_file() and p.relative_to(mnt).as_posix().casefold() == "efi/boot/bootx64.efi"
+        ]
+        if len(loaders) != 1:
+            raise LifecycleError(f"expected one EFI/BOOT/BOOTX64.EFI on the verified ISO, found {len(loaders)}")
+        return loaders[0].read_bytes()
+    finally:
+        _run(["sudo", "umount", str(mnt)])
+
+
+def run_enforcement_control(
+    *, iso_path: Path, work: Path, evidence_dir: Path, ovmf_code: Path, vars_image: Path,
+    disabled_vars_template: Path, accel: str, cpu: str, timeout_s: float,
+) -> dict:
+    """Boot the verified ISO's signed loader untampered and tampered on copies of the
+    exact Secure Boot VARS image phase 2 is about to use, and the tampered loader on
+    key-less VARS (Secure Boot off) with the same OVMF code; classify firmware output."""
+    loader = _read_iso_efi_loader(iso_path, work)
+    tampered = tamper_efi_binary(loader)
+    controls = {
+        "positive": (loader, vars_image),
+        "negative": (tampered, vars_image),
+        "disabled": (tampered, disabled_vars_template),
+    }
+    serial: dict[str, str] = {}
+    for name, (payload, vars_source) in controls.items():
+        efi = work / f"control-{name}.efi"
+        efi.write_bytes(payload)
+        img = work / f"control-{name}.img"
+        _run(["truncate", "-s", "64M", str(img)])
+        _run(["mkfs.vfat", "-F", "32", str(img)], capture=True)
+        _run(["mmd", "-i", str(img), "::/EFI", "::/EFI/BOOT"])
+        _run(["mcopy", "-i", str(img), str(efi), "::/EFI/BOOT/BOOTX64.EFI"])
+        vars_copy = work / f"control-{name}-vars.fd"
+        shutil.copy2(vars_source, vars_copy)
+        log = evidence_dir / f"secure-boot-control-{name}.serial.log"
+        console = SerialConsole(
+            [
+                "qemu-system-x86_64", "-machine", "q35", "-accel", accel, "-cpu", cpu,
+                "-m", "1024", "-display", "none", "-monitor", "none", "-no-reboot",
+                "-nic", "none",
+                "-drive", f"if=pflash,format=raw,readonly=on,file={ovmf_code}",
+                "-drive", f"if=pflash,format=raw,file={vars_copy}",
+                "-drive", f"if=none,id=ctl,file={img},format=raw,readonly=on",
+                "-device", f"virtio-blk-pci,drive=ctl,bootindex=1,addr=0x{CONTROL_DISK_PCI_SLOT:x}",
+                "-serial", "stdio",
+            ],
+            log,
+        )
+        try:
+            # The verdict line is awaited; absence of it within the bound is not success.
+            console.read_until(
+                [b"rejected probably by Secure Boot", b"BdsDxe: starting Boot", b"BdsDxe: failed to"],
+                timeout_s=timeout_s,
+            )
+            # Bounded grace period so a refusal is not mistaken for a later start (or vice versa).
+            try:
+                console.read_until([b"\x00never\x00"], timeout_s=8)
+            except LifecycleError:
+                pass
+        except LifecycleError:
+            pass
+        finally:
+            console.close()
+        serial[name] = log.read_text(errors="replace")
+    result = classify_enforcement_control(
+        positive_serial=serial["positive"],
+        negative_serial=serial["negative"],
+        disabled_serial=serial["disabled"],
+    )
+    result.update(
+        {
+            "loaderSource": "EFI/BOOT/BOOTX64.EFI of the SHA-256-verified ISO",
+            "loaderSha256": hashlib.sha256(loader).hexdigest(),
+            "tamperedSha256": hashlib.sha256(tampered).hexdigest(),
+            "varsImageSha256": _sha256_file(vars_image),
+            "disabledVarsTemplateSha256": _sha256_file(disabled_vars_template),
+            "ovmfCodeSha256": _sha256_file(ovmf_code),
+        }
+    )
+    return result
+
+
 def _discover_q4os_boot(iso_path: Path, work: Path) -> tuple[str, str]:
     mnt = work / "iso-mnt"
     mnt.mkdir(parents=True, exist_ok=True)
@@ -167,7 +741,13 @@ def _discover_q4os_boot(iso_path: Path, work: Path) -> tuple[str, str]:
         _run(["sudo", "umount", str(mnt)])
 
 
-def _create_target_and_seed(work: Path, kernel_path: str, initrd_path: str, password_hash: str) -> dict:
+def _create_target_and_seed(
+    work: Path,
+    kernel_path: str,
+    initrd_path: str,
+    password_hash: str,
+    baseline_kernel_version: str | None = None,
+) -> dict:
     raw_disk = work / "target.raw"
     qcow2 = work / "target.qcow2"
     _run(["truncate", "-s", str(26 * 1024**3), str(raw_disk)])
@@ -232,38 +812,7 @@ def _create_target_and_seed(work: Path, kernel_path: str, initrd_path: str, pass
             _run(["mcopy", "-i", str(seed_img), str(item), f"::/live/{item.name}"])
     p1_script = work / "phase1-install.sh"
     p1_script.write_text(
-        "#!/bin/bash\nset -Eeuo pipefail\n"
-        "export GASLUX_LIB_DIR=/usr/local/lib/libertix\n"
-        "mkdir -p \"$GASLUX_LIB_DIR\"\n"
-        "cp -rf /mnt/seed/live/* \"$GASLUX_LIB_DIR/\"\n"
-        "chmod +x \"$GASLUX_LIB_DIR\"/*.sh \"$GASLUX_LIB_DIR\"/*.py\n"
-        "export GASLUX_DISPOSABLE_VM=I_ACCEPT_DISPOSABLE_VM_ONLY\n"
-        "export GASLUX_Q4OS_SERIAL_CONSOLE=1\n"
-        "export LIBERTIX_FIRMWARE_MODE=uefi\n"
-        "export SECURE_BOOT_ENABLED=false\n"
-        f"export RECOVERY_RUN_ID='{run_id}'\n"
-        f"export USERNAME='{TEST_USER}'\n"
-        f"export COMPUTER_NAME='{TEST_HOSTNAME}'\n"
-        f"export PASSWORD_HASH='{password_hash}'\n"
-        "export NEW_PART=\"$(blkid -L GASLUX_Q4OS)\"\n"
-        "export ESP_PART=\"$(blkid -L ESP)\"\n"
-        "export WINDOWS_DISK=\"/dev/$(lsblk -dnro PKNAME \"$ESP_PART\" | head -n1)\"\n"
-        "run_logged() { echo \"+ $*\"; \"$@\"; }\n"
-        "find_esp_partition() { printf '%s\\n' \"$ESP_PART\"; }\n"
-        "partition_number() { lsblk -dnro PARTN \"$1\"; }\n"
-        "source \"$GASLUX_LIB_DIR/gaslux-q4os-install.sh\"\n"
-        "set +e\n"
-        "( install_q4os_target_and_bootloader_or_die )\n"
-        "rc=$?\n"
-        "set -e\n"
-        "if [ \"$rc\" -eq 0 ]; then\n"
-        "  mkdir -p /mnt/target/usr/local/lib/libertix /mnt/target/usr/local/bin\n"
-        "  cp -rf \"$GASLUX_LIB_DIR\"/* /mnt/target/usr/local/lib/libertix/\n"
-        "  cp \"$GASLUX_LIB_DIR/gaslux-q4os-install.sh\" /mnt/target/usr/local/bin/gaslux-q4os-install.sh\n"
-        "  chmod +x /mnt/target/usr/local/bin/gaslux-q4os-install.sh\n"
-        "fi\n"
-        "echo \"GASLUX_RECEIPT_INSTALL_RC=$rc\"\n"
-        "exit \"$rc\"\n",
+        _phase1_install_script(run_id, password_hash, baseline_kernel_version),
         encoding="utf-8",
     )
     _run(["mcopy", "-i", str(seed_img), str(p1_script), "::/scripts/phase1-install.sh"])
@@ -304,22 +853,76 @@ def _create_target_and_seed(work: Path, kernel_path: str, initrd_path: str, pass
     }
 
 
-def run_lifecycle(iso_path: Path, expected_sha256: str, evidence_dir: Path) -> dict:
+def run_lifecycle(
+    iso_path: Path,
+    expected_sha256: str,
+    evidence_dir: Path,
+    baseline_kernel_version: str | None = None,
+    secure_boot_observation_candidate: str | None = None,
+    ovmf_dir: Path | None = None,
+    ovmf_provenance: str | None = None,
+) -> dict:
+    baseline_kernel_version = validate_baseline_kernel_version(baseline_kernel_version)
+    if secure_boot_observation_candidate is not None and not CANDIDATE_HEAD_RE.fullmatch(
+        secure_boot_observation_candidate
+    ):
+        raise LifecycleError("Secure Boot observation needs a 40-hex candidate HEAD")
     actual_sha = _sha256_file(iso_path)
     if actual_sha != expected_sha256 or iso_path.stat().st_size != Q4OS_PINNED_SIZE_BYTES:
         raise SystemExit(f"Q4OS ISO mismatch: {actual_sha} / {iso_path.stat().st_size}")
-    ovmf_code, ovmf_vars = _find_ovmf()
+    ovmf_code, ovmf_vars = _find_ovmf(ovmf_dir)
+    secure_vars = _find_secure_vars(ovmf_dir)
+    sb_observation: dict | None = None
+    if secure_boot_observation_candidate is not None:
+        import gaslux_vm_lifecycle_runner as runner
+
+        # Host-owned run identity: the OVMF code and Secure Boot VARS template
+        # phase 2 launches, the verified ISO and a fresh lab transaction id.
+        sb_ovmf_code_sha = _sha256_file(ovmf_code)
+        sb_vars_template_sha = _sha256_file(secure_vars)
+        sb_observation = {
+            "candidateHead": secure_boot_observation_candidate,
+            "transactionId": secrets.token_hex(16),
+            "ovmfCodeSha256": sb_ovmf_code_sha,
+            "ovmfVarsTemplateSha256": sb_vars_template_sha,
+            "secureBootCapable": "secboot" in ovmf_code.name.lower(),
+            "candidateSha256": runner.secure_boot_candidate_sha256(secure_boot_observation_candidate),
+            "firmwareConfigurationSha256": runner.secure_boot_firmware_configuration_sha256(
+                "uefi-gpt", sb_ovmf_code_sha, sb_vars_template_sha
+            ),
+        }
     kvm_ok = os.access("/dev/kvm", os.R_OK | os.W_OK)
     accel = "kvm" if kvm_ok else "tcg,thread=multi"
     cpu = "host" if kvm_ok else "max"
     work = Path(tempfile.mkdtemp(prefix="gaslux-q4os-lifecycle-"))
     evidence_dir.mkdir(parents=True, exist_ok=True)
-    results: dict = {"distributionId": "q4os", "isoSha256": actual_sha, "kvmAccelerated": kvm_ok, "phases": {}}
+    results: dict = {
+        "distributionId": "q4os",
+        "isoSha256": actual_sha,
+        "kvmAccelerated": kvm_ok,
+        "labBaselineKernelVersion": baseline_kernel_version,
+        # Receipt of the exact firmware images every phase and control used.
+        "firmware": {
+            "source": "pinned-lab" if ovmf_dir is not None else "runner-system",
+            "provenance": ovmf_provenance,
+            "ovmfCode": ovmf_code.name,
+            "ovmfCodeSha256": _sha256_file(ovmf_code),
+            "ovmfVarsTemplate": ovmf_vars.name,
+            "ovmfVarsTemplateSha256": _sha256_file(ovmf_vars),
+            "secureVarsTemplate": secure_vars.name,
+            "secureVarsTemplateSha256": _sha256_file(secure_vars),
+        },
+        "phases": {},
+    }
     try:
-        nvram = work / "nvram.fd"
+        nvram = work / "nvram-install.fd"
         shutil.copy2(ovmf_vars, nvram)
+        nvram_secure = work / "nvram-secure.fd"
+        shutil.copy2(secure_vars, nvram_secure)
         k, i = _discover_q4os_boot(iso_path, work)
-        info = _create_target_and_seed(work, k, i, _crypt_sha512(TEST_PASSWORD_PLAIN))
+        info = _create_target_and_seed(
+            work, k, i, _crypt_sha512(TEST_PASSWORD_PLAIN), baseline_kernel_version
+        )
 
         p1_cmd = [
             "qemu-system-x86_64", "-machine", "q35", "-accel", accel, "-cpu", cpu,
@@ -357,16 +960,56 @@ def run_lifecycle(iso_path: Path, expected_sha256: str, evidence_dir: Path) -> d
             c1.wait_exit(timeout_s=120)
         finally:
             c1.close()
-        _parse_receipt(p1_log.read_text(errors="replace"), "INSTALL")
-        results["phases"]["install"] = {"status": "PASS"}
+        install_receipt = _parse_receipt(p1_log.read_text(errors="replace"), "INSTALL")
+        results["phases"]["install"] = {
+            "status": "PASS",
+            "baselinePkg": install_receipt.get("BASELINE_PKG"),
+            "baselineAbi": install_receipt.get("BASELINE_ABI"),
+        }
 
-        # Phase 2 & 3: ISO-free boot + APT check + rollback
+        # Carry the installed shim boot entry from the install NVRAM into the
+        # Secure Boot variable template so phase 2 boots the target's own entry.
+        boot_vars_json = work / "install-boot-vars.json"
+        boot_vars_only = work / "install-boot-vars-only.json"
+        _run(["virt-fw-vars", "--input", str(nvram), "--output-json", str(boot_vars_json)])
+        dumped = json.loads(boot_vars_json.read_text(encoding="utf-8"))
+        boot_vars_only.write_text(
+            json.dumps(
+                {
+                    "version": 2,
+                    "variables": [
+                        var
+                        for var in dumped.get("variables", [])
+                        if var.get("name") == "BootOrder"
+                        or re.fullmatch(r"Boot[0-9A-Fa-f]{4}", str(var.get("name", "")))
+                    ],
+                }
+            ),
+            encoding="utf-8",
+        )
+        _run([
+            "virt-fw-vars",
+            "--input", str(nvram_secure),
+            "--set-json", str(boot_vars_only),
+            "--output", str(nvram_secure),
+        ])
+        if sb_observation is not None:
+            try:
+                results["secureBootEnforcement"] = run_enforcement_control(
+                    iso_path=iso_path, work=work, evidence_dir=evidence_dir, ovmf_code=ovmf_code,
+                    vars_image=nvram_secure, disabled_vars_template=ovmf_vars,
+                    accel=accel, cpu=cpu, timeout_s=90 if kvm_ok else 240,
+                )
+            except (LifecycleError, subprocess.CalledProcessError, OSError) as exc:
+                results["secureBootEnforcement"] = {"enforcement": "UNVERIFIED", "error": str(exc)}
+
+        # Phase 2 & 3: installed signed chain under Secure Boot, signed update, rollback.
         p2_cmd = [
             "qemu-system-x86_64", "-machine", "q35", "-accel", accel, "-cpu", cpu,
             "-smp", "4" if kvm_ok else "2", "-m", "4096", "-display", "none", "-monitor", "none", "-no-reboot",
             "-netdev", "user,id=net0", "-device", "virtio-net-pci,netdev=net0",
             "-drive", f"if=pflash,format=raw,readonly=on,file={ovmf_code}",
-            "-drive", f"if=pflash,format=raw,file={nvram}",
+            "-drive", f"if=pflash,format=raw,file={nvram_secure}",
             "-drive", f"if=none,id=targetdisk,file={info['qcow2']},format=qcow2",
             "-device", "virtio-blk-pci,drive=targetdisk,bootindex=1",
             "-serial", "stdio",
@@ -385,27 +1028,62 @@ def run_lifecycle(iso_path: Path, expected_sha256: str, evidence_dir: Path) -> d
             c2.read_until([b"# "], timeout_s=30)
             c2.clear_buf()
             c2.sendline(
+                "sb=$(od -An -tu1 -j4 -N1 /sys/firmware/efi/efivars/SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c); "
+                "sm=$(od -An -tu1 -j4 -N1 /sys/firmware/efi/efivars/SetupMode-8be4df61-93ca-11d2-aa0d-00e098032b8c); "
                 "echo \"GASLUX_RECEIPT_FIRST_BOOT_OS_ID=$(awk -F= '$1==\"ID\"{gsub(/\"/,\"\",$2);print $2}' /etc/os-release)\"; "
                 "echo \"GASLUX_RECEIPT_FIRST_BOOT_ROOT_UUID=$(findmnt -n -o UUID /)\"; "
                 "echo \"GASLUX_RECEIPT_FIRST_BOOT_BOOT_ID=$(cat /proc/sys/kernel/random/boot_id)\"; "
-                "test -f /boot/efi/EFI/Gaslux-Q4OS/grubx64.efi && echo GASLUX_RECEIPT_FIRST_BOOT_RC=0"
+                "echo \"GASLUX_RECEIPT_FIRST_BOOT_KERNEL=$(uname -r)\"; "
+                "echo \"GASLUX_RECEIPT_FIRST_BOOT_SECUREBOOT=$(echo $sb)\"; "
+                "echo \"GASLUX_RECEIPT_FIRST_BOOT_SETUPMODE=$(echo $sm)\"; "
+                "echo \"GASLUX_RECEIPT_FIRST_BOOT_LOCKDOWN=$(cat /sys/kernel/security/lockdown 2>/dev/null || echo unavailable)\"; "
+                "test -f /boot/efi/EFI/Gaslux-Q4OS/shimx64.efi && test -f /boot/efi/EFI/Gaslux-Q4OS/grubx64.efi && "
+                "dpkg-query -W -f='${Status}' shim-signed grub-efi-amd64-signed linux-image-cloud-amd64 | grep -q 'install ok installed' && "
+                "echo GASLUX_RECEIPT_FIRST_BOOT_RC=0"
             )
             c2.read_until([b"\nGASLUX_RECEIPT_FIRST_BOOT_RC=0"], timeout_s=60)
+            if sb_observation is not None:
+                c2.clear_buf()
+                c2.sendline(
+                    secure_boot_observation_guest_command(
+                        candidate_sha256=sb_observation["candidateSha256"],
+                        media_sha256=actual_sha,
+                        firmware_config_sha256=sb_observation["firmwareConfigurationSha256"],
+                        transaction_id=sb_observation["transactionId"],
+                    )
+                )
+                c2.read_until(
+                    [b"\nGASLUX_RECEIPT_SB_OBSERVATION_RC="], timeout_s=420
+                )
+                time.sleep(1)
             c2.clear_buf()
             c2.sendline(
-                "apt-get update -qq && "
-                "pkg_name=$(apt list --upgradable 2>/dev/null | awk -F/ 'NR>1 && $1!=\"\" {print $1; exit}') && "
-                "if [ -z \"$pkg_name\" ]; then echo GASLUX_RECEIPT_UPDATE_ERR=no_upgradable_pkg; echo GASLUX_RECEIPT_UPDATE_RC=1; else "
-                "pkg_before=$(dpkg-query -W -f='${Version}' \"$pkg_name\" 2>/dev/null || echo none); "
-                "DEBIAN_FRONTEND=noninteractive apt-get install -y --only-upgrade \"$pkg_name\"; "
-                "pkg_after=$(dpkg-query -W -f='${Version}' \"$pkg_name\" 2>/dev/null || echo none); "
-                "echo \"GASLUX_RECEIPT_UPDATE_PKG_NAME=$pkg_name\"; "
+                "pkg_before=$(dpkg-query -W -f='${Version}' linux-image-cloud-amd64 2>/dev/null || echo none); "
+                "shim_before=$(dpkg-query -W -f='${Version}' shim-signed 2>/dev/null || echo none); "
+                "kernel_before=$(uname -r); "
+                f"rm -f {BASELINE_GRUB_OVERRIDE}; "
+                "apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y --only-upgrade "
+                "linux-image-cloud-amd64 shim-signed grub-efi-amd64-signed; "
+                "update-grub >/dev/null 2>&1 && "
+                f"[ ! -e {BASELINE_GRUB_OVERRIDE} ] && ! grep -qE 'set default=\".*gnulinux-' /boot/grub/grub.cfg "
+                "&& cleared=1 || cleared=0; "
+                "abi_after=$(dpkg-query -W -f='${Depends}' linux-image-cloud-amd64 2>/dev/null "
+                "| grep -oE 'linux-image-[^ ,(|]+' | head -n1 | sed 's/^linux-image-//'); "
+                "[ -n \"$abi_after\" ] && [ -f \"/boot/vmlinuz-$abi_after\" ] || abi_after=none; "
+                "pkg_after=$(dpkg-query -W -f='${Version}' linux-image-cloud-amd64 2>/dev/null || echo none); "
+                "shim_after=$(dpkg-query -W -f='${Version}' shim-signed 2>/dev/null || echo none); "
+                "kernel_after=$(ls -1 /boot/vmlinuz-* | sort -V | tail -n1 | sed 's|.*/vmlinuz-||'); "
                 "echo \"GASLUX_RECEIPT_UPDATE_PKG_BEFORE=$pkg_before\"; "
                 "echo \"GASLUX_RECEIPT_UPDATE_PKG_AFTER=$pkg_after\"; "
-                "if [ -n \"$pkg_before\" ] && [ -n \"$pkg_after\" ] && [ \"$pkg_before\" != \"$pkg_after\" ]; then "
-                "echo GASLUX_RECEIPT_UPDATE_RC=0; else echo GASLUX_RECEIPT_UPDATE_RC=1; fi; fi"
+                "echo \"GASLUX_RECEIPT_UPDATE_SHIM_BEFORE=$shim_before\"; "
+                "echo \"GASLUX_RECEIPT_UPDATE_SHIM_AFTER=$shim_after\"; "
+                "echo \"GASLUX_RECEIPT_UPDATE_KERNEL_BEFORE=$kernel_before\"; "
+                "echo \"GASLUX_RECEIPT_UPDATE_KERNEL_AFTER=$kernel_after\"; "
+                "echo \"GASLUX_RECEIPT_UPDATE_EXPECTED_ABI_AFTER=$abi_after\"; "
+                "echo \"GASLUX_RECEIPT_UPDATE_OVERRIDE_CLEARED=$cleared\"; "
+                "echo GASLUX_RECEIPT_UPDATE_RC=0"
             )
-            c2.read_until([b"\nGASLUX_RECEIPT_UPDATE_RC=0", b"\nGASLUX_RECEIPT_UPDATE_RC=1"], timeout_s=300)
+            c2.read_until([b"\nGASLUX_RECEIPT_UPDATE_RC=0"], timeout_s=420)
             time.sleep(1)
             c2.sendline("sync && poweroff")
             c2.wait_exit(timeout_s=120)
@@ -414,15 +1092,49 @@ def run_lifecycle(iso_path: Path, expected_sha256: str, evidence_dir: Path) -> d
         p2_txt = p2_log.read_text(errors="replace")
         first_boot = _parse_receipt(p2_txt, "FIRST_BOOT")
         upd = _parse_receipt(p2_txt, "UPDATE")
-        upd_pkg_name = upd.get("PKG_NAME", "")
-        if not upd_pkg_name or upd.get("PKG_BEFORE") == upd.get("PKG_AFTER"):
-            raise LifecycleError(f"Q4OS update did not produce a genuine version delta: {upd!r}")
-        results["phases"]["firstBoot"] = {"status": "PASS", "bootId": first_boot.get("BOOT_ID")}
+        if first_boot.get("SECUREBOOT") != "1" or first_boot.get("SETUPMODE") != "0":
+            raise LifecycleError(f"Installed Q4OS did not boot with Secure Boot enforced: {first_boot!r}")
+        if first_boot.get("OS_ID") != "debian":
+            raise LifecycleError(f"Installed Q4OS OS_ID mismatch: {first_boot.get('OS_ID')!r}")
+        if sb_observation is not None:
+            try:
+                results["secureBootObservation"] = _bind_secure_boot_observation(
+                    p2_txt, evidence_dir, sb_observation, media_sha256=actual_sha, first_boot=first_boot
+                )
+            except LifecycleError as exc:
+                results["secureBootObservation"] = {"status": "FAIL", "error": str(exc)}
+        if (
+            upd.get("PKG_BEFORE") == upd.get("PKG_AFTER")
+            and upd.get("SHIM_BEFORE") == upd.get("SHIM_AFTER")
+            and upd.get("KERNEL_BEFORE") == upd.get("KERNEL_AFTER")
+        ):
+            raise LifecycleError(f"No signed boot/kernel package update occurred: {upd!r}")
+        upd_pkg_name = "linux-image-cloud-amd64"
+        check_baseline_first_boot(baseline_kernel_version, install_receipt, first_boot)
+        check_baseline_update(baseline_kernel_version, install_receipt, upd)
+        results["phases"]["firstBoot"] = {
+            "status": "PASS",
+            "bootId": first_boot.get("BOOT_ID"),
+            "kernel": first_boot.get("KERNEL"),
+            "secureBoot": first_boot.get("SECUREBOOT"),
+            "setupMode": first_boot.get("SETUPMODE"),
+            "lockdown": first_boot.get("LOCKDOWN"),
+        }
+        if baseline_kernel_version is not None:
+            # Gated by check_baseline_first_boot: the exact selected baseline ABI ran.
+            results["phases"]["firstBoot"]["ranBaselineKernel"] = True
+            results["phases"]["firstBoot"]["baselineGrubEntry"] = install_receipt.get("BASELINE_GRUB_ENTRY")
         results["phases"]["update"] = {
             "status": "PASS",
             "pkgName": upd_pkg_name,
             "pkgBefore": upd.get("PKG_BEFORE"),
             "pkgAfter": upd.get("PKG_AFTER"),
+            "shimBefore": upd.get("SHIM_BEFORE"),
+            "shimAfter": upd.get("SHIM_AFTER"),
+            "kernelBefore": upd.get("KERNEL_BEFORE"),
+            "kernelAfter": upd.get("KERNEL_AFTER"),
+            "expectedAbiAfter": upd.get("EXPECTED_ABI_AFTER"),
+            "grubOverrideCleared": upd.get("OVERRIDE_CLEARED"),
         }
 
         # Phase 3: Post-update reboot persistence + owned rollback
@@ -440,8 +1152,13 @@ def run_lifecycle(iso_path: Path, expected_sha256: str, evidence_dir: Path) -> d
             c3.read_until([b"# "], timeout_s=30)
             c3.clear_buf()
             c3.sendline(
+                "sb=$(od -An -tu1 -j4 -N1 /sys/firmware/efi/efivars/SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c); "
+                "sm=$(od -An -tu1 -j4 -N1 /sys/firmware/efi/efivars/SetupMode-8be4df61-93ca-11d2-aa0d-00e098032b8c); "
                 "echo \"GASLUX_RECEIPT_POST_UPDATE_REBOOT_BOOT_ID=$(cat /proc/sys/kernel/random/boot_id)\"; "
-                f"echo \"GASLUX_RECEIPT_POST_UPDATE_REBOOT_PKG=$(dpkg-query -W -f='${{Version}}' '{upd_pkg_name}' 2>/dev/null || echo none)\"; "
+                "echo \"GASLUX_RECEIPT_POST_UPDATE_REBOOT_PKG=$(dpkg-query -W -f='${Version}' linux-image-cloud-amd64 2>/dev/null || echo none)\"; "
+                "echo \"GASLUX_RECEIPT_POST_UPDATE_REBOOT_KERNEL=$(uname -r)\"; "
+                "echo \"GASLUX_RECEIPT_POST_UPDATE_REBOOT_SECUREBOOT=$(echo $sb)\"; "
+                "echo \"GASLUX_RECEIPT_POST_UPDATE_REBOOT_SETUPMODE=$(echo $sm)\"; "
                 "echo GASLUX_RECEIPT_POST_UPDATE_REBOOT_RC=0"
             )
             c3.read_until([b"\nGASLUX_RECEIPT_POST_UPDATE_REBOOT_RC=0"], timeout_s=60)
@@ -467,6 +1184,13 @@ def run_lifecycle(iso_path: Path, expected_sha256: str, evidence_dir: Path) -> d
         post = _parse_receipt(p3_txt, "POST_UPDATE_REBOOT")
         if post.get("BOOT_ID") == first_boot.get("BOOT_ID"):
             raise LifecycleError("BOOT_ID did not change across post-update reboot")
+        if post.get("SECUREBOOT") != "1" or post.get("SETUPMODE") != "0":
+            raise LifecycleError(f"Post-update Q4OS boot lost Secure Boot enforcement: {post!r}")
+        if post.get("KERNEL") != upd.get("KERNEL_AFTER"):
+            raise LifecycleError(
+                f"Post-update kernel {post.get('KERNEL')!r} != updated kernel {upd.get('KERNEL_AFTER')!r}"
+            )
+        check_baseline_post_update(baseline_kernel_version, upd, post)
         if post.get("PKG") != upd.get("PKG_AFTER"):
             raise LifecycleError(
                 f"Updated package {upd_pkg_name} did not persist across reboot: expected {upd.get('PKG_AFTER')!r}, got {post.get('PKG')!r}"
@@ -475,6 +1199,9 @@ def run_lifecycle(iso_path: Path, expected_sha256: str, evidence_dir: Path) -> d
         results["phases"]["postUpdateReboot"] = {
             "status": "PASS",
             "bootId": post.get("BOOT_ID"),
+            "kernel": post.get("KERNEL"),
+            "secureBoot": post.get("SECUREBOOT"),
+            "setupMode": post.get("SETUPMODE"),
             "pkgName": upd_pkg_name,
             "pkgVersion": post.get("PKG"),
         }
@@ -500,6 +1227,10 @@ def run_lifecycle(iso_path: Path, expected_sha256: str, evidence_dir: Path) -> d
             _run(["sudo", "losetup", "-d", loop_dev])
             raw_v.unlink(missing_ok=True)
         results["hostWindowsBaseline"] = {"bootmgfw": True, "sharedFallback": True, "bcd": True, "efiDirRemoved": True}
+        if sb_observation is not None and results["secureBootObservation"].get("status") != "PASS":
+            raise LifecycleError(
+                f"Secure Boot observation binding failed: {results['secureBootObservation'].get('error')}"
+            )
         results["status"] = "PASS"
     except Exception as exc:
         results["status"] = "FAIL"
@@ -794,9 +1525,45 @@ def main() -> int:
     p.add_argument("--sha256", required=True)
     p.add_argument("--evidence-dir", type=Path, required=True)
     p.add_argument("--firmware", choices=("uefi", "bios"), default="uefi")
+    p.add_argument(
+        "--baseline-kernel-version",
+        default=None,
+        help="Lab only: install this older authenticated linux-image-cloud-amd64 version, then require APT to upgrade it.",
+    )
+    p.add_argument(
+        "--secure-boot-observation",
+        metavar="CANDIDATE_HEAD",
+        default=None,
+        help="Lab only: run the guest Secure Boot observer bound to this 40-hex candidate HEAD and "
+        "export the lifecycle runner's host binding for the retrieved observation.",
+    )
+    p.add_argument(
+        "--ovmf-dir",
+        type=Path,
+        default=None,
+        help="Lab only: use OVMF_CODE_4M.secboot.fd, OVMF_VARS_4M.fd and OVMF_VARS_4M.ms.fd "
+        "from this directory (already hash-verified by the caller) instead of the runner's.",
+    )
+    p.add_argument(
+        "--ovmf-provenance",
+        default=None,
+        help="Lab only: package/version/hash description recorded in the firmware receipt.",
+    )
     a = p.parse_args()
-    res = run_bios_lifecycle(a.iso, a.sha256, a.evidence_dir) if a.firmware == "bios" else run_lifecycle(a.iso, a.sha256, a.evidence_dir)
-    print(json.dumps(res, indent=2))
+    if a.firmware == "bios":
+        print(json.dumps(run_bios_lifecycle(a.iso, a.sha256, a.evidence_dir), indent=2))
+        return 0
+    try:
+        baseline = validate_baseline_kernel_version(a.baseline_kernel_version or None)
+        candidate = a.secure_boot_observation or None
+        if candidate is not None and not CANDIDATE_HEAD_RE.fullmatch(candidate):
+            raise LifecycleError("--secure-boot-observation needs a 40-hex candidate HEAD")
+    except LifecycleError as exc:
+        p.error(str(exc))
+    print(json.dumps(run_lifecycle(
+        a.iso, a.sha256, a.evidence_dir, baseline, candidate,
+        ovmf_dir=a.ovmf_dir, ovmf_provenance=a.ovmf_provenance,
+    ), indent=2))
     return 0
 
 

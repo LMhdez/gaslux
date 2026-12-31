@@ -1164,6 +1164,7 @@ finally:
         ack_line = b"GASLUX_COLLECTOR_ACK=baseline:run-123\n"
         op_prod = b"GASLUX_COLLECTOR_OP=baseline/product\n"
         stage_inst = b"GASLUX_PRODUCT_STAGE=installation-started\n"
+        stage_ack = b"GASLUX_PRODUCT_STAGE_ACK_CONSUMED=installation-started\n"
         hb_line = b"GASLUX_PRODUCT_HEARTBEAT=stage=installation-started;seq=7;elapsed=60;idle=60;alive=true\n"
         win_ready = b"GASLUX_WIN_READY\n"
         shutdown_line = b"GASLUX_SHUTDOWN_REQUEST=baseline\n"
@@ -1176,29 +1177,87 @@ finally:
             )
         self.assertEqual(c_no_ack.sent, ["GASLUX_COLLECTOR_REQUEST=baseline:run-123"])
 
-        # 2. Blocked operation / installation-started stall: repeated heartbeats
-        #    MUST NOT reset the idle deadline.
+        # 2. Neither diagnostic-only heartbeats nor a product ACK witness reset idle.
         c_stalled = CursorFakeConsole([
             (0.1, wait_line),
             (0.2, ack_line),
+            (0.2, stage_ack),
             (0.2, op_prod),
             (0.2, stage_inst),
-            (5.0, hb_line),
+            (5.0, stage_ack),
             (5.0, hb_line),
             (5.0, hb_line),
             (5.0, hb_line),
         ])
         progress_events = []
+        diag = {}
         with self.assertRaises(runner.WindowsCollectorOperationStalled) as ctx:
             run_with_fake_clock(
                 c_stalled, timeout_s=300, request_ack_timeout_s=10,
                 operation_idle_timeout_s=15, on_progress=progress_events.append,
+                public_diagnostics=diag,
             )
         self.assertIn("last_stage='installation-started'", str(ctx.exception))
         self.assertIn("last_op='product:installation-started'", str(ctx.exception))
-        self.assertIn("collector_ack:baseline", progress_events)
-        self.assertIn("product_stage:installation-started", progress_events)
-        self.assertTrue(any(e.startswith("product_heartbeat:") for e in progress_events))
+        self.assertIn({"kind": "collector_ack"}, progress_events)
+        self.assertIn({"kind": "product_stage", "stage": "installation-started"}, progress_events)
+        self.assertIn({"kind": "product_heartbeat"}, progress_events)
+        self.assertAlmostEqual(c_stalled.clock, 15.9)
+        self.assertEqual(diag, {
+            "guest_reported_installation_started_ack_consumed": True,
+            "last_accepted_progress": {"kind": "product_stage", "stage": "installation-started"},
+        })
+
+        unrelated = b"private-guest-value"
+        c_private = CursorFakeConsole([
+            (0.1, wait_line), (0.2, ack_line), (0.1, stage_ack), (0.2, stage_inst),
+            (0.1, b"diagnostic prefix: " + stage_ack),
+            (0.1, stage_ack[:-1] + b"-suffix\n"),
+            (0.2, b"GASLUX_PRODUCT_LEDGER=rev=4;stage=" + unrelated + b";pct=25\n"),
+            (0.2, b"GASLUX_PRODUCT_HEARTBEAT=stage=" + unrelated + b"\n"),
+        ])
+        diag = {}
+        stdout = io.StringIO()
+        publisher = runner.LifecycleProgress(stream=stdout)
+        with self.assertRaises(runner.WindowsCollectorOperationStalled) as ctx:
+            run_with_fake_clock(c_private, timeout_s=30, operation_idle_timeout_s=15,
+                                public_diagnostics=diag, on_progress=publisher.windows_milestone)
+        self.assertEqual(diag, {
+            "last_accepted_progress": {"kind": "product_ledger", "revision": 4, "stage": None},
+        })
+        self.assertNotIn(unrelated.decode(), stdout.getvalue())
+        self.assertNotIn(unrelated.decode(), str(ctx.exception))
+        published = [
+            json.loads(line.removeprefix("GASLUX_PROGRESS "))["windows_progress"]
+            for line in stdout.getvalue().splitlines()
+        ]
+        self.assertEqual(published[-2], diag["last_accepted_progress"])
+        self.assertEqual(published[-1], {"kind": "product_heartbeat"})
+
+        c_download = CursorFakeConsole([
+            (0.1, wait_line), (0.2, ack_line), (0.2, stage_inst), (0.1, stage_ack),
+            (0.5, b"GASLUX_PRODUCT_BYTES=bytes=2147483648;delta=2147483648;stage=live-iso-download\n"),
+            (5.0, b"GASLUX_PRODUCT_BYTES=bytes=2147483649;delta=1;stage=live-iso-download\n"),
+            (5.0, b"GASLUX_PRODUCT_BYTES=bytes=9999999999999;delta=1;stage=live-iso-download\n"),
+        ])
+        diag = {}
+        stdout = io.StringIO()
+        publisher = runner.LifecycleProgress(stream=stdout)
+        with self.assertRaises(runner.WindowsCollectorOperationStalled):
+            run_with_fake_clock(c_download, timeout_s=30, operation_idle_timeout_s=15,
+                                public_diagnostics=diag, on_progress=publisher.windows_milestone)
+        self.assertAlmostEqual(c_download.clock, 16.1)
+        self.assertEqual(diag, {
+            "guest_reported_installation_started_ack_consumed": True,
+            "last_accepted_progress": {
+                "kind": "product_bytes", "bytes": 2147483648, "stage": "live-iso-download",
+            },
+        })
+        self.assertNotIn("2147483649", stdout.getvalue())
+        self.assertNotIn("9999999999999", stdout.getvalue())
+        last_line = stdout.getvalue().splitlines()[-1]
+        self.assertEqual(json.loads(last_line.removeprefix("GASLUX_PROGRESS "))["windows_progress"],
+                         diag["last_accepted_progress"])
 
         # 3. Collector error after ACK fails closed immediately.
         c_err = CursorFakeConsole([
@@ -1249,10 +1308,10 @@ finally:
             c_ok, timeout_s=120, request_ack_timeout_s=10,
             operation_idle_timeout_s=15, on_progress=ok_events.append,
         )
-        self.assertIn("collector_read:baseline/ESP", ok_events)
-        self.assertIn("product_ledger:rev=2:installer-iso-download:30%", ok_events)
-        self.assertIn("product_ledger:rev=4:temporary-boot:90%", ok_events)
-        self.assertIn("product_stage:reboot-ready", ok_events)
+        self.assertIn({"kind": "collector_read", "field": "ESP"}, ok_events)
+        self.assertIn({"kind": "product_ledger", "revision": 2, "stage": "installer-iso-download"}, ok_events)
+        self.assertIn({"kind": "product_ledger", "revision": 4, "stage": "temporary-boot"}, ok_events)
+        self.assertIn({"kind": "product_stage", "stage": "reboot-ready"}, ok_events)
 
         # 5b. Progress before explicit ACK is rejected.
         c_early_op = CursorFakeConsole([
@@ -2519,6 +2578,147 @@ finally:
         )[1].split("      - name: Clean up disposable VM workspace\n", 1)[0]
         self.assertNotIn("secrets.", runner_step)
 
+    @unittest.skipUnless(sys.platform == "linux" and shutil.which("jq") and shutil.which("bash"),
+                         "Linux serial pipes, bash and jq are required to execute the failure log")
+    def test_failure_log_exposes_fixed_codes_without_guest_serial_text(self):
+        wf_path = Path(__file__).resolve().parents[2] / ".github" / "workflows" / "gaslux-agent-lifecycle-research.yml"
+        step = wf_path.read_text(encoding="utf-8").split(
+            "      - name: Preserve sanitized lifecycle diagnostics on failure\n", 1
+        )[1].split("      - name: Clean up disposable VM workspace\n", 1)[0]
+        failure_log = step.split("        run: |\n", 1)[1]
+        guest_text = "guest-controlled-unique-diagnostic"
+        ack = f"GASLUX_COLLECTOR_ACK=baseline:run-123 {guest_text}"
+        servicing = "GASLUX_REBOOT_DIAG=wait_servicing=active procs="
+        for case, serial_text, code in [
+            ("ack_suffix", ack + "\n", "windows_collector_ack_malformed"),
+            ("ack_incomplete", ack, "windows_collector_ack_malformed"),
+            ("heartbeat", servicing + "TiWorker\n" + servicing + guest_text + "\n",
+             "windows_servicing_heartbeat_malformed"),
+            ("heartbeat_incomplete", servicing + guest_text, "windows_servicing_heartbeat_malformed"),
+            ("linux_wait", "ERROR: " + guest_text + "\n", "serial_console_timeout"),
+            ("linux_cursor_wait", "WARNING: " + guest_text + "\n", "serial_console_timeout"),
+        ]:
+            with self.subTest(case=case), tempfile.TemporaryDirectory(dir=".") as tmp:
+                root = Path(tmp).resolve()
+                serial_dir = root / "serial"
+                serial_dir.mkdir()
+                child = "import sys; "
+                if case.startswith("ack_"):
+                    child += "print('GASLUX_COLLECTOR_WAIT=baseline:run-123'); sys.stdin.readline(); "
+                child += "sys.stdout.write(sys.argv[1])"
+                diagnostics = {}
+                with subprocess.Popen([sys.executable, "-u", "-c", child, serial_text],
+                                      stdin=subprocess.PIPE, stdout=subprocess.PIPE) as proc:
+                    console = runner.SerialConsole(proc, serial_dir / "guest.log")
+                    try:
+                        with self.assertRaises((runner.HarnessError, TimeoutError)) as ctx:
+                            if case == "linux_wait":
+                                console.read_until((b"EXPECTED_MARKER",), timeout_s=2)
+                            elif case == "linux_cursor_wait":
+                                console.read_until_after((b"EXPECTED_MARKER",), timeout_s=2)
+                            else:
+                                runner.request_windows_collector_phase(
+                                    console, "baseline", "run-123", timeout_s=5, startup_timeout_s=2,
+                                    request_ack_timeout_s=3, operation_idle_timeout_s=3,
+                                    public_diagnostics=diagnostics,
+                                )
+                    finally:
+                        console.close()
+                self.assertIn(guest_text, (serial_dir / "guest.log").read_text(encoding="utf-8"))
+                self.assertNotIn(guest_text, str(ctx.exception))
+                self.assertEqual(runner.phase_error_code(ctx.exception), code)
+                evidence = root / "evidence"
+                evidence.mkdir()
+                (root / "lifecycle-run.log").write_text(f"ERROR: {guest_text}\n", encoding="utf-8")
+                (evidence / "lifecycle-receipt.json").write_text(json.dumps({
+                    "phases": [{
+                        "phase": "linux_install_handoff" if case.startswith("linux_") else "base_windows_boot",
+                        "verified": False, "phase_error_code": runner.phase_error_code(ctx.exception),
+                        "qmp_error": guest_text, "windows_identity_error": guest_text, "offline_error": guest_text,
+                        "windows_progress": diagnostics,
+                    }],
+                }), encoding="utf-8")
+                logged = subprocess.run(
+                    ["bash", "-c", "sudo() { return 0; }\n" + failure_log],
+                    cwd=root, env=dict(os.environ, WORKDIR=str(root)), text=True,
+                    capture_output=True, check=True, timeout=10,
+                )
+                self.assertIn(f'"phase_error_code": "{code}"', logged.stdout)
+                if case == "heartbeat":
+                    self.assertIn('"servicing_heartbeats": 1', logged.stdout)
+                self.assertNotIn(guest_text, logged.stdout + logged.stderr)
+
+    @staticmethod
+    def _project_public_receipt(receipt):
+        wf_path = Path(__file__).resolve().parents[2] / ".github" / "workflows" / "gaslux-agent-lifecycle-research.yml"
+        step = wf_path.read_text(encoding="utf-8").split(
+            "      - name: Select public lifecycle evidence\n", 1
+        )[1].split("      - name: Upload lifecycle receipt only\n", 1)[0]
+        projection = step.split("jq '", 1)[1].split("' evidence/lifecycle-receipt.json", 1)[0]
+        return json.loads(subprocess.run(
+            ["jq", projection], input=json.dumps(receipt), text=True, capture_output=True, check=True,
+        ).stdout)
+
+    @unittest.skipUnless(shutil.which("jq"), "jq is required to execute the public receipt projection")
+    def test_public_receipt_limits_windows_progress_to_allowlisted_fields(self):
+        receipt = {
+            "qemu_accel": "kvm", "qemu_accel_confirmed": True,
+            "phases": [{
+                "phase": "base_windows_boot",
+                "phase_error_code": "windows_servicing_heartbeat_malformed",
+                "qmp_error": "private exception body",
+                "windows_progress": {
+                    "guest_reported_installation_started_ack_consumed": True, "raw_ack": "not public",
+                    "servicing_heartbeats": 2,
+                    "last_accepted_progress": {
+                        "kind": "product_ledger", "revision": 5, "raw_serial": "not public",
+                    },
+                },
+            }, {"phase": "linux_install_handoff"}],
+        }
+        projected = self._project_public_receipt(receipt)
+        self.assertEqual((projected["qemu_accel"], projected["qemu_accel_confirmed"]), ("kvm", True))
+        self.assertEqual(projected["phases"][0]["phase_error_code"], "windows_servicing_heartbeat_malformed")
+        self.assertNotIn("qmp_error", projected["phases"][0])
+        self.assertEqual(projected["phases"][0]["windows_progress"], {
+            "guest_reported_installation_started_ack_consumed": True,
+            "servicing_heartbeats": 2,
+            "last_accepted_progress": {"kind": "product_ledger", "revision": 5},
+        })
+        self.assertIsNone(projected["phases"][1]["windows_progress"])
+
+    @unittest.skipUnless(shutil.which("jq"), "jq is required to execute the public receipt projection")
+    def test_public_receipt_distinguishes_well_formed_provenance_mismatch_from_malformed_input(self):
+        expected_commit, stale_commit = "a" * 40, "b" * 40
+        expected_digest, measured_digest = "c" * 64, "d" * 64
+        build_id = "20261229-231820-bbbbbbb"
+        provenance = {
+            "authorized_source_commit": expected_commit, "plan_live_iso_sha256": expected_digest,
+            "embedded_source_commit": stale_commit, "embedded_build_id": build_id,
+            "installer_mini_iso_sha256": measured_digest, "build_commit_suffix": "bbbbbbb",
+            "full_commit_match": False, "matches_authorized_commit": False,
+            "matches_plan_live_iso_sha256": False, "commit_conflict": False, "verified": False,
+            "serial_tail": "private",
+        }
+        expected = {
+            "authorized_source_commit": expected_commit, "plan_live_iso_sha256": expected_digest,
+            "guest_reported_source_commit": stale_commit, "guest_reported_build_id": build_id,
+            "guest_reported_installer_mini_iso_sha256": measured_digest,
+            "full_commit_match": False, "matches_authorized_commit": False,
+            "matches_plan_live_iso_sha256": False, "commit_conflict": False, "verified": False,
+        }
+        receipt = self._project_public_receipt({"installer_iso_provenance": provenance, "phases": []})
+        self.assertEqual(receipt["installer_iso_provenance"], expected)
+
+        malformed = dict(
+            provenance, embedded_source_commit=stale_commit + "\n",
+            embedded_build_id=build_id + " extra", installer_mini_iso_sha256={"raw": "private"},
+        )
+        receipt = self._project_public_receipt({"installer_iso_provenance": malformed, "phases": []})
+        self.assertEqual(receipt["installer_iso_provenance"], {
+            key: val for key, val in expected.items() if not key.startswith("guest_reported_")
+        })
+
     @unittest.skipUnless(shutil.which("jq"), "jq is required to execute the workflow receipt gate")
     def test_protected_workflow_receipt_gate(self):
         wf_path = Path(__file__).resolve().parents[2] / ".github" / "workflows" / "gaslux-agent-lifecycle-research.yml"
@@ -3490,3 +3690,208 @@ class BcdCleanupSemanticVerificationTests(unittest.TestCase):
         # Unchanged tree fails because no authorized temporary entry was deleted.
         with self.assertRaisesRegex(runner.HarnessError, "without deleting"):
             runner.verify_bcd_cleanup_diff(self._base_tree(), self._base_tree())
+
+
+class BcdCleanupFwBootMgrTests(unittest.TestCase):
+    """Validate FWBOOTMGR cleanup: positive + adversarial + unrelated preservation."""
+
+    @staticmethod
+    def _utf16z(text: str) -> bytes:
+        return (text + "\0").encode("utf-16le")
+
+    @staticmethod
+    def _guid_list(guids: list[str]) -> bytes:
+        return ("".join(g + "\0" for g in guids) + "\0").encode("utf-16le")
+
+    BOOTMGR = "{9dea862c-5cdd-4e70-acc1-f32b344d4795}"
+    FWBOOTMGR = "{a5a30fa2-3d06-4e9f-b5f4-a01df9d1fcba}"
+    WIN_GUID = "{aaaaaaaa-bbbb-cccc-dddd-000000000001}"
+    TEMP_GUID = "{aaaaaaaa-bbbb-cccc-dddd-000000000099}"
+    OTHER_GUID = "{aaaaaaaa-bbbb-cccc-dddd-000000000002}"
+
+    def _manager_node(self, guids_display, guids_boot, guids_tools=None):
+        if guids_tools is None:
+            guids_tools = []
+        children = {
+            "24000001": {"values": {"Element": (7, self._guid_list(guids_display))}, "children": {}},
+        }
+        if guids_boot:
+            children["24000002"] = {"values": {"Element": (7, self._guid_list(guids_boot))}, "children": {}}
+        if guids_tools:
+            children["24000010"] = {"values": {"Element": (7, self._guid_list(guids_tools))}, "children": {}}
+        children["25000004"] = {"values": {"Element": (4, b"\x1e\x00\x00\x00")}, "children": {}}
+        return {"values": {}, "children": {"Elements": {"values": {}, "children": children}}}
+
+    def _base_tree(self, *, fw_present=True, temp_in_fw=True, temp_in_bm=True):
+        children = {
+            self.BOOTMGR: self._manager_node(
+                [self.WIN_GUID, self.TEMP_GUID] if temp_in_bm else [self.WIN_GUID, self.OTHER_GUID],
+                [self.TEMP_GUID] if temp_in_bm else [],
+            ),
+            self.WIN_GUID: {
+                "values": {},
+                "children": {
+                    "Elements": {
+                        "values": {},
+                        "children": {
+                            "12000004": {"values": {"Element": (1, self._utf16z("Windows 11"))}, "children": {}},
+                            "12000002": {"values": {"Element": (1, self._utf16z(r"\Windows\system32\winload.efi"))}, "children": {}},
+                        },
+                    },
+                },
+            },
+            self.TEMP_GUID: {
+                "values": {},
+                "children": {
+                    "Elements": {
+                        "values": {},
+                        "children": {
+                            "12000004": {"values": {"Element": (1, self._utf16z("Libertix UEFI Installer 0123456789abcdef0123456789abcdef"))}, "children": {}},
+                            "12000002": {"values": {"Element": (1, self._utf16z(r"\EFI\LibertixInstaller\BOOTX64.EFI"))}, "children": {}},
+                        },
+                    },
+                },
+            },
+            self.OTHER_GUID: {
+                "values": {},
+                "children": {
+                    "Elements": {
+                        "values": {},
+                        "children": {
+                            "12000004": {"values": {"Element": (1, self._utf16z("Other Entry"))}, "children": {}},
+                            "12000002": {"values": {"Element": (1, self._utf16z(r"\other.efi"))}, "children": {}},
+                        },
+                    },
+                },
+            },
+        }
+        if fw_present:
+            fw_display = [self.WIN_GUID, self.TEMP_GUID] if temp_in_fw else [self.WIN_GUID, self.OTHER_GUID]
+            fw_boot = [self.TEMP_GUID] if temp_in_fw else []
+            children[self.FWBOOTMGR] = self._manager_node(fw_display, fw_boot)
+        return {
+            "values": {},
+            "children": {
+                "Description": {"values": {"KeyName": (1, self._utf16z("BCD00000000"))}, "children": {}},
+                "Objects": {"values": {}, "children": children},
+            },
+        }
+
+    def _authorized_active_tree(self, base):
+        import copy
+        active = copy.deepcopy(base)
+        objs = active["children"]["Objects"]["children"]
+        del objs[self.TEMP_GUID]
+        # filter bootmgr
+        bm = objs[self.BOOTMGR]["children"]["Elements"]["children"]
+        bm["24000001"]["values"]["Element"] = (7, self._guid_list([self.WIN_GUID]))
+        if "24000002" in bm:
+            del bm["24000002"]
+        # filter fwbootmgr if present
+        if self.FWBOOTMGR in objs:
+            fm = objs[self.FWBOOTMGR]["children"]["Elements"]["children"]
+            fm["24000001"]["values"]["Element"] = (7, self._guid_list([self.WIN_GUID]))
+            if "24000002" in fm:
+                del fm["24000002"]
+        return active
+
+    def test_fwbootmgr_present_cleanup_accepted(self):
+        base = self._base_tree(fw_present=True, temp_in_fw=True, temp_in_bm=True)
+        active = self._authorized_active_tree(base)
+        removed = runner.verify_bcd_cleanup_diff(base, active)
+        self.assertEqual(removed, [self.TEMP_GUID])
+
+    def test_fwbootmgr_absent_cleanup_accepted(self):
+        base = self._base_tree(fw_present=False, temp_in_bm=True)
+        active = self._authorized_active_tree(base)
+        removed = runner.verify_bcd_cleanup_diff(base, active)
+        self.assertEqual(removed, [self.TEMP_GUID])
+
+    def test_temp_only_in_bootmgr_fwbootmgr_unchanged_accepted(self):
+        base = self._base_tree(fw_present=True, temp_in_fw=False, temp_in_bm=True)
+        active = self._authorized_active_tree(base)
+        # fwbootmgr had no temp, so its lists unchanged; but _authorized_active_tree filtered fwbootmgr anyway.
+        # Revert fwbootmgr to unchanged to reflect real cleanup (no filtering needed).
+        import copy
+        active2 = copy.deepcopy(base)
+        objs = active2["children"]["Objects"]["children"]
+        del objs[self.TEMP_GUID]
+        bm = objs[self.BOOTMGR]["children"]["Elements"]["children"]
+        bm["24000001"]["values"]["Element"] = (7, self._guid_list([self.WIN_GUID]))
+        if "24000002" in bm:
+            del bm["24000002"]
+        # fwbootmgr left exactly as base (unchanged) because no temp ref there.
+        removed = runner.verify_bcd_cleanup_diff(base, active2)
+        self.assertEqual(removed, [self.TEMP_GUID])
+
+    def test_temp_only_in_fwbootmgr_bootmgr_unchanged_accepted(self):
+        base = self._base_tree(fw_present=True, temp_in_fw=True, temp_in_bm=False)
+        import copy
+        active = copy.deepcopy(base)
+        objs = active["children"]["Objects"]["children"]
+        del objs[self.TEMP_GUID]
+        # bootmgr unchanged (no temp ref)
+        fm = objs[self.FWBOOTMGR]["children"]["Elements"]["children"]
+        fm["24000001"]["values"]["Element"] = (7, self._guid_list([self.WIN_GUID]))
+        if "24000002" in fm:
+            del fm["24000002"]
+        removed = runner.verify_bcd_cleanup_diff(base, active)
+        self.assertEqual(removed, [self.TEMP_GUID])
+
+    def test_fwbootmgr_unrelated_entry_change_rejected(self):
+        base = self._base_tree(fw_present=True, temp_in_fw=True, temp_in_bm=True)
+        active = self._authorized_active_tree(base)
+        fm_entry = active["children"]["Objects"]["children"][self.OTHER_GUID]
+        fm_entry["children"]["Elements"]["children"]["12000002"]["values"]["Element"] = (
+            1, self._utf16z(r"\evil.efi")
+        )
+        with self.assertRaisesRegex(runner.HarnessError, self.OTHER_GUID):
+            runner.verify_bcd_cleanup_diff(base, active)
+
+    def test_fwbootmgr_boot_order_change_rejected(self):
+        base = self._base_tree(fw_present=True, temp_in_fw=True, temp_in_bm=True)
+        active = self._authorized_active_tree(base)
+        fm_elems = active["children"]["Objects"]["children"][self.FWBOOTMGR]["children"]["Elements"]["children"]
+        # Reorder: put OTHER before WIN (not authorized; cleanup preserves relative order of survivors)
+        fm_elems["24000001"]["values"]["Element"] = (
+            7, self._guid_list([self.OTHER_GUID, self.WIN_GUID])
+        )
+        with self.assertRaisesRegex(runner.HarnessError, "GUID list"):
+            runner.verify_bcd_cleanup_diff(base, active)
+
+    def test_fwbootmgr_unauthorized_value_change_rejected(self):
+        base = self._base_tree(fw_present=True, temp_in_fw=True, temp_in_bm=True)
+        active = self._authorized_active_tree(base)
+        fw = active["children"]["Objects"]["children"][self.FWBOOTMGR]
+        fw["children"]["Elements"]["children"]["25000004"]["values"]["Element"] = (4, b"\x00\x00\x00\x00")
+        with self.assertRaisesRegex(runner.HarnessError, "25000004"):
+            runner.verify_bcd_cleanup_diff(base, active)
+
+    def test_fwbootmgr_deletion_rejected(self):
+        base = self._base_tree(fw_present=True, temp_in_fw=True, temp_in_bm=True)
+        active = self._authorized_active_tree(base)
+        del active["children"]["Objects"]["children"][self.FWBOOTMGR]
+        with self.assertRaisesRegex(runner.HarnessError, "deleted"):
+            runner.verify_bcd_cleanup_diff(base, active)
+
+    def test_no_temp_entry_fails_without_deleting(self):
+        base = self._base_tree(fw_present=True, temp_in_fw=False, temp_in_bm=False)
+        # no temp anywhere; active identical to base
+        import copy
+        active = copy.deepcopy(base)
+        with self.assertRaisesRegex(runner.HarnessError, "without deleting"):
+            runner.verify_bcd_cleanup_diff(base, active)
+
+    def test_unrelated_top_level_change_rejected(self):
+        base = self._base_tree(fw_present=True, temp_in_fw=True, temp_in_bm=True)
+        active = self._authorized_active_tree(base)
+        active["children"]["Description"]["values"]["KeyName"] = (1, self._utf16z("CHANGED"))
+        with self.assertRaisesRegex(runner.HarnessError, "top-level"):
+            runner.verify_bcd_cleanup_diff(base, active)
+
+    def test_unrelated_object_added_rejected(self):
+        base = self._base_tree(fw_present=True, temp_in_fw=True, temp_in_bm=True)
+        active = self._authorized_active_tree(base)
+        active["children"]["Objects"]["children"]["{11111111-1111-1111-1111-111111111111}"] = {"values": {}, "children": {}}
+        with self.assertRaisesRegex(runner.HarnessError, "added"):
+            runner.verify_bcd_cleanup_diff(base, active)

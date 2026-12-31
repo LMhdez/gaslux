@@ -66,6 +66,8 @@ _BACKEND_PROFILES = {
         },
         "root_fs": "ext4",
         "requires_secure_boot_disabled": True,
+        "supports_active_secure_boot_contract": True,
+        "secure_boot_mechanism": "debian-signed-shim",
         "min_ram_mib": 1024,
         "min_disk_gib": 20,
         "esp_mountpoint": "/boot/efi",
@@ -84,6 +86,8 @@ _BACKEND_PROFILES = {
         },
         "root_fs": "ext4",
         "requires_secure_boot_disabled": True,
+        "supports_active_secure_boot_contract": True,
+        "secure_boot_mechanism": "sbctl-custom-keys",
         "min_ram_mib": 2048,
         "min_disk_gib": 20,
         "esp_mountpoint": "/boot/efi",
@@ -119,6 +123,8 @@ _BACKEND_PROFILES = {
         },
         "root_fs": "btrfs",
         "requires_secure_boot_disabled": True,
+        "supports_active_secure_boot_contract": True,
+        "secure_boot_mechanism": "ublue-mok-enrollment",
         "min_ram_mib": 8192,
         "min_disk_gib": 50,
         "esp_mountpoint": "/boot/efi",
@@ -137,6 +143,8 @@ _BACKEND_PROFILES = {
         },
         "root_fs": "ext4",
         "requires_secure_boot_disabled": True,
+        "supports_active_secure_boot_contract": True,
+        "secure_boot_mechanism": "nobara-ms-shim-mok",
         "min_ram_mib": 1024,
         "min_disk_gib": 32,
         "esp_mountpoint": "/boot/efi",
@@ -170,6 +178,16 @@ def resolve_backend_profile(distribution_id: str, firmware_layout: str) -> dict:
         "bootloaderRebuildCmd": bootloader_cmd,
         "rootFilesystem": profile["root_fs"],
         "requiresSecureBootDisabled": profile["requires_secure_boot_disabled"],
+        "supportsActiveSecureBootContract": profile.get(
+            "supports_active_secure_boot_contract",
+            distribution_id in {"mint", "zorin"},
+        ),
+        "secureBootMechanism": profile.get(
+            "secure_boot_mechanism",
+            "microsoft-signed-shim"
+            if distribution_id in {"mint", "zorin"}
+            else "disabled-required",
+        ),
         "minimumRamMiB": profile["min_ram_mib"],
         "minimumDiskGiB": profile["min_disk_gib"],
         "requiresEspMount": is_uefi,
@@ -191,6 +209,9 @@ def plan_target_provisioning(
     root_uuid: str,
     esp_uuid: str,
     shrink_geometry=None,
+    secure_boot_observation=None,
+    secure_boot_binding=None,
+    secure_boot_host_report=None,
 ) -> dict:
     """Validate target host parameters and produce a non-authoritative plan."""
     profile = resolve_backend_profile(distribution_id, firmware_layout)
@@ -198,8 +219,44 @@ def plan_target_provisioning(
         raise ProvisioningContractError("Unexpected os-release identity for backend")
     if type(secure_boot_enabled) is not bool:
         raise ProvisioningContractError("Secure Boot status must be boolean")
-    if profile["requiresSecureBootDisabled"] and secure_boot_enabled:
-        raise ProvisioningContractError("Backend refuses active Secure Boot")
+    firmware_mode = "uefi" if firmware_layout == "uefi/gpt" else "bios"
+    secure_boot_assessment = None
+    if secure_boot_observation is not None:
+        from gaslux_secure_boot_compat import (
+            SecureBootObservationError,
+            assert_observation_matches_plan,
+        )
+
+        try:
+            assert_observation_matches_plan(
+                secure_boot_observation,
+                firmware_mode=firmware_mode,
+                secure_boot_enabled=secure_boot_enabled,
+                host_report=secure_boot_host_report,
+                expected_binding=secure_boot_binding,
+            )
+        except SecureBootObservationError as exc:
+            raise ProvisioningContractError(str(exc)) from exc
+    if secure_boot_enabled:
+        if not profile["supportsActiveSecureBootContract"]:
+            raise ProvisioningContractError("Backend refuses active Secure Boot")
+        if secure_boot_observation is None:
+            raise ProvisioningContractError(
+                "Active Secure Boot requires a verified compatibility observation"
+            )
+        from gaslux_secure_boot_compat import assess_secure_boot
+
+        secure_boot_assessment = assess_secure_boot(
+            distribution_id,
+            secure_boot_observation,
+            host_report=secure_boot_host_report,
+            expected_binding=secure_boot_binding,
+        )
+        if not secure_boot_assessment["compatible"]:
+            raise ProvisioningContractError(
+                "Secure Boot is not compatible with this configuration: "
+                + str(secure_boot_assessment["reasonCode"])
+            )
     if (
         type(ram_mib) is not int
         or ram_mib < profile["minimumRamMiB"]
@@ -211,13 +268,17 @@ def plan_target_provisioning(
         raise ProvisioningContractError("Invalid root filesystem UUID")
     if profile["requiresEspMount"]:
         if type(esp_uuid) is not str or _FAT_UUID.fullmatch(esp_uuid) is None:
-            raise ProvisioningContractError("UEFI provisioning requires a valid FAT ESP UUID")
+            raise ProvisioningContractError(
+                "UEFI provisioning requires a valid FAT ESP UUID"
+            )
     elif esp_uuid != "none":
         raise ProvisioningContractError("BIOS provisioning cannot declare a UEFI ESP")
 
     fstab_lines = [f"UUID={root_uuid} / {profile['rootFilesystem']} defaults 0 1"]
     if profile["requiresEspMount"]:
-        fstab_lines.append(f"UUID={esp_uuid} {profile['espMountpoint']} vfat umask=0077 0 2")
+        fstab_lines.append(
+            f"UUID={esp_uuid} {profile['espMountpoint']} vfat umask=0077 0 2"
+        )
     result = {
         **profile,
         "osReleaseId": os_release_id,
@@ -226,6 +287,8 @@ def plan_target_provisioning(
         "fstabEntries": tuple(fstab_lines),
         "writeAuthorized": False,
     }
+    if secure_boot_assessment is not None:
+        result["secureBootAssessment"] = secure_boot_assessment
     if shrink_geometry is not None:
         from gaslux_hop_shrink_adapter import reclaimable_bytes
 

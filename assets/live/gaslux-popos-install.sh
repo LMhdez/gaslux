@@ -172,6 +172,11 @@ install_popos_target_and_bootloader_or_die() {
     mkdir -p /mnt/target/boot/efi
     mountpoint -q /mnt/target/boot/efi || run_logged mount -t vfat "$esp_part" /mnt/target/boot/efi
 
+    # distinst formats the root partition and assigns a new filesystem UUID;
+    # use the UUID of the installed target, not the pre-install value.
+    root_uuid="$(findmnt -rn -o UUID /mnt/target | tr '[:upper:]' '[:lower:]')"
+    [ -n "$root_uuid" ] || die "Installed Pop!_OS root UUID is missing"
+
     # Ensure user & password exist on target.
     if ! chroot /mnt/target id "$USERNAME" >/dev/null 2>&1; then
         run_logged chroot /mnt/target useradd -m -s /bin/bash -G sudo "$USERNAME"

@@ -29,22 +29,47 @@ def validate_capabilities(distribution_id: str, os_release_id: str, cap: object)
         ("nobara", "nobara"): (
             "nobara-calamares",
             "fedora-dracut-iso",
-            "unsupported",
-            "grub",
+            "nobara-ms-shim-mok",
+            "none",
             "grub",
         ),
         ("mint", "linuxmint"): ("debian-squashfs", "casper-squashfs", "ms-shim", "grub", "grub"),
         ("zorin", "zorin"): ("debian-squashfs", "casper-squashfs", "ms-shim", "grub", "grub"),
-        ("cachyos", "cachyos"): ("archiso-cachyos", "archiso", "unsupported", "grub", "grub"),
-        ("popos", "pop"): ("system76", "pop-live", "unsupported", "grub", "systemd-boot"),
-        ("q4os", "q4os"): ("q4os-native", "q4os-native-iso", "unsupported", "grub", "grub"),
+        ("cachyos", "cachyos"): (
+            "archiso-cachyos",
+            "archiso",
+            "sbctl-custom-keys",
+            "grub",
+            "grub",
+        ),
+        ("popos", "pop"): (
+            "system76",
+            "pop-live",
+            "disabled-required",
+            "grub",
+            "systemd-boot",
+        ),
+        ("q4os", "q4os"): (
+            "q4os-native",
+            "q4os-native-iso",
+            "debian-signed-shim",
+            "grub",
+            "grub",
+        ),
         ("bazzite", "bazzite"): (
             "fedora-atomic",
             "fedora-atomic-iso",
-            "manual-enrollment",
+            "ublue-mok-enrollment",
             "none",
             "grub",
         ),
+    }
+    legacy_secure_boot = {
+        "nobara": "unsupported",
+        "cachyos": "unsupported",
+        "popos": "unsupported",
+        "q4os": "unsupported",
+        "bazzite": "manual-enrollment",
     }
     expected = profiles.get((distribution_id, os_release_id))
     if (
@@ -58,7 +83,14 @@ def validate_capabilities(distribution_id: str, os_release_id: str, cap: object)
     boot = cap["bootloader"]
     if not isinstance(boot, dict) or set(boot) != {"bios", "uefi"}:
         raise CapabilityError("invalid bootloader declaration")
-    if (cap["backend"], cap["source"], cap["secureBoot"], boot["bios"], boot["uefi"]) != expected:
+    if (
+        cap["backend"] != expected[0]
+        or cap["source"] != expected[1]
+        or cap["secureBoot"]
+        not in {expected[2], legacy_secure_boot.get(distribution_id, expected[2])}
+        or boot["bios"] != expected[3]
+        or boot["uefi"] != expected[4]
+    ):
         raise CapabilityError("backend, source or bootloader mismatch")
     layouts = cap["firmwareLayouts"]
     if (

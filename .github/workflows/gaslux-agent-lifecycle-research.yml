@@ -1289,43 +1289,21 @@ jobs:
           fi
           exit "$runner_rc"
       - name: Preserve sanitized lifecycle diagnostics on failure
-        # Keep only host-side facts that cannot expose the private media: the
-        # loopback listener table and the per-phase gate results. Never print
-        # the media URL, R2 keys, tokens, unattended passwords or any image.
+        # Raw serial and exception text stay in the private workspace.
         if: failure() && steps.media.outputs.workdir != ''
-        env:
-          WORKDIR: ${{ steps.media.outputs.workdir }}
         shell: bash
         run: |
           set -uo pipefail
           echo "::group::Host loopback listeners after the failure"
           sudo ss -ltnp || ss -ltn || true
           echo "::endgroup::"
-          if [[ -f "$WORKDIR/lifecycle-run.log" ]]; then
-            echo "::group::Sanitized install stage markers from lifecycle-run.log"
-            grep -aE '^(LIBERTIX_INSTALL_STAGE=|LIBERTIX_INSTALL_RC=|GASLUX_INSTALL|GASLUX_LIFECYCLE_ERROR:|ERROR:|WARNING:)' \
-              "$WORKDIR/lifecycle-run.log" \
-              | grep -viE 'password|secret|token|https?://|bearer|akia|private_key' \
-              | tail -n 60 || true
-            echo "::endgroup::"
-          fi
-          echo "::group::Sanitized installer stage and error markers from serial logs"
-          if [[ -d "$WORKDIR/serial" ]]; then
-            find "$WORKDIR/serial" -maxdepth 2 -type f -name '*.log' | sort | while IFS= read -r slog; do
-              echo "--- $(basename "$slog") ---"
-              grep -aE 'GASLUX_COLLECTOR_|GASLUX_SHUTDOWN_|GASLUX_PRODUCT_|GASLUX_WIN_|GASLUX_REBOOT_DIAG=|GASLUX_REBOOT_TRIGGER=|GASLUX_RESTART_GUARD=|GASLUX_FIRSTBOOT_|LIBERTIX_INSTALL_STAGE=|LIBERTIX_INSTALL_RC=|STAGE: |ERROR:|WARNING:|FINAL VERIFY|INSTALLATION COMPLETED|mokutil|sbverify|efibootmgr|dpkg-query|secure-boot|is required|missing or unverified|failed firmware trust|could not be read|Staging missing|already installed' "$slog" \
-                | grep -viE 'password|secret|token|https?://|bearer|akia|private_key' \
-                | tail -n 80 || true
-            done
-          else
-            echo "no serial directory present"
-          fi
-          echo "::endgroup::"
           if [[ -f evidence/lifecycle-receipt.json ]]; then
             jq '{
               status,
               distro,
               firmware,
+              qemu_accel,
+              qemu_accel_confirmed,
               full_lifecycle_verified,
               network_isolation_verified,
               pre_linux_checkpoint_blocker,
@@ -1333,8 +1311,7 @@ jobs:
               linux_child_overlay_blocker,
               owned_image_chain: {
                 checkpoint_verified: .owned_image_chain.checkpoint_verified,
-                transaction_binding_verified: .owned_image_chain.transaction_binding_verified,
-                transaction_binding_report: .owned_image_chain.transaction_binding_report
+                transaction_binding_verified: .owned_image_chain.transaction_binding_verified
               },
               product: {
                 executed: .product.executed,
@@ -1344,8 +1321,7 @@ jobs:
               },
               phases: [.phases[] | {
                 phase, executed, verified, skip_reason, missing_markers,
-                failure_diagnosis, exit_code, elapsed_seconds, qmp_error,
-                windows_identity_error, offline_error, offline_bcd_sha256
+                failure_diagnosis, exit_code, elapsed_seconds, phase_error_code, windows_progress
               }]
             }' evidence/lifecycle-receipt.json || true
           else
@@ -1372,19 +1348,47 @@ jobs:
         if: always() && hashFiles('evidence/lifecycle-receipt.json') != ''
         shell: bash
         run: |
-          jq '{
+          jq '
+          def formatted_field($key; $format):
+            (strings | select(test($format)) | {($key): .}) // {};
+          {
             schema, run_id, candidate_head, base_sha, distro, firmware, status,
             elapsed_seconds, qemu_accel, qemu_accel_confirmed,
             baseline_only, baseline_verified,
             full_lifecycle_verified, pre_linux_checkpoint_verified, pre_linux_checkpoint_blocker,
             linux_child_overlay_blocker, network_isolation_verified, windows_geometry_verified,
-            post_uninstall_windows_verified, installer_iso_provenance,
+            post_uninstall_windows_verified,
+            installer_iso_provenance: (.installer_iso_provenance |
+              if type != "object" then null else
+                {
+                  verified: (.verified == true),
+                  full_commit_match: (.full_commit_match == true),
+                  matches_authorized_commit: (.matches_authorized_commit == true),
+                  matches_plan_live_iso_sha256: (.matches_plan_live_iso_sha256 == true),
+                  commit_conflict: (.commit_conflict == true)
+                }
+                + (.authorized_source_commit | formatted_field("authorized_source_commit"; "\\A[0-9a-f]{40}\\z"))
+                + (.plan_live_iso_sha256 | formatted_field("plan_live_iso_sha256"; "\\A[0-9a-f]{64}\\z"))
+                + (.distro_iso_sha256 | formatted_field("distro_iso_sha256"; "\\A[0-9a-f]{64}\\z"))
+                + (.embedded_source_commit | formatted_field("guest_reported_source_commit"; "\\A[0-9a-f]{40}\\z"))
+                + (.embedded_build_id | formatted_field("guest_reported_build_id"; "\\A[0-9]{8}-[0-9]{6}-[0-9a-f]{7,40}\\z"))
+                + (.installer_mini_iso_sha256 | formatted_field("guest_reported_installer_mini_iso_sha256"; "\\A[0-9a-f]{64}\\z"))
+              end),
             product: (.product | {
               executed, verified, candidate_sha, exe_sha256, transaction_id,
               windows_install_log_sha256, installer_mini_iso_sha256,
               installer_mini_iso_source_commit, ack_consumed, product_exit_code
             }),
-            phases: [.phases[] | {phase, executed, verified, skip_reason, missing_markers, failure_diagnosis, exit_code, elapsed_seconds}]
+            phases: [.phases[] | {
+              phase, executed, verified, skip_reason, missing_markers,
+              failure_diagnosis, exit_code, elapsed_seconds, phase_error_code,
+              windows_progress: (.windows_progress | if . == null then null else {
+                guest_reported_installation_started_ack_consumed,
+                servicing_heartbeats,
+                last_accepted_progress: (.last_accepted_progress | if . == null then null else
+                  with_entries(select(.key | IN("kind", "operation", "field", "stage", "revision", "bytes"))) end)
+              } end)
+            }]
           }' evidence/lifecycle-receipt.json > evidence/lifecycle-public-receipt.json
           if [[ -f evidence/targeted-timing.json ]]; then
             cp evidence/targeted-timing.json evidence/

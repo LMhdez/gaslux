@@ -52,7 +52,9 @@ PROTECTED_WINDOWS_ESP_PATHS = frozenset(
     }
 )
 
-PROTECTED_WINDOWS_PARTITION_ROLES = frozenset({"esp", "msr", "windows-data", "winre", "oem"})
+PROTECTED_WINDOWS_PARTITION_ROLES = frozenset(
+    {"esp", "msr", "windows-data", "winre", "oem"}
+)
 
 
 def _is_bool(value: object) -> bool:
@@ -60,7 +62,11 @@ def _is_bool(value: object) -> bool:
 
 
 def _require_explicit_false(mapping: dict, key: str, message: str) -> None:
-    if key not in mapping or type(mapping[key]) is not bool or mapping[key] is not False:
+    if (
+        key not in mapping
+        or type(mapping[key]) is not bool
+        or mapping[key] is not False
+    ):
         raise ProbeRefusal(message)
 
 
@@ -87,7 +93,9 @@ def _normalize_rel_path(path: object) -> str:
 
 def _is_protected_windows_path(path: object) -> bool:
     norm = _normalize_rel_path(path)
-    return any(norm == p or norm.startswith(p + "/") for p in PROTECTED_WINDOWS_ESP_PATHS)
+    return any(
+        norm == p or norm.startswith(p + "/") for p in PROTECTED_WINDOWS_ESP_PATHS
+    )
 
 
 def root_uuid(partitions):
@@ -112,18 +120,37 @@ def root_uuid(partitions):
     return root
 
 
-def validate_live_handoff_plan(plan: dict) -> dict:
+def validate_live_handoff_plan(
+    plan: dict,
+    *,
+    secure_boot_observation=None,
+    secure_boot_binding=None,
+    secure_boot_host_report=None,
+) -> dict:
     """Validate an authenticated Q4OS native live-environment handoff plan."""
     if type(plan) is not dict:
         raise ProbeRefusal("handoff plan must be a dict")
-    if plan.get("sourceKind") != "native-live-calamares" or type(plan.get("sourceKind")) is not str:
-        raise ProbeRefusal("WinSetup or non-native media cannot enter Q4OS live handoff")
+    if (
+        plan.get("sourceKind") != "native-live-calamares"
+        or type(plan.get("sourceKind")) is not str
+    ):
+        raise ProbeRefusal(
+            "WinSetup or non-native media cannot enter Q4OS live handoff"
+        )
     os_id = plan.get("osReleaseId")
     ver_id = plan.get("debianVersionId")
-    if type(os_id) is not str or os_id != "debian" or type(ver_id) is not str or ver_id != "13":
+    if (
+        type(os_id) is not str
+        or os_id != "debian"
+        or type(ver_id) is not str
+        or ver_id != "13"
+    ):
         raise ProbeRefusal("Q4OS live handoff requires Debian 13 base identity")
     q4os_version = plan.get("q4osVersion")
-    if type(q4os_version) is not str or _Q4OS_VERSION_RE.fullmatch(q4os_version) is None:
+    if (
+        type(q4os_version) is not str
+        or _Q4OS_VERSION_RE.fullmatch(q4os_version) is None
+    ):
         raise ProbeRefusal("Invalid Q4OS native release marker")
     if not _is_sha256(plan.get("isoSha256")):
         raise ProbeRefusal("Missing or invalid ISO SHA-256")
@@ -137,11 +164,47 @@ def validate_live_handoff_plan(plan: dict) -> dict:
     bootloader = plan.get("bootloader")
     if type(bootloader) is not str or bootloader != "grub":
         raise ProbeRefusal("Q4OS native live handoff requires GRUB bootloader")
-    _require_explicit_false(
-        plan,
-        "secureBootEnabled",
-        "Secure Boot must be verified disabled before Q4OS handoff",
+    secure_boot_assessment = None
+    if type(plan.get("secureBootEnabled")) is not bool:
+        raise ProbeRefusal("Secure Boot must be measured as a boolean")
+    from gaslux_secure_boot_compat import (
+        SecureBootObservationError,
+        assert_observation_matches_plan,
+        assess_secure_boot,
     )
+
+    expected_binding = {"mediaSha256": plan["isoSha256"]}
+    if secure_boot_binding is not None:
+        expected_binding.update(secure_boot_binding)
+    if secure_boot_observation is not None:
+        try:
+            assert_observation_matches_plan(
+                secure_boot_observation,
+                firmware_mode=firmware,
+                secure_boot_enabled=plan["secureBootEnabled"],
+                host_report=secure_boot_host_report,
+                expected_binding=expected_binding,
+            )
+        except SecureBootObservationError as exc:
+            raise ProbeRefusal(str(exc)) from exc
+    if plan["secureBootEnabled"]:
+        if secure_boot_observation is None:
+            raise ProbeRefusal(
+                "Secure Boot enabled requires a verified Q4OS observation"
+            )
+        try:
+            secure_boot_assessment = assess_secure_boot(
+                "q4os",
+                secure_boot_observation,
+                host_report=secure_boot_host_report,
+                expected_binding=expected_binding,
+            )
+        except ValueError as exc:
+            raise ProbeRefusal(f"Secure Boot observation rejected: {exc}") from exc
+        if not secure_boot_assessment["compatible"]:
+            raise ProbeRefusal(
+                "Secure Boot incompatible: " + str(secure_boot_assessment["reasonCode"])
+            )
     if (
         not _is_bool(plan.get("liveRootSquashfsPresent"))
         or plan["liveRootSquashfsPresent"] is not True
@@ -155,7 +218,7 @@ def validate_live_handoff_plan(plan: dict) -> dict:
     if not _is_bool(iso_fd_bound):
         raise ProbeRefusal("isoFdBoundToQemu must be a boolean")
 
-    return {
+    result = {
         "backend": "q4os-native",
         "stage": "live-handoff",
         "mode": mode,
@@ -166,6 +229,9 @@ def validate_live_handoff_plan(plan: dict) -> dict:
         "installationAuthorized": False,
         "productionStorageWritesAuthorized": False,
     }
+    if secure_boot_assessment is not None:
+        result["secureBootAssessment"] = secure_boot_assessment
+    return result
 
 
 def _check_non_overlapping_extents(partitions: list[dict], sector_size: int) -> None:
@@ -182,16 +248,29 @@ def _check_non_overlapping_extents(partitions: list[dict], sector_size: int) -> 
             raise ProbeRefusal("Partition extent is not aligned to logical sector size")
         ranges.append((start, start + size, label))
     ranges.sort()
-    for (prev_start, prev_end, _), (curr_start, _curr_end, _label) in itertools.pairwise(ranges):
+    for (prev_start, prev_end, _), (
+        curr_start,
+        _curr_end,
+        _label,
+    ) in itertools.pairwise(ranges):
         if curr_start < prev_end or prev_start == curr_start:
             raise ProbeRefusal("Overlapping partition extents detected")
 
 
-def validate_calamares_target_plan(plan: dict) -> dict:
+def validate_calamares_target_plan(
+    plan: dict,
+    *,
+    secure_boot_observation=None,
+    secure_boot_binding=None,
+    secure_boot_host_report=None,
+) -> dict:
     """Validate Q4OS native Calamares target plan without authorizing execution."""
     if type(plan) is not dict:
         raise ProbeRefusal("target plan must be a dict")
-    if plan.get("sourceKind") != "native-live-calamares" or type(plan.get("sourceKind")) is not str:
+    if (
+        plan.get("sourceKind") != "native-live-calamares"
+        or type(plan.get("sourceKind")) is not str
+    ):
         raise ProbeRefusal("Non-native source rejected for Calamares target plan")
     tx_id = plan.get("transactionId")
     if type(tx_id) is not str or _TX_ID_RE.fullmatch(tx_id) is None:
@@ -206,18 +285,9 @@ def validate_calamares_target_plan(plan: dict) -> dict:
             "Disk selection must use an allowlisted stable identity "
             "(gpt-disk-guid:, mbr-disk-sig:, wwn:, or serial:)"
         )
-    _require_explicit_false(
-        plan,
-        "secureBootEnabled",
-        "Secure Boot must be explicitly verified disabled before Q4OS target planning",
-    )
-    _require_explicit_false(plan, "eraseDisk", "eraseDisk must be explicitly false")
-    _require_explicit_false(
-        plan, "interactivePartitioning", "interactivePartitioning must be explicitly false"
-    )
-    _require_explicit_false(plan, "formatWindowsEsp", "formatWindowsEsp must be explicitly false")
-    _require_explicit_false(plan, "grubInstallForce", "grubInstallForce must be explicitly false")
-
+    secure_boot_assessment = None
+    if type(plan.get("secureBootEnabled")) is not bool:
+        raise ProbeRefusal("Secure Boot must be explicitly measured as a boolean")
     firmware = plan.get("firmware")
     partition_style = plan.get("partitionStyle")
     if type(firmware) is not str or type(partition_style) is not str:
@@ -225,6 +295,56 @@ def validate_calamares_target_plan(plan: dict) -> dict:
     mode = f"{firmware}/{partition_style}"
     if mode not in ALLOWED_MODES:
         raise ProbeRefusal("Unsupported firmware/partition mode for Q4OS target")
+    from gaslux_secure_boot_compat import (
+        SecureBootObservationError,
+        assert_observation_matches_plan,
+        assess_secure_boot,
+    )
+
+    expected_binding = {"transactionId": tx_id}
+    if secure_boot_binding is not None:
+        expected_binding.update(secure_boot_binding)
+    if secure_boot_observation is not None:
+        try:
+            assert_observation_matches_plan(
+                secure_boot_observation,
+                firmware_mode=firmware,
+                secure_boot_enabled=plan["secureBootEnabled"],
+                host_report=secure_boot_host_report,
+                expected_binding=expected_binding,
+            )
+        except SecureBootObservationError as exc:
+            raise ProbeRefusal(str(exc)) from exc
+    if plan["secureBootEnabled"]:
+        if secure_boot_observation is None:
+            raise ProbeRefusal(
+                "Secure Boot enabled requires a verified Q4OS observation"
+            )
+        try:
+            secure_boot_assessment = assess_secure_boot(
+                "q4os",
+                secure_boot_observation,
+                host_report=secure_boot_host_report,
+                expected_binding=expected_binding,
+            )
+        except ValueError as exc:
+            raise ProbeRefusal(f"Secure Boot observation rejected: {exc}") from exc
+        if not secure_boot_assessment["compatible"]:
+            raise ProbeRefusal(
+                "Secure Boot incompatible: " + str(secure_boot_assessment["reasonCode"])
+            )
+    _require_explicit_false(plan, "eraseDisk", "eraseDisk must be explicitly false")
+    _require_explicit_false(
+        plan,
+        "interactivePartitioning",
+        "interactivePartitioning must be explicitly false",
+    )
+    _require_explicit_false(
+        plan, "formatWindowsEsp", "formatWindowsEsp must be explicitly false"
+    )
+    _require_explicit_false(
+        plan, "grubInstallForce", "grubInstallForce must be explicitly false"
+    )
 
     sector_size = plan.get("logicalSectorSize")
     if type(sector_size) is not int or sector_size not in ALLOWED_SECTOR_SIZES:
@@ -244,7 +364,9 @@ def validate_calamares_target_plan(plan: dict) -> dict:
         not _is_bool(root_entries[0].get("ownedByTransaction"))
         or root_entries[0]["ownedByTransaction"] is not True
     ):
-        raise ProbeRefusal("Q4OS target root partition must carry transaction ownership")
+        raise ProbeRefusal(
+            "Q4OS target root partition must carry transaction ownership"
+        )
 
     for entry in partitions:
         role = entry.get("role")
@@ -260,9 +382,13 @@ def validate_calamares_target_plan(plan: dict) -> dict:
     if mode == "bios/mbr":
         free_slots = plan.get("mbrFreePrimarySlots")
         if type(free_slots) is not int or not 1 <= free_slots <= 4:
-            raise ProbeRefusal("BIOS/MBR plan requires 1..4 verified free primary slots")
+            raise ProbeRefusal(
+                "BIOS/MBR plan requires 1..4 verified free primary slots"
+            )
         if len(partitions) + free_slots > 4:
-            raise ProbeRefusal("BIOS/MBR partition count plus free primary slots exceeds 4")
+            raise ProbeRefusal(
+                "BIOS/MBR partition count plus free primary slots exceeds 4"
+            )
         _require_explicit_false(
             plan,
             "usesExtendedLogicalChain",
@@ -270,7 +396,9 @@ def validate_calamares_target_plan(plan: dict) -> dict:
         )
         if "installEfiFallback" in plan:
             _require_explicit_false(
-                plan, "installEfiFallback", "EFI fallback flag is invalid for BIOS/MBR mode"
+                plan,
+                "installEfiFallback",
+                "EFI fallback flag is invalid for BIOS/MBR mode",
             )
         mbr_lba_limit = 2**32
         mbr_byte_limit = mbr_lba_limit * sector_size
@@ -284,7 +412,9 @@ def validate_calamares_target_plan(plan: dict) -> dict:
                 or start_lba + sector_count > mbr_lba_limit
                 or end_byte > mbr_byte_limit
             ):
-                raise ProbeRefusal("Partition exceeds exact MBR 32-bit LBA byte addressing limit")
+                raise ProbeRefusal(
+                    "Partition exceeds exact MBR 32-bit LBA byte addressing limit"
+                )
     else:
         # UEFI/GPT explicit safety rules (#266 Q4OS_CALAMARES_EFI_REFUSAL.md).
         _require_explicit_false(
@@ -294,11 +424,15 @@ def validate_calamares_target_plan(plan: dict) -> dict:
         )
         planned_esp_writes = plan.get("espWritePaths")
         if type(planned_esp_writes) is not list or not planned_esp_writes:
-            raise ProbeRefusal("UEFI/GPT plan must explicitly enumerate owned espWritePaths")
+            raise ProbeRefusal(
+                "UEFI/GPT plan must explicitly enumerate owned espWritePaths"
+            )
         for esp_path in planned_esp_writes:
             norm = _normalize_rel_path(esp_path)
             if _is_protected_windows_path(esp_path):
-                raise ProbeRefusal("Protected Windows ESP/BOOTX64.EFI/BCD write path refused")
+                raise ProbeRefusal(
+                    "Protected Windows ESP/BOOTX64.EFI/BCD write path refused"
+                )
             if norm.startswith("efi/debian/") and (
                 not _is_bool(plan.get("efiDebianOwnedByTransaction"))
                 or plan["efiDebianOwnedByTransaction"] is not True
@@ -306,7 +440,10 @@ def validate_calamares_target_plan(plan: dict) -> dict:
                 raise ProbeRefusal(
                     "EFI/debian write refused without explicit transaction ownership"
                 )
-        if plan.get("efibootmgrMutations") is True and plan.get("nvramBackupVerified") is not True:
+        if (
+            plan.get("efibootmgrMutations") is True
+            and plan.get("nvramBackupVerified") is not True
+        ):
             raise ProbeRefusal("NVRAM mutation refused without verified backup")
         if "efibootmgrMutations" in plan and not _is_bool(plan["efibootmgrMutations"]):
             raise ProbeRefusal("efibootmgrMutations must be a boolean")
@@ -319,10 +456,11 @@ def validate_calamares_target_plan(plan: dict) -> dict:
     unresolved_hooks = sorted(
         h
         for h in hooks
-        if h in KNOWN_CALAMARES_HOOK_HAZARDS or Path(h).name in KNOWN_CALAMARES_HOOK_HAZARDS
+        if h in KNOWN_CALAMARES_HOOK_HAZARDS
+        or Path(h).name in KNOWN_CALAMARES_HOOK_HAZARDS
     )
 
-    return {
+    result = {
         "backend": "q4os-native",
         "stage": "target-provisioning-plan",
         "transactionId": tx_id,
@@ -333,6 +471,40 @@ def validate_calamares_target_plan(plan: dict) -> dict:
         "planShapeValid": True,
         "installationAuthorized": False,
         "productionStorageWritesAuthorized": False,
+    }
+    if secure_boot_assessment is not None:
+        result["secureBootAssessment"] = secure_boot_assessment
+    return result
+
+
+def validate_q4os_efi_directory_identity(
+    *,
+    calamares_efi_directory: object,
+    package_update_efi_directory: object,
+    install_efi_fallback: object,
+) -> dict:
+    """Require one APT-owned EFI directory and forbid fallback replacement."""
+    if type(install_efi_fallback) is not bool or install_efi_fallback:
+        raise ProbeRefusal("Q4OS installEFIFallback must be explicitly false")
+    for value in (calamares_efi_directory, package_update_efi_directory):
+        if type(value) is not str:
+            raise ProbeRefusal("EFI directory identity must be a string")
+        normalized = value.replace("\\", "/").strip().lower().rstrip("/")
+        for prefix in ("/boot/efi/", "boot/efi/", "/"):
+            if normalized.startswith(prefix):
+                normalized = normalized[len(prefix) :]
+                break
+        if normalized != "efi/q4os":
+            raise ProbeRefusal(
+                "Q4OS Calamares and APT bootloader updates must share EFI/q4os; "
+                "mismatched directories leave the shim stale after CA revocation"
+            )
+    return {
+        "backend": "q4os-native",
+        "efiDirectory": "efi/q4os",
+        "installEfiFallback": False,
+        "efiDirectoryIdentityVerified": True,
+        "installationAuthorized": False,
     }
 
 
@@ -359,7 +531,9 @@ def validate_update_persistence_evidence(evidence: dict) -> dict:
         raise ProbeRefusal("update-grub and update-initramfs execution required")
     if not _is_safe_kernel_name(evidence.get("postUpdateKernel"), ("vmlinuz",)):
         raise ProbeRefusal("Invalid post-update kernel entry")
-    if not _is_safe_kernel_name(evidence.get("postUpdateInitrd"), ("initrd", "initramfs")):
+    if not _is_safe_kernel_name(
+        evidence.get("postUpdateInitrd"), ("initrd", "initramfs")
+    ):
         raise ProbeRefusal("Invalid post-update initrd entry")
     root_before = evidence.get("rootUuidBefore")
     root_after = evidence.get("rootUuidAfter")
@@ -372,15 +546,21 @@ def validate_update_persistence_evidence(evidence: dict) -> dict:
         raise ProbeRefusal("Root UUID missing or changed across update")
 
     hash_key_before = (
-        "windowsBootManagerSha256Before" if mode == "uefi/gpt" else "mbrBootCodeSha256Before"
+        "windowsBootManagerSha256Before"
+        if mode == "uefi/gpt"
+        else "mbrBootCodeSha256Before"
     )
     hash_key_after = (
-        "windowsBootManagerSha256After" if mode == "uefi/gpt" else "mbrBootCodeSha256After"
+        "windowsBootManagerSha256After"
+        if mode == "uefi/gpt"
+        else "mbrBootCodeSha256After"
     )
     if not _is_sha256(evidence.get(hash_key_before)) or evidence.get(
         hash_key_before
     ) != evidence.get(hash_key_after):
-        raise ProbeRefusal("Windows boot integrity hash missing or changed across update")
+        raise ProbeRefusal(
+            "Windows boot integrity hash missing or changed across update"
+        )
 
     linux_ok = evidence.get("postUpdateLinuxRebootVerified") is True
     windows_ok = evidence.get("postUpdateWindowsRebootVerified") is True
@@ -410,7 +590,11 @@ def validate_uninstall_rollback_evidence(evidence: dict) -> dict:
         raise ProbeRefusal("Unsupported firmware/partition mode for rollback evidence")
 
     owned = evidence.get("ownedArtifacts")
-    if type(owned) is not list or not owned or any(type(item) is not str for item in owned):
+    if (
+        type(owned) is not list
+        or not owned
+        or any(type(item) is not str for item in owned)
+    ):
         raise ProbeRefusal("ownedArtifacts must be a non-empty list of strings")
     for item in owned:
         if _is_protected_windows_path(item):
@@ -435,7 +619,9 @@ def validate_uninstall_rollback_evidence(evidence: dict) -> dict:
         ),
     ):
         before, after = pair
-        if not _is_sha256(evidence.get(before)) or evidence.get(before) != evidence.get(after):
+        if not _is_sha256(evidence.get(before)) or evidence.get(before) != evidence.get(
+            after
+        ):
             raise ProbeRefusal(f"Baseline mismatch or missing hash: {before}")
 
     windows_booted = evidence.get("postRollbackWindowsBootVerified") is True
