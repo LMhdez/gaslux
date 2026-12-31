@@ -1678,7 +1678,7 @@ def run_bios_lifecycle(iso_path: Path, expected_sha256: str, evidence_dir: Path)
             enter_root_and_verify_uid0(c2, TEST_PASSWORD_PLAIN)
             c2.clear_buf()
             c2.sendline(
-                "test ! -d /sys/firmware/efi && echo GASLUX_RECEIPT_FIRST_BOOT_FW=bios || echo GASLUX_RECEIPT_FIRST_BOOT_FW=uefi; "
+                "printf '\\n'; test ! -d /sys/firmware/efi && echo GASLUX_RECEIPT_FIRST_BOOT_FW=bios || echo GASLUX_RECEIPT_FIRST_BOOT_FW=uefi; "
                 "echo \"GASLUX_RECEIPT_FIRST_BOOT_OS_ID=$(awk -F= '$1==\"ID\"{gsub(/\"/,\"\",$2);print $2}' /etc/os-release)\"; "
                 "echo \"GASLUX_RECEIPT_FIRST_BOOT_KERNEL=$(uname -r)\"; "
                 "echo \"GASLUX_RECEIPT_FIRST_BOOT_ROOT_SRC=$(findmnt -n -o SOURCE /)\"; "
@@ -1783,7 +1783,7 @@ def run_bios_lifecycle(iso_path: Path, expected_sha256: str, evidence_dir: Path)
             enter_root_and_verify_uid0(c3, TEST_PASSWORD_PLAIN)
             c3.clear_buf()
             c3.sendline(
-                "test ! -d /sys/firmware/efi && echo GASLUX_RECEIPT_POST_UPDATE_REBOOT_FW=bios || echo GASLUX_RECEIPT_POST_UPDATE_REBOOT_FW=uefi; "
+                "printf '\\n'; test ! -d /sys/firmware/efi && echo GASLUX_RECEIPT_POST_UPDATE_REBOOT_FW=bios || echo GASLUX_RECEIPT_POST_UPDATE_REBOOT_FW=uefi; "
                 "echo \"GASLUX_RECEIPT_POST_UPDATE_REBOOT_OS_ID=$(awk -F= '$1==\"ID\"{gsub(/\"/,\"\",$2);print $2}' /etc/os-release)\"; "
                 "echo \"GASLUX_RECEIPT_POST_UPDATE_REBOOT_KERNEL=$(uname -r)\"; "
                 "echo \"GASLUX_RECEIPT_POST_UPDATE_REBOOT_ROOT_SRC=$(findmnt -n -o SOURCE /)\"; "
