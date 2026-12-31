@@ -655,7 +655,11 @@ def run_bios_lifecycle(iso_path: Path, expected_sha256: str, evidence_dir: Path)
         finally:
             c1.close()
         install_receipt = _parse_receipt(p1_log.read_text(errors="replace"), "INSTALL")
-        post_install_root_uuid = install_receipt.get("ROOT_UUID") or disk_info["root_uuid"]
+        post_install_root_uuid = (install_receipt.get("ROOT_UUID") or "").strip().lower()
+        if not re.fullmatch(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", post_install_root_uuid):
+            raise RuntimeError(
+                f"Pop!_OS INSTALL missing or malformed post-distinst ROOT_UUID receipt: {post_install_root_uuid!r}"
+            )
         results["phases"]["install"] = {"status": "PASS", "rootUuid": post_install_root_uuid}
 
         # Phase 2: pure ISO-free, kernel-free, OVMF-free SeaBIOS boot from installed MBR disk
