@@ -1,1 +1,33 @@
-PLACEHOLDER
+{
+  "schemaVersion": 1,
+  "channel": "main",
+  "latest": {
+    "version": "0.5",
+    "tag": "0.5",
+    "commit": "8a4ee7cb19cfb1c8235eefcb41d74821a6688b83",
+    "title": "GASLUX 0.5",
+    "notes": "Public application and release artifact names use the GASLUX brand. Previous 0.4 builds must update before using the new signed catalogue.",
+    "publishedAt": "2026-12-31T21:19:16Z",
+    "releaseUrl": "https://github.com/LMhdez/gaslux/releases/tag/0.5",
+    "wpf": {
+      "url": "https://github.com/LMhdez/gaslux/releases/download/0.5/GASLUX-0.5-windows-x64.zip",
+      "sha256": "b887363ca4c9c068a9debd7e632835a852bbfb6211cbba5d7af86338ba90f67f",
+      "sizeBytes": 4155640,
+      "fileName": "GASLUX-0.5-windows-x64.zip"
+    },
+    "miniIso": {
+      "bios": {
+        "url": "https://github.com/LMhdez/gaslux/releases/download/0.5/gaslux-installer-bios.iso",
+        "sha256": "b227a22134443cde73e0b4b0aa65a6ce4756caf6bbb1932179f192e6c6b53435",
+        "sizeBytes": 540016640,
+        "fileName": "gaslux-installer-bios.iso"
+      },
+      "uefi": {
+        "url": "https://github.com/LMhdez/gaslux/releases/download/0.5/gaslux-installer-uefi.iso",
+        "sha256": "928ba0937b42d8b5be0a98481ffb7cff88b987edd3b064137105baa6c936c90b",
+        "sizeBytes": 575668224,
+        "fileName": "gaslux-installer-uefi.iso"
+      }
+    }
+  }
+}
