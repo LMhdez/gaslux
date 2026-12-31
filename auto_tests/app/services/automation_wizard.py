@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import time
 from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor, wait
@@ -134,6 +135,7 @@ class WizardAutomationMixin:
         result: ResultBuilder,
         launch: dict[str, object],
     ) -> Literal["boot-menu", "linux-desktop", "bootnext-fallback", "installation-rollback"]:
+        self._unattended_transaction_id = None
         unattended_status_path = launch.get("unattended_status_path")
         unattended_acknowledgement_path = launch.get("unattended_acknowledgement_path")
         if not unattended_status_path or not unattended_acknowledgement_path:
@@ -171,6 +173,8 @@ class WizardAutomationMixin:
         status_path: str,
         acknowledgement_path: str,
     ) -> None:
+        # Each campaign binds its own transaction; never carry one over.
+        self._unattended_transaction_id = None
         stages_before_warning = (
             "compatibility-running",
             "compatibility-passed",
@@ -587,7 +591,10 @@ class WizardAutomationMixin:
                     "sequence": values["sequence"],
                     "stage": values["stage"],
                 }
+                raw_transaction_id = values.get("transactionId")
                 if observed["stage"] == "failed":
+                    if isinstance(raw_transaction_id, str):
+                        observed["transactionId"] = raw_transaction_id
                     error_message = values.get("errorMessage")
                     raise WorkflowError(
                         "automation.unattended_failure",
@@ -601,6 +608,31 @@ class WizardAutomationMixin:
                             **observed,
                         },
                     )
+                # Non-failed stages must carry a transaction id explicitly.
+                if not isinstance(raw_transaction_id, str) or not re.fullmatch(
+                    r"[0-9a-f]{32}", raw_transaction_id
+                ):
+                    raise WorkflowError(
+                        "automation.unattended_status",
+                        "The unattended status is missing a valid transaction id",
+                        details={"vm": vm.name, "target": vm.host, "transactionId": raw_transaction_id},
+                    )
+                # Continuity: every published stage must name the same transaction.
+                bound = getattr(self, "_unattended_transaction_id", None)
+                if bound is None:
+                    self._unattended_transaction_id = raw_transaction_id
+                elif bound != raw_transaction_id:
+                    raise WorkflowError(
+                        "automation.unattended_status",
+                        "The unattended transaction id changed between stages",
+                        details={
+                            "vm": vm.name,
+                            "target": vm.host,
+                            "bound": bound,
+                            "observed": raw_transaction_id,
+                        },
+                    )
+                observed["transactionId"] = raw_transaction_id
             if (
                 observe_installation_progress
                 and observed is None
@@ -712,6 +744,35 @@ class WizardAutomationMixin:
             )
         return observed
 
+    def _system_disk_consent_key(self, ssh: SSHClient, vm: VMConfig) -> str:
+        """Read the verified system disk identity from the guest for consent binding."""
+        command = (
+            "powershell -NoProfile -Command "
+            '"$letter = $env:SystemDrive.Substring(0,1); '
+            '$partition = Get-Partition -DriveLetter $letter -ErrorAction Stop; '
+            '$disk = Get-Disk -Number $partition.DiskNumber -ErrorAction Stop; '
+            '$uniqueId = ([string]$disk.UniqueId).Trim(); '
+            'if ([string]::IsNullOrWhiteSpace($uniqueId)) { $uniqueId = ([string]$disk.SerialNumber).Trim() }; '
+            'Write-Output (\"{0}:{1}\" -f [int]$disk.Number, $uniqueId)"'
+        )
+        command_result = self._retry_unattended_control(
+            ssh,
+            lambda: ssh.run(
+                command,
+                step="automation.unattended_consent_key",
+                timeout=30,
+            ),
+            step="automation.unattended_consent_key",
+        )
+        key = (command_result.stdout or "").strip()
+        if not re.fullmatch(r"[0-9]{1,5}:[A-Za-z0-9][A-Za-z0-9 ._:{}-]{1,254}", key):
+            raise WorkflowError(
+                "automation.unattended_consent_key",
+                "The guest did not report a valid system disk identity",
+                details={"vm": vm.name, "target": vm.host, "key_shape": key[:32]},
+            )
+        return key
+
     def _capture_and_acknowledge_unattended_stage(
         self,
         ssh: SSHClient,
@@ -726,27 +787,51 @@ class WizardAutomationMixin:
         stage = str(observed["stage"])
 
         def send_acknowledgement(captured_path: Path) -> None:
-            self._retry_unattended_control(
-                ssh,
-                lambda: ssh.upload_text(
-                    acknowledgement_path,
-                    str(sequence),
+            # The product (Helpers/UnattendedWorkflow.TryReadAcknowledgement)
+            # accepts only a structured acknowledgement carrying schemaVersion,
+            # sequence and the bound transactionId. A bare integer is rejected.
+            # Warning-ready additionally requires an explicit destructive
+            # consent binding this transaction to the verified system disk.
+            transaction_id = observed.get("transactionId")
+            requires_consent = stage == "warning-ready"
+            acknowledgement_written = False
+            if isinstance(transaction_id, str) and transaction_id:
+                ack_body: dict[str, object] = {
+                    "schemaVersion": 1,
+                    "sequence": sequence,
+                    "transactionId": transaction_id,
+                }
+                if requires_consent:
+                    consent_disk = self._system_disk_consent_key(ssh, vm)
+                    ack_body["consent"] = {
+                        "transactionId": transaction_id,
+                        "disk": consent_disk,
+                        "operation": "destructive-install",
+                    }
+                ack_document = json.dumps(ack_body, separators=(",", ":"))
+                self._retry_unattended_control(
+                    ssh,
+                    lambda: ssh.upload_text(
+                        acknowledgement_path,
+                        ack_document,
+                        step="automation.unattended_acknowledgement",
+                        timeout=20,
+                        replay_safe=True,
+                    ),
                     step="automation.unattended_acknowledgement",
-                    timeout=20,
-                    replay_safe=True,
-                ),
-                step="automation.unattended_acknowledgement",
-            )
-            result.ok(
-                "automation.unattended_stage",
-                f"Unattended wizard stage captured; acknowledgement sent: {stage}",
-                vm=vm.name,
-                target=vm.vnc,
-                stage=stage,
-                sequence=sequence,
-                capture=str(captured_path),
-                acknowledgement_written=True,
-            )
+                )
+                acknowledgement_written = True
+            if acknowledgement_written:
+                result.ok(
+                    "automation.unattended_stage",
+                    f"Unattended wizard stage captured; acknowledgement sent: {stage}",
+                    vm=vm.name,
+                    target=vm.vnc,
+                    stage=stage,
+                    sequence=sequence,
+                    capture=str(captured_path),
+                    acknowledgement_written=True,
+                )
 
         if capture is not None:
             send_acknowledgement(capture)
