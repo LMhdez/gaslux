@@ -257,9 +257,9 @@ gaslux_restore_mbr_and_gap() {
     [ "$meta_bytes" = "$((meta_start * meta_ss))" ] || return 1
     [ "$(stat -c '%s' "$gap_bin" 2>/dev/null || echo 0)" -eq "$meta_bytes" ] || return 1
 
-    # 2. Verify transaction binding when expected_run_id is provided.
-    if [ -n "$expected_run_id" ] && [ "$meta_run" != "$expected_run_id" ]; then
-        echo "ROLLBACK: refusing gap restore: transaction run_id mismatch (meta=$meta_run expected=$expected_run_id)" >&2
+    # 2. Mandatory transaction binding (expected_run_id must be non-empty and match).
+    if [ -z "$expected_run_id" ] || [ "$meta_run" != "$expected_run_id" ]; then
+        echo "ROLLBACK: refusing gap restore: transaction run_id mismatch (meta=$meta_run expected=${expected_run_id:-<empty>})" >&2
         return 1
     fi
 
@@ -320,10 +320,33 @@ gaslux_restore_mbr_and_gap() {
     fi
 }
 
+gaslux_persisted_bootloader_write_armed() {
+    # Derive recovery authorization from persisted transaction state after reboot
+    # instead of relying exclusively on volatile BOOTLOADER_WRITE_STARTED.
+    local state_path="${INSTALLATION_STATE_PATH:-}"
+    [ -n "$state_path" ] && [ -f "$state_path" ] && [ ! -L "$state_path" ] || return 1
+    python3 - "$state_path" <<'PY'
+import json, sys
+try:
+    with open(sys.argv[1], "r", encoding="utf-8") as fh:
+        data = json.load(fh)
+except Exception:
+    raise SystemExit(1)
+steps = data.get("steps") or {}
+step = steps.get("target.bootloader-installed")
+status = step.get("status") if isinstance(step, dict) else step
+if status in {"in_progress", "started", "completed", "failed"}:
+    raise SystemExit(0)
+raise SystemExit(1)
+PY
+}
+
 restore_pre_grub_mbr_best_effort() {
     local target_disk="${WINDOWS_DISK:-$DISK}"
 
-    [ "$BOOTLOADER_WRITE_STARTED" = true ] || return 0
+    if [ "${BOOTLOADER_WRITE_STARTED:-false}" != true ] && ! gaslux_persisted_bootloader_write_armed; then
+        return 0
+    fi
     [ "$LIBERTIX_FIRMWARE_MODE" = bios ] || return 0
 
     # BIOS-781-01: ALWAYS load and validate durable backup BEFORE choosing rollback mode.

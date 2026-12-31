@@ -400,6 +400,18 @@ class TestBiosMbrReviewRemediation(unittest.TestCase):
             self.assertEqual(after[512:first_start * sector_size], orig_gap)
             self.assertEqual(after[first_start * sector_size:], cur_part1)
 
+            # Empty expected_run_id MUST fail closed before modifying any byte.
+            empty_tx = subprocess.run(
+                [
+                    "bash", "-c",
+                    f"set -Eeuo pipefail; source '{rb}'; "
+                    f"gaslux_restore_mbr_and_gap '{disk}' '{backup_dir}' ''",
+                ],
+                capture_output=True, text=True, check=False,
+            )
+            self.assertNotEqual(empty_tx.returncode, 0)
+            self.assertIn("run_id", empty_tx.stderr)
+
             # Tampered gap backup SHA-256 MUST fail closed.
             gap_bin = backup_dir / "mbr-and-gap-before-grub.bin"
             gap_bin.write_bytes(b"\x00" * (first_start * sector_size))
@@ -413,6 +425,57 @@ class TestBiosMbrReviewRemediation(unittest.TestCase):
             )
             self.assertNotEqual(bad.returncode, 0)
             self.assertIn("SHA-256", bad.stderr)
+
+    def test_atomic_publish_and_persisted_rollback_auth(self) -> None:
+        import json
+
+        rb = LIVE_DIR / "libertix-rollback-common.sh"
+        with tempfile.TemporaryDirectory() as tmp:
+            state = Path(tmp) / "installation-state.json"
+            # Missing state -> not armed.
+            r0 = subprocess.run(
+                ["bash", "-c", f"set -Eeuo pipefail; source '{rb}'; INSTALLATION_STATE_PATH='{state}'; gaslux_persisted_bootloader_write_armed"],
+                capture_output=True, text=True, check=False,
+            )
+            self.assertNotEqual(r0.returncode, 0)
+
+            # Pending state -> not armed.
+            state.write_text(json.dumps({"steps": {"target.bootloader-installed": {"status": "pending"}}}), encoding="utf-8")
+            r1 = subprocess.run(
+                ["bash", "-c", f"set -Eeuo pipefail; source '{rb}'; INSTALLATION_STATE_PATH='{state}'; gaslux_persisted_bootloader_write_armed"],
+                capture_output=True, text=True, check=False,
+            )
+            self.assertNotEqual(r1.returncode, 0)
+
+            # Persisted in_progress / failed / completed -> armed across reboot/fresh process.
+            for status in ("in_progress", "started", "completed", "failed"):
+                state.write_text(json.dumps({"steps": {"target.bootloader-installed": {"status": status}}}), encoding="utf-8")
+                ok = subprocess.run(
+                    ["bash", "-c", f"set -Eeuo pipefail; source '{rb}'; INSTALLATION_STATE_PATH='{state}'; gaslux_persisted_bootloader_write_armed"],
+                    capture_output=True, text=True, check=False,
+                )
+                self.assertEqual(ok.returncode, 0, msg=f"status={status} stderr={ok.stderr}")
+
+            # Atomic publish: incomplete gap_source_dir MUST leave NO mbr-backup dir behind.
+            lc = LIVE_DIR / "libertix-live-context.sh"
+            win_root = Path(tmp) / "win"
+            win_root.mkdir()
+            src_mbr = Path(tmp) / "mbr.bin"
+            src_mbr.write_bytes(b"M" * 512)
+            bad_gap = Path(tmp) / "bad-gap"
+            bad_gap.mkdir()
+            (bad_gap / "mbr-and-gap-before-grub.bin").write_bytes(b"G" * 512)
+            # Missing .sha256, .meta, recovery-mode!
+            fail_pub = subprocess.run(
+                [
+                    "bash", "-c",
+                    f"set -Eeuo pipefail; source '{lc}'; RECOVERY_ROOT_WINDOWS='C:\\\\LibertixRecovery'; "
+                    f"publish_durable_bios_mbr_backup '{win_root}' '{src_mbr}' '{bad_gap}'",
+                ],
+                capture_output=True, text=True, check=False,
+            )
+            self.assertNotEqual(fail_pub.returncode, 0)
+            self.assertFalse((win_root / "LibertixRecovery" / "mbr-backup").exists())
 
 
 if __name__ == "__main__":

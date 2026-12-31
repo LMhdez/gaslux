@@ -194,8 +194,8 @@ validate_durable_bios_mbr_backup() {
 }
 
 publish_durable_bios_mbr_backup() {
-    local windows_root="$1" source_backup="$2" backup_directory parent temporary
-    local source_hash published_hash
+    local windows_root="$1" source_backup="$2" gap_source_dir="${3:-}" backup_directory parent temporary
+    local source_hash published_hash f
 
     [ -f "$source_backup" ] || return 2
     [ "$(stat -c %s "$source_backup" 2>/dev/null || echo 0)" -eq 512 ] || return 2
@@ -209,24 +209,39 @@ publish_durable_bios_mbr_backup() {
         published_hash="$(awk 'NR == 1 {print $1}' \
             "$backup_directory/mbr-before-grub.sha256")"
         [ "$source_hash" = "$published_hash" ] || return 2
+        if [ -f "$backup_directory/recovery-mode" ]; then
+            (cd "$backup_directory" && sha256sum -c mbr-and-gap-before-grub.sha256 >/dev/null 2>&1) || return 2
+        fi
         return 0
     fi
 
+    # Stage ALL recovery files (MBR bootstrap + gap + metadata + recovery-mode)
+    # inside a single temp directory, verify and fsync, then atomically mv into place.
     temporary="$(mktemp -d "$parent/.mbr-backup.XXXXXX")" || return 1
     if ! install -m 0600 "$source_backup" "$temporary/mbr-before-grub.bin" ||
         ! (
             cd "$temporary" &&
                 sha256sum mbr-before-grub.bin > mbr-before-grub.sha256
-        ) ||
-        ! sync "$temporary/mbr-before-grub.bin" "$temporary/mbr-before-grub.sha256" 2>/dev/null; then
-        rm -f "$temporary/mbr-before-grub.bin" "$temporary/mbr-before-grub.sha256"
-        rmdir "$temporary" 2>/dev/null || true
+        ); then
+        rm -rf -- "$temporary"
         return 1
     fi
+    if [ -n "$gap_source_dir" ]; then
+        for f in mbr-and-gap-before-grub.bin mbr-and-gap-before-grub.sha256 mbr-and-gap-before-grub.meta recovery-mode; do
+            if [ ! -f "$gap_source_dir/$f" ] || [ -L "$gap_source_dir/$f" ] || ! install -m 0600 "$gap_source_dir/$f" "$temporary/$f"; then
+                rm -rf -- "$temporary"
+                return 1
+            fi
+        done
+        if ! (cd "$temporary" && sha256sum -c mbr-and-gap-before-grub.sha256 >/dev/null 2>&1); then
+            rm -rf -- "$temporary"
+            return 2
+        fi
+    fi
     chmod 0600 "$temporary/mbr-before-grub.sha256"
+    sync "$temporary"/* 2>/dev/null || sync
     if ! mv "$temporary" "$backup_directory"; then
-        rm -f "$temporary/mbr-before-grub.bin" "$temporary/mbr-before-grub.sha256"
-        rmdir "$temporary" 2>/dev/null || true
+        rm -rf -- "$temporary"
         return 1
     fi
     sync "$backup_directory" 2>/dev/null || sync
@@ -267,7 +282,7 @@ with_windows_mounted_for_mbr_backup() {
     mkdir -p "$mountpoint"
     mount -t ntfs-3g -o rw "$WINDOWS_PART" "$mountpoint" || return 1
     case "$operation" in
-        publish) publish_durable_bios_mbr_backup "$mountpoint" "$local_backup" || result=$? ;;
+        publish) publish_durable_bios_mbr_backup "$mountpoint" "$local_backup" "${MBR_GAP_STAGE_DIR:-}" || result=$? ;;
         load) load_durable_bios_mbr_backup "$mountpoint" "$local_backup" || result=$? ;;
         publish-gap)
             local backup_directory disk_sig first_start sector_size
@@ -354,9 +369,15 @@ prepare_bios_mbr_backup_or_die() {
 
     run_logged dd if="${WINDOWS_DISK:-$DISK}" of="$MBR_BACKUP" bs=512 count=1 iflag=fullblock status=none
     [ "$(stat -c %s "$MBR_BACKUP" 2>/dev/null || echo 0)" -eq 512 ] || return 2
-    with_windows_mounted_for_mbr_backup publish "$MBR_BACKUP" || return $?
     declare -F gaslux_backup_mbr_and_gap >/dev/null 2>&1 || return 1
-    with_windows_mounted_for_mbr_backup publish-gap "$MBR_BACKUP" || return $?
+    local gap_stage disk_sig sector_size first_start
+    gap_stage="$(mktemp -d "${TMPDIR:-/tmp}/gaslux-mbr-gap-stage.XXXXXX")" || return 1
+    trap 'rm -rf -- "$gap_stage"' RETURN
+    disk_sig="$(dd if="${WINDOWS_DISK:-$DISK}" bs=1 skip=440 count=4 status=none | od -An -tx1 | tr -d ' \n')" || return 1
+    sector_size="$(blockdev --getss "${WINDOWS_DISK:-$DISK}" 2>/dev/null || echo 512)"
+    first_start="$(parted -sm "${WINDOWS_DISK:-$DISK}" unit s print 2>/dev/null | awk -F: 'NR > 2 && $1 ~ /^[0-9]+$/ { s=$2; sub(/s$/, "", s); if (min == "" || s + 0 < min) min = s + 0 } END { print min }')"
+    gaslux_backup_mbr_and_gap "${WINDOWS_DISK:-$DISK}" "$gap_stage" "$disk_sig" "$first_start" "$sector_size" "${RECOVERY_RUN_ID:-}" || return $?
+    MBR_GAP_STAGE_DIR="$gap_stage" with_windows_mounted_for_mbr_backup publish "$MBR_BACKUP" || return $?
     MBR_BACKUP_MODE="mbr-and-gap"
 }
 
