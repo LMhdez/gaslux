@@ -166,6 +166,10 @@ def validate_nobara_geometry(
         if esp_entry.get("fs") not in (None, "vfat", "fat", "fat32"):
             raise ProbeRefusal("Nobara ESP partition must use FAT/vfat")
         esp_uuid = esp_entry.get("uuid")
+    elif firmware_layout == "bios/mbr":
+        if esp_entry is not None:
+            raise ProbeRefusal("BIOS/MBR Nobara geometry must not declare an ESP")
+        esp_uuid = "none"
     else:
         esp_uuid = "none" if esp_entry is None else esp_entry.get("uuid")
 
@@ -192,7 +196,11 @@ def validate_nobara_geometry(
         "ownedEfiDir": GASLUX_OWNED_EFI_DIR,
         "ownedEfiGrubCfg": GASLUX_OWNED_EFI_GRUB_CFG,
         "ownedEfiOwnerFile": GASLUX_OWNED_EFI_OWNER_FILE,
-        "efiStubConfig": grub_esp_stub_config(plan["rootUuid"]),
+        "firmwareLayout": firmware_layout,
+        "efiStubConfig": (
+            grub_esp_stub_config(plan["rootUuid"]) if firmware_layout == "uefi/gpt" else None
+        ),
+        "biosGrubInstallTarget": "i386-pc" if firmware_layout == "bios/mbr" else None,
         "calamaresDirectNvramWritesAllowed": False,
         "writeAuthorized": False,
     }
@@ -406,6 +414,23 @@ def verify_nobara_premounted_target(mounts: list[dict], geometry_plan: dict) -> 
             raise ProbeRefusal(f"Target mountPoint is read-only: {mp}")
         seen[mp] = entry
 
+    firmware_layout = geometry_plan.get("firmwareLayout", "uefi/gpt")
+    if firmware_layout == "bios/mbr":
+        if "/boot/efi" in seen:
+            raise ProbeRefusal("BIOS/MBR Nobara target must not mount '/boot/efi'")
+        if "/" not in seen:
+            raise ProbeRefusal("'/' must be premounted before BIOS/MBR Nobara unpackfs")
+        root_m = seen["/"]
+        if root_m.get("fs") != "ext4" or root_m.get("uuid") != geometry_plan["rootUuid"]:
+            raise ProbeRefusal("Premounted '/' does not match validated ext4 root UUID")
+        return {
+            "distributionId": "nobara",
+            "firmwareLayout": firmware_layout,
+            "premountedVerified": True,
+            "rootUuid": geometry_plan["rootUuid"],
+            "espUuid": None,
+            "writeAuthorized": False,
+        }
     if "/" not in seen or "/boot/efi" not in seen:
         raise ProbeRefusal("Both '/' and '/boot/efi' must be premounted before Calamares unpackfs")
 
@@ -421,6 +446,7 @@ def verify_nobara_premounted_target(mounts: list[dict], geometry_plan: dict) -> 
 
     return {
         "distributionId": "nobara",
+        "firmwareLayout": firmware_layout,
         "premountedVerified": True,
         "rootUuid": geometry_plan["rootUuid"],
         "espUuid": geometry_plan["espUuid"],
@@ -452,6 +478,81 @@ def _parse_and_verify_owner_marker(
     if loader != GASLUX_BOOT_LOADER:
         raise ProbeRefusal("Owner marker loader path mismatch")
     return bootnum.upper()
+
+
+def plan_nobara_bios_update_persistence(
+    *,
+    root_uuid: str,
+    grub_cfg_text: str,
+    mbr_boot_code_restored: bool,
+    windows_integrity_preserved: bool,
+) -> dict:
+    """Verify BIOS/MBR Nobara kernel updates keep GRUB config and Windows intact."""
+    if not isinstance(root_uuid, str) or re.fullmatch(
+        r"[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}", root_uuid
+    ) is None:
+        raise ProbeRefusal("invalid root UUID for BIOS update persistence")
+    if not isinstance(grub_cfg_text, str) or (
+        "blscfg" not in grub_cfg_text and "linux" not in grub_cfg_text
+    ):
+        raise ProbeRefusal("/boot/grub2/grub.cfg missing valid kernel/BLS boot configuration")
+    if type(mbr_boot_code_restored) is not bool or type(windows_integrity_preserved) is not bool:
+        raise ProbeRefusal("BIOS update persistence inputs must be booleans")
+    if not mbr_boot_code_restored:
+        raise ProbeRefusal("BIOS/MBR GRUB boot code was not preserved after update")
+    if not windows_integrity_preserved:
+        raise ProbeRefusal("Windows boot/recovery integrity was not preserved after update")
+    return {
+        "distributionId": "nobara",
+        "firmwareLayout": "bios/mbr",
+        "rootUuid": root_uuid,
+        "grubCfgPath": NOBARA_GRUB_CFG_PATH,
+        "mbrBootCodePreserved": True,
+        "windowsIntegrityPreserved": True,
+        "writeAuthorized": False,
+    }
+
+
+def verify_nobara_bios_full_uninstall(
+    *,
+    root_partition_still_exists: bool,
+    durable_mbr_restore_verified: bool,
+    partition_layout_preserved: bool,
+    windows_bootmgr_sha256_before: str,
+    windows_bootmgr_sha256_after: str,
+    windows_bcd_sha256_before: str,
+    windows_bcd_sha256_after: str,
+) -> dict:
+    """Verify complete BIOS/MBR uninstall leaves Windows bootable and MBR-restored."""
+    for label, value in (
+        ("root_partition_still_exists", root_partition_still_exists),
+        ("durable_mbr_restore_verified", durable_mbr_restore_verified),
+        ("partition_layout_preserved", partition_layout_preserved),
+    ):
+        if type(value) is not bool:
+            raise ProbeRefusal(f"{label} must be a boolean")
+    if root_partition_still_exists:
+        raise ProbeRefusal("Nobara root partition still exists after BIOS/MBR uninstall")
+    if not durable_mbr_restore_verified:
+        raise ProbeRefusal("Durable pre-GRUB MBR restore was not verified after uninstall")
+    if not partition_layout_preserved:
+        raise ProbeRefusal("MBR partition layout changed during BIOS/MBR uninstall")
+    for label, before, after in (
+        ("bootmgr", windows_bootmgr_sha256_before, windows_bootmgr_sha256_after),
+        ("BCD", windows_bcd_sha256_before, windows_bcd_sha256_after),
+    ):
+        if not isinstance(before, str) or not isinstance(after, str) or re.fullmatch(
+            r"[0-9a-f]{64}", before
+        ) is None or re.fullmatch(r"[0-9a-f]{64}", after) is None:
+            raise ProbeRefusal(f"Windows {label} SHA-256 must be lowercase 64-hex")
+        if before != after:
+            raise ProbeRefusal(f"Windows {label} changed during BIOS/MBR uninstall")
+    return {
+        "distributionId": "nobara",
+        "firmwareLayout": "bios/mbr",
+        "fullUninstallVerified": True,
+        "writeAuthorized": False,
+    }
 
 
 def plan_nobara_update_persistence(

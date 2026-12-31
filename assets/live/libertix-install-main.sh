@@ -130,6 +130,8 @@ on_termination_signal() {
 trap 'on_termination_signal TERM 143' TERM
 trap 'on_termination_signal INT 130' INT
 
+NOBARA_ADMISSION_STATE="pending"
+
 on_exit() {
     local rc="$?"
 
@@ -144,7 +146,8 @@ on_exit() {
     set +u
     if declare -F fail_and_exit >/dev/null 2>&1 \
         && [ "${INSTALL_SUCCESS:-false}" = false ] \
-        && [ "${ROLLBACK_ATTEMPTED:-false}" = false ]; then
+        && [ "${ROLLBACK_ATTEMPTED:-false}" = false ] \
+        && { [ "${DISTRIBUTION_ID:-}" != "nobara" ] || [ "${NOBARA_ADMISSION_STATE:-pending}" != "pending" ]; }; then
         fail_and_exit "$rc" "unhandled shell exit at stage ${CURRENT_STAGE:-bootstrap}"
     fi
     exit "$rc"
@@ -165,6 +168,43 @@ else
     . /usr/local/lib/libertix/libertix-uefi-adapter.sh
 fi
 trap on_exit EXIT
+
+assert_nobara_early_write_admission_or_exit() {
+    if [ "${GASLUX_NOBARA_LAB_VM_WRITE_OPT_IN:-0}" != "1" ]; then
+        echo "NOBARA_ADMISSION_DENIED" >&2
+        NOBARA_ADMISSION_STATE="pending"
+        trap - EXIT ERR INT TERM
+        exit 1
+    fi
+    if [ "${GASLUX_EXPERIMENTAL_NOBARA_BACKEND:-0}" != "1" ]; then
+        echo "NOBARA_ADMISSION_DENIED" >&2
+        NOBARA_ADMISSION_STATE="pending"
+        trap - EXIT ERR INT TERM
+        exit 1
+    fi
+    case "${LIBERTIX_FIRMWARE_MODE:-}" in
+        bios|uefi) ;;
+        *)
+            echo "NOBARA_ADMISSION_DENIED" >&2
+            NOBARA_ADMISSION_STATE="pending"
+            trap - EXIT ERR INT TERM
+            exit 1
+            ;;
+    esac
+    if [ ! -e "${WINDOWS_DISK:-}" ]; then
+        echo "NOBARA_ADMISSION_DENIED" >&2
+        NOBARA_ADMISSION_STATE="pending"
+        trap - EXIT ERR INT TERM
+        exit 1
+    fi
+    NOBARA_ADMISSION_STATE="authorized"
+    return 0
+}
+
+
+if [ "$DISTRIBUTION_ID" = "nobara" ]; then
+    assert_nobara_early_write_admission_or_exit
+fi
 
 echo "Libertix build: $(cat /etc/libertix-build-id 2>/dev/null || echo unknown)"
 wait_for_prereqs
@@ -469,8 +509,13 @@ case "$INSTALL_BACKEND" in
         . /usr/local/lib/libertix/gaslux-nobara-install.sh
         echo "Installing Nobara via recovered native backend..."
         mark "120-nobara-native-install"
-        GASLUX_CALLER_OWNS_EXTRACTION=1 install_nobara_target_and_bootloader_or_die || \
-            die "Nobara native installation failed"
+        if [ "${LIBERTIX_FIRMWARE_MODE:-}" = "bios" ]; then
+            GASLUX_CALLER_OWNS_EXTRACTION=1 install_nobara_bios_mbr_target_and_bootloader_or_die || \
+                die "Nobara BIOS/MBR native installation failed"
+        else
+            GASLUX_CALLER_OWNS_EXTRACTION=1 install_nobara_target_and_bootloader_or_die || \
+                die "Nobara native installation failed"
+        fi
         ;;
     archiso-cachyos)
         die "CachyOS native pacstrap backend requires explicit pacstrap+mkinitcpio runtime invocation; copying the Archiso live root is forbidden"

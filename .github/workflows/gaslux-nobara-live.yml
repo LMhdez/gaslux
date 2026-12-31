@@ -2,7 +2,7 @@ name: Nobara pinned ISO live boot (lab only)
 
 on:
   pull_request:
-    branches: [dev]
+    branches: [dev, main]
     paths:
       - '.github/workflows/gaslux-nobara-live.yml'
       - 'auto_tests/tools/gaslux_candidate_live_boot.sh'

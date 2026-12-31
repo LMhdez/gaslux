@@ -956,7 +956,7 @@ def _create_seed_and_live_boot_media(
         "  insmod part_gpt\n"
         "  insmod search_fs_file\n"
         "  search --no-floppy --file --set=source /images/pxeboot/vmlinuz\n"
-        "  linux ($source)/images/pxeboot/vmlinuz root=live:LABEL=Nobara-44 rd.live.image ro "
+        "  linux ($source)/images/pxeboot/vmlinuz root=live:LABEL=Nobara-44 rd.live.image rd.live.ram=1 ro "
         "console=tty0 console=ttyS0,115200n8 systemd.unit=multi-user.target "
         "systemd.wants=serial-getty@ttyS0.service\n"
         "  initrd ($source)/images/pxeboot/initrd.img\n"
@@ -1078,7 +1078,7 @@ def run_lifecycle(iso_path: Path, expected_sha256: str, evidence_dir: Path) -> d
             "-smp",
             "4" if kvm_ok else "2",
             "-m",
-            "4096",
+            "13312",
             "-display",
             "none",
             "-monitor",
