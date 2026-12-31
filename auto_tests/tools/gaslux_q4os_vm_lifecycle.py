@@ -507,13 +507,127 @@ def run_lifecycle(iso_path: Path, expected_sha256: str, evidence_dir: Path) -> d
     return results
 
 
+def run_bios_lifecycle(iso_path: Path, expected_sha256: str, evidence_dir: Path) -> dict:
+    import sys as _sys
+    tools_dir = str(Path(__file__).resolve().parent)
+    if tools_dir not in _sys.path:
+        _sys.path.insert(0, tools_dir)
+    from gaslux_bios_mbr_lab_common import create_disposable_bios_target
+
+    actual_sha = _sha256_file(iso_path)
+    if actual_sha != expected_sha256 or iso_path.stat().st_size != Q4OS_PINNED_SIZE_BYTES:
+        raise SystemExit(f"Q4OS ISO mismatch: {actual_sha} / {iso_path.stat().st_size}")
+    kvm_ok = os.access("/dev/kvm", os.R_OK | os.W_OK)
+    accel = "kvm" if kvm_ok else "tcg,thread=multi"
+    cpu = "host" if kvm_ok else "max"
+    work = Path(tempfile.mkdtemp(prefix="gaslux-q4os-bios-lifecycle-"))
+    evidence_dir.mkdir(parents=True, exist_ok=True)
+    results: dict = {
+        "distributionId": "q4os",
+        "firmware": "bios",
+        "partitionStyle": "mbr",
+        "isoSha256": actual_sha,
+        "kvmAccelerated": kvm_ok,
+        "phases": {},
+    }
+    try:
+        k, i = _discover_q4os_boot(iso_path, work)
+        kernel_file = work / "vmlinuz"
+        initrd_file = work / "initrd.img"
+        _run(["xorriso", "-osirrox", "on", "-indev", str(iso_path), "-extract", f"/{k}", str(kernel_file)])
+        _run(["xorriso", "-osirrox", "on", "-indev", str(iso_path), "-extract", f"/{i}", str(initrd_file)])
+        disk_info = create_disposable_bios_target(
+            work,
+            dist_id="q4os",
+            iso_sha256=actual_sha,
+            root_label="GASLUX_Q4OS",
+            run_id="c4" * 16,
+            plan_id="c5" * 16,
+            disk_gib=26,
+        )
+
+        seed_img = work / "seed-bios.img"
+        _run(["truncate", "-s", "32M", str(seed_img)])
+        _run(["mkfs.vfat", "-F", "32", "-n", "GASLUXSEED", str(seed_img)])
+        _run(["mmd", "-i", str(seed_img), "::/live", "::/scripts"])
+        for item in sorted(ASSETS_LIVE.iterdir()):
+            if item.is_file():
+                _run(["mcopy", "-i", str(seed_img), str(item), f"::/live/{item.name}"])
+        p1_script = work / "phase1-bios-probe.sh"
+        p1_script.write_text(
+            "#!/bin/bash\nset -Eeuo pipefail\n"
+            "echo '=== Q4OS BIOS FIRMWARE ==='\n"
+            "test ! -d /sys/firmware/efi && echo FW=bios || echo FW=uefi\n"
+            "echo '=== Q4OS OS RELEASE ==='\n"
+            "cat /etc/os-release\n"
+            "echo '=== Q4OS VERSION ==='\n"
+            "cat /etc/q4os_version 2>/dev/null || echo MISSING\n"
+            "echo '=== Q4OS GRUB BIOS MODULES & PACKAGES ==='\n"
+            "dpkg-query -W -f='${Package} ${Version} ${Status}\\n' grub-pc grub-pc-bin grub-common calamares 2>&1 || true\n"
+            "ls -la /usr/lib/grub/i386-pc 2>&1 | head -n 20 || true\n"
+            "echo '=== Q4OS CALAMARES BOOTLOADER CONF ==='\n"
+            "cat /etc/calamares/modules/bootloader.conf 2>&1 || true\n"
+            "echo '=== Q4OS CALAMARES SETTINGS CONF ==='\n"
+            "cat /etc/calamares/settings.conf 2>&1 || true\n"
+            "echo '=== Q4OS LIVE POOL DEBS (GRUB) ==='\n"
+            "find /run/live/medium /cdrom -maxdepth 4 -iname '*grub*' 2>/dev/null | head -n 30 || true\n"
+            "echo GASLUX_RECEIPT_PROBE_RC=0\n",
+            encoding="utf-8",
+        )
+        _run(["mcopy", "-i", str(seed_img), str(p1_script), "::/scripts/phase1-bios-probe.sh"])
+
+        p1_cmd = [
+            "qemu-system-x86_64", "-machine", "q35", "-accel", accel, "-cpu", cpu,
+            "-smp", "4" if kvm_ok else "2", "-m", "4096", "-display", "none", "-monitor", "none", "-no-reboot",
+            "-netdev", "user,id=net0", "-device", "virtio-net-pci,netdev=net0",
+            "-kernel", str(kernel_file), "-initrd", str(initrd_file),
+            "-append", "boot=live components console=tty0 console=ttyS0,115200n8 systemd.wants=serial-getty@ttyS0.service",
+            "-drive", f"if=none,id=targetdisk,file={disk_info['qcow2']},format=qcow2",
+            "-device", "virtio-blk-pci,drive=targetdisk,bootindex=3",
+            "-drive", f"if=none,id=labiso,file={iso_path},format=raw,readonly=on",
+            "-device", "virtio-blk-pci,drive=labiso,bootindex=2",
+            "-drive", f"if=none,id=seeddisk,file={seed_img},format=raw,readonly=on",
+            "-device", "virtio-blk-pci,drive=seeddisk",
+            "-serial", "stdio",
+        ]
+        p1_log = evidence_dir / "phase1-bios-probe.serial.log"
+        c1 = SerialConsole(p1_cmd, p1_log)
+        try:
+            c1.read_until([b"login:"], timeout_s=360 if kvm_ok else 600)
+            c1.sendline("user")
+            c1.read_until([b"$ ", b"# ", b"Password:"], timeout_s=30)
+            c1.sendline("sudo -i")
+            c1.read_until([b"# "], timeout_s=30)
+            c1.clear_buf()
+            c1.sendline("mkdir -p /mnt/seed && mount -o ro LABEL=GASLUXSEED /mnt/seed && bash /mnt/seed/scripts/phase1-bios-probe.sh")
+            c1.read_until([b"\nGASLUX_RECEIPT_PROBE_RC=0"], timeout_s=180)
+            time.sleep(1)
+            c1.sendline("sync && poweroff")
+            c1.wait_exit(timeout_s=120)
+        finally:
+            c1.close()
+        _parse_receipt(p1_log.read_text(errors="replace"), "PROBE")
+        results["phases"]["biosCalamaresProbe"] = {"status": "PASS"}
+        results["status"] = "PASS"
+    except Exception as exc:
+        results["status"] = "FAIL"
+        results["error"] = str(exc)
+        raise
+    finally:
+        (evidence_dir / "bios-lifecycle-summary.json").write_text(json.dumps(results, indent=2), encoding="utf-8")
+        shutil.rmtree(work, ignore_errors=True)
+    return results
+
+
 def main() -> int:
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--iso", type=Path, required=True)
     p.add_argument("--sha256", required=True)
     p.add_argument("--evidence-dir", type=Path, required=True)
+    p.add_argument("--firmware", choices=("uefi", "bios"), default="uefi")
     a = p.parse_args()
-    print(json.dumps(run_lifecycle(a.iso, a.sha256, a.evidence_dir), indent=2))
+    res = run_bios_lifecycle(a.iso, a.sha256, a.evidence_dir) if a.firmware == "bios" else run_lifecycle(a.iso, a.sha256, a.evidence_dir)
+    print(json.dumps(res, indent=2))
     return 0
 
 
