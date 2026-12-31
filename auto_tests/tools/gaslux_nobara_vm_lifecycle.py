@@ -1650,6 +1650,8 @@ def run_bios_lifecycle(iso_path: Path, expected_sha256: str, evidence_dir: Path)
             c2.read_until([b"Password:"], timeout_s=30)
             c2.sendline(TEST_PASSWORD_PLAIN)
             c2.read_until([b"$ ", b"# "], timeout_s=30)
+            # On Fedora/Nobara, /boot/grub2 is mode 0700 root:root, so verify grub.cfg as UID 0.
+            enter_root_and_verify_uid0(c2, TEST_PASSWORD_PLAIN)
             c2.clear_buf()
             c2.sendline(
                 "test ! -d /sys/firmware/efi && echo GASLUX_RECEIPT_FIRST_BOOT_FW=bios || echo GASLUX_RECEIPT_FIRST_BOOT_FW=uefi; "
@@ -1662,7 +1664,6 @@ def run_bios_lifecycle(iso_path: Path, expected_sha256: str, evidence_dir: Path)
                 "test -f /boot/grub2/grub.cfg && test ! -d /sys/firmware/efi && echo GASLUX_RECEIPT_FIRST_BOOT_RC=0"
             )
             c2.read_until([b"\nGASLUX_RECEIPT_FIRST_BOOT_RC=0"], timeout_s=60)
-            enter_root_and_verify_uid0(c2, TEST_PASSWORD_PLAIN)
             c2.sendline("sync && poweroff")
             c2.wait_exit(timeout_s=120)
         finally:
