@@ -1480,7 +1480,7 @@ def run_bios_lifecycle(iso_path: Path, expected_sha256: str, evidence_dir: Path)
             iso_sha256=actual_sha,
             root_label="GASLUX_NOBARA",
             run_id="nobara-bios-lab-run-01",
-            plan_id="n0" * 16,
+            plan_id="d4" * 16,
             disk_gib=32,
         )
         # Extract live kernel/initrd via xorriso (no loop mount required).
@@ -1489,18 +1489,18 @@ def run_bios_lifecycle(iso_path: Path, expected_sha256: str, evidence_dir: Path)
         _extract_iso_file_with_xorriso(iso_path, "/images/pxeboot/vmlinuz", kernel_file)
         _extract_iso_file_with_xorriso(iso_path, "/images/pxeboot/initrd.img", initrd_file)
 
-        # Build FAT32 seed disk with assets/live, schemas, pydeps, plan, state, and BIOS phase1 script.
+        # Build FAT32 seed disk matching Q4OS BIOS/MBR layout.
         seed_img = work / "seed-bios.img"
         _run(["truncate", "-s", "32M", str(seed_img)])
         _run(["mkfs.vfat", "-F", "32", "-n", "GASLUXSEED", str(seed_img)])
-        _run(["mmd", "-i", str(seed_img), "::/live", "::/live/schemas", "::/live/pydeps", "::/scripts"])
+        _run(["mmd", "-i", str(seed_img), "::/live", "::/live/pydeps", "::/handoff", "::/scripts", "::/schemas"])
         for item in sorted(ASSETS_LIVE.iterdir()):
             if item.is_file():
                 _run(["mcopy", "-i", str(seed_img), str(item), f"::/live/{item.name}"])
         for schema_name in ("installation-plan.schema.json", "installation-state.schema.json"):
             sp = REPO_ROOT / "schemas" / schema_name
             if sp.is_file():
-                _run(["mcopy", "-i", str(seed_img), str(sp), f"::/live/schemas/{schema_name}"])
+                _run(["mcopy", "-i", str(seed_img), str(sp), f"::/schemas/{schema_name}"])
         pydeps_dir = work / "pydeps"
         pydeps_dir.mkdir(parents=True, exist_ok=True)
         _run([sys.executable, "-m", "pip", "install", "--quiet", "--target", str(pydeps_dir), "jsonschema==4.17.3"])
@@ -1511,28 +1511,36 @@ def run_bios_lifecycle(iso_path: Path, expected_sha256: str, evidence_dir: Path)
         state_json = work / "installation-state.json"
         plan_json.write_text(json.dumps(disk_info["plan"], indent=2), encoding="utf-8")
         state_json.write_text(json.dumps(disk_info["state"], indent=2), encoding="utf-8")
-        _run(["mcopy", "-i", str(seed_img), str(plan_json), "::/installation-plan.json"])
-        _run(["mcopy", "-i", str(seed_img), str(state_json), "::/installation-state.json"])
+        _run(["mcopy", "-i", str(seed_img), str(plan_json), "::/handoff/installation-plan.json"])
+        _run(["mcopy", "-i", str(seed_img), str(state_json), "::/handoff/installation-state.json"])
 
         p1_script = work / "phase1-bios-install.sh"
         p1_script.write_text(
             "#!/usr/bin/env bash\n"
             "set -Eeuo pipefail\n"
-            "mkdir -p /usr/local/lib/libertix /run/libertix /mnt/target\n"
-            "cp -rf /mnt/seed/live/* /usr/local/lib/libertix/\n"
-            "chmod +x /usr/local/lib/libertix/*.sh /usr/local/lib/libertix/*.py\n"
-            "export PYTHONPATH=\"/usr/local/lib/libertix/pydeps${PYTHONPATH:+:$PYTHONPATH}\"\n"
             "export NOBARA_LIB_DIR=/usr/local/lib/libertix\n"
+            "mkdir -p \"$NOBARA_LIB_DIR/schemas\" /run/gaslux-state /run/libertix /mnt/target\n"
+            "cp -rf /mnt/seed/live/* \"$NOBARA_LIB_DIR/\"\n"
+            "cp -rf /mnt/seed/schemas/* \"$NOBARA_LIB_DIR/schemas/\"\n"
+            "chmod +x \"$NOBARA_LIB_DIR\"/*.sh \"$NOBARA_LIB_DIR\"/*.py\n"
+            "export PYTHONPATH=\"$NOBARA_LIB_DIR/pydeps${PYTHONPATH:+:$PYTHONPATH}\"\n"
+            "cp /mnt/seed/handoff/installation-plan.json /run/gaslux-state/installation-plan.json\n"
+            "cp /mnt/seed/handoff/installation-state.json /run/gaslux-state/installation-state.json\n"
+            "export INSTALLATION_PLAN_PATH=/run/gaslux-state/installation-plan.json\n"
+            "export INSTALLATION_STATE_PATH=/run/gaslux-state/installation-state.json\n"
+            "export GASLUX_DISPOSABLE_VM=I_ACCEPT_DISPOSABLE_VM_ONLY\n"
+            "export GASLUX_CALLER_OWNS_EXTRACTION=1\n"
             "export LIBERTIX_FIRMWARE_MODE=bios\n"
+            "export EXPECTED_PARTITION_STYLE=mbr\n"
             "export SECURE_BOOT_ENABLED=false\n"
             "export GASLUX_EXPERIMENTAL_NOBARA_BACKEND=1\n"
             "export GASLUX_NOBARA_LAB_VM_WRITE_OPT_IN=1\n"
-            "export INSTALLATION_PLAN_PATH=/mnt/seed/installation-plan.json\n"
-            "export INSTALLATION_STATE_PATH=/mnt/seed/installation-state.json\n"
             f"export RECOVERY_RUN_ID='{disk_info['run_id']}'\n"
+            "export RECOVERY_ROOT_WINDOWS='C:\\LibertixRecovery'\n"
             f"export EXPECTED_MBR_DISK_SIG='{disk_info['mbr_sig']}'\n"
             f"export TARGET_DISK_SIZE_BYTES='{disk_info['disk_bytes']}'\n"
             f"export TARGET_DISK_PARTITION_TABLE_ID='mbr:{disk_info['mbr_sig_hex']}'\n"
+            "export TARGET_LOGICAL_SECTOR_SIZE_BYTES=512\n"
             f"export WINDOWS_PARTITION_OFFSET_BYTES='{disk_info['win_off']}'\n"
             f"export WINDOWS_BOOT_PARTITION_OFFSET_BYTES='{disk_info['win_off']}'\n"
             f"export ISO_SHA256='{actual_sha}'\n"
@@ -1550,14 +1558,9 @@ def run_bios_lifecycle(iso_path: Path, expected_sha256: str, evidence_dir: Path)
             "run_logged() { echo \"+ $*\"; \"$@\"; }\n"
             "partition_number() { lsblk -dnro PARTN \"$1\"; }\n"
             "windows_path_to_relative() { local p=\"${1#*:}\"; p=\"${p//\\\\//}\"; printf '%s\\n' \"${p#/}\"; }\n"
-            "start_installation_state_step() {\n"
-            "  python3 /usr/local/lib/libertix/libertix-installation-state.py start \"$INSTALLATION_STATE_PATH\" \"$1\"\n"
-            "}\n"
-            "complete_installation_state_step() {\n"
-            "  python3 /usr/local/lib/libertix/libertix-installation-state.py complete \"$INSTALLATION_STATE_PATH\" \"$1\"\n"
-            "}\n"
             "source \"$NOBARA_LIB_DIR/libertix-storage-common.sh\"\n"
             "source \"$NOBARA_LIB_DIR/libertix-rollback-common.sh\"\n"
+            "source \"$NOBARA_LIB_DIR/libertix-live-context.sh\"\n"
             "source \"$NOBARA_LIB_DIR/libertix-target-common.sh\"\n"
             "source \"$NOBARA_LIB_DIR/gaslux-nobara-install.sh\"\n"
             "mount \"$NEW_PART\" /mnt/target\n"

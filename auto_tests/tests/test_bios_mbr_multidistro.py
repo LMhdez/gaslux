@@ -836,6 +836,34 @@ class PopOsExecutionPathTests(unittest.TestCase):
             self.assertEqual(ok.returncode, 0, ok.stderr)
             self.assertEqual(disk.read_bytes(), orig_mbr + b"\xaa" * 512)
 
+    def test_nobara_bios_harness_matches_validated_contracts(self) -> None:
+        src = (REPO_ROOT / "auto_tests" / "tools" / "gaslux_nobara_vm_lifecycle.py").read_text(encoding="utf-8")
+        fn = src[src.index("def run_bios_lifecycle("):src.index("def main(")]
+        import re as _re
+        # Must use valid 32-char lowercase hex plan_id (never "n0" * 16).
+        m = _re.search(r'plan_id="([^"]+)"\s*\*\s*16', fn)
+        self.assertIsNotNone(m, "run_bios_lifecycle must pass a 16-repeated 2-hex-char plan_id")
+        self.assertRegex(m.group(1), r"^[0-9a-f]{2}$")
+        # Must export required authorization, extraction-ownership, and layout variables.
+        for required in (
+            "GASLUX_DISPOSABLE_VM=I_ACCEPT_DISPOSABLE_VM_ONLY",
+            "GASLUX_CALLER_OWNS_EXTRACTION=1",
+            "EXPECTED_PARTITION_STYLE=mbr",
+            "RECOVERY_ROOT_WINDOWS=",
+            "TARGET_LOGICAL_SECTOR_SIZE_BYTES=512",
+            "INSTALLATION_PLAN_PATH=/run/gaslux-state/installation-plan.json",
+            "INSTALLATION_STATE_PATH=/run/gaslux-state/installation-state.json",
+            'source \\"$NOBARA_LIB_DIR/libertix-live-context.sh\\"',
+            'source \\"$NOBARA_LIB_DIR/libertix-storage-common.sh\\"',
+            'source \\"$NOBARA_LIB_DIR/libertix-rollback-common.sh\\"',
+            'source \\"$NOBARA_LIB_DIR/gaslux-nobara-install.sh\\"',
+        ):
+            with self.subTest(required=required):
+                self.assertIn(required, fn)
+        # Must never point state/plan paths directly at read-only /mnt/seed.
+        self.assertNotIn("INSTALLATION_STATE_PATH=/mnt/seed/", fn)
+        self.assertNotIn("INSTALLATION_PLAN_PATH=/mnt/seed/", fn)
+
 
 if __name__ == "__main__":
     unittest.main()
