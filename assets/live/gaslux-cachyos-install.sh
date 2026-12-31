@@ -535,6 +535,8 @@ install_cachyos_bios_mbr_target_and_bootloader_or_die() {
     start_installation_state_step "target.bootloader-installed"
     verify_cachyos_transaction_state_or_die "target.bootloader-installed"
     gaslux_bios_verify_grub_i386_pc_or_die /mnt/target
+    with_windows_mounted_for_mbr_backup persist-intent "$MBR_BACKUP" || \
+        die "Durable bootloader write intent could not be persisted before CachyOS GRUB write"
     BOOTLOADER_WRITE_STARTED=true
 
     run_logged arch-chroot /mnt/target grub-install \

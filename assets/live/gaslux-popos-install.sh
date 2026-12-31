@@ -278,6 +278,8 @@ PY
     # invoking distinst or any command capable of modifying MBR/partition metadata.
     prepare_bios_mbr_backup_or_die || \
         die "Pre-GRUB durable MBR backup could not be persisted and verified"
+    with_windows_mounted_for_mbr_backup persist-intent "$MBR_BACKUP" || \
+        die "Durable bootloader write intent could not be persisted before Pop!_OS distinst write"
     declare -F start_installation_state_step >/dev/null 2>&1 || \
         die "Mandatory durable transaction helper start_installation_state_step is unavailable"
     start_installation_state_step "target.bootloader-installed" || \

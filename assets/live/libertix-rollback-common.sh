@@ -394,16 +394,20 @@ PY
 restore_pre_grub_mbr_best_effort() {
     local target_disk="${WINDOWS_DISK:-$DISK}"
 
-    if [ "${BOOTLOADER_WRITE_STARTED:-false}" != true ] && ! gaslux_persisted_bootloader_write_armed; then
-        return 0
-    fi
     [ "$LIBERTIX_FIRMWARE_MODE" = bios ] || return 0
 
-    # BIOS-781-01: ALWAYS load and validate durable backup BEFORE choosing rollback mode.
-    # Never silently downgrade a required mbr-and-gap transaction to 440-byte-only.
+    # BIOS-781-01/10: ALWAYS load and validate durable backup (including durable
+    # bootloader-write-intent marker) BEFORE deciding whether restoration is required.
     if ! load_bios_mbr_backup_for_rollback; then
-        echo "ROLLBACK: verified durable pre-GRUB MBR backup is unavailable or corrupted" >&2
-        return 1
+        if [ "${BOOTLOADER_WRITE_STARTED:-false}" = true ]; then
+            echo "ROLLBACK: verified durable pre-GRUB MBR backup is unavailable or corrupted" >&2
+            return 1
+        fi
+        return 0
+    fi
+
+    if [ "${BOOTLOADER_WRITE_STARTED:-false}" != true ] && ! gaslux_persisted_bootloader_write_armed; then
+        return 0
     fi
 
     case "${MBR_BACKUP_MODE:-}" in

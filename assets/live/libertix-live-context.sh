@@ -297,6 +297,20 @@ with_windows_mounted_for_mbr_backup() {
                 (cd "$backup_directory" && sha256sum -c mbr-and-gap-before-grub.sha256 >/dev/null 2>&1) || result=2
             fi
             ;;
+        persist-intent)
+            local backup_directory
+            backup_directory="$(durable_bios_mbr_backup_directory "$mountpoint")" || result=$?
+            if [ "$result" -eq 0 ]; then
+                # Bind write intent to the already-verified durable recovery bundle (BIOS-781-08/09).
+                [ -f "$backup_directory/mbr-before-grub.bin" ] && [ -f "$backup_directory/mbr-and-gap-before-grub.bin" ] || result=2
+                if [ "$result" -eq 0 ]; then
+                    (cd "$backup_directory" && sha256sum -c mbr-and-gap-before-grub.sha256 >/dev/null 2>&1) || result=2
+                fi
+                if [ "$result" -eq 0 ]; then
+                    gaslux_persist_bootloader_write_intent "$backup_directory" "${RECOVERY_RUN_ID:-}" || result=1
+                fi
+            fi
+            ;;
         load-gap)
             local backup_directory dest_dir rec_mode
             backup_directory="$(durable_bios_mbr_backup_directory "$mountpoint")" || result=$?
@@ -323,6 +337,9 @@ with_windows_mounted_for_mbr_backup() {
                         install -m 0600 "$backup_directory/mbr-and-gap-before-grub.bin" "$dest_dir/mbr-and-gap-before-grub.bin" || result=1
                         install -m 0600 "$backup_directory/mbr-and-gap-before-grub.sha256" "$dest_dir/mbr-and-gap-before-grub.sha256" || result=1
                         install -m 0600 "$backup_directory/mbr-and-gap-before-grub.meta" "$dest_dir/mbr-and-gap-before-grub.meta" || result=1
+                        if [ -f "$backup_directory/bootloader-write-intent" ] && [ ! -L "$backup_directory/bootloader-write-intent" ]; then
+                            install -m 0600 "$backup_directory/bootloader-write-intent" "$dest_dir/bootloader-write-intent" || result=1
+                        fi
                         (cd "$dest_dir" && sha256sum -c mbr-and-gap-before-grub.sha256 >/dev/null 2>&1) || result=2
                         if [ "$result" -eq 0 ]; then
                             MBR_GAP_BACKUP_DIR="$dest_dir"
@@ -334,7 +351,7 @@ with_windows_mounted_for_mbr_backup() {
             ;;
         *) result=2 ;;
     esac
-    if { [ "$operation" = publish ] || [ "$operation" = publish-gap ]; } && [ "$result" -eq 0 ]; then
+    if { [ "$operation" = publish ] || [ "$operation" = publish-gap ] || [ "$operation" = persist-intent ]; } && [ "$result" -eq 0 ]; then
         local backup_directory
         backup_directory="$(durable_bios_mbr_backup_directory "$mountpoint")" || result=$?
         [ "$result" -ne 0 ] || \
