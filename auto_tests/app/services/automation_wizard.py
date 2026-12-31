@@ -587,6 +587,8 @@ class WizardAutomationMixin:
                     "sequence": values["sequence"],
                     "stage": values["stage"],
                 }
+                if isinstance(values.get("transactionId"), str):
+                    observed["transactionId"] = values["transactionId"]
                 if observed["stage"] == "failed":
                     error_message = values.get("errorMessage")
                     raise WorkflowError(
@@ -726,17 +728,40 @@ class WizardAutomationMixin:
         stage = str(observed["stage"])
 
         def send_acknowledgement(captured_path: Path) -> None:
-            self._retry_unattended_control(
-                ssh,
-                lambda: ssh.upload_text(
-                    acknowledgement_path,
-                    str(sequence),
+            # The product (Helpers/UnattendedWorkflow.TryReadAcknowledgement)
+            # accepts only a structured acknowledgement carrying schemaVersion,
+            # sequence and the bound transactionId. A bare integer is rejected.
+            # Warning-ready additionally requires an explicit destructive
+            # consent that only the in-VM guest seed can compute (system disk
+            # identity), so the controller must not overwrite that ack.
+            transaction_id = observed.get("transactionId")
+            requires_consent = stage == "warning-ready"
+            acknowledgement_written = False
+            if (
+                not requires_consent
+                and isinstance(transaction_id, str)
+                and transaction_id
+            ):
+                ack_document = json.dumps(
+                    {
+                        "schemaVersion": 1,
+                        "sequence": sequence,
+                        "transactionId": transaction_id,
+                    },
+                    separators=(",", ":"),
+                )
+                self._retry_unattended_control(
+                    ssh,
+                    lambda: ssh.upload_text(
+                        acknowledgement_path,
+                        ack_document,
+                        step="automation.unattended_acknowledgement",
+                        timeout=20,
+                        replay_safe=True,
+                    ),
                     step="automation.unattended_acknowledgement",
-                    timeout=20,
-                    replay_safe=True,
-                ),
-                step="automation.unattended_acknowledgement",
-            )
+                )
+                acknowledgement_written = True
             result.ok(
                 "automation.unattended_stage",
                 f"Unattended wizard stage captured; acknowledgement sent: {stage}",
@@ -745,7 +770,7 @@ class WizardAutomationMixin:
                 stage=stage,
                 sequence=sequence,
                 capture=str(captured_path),
-                acknowledgement_written=True,
+                acknowledgement_written=acknowledgement_written,
             )
 
         if capture is not None:

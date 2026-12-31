@@ -1528,11 +1528,16 @@ def test_unattended_wizard_captures_and_acknowledges_every_stage(
                     if expired_before_reboot
                     else {"sequence": index, "stage": "reboot-ready"}
                 )
-            return json.dumps({"sequence": index + 1, "stage": reported_stages[index]})
+            return json.dumps(
+                {"sequence": index + 1, "stage": reported_stages[index], "transactionId": "txn-test"}
+            )
 
         def upload_text(self, path: str, content: str, **_kwargs: object) -> None:
             assert path == "C:/ProgramData/Libertix/Automation/run.ack"
-            assert int(content) == stage_index["value"]
+            ack = json.loads(content)
+            assert ack["schemaVersion"] == 1
+            assert ack["sequence"] == stage_index["value"]
+            assert ack["transactionId"] == "txn-test"
             acknowledgements.append(content)
 
     captures: list[str] = []
@@ -1613,7 +1618,7 @@ def test_unattended_wizard_captures_and_acknowledges_every_stage(
         assert captures == expected_stage_captures[:-1] + [
             "bios-controller-disconnect-reboot-ready"
         ]
-        assert len(acknowledgements) == len(reported_stages) - 1
+        assert len(acknowledgements) == 7
     elif expired_before_reboot:
         assert captures == expected_stage_captures
         assert keyboard_events == [("press", "tab"), ("press", "enter")] * 2 + [
@@ -1626,7 +1631,7 @@ def test_unattended_wizard_captures_and_acknowledges_every_stage(
             "reboot-confirm",
             "reboot-accepted",
         ]
-        assert len(acknowledgements) == len(reported_stages)
+        assert len(acknowledgements) == 8
     assert len(focus_calls) == 2
     assert all(call["script_name"] == "focus_unattended_warning.ps1" for call in focus_calls)
     assert all(call["config"] == {"process_id": 4321} for call in focus_calls)

@@ -1971,7 +1971,9 @@ def test_unattended_warning_is_a_single_fail_safe_keyboard_dialog() -> None:
     )[0]
     assert "self._retry_unattended_control(" in acknowledgement
     assert "lambda: ssh.upload_text(" in acknowledgement
-    assert "str(sequence)" in acknowledgement
+    assert "schemaVersion" in acknowledgement
+    assert "transactionId" in acknowledgement
+    assert "json.dumps" in acknowledgement
     assert "timeout=20" in acknowledgement
     assert "powershell.exe" not in acknowledgement
     assert "_set_warning_acknowledgement" not in wizard
