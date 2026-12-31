@@ -3259,6 +3259,7 @@ def _run_lifecycle(args: argparse.Namespace, progress: LifecycleProgress) -> dic
         ))
         ovmf_code: Path | None = None
         ovmf_vars_copy: Path | None = None
+        src_vars: Path | None = None
         if args.firmware == "uefi-gpt":
             if args.dry_run:
                 ovmf_code = Path(args.ovmf_code or boot_harness.DEFAULT_OVMF_CODE_CANDIDATES[0])

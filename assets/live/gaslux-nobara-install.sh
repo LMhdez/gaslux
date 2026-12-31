@@ -625,10 +625,11 @@ install_nobara_bios_mbr_target_and_bootloader_or_die() {
             verify_file_sha256 "$ISO_SOURCE" "$ISO_SHA256" || \
                 die "Nobara installer ISO SHA-256 does not match the validated plan"
         fi
-        mark "120-unsquashfs"
-        install_nobara_from_iso_or_live "${ISO_SOURCE:-/mnt/windows/$(windows_path_to_relative "${ISO_WINDOWS_PATH:-}")}"
-        complete_installation_state_step "live.distribution-extracted"
+        mark "110-loop-mount-installer-iso"
     fi
+    mark "120-unsquashfs"
+    install_nobara_from_iso_or_live "${ISO_SOURCE:-/mnt/windows/$(windows_path_to_relative "${ISO_WINDOWS_PATH:-}")}"
+    complete_installation_state_step "live.distribution-extracted"
 
     start_installation_state_step "target.system-configured"
     configure_nobara_target_system "$root_uuid"
