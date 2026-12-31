@@ -1068,6 +1068,73 @@ function Write-SanitizedInstallerTail([string]$Txn, [string]$Secret = "") {
   } catch { }
 }
 
+function Update-GasluxProductProgress([string]$Txn, [hashtable]$Progress, [string]$Stage) {
+  if ($Txn -cnotmatch '^[0-9a-f]{32}$') { return }
+  $txnDir = Join-Path $env:ProgramData "Libertix\UefiRecovery\$Txn"
+  try {
+    $planPath = Join-Path $txnDir 'installation-plan.json'
+    $plan = [IO.File]::ReadAllText($planPath) | ConvertFrom-Json -ErrorAction Stop
+    if ($plan.schemaVersion -notin 4, 5 -or [string]$plan.planId -cne $Txn -or
+        [string]$plan.runtime.recoveryRunId -cne $Txn) { return }
+  } catch { return }
+
+  try {
+    $ledgerPath = Join-Path $txnDir 'installation-state.json'
+    $ledger = [IO.File]::ReadAllText($ledgerPath) | ConvertFrom-Json -ErrorAction Stop
+    if ([int]$ledger.schemaVersion -eq 1 -and [string]$ledger.planId -ceq $Txn -and
+        $null -ne $ledger.revision -and [int]$ledger.revision -gt $Progress.Revision) {
+      $rev = [int]$ledger.revision
+      $lStage = if ($ledger.progress -and $ledger.progress.stage) { [string]$ledger.progress.stage } else { [string]$ledger.status }
+      $lStage = ($lStage -creplace '[^A-Za-z0-9._-]', '_')
+      if ($lStage.Length -gt 64) { $lStage = $lStage.Substring(0, 64) }
+      if ([string]::IsNullOrWhiteSpace($lStage)) { $lStage = "unknown" }
+      $lPct = if ($ledger.progress -and $null -ne $ledger.progress.overallPercent) { [int]$ledger.progress.overallPercent } else { 0 }
+      Send-Serial "GASLUX_PRODUCT_LEDGER=rev=$rev;stage=$lStage;pct=$lPct"
+      $Progress.Revision = $rev
+      $Progress.LedgerStage = $lStage
+    }
+  } catch { }
+
+  # The current pinned installer accepts the branded or legacy source URL
+  # leaf, but always stages the download to the branded transaction
+  # destination ($InstallerIsoName = 'gaslux-installer-uefi.iso'). A legacy
+  # URL changes only the local-filepool source name, never the destination.
+  try {
+    [Uri]$liveIsoUri = $null
+    if (-not [Uri]::TryCreate([string]$plan.distribution.liveIsoUrl, [UriKind]::Absolute, [ref]$liveIsoUri) -or
+        $liveIsoUri.Scheme -notin @('http', 'https') -or
+        -not [string]::IsNullOrEmpty($liveIsoUri.UserInfo) -or
+        -not [string]::IsNullOrEmpty($liveIsoUri.Query) -or
+        -not [string]::IsNullOrEmpty($liveIsoUri.Fragment)) { return }
+    $liveIsoPath = $liveIsoUri.AbsolutePath
+    $liveIsoSlash = $liveIsoPath.LastIndexOf('/')
+    if ($liveIsoSlash -lt 0) { return }
+    $liveIsoLeaf = $liveIsoPath.Substring($liveIsoSlash + 1)
+    if ($liveIsoLeaf -cne 'gaslux-installer-uefi.iso' -and
+        $liveIsoLeaf -cne 'libertix-installer-uefi.iso') { return }
+  } catch { return }
+  $isoPath = Join-Path $env:SystemDrive "ProgramData\Libertix\Downloads\$Txn\live-media\gaslux-installer-uefi.iso"
+  try {
+    $iso = Get-Item -LiteralPath $isoPath -ErrorAction Stop
+    if ($iso -is [IO.FileInfo] -and -not ($iso.Attributes -band [IO.FileAttributes]::ReparsePoint) -and
+        $iso.Length -le 2GB -and $iso.Length -gt $Progress.Bytes) {
+      $total = [int64]$iso.Length
+      $delta = $total - $Progress.Bytes
+      $dlStage = if ($Progress.LedgerStage) { $Progress.LedgerStage } else { $Stage }
+      Send-Serial "GASLUX_PRODUCT_BYTES=bytes=$total;delta=$delta;stage=$dlStage"
+      $Progress.Bytes = $total
+    }
+  } catch { }
+}
+
+function Test-InstallationStartAcknowledged([string]$Path, [int]$Sequence, [string]$Txn) {
+  try {
+    $doc = [IO.File]::ReadAllText($Path) | ConvertFrom-Json -ErrorAction Stop
+    return ($doc.schemaVersion -eq 1 -and $doc.sequence -eq $Sequence -and
+      [string]$doc.transactionId -ceq $Txn)
+  } catch { return $false }
+}
+
 function Start-GasluxProduct {
   # Run the real compiled product in unattended mode and act as its
   # structured stage controller. Every acknowledgement is derived from the
@@ -1109,6 +1176,7 @@ function Start-GasluxProduct {
   $configPath = Join-Path $automation 'gaslux-unattended.json'
   $statusPath = Join-Path $automation 'gaslux-unattended.status.json'
   $ackPath = Join-Path $automation 'gaslux-unattended.ack'
+  $startAckPath = "$statusPath.installation-started-ack.json"
   $config = [ordered]@{
     schemaVersion = 1
     distribution = $Distribution
@@ -1125,6 +1193,7 @@ function Start-GasluxProduct {
     $configPath, ($config | ConvertTo-Json -Compress), (New-Object Text.UTF8Encoding($false)))
   Remove-Item -LiteralPath $statusPath -Force -ErrorAction SilentlyContinue
   Remove-Item -LiteralPath $ackPath -Force -ErrorAction SilentlyContinue
+  Remove-Item -LiteralPath $startAckPath -Force -ErrorAction SilentlyContinue
 
   Send-Serial "GASLUX_PRODUCT_STARTING=1"
   # A planned servicing restart (event 1074, reason "Operating System: Upgrade
@@ -1149,11 +1218,11 @@ function Start-GasluxProduct {
   $lastProgressTime = $startTime
   $lastProductHeartbeat = $startTime
   $lastLedgerPoll = $startTime
-  $lastLedgerRevision = -1
-  $lastDownloadBytes = [int64]0
+  $telemetry = @{ Revision = -1; Bytes = [int64]0; LedgerStage = '' }
   $activeTxn = ""
-  $activePlanId = ""
-  $lastLedgerStage = ""
+  $startAckSequence = 0
+  $startAckTxn = ""
+  $startAckReported = $false
   $lastSequence = 0
   $lastStageName = "starting"
   $lastRebootTriggerCheck = $startTime
@@ -1161,76 +1230,37 @@ function Start-GasluxProduct {
   while ([DateTime]::UtcNow -lt $deadline) {
     if ($product.HasExited) {
       Write-SanitizedInstallerTail -Txn $activeTxn -Secret $LinuxPassword
-      throw "The product exited before the verified reboot-ready stage (exitCode=$($product.ExitCode), lastStage=$lastStageName, seq=$lastSequence, rev=$lastLedgerRevision, bytes=$lastDownloadBytes)"
+      throw "The product exited before the verified reboot-ready stage (exitCode=$($product.ExitCode), lastStage=$lastStageName, seq=$lastSequence, rev=$($telemetry.Revision), bytes=$($telemetry.Bytes))"
     }
     $nowUtc = [DateTime]::UtcNow
+    if ($startAckSequence -gt 0 -and -not $startAckReported -and
+        (Test-InstallationStartAcknowledged $startAckPath $startAckSequence $startAckTxn)) {
+      Send-Serial 'GASLUX_PRODUCT_STAGE_ACK_CONSUMED=installation-started'
+      $startAckReported = $true
+    }
     if ($activeTxn -and ($nowUtc - $lastLedgerPoll).TotalSeconds -ge 2) {
       $lastLedgerPoll = $nowUtc
-      $txnDir = Join-Path $env:ProgramData "Libertix\UefiRecovery\$activeTxn"
-      if (-not $activePlanId) {
-        $planPath = Join-Path $txnDir 'installation-plan.json'
-        if (Test-Path -LiteralPath $planPath -PathType Leaf) {
-          try {
-            $planDoc = [IO.File]::ReadAllText($planPath) | ConvertFrom-Json -ErrorAction Stop
-            if ($planDoc.planId -and [string]$planDoc.recoveryRunId -ceq $activeTxn) {
-              $activePlanId = [string]$planDoc.planId
-            }
-          } catch { }
-        }
-      }
-      $ledgerPath = Join-Path $txnDir 'installation-state.json'
-      if ($activePlanId -and (Test-Path -LiteralPath $ledgerPath -PathType Leaf)) {
-        try {
-          $ledger = [IO.File]::ReadAllText($ledgerPath) | ConvertFrom-Json -ErrorAction Stop
-          if ([int]$ledger.schemaVersion -eq 1 -and [string]$ledger.planId -ceq $activePlanId) {
-            $rev = [int]$ledger.revision
-            if ($rev -gt $lastLedgerRevision) {
-              $lastLedgerRevision = $rev
-              $lastProgressTime = $nowUtc
-              $lastProductHeartbeat = $nowUtc
-              $lStage = if ($ledger.progress -and $ledger.progress.stage) { [string]$ledger.progress.stage } else { [string]$ledger.status }
-              $lStage = ($lStage -creplace '[^A-Za-z0-9._-]', '_')
-              if ($lStage.Length -gt 64) { $lStage = $lStage.Substring(0, 64) }
-              if ([string]::IsNullOrWhiteSpace($lStage)) { $lStage = "unknown" }
-              $lastLedgerStage = $lStage
-              $lPct = if ($ledger.progress -and $null -ne $ledger.progress.overallPercent) { [int]$ledger.progress.overallPercent } else { 0 }
-              Send-Serial "GASLUX_PRODUCT_LEDGER=rev=$rev;stage=$lStage;pct=$lPct"
-            }
-          }
-        } catch { }
-      }
-      $dlDir = Join-Path $env:SystemDrive 'LibertixTools\downloads'
-      if (Test-Path -LiteralPath $dlDir -PathType Container) {
-        try {
-          $dlTotal = [int64]0
-          foreach ($f in (Get-ChildItem -LiteralPath $dlDir -File -ErrorAction SilentlyContinue)) {
-            if ($f.Name -notlike '*.aria2') {
-              $dlTotal += [int64]$f.Length
-            }
-          }
-          if ($dlTotal -gt $lastDownloadBytes) {
-            $delta = $dlTotal - $lastDownloadBytes
-            $lastDownloadBytes = $dlTotal
-            $lastProgressTime = $nowUtc
-            $dlStage = if ($lastLedgerStage) { $lastLedgerStage } else { $lastStageName }
-            Send-Serial "GASLUX_PRODUCT_BYTES=bytes=$dlTotal;delta=$delta;stage=$dlStage"
-          }
-        } catch { }
+      $priorRevision = $telemetry.Revision
+      $priorBytes = $telemetry.Bytes
+      Update-GasluxProductProgress $activeTxn $telemetry $lastStageName
+      if ($telemetry.Revision -gt $priorRevision) { $lastProductHeartbeat = $nowUtc }
+      if ($telemetry.Revision -gt $priorRevision -or $telemetry.Bytes -gt $priorBytes) {
+        $lastProgressTime = $nowUtc
       }
     }
     $idleSeconds = [int][Math]::Floor(($nowUtc - $lastProgressTime).TotalSeconds)
     if ($idleSeconds -ge $ProductStageIdleSeconds) {
       Write-SanitizedInstallerTail -Txn $activeTxn -Secret $LinuxPassword
       $diag = Format-SanitizedProductFailure -ErrorCode "stage-idle-timeout" `
-        -ErrorMessage "stage=$lastStageName seq=$lastSequence rev=$lastLedgerRevision bytes=$lastDownloadBytes idle=${idleSeconds}s" -Secret $LinuxPassword
+        -ErrorMessage "stage=$lastStageName seq=$lastSequence rev=$($telemetry.Revision) bytes=$($telemetry.Bytes) idle=${idleSeconds}s" -Secret $LinuxPassword
       Send-Serial "GASLUX_PRODUCT_FAILURE=code=$($diag.Code);message=$($diag.Message)"
-      throw "The product stalled in stage $lastStageName (seq=$lastSequence, rev=$lastLedgerRevision, bytes=$lastDownloadBytes) for ${idleSeconds}s"
+      throw "The product stalled in stage $lastStageName (seq=$lastSequence, rev=$($telemetry.Revision), bytes=$($telemetry.Bytes)) for ${idleSeconds}s"
     }
     if (($nowUtc - $lastProductHeartbeat).TotalSeconds -ge 30) {
       $lastProductHeartbeat = $nowUtc
       $elapsedSeconds = [int][Math]::Floor(($nowUtc - $startTime).TotalSeconds)
       $alive = (-not $product.HasExited).ToString().ToLowerInvariant()
-      Send-Serial "GASLUX_PRODUCT_HEARTBEAT=stage=$lastStageName;seq=$lastSequence;rev=$lastLedgerRevision;bytes=$lastDownloadBytes;elapsed=$elapsedSeconds;idle=$idleSeconds;alive=$alive"
+      Send-Serial "GASLUX_PRODUCT_HEARTBEAT=stage=$lastStageName;seq=$lastSequence;rev=$($telemetry.Revision);bytes=$($telemetry.Bytes);elapsed=$elapsedSeconds;idle=$idleSeconds;alive=$alive"
     }
     # Continuously watch for a planned servicing reboot (event 1074) while the
     # product runs, so the last serial line before a reset names the trigger.
@@ -1284,6 +1314,10 @@ function Start-GasluxProduct {
         Send-Serial "GASLUX_PRODUCT_STAGE=$stageName"
         $consentDisk = if ($stageName -ceq 'warning-ready') { Get-SystemDiskConsentKey } else { $null }
         Write-AckFile $ackPath $sequence $transaction $consentDisk
+        if ($stageName -ceq 'installation-started') {
+          $startAckSequence = $sequence
+          $startAckTxn = $transaction
+        }
         if ($stageName -ceq 'reboot-ready') {
           $ackText = [IO.File]::ReadAllText($ackPath)
           Send-Serial "GASLUX_PRODUCT_TXN=$transaction"

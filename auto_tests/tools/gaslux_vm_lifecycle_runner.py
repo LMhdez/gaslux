@@ -486,6 +486,10 @@ def prepare_owned_windows_collector(
     revalidate_owned_image_chain(chain)
 
 
+class SerialConsoleTimeout(TimeoutError):
+    """A serial wait expired; the raw transcript remains in the private log."""
+
+
 class SerialConsole:
     """Interactive QEMU serial console with full byte-preserving log capture.
 
@@ -531,10 +535,7 @@ class SerialConsole:
                 self._record(chunk)
             elif self.proc.poll() is not None:
                 break
-        tail = self.buf[-2000:].decode("utf-8", errors="replace")
-        raise TimeoutError(
-            f"Timed out after {timeout_s}s waiting for {patterns!r}. Tail:\n{tail}"
-        )
+        raise SerialConsoleTimeout("Serial console marker timed out")
 
     def read_until_after(
         self,
@@ -573,10 +574,7 @@ class SerialConsole:
                 self._record(chunk)
             elif self.proc.poll() is not None:
                 break
-        tail = self.buf[-2000:].decode("utf-8", errors="replace")
-        raise TimeoutError(
-            f"Timed out after {timeout_s}s waiting for {patterns!r}. Tail:\n{tail}"
-        )
+        raise SerialConsoleTimeout("Serial console marker timed out")
 
     def sendline(self, line: str) -> None:
         if self.proc.stdin is None:
@@ -644,6 +642,33 @@ class WindowsCollectorOperationStalled(TimeoutError):
     """The guest acknowledged the request but stopped advancing before shutdown."""
 
 
+class MalformedCollectorAck(HarnessError):
+    """The collector ACK did not match its line protocol."""
+
+
+class MalformedServicingHeartbeat(HarnessError):
+    """A Windows servicing heartbeat did not match its line protocol."""
+
+
+def phase_error_code(exc: Exception) -> str:
+    """Project only host-defined error codes into public lifecycle diagnostics."""
+    for error_type, code in (
+        (MalformedCollectorAck, "windows_collector_ack_malformed"),
+        (MalformedServicingHeartbeat, "windows_servicing_heartbeat_malformed"),
+        (SerialConsoleTimeout, "serial_console_timeout"),
+        (WindowsCollectorStartupTimeout, "windows_collector_startup_timeout"),
+        (WindowsCollectorRequestAckTimeout, "windows_collector_request_ack_timeout"),
+        (WindowsCollectorOperationStalled, "windows_collector_operation_stalled"),
+        (subprocess.TimeoutExpired, "subprocess_timeout"),
+        (TimeoutError, "phase_timeout"),
+        (OSError, "host_io_error"),
+        (ValueError, "invalid_phase_value"),
+    ):
+        if isinstance(exc, error_type):
+            return code
+    return "phase_protocol_error"
+
+
 def _drain_qmp_reset_count(monitor) -> int:
     """Non-blockingly count queued QMP RESET events for startup-timeout diagnostics."""
     if not monitor or not isinstance(monitor[0], socket.socket):
@@ -676,6 +701,7 @@ def request_windows_collector_phase(
     servicing_extension_s: float = 180.0,
     request_ack_timeout_s: float | None = None,
     operation_idle_timeout_s: float | None = None,
+    public_diagnostics: dict[str, Any] | None = None,
 ) -> None:
     if phase not in {"baseline", "return", "post_uninstall"} or not RUN_ID_RE.fullmatch(run_id):
         raise HarnessError("Invalid Windows collector phase or run ID")
@@ -705,6 +731,31 @@ def request_windows_collector_phase(
         "return": "GASLUX_WINDOWS_RETURN_OK",
         "post_uninstall": "GASLUX_WINDOWS_UNINSTALL_OK",
     }[phase]
+    public_product_stages = {
+        "compatibility-running", "compatibility-passed",
+        "configuration-distribution-applied", "configuration-disk-size-applied",
+        "configuration-sharing-applied", "configuration-account-applied",
+        "warning-ready", "checkpoint-required", "installation-started", "reboot-ready",
+    }
+    public_uefi_stages = {
+        "secure-boot", "windows-decryption-start", "windows-decryption-complete",
+        "live-iso-download", "installer-iso-download", "installer-iso-ready",
+        "staging-partition", "live-iso-copy", "temporary-boot", "complete",
+    }
+    public_collector_ops = {
+        "windows_identity", "integrity", "integrity_ESP", "integrity_WINRE", "integrity_DATA",
+        "winre_mount", "winre_dism", "winre_hash", "winre_unmount",
+        "disk_geometry", "storage", "product", "product_uninstall",
+    }
+    # Match MaximumLiveIsoBytes in Scripts/uefi/Libertix.Uefi.Downloads.ps1.
+    max_product_iso_bytes = 2 * 1024**3
+
+    def report_progress(kind: str, *, accepted: bool = True, **fields: Any) -> None:
+        marker = {"kind": kind, **fields}
+        if accepted and public_diagnostics is not None:
+            public_diagnostics["last_accepted_progress"] = marker
+        if on_progress is not None:
+            on_progress(marker)
 
     def _read_rest_of_line(offset: int, max_wait: float) -> tuple[bytes, int]:
         if not hasattr(console, "read_until_after"):
@@ -729,6 +780,8 @@ def request_windows_collector_phase(
         op_prefix = b"GASLUX_COLLECTOR_OP="
         read_prefix = b"GASLUX_COLLECTOR_READ="
         stage_prefix = b"GASLUX_PRODUCT_STAGE="
+        installation_start_ack = b"GASLUX_PRODUCT_STAGE_ACK_CONSUMED=installation-started"
+        stage_ack_tokens = (installation_start_ack + b"\n", installation_start_ack + b"\r\n")
         ledger_prefix = b"GASLUX_PRODUCT_LEDGER="
         bytes_prefix = b"GASLUX_PRODUCT_BYTES="
         prod_hb_prefix = b"GASLUX_PRODUCT_HEARTBEAT="
@@ -747,6 +800,8 @@ def request_windows_collector_phase(
                 bytes_prefix,
                 prod_hb_prefix,
             ])
+            if public_diagnostics is not None:
+                tokens.extend(stage_ack_tokens)
         offset = start_offset
         has_cursor = hasattr(console, "read_until_after")
         exec_started = time.monotonic()
@@ -819,101 +874,118 @@ def request_windows_collector_phase(
             if matched.startswith((b"GASLUX_COLLECTOR_ERROR=", b"GASLUX_COLLECTOR_DEFERRED=")):
                 raise HarnessError("Windows collector failed or deferred")
             if track_execution and matched == ack_token:
-                rest, offset = _read_rest_of_line(offset, max(0.0, deadline - time.monotonic()))
+                try:
+                    rest, offset = _read_rest_of_line(offset, max(0.0, deadline - time.monotonic()))
+                except TimeoutError:
+                    raise MalformedCollectorAck("Missing Windows collector ACK line terminator") from None
                 if rest:
-                    raise HarnessError(
-                        f"Malformed Windows collector ACK trailing bytes: {rest!r}"
-                    )
+                    raise MalformedCollectorAck("Unexpected trailing bytes in Windows collector ACK")
                 if ack_seen:
                     raise HarnessError(f"Duplicate Windows collector ACK for {phase}:{run_id}")
                 ack_seen = True
                 last_progress_time = time.monotonic()
-                if on_progress is not None:
-                    on_progress(f"collector_ack:{phase}")
+                report_progress("collector_ack")
+                continue
+            if track_execution and matched in stage_ack_tokens:
+                start = offset - len(matched)
+                if (phase == "baseline" and ack_seen and last_product_stage == "installation-started"
+                        and public_diagnostics is not None and has_cursor
+                        and (start == 0 or (start > 0 and console.buf[start - 1] == 0x0A))):
+                    # This witness does not acknowledge the collector or extend the watchdog.
+                    public_diagnostics["guest_reported_installation_started_ack_consumed"] = True
                 continue
             if track_execution and matched in (op_prefix, read_prefix, stage_prefix, ledger_prefix, bytes_prefix, prod_hb_prefix):
                 rest, offset = _read_rest_of_line(offset, max(0.0, deadline - time.monotonic()))
                 val = rest.decode("utf-8", errors="replace").strip()
                 if matched == prod_hb_prefix:
                     # Heartbeat is diagnostic only: NEVER marks ack_seen and NEVER resets idle deadline.
-                    if on_progress is not None:
-                        on_progress(f"product_heartbeat:{val[:80]}")
+                    report_progress("product_heartbeat", accepted=False)
                     continue
                 if not ack_seen:
-                    raise HarnessError(
-                        f"Windows collector emitted progress before transaction ACK: {val!r}"
-                    )
+                    raise HarnessError("Windows collector emitted progress before transaction ACK")
                 if matched == op_prefix:
                     if not val.startswith(f"{phase}/") or val in seen_ops:
                         raise HarnessError(
-                            f"Invalid or duplicate Windows collector op for phase={phase}: {val!r}"
+                            f"Invalid or duplicate Windows collector op for phase={phase}"
                         )
                     seen_ops.add(val)
-                    last_guest_op = val
+                    operation = val.split("/", 1)[1]
+                    operation = operation if operation in public_collector_ops else None
+                    last_guest_op = f"{phase}/{operation or 'unlisted'}"
                     last_progress_time = time.monotonic()
-                    if on_progress is not None:
-                        on_progress(f"collector_op:{val}")
+                    report_progress("collector_op", operation=operation)
                 elif matched == read_prefix:
                     if not val.startswith(f"{phase}/") or val in seen_reads:
                         raise HarnessError(
-                            f"Invalid or duplicate Windows collector read for phase={phase}: {val!r}"
+                            f"Invalid or duplicate Windows collector read for phase={phase}"
                         )
                     seen_reads.add(val)
-                    last_guest_op = val
+                    field = val.split("/", 1)[1]
+                    field = field if field in {"ESP", "WINRE", "DATA"} else None
+                    last_guest_op = f"{phase}/{field or 'unlisted'}"
                     last_progress_time = time.monotonic()
-                    if on_progress is not None:
-                        on_progress(f"collector_read:{val}")
+                    report_progress("collector_read", field=field)
                 elif matched == stage_prefix:
                     if phase != "baseline" or not val or val in seen_stages:
                         raise HarnessError(
-                            f"Invalid or duplicate Windows product stage for phase={phase}: {val!r}"
+                            f"Invalid or duplicate Windows product stage for phase={phase}"
                         )
                     seen_stages.add(val)
-                    last_product_stage = val
-                    last_guest_op = f"product:{val}"
+                    stage = val if val in public_product_stages else None
+                    last_product_stage = stage or "unlisted"
+                    last_guest_op = f"product:{last_product_stage}"
                     last_progress_time = time.monotonic()
-                    if on_progress is not None:
-                        on_progress(f"product_stage:{val}")
+                    report_progress("product_stage", stage=stage)
                 elif matched == ledger_prefix:
                     if phase != "baseline":
                         raise HarnessError(
-                            f"Unexpected Windows product ledger event in phase={phase}: {val!r}"
+                            f"Unexpected Windows product ledger event in phase={phase}"
                         )
                     m_led = re.fullmatch(
                         r"rev=([0-9]+);stage=([A-Za-z0-9._-]+);pct=([0-9]+)", val
                     )
                     if not m_led:
-                        raise HarnessError(f"Malformed Windows product ledger event: {val!r}")
+                        raise HarnessError("Malformed Windows product ledger event")
+                    if len(m_led.group(1)) > 10 or len(m_led.group(3)) > 3:
+                        continue
                     rev_num = int(m_led.group(1))
+                    if rev_num > 2**31 - 1 or int(m_led.group(3)) > 100:
+                        continue
                     if rev_num <= last_ledger_rev:
                         raise HarnessError(
                             f"Stale or duplicate Windows product ledger revision: {rev_num} <= {last_ledger_rev}"
                         )
                     last_ledger_rev = rev_num
-                    last_guest_op = f"ledger:{m_led.group(2)}:{m_led.group(3)}%"
+                    stage = m_led.group(2)
+                    stage = stage if stage in public_uefi_stages else None
+                    last_guest_op = f"ledger:{rev_num}:{stage or 'unlisted'}"
                     last_progress_time = time.monotonic()
-                    if on_progress is not None:
-                        on_progress(f"product_ledger:rev={rev_num}:{m_led.group(2)}:{m_led.group(3)}%")
+                    report_progress("product_ledger", revision=rev_num, stage=stage)
                 elif matched == bytes_prefix:
                     if phase != "baseline":
                         raise HarnessError(
-                            f"Unexpected Windows product byte progress in phase={phase}: {val!r}"
+                            f"Unexpected Windows product byte progress in phase={phase}"
                         )
                     m_bytes = re.fullmatch(
                         r"bytes=([0-9]+);delta=([0-9]+);stage=([A-Za-z0-9._-]+)", val
                     )
                     if not m_bytes:
-                        raise HarnessError(f"Malformed Windows product byte progress: {val!r}")
+                        raise HarnessError("Malformed Windows product byte progress")
+                    if len(m_bytes.group(1)) > 10 or len(m_bytes.group(2)) > 10:
+                        continue
                     byte_count = int(m_bytes.group(1))
+                    if byte_count > max_product_iso_bytes or int(m_bytes.group(2)) > max_product_iso_bytes:
+                        continue
                     if byte_count <= last_download_bytes:
                         raise HarnessError(
                             f"Stale or duplicate Windows product byte progress: {byte_count} <= {last_download_bytes}"
                         )
                     last_download_bytes = byte_count
-                    last_guest_op = f"download:{m_bytes.group(3)}:{byte_count}"
+                    stage = m_bytes.group(3)
+                    stage = stage if stage in public_uefi_stages else None
+                    last_guest_op = f"download:{stage or 'unlisted'}:{byte_count}"
                     last_progress_time = time.monotonic()
-                    if on_progress is not None:
-                        on_progress(f"product_bytes:{byte_count}")
+                    report_progress("product_bytes", bytes=byte_count, stage=stage)
                 continue
             if allow_firstboot_settle and matched == servicing_prefix:
                 # Consume full line when cursor-capable so the same line can never re-match.
@@ -926,13 +998,13 @@ def request_windows_collector_phase(
                             )
                             raw_line = bytes(console.buf[offset - len(servicing_prefix) : nl_end]).strip()
                             offset = nl_end
-                        except TimeoutError as exc:
-                            raise TimeoutError("Incomplete Windows servicing heartbeat line") from exc
+                        except TimeoutError:
+                            raise MalformedServicingHeartbeat("Incomplete Windows servicing heartbeat line") from None
                     else:
                         raw_line = bytes(console.buf[offset - len(servicing_prefix) : newline_idx]).strip()
                         offset = newline_idx + 1
                     if not SERVICING_HEARTBEAT_RE.fullmatch(raw_line):
-                        raise HarnessError(f"Malformed Windows servicing heartbeat: {raw_line!r}")
+                        raise MalformedServicingHeartbeat("Malformed Windows servicing heartbeat")
                 else:
                     raw_lines = bytes(console.buf).splitlines()
                     matching_lines = [
@@ -942,7 +1014,7 @@ def request_windows_collector_phase(
                     if not matching_lines or not all(
                         SERVICING_HEARTBEAT_RE.fullmatch(item) for item in matching_lines
                     ):
-                        raise HarnessError("Malformed Windows servicing heartbeat")
+                        raise MalformedServicingHeartbeat("Malformed Windows servicing heartbeat")
                 servicing_heartbeats += 1
                 if servicing_heartbeats > max_servicing_heartbeats:
                     raise TimeoutError("Windows servicing exceeded bounded heartbeat limit")
@@ -952,6 +1024,8 @@ def request_windows_collector_phase(
                 # Keep startup alive only while Windows emits valid TiWorker/TrustedInstaller
                 # servicing heartbeats, strictly bounded by servicing_cap and overall_cap.
                 deadline = min(max(deadline, now + servicing_extension_s), servicing_cap)
+                if public_diagnostics is not None:
+                    public_diagnostics["servicing_heartbeats"] = servicing_heartbeats
                 if on_servicing is not None:
                     on_servicing(f"windows_servicing_heartbeat:{servicing_heartbeats}")
                 continue
@@ -3114,6 +3188,9 @@ class LifecycleProgress:
         self.phase, self.last, self.phase_started = phase, last, time.monotonic()
         self.emit("phase_start")
 
+    def windows_milestone(self, marker: dict[str, Any]) -> None:
+        self.emit("milestone", last_confirmed=marker["kind"], windows_progress=marker)
+
     def heartbeat(self) -> None:
         while not self.stop.wait(10):
             self.emit("heartbeat")
@@ -3648,6 +3725,10 @@ def _run_lifecycle(args: argparse.Namespace, progress: LifecycleProgress) -> dic
             matched: list[str] = []
             missing = list(phase.default_markers)
             qmp_error: str | None = None
+            public_error_code: str | None = None
+            windows_progress: dict[str, Any] | None = (
+                {} if coordinated_phase == "baseline" else None
+            )
             driver_info: dict[str, Any] = {}
             screendump_path: str | None = None
 
@@ -3679,6 +3760,7 @@ def _run_lifecycle(args: argparse.Namespace, progress: LifecycleProgress) -> dic
                 )
                 pu_ok = False
                 pu_error: str | None = None
+                pu_error_code: str | None = None
                 pu_bcd: str | None = None
                 with tempfile.TemporaryFile(dir=tmp_dir) as pu_stderr:
                     pu_proc = subprocess.Popen(
@@ -3697,7 +3779,7 @@ def _run_lifecycle(args: argparse.Namespace, progress: LifecycleProgress) -> dic
                                 request_windows_collector_phase(
                                     pu_console, "post_uninstall", run_id,
                                     timeout_s=args.phase_timeout_seconds,
-                                    on_progress=lambda marker: progress.emit("milestone", last_confirmed=marker),
+                                    on_progress=progress.windows_milestone,
                                     request_ack_timeout_s=min(60.0, float(args.phase_timeout_seconds)),
                                     operation_idle_timeout_s=min(720.0, float(args.phase_timeout_seconds)),
                                 )
@@ -3768,6 +3850,7 @@ def _run_lifecycle(args: argparse.Namespace, progress: LifecycleProgress) -> dic
                             pu_ok = True
                     except (HarnessError, OSError, ValueError, TimeoutError, subprocess.TimeoutExpired) as exc:
                         pu_error = f"{type(exc).__name__}: {exc}"
+                        pu_error_code = phase_error_code(exc)
                     finally:
                         if pu_console is not None:
                             pu_console.close()
@@ -3809,6 +3892,7 @@ def _run_lifecycle(args: argparse.Namespace, progress: LifecycleProgress) -> dic
                         ),
                         "screendump": None,
                         "qmp_error": pu_error,
+                        "phase_error_code": pu_error_code,
                         "stderr_tail": "",
                     }
                 )
@@ -3889,6 +3973,7 @@ def _run_lifecycle(args: argparse.Namespace, progress: LifecycleProgress) -> dic
                             apply_ok = True
                     except (HarnessError, OSError, ValueError, TimeoutError, subprocess.TimeoutExpired) as exc:
                         qmp_error = f"{type(exc).__name__}: {exc}"
+                        public_error_code = phase_error_code(exc)
                         missing.append("linux_clean_shutdown")
                     finally:
                         apply_console.close()
@@ -3916,6 +4001,7 @@ def _run_lifecycle(args: argparse.Namespace, progress: LifecycleProgress) -> dic
                             ),
                             "screendump": None,
                             "qmp_error": qmp_error,
+                            "phase_error_code": public_error_code,
                             "stderr_tail": "",
                         }
                     )
@@ -4067,10 +4153,11 @@ def _run_lifecycle(args: argparse.Namespace, progress: LifecycleProgress) -> dic
                                     on_ready=progress.advance,
                                     on_settle=lambda marker: progress.emit("milestone", last_confirmed=marker),
                                     on_servicing=lambda marker: progress.emit("milestone", last_confirmed=marker),
-                                    on_progress=lambda marker: progress.emit("milestone", last_confirmed=marker),
+                                    on_progress=progress.windows_milestone,
                                     qmp_reset_probe=lambda: _drain_qmp_reset_count(monitor),
                                     request_ack_timeout_s=min(60.0, float(phase_timeout)),
                                     operation_idle_timeout_s=min(720.0, float(phase_timeout)),
+                                    public_diagnostics=windows_progress,
                                 )
                             matched_all, matched, missing = wait_for_serial_markers(
                                 serial_log,
@@ -4105,19 +4192,7 @@ def _run_lifecycle(args: argparse.Namespace, progress: LifecycleProgress) -> dic
                                 screendump_path = str(dump)
                 except (HarnessError, OSError, ValueError, TimeoutError, subprocess.TimeoutExpired) as exc:
                     qmp_error = f"{type(exc).__name__}: {exc}"
-                    if monitor is None:
-                        # QMP never came up. Report why QEMU stopped so the
-                        # sanitized harness log explains the crash instead of
-                        # only a refused socket.
-                        stderr.flush()
-                        size = stderr.seek(0, os.SEEK_END)
-                        stderr.seek(max(0, size - 2000))
-                        qemu_tail = stderr.read().decode("utf-8", errors="replace")
-                        print(
-                            "GASLUX_QEMU_STDERR="
-                            + " | ".join(qemu_tail.splitlines())[:1500],
-                            flush=True,
-                        )
+                    public_error_code = phase_error_code(exc)
                     matched_all = False
                     matched_all = False
                     if isinstance(exc, WindowsCollectorStartupTimeout):
@@ -4382,6 +4457,7 @@ def _run_lifecycle(args: argparse.Namespace, progress: LifecycleProgress) -> dic
                         "offline_error": offline_error,
                         "windows_identity_observation": identity_observation,
                         "windows_identity_error": identity_error,
+                        "windows_progress": windows_progress,
                     } if windows else {}),
                     **({"clean_shutdown_verified": matched_all and shutdown_event is not None,
                         "qmp_shutdown_event": shutdown_event,
@@ -4396,6 +4472,7 @@ def _run_lifecycle(args: argparse.Namespace, progress: LifecycleProgress) -> dic
                     "serial_log_sha256": serial_sha256,
                     "screendump": screendump_path,
                     "qmp_error": qmp_error,
+                    "phase_error_code": public_error_code,
                     "stderr_tail": stderr_tail,
                     "network_isolation": network_isolation,
                 }
@@ -4477,7 +4554,7 @@ def _run_lifecycle(args: argparse.Namespace, progress: LifecycleProgress) -> dic
                                     request_windows_collector_phase(
                                         pu_console, "post_uninstall", run_id,
                                         timeout_s=args.phase_timeout_seconds,
-                                        on_progress=lambda marker: progress.emit("milestone", last_confirmed=marker),
+                                        on_progress=progress.windows_milestone,
                                         request_ack_timeout_s=min(60.0, float(args.phase_timeout_seconds)),
                                         operation_idle_timeout_s=min(720.0, float(args.phase_timeout_seconds)),
                                     )

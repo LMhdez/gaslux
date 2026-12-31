@@ -1886,3 +1886,52 @@ Later #773 results masked it when the second suite exited successfully.
 The revised test advances a fake clock during serial reads and checks that
 the heartbeat extends the startup wait only to the overall cap. No runtime
 deadline, servicing budget or authority changes.
+
+### Protected Mint Windows-preparation diagnostics (2026-12-30 UTC)
+
+For the Mint / Windows 11 UEFI/GPT protected job, [baseline run 52632635771](https://github.com/LMhdez/gaslux/actions/runs/52632635771)
+(`955f7c1c206d1e007c917a8b174b1175a57246e6`) and
+[FULL run 52642381570](https://github.com/LMhdez/gaslux/actions/runs/52642381570)
+(`d6bc1a8075dbfe5ad3b132c93e45267e52587caa`) reached `reboot-ready` about 258
+and 334 seconds after `installation-started`. The latter failed offline
+product provenance. [FULL run 52649430331](https://github.com/LMhdez/gaslux/actions/runs/52649430331/artifacts/18199938891)
+(same source SHA) stopped after 720 seconds without qualifying progress after
+`installation-started`; it did not measure the guest mini-ISO. All three
+confirmed KVM. Neither FULL run entered Linux, and the later stall's cause
+is unknown.
+
+The collector now binds telemetry to both the plan ID and the nested
+`runtime.recoveryRunId`. It observes only increasing ledger revisions and
+increasing size of the exact UEFI mini-ISO in the transaction's `live-media`
+directory, not the shared downloads directory. The bound plan's
+`distribution.liveIsoUrl` leaf is validated separately and accepts only the
+exact current `gaslux-installer-uefi.iso` name or the exact legacy
+`libertix-installer-uefi.iso` source URL name; unknown names fail closed. The
+watched destination is always the exact branded transaction file
+`live-media\gaslux-installer-uefi.iso`, matching the pinned current installer's
+`$InstallerIsoName`. A legacy URL changes only the local-filepool source name,
+never the staged destination, and a legacy-named decoy in `live-media` is
+ignored. The Windows product publishes
+a best-effort transaction- and sequence-bound diagnostic after consuming the
+`installation-started` ACK. The host only records the exact serial line, as
+`guest_reported_installation_started_ack_consumed`. The stdout milestones and
+public receipt share an allowlisted progress projection, alongside QMP's KVM
+confirmation; mini-ISO sizes over 2 GiB are ignored and cannot extend idle.
+Malformed collector ACKs fail closed with a fixed diagnostic; the failure log
+does not expose the trailing guest text or an unterminated serial line.
+Malformed servicing heartbeats and serial timeouts likewise expose fixed
+phase error codes. The workflow does not replay private serial excerpts or
+exception strings; it reports the count of accepted servicing heartbeats.
+The public mini-ISO provenance projection separates host expectations and
+match flags from format-validated `guest_reported_*` values. It preserves
+well-formed mismatches for diagnosis and omits malformed values. The private
+provenance and acceptance gate are unchanged.
+An absent witness is unknown, not a failed ACK. The witness
+does not refresh idle time or replace the existing `reboot-ready` ACK. None
+of these fields grants installation or recovery authority.
+
+The change does not modify timeout values, firmware support, signed media
+validation, rollback or the baseline/FULL acceptance predicates. Local
+fixtures exercise the collector and host watchdog, not a protected guest.
+Any later protected run needs a newly built, SHA-bound product and matching
+signed dev media for its source; no such run was dispatched for this change.
