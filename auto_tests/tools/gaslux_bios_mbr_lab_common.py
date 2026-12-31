@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -482,14 +483,55 @@ def capture_mbr_and_gap_digests(raw_disk: Path, *, first_part_sector: int = 2048
 def verify_mbr_and_gap_restored(
     raw_disk: Path,
     expected: dict[str, str | int],
+    *,
+    owned_target_part_num: int | None = None,
+    owned_target_max_shrink_sectors: int = 0,
 ) -> dict[str, bool]:
-    """Independently compare restored 440-byte MBR code, tail 440-511, and embedding gap."""
+    """Independently compare restored 440-byte MBR code, tail 440-511, and embedding gap.
+
+    By default (owned_target_part_num=None), all 72 bytes of 440-511 must match exactly.
+    When authorized (e.g. Pop!_OS distinst/libparted 1-sector rounding on owned p3), ONLY
+    that owned entry's uint32 LE sector count may shrink by up to
+    owned_target_max_shrink_sectors; all unowned entries, status/type/start bytes,
+    disk signature, reserved bytes, boot signature, bootcode, and gap must stay exact.
+    """
     gap_bytes = int(expected["embeddingGapBytes"])
     first_part_sector = (gap_bytes // 512) + 1
     actual = capture_mbr_and_gap_digests(raw_disk, first_part_sector=first_part_sector)
+    tail_exact = actual["mbrTail72Sha256"] == expected["mbrTail72Sha256"]
+    tail_ok = tail_exact
+    if not tail_exact and owned_target_part_num is not None and owned_target_max_shrink_sectors > 0:
+        if owned_target_part_num < 1 or owned_target_part_num > 4:
+            raise RuntimeError(f"Invalid owned MBR partition number: {owned_target_part_num}")
+        before_mbr = bytes.fromhex(str(expected["mbrBeforeHex"]))
+        after_mbr = bytes.fromhex(str(actual["mbrBeforeHex"]))
+        entry_off = 446 + (owned_target_part_num - 1) * 16
+        entry_end = entry_off + 16
+        protected_ok = (
+            after_mbr[440:446] == before_mbr[440:446]
+            and after_mbr[446:entry_off] == before_mbr[446:entry_off]
+            and after_mbr[entry_end:510] == before_mbr[entry_end:510]
+            and after_mbr[510:512] == before_mbr[510:512]
+        )
+        # First 12 bytes of MBR partition entry = status(1) + chs_first(3) + type(1) + chs_last(3) + lba_start(4).
+        # Last 4 bytes = uint32 LE sector count.
+        # Note: chs_last (bytes 5..7) may legitimately stay exact or adjust when the end sector shrinks by 1
+        # only if CHS isn't already clamped at 0xFEFFFF. For Pop!_OS >8GiB disks CHS is clamped to FE FF FF.
+        # Strictly verify status, chs_first, type, chs_last, and lba_start unchanged; only allow sector count shrink.
+        before_entry = before_mbr[entry_off:entry_end]
+        after_entry = after_mbr[entry_off:entry_end]
+        before_sectors = int.from_bytes(before_entry[12:16], "little")
+        after_sectors = int.from_bytes(after_entry[12:16], "little")
+        delta = before_sectors - after_sectors
+        owned_entry_ok = (
+            after_entry[:12] == before_entry[:12]
+            and 0 <= delta <= owned_target_max_shrink_sectors
+        )
+        tail_ok = protected_ok and owned_entry_ok
+
     checks = {
         "mbrCode440Restored": actual["mbrCode440Sha256"] == expected["mbrCode440Sha256"],
-        "mbrTail72Preserved": actual["mbrTail72Sha256"] == expected["mbrTail72Sha256"],
+        "mbrTail72Preserved": tail_ok,
         "embeddingGapRestored": actual["embeddingGapSha256"] == expected["embeddingGapSha256"],
     }
     if not all(checks.values()):
@@ -539,6 +581,27 @@ def verify_post_uninstall_mbr_bytes(
     return checks
 
 
+def require_positive_rollback_restored(rollback_serial_text: str) -> None:
+    """BIOS-781-19: enforce strict positive ROLLBACK_STATUS=RESTORED before any uninstall mutation.
+
+    Rejects NOT_REQUIRED, missing, empty, contradictory, or unexpected status values.
+    """
+    statuses = re.findall(r"(?m)^ROLLBACK_STATUS=([A-Z0-9_]+)\r?$", rollback_serial_text)
+    if not statuses:
+        raise RuntimeError(
+            "BIOS-781-19: explicit ROLLBACK_STATUS=RESTORED required before authorizing uninstall"
+        )
+    if any(s == "NOT_REQUIRED" for s in statuses):
+        raise RuntimeError(
+            "BIOS-781-16/19: ROLLBACK_STATUS=NOT_REQUIRED rejected when restoration is expected"
+        )
+    unique = set(statuses)
+    if unique != {"RESTORED"}:
+        raise RuntimeError(
+            f"BIOS-781-19: contradictory or non-RESTORED rollback statuses rejected: {sorted(unique)!r}"
+        )
+
+
 def validate_rollback_and_uninstall_evidence(
     rollback_serial_text: str,
     *,
@@ -546,15 +609,8 @@ def validate_rollback_and_uninstall_evidence(
     uninstall_ok: bool,
     mbr_gap_restored: bool,
 ) -> dict[str, str]:
-    """Enforce BIOS-781-16/17: require explicit RESTORED, verified bytes, and independent uninstall."""
-    if "ROLLBACK_STATUS=NOT_REQUIRED" in rollback_serial_text:
-        raise RuntimeError(
-            "BIOS-781-16: ROLLBACK_STATUS=NOT_REQUIRED rejected when restoration is expected"
-        )
-    if "ROLLBACK_STATUS=RESTORED" not in rollback_serial_text:
-        raise RuntimeError(
-            "BIOS-781-17: explicit ROLLBACK_STATUS=RESTORED required before authorizing uninstall"
-        )
+    """Enforce BIOS-781-16/17/19: require explicit RESTORED, verified bytes, and independent uninstall."""
+    require_positive_rollback_restored(rollback_serial_text)
     if not rollback_ok:
         raise RuntimeError("BIOS-781-16: bootloader rollback did not succeed")
     if not mbr_gap_restored:

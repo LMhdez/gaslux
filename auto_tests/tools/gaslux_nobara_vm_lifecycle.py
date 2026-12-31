@@ -1754,6 +1754,7 @@ def run_bios_lifecycle(iso_path: Path, expected_sha256: str, evidence_dir: Path)
         capture_mbr_and_gap_digests,
         create_disposable_bios_target,
         enter_root_and_verify_uid0,
+        require_positive_rollback_restored,
         validate_rollback_and_uninstall_evidence,
         verify_host_windows_bios_baseline,
         verify_mbr_and_gap_restored,
@@ -2164,8 +2165,7 @@ def run_bios_lifecycle(iso_path: Path, expected_sha256: str, evidence_dir: Path)
             c4.close()
         p4_text = p4_log.read_text(errors="replace")
         parse_phase_receipt(p4_text, phase="ROLLBACK")
-        if "ROLLBACK_STATUS=NOT_REQUIRED" in p4_text or "ROLLBACK_STATUS=RESTORED" not in p4_text:
-            _die("BIOS-781-17: expected explicit ROLLBACK_STATUS=RESTORED before authorizing uninstall")
+        require_positive_rollback_restored(p4_text)
 
         # Step 2: Host verifies ALL restored regions (0-439, 440-511, embedding gap) BEFORE uninstall!
         post_rb_raw = work / "post-rollback-pre-uninstall.raw"

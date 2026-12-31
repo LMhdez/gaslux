@@ -561,6 +561,7 @@ def run_bios_lifecycle(iso_path: Path, expected_sha256: str, evidence_dir: Path)
         capture_mbr_and_gap_digests,
         create_disposable_bios_target,
         enter_root_and_verify_uid0,
+        require_positive_rollback_restored,
         validate_rollback_and_uninstall_evidence,
         verify_host_windows_bios_baseline,
         verify_mbr_and_gap_restored,
@@ -875,10 +876,16 @@ def run_bios_lifecycle(iso_path: Path, expected_sha256: str, evidence_dir: Path)
             c4.close()
         p4_text = p4_log.read_text(errors="replace")
         _parse_receipt(p4_text, "ROLLBACK")
+        require_positive_rollback_restored(p4_text)
         post_rb_raw = work / "post-rollback-pre-uninstall.raw"
         _run(["qemu-img", "convert", "-f", "qcow2", "-O", "raw", str(disk_info["qcow2"]), str(post_rb_raw)])
         try:
-            gap_checks = verify_mbr_and_gap_restored(post_rb_raw, mbr_gap_before)
+            gap_checks = verify_mbr_and_gap_restored(
+                post_rb_raw,
+                mbr_gap_before,
+                owned_target_part_num=3,
+                owned_target_max_shrink_sectors=1,
+            )
         finally:
             post_rb_raw.unlink(missing_ok=True)
         results["phases"]["rollback"] = {"status": "PASS", "mbrGapChecks": gap_checks}

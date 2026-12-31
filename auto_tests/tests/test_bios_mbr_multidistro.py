@@ -1163,6 +1163,151 @@ class PopOsExecutionPathTests(unittest.TestCase):
         self.assertEqual(verify_mbr_layout_preservation(before, after_removed, expect_target_part_removed=3), (True, 0))
         self.assertEqual(verify_mbr_layout_preservation(before, before, expect_target_part_removed=3), (False, 0))
 
+    def test_bios_781_18_popos_bounded_owned_shrink_pre_uninstall(self) -> None:
+        import struct
+        import sys
+        import tempfile
+
+        tools_dir = str(REPO_ROOT / "auto_tests" / "tools")
+        if tools_dir not in sys.path:
+            sys.path.insert(0, tools_dir)
+        from gaslux_bios_mbr_lab_common import (
+            capture_mbr_and_gap_digests,
+            verify_mbr_and_gap_restored,
+        )
+
+        with tempfile.TemporaryDirectory() as td:
+            raw = Path(td) / "popos.raw"
+            code = bytes((i * 7 + 3) % 256 for i in range(440))
+            p1 = struct.pack("<B3sB3sII", 0x80, b"\x20\x21\x00", 0x07, b"\xfe\xff\xff", 2048, 2097152)
+            p2 = struct.pack("<B3sB3sII", 0x00, b"\xfe\xff\xff", 0x27, b"\xfe\xff\xff", 2099200, 131072)
+            p3 = struct.pack("<B3sB3sII", 0x00, b"\xfe\xff\xff", 0x83, b"\xfe\xff\xff", 2230272, 56489984)
+            mbr = code + b"\x11\x22\x33\x44\x00\x00" + p1 + p2 + p3 + bytes(16) + b"\x55\xaa"
+            gap = b"\x00" * (2047 * 512)
+            raw.write_bytes(mbr + gap)
+            expected = capture_mbr_and_gap_digests(raw, first_part_sector=2048)
+
+            # 1-sector shrink on owned p3 (Pop!_OS distinst rounding)
+            p3_shrunk1 = struct.pack("<B3sB3sII", 0x00, b"\xfe\xff\xff", 0x83, b"\xfe\xff\xff", 2230272, 56489983)
+            mbr_s1 = code + b"\x11\x22\x33\x44\x00\x00" + p1 + p2 + p3_shrunk1 + bytes(16) + b"\x55\xaa"
+            raw.write_bytes(mbr_s1 + gap)
+
+            # Default strict mode MUST reject even 1-sector shrink.
+            with self.assertRaises(RuntimeError):
+                verify_mbr_and_gap_restored(raw, expected)
+            # Authorized Pop!_OS bounded shrink MUST accept exactly 1-sector shrink on p3.
+            self.assertTrue(
+                all(
+                    verify_mbr_and_gap_restored(
+                        raw, expected, owned_target_part_num=3, owned_target_max_shrink_sectors=1
+                    ).values()
+                )
+            )
+            # 2-sector shrink MUST be rejected.
+            p3_shrunk2 = struct.pack("<B3sB3sII", 0x00, b"\xfe\xff\xff", 0x83, b"\xfe\xff\xff", 2230272, 56489982)
+            raw.write_bytes(code + b"\x11\x22\x33\x44\x00\x00" + p1 + p2 + p3_shrunk2 + bytes(16) + b"\x55\xaa" + gap)
+            with self.assertRaises(RuntimeError):
+                verify_mbr_and_gap_restored(
+                    raw, expected, owned_target_part_num=3, owned_target_max_shrink_sectors=1
+                )
+            # Start/type/unowned/header/gap mutations MUST all be rejected even with shrink allowed.
+            p3_bad_start = struct.pack("<B3sB3sII", 0x00, b"\xfe\xff\xff", 0x83, b"\xfe\xff\xff", 2230273, 56489983)
+            p1_bad = struct.pack("<B3sB3sII", 0x80, b"\x20\x21\x00", 0x07, b"\xfe\xff\xff", 2048, 2097151)
+            for label, payload in (
+                ("p3-start", code + b"\x11\x22\x33\x44\x00\x00" + p1 + p2 + p3_bad_start + bytes(16) + b"\x55\xaa" + gap),
+                ("p1-unowned", code + b"\x11\x22\x33\x44\x00\x00" + p1_bad + p2 + p3_shrunk1 + bytes(16) + b"\x55\xaa" + gap),
+                ("disk-sig", code + b"\x99\x22\x33\x44\x00\x00" + p1 + p2 + p3_shrunk1 + bytes(16) + b"\x55\xaa" + gap),
+                ("gap", mbr_s1 + b"\x01" + gap[1:]),
+            ):
+                with self.subTest(mutated=label):
+                    raw.write_bytes(payload)
+                    with self.assertRaises(RuntimeError):
+                        verify_mbr_and_gap_restored(
+                            raw, expected, owned_target_part_num=3, owned_target_max_shrink_sectors=1
+                        )
+
+    def test_bios_781_19_restored_gate_and_real_parted_rm3(self) -> None:
+        import shutil
+        import sys
+        import tempfile
+
+        tools_dir = str(REPO_ROOT / "auto_tests" / "tools")
+        if tools_dir not in sys.path:
+            sys.path.insert(0, tools_dir)
+        from gaslux_bios_mbr_lab_common import (
+            capture_mbr_and_gap_digests,
+            require_positive_rollback_restored,
+            verify_mbr_and_gap_restored,
+            verify_post_uninstall_mbr_bytes,
+        )
+
+        # Strict positive RESTORED gate negative controls
+        require_positive_rollback_restored("prefix\nROLLBACK_STATUS=RESTORED\nGASLUX_RECEIPT_ROLLBACK_RC=0\n")
+        for bad in (
+            "",
+            "GASLUX_RECEIPT_ROLLBACK_RC=0\n",
+            "ROLLBACK_STATUS=NOT_REQUIRED\n",
+            "ROLLBACK_STATUS=RESTORED\nROLLBACK_STATUS=NOT_REQUIRED\n",
+            "ROLLBACK_STATUS=RESTORED\nROLLBACK_STATUS=FAILED\n",
+            "ROLLBACK_STATUS=PARTIAL\n",
+        ):
+            with self.subTest(bad_status=bad), self.assertRaises(RuntimeError):
+                require_positive_rollback_restored(bad)
+
+        # Every BIOS harness must enforce require_positive_rollback_restored(p4_text) BEFORE Phase 5.
+        for name in (
+            "gaslux_nobara_vm_lifecycle.py",
+            "gaslux_cachyos_vm_lifecycle.py",
+            "gaslux_q4os_vm_lifecycle.py",
+            "gaslux_popos_vm_lifecycle.py",
+        ):
+            src = (REPO_ROOT / "auto_tests" / "tools" / name).read_text(encoding="utf-8")
+            idx_gate = src.find("require_positive_rollback_restored(p4_text)")
+            idx_p5 = src.find("phase5-bios-uninstall.sh")
+            self.assertGreater(idx_gate, 0, f"{name} missing require_positive_rollback_restored(p4_text)")
+            self.assertGreater(idx_p5, idx_gate, f"{name} dispatches Phase 5 before validating RESTORED")
+
+        # Real disposable disk image with parted rm 3 (not manual byte zeroing).
+        parted = shutil.which("parted")
+        if not parted:
+            self.skipTest("parted not available on host")
+        rollback_sh = LIVE_DIR / "libertix-rollback-common.sh"
+        with tempfile.TemporaryDirectory() as td:
+            d = Path(td)
+            raw = d / "real-mbr.raw"
+            bak = d / "mbr-before-grub.bin"
+            subprocess.run(["truncate", "-s", "64M", str(raw)], check=True)
+            subprocess.run([parted, "-s", str(raw), "mktable", "msdos"], check=True)
+            subprocess.run([parted, "-s", str(raw), "mkpart", "primary", "ntfs", "1MiB", "16MiB"], check=True)
+            subprocess.run([parted, "-s", str(raw), "mkpart", "primary", "ntfs", "16MiB", "24MiB"], check=True)
+            subprocess.run([parted, "-s", str(raw), "mkpart", "primary", "ext4", "24MiB", "60MiB"], check=True)
+            subprocess.run([parted, "-s", str(raw), "set", "1", "boot", "on"], check=True)
+
+            orig_data = raw.read_bytes()
+            orig_mbr = orig_data[:512]
+            bak.write_bytes(orig_mbr)
+            bak_sha = hashlib.sha256(orig_mbr).hexdigest()
+            expected = capture_mbr_and_gap_digests(raw, first_part_sector=2048)
+
+            # Corrupt bootcode 0..439, restore via REAL gaslux_restore_mbr_bootcode_440.
+            with raw.open("r+b") as fh:
+                fh.seek(0)
+                fh.write(b"\xeb\xfe" + b"\xcc" * 438)
+            res = subprocess.run(
+                [
+                    "bash", "-c",
+                    f'source "{rollback_sh}"\n'
+                    f'gaslux_restore_mbr_bootcode_440 "{raw}" "{bak}" "{bak_sha}"\n',
+                ],
+                capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(res.returncode, 0, res.stderr)
+            self.assertTrue(all(verify_mbr_and_gap_restored(raw, expected).values()))
+
+            # Remove partition 3 using the REAL parted rm 3 command.
+            subprocess.run([parted, "-s", str(raw), "rm", "3"], check=True)
+            self.assertTrue(all(verify_post_uninstall_mbr_bytes(raw, expected, removed_part_num=3).values()))
+
 
 if __name__ == "__main__":
     unittest.main()
