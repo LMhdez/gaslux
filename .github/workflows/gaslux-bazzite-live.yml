@@ -626,7 +626,8 @@ jobs:
           try:
               c1.read_until([b"# "], 900)
               c1.buf.clear(); c1.send(query_status_cmd("FIRST"))
-              c1.read_until([b"GASLUX_BAZZITE_FIRST_RC=0"], 120)
+              c1.read_until([b"\nGASLUX_BAZZITE_FIRST_RC=0"], 120)
+              time.sleep(1)
               c1.buf.clear()
               c1.send(f"bootc switch --quiet {imgref_b}; echo GASLUX_BAZZITE_FIRST_SWITCH_RC=$?")
               c1.read_until([b"GASLUX_BAZZITE_FIRST_SWITCH_RC=0"], 1200)
@@ -644,7 +645,8 @@ jobs:
           try:
               c2.read_until([b"# "], 420)
               c2.buf.clear(); c2.send(query_status_cmd("SECOND"))
-              c2.read_until([b"GASLUX_BAZZITE_SECOND_RC=0"], 120)
+              c2.read_until([b"\nGASLUX_BAZZITE_SECOND_RC=0"], 120)
+              time.sleep(1)
               c2.buf.clear()
               c2.send("bootc rollback; echo GASLUX_BAZZITE_SECOND_ROLLBACK_RC=$?")
               c2.read_until([b"GASLUX_BAZZITE_SECOND_ROLLBACK_RC=0"], 300)
@@ -663,8 +665,8 @@ jobs:
           try:
               c3.read_until([b"# "], 420)
               c3.buf.clear(); c3.send(query_status_cmd("THIRD"))
-              c3.read_until([b"GASLUX_BAZZITE_THIRD_RC=0"], 120)
-              time.sleep(1); c3.send("sync && poweroff"); c3.proc.wait(timeout=180)
+              c3.read_until([b"\nGASLUX_BAZZITE_THIRD_RC=0"], 120)
+              time.sleep(2); c3.send("sync && poweroff"); c3.proc.wait(timeout=180)
           finally:
               c3.close()
           t3 = (ev / "third-boot.serial.log").read_text(errors="replace")
