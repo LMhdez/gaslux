@@ -88,17 +88,14 @@
       "name": "Nobara 44 Desktop",
       "osReleaseId": "nobara",
       "grubDisplayName": "Nobara 44 Desktop",
-      "grubDisplayName": "Nobara 44 Desktop",
-      "grubIcon": "nobara",
-      "secureBootMicrosoftAuthorities": [
-        "2011"
-      ],
-      "description": "Nobara is a feature-rich Fedora derivative with a modern desktop environment.",
-      "imageUrl": "https://nobaraproject.org/wp-content/uploads/2024/06/nobara-logo.png",
-      "isoInstaller": "https://download.nobaraproject.org/Nobara-44-Stable.iso",
+      "grubIcon": "fedora",
+      "secureBootMicrosoftAuthorities": [],
+      "description": "Nobara is a Fedora-based desktop operating system focused on gaming, content creation, and out-of-the-box hardware support with KDE Plasma. Requires Secure Boot disabled.",
+      "imageUrl": "https://nobaraproject.org/img/screenshots/DESKTOP.png",
+      "isoInstaller": "https://nobara-images.nobaraproject.org/Nobara-44-Desktop-2026-12-11.iso",
       "isoInstallerFileName": "nobara.iso",
-      "isoInstallerSha256": "c3d0be41ecbe669545ee3e94d31ed9a4bc91ee3c",
-      "isoInstallerSizeBytes": 3449815041,
+      "isoInstallerSha256": "a52d86db184c71b3ad8e407ee26019b12af4866f00691668213ad8c13d7542af",
+      "isoInstallerSizeBytes": 8328697856,
       "sizeInGB": 20
     },
     {
