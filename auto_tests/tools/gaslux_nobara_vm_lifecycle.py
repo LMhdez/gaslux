@@ -816,7 +816,7 @@ def _create_seed_and_live_boot_media(
         "        done\n"
         "      fi\n"
         "      find \"$cert_root/etc\" \"$cert_root/usr/share\" \"$cert_root/usr/lib\" -maxdepth 6 -type f \\\n"
-        "        \\( -iname '*.der' -o -iname '*.cer' -o -iname '*.crt' -o -iname '*.pem' \\) \\\n",
+        "        \\( -iname '*.der' -o -iname '*.cer' -o -iname '*.crt' -o -iname '*.pem' \\) \\\n"
         "        -ipath '*nobara*' 2>/dev/null | while IFS= read -r cert; do\n"
         "          cp -f \"$cert\" \"/mnt/ca-export/certs/$(basename \"$cert\")\" || true\n"
         "        done\n"
