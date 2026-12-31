@@ -703,6 +703,23 @@ class PopOsExecutionPathTests(unittest.TestCase):
         self.assertNotIn('"target.system-configured"', pre_distinst)
         self.assertNotIn("/boot/efi", body)
 
+    def test_popos_require_post_install_root_uuid(self) -> None:
+        tools_dir = str(REPO_ROOT / "auto_tests" / "tools")
+        if tools_dir not in sys.path:
+            sys.path.insert(0, tools_dir)
+        import gaslux_popos_vm_lifecycle as popos_lc
+
+        valid = "749345a1-079e-402d-a1c0-8a691f0fc577"
+        self.assertEqual(popos_lc._require_post_install_root_uuid({"ROOT_UUID": valid}), valid)
+        self.assertEqual(
+            popos_lc._require_post_install_root_uuid({"ROOT_UUID": f"  {valid.upper()}\n"}),
+            valid,
+        )
+        for bad in ({}, {"ROOT_UUID": ""}, {"ROOT_UUID": "   "}, {"ROOT_UUID": "not-a-uuid"}, {"ROOT_UUID": "749345a1-079e-402d-a1c0-8a691f0fc57z"}, {"ROOT_UUID": valid[:-1]}):
+            with self.subTest(receipt=bad):
+                with self.assertRaises(popos_lc.LifecycleError):
+                    popos_lc._require_post_install_root_uuid(bad)
+
 
 if __name__ == "__main__":
     unittest.main()

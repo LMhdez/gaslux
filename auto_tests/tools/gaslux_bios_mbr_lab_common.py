@@ -258,5 +258,11 @@ def verify_host_windows_bios_baseline(work: Path, disk_info: dict) -> dict[str, 
         "winreUnchanged": winre_sha == disk_info["winre_sha"],
     }
     if not all(checks.values()):
-        raise RuntimeError(f"Host Windows BIOS/MBR baseline verification failed: {checks!r}")
+        detail = ""
+        if not layout_identical:
+            detail = (
+                f"\n--- mbrLayoutBefore ---\n{_normalize_sfdisk_layout(disk_info['mbr_layout_before'])}"
+                f"\n--- mbrLayoutAfter ---\n{_normalize_sfdisk_layout(mbr_layout_after)}"
+            )
+        raise RuntimeError(f"Host Windows BIOS/MBR baseline verification failed: {checks!r}{detail}")
     return checks

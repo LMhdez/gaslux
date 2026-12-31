@@ -211,6 +211,8 @@ wait_for_prereqs
 mark "010-read-config"
 load_libertix_live_context "$LIBERTIX_FIRMWARE_MODE" || die "installation plan could not be loaded"
 if [ "${DISTRIBUTION_ID:-}" = "nobara" ]; then
+    TARGET_DISK="$(resolve_target_disk_from_manifest || true)"
+    WINDOWS_DISK="$TARGET_DISK"
     assert_nobara_early_write_admission_or_exit
 fi
 if [ "${DISTRIBUTION_ID:-}" = bazzite ]; then

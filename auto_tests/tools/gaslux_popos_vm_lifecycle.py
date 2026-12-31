@@ -15,6 +15,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import select
 import shutil
 import subprocess
@@ -461,6 +462,18 @@ def run_lifecycle(iso_path: Path, expected_sha256: str, evidence_dir: Path) -> d
     return results
 
 
+_UUID_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+
+
+def _require_post_install_root_uuid(install_receipt: dict[str, str]) -> str:
+    root_uuid = (install_receipt.get("ROOT_UUID") or "").strip().lower()
+    if not _UUID_RE.fullmatch(root_uuid):
+        raise LifecycleError(
+            f"Pop!_OS INSTALL missing or malformed post-distinst ROOT_UUID receipt: {root_uuid!r}"
+        )
+    return root_uuid
+
+
 def _validate_bios_boot_receipt(serial_text: str, *, phase: str, expected_root_uuid: str, previous_boot_id: str | None = None) -> dict[str, str]:
     fields = _parse_receipt(serial_text, phase)
     if fields.get("FW") != "bios":
@@ -474,9 +487,8 @@ def _validate_bios_boot_receipt(serial_text: str, *, phase: str, expected_root_u
         raise LifecycleError(f"Pop!_OS {phase} non-installed root: {root_src!r}")
     if fields.get("ROOT_UUID") != expected_root_uuid:
         raise LifecycleError(f"Pop!_OS {phase} ROOT_UUID {fields.get('ROOT_UUID')!r} != {expected_root_uuid!r}")
-    import re as _re
     boot_id = fields.get("BOOT_ID", "")
-    if not _re.fullmatch(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", boot_id):
+    if not _UUID_RE.fullmatch(boot_id):
         raise LifecycleError(f"Pop!_OS {phase} invalid BOOT_ID: {boot_id!r}")
     if previous_boot_id and boot_id == previous_boot_id:
         raise LifecycleError(f"Pop!_OS {phase} BOOT_ID did not change across reboot")
@@ -655,11 +667,7 @@ def run_bios_lifecycle(iso_path: Path, expected_sha256: str, evidence_dir: Path)
         finally:
             c1.close()
         install_receipt = _parse_receipt(p1_log.read_text(errors="replace"), "INSTALL")
-        post_install_root_uuid = (install_receipt.get("ROOT_UUID") or "").strip().lower()
-        if not re.fullmatch(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", post_install_root_uuid):
-            raise RuntimeError(
-                f"Pop!_OS INSTALL missing or malformed post-distinst ROOT_UUID receipt: {post_install_root_uuid!r}"
-            )
+        post_install_root_uuid = _require_post_install_root_uuid(install_receipt)
         results["phases"]["install"] = {"status": "PASS", "rootUuid": post_install_root_uuid}
 
         # Phase 2: pure ISO-free, kernel-free, OVMF-free SeaBIOS boot from installed MBR disk
