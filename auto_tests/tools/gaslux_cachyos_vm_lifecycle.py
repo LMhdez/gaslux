@@ -981,160 +981,32 @@ def run_lifecycle(iso_path: Path, expected_sha256: str, evidence_dir: Path) -> d
     return results
 
 
+def _bios_lab_common():
+    tools_dir = str(Path(__file__).resolve().parent)
+    if tools_dir not in sys.path:
+        sys.path.insert(0, tools_dir)
+    import gaslux_bios_mbr_lab_common as common
+    return common
+
+
 def _read_mbr_sig(raw_disk: Path) -> str:
-    with raw_disk.open("rb") as fh:
-        data = fh.read(512)
-    if len(data) != 512 or data[510:512] != b"\x55\xaa":
-        _die("Invalid MBR boot signature on disposable disk")
-    sig_int = int.from_bytes(data[440:444], byteorder="little")
-    return f"{sig_int:08x}"
-
-
-_ORDERED_PRE_EXTRACT_STEPS = (
-    "windows.preflight-verified",
-    "windows.artifacts-verified",
-    "windows.recovery-armed",
-    "windows.system-volume-shrunk",
-    "windows.installer-partition-created",
-    "windows.live-media-prepared",
-    "windows.temporary-boot-prepared",
-    "live.preflight-verified",
-    "live.installer-partition-expanded",
-    "live.target-filesystem-created",
-)
+    return _bios_lab_common().read_mbr_sig(raw_disk)
 
 
 def _build_canonical_state_to_extract(work: Path, plan_id: str) -> dict:
-    state_cli = ASSETS_LIVE / "libertix-installation-state.py"
-    state_path = work / "canonical-state.json"
-    _run([sys.executable, str(state_cli), "init", str(state_path), plan_id])
-    for step in _ORDERED_PRE_EXTRACT_STEPS:
-        _run([sys.executable, str(state_cli), "start", str(state_path), step])
-        _run([sys.executable, str(state_cli), "complete", str(state_path), step])
-    _run([sys.executable, str(state_cli), "start", str(state_path), "live.distribution-extracted"])
-    return json.loads(state_path.read_text(encoding="utf-8"))
+    return _bios_lab_common().build_canonical_state_to_extract(work, plan_id)
 
 
 def _create_disposable_bios_target(work: Path, iso_sha256: str) -> dict:
-    raw_disk = work / "target-bios.raw"
-    qcow2_disk = work / "target-bios.qcow2"
-    gib = 1024**3
-    disk_bytes = 30 * gib
-    _run(["truncate", "-s", str(disk_bytes), str(raw_disk)])
-    _run(
-        [
-            "parted", "-s", str(raw_disk),
-            "mklabel", "msdos",
-            "mkpart", "primary", "ntfs", "2048s", "2099199s",
-            "set", "1", "boot", "on",
-            "mkpart", "primary", "ntfs", "2099200s", "2230271s",
-            "mkpart", "primary", "ext4", "2230272s", "100%",
-        ]
+    return _bios_lab_common().create_disposable_bios_target(
+        work,
+        dist_id="cachyos",
+        iso_sha256=iso_sha256,
+        root_label="GASLUX_CACHYOS",
+        run_id="b4" * 16,
+        plan_id="b5" * 16,
+        disk_gib=30,
     )
-    mbr_sig_hex = _read_mbr_sig(raw_disk)
-    if mbr_sig_hex == "00000000":
-        _run(["sfdisk", "--disk-id", str(raw_disk), "0x1234abcd"])
-        mbr_sig_hex = _read_mbr_sig(raw_disk)
-    mbr_layout_before = _run(["sfdisk", "-d", str(raw_disk)], capture=True).stdout
-    extents = _read_part_extents_bytes(raw_disk)
-    win_off, win_sz = extents["1"]
-
-    loop_dev = _run(["sudo", "losetup", "-fP", "--show", str(raw_disk)], capture=True).stdout.strip()
-    try:
-        _run(["sudo", "udevadm", "settle"])
-        p1, p2, p3 = f"{loop_dev}p1", f"{loop_dev}p2", f"{loop_dev}p3"
-        _run(["sudo", "mkfs.ntfs", "-F", "-Q", "-L", "Windows", p1])
-        _run(["sudo", "mkfs.ntfs", "-F", "-Q", "-L", "WinRE", p2])
-        _run(["sudo", "mkfs.ext4", "-F", "-L", "GASLUX_CACHYOS", p3])
-        root_uuid = _run(["sudo", "blkid", "-s", "UUID", "-o", "value", p3], capture=True).stdout.strip().lower()
-        win_uuid = _run(["sudo", "blkid", "-s", "UUID", "-o", "value", p1], capture=True).stdout.strip().upper()
-
-        mnt = work / "mnt-bios"
-        mnt.mkdir(parents=True, exist_ok=True)
-        _run(["sudo", "mount", "-t", "ntfs-3g", p1, str(mnt)])
-        try:
-            _run(["sudo", "mkdir", "-p", str(mnt / "Boot"), str(mnt / "Windows/System32/config"), str(mnt / "LibertixRecovery")])
-            bm = mnt / "bootmgr"
-            bcd = mnt / "Boot/BCD"
-            sys_f = mnt / "Windows/System32/config/SYSTEM"
-            can_f = mnt / "Windows/gaslux-canary.txt"
-            _run(["sudo", "bash", "-c", f"printf 'MZ_SYNTHETIC_BOOTMGR' > '{bm}'"])
-            _run(["sudo", "bash", "-c", f"printf 'SYNTHETIC_BCD_BIOS' > '{bcd}'"])
-            _run(["sudo", "bash", "-c", f"printf 'GASLUX_SYNTHETIC_SYSTEM_HIVE_BIOS_V1' > '{sys_f}'"])
-            _run(["sudo", "bash", "-c", f"printf 'GASLUX_CACHYOS_BIOS_CANARY_V1' > '{can_f}'"])
-            win_bootmgr_sha = _sha256_file(bm)
-            win_bcd_sha = _sha256_file(bcd)
-            win_system_sha = _sha256_file(sys_f)
-            win_canary_sha = _sha256_file(can_f)
-        finally:
-            _run(["sudo", "umount", str(mnt)])
-
-        _run(["sudo", "mount", "-t", "ntfs-3g", p2, str(mnt)])
-        try:
-            _run(["sudo", "mkdir", "-p", str(mnt / "Recovery/WindowsRE")])
-            winre_f = mnt / "Recovery/WindowsRE/winre.wim"
-            _run(["sudo", "bash", "-c", f"printf 'GASLUX_SYNTHETIC_WINRE_BIOS_V1' > '{winre_f}'"])
-            winre_sha = _sha256_file(winre_f)
-        finally:
-            _run(["sudo", "umount", str(mnt)])
-    finally:
-        _run(["sudo", "losetup", "-d", loop_dev])
-
-    _run(["qemu-img", "convert", "-f", "raw", "-O", "qcow2", str(raw_disk), str(qcow2_disk)])
-    raw_disk.unlink()
-
-    run_id = "b4" * 16
-    plan_id = "b5" * 16
-    plan = {
-        "schemaVersion": 1,
-        "planId": plan_id,
-        "runtime": {
-            "recoveryRunId": run_id,
-            "secureBootEnabled": False,
-        },
-        "distribution": {
-            "id": "cachyos",
-            "isoSha256": iso_sha256,
-        },
-        "disk": {
-            "partitionTableId": f"mbr:{mbr_sig_hex}",
-            "sizeBytes": disk_bytes,
-            "logicalSectorSizeBytes": 512,
-            "windows": {
-                "number": 1,
-                "offsetBytes": win_off,
-                "sizeBytes": win_sz,
-                "uuid": win_uuid,
-            },
-            "boot": {
-                "number": 1,
-                "offsetBytes": win_off,
-                "sizeBytes": win_sz,
-                "uuid": win_uuid,
-            },
-        },
-    }
-    state = _build_canonical_state_to_extract(work, plan_id)
-    return {
-        "qcow2": qcow2_disk,
-        "disk_bytes": disk_bytes,
-        "mbr_sig_hex": mbr_sig_hex,
-        "mbr_sig": f"0x{mbr_sig_hex}",
-        "mbr_layout_before": mbr_layout_before,
-        "win_off": win_off,
-        "win_uuid": win_uuid,
-        "root_uuid": root_uuid,
-        "run_id": run_id,
-        "plan_id": plan_id,
-        "plan": plan,
-        "state": state,
-        "extents": extents,
-        "win_bootmgr_sha": win_bootmgr_sha,
-        "win_bcd_sha": win_bcd_sha,
-        "win_system_sha": win_system_sha,
-        "win_canary_sha": win_canary_sha,
-        "winre_sha": winre_sha,
-    }
 
 
 def _generate_signed_bios_handoff(
@@ -1309,46 +1181,7 @@ def _create_bios_seed(work: Path, *, disk_info: dict, handoff: dict[str, str], p
 
 
 def _verify_host_windows_bios_baseline(work: Path, disk_info: dict) -> dict:
-    raw_check = work / "verify-bios.raw"
-    _run(["qemu-img", "convert", "-f", "qcow2", "-O", "raw", str(disk_info["qcow2"]), str(raw_check)])
-    mbr_sig_after = _read_mbr_sig(raw_check)
-    mbr_layout_after = _run(["sfdisk", "-d", str(raw_check)], capture=True).stdout
-    layout_identical = mbr_layout_after == disk_info["mbr_layout_before"]
-    loop_dev = _run(["sudo", "losetup", "-fP", "--show", str(raw_check)], capture=True).stdout.strip()
-    try:
-        _run(["sudo", "udevadm", "settle"])
-        p1, p2 = f"{loop_dev}p1", f"{loop_dev}p2"
-        mnt = work / "verify-bios-mnt"
-        mnt.mkdir(parents=True, exist_ok=True)
-        _run(["sudo", "mount", "-t", "ntfs-3g", "-o", "ro", p1, str(mnt)])
-        try:
-            bm_sha = _sha256_file(mnt / "bootmgr")
-            bcd_sha = _sha256_file(mnt / "Boot/BCD")
-            sys_sha = _sha256_file(mnt / "Windows/System32/config/SYSTEM")
-            can_sha = _sha256_file(mnt / "Windows/gaslux-canary.txt")
-        finally:
-            _run(["sudo", "umount", str(mnt)])
-        _run(["sudo", "mount", "-t", "ntfs-3g", "-o", "ro", p2, str(mnt)])
-        try:
-            winre_sha = _sha256_file(mnt / "Recovery/WindowsRE/winre.wim")
-        finally:
-            _run(["sudo", "umount", str(mnt)])
-    finally:
-        _run(["sudo", "losetup", "-d", loop_dev])
-        raw_check.unlink(missing_ok=True)
-
-    checks = {
-        "mbrSignatureUnchanged": mbr_sig_after == disk_info["mbr_sig_hex"],
-        "mbrLayoutIdentical": layout_identical,
-        "bootmgrUnchanged": bm_sha == disk_info["win_bootmgr_sha"],
-        "bcdUnchanged": bcd_sha == disk_info["win_bcd_sha"],
-        "systemHiveUnchanged": sys_sha == disk_info["win_system_sha"],
-        "canaryUnchanged": can_sha == disk_info["win_canary_sha"],
-        "winreUnchanged": winre_sha == disk_info["winre_sha"],
-    }
-    if not all(checks.values()):
-        raise LifecycleError(f"Host Windows BIOS/MBR baseline verification failed: {checks!r}")
-    return checks
+    return _bios_lab_common().verify_host_windows_bios_baseline(work, disk_info)
 
 
 def run_bios_lifecycle(iso_path: Path, expected_sha256: str, evidence_dir: Path) -> dict:
