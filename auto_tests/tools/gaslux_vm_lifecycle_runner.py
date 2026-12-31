@@ -1960,10 +1960,12 @@ def verify_bcd_cleanup_diff(
         cleanup_mod.E_TOOLS_DISPLAYORDER,
     }
     bootmgr_cf = cleanup_mod.BOOTMGR.casefold()
+    fwbootmgr_cf = cleanup_mod.FWBOOTMGR.casefold()
+    manager_guids = {bootmgr_cf, fwbootmgr_cf}
     for guid in sorted(set(b_objs) & set(a_objs)):
         b_obj = b_objs[guid]
         a_obj = a_objs[guid]
-        if guid.casefold() != bootmgr_cf:
+        if guid.casefold() not in manager_guids:
             if b_obj != a_obj:
                 raise HarnessError(f"Unauthorized BCD modification in object {guid}")
             continue
