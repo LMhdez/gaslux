@@ -277,6 +277,7 @@ rollback_q4os_bios_mbr_or_die() {
 }
 
 install_q4os_bios_mbr_target_and_bootloader_or_die() {
+    local squashfs_path root_uuid q4os_ver start_sectors start_bytes size_bytes primary_count free_slots
     # shellcheck source=assets/live/gaslux-bios-mbr-common.sh
     source "$Q4OS_LIB_DIR/gaslux-bios-mbr-common.sh"
 
@@ -287,6 +288,10 @@ install_q4os_bios_mbr_target_and_bootloader_or_die() {
     grep -qxE 'VERSION_ID="?13"?' /etc/os-release || \
         die "Q4OS 6.11 live host must report VERSION_ID=13"
     [ -r /etc/q4os_version ] || die "Missing /etc/q4os_version marker on live host"
+    q4os_ver="$(head -n1 /etc/q4os_version | tr -d '[:space:]')"
+    [ -n "$q4os_ver" ] || die "Empty /etc/q4os_version marker on live host"
+    [ -f /etc/calamares/modules/bootloader.conf ] || \
+        die "Missing Calamares /etc/calamares/modules/bootloader.conf on Q4OS live host"
     gaslux_bios_verify_host_not_uefi_or_die
     [ "${LIBERTIX_FIRMWARE_MODE:-}" = "bios" ] || \
         die "Q4OS BIOS/MBR path requires LIBERTIX_FIRMWARE_MODE=bios"
@@ -294,29 +299,111 @@ install_q4os_bios_mbr_target_and_bootloader_or_die() {
         die "Q4OS BIOS/MBR requires Secure Boot disabled"
 
     gaslux_bios_verify_mbr_disk_or_die "$WINDOWS_DISK" "${EXPECTED_MBR_DISK_SIG:-}" "${TARGET_DISK_SIZE_BYTES:-}"
+    declare -F prepare_bios_mbr_backup_or_die >/dev/null 2>&1 || \
+        die "Durable backup helper prepare_bios_mbr_backup_or_die is unavailable"
 
-    PYTHONPATH="$Q4OS_LIB_DIR" python3 - <<'PY' || die "Q4OS BIOS/MBR Calamares adapter contract rejected"
-from gaslux_q4os_calamares_adapter import validate_live_handoff_plan
-plan = validate_live_handoff_plan({
+    root_uuid="$(blkid -s UUID -o value "$NEW_PART" | tr '[:upper:]' '[:lower:]')"
+    [ -n "$root_uuid" ] || die "Missing Q4OS target root UUID on $NEW_PART"
+    start_sectors="$(cat "/sys/class/block/$(basename "$NEW_PART")/start" 2>/dev/null || echo "")"
+    [[ "$start_sectors" =~ ^[0-9]+$ ]] || die "Cannot read start sector for $NEW_PART"
+    start_bytes="$((start_sectors * 512))"
+    size_bytes="$(blockdev --getsize64 "$NEW_PART" 2>/dev/null || echo 0)"
+    [ "$size_bytes" -gt 0 ] || die "Invalid target root partition size on $NEW_PART"
+    primary_count="$(parted -sm "$WINDOWS_DISK" print 2>/dev/null | awk -F: 'NR > 2 && $1 ~ /^[1-4]$/ { c++ } END { print c + 0 }')"
+    free_slots="$((4 - primary_count))"
+    [ "$free_slots" -ge 1 ] && [ "$free_slots" -le 4 ] || \
+        die "Q4OS BIOS/MBR requires 1..4 free primary MBR slots (found $free_slots)"
+
+    # Validate Q4OS native Calamares adapter target plan with measured host values.
+    PYTHONPATH="$Q4OS_LIB_DIR" \
+    TX_ID="$RECOVERY_RUN_ID" \
+    DISK_SIG="$EXPECTED_MBR_DISK_SIG" \
+    ROOT_UUID="$root_uuid" \
+    ROOT_START="$start_bytes" \
+    ROOT_SIZE="$size_bytes" \
+    FREE_SLOTS="$free_slots" \
+    python3 - <<'PY' || die "Q4OS BIOS/MBR Calamares adapter target plan rejected"
+import os
+from gaslux_q4os_calamares_adapter import validate_calamares_target_plan
+
+validate_calamares_target_plan({
     "sourceKind": "native-live-calamares",
-    "osReleaseId": "debian",
-    "debianVersionId": "13",
-    "q4osVersion": "6.11-deb13u1",
-    "isoSha256": "b2bfb7dcc51be15526a1b0d62ac1e448ffd78fcad93e954d9a758115f2c5fef0",
+    "transactionId": os.environ["TX_ID"],
+    "diskIdentity": f"mbr-disk-sig:{os.environ['DISK_SIG'].lower()}",
+    "secureBootEnabled": False,
+    "eraseDisk": False,
+    "interactivePartitioning": False,
+    "formatWindowsEsp": False,
+    "grubInstallForce": False,
     "firmware": "bios",
     "partitionStyle": "mbr",
-    "bootloader": "grub",
-    "secureBootEnabled": False,
-    "liveRootSquashfsPresent": True,
-    "kernelEntry": "vmlinuz",
-    "initrdEntry": "initrd.img",
-    "isoFdBoundToQemu": True,
+    "logicalSectorSize": 512,
+    "mbrFreePrimarySlots": int(os.environ["FREE_SLOTS"]),
+    "partitions": [
+        {
+            "mountPoint": "/",
+            "role": "linux-root",
+            "filesystem": "ext4",
+            "uuid": os.environ["ROOT_UUID"],
+            "ownedByTransaction": True,
+            "startByte": int(os.environ["ROOT_START"]),
+            "sizeBytes": int(os.environ["ROOT_SIZE"]),
+        }
+    ],
 })
-assert plan["mode"] == "bios/mbr"
 PY
 
-    # Direct unsquashfs extraction is refused until Q4OS's Calamares-guarded BIOS/MBR
-    # installation sequence is wired and proven equivalent upstream.
-    die "Q4OS BIOS/MBR requires its validated Calamares-guarded installation sequence; direct squashfs extraction is refused"
+    mapfile -t squash_list < <(find /run/live/medium/live /cdrom/live -maxdepth 2 -type f -name '*.squashfs' 2>/dev/null | sort -u)
+    [ "${#squash_list[@]}" -eq 1 ] || die "Expected exactly one Q4OS live squashfs (found ${#squash_list[@]})"
+    squashfs_path="${squash_list[0]}"
+
+    # Persist verified durable MBR-and-gap backup strictly BEFORE any target or bootloader write.
+    prepare_bios_mbr_backup_or_die || \
+        die "Pre-GRUB durable MBR backup could not be persisted and verified"
+
+    mkdir -p /mnt/target
+    mountpoint -q /mnt/target || run_logged mount "$NEW_PART" /mnt/target
+    gaslux_bios_verify_target_mount_or_die /mnt/target "$NEW_PART"
+    run_logged unsquashfs -f -d /mnt/target "$squashfs_path"
+
+    gaslux_bios_write_root_only_fstab_or_die /mnt/target "$root_uuid" ext4
+    printf '%s\n' "$COMPUTER_NAME" > /mnt/target/etc/hostname
+    printf '127.0.0.1 localhost\n127.0.1.1 %s\n' "$COMPUTER_NAME" > /mnt/target/etc/hosts
+
+    for mp in dev dev/pts proc sys run; do
+        mountpoint -q "/mnt/target/$mp" || mount --bind "/$mp" "/mnt/target/$mp"
+    done
+    if ! chroot /mnt/target id "$USERNAME" >/dev/null 2>&1; then
+        run_logged chroot /mnt/target useradd -m -s /bin/bash -G sudo "$USERNAME"
+    fi
+    printf '%s:%s\n' "$USERNAME" "$PASSWORD_HASH" | chroot /mnt/target chpasswd --encrypted
+    printf '%%sudo ALL=(ALL:ALL) ALL\n' > /mnt/target/etc/sudoers.d/10-gaslux-sudo
+    chmod 0440 /mnt/target/etc/sudoers.d/10-gaslux-sudo
+
+    if [ "${GASLUX_Q4OS_SERIAL_CONSOLE:-0}" = "1" ]; then
+        mkdir -p /mnt/target/etc/default/grub.d
+        cat > /mnt/target/etc/default/grub.d/99-gaslux-serial.cfg <<'EOF'
+GRUB_CMDLINE_LINUX_DEFAULT="console=tty0 console=ttyS0,115200n8 systemd.wants=serial-getty@ttyS0.service"
+GRUB_TERMINAL="console serial"
+GRUB_SERIAL_COMMAND="serial --speed=115200 --unit=0 --word=8 --parity=no --stop=1"
+EOF
+        chroot /mnt/target systemctl enable serial-getty@ttyS0.service >/dev/null 2>&1 || true
+    fi
+
+    # Verify GRUB i386-pc modules and persist durable write intent strictly before grub-install.
+    gaslux_bios_verify_grub_i386_pc_or_die /mnt/target
+    with_windows_mounted_for_mbr_backup persist-intent "$MBR_BACKUP" || \
+        die "Durable bootloader write intent could not be persisted before Q4OS GRUB write"
+    declare -F start_installation_state_step >/dev/null 2>&1 || \
+        die "Mandatory durable transaction helper start_installation_state_step is unavailable"
+    start_installation_state_step "target.bootloader-installed" || \
+        die "Failed to persist armed target.bootloader-installed rollback state before Q4OS GRUB write"
+    BOOTLOADER_WRITE_STARTED=true
+
+    run_logged chroot /mnt/target update-initramfs -u
+    run_logged chroot /mnt/target grub-install --target=i386-pc --recheck "$WINDOWS_DISK"
+    run_logged chroot /mnt/target update-grub
+    gaslux_bios_verify_grub_cfg_or_die /mnt/target boot/grub/grub.cfg
+    sync
 }
 

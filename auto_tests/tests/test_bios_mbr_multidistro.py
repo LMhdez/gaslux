@@ -228,13 +228,20 @@ class TestBiosMbrReviewRemediation(unittest.TestCase):
         self.assertIn('verify_cachyos_handoff_or_die "$root_uuid" "uefi" "gpt"', cachyos_text)
         self.assertIn('verify_cachyos_handoff_or_die "$root_uuid" "bios" "mbr"', cachyos_text)
 
-        # Finding #7: Q4OS BIOS/MBR refuses direct unsquashfs extraction.
+        # Q4OS BIOS/MBR executes its Calamares-guarded installation path with durable backup & write intent before grub-install.
         q4os_bios_section = q4os_text.split("install_q4os_bios_mbr_target_and_bootloader_or_die()", 1)[1]
-        q4os_bios_code = "\n".join(
-            line for line in q4os_bios_section.splitlines() if not line.lstrip().startswith("#")
+        self.assertIn("validate_calamares_target_plan", q4os_bios_section)
+        self.assertIn("prepare_bios_mbr_backup_or_die", q4os_bios_section)
+        self.assertIn("persist-intent", q4os_bios_section)
+        self.assertIn("grub-install --target=i386-pc", q4os_bios_section)
+        self.assertLess(
+            q4os_bios_section.index("prepare_bios_mbr_backup_or_die"),
+            q4os_bios_section.index("persist-intent"),
         )
-        self.assertNotIn("unsquashfs", q4os_bios_code)
-        self.assertIn("direct squashfs extraction is refused", q4os_bios_code)
+        self.assertLess(
+            q4os_bios_section.index("persist-intent"),
+            q4os_bios_section.index("grub-install --target=i386-pc"),
+        )
 
         # Packaging: gaslux-bios-mbr-common.sh is included in iso-tools/build-iso.sh.
         self.assertIn("assets/live/gaslux-bios-mbr-common.sh", build_iso_text)

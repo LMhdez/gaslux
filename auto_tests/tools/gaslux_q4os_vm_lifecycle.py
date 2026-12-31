@@ -508,11 +508,12 @@ def run_lifecycle(iso_path: Path, expected_sha256: str, evidence_dir: Path) -> d
 
 
 def run_bios_lifecycle(iso_path: Path, expected_sha256: str, evidence_dir: Path) -> dict:
+    import re as _re
     import sys as _sys
     tools_dir = str(Path(__file__).resolve().parent)
     if tools_dir not in _sys.path:
         _sys.path.insert(0, tools_dir)
-    from gaslux_bios_mbr_lab_common import create_disposable_bios_target
+    from gaslux_bios_mbr_lab_common import create_disposable_bios_target, verify_host_windows_bios_baseline
 
     actual_sha = _sha256_file(iso_path)
     if actual_sha != expected_sha256 or iso_path.stat().st_size != Q4OS_PINNED_SIZE_BYTES:
@@ -545,36 +546,79 @@ def run_bios_lifecycle(iso_path: Path, expected_sha256: str, evidence_dir: Path)
             plan_id="c5" * 16,
             disk_gib=26,
         )
+        password_hash = _crypt_sha512(TEST_PASSWORD_PLAIN)
 
         seed_img = work / "seed-bios.img"
         _run(["truncate", "-s", "32M", str(seed_img)])
         _run(["mkfs.vfat", "-F", "32", "-n", "GASLUXSEED", str(seed_img)])
-        _run(["mmd", "-i", str(seed_img), "::/live", "::/scripts"])
+        _run(["mmd", "-i", str(seed_img), "::/live", "::/live/pydeps", "::/handoff", "::/scripts", "::/schemas"])
         for item in sorted(ASSETS_LIVE.iterdir()):
             if item.is_file():
                 _run(["mcopy", "-i", str(seed_img), str(item), f"::/live/{item.name}"])
-        p1_script = work / "phase1-bios-probe.sh"
+        pydeps_dir = work / "pydeps"
+        pydeps_dir.mkdir(parents=True, exist_ok=True)
+        _run([_sys.executable, "-m", "pip", "install", "--quiet", "--target", str(pydeps_dir), "jsonschema==4.17.3"])
+        for entry in sorted(pydeps_dir.iterdir()):
+            _run(["mcopy", "-s", "-i", str(seed_img), str(entry), "::/live/pydeps/"])
+        schema_file = ASSETS_LIVE.parents[1] / "schemas" / "installation-state.schema.json"
+        _run(["mcopy", "-i", str(seed_img), str(schema_file), "::/schemas/installation-state.schema.json"])
+        plan_file = work / "installation-plan.json"
+        state_file = work / "installation-state.json"
+        plan_file.write_text(json.dumps(disk_info["plan"], indent=2), encoding="utf-8")
+        state_file.write_text(json.dumps(disk_info["state"], indent=2), encoding="utf-8")
+        _run(["mcopy", "-i", str(seed_img), str(plan_file), "::/handoff/installation-plan.json"])
+        _run(["mcopy", "-i", str(seed_img), str(state_file), "::/handoff/installation-state.json"])
+
+        p1_script = work / "phase1-bios-install.sh"
         p1_script.write_text(
             "#!/bin/bash\nset -Eeuo pipefail\n"
-            "echo '=== Q4OS BIOS FIRMWARE ==='\n"
-            "test ! -d /sys/firmware/efi && echo FW=bios || echo FW=uefi\n"
-            "echo '=== Q4OS OS RELEASE ==='\n"
-            "cat /etc/os-release\n"
-            "echo '=== Q4OS VERSION ==='\n"
-            "cat /etc/q4os_version 2>/dev/null || echo MISSING\n"
-            "echo '=== Q4OS GRUB BIOS MODULES & PACKAGES ==='\n"
-            "dpkg-query -W -f='${Package} ${Version} ${Status}\\n' grub-pc grub-pc-bin grub-common calamares 2>&1 || true\n"
-            "ls -la /usr/lib/grub/i386-pc 2>&1 | head -n 20 || true\n"
-            "echo '=== Q4OS CALAMARES BOOTLOADER CONF ==='\n"
-            "cat /etc/calamares/modules/bootloader.conf 2>&1 || true\n"
-            "echo '=== Q4OS CALAMARES SETTINGS CONF ==='\n"
-            "cat /etc/calamares/settings.conf 2>&1 || true\n"
-            "echo '=== Q4OS LIVE POOL DEBS (GRUB) ==='\n"
-            "find /run/live/medium /cdrom -maxdepth 4 -iname '*grub*' 2>/dev/null | head -n 30 || true\n"
-            "echo GASLUX_RECEIPT_PROBE_RC=0\n",
+            "export GASLUX_LIB_DIR=/usr/local/lib/libertix\n"
+            "mkdir -p \"$GASLUX_LIB_DIR/schemas\" /run/gaslux-state /run/libertix\n"
+            "cp -rf /mnt/seed/live/* \"$GASLUX_LIB_DIR/\"\n"
+            "cp -rf /mnt/seed/schemas/* \"$GASLUX_LIB_DIR/schemas/\"\n"
+            "chmod +x \"$GASLUX_LIB_DIR\"/*.sh \"$GASLUX_LIB_DIR\"/*.py\n"
+            "export PYTHONPATH=\"$GASLUX_LIB_DIR/pydeps${PYTHONPATH:+:$PYTHONPATH}\"\n"
+            "cp /mnt/seed/handoff/installation-plan.json /run/gaslux-state/installation-plan.json\n"
+            "cp /mnt/seed/handoff/installation-state.json /run/gaslux-state/installation-state.json\n"
+            "export INSTALLATION_PLAN_PATH=/run/gaslux-state/installation-plan.json\n"
+            "export INSTALLATION_STATE_PATH=/run/gaslux-state/installation-state.json\n"
+            "export GASLUX_DISPOSABLE_VM=I_ACCEPT_DISPOSABLE_VM_ONLY\n"
+            "export GASLUX_Q4OS_SERIAL_CONSOLE=1\n"
+            "export LIBERTIX_FIRMWARE_MODE=bios\n"
+            "export EXPECTED_PARTITION_STYLE=mbr\n"
+            "export SECURE_BOOT_ENABLED=false\n"
+            f"export RECOVERY_RUN_ID='{disk_info['run_id']}'\n"
+            "export RECOVERY_ROOT_WINDOWS='C:\\LibertixRecovery'\n"
+            f"export EXPECTED_MBR_DISK_SIG='{disk_info['mbr_sig']}'\n"
+            f"export TARGET_DISK_PARTITION_TABLE_ID='mbr:{disk_info['mbr_sig_hex']}'\n"
+            f"export TARGET_DISK_SIZE_BYTES='{disk_info['disk_bytes']}'\n"
+            "export TARGET_LOGICAL_SECTOR_SIZE_BYTES=512\n"
+            f"export WINDOWS_PARTITION_OFFSET_BYTES='{disk_info['win_off']}'\n"
+            f"export WINDOWS_BOOT_PARTITION_OFFSET_BYTES='{disk_info['win_off']}'\n"
+            "export MBR_BACKUP=/run/libertix/mbr-before-grub.bin\n"
+            f"export USERNAME='{TEST_USER}'\n"
+            f"export COMPUTER_NAME='{TEST_HOSTNAME}'\n"
+            f"export PASSWORD_HASH='{password_hash}'\n"
+            "export NEW_PART=\"$(blkid -L GASLUX_Q4OS)\"\n"
+            "export WINDOWS_PART=\"$(blkid -L Windows)\"\n"
+            "export WINDOWS_DISK=\"/dev/$(lsblk -dnro PKNAME \"$WINDOWS_PART\" | head -n1)\"\n"
+            "export DISK=\"$WINDOWS_DISK\"\n"
+            "run_logged() { echo \"+ $*\"; \"$@\"; }\n"
+            "partition_number() { lsblk -dnro PARTN \"$1\"; }\n"
+            "windows_path_to_relative() { local p=\"${1#*:}\"; p=\"${p//\\\\//}\"; printf '%s\\n' \"${p#/}\"; }\n"
+            "source \"$GASLUX_LIB_DIR/libertix-storage-common.sh\"\n"
+            "source \"$GASLUX_LIB_DIR/libertix-rollback-common.sh\"\n"
+            "source \"$GASLUX_LIB_DIR/libertix-live-context.sh\"\n"
+            "source \"$GASLUX_LIB_DIR/gaslux-q4os-install.sh\"\n"
+            "set +e\n"
+            "( install_q4os_bios_mbr_target_and_bootloader_or_die )\n"
+            "rc=$?\n"
+            "set -e\n"
+            "echo \"GASLUX_RECEIPT_INSTALL_RC=$rc\"\n"
+            "exit \"$rc\"\n",
             encoding="utf-8",
         )
-        _run(["mcopy", "-i", str(seed_img), str(p1_script), "::/scripts/phase1-bios-probe.sh"])
+        _run(["mcopy", "-i", str(seed_img), str(p1_script), "::/scripts/phase1-bios-install.sh"])
 
         p1_cmd = [
             "qemu-system-x86_64", "-machine", "q35", "-accel", accel, "-cpu", cpu,
@@ -590,7 +634,7 @@ def run_bios_lifecycle(iso_path: Path, expected_sha256: str, evidence_dir: Path)
             "-device", "virtio-blk-pci,drive=seeddisk",
             "-serial", "stdio",
         ]
-        p1_log = evidence_dir / "phase1-bios-probe.serial.log"
+        p1_log = evidence_dir / "phase1-bios-install.serial.log"
         c1 = SerialConsole(p1_cmd, p1_log)
         try:
             c1.read_until([b"login:"], timeout_s=360 if kvm_ok else 600)
@@ -599,15 +643,67 @@ def run_bios_lifecycle(iso_path: Path, expected_sha256: str, evidence_dir: Path)
             c1.sendline("sudo -i")
             c1.read_until([b"# "], timeout_s=30)
             c1.clear_buf()
-            c1.sendline("mkdir -p /mnt/seed && mount -o ro LABEL=GASLUXSEED /mnt/seed && bash /mnt/seed/scripts/phase1-bios-probe.sh")
-            c1.read_until([b"\nGASLUX_RECEIPT_PROBE_RC=0"], timeout_s=180)
+            c1.sendline("mkdir -p /mnt/seed && mount -o ro LABEL=GASLUXSEED /mnt/seed && bash /mnt/seed/scripts/phase1-bios-install.sh")
+            c1.read_until([b"\nGASLUX_RECEIPT_INSTALL_RC=0", b"\nGASLUX_RECEIPT_INSTALL_RC=1"], timeout_s=900)
             time.sleep(1)
             c1.sendline("sync && poweroff")
             c1.wait_exit(timeout_s=120)
         finally:
             c1.close()
-        _parse_receipt(p1_log.read_text(errors="replace"), "PROBE")
-        results["phases"]["biosCalamaresProbe"] = {"status": "PASS"}
+        _parse_receipt(p1_log.read_text(errors="replace"), "INSTALL")
+        results["phases"]["install"] = {"status": "PASS"}
+
+        # Phase 2: pure ISO-free, kernel-free, OVMF-free SeaBIOS boot from installed MBR disk
+        p2_cmd = [
+            "qemu-system-x86_64", "-machine", "q35", "-accel", accel, "-cpu", cpu,
+            "-smp", "4" if kvm_ok else "2", "-m", "4096", "-display", "none", "-monitor", "none", "-no-reboot",
+            "-netdev", "user,id=net0", "-device", "virtio-net-pci,netdev=net0",
+            "-drive", f"if=none,id=targetdisk,file={disk_info['qcow2']},format=qcow2",
+            "-device", "virtio-blk-pci,drive=targetdisk,bootindex=1",
+            "-serial", "stdio",
+        ]
+        p2_log = evidence_dir / "phase2-bios-first-boot.serial.log"
+        c2 = SerialConsole(p2_cmd, p2_log)
+        try:
+            c2.read_until([b"login:"], timeout_s=240 if kvm_ok else 480)
+            c2.sendline(TEST_USER)
+            c2.read_until([b"Password:"], timeout_s=30)
+            c2.sendline(TEST_PASSWORD_PLAIN)
+            c2.read_until([b"$ ", b"# "], timeout_s=30)
+            c2.clear_buf()
+            c2.sendline(
+                "test ! -d /sys/firmware/efi && echo GASLUX_RECEIPT_FIRST_BOOT_FW=bios || echo GASLUX_RECEIPT_FIRST_BOOT_FW=uefi; "
+                "echo \"GASLUX_RECEIPT_FIRST_BOOT_OS_ID=$(awk -F= '$1==\"ID\"{gsub(/\"/,\"\",$2);print $2}' /etc/os-release)\"; "
+                "echo \"GASLUX_RECEIPT_FIRST_BOOT_Q4OS_VER=$(head -n1 /etc/q4os_version 2>/dev/null || echo missing)\"; "
+                "echo \"GASLUX_RECEIPT_FIRST_BOOT_KERNEL=$(uname -r)\"; "
+                "echo \"GASLUX_RECEIPT_FIRST_BOOT_ROOT_SRC=$(findmnt -n -o SOURCE /)\"; "
+                "echo \"GASLUX_RECEIPT_FIRST_BOOT_ROOT_FSTYPE=$(findmnt -n -o FSTYPE /)\"; "
+                "echo \"GASLUX_RECEIPT_FIRST_BOOT_ROOT_UUID=$(findmnt -n -o UUID /)\"; "
+                "echo \"GASLUX_RECEIPT_FIRST_BOOT_BOOT_ID=$(cat /proc/sys/kernel/random/boot_id)\"; "
+                "test -f /boot/grub/grub.cfg && test ! -d /sys/firmware/efi && echo GASLUX_RECEIPT_FIRST_BOOT_RC=0"
+            )
+            c2.read_until([b"\nGASLUX_RECEIPT_FIRST_BOOT_RC=0"], timeout_s=60)
+            time.sleep(1)
+            c2.sendline("sudo poweroff")
+            c2.wait_exit(timeout_s=120)
+        finally:
+            c2.close()
+        fb = _parse_receipt(p2_log.read_text(errors="replace"), "FIRST_BOOT")
+        if fb.get("FW") != "bios" or fb.get("OS_ID") != "debian" or fb.get("ROOT_FSTYPE") != "ext4":
+            raise LifecycleError(f"Q4OS FIRST_BOOT validation failed: {fb!r}")
+        if fb.get("ROOT_UUID") != disk_info["root_uuid"]:
+            raise LifecycleError(f"Q4OS FIRST_BOOT ROOT_UUID mismatch: {fb!r}")
+        if not _re.fullmatch(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", fb.get("BOOT_ID", "")):
+            raise LifecycleError(f"Q4OS FIRST_BOOT invalid BOOT_ID: {fb!r}")
+        results["phases"]["firstBoot"] = {
+            "status": "PASS",
+            "firmware": fb["FW"],
+            "osId": fb["OS_ID"],
+            "q4osVersion": fb.get("Q4OS_VER"),
+            "kernel": fb.get("KERNEL"),
+            "bootId": fb["BOOT_ID"],
+        }
+        results["hostWindowsBaseline"] = verify_host_windows_bios_baseline(work, disk_info)
         results["status"] = "PASS"
     except Exception as exc:
         results["status"] = "FAIL"
