@@ -2,21 +2,21 @@
   "schemaVersion": 1,
   "artifacts": {
     "wpf": {
-      "url": "https://github.com/LMhdez/gaslux/releases/download/691da78/GASLUX-691da78-windows-x64.zip",
-      "sha256": "7d5762c03124237351cd98377eb6adfe3ff40927a1e672d6ec25fb5c4192df22",
-      "sizeBytes": 4155737,
-      "fileName": "GASLUX-691da78-windows-x64.zip"
+      "url": "https://github.com/LMhdez/gaslux/releases/download/983382f/GASLUX-983382f-windows-x64.zip",
+      "sha256": "64be664b1bb6cac3f1c2af2f12284b9872038301b71f842db44bc23c9ef0f1a3",
+      "sizeBytes": 4155743,
+      "fileName": "GASLUX-983382f-windows-x64.zip"
     },
     "miniIso": {
       "bios": {
-        "url": "https://github.com/LMhdez/gaslux/releases/download/691da78/gaslux-installer-bios.iso",
-        "sha256": "e69b54011724dde3fa90cfa0988fc0435fd1b60df078c0cf32eef441d1d82a9b",
+        "url": "https://github.com/LMhdez/gaslux/releases/download/983382f/gaslux-installer-bios.iso",
+        "sha256": "867c4957d3dd966093fa2c687a34d91428a90623a00e2400d2fd9b6b18303c08",
         "sizeBytes": 540016640,
         "fileName": "gaslux-installer-bios.iso"
       },
       "uefi": {
-        "url": "https://github.com/LMhdez/gaslux/releases/download/691da78/gaslux-installer-uefi.iso",
-        "sha256": "d41b0565de47c91aef1f1539925dca1df3ade29d8ee46ef12b3fbd73ca166654",
+        "url": "https://github.com/LMhdez/gaslux/releases/download/983382f/gaslux-installer-uefi.iso",
+        "sha256": "6e010dc95afc17233de0338ee0d5758ddc5fcf9daf8a844b0c8b0b1b0846fa9c",
         "sizeBytes": 575668224,
         "fileName": "gaslux-installer-uefi.iso"
       }
@@ -88,14 +88,17 @@
       "name": "Nobara 44 Desktop",
       "osReleaseId": "nobara",
       "grubDisplayName": "Nobara 44 Desktop",
-      "grubIcon": "fedora",
-      "secureBootMicrosoftAuthorities": [],
-      "description": "Nobara is a Fedora-based desktop operating system focused on gaming, content creation, and out-of-the-box hardware support with KDE Plasma. Requires Secure Boot disabled.",
-      "imageUrl": "https://nobaraproject.org/img/screenshots/DESKTOP.png",
-      "isoInstaller": "https://nobara-images.nobaraproject.org/Nobara-44-Desktop-2026-12-11.iso",
+      "grubDisplayName": "Nobara 44 Desktop",
+      "grubIcon": "nobara",
+      "secureBootMicrosoftAuthorities": [
+        "2011"
+      ],
+      "description": "Nobara is a feature-rich Fedora derivative with a modern desktop environment.",
+      "imageUrl": "https://nobaraproject.org/wp-content/uploads/2024/06/nobara-logo.png",
+      "isoInstaller": "https://download.nobaraproject.org/Nobara-44-Stable.iso",
       "isoInstallerFileName": "nobara.iso",
-      "isoInstallerSha256": "a52d86db184c71b3ad8e407ee26019b12af4866f00691668213ad8c13d7542af",
-      "isoInstallerSizeBytes": 8328697856,
+      "isoInstallerSha256": "c3d0be41ecbe669545ee3e94d31ed9a4bc91ee3c",
+      "isoInstallerSizeBytes": 3449815041,
       "sizeInGB": 20
     },
     {
