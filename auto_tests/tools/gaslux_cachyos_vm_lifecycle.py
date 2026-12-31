@@ -1326,7 +1326,28 @@ def run_bios_lifecycle(iso_path: Path, expected_sha256: str, evidence_dir: Path)
         initrd_file = work / "initramfs.img"
         _run(["xorriso", "-osirrox", "on", "-indev", str(iso_path), "-extract", f"/{kernel_path}", str(kernel_file)])
         _run(["xorriso", "-osirrox", "on", "-indev", str(iso_path), "-extract", f"/{initrd_path}", str(initrd_file)])
+        import sys as _sys
+        tools_dir = str(Path(__file__).resolve().parent)
+        if tools_dir not in _sys.path:
+            _sys.path.insert(0, tools_dir)
+        from gaslux_bios_mbr_lab_common import (
+            build_bios_rollback_script,
+            build_bios_uninstall_script,
+            capture_mbr_and_gap_digests,
+            enter_root_and_verify_uid0,
+            validate_rollback_and_uninstall_evidence,
+            verify_host_windows_bios_baseline,
+            verify_mbr_and_gap_restored,
+            verify_post_uninstall_mbr_bytes,
+        )
+
         disk_info = _create_disposable_bios_target(work, actual_sha)
+        pre_raw = work / "pre-install-mbr.raw"
+        _run(["qemu-img", "convert", "-f", "qcow2", "-O", "raw", str(disk_info["qcow2"]), str(pre_raw)])
+        try:
+            mbr_gap_before = capture_mbr_and_gap_digests(pre_raw)
+        finally:
+            pre_raw.unlink(missing_ok=True)
         handoff = _generate_signed_bios_handoff(
             work,
             run_id=disk_info["run_id"],
@@ -1490,12 +1511,7 @@ def run_bios_lifecycle(iso_path: Path, expected_sha256: str, evidence_dir: Path)
             c3.read_until([b"Password:"], timeout_s=30)
             c3.sendline(TEST_PASSWORD_PLAIN)
             c3.read_until([b"$ ", b"# "], timeout_s=30)
-            c3.sendline("sudo -i")
-            c3.read_until([b"[sudo] password for", b"root@"], timeout_s=30)
-            if b"[sudo] password for" in c3._buf:
-                time.sleep(0.5)
-                c3.sendline(TEST_PASSWORD_PLAIN)
-                c3.read_until([b"root@"], timeout_s=30)
+            enter_root_and_verify_uid0(c3, TEST_PASSWORD_PLAIN)
             c3.clear_buf()
             c3.sendline(
                 "test ! -d /sys/firmware/efi && echo GASLUX_RECEIPT_POST_UPDATE_REBOOT_FW=bios || echo GASLUX_RECEIPT_POST_UPDATE_REBOOT_FW=uefi; "
@@ -1531,7 +1547,82 @@ def run_bios_lifecycle(iso_path: Path, expected_sha256: str, evidence_dir: Path)
             "kernel": reboot_receipt.get("KERNEL"),
         }
 
-        results["hostWindowsBaseline"] = _verify_host_windows_bios_baseline(work, disk_info)
+        # Phase 4: Cold-boot SeaBIOS live rollback (verify ALL restored bytes BEFORE authorizing uninstall)
+        p4_script = work / "phase4-bios-rollback.sh"
+        p4_script.write_text(
+            build_bios_rollback_script(
+                lib_dir_var="CACHYOS_LIB_DIR",
+                install_script_name="gaslux-cachyos-install.sh",
+                rollback_fn="rollback_cachyos_bios_mbr_or_die",
+                root_label="GASLUX_CACHYOS",
+                disk_info=disk_info,
+                extra_exports="export GASLUX_EXPERIMENTAL_CACHYOS_BACKEND=1\nexport GASLUX_CACHYOS_LAB_VM_WRITE_OPT_IN=1\n",
+            ),
+            encoding="utf-8",
+        )
+        _run(["mcopy", "-i", str(seed_img), str(p4_script), "::/scripts/phase4-bios-rollback.sh"])
+        p4_log = evidence_dir / "phase4-bios-rollback.serial.log"
+        c4 = SerialConsole(p1_cmd, p4_log)
+        try:
+            c4.read_until([b"login:"], timeout_s=360 if kvm_ok else 600)
+            c4.sendline("root")
+            c4.read_until([b"# ", b"Password:"], timeout_s=30)
+            c4.clear_buf()
+            c4.sendline("mkdir -p /mnt/seed && mount -o ro LABEL=GASLUXSEED /mnt/seed && bash /mnt/seed/scripts/phase4-bios-rollback.sh")
+            c4.read_until([b"\nGASLUX_RECEIPT_ROLLBACK_RC=0", b"\nGASLUX_RECEIPT_ROLLBACK_RC=1"], timeout_s=600)
+            c4.sendline("sync && poweroff")
+            c4.wait_exit(timeout_s=120)
+        finally:
+            c4.close()
+        p4_text = p4_log.read_text(errors="replace")
+        parse_phase_receipt(p4_text, phase="ROLLBACK")
+        post_rb_raw = work / "post-rollback-pre-uninstall.raw"
+        _run(["qemu-img", "convert", "-f", "qcow2", "-O", "raw", str(qcow2), str(post_rb_raw)])
+        try:
+            gap_checks = verify_mbr_and_gap_restored(post_rb_raw, mbr_gap_before)
+        finally:
+            post_rb_raw.unlink(missing_ok=True)
+        results["phases"]["rollback"] = {"status": "PASS", "mbrGapChecks": gap_checks}
+
+        # Phase 5: Only after RESTORED + host byte verify, remove owned partition 3
+        p5_script = work / "phase5-bios-uninstall.sh"
+        p5_script.write_text(
+            build_bios_uninstall_script(root_label="GASLUX_CACHYOS", disk_info=disk_info, part_num=3),
+            encoding="utf-8",
+        )
+        _run(["mcopy", "-i", str(seed_img), str(p5_script), "::/scripts/phase5-bios-uninstall.sh"])
+        p5_log = evidence_dir / "phase5-bios-uninstall.serial.log"
+        c5 = SerialConsole(p1_cmd, p5_log)
+        try:
+            c5.read_until([b"login:"], timeout_s=360 if kvm_ok else 600)
+            c5.sendline("root")
+            c5.read_until([b"# ", b"Password:"], timeout_s=30)
+            c5.clear_buf()
+            c5.sendline("mkdir -p /mnt/seed && mount -o ro LABEL=GASLUXSEED /mnt/seed && bash /mnt/seed/scripts/phase5-bios-uninstall.sh")
+            c5.read_until([b"\nGASLUX_RECEIPT_UNINSTALL_RC=0", b"\nGASLUX_RECEIPT_UNINSTALL_RC=1"], timeout_s=600)
+            c5.sendline("sync && poweroff")
+            c5.wait_exit(timeout_s=120)
+        finally:
+            c5.close()
+        un_rec = parse_phase_receipt(p5_log.read_text(errors="replace"), phase="UNINSTALL")
+        if un_rec.get("PART_NUM") != "3" or un_rec.get("OWNER") != disk_info["run_id"]:
+            raise LifecycleError(f"CachyOS BIOS uninstall receipt mismatch: {un_rec!r}")
+        post_un_raw = work / "post-uninstall.raw"
+        _run(["qemu-img", "convert", "-f", "qcow2", "-O", "raw", str(qcow2), str(post_un_raw)])
+        try:
+            post_un_checks = verify_post_uninstall_mbr_bytes(post_un_raw, mbr_gap_before, removed_part_num=3)
+        finally:
+            post_un_raw.unlink(missing_ok=True)
+        results["phases"]["uninstall"] = {"status": "PASS", "postUninstallMbrChecks": post_un_checks}
+        validate_rollback_and_uninstall_evidence(
+            p4_text,
+            rollback_ok=results["phases"]["rollback"]["status"] == "PASS",
+            uninstall_ok=results["phases"]["uninstall"]["status"] == "PASS",
+            mbr_gap_restored=all(gap_checks.values()) and all(post_un_checks.values()),
+        )
+        results["hostWindowsBaseline"] = verify_host_windows_bios_baseline(
+            work, disk_info, expect_target_part_removed=3,
+        )
         results["status"] = "PASS"
     except Exception as exc:
         results["status"] = "FAIL"

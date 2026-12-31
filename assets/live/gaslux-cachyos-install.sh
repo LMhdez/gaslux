@@ -648,6 +648,8 @@ EOF
     fi
     run_logged arch-chroot /mnt/target grub-mkconfig -o /boot/grub/grub.cfg
     gaslux_bios_verify_grub_cfg_or_die /mnt/target boot/grub/grub.cfg
+    printf '%s\n' "$RECOVERY_RUN_ID" > /mnt/target/.gaslux-stage-owner
+    chmod 0644 /mnt/target/.gaslux-stage-owner
     sync
     complete_installation_state_step "target.bootloader-installed"
 }

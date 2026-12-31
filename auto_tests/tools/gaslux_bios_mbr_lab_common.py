@@ -564,3 +564,102 @@ def validate_rollback_and_uninstall_evidence(
             "BIOS-781-16: rollback alone cannot certify Linux uninstall; uninstall phase did not pass"
         )
     return {"rollback": "PASS", "uninstall": "PASS", "mbrGapVerified": "PASS"}
+
+
+def build_bios_rollback_script(
+    *,
+    lib_dir_var: str,
+    install_script_name: str,
+    rollback_fn: str,
+    root_label: str,
+    disk_info: dict,
+    extra_exports: str = "",
+) -> str:
+    """Build the guest Phase 4 BIOS/MBR cold-boot rollback script (shared across distros)."""
+    return (
+        "#!/usr/bin/env bash\n"
+        "set -Eeuo pipefail\n"
+        f"export {lib_dir_var}=/usr/local/lib/libertix\n"
+        f"mkdir -p \"${lib_dir_var}/schemas\" /run/gaslux-state /run/libertix\n"
+        f"cp -rf /mnt/seed/live/* \"${lib_dir_var}/\"\n"
+        f"cp -rf /mnt/seed/schemas/* \"${lib_dir_var}/schemas/\"\n"
+        f"chmod +x \"${lib_dir_var}\"/*.sh \"${lib_dir_var}\"/*.py\n"
+        f"export PYTHONPATH=\"${lib_dir_var}/pydeps${{PYTHONPATH:+:$PYTHONPATH}}\"\n"
+        "cp /mnt/seed/handoff/installation-plan.json /run/gaslux-state/installation-plan.json\n"
+        "cp /mnt/seed/handoff/installation-state.json /run/gaslux-state/installation-state.json\n"
+        "export INSTALLATION_PLAN_PATH=/run/gaslux-state/installation-plan.json\n"
+        "export INSTALLATION_STATE_PATH=/run/gaslux-state/installation-state.json\n"
+        "export GASLUX_DISPOSABLE_VM=I_ACCEPT_DISPOSABLE_VM_ONLY\n"
+        "export LIBERTIX_FIRMWARE_MODE=bios\n"
+        "export EXPECTED_PARTITION_STYLE=mbr\n"
+        "export SECURE_BOOT_ENABLED=false\n"
+        f"{extra_exports}"
+        f"export RECOVERY_RUN_ID='{disk_info['run_id']}'\n"
+        "export RECOVERY_ROOT_WINDOWS='C:\\LibertixRecovery'\n"
+        f"export EXPECTED_MBR_DISK_SIG='{disk_info['mbr_sig']}'\n"
+        f"export TARGET_DISK_SIZE_BYTES='{disk_info['disk_bytes']}'\n"
+        f"export TARGET_DISK_PARTITION_TABLE_ID='mbr:{disk_info['mbr_sig_hex']}'\n"
+        "export TARGET_LOGICAL_SECTOR_SIZE_BYTES=512\n"
+        f"export WINDOWS_PARTITION_OFFSET_BYTES='{disk_info['win_off']}'\n"
+        f"export WINDOWS_BOOT_PARTITION_OFFSET_BYTES='{disk_info['win_off']}'\n"
+        "export MBR_BACKUP=/run/libertix/mbr-before-grub.bin\n"
+        f"export NEW_PART=\"$(blkid -L {root_label})\"\n"
+        "export WINDOWS_PART=\"$(blkid -L Windows)\"\n"
+        "export WINDOWS_DISK=\"/dev/$(lsblk -dnro PKNAME \"$WINDOWS_PART\" | head -n1)\"\n"
+        "export DISK=\"$WINDOWS_DISK\"\n"
+        "die() { echo \"ERROR: $*\" >&2; exit 1; }\n"
+        "run_logged() { echo \"+ $*\"; \"$@\"; }\n"
+        "partition_number() { lsblk -dnro PARTN \"$1\"; }\n"
+        "windows_path_to_relative() { local p=\"${1#*:}\"; p=\"${p//\\\\//}\"; printf '%s\\n' \"${p#/}\"; }\n"
+        f"source \"${lib_dir_var}/libertix-storage-common.sh\"\n"
+        f"source \"${lib_dir_var}/libertix-rollback-common.sh\"\n"
+        f"source \"${lib_dir_var}/libertix-live-context.sh\"\n"
+        f"source \"${lib_dir_var}/{install_script_name}\"\n"
+        "set +e\n"
+        f"( {rollback_fn} )\n"
+        "rb_rc=$?\n"
+        "set -e\n"
+        "printf '\\nGASLUX_RECEIPT_ROLLBACK_RC=%s\\n' \"$rb_rc\"\n"
+        "exit \"$rb_rc\"\n"
+    )
+
+
+def build_bios_uninstall_script(
+    *,
+    root_label: str,
+    disk_info: dict,
+    part_num: int = 3,
+) -> str:
+    """Build the guest Phase 5 owned-partition uninstall script (runs only after verified RESTORED)."""
+    return (
+        "#!/usr/bin/env bash\n"
+        "set -Eeuo pipefail\n"
+        f"RECOVERY_RUN_ID='{disk_info['run_id']}'\n"
+        f"EXPECTED_SIG='{disk_info['mbr_sig']}'\n"
+        f"NEW_PART=\"$(blkid -L {root_label})\"\n"
+        "WINDOWS_PART=\"$(blkid -L Windows)\"\n"
+        "WINDOWS_DISK=\"/dev/$(lsblk -dnro PKNAME \"$WINDOWS_PART\" | head -n1)\"\n"
+        "NEW_PARENT=\"/dev/$(lsblk -dnro PKNAME \"$NEW_PART\" | head -n1)\"\n"
+        "ACTUAL_SIG=\"$(sfdisk --disk-id \"$WINDOWS_DISK\" | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]')\"\n"
+        "PART_NUM=\"$(lsblk -dnro PARTN \"$NEW_PART\")\"\n"
+        "un_rc=1\n"
+        f"if [ \"$NEW_PARENT\" = \"$WINDOWS_DISK\" ] && [ \"$ACTUAL_SIG\" = \"$(printf '%s' \"$EXPECTED_SIG\" | tr '[:upper:]' '[:lower:]')\" ] && [ \"$PART_NUM\" = \"{part_num}\" ]; then\n"
+        "  mkdir -p /mnt/uninst\n"
+        "  if mount -o ro \"$NEW_PART\" /mnt/uninst && [ -f /mnt/uninst/.gaslux-stage-owner ]; then\n"
+        "    OWNER=\"$(tr -d '[:space:]' < /mnt/uninst/.gaslux-stage-owner)\"\n"
+        "    umount /mnt/uninst\n"
+        "    if [ \"$OWNER\" = \"$RECOVERY_RUN_ID\" ]; then\n"
+        "      wipefs -a \"$NEW_PART\"\n"
+        f"      parted -s \"$WINDOWS_DISK\" rm {part_num}\n"
+        "      udevadm settle || true\n"
+        "      printf '\\nGASLUX_RECEIPT_UNINSTALL_PART_NUM=%s\\n' \"$PART_NUM\"\n"
+        "      printf 'GASLUX_RECEIPT_UNINSTALL_OWNER=%s\\n' \"$OWNER\"\n"
+        "      un_rc=0\n"
+        "    fi\n"
+        "  else\n"
+        "    umount /mnt/uninst 2>/dev/null || true\n"
+        "  fi\n"
+        "fi\n"
+        "printf '\\nGASLUX_RECEIPT_UNINSTALL_RC=%s\\n' \"$un_rc\"\n"
+        "exit \"$un_rc\"\n"
+    )

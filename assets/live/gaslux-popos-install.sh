@@ -338,6 +338,8 @@ PY
     run_logged chroot /mnt/target grub-install --target=i386-pc --recheck "$WINDOWS_DISK"
     run_logged chroot /mnt/target update-grub
     gaslux_bios_verify_grub_cfg_or_die /mnt/target boot/grub/grub.cfg
+    printf '%s\n' "$RECOVERY_RUN_ID" > /mnt/target/.gaslux-stage-owner
+    chmod 0644 /mnt/target/.gaslux-stage-owner
     sync
     complete_installation_state_step "target.bootloader-installed" || \
         die "Failed to complete target.bootloader-installed for Pop!_OS BIOS/MBR"
