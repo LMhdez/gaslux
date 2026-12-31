@@ -698,8 +698,7 @@ def test_nobara_early_admission_denies_without_rollback(tmp_path: Path) -> None:
     src = (ROOT / "assets/live/libertix-install-main.sh").read_text(encoding="utf-8")
     fn_start = src.index("assert_nobara_early_write_admission_or_exit() {")
     fn_end = src.index(
-        '\nif [ "$DISTRIBUTION_ID" = "nobara" ]; then\n'
-        "    assert_nobara_early_write_admission_or_exit",
+        '\necho "Libertix build:',
         fn_start,
     )
     fn_text = src[fn_start:fn_end]

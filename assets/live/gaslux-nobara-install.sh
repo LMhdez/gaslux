@@ -584,6 +584,7 @@ rollback_nobara_bios_mbr_or_die() {
 
 install_nobara_bios_mbr_target_and_bootloader_or_die() {
     local root_uuid
+    local caller_owns_extraction="${GASLUX_CALLER_OWNS_EXTRACTION:-0}"
 
     # shellcheck source=assets/live/gaslux-bios-mbr-common.sh
     source "$NOBARA_LIB_DIR/gaslux-bios-mbr-common.sh"
@@ -614,18 +615,20 @@ install_nobara_bios_mbr_target_and_bootloader_or_die() {
     gaslux_bios_verify_target_mount_or_die /mnt/target "$NEW_PART"
 
     # Extract and configure the Nobara rootfs.
-    start_installation_state_step "live.distribution-extracted"
-    if [ -n "${GASLUX_ISO_SOURCE_OVERRIDE:-}" ]; then
-        ISO_SOURCE="$GASLUX_ISO_SOURCE_OVERRIDE"
+    if [ "$caller_owns_extraction" != "1" ]; then
+        start_installation_state_step "live.distribution-extracted"
+        if [ -n "${GASLUX_ISO_SOURCE_OVERRIDE:-}" ]; then
+            ISO_SOURCE="$GASLUX_ISO_SOURCE_OVERRIDE"
+        fi
+        mark "105-verify-installer-iso"
+        if [ -n "${ISO_SOURCE:-}" ] && [ -f "${ISO_SOURCE}" ]; then
+            verify_file_sha256 "$ISO_SOURCE" "$ISO_SHA256" || \
+                die "Nobara installer ISO SHA-256 does not match the validated plan"
+        fi
+        mark "120-unsquashfs"
+        install_nobara_from_iso_or_live "${ISO_SOURCE:-/mnt/windows/$(windows_path_to_relative "${ISO_WINDOWS_PATH:-}")}"
+        complete_installation_state_step "live.distribution-extracted"
     fi
-    mark "105-verify-installer-iso"
-    if [ -n "${ISO_SOURCE:-}" ] && [ -f "${ISO_SOURCE}" ]; then
-        verify_file_sha256 "$ISO_SOURCE" "$ISO_SHA256" || \
-            die "Nobara installer ISO SHA-256 does not match the validated plan"
-    fi
-    mark "120-unsquashfs"
-    install_nobara_from_iso_or_live "${ISO_SOURCE:-/mnt/windows/$(windows_path_to_relative "${ISO_WINDOWS_PATH:-}")}"
-    complete_installation_state_step "live.distribution-extracted"
 
     start_installation_state_step "target.system-configured"
     configure_nobara_target_system "$root_uuid"

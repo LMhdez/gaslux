@@ -202,10 +202,6 @@ assert_nobara_early_write_admission_or_exit() {
 }
 
 
-if [ "$DISTRIBUTION_ID" = "nobara" ]; then
-    assert_nobara_early_write_admission_or_exit
-fi
-
 echo "Libertix build: $(cat /etc/libertix-build-id 2>/dev/null || echo unknown)"
 wait_for_prereqs
 
@@ -214,6 +210,9 @@ wait_for_prereqs
 # disk identities, sizes, hashes, locale, and recovery transaction.
 mark "010-read-config"
 load_libertix_live_context "$LIBERTIX_FIRMWARE_MODE" || die "installation plan could not be loaded"
+if [ "${DISTRIBUTION_ID:-}" = "nobara" ]; then
+    assert_nobara_early_write_admission_or_exit
+fi
 if [ "${DISTRIBUTION_ID:-}" = bazzite ]; then
     # Refuse before backend resolution: its layout rejection uses die, which can reach rollback.
     trap - ERR EXIT INT TERM

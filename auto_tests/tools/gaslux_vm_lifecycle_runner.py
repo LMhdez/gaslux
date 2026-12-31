@@ -3087,7 +3087,8 @@ def open_targeted_cut(directory, token, inputs, *, run_id, candidate_head, platf
     if ([layer.source_path for layer in checkpoint.layers] != [str(overlay), str(backing)]
             or checkpoint.layers[-1].sha256 != inputs["source_sha"]
             or checkpoint.source["sha256"] != inputs["source_sha"]
-            or checkpoint.ovmf["code_sha256"] != inputs["media"]["ovmf_code"]):
+            or (not str(platform).endswith("bios-mbr")
+                and checkpoint.ovmf["code_sha256"] != inputs["media"]["ovmf_code"])):
         raise HarnessError("TARGETED disk chain or OVMF code differs from the pinned cut")
     checkpoint_controller.verify_pre_linux_checkpoint(
         checkpoint, run_id=run_id, candidate_head=candidate_head,
