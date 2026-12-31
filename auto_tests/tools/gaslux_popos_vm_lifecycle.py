@@ -614,6 +614,7 @@ def run_bios_lifecycle(iso_path: Path, expected_sha256: str, evidence_dir: Path)
             "  chroot /mnt/target update-grub\n"
             "  chroot /mnt/target systemctl enable serial-getty@ttyS0.service || true\n"
             "  sync\n"
+            "  echo \"GASLUX_RECEIPT_INSTALL_ROOT_UUID=$(blkid -p -s UUID -o value \"$NEW_PART\" | tr '[:upper:]' '[:lower:]')\"\n"
             "fi\n"
             "echo \"GASLUX_RECEIPT_INSTALL_RC=$rc\"\n"
             "exit \"$rc\"\n",
@@ -653,8 +654,9 @@ def run_bios_lifecycle(iso_path: Path, expected_sha256: str, evidence_dir: Path)
             c1.wait_exit(timeout_s=120)
         finally:
             c1.close()
-        _parse_receipt(p1_log.read_text(errors="replace"), "INSTALL")
-        results["phases"]["install"] = {"status": "PASS"}
+        install_receipt = _parse_receipt(p1_log.read_text(errors="replace"), "INSTALL")
+        post_install_root_uuid = install_receipt.get("ROOT_UUID") or disk_info["root_uuid"]
+        results["phases"]["install"] = {"status": "PASS", "rootUuid": post_install_root_uuid}
 
         # Phase 2: pure ISO-free, kernel-free, OVMF-free SeaBIOS boot from installed MBR disk
         p2_cmd = [
@@ -693,7 +695,7 @@ def run_bios_lifecycle(iso_path: Path, expected_sha256: str, evidence_dir: Path)
         first_boot = _validate_bios_boot_receipt(
             p2_log.read_text(errors="replace"),
             phase="FIRST_BOOT",
-            expected_root_uuid=disk_info["root_uuid"],
+            expected_root_uuid=post_install_root_uuid,
         )
         results["phases"]["firstBoot"] = {
             "status": "PASS",
