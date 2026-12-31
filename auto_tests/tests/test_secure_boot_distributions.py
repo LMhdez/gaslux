@@ -1344,14 +1344,40 @@ def test_capability_contract_preserves_legacy_metadata_and_mint_zorin() -> None:
 
 
 def test_admission_distinguishes_upstream_implementation_lab_and_production() -> None:
+    expected_lab = {
+        "nobara": (
+            "52895746263",
+            "447b05ed1f0e03b9f6093808030b359e7353db3a",
+            "32c267f136c9de5196afb68f238696a865c75036be61f34777fe50f699bee034",
+        ),
+        "bazzite": (
+            "52888984795",
+            "c27e332d1962eb22a1de7869c53bcea3c5da0f5a",
+            "0cc32ed2f4e5ff9375c82db7958a6bf865045a1595d15f420235ea7bc206c809",
+        ),
+        "cachyos": (
+            "52895746236",
+            "447b05ed1f0e03b9f6093808030b359e7353db3a",
+            "97f517f473bb99d3b0a6f5d8b4b69742abfa50674a2b8686de3fb718c3d707e6",
+        ),
+    }
     for distribution_id in ("nobara", "q4os", "bazzite", "cachyos", "popos"):
         admission = sb.secure_boot_admission(distribution_id)
         assert admission["upstreamSupport"] is True
         assert admission["implementedSupport"] is True
-        assert admission["laboratoryVerified"] is False
+        assert admission["laboratoryVerified"] is (distribution_id in expected_lab)
         assert admission["productionCertified"] is False
+        assert admission["productionEligible"] is False
         assert admission["productionEligibilityRelaxed"] is False
-        assert admission["laboratoryEvidence"]["runId"] is None
+        evidence = admission["laboratoryEvidence"]
+        if distribution_id in expected_lab:
+            assert (
+                evidence["runId"],
+                evidence["commit"],
+                evidence["artifactSha256"],
+            ) == expected_lab[distribution_id]
+        else:
+            assert evidence["runId"] is None
     for distribution_id in ("mint", "zorin"):
         assert sb.secure_boot_admission(distribution_id)["productionCertified"] is True
 
