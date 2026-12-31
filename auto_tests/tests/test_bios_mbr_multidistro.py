@@ -337,29 +337,57 @@ class TestBiosMbrReviewRemediation(unittest.TestCase):
             disk.write_bytes(orig_boot + nt_sig + orig_res + orig_pt + orig_gap + part1_data)
 
             rb = LIVE_DIR / "libertix-rollback-common.sh"
+            run_id = "0123456789abcdef0123456789abcdef"
             res = subprocess.run(
                 [
                     "bash", "-c",
                     f"set -Eeuo pipefail; source '{rb}'; "
-                    f"gaslux_backup_mbr_and_gap '{disk}' '{backup_dir}' '{nt_sig_hex}' '{first_start}' '{sector_size}'",
+                    f"gaslux_backup_mbr_and_gap '{disk}' '{backup_dir}' '{nt_sig_hex}' '{first_start}' '{sector_size}' '{run_id}'",
                 ],
                 capture_output=True, text=True, check=False,
             )
             self.assertEqual(res.returncode, 0, msg=res.stderr)
+            self.assertEqual((backup_dir / "recovery-mode").read_text(encoding="utf-8").strip(), "mbr-and-gap")
+
+            # Repeated backup attempt MUST fail closed (immutable across retries, BIOS-781-04).
+            retry = subprocess.run(
+                [
+                    "bash", "-c",
+                    f"set -Eeuo pipefail; source '{rb}'; "
+                    f"gaslux_backup_mbr_and_gap '{disk}' '{backup_dir}' '{nt_sig_hex}' '{first_start}' '{sector_size}' '{run_id}'",
+                ],
+                capture_output=True, text=True, check=False,
+            )
+            self.assertNotEqual(retry.returncode, 0)
+            self.assertIn("immutable", retry.stderr)
 
             # Mutate bootstrap code, post-MBR gap, reserved/table bytes, and partition 1.
             cur_res = b"\xcc\xdd"
             cur_pt = b"Q" * 64 + b"\x55\xaa"
             cur_gap = b"\xff" * ((first_start - 1) * sector_size)
             cur_part1 = b"Z" * (4 * sector_size)
-            disk.write_bytes(b"G" * 440 + nt_sig + cur_res + cur_pt + cur_gap + cur_part1)
+            mutated_bytes = b"G" * 440 + nt_sig + cur_res + cur_pt + cur_gap + cur_part1
+            disk.write_bytes(mutated_bytes)
+
+            # Wrong transaction run_id MUST fail closed BEFORE modifying the first byte.
+            wrong_tx = subprocess.run(
+                [
+                    "bash", "-c",
+                    f"set -Eeuo pipefail; source '{rb}'; "
+                    f"gaslux_restore_mbr_and_gap '{disk}' '{backup_dir}' 'deadbeefdeadbeefdeadbeefdeadbeef'",
+                ],
+                capture_output=True, text=True, check=False,
+            )
+            self.assertNotEqual(wrong_tx.returncode, 0)
+            self.assertIn("run_id mismatch", wrong_tx.stderr)
+            self.assertEqual(disk.read_bytes(), mutated_bytes)
 
             # Restore MBR bootstrap + post-MBR gap via real production function.
             res = subprocess.run(
                 [
                     "bash", "-c",
                     f"set -Eeuo pipefail; source '{rb}'; "
-                    f"gaslux_restore_mbr_and_gap '{disk}' '{backup_dir}'",
+                    f"gaslux_restore_mbr_and_gap '{disk}' '{backup_dir}' '{run_id}'",
                 ],
                 capture_output=True, text=True, check=False,
             )
@@ -379,7 +407,7 @@ class TestBiosMbrReviewRemediation(unittest.TestCase):
                 [
                     "bash", "-c",
                     f"set -Eeuo pipefail; source '{rb}'; "
-                    f"gaslux_restore_mbr_and_gap '{disk}' '{backup_dir}'",
+                    f"gaslux_restore_mbr_and_gap '{disk}' '{backup_dir}' '{run_id}'",
                 ],
                 capture_output=True, text=True, check=False,
             )

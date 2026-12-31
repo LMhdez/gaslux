@@ -147,11 +147,13 @@ gaslux_restore_mbr_bootcode_440() {
 gaslux_backup_mbr_and_gap() {
     # Ownership-bound backup of sector 0 (512B MBR) AND the post-MBR GRUB embedding
     # gap (sectors 1 .. first_start_sector-1). Never reads or overlaps partition 1.
+    # Immutable across retries: refuses to overwrite an existing backup.
     local target_disk="$1"
     local backup_dir="$2"
     local expected_sig="$3"
     local first_start_sector="$4"
     local sector_size="$5"
+    local run_id="${6:-${RECOVERY_RUN_ID:-}}"
     local gap_sectors gap_bytes gap_bin gap_sha meta_file actual_sig
 
     [ -n "$target_disk" ] && [ -e "$target_disk" ] && [ ! -L "$target_disk" ] || {
@@ -160,6 +162,10 @@ gaslux_backup_mbr_and_gap() {
     }
     [ -n "$backup_dir" ] && [ ! -L "$backup_dir" ] || {
         echo "ROLLBACK: gap backup directory missing or symlink: ${backup_dir:-<empty>}" >&2
+        return 1
+    }
+    [ -n "$run_id" ] || {
+        echo "ROLLBACK: gap backup requires a non-empty transaction run ID" >&2
         return 1
     }
     case "$sector_size" in
@@ -192,6 +198,10 @@ gaslux_backup_mbr_and_gap() {
         echo "ROLLBACK: refusing gap backup overwrite of symlink" >&2
         return 1
     }
+    if [ -e "$gap_bin" ] || [ -e "$gap_sha" ] || [ -e "$meta_file" ]; then
+        echo "ROLLBACK: refusing to overwrite existing immutable MBR/gap backup" >&2
+        return 1
+    fi
 
     dd if="$target_disk" of="$gap_bin" bs="$sector_size" count="$first_start_sector" iflag=fullblock conv=fsync status=none || return 1
     [ "$(stat -c '%s' "$gap_bin" 2>/dev/null || echo 0)" -eq $((first_start_sector * sector_size)) ] || {
@@ -199,24 +209,30 @@ gaslux_backup_mbr_and_gap() {
         return 1
     }
     (cd "$backup_dir" && sha256sum mbr-and-gap-before-grub.bin > mbr-and-gap-before-grub.sha256) || return 1
-    printf 'sig=%s\nfirst_start_sector=%s\nsector_size=%s\ntotal_bytes=%s\n' \
-        "$actual_sig" "$first_start_sector" "$sector_size" "$((first_start_sector * sector_size))" > "$meta_file" || return 1
-    chmod 0600 "$gap_bin" "$gap_sha" "$meta_file" || return 1
+    printf 'run_id=%s\nsig=%s\nfirst_start_sector=%s\nsector_size=%s\ntotal_bytes=%s\n' \
+        "$run_id" "$actual_sig" "$first_start_sector" "$sector_size" "$((first_start_sector * sector_size))" > "$meta_file" || return 1
+    printf 'mbr-and-gap\n' > "$backup_dir/recovery-mode" || return 1
+    chmod 0600 "$gap_bin" "$gap_sha" "$meta_file" "$backup_dir/recovery-mode" || return 1
     sync
 }
 
 gaslux_restore_mbr_and_gap() {
-    # Restores ONLY:
-    #   1) offsets 0..439 (440-byte MBR bootstrap code)
-    #   2) sectors 1..first_start_sector-1 (post-MBR embedding gap)
-    # Strictly preserves offsets 440..511 (NT disk signature, reserved bytes,
-    # 64-byte partition table, and 0x55AA boot signature).
+    # Validate EVERYTHING BEFORE modifying the first byte (BIOS-781-02):
+    #   1) target & backup integrity (non-symlink, SHA-256, exact size)
+    #   2) transaction binding (run_id matches RECOVERY_RUN_ID when set)
+    #   3) authoritative disk identity & current logical sector size (block devs)
+    #   4) current disk signature (offsets 440..443) matches metadata & backup
+    #   5) current partition boundaries start >= meta_start (write extent outside partitions)
+    # Only then restore offsets 0..439 and sectors 1..meta_start-1, and independently
+    # verify readback SHA-256 of both restored regions and the 72-byte protected tail.
     local target_disk="$1"
     local backup_dir="$2"
+    local expected_run_id="${3:-${RECOVERY_RUN_ID:-}}"
     local gap_bin="$backup_dir/mbr-and-gap-before-grub.bin"
     local gap_sha="$backup_dir/mbr-and-gap-before-grub.sha256"
     local meta_file="$backup_dir/mbr-and-gap-before-grub.meta"
-    local meta_sig meta_start meta_ss meta_bytes gap_sectors
+    local meta_run meta_sig meta_start meta_ss meta_bytes gap_sectors
+    local current_sig current_ss current_first_start
 
     [ -n "$target_disk" ] && [ -e "$target_disk" ] && [ ! -L "$target_disk" ] || return 1
     [ -d "$backup_dir" ] && [ ! -L "$backup_dir" ] || return 1
@@ -224,22 +240,59 @@ gaslux_restore_mbr_and_gap() {
     [ -f "$gap_sha" ] && [ ! -L "$gap_sha" ] || return 1
     [ -f "$meta_file" ] && [ ! -L "$meta_file" ] || return 1
 
+    # 1. Verify gap backup hash and metadata shape.
     (cd "$backup_dir" && sha256sum -c mbr-and-gap-before-grub.sha256 >/dev/null 2>&1) || {
         echo "ROLLBACK: refusing gap restore: SHA-256 verification failed" >&2
         return 1
     }
-
+    meta_run="$(awk -F= '$1=="run_id"{print $2}' "$meta_file")"
     meta_sig="$(awk -F= '$1=="sig"{print $2}' "$meta_file")"
     meta_start="$(awk -F= '$1=="first_start_sector"{print $2}' "$meta_file")"
     meta_ss="$(awk -F= '$1=="sector_size"{print $2}' "$meta_file")"
     meta_bytes="$(awk -F= '$1=="total_bytes"{print $2}' "$meta_file")"
 
+    [ -n "$meta_run" ] || { echo "ROLLBACK: gap metadata missing run_id" >&2; return 1; }
     [[ "$meta_start" =~ ^[0-9]+$ ]] && [ "$meta_start" -gt 1 ] || return 1
     case "$meta_ss" in 512|4096) ;; *) return 1 ;; esac
     [ "$meta_bytes" = "$((meta_start * meta_ss))" ] || return 1
     [ "$(stat -c '%s' "$gap_bin" 2>/dev/null || echo 0)" -eq "$meta_bytes" ] || return 1
 
-    # Restore sector 0 bootstrap (offsets 0..439) via single authoritative function.
+    # 2. Verify transaction binding when expected_run_id is provided.
+    if [ -n "$expected_run_id" ] && [ "$meta_run" != "$expected_run_id" ]; then
+        echo "ROLLBACK: refusing gap restore: transaction run_id mismatch (meta=$meta_run expected=$expected_run_id)" >&2
+        return 1
+    fi
+
+    # 3. For real block devices, verify authoritative manifest identity, sector size,
+    #    and that no partition overlaps sectors 1..meta_start-1 BEFORE any write.
+    if [ -b "$target_disk" ]; then
+        if declare -F disk_matches_manifest >/dev/null 2>&1 && [ -n "${TARGET_DISK_PARTITION_TABLE_ID:-}" ]; then
+            disk_matches_manifest "$target_disk" || {
+                echo "ROLLBACK: refusing gap restore: disk_matches_manifest failed for $target_disk" >&2
+                return 1
+            }
+        fi
+        current_ss="$(blockdev --getss "$target_disk" 2>/dev/null || echo 0)"
+        if [ "$current_ss" != "$meta_ss" ]; then
+            echo "ROLLBACK: refusing gap restore: logical sector size changed (current=$current_ss meta=$meta_ss)" >&2
+            return 1
+        fi
+        current_first_start="$(parted -sm "$target_disk" unit s print 2>/dev/null | awk -F: 'NR > 2 && $1 ~ /^[0-9]+$/ { s=$2; sub(/s$/, "", s); if (min == "" || s + 0 < min) min = s + 0 } END { print min }')"
+        if [ -z "$current_first_start" ] || [ "$current_first_start" -lt "$meta_start" ]; then
+            echo "ROLLBACK: refusing gap restore: partition boundary overlaps embedding gap (current=$current_first_start meta=$meta_start)" >&2
+            return 1
+        fi
+    fi
+
+    # 4. Verify current NT disk signature matches metadata BEFORE first write.
+    current_sig="$(dd if="$target_disk" bs=1 skip=440 count=4 status=none | od -An -tx1 | tr -d ' \n')" || return 1
+    [ -n "$meta_sig" ] && [ "$current_sig" = "$meta_sig" ] || {
+        echo "ROLLBACK: refusing gap restore: metadata disk signature mismatch (current=${current_sig:-unknown} meta=$meta_sig)" >&2
+        return 1
+    }
+
+    # 5. All pre-write validations passed; restore sector 0 (offsets 0..439) via
+    #    the single authoritative function, then restore sectors 1..meta_start-1.
     local sector0_tmp sector0_sha
     sector0_tmp="$(mktemp)" || return 1
     trap 'rm -f -- "$sector0_tmp"' RETURN
@@ -247,15 +300,6 @@ gaslux_restore_mbr_and_gap() {
     sector0_sha="$(sha256sum -- "$sector0_tmp" | awk '{print $1}')" || return 1
     gaslux_restore_mbr_bootcode_440 "$target_disk" "$sector0_tmp" "$sector0_sha" || return 1
 
-    # Verify disk signature matches meta_sig before restoring post-MBR gap.
-    local current_sig
-    current_sig="$(dd if="$target_disk" bs=1 skip=440 count=4 status=none | od -An -tx1 | tr -d ' \n')" || return 1
-    [ -n "$meta_sig" ] && [ "$current_sig" = "$meta_sig" ] || {
-        echo "ROLLBACK: refusing gap restore: metadata disk signature mismatch" >&2
-        return 1
-    }
-
-    # Restore sectors 1 .. meta_start-1 (skipping sector 0 completely so 440..511 stay intact).
     gap_sectors=$((meta_start - 1))
     dd if="$gap_bin" of="$target_disk" bs="$meta_ss" skip=1 seek=1 count="$gap_sectors" conv=notrunc,fsync status=none || return 1
     sync
@@ -278,19 +322,33 @@ gaslux_restore_mbr_and_gap() {
 
 restore_pre_grub_mbr_best_effort() {
     local target_disk="${WINDOWS_DISK:-$DISK}"
-    local gap_dir="${MBR_GAP_BACKUP_DIR:-}"
 
     [ "$BOOTLOADER_WRITE_STARTED" = true ] || return 0
     [ "$LIBERTIX_FIRMWARE_MODE" = bios ] || return 0
-    if [ -n "$gap_dir" ] && [ -f "$gap_dir/mbr-and-gap-before-grub.bin" ]; then
-        gaslux_restore_mbr_and_gap "$target_disk" "$gap_dir"
-        return $?
-    fi
+
+    # BIOS-781-01: ALWAYS load and validate durable backup BEFORE choosing rollback mode.
+    # Never silently downgrade a required mbr-and-gap transaction to 440-byte-only.
     if ! load_bios_mbr_backup_for_rollback; then
-        echo "ROLLBACK: verified durable pre-GRUB MBR backup is unavailable"
+        echo "ROLLBACK: verified durable pre-GRUB MBR backup is unavailable or corrupted" >&2
         return 1
     fi
-    gaslux_restore_mbr_bootcode_440 "$target_disk" "$MBR_BACKUP"
+
+    case "${MBR_BACKUP_MODE:-}" in
+        mbr-and-gap)
+            [ -n "${MBR_GAP_BACKUP_DIR:-}" ] && [ -f "$MBR_GAP_BACKUP_DIR/mbr-and-gap-before-grub.bin" ] || {
+                echo "ROLLBACK: required mbr-and-gap backup is missing; refusing 440-byte downgrade" >&2
+                return 1
+            }
+            gaslux_restore_mbr_and_gap "$target_disk" "$MBR_GAP_BACKUP_DIR" "${RECOVERY_RUN_ID:-}"
+            ;;
+        legacy-mbr-only)
+            gaslux_restore_mbr_bootcode_440 "$target_disk" "$MBR_BACKUP"
+            ;;
+        *)
+            echo "ROLLBACK: unknown or missing durable MBR_BACKUP_MODE=${MBR_BACKUP_MODE:-<empty>}; failing closed" >&2
+            return 1
+            ;;
+    esac
 }
 
 delete_transaction_partition_best_effort() {
