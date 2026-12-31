@@ -173,6 +173,11 @@ install_popos_target_and_bootloader_or_die() {
     mountpoint -q /mnt/target/boot/efi || run_logged mount -t vfat "$esp_part" /mnt/target/boot/efi
 
     # Ensure user & password exist on target.
+    for mp in dev dev/pts proc sys run; do
+        mountpoint -q "/mnt/target/$mp" || run_logged mount --bind "/$mp" "/mnt/target/$mp"
+    done
+    start_installation_state_step "target.system-configured" || \
+        die "Failed to start target.system-configured after distinst"
     if ! chroot /mnt/target id "$USERNAME" >/dev/null 2>&1; then
         run_logged chroot /mnt/target useradd -m -s /bin/bash -G sudo "$USERNAME"
     fi
@@ -284,14 +289,7 @@ PY
         die "Mandatory durable transaction helper start_installation_state_step is unavailable"
     declare -F complete_installation_state_step >/dev/null 2>&1 || \
         die "Mandatory durable transaction helper complete_installation_state_step is unavailable"
-    complete_installation_state_step "live.distribution-extracted" || \
-        die "Failed to complete live.distribution-extracted before Pop!_OS distinst"
-    start_installation_state_step "target.system-configured" || \
-        die "Failed to start target.system-configured before Pop!_OS distinst"
-    complete_installation_state_step "target.system-configured" || \
-        die "Failed to complete target.system-configured before Pop!_OS distinst"
-    start_installation_state_step "target.bootloader-installed" || \
-        die "Failed to persist armed target.bootloader-installed rollback state before distinst"
+    # distinst itself writes GRUB/MBR; intent is already durable, so arm recovery now.
     BOOTLOADER_WRITE_STARTED=true
 
     # Run native distinst in BIOS/MBR mode WITHOUT any UEFI ESP mount requirement.
@@ -306,6 +304,9 @@ PY
         --use "$WINDOWS_DISK:$root_num:ext4:mount=/" \
         --no-efi-vars
 
+    # distinst returned success: extraction is now genuinely complete.
+    complete_installation_state_step "live.distribution-extracted" || \
+        die "Failed to complete live.distribution-extracted after distinst"
     udevadm settle || true
     root_uuid="$(blkid -p -s UUID -o value "$NEW_PART" | tr '[:upper:]' '[:lower:]')"
     [ -n "$root_uuid" ] || die "Missing post-distinst root UUID on $NEW_PART"
@@ -321,6 +322,10 @@ PY
     printf '%s:%s\n' "$USERNAME" "$PASSWORD_HASH" | chroot /mnt/target chpasswd --encrypted
     printf '%%sudo ALL=(ALL:ALL) ALL\n' > /mnt/target/etc/sudoers.d/10-gaslux-sudo
     chmod 0440 /mnt/target/etc/sudoers.d/10-gaslux-sudo
+    complete_installation_state_step "target.system-configured" || \
+        die "Failed to complete target.system-configured"
+    start_installation_state_step "target.bootloader-installed" || \
+        die "Failed to start target.bootloader-installed"
 
     # Verify GRUB BIOS (i386-pc) is present before writing MBR bootstrap code.
     gaslux_bios_verify_grub_i386_pc_or_die /mnt/target

@@ -309,15 +309,21 @@ install_q4os_bios_mbr_target_and_bootloader_or_die() {
     start_bytes="$((start_sectors * 512))"
     size_bytes="$(blockdev --getsize64 "$NEW_PART" 2>/dev/null || echo 0)"
     [ "$size_bytes" -gt 0 ] || die "Invalid target root partition size on $NEW_PART"
-    primary_count="$(parted -sm "$WINDOWS_DISK" print 2>/dev/null | awk -F: 'NR > 2 && $1 ~ /^[1-4]$/ { c++ } END { print c + 0 }')"
+    local parted_out sfdisk_out
+    parted_out="$(parted -sm "$WINDOWS_DISK" print 2>&1)" || \
+        die "Cannot inspect partition table of $WINDOWS_DISK (parted failed); failing closed"
+    sfdisk_out="$(sfdisk -d "$WINDOWS_DISK" 2>&1)" || \
+        die "Cannot dump partition table of $WINDOWS_DISK (sfdisk failed); failing closed"
+    [ -n "$parted_out" ] && [ -n "$sfdisk_out" ] || die "Empty partition-table inspection output; failing closed"
+    primary_count="$(awk -F: 'NR > 2 && $1 ~ /^[1-4]$/ { c++ } END { print c + 0 }' <<<"$parted_out")"
     free_slots="$((4 - primary_count))"
     [ "$free_slots" -ge 1 ] && [ "$free_slots" -le 4 ] || \
         die "Q4OS BIOS/MBR requires 1..4 free primary MBR slots (found $free_slots)"
     local uses_ext="false"
-    if parted -sm "$WINDOWS_DISK" print 2>/dev/null | awk -F: 'NR > 2 && ($1 ~ /^[0-9]+$/ && $1 + 0 > 4) { found=1 } END { exit found ? 0 : 1 }'; then
+    if awk -F: 'NR > 2 && ($1 ~ /^[0-9]+$/ && $1 + 0 > 4) { found=1 } END { exit found ? 0 : 1 }' <<<"$parted_out"; then
         uses_ext="true"
     fi
-    if sfdisk -d "$WINDOWS_DISK" 2>/dev/null | grep -qiE 'type=([5f]|05|0f)\b'; then
+    if grep -qiE 'type=(5|f|05|0f)([[:space:],]|$)' <<<"$sfdisk_out"; then
         uses_ext="true"
     fi
 

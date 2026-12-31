@@ -393,12 +393,16 @@ prepare_bios_mbr_backup_or_die() {
     declare -F gaslux_backup_mbr_and_gap >/dev/null 2>&1 || return 1
     local gap_stage disk_sig sector_size first_start
     gap_stage="$(mktemp -d "${TMPDIR:-/tmp}/gaslux-mbr-gap-stage.XXXXXX")" || return 1
-    trap 'rm -rf -- "$gap_stage"' RETURN
-    disk_sig="$(dd if="${WINDOWS_DISK:-$DISK}" bs=1 skip=440 count=4 status=none | od -An -tx1 | tr -d ' \n')" || return 1
+    disk_sig="$(dd if="${WINDOWS_DISK:-$DISK}" bs=1 skip=440 count=4 status=none | od -An -tx1 | tr -d ' \n')" || { rm -rf -- "$gap_stage"; return 1; }
     sector_size="$(blockdev --getss "${WINDOWS_DISK:-$DISK}" 2>/dev/null || echo 512)"
     first_start="$(parted -sm "${WINDOWS_DISK:-$DISK}" unit s print 2>/dev/null | awk -F: 'NR > 2 && $1 ~ /^[0-9]+$/ { s=$2; sub(/s$/, "", s); if (min == "" || s + 0 < min) min = s + 0 } END { print min }')"
-    gaslux_backup_mbr_and_gap "${WINDOWS_DISK:-$DISK}" "$gap_stage" "$disk_sig" "$first_start" "$sector_size" "${RECOVERY_RUN_ID:-}" || return $?
-    MBR_GAP_STAGE_DIR="$gap_stage" with_windows_mounted_for_mbr_backup publish "$MBR_BACKUP" || return $?
+    local stage_rc=0
+    gaslux_backup_mbr_and_gap "${WINDOWS_DISK:-$DISK}" "$gap_stage" "$disk_sig" "$first_start" "$sector_size" "${RECOVERY_RUN_ID:-}" || stage_rc=$?
+    if [ "$stage_rc" -eq 0 ]; then
+        MBR_GAP_STAGE_DIR="$gap_stage" with_windows_mounted_for_mbr_backup publish "$MBR_BACKUP" || stage_rc=$?
+    fi
+    rm -rf -- "$gap_stage"
+    [ "$stage_rc" -eq 0 ] || return "$stage_rc"
     MBR_BACKUP_MODE="mbr-and-gap"
 }
 
