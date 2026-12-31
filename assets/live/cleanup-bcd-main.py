@@ -8,6 +8,7 @@ from typing import Any
 
 # Well-known Windows Boot Manager object and BCD element ids.
 BOOTMGR = "{9dea862c-5cdd-4e70-acc1-f32b344d4795}"
+FWBOOTMGR = "{a5a30fa2-3d06-4e9f-b5f4-a01df9d1fcba}"
 E_PATH = "12000002"
 E_DESCRIPTION = "12000004"
 E_DISPLAYORDER = "24000001"
@@ -124,12 +125,20 @@ def main() -> int:
         return 0
 
     target_set = {guid.casefold() for guid in targets}
-    for element in (E_DISPLAYORDER, E_BOOTSEQUENCE, E_TOOLS_DISPLAYORDER):
-        node = hive.node_get_child(bootmgr_elements, element)
-        current = decode_guid_list(value_bytes(hive, node))
-        filtered = [guid for guid in current if guid.casefold() not in target_set]
-        if filtered != current:
-            set_guid_list(hive, bootmgr_elements, element, filtered)
+    manager_elements_list = [bootmgr_elements]
+    try:
+        fwbootmgr = child(hive, objects, FWBOOTMGR)
+        fwbootmgr_elements = child(hive, fwbootmgr, "Elements")
+        manager_elements_list.append(fwbootmgr_elements)
+    except RuntimeError:
+        pass
+    for manager_elements in manager_elements_list:
+        for element in (E_DISPLAYORDER, E_BOOTSEQUENCE, E_TOOLS_DISPLAYORDER):
+            node = hive.node_get_child(manager_elements, element)
+            current = decode_guid_list(value_bytes(hive, node))
+            filtered = [guid for guid in current if guid.casefold() not in target_set]
+            if filtered != current:
+                set_guid_list(hive, manager_elements, element, filtered)
 
     for guid in targets:
         node = hive.node_get_child(objects, guid)
