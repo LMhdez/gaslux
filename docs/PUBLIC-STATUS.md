@@ -4,7 +4,7 @@ This page separates what is published today from code that exists only in
 candidates. It describes documentation and release status, not a guarantee that
 an installation is safe on a particular physical computer.
 
-Status date: **30 December 2026 (UTC)**.
+Status date: **31 December 2026 (UTC)**.
 
 ## Published releases
 
@@ -48,7 +48,7 @@ The legacy support files `aria2-64.zip`, `ext4-win-driver.exe`, `grldr` and
 flowchart LR
     P["Published today: alpha d6bc1a8<br/>Libertix names, legacy signed catalogue"] --> L["Mint 22.3 / Zorin 18.1 inherited path"]
     C["Candidate in main<br/>GASLUX 0.5 metadata, unreleased"] --> B["GASLUX-named WPF app and ISO assets"]
-    C --> N["Experimental native backends:<br/>CachyOS, Pop!_OS, Q4OS, Bazzite"]
+    C --> N["Experimental native backends:<br/>Nobara, CachyOS, Pop!_OS, Q4OS, Bazzite"]
     B --> G["Fail-closed packaged admission<br/>and release review still required"]
     N --> G
 ```
@@ -62,15 +62,18 @@ hashes; it is not evidence that a backend is production-certified.
 | --- | --- | --- | --- |
 | **Linux Mint 22.3 Cinnamon** | Listed | Inherited Debian/Ubuntu-family backend | Existing BIOS/MBR and UEFI/GPT paths subject to preflight; no blanket certification |
 | **Zorin OS 18.1 Core** | Listed | Inherited Debian/Ubuntu-family backend | Existing BIOS/MBR and UEFI/GPT paths subject to preflight; no blanket certification |
-| **Nobara 44 Desktop** | Listed | Research/backend work only | Live boot evidence is **not** installed-system acceptance |
-| **CachyOS Desktop 261123** | Listed | Experimental native Archiso/pacstrap backend behind fail-closed admission | BIOS/MBR and UEFI/GPT are engineering targets, not verified Gaslux support |
+| **Nobara 44 Desktop** | Listed | Experimental research backend; a disposable-VM laboratory lifecycle passed (run `52895746263`), but there is no certified Windows-to-Nobara installation | Laboratory UEFI/GPT Secure Boot evidence only; no genuine Windows/Nobara dual-boot acceptance and no production support |
+| **CachyOS Desktop 261123** | Listed | Experimental native Archiso/pacstrap backend behind fail-closed admission; a disposable-VM laboratory lifecycle passed (run `52895746236`) | BIOS/MBR and UEFI/GPT are engineering targets, not verified Gaslux support; laboratory Secure Boot evidence only, not production support |
 | **Pop!_OS 24.04 LTS** | Listed | Experimental native systemd distinst backend behind fail-closed admission | UEFI/GPT engineering target; Secure Boot must not be assumed supported |
 | **Q4OS** | Not listed | Experimental native Calamares-guarded UEFI backend behind fail-closed admission | UEFI/GPT engineering target only; not production-certified |
-| **Bazzite** | Not listed | Experimental native bootc Btrfs executor behind fail-closed admission | **UEFI/GPT only**; BIOS/MBR must be rejected before any disk change |
+| **Bazzite** | Not listed | Experimental native bootc Btrfs executor behind fail-closed admission; a disposable-VM laboratory Secure Boot lifecycle passed (run `52888984795`) | **UEFI/GPT only**; BIOS/MBR must be rejected before any disk change; laboratory evidence only, not production support |
 
-No stable release exists. The four additional native backends and the GASLUX
+No stable release exists. The additional native backends and the GASLUX
 branded assets are candidate functionality until exact-candidate packaged
 verification, Windows/Linux/recovery evidence and independent review complete.
+Laboratory VM results listed below are evidence only and do not change public
+production support or the stable catalogue. Unsupported configurations remain
+fail-closed.
 
 ## Secure Boot laboratory status
 
@@ -83,12 +86,12 @@ evidence is separate from production admission, which remains restricted.
 | **Q4OS OVMF enforcement** | Run `52835745404` artifacts: signed Debian shim/GRUB/kernel boot; tampered kernel has zero boot markers and rejection; Secure Boot disabled control boots; signed update kernel boots with Secure Boot enabled; Bazzite MOK enrollment probe reaches `SecureBoot=1` with a non-empty `MokListRT` | Firmware enforcement proven for the pinned lab configuration, not physical hardware or production admission |
 | **Pop!_OS lifecycle** | Run `52835745441` artifact: Secure Boot rejection preserves the target unchanged, install, first boot, signed update `accountsservice`, post-update reboot and rollback `PASS` | Lab-only; no full Windows/recovery evidence |
 | **Bazzite lifecycle** | Run `52835745406` artifact `bazzite-bootc-lifecycle-evidence`: verified signed OCI digests A and B, installed bootc deployment booted A, updated to B on next boot, rolled back to A on third boot, and separate owned uninstall preserved the synthetic Windows ESP byte-for-byte | Non-Secure-Boot default lifecycle; `bootmgfw.efi` is synthetic |
-| **Bazzite Secure Boot probe** | Run `52846069366` artifact `bazzite-secure-boot-probe-evidence`: vendored cosign key verified the official Universal Blue image; installed bootc deployment boot 1 reported `SecureBoot=1`, `SetupMode=0` and a non-empty `MokListRT`; boot 2 after `bootc upgrade` kept Secure Boot enabled and changed boot ID | `bootc upgrade` reported `No update available` for the same signed digest, and the probe has no rollback step. A digest-changing signed update and rollback under Secure Boot remain unproven. The separate default lifecycle run `52835745406` showed A->B->A rollback only with Secure Boot outside the test |
-| **CachyOS lifecycle** | Run `52835745428` artifact failed in phase 2. Installation passed and signed `grubx64.efi` started, but GRUB reported `verification requested but nobody cares` for its modules and kernel, then `you need to load the kernel first` and `Failed to boot both default and fallback entries`; the serial log stayed at the GRUB menu until the 240-second login timeout | First installed boot under Secure Boot did not reach the OS. The GRUB module/kernel verification configuration must be fixed before installed Secure Boot lifecycle acceptance |
-| **Nobara** | Live-only boot research | Not installed-system acceptance; do not count as dual-boot or Secure Boot evidence |
+| **Bazzite Secure Boot probe** | Dispatch run `52888984795` artifact `bazzite-secure-boot-probe-evidence` (id `18297954141`, digest `0cc32ed2...`): cosign verified both baseline and updated OCI digests; boot 1 digest A (`b22165f1...`), updated boot 2 digest B (`9b9b2b13...`) and rollback boot 3 restored digest A (`1b385943...`); every boot reported `SecureBoot=1`, `SetupMode=0`, kernel `7.2.7-ogc1.1.fc44.x86_64` and the enrolled UBlue `MokListRT`; Windows ESP preserved | Laboratory OVMF configuration with the lab-enrolled official UBlue MOK; no host negative-control enforcement proof, no genuine Windows dual boot, no production admission |
+| **CachyOS lifecycle** | Run `52895746236` artifact `cachyos-native-lifecycle-evidence` (id `18301846617`, digest `97f517f4...`): first boot `7.3.7-2-cachyos` with `SecureBoot=1`, `SetupMode=0`; pacman kernel update to `7.3.9-1`; post-update boot `7.3.9-1-cachyos`; rollback PASS; host Windows baseline checks true | Disposable-VM laboratory result only; not production certification or genuine Windows dual-boot acceptance |
+| **Nobara** | Run `52895746263` artifact `nobara-live-boot-evidence` (id `18302239159`, digest `32c267f1...`): install and official MOK enrollment of both Nobara CAs; first boot kernel `7.3.8-201.nobara.fc44.x86_64`, `SecureBoot=1`, `SetupMode=0`; DNF GPG-verified kernel upgrade to `7.3.10-200`; post-update boot; EFI rollback and uninstall preserved synthetic Windows `bootmgfw.efi`, BCD, WinRE and NTFS data | Disposable-VM laboratory result with a synthetic Windows ESP; no genuine Windows/Nobara dual boot and no production certification |
 
-Production admission stays fail-closed. A passing lab job is not a product
-certificate.
+Production admission stays fail-closed. A passing laboratory job is not a
+product certificate or public production support.
 
 ## Related documentation
 

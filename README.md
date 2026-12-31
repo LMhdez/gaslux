@@ -62,7 +62,7 @@ As of **30 December 2026**, this repository is a development project rather than
 | Firmware infrastructure | Inherited BIOS/MBR and UEFI/GPT paths, subject to existing compatibility checks |
 | Release metadata | `release-config.json` in `main` proposes **GASLUX 0.5** with five catalogue entries. No 0.5 release is published. A catalogue entry identifies media, not installation or recovery evidence. |
 | Additional distributions | Native backend code is integrated in `main` for CachyOS, Pop!_OS, Q4OS and Bazzite behind fail-closed packaged admission. These backends remain experimental and are **not production-certified**. |
-| Complete Windows/Linux dual-boot evidence for new backends | **Not yet established** |
+| Complete Windows/Linux dual-boot evidence for new backends | **Not yet established for production.** Disposable-VM laboratory lifecycles passed for Nobara, CachyOS and Bazzite (see [Public status](docs/PUBLIC-STATUS.md)); these are laboratory results, not production support or genuine Windows dual-boot acceptance. |
 | Gaslux releases | No stable release exists. The latest published prerelease is the 30 December 2026 alpha `d6bc1a8`, built with inherited Libertix artifact names; see [Downloading Gaslux](#downloading-gaslux). |
 
 The existing Mint/Zorin implementation provides a starting point, **not** a blanket certification of every firmware, disk, encryption and recovery combination. The newer work must not regress its supported paths.
@@ -81,10 +81,10 @@ The target distributions are **Linux Mint, Zorin OS, CachyOS, Pop!_OS, Bazzite a
 | --- | --- | --- |
 | **Linux Mint** | Existing Libertix backend in `main`; regression and new-product release validation required | Existing BIOS/MBR and UEFI/GPT routes, subject to preflight |
 | **Zorin OS** | Existing Libertix backend in `main`; regression and new-product release validation required | Existing BIOS/MBR and UEFI/GPT routes, subject to preflight |
-| **CachyOS** | **Experimental.** Native Archiso/pacstrap backend is integrated in `main` behind fail-closed packaged admission; no complete certified Windows-to-CachyOS installation | BIOS/MBR and UEFI/GPT are engineering targets, **not verified Gaslux support**; Secure Boot must not be assumed supported |
+| **CachyOS** | **Experimental.** Native Archiso/pacstrap backend is integrated in `main` behind fail-closed packaged admission; a disposable-VM laboratory lifecycle passed, but there is no complete certified Windows-to-CachyOS installation | BIOS/MBR and UEFI/GPT are engineering targets, **not verified Gaslux support**; laboratory Secure Boot lifecycle evidence exists, not production support |
 | **Pop!_OS** | **Experimental.** Native System76 distinst backend is integrated in `main` behind fail-closed packaged admission; no complete certified Windows-to-Pop!_OS installation | UEFI/GPT engineering target; typically systemd-boot on UEFI and GRUB on legacy BIOS. Secure Boot must be disabled per System76 guidance |
 | **Q4OS** | **Experimental.** Native Calamares-guarded UEFI backend is integrated in `main` behind fail-closed packaged admission; no complete certified Windows-to-Q4OS installation | UEFI/GPT engineering target; no firmware/layout combination is certified for Gaslux yet |
-| **Bazzite** | **Experimental.** Native bootc Btrfs executor is integrated in `main` behind fail-closed packaged admission; no complete certified Windows-to-Bazzite installation | **UEFI/GPT only. BIOS/MBR must be rejected before any disk change** |
+| **Bazzite** | **Experimental.** Native bootc Btrfs executor is integrated in `main` behind fail-closed packaged admission; a disposable-VM laboratory Secure Boot lifecycle passed, but there is no complete certified Windows-to-Bazzite installation | **UEFI/GPT only. BIOS/MBR must be rejected before any disk change**; laboratory evidence only, not production support |
 
 A distribution's ability to install on a machine **outside Gaslux** is not evidence that Gaslux can safely install it. Unsupported combinations must remain unavailable in the release catalogue and installer.
 
