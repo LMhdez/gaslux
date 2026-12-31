@@ -209,7 +209,7 @@ no KVM/QEMU/OVMF or `sbverify`/`mokutil`/`sbctl` installed.
 | AC03 | PASS | Capability admission levels separate upstream/implemented/lab/production; legacy capability metadata preserved; Mint/Zorin unchanged. |
 | AC04 | PASS (reconciled) | PR #757 is merged on current main with the complete empty-authority correction; branch merged current main and records `ac04Satisfied=true` without editing shared validators. |
 | AC05 | PASS (reconciled) | Same merged PR #757 reconciliation; branch records `ac05Satisfied=true` and does not relax production gates. |
-| AC06 | PARTIAL (collector, OVMF and lab retrieval; product end-to-end unproven) | Collector measures real efivars/chain proof, rejects forged booleans and never carries the runtime receipt in the observation payload; verification extracts the receipt from the separate trusted host lifecycle report. OVMF workflow measures SecureBoot/SetupMode/lockdown in guest. Finding (a) on `a86195ec` (receipt bound only by transaction ID) is fixed in code: the host report must carry a mandatory `secure_boot_observation_binding` (observation digest + candidate/media/firmware/transaction tuple + launched firmware mode/Secure Boot capability) exported by `gaslux_vm_lifecycle_runner.py` over a caller-supplied observation file (retrieval over a host-controlled channel is a trusted-input requirement; the runner does not fetch it from the VM). `_measure_q4os` now accepts the `linux-image-cloud-amd64` package used by the Q4OS lab as well as `linux-image-amd64` (unit-tested; no VM run yet with this change). AC06 end-to-end remains unproven; the Q4OS lab wires serial retrieval with a lab transaction ID only and has no product `owned_image_chain` (see the 2026-12-31 update). |
+| AC06 | PARTIAL (collector, OVMF and lab retrieval; product end-to-end unproven) | Collector measures real efivars/chain proof, rejects forged booleans and never carries the runtime receipt in the observation payload; verification extracts the receipt from the separate trusted host lifecycle report. OVMF workflow measures SecureBoot/SetupMode/lockdown in guest. Finding (a) on `a86195ec` (receipt bound only by transaction ID) is fixed in code: the host report must carry a mandatory `secure_boot_observation_binding` (observation digest + candidate/media/firmware/transaction tuple + launched firmware mode/Secure Boot capability) exported by `gaslux_vm_lifecycle_runner.py` over a caller-supplied observation file (retrieval over a host-controlled channel is a trusted-input requirement; the runner does not fetch it from the VM). `_measure_q4os` now requires explicitly installed `dpkg` status (`install ok installed`/`hold ok installed`) for `shim-signed`, `grub-efi-amd64-signed` and one of `linux-image-amd64`/`linux-image-cloud-amd64`, and verifies the exact `dpkg-query -S` owner package of the signed shim and GRUB files while keeping signature verification separate (review findings SB-763-Q4OS-01/02, unit-tested; no VM run yet with this change). AC06 end-to-end remains unproven; the Q4OS lab wires serial retrieval with a lab transaction ID only and has no product `owned_image_chain` (see the 2026-12-31 update). |
 | AC07 | PASS (laboratory VM only) | Nobara shim/MOK/EAC rules, pinned CA fingerprints, package minima and procedure tested. Real signed ISO/MOK OVMF lifecycle passed in run `52895746263` on head `447b05ed`; that head differs from current HEAD `54775ebb` only in this document (see 2026-12-31 update). Not production certification. |
 | AC08 | PARTIAL (contract + real OVMF artifacts + lab lifecycle; product trust binding unresolved) | Q4OS Debian shim/kernel, Microsoft 2011/2023 runtime observation, EFI directory identity and fallback refusal tested. OVMF run `52579240425` explicitly measured `SecureBoot=1`, `SetupMode=0` and lockdown, rejected a tampered GRUB with `Verification failed: (0x1A) Security Violation`, and booted the signed Debian cloud kernel update under enforcement. Q4OS lab run `52835745484` passed a pinned-OVMF kernel update (`6.12.117-1` to `6.12.123-1`) and rollback with guest-reported `SecureBoot=1`/`SetupMode=0`; run `52835745404` records the OVMF enforcement artifacts. These are lab-only: the Q4OS observation is not bound to a product `owned_image_chain` transaction. |
 | AC09 | PASS (laboratory VM only) | Bazzite UBlue key pin, official key download check, enrollment procedure, atomic deployment/Btrfs/fallback checks and update persistence semantics tested. OVMF run `52579240425` enrolled the official Universal Blue certificate into OVMF `MokList`; real Bazzite bootc install/update/rollback under Secure Boot passed in run `52888984795` on head `c27e332d`. Between `c27e332d` and current HEAD `54775ebb` only Nobara helper/harness files and docs changed; the Bazzite workflow and backend are unchanged. Not production certification. |
@@ -780,3 +780,39 @@ the stable catalog.
   optional local dependencies absent from this container (PyYAML for
   `test_multidistro_runtime_gates.py`; jsonschema for two
   `test_gaslux_vm_lifecycle_runner.py` cases) were not claimed as passed.
+
+## Update 2026-12-31 UTC: independent review corrections (SB-763-Q4OS-01/02)
+
+Independent review on exact HEAD `b0d9f9c7` requested changes on the Q4OS
+observer (review `6573572856`). Both findings are fixed in
+`assets/live/gaslux_secure_boot_observer.py`:
+
+- **SB-763-Q4OS-01:** `_query_dpkg_installed` now reads `${Status}` and
+  `${Version}` from `dpkg-query -W` and counts a package as present only for an
+  explicit installed status (`install ok installed` or `hold ok installed`).
+  Missing packages (nonzero exit), residual configuration entries
+  (`deinstall ok config-files`) and partially installed packages
+  (`half-installed`, `half-configured`, `unpacked`, `reinstreq`) no longer
+  count as installation evidence even when a version is returned with exit 0.
+  `shim-signed` and `grub-efi-amd64-signed` are required, plus at least one of
+  the supported kernel package alternatives `linux-image-amd64` or
+  `linux-image-cloud-amd64`.
+- **SB-763-Q4OS-02:** signed shim and GRUB file ownership is now verified
+  against the exact expected package name in the `dpkg-query -S` output for
+  the expected file path; any other owner or a different path fails closed.
+  The cryptographic shim/GRUB/kernel signature checks remain separate and
+  unchanged.
+- Regression tests in `auto_tests/tests/test_secure_boot_distributions.py` use
+  a faithful `dpkg-query` stub and cover missing packages, removed packages
+  with residual configuration, partially installed packages, incorrect
+  ownership (wrong package and wrong path) and both legitimate kernel package
+  alternatives. The prior stub that returned package output for unrelated
+  queries was replaced.
+- Focused suites (`test_secure_boot_distributions.py`,
+  `test_secure_boot_chain.py`, `test_q4os_efi_rollback.py`,
+  `test_q4os_vm_lifecycle_baseline.py`) pass: 134 tests.
+- AC06 and AC18 remain explicitly unresolved until genuine product evidence
+  exists. No synthetic transaction binding was added, production admission is
+  unchanged and fail-closed, and earlier laboratory evidence is reused without
+  a new VM run. Q4OS native handoff and pinned media remain coordination work
+  with AGY-1/lifecycle owner.

@@ -606,6 +606,51 @@ def _measure_nobara(
     )
 
 
+def _query_dpkg_installed(
+    dpkg_query: str, admindir: Path, package: str
+) -> tuple[bool, str, str]:
+    """Return (installed, version, raw_output) for an explicitly installed package.
+
+    A residual configuration entry (deinstall ok config-files) or a partially
+    installed package still yields exit code zero and a version, so the dpkg
+    status word must be an explicit installed state.
+    """
+    ok, output = _command_ok(
+        [
+            dpkg_query,
+            "--admindir",
+            str(admindir),
+            "-W",
+            "-f=${Status}\\n${Version}\\n",
+            package,
+        ]
+    )
+    if not ok:
+        return False, "", output
+    lines = output.splitlines()
+    if len(lines) < 2:
+        return False, "", output
+    status = " ".join(lines[0].split())
+    version = lines[1].strip()
+    installed = status in {"install ok installed", "hold ok installed"} and bool(version)
+    return installed, version, output
+
+
+def _dpkg_path_owners(output: str, path: str) -> set[str]:
+    """Parse dpkg-query -S output into owner package names for one exact path."""
+    owners: set[str] = set()
+    for line in output.splitlines():
+        if ": " not in line:
+            continue
+        owner_token, line_path = line.split(": ", 1)
+        if line_path.strip() != path:
+            continue
+        owner = owner_token.split(":", 1)[0].strip()
+        if owner:
+            owners.add(owner)
+    return owners
+
+
 def _measure_q4os(
     *,
     root: Path,
@@ -685,60 +730,54 @@ def _measure_q4os(
                             kernel_signed_by = "debian"
                         break
 
-    ok, output = _command_ok(
-        [
-            dpkg_query,
-            "--admindir",
-            str(root / "var" / "lib" / "dpkg"),
-            "-W",
-            "-f=${Package} ${Version}\\n",
-            "shim-signed",
-            "grub-efi-amd64-signed",
-        ]
-    )
-    packages = _parse_rpm_packages(output) if ok else {}
-    for kernel_package in ("linux-image-amd64", "linux-image-cloud-amd64"):
-        kernel_ok, kernel_output = _command_ok(
-            [
-                dpkg_query,
-                "--admindir",
-                str(root / "var" / "lib" / "dpkg"),
-                "-W",
-                "-f=${Package} ${Version}\\n",
-                kernel_package,
-            ]
+    admindir = root / "var" / "lib" / "dpkg"
+    packages: dict[str, str] = {}
+    query_outputs: list[str] = []
+    for package_name in ("shim-signed", "grub-efi-amd64-signed"):
+        installed, version, package_output = _query_dpkg_installed(
+            dpkg_query, admindir, package_name
         )
-        if kernel_ok:
-            output += kernel_output
-            packages.update(_parse_rpm_packages(kernel_output))
-    owned_ok = bool(packages)
+        query_outputs.append(package_output)
+        if installed:
+            packages[package_name] = version
+    kernel_package_installed = False
+    for kernel_package in ("linux-image-amd64", "linux-image-cloud-amd64"):
+        installed, version, package_output = _query_dpkg_installed(
+            dpkg_query, admindir, kernel_package
+        )
+        query_outputs.append(package_output)
+        if installed:
+            packages[kernel_package] = version
+            kernel_package_installed = True
+    owned_ok = {"shim-signed", "grub-efi-amd64-signed"} <= set(packages)
     if owned_ok:
-        for _package, relpath in (
+        for expected_package, relpath in (
             ("shim-signed", "usr/lib/shim/shimx64.efi.signed"),
             (
                 "grub-efi-amd64-signed",
                 "usr/lib/grub/x86_64-efi-signed/grubx64.efi.signed",
             ),
         ):
-            package_ok, _ = _command_ok(
+            package_ok, owner_output = _command_ok(
                 [
                     dpkg_query,
                     "--admindir",
-                    str(root / "var" / "lib" / "dpkg"),
+                    str(admindir),
                     "-S",
                     f"/{relpath}",
                 ]
             )
-            if not package_ok:
+            query_outputs.append(owner_output)
+            if not package_ok or expected_package not in _dpkg_path_owners(
+                owner_output, f"/{relpath}"
+            ):
                 owned_ok = False
     packages_ok = (
-        bool(packages)
+        {"shim-signed", "grub-efi-amd64-signed"} <= set(packages)
+        and kernel_package_installed
         and owned_ok
-        and {"shim-signed", "grub-efi-amd64-signed"} <= set(packages)
-        and bool(
-            {"linux-image-amd64", "linux-image-cloud-amd64"} & set(packages)
-        )
     )
+    output = "\n".join(query_outputs)
     return (
         {
             "efiDirectory": efi_directory,

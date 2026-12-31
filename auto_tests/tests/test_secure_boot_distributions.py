@@ -446,12 +446,61 @@ def test_state_enumeration_covers_required_firmware_states() -> None:
     } == sb.SECURE_BOOT_STATES
 
 
-@pytest.mark.parametrize(
-    "kernel_package", ["linux-image-amd64", "linux-image-cloud-amd64"]
-)
-def test_real_observer_collects_bound_q4os_evidence(
-    tmp_path: Path, kernel_package: str
+Q4OS_SIGNED_FILES = {
+    "/usr/lib/shim/shimx64.efi.signed": "shim-signed",
+    "/usr/lib/grub/x86_64-efi-signed/grubx64.efi.signed": "grub-efi-amd64-signed",
+}
+
+
+def _write_dpkg_query_stub(
+    commands: Path,
+    *,
+    packages: dict[str, tuple[str, str]],
+    file_owners: dict[str, str] | None = None,
 ) -> None:
+    """Model dpkg-query status, version and -S ownership behavior faithfully."""
+    owners = Q4OS_SIGNED_FILES if file_owners is None else file_owners
+    lines = [
+        "#!/bin/sh",
+        'last=""',
+        'for arg in "$@"; do last="$arg"; done',
+        'case "$last" in',
+    ]
+    for path, owner in owners.items():
+        lines.extend(
+            [
+                f'  "{path}")',
+                f"    printf '{owner}: {path}\\n'",
+                "    ;;",
+            ]
+        )
+    for package, (status, version) in packages.items():
+        lines.extend(
+            [
+                f'  "{package}")',
+                f"    printf '%s\\n%s\\n' '{status}' '{version}'",
+                "    ;;",
+            ]
+        )
+    lines.extend(
+        [
+            "  *)",
+            '    echo "dpkg-query: no packages found matching $last" >&2',
+            "    exit 1",
+            "    ;;",
+            "esac",
+        ]
+    )
+    _write_executable(commands / "dpkg-query", "\n".join(lines) + "\n")
+
+
+def _collect_q4os_observation(
+    tmp_path: Path,
+    *,
+    packages: dict[str, tuple[str, str]] | None = None,
+    file_owners: dict[str, str] | None = None,
+    kernel_package: str = "linux-image-amd64",
+) -> dict:
     efivars, root, esp, paths, commands = _signed_fixture(tmp_path)
     (esp / "EFI" / "q4os").mkdir(parents=True)
     (esp / "EFI" / "q4os" / "shimx64.efi").write_bytes(paths["shim"].read_bytes())
@@ -463,17 +512,15 @@ def test_real_observer_collects_bound_q4os_evidence(
     calamares = root / "etc" / "calamares" / "modules" / "bootloader.conf"
     calamares.parent.mkdir(parents=True)
     calamares.write_text("installEFIFallback: false\n", encoding="utf-8")
-    _write_executable(
-        commands / "dpkg-query",
-        "#!/bin/sh\n"
-        'case "$*" in\n'
-        f"  *-W*{kernel_package}*) printf '{kernel_package} 6.12.1-1\\n' ;;\n"
-        "  *-W*) printf 'shim-signed 1.58\\ngrub-efi-amd64-signed 1.202\\n' ;;\n"
-        "  *) exit 0 ;;\n"
-        "esac\n",
-    )
+    if packages is None:
+        packages = {
+            "shim-signed": ("install ok installed", "1.58"),
+            "grub-efi-amd64-signed": ("install ok installed", "1.202"),
+            kernel_package: ("install ok installed", "6.12.1-1"),
+        }
+    _write_dpkg_query_stub(commands, packages=packages, file_owners=file_owners)
     baseline = observer.capture_trust_baseline(efivarfs=efivars, esp=esp)
-    observation = observer.collect_observation(
+    return observer.collect_observation(
         distribution_id="q4os",
         binding=BINDING,
         efivarfs=efivars,
@@ -489,6 +536,15 @@ def test_real_observer_collects_bound_q4os_evidence(
         mokutil=str(commands / "mokutil"),
         dpkg_query=str(commands / "dpkg-query"),
     )
+
+
+@pytest.mark.parametrize(
+    "kernel_package", ["linux-image-amd64", "linux-image-cloud-amd64"]
+)
+def test_real_observer_collects_bound_q4os_evidence(
+    tmp_path: Path, kernel_package: str
+) -> None:
+    observation = _collect_q4os_observation(tmp_path, kernel_package=kernel_package)
     assert observation["evidence"]["collector"] == observer.COLLECTOR_ID
     assert observation["secureBootEnabled"] is True
     assert observation["artifactsVerified"] is True
@@ -496,45 +552,106 @@ def test_real_observer_collects_bound_q4os_evidence(
     assert observation["details"]["kernelSignedBy"] == "debian"
     assert observation["details"]["efiDirectory"] == "efi/q4os"
     assert observation["details"]["packageUpdateEfiDirectory"] == "efi/q4os"
+    assert observation["details"]["dpkgSignedPackagesVerified"] is True
     result = assess("q4os", observation, expected_binding=BINDING)
     assert result["state"] == "enabled-trusted"
     with pytest.raises(sb.SecureBootObservationError):
         assess("q4os", observation, expected_binding={**BINDING, "transactionId": "2b" * 16})
 
 
+@pytest.mark.parametrize(
+    "missing_package",
+    ["shim-signed", "grub-efi-amd64-signed"],
+)
+def test_q4os_observer_rejects_missing_signed_package(
+    tmp_path: Path, missing_package: str
+) -> None:
+    packages = {
+        "shim-signed": ("install ok installed", "1.58"),
+        "grub-efi-amd64-signed": ("install ok installed", "1.202"),
+        "linux-image-amd64": ("install ok installed", "6.12.1-1"),
+    }
+    packages.pop(missing_package)
+    observation = _collect_q4os_observation(tmp_path, packages=packages)
+    assert observation["details"]["dpkgSignedPackagesVerified"] is False
+
+
+def test_q4os_observer_rejects_residual_config_and_partial_status(tmp_path: Path) -> None:
+    installed = {
+        "shim-signed": ("install ok installed", "1.58"),
+        "grub-efi-amd64-signed": ("install ok installed", "1.202"),
+        "linux-image-amd64": ("install ok installed", "6.12.1-1"),
+    }
+    removed = dict(installed)
+    removed["shim-signed"] = ("deinstall ok config-files", "1.58")
+    observation = _collect_q4os_observation(tmp_path / "removed", packages=removed)
+    assert observation["details"]["dpkgSignedPackagesVerified"] is False
+    assert "shim-signed" not in observation["evidence"]["measurements"]["packages"]
+
+    half_installed = dict(installed)
+    half_installed["grub-efi-amd64-signed"] = ("install ok half-installed", "1.202")
+    observation = _collect_q4os_observation(
+        tmp_path / "partial", packages=half_installed
+    )
+    assert observation["details"]["dpkgSignedPackagesVerified"] is False
+
+    reinstreq = dict(installed)
+    reinstreq["linux-image-amd64"] = (
+        "install reinstreq half-installed",
+        "6.12.1-1",
+    )
+    observation = _collect_q4os_observation(
+        tmp_path / "reinstreq", packages=reinstreq
+    )
+    assert observation["details"]["dpkgSignedPackagesVerified"] is False
+
+    # Both supported kernel alternatives in non-installed states.
+    no_kernel = {key: value for key, value in installed.items() if "linux-image" not in key}
+    no_kernel["linux-image-amd64"] = ("deinstall ok config-files", "6.12.1-1")
+    no_kernel["linux-image-cloud-amd64"] = ("deinstall ok config-files", "6.12.1-1")
+    observation = _collect_q4os_observation(tmp_path / "no-kernel", packages=no_kernel)
+    assert observation["details"]["dpkgSignedPackagesVerified"] is False
+
+
+def test_q4os_observer_rejects_incorrect_package_ownership(tmp_path: Path) -> None:
+    observation = _collect_q4os_observation(
+        tmp_path / "wrong-shim-owner",
+        file_owners={
+            **Q4OS_SIGNED_FILES,
+            "/usr/lib/shim/shimx64.efi.signed": "unrelated-package",
+        },
+    )
+    assert observation["details"]["dpkgSignedPackagesVerified"] is False
+    # Cryptographic verification stays independent of package ownership.
+    assert observation["artifactsVerified"] is True
+
+    observation = _collect_q4os_observation(
+        tmp_path / "wrong-grub-owner",
+        file_owners={
+            **Q4OS_SIGNED_FILES,
+            "/usr/lib/grub/x86_64-efi-signed/grubx64.efi.signed": "grub-efi-amd64",
+        },
+    )
+    assert observation["details"]["dpkgSignedPackagesVerified"] is False
+
+    observation = _collect_q4os_observation(
+        tmp_path / "other-path",
+        file_owners={"/some/other/file.efi": "shim-signed"},
+    )
+    assert observation["details"]["dpkgSignedPackagesVerified"] is False
+
+
+@pytest.mark.parametrize(
+    "kernel_package", ["linux-image-amd64", "linux-image-cloud-amd64"]
+)
+def test_q4os_observer_accepts_each_kernel_alternative(tmp_path: Path, kernel_package: str) -> None:
+    observation = _collect_q4os_observation(tmp_path, kernel_package=kernel_package)
+    assert observation["details"]["dpkgSignedPackagesVerified"] is True
+    assert kernel_package in observation["evidence"]["measurements"]["packages"]
+
+
 def test_observer_rejects_forged_booleans_and_unbacked_evidence(tmp_path: Path) -> None:
-    efivars, root, esp, paths, commands = _signed_fixture(tmp_path)
-    (esp / "EFI" / "q4os").mkdir(parents=True)
-    (esp / "EFI" / "BOOT").mkdir(parents=True)
-    postinst = root / "var" / "lib" / "dpkg" / "info" / "grub-efi-amd64-signed.postinst"
-    postinst.parent.mkdir(parents=True)
-    postinst.write_text("--bootloader-id=q4os\n", encoding="utf-8")
-    _write_executable(
-        commands / "dpkg-query",
-        "#!/bin/sh\n"
-        'case "$*" in\n'
-        "  *-W*) printf 'shim-signed 1.58\\n'\n"
-        "    printf 'grub-efi-amd64-signed 1.202\\nlinux-image-amd64 6.12.1-1\\n' ;;\n"
-        "  *) exit 0 ;;\n"
-        "esac\n",
-    )
-    baseline = observer.capture_trust_baseline(efivarfs=efivars, esp=esp)
-    observation = observer.collect_observation(
-        distribution_id="q4os",
-        binding=BINDING,
-        efivarfs=efivars,
-        root=root,
-        esp=esp,
-        shim=paths["shim"],
-        grub=paths["grub"],
-        mok_manager=paths["mok"],
-        kernel=paths["kernel"],
-        vendor_certs=[paths["debian_cert"]],
-        baseline=baseline,
-        sbverify=str(commands / "sbverify"),
-        mokutil=str(commands / "mokutil"),
-        dpkg_query=str(commands / "dpkg-query"),
-    )
+    observation = _collect_q4os_observation(tmp_path)
     forged = copy.deepcopy(observation)
     forged["artifactsVerified"] = False
     with pytest.raises(sb.SecureBootObservationError):
