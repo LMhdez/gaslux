@@ -124,11 +124,11 @@ class TestBiosMbrProvisioningContracts(unittest.TestCase):
 
     def test_capabilities_keep_experimental_backends_unreleased(self) -> None:
         for distro, os_id, backend, source, sb, bios_bl, uefi_bl, layouts, min_disk in (
-            ("cachyos", "cachyos", "archiso-cachyos", "archiso", "unsupported", "grub", "grub", ["bios/mbr", "uefi/gpt"], 20),
-            ("popos", "pop", "system76", "pop-live", "unsupported", "grub", "systemd-boot", ["bios/mbr", "uefi/gpt"], 20),
-            ("q4os", "q4os", "q4os-native", "q4os-native-iso", "unsupported", "grub", "grub", ["bios/mbr", "uefi/gpt"], 20),
-            ("bazzite", "bazzite", "fedora-atomic", "fedora-atomic-iso", "manual-enrollment", "none", "grub", ["uefi/gpt"], 50),
-            ("nobara", "nobara", "nobara-calamares", "fedora-dracut-iso", "unsupported", "grub", "grub", ["bios/mbr", "uefi/gpt"], 32),
+            ("cachyos", "cachyos", "archiso-cachyos", "archiso", "sbctl-custom-keys", "grub", "grub", ["bios/mbr", "uefi/gpt"], 20),
+            ("popos", "pop", "system76", "pop-live", "disabled-required", "grub", "systemd-boot", ["bios/mbr", "uefi/gpt"], 20),
+            ("q4os", "q4os", "q4os-native", "q4os-native-iso", "debian-signed-shim", "grub", "grub", ["bios/mbr", "uefi/gpt"], 20),
+            ("bazzite", "bazzite", "fedora-atomic", "fedora-atomic-iso", "ublue-mok-enrollment", "none", "grub", ["uefi/gpt"], 50),
+            ("nobara", "nobara", "nobara-calamares", "fedora-dracut-iso", "nobara-ms-shim-mok", "none", "grub", ["uefi/gpt"], 32),
         ):
             cap = {
                 "version": 1,

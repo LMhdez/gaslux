@@ -20,6 +20,7 @@ import os
 import re
 import select
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -76,6 +77,94 @@ def _sha256_file(path: Path) -> str:
         while chunk := fh.read(1024 * 1024):
             h.update(chunk)
     return h.hexdigest()
+
+
+def build_minimal_bcd_hive() -> bytes:
+    """Build an 8192-byte valid binary Windows regf hive for synthetic ESP lab tests.
+
+    Contains root -> Objects -> {9dea862c-5cdd-4e70-acc1-f32b344d4795} -> Elements
+    so real libhivex and assets/live/cleanup-bcd-main.py parse and verify it cleanly.
+    """
+    def _cell(payload: bytes) -> bytes:
+        raw_len = 4 + len(payload)
+        padded = (raw_len + 7) & ~7
+        return struct.pack("<i", -padded) + payload + (b"\x00" * (padded - raw_len))
+
+    def _nk(
+        name: str,
+        parent_off: int,
+        *,
+        is_root: bool = False,
+        subkey_count: int = 0,
+        subkey_list_off: int = 0xFFFFFFFF,
+    ) -> bytes:
+        name_b = name.encode("ascii")
+        flags = 0x002C if is_root else 0x0020
+        body = struct.pack(
+            "<2sHQIII IIII IIII IIII HH",
+            b"nk",
+            flags,
+            0,
+            0,
+            parent_off,
+            subkey_count,
+            0,
+            subkey_list_off,
+            0xFFFFFFFF,
+            0,
+            0xFFFFFFFF,
+            0xFFFFFFFF,
+            0xFFFFFFFF,
+            0,
+            0,
+            0,
+            0,
+            0,
+            len(name_b),
+            0,
+        )
+        return _cell(body + name_b)
+
+    def _lf(entries: list[tuple[int, str]]) -> bytes:
+        buf = struct.pack("<2sH", b"lf", len(entries))
+        for off, name in entries:
+            buf += struct.pack("<I4s", off, name.encode("ascii")[:4].ljust(4, b"\x00"))
+        return _cell(buf)
+
+    bootmgr_guid = "{9dea862c-5cdd-4e70-acc1-f32b344d4795}"
+    off_root = 0x20
+    off_lf_root = off_root + len(_nk("BCD", 0xFFFFFFFF, is_root=True, subkey_count=1, subkey_list_off=0))
+    off_objects = off_lf_root + len(_lf([(0, "Objects")]))
+    off_lf_objects = off_objects + len(_nk("Objects", off_root, subkey_count=1, subkey_list_off=0))
+    off_bootmgr = off_lf_objects + len(_lf([(0, bootmgr_guid)]))
+    off_lf_bootmgr = off_bootmgr + len(_nk(bootmgr_guid, off_objects, subkey_count=1, subkey_list_off=0))
+
+    hbin_body = (
+        _nk("BCD", 0xFFFFFFFF, is_root=True, subkey_count=1, subkey_list_off=off_lf_root)
+        + _lf([(off_objects, "Objects")])
+        + _nk("Objects", off_root, subkey_count=1, subkey_list_off=off_lf_objects)
+        + _lf([(off_bootmgr, bootmgr_guid)])
+        + _nk(bootmgr_guid, off_objects, subkey_count=1, subkey_list_off=off_lf_bootmgr)
+        + _lf([(off_lf_bootmgr + len(_lf([(0, "Elements")])), "Elements")])
+        + _nk("Elements", off_bootmgr)
+    )
+    hbin_size = 4096
+    free_size = hbin_size - (0x20 + len(hbin_body))
+    if free_size < 8:
+        raise RuntimeError(f"minimal BCD hbin overflow: free_size={free_size}")
+    hbin = (
+        struct.pack("<4sIIQQI", b"hbin", 0, hbin_size, 0, 0, 0)
+        + hbin_body
+        + struct.pack("<i", free_size)
+        + (b"\x00" * (free_size - 4))
+    )
+    hdr = bytearray(4096)
+    struct.pack_into("<4sIIQIIIIII", hdr, 0, b"regf", 1, 1, 0, 1, 3, 0, 1, off_root, hbin_size)
+    checksum = 0
+    for i in range(0, 508, 4):
+        checksum ^= struct.unpack_from("<I", hdr, i)[0]
+    struct.pack_into("<I", hdr, 508, checksum)
+    return bytes(hdr) + hbin
 
 
 NOBARA_EAC_CA_SHA256 = "97d9ba02b5500536058ec8f34d4b607cabaf81fd5d8f21327e35e29d15863bc2"
@@ -665,7 +754,10 @@ def _create_disposable_target_qcow2(
             bootmgfw_file = mnt / "EFI/Microsoft/Boot/bootmgfw.efi"
             bcd_file = mnt / "EFI/Microsoft/Boot/BCD"
             _run(["sudo", "bash", "-c", f"printf 'MZ_SYNTHETIC_BOOTMGFW' > '{bootmgfw_file}'"])
-            _run(["sudo", "bash", "-c", f"printf 'SYNTHETIC_BCD' > '{bcd_file}'"])
+            bcd_tmp = work / "minimal-bcd.hiv"
+            bcd_tmp.write_bytes(build_minimal_bcd_hive())
+            _run(["sudo", "install", "-m", "0644", str(bcd_tmp), str(bcd_file)])
+            bcd_tmp.unlink(missing_ok=True)
             win_bootmgfw_sha = _sha256_file(bootmgfw_file)
             win_bcd_sha = _sha256_file(bcd_file)
         finally:
