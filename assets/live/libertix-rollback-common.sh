@@ -259,16 +259,38 @@ gaslux_restore_mbr_and_gap() {
     gap_sectors=$((meta_start - 1))
     dd if="$gap_bin" of="$target_disk" bs="$meta_ss" skip=1 seek=1 count="$gap_sectors" conv=notrunc,fsync status=none || return 1
     sync
+
+    # Independent readback verification of restored bootstrap (0..439) and gap (sectors 1..meta_start-1).
+    local expected_boot_sha actual_boot_sha expected_gap_sha actual_gap_sha
+    expected_boot_sha="$(dd if="$gap_bin" bs=440 count=1 status=none | sha256sum | awk '{print $1}')" || return 1
+    actual_boot_sha="$(dd if="$target_disk" bs=440 count=1 status=none | sha256sum | awk '{print $1}')" || return 1
+    if [ "$actual_boot_sha" != "$expected_boot_sha" ]; then
+        echo "ROLLBACK: independent readback mismatch for restored 440-byte MBR bootstrap" >&2
+        return 1
+    fi
+    expected_gap_sha="$(dd if="$gap_bin" bs="$meta_ss" skip=1 count="$gap_sectors" status=none | sha256sum | awk '{print $1}')" || return 1
+    actual_gap_sha="$(dd if="$target_disk" bs="$meta_ss" skip=1 count="$gap_sectors" status=none | sha256sum | awk '{print $1}')" || return 1
+    if [ "$actual_gap_sha" != "$expected_gap_sha" ]; then
+        echo "ROLLBACK: independent readback mismatch for restored post-MBR embedding gap" >&2
+        return 1
+    fi
 }
 
 restore_pre_grub_mbr_best_effort() {
+    local target_disk="${WINDOWS_DISK:-$DISK}"
+    local gap_dir="${MBR_GAP_BACKUP_DIR:-}"
+
     [ "$BOOTLOADER_WRITE_STARTED" = true ] || return 0
     [ "$LIBERTIX_FIRMWARE_MODE" = bios ] || return 0
+    if [ -n "$gap_dir" ] && [ -f "$gap_dir/mbr-and-gap-before-grub.bin" ]; then
+        gaslux_restore_mbr_and_gap "$target_disk" "$gap_dir"
+        return $?
+    fi
     if ! load_bios_mbr_backup_for_rollback; then
         echo "ROLLBACK: verified durable pre-GRUB MBR backup is unavailable"
         return 1
     fi
-    gaslux_restore_mbr_bootcode_440 "${WINDOWS_DISK:-$DISK}" "$MBR_BACKUP"
+    gaslux_restore_mbr_bootcode_440 "$target_disk" "$MBR_BACKUP"
 }
 
 delete_transaction_partition_best_effort() {

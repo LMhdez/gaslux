@@ -269,9 +269,37 @@ with_windows_mounted_for_mbr_backup() {
     case "$operation" in
         publish) publish_durable_bios_mbr_backup "$mountpoint" "$local_backup" || result=$? ;;
         load) load_durable_bios_mbr_backup "$mountpoint" "$local_backup" || result=$? ;;
+        publish-gap)
+            local backup_directory disk_sig first_start sector_size
+            backup_directory="$(durable_bios_mbr_backup_directory "$mountpoint")" || result=$?
+            if [ "$result" -eq 0 ] && [ ! -e "$backup_directory/mbr-and-gap-before-grub.bin" ]; then
+                disk_sig="$(dd if="${WINDOWS_DISK:-$DISK}" bs=1 skip=440 count=4 status=none | od -An -tx1 | tr -d ' \n')"
+                sector_size="$(blockdev --getss "${WINDOWS_DISK:-$DISK}" 2>/dev/null || echo 512)"
+                first_start="$(parted -sm "${WINDOWS_DISK:-$DISK}" unit s print 2>/dev/null | awk -F: 'NR > 2 && $1 ~ /^[0-9]+$/ { s=$2; sub(/s$/, "", s); if (min == "" || s + 0 < min) min = s + 0 } END { print min }')"
+                gaslux_backup_mbr_and_gap "${WINDOWS_DISK:-$DISK}" "$backup_directory" "$disk_sig" "$first_start" "$sector_size" || result=$?
+            elif [ "$result" -eq 0 ]; then
+                # Immutable across retries: verify existing backup SHA-256 instead of overwriting.
+                (cd "$backup_directory" && sha256sum -c mbr-and-gap-before-grub.sha256 >/dev/null 2>&1) || result=2
+            fi
+            ;;
+        load-gap)
+            local backup_directory dest_dir
+            backup_directory="$(durable_bios_mbr_backup_directory "$mountpoint")" || result=$?
+            if [ "$result" -eq 0 ] && [ -f "$backup_directory/mbr-and-gap-before-grub.bin" ]; then
+                dest_dir="${MBR_GAP_BACKUP_DIR:-/run/libertix/mbr-gap-backup}"
+                mkdir -p "$dest_dir"
+                install -m 0600 "$backup_directory/mbr-and-gap-before-grub.bin" "$dest_dir/mbr-and-gap-before-grub.bin" || result=1
+                install -m 0600 "$backup_directory/mbr-and-gap-before-grub.sha256" "$dest_dir/mbr-and-gap-before-grub.sha256" || result=1
+                install -m 0600 "$backup_directory/mbr-and-gap-before-grub.meta" "$dest_dir/mbr-and-gap-before-grub.meta" || result=1
+                (cd "$dest_dir" && sha256sum -c mbr-and-gap-before-grub.sha256 >/dev/null 2>&1) || result=2
+                MBR_GAP_BACKUP_DIR="$dest_dir"
+            else
+                result=3
+            fi
+            ;;
         *) result=2 ;;
     esac
-    if [ "$operation" = publish ] && [ "$result" -eq 0 ]; then
+    if { [ "$operation" = publish ] || [ "$operation" = publish-gap ]; } && [ "$result" -eq 0 ]; then
         local backup_directory
         backup_directory="$(durable_bios_mbr_backup_directory "$mountpoint")" || result=$?
         [ "$result" -ne 0 ] || \
@@ -287,6 +315,9 @@ prepare_bios_mbr_backup_or_die() {
 
     if with_windows_mounted_for_mbr_backup load "$MBR_BACKUP"; then
         echo "Reusing the verified durable pre-GRUB MBR backup."
+        if declare -F gaslux_backup_mbr_and_gap >/dev/null 2>&1; then
+            with_windows_mounted_for_mbr_backup publish-gap "$MBR_BACKUP" || return $?
+        fi
         return 0
     else
         load_result=$?
@@ -295,11 +326,16 @@ prepare_bios_mbr_backup_or_die() {
 
     run_logged dd if="${WINDOWS_DISK:-$DISK}" of="$MBR_BACKUP" bs=512 count=1 iflag=fullblock status=none
     [ "$(stat -c %s "$MBR_BACKUP" 2>/dev/null || echo 0)" -eq 512 ] || return 2
-    with_windows_mounted_for_mbr_backup publish "$MBR_BACKUP"
+    with_windows_mounted_for_mbr_backup publish "$MBR_BACKUP" || return $?
+    if declare -F gaslux_backup_mbr_and_gap >/dev/null 2>&1; then
+        with_windows_mounted_for_mbr_backup publish-gap "$MBR_BACKUP" || return $?
+    fi
 }
 
 load_bios_mbr_backup_for_rollback() {
-    with_windows_mounted_for_mbr_backup load "$MBR_BACKUP"
+    with_windows_mounted_for_mbr_backup load "$MBR_BACKUP" || return $?
+    with_windows_mounted_for_mbr_backup load-gap "$MBR_BACKUP" || true
+    return 0
 }
 
 publish_installation_state_mirror() {

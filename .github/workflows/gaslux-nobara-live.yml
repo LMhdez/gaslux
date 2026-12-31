@@ -60,26 +60,28 @@ jobs:
           {
             echo "=== El Torito BIOS/UEFI Report ==="
             if ! command -v xorriso >/dev/null 2>&1; then
-              echo "PROBE_STATUS=INSPECTION_FAILED reason=xorriso_missing"
+              echo "ISO_BIOS_BOOT_STATUS=INSPECTION_FAILED reason=xorriso_missing"
               exit 1
             fi
-            xorriso_out="$(xorriso -indev "$iso" -report_el_torito plain 2>&1)"
-            xorriso_rc=$?
+            xorriso_rc=0
+            xorriso_out="$(xorriso -indev "$iso" -report_el_torito plain 2>&1)" || xorriso_rc=$?
             printf '%s\n' "$xorriso_out"
             echo "xorriso_rc=$xorriso_rc"
             if [ "$xorriso_rc" -ne 0 ]; then
-              echo "PROBE_STATUS=INSPECTION_FAILED reason=xorriso_error"
-            elif printf '%s\n' "$xorriso_out" | grep -qiE 'BIOS|0x00|i386-pc|x86pc'; then
-              echo "PROBE_STATUS=BIOS_BOOT_SUPPORTED"
+              echo "ISO_BIOS_BOOT_STATUS=INSPECTION_FAILED reason=xorriso_error"
+            elif printf '%s\n' "$xorriso_out" | grep -Eq '^El Torito boot img[[:space:]]*:[[:space:]]*[0-9]+[[:space:]]+BIOS'; then
+              echo "ISO_BIOS_BOOT_STATUS=ISO_BIOS_BOOT_ENTRY_PRESENT"
             else
-              echo "PROBE_STATUS=BIOS_BOOT_UNSUPPORTED"
+              echo "ISO_BIOS_BOOT_STATUS=ISO_BIOS_BOOT_ENTRY_ABSENT"
             fi
+            echo "=== Installed-system BIOS bootloader (grub2-pc / i386-pc) note ==="
+            echo "INSTALLED_BIOS_STATUS=PENDING_TARGET_PACKAGE_CHECK"
             echo "=== isolinux / syslinux / grub2-pc inspection ==="
             if ! command -v isoinfo >/dev/null 2>&1; then
               echo "ISOINFO_STATUS=INSPECTION_FAILED reason=isoinfo_missing"
             else
-              isoinfo_out="$(isoinfo -f -R -i "$iso" 2>&1)"
-              isoinfo_rc=$?
+              isoinfo_rc=0
+              isoinfo_out="$(isoinfo -f -R -i "$iso" 2>&1)" || isoinfo_rc=$?
               echo "isoinfo_rc=$isoinfo_rc"
               if [ "$isoinfo_rc" -ne 0 ]; then
                 echo "ISOINFO_STATUS=INSPECTION_FAILED"

@@ -140,7 +140,10 @@ install_target() {
 }
 
 case "${1:---help}" in
-  --check) [ "$#" -eq 1 ] || { usage; exit 2; }; check_host ;;
+  --check)
+    [ "$#" -eq 1 ] || [ "$#" -eq 2 ] || { usage; exit 2; }
+    check_host "${2:-${LIBERTIX_FIRMWARE_MODE:-uefi}}"
+    ;;
   --install) [ "$#" -eq 8 ] || { usage; exit 2; }; install_target "$2" "$3" "$4" "$5" "$6" "$7" "$8" ;;
   -h|--help) usage ;;
   *) usage >&2; exit 2 ;;

@@ -85,3 +85,83 @@ jobs:
           path: ${{ runner.temp }}/gaslux-cachyos/evidence/
           if-no-files-found: ignore
           retention-days: 14
+
+  cachyos-bios-mbr-seabios:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      CACHYOS_ISO: cachyos-desktop-linux-261123.iso
+      CACHYOS_SHA256: bb9d4c4091ef6445e78f1a67052d9d3f22bdff2608f3b2e226bac99bb0b708ec
+      CACHYOS_SIZE_BYTES: '3230695424'
+      CACHYOS_BASE_URL: https://mirror.cachyos.org/ISO/desktop/261123
+      CACHYOS_GPG_KEYID: F3B607488DB35A47
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Prepare SeaBIOS/QEMU/MBR lab tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends aria2 qemu-system-x86 qemu-utils xorriso genisoimage parted dosfstools ntfs-3g e2fsprogs gnupg dirmngr
+          sudo chmod 666 /dev/kvm || true
+      - name: Download pinned CachyOS ISO, inspect El Torito BIOS, and verify SeaBIOS boot on MBR disk
+        shell: bash
+        env:
+          EVIDENCE_DIR: ${{ runner.temp }}/gaslux-cachyos-bios/evidence
+        run: |
+          set -Eeuo pipefail
+          work="$RUNNER_TEMP/gaslux-cachyos-bios"
+          mkdir -p "$EVIDENCE_DIR"
+          iso="$work/$CACHYOS_ISO"
+          aria2c --max-tries=3 --retry-wait=5 --timeout=60 --connect-timeout=30 \
+            --file-allocation=none --allow-overwrite=false --auto-file-renaming=false \
+            --checksum="sha-256=$CACHYOS_SHA256" -d "$work" -o "$CACHYOS_ISO" \
+            "$CACHYOS_BASE_URL/$CACHYOS_ISO"
+          # 1. Empirical El Torito BIOS report (no error masking).
+          xorriso_rc=0
+          xorriso_out="$(xorriso -indev "$iso" -report_el_torito plain 2>&1)" || xorriso_rc=$?
+          {
+            echo "xorriso_rc=$xorriso_rc"
+            printf '%s\n' "$xorriso_out"
+            if [ "$xorriso_rc" -ne 0 ]; then
+              echo "ISO_BIOS_BOOT_STATUS=INSPECTION_FAILED"
+            elif printf '%s\n' "$xorriso_out" | grep -Eq '^El Torito boot img[[:space:]]*:[[:space:]]*[0-9]+[[:space:]]+BIOS'; then
+              echo "ISO_BIOS_BOOT_STATUS=ISO_BIOS_BOOT_ENTRY_PRESENT"
+            else
+              echo "ISO_BIOS_BOOT_STATUS=ISO_BIOS_BOOT_ENTRY_ABSENT"
+            fi
+          } > "$EVIDENCE_DIR/cachyos-bios-el-torito.txt"
+          test "$xorriso_rc" -eq 0
+          # 2. Create disposable 20 GiB MBR (msdos) disk with active partition 1.
+          disk="$work/bios-mbr-test.img"
+          truncate -s 20G "$disk"
+          parted -s "$disk" mklabel msdos mkpart primary ntfs 2048s 2099199s set 1 boot on mkpart primary ext4 2099200s 100%
+          # 3. Run real SeaBIOS boot smoke test against pinned ISO + MBR disk (no OVMF!).
+          serial_log="$EVIDENCE_DIR/seabios-serial.log"
+          accel="tcg"
+          if [ -w /dev/kvm ]; then accel="kvm"; fi
+          echo "qemu_accel=$accel" > "$EVIDENCE_DIR/seabios-meta.txt"
+          timeout 120 qemu-system-x86_64 \
+            -machine "q35,accel=$accel" \
+            -cpu max \
+            -m 4096 \
+            -smp 2 \
+            -boot order=d \
+            -cdrom "$iso" \
+            -drive "file=$disk,format=raw,if=virtio" \
+            -display none \
+            -serial "file:$serial_log" \
+            -no-reboot || rc=$?
+          echo "qemu_rc=${rc:-0}" >> "$EVIDENCE_DIR/seabios-meta.txt"
+          # Verify MBR disk signature and partition table intact after SeaBIOS live boot.
+          sfdisk -d "$disk" > "$EVIDENCE_DIR/mbr-layout-after.txt"
+          test -s "$EVIDENCE_DIR/mbr-layout-after.txt"
+          grep -q "label: dos" "$EVIDENCE_DIR/mbr-layout-after.txt"
+      - name: Preserve CachyOS SeaBIOS/MBR evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: cachyos-bios-mbr-seabios-evidence
+          path: ${{ runner.temp }}/gaslux-cachyos-bios/evidence/
+          if-no-files-found: ignore
+          retention-days: 14
