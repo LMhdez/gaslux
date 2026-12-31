@@ -375,7 +375,9 @@ def enter_root_and_verify_uid0(console: object, password: str, *, timeout_s: int
         if b"Sorry, try again" in auth_resp or b"incorrect password" in auth_resp:
             raise RuntimeError("sudo authentication failed during root elevation")
     console.clear_buf()
-    console.sendline('test "$(id -u)" -eq 0 && echo GASLUX_PRIV_UID_OK=0 || echo GASLUX_PRIV_UID_OK=1')
+    console.sendline(
+        'test "$(id -u)" -eq 0 && printf "\\nGASLUX_PRIV_UID_OK=0\\n" || printf "\\nGASLUX_PRIV_UID_OK=1\\n"'
+    )
     uid_resp = console.read_until(
         [
             b"\nGASLUX_PRIV_UID_OK=0\r",
