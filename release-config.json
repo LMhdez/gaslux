@@ -1,8 +1,8 @@
 {
   "schemaVersion": 1,
   "mainRelease": {
-    "version": "0.5",
-    "title": "GASLUX 0.5",
+    "version": "0.5.1",
+    "title": "GASLUX 0.5.1",
     "notes": "Public application and release artifact names use the GASLUX brand. Previous 0.4 builds must update before using the new signed catalogue."
   },
   "distributions": [
