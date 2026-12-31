@@ -203,13 +203,27 @@ def create_disposable_bios_target(
     }
 
 
+def _normalize_sfdisk_layout(text: str) -> str:
+    """Drop the temporary image filename from sfdisk -d while preserving label, label-id, sector-size, and every partition entry."""
+    lines: list[str] = []
+    for raw in text.splitlines():
+        if raw.startswith("device:"):
+            continue
+        if " : start=" in raw:
+            _, rest = raw.split(" : ", 1)
+            lines.append(f"PART : {rest}")
+        else:
+            lines.append(raw)
+    return "\n".join(lines)
+
+
 def verify_host_windows_bios_baseline(work: Path, disk_info: dict) -> dict[str, bool]:
     raw_check = work / "verify-bios.raw"
     _run(["qemu-img", "convert", "-f", "qcow2", "-O", "raw", str(disk_info["qcow2"]), str(raw_check)])
     try:
         mbr_sig_after = read_mbr_sig(raw_check)
         mbr_layout_after = _run(["sfdisk", "-d", str(raw_check)], capture=True).stdout
-        layout_identical = mbr_layout_after == disk_info["mbr_layout_before"]
+        layout_identical = _normalize_sfdisk_layout(mbr_layout_after) == _normalize_sfdisk_layout(disk_info["mbr_layout_before"])
         loop_dev = _run(["sudo", "losetup", "-fP", "--show", str(raw_check)], capture=True).stdout.strip()
         try:
             _run(["sudo", "udevadm", "settle"])
