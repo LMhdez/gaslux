@@ -2,29 +2,29 @@
   "schemaVersion": 1,
   "channel": "dev",
   "latest": {
-    "version": "dev_a9d3e9c",
-    "tag": "a9d3e9c",
-    "commit": "a9d3e9c8415cca0641a760f3c5458bf2a66afcec",
-    "title": "GASLUX Alpha a9d3e9c",
-    "notes": "Automated GASLUX alpha build for commit a9d3e9c.",
-    "publishedAt": "2026-12-31T09:51:50Z",
-    "releaseUrl": "https://github.com/LMhdez/gaslux/releases/tag/a9d3e9c",
+    "version": "dev_691da78",
+    "tag": "691da78",
+    "commit": "691da7804adcf6aa9bb48c24fa9626339abb1ad9",
+    "title": "GASLUX Alpha 691da78",
+    "notes": "Automated GASLUX alpha build for commit 691da78.",
+    "publishedAt": "2026-12-31T14:02:49Z",
+    "releaseUrl": "https://github.com/LMhdez/gaslux/releases/tag/691da78",
     "wpf": {
-      "url": "https://github.com/LMhdez/gaslux/releases/download/a9d3e9c/GASLUX-a9d3e9c-windows-x64.zip",
-      "sha256": "d9baba1fed9bd7176657388b9572bc5b384ce4774b75d5bb8345cbdf8b39b3e0",
-      "sizeBytes": 4155344,
-      "fileName": "GASLUX-a9d3e9c-windows-x64.zip"
+      "url": "https://github.com/LMhdez/gaslux/releases/download/691da78/GASLUX-691da78-windows-x64.zip",
+      "sha256": "7d5762c03124237351cd98377eb6adfe3ff40927a1e672d6ec25fb5c4192df22",
+      "sizeBytes": 4155737,
+      "fileName": "GASLUX-691da78-windows-x64.zip"
     },
     "miniIso": {
       "bios": {
-        "url": "https://github.com/LMhdez/gaslux/releases/download/a9d3e9c/gaslux-installer-bios.iso",
-        "sha256": "688c9c52a827ee7705499fa77ffcdb1e5eafbf864e448865bb2aba51d9bdc817",
+        "url": "https://github.com/LMhdez/gaslux/releases/download/691da78/gaslux-installer-bios.iso",
+        "sha256": "e69b54011724dde3fa90cfa0988fc0435fd1b60df078c0cf32eef441d1d82a9b",
         "sizeBytes": 540016640,
         "fileName": "gaslux-installer-bios.iso"
       },
       "uefi": {
-        "url": "https://github.com/LMhdez/gaslux/releases/download/a9d3e9c/gaslux-installer-uefi.iso",
-        "sha256": "c04289658f9dcef3ba8d721888eaf71691cdeb9aed33fc91860d8377f5bd89ee",
+        "url": "https://github.com/LMhdez/gaslux/releases/download/691da78/gaslux-installer-uefi.iso",
+        "sha256": "d41b0565de47c91aef1f1539925dca1df3ade29d8ee46ef12b3fbd73ca166654",
         "sizeBytes": 575668224,
         "fileName": "gaslux-installer-uefi.iso"
       }
