@@ -36,10 +36,15 @@ validate_live_boot_mode() {
             return 1
         }
     else
-        grep -qw toram <<< "$kernel_cmdline" || {
-            echo "LIVE_E_TORAM_BOOT: normal mode requires toram before reformatting the installer partition"
-            return 1
-        }
+        if grep -qw toram <<< "$kernel_cmdline"; then
+            return 0
+        fi
+        if grep -qE '(^|[[:space:]])rd\.live\.image([[:space:]]|$)' <<< "$kernel_cmdline" && \
+            grep -qE '(^|[[:space:]])rd\.live\.ram(=1)?([[:space:]]|$)' <<< "$kernel_cmdline"; then
+            return 0
+        fi
+        echo "LIVE_E_TORAM_BOOT: normal mode requires toram before reformatting the installer partition"
+        return 1
     fi
 }
 

@@ -432,5 +432,5 @@ restore_pre_grub_mbr_best_effort
     assert result.returncode == 0, result.stderr
     expected = "/dev/windows" if separate else "/dev/data"
     assert f"DD_ARG=of={expected}\n" in result.stdout
-    assert "DD_ARG=bs=446\n" in result.stdout
-    assert "DD_ARG=conv=notrunc\n" in result.stdout
+    assert "DD_ARG=bs=440\n" in result.stdout
+    assert "DD_ARG=conv=notrunc,fsync\n" in result.stdout

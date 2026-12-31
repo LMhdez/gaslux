@@ -88,7 +88,7 @@ jobs:
 
   cachyos-bios-mbr-seabios:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 55
     env:
       CACHYOS_ISO: cachyos-desktop-linux-261123.iso
       CACHYOS_SHA256: bb9d4c4091ef6445e78f1a67052d9d3f22bdff2608f3b2e226bac99bb0b708ec
@@ -102,9 +102,9 @@ jobs:
       - name: Prepare SeaBIOS/QEMU/MBR lab tools
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends aria2 qemu-system-x86 qemu-utils xorriso genisoimage parted dosfstools ntfs-3g e2fsprogs gnupg dirmngr
+          sudo apt-get install -y --no-install-recommends aria2 qemu-system-x86 qemu-utils xorriso genisoimage parted dosfstools mtools ntfs-3g e2fsprogs openssl gnupg dirmngr
           sudo chmod 666 /dev/kvm || true
-      - name: Download pinned CachyOS ISO, inspect El Torito BIOS, and verify SeaBIOS boot on MBR disk
+      - name: Download pinned CachyOS ISO and inspect El Torito BIOS
         shell: bash
         env:
           EVIDENCE_DIR: ${{ runner.temp }}/gaslux-cachyos-bios/evidence
@@ -117,7 +117,7 @@ jobs:
             --file-allocation=none --allow-overwrite=false --auto-file-renaming=false \
             --checksum="sha-256=$CACHYOS_SHA256" -d "$work" -o "$CACHYOS_ISO" \
             "$CACHYOS_BASE_URL/$CACHYOS_ISO"
-          # 1. Empirical El Torito BIOS report (no error masking).
+          test "$(stat -c '%s' "$iso")" -eq "$CACHYOS_SIZE_BYTES"
           xorriso_rc=0
           xorriso_out="$(xorriso -indev "$iso" -report_el_torito plain 2>&1)" || xorriso_rc=$?
           {
@@ -132,40 +132,18 @@ jobs:
             fi
           } > "$EVIDENCE_DIR/cachyos-bios-el-torito.txt"
           test "$xorriso_rc" -eq 0
-          # 2. Create disposable 20 GiB MBR (msdos) disk with active partition 1 and capture baseline layout.
-          disk="$work/bios-mbr-test.img"
-          truncate -s 20G "$disk"
-          parted -s "$disk" mklabel msdos mkpart primary ntfs 2048s 2099199s set 1 boot on mkpart primary ext4 2099200s 100%
-          sfdisk -d "$disk" > "$EVIDENCE_DIR/mbr-layout-before.txt"
-          grep -q "label: dos" "$EVIDENCE_DIR/mbr-layout-before.txt"
-          # 3. Run real SeaBIOS boot test against pinned ISO + MBR disk (no OVMF!).
-          serial_log="$EVIDENCE_DIR/seabios-serial.log"
-          accel="tcg"
-          if [ -w /dev/kvm ]; then accel="kvm"; fi
-          echo "qemu_accel=$accel" > "$EVIDENCE_DIR/seabios-meta.txt"
-          rc=0
-          timeout 120 qemu-system-x86_64 \
-            -machine "q35,accel=$accel" \
-            -cpu max \
-            -m 4096 \
-            -smp 2 \
-            -boot order=d \
-            -cdrom "$iso" \
-            -drive "file=$disk,format=raw,if=virtio" \
-            -display none \
-            -serial "file:$serial_log" \
-            -no-reboot || rc=$?
-          echo "qemu_rc=$rc" >> "$EVIDENCE_DIR/seabios-meta.txt"
-          # BIOS-781-03: Require positive guest BIOS boot markers (never pass on timeout/label alone).
-          test -s "$serial_log"
-          grep -q "ISOLINUX" "$serial_log"
-          grep -q "CachyOS default (x86_64, BIOS)" "$serial_log"
-          grep -q "Loading /arch/boot/x86_64/vmlinuz-" "$serial_log"
-          echo "positive_bios_boot_verified=true" >> "$EVIDENCE_DIR/seabios-meta.txt"
-          # Verify complete before/after MBR disk signature and partition layout match identically.
-          sfdisk -d "$disk" > "$EVIDENCE_DIR/mbr-layout-after.txt"
-          diff -u "$EVIDENCE_DIR/mbr-layout-before.txt" "$EVIDENCE_DIR/mbr-layout-after.txt"
-          echo "mbr_layout_identical=true" >> "$EVIDENCE_DIR/seabios-meta.txt"
+      - name: Run disposable SeaBIOS/MBR CachyOS native pacstrap and ISO-free boot lifecycle
+        shell: bash
+        env:
+          EVIDENCE_DIR: ${{ runner.temp }}/gaslux-cachyos-bios/evidence
+        run: |
+          set -Eeuo pipefail
+          sudo chmod 666 /dev/kvm || true
+          python3 auto_tests/tools/gaslux_cachyos_vm_lifecycle.py \
+            --firmware bios \
+            --iso "$RUNNER_TEMP/gaslux-cachyos-bios/$CACHYOS_ISO" \
+            --sha256 "$CACHYOS_SHA256" \
+            --evidence-dir "$EVIDENCE_DIR"
       - name: Preserve CachyOS SeaBIOS/MBR evidence
         if: always()
         uses: actions/upload-artifact@v4

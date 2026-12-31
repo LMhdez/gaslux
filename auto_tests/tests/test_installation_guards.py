@@ -1118,7 +1118,7 @@ def test_bios_mbr_backup_precedes_bootloader_write() -> None:
     grub = installer.index("grub-install --target=i386-pc", armed)
     assert backup < armed < grub
     assert "load_bios_mbr_backup_for_rollback" in rollback
-    assert "bs=446 count=1 conv=notrunc status=none" in rollback
+    assert "bs=440 count=1 conv=notrunc,fsync status=none" in rollback
 
 
 def test_failed_installation_requires_account_secret_reentry() -> None:
