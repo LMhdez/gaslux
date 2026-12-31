@@ -288,6 +288,7 @@ configure_nobara_target_system() {
         libertix-sync-efi.sh \
         libertix-uefi-adapter.sh \
         libertix-uefi-bootentries.py \
+        gaslux_contract_utils.py \
         gaslux_backend_provisioning.py \
         gaslux_lab_media_probe.py \
         gaslux_candidate_target_audit.py \
