@@ -205,16 +205,16 @@ no KVM/QEMU/OVMF or `sbverify`/`mokutil`/`sbctl` installed.
 | AC04 | PASS (reconciled) | PR #757 is merged on current main with the complete empty-authority correction; branch merged current main and records `ac04Satisfied=true` without editing shared validators. |
 | AC05 | PASS (reconciled) | Same merged PR #757 reconciliation; branch records `ac05Satisfied=true` and does not relax production gates. |
 | AC06 | PASS (unit + real OVMF); host binding hardened 2026-12-30, VM export unproven | Collector measures real efivars/chain proof, rejects forged booleans and never carries the runtime receipt in the observation payload; verification extracts the receipt from the separate trusted host lifecycle report. OVMF workflow measures SecureBoot/SetupMode/lockdown in guest. Finding (a) on `a86195ec` (receipt bound only by transaction ID) is fixed in code: the host report must carry a mandatory `secure_boot_observation_binding` (observation digest + candidate/media/firmware/transaction tuple + launched firmware mode/Secure Boot capability) exported by `gaslux_vm_lifecycle_runner.py` over a caller-supplied observation file (retrieval over a host-controlled channel is a trusted-input requirement; the runner does not fetch it from the VM). AC06 end-to-end remains unproven; the Q4OS lab wires serial retrieval with a lab transaction ID only (see the 2026-12-30 update). |
-| AC07 | PASS (contract), real chain pending job result | Nobara shim/MOK/EAC rules, pinned CA fingerprints, package minima and procedure tested. Real signed ISO/MOK firmware run not yet completed. |
+| AC07 | PASS (lab lifecycle) | Nobara shim/MOK/EAC rules, pinned CA fingerprints, package minima and procedure tested. Real signed ISO/MOK OVMF lifecycle passed in run `52895746263` on head `447b05ed` (see 2026-12-31 update). |
 | AC08 | PARTIAL (contract + real OVMF artifacts) | Q4OS Debian shim/kernel, Microsoft 2011/2023 runtime observation, EFI directory identity and fallback refusal tested. OVMF run `52579240425` explicitly measured `SecureBoot=1`, `SetupMode=0` and lockdown, rejected a tampered GRUB with `Verification failed: (0x1A) Security Violation`, and booted the signed Debian cloud kernel update under enforcement. Full Q4OS installer/Calamares installation and update lifecycle not run. |
-| AC09 | PARTIAL (contract + real OVMF MOK enrollment) | Bazzite UBlue key pin, official key download check, enrollment procedure, atomic deployment/Btrfs/fallback checks and update persistence semantics tested. OVMF run `52579240425` enrolled the official Universal Blue certificate into OVMF `MokList` with `virt-fw-vars`; shim exposed `MokListRT` and the guest observed it under Secure Boot. Real Bazzite bootc install/update/rollback not executed. |
-| AC10 | PASS (contract), real chain pending | CachyOS sbctl custom key preservation, local key custody, signing/hook persistence, Setup Mode authorization and EAC separation tested. Real pacman update/reboot not executed. |
+| AC09 | PASS (lab lifecycle) | Bazzite UBlue key pin, official key download check, enrollment procedure, atomic deployment/Btrfs/fallback checks and update persistence semantics tested. OVMF run `52579240425` enrolled the official Universal Blue certificate into OVMF `MokList`; real Bazzite bootc install/update/rollback under Secure Boot passed in run `52888984795` on head `c27e332d` (see 2026-12-31 update). |
+| AC10 | PASS (lab lifecycle) | CachyOS sbctl custom key preservation, local key custody, signing/hook persistence, Setup Mode authorization and EAC separation tested. Real pacman kernel update, post-update reboot and rollback passed in run `52895746236` on head `447b05ed` (see 2026-12-31 update). |
 | AC11 | PASS (contract + unit) | Pop!_OS rejects active Secure Boot before provisioning; never auto-disables; contradictory observation tests cover adapters. |
 | AC12 | PASS (unit) | dbx/revoked/unsigned/tampered/lost-trust cases rejected; chain verifier tests also pass. |
 | AC13 | PASS (contract) | Result contract preserves PK/KEK/db/dbx, unrelated MOK, Windows Boot Manager, BCD, WinRE and BitLocker/TPM boundaries; no real Windows boot in this focused pass. |
 | AC14 | PASS (existing tests) | `test_secure_boot_chain.py` and legacy capability compatibility pass; Mint/Zorin path unchanged. |
-| AC15 | PARTIAL REAL RUN | Run `52579240425` passed positive enforcement, tampered-GRUB explicit rejection, disabled control, signed kernel update boot and Bazzite MOK enrollment. Actual Q4OS installer, Nobara signed chain, full Bazzite bootc install and CachyOS update jobs remain pending. |
-| AC16 | PARTIAL REAL RUN | Run `52579240425` booted a signed Debian cloud kernel package update with `SecureBoot=1` and lockdown after the original kernel, and verified the tampered image fails. Full distro update/rollback lifecycle remains pending under AGY-2. |
+| AC15 | PASS (lab lifecycle runs) | Run `52579240425` passed positive enforcement, tampered-GRUB explicit rejection, disabled control, signed kernel update boot and Bazzite MOK enrollment. Real Nobara, Bazzite and CachyOS lab lifecycles passed on 2026-12-31 (see update); Q4OS remains lab-only with product trust binding unresolved. |
+| AC16 | PASS (lab lifecycle runs) | Run `52579240425` booted a signed Debian cloud kernel package update with `SecureBoot=1` and lockdown after the original kernel, and verified the tampered image fails. Real Nobara, CachyOS and Bazzite kernel/OCI update, post-update reboot and rollback passed on 2026-12-31 (see update); Q4OS full installer lifecycle remains pending. |
 | AC17 | PASS | Capability admission and preflight/provisioning gates reflect actual prerequisites without relaxing production eligibility. |
 | AC18 | Prepared | Bound observations, negative fixtures and policy matrix ready for AGY-2 genuine Windows acceptance; not claimed as passed. |
 
@@ -640,3 +640,72 @@ integration owner; merged PR #757 blocks those backends before destructive
 steps until AGY-1 wires the native paths. Native backend reuse is documented
 in `docs/GASLUX_BACKEND_REUSE_MAP.md` and `docs/distro-backends/`; no duplicate
 harness or abstraction was added.
+
+
+## Update 2026-12-31 UTC: real distro lifecycle runs on head 447b05ed
+
+All results below are read from workflow artifacts. They are laboratory VM
+results on disposable disks and do not certify production support or change
+the stable catalog.
+
+- **Nobara** — run `52895746263` (`pull_request`, head
+  `447b05ed1f0e03b9f6093808030b359e7353db3a`), artifact
+  `nobara-live-boot-evidence` id `18302239159`, size `45056` bytes, digest
+  `sha256:32c267f136c9de5196afb68f238696a865c75036be61f34777fe50f699bee034`.
+  ISO `Nobara-44-Desktop-2026-12-11.iso` SHA-256
+  `a52d86db184c71b3ad8e407ee26019b12af4866f00691668213ad8c13d7542af`,
+  KVM accelerated.
+  - Install PASS. Official Nobara CA export and OVMF `MokList` enrollment
+    found both pinned CAs (`97d9ba02...` EAC CA, `a36d9c67...` Secure Boot CA;
+    `certificateCount=4`).
+  - First boot PASS: installed root `/dev/vda4`, kernel
+    `7.3.8-201.nobara.fc44.x86_64`, `SecureBoot=1`, `SetupMode=0`, lockdown
+    `[none] integrity confidentiality`; distinct boot ID
+    `67a47c3d-b346-4d3a-a4db-3daa4bb3d3ed`. The guest `nobara-eac-enroll --list`
+    output reports both Nobara CAs enrolled.
+  - Initramfs/GRUB regeneration PASS. DNF GPG-verified kernel upgrade changed
+    4 RPMs: `kernel-core-7.3.8-201.nobara.fc44.x86_64` to
+    `kernel-core-7.3.10-200.nobara.fc44.x86_64`.
+  - Post-update reboot PASS: kernel `7.3.10-200.nobara.fc44.x86_64`,
+    `SecureBoot=1`, `SetupMode=0`, new boot ID
+    `99f4bfd8-35d8-4f79-88a1-e6f21c4def8c`.
+  - EFI rollback PASS: `BOOTNEXT_CLEARED=true`, Windows Boot Manager first,
+    rollback receipt RC=0. Full uninstall PASS: ownership-verified root
+    partition 4 removed; Windows `bootmgfw.efi`, BCD, WinRE extents and
+    `winre.wim`, and NTFS canary/SYSTEM preserved. Scope excludes an NTFS
+    expand test.
+  - Genuine Windows boot remains BLOCKED: it needs the private Windows 11
+    media in the main environment.
+  - Lab/harness fixes on this branch: install `gaslux_contract_utils.py` in the
+    target helper set; copy the installed NVRAM `Boot####`/`BootOrder` entries
+    into the MOK Secure Boot VARS; create the CA export directory after
+    mounting the FAT volume; parse receipts that follow the shell integration
+    escape prefix.
+- **CachyOS** — run `52895746236` (`pull_request`, head `447b05ed`), artifact
+  `cachyos-native-lifecycle-evidence` id `18301846617`, size `114309` bytes,
+  digest
+  `sha256:97f517f473bb99d3b0a6f5d8b4b69742abfa50674a2b8686de3fb718c3d707e6`.
+  ISO `cachyos-desktop-linux-261123.iso` SHA-256
+  `bb9d4c4091ef6445e78f1a67052d9d3f22bdff2608f3b2e226bac99bb0b708ec`,
+  KVM accelerated. First boot ran `7.3.7-2-cachyos` with `SecureBoot=1` and
+  `SetupMode=0`; `linux-cachyos` upgraded from `7.3.7-2` to `7.3.9-1`;
+  post-update reboot ran `7.3.9-1-cachyos` with `SecureBoot=1` and
+  `SetupMode=0`; rollback PASS; all `hostWindowsBaseline` checks true.
+- **Bazzite Secure Boot probe** — dispatch run `52888984795`
+  (`workflow_dispatch`, `secure_boot_lab=true`, head `c27e332d`), artifact
+  `bazzite-secure-boot-probe-evidence` id `18297954141`, size `115664` bytes,
+  digest
+  `sha256:0cc32ed2f4e5ff9375c82db7958a6bf865045a1595d15f420235ea7bc206c809`.
+  Boot 1, updated boot 2 and rollback boot 3 all PASS. Boot 1 digest
+  `sha256:f8b965...` (boot ID `b22165f1...`), boot 2 digest
+  `sha256:40c7b9...` (boot ID `9b9b2b13...`), boot 3 restored digest
+  `sha256:f8b965...` (boot ID `1b385943...`). Each boot reported
+  `SecureBoot=1`, `SetupMode=0`, kernel `7.2.7-ogc1.1.fc44.x86_64`, lockdown
+  `[none] integrity confidentiality`, and the enrolled UBlue MOK list hash
+  `d26a47b...`. Cosign verified both baseline and updated OCI digests; switch
+  and rollback receipts were RC=0; Windows ESP was preserved. This probe uses
+  OVMF Secure Boot with the lab-enrolled official UBlue MOK; it does not
+  include a host negative-control enforcement proof.
+- **Q4OS** remains laboratory-only; product (`owned_image_chain`) trust binding
+  is unresolved, and no production admission is claimed for any
+  non-Mint/Zorin distribution.
