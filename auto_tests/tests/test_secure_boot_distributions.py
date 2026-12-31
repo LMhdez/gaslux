@@ -446,7 +446,12 @@ def test_state_enumeration_covers_required_firmware_states() -> None:
     } == sb.SECURE_BOOT_STATES
 
 
-def test_real_observer_collects_bound_q4os_evidence(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    "kernel_package", ["linux-image-amd64", "linux-image-cloud-amd64"]
+)
+def test_real_observer_collects_bound_q4os_evidence(
+    tmp_path: Path, kernel_package: str
+) -> None:
     efivars, root, esp, paths, commands = _signed_fixture(tmp_path)
     (esp / "EFI" / "q4os").mkdir(parents=True)
     (esp / "EFI" / "q4os" / "shimx64.efi").write_bytes(paths["shim"].read_bytes())
@@ -462,8 +467,8 @@ def test_real_observer_collects_bound_q4os_evidence(tmp_path: Path) -> None:
         commands / "dpkg-query",
         "#!/bin/sh\n"
         'case "$*" in\n'
-        "  *-W*) printf 'shim-signed 1.58\\n'\n"
-        "    printf 'grub-efi-amd64-signed 1.202\\nlinux-image-amd64 6.12.1-1\\n' ;;\n"
+        f"  *-W*{kernel_package}*) printf '{kernel_package} 6.12.1-1\\n' ;;\n"
+        "  *-W*) printf 'shim-signed 1.58\\ngrub-efi-amd64-signed 1.202\\n' ;;\n"
         "  *) exit 0 ;;\n"
         "esac\n",
     )

@@ -1,10 +1,11 @@
 # SECUREBOOT-MULTIDISTRO-01 — distribution-specific Secure Boot contracts
 
 Branch: `fix/secureboot-multidistro-01` (draft PR #763), reconciled by merge
-with current `main` `8d1c6a1063f8eab3005e4ce79c140e1efb7fe490` (2026-12-29),
-which includes merged PR #757, #758, #760 and #764. This branch is the
-canonical replacement for draft PR #759; the protected #759 branch is not
-modified.
+with current `main` `a9d3e9c8415cca0641a760f3c5458bf2a66afcec` (2026-12-31),
+which includes merged PR #757, #758, #760, #764 and #779. The merge was clean
+(local commit `fc9667d2`) and retains the public GASLUX naming from #779.
+This branch is the canonical replacement for draft PR #759; the protected
+#759 branch is not modified.
 
 Scope: distribution-specific Secure Boot mechanisms and focused firmware
 validation. AGY-1 owns runtime integration, catalogue baseline compatibility
@@ -130,9 +131,10 @@ Admission levels are separate (`secure_boot_admission()`):
 `productionCertified` and `productionEligible` values stay false, as they do
 for every non-Mint/Zorin distribution. Q4OS and Pop!_OS stay
 `laboratoryVerified=false`: the real OVMF workflow verifies reusable signed
-artifacts and a signed update boot, not a complete Q4OS installer/Calamares
-installation, first boot and update lifecycle. Production admission stays
-closed until that complete verification exists. Mint/Zorin retain existing
+artifacts and a signed update boot, and the Q4OS lab lifecycle run
+`52835745484` passed update and rollback, but the lab report has only a lab
+transaction ID and no product `owned_image_chain`. Q4OS production admission
+stays closed until that product binding exists. Mint/Zorin retain existing
 production behavior.
 
 | Distribution | Mechanism | BIOS/MBR | UEFI/GPT with Secure Boot ON | Required user interaction |
@@ -207,17 +209,17 @@ no KVM/QEMU/OVMF or `sbverify`/`mokutil`/`sbctl` installed.
 | AC03 | PASS | Capability admission levels separate upstream/implemented/lab/production; legacy capability metadata preserved; Mint/Zorin unchanged. |
 | AC04 | PASS (reconciled) | PR #757 is merged on current main with the complete empty-authority correction; branch merged current main and records `ac04Satisfied=true` without editing shared validators. |
 | AC05 | PASS (reconciled) | Same merged PR #757 reconciliation; branch records `ac05Satisfied=true` and does not relax production gates. |
-| AC06 | PARTIAL (collector, OVMF and lab retrieval; product end-to-end unproven) | Collector measures real efivars/chain proof, rejects forged booleans and never carries the runtime receipt in the observation payload; verification extracts the receipt from the separate trusted host lifecycle report. OVMF workflow measures SecureBoot/SetupMode/lockdown in guest. Finding (a) on `a86195ec` (receipt bound only by transaction ID) is fixed in code: the host report must carry a mandatory `secure_boot_observation_binding` (observation digest + candidate/media/firmware/transaction tuple + launched firmware mode/Secure Boot capability) exported by `gaslux_vm_lifecycle_runner.py` over a caller-supplied observation file (retrieval over a host-controlled channel is a trusted-input requirement; the runner does not fetch it from the VM). AC06 end-to-end remains unproven; the Q4OS lab wires serial retrieval with a lab transaction ID only (see the 2026-12-30 update). |
+| AC06 | PARTIAL (collector, OVMF and lab retrieval; product end-to-end unproven) | Collector measures real efivars/chain proof, rejects forged booleans and never carries the runtime receipt in the observation payload; verification extracts the receipt from the separate trusted host lifecycle report. OVMF workflow measures SecureBoot/SetupMode/lockdown in guest. Finding (a) on `a86195ec` (receipt bound only by transaction ID) is fixed in code: the host report must carry a mandatory `secure_boot_observation_binding` (observation digest + candidate/media/firmware/transaction tuple + launched firmware mode/Secure Boot capability) exported by `gaslux_vm_lifecycle_runner.py` over a caller-supplied observation file (retrieval over a host-controlled channel is a trusted-input requirement; the runner does not fetch it from the VM). `_measure_q4os` now accepts the `linux-image-cloud-amd64` package used by the Q4OS lab as well as `linux-image-amd64` (unit-tested; no VM run yet with this change). AC06 end-to-end remains unproven; the Q4OS lab wires serial retrieval with a lab transaction ID only and has no product `owned_image_chain` (see the 2026-12-31 update). |
 | AC07 | PASS (laboratory VM only) | Nobara shim/MOK/EAC rules, pinned CA fingerprints, package minima and procedure tested. Real signed ISO/MOK OVMF lifecycle passed in run `52895746263` on head `447b05ed`; that head differs from current HEAD `54775ebb` only in this document (see 2026-12-31 update). Not production certification. |
-| AC08 | PARTIAL (contract + real OVMF artifacts; product trust binding unresolved) | Q4OS Debian shim/kernel, Microsoft 2011/2023 runtime observation, EFI directory identity and fallback refusal tested. OVMF run `52579240425` explicitly measured `SecureBoot=1`, `SetupMode=0` and lockdown, rejected a tampered GRUB with `Verification failed: (0x1A) Security Violation`, and booted the signed Debian cloud kernel update under enforcement. Full Q4OS installer/Calamares installation and update lifecycle not run, and the Q4OS observation is not yet bound to a product `owned_image_chain` transaction. |
+| AC08 | PARTIAL (contract + real OVMF artifacts + lab lifecycle; product trust binding unresolved) | Q4OS Debian shim/kernel, Microsoft 2011/2023 runtime observation, EFI directory identity and fallback refusal tested. OVMF run `52579240425` explicitly measured `SecureBoot=1`, `SetupMode=0` and lockdown, rejected a tampered GRUB with `Verification failed: (0x1A) Security Violation`, and booted the signed Debian cloud kernel update under enforcement. Q4OS lab run `52835745484` passed a pinned-OVMF kernel update (`6.12.117-1` to `6.12.123-1`) and rollback with guest-reported `SecureBoot=1`/`SetupMode=0`; run `52835745404` records the OVMF enforcement artifacts. These are lab-only: the Q4OS observation is not bound to a product `owned_image_chain` transaction. |
 | AC09 | PASS (laboratory VM only) | Bazzite UBlue key pin, official key download check, enrollment procedure, atomic deployment/Btrfs/fallback checks and update persistence semantics tested. OVMF run `52579240425` enrolled the official Universal Blue certificate into OVMF `MokList`; real Bazzite bootc install/update/rollback under Secure Boot passed in run `52888984795` on head `c27e332d`. Between `c27e332d` and current HEAD `54775ebb` only Nobara helper/harness files and docs changed; the Bazzite workflow and backend are unchanged. Not production certification. |
 | AC10 | PASS (laboratory VM only) | CachyOS sbctl custom key preservation, local key custody, signing/hook persistence, Setup Mode authorization and EAC separation tested. Real pacman kernel update, post-update reboot and rollback passed in run `52895746236` on head `447b05ed`; that head differs from current HEAD `54775ebb` only in this document. Not production certification. |
 | AC11 | PASS (contract + unit) | Pop!_OS rejects active Secure Boot before provisioning; never auto-disables; contradictory observation tests cover adapters. |
 | AC12 | PASS (unit) | dbx/revoked/unsigned/tampered/lost-trust cases rejected; chain verifier tests also pass. |
 | AC13 | PASS (contract) | Result contract preserves PK/KEK/db/dbx, unrelated MOK, Windows Boot Manager, BCD, WinRE and BitLocker/TPM boundaries; no real Windows boot in this focused pass. |
 | AC14 | PASS (existing tests) | `test_secure_boot_chain.py` and legacy capability compatibility pass; Mint/Zorin path unchanged. |
-| AC15 | PASS (laboratory VM only) | Run `52579240425` passed positive enforcement, tampered-GRUB explicit rejection, disabled control, signed kernel update boot and Bazzite MOK enrollment. Real Nobara, Bazzite and CachyOS disposable-VM lifecycles passed on 2026-12-31 (see update); Q4OS remains lab-only with product trust binding unresolved. None is a production certificate. |
-| AC16 | PASS (laboratory VM only) | Run `52579240425` booted a signed Debian cloud kernel package update with `SecureBoot=1` and lockdown after the original kernel, and verified the tampered image fails. Real Nobara, CachyOS and Bazzite kernel/OCI update, post-update reboot and rollback passed on 2026-12-31 (see update); Q4OS full installer lifecycle remains pending. Not production certification. |
+| AC15 | PASS (laboratory VM only) | Run `52579240425` passed positive enforcement, tampered-GRUB explicit rejection, disabled control, signed kernel update boot and Bazzite MOK enrollment. Real Nobara, Bazzite and CachyOS disposable-VM lifecycles passed on 2026-12-31 (see update); Q4OS lab runs `52835745484` and `52835745404` passed lab update/rollback and OVMF enforcement, but remain lab-only with product trust binding unresolved. None is a production certificate. |
+| AC16 | PASS (laboratory VM only) | Run `52579240425` booted a signed Debian cloud kernel package update with `SecureBoot=1` and lockdown after the original kernel, and verified the tampered image fails. Real Nobara, CachyOS and Bazzite kernel/OCI update, post-update reboot and rollback passed on 2026-12-31 (see update); Q4OS lab run `52835745484` passed a signed kernel update and rollback under pinned OVMF, but product binding remains pending. Not production certification. |
 | AC17 | PASS | Capability admission and preflight/provisioning gates reflect actual prerequisites without relaxing production eligibility. |
 | AC18 | PARTIAL (prepared; private Windows media available) | Bound observations, negative fixtures and policy matrix are ready for AGY-2 genuine Windows acceptance. Protected runs `51656318600`, `51454444033` and `52632635771` downloaded and verified the private Windows base image; run `52632635771` on `main` `955f7c7` passed the baseline gate (`baseline_verified=true`, `full_lifecycle_verified=false`, artifact `18192917671`). No genuine Windows/Nobara dual-boot acceptance is claimed. |
 
@@ -722,12 +724,13 @@ the stable catalog.
 
 - `447b05ed..54775ebb` changes only `docs/SECUREBOOT-MULTIDISTRO-01.md`. The
   Nobara and CachyOS lifecycle evidence on `447b05ed` therefore applies to the
-  code at current HEAD `54775ebb`.
+  code at `54775ebb`; the later main merge only brings branding/public metadata
+  from #779, and this branch's observer change does not touch either lifecycle.
 - `c27e332d..447b05ed` changes only `assets/live/gaslux-nobara-install.sh` and
   `auto_tests/tools/gaslux_nobara_vm_lifecycle.py`. The Bazzite workflow and
   backend are unchanged, and the remaining diff to `54775ebb` is documentation
-  only. The Bazzite Secure Boot probe evidence therefore applies to the code at
-  current HEAD `54775ebb`.
+  only. The Bazzite Secure Boot probe evidence therefore applies to the
+  unchanged Bazzite code.
 - `secure_boot_admission()` now binds these laboratory runs to
   `laboratoryVerified=true` for Nobara, Bazzite and CachyOS, with the run ID,
   validated commit and artifact SHA-256. `productionCertified` and
@@ -739,3 +742,41 @@ the stable catalog.
   serial retrieval and host binding work, but the full verifier still refuses
   the lab report because it has no product `host_transaction_binding` and no
   `owned_image_chain`. No synthetic binding is added to pass that gate.
+
+## Update 2026-12-31 UTC: reconciliation with main a9d3e9c and Q4OS AC06 status
+
+- PR #763 was reconciled by merging `main`
+  `a9d3e9c8415cca0641a760f3c5458bf2a66afcec` into
+  `fix/secureboot-multidistro-01` in merge commit `fc9667d2` with no conflicts.
+  Main includes the GASLUX branding/public delivery from #779. PUBLIC-01
+  documentation and repository metadata are delivered separately through
+  PR #780; this branch does not duplicate that work.
+- Existing Q4OS laboratory evidence is reused, not rebuilt:
+  - run `52835745484` (`q4os-native-lifecycle-evidence`): pinned lab OVMF,
+    baseline kernel `6.12.117-1`, signed update to `6.12.123-1`, post-update
+    boot with guest-reported `SecureBoot=1`/`SetupMode=0`, and rollback `PASS`;
+  - run `52835745404`: OVMF enforcement artifacts (signed Debian
+    shim/GRUB/kernel boot, tampered-image rejection, Secure Boot disabled
+    control, signed update boot, and Bazzite MOK enrollment probe);
+  - both remain laboratory-only. The full host-report verifier still rejects
+    the Q4OS lab report because it lacks `owned_image_chain` and a product
+    `host_transaction_binding`.
+- `assets/live/gaslux_secure_boot_observer.py::_measure_q4os` now queries
+  `linux-image-cloud-amd64` as well as `linux-image-amd64`, because the Q4OS
+  lab chain uses the cloud metapackage. The focused observer test covers both
+  package names. No VM run has executed with this observer change yet. The lab
+  invocation still supplies no Debian vendor certificate, so kernel signature
+  verification may remain `kernel-unverified`; this is reported, not masked.
+- Q4OS AC06 product trust binding remains unresolved and fail-closed. The Q4OS
+  lab uses a lab transaction ID only. Product execution for role `q4os` is
+  still blocked: `release-config.json` has no pinned Q4OS ISO row, and
+  `assets/live/libertix-install-main.sh` refuses `q4os-native` before
+  destructive steps. Wiring the native Q4OS handoff into the product/lifecycle
+  runner is AGY-1/lifecycle-owner work; this branch adds no synthetic binding
+  and does not relax production admission.
+- Focused post-merge checks: `test_secure_boot_distributions.py`,
+  `test_secure_boot_chain.py`, `test_q4os_efi_rollback.py` and
+  `test_q4os_vm_lifecycle_baseline.py` pass (128 tests). Tests that require
+  optional local dependencies absent from this container (PyYAML for
+  `test_multidistro_runtime_gates.py`; jsonschema for two
+  `test_gaslux_vm_lifecycle_runner.py` cases) were not claimed as passed.

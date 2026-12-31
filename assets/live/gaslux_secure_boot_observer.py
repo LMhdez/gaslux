@@ -694,10 +694,23 @@ def _measure_q4os(
             "-f=${Package} ${Version}\\n",
             "shim-signed",
             "grub-efi-amd64-signed",
-            "linux-image-amd64",
         ]
     )
     packages = _parse_rpm_packages(output) if ok else {}
+    for kernel_package in ("linux-image-amd64", "linux-image-cloud-amd64"):
+        kernel_ok, kernel_output = _command_ok(
+            [
+                dpkg_query,
+                "--admindir",
+                str(root / "var" / "lib" / "dpkg"),
+                "-W",
+                "-f=${Package} ${Version}\\n",
+                kernel_package,
+            ]
+        )
+        if kernel_ok:
+            output += kernel_output
+            packages.update(_parse_rpm_packages(kernel_output))
     owned_ok = bool(packages)
     if owned_ok:
         for _package, relpath in (
@@ -721,12 +734,10 @@ def _measure_q4os(
     packages_ok = (
         bool(packages)
         and owned_ok
-        and set(packages)
-        >= {
-            "shim-signed",
-            "grub-efi-amd64-signed",
-            "linux-image-amd64",
-        }
+        and {"shim-signed", "grub-efi-amd64-signed"} <= set(packages)
+        and bool(
+            {"linux-image-amd64", "linux-image-cloud-amd64"} & set(packages)
+        )
     )
     return (
         {
