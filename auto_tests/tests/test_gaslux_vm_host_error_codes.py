@@ -55,5 +55,111 @@ class HostLifecycleErrorCodesTests(unittest.TestCase):
         self.assertEqual(runner.phase_error_code(ctx.exception), "windows_product_terminal_failure")
 
 
+class PositionAwareConsole:
+    """Console fake that resolves the earliest marker by byte position."""
+
+    def __init__(self, chunks):
+        self.chunks = list(chunks)
+        self.buf = bytearray()
+        self.sent = []
+
+    def _feed(self):
+        if self.chunks:
+            self.buf.extend(self.chunks.pop(0))
+            return True
+        return False
+
+    def read_until(self, patterns, timeout_s=0.0):
+        while True:
+            for pattern in patterns:
+                if pattern in self.buf:
+                    return pattern
+            if not self._feed():
+                raise TimeoutError("marker missing")
+
+    def read_until_after(self, patterns, start_offset=0, timeout_s=0.0):
+        while True:
+            best_idx = -1
+            best_pat = b""
+            for pattern in patterns:
+                idx = self.buf.find(pattern, start_offset)
+                if idx != -1 and (best_idx == -1 or idx < best_idx):
+                    best_idx = idx
+                    best_pat = pattern
+            if best_idx != -1:
+                return best_pat, best_idx + len(best_pat)
+            if not self._feed():
+                raise TimeoutError("marker missing")
+
+    def sendline(self, line):
+        self.sent.append(line)
+
+
+class TerminalFailureMarkerTimingTests(unittest.TestCase):
+    """Terminal product failure markers before/after/alongside collector markers."""
+
+    READY = b"GASLUX_COLLECTOR_WAIT=baseline:run-123"
+    SHUTDOWN = b"GASLUX_SHUTDOWN_REQUEST=baseline"
+    FAILURE = b"GASLUX_PRODUCT_FAILURE=code=compatibility-unexpected;message=test"
+    ACK = b"GASLUX_COLLECTOR_ACK=baseline:run-123"
+
+    def _run(self, chunks):
+        console = PositionAwareConsole(list(chunks))
+        with self.assertRaises(runner.WindowsProductTerminalFailure) as ctx:
+            runner.request_windows_collector_phase(
+                console, "baseline", "run-123", timeout_s=2, startup_timeout_s=2
+            )
+        self.assertEqual(
+            runner.phase_error_code(ctx.exception), "windows_product_terminal_failure"
+        )
+        return console
+
+    def test_failure_before_ready_marker(self):
+        self._run([self.FAILURE + b"\n" + self.READY + b"\n"])
+
+    def test_failure_alongside_ready_failure_first(self):
+        self._run([self.FAILURE + b"\n" + self.READY + b"\n"])
+
+    def test_failure_in_separate_chunk_after_ready(self):
+        # ready arrives first (phase 1), then failure arrives (phase 2 shutdown wait).
+        self._run([self.READY + b"\n", self.FAILURE + b"\n"])
+
+    def test_failure_alongside_shutdown_marker(self):
+        # ready first, then a chunk containing failure alongside shutdown.
+        ready_chunk = self.READY + b"\n"
+        console = PositionAwareConsole([ready_chunk])
+        # Drive phase 1 manually by calling with chunks that include ready then failure+shutdown.
+        console2 = PositionAwareConsole([ready_chunk, self.FAILURE + b"\n" + self.SHUTDOWN + b"\n"])
+        with self.assertRaises(runner.WindowsProductTerminalFailure):
+            runner.request_windows_collector_phase(
+                console2, "baseline", "run-123", timeout_s=2, startup_timeout_s=2
+            )
+
+    def test_failure_before_collector_ack(self):
+        # ready, then failure arrives before ACK.
+        chunks = [self.READY + b"\n", self.FAILURE + b"\n"]
+        self._run(chunks)
+
+    def test_ready_first_then_failure_is_ambiguous(self):
+        # When ready appears before failure in the same buffer, the ready line is
+        # accepted only if no failure marker is present; otherwise fail closed.
+        console = PositionAwareConsole([self.READY + b"\n" + self.FAILURE + b"\n"])
+        with self.assertRaises(runner.HarnessError):
+            runner.request_windows_collector_phase(
+                console, "baseline", "run-123", timeout_s=2, startup_timeout_s=2
+            )
+
+    def test_failure_does_not_create_collector_success(self):
+        # Ensure failure path does not send a collector request.
+        console = PositionAwareConsole([self.FAILURE + b"\n" + self.READY + b"\n"])
+        try:
+            runner.request_windows_collector_phase(
+                console, "baseline", "run-123", timeout_s=2, startup_timeout_s=2
+            )
+        except runner.WindowsProductTerminalFailure:
+            pass
+        self.assertEqual(console.sent, [])
+
+
 if __name__ == "__main__":
     unittest.main()

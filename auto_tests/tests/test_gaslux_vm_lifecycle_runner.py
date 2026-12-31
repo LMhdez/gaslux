@@ -3690,3 +3690,208 @@ class BcdCleanupSemanticVerificationTests(unittest.TestCase):
         # Unchanged tree fails because no authorized temporary entry was deleted.
         with self.assertRaisesRegex(runner.HarnessError, "without deleting"):
             runner.verify_bcd_cleanup_diff(self._base_tree(), self._base_tree())
+
+
+class BcdCleanupFwBootMgrTests(unittest.TestCase):
+    """Validate FWBOOTMGR cleanup: positive + adversarial + unrelated preservation."""
+
+    @staticmethod
+    def _utf16z(text: str) -> bytes:
+        return (text + "\0").encode("utf-16le")
+
+    @staticmethod
+    def _guid_list(guids: list[str]) -> bytes:
+        return ("".join(g + "\0" for g in guids) + "\0").encode("utf-16le")
+
+    BOOTMGR = "{9dea862c-5cdd-4e70-acc1-f32b344d4795}"
+    FWBOOTMGR = "{a5a30fa2-3d06-4e9f-b5f4-a01df9d1fcba}"
+    WIN_GUID = "{aaaaaaaa-bbbb-cccc-dddd-000000000001}"
+    TEMP_GUID = "{aaaaaaaa-bbbb-cccc-dddd-000000000099}"
+    OTHER_GUID = "{aaaaaaaa-bbbb-cccc-dddd-000000000002}"
+
+    def _manager_node(self, guids_display, guids_boot, guids_tools=None):
+        if guids_tools is None:
+            guids_tools = []
+        children = {
+            "24000001": {"values": {"Element": (7, self._guid_list(guids_display))}, "children": {}},
+        }
+        if guids_boot:
+            children["24000002"] = {"values": {"Element": (7, self._guid_list(guids_boot))}, "children": {}}
+        if guids_tools:
+            children["24000010"] = {"values": {"Element": (7, self._guid_list(guids_tools))}, "children": {}}
+        children["25000004"] = {"values": {"Element": (4, b"\x1e\x00\x00\x00")}, "children": {}}
+        return {"values": {}, "children": {"Elements": {"values": {}, "children": children}}}
+
+    def _base_tree(self, *, fw_present=True, temp_in_fw=True, temp_in_bm=True):
+        children = {
+            self.BOOTMGR: self._manager_node(
+                [self.WIN_GUID, self.TEMP_GUID] if temp_in_bm else [self.WIN_GUID, self.OTHER_GUID],
+                [self.TEMP_GUID] if temp_in_bm else [],
+            ),
+            self.WIN_GUID: {
+                "values": {},
+                "children": {
+                    "Elements": {
+                        "values": {},
+                        "children": {
+                            "12000004": {"values": {"Element": (1, self._utf16z("Windows 11"))}, "children": {}},
+                            "12000002": {"values": {"Element": (1, self._utf16z(r"\Windows\system32\winload.efi"))}, "children": {}},
+                        },
+                    },
+                },
+            },
+            self.TEMP_GUID: {
+                "values": {},
+                "children": {
+                    "Elements": {
+                        "values": {},
+                        "children": {
+                            "12000004": {"values": {"Element": (1, self._utf16z("Libertix UEFI Installer 0123456789abcdef0123456789abcdef"))}, "children": {}},
+                            "12000002": {"values": {"Element": (1, self._utf16z(r"\EFI\LibertixInstaller\BOOTX64.EFI"))}, "children": {}},
+                        },
+                    },
+                },
+            },
+            self.OTHER_GUID: {
+                "values": {},
+                "children": {
+                    "Elements": {
+                        "values": {},
+                        "children": {
+                            "12000004": {"values": {"Element": (1, self._utf16z("Other Entry"))}, "children": {}},
+                            "12000002": {"values": {"Element": (1, self._utf16z(r"\other.efi"))}, "children": {}},
+                        },
+                    },
+                },
+            },
+        }
+        if fw_present:
+            fw_display = [self.WIN_GUID, self.TEMP_GUID] if temp_in_fw else [self.WIN_GUID, self.OTHER_GUID]
+            fw_boot = [self.TEMP_GUID] if temp_in_fw else []
+            children[self.FWBOOTMGR] = self._manager_node(fw_display, fw_boot)
+        return {
+            "values": {},
+            "children": {
+                "Description": {"values": {"KeyName": (1, self._utf16z("BCD00000000"))}, "children": {}},
+                "Objects": {"values": {}, "children": children},
+            },
+        }
+
+    def _authorized_active_tree(self, base):
+        import copy
+        active = copy.deepcopy(base)
+        objs = active["children"]["Objects"]["children"]
+        del objs[self.TEMP_GUID]
+        # filter bootmgr
+        bm = objs[self.BOOTMGR]["children"]["Elements"]["children"]
+        bm["24000001"]["values"]["Element"] = (7, self._guid_list([self.WIN_GUID]))
+        if "24000002" in bm:
+            del bm["24000002"]
+        # filter fwbootmgr if present
+        if self.FWBOOTMGR in objs:
+            fm = objs[self.FWBOOTMGR]["children"]["Elements"]["children"]
+            fm["24000001"]["values"]["Element"] = (7, self._guid_list([self.WIN_GUID]))
+            if "24000002" in fm:
+                del fm["24000002"]
+        return active
+
+    def test_fwbootmgr_present_cleanup_accepted(self):
+        base = self._base_tree(fw_present=True, temp_in_fw=True, temp_in_bm=True)
+        active = self._authorized_active_tree(base)
+        removed = runner.verify_bcd_cleanup_diff(base, active)
+        self.assertEqual(removed, [self.TEMP_GUID])
+
+    def test_fwbootmgr_absent_cleanup_accepted(self):
+        base = self._base_tree(fw_present=False, temp_in_bm=True)
+        active = self._authorized_active_tree(base)
+        removed = runner.verify_bcd_cleanup_diff(base, active)
+        self.assertEqual(removed, [self.TEMP_GUID])
+
+    def test_temp_only_in_bootmgr_fwbootmgr_unchanged_accepted(self):
+        base = self._base_tree(fw_present=True, temp_in_fw=False, temp_in_bm=True)
+        active = self._authorized_active_tree(base)
+        # fwbootmgr had no temp, so its lists unchanged; but _authorized_active_tree filtered fwbootmgr anyway.
+        # Revert fwbootmgr to unchanged to reflect real cleanup (no filtering needed).
+        import copy
+        active2 = copy.deepcopy(base)
+        objs = active2["children"]["Objects"]["children"]
+        del objs[self.TEMP_GUID]
+        bm = objs[self.BOOTMGR]["children"]["Elements"]["children"]
+        bm["24000001"]["values"]["Element"] = (7, self._guid_list([self.WIN_GUID]))
+        if "24000002" in bm:
+            del bm["24000002"]
+        # fwbootmgr left exactly as base (unchanged) because no temp ref there.
+        removed = runner.verify_bcd_cleanup_diff(base, active2)
+        self.assertEqual(removed, [self.TEMP_GUID])
+
+    def test_temp_only_in_fwbootmgr_bootmgr_unchanged_accepted(self):
+        base = self._base_tree(fw_present=True, temp_in_fw=True, temp_in_bm=False)
+        import copy
+        active = copy.deepcopy(base)
+        objs = active["children"]["Objects"]["children"]
+        del objs[self.TEMP_GUID]
+        # bootmgr unchanged (no temp ref)
+        fm = objs[self.FWBOOTMGR]["children"]["Elements"]["children"]
+        fm["24000001"]["values"]["Element"] = (7, self._guid_list([self.WIN_GUID]))
+        if "24000002" in fm:
+            del fm["24000002"]
+        removed = runner.verify_bcd_cleanup_diff(base, active)
+        self.assertEqual(removed, [self.TEMP_GUID])
+
+    def test_fwbootmgr_unrelated_entry_change_rejected(self):
+        base = self._base_tree(fw_present=True, temp_in_fw=True, temp_in_bm=True)
+        active = self._authorized_active_tree(base)
+        fm_entry = active["children"]["Objects"]["children"][self.OTHER_GUID]
+        fm_entry["children"]["Elements"]["children"]["12000002"]["values"]["Element"] = (
+            1, self._utf16z(r"\evil.efi")
+        )
+        with self.assertRaisesRegex(runner.HarnessError, self.OTHER_GUID):
+            runner.verify_bcd_cleanup_diff(base, active)
+
+    def test_fwbootmgr_boot_order_change_rejected(self):
+        base = self._base_tree(fw_present=True, temp_in_fw=True, temp_in_bm=True)
+        active = self._authorized_active_tree(base)
+        fm_elems = active["children"]["Objects"]["children"][self.FWBOOTMGR]["children"]["Elements"]["children"]
+        # Reorder: put OTHER before WIN (not authorized; cleanup preserves relative order of survivors)
+        fm_elems["24000001"]["values"]["Element"] = (
+            7, self._guid_list([self.OTHER_GUID, self.WIN_GUID])
+        )
+        with self.assertRaisesRegex(runner.HarnessError, "GUID list"):
+            runner.verify_bcd_cleanup_diff(base, active)
+
+    def test_fwbootmgr_unauthorized_value_change_rejected(self):
+        base = self._base_tree(fw_present=True, temp_in_fw=True, temp_in_bm=True)
+        active = self._authorized_active_tree(base)
+        fw = active["children"]["Objects"]["children"][self.FWBOOTMGR]
+        fw["children"]["Elements"]["children"]["25000004"]["values"]["Element"] = (4, b"\x00\x00\x00\x00")
+        with self.assertRaisesRegex(runner.HarnessError, "25000004"):
+            runner.verify_bcd_cleanup_diff(base, active)
+
+    def test_fwbootmgr_deletion_rejected(self):
+        base = self._base_tree(fw_present=True, temp_in_fw=True, temp_in_bm=True)
+        active = self._authorized_active_tree(base)
+        del active["children"]["Objects"]["children"][self.FWBOOTMGR]
+        with self.assertRaisesRegex(runner.HarnessError, "deleted"):
+            runner.verify_bcd_cleanup_diff(base, active)
+
+    def test_no_temp_entry_fails_without_deleting(self):
+        base = self._base_tree(fw_present=True, temp_in_fw=False, temp_in_bm=False)
+        # no temp anywhere; active identical to base
+        import copy
+        active = copy.deepcopy(base)
+        with self.assertRaisesRegex(runner.HarnessError, "without deleting"):
+            runner.verify_bcd_cleanup_diff(base, active)
+
+    def test_unrelated_top_level_change_rejected(self):
+        base = self._base_tree(fw_present=True, temp_in_fw=True, temp_in_bm=True)
+        active = self._authorized_active_tree(base)
+        active["children"]["Description"]["values"]["KeyName"] = (1, self._utf16z("CHANGED"))
+        with self.assertRaisesRegex(runner.HarnessError, "top-level"):
+            runner.verify_bcd_cleanup_diff(base, active)
+
+    def test_unrelated_object_added_rejected(self):
+        base = self._base_tree(fw_present=True, temp_in_fw=True, temp_in_bm=True)
+        active = self._authorized_active_tree(base)
+        active["children"]["Objects"]["children"]["{11111111-1111-1111-1111-111111111111}"] = {"values": {}, "children": {}}
+        with self.assertRaisesRegex(runner.HarnessError, "added"):
+            runner.verify_bcd_cleanup_diff(base, active)
