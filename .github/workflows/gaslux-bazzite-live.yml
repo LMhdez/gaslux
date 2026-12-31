@@ -462,96 +462,25 @@ jobs:
 
           sudo find "$work/target/ostree/deploy" -maxdepth 5 -printf '%y %p -> %l\n' > "$EVIDENCE_DIR/ostree-layout.txt" 2>&1 || true
 
-          # Install a first-boot Secure Boot probe into the deployed OSTree
-          # /etc trees. The deployment /usr tree is read-only after bootc.
-          mkdir -p "$work/probe"
-          cat > "$work/probe/gaslux-probe.sh" <<'PROBE'
-          #!/bin/bash
-          set -u
-          state=/var/lib/gaslux-bazzite-probe
-          mkdir -p "$state"
-          exec >/dev/ttyS0 2>&1
-          phase=first
-          [ -f "$state/switch-attempted" ] && phase=second
-          [ -f "$state/rollback-attempted" ] && phase=third
-          sb=$(od -An -tu1 -j4 -N1 /sys/firmware/efi/efivars/SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c 2>/dev/null || echo missing)
-          sm=$(od -An -tu1 -j4 -N1 /sys/firmware/efi/efivars/SetupMode-8be4df61-93ca-11d2-aa0d-00e098032b8c 2>/dev/null || echo missing)
-          mok_hash=$(sha256sum /sys/firmware/efi/efivars/MokListRT-605dab50-e046-4300-abb6-3dd810dd8b23 2>/dev/null | awk '{print $1}')
-          [ -n "$mok_hash" ] || mok_hash=missing
-          kernel=$(uname -r)
-          boot_id=$(cat /proc/sys/kernel/random/boot_id)
-          lockdown=$(cat /sys/kernel/security/lockdown 2>/dev/null || echo unavailable)
-          digest=$(bootc status --json 2>/dev/null | python3 -c "import json,sys; print(json.load(sys.stdin)['status']['booted']['image']['imageDigest'])" 2>/dev/null || echo missing)
-          echo "GASLUX_BAZZITE_${phase^^}_SECUREBOOT=$(echo $sb)"
-          echo "GASLUX_BAZZITE_${phase^^}_SETUPMODE=$(echo $sm)"
-          echo "GASLUX_BAZZITE_${phase^^}_MOK_LIST_SHA256=$mok_hash"
-          echo "GASLUX_BAZZITE_${phase^^}_KERNEL=$kernel"
-          echo "GASLUX_BAZZITE_${phase^^}_BOOT_ID=$boot_id"
-          echo "GASLUX_BAZZITE_${phase^^}_LOCKDOWN=$lockdown"
-          echo "GASLUX_BAZZITE_${phase^^}_DIGEST=$digest"
-          if [ "$phase" = first ]; then
-            bootc status --json > "$state/status-first.json" 2>&1 || true
-            digest_b=$(cat /etc/gaslux-probe-digest-b)
-            if command -v nm-online >/dev/null 2>&1; then nm-online -q -s --timeout=180 || true; fi
-            if timeout 900 bootc switch --quiet "ghcr.io/ublue-os/bazzite@${digest_b}" > "$state/switch.txt" 2>&1; then
-              echo "GASLUX_BAZZITE_FIRST_SWITCH_RC=0"
-            else
-              echo "GASLUX_BAZZITE_FIRST_SWITCH_RC=$?"
-            fi
-            tr '\n' '|' < "$state/switch.txt" | cut -c1-1000 | sed 's/^/GASLUX_BAZZITE_FIRST_SWITCH_RESULT=/' || true
-            touch "$state/switch-attempted"
-          elif [ "$phase" = second ]; then
-            bootc status --json > "$state/status-second.json" 2>&1 || true
-            if bootc rollback > "$state/rollback.txt" 2>&1; then
-              echo "GASLUX_BAZZITE_SECOND_ROLLBACK_RC=0"
-            else
-              echo "GASLUX_BAZZITE_SECOND_ROLLBACK_RC=$?"
-            fi
-            tr '\n' '|' < "$state/rollback.txt" | cut -c1-1000 | sed 's/^/GASLUX_BAZZITE_SECOND_ROLLBACK_RESULT=/' || true
-            touch "$state/rollback-attempted"
-          else
-            bootc status --json > "$state/status-third.json" 2>&1 || true
-          fi
-          echo "GASLUX_BAZZITE_${phase^^}_RC=0"
-          sync
-          systemctl poweroff -f
-          PROBE
-          cat > "$work/probe/gaslux-probe.service" <<'UNIT'
-          [Unit]
-          Description=Gaslux Bazzite Secure Boot probe
-          After=network-online.target
-          Wants=network-online.target
-          [Service]
-          Type=oneshot
-          ExecStart=/bin/bash /etc/gaslux-probe.sh
-          TimeoutStartSec=1200
-          [Install]
-          WantedBy=multi-user.target
-          UNIT
+          # Install root serial autologin into every deployed OSTree /etc tree.
+          # The disposable lab console uses it for all Secure Boot boots.
           mapfile -t deploys < <(sudo find "$work/target/ostree/deploy" -maxdepth 5 -type d -name etc 2>/dev/null | while read -r u; do d="$(dirname "$u")"; [ -d "$d" ] && echo "$d"; done | sort -u)
           if [ "${#deploys[@]}" -eq 0 ]; then
             echo 'No OSTree deployment etc directory found' >&2
             cat "$EVIDENCE_DIR/ostree-layout.txt" >&2 || true
             exit 1
           fi
-          etc_dir="$(sudo find "$work/target/ostree/deploy" -maxdepth 4 -type d -name etc | head -n1)"
-          test -n "$etc_dir"
-          sudo mkdir -p "$etc_dir/systemd/system/serial-getty@ttyS0.service.d"
-          sudo tee "$etc_dir/systemd/system/serial-getty@ttyS0.service.d/autologin.conf" >/dev/null <<'EOF'
-          [Service]
-          ExecStart=
-          ExecStart=-/sbin/agetty --autologin root --noclear %I 115200,38400,9600 vt102
-          EOF
           sudo sync
           for dep in "${deploys[@]}"; do
             # Deployment trees are read-only after bootc; mount was remounted rw above.
             sudo btrfs property get -ts "$dep" ro > "$EVIDENCE_DIR/deploy-ro-before.txt" 2>&1 || true
             sudo chattr -R -i "$dep" 2>/dev/null || true
-            sudo install -d -m 0755 "$dep/etc/systemd/system/multi-user.target.wants"
-            sudo install -m 0755 "$work/probe/gaslux-probe.sh" "$dep/etc/gaslux-probe.sh"
-            printf '%s\n' "$VERIFIED_DIGEST_B" | sudo tee "$dep/etc/gaslux-probe-digest-b" >/dev/null
-            sudo chmod 0644 "$dep/etc/gaslux-probe-digest-b"
-            sudo install -m 0644 "$work/probe/gaslux-probe.service" "$dep/etc/systemd/system/gaslux-probe.service"
+            sudo install -d -m 0755 "$dep/etc/systemd/system/serial-getty@ttyS0.service.d"
+            sudo tee "$dep/etc/systemd/system/serial-getty@ttyS0.service.d/autologin.conf" >/dev/null <<'EOF'
+          [Service]
+          ExecStart=
+          ExecStart=-/sbin/agetty --autologin root --noclear %I 115200,38400,9600 vt102
+          EOF
             sudo btrfs property get -ts "$dep" ro > "$EVIDENCE_DIR/deploy-ro-after.txt" 2>&1 || true
           done
 
@@ -621,7 +550,7 @@ jobs:
                   self.buf = bytearray()
                   self.proc = subprocess.Popen([
                       "qemu-system-x86_64", "-machine", "q35,smm=on", "-accel", accel, "-cpu", cpu,
-                      "-smp", "4", "-m", "8192", "-display", "none", "-monitor", "none", "-no-reboot",
+                      "-smp", "4", "-m", "8192", "-display", "none", "-monitor", "none",
                       "-netdev", "user,id=net0", "-device", "virtio-net-pci,netdev=net0",
                       "-global", "driver=cfi.pflash01,property=secure,value=on",
                       "-drive", "if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.secboot.fd",
@@ -702,7 +631,7 @@ jobs:
           # Boot 1: verify Secure Boot A, then switch to digest B and power off.
           c1 = Console(ev / "first-boot.serial.log")
           try:
-              c1.read_until([b"# "], 420)
+              c1.read_until([b"# "], 900)
               c1.buf.clear(); c1.send(query_status_cmd("FIRST"))
               c1.read_until([b"GASLUX_BAZZITE_FIRST_RC=0"], 120)
               c1.buf.clear()
