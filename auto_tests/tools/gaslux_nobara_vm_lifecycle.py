@@ -1435,12 +1435,264 @@ def run_lifecycle(iso_path: Path, expected_sha256: str, evidence_dir: Path) -> d
         shutil.rmtree(work, ignore_errors=True)
 
 
+def _extract_iso_file_with_xorriso(iso_path: Path, iso_member: str, dest: Path) -> None:
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    _run(["xorriso", "-osirrox", "on", "-indev", str(iso_path), "-extract", iso_member, str(dest)])
+    if not dest.is_file() or dest.stat().st_size == 0:
+        _die(f"Failed to extract {iso_member} from {iso_path}")
+
+
+def run_bios_lifecycle(iso_path: Path, expected_sha256: str, evidence_dir: Path) -> dict:
+    """Disposable SeaBIOS/MBR lifecycle for pinned Nobara 44 ISO (lab only)."""
+    import re as _re
+
+    tools_dir = str(Path(__file__).resolve().parent)
+    if tools_dir not in sys.path:
+        sys.path.insert(0, tools_dir)
+    from gaslux_bios_mbr_lab_common import (
+        create_disposable_bios_target,
+        verify_host_windows_bios_baseline,
+    )
+
+    actual_sha = _sha256_file(iso_path)
+    if actual_sha != expected_sha256 or iso_path.stat().st_size != NOBARA_PINNED_SIZE_BYTES:
+        _die(f"Nobara ISO mismatch: {actual_sha} / {iso_path.stat().st_size}")
+
+    kvm_ok = os.access("/dev/kvm", os.R_OK | os.W_OK)
+    accel = "kvm" if kvm_ok else "tcg,thread=multi"
+    cpu = "host" if kvm_ok else "max"
+    work = Path(tempfile.mkdtemp(prefix="gaslux-nobara-bios-lifecycle-"))
+    evidence_dir.mkdir(parents=True, exist_ok=True)
+    results: dict = {
+        "distributionId": "nobara",
+        "firmware": "bios",
+        "partitionStyle": "mbr",
+        "isoSha256": actual_sha,
+        "kvmAccelerated": kvm_ok,
+        "phases": {},
+    }
+
+    try:
+        password_hash = _crypt_sha512(TEST_PASSWORD_PLAIN)
+        disk_info = create_disposable_bios_target(
+            work,
+            dist_id="nobara",
+            iso_sha256=actual_sha,
+            root_label="GASLUX_NOBARA",
+            run_id="nobara-bios-lab-run-01",
+            plan_id="n0" * 16,
+            disk_gib=32,
+        )
+        # Extract live kernel/initrd via xorriso (no loop mount required).
+        kernel_file = work / "vmlinuz"
+        initrd_file = work / "initrd.img"
+        _extract_iso_file_with_xorriso(iso_path, "/images/pxeboot/vmlinuz", kernel_file)
+        _extract_iso_file_with_xorriso(iso_path, "/images/pxeboot/initrd.img", initrd_file)
+
+        # Build FAT32 seed disk with assets/live, schemas, pydeps, plan, state, and BIOS phase1 script.
+        seed_img = work / "seed-bios.img"
+        _run(["truncate", "-s", "32M", str(seed_img)])
+        _run(["mkfs.vfat", "-F", "32", "-n", "GASLUXSEED", str(seed_img)])
+        _run(["mmd", "-i", str(seed_img), "::/live", "::/live/schemas", "::/live/pydeps", "::/scripts"])
+        for item in sorted(ASSETS_LIVE.iterdir()):
+            if item.is_file():
+                _run(["mcopy", "-i", str(seed_img), str(item), f"::/live/{item.name}"])
+        for schema_name in ("installation-plan.schema.json", "installation-state.schema.json"):
+            sp = REPO_ROOT / "schemas" / schema_name
+            if sp.is_file():
+                _run(["mcopy", "-i", str(seed_img), str(sp), f"::/live/schemas/{schema_name}"])
+        pydeps_dir = work / "pydeps"
+        pydeps_dir.mkdir(parents=True, exist_ok=True)
+        _run([sys.executable, "-m", "pip", "install", "--quiet", "--target", str(pydeps_dir), "jsonschema==4.17.3"])
+        for entry in sorted(pydeps_dir.iterdir()):
+            _run(["mcopy", "-s", "-i", str(seed_img), str(entry), "::/live/pydeps/"])
+
+        plan_json = work / "installation-plan.json"
+        state_json = work / "installation-state.json"
+        plan_json.write_text(json.dumps(disk_info["plan"], indent=2), encoding="utf-8")
+        state_json.write_text(json.dumps(disk_info["state"], indent=2), encoding="utf-8")
+        _run(["mcopy", "-i", str(seed_img), str(plan_json), "::/installation-plan.json"])
+        _run(["mcopy", "-i", str(seed_img), str(state_json), "::/installation-state.json"])
+
+        p1_script = work / "phase1-bios-install.sh"
+        p1_script.write_text(
+            "#!/usr/bin/env bash\n"
+            "set -Eeuo pipefail\n"
+            "mkdir -p /usr/local/lib/libertix /run/libertix /mnt/target\n"
+            "cp -rf /mnt/seed/live/* /usr/local/lib/libertix/\n"
+            "chmod +x /usr/local/lib/libertix/*.sh /usr/local/lib/libertix/*.py\n"
+            "export PYTHONPATH=\"/usr/local/lib/libertix/pydeps${PYTHONPATH:+:$PYTHONPATH}\"\n"
+            "export NOBARA_LIB_DIR=/usr/local/lib/libertix\n"
+            "export LIBERTIX_FIRMWARE_MODE=bios\n"
+            "export SECURE_BOOT_ENABLED=false\n"
+            "export GASLUX_EXPERIMENTAL_NOBARA_BACKEND=1\n"
+            "export GASLUX_NOBARA_LAB_VM_WRITE_OPT_IN=1\n"
+            "export INSTALLATION_PLAN_PATH=/mnt/seed/installation-plan.json\n"
+            "export INSTALLATION_STATE_PATH=/mnt/seed/installation-state.json\n"
+            f"export RECOVERY_RUN_ID='{disk_info['run_id']}'\n"
+            f"export EXPECTED_MBR_DISK_SIG='{disk_info['mbr_sig']}'\n"
+            f"export TARGET_DISK_SIZE_BYTES='{disk_info['disk_bytes']}'\n"
+            f"export TARGET_DISK_PARTITION_TABLE_ID='mbr:{disk_info['mbr_sig_hex']}'\n"
+            f"export WINDOWS_PARTITION_OFFSET_BYTES='{disk_info['win_off']}'\n"
+            f"export WINDOWS_BOOT_PARTITION_OFFSET_BYTES='{disk_info['win_off']}'\n"
+            f"export ISO_SHA256='{actual_sha}'\n"
+            "export GASLUX_ISO_SOURCE_OVERRIDE=/dev/disk/by-id/virtio-GASLUXISO\n"
+            "export MBR_BACKUP=/run/libertix/mbr-before-grub.bin\n"
+            f"export USERNAME='{TEST_USER}'\n"
+            f"export COMPUTER_NAME='{TEST_HOSTNAME}'\n"
+            f"export PASSWORD_HASH='{password_hash}'\n"
+            "export NEW_PART=\"$(blkid -L GASLUX_NOBARA)\"\n"
+            "export WINDOWS_PART=\"$(blkid -L Windows)\"\n"
+            "export WINDOWS_DISK=\"/dev/$(lsblk -dnro PKNAME \"$WINDOWS_PART\" | head -n1)\"\n"
+            "export DISK=\"$WINDOWS_DISK\"\n"
+            "mark() { echo \"STAGE: $1\"; }\n"
+            "die() { echo \"ERROR: $*\" >&2; exit 1; }\n"
+            "run_logged() { echo \"+ $*\"; \"$@\"; }\n"
+            "partition_number() { lsblk -dnro PARTN \"$1\"; }\n"
+            "windows_path_to_relative() { local p=\"${1#*:}\"; p=\"${p//\\\\//}\"; printf '%s\\n' \"${p#/}\"; }\n"
+            "start_installation_state_step() {\n"
+            "  python3 /usr/local/lib/libertix/libertix-installation-state.py start \"$INSTALLATION_STATE_PATH\" \"$1\"\n"
+            "}\n"
+            "complete_installation_state_step() {\n"
+            "  python3 /usr/local/lib/libertix/libertix-installation-state.py complete \"$INSTALLATION_STATE_PATH\" \"$1\"\n"
+            "}\n"
+            "source \"$NOBARA_LIB_DIR/libertix-storage-common.sh\"\n"
+            "source \"$NOBARA_LIB_DIR/libertix-rollback-common.sh\"\n"
+            "source \"$NOBARA_LIB_DIR/libertix-target-common.sh\"\n"
+            "source \"$NOBARA_LIB_DIR/gaslux-nobara-install.sh\"\n"
+            "mount \"$NEW_PART\" /mnt/target\n"
+            "set +e\n"
+            "( install_nobara_bios_mbr_target_and_bootloader_or_die )\n"
+            "rc=$?\n"
+            "set -e\n"
+            "if [ \"$rc\" -eq 0 ]; then\n"
+            "  mountpoint -q /mnt/target || mount \"$NEW_PART\" /mnt/target\n"
+            "  for mp in dev dev/pts proc sys run; do mountpoint -q \"/mnt/target/$mp\" || mount --bind \"/$mp\" \"/mnt/target/$mp\"; done\n"
+            "  sed -i 's/^GRUB_CMDLINE_LINUX=.*/GRUB_CMDLINE_LINUX=\"console=tty0 console=ttyS0,115200n8 systemd.wants=serial-getty@ttyS0.service\"/' /mnt/target/etc/default/grub || true\n"
+            "  grep -q '^GRUB_TERMINAL=' /mnt/target/etc/default/grub || echo 'GRUB_TERMINAL=\"console serial\"' >> /mnt/target/etc/default/grub\n"
+            "  grep -q '^GRUB_SERIAL_COMMAND=' /mnt/target/etc/default/grub || echo 'GRUB_SERIAL_COMMAND=\"serial --speed=115200 --unit=0 --word=8 --parity=no --stop=1\"' >> /mnt/target/etc/default/grub\n"
+            "  chroot /mnt/target /usr/sbin/grub2-mkconfig -o /boot/grub2/grub.cfg\n"
+            "  chroot /mnt/target systemctl enable serial-getty@ttyS0.service || true\n"
+            "  sync\n"
+            "  echo \"GASLUX_RECEIPT_INSTALL_ROOT_UUID=$(blkid -p -s UUID -o value \"$NEW_PART\" | tr '[:upper:]' '[:lower:]')\"\n"
+            "fi\n"
+            "echo \"GASLUX_RECEIPT_INSTALL_RC=$rc\"\n"
+            "exit \"$rc\"\n",
+            encoding="utf-8",
+        )
+        _run(["mcopy", "-i", str(seed_img), str(p1_script), "::/scripts/phase1-bios-install.sh"])
+
+        # Phase 1: SeaBIOS direct live kernel boot + native Nobara BIOS/MBR installation
+        p1_cmd = [
+            "qemu-system-x86_64", "-machine", "q35", "-accel", accel, "-cpu", cpu,
+            "-smp", "4" if kvm_ok else "2", "-m", "13312" if kvm_ok else "6144",
+            "-display", "none", "-monitor", "none", "-no-reboot",
+            "-netdev", "user,id=net0", "-device", "virtio-net-pci,netdev=net0",
+            "-kernel", str(kernel_file), "-initrd", str(initrd_file),
+            "-append", (
+                "root=live:LABEL=Nobara-44 rd.live.image ro console=tty0 "
+                "console=ttyS0,115200n8 systemd.log_target=console "
+                "systemd.unit=multi-user.target systemd.wants=serial-getty@ttyS0.service"
+            ),
+            "-drive", f"if=none,id=targetdisk,file={disk_info['qcow2']},format=qcow2",
+            "-device", "virtio-blk-pci,drive=targetdisk,bootindex=3",
+            "-drive", f"if=none,id=labiso,file={iso_path},format=raw,readonly=on",
+            "-device", "virtio-blk-pci,drive=labiso,bootindex=2,serial=GASLUXISO",
+            "-drive", f"if=none,id=seeddisk,file={seed_img},format=raw,readonly=on",
+            "-device", "virtio-blk-pci,drive=seeddisk",
+            "-serial", "stdio",
+        ]
+        p1_log = evidence_dir / "phase1-bios-install.serial.log"
+        c1 = SerialConsole(p1_cmd, p1_log)
+        try:
+            c1.read_until([b"localhost-live login:"], timeout_s=300 if kvm_ok else 600)
+            c1.sendline("liveuser")
+            c1.read_until([b"$ ", b"# ", b"Password:"], timeout_s=30)
+            c1.clear_buf()
+            c1.sendline("sudo -i")
+            c1.read_until([b"# "], timeout_s=30)
+            c1.clear_buf()
+            c1.sendline("mkdir -p /mnt/seed && mount -o ro LABEL=GASLUXSEED /mnt/seed && bash /mnt/seed/scripts/phase1-bios-install.sh")
+            c1.read_until([b"\nGASLUX_RECEIPT_INSTALL_RC=0", b"\nGASLUX_RECEIPT_INSTALL_RC=1"], timeout_s=1200)
+            time.sleep(2)
+            c1.sendline("sync && poweroff")
+            c1.wait_exit(timeout_s=120)
+        finally:
+            c1.close()
+        install_rec = parse_phase_receipt(p1_log.read_text(errors="replace"), "INSTALL", required_rc="0")
+        results["phases"]["install"] = {"status": "PASS", "rootUuid": install_rec.get("ROOT_UUID")}
+
+        # Phase 2: pure ISO-free, kernel-free, OVMF-free SeaBIOS boot from installed MBR disk
+        p2_cmd = [
+            "qemu-system-x86_64", "-machine", "q35", "-accel", accel, "-cpu", cpu,
+            "-smp", "4" if kvm_ok else "2", "-m", "4096", "-display", "none", "-monitor", "none", "-no-reboot",
+            "-netdev", "user,id=net0", "-device", "virtio-net-pci,netdev=net0",
+            "-drive", f"if=none,id=targetdisk,file={disk_info['qcow2']},format=qcow2",
+            "-device", "virtio-blk-pci,drive=targetdisk,bootindex=1",
+            "-serial", "stdio",
+        ]
+        p2_log = evidence_dir / "phase2-bios-first-boot.serial.log"
+        c2 = SerialConsole(p2_cmd, p2_log)
+        try:
+            c2.read_until([b"login:"], timeout_s=240 if kvm_ok else 480)
+            c2.sendline(TEST_USER)
+            c2.read_until([b"Password:"], timeout_s=30)
+            c2.sendline(TEST_PASSWORD_PLAIN)
+            c2.read_until([b"$ ", b"# "], timeout_s=30)
+            c2.clear_buf()
+            c2.sendline(
+                "test ! -d /sys/firmware/efi && echo GASLUX_RECEIPT_FIRST_BOOT_FW=bios || echo GASLUX_RECEIPT_FIRST_BOOT_FW=uefi; "
+                "echo \"GASLUX_RECEIPT_FIRST_BOOT_OS_ID=$(awk -F= '$1==\"ID\"{gsub(/\"/,\"\",$2);print $2}' /etc/os-release)\"; "
+                "echo \"GASLUX_RECEIPT_FIRST_BOOT_KERNEL=$(uname -r)\"; "
+                "echo \"GASLUX_RECEIPT_FIRST_BOOT_ROOT_SRC=$(findmnt -n -o SOURCE /)\"; "
+                "echo \"GASLUX_RECEIPT_FIRST_BOOT_ROOT_FSTYPE=$(findmnt -n -o FSTYPE /)\"; "
+                "echo \"GASLUX_RECEIPT_FIRST_BOOT_ROOT_UUID=$(findmnt -n -o UUID /)\"; "
+                "echo \"GASLUX_RECEIPT_FIRST_BOOT_BOOT_ID=$(cat /proc/sys/kernel/random/boot_id)\"; "
+                "test -f /boot/grub2/grub.cfg && test ! -d /sys/firmware/efi && echo GASLUX_RECEIPT_FIRST_BOOT_RC=0"
+            )
+            c2.read_until([b"\nGASLUX_RECEIPT_FIRST_BOOT_RC=0"], timeout_s=60)
+            time.sleep(1)
+            c2.sendline("sudo poweroff")
+            c2.wait_exit(timeout_s=120)
+        finally:
+            c2.close()
+        fb = parse_phase_receipt(p2_log.read_text(errors="replace"), "FIRST_BOOT", required_rc="0")
+        if fb.get("FW") != "bios" or fb.get("ROOT_FSTYPE") != "ext4":
+            _die(f"Nobara FIRST_BOOT BIOS check failed: {fb!r}")
+        if fb.get("ROOT_UUID") != disk_info["root_uuid"]:
+            _die(f"Nobara FIRST_BOOT ROOT_UUID mismatch: {fb!r}")
+        if not _re.fullmatch(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", fb.get("BOOT_ID", "")):
+            _die(f"Nobara FIRST_BOOT invalid BOOT_ID: {fb!r}")
+        results["phases"]["firstBoot"] = {
+            "status": "PASS",
+            "firmware": fb["FW"],
+            "osId": fb.get("OS_ID"),
+            "kernel": fb.get("KERNEL"),
+            "bootId": fb["BOOT_ID"],
+        }
+        results["hostWindowsBaseline"] = verify_host_windows_bios_baseline(work, disk_info)
+        results["status"] = "PASS"
+    except Exception as exc:
+        results["status"] = "FAIL"
+        results["error"] = str(exc)
+        raise
+    finally:
+        (evidence_dir / "bios-lifecycle-summary.json").write_text(json.dumps(results, indent=2), encoding="utf-8")
+        shutil.rmtree(work, ignore_errors=True)
+    return results
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Nobara 44 disposable QEMU/KVM lifecycle harness")
     parser.add_argument("--iso", type=Path, required=True)
     parser.add_argument("--sha256", required=True)
     parser.add_argument("--evidence-dir", type=Path, required=True)
+    parser.add_argument("--firmware", choices=("uefi", "bios"), default="uefi")
     args = parser.parse_args()
+    if args.firmware == "bios":
+        report = run_bios_lifecycle(args.iso, args.sha256, args.evidence_dir)
+        print(json.dumps(report, indent=2))
+        return 0 if report.get("status") == "PASS" else 1
     report = run_lifecycle(args.iso, args.sha256, args.evidence_dir)
     print(json.dumps(report, indent=2))
     phases = report.get("phases", {})
