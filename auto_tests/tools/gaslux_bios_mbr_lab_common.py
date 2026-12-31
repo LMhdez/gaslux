@@ -581,25 +581,54 @@ def verify_post_uninstall_mbr_bytes(
     return checks
 
 
-def require_positive_rollback_restored(rollback_serial_text: str) -> None:
-    """BIOS-781-19: enforce strict positive ROLLBACK_STATUS=RESTORED before any uninstall mutation.
+def require_positive_rollback_restored(
+    rollback_serial_text: str,
+    *,
+    allowed_modes: tuple[str, ...] = ("mbr-and-gap",),
+) -> str:
+    """BIOS-781-19/20: enforce authoritative ROLLBACK_STATUS=RESTORED mode=<mode> contract.
 
-    Rejects NOT_REQUIRED, missing, empty, contradictory, or unexpected status values.
+    Matches assets/live/libertix-rollback-common.sh:
+      - ROLLBACK_STATUS=RESTORED mode=mbr-and-gap
+      - ROLLBACK_STATUS=RESTORED mode=legacy-mbr-only
+    Rejects NOT_REQUIRED, RECOVERY_REQUIRED, missing, bare status without mode=,
+    disallowed/unknown modes, or contradictory multiple status/mode lines.
     """
-    statuses = re.findall(r"(?m)^ROLLBACK_STATUS=([A-Z0-9_]+)\r?$", rollback_serial_text)
-    if not statuses:
+    matches = re.findall(
+        r"(?m)^ROLLBACK_STATUS=([A-Z0-9_]+)(?:[ \t]+([^\r\n]*))?\r?$",
+        rollback_serial_text,
+    )
+    if not matches:
         raise RuntimeError(
-            "BIOS-781-19: explicit ROLLBACK_STATUS=RESTORED required before authorizing uninstall"
+            "BIOS-781-19/20: explicit ROLLBACK_STATUS=RESTORED mode=... required before authorizing uninstall"
         )
-    if any(s == "NOT_REQUIRED" for s in statuses):
+    if any(status == "NOT_REQUIRED" for status, _detail in matches):
         raise RuntimeError(
-            "BIOS-781-16/19: ROLLBACK_STATUS=NOT_REQUIRED rejected when restoration is expected"
+            "BIOS-781-16/19/20: ROLLBACK_STATUS=NOT_REQUIRED rejected when restoration is expected"
         )
-    unique = set(statuses)
-    if unique != {"RESTORED"}:
+    non_restored = [(s, d) for s, d in matches if s != "RESTORED"]
+    if non_restored:
         raise RuntimeError(
-            f"BIOS-781-19: contradictory or non-RESTORED rollback statuses rejected: {sorted(unique)!r}"
+            f"BIOS-781-19/20: contradictory or non-RESTORED rollback statuses rejected: {non_restored!r}"
         )
+    modes: set[str] = set()
+    for _status, detail in matches:
+        m = re.fullmatch(r"mode=([a-z0-9-]+)", detail.strip())
+        if not m:
+            raise RuntimeError(
+                f"BIOS-781-20: ROLLBACK_STATUS=RESTORED requires exact 'mode=<mode>', got {detail!r}"
+            )
+        mode = m.group(1)
+        if mode not in allowed_modes:
+            raise RuntimeError(
+                f"BIOS-781-20: ROLLBACK_STATUS=RESTORED mode={mode!r} not in allowed modes {allowed_modes!r}"
+            )
+        modes.add(mode)
+    if len(modes) != 1:
+        raise RuntimeError(
+            f"BIOS-781-20: contradictory rollback restore modes rejected: {sorted(modes)!r}"
+        )
+    return next(iter(modes))
 
 
 def validate_rollback_and_uninstall_evidence(
@@ -608,9 +637,10 @@ def validate_rollback_and_uninstall_evidence(
     rollback_ok: bool,
     uninstall_ok: bool,
     mbr_gap_restored: bool,
+    allowed_modes: tuple[str, ...] = ("mbr-and-gap",),
 ) -> dict[str, str]:
-    """Enforce BIOS-781-16/17/19: require explicit RESTORED, verified bytes, and independent uninstall."""
-    require_positive_rollback_restored(rollback_serial_text)
+    """Enforce BIOS-781-16/17/19/20: require explicit RESTORED mode, verified bytes, and independent uninstall."""
+    mode = require_positive_rollback_restored(rollback_serial_text, allowed_modes=allowed_modes)
     if not rollback_ok:
         raise RuntimeError("BIOS-781-16: bootloader rollback did not succeed")
     if not mbr_gap_restored:
@@ -619,7 +649,7 @@ def validate_rollback_and_uninstall_evidence(
         raise RuntimeError(
             "BIOS-781-16: rollback alone cannot certify Linux uninstall; uninstall phase did not pass"
         )
-    return {"rollback": "PASS", "uninstall": "PASS", "mbrGapVerified": "PASS"}
+    return {"rollback": "PASS", "rollbackMode": mode, "uninstall": "PASS", "mbrGapVerified": "PASS"}
 
 
 def build_bios_rollback_script(

@@ -1076,12 +1076,12 @@ class PopOsExecutionPathTests(unittest.TestCase):
                 )
         with self.assertRaises(RuntimeError):
             validate_rollback_and_uninstall_evidence(
-                "ROLLBACK_STATUS=RESTORED\n",
+                "ROLLBACK_STATUS=RESTORED mode=mbr-and-gap\n",
                 rollback_ok=True, uninstall_ok=False, mbr_gap_restored=True,
             )
         with self.assertRaises(RuntimeError):
             validate_rollback_and_uninstall_evidence(
-                "ROLLBACK_STATUS=RESTORED\n",
+                "ROLLBACK_STATUS=RESTORED mode=mbr-and-gap\n",
                 rollback_ok=True, uninstall_ok=True, mbr_gap_restored=False,
             )
 
@@ -1129,10 +1129,10 @@ class PopOsExecutionPathTests(unittest.TestCase):
             self.assertTrue(all(verify_post_uninstall_mbr_bytes(raw, expected, removed_part_num=3).values()))
             self.assertEqual(
                 validate_rollback_and_uninstall_evidence(
-                    "ROLLBACK_STATUS=RESTORED\n",
+                    "ROLLBACK_STATUS=RESTORED mode=mbr-and-gap\n",
                     rollback_ok=True, uninstall_ok=True, mbr_gap_restored=True,
                 ),
-                {"rollback": "PASS", "uninstall": "PASS", "mbrGapVerified": "PASS"},
+                {"rollback": "PASS", "rollbackMode": "mbr-and-gap", "uninstall": "PASS", "mbrGapVerified": "PASS"},
             )
 
             # Negative controls on post-uninstall disk: ANY single-byte mutation outside entry 3 must FAIL.
@@ -1241,15 +1241,72 @@ class PopOsExecutionPathTests(unittest.TestCase):
             verify_post_uninstall_mbr_bytes,
         )
 
-        # Strict positive RESTORED gate negative controls
-        require_positive_rollback_restored("prefix\nROLLBACK_STATUS=RESTORED\nGASLUX_RECEIPT_ROLLBACK_RC=0\n")
+        # Authoritative producer contract: assets/live/libertix-rollback-common.sh emits
+        #   ROLLBACK_STATUS=RESTORED mode=mbr-and-gap
+        #   ROLLBACK_STATUS=RESTORED mode=legacy-mbr-only
+        self.assertEqual(
+            require_positive_rollback_restored(
+                "prefix\nROLLBACK_STATUS=RESTORED mode=mbr-and-gap\nGASLUX_RECEIPT_ROLLBACK_RC=0\n"
+            ),
+            "mbr-and-gap",
+        )
+        self.assertEqual(
+            require_positive_rollback_restored(
+                "ROLLBACK_STATUS=RESTORED mode=legacy-mbr-only\n",
+                allowed_modes=("legacy-mbr-only",),
+            ),
+            "legacy-mbr-only",
+        )
+        # Execute the REAL producer function (restore_pre_grub_mbr_best_effort) with mocked
+        # durable-load/restore boundaries so consumer tests parse actual producer output.
+        rollback_sh_path = LIVE_DIR / "libertix-rollback-common.sh"
+        with tempfile.TemporaryDirectory() as prod_td:
+            gap_dir = Path(prod_td) / "gap"
+            gap_dir.mkdir()
+            (gap_dir / "mbr-and-gap-before-grub.bin").write_bytes(b"\x00" * 512)
+            for mode_name, should_accept in (
+                ("mbr-and-gap", True),
+                ("legacy-mbr-only", False),
+            ):
+                with self.subTest(producer_mode=mode_name):
+                    prod_res = subprocess.run(
+                        [
+                            "bash", "-c",
+                            f'source "{rollback_sh_path}"\n'
+                            f'LIBERTIX_FIRMWARE_MODE=bios\n'
+                            f'BOOTLOADER_WRITE_STARTED=true\n'
+                            f'MBR_BACKUP_MODE="{mode_name}"\n'
+                            f'MBR_BACKUP="{prod_td}/fake-mbr.bin"\n'
+                            f'MBR_GAP_BACKUP_DIR="{gap_dir}"\n'
+                            f'TARGET_DISK="{prod_td}/fake-disk.raw"\n'
+                            f'WINDOWS_DISK="{prod_td}/fake-disk.raw"\n'
+                            f'load_bios_mbr_backup_for_rollback() {{ return 0; }}\n'
+                            f'gaslux_restore_mbr_and_gap() {{ return 0; }}\n'
+                            f'gaslux_restore_mbr_bootcode_440() {{ return 0; }}\n'
+                            f'run_logged() {{ "$@"; }}\n'
+                            f'restore_pre_grub_mbr_best_effort\n',
+                        ],
+                        capture_output=True, text=True, check=False,
+                    )
+                    combined = prod_res.stdout + "\n" + prod_res.stderr
+                    self.assertEqual(prod_res.returncode, 0, combined)
+                    if should_accept:
+                        self.assertEqual(require_positive_rollback_restored(combined), mode_name)
+                    else:
+                        with self.assertRaises(RuntimeError):
+                            require_positive_rollback_restored(combined)
+
         for bad in (
             "",
             "GASLUX_RECEIPT_ROLLBACK_RC=0\n",
-            "ROLLBACK_STATUS=NOT_REQUIRED\n",
-            "ROLLBACK_STATUS=RESTORED\nROLLBACK_STATUS=NOT_REQUIRED\n",
-            "ROLLBACK_STATUS=RESTORED\nROLLBACK_STATUS=FAILED\n",
-            "ROLLBACK_STATUS=PARTIAL\n",
+            "ROLLBACK_STATUS=RESTORED\n",
+            "ROLLBACK_STATUS=RESTORED mode=unknown\n",
+            "ROLLBACK_STATUS=NOT_REQUIRED reason=unarmed_transaction\n",
+            "ROLLBACK_STATUS=RECOVERY_REQUIRED reason=gap_restore_failed\n",
+            "ROLLBACK_STATUS=RESTORED mode=mbr-and-gap\nROLLBACK_STATUS=NOT_REQUIRED reason=unarmed_transaction\n",
+            "ROLLBACK_STATUS=RESTORED mode=mbr-and-gap\nROLLBACK_STATUS=RECOVERY_REQUIRED reason=gap_restore_failed\n",
+            "ROLLBACK_STATUS=RESTORED mode=mbr-and-gap\nROLLBACK_STATUS=RESTORED mode=legacy-mbr-only\n",
+            "ROLLBACK_STATUS=PARTIAL mode=mbr-and-gap\n",
         ):
             with self.subTest(bad_status=bad), self.assertRaises(RuntimeError):
                 require_positive_rollback_restored(bad)
