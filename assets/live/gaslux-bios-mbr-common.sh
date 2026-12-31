@@ -1,10 +1,15 @@
 #!/bin/bash
 # Shared fail-closed BIOS/MBR helpers for Gaslux native Linux backends.
 #
-# Reuses the existing Gaslux BIOS/MBR contract (msdos partition table, no ESP,
-# no efibootmgr, GRUB i386-pc, ownership-bound MBR backup/restore).
-# Keeps the 446-byte boot code separate from the 64-byte partition table so
-# rollback/uninstall never overwrites unrelated partition entries.
+# Reuses the existing durable Gaslux BIOS/MBR recovery contract:
+# - Durable backup lives on the Windows recovery root via
+#   prepare_bios_mbr_backup_or_die / load_bios_mbr_backup_for_rollback
+#   (assets/live/libertix-live-context.sh). Never uses /run/ as sole storage.
+# - Restores ONLY the 440-byte MBR bootstrap code (offsets 0..439), preserving
+#   the Windows NT disk signature (440..443), reserved bytes (444..445),
+#   partition table (446..509), and boot signature (510..511).
+# - Never deletes recovery evidence before independent restoration verification.
+# - Never accepts mutable firmware-detection environment overrides.
 
 if [ -n "${_GASLUX_BIOS_MBR_COMMON_LOADED:-}" ]; then
     return 0 2>/dev/null || exit 0
@@ -20,21 +25,26 @@ _gaslux_bios_die() {
 }
 
 gaslux_bios_verify_host_not_uefi_or_die() {
-    local efi_dir="${GASLUX_EFIVARS_PATH:-/sys/firmware/efi/efivars}"
-    if [ -d "$efi_dir" ]; then
-        _gaslux_bios_die "BIOS/MBR backend refused: host booted in UEFI mode ($efi_dir present)"
+    if [ -d /sys/firmware/efi/efivars ] || [ -d /sys/firmware/efi ]; then
+        _gaslux_bios_die "BIOS/MBR backend refused: host booted in UEFI mode (/sys/firmware/efi present)"
     fi
 }
 
 gaslux_bios_verify_mbr_disk_or_die() {
     local disk="$1"
     local expected_sig="${2:-}"
-    local table sector_size actual_sig primary_count
+    local expected_size_bytes="${3:-}"
+    local table sector_size actual_sig actual_size primary_count first_start
 
-    [ -n "$disk" ] && [ -b "$disk" ] || _gaslux_bios_die "BIOS/MBR target disk is missing or not a block device: ${disk:-<empty>}"
+    [ -n "$disk" ] && [ -b "$disk" ] || \
+        _gaslux_bios_die "BIOS/MBR target disk is missing or not a block device: ${disk:-<empty>}"
+
+    [ -n "$expected_sig" ] || \
+        _gaslux_bios_die "BIOS/MBR target verification requires an immutable expected MBR disk signature"
 
     table="$(parted -sm "$disk" print 2>/dev/null | awk -F: 'NR == 2 { print tolower($6); exit }')"
-    [ "$table" = "msdos" ] || _gaslux_bios_die "BIOS/MBR requires msdos partition table on $disk, got ${table:-unknown}"
+    [ "$table" = "msdos" ] || \
+        _gaslux_bios_die "BIOS/MBR requires msdos partition table on $disk, got ${table:-unknown}"
 
     sector_size="$(blockdev --getss "$disk" 2>/dev/null || echo 0)"
     case "$sector_size" in
@@ -42,87 +52,88 @@ gaslux_bios_verify_mbr_disk_or_die() {
         *) _gaslux_bios_die "Unsupported logical sector size $sector_size on $disk (expected 512 or 4096)" ;;
     esac
 
-    if [ -n "$expected_sig" ]; then
-        actual_sig="$(sfdisk --disk-id "$disk" 2>/dev/null | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]')"
-        expected_sig="$(printf '%s' "$expected_sig" | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]')"
-        [ -n "$actual_sig" ] && [ "$actual_sig" = "$expected_sig" ] || \
-            _gaslux_bios_die "MBR disk signature mismatch on $disk: expected=$expected_sig actual=${actual_sig:-unknown}"
+    actual_sig="$(sfdisk --disk-id "$disk" 2>/dev/null | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]')"
+    expected_sig="$(printf '%s' "$expected_sig" | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]')"
+    case "$expected_sig" in
+        0x[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]) ;;
+        *) _gaslux_bios_die "Malformed expected MBR disk signature: $expected_sig (expected 0xXXXXXXXX)" ;;
+    esac
+    [ -n "$actual_sig" ] && [ "$actual_sig" = "$expected_sig" ] || \
+        _gaslux_bios_die "MBR disk signature mismatch on $disk: expected=$expected_sig actual=${actual_sig:-unknown}"
+
+    if [ -n "$expected_size_bytes" ]; then
+        actual_size="$(blockdev --getsize64 "$disk" 2>/dev/null || echo 0)"
+        [ "$actual_size" = "$expected_size_bytes" ] || \
+            _gaslux_bios_die "Disk size mismatch on $disk: expected=$expected_size_bytes actual=$actual_size"
     fi
 
     primary_count="$(parted -sm "$disk" print 2>/dev/null | awk -F: 'NR > 2 && $1 ~ /^[1-4]$/ { c++ } END { print c + 0 }')"
     [ "$primary_count" -ge 1 ] && [ "$primary_count" -le 4 ] || \
         _gaslux_bios_die "Invalid MBR primary partition count ($primary_count) on $disk"
+
+    # Verify a non-overlapping post-MBR embedding gap exists before grub-install i386-pc.
+    first_start="$(parted -sm "$disk" unit s print 2>/dev/null | awk -F: 'NR > 2 && $1 ~ /^[0-9]+$/ { s=$2; sub(/s$/, "", s); if (min == "" || s + 0 < min) min = s + 0 } END { print min }')"
+    [ -n "$first_start" ] && [ "$first_start" -ge 64 ] || \
+        _gaslux_bios_die "Insufficient post-MBR embedding gap on $disk (first partition starts at sector ${first_start:-unknown})"
 }
 
-gaslux_bios_backup_mbr_or_die() {
-    local disk="$1"
-    local backup_dir="$2"
-    local run_id="$3"
-    local mbr_bin="$backup_dir/mbr-before-grub.bin"
-    local sfdisk_dump="$backup_dir/sfdisk-before-grub.dump"
-    local owner_file="$backup_dir/.gaslux-bios-owner"
-    local mbr_sha
+gaslux_bios_verify_target_mount_or_die() {
+    local target_root="$1"
+    local expected_part="$2"
+    local actual_src expected_real actual_real
 
-    [ -n "$run_id" ] || _gaslux_bios_die "MBR backup requires a non-empty recovery run ID"
-    [ -n "$backup_dir" ] || _gaslux_bios_die "MBR backup directory is required"
-    [ ! -L "$backup_dir" ] || _gaslux_bios_die "Refusing MBR backup into symlink directory: $backup_dir"
-    mkdir -p "$backup_dir"
-    chmod 0700 "$backup_dir"
-
-    [ ! -L "$mbr_bin" ] || _gaslux_bios_die "Refusing MBR backup overwrite of symlink: $mbr_bin"
-    [ ! -L "$sfdisk_dump" ] || _gaslux_bios_die "Refusing sfdisk dump overwrite of symlink: $sfdisk_dump"
-    [ ! -L "$owner_file" ] || _gaslux_bios_die "Refusing owner marker overwrite of symlink: $owner_file"
-
-    dd if="$disk" of="$mbr_bin" bs=512 count=1 conv=fsync status=none || \
-        _gaslux_bios_die "Failed to back up 512-byte MBR from $disk"
-    [ "$(stat -c '%s' "$mbr_bin" 2>/dev/null || echo 0)" -eq 512 ] || \
-        _gaslux_bios_die "MBR backup is not exactly 512 bytes: $mbr_bin"
-
-    sfdisk -d "$disk" > "$sfdisk_dump" || \
-        _gaslux_bios_die "Failed to capture sfdisk partition dump from $disk"
-    mbr_sha="$(sha256sum -- "$mbr_bin" | awk '{print $1}')"
-    printf '%s\n%s\n%s\n' "$run_id" "$mbr_sha" "$disk" > "$owner_file"
-    chmod 0600 "$mbr_bin" "$sfdisk_dump" "$owner_file"
-    sync
+    [ -n "$target_root" ] && [ -d "$target_root" ] && [ ! -L "$target_root" ] || \
+        _gaslux_bios_die "Target mount root must be a real non-symlink directory: ${target_root:-<empty>}"
+    [ -n "$expected_part" ] && [ -b "$expected_part" ] || \
+        _gaslux_bios_die "Expected target root partition is not a block device: ${expected_part:-<empty>}"
+    actual_src="$(findmnt -rn -M "$target_root" -o SOURCE 2>/dev/null | head -n1 || true)"
+    [ -n "$actual_src" ] || _gaslux_bios_die "Target root $target_root is not mounted"
+    expected_real="$(readlink -f "$expected_part" 2>/dev/null || echo "$expected_part")"
+    actual_real="$(readlink -f "$actual_src" 2>/dev/null || echo "$actual_src")"
+    [ "$actual_real" = "$expected_real" ] || \
+        _gaslux_bios_die "Target mount ownership mismatch on $target_root: expected=$expected_real actual=$actual_real"
 }
 
-gaslux_bios_restore_mbr_bootcode_or_die() {
+gaslux_bios_restore_mbr_bootcode_440_or_die() {
+    # Restores ONLY offsets 0..439 (440-byte MBR bootstrap code) from an already
+    # verified 512-byte backup, verifying that offsets 440..511 (Windows NT disk
+    # signature, reserved bytes, 64-byte partition table, 0x55AA boot signature)
+    # match the backup identity before writing and remain identical after writing.
     local disk="$1"
-    local backup_dir="$2"
-    local expected_run_id="$3"
-    local mbr_bin="$backup_dir/mbr-before-grub.bin"
-    local owner_file="$backup_dir/.gaslux-bios-owner"
-    local owner_run owner_sha owner_disk actual_sha
+    local backup_bin="$2"
+    local expected_sha256="${3:-}"
+    local actual_sha256 current_tail backup_tail post_tail
 
-    [ -n "$expected_run_id" ] || _gaslux_bios_die "MBR restore requires a non-empty recovery run ID"
-    [ -d "$backup_dir" ] && [ ! -L "$backup_dir" ] || \
-        _gaslux_bios_die "Missing or invalid MBR backup directory: $backup_dir"
-    [ -f "$owner_file" ] && [ ! -L "$owner_file" ] || \
-        _gaslux_bios_die "Refusing MBR restore: missing .gaslux-bios-owner marker"
-    [ -f "$mbr_bin" ] && [ ! -L "$mbr_bin" ] || \
-        _gaslux_bios_die "Refusing MBR restore: missing mbr-before-grub.bin"
+    [ -n "$disk" ] && [ -e "$disk" ] && [ ! -L "$disk" ] || \
+        _gaslux_bios_die "Refusing MBR restore: target disk missing or symlink: ${disk:-<empty>}"
+    [ -f "$backup_bin" ] && [ ! -L "$backup_bin" ] || \
+        _gaslux_bios_die "Refusing MBR restore: backup missing or symlink: ${backup_bin:-<empty>}"
+    [ "$(stat -c '%s' "$backup_bin" 2>/dev/null || echo 0)" -eq 512 ] || \
+        _gaslux_bios_die "Refusing MBR restore: backup must be exactly 512 bytes"
 
-    mapfile -t _bios_owner_lines < "$owner_file"
-    owner_run="${_bios_owner_lines[0]:-}"
-    owner_sha="${_bios_owner_lines[1]:-}"
-    owner_disk="${_bios_owner_lines[2]:-}"
+    if [ -n "$expected_sha256" ]; then
+        actual_sha256="$(sha256sum -- "$backup_bin" | awk '{print $1}')"
+        [ "$actual_sha256" = "$expected_sha256" ] || \
+            _gaslux_bios_die "Refusing MBR restore: backup SHA-256 mismatch"
+    fi
 
-    [ "$owner_run" = "$expected_run_id" ] || \
-        _gaslux_bios_die "Refusing MBR restore: owner run ID mismatch"
-    [ "$owner_disk" = "$disk" ] || \
-        _gaslux_bios_die "Refusing MBR restore: backup belongs to $owner_disk, not $disk"
-    [ "$(stat -c '%s' "$mbr_bin" 2>/dev/null || echo 0)" -eq 512 ] || \
-        _gaslux_bios_die "Refusing MBR restore: backup size is not 512 bytes"
+    # Offsets 440..443 (4 bytes) are the Windows NT disk signature. Refuse if the
+    # target disk signature does not match the backup (guards against same-path substitution).
+    backup_tail="$(dd if="$backup_bin" bs=1 skip=440 count=4 status=none | od -An -tx1 | tr -d ' \n')"
+    current_tail="$(dd if="$disk" bs=1 skip=440 count=4 status=none | od -An -tx1 | tr -d ' \n')"
+    [ -n "$backup_tail" ] && [ "$current_tail" = "$backup_tail" ] || \
+        _gaslux_bios_die "Refusing MBR restore: disk signature mismatch (offsets 440-443)"
 
-    actual_sha="$(sha256sum -- "$mbr_bin" | awk '{print $1}')"
-    [ -n "$owner_sha" ] && [ "$actual_sha" = "$owner_sha" ] || \
-        _gaslux_bios_die "Refusing MBR restore: backup SHA-256 mismatch"
+    # Snapshot full preserved tail (offsets 440..511 = 72 bytes) before writing.
+    current_tail="$(dd if="$disk" bs=1 skip=440 count=72 status=none | sha256sum | awk '{print $1}')"
 
-    # Restore ONLY the 446-byte MBR bootstrap code; never overwrite the 64-byte
-    # partition table or the 2-byte signature during rollback/uninstall.
-    dd if="$mbr_bin" of="$disk" bs=446 count=1 conv=notrunc,fsync status=none || \
-        _gaslux_bios_die "Failed to restore 446-byte MBR bootstrap code to $disk"
+    dd if="$backup_bin" of="$disk" bs=440 count=1 conv=notrunc,fsync status=none || \
+        _gaslux_bios_die "Failed to restore 440-byte MBR bootstrap code to $disk"
     sync
+
+    post_tail="$(dd if="$disk" bs=1 skip=440 count=72 status=none | sha256sum | awk '{print $1}')"
+    [ "$post_tail" = "$current_tail" ] || \
+        _gaslux_bios_die "MBR protected tail (offsets 440-511) changed during bootstrap restore!"
 }
 
 gaslux_bios_verify_grub_i386_pc_or_die() {
@@ -131,7 +142,7 @@ gaslux_bios_verify_grub_i386_pc_or_die() {
     for candidate in \
         "$target_root/usr/lib/grub/i386-pc/modinfo.sh" \
         "$target_root/usr/lib64/grub/i386-pc/modinfo.sh"; do
-        if [ -f "$candidate" ]; then
+        if [ -f "$candidate" ] && [ ! -L "$candidate" ]; then
             modinfo_found="$candidate"
             break
         fi
@@ -163,20 +174,4 @@ gaslux_bios_verify_grub_cfg_or_die() {
         chroot "$target_root" grub2-script-check "/$grub_cfg_rel" || \
             _gaslux_bios_die "GRUB2 config syntax check failed: /$grub_cfg_rel"
     fi
-}
-
-gaslux_bios_uninstall_grub_mbr_or_die() {
-    local disk="$1"
-    local backup_dir="$2"
-    local expected_run_id="$3"
-    local windows_boot_part_num="${4:-}"
-
-    gaslux_bios_restore_mbr_bootcode_or_die "$disk" "$backup_dir" "$expected_run_id"
-    if [ -n "$windows_boot_part_num" ] && command -v sfdisk >/dev/null 2>&1; then
-        sfdisk --lock --activate "$disk" "$windows_boot_part_num" || \
-            _gaslux_bios_die "Failed to re-activate Windows boot partition $windows_boot_part_num on $disk"
-        sync
-    fi
-    rm -f -- "$backup_dir/.gaslux-bios-owner" "$backup_dir/mbr-before-grub.bin" "$backup_dir/sfdisk-before-grub.dump"
-    sync
 }

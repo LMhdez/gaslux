@@ -4,13 +4,18 @@ Validates:
 - Provisioning profiles for all 7 Gaslux distributions across bios/mbr and uefi/gpt.
 - Fail-closed rejection of Bazzite and unverified Nobara on bios/mbr.
 - Hard rejection of uefi/mbr, bios/gpt, and ESP declarations on bios/mbr.
-- Shared gaslux-bios-mbr-common.sh helpers against disposable temp files only.
-- Bash syntax checks for modified BIOS/MBR installer scripts.
+- Shared 440-byte MBR bootstrap restore preserving NT disk signature (440-443),
+  reserved bytes (444-445), partition table (446-509), and boot sig (510-511).
+- Same-path disk substitution, tampered backup SHA-256, and symlink rejections.
+- Absence of mutable firmware overrides, parallel /run MBR backup, and raw Q4OS
+  unsquashfs extraction.
+- CachyOS handoff firmware/partition-style parameterization.
+- Bash syntax checks and iso-tools/build-iso.sh packaging.
 """
 
 from __future__ import annotations
 
-import os
+import hashlib
 import subprocess
 import sys
 import tempfile
@@ -34,7 +39,6 @@ from gaslux_popos_distinst_adapter import select_popos_bootloader  # noqa: E402
 
 SAMPLE_ROOT_UUID = "11111111-2222-4333-8444-555555555555"
 SAMPLE_ESP_UUID = "1234-ABCD"
-RUN_ID = "0123456789abcdef0123456789abcdef"
 
 
 class TestBiosMbrProvisioningContracts(unittest.TestCase):
@@ -144,17 +148,13 @@ class TestBiosMbrProvisioningContracts(unittest.TestCase):
                 validate_capabilities(distro, os_id, cap)
 
 
-class TestBiosMbrCommonShellHelpers(unittest.TestCase):
-    def _run_helper(self, script: str, env_extra: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
-        env = os.environ.copy()
-        if env_extra:
-            env.update(env_extra)
+class TestBiosMbrReviewRemediation(unittest.TestCase):
+    def _run_helper(self, script: str) -> subprocess.CompletedProcess[str]:
         full_script = f"set -Eeuo pipefail\nsource '{LIVE_DIR / 'gaslux-bios-mbr-common.sh'}'\n{script}\n"
         return subprocess.run(
             ["bash", "-c", full_script],
             capture_output=True,
             text=True,
-            env=env,
             check=False,
         )
 
@@ -165,6 +165,7 @@ class TestBiosMbrCommonShellHelpers(unittest.TestCase):
             "gaslux-popos-install.sh",
             "gaslux-q4os-install.sh",
             "libertix-bios-adapter.sh",
+            "libertix-rollback-common.sh",
             "libertix-install-main.sh",
         ]
         for name in scripts:
@@ -177,23 +178,48 @@ class TestBiosMbrCommonShellHelpers(unittest.TestCase):
                 )
                 self.assertEqual(res.returncode, 0, msg=res.stderr)
 
-    def test_rejects_uefi_host_when_efivars_present(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            absent = Path(tmp) / "no-efivars"
-            ok = self._run_helper(
-                "gaslux_bios_verify_host_not_uefi_or_die",
-                {"GASLUX_EFIVARS_PATH": str(absent)},
-            )
-            self.assertEqual(ok.returncode, 0, msg=ok.stderr)
+    def test_no_bs_446_or_parallel_run_backup_or_firmware_override(self) -> None:
+        common_text = (LIVE_DIR / "gaslux-bios-mbr-common.sh").read_text(encoding="utf-8")
+        rollback_text = (LIVE_DIR / "libertix-rollback-common.sh").read_text(encoding="utf-8")
+        build_iso_text = (REPO_ROOT / "iso-tools" / "build-iso.sh").read_text(encoding="utf-8")
+        cachyos_text = (LIVE_DIR / "gaslux-cachyos-install.sh").read_text(encoding="utf-8")
+        q4os_text = (LIVE_DIR / "gaslux-q4os-install.sh").read_text(encoding="utf-8")
+        popos_text = (LIVE_DIR / "gaslux-popos-install.sh").read_text(encoding="utf-8")
 
-            present = Path(tmp) / "efivars"
-            present.mkdir()
-            fail = self._run_helper(
-                "gaslux_bios_verify_host_not_uefi_or_die",
-                {"GASLUX_EFIVARS_PATH": str(present)},
-            )
-            self.assertNotEqual(fail.returncode, 0)
-            self.assertIn("UEFI mode", fail.stderr)
+        # Finding #1 & #2: no parallel /run backup or evidence deletion.
+        self.assertNotIn("/run/gaslux-bios-backup", common_text)
+        self.assertNotIn("rm -f --", common_text)
+        self.assertIn("prepare_bios_mbr_backup_or_die", cachyos_text)
+        self.assertIn("restore_pre_grub_mbr_best_effort", cachyos_text)
+        self.assertIn("prepare_bios_mbr_backup_or_die", popos_text)
+        self.assertIn("restore_pre_grub_mbr_best_effort", popos_text)
+        self.assertIn("restore_pre_grub_mbr_best_effort", q4os_text)
+
+        # Finding #3: strictly 440 bytes, zero bs=446.
+        self.assertNotIn("bs=446", common_text)
+        self.assertNotIn("bs=446", rollback_text)
+        self.assertIn("bs=440", common_text)
+        self.assertIn("bs=440", rollback_text)
+
+        # Finding #5: no mutable firmware-detection override.
+        self.assertNotIn("GASLUX_EFIVARS_PATH", common_text)
+
+        # Finding #6: CachyOS handoff parameterized for bios/mbr and uefi/gpt.
+        self.assertNotIn('expected_firmware="uefi"', cachyos_text)
+        self.assertNotIn('expected_partition_style="gpt"', cachyos_text)
+        self.assertIn('verify_cachyos_handoff_or_die "$root_uuid" "uefi" "gpt"', cachyos_text)
+        self.assertIn('verify_cachyos_handoff_or_die "$root_uuid" "bios" "mbr"', cachyos_text)
+
+        # Finding #7: Q4OS BIOS/MBR refuses direct unsquashfs extraction.
+        q4os_bios_section = q4os_text.split("install_q4os_bios_mbr_target_and_bootloader_or_die()", 1)[1]
+        q4os_bios_code = "\n".join(
+            line for line in q4os_bios_section.splitlines() if not line.lstrip().startswith("#")
+        )
+        self.assertNotIn("unsquashfs", q4os_bios_code)
+        self.assertIn("direct squashfs extraction is refused", q4os_bios_code)
+
+        # Packaging: gaslux-bios-mbr-common.sh is included in iso-tools/build-iso.sh.
+        self.assertIn("assets/live/gaslux-bios-mbr-common.sh", build_iso_text)
 
     def test_grub_i386_pc_detection(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -222,58 +248,59 @@ class TestBiosMbrCommonShellHelpers(unittest.TestCase):
             content = (etc / "fstab").read_text(encoding="utf-8")
             self.assertEqual(content, f"UUID={SAMPLE_ROOT_UUID} / ext4 defaults 0 1\n")
 
-    def test_mbr_restore_preserves_partition_table_and_fails_closed_on_tamper(self) -> None:
+    def test_440_byte_mbr_restore_preserves_signature_reserved_and_table(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             disk = Path(tmp) / "disk.img"
-            backup_dir = Path(tmp) / "backup"
-            backup_dir.mkdir()
+            backup_bin = Path(tmp) / "mbr-before-grub.bin"
+            symlink_backup = Path(tmp) / "mbr-link.bin"
 
-            orig_bootcode = b"W" * 446
+            orig_bootcode = b"W" * 440
+            nt_disk_sig = b"\x11\x22\x33\x44"
+            reserved_bytes = b"\xaa\xbb"
             orig_parttable = b"P" * 64 + b"\x55\xaa"
-            orig_mbr = orig_bootcode + orig_parttable
-            # Write MBR image with modified bootcode and DIFFERENT partition table on "disk".
-            new_bootcode = b"G" * 446
+            orig_mbr = orig_bootcode + nt_disk_sig + reserved_bytes + orig_parttable
+            backup_bin.write_bytes(orig_mbr)
+            backup_sha = hashlib.sha256(orig_mbr).hexdigest()
+            symlink_backup.symlink_to(backup_bin)
+
+            # Same-path disk substitution: different NT disk signature MUST fail closed.
+            other_sig = b"\x99\x88\x77\x66"
+            disk.write_bytes(b"G" * 440 + other_sig + reserved_bytes + orig_parttable)
+            bad_sig = self._run_helper(
+                f"gaslux_bios_restore_mbr_bootcode_440_or_die '{disk}' '{backup_bin}' '{backup_sha}'"
+            )
+            self.assertNotEqual(bad_sig.returncode, 0)
+            self.assertIn("disk signature mismatch", bad_sig.stderr)
+            # Disk bytes must remain untouched after refusal.
+            self.assertEqual(disk.read_bytes()[:440], b"G" * 440)
+
+            # Symlink backup MUST fail closed.
+            bad_link = self._run_helper(
+                f"gaslux_bios_restore_mbr_bootcode_440_or_die '{disk}' '{symlink_backup}' '{backup_sha}'"
+            )
+            self.assertNotEqual(bad_link.returncode, 0)
+
+            # Matching disk signature with different reserved bytes and partition table:
+            # ONLY bytes 0..439 may be restored; bytes 440..511 must be preserved identically.
+            current_reserved = b"\xcc\xdd"
             current_parttable = b"Q" * 64 + b"\x55\xaa"
-            disk.write_bytes(new_bootcode + current_parttable)
+            disk.write_bytes(b"G" * 440 + nt_disk_sig + current_reserved + current_parttable)
 
-            mbr_bin = backup_dir / "mbr-before-grub.bin"
-            mbr_bin.write_bytes(orig_mbr)
-            import hashlib
-
-            orig_sha = hashlib.sha256(orig_mbr).hexdigest()
-            owner = backup_dir / ".gaslux-bios-owner"
-            owner.write_text(f"{RUN_ID}\n{orig_sha}\n{disk}\n", encoding="utf-8")
-
-            # Wrong run ID must fail closed.
-            bad_run = self._run_helper(
-                f"gaslux_bios_restore_mbr_bootcode_or_die '{disk}' '{backup_dir}' 'wrong-run'"
+            bad_sha = self._run_helper(
+                f"gaslux_bios_restore_mbr_bootcode_440_or_die '{disk}' '{backup_bin}' '{'0' * 64}'"
             )
-            self.assertNotEqual(bad_run.returncode, 0)
-            self.assertIn("run ID mismatch", bad_run.stderr)
+            self.assertNotEqual(bad_sha.returncode, 0)
+            self.assertIn("SHA-256 mismatch", bad_sha.stderr)
 
-            # Wrong disk path must fail closed.
-            bad_disk = self._run_helper(
-                f"gaslux_bios_restore_mbr_bootcode_or_die '/tmp/other.img' '{backup_dir}' '{RUN_ID}'"
-            )
-            self.assertNotEqual(bad_disk.returncode, 0)
-            self.assertIn("backup belongs to", bad_disk.stderr)
-
-            # Valid restore replaces ONLY bytes 0..445 and preserves bytes 446..511.
             ok = self._run_helper(
-                f"gaslux_bios_restore_mbr_bootcode_or_die '{disk}' '{backup_dir}' '{RUN_ID}'"
+                f"gaslux_bios_restore_mbr_bootcode_440_or_die '{disk}' '{backup_bin}' '{backup_sha}'"
             )
             self.assertEqual(ok.returncode, 0, msg=ok.stderr)
             restored = disk.read_bytes()
-            self.assertEqual(restored[:446], orig_bootcode)
+            self.assertEqual(restored[:440], orig_bootcode)
+            self.assertEqual(restored[440:444], nt_disk_sig)
+            self.assertEqual(restored[444:446], current_reserved)
             self.assertEqual(restored[446:], current_parttable)
-
-            # Tampered backup SHA-256 must fail closed.
-            mbr_bin.write_bytes(b"X" * 446 + orig_parttable)
-            tampered = self._run_helper(
-                f"gaslux_bios_restore_mbr_bootcode_or_die '{disk}' '{backup_dir}' '{RUN_ID}'"
-            )
-            self.assertNotEqual(tampered.returncode, 0)
-            self.assertIn("SHA-256 mismatch", tampered.stderr)
 
 
 if __name__ == "__main__":

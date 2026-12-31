@@ -228,19 +228,18 @@ EOF
 }
 
 rollback_popos_bios_mbr_or_die() {
-    local expected_run_id="${1:-${RECOVERY_RUN_ID:-}}"
-    local windows_boot_part_num="${2:-}"
-    local backup_dir="${GASLUX_BIOS_BACKUP_DIR:-/run/gaslux-bios-backup}"
-
+    # Reuse durable Windows-volume MBR backup and 440-byte restore without deleting
+    # recovery evidence prior to independent restoration verification.
     # shellcheck source=assets/live/gaslux-bios-mbr-common.sh
     source "$POPOS_LIB_DIR/gaslux-bios-mbr-common.sh"
-    gaslux_bios_uninstall_grub_mbr_or_die \
-        "$WINDOWS_DISK" "$backup_dir" "$expected_run_id" "$windows_boot_part_num"
+    declare -F restore_pre_grub_mbr_best_effort >/dev/null 2>&1 || \
+        die "Durable rollback helper restore_pre_grub_mbr_best_effort is unavailable"
+    restore_pre_grub_mbr_best_effort || \
+        die "Pop!_OS BIOS/MBR durable 440-byte MBR restore failed"
 }
 
 install_popos_bios_mbr_target_and_bootloader_or_die() {
     local squashfs_path manifest_remove root_uuid root_num
-    local backup_dir="${GASLUX_BIOS_BACKUP_DIR:-/run/gaslux-bios-backup}"
 
     # shellcheck source=assets/live/gaslux-bios-mbr-common.sh
     source "$POPOS_LIB_DIR/gaslux-bios-mbr-common.sh"
@@ -265,7 +264,9 @@ PY
 
     command -v distinst >/dev/null 2>&1 || \
         die "Native /usr/bin/distinst binary missing on Pop!_OS live host"
-    gaslux_bios_verify_mbr_disk_or_die "$WINDOWS_DISK" "${EXPECTED_MBR_DISK_SIG:-}"
+    gaslux_bios_verify_mbr_disk_or_die "$WINDOWS_DISK" "${EXPECTED_MBR_DISK_SIG:-}" "${TARGET_DISK_SIZE_BYTES:-}"
+    declare -F prepare_bios_mbr_backup_or_die >/dev/null 2>&1 || \
+        die "Durable backup helper prepare_bios_mbr_backup_or_die is unavailable"
 
     mapfile -t squash_list < <(find /cdrom /run/live/medium -maxdepth 3 -type f -name 'filesystem.squashfs' 2>/dev/null | sort -u)
     [ "${#squash_list[@]}" -eq 1 ] || die "Expected exactly one filesystem.squashfs (found ${#squash_list[@]})"
@@ -273,9 +274,12 @@ PY
     manifest_remove="$(dirname "$squashfs_path")/filesystem.manifest-remove"
     [ -f "$manifest_remove" ] || die "Missing filesystem.manifest-remove alongside squashfs"
 
+    # Persist verified durable MBR backup on the Windows recovery root BEFORE any mutation.
+    prepare_bios_mbr_backup_or_die || \
+        die "Pre-GRUB durable MBR backup could not be persisted and verified"
+
     # Run native distinst in BIOS/MBR mode WITHOUT any UEFI ESP mount requirement.
     root_num="$(partition_number "$NEW_PART")"
-    gaslux_bios_backup_mbr_or_die "$WINDOWS_DISK" "$backup_dir" "$RECOVERY_RUN_ID"
     run_logged distinst \
         --squashfs "$squashfs_path" \
         --remove "$manifest_remove" \
@@ -292,6 +296,7 @@ PY
 
     mkdir -p /mnt/target
     mountpoint -q /mnt/target || run_logged mount "$NEW_PART" /mnt/target
+    gaslux_bios_verify_target_mount_or_die /mnt/target "$NEW_PART"
     gaslux_bios_write_root_only_fstab_or_die /mnt/target "$root_uuid" ext4
 
     if ! chroot /mnt/target id "$USERNAME" >/dev/null 2>&1; then
@@ -301,8 +306,9 @@ PY
     printf '%%sudo ALL=(ALL:ALL) ALL\n' > /mnt/target/etc/sudoers.d/10-gaslux-sudo
     chmod 0440 /mnt/target/etc/sudoers.d/10-gaslux-sudo
 
-    # Ensure GRUB BIOS (i386-pc) is present on target and install to MBR.
+    # Verify GRUB BIOS (i386-pc) is present before writing MBR bootstrap code.
     gaslux_bios_verify_grub_i386_pc_or_die /mnt/target
+    BOOTLOADER_WRITE_STARTED=true
     run_logged chroot /mnt/target grub-install --target=i386-pc --recheck "$WINDOWS_DISK"
     run_logged chroot /mnt/target update-grub
     gaslux_bios_verify_grub_cfg_or_die /mnt/target boot/grub/grub.cfg

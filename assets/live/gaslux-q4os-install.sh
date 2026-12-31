@@ -266,20 +266,17 @@ EOF
 }
 
 rollback_q4os_bios_mbr_or_die() {
-    local expected_run_id="${1:-${RECOVERY_RUN_ID:-}}"
-    local windows_boot_part_num="${2:-}"
-    local backup_dir="${GASLUX_BIOS_BACKUP_DIR:-/run/gaslux-bios-backup}"
-
+    # Reuse durable Windows-volume MBR backup and 440-byte restore without deleting
+    # recovery evidence prior to independent restoration verification.
     # shellcheck source=assets/live/gaslux-bios-mbr-common.sh
     source "$Q4OS_LIB_DIR/gaslux-bios-mbr-common.sh"
-    gaslux_bios_uninstall_grub_mbr_or_die \
-        "$WINDOWS_DISK" "$backup_dir" "$expected_run_id" "$windows_boot_part_num"
+    declare -F restore_pre_grub_mbr_best_effort >/dev/null 2>&1 || \
+        die "Durable rollback helper restore_pre_grub_mbr_best_effort is unavailable"
+    restore_pre_grub_mbr_best_effort || \
+        die "Q4OS BIOS/MBR durable 440-byte MBR restore failed"
 }
 
 install_q4os_bios_mbr_target_and_bootloader_or_die() {
-    local squashfs_path root_uuid
-    local backup_dir="${GASLUX_BIOS_BACKUP_DIR:-/run/gaslux-bios-backup}"
-
     # shellcheck source=assets/live/gaslux-bios-mbr-common.sh
     source "$Q4OS_LIB_DIR/gaslux-bios-mbr-common.sh"
 
@@ -296,56 +293,30 @@ install_q4os_bios_mbr_target_and_bootloader_or_die() {
     [ "${SECURE_BOOT_ENABLED:-false}" = "false" ] || \
         die "Q4OS BIOS/MBR requires Secure Boot disabled"
 
-    gaslux_bios_verify_mbr_disk_or_die "$WINDOWS_DISK" "${EXPECTED_MBR_DISK_SIG:-}"
+    gaslux_bios_verify_mbr_disk_or_die "$WINDOWS_DISK" "${EXPECTED_MBR_DISK_SIG:-}" "${TARGET_DISK_SIZE_BYTES:-}"
 
-    root_uuid="$(blkid -s UUID -o value "$NEW_PART" | tr '[:upper:]' '[:lower:]')"
-    [ -n "$root_uuid" ] || die "Missing Q4OS root UUID"
-
-    ROOT_UUID="$root_uuid" PYTHONPATH="$Q4OS_LIB_DIR" python3 - <<'PY' || die "Q4OS BIOS/MBR provisioning plan rejected"
-import os
-from gaslux_backend_provisioning import plan_target_provisioning
-plan = plan_target_provisioning(
-    distribution_id="q4os",
-    firmware_layout="bios/mbr",
-    os_release_id="debian",
-    secure_boot_enabled=False,
-    ram_mib=2048,
-    disk_gib=20,
-    root_uuid=os.environ.get("ROOT_UUID", "00000000-0000-4000-8000-000000000001"),
-    esp_uuid="none",
-)
-assert plan["bootloader"] == "grub"
-assert plan["requiresEspMount"] is False
+    PYTHONPATH="$Q4OS_LIB_DIR" python3 - <<'PY' || die "Q4OS BIOS/MBR Calamares adapter contract rejected"
+from gaslux_q4os_calamares_adapter import validate_live_handoff_plan
+plan = validate_live_handoff_plan({
+    "sourceKind": "native-live-calamares",
+    "osReleaseId": "debian",
+    "debianVersionId": "13",
+    "q4osVersion": "6.11-deb13u1",
+    "isoSha256": "b2bfb7dcc51be15526a1b0d62ac1e448ffd78fcad93e954d9a758115f2c5fef0",
+    "firmware": "bios",
+    "partitionStyle": "mbr",
+    "bootloader": "grub",
+    "secureBootEnabled": False,
+    "liveRootSquashfsPresent": True,
+    "kernelEntry": "vmlinuz",
+    "initrdEntry": "initrd.img",
+    "isoFdBoundToQemu": True,
+})
+assert plan["mode"] == "bios/mbr"
 PY
 
-    mapfile -t squash_list < <(find /cdrom /run/live/medium -maxdepth 4 -type f -name 'filesystem.squashfs' 2>/dev/null | sort -u)
-    [ "${#squash_list[@]}" -eq 1 ] || die "Expected exactly one Q4OS filesystem.squashfs (found ${#squash_list[@]})"
-    squashfs_path="${squash_list[0]}"
-
-    mkdir -p /mnt/target
-    mountpoint -q /mnt/target || run_logged mount "$NEW_PART" /mnt/target
-    run_logged unsquashfs -f -d /mnt/target "$squashfs_path"
-
-    gaslux_bios_write_root_only_fstab_or_die /mnt/target "$root_uuid" ext4
-    printf '%s\n' "$COMPUTER_NAME" > /mnt/target/etc/hostname
-    if ! chroot /mnt/target id "$USERNAME" >/dev/null 2>&1; then
-        run_logged chroot /mnt/target useradd -m -s /bin/bash -G sudo "$USERNAME"
-    fi
-    printf '%s:%s\n' "$USERNAME" "$PASSWORD_HASH" | chroot /mnt/target chpasswd --encrypted
-    printf '%%sudo ALL=(ALL:ALL) ALL\n' > /mnt/target/etc/sudoers.d/10-gaslux-sudo
-    chmod 0440 /mnt/target/etc/sudoers.d/10-gaslux-sudo
-
-    # Run Debian-native initramfs + GRUB BIOS (i386-pc) with MBR backup.
-    run_logged chroot /mnt/target update-initramfs -u
-    if [ ! -f /mnt/target/usr/lib/grub/i386-pc/modinfo.sh ]; then
-        run_logged env DEBIAN_FRONTEND=noninteractive chroot /mnt/target apt-get install -y --no-install-recommends grub-pc-bin || \
-            die "Failed to install grub-pc-bin into Q4OS BIOS target"
-    fi
-    gaslux_bios_verify_grub_i386_pc_or_die /mnt/target
-    gaslux_bios_backup_mbr_or_die "$WINDOWS_DISK" "$backup_dir" "$RECOVERY_RUN_ID"
-    run_logged chroot /mnt/target grub-install --target=i386-pc --recheck "$WINDOWS_DISK"
-    run_logged chroot /mnt/target update-grub
-    gaslux_bios_verify_grub_cfg_or_die /mnt/target boot/grub/grub.cfg
-    sync
+    # Direct unsquashfs extraction is refused until Q4OS's Calamares-guarded BIOS/MBR
+    # installation sequence is wired and proven equivalent upstream.
+    die "Q4OS BIOS/MBR requires its validated Calamares-guarded installation sequence; direct squashfs extraction is refused"
 }
 
