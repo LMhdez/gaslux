@@ -38,6 +38,10 @@ DEFAULT_OVMF_VARS_CANDIDATES = (
 class HarnessError(ValueError):
     """Raised when safety or configuration checks fail closed."""
 
+    def __init__(self, message: str = "", *, code: str | None = None) -> None:
+        super().__init__(message)
+        self.code = code
+
 
 def validate_compatibility(distro: str, firmware: str) -> None:
     if firmware not in SUPPORTED_FIRMWARES:
