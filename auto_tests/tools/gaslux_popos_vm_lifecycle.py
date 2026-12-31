@@ -700,25 +700,30 @@ def run_bios_lifecycle(iso_path: Path, expected_sha256: str, evidence_dir: Path)
             )
             c2.read_until([b"\nGASLUX_RECEIPT_FIRST_BOOT_RC=0"], timeout_s=60)
             c2.clear_buf()
+            c2.sendline("sudo -i")
+            c2.read_until([b"password for ", b"Password:"], timeout_s=30)
+            c2.sendline(TEST_PASSWORD_PLAIN)
+            c2.read_until([b"# "], timeout_s=30)
+            c2.clear_buf()
             # Native Pop!_OS/Ubuntu update through the installed system's own apt.
             c2.sendline(
-                "sudo bash -c 'export DEBIAN_FRONTEND=noninteractive; apt-get update -qq && "
-                "pkg_name=$(apt-get -s upgrade | awk \"/^Inst /{print \\$2; exit}\"); "
+                "export DEBIAN_FRONTEND=noninteractive; apt-get update -qq && "
+                "pkg_name=$(apt-get -s upgrade | awk '/^Inst /{print $2; exit}'); "
                 "pkg_before=\"\"; pkg_after=\"\"; "
                 "if [ -n \"$pkg_name\" ]; then "
-                "pkg_before=$(dpkg-query -W -f=\"\\${Version}\" \"$pkg_name\"); "
-                "apt-get -y -o Dpkg::Options::=\"--force-confold\" install --only-upgrade \"$pkg_name\" && "
-                "pkg_after=$(dpkg-query -W -f=\"\\${Version}\" \"$pkg_name\"); fi; "
+                "pkg_before=$(dpkg-query -W -f='${Version}' \"$pkg_name\"); "
+                "apt-get -y -o Dpkg::Options::='--force-confold' install --only-upgrade \"$pkg_name\" && "
+                "pkg_after=$(dpkg-query -W -f='${Version}' \"$pkg_name\"); fi; "
                 "echo \"GASLUX_RECEIPT_UPDATE_PKG_NAME=$pkg_name\"; "
                 "echo \"GASLUX_RECEIPT_UPDATE_PKG_BEFORE=$pkg_before\"; "
                 "echo \"GASLUX_RECEIPT_UPDATE_PKG_AFTER=$pkg_after\"; "
                 "test \"$(dpkg --audit | wc -l)\" -eq 0 && test -f /boot/grub/grub.cfg && "
                 "test -n \"$pkg_before\" && [ \"$pkg_before\" != \"$pkg_after\" ] && "
-                "echo GASLUX_RECEIPT_UPDATE_RC=0 || echo GASLUX_RECEIPT_UPDATE_RC=1'"
+                "echo GASLUX_RECEIPT_UPDATE_RC=0 || echo GASLUX_RECEIPT_UPDATE_RC=1"
             )
             c2.read_until([b"\nGASLUX_RECEIPT_UPDATE_RC=0", b"\nGASLUX_RECEIPT_UPDATE_RC=1"], timeout_s=1200)
             time.sleep(1)
-            c2.sendline("sudo sync && sudo poweroff")
+            c2.sendline("sync && poweroff")
             c2.wait_exit(timeout_s=120)
         finally:
             c2.close()
@@ -764,7 +769,11 @@ def run_bios_lifecycle(iso_path: Path, expected_sha256: str, evidence_dir: Path)
             )
             c3.read_until([b"\nGASLUX_RECEIPT_POST_UPDATE_REBOOT_RC=0"], timeout_s=60)
             time.sleep(1)
-            c3.sendline("sudo poweroff")
+            c3.sendline("sudo -i")
+            c3.read_until([b"password for ", b"Password:"], timeout_s=30)
+            c3.sendline(TEST_PASSWORD_PLAIN)
+            c3.read_until([b"# "], timeout_s=30)
+            c3.sendline("sync && poweroff")
             c3.wait_exit(timeout_s=120)
         finally:
             c3.close()
